@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/prompts"
 )
 
 // The writing tab mirrors 设置 > 提示词与资料 in the SwiftUI app: a short page
@@ -22,6 +23,8 @@ func (a *App) settingsWritingBody(c *ui.Context) {
 		a.settingsCorpusPage(c)
 	case strings.HasPrefix(a.router.Path(), "/materials/rules"):
 		a.settingsRulesPage(c)
+	case strings.HasPrefix(a.router.Path(), "/materials/worldbuild"):
+		a.settingsWorldBuildPage(c)
 	default:
 		a.settingsWritingOverview(c)
 	}
@@ -43,6 +46,13 @@ func (a *App) settingsWritingOverview(c *ui.Context) {
 			a.conversationSummaryCard(c)
 			moduleCard(c, moduleHead{Title: "高级任务模板", Hint: "跨轮生效，可人工修改。"}, func() {
 				a.drillRow(c, "长期规则摘要", a.rulesProjectLabel(), "/materials/rules")
+				divider(c)
+				wbState := "出厂默认"
+				if strings.TrimSpace(a.settings.WorldBuildInstruction) != "" &&
+					a.settings.WorldBuildInstruction != prompts.WorldBuildInstructionDefault {
+					wbState = "已自定义"
+				}
+				a.drillRow(c, "世界建立要求", wbState, "/materials/worldbuild")
 			})
 		})
 	})
@@ -97,6 +107,29 @@ func (a *App) rulesProjectLabel() string {
 		return s.Project.Title
 	}
 	return "先打开一本书"
+}
+
+func (a *App) settingsWorldBuildPage(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+		a.settingsSubHeader(c, "恢复出厂值", func() {
+			a.settings.WorldBuildInstruction = prompts.WorldBuildInstructionDefault
+			a.scheduleSettingsSave()
+			a.Toast("已恢复世界建立默认要求")
+		})
+		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+			ui.Column(c).FillWidth().Padding(Space2, 0, Space6, 0).Gap(Space4).Children(func() {
+				moduleCard(c, moduleHead{Title: "世界建立要求", Hint: "刷新人物卡、提取世界设定时的额外全局要求。"}, func() {
+					field := ui.TextArea(c, &a.settings.WorldBuildInstruction).
+						Label("世界建立要求").Placeholder("世界建立时的额外要求").
+						Height(220).Radius(RadiusControl).Background(p.Field)
+					if field.Changed() {
+						a.scheduleSettingsSave()
+					}
+				})
+			})
+		})
+	})
 }
 
 // drillRow is one drill-in row: a title, a detail and a chevron, the shape the

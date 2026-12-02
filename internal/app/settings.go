@@ -290,6 +290,8 @@ func (a *App) settingsShellTitle() string {
 		return "语料收集库"
 	case strings.HasPrefix(path, "/materials/rules"):
 		return "长期规则摘要"
+	case strings.HasPrefix(path, "/materials/worldbuild"):
+		return "世界建立要求"
 	default:
 		return "设置"
 	}

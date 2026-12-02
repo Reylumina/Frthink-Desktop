@@ -219,6 +219,9 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 			if textAction(c, sortLabel).Clicked() {
 				a.worldCharSortByNew = !a.worldCharSortByNew
 			}
+			if textAction(c, "分组").Clicked() {
+				a.worldGroupOpen = true
+			}
 		})
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
@@ -258,6 +261,31 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 					if len(card.Memories) > 0 {
 						ui.Text(c, "已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").TextColor(p.InkMuted).FontSize(TypeCaptionSize)
 					}
+					groupIDs := make([]string, 0, 1+len(world.CharacterGroups))
+					groupIDs = append(groupIDs, "")
+					groupName := func(id string) string {
+						if id == "" {
+							return "未分组"
+						}
+						for _, g := range world.CharacterGroups {
+							if g.ID == id {
+								return g.Name
+							}
+						}
+						return "未分组"
+					}
+					for _, g := range world.CharacterGroups {
+						groupIDs = append(groupIDs, g.ID)
+					}
+					ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "所属分组").TextColor(p.InkMuted).FontSize(TypeSmallSize).Width(72)
+						selectedGroup := card.GroupID
+						selectField(c, &selectedGroup, groupIDs, groupName, 180, ControlHeight)
+						if selectedGroup != card.GroupID {
+							card.GroupID = selectedGroup
+							s.scheduleSave(a)
+						}
+					})
 					enabled := card.IsEnabled()
 					if checkBox(c, &enabled, "启用这张人物卡").Changed() {
 						card.Enabled = &enabled
@@ -265,6 +293,61 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 					}
 				})
 			})
+		})
+	})
+	ui.Modal(c, &a.worldGroupOpen, func() {
+		a.worldGroupDialog(c, s)
+	})
+}
+
+func (a *App) worldGroupDialog(c *ui.Context, s *Session) {
+	p := deskPalette(c.Theme())
+	world := &s.Payload.World
+	ui.Column(c).Width(420).Gap(Space3).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "人物分组").FontSize(TypeBodySize).FontWeight(600).Grow(1)
+			if textAction(c, "新建分组").Clicked() {
+				world.CharacterGroups = append(world.CharacterGroups, models.CharacterGroup{
+					ID: models.NewID(), Name: "新分组", Enabled: true,
+				})
+				s.scheduleSave(a)
+			}
+		})
+		divider(c)
+		if len(world.CharacterGroups) == 0 {
+			ui.Text(c, "还没有分组。").FontSize(TypeSmallSize).TextColor(p.InkMuted).Padding(Space2, 0)
+		} else {
+			scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(220)).Children(func() {
+				ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+					for i := range world.CharacterGroups {
+						group := &world.CharacterGroups[i]
+						ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+							if ui.TextInput(c, &group.Name).Placeholder("分组名").Grow(1).Changed() {
+								s.scheduleSave(a)
+							}
+							if checkBox(c, &group.Enabled, "启用").Changed() {
+								s.scheduleSave(a)
+							}
+							if dangerAction(c, "删除").Clicked() {
+								removedID := group.ID
+								world.CharacterGroups = append(world.CharacterGroups[:i], world.CharacterGroups[i+1:]...)
+								for ci := range world.Characters {
+									if world.Characters[ci].GroupID == removedID {
+										world.Characters[ci].GroupID = ""
+									}
+								}
+								s.scheduleSave(a)
+								return
+							}
+						})
+					}
+				})
+			})
+		}
+		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+			if primaryButton(c, "完成").Clicked() {
+				a.worldGroupOpen = false
+			}
 		})
 	})
 }

@@ -37,6 +37,8 @@ func (a *App) mainContent(c *ui.Context) {
 				a.settingsPage(c)
 			case r.Match("/materials/rules"):
 				a.settingsPage(c)
+			case r.Match("/materials/worldbuild"):
+				a.settingsPage(c)
 			case r.Match("/materials"):
 				a.settingsPage(c)
 			case r.Match("/archive"):

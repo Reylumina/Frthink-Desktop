@@ -63,6 +63,7 @@ type App struct {
 	newWorldbookTitle  string
 	worldCharQuery     string
 	worldCharSortByNew bool
+	worldGroupOpen     bool
 	worldEventQuery    string
 	worldBookQuery     string
 	worldKeysFor       string
