@@ -139,9 +139,11 @@ func (c *Anthropic) requestBody(request Request) ([]byte, error) {
 		"messages":   chat,
 		"stream":     request.Stream,
 	}
+	systemTokens := 0
 	if len(systemParts) > 0 {
 		systemText := strings.Join(systemParts, "\n\n")
-		if Estimate(systemText) >= 1024 {
+		systemTokens = Estimate(systemText)
+		if systemTokens >= 1024 {
 			body["system"] = []map[string]any{{
 				"type":          "text",
 				"text":          systemText,
@@ -151,21 +153,38 @@ func (c *Anthropic) requestBody(request Request) ([]byte, error) {
 			body["system"] = systemText
 		}
 	}
-	forcesTool := request.ToolChoiceName != ""
-	if tools := anthropicTools(request.Tools); len(tools) > 0 {
-		body["tools"] = tools
-		if forcesTool {
-			choice := map[string]any{"type": "tool", "name": request.ToolChoiceName}
-			if request.ParallelToolCalls != nil && !*request.ParallelToolCalls {
-				choice["disable_parallel_tool_use"] = true
-			}
-			body["tool_choice"] = choice
-		} else if request.ParallelToolCalls != nil && !*request.ParallelToolCalls {
-			body["tool_choice"] = map[string]any{"type": "auto", "disable_parallel_tool_use": true}
-		}
+	if len(chat) >= 2 {
+		applyAnthropicHistoryBreakpoint(chat)
 	}
+	forcesTool := applyAnthropicTools(body, request, systemTokens)
+	applyAnthropicThinking(body, request, c.provider.EffectiveThinkingLevel(), forcesTool)
+	return json.Marshal(body)
+}
 
-	level := effectiveThinkingLevel(request, c.provider.EffectiveThinkingLevel())
+func applyAnthropicTools(body map[string]any, request Request, systemTokens int) bool {
+	forcesTool := request.ToolChoiceName != ""
+	tools := anthropicTools(request.Tools)
+	if len(tools) == 0 {
+		return false
+	}
+	if systemTokens >= 1024 {
+		tools[len(tools)-1]["cache_control"] = map[string]any{"type": "ephemeral"}
+	}
+	body["tools"] = tools
+	if forcesTool {
+		choice := map[string]any{"type": "tool", "name": request.ToolChoiceName}
+		if request.ParallelToolCalls != nil && !*request.ParallelToolCalls {
+			choice["disable_parallel_tool_use"] = true
+		}
+		body["tool_choice"] = choice
+	} else if request.ParallelToolCalls != nil && !*request.ParallelToolCalls {
+		body["tool_choice"] = map[string]any{"type": "auto", "disable_parallel_tool_use": true}
+	}
+	return forcesTool
+}
+
+func applyAnthropicThinking(body map[string]any, request Request, providerLevel models.ThinkingLevel, forcesTool bool) {
+	level := effectiveThinkingLevel(request, providerLevel)
 	temperature := min(max(request.Temperature, 0), 1)
 	if !forcesTool && level != models.ThinkingOff && request.MaxTokens > 1024 {
 		budget := 0
@@ -184,7 +203,33 @@ func (c *Anthropic) requestBody(request Request) ([]byte, error) {
 		}
 	}
 	body["temperature"] = temperature
-	return json.Marshal(body)
+}
+
+func applyAnthropicHistoryBreakpoint(chat []anthropicMessage) {
+	stableIdx := -1
+	for i := len(chat) - 2; i >= 0; i-- {
+		if chat[i].Role == "assistant" && len(chat[i].Content) > 0 {
+			if t, _ := chat[i].Content[len(chat[i].Content)-1]["type"].(string); t == "text" {
+				stableIdx = i
+				break
+			}
+		}
+	}
+	if stableIdx < 0 {
+		return
+	}
+	prefixTokens := 0
+	for i := 0; i <= stableIdx; i++ {
+		for _, block := range chat[i].Content {
+			if text, ok := block["text"].(string); ok {
+				prefixTokens += Estimate(text)
+			}
+		}
+	}
+	if prefixTokens >= 1024 {
+		last := chat[stableIdx].Content[len(chat[stableIdx].Content)-1]
+		last["cache_control"] = map[string]any{"type": "ephemeral"}
+	}
 }
 
 func effectiveThinkingLevel(request Request, providerLevel models.ThinkingLevel) models.ThinkingLevel {

@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -15,12 +16,25 @@ import (
 func (c *Gemini) send(ctx context.Context, request Request) (*geminiResponse, string, error) {
 	req := request
 	req.Stream = false
-	body, err := c.requestBody(req)
+	cacheKey, cacheName := c.resolveExplicitCacheName(ctx, req)
+	resp, raw, err := c.sendOnce(ctx, req, cacheName)
+	if err != nil && cacheName != "" {
+		var apiErr *Error
+		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && (apiErr.Status == 400 || apiErr.Status == 403 || apiErr.Status == 404) {
+			invalidateGeminiCache(cacheKey)
+			return c.sendOnce(ctx, req, "")
+		}
+	}
+	return resp, raw, err
+}
+
+func (c *Gemini) sendOnce(ctx context.Context, req Request, cacheName string) (*geminiResponse, string, error) {
+	body, err := c.requestBody(req, cacheName)
 	if err != nil {
 		return nil, "", err
 	}
 	model := url.PathEscape(req.Model)
-	httpReq, err := c.makeRequest(ctx, "/models/"+model+":generateContent", body, "application/json")
+	httpReq, err := c.makeRequest(ctx, "/models/"+model+":generateContent", body, "application/json", req.AttemptID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -183,7 +197,7 @@ func (c *Gemini) CompleteToolCall(ctx context.Context, request Request) ([]model
 
 // ListModels reads GET /v1beta/models.
 func (c *Gemini) ListModels(ctx context.Context) ([]string, error) {
-	req, err := c.makeRequest(ctx, "/models", nil, "application/json")
+	req, err := c.makeRequest(ctx, "/models", nil, "application/json", "")
 	if err != nil {
 		return nil, err
 	}
