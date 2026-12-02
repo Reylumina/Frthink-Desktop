@@ -69,6 +69,7 @@ type Session struct {
 	ReaderTranslationMode bool
 	ReaderDarkPage        bool
 	ReaderShowDisplay     bool
+	ReaderShowSearch      bool
 	ChapterQuery          string
 	windowUnits           int
 	windowUnitsVersion    uint64

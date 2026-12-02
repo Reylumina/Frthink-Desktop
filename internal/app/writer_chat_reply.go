@@ -123,10 +123,13 @@ func (a *App) reasoningPanel(c *ui.Context, message *models.ChatMessage, p palet
 	if reasoning == "" || !a.chatThinkingOpen[message.ID] {
 		return
 	}
-	ui.Column(c).FillWidth().Padding(Space3).Radius(RadiusControl).
-		Background(p.Field.Alpha(0.75)).BorderWidth(0, 0, 0, 2).BorderColor(p.Accent.Alpha(0.5)).
+	ui.Row(c).FillWidth().Padding(Space3).Gap(Space3).Radius(RadiusControl).
+		Background(p.Field.Alpha(0.75)).Border(1, p.Rule).AlignItems(ui.Stretch).
 		Children(func() {
-			a.reasoningParagraphs(c, reasoning, p)
+			ui.Box(c).Width(2).FillHeight().Radius(RadiusPill).Background(p.Accent.Alpha(0.55))
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				a.reasoningParagraphs(c, reasoning, p)
+			})
 		})
 }
 
