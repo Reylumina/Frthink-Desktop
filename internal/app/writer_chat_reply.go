@@ -19,11 +19,16 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 	p := deskPalette(c.Theme())
 	row := ui.Column(c).Padding(0, 0, Space1, 0).Gap(Space1)
 	row.Children(func() {
-		// The answer leads. Its diagnostics sit below the prose instead of
-		// repeating an attribution and a rule above every turn.
+		// Thinking sits above the reply so reasoning leads into the answer,
+		// while diagnostics and actions stay in the footer below.
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+			if strings.TrimSpace(message.Reasoning()) != "" {
+				ui.Column(c).FillWidth().Gap(Space1).Children(func() {
+					a.reasoningTrigger(c, message, p)
+					a.reasoningPanel(c, message, p)
+				})
+			}
 			a.chatBody(c, s, message, p)
-			a.reasoningPanel(c, message, p)
 		})
 		footer := ui.Row(c).Height(28).AlignItems(ui.Center).Gap(Space2)
 		footer.Children(func() {
@@ -35,7 +40,6 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 			if s.isInterrupted(message.ID) {
 				ui.Text(c, "已中断").TextColor(p.Warning).FontSize(TypeCaptionSize)
 			}
-			a.reasoningTrigger(c, message, p)
 			a.messageTokenLine(c, message, p)
 			if message.HasBranches() && !s.Streaming {
 				a.variantPicker(c, s, message, p)
@@ -112,14 +116,17 @@ func (a *App) reasoningTrigger(c *ui.Context, message *models.ChatMessage, p pal
 	}
 }
 
-// reasoningPanel is the opened thinking, drawn under the reply rather than above
-// it: the answer comes first, the working is what the author asks for after.
+// reasoningPanel is the opened thinking, drawn above the reply in a quiet
+// left-bordered block so it stays visually distinct from the answer below.
 func (a *App) reasoningPanel(c *ui.Context, message *models.ChatMessage, p palette) {
 	reasoning := strings.TrimSpace(message.Reasoning())
 	if reasoning == "" || !a.chatThinkingOpen[message.ID] {
 		return
 	}
-	a.reasoningParagraphs(c, reasoning, p)
+	ui.Column(c).FillWidth().Padding(Space1, 0, Space1, Space3).
+		BorderWidth(0, 0, 0, 2).BorderColor(p.RuleStrong).Children(func() {
+		a.reasoningParagraphs(c, reasoning, p)
+	})
 }
 
 func (a *App) reasoningParagraphs(c *ui.Context, reasoning string, p palette) {

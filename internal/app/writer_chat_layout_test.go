@@ -56,6 +56,18 @@ func TestThinkingStartsCollapsed(t *testing.T) {
 	if !a.chatThinkingOpen[message.ID] {
 		t.Fatal("the open state did not reach the app")
 	}
+	var thinkingY, answerY float32 = -1, -1
+	for _, info := range tt.AccessAll() {
+		switch info.Name {
+		case "先确认这一段的节奏。":
+			thinkingY = info.Bounds.Y
+		case "海风从石缝里穿过。":
+			answerY = info.Bounds.Y
+		}
+	}
+	if thinkingY < 0 || answerY < 0 || thinkingY >= answerY {
+		t.Fatalf("thinking (y=%.1f) should sit above answer (y=%.1f)", thinkingY, answerY)
+	}
 }
 
 // Every turn carries its estimate under the bubble, so a long reply shows what

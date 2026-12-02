@@ -39,8 +39,13 @@ func (a *App) providerStrip(c *ui.Context) {
 			for i := range a.settings.Providers {
 				provider := a.settings.Providers[i]
 				active := i == a.settingsProvider
-				tab := clickableBase(c).Label(provider.DisplayTitle()).Height(26).Padding(0, 0).
-					Radius(0).Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionSurface)
+				tab := clickableBase(c).Label(provider.DisplayTitle()).Height(ControlHeightSmall).Padding(0, Space1).
+					Radius(0).Background(ui.Transparent).Transition(motionSurface)
+				if active {
+					tab.BorderWidth(0, 0, 2, 0).BorderColor(p.Accent)
+				} else {
+					tab.Border(0, ui.Transparent)
+				}
 				tab.Children(func() {
 					color := p.InkMuted
 					weight := 400

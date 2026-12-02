@@ -72,7 +72,8 @@ func (a *App) settingsPage(c *ui.Context) {
 		Padding(Space6, 0, 0, 0).Children(func() {
 		a.settingsPageHeader(c)
 		ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Gap(Space6).Padding(Space4, 0, 0, 0).Children(func() {
-			ui.Column(c).Width(200).Gap(Space1).Children(func() { a.settingsRail(c, tab) })
+			ui.Column(c).Width(224).Gap(Space1).Children(func() { a.settingsRail(c, tab) })
+			ui.Box(c).Width(1).FillHeight().Background(deskPalette(c.Theme()).Rule)
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.settingsBody(c, tab, false) })
 		})
 		ui.Box(c).FillWidth().Height(1).Background(deskPalette(c.Theme()).Rule)
@@ -304,9 +305,9 @@ func (a *App) settingsTabs(c *ui.Context, activeTab settingsTab) {
 				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusControl).
 				Background(ui.Transparent).Transition(motionSurface)
 			if active {
-				tab.Background(cardColor(theme)).Border(1, theme.Border)
+				tab.Background(deskPalette(theme).Selected)
 			} else if tab.Hovered() {
-				tab.Background(theme.SurfaceHover.Alpha(0.7))
+				tab.Background(deskPalette(theme).Hover)
 			}
 			tab.Children(func() {
 				color := theme.TextMuted
@@ -325,15 +326,17 @@ func (a *App) settingsTabs(c *ui.Context, activeTab settingsTab) {
 }
 
 func (a *App) settingsFooter(c *ui.Context) {
-	theme := c.Theme()
-	ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Padding(Space2, 0).Children(func() {
+	p := deskPalette(c.Theme())
+	ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Padding(Space3, 0).Children(func() {
 		if primaryButton(c, "保存设置").Clicked() {
 			a.SaveSettings()
 		}
 		if a.settingsStatus != "" {
-			ui.Text(c, a.settingsStatus).TextColor(theme.TextMuted).FontSize(TypeCaptionSize)
+			ui.Text(c, a.settingsStatus).TextColor(p.InkMuted).FontSize(TypeCaptionSize)
 		}
 		ui.Spacer(c).Grow(1)
+		ui.Text(c, fmt.Sprintf("%s v%s", version.AppName, version.Version)).
+			TextColor(p.InkTertiary).FontSize(TypeCaptionSize).FontFeatures("tnum")
 	})
 }
 
@@ -343,6 +346,7 @@ func (a *App) globalSettings(c *ui.Context) {
 		// they sit closer to each other than anything else on the page.
 		ui.Column(c).Gap(Space3).Children(func() {
 			a.themeRow(c)
+			a.themeSwatchStrip(c)
 		})
 		divider(c)
 		ui.Column(c).Gap(Space4).Children(func() {
@@ -407,6 +411,46 @@ func (a *App) themeRow(c *ui.Context) {
 	if a.window != nil {
 		a.Update(a.ApplyTheme)
 	}
+}
+
+func (a *App) themeSwatchStrip(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	dark := c.Theme().Dark
+	activeName := design.ThemeName(a.settings.ThemeName)
+	if !design.KnownTheme(string(activeName)) {
+		activeName = design.ThemeEditorial
+	}
+	ui.Row(c).FillWidth().Gap(Space2).Wrap().Children(func() {
+		for _, name := range design.ThemeNames() {
+			pal := design.PaletteFor(name, dark)
+			selected := name == activeName
+			pill := clickableBase(c).Label(design.ThemeLabel(name)).Height(ControlHeight).
+				Padding(0, Space3).Gap(Space2).AlignItems(ui.Center).Radius(RadiusControl).
+				Border(1, p.Rule).Transition(motionSurface).AccessSelected(selected)
+			if selected {
+				pill.Background(p.Selected).BorderColor(p.Accent)
+			} else if pill.Hovered() {
+				pill.Background(p.Hover)
+			}
+			pill.Children(func() {
+				ui.Box(c).Size(12, 12).Radius(RadiusPill).Background(pal.Paper).Border(1, pal.Accent)
+				weight := 400
+				color := p.InkMuted
+				if selected {
+					weight = 600
+					color = p.Ink
+				}
+				ui.Text(c, design.ThemeLabel(name)).FontSize(TypeCaptionSize).FontWeight(weight).TextColor(color)
+			})
+			if pill.Clicked() && !selected {
+				a.settings.ThemeName = string(name)
+				a.scheduleSettingsSave()
+				if a.window != nil {
+					a.Update(a.ApplyTheme)
+				}
+			}
+		}
+	})
 }
 
 // themeAppearance is the rendering the window is using now. A system-following

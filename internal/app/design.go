@@ -34,11 +34,6 @@ func (a *App) applyDesign(c *ui.Context) {
 	c.SetTheme(&base)
 }
 
-// cardColor is the face of a sheet that sits above the page. It is one step
-// off the paper, so the hairline and the resting shadow do the separation
-// instead of a hard contrast.
-func cardColor(t *ui.Theme) ui.Color { return deskPalette(t).Sheet }
-
 // fieldColor is deliberately a step darker than a sheet: a control is a well,
 // not another white rectangle floating on the page.
 func fieldColor(t *ui.Theme) ui.Color { return deskPalette(t).Field }
