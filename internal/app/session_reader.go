@@ -28,11 +28,14 @@ func (s *Session) SyncReader(a *App) {
 			s.ReaderPrepared = true
 			if index := s.readerIndexForOffset(s.Payload.ReaderOffset); index >= 0 {
 				s.ReaderList.ScrollTo(index, ui.Start)
+				s.readerJumpPending = true
 			}
 		}
 		s.refreshReaderMatches()
 	}
-	if first, _ := s.ReaderList.Visible(); first >= 0 && first < len(s.ReaderParagraphs) {
+	if s.readerJumpPending {
+		s.readerJumpPending = false
+	} else if first, _ := s.ReaderList.Visible(); first >= 0 && first < len(s.ReaderParagraphs) {
 		s.Payload.ReaderOffset = s.ReaderParagraphs[first].UTF16
 	}
 }
@@ -91,6 +94,7 @@ func (s *Session) readerTopOffset() int {
 func (s *Session) JumpReaderToOffset(offset int) {
 	if index := s.readerIndexForOffset(offset); index >= 0 {
 		s.ReaderList.ScrollTo(index, ui.Start)
+		s.readerJumpPending = true
 	}
 }
 

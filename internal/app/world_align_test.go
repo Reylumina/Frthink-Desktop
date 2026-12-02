@@ -14,6 +14,7 @@ func TestTheWorldMastheadLinesUpWithItsFields(t *testing.T) {
 	a.NewProject("对齐的书")
 	a.router.Replace("/world/" + a.session.Project.ID)
 	a.worldSection = "概览"
+	a.worldOverviewExpanded = true
 
 	tt := ui.NewTester(a.View, 1440, 900)
 	tt.Frame()

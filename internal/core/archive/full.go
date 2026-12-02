@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"frthink/internal/core/models"
 )
@@ -101,10 +102,15 @@ func ParseFull(data []byte) (FullBackup, error) {
 	}
 	// The format decides what the file is, so it is checked before the contents: a
 	// single-book archive brought here is a wrong button, not a damaged full backup.
-	if envelope.Format != FullFormat {
+	// Android full backups may also use writing-workspace-backup or *-full-backup,
+	// distinguished by the presence of settings.
+	if !isFullBackupFormat(envelope.Format) && envelope.Format != ProjectFormat && !strings.HasSuffix(envelope.Format, "-backup") {
 		return FullBackup{}, fmt.Errorf("这不是全量备份：单本书的存档请在书架用「导入」打开")
 	}
 	if len(inner.Settings) == 0 || string(inner.Settings) == "null" {
+		if envelope.Format == ProjectFormat {
+			return FullBackup{}, fmt.Errorf("这不是全量备份：单本书的存档请在书架用「导入」打开")
+		}
 		return FullBackup{}, fmt.Errorf("全量备份里没有设置，无法恢复")
 	}
 	projects := make([]Backup, 0, len(inner.Projects))
@@ -138,6 +144,19 @@ func buildProjectBackup(item ExportProject, now int64) ProjectBackup {
 		BranchRootID:     project.BranchRootID,
 		BranchOrder:      project.BranchOrder,
 		TrashedAt:        0,
+	}
+	if len(backup.Snapshot.EnabledUniverseEntryIDs) > 0 {
+		included := make(map[string]bool, len(backup.UniverseEntries))
+		for _, entry := range backup.UniverseEntries {
+			included[entry.ID] = true
+		}
+		filtered := make([]string, 0, len(backup.Snapshot.EnabledUniverseEntryIDs))
+		for _, id := range backup.Snapshot.EnabledUniverseEntryIDs {
+			if included[id] {
+				filtered = append(filtered, id)
+			}
+		}
+		backup.Snapshot.EnabledUniverseEntryIDs = filtered
 	}
 	if project.CoverImagePayload != nil {
 		backup.CoverImageBase64 = *project.CoverImagePayload
@@ -189,7 +208,7 @@ func openEnvelope(data []byte) ([]byte, Envelope, error) {
 	if envelope.Compression != CompressionName {
 		return nil, envelope, fmt.Errorf("不支持的压缩方式：%s", envelope.Compression)
 	}
-	if envelope.Format != ProjectFormat && envelope.Format != FullFormat {
+	if envelope.Format != ProjectFormat && !isFullBackupFormat(envelope.Format) && !strings.HasSuffix(envelope.Format, "-backup") {
 		return nil, envelope, fmt.Errorf("不支持的存档类型：%s", envelope.Format)
 	}
 	compressed, err := base64.StdEncoding.DecodeString(envelope.Payload)
@@ -206,4 +225,8 @@ func openEnvelope(data []byte) ([]byte, Envelope, error) {
 		return nil, envelope, fmt.Errorf("存档载荷解压失败：%w", err)
 	}
 	return plain, envelope, nil
+}
+
+func isFullBackupFormat(format string) bool {
+	return format == FullFormat || strings.HasSuffix(format, "-full-backup")
 }

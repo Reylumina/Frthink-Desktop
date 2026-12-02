@@ -335,9 +335,29 @@ func (a *App) corpusLibraries(c *ui.Context, libraries []models.CorpusLibrary) {
 			a.saveCorpusSettings()
 		}
 	})
+	divider(c)
+	ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+		ui.Text(c, "AI 语料提取").TextColor(p.InkMuted).FontSize(TypeCaptionSize)
+		ui.TextArea(c, &a.corpusExtractDraft).Height(72).
+			Placeholder("粘贴小说片段或样章，按上方筛选规则由 AI 自动摘录原句…")
+		ui.Row(c).FillWidth().Gap(Space2).Children(func() {
+			extractLabel := "AI 提取片段"
+			if a.corpusExtracting {
+				extractLabel = "提取中…"
+			}
+			if secondaryButton(c, extractLabel).Disabled(a.corpusExtracting).Clicked() {
+				a.startCorpusExtract(library.ID, a.corpusExtractDraft)
+			}
+			if a.session != nil {
+				if quietButton(c, "从当前书对话提取").Disabled(a.corpusExtracting).Clicked() {
+					a.startCorpusSessionExtract(library.ID)
+				}
+			}
+		})
+	})
 }
 
-// corpusEntries draws the add row and the entries of the selected library. The add row
+// corpusEntries draws the search filter, add row and the entries of the selected library. The add row
 // and every entry use the same two column widths, so the labels above the first row keep
 // pointing at the fields under them.
 func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, p palette) {
@@ -345,6 +365,16 @@ func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, p p
 		return
 	}
 	library := &a.settings.CorpusLibraries[a.corpusLibrary]
+	if len(library.Entries) > 0 || strings.TrimSpace(a.corpusSearch) != "" {
+		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c, &a.corpusSearch).Placeholder("搜索标题、分类、原句或标签…").Grow(1)
+			if strings.TrimSpace(a.corpusSearch) != "" {
+				if quietButton(c, "清除筛选").Clicked() {
+					a.corpusSearch = ""
+				}
+			}
+		})
+	}
 	ui.Row(c).Gap(Space2).Children(func() {
 		ui.TextInput(c, &a.newCorpusTitle).Placeholder("标题").Width(160)
 		ui.TextInput(c, &a.newCorpusCategory).Placeholder("环境描写").Width(120)
@@ -370,6 +400,9 @@ func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, p p
 	})
 	for i := 0; i < len(library.Entries); i++ {
 		entry := &library.Entries[i]
+		if !corpusEntryMatchesSearch(*entry, a.corpusSearch) {
+			continue
+		}
 		deleted := false
 		// A hairline starts every entry, including the first, so the add row above is not
 		// mistaken for one more entry.
@@ -387,6 +420,9 @@ func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, p p
 				ui.Spacer(c).Grow(1)
 				remove := quietUntilHover(dangerAction(c, "删除"), revealed)
 				if remove.Clicked() {
+					if key := corpusTextKey(entry.Text); key != "" {
+						library.DeletedTextKeys = appendUniqueStrings(library.DeletedTextKeys, key)
+					}
 					library.Entries = append(library.Entries[:i], library.Entries[i+1:]...)
 					a.saveCorpusSettings()
 					deleted = true

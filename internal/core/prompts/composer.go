@@ -72,6 +72,27 @@ func From(world models.WorldBook, manuscript, assistantSupplement string, settin
 	return assembly
 }
 
+// WithSourceDocuments attaches enabled LocalSourceDocuments to the assembly.
+func (a PromptAssembly) WithSourceDocuments(docs []models.LocalSourceDocument) PromptAssembly {
+	for _, doc := range docs {
+		if !doc.EnabledForPrompt {
+			continue
+		}
+		text := strings.TrimSpace(doc.PromptText())
+		if text == "" {
+			continue
+		}
+		name := strings.TrimSpace(doc.Name)
+		if name == "" {
+			name = "本地资料"
+		}
+		a.SourceDocuments = append(a.SourceDocuments, struct{ ID, Name, Content string }{
+			ID: doc.ID, Name: name, Content: text,
+		})
+	}
+	return a
+}
+
 // FromSimple is the world-only mapping used by tests and simple callers.
 func FromSimple(world models.WorldBook, manuscript string) PromptAssembly {
 	return From(world, manuscript, "", models.AppSettings{}, "", nil, FullBodyRange())
@@ -158,6 +179,18 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 				"条目名":  entry.EntryName,
 				"分类":   entry.Category,
 				"原句":   entry.Text,
+			}),
+			HasOwnHeading: true,
+		})
+	}
+	for _, doc := range a.SourceDocuments {
+		blocks = append(blocks, PromptBlock{
+			Key:      "sourceDoc:" + doc.ID,
+			Category: CategoryWorldbook,
+			Title:    doc.Name,
+			Body: Render(WorldbookBlockTemplate, map[string]string{
+				"词条名":  "本地资料 / " + doc.Name,
+				"词条内容": doc.Content,
 			}),
 			HasOwnHeading: true,
 		})

@@ -114,7 +114,7 @@ func Parse(data []byte) ([]Backup, error) {
 	if err != nil {
 		return nil, err
 	}
-	if envelope.Format == FullFormat {
+	if isFullBackupFormat(envelope.Format) {
 		return nil, fmt.Errorf("这是全量备份，请使用全量备份导入")
 	}
 	var payload Payload

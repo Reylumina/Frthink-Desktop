@@ -159,6 +159,24 @@ func (a *App) backupSettingsObject() map[string]any {
 	dict["summaryModel"] = a.settings.SummaryModel
 	dict["owner"] = a.settings.OwnerID
 	dict["corpusEnabled"] = a.settings.CorpusEnabled
+	dict["requireApproval"] = false
+	dict["supportModel"] = ""
+	dict["availableModels"] = []string{}
+	dict["modelCapabilities"] = []any{}
+	dict["composerDraft"] = ""
+	dict["apiConfigured"] = false
+	dict["promptTokens"] = int64(0)
+	dict["completionTokens"] = int64(0)
+	dict["credentials"] = []any{}
+	dict["activeCredentialId"] = ""
+	dict["agents"] = []any{}
+	dict["aiFlavorRulesDraft"] = a.settings.AIFlavorRules
+	dict["promptBlocks"] = []any{}
+	motionFPS := "FPS_60"
+	if !a.settings.LimitAnimationFrameRate {
+		motionFPS = "FPS_120"
+	}
+	dict["motionFrameRate"] = motionFPS
 	dict["writingFontSize"] = int(a.settings.BodyFontSize)
 	dict["readingFontSize"] = int(a.settings.BodyFontSize)
 	dict["primaryModel"] = ""
@@ -170,14 +188,20 @@ func (a *App) backupSettingsObject() map[string]any {
 	dict["maxTokens"] = 4096
 	dict["useStream"] = true
 	if provider != nil {
-		dict["primaryModel"] = provider.ResolvedModel()
-		dict["writingModel"] = provider.ResolvedModel()
+		model := provider.ResolvedModel()
+		dict["primaryModel"] = model
+		dict["writingModel"] = model
 		dict["baseUrl"] = provider.BaseURLForDisplay()
+		dict["apiConfigured"] = provider.BaseURLForDisplay() != "" && model != ""
+		if model != "" {
+			dict["availableModels"] = []string{model}
+		}
 		dict["temperature"] = provider.Temperature
 		dict["maxTokens"] = provider.MaxTokens
 		dict["useStream"] = provider.Stream
 	}
 	if translationProvider != nil {
+		dict["supportModel"] = translationProvider.ResolvedModel()
 		dict["translationModel"] = translationProvider.ResolvedModel()
 	}
 	skills := make([]map[string]any, 0, len(a.settings.Skills))

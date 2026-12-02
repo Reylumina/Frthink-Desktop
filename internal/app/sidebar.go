@@ -201,49 +201,49 @@ func (a *App) sidebarBook(c *ui.Context) {
 		return
 	}
 	total := s.manuscriptOffset() + s.windowUTF16()
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-		ui.Column(c).Gap(2).Children(func() {
-			for _, index := range filtered {
-				chapter := chapters[index]
-				count := total - chapter.Location
-				if index+1 < len(chapters) {
-					count = chapters[index+1].Location - chapter.Location
-				}
-				if count < 0 {
-					count = 0
-				}
-				row := clickableBase(c).Label(chapter.Title).FillWidth().Height(34).Padding(0, Space2).Gap(Space2).
-					Justify(ui.Start).AlignItems(ui.Center).Radius(RadiusTight).Transition(motionPress)
-				if index == active {
-					row.Background(theme.SurfaceHover)
-				} else if row.Hovered() {
-					row.Background(theme.SurfaceHover)
-				}
-				row.Children(func() {
-					color := theme.TextMuted
-					if index == active {
-						color = theme.Text
-					}
-					ui.Text(c, chapter.Title).FontSize(TypeCaptionSize).TextColor(color).MaxLines(1).Grow(1)
-					ui.Text(c, formatCount(count)).FontSize(TypeCaptionSize).TextColor(theme.TextMuted).FontFeatures("tnum")
-				})
-				if row.Clicked() {
-					offsets := s.chapterByteOffsets()
-					if index < len(offsets) {
-						if offsets[index] < 0 {
-							a.Toast("先载入更早的正文页")
-						} else {
-							s.EditorState.Select(offsets[index], offsets[index])
-							if strings.HasPrefix(a.router.Path(), "/write/") {
-								a.router.Push("/read/" + s.Project.ID)
-							}
-							a.Invalidate()
-						}
-					}
-				}
+	s.SidebarChapterList.Key = func(i int) any { return chapters[filtered[i]].ID }
+	s.SidebarChapterList.Label = func(i int) string { return chapters[filtered[i]].Title }
+	scrollFade(ui.List(c, &s.SidebarChapterList, len(filtered), func(i int) {
+		index := filtered[i]
+		chapter := chapters[index]
+		count := total - chapter.Location
+		if index+1 < len(chapters) {
+			count = chapters[index+1].Location - chapter.Location
+		}
+		if count < 0 {
+			count = 0
+		}
+		row := clickableBase(c).Label(chapter.Title).FillWidth().Height(34).Padding(0, Space2).Gap(Space2).
+			Justify(ui.Start).AlignItems(ui.Center).Radius(RadiusTight).Transition(motionPress)
+		if index == active {
+			row.Background(theme.SurfaceHover)
+		} else if row.Hovered() {
+			row.Background(theme.SurfaceHover)
+		}
+		row.Children(func() {
+			color := theme.TextMuted
+			if index == active {
+				color = theme.Text
 			}
+			ui.Text(c, chapter.Title).FontSize(TypeCaptionSize).TextColor(color).MaxLines(1).Grow(1)
+			ui.Text(c, formatCount(count)).FontSize(TypeCaptionSize).TextColor(theme.TextMuted).FontFeatures("tnum")
 		})
-	})
+		if row.Clicked() {
+			s.Payload.ReaderOffset = chapter.Location
+			s.JumpReaderChapter(chapter)
+			offsets := s.chapterByteOffsets()
+			path := a.router.Path()
+			if index < len(offsets) && offsets[index] >= 0 {
+				s.EditorState.Select(offsets[index], offsets[index])
+			} else if strings.HasPrefix(path, "/manuscript/") {
+				a.Toast("先载入更早的正文页")
+			}
+			if strings.HasPrefix(path, "/write/") {
+				a.router.Push("/read/" + s.Project.ID)
+			}
+			a.Invalidate()
+		}
+	}).Scrollbars(false).Grow(1))
 }
 
 func (a *App) sidebarShelf(c *ui.Context) {

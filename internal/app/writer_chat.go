@@ -25,10 +25,35 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 		ui.Column(c).Width(a.chatMeasureFor(c)).FillHeight().MinHeight(0).Children(func() {
 			switch {
 			case len(s.Payload.Messages) == 0:
-				ui.Column(c).Grow(1).Padding(Space6, Space3).Center().Gap(Space2).Children(func() {
-					ui.Text(c, "从这里开始写").FontSize(TypeSubtitleSize).FontWeight(600)
-					ui.Text(c, "把想法发给码字机，它会接着正文往下写。").
-						FontSize(TypeSmallSize).TextColor(theme.TextMuted)
+				p := deskPalette(theme)
+				dy, blur, shadow := elevation(p, 1)
+				ui.Column(c).Grow(1).Padding(Space6, Space3).Center().Children(func() {
+					ui.Column(c).MaxWidth(460).Padding(Space5).Gap(Space3).Radius(RadiusSheet).
+						Background(p.Sheet).Border(1, p.Rule).Shadow(0, dy, blur, 0, shadow).
+						AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(36, 36).Radius(RadiusControl).Background(p.Accent.Alpha(0.12)).Center().Children(func() {
+							ui.Icon(c, iconSpark).Size(18, 18).TextColor(p.Accent)
+						})
+						ui.Text(c, "从这里开始写").FontSize(TypeSubtitleSize).FontWeight(600)
+						ui.Text(c, "把想法发给码字机，它会结合世界观与正文接着往下写。").
+							FontSize(TypeSmallSize).TextColor(p.InkMuted)
+						ui.Row(c).Gap(Space2).Wrap().Justify(ui.Center).Padding(Space1, 0, 0, 0).Children(func() {
+							for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
+								chip := clickableBase(c).Label(prompt).Padding(Space1, Space3).
+									Radius(RadiusPill).Background(p.Field).Border(1, p.Rule).
+									Transition(motionSurface)
+								if chip.Hovered() {
+									chip.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+								}
+								chip.Children(func() {
+									ui.Text(c, prompt).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+								})
+								if chip.Clicked() {
+									s.Draft = prompt
+								}
+							}
+						})
+					})
 				})
 			default:
 				list := ui.List(c, &s.ChatList, len(s.Payload.Messages), func(i int) {
@@ -86,7 +111,7 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 		return
 	}
 	p := deskPalette(c.Theme())
-	dy, blur, shadow := elevation(p, 1)
+	dy, blur, shadow := elevation(p, 2)
 	ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).Padding(Space2, 0, Space4, 0).Children(func() {
 		ui.Spacer(c).Width(chatRailWidth + Space1)
 		ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).Border(1, p.Edge).

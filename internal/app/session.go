@@ -59,9 +59,11 @@ type Session struct {
 
 	ReaderList            ui.ListState
 	ReaderChapterList     ui.ListState
+	SidebarChapterList    ui.ListState
 	ReaderParagraphs      []models.Paragraph
 	ReaderVersion         uint64
 	ReaderPrepared        bool
+	readerJumpPending     bool
 	ReaderQuery           string
 	ReaderMatches         []int
 	ReaderMatch           int

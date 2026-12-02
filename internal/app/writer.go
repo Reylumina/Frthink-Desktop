@@ -382,6 +382,10 @@ func chapterAtCursor(s *Session) (models.Chapter, bool) {
 // the reader: one size, one line height, and a block gap that follows the
 // paragraph setting, so a reply reads like the prose around it.
 func (a *App) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
+	key := fmt.Sprintf("%v|%s|%.1f|%.2f|%.1f", t.Dark, a.settings.ThemeName, a.settings.BodyFontSize, a.settings.ReaderLineHeight, a.settings.ParagraphGap)
+	if a.cachedMDTheme != nil && a.cachedMDKey == key {
+		return a.cachedMDTheme
+	}
 	theme := markdown.DefaultTheme(t)
 	size := float32(a.settings.BodyFontSize)
 	if size < 12 {
@@ -410,6 +414,8 @@ func (a *App) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
 	theme.CodeBlockRadius = 2
 	theme.CodeBlockBackground = t.SurfaceHover
 	theme.CodeBlockBorder = t.Border
+	a.cachedMDKey = key
+	a.cachedMDTheme = theme
 	return theme
 }
 

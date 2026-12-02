@@ -34,6 +34,7 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 			materialRow(c, "人物卡", fmt.Sprintf("%d 张", len(s.Payload.World.Characters)))
 			materialRow(c, "事件卡", fmt.Sprintf("%d 张", len(s.Payload.World.Events)))
 			materialRow(c, "世界书", fmt.Sprintf("%d 条", len(s.Payload.World.WorldbookEntries)))
+			materialRow(c, "本地资料", fmt.Sprintf("%d 份", len(s.Payload.LocalSourceDocuments)))
 			source := s.SourceEditor.String()
 			sourceValue := "未导入"
 			if strings.TrimSpace(source) != "" {

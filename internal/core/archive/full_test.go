@@ -66,3 +66,60 @@ func TestParseFullRejectsProjectArchive(t *testing.T) {
 		t.Fatal("project archive was accepted as a full backup")
 	}
 }
+
+func TestParseFullAcceptsAndroidProjectFormatEnvelope(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	inner := fullPayload{
+		FormatVersion:   PayloadVersion,
+		CreatedAt:       models.Now().UnixMilli(),
+		Settings:        json.RawMessage(`{"globalPreset":"安卓"}`),
+		Projects:        []ProjectBackup{buildProjectBackup(ExportProject{Project: project, Payload: payload, Universe: universe}, models.Now().UnixMilli())},
+		ActiveProjectID: project.ID,
+	}
+	data, err := encodeEnvelope(ProjectFormat, inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := ParseFull(data)
+	if err != nil {
+		t.Fatalf("ParseFull rejected Android full backup with ProjectFormat envelope: %v", err)
+	}
+	if len(full.Projects) != 1 {
+		t.Fatalf("projects = %d", len(full.Projects))
+	}
+}
+
+func TestParseFullAcceptsChapleapFullBackup(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	inner := fullPayload{
+		FormatVersion:   PayloadVersion,
+		CreatedAt:       models.Now().UnixMilli(),
+		Settings:        json.RawMessage(`{"globalPreset":"旧版全量"}`),
+		Projects:        []ProjectBackup{buildProjectBackup(ExportProject{Project: project, Payload: payload, Universe: universe}, models.Now().UnixMilli())},
+		ActiveProjectID: project.ID,
+	}
+	for _, format := range []string{"chapleap-full-backup", "trama-full-backup"} {
+		data, err := encodeEnvelope(format, inner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		full, err := ParseFull(data)
+		if err != nil {
+			t.Fatalf("ParseFull(%s) failed: %v", format, err)
+		}
+		if len(full.Projects) != 1 {
+			t.Fatalf("ParseFull(%s) projects = %d", format, len(full.Projects))
+		}
+	}
+}
+
+func TestExportFiltersDanglingUniverseEntryIDs(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	payload.EnabledUniverseEntryIDs = append(payload.EnabledUniverseEntryIDs, "missing-universe-id")
+	backup := buildProjectBackup(ExportProject{Project: project, Payload: payload, Universe: universe}, models.Now().UnixMilli())
+	for _, id := range backup.Snapshot.EnabledUniverseEntryIDs {
+		if id == "missing-universe-id" {
+			t.Fatalf("dangling universe id leaked into snapshot: %+v", backup.Snapshot.EnabledUniverseEntryIDs)
+		}
+	}
+}

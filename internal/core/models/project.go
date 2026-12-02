@@ -83,31 +83,63 @@ type Chapter struct {
 // DefaultBodyPromptTailCodePoints is the default tail size sent to the model.
 const DefaultBodyPromptTailCodePoints = 5000
 
+// LocalSourceDocument mirrors Android v0.8.213's LocalSourceDocument: an attached
+// local .txt/.md reference file whose enabled slice enters prompt assembly.
+type LocalSourceDocument struct {
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	MediaType            string `json:"mediaType"`
+	Content              string `json:"content"`
+	EnabledForPrompt     bool   `json:"enabledForPrompt"`
+	SendWholeSource      bool   `json:"sendWholeSource"`
+	PromptStartCodePoint int    `json:"promptStartCodePoint"`
+	PromptEndCodePoint   int    `json:"promptEndCodePoint"`
+	ImportedAt           int64  `json:"importedAt"`
+}
+
+// PromptText returns the active slice of Content for prompt injection.
+func (d LocalSourceDocument) PromptText() string {
+	if d.SendWholeSource || d.PromptStartCodePoint < 0 || d.PromptEndCodePoint <= d.PromptStartCodePoint {
+		return d.Content
+	}
+	runes := []rune(d.Content)
+	start := d.PromptStartCodePoint
+	if start >= len(runes) {
+		return ""
+	}
+	end := d.PromptEndCodePoint
+	if end > len(runes) {
+		end = len(runes)
+	}
+	return string(runes[start:end])
+}
+
 // ProjectPayload is everything a book owns besides its identity: the
 // manuscript, chat history, world book and local UI state.
 type ProjectPayload struct {
-	SchemaVersion            int                 `json:"schemaVersion"`
-	Manuscript               string              `json:"manuscript"`
-	Chapters                 []Chapter           `json:"chapters"`
-	Messages                 []ChatMessage       `json:"messages"`
-	World                    WorldBook           `json:"world"`
-	ContinuationAnchor       *int                `json:"continuationAnchor,omitempty"`
-	SceneBoundaryOffset      *int                `json:"sceneBoundaryOffset,omitempty"`
-	BodyPromptSendWhole      bool                `json:"bodyPromptSendWhole"`
-	BodyPromptTailCodePoints int                 `json:"bodyPromptTailCodePoints"`
-	ReaderOffset             int                 `json:"readerOffset"`
-	ReaderBookmarkOffset     int                 `json:"readerBookmarkOffset"`
-	NarrativeSyncOffset      int                 `json:"narrativeSyncOffset"`
-	EnabledUniverseEntryIDs  []string            `json:"enabledUniverseEntryIDs"`
-	ComposerDraft            string              `json:"composerDraft"`
-	DeletedChatMessageIDs    []string            `json:"deletedChatMessageIDs"`
-	RequestSnapshots         []RequestSnapshot   `json:"requestSnapshots"`
-	BodyAppendReceipts       []BodyAppendReceipt `json:"bodyAppendReceipts"`
-	LastBodyAppendUndo       *BodyAppendReceipt  `json:"lastBodyAppendUndo,omitempty"`
-	LastBodyAppendRedo       *BodyAppendReceipt  `json:"lastBodyAppendRedo,omitempty"`
-	GeneratingMessageID      *string             `json:"generatingMessageID,omitempty"`
-	InterruptedMessageIDs    []string            `json:"interruptedMessageIDs,omitempty"`
-	AssistantSupplement      string              `json:"assistantSupplement"`
+	SchemaVersion            int                   `json:"schemaVersion"`
+	Manuscript               string                `json:"manuscript"`
+	Chapters                 []Chapter             `json:"chapters"`
+	Messages                 []ChatMessage         `json:"messages"`
+	World                    WorldBook             `json:"world"`
+	ContinuationAnchor       *int                  `json:"continuationAnchor,omitempty"`
+	SceneBoundaryOffset      *int                  `json:"sceneBoundaryOffset,omitempty"`
+	BodyPromptSendWhole      bool                  `json:"bodyPromptSendWhole"`
+	BodyPromptTailCodePoints int                   `json:"bodyPromptTailCodePoints"`
+	ReaderOffset             int                   `json:"readerOffset"`
+	ReaderBookmarkOffset     int                   `json:"readerBookmarkOffset"`
+	NarrativeSyncOffset      int                   `json:"narrativeSyncOffset"`
+	EnabledUniverseEntryIDs  []string              `json:"enabledUniverseEntryIDs"`
+	LocalSourceDocuments     []LocalSourceDocument `json:"localSourceDocuments,omitempty"`
+	ComposerDraft            string                `json:"composerDraft"`
+	DeletedChatMessageIDs    []string              `json:"deletedChatMessageIDs"`
+	RequestSnapshots         []RequestSnapshot     `json:"requestSnapshots"`
+	BodyAppendReceipts       []BodyAppendReceipt   `json:"bodyAppendReceipts"`
+	LastBodyAppendUndo       *BodyAppendReceipt    `json:"lastBodyAppendUndo,omitempty"`
+	LastBodyAppendRedo       *BodyAppendReceipt    `json:"lastBodyAppendRedo,omitempty"`
+	GeneratingMessageID      *string               `json:"generatingMessageID,omitempty"`
+	InterruptedMessageIDs    []string              `json:"interruptedMessageIDs,omitempty"`
+	AssistantSupplement      string                `json:"assistantSupplement"`
 }
 
 // NewProjectPayload returns a payload with the same defaults as iOS.
@@ -135,6 +167,9 @@ func (p *ProjectPayload) Normalize() {
 	}
 	if p.EnabledUniverseEntryIDs == nil {
 		p.EnabledUniverseEntryIDs = []string{}
+	}
+	if p.LocalSourceDocuments == nil {
+		p.LocalSourceDocuments = []LocalSourceDocument{}
 	}
 	if p.DeletedChatMessageIDs == nil {
 		p.DeletedChatMessageIDs = []string{}

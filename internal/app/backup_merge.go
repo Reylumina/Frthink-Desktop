@@ -172,41 +172,124 @@ func (a *App) backupCorpusNode() any {
 	for _, library := range a.settings.CorpusLibraries {
 		entries := make([]map[string]any, 0, len(library.Entries))
 		for _, entry := range library.Entries {
-			origins := []string{}
-			if entry.Source != "" {
-				origins = append(origins, entry.Source)
+			tags := entry.Tags
+			if tags == nil {
+				tags = []string{}
 			}
+			// Android CorpusOrigin is an object {projectId, messageId, versionId},
+			// never a bare string. Keep source for Desktop/iOS and emit an empty
+			// origins list so kotlinx.serialization decodes cleanly.
 			entries = append(entries, map[string]any{
-				"id": entry.ID, "source": entry.Source, "origins": origins,
+				"id": entry.ID, "source": entry.Source, "origins": []any{},
 				"title": entry.Title, "text": entry.Text, "category": entry.Category,
-				"tags": entry.Tags, "createdAt": 0, "updatedAt": 0,
+				"tags": tags, "createdAt": 0, "updatedAt": 0,
 			})
+		}
+		processed := library.ProcessedKeys
+		if processed == nil {
+			processed = []string{}
+		}
+		deleted := library.DeletedTextKeys
+		if deleted == nil {
+			deleted = []string{}
+		}
+		classified := library.ClassifiedKeys
+		if classified == nil {
+			classified = []string{}
 		}
 		collections = append(collections, map[string]any{
 			"id": library.ID, "name": library.Name, "enabled": library.Enabled,
-			"rules": library.Rules, "processedKeys": library.ProcessedKeys,
-			"deletedTextKeys": library.DeletedTextKeys, "classifiedKeys": library.ClassifiedKeys,
+			"collections": []any{}, "revision": int64(0),
+			"rules": library.Rules, "processedKeys": processed,
+			"deletedTextKeys": deleted, "classifiedKeys": classified,
 			"entries": entries,
 		})
 	}
 	return map[string]any{
 		"id": "desktop-corpus", "name": "本机语料库",
 		"enabled": a.settings.CorpusEnabled, "collections": collections,
+		"revision": int64(0), "rules": "", "entries": []any{},
+		"processedKeys": []string{}, "deletedTextKeys": []string{}, "classifiedKeys": []string{},
 	}
+}
+
+type backupCorpusEntry struct {
+	ID       string   `json:"id"`
+	Source   string   `json:"source"`
+	Title    string   `json:"title"`
+	Text     string   `json:"text"`
+	Category string   `json:"category"`
+	Tags     []string `json:"tags"`
+	Origins  []struct {
+		ProjectID string `json:"projectId"`
+	} `json:"origins"`
+}
+
+type backupCorpusNodeJSON struct {
+	ID              string                 `json:"id"`
+	Name            string                 `json:"name"`
+	Enabled         bool                   `json:"enabled"`
+	Rules           string                 `json:"rules"`
+	ProcessedKeys   []string               `json:"processedKeys"`
+	DeletedTextKeys []string               `json:"deletedTextKeys"`
+	ClassifiedKeys  []string               `json:"classifiedKeys"`
+	Entries         []backupCorpusEntry    `json:"entries"`
+	Collections     []backupCorpusNodeJSON `json:"collections"`
+}
+
+func (n backupCorpusNodeJSON) toLibraries() []models.CorpusLibrary {
+	var out []models.CorpusLibrary
+	if len(n.Entries) > 0 || (len(n.Collections) == 0 && (n.ID != "" || n.Name != "")) {
+		id := strings.TrimSpace(n.ID)
+		if id == "" {
+			id = "imported-corpus"
+		}
+		name := strings.TrimSpace(n.Name)
+		if name == "" {
+			name = "导入语料库"
+		}
+		entries := make([]models.CorpusEntry, 0, len(n.Entries))
+		for _, raw := range n.Entries {
+			source := raw.Source
+			if source == "" && len(raw.Origins) > 0 {
+				source = raw.Origins[0].ProjectID
+			}
+			entries = append(entries, models.CorpusEntry{
+				ID:       raw.ID,
+				Title:    raw.Title,
+				Text:     raw.Text,
+				Category: raw.Category,
+				Tags:     raw.Tags,
+				Source:   source,
+			})
+		}
+		out = append(out, models.CorpusLibrary{
+			ID:              id,
+			Name:            name,
+			Entries:         entries,
+			Enabled:         n.Enabled,
+			Rules:           n.Rules,
+			ProcessedKeys:   n.ProcessedKeys,
+			DeletedTextKeys: n.DeletedTextKeys,
+			ClassifiedKeys:  n.ClassifiedKeys,
+		})
+	}
+	for _, child := range n.Collections {
+		out = append(out, child.toLibraries()...)
+	}
+	return out
 }
 
 func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	var node struct {
-		Enabled     bool                   `json:"enabled"`
-		Collections []models.CorpusLibrary `json:"collections"`
-	}
+	var node backupCorpusNodeJSON
 	if err := json.Unmarshal(raw, &node); err != nil {
 		return fmt.Errorf("corpus: %w", err)
 	}
-	if len(node.Collections) == 0 {
+	libraries := node.toLibraries()
+	if len(libraries) == 0 {
 		return nil
 	}
 	byID := map[string]int{}
@@ -214,9 +297,13 @@ func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 		byID[library.ID] = i
 	}
 	changed := false
-	for _, imported := range node.Collections {
+	for _, imported := range libraries {
 		if imported.ID == "" || len(imported.Entries) == 0 {
 			continue
+		}
+		if imported.Enabled && !a.settings.CorpusEnabled {
+			a.settings.CorpusEnabled = true
+			changed = true
 		}
 		if index, ok := byID[imported.ID]; ok {
 			seen := map[string]bool{}
@@ -315,8 +402,23 @@ func firstProviderID(value any) string {
 // the connection details instead of importing a provider that cannot be called.
 func (a *App) mergeAndroidProviderAliases(local, archived map[string]any) {
 	providers, _ := local["providers"].([]any)
+	baseURL, _ := archived["baseUrl"].(string)
+	primaryModel, _ := archived["primaryModel"].(string)
+	if primaryModel == "" {
+		primaryModel, _ = archived["writingModel"].(string)
+	}
 	if len(providers) == 0 {
-		return
+		if strings.TrimSpace(baseURL) == "" && strings.TrimSpace(primaryModel) == "" {
+			return
+		}
+		id := "android-default"
+		providers = []any{map[string]any{
+			"id":          id,
+			"displayName": "导入配置",
+			"kind":        "OPENAI_COMPATIBLE",
+		}}
+		local["providers"] = providers
+		local["activeProviderID"] = id
 	}
 	activeID, _ := local["activeProviderID"].(string)
 	for i, item := range providers {
@@ -324,11 +426,11 @@ func (a *App) mergeAndroidProviderAliases(local, archived map[string]any) {
 		if !ok || provider["id"] != activeID {
 			continue
 		}
-		if value, ok := archived["baseUrl"].(string); ok && value != "" && emptyString(provider["baseURL"]) {
-			provider["baseURL"] = value
+		if baseURL != "" && emptyString(provider["baseURL"]) {
+			provider["baseURL"] = baseURL
 		}
-		if value, ok := archived["primaryModel"].(string); ok && value != "" && emptyString(provider["model"]) {
-			provider["model"] = value
+		if primaryModel != "" && emptyString(provider["model"]) {
+			provider["model"] = primaryModel
 		}
 		if value, ok := archived["temperature"].(float64); ok && missingOrZero(provider["temperature"]) {
 			provider["temperature"] = value

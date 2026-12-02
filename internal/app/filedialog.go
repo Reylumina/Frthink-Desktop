@@ -26,6 +26,32 @@ func (a *App) showSaveFile(title, defaultName string, exts []string, accept func
 
 func (a *App) showFileDialog(title, mode, defaultName string, exts []string, accept func(string)) {
 	dir := a.lastFileDir
+	if a.window != nil {
+		go func() {
+			path, ok, fallback := showNativeFileDialog(title, mode, dir, defaultName, exts)
+			if fallback {
+				a.Update(func() {
+					a.openInWindowFileDialog(title, mode, dir, defaultName, exts, accept)
+				})
+				return
+			}
+			if !ok {
+				return
+			}
+			a.Update(func() {
+				a.lastFileDir = filepath.Dir(path)
+				if accept != nil {
+					accept(path)
+				}
+				a.Invalidate()
+			})
+		}()
+		return
+	}
+	a.openInWindowFileDialog(title, mode, dir, defaultName, exts, accept)
+}
+
+func (a *App) openInWindowFileDialog(title, mode, dir, defaultName string, exts []string, accept func(string)) {
 	a.fileDialog = fileDialogState{
 		dialog: filedialog.Dialog{
 			Mode:   fileDialogMode(mode),

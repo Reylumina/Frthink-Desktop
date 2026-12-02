@@ -35,8 +35,8 @@ func (a *App) worldPage(c *ui.Context, id string) {
 				a.worldHeader(c, s, narrow, id)
 			})
 		})
-		content := ui.Column(c).Grow(1).FillWidth().Children(func() {
-			ui.Row(c).Grow(1).FillWidth().Width(a.contentWidth(c)).AlignSelf(ui.Center).
+		content := ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			ui.Row(c).Grow(1).MinHeight(0).FillWidth().Width(a.contentWidth(c)).AlignSelf(ui.Center).
 				AlignItems(ui.Stretch).Children(func() {
 				a.worldSectionBody(c, s)
 			})
@@ -115,17 +115,16 @@ func (a *App) worldTabs(c *ui.Context, narrow bool) {
 	if narrow {
 		size = TypeCaptionSize
 	}
-	ui.Row(c).FillWidth().Gap(Space1).AlignItems(ui.Center).Wrap().Children(func() {
+	dy, blur, shadow := elevation(p, 1)
+	ui.Row(c).Padding(3).Gap(Space1).AlignItems(ui.Center).Wrap().
+		Background(p.Field).Border(1, p.Rule).Radius(RadiusControl).Children(func() {
 		for _, section := range worldSections {
 			active := section == a.worldSection
 			tab := clickableBase(c).Label(section).Role(ui.RoleTab).AccessSelected(active).
-				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusPill).
-				Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionHover)
+				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusTight).
+				Background(ui.Transparent).Border(1, ui.Transparent).Transition(motionHover)
 			if active {
-				// The section reads as a chosen pill, not as a tab with a rule under
-				// it: the page keeps one soft shape language instead of mixing
-				// underlines, borders and filled rows.
-				tab.Background(p.Selected)
+				tab.Background(p.Sheet).BorderColor(p.Edge).Shadow(0, dy, blur, 0, shadow)
 			} else if tab.Hovered() {
 				tab.Background(p.Hover)
 			}

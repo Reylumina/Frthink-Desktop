@@ -27,13 +27,19 @@ func (a *App) library(c *ui.Context) {
 		}
 	}
 
-	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().Background(theme.Surface)).Children(func() {
+	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().Background(deskPalette(theme).Paper)).Children(func() {
 		ui.Column(c).Width(a.libraryWidth(c)).AlignSelf(ui.Center).Padding(Space6, 0).Gap(Space5).Children(func() {
+			p := deskPalette(theme)
 			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(Space4).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(Space1).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(Space2).Children(func() {
 					pageTitle(c, title)
-					ui.Text(c, shelfSummary(projects, total)).FontSize(TypeSmallSize).
-						LineHeight(TypeSmallLine).TextColor(theme.TextMuted).MaxLines(1).FontFeatures("tnum")
+					ui.Row(c).Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
+						shelfStatPill(c, p, fmt.Sprintf("%d 本书", len(projects)))
+						shelfStatPill(c, p, fmt.Sprintf("%s 字", formatCount(total)))
+						if len(projects) > 0 {
+							shelfStatPill(c, p, "最近 "+projects[0].UpdatedAt.Format("01-02 15:04"))
+						}
+					})
 				})
 				ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(func() {
 					label := fmt.Sprintf("回收站 %d", trashCount)
@@ -46,6 +52,11 @@ func (a *App) library(c *ui.Context) {
 					if secondaryButton(c, "导入存档").Clicked() {
 						a.ImportArchive()
 					}
+					if !a.showTrash {
+						if primaryButton(c, "新建书项目").Clicked() {
+							a.NewProject("")
+						}
+					}
 				})
 			})
 
@@ -57,7 +68,25 @@ func (a *App) library(c *ui.Context) {
 				a.libraryEmpty(c)
 				return
 			}
-			a.shelfGrid(c, projects)
+			if len(projects) > 2 || strings.TrimSpace(a.librarySearch) != "" {
+				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+					ui.TextInput(c, &a.librarySearch).Placeholder("搜索书名或简介…").Width(280)
+					if strings.TrimSpace(a.librarySearch) != "" {
+						if quietButton(c, "清除").Clicked() {
+							a.librarySearch = ""
+						}
+					}
+				})
+			}
+			filtered := filterShelfProjects(projects, a.librarySearch)
+			if len(filtered) == 0 {
+				ui.Column(c).FillWidth().Padding(Space8, 0).Gap(Space2).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "没有匹配的书项目").FontSize(TypeUISize).FontWeight(600)
+					ui.Text(c, "换个关键词试试，或清除筛选。").FontSize(TypeSmallSize).TextColor(p.InkMuted)
+				})
+				return
+			}
+			a.shelfGrid(c, filtered)
 		})
 	})
 	ui.Modal(c, &a.bookInfoOpen, func() {
@@ -162,22 +191,56 @@ func (a *App) libraryContextMenu(target ui.Element, project models.Project) {
 	})
 }
 
+func shelfStatPill(c *ui.Context, p palette, text string) {
+	ui.Box(c).Padding(2, Space2).Radius(RadiusTight).Background(p.Sheet).Border(1, p.Rule).Children(func() {
+		ui.Text(c, text).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
+			TextColor(p.InkMuted).FontFeatures("tnum").MaxLines(1)
+	})
+}
+
+func filterShelfProjects(projects []models.Project, query string) []models.Project {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return projects
+	}
+	out := make([]models.Project, 0, len(projects))
+	for _, p := range projects {
+		if strings.Contains(strings.ToLower(p.Title), q) ||
+			strings.Contains(strings.ToLower(p.Synopsis), q) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (a *App) libraryCard(c *ui.Context, project models.Project) {
 	p := deskPalette(c.Theme())
+	dy, blur, shadow := elevation(p, 1)
 	// The card is a button so one click opens the book: a row click only reports
 	// inside a list, and a shelf is not a list.
 	card := clickableBase(c).Label(project.Title).Width(shelfCardWidth).
 		Padding(Space3).Gap(Space3).Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).
-		Transition(motionSurface)
+		Shadow(0, dy, blur, 0, shadow).Transition(motionSurface)
 	a.libraryContextMenu(card, project)
-	if card.Hovered() {
-		card.BorderColor(p.Ink.Alpha(0.22)).Translate(0, -2)
+	hovered := card.Hovered()
+	if hovered {
+		dy2, blur2, shadow2 := elevation(p, 2)
+		card.BorderColor(p.Accent.Alpha(0.45)).Shadow(0, dy2, blur2, 0, shadow2).Translate(0, -3)
 	}
 	card.Children(func() {
 		// The card stacks the cover over the title. The old layout kept the button's row
 		// direction, so a 144-DIP cover left the title a sliver beside it.
 		ui.Column(c).FillWidth().Gap(Space2).AlignItems(ui.Start).Children(func() {
-			a.bookCoverWithCaption(c, project, shelfCoverWidth, shelfCoverHeight, false)
+			ui.Box(c).Width(shelfCoverWidth).Height(shelfCoverHeight).Children(func() {
+				a.bookCoverWithCaption(c, project, shelfCoverWidth, shelfCoverHeight, false)
+				if hovered {
+					ui.Box(c).Absolute().Right(Space2).Bottom(Space2).
+						Padding(2, Space2).Radius(RadiusPill).Background(p.Sheet.Alpha(0.92)).
+						Border(1, p.Rule).Children(func() {
+						ui.Text(c, "继续写").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.Accent)
+					})
+				}
+			})
 			ui.Column(c).Width(shelfCoverWidth).Gap(Space1).Children(func() {
 				ui.Text(c, project.Title).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
 					FontWeight(600).TextColor(p.Ink).MaxLines(2)

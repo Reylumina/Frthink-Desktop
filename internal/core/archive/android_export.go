@@ -25,6 +25,10 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 	if summaryHash == "" && len(summaryKeys) > 0 {
 		summaryHash = (models.SummaryKey{}).SourceHash(summaryKeys)
 	}
+	localSources := payload.LocalSourceDocuments
+	if localSources == nil {
+		localSources = []models.LocalSourceDocument{}
+	}
 	snapshot := snapshot{
 		SchemaVersion:            20,
 		AuthoritativeBody:        payload.Manuscript,
@@ -37,7 +41,7 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		CharacterCards:           androidCharacters(world.Characters),
 		Worldbooks:               androidWorldbooks(world.WorldbookEntries),
 		ConversationSummary:      androidSummaryFrom(world, summaryKeys, summaryHash),
-		LocalSourceDocuments:     []any{},
+		LocalSourceDocuments:     localSources,
 		ContinuationAnchorOffset: payload.ContinuationAnchor,
 		BodyPromptSendWhole:      payload.BodyPromptSendWhole,
 		BodyPromptTailCodePoints: payload.BodyPromptTailCodePoints,
@@ -56,30 +60,30 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 }
 
 type snapshot struct {
-	SchemaVersion            int                        `json:"schemaVersion"`
-	AuthoritativeBody        string                     `json:"authoritativeBody"`
-	Manuscript               string                     `json:"manuscript"`
-	Chapters                 []models.Chapter           `json:"chapters"`
-	Messages                 []androidMessage           `json:"messages"`
-	World                    androidWorld               `json:"world"`
-	ProjectAssistantPrompt   string                     `json:"projectAssistantPrompt"`
-	AssistantSupplement      string                     `json:"assistantSupplement,omitempty"`
-	CharacterCards           []androidCharacter         `json:"characterCards"`
-	Worldbooks               []androidWorldbook         `json:"worldbooks"`
-	ConversationSummary      androidSummaryJSON         `json:"conversationSummary"`
-	LocalSourceDocuments     []any                      `json:"localSourceDocuments"`
-	ContinuationAnchorOffset *int                       `json:"continuationAnchorOffset,omitempty"`
-	BodyPromptSendWhole      bool                       `json:"bodyPromptSendWhole"`
-	BodyPromptTailCodePoints int                        `json:"bodyPromptTailCodePoints"`
-	ReaderOffset             int                        `json:"readerOffset"`
-	ReaderBookmarkOffset     int                        `json:"readerBookmarkOffset"`
-	EnabledUniverseEntryIDs  []string                   `json:"enabledUniverseEntryIds"`
-	ComposerDraft            string                     `json:"composerDraft"`
-	DeletedChatMessageIDs    []string                   `json:"deletedChatMessageIds"`
-	RequestSnapshots         []androidRequestSnapshot   `json:"requestSnapshots"`
-	BodyAppendReceipts       []models.BodyAppendReceipt `json:"bodyAppendReceipts"`
-	LastBodyAppendUndo       *models.BodyAppendReceipt  `json:"lastBodyAppendUndo,omitempty"`
-	CharacterGroups          []models.CharacterGroup    `json:"characterGroups"`
+	SchemaVersion            int                          `json:"schemaVersion"`
+	AuthoritativeBody        string                       `json:"authoritativeBody"`
+	Manuscript               string                       `json:"manuscript"`
+	Chapters                 []models.Chapter             `json:"chapters"`
+	Messages                 []androidMessage             `json:"messages"`
+	World                    androidWorld                 `json:"world"`
+	ProjectAssistantPrompt   string                       `json:"projectAssistantPrompt"`
+	AssistantSupplement      string                       `json:"assistantSupplement,omitempty"`
+	CharacterCards           []androidCharacter           `json:"characterCards"`
+	Worldbooks               []androidWorldbook           `json:"worldbooks"`
+	ConversationSummary      androidSummaryJSON           `json:"conversationSummary"`
+	LocalSourceDocuments     []models.LocalSourceDocument `json:"localSourceDocuments"`
+	ContinuationAnchorOffset *int                         `json:"continuationAnchorOffset,omitempty"`
+	BodyPromptSendWhole      bool                         `json:"bodyPromptSendWhole"`
+	BodyPromptTailCodePoints int                          `json:"bodyPromptTailCodePoints"`
+	ReaderOffset             int                          `json:"readerOffset"`
+	ReaderBookmarkOffset     int                          `json:"readerBookmarkOffset"`
+	EnabledUniverseEntryIDs  []string                     `json:"enabledUniverseEntryIds"`
+	ComposerDraft            string                       `json:"composerDraft"`
+	DeletedChatMessageIDs    []string                     `json:"deletedChatMessageIds"`
+	RequestSnapshots         []androidRequestSnapshot     `json:"requestSnapshots"`
+	BodyAppendReceipts       []models.BodyAppendReceipt   `json:"bodyAppendReceipts"`
+	LastBodyAppendUndo       *models.BodyAppendReceipt    `json:"lastBodyAppendUndo,omitempty"`
+	CharacterGroups          []models.CharacterGroup      `json:"characterGroups"`
 }
 
 type androidMessage struct {

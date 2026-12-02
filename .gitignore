@@ -1,6 +1,7 @@
 # Build output
 /frthink
 /frthink.exe
+/dist/
 *.test
 *.test.exe
 

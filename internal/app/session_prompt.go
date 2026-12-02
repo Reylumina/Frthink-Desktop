@@ -22,7 +22,7 @@ func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage
 		s.Project.ID,
 		s.Payload.EnabledUniverseEntryIDs,
 		bodyRange,
-	)
+	).WithSourceDocuments(s.Payload.LocalSourceDocuments)
 	s.lastSourceIDs = assembly.SourceIDs()
 	historyMessages := prompts.LLMMessages(history, models.ReasoningContextNone)
 	if budget.EffectiveInputBudget > 0 {

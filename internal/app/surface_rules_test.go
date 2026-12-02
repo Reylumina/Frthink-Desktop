@@ -38,6 +38,7 @@ func TestPageHeaderActionsShareOneHeight(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	a.router.Replace("/world/" + a.session.Project.ID)
+	a.worldOverviewExpanded = true
 	tt.Frame()
 	settlePage(tt)
 
@@ -65,6 +66,7 @@ func TestWorldAreaCardsNameTheirFieldOnce(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	a.router.Replace("/world/" + a.session.Project.ID)
+	a.worldOverviewExpanded = true
 	tt.Frame()
 	settlePage(tt)
 
@@ -214,6 +216,7 @@ func TestWorldIndexRowsAreFocusableButtons(t *testing.T) {
 	a.worldSection = "人物卡"
 	a.worldCharacter = 1
 	a.router.Replace("/world/" + a.session.Project.ID)
+	a.worldOverviewExpanded = true
 	tt.Frame()
 	settlePage(tt)
 

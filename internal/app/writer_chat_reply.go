@@ -17,43 +17,48 @@ import (
 
 func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMessage) ui.Element {
 	p := deskPalette(c.Theme())
-	row := ui.Column(c).Padding(Space2, 0, Space2, 0).Gap(Space2)
+	row := ui.Column(c).Padding(Space2, 0, Space2, 0)
 	row.Children(func() {
-		// Identity line + optional thinking disclosure sit above the prose so the
-		// reply has a clear visual anchor and reasoning leads into the answer.
-		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-				ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.Accent)
-				ui.Text(c, "码字机").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
-				a.reasoningTrigger(c, message, p)
+		ui.Column(c).FillWidth().Padding(Space3, Space4).Gap(Space2).Radius(RadiusControl).
+			Background(p.Sheet.Alpha(0.78)).Border(1, p.Rule.Alpha(0.75)).Children(func() {
+			// Identity line + optional thinking disclosure sit above the prose so the
+			// reply has a clear visual anchor and reasoning leads into the answer.
+			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+					ui.Box(c).Size(22, 22).Radius(RadiusTight).Background(p.Accent.Alpha(0.12)).Center().Children(func() {
+						ui.Icon(c, iconSpark).Size(13, 13).TextColor(p.Accent)
+					})
+					ui.Text(c, "码字机").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
+					a.reasoningTrigger(c, message, p)
+				})
+				a.reasoningPanel(c, message, p)
+				a.chatBody(c, s, message, p)
 			})
-			a.reasoningPanel(c, message, p)
-			a.chatBody(c, s, message, p)
-		})
-		footer := ui.Row(c).Height(28).AlignItems(ui.Center).Gap(Space2)
-		footer.Children(func() {
-			if message.ContextModeValue() == models.MessageContextSummaryOnly {
-				ui.Text(c, "仅发摘要").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
-			} else if message.ContextModeValue() == models.MessageContextExcluded {
-				ui.Text(c, "不发送").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
-			}
-			if s.isInterrupted(message.ID) {
-				ui.Text(c, "已中断").TextColor(p.Warning).FontSize(TypeCaptionSize)
-			}
-			a.messageTokenLine(c, message, p)
-			if message.HasBranches() && !s.Streaming {
-				a.variantPicker(c, s, message, p)
-			}
-			ui.Spacer(c).Grow(1)
-			if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin()) {
-				return
-			}
-			if strings.TrimSpace(message.Content()) != "" {
-				a.messageIconButton(c, iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
-				a.messageIconButton(c, iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
-				a.messageIconButton(c, iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
-			}
-			a.replyMenuButton(c, s, message)
+			footer := ui.Row(c).Height(28).AlignItems(ui.Center).Gap(Space2)
+			footer.Children(func() {
+				if message.ContextModeValue() == models.MessageContextSummaryOnly {
+					ui.Text(c, "仅发摘要").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+				} else if message.ContextModeValue() == models.MessageContextExcluded {
+					ui.Text(c, "不发送").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+				}
+				if s.isInterrupted(message.ID) {
+					ui.Text(c, "已中断").TextColor(p.Warning).FontSize(TypeCaptionSize)
+				}
+				a.messageTokenLine(c, message, p)
+				if message.HasBranches() && !s.Streaming {
+					a.variantPicker(c, s, message, p)
+				}
+				ui.Spacer(c).Grow(1)
+				if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin()) {
+					return
+				}
+				if strings.TrimSpace(message.Content()) != "" {
+					a.messageIconButton(c, iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
+					a.messageIconButton(c, iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
+					a.messageIconButton(c, iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+				}
+				a.replyMenuButton(c, s, message)
+			})
 		})
 	})
 	return row

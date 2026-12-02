@@ -55,6 +55,7 @@ type PromptAssembly struct {
 	ImitationTemplate           string
 	PlotOutline                 string
 	CorpusEntries               []struct{ LibraryID, LibraryName, EntryID, EntryName, Category, Text string }
+	SourceDocuments             []struct{ ID, Name, Content string }
 	Worldbooks                  []struct{ ID, Name, Content string }
 	Characters                  []models.CharacterCard
 	ConversationSummary         string
@@ -89,6 +90,9 @@ func (a PromptAssembly) SourceIDs() []string {
 	}
 	for _, entry := range a.CorpusEntries {
 		ids = append(ids, "corpus:"+entry.LibraryID+":"+entry.EntryID)
+	}
+	for _, doc := range a.SourceDocuments {
+		ids = append(ids, "sourceDoc:"+doc.ID)
 	}
 	for _, book := range a.Worldbooks {
 		ids = append(ids, "worldbook:"+book.ID)

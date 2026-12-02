@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/models"
 )
 
 // An archive written by the Android client names several fields differently: a skill
@@ -154,5 +155,99 @@ func TestAndroidFullBackupImportsEndToEnd(t *testing.T) {
 	}
 	if stored.Manuscript != "雨落在铁皮屋顶上。" {
 		t.Fatalf("stored manuscript = %q", stored.Manuscript)
+	}
+}
+
+func TestAndroidRootCorpusAndFlatProviderImport(t *testing.T) {
+	a := newTestApp(t)
+	a.settings.Providers = nil
+	a.settings.ActiveProviderID = ""
+
+	rawSettings, err := json.Marshal(map[string]any{
+		"baseUrl":      "https://android.example.com/v1",
+		"primaryModel": "deepseek-chat",
+		"temperature":  0.6,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.mergeBackupSettings(rawSettings); err != nil {
+		t.Fatal(err)
+	}
+	provider := a.settings.ActiveProvider()
+	if provider == nil || provider.BaseURL != "https://android.example.com/v1" || provider.Model != "deepseek-chat" {
+		t.Fatalf("flat provider was not created: %+v", provider)
+	}
+
+	rawCorpus, err := json.Marshal(map[string]any{
+		"id":      "root-lib",
+		"name":    "默认语料",
+		"enabled": true,
+		"entries": []any{
+			map[string]any{
+				"id":       "ce-1",
+				"title":    "雨夜",
+				"text":     "雨线把路灯拉成细碎的针。",
+				"category": "描写",
+				"origins":  []any{map[string]any{"projectId": "book-1", "messageId": "m-1", "versionId": "v-1"}},
+			},
+		},
+		"collections": []any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.mergeBackupCorpus(rawCorpus); err != nil {
+		t.Fatal(err)
+	}
+	if !a.settings.CorpusEnabled || len(a.settings.CorpusLibraries) != 1 {
+		t.Fatalf("root corpus not imported: enabled=%v libs=%+v", a.settings.CorpusEnabled, a.settings.CorpusLibraries)
+	}
+	if got := a.settings.CorpusLibraries[0].Entries[0]; got.Source != "book-1" || got.Text != "雨线把路灯拉成细碎的针。" {
+		t.Fatalf("entry = %+v", got)
+	}
+}
+
+func TestBackupExportMatchesAndroidRequiredFields(t *testing.T) {
+	a := newTestApp(t)
+	a.settings.CorpusEnabled = true
+	a.settings.CorpusLibraries = []models.CorpusLibrary{{
+		ID:      "lib-1",
+		Name:    "描写",
+		Enabled: true,
+		Entries: []models.CorpusEntry{{ID: "e-1", Title: "风", Text: "风从门缝钻进来。", Source: "书A"}},
+	}}
+
+	settingsObj := a.backupSettingsObject()
+	required := []string{
+		"requireApproval", "baseUrl", "primaryModel", "writingModel", "supportModel",
+		"availableModels", "modelCapabilities", "composerDraft", "apiConfigured",
+		"promptTokens", "completionTokens", "credentials", "activeCredentialId",
+		"agents", "skills", "worldbooks", "globalPreset", "aiFlavorRules",
+		"aiFlavorRulesDraft", "promptBlocks", "motionFrameRate", "inputBudgetTokens",
+		"autoConversationSummary", "conversationSummaryThresholdPercent",
+	}
+	for _, key := range required {
+		if _, ok := settingsObj[key]; !ok {
+			t.Fatalf("missing Android required StoredSettings key %q", key)
+		}
+	}
+
+	corpusData, err := json.Marshal(a.backupCorpusNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Collections []struct {
+			Entries []struct {
+				Origins []map[string]any `json:"origins"`
+			} `json:"entries"`
+		} `json:"collections"`
+	}
+	if err := json.Unmarshal(corpusData, &decoded); err != nil {
+		t.Fatalf("corpus origins must be object array, not strings: %v", err)
+	}
+	if len(decoded.Collections) != 1 || len(decoded.Collections[0].Entries) != 1 {
+		t.Fatalf("decoded = %+v", decoded)
 	}
 }

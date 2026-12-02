@@ -147,21 +147,32 @@ type App struct {
 	bookTitleDraft     string
 	bookSynopsisDraft  string
 	bookCoverPayload   string
-	coverCache         map[string]ui.ImageSource
+	coverCache         map[[32]byte]ui.ImageSource
 
-	corpusLibrary     int
-	newCorpusName     string
-	newCorpusTitle    string
-	newCorpusCategory string
-	newCorpusText     string
+	corpusLibrary      int
+	newCorpusName      string
+	newCorpusTitle     string
+	newCorpusCategory  string
+	newCorpusText      string
+	corpusSearch       string
+	corpusExtractDraft string
+	corpusExtracting   bool
+	librarySearch      string
+
+	cachedThemeDark bool
+	cachedThemeName string
+	cachedTheme     *ui.Theme
+	cachedMDKey     string
+	cachedMDTheme   *markdown.Theme
 
 	universeSelected string
 	skillsSelected   string
 
-	worldRefreshing  bool
-	worldRefreshRun  int
-	worldRefresh     string
-	worldRefreshStop context.CancelFunc
+	worldRefreshing       bool
+	worldRefreshRun       int
+	worldRefresh          string
+	worldRefreshStop      context.CancelFunc
+	worldOverviewExpanded bool
 
 	// openRun counts project opens. A load runs its store reads on a goroutine, and
 	// its result is dropped when another open started in between.
@@ -181,7 +192,7 @@ func New(st *store.Store) *App {
 		store:        st,
 		router:       ui.NewRouter("/library"),
 		apiKeys:      map[string]string{},
-		coverCache:   map[string]ui.ImageSource{},
+		coverCache:   map[[32]byte]ui.ImageSource{},
 		worldSection: "故事设定",
 		sidebarWidth: SidebarWidthWide,
 		previewWidth: PreviewWidth,

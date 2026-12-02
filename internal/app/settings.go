@@ -87,24 +87,29 @@ func (a *App) settingsPage(c *ui.Context) {
 // before opening it — the same shape the iOS settings list uses.
 func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
 	p := deskPalette(c.Theme())
+	dy, blur, shadow := elevation(p, 1)
 	for i, label := range settingsTabLabels {
 		index := settingsTab(i)
 		item := clickableBase(c).Label(label).FillWidth().Height(ControlHeightLarge).
 			Padding(0, Space3).Gap(Space3).Justify(ui.Start).AlignItems(ui.Center).
-			Radius(RadiusControl).Transition(motionPress)
+			Radius(RadiusControl).Border(1, ui.Transparent).Transition(motionPress)
 		if index == activeTab {
-			item.Background(p.Selected)
+			item.Background(p.Sheet).BorderColor(p.Edge).Shadow(0, dy, blur, 0, shadow)
 		} else if item.Hovered() {
 			item.Background(p.Hover)
 		}
 		item.Children(func() {
 			color, weight := p.InkMuted, 400
-			iconColor := p.InkTertiary
+			iconColor := p.InkMuted
+			tileBg := p.Field
 			if index == activeTab {
 				color, weight = p.Ink, 600
 				iconColor = p.Accent
+				tileBg = p.Accent.Alpha(0.14)
 			}
-			ui.Icon(c, settingsTabGlyph(index)).Size(16, 16).TextColor(iconColor)
+			ui.Box(c).Size(26, 26).Radius(RadiusTight).Background(tileBg).Center().Children(func() {
+				ui.Icon(c, settingsTabGlyph(index)).Size(14, 14).TextColor(iconColor)
+			})
 			keepOneLine(ui.Text(c, label).FontSize(TypeUISize).FontWeight(weight).TextColor(color).Grow(1).MinWidth(0), label)
 			if detail := a.settingsTabDetail(index); detail != "" {
 				ui.Text(c, detail).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).MaxLines(1)

@@ -27,10 +27,17 @@ func (a *App) applyDesign(c *ui.Context) {
 	case models.ThemeLight:
 		dark = false
 	}
+	if a.cachedTheme != nil && a.cachedThemeDark == dark && a.cachedThemeName == a.settings.ThemeName {
+		c.SetTheme(a.cachedTheme)
+		return
+	}
 	base.Dark = dark
 	design.SetActiveTheme(design.ThemeName(a.settings.ThemeName))
 	p := deskPalette(&base)
 	design.ApplyTheme(&base, p)
+	a.cachedTheme = &base
+	a.cachedThemeDark = dark
+	a.cachedThemeName = a.settings.ThemeName
 	c.SetTheme(&base)
 }
 
@@ -77,9 +84,9 @@ func moduleCard(c *ui.Context, head moduleHead, body func()) {
 // the title sits 4 DIP above its hint, and the body starts 12 DIP below the header.
 func modulePane(c *ui.Context, head moduleHead, body func()) ui.Element {
 	p := deskPalette(c.Theme())
-	return cardMaterial(c).Padding(Space4).Children(func() {
-		ui.Column(c).Gap(Space3).Children(func() {
-			ui.Column(c).Gap(Space1).Children(func() { cardHead(c, p, head) })
+	return cardMaterial(c).MinHeight(0).Padding(Space4).Children(func() {
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(Space3).Children(func() {
+			ui.Column(c).FillWidth().Shrink(0).Gap(Space1).Children(func() { cardHead(c, p, head) })
 			body()
 		})
 	})
