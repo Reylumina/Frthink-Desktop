@@ -217,7 +217,9 @@ func (a *App) settingsBody(c *ui.Context, tab settingsTab, narrow bool) {
 		// before the eye reached the fields.
 		content := ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
 			ui.Column(c).FillWidth().Padding(Space5, 0, Space5, 0).Gap(Space5).Children(func() {
+				a.providerCurrentCard(c)
 				a.providerEditor(c)
+				a.taskModelsCard(c)
 				a.providerBudgets(c)
 			})
 		})

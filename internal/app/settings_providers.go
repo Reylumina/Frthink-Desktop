@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -66,6 +67,74 @@ func (a *App) providerStrip(c *ui.Context) {
 	})
 }
 
+func (a *App) providerCurrentCard(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	active := a.settings.ActiveProvider()
+	title := "尚未选择 AI 服务商"
+	hasKey := false
+	if active != nil {
+		model := active.ResolvedModel()
+		if model == "" {
+			model = "未填写模型"
+		}
+		title = fmt.Sprintf("%s（%s）", active.DisplayTitle(), model)
+		hasKey = strings.TrimSpace(a.providerAPIKey(active)) != ""
+	}
+	moduleCard(c, moduleHead{Title: "当前使用", Actions: func() {
+		if active != nil {
+			if hasKey {
+				statusPill(c, "可用")
+			} else {
+				statusPillIn(c, "缺 Key", p.Warning)
+			}
+			if quietButton(c, "测试连接").Clicked() {
+				a.TestProvider(active)
+			}
+		}
+	}}, func() {
+		ui.Text(c, title).FontSize(TypeUISize).TextColor(p.Ink).MaxLines(1)
+	})
+}
+
+func (a *App) taskModelsCard(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	ids := make([]string, 0, 1+len(a.settings.Providers))
+	ids = append(ids, "")
+	labelFor := func(id string) string {
+		if id == "" {
+			return "跟随当前"
+		}
+		for _, item := range a.settings.Providers {
+			if item.ID == id {
+				if model := item.ResolvedModel(); model != "" {
+					return item.DisplayTitle() + " · " + model
+				}
+				return item.DisplayTitle()
+			}
+		}
+		return "跟随当前"
+	}
+	for _, item := range a.settings.Providers {
+		ids = append(ids, item.ID)
+	}
+	moduleCard(c, moduleHead{Title: "任务模型", Hint: "为不同任务单独指定服务商或模型。"}, func() {
+		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "翻译模型").FontSize(TypeUISize).TextColor(p.Ink).Grow(1)
+			transID := a.settings.TranslationProviderID
+			selectField(c, &transID, ids, labelFor, 240, ControlHeightComfort)
+			if transID != a.settings.TranslationProviderID {
+				a.settings.TranslationProviderID = transID
+				a.scheduleSettingsSave()
+			}
+		})
+		divider(c)
+		ui.Column(c).FillWidth().Gap(Space1).Children(func() {
+			settingLabel(c, "摘要模型")
+			settingTextInput(c, &a.settings.SummaryModel, "摘要模型", "留空则跟随当前模型", false)
+		})
+	})
+}
+
 func (a *App) providerEditor(c *ui.Context) {
 	provider := a.selectedProvider()
 	if provider == nil {
@@ -83,7 +152,7 @@ func (a *App) providerEditor(c *ui.Context) {
 // generation card instead of in the appearance page, where a token ceiling had
 // nothing to do with how the page looks.
 func (a *App) providerBudgets(c *ui.Context) {
-	moduleCard(c, moduleHead{Title: "上下文预算", Hint: "对所有服务商生效。"}, func() {
+	moduleCard(c, moduleHead{Title: "长上下文预算", Hint: "对所有服务商生效。"}, func() {
 		ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
 			settingSlider(c, "输入预算", fmt.Sprintf("%d token", a.settings.InputBudgetTokens), func() {
 				budget := float64(a.settings.InputBudgetTokens)
@@ -100,6 +169,12 @@ func (a *App) providerBudgets(c *ui.Context) {
 				}
 			}).Grow(1)
 		})
+		promptBudget := a.settings.InputBudgetTokens - a.settings.ReservedOutputTokens
+		if promptBudget < 0 {
+			promptBudget = 0
+		}
+		divider(c)
+		settingsValueRow(c, "提示词预算", fmt.Sprintf("%d token", promptBudget))
 	})
 }
 
