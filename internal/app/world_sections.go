@@ -123,17 +123,51 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 				for i := 0; i < len(s.Payload.LocalSourceDocuments); i++ {
 					doc := &s.Payload.LocalSourceDocuments[i]
 					removed := false
-					ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-						if checkBox(c, &doc.EnabledForPrompt, doc.Name).Changed() {
-							s.scheduleSave(a)
-						}
-						ui.Spacer(c).Grow(1)
-						ui.Text(c, formatCount(utf8.RuneCountInString(doc.Content))+" 字").
-							FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
-						if dangerAction(c, "移除").Clicked() {
-							s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments[:i], s.Payload.LocalSourceDocuments[i+1:]...)
-							s.scheduleSave(a)
-							removed = true
+					totalRunes := utf8.RuneCountInString(doc.Content)
+					ui.Column(c).FillWidth().Gap(Space1).Children(func() {
+						ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+							if checkBox(c, &doc.EnabledForPrompt, doc.Name).Changed() {
+								s.scheduleSave(a)
+							}
+							if checkBox(c, &doc.SendWholeSource, "整篇").Changed() {
+								if !doc.SendWholeSource && doc.PromptEndCodePoint <= doc.PromptStartCodePoint {
+									doc.PromptStartCodePoint = 0
+									end := totalRunes
+									if end > 5000 {
+										end = 5000
+									}
+									doc.PromptEndCodePoint = end
+								}
+								s.scheduleSave(a)
+							}
+							ui.Spacer(c).Grow(1)
+							ui.Text(c, formatCount(totalRunes)+" 字").
+								FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+							if dangerAction(c, "移除").Clicked() {
+								s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments[:i], s.Payload.LocalSourceDocuments[i+1:]...)
+								s.scheduleSave(a)
+								removed = true
+							}
+						})
+						if !removed && !doc.SendWholeSource {
+							startStr := strconv.Itoa(max(0, doc.PromptStartCodePoint))
+							endStr := strconv.Itoa(max(0, doc.PromptEndCodePoint))
+							ui.Row(c).FillWidth().Padding(0, 0, Space1, Space5).Gap(Space2).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, "截取字符").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+								if ui.TextInput(c, &startStr).Width(84).Changed() {
+									if v, err := strconv.Atoi(strings.TrimSpace(startStr)); err == nil && v >= 0 {
+										doc.PromptStartCodePoint = v
+										s.scheduleSave(a)
+									}
+								}
+								ui.Text(c, "—").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+								if ui.TextInput(c, &endStr).Width(84).Changed() {
+									if v, err := strconv.Atoi(strings.TrimSpace(endStr)); err == nil && v >= 0 {
+										doc.PromptEndCodePoint = v
+										s.scheduleSave(a)
+									}
+								}
+							})
 						}
 					})
 					if removed {

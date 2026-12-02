@@ -117,6 +117,7 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 		ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).Border(1, p.Edge).
 			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Children(func() {
 			ui.Column(c).FillWidth().Padding(Space3, Space4, Space3, Space4).Gap(Space2).Children(func() {
+				a.composerShortcutStrip(c, s, p)
 				height := float32(64)
 				if narrow {
 					height = 52
@@ -150,6 +151,42 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 			})
 		})
 		ui.Spacer(c).Width(chatRailHitWidth + Space1)
+	})
+}
+
+func (a *App) composerShortcutStrip(c *ui.Context, s *Session, p palette) {
+	hasEnabled := false
+	for _, sc := range a.settings.ChatShortcuts {
+		if sc.Enabled && strings.TrimSpace(sc.Text) != "" {
+			hasEnabled = true
+			break
+		}
+	}
+	if !hasEnabled {
+		return
+	}
+	ui.Row(c).FillWidth().Gap(Space1).Wrap().AlignItems(ui.Center).Children(func() {
+		for _, sc := range a.settings.ChatShortcuts {
+			if !sc.Enabled || strings.TrimSpace(sc.Text) == "" {
+				continue
+			}
+			chip := clickableBase(c).Label(sc.Name).Padding(2, Space2).
+				Radius(RadiusPill).Background(p.Field).Border(1, p.Rule).
+				Transition(motionHover)
+			if chip.Hovered() {
+				chip.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+			}
+			chip.Children(func() {
+				ui.Text(c, sc.Name).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
+			})
+			if chip.Clicked() {
+				if strings.TrimSpace(s.Draft) == "" {
+					s.Draft = sc.Text
+				} else {
+					s.Draft = strings.TrimRight(s.Draft, "\n") + "\n" + sc.Text
+				}
+			}
+		}
 	})
 }
 

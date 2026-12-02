@@ -81,6 +81,15 @@ type CorpusLibrary struct {
 	ProjectID       *string       `json:"projectID,omitempty"`
 }
 
+// ChatShortcut mirrors Android v0.8.213's ChatShortcut: a reusable quick-insert
+// prompt snippet shown in the writer composer.
+type ChatShortcut struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Text    string `json:"text"`
+	Enabled bool   `json:"enabled"`
+}
+
 // AppSettings is the global settings document.
 type AppSettings struct {
 	Providers                []ProviderSetting      `json:"providers"`
@@ -117,17 +126,18 @@ type AppSettings struct {
 	// TrashRetentionDays is how long a trashed book stays restorable. Zero
 	// means the trash is never purged automatically, which is what archives
 	// written before this setting existed keep doing.
-	TrashRetentionDays                  int    `json:"trashRetentionDays"`
-	TokenUsageTotal                     int    `json:"tokenUsageTotal"`
-	TranslationProviderID               string `json:"translationProviderID"`
-	NarrativeSyncProviderID             string `json:"narrativeSyncProviderID,omitempty"`
-	SummaryModel                        string `json:"summaryModel"`
-	WorldBuildInstruction               string `json:"worldBuildInstruction"`
-	PlotOutlineInstruction              string `json:"plotOutlineInstruction"`
-	ImitationInstruction                string `json:"imitationInstruction"`
-	AutoConversationSummary             bool   `json:"autoConversationSummary"`
-	ConversationSummaryThresholdPercent int    `json:"conversationSummaryThresholdPercent"`
-	ExcludeAssistantChatHistory         bool   `json:"excludeAssistantChatHistory"`
+	TrashRetentionDays                  int            `json:"trashRetentionDays"`
+	TokenUsageTotal                     int            `json:"tokenUsageTotal"`
+	TranslationProviderID               string         `json:"translationProviderID"`
+	NarrativeSyncProviderID             string         `json:"narrativeSyncProviderID,omitempty"`
+	SummaryModel                        string         `json:"summaryModel"`
+	WorldBuildInstruction               string         `json:"worldBuildInstruction"`
+	PlotOutlineInstruction              string         `json:"plotOutlineInstruction"`
+	ImitationInstruction                string         `json:"imitationInstruction"`
+	AutoConversationSummary             bool           `json:"autoConversationSummary"`
+	ConversationSummaryThresholdPercent int            `json:"conversationSummaryThresholdPercent"`
+	ExcludeAssistantChatHistory         bool           `json:"excludeAssistantChatHistory"`
+	ChatShortcuts                       []ChatShortcut `json:"chatShortcuts,omitempty"`
 }
 
 // UnmarshalJSON supplies the iOS default for settings documents written
@@ -237,6 +247,9 @@ func (s *AppSettings) Normalize() {
 	}
 	if s.CorpusLibraries == nil {
 		s.CorpusLibraries = []CorpusLibrary{}
+	}
+	if s.ChatShortcuts == nil {
+		s.ChatShortcuts = []ChatShortcut{}
 	}
 	if s.OwnerID == "" {
 		s.OwnerID = NewID()

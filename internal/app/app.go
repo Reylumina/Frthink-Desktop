@@ -157,7 +157,10 @@ type App struct {
 	corpusSearch       string
 	corpusExtractDraft string
 	corpusExtracting   bool
+	newShortcutName    string
+	newShortcutText    string
 	librarySearch      string
+	shelfScroll        ui.ScrollState
 
 	cachedThemeDark bool
 	cachedThemeName string

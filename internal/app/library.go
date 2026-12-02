@@ -27,10 +27,11 @@ func (a *App) library(c *ui.Context) {
 		}
 	}
 
-	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().Background(deskPalette(theme).Paper)).Children(func() {
-		ui.Column(c).Width(a.libraryWidth(c)).AlignSelf(ui.Center).Padding(Space6, 0).Gap(Space5).Children(func() {
+	ui.Column(c).Fill().Background(deskPalette(theme).Paper).Children(func() {
+		ui.Column(c).Width(a.libraryWidth(c)).AlignSelf(ui.Center).FillHeight().MinHeight(0).
+			Padding(Space6, 0, Space4, 0).Gap(Space5).Children(func() {
 			p := deskPalette(theme)
-			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(Space4).Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.End).Gap(Space4).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(Space2).Children(func() {
 					pageTitle(c, title)
 					ui.Row(c).Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
@@ -61,7 +62,9 @@ func (a *App) library(c *ui.Context) {
 			})
 
 			if a.showTrash {
-				a.trashGrid(c, projects)
+				scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0)).Children(func() {
+					a.trashGrid(c, projects)
+				})
 				return
 			}
 			if len(projects) == 0 {
@@ -69,7 +72,7 @@ func (a *App) library(c *ui.Context) {
 				return
 			}
 			if len(projects) > 2 || strings.TrimSpace(a.librarySearch) != "" {
-				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Shrink(0).Gap(Space2).AlignItems(ui.Center).Children(func() {
 					ui.TextInput(c, &a.librarySearch).Placeholder("搜索书名或简介…").Width(280)
 					if strings.TrimSpace(a.librarySearch) != "" {
 						if quietButton(c, "清除").Clicked() {
@@ -113,15 +116,36 @@ func (a *App) shelfRow(c *ui.Context) int {
 // between cards uneven as soon as the last row is short.
 func (a *App) shelfGrid(c *ui.Context, projects []models.Project) {
 	perRow := a.shelfRow(c)
-	ui.Column(c).FillWidth().Gap(Space5).Children(func() {
-		for start := 0; start < len(projects); start += perRow {
-			end := min(start+perRow, len(projects))
-			ui.Row(c).FillWidth().Gap(Space5).AlignItems(ui.Start).Children(func() {
-				for _, project := range projects[start:end] {
-					a.libraryCard(c, project)
-				}
-			})
-		}
+	rowCount := (len(projects) + perRow - 1) / perRow
+	const approxRowHeight float32 = 296 // card (~276 DIP) + Space5 (20 DIP)
+	_, viewH := c.Size()
+	if viewH <= 0 {
+		viewH = 820
+	}
+	scrollY := max(float32(0), a.shelfScroll.Y)
+	firstRow := max(0, int((scrollY-approxRowHeight)/approxRowHeight))
+	lastRow := min(rowCount, int((scrollY+viewH+approxRowHeight)/approxRowHeight)+1)
+	if firstRow > lastRow {
+		firstRow = lastRow
+	}
+	scrollFade(ui.Scroll(c).TrackScroll(&a.shelfScroll).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0)).Children(func() {
+		ui.Column(c).FillWidth().Children(func() {
+			if firstRow > 0 {
+				ui.Box(c).Height(float32(firstRow) * approxRowHeight)
+			}
+			for row := firstRow; row < lastRow; row++ {
+				start := row * perRow
+				end := min(start+perRow, len(projects))
+				ui.Row(c).FillWidth().Padding(0, 0, Space5, 0).Gap(Space5).AlignItems(ui.Start).Children(func() {
+					for _, project := range projects[start:end] {
+						a.libraryCard(c, project)
+					}
+				})
+			}
+			if lastRow < rowCount {
+				ui.Box(c).Height(float32(rowCount-lastRow) * approxRowHeight)
+			}
+		})
 	})
 }
 

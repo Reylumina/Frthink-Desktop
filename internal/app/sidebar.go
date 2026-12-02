@@ -190,11 +190,19 @@ func (a *App) sidebarBook(c *ui.Context) {
 	ui.SearchField(c, &s.ChapterQuery).Placeholder("搜索章节").FillWidth()
 	active := currentChapterIndex(s)
 	query := strings.ToLower(strings.TrimSpace(s.ChapterQuery))
-	filtered := make([]int, 0, len(chapters))
-	for i, chapter := range chapters {
-		if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
-			filtered = append(filtered, i)
+	var filtered []int
+	if s.chapterFiltered != nil && s.chapterFilterQuery == query && s.chapterFilterCount == len(chapters) {
+		filtered = s.chapterFiltered
+	} else {
+		filtered = make([]int, 0, len(chapters))
+		for i, chapter := range chapters {
+			if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
+				filtered = append(filtered, i)
+			}
 		}
+		s.chapterFilterQuery = query
+		s.chapterFilterCount = len(chapters)
+		s.chapterFiltered = filtered
 	}
 	if len(filtered) == 0 {
 		ui.Text(c, "没有匹配的章节").FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(Space2, Space1)

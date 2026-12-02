@@ -44,6 +44,7 @@ func (a *App) settingsWritingOverview(c *ui.Context) {
 				a.streamSettingSwitch(c)
 			})
 			a.conversationSummaryCard(c)
+			a.chatShortcutsCard(c)
 			moduleCard(c, moduleHead{Title: "高级任务模板", Hint: "跨轮生效，可人工修改。"}, func() {
 				a.drillRow(c, "长期规则摘要", a.rulesProjectLabel(), "/materials/rules")
 				divider(c)
@@ -428,8 +429,15 @@ func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, p p
 					deleted = true
 				}
 			})
-			if !deleted && ui.TextArea(c, &entry.Text).Height(80).Changed() {
+			if !deleted && ui.TextArea(c, &entry.Text).Height(80).Clip().Changed() {
 				a.saveCorpusSettings()
+			}
+			if !deleted {
+				tagsDraft := strings.Join(entry.Tags, "，")
+				if ui.TextInput(c, &tagsDraft).Placeholder("标签（逗号分隔，如：夜景，动作）").FillWidth().Changed() {
+					entry.Tags = splitKeys(tagsDraft)
+					a.saveCorpusSettings()
+				}
 			}
 		})
 		if deleted {
@@ -441,4 +449,49 @@ func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, p p
 func (a *App) saveCorpusSettings() {
 	a.settings.Normalize()
 	a.scheduleSettingsSave()
+}
+
+func (a *App) chatShortcutsCard(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	moduleCard(c, moduleHead{Title: "聊天快捷指令", Hint: "在创作输入框上方一键填入常用写作指令。"}, func() {
+		ui.Row(c).FillWidth().Gap(Space2).Children(func() {
+			ui.TextInput(c, &a.newShortcutName).Placeholder("名称（如：续写冲突）").Width(150)
+			ui.TextInput(c, &a.newShortcutText).Placeholder("点击后填入的指令内容").Grow(1)
+			if quietButton(c, "添加").Clicked() {
+				name := strings.TrimSpace(a.newShortcutName)
+				text := strings.TrimSpace(a.newShortcutText)
+				if text == "" {
+					return
+				}
+				if name == "" {
+					name = preview(text, 10)
+				}
+				a.settings.ChatShortcuts = append(a.settings.ChatShortcuts, models.ChatShortcut{
+					ID: models.NewID(), Name: name, Text: text, Enabled: true,
+				})
+				a.newShortcutName = ""
+				a.newShortcutText = ""
+				a.settings.Normalize()
+				a.scheduleSettingsSave()
+			}
+		})
+		for i := 0; i < len(a.settings.ChatShortcuts); i++ {
+			sc := &a.settings.ChatShortcuts[i]
+			removed := false
+			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+				if checkBox(c, &sc.Enabled, sc.Name).Changed() {
+					a.scheduleSettingsSave()
+				}
+				ui.Text(c, preview(sc.Text, 36)).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1).Grow(1)
+				if dangerAction(c, "删除").Clicked() {
+					a.settings.ChatShortcuts = append(a.settings.ChatShortcuts[:i], a.settings.ChatShortcuts[i+1:]...)
+					a.scheduleSettingsSave()
+					removed = true
+				}
+			})
+			if removed {
+				break
+			}
+		}
+	})
 }

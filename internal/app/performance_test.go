@@ -18,17 +18,14 @@ func benchmarkFrame(b *testing.B, route func(string) string) {
 	}
 	app := New(st)
 	tester := ui.NewTester(app.View, 1280, 820)
-	switcher, ok := tester.AccessByRole(ui.RoleMenuButton, bookSwitcherName)
-	if !ok {
-		b.Fatal("the rail has no book switcher")
-	}
-	tester.ClickAt(switcher.Bounds.X+switcher.Bounds.W/2, switcher.Bounds.Y+switcher.Bounds.H/2)
 	tester.Frame()
-	if err := tester.ChooseMenuItem("新建书项目"); err != nil {
-		b.Fatal(err)
+	if app.session == nil {
+		if err := tester.Click("新建书项目"); err != nil {
+			b.Fatalf("create book from shelf: %v", err)
+		}
+		tester.Frame()
 	}
-	tester.Frame()
-	if route != nil {
+	if route != nil && app.session != nil {
 		app.router.Push(route(app.session.Project.ID))
 		tester.Frame()
 	}

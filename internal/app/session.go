@@ -73,6 +73,9 @@ type Session struct {
 	ReaderShowDisplay     bool
 	ReaderShowSearch      bool
 	ChapterQuery          string
+	chapterFilterQuery    string
+	chapterFilterCount    int
+	chapterFiltered       []int
 	windowUnits           int
 	windowUnitsVersion    uint64
 

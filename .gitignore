@@ -5,10 +5,12 @@
 *.test
 *.test.exe
 
-# Local scratch
+# Local scratch and agent configs
 /tmp/
 /internal/app/tmp/
 /design-demos/.edgeprofile/
+/.agents/
+/.claude/
 mygo_windows_*.syso
 .DS_Store
 Thumbs.db
