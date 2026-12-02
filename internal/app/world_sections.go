@@ -1,6 +1,7 @@
 package app
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 
@@ -53,8 +54,12 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 						})
 					})
 					if btn.Clicked() {
-						a.worldSection = tile.tab
-						a.Invalidate()
+						if strings.HasPrefix(tile.tab, "/") {
+							a.router.Push(tile.tab)
+						} else {
+							a.worldSection = tile.tab
+							a.Invalidate()
+						}
 					}
 				}
 			})
@@ -113,7 +118,13 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 						})
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "手动改过的版本会留下旧稿。"}, &world.StyleNotes, 196)
+						moduleCard(c, moduleHead{Title: "文风笔记", Hint: "手动改过的版本会留下旧稿。", Actions: func() {
+							if !a.worldRefreshing && textAction(c, "从正文提炼").Clicked() {
+								a.startWorldRefresh(s)
+							}
+						}}, func() {
+							a.worldAreaField(c, s, "文风笔记", &world.StyleNotes, 196, false)
+						})
 					})
 				})
 				return
@@ -138,7 +149,7 @@ type worldEntityPaneSpec struct {
 	onCreate                              func(name string)
 }
 
-func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec worldEntityPaneSpec) {
+func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec worldEntityPaneSpec, extraAction func()) {
 	filtered := make([]int, 0, spec.count)
 	q := strings.ToLower(strings.TrimSpace(*spec.query))
 	for i := 0; i < spec.count; i++ {
@@ -147,9 +158,21 @@ func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec 
 			filtered = append(filtered, i)
 		}
 	}
+	if a.worldCharSortByNew && spec.title == "人物卡" {
+		sort.SliceStable(filtered, func(i, j int) bool {
+			return s.Payload.World.Characters[filtered[i]].UpdatedAt.After(s.Payload.World.Characters[filtered[j]].UpdatedAt.Time)
+		})
+	} else if spec.title == "人物卡" {
+		sort.SliceStable(filtered, func(i, j int) bool {
+			return s.Payload.World.Characters[filtered[i]].Name < s.Payload.World.Characters[filtered[j]].Name
+		})
+	}
 	spec.list.Key = func(i int) any { id, _, _ := spec.item(filtered[i]); return id }
 	spec.list.Label = func(i int) string { _, name, _ := spec.item(filtered[i]); return name }
 	a.worldIndexPane(c, moduleHead{Title: spec.title, Hint: spec.hint, Actions: func() {
+		if extraAction != nil {
+			extraAction()
+		}
 		if !a.worldRefreshing && textAction(c, spec.refreshLabel).Clicked() {
 			a.startWorldRefresh(s)
 		}
@@ -175,18 +198,26 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 	a.clampIndex(&a.worldCharacter, len(world.Characters))
 	ui.Row(c).Fill().Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
 		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
-			title: "人物卡", hint: "只带上勾选的人物。", refreshLabel: "刷新", searchHint: "搜索人物",
+			title: "人物卡", hint: "只带上勾选的人物。", refreshLabel: "刷新", searchHint: "搜索姓名或别称",
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
 			query: &a.worldCharQuery, draft: &a.newCharacterName, list: &a.worldCharacterList,
 			selected: &a.worldCharacter, count: len(world.Characters),
 			item: func(i int) (string, string, string) {
 				card := world.Characters[i]
-				return card.ID, card.Name, card.Identity
+				return card.ID, card.Name, card.Identity + "\n" + strings.Join(card.Aliases, " ")
 			},
 			onCreate: func(name string) {
 				world.Characters = append(world.Characters, models.NewCharacterCard(name))
 				a.worldCharacter = len(world.Characters) - 1
 			},
+		}, func() {
+			sortLabel := "按姓名"
+			if a.worldCharSortByNew {
+				sortLabel = "最近更新"
+			}
+			if textAction(c, sortLabel).Clicked() {
+				a.worldCharSortByNew = !a.worldCharSortByNew
+			}
 		})
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
@@ -256,7 +287,7 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 				world.Events = append(world.Events, models.NewEventCard(name))
 				a.worldEvent = len(world.Events) - 1
 			},
-		})
+		}, nil)
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldEvent < 0 || a.worldEvent >= len(world.Events) {
