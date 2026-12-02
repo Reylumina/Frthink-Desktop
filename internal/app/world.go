@@ -105,6 +105,7 @@ func (a *App) worldHeader(c *ui.Context, s *Session, narrow bool, id string) {
 			ui.Text(c, a.worldRefresh).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
 				TextColor(p.InkMuted).MaxLines(2)
 		}
+		divider(c)
 	})
 }
 

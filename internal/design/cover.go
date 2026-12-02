@@ -9,6 +9,8 @@ var (
 	CoverInk      = ui.RGBA(255, 248, 243, 0.92)
 	CoverInkMuted = ui.RGBA(255, 248, 243, 0.66)
 	CoverEdge     = ui.RGBA(255, 255, 255, 0.12)
+	CoverSpine    = ui.RGBA(0, 0, 0, 0.16)
+	CoverCrease   = ui.RGBA(255, 255, 255, 0.10)
 )
 
 // The reader can be given a dark page of its own, whatever the app theme is, because a

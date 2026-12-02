@@ -444,7 +444,7 @@ var (
 	iconBook         = icon(`<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16M8 7h8M8 11h6"/>`)
 	iconBookBand     = icon(`<path d="M5 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M9 3v18"/>`)
 	iconBookPages    = icon(`<path d="M4 6a3 3 0 0 1 3-3h13v15H7a3 3 0 0 0-3 3z"/><path d="M4 6v15M9 7h7M9 11h7M9 15h4"/>`)
-	iconBookShelf    = icon(`<path d="M3 4h5v17H3z"/><path d="M9 4h5v17H9z"/><path d="m15.5 5.6 4.6 1.2-3.5 13.6-4.6-1.2z"/>`)
+	iconBookShelf    = icon(`<path d="M3 4h4v16H3z"/><path d="M8.5 4h4v16h-4z"/><path d="m14.8 5.2 3.8-1 3.4 15.2-3.8 1z"/>`)
 	iconPen          = icon(`<path d="m4 20 4.5-1L20 7.5 16.5 4 5 15.5z"/><path d="m14.5 6 3.5 3.5"/>`)
 	iconRead         = icon(`<path d="M3 5.5A2.5 2.5 0 0 1 5.5 3H12v17H5.5A2.5 2.5 0 0 0 3 22.5z"/><path d="M21 5.5A2.5 2.5 0 0 0 18.5 3H12v17h6.5A2.5 2.5 0 0 1 21 22.5z"/>`)
 	iconGlobe        = icon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>`)

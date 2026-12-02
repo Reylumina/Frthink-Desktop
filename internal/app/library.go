@@ -270,13 +270,23 @@ func (a *App) bookCoverWithCaption(c *ui.Context, project models.Project, width,
 		}
 	}
 	from, to := design.CoverGradient(project.ID)
-	ui.Box(c).Width(width).Height(height).Radius(RadiusTight).Background(from).
-		Border(1, design.CoverEdge).Children(func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(max(4, width*0.05)).Background(to)
+	spine := max(4, width*0.06)
+	ui.Box(c).Width(width).Height(height).Radius(RadiusTight).Gradient(to, from, 155).
+		Border(1, design.CoverEdge).Clip().Children(func() {
+		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(spine).Background(design.CoverSpine)
+		ui.Box(c).Absolute().Left(spine).Top(0).Bottom(0).Width(1).Background(design.CoverCrease)
 		ui.Column(c).Fill().Padding(Space2, Space2).Justify(ui.SpaceBetween).Children(func() {
-			mark := width * 0.42
+			mark := min(float32(40), max(float32(18), width*0.30))
 			ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
-				ui.Icon(c, shelfCoverMark(project.ID)).Size(mark, mark).TextColor(design.CoverInk)
+				if width >= 96 {
+					badge := mark * 1.65
+					ui.Box(c).Size(badge, badge).Radius(RadiusPill).
+						Background(design.CoverSpine).Border(1, design.CoverEdge).Center().Children(func() {
+						ui.Icon(c, shelfCoverMark(project.ID)).Size(mark, mark).TextColor(design.CoverInk)
+					})
+				} else {
+					ui.Icon(c, shelfCoverMark(project.ID)).Size(mark, mark).TextColor(design.CoverInk)
+				}
 			})
 			if caption {
 				ui.Text(c, coverCaption(project.Title)).FontSize(TypeCaptionSize).

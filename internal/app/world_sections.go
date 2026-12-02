@@ -16,8 +16,8 @@ import (
 
 func (a *App) worldSetting(c *ui.Context, s *Session) {
 	world := &s.Payload.World
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-		ui.Column(c).Padding(Space6, 0).Gap(Space5).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
+	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space5).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
 			a.worldAreaCard(c, s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 140)
 			a.worldAreaCard(c, s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 100)
 			a.worldAreaCard(c, s, moduleHead{Title: "剧情大纲", Hint: "整本书要走的主线，写到哪儿算哪儿。"}, &world.PlotOutline, 160)
@@ -28,8 +28,8 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 
 func (a *App) worldStyle(c *ui.Context, s *Session) {
 	world := &s.Payload.World
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-		ui.Column(c).Padding(Space6, 0).Gap(Space5).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
+	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space5).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
 			moduleCard(c, moduleHead{Title: "长期规则", Hint: "作者本人守的规矩，随对话慢慢长出来。", Actions: func() {
 				if a.rulesUpdating {
 					if textAction(c, "停止").Clicked() {
@@ -58,7 +58,7 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 	p := deskPalette(theme)
 	world := &s.Payload.World
 	a.clampIndex(&a.worldCharacter, len(world.Characters))
-	ui.Row(c).Fill().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c).Fill().Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
 		a.worldCharacterList.Key = func(i int) any { return world.Characters[i].ID }
 		a.worldCharacterList.Label = func(i int) string { return world.Characters[i].Name }
 		a.worldIndexPane(c, moduleHead{Title: "人物卡", Hint: "只带上勾选的人物。"}, &a.worldCharacterList,
@@ -75,10 +75,12 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 					s.scheduleSave(a)
 				})
 			})
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).Padding(Space6, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
+		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldCharacter < 0 || a.worldCharacter >= len(world.Characters) {
-					ui.Text(c, "还没有人物卡。").TextColor(p.InkMuted)
+					moduleCard(c, moduleHead{Title: "人物卡", Hint: "在左侧输入姓名并点击新建人物。"}, func() {
+						ui.Text(c, "还没有人物卡。").TextColor(p.InkMuted)
+					})
 					return
 				}
 				card := &world.Characters[a.worldCharacter]
@@ -127,7 +129,7 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 	p := deskPalette(theme)
 	world := &s.Payload.World
 	a.clampIndex(&a.worldEvent, len(world.Events))
-	ui.Row(c).Fill().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c).Fill().Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
 		a.worldEventList.Key = func(i int) any { return world.Events[i].ID }
 		a.worldEventList.Label = func(i int) string { return world.Events[i].Title }
 		a.worldIndexPane(c, moduleHead{Title: "事件卡", Hint: "事件会按顺序接进大纲。"}, &a.worldEventList,
@@ -144,10 +146,12 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 					s.scheduleSave(a)
 				})
 			})
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).Padding(Space6, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
+		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldEvent < 0 || a.worldEvent >= len(world.Events) {
-					ui.Text(c, "还没有事件卡。").TextColor(p.InkMuted)
+					moduleCard(c, moduleHead{Title: "事件卡", Hint: "在左侧输入标题并点击新建事件。"}, func() {
+						ui.Text(c, "还没有事件卡。").TextColor(p.InkMuted)
+					})
 					return
 				}
 				event := &world.Events[a.worldEvent]
@@ -183,19 +187,19 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 	p := deskPalette(theme)
 	world := &s.Payload.World
 	a.clampIndex(&a.worldWorldbook, len(world.WorldbookEntries))
-	ui.Row(c).Fill().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c).Fill().Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
 		modulePane(c, moduleHead{Title: "世界书", Hint: "常驻条目每轮带上，关键词条目在正文出现时触发。"}, func() {
 			a.worldWorldbookList.Selected = nil
 			a.worldWorldbookList.Key = func(i int) any { return world.WorldbookEntries[i].ID }
 			a.worldWorldbookList.Label = func(i int) string { return world.WorldbookEntries[i].Title }
-			list := ui.List(c, &a.worldWorldbookList, len(world.WorldbookEntries), func(i int) {
+			list := scrollFade(ui.List(c, &a.worldWorldbookList, len(world.WorldbookEntries), func(i int) {
 				entry := world.WorldbookEntries[i]
 				row := worldIndexRow(c, p, entry.Title, preview(entry.Body, 28), i == a.worldWorldbook)
 				if row.Clicked() {
 					a.worldWorldbook = i
 					a.syncWorldKeys(entry)
 				}
-			}).Grow(1)
+			}).Scrollbars(false).Grow(1))
 			if list.Changed() && a.worldWorldbook >= 0 && a.worldWorldbook < len(world.WorldbookEntries) {
 				a.syncWorldKeys(world.WorldbookEntries[a.worldWorldbook])
 			}
@@ -208,10 +212,12 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 				s.scheduleSave(a)
 			})
 		}).Scrollbars(false).Width(a.indexWidth(c)).FillHeight()
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).Padding(Space6, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
+		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldWorldbook < 0 || a.worldWorldbook >= len(world.WorldbookEntries) {
-					ui.Text(c, "还没有世界书条目。").TextColor(p.InkMuted)
+					moduleCard(c, moduleHead{Title: "世界书", Hint: "在左侧输入标题并点击新建条目。"}, func() {
+						ui.Text(c, "还没有世界书条目。").TextColor(p.InkMuted)
+					})
 					return
 				}
 				entry := &world.WorldbookEntries[a.worldWorldbook]
@@ -302,7 +308,7 @@ func worldIndexRow(c *ui.Context, p palette, name, detail string, selected bool)
 func (a *App) worldIndexPane(c *ui.Context, head moduleHead, list *ui.ListState, count int, row func(i int), create func()) {
 	modulePane(c, head, func() {
 		list.Selected = nil
-		ui.List(c, list, count, row).Scrollbars(false).Grow(1)
+		scrollFade(ui.List(c, list, count, row).Scrollbars(false).Grow(1))
 		create()
 	}).Width(a.indexWidth(c)).FillHeight()
 }
@@ -311,15 +317,17 @@ func (a *App) worldIndexPane(c *ui.Context, head moduleHead, list *ui.ListState,
 // that adds the entry. Characters, events and worldbook entries all need it, and all three
 // used to spell it out.
 func (a *App) worldCreateRow(c *ui.Context, draft *string, placeholder, action, fallback string, create func(name string)) {
-	ui.TextInput(c, draft).Placeholder(placeholder)
-	if quietButton(c, action).Clicked() {
-		name := strings.TrimSpace(*draft)
-		if name == "" {
-			name = fallback
+	ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c, draft).Placeholder(placeholder).Grow(1)
+		if quietButton(c, action).Clicked() {
+			name := strings.TrimSpace(*draft)
+			if name == "" {
+				name = fallback
+			}
+			create(name)
+			*draft = ""
 		}
-		create(name)
-		*draft = ""
-	}
+	})
 }
 
 func (a *App) worldArea(c *ui.Context, s *Session, label string, value *string, height float32) {

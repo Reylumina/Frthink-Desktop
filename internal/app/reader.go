@@ -18,20 +18,28 @@ func (a *App) readerPage(c *ui.Context, id string) {
 	}
 	s.SyncReader(a)
 	p := deskPalette(c.Theme())
-	// The reading page is the same white sheet as the manuscript, so a chapter
-	// looks the same whether it is being written or read.
+	// The reading page is a raised white sheet over the desk paper, matching
+	// the manuscript desk while giving the prose clear visual framing.
 	paper := p.Sheet
+	dy, blur, shadow := elevation(p, 1)
 	narrow := isNarrow(c) || a.pageWidth(c) < 700
 	top := s.readerTopOffset()
 
-	ui.Column(c).Fill().Background(p.Sheet).Children(func() {
+	ui.Column(c).Fill().Background(p.Paper).Children(func() {
 		a.readerToolbar(c, s, narrow, top, id)
 		if narrow && s.ReaderShowChapters {
-			a.readerChapters(c, s, top, true)
+			ui.Column(c).FillWidth().Padding(Space2, Space4, 0, Space4).Children(func() {
+				a.readerChapters(c, s, top, true)
+			})
 		}
-		ui.Row(c).Grow(1).FillWidth().Padding(Space5, Space4, Space6, Space4).Justify(ui.Center).
-			AlignItems(ui.Stretch).Background(paper).Children(func() {
-			card := ui.Column(c).Width(a.readerSurfaceWidth(c)).FillHeight().Background(paper)
+		ui.Row(c).Grow(1).FillWidth().Padding(Space4, Space4, Space5, Space4).Gap(Space4).Justify(ui.Center).
+			AlignItems(ui.Stretch).Children(func() {
+			if !narrow && s.ReaderShowChapters {
+				a.readerChapters(c, s, top, false)
+			}
+			card := ui.Column(c).Width(a.readerSurfaceWidth(c)).FillHeight().Background(paper).
+				Border(1, p.Rule).Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).
+				Padding(Space5, Space4).Clip()
 			card.Children(func() {
 				a.readerText(c, s, narrow)
 			})
@@ -48,15 +56,17 @@ func (a *App) readerToolbar(c *ui.Context, s *Session, narrow bool, top int, id 
 	// The toolbar is drawn inside the reading measure, so the tabs start where the
 	// prose starts and the search field and actions end where it ends. A bar across
 	// the whole window put them a screen away from the text they act on.
-	ui.Column(c).FillWidth().Padding(Space4, Space4, Space2, Space4).Gap(Space2).Children(func() {
+	ui.Column(c).FillWidth().Background(p.Sheet).Padding(Space3, Space4, 0, Space4).Gap(Space2).Children(func() {
 		ui.Row(c).FillWidth().Width(a.readerBandWidth(c, narrow)).AlignSelf(ui.Center).
 			Gap(Space2).AlignItems(ui.Center).Wrap().Children(func() {
 			a.readerModeTabs(c, s, 0)
 			ui.Spacer(c).Grow(1)
-			if narrow {
-				if quietButton(c, "目录").Clicked() {
-					s.ReaderShowChapters = !s.ReaderShowChapters
-				}
+			tocBtn := quietButton(c, "目录")
+			if s.ReaderShowChapters {
+				tocBtn.Background(p.Selected).BorderColor(p.Edge)
+			}
+			if tocBtn.Clicked() {
+				s.ReaderShowChapters = !s.ReaderShowChapters
 			}
 			field := ui.SearchField(c, &s.ReaderQuery).Placeholder("搜索正文")
 			if narrow {
@@ -89,6 +99,7 @@ func (a *App) readerToolbar(c *ui.Context, s *Session, narrow bool, top int, id 
 				a.router.Push("/write/" + id)
 			}
 		})
+		divider(c)
 	})
 }
 
@@ -124,9 +135,10 @@ func (a *App) readerModeTabs(c *ui.Context, s *Session, current int) {
 
 func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 	p := deskPalette(c.Theme())
+	dy, blur, shadow := elevation(p, 1)
 	currentChapter := s.ReaderChapterAt(top)
-	column := ui.Column(c).Gap(Space1).Background(p.Sheet).Padding(Space3).
-		Border(1, p.Rule)
+	column := ui.Column(c).Gap(Space2).Background(p.Sheet).Padding(Space3).
+		Border(1, p.Rule).Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow)
 	if compact {
 		column.FillWidth().Height(170)
 	} else {
@@ -136,10 +148,10 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 		ui.Text(c, "目录").TextColor(p.InkTertiary).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine)
 		s.ReaderChapterList.Key = func(i int) any { return s.Payload.Chapters[i].ID }
 		s.ReaderChapterList.Label = func(i int) string { return s.Payload.Chapters[i].Title }
-		ui.List(c, &s.ReaderChapterList, len(s.Payload.Chapters), func(i int) {
+		scrollFade(ui.List(c, &s.ReaderChapterList, len(s.Payload.Chapters), func(i int) {
 			chapter := s.Payload.Chapters[i]
 			current := currentChapter != nil && currentChapter.ID == chapter.ID
-			row := clickableBase(c).Label(chapter.Title).FillWidth().Padding(Space1, 0).
+			row := clickableBase(c).Label(chapter.Title).FillWidth().Padding(Space1, Space2).
 				Radius(RadiusTight).Transition(motionSurface).AccessSelected(current)
 			if current {
 				row.Background(p.Selected)
@@ -158,7 +170,7 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 			if row.Clicked() {
 				s.JumpReaderChapter(chapter)
 			}
-		}).Scrollbars(false).Grow(1)
+		}).Scrollbars(false).Grow(1))
 	})
 }
 
