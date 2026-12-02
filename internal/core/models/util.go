@@ -1,0 +1,98 @@
+// Package models holds the value types shared by the desktop port.
+//
+// Field names and JSON tags mirror the Swift models in Frthink-iOS so that a
+// project directory or a .frthink archive can move between the two apps.
+package models
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Date is a JSON date in the format Swift's ISO8601 encoder writes:
+// 2006-01-02T15:04:05Z, without fractional seconds. Keeping the exact shape
+// matters because iOS decodes local project files with
+// JSONDecoder.DateDecodingStrategy.iso8601, which rejects a fraction.
+type Date struct {
+	time.Time
+}
+
+// Now returns the current time as a Date.
+func Now() Date { return Date{Time: time.Now()} }
+
+// DateFromMillis converts epoch milliseconds to a Date.
+func DateFromMillis(ms int64) Date {
+	return Date{Time: time.UnixMilli(ms)}
+}
+
+// Millis returns the epoch milliseconds of the date.
+func (d Date) Millis() int64 { return d.Time.UnixMilli() }
+
+// IsZero reports whether the date is unset.
+func (d Date) IsZero() bool { return d.Time.IsZero() }
+
+// MarshalJSON writes an ISO 8601 timestamp without fractional seconds.
+func (d Date) MarshalJSON() ([]byte, error) {
+	return json.Marshal(d.Time.UTC().Format("2006-01-02T15:04:05Z"))
+}
+
+// UnmarshalJSON accepts RFC 3339 with or without fractional seconds.
+func (d *Date) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for _, layout := range []string{
+		"2006-01-02T15:04:05Z07:00",
+		"2006-01-02T15:04:05.999999999Z07:00",
+		"2006-01-02T15:04:05Z",
+	} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			d.Time = t
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid date %q", raw)
+}
+
+// NewID returns a random UUID v4 string.
+func NewID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	var out [36]byte
+	hex.Encode(out[0:8], b[0:4])
+	out[8] = '-'
+	hex.Encode(out[9:13], b[4:6])
+	out[13] = '-'
+	hex.Encode(out[14:18], b[6:8])
+	out[18] = '-'
+	hex.Encode(out[19:23], b[8:10])
+	out[23] = '-'
+	hex.Encode(out[24:36], b[10:16])
+	return string(out[:])
+}
+
+// SingleLine collapses newlines into the Chinese semicolon, as P11 requires
+// for character fields that must stay on one line.
+func SingleLine(text string) string {
+	if !strings.ContainsAny(text, "\r\n") {
+		return text
+	}
+	parts := strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' })
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return strings.Join(out, "；")
+}

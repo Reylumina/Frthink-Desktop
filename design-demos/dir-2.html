@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Frthink · Proof</title>
+<style>
+  :root{
+    --bg:#f3f5f7; --paper:#fff; --ink:#12161b; --muted:#5f6872; --faint:#616b75;
+    --line:#d9dee4; --line-dark:#aeb7c2; --cobalt:#1e4ed8; --cobalt-soft:#edf1ff;
+    --red:#b23b34;
+    --sans:"Noto Sans SC","Segoe UI",Arial,sans-serif;
+    --serif:"Noto Serif SC","Songti SC",Georgia,serif;
+    --mono:"Cascadia Mono","SFMono-Regular",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{width:100%;height:100%;margin:0;overflow:hidden}
+  body{background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+  .app{height:100%;display:grid;grid-template-rows:70px 1fr;grid-template-columns:232px 1fr}
+  .top{
+    grid-column:1/-1;display:flex;align-items:center;gap:26px;padding:0 28px;
+    background:var(--paper);border-bottom:2px solid var(--ink);
+  }
+  .wordmark{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:700;letter-spacing:.19em}
+  .wordmark i{width:9px;height:9px;background:var(--cobalt);display:block}
+  .crumb{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:10.5px;letter-spacing:.02em}
+  .crumb b{color:var(--ink);font-weight:500}
+  .crumb i{width:1px;height:12px;background:var(--line)}
+  .top-right{margin-left:auto;display:flex;align-items:center;gap:20px}
+  .save{display:flex;align-items:center;gap:6px;color:var(--muted);font:9.5px var(--mono);letter-spacing:.04em}
+  .save i{width:5px;height:5px;border-radius:50%;background:var(--cobalt)}
+  .top-action{border:0;background:none;color:var(--muted);font:10px var(--sans);cursor:pointer;padding:5px 0}
+  .top-action:hover{color:var(--ink)}
+  .top-action.solid{background:var(--cobalt);color:#fff;padding:7px 11px;font-size:10px}
+  aside{
+    background:var(--paper);border-right:1px solid var(--line);
+    padding:24px 18px 16px;display:flex;flex-direction:column;min-height:0;
+  }
+  .shelf-label{display:flex;align-items:center;gap:8px;color:var(--faint);font:9px var(--sans);letter-spacing:.15em}
+  .shelf-label:after{content:"";height:1px;flex:1;background:var(--line)}
+  .new{
+    display:flex;align-items:center;gap:7px;width:100%;margin:10px 0 22px;padding:9px 0;
+    border:0;border-bottom:1px solid var(--line);background:none;color:var(--cobalt);
+    font:10.5px var(--sans);cursor:pointer;text-align:left;
+  }
+  .new span{font-size:14px}
+  .books{display:flex;flex-direction:column;gap:0;min-height:0}
+  .book{
+    position:relative;display:block;width:100%;padding:11px 9px 11px 12px;
+    border:0;border-bottom:1px solid #edf0f3;background:none;color:var(--muted);text-align:left;cursor:pointer;
+    transition:background .14s ease,color .14s ease;
+  }
+  .book:before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:transparent}
+  .book b{display:block;font-size:12px;font-weight:500;letter-spacing:.01em}
+  .book small{display:block;margin-top:4px;color:var(--faint);font:9px var(--mono)}
+  .book:hover{background:#f7f9fb;color:var(--ink)}
+  .book.active{background:var(--cobalt-soft);color:var(--ink)}
+  .book.active:before{background:var(--cobalt)}
+  .book.active b{color:var(--cobalt)}
+  .aside-spacer{flex:1}
+  .desk-title{color:var(--faint);font:9px var(--sans);letter-spacing:.15em;margin-bottom:7px}
+  .nav{
+    display:flex;align-items:center;gap:9px;width:100%;padding:7px 0;
+    border:0;background:none;color:var(--muted);font:10px var(--sans);text-align:left;cursor:pointer;
+  }
+  .nav b{font-weight:400}
+  .nav:hover{color:var(--ink)}
+  .nav.active{color:var(--cobalt);font-weight:600}
+  .nav.active:before{content:"";width:4px;height:4px;background:var(--cobalt);border-radius:50%}
+  .nav:not(.active):before{content:"";width:4px;height:4px;background:var(--line-dark);border-radius:50%}
+  .rail-foot{border-top:1px solid var(--line);margin-top:12px;padding-top:11px;color:var(--faint);font:8.5px var(--mono);letter-spacing:.03em}
+  main{min-width:0;display:flex;min-height:0}
+  .manuscript{flex:1;min-width:0;background:var(--bg);overflow:hidden;padding:34px 44px}
+  .sheet{
+    width:min(760px,100%);height:100%;margin:0 auto;background:var(--paper);
+    border:1px solid var(--line);padding:42px 54px 30px;display:flex;flex-direction:column;
+  }
+  .chapter{display:flex;gap:18px;align-items:flex-start;border-bottom:1px solid var(--line);padding-bottom:20px}
+  .chapter-no{font:400 64px/0.9 var(--mono);letter-spacing:-.08em;color:var(--cobalt)}
+  .chapter-copy{padding-top:2px}
+  .chapter-copy small{display:block;color:var(--muted);font:9px var(--sans);letter-spacing:.12em;margin-bottom:5px}
+  h1{font:500 30px/1.25 var(--sans);letter-spacing:-.045em;margin:0}
+  .body{font-family:var(--serif);font-size:17px;line-height:1.95;letter-spacing:.035em;color:#242b33;margin-top:22px}
+  .body p{margin:0 0 15px}
+  .body p:first-child{font-size:19.5px;color:var(--ink);margin-bottom:18px}
+  .quote{margin:13px 0 14px 22px;padding:9px 0 9px 16px;border-left:2px solid var(--cobalt);color:var(--muted);font-size:14.5px;line-height:1.85}
+  .sheet-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:12px;color:var(--faint);font:9px var(--mono)}
+  .sheet-foot b{color:var(--cobalt);font-weight:500}
+  .proof{width:380px;flex:0 0 380px;background:var(--paper);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+  .proof-head{height:58px;flex:0 0 58px;padding:0 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:9px}
+  .proof-head b{font-size:12px;font-weight:600;letter-spacing:.02em}
+  .proof-head span{margin-left:auto;color:var(--faint);font:8px var(--mono);letter-spacing:.06em}
+  .proof-body{flex:1;min-height:0;overflow:hidden;padding:18px 20px;display:flex;flex-direction:column}
+  .msg{padding:15px 0;border-bottom:1px solid var(--line)}
+  .msg:first-child{padding-top:3px}
+  .meta{display:flex;align-items:center;gap:7px;margin-bottom:8px;color:var(--faint);font:8.5px var(--mono);letter-spacing:.08em}
+  .meta i{width:14px;height:1px;background:var(--cobalt)}
+  .msg.author .meta i{background:var(--line-dark)}
+  .msg p{margin:0;font-size:12.5px;line-height:1.75;color:#303842}
+  .msg.ai p{font-family:var(--serif);font-size:13.5px;line-height:1.9}
+  .msg-author{padding:10px 12px;background:#f7f8fa;border-left:2px solid var(--line-dark);color:var(--ink)}
+  .msg-actions{display:flex;gap:12px;margin-top:10px;color:var(--faint);font:8.5px var(--sans)}
+  .msg-actions span{cursor:pointer}
+  .msg-actions span:hover{color:var(--cobalt)}
+  .choices{margin-top:auto;padding-top:6px}
+  .choices-title{display:flex;align-items:center;gap:8px;color:var(--cobalt);font:9px var(--sans);letter-spacing:.12em;margin-bottom:4px}
+  .choices-title:after{content:"";height:1px;flex:1;background:var(--line)}
+  .choice{display:grid;grid-template-columns:24px 1fr;gap:8px;width:100%;padding:9px 0;border:0;border-bottom:1px solid var(--line);background:none;color:var(--muted);font:11.5px/1.6 var(--sans);text-align:left;cursor:pointer}
+  .choice em{font:8.5px var(--mono);color:var(--cobalt);font-style:normal;padding-top:1px}
+  .choice:hover{color:var(--ink);padding-left:3px}
+  .choice:hover em{background:var(--cobalt);color:#fff}
+  .composer{border-top:1px solid var(--line);padding:14px 20px 18px;background:#fbfcfd}
+  .composer textarea{display:block;width:100%;height:56px;resize:none;border:1px solid var(--line);background:var(--paper);padding:9px 10px;color:var(--ink);font:11.5px/1.65 var(--sans);outline:none}
+  .composer textarea:focus{border-color:var(--cobalt)}
+  .composer-row{display:flex;align-items:center;margin-top:9px;color:var(--faint);font:8.5px var(--mono)}
+  .send{margin-left:auto;border:0;background:var(--cobalt);color:#fff;padding:7px 12px;font:10px var(--sans);cursor:pointer}
+  .send:hover{background:#173cb2}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="wordmark"><i></i>FRTHINK</div>
+    <div class="crumb"><span>书架</span><i></i><b>雾港旧事</b><i></i><span>第三章</span></div>
+    <div class="top-right">
+      <div class="save"><i></i>已保存 21:04</div>
+      <button class="top-action">导出</button>
+      <button class="top-action solid">接下来</button>
+    </div>
+  </div>
+  <aside>
+    <div class="shelf-label">书架 · 03</div>
+    <button class="new"><span>＋</span> 新建书项目</button>
+    <div class="books">
+      <button class="book active"><b>雾港旧事</b><small>5,240 字 / 第三章</small></button>
+      <button class="book"><b>潮汐表</b><small>1,820 字 / 草稿</small></button>
+      <button class="book"><b>北门以外</b><small>分支 / 霜降</small></button>
+    </div>
+    <div class="aside-spacer"></div>
+    <div class="desk-title">书桌</div>
+    <button class="nav active"><b>写作</b></button>
+    <button class="nav"><b>阅读</b></button>
+    <button class="nav"><b>翻译</b></button>
+    <button class="nav"><b>世界书</b></button>
+    <button class="nav"><b>叙事</b></button>
+    <button class="nav"><b>设置</b></button>
+    <div class="rail-foot">LOCAL / 21:04</div>
+  </aside>
+  <main>
+    <section class="manuscript">
+      <article class="sheet">
+        <div class="chapter">
+          <div class="chapter-no">03</div>
+          <div class="chapter-copy"><small>本章 / 灯与钥匙</small><h1>雨把旧城压低</h1></div>
+        </div>
+        <div class="body">
+          <p>雨落在旧城的铁皮屋顶上。林昭把灯芯压低，听见门外有人停下。</p>
+          <p>他没有回头，只把桌上的铜钥匙收进掌心。</p>
+          <p>“谁？”他问。</p>
+          <p>没有人应。檐下的水一滴一滴落在石阶上，像有人用指节，轻轻敲着门。</p>
+          <div class="quote">门外的脚步停了一息，又远了。灯罩里的火苗晃了一下，像有人隔着雾，轻轻吹了口气。</div>
+          <p>他想起傍晚那个女人说的话：今夜不要点灯。</p>
+          <p>可灯已经亮了。</p>
+        </div>
+        <div class="sheet-foot"><span>雾港旧事 / 第三章</span><span><b>03</b> — 5,240 字</span></div>
+      </article>
+    </section>
+    <section class="proof">
+      <div class="proof-head"><b>共笔</b><span>校样 / DEEPSEEK</span></div>
+      <div class="proof-body">
+        <div class="msg author">
+          <div class="meta"><i></i>作者 / 02</div>
+          <div class="msg-author">这段雨夜有点吵，压住声音，只留灯和钥匙。</div>
+        </div>
+        <div class="msg ai">
+          <div class="meta"><i></i>FRTHINK / 03</div>
+          <p>雨声退到屋檐外。林昭把灯芯压低，门外的脚步停了一息，又远了。铜钥匙在掌心发热，像一小块被雨泡过的炭。</p>
+          <div class="msg-actions"><span>插入正文</span><span>重写</span><span>删除</span></div>
+        </div>
+        <div class="choices">
+          <div class="choices-title">接下来的几种走法</div>
+          <button class="choice"><em>01</em>让门外的人进来</button>
+          <button class="choice"><em>02</em>吹灭灯，站在门后</button>
+          <button class="choice"><em>03</em>隔着门问他是谁</button>
+        </div>
+      </div>
+      <div class="composer">
+        <textarea>把灯交出去，但先不要开门。</textarea>
+        <div class="composer-row"><span>CMD / CTRL + ENTER</span><button class="send">发送 →</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

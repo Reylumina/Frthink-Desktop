@@ -1,0 +1,20 @@
+# Build output
+/frthink
+/frthink.exe
+*.test
+*.test.exe
+
+# Local scratch
+/tmp/
+/internal/app/tmp/
+/design-demos/.edgeprofile/
+mygo_windows_*.syso
+.DS_Store
+Thumbs.db
+
+# The setup program's embedded application binary, written by
+# scripts/build-installer.ps1. Its README stays in the tree.
+/cmd/installer/payload/app.exe
+
+# Exported books
+*.frthink

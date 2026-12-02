@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>静纸 · 方向初稿</title>
+<style>
+  :root{
+    --page:#FCF7EE; --sheet:#FFFFFF; --ink:#241C15; --muted:#54473A; --tert:#7C6B57;
+    --rule:#E6DAC8; --accent:#B8502C; --sel:#F1E6D3;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#DED8CE;font-family:system-ui,"Segoe UI Variable Text","Microsoft YaHei UI",sans-serif;color:var(--ink)}
+  .window{width:1440px;height:900px;margin:0 auto;background:var(--page);display:flex;flex-direction:column;overflow:hidden}
+  .bar{height:52px;display:flex;align-items:center;gap:12px;padding:0 22px;color:var(--muted);font-size:14px;flex:none}
+  .dot{width:10px;height:10px;border-radius:3px;background:var(--accent)}
+  .tabs{margin-left:auto;display:flex;gap:4px}
+  .tabs button{border:0;background:transparent;color:var(--tert);font:inherit;font-size:14px;padding:8px 16px;border-radius:999px;cursor:pointer}
+  .tabs button.on{background:var(--sel);color:var(--ink);font-weight:600}
+  .body{flex:1;display:flex;overflow:hidden}
+  /* rail */
+  .rail{width:248px;flex:none;padding:10px 20px 22px;display:flex;flex-direction:column;gap:2px}
+  .bk{display:flex;gap:12px;align-items:center;padding:10px 8px 22px}
+  .cover{width:26px;height:34px;border-radius:3px;background:linear-gradient(160deg,#B8502C,#DB9A73)}
+  .bk b{font-size:15px;font-weight:600;display:block;line-height:1.35}
+  .bk span{font-size:13px;color:var(--tert)}
+  .nv{padding:9px 10px;border-radius:8px;font-size:14.5px;color:var(--muted);display:flex;justify-content:space-between}
+  .nv.on{background:var(--sel);color:var(--ink);font-weight:600}
+  .nv i{font-style:normal;font-size:12.5px;color:var(--tert)}
+  .rail .gap{height:16px}
+  .rail .ft{margin-top:auto;font-size:14px;color:var(--tert);padding:10px}
+  .pages{flex:1;min-width:0;display:flex;overflow:hidden}
+  .page{flex:1;display:none;overflow:hidden}
+  .page.on{display:block}
+  /* 创作 */
+  .doc{height:100%;display:flex;flex-direction:column;align-items:center;padding:0 48px}
+  .head{width:700px;padding:44px 0 26px}
+  .head h1{margin:0;font-size:34px;font-weight:600;letter-spacing:.01em}
+  .head .meta{margin-top:11px;font-size:14px;color:var(--muted)}
+  .stream{width:700px;flex:1;overflow:hidden;display:flex;flex-direction:column;gap:30px}
+  .turn{display:flex;flex-direction:column;gap:9px}
+  .turn.user{align-items:flex-end}
+  .turn.user .said{font-size:14.5px;color:var(--muted);padding:9px 16px;border-radius:14px;background:var(--sel)}
+  .prose{font-size:16.5px;line-height:1.9;text-align:justify}
+  .prose p{margin:0 0 18px}
+  .prose p:last-child{margin-bottom:0}
+  .tools{display:flex;gap:18px;font-size:13px;color:var(--tert)}
+  .composer{width:700px;padding:18px 0 34px}
+  .field{background:var(--sheet);border-radius:18px;padding:16px 18px;box-shadow:0 10px 30px rgba(36,28,21,.08)}
+  .field .ph{font-size:15.5px;color:var(--tert);padding:6px 0 24px}
+  .field .row{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--muted)}
+  .send{margin-left:auto;background:var(--accent);color:#FFF9F3;border-radius:12px;padding:9px 20px;font-size:14.5px;font-weight:600}
+  /* 阅读 */
+  .read{height:100%;display:flex;flex-direction:column;align-items:center;padding:0 48px}
+  .read .bar2{width:700px;display:flex;align-items:center;gap:16px;padding:34px 0 10px;font-size:13.5px;color:var(--muted)}
+  .read .act{color:var(--tert)}
+  .read .chap{width:700px;margin:28px 0 20px;font-size:26px;font-weight:600}
+  .read .body2{width:700px;flex:1;overflow:hidden;font-size:17px;line-height:2;text-align:justify}
+  .read .body2 p{margin:0 0 22px}
+  /* 世界 */
+  .world{height:100%;display:flex;justify-content:center;padding:0 48px;overflow:hidden}
+  .wcol{width:780px;padding:44px 0}
+  .wcol h2{margin:0;font-size:30px;font-weight:600}
+  .wcol .sub{font-size:14.5px;color:var(--muted);margin:9px 0 26px}
+  .chips{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:22px}
+  .chip{background:var(--sel);border-radius:999px;padding:8px 16px;font-size:14px;color:var(--muted)}
+  .chip.on{background:var(--accent);color:#FFF9F3;font-weight:600}
+  .wact{display:flex;gap:20px;font-size:14px;color:var(--muted);margin-bottom:26px}
+  .sect h3{margin:0 0 12px;font-size:14px;font-weight:600;color:var(--tert);letter-spacing:.06em}
+  .fieldrow{display:flex;gap:28px;padding:18px 0;border-top:1px solid var(--rule);align-items:baseline}
+  .fieldrow .k{width:116px;font-size:14px;color:var(--tert)}
+  .fieldrow .v{flex:1;font-size:15.5px;line-height:1.75}
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="bar"><span class="dot"></span><span>Trama</span><span style="color:#C4B6A2">/</span><span id="crumb">创作</span>
+    <div class="tabs"><button class="on" data-p="write">创作</button><button data-p="read">阅读</button><button data-p="world">世界</button></div>
+  </div>
+
+  <div class="body">
+    <aside class="rail">
+      <div class="bk"><div class="cover"></div><div><b>未命名书项目</b><span>第七章 · 3,412 字</span></div></div>
+      <div class="nv on"><span>创作</span><i>⌘1</i></div>
+      <div class="nv"><span>阅读</span><i>⌘2</i></div>
+      <div class="nv"><span>世界</span><i>⌘3</i></div>
+      <div class="nv"><span>宇宙</span><i>⌘4</i></div>
+      <div class="gap"></div>
+      <div class="nv"><span>书架</span><i>5 本</i></div>
+      <div class="nv"><span>回收站</span><i></i></div>
+      <div class="ft">设置</div>
+    </aside>
+
+    <div class="pages">
+      <section class="page on" id="write">
+        <div class="doc">
+          <div class="head"><h1>未命名书项目</h1><div class="meta">第七章 泥里的人 · 3,412 字 · 已保存</div></div>
+          <div class="stream">
+            <div class="turn user"><div class="said">这一段收得急，泥人退的时候应该还有话没说完</div></div>
+            <div class="turn"><div class="prose">
+              <p>泥人退到齐腰的水里就停了。它们不逃，只是把身子压低，让水面漫过肩膀，露出两排还在渗水的泥壳，像一排没烧透的陶。</p>
+              <p>楚子航没有追。他听见它们在说话，不是一个一个地说，是整片水面一起响，声音闷在泥里，听不清字，只听得清节奏：一句长的，一句短的，再一句长的。</p>
+            </div><div class="tools"><span>复制</span><span>重新生成</span><span>插入正文</span><span>1,806 token</span></div></div>
+            <div class="turn user"><div class="said">继续，把泥人出水那一段写慢一点</div></div>
+            <div class="turn"><div class="prose">
+              <p>泥人开始退了。它们往水里退，一步一顿，姿势别扭得像被拽着走的木偶，却退得有章法。楚子航追上去，刀锋一转，改成斜挑，专挑泥人身上往外渗水的缝隙。</p>
+              <p>背后的水面在鼓。不是雨点砸出来的那种鼓，是底下有什么大东西在往上顶，水面上浮起一圈一圈的涟漪，涟漪的圆心在往岸边移。</p>
+            </div><div class="tools"><span>复制</span><span>重新生成</span><span>插入正文</span><span>2,174 token</span></div></div>
+          </div>
+          <div class="composer">
+            <div class="field">
+              <div class="ph">告诉码字机你的创作想法…</div>
+              <div class="row"><span>deepseek-flash</span><span>·</span><span>思考 中</span><span style="margin-left:auto;color:#B8502C;font-weight:600">现在写</span><div class="send">发送</div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="read">
+        <div class="read">
+          <div class="bar2"><span>第八章 时间零</span><span>·</span><span>2,806 字</span><span style="margin-left:auto">1 / 2 章 · 38%</span></div>
+          <div class="bar2" style="padding:0 0 6px"><span class="act">搜索正文</span><span class="act">在此处加书签</span><span class="act">跳到书签</span><span class="act" style="margin-left:auto">返回创作</span></div>
+          <div class="chap">时间零</div>
+          <div class="body2">
+            <p>泥山压下来的那一刻，雨停了。不是真的停，雨还在下，可每一滴雨都悬在半空，拉成一条条细白的线，线的一端还在天上，另一端还差一点才落到地面。</p>
+            <p>路明非的耳朵先感觉到不对。世界突然安静得离谱，安静到能听见自己眼球转动的声音。然后他看见一个人从雨里走出来。</p>
+            <p>那人走得很慢，慢得像在泥里趟。可他脚下没有泥，只有水，水在他脚边分开又合上，来不及溅起来就被摁回地面。</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="world">
+        <div class="world">
+          <div class="wcol">
+            <h2>世界</h2>
+            <div class="sub">这本书的设定、人物与事件，按关键词写进每一轮提示词。</div>
+            <div class="chips"><span class="chip on">故事设定</span><span class="chip">人物 12</span><span class="chip">事件 7</span><span class="chip">世界书 24</span><span class="chip">剧情线 2</span><span class="chip">文风与规则 6</span></div>
+            <div class="wact"><span>从正文提取设定</span><span>世界核查</span><span style="margin-left:auto;color:#B8502C;font-weight:600">保存</span></div>
+            <div class="sect">
+              <h3>基本设定</h3>
+              <div class="fieldrow"><div class="k">时代</div><div class="v">当代，卡塞尔学院与日本分部并行的世界</div></div>
+              <div class="fieldrow"><div class="k">地点</div><div class="v">水库东岸，雨夜，泥滩与探照灯之间</div></div>
+              <div class="fieldrow"><div class="k">核心冲突</div><div class="v">血统与言灵的秘密第一次以「泥」的形态浮出水面，学院与分部同时伸手。</div></div>
+              <div class="fieldrow"><div class="k">写进提示词</div><div class="v">命中关键词时带入 240 字，未命中只保留标题</div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<script>
+  const crumb=document.getElementById('crumb');
+  document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+    document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('on'));
+    document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
+    b.classList.add('on');document.getElementById(b.dataset.p).classList.add('on');
+    crumb.textContent=b.textContent;
+  });
+  const startHash=location.hash.slice(1);
+  if(startHash){const target=document.querySelector('.tabs button[data-p="'+startHash+'"]');if(target)target.click();}
+</script>
+</body>
+</html>

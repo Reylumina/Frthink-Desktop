@@ -1,0 +1,316 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
+	"frthink/internal/design"
+)
+
+// library is the shelf dashboard: the page title, one quiet summary line and a
+// grid of covers. The same grid switches to the trash.
+func (a *App) library(c *ui.Context) {
+	theme := c.Theme()
+	projects := a.visibleProjects(a.showTrash)
+	trashCount := len(a.visibleProjects(true))
+	title := "书架"
+	if a.showTrash {
+		title = "回收站"
+	}
+	total := 0
+	for _, project := range projects {
+		if project.BodyCharacterCount != nil {
+			total += *project.BodyCharacterCount
+		}
+	}
+
+	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().Background(theme.Surface)).Children(func() {
+		ui.Column(c).Width(a.libraryWidth(c)).AlignSelf(ui.Center).Padding(Space6, 0).Gap(Space5).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(Space4).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(Space1).Children(func() {
+					pageTitle(c, title)
+					ui.Text(c, shelfSummary(projects, total)).FontSize(TypeSmallSize).
+						LineHeight(TypeSmallLine).TextColor(theme.TextMuted).MaxLines(1).FontFeatures("tnum")
+				})
+				ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(func() {
+					label := fmt.Sprintf("回收站 %d", trashCount)
+					if a.showTrash {
+						label = "返回书架"
+					}
+					if secondaryButton(c, label).Clicked() {
+						a.showTrash = !a.showTrash
+					}
+					if secondaryButton(c, "导入存档").Clicked() {
+						a.ImportArchive()
+					}
+				})
+			})
+
+			if a.showTrash {
+				a.trashGrid(c, projects)
+				return
+			}
+			if len(projects) == 0 {
+				a.libraryEmpty(c)
+				return
+			}
+			a.shelfGrid(c, projects)
+		})
+	})
+	ui.Modal(c, &a.bookInfoOpen, func() {
+		a.bookInfoDialog(c)
+	})
+}
+
+// shelfRow is how many cards fit side by side in the shelf: never one in a wide
+// window, never more than six.
+func (a *App) shelfRow(c *ui.Context) int {
+	available := a.libraryWidth(c) - Space6*2
+	columns := int((available + Space5) / (shelfCardWidth + Space5))
+	if columns < 2 {
+		columns = 2
+	}
+	if columns > 6 {
+		columns = 6
+	}
+	return columns
+}
+
+// shelfGrid lays the books out in rows of whole cards. A grid with a fixed column
+// count spreads the leftover space across its columns, which leaves the gaps
+// between cards uneven as soon as the last row is short.
+func (a *App) shelfGrid(c *ui.Context, projects []models.Project) {
+	perRow := a.shelfRow(c)
+	ui.Column(c).FillWidth().Gap(Space5).Children(func() {
+		for start := 0; start < len(projects); start += perRow {
+			end := min(start+perRow, len(projects))
+			ui.Row(c).FillWidth().Gap(Space5).AlignItems(ui.Start).Children(func() {
+				for _, project := range projects[start:end] {
+					a.libraryCard(c, project)
+				}
+			})
+		}
+	})
+}
+
+// Shelf card geometry, in DIP. A card is a cover with its title beneath it, the
+// shape a shelf has on paper, so a library of one book reads as a shelf rather
+// than as a page with a hole in it.
+const (
+	shelfCardWidth   float32 = 168
+	shelfCoverWidth  float32 = 144
+	shelfCoverHeight float32 = 192
+)
+
+// shelfSummary is the one line under the page title: how many books, how much
+// text, and when the shelf last changed.
+func shelfSummary(projects []models.Project, total int) string {
+	if len(projects) == 0 {
+		return "还没有书项目"
+	}
+	return fmt.Sprintf("%d 本 · %s 字 · 最近更新 %s", len(projects), formatCount(total), projects[0].UpdatedAt.Format("01-02 15:04"))
+}
+
+func (a *App) libraryContextMenu(target ui.Element, project models.Project) {
+	target.PopoverMenu(func(m *ui.Menu) {
+		if project.IsTrashed() {
+			if m.Item("恢复").Chosen() {
+				a.RestoreProject(project)
+			}
+			m.Separator()
+			if m.Item("永久删除").Danger().Chosen() {
+				a.DeleteProjectForever(project)
+			}
+			return
+		}
+		if m.Item("继续写").Chosen() {
+			a.OpenProject(project)
+		}
+		if m.Item("阅读").Chosen() {
+			a.OpenProject(project)
+			a.router.Push("/read/" + project.ID)
+		}
+		if m.Item("分支").Chosen() {
+			a.router.Push("/branches/" + project.ID)
+		}
+		if m.Item("编辑信息").Chosen() {
+			a.beginBookInfo(project)
+		}
+		m.Separator()
+		// Two ways of taking the book away, grouped because they are file-level
+		// operations on a book the author has not opened.
+		m.Submenu("导出", func(m *ui.Menu) {
+			if m.Item("书项目存档").Chosen() {
+				a.exportProjectArchive(project)
+			}
+			if m.Item("正文 Markdown").Chosen() {
+				a.exportProjectBody(project)
+			}
+		})
+		m.Separator()
+		if m.Item("重置本书…").Chosen() {
+			a.askConfirm("重置「"+project.Title+"」？", "保留正文与章节，清空档案、剧情、规则与对话。", true, func() {
+				a.resetBookState(project)
+			})
+		}
+		if m.Item("移到回收站").Danger().Chosen() {
+			a.TrashProject(project)
+		}
+	})
+}
+
+func (a *App) libraryCard(c *ui.Context, project models.Project) {
+	p := deskPalette(c.Theme())
+	// The card is a button so one click opens the book: a row click only reports
+	// inside a list, and a shelf is not a list.
+	card := clickableBase(c).Label(project.Title).Width(shelfCardWidth).
+		Padding(Space3).Gap(Space3).Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).
+		Transition(motionSurface)
+	a.libraryContextMenu(card, project)
+	if card.Hovered() {
+		card.BorderColor(p.Ink.Alpha(0.22)).Translate(0, -2)
+	}
+	card.Children(func() {
+		// The card stacks the cover over the title. The old layout kept the button's row
+		// direction, so a 144-DIP cover left the title a sliver beside it.
+		ui.Column(c).FillWidth().Gap(Space2).AlignItems(ui.Start).Children(func() {
+			a.bookCoverWithCaption(c, project, shelfCoverWidth, shelfCoverHeight, false)
+			ui.Column(c).Width(shelfCoverWidth).Gap(Space1).Children(func() {
+				ui.Text(c, project.Title).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
+					FontWeight(600).TextColor(p.Ink).MaxLines(2)
+				ui.Text(c, cardMeta(project)).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
+					TextColor(p.InkTertiary).MaxLines(1).FontFeatures("tnum")
+			})
+		})
+	})
+	if card.Clicked() {
+		a.OpenProject(project)
+	}
+}
+
+// cardMeta is the line under a shelf title: the book's size and when it changed.
+func cardMeta(project models.Project) string {
+	count := 0
+	if project.BodyCharacterCount != nil {
+		count = *project.BodyCharacterCount
+	}
+	return fmt.Sprintf("%s 字 · %s", formatCount(count), project.UpdatedAt.Format("01-02 15:04"))
+}
+
+func (a *App) trashGrid(c *ui.Context, projects []models.Project) {
+	theme := c.Theme()
+	if len(projects) == 0 {
+		ui.Column(c).FillWidth().Padding(56, Space6).Gap(Space3).Children(func() {
+			ui.Text(c, "回收站是空的").FontSize(TypeSubtitleSize).FontWeight(600)
+			ui.Text(c, "被移入回收站的书会留在这里。").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+		})
+		return
+	}
+	ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+		for _, project := range projects {
+			row := ui.Row(c).FillWidth().Padding(Space3, Space4).Gap(Space4).Radius(RadiusControl).
+				Background(theme.Surface).Border(1, theme.Border).AlignItems(ui.Center)
+			row.Children(func() {
+				a.bookCover(c, project, 48, 62)
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Text(c, project.Title).FontSize(TypeUISize).FontWeight(600)
+					ui.Text(c, shelfSubtitle(project)).FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+				})
+				if textAction(c, "恢复").Clicked() {
+					a.RestoreProject(project)
+				}
+				if dangerAction(c, "彻底删除").Clicked() {
+					a.confirmDelete("彻底删除「"+project.Title+"」？", func() {
+						a.DeleteProjectForever(project)
+					})
+				}
+			})
+		}
+	})
+}
+
+func (a *App) libraryEmpty(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	ui.Column(c).FillWidth().Padding(Space12, 0).Gap(Space3).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(Space1).Children(func() {
+			for i := 0; i < 3; i++ {
+				ui.Box(c).Width(34).Height(58).Radius(RadiusTight).
+					Background(p.Sheet.Alpha(0.62)).Border(1, p.Rule)
+			}
+		})
+		ui.Text(c, "还没有书项目").FontSize(TypeSubtitleSize).LineHeight(TypeSubtitleLine).FontWeight(600)
+		ui.Text(c, "新建一本，或导入已有的书项目存档。").FontSize(TypeSmallSize).
+			LineHeight(TypeSmallLine).TextColor(p.InkMuted)
+		ui.Row(c).Gap(Space2).Padding(Space2, 0, 0, 0).Children(func() {
+			if primaryButton(c, "新建书项目").Clicked() {
+				a.NewProject("")
+			}
+			if secondaryButton(c, "导入存档").Clicked() {
+				a.ImportArchive()
+			}
+		})
+	})
+}
+
+func (a *App) bookCover(c *ui.Context, project models.Project, width, height float32) {
+	a.bookCoverWithCaption(c, project, width, height, true)
+}
+
+// bookCoverWithCaption draws the cover, with the title written across its foot
+// only where nothing else shows the title. A shelf card puts the title beneath
+// the cover, so the same words twice on one card read as a mistake.
+func (a *App) bookCoverWithCaption(c *ui.Context, project models.Project, width, height float32, caption bool) {
+	if project.CoverImagePayload != nil {
+		if source := a.coverImage(*project.CoverImagePayload); source != nil {
+			ui.Image(c, source).Size(width, height).Fit(ui.Cover).Radius(RadiusTight)
+			return
+		}
+	}
+	from, to := design.CoverGradient(project.ID)
+	ui.Box(c).Width(width).Height(height).Radius(RadiusTight).Background(from).
+		Border(1, design.CoverEdge).Children(func() {
+		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(max(4, width*0.05)).Background(to)
+		ui.Column(c).Fill().Padding(Space2, Space2).Justify(ui.SpaceBetween).Children(func() {
+			mark := width * 0.42
+			ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
+				ui.Icon(c, shelfCoverMark(project.ID)).Size(mark, mark).TextColor(design.CoverInk)
+			})
+			if caption {
+				ui.Text(c, coverCaption(project.Title)).FontSize(TypeCaptionSize).
+					TextColor(design.CoverInkMuted).MaxLines(1)
+			}
+		})
+	})
+}
+
+// shelfCoverMarks are the marks a cover without an image can carry: four closed-book
+// outlines in one stroke weight. The iOS shelf picks from a set of book symbols for the
+// same reason, since a title's first character is the same glyph for every book that
+// shares a first word and says nothing about the one behind it.
+var shelfCoverMarks = []*ui.SVG{iconBook, iconBookBand, iconBookPages, iconBookShelf}
+
+func shelfCoverMark(seed string) *ui.SVG {
+	return shelfCoverMarks[design.CoverMark(seed)%len(shelfCoverMarks)]
+}
+
+func coverCaption(title string) string {
+	runes := []rune(strings.TrimSpace(title))
+	if len(runes) <= 8 {
+		return title
+	}
+	return string(runes[:8])
+}
+
+func (a *App) libraryWidth(c *ui.Context) float32 {
+	width := a.pageWidth(c) - 72
+	if width > 1040 {
+		width = 1040
+	}
+	if width < 300 {
+		width = 300
+	}
+	return width
+}

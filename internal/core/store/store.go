@@ -1,0 +1,264 @@
+// Package store persists projects and settings on disk. The layout follows
+// the iOS FileStore:
+//
+//	<root>/settings.json
+//	<root>/projects/<id>/project.json
+//	<root>/projects/<id>/payload.json   (AES-256-GCM)
+//
+// The desktop port keeps the manuscript inside payload.json for now; body
+// paging is a follow-up so a 500k-character book does not have to load as a
+// whole before the first frame.
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"frthink/internal/core/models"
+)
+
+// ErrCorrupted is returned when a project file exists but cannot be read.
+var ErrCorrupted = errors.New("project data is corrupted or cannot be decrypted")
+
+// Store is one Frthink data root.
+type Store struct {
+	Root   string
+	Cipher *Cipher
+}
+
+// New creates the directory layout and returns a store. cipher may be nil
+// for tests or for a plaintext store.
+func New(root string, cipher *Cipher) (*Store, error) {
+	if err := os.MkdirAll(filepath.Join(root, "projects"), 0o755); err != nil {
+		return nil, err
+	}
+	return &Store{Root: root, Cipher: cipher}, nil
+}
+
+// DefaultRoot is the per-user config directory for the app.
+func DefaultRoot() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "Frthink"), nil
+}
+
+func (s *Store) projectDir(id string) string {
+	return filepath.Join(s.Root, "projects", id)
+}
+
+// ProjectDir is the public form of projectDir.
+func (s *Store) ProjectDir(id string) string { return s.projectDir(id) }
+
+func writeAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	for attempt := 0; err != nil && attempt < 4; attempt++ {
+		// Windows can refuse a create while a scanner or another writer holds
+		// the directory for a moment; the next attempt usually succeeds.
+		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
+		tmp, err = os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	}
+	if err != nil {
+		return fmt.Errorf("写入 %s 的临时文件：%w", filepath.Base(path), err)
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	for attempt := 0; ; attempt++ {
+		err = os.Rename(name, path)
+		if err == nil || attempt == 4 {
+			return err
+		}
+		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
+	}
+}
+
+// LoadSettings reads settings.json, or returns factory settings.
+func (s *Store) LoadSettings() (models.AppSettings, error) {
+	path := filepath.Join(s.Root, "settings.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return models.NewSettings(), nil
+	}
+	if err != nil {
+		return models.AppSettings{}, err
+	}
+	var settings models.AppSettings
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return models.AppSettings{}, fmt.Errorf("settings.json: %w", err)
+	}
+	settings.Normalize()
+	return settings, nil
+}
+
+// SaveSettings writes settings.json atomically.
+func (s *Store) SaveSettings(settings models.AppSettings) error {
+	settings.Normalize()
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	return s.SaveSettingsJSON(data)
+}
+
+// SaveSettingsJSON writes an already encoded settings document. It exists so the
+// caller can encode on the UI thread, where the settings value lives, and leave
+// only the encryption-free disk write to a goroutine.
+func (s *Store) SaveSettingsJSON(data []byte) error {
+	return writeAtomic(filepath.Join(s.Root, "settings.json"), data)
+}
+
+// LoadProjects reads every project directory and sorts by update time.
+func (s *Store) LoadProjects() ([]models.Project, error) {
+	dir := filepath.Join(s.Root, "projects")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []models.Project{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	projects := make([]models.Project, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name(), "project.json"))
+		if err != nil {
+			continue
+		}
+		var project models.Project
+		if err := json.Unmarshal(data, &project); err != nil {
+			continue
+		}
+		if project.ID == "" {
+			project.ID = entry.Name()
+		}
+		projects = append(projects, project)
+	}
+	sort.Slice(projects, func(i, j int) bool {
+		return projects[i].UpdatedAt.After(projects[j].UpdatedAt.Time)
+	})
+	return projects, nil
+}
+
+// SaveProject writes one project's metadata.
+func (s *Store) SaveProject(project models.Project) error {
+	data, err := json.MarshalIndent(project, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(filepath.Join(s.projectDir(project.ID), "project.json"), data)
+}
+
+// DeleteProject removes a project directory.
+func (s *Store) DeleteProject(id string) error {
+	return os.RemoveAll(s.projectDir(id))
+}
+
+// CreateProject creates a project and its empty payload.
+func (s *Store) CreateProject(title string) (models.Project, error) {
+	project := models.NewProject(title)
+	payload := models.NewProjectPayload()
+	if err := s.SaveProject(project); err != nil {
+		return models.Project{}, err
+	}
+	if err := s.SavePayload(project.ID, payload); err != nil {
+		return models.Project{}, err
+	}
+	return project, nil
+}
+
+// LoadPayload reads and decrypts payload.json. A missing file yields an
+// empty payload; an unreadable file yields ErrCorrupted so the caller never
+// overwrites a book with a blank one.
+func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
+	path := filepath.Join(s.projectDir(projectID), "payload.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return models.NewProjectPayload(), nil
+	}
+	if err != nil {
+		return models.ProjectPayload{}, err
+	}
+	plain := data
+	if IsEncrypted(data) {
+		if s.Cipher == nil {
+			return models.ProjectPayload{}, ErrCorrupted
+		}
+		plain, err = s.Cipher.Open(data)
+		if err != nil {
+			return models.ProjectPayload{}, ErrCorrupted
+		}
+	}
+	var payload models.ProjectPayload
+	if err := json.Unmarshal(plain, &payload); err != nil {
+		return models.ProjectPayload{}, ErrCorrupted
+	}
+	payload.Normalize()
+	return payload, nil
+}
+
+// HasPayload reports whether a project has a payload.json. A project is created
+// together with its payload, so a directory without one is a fault the open path
+// must report rather than present as a blank book.
+func (s *Store) HasPayload(projectID string) (bool, error) {
+	info, err := os.Stat(filepath.Join(s.projectDir(projectID), "payload.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Size() > 0, nil
+}
+
+// SavePayload encrypts and writes payload.json atomically.
+func (s *Store) SavePayload(projectID string, payload models.ProjectPayload) error {
+	payload.Normalize()
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if s.Cipher != nil {
+		data, err = s.Cipher.Seal(data)
+		if err != nil {
+			return err
+		}
+	}
+	return writeAtomic(filepath.Join(s.projectDir(projectID), "payload.json"), data)
+}
+
+// TouchProject updates a project's timestamp and revision, then saves it.
+func (s *Store) TouchProject(project models.Project) (models.Project, error) {
+	project.UpdatedAt = models.Now()
+	project.Revision++
+	if err := s.SaveProject(project); err != nil {
+		return project, err
+	}
+	return project, nil
+}
+
+// Now is exposed for tests that need stable timestamps.
+var Now = time.Now

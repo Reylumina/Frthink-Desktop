@@ -1,0 +1,98 @@
+package llm
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"frthink/internal/core/models"
+)
+
+// isUnsupportedTools reports a 4xx that rejects the tool fields, so the caller
+// can retry without them instead of failing the whole reply.
+func isUnsupportedTools(status int, body string) bool {
+	return rejectedField(status, body, "tool", "function", "tool_choice", "parallel_tool_calls")
+}
+
+// isUnsupportedPrefill reports a 4xx that rejects an assistant prefill.
+func isUnsupportedPrefill(status int, body string) bool {
+	return rejectedField(status, body, "prefix", "prefill", "继续", "assistant")
+}
+
+// isUnsupportedStreamOptions reports a 4xx that rejects stream_options.
+func isUnsupportedStreamOptions(status int, body string) bool {
+	return rejectedField(status, body, "stream_options", "include_usage")
+}
+
+// rejectedField matches a 4xx body that names one of the fields as unknown or
+// unsupported. Both the English and the Chinese wording are recognized, because
+// compatible servers translate the message.
+func rejectedField(status int, body string, fields ...string) bool {
+	if status < 400 || status >= 500 {
+		return false
+	}
+	lower := strings.ToLower(body)
+	rejected := false
+	for _, phrase := range []string{"unsupported", "not supported", "unknown", "unrecognized", "invalid", "不支持", "未知"} {
+		if strings.Contains(lower, phrase) {
+			rejected = true
+			break
+		}
+	}
+	if !rejected {
+		return false
+	}
+	for _, field := range fields {
+		if strings.Contains(lower, field) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripTrailingPrefill drops a trailing assistant prefill, which some servers
+// refuse as the last message.
+func stripTrailingPrefill(messages []models.LLMMessage) ([]models.LLMMessage, bool) {
+	if len(messages) == 0 {
+		return messages, false
+	}
+	last := messages[len(messages)-1]
+	if last.Role != "assistant" || !last.IsPrefix {
+		return messages, false
+	}
+	return messages[:len(messages)-1], true
+}
+
+// normalizeError classifies a transport failure. A cancellation stays a
+// cancellation; anything else is reported as an interrupted exchange so the
+// message names what happened rather than showing a bare dial error.
+func normalizeError(err error) *Error {
+	if err == nil {
+		return nil
+	}
+	var apiErr *Error
+	if errors.As(err, &apiErr) {
+		return apiErr
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return &Error{Kind: ErrCancelled}
+	}
+	return &Error{Kind: ErrStream, Detail: err.Error()}
+}
+
+func intPtrIfPositive(value int) *int {
+	if value <= 0 {
+		return nil
+	}
+	return &value
+}
+
+// clip shortens a server body so an error message stays readable.
+func clip(text string) string {
+	const limit = 400
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) <= limit {
+		return string(runes)
+	}
+	return string(runes[:limit]) + "…"
+}

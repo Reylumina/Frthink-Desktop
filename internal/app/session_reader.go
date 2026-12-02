@@ -1,0 +1,134 @@
+package app
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
+)
+
+// SyncReader keeps the reader index and the saved scroll offset in step with
+// the editor. Paragraph splitting only runs when the editor version changes.
+func (s *Session) SyncReader(a *App) {
+	version := s.Editor.Version()
+	if !s.ReaderPrepared || version != s.ReaderVersion {
+		manuscript := s.Editor.String()
+		if s.BodyWindow != nil {
+			if full, err := s.FullManuscript(a); err != nil {
+				a.Toast("正文分页读取失败：" + err.Error())
+			} else {
+				manuscript = full
+			}
+		}
+		s.ReaderParagraphs = models.SplitParagraphs(manuscript)
+		s.ReaderVersion = version
+		if !s.ReaderPrepared {
+			s.ReaderPrepared = true
+			if index := s.readerIndexForOffset(s.Payload.ReaderOffset); index >= 0 {
+				s.ReaderList.ScrollTo(index, ui.Start)
+			}
+		}
+		s.refreshReaderMatches()
+	}
+	if first, _ := s.ReaderList.Visible(); first >= 0 && first < len(s.ReaderParagraphs) {
+		s.Payload.ReaderOffset = s.ReaderParagraphs[first].UTF16
+	}
+}
+
+func (s *Session) refreshReaderMatches() {
+	s.ReaderMatches = s.ReaderMatches[:0]
+	query := strings.ToLower(strings.TrimSpace(s.ReaderQuery))
+	if query == "" {
+		s.ReaderMatch = 0
+		return
+	}
+	for i, paragraph := range s.ReaderParagraphs {
+		if strings.Contains(strings.ToLower(paragraph.Text), query) {
+			s.ReaderMatches = append(s.ReaderMatches, i)
+			if len(s.ReaderMatches) >= 200 {
+				break
+			}
+		}
+	}
+	if s.ReaderMatch >= len(s.ReaderMatches) {
+		s.ReaderMatch = 0
+	}
+}
+
+func (s *Session) SetReaderQuery(query string) {
+	if query == s.ReaderQuery {
+		return
+	}
+	s.ReaderQuery = query
+	s.refreshReaderMatches()
+	if len(s.ReaderMatches) > 0 {
+		s.ReaderList.ScrollTo(s.ReaderMatches[0], ui.Center)
+	}
+}
+
+func (s *Session) readerIndexForOffset(offset int) int {
+	if len(s.ReaderParagraphs) == 0 {
+		return -1
+	}
+	index := sort.Search(len(s.ReaderParagraphs), func(i int) bool {
+		return s.ReaderParagraphs[i].UTF16 > offset
+	}) - 1
+	if index < 0 {
+		index = 0
+	}
+	return index
+}
+
+func (s *Session) readerTopOffset() int {
+	if first, _ := s.ReaderList.Visible(); first >= 0 && first < len(s.ReaderParagraphs) {
+		return s.ReaderParagraphs[first].UTF16
+	}
+	return s.Payload.ReaderOffset
+}
+
+func (s *Session) JumpReaderToOffset(offset int) {
+	if index := s.readerIndexForOffset(offset); index >= 0 {
+		s.ReaderList.ScrollTo(index, ui.Start)
+	}
+}
+
+func (s *Session) JumpReaderChapter(chapter models.Chapter) {
+	s.JumpReaderToOffset(chapter.Location)
+}
+
+func (s *Session) SetReaderBookmark(a *App) {
+	s.Payload.ReaderBookmarkOffset = s.readerTopOffset()
+	s.scheduleSave(a)
+	if a.window != nil {
+		a.Toast("已记录阅读书签")
+	}
+}
+
+func (s *Session) JumpReaderBookmark() {
+	if s.Payload.ReaderBookmarkOffset > 0 {
+		s.JumpReaderToOffset(s.Payload.ReaderBookmarkOffset)
+	}
+}
+
+func (s *Session) NextReaderMatch(delta int) {
+	if len(s.ReaderMatches) == 0 {
+		return
+	}
+	s.ReaderMatch = (s.ReaderMatch + delta + len(s.ReaderMatches)) % len(s.ReaderMatches)
+	s.ReaderList.ScrollTo(s.ReaderMatches[s.ReaderMatch], ui.Center)
+}
+
+func (s *Session) ReaderChapterAt(offset int) *models.Chapter {
+	if len(s.Payload.Chapters) == 0 {
+		return nil
+	}
+	index := sort.Search(len(s.Payload.Chapters), func(i int) bool {
+		return s.Payload.Chapters[i].Location > offset
+	}) - 1
+	if index < 0 {
+		return nil
+	}
+	return &s.Payload.Chapters[index]
+}

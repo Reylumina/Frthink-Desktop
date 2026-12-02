@@ -1,0 +1,87 @@
+package app
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo"
+
+	"frthink/internal/core/models"
+)
+
+// ensureAPIKeyDraft fills the password field when the page opens or the
+// provider changes. It must not run on every frame, or typing a new key
+// would be replaced by the stored one.
+func (a *App) ensureAPIKeyDraft() {
+	provider := a.selectedProvider()
+	if provider == nil {
+		a.apiKeyDraft = ""
+		return
+	}
+	a.apiKeyDraft = a.APIKey(provider.ID)
+}
+
+// APIKey reads a provider key from the OS credential store, cached for the
+// session.
+func (a *App) APIKey(providerID string) string {
+	if providerID == "" {
+		return ""
+	}
+	if key, ok := a.apiKeys[providerID]; ok {
+		return key
+	}
+	secret, err := mygo.Secrets.Get("frthink.provider." + providerID)
+	if err != nil {
+		return ""
+	}
+	a.apiKeys[providerID] = string(secret)
+	return string(secret)
+}
+
+// SetAPIKey stores a provider key in the OS credential store.
+func (a *App) SetAPIKey(providerID, key string) error {
+	if providerID == "" {
+		return nil
+	}
+	a.apiKeys[providerID] = key
+	if strings.TrimSpace(key) == "" {
+		_ = mygo.Secrets.Delete("frthink.provider." + providerID)
+		return nil
+	}
+	return mygo.Secrets.Set("frthink.provider."+providerID, []byte(key))
+}
+
+// SaveSettings persists the settings document and the API key draft.
+func (a *App) SaveSettings() {
+	a.settings.Normalize()
+	if err := a.store.SaveSettings(a.settings); err != nil {
+		a.settingsStatus = "保存失败：" + err.Error()
+		a.Invalidate()
+		return
+	}
+	if provider := a.selectedProvider(); provider != nil {
+		if err := a.SetAPIKey(provider.ID, a.apiKeyDraft); err != nil {
+			a.settingsStatus = "API Key 保存失败：" + err.Error()
+			a.Invalidate()
+			return
+		}
+	}
+	a.ApplyTheme()
+	a.settingsStatus = "已保存"
+	a.Toast("设置已保存")
+}
+
+func (a *App) selectedProvider() *models.ProviderSetting {
+	if len(a.settings.Providers) == 0 {
+		return nil
+	}
+	if a.settingsProvider < 0 || a.settingsProvider >= len(a.settings.Providers) {
+		a.settingsProvider = 0
+	}
+	return &a.settings.Providers[a.settingsProvider]
+}
+
+func (a *App) refreshTokenUsage() {
+	_ = a.store.SaveSettings(a.settings)
+}
+
+// DefaultSkills is the P01 base skill used when a settings file has none.

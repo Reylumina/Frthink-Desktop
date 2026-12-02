@@ -1,0 +1,11 @@
+# 既有角色与快照
+\(charContext)
+
+# 未决伏笔
+\(threadContext)
+
+# 早期相关正文
+\(historyContext)
+
+# 待审校末尾正文
+\(tailExcerpt)

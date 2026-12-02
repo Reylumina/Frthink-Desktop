@@ -1,0 +1,84 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// The shelf card's menu carries a submenu with the two ways of taking a book away.
+// This walks it by path, as the keyboard and the pointer both reach it, and checks
+// that a book that is not open exports what is on disk rather than the buffer of the
+// book the window shows.
+func TestTheShelfMenuExportsABookItDoesNotOpen(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("另一本")
+	closedID := a.session.Project.ID
+	a.session.Editor.Set("这一行属于没被打开的那本书。")
+	a.SaveAll()
+
+	a.NewProject("留在书架")
+	openID := a.session.Project.ID
+	a.session.Editor.Set("这是当前打开的书的正文。")
+	a.SaveAll()
+	a.router.Replace("/library")
+	dir := t.TempDir()
+	a.lastFileDir = dir
+
+	tt := ui.NewTester(a.View, 1280, 820)
+	tt.Frame()
+	rightClickShelfCard(t, tt, "另一本")
+	if menu := tt.Menu(); !containsString(menu, "导出") {
+		t.Fatalf("the card menu has no export submenu: %v", menu)
+	}
+	if err := tt.ChooseMenuItem("导出", "正文 Markdown"); err != nil {
+		t.Fatalf("the submenu item is not reachable: %v", err)
+	}
+	waitFor(t, "the save dialog", func() bool { return a.fileDialogOpen })
+	tt.Frame()
+	if err := tt.Click("保存"); err != nil {
+		t.Fatalf("the save dialog has no confirm action: %v", err)
+	}
+	waitFor(t, "the exported text", func() bool { return a.toastShown("已导出正文") })
+
+	if a.session.Project.ID != openID || openID == closedID {
+		t.Fatalf("the export opened another book: %q", a.session.Project.ID)
+	}
+	written, err := os.ReadFile(filepath.Join(dir, "另一本.txt"))
+	if err != nil {
+		t.Fatalf("no text was written: %v", err)
+	}
+	if !strings.Contains(string(written), "没被打开的那本书") {
+		t.Fatalf("the file holds %q", written)
+	}
+	if strings.Contains(string(written), "当前打开的书的正文") {
+		t.Fatalf("the export wrote the open book's text into the closed one")
+	}
+}
+
+// A submenu whose item is chosen closes the whole menu; a second open shows the
+// menu again from its first item, so the shortcut of a path stays usable.
+func TestTheShelfSubmenuIsReachableTwice(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("雨夜手记")
+	a.router.Replace("/library")
+	tt := ui.NewTester(a.View, 1280, 820)
+	tt.Frame()
+
+	rightClickShelfCard(t, tt, "雨夜手记")
+	if err := tt.ChooseMenuItem("导出", "书项目存档"); err != nil {
+		t.Fatalf("the archive item is not reachable: %v", err)
+	}
+	tt.Frame()
+	if a.fileDialogOpen {
+		a.fileDialogOpen = false
+	}
+	tt.Frame()
+	rightClickShelfCard(t, tt, "雨夜手记")
+	if err := tt.ChooseMenuItem("导出", "书项目存档"); err != nil {
+		t.Fatalf("the submenu is not reachable the second time: %v", err)
+	}
+}

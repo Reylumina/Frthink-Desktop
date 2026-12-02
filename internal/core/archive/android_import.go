@@ -1,0 +1,237 @@
+package archive
+
+import (
+	"strings"
+
+	"frthink/internal/core/models"
+)
+
+func importProject(item ProjectBackup) Backup {
+	project := models.NewProject(item.Title)
+	project.Synopsis = item.Synopsis
+	project.BranchOrder = item.BranchOrder
+	if item.TrashedAt > 0 {
+		trashed := models.DateFromMillis(item.TrashedAt)
+		project.TrashedAt = &trashed
+	}
+	if item.CoverImageBase64 != "" {
+		cover := item.CoverImageBase64
+		project.CoverImagePayload = &cover
+	}
+	payload := models.NewProjectPayload()
+	payload.Manuscript = item.Snapshot.AuthoritativeBody
+	if payload.Manuscript == "" {
+		payload.Manuscript = item.Snapshot.Manuscript
+	}
+	payload.Chapters = item.Snapshot.Chapters
+	payload.Messages = importMessages(item.Snapshot.Messages, item.Snapshot.DeletedChatMessageIDs)
+	payload.World = importWorld(item.Snapshot)
+	payload.AssistantSupplement = item.Snapshot.ProjectAssistantPrompt
+	if payload.AssistantSupplement == "" {
+		payload.AssistantSupplement = item.Snapshot.AssistantSupplement
+	}
+	payload.ContinuationAnchor = item.Snapshot.ContinuationAnchorOffset
+	payload.BodyPromptSendWhole = item.Snapshot.BodyPromptSendWhole
+	if item.Snapshot.BodyPromptTailCodePoints > 0 {
+		payload.BodyPromptTailCodePoints = item.Snapshot.BodyPromptTailCodePoints
+	}
+	payload.ReaderOffset = item.Snapshot.ReaderOffset
+	payload.ReaderBookmarkOffset = item.Snapshot.ReaderBookmarkOffset
+	payload.EnabledUniverseEntryIDs = item.Snapshot.EnabledUniverseEntryIDs
+	payload.ComposerDraft = item.Snapshot.ComposerDraft
+	payload.DeletedChatMessageIDs = item.Snapshot.DeletedChatMessageIDs
+	payload.RequestSnapshots = importRequestSnapshots(item.Snapshot.RequestSnapshots)
+	payload.BodyAppendReceipts = item.Snapshot.BodyAppendReceipts
+	payload.LastBodyAppendUndo = item.Snapshot.LastBodyAppendUndo
+	payload.Normalize()
+	translations := make([]models.TranslationSegment, 0, len(item.Translations))
+	for _, raw := range item.Translations {
+		if segment, ok := importArchivedTranslation(raw); ok {
+			translations = append(translations, segment)
+		}
+	}
+	return Backup{
+		Project:         project,
+		Payload:         payload,
+		UniverseEntries: importUniverse(item.UniverseEntries),
+		SourceText:      item.SourceText,
+		Translations:    translations,
+		Narrative:       item.Narrative,
+		StoryGraph:      item.StoryGraph,
+	}
+}
+
+func importMessages(messages []androidMessage, deleted []string) []models.ChatMessage {
+	tombstones := map[string]bool{}
+	for _, id := range deleted {
+		tombstones[id] = true
+	}
+	out := make([]models.ChatMessage, 0, len(messages))
+	for _, raw := range messages {
+		if raw.ID == "" || tombstones[raw.ID] {
+			continue
+		}
+		role := models.RoleUser
+		switch strings.ToUpper(raw.Kind) {
+		case "ASSISTANT":
+			role = models.RoleAssistant
+		case "SYSTEM":
+			role = models.RoleSystem
+		}
+		variants := make([]string, 0, len(raw.Versions))
+		selected := 0
+		for index, version := range raw.Versions {
+			if version.ID == raw.ActiveVersionID {
+				selected = index
+			}
+			variants = append(variants, version.Content)
+		}
+		if len(variants) == 0 {
+			variants = []string{raw.Content}
+			selected = 0
+		}
+		if selected >= len(variants) {
+			selected = len(variants) - 1
+		}
+		created := models.Now()
+		if len(raw.Versions) > 0 && raw.Versions[0].CreatedAt > 0 {
+			created = models.DateFromMillis(raw.Versions[0].CreatedAt)
+		}
+		out = append(out, models.ChatMessage{
+			ID:              raw.ID,
+			Role:            role,
+			Variants:        variants,
+			SelectedVariant: selected,
+			CreatedAt:       created,
+		})
+	}
+	return out
+}
+
+func importWorld(s snapshot) models.WorldBook {
+	world := models.NewWorldBook()
+	world.CurrentState = s.World.CurrentState
+	world.PlotOutline = s.World.PlotOutline
+	world.StyleTemplate = s.World.ImitationTemplate
+	world.StyleNotes = s.World.StyleNotes
+	world.Relationships = s.World.Relationships
+	world.MaterialChunkHashes = s.World.MaterialChunkHashes
+	world.MaterialSourceProgress = s.World.MaterialSourceProgress
+	world.CharacterGroups = s.World.CharacterGroups
+	world.Characters = importCharacters(s.CharacterCards, s.World.Characters)
+	world.WorldbookEntries = importWorldbooks(s.Worldbooks)
+	world.Events = s.World.PlotEvents
+	world.LongTermRules = s.ConversationSummary.Content
+	world.SummarySourceMessageKeys = s.ConversationSummary.SourceMessageKeys
+	world.SummarySourceHash = s.ConversationSummary.SourceHash
+	world.SummaryEnabled = s.ConversationSummary.Content != ""
+	if s.ConversationSummary.Enabled != nil {
+		world.SummaryEnabled = *s.ConversationSummary.Enabled
+	}
+	world.SummaryUpdatedAt = s.ConversationSummary.UpdatedAt
+	world.SummaryRulesVersion = s.ConversationSummary.RulesVersion
+	world.SummaryPreviousRevisions = s.ConversationSummary.PreviousRevisions
+	for _, key := range world.SummarySourceMessageKeys {
+		if id := (models.SummaryKey{}).MessageID(key); id != "" {
+			world.SummarizedMessageIDs = append(world.SummarizedMessageIDs, id)
+		}
+	}
+	world.Normalize()
+	return world
+}
+
+func importCharacters(cards []androidCharacter, fallback []string) []models.CharacterCard {
+	if len(cards) == 0 {
+		out := make([]models.CharacterCard, 0, len(fallback))
+		for _, line := range fallback {
+			name := strings.TrimSpace(strings.SplitN(line, "·", 2)[0])
+			if name == "" {
+				continue
+			}
+			out = append(out, models.NewCharacterCard(name))
+		}
+		return out
+	}
+	out := make([]models.CharacterCard, 0, len(cards))
+	for _, raw := range cards {
+		if strings.TrimSpace(raw.Name) == "" {
+			continue
+		}
+		card := models.NewCharacterCard(raw.Name)
+		card.ID = raw.ID
+		if card.ID == "" {
+			card.ID = models.NewID()
+		}
+		card.Identity = raw.Identity
+		card.Personality = raw.Personality
+		card.Voice = raw.Voice
+		card.Goals = raw.Goals
+		card.Boundaries = raw.Boundaries
+		card.Aliases = raw.Aliases
+		card.PersonalMemory = raw.PersonalMemory
+		card.RelationshipAttitudes = raw.RelationshipAttitudes
+		card.Memories = raw.Memories
+		card.GroupID = raw.GroupID
+		enabled := raw.Enabled
+		card.Enabled = &enabled
+		card.CustomEntries = make([]models.CharacterCardCustomEntry, 0, len(raw.CustomEntries))
+		for _, entry := range raw.CustomEntries {
+			card.CustomEntries = append(card.CustomEntries, models.CharacterCardCustomEntry{
+				ID: entry.ID, Title: entry.Name, Body: entry.Content,
+			})
+		}
+		out = append(out, card)
+	}
+	return out
+}
+
+func importWorldbooks(entries []androidWorldbook) []models.WorldbookEntry {
+	out := make([]models.WorldbookEntry, 0, len(entries))
+	for _, raw := range entries {
+		if strings.TrimSpace(raw.Title) == "" {
+			continue
+		}
+		entry := models.WorldbookEntry{
+			ID:        raw.ID,
+			Title:     raw.Title,
+			Body:      raw.Content,
+			Enabled:   raw.Enabled,
+			UpdatedAt: models.Now(),
+		}
+		if entry.ID == "" {
+			entry.ID = models.NewID()
+		}
+		if raw.Dynamic {
+			mode := models.WorldbookKeyword
+			entry.ActivationMode = &mode
+		}
+		if raw.Keywords != "" {
+			entry.Keys = strings.Split(raw.Keywords, ",")
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func importRequestSnapshots(items []androidRequestSnapshot) []models.RequestSnapshot {
+	out := make([]models.RequestSnapshot, 0, len(items))
+	for _, raw := range items {
+		messages := make([]models.LLMMessage, 0, len(raw.Messages))
+		for _, message := range raw.Messages {
+			messages = append(messages, models.LLMMessage{Role: message.Role, Content: message.Content})
+		}
+		out = append(out, models.RequestSnapshot{
+			ID:                       raw.ID,
+			CreatedAt:                models.DateFromMillis(raw.CreatedAt),
+			ModelID:                  raw.ModelID,
+			SourceIDs:                raw.SourceIDs,
+			Messages:                 messages,
+			EstimatedInputTokens:     raw.EstimatedInputTokens,
+			InputBudgetTokens:        raw.InputBudgetTokens,
+			ModelContextWindowTokens: raw.ModelContextWindowTokens,
+			OutputReserveTokens:      raw.OutputReserveTokens,
+			OmittedHistoryMessages:   raw.OmittedHistoryMessages,
+		})
+	}
+	return out
+}

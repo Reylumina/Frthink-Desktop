@@ -1,0 +1,307 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"frthink/internal/core/models"
+)
+
+// EventType is the kind of a stream event.
+type EventType int
+
+const (
+	EventDelta EventType = iota
+	EventReasoning
+	EventToolCalls
+	EventFinished
+	EventError
+)
+
+// Event is one item of a streaming response.
+type Event struct {
+	Type   EventType
+	Text   string
+	Calls  []models.LLMToolCall
+	Reason string
+	Err    error
+	Usage  int
+	// Detail carries the split usage a provider reported, when it reports
+	// one. Usage stays the total so existing accounting is unchanged.
+	Detail UsageDetail
+}
+
+// UsageDetail is what one request cost, as the provider reported it. Prompt
+// tokens include cached ones, which is how Anthropic, DeepSeek and OpenAI
+// count them; CacheRead is the part served from the prompt cache.
+type UsageDetail struct {
+	PromptTokens     int
+	CompletionTokens int
+	CacheReadTokens  int
+	CacheWriteTokens int
+	Reported         bool
+}
+
+// Request is one LLM call.
+type Request struct {
+	Model                        string
+	Messages                     []models.LLMMessage
+	Stream                       bool
+	Temperature                  float64
+	MaxTokens                    int
+	Thinking                     *bool
+	SendStreamOptions            bool
+	AttemptID                    string
+	FailOnLength                 bool
+	Tools                        []models.LLMToolDefinition
+	ToolChoiceName               string
+	ParallelToolCalls            *bool
+	OmitThinking                 bool
+	ForceThinkingDisabledLiteral bool
+}
+
+// NewRequest returns a request with the original defaults.
+func NewRequest(model string, messages []models.LLMMessage) Request {
+	return Request{
+		Model:             model,
+		Messages:          messages,
+		Stream:            true,
+		Temperature:       0.2,
+		MaxTokens:         4096,
+		SendStreamOptions: true,
+	}
+}
+
+// Client is the protocol surface shared by every provider.
+type Client interface {
+	Stream(ctx context.Context, req Request) <-chan Event
+	Complete(ctx context.Context, req Request) (string, error)
+	CompleteToolCall(ctx context.Context, req Request) ([]models.LLMToolCall, error)
+	ListModels(ctx context.Context) ([]string, error)
+	TestConnection(ctx context.Context) error
+}
+
+// TurnResult is one non-streaming assistant turn that may contain both prose
+// and tool calls. CompleteTurn is separate from Client so existing providers
+// and tests do not need a breaking interface change.
+type TurnResult struct {
+	Text      string
+	Reasoning string
+	Calls     []models.LLMToolCall
+}
+
+// TurnClient is implemented by providers that can return prose and tool calls
+// in the same response, which is required for a native read-tool loop.
+type TurnClient interface {
+	CompleteTurn(ctx context.Context, req Request) (TurnResult, error)
+}
+
+// ErrorKind classifies an LLM failure.
+type ErrorKind string
+
+const (
+	ErrNotConfigured ErrorKind = "notConfigured"
+	ErrMissingAPIKey ErrorKind = "missingAPIKey"
+	ErrBadURL        ErrorKind = "badURL"
+	ErrHTTP          ErrorKind = "http"
+	ErrDecoding      ErrorKind = "decoding"
+	ErrCancelled     ErrorKind = "canceled"
+	ErrEmptyResponse ErrorKind = "emptyResponse"
+	ErrTruncated     ErrorKind = "truncated"
+	ErrStream        ErrorKind = "streamError"
+)
+
+// Error is a classified LLM error with the original Chinese messages.
+type Error struct {
+	Kind   ErrorKind
+	Status int
+	Body   string
+	Detail string
+}
+
+// Error implements error.
+func (e *Error) Error() string {
+	switch e.Kind {
+	case ErrNotConfigured:
+		return "暂无可用的 AI 服务商，请先在设置中填写服务地址与 API Key。"
+	case ErrMissingAPIKey:
+		return "尚未填写 " + e.Detail + " 的 API Key。"
+	case ErrBadURL:
+		return "服务地址不合法：" + e.Detail
+	case ErrHTTP:
+		body := e.Body
+		if len([]rune(body)) > 300 {
+			body = string([]rune(body)[:300])
+		}
+		return fmt.Sprintf("请求失败（HTTP %d）：%s", e.Status, body)
+	case ErrDecoding:
+		return "响应解析失败：" + e.Detail
+	case ErrCancelled:
+		return "已取消。"
+	case ErrEmptyResponse:
+		if e.Detail == "" {
+			return "模型返回了空响应，请检查模型兼容性或切换流式模式。"
+		}
+		return "模型返回了空响应。服务端原始返回：" + e.Detail
+	case ErrTruncated:
+		return "模型输出触及上限，响应被截断；本段未应用。" + e.Detail
+	case ErrStream:
+		return "生成中断：" + e.Detail
+	default:
+		return e.Detail
+	}
+}
+
+// IsCancelled reports whether err is a user cancellation.
+func IsCancelled(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var apiErr *Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Kind == ErrCancelled
+	}
+	return false
+}
+
+// JSONBody serializes the OpenAI-compatible request body. Map keys are
+// sorted by encoding/json, which keeps the prefix stable for KV caches.
+func (r Request) JSONBody(isDeepSeek bool, kind models.ProviderKind, providerLevel models.ThinkingLevel, offStyle models.ReasoningOffStyle) ([]byte, error) {
+	dialect := models.DialectFor(isDeepSeek, r.Model)
+	serialized := make([]map[string]any, 0, len(r.Messages))
+	for _, message := range r.Messages {
+		serialized = append(serialized, serializeMessage(message, dialect))
+	}
+
+	body := map[string]any{
+		"model":    r.Model,
+		"messages": serialized,
+		"stream":   r.Stream,
+	}
+	if r.Stream && !isDeepSeek && r.SendStreamOptions && kind != models.ProviderOpenCodeGo {
+		body["stream_options"] = map[string]any{"include_usage": true}
+	}
+
+	applyThinking(body, r, isDeepSeek, kind, providerLevel, offStyle)
+
+	if len(r.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(r.Tools))
+		for _, tool := range r.Tools {
+			var params any
+			if err := json.Unmarshal([]byte(tool.ParametersJSON), &params); err != nil {
+				continue
+			}
+			tools = append(tools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        tool.Name,
+					"description": tool.Description,
+					"parameters":  params,
+				},
+			})
+		}
+		if len(tools) > 0 {
+			body["tools"] = tools
+			if r.ToolChoiceName != "" {
+				body["tool_choice"] = map[string]any{
+					"type":     "function",
+					"function": map[string]any{"name": r.ToolChoiceName},
+				}
+			}
+			if r.ParallelToolCalls != nil {
+				body["parallel_tool_calls"] = *r.ParallelToolCalls
+			}
+		}
+	}
+
+	body["max_tokens"] = r.MaxTokens
+	return json.Marshal(body)
+}
+
+func serializeMessage(message models.LLMMessage, dialect models.ReasoningDialect) map[string]any {
+	dict := map[string]any{"role": message.Role, "content": message.Content}
+	if message.Role == "tool" && message.ToolCallID != "" {
+		dict["tool_call_id"] = message.ToolCallID
+		return dict
+	}
+	if message.Role != "assistant" {
+		return dict
+	}
+	if dialect.SupportsReasoningContent() && message.ReasoningContent != "" {
+		dict["reasoning_content"] = message.ReasoningContent
+	}
+	if len(message.ToolCalls) > 0 {
+		calls := make([]map[string]any, 0, len(message.ToolCalls))
+		for _, call := range message.ToolCalls {
+			calls = append(calls, map[string]any{
+				"id":   call.ID,
+				"type": "function",
+				"function": map[string]any{
+					"name":      call.FunctionName,
+					"arguments": call.Arguments,
+				},
+			})
+		}
+		dict["tool_calls"] = calls
+	}
+	if message.IsPrefix {
+		if key := dialect.PrefixKey(); key != "" {
+			dict[key] = true
+		}
+	}
+	return dict
+}
+
+func applyThinking(body map[string]any, r Request, isDeepSeek bool, kind models.ProviderKind, providerLevel models.ThinkingLevel, offStyle models.ReasoningOffStyle) {
+	if r.ForceThinkingDisabledLiteral {
+		body["thinking"] = map[string]any{"type": "disabled"}
+		body["temperature"] = r.Temperature
+		return
+	}
+	if r.OmitThinking {
+		body["temperature"] = r.Temperature
+		return
+	}
+	level := providerLevel
+	if r.Thinking != nil {
+		if *r.Thinking {
+			if providerLevel.Rank() < models.ThinkingHigh.Rank() {
+				level = models.ThinkingHigh
+			}
+		} else {
+			level = models.ThinkingOff
+		}
+	}
+	if level == models.ThinkingOff {
+		resolved := offStyle
+		if isDeepSeek {
+			resolved = models.ReasoningThinkingDisabled
+		}
+		switch resolved {
+		case models.ReasoningEffortNone:
+			body["reasoning_effort"] = "none"
+		case models.ReasoningThinkingDisabled:
+			body["thinking"] = map[string]any{"type": "disabled"}
+		case models.ReasoningDisabled:
+			body["reasoning"] = map[string]any{"enabled": false}
+		case models.ReasoningEnableThinkingFalse:
+			body["enable_thinking"] = false
+		}
+		body["temperature"] = r.Temperature
+		return
+	}
+	switch {
+	case isDeepSeek:
+		body["thinking"] = map[string]any{"type": "enabled"}
+		body["reasoning_effort"] = string(level)
+	case kind == models.ProviderOpenRouter:
+		body["reasoning"] = map[string]any{"effort": string(level)}
+	default:
+		body["reasoning_effort"] = string(level)
+	}
+}

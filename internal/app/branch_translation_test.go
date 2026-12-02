@@ -1,0 +1,89 @@
+package app
+
+import (
+	"testing"
+
+	"frthink/internal/core/models"
+)
+
+// iOS duplicate() copies the translation source and re-keys the segments onto the
+// branch, because two books must not share a translation primary key. A branch that
+// dropped the translation work would look complete on the shelf and lose it the
+// moment the author opened the translation page.
+func TestABranchInheritsItsTranslationWork(t *testing.T) {
+	a := newTestApp(t)
+	parent, err := a.store.CreateProject("母本")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.RefreshProjects()
+	if err := a.store.SaveSource(parent.ID, "The lamp was on, and the wind came through the window."); err != nil {
+		t.Fatal(err)
+	}
+	segment := models.NewTranslationSegment("owner-1", parent.ID, "", 0, "灯亮着，风从窗缝里进来。")
+	if err := a.store.SaveTranslations(parent.ID, []models.TranslationSegment{segment}); err != nil {
+		t.Fatal(err)
+	}
+
+	a.CreateBranch(parent)
+
+	var branch models.Project
+	for _, project := range a.projects {
+		if project.ID != parent.ID && project.BranchRootID == parent.ID {
+			branch = project
+		}
+	}
+	if branch.ID == "" {
+		t.Fatalf("no branch was created: %q", a.lastError)
+	}
+	source, err := a.store.LoadSource(branch.ID)
+	if err != nil {
+		t.Fatalf("the branch has no source: %v", err)
+	}
+	if source != "The lamp was on, and the wind came through the window." {
+		t.Fatalf("branch source = %q", source)
+	}
+	copied, err := a.store.LoadTranslations(branch.ID)
+	if err != nil {
+		t.Fatalf("the branch has no translations: %v", err)
+	}
+	if len(copied) != 1 {
+		t.Fatalf("the branch holds %d segments", len(copied))
+	}
+	if copied[0].Project != branch.ID {
+		t.Fatalf("the segment belongs to %q", copied[0].Project)
+	}
+	if copied[0].Payload != segment.Payload {
+		t.Fatalf("the segment text is %q", copied[0].Payload)
+	}
+	// The parent keeps its own.
+	parentSegments, err := a.store.LoadTranslations(parent.ID)
+	if err != nil || len(parentSegments) != 1 || parentSegments[0].Project != parent.ID {
+		t.Fatalf("the parent's translations changed: %v %+v", err, parentSegments)
+	}
+}
+
+// An unsaved edit in the open book travels with the copy, which is what iOS does by
+// duplicating the open session rather than the stored files.
+func TestABranchTakesTheUnsavedSourceOfTheOpenBook(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("开着的母本")
+	parent := a.session.Project
+	a.session.SourceEditor.Set("Unsaved source line.")
+	a.CreateBranch(parent)
+
+	for _, project := range a.projects {
+		if project.ID == parent.ID || project.BranchRootID != parent.ID {
+			continue
+		}
+		source, err := a.store.LoadSource(project.ID)
+		if err != nil {
+			t.Fatalf("the branch has no source: %v", err)
+		}
+		if source != "Unsaved source line." {
+			t.Fatalf("branch source = %q", source)
+		}
+		return
+	}
+	t.Fatalf("no branch was created: %q", a.lastError)
+}

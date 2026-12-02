@@ -1,0 +1,13 @@
+{
+  "name": "Trama Setup",
+  "slug": "trama-setup",
+  "identifier": "com.frthink.trama.setup",
+  "version": "0.5.46",
+  "publisher": "Frthink",
+  "copyright": "Copyright © 2026 Frthink",
+  "icon": "../../assets/icon-1024.png",
+  "out": "../../dist",
+  "windows": {
+    "displayName": "Trama 安装程序"
+  }
+}

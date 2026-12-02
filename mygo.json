@@ -1,0 +1,13 @@
+{
+  "name": "Trama",
+  "slug": "trama",
+  "identifier": "com.frthink.trama",
+  "version": "0.5.46",
+  "publisher": "Frthink",
+  "copyright": "Copyright © 2026 Frthink",
+  "icon": "assets/icon-1024.png",
+  "out": "dist",
+  "windows": {
+    "displayName": "Trama"
+  }
+}

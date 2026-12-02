@@ -1,0 +1,221 @@
+package store
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"frthink/internal/core/models"
+)
+
+func testCipher(t *testing.T) *Cipher {
+	t.Helper()
+	cipher, err := NewCipher(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cipher
+}
+
+func TestCipherRoundTrip(t *testing.T) {
+	cipher := testCipher(t)
+	sealed, err := cipher.Seal([]byte("书稿"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsEncrypted(sealed) {
+		t.Fatal("sealed payload is not marked encrypted")
+	}
+	if bytes.Contains(sealed, []byte("书稿")) {
+		t.Fatal("sealed payload leaks plaintext")
+	}
+	plain, err := cipher.Open(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(plain) != "书稿" {
+		t.Fatalf("plain = %q", plain)
+	}
+}
+
+func TestStoreProjectRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("测试书")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := st.LoadPayload(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload.Manuscript = "正文"
+	payload.World.LongTermRules = "规则"
+	if err := st.SavePayload(project.ID, payload); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "projects", project.ID, "payload.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsEncrypted(raw) {
+		t.Fatal("payload.json is not encrypted")
+	}
+	loaded, err := st.LoadPayload(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Manuscript != "正文" || loaded.World.LongTermRules != "规则" {
+		t.Fatalf("loaded = %+v", loaded)
+	}
+	projects, err := st.LoadProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 || projects[0].Title != "测试书" {
+		t.Fatalf("projects = %+v", projects)
+	}
+}
+
+func TestLoadPayloadRejectsWrongKey(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("测试书")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := st.LoadPayload(project.ID)
+	payload.Manuscript = "正文"
+	if err := st.SavePayload(project.ID, payload); err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewCipher(bytes.Repeat([]byte{8}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Cipher = other
+	if _, err := st.LoadPayload(project.ID); !errors.Is(err, ErrCorrupted) {
+		t.Fatalf("err = %v, want ErrCorrupted", err)
+	}
+}
+
+func TestTranslationFilesRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("翻译测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSource(project.ID, "Hello. World."); err != nil {
+		t.Fatal(err)
+	}
+	segments := []models.TranslationSegment{
+		models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。"),
+	}
+	if err := st.SaveTranslations(project.ID, segments); err != nil {
+		t.Fatal(err)
+	}
+	source, err := st.LoadSource(project.ID)
+	if err != nil || source != "Hello. World." {
+		t.Fatalf("source = %q, err = %v", source, err)
+	}
+	loaded, err := st.LoadTranslations(project.ID)
+	if err != nil || len(loaded) != 1 || loaded[0].Payload != "你好。" {
+		t.Fatalf("translations = %+v, err = %v", loaded, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "projects", project.ID, "translations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsEncrypted(raw) {
+		t.Fatal("translations.json is not encrypted")
+	}
+}
+
+func TestNarrativeFileRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("叙事测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := st.LoadNarrative(project.ID); err != nil || data != nil {
+		t.Fatalf("missing narrative = %s, %v", data, err)
+	}
+	if err := st.SaveNarrative(project.ID, []byte(`{"atNodeID":"n1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := st.LoadNarrative(project.ID)
+	if err != nil || string(data) != `{"atNodeID":"n1"}` {
+		t.Fatalf("narrative = %s, err = %v", data, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "projects", project.ID, "narrative.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsEncrypted(raw) {
+		t.Fatal("narrative.json is not encrypted")
+	}
+}
+
+func TestStoryGraphFileRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("剧情图测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := st.LoadStoryGraph(project.ID); err != nil || data != nil {
+		t.Fatalf("missing graph = %s, %v", data, err)
+	}
+	if err := st.SaveStoryGraph(project.ID, []byte(`{"rootNodeID":"root"}`)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := st.LoadStoryGraph(project.ID)
+	if err != nil || string(data) != `{"rootNodeID":"root"}` {
+		t.Fatalf("graph = %s, err = %v", data, err)
+	}
+}
+
+func TestSettingsDefaults(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := st.LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.OwnerID == "" || len(settings.Providers) == 0 {
+		t.Fatalf("settings = %+v", settings)
+	}
+	settings.Theme = models.ThemeDark
+	if err := st.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := st.LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Theme != models.ThemeDark {
+		t.Fatalf("theme = %q", loaded.Theme)
+	}
+}

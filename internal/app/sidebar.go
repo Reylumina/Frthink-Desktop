@@ -1,0 +1,331 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
+)
+
+// bookSwitcherName is the switcher's accessible name. The visible text is the open book,
+// which changes as the writer moves between books, so tests and assistive technology need
+// one label that does not.
+const bookSwitcherName = "书目切换器"
+
+func (a *App) sidebar(c *ui.Context, narrow bool) {
+	if narrow {
+		a.sidebarRail(c)
+		return
+	}
+	// The rail is a stable column with four blocks: the open book, the
+	// destinations, the context list and a two-row footer. Each fact appears
+	// once — the title in the head row, the counts in the list that owns them.
+	ui.Column(c).FillHeight().Background(railBackground(c)).Children(func() {
+		ui.Column(c).FillWidth().Padding(Space4, Space4, Space2, Space4).Children(func() {
+			if a.session != nil {
+				a.bookSwitcher(c)
+			}
+			a.sidebarWorkbench(c)
+		})
+		ui.Column(c).Grow(1).MinHeight(0).Padding(Space2, Space4, 0, Space4).Children(func() {
+			if a.sidebarShowsChapters() {
+				a.sidebarBook(c)
+			} else {
+				a.sidebarShelf(c)
+			}
+		})
+		a.sidebarFooter(c)
+	})
+}
+
+// bookSwitcher is the rail's head: the cover, the open book and, only while a
+// save is in flight, its state. The word count belongs to the shelf row and the
+// chapter list, so it is not repeated here.
+func (a *App) bookSwitcher(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	title := "还没有打开的书"
+	meta := ""
+	if s := a.session; s != nil {
+		title = s.Project.Title
+		state := saveLabel(s)
+		if state == "未保存" || state == "保存已暂停" {
+			meta = state
+		}
+	}
+	button := clickableBase(c).Label(bookSwitcherName).FillWidth().Height(44).
+		Padding(Space1, Space2).Gap(Space3).AlignItems(ui.Center).Radius(RadiusControl).
+		Background(ui.Transparent).Transition(motionPress)
+	button.Description(title)
+	if button.Hovered() {
+		button.Background(p.Hover)
+	}
+	button.Children(func() {
+		if s := a.session; s != nil {
+			a.bookCoverWithCaption(c, s.Project, 24, 32, false)
+		}
+		ui.Text(c, title).FontSize(TypeUISize).MaxLines(1).Grow(1)
+		if meta != "" {
+			ui.Text(c, meta).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).MaxLines(1)
+		}
+		ui.Icon(c, iconChevron).Size(15, 15).TextColor(p.InkMuted)
+	})
+	button.Menu(func(m *ui.Menu) {
+		if m.Item("打开书架").Chosen() {
+			a.showTrash = false
+			a.router.Push("/library")
+		}
+		if m.Item("回收站").Chosen() {
+			a.showTrash = true
+			a.router.Push("/library")
+		}
+		if m.Item("新建书项目").Chosen() {
+			a.NewProject("")
+		}
+		m.Separator()
+		for _, project := range a.visibleProjects(false) {
+			label := project.Title
+			if a.session != nil && a.session.Project.ID == project.ID {
+				label = "● " + label
+			}
+			if m.Item(label).Chosen() {
+				a.OpenProject(project)
+			}
+		}
+	})
+}
+
+// sidebarWorkbench is the destination group under the book head. The book's
+// three surfaces come first; 宇宙 is shared by every book and sits with them
+// because it is read beside the text, not configured like a setting.
+func (a *App) sidebarWorkbench(c *ui.Context) {
+	ui.Column(c).FillWidth().Padding(Space2, 0).Gap(1).Children(func() {
+		if a.session != nil {
+			a.navRow(c, nil, "创作", "/write/"+a.session.Project.ID)
+			a.navRow(c, nil, "阅读", "/read/"+a.session.Project.ID)
+			a.navRow(c, nil, "世界", "/world/"+a.session.Project.ID)
+		}
+		a.navRow(c, nil, "宇宙", "/universe")
+	})
+}
+
+// sidebarFooter holds the destinations that do not belong to the open book:
+// the shelf when the rail is showing chapters, and settings. The tally that
+// used to sit under them repeated the shelf rows and the page header.
+func (a *App) sidebarFooter(c *ui.Context) {
+	ui.Column(c).FillWidth().Padding(Space3, Space4, Space3, Space4).Gap(1).Children(func() {
+		a.navRow(c, nil, "设置", "/settings")
+	})
+}
+
+func (a *App) sidebarRail(c *ui.Context) {
+	theme := c.Theme()
+	ui.Column(c).Width(SidebarWidthNarrow).FillHeight().Background(railBackground(c)).
+		Padding(Space2, Space2).Gap(Space2).Children(func() {
+		newBook := clickableBase(c).Label("新建书项目").Size(44, 36).Center().Radius(RadiusControl).
+			Background(ui.Transparent).Transition(motionPress).Tooltip("新建书项目")
+		if newBook.Hovered() {
+			newBook.Background(theme.SurfaceHover)
+		}
+		newBook.Children(func() {
+			ui.Icon(c, iconPlus).Size(18, 18).TextColor(theme.Accent)
+		})
+		if newBook.Clicked() {
+			a.NewProject("")
+		}
+		ui.Spacer(c).Grow(1)
+		if a.session != nil {
+			a.navIcon(c, nil, "创作", "/write/"+a.session.Project.ID)
+			a.navIcon(c, nil, "阅读", "/read/"+a.session.Project.ID)
+			a.navIcon(c, nil, "世界", "/world/"+a.session.Project.ID)
+			a.navIcon(c, nil, "宇宙", "/universe")
+		} else {
+			a.navIcon(c, nil, "宇宙", "/universe")
+		}
+		a.navIcon(c, nil, "设置", "/settings")
+	})
+}
+
+func railBackground(c *ui.Context) ui.Color {
+	if c.Vibrancy() {
+		return railColor(c.Theme()).Alpha(0.82)
+	}
+	return railColor(c.Theme())
+}
+
+// sidebarShowsChapters reports the routes whose rail context is the open
+// book's chapter list. The switcher owns book identity and switching, so the
+// writer does not print the same cover and title a second time in a shelf list.
+func (a *App) sidebarShowsChapters() bool {
+	if a.session == nil {
+		return false
+	}
+	path := a.router.Path()
+	for _, prefix := range []string{"/write/", "/manuscript/", "/style/", "/read/", "/translate/", "/world/", "/narrative/", "/prompts/"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) sidebarBook(c *ui.Context) {
+	theme := c.Theme()
+	s := a.session
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(Space2, Space1).Children(func() {
+		sectionLabel(c, "目录")
+		ui.Spacer(c).Grow(1)
+		ui.Text(c, fmt.Sprintf("%d 章", len(s.Payload.Chapters))).FontSize(TypeCaptionSize).
+			TextColor(theme.TextMuted).FontFeatures("tnum")
+	})
+	if s.BodyWindow != nil {
+		ui.Text(c, fmt.Sprintf("正文从第 %d 页载入", s.BodyWindow.StartPage+1)).
+			FontSize(TypeCaptionSize).TextColor(theme.Warning).Padding(Space1, Space1)
+	}
+	chapters := s.Payload.Chapters
+	if len(chapters) == 0 {
+		ui.Text(c, "还没有章节标题。").FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(Space2, Space1)
+		return
+	}
+	ui.SearchField(c, &s.ChapterQuery).Placeholder("搜索章节").FillWidth()
+	active := currentChapterIndex(s)
+	query := strings.ToLower(strings.TrimSpace(s.ChapterQuery))
+	filtered := make([]int, 0, len(chapters))
+	for i, chapter := range chapters {
+		if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
+			filtered = append(filtered, i)
+		}
+	}
+	if len(filtered) == 0 {
+		ui.Text(c, "没有匹配的章节").FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(Space2, Space1)
+		return
+	}
+	total := s.manuscriptOffset() + s.windowUTF16()
+	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			for _, index := range filtered {
+				chapter := chapters[index]
+				count := total - chapter.Location
+				if index+1 < len(chapters) {
+					count = chapters[index+1].Location - chapter.Location
+				}
+				if count < 0 {
+					count = 0
+				}
+				row := clickableBase(c).Label(chapter.Title).FillWidth().Height(34).Padding(0, Space2).Gap(Space2).
+					Justify(ui.Start).AlignItems(ui.Center).Radius(RadiusTight).Transition(motionPress)
+				if index == active {
+					row.Background(theme.SurfaceHover)
+				} else if row.Hovered() {
+					row.Background(theme.SurfaceHover)
+				}
+				row.Children(func() {
+					color := theme.TextMuted
+					if index == active {
+						color = theme.Text
+					}
+					ui.Text(c, chapter.Title).FontSize(TypeCaptionSize).TextColor(color).MaxLines(1).Grow(1)
+					ui.Text(c, formatCount(count)).FontSize(TypeCaptionSize).TextColor(theme.TextMuted).FontFeatures("tnum")
+				})
+				if row.Clicked() {
+					offsets := s.chapterByteOffsets()
+					if index < len(offsets) {
+						if offsets[index] < 0 {
+							a.Toast("先载入更早的正文页")
+						} else {
+							s.EditorState.Select(offsets[index], offsets[index])
+							if strings.HasPrefix(a.router.Path(), "/write/") {
+								a.router.Push("/read/" + s.Project.ID)
+							}
+							a.Invalidate()
+						}
+					}
+				}
+			}
+		})
+	})
+}
+
+func (a *App) sidebarShelf(c *ui.Context) {
+	theme := c.Theme()
+	shelfTitle := "书架"
+	if a.showTrash {
+		shelfTitle = "回收站"
+	}
+	ui.Row(c).FillWidth().Gap(Space1).AlignItems(ui.Center).
+		Padding(Space2, Space2, Space1, Space2).Children(func() {
+		ui.Text(c, shelfTitle).FontSize(TypeSmallSize).FontWeight(600).
+			TextColor(deskPalette(theme).InkMuted)
+		ui.Spacer(c).Grow(1)
+		if a.showTrash {
+			if textAction(c, "返回书架").Clicked() {
+				a.showTrash = false
+				if a.router.Path() != "/library" {
+					a.router.Push("/library")
+				}
+			}
+		} else {
+			if iconButton(c, iconArchive, "回收站").Clicked() {
+				a.showTrash = true
+				if a.router.Path() != "/library" {
+					a.router.Push("/library")
+				}
+			}
+			if iconButton(c, iconPlus, "新建书项目").Clicked() {
+				a.NewProject("")
+			}
+		}
+	})
+	projects := make([]models.Project, 0, len(a.visibleProjects(a.showTrash)))
+	for _, project := range a.visibleProjects(a.showTrash) {
+		if a.session != nil && a.session.Project.ID == project.ID {
+			continue
+		}
+		projects = append(projects, project)
+	}
+	a.projectList.Key = func(i int) any { return projects[i].ID }
+	a.projectList.Label = func(i int) string { return projects[i].Title }
+	if len(projects) == 0 {
+		empty := "这里还没有书。"
+		if a.session != nil {
+			empty = "其他书项目会显示在这里。"
+		}
+		ui.Text(c, empty).FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(2, 0)
+	}
+	ui.List(c, &a.projectList, len(projects), func(i int) {
+		project := projects[i]
+		active := a.session != nil && a.session.Project.ID == project.ID
+		row := clickableBase(c).Label(project.Title).FillWidth().Height(40).Padding(0, Space2).Gap(Space3).
+			AlignItems(ui.Center).Radius(RadiusControl).Transition(motionPress)
+		if active {
+			row.Background(deskPalette(theme).Selected)
+		} else if row.Hovered() {
+			row.Background(theme.SurfaceHover)
+		}
+		row.Children(func() {
+			a.bookCoverWithCaption(c, project, 26, 34, false)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				weight := 400
+				if active {
+					weight = 600
+				}
+				ui.Text(c, project.Title).FontSize(TypeUISize).FontWeight(weight).MaxLines(1)
+				ui.Text(c, sidebarMeta(project, a.branchCounts)).
+					FontSize(TypeCaptionSize).TextColor(theme.TextMuted).
+					MaxLines(1).FontFeatures("tnum")
+			})
+		})
+		if row.Clicked() {
+			if project.IsTrashed() {
+				a.router.Push("/library")
+			} else {
+				a.OpenProject(project)
+			}
+		}
+	}).Scrollbars(false).Grow(1)
+}
+
+// sidebarFootnote was the quiet tally under the context list. The shelf rows
+// and the page header already carry those counts, so the footer ends at the
+// destination rows.

@@ -1,0 +1,236 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+
+	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/models"
+	"frthink/internal/core/store"
+)
+
+// ExportFullBackup writes every book and the shared settings as one
+// frthink-full-backup archive.
+func (a *App) ExportFullBackup() {
+	a.SaveSession()
+	if a.session != nil && (a.session.BodyError != "" || a.session.BodyWriteError != "") {
+		a.Error("当前书正文读取异常，未生成备份")
+		return
+	}
+	a.Toast("正在打包全量存档…")
+	// Every book is read on a goroutine: the loop touches the store and the
+	// already-snapshotted settings, so a shelf of a hundred books does not stop the
+	// window while it runs.
+	projects := append([]models.Project(nil), a.projects...)
+	settings := a.settings
+	activeID := ""
+	if a.session != nil {
+		activeID = a.session.Project.ID
+	}
+	settingsObject := a.backupSettingsObject()
+	corpusNode := a.backupCorpusNode()
+	go func() {
+		entries := make([]frarchive.ExportProject, 0, len(projects))
+		for _, project := range projects {
+			entry, err := readExportProject(a.store, settings, project)
+			if err != nil {
+				a.runOnUI(func() { a.Error(err.Error()) })
+				return
+			}
+			entries = append(entries, entry)
+		}
+		data, err := frarchive.ExportFull(settingsObject, entries, activeID, corpusNode)
+		a.runOnUI(func() {
+			if err != nil {
+				a.Error("生成全量存档失败：" + err.Error())
+				return
+			}
+			a.showSaveFile("导出全部书项目", safeFileName("frthink备份-"+time.Now().Format("2006-01-02"))+".frthink", []string{"frthink"}, func(path string) {
+				a.Toast("正在写出全量存档…")
+				count := len(entries)
+				go func() {
+					err := os.WriteFile(path, data, 0o600)
+					a.runOnUI(func() {
+						if err != nil {
+							a.Error("写入全量存档失败：" + err.Error())
+							return
+						}
+						a.Toast("全量存档已导出，共 " + fmt.Sprint(count) + " 本书")
+					})
+				}()
+			})
+		})
+	}()
+}
+
+// readExportProject is the blocking half of one book's place in a full backup: every
+// store read it needs, with the failure named after the book so a message says which
+// one stopped the export.
+func readExportProject(st *store.Store, settings models.AppSettings, project models.Project) (frarchive.ExportProject, error) {
+	payload, err := st.LoadPayload(project.ID)
+	if err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」失败，未生成不完整的备份：%w", project.Title, err)
+	}
+	if err := ensurePayloadBodyIn(st, &payload, project.ID); err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」正文失败，未生成不完整的备份：%w", project.Title, err)
+	}
+	source, err := st.LoadSource(project.ID)
+	if err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」的翻译原文失败：%w", project.Title, err)
+	}
+	translations, err := st.LoadTranslations(project.ID)
+	if err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」的译文失败：%w", project.Title, err)
+	}
+	narrativeData, err := st.LoadNarrative(project.ID)
+	if err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」的剧情线失败：%w", project.Title, err)
+	}
+	graphData, err := st.LoadStoryGraph(project.ID)
+	if err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」的剧情线失败：%w", project.Title, err)
+	}
+	return frarchive.ExportProject{
+		Project:      project,
+		Payload:      payload,
+		Universe:     settings.EnabledUniverseEntries(payload.EnabledUniverseEntryIDs),
+		Source:       source,
+		Translations: translations,
+		Narrative:    narrativeData,
+		StoryGraph:   graphData,
+	}, nil
+}
+
+// ImportFullBackup reads a full backup, adds its books and merges settings
+// that the archive actually contains. Missing keys keep the local value.
+func (a *App) ImportFullBackup() {
+	a.showOpenFile("导入全量存档", []string{"frthink"}, func(path string) {
+		a.Toast("正在恢复全量存档…")
+		go func() {
+			full, err := frarchive.ReadFull(path)
+			a.Update(func() {
+				if err != nil {
+					a.Error("导入全量存档失败：" + err.Error())
+					a.Invalidate()
+					return
+				}
+				imported, applyErr := a.applyArchive(full.Projects)
+				settingsErr := a.mergeBackupSettings(full.Settings)
+				corpusErr := a.mergeBackupCorpus(full.CorpusLibrary)
+				switch {
+				case applyErr != nil:
+					a.Error("导入书项目失败：" + applyErr.Error())
+					a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，设置合并状态需检查", imported))
+				case settingsErr != nil:
+					a.Error("导入设置失败：" + settingsErr.Error())
+					a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，设置未完整合并", imported))
+				case corpusErr != nil:
+					a.Error("导入语料库失败：" + corpusErr.Error())
+					a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，语料库未完整合并", imported))
+				default:
+					a.Toast(fmt.Sprintf("全量存档已恢复，共 %d 本书", imported))
+				}
+				a.Invalidate()
+			})
+		}()
+	})
+}
+
+// backupSettingsObject starts from the iOS settings JSON and adds the keys
+// Android reads. Extra keys are ignored by iOS and by desktop.
+func (a *App) backupSettingsObject() map[string]any {
+	data, _ := json.Marshal(a.settings)
+	dict := map[string]any{}
+	_ = json.Unmarshal(data, &dict)
+	provider := a.settings.ActiveProvider()
+	translationProvider := a.translationProvider()
+	dict["globalPreset"] = a.settings.GlobalPreset
+	dict["aiFlavorRules"] = a.settings.AIFlavorRules
+	dict["worldBuildInstruction"] = a.settings.WorldBuildInstruction
+	dict["plotOutlineInstruction"] = a.settings.PlotOutlineInstruction
+	dict["imitationInstruction"] = a.settings.ImitationInstruction
+	dict["inputBudgetTokens"] = a.settings.InputBudgetTokens
+	dict["outputBudgetTokens"] = a.settings.ReservedOutputTokens
+	dict["autoConversationSummary"] = a.settings.AutoConversationSummary
+	dict["conversationSummaryThresholdPercent"] = a.settings.ConversationSummaryThresholdPercent
+	dict["excludeAssistantChatHistory"] = a.settings.ExcludeAssistantChatHistory
+	dict["summaryModel"] = a.settings.SummaryModel
+	dict["owner"] = a.settings.OwnerID
+	dict["corpusEnabled"] = a.settings.CorpusEnabled
+	dict["writingFontSize"] = int(a.settings.BodyFontSize)
+	dict["readingFontSize"] = int(a.settings.BodyFontSize)
+	dict["primaryModel"] = ""
+	dict["writingModel"] = ""
+	dict["translationModel"] = ""
+	dict["baseUrl"] = ""
+	dict["apiKey"] = ""
+	dict["temperature"] = 0.2
+	dict["maxTokens"] = 4096
+	dict["useStream"] = true
+	if provider != nil {
+		dict["primaryModel"] = provider.ResolvedModel()
+		dict["writingModel"] = provider.ResolvedModel()
+		dict["baseUrl"] = provider.BaseURLForDisplay()
+		dict["temperature"] = provider.Temperature
+		dict["maxTokens"] = provider.MaxTokens
+		dict["useStream"] = provider.Stream
+	}
+	if translationProvider != nil {
+		dict["translationModel"] = translationProvider.ResolvedModel()
+	}
+	skills := make([]map[string]any, 0, len(a.settings.Skills))
+	for _, skill := range a.settings.Skills {
+		skills = append(skills, map[string]any{
+			"id": skill.ID, "name": skill.Name, "content": skill.Content,
+			"prompt": skill.Content, "enabled": skill.Enabled,
+		})
+	}
+	dict["skills"] = skills
+	worldbooks := make([]map[string]any, 0)
+	for _, entry := range a.settings.UniverseEntries {
+		if entry.Kind != models.UniverseWorldbook {
+			continue
+		}
+		worldbooks = append(worldbooks, map[string]any{
+			"id": entry.ID, "title": entry.Title, "content": entry.Body,
+			"keywords": "", "enabled": entry.Enabled, "dynamic": false,
+		})
+	}
+	dict["worldbooks"] = worldbooks
+	return dict
+}
+
+// mergeBackupSettings overlays only keys present in the archive. It starts
+// from the local settings map, which avoids resetting fields an Android
+// backup never writes.
+func (a *App) mergeBackupSettings(raw json.RawMessage) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	archived := map[string]any{}
+	if err := json.Unmarshal(raw, &archived); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	localData, err := json.Marshal(a.settings)
+	if err != nil {
+		return err
+	}
+	local := map[string]any{}
+	if err := json.Unmarshal(localData, &local); err != nil {
+		return err
+	}
+
+	migrateAndroidOutputBudget(archived, local)
+	migrateAndroidSkills(archived)
+	migrateAndroidWorldbooks(archived, local)
+	mergeArchivedKeys(archived, local)
+
+	// Android provider aliases only fill what a provider record is missing, so an iOS
+	// export keeps its richer records and an Android archive still arrives with a
+	// provider that can be called.
+	a.mergeAndroidProviderAliases(local, archived)
+	reconcileActiveProvider(local, a.settings.ActiveProviderID)
+	return a.replaceSettings(local)
+}
