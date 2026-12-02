@@ -57,18 +57,21 @@ type Session struct {
 	generationAt   time.Time
 	lastGeneration generationStats
 
-	ReaderList         ui.ListState
-	ReaderChapterList  ui.ListState
-	ReaderParagraphs   []models.Paragraph
-	ReaderVersion      uint64
-	ReaderPrepared     bool
-	ReaderQuery        string
-	ReaderMatches      []int
-	ReaderMatch        int
-	ReaderShowChapters bool
-	ChapterQuery       string
-	windowUnits        int
-	windowUnitsVersion uint64
+	ReaderList            ui.ListState
+	ReaderChapterList     ui.ListState
+	ReaderParagraphs      []models.Paragraph
+	ReaderVersion         uint64
+	ReaderPrepared        bool
+	ReaderQuery           string
+	ReaderMatches         []int
+	ReaderMatch           int
+	ReaderShowChapters    bool
+	ReaderTranslationMode bool
+	ReaderDarkPage        bool
+	ReaderShowDisplay     bool
+	ChapterQuery          string
+	windowUnits           int
+	windowUnitsVersion    uint64
 
 	saveTimer       *time.Timer
 	translationStop context.CancelFunc

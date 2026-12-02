@@ -8,7 +8,7 @@ import (
 	"frthink/internal/core/models"
 )
 
-var worldSections = []string{"故事设定", "人物", "事件", "世界书", "文风与规则"}
+var worldSections = []string{"概览", "世界书", "人物卡", "事件卡", "模板与规则"}
 
 // worldPage edits the book's world book: setting, characters, events,
 // worldbook entries and style rules.
@@ -61,13 +61,13 @@ func validWorldSection(section string) bool {
 // worldSectionBody renders the section the tabs chose.
 func (a *App) worldSectionBody(c *ui.Context, s *Session) {
 	switch a.worldSection {
-	case "人物":
+	case "人物卡":
 		a.worldCharacters(c, s)
-	case "事件":
+	case "事件卡":
 		a.worldEvents(c, s)
 	case "世界书":
 		a.worldEntries(c, s)
-	case "文风与规则":
+	case "模板与规则":
 		a.worldStyle(c, s)
 	default:
 		a.worldSetting(c, s)

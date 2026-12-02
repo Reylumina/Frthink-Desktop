@@ -16,8 +16,28 @@ import (
 
 func (a *App) worldSetting(c *ui.Context, s *Session) {
 	world := &s.Payload.World
+	wide := !isNarrow(c) && a.pageWidth(c) >= 820
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
-		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space5).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
+		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space4).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
+			if wide {
+				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						a.worldAreaCard(c, s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 160)
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						a.worldAreaCard(c, s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 160)
+					})
+				})
+				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						a.worldAreaCard(c, s, moduleHead{Title: "剧情大纲", Hint: "整本书要走的主线，写到哪儿算哪儿。"}, &world.PlotOutline, 180)
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						a.worldAreaCard(c, s, moduleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, &s.Payload.AssistantSupplement, 180)
+					})
+				})
+				return
+			}
 			a.worldAreaCard(c, s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 140)
 			a.worldAreaCard(c, s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 100)
 			a.worldAreaCard(c, s, moduleHead{Title: "剧情大纲", Hint: "整本书要走的主线，写到哪儿算哪儿。"}, &world.PlotOutline, 160)
@@ -28,8 +48,9 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 
 func (a *App) worldStyle(c *ui.Context, s *Session) {
 	world := &s.Payload.World
+	wide := !isNarrow(c) && a.pageWidth(c) >= 820
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
-		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space5).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
+		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space4).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
 			moduleCard(c, moduleHead{Title: "长期规则", Hint: "作者本人守的规矩，随对话慢慢长出来。", Actions: func() {
 				if a.rulesUpdating {
 					if textAction(c, "停止").Clicked() {
@@ -45,6 +66,19 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 						TextColor(deskPalette(c.Theme()).InkMuted).MaxLines(2)
 				}
 			})
+			if wide {
+				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						moduleCard(c, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, func() {
+							a.worldArea(c, s, "模板", &world.StyleTemplate, 160)
+						})
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+						a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "手动改过的版本会留下旧稿。"}, &world.StyleNotes, 196)
+					})
+				})
+				return
+			}
 			moduleCard(c, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, func() {
 				a.worldArea(c, s, "模板", &world.StyleTemplate, 160)
 			})

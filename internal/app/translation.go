@@ -11,12 +11,9 @@ import (
 	"frthink/internal/core/models"
 )
 
-// translationPage follows TranslationPane: a fixed source editor at the top,
-// the translation actions under it, then one scrolling list of segments. A
-// segment shows its source and, under a hairline, its translation; the
-// per-segment menu holds the occasional actions. The desktop adds only the
-// reader tabs and the way back to the writer around that pane.
-
+// translationPage is the desktop bilingual translation workbench: on wide
+// screens it splits into a full-height source & controls pane on the left and
+// a carded segment stream on the right; narrow windows stack cleanly.
 func (a *App) translationPage(c *ui.Context, id string) {
 	s := a.session
 	if s == nil || s.Project.ID != id {
@@ -26,38 +23,53 @@ func (a *App) translationPage(c *ui.Context, id string) {
 		return
 	}
 	s.Sync(a)
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	provider := a.translationProvider()
 	providerLabel := "尚未选择 AI 服务商"
 	if provider != nil {
 		providerLabel = provider.DisplayTitle() + " · " + provider.ResolvedModel()
 	}
 	stale := s.TranslationVersion != s.SourceEditor.Version() && strings.TrimSpace(s.SourceEditor.String()) != ""
-	narrow := isNarrow(c) || a.pageWidth(c) < 760
+	narrow := isNarrow(c) || a.pageWidth(c) < 860
 
-	ui.Column(c).Fill().Children(func() {
-		ui.Row(c).FillWidth().Padding(Space5, Space5).Gap(Space3).AlignItems(ui.Center).
-			Background(theme.Background).Children(func() {
-			a.readerModeTabs(c, s, 1)
-			if !narrow {
-				keepOneLine(ui.Text(c, providerLabel).TextColor(theme.TextMuted).FontSize(TypeCaptionSize).Grow(1), providerLabel)
-			} else {
-				ui.Spacer(c).Grow(1)
-			}
-			if quietButton(c, "返回创作").Clicked() {
-				a.router.Push("/write/" + s.Project.ID)
-			}
+	ui.Column(c).Fill().Background(p.Paper).Children(func() {
+		ui.Column(c).FillWidth().Background(p.Sheet).Padding(Space3, Space5, 0, Space5).Gap(Space2).Children(func() {
+			ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
+				a.readerModeTabs(c, s, 1)
+				if !narrow {
+					keepOneLine(ui.Text(c, providerLabel).TextColor(p.InkMuted).FontSize(TypeCaptionSize).Grow(1), providerLabel)
+				} else {
+					ui.Spacer(c).Grow(1)
+				}
+				if quietButton(c, "返回创作").Clicked() {
+					a.router.Push("/write/" + s.Project.ID)
+				}
+			})
+			divider(c)
 		})
-		ui.Divider(c)
-		ui.Column(c).Grow(1).FillWidth().Padding(0, a.translationGutter(c)).Children(func() {
-			a.translationSourceSection(c, s)
-			ui.Divider(c)
-			a.translationActionSection(c, s, stale)
-			ui.Divider(c)
-			if len(s.TranslationPlan) == 0 {
-				return
-			}
-			a.translationSegmentList(c, s)
+
+		if narrow {
+			ui.Column(c).Grow(1).FillWidth().Padding(Space3, Space4).Gap(Space3).Children(func() {
+				a.translationSourceCard(c, s, true)
+				a.translationControlCard(c, s, stale)
+				a.translationSegmentPane(c, s)
+			})
+			return
+		}
+
+		band := a.pageWidth(c) - Space8
+		if band > 1240 {
+			band = 1240
+		}
+		ui.Row(c).Grow(1).Width(band).AlignSelf(ui.Center).Padding(Space4, 0, Space5, 0).
+			Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c).Width(380).FillHeight().Gap(Space4).Children(func() {
+				a.translationSourceCard(c, s, false)
+				a.translationControlCard(c, s, stale)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+				a.translationSegmentPane(c, s)
+			})
 		})
 	})
 }
@@ -68,9 +80,6 @@ func (a *App) importTranslationSource(s *Session) {
 	})
 }
 
-// applyTranslationSource reads the chosen source off the UI thread. The limit is 50 MiB
-// and the plan rebuild segments the whole text, so doing it here froze the window for
-// as long as the disk and the segmenter needed.
 func (a *App) applyTranslationSource(s *Session, path string) {
 	go func() {
 		text, err := readTranslationSource(path)
@@ -89,7 +98,6 @@ func (a *App) applyTranslationSource(s *Session, path string) {
 	}()
 }
 
-// readTranslationSource is the blocking half: stat, size guard, read and decode.
 func readTranslationSource(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -110,31 +118,32 @@ func readTranslationSource(path string) (string, error) {
 	return text, nil
 }
 
-// translationSourceSection is the iOS source block: a headline row with the
-// import action, then a fixed-height editor with its own scroll.
-func (a *App) translationSourceSection(c *ui.Context, s *Session) {
-	theme := c.Theme()
-	p := deskPalette(theme)
-	ui.Column(c).FillWidth().Padding(Space5, Space5).Gap(Space3).Children(func() {
+func (a *App) translationSourceCard(c *ui.Context, s *Session, compact bool) {
+	p := deskPalette(c.Theme())
+	box := cardMaterial(c).FillWidth().Padding(Space4).Gap(Space3)
+	if compact {
+		box.Height(200)
+	} else {
+		box.Grow(1).MinHeight(220)
+	}
+	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-			ui.Text(c, "原文").FontSize(TypeUISize).FontWeight(600).Grow(1)
+			ui.Text(c, "原文").FontSize(TypeHeadingSize).FontWeight(600).TextColor(p.Ink).Grow(1)
 			if textAction(c, "导入文件").Disabled(s.TranslationRunning).Clicked() {
 				a.importTranslationSource(s)
 			}
 		})
-		ui.Column(c).FillWidth().Height(160).Padding(Space2, Space3).
-			Background(p.Sheet).Border(1, p.Rule).Radius(RadiusControl).Children(func() {
+		ui.Column(c).FillWidth().Grow(1).Padding(Space2, Space3).
+			Background(p.Field).Border(1, p.Rule).Radius(RadiusControl).Children(func() {
 			editor.View(c, s.SourceState).Grow(1).FillWidth()
 		})
 	})
 }
 
-// translationActionSection is the primary and secondary actions with the
-// progress line, the stale notice and the errors directly under them.
-func (a *App) translationActionSection(c *ui.Context, s *Session, stale bool) {
-	theme := c.Theme()
-	ui.Column(c).FillWidth().Padding(Space3, Space5).Gap(Space2).Children(func() {
-		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+func (a *App) translationControlCard(c *ui.Context, s *Session, stale bool) {
+	p := deskPalette(c.Theme())
+	cardMaterial(c).FillWidth().Padding(Space4).Gap(Space3).Children(func() {
+		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Wrap().Children(func() {
 			canTranslate := !s.TranslationRunning && len(s.pendingTranslationIndexes()) > 0
 			translate := primaryButton(c, "翻译全部").Disabled(!canTranslate)
 			if translate.Clicked() && canTranslate {
@@ -150,95 +159,110 @@ func (a *App) translationActionSection(c *ui.Context, s *Session, stale bool) {
 			} else if secondaryButton(c, "重译全部").Disabled(len(s.TranslationPlan) == 0).Clicked() {
 				s.StartTranslation(a, s.allTranslationIndexes(), true)
 			}
-			ui.Spacer(c).Grow(1)
 		})
 		if len(s.TranslationPlan) > 0 {
-			ui.Text(c, fmt.Sprintf("进度 %d/%d 段", s.TranslationDone, s.TranslationTotal)).
-				TextColor(theme.TextMuted).FontSize(TypeCaptionSize).FontFeatures("tnum")
+			ui.Column(c).FillWidth().Gap(Space1).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("进度 %d/%d 段", s.TranslationDone, s.TranslationTotal)).
+						TextColor(p.InkMuted).FontSize(TypeCaptionSize).FontFeatures("tnum").Grow(1)
+					if s.TranslationTotal > 0 {
+						pct := (s.TranslationDone * 100) / s.TranslationTotal
+						ui.Text(c, fmt.Sprintf("%d%%", pct)).
+							TextColor(p.InkTertiary).FontSize(TypeCaptionSize).FontFeatures("tnum")
+					}
+				})
+				ratio := float32(0)
+				if s.TranslationTotal > 0 {
+					ratio = float32(s.TranslationDone) / float32(s.TranslationTotal)
+				}
+				ui.Row(c).FillWidth().Height(4).Radius(RadiusPill).Background(p.Field).Clip().Children(func() {
+					if ratio > 0 {
+						ui.Box(c).FillHeight().Grow(ratio).Background(p.Accent).Radius(RadiusPill)
+					}
+					if ratio < 1 {
+						ui.Spacer(c).Grow(1 - ratio)
+					}
+				})
+			})
 		}
 		if stale {
-			ui.Text(c, "原文已修改").TextColor(theme.Warning).FontSize(TypeCaptionSize)
+			ui.Text(c, "原文已修改，点击「分段」刷新列表。").TextColor(p.Warning).FontSize(TypeCaptionSize)
 		}
 		if s.SourceLoadFailed {
 			ui.Text(c, "原文文件无法读取，已停止写回，修复 source.txt 后重新打开。").
-				TextColor(theme.Danger).FontSize(TypeCaptionSize)
+				TextColor(p.Danger).FontSize(TypeCaptionSize)
 		}
 		if s.TranslationFailed {
 			ui.Text(c, "译文读取失败，已停止写回，修复 translations.json 后重新打开。").
-				TextColor(theme.Danger).FontSize(TypeCaptionSize)
+				TextColor(p.Danger).FontSize(TypeCaptionSize)
 		}
 		if s.TranslationError != "" {
-			ui.Text(c, s.TranslationError).TextColor(theme.Danger).FontSize(TypeCaptionSize)
+			ui.Text(c, s.TranslationError).TextColor(p.Danger).FontSize(TypeCaptionSize)
 		}
 	})
 }
 
-// translationSegmentList is the iOS 分段 list: every segment carries its
-// number, a cached mark, and the per-segment menu; its source and translation
-// read one under the other at the body's measure.
-func (a *App) translationSegmentList(c *ui.Context, s *Session) {
-	theme := c.Theme()
-	p := deskPalette(theme)
+func (a *App) translationSegmentPane(c *ui.Context, s *Session) {
+	p := deskPalette(c.Theme())
 	a.translationList.Key = func(i int) any {
 		item := s.TranslationPlan[i]
 		return fmt.Sprintf("%d-%s", item.Index, item.Hash)
 	}
 	a.translationList.Label = func(i int) string { return models.SingleLine(s.TranslationPlan[i].Text) }
-	ui.Row(c).FillWidth().Padding(Space3, Space5).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "分段").FontSize(TypeUISize).FontWeight(600).Grow(1)
-		ui.Text(c, fmt.Sprintf("%d 段", len(s.TranslationPlan))).TextColor(theme.TextMuted).
-			FontSize(TypeCaptionSize).FontFeatures("tnum")
-	})
-	ui.List(c, &a.translationList, len(s.TranslationPlan), func(i int) {
-		item := s.TranslationPlan[i]
-		translated, hasTranslation := s.translationText(item.Hash)
-		ui.Column(c).FillWidth().Padding(Space3, Space5).Gap(Space2).Children(func() {
-			head := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2)
-			revealed := head.Hovered()
-			head.Children(func() {
-				ui.Text(c, fmt.Sprintf("第 %d 段", item.Index+1)).FontSize(TypeCaptionSize).
-					TextColor(theme.TextMuted).FontFeatures("tnum")
-				if hasTranslation {
-					ui.Text(c, "已缓存").FontSize(TypeCaptionSize).TextColor(theme.Success)
-				}
-				ui.Spacer(c).Grow(1)
-				menu := rowMenuButton(c, func(m *ui.Menu) {
-					if m.Item("重译这一段").Disabled(s.TranslationRunning).Chosen() {
-						s.StartTranslation(a, []int{item.Index}, true)
-					}
-					if hasTranslation {
-						if m.Item("复制译文").Chosen() {
-							a.copyMessageText(translated)
+
+	ui.Column(c).Fill().Gap(Space3).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "分段对照").FontSize(TypeHeadingSize).FontWeight(600).TextColor(p.Ink).Grow(1)
+			ui.Text(c, fmt.Sprintf("%d 段", len(s.TranslationPlan))).TextColor(p.InkMuted).
+				FontSize(TypeCaptionSize).FontFeatures("tnum")
+		})
+		if len(s.TranslationPlan) == 0 {
+			cardMaterial(c).FillWidth().Padding(Space6).Center().Gap(Space2).Children(func() {
+				ui.Text(c, "还没有分段").FontSize(TypeBodySize).FontWeight(600).TextColor(p.Ink)
+				ui.Text(c, "在左侧粘贴或导入原文，点击「分段」即可开始逐段对照翻译。").
+					FontSize(TypeSmallSize).TextColor(p.InkMuted)
+			})
+			return
+		}
+		scrollFade(ui.List(c, &a.translationList, len(s.TranslationPlan), func(i int) {
+			item := s.TranslationPlan[i]
+			translated, hasTranslation := s.translationText(item.Hash)
+			ui.Column(c).FillWidth().Padding(0, 0, Space3, 0).Children(func() {
+				seg := cardMaterial(c).FillWidth().Padding(Space4).Gap(Space2)
+				seg.Children(func() {
+					head := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2)
+					revealed := head.Hovered()
+					head.Children(func() {
+						ui.Text(c, fmt.Sprintf("第 %d 段", item.Index+1)).FontSize(TypeCaptionSize).
+							TextColor(p.InkTertiary).FontFeatures("tnum")
+						if hasTranslation {
+							statusPill(c, "已缓存")
+						} else {
+							statusPillIn(c, "未翻译", p.InkTertiary)
 						}
+						ui.Spacer(c).Grow(1)
+						menu := rowMenuButton(c, func(m *ui.Menu) {
+							if m.Item("重译这一段").Disabled(s.TranslationRunning).Chosen() {
+								s.StartTranslation(a, []int{item.Index}, true)
+							}
+							if hasTranslation {
+								if m.Item("复制译文").Chosen() {
+									a.copyMessageText(translated)
+								}
+							}
+						})
+						quietUntilHover(menu, revealed)
+					})
+					ui.Text(c, item.Text).FontSize(float32(a.settings.BodyFontSize)).
+						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(p.Ink).
+						FillWidth().JustifyText()
+					if hasTranslation {
+						divider(c)
+						ui.Text(c, translated).FontSize(TypeSmallSize).LineHeight(TypeBodyLine).
+							TextColor(p.InkMuted).FillWidth().JustifyText()
 					}
 				})
-				quietUntilHover(menu, revealed)
 			})
-			ui.Text(c, item.Text).FontSize(float32(a.settings.BodyFontSize)).
-				LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(theme.Text).
-				FillWidth().JustifyText()
-			if hasTranslation {
-				ui.Box(c).FillWidth().Height(1).Background(p.Rule)
-				ui.Text(c, translated).FontSize(TypeSmallSize).LineHeight(TypeBodyLine).
-					TextColor(theme.TextMuted).FillWidth().JustifyText()
-			} else {
-				ui.Text(c, "未翻译").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
-			}
-		})
-	}).Scrollbars(false).Grow(1)
-}
-
-// translationGutter keeps the pane at a reading measure on a wide window, as
-// the phone's list is already inset by its own margins. The sections keep their
-// own padding inside it.
-func (a *App) translationGutter(c *ui.Context) float32 {
-	width := a.pageWidth(c)
-	if width <= 760 {
-		return 0
-	}
-	gutter := (width - 760) / 2
-	if gutter < Space5 {
-		gutter = Space5
-	}
-	return gutter
+		}).Scrollbars(false).Grow(1))
+	})
 }

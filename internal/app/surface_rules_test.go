@@ -211,7 +211,7 @@ func TestWorldIndexRowsAreFocusableButtons(t *testing.T) {
 	first := models.NewCharacterCard("某人")
 	second := models.NewCharacterCard("配角甲")
 	a.session.Payload.World.Characters = []models.CharacterCard{first, second}
-	a.worldSection = "人物"
+	a.worldSection = "人物卡"
 	a.worldCharacter = 1
 	a.router.Replace("/world/" + a.session.Project.ID)
 	tt.Frame()

@@ -13,7 +13,7 @@ func TestTheWorldMastheadLinesUpWithItsFields(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("对齐的书")
 	a.router.Replace("/world/" + a.session.Project.ID)
-	a.worldSection = "故事设定"
+	a.worldSection = "概览"
 
 	tt := ui.NewTester(a.View, 1440, 900)
 	tt.Frame()
@@ -24,7 +24,8 @@ func TestTheWorldMastheadLinesUpWithItsFields(t *testing.T) {
 	}
 	// Every module is a card now, so the shared edge is the one inside the cards: their
 	// text starts the same 16 DIP of padding in, plus the card's own 1 DIP border.
-	for _, name := range []string{"世界设定", "当前局势", "剧情大纲"} {
+	// On wide screens, 概览 uses a 2x2 grid so left-column cards share the masthead edge.
+	for _, name := range []string{"世界设定", "剧情大纲"} {
 		field, ok := leftEdgeOf(tt, name)
 		if !ok {
 			t.Fatalf("no section title %q: %v", name, tt.Texts())
@@ -32,6 +33,9 @@ func TestTheWorldMastheadLinesUpWithItsFields(t *testing.T) {
 		if drift := field - title; drift < Space4 || drift > Space5+1 {
 			t.Fatalf("%q starts %.1f DIP from the masthead, want the card padding", name, drift)
 		}
+	}
+	if state, ok := leftEdgeOf(tt, "当前局势"); !ok || state <= title+200 {
+		t.Fatalf("当前局势 should sit in the right column of the 2x2 grid (x=%.1f, title=%.1f)", state, title)
 	}
 }
 

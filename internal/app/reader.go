@@ -4,10 +4,13 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
 )
 
-// readerPage is the read-only view of the manuscript. It uses the same
-// paragraph list for chapter jumps, search and bookmarks.
+// readerPage is the read-only view of the manuscript or its translation.
+// It pairs a compact toolbar, optional chapter drawer, paper sheet, and
+// a status footer matching the iOS ReaderPane structure.
 func (a *App) readerPage(c *ui.Context, id string) {
 	s := a.session
 	if s == nil || s.Project.ID != id {
@@ -18,11 +21,9 @@ func (a *App) readerPage(c *ui.Context, id string) {
 	}
 	s.SyncReader(a)
 	p := deskPalette(c.Theme())
-	// The reading page is a raised white sheet over the desk paper, matching
-	// the manuscript desk while giving the prose clear visual framing.
-	paper := p.Sheet
+	paper := a.readerPaper(c, s)
 	dy, blur, shadow := elevation(p, 1)
-	narrow := isNarrow(c) || a.pageWidth(c) < 700
+	narrow := isNarrow(c) || a.pageWidth(c) < 760
 	top := s.readerTopOffset()
 
 	ui.Column(c).Fill().Background(p.Paper).Children(func() {
@@ -32,8 +33,8 @@ func (a *App) readerPage(c *ui.Context, id string) {
 				a.readerChapters(c, s, top, true)
 			})
 		}
-		ui.Row(c).Grow(1).FillWidth().Padding(Space4, Space4, Space5, Space4).Gap(Space4).Justify(ui.Center).
-			AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).Grow(1).FillWidth().Padding(Space4, Space4, Space4, Space4).Gap(Space4).
+			Justify(ui.Center).AlignItems(ui.Stretch).Children(func() {
 			if !narrow && s.ReaderShowChapters {
 				a.readerChapters(c, s, top, false)
 			}
@@ -44,22 +45,17 @@ func (a *App) readerPage(c *ui.Context, id string) {
 				a.readerText(c, s, narrow)
 			})
 		})
+		a.readerFooter(c, s, top, narrow)
 	})
 }
 
-// readerToolbar holds the mode tabs, the search field with its match count,
-// the bookmark actions and the exit. One layout serves both widths and wraps
-// when the window cannot hold it in one line; two hand-built variants drifted
-// apart and repeated every action.
 func (a *App) readerToolbar(c *ui.Context, s *Session, narrow bool, top int, id string) {
 	p := deskPalette(c.Theme())
-	// The toolbar is drawn inside the reading measure, so the tabs start where the
-	// prose starts and the search field and actions end where it ends. A bar across
-	// the whole window put them a screen away from the text they act on.
 	ui.Column(c).FillWidth().Background(p.Sheet).Padding(Space3, Space4, 0, Space4).Gap(Space2).Children(func() {
 		ui.Row(c).FillWidth().Width(a.readerBandWidth(c, narrow)).AlignSelf(ui.Center).
 			Gap(Space2).AlignItems(ui.Center).Wrap().Children(func() {
 			a.readerModeTabs(c, s, 0)
+			a.readerSourceToggle(c, s)
 			ui.Spacer(c).Grow(1)
 			tocBtn := quietButton(c, "目录")
 			if s.ReaderShowChapters {
@@ -68,30 +64,44 @@ func (a *App) readerToolbar(c *ui.Context, s *Session, narrow bool, top int, id 
 			if tocBtn.Clicked() {
 				s.ReaderShowChapters = !s.ReaderShowChapters
 			}
-			field := ui.SearchField(c, &s.ReaderQuery).Placeholder("搜索正文")
-			if narrow {
-				field.Grow(1)
-			} else {
-				field.Width(240)
-			}
-			if field.Changed() {
-				s.SetReaderQuery(s.ReaderQuery)
-			}
-			if len(s.ReaderMatches) > 0 {
-				ui.Text(c, fmt.Sprintf("%d/%d", s.ReaderMatch+1, len(s.ReaderMatches))).
-					TextColor(p.InkTertiary).FontSize(TypeCaptionSize)
-				if textAction(c, "上一处").Clicked() {
-					s.NextReaderMatch(-1)
+			if !s.ReaderTranslationMode {
+				field := ui.SearchField(c, &s.ReaderQuery).Placeholder("搜索正文")
+				if narrow {
+					field.Grow(1)
+				} else {
+					field.Width(200)
 				}
-				if textAction(c, "下一处").Clicked() {
-					s.NextReaderMatch(1)
+				if field.Changed() {
+					s.SetReaderQuery(s.ReaderQuery)
+				}
+				if len(s.ReaderMatches) > 0 {
+					ui.Text(c, fmt.Sprintf("%d/%d", s.ReaderMatch+1, len(s.ReaderMatches))).
+						TextColor(p.InkTertiary).FontSize(TypeCaptionSize).FontFeatures("tnum")
+					if textAction(c, "上一处").Clicked() {
+						s.NextReaderMatch(-1)
+					}
+					if textAction(c, "下一处").Clicked() {
+						s.NextReaderMatch(1)
+					}
 				}
 			}
+			displayBtn := quietButton(c, "显示")
+			if s.ReaderShowDisplay {
+				displayBtn.Background(p.Selected).BorderColor(p.Edge)
+			}
+			if displayBtn.Clicked() {
+				s.ReaderShowDisplay = !s.ReaderShowDisplay
+			}
+			ui.PopoverBase(c, displayBtn, &s.ReaderShowDisplay, func(panel ui.Element) {
+				a.readerDisplayPopover(c, s, panel)
+			})
 			if textAction(c, "在此处加书签").Clicked() {
 				s.SetReaderBookmark(a)
 			}
-			if s.Payload.ReaderBookmarkOffset > 0 && textAction(c, "跳到书签").Clicked() {
-				s.JumpReaderBookmark()
+			if s.Payload.ReaderBookmarkOffset > 0 {
+				if textAction(c, "跳到书签").Clicked() {
+					s.JumpReaderBookmark()
+				}
 			}
 			if textAction(c, "返回创作").Clicked() {
 				s.Payload.ReaderOffset = top
@@ -103,13 +113,111 @@ func (a *App) readerToolbar(c *ui.Context, s *Session, narrow bool, top int, id 
 	})
 }
 
+func (a *App) readerSourceToggle(c *ui.Context, s *Session) {
+	p := deskPalette(c.Theme())
+	ui.Row(c).Padding(2).Radius(RadiusControl).Background(p.Field).Border(1, p.Rule).Gap(2).Children(func() {
+		for _, item := range []struct {
+			label string
+			trans bool
+		}{
+			{label: "原文", trans: false},
+			{label: "译文", trans: true},
+		} {
+			active := s.ReaderTranslationMode == item.trans
+			btn := clickableBase(c).Label(item.label).Height(ControlHeightSmall).Padding(0, Space3).
+				Radius(RadiusTight).Transition(motionHover).AccessSelected(active)
+			if active {
+				btn.Background(p.Sheet).Border(1, p.Rule)
+			} else if btn.Hovered() {
+				btn.Background(p.Hover)
+			}
+			btn.Children(func() {
+				color, weight := p.InkMuted, 400
+				if active {
+					color, weight = p.Ink, 600
+				}
+				ui.Text(c, item.label).FontSize(TypeCaptionSize).FontWeight(weight).TextColor(color)
+			})
+			if btn.Clicked() && !active {
+				s.ReaderTranslationMode = item.trans
+				a.Invalidate()
+			}
+		}
+	})
+}
+
+func (a *App) readerDisplayPopover(c *ui.Context, s *Session, panel ui.Element) {
+	p := deskPalette(c.Theme())
+	stylePopover(c, panel, 280, Space4).Gap(Space3).Children(func() {
+		ui.Text(c, "阅读显示").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
+		settingSlider(c, "字号", fmt.Sprintf("%.0f pt", a.settings.BodyFontSize), func() {
+			size := a.settings.BodyFontSize
+			notchSlider(c, &size, models.MinBodyFontSize, models.MaxBodyFontSize, 1)
+			if size != a.settings.BodyFontSize {
+				a.settings.BodyFontSize = size
+				a.scheduleSettingsSave()
+			}
+		}).FillWidth()
+		settingSlider(c, "行间距", fmt.Sprintf("%.1f", a.settings.ReaderLineHeight), func() {
+			lh := a.settings.ReaderLineHeight
+			notchSlider(c, &lh, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1)
+			if lh != a.settings.ReaderLineHeight {
+				a.settings.ReaderLineHeight = lh
+				a.scheduleSettingsSave()
+			}
+		}).FillWidth()
+		divider(c)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+			ui.Text(c, "护眼深色纸张").FontSize(TypeSmallSize).TextColor(p.Ink).Grow(1)
+			settingSwitch(c, &s.ReaderDarkPage, "")
+		})
+	})
+}
+
+func (a *App) readerFooter(c *ui.Context, s *Session, top int, narrow bool) {
+	p := deskPalette(c.Theme())
+	chapter := s.ReaderChapterAt(top)
+	chapterLabel := "正文开头"
+	if chapter != nil && chapter.Title != "" {
+		chapterLabel = chapter.Title
+	}
+	pct := s.ReaderProgressPercent(top)
+	ui.Column(c).FillWidth().Background(p.Sheet).Children(func() {
+		divider(c)
+		ui.Row(c).FillWidth().Width(a.readerBandWidth(c, narrow)).AlignSelf(ui.Center).
+			Height(ControlHeightComfort).Gap(Space3).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, chapterLabel).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1).Grow(1)
+			if !s.ReaderTranslationMode {
+				ui.Text(c, fmt.Sprintf("%d%% · %d 章", pct, len(s.Payload.Chapters))).
+					FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+			}
+			if s.Payload.ReaderBookmarkOffset > 0 {
+				if textAction(c, "清除书签").Clicked() {
+					s.ClearReaderBookmark(a)
+				}
+			}
+			if len(s.Payload.Chapters) > 0 && !s.ReaderTranslationMode {
+				if quietButton(c, "上一章").Clicked() {
+					s.StepReaderChapter(-1, top)
+				}
+				if quietButton(c, "下一章").Clicked() {
+					s.StepReaderChapter(1, top)
+				}
+			}
+			if textAction(c, "导出正文").Clicked() {
+				a.exportProjectBody(s.Project)
+			}
+		})
+	})
+}
+
 func (a *App) readerModeTabs(c *ui.Context, s *Session, current int) {
 	t := c.Theme()
 	ui.Row(c).Gap(Space4).AlignItems(ui.Center).Children(func() {
 		for index, label := range []string{"阅读", "翻译"} {
 			active := index == current
 			tab := clickableBase(c).Label(label).Role(ui.RoleTab).AccessSelected(active).
-				Height(32).Padding(0, 1).Radius(0).Background(ui.Transparent).Transition(motionPress)
+				Height(ControlHeight).Padding(0, Space1).Radius(0).Background(ui.Transparent).Transition(motionPress)
 			if active {
 				tab.BorderWidth(0, 0, 2, 0).BorderColor(t.Accent)
 			}
@@ -142,10 +250,14 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 	if compact {
 		column.FillWidth().Height(170)
 	} else {
-		column.Width(220).FillHeight()
+		column.Width(240).FillHeight()
 	}
 	column.Children(func() {
-		ui.Text(c, "目录").TextColor(p.InkTertiary).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "目录").TextColor(p.Ink).FontSize(TypeSmallSize).FontWeight(600).Grow(1)
+			ui.Text(c, fmt.Sprintf("%d 章", len(s.Payload.Chapters))).
+				TextColor(p.InkTertiary).FontSize(TypeCaptionSize).FontFeatures("tnum")
+		})
 		s.ReaderChapterList.Key = func(i int) any { return s.Payload.Chapters[i].ID }
 		s.ReaderChapterList.Label = func(i int) string { return s.Payload.Chapters[i].Title }
 		scrollFade(ui.List(c, &s.ReaderChapterList, len(s.Payload.Chapters), func(i int) {
@@ -176,6 +288,32 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 
 func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
 	p := deskPalette(c.Theme())
+	if s.ReaderTranslationMode {
+		translated := s.TranslatedParagraphs()
+		if len(translated) == 0 {
+			ui.Column(c).Grow(1).Center().Gap(Space3).Children(func() {
+				ui.Text(c, "暂无译文").FontSize(TypeBodySize).FontWeight(600).TextColor(a.readerInk(c))
+				ui.Text(c, "先在翻译工作台分段并翻译，即可在此沉浸阅读译文。").
+					FontSize(TypeSmallSize).TextColor(p.InkMuted)
+				if primaryButton(c, "前往翻译工作台").Clicked() {
+					a.router.Push("/translate/" + s.Project.ID)
+				}
+			})
+			return
+		}
+		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+			ui.Column(c).Width(a.readerTextWidth(c, narrow)).AlignSelf(ui.Center).
+				Padding(Space4, 0).Gap(float32(a.settings.ParagraphGap)).Children(func() {
+				for _, paragraph := range translated {
+					ui.Text(c, paragraph.Text).FontSize(float32(a.settings.BodyFontSize)).
+						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(a.readerInk(c)).
+						FillWidth().JustifyText()
+				}
+			})
+		})
+		return
+	}
+
 	if len(s.ReaderParagraphs) == 0 {
 		ui.Column(c).Grow(1).Center().Gap(Space2).Children(func() {
 			ui.Text(c, "暂无正文").FontSize(TypeBodySize).FontWeight(600).TextColor(a.readerInk(c))
@@ -199,7 +337,8 @@ func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
 				if currentMatch {
 					color = p.Accent
 				}
-				ui.Text(c, paragraph.Text).FontSize(float32(a.settings.BodyFontSize)).LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(color).FillWidth().JustifyText()
+				ui.Text(c, paragraph.Text).FontSize(float32(a.settings.BodyFontSize)).
+					LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(color).FillWidth().JustifyText()
 			})
 		})
 	}).Scrollbars(false).Grow(1)
@@ -231,8 +370,6 @@ func (a *App) readerTextWidth(c *ui.Context, narrow bool) float32 {
 	return width
 }
 
-// readerBandWidth is the reading measure plus the paper's own inset, which is what
-// the toolbar spans so it lines up with the text above and below it.
 func (a *App) readerBandWidth(c *ui.Context, narrow bool) float32 {
 	return a.readerTextWidth(c, narrow) + Space6*2
 }

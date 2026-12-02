@@ -112,6 +112,75 @@ func (s *Session) JumpReaderBookmark() {
 	}
 }
 
+func (s *Session) ClearReaderBookmark(a *App) {
+	s.Payload.ReaderBookmarkOffset = 0
+	s.scheduleSave(a)
+	if a.window != nil {
+		a.Toast("已清除阅读书签")
+	}
+}
+
+func (s *Session) StepReaderChapter(delta, top int) {
+	if len(s.Payload.Chapters) == 0 {
+		return
+	}
+	current := s.ReaderChapterAt(top)
+	index := 0
+	if current != nil {
+		for i, ch := range s.Payload.Chapters {
+			if ch.ID == current.ID {
+				index = i
+				break
+			}
+		}
+	} else if delta > 0 {
+		index = -1
+	}
+	next := index + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(s.Payload.Chapters) {
+		next = len(s.Payload.Chapters) - 1
+	}
+	s.JumpReaderChapter(s.Payload.Chapters[next])
+}
+
+func (s *Session) TranslatedParagraphs() []models.Paragraph {
+	if len(s.TranslationPlan) == 0 {
+		return nil
+	}
+	var parts []string
+	for _, item := range s.TranslationPlan {
+		if text, ok := s.translationText(item.Hash); ok && strings.TrimSpace(text) != "" {
+			parts = append(parts, strings.TrimSpace(text))
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return models.SplitParagraphs(strings.Join(parts, "\n\n"))
+}
+
+func (s *Session) ReaderProgressPercent(top int) int {
+	total := 0
+	if n := len(s.ReaderParagraphs); n > 0 {
+		last := s.ReaderParagraphs[n-1]
+		total = last.UTF16 + len([]rune(last.Text))
+	}
+	if total <= 0 {
+		return 0
+	}
+	pct := (top * 100) / total
+	if pct < 0 {
+		return 0
+	}
+	if pct > 100 {
+		return 100
+	}
+	return pct
+}
+
 func (s *Session) NextReaderMatch(delta int) {
 	if len(s.ReaderMatches) == 0 {
 		return

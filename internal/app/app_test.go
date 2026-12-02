@@ -691,10 +691,10 @@ func TestWorldPageBuilds(t *testing.T) {
 	}
 	a.router.Push("/world/" + a.session.Project.ID)
 	tt.Frame()
-	if !tt.HasText("世界") || !tt.HasText("故事设定") || !tt.HasText("从正文提取设定") {
+	if !tt.HasText("世界") || !tt.HasText("概览") || !tt.HasText("从正文提取设定") {
 		t.Fatalf("world texts = %q", tt.Texts())
 	}
-	a.worldSection = "人物"
+	a.worldSection = "人物卡"
 	tt.Frame()
 	if !tt.HasText("人物卡") {
 		t.Fatalf("character section texts = %q", tt.Texts())
@@ -704,7 +704,7 @@ func TestWorldPageBuilds(t *testing.T) {
 	if !tt.HasText("世界书") {
 		t.Fatalf("worldbook section texts = %q", tt.Texts())
 	}
-	a.worldSection = "文风与规则"
+	a.worldSection = "模板与规则"
 	tt.Frame()
 	if !tt.HasText("长期规则") || !tt.HasText("仿写模板") {
 		t.Fatalf("style section texts = %q", tt.Texts())
