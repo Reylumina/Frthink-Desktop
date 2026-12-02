@@ -8,7 +8,7 @@ import (
 	"frthink/internal/core/models"
 )
 
-var worldSections = []string{"故事设定", "人物", "事件", "世界书", "剧情线", "文风与规则"}
+var worldSections = []string{"故事设定", "人物", "事件", "世界书", "文风与规则"}
 
 // worldPage edits the book's world book: setting, characters, events,
 // worldbook entries and style rules.
@@ -67,8 +67,6 @@ func (a *App) worldSectionBody(c *ui.Context, s *Session) {
 		a.worldEvents(c, s)
 	case "世界书":
 		a.worldEntries(c, s)
-	case "剧情线":
-		a.narrativeSection(c, s)
 	case "文风与规则":
 		a.worldStyle(c, s)
 	default:
@@ -92,9 +90,6 @@ func (a *App) worldHeader(c *ui.Context, s *Session, narrow bool, id string) {
 				}
 			} else if textAction(c, "从正文提取设定").Clicked() {
 				a.startWorldRefresh(s)
-			}
-			if textAction(c, "世界核查").Clicked() {
-				a.router.Push("/audit/" + id)
 			}
 			if secondaryButton(c, "返回创作").Clicked() {
 				s.SaveNow(a)

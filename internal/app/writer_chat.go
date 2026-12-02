@@ -24,8 +24,6 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 		ui.Spacer(c).Width(chatRailWidth + Space1)
 		ui.Column(c).Width(a.chatMeasureFor(c)).FillHeight().MinHeight(0).Children(func() {
 			switch {
-			case a.storyChoicesOpen:
-				a.storyChoicesPanel(c, s)
 			case len(s.Payload.Messages) == 0:
 				ui.Column(c).Grow(1).Padding(Space6, Space3).Center().Gap(Space2).Children(func() {
 					ui.Text(c, "从这里开始写").FontSize(TypeSubtitleSize).FontWeight(600)
@@ -71,9 +69,7 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 					}
 				})
 			}
-			if !a.storyChoicesOpen {
-				a.withdrawUndoRow(c, s)
-			}
+			a.withdrawUndoRow(c, s)
 		})
 		a.chatRail(c, s, deskPalette(theme))
 		ui.Spacer(c).Width(Space1)
@@ -85,11 +81,6 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 // shape ChatGPT, Codex and the other harnesses converged on: deterministic
 // choices stay in the composer, rare ones move into its menus.
 func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
-	if narrow && a.storyChoicesOpen {
-		// The choice panel owns the narrow conversation area, as it did in the
-		// margin sheet; the composer returns when the panel closes.
-		return
-	}
 	if a.chatSelection {
 		a.chatSelectionBar(c, s)
 		return
@@ -119,7 +110,6 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 					}
 				})
 				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-					a.composerToolsControl(c, s)
 					a.composerModelPill(c)
 					ui.Spacer(c).Grow(1)
 					a.composerStatus(c, s, narrow)
@@ -136,14 +126,6 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 		})
 		ui.Spacer(c).Width(chatRailHitWidth + Space1)
 	})
-}
-
-func (a *App) toggleStoryChoices(s *Session) {
-	a.storyChoicesOpen = !a.storyChoicesOpen
-	if a.storyChoicesOpen && len(a.storyChoices) == 0 && !a.storyChoicesLoading {
-		a.suggestStoryChoices(s)
-	}
-	a.Invalidate()
 }
 
 func (a *App) messageRow(c *ui.Context, s *Session, i int) ui.Element {

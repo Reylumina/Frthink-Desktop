@@ -162,7 +162,7 @@ func (a *App) sidebarShowsChapters() bool {
 		return false
 	}
 	path := a.router.Path()
-	for _, prefix := range []string{"/write/", "/manuscript/", "/style/", "/read/", "/translate/", "/world/", "/narrative/", "/prompts/"} {
+	for _, prefix := range []string{"/write/", "/manuscript/", "/read/", "/translate/", "/world/", "/prompts/"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}

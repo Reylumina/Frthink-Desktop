@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
 )
 
 func TestInsertAtCursor(t *testing.T) {
@@ -29,17 +28,12 @@ func TestInsertAtCursor(t *testing.T) {
 	if len(s.Payload.BodyAppendReceipts) != 1 || s.Payload.BodyAppendReceipts[0].Location != 5 {
 		t.Fatalf("receipts = %+v", s.Payload.BodyAppendReceipts)
 	}
-	receipt := s.Payload.LastBodyAppendUndo
-	if receipt == nil || receipt.GraphNodeID == "" || s.NarrativeGraph.HeadNodeID != receipt.GraphNodeID {
-		t.Fatalf("graph commit = %+v head=%s", receipt, s.NarrativeGraph.HeadNodeID)
+	if s.Payload.LastBodyAppendUndo == nil {
+		t.Fatal("undo receipt missing")
 	}
-	graphNode := receipt.GraphNodeID
 	s.UndoInsert(a)
 	if got := s.Editor.String(); got != "Hello world" {
 		t.Fatalf("after undo = %q", got)
-	}
-	if _, ok := s.NarrativeGraph.Nodes[graphNode]; ok {
-		t.Fatal("commit node survived undo")
 	}
 	if s.Payload.LastBodyAppendRedo == nil {
 		t.Fatal("redo receipt missing")
@@ -48,31 +42,8 @@ func TestInsertAtCursor(t *testing.T) {
 	if got := s.Editor.String(); got != "Hello there world" {
 		t.Fatalf("after redo = %q", got)
 	}
-	if _, ok := s.NarrativeGraph.Nodes[graphNode]; !ok || s.NarrativeGraph.HeadNodeID != graphNode {
-		t.Fatalf("commit node not restored: head=%s", s.NarrativeGraph.HeadNodeID)
-	}
 	if got := s.EditorState.Cursor(); got != len("Hello there") {
 		t.Fatalf("redo cursor = %d", got)
-	}
-}
-
-func TestWriterPOVPanelSetsCharacter(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
-	s := a.session
-	s.NarrativeState.EntityPages["c1"] = narrative.NewEntityPage("c1", narrative.EntityCharacter, "某人")
-	tt.Frame()
-	if err := tt.Click("视角"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("某人"); err != nil {
-		t.Fatal(err)
-	}
-	if s.NarrativeState.ActivePOVCharacterID == nil || *s.NarrativeState.ActivePOVCharacterID != "c1" {
-		t.Fatalf("pov = %v", s.NarrativeState.ActivePOVCharacterID)
 	}
 }
 
@@ -87,27 +58,6 @@ func TestWriterMaterialsPanel(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("写作资料") || !tt.HasText("正文发送范围") {
 		t.Fatalf("materials = %q", tt.Texts())
-	}
-}
-
-func TestSceneBoundaryAtCursor(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
-	s := a.session
-	s.Editor.Set("0123456789")
-	s.EditorState.SetSelections(editor.Selection{Anchor: 4, Head: 4})
-	tt.Frame()
-	if err := tt.Click("范围"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("从光标起"); err != nil {
-		t.Fatal(err)
-	}
-	if s.Payload.SceneBoundaryOffset == nil || *s.Payload.SceneBoundaryOffset != 4 {
-		t.Fatalf("boundary = %v", s.Payload.SceneBoundaryOffset)
 	}
 }
 
@@ -169,30 +119,6 @@ func TestPruneMessageReplacesOutgoingContent(t *testing.T) {
 	}
 }
 
-func TestSyncChunkEndPrefersParagraphBreak(t *testing.T) {
-	runes := []rune("aaaa\nbbbb\ncccc")
-	end := syncChunkEnd(runes, 0, 9)
-	if end != 10 {
-		t.Fatalf("end = %d, want 10", end)
-	}
-	if end = syncChunkEnd(runes, 0, 100); end != len(runes) {
-		t.Fatalf("end = %d", end)
-	}
-}
-
-func TestAutoConsolidateAfterSync(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
-	s := a.session
-	s.NarrativeState.Pyramid.RecentSceneCards = []string{"一", "二", "三", "四", "五", "六"}
-	a.autoConsolidateAfterSync(s)
-	if len(s.NarrativeState.Pyramid.RecentSceneCards) != 0 || len(s.NarrativeState.Pyramid.ClosedPlotlines) == 0 {
-		t.Fatalf("pyramid = %+v", s.NarrativeState.Pyramid)
-	}
-}
-
 func TestWriterCompactHeaderHasMoreMenu(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1000, 820)
@@ -205,7 +131,7 @@ func TestWriterCompactHeaderHasMoreMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("关闭书项目") || !tt.HasText("提示词回看") || !tt.HasText("行文观感") {
+	if !tt.HasText("关闭书项目") || !tt.HasText("提示词回看") {
 		t.Fatalf("more menu = %q", tt.Texts())
 	}
 }

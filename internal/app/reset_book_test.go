@@ -1,14 +1,12 @@
 package app
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
 )
 
 // iOS keeps the manuscript and the translation work while clearing the archives,
@@ -60,30 +58,6 @@ func TestResetBookStateKeepsTheTextAndClearsTheState(t *testing.T) {
 	kept, err := a.store.LoadTranslations(project.ID)
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("the translations became %+v (%v)", kept, err)
-	}
-
-	state, err := a.store.LoadNarrative(project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var materialized narrative.MaterializedNarrativeState
-	if err := json.Unmarshal(state, &materialized); err != nil {
-		t.Fatalf("the narrative file does not read back: %v", err)
-	}
-	if len(materialized.EntityPages) != 0 || len(materialized.ActiveFacts) != 0 {
-		t.Fatalf("the plot survived: %d pages, %d facts",
-			len(materialized.EntityPages), len(materialized.ActiveFacts))
-	}
-	graphData, err := a.store.LoadStoryGraph(project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var graph narrative.StoryGraph
-	if err := json.Unmarshal(graphData, &graph); err != nil {
-		t.Fatalf("the story graph does not read back: %v", err)
-	}
-	if len(graph.Nodes) != 1 {
-		t.Fatalf("the graph kept %d nodes", len(graph.Nodes))
 	}
 }
 

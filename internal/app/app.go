@@ -7,7 +7,6 @@ package app
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
 	"frthink/internal/version"
@@ -71,42 +69,6 @@ type App struct {
 
 	translationList ui.ListState
 
-	narrativeEntity           int
-	narrativeGraphList        ui.ListState
-	narrativeEntityName       string
-	narrativeEntityEditing    bool
-	narrativeEntityDraftID    string
-	narrativeEntityAliases    string
-	narrativeEntitySummary    string
-	narrativeEntityIdentity   string
-	narrativeEntityVoice      string
-	narrativeEntityBoundaries string
-	narrativeFactAttr         string
-	narrativeFactValue        string
-	narrativeDirective        string
-	narrativeThreadGoal       string
-	eventFilter               int
-	eventDraft                eventDraftState
-	consistencyBusy           bool
-	consistencyStatus         string
-	consistencyIssues         []narrative.ConsistencyIssue
-	consistencyRun            int
-	consistencyStop           context.CancelFunc
-	narrativeBranchName       string
-	narrativeExtracting       bool
-	narrativeExtractStatus    string
-	narrativeExtractRun       int
-	narrativeSyncing          bool
-	narrativeSyncStatus       string
-	narrativeSyncRun          int
-	narrativeSyncStop         context.CancelFunc
-	commitExtracting          bool
-	commitExtractStatus       string
-	commitExtractRun          int
-	entityExtracting          bool
-	entityExtractStatus       string
-	entityExtractRun          int
-	storyChoicesOpen          bool
 	// chatSelection is the transcript's multi-select mode. While it is on the
 	// composer gives its place to the selection bar and every turn takes a check
 	// box, the way iOS replaces the input with WriterSelectionBar.
@@ -126,7 +88,6 @@ type App struct {
 	rulesLoadedFor      string
 	rulesNotice         string
 	bodyMenuOpen        bool
-	writerPOVOpen       bool
 	writerMaterialsOpen bool
 	writerMoreOpen      bool
 	archiveProjectID    string
@@ -135,67 +96,53 @@ type App struct {
 	focusMode           bool
 	railHidden          bool
 	sidebarWidth        float32
-	inspectorWidth      float32
-	inspectorHidden     bool
-	// inspectorTab is the page the right column shows. The column holds the
-	// writing desk's standing context — the plot map, the materials that go into
-	// the prompt and the request log — as tabs rather than as three separate
-	// sheets, because a desktop can show one of them continuously.
-	inspectorTab string
 	// previewWidth is the manuscript column beside the conversation.
-	previewWidth             float32
-	chatStatsOpen            bool
-	chatThinkingOpen         map[string]bool
-	modelMenuOpen            bool
-	chatModelOptions         map[string][]string
-	chatModelBusy            map[string]bool
-	chatModelErr             map[string]string
-	modelCustomOpen          bool
-	modelDraft               string
-	modelSearch              string
-	paletteOpen              bool
-	paletteQuery             string
-	paletteIndex             int
-	fileDialogOpen           bool
-	fileDialog               fileDialogState
-	lastFileDir              string
-	confirmOpen              bool
-	confirmTitle             string
-	confirmMessage           string
-	confirmDestructive       bool
-	confirmAccept            func()
-	rewriteOpen              bool
-	rewriteInstruction       string
-	rewriteResult            string
-	rewriteSelected          string
-	rewriteBefore            string
-	rewriteAfter             string
-	rewriteStartByte         int
-	rewriteEndByte           int
-	rewriteError             string
-	rewriteLoading           bool
-	rewriteRun               int
-	rewriteStop              context.CancelFunc
-	pruneOpen                bool
-	pruneMessageID           string
-	pruneDraft               string
-	pruneError               string
-	pruneDistilling          bool
-	pruneRun                 int
-	pruneStop                context.CancelFunc
-	bookInfoOpen             bool
-	bookInfoID               string
-	bookTitleDraft           string
-	bookSynopsisDraft        string
-	bookCoverPayload         string
-	coverCache               map[string]ui.ImageSource
-	storyChoicesLoading      bool
-	storyChoices             []narrative.StoryChoice
-	storyChoicesError        string
-	storyChoicesRun          int
-	pyramidConsolidating     bool
-	pyramidConsolidateStatus string
-	pyramidConsolidateRun    int
+	previewWidth       float32
+	chatStatsOpen      bool
+	chatThinkingOpen   map[string]bool
+	modelMenuOpen      bool
+	chatModelOptions   map[string][]string
+	chatModelBusy      map[string]bool
+	chatModelErr       map[string]string
+	modelCustomOpen    bool
+	modelDraft         string
+	modelSearch        string
+	paletteOpen        bool
+	paletteQuery       string
+	paletteIndex       int
+	fileDialogOpen     bool
+	fileDialog         fileDialogState
+	lastFileDir        string
+	confirmOpen        bool
+	confirmTitle       string
+	confirmMessage     string
+	confirmDestructive bool
+	confirmAccept      func()
+	rewriteOpen        bool
+	rewriteInstruction string
+	rewriteResult      string
+	rewriteSelected    string
+	rewriteBefore      string
+	rewriteAfter       string
+	rewriteStartByte   int
+	rewriteEndByte     int
+	rewriteError       string
+	rewriteLoading     bool
+	rewriteRun         int
+	rewriteStop        context.CancelFunc
+	pruneOpen          bool
+	pruneMessageID     string
+	pruneDraft         string
+	pruneError         string
+	pruneDistilling    bool
+	pruneRun           int
+	pruneStop          context.CancelFunc
+	bookInfoOpen       bool
+	bookInfoID         string
+	bookTitleDraft     string
+	bookSynopsisDraft  string
+	bookCoverPayload   string
+	coverCache         map[string]ui.ImageSource
 
 	corpusLibrary     int
 	newCorpusName     string
@@ -220,34 +167,19 @@ type App struct {
 	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
 	// composer until the author takes it or moves on.
 	withdrawn *withdrawnTurns
-
-	styleDistilling  bool
-	styleDistillRun  int
-	styleDistill     string
-	styleDistillStop context.CancelFunc
-	// styleDistillBusy is the same fact as styleDistilling, published atomically:
-	// the fields beside it are written on the run's goroutine, and a reader outside
-	// the UI thread needs a signal with a defined order.
-	styleDistillBusy atomic.Bool
 }
 
 // New loads settings and the shelf. The window is attached later, once
 // MyGo has one.
 func New(st *store.Store) *App {
 	a := &App{
-		store:             st,
-		router:            ui.NewRouter("/library"),
-		apiKeys:           map[string]string{},
-		coverCache:        map[string]ui.ImageSource{},
-		worldSection:      "故事设定",
-		narrativeFactAttr: "地点",
-		sidebarWidth:      SidebarWidthWide,
-		inspectorWidth:    InspectorWidth,
-		previewWidth:      PreviewWidth,
-		// The plot column starts folded: the conversation is the page, and the
-		// structure opens when the author asks for it.
-		inspectorHidden: true,
-		inspectorTab:    inspectorTabPlot,
+		store:        st,
+		router:       ui.NewRouter("/library"),
+		apiKeys:      map[string]string{},
+		coverCache:   map[string]ui.ImageSource{},
+		worldSection: "故事设定",
+		sidebarWidth: SidebarWidthWide,
+		previewWidth: PreviewWidth,
 	}
 	settings, err := st.LoadSettings()
 	if err != nil {
@@ -376,10 +308,6 @@ func (a *App) View(c *ui.Context) {
 		})
 		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() {
 			a.focusMode = !a.focusMode
-			a.Invalidate()
-		})
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyB, func() {
-			a.inspectorHidden = !a.inspectorHidden
 			a.Invalidate()
 		})
 		c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() {

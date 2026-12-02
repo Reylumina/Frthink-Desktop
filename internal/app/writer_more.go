@@ -20,10 +20,6 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 				a.writerMoreOpen = false
 				a.router.Push("/prompts/" + s.Project.ID)
 			}
-			if item("行文观感") {
-				a.writerMoreOpen = false
-				a.router.Push("/style/" + s.Project.ID)
-			}
 			divider(c)
 			if s.BodyWindow != nil {
 				if load := textAction(c, "加载更早").FillWidth().Height(28).FontSize(TypeSmallSize).

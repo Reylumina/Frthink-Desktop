@@ -6,35 +6,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-
-	"frthink/internal/core/narrative"
 )
 
-func activeDirectiveCount(s *Session) int {
-	count := 0
-	for _, directive := range s.NarrativeState.DirectiveLedger.Directives {
-		if directive.Status == narrative.DirectiveActive && strings.TrimSpace(directive.VerbatimRule) != "" {
-			count++
-		}
-	}
-	return count
-}
-
-func activeThreadCount(s *Session) int {
-	count := 0
-	for _, thread := range s.NarrativeState.Threads {
-		if !thread.State.IsTerminal() {
-			count++
-		}
-	}
-	return count
-}
-
 func styleTemplatePreview(s *Session) string {
-	style := strings.TrimSpace(s.NarrativeState.PreservedStyle.StyleTemplate)
-	if style == "" {
-		style = strings.TrimSpace(s.Payload.World.StyleTemplate)
-	}
+	style := strings.TrimSpace(s.Payload.World.StyleTemplate)
 	if style == "" {
 		return "未填写"
 	}
@@ -56,9 +31,9 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 			materialSection(c, "这本书")
 			materialRow(c, "正文", fmt.Sprintf("%s 字", formatCount(bodyCharacterCount(s))))
 			materialRow(c, "章节", fmt.Sprintf("%d 章", len(s.Payload.Chapters)))
-			materialRow(c, "设定档案", fmt.Sprintf("%d 项", len(s.NarrativeState.EntityPages)))
-			materialRow(c, "剧情线", fmt.Sprintf("%d 幕", len(s.NarrativeGraph.Nodes)))
-			materialRow(c, "待回收伏笔", fmt.Sprintf("%d 条", activeThreadCount(s)))
+			materialRow(c, "人物卡", fmt.Sprintf("%d 张", len(s.Payload.World.Characters)))
+			materialRow(c, "事件卡", fmt.Sprintf("%d 张", len(s.Payload.World.Events)))
+			materialRow(c, "世界书", fmt.Sprintf("%d 条", len(s.Payload.World.WorldbookEntries)))
 			source := s.SourceEditor.String()
 			sourceValue := "未导入"
 			if strings.TrimSpace(source) != "" {
@@ -70,19 +45,17 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 
 			materialSection(c, "会写进提示词")
 			materialRow(c, "仿写模板", styleTemplatePreview(s))
-			rules := activeDirectiveCount(s)
 			rulesValue := "未填写"
-			if rules > 0 {
-				rulesValue = fmt.Sprintf("%d 条", rules)
+			if strings.TrimSpace(s.Payload.World.LongTermRules) != "" {
+				rulesValue = "已配置"
 			}
-			materialRow(c, "写作规则", rulesValue)
+			materialRow(c, "长期规则", rulesValue)
 
 			ui.Box(c).Height(1).FillWidth().Background(theme.Border)
 
 			materialSection(c, "续写")
 			materialRow(c, "正文发送范围", bodyRangeLabel(s))
 			materialRow(c, "续写锚点", continuationAnchorLabel(s))
-			materialRow(c, "换场起点", sceneBoundaryLabel(s))
 			materialLink(c, "提示词回看", fmt.Sprintf("%d 条记录", len(s.Payload.RequestSnapshots)), func() {
 				a.writerMaterialsOpen = false
 				a.router.Push("/prompts/" + s.Project.ID)

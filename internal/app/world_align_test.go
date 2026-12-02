@@ -13,7 +13,7 @@ func TestTheWorldMastheadLinesUpWithItsFields(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("对齐的书")
 	a.router.Replace("/world/" + a.session.Project.ID)
-	a.worldSection = "剧情线"
+	a.worldSection = "故事设定"
 
 	tt := ui.NewTester(a.View, 1440, 900)
 	tt.Frame()
@@ -24,7 +24,7 @@ func TestTheWorldMastheadLinesUpWithItsFields(t *testing.T) {
 	}
 	// Every module is a card now, so the shared edge is the one inside the cards: their
 	// text starts the same 16 DIP of padding in, plus the card's own 1 DIP border.
-	for _, name := range []string{"写作规则", "从正文续记", "词条与事实", "伏笔"} {
+	for _, name := range []string{"世界设定", "当前局势", "剧情大纲"} {
 		field, ok := leftEdgeOf(tt, name)
 		if !ok {
 			t.Fatalf("no section title %q: %v", name, tt.Texts())

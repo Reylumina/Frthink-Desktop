@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
 )
 
 // Session is one open book: its payload, the editor buffer and the chat
@@ -45,20 +44,6 @@ type Session struct {
 	TranslationError   string
 	SourceLoadFailed   bool
 	TranslationFailed  bool
-
-	NarrativeState      narrative.MaterializedNarrativeState
-	NarrativeDirty      bool
-	NarrativeError      string
-	NarrativeGraph      narrative.StoryGraph
-	NarrativeGraphDirty bool
-	NarrativeGraphError string
-	DreamingReport      *narrative.DreamingAuditReport
-	StyleReport         *narrative.StyleLintReport
-	AnchorCache         narrative.AnchorIndex
-	AnchorCacheKey      string
-	BM25Cache           *narrative.IncrementalBM25Index
-	BM25CacheKey        string
-	AnchorWarmBusy      bool
 
 	Streaming          bool
 	StreamingMessageID string
@@ -148,8 +133,6 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 	}
 	s.Translations = translations
 	s.RebuildTranslationPlan()
-	s.NarrativeState = narrative.NewMaterializedState("root")
-	s.NarrativeGraph = narrative.NewStoryGraph("root", "主线", "初始节点", models.Now())
 	// Both closures guard the index: a row action can remove messages while the list is
 	// still building the rest of the frame, which would otherwise index past the end.
 	s.ChatList.Key = func(i int) any {

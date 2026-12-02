@@ -50,10 +50,7 @@ func TestApplyManuscriptResetsTheOffsets(t *testing.T) {
 	a.NewProject("导入正文")
 	s := a.session
 	anchor := 12
-	boundary := 8
 	s.Payload.ContinuationAnchor = &anchor
-	s.Payload.SceneBoundaryOffset = &boundary
-	s.Payload.NarrativeSyncOffset = 40
 	s.BodyWindow = nil
 
 	body := "第一章 灯与钥匙\n\n雨落在某城的铁皮屋顶上。\n"
@@ -65,8 +62,8 @@ func TestApplyManuscriptResetsTheOffsets(t *testing.T) {
 	if s.Payload.Manuscript != body || len(s.Payload.Chapters) != 1 {
 		t.Fatalf("payload = %q with %d chapters", s.Payload.Manuscript, len(s.Payload.Chapters))
 	}
-	if s.Payload.ContinuationAnchor != nil || s.Payload.SceneBoundaryOffset != nil || s.Payload.NarrativeSyncOffset != 0 {
-		t.Fatalf("offsets survived the import")
+	if s.Payload.ContinuationAnchor != nil {
+		t.Fatalf("anchor survived the import")
 	}
 }
 

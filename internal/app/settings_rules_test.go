@@ -14,8 +14,8 @@ func TestWritingSettingsShowsSummaryAndRules(t *testing.T) {
 	a.router.Replace("/materials")
 	settlePage(tt)
 	for _, label := range []string{
-		"采纳正文后自动更新世界与伏笔",
-		"换场时自动收起前场上下文",
+		"启用语料收集库",
+		"默认流式输出",
 		"对话总结",
 		"自动总结",
 		"高级任务模板",

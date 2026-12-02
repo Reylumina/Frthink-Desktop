@@ -8,7 +8,7 @@ import (
 // conversation. It yields to the inspector: three columns at once is a wall of
 // text, so the plot column wins when the author opened it.
 func (a *App) manuscriptPreviewVisible(c *ui.Context) bool {
-	if isNarrow(c) || a.focusMode || a.writerInspectorVisible(c) {
+	if isNarrow(c) || a.focusMode {
 		return false
 	}
 	return a.pageWidth(c) >= 1080

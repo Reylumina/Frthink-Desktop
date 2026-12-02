@@ -55,14 +55,22 @@ func (a *App) beginRewrite(s *Session) {
 	a.rewriteOpen = true
 }
 
+func tailRunes(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[len(runes)-limit:])
+}
+
 func (a *App) rewriteMessages(s *Session) []models.LLMMessage {
 	system := []string{
 		"你是中文小说编辑。只改写【待改写片段】，严格保留未要求改动的人物事实、视角、时态和上下文衔接。只输出改写后的片段本身，不要重复上下文、不要解释、不要加引号、不要 Markdown、不要复述要求。",
 	}
-	style := strings.TrimSpace(s.NarrativeState.PreservedStyle.StyleTemplate)
-	if style == "" {
-		style = strings.TrimSpace(s.Payload.World.StyleTemplate)
-	}
+	style := strings.TrimSpace(s.Payload.World.StyleTemplate)
 	if style != "" {
 		system = append(system, "【仿写模板】\n"+style)
 	}

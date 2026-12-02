@@ -89,24 +89,6 @@ func modulePane(c *ui.Context, head moduleHead, body func()) ui.Element {
 	})
 }
 
-// activeProviderLabel names the provider and model that will answer, or says none is set.
-func (a *App) activeProviderLabel() string {
-	if provider := a.settings.ActiveProvider(); provider != nil {
-		return provider.DisplayTitle() + " · " + provider.ResolvedModel()
-	}
-	return "尚未选择 AI 服务商"
-}
-
-// providerBadge is the model that will serve a card: a dot and a 12 pt caption, quiet enough
-// that it does not read as another button in the row below it.
-func providerBadge(c *ui.Context, name string) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).Gap(Space1).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(RadiusPill).Background(p.Success)
-		ui.Text(c, name).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
-	})
-}
-
 // cardHead draws the title row and hint a module card opens with. It is split out only so a
 // card drawn without a body still shares the same header rhythm.
 func cardHead(c *ui.Context, p design.Palette, head moduleHead) {
@@ -477,7 +459,6 @@ var (
 	iconTrash        = icon(`<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>`)
 	iconCheck        = icon(`<path d="m5 12.5 4.5 4.5L19 7"/>`)
 	iconCircle       = icon(`<circle cx="12" cy="12" r="8"/>`)
-	iconEye          = icon(`<path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>`)
 	iconSliders      = icon(`<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`)
 	iconFolder       = icon(`<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/>`)
 	iconMore         = icon(`<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>`)

@@ -4,7 +4,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
 )
 
 // rollbackTo cuts the conversation back to the instruction that produced a reply: the
@@ -40,7 +39,6 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 		messages:  removed,
 		draft:     s.Draft,
 		text:      draft,
-		graph:     s.snapshotGraphForUndo(),
 	}
 	if restored {
 		s.Draft = draft
@@ -82,7 +80,6 @@ type withdrawnTurns struct {
 	messages  []models.ChatMessage
 	draft     string
 	text      string
-	graph     *narrative.StoryGraph
 }
 
 // withdrawMessage removes a turn and every turn after it, refills the composer with
@@ -109,9 +106,7 @@ func (a *App) withdrawMessage(s *Session, messageID string) {
 		messages:  removed,
 		draft:     previousDraft,
 		text:      text,
-		graph:     s.snapshotGraphForUndo(),
 	}
-	s.pruneNarrativeForMessages(a, removed)
 	s.scheduleSave(a)
 	a.Toast("已撤回指令")
 }
@@ -124,7 +119,6 @@ func (a *App) undoWithdraw(s *Session) {
 		return
 	}
 	s.RestoreMessages(pending.messages, pending.index)
-	s.restoreGraphAfterUndo(a, pending.graph)
 	if s.Draft == pending.text {
 		s.Draft = pending.draft
 		s.Payload.ComposerDraft = pending.draft

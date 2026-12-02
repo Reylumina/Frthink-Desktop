@@ -229,12 +229,6 @@ func (a *App) providerActions(c *ui.Context, provider *models.ProviderSetting) {
 			a.settings.TranslationProviderID = provider.ID
 			a.settingsStatus = "翻译服务商已切换"
 		}
-		if a.settings.NarrativeSyncProviderID == provider.ID {
-			statusPill(c, "世界同步")
-		} else if textAction(c, "设为世界同步").Clicked() {
-			a.settings.NarrativeSyncProviderID = provider.ID
-			a.settingsStatus = "世界同步服务商已切换"
-		}
 	})
 }
 

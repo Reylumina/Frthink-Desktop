@@ -63,16 +63,6 @@ func (a *App) writer(c *ui.Context, id string) {
 			}).SplitReset(PreviewWidth).SplitSecond().SplitGap(0).FillWidth().Grow(1).MinHeight(0)
 			return
 		}
-		if a.writerInspectorVisible(c) {
-			ui.Split(c, &a.inspectorWidth, func() {
-				a.chatColumn(c, s, narrow)
-			}, func() {
-				a.writerInspector(c, s)
-			}).SplitLimits(ui.SplitLimits{
-				FirstMin: 480, SecondMin: InspectorMinWidth, SecondMax: InspectorMaxWidth,
-			}).SplitReset(InspectorWidth).SplitSecond().SplitGap(0).FillWidth().Grow(1).MinHeight(0)
-			return
-		}
 		a.chatColumn(c, s, narrow)
 	})
 	ui.Modal(c, &a.pruneOpen, func() {
@@ -105,23 +95,8 @@ func (a *App) chatMeasureFor(c *ui.Context) float32 {
 	return width
 }
 
-// writerInspectorVisible reports whether the right column fits beside the
-// conversation. Below that width the chat keeps the whole pane.
-func (a *App) writerInspectorVisible(c *ui.Context) bool {
-	if isNarrow(c) || a.focusMode || a.inspectorHidden {
-		return false
-	}
-	return a.pageWidth(c) >= 900
-}
-
-// writerPaneWidth is the room the conversation gets after the inspector. The
-// Split hands the inspector its own width, so the measure is computed from the
-// same numbers rather than read back from the layout.
 func (a *App) writerPaneWidth(c *ui.Context) float32 {
 	width := a.pageWidth(c)
-	if a.writerInspectorVisible(c) {
-		width -= a.inspectorWidth + 1
-	}
 	if a.manuscriptPreviewVisible(c) {
 		width -= a.previewWidth + 1
 	}
@@ -153,7 +128,7 @@ func (a *App) writerHeader(c *ui.Context, s *Session, narrow bool) {
 		ui.Column(c).Width(a.writerBandWidth(c)).AlignSelf(ui.Center).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).
 				Padding(Space4, Space6, Space2, Space6).Children(func() {
-				a.writerHeaderBody(c, s, narrow)
+				a.writerHeaderBody(c, s)
 			})
 			a.writerRunningHead(c, s, narrow)
 		})
@@ -187,9 +162,6 @@ func (a *App) writerRunningHead(c *ui.Context, s *Session, narrow bool) {
 // band centers on the pane that is left.
 func (a *App) headerReserve(c *ui.Context) float32 {
 	reserve := float32(0)
-	if a.writerInspectorVisible(c) {
-		reserve += a.inspectorWidth + 1
-	}
 	if a.manuscriptPreviewVisible(c) {
 		reserve += a.previewWidth + 1
 	}
@@ -206,7 +178,7 @@ func (a *App) writerBandWidth(c *ui.Context) float32 {
 // writerHeaderBody lays out the book title beside its actions. The action cluster
 // is fixed on the right, so the row reads as a heading with its controls, the way
 // a desktop toolbar reads. The metadata lives in the running head below.
-func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
+func (a *App) writerHeaderBody(c *ui.Context, s *Session) {
 	ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 		ui.Text(c, s.Project.Title).FontSize(TypeSubtitleSize).FontWeight(600).
 			LineHeight(TypeSubtitleLine).MaxLines(1)
@@ -221,13 +193,6 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 	}
 	ui.PopoverBase(c, rangeAnchor, &a.bodyMenuOpen, func(panel ui.Element) {
 		a.bodyMenuPanel(c, s, panel)
-	})
-	povAnchor := headerTextButton(c, iconEye, "视角", strings.TrimPrefix(povLabel(s), "视角："))
-	if povAnchor.Clicked() {
-		a.writerPOVOpen = !a.writerPOVOpen
-	}
-	ui.PopoverBase(c, povAnchor, &a.writerPOVOpen, func(panel ui.Element) {
-		a.writerPOVPanel(c, s, panel)
 	})
 	// One action cluster, right-aligned: the header is a title with its controls,
 	// and a spacer that splits those controls into two groups made the row read as
@@ -257,14 +222,6 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 	ui.PopoverBase(c, moreAnchor, &a.writerMoreOpen, func(panel ui.Element) {
 		a.writerMorePanel(c, s, panel)
 	})
-	// 剧情走向 lives with the composer now. The header keeps one quiet way
-	// back to the inspector when the author hid it.
-	if !narrow && a.inspectorHidden {
-		if textAction(c, "信息栏").Clicked() {
-			a.inspectorHidden = false
-			a.Invalidate()
-		}
-	}
 }
 
 func (a *App) manuscript(c *ui.Context, s *Session, narrow bool) {

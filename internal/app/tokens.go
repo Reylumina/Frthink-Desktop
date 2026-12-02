@@ -187,9 +187,6 @@ var (
 // numbers can be compared with the references: duration is the settle time,
 // bounce the overshoot as a fraction.
 var (
-	// springPanel is a surface that opens: no visible overshoot, settles in
-	// about a third of a second.
-	springPanel = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.06}}
 	// springSheet is a modal or a full page transition: slightly softer, so
 	// the arrival reads as weight rather than as a snap.
 	springSheet = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.12}}

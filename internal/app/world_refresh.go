@@ -10,7 +10,6 @@ import (
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
 	"frthink/internal/core/prompts"
 )
 
@@ -372,7 +371,7 @@ func parseWorldRefresh(raw string) (worldRefreshPayload, error) {
 		}
 		return worldRefreshPayload{Characters: cards}, nil
 	}
-	object, ok := narrative.ExtractFirstJSONObject(raw)
+	object, ok := extractFirstJSONObject(raw)
 	if !ok {
 		return worldRefreshPayload{}, fmt.Errorf("响应里没有 JSON 对象")
 	}
@@ -432,4 +431,40 @@ func stripJSONFence(raw string) string {
 
 func isNoAdditions(text string) bool {
 	return strings.Contains(strings.ToUpper(text), prompts.NoAdditionsMarker)
+}
+
+func extractFirstJSONObject(raw string) (string, bool) {
+	start := strings.IndexByte(raw, '{')
+	if start < 0 {
+		return "", false
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(raw); i++ {
+		ch := raw[i]
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case ch == '\\':
+				escaped = true
+			case ch == '"':
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return raw[start : i+1], true
+			}
+		}
+	}
+	return "", false
 }

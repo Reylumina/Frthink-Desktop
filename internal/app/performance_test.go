@@ -70,7 +70,3 @@ func BenchmarkShelfFrameManyBooks(b *testing.B) {
 func BenchmarkWriterFrame(b *testing.B) {
 	benchmarkFrame(b, func(id string) string { return "/write/" + id })
 }
-
-func BenchmarkNarrativeFrame(b *testing.B) {
-	benchmarkFrame(b, func(id string) string { return "/narrative/" + id })
-}

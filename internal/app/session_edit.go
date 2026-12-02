@@ -2,10 +2,10 @@ package app
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
 	"github.com/egoist/mygo/ui/editor"
-	"unicode/utf8"
 )
 
 // Insert puts an assistant reply into the manuscript at the caret and
@@ -34,14 +34,12 @@ func (s *Session) Insert(a *App, message models.ChatMessage) {
 	s.Editor.Edit(editor.Edit{Start: cursor, End: cursor, Text: text})
 	after := cursor + len(text)
 	s.EditorState.SetSelections(editor.Selection{Anchor: after, Head: after})
-	a.autoSetSceneBoundaryOnInsert(s, text, location)
 	receipt := models.BodyAppendReceipt{
 		ID:        models.NewID(),
 		Location:  location,
 		Text:      text,
 		CreatedAt: models.Now(),
 	}
-	s.commitInsertNarrative(a, &receipt, message.ID)
 	s.Payload.BodyAppendReceipts = append(s.Payload.BodyAppendReceipts, receipt)
 	s.Payload.LastBodyAppendUndo = &receipt
 	s.Payload.LastBodyAppendRedo = nil
@@ -72,14 +70,12 @@ func (s *Session) AppendToManuscript(a *App, message models.ChatMessage) {
 	s.Editor.Edit(editor.Edit{Start: end, End: end, Text: text})
 	after := end + len(text)
 	s.EditorState.SetSelections(editor.Selection{Anchor: after, Head: after})
-	a.autoSetSceneBoundaryOnInsert(s, text, location)
 	receipt := models.BodyAppendReceipt{
 		ID:        models.NewID(),
 		Location:  location,
 		Text:      text,
 		CreatedAt: models.Now(),
 	}
-	s.commitInsertNarrative(a, &receipt, message.ID)
 	s.Payload.BodyAppendReceipts = append(s.Payload.BodyAppendReceipts, receipt)
 	s.Payload.LastBodyAppendUndo = &receipt
 	s.Payload.LastBodyAppendRedo = nil
@@ -115,7 +111,6 @@ func (s *Session) UndoInsert(a *App) {
 	}
 	s.Payload.LastBodyAppendUndo = nil
 	s.Payload.LastBodyAppendRedo = receipt
-	s.undoInsertNarrative(a, receipt)
 	for i := len(s.Payload.BodyAppendReceipts) - 1; i >= 0; i-- {
 		if s.Payload.BodyAppendReceipts[i].ID == receipt.ID {
 			s.Payload.BodyAppendReceipts = append(s.Payload.BodyAppendReceipts[:i], s.Payload.BodyAppendReceipts[i+1:]...)
@@ -166,7 +161,6 @@ func (s *Session) RedoInsert(a *App) {
 	}
 	s.Payload.LastBodyAppendUndo = receipt
 	s.Payload.LastBodyAppendRedo = nil
-	s.redoInsertNarrative(a, receipt)
 	s.scheduleSave(a)
 	a.Toast("已重做插入")
 }

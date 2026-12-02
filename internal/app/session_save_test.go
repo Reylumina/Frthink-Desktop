@@ -83,34 +83,22 @@ func TestSaveNowStillWritesSynchronously(t *testing.T) {
 	}
 }
 
-func TestSaveAsyncWritesTheDirtyNarrativeAndSource(t *testing.T) {
+func TestSaveAsyncWritesTheDirtySource(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
 	s.Editor.Set("第一章 灯")
 	s.SourceEditor.Set("原文开头")
-	s.NarrativeDirty = true
-	s.NarrativeGraphDirty = true
 
 	s.SaveAsync(a)
-	waitFor(t, "the narrative to land", func() bool {
-		data, err := a.store.LoadNarrative(s.Project.ID)
-		return err == nil && len(data) > 0
+	waitFor(t, "the source to land", func() bool {
+		source, err := a.store.LoadSource(s.Project.ID)
+		return err == nil && source == "原文开头"
 	})
-	waitFor(t, "the flags to clear", func() bool {
+	waitFor(t, "the modified flag to clear", func() bool {
 		a.Update(func() {})
-		return !s.NarrativeDirty && !s.NarrativeGraphDirty
+		return !s.SourceEditor.Modified()
 	})
-	source, err := a.store.LoadSource(s.Project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if source != "原文开头" {
-		t.Fatalf("source = %q", source)
-	}
-	if s.SourceEditor.Modified() {
-		t.Fatal("the source buffer still counts as modified")
-	}
 }
 
 func TestSaveAsyncSkipsTheWriteWhenTheBodyFailed(t *testing.T) {

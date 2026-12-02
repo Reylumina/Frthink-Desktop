@@ -1,11 +1,9 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
 	"frthink/internal/core/store"
 )
 
@@ -59,26 +57,6 @@ func resetBookStateIn(st *store.Store, project models.Project) error {
 	payload.Normalize()
 	if err := st.SavePayload(project.ID, payload); err != nil {
 		return fmt.Errorf("写入书项目失败：%w", err)
-	}
-	state, err := json.Marshal(narrative.NewMaterializedState("root"))
-	if err != nil {
-		return fmt.Errorf("清空剧情线失败：%w", err)
-	}
-	if err := st.SaveNarrative(project.ID, state); err != nil {
-		return fmt.Errorf("清空剧情线失败：%w", err)
-	}
-	graph := narrative.NewStoryGraph("root", "主线", "初始节点", models.Now())
-	graphData, err := json.Marshal(graph.WithoutCheckpoints())
-	if err != nil {
-		return fmt.Errorf("清空剧情线失败：%w", err)
-	}
-	if err := st.SaveStoryGraph(project.ID, graphData); err != nil {
-		return fmt.Errorf("清空剧情线失败：%w", err)
-	}
-	// The log still holds the commits of the book this reset cleared; without this
-	// the next open would replay them back over the fresh graph.
-	if err := st.RemoveStoryGraphWAL(project.ID); err != nil {
-		return fmt.Errorf("清空剧情线失败：%w", err)
 	}
 	return nil
 }

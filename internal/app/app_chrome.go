@@ -68,14 +68,10 @@ func (a *App) windowCrumb() string {
 		return "创作"
 	case strings.HasPrefix(path, "/read/") || strings.HasPrefix(path, "/translate/"):
 		return "阅读"
-	case strings.HasPrefix(path, "/world/") || strings.HasPrefix(path, "/narrative/"):
+	case strings.HasPrefix(path, "/world/"):
 		return "世界"
 	case strings.HasPrefix(path, "/prompts/"):
 		return "提示词回看"
-	case strings.HasPrefix(path, "/style/"):
-		return "行文观感"
-	case strings.HasPrefix(path, "/audit/"):
-		return "世界核查"
 	}
 	return "书架"
 }

@@ -6,8 +6,6 @@ import (
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
-	"frthink/internal/core/narrative"
-	"frthink/internal/core/prompts"
 )
 
 // Send appends the draft and starts one assistant response.
@@ -23,7 +21,6 @@ func (s *Session) Send(a *App) {
 	if !ok {
 		return
 	}
-	a.storyChoicesOpen = false
 	// Sending is the author leaving the transcript to work again, so multi-select
 	// closes the way it does on iOS when a generation starts.
 	a.exitChatSelection()
@@ -120,27 +117,6 @@ func (s *Session) startGeneration(
 	model := provider.ResolvedModel()
 	s.beginGeneration(model)
 
-	useTools := a.settings.NativeReadTools && narrative.SupportsNativeReadTools(provider)
-	if useTools {
-		if _, ok := client.(llm.TurnClient); !ok {
-			useTools = false
-		}
-	}
-	if useTools {
-		request.Stream = false
-		request.Tools = narrative.NarrativeReadToolDefinitions
-		manuscript, err := s.FullManuscript(a)
-		if err != nil {
-			manuscript = s.Editor.String()
-		}
-		toolContext := narrative.NarrativeToolContext{
-			Pages: []string{manuscript}, State: s.NarrativeState,
-			LosslessHistory: prompts.LLMMessages(history, a.settings.ReasoningContextPolicy),
-		}
-		go s.runToolGeneration(a, ctx, cancel, client.(llm.TurnClient), request, assistantID, model, toolContext)
-		return
-	}
-
 	if !request.Stream {
 		go func() {
 			defer cancel()
@@ -203,53 +179,4 @@ func (s *Session) startGeneration(
 			})
 		}
 	}()
-}
-
-// runToolGeneration executes up to two read-only tool turns, then writes the
-// final answer into the assistant message. It stays non-streaming while a
-// tool result is pending because the next request depends on it.
-func (s *Session) runToolGeneration(a *App, ctx context.Context, cancel context.CancelFunc, client llm.TurnClient, request llm.Request, assistantID, model string, toolContext narrative.NarrativeToolContext) {
-	defer cancel()
-	for step := 0; step <= narrative.MaxReadToolStepsPerTurn; step++ {
-		turn, err := client.CompleteTurn(ctx, request)
-		if err != nil {
-			a.Update(func() {
-				s.failStream(a, assistantID, err)
-				a.Invalidate()
-			})
-			return
-		}
-		if len(turn.Calls) == 0 {
-			s.finishToolTurn(a, assistantID, model, turn)
-			return
-		}
-		if step == narrative.MaxReadToolStepsPerTurn {
-			s.finishToolTurn(a, assistantID, model, llm.TurnResult{
-				Text: "只读检索达到步数上限，请缩小问题范围后重试。",
-			})
-			return
-		}
-		request.Messages = append(request.Messages, models.LLMMessage{
-			Role: "assistant", Content: turn.Text, ReasoningContent: turn.Reasoning, ToolCalls: turn.Calls,
-		})
-		for _, call := range turn.Calls {
-			execution := narrative.ExecuteReadTool(call, toolContext)
-			request.Messages = append(request.Messages, models.LLMMessage{
-				Role: "tool", Content: execution.Output, ToolCallID: call.ID,
-			})
-		}
-	}
-}
-
-func (s *Session) finishToolTurn(a *App, assistantID, model string, turn llm.TurnResult) {
-	a.Update(func() {
-		if turn.Reasoning != "" {
-			s.appendReasoning(assistantID, turn.Reasoning)
-		}
-		if turn.Text != "" {
-			s.appendContent(assistantID, turn.Text)
-		}
-		s.finishStream(a, assistantID, model)
-		a.Invalidate()
-	})
 }

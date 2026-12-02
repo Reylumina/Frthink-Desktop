@@ -25,14 +25,8 @@ func (a *App) mainContent(c *ui.Context) {
 				a.worldPage(c, r.Param("id"))
 			case r.Match("/prompts/{id}"):
 				a.promptReviewPage(c, r.Param("id"))
-			case r.Match("/style/{id}"):
-				a.styleReportPage(c, r.Param("id"))
-			case r.Match("/audit/{id}"):
-				a.memoryAuditPage(c, r.Param("id"))
 			case r.Match("/translate/{id}"):
 				a.translationPage(c, r.Param("id"))
-			case r.Match("/narrative/{id}"):
-				a.narrativePage(c, r.Param("id"))
 			case r.Match("/universe"):
 				a.universePage(c)
 			case r.Match("/skills"):

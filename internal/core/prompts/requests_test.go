@@ -94,10 +94,6 @@ func TestBodyRangeHelpers(t *testing.T) {
 	if anchor.Kind != "anchor" || anchor.Count != 1200 {
 		t.Fatalf("anchor range = %+v", anchor)
 	}
-	scene := SceneBodyRange(800)
-	if scene.Kind != "scene" || scene.Count != 800 {
-		t.Fatalf("scene range = %+v", scene)
-	}
 	if label := anchor.Label(); !strings.Contains(label, "1200") {
 		t.Fatalf("anchor label = %q", label)
 	}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
@@ -90,10 +89,6 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
 		a.loadProject(project)
-		deadline := time.Now().Add(10 * time.Second)
-		for a.session.AnchorCacheKey == "" && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
 		history := a.session.Payload.Messages
 		b.StartTimer()
 		if messages := a.session.requestMessagesFor(a, history); len(messages) == 0 {

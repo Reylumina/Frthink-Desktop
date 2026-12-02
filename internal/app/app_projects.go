@@ -15,7 +15,7 @@ func (a *App) ensureSessionForRoute() {
 		return
 	}
 	path := a.router.Path()
-	for _, prefix := range []string{"/write/", "/read/", "/world/", "/prompts/", "/style/", "/audit/", "/translate/", "/narrative/"} {
+	for _, prefix := range []string{"/write/", "/read/", "/world/", "/prompts/", "/translate/", "/manuscript/"} {
 		if !strings.HasPrefix(path, prefix) {
 			continue
 		}
@@ -221,25 +221,7 @@ func (a *App) resetProjectTransient(project models.Project) {
 	if a.session != nil && a.session.Project.ID != project.ID {
 		a.session.Stop(a)
 		a.session.cancelTranslation()
-		a.cancelStyleDistill()
 	}
-	a.narrativeExtractRun++
-	a.narrativeExtracting = false
-	a.narrativeExtractStatus = ""
-	a.entityExtractRun++
-	a.entityExtracting = false
-	a.entityExtractStatus = ""
-	a.narrativeEntity = 0
-	a.narrativeEntityEditing = false
-	a.narrativeEntityDraftID = ""
-	a.storyChoicesRun++
-	a.storyChoicesOpen = false
-	a.storyChoicesLoading = false
-	a.storyChoices = nil
-	a.storyChoicesError = ""
-	a.pyramidConsolidateRun++
-	a.pyramidConsolidating = false
-	a.pyramidConsolidateStatus = ""
 }
 
 // projectSnapshot is everything one open reads from the store, kept together so the
@@ -253,12 +235,6 @@ type projectSnapshot struct {
 	sourceErr      error
 	translations   []models.TranslationSegment
 	translationErr error
-	narrativeData  []byte
-	narrativeErr   error
-	graphData      []byte
-	graphErr       error
-	graphLog       []byte
-	graphLogErr    error
 	failed         error
 }
 
@@ -283,9 +259,6 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 	snapshot.window, snapshot.bodyError = openBodyWindow(st, project, &snapshot.payload)
 	snapshot.source, snapshot.sourceErr = st.LoadSource(project.ID)
 	snapshot.translations, snapshot.translationErr = st.LoadTranslations(project.ID)
-	snapshot.narrativeData, snapshot.narrativeErr = st.LoadNarrative(project.ID)
-	snapshot.graphData, snapshot.graphErr = st.LoadStoryGraph(project.ID)
-	snapshot.graphLog, snapshot.graphLogErr = st.LoadStoryGraphWAL(project.ID)
 	return snapshot
 }
 
@@ -317,28 +290,6 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	}
 	a.session.SourceLoadFailed = snapshot.sourceErr != nil
 	a.session.TranslationFailed = snapshot.translationErr != nil
-	if snapshot.narrativeErr != nil {
-		a.Toast("剧情线读取失败：" + snapshot.narrativeErr.Error())
-		a.session.NarrativeError = snapshot.narrativeErr.Error()
-	} else if err := a.session.LoadNarrative(snapshot.narrativeData); err != nil {
-		a.Toast("剧情线解析失败：" + err.Error())
-		a.session.NarrativeError = err.Error()
-	}
-	if snapshot.graphErr != nil {
-		a.Toast("剧情线读取失败：" + snapshot.graphErr.Error())
-		a.session.NarrativeGraphError = snapshot.graphErr.Error()
-	} else if err := a.session.LoadStoryGraph(snapshot.graphData); err != nil {
-		a.Toast("剧情线解析失败：" + err.Error())
-		a.session.NarrativeGraphError = err.Error()
-	} else if snapshot.graphLogErr != nil {
-		a.Toast("剧情线增量日志读取失败：" + snapshot.graphLogErr.Error())
-		a.session.NarrativeGraphError = snapshot.graphLogErr.Error()
-	} else if _, err := a.session.LoadStoryGraphLog(snapshot.graphLog, graphLogOpen(a.store)); err != nil {
-		a.Toast("剧情线增量日志解析失败：" + err.Error())
-		a.session.NarrativeGraphError = err.Error()
-	}
-	a.session.EnsureNarrativeGraph(a)
-	a.session.warmAnchorIndex(a)
 	if route := a.pendingRoute; route != "" {
 		a.pendingRoute = ""
 		a.router.Push(route)

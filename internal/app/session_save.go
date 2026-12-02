@@ -4,11 +4,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
-	"encoding/json"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
-	"unicode/utf8"
 )
 
 // saveSnapshot is one save's input, captured on the UI thread. Everything after
@@ -23,12 +22,8 @@ type saveSnapshot struct {
 	Chapters  []models.Chapter
 	Window    *BodyWindow
 
-	source       string
-	hasSource    bool
-	narrative    []byte
-	hasNarrative bool
-	graph        []byte
-	hasGraph     bool
+	source    string
+	hasSource bool
 }
 
 func (s *Session) takeSnapshot() saveSnapshot {
@@ -45,18 +40,6 @@ func (s *Session) takeSnapshot() saveSnapshot {
 	if s.SourceEditor != nil && s.SourceEditor.Modified() && !s.SourceLoadFailed {
 		snap.source = s.SourceEditor.String()
 		snap.hasSource = true
-	}
-	if s.NarrativeDirty {
-		if data, err := json.Marshal(s.NarrativeState); err == nil {
-			snap.narrative = data
-			snap.hasNarrative = true
-		}
-	}
-	if s.NarrativeGraphDirty {
-		if data, err := json.Marshal(s.NarrativeGraph.WithoutCheckpoints()); err == nil {
-			snap.graph = data
-			snap.hasGraph = true
-		}
 	}
 	if s.BodyWindow != nil {
 		window := *s.BodyWindow
@@ -78,9 +61,7 @@ type saveResult struct {
 	utf16      int
 	// wrote list the optional parts that landed, so applySave clears only the
 	// dirt flags whose data is on disk.
-	wroteSource    bool
-	wroteNarrative bool
-	wroteGraph     bool
+	wroteSource bool
 }
 
 // writeSave performs the store writes for one snapshot. It reads and writes no
@@ -97,20 +78,6 @@ func writeSave(st *store.Store, snap saveSnapshot) (saveResult, []error) {
 			errs = append(errs, fmt.Errorf("保存翻译原文失败：%w", err))
 		} else {
 			saved.wroteSource = true
-		}
-	}
-	if snap.hasNarrative {
-		if err := st.SaveNarrative(snap.ProjectID, snap.narrative); err != nil {
-			errs = append(errs, fmt.Errorf("保存剧情线失败：%w", err))
-		} else {
-			saved.wroteNarrative = true
-		}
-	}
-	if snap.hasGraph {
-		if err := persistStoryGraph(st, snap.ProjectID, snap.graph); err != nil {
-			errs = append(errs, fmt.Errorf("保存剧情线失败：%w", err))
-		} else {
-			saved.wroteGraph = true
 		}
 	}
 
@@ -159,13 +126,6 @@ func writeSave(st *store.Store, snap saveSnapshot) (saveResult, []error) {
 func (s *Session) applySave(a *App, result saveResult, errs []error) {
 	if result.wroteSource && s.SourceEditor != nil {
 		s.SourceEditor.MarkSaved()
-	}
-	if result.wroteNarrative {
-		s.NarrativeDirty = false
-		s.NarrativeError = ""
-	}
-	if result.wroteGraph {
-		s.NarrativeGraphDirty = false
 	}
 	fatal := false
 	for _, err := range errs {

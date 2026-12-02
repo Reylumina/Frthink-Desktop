@@ -79,42 +79,6 @@ func continuationAnchorLabel(s *Session) string {
 	return fmt.Sprintf("第 %s 字处", formatCount(*anchor))
 }
 
-func sceneBoundaryLabel(s *Session) string {
-	boundary := s.Payload.SceneBoundaryOffset
-	if boundary == nil || *boundary <= 0 {
-		return "不限"
-	}
-	return fmt.Sprintf("第 %s 字起", formatCount(*boundary))
-}
-
-func (a *App) setSceneBoundary(s *Session, atEnd bool) {
-	body := s.Editor.String()
-	var offset int
-	if atEnd {
-		offset = s.manuscriptOffset() + utf16Length(body)
-	} else {
-		cursor := s.EditorState.Cursor()
-		if cursor < 0 {
-			cursor = 0
-		}
-		if cursor > len(body) {
-			cursor = len(body)
-		}
-		offset = s.manuscriptOffset() + utf16Length(body[:cursor])
-	}
-	if offset <= 0 {
-		s.Payload.SceneBoundaryOffset = nil
-	} else {
-		s.Payload.SceneBoundaryOffset = &offset
-	}
-	s.scheduleSave(a)
-	if offset <= 0 {
-		a.Toast("已取消换场起点")
-		return
-	}
-	a.Toast(fmt.Sprintf("换场起点已设在第 %s 字", formatCount(offset)))
-}
-
 func (a *App) bodyMenuPanel(c *ui.Context, s *Session, panel ui.Element) {
 	p := deskPalette(c.Theme())
 	panel = stylePopover(c, panel, 252, Space3)
@@ -161,30 +125,6 @@ func (a *App) bodyMenuPanel(c *ui.Context, s *Session, panel ui.Element) {
 					}
 				})
 			})
-
-			divider(c)
-
-			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-				ui.Row(c).FillWidth().Children(func() {
-					ui.Text(c, "换场起点").FontSize(TypeMicroSize).TextColor(p.InkMuted).Grow(1)
-					ui.Text(c, sceneBoundaryLabel(s)).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-				})
-				ui.Row(c).FillWidth().Gap(Space2).Children(func() {
-					if textAction(c, "设为文末").Clicked() {
-						a.setSceneBoundary(s, true)
-					}
-					if textAction(c, "从光标起").Clicked() {
-						a.setSceneBoundary(s, false)
-					}
-					if textAction(c, "取消换场").Disabled(s.Payload.SceneBoundaryOffset == nil).Clicked() {
-						s.Payload.SceneBoundaryOffset = nil
-						s.scheduleSave(a)
-						a.Toast("已取消换场起点")
-					}
-				})
-			})
-
-			divider(c)
 
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
 				if textAction(c, "导入正文…").Clicked() {

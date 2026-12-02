@@ -47,9 +47,6 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 			})
 			moduleCard(c, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, func() {
 				a.worldArea(c, s, "模板", &world.StyleTemplate, 160)
-				a.styleDistillRow(c, s, deskPalette(c.Theme()))
-				divider(c)
-				a.drillRow(c, "行文观感", "检查旁白里的空泛修饰与套路转折", "/style/"+s.Project.ID)
 			})
 			a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "手动改过的版本会留下旧稿。"}, &world.StyleNotes, 100)
 		})

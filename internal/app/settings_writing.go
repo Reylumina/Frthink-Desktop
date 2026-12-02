@@ -39,12 +39,6 @@ func (a *App) settingsWritingOverview(c *ui.Context) {
 				settingSwitch(c, &a.settings.CorpusEnabled, "启用语料收集库")
 				divider(c)
 				a.streamSettingSwitch(c)
-				divider(c)
-				settingSwitch(c, &a.settings.SleepTimeStateSync, "采纳正文后自动更新世界与伏笔")
-				divider(c)
-				settingSwitch(c, &a.settings.AutoSceneContextPruning, "换场时自动收起前场上下文")
-				divider(c)
-				a.reasoningPolicyRow(c)
 			})
 			a.conversationSummaryCard(c)
 			moduleCard(c, moduleHead{Title: "高级任务模板", Hint: "跨轮生效，可人工修改。"}, func() {
@@ -143,42 +137,6 @@ func (a *App) streamSettingSwitch(c *ui.Context) ui.Element {
 		a.scheduleSettingsSave()
 	}
 	return row
-}
-
-var reasoningPolicyLabels = []string{"不注入", "最近两条", "全部"}
-
-var reasoningPolicies = []models.ReasoningContextPolicy{
-	models.ReasoningContextNone, models.ReasoningContextRecentTwo, models.ReasoningContextAll,
-}
-
-// reasoningPolicyRow is the 历史思维链回灌 picker. It sits in a row with its
-// label, as a Form row does, instead of stacking a caption above a full-width
-// select.
-func (a *App) reasoningPolicyRow(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	index := 1
-	for i, policy := range reasoningPolicies {
-		if policy == a.settings.ReasoningContextPolicy {
-			index = i
-		}
-	}
-	choice := reasoningPolicyLabels[index]
-	ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Padding(0, Space2).Gap(Space3).
-		AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, "历史思维链回灌").FontSize(TypeUISize).TextColor(p.Ink)
-			ui.Text(c, "决定往下一轮带多少旧思考。").FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
-		})
-		ui.Column(c).Width(148).Children(func() {
-			settingSelect(c, &choice, reasoningPolicyLabels)
-		})
-	})
-	for i, label := range reasoningPolicyLabels {
-		if label == choice && reasoningPolicies[i] != a.settings.ReasoningContextPolicy {
-			a.settings.ReasoningContextPolicy = reasoningPolicies[i]
-			a.scheduleSettingsSave()
-		}
-	}
 }
 
 func (a *App) settingsSkillsPage(c *ui.Context) {

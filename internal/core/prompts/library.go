@@ -161,9 +161,6 @@ func TailBodyRange(count int) BodyRange { return BodyRange{Kind: "tail", Count: 
 // AnchorBodyRange means everything before the anchor, Count code points.
 func AnchorBodyRange(count int) BodyRange { return BodyRange{Kind: "anchor", Count: count} }
 
-// SceneBodyRange means everything after the scene boundary, Count code points.
-func SceneBodyRange(count int) BodyRange { return BodyRange{Kind: "scene", Count: count} }
-
 // Label renders the range for the P13 heading.
 func (r BodyRange) Label() string {
 	switch r.Kind {
@@ -171,8 +168,6 @@ func (r BodyRange) Label() string {
 		return "锚点前 " + strconv.Itoa(r.Count) + " 字"
 	case "tail":
 		return "末尾 " + strconv.Itoa(r.Count) + " 字"
-	case "scene":
-		return "换场后 " + strconv.Itoa(r.Count) + " 字"
 	default:
 		return "全文"
 	}

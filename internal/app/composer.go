@@ -14,30 +14,6 @@ import (
 // the send button live inside its well. Deterministic choices stay visible; the
 // model panel holds the settings a desktop author tunes once.
 
-// composerToolsControl is the one generation capability that is not the model:
-// 剧情走向. It sits at the start of the composer footer, where the iOS composer
-// keeps its continuation wand.
-func (a *App) composerToolsControl(c *ui.Context, s *Session) {
-	t := c.Theme()
-	button := clickableBase(c).Label("剧情走向").Size(ControlHeightSmall, ControlHeightSmall).
-		Center().Radius(RadiusTight).Background(ui.Transparent).Transition(motionHover)
-	if a.storyChoicesOpen {
-		button.Background(t.SurfaceHover)
-	} else if button.Hovered() {
-		button.Background(t.SurfaceHover)
-	}
-	button.Children(func() {
-		color := t.TextMuted
-		if a.storyChoicesOpen {
-			color = t.Accent
-		}
-		ui.Icon(c, iconSpark).Size(16, 16).TextColor(color)
-	})
-	if button.Clicked() {
-		a.toggleStoryChoices(s)
-	}
-}
-
 // composerModelPill is the single control for the model and its thinking
 // level. It shows only the model name: the provider and the level live in the
 // panel, so the composer footer keeps one short line instead of a capsule of
