@@ -169,7 +169,7 @@ func fluidSize(width, minWidth, maxWidth, minSize, maxSize float32) float32 {
 // in pageTitleSize, while the weight and the leading stay put, which is what makes the
 // pages read as one product.
 func pageTitle(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(pageTitleSize(c)).FontWeight(600).LineHeight(TypeTitleLine)
+	ui.Text(c, text).FontSize(pageTitleSize(c)).FontWeight(600).LineHeight(TypeTitleLine).LetterSpacing(-0.5)
 }
 
 func pageTitleSize(c *ui.Context) float32 {
@@ -322,15 +322,6 @@ func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 		button.Background(t.SurfaceHover)
 	}
 	return button
-}
-
-// iconTile renders a soft tinted rounded badge around a crisp glyph, giving
-// navigation rails and summary rows warm visual anchors.
-func iconTile(c *ui.Context, glyph *ui.SVG, tint ui.Color, size float32) {
-	iconSize := size * 0.6
-	ui.Box(c).Size(size, size).Radius(RadiusMark).Background(tint.Alpha(0.12)).Center().Children(func() {
-		ui.Icon(c, glyph).Size(iconSize, iconSize).TextColor(tint)
-	})
 }
 
 // divider is the one line the product draws between regions. It takes the same

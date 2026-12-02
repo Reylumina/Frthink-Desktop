@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -86,10 +87,13 @@ func (a *App) toastView(c *ui.Context) {
 	}
 	p := deskPalette(c.Theme())
 	dy, blur, shadow := elevation(p, 2)
-	ui.Row(c).Absolute().Bottom(Space6).Right(Space6).Padding(Space3, Space4).Radius(RadiusControl).
-		Background(p.Inverse).Shadow(0, dy, blur, 0, shadow).
+	ui.Row(c).Absolute().Bottom(Space6).Right(Space6).Padding(Space3, Space4).
+		Gap(Space2).AlignItems(ui.Center).Radius(RadiusSheet).
+		Material(glass.Glass{Clarity: 0.16, Tint: p.Sheet.Alpha(0.92)}).
+		Border(1, p.Edge).Shadow(0, dy, blur, 0, shadow).
 		Transition(motionOverlay).Children(func() {
-		ui.Text(c, a.toast).TextColor(p.OnInverse).FontSize(TypeCaptionSize)
+		ui.Icon(c, iconCheck).Size(16, 16).TextColor(p.Success)
+		ui.Text(c, a.toast).TextColor(p.Ink).FontSize(TypeSmallSize).FontWeight(500)
 	})
 }
 

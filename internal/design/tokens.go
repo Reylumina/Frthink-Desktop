@@ -30,11 +30,11 @@ const (
 // Corner radii. Controls, sheets and floating layers each own one step so every
 // surface rounds consistently.
 const (
-	RadiusMark    float32 = 6   // tiny marks: 18 pt icons, inline chips
-	RadiusTight   float32 = 10  // chips, inline badges, 28 pt controls
-	RadiusControl float32 = 12  // buttons, inputs, rail items
-	RadiusSheet   float32 = 18  // cards, panels, popovers
-	RadiusWindow  float32 = 24  // the app-drawn outer frame, outside every panel
+	RadiusMark    float32 = 4   // tiny marks: 18 pt icons, inline chips, keycaps
+	RadiusTight   float32 = 6   // chips, inline badges, 28 pt controls
+	RadiusControl float32 = 8   // buttons, inputs, rail items
+	RadiusSheet   float32 = 12  // cards, panels, popovers
+	RadiusWindow  float32 = 16  // the app-drawn outer frame, outside every panel
 	RadiusPill    float32 = 999 // switch tracks, avatars, circles
 )
 

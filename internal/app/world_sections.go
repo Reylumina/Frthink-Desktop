@@ -25,20 +25,18 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 	}
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space4).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
-			// Summary strip matching iOS WorldSettingSection: live counts + one-click jump.
+			// Tremor-style KPI summary strip: muted label + tabular metric + crisp border.
 			ui.Row(c).FillWidth().Gap(Space3).Wrap().Children(func() {
 				for _, tile := range []struct {
 					label, value, tab string
-					glyph             *ui.SVG
-					tint              ui.Color
 				}{
-					{"人物卡", strconv.Itoa(len(world.Characters)) + " 张", "人物卡", iconBookBand, p.Accent},
-					{"世界书", strconv.Itoa(len(world.WorldbookEntries)) + " 条", "世界书", iconBookShelf, p.ChartInput},
-					{"事件卡", strconv.Itoa(len(world.Events)) + " 张", "事件卡", iconSpark, p.ChartContext},
-					{"模板与规则", rulesStatus, "模板与规则", iconPen, p.ChartOutput},
+					{"人物卡", strconv.Itoa(len(world.Characters)) + " 张", "人物卡"},
+					{"世界书", strconv.Itoa(len(world.WorldbookEntries)) + " 条", "世界书"},
+					{"事件卡", strconv.Itoa(len(world.Events)) + " 张", "事件卡"},
+					{"模板与规则", rulesStatus, "模板与规则"},
 				} {
 					btn := clickableBase(c).Label(tile.label).Grow(1).MinWidth(140).Padding(Space3, Space4).
-						Gap(Space3).AlignItems(ui.Center).Radius(RadiusSheet).Background(p.Sheet).
+						Gap(Space1).Radius(RadiusSheet).Background(p.Sheet).
 						Border(1, p.Rule).Transition(motionPress)
 					if btn.Hovered() {
 						btn.Background(p.Hover).BorderColor(p.Edge)
@@ -47,10 +45,13 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 						btn.Scale(0.98, 0.98)
 					}
 					btn.Children(func() {
-						iconTile(c, tile.glyph, tile.tint, 28)
-						ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-							ui.Text(c, tile.label).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
-							ui.Text(c, tile.value).FontSize(TypeHeadingSize).FontWeight(600).TextColor(p.Ink).FontFeatures("tnum").MaxLines(1)
+						ui.Column(c).FillWidth().Gap(Space1).Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+								ui.Text(c, tile.label).FontSize(TypeCaptionSize).TextColor(p.InkMuted).Grow(1).MaxLines(1)
+								ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(p.InkTertiary)
+							})
+							ui.Text(c, tile.value).FontSize(TypeSubtitleSize).FontWeight(600).
+								TextColor(p.Ink).FontFeatures("tnum").MaxLines(1)
 						})
 					})
 					if btn.Clicked() {

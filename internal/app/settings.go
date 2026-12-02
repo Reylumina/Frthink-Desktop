@@ -99,10 +99,12 @@ func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
 		}
 		item.Children(func() {
 			color, weight := p.InkMuted, 400
+			iconColor := p.InkTertiary
 			if index == activeTab {
 				color, weight = p.Ink, 600
+				iconColor = p.Accent
 			}
-			iconTile(c, settingsTabGlyph(index), settingsTabTint(index, p), 24)
+			ui.Icon(c, settingsTabGlyph(index)).Size(16, 16).TextColor(iconColor)
 			keepOneLine(ui.Text(c, label).FontSize(TypeUISize).FontWeight(weight).TextColor(color).Grow(1).MinWidth(0), label)
 			if detail := a.settingsTabDetail(index); detail != "" {
 				ui.Text(c, detail).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).MaxLines(1)
@@ -129,23 +131,6 @@ func settingsTabGlyph(tab settingsTab) *ui.SVG {
 		return iconSliders
 	default:
 		return iconGear
-	}
-}
-
-func settingsTabTint(tab settingsTab, p palette) ui.Color {
-	switch tab {
-	case settingsTabProviders:
-		return p.Accent
-	case settingsTabWriting:
-		return p.ChartInput
-	case settingsTabArchive:
-		return p.ChartOutput
-	case settingsTabStorage:
-		return p.ChartContext
-	case settingsTabAppearance:
-		return p.Warning
-	default:
-		return p.InkMuted
 	}
 }
 

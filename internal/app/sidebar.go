@@ -185,7 +185,6 @@ func (a *App) sidebarBook(c *ui.Context) {
 	}
 	chapters := s.Payload.Chapters
 	if len(chapters) == 0 {
-		ui.Text(c, "还没有章节标题。").FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(Space2, Space1)
 		return
 	}
 	ui.SearchField(c, &s.ChapterQuery).Placeholder("搜索章节").FillWidth()
