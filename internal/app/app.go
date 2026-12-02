@@ -1,4 +1,4 @@
-// Package app is Trama's native MyGo interface: the shelf, the
+// Package app is the native MyGo desktop interface: the shelf, the
 // writing desk and settings. It keeps UI state in plain structs and builds
 // the interface with ui.Column, ui.List, ui/editor and ui/markdown, as
 // MyGo's own examples do.

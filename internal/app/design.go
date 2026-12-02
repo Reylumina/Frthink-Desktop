@@ -3,6 +3,7 @@ package app
 import (
 	"math"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -199,7 +200,7 @@ func sectionLabel(c *ui.Context, text string) {
 // 32 DIP height matches the text inputs beside it.
 func quietButton(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
-	button := ui.Button(c, label).Height(ControlHeight).Padding(0, Space3).Radius(RadiusControl).
+	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(ControlHeight).Padding(0, Space3).Radius(RadiusControl).
 		Background(ui.Transparent).Border(1, t.Border).
 		TextColor(t.Text).FontSize(TypeCaptionSize).Transition(motionSurface)
 	if button.Hovered() {
@@ -216,7 +217,7 @@ func quietButton(c *ui.Context, label string) ui.Element {
 // a 36 DIP primary leaves a four-point step that reads as a mistake.
 func secondaryButton(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
-	button := ui.Button(c, label).Height(ControlHeightLarge).Padding(0, Space3).Radius(RadiusControl).
+	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(ControlHeightLarge).Padding(0, Space3).Radius(RadiusControl).
 		Background(ui.Transparent).Border(1, t.Border).
 		TextColor(t.Text).FontSize(TypeSmallSize).FontWeight(400).Transition(motionSurface)
 	if button.Hovered() {
@@ -235,7 +236,7 @@ func primaryButton(c *ui.Context, label string) ui.Element {
 // primaryButtonHeight is the same primary at another height, for a control
 // row that holds every control at that height, as the composer's footer does.
 func primaryButtonHeight(c *ui.Context, label string, height float32) ui.Element {
-	button := ui.PrimaryButton(c, label).Height(height).Radius(RadiusControl).Padding(0, Space4).
+	button := ui.PrimaryButton(c, label).Cursor(ui.CursorPointer).Height(height).Radius(RadiusControl).Padding(0, Space4).
 		FontSize(TypeUISize).FontWeight(600).Transition(motionPress)
 	if button.Pressed() {
 		button.Scale(0.98, 0.98)
@@ -245,7 +246,7 @@ func primaryButtonHeight(c *ui.Context, label string, height float32) ui.Element
 
 func textAction(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
-	button := ui.Button(c, label).Height(ControlHeightSmall).Padding(0, Space2).Radius(RadiusTight).
+	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(ControlHeightSmall).Padding(0, Space2).Radius(RadiusTight).
 		Background(ui.Transparent).Border(0, ui.Transparent).TextColor(t.TextMuted).FontSize(TypeCaptionSize).
 		Justify(ui.Start).Transition(motionHover)
 	if button.Hovered() {
@@ -306,7 +307,7 @@ func headerTextButton(c *ui.Context, glyph *ui.SVG, label, text string) ui.Eleme
 
 func dangerAction(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
-	button := ui.Button(c, label).Height(28).Padding(0, Space2).Radius(RadiusTight).
+	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(28).Padding(0, Space2).Radius(RadiusTight).
 		Background(ui.Transparent).Border(0, ui.Transparent).TextColor(t.Danger).FontSize(TypeCaptionSize).
 		Transition(motionHover)
 	if button.Hovered() {
@@ -429,7 +430,8 @@ func libraryRow(c *ui.Context, entry libraryEntry) ui.Element {
 func stylePopover(c *ui.Context, panel ui.Element, width, padding float32) ui.Element {
 	p := deskPalette(c.Theme())
 	dy, blur, shadow := elevation(p, 2)
-	return panel.Width(width).Padding(padding).Background(p.Sheet).
+	return panel.Width(width).Padding(padding).
+		Material(glass.Glass{Clarity: 0.22, Tint: p.Sheet.Alpha(0.84)}).
 		Border(1, p.Edge).Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).
 		Transition(motionOverlay)
 }

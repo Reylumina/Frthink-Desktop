@@ -27,7 +27,7 @@ func (a *App) skillsWorkspace(c *ui.Context) {
 		})
 		return
 	}
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).FillWidth().Children(func() {
+	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).FillWidth()).Children(func() {
 		// The index and the editor share one height, so the page reads as one workspace
 		// rather than two cards that stop at different places.
 		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(Space4).Children(func() {

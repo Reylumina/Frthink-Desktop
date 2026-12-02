@@ -40,7 +40,6 @@ func (a *App) paletteCommands() []paletteCommand {
 			paletteCommand{Label: "打开当前创作", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 1", Run: func() { a.router.Push("/write/" + id) }},
 			paletteCommand{Label: "打开当前阅读", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 2", Run: func() { a.router.Push("/read/" + id) }},
 			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { a.router.Push("/world/" + id) }},
-			paletteCommand{Label: "打开剧情线", Detail: "人物、伏笔与分支", Run: func() { a.router.Push("/narrative/" + id) }},
 			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { a.router.Push("/prompts/" + id) }},
 			paletteCommand{Label: "导出当前书项目", Detail: ".frthink 存档", Run: func() { a.ExportCurrentProject() }},
 		)
@@ -127,7 +126,7 @@ func (a *App) palette(c *ui.Context) {
 			ui.Text(c, "没有匹配的命令").FontSize(TypeSmallSize).TextColor(p.InkTertiary).Padding(Space2, Space1)
 			return
 		}
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(340).Children(func() {
+		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(340)).Children(func() {
 			ui.Column(c).Gap(1).Children(func() {
 				for i, command := range commands {
 					selected := i == a.paletteIndex

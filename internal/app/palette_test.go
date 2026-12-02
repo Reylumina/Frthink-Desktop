@@ -121,3 +121,19 @@ func TestPaletteShortcutsMatchTheWindowBindings(t *testing.T) {
 		t.Fatalf("the shelf palette advertises %d shortcuts, want %d: %v", len(shortcuts), len(want), shortcuts)
 	}
 }
+
+func TestPaletteCommandsResolveToRegisteredRoutes(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("雨夜手记")
+	tt := ui.NewTester(a.View, 1280, 820)
+	for _, cmd := range a.paletteCommands() {
+		if cmd.Label == "导出当前书项目" || cmd.Label == "保存当前书" {
+			continue
+		}
+		cmd.Run()
+		settlePage(tt)
+		if tt.HasText("未找到页面") {
+			t.Fatalf("command %q navigated to missing route %q", cmd.Label, a.router.Path())
+		}
+	}
+}

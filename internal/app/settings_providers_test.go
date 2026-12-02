@@ -24,3 +24,20 @@ func TestCustomProviderPickers(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderPlaceholdersMatchSelectedProvider(t *testing.T) {
+	a := newTestApp(t)
+	anthropic := models.NewProviderSetting(models.ProviderAnthropic)
+	anthropic.BaseURL = ""
+	anthropic.Model = ""
+	a.settings.Providers = []models.ProviderSetting{anthropic}
+	a.settingsProvider = 0
+
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.router.Replace("/settings")
+	settlePage(tt)
+
+	if tt.HasText("https://api.deepseek.com") || tt.HasText("deepseek-flash") {
+		t.Fatalf("claude provider still displays hardcoded DeepSeek placeholder: %q", tt.Texts())
+	}
+}

@@ -109,20 +109,28 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 		if provider.Kind == models.ProviderOpenAICompatible {
 			a.customProviderPickers(c, provider)
 		}
+		basePlaceholder := provider.Kind.DefaultBaseURL()
+		if basePlaceholder == "" {
+			basePlaceholder = "https://host/v1"
+		}
+		modelPlaceholder := provider.Kind.DefaultModel()
+		if modelPlaceholder == "" {
+			modelPlaceholder = "模型名"
+		}
 		if isNarrow(c) {
 			settingLabel(c, "服务地址")
-			settingTextInput(c, &provider.BaseURL, "服务地址", "https://api.deepseek.com", false)
+			settingTextInput(c, &provider.BaseURL, "服务地址", basePlaceholder, false)
 			settingLabel(c, "模型")
-			settingTextInput(c, &provider.Model, "模型", "deepseek-flash", false)
+			settingTextInput(c, &provider.Model, "模型", modelPlaceholder, false)
 		} else {
 			ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
 				ui.Column(c).Grow(1).Gap(Space1).Children(func() {
 					settingLabel(c, "服务地址")
-					settingTextInput(c, &provider.BaseURL, "服务地址", "https://api.deepseek.com", false)
+					settingTextInput(c, &provider.BaseURL, "服务地址", basePlaceholder, false)
 				})
 				ui.Column(c).Grow(1).Gap(Space1).Children(func() {
 					settingLabel(c, "模型")
-					settingTextInput(c, &provider.Model, "模型", "deepseek-flash", false)
+					settingTextInput(c, &provider.Model, "模型", modelPlaceholder, false)
 				})
 			})
 		}
