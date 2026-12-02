@@ -15,10 +15,49 @@ import (
 // the form used to repeat.
 
 func (a *App) worldSetting(c *ui.Context, s *Session) {
+	p := deskPalette(c.Theme())
 	world := &s.Payload.World
 	wide := !isNarrow(c) && a.pageWidth(c) >= 820
+	rulesStatus := "未填写"
+	if strings.TrimSpace(world.LongTermRules) != "" || strings.TrimSpace(world.StyleTemplate) != "" {
+		rulesStatus = "已配置"
+	}
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space4).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
+			// Summary strip matching iOS WorldSettingSection: live counts + one-click jump.
+			ui.Row(c).FillWidth().Gap(Space3).Wrap().Children(func() {
+				for _, tile := range []struct {
+					label, value, tab string
+					glyph             *ui.SVG
+					tint              ui.Color
+				}{
+					{"人物卡", strconv.Itoa(len(world.Characters)) + " 张", "人物卡", iconBookBand, p.Accent},
+					{"世界书", strconv.Itoa(len(world.WorldbookEntries)) + " 条", "世界书", iconBookShelf, p.ChartInput},
+					{"事件卡", strconv.Itoa(len(world.Events)) + " 张", "事件卡", iconSpark, p.ChartContext},
+					{"模板与规则", rulesStatus, "模板与规则", iconPen, p.ChartOutput},
+				} {
+					btn := clickableBase(c).Label(tile.label).Grow(1).MinWidth(140).Padding(Space3, Space4).
+						Gap(Space3).AlignItems(ui.Center).Radius(RadiusSheet).Background(p.Sheet).
+						Border(1, p.Rule).Transition(motionPress)
+					if btn.Hovered() {
+						btn.Background(p.Hover).BorderColor(p.Edge)
+					}
+					if btn.Pressed() {
+						btn.Scale(0.98, 0.98)
+					}
+					btn.Children(func() {
+						iconTile(c, tile.glyph, tile.tint, 28)
+						ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+							ui.Text(c, tile.label).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
+							ui.Text(c, tile.value).FontSize(TypeHeadingSize).FontWeight(600).TextColor(p.Ink).FontFeatures("tnum").MaxLines(1)
+						})
+					})
+					if btn.Clicked() {
+						a.worldSection = tile.tab
+						a.Invalidate()
+					}
+				}
+			})
 			if wide {
 				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -87,28 +126,68 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 	})
 }
 
+type worldEntityPaneSpec struct {
+	title, hint, refreshLabel, searchHint string
+	createPlaceholder, createAction       string
+	createFallback                        string
+	query, draft                          *string
+	list                                  *ui.ListState
+	selected                              *int
+	count                                 int
+	item                                  func(index int) (id, name, detail string)
+	onCreate                              func(name string)
+}
+
+func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec worldEntityPaneSpec) {
+	filtered := make([]int, 0, spec.count)
+	q := strings.ToLower(strings.TrimSpace(*spec.query))
+	for i := 0; i < spec.count; i++ {
+		_, name, detail := spec.item(i)
+		if q == "" || strings.Contains(strings.ToLower(name+"\n"+detail), q) {
+			filtered = append(filtered, i)
+		}
+	}
+	spec.list.Key = func(i int) any { id, _, _ := spec.item(filtered[i]); return id }
+	spec.list.Label = func(i int) string { _, name, _ := spec.item(filtered[i]); return name }
+	a.worldIndexPane(c, moduleHead{Title: spec.title, Hint: spec.hint, Actions: func() {
+		if !a.worldRefreshing && textAction(c, spec.refreshLabel).Clicked() {
+			a.startWorldRefresh(s)
+		}
+	}}, spec.query, spec.searchHint, spec.list, len(filtered), func(i int) {
+		idx := filtered[i]
+		_, name, detail := spec.item(idx)
+		row := worldIndexRow(c, p, name, preview(detail, 28), idx == *spec.selected)
+		if row.Clicked() {
+			*spec.selected = idx
+		}
+	}, func() {
+		a.worldCreateRow(c, spec.draft, spec.createPlaceholder, spec.createAction, spec.createFallback, func(name string) {
+			spec.onCreate(name)
+			s.scheduleSave(a)
+		})
+	})
+}
+
 func (a *App) worldCharacters(c *ui.Context, s *Session) {
 	theme := c.Theme()
 	p := deskPalette(theme)
 	world := &s.Payload.World
 	a.clampIndex(&a.worldCharacter, len(world.Characters))
 	ui.Row(c).Fill().Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
-		a.worldCharacterList.Key = func(i int) any { return world.Characters[i].ID }
-		a.worldCharacterList.Label = func(i int) string { return world.Characters[i].Name }
-		a.worldIndexPane(c, moduleHead{Title: "人物卡", Hint: "只带上勾选的人物。"}, &a.worldCharacterList,
-			len(world.Characters), func(i int) {
+		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
+			title: "人物卡", hint: "只带上勾选的人物。", refreshLabel: "刷新", searchHint: "搜索人物",
+			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
+			query: &a.worldCharQuery, draft: &a.newCharacterName, list: &a.worldCharacterList,
+			selected: &a.worldCharacter, count: len(world.Characters),
+			item: func(i int) (string, string, string) {
 				card := world.Characters[i]
-				row := worldIndexRow(c, p, card.Name, preview(card.Identity, 28), i == a.worldCharacter)
-				if row.Clicked() {
-					a.worldCharacter = i
-				}
-			}, func() {
-				a.worldCreateRow(c, &a.newCharacterName, "新人物姓名", "新建人物", "新人物", func(name string) {
-					world.Characters = append(world.Characters, models.NewCharacterCard(name))
-					a.worldCharacter = len(world.Characters) - 1
-					s.scheduleSave(a)
-				})
-			})
+				return card.ID, card.Name, card.Identity
+			},
+			onCreate: func(name string) {
+				world.Characters = append(world.Characters, models.NewCharacterCard(name))
+				a.worldCharacter = len(world.Characters) - 1
+			},
+		})
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldCharacter < 0 || a.worldCharacter >= len(world.Characters) {
@@ -164,22 +243,20 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 	world := &s.Payload.World
 	a.clampIndex(&a.worldEvent, len(world.Events))
 	ui.Row(c).Fill().Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
-		a.worldEventList.Key = func(i int) any { return world.Events[i].ID }
-		a.worldEventList.Label = func(i int) string { return world.Events[i].Title }
-		a.worldIndexPane(c, moduleHead{Title: "事件卡", Hint: "事件会按顺序接进大纲。"}, &a.worldEventList,
-			len(world.Events), func(i int) {
-				event := world.Events[i]
-				row := worldIndexRow(c, p, event.Title, preview(event.Scene, 28), i == a.worldEvent)
-				if row.Clicked() {
-					a.worldEvent = i
-				}
-			}, func() {
-				a.worldCreateRow(c, &a.newEventTitle, "新事件标题", "新建事件", "新事件", func(title string) {
-					world.Events = append(world.Events, models.NewEventCard(title))
-					a.worldEvent = len(world.Events) - 1
-					s.scheduleSave(a)
-				})
-			})
+		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
+			title: "事件卡", hint: "事件会按顺序接进大纲。", refreshLabel: "抽取", searchHint: "搜索事件或人物",
+			createPlaceholder: "新事件标题", createAction: "新建事件", createFallback: "新事件",
+			query: &a.worldEventQuery, draft: &a.newEventTitle, list: &a.worldEventList,
+			selected: &a.worldEvent, count: len(world.Events),
+			item: func(i int) (string, string, string) {
+				ev := world.Events[i]
+				return ev.ID, ev.Title, ev.Scene
+			},
+			onCreate: func(name string) {
+				world.Events = append(world.Events, models.NewEventCard(name))
+				a.worldEvent = len(world.Events) - 1
+			},
+		})
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldEvent < 0 || a.worldEvent >= len(world.Events) {
@@ -220,17 +297,26 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 	theme := c.Theme()
 	p := deskPalette(theme)
 	world := &s.Payload.World
+	query := strings.ToLower(strings.TrimSpace(a.worldBookQuery))
+	filtered := make([]int, 0, len(world.WorldbookEntries))
+	for i, entry := range world.WorldbookEntries {
+		if query == "" || strings.Contains(strings.ToLower(entry.Title+"\n"+entry.Body+"\n"+strings.Join(entry.Keys, " ")), query) {
+			filtered = append(filtered, i)
+		}
+	}
 	a.clampIndex(&a.worldWorldbook, len(world.WorldbookEntries))
 	ui.Row(c).Fill().Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
 		modulePane(c, moduleHead{Title: "世界书", Hint: "常驻条目每轮带上，关键词条目在正文出现时触发。"}, func() {
+			ui.SearchField(c, &a.worldBookQuery).Placeholder("搜索世界书").FillWidth()
 			a.worldWorldbookList.Selected = nil
-			a.worldWorldbookList.Key = func(i int) any { return world.WorldbookEntries[i].ID }
-			a.worldWorldbookList.Label = func(i int) string { return world.WorldbookEntries[i].Title }
-			list := scrollFade(ui.List(c, &a.worldWorldbookList, len(world.WorldbookEntries), func(i int) {
-				entry := world.WorldbookEntries[i]
-				row := worldIndexRow(c, p, entry.Title, preview(entry.Body, 28), i == a.worldWorldbook)
+			a.worldWorldbookList.Key = func(i int) any { return world.WorldbookEntries[filtered[i]].ID }
+			a.worldWorldbookList.Label = func(i int) string { return world.WorldbookEntries[filtered[i]].Title }
+			list := scrollFade(ui.List(c, &a.worldWorldbookList, len(filtered), func(i int) {
+				idx := filtered[i]
+				entry := world.WorldbookEntries[idx]
+				row := worldIndexRow(c, p, entry.Title, preview(entry.Body, 28), idx == a.worldWorldbook)
 				if row.Clicked() {
-					a.worldWorldbook = i
+					a.worldWorldbook = idx
 					a.syncWorldKeys(entry)
 				}
 			}).Scrollbars(false).Grow(1))
@@ -339,8 +425,11 @@ func worldIndexRow(c *ui.Context, p palette, name, detail string, selected bool)
 
 // worldIndexPane is the index column every world page shares: one card, one virtualized
 // list, and the create control pinned under it.
-func (a *App) worldIndexPane(c *ui.Context, head moduleHead, list *ui.ListState, count int, row func(i int), create func()) {
+func (a *App) worldIndexPane(c *ui.Context, head moduleHead, query *string, searchPlaceholder string, list *ui.ListState, count int, row func(i int), create func()) {
 	modulePane(c, head, func() {
+		if query != nil {
+			ui.SearchField(c, query).Placeholder(searchPlaceholder).FillWidth()
+		}
 		list.Selected = nil
 		scrollFade(ui.List(c, list, count, row).Scrollbars(false).Grow(1))
 		create()

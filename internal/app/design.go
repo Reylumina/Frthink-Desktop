@@ -324,6 +324,15 @@ func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	return button
 }
 
+// iconTile renders a soft tinted rounded badge around a crisp glyph, giving
+// navigation rails and summary rows warm visual anchors.
+func iconTile(c *ui.Context, glyph *ui.SVG, tint ui.Color, size float32) {
+	iconSize := size * 0.6
+	ui.Box(c).Size(size, size).Radius(RadiusMark).Background(tint.Alpha(0.12)).Center().Children(func() {
+		ui.Icon(c, glyph).Size(iconSize, iconSize).TextColor(tint)
+	})
+}
+
 // divider is the one line the product draws between regions. It takes the same
 // color as a panel's edge and the splitter, so a rule inside a sheet and the
 // sheet's own hairline read as the same line rather than two weights.

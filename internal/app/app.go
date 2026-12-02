@@ -61,6 +61,9 @@ type App struct {
 	newCharacterName   string
 	newEventTitle      string
 	newWorldbookTitle  string
+	worldCharQuery     string
+	worldEventQuery    string
+	worldBookQuery     string
 	worldKeysFor       string
 	worldKeysDraft     string
 
