@@ -2,8 +2,8 @@
 #
 #   pwsh -File scripts/build-installer.ps1
 #
-# The result is dist/TramaSetup.exe, which installs per user into
-# %LOCALAPPDATA%\Programs\Trama and registers an uninstall entry.
+# The result is dist/FrthinkSetup.exe, which installs per user into
+# %LOCALAPPDATA%\Programs\Frthink and registers an uninstall entry.
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,7 +19,7 @@ try {
     & $mygo build -platform windows/amd64 -skip-installer
     if ($LASTEXITCODE -ne 0) { throw "mygo build failed" }
 
-    $app = Join-Path $root "dist\windows-amd64\Trama.exe"
+    $app = Join-Path $root "dist\windows-amd64\Frthink.exe"
     if (-not (Test-Path $app)) { throw "missing $app" }
     $payload = Join-Path $root "cmd\installer\payload\app.exe"
     Copy-Item $app $payload -Force
@@ -30,9 +30,9 @@ try {
     & $mygo build -platform windows/amd64 -skip-installer (Join-Path $root "cmd\installer")
     if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
-    $built = Join-Path $root "dist\windows-amd64\Trama Setup.exe"
+    $built = Join-Path $root "dist\windows-amd64\Frthink Setup.exe"
     if (-not (Test-Path $built)) { throw "missing $built" }
-    $setupPath = Join-Path $root "dist\TramaSetup.exe"
+    $setupPath = Join-Path $root "dist\FrthinkSetup.exe"
     Copy-Item $built $setupPath -Force
 
     $setup = Get-Item $setupPath
@@ -50,7 +50,7 @@ try {
 
     # Writing the output under the repository keeps the build reproducible;
     # artifact publishing stays a separate, explicit step.
-    Write-Output ("dist/TramaSetup.exe {0:N0} bytes" -f $setup.Length)
+    Write-Output ("dist/FrthinkSetup.exe {0:N0} bytes" -f $setup.Length)
     Write-Output ("sha256 {0}" -f $hash)
 }
 finally {
