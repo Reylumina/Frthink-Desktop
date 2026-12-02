@@ -12,9 +12,9 @@ const (
 	// AppName is the product name, used in window titles, the uninstall entry
 	// and the Start menu shortcut. It follows the iOS app, which the narrative
 	// engine update renamed from Frthink to Trama.
-	AppName = "Trama"
+	AppName = "Frthink"
 	// Publisher is the company name shown beside the version.
 	Publisher = "Frthink"
 	// Executable is the application's file name inside the install directory.
-	Executable = "Trama.exe"
+	Executable = "Frthink.exe"
 )
