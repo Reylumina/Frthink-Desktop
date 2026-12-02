@@ -40,7 +40,7 @@ func (k ProviderKind) DisplayName() string {
 	case ProviderGemini:
 		return "Gemini"
 	case ProviderOpenAICompatible, ProviderOpenCodeGo:
-		return "OpenAI 兼容"
+		return "自定义服务商"
 	default:
 		return string(k)
 	}
@@ -193,6 +193,32 @@ func MatchPreset(baseURL string) OpenAICompatiblePreset {
 		}
 	}
 	return PresetCustom
+}
+
+// OpenAIWireProtocol selects the underlying wire protocol for custom providers.
+type OpenAIWireProtocol string
+
+const (
+	WireChatCompletions   OpenAIWireProtocol = "chatCompletions"
+	WireResponses         OpenAIWireProtocol = "responses"
+	WireAnthropicMessages OpenAIWireProtocol = "anthropicMessages"
+)
+
+// AllOpenAIWireProtocols lists the supported protocols in settings order.
+func AllOpenAIWireProtocols() []OpenAIWireProtocol {
+	return []OpenAIWireProtocol{WireChatCompletions, WireResponses, WireAnthropicMessages}
+}
+
+// Title is the display label for the wire protocol picker.
+func (p OpenAIWireProtocol) Title() string {
+	switch p {
+	case WireResponses:
+		return "Responses API（/responses）"
+	case WireAnthropicMessages:
+		return "Anthropic Messages（/v1/messages）"
+	default:
+		return "Chat Completions（默认）"
+	}
 }
 
 // ThinkingLevel is the reasoning effort.

@@ -96,7 +96,7 @@ func (a *App) configuredProviders() []*models.ProviderSetting {
 		if !provider.Enabled {
 			continue
 		}
-		if strings.TrimSpace(a.APIKey(provider.ID)) == "" {
+		if strings.TrimSpace(a.providerAPIKey(provider)) == "" {
 			continue
 		}
 		out = append(out, provider)
@@ -135,7 +135,7 @@ func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
 		return
 	}
 	a.chatModelBusy[provider.ID] = true
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, a.providerAPIKey(provider))
 	go func(id string) {
 		names, err := client.ListModels(context.Background())
 		a.Update(func() {

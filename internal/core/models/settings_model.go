@@ -120,6 +120,7 @@ type AppSettings struct {
 	TrashRetentionDays                  int    `json:"trashRetentionDays"`
 	TokenUsageTotal                     int    `json:"tokenUsageTotal"`
 	TranslationProviderID               string `json:"translationProviderID"`
+	NarrativeSyncProviderID             string `json:"narrativeSyncProviderID,omitempty"`
 	SummaryModel                        string `json:"summaryModel"`
 	WorldBuildInstruction               string `json:"worldBuildInstruction"`
 	PlotOutlineInstruction              string `json:"plotOutlineInstruction"`

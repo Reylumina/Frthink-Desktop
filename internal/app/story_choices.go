@@ -114,7 +114,7 @@ func (a *App) suggestStoryChoices(s *Session) {
 		a.Toast("先在设置里添加 AI 服务商")
 		return
 	}
-	if a.APIKey(provider.ID) == "" {
+	if a.providerAPIKey(provider) == "" {
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return
 	}
@@ -124,7 +124,7 @@ func (a *App) suggestStoryChoices(s *Session) {
 	a.storyChoicesRun++
 	run := a.storyChoicesRun
 
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, a.providerAPIKey(provider))
 	request := llm.NewRequest(provider.ResolvedModel(), narrative.BuildStoryChoiceMessages(s.NarrativeState, a.storyChoiceContext(s), tail, 3))
 	request.Stream = false
 	request.Temperature = narrative.SuggestedStoryChoiceTemperature

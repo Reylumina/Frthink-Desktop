@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -191,7 +192,17 @@ func (c *OpenAI) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 func (c *OpenAI) CompleteToolCall(ctx context.Context, request Request) ([]models.LLMToolCall, error) {
 	response, raw, err := c.completePayload(ctx, request)
 	if err != nil {
-		return nil, err
+		var apiErr *Error
+		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && apiErr.Status == 400 &&
+			!request.ForceThinkingDisabledLiteral &&
+			(strings.Contains(strings.ToLower(apiErr.Body), "thinking") || strings.Contains(strings.ToLower(apiErr.Body), "reasoning")) {
+			retry := request
+			retry.ForceThinkingDisabledLiteral = true
+			response, raw, err = c.completePayload(ctx, retry)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if request.FailOnLength && strings.EqualFold(finishReasonOf(response), "length") {
 		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}

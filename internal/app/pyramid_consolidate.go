@@ -60,7 +60,7 @@ func (a *App) consolidatePyramid(s *Session, volume bool) {
 		fallback = narrative.DeterministicRollupSummary(items, 150)
 	}
 	provider := a.settings.ActiveProvider()
-	if provider == nil || a.APIKey(provider.ID) == "" {
+	if provider == nil || a.providerAPIKey(provider) == "" {
 		a.applyPyramidSummary(s, volume, fallback, len(items), "已用离线摘要巩固")
 		return
 	}
@@ -69,7 +69,7 @@ func (a *App) consolidatePyramid(s *Session, volume bool) {
 	if volume {
 		messages = narrative.BuildVolumeRollupMessages(items)
 	}
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, a.providerAPIKey(provider))
 	request := llm.NewRequest(provider.ResolvedModel(), messages)
 	request.Stream = false
 	request.Temperature = 0.2

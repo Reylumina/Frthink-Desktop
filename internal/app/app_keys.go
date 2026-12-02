@@ -17,7 +17,33 @@ func (a *App) ensureAPIKeyDraft() {
 		a.apiKeyDraft = ""
 		return
 	}
-	a.apiKeyDraft = a.APIKey(provider.ID)
+	a.apiKeyDraft = a.providerAPIKey(provider)
+}
+
+func providerKeyAccount(provider *models.ProviderSetting) string {
+	if provider == nil {
+		return ""
+	}
+	if provider.Kind == models.ProviderOpenAICompatible {
+		if preset := provider.ResolvedPreset(); preset != nil && *preset != models.PresetCustom {
+			return provider.ID + "." + string(*preset)
+		}
+	}
+	return provider.ID
+}
+
+func (a *App) providerAPIKey(provider *models.ProviderSetting) string {
+	if provider == nil {
+		return ""
+	}
+	account := providerKeyAccount(provider)
+	if key := a.APIKey(account); key != "" {
+		return key
+	}
+	if account != provider.ID {
+		return a.APIKey(provider.ID)
+	}
+	return ""
 }
 
 // APIKey reads a provider key from the OS credential store, cached for the
@@ -59,7 +85,7 @@ func (a *App) SaveSettings() {
 		return
 	}
 	if provider := a.selectedProvider(); provider != nil {
-		if err := a.SetAPIKey(provider.ID, a.apiKeyDraft); err != nil {
+		if err := a.SetAPIKey(providerKeyAccount(provider), a.apiKeyDraft); err != nil {
 			a.settingsStatus = "API Key 保存失败：" + err.Error()
 			a.Invalidate()
 			return

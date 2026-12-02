@@ -137,8 +137,9 @@ func (c *Gemini) requestBody(request Request) ([]byte, error) {
 		"temperature":     min(max(request.Temperature, 0), 2),
 		"maxOutputTokens": max(1, request.MaxTokens),
 	}
+	forcesTool := request.ToolChoiceName != ""
 	level := effectiveThinkingLevel(request, c.provider.EffectiveThinkingLevel())
-	if level != models.ThinkingOff {
+	if !forcesTool && level != models.ThinkingOff {
 		geminiLevel := "HIGH"
 		if level == models.ThinkingLow {
 			geminiLevel = "LOW"

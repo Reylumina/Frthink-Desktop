@@ -153,11 +153,11 @@ func (s *Session) translationClient(a *App) (llm.Client, llm.Request, bool) {
 		a.Toast("先在设置里添加 AI 服务商")
 		return nil, llm.Request{}, false
 	}
-	if a.APIKey(provider.ID) == "" {
+	if a.providerAPIKey(provider) == "" {
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return nil, llm.Request{}, false
 	}
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, a.providerAPIKey(provider))
 	request := llm.NewRequest(provider.ResolvedModel(), nil)
 	request.Stream = false
 	request.Temperature = provider.Temperature

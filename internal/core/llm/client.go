@@ -9,6 +9,15 @@ func NewClient(baseURL, apiKey string, provider models.ProviderSetting, onUsage 
 		return NewAnthropic(baseURL, apiKey, provider, onUsage)
 	case models.ProviderGemini:
 		return NewGemini(baseURL, apiKey, provider, onUsage)
+	case models.ProviderOpenAICompatible:
+		switch provider.EffectiveWireProtocol() {
+		case models.WireResponses:
+			return NewOpenAIResponses(baseURL, apiKey, provider, onUsage)
+		case models.WireAnthropicMessages:
+			return NewAnthropic(baseURL, apiKey, provider, onUsage)
+		default:
+			return NewOpenAI(baseURL, apiKey, provider, onUsage)
+		}
 	default:
 		return NewOpenAI(baseURL, apiKey, provider, onUsage)
 	}

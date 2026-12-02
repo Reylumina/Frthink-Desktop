@@ -22,12 +22,13 @@ func (a *App) extractNarrativeEntities(s *Session) {
 		a.Toast("剧情线读取失败，先修好再补设定")
 		return
 	}
-	provider := a.settings.ActiveProvider()
+	provider := a.narrativeSyncProvider()
 	if provider == nil {
 		a.Toast("先在设置里添加 AI 服务商")
 		return
 	}
-	if a.APIKey(provider.ID) == "" {
+	key := a.providerAPIKey(provider)
+	if key == "" {
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return
 	}
@@ -42,7 +43,7 @@ func (a *App) extractNarrativeEntities(s *Session) {
 	run := a.entityExtractRun
 	a.entityExtractStatus = "正在补人物与设定…"
 
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, key)
 	request := llm.NewRequest(provider.ResolvedModel(), narrative.BuildEntityExtractionMessages(excerpt, pages, nil))
 	request.Stream = false
 	request.Temperature = 0.2

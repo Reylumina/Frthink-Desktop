@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -140,7 +141,16 @@ func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResu
 func (c *Anthropic) CompleteToolCall(ctx context.Context, request Request) ([]models.LLMToolCall, error) {
 	response, raw, err := c.send(ctx, request)
 	if err != nil {
-		return nil, err
+		var apiErr *Error
+		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && apiErr.Status == 400 &&
+			!request.OmitThinking && strings.Contains(strings.ToLower(apiErr.Body), "thinking") {
+			retry := request
+			retry.OmitThinking = true
+			response, raw, err = c.send(ctx, retry)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if request.FailOnLength && response.StopReason == "max_tokens" {
 		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=max_tokens"}

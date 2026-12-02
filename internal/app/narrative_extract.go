@@ -55,12 +55,13 @@ func (a *App) extractNarrative(s *Session) {
 		a.Toast("剧情线读取失败，先修好再补记忆")
 		return
 	}
-	provider := a.settings.ActiveProvider()
+	provider := a.narrativeSyncProvider()
 	if provider == nil {
 		a.Toast("先在设置里添加 AI 服务商")
 		return
 	}
-	if a.APIKey(provider.ID) == "" {
+	key := a.providerAPIKey(provider)
+	if key == "" {
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return
 	}
@@ -84,7 +85,7 @@ func (a *App) extractNarrative(s *Session) {
 	run := a.narrativeExtractRun
 	a.narrativeExtractStatus = "正在读正文，补记忆…"
 
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, key)
 	request := llm.NewRequest(provider.ResolvedModel(), narrative.BuildExtractionMessages(excerpt, pages, threads))
 	request.Stream = false
 	request.Temperature = provider.Temperature

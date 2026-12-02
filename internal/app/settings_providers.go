@@ -106,6 +106,9 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			a.providerActions(c, provider)
 		}
 	}}, func() {
+		if provider.Kind == models.ProviderOpenAICompatible {
+			a.customProviderPickers(c, provider)
+		}
 		if isNarrow(c) {
 			settingLabel(c, "服务地址")
 			settingTextInput(c, &provider.BaseURL, "服务地址", "https://api.deepseek.com", false)
@@ -158,6 +161,57 @@ func (a *App) providerGeneration(c *ui.Context, provider *models.ProviderSetting
 	})
 }
 
+func (a *App) customProviderPickers(c *ui.Context, provider *models.ProviderSetting) {
+	prevPreset := models.PresetCustom
+	if resolved := provider.ResolvedPreset(); resolved != nil {
+		prevPreset = *resolved
+	}
+	selectedPreset := prevPreset
+	selectedProto := provider.EffectiveWireProtocol()
+
+	renderPickers := func() {
+		ui.Column(c).Grow(1).Gap(Space1).Children(func() {
+			settingLabel(c, "服务端点")
+			selectField(c, &selectedPreset, models.AllOpenAICompatiblePresets(), func(p models.OpenAICompatiblePreset) string {
+				return p.Title()
+			}, 0, ControlHeightComfort)
+		})
+		ui.Column(c).Grow(1).Gap(Space1).Children(func() {
+			settingLabel(c, "接口协议")
+			selectField(c, &selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
+				return p.Title()
+			}, 0, ControlHeightComfort)
+		})
+	}
+	if isNarrow(c) {
+		ui.Column(c).FillWidth().Gap(Space3).Children(renderPickers)
+	} else {
+		ui.Row(c).FillWidth().Gap(PanelGutter).Children(renderPickers)
+	}
+	if selectedPreset != prevPreset {
+		preset := selectedPreset
+		provider.Preset = &preset
+		if preset == models.PresetCustom {
+			if prevPreset != models.PresetCustom {
+				provider.BaseURL = ""
+				provider.Model = ""
+			}
+		} else {
+			provider.BaseURL = preset.DefaultBaseURL()
+			if preset == models.PresetOpenCodeGo {
+				provider.Model = models.ProviderOpenCodeGo.DefaultModel()
+			}
+		}
+		a.apiKeyDraft = a.providerAPIKey(provider)
+		a.scheduleSettingsSave()
+	}
+	if selectedProto != provider.EffectiveWireProtocol() {
+		proto := selectedProto
+		provider.WireProtocol = &proto
+		a.scheduleSettingsSave()
+	}
+}
+
 func (a *App) providerActions(c *ui.Context, provider *models.ProviderSetting) {
 	ui.Row(c).Gap(Space4).AlignItems(ui.Center).Children(func() {
 		if textAction(c, "测试连接").Clicked() {
@@ -175,12 +229,18 @@ func (a *App) providerActions(c *ui.Context, provider *models.ProviderSetting) {
 			a.settings.TranslationProviderID = provider.ID
 			a.settingsStatus = "翻译服务商已切换"
 		}
+		if a.settings.NarrativeSyncProviderID == provider.ID {
+			statusPill(c, "世界同步")
+		} else if textAction(c, "设为世界同步").Clicked() {
+			a.settings.NarrativeSyncProviderID = provider.ID
+			a.settingsStatus = "世界同步服务商已切换"
+		}
 	})
 }
 
 // TestProvider sends one short request off the UI thread.
 func (a *App) TestProvider(provider *models.ProviderSetting) {
-	key := a.APIKey(provider.ID)
+	key := a.providerAPIKey(provider)
 	if key == "" {
 		a.Toast("先填写 API Key")
 		return
@@ -208,7 +268,7 @@ func (a *App) selectProvider(index int) {
 		return
 	}
 	a.settingsProvider = index
-	a.apiKeyDraft = a.APIKey(a.settings.Providers[index].ID)
+	a.apiKeyDraft = a.providerAPIKey(&a.settings.Providers[index])
 	a.settingsStatus = ""
 }
 
@@ -223,7 +283,7 @@ func (a *App) addProviderKind(label string) {
 		kind = models.ProviderAnthropic
 	case "Gemini":
 		kind = models.ProviderGemini
-	case "OpenAI 兼容":
+	case "自定义服务商", "OpenAI 兼容":
 		kind = models.ProviderOpenAICompatible
 	}
 	provider := models.NewProviderSetting(kind)
@@ -235,5 +295,5 @@ func (a *App) addProviderKind(label string) {
 }
 
 func kindChoices() []string {
-	return []string{"DeepSeek", "OpenRouter", "Claude", "Gemini", "OpenAI 兼容"}
+	return []string{"DeepSeek", "OpenRouter", "Claude", "Gemini", "自定义服务商"}
 }

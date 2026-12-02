@@ -18,9 +18,9 @@ func (ModelCatalog) LatestFor(kind ProviderKind) string {
 	case ProviderOpenRouter:
 		return "deepseek/deepseek-v4.1-flash-1017"
 	case ProviderAnthropic:
-		return "claude-sonnet-5-5"
+		return "claude-opus-5-5"
 	case ProviderGemini:
-		return "gemini-4-argon"
+		return "gemini-4-carbon"
 	case ProviderOpenCodeGo:
 		return "deepseek-v4.1-flash"
 	default:

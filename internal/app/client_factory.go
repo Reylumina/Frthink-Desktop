@@ -17,3 +17,16 @@ func (a *App) newProviderClient(provider *models.ProviderSetting, key string) ll
 		})
 	})
 }
+
+// narrativeSyncProvider returns the configured world-sync provider, or falls
+// back to the active provider when unset.
+func (a *App) narrativeSyncProvider() *models.ProviderSetting {
+	if id := a.settings.NarrativeSyncProviderID; id != "" {
+		for i := range a.settings.Providers {
+			if a.settings.Providers[i].ID == id {
+				return &a.settings.Providers[i]
+			}
+		}
+	}
+	return a.settings.ActiveProvider()
+}

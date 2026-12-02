@@ -140,11 +140,21 @@ func (c *Anthropic) requestBody(request Request) ([]byte, error) {
 		"stream":     request.Stream,
 	}
 	if len(systemParts) > 0 {
-		body["system"] = strings.Join(systemParts, "\n\n")
+		systemText := strings.Join(systemParts, "\n\n")
+		if Estimate(systemText) >= 1024 {
+			body["system"] = []map[string]any{{
+				"type":          "text",
+				"text":          systemText,
+				"cache_control": map[string]any{"type": "ephemeral"},
+			}}
+		} else {
+			body["system"] = systemText
+		}
 	}
+	forcesTool := request.ToolChoiceName != ""
 	if tools := anthropicTools(request.Tools); len(tools) > 0 {
 		body["tools"] = tools
-		if request.ToolChoiceName != "" {
+		if forcesTool {
 			choice := map[string]any{"type": "tool", "name": request.ToolChoiceName}
 			if request.ParallelToolCalls != nil && !*request.ParallelToolCalls {
 				choice["disable_parallel_tool_use"] = true
@@ -157,7 +167,7 @@ func (c *Anthropic) requestBody(request Request) ([]byte, error) {
 
 	level := effectiveThinkingLevel(request, c.provider.EffectiveThinkingLevel())
 	temperature := min(max(request.Temperature, 0), 1)
-	if level != models.ThinkingOff && request.MaxTokens > 1024 {
+	if !forcesTool && level != models.ThinkingOff && request.MaxTokens > 1024 {
 		budget := 0
 		switch level {
 		case models.ThinkingLow:

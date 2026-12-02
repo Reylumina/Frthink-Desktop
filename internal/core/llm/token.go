@@ -92,15 +92,17 @@ func ContextWindow(model string) int {
 	lower := strings.ToLower(model)
 	switch {
 	case strings.Contains(lower, "deepseek"):
-		return 64_000
+		return 128_000
 	case strings.Contains(lower, "claude"):
 		return 200_000
 	case strings.Contains(lower, "gemini"):
 		return 1_000_000
+	case strings.Contains(lower, "gpt-5"):
+		return 256_000
 	case strings.Contains(lower, "gpt-4"):
 		return 128_000
 	case strings.Contains(lower, "qwen"):
-		return 32_000
+		return 128_000
 	case strings.Contains(lower, "glm"):
 		return 128_000
 	default:

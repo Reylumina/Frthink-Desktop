@@ -62,7 +62,7 @@ func (s *Session) generationPreflight(a *App) (*models.ProviderSetting, llm.Budg
 		a.Toast("先在设置里添加 AI 服务商")
 		return nil, llm.Budget{}, false
 	}
-	if a.APIKey(provider.ID) == "" {
+	if a.providerAPIKey(provider) == "" {
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return nil, llm.Budget{}, false
 	}
@@ -113,7 +113,7 @@ func (s *Session) startGeneration(
 	}
 	request.SendStreamOptions = true
 
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, a.providerAPIKey(provider))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.StreamCancel = cancel

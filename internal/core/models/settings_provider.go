@@ -20,6 +20,7 @@ type ProviderSetting struct {
 	ThinkingLevel     *ThinkingLevel          `json:"thinkingLevel,omitempty"`
 	ReasoningOffStyle *ReasoningOffStyle      `json:"reasoningOffStyle,omitempty"`
 	Preset            *OpenAICompatiblePreset `json:"preset,omitempty"`
+	WireProtocol      *OpenAIWireProtocol     `json:"wireProtocol,omitempty"`
 }
 
 // NewProviderSetting creates a provider with the iOS defaults.
@@ -51,6 +52,14 @@ func (p ProviderSetting) ResolvedPreset() *OpenAICompatiblePreset {
 	default:
 		return nil
 	}
+}
+
+// EffectiveWireProtocol returns the active wire protocol for custom providers.
+func (p ProviderSetting) EffectiveWireProtocol() OpenAIWireProtocol {
+	if p.Kind != ProviderOpenAICompatible || p.WireProtocol == nil {
+		return WireChatCompletions
+	}
+	return *p.WireProtocol
 }
 
 // DisplayTitle is the provider name shown in lists.

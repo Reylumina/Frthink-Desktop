@@ -75,12 +75,12 @@ func (a *App) startNarrativeSync(s *Session) {
 		a.Toast("剧情线读取失败，先修好再同步")
 		return
 	}
-	provider := a.settings.ActiveProvider()
+	provider := a.narrativeSyncProvider()
 	if provider == nil {
 		a.Toast("先在设置里添加 AI 服务商")
 		return
 	}
-	key := a.APIKey(provider.ID)
+	key := a.providerAPIKey(provider)
 	if key == "" {
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return

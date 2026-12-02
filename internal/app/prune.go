@@ -98,7 +98,7 @@ func (a *App) startPruneDistill(s *Session) {
 		a.pruneError = "先在设置里添加 AI 服务商"
 		return
 	}
-	key := a.APIKey(provider.ID)
+	key := a.providerAPIKey(provider)
 	if key == "" {
 		a.pruneError = "先在设置里填写 " + provider.DisplayTitle() + " 的 API Key"
 		return

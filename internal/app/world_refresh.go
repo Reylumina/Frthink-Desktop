@@ -93,7 +93,7 @@ func (a *App) startWorldRefresh(s *Session) {
 		a.Toast("先在设置里添加 AI 服务商")
 		return
 	}
-	if a.APIKey(provider.ID) == "" {
+	if a.providerAPIKey(provider) == "" {
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return
 	}
@@ -150,7 +150,7 @@ func (a *App) startWorldRefresh(s *Session) {
 	a.worldRefresh = "正在刷新世界…"
 	a.Invalidate()
 
-	client := a.newProviderClient(provider, a.APIKey(provider.ID))
+	client := a.newProviderClient(provider, a.providerAPIKey(provider))
 	request := llm.NewRequest(provider.ResolvedModel(), nil)
 	request.Stream = false
 	request.Temperature = 0.2

@@ -49,7 +49,7 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 		a.setRulesStatus("先在设置里添加 AI 服务商", auto)
 		return
 	}
-	key := a.APIKey(provider.ID)
+	key := a.providerAPIKey(provider)
 	if key == "" {
 		a.setRulesStatus("先在设置里填写 "+provider.DisplayTitle()+" 的 API Key", auto)
 		return
@@ -180,7 +180,7 @@ func (a *App) maybeAutoSummarize(s *Session) {
 		return
 	}
 	provider := a.settings.ActiveProvider()
-	if provider == nil || a.APIKey(provider.ID) == "" {
+	if provider == nil || a.providerAPIKey(provider) == "" {
 		return
 	}
 	contextWindow := a.settings.ContextWindowTokens

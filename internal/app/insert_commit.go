@@ -62,11 +62,11 @@ func (a *App) startCommitExtraction(s *Session, receipt models.BodyAppendReceipt
 	if receipt.GraphNodeID == "" || strings.TrimSpace(receipt.Text) == "" {
 		return
 	}
-	provider := a.settings.ActiveProvider()
+	provider := a.narrativeSyncProvider()
 	if provider == nil {
 		return
 	}
-	key := a.APIKey(provider.ID)
+	key := a.providerAPIKey(provider)
 	if key == "" {
 		return
 	}
