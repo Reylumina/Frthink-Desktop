@@ -51,33 +51,34 @@ func (a *App) settingsPage(c *ui.Context) {
 	tab := a.currentSettingsTab()
 	narrow := isNarrow(c) || a.pageWidth(c) < 900
 	if narrow {
-		ui.Column(c).FillHeight().Background(deskPalette(c.Theme()).Paper).
+		ui.Column(c).Fill().Background(deskPalette(c.Theme()).Paper).
 			Padding(Space6, Space5, 0, Space5).Children(func() {
 			a.settingsPageHeader(c)
 			a.settingsTabs(c, tab)
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() { a.settingsBody(c, tab, true) })
-			ui.Divider(c)
+			divider(c)
 			a.settingsFooter(c)
 		})
 		return
 	}
-	// Settings is a section rail beside its content, not one narrow column floating in the
-	// window: the rail gives the page a left edge, the content band holds the cards, and the
-	// save bar stays on the bottom edge of the viewport.
+	// Settings is a section rail beside its content, centered inside a full-bleed
+	// paper backdrop so wide windows never show mismatched shell bands on the sides.
 	band := a.pageWidth(c) - 96
 	if band > 1200 {
 		band = 1200
 	}
-	ui.Column(c).FillHeight().Width(band).AlignSelf(ui.Center).Background(deskPalette(c.Theme()).Paper).
-		Padding(Space6, 0, 0, 0).Children(func() {
-		a.settingsPageHeader(c)
-		ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Gap(Space6).Padding(Space4, 0, 0, 0).Children(func() {
-			ui.Column(c).Width(224).Gap(Space1).Children(func() { a.settingsRail(c, tab) })
-			ui.Box(c).Width(1).FillHeight().Background(deskPalette(c.Theme()).Rule)
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.settingsBody(c, tab, false) })
+	p := deskPalette(c.Theme())
+	ui.Column(c).Fill().Background(p.Paper).Children(func() {
+		ui.Column(c).FillHeight().Width(band).AlignSelf(ui.Center).Padding(Space6, 0, 0, 0).Children(func() {
+			a.settingsPageHeader(c)
+			ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Gap(Space6).Padding(Space4, 0, 0, 0).Children(func() {
+				ui.Column(c).Width(224).Gap(Space1).Children(func() { a.settingsRail(c, tab) })
+				ui.Box(c).Width(1).FillHeight().Background(p.RuleStrong)
+				ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.settingsBody(c, tab, false) })
+			})
+			divider(c)
+			a.settingsFooter(c)
 		})
-		ui.Box(c).FillWidth().Height(1).Background(deskPalette(c.Theme()).Rule)
-		a.settingsFooter(c)
 	})
 }
 

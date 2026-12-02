@@ -17,17 +17,17 @@ import (
 
 func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMessage) ui.Element {
 	p := deskPalette(c.Theme())
-	row := ui.Column(c).Padding(0, 0, Space1, 0).Gap(Space1)
+	row := ui.Column(c).Padding(Space2, 0, Space2, 0).Gap(Space2)
 	row.Children(func() {
-		// Thinking sits above the reply so reasoning leads into the answer,
-		// while diagnostics and actions stay in the footer below.
+		// Identity line + optional thinking disclosure sit above the prose so the
+		// reply has a clear visual anchor and reasoning leads into the answer.
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			if strings.TrimSpace(message.Reasoning()) != "" {
-				ui.Column(c).FillWidth().Gap(Space1).Children(func() {
-					a.reasoningTrigger(c, message, p)
-					a.reasoningPanel(c, message, p)
-				})
-			}
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+				ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.Accent)
+				ui.Text(c, "码字机").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
+				a.reasoningTrigger(c, message, p)
+			})
+			a.reasoningPanel(c, message, p)
 			a.chatBody(c, s, message, p)
 		})
 		footer := ui.Row(c).Height(28).AlignItems(ui.Center).Gap(Space2)
@@ -117,16 +117,17 @@ func (a *App) reasoningTrigger(c *ui.Context, message *models.ChatMessage, p pal
 }
 
 // reasoningPanel is the opened thinking, drawn above the reply in a quiet
-// left-bordered block so it stays visually distinct from the answer below.
+// left-accented card so it stays visually distinct from the answer below.
 func (a *App) reasoningPanel(c *ui.Context, message *models.ChatMessage, p palette) {
 	reasoning := strings.TrimSpace(message.Reasoning())
 	if reasoning == "" || !a.chatThinkingOpen[message.ID] {
 		return
 	}
-	ui.Column(c).FillWidth().Padding(Space1, 0, Space1, Space3).
-		BorderWidth(0, 0, 0, 2).BorderColor(p.RuleStrong).Children(func() {
-		a.reasoningParagraphs(c, reasoning, p)
-	})
+	ui.Column(c).FillWidth().Padding(Space3).Radius(RadiusControl).
+		Background(p.Field.Alpha(0.75)).BorderWidth(0, 0, 0, 2).BorderColor(p.Accent.Alpha(0.5)).
+		Children(func() {
+			a.reasoningParagraphs(c, reasoning, p)
+		})
 }
 
 func (a *App) reasoningParagraphs(c *ui.Context, reasoning string, p palette) {

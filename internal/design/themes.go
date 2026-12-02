@@ -61,10 +61,10 @@ func (s seeds) palette() Palette {
 		Field:      field,
 		Hover:      sheet.Mix(ink, 0.05),
 		Pressed:    sheet.Mix(ink, 0.09),
-		Selected:   sheet.Mix(ink, 0.07),
+		Selected:   sheet.Mix(ink, 0.05).Mix(accent, 0.04),
 		Rule:       rule,
-		RuleStrong: rule.Mix(ink, 0.10),
-		Edge:       rule.Mix(ink, 0.16),
+		RuleStrong: rule.Mix(ink, 0.14),
+		Edge:       rule.Mix(ink, 0.22),
 
 		Ink:         ink,
 		InkMuted:    ui.Hex(s.inkMuted),
@@ -89,6 +89,9 @@ func (s seeds) palette() Palette {
 		OnInverse: paper,
 	}
 	if s.dark {
+		p.Rule = ink.Alpha(0.08)
+		p.RuleStrong = ink.Alpha(0.14)
+		p.Edge = ink.Alpha(0.12)
 		p.Scrollbar = paper.Alpha(0.22)
 		p.ShadowFaint = ui.RGBA(0, 0, 0, 0.24)
 		p.ShadowRaised = ui.RGBA(0, 0, 0, 0.36)

@@ -122,16 +122,19 @@ func (a *App) syncBodyTypography(s *Session) {
 
 func (a *App) writerHeader(c *ui.Context, s *Session, narrow bool) {
 	// The header is a chapter head: a title with its controls, then a hairline,
-	// then a running head of small tabular metadata. It sits outside the sheet,
-	// as a printed book's page furniture does.
-	ui.Box(c).FillWidth().Padding(0, a.headerReserve(c), 0, 0).Children(func() {
-		ui.Column(c).Width(a.writerBandWidth(c)).AlignSelf(ui.Center).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).
-				Padding(Space4, Space6, Space2, Space6).Children(func() {
-				a.writerHeaderBody(c, s)
+	// Ground the chapter masthead on a clean sheet bar with a bottom hairline.
+	p := deskPalette(c.Theme())
+	ui.Column(c).FillWidth().Background(p.Sheet).Children(func() {
+		ui.Box(c).FillWidth().Padding(0, a.headerReserve(c), 0, 0).Children(func() {
+			ui.Column(c).Width(a.writerBandWidth(c)).AlignSelf(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).
+					Padding(Space3, Space6, Space1, Space6).Children(func() {
+					a.writerHeaderBody(c, s)
+				})
+				a.writerRunningHead(c, s, narrow)
 			})
-			a.writerRunningHead(c, s, narrow)
 		})
+		divider(c)
 	})
 }
 

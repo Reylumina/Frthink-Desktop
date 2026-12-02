@@ -85,15 +85,14 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 		a.chatSelectionBar(c, s)
 		return
 	}
-	// The composer is an annotation bar at the foot of the same flat plane, not
-	// a second raised card. One hairline separates it from the prose above, and
-	// the mirror spacers keep its text on the transcript's measure.
-	ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).Children(func() {
+	p := deskPalette(c.Theme())
+	dy, blur, shadow := elevation(p, 1)
+	ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).Padding(Space2, 0, Space4, 0).Children(func() {
 		ui.Spacer(c).Width(chatRailWidth + Space1)
-		ui.Column(c).Width(a.chatMeasureFor(c)).Children(func() {
-			writerSheetRule(c)
+		ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).Border(1, p.Edge).
+			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Children(func() {
 			ui.Column(c).FillWidth().Padding(Space3, Space4, Space3, Space4).Gap(Space2).Children(func() {
-				height := float32(56)
+				height := float32(64)
 				if narrow {
 					height = 52
 				}
@@ -109,6 +108,7 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 						s.Send(a)
 					}
 				})
+				divider(c)
 				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 					a.composerModelPill(c)
 					ui.Spacer(c).Grow(1)
@@ -175,7 +175,7 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 		// Direction identifies the author's turn; a quiet fill is enough to
 		// distinguish it from the reply. No rim or shadow competes with the prose.
 		bubble := ui.Column(c).MaxWidth(a.chatBubbleWidth(c)).AlignSelf(ui.End).
-			Background(p.Field).Radius(RadiusControl).Padding(Space3, Space4)
+			Background(p.Field).Border(1, p.Rule).Radius(RadiusSheet).Padding(Space3, Space4)
 		bubble.Children(func() {
 			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 				for _, paragraph := range splitProseParagraphs(message.Content()) {

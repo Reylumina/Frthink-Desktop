@@ -155,7 +155,7 @@ var (
 	// panel opening beside the manuscript.
 	motionSurface = ui.ElementTransition{
 		Duration: 160 * time.Millisecond,
-		Ease:     ui.EaseInOut,
+		Ease:     ui.EaseOut,
 		Colors:   true,
 		Shadows:  true,
 		Position: true,
@@ -177,8 +177,8 @@ var (
 		Colors:   true,
 		Shadows:  true,
 		Position: true,
-		Enter:    &ui.Motion{Y: 6, Opacity: 0, Scale: 0.98},
-		Exit:     &ui.Motion{Y: 4, Opacity: 0, Scale: 0.99},
+		Enter:    &ui.Motion{Y: 6, Opacity: 0, Scale: 0.97},
+		Exit:     &ui.Motion{Y: 3, Opacity: 0, Scale: 0.98},
 	}
 )
 
