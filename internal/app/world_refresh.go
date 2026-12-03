@@ -166,6 +166,7 @@ func (a *App) startWorldRefresh(s *Session) {
 	a.worldRefreshStop = stop
 
 	go func() {
+		started := time.Now()
 		added, updated := 0, 0
 		processed := 0
 		var failure error
@@ -238,6 +239,15 @@ func (a *App) startWorldRefresh(s *Session) {
 				return
 			}
 			if failure != nil {
+				a.recordDiagnostic(models.DiagnosticEvent{
+					Operation: "world_refresh",
+					Stage:     "extract",
+					Result:    "error",
+					Failure:   failure.Error(),
+					Completed: processed,
+					Total:     len(chunks),
+					ElapsedMs: time.Since(started).Milliseconds(),
+				})
 				a.Toast(failure.Error())
 				return
 			}
@@ -245,6 +255,14 @@ func (a *App) startWorldRefresh(s *Session) {
 				a.Toast("当前正文已完成世界刷新。")
 				return
 			}
+			a.recordDiagnostic(models.DiagnosticEvent{
+				Operation: "world_refresh",
+				Stage:     "complete",
+				Result:    "ok",
+				Completed: processed,
+				Total:     len(chunks),
+				ElapsedMs: time.Since(started).Milliseconds(),
+			})
 			a.Toast(worldRefreshSummary(added, updated))
 		})
 	}()

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"frthink/internal/core/models"
@@ -28,8 +29,10 @@ var ErrCorrupted = errors.New("project data is corrupted or cannot be decrypted"
 
 // Store is one Frthink data root.
 type Store struct {
-	Root   string
-	Cipher *Cipher
+	Root           string
+	Cipher         *Cipher
+	draftMu        sync.Mutex
+	draftClearedAt map[string]int64
 }
 
 // New creates the directory layout and returns a store. cipher may be nil

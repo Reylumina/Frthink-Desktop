@@ -174,6 +174,7 @@ func (a *App) settingsStorageBody(c *ui.Context) {
 				})
 			})
 			a.tokenUsageCard(c)
+			a.diagnosticsCard(c)
 		})
 	})
 }

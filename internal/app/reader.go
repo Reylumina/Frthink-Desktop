@@ -331,7 +331,7 @@ func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
 			ui.Column(c).Width(a.readerTextWidth(c, narrow)).AlignSelf(ui.Center).
 				Padding(Space6, 0).Gap(float32(a.settings.ParagraphGap)).Children(func() {
 				for _, paragraph := range translated {
-					ui.Text(c, paragraph.Text).FontSize(float32(a.settings.BodyFontSize)).
+					ui.Text(c, paragraph.Text).Font(a.readerFontFamily()).FontSize(float32(a.settings.BodyFontSize)).
 						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(a.readerInk(c)).
 						FillWidth()
 				}
@@ -371,7 +371,7 @@ func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
 				if currentMatch {
 					color = p.Accent
 				}
-				ui.Text(c, paragraph.Text).FontSize(float32(a.settings.BodyFontSize)).
+				ui.Text(c, paragraph.Text).Font(a.readerFontFamily()).FontSize(float32(a.settings.BodyFontSize)).
 					LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(color).FillWidth()
 			})
 		})

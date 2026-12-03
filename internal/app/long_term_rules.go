@@ -113,6 +113,7 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 	}
 	go func() {
 		defer cancel()
+		started := time.Now()
 		raw, err := client.Complete(ctx, request)
 		a.Update(func() {
 			if a.session != s || a.rulesRun != run {
@@ -125,6 +126,13 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 					a.rulesStatus = "已停止归纳"
 				} else {
 					a.rulesStatus = "归纳失败：" + err.Error()
+					a.recordDiagnostic(models.DiagnosticEvent{
+						Operation: "long_term_rules",
+						Stage:     "complete",
+						Result:    "error",
+						Failure:   err.Error(),
+						ElapsedMs: time.Since(started).Milliseconds(),
+					})
 					if auto {
 						a.Toast("归纳长期规则失败：" + err.Error())
 					}
@@ -132,6 +140,12 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 				a.Invalidate()
 				return
 			}
+			a.recordDiagnostic(models.DiagnosticEvent{
+				Operation: "long_term_rules",
+				Stage:     "complete",
+				Result:    "ok",
+				ElapsedMs: time.Since(started).Milliseconds(),
+			})
 			text := strings.TrimSpace(raw)
 			switch {
 			case text == "":

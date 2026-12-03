@@ -99,6 +99,7 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 	}
 
 	go func() {
+		started := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		raw, err := client.Complete(ctx, request)
 		cancel()
@@ -106,6 +107,13 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 		a.Update(func() {
 			a.corpusExtracting = false
 			if err != nil {
+				a.recordDiagnostic(models.DiagnosticEvent{
+					Operation: "corpus_extract",
+					Stage:     "complete",
+					Result:    "error",
+					Failure:   err.Error(),
+					ElapsedMs: time.Since(started).Milliseconds(),
+				})
 				a.Error("语料提取失败：" + err.Error())
 				a.Invalidate()
 				return
@@ -117,10 +125,24 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 			}
 			extracted, parseErr := parseCorpusExtractionResponse(raw, *target, sourceLabel)
 			if parseErr != nil {
+				a.recordDiagnostic(models.DiagnosticEvent{
+					Operation: "corpus_extract",
+					Stage:     "parse",
+					Result:    "error",
+					Failure:   parseErr.Error(),
+					ElapsedMs: time.Since(started).Milliseconds(),
+				})
 				a.Error("解析语料结果失败：" + parseErr.Error())
 				a.Invalidate()
 				return
 			}
+			a.recordDiagnostic(models.DiagnosticEvent{
+				Operation: "corpus_extract",
+				Stage:     "complete",
+				Result:    "ok",
+				Completed: len(extracted),
+				ElapsedMs: time.Since(started).Milliseconds(),
+			})
 			if len(extracted) > 0 {
 				target.Entries = append(target.Entries, extracted...)
 			}

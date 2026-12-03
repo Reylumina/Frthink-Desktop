@@ -47,6 +47,7 @@ func (a *App) settingsWritingOverview(c *ui.Context) {
 			})
 			a.conversationSummaryCard(c)
 			a.chatShortcutsCard(c)
+			a.agentSettingsCard(c)
 			moduleCard(c, moduleHead{Title: "高级任务模板", Hint: "跨轮生效，可人工修改。"}, func() {
 				a.drillRow(c, "长期规则摘要", a.rulesProjectLabel(), "/materials/rules")
 				divider(c)

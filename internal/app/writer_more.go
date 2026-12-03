@@ -20,6 +20,15 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 				a.writerMoreOpen = false
 				a.router.Push("/prompts/" + s.Project.ID)
 			}
+			agentLabel := "写作 Agent：关闭"
+			if a.agentMode {
+				agentLabel = "写作 Agent：开启"
+			}
+			if item(agentLabel) {
+				a.agentMode = !a.agentMode
+				a.writerMoreOpen = false
+				a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
+			}
 			divider(c)
 			if s.BodyWindow != nil {
 				if load := textAction(c, "加载更早").FillWidth().Height(28).FontSize(TypeSmallSize).

@@ -8,7 +8,7 @@ const (
 	// Version follows semantic versioning: a patch for a compatible fix, a
 	// minor version for a compatible feature, and a major version only when
 	// the archive format or a wire field changes incompatibly.
-	Version = "0.5.46"
+	Version = "0.5.47"
 	// AppName is the product name, used in window titles, the uninstall entry
 	// and the Start menu shortcut.
 	AppName = "Frthink"

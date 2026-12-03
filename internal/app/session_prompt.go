@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"unicode/utf8"
 
 	"frthink/internal/core/llm"
@@ -47,6 +49,9 @@ func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage
 			historyBudget = 0
 		}
 		historyMessages = trimHistoryToBudget(historyMessages, historyBudget)
+	}
+	if a.agentMode {
+		return prompts.AgentWritingMessages(assembly, a.activeAgentProfile(), a.settings, historyMessages, "")
 	}
 	return prompts.WritingMessages(assembly, historyMessages, "", nil)
 }
@@ -101,7 +106,11 @@ func (s *Session) promptBody(a *App) (string, prompts.BodyRange) {
 		if prefix := utf16Prefix(manuscript, *s.Payload.ContinuationAnchor); prefix != "" {
 			body = prefix
 			bodyRange = prompts.AnchorBodyRange(utf8.RuneCountInString(prefix))
+			sum := sha256.Sum256([]byte(prefix))
+			s.Payload.ContinuationAnchorPrefixHash = hex.EncodeToString(sum[:])
 		}
+	} else {
+		s.Payload.ContinuationAnchorPrefixHash = ""
 	}
 	return body, bodyRange
 }

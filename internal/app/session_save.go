@@ -105,6 +105,7 @@ func writeSave(st *store.Store, snap saveSnapshot) (saveResult, []error) {
 		saved.chapters = meta.Chapters
 		saved.characters = meta.CharacterCount
 		saved.utf16 = meta.UTF16Length
+		_ = st.ClearDraftJournal(snap.ProjectID)
 		return saved, errs
 	}
 
@@ -117,6 +118,7 @@ func writeSave(st *store.Store, snap saveSnapshot) (saveResult, []error) {
 	if err := st.SaveBody(snap.ProjectID, snap.Payload.Manuscript, snap.Payload.Chapters); err != nil {
 		return saved, append(errs, fmt.Errorf("保存正文分页失败：%w", err))
 	}
+	_ = st.ClearDraftJournal(snap.ProjectID)
 	return saved, errs
 }
 

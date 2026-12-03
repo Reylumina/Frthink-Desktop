@@ -117,29 +117,30 @@ func (d LocalSourceDocument) PromptText() string {
 // ProjectPayload is everything a book owns besides its identity: the
 // manuscript, chat history, world book and local UI state.
 type ProjectPayload struct {
-	SchemaVersion            int                   `json:"schemaVersion"`
-	Manuscript               string                `json:"manuscript"`
-	Chapters                 []Chapter             `json:"chapters"`
-	Messages                 []ChatMessage         `json:"messages"`
-	World                    WorldBook             `json:"world"`
-	ContinuationAnchor       *int                  `json:"continuationAnchor,omitempty"`
-	SceneBoundaryOffset      *int                  `json:"sceneBoundaryOffset,omitempty"`
-	BodyPromptSendWhole      bool                  `json:"bodyPromptSendWhole"`
-	BodyPromptTailCodePoints int                   `json:"bodyPromptTailCodePoints"`
-	ReaderOffset             int                   `json:"readerOffset"`
-	ReaderBookmarkOffset     int                   `json:"readerBookmarkOffset"`
-	NarrativeSyncOffset      int                   `json:"narrativeSyncOffset"`
-	EnabledUniverseEntryIDs  []string              `json:"enabledUniverseEntryIDs"`
-	LocalSourceDocuments     []LocalSourceDocument `json:"localSourceDocuments,omitempty"`
-	ComposerDraft            string                `json:"composerDraft"`
-	DeletedChatMessageIDs    []string              `json:"deletedChatMessageIDs"`
-	RequestSnapshots         []RequestSnapshot     `json:"requestSnapshots"`
-	BodyAppendReceipts       []BodyAppendReceipt   `json:"bodyAppendReceipts"`
-	LastBodyAppendUndo       *BodyAppendReceipt    `json:"lastBodyAppendUndo,omitempty"`
-	LastBodyAppendRedo       *BodyAppendReceipt    `json:"lastBodyAppendRedo,omitempty"`
-	GeneratingMessageID      *string               `json:"generatingMessageID,omitempty"`
-	InterruptedMessageIDs    []string              `json:"interruptedMessageIDs,omitempty"`
-	AssistantSupplement      string                `json:"assistantSupplement"`
+	SchemaVersion                int                   `json:"schemaVersion"`
+	Manuscript                   string                `json:"manuscript"`
+	Chapters                     []Chapter             `json:"chapters"`
+	Messages                     []ChatMessage         `json:"messages"`
+	World                        WorldBook             `json:"world"`
+	ContinuationAnchor           *int                  `json:"continuationAnchor,omitempty"`
+	ContinuationAnchorPrefixHash string                `json:"continuationAnchorPrefixHash,omitempty"`
+	SceneBoundaryOffset          *int                  `json:"sceneBoundaryOffset,omitempty"`
+	BodyPromptSendWhole          bool                  `json:"bodyPromptSendWhole"`
+	BodyPromptTailCodePoints     int                   `json:"bodyPromptTailCodePoints"`
+	ReaderOffset                 int                   `json:"readerOffset"`
+	ReaderBookmarkOffset         int                   `json:"readerBookmarkOffset"`
+	NarrativeSyncOffset          int                   `json:"narrativeSyncOffset"`
+	EnabledUniverseEntryIDs      []string              `json:"enabledUniverseEntryIDs"`
+	LocalSourceDocuments         []LocalSourceDocument `json:"localSourceDocuments,omitempty"`
+	ComposerDraft                string                `json:"composerDraft"`
+	DeletedChatMessageIDs        []string              `json:"deletedChatMessageIDs"`
+	RequestSnapshots             []RequestSnapshot     `json:"requestSnapshots"`
+	BodyAppendReceipts           []BodyAppendReceipt   `json:"bodyAppendReceipts"`
+	LastBodyAppendUndo           *BodyAppendReceipt    `json:"lastBodyAppendUndo,omitempty"`
+	LastBodyAppendRedo           *BodyAppendReceipt    `json:"lastBodyAppendRedo,omitempty"`
+	GeneratingMessageID          *string               `json:"generatingMessageID,omitempty"`
+	InterruptedMessageIDs        []string              `json:"interruptedMessageIDs,omitempty"`
+	AssistantSupplement          string                `json:"assistantSupplement"`
 }
 
 // NewProjectPayload returns a payload with the same defaults as iOS.
