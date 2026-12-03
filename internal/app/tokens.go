@@ -143,13 +143,14 @@ var (
 		Ease:     ui.EaseOut,
 		Colors:   true,
 	}
-	// motionPress is the press and release of a control, including the 0.98
-	// scale used by buttons.
+	// motionPress is the tactile press and release of a control, including the
+	// 0.97-0.98 scale used by buttons, with a crisp spring settle.
 	motionPress = ui.ElementTransition{
-		Duration: 90 * time.Millisecond,
-		Ease:     ui.EaseOut,
-		Colors:   true,
-		Shadows:  true,
+		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond, Bounce: 0.16}},
+		Colors:    true,
+		Shadows:   true,
+		Position:  true,
+		Size:      true,
 	}
 	// motionSurface resizes and recolors a surface as it changes shape, as a
 	// panel opening beside the manuscript.
@@ -161,24 +162,23 @@ var (
 		Position: true,
 		Size:     true,
 	}
-	// motionSwitch carries a knob and its track together.
+	// motionSwitch carries a knob and its track together with physical spring
+	// momentum.
 	motionSwitch = ui.ElementTransition{
-		Duration: 120 * time.Millisecond,
-		Ease:     ui.EaseOut,
-		Colors:   true,
-		Shadows:  true,
-		Position: true,
+		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.14}},
+		Colors:    true,
+		Shadows:   true,
+		Position:  true,
 	}
 	// motionOverlay brings a popover, toast or modal in from just below its
-	// anchor and takes it out the same way.
+	// anchor with a subtle spring and takes it out cleanly.
 	motionOverlay = ui.ElementTransition{
-		Duration: 150 * time.Millisecond,
-		Ease:     ui.EaseOut,
-		Colors:   true,
-		Shadows:  true,
-		Position: true,
-		Enter:    &ui.Motion{Y: 6, Opacity: 0, Scale: 0.97},
-		Exit:     &ui.Motion{Y: 3, Opacity: 0, Scale: 0.98},
+		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.12}},
+		Colors:    true,
+		Shadows:   true,
+		Position:  true,
+		Enter:     &ui.Motion{Y: 6, Opacity: 0, Scale: 0.97},
+		Exit:      &ui.Motion{Y: 3, Opacity: 0, Scale: 0.98},
 	}
 )
 

@@ -39,4 +39,30 @@ func TestBuildVerifiedPatchFromWorldRefresh(t *testing.T) {
 	if patch.Conflicts[0].Subject != "林渊" || patch.Conflicts[0].Priority != "high" {
 		t.Fatalf("unexpected conflict: %+v", patch.Conflicts[0])
 	}
+
+	// Verify applyVerifiedPatch merges characters, events, and style template.
+	world := models.NewWorldBook()
+	ac, ae := applyVerifiedPatch(&world, patch, true)
+	if ac != 2 || ae != 1 || len(world.Characters) != 2 || len(world.Events) != 1 || world.StyleTemplate == "" {
+		t.Fatalf("unexpected applyVerifiedPatch result: ac=%d ae=%d chars=%d events=%d style=%q",
+			ac, ae, len(world.Characters), len(world.Events), world.StyleTemplate)
+	}
+}
+
+func TestLocalQuoteRatioEvidencesAndLoopback(t *testing.T) {
+	sample := "第一章 初遇\n林渊说道：「你好。」\n苏清点头。"
+	ratio := computeLocalQuoteRatio(sample)
+	if ratio <= 0 || ratio >= 1 {
+		t.Fatalf("expected 0 < quoteRatio < 1, got %v", ratio)
+	}
+	refs := extractChapterEvidences(sample)
+	if len(refs) == 0 || refs[0].Excerpt == "" {
+		t.Fatalf("expected non-empty chapter evidences, got %+v", refs)
+	}
+	if !isLoopbackBaseURL("http://127.0.0.1:11434/v1") || !isLoopbackBaseURL("http://localhost:1234/v1") {
+		t.Fatalf("expected loopback URLs to be recognized")
+	}
+	if isLoopbackBaseURL("https://api.deepseek.com") {
+		t.Fatalf("did not expect remote URL to be loopback")
+	}
 }

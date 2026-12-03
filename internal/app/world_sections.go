@@ -339,10 +339,15 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 			}
 		})
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0)).Children(func() {
-			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
+			ui.Column(c).Padding(Space2, Space2, Space6, Space2).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldCharacter < 0 || a.worldCharacter >= len(world.Characters) {
-					moduleCard(c, moduleHead{Title: "人物卡", Hint: "在左侧输入姓名并点击新建人物。"}, func() {
-						ui.Text(c, "还没有人物卡。").TextColor(p.InkMuted)
+					moduleCard(c, moduleHead{Title: "尚未选择人物卡", State: "空", Actions: func() {
+						if quietButton(c, "从正文提取设定").Clicked() {
+							a.startWorldRefresh(s)
+						}
+					}}, func() {
+						ui.Text(c, "在左侧输入姓名新建人物，或直接从正文提取人物设定。").
+							FontSize(TypeSmallSize).TextColor(p.InkMuted)
 					})
 					return
 				}
@@ -488,10 +493,15 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 			},
 		}, nil)
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0)).Children(func() {
-			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
+			ui.Column(c).Padding(Space2, Space2, Space6, Space2).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldEvent < 0 || a.worldEvent >= len(world.Events) {
-					moduleCard(c, moduleHead{Title: "事件卡", Hint: "在左侧输入标题并点击新建事件。"}, func() {
-						ui.Text(c, "还没有事件卡。").TextColor(p.InkMuted)
+					moduleCard(c, moduleHead{Title: "尚未选择事件卡", State: "空", Actions: func() {
+						if quietButton(c, "重型蒸馏").Clicked() {
+							a.startLocalHeavyDistillation(s)
+						}
+					}}, func() {
+						ui.Text(c, "在左侧输入标题新建事件，或使用重型蒸馏从正文自动抽取。").
+							FontSize(TypeSmallSize).TextColor(p.InkMuted)
 					})
 					return
 				}
@@ -549,7 +559,7 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 					a.worldWorldbook = idx
 					a.syncWorldKeys(entry)
 				}
-			}).Scrollbars(false).Grow(1))
+			}).Scrollbars(false).MinHeight(0).Grow(1))
 			if list.Changed() && a.worldWorldbook >= 0 && a.worldWorldbook < len(world.WorldbookEntries) {
 				a.syncWorldKeys(world.WorldbookEntries[a.worldWorldbook])
 			}
@@ -563,10 +573,11 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 			})
 		}).Scrollbars(false).Width(a.indexWidth(c)).FillHeight()
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0)).Children(func() {
-			ui.Column(c).Padding(0, 0, Space6, 0).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
+			ui.Column(c).Padding(Space2, Space2, Space6, Space2).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldWorldbook < 0 || a.worldWorldbook >= len(world.WorldbookEntries) {
-					moduleCard(c, moduleHead{Title: "世界书", Hint: "在左侧输入标题并点击新建条目。"}, func() {
-						ui.Text(c, "还没有世界书条目。").TextColor(p.InkMuted)
+					moduleCard(c, moduleHead{Title: "尚未选择世界书条目", State: "空"}, func() {
+						ui.Text(c, "在左侧输入标题并点击新建条目，用于记录可跨场景复用的设定。").
+							FontSize(TypeSmallSize).TextColor(p.InkMuted)
 					})
 					return
 				}

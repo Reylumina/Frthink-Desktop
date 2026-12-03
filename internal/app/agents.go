@@ -97,10 +97,14 @@ func (a *App) agentSettingsCard(c *ui.Context) {
 				if a.settings.Agents[i].ID != active.ID {
 					continue
 				}
-				if ui.TextInput(c, &a.settings.Agents[i].Name).Placeholder("Agent 名称").Changed() {
+				prevName := a.settings.Agents[i].Name
+				settingTextInput(c, &a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false)
+				if a.settings.Agents[i].Name != prevName {
 					a.scheduleSettingsSave()
 				}
-				if ui.TextInput(c, &a.settings.Agents[i].Role).Placeholder("角色定位").Changed() {
+				prevRole := a.settings.Agents[i].Role
+				settingTextInput(c, &a.settings.Agents[i].Role, "角色定位", "角色定位", false)
+				if a.settings.Agents[i].Role != prevRole {
 					a.scheduleSettingsSave()
 				}
 				if ui.TextArea(c, &a.settings.Agents[i].SystemPrompt).Height(84).

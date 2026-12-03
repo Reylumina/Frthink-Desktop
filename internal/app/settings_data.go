@@ -21,7 +21,7 @@ func (a *App) settingsArchiveBody(c *ui.Context) {
 	projects := a.visibleProjects(false)
 	trashed := a.visibleProjects(true)
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
-		ui.Column(c).FillWidth().Padding(Space4, 0, Space5, 0).Gap(Space4).Children(func() {
+		ui.Column(c).FillWidth().Padding(Space4, Space2, Space5, Space2).Gap(Space4).Children(func() {
 			moduleCard(c, moduleHead{Title: "书项目存档", Hint: "一本书的完整存档，可在另一台设备导入。"}, func() {
 				a.archiveProjectRow(c, projects)
 				ui.Row(c).FillWidth().Gap(Space2).Children(func() {
@@ -160,7 +160,7 @@ func (a *App) settingsStorageBody(c *ui.Context) {
 		a.measureStorage()
 	}
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
-		ui.Column(c).FillWidth().Padding(Space4, 0, Space5, 0).Gap(Space4).Children(func() {
+		ui.Column(c).FillWidth().Padding(Space4, Space2, Space5, Space2).Gap(Space4).Children(func() {
 			moduleCard(c, moduleHead{Title: "软件占用", Hint: "只统计文件大小，不读取正文。"}, func() {
 				settingsValueRow(c, "目录占用", formatBytes(a.storageBytes))
 				divider(c)
@@ -182,7 +182,7 @@ func (a *App) settingsStorageBody(c *ui.Context) {
 func (a *App) settingsAboutBody(c *ui.Context) {
 	p := deskPalette(c.Theme())
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
-		ui.Column(c).FillWidth().Padding(Space5, 0, Space6, 0).Children(func() {
+		ui.Column(c).FillWidth().Padding(Space5, Space2, Space6, Space2).Children(func() {
 			moduleCard(c, moduleHead{Title: "关于", Hint: ""}, func() {
 				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Center).Children(func() {
 					if a.icon != nil {

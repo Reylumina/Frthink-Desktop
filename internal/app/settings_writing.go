@@ -32,7 +32,7 @@ func (a *App) settingsWritingBody(c *ui.Context) {
 
 func (a *App) settingsWritingOverview(c *ui.Context) {
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
-		ui.Column(c).FillWidth().Padding(Space4, 0, Space5, 0).Gap(Space4).Children(func() {
+		ui.Column(c).FillWidth().Padding(Space4, Space2, Space5, Space2).Gap(Space4).Children(func() {
 			moduleCard(c, moduleHead{Title: "全局写作基准", Hint: "技能与语料跨书共用。"}, func() {
 				a.drillRow(c, "全局预设与技能", fmt.Sprintf("%d 个技能", len(a.settings.Skills)), "/materials/skills")
 				divider(c)

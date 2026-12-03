@@ -82,14 +82,19 @@ func (a *App) worldHeader(c *ui.Context, s *Session, narrow bool, id string) {
 	// The horizontal inset is zero: the band itself is the content width, so the title,
 	// the tabs and the fields below share one left edge.
 	ui.Column(c).FillWidth().Padding(Space4, 0, Space2, 0).Gap(Space3).Children(func() {
-		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "世界").FontSize(workspaceTitleSize(c)).FontWeight(600).MaxLines(1).Grow(1)
 			if a.worldRefreshing {
 				if textAction(c, "停止").Clicked() {
 					a.cancelWorldRefresh()
 				}
-			} else if textAction(c, "从正文提取设定").Clicked() {
-				a.startWorldRefresh(s)
+			} else {
+				if textAction(c, "从正文提取设定").Clicked() {
+					a.startWorldRefresh(s)
+				}
+				if textAction(c, "重型蒸馏").Clicked() {
+					a.startLocalHeavyDistillation(s)
+				}
 			}
 			if secondaryButton(c, "返回创作").Clicked() {
 				s.SaveNow(a)

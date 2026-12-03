@@ -26,22 +26,8 @@ func (a *App) runPCCoreDistillation(
 	var apiKey string
 	var worldBuildInstruction string
 	var summaryModel string
-	a.runOnUI(func() {
-		if p := a.settings.ActiveProvider(); p != nil {
-			providerCopy = *p
-			hasProvider = true
-			apiKey = a.providerAPIKey(p)
-		}
-		worldBuildInstruction = a.settings.WorldBuildInstruction
-		summaryModel = strings.TrimSpace(a.settings.SummaryModel)
-	})
-	if !hasProvider {
-		return models.VerifiedPatch{}, errors.New("未配置可用的 AI 服务商")
-	}
-	if strings.TrimSpace(apiKey) == "" {
-		return models.VerifiedPatch{}, fmt.Errorf("未配置 %s 的 API Key", providerCopy.DisplayTitle())
-	}
-
+	var chunkRunes, overlapRunes int
+	var winErr error
 	var baseChars []models.CharacterCard
 	var baseStyle string
 	startUTF16 := 0
@@ -52,12 +38,28 @@ func (a *App) runPCCoreDistillation(
 			startUTF16 = baseline.Cursor.ProcessedUTF16
 		}
 	}
+	a.runOnUI(func() {
+		if p := a.settings.ActiveProvider(); p != nil {
+			providerCopy = *p
+			hasProvider = true
+			apiKey = a.providerAPIKey(p)
+			chunkRunes, overlapRunes, winErr = a.worldRefreshWindow(providerCopy, baseChars, baseStyle, a.settings.WorldBuildInstruction)
+		}
+		worldBuildInstruction = a.settings.WorldBuildInstruction
+		summaryModel = strings.TrimSpace(a.settings.SummaryModel)
+	})
+	if !hasProvider {
+		return models.VerifiedPatch{}, errors.New("未配置可用的 AI 服务商")
+	}
+	if strings.TrimSpace(apiKey) == "" && !isLoopbackBaseURL(providerCopy.BaseURLForDisplay()) {
+		return models.VerifiedPatch{}, fmt.Errorf("未配置 %s 的 API Key", providerCopy.DisplayTitle())
+	}
+	if winErr != nil {
+		return models.VerifiedPatch{}, winErr
+	}
+
 	runes := []rune(sourceText)
 	startRune := utf16OffsetToRuneIndex(runes, startUTF16)
-	chunkRunes, overlapRunes, err := a.worldRefreshWindow(providerCopy, baseChars, baseStyle, worldBuildInstruction)
-	if err != nil {
-		return models.VerifiedPatch{}, err
-	}
 	chunks := worldRefreshChunks(runes, startRune, chunkRunes, overlapRunes)
 	if len(chunks) == 0 {
 		return models.VerifiedPatch{
@@ -128,6 +130,15 @@ func (a *App) runPCCoreDistillation(
 	}
 
 	patch := buildVerifiedPatchFromWorldRefresh(results, baseline, runeIndexToUTF16Offset(runes, processed))
+	if quoteRatio := computeLocalQuoteRatio(sourceText); quoteRatio > 0 {
+		if patch.Imitation == nil {
+			patch.Imitation = &models.ImitationPatch{}
+		}
+		patch.Imitation.QuoteRatio = quoteRatio
+	}
+	if len(patch.Evidences) == 0 {
+		patch.Evidences = extractChapterEvidences(sourceText)
+	}
 	a.recordDiagnostic(models.DiagnosticEvent{
 		Operation: "distillation",
 		Stage:     "complete",
@@ -303,4 +314,248 @@ func runeIndexToUTF16Offset(runes []rune, runeIdx int) int {
 		runeIdx = len(runes)
 	}
 	return len(utf16.Encode(runes[:runeIdx]))
+}
+
+// computeLocalQuoteRatio computes the fraction of non-whitespace runes inside
+// dialogue quotation marks («…», “…”, "…", 「…」, 『…』).
+func computeLocalQuoteRatio(text string) float64 {
+	total := 0
+	quoted := 0
+	inQuote := false
+	var closeCh rune
+	for _, r := range text {
+		if r == '\n' || r == '\r' {
+			inQuote = false
+			closeCh = 0
+			continue
+		}
+		if r == ' ' || r == '\t' {
+			continue
+		}
+		total++
+		if !inQuote {
+			switch r {
+			case '“':
+				inQuote, closeCh = true, '”'
+			case '「':
+				inQuote, closeCh = true, '」'
+			case '『':
+				inQuote, closeCh = true, '』'
+			case '«':
+				inQuote, closeCh = true, '»'
+			case '"':
+				inQuote, closeCh = true, '"'
+			}
+			continue
+		}
+		if r == closeCh {
+			inQuote = false
+			closeCh = 0
+			continue
+		}
+		quoted++
+	}
+	if total == 0 {
+		return 0
+	}
+	return float64(quoted) / float64(total)
+}
+
+// extractChapterEvidences builds up to 24 local EvidenceRef anchors from
+// scanned chapters (or leading paragraphs) with exact rune offsets.
+func extractChapterEvidences(text string) []models.EvidenceRef {
+	chapters := models.ScanChapters(text)
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return nil
+	}
+	var refs []models.EvidenceRef
+	if len(chapters) == 0 {
+		end := len(runes)
+		if end > 80 {
+			end = 80
+		}
+		return []models.EvidenceRef{{
+			ID:      models.NewID(),
+			Start:   0,
+			End:     end,
+			Excerpt: strings.TrimSpace(string(runes[:end])),
+		}}
+	}
+	for i, ch := range chapters {
+		if i >= 24 {
+			break
+		}
+		start := utf16OffsetToRuneIndex(runes, ch.Location)
+		if start >= len(runes) {
+			continue
+		}
+		end := start + 80
+		if end > len(runes) {
+			end = len(runes)
+		}
+		refs = append(refs, models.EvidenceRef{
+			ID:      models.NewID(),
+			Start:   start,
+			End:     end,
+			Excerpt: strings.TrimSpace(string(runes[start:end])),
+		})
+	}
+	return refs
+}
+
+// applyVerifiedPatch merges a VerifiedPatch into world. When applyConflicts is
+// false, characters flagged in patch.Conflicts keep their existing fields.
+func applyVerifiedPatch(world *models.WorldBook, patch models.VerifiedPatch, applyConflicts bool) (addedChars, addedEvents int) {
+	conflictSubjects := make(map[string]bool, len(patch.Conflicts))
+	for _, c := range patch.Conflicts {
+		conflictSubjects[strings.TrimSpace(c.Subject)] = true
+	}
+
+	charByName := make(map[string]int, len(world.Characters))
+	for i, c := range world.Characters {
+		charByName[strings.TrimSpace(c.Name)] = i
+	}
+	for _, cp := range patch.Characters {
+		name := strings.TrimSpace(cp.Name)
+		if name == "" {
+			continue
+		}
+		if idx, ok := charByName[name]; ok {
+			if !applyConflicts && conflictSubjects[name] {
+				continue
+			}
+			existing := &world.Characters[idx]
+			existing.Aliases = mergeStringSlices(existing.Aliases, cp.Aliases)
+			existing.Identity = appendUniqueLine(existing.Identity, cp.Identity)
+			existing.Personality = appendUniqueLine(existing.Personality, cp.Personality)
+			existing.Voice = appendUniqueLine(existing.Voice, cp.Voice)
+			existing.Goals = appendUniqueLine(existing.Goals, cp.Goals)
+			existing.Boundaries = appendUniqueLine(existing.Boundaries, cp.Boundaries)
+			existing.PersonalMemory = appendUniqueLine(existing.PersonalMemory, cp.PersonalMemory)
+			existing.RelationshipAttitudes = appendUniqueLine(existing.RelationshipAttitudes, cp.RelationshipAttitudes)
+			existing.UpdatedAt = models.Now()
+			continue
+		}
+		card := models.NewCharacterCard(name)
+		card.Aliases = append([]string(nil), cp.Aliases...)
+		card.Identity = cp.Identity
+		card.Personality = cp.Personality
+		card.Voice = cp.Voice
+		card.Goals = cp.Goals
+		card.Boundaries = cp.Boundaries
+		card.PersonalMemory = cp.PersonalMemory
+		card.RelationshipAttitudes = cp.RelationshipAttitudes
+		charByName[name] = len(world.Characters)
+		world.Characters = append(world.Characters, card)
+		addedChars++
+	}
+
+	eventByTitle := make(map[string]bool, len(world.Events))
+	for _, ev := range world.Events {
+		eventByTitle[strings.TrimSpace(ev.Title)] = true
+	}
+	for _, ep := range patch.PlotEvents {
+		title := strings.TrimSpace(ep.Title)
+		if title == "" || eventByTitle[title] {
+			continue
+		}
+		eventByTitle[title] = true
+		ev := models.NewEventCard(title)
+		ev.Scene = ep.Scene
+		ev.Characters = append([]string(nil), ep.Characters...)
+		ev.Cause = ep.Cause
+		ev.Development = ep.Development
+		ev.Consequence = ep.Consequence
+		world.Events = append(world.Events, ev)
+		addedEvents++
+	}
+
+	if patch.Imitation != nil && strings.TrimSpace(patch.Imitation.TemplateAppend) != "" {
+		world.StyleTemplate = appendUniqueLine(world.StyleTemplate, patch.Imitation.TemplateAppend)
+	}
+	return addedChars, addedEvents
+}
+
+// startLocalHeavyDistillation runs the unified PC Core heavy distillation
+// pipeline directly against the currently open desktop book.
+func (a *App) startLocalHeavyDistillation(s *Session) {
+	if s == nil || a.worldRefreshing {
+		return
+	}
+	manuscript, err := s.FullManuscript(a)
+	if err != nil {
+		a.Toast("正文读取失败：" + err.Error())
+		return
+	}
+	if strings.TrimSpace(manuscript) == "" {
+		a.Toast("当前正文为空，无法执行重型蒸馏。")
+		return
+	}
+	baseline := &models.DistillationBaseline{
+		SourceID:          s.Project.ID,
+		BaselineRevision:  s.Project.Revision,
+		Characters:        append([]models.CharacterCard(nil), s.Payload.World.Characters...),
+		PlotEvents:        append([]models.EventCard(nil), s.Payload.World.Events...),
+		ImitationTemplate: s.Payload.World.StyleTemplate,
+	}
+
+	a.worldRefreshing = true
+	a.worldRefreshRun++
+	run := a.worldRefreshRun
+	a.worldRefresh = "正在执行本地重型蒸馏…"
+	a.Invalidate()
+
+	ctx, stop := context.WithCancel(context.Background())
+	a.worldRefreshStop = stop
+
+	go func() {
+		patch, err := a.runPCCoreDistillation(ctx, manuscript, baseline, func(done, total int, stage string) {
+			a.Update(func() {
+				if a.session != s || a.worldRefreshRun != run {
+					return
+				}
+				a.worldRefresh = fmt.Sprintf("正在重型蒸馏 %d/%d（%s）…", done, total, stage)
+				a.Invalidate()
+			})
+		})
+		a.runOnUI(func() {
+			if a.session != s || a.worldRefreshRun != run {
+				return
+			}
+			a.worldRefreshing = false
+			a.worldRefreshStop = nil
+			a.worldRefresh = ""
+			a.Invalidate()
+
+			if ctx.Err() == context.Canceled {
+				a.Toast("已停止重型蒸馏")
+				return
+			}
+			if err != nil {
+				a.Toast("重型蒸馏失败：" + err.Error())
+				return
+			}
+			if len(patch.Conflicts) > 0 {
+				a.askConfirm(
+					"重型蒸馏发现设定冲突",
+					fmt.Sprintf("检测到 %d 处人物设定差异（例如「%s」）。\n确定 = 合并全部新设定（含冲突项），取消 = 暂不合入本次蒸馏结果。", len(patch.Conflicts), patch.Conflicts[0].Subject),
+					false,
+					func() {
+						ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
+						s.SaveNow(a)
+						a.Toast(fmt.Sprintf("重型蒸馏完成：新增 %d 人物、%d 事件", ac, ae))
+					},
+				)
+				return
+			}
+			ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
+			s.SaveNow(a)
+			quotePct := 0.0
+			if patch.Imitation != nil {
+				quotePct = patch.Imitation.QuoteRatio * 100
+			}
+			a.Toast(fmt.Sprintf("重型蒸馏完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", ac, ae, quotePct))
+		})
+	}()
 }

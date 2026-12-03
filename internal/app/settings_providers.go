@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -11,6 +12,15 @@ import (
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 )
+
+func isLoopbackBaseURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
 
 // The provider tab is the settings page's largest module: the strip of configured
 // services, the two cards that edit the selected one, the connection test and the two
@@ -218,6 +228,19 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			settingLabel(c, "API Key")
 			settingTextInput(c, &a.apiKeyDraft, "API Key", "sk-…", true)
 		})
+		if list := a.chatModelOptions[provider.ID]; len(list) > 0 {
+			ui.Column(c).Gap(Space1).Children(func() {
+				settingLabel(c, fmt.Sprintf("可用模型列表（%d 个）", len(list)))
+				selected := provider.Model
+				selectField(c, &selected, list, func(m string) string { return m }, 0, ControlHeightComfort)
+				if selected != "" && selected != provider.Model {
+					provider.Model = selected
+					a.scheduleSettingsSave()
+				}
+			})
+		} else if errText := a.chatModelErr[provider.ID]; errText != "" {
+			ui.Text(c, "获取模型失败："+errText).FontSize(TypeCaptionSize).TextColor(deskPalette(c.Theme()).Danger)
+		}
 		if isNarrow(c) {
 			a.providerActions(c, provider)
 		}
@@ -301,9 +324,16 @@ func (a *App) customProviderPickers(c *ui.Context, provider *models.ProviderSett
 }
 
 func (a *App) providerActions(c *ui.Context, provider *models.ProviderSetting) {
-	ui.Row(c).Gap(Space4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(Space4).Wrap().AlignItems(ui.Center).Children(func() {
 		if textAction(c, "测试连接").Clicked() {
 			a.TestProvider(provider)
+		}
+		fetchLabel := "获取模型"
+		if a.chatModelBusy[provider.ID] {
+			fetchLabel = "正在获取…"
+		}
+		if btn := textAction(c, fetchLabel).Disabled(a.chatModelBusy[provider.ID]); btn.Clicked() {
+			a.FetchProviderModels(provider)
 		}
 		if a.settings.ActiveProviderID == provider.ID {
 			statusPill(c, "当前")
@@ -320,10 +350,63 @@ func (a *App) providerActions(c *ui.Context, provider *models.ProviderSetting) {
 	})
 }
 
+// FetchProviderModels queries the provider's /models endpoint off the UI thread
+// and populates the model picker for this provider.
+func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
+	if provider == nil {
+		return
+	}
+	key := a.providerAPIKey(provider)
+	if key == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
+		a.Toast("先填写 API Key")
+		return
+	}
+	if a.chatModelBusy == nil {
+		a.chatModelBusy = map[string]bool{}
+	}
+	if a.chatModelOptions == nil {
+		a.chatModelOptions = map[string][]string{}
+	}
+	if a.chatModelErr == nil {
+		a.chatModelErr = map[string]string{}
+	}
+	a.chatModelBusy[provider.ID] = true
+	a.chatModelErr[provider.ID] = ""
+	snapshot := *provider
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		client := llm.NewClient(snapshot.BaseURLForDisplay(), key, snapshot, nil)
+		names, err := client.ListModels(ctx)
+		a.Update(func() {
+			a.chatModelBusy[snapshot.ID] = false
+			if err != nil {
+				a.chatModelErr[snapshot.ID] = err.Error()
+				a.Toast("获取模型失败：" + err.Error())
+			} else if len(names) == 0 {
+				a.chatModelErr[snapshot.ID] = "服务商未返回任何模型"
+				a.Toast("服务商未返回任何模型")
+			} else {
+				a.chatModelOptions[snapshot.ID] = names
+				a.chatModelErr[snapshot.ID] = ""
+				for i := range a.settings.Providers {
+					if a.settings.Providers[i].ID == snapshot.ID && strings.TrimSpace(a.settings.Providers[i].Model) == "" {
+						a.settings.Providers[i].Model = names[0]
+						a.scheduleSettingsSave()
+						break
+					}
+				}
+				a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
+			}
+			a.Invalidate()
+		})
+	}()
+}
+
 // TestProvider sends one short request off the UI thread.
 func (a *App) TestProvider(provider *models.ProviderSetting) {
 	key := a.providerAPIKey(provider)
-	if key == "" {
+	if key == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		a.Toast("先填写 API Key")
 		return
 	}

@@ -205,7 +205,7 @@ func (a *App) settingsBody(c *ui.Context, tab settingsTab, narrow bool) {
 			return
 		}
 		content := ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(0, 0, Space6, 0).Gap(Space4).Children(func() {
+			ui.Column(c).FillWidth().Padding(Space2, Space2, Space6, Space2).Gap(Space4).Children(func() {
 				card(c).Padding(Space6).Gap(Space5).Children(func() {
 					a.globalSettings(c)
 					divider(c)
@@ -221,7 +221,7 @@ func (a *App) settingsBody(c *ui.Context, tab settingsTab, narrow bool) {
 		// Wrapping them in a third surface produced a sheet, a rule and a second sheet
 		// before the eye reached the fields.
 		content := ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(Space5, 0, Space5, 0).Gap(Space5).Children(func() {
+			ui.Column(c).FillWidth().Padding(Space4, Space2, Space5, Space2).Gap(Space5).Children(func() {
 				a.providerCurrentCard(c)
 				a.providerEditor(c)
 				a.taskModelsCard(c)

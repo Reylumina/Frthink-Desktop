@@ -142,8 +142,9 @@ func (a *App) pcCoreCard(c *ui.Context) {
 			if a.corePortDraft == "" {
 				a.corePortDraft = strconv.Itoa(a.settings.CoreServerPort)
 			}
-			portInput := ui.TextInput(c, &a.corePortDraft).Placeholder("8765").Width(120)
-			if portInput.Changed() {
+			prevPort := a.corePortDraft
+			settingTextInput(c, &a.corePortDraft, "端口", "8765", false)
+			if a.corePortDraft != prevPort {
 				if v, err := strconv.Atoi(strings.TrimSpace(a.corePortDraft)); err == nil && v > 0 && v <= 65535 {
 					a.settings.CoreServerPort = v
 					a.scheduleSettingsSave()
@@ -153,8 +154,9 @@ func (a *App) pcCoreCard(c *ui.Context) {
 
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 			settingLabel(c, "设备令牌（至少 32 位）")
-			tokInput := ui.TextInput(c, &a.settings.CoreDeviceToken).Placeholder("至少 32 位设备令牌")
-			if tokInput.Changed() {
+			prevTok := a.settings.CoreDeviceToken
+			settingTextInput(c, &a.settings.CoreDeviceToken, "设备令牌", "至少 32 位设备令牌", false)
+			if a.settings.CoreDeviceToken != prevTok {
 				a.scheduleSettingsSave()
 			}
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {

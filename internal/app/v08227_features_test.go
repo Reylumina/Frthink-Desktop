@@ -22,9 +22,12 @@ func TestV08227SettingsPanelsRenderHeadless(t *testing.T) {
 
 	tester := ui.NewTester(app.View, 1280, 2200)
 
-	// 1. PC Core card on /settings
+	// 1. PC Core card & FetchProviderModels button on /settings
 	app.router.Replace("/settings")
 	tester.Frame()
+	if !tester.HasText("获取模型") {
+		t.Fatalf("expected 获取模型 button on /settings")
+	}
 	if !tester.HasText("PC Core 连接与重型蒸馏") {
 		t.Fatalf("expected PC Core card on /settings")
 	}
