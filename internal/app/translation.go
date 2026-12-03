@@ -255,11 +255,11 @@ func (a *App) translationSegmentPane(c *ui.Context, s *Session) {
 					})
 					ui.Text(c, item.Text).FontSize(float32(a.settings.BodyFontSize)).
 						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(p.Ink).
-						FillWidth().JustifyText()
+						FillWidth()
 					if hasTranslation {
 						divider(c)
 						ui.Text(c, translated).FontSize(TypeSmallSize).LineHeight(TypeBodyLine).
-							TextColor(p.InkMuted).FillWidth().JustifyText()
+							TextColor(p.InkMuted).FillWidth()
 					}
 				})
 			})

@@ -14,15 +14,42 @@ import (
 func (s *Session) SyncReader(a *App) {
 	version := s.Editor.Version()
 	if !s.ReaderPrepared || version != s.ReaderVersion {
-		manuscript := s.Editor.String()
-		if s.BodyWindow != nil {
-			if full, err := s.FullManuscript(a); err != nil {
-				a.Toast("正文分页读取失败：" + err.Error())
-			} else {
-				manuscript = full
+		if s.BodyWindow != nil && s.BodyWindow.StartPage > 0 {
+			if !s.readerPrefixReady || s.readerPrefixStartPage != s.BodyWindow.StartPage {
+				prefix, err := a.store.LoadBodyRange(s.Project.ID, 0, s.BodyWindow.StartPage)
+				if err != nil {
+					a.Toast("正文分页读取失败：" + err.Error())
+				} else {
+					s.readerPrefixParagraphs = models.SplitParagraphs(prefix)
+					s.readerPrefixStartPage = s.BodyWindow.StartPage
+					s.readerPrefixEndsNL = strings.HasSuffix(prefix, "\n")
+					s.readerPrefixReady = true
+				}
 			}
+			if s.readerPrefixReady {
+				winText := s.Editor.String()
+				winParagraphs := models.SplitParagraphs(winText)
+				offset := s.BodyWindow.StartUTF16
+				for i := range winParagraphs {
+					winParagraphs[i].UTF16 += offset
+				}
+				total := len(s.readerPrefixParagraphs) + len(winParagraphs)
+				merged := s.ReaderParagraphs[:0]
+				if cap(merged) < total {
+					merged = make([]models.Paragraph, 0, total)
+				}
+				merged = append(merged, s.readerPrefixParagraphs...)
+				if !s.readerPrefixEndsNL && len(merged) > 0 && len(winParagraphs) > 0 && !strings.HasPrefix(winText, "\n") {
+					merged[len(merged)-1].Text += winParagraphs[0].Text
+					winParagraphs = winParagraphs[1:]
+				}
+				s.ReaderParagraphs = append(merged, winParagraphs...)
+			} else {
+				s.ReaderParagraphs = models.SplitParagraphs(s.Editor.String())
+			}
+		} else {
+			s.ReaderParagraphs = models.SplitParagraphs(s.Editor.String())
 		}
-		s.ReaderParagraphs = models.SplitParagraphs(manuscript)
 		s.ReaderVersion = version
 		if !s.ReaderPrepared {
 			s.ReaderPrepared = true

@@ -720,7 +720,12 @@ func (a *App) importLocalSourceDocument(s *Session) {
 			a.Error("读取本地资料失败：" + err.Error())
 			return
 		}
-		text := strings.TrimSpace(string(data))
+		decoded, err := models.DecodeTextFile(data)
+		if err != nil {
+			a.Error("解码本地资料失败：" + err.Error())
+			return
+		}
+		text := strings.TrimSpace(decoded)
 		if text == "" {
 			a.Toast("所选文件为空")
 			return

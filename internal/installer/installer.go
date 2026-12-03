@@ -5,8 +5,10 @@ package installer
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 
 	"github.com/egoist/mygo/ui"
 
@@ -249,7 +251,11 @@ func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
 			Radius(design.RadiusControl).Background(p.Field)
 		ui.Row(c).FillWidth().Gap(design.Space2).AlignItems(ui.Center).Children(func() {
 			if textAction(c, p, "浏览…").Clicked() {
-				in.picker = filedialog.Dialog{Mode: filedialog.ModeDir, Title: "选择安装位置"}
+				in.picker = filedialog.Dialog{
+					Mode:   filedialog.ModeDir,
+					Title:  "选择安装位置",
+					Places: installerPlaces(in.DefaultDir),
+				}
 				in.picker.Begin(in.TargetDir, "")
 				in.pickerOpen = true
 			}
@@ -372,4 +378,35 @@ func textAction(c *ui.Context, p design.Palette, label string) ui.Element {
 		button.TextColor(p.Accent)
 	}
 	return button
+}
+
+func installerPlaces(defaultDir string) []filedialog.Place {
+	var places []filedialog.Place
+	seen := map[string]bool{}
+	add := func(label, path string) {
+		if path == "" || seen[path] {
+			return
+		}
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			return
+		}
+		seen[path] = true
+		places = append(places, filedialog.Place{Label: label, Path: path})
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		add("主目录", home)
+		add("桌面", filepath.Join(home, "Desktop"))
+	}
+	if defaultDir != "" {
+		add("默认上级", filepath.Dir(defaultDir))
+	}
+	if runtime.GOOS == "windows" {
+		for drive := byte('C'); drive <= 'Z'; drive++ {
+			root := string(drive) + `:\`
+			add(string(drive)+": 盘", root)
+		}
+	} else {
+		add("根目录", "/")
+	}
+	return places
 }

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"unicode/utf8"
+
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
@@ -24,9 +26,27 @@ func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage
 		bodyRange,
 	).WithSourceDocuments(s.Payload.LocalSourceDocuments)
 	s.lastSourceIDs = assembly.SourceIDs()
-	historyMessages := prompts.LLMMessages(history, models.ReasoningContextNone)
+	if a.settings.ExcludeAssistantChatHistory {
+		filtered := make([]models.ChatMessage, 0, len(history))
+		for _, msg := range history {
+			if msg.Role != models.RoleAssistant {
+				filtered = append(filtered, msg)
+			}
+		}
+		history = filtered
+	}
+	policy := a.settings.ReasoningContextPolicy
+	if policy == "" {
+		policy = models.ReasoningContextNone
+	}
+	historyMessages := prompts.LLMMessages(history, policy)
 	if budget.EffectiveInputBudget > 0 {
-		historyMessages = trimHistoryToBudget(historyMessages, budget.EffectiveInputBudget)
+		prefixCost := llm.EstimateMessages(prompts.WritingMessages(assembly, nil, "", nil))
+		historyBudget := budget.EffectiveInputBudget - prefixCost
+		if historyBudget < 0 {
+			historyBudget = 0
+		}
+		historyMessages = trimHistoryToBudget(historyMessages, historyBudget)
 	}
 	return prompts.WritingMessages(assembly, historyMessages, "", nil)
 }
@@ -80,7 +100,7 @@ func (s *Session) promptBody(a *App) (string, prompts.BodyRange) {
 	if s.Payload.ContinuationAnchor != nil {
 		if prefix := utf16Prefix(manuscript, *s.Payload.ContinuationAnchor); prefix != "" {
 			body = prefix
-			bodyRange = prompts.AnchorBodyRange(len([]rune(prefix)))
+			bodyRange = prompts.AnchorBodyRange(utf8.RuneCountInString(prefix))
 		}
 	}
 	return body, bodyRange

@@ -57,27 +57,31 @@ type Session struct {
 	generationAt   time.Time
 	lastGeneration generationStats
 
-	ReaderList            ui.ListState
-	ReaderChapterList     ui.ListState
-	SidebarChapterList    ui.ListState
-	ReaderParagraphs      []models.Paragraph
-	ReaderVersion         uint64
-	ReaderPrepared        bool
-	readerJumpPending     bool
-	ReaderQuery           string
-	ReaderMatches         []int
-	ReaderMatch           int
-	ReaderShowChapters    bool
-	ReaderTranslationMode bool
-	ReaderDarkPage        bool
-	ReaderShowDisplay     bool
-	ReaderShowSearch      bool
-	ChapterQuery          string
-	chapterFilterQuery    string
-	chapterFilterCount    int
-	chapterFiltered       []int
-	windowUnits           int
-	windowUnitsVersion    uint64
+	ReaderList             ui.ListState
+	ReaderChapterList      ui.ListState
+	SidebarChapterList     ui.ListState
+	ReaderParagraphs       []models.Paragraph
+	readerPrefixParagraphs []models.Paragraph
+	readerPrefixStartPage  int
+	readerPrefixReady      bool
+	readerPrefixEndsNL     bool
+	ReaderVersion          uint64
+	ReaderPrepared         bool
+	readerJumpPending      bool
+	ReaderQuery            string
+	ReaderMatches          []int
+	ReaderMatch            int
+	ReaderShowChapters     bool
+	ReaderTranslationMode  bool
+	ReaderDarkPage         bool
+	ReaderShowDisplay      bool
+	ReaderShowSearch       bool
+	ChapterQuery           string
+	chapterFilterQuery     string
+	chapterFilterCount     int
+	chapterFiltered        []int
+	windowUnits            int
+	windowUnitsVersion     uint64
 
 	saveTimer       *time.Timer
 	translationStop context.CancelFunc
@@ -110,7 +114,6 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		EditorState: &editor.State{
 			Buffer:         buffer,
 			SoftWrap:       true,
-			JustifyText:    true,
 			LineNumbers:    editor.LineNumbersOff,
 			NoFolding:      true,
 			NoIndentGuides: true,

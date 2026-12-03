@@ -100,12 +100,13 @@ func (a *App) bookSwitcher(c *ui.Context) {
 // three surfaces come first; 宇宙 is shared by every book and sits with them
 // because it is read beside the text, not configured like a setting.
 func (a *App) sidebarWorkbench(c *ui.Context) {
+	if a.session == nil {
+		return
+	}
 	ui.Column(c).FillWidth().Padding(Space2, 0).Gap(1).Children(func() {
-		if a.session != nil {
-			a.navRow(c, nil, "创作", "/write/"+a.session.Project.ID)
-			a.navRow(c, nil, "阅读", "/read/"+a.session.Project.ID)
-			a.navRow(c, nil, "世界", "/world/"+a.session.Project.ID)
-		}
+		a.navRow(c, nil, "创作", "/write/"+a.session.Project.ID)
+		a.navRow(c, nil, "阅读", "/read/"+a.session.Project.ID)
+		a.navRow(c, nil, "世界", "/world/"+a.session.Project.ID)
 		a.navRow(c, nil, "宇宙", "/universe")
 	})
 }
@@ -139,8 +140,6 @@ func (a *App) sidebarRail(c *ui.Context) {
 			a.navIcon(c, nil, "创作", "/write/"+a.session.Project.ID)
 			a.navIcon(c, nil, "阅读", "/read/"+a.session.Project.ID)
 			a.navIcon(c, nil, "世界", "/world/"+a.session.Project.ID)
-			a.navIcon(c, nil, "宇宙", "/universe")
-		} else {
 			a.navIcon(c, nil, "宇宙", "/universe")
 		}
 		a.navIcon(c, nil, "设置", "/settings")

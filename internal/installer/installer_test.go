@@ -2,6 +2,7 @@ package installer
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -189,4 +190,33 @@ type blockingHost struct{ *fakeHost }
 
 func (h *blockingHost) WriteFile(string, []byte) error {
 	select {}
+}
+
+func TestBrowseOpensNonEmptyDirPicker(t *testing.T) {
+	parent := t.TempDir()
+	child := filepath.Join(parent, "Frthink") // does not exist yet
+	in := New("Frthink", "0.5.46", "Frthink", "Frthink.exe", []byte("app"), child)
+	tt := ui.NewTester(in.View, 520, 460)
+	tt.Frame()
+	if err := tt.Click("浏览…"); err != nil {
+		t.Fatalf("click 浏览…: %v", err)
+	}
+	tt.Frame()
+	if !in.pickerOpen {
+		t.Fatal("expected picker modal to open")
+	}
+	info, ok := tt.Access("选择此文件夹")
+	if !ok || info.Bounds.H <= 0 || info.Bounds.W <= 0 {
+		t.Fatalf("picker collapsed inside modal: %+v (ok=%v)", info, ok)
+	}
+	if err := tt.Click("选择此文件夹"); err != nil {
+		t.Fatalf("click 选择此文件夹: %v", err)
+	}
+	tt.Frame()
+	if in.pickerOpen {
+		t.Fatal("expected picker modal to close after confirm")
+	}
+	if in.TargetDir != parent {
+		t.Fatalf("expected TargetDir %q, got %q", parent, in.TargetDir)
+	}
 }

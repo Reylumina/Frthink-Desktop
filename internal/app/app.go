@@ -105,6 +105,7 @@ type App struct {
 	previewWidth       float32
 	chatStatsOpen      bool
 	chatThinkingOpen   map[string]bool
+	chatReplyOpen      map[string]bool
 	modelMenuOpen      bool
 	chatModelOptions   map[string][]string
 	chatModelBusy      map[string]bool

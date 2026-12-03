@@ -2,7 +2,7 @@ module frthink
 
 go 1.27.3
 
-require github.com/egoist/mygo v0.10.0
+require github.com/egoist/mygo v0.11.2-0.20261202094545-1812c2aed2e2
 
 require (
 	github.com/ebitengine/purego v0.11.1 // indirect
@@ -11,5 +11,3 @@ require (
 	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
-
-replace github.com/egoist/mygo => ./third_party/mygo

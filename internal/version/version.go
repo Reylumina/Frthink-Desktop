@@ -10,8 +10,7 @@ const (
 	// the archive format or a wire field changes incompatibly.
 	Version = "0.5.46"
 	// AppName is the product name, used in window titles, the uninstall entry
-	// and the Start menu shortcut. It follows the iOS app, which the narrative
-	// engine update renamed from Frthink to Trama.
+	// and the Start menu shortcut.
 	AppName = "Frthink"
 	// Publisher is the company name shown beside the version.
 	Publisher = "Frthink"

@@ -18,7 +18,7 @@ func styleTemplatePreview(s *Session) string {
 
 func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) {
 	theme := c.Theme()
-	panel = stylePopover(c, panel, 252, Space3)
+	panel = stylePopover(c, panel, 300, Space3)
 	panel.Children(func() {
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -70,9 +70,9 @@ func materialSection(c *ui.Context, label string) {
 }
 
 func materialRow(c *ui.Context, label, value string) {
-	ui.Row(c).FillWidth().Height(24).Gap(Space2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(c.Theme().TextMuted).Grow(1)
-		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(c.Theme().Text).MaxLines(1)
+	ui.Row(c).FillWidth().MinHeight(24).Padding(2, 0).Gap(Space3).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(c.Theme().TextMuted).MaxLines(1).Shrink(0)
+		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(c.Theme().Text).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
 	})
 }
 
@@ -83,11 +83,11 @@ func materialLink(c *ui.Context, label, value string, action func()) {
 	row := clickableBase(c).Label(label).FillWidth().Padding(Space1).Gap(Space2).
 		AlignItems(ui.Center).Radius(RadiusTight).Transition(motionHover)
 	if row.Hovered() {
-		row.Background(theme.SurfaceHover.Alpha(0.7))
+		row.Background(theme.SurfaceHover)
 	}
 	row.Children(func() {
-		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(theme.TextMuted).Grow(1)
-		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(theme.Text).MaxLines(1)
+		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(theme.TextMuted).MaxLines(1).Shrink(0)
+		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(theme.Text).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
 		ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(theme.TextMuted)
 	})
 	if row.Clicked() {

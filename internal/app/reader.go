@@ -333,7 +333,7 @@ func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
 				for _, paragraph := range translated {
 					ui.Text(c, paragraph.Text).FontSize(float32(a.settings.BodyFontSize)).
 						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(a.readerInk(c)).
-						FillWidth().JustifyText()
+						FillWidth()
 				}
 			})
 		})
@@ -372,7 +372,7 @@ func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
 					color = p.Accent
 				}
 				ui.Text(c, paragraph.Text).FontSize(float32(a.settings.BodyFontSize)).
-					LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(color).FillWidth().JustifyText()
+					LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(color).FillWidth()
 			})
 		})
 	}).Scrollbars(false).Padding(Space4, 0, Space8, 0).Grow(1)

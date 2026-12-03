@@ -3,7 +3,6 @@ package app
 import (
 	"math"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -433,7 +432,7 @@ func stylePopover(c *ui.Context, panel ui.Element, width, padding float32) ui.El
 	p := deskPalette(c.Theme())
 	dy, blur, shadow := elevation(p, 2)
 	return panel.Width(width).Padding(padding).
-		Material(glass.Glass{Clarity: 0.22, Tint: p.Sheet.Alpha(0.84)}).
+		Background(p.Sheet).
 		Border(1, p.Edge).Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).
 		Transition(motionOverlay)
 }

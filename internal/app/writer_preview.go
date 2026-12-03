@@ -47,7 +47,7 @@ func (a *App) manuscriptPreview(c *ui.Context, s *Session) {
 				for _, paragraph := range paragraphs {
 					ui.Text(c, paragraph).FontSize(float32(a.settings.BodyFontSize)).
 						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(p.Ink).
-						JustifyText().FillWidth()
+						FillWidth()
 				}
 			})
 		})

@@ -71,8 +71,12 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 		a.setRulesStatus(message, auto)
 		return
 	}
+	model := strings.TrimSpace(a.settings.SummaryModel)
+	if model == "" {
+		model = provider.ResolvedModel()
+	}
 	contextWindow := a.settings.ContextWindowTokens
-	budget, err := llm.MakeBudget(a.settings, provider.ResolvedModel(), contextWindow)
+	budget, err := llm.MakeBudget(a.settings, model, contextWindow)
 	if err != nil {
 		a.setRulesStatus(err.Error(), auto)
 		return
@@ -86,7 +90,7 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 			estimated, budget.EffectiveInputBudget), auto)
 		return
 	}
-	request := llm.NewRequest(provider.ResolvedModel(), messages)
+	request := llm.NewRequest(model, messages)
 	request.Stream = false
 	request.Temperature = provider.Temperature
 	request.MaxTokens = min(provider.MaxTokens, 4096)

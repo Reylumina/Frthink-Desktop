@@ -149,8 +149,12 @@ func (a *App) startWorldRefresh(s *Session) {
 	a.worldRefresh = "正在刷新世界…"
 	a.Invalidate()
 
+	model := strings.TrimSpace(a.settings.SummaryModel)
+	if model == "" {
+		model = provider.ResolvedModel()
+	}
 	client := a.newProviderClient(provider, a.providerAPIKey(provider))
-	request := llm.NewRequest(provider.ResolvedModel(), nil)
+	request := llm.NewRequest(model, nil)
 	request.Stream = false
 	request.Temperature = 0.2
 	request.MaxTokens = provider.MaxTokens

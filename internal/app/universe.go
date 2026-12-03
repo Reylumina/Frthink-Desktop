@@ -150,7 +150,7 @@ func (a *App) universeList(c *ui.Context, entries []models.UniverseEntry) {
 		ui.Column(c).Grow(1).Center().Padding(Space6, 0).Gap(Space2).Children(func() {
 			ui.Text(c, "还没有宇宙资料").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
 			ui.Text(c, "全局预设、共享世界书和 Skill 都放在这里，跨书共用。").
-				FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(2).JustifyText()
+				FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(2)
 			if primaryButton(c, "新建宇宙资料").Clicked() {
 				a.newUniverseEntry()
 			}

@@ -41,6 +41,8 @@ func (a *App) settingsWritingOverview(c *ui.Context) {
 			moduleCard(c, moduleHead{Title: "写作行为", Hint: "对每一本书生效。"}, func() {
 				settingSwitch(c, &a.settings.CorpusEnabled, "启用语料收集库")
 				divider(c)
+				settingSwitch(c, &a.settings.ExcludeAssistantChatHistory, "发送上下文时隐藏历史 AI 回复")
+				divider(c)
 				a.streamSettingSwitch(c)
 			})
 			a.conversationSummaryCard(c)

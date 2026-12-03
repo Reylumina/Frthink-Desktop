@@ -1,4 +1,4 @@
-// Command installer is the setup program for Trama. It ships the
+// Command installer is the setup program for Frthink. It ships the
 // application binary inside itself and installs it per user, with a Start menu
 // entry and an uninstall entry, so the release no longer depends on a
 // platform-drawn installer wizard.

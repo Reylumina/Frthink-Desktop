@@ -84,15 +84,27 @@ type preview struct {
 // Begin opens the picker at dir with name as the initial file name and loads
 // the list.
 func (d *Dialog) Begin(dir, name string) {
-	if dir == "" {
-		dir = homeDir()
-	}
-	d.Dir = dir
+	d.Dir = existingDirOrHome(dir)
 	d.Name = name
 	d.Err = ""
 	d.pending = ""
 	d.preview = preview{}
 	d.Reload()
+}
+
+func existingDirOrHome(dir string) string {
+	cur := strings.TrimSpace(dir)
+	for cur != "" {
+		if info, err := os.Stat(cur); err == nil && info.IsDir() {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return homeDir()
 }
 
 // Reload rereads the current directory.
@@ -223,17 +235,24 @@ func (d *Dialog) View(c *ui.Context) Result {
 	c.SetTheme(&theme)
 	p := design.For(&theme)
 	width := float32(820)
-	if w, _ := c.Size(); w < width+120 {
+	if w, _ := c.Size(); w > 0 && w < width+120 {
 		width = w - 72
 	}
 	if width < 420 {
 		width = 420
 	}
+	height := float32(520)
+	if _, h := c.Size(); h > 0 && h < height {
+		height = h - 64
+	}
+	if height < 320 {
+		height = 320
+	}
 	var result Result
 	narrow := width < 640
-	// The list and the preview take what the window can spare, so the same dialog works
-	// inside the 460 pt setup window and a full-size writing window.
-	ui.Column(c).Width(width).FillHeight().Gap(design.Space3).Children(func() {
+	// Concrete width and height keep the picker from collapsing inside ui.Modal,
+	// which auto-sizes to its child.
+	ui.Column(c).Width(width).Height(height).Gap(design.Space3).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, d.Title).FontSize(design.TypeUISize).FontWeight(600).
 				LineHeight(design.TypeUILine).Grow(1)
@@ -242,7 +261,7 @@ func (d *Dialog) View(c *ui.Context) Result {
 			}
 		})
 
-		ui.Row(c).FillWidth().Grow(1).Gap(design.Space3).AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Gap(design.Space3).AlignItems(ui.Stretch).Children(func() {
 			d.placeColumn(c, p, narrow)
 			ui.Box(c).Width(1).FillHeight().Background(p.Rule)
 			d.listColumn(c, p)
@@ -337,7 +356,7 @@ func (d *Dialog) listColumn(c *ui.Context, p design.Palette) {
 			ui.Text(c, d.Dir).FontSize(design.TypeCaptionSize).TextColor(p.InkTertiary).
 				MaxLines(1).Grow(1)
 		})
-		ui.Scroll(c).Grow(1).KeepScrollbars(true).Children(func() {
+		ui.Scroll(c).Grow(1).MinHeight(0).KeepScrollbars(true).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
 				if len(d.entries) == 0 && d.Err == "" {
 					ui.Text(c, "这个文件夹里没有可选文件").FontSize(design.TypeCaptionSize).

@@ -17,22 +17,58 @@ import (
 
 func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMessage) ui.Element {
 	p := deskPalette(c.Theme())
+	if a.chatReplyOpen == nil {
+		a.chatReplyOpen = map[string]bool{}
+	}
+	streaming := s.Streaming && s.StreamingMessageID == message.ID
+	open := a.chatReplyOpen[message.ID] || streaming
 	row := ui.Column(c).Padding(Space2, 0, Space2, 0)
 	row.Children(func() {
 		ui.Column(c).FillWidth().Padding(Space3, Space4).Gap(Space2).Radius(RadiusControl).
-			Background(p.Sheet.Alpha(0.78)).Border(1, p.Rule.Alpha(0.75)).Children(func() {
+			Background(p.Sheet).Border(1, p.Rule).Children(func() {
 			// Identity line + optional thinking disclosure sit above the prose so the
 			// reply has a clear visual anchor and reasoning leads into the answer.
 			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-					ui.Box(c).Size(22, 22).Radius(RadiusTight).Background(p.Accent.Alpha(0.12)).Center().Children(func() {
-						ui.Icon(c, iconSpark).Size(13, 13).TextColor(p.Accent)
+					toggle := clickableBase(c).Label("展开回复").Height(ControlHeightSmall).
+						Padding(0, Space1).Gap(Space2).AlignItems(ui.Center).Radius(RadiusTight).
+						Background(ui.Transparent).Transition(motionHover)
+					if open {
+						toggle.Label("收起回复")
+					}
+					if toggle.Hovered() {
+						toggle.Background(p.Hover)
+					}
+					toggle.Children(func() {
+						ui.Box(c).Size(22, 22).Radius(RadiusTight).Background(p.Accent.Alpha(0.12)).Center().Children(func() {
+							ui.Icon(c, iconSpark).Size(13, 13).TextColor(p.Accent)
+						})
+						ui.Text(c, "码字机").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted).MaxLines(1).Shrink(0)
+						rotation := float32(0)
+						if open {
+							rotation = 90
+						}
+						ui.Icon(c, iconChevronRight).Size(11, 11).Rotate(rotation).TextColor(p.InkTertiary)
 					})
-					ui.Text(c, "码字机").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
+					if toggle.Clicked() && !streaming {
+						a.chatReplyOpen[message.ID] = !open
+						a.Invalidate()
+					}
 					a.reasoningTrigger(c, message, p)
 				})
 				a.reasoningPanel(c, message, p)
-				a.chatBody(c, s, message, p)
+				if open {
+					a.chatBody(c, s, message, p)
+				} else {
+					snippet := strings.TrimSpace(message.Content())
+					if snippet == "" {
+						snippet = "（空回复）"
+					} else {
+						snippet = preview(snippet, 48)
+					}
+					ui.Text(c, snippet).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
+						FillWidth().MaxLines(1)
+				}
 			})
 			footer := ui.Row(c).Height(28).AlignItems(ui.Center).Gap(Space2)
 			footer.Children(func() {
@@ -129,7 +165,7 @@ func (a *App) reasoningPanel(c *ui.Context, message *models.ChatMessage, p palet
 		return
 	}
 	ui.Row(c).FillWidth().Padding(Space3).Gap(Space3).Radius(RadiusControl).
-		Background(p.Field.Alpha(0.75)).Border(1, p.Rule).AlignItems(ui.Stretch).
+		Background(p.Field).Border(1, p.Rule).AlignItems(ui.Stretch).
 		Children(func() {
 			ui.Box(c).Width(2).FillHeight().Radius(RadiusPill).Background(p.Accent.Alpha(0.55))
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {

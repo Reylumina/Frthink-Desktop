@@ -244,7 +244,7 @@ func (a *App) appearancePreview(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(float32(a.settings.ParagraphGap)).Children(func() {
 			for _, paragraph := range appearanceSampleProse {
 				ui.Text(c, paragraph).
-					FontSize(float32(a.settings.BodyFontSize)).LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(theme.Text).JustifyText()
+					FontSize(float32(a.settings.BodyFontSize)).LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(theme.Text)
 			}
 		})
 	})

@@ -104,6 +104,7 @@ func (s *Session) startGeneration(
 	request := llm.NewRequest(provider.ResolvedModel(), messages)
 	request.Stream = provider.Stream && a.settings.StreamByDefault
 	request.Temperature = provider.Temperature
+	request.Thinking = provider.Thinking
 	request.MaxTokens = provider.MaxTokens
 	if request.MaxTokens <= 0 {
 		request.MaxTokens = 4096
