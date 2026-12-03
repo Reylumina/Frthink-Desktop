@@ -33,7 +33,6 @@ func (a *App) agentSettingsCard(c *ui.Context) {
 
 	moduleCard(c, moduleHead{
 		Title: "写作 Agent 与技能",
-		Hint:  "配置 Agent 角色规范、人工审批开关与绑定的全局/宇宙 Skill。",
 	}, func() {
 		if compactSwitchRow(c, &a.agentMode, "启用写作 Agent 模式") {
 			a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
@@ -97,16 +96,24 @@ func (a *App) agentSettingsCard(c *ui.Context) {
 				if a.settings.Agents[i].ID != active.ID {
 					continue
 				}
-				prevName := a.settings.Agents[i].Name
-				settingTextInput(c, &a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false)
-				if a.settings.Agents[i].Name != prevName {
-					a.scheduleSettingsSave()
-				}
-				prevRole := a.settings.Agents[i].Role
-				settingTextInput(c, &a.settings.Agents[i].Role, "角色定位", "角色定位", false)
-				if a.settings.Agents[i].Role != prevRole {
-					a.scheduleSettingsSave()
-				}
+				ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
+					ui.Column(c).Grow(1).Gap(Space1).Children(func() {
+						settingLabel(c, "Agent 名称")
+						prevName := a.settings.Agents[i].Name
+						settingTextInput(c, &a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false)
+						if a.settings.Agents[i].Name != prevName {
+							a.scheduleSettingsSave()
+						}
+					})
+					ui.Column(c).Grow(1).Gap(Space1).Children(func() {
+						settingLabel(c, "角色定位")
+						prevRole := a.settings.Agents[i].Role
+						settingTextInput(c, &a.settings.Agents[i].Role, "角色定位", "角色定位", false)
+						if a.settings.Agents[i].Role != prevRole {
+							a.scheduleSettingsSave()
+						}
+					})
+				})
 				if ui.TextArea(c, &a.settings.Agents[i].SystemPrompt).Height(84).
 					Placeholder("输入 Agent 系统规范…").Changed() {
 					a.scheduleSettingsSave()

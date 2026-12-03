@@ -45,25 +45,34 @@ func (a *App) writer(c *ui.Context, id string) {
 	// manuscript and reader own paper; the writing conversation does not.
 	ui.Column(c).Fill().Background(deskPalette(theme).Paper).Children(func() {
 		a.writerHeader(c, s, narrow)
+		modeKey := "chat"
 		if a.focusMode {
-			a.manuscript(c, s, narrow)
-			return
+			modeKey = "focus"
+		} else if a.manuscriptPreviewVisible(c) {
+			modeKey = "split"
 		}
-		// A wide window keeps the manuscript beside the conversation. On iOS the
-		// body sits behind a button because a phone shows one column at a time;
-		// here both fit, and reading what came before while writing what comes
-		// next is the whole task.
-		if a.manuscriptPreviewVisible(c) {
-			ui.Split(c, &a.previewWidth, func() {
-				a.chatColumn(c, s, narrow)
-			}, func() {
-				a.manuscriptPreview(c, s)
-			}).SplitLimits(ui.SplitLimits{
-				FirstMin: 520, SecondMin: PreviewMinWidth, SecondMax: PreviewMaxWidth,
-			}).SplitReset(PreviewWidth).SplitSecond().SplitGap(0).FillWidth().Grow(1).MinHeight(0)
-			return
-		}
-		a.chatColumn(c, s, narrow)
+		ui.Column(c).Key("writer-mode:" + modeKey).Grow(1).FillWidth().MinHeight(0).
+			Transition(motionTabSwap).Children(func() {
+			if a.focusMode {
+				a.manuscript(c, s, narrow)
+				return
+			}
+			// A wide window keeps the manuscript beside the conversation. On iOS the
+			// body sits behind a button because a phone shows one column at a time;
+			// here both fit, and reading what came before while writing what comes
+			// next is the whole task.
+			if a.manuscriptPreviewVisible(c) {
+				ui.Split(c, &a.previewWidth, func() {
+					a.chatColumn(c, s, narrow)
+				}, func() {
+					a.manuscriptPreview(c, s)
+				}).SplitLimits(ui.SplitLimits{
+					FirstMin: 520, SecondMin: PreviewMinWidth, SecondMax: PreviewMaxWidth,
+				}).SplitReset(PreviewWidth).SplitSecond().SplitGap(0).FillWidth().Grow(1).MinHeight(0)
+				return
+			}
+			a.chatColumn(c, s, narrow)
+		})
 	})
 	ui.Modal(c, &a.pruneOpen, func() {
 		a.pruneDialog(c, s)
@@ -156,7 +165,7 @@ func (a *App) writerRunningHead(c *ui.Context, s *Session, narrow bool) {
 		ui.Text(c, strings.Join(meta, " · ")).FontSize(TypeCaptionSize).
 			TextColor(p.InkTertiary).MaxLines(1).FontFeatures("tnum")
 		ui.Spacer(c).Grow(1)
-		ui.Text(c, fmt.Sprintf("对话 %d 轮", len(chatTurns(s)))).FontSize(TypeCaptionSize).
+		ui.Text(c, fmt.Sprintf("对话 %d 轮", chatTurnCount(s))).FontSize(TypeCaptionSize).
 			TextColor(p.InkTertiary).FontFeatures("tnum")
 	})
 }

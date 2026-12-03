@@ -22,22 +22,28 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 	}
 	streaming := s.Streaming && s.StreamingMessageID == message.ID
 	open := a.chatReplyOpen[message.ID] || streaming
+	rim := p.Sheet.Mix(ui.Hex("#FFFFFF"), 0.25)
 	row := ui.Column(c).Padding(Space2, 0, Space2, 0)
 	row.Children(func() {
-		ui.Column(c).FillWidth().Padding(Space3, Space4).Gap(Space2).Radius(RadiusControl).
-			Background(p.Sheet).Border(1, p.Rule).Children(func() {
+		cardCol := ui.Column(c).FillWidth().Padding(Space3, Space4).Gap(Space2).Radius(RadiusSheet).
+			Background(p.Sheet).Border(1, p.Rule).InsetShadow(0, 1, 0, 0, rim).
+			Transition(motionSurface)
+		cardCol.Children(func() {
 			// Identity line + optional thinking disclosure sit above the prose so the
 			// reply has a clear visual anchor and reasoning leads into the answer.
 			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
 					toggle := clickableBase(c).Label("展开回复").Height(ControlHeightSmall).
 						Padding(0, Space1).Gap(Space2).AlignItems(ui.Center).Radius(RadiusTight).
-						Background(ui.Transparent).Transition(motionHover)
+						Background(ui.Transparent).Transition(motionPress)
 					if open {
 						toggle.Label("收起回复")
 					}
 					if toggle.Hovered() {
 						toggle.Background(p.Hover)
+					}
+					if toggle.Pressed() {
+						toggle.Scale(0.97, 0.97)
 					}
 					toggle.Children(func() {
 						ui.Box(c).Size(22, 22).Radius(RadiusTight).Background(p.Accent.Alpha(0.12)).Center().Children(func() {
@@ -48,7 +54,7 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 						if open {
 							rotation = 90
 						}
-						ui.Icon(c, iconChevronRight).Size(11, 11).Rotate(rotation).TextColor(p.InkTertiary)
+						ui.Icon(c, iconChevronRight).Size(11, 11).Rotate(rotation).Transition(motionSwitch).TextColor(p.InkTertiary)
 					})
 					if toggle.Clicked() && !streaming {
 						a.chatReplyOpen[message.ID] = !open
@@ -57,16 +63,28 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 					a.reasoningTrigger(c, message, p)
 				})
 				a.reasoningPanel(c, message, p)
-				if open {
-					a.chatBody(c, s, message, p)
-				} else {
+				expandProgress := animateExpand(cardCol, open)
+				if open || expandProgress > 0 {
+					clip := ui.Column(c).FillWidth().Shrink(0)
+					var inner ui.Element
+					clip.Children(func() {
+						inner = ui.Column(c).FillWidth().Shrink(0).Opacity(expandProgress)
+						inner.Children(func() {
+							a.chatBody(c, s, message, p)
+						})
+					})
+					if expandProgress < 1 {
+						clip.ClipY().Height(expandProgress * inner.Bounds().H)
+					}
+				}
+				if !open && expandProgress < 0.35 {
 					snippet := strings.TrimSpace(message.Content())
 					if snippet == "" {
 						snippet = "（空回复）"
 					} else {
 						snippet = preview(snippet, 48)
 					}
-					ui.Text(c, snippet).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
+					ui.Text(c, snippet).FontSize(TypeSmallSize).TextColor(p.InkMuted).
 						FillWidth().MaxLines(1)
 				}
 			})

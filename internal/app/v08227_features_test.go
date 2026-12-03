@@ -28,7 +28,7 @@ func TestV08227SettingsPanelsRenderHeadless(t *testing.T) {
 	if !tester.HasText("获取模型") {
 		t.Fatalf("expected 获取模型 button on /settings")
 	}
-	if !tester.HasText("PC Core 连接与重型蒸馏") {
+	if !tester.HasText("PC Core 联动") {
 		t.Fatalf("expected PC Core card on /settings")
 	}
 	if err := tester.Click("生成新令牌"); err != nil {
@@ -79,5 +79,57 @@ func TestV08227SettingsPanelsRenderHeadless(t *testing.T) {
 	tester.Frame()
 	if !tester.HasText("阅读字体") || !tester.HasText("界面动画帧率") {
 		t.Fatalf("expected 阅读字体 and 界面动画帧率 rows on /appearance")
+	}
+}
+
+func TestV08227WorldApprovalAndBodyConflictPrompt(t *testing.T) {
+	app := newTestApp(t)
+	defer app.Close()
+
+	tester := ui.NewTester(app.View, 1280, 900)
+	newBook(t, tester)
+	tester.Frame()
+
+	// 1. RequireWorldApproval gates world mutations behind confirm modal when agentMode is on.
+	app.agentMode = true
+	app.settings.RequireWorldApproval = true
+	approved := false
+	app.requestAgentApproval("world", "测试世界观变更审批", func() {
+		approved = true
+	})
+	tester.Frame()
+	if approved {
+		t.Fatalf("expected world mutation to wait for confirmation when RequireWorldApproval is true")
+	}
+	if !tester.HasText("Agent 操作审批") {
+		t.Fatalf("expected Agent 操作审批 dialog")
+	}
+	if err := tester.Click("确定"); err != nil {
+		t.Fatalf("expected 确定 button on approval dialog: %v", err)
+	}
+	tester.Frame()
+	if !approved {
+		t.Fatalf("expected world mutation callback to run after approval")
+	}
+
+	// 2. promptBodyConflictResolution adopts remote text on confirmation.
+	app.promptBodyConflictResolution(app.session.Project.ID, models.BodyRecoveryPoint{
+		BaseVersion: 1,
+		LocalText:   "本地正文",
+		Remote: &models.BodyConflictBranch{
+			Version: 2,
+			Text:    "远端同步正文",
+		},
+	})
+	tester.Frame()
+	if !tester.HasText("正文同步冲突") {
+		t.Fatalf("expected 正文同步冲突 dialog")
+	}
+	if err := tester.Click("确定"); err != nil {
+		t.Fatalf("expected 确定 button on conflict dialog: %v", err)
+	}
+	tester.Frame()
+	if app.session.Payload.Manuscript != "远端同步正文" {
+		t.Fatalf("expected manuscript to adopt remote text, got %q", app.session.Payload.Manuscript)
 	}
 }

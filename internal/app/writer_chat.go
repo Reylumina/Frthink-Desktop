@@ -27,11 +27,15 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 			case len(s.Payload.Messages) == 0:
 				p := deskPalette(theme)
 				dy, blur, shadow := elevation(p, 1)
+				rim := p.Sheet.Mix(ui.Hex("#FFFFFF"), 0.25)
 				ui.Column(c).Grow(1).Padding(Space6, Space3).Center().Children(func() {
 					ui.Column(c).MaxWidth(460).Padding(Space5).Gap(Space3).Radius(RadiusSheet).
-						Background(p.Sheet).Border(1, p.Rule).Shadow(0, dy, blur, 0, shadow).
+						Background(p.Sheet).Border(1, p.Rule).
+						InsetShadow(0, 1, 0, 0, rim).Shadow(0, dy, blur, 0, shadow).
 						AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(36, 36).Radius(RadiusControl).Background(p.Accent.Alpha(0.12)).Center().Children(func() {
+						ui.Box(c).Size(40, 40).Radius(RadiusControl).
+							Gradient(p.Accent.Alpha(0.18), p.Accent.Alpha(0.06), 135).
+							Border(1, p.Accent.Alpha(0.24)).Center().Children(func() {
 							ui.Icon(c, iconSpark).Size(18, 18).TextColor(p.Accent)
 						})
 						ui.Text(c, "从这里开始写").FontSize(TypeSubtitleSize).FontWeight(600)
@@ -41,9 +45,12 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 							for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
 								chip := clickableBase(c).Label(prompt).Padding(Space1, Space3).
 									Radius(RadiusPill).Background(p.Field).Border(1, p.Rule).
-									Transition(motionSurface)
+									Transition(motionPress)
 								if chip.Hovered() {
 									chip.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+								}
+								if chip.Pressed() {
+									chip.Scale(0.97, 0.97)
 								}
 								chip.Children(func() {
 									ui.Text(c, prompt).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
@@ -112,15 +119,21 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 	}
 	p := deskPalette(c.Theme())
 	dy, blur, shadow := elevation(p, 2)
+	rim := p.Sheet.Mix(ui.Hex("#FFFFFF"), 0.25)
 	ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).Padding(Space2, 0, Space4, 0).Children(func() {
 		ui.Spacer(c).Width(chatRailWidth + Space1)
-		ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).Border(1, p.Edge).
-			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Children(func() {
-			ui.Column(c).FillWidth().Padding(Space3, Space4, Space3, Space4).Gap(Space2).Children(func() {
+		well := ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).Border(1, p.Edge).
+			Radius(RadiusSheet).InsetShadow(0, 1, 0, 0, rim).Shadow(0, dy, blur, 0, shadow).
+			Transition(motionSurface)
+		if s.Streaming {
+			well.BorderColor(p.Accent.Alpha(0.48)).Shadow(0, 4, 18, 0, p.Accent.Alpha(0.14))
+		}
+		well.Children(func() {
+			ui.Column(c).FillWidth().Padding(Space2, Space4, Space2, Space4).Gap(Space2).Children(func() {
 				a.composerShortcutStrip(c, s, p)
-				height := float32(64)
+				height := float32(48)
 				if narrow {
-					height = 52
+					height = 44
 				}
 				placeholder := "告诉码字机你的创作想法…"
 				if a.settings.ActiveProvider() == nil {
@@ -237,7 +250,9 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 		// Direction identifies the author's turn; a quiet fill is enough to
 		// distinguish it from the reply. No rim or shadow competes with the prose.
 		bubble := ui.Column(c).MaxWidth(a.chatBubbleWidth(c)).AlignSelf(ui.End).
-			Background(p.Field).Border(1, p.Rule).Radius(RadiusSheet).Padding(Space3, Space4)
+			Background(p.Field.Mix(p.Accent, 0.06)).Border(1, p.Accent.Alpha(0.18)).
+			InsetShadow(0, 1, 0, 0, p.Sheet.Mix(ui.Hex("#FFFFFF"), 0.22)).
+			Radius(RadiusSheet).Padding(Space3, Space4)
 		bubble.Children(func() {
 			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 				for _, paragraph := range splitProseParagraphs(message.Content()) {

@@ -71,9 +71,9 @@ func card(c *ui.Context) ui.Element {
 // a second line around every card read as a box rather than a surface.
 func cardMaterial(c *ui.Context) ui.Element {
 	p := deskPalette(c.Theme())
-	dy, blur, shadow := elevation(p, 1)
+	_, _, shadow := elevation(p, 1)
 	return ui.Column(c).Background(p.Sheet).Radius(RadiusSheet).
-		Border(1, p.Edge).Shadow(0, dy, blur, 0, shadow)
+		Border(1, p.Rule.Alpha(0.7)).Shadow(0, 1, 4, 0, shadow.Alpha(0.55))
 }
 
 // moduleHead is a card's header: a title, the hint under it, an optional state
@@ -214,12 +214,12 @@ func quietButton(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
 	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(ControlHeight).Padding(0, Space3).Radius(RadiusControl).
 		Background(ui.Transparent).Border(1, t.Border).
-		TextColor(t.Text).FontSize(TypeCaptionSize).Transition(motionSurface)
+		TextColor(t.Text).FontSize(TypeCaptionSize).Transition(motionPress)
 	if button.Hovered() {
 		button.Background(t.SurfaceHover).BorderColor(t.Text.Alpha(0.22))
 	}
 	if button.Pressed() {
-		button.Scale(0.98, 0.98)
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }
@@ -231,12 +231,12 @@ func secondaryButton(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
 	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(ControlHeightLarge).Padding(0, Space3).Radius(RadiusControl).
 		Background(ui.Transparent).Border(1, t.Border).
-		TextColor(t.Text).FontSize(TypeSmallSize).FontWeight(400).Transition(motionSurface)
+		TextColor(t.Text).FontSize(TypeSmallSize).FontWeight(400).Transition(motionPress)
 	if button.Hovered() {
 		button.Background(t.SurfaceHover).BorderColor(t.Text.Alpha(0.22))
 	}
 	if button.Pressed() {
-		button.Scale(0.98, 0.98)
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }
@@ -251,7 +251,7 @@ func primaryButtonHeight(c *ui.Context, label string, height float32) ui.Element
 	button := ui.PrimaryButton(c, label).Cursor(ui.CursorPointer).Height(height).Radius(RadiusControl).Padding(0, Space4).
 		FontSize(TypeUISize).FontWeight(600).Transition(motionPress)
 	if button.Pressed() {
-		button.Scale(0.98, 0.98)
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }
@@ -260,9 +260,12 @@ func textAction(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
 	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(ControlHeightSmall).Padding(0, Space2).Radius(RadiusTight).
 		Background(ui.Transparent).Border(0, ui.Transparent).TextColor(t.TextMuted).FontSize(TypeCaptionSize).
-		Justify(ui.Start).Transition(motionHover)
+		Justify(ui.Start).Transition(motionPress)
 	if button.Hovered() {
-		button.TextColor(t.Accent)
+		button.Background(t.SurfaceHover).TextColor(t.Accent)
+	}
+	if button.Pressed() {
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }
@@ -278,7 +281,7 @@ func statusPill(c *ui.Context, label string) {
 func statusPillIn(c *ui.Context, label string, color ui.Color) {
 	t := c.Theme()
 	ui.Box(c).Height(24).Padding(0, Space3).Radius(RadiusPill).Background(t.Surface).
-		Border(1, t.Border).Center().Children(func() {
+		Border(1, t.Border).Transition(motionSurface).Center().Children(func() {
 		ui.Text(c, label).FontSize(TypeCaptionSize).TextColor(color).FontFeatures("tnum")
 	})
 }
@@ -290,9 +293,12 @@ func statusPillIn(c *ui.Context, label string, color ui.Color) {
 func headerIconButton(c *ui.Context, glyph *ui.SVG, label string) ui.Element {
 	t := c.Theme()
 	button := clickableBase(c).Label(label).Size(ControlHeight, ControlHeight).Center().
-		Radius(RadiusControl).Background(ui.Transparent).Transition(motionHover).Tooltip(label)
+		Radius(RadiusControl).Background(ui.Transparent).Transition(motionPress).Tooltip(label)
 	if button.Hovered() {
 		button.Background(t.SurfaceHover)
+	}
+	if button.Pressed() {
+		button.Scale(0.95, 0.95)
 	}
 	button.Children(func() {
 		ui.Icon(c, glyph).Size(16, 16).TextColor(t.TextMuted.Alpha(0.75))
@@ -306,9 +312,12 @@ func headerTextButton(c *ui.Context, glyph *ui.SVG, label, text string) ui.Eleme
 	t := c.Theme()
 	button := clickableBase(c).Label(label).Height(ControlHeight).Padding(0, Space2).
 		Gap(Space1).AlignItems(ui.Center).Radius(RadiusControl).
-		Background(ui.Transparent).Transition(motionHover).Tooltip(label)
+		Background(ui.Transparent).Transition(motionPress).Tooltip(label)
 	if button.Hovered() {
 		button.Background(t.SurfaceHover)
+	}
+	if button.Pressed() {
+		button.Scale(0.97, 0.97)
 	}
 	button.Children(func() {
 		ui.Icon(c, glyph).Size(16, 16).TextColor(t.TextMuted.Alpha(0.75))
@@ -321,9 +330,12 @@ func dangerAction(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
 	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(28).Padding(0, Space2).Radius(RadiusTight).
 		Background(ui.Transparent).Border(0, ui.Transparent).TextColor(t.Danger).FontSize(TypeCaptionSize).
-		Transition(motionHover)
+		Transition(motionPress)
 	if button.Hovered() {
-		button.TextColor(t.Danger.Alpha(0.78))
+		button.Background(t.Danger.Alpha(0.10)).TextColor(t.Danger)
+	}
+	if button.Pressed() {
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }
@@ -337,6 +349,9 @@ func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	})
 	if button.Hovered() {
 		button.Background(t.SurfaceHover)
+	}
+	if button.Pressed() {
+		button.Scale(0.94, 0.94)
 	}
 	return button
 }
@@ -362,7 +377,7 @@ func clickableBase(c *ui.Context) ui.Element {
 // checkBox is the app's check box, for the same reason: the native one keeps
 // the arrow cursor even though a click toggles it.
 func checkBox(c *ui.Context, value *bool, label string) ui.Element {
-	return ui.Checkbox(c, value, label).Cursor(ui.CursorPointer)
+	return ui.Checkbox(c, value, label).Cursor(ui.CursorPointer).Transition(motionSwitch)
 }
 
 // keepOneLine holds a variable-length label to one line, so the controls
@@ -433,6 +448,9 @@ func libraryRow(c *ui.Context, entry libraryEntry) ui.Element {
 			entry.Trailing()
 		}
 	})
+	if button.Pressed() {
+		outer.Scale(0.99, 0.99)
+	}
 	return button
 }
 
@@ -474,7 +492,7 @@ var (
 	iconCheck        = icon(`<path d="m5 12.5 4.5 4.5L19 7"/>`)
 	iconCircle       = icon(`<circle cx="12" cy="12" r="8"/>`)
 	iconSliders      = icon(`<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`)
-	iconFolder       = icon(`<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/>`)
+	iconFolder       = icon(`<rect x="4" y="4" width="13" height="16" rx="2"/><path d="M8 9h5M8 13h5M17 8h1.5A1.5 1.5 0 0 1 20 9.5v9A1.5 1.5 0 0 1 18.5 20H9"/>`)
 	iconMore         = icon(`<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>`)
 	iconCopy         = icon(`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>`)
 	iconRefresh      = icon(`<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>`)

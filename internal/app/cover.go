@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -11,13 +12,17 @@ import (
 const maxCoverCacheEntries = 24
 
 // coverImage decodes and caches the base64 PNG/JPEG payload stored on a
-// project. Keyed by SHA-256 so large base64 payloads are not retained as map keys.
+// project. Keyed by SHA-256 (hashed via io.WriteString without copying raw)
+// so large base64 payloads are neither copied per frame nor retained as map keys.
 func (a *App) coverImage(raw string) ui.ImageSource {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil
 	}
-	key := sha256.Sum256([]byte(raw))
+	var key [sha256.Size]byte
+	h := sha256.New()
+	_, _ = io.WriteString(h, raw)
+	h.Sum(key[:0])
 	if source, ok := a.coverCache[key]; ok {
 		return source
 	}

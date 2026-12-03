@@ -227,8 +227,12 @@ func (a *App) startWorldRefresh(s *Session) {
 				return
 			}
 			if processed > 0 {
-				s.Payload.World = world
-				s.SaveNow(a)
+				nextWorld := world
+				summary := fmt.Sprintf("将从正文提取的设定写入世界书（新增 %d 项、更新 %d 项），是否批准？", added, updated)
+				a.requestAgentApproval("world", summary, func() {
+					s.Payload.World = nextWorld
+					s.SaveNow(a)
+				})
 			}
 			a.worldRefreshing = false
 			a.worldRefreshStop = nil

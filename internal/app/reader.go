@@ -37,11 +37,11 @@ func (a *App) readerPage(c *ui.Context, id string) {
 			})
 		}
 		ui.Row(c).Grow(1).FillWidth().Padding(Space3, Space4, 0, Space4).Gap(Space5).
-			Justify(ui.Center).AlignItems(ui.Stretch).Children(func() {
+			AlignItems(ui.Stretch).Children(func() {
 			if !narrow && s.ReaderShowChapters {
 				a.readerChapters(c, s, top, false)
 			}
-			ui.Column(c).Grow(1).MaxWidth(a.readerSurfaceWidth(c)).FillHeight().Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 				a.readerText(c, s, narrow)
 			})
 		})
@@ -211,39 +211,66 @@ func (a *App) readerFooter(c *ui.Context, s *Session, top int, narrow bool) {
 		chapterLabel = chapter.Title
 	}
 	pct := s.ReaderProgressPercent(top)
-	ui.Row(c).FillWidth().Width(a.readerBandWidth(c, narrow)).AlignSelf(ui.Center).
-		Height(ControlHeight).Padding(0, Space5).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, chapterLabel).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).MaxLines(1).Grow(1)
+	bandW := a.readerBandWidth(c, narrow)
+	ui.Column(c).FillWidth().Width(bandW).AlignSelf(ui.Center).Padding(Space2, 0, 0, 0).Children(func() {
 		if !s.ReaderTranslationMode {
-			ui.Text(c, fmt.Sprintf("%d%%", pct)).
-				FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
-		}
-		if len(s.Payload.Chapters) > 0 && !s.ReaderTranslationMode {
-			if textAction(c, "上一章").Clicked() {
-				s.StepReaderChapter(-1, top)
+			trackW := bandW - Space5*2
+			if trackW < 80 {
+				trackW = 80
 			}
-			if textAction(c, "下一章").Clicked() {
-				s.StepReaderChapter(1, top)
+			fillW := trackW * float32(pct) / 100
+			if pct > 0 && fillW < 4 {
+				fillW = 4
 			}
+			ui.Box(c).Width(trackW).Height(2).AlignSelf(ui.Center).Radius(RadiusPill).
+				Background(p.Rule.Alpha(0.5)).Clip().Children(func() {
+				if fillW > 0 {
+					ui.Box(c).Width(fillW).Height(2).Radius(RadiusPill).
+						Background(p.Accent.Alpha(0.85)).Transition(motionSurface)
+				}
+			})
 		}
+		ui.Row(c).FillWidth().
+			Height(ControlHeight).Padding(0, Space5).Gap(Space3).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, chapterLabel).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).MaxLines(1).Grow(1)
+			if !s.ReaderTranslationMode {
+				ui.Text(c, fmt.Sprintf("%d%%", pct)).
+					FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+			}
+			if len(s.Payload.Chapters) > 0 && !s.ReaderTranslationMode {
+				if textAction(c, "上一章").Clicked() {
+					s.StepReaderChapter(-1, top)
+				}
+				if textAction(c, "下一章").Clicked() {
+					s.StepReaderChapter(1, top)
+				}
+			}
+		})
 	})
 }
 
 func (a *App) readerModeTabs(c *ui.Context, s *Session, current int) {
-	t := c.Theme()
-	ui.Row(c).Gap(Space4).AlignItems(ui.Center).Children(func() {
+	p := deskPalette(c.Theme())
+	ui.Row(c).Padding(Space1).Gap(Space1).Radius(RadiusPill).Background(p.Field).
+		Border(1, p.Rule).AlignItems(ui.Center).Children(func() {
 		for index, label := range []string{"阅读", "翻译"} {
 			active := index == current
 			tab := clickableBase(c).Label(label).Role(ui.RoleTab).AccessSelected(active).
-				Height(ControlHeight).Padding(0, Space1).Radius(0).Background(ui.Transparent).Transition(motionPress)
+				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusPill).
+				Background(ui.Transparent).Transition(motionPress)
 			if active {
-				tab.BorderWidth(0, 0, 2, 0).BorderColor(t.Accent)
+				tab.Background(p.Sheet).Shadow(0, 1, 3, 0, p.ShadowControl)
+			} else if tab.Hovered() {
+				tab.Background(p.Hover)
+			}
+			if tab.Pressed() {
+				tab.Scale(0.96, 0.96)
 			}
 			tab.Children(func() {
-				color := t.TextMuted
+				color := p.InkMuted
 				weight := 400
 				if active {
-					color = t.Text
+					color = p.Ink
 					weight = 600
 				}
 				ui.Text(c, label).FontSize(TypeCaptionSize).FontWeight(weight).TextColor(color)
@@ -261,10 +288,11 @@ func (a *App) readerModeTabs(c *ui.Context, s *Session, current int) {
 
 func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 	p := deskPalette(c.Theme())
-	dy, blur, shadow := elevation(p, 1)
+	_, _, shadow := elevation(p, 1)
 	currentChapter := s.ReaderChapterAt(top)
 	column := ui.Column(c).Gap(Space2).Background(p.Sheet).Padding(Space3).
-		Border(1, p.Rule).Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow)
+		Border(1, p.Rule.Alpha(0.7)).Radius(RadiusSheet).Shadow(0, 1, 4, 0, shadow.Alpha(0.55)).
+		Transition(motionOverlay)
 	if compact {
 		column.FillWidth().Height(170)
 	} else {
@@ -314,6 +342,17 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 
 func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
 	p := deskPalette(c.Theme())
+	modeKey := "read"
+	if s.ReaderTranslationMode {
+		modeKey = "translate"
+	}
+	ui.Column(c).Key("reader-mode:" + modeKey).Grow(1).FillHeight().MinHeight(0).
+		Transition(motionTabSwap).Children(func() {
+		a.readerTextBody(c, s, narrow, p)
+	})
+}
+
+func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) {
 	if s.ReaderTranslationMode {
 		translated := s.TranslatedParagraphs()
 		if len(translated) == 0 {

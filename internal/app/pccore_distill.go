@@ -549,13 +549,16 @@ func (a *App) startLocalHeavyDistillation(s *Session) {
 				)
 				return
 			}
-			ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
-			s.SaveNow(a)
-			quotePct := 0.0
-			if patch.Imitation != nil {
-				quotePct = patch.Imitation.QuoteRatio * 100
-			}
-			a.Toast(fmt.Sprintf("重型蒸馏完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", ac, ae, quotePct))
+			summary := fmt.Sprintf("将重型蒸馏结果合入世界书（预计变更 %d 处），是否批准？", len(patch.Characters)+len(patch.PlotEvents))
+			a.requestAgentApproval("world", summary, func() {
+				ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
+				s.SaveNow(a)
+				quotePct := 0.0
+				if patch.Imitation != nil {
+					quotePct = patch.Imitation.QuoteRatio * 100
+				}
+				a.Toast(fmt.Sprintf("重型蒸馏完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", ac, ae, quotePct))
+			})
 		})
 	}()
 }

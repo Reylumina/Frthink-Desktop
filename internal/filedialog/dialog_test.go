@@ -177,3 +177,25 @@ func TestViewReportsAnAcceptedChoice(t *testing.T) {
 		t.Fatalf("accepted = %q", d.Name)
 	}
 }
+
+func TestCreateFolderAndRenameEntry(t *testing.T) {
+	dir := t.TempDir()
+	d := Dialog{Mode: ModeDir, Title: "选择目录"}
+	d.Begin(dir, "")
+
+	if err := d.CreateFolder("小说项目"); err != nil {
+		t.Fatalf("CreateFolder failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "小说项目")); err != nil {
+		t.Fatalf("created folder missing: %v", err)
+	}
+	if err := d.RenameEntry("小说项目", "FrthinkWork"); err != nil {
+		t.Fatalf("RenameEntry failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "FrthinkWork")); err != nil {
+		t.Fatalf("renamed folder missing: %v", err)
+	}
+	if d.Name != "FrthinkWork" {
+		t.Fatalf("expected Name=FrthinkWork, got %q", d.Name)
+	}
+}

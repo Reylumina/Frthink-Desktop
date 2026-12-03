@@ -2,6 +2,7 @@ package installer
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -216,7 +217,15 @@ func TestBrowseOpensNonEmptyDirPicker(t *testing.T) {
 	if in.pickerOpen {
 		t.Fatal("expected picker modal to close after confirm")
 	}
-	if in.TargetDir != parent {
-		t.Fatalf("expected TargetDir %q, got %q", parent, in.TargetDir)
+	if in.TargetDir != child {
+		t.Fatalf("expected TargetDir %q, got %q", child, in.TargetDir)
+	}
+	if _, err := os.Stat(child); err != nil {
+		t.Fatalf("expected auto-created app folder %q: %v", child, err)
+	}
+	// Closing without installing cleans up the empty auto-created folder.
+	in.requestClose()
+	if _, err := os.Stat(child); !os.IsNotExist(err) {
+		t.Fatalf("expected empty auto-created folder %q to be removed on cancel, err=%v", child, err)
 	}
 }

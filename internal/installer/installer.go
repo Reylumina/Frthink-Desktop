@@ -9,12 +9,37 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
 	"frthink/internal/filedialog"
 	"frthink/internal/install"
+)
+
+var (
+	motionPress = ui.ElementTransition{
+		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond, Bounce: 0.16}},
+		Colors:    true,
+		Shadows:   true,
+		Position:  true,
+		Size:      true,
+	}
+	motionHover = ui.ElementTransition{
+		Duration: 120 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Colors:   true,
+	}
+	motionSurface = ui.ElementTransition{
+		Duration: 160 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Colors:   true,
+		Shadows:  true,
+		Position: true,
+		Size:     true,
+	}
 )
 
 // Status is the wizard's step.
@@ -74,8 +99,9 @@ type Installer struct {
 	events <-chan install.Progress
 
 	// picker is the shared folder chooser, opened from the location field.
-	picker     filedialog.Dialog
-	pickerOpen bool
+	picker         filedialog.Dialog
+	pickerOpen     bool
+	createdTempDir string
 }
 
 // New returns a wizard that has not started.
@@ -104,8 +130,43 @@ func launch(path string) error {
 	return cmd.Start()
 }
 
+// cleanupCreatedDir removes an empty app-name directory that was pre-created
+// when previewing a new install location, if installation did not complete.
+func (in *Installer) cleanupCreatedDir() {
+	if in.createdTempDir == "" {
+		return
+	}
+	_ = os.Remove(in.createdTempDir)
+	in.createdTempDir = ""
+}
+
+// applyChosenLocation appends AppName when the chosen folder is not already
+// named AppName, pre-creates the empty folder at the new location, and cleans
+// up any previously pre-created empty folder.
+func (in *Installer) applyChosenLocation(chosen string) {
+	chosen = strings.TrimSpace(chosen)
+	if chosen == "" {
+		return
+	}
+	if in.AppName != "" && !strings.EqualFold(filepath.Base(chosen), in.AppName) {
+		chosen = filepath.Join(chosen, in.AppName)
+	}
+	if in.createdTempDir != chosen {
+		in.cleanupCreatedDir()
+	}
+	if _, err := os.Stat(chosen); os.IsNotExist(err) {
+		if os.MkdirAll(chosen, 0o755) == nil {
+			in.createdTempDir = chosen
+		}
+	}
+	in.TargetDir = chosen
+}
+
 // requestClose ends the wizard, through the window hook when there is one.
 func (in *Installer) requestClose() {
+	if in.Status != StatusDone {
+		in.cleanupCreatedDir()
+	}
 	if in.Close != nil {
 		in.Close()
 		return
@@ -173,6 +234,7 @@ func (in *Installer) Pump() {
 			if p.Phase == install.PhaseDone {
 				in.Status = StatusDone
 				in.Progress = 1
+				in.createdTempDir = ""
 			}
 		default:
 			return
@@ -219,7 +281,7 @@ func (in *Installer) View(c *ui.Context) {
 		case result.Closed:
 			in.pickerOpen = false
 		case result.Accepted:
-			in.TargetDir = result.Path
+			in.applyChosenLocation(result.Path)
 			in.pickerOpen = false
 		}
 	})
@@ -245,11 +307,14 @@ func (in *Installer) subtitle() string {
 }
 
 func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
-	ui.Column(c).FillWidth().Gap(design.Space2).Children(func() {
-		ui.Text(c, "安装位置").FontSize(design.TypeSmallSize).FontWeight(500).TextColor(p.InkMuted)
+	ui.Column(c).FillWidth().Padding(design.Space4).Gap(design.Space3).
+		Background(p.Sheet).Radius(design.RadiusSheet).Border(1, p.Rule.Alpha(0.7)).
+		Transition(motionSurface).Children(func() {
+		ui.Text(c, "安装位置").FontSize(design.TypeSmallSize).FontWeight(600).TextColor(p.Ink)
 		ui.TextInput(c, &in.TargetDir).FillWidth().Height(design.ControlHeightLarge).
-			Radius(design.RadiusControl).Background(p.Field)
-		ui.Row(c).FillWidth().Gap(design.Space2).AlignItems(ui.Center).Children(func() {
+			Padding(0, design.Space3).Radius(design.RadiusControl).Background(p.Field).
+			Border(1, p.Rule).Transition(motionHover)
+		ui.Row(c).FillWidth().Gap(design.Space3).AlignItems(ui.Center).Children(func() {
 			if textAction(c, p, "浏览…").Clicked() {
 				in.picker = filedialog.Dialog{
 					Mode:   filedialog.ModeDir,
@@ -260,17 +325,19 @@ func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
 				in.pickerOpen = true
 			}
 			if textAction(c, p, "恢复默认位置").Clicked() {
+				in.cleanupCreatedDir()
 				in.TargetDir = in.DefaultDir
 			}
 		})
+		if in.StartMenuDir != "" {
+			ui.Box(c).FillWidth().Height(1).Background(p.Rule)
+			ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
+				ui.Switch(c, &in.CreateShortcut).Cursor(ui.CursorPointer)
+				ui.Text(c, "创建开始菜单快捷方式").FontSize(design.TypeSmallSize).
+					LineHeight(design.TypeSmallLine).TextColor(p.Ink)
+			})
+		}
 	})
-	if in.StartMenuDir != "" {
-		ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-			ui.Switch(c, &in.CreateShortcut)
-			ui.Text(c, "创建开始菜单快捷方式").FontSize(design.TypeSmallSize).
-				LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
-		})
-	}
 	ui.Spacer(c).Grow(1)
 	ui.Row(c).FillWidth().Gap(design.Space2).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		if quietButton(c, p, "退出安装").Clicked() {
@@ -349,33 +416,39 @@ func (in *Installer) failedStep(c *ui.Context, p design.Palette) {
 }
 
 func primaryButton(c *ui.Context, label string) ui.Element {
-	button := ui.PrimaryButton(c, label).Height(design.ControlHeightLarge).
+	button := ui.PrimaryButton(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightLarge).
 		Padding(0, design.Space4).Radius(design.RadiusControl).
-		FontSize(design.TypeUISize).FontWeight(600)
+		FontSize(design.TypeUISize).FontWeight(600).Transition(motionPress)
 	if button.Pressed() {
-		button.Scale(0.98, 0.98)
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }
 
 func quietButton(c *ui.Context, p design.Palette, label string) ui.Element {
-	button := ui.Button(c, label).Height(design.ControlHeightLarge).
+	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightLarge).
 		Padding(0, design.Space3).Radius(design.RadiusControl).
 		Background(ui.Transparent).Border(1, p.Rule).TextColor(p.Ink).
-		FontSize(design.TypeSmallSize)
+		FontSize(design.TypeSmallSize).Transition(motionPress)
 	if button.Hovered() {
 		button.Background(p.Hover)
+	}
+	if button.Pressed() {
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }
 
 func textAction(c *ui.Context, p design.Palette, label string) ui.Element {
-	button := ui.Button(c, label).Height(design.ControlHeightSmall).
-		Padding(0, design.Space1).Radius(design.RadiusTight).
+	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightSmall).
+		Padding(0, design.Space2).Radius(design.RadiusTight).
 		Background(ui.Transparent).Border(0, ui.Transparent).
-		TextColor(p.InkMuted).FontSize(design.TypeCaptionSize)
+		TextColor(p.InkMuted).FontSize(design.TypeCaptionSize).Transition(motionPress)
 	if button.Hovered() {
-		button.TextColor(p.Accent)
+		button.Background(p.Hover).TextColor(p.Accent)
+	}
+	if button.Pressed() {
+		button.Scale(0.97, 0.97)
 	}
 	return button
 }

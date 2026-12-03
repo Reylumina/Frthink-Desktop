@@ -19,6 +19,17 @@ func (a *App) visibleProjects(trash bool) []models.Project {
 	return out
 }
 
+// countProjects counts active or trashed books without allocating a slice.
+func (a *App) countProjects(trash bool) int {
+	n := 0
+	for _, project := range a.projects {
+		if project.IsTrashed() == trash {
+			n++
+		}
+	}
+	return n
+}
+
 // Branches returns the siblings of a book, ordered by branch number.
 func (a *App) Branches(project models.Project) []models.Project {
 	root := project.BranchRootID

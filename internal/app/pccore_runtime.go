@@ -30,6 +30,11 @@ func (a *App) initPCCoreAndDiagnostics() {
 		})
 		return open
 	})
+	a.pcCore.SetBodyConflictHandler(func(projectID string, recovery models.BodyRecoveryPoint) {
+		a.Update(func() {
+			a.promptBodyConflictResolution(projectID, recovery)
+		})
+	})
 	if prov := a.settings.ActiveProvider(); prov != nil {
 		a.pcCore.SetModelName(prov.Model)
 	}
@@ -92,21 +97,18 @@ func (a *App) pcCoreCard(c *ui.Context) {
 	}
 
 	moduleCard(c, moduleHead{
-		Title: "PC Core 连接与重型蒸馏",
-		Hint:  "供 Android v0.8.227 通过局域网或 Tailscale 直连本机执行重型蒸馏与正文同步。",
+		Title: "PC Core 联动",
+		State: statusText,
 	}, func() {
-		settingsValueRow(c, "服务状态", statusText)
-		divider(c)
-
 		enabled := a.settings.CoreServerEnabled
-		if compactSwitchRow(c, &enabled, "启用 PC Core HTTP 服务") {
+		if compactSwitchRow(c, &enabled, "启用局域网 / Tailscale 服务") {
 			a.settings.CoreServerEnabled = enabled
 			a.syncPCCoreServer()
 			a.scheduleSettingsSave()
 		}
 		divider(c)
 
-		// Bind mode selector
+		// Bind mode & port side by side on a clean 2-column grid
 		modes := []struct{ key, label string }{
 			{"lan", "局域网 (0.0.0.0)"},
 			{"tailscale", "Tailscale 直连 (100.64.0.0/10)"},
@@ -121,10 +123,24 @@ func (a *App) pcCoreCard(c *ui.Context) {
 			}
 		}
 		choice := currentLabel
-		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "监听模式").FontSize(TypeUISize).TextColor(p.Ink).Grow(1)
-			ui.Column(c).Width(220).Children(func() {
+		ui.Row(c).FillWidth().Gap(PanelGutter).AlignItems(ui.Start).Children(func() {
+			ui.Column(c).Grow(1).Gap(Space1).Children(func() {
+				settingLabel(c, "监听模式")
 				settingSelect(c, &choice, labels)
+			})
+			ui.Column(c).Width(140).Gap(Space1).Children(func() {
+				settingLabel(c, "端口")
+				if a.corePortDraft == "" {
+					a.corePortDraft = strconv.Itoa(a.settings.CoreServerPort)
+				}
+				prevPort := a.corePortDraft
+				settingTextInput(c, &a.corePortDraft, "端口", "8765", false)
+				if a.corePortDraft != prevPort {
+					if v, err := strconv.Atoi(strings.TrimSpace(a.corePortDraft)); err == nil && v > 0 && v <= 65535 {
+						a.settings.CoreServerPort = v
+						a.scheduleSettingsSave()
+					}
+				}
 			})
 		})
 		for _, m := range modes {
@@ -134,23 +150,6 @@ func (a *App) pcCoreCard(c *ui.Context) {
 				a.scheduleSettingsSave()
 			}
 		}
-		divider(c)
-
-		// Port & Token
-		ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "端口").FontSize(TypeUISize).TextColor(p.Ink).Width(80)
-			if a.corePortDraft == "" {
-				a.corePortDraft = strconv.Itoa(a.settings.CoreServerPort)
-			}
-			prevPort := a.corePortDraft
-			settingTextInput(c, &a.corePortDraft, "端口", "8765", false)
-			if a.corePortDraft != prevPort {
-				if v, err := strconv.Atoi(strings.TrimSpace(a.corePortDraft)); err == nil && v > 0 && v <= 65535 {
-					a.settings.CoreServerPort = v
-					a.scheduleSettingsSave()
-				}
-			}
-		})
 
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 			settingLabel(c, "设备令牌（至少 32 位）")
@@ -216,10 +215,8 @@ func (a *App) diagnosticsCard(c *ui.Context) {
 	}
 	moduleCard(c, moduleHead{
 		Title: "任务诊断",
-		Hint:  "记录生成、蒸馏与同步阶段耗时与错误，可导出 Frthink-任务诊断.json。",
+		State: fmt.Sprintf("%d 条", count),
 	}, func() {
-		settingsValueRow(c, "已记录事件", fmt.Sprintf("%d 条", count))
-		divider(c)
 		ui.Row(c).FillWidth().Gap(Space2).Children(func() {
 			if secondaryButton(c, "导出诊断报告").Clicked() {
 				a.exportDiagnosticsReport()

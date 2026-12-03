@@ -58,20 +58,23 @@ func validWorldSection(section string) bool {
 	return false
 }
 
-// worldSectionBody renders the section the tabs chose.
+// worldSectionBody renders the section the tabs chose with a keyed spring swap.
 func (a *App) worldSectionBody(c *ui.Context, s *Session) {
-	switch a.worldSection {
-	case "人物卡":
-		a.worldCharacters(c, s)
-	case "事件卡":
-		a.worldEvents(c, s)
-	case "世界书":
-		a.worldEntries(c, s)
-	case "模板与规则":
-		a.worldStyle(c, s)
-	default:
-		a.worldSetting(c, s)
-	}
+	ui.Column(c).Key("world-tab:" + a.worldSection).Grow(1).FillHeight().MinHeight(0).
+		Transition(motionTabSwap).Children(func() {
+		switch a.worldSection {
+		case "人物卡":
+			a.worldCharacters(c, s)
+		case "事件卡":
+			a.worldEvents(c, s)
+		case "世界书":
+			a.worldEntries(c, s)
+		case "模板与规则":
+			a.worldStyle(c, s)
+		default:
+			a.worldSetting(c, s)
+		}
+	})
 }
 
 // worldHeader is one layout for both widths. The sections are tabs rather than
@@ -120,18 +123,21 @@ func (a *App) worldTabs(c *ui.Context, narrow bool) {
 	if narrow {
 		size = TypeCaptionSize
 	}
-	dy, blur, shadow := elevation(p, 1)
-	ui.Row(c).Padding(3).Gap(Space1).AlignItems(ui.Center).Wrap().
-		Background(p.Field).Border(1, p.Rule).Radius(RadiusControl).Children(func() {
+	_, _, shadow := elevation(p, 1)
+	ui.Row(c).Padding(Space1).Gap(Space1).AlignItems(ui.Center).Wrap().
+		Background(p.Field).Border(1, p.Rule).Radius(RadiusSheet).Children(func() {
 		for _, section := range worldSections {
 			active := section == a.worldSection
 			tab := clickableBase(c).Label(section).Role(ui.RoleTab).AccessSelected(active).
-				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusTight).
-				Background(ui.Transparent).Border(1, ui.Transparent).Transition(motionHover)
+				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusControl).
+				Background(ui.Transparent).Border(1, ui.Transparent).Transition(motionPress)
 			if active {
-				tab.Background(p.Sheet).BorderColor(p.Edge).Shadow(0, dy, blur, 0, shadow)
+				tab.Background(p.Sheet).BorderColor(p.Rule.Alpha(0.7)).Shadow(0, 1, 3, 0, shadow.Alpha(0.55))
 			} else if tab.Hovered() {
 				tab.Background(p.Hover)
+			}
+			if tab.Pressed() {
+				tab.Scale(0.97, 0.97)
 			}
 			tab.Children(func() {
 				color := p.InkMuted

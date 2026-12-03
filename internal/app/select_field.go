@@ -28,7 +28,7 @@ func selectField[T comparable](c *ui.Context, selected *T, options []T, label fu
 	parts := ui.SelectBase(c, selected)
 	trigger := parts.Trigger.Height(height).Padding(0, Space3).Radius(RadiusControl).
 		Background(fieldColor(t)).Border(1, t.Border).Justify(ui.Start).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer)
+		Cursor(ui.CursorPointer).Transition(motionHover)
 	if width > 0 {
 		trigger.Width(width)
 	} else {
@@ -38,7 +38,7 @@ func selectField[T comparable](c *ui.Context, selected *T, options []T, label fu
 		trigger.BorderColor(t.Text.Alpha(0.28))
 	}
 	if trigger.Focused() {
-		trigger.BorderColor(t.Accent)
+		trigger.BorderColor(t.Accent).Shadow(0, 0, 0, 3, t.Accent.Alpha(0.14))
 	}
 	trigger.Children(func() {
 		ui.Text(c, label(*selected)).FontSize(TypeUISize).TextColor(p.Ink).MaxLines(1).Grow(1)
@@ -47,11 +47,11 @@ func selectField[T comparable](c *ui.Context, selected *T, options []T, label fu
 	parts.Popup(func(panel ui.Element) {
 		dy, blur, shadow := elevation(p, 2)
 		panel.Padding(Space1).Background(p.Sheet).Border(1, p.Rule).
-			Radius(RadiusControl).Shadow(0, dy, blur, 0, shadow)
+			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Transition(motionOverlay)
 		ui.Column(c).Gap(1).Children(func() {
 			for _, option := range options {
 				item := parts.Item(option).Height(28).Padding(0, Space2).
-					Radius(RadiusTight).Justify(ui.Start).AlignItems(ui.Center)
+					Radius(RadiusControl).Justify(ui.Start).AlignItems(ui.Center).Transition(motionHover)
 				if width > 0 {
 					item.Width(width - 2*Space1)
 				}

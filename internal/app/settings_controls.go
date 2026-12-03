@@ -17,7 +17,8 @@ func settingTextInput(c *ui.Context, value *string, label, placeholder string, p
 	t := c.Theme()
 	input := ui.TextInput(c, value).Label(label).Placeholder(placeholder).
 		FillWidth().Height(ControlHeightComfort).Padding(0, Space3).Radius(RadiusControl).
-		Background(fieldColor(t)).Border(1, t.Border).FontSize(TypeUISize).FontWeight(400)
+		Background(fieldColor(t)).Border(1, t.Border).FontSize(TypeUISize).FontWeight(400).
+		Transition(motionHover)
 	if password {
 		input.Password()
 	}
@@ -25,7 +26,7 @@ func settingTextInput(c *ui.Context, value *string, label, placeholder string, p
 		input.BorderColor(t.Text.Alpha(0.28))
 	}
 	if input.Focused() {
-		input.BorderColor(t.Accent)
+		input.BorderColor(t.Accent).Shadow(0, 0, 0, 3, t.Accent.Alpha(0.14))
 	}
 }
 
@@ -107,7 +108,7 @@ func notchSlider(c *ui.Context, value *float64, lo, hi, step float64) {
 func settingSwitch(c *ui.Context, on *bool, label string) ui.Element {
 	t := c.Theme()
 	row := clickableBase(c).Label(label).Role(ui.RoleSwitch).AccessSelected(*on).
-		FillWidth().Height(ControlHeightComfort).Padding(0, 0).Radius(RadiusTight).Transition(motionSurface)
+		FillWidth().Height(ControlHeightComfort).Padding(0, 0).Radius(RadiusTight).Transition(motionSwitch)
 	if row.Hovered() {
 		row.Background(t.SurfaceHover)
 	}
@@ -126,7 +127,7 @@ func settingSwitch(c *ui.Context, on *bool, label string) ui.Element {
 // semantics as the settings switch.
 func compactSwitch(c *ui.Context, on *bool, label string) ui.Element {
 	button := clickableBase(c).Label(label).Role(ui.RoleSwitch).AccessSelected(*on).
-		Size(38, 28).Center().Radius(RadiusTight).Background(ui.Transparent).Transition(motionSurface)
+		Size(38, 28).Center().Radius(RadiusTight).Background(ui.Transparent).Transition(motionSwitch)
 	if button.Hovered() {
 		button.Background(c.Theme().SurfaceHover)
 	}
@@ -155,7 +156,7 @@ func inkSwitchFace(c *ui.Context, on, pressed, hovered bool) {
 		track.BorderColor(t.Text.Alpha(0.28))
 	}
 	track.Children(func() {
-		knob := ui.Box(c).Size(14, 14).Radius(RadiusTight).Background(t.Surface).
+		knob := ui.Box(c).Size(14, 14).Radius(RadiusPill).Background(t.Surface).
 			Shadow(0, 1, 2, 0, deskPalette(t).ShadowControl).Transition(motionSwitch)
 		if hovered {
 			knob.Shadow(0, 0, 0, 3, t.Accent.Alpha(0.14))

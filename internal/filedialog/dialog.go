@@ -67,6 +67,11 @@ type Dialog struct {
 	// accepted holds a choice made inside a row (a double click on a file);
 	// View reports it at the end of the frame.
 	accepted string
+
+	newFolderOpen bool
+	newFolderName string
+	renameTarget  string
+	renameDraft   string
 }
 
 type entry struct {
@@ -207,6 +212,57 @@ func (d *Dialog) Confirm() (string, bool) {
 	return path, true
 }
 
+// CreateFolder creates a subfolder under the current directory and reloads.
+func (d *Dialog) CreateFolder(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		d.Err = "请输入有效的文件夹名称"
+		return os.ErrInvalid
+	}
+	target := filepath.Join(d.Dir, name)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		d.Err = "创建文件夹失败：" + err.Error()
+		return err
+	}
+	d.Err = ""
+	d.newFolderOpen = false
+	d.newFolderName = ""
+	d.Reload()
+	d.Name = name
+	return nil
+}
+
+// RenameEntry renames an existing file or folder inside the current directory.
+func (d *Dialog) RenameEntry(oldName, newName string) error {
+	oldName = strings.TrimSpace(oldName)
+	newName = strings.TrimSpace(newName)
+	if oldName == "" || newName == "" || newName == "." || newName == ".." || strings.ContainsAny(newName, `/\`) {
+		d.Err = "请输入有效的新名称"
+		return os.ErrInvalid
+	}
+	if oldName == newName {
+		d.renameTarget = ""
+		d.renameDraft = ""
+		return nil
+	}
+	oldPath := filepath.Join(d.Dir, oldName)
+	newPath := filepath.Join(d.Dir, newName)
+	if _, err := os.Stat(newPath); err == nil {
+		d.Err = "同名文件或文件夹已存在"
+		return os.ErrExist
+	}
+	if err := os.Rename(oldPath, newPath); err != nil {
+		d.Err = "重命名失败：" + err.Error()
+		return err
+	}
+	d.Err = ""
+	d.renameTarget = ""
+	d.renameDraft = ""
+	d.Reload()
+	d.Name = newName
+	return nil
+}
+
 // HasAnyExtension reports whether name ends with one of exts, case-insensitively.
 func HasAnyExtension(name string, exts []string) bool {
 	lower := strings.ToLower(name)
@@ -324,23 +380,25 @@ func (d *Dialog) placeColumn(c *ui.Context, p design.Palette, narrow bool) {
 	if narrow {
 		width = 104
 	}
-	ui.Column(c).Width(width).Gap(2).Children(func() {
-		for _, place := range d.Places {
-			active := place.Path == d.Dir
-			row := ui.ButtonBase(c).Label(place.Label).FillWidth().Height(design.ControlHeightSmall).
-				Padding(0, design.Space2).Gap(design.Space1).Radius(design.RadiusTight).
-				Justify(ui.Start).Transition(transitionHover)
-			if active {
-				row.Background(p.Hover)
+	ui.Scroll(c).Width(width).FillHeight().MinHeight(0).Scrollbars(false).Children(func() {
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			for _, place := range d.Places {
+				active := place.Path == d.Dir
+				row := ui.ButtonBase(c).Label(place.Label).FillWidth().Height(design.ControlHeightSmall).
+					Padding(0, design.Space2).Gap(design.Space1).Radius(design.RadiusTight).
+					Cursor(ui.CursorPointer).Justify(ui.Start).Transition(transitionHover)
+				if active {
+					row.Background(p.Hover)
+				}
+				row.Children(func() {
+					ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.InkTertiary)
+					ui.Text(c, place.Label).FontSize(design.TypeCaptionSize).TextColor(p.Ink).MaxLines(1)
+				})
+				if row.Clicked() {
+					d.Navigate(place.Path)
+				}
 			}
-			row.Children(func() {
-				ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.InkTertiary)
-				ui.Text(c, place.Label).FontSize(design.TypeCaptionSize).TextColor(p.Ink).MaxLines(1)
-			})
-			if row.Clicked() {
-				d.Navigate(place.Path)
-			}
-		}
+		})
 	})
 }
 
@@ -355,7 +413,45 @@ func (d *Dialog) listColumn(c *ui.Context, p design.Palette) {
 			}
 			ui.Text(c, d.Dir).FontSize(design.TypeCaptionSize).TextColor(p.InkTertiary).
 				MaxLines(1).Grow(1)
+			if quietButton(c, p, "新建文件夹").Clicked() {
+				d.newFolderOpen = !d.newFolderOpen
+				d.renameTarget = ""
+				if d.newFolderOpen && d.newFolderName == "" {
+					d.newFolderName = "新建文件夹"
+				}
+			}
+			if d.Name != "" && !strings.ContainsAny(d.Name, `/\`) {
+				if quietButton(c, p, "重命名").Clicked() {
+					d.renameTarget = d.Name
+					d.renameDraft = d.Name
+					d.newFolderOpen = false
+				}
+			}
 		})
+		if d.newFolderOpen {
+			ui.Row(c).FillWidth().Gap(design.Space2).AlignItems(ui.Center).Children(func() {
+				ui.TextInput(c, &d.newFolderName).Placeholder("新文件夹名称").Grow(1).
+					OnSubmit(func() { _ = d.CreateFolder(d.newFolderName) })
+				if primaryButton(c, "创建").Clicked() {
+					_ = d.CreateFolder(d.newFolderName)
+				}
+				if quietButton(c, p, "取消").Clicked() {
+					d.newFolderOpen = false
+				}
+			})
+		}
+		if d.renameTarget != "" {
+			ui.Row(c).FillWidth().Gap(design.Space2).AlignItems(ui.Center).Children(func() {
+				ui.TextInput(c, &d.renameDraft).Placeholder("新名称").Grow(1).
+					OnSubmit(func() { _ = d.RenameEntry(d.renameTarget, d.renameDraft) })
+				if primaryButton(c, "确定").Clicked() {
+					_ = d.RenameEntry(d.renameTarget, d.renameDraft)
+				}
+				if quietButton(c, p, "取消").Clicked() {
+					d.renameTarget = ""
+				}
+			})
+		}
 		ui.Scroll(c).Grow(1).MinHeight(0).KeepScrollbars(true).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
 				if len(d.entries) == 0 && d.Err == "" {

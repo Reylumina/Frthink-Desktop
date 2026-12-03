@@ -200,9 +200,12 @@ type App struct {
 // New loads settings and the shelf. The window is attached later, once
 // MyGo has one.
 func New(st *store.Store) *App {
+	router := ui.NewRouter("/library")
+	router.Transition = ui.TransitionMatch
+	router.Animation = &ui.Smooth
 	a := &App{
 		store:        st,
-		router:       ui.NewRouter("/library"),
+		router:       router,
 		apiKeys:      map[string]string{},
 		coverCache:   map[[32]byte]ui.ImageSource{},
 		worldSection: "故事设定",

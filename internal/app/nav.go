@@ -67,6 +67,9 @@ func (a *App) navIcon(c *ui.Context, glyph *ui.SVG, label, path string) {
 	} else if item.Hovered() {
 		item.Background(t.SurfaceHover)
 	}
+	if item.Pressed() {
+		item.Scale(0.96, 0.96)
+	}
 	item.Children(func() {
 		color := t.TextMuted
 		if active {
@@ -98,6 +101,9 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 		item.Background(p.Selected)
 	} else if item.Hovered() {
 		item.Background(p.Hover)
+	}
+	if item.Pressed() {
+		item.Scale(0.985, 0.985)
 	}
 	item.Children(func() {
 		iconColor := p.InkMuted

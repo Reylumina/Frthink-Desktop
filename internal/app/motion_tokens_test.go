@@ -19,7 +19,8 @@ var transitionArg = regexp.MustCompile(`Transition\(([^()]*)\)`)
 func TestMotionComesFromTheTokens(t *testing.T) {
 	allowed := map[string]bool{
 		"motionHover": true, "motionPress": true, "motionSurface": true,
-		"motionSwitch": true, "motionOverlay": true, "springPanel": true, "springSheet": true,
+		"motionSwitch": true, "motionOverlay": true, "motionTabSwap": true,
+		"springPanel": true, "springSheet": true,
 	}
 	durationFree := map[string]bool{"tokens.go": true, "settings_save.go": true}
 	entries, err := os.ReadDir(".")

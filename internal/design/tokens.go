@@ -31,11 +31,11 @@ const (
 // surface rounds consistently.
 const (
 	RadiusMark    float32 = 4   // tiny marks: 18 pt icons, inline chips, keycaps
-	RadiusTight   float32 = 6   // chips, inline badges, 28 pt controls
-	RadiusControl float32 = 8   // buttons, inputs, rail items
-	RadiusSheet   float32 = 12  // cards, panels, popovers
-	RadiusWindow  float32 = 16  // the app-drawn outer frame, outside every panel
-	RadiusPill    float32 = 999 // switch tracks, avatars, circles
+	RadiusTight   float32 = 8   // 28-32 pt compact buttons, icon buttons, menu items
+	RadiusControl float32 = 12  // 36-40 pt buttons, inputs, select triggers, rail items
+	RadiusSheet   float32 = 16  // cards, panels, popovers, modals
+	RadiusWindow  float32 = 20  // the app-drawn outer frame, outside every panel
+	RadiusPill    float32 = 999 // switch tracks, segmented pills, avatars, circles
 )
 
 // Control metrics. Heights follow the 4 pt grid so a page cannot invent its own.

@@ -183,6 +183,13 @@ func (a *App) switchSettingsTab(tab settingsTab) {
 // scroll; the appearance tab shows its preview beside the controls when there is
 // room and below them when there is not.
 func (a *App) settingsBody(c *ui.Context, tab settingsTab, narrow bool) {
+	ui.Column(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Grow(1).FillWidth().MinHeight(0).
+		Transition(motionTabSwap).Children(func() {
+		a.settingsBodyContent(c, tab, narrow)
+	})
+}
+
+func (a *App) settingsBodyContent(c *ui.Context, tab settingsTab, narrow bool) {
 	switch tab {
 	case settingsTabWriting:
 		a.settingsWritingBody(c)
@@ -221,7 +228,7 @@ func (a *App) settingsBody(c *ui.Context, tab settingsTab, narrow bool) {
 		// Wrapping them in a third surface produced a sheet, a rule and a second sheet
 		// before the eye reached the fields.
 		content := ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(Space4, Space2, Space5, Space2).Gap(Space5).Children(func() {
+			ui.Column(c).FillWidth().Padding(Space4, 0, Space5, 0).Gap(Space5).Children(func() {
 				a.providerCurrentCard(c)
 				a.providerEditor(c)
 				a.taskModelsCard(c)
@@ -316,8 +323,8 @@ func (a *App) settingsTabs(c *ui.Context, activeTab settingsTab) {
 		for i, label := range settingsTabLabels {
 			active := i == index
 			tab := clickableBase(c).Label(label).Role(ui.RoleTab).AccessSelected(active).
-				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusControl).
-				Background(ui.Transparent).Transition(motionSurface)
+				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusPill).
+				Background(ui.Transparent).Transition(motionPress)
 			if active {
 				tab.Background(deskPalette(theme).Selected)
 			} else if tab.Hovered() {
@@ -497,8 +504,8 @@ func (a *App) themeSwatchStrip(c *ui.Context) {
 			pal := design.PaletteFor(name, dark)
 			selected := name == activeName
 			pill := clickableBase(c).Label(design.ThemeLabel(name)).Height(ControlHeight).
-				Padding(0, Space3).Gap(Space2).AlignItems(ui.Center).Radius(RadiusControl).
-				Border(1, p.Rule).Transition(motionSurface).AccessSelected(selected)
+				Padding(0, Space3).Gap(Space2).AlignItems(ui.Center).Radius(RadiusPill).
+				Border(1, p.Rule).Transition(motionPress).AccessSelected(selected)
 			if selected {
 				pill.Background(p.Selected).BorderColor(p.Accent)
 			} else if pill.Hovered() {

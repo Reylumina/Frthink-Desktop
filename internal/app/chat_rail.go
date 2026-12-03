@@ -55,6 +55,17 @@ type chatTurn struct {
 	preview string
 }
 
+// chatTurnCount counts author turns without allocating preview strings.
+func chatTurnCount(s *Session) int {
+	n := 0
+	for i := range s.Payload.Messages {
+		if s.Payload.Messages[i].Role == models.RoleUser {
+			n++
+		}
+	}
+	return n
+}
+
 // chatTurns lists the author's turns in order.
 func chatTurns(s *Session) []chatTurn {
 	turns := make([]chatTurn, 0, len(s.Payload.Messages)/2+1)
@@ -218,7 +229,8 @@ func (a *App) chatRail(c *ui.Context, s *Session, p palette) {
 // press started on, wherever the pointer goes, which is what makes scrubbing
 // across sibling nodes possible.
 func (a *App) chatRailNode(c *ui.Context, s *Session, p palette, turns []chatTurn,
-	i, active int, node float32) bool {
+	i, active int, node float32,
+) bool {
 	turn := turns[i]
 	cell := clickableBase(c).Label(turn.preview).FillWidth().Grow(1).
 		MinWidth(chatRailHitWidth).Justify(ui.Center).AlignItems(ui.End).

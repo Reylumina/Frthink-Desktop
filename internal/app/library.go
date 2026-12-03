@@ -15,7 +15,10 @@ import (
 func (a *App) library(c *ui.Context) {
 	theme := c.Theme()
 	projects := a.visibleProjects(a.showTrash)
-	trashCount := len(a.visibleProjects(true))
+	trashCount := len(projects)
+	if !a.showTrash {
+		trashCount = a.countProjects(true)
+	}
 	title := "书架"
 	if a.showTrash {
 		title = "回收站"
@@ -240,16 +243,20 @@ func filterShelfProjects(projects []models.Project, query string) []models.Proje
 func (a *App) libraryCard(c *ui.Context, project models.Project) {
 	p := deskPalette(c.Theme())
 	dy, blur, shadow := elevation(p, 1)
+	rim := p.Sheet.Mix(ui.Hex("#FFFFFF"), 0.25)
 	// The card is a button so one click opens the book: a row click only reports
 	// inside a list, and a shelf is not a list.
 	card := clickableBase(c).Label(project.Title).Width(shelfCardWidth).
 		Padding(Space3).Gap(Space3).Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).
-		Shadow(0, dy, blur, 0, shadow).Transition(motionSurface)
+		InsetShadow(0, 1, 0, 0, rim).Shadow(0, dy, blur, 0, shadow).Transition(motionSurface)
 	a.libraryContextMenu(card, project)
 	hovered := card.Hovered()
 	if hovered {
 		dy2, blur2, shadow2 := elevation(p, 2)
 		card.BorderColor(p.Accent.Alpha(0.45)).Shadow(0, dy2, blur2, 0, shadow2).Translate(0, -3)
+	}
+	if card.Pressed() {
+		card.Scale(0.98, 0.98)
 	}
 	card.Children(func() {
 		// The card stacks the cover over the title. The old layout kept the button's row
@@ -260,7 +267,7 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 				if hovered {
 					ui.Box(c).Absolute().Right(Space2).Bottom(Space2).
 						Padding(2, Space2).Radius(RadiusPill).Background(p.Sheet.Alpha(0.92)).
-						Border(1, p.Rule).Children(func() {
+						Border(1, p.Rule).Transition(motionOverlay).Children(func() {
 						ui.Text(c, "继续写").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.Accent)
 					})
 				}
@@ -359,7 +366,7 @@ func (a *App) bookCoverWithCaption(c *ui.Context, project models.Project, width,
 	from, to := design.CoverGradient(project.ID)
 	spine := max(4, width*0.06)
 	ui.Box(c).Width(width).Height(height).Radius(RadiusTight).Gradient(to, from, 155).
-		Border(1, design.CoverEdge).Clip().Children(func() {
+		Border(1, design.CoverEdge).InsetShadow(0, 1, 0, 0, design.CoverEdge).Clip().Children(func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(spine).Background(design.CoverSpine)
 		ui.Box(c).Absolute().Left(spine).Top(0).Bottom(0).Width(1).Background(design.CoverCrease)
 		ui.Column(c).Fill().Padding(Space2, Space2).Justify(ui.SpaceBetween).Children(func() {

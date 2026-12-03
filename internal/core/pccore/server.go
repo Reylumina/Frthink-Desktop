@@ -90,14 +90,15 @@ type Server struct {
 	appVersion  string
 	distillFn   DistillChunkFunc
 
-	mu            sync.RWMutex
-	bodySyncMu    sync.Mutex
-	isProjectOpen func(projectID string) bool
-	token         string
-	modelName     string
-	server        *http.Server
-	listenAddr    string
-	running       bool
+	mu             sync.RWMutex
+	bodySyncMu     sync.Mutex
+	isProjectOpen  func(projectID string) bool
+	onBodyConflict func(projectID string, recovery models.BodyRecoveryPoint)
+	token          string
+	modelName      string
+	server         *http.Server
+	listenAddr     string
+	running        bool
 
 	sources   map[string]storedSource
 	jobs      map[string]models.DistillationJob
@@ -135,6 +136,14 @@ func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, d
 func (s *Server) SetProjectOpenCheck(fn func(projectID string) bool) {
 	s.mu.Lock()
 	s.isProjectOpen = fn
+	s.mu.Unlock()
+}
+
+// SetBodyConflictHandler registers a callback invoked when a remote body-sync
+// operation detects a version conflict and produces a BodyRecoveryPoint.
+func (s *Server) SetBodyConflictHandler(fn func(projectID string, recovery models.BodyRecoveryPoint)) {
+	s.mu.Lock()
+	s.onBodyConflict = fn
 	s.mu.Unlock()
 }
 
@@ -824,6 +833,12 @@ func (s *Server) handleBodySyncOperations(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if recovery != nil {
+		s.mu.RLock()
+		handler := s.onBodyConflict
+		s.mu.RUnlock()
+		if handler != nil {
+			handler(projectID, *recovery)
+		}
 		writeJSON(w, http.StatusConflict, models.BodySyncSession{
 			CoreIdentity:   "frthink-pc-core",
 			ProjectID:      projectID,

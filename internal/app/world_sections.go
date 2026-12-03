@@ -39,19 +39,24 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 					{"事件卡", strconv.Itoa(len(world.Events)) + " 张", "事件卡"},
 					{"模板与规则", rulesStatus, "模板与规则"},
 				} {
-					dy, blur, shadow := elevation(p, 1)
+					_, _, shadow := elevation(p, 1)
+					rim := p.Sheet.Mix(ui.Hex("#FFFFFF"), 0.25)
 					btn := clickableBase(c).Label(tile.label).Grow(1).MinWidth(140).Padding(Space3, Space4).
 						Gap(Space1).Radius(RadiusSheet).Background(p.Sheet).
-						Border(1, p.Rule).Shadow(0, dy, blur, 0, shadow).Transition(motionPress)
+						Border(1, p.Rule.Alpha(0.75)).InsetShadow(0, 1, 0, 0, rim).
+						Shadow(0, 1, 4, 0, shadow.Alpha(0.55)).Transition(motionPress)
 					if btn.Hovered() {
-						btn.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+						dy2, blur2, shadow2 := elevation(p, 2)
+						btn.Background(p.Hover).BorderColor(p.Accent.Alpha(0.45)).
+							Shadow(0, dy2, blur2, 0, shadow2).Translate(0, -2)
 					}
 					if btn.Pressed() {
-						btn.Scale(0.98, 0.98)
+						btn.Scale(0.97, 0.97)
 					}
 					btn.Children(func() {
 						ui.Column(c).FillWidth().Gap(Space1).Children(func() {
-							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+							ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+								ui.Box(c).Size(6, 6).Radius(RadiusPill).Background(p.Accent.Alpha(0.72))
 								ui.Text(c, tile.label).FontSize(TypeCaptionSize).TextColor(p.InkMuted).Grow(1).MaxLines(1)
 								ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(p.InkTertiary)
 							})
@@ -86,25 +91,38 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 						enabledEntries++
 					}
 				}
-				ui.Row(c).FillWidth().Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
-					shelfStatPill(c, p, "正文 "+formatCount(s.WordCount)+" 字")
-					shelfStatPill(c, p, "已启用人物 "+strconv.Itoa(enabledChars)+" 张")
-					shelfStatPill(c, p, "已启用世界书 "+strconv.Itoa(enabledEntries)+" 条")
-				})
-				ui.Row(c).FillWidth().Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
-					if !a.worldRefreshing {
-						if primaryButton(c, "从正文提取设定").Clicked() {
-							a.startWorldRefresh(s)
+				renderStats := func() {
+					ui.Row(c).Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
+						shelfStatPill(c, p, "正文 "+formatCount(s.WordCount)+" 字")
+						shelfStatPill(c, p, "已启用人物 "+strconv.Itoa(enabledChars)+" 张")
+						shelfStatPill(c, p, "已启用世界书 "+strconv.Itoa(enabledEntries)+" 条")
+					})
+				}
+				renderActions := func() {
+					ui.Row(c).Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
+						if !a.worldRefreshing {
+							if primaryButton(c, "从正文提取设定").Clicked() {
+								a.startWorldRefresh(s)
+							}
 						}
-					}
-					toggleLabel := "展开基础设定与大纲"
-					if a.worldOverviewExpanded {
-						toggleLabel = "收起基础设定与大纲"
-					}
-					if secondaryButton(c, toggleLabel).Clicked() {
-						a.worldOverviewExpanded = !a.worldOverviewExpanded
-					}
-				})
+						toggleLabel := "展开基础设定与大纲"
+						if a.worldOverviewExpanded {
+							toggleLabel = "收起基础设定与大纲"
+						}
+						if secondaryButton(c, toggleLabel).Clicked() {
+							a.worldOverviewExpanded = !a.worldOverviewExpanded
+						}
+					})
+				}
+				if wide {
+					ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Children(renderStats)
+						renderActions()
+					})
+				} else {
+					renderStats()
+					renderActions()
+				}
 			})
 
 			moduleCard(c, moduleHead{
@@ -230,7 +248,7 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 						moduleCard(c, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, func() {
-							a.worldArea(c, s, "模板", &world.StyleTemplate, 160)
+							a.worldAreaField(c, s, "仿写模板", &world.StyleTemplate, 160, false)
 						})
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -239,14 +257,14 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 								a.startWorldRefresh(s)
 							}
 						}}, func() {
-							a.worldAreaField(c, s, "文风笔记", &world.StyleNotes, 196, false)
+							a.worldAreaField(c, s, "文风笔记", &world.StyleNotes, 160, false)
 						})
 					})
 				})
 				return
 			}
 			moduleCard(c, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, func() {
-				a.worldArea(c, s, "模板", &world.StyleTemplate, 160)
+				a.worldAreaField(c, s, "仿写模板", &world.StyleTemplate, 160, false)
 			})
 			a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "手动改过的版本会留下旧稿。"}, &world.StyleNotes, 100)
 		})
@@ -312,7 +330,12 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 	p := deskPalette(theme)
 	world := &s.Payload.World
 	a.clampIndex(&a.worldCharacter, len(world.Characters))
-	ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+	narrow := isNarrow(c) || a.pageWidth(c) < 760
+	pane := ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch)
+	if narrow {
+		pane = ui.Column(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4)
+	}
+	pane.Children(func() {
 		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
 			title: "人物卡", hint: "只带上勾选的人物。", refreshLabel: "刷新", searchHint: "搜索姓名或别称",
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
@@ -341,13 +364,8 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0)).Children(func() {
 			ui.Column(c).Padding(Space2, Space2, Space6, Space2).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldCharacter < 0 || a.worldCharacter >= len(world.Characters) {
-					moduleCard(c, moduleHead{Title: "尚未选择人物卡", State: "空", Actions: func() {
-						if quietButton(c, "从正文提取设定").Clicked() {
-							a.startWorldRefresh(s)
-						}
-					}}, func() {
-						ui.Text(c, "在左侧输入姓名新建人物，或直接从正文提取人物设定。").
-							FontSize(TypeSmallSize).TextColor(p.InkMuted)
+					a.worldEmptyState(c, iconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
+						a.startWorldRefresh(s)
 					})
 					return
 				}
@@ -477,7 +495,12 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 	p := deskPalette(theme)
 	world := &s.Payload.World
 	a.clampIndex(&a.worldEvent, len(world.Events))
-	ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+	narrow := isNarrow(c) || a.pageWidth(c) < 760
+	pane := ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch)
+	if narrow {
+		pane = ui.Column(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4)
+	}
+	pane.Children(func() {
 		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
 			title: "事件卡", hint: "事件会按顺序接进大纲。", refreshLabel: "抽取", searchHint: "搜索事件或人物",
 			createPlaceholder: "新事件标题", createAction: "新建事件", createFallback: "新事件",
@@ -495,13 +518,8 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0)).Children(func() {
 			ui.Column(c).Padding(Space2, Space2, Space6, Space2).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldEvent < 0 || a.worldEvent >= len(world.Events) {
-					moduleCard(c, moduleHead{Title: "尚未选择事件卡", State: "空", Actions: func() {
-						if quietButton(c, "重型蒸馏").Clicked() {
-							a.startLocalHeavyDistillation(s)
-						}
-					}}, func() {
-						ui.Text(c, "在左侧输入标题新建事件，或使用重型蒸馏从正文自动抽取。").
-							FontSize(TypeSmallSize).TextColor(p.InkMuted)
+					a.worldEmptyState(c, iconSpark, "尚未选择事件卡", "在左侧输入标题新建事件，或使用重型蒸馏从正文抽取。", "重型蒸馏", func() {
+						a.startLocalHeavyDistillation(s)
 					})
 					return
 				}
@@ -545,7 +563,12 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 		}
 	}
 	a.clampIndex(&a.worldWorldbook, len(world.WorldbookEntries))
-	ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch).Children(func() {
+	narrow := isNarrow(c) || a.pageWidth(c) < 760
+	pane := ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch)
+	if narrow {
+		pane = ui.Column(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4)
+	}
+	pane.Children(func() {
 		modulePane(c, moduleHead{Title: "世界书", Hint: "常驻条目每轮带上，关键词条目在正文出现时触发。"}, func() {
 			ui.SearchField(c, &a.worldBookQuery).Placeholder("搜索世界书").FillWidth()
 			a.worldWorldbookList.Selected = nil
@@ -575,10 +598,7 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0)).Children(func() {
 			ui.Column(c).Padding(Space2, Space2, Space6, Space2).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldWorldbook < 0 || a.worldWorldbook >= len(world.WorldbookEntries) {
-					moduleCard(c, moduleHead{Title: "尚未选择世界书条目", State: "空"}, func() {
-						ui.Text(c, "在左侧输入标题并点击新建条目，用于记录可跨场景复用的设定。").
-							FontSize(TypeSmallSize).TextColor(p.InkMuted)
-					})
+					a.worldEmptyState(c, iconBookPages, "尚未选择世界书条目", "在左侧输入标题新建条目，记录可跨场景复用的设定。", "", nil)
 					return
 				}
 				entry := &world.WorldbookEntries[a.worldWorldbook]
@@ -680,9 +700,10 @@ func (a *App) worldIndexPane(c *ui.Context, head moduleHead, query *string, sear
 		if query != nil {
 			ui.SearchField(c, query).Placeholder(searchPlaceholder).FillWidth()
 		}
-		list.Selected = nil
-		scrollFade(ui.List(c, list, count, row).Scrollbars(false).Grow(1).MinHeight(0))
 		create()
+		divider(c)
+		list.Selected = nil
+		ui.List(c, list, count, row).Scrollbars(false).Padding(Space1, 0, Space2, 0).Grow(1).MinHeight(0)
 	}).Width(a.indexWidth(c)).FillHeight().MinHeight(0)
 }
 
@@ -717,7 +738,12 @@ func (a *App) worldAreaField(c *ui.Context, s *Session, label string, value *str
 			ui.Text(c, label).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).FontWeight(500).
 				TextColor(p.InkMuted)
 		}
-		field := ui.TextArea(c, value).Label(label).Height(height).Clip().Radius(RadiusControl).Background(p.Field)
+		field := ui.TextArea(c, value).Label(label).Height(height).Padding(Space2, Space3).Clip().
+			Placeholder("输入"+label+"…").
+			Radius(RadiusControl).Background(p.Field).Border(1, p.Rule).Transition(motionSurface)
+		if field.Focused() {
+			field.BorderColor(p.Accent).Shadow(0, 0, 0, 3, p.Accent.Alpha(0.14))
+		}
 		if field.Changed() {
 			s.scheduleSave(a)
 		}
@@ -757,5 +783,21 @@ func (a *App) importLocalSourceDocument(s *Session) {
 		s.scheduleSave(a)
 		a.Toast("已挂载本地资料：" + name)
 		a.Invalidate()
+	})
+}
+
+func (a *App) worldEmptyState(c *ui.Context, glyph *ui.SVG, title, subtitle, actionLabel string, onAction func()) {
+	p := deskPalette(c.Theme())
+	ui.Column(c).FillWidth().Padding(Space10, Space4, Space8, Space4).Gap(Space3).AlignItems(ui.Start).Children(func() {
+		ui.Icon(c, glyph).Size(24, 24).TextColor(p.InkTertiary)
+		ui.Column(c).Gap(Space1).Children(func() {
+			ui.Text(c, title).FontSize(TypeHeadingSize).FontWeight(600).TextColor(p.Ink)
+			ui.Text(c, subtitle).FontSize(TypeSmallSize).TextColor(p.InkMuted)
+		})
+		if actionLabel != "" && onAction != nil {
+			if quietButton(c, actionLabel).Clicked() {
+				onAction()
+			}
+		}
 	})
 }

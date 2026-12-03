@@ -180,7 +180,26 @@ var (
 		Enter:     &ui.Motion{Y: 6, Opacity: 0, Scale: 0.97},
 		Exit:      &ui.Motion{Y: 3, Opacity: 0, Scale: 0.98},
 	}
+	// motionTabSwap glides keyed tab/mode panels in and out with a non-linear
+	// spring instead of snapping between states.
+	motionTabSwap = ui.ElementTransition{
+		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.14}},
+		Colors:    true,
+		Position:  true,
+		Enter:     &ui.Motion{Y: 6, Opacity: 0},
+		Exit:      &ui.Motion{Opacity: 0},
+	}
 )
+
+// animateExpand drives a smooth non-linear spring disclosure progress (0..1)
+// on an existing element so reply bodies and panels unfold instead of popping.
+func animateExpand(el ui.Element, open bool) float32 {
+	target := float32(0)
+	if open {
+		target = 1
+	}
+	return el.AnimateTo("expand", target, ui.Smooth)
+}
 
 // Spring parameters for the two motions that may be interrupted mid-flight.
 // They are expressed the way SwiftUI and Motion describe a spring so the
