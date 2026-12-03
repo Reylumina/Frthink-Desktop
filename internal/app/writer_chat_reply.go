@@ -296,26 +296,8 @@ func (a *App) replyMenu(c *ui.Context, s *Session, message *models.ChatMessage, 
 	if m.Item("回退到此").Chosen() {
 		a.rollbackTo(s, message.ID)
 	}
-	m.Separator()
-	label := "折叠为摘要…"
-	if message.ContextModeValue() == models.MessageContextSummaryOnly {
-		label = "编辑摘要…"
-	} else if message.ContextModeValue() == models.MessageContextExcluded {
-		label = "折叠为摘要…"
-	}
-	if m.Item(label).Chosen() {
-		a.beginPrune(s, message.ID)
-	}
-	if message.ContextModeValue() == models.MessageContextNormal {
-		if m.Item("不发给模型").Chosen() {
-			s.setMessageContextMode(a, message.ID, models.MessageContextExcluded)
-			a.Toast("已设为此条不发给模型")
-		}
-	} else if m.Item("恢复发送原文").Chosen() {
-		s.setMessageContextMode(a, message.ID, models.MessageContextNormal)
-		a.Toast("已恢复发送原文")
-	}
 	if message.HasBranches() {
+		m.Separator()
 		if m.Item("清理历史版本").Chosen() {
 			s.KeepOnlySelectedVariant(message.ID)
 			s.scheduleSave(a)
@@ -326,7 +308,7 @@ func (a *App) replyMenu(c *ui.Context, s *Session, message *models.ChatMessage, 
 	if m.Item("多选消息").Chosen() {
 		a.beginChatSelection(s, message.ID)
 	}
-	label = "删除气泡"
+	label := "删除气泡"
 	if message.HasBranches() {
 		label = "删除当前版本"
 	}

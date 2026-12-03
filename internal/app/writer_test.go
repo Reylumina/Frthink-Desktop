@@ -97,28 +97,6 @@ func TestRewriteAppliesToSelection(t *testing.T) {
 	}
 }
 
-func TestPruneMessageReplacesOutgoingContent(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
-	s := a.session
-	s.Payload.Messages = []models.ChatMessage{models.NewChatMessage(models.RoleUser, "原始问题")}
-	tt.Frame()
-	a.beginPrune(s, s.Payload.Messages[0].ID)
-	if !a.pruneOpen {
-		t.Fatal("prune dialog did not open")
-	}
-	a.pruneDraft = "客观前情"
-	a.savePrune(s)
-	if a.pruneOpen || s.Payload.Messages[0].ContextMode != models.MessageContextSummaryOnly {
-		t.Fatalf("message = %+v open=%v", s.Payload.Messages[0], a.pruneOpen)
-	}
-	if s.Payload.Messages[0].PrunedSummary != "客观前情" {
-		t.Fatalf("summary = %q", s.Payload.Messages[0].PrunedSummary)
-	}
-}
-
 func TestWriterCompactHeaderHasMoreMenu(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1000, 820)

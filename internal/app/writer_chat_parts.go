@@ -35,22 +35,6 @@ func (a *App) userActionsMenu(c *ui.Context, s *Session, message *models.ChatMes
 		if m.Item("撤回").Chosen() {
 			a.withdrawMessage(s, message.ID)
 		}
-		label := "折叠为摘要…"
-		if message.ContextModeValue() == models.MessageContextSummaryOnly {
-			label = "编辑摘要…"
-		}
-		if m.Item(label).Chosen() {
-			a.beginPrune(s, message.ID)
-		}
-		if message.ContextModeValue() == models.MessageContextNormal {
-			if m.Item("不发给模型").Chosen() {
-				s.setMessageContextMode(a, message.ID, models.MessageContextExcluded)
-				a.Toast("已设为此条不发给模型")
-			}
-		} else if m.Item("恢复发送原文").Chosen() {
-			s.setMessageContextMode(a, message.ID, models.MessageContextNormal)
-			a.Toast("已恢复发送原文")
-		}
 		m.Separator()
 		if m.Item("多选消息").Chosen() {
 			a.beginChatSelection(s, message.ID)

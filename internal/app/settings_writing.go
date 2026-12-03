@@ -25,15 +25,68 @@ func (a *App) settingsWritingBody(c *ui.Context) {
 		a.settingsRulesPage(c)
 	case strings.HasPrefix(a.router.Path(), "/materials/worldbuild"):
 		a.settingsWorldBuildPage(c)
+	case strings.HasPrefix(a.router.Path(), "/materials/prompts"):
+		a.settingsPromptIntegrationPage(c)
 	default:
 		a.settingsWritingOverview(c)
 	}
+}
+
+// settingsPromptIntegrationPage is the unified 提示词集成 manager aggregating
+// global preset, skills, AI flavor rules, corpus, long-term rules and prompt review.
+func (a *App) settingsPromptIntegrationPage(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+		ui.Column(c).FillWidth().Padding(Space4, Space2, Space5, Space2).Gap(Space4).Children(func() {
+			moduleCard(c, moduleHead{Title: "提示词集成", Hint: "按固定 14 段稳定前缀顺序组装写作上下文。"}, func() {
+				presetState := "未填写"
+				if strings.TrimSpace(a.settings.GlobalPreset) != "" {
+					presetState = "已配置"
+				}
+				flavorState := "未填写"
+				if strings.TrimSpace(a.settings.AIFlavorRules) != "" {
+					flavorState = "已配置"
+				}
+				a.drillRow(c, "全局预设", presetState, "/materials/skills")
+				divider(c)
+				a.drillRow(c, "去 AI 味规则", flavorState, "/materials/skills")
+				divider(c)
+				a.drillRow(c, "可开关技能", fmt.Sprintf("%d 个技能", len(a.settings.Skills)), "/materials/skills")
+				divider(c)
+				a.drillRow(c, "语料收集库", fmt.Sprintf("%d 个库", len(a.settings.CorpusLibraries)), "/materials/corpus")
+				divider(c)
+				a.drillRow(c, "长期规则摘要", a.rulesProjectLabel(), "/materials/rules")
+				divider(c)
+				wbState := "出厂默认"
+				if strings.TrimSpace(a.settings.WorldBuildInstruction) != "" &&
+					a.settings.WorldBuildInstruction != prompts.WorldBuildInstructionDefault {
+					wbState = "已自定义"
+				}
+				a.drillRow(c, "世界建立要求", wbState, "/materials/worldbuild")
+			})
+			moduleCard(c, moduleHead{Title: "当前书上下文与回看"}, func() {
+				if a.session == nil {
+					ui.Text(c, "打开一本书后，可直接查看最近一次请求发出的完整提示词。").
+						FontSize(TypeSmallSize).TextColor(p.InkMuted)
+					return
+				}
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+					ui.Text(c, "当前书："+a.session.Project.Title).FontSize(TypeSmallSize).TextColor(p.Ink).Grow(1)
+					if secondaryButton(c, "打开提示词回看").Clicked() {
+						a.router.Push("/prompts/" + a.session.Project.ID)
+					}
+				})
+			})
+		})
+	})
 }
 
 func (a *App) settingsWritingOverview(c *ui.Context) {
 	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
 		ui.Column(c).FillWidth().Padding(Space4, Space2, Space5, Space2).Gap(Space4).Children(func() {
 			moduleCard(c, moduleHead{Title: "全局写作基准", Hint: "技能与语料跨书共用。"}, func() {
+				a.drillRow(c, "提示词集成", "统一管理预设、技能、规则与语料", "/materials/prompts")
+				divider(c)
 				a.drillRow(c, "全局预设与技能", fmt.Sprintf("%d 个技能", len(a.settings.Skills)), "/materials/skills")
 				divider(c)
 				a.drillRow(c, "语料收集库", fmt.Sprintf("%d 个库", len(a.settings.CorpusLibraries)), "/materials/corpus")

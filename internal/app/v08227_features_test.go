@@ -132,4 +132,36 @@ func TestV08227WorldApprovalAndBodyConflictPrompt(t *testing.T) {
 	if app.session.Payload.Manuscript != "远端同步正文" {
 		t.Fatalf("expected manuscript to adopt remote text, got %q", app.session.Payload.Manuscript)
 	}
+
+	// 3. CharacterLibrary: save current character to library and import into another book.
+	app.session.Payload.World.Characters = []models.CharacterCard{models.NewCharacterCard("沈清晏")}
+	app.worldSection = "人物卡"
+	app.worldCharacter = 0
+	app.router.Replace("/world/" + app.session.Project.ID)
+	settlePage(tester)
+	if err := tester.Click("存入人物卡库"); err != nil {
+		t.Fatalf("expected 存入人物卡库 action: %v", err)
+	}
+	tester.Frame()
+	if len(app.settings.CharacterLibrary) != 1 || app.settings.CharacterLibrary[0].Name != "沈清晏" {
+		t.Fatalf("expected CharacterLibrary to contain 沈清晏, got %+v", app.settings.CharacterLibrary)
+	}
+	if err := tester.Click("人物卡库"); err != nil {
+		t.Fatalf("expected 人物卡库 button: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click("导入本书"); err != nil {
+		t.Fatalf("expected 导入本书 button in 人物卡库 modal: %v", err)
+	}
+	tester.Frame()
+	if len(app.session.Payload.World.Characters) != 2 {
+		t.Fatalf("expected 2 characters after import, got %d", len(app.session.Payload.World.Characters))
+	}
+
+	// 4. Prompt integration manager (/materials/prompts).
+	app.router.Replace("/materials/prompts")
+	settlePage(tester)
+	if !tester.HasText("提示词集成") || !tester.HasText("去 AI 味规则") || !tester.HasText("打开提示词回看") {
+		t.Fatalf("expected unified prompt integration manager on /materials/prompts, got %q", tester.Texts())
+	}
 }

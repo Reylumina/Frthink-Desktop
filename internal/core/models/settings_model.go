@@ -162,6 +162,7 @@ type AppSettings struct {
 	DynamicContextActivation bool                   `json:"dynamicContextActivation"`
 	Skills                   []Skill                `json:"skills"`
 	CorpusLibraries          []CorpusLibrary        `json:"corpusLibraries"`
+	CharacterLibrary         []CharacterCard        `json:"characterLibrary,omitempty"`
 	Theme                    AppTheme               `json:"theme"`
 	// ThemeName selects one of the six palette families. It is optional and
 	// additive: an archive written before the families existed has none, and

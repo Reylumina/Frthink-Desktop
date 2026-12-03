@@ -308,6 +308,8 @@ func (a *App) settingsShellTitle() string {
 		return "长期规则摘要"
 	case strings.HasPrefix(path, "/materials/worldbuild"):
 		return "世界建立要求"
+	case strings.HasPrefix(path, "/materials/prompts"):
+		return "提示词集成"
 	default:
 		return "设置"
 	}

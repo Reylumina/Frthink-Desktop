@@ -360,6 +360,9 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 			if textAction(c, "分组").Clicked() {
 				a.worldGroupOpen = true
 			}
+			if textAction(c, "人物卡库").Clicked() {
+				a.charLibraryOpen = true
+			}
 		})
 		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0)).Children(func() {
 			ui.Column(c).Padding(Space2, Space2, Space6, Space2).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
@@ -371,6 +374,9 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 				}
 				card := &world.Characters[a.worldCharacter]
 				moduleCard(c, moduleHead{Title: card.Name, Actions: func() {
+					if textAction(c, "存入人物卡库").Clicked() {
+						a.saveCharacterToLibrary(*card)
+					}
 					if dangerAction(c, "删除人物").Clicked() {
 						a.confirmDelete("删除人物「"+card.Name+"」？", func() {
 							world.Characters = append(world.Characters[:a.worldCharacter], world.Characters[a.worldCharacter+1:]...)
@@ -435,6 +441,92 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 	})
 	ui.Modal(c, &a.worldGroupOpen, func() {
 		a.worldGroupDialog(c, s)
+	})
+	ui.Modal(c, &a.charLibraryOpen, func() {
+		a.charLibraryDialog(c, s)
+	})
+}
+
+func (a *App) saveCharacterToLibrary(card models.CharacterCard) {
+	copyCard := card
+	copyCard.Aliases = append([]string(nil), card.Aliases...)
+	copyCard.GroupID = ""
+	for i := range a.settings.CharacterLibrary {
+		existing := &a.settings.CharacterLibrary[i]
+		if existing.ID == card.ID || strings.EqualFold(strings.TrimSpace(existing.Name), strings.TrimSpace(card.Name)) {
+			copyCard.ID = existing.ID
+			*existing = copyCard
+			a.scheduleSettingsSave()
+			a.Toast("已更新人物卡库：" + copyCard.Name)
+			return
+		}
+	}
+	copyCard.ID = models.NewID()
+	a.settings.CharacterLibrary = append(a.settings.CharacterLibrary, copyCard)
+	a.scheduleSettingsSave()
+	a.Toast("已存入人物卡库：" + copyCard.Name)
+}
+
+func (a *App) charLibraryDialog(c *ui.Context, s *Session) {
+	p := deskPalette(c.Theme())
+	world := &s.Payload.World
+	ui.Column(c).Width(460).Gap(Space3).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "人物卡库（"+strconv.Itoa(len(a.settings.CharacterLibrary))+"）").
+				FontSize(TypeBodySize).FontWeight(600).Grow(1)
+			if textAction(c, "关闭").Clicked() {
+				a.charLibraryOpen = false
+			}
+		})
+		divider(c)
+		if len(a.settings.CharacterLibrary) == 0 {
+			ui.Column(c).FillWidth().Padding(Space4, 0).Gap(Space1).Children(func() {
+				ui.Text(c, "人物卡库为空").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
+				ui.Text(c, "在任意书的人物卡详情右上角点击「存入人物卡库」，即可跨书复用。").
+					FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+			})
+			return
+		}
+		deleteIdx := -1
+		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(340).Children(func() {
+			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+				for i := range a.settings.CharacterLibrary {
+					entry := a.settings.CharacterLibrary[i]
+					ui.Row(c).FillWidth().Padding(Space2, Space3).Gap(Space2).Radius(RadiusControl).
+						Background(p.Field).Border(1, p.Rule).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, entry.Name).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).MaxLines(1)
+							summary := strings.TrimSpace(entry.Identity)
+							if summary == "" {
+								summary = strings.TrimSpace(entry.Personality)
+							}
+							if summary != "" {
+								ui.Text(c, summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
+							}
+						})
+						if textAction(c, "导入本书").Clicked() {
+							imported := entry
+							imported.ID = models.NewID()
+							imported.Aliases = append([]string(nil), entry.Aliases...)
+							enabled := true
+							imported.Enabled = &enabled
+							world.Characters = append(world.Characters, imported)
+							a.worldCharacter = len(world.Characters) - 1
+							s.scheduleSave(a)
+							a.charLibraryOpen = false
+							a.Toast("已导入人物：" + imported.Name)
+						}
+						if dangerAction(c, "移除").Clicked() {
+							deleteIdx = i
+						}
+					})
+				}
+			})
+		})
+		if deleteIdx >= 0 && deleteIdx < len(a.settings.CharacterLibrary) {
+			a.settings.CharacterLibrary = append(a.settings.CharacterLibrary[:deleteIdx], a.settings.CharacterLibrary[deleteIdx+1:]...)
+			a.scheduleSettingsSave()
+		}
 	})
 }
 

@@ -74,9 +74,6 @@ func (a *App) writer(c *ui.Context, id string) {
 			a.chatColumn(c, s, narrow)
 		})
 	})
-	ui.Modal(c, &a.pruneOpen, func() {
-		a.pruneDialog(c, s)
-	})
 }
 
 // chatColumn centers the transcript's measure on one edge-to-edge plane. The

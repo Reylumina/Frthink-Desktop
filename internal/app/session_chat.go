@@ -90,21 +90,6 @@ func (s *Session) KeepOnlySelectedVariant(messageID string) {
 	message.SelectedVariant = 0
 }
 
-// setMessageContextMode sets how one turn takes part in the next request. iOS offers it
-// straight from the message menu as 不发给模型 and 恢复发送原文.
-func (s *Session) setMessageContextMode(a *App, messageID string, mode models.MessageContextMode) {
-	index := s.messageIndex(messageID)
-	if index < 0 {
-		return
-	}
-	message := &s.Payload.Messages[index]
-	message.ContextMode = mode
-	if mode == models.MessageContextNormal {
-		message.PrunedSummary = ""
-	}
-	s.scheduleSave(a)
-}
-
 // DeleteSelectedVariant removes the reply on screen and keeps the other regenerations.
 // iOS drops the whole bubble only when it is the last variant left, which is what the
 // writer's 删除当前版本 asks for.

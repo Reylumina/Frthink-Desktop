@@ -66,6 +66,7 @@ type App struct {
 	worldCharQuery     string
 	worldCharSortByNew bool
 	worldGroupOpen     bool
+	charLibraryOpen    bool
 	worldEventQuery    string
 	worldBookQuery     string
 	worldKeysFor       string
@@ -138,13 +139,6 @@ type App struct {
 	rewriteLoading     bool
 	rewriteRun         int
 	rewriteStop        context.CancelFunc
-	pruneOpen          bool
-	pruneMessageID     string
-	pruneDraft         string
-	pruneError         string
-	pruneDistilling    bool
-	pruneRun           int
-	pruneStop          context.CancelFunc
 	bookInfoOpen       bool
 	bookInfoID         string
 	bookTitleDraft     string
