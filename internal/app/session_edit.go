@@ -16,6 +16,12 @@ func (s *Session) Insert(a *App, message models.ChatMessage) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	a.requestAgentApproval("body", "写作 Agent 请求将本轮回复插入正文光标处，是否批准？", func() {
+		s.applyInsert(a, text)
+	})
+}
+
+func (s *Session) applyInsert(a *App, text string) {
 	body := s.Editor.String()
 	cursor := s.EditorState.Cursor()
 	if cursor < 0 {
@@ -54,6 +60,12 @@ func (s *Session) AppendToManuscript(a *App, message models.ChatMessage) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	a.requestAgentApproval("body", "写作 Agent 请求将本轮回复追加到正文末尾，是否批准？", func() {
+		s.applyAppendToManuscript(a, text)
+	})
+}
+
+func (s *Session) applyAppendToManuscript(a *App, text string) {
 	body := s.Editor.String()
 	if !strings.HasSuffix(body, "\n\n") {
 		if strings.HasSuffix(body, "\n") {

@@ -13,6 +13,59 @@ const (
 	ThemeDark   AppTheme = "dark"
 )
 
+// ReaderFontChoice selects the typography family used in the reader and editor,
+// mirroring Android v0.8.227's ReaderFontChoice.
+type ReaderFontChoice string
+
+const (
+	ReaderFontSystemDefault ReaderFontChoice = "systemDefault"
+	ReaderFontWenkai        ReaderFontChoice = "wenkai"
+	ReaderFontSerif         ReaderFontChoice = "serif"
+	ReaderFontSans          ReaderFontChoice = "sans"
+)
+
+// AllReaderFontChoices lists all supported reader font choices in UI order.
+func AllReaderFontChoices() []ReaderFontChoice {
+	return []ReaderFontChoice{
+		ReaderFontSystemDefault,
+		ReaderFontWenkai,
+		ReaderFontSerif,
+		ReaderFontSans,
+	}
+}
+
+// Title returns the Simplified Chinese display name for settings.
+func (f ReaderFontChoice) Title() string {
+	switch f {
+	case ReaderFontWenkai:
+		return "霞鹜文楷（WENKAI）"
+	case ReaderFontSerif:
+		return "衬线体（宋体）"
+	case ReaderFontSans:
+		return "无衬线体（黑体）"
+	default:
+		return "系统默认"
+	}
+}
+
+// MotionFrameRate mirrors Android v0.8.227's MotionFrameRate enum.
+type MotionFrameRate string
+
+const (
+	MotionFPS60  MotionFrameRate = "FPS_60"
+	MotionFPS120 MotionFrameRate = "FPS_120"
+)
+
+// Title returns the Simplified Chinese display name for settings.
+func (m MotionFrameRate) Title() string {
+	switch m {
+	case MotionFPS120:
+		return "120 FPS（高刷）"
+	default:
+		return "60 FPS（省电）"
+	}
+}
+
 // Skill is a reusable prompt fragment (P04).
 type Skill struct {
 	ID      string `json:"id"`
@@ -113,31 +166,47 @@ type AppSettings struct {
 	// ThemeName selects one of the six palette families. It is optional and
 	// additive: an archive written before the families existed has none, and
 	// resolves to the neutral desk.
-	ThemeName               string  `json:"themeName,omitempty"`
-	BodyFontSize            float64 `json:"bodyFontSize"`
-	ReaderLineHeight        float64 `json:"readerLineHeight"`
-	ParagraphGap            float64 `json:"paragraphGap"`
-	ReaderDarkPage          bool    `json:"readerDarkPage"`
-	ContextWindowTokens     int     `json:"contextWindowTokens"`
-	InputBudgetTokens       int     `json:"inputBudgetTokens"`
-	ReservedOutputTokens    int     `json:"reservedOutputTokens"`
-	LimitAnimationFrameRate bool    `json:"limitAnimationFrameRate"`
-	HapticsEnabled          bool    `json:"hapticsEnabled"`
+	ThemeName               string          `json:"themeName,omitempty"`
+	BodyFontSize            float64         `json:"bodyFontSize"`
+	ReaderLineHeight        float64         `json:"readerLineHeight"`
+	ParagraphGap            float64         `json:"paragraphGap"`
+	ReaderDarkPage          bool            `json:"readerDarkPage"`
+	ContextWindowTokens     int             `json:"contextWindowTokens"`
+	InputBudgetTokens       int             `json:"inputBudgetTokens"`
+	ReservedOutputTokens    int             `json:"reservedOutputTokens"`
+	LimitAnimationFrameRate bool            `json:"limitAnimationFrameRate"`
+	MotionFrameRate         MotionFrameRate `json:"motionFrameRate,omitempty"`
+	HapticsEnabled          bool            `json:"hapticsEnabled"`
 	// TrashRetentionDays is how long a trashed book stays restorable. Zero
 	// means the trash is never purged automatically, which is what archives
 	// written before this setting existed keep doing.
-	TrashRetentionDays                  int            `json:"trashRetentionDays"`
-	TokenUsageTotal                     int            `json:"tokenUsageTotal"`
-	TranslationProviderID               string         `json:"translationProviderID"`
-	NarrativeSyncProviderID             string         `json:"narrativeSyncProviderID,omitempty"`
-	SummaryModel                        string         `json:"summaryModel"`
-	WorldBuildInstruction               string         `json:"worldBuildInstruction"`
-	PlotOutlineInstruction              string         `json:"plotOutlineInstruction"`
-	ImitationInstruction                string         `json:"imitationInstruction"`
-	AutoConversationSummary             bool           `json:"autoConversationSummary"`
-	ConversationSummaryThresholdPercent int            `json:"conversationSummaryThresholdPercent"`
-	ExcludeAssistantChatHistory         bool           `json:"excludeAssistantChatHistory"`
-	ChatShortcuts                       []ChatShortcut `json:"chatShortcuts,omitempty"`
+	TrashRetentionDays                  int              `json:"trashRetentionDays"`
+	TokenUsageTotal                     int              `json:"tokenUsageTotal"`
+	GlobalPromptCacheHitTokens          int64            `json:"globalPromptCacheHitTokens,omitempty"`
+	GlobalPromptCacheMissTokens         int64            `json:"globalPromptCacheMissTokens,omitempty"`
+	TranslationProviderID               string           `json:"translationProviderID"`
+	NarrativeSyncProviderID             string           `json:"narrativeSyncProviderID,omitempty"`
+	SummaryModel                        string           `json:"summaryModel"`
+	WorldBuildInstruction               string           `json:"worldBuildInstruction"`
+	PlotOutlineInstruction              string           `json:"plotOutlineInstruction"`
+	ImitationInstruction                string           `json:"imitationInstruction"`
+	AutoConversationSummary             bool             `json:"autoConversationSummary"`
+	ConversationSummaryThresholdPercent int              `json:"conversationSummaryThresholdPercent"`
+	ExcludeAssistantChatHistory         bool             `json:"excludeAssistantChatHistory"`
+	ChatShortcuts                       []ChatShortcut   `json:"chatShortcuts,omitempty"`
+	ReaderFont                          ReaderFontChoice `json:"readerFont,omitempty"`
+
+	// Writing Agent & Skill Profiles (v0.8.227 parity).
+	Agents               []AgentProfile `json:"agents,omitempty"`
+	SkillProfiles        []SkillProfile `json:"skillProfiles,omitempty"`
+	RequireAgentApproval bool           `json:"requireAgentApproval,omitempty"`
+	RequireWorldApproval bool           `json:"requireWorldApproval,omitempty"`
+
+	// PC Core local HTTP server settings for Android/LAN/Tailscale pairing.
+	CoreServerEnabled bool   `json:"coreServerEnabled,omitempty"`
+	CoreServerPort    int    `json:"coreServerPort,omitempty"`
+	CoreDeviceToken   string `json:"coreDeviceToken,omitempty"`
+	CoreBindMode      string `json:"coreBindMode,omitempty"`
 }
 
 // UnmarshalJSON supplies the iOS default for settings documents written
@@ -250,6 +319,28 @@ func (s *AppSettings) Normalize() {
 	}
 	if s.ChatShortcuts == nil {
 		s.ChatShortcuts = []ChatShortcut{}
+	}
+	if s.Agents == nil {
+		s.Agents = DefaultAgentProfiles()
+	}
+	if s.SkillProfiles == nil {
+		s.SkillProfiles = []SkillProfile{}
+	}
+	if s.ReaderFont == "" {
+		s.ReaderFont = ReaderFontSystemDefault
+	}
+	if s.MotionFrameRate == "" {
+		if s.LimitAnimationFrameRate {
+			s.MotionFrameRate = MotionFPS60
+		} else {
+			s.MotionFrameRate = MotionFPS120
+		}
+	}
+	if s.CoreServerPort <= 0 {
+		s.CoreServerPort = 8765
+	}
+	if s.CoreBindMode == "" {
+		s.CoreBindMode = "lan"
 	}
 	if s.OwnerID == "" {
 		s.OwnerID = NewID()

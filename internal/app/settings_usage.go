@@ -27,11 +27,21 @@ func (a *App) tokenUsageCard(c *ui.Context) {
 			if textAction(c, "清零累计用量").Clicked() {
 				a.askConfirm("清零累计 Token 用量？", "只清空统计数字，不影响任何正文。", true, func() {
 					a.settings.TokenUsageTotal = 0
+					a.settings.GlobalPromptCacheHitTokens = 0
+					a.settings.GlobalPromptCacheMissTokens = 0
 					a.SaveSettings()
 					a.Toast("累计用量已清零")
 				})
 			}
 		})
+		if totalCache := a.settings.GlobalPromptCacheHitTokens + a.settings.GlobalPromptCacheMissTokens; totalCache > 0 {
+			hitRate := float64(a.settings.GlobalPromptCacheHitTokens) * 100 / float64(totalCache)
+			divider(c)
+			settingsValueRow(c, "KV Cache 命中 / 未命中", fmt.Sprintf("%s / %s（%.1f%%）",
+				formatCount(int(a.settings.GlobalPromptCacheHitTokens)),
+				formatCount(int(a.settings.GlobalPromptCacheMissTokens)),
+				hitRate))
+		}
 		s := a.session
 		if s == nil {
 			ui.Text(c, "打开一本书后，这里会显示本次会话的输入、输出与上下文占用。").

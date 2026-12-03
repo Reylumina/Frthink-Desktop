@@ -235,6 +235,7 @@ type projectSnapshot struct {
 	sourceErr      error
 	translations   []models.TranslationSegment
 	translationErr error
+	draftRecovered bool
 	failed         error
 }
 
@@ -257,6 +258,16 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 	}
 	snapshot.payload = payload
 	snapshot.window, snapshot.bodyError = openBodyWindow(st, project, &snapshot.payload)
+	if journal, jErr := st.LoadDraftJournal(project.ID); jErr == nil && len(journal.Deltas) > 0 && journal.BaseVersion == project.Revision {
+		last := journal.Deltas[len(journal.Deltas)-1]
+		if snapshot.window == nil {
+			snapshot.payload.Manuscript = last.Text
+			snapshot.draftRecovered = true
+		} else if last.Start == snapshot.window.StartUTF16 {
+			snapshot.payload.Manuscript = last.Text
+			snapshot.draftRecovered = true
+		}
+	}
 	snapshot.source, snapshot.sourceErr = st.LoadSource(project.ID)
 	snapshot.translations, snapshot.translationErr = st.LoadTranslations(project.ID)
 	return snapshot
@@ -279,6 +290,9 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	}
 	if snapshot.translationErr != nil {
 		a.Toast("译文读取失败：" + snapshot.translationErr.Error())
+	}
+	if snapshot.draftRecovered {
+		a.Toast("已从离线草稿日志恢复未保存正文")
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
 	a.updateWindowTitle()

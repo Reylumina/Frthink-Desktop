@@ -14,6 +14,17 @@ import (
 // surfaces use.
 const designSans = design.FontFamily
 
+func (a *App) readerFontFamily() string {
+	switch a.settings.ReaderFont {
+	case models.ReaderFontWenkai:
+		return "LXGW WenKai"
+	case models.ReaderFontSerif:
+		return "Noto Serif SC"
+	default:
+		return designSans
+	}
+}
+
 // applyDesign installs the desk tokens into the MyGo theme, so stock controls
 // and drawn surfaces share one palette, radius, spacing unit and type size.
 // Only theme attributes change; every widget stays native.

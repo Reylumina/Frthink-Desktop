@@ -159,7 +159,8 @@ func (a *App) backupSettingsObject() map[string]any {
 	dict["summaryModel"] = a.settings.SummaryModel
 	dict["owner"] = a.settings.OwnerID
 	dict["corpusEnabled"] = a.settings.CorpusEnabled
-	dict["requireApproval"] = false
+	dict["requireApproval"] = a.settings.RequireAgentApproval
+	dict["requireWorldApproval"] = a.settings.RequireWorldApproval
 	dict["supportModel"] = ""
 	dict["availableModels"] = []string{}
 	dict["modelCapabilities"] = []any{}
@@ -169,12 +170,18 @@ func (a *App) backupSettingsObject() map[string]any {
 	dict["completionTokens"] = int64(0)
 	dict["credentials"] = []any{}
 	dict["activeCredentialId"] = ""
-	dict["agents"] = []any{}
+	dict["agents"] = a.settings.Agents
+	dict["skillProfiles"] = a.settings.SkillProfiles
+	dict["readerFont"] = string(a.settings.ReaderFont)
 	dict["aiFlavorRulesDraft"] = a.settings.AIFlavorRules
 	dict["promptBlocks"] = []any{}
-	motionFPS := "FPS_60"
-	if !a.settings.LimitAnimationFrameRate {
-		motionFPS = "FPS_120"
+	motionFPS := string(a.settings.MotionFrameRate)
+	if motionFPS == "" {
+		if a.settings.LimitAnimationFrameRate {
+			motionFPS = string(models.MotionFPS60)
+		} else {
+			motionFPS = string(models.MotionFPS120)
+		}
 	}
 	dict["motionFrameRate"] = motionFPS
 	dict["writingFontSize"] = int(a.settings.BodyFontSize)

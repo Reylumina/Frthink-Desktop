@@ -1,10 +1,12 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"time"
 
 	"frthink/internal/core/llm"
+	"frthink/internal/core/models"
 )
 
 func (s *Session) appendContent(messageID, text string) {
@@ -71,9 +73,37 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	s.StreamCancel = nil
 	s.Payload.GeneratingMessageID = nil
 	s.clearInterrupted(messageID)
+	if s.generation.PromptTokens > 0 || s.generation.CacheReadTokens > 0 {
+		hit := s.generation.CacheReadTokens
+		if hit > s.generation.PromptTokens && s.generation.PromptTokens > 0 {
+			hit = s.generation.PromptTokens
+		}
+		miss := s.generation.PromptTokens - hit
+		if miss < 0 {
+			miss = 0
+		}
+		a.settings.GlobalPromptCacheHitTokens += int64(hit)
+		a.settings.GlobalPromptCacheMissTokens += int64(miss)
+		a.scheduleSettingsSave()
+	}
 	s.scheduleSave(a)
 	a.refreshTokenUsage()
 	a.maybeAutoSummarize(s)
+	a.recordDiagnostic(models.DiagnosticEvent{
+		TaskRef:         messageID,
+		Operation:       "chat_stream",
+		Stage:           "complete",
+		Result:          "ok",
+		ElapsedMs:       time.Since(s.generation.Started).Milliseconds(),
+		Streaming:       true,
+		OutputBudget:    a.settings.ReservedOutputTokens,
+		InputTokens:     s.generation.PromptTokens,
+		OutputTokens:    s.generation.CompletionTokens,
+		ResponseChunks:  s.generation.VisibleChunks + s.generation.ReasoningChunks,
+		VisibleChunks:   s.generation.VisibleChunks,
+		ReasoningChunks: s.generation.ReasoningChunks,
+		Finish:          "stop",
+	})
 }
 
 func (s *Session) failStream(a *App, messageID string, err error) {
@@ -108,6 +138,26 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 		}
 	}
 	s.scheduleSave(a)
+	if err != nil && !llm.IsCancelled(err) {
+		httpStatus := 0
+		var llmErr *llm.Error
+		if errors.As(err, &llmErr) {
+			httpStatus = llmErr.Status
+		}
+		a.recordDiagnostic(models.DiagnosticEvent{
+			TaskRef:         messageID,
+			Operation:       "chat_stream",
+			Stage:           "error",
+			Result:          "error",
+			Failure:         err.Error(),
+			HTTPStatus:      httpStatus,
+			ElapsedMs:       time.Since(s.generation.Started).Milliseconds(),
+			Streaming:       true,
+			ResponseChunks:  s.generation.VisibleChunks + s.generation.ReasoningChunks,
+			VisibleChunks:   s.generation.VisibleChunks,
+			ReasoningChunks: s.generation.ReasoningChunks,
+		})
+	}
 }
 
 func (s *Session) messageIndex(id string) int {

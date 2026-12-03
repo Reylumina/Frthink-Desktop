@@ -226,6 +226,7 @@ func (a *App) settingsBody(c *ui.Context, tab settingsTab, narrow bool) {
 				a.providerEditor(c)
 				a.taskModelsCard(c)
 				a.providerBudgets(c)
+				a.pcCoreCard(c)
 			})
 		})
 		scrollFade(content)
@@ -244,7 +245,10 @@ func (a *App) appearancePreview(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(float32(a.settings.ParagraphGap)).Children(func() {
 			for _, paragraph := range appearanceSampleProse {
 				ui.Text(c, paragraph).
-					FontSize(float32(a.settings.BodyFontSize)).LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(theme.Text)
+					Font(a.readerFontFamily()).
+					FontSize(float32(a.settings.BodyFontSize)).
+					LineHeight(float32(a.settings.ReaderLineHeight)).
+					TextColor(theme.Text)
 			}
 		})
 	})
@@ -357,6 +361,8 @@ func (a *App) globalSettings(c *ui.Context) {
 		ui.Column(c).Gap(Space3).Children(func() {
 			a.themeRow(c)
 			a.themeSwatchStrip(c)
+			a.readerFontRow(c)
+			a.motionFrameRateRow(c)
 		})
 		divider(c)
 		ui.Column(c).Gap(Space4).Children(func() {
@@ -420,6 +426,62 @@ func (a *App) themeRow(c *ui.Context) {
 	a.scheduleSettingsSave()
 	if a.window != nil {
 		a.Update(a.ApplyTheme)
+	}
+}
+
+func (a *App) readerFontRow(c *ui.Context) {
+	choices := models.AllReaderFontChoices()
+	labels := make([]string, len(choices))
+	current := a.settings.ReaderFont.Title()
+	if current == "" {
+		current = models.ReaderFontSystemDefault.Title()
+	}
+	for i, ch := range choices {
+		labels[i] = ch.Title()
+	}
+	selected := current
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).Children(func() {
+		ui.Text(c, "阅读字体").FontSize(TypeSmallSize).Grow(1).MinWidth(0)
+		ui.Column(c).Width(200).Children(func() {
+			selectField(c, &selected, labels, func(label string) string { return label }, 0, ControlHeightComfort)
+		})
+	})
+	if selected == current {
+		return
+	}
+	for _, ch := range choices {
+		if ch.Title() == selected {
+			a.settings.ReaderFont = ch
+			a.scheduleSettingsSave()
+			break
+		}
+	}
+}
+
+func (a *App) motionFrameRateRow(c *ui.Context) {
+	choices := []models.MotionFrameRate{models.MotionFPS60, models.MotionFPS120}
+	labels := make([]string, len(choices))
+	current := a.settings.MotionFrameRate.Title()
+	for i, ch := range choices {
+		labels[i] = ch.Title()
+	}
+	selected := current
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).Children(func() {
+		ui.Text(c, "界面动画帧率").FontSize(TypeSmallSize).Grow(1).MinWidth(0)
+		ui.Column(c).Width(200).Children(func() {
+			selectField(c, &selected, labels, func(label string) string { return label }, 0, ControlHeightComfort)
+		})
+	})
+	if selected == current {
+		return
+	}
+	for _, ch := range choices {
+		if ch.Title() == selected {
+			a.settings.MotionFrameRate = ch
+			a.settings.LimitAnimationFrameRate = ch == models.MotionFPS60
+			a.scheduleSettingsSave()
+			break
+		}
 	}
 }
 

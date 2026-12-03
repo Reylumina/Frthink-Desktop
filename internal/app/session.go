@@ -88,6 +88,7 @@ type Session struct {
 	translationRun  int
 	lastSaved       time.Time
 	lastCheckpoint  time.Time
+	draftJournalAt  time.Time
 	lastSourceIDs   []string
 
 	// saving and savePending guard the asynchronous autosave: one write runs at
@@ -168,6 +169,11 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 // Sync runs each frame: an edit to the manuscript or to the translation source
 // schedules the one autosave that writes both.
 func (s *Session) Sync(a *App) {
+	if s.EditorState != nil {
+		if want := a.readerFontFamily(); s.EditorState.Font.Family != want {
+			s.EditorState.Font.Family = want
+		}
+	}
 	// The draft is part of the payload, so a half-typed instruction survives closing
 	// the book or the app. iOS writes composerDraft on every change and restores it
 	// when the pane appears.
@@ -177,6 +183,26 @@ func (s *Session) Sync(a *App) {
 	}
 	if s.Editor.Modified() || s.SourceEditor.Modified() {
 		s.scheduleSave(a)
+		if s.Editor.Modified() && a.store != nil && time.Since(s.draftJournalAt) >= time.Second/2 {
+			s.draftJournalAt = time.Now()
+			startOffset := 0
+			if s.BodyWindow != nil {
+				startOffset = s.BodyWindow.StartUTF16
+			}
+			journal := models.IncrementalDraftJournal{
+				ProjectID:   s.Project.ID,
+				BaseVersion: s.Project.Revision,
+				Deltas: []models.IncrementalDraftDelta{{
+					ID:        models.NewID(),
+					Seq:       s.draftJournalAt.UnixMilli(),
+					Start:     startOffset,
+					Text:      s.Editor.String(),
+					Timestamp: s.draftJournalAt.UnixMilli(),
+				}},
+				UpdatedAt: s.draftJournalAt.UnixMilli(),
+			}
+			go func() { _ = a.store.SaveDraftJournal(journal) }()
+		}
 	}
 }
 

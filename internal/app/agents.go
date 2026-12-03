@@ -1,0 +1,226 @@
+package app
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+
+	"frthink/internal/core/models"
+)
+
+func (a *App) activeAgentProfile() models.AgentProfile {
+	if len(a.settings.Agents) == 0 {
+		a.settings.Agents = models.DefaultAgentProfiles()
+	}
+	for _, ag := range a.settings.Agents {
+		if ag.ID == a.activeAgentID {
+			return ag
+		}
+	}
+	return a.settings.Agents[0]
+}
+
+func (a *App) agentSettingsCard(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	if len(a.settings.Agents) == 0 {
+		a.settings.Agents = models.DefaultAgentProfiles()
+	}
+	active := a.activeAgentProfile()
+
+	moduleCard(c, moduleHead{
+		Title: "写作 Agent 与技能",
+		Hint:  "配置 Agent 角色规范、人工审批开关与绑定的全局/宇宙 Skill。",
+	}, func() {
+		if compactSwitchRow(c, &a.agentMode, "启用写作 Agent 模式") {
+			a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
+		}
+		divider(c)
+		if compactSwitchRow(c, &a.settings.RequireAgentApproval, "正文修改需人工确认") {
+			a.scheduleSettingsSave()
+		}
+		divider(c)
+		if compactSwitchRow(c, &a.settings.RequireWorldApproval, "世界观/人物变更需人工确认") {
+			a.scheduleSettingsSave()
+		}
+		divider(c)
+
+		// Active Agent selector & editor
+		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+				agentLabels := make([]string, len(a.settings.Agents))
+				currentAgentLabel := active.Name
+				for i, ag := range a.settings.Agents {
+					agentLabels[i] = ag.Name
+				}
+				selectedAgent := currentAgentLabel
+				ui.Column(c).Width(200).Children(func() {
+					settingSelect(c, &selectedAgent, agentLabels)
+				})
+				for _, ag := range a.settings.Agents {
+					if ag.Name == selectedAgent && ag.ID != active.ID {
+						a.activeAgentID = ag.ID
+						active = ag
+						break
+					}
+				}
+				ui.Spacer(c).Grow(1)
+				if textAction(c, "新增 Agent").Clicked() {
+					newAg := models.AgentProfile{
+						ID:           models.NewID(),
+						Name:         fmt.Sprintf("Agent %d", len(a.settings.Agents)+1),
+						Role:         "自定义写作角色",
+						SystemPrompt: "你是一个专注于长篇小说创作的写作 Agent。",
+						ModelRole:    "writing",
+						Enabled:      true,
+					}
+					a.settings.Agents = append(a.settings.Agents, newAg)
+					a.activeAgentID = newAg.ID
+					a.scheduleSettingsSave()
+				}
+				if len(a.settings.Agents) > 1 && textAction(c, "删除").Clicked() {
+					for idx, ag := range a.settings.Agents {
+						if ag.ID == active.ID {
+							a.settings.Agents = append(a.settings.Agents[:idx], a.settings.Agents[idx+1:]...)
+							a.activeAgentID = a.settings.Agents[0].ID
+							a.scheduleSettingsSave()
+							break
+						}
+					}
+				}
+			})
+
+			for i := range a.settings.Agents {
+				if a.settings.Agents[i].ID != active.ID {
+					continue
+				}
+				if ui.TextInput(c, &a.settings.Agents[i].Name).Placeholder("Agent 名称").Changed() {
+					a.scheduleSettingsSave()
+				}
+				if ui.TextInput(c, &a.settings.Agents[i].Role).Placeholder("角色定位").Changed() {
+					a.scheduleSettingsSave()
+				}
+				if ui.TextArea(c, &a.settings.Agents[i].SystemPrompt).Height(84).
+					Placeholder("输入 Agent 系统规范…").Changed() {
+					a.scheduleSettingsSave()
+				}
+				break
+			}
+		})
+		divider(c)
+
+		// SkillProfile list
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+			ui.Text(c, fmt.Sprintf("SkillProfile（%d 个）", len(a.settings.SkillProfiles))).
+				FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).Grow(1)
+			if textAction(c, "新增 Skill").Clicked() {
+				a.settings.SkillProfiles = append(a.settings.SkillProfiles, models.SkillProfile{
+					ID:            models.NewID(),
+					Name:          "新 Skill",
+					Prompt:        "",
+					Enabled:       true,
+					BoundAgentIDs: []string{active.ID},
+				})
+				a.scheduleSettingsSave()
+			}
+		})
+		deleteSkillIdx := -1
+		for i := range a.settings.SkillProfiles {
+			sk := &a.settings.SkillProfiles[i]
+			ui.Column(c).FillWidth().Gap(Space2).Padding(Space2, 0).Children(func() {
+				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+					if ui.TextInput(c, &sk.Name).Placeholder("Skill 名称").Grow(1).Changed() {
+						a.scheduleSettingsSave()
+					}
+					bound := slices.Contains(sk.BoundAgentIDs, active.ID)
+					bindLabel := "绑定当前"
+					if bound {
+						bindLabel = "已绑定当前"
+					}
+					if textAction(c, bindLabel).Clicked() {
+						if bound {
+							var next []string
+							for _, id := range sk.BoundAgentIDs {
+								if id != active.ID {
+									next = append(next, id)
+								}
+							}
+							sk.BoundAgentIDs = next
+						} else {
+							sk.BoundAgentIDs = append(sk.BoundAgentIDs, active.ID)
+						}
+						a.scheduleSettingsSave()
+					}
+					if compactSwitch(c, &sk.Enabled, "启用 "+sk.Name).Clicked() {
+						a.scheduleSettingsSave()
+					}
+					if textAction(c, "删除").Clicked() {
+						deleteSkillIdx = i
+					}
+				})
+				if ui.TextArea(c, &sk.Prompt).Height(64).
+					Placeholder("Skill 提示词（对绑定的 Agent 与写作请求生效）…").Changed() {
+					a.scheduleSettingsSave()
+				}
+			})
+		}
+		if deleteSkillIdx >= 0 && deleteSkillIdx < len(a.settings.SkillProfiles) {
+			a.settings.SkillProfiles = append(a.settings.SkillProfiles[:deleteSkillIdx], a.settings.SkillProfiles[deleteSkillIdx+1:]...)
+			a.scheduleSettingsSave()
+		}
+	})
+}
+
+// openFileSaveDialog opens the native file-save dialog and runs onSave on the
+// chosen path.
+func (a *App) openFileSaveDialog(title, defaultName string, onSave func(path string)) {
+	a.showSaveFile(title, defaultName, []string{".json"}, func(path string) {
+		if strings.TrimSpace(path) != "" {
+			onSave(path)
+		}
+	})
+}
+
+// requestAgentApproval gates body or world mutations behind an in-window
+// confirmation dialog when Agent mode and the corresponding approval setting
+// are enabled.
+func (a *App) requestAgentApproval(kind, summary string, onApprove func()) {
+	need := false
+	if a.agentMode {
+		switch kind {
+		case "body":
+			need = a.settings.RequireAgentApproval
+		case "world":
+			need = a.settings.RequireWorldApproval
+		}
+	}
+	if !need {
+		onApprove()
+		return
+	}
+	a.askConfirm("Agent 操作审批", summary, false, onApprove)
+}
+
+// promptBodyConflictResolution opens a confirmation dialog to choose between
+// keeping the local manuscript or adopting the remote conflict branch.
+func (a *App) promptBodyConflictResolution(projectID string, recovery models.BodyRecoveryPoint) {
+	if recovery.Remote == nil {
+		return
+	}
+	msg := fmt.Sprintf(
+		"本地版本 v%d（%d 字）与远端变更 v%d（%d 字）发生冲突。\n点击「确定」采用远端正文，点击「取消」保留本机正文。",
+		recovery.BaseVersion, utf8.RuneCountInString(recovery.LocalText),
+		recovery.Remote.Version, utf8.RuneCountInString(recovery.Remote.Text),
+	)
+	a.askConfirm("正文同步冲突", msg, false, func() {
+		if a.session != nil && a.session.Project.ID == projectID && a.session.BodyWindow == nil {
+			a.session.Payload.Manuscript = recovery.Remote.Text
+			a.session.Editor.Edit(editor.Edit{Start: 0, End: a.session.Editor.Len(), Text: recovery.Remote.Text})
+			a.session.scheduleSave(a)
+			a.Toast("已采用远端正文")
+		}
+	})
+}

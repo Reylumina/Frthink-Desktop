@@ -143,6 +143,7 @@ func (s *Session) startGeneration(
 			case llm.EventDelta:
 				delta := event.Text
 				a.Update(func() {
+					s.generation.VisibleChunks++
 					s.noteGenerationDelta(delta)
 					s.appendContent(assistantID, delta)
 					s.checkpointDuringGeneration(a)
@@ -151,6 +152,7 @@ func (s *Session) startGeneration(
 			case llm.EventReasoning:
 				reasoning := event.Text
 				a.Update(func() {
+					s.generation.ReasoningChunks++
 					s.noteGenerationDelta(reasoning)
 					s.appendReasoning(assistantID, reasoning)
 					s.checkpointDuringGeneration(a)

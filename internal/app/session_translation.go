@@ -276,6 +276,13 @@ func (s *Session) finishTranslationRun(a *App, run int) {
 		s.TranslationRunning = false
 		s.translationStop = nil
 		if s.TranslationDone >= s.TranslationTotal && s.TranslationTotal > 0 {
+			a.recordDiagnostic(models.DiagnosticEvent{
+				Operation: "translation",
+				Stage:     "complete",
+				Result:    "ok",
+				Completed: s.TranslationDone,
+				Total:     s.TranslationTotal,
+			})
 			a.Toast("翻译完成")
 		}
 		a.Invalidate()

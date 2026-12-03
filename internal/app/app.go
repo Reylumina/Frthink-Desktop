@@ -13,7 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
+	"frthink/internal/core/pccore"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
 	"frthink/internal/version"
@@ -187,6 +189,12 @@ type App struct {
 	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
 	// composer until the author takes it or moves on.
 	withdrawn *withdrawnTurns
+
+	diagnostics   *diagnostics.Recorder
+	pcCore        *pccore.Server
+	corePortDraft string
+	agentMode     bool
+	activeAgentID string
 }
 
 // New loads settings and the shelf. The window is attached later, once
@@ -218,6 +226,7 @@ func New(st *store.Store) *App {
 	a.projects = projects
 	a.rebuildBranchCounts()
 	a.purgeExpiredTrash()
+	a.initPCCoreAndDiagnostics()
 	return a
 }
 
@@ -429,6 +438,9 @@ func (a *App) ShowSettings() {
 // Close stops background work and saves before the window goes.
 func (a *App) Close() {
 	a.SaveAll()
+	if a.pcCore != nil {
+		a.pcCore.Stop()
+	}
 	if a.session != nil {
 		a.session.Stop(a)
 		a.session.StopTranslation(a)
