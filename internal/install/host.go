@@ -43,7 +43,9 @@ func (OSHost) CreateShortcut(spec Shortcut) error {
 		"$link.IconLocation = " + psQuote(spec.Icon),
 		"$link.Save()",
 	}, "; ")
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	hideWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -58,7 +60,9 @@ func (OSHost) WriteRegistry(key string, values []Value) error {
 		if v.DWORD {
 			kind = "REG_DWORD"
 		}
-		out, err := exec.Command("reg", "add", key, "/v", v.Name, "/t", kind, "/d", v.Data, "/f").CombinedOutput()
+		cmd := exec.Command("reg", "add", key, "/v", v.Name, "/t", kind, "/d", v.Data, "/f")
+		hideWindow(cmd)
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%s: %w: %s", v.Name, err, strings.TrimSpace(string(out)))
 		}
