@@ -761,7 +761,7 @@ func (a *App) worldAreaCard(c *ui.Context, s *Session, head moduleHead, value *s
 // keys have no selection to move.
 func worldIndexRow(c *ui.Context, p palette, name, detail string, selected bool) ui.Element {
 	row := clickableBase(c).Label(name).FillWidth().Padding(Space2, Space3).Radius(RadiusControl).
-		Border(1, ui.Transparent).Transition(motionSurface).AccessSelected(selected)
+		Border(1, ui.Transparent).FocusRing(false).Transition(motionSurface).AccessSelected(selected)
 	if selected {
 		row.Background(p.Accent.Alpha(0.10)).BorderColor(p.Accent.Alpha(0.28))
 	} else if row.Hovered() {

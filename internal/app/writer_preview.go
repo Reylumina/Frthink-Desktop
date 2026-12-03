@@ -45,7 +45,7 @@ func (a *App) manuscriptPreview(c *ui.Context, s *Session) {
 		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
 			ui.Column(c).FillWidth().Padding(Space4, Space5).Gap(Space2).Children(func() {
 				for _, paragraph := range paragraphs {
-					ui.Text(c, paragraph).FontSize(float32(a.settings.BodyFontSize)).
+					ui.Text(c, paragraph).Font(a.readerFontFamily()).FontSize(float32(a.settings.BodyFontSize)).
 						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(p.Ink).
 						FillWidth()
 				}

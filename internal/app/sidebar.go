@@ -221,7 +221,7 @@ func (a *App) sidebarBook(c *ui.Context) {
 			count = 0
 		}
 		row := clickableBase(c).Label(chapter.Title).FillWidth().Height(34).Padding(0, Space2).Gap(Space2).
-			Justify(ui.Start).AlignItems(ui.Center).Radius(RadiusTight).Transition(motionPress)
+			Justify(ui.Start).AlignItems(ui.Center).Radius(RadiusTight).FocusRing(false).Transition(motionPress)
 		if index == active {
 			row.Background(theme.SurfaceHover)
 		} else if row.Hovered() {

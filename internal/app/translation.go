@@ -35,11 +35,14 @@ func (a *App) translationPage(c *ui.Context, id string) {
 	ui.Column(c).Fill().Background(p.Paper).Children(func() {
 		ui.Column(c).FillWidth().Background(p.Sheet).Padding(Space3, Space5, 0, Space5).Gap(Space2).Children(func() {
 			ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-				a.readerModeTabs(c, s, 1)
+				ui.Text(c, "翻译工作台").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
 				if !narrow {
 					keepOneLine(ui.Text(c, providerLabel).TextColor(p.InkMuted).FontSize(TypeCaptionSize).Grow(1), providerLabel)
 				} else {
 					ui.Spacer(c).Grow(1)
+				}
+				if quietButton(c, "阅读").Clicked() {
+					a.router.Push("/read/" + s.Project.ID)
 				}
 				if quietButton(c, "返回创作").Clicked() {
 					a.router.Push("/write/" + s.Project.ID)

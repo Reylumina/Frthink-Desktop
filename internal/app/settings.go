@@ -92,7 +92,7 @@ func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
 		index := settingsTab(i)
 		item := clickableBase(c).Label(label).FillWidth().Height(ControlHeightLarge).
 			Padding(0, Space3).Gap(Space3).Justify(ui.Start).AlignItems(ui.Center).
-			Radius(RadiusControl).Border(1, ui.Transparent).Transition(motionPress)
+			Radius(RadiusControl).Border(1, ui.Transparent).FocusRing(false).Transition(motionPress)
 		if index == activeTab {
 			item.Background(p.Sheet).BorderColor(p.Edge).Shadow(0, dy, blur, 0, shadow)
 		} else if item.Hovered() {

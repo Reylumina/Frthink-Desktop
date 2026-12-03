@@ -850,6 +850,47 @@ func TestReaderPageBuilds(t *testing.T) {
 	}
 }
 
+func TestReaderDisplayPopoverFontAndSwitch(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+	a.session.Editor.Set("序章\n正文。\n")
+	a.session.SaveNow(a)
+	a.router.Push("/read/" + a.session.Project.ID)
+	tt.Frame()
+
+	if err := tt.Click("阅读显示"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, label := range []string{
+		models.ReaderFontSystemDefault.Title(),
+		models.ReaderFontWenkai.Title(),
+		models.ReaderFontSerif.Title(),
+		models.ReaderFontSans.Title(),
+		"护眼深色纸张",
+	} {
+		if !tt.HasText(label) {
+			t.Fatalf("expected %q in reader display popover, got %q", label, tt.Texts())
+		}
+	}
+	rect, ok := tt.Find("护眼深色纸张")
+	if !ok {
+		t.Fatal("missing 护眼深色纸张 text node")
+	}
+	if rect.H > 28 {
+		t.Fatalf("护眼深色纸张 wrapped vertically: height=%.1f", rect.H)
+	}
+	if err := tt.Click(models.ReaderFontWenkai.Title()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settings.ReaderFont != models.ReaderFontWenkai {
+		t.Fatalf("ReaderFont = %q, want %q", a.settings.ReaderFont, models.ReaderFontWenkai)
+	}
+}
+
 func TestCorpusSectionBuilds(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 820)

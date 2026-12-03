@@ -15,11 +15,17 @@ import (
 const designSans = design.FontFamily
 
 func (a *App) readerFontFamily() string {
-	switch a.settings.ReaderFont {
+	return fontFamilyFor(a.settings.ReaderFont)
+}
+
+func fontFamilyFor(choice models.ReaderFontChoice) string {
+	switch choice {
 	case models.ReaderFontWenkai:
-		return "LXGW WenKai"
+		return "LXGW WenKai, LXGW WenKai Screen, LXGW WenKai GB, 霞鹜文楷, KaiTi, STKaiti, Kaiti SC, BiauKai, " + designSans
 	case models.ReaderFontSerif:
-		return "Noto Serif SC"
+		return "Noto Serif SC, Source Han Serif SC, 思源宋体, Songti SC, STSong, SimSun, NSimSun, Georgia, serif"
+	case models.ReaderFontSans:
+		return "PingFang SC, Microsoft YaHei UI, Noto Sans SC, Segoe UI, system-ui, sans-serif"
 	default:
 		return designSans
 	}

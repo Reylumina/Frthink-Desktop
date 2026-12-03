@@ -129,7 +129,7 @@ func (a *App) worldTabs(c *ui.Context, narrow bool) {
 		for _, section := range worldSections {
 			active := section == a.worldSection
 			tab := clickableBase(c).Label(section).Role(ui.RoleTab).AccessSelected(active).
-				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusControl).
+				Height(ControlHeightSmall).Padding(0, Space3).Radius(RadiusControl).FocusRing(false).
 				Background(ui.Transparent).Border(1, ui.Transparent).Transition(motionPress)
 			if active {
 				tab.Background(p.Sheet).BorderColor(p.Rule.Alpha(0.7)).Shadow(0, 1, 3, 0, shadow.Alpha(0.55))

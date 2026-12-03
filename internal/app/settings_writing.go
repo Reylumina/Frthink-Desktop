@@ -347,7 +347,7 @@ func (a *App) corpusLibraries(c *ui.Context, libraries []models.CorpusLibrary) {
 					scope = "本书"
 				}
 				row := clickableBase(c).Label(library.Name).FillWidth().Padding(Space2, Space3).
-					Radius(RadiusControl).Transition(motionSurface).AccessSelected(i == a.corpusLibrary)
+					Radius(RadiusControl).FocusRing(false).Transition(motionSurface).AccessSelected(i == a.corpusLibrary)
 				if i == a.corpusLibrary {
 					row.Background(p.Selected)
 				} else if row.Hovered() {

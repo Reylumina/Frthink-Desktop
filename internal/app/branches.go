@@ -61,7 +61,7 @@ func (a *App) branchesPage(c *ui.Context, id string) {
 // an 打开 link inside a clickable row, which nested two controls in one line.
 func (a *App) branchRow(c *ui.Context, p palette, branch models.Project, current bool) {
 	row := clickableBase(c).Label(branch.Title).FillWidth().Padding(Space3, Space3).Gap(Space3).
-		Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).AlignItems(ui.Center).
+		Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).FocusRing(false).AlignItems(ui.Center).
 		AccessSelected(current).Transition(motionSurface)
 	if current {
 		row.Background(p.Selected)
