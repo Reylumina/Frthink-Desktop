@@ -1,0 +1,219 @@
+package models
+
+import "strings"
+
+// UntitledTitle is shown when a project has no title.
+const UntitledTitle = "未命名书项目"
+
+// Project is one book on the shelf. Fields match the Android projects table
+// and the iOS Project type.
+type Project struct {
+	ID                 string  `json:"id"`
+	Title              string  `json:"title"`
+	Synopsis           string  `json:"synopsis"`
+	UpdatedAt          Date    `json:"updatedAt"`
+	Revision           int     `json:"revision"`
+	CoverImagePayload  *string `json:"coverImagePayload,omitempty"`
+	BranchRootID       string  `json:"branchRootId"`
+	BranchOrder        int     `json:"branchOrder"`
+	TrashedAt          *Date   `json:"trashedAt,omitempty"`
+	BodyCharacterCount *int    `json:"bodyCharacterCount,omitempty"`
+	BodyUTF16Length    *int    `json:"bodyUTF16Length,omitempty"`
+}
+
+// NewProject creates a project with the same defaults as the iOS initializer.
+func NewProject(title string) Project {
+	id := NewID()
+	if strings.TrimSpace(title) == "" {
+		title = UntitledTitle
+	}
+	return Project{
+		ID:           id,
+		Title:        title,
+		UpdatedAt:    Now(),
+		BranchRootID: id,
+	}
+}
+
+// IsTrashed reports whether the project is in the trash.
+func (p Project) IsTrashed() bool { return p.TrashedAt != nil }
+
+// CoverSeed is the identity seed for the cover color: branches share the
+// root project's seed.
+func (p Project) CoverSeed() string {
+	if p.BranchRootID == "" {
+		return p.ID
+	}
+	return p.BranchRootID
+}
+
+// BodyAppendReceipt records one insertion into the manuscript for undo.
+type BodyAppendReceipt struct {
+	ID                  string `json:"id"`
+	Location            int    `json:"location"`
+	Text                string `json:"text"`
+	CreatedAt           Date   `json:"createdAt"`
+	GraphPreviousHeadID string `json:"graphPreviousHeadID,omitempty"`
+	GraphNodeID         string `json:"graphNodeID,omitempty"`
+}
+
+// RequestSnapshot stores the exact messages and budget of one request, for
+// the prompt review panel.
+type RequestSnapshot struct {
+	ID                       string       `json:"id"`
+	CreatedAt                Date         `json:"createdAt"`
+	ModelID                  string       `json:"modelId"`
+	SourceIDs                []string     `json:"sourceIds"`
+	Messages                 []LLMMessage `json:"messages"`
+	EstimatedInputTokens     int          `json:"estimatedInputTokens"`
+	InputBudgetTokens        int          `json:"inputBudgetTokens"`
+	ModelContextWindowTokens int          `json:"modelContextWindowTokens"`
+	OutputReserveTokens      int          `json:"outputReserveTokens"`
+	OmittedHistoryMessages   int          `json:"omittedHistoryMessages"`
+}
+
+// Chapter is a heading location inside the manuscript. Location is a UTF-16
+// offset, matching the original app.
+type Chapter struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Location int    `json:"location"`
+}
+
+// DefaultBodyPromptTailCodePoints is the default tail size sent to the model.
+const DefaultBodyPromptTailCodePoints = 5000
+
+// LocalSourceDocument mirrors Android v0.8.213's LocalSourceDocument: an attached
+// local .txt/.md reference file whose enabled slice enters prompt assembly.
+type LocalSourceDocument struct {
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	MediaType            string `json:"mediaType"`
+	Content              string `json:"content"`
+	EnabledForPrompt     bool   `json:"enabledForPrompt"`
+	SendWholeSource      bool   `json:"sendWholeSource"`
+	PromptStartCodePoint int    `json:"promptStartCodePoint"`
+	PromptEndCodePoint   int    `json:"promptEndCodePoint"`
+	ImportedAt           int64  `json:"importedAt"`
+}
+
+// PromptText returns the active slice of Content for prompt injection.
+func (d LocalSourceDocument) PromptText() string {
+	if d.SendWholeSource || d.PromptStartCodePoint < 0 || d.PromptEndCodePoint <= d.PromptStartCodePoint {
+		return d.Content
+	}
+	runes := []rune(d.Content)
+	start := d.PromptStartCodePoint
+	if start >= len(runes) {
+		return ""
+	}
+	end := d.PromptEndCodePoint
+	if end > len(runes) {
+		end = len(runes)
+	}
+	return string(runes[start:end])
+}
+
+// ProjectPayload is everything a book owns besides its identity: the
+// manuscript, chat history, world book and local UI state.
+type ProjectPayload struct {
+	SchemaVersion                int                           `json:"schemaVersion"`
+	Manuscript                   string                        `json:"manuscript"`
+	Chapters                     []Chapter                     `json:"chapters"`
+	Messages                     []ChatMessage                 `json:"messages"`
+	World                        WorldBook                     `json:"world"`
+	ContinuationAnchor           *int                          `json:"continuationAnchor,omitempty"`
+	ContinuationAnchorPrefixHash string                        `json:"continuationAnchorPrefixHash,omitempty"`
+	SceneBoundaryOffset          *int                          `json:"sceneBoundaryOffset,omitempty"`
+	BodyPromptSendWhole          bool                          `json:"bodyPromptSendWhole"`
+	BodyPromptTailCodePoints     int                           `json:"bodyPromptTailCodePoints"`
+	ReaderOffset                 int                           `json:"readerOffset"`
+	ReaderBookmarkOffset         int                           `json:"readerBookmarkOffset"`
+	NarrativeSyncOffset          int                           `json:"narrativeSyncOffset"`
+	EnabledUniverseEntryIDs      []string                      `json:"enabledUniverseEntryIDs"`
+	LocalSourceDocuments         []LocalSourceDocument         `json:"localSourceDocuments,omitempty"`
+	ComposerDraft                string                        `json:"composerDraft"`
+	DeletedChatMessageIDs        []string                      `json:"deletedChatMessageIDs"`
+	RequestSnapshots             []RequestSnapshot             `json:"requestSnapshots"`
+	BodyAppendReceipts           []BodyAppendReceipt           `json:"bodyAppendReceipts"`
+	LastBodyAppendUndo           *BodyAppendReceipt            `json:"lastBodyAppendUndo,omitempty"`
+	LastBodyAppendRedo           *BodyAppendReceipt            `json:"lastBodyAppendRedo,omitempty"`
+	GeneratingMessageID          *string                       `json:"generatingMessageID,omitempty"`
+	InterruptedMessageIDs        []string                      `json:"interruptedMessageIDs,omitempty"`
+	AssistantSupplement          string                        `json:"assistantSupplement"`
+	OnlineDistillationCheckpoint *OnlineDistillationCheckpoint `json:"onlineDistillationCheckpoint,omitempty"`
+}
+
+// NewProjectPayload returns a payload with the same defaults as iOS.
+func NewProjectPayload() ProjectPayload {
+	return ProjectPayload{
+		SchemaVersion:            1,
+		BodyPromptTailCodePoints: DefaultBodyPromptTailCodePoints,
+		World:                    NewWorldBook(),
+	}
+}
+
+// Normalize fills nil collections so JSON matches the Swift encoder, which
+// writes empty arrays rather than null.
+func (p *ProjectPayload) Normalize() {
+	if p.Chapters == nil {
+		p.Chapters = []Chapter{}
+	}
+	if p.Messages == nil {
+		p.Messages = []ChatMessage{}
+	}
+	for i := range p.Messages {
+		if p.Messages[i].ContextMode == "" {
+			p.Messages[i].ContextMode = MessageContextNormal
+		}
+	}
+	if p.EnabledUniverseEntryIDs == nil {
+		p.EnabledUniverseEntryIDs = []string{}
+	}
+	if p.LocalSourceDocuments == nil {
+		p.LocalSourceDocuments = []LocalSourceDocument{}
+	}
+	if p.DeletedChatMessageIDs == nil {
+		p.DeletedChatMessageIDs = []string{}
+	}
+	if p.RequestSnapshots == nil {
+		p.RequestSnapshots = []RequestSnapshot{}
+	}
+	if p.BodyAppendReceipts == nil {
+		p.BodyAppendReceipts = []BodyAppendReceipt{}
+	}
+	if p.BodyPromptTailCodePoints <= 0 {
+		p.BodyPromptTailCodePoints = DefaultBodyPromptTailCodePoints
+	}
+	if p.SceneBoundaryOffset != nil && *p.SceneBoundaryOffset < 0 {
+		p.SceneBoundaryOffset = nil
+	}
+	if p.NarrativeSyncOffset < 0 {
+		p.NarrativeSyncOffset = 0
+	}
+	p.World.Normalize()
+}
+
+// RecoverInterruptedGeneration turns a stale generating id into an
+// interrupted marker. It returns the message id, or "" when there was none.
+func (p *ProjectPayload) RecoverInterruptedGeneration() string {
+	if p.GeneratingMessageID == nil || *p.GeneratingMessageID == "" {
+		return ""
+	}
+	id := *p.GeneratingMessageID
+	p.GeneratingMessageID = nil
+	for _, existing := range p.InterruptedMessageIDs {
+		if existing == id {
+			return id
+		}
+	}
+	p.InterruptedMessageIDs = append(p.InterruptedMessageIDs, id)
+	return id
+}
+
+// ProjectDeletionTombstone records a permanently deleted project ID so
+// cross-device sync or backup merge does not resurrect deleted books.
+type ProjectDeletionTombstone struct {
+	ProjectID string `json:"projectId"`
+	MarkedAt  int64  `json:"markedAt"`
+}

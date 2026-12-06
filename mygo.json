@@ -1,0 +1,13 @@
+{
+  "name": "Frthink",
+  "slug": "frthink",
+  "identifier": "com.frthink.app",
+  "version": "0.5.52",
+  "publisher": "Frthink",
+  "copyright": "Copyright © 2026 Frthink",
+  "icon": "assets/icon-1024.png",
+  "out": "dist",
+  "windows": {
+    "displayName": "Frthink"
+  }
+}

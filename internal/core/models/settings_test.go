@@ -1,0 +1,59 @@
+package models
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+// The reader's line spacing is a preference inside the body band: the design puts
+// running text at 1.4 to 1.6, so a stored value outside it is pulled back to the
+// nearer end rather than kept.
+func TestReaderLineHeightStaysInTheBodyBand(t *testing.T) {
+	cases := []struct {
+		stored float64
+		want   float64
+	}{
+		{0, DefaultReaderLineHeight},
+		{1.2, MinReaderLineHeight},
+		{1.52, 1.52},
+		{2, MaxReaderLineHeight},
+		{DefaultReaderLineHeight, DefaultReaderLineHeight},
+	}
+	for _, item := range cases {
+		settings := NewSettings()
+		settings.ReaderLineHeight = item.stored
+		settings.Normalize()
+		if settings.ReaderLineHeight != item.want {
+			t.Errorf("stored %v normalized to %v, want %v", item.stored, settings.ReaderLineHeight, item.want)
+		}
+	}
+}
+
+// A paragraph gap of zero is a real choice: the blank line between paragraphs
+// contributes nothing. A settings file written before the field existed still
+// starts at 12, and a negative value is pulled to zero rather than kept.
+func TestParagraphGapKeepsAnExplicitZero(t *testing.T) {
+	var settings AppSettings
+	if err := json.Unmarshal([]byte(`{"paragraphGap":0}`), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.ParagraphGap != 0 {
+		t.Fatalf("an explicit zero decoded as %v", settings.ParagraphGap)
+	}
+	var legacy AppSettings
+	if err := json.Unmarshal([]byte(`{"theme":"light"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.ParagraphGap != 12 {
+		t.Fatalf("a settings file without the field decoded as %v", legacy.ParagraphGap)
+	}
+	settings.Normalize()
+	if settings.ParagraphGap != 0 {
+		t.Fatalf("Normalize changed the zero to %v", settings.ParagraphGap)
+	}
+	settings.ParagraphGap = -4
+	settings.Normalize()
+	if settings.ParagraphGap != 0 {
+		t.Fatalf("a negative gap normalized to %v", settings.ParagraphGap)
+	}
+}

@@ -1,0 +1,97 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"frthink/internal/core/models"
+)
+
+// readEncryptedFile reads one optional encrypted file. A missing file is
+// reported with exists=false, not as an error, so a new book opens cleanly.
+func (s *Store) readEncryptedFile(path string) (data []byte, exists bool, err error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	if !IsEncrypted(raw) {
+		// Legacy plaintext from an older build: keep reading it and let the
+		// next save migrate the file to the encrypted form.
+		return raw, true, nil
+	}
+	if s.Cipher == nil {
+		return nil, true, ErrCorrupted
+	}
+	plain, err := s.Cipher.Open(raw)
+	if err != nil {
+		return nil, true, ErrCorrupted
+	}
+	return plain, true, nil
+}
+
+func (s *Store) writeEncryptedFile(path string, plain []byte) error {
+	data := plain
+	if s.Cipher != nil {
+		sealed, err := s.Cipher.Seal(plain)
+		if err != nil {
+			return err
+		}
+		data = sealed
+	}
+	return writeAtomic(path, data)
+}
+
+// LoadSource reads the translation source text. A missing file is an empty
+// source, not corruption.
+func (s *Store) LoadSource(projectID string) (string, error) {
+	data, _, err := s.readEncryptedFile(filepath.Join(s.projectDir(projectID), "source.txt"))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// SaveSource writes the translation source text encrypted.
+func (s *Store) SaveSource(projectID, source string) error {
+	return s.writeEncryptedFile(
+		filepath.Join(s.projectDir(projectID), "source.txt"),
+		[]byte(source),
+	)
+}
+
+// LoadTranslations reads the segment cache. A missing file is an empty cache.
+func (s *Store) LoadTranslations(projectID string) ([]models.TranslationSegment, error) {
+	data, exists, err := s.readEncryptedFile(filepath.Join(s.projectDir(projectID), "translations.json"))
+	if err != nil {
+		return nil, err
+	}
+	if !exists || len(data) == 0 {
+		return []models.TranslationSegment{}, nil
+	}
+	var segments []models.TranslationSegment
+	if err := json.Unmarshal(data, &segments); err != nil {
+		return nil, ErrCorrupted
+	}
+	return segments, nil
+}
+
+// SaveTranslations writes the segment cache encrypted. The JSON array keeps
+// the same shape as the iOS translations.json file.
+func (s *Store) SaveTranslations(projectID string, segments []models.TranslationSegment) error {
+	if segments == nil {
+		segments = []models.TranslationSegment{}
+	}
+	data, err := json.Marshal(segments)
+	if err != nil {
+		return err
+	}
+	return s.writeEncryptedFile(
+		filepath.Join(s.projectDir(projectID), "translations.json"),
+		data,
+	)
+}

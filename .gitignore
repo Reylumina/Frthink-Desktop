@@ -1,0 +1,29 @@
+# Build output
+/frthink
+/frthink.exe
+/dist/
+*.test
+*.test.exe
+
+# Local scratch, docs, and agent configs
+tmp/
+/design-demos/.edgeprofile/
+/.agents/
+/.artideck/
+/.claude/
+/AGENTS.md
+/PLAN.md
+/CHANGELOG.md
+/docs/
+/*.apk
+mygo_windows_*.syso
+.DS_Store
+Thumbs.db
+
+# The setup program's embedded application binary, written by
+# scripts/build-installer.ps1. Its README stays in the tree.
+/cmd/installer/payload/app.exe
+/cmd/installer/payload/app.exe.gz
+
+# Exported books
+*.frthink

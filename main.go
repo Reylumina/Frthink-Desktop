@@ -1,0 +1,281 @@
+// Command frthink is the desktop port of Frthink. The window is native
+// MyGo UI; no webview and no frontend build are involved.
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/app"
+	"frthink/internal/core/store"
+	"frthink/internal/version"
+)
+
+//go:embed assets/icon-1024.png
+var appIconPNG []byte
+
+const (
+	appName    = version.AppName
+	appVersion = version.Version
+)
+
+// windowSizeFor fits the default window inside a work area expressed in DIPs.
+func windowSizeFor(workWidth, workHeight int) (width, height int) {
+	width, height = 1440, 900
+	if workWidth > 0 {
+		if available := workWidth - 24; available > 0 && width > available {
+			width = available
+		}
+	}
+	if workHeight > 0 {
+		if available := workHeight - 24; available > 0 && height > available {
+			height = available
+		}
+	}
+	return width, height
+}
+
+// windowBoundsFor centers the default window in a display work area. The work
+// area is in DIPs and its origin may be negative on a monitor left of or above
+// the primary one.
+func windowBoundsFor(work mygo.Rectangle) mygo.Rectangle {
+	if work.Width <= 0 || work.Height <= 0 {
+		return mygo.Rectangle{Width: 1440, Height: 900}
+	}
+	width, height := windowSizeFor(work.Width, work.Height)
+	return mygo.Rectangle{
+		X:      work.X + (work.Width-width)/2,
+		Y:      work.Y + (work.Height-height)/2,
+		Width:  width,
+		Height: height,
+	}
+}
+
+// launchDisplay is the display under the pointer, with the primary display as
+// the fallback when the pointer cannot be mapped to one.
+func launchDisplay() mygo.Display {
+	display := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+	if display.WorkArea.Width <= 0 || display.WorkArea.Height <= 0 {
+		return mygo.Screen.PrimaryDisplay()
+	}
+	return display
+}
+
+// windowStateFile keeps MyGo's window state beside the app's data, so the
+// release and debug executables share the same remembered position.
+type windowStateFile struct {
+	path string
+}
+
+func (s windowStateFile) LoadWindowStates() (map[string]mygo.WindowState, error) {
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var states map[string]mygo.WindowState
+	if err := json.Unmarshal(data, &states); err != nil {
+		return nil, err
+	}
+	return states, nil
+}
+
+func (s windowStateFile) SaveWindowStates(states map[string]mygo.WindowState) error {
+	data, err := json.MarshalIndent(states, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.path, data, 0o644)
+}
+
+func main() {
+	// Keep Go heap growth bounded for a lightweight desktop footprint.
+	debug.SetMemoryLimit(256 << 20)
+	root, err := store.DefaultRoot()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		log.Fatal(err)
+	}
+	st, err := store.New(root, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	application := app.New(st)
+	mygo.App.SetName(appName)
+	mygo.App.SetVersion(appVersion)
+	mygo.App.SetWindowStateStore(windowStateFile{path: filepath.Join(root, "window-state.json")})
+
+	mygo.App.WhenReady(func() {
+		cipher := loadCipher(root)
+		if cipher == nil {
+			log.Fatal("无法初始化书稿密钥，已停止启动以免写入明文")
+		}
+		st.Cipher = cipher
+		application.StartPCCoreIfEnabled()
+		// Open on the display under the pointer, then let StateKey restore the
+		// last position and size on subsequent launches.
+		bounds := windowBoundsFor(launchDisplay().WorkArea)
+		if icon, err := ui.DecodeImage(appIconPNG); err == nil {
+			application.SetIcon(icon)
+		}
+		win := mygo.NewWindow(mygo.WindowOptions{
+			Title:           version.AppName,
+			Position:        &mygo.Point{X: bounds.X, Y: bounds.Y},
+			Width:           bounds.Width,
+			Height:          bounds.Height,
+			MinWidth:        480,
+			MinHeight:       360,
+			StateKey:        "main",
+			TitleBarStyle:   mygo.TitleBarHiddenInset,
+			Vibrancy:        mygo.VibrancyGlass,
+			BackgroundColor: "light-dark(#EAE4DA, #141210)",
+			Content:         ui.View(application.View),
+		})
+		if err := win.SetIcon(appIconPNG); err != nil {
+			log.Print(err)
+		}
+		application.SetWindow(win)
+		win.OnClose(func(event *mygo.CloseEvent) {
+			application.Close()
+		})
+		mygo.App.SetMenu(buildMenu(application))
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func buildMenu(a *app.App) *mygo.Menu {
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Label: "文件", Submenu: []*mygo.MenuItem{
+			{Label: "新建书项目", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.NewProject("")
+			}},
+			{Label: "导入 .frthink 存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ImportArchive()
+			}},
+			{Label: "导入全量备份…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ImportFullBackup()
+			}},
+			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ExportCurrentProject()
+			}},
+			{Label: "导出全量备份…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ExportFullBackup()
+			}},
+			{Label: "关闭书项目", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.CloseProject()
+			}},
+			mygo.Separator(),
+			{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ShowSettings()
+			}},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleViewMenu},
+		{Role: mygo.RoleWindowMenu},
+	})
+}
+
+// loadCipher keeps the payload key in the OS credential store. If the
+// store is unavailable (some Linux sessions without a keyring), it falls
+// back to a per-user key file with mode 0600. The key file belongs to the
+// data directory and outranks the credential: the credential is per user,
+// not per data directory, so a second store root or an app identity from a
+// previous build name must not re-key books that already exist here. When
+// the two disagree, the file key is written back to the credential.
+func loadCipher(root string) *store.Cipher {
+	if fileKey, ok := readKeyFile(root); ok {
+		key, err := mygo.Secrets.Get("frthink.payload-key")
+		if err != nil || !bytes.Equal(key, fileKey) {
+			if setErr := mygo.Secrets.Set("frthink.payload-key", fileKey); setErr != nil {
+				log.Print(setErr)
+			}
+		}
+		return cipherFrom(fileKey)
+	}
+	key, err := mygo.Secrets.Get("frthink.payload-key")
+	if err == nil && len(key) == 32 {
+		if writeErr := writeKeyFile(root, key); writeErr != nil {
+			log.Print(writeErr)
+		}
+		return cipherFrom(key)
+	}
+	if errors.Is(err, mygo.ErrSecretNotFound) {
+		if fileKey, ok := readKeyFile(root); ok {
+			return cipherFrom(fileKey)
+		}
+		key = make([]byte, 32)
+		if _, readErr := rand.Read(key); readErr != nil {
+			log.Print(readErr)
+			return nil
+		}
+		if setErr := mygo.Secrets.Set("frthink.payload-key", key); setErr != nil {
+			log.Print(setErr)
+		}
+		// Keep a recovery copy: a keyring that is temporarily unavailable
+		// must not cause a new key to be generated over existing books.
+		if writeErr := writeKeyFile(root, key); writeErr != nil {
+			log.Print(writeErr)
+			return nil
+		}
+		return cipherFrom(key)
+	}
+	if err != nil {
+		log.Print(err)
+	}
+	if fileKey, ok := readKeyFile(root); ok {
+		return cipherFrom(fileKey)
+	}
+	// The keyring is readable but has no key, or it failed unexpectedly.
+	// Prefer a stable per-user file over writing a new key into the keyring:
+	// an unexpected read failure must not overwrite an existing secret.
+	key = make([]byte, 32)
+	if _, readErr := rand.Read(key); readErr != nil {
+		log.Print(readErr)
+		return nil
+	}
+	if writeErr := writeKeyFile(root, key); writeErr != nil {
+		log.Print(writeErr)
+		return nil
+	}
+	return cipherFrom(key)
+}
+
+func cipherFrom(key []byte) *store.Cipher {
+	cipher, err := store.NewCipher(key)
+	if err != nil {
+		log.Print(err)
+		return nil
+	}
+	return cipher
+}
+
+func readKeyFile(root string) ([]byte, bool) {
+	data, err := os.ReadFile(filepath.Join(root, ".payload-key"))
+	if err == nil && len(data) == 32 {
+		return data, true
+	}
+	return nil, false
+}
+
+func writeKeyFile(root string, key []byte) error {
+	return os.WriteFile(filepath.Join(root, ".payload-key"), key, 0o600)
+}

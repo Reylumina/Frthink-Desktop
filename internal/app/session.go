@@ -1,0 +1,362 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"time"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+
+	"frthink/internal/core/models"
+)
+
+// Session is one open book: its payload, the editor buffer and the chat
+// state. All fields are touched on the UI thread; background streams reach
+// them through App.Update.
+type Session struct {
+	Project        models.Project
+	Payload        models.ProjectPayload
+	Editor         *editor.Buffer
+	EditorState    *editor.State
+	BodyWindow     *BodyWindow
+	BodyError      string
+	BodyWriteError string
+	ChatList       ui.ListState
+	// ChatScroll tracks the transcript's offset in DIPs. The anchor rail
+	// glides it with ScrollTo; ListState.ScrollTo remains the exact jump for
+	// scrubbing and for the final alignment.
+	ChatScroll ui.ScrollState
+	Draft      string
+	WordCount  int
+
+	SourceEditor       *editor.Buffer
+	SourceState        *editor.State
+	Translations       []models.TranslationSegment
+	TranslationPlan    []models.PlannedTranslation
+	TranslationCache   map[string]string
+	TranslationVersion uint64
+	TranslationRunning bool
+	TranslationDone    int
+	TranslationTotal   int
+	TranslationError   string
+	SourceLoadFailed   bool
+	TranslationFailed  bool
+
+	Streaming          bool
+	StreamingMessageID string
+	StreamCancel       context.CancelFunc
+	StreamError        string
+	StreamStopped      bool
+	streamRun          int
+	// AgentTask tracks live writing-agent status for the writer status strip,
+	// mirroring Android v0.8.236 AgentTaskUi.
+	AgentTask models.AgentTaskUi
+	// generation collects the live and last-finished numbers the status
+	// capsule reports. They are display data only; nothing in the request
+	// path reads them.
+	generation     generationStats
+	generationAt   time.Time
+	lastGeneration generationStats
+	// usageFloor is how many messages existed when the author reset the usage
+	// statistics; the per-turn chart counts only replies after it.
+	usageFloor int
+
+	ReaderList             ui.ListState
+	ReaderChapterList      ui.ListState
+	SidebarChapterList     ui.ListState
+	ReaderParagraphs       []models.Paragraph
+	readerPrefixParagraphs []models.Paragraph
+	readerPrefixStartPage  int
+	readerPrefixReady      bool
+	readerPrefixEndsNL     bool
+	ReaderVersion          uint64
+	ReaderPrepared         bool
+	readerJumpPending      bool
+	ReaderQuery            string
+	ReaderMatches          []int
+	ReaderMatch            int
+	ReaderShowChapters     bool
+	ReaderTranslationMode  bool
+	ReaderDarkPage         bool
+	ReaderShowDisplay      bool
+	ReaderShowMore         bool
+	ReaderShowSearch       bool
+	ChapterQuery           string
+	chapterFilterQuery     string
+	chapterFilterCount     int
+	chapterFiltered        []int
+	windowUnits            int
+	windowUnitsVersion     uint64
+
+	saveTimer           *time.Timer
+	translationStop     context.CancelFunc
+	translationRun      int
+	lastSaved           time.Time
+	lastCheckpoint      time.Time
+	draftJournalAt      time.Time
+	draftJournalVersion uint64
+	lastSourceIDs       []string
+
+	chatTurnsCache    []chatTurn
+	chatTurnsMsgCount int
+	chatTurnsFirstID  string
+	chatTurnsLastID   string
+	tokenCache        map[string]cachedMessageTokens
+
+	// saving and savePending guard the asynchronous autosave: one write runs at
+	// a time, and an edit that arrives during it schedules another.
+	saving      bool
+	savePending bool
+
+	lineStyleVersion  uint64
+	lineStylesSet     bool
+	styleParagraphGap float32
+
+	chapterOffsets   []int
+	chapterLocations []int
+	chapterBase      int
+}
+
+// NewSession prepares a book for the writer page.
+func NewSession(project models.Project, payload models.ProjectPayload, source string, translations []models.TranslationSegment) *Session {
+	buffer := editor.NewBuffer(payload.Manuscript)
+	s := &Session{
+		Project: project,
+		Payload: payload,
+		Editor:  buffer,
+		EditorState: &editor.State{
+			Buffer:         buffer,
+			SoftWrap:       true,
+			LineNumbers:    editor.LineNumbersOff,
+			NoFolding:      true,
+			NoIndentGuides: true,
+			NoActiveLine:   true,
+			NoAutoClose:    true,
+			NoScrollbars:   true,
+			Placeholder:    "从这里开始写正文…",
+			Label:          "正文",
+			Font:           ui.Font{Family: designSans, Size: TypeBodySize, LineHeight: TypeBodyLine},
+			LineHeight:     TypeBodyLine,
+		},
+		ChatList:  ui.ListState{FollowEnd: true},
+		WordCount: utf8.RuneCountInString(payload.Manuscript),
+		// The composer comes back the way the author left it.
+		Draft: payload.ComposerDraft,
+	}
+	s.SourceEditor = editor.NewBuffer(source)
+	s.SourceState = &editor.State{
+		Buffer:         s.SourceEditor,
+		SoftWrap:       true,
+		LineNumbers:    editor.LineNumbersOff,
+		NoFolding:      true,
+		NoIndentGuides: true,
+		NoActiveLine:   true,
+		NoAutoClose:    true,
+		NoScrollbars:   true,
+		Placeholder:    "粘贴或导入原文，然后分段翻译…",
+		Font:           ui.Font{Family: designSans, Size: TypeBodySize, LineHeight: TypeBodyLine},
+	}
+	s.Translations = translations
+	s.RebuildTranslationPlan()
+	// Both closures guard the index: a row action can remove messages while the list is
+	// still building the rest of the frame, which would otherwise index past the end.
+	s.ChatList.Key = func(i int) any {
+		if i < 0 || i >= len(s.Payload.Messages) {
+			return i
+		}
+		return s.Payload.Messages[i].ID
+	}
+	s.ChatList.Label = func(i int) string {
+		if i < 0 || i >= len(s.Payload.Messages) {
+			return ""
+		}
+		return models.SingleLine(s.Payload.Messages[i].Content())
+	}
+	if len(s.Payload.Chapters) == 0 && s.Payload.Manuscript != "" {
+		s.Payload.Chapters = models.ScanChapters(s.Payload.Manuscript)
+	}
+	return s
+}
+
+// Sync runs each frame: an edit to the manuscript or to the translation source
+// schedules the one autosave that writes both.
+func (s *Session) Sync(a *App) {
+	if s.EditorState != nil {
+		if want := a.readerFontFamily(); s.EditorState.Font.Family != want {
+			s.EditorState.Font.Family = want
+			s.lineStylesSet = false
+		}
+	}
+	// The draft is part of the payload, so a half-typed instruction survives closing
+	// the book or the app. iOS writes composerDraft on every change and restores it
+	// when the pane appears.
+	if s.Draft != s.Payload.ComposerDraft {
+		s.Payload.ComposerDraft = s.Draft
+		s.scheduleSave(a)
+	}
+	if s.Editor.Modified() || s.SourceEditor.Modified() {
+		s.scheduleSave(a)
+		if s.Editor.Modified() && a.store != nil {
+			version := s.Editor.Version()
+			if version != s.draftJournalVersion && time.Since(s.draftJournalAt) >= time.Second/2 {
+				s.draftJournalAt = time.Now()
+				s.draftJournalVersion = version
+				startOffset := 0
+				if s.BodyWindow != nil {
+					startOffset = s.BodyWindow.StartUTF16
+				}
+				journal := models.IncrementalDraftJournal{
+					ProjectID:   s.Project.ID,
+					BaseVersion: s.Project.Revision,
+					Deltas: []models.IncrementalDraftDelta{{
+						ID:        models.NewID(),
+						Seq:       s.draftJournalAt.UnixMilli(),
+						Start:     startOffset,
+						Text:      s.Editor.String(),
+						Timestamp: s.draftJournalAt.UnixMilli(),
+					}},
+					UpdatedAt: s.draftJournalAt.UnixMilli(),
+				}
+				go func() { _ = a.store.SaveDraftJournal(journal) }()
+			}
+		}
+	}
+}
+
+// autosaveDelay is how long an edit waits before the autosave runs. iOS uses the same
+// two seconds (`ProjectSession.debounceInterval`). It is a variable so a test can
+// observe the debounce without sleeping through it.
+var autosaveDelay = 2 * time.Second
+
+// stopSaveTimer cancels a queued autosave. A test that ends while its two-second
+// debounce is still pending would otherwise write into a bag of temporary files that
+// is already being removed.
+func (s *Session) stopSaveTimer() {
+	if s.saveTimer != nil {
+		s.saveTimer.Stop()
+		s.saveTimer = nil
+	}
+}
+
+func (s *Session) scheduleSave(a *App) {
+	if s.saveTimer != nil {
+		s.saveTimer.Stop()
+	}
+	s.saveTimer = time.AfterFunc(autosaveDelay, func() {
+		a.Update(func() {
+			// The encryption and the disk writes run off the UI thread; the
+			// frame keeps drawing while they do.
+			s.SaveAsync(a)
+			a.Invalidate()
+		})
+	})
+}
+
+// SaveNow writes the manuscript and chat to disk. It blocks the caller until the
+// files are written, which is what an explicit save, a route change and a
+// close all need; the autosave timer uses SaveAsync instead.
+func (s *Session) SaveNow(a *App) {
+	if s == nil {
+		return
+	}
+	if s.BodyError != "" {
+		a.Error("正文分页读取失败，已停止保存以免覆盖原稿：" + s.BodyError)
+		return
+	}
+	result, errs := writeSave(a.store, s.takeSnapshot())
+	s.applySave(a, result, errs)
+}
+
+// SaveAsync writes the same files as SaveNow without holding the UI thread:
+// the buffer and the payload are captured here, the encryption and the disk
+// writes run in a goroutine, and the result is applied back on the UI thread.
+// A save that arrives while one is running is remembered and runs after it, so
+// no edit is lost.
+func (s *Session) SaveAsync(a *App) {
+	if s == nil || s.BodyError != "" {
+		s.SaveNow(a)
+		return
+	}
+	if s.saving {
+		s.savePending = true
+		return
+	}
+	snapshot := s.takeSnapshot()
+	s.saving = true
+	go func() {
+		result, errs := writeSave(a.store, snapshot)
+		a.Update(func() {
+			s.saving = false
+			s.applySave(a, result, errs)
+			if s.savePending {
+				s.savePending = false
+				s.SaveAsync(a)
+			}
+		})
+	}()
+}
+
+func utf16Prefix(text string, offset int) string {
+	if offset <= 0 || text == "" {
+		return ""
+	}
+	cut := byteOffsetForUTF16(text, offset)
+	if cut >= len(text) {
+		return text
+	}
+	return text[:cut]
+}
+
+func utf16Suffix(text string, offset int) string {
+	if offset <= 0 || text == "" {
+		return text
+	}
+	cut := byteOffsetForUTF16(text, offset)
+	if cut >= len(text) {
+		return ""
+	}
+	return text[cut:]
+}
+
+func utf16Length(text string) int {
+	return models.UTF16Length(text)
+}
+
+// windowUTF16 is the UTF-16 length of the editor window. The writer header, the chapter
+// list and the continuation anchor ask for it on every frame, so it is recomputed only
+// when the text version changes rather than counted each time.
+func (s *Session) windowUTF16() int {
+	version := s.Editor.Version()
+	if version != s.windowUnitsVersion {
+		s.windowUnits = utf16Length(s.Editor.String())
+		s.windowUnitsVersion = version
+	}
+	return s.windowUnits
+}
+
+func byteOffsetForUTF16(text string, units int) int {
+	if units <= 0 {
+		return 0
+	}
+	used := 0
+	for offset, r := range text {
+		if used >= units {
+			return offset
+		}
+		width := 1
+		if r > 0xFFFF {
+			width = 2
+		}
+		if used+width > units {
+			return offset
+		}
+		used += width
+	}
+	return len(text)
+}
+
+// lastSourceIDs is filled by requestMessages for the request snapshot.
+// It is not persisted.
+var _ = fmt.Sprintf

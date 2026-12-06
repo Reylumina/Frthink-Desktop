@@ -1,0 +1,341 @@
+// Package prompts is the verbatim port of the 64 prompt templates in
+// docs/spec/04-prompts.md. Text must not be reworded: the model's behavior
+// and the iOS/Android parity checks depend on exact strings.
+package prompts
+
+import (
+	"strconv"
+	"strings"
+
+	"frthink/internal/core/models"
+)
+
+// P01 · free-writing agent base.
+const FreeWritingAgentBase = `适用：所有写作、续写、润色、重写和相关讨论。
+直接理解自然语言意图。写作结果只作为聊天候选，不把正文写入当成模型已经执行的动作；由用户决定是否编辑或追加。
+只依据本次请求明确提供的资料，不假装已搜索本机文件或调用工具。讨论问题就回答问题，用户要求写作时再输出正文。
+不暴露思维链，不捏造资料，不把不确定信息伪装成事实，不输出没有帮助的固定流程或工作清单。`
+
+// P02 · project assistant supplement.
+const ProjectAssistantTemplate = `本书写作助手补充指令（仅当前项目）：
+{{本书写作助手补充指令正文}}`
+
+// P04 · skill block.
+const SkillBlockTemplate = `# {{技能名}}
+{{技能内容}}`
+
+// P05 · user-approved writing preferences.
+const StylePreferenceTemplate = `用户确认的写作偏好：
+{{aiFlavorRules}}`
+
+// P06 · shared universe block.
+const UniverseBlockTemplate = `# 宇宙共享：{{宇宙名}}
+{{内容}}`
+
+// P07 · imitation template block.
+const ImitationTemplateBlockTemplate = `仿写模板：
+{{仿写模板正文}}`
+
+// P08 · plot outline block.
+const PlotOutlineBlockTemplate = `剧情梗概（按已确认剧情顺序参考，不得覆盖正文事实）：
+{{剧情梗概正文}}`
+
+// P09 · corpus entry block.
+const CorpusEntryBlockTemplate = `# {{语料库名}} / {{条目名}}
+分类：{{分类}}
+
+可选表达参考（不是本书事实，不得直接续接为已发生剧情）：
+{{原句}}`
+
+// P10 · worldbook entry block.
+const WorldbookBlockTemplate = `# {{词条名}}
+{{词条内容}}`
+
+// P11 · character card block.
+const CharacterBlockTemplate = `# {{人物名}}
+身份：{{identity}}
+性格：{{personality}}
+说话方式：{{voice}}
+目标：{{goals}}
+边界：{{boundaries}}
+人物记忆（仅角色已知）：{{personal_memory}}
+对其他人物的印象与态度（本角色视角）：{{relationship_attitudes}}
+{{自定义词条名}}：{{自定义词条内容}}`
+
+// P12 · long-term rules log block.
+const LongTermRulesLogBlockTemplate = `【长期写作规则日志】
+{{长期规则日志正文}}
+【日志结束｜只用于长期规则，不是当前剧情任务；正文是唯一故事事实，本轮用户指令优先】`
+
+// P13 · authoritative body block.
+const AuthoritativeBodyTemplate = `【当前书稿正文｜{{范围}}】
+这是本书当前唯一有效的正文版本。续写任务只能从正文末尾之后生成，不得复述、改写或重新输出已有正文，尤其不得重复最后一句或最后一段；只输出新增内容。
+如果当前指令要求人物卡、分析、模板、梗概等非正文任务，按该指令完成，不要把续写规则套用到任务结果。
+【正文开始】
+{{正文}}
+【正文结束｜以上均为已存在正文，续写从最后一个可见字符之后开始】`
+
+// P14 · continuation anchor block.
+const ContinuationAnchorTemplate = `【指定续写锚点｜已有回复末尾，仅用于定位，不代表已写入正文】
+{{锚点文本}}
+【锚点结束｜只从该处之后生成新内容】`
+
+// P15 · continue the latest bubble.
+const ContinueLatestBubbleInstruction = "继续当前最新气泡：优先从本轮明确提供的“指定续写锚点”最后一个字符之后生成；若没有指定锚点，则从“当前书稿正文”标记的末尾之后继续。不要复述、改写或重新输出锚点及已有正文，只输出新增内容，保持情节、人物与语气连续。"
+
+// P16 · continue the last fragment.
+const ContinueLastFragmentInstruction = "上一条助手消息只是同一条回复已经生成的末尾片段。请直接从该片段最后一个字符之后继续；不要复述、改写或重复片段中的内容，不要总结，保持上下文、语气和格式连续。"
+
+// Task output contract key and title.
+const (
+	TaskOutputContractKey   = "builtin:task-output-contract"
+	TaskOutputContractTitle = "任务输出格式"
+)
+
+// Render replaces {{key}} placeholders once, without expanding values.
+func Render(template string, values map[string]string) string {
+	out := template
+	for key, value := range values {
+		out = strings.ReplaceAll(out, "{{"+key+"}}", value)
+	}
+	return out
+}
+
+// CharacterBlock renders one character card (P11). Empty fields are dropped
+// line by line; lines without a full-width colon (the heading) stay.
+func CharacterBlock(card models.CharacterCard) string {
+	body := Render(CharacterBlockTemplate, map[string]string{
+		"人物名":                    models.SingleLine(card.Name),
+		"identity":               models.SingleLine(card.Identity),
+		"personality":            models.SingleLine(card.Personality),
+		"voice":                  models.SingleLine(card.Voice),
+		"goals":                  models.SingleLine(card.Goals),
+		"boundaries":             models.SingleLine(card.Boundaries),
+		"personal_memory":        models.SingleLine(card.PersonalMemory),
+		"relationship_attitudes": models.SingleLine(card.RelationshipAttitudes),
+	})
+
+	const customLine = "{{自定义词条名}}：{{自定义词条内容}}"
+	if len(card.CustomEntries) == 0 {
+		body = strings.ReplaceAll(body, customLine, "")
+	} else {
+		rendered := make([]string, 0, len(card.CustomEntries))
+		for _, entry := range card.CustomEntries {
+			rendered = append(rendered, models.SingleLine(entry.Title)+"："+models.SingleLine(entry.Body))
+		}
+		body = strings.ReplaceAll(body, customLine, strings.Join(rendered, "\n"))
+	}
+
+	lines := strings.Split(body, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		idx := strings.Index(line, "：")
+		if idx < 0 || idx+len("：") < len(line) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+// CharacterBaseline renders the read-only baseline line for P30.
+func CharacterBaseline(card models.CharacterCard) string {
+	out := "人物：" + card.Name
+	if len(card.Aliases) > 0 {
+		out += "\n别称：" + strings.Join(card.Aliases, "、")
+	}
+	return out
+}
+
+// BodyRange is the {{范围}} value of P13.
+type BodyRange struct {
+	Kind  string // "anchor", "full", "tail"
+	Count int
+}
+
+// FullBodyRange means the whole manuscript.
+func FullBodyRange() BodyRange { return BodyRange{Kind: "full"} }
+
+// TailBodyRange means the last Count code points.
+func TailBodyRange(count int) BodyRange { return BodyRange{Kind: "tail", Count: count} }
+
+// AnchorBodyRange means everything before the anchor, Count code points.
+func AnchorBodyRange(count int) BodyRange { return BodyRange{Kind: "anchor", Count: count} }
+
+// Label renders the range for the P13 heading.
+func (r BodyRange) Label() string {
+	switch r.Kind {
+	case "anchor":
+		return "锚点前 " + strconv.Itoa(r.Count) + " 字"
+	case "tail":
+		return "末尾 " + strconv.Itoa(r.Count) + " 字"
+	default:
+		return "全文"
+	}
+}
+
+// CharacterJSONContract concatenates P20/P21 + P22 + optional P23 + P24.
+func CharacterJSONContract(full bool, targetCharacter string, incremental bool) string {
+	text := CharacterContractCompact
+	if full {
+		text = CharacterContractFull
+	}
+	text += CharacterContractExtra
+	if targetCharacter != "" {
+		text += Render(TargetCharacterClauseTemplate, map[string]string{"目标角色名": targetCharacter})
+	}
+	if incremental {
+		text += IncrementalCharacterClause
+	}
+	return text
+}
+
+// MaterialBaselineTitle renders P37.
+func MaterialBaselineTitle(plot bool) string {
+	value := "仿写模板"
+	if plot {
+		value = "剧情梗概"
+	}
+	return Render(MaterialBaselineTitleTemplate, map[string]string{"剧情梗概|仿写模板": value})
+}
+
+// IncrementalMaterialUserMessage renders P39.
+func IncrementalMaterialUserMessage(plot bool) string {
+	value := "仿写模板"
+	if plot {
+		value = "剧情梗概"
+	}
+	return Render(IncrementalMaterialUserTemplate, map[string]string{"剧情梗概|仿写模板": value})
+}
+
+// MaterialContract is P19 plus the matching built-in appendix.
+func MaterialContract(plot bool, instruction string) string {
+	if instruction == "" {
+		if plot {
+			instruction = PlotOutlineInstructionDefault
+		} else {
+			instruction = ImitationInstructionDefault
+		}
+	}
+	if plot {
+		return instruction + MaterialAppendixPlot
+	}
+	return instruction + MaterialAppendixImitation
+}
+
+// Segment describes one manuscript segment.
+type Segment struct {
+	Index int
+	Total int
+	Start int
+	End   int
+}
+
+// Range renders "start–end".
+func (s Segment) Range() string {
+	return strconv.Itoa(s.Start) + SegmentRangeSeparator + strconv.Itoa(s.End)
+}
+
+// SegmentBody renders P29.
+func SegmentBody(text string, segment *Segment) string {
+	if segment == nil {
+		return text
+	}
+	return Render(SegmentBodyTemplate, map[string]string{
+		"段序号":  strconv.Itoa(segment.Index),
+		"总段数":  strconv.Itoa(segment.Total),
+		"字符范围": segment.Range(),
+		"正文片段": text,
+	})
+}
+
+// SegmentExtractionMessage renders P27/P28, dropping the prefix when the
+// segment is unknown.
+func SegmentExtractionMessage(incremental bool, segment *Segment) string {
+	template := SegmentExtractionInitialTemplate
+	if incremental {
+		template = SegmentExtractionIncrementalTemplate
+	}
+	if segment != nil {
+		return Render(template, map[string]string{
+			"段序号": strconv.Itoa(segment.Index),
+			"总段数": strconv.Itoa(segment.Total),
+			"起":   strconv.Itoa(segment.Start),
+			"止":   strconv.Itoa(segment.End),
+		})
+	}
+	if idx := strings.Index(template, "）。"); idx >= 0 {
+		return template[idx+len("）。"):]
+	}
+	return template
+}
+
+// LongTermRulesUserMessage renders P55.
+func LongTermRulesUserMessage(priorSummary string, turns []string) string {
+	log := strings.TrimSpace(priorSummary)
+	var b strings.Builder
+	b.WriteString("【已有长期规则日志｜需要过滤、合并】\n")
+	if log == "" {
+		b.WriteString(MarkerEmptyLogPlaceholder)
+	} else {
+		b.WriteString(priorSummary)
+	}
+	b.WriteString("\n【新增的已结束用户轮次】\n")
+	for _, turn := range turns {
+		b.WriteString("用户消息：\n")
+		b.WriteString(turn)
+		b.WriteString("\n\n")
+	}
+	b.WriteString("【数据结束】")
+	return b.String()
+}
+
+// CorpusRequestBody renders the P58 JSON user message.
+func CorpusRequestBody(rules string, categories, fragments []string) string {
+	if rules == "" {
+		rules = CorpusDefaultRules
+	}
+	rows := make([]string, 0, len(fragments))
+	for index, fragment := range fragments {
+		rows = append(rows, `{"source": "C`+strconv.Itoa(index)+`", "text": `+JSONString(fragment)+`}`)
+	}
+	categoryList := make([]string, 0, len(categories))
+	for _, category := range categories {
+		categoryList = append(categoryList, JSONString(category))
+	}
+	return `{"rules": ` + JSONString(rules) +
+		`, "categories": [` + strings.Join(categoryList, ", ") +
+		`], "fragments": [` + strings.Join(rows, ", ") + `]}`
+}
+
+// JSONString escapes a string for a JSON document.
+func JSONString(value string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				b.WriteString(`\u`)
+				const hex = "0123456789abcdef"
+				b.WriteByte('0')
+				b.WriteByte('0')
+				b.WriteByte(hex[(r>>4)&0xf])
+				b.WriteByte(hex[r&0xf])
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
