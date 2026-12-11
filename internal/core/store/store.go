@@ -314,6 +314,51 @@ func (s *Store) RecordDeletionTombstone(projectID string) error {
 	return writeAtomic(s.tombstonesPath(), data)
 }
 
+// MergeDeletionTombstones upserts tombstones from a backup or a paired
+// device. The newer markedAt wins so a restore cannot resurrect a book that
+// was deleted later, while an explicitly recreated book can still clear its
+// tombstone through ClearDeletionTombstone.
+func (s *Store) MergeDeletionTombstones(incoming []models.ProjectDeletionTombstone) ([]models.ProjectDeletionTombstone, error) {
+	items, err := s.LoadDeletionTombstones()
+	if err != nil {
+		return nil, err
+	}
+	indexByID := make(map[string]int, len(items))
+	for i := range items {
+		indexByID[items[i].ProjectID] = i
+	}
+	changed := false
+	for _, item := range incoming {
+		if item.ProjectID == "" || item.MarkedAt <= 0 {
+			continue
+		}
+		if i, ok := indexByID[item.ProjectID]; ok {
+			if item.MarkedAt > items[i].MarkedAt {
+				items[i].MarkedAt = item.MarkedAt
+				changed = true
+			}
+			continue
+		}
+		items = append(items, models.ProjectDeletionTombstone{
+			ProjectID: item.ProjectID,
+			MarkedAt:  item.MarkedAt,
+		})
+		indexByID[item.ProjectID] = len(items) - 1
+		changed = true
+	}
+	if !changed {
+		return items, nil
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeAtomic(s.tombstonesPath(), data); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 // ClearDeletionTombstone removes a tombstone when a project ID is restored or recreated.
 func (s *Store) ClearDeletionTombstone(projectID string) error {
 	if projectID == "" {

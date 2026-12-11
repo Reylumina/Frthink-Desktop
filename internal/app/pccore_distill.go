@@ -534,9 +534,10 @@ func (a *App) startHeavyDistillation(s *Session) {
 
 	ctx, stop := context.WithCancel(context.Background())
 	a.worldRefreshStop = stop
+	runner := a.distillationRunnerForBackend()
 
 	go func() {
-		patch, err := a.runPCCoreDistillation(ctx, manuscript, baseline, func(done, total int, stage string) {
+		patch, err := runner(ctx, manuscript, baseline, func(done, total int, stage string) {
 			a.Update(func() {
 				if a.session != s || a.worldRefreshRun != run {
 					return

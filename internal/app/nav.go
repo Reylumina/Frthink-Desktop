@@ -97,7 +97,7 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 	}
 	item := clickableBase(c).Label(label).FillWidth().Height(34).
 		Padding(0, Space3).Gap(Space3).Justify(ui.Start).AlignItems(ui.Center).
-		Radius(10).Border(1, ui.Transparent).Transition(motionPress)
+		Radius(RadiusControl).Border(1, ui.Transparent).Transition(motionPress)
 	if !active && item.Hovered() {
 		item.Background(p.Hover)
 	}
@@ -106,7 +106,7 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 	}
 	item.Children(func() {
 		if active {
-			pill := ui.Box(c).Key("sidebar-nav-pill").Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(10).
+			pill := ui.Box(c).Key("sidebar-nav-pill").Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(RadiusControl).
 				Background(p.Sheet).Border(1, p.Rule.Alpha(0.65)).
 				InsetShadow(0, 1, 0, 0, p.Rim).
 				Transition(ui.ElementTransition{

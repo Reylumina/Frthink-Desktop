@@ -64,21 +64,23 @@ func TestThePickerFollowsALiveThemeSwitch(t *testing.T) {
 	tt.SetDark(false)
 	tt.Frame()
 	light := tt.Image()
-	if got := countColor(light, asRGBA(design.Light().Paper)); got < 1000 {
-		t.Fatalf("the light surface covers %d pixels", got)
-	}
+	// Inputs paint p.Field now, so the exact Paper count no longer describes
+	// the frame; which surface dominates does.
 	if got := countColor(light, asRGBA(design.Dark().Paper)); got != 0 {
 		t.Fatalf("a light picker drew %d pixels of the dark surface", got)
+	}
+	lightPalette := design.Light()
+	if got := dominantColor(light); got != asRGBA(lightPalette.Paper) &&
+		got != asRGBA(lightPalette.Shell) && got != asRGBA(lightPalette.Rail) {
+		t.Fatalf("the light picker is mostly %v, want a light surface", got)
 	}
 
 	tt.SetDark(true)
 	tt.Frame()
 	dark := tt.Image()
-	if got := countColor(dark, asRGBA(design.Dark().Paper)); got < 1000 {
-		t.Fatalf("the dark surface covers %d pixels after the switch", got)
-	}
 	// The frame must now be made of the dark surfaces. The exact paper count
-	// cannot say that: dark text uses the same near-white as the light paper.
+	// cannot say that: inputs paint Field and dark text uses the same near-white
+	// as the light paper.
 	darkPalette := design.Dark()
 	if got := dominantColor(dark); got != asRGBA(darkPalette.Paper) &&
 		got != asRGBA(darkPalette.Shell) && got != asRGBA(darkPalette.Rail) {

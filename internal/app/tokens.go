@@ -157,3 +157,7 @@ const railSettle = 32 * time.Millisecond
 // readerCacheDelay keeps parsed reader paragraphs alive past the
 // outgoing route crossfade before releasing them.
 const readerCacheDelay = 350 * time.Millisecond
+
+// pcCorePollInterval paces job polling while heavy distillation runs on the
+// local PC Core server.
+const pcCorePollInterval = 500 * time.Millisecond

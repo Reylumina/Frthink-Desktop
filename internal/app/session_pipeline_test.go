@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -64,6 +65,29 @@ func TestFailStreamMarksAgentTaskFailed(t *testing.T) {
 	}
 	if s.AgentTask.CanPause {
 		t.Fatalf("AgentTask.CanPause = true, want false")
+	}
+	if n := len(s.AgentTask.Events); n == 0 || s.AgentTask.Events[n-1].Status != "failed" {
+		t.Fatalf("AgentTask.Events = %+v", s.AgentTask.Events)
+	}
+}
+
+func TestRecordAgentTaskEventDeduplicatesAndCaps(t *testing.T) {
+	s := &Session{}
+	s.AgentTask.Visible = true
+	s.recordAgentTaskEvent("running", "准备上下文")
+	s.recordAgentTaskEvent("running", "准备上下文")
+	if len(s.AgentTask.Events) != 1 || s.AgentTask.Events[0].TaskID == "" {
+		t.Fatalf("events = %+v", s.AgentTask.Events)
+	}
+	for i := 0; i < maxAgentTaskEvents+5; i++ {
+		s.recordAgentTaskEvent("running", fmt.Sprintf("step-%d", i))
+	}
+	if len(s.AgentTask.Events) != maxAgentTaskEvents {
+		t.Fatalf("events = %d, want %d", len(s.AgentTask.Events), maxAgentTaskEvents)
+	}
+	last := s.AgentTask.Events[len(s.AgentTask.Events)-1]
+	if last.Seq != s.AgentTask.EventSeq || last.Summary != "step-28" {
+		t.Fatalf("last event = %+v seq=%d", last, s.AgentTask.EventSeq)
 	}
 }
 

@@ -31,6 +31,11 @@ func (a *App) ExportFullBackup() {
 	}
 	settingsObject := a.backupSettingsObject()
 	corpusNode := a.backupCorpusNode()
+	tombstones, err := a.store.LoadDeletionTombstones()
+	if err != nil {
+		a.Error("读取删除记录失败，未生成备份：" + err.Error())
+		return
+	}
 	go func() {
 		entries := make([]frarchive.ExportProject, 0, len(projects))
 		for _, project := range projects {
@@ -41,7 +46,7 @@ func (a *App) ExportFullBackup() {
 			}
 			entries = append(entries, entry)
 		}
-		data, err := frarchive.ExportFull(settingsObject, entries, activeID, corpusNode)
+		data, err := frarchive.ExportFull(settingsObject, entries, activeID, corpusNode, tombstones)
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error("生成全量存档失败：" + err.Error())
@@ -116,7 +121,7 @@ func (a *App) ImportFullBackup() {
 					a.Invalidate()
 					return
 				}
-				imported, applyErr := a.applyArchive(full.Projects)
+				imported, applyErr := a.applyFullArchive(full)
 				settingsErr := a.mergeBackupSettings(full.Settings)
 				corpusErr := a.mergeBackupCorpus(full.CorpusLibrary)
 				switch {
@@ -136,6 +141,47 @@ func (a *App) ImportFullBackup() {
 			})
 		}()
 	})
+}
+
+// applyFullArchive merges the archive's deletion tombstones before restoring
+// books. A tombstone newer than the local book's last edit wins: the book is
+// removed locally, matching the permanent delete on the other device. A local
+// book edited after the delete is kept and its stale tombstone is cleared so
+// it can still be imported later.
+func (a *App) applyFullArchive(full frarchive.FullBackup) (int, error) {
+	merged, err := a.store.MergeDeletionTombstones(full.DeletionTombstones)
+	if err != nil {
+		return 0, err
+	}
+	tombstones := make(map[string]models.ProjectDeletionTombstone, len(merged))
+	for _, item := range merged {
+		tombstones[item.ProjectID] = item
+	}
+	for _, project := range append([]models.Project(nil), a.projects...) {
+		item, ok := tombstones[project.ID]
+		if !ok {
+			continue
+		}
+		if project.UpdatedAt.Millis() > item.MarkedAt {
+			_ = a.store.ClearDeletionTombstone(project.ID)
+			delete(tombstones, project.ID)
+			continue
+		}
+		if a.session != nil && a.session.Project.ID == project.ID {
+			a.CloseProject()
+		}
+		if err := a.store.DeleteProject(project.ID); err != nil {
+			return 0, err
+		}
+	}
+	backups := make([]frarchive.Backup, 0, len(full.Projects))
+	for _, backup := range full.Projects {
+		if _, deleted := tombstones[backup.Project.ID]; deleted {
+			continue
+		}
+		backups = append(backups, backup)
+	}
+	return a.applyArchive(backups)
 }
 
 // backupSettingsObject starts from the iOS settings JSON and adds the keys

@@ -121,6 +121,10 @@ func (a *App) pcCoreCard(c *ui.Context) {
 		if backendChoice == backendLabels[1] {
 			nextBackend = "pc_core"
 		}
+		if nextBackend == "pc_core" && !running {
+			ui.Text(c, "本地服务未运行，重型蒸馏将回退在线模式。").Key("pc-core-backend-note").
+				FontSize(TypeCaptionSize).TextColor(p.Warning).Transition(motionCollapse)
+		}
 		if nextBackend != a.settings.HeavyDistillationBackend && (a.settings.HeavyDistillationBackend != "" || nextBackend != "online") {
 			a.settings.HeavyDistillationBackend = nextBackend
 			a.scheduleSettingsSave()

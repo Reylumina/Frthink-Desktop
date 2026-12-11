@@ -120,4 +120,27 @@ func TestPCCoreAuthAndDistillationLifecycle(t *testing.T) {
 	if ew.Code != http.StatusOK || !bytes.Contains(ew.Body.Bytes(), []byte("distillation.job.completed")) {
 		t.Fatalf("events replay unexpected: %s", ew.Body.String())
 	}
+
+	// Tombstones merge by the newest markedAt and are visible to paired clients.
+	tw := authedReq(http.MethodPost, "/v1/tombstones", map[string]any{
+		"tombstones": []models.ProjectDeletionTombstone{
+			{ProjectID: "book-old", MarkedAt: 100},
+			{ProjectID: "book-new", MarkedAt: 200},
+		},
+	})
+	if tw.Code != http.StatusOK {
+		t.Fatalf("tombstones post status=%d body=%s", tw.Code, tw.Body.String())
+	}
+	tw = authedReq(http.MethodPost, "/v1/tombstones", map[string]any{
+		"tombstones": []models.ProjectDeletionTombstone{{ProjectID: "book-old", MarkedAt: 50}},
+	})
+	if tw.Code != http.StatusOK || !bytes.Contains(tw.Body.Bytes(), []byte(`"markedAt":100`)) {
+		t.Fatalf("older tombstone must not win: status=%d body=%s", tw.Code, tw.Body.String())
+	}
+	gw := authedReq(http.MethodGet, "/v1/tombstones", nil)
+	if gw.Code != http.StatusOK ||
+		!bytes.Contains(gw.Body.Bytes(), []byte("book-new")) ||
+		!bytes.Contains(gw.Body.Bytes(), []byte("book-old")) {
+		t.Fatalf("tombstones get unexpected: status=%d body=%s", gw.Code, gw.Body.String())
+	}
 }

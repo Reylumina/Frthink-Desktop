@@ -8,24 +8,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-
-	"frthink/internal/design"
-	"frthink/internal/kit"
 )
-
-var transitionHover = kit.MotionHover
-
-func iconButton(c *ui.Context, glyph *ui.SVG, label string) ui.Element {
-	return kit.IconButton(c, glyph, label)
-}
-
-func quietButton(c *ui.Context, _ design.Palette, label string) ui.Element {
-	return kit.QuietButton(c, label)
-}
-
-func primaryButton(c *ui.Context, label string) ui.Element {
-	return kit.PrimaryButtonHeight(c, label, design.ControlHeight)
-}
 
 // previewBytes is how much of a file the preview reads: enough for a screen of
 // text, small enough that a five-hundred-page manuscript never loads to show

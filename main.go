@@ -142,7 +142,7 @@ func main() {
 			StateKey:        "main",
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			Vibrancy:        mygo.VibrancyGlass,
-			BackgroundColor: "light-dark(#EAE4DA, #141210)",
+			BackgroundColor: "light-dark(#E5DAC8, #140F0C)",
 			Content:         ui.View(application.View),
 		})
 		if err := win.SetIcon(appIconPNG); err != nil {

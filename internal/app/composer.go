@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 // The composer is the work entry: the model, its controls, the run status and
@@ -165,7 +166,7 @@ func (a *App) configuredModelList(c *ui.Context, p palette) {
 		})
 		return
 	}
-	ui.SearchField(c, &a.modelSearch).Placeholder("搜索模型").FillWidth().Height(32).FontSize(TypeSmallSize)
+	kit.SearchField(c, &a.modelSearch, "搜索模型").FillWidth().Height(32)
 	query := strings.ToLower(strings.TrimSpace(a.modelSearch))
 	total := 0
 	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(276).Children(func() {

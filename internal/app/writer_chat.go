@@ -133,6 +133,8 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 				if a.settings.ActiveProvider() == nil {
 					placeholder = "先在设置里添加 AI 服务商"
 				}
+				// The composer well is borderless by design; kit.TextArea would
+				// paint a field surface inside it.
 				composer := ui.TextArea(c, &s.Draft).Height(height).MinHeight(height).
 					Radius(0).Background(ui.Transparent).Border(0, ui.Transparent).
 					Placeholder(placeholder).FontSize(TypeUISize)

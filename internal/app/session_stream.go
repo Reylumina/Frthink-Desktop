@@ -67,6 +67,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 			s.AgentTask.Status = "interrupted"
 			s.AgentTask.Phase = "已中断"
 			s.AgentTask.CanPause = false
+			s.recordAgentTaskEvent("interrupted", "已中断")
 		}
 		s.interruptStream(a, messageID)
 		return
@@ -86,6 +87,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 		s.AgentTask.Status = "completed"
 		s.AgentTask.Phase = "已完成"
 		s.AgentTask.CanPause = false
+		s.recordAgentTaskEvent("completed", "已完成")
 	}
 	s.clearInterrupted(messageID)
 	stats := s.lastGeneration
@@ -132,6 +134,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 			s.AgentTask.Status = "interrupted"
 			s.AgentTask.Phase = "已中断"
 			s.AgentTask.CanPause = false
+			s.recordAgentTaskEvent("interrupted", "已中断")
 		}
 		s.interruptStream(a, messageID)
 		return
@@ -144,6 +147,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 		s.AgentTask.Status = "failed"
 		s.AgentTask.Phase = "已失败"
 		s.AgentTask.CanPause = false
+		s.recordAgentTaskEvent("failed", "已失败")
 	}
 	if err != nil && !llm.IsCancelled(err) {
 		s.StreamError = err.Error()

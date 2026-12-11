@@ -258,6 +258,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/body-sync/session", s.withAuth(s.handleBodySyncSession))
 	mux.HandleFunc("/v1/body-sync/locks", s.withAuth(s.handleBodySyncLocks))
 	mux.HandleFunc("/v1/body-sync/operations", s.withAuth(s.handleBodySyncOperations))
+	mux.HandleFunc("/v1/tombstones", s.withAuth(s.handleTombstones))
 	return mux
 }
 
@@ -673,6 +674,19 @@ func (s *Server) handleJobByID(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if strings.HasSuffix(rest, "/cancel") && r.Method == http.MethodPost {
+		id := strings.TrimSuffix(rest, "/cancel")
+		s.mu.Lock()
+		cancel, running := s.cancels[id]
+		s.mu.Unlock()
+		if !running {
+			writeJSONError(w, http.StatusNotFound, "not_found", "job not running")
+			return
+		}
+		cancel()
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+		return
+	}
 	if strings.HasSuffix(rest, "/patch") && r.Method == http.MethodGet {
 		id := strings.TrimSuffix(rest, "/patch")
 		s.mu.RLock()
@@ -765,6 +779,47 @@ func (s *Server) hasDeletionTombstone(projectID string) bool {
 		}
 	}
 	return false
+}
+
+// handleTombstones exchanges permanent-delete tombstones with a paired
+// client. The merge keeps the newer markedAt per project, so replaying an
+// older list is harmless and a later delete still wins.
+func (s *Server) handleTombstones(w http.ResponseWriter, r *http.Request) {
+	if s.store == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "no_store", "store unavailable")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		items, err := s.store.LoadDeletionTombstones()
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "tombstones_error", err.Error())
+			return
+		}
+		if items == nil {
+			items = []models.ProjectDeletionTombstone{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tombstones": items})
+	case http.MethodPost:
+		var body struct {
+			Tombstones []models.ProjectDeletionTombstone `json:"tombstones"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		merged, err := s.store.MergeDeletionTombstones(body.Tombstones)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "tombstones_save_error", err.Error())
+			return
+		}
+		if merged == nil {
+			merged = []models.ProjectDeletionTombstone{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tombstones": merged})
+	default:
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
+	}
 }
 
 func (s *Server) handleBodySyncSession(w http.ResponseWriter, r *http.Request) {

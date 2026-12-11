@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 func (a *App) activeAgentProfile() models.AgentProfile {
@@ -114,7 +115,7 @@ func (a *App) agentSettingsCard(c *ui.Context) {
 						}
 					})
 				})
-				if ui.TextArea(c, &a.settings.Agents[i].SystemPrompt).Height(84).
+				if kit.TextArea(c, &a.settings.Agents[i].SystemPrompt).Height(84).
 					Placeholder("输入 Agent 系统规范…").Changed() {
 					a.scheduleSettingsSave()
 				}
@@ -143,7 +144,7 @@ func (a *App) agentSettingsCard(c *ui.Context) {
 			sk := &a.settings.SkillProfiles[i]
 			ui.Column(c).FillWidth().Gap(Space2).Padding(Space2, 0).Children(func() {
 				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-					if ui.TextInput(c, &sk.Name).Placeholder("Skill 名称").Grow(1).Changed() {
+					if kit.TextInput(c, &sk.Name).Placeholder("Skill 名称").Grow(1).Changed() {
 						a.scheduleSettingsSave()
 					}
 					bound := slices.Contains(sk.BoundAgentIDs, active.ID)
@@ -172,7 +173,7 @@ func (a *App) agentSettingsCard(c *ui.Context) {
 						deleteSkillIdx = i
 					}
 				})
-				if ui.TextArea(c, &sk.Prompt).Height(64).
+				if kit.TextArea(c, &sk.Prompt).Height(64).
 					Placeholder("Skill 提示词（对绑定的 Agent 与写作请求生效）…").Changed() {
 					a.scheduleSettingsSave()
 				}
@@ -291,6 +292,36 @@ func (a *App) promptBodyConflictResolution(projectID string, recovery models.Bod
 	})
 }
 
+const maxAgentTaskEvents = 24
+
+// recordAgentTaskEvent appends one step to the live task timeline.
+// Consecutive duplicates are skipped so streaming deltas do not flood it.
+func (s *Session) recordAgentTaskEvent(status, summary string) {
+	if s == nil || !s.AgentTask.Visible || summary == "" {
+		return
+	}
+	if s.AgentTask.ID == "" {
+		s.AgentTask.ID = models.NewID()
+	}
+	if n := len(s.AgentTask.Events); n > 0 {
+		last := s.AgentTask.Events[n-1]
+		if last.Status == status && last.Summary == summary {
+			return
+		}
+	}
+	s.AgentTask.EventSeq++
+	s.AgentTask.Events = append(s.AgentTask.Events, models.AgentTaskEvent{
+		Seq:       s.AgentTask.EventSeq,
+		TaskID:    s.AgentTask.ID,
+		Status:    status,
+		Summary:   summary,
+		Timestamp: models.Now().Millis(),
+	})
+	if len(s.AgentTask.Events) > maxAgentTaskEvents {
+		s.AgentTask.Events = s.AgentTask.Events[len(s.AgentTask.Events)-maxAgentTaskEvents:]
+	}
+}
+
 // agentTaskStrip renders the live agent task status row above the composer
 // when Writing Agent mode is active.
 func (a *App) agentTaskStrip(c *ui.Context, s *Session) {
@@ -307,22 +338,69 @@ func (a *App) agentTaskStrip(c *ui.Context, s *Session) {
 	case "failed":
 		phaseColor = p.Danger
 	}
-	ui.Row(c).Key("agent-task-strip").FillWidth().Padding(Space2, Space3).Gap(Space2).
-		Radius(RadiusControl).Background(p.Sheet).Border(1, p.Rule).
-		AlignItems(ui.Center).Transition(motionCollapse).Children(func() {
-		ui.Icon(c, iconSpark).Size(14, 14).TextColor(phaseColor)
-		if s.AgentTask.Phase != "" {
-			statusPillIn(c, s.AgentTask.Phase, phaseColor)
-		}
-		if s.AgentTask.Summary != "" {
-			ui.Text(c, s.AgentTask.Summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1).Grow(1)
-		} else {
-			ui.Spacer(c).Grow(1)
-		}
-		if !s.Streaming {
-			if iconButton(c, iconX, "收起任务状态").Clicked() {
-				s.AgentTask.Visible = false
+	ui.Column(c).Key("agent-task").FillWidth().Gap(Space1).Children(func() {
+		ui.Row(c).Key("agent-task-strip").FillWidth().Padding(Space2, Space3).Gap(Space2).
+			Radius(RadiusControl).Background(p.Sheet).Border(1, p.Rule).
+			AlignItems(ui.Center).Transition(motionCollapse).Children(func() {
+			ui.Icon(c, iconSpark).Size(14, 14).TextColor(phaseColor)
+			if s.AgentTask.Phase != "" {
+				statusPillIn(c, s.AgentTask.Phase, phaseColor)
 			}
+			if s.AgentTask.Summary != "" {
+				ui.Text(c, s.AgentTask.Summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1).Grow(1)
+			} else {
+				ui.Spacer(c).Grow(1)
+			}
+			if len(s.AgentTask.Events) > 0 {
+				glyph := iconChevronRight
+				label := "展开任务步骤"
+				if s.AgentTask.Expanded {
+					glyph = iconChevron
+					label = "收起任务步骤"
+				}
+				if iconButton(c, glyph, label).Clicked() {
+					s.AgentTask.Expanded = !s.AgentTask.Expanded
+				}
+			}
+			if !s.Streaming {
+				if iconButton(c, iconX, "收起任务状态").Clicked() {
+					s.AgentTask.Visible = false
+					s.AgentTask.Expanded = false
+				}
+			}
+		})
+		if s.AgentTask.Expanded {
+			agentTaskTimeline(c, s, p)
+		}
+	})
+}
+
+// agentTaskTimeline shows the latest steps of the live task under the strip.
+func agentTaskTimeline(c *ui.Context, s *Session, p palette) {
+	events := s.AgentTask.Events
+	if len(events) == 0 {
+		return
+	}
+	start := 0
+	if len(events) > 8 {
+		start = len(events) - 8
+	}
+	ui.Column(c).Key("agent-task-timeline").FillWidth().Padding(0, Space4).Gap(Space1).
+		Transition(motionCollapse).Children(func() {
+		for _, event := range events[start:] {
+			color := p.Accent
+			switch event.Status {
+			case "completed":
+				color = p.Success
+			case "interrupted":
+				color = p.Warning
+			case "failed":
+				color = p.Danger
+			}
+			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "•").FontSize(TypeCaptionSize).TextColor(color)
+				ui.Text(c, event.Summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).Grow(1)
+			})
 		}
 	})
 }

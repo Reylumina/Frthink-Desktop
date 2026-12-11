@@ -220,6 +220,37 @@ func TestSettingsDefaults(t *testing.T) {
 	}
 }
 
+func TestMergeDeletionTombstonesKeepsNewest(t *testing.T) {
+	st, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MergeDeletionTombstones([]models.ProjectDeletionTombstone{
+		{ProjectID: "book-1", MarkedAt: 100},
+		{ProjectID: "book-2", MarkedAt: 200},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.MergeDeletionTombstones([]models.ProjectDeletionTombstone{
+		{ProjectID: "book-1", MarkedAt: 50},
+		{ProjectID: "book-1", MarkedAt: 300},
+		{ProjectID: "", MarkedAt: 400},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("tombstones = %+v", items)
+	}
+	byID := map[string]int64{}
+	for _, item := range items {
+		byID[item.ProjectID] = item.MarkedAt
+	}
+	if byID["book-1"] != 300 || byID["book-2"] != 200 {
+		t.Fatalf("tombstones = %+v", items)
+	}
+}
+
 func TestDeletionTombstonesRoundTrip(t *testing.T) {
 	st, err := New(t.TempDir(), nil)
 	if err != nil {

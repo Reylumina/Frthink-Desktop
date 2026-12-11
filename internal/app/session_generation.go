@@ -125,12 +125,14 @@ func (s *Session) startGeneration(
 	if a.agentMode {
 		ag := a.activeAgentProfile()
 		s.AgentTask = models.AgentTaskUi{
+			ID:       models.NewID(),
 			Status:   "running",
 			Visible:  true,
 			CanPause: true,
 			Phase:    "准备上下文",
 			Summary:  ag.Name + " · " + model,
 		}
+		s.recordAgentTaskEvent("running", "准备上下文")
 	}
 
 	if !request.Stream {
@@ -168,6 +170,7 @@ func (s *Session) startGeneration(
 					s.noteGenerationDelta(delta)
 					if a.agentMode && s.AgentTask.Visible {
 						s.AgentTask.Phase = "正文撰写"
+						s.recordAgentTaskEvent("running", "正文撰写")
 					}
 					s.appendContent(assistantID, delta)
 					s.checkpointDuringGeneration(a)
@@ -183,6 +186,7 @@ func (s *Session) startGeneration(
 					s.noteGenerationDelta(reasoning)
 					if a.agentMode && s.AgentTask.Visible {
 						s.AgentTask.Phase = "思考推演"
+						s.recordAgentTaskEvent("running", "思考推演")
 					}
 					s.appendReasoning(assistantID, reasoning)
 					s.checkpointDuringGeneration(a)

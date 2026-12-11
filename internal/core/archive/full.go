@@ -28,23 +28,28 @@ type ExportProject struct {
 // FullBackup is a decoded full backup. Settings is the raw settings object,
 // because iOS, Android and the desktop write different key sets in it.
 type FullBackup struct {
-	Settings        json.RawMessage
-	CorpusLibrary   json.RawMessage
-	Projects        []Backup
-	ActiveProjectID string
+	Settings           json.RawMessage
+	CorpusLibrary      json.RawMessage
+	Projects           []Backup
+	ActiveProjectID    string
+	DeletionTombstones []models.ProjectDeletionTombstone
 }
 
 type fullPayload struct {
-	FormatVersion   int             `json:"formatVersion"`
-	CreatedAt       int64           `json:"createdAt"`
-	Settings        json.RawMessage `json:"settings"`
-	Projects        []ProjectBackup `json:"projects"`
-	ActiveProjectID string          `json:"activeProjectId"`
-	CorpusLibrary   json.RawMessage `json:"corpusLibrary"`
+	FormatVersion      int                               `json:"formatVersion"`
+	CreatedAt          int64                             `json:"createdAt"`
+	Settings           json.RawMessage                   `json:"settings"`
+	Projects           []ProjectBackup                   `json:"projects"`
+	ActiveProjectID    string                            `json:"activeProjectId"`
+	CorpusLibrary      json.RawMessage                   `json:"corpusLibrary"`
+	DeletionTombstones []models.ProjectDeletionTombstone `json:"projectDeletionTombstones,omitempty"`
 }
 
 // ExportFull writes every book and the shared settings as one full backup.
-func ExportFull(settings any, projects []ExportProject, activeProjectID string, corpus any) ([]byte, error) {
+// Tombstones travel with the archive so a restore on another device does not
+// resurrect books that were permanently deleted after the archive's books
+// were last edited.
+func ExportFull(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone) ([]byte, error) {
 	now := models.Now().UnixMilli()
 	rawSettings, err := json.Marshal(settings)
 	if err != nil {
@@ -59,12 +64,13 @@ func ExportFull(settings any, projects []ExportProject, activeProjectID string, 
 		backups = append(backups, buildProjectBackup(item, now))
 	}
 	inner := fullPayload{
-		FormatVersion:   PayloadVersion,
-		CreatedAt:       now,
-		Settings:        rawSettings,
-		Projects:        backups,
-		ActiveProjectID: activeProjectID,
-		CorpusLibrary:   rawCorpus,
+		FormatVersion:      PayloadVersion,
+		CreatedAt:          now,
+		Settings:           rawSettings,
+		Projects:           backups,
+		ActiveProjectID:    activeProjectID,
+		CorpusLibrary:      rawCorpus,
+		DeletionTombstones: tombstones,
 	}
 	return encodeEnvelope(FullFormat, inner)
 }
@@ -113,15 +119,30 @@ func ParseFull(data []byte) (FullBackup, error) {
 		}
 		return FullBackup{}, fmt.Errorf("全量备份里没有设置，无法恢复")
 	}
+	tombstones := make([]models.ProjectDeletionTombstone, 0, len(inner.DeletionTombstones))
+	tombstoned := make(map[string]bool, len(inner.DeletionTombstones))
+	for _, item := range inner.DeletionTombstones {
+		if item.ProjectID == "" || item.MarkedAt <= 0 {
+			continue
+		}
+		tombstones = append(tombstones, item)
+		tombstoned[item.ProjectID] = true
+	}
 	projects := make([]Backup, 0, len(inner.Projects))
 	for _, item := range inner.Projects {
+		// A tombstone in the same archive wins over the book it names: the
+		// deleting device wrote both, and the archive should not undo a delete.
+		if tombstoned[item.ProjectID] {
+			continue
+		}
 		projects = append(projects, importProject(item))
 	}
 	return FullBackup{
-		Settings:        inner.Settings,
-		CorpusLibrary:   inner.CorpusLibrary,
-		Projects:        projects,
-		ActiveProjectID: inner.ActiveProjectID,
+		Settings:           inner.Settings,
+		CorpusLibrary:      inner.CorpusLibrary,
+		Projects:           projects,
+		ActiveProjectID:    inner.ActiveProjectID,
+		DeletionTombstones: tombstones,
 	}, nil
 }
 

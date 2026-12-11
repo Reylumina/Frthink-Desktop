@@ -118,7 +118,6 @@ type App struct {
 	storageMeasured     bool
 	focusMode           bool
 	railHidden          bool
-	sidebarWidth        float32
 	// previewWidth is the manuscript column beside the conversation.
 	previewWidth       float32
 	chatStatsOpen      bool
@@ -227,7 +226,6 @@ func New(st *store.Store) *App {
 		tagDrafts:    map[string]tagDraft{},
 		rangeDrafts:  map[string]rangeDraft{},
 		worldSection: "故事设定",
-		sidebarWidth: SidebarWidthWide,
 		previewWidth: PreviewWidth,
 	}
 	settings, err := st.LoadSettings()

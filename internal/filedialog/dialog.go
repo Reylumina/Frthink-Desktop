@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
+	"frthink/internal/kit"
 )
 
 // Mode is what a confirm picks.
@@ -312,7 +313,7 @@ func (d *Dialog) View(c *ui.Context) Result {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, d.Title).FontSize(design.TypeUISize).FontWeight(600).
 				LineHeight(design.TypeUILine).Grow(1)
-			if iconButton(c, iconClose, "关闭").Clicked() {
+			if kit.IconButton(c, iconClose, "关闭").Clicked() {
 				result.Closed = true
 			}
 		})
@@ -344,7 +345,7 @@ func (d *Dialog) View(c *ui.Context) Result {
 				ui.Text(c, d.Dir).FontSize(design.TypeSmallSize).Grow(1).MaxLines(1).
 					TextColor(p.InkMuted)
 			} else {
-				field := ui.TextInput(c, &d.Name).Placeholder("文件名").Grow(1).
+				field := kit.CompactTextInput(c, &d.Name).Placeholder("文件名").Grow(1).
 					OnSubmit(func() {
 						if path, ok := d.Confirm(); ok {
 							result.Accepted, result.Path = true, path
@@ -352,10 +353,10 @@ func (d *Dialog) View(c *ui.Context) Result {
 					})
 				field.AutoFocus()
 			}
-			if quietButton(c, p, "取消").Clicked() {
+			if kit.QuietButton(c, "取消").Clicked() {
 				result.Closed = true
 			}
-			if primaryButton(c, d.confirmLabel()).Clicked() {
+			if kit.PrimaryButtonHeight(c, d.confirmLabel(), design.ControlHeight).Clicked() {
 				if path, ok := d.Confirm(); ok {
 					result.Accepted, result.Path = true, path
 				}
@@ -386,7 +387,7 @@ func (d *Dialog) placeColumn(c *ui.Context, p design.Palette, narrow bool) {
 				active := place.Path == d.Dir
 				row := ui.ButtonBase(c).Label(place.Label).FillWidth().Height(design.ControlHeightSmall).
 					Padding(0, design.Space2).Gap(design.Space1).Radius(design.RadiusTight).
-					Cursor(ui.CursorPointer).Justify(ui.Start).Transition(transitionHover)
+					Cursor(ui.CursorPointer).Justify(ui.Start).Transition(kit.MotionHover)
 				if active {
 					row.Background(p.Hover)
 				}
@@ -405,7 +406,7 @@ func (d *Dialog) placeColumn(c *ui.Context, p design.Palette, narrow bool) {
 func (d *Dialog) listColumn(c *ui.Context, p design.Palette) {
 	ui.Column(c).Grow(1).MinWidth(0).Gap(design.Space2).Children(func() {
 		ui.Row(c).FillWidth().Gap(design.Space1).AlignItems(ui.Center).Children(func() {
-			up := iconButton(c, iconUp, "上一级")
+			up := kit.IconButton(c, iconUp, "上一级")
 			if filepath.Dir(d.Dir) == d.Dir {
 				up.Disabled(true)
 			} else if up.Clicked() {
@@ -413,7 +414,7 @@ func (d *Dialog) listColumn(c *ui.Context, p design.Palette) {
 			}
 			ui.Text(c, d.Dir).FontSize(design.TypeCaptionSize).TextColor(p.InkTertiary).
 				MaxLines(1).Grow(1)
-			if quietButton(c, p, "新建文件夹").Clicked() {
+			if kit.QuietButton(c, "新建文件夹").Clicked() {
 				d.newFolderOpen = !d.newFolderOpen
 				d.renameTarget = ""
 				if d.newFolderOpen && d.newFolderName == "" {
@@ -421,7 +422,7 @@ func (d *Dialog) listColumn(c *ui.Context, p design.Palette) {
 				}
 			}
 			if d.Name != "" && !strings.ContainsAny(d.Name, `/\`) {
-				if quietButton(c, p, "重命名").Clicked() {
+				if kit.QuietButton(c, "重命名").Clicked() {
 					d.renameTarget = d.Name
 					d.renameDraft = d.Name
 					d.newFolderOpen = false
@@ -430,24 +431,24 @@ func (d *Dialog) listColumn(c *ui.Context, p design.Palette) {
 		})
 		if d.newFolderOpen {
 			ui.Row(c).FillWidth().Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &d.newFolderName).Placeholder("新文件夹名称").Grow(1).
+				kit.CompactTextInput(c, &d.newFolderName).Placeholder("新文件夹名称").Grow(1).
 					OnSubmit(func() { _ = d.CreateFolder(d.newFolderName) })
-				if primaryButton(c, "创建").Clicked() {
+				if kit.PrimaryButtonHeight(c, "创建", design.ControlHeight).Clicked() {
 					_ = d.CreateFolder(d.newFolderName)
 				}
-				if quietButton(c, p, "取消").Clicked() {
+				if kit.QuietButton(c, "取消").Clicked() {
 					d.newFolderOpen = false
 				}
 			})
 		}
 		if d.renameTarget != "" {
 			ui.Row(c).FillWidth().Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-				ui.TextInput(c, &d.renameDraft).Placeholder("新名称").Grow(1).
+				kit.CompactTextInput(c, &d.renameDraft).Placeholder("新名称").Grow(1).
 					OnSubmit(func() { _ = d.RenameEntry(d.renameTarget, d.renameDraft) })
-				if primaryButton(c, "确定").Clicked() {
+				if kit.PrimaryButtonHeight(c, "确定", design.ControlHeight).Clicked() {
 					_ = d.RenameEntry(d.renameTarget, d.renameDraft)
 				}
-				if quietButton(c, p, "取消").Clicked() {
+				if kit.QuietButton(c, "取消").Clicked() {
 					d.renameTarget = ""
 				}
 			})
@@ -463,7 +464,7 @@ func (d *Dialog) listColumn(c *ui.Context, p design.Palette) {
 					row := ui.ButtonBase(c).Label(item.name).FillWidth().
 						Height(design.ControlHeight).Padding(0, design.Space2).
 						Gap(design.Space2).Radius(design.RadiusTight).
-						Justify(ui.Start).Transition(transitionHover)
+						Justify(ui.Start).Transition(kit.MotionHover)
 					if selected {
 						row.Background(p.Hover)
 					}

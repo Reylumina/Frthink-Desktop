@@ -21,7 +21,7 @@ func TestFullBackupRoundTrip(t *testing.T) {
 		}},
 		{Project: models.NewProject("第二本"), Payload: models.NewProjectPayload()},
 	}
-	data, err := ExportFull(settings, projects, project.ID, map[string]any{"enabled": true, "collections": []any{}})
+	data, err := ExportFull(settings, projects, project.ID, map[string]any{"enabled": true, "collections": []any{}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +53,36 @@ func TestFullBackupRoundTrip(t *testing.T) {
 	}
 	if full.Projects[1].Payload.Manuscript != "" {
 		t.Fatalf("second book has a manuscript: %q", full.Projects[1].Payload.Manuscript)
+	}
+}
+
+func TestFullBackupCarriesDeletionTombstones(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	tombstones := []models.ProjectDeletionTombstone{{
+		ProjectID: project.ID,
+		MarkedAt:  1700000000000,
+	}}
+	data, err := ExportFull(
+		map[string]any{"ownerID": "owner-1"},
+		[]ExportProject{{Project: project, Payload: payload, Universe: universe}},
+		project.ID,
+		map[string]any{},
+		tombstones,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := ParseFull(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.DeletionTombstones) != 1 ||
+		full.DeletionTombstones[0].ProjectID != project.ID ||
+		full.DeletionTombstones[0].MarkedAt != 1700000000000 {
+		t.Fatalf("tombstones = %+v", full.DeletionTombstones)
+	}
+	if len(full.Projects) != 0 {
+		t.Fatalf("tombstoned project was restored: %d books", len(full.Projects))
 	}
 }
 
