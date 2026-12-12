@@ -16,6 +16,19 @@ func (a *App) credentialByID(id string) *models.ApiCredentialProfile {
 	return nil
 }
 
+// credentialsFor lists one provider's own profiles in creation order. A
+// profile only ever serves the provider that owns it: switching to another
+// provider's key would send the wrong secret to this provider's endpoint.
+func (a *App) credentialsFor(providerID string) []*models.ApiCredentialProfile {
+	var own []*models.ApiCredentialProfile
+	for i := range a.settings.Credentials {
+		if a.settings.Credentials[i].ProviderID == providerID {
+			own = append(own, &a.settings.Credentials[i])
+		}
+	}
+	return own
+}
+
 // ensureCredentialProfiles gives every provider a credential record and copies
 // a legacy provider key into it. It runs after settings load and after an
 // import, so a provider never points at a credential that is not in the list.
@@ -36,13 +49,22 @@ func (a *App) ensureCredentialProfiles() {
 		cleaned = append(cleaned, profile)
 	}
 	a.settings.Credentials = cleaned
+	// Older profiles carry no owner. The provider pointing at one owns it;
+	// profiles nobody points at stay unowned and never appear in a picker.
 	for i := range a.settings.Providers {
 		p := &a.settings.Providers[i]
-		if p.CredentialID != "" && a.credentialByID(p.CredentialID) != nil {
+		if profile := a.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == "" {
+			profile.ProviderID = p.ID
+			changed = true
+		}
+	}
+	for i := range a.settings.Providers {
+		p := &a.settings.Providers[i]
+		if profile := a.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == p.ID {
 			continue
 		}
 		previous := p.CredentialID
-		profile := models.ApiCredentialProfile{ID: models.NewID(), Name: p.DisplayTitle()}
+		profile := models.ApiCredentialProfile{ID: models.NewID(), Name: p.DisplayTitle(), ProviderID: p.ID}
 		a.settings.Credentials = append(a.settings.Credentials, profile)
 		p.CredentialID = profile.ID
 		legacyAccount := legacyProviderKeyAccount(p)
@@ -63,8 +85,9 @@ func (a *App) ensureCredentialProfiles() {
 // field then edits that credential's secret.
 func (a *App) newCredential(provider *models.ProviderSetting) {
 	profile := models.ApiCredentialProfile{
-		ID:   models.NewID(),
-		Name: fmt.Sprintf("凭据 %d", len(a.settings.Credentials)+1),
+		ID:         models.NewID(),
+		Name:       fmt.Sprintf("凭据 %d", len(a.credentialsFor(provider.ID))+1),
+		ProviderID: provider.ID,
 	}
 	a.settings.Credentials = append(a.settings.Credentials, profile)
 	provider.CredentialID = profile.ID
@@ -72,18 +95,13 @@ func (a *App) newCredential(provider *models.ProviderSetting) {
 	a.scheduleSettingsSave()
 }
 
-// deleteCredential removes the provider's credential and its stored secret
-// when no other provider uses it.
+// deleteCredential removes the provider's own credential and its stored
+// secret. The provider immediately gets a fresh empty profile, so it never
+// points at a missing record.
 func (a *App) deleteCredential(provider *models.ProviderSetting) {
 	id := provider.CredentialID
 	if id == "" {
 		return
-	}
-	for _, other := range a.settings.Providers {
-		if other.ID != provider.ID && other.CredentialID == id {
-			a.Toast("该凭据仍被其他服务商使用")
-			return
-		}
 	}
 	provider.CredentialID = ""
 	a.pruneCredential(id)

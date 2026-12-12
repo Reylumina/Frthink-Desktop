@@ -5,11 +5,13 @@ import (
 	"strings"
 )
 
-// ApiCredentialProfile is one named API key. The secret lives in the OS
-// credential store under the profile id, never in settings or archives.
+// ApiCredentialProfile is one named API key belonging to a single provider.
+// The secret lives in the OS credential store under the profile id, never in
+// settings or archives.
 type ApiCredentialProfile struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	ProviderID string `json:"providerId,omitempty"`
 }
 
 // ProviderSetting is one configured provider. The API key is kept apart in

@@ -91,7 +91,7 @@ func TestDeletingAProviderKeepsASharedCredentialSecret(t *testing.T) {
 	second := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	first.CredentialID = "shared"
 	second.CredentialID = "shared"
-	a.settings.Credentials = append(a.settings.Credentials, models.ApiCredentialProfile{ID: "shared", Name: "共享凭据"})
+	a.settings.Credentials = append(a.settings.Credentials, models.ApiCredentialProfile{ID: "shared", Name: "共享凭据", ProviderID: second.ID})
 	a.settings.Providers = append(a.settings.Providers, first, second)
 	a.apiKeys[credentialAccount("shared")] = "shared-key"
 
@@ -105,5 +105,51 @@ func TestDeletingAProviderKeepsASharedCredentialSecret(t *testing.T) {
 	}
 	if got := a.providerAPIKey(&a.settings.Providers[len(a.settings.Providers)-1]); got != "shared-key" {
 		t.Fatalf("remaining provider key = %q", got)
+	}
+}
+
+// A provider's picker only ever lists its own profiles: creating one for
+// DeepSeek must not appear under Anthropic, and vice versa.
+func TestCredentialsStayWithTheirProvider(t *testing.T) {
+	a := newTestApp(t)
+	deepseek := &a.settings.Providers[0]
+	other := &a.settings.Providers[1]
+	before := len(a.credentialsFor(other.ID))
+
+	a.newCredential(deepseek)
+	a.newCredential(deepseek)
+
+	if got := len(a.credentialsFor(other.ID)); got != before {
+		t.Fatalf("other provider credential count = %d, want %d", got, before)
+	}
+	for _, profile := range a.credentialsFor(deepseek.ID) {
+		if profile.ProviderID != deepseek.ID {
+			t.Fatalf("credential %q owned by %q, want %q", profile.ID, profile.ProviderID, deepseek.ID)
+		}
+	}
+	if deepseek.CredentialID == "" || a.credentialByID(deepseek.CredentialID).ProviderID != deepseek.ID {
+		t.Fatalf("selected credential not owned by its provider: %q", deepseek.CredentialID)
+	}
+}
+
+// Older settings carry no owner on the profiles. The provider pointing at a
+// profile adopts it, so its key stays reachable without any copying.
+func TestUnownedCredentialIsAdoptedByItsProvider(t *testing.T) {
+	a := newTestApp(t)
+	provider := &a.settings.Providers[0]
+	profile := a.credentialByID(provider.CredentialID)
+	if profile == nil {
+		t.Fatal("provider has no credential to unown")
+	}
+	profile.ProviderID = ""
+	a.apiKeys[credentialAccount(profile.ID)] = "adopted-key"
+
+	a.ensureCredentialProfiles()
+
+	if profile.ProviderID != provider.ID {
+		t.Fatalf("owner = %q, want %q", profile.ProviderID, provider.ID)
+	}
+	if got := a.providerAPIKey(provider); got != "adopted-key" {
+		t.Fatalf("provider key = %q, want the adopted credential's key", got)
 	}
 }
