@@ -153,3 +153,33 @@ func TestUnownedCredentialIsAdoptedByItsProvider(t *testing.T) {
 		t.Fatalf("provider key = %q, want the adopted credential's key", got)
 	}
 }
+
+// A provider that ended up with several same-named profiles keeps only the one
+// it points at: a picker of three rows all named 默认 cannot say which key each
+// holds, and older builds added one more default on every start where the save
+// failed.
+func TestDuplicateCredentialNamesCollapseToThePointedOne(t *testing.T) {
+	a := newTestApp(t)
+	provider := &a.settings.Providers[0]
+	provider.CredentialID = "keep"
+	a.settings.Credentials = []models.ApiCredentialProfile{
+		{ID: "keep", Name: "默认", ProviderID: provider.ID},
+		{ID: "dup1", Name: "默认", ProviderID: provider.ID},
+		{ID: "dup2", Name: "默认", ProviderID: provider.ID},
+	}
+	a.apiKeys[credentialAccount("dup1")] = "secret1"
+	a.apiKeys[credentialAccount("dup2")] = "secret2"
+
+	a.ensureCredentialProfiles()
+
+	own := a.credentialsFor(provider.ID)
+	if len(own) != 1 || own[0].ID != "keep" {
+		t.Fatalf("credentials = %+v, want only the pointed one", own)
+	}
+	if got := a.APIKey(credentialAccount("dup1")); got != "" {
+		t.Fatalf("duplicate credential kept its secret: %q", got)
+	}
+	if got := a.APIKey(credentialAccount("dup2")); got != "" {
+		t.Fatalf("duplicate credential kept its secret: %q", got)
+	}
+}

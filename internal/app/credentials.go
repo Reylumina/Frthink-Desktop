@@ -79,14 +79,65 @@ func (a *App) ensureCredentialProfiles() {
 	if changed {
 		_ = a.store.SaveSettings(a.settings)
 	}
+	if a.dedupeCredentialNames() {
+		_ = a.store.SaveSettings(a.settings)
+	}
+}
+
+// dedupeCredentialNames drops the duplicate-named profiles a provider ended up
+// with, keeping the one it points at. A picker that lists three rows all named
+// 默认 cannot say which key each holds, and older builds created one more
+// default each time they failed to find the provider's profile.
+func (a *App) dedupeCredentialNames() bool {
+	owner := make(map[string]string, len(a.settings.Providers))
+	for _, p := range a.settings.Providers {
+		if p.CredentialID != "" {
+			owner[p.CredentialID] = p.ID
+		}
+	}
+	// Which profile of each provider and name to keep: the one the provider
+	// points at, else the first one seen.
+	keeper := make(map[string]string, len(a.settings.Credentials))
+	for _, profile := range a.settings.Credentials {
+		key := profile.ProviderID + "\x00" + profile.Name
+		if _, ok := keeper[key]; !ok {
+			keeper[key] = profile.ID
+			continue
+		}
+		if owner[profile.ID] != "" {
+			keeper[key] = profile.ID
+		}
+	}
+	kept := a.settings.Credentials[:0]
+	changed := false
+	for _, profile := range a.settings.Credentials {
+		key := profile.ProviderID + "\x00" + profile.Name
+		if keeper[key] != profile.ID {
+			_ = a.SetAPIKey(credentialAccount(profile.ID), "")
+			changed = true
+			continue
+		}
+		kept = append(kept, profile)
+	}
+	a.settings.Credentials = kept
+	return changed
 }
 
 // newCredential creates and selects a credential for one provider. The key
-// field then edits that credential's secret.
+// field then edits that credential's secret. Its name skips the ones already
+// in use, so deleting a middle profile and adding one does not collide.
 func (a *App) newCredential(provider *models.ProviderSetting) {
+	used := make(map[string]bool, len(a.settings.Credentials))
+	for _, p := range a.credentialsFor(provider.ID) {
+		used[p.Name] = true
+	}
+	n := 1
+	for used[fmt.Sprintf("凭据 %d", n)] {
+		n++
+	}
 	profile := models.ApiCredentialProfile{
 		ID:         models.NewID(),
-		Name:       fmt.Sprintf("凭据 %d", len(a.credentialsFor(provider.ID))+1),
+		Name:       fmt.Sprintf("凭据 %d", n),
 		ProviderID: provider.ID,
 	}
 	a.settings.Credentials = append(a.settings.Credentials, profile)
