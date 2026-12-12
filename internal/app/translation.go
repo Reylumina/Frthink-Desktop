@@ -235,12 +235,12 @@ func (a *App) translationSegmentPane(c *ui.Context, s *Session) {
 							statusPillIn(c, "未翻译", p.InkTertiary)
 						}
 						ui.Spacer(c).Grow(1)
-						menu := moreMenuButton(c, "更多操作", func(m *ui.Menu) {
-							if m.Item("重译这一段").Disabled(s.TranslationRunning).Chosen() {
+						menu := a.moreMenuButton(c, fmt.Sprintf("seg:%d", item.Index), "更多操作", func(m *popMenu) {
+							if m.DisabledItem("重译这一段", s.TranslationRunning) {
 								s.StartTranslation(a, []int{item.Index}, true)
 							}
 							if hasTranslation {
-								if m.Item("复制译文").Chosen() {
+								if m.Item("复制译文") {
 									a.copyMessageText(translated)
 								}
 							}

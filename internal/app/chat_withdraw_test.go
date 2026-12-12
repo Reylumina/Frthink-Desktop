@@ -130,7 +130,8 @@ func TestTheChatOffersTheWithdrawalBack(t *testing.T) {
 	tt.Frame()
 	hoverText(t, tt, "先让雨停下来")
 	clickRowMenu(t, tt, "消息操作", 1)
-	if err := tt.ChooseMenuItem("撤回"); err != nil {
+	tt.Frame()
+	if err := tt.Click("撤回"); err != nil {
 		t.Fatalf("the message menu has no withdraw item: %v", err)
 	}
 	tt.Frame()

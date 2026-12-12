@@ -267,7 +267,10 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 		footer := ui.Row(c).Height(24).AlignItems(ui.Center).Gap(Space1).AlignSelf(ui.End)
 		footer.Children(func() {
 			a.messageTokenLine(c, s, message, p)
-			if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin()) {
+			// Keep the footer built while this row's menu is open: the pointer
+			// moves to the menu, the row stops being hovered, and a trigger
+			// that unmounts takes the open menu with it.
+			if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin() && a.overflowMenuKey != "msg:"+message.ID) {
 				return
 			}
 			a.messageIconButton(c, iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
@@ -367,15 +370,15 @@ func (a *App) messageIconButton(c *ui.Context, ic *ui.SVG, label string, onClick
 // userActionsMenu is the message menu under a user turn: the ⋯ that carries the
 // actions an author reaches for occasionally, drawn like the icons beside it.
 func (a *App) userActionsMenu(c *ui.Context, s *Session, message *models.ChatMessage) {
-	moreMenuButton(c, "消息操作", func(m *ui.Menu) {
-		if m.Item("撤回").Chosen() {
+	a.moreMenuButton(c, "msg:"+message.ID, "消息操作", func(m *popMenu) {
+		if m.Item("撤回") {
 			a.withdrawMessage(s, message.ID)
 		}
 		m.Separator()
-		if m.Item("多选消息").Chosen() {
+		if m.Item("多选消息") {
 			a.beginChatSelection(s, message.ID)
 		}
-		if m.Item("删除消息").Danger().Chosen() {
+		if m.DangerItem("删除消息") {
 			s.DeleteMessage(a, message.ID)
 			a.Toast("已删除消息")
 		}

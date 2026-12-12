@@ -109,19 +109,22 @@ type App struct {
 	chatSelected  map[string]bool
 	// rail holds the anchor rail's drag and click-jump state. It lives in
 	// chat_rail.go beside the code that drives it.
-	rail                chatRailState
-	rulesUpdating       bool
-	rulesStatus         string
-	rulesRun            int
-	rulesStop           context.CancelFunc
-	rulesAuto           bool
-	rulesProjectID      string
-	rulesEditing        bool
-	rulesDraft          string
-	rulesLoadedFor      string
-	rulesNotice         string
-	bodyMenuOpen        bool
-	replyMenuID         string
+	rail           chatRailState
+	rulesUpdating  bool
+	rulesStatus    string
+	rulesRun       int
+	rulesStop      context.CancelFunc
+	rulesAuto      bool
+	rulesProjectID string
+	rulesEditing   bool
+	rulesDraft     string
+	rulesLoadedFor string
+	rulesNotice    string
+	bodyMenuOpen   bool
+	replyMenuID    string
+	// overflowMenuKey names the one three-dot popover that is open, shared by
+	// every moreMenuButton so two menus never show at once.
+	overflowMenuKey     string
 	writerMaterialsOpen bool
 	writerMoreOpen      bool
 	archiveProjectID    string
