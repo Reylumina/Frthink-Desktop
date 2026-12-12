@@ -167,6 +167,7 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			modelPlaceholder = "模型名"
 		}
 		prevURL, prevModel := provider.BaseURL, provider.Model
+		modelList := a.chatModelOptions[provider.ID]
 		urlCol := func() {
 			ui.Column(c).Grow(1).Gap(Space1).Children(func() {
 				settingLabel(c, "服务地址")
@@ -176,7 +177,14 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 		modelCol := func() {
 			ui.Column(c).Grow(1).Gap(Space1).Children(func() {
 				settingLabel(c, "模型")
-				settingTextInput(c, &provider.Model, "模型", modelPlaceholder, false)
+				// A fetched list makes the field a combobox, so the name can
+				// be picked from it or still typed freehand; without one it
+				// stays a plain input.
+				if len(modelList) > 0 {
+					comboField(c, &provider.Model, modelPlaceholder, modelList, ControlHeightComfort)
+				} else {
+					settingTextInput(c, &provider.Model, "模型", modelPlaceholder, false)
+				}
 			})
 		}
 		if isNarrow(c) {
@@ -245,17 +253,7 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 				a.autosaveAPIKey(provider)
 			}
 		})
-		if list := a.chatModelOptions[provider.ID]; len(list) > 0 {
-			ui.Column(c).Gap(Space1).Children(func() {
-				settingLabel(c, fmt.Sprintf("可用模型列表（%d 个）", len(list)))
-				selected := provider.Model
-				selectField(c, &selected, list, func(m string) string { return m }, 0, ControlHeightComfort)
-				if selected != "" && selected != provider.Model {
-					provider.Model = selected
-					a.scheduleSettingsSave()
-				}
-			})
-		} else if errText := a.chatModelErr[provider.ID]; errText != "" {
+		if errText := a.chatModelErr[provider.ID]; errText != "" {
 			ui.Text(c, "获取模型失败："+errText).FontSize(TypeCaptionSize).TextColor(deskPalette(c.Theme()).Danger)
 		}
 		if isNarrow(c) {
