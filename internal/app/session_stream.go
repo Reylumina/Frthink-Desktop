@@ -67,6 +67,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 			s.AgentTask.Status = "interrupted"
 			s.AgentTask.Phase = "已中断"
 			s.AgentTask.CanPause = false
+			s.recordAgentTaskEvent("interrupted", "已中断")
 		}
 		s.interruptStream(a, messageID)
 		return
@@ -86,10 +87,14 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 		s.AgentTask.Status = "completed"
 		s.AgentTask.Phase = "已完成"
 		s.AgentTask.CanPause = false
+		s.recordAgentTaskEvent("completed", "已完成")
 	}
 	s.clearInterrupted(messageID)
 	stats := s.lastGeneration
-	if stats.PromptTokens > 0 || stats.CacheReadTokens > 0 {
+	// Only provider-reported counts feed the global cache rate. The local
+	// estimator fills PromptTokens when a provider omits usage, and counting
+	// that estimate as a cache miss would dilute the advertised hit rate.
+	if stats.Reported && (stats.PromptTokens > 0 || stats.CacheReadTokens > 0) {
 		hit := stats.CacheReadTokens
 		if hit > stats.PromptTokens && stats.PromptTokens > 0 {
 			hit = stats.PromptTokens
@@ -132,6 +137,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 			s.AgentTask.Status = "interrupted"
 			s.AgentTask.Phase = "已中断"
 			s.AgentTask.CanPause = false
+			s.recordAgentTaskEvent("interrupted", "已中断")
 		}
 		s.interruptStream(a, messageID)
 		return
@@ -144,6 +150,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 		s.AgentTask.Status = "failed"
 		s.AgentTask.Phase = "已失败"
 		s.AgentTask.CanPause = false
+		s.recordAgentTaskEvent("failed", "已失败")
 	}
 	if err != nil && !llm.IsCancelled(err) {
 		s.StreamError = err.Error()

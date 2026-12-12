@@ -74,11 +74,11 @@ func TestSettingsPanelsRenderHeadless(t *testing.T) {
 		t.Fatalf("expected KV Cache 命中 / 未命中 row on /storage")
 	}
 
-	// 4. Reader font & MotionFrameRate picker on /appearance
+	// 4. Reader font on /appearance
 	app.router.Replace("/appearance")
 	tester.Frame()
-	if !tester.HasText("阅读字体") || !tester.HasText("界面动画帧率") {
-		t.Fatalf("expected 阅读字体 and 界面动画帧率 rows on /appearance")
+	if !tester.HasText("阅读字体") {
+		t.Fatalf("expected 阅读字体 row on /appearance")
 	}
 }
 

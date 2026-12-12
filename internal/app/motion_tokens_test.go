@@ -20,7 +20,8 @@ func TestMotionComesFromTheTokens(t *testing.T) {
 	allowed := map[string]bool{
 		"motionHover": true, "motionPress": true, "motionSurface": true,
 		"motionSwitch": true, "motionOverlay": true, "motionTabSwap": true,
-		"motionCollapse": true, "springRoute": true, "springSheet": true,
+		"motionCollapse": true, "springSheet": true,
+		"springPage": true, "railAnchorMotion": true,
 	}
 	durationFree := map[string]bool{"tokens.go": true, "settings_save.go": true}
 	entries, err := os.ReadDir(".")

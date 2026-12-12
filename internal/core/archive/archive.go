@@ -1,9 +1,7 @@
-// Package archive reads and writes Frthink .frthink files. The envelope and
-// gzip payload match the iOS and Android clients:
-//
-//	{"format":"writing-workspace-backup","version":1,
-//	 "compression":"gzip+base64","createdAt":<ms>,
-//	 "payload":"<base64(gzip(utf8(json)))>"}
+// Package archive reads and writes Frthink backups. The desktop writes the
+// readable JSON document by default and can also write the gzip+base64
+// envelope the iOS and Android clients exchange. The importer accepts both
+// forms, so a file from either client opens here.
 //
 // The snapshot keys follow the Android backup shape that iOS already reads,
 // so a desktop export opens on both clients. The importer also accepts the
@@ -20,24 +18,9 @@ import (
 
 const (
 	// MaxBytes is the same 300 MiB ceiling as the original clients.
-	MaxBytes        = 314_572_800
-	EnvelopeVersion = 1
-	PayloadVersion  = 1
-	CompressionName = "gzip+base64"
-	ProjectFormat   = "writing-workspace-backup"
-	FullFormat      = "frthink-full-backup"
-	FileExtension   = "frthink"
-	defaultTargetID = "body"
+	MaxBytes       = 314_572_800
+	PayloadVersion = 1
 )
-
-// Envelope is the outer JSON of a .frthink file.
-type Envelope struct {
-	Format      string `json:"format"`
-	Version     int    `json:"version"`
-	Compression string `json:"compression"`
-	CreatedAt   int64  `json:"createdAt"`
-	Payload     string `json:"payload"`
-}
 
 // ProjectBackup is one book inside a backup payload.
 type ProjectBackup struct {
@@ -80,17 +63,36 @@ type Backup struct {
 // aliases. The desktop cache stores one shape; the archive carries both so
 // either client can read a desktop export.
 
-func Export(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph json.RawMessage) ([]byte, error) {
+func buildProjectPayload(item ExportProject, now int64) Payload {
+	return Payload{
+		FormatVersion: PayloadVersion,
+		CreatedAt:     now,
+		Projects:      []ProjectBackup{buildProjectBackup(item, now)},
+	}
+}
+
+// ExportProjectJSON writes one book as a readable JSON document.
+func ExportProjectJSON(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph json.RawMessage) ([]byte, error) {
 	now := models.Now().UnixMilli()
-	backup := buildProjectBackup(ExportProject{
+	inner := buildProjectPayload(ExportProject{
 		Project: project, Payload: payload, Universe: universe,
 		Source: source, Translations: translations, Narrative: narrativeWorkspace, StoryGraph: storyGraph,
 	}, now)
-	inner := Payload{FormatVersion: PayloadVersion, CreatedAt: now, Projects: []ProjectBackup{backup}}
+	return json.MarshalIndent(inner, "", "  ")
+}
+
+// ExportProjectEnvelope writes one book in the gzip+base64 envelope the iOS
+// and Android clients exchange.
+func ExportProjectEnvelope(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph json.RawMessage) ([]byte, error) {
+	now := models.Now().UnixMilli()
+	inner := buildProjectPayload(ExportProject{
+		Project: project, Payload: payload, Universe: universe,
+		Source: source, Translations: translations, Narrative: narrativeWorkspace, StoryGraph: storyGraph,
+	}, now)
 	return encodeEnvelope(ProjectFormat, inner)
 }
 
-// ReadFile parses and validates a .frthink file.
+// ReadFile parses and validates a JSON backup file.
 func ReadFile(path string) ([]Backup, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -106,16 +108,25 @@ func ReadFile(path string) ([]Backup, error) {
 	return Parse(data)
 }
 
-// Parse decodes an envelope, verifies it and maps each project into the
-// desktop data model. The project id is regenerated so importing a backup
-// twice does not overwrite the first copy.
+// Parse decodes a JSON backup and maps each project into the desktop data
+// model. The project id is regenerated so importing a backup twice does not
+// overwrite the first copy.
 func Parse(data []byte) ([]Backup, error) {
-	plain, envelope, err := openEnvelope(data)
+	if len(data) > MaxBytes {
+		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
+	}
+	plain, envelope, err := decodeArchive(data)
 	if err != nil {
 		return nil, err
 	}
-	if isFullBackupFormat(envelope.Format) {
-		return nil, fmt.Errorf("这是全量备份，请使用全量备份导入")
+	if envelope != nil && isFullBackupFormat(envelope.Format) {
+		return nil, fmt.Errorf("这是全量备份，请使用「导入全量存档」")
+	}
+	var probe struct {
+		Settings json.RawMessage `json:"settings"`
+	}
+	if err := json.Unmarshal(plain, &probe); err == nil && len(probe.Settings) > 0 && string(probe.Settings) != "null" {
+		return nil, fmt.Errorf("这是全量备份，请使用「导入全量存档」")
 	}
 	var payload Payload
 	if err := json.Unmarshal(plain, &payload); err != nil {

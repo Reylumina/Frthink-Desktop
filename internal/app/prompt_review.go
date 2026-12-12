@@ -53,7 +53,7 @@ func (a *App) promptReviewPage(c *ui.Context, id string) {
 		if isNarrow(c) {
 			band.Children(func() {
 				a.promptList(c, snapshots, true)
-				scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+				ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
 					a.promptDetail(c, snapshots[a.selectedPrompt], true)
 				})
 			})
@@ -62,7 +62,7 @@ func (a *App) promptReviewPage(c *ui.Context, id string) {
 		band.Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				a.promptList(c, snapshots, false)
-				scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+				ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
 					a.promptDetail(c, snapshots[a.selectedPrompt], false)
 				})
 			})

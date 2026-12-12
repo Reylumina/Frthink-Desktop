@@ -26,7 +26,7 @@ func (a *App) ensureSessionForRoute() {
 				return
 			}
 		}
-		a.router.Replace("/library")
+		a.replacePage("/library")
 		return
 	}
 }
@@ -176,11 +176,14 @@ func (a *App) OpenProject(project models.Project) {
 
 func (a *App) openProjectTo(project models.Project, route string) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		a.router.Push(route)
+		a.pushPage(route)
 		return
 	}
 	a.SaveSession()
 	a.pendingRoute = route
+	// A switch replaces the book already open in place; the first open from
+	// the shelf is a push into a deeper page.
+	a.pendingRouteSwitch = a.session != nil
 	a.loadProject(project)
 }
 
@@ -215,9 +218,16 @@ func (a *App) loadProject(project models.Project) {
 func (a *App) resetProjectTransient(project models.Project) {
 	a.openRun++
 	a.withdrawn = nil
+	a.replyMenuID = ""
 	a.exitChatSelection()
 	a.stopRewrite()
 	a.rewriteOpen = false
+	if a.characterIngestStop != nil {
+		a.characterIngestStop()
+		a.characterIngestStop = nil
+	}
+	a.characterIngestBusy = false
+	a.characterIngestRun++
 	if a.worldRefreshStop != nil {
 		a.worldRefreshStop()
 		a.worldRefreshStop = nil
@@ -284,6 +294,7 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	if snapshot.failed != nil {
 		a.pendingRoute = ""
+		a.pendingRouteSwitch = false
 		a.Error(snapshot.failed.Error())
 		return
 	}
@@ -313,7 +324,12 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	a.session.TranslationFailed = snapshot.translationErr != nil
 	if route := a.pendingRoute; route != "" {
 		a.pendingRoute = ""
-		a.router.Push(route)
+		if a.pendingRouteSwitch {
+			a.pendingRouteSwitch = false
+			a.switchPage(route)
+		} else {
+			a.pushPage(route)
+		}
 	}
 }
 
@@ -334,7 +350,7 @@ func (a *App) CloseProject() {
 		a.session.StopTranslation(a)
 	}
 	a.session = nil
-	a.router.Push("/library")
+	a.switchPage("/library")
 	a.updateWindowTitle()
 }
 

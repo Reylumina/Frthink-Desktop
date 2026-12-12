@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"frthink/internal/core/models"
 )
@@ -65,13 +66,25 @@ func (c *Gemini) makeRequest(ctx context.Context, subpath string, body []byte, a
 	return req, nil
 }
 
-const geminiExplicitCacheMinTokens = 4096
+const (
+	geminiExplicitCacheMinTokens = 4096
+	geminiCacheFailureTTL        = 5 * time.Minute
+)
 
 var geminiCacheRegistry = struct {
-	mu    sync.Mutex
-	items map[string]string
+	mu       sync.Mutex
+	items    map[string]string
+	failures map[string]time.Time
 }{
-	items: make(map[string]string),
+	items:    make(map[string]string),
+	failures: make(map[string]time.Time),
+}
+
+// geminiSupportsExplicitCache reports whether the model offers cachedContents.
+// Gemini 4 has no explicit caches; implicit caching still reports
+// cachedContentTokenCount, so skipping the create call loses nothing.
+func geminiSupportsExplicitCache(model string) bool {
+	return !strings.Contains(strings.ToLower(model), "gemini-4")
 }
 
 func (c *Gemini) requestBody(request Request, cachedContentName string) ([]byte, error) {
@@ -173,7 +186,7 @@ func (c *Gemini) requestBody(request Request, cachedContentName string) ([]byte,
 }
 
 func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) (cacheKey, cacheName string) {
-	if strings.TrimSpace(request.ToolChoiceName) != "" {
+	if strings.TrimSpace(request.ToolChoiceName) != "" || !geminiSupportsExplicitCache(request.Model) {
 		return "", ""
 	}
 	systemParts := make([]string, 0, 1)
@@ -205,9 +218,13 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 
 	geminiCacheRegistry.mu.Lock()
 	existing := geminiCacheRegistry.items[key]
+	retryAt := geminiCacheRegistry.failures[key]
 	geminiCacheRegistry.mu.Unlock()
 	if existing != "" {
 		return key, existing
+	}
+	if time.Now().Before(retryAt) {
+		return "", ""
 	}
 
 	createBody := map[string]any{
@@ -230,11 +247,13 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	}
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
+		recordGeminiCacheFailure(key)
 		return "", ""
 	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		recordGeminiCacheFailure(key)
 		return "", ""
 	}
 	var created struct {
@@ -262,6 +281,14 @@ func invalidateGeminiCache(key string) {
 	geminiCacheRegistry.mu.Unlock()
 }
 
+// recordGeminiCacheFailure stops a model or key that rejected cachedContents
+// from paying the same failed round trip on every request for a while.
+func recordGeminiCacheFailure(key string) {
+	geminiCacheRegistry.mu.Lock()
+	geminiCacheRegistry.failures[key] = time.Now().Add(geminiCacheFailureTTL)
+	geminiCacheRegistry.mu.Unlock()
+}
+
 func geminiTools(tools []models.LLMToolDefinition) []map[string]any {
 	out := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {
@@ -272,10 +299,29 @@ func geminiTools(tools []models.LLMToolDefinition) []map[string]any {
 		out = append(out, map[string]any{
 			"name":        tool.Name,
 			"description": tool.Description,
-			"parameters":  params,
+			"parameters":  sanitizeGeminiSchema(params),
 		})
 	}
 	return out
+}
+
+// sanitizeGeminiSchema drops JSON Schema keywords the Gemini Schema message
+// does not accept. additionalProperties is the one the prompt library uses;
+// leaving it in makes protobuf JSON reject the whole function declaration.
+func sanitizeGeminiSchema(value any) any {
+	switch node := value.(type) {
+	case map[string]any:
+		delete(node, "additionalProperties")
+		delete(node, "$schema")
+		for key, child := range node {
+			node[key] = sanitizeGeminiSchema(child)
+		}
+	case []any:
+		for i, child := range node {
+			node[i] = sanitizeGeminiSchema(child)
+		}
+	}
+	return value
 }
 
 // Stream sends a streaming generateContent request.

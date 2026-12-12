@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/base64"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -86,17 +85,9 @@ func (a *App) applyBookCover(path string) {
 // readCoverImage is the blocking half of the cover import: stat, the size guard,
 // the read and the decode that proves the file is a picture.
 func readCoverImage(path string) (string, error) {
-	info, err := os.Stat(path)
+	data, err := readFileWithin(path, maxCoverBytes, "封面图片")
 	if err != nil {
-		return "", fmt.Errorf("读取图片信息失败：%w", err)
-	}
-	const maxBytes = 8 * 1024 * 1024
-	if info.Size() > maxBytes {
-		return "", fmt.Errorf("封面图片过大（超过 8 MB）")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("读取图片失败：%w", err)
+		return "", err
 	}
 	if _, err := ui.DecodeImage(data); err != nil {
 		return "", fmt.Errorf("不支持的图片格式")
@@ -106,7 +97,7 @@ func readCoverImage(path string) (string, error) {
 
 func (a *App) bookInfoDialog(c *ui.Context) {
 	p := deskPalette(c.Theme())
-	kit.ModalShell(c, 460, func() {
+	kit.ModalShell(c, &a.bookInfoOpen, 460, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "书项目信息").FontSize(TypeHeadingSize).FontWeight(600).Grow(1)
 			if textAction(c, "关闭").Clicked() {

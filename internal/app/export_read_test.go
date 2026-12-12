@@ -72,11 +72,18 @@ func TestReadProjectArchivePacksAClosedBook(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := readProjectArchive(st, models.NewSettings(), project)
+	item, err := readExportProject(st, models.NewSettings(), project)
 	if err != nil {
-		t.Fatalf("readProjectArchive: %v", err)
+		t.Fatalf("readExportProject: %v", err)
 	}
-	path := filepath.Join(dir, "out.frthink")
+	data, err := frarchive.ExportProjectJSON(
+		item.Project, item.Payload, item.Universe, item.Source,
+		item.Translations, item.Narrative, item.StoryGraph,
+	)
+	if err != nil {
+		t.Fatalf("ExportProjectJSON: %v", err)
+	}
+	path := filepath.Join(dir, "out.json")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +117,8 @@ func TestReadProjectArchiveReportsAMissingPayload(t *testing.T) {
 	if err := os.Remove(filepath.Join(st.ProjectDir(project.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readProjectArchive(st, models.NewSettings(), project); err == nil ||
-		!strings.Contains(err.Error(), "导出书项目失败") {
-		t.Fatalf("a book with no payload produced an archive: %v", err)
+	if _, err := readExportProject(st, models.NewSettings(), project); err == nil ||
+		!strings.Contains(err.Error(), "读取「断简」失败") {
+		t.Fatalf("a book with no payload produced an export: %v", err)
 	}
 }

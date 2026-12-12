@@ -89,7 +89,7 @@ func TranslationSegments(text string) []string {
 func TranslationCache(segments []TranslationSegment, project string) map[string]string {
 	ordered := append([]TranslationSegment(nil), segments...)
 	slices.SortStableFunc(ordered, func(a, b TranslationSegment) int {
-		return a.UpdatedAt.Time.Compare(b.UpdatedAt.Time)
+		return a.UpdatedAt.Compare(b.UpdatedAt.Time)
 	})
 	cache := map[string]string{}
 	for _, item := range ordered {

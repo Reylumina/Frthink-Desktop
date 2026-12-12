@@ -89,8 +89,8 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 	request.Stream = false
 	request.Temperature = 0.2
 	request.MaxTokens = provider.MaxTokens
-	if request.MaxTokens < 2048 {
-		request.MaxTokens = 2048
+	if request.MaxTokens < minCompletionTokens {
+		request.MaxTokens = minCompletionTokens
 	}
 
 	go func() {
@@ -264,9 +264,7 @@ func collectSessionCorpusFragments(messages []models.ChatMessage, processedKeys 
 		if content == "" {
 			continue
 		}
-		for _, part := range splitCorpusFragments(content, corpusFragmentMaxRunes) {
-			fragments = append(fragments, part)
-		}
+		fragments = append(fragments, splitCorpusFragments(content, corpusFragmentMaxRunes)...)
 		keys = append(keys, key)
 		seen[key] = true
 		if len(fragments) >= corpusMaxCategories {
@@ -277,21 +275,12 @@ func collectSessionCorpusFragments(messages []models.ChatMessage, processedKeys 
 }
 
 func parseCorpusExtractionResponse(raw string, library models.CorpusLibrary, sourceLabel string) ([]models.CorpusEntry, error) {
-	cleaned := strings.TrimSpace(raw)
-	if strings.HasPrefix(cleaned, "```") {
-		if idx := strings.IndexByte(cleaned, '\n'); idx >= 0 {
-			cleaned = cleaned[idx+1:]
-		}
-		cleaned = strings.TrimSuffix(strings.TrimSpace(cleaned), "```")
-		cleaned = strings.TrimSpace(cleaned)
-	}
-	if start := strings.IndexByte(cleaned, '{'); start >= 0 {
-		if end := strings.LastIndexByte(cleaned, '}'); end > start {
-			cleaned = cleaned[start : end+1]
-		}
+	object, ok := extractFirstJSONObject(raw)
+	if !ok {
+		return nil, fmt.Errorf("响应里没有 JSON 对象")
 	}
 	var payload corpusExtractResult
-	if err := json.Unmarshal([]byte(cleaned), &payload); err != nil {
+	if err := json.Unmarshal([]byte(object), &payload); err != nil {
 		return nil, err
 	}
 

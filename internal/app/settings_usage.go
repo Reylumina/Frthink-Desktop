@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -125,10 +126,14 @@ type turnBar struct {
 // sessionTurnUsage estimates what each reply in the open conversation asked
 // for. The archive keeps no token counts per turn, so the figures come from the
 // same estimator the transcript footer uses; the card says 估算 rather than
-// presenting them as billed numbers.
+// presenting them as billed numbers. The card shows at most 16 bars, so the
+// scan walks backwards and stops at 16 instead of estimating the whole
+// conversation on every frame.
 func sessionTurnUsage(s *Session) []turnBar {
-	bars := make([]turnBar, 0, 16)
-	for i := min(s.usageFloor, len(s.Payload.Messages)); i < len(s.Payload.Messages); i++ {
+	const most = 16
+	start := min(max(s.usageFloor, 0), len(s.Payload.Messages))
+	bars := make([]turnBar, 0, most)
+	for i := len(s.Payload.Messages) - 1; i >= start && len(bars) < most; i-- {
 		message := &s.Payload.Messages[i]
 		if message.Role != models.RoleAssistant {
 			continue
@@ -139,9 +144,7 @@ func sessionTurnUsage(s *Session) []turnBar {
 		}
 		bars = append(bars, bar)
 	}
-	if len(bars) > 16 {
-		bars = bars[len(bars)-16:]
-	}
+	slices.Reverse(bars)
 	return bars
 }
 

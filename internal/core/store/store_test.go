@@ -220,6 +220,85 @@ func TestSettingsDefaults(t *testing.T) {
 	}
 }
 
+func TestMergeDeletionTombstonesKeepsNewest(t *testing.T) {
+	st, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MergeDeletionTombstones([]models.ProjectDeletionTombstone{
+		{ProjectID: "book-1", MarkedAt: 100},
+		{ProjectID: "book-2", MarkedAt: 200},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.MergeDeletionTombstones([]models.ProjectDeletionTombstone{
+		{ProjectID: "book-1", MarkedAt: 50},
+		{ProjectID: "book-1", MarkedAt: 300},
+		{ProjectID: "", MarkedAt: 400},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("tombstones = %+v", items)
+	}
+	byID := map[string]int64{}
+	for _, item := range items {
+		byID[item.ProjectID] = item.MarkedAt
+	}
+	if byID["book-1"] != 300 || byID["book-2"] != 200 {
+		t.Fatalf("tombstones = %+v", items)
+	}
+}
+
+func TestSharedSourcesRoundTrip(t *testing.T) {
+	st, err := New(t.TempDir(), testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := []models.LocalSourceDocument{{
+		ID:               "shared-1",
+		Name:             "共享设定",
+		MediaType:        "text/plain",
+		Content:          "跨书共享的设定内容",
+		EnabledForPrompt: true,
+		SendWholeSource:  true,
+		ImportedAt:       1700000000000,
+	}}
+	if err := st.SaveSharedSources(docs); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(st.Root, "shared-sources.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsEncrypted(raw) {
+		t.Fatal("shared-sources.json is stored in plaintext")
+	}
+	got, err := st.LoadSharedSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Documents) != 1 || got.Documents[0].ID != "shared-1" ||
+		got.Documents[0].Content != docs[0].Content {
+		t.Fatalf("shared sources = %+v", got.Documents)
+	}
+}
+
+func TestSharedSourcesMissingFileIsEmpty(t *testing.T) {
+	st, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.LoadSharedSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Documents) != 0 {
+		t.Fatalf("shared sources = %+v", got.Documents)
+	}
+}
+
 func TestDeletionTombstonesRoundTrip(t *testing.T) {
 	st, err := New(t.TempDir(), nil)
 	if err != nil {

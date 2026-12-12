@@ -1,0 +1,109 @@
+package app
+
+import (
+	"testing"
+
+	"frthink/internal/core/models"
+)
+
+func TestCredentialProfilesExistForEveryProvider(t *testing.T) {
+	a := newTestApp(t)
+	if len(a.settings.Credentials) != len(a.settings.Providers) {
+		t.Fatalf("credentials = %d, providers = %d", len(a.settings.Credentials), len(a.settings.Providers))
+	}
+	seen := map[string]bool{}
+	for _, provider := range a.settings.Providers {
+		if provider.CredentialID == "" {
+			t.Fatalf("provider %s has no credential", provider.DisplayTitle())
+		}
+		if seen[provider.CredentialID] {
+			t.Fatalf("provider %s shares credential %s", provider.DisplayTitle(), provider.CredentialID)
+		}
+		seen[provider.CredentialID] = true
+		if a.credentialByID(provider.CredentialID) == nil {
+			t.Fatalf("provider %s points at a missing credential", provider.DisplayTitle())
+		}
+	}
+}
+
+func TestCredentialMigrationCopiesLegacyKey(t *testing.T) {
+	a := newTestApp(t)
+	provider := &a.settings.Providers[0]
+	legacyAccount := legacyProviderKeyAccount(provider)
+	a.apiKeys[legacyAccount] = "legacy-key"
+	a.settings.Credentials = nil
+	provider.CredentialID = ""
+
+	a.ensureCredentialProfiles()
+
+	if provider.CredentialID == "" {
+		t.Fatal("migration did not assign a credential")
+	}
+	if got := a.APIKey(credentialAccount(provider.CredentialID)); got != "legacy-key" {
+		t.Fatalf("credential key = %q, want the legacy key", got)
+	}
+	if got := a.providerAPIKey(provider); got != "legacy-key" {
+		t.Fatalf("provider key = %q", got)
+	}
+}
+
+func TestCredentialKeysStayWithTheirProfile(t *testing.T) {
+	a := newTestApp(t)
+	first := &a.settings.Providers[0]
+	second := &a.settings.Providers[1]
+	a.apiKeys[credentialAccount(first.CredentialID)] = "first-key"
+	a.apiKeys[credentialAccount(second.CredentialID)] = "second-key"
+
+	if got := a.providerAPIKey(first); got != "first-key" {
+		t.Fatalf("first provider key = %q", got)
+	}
+	if got := a.providerAPIKey(second); got != "second-key" {
+		t.Fatalf("second provider key = %q", got)
+	}
+}
+
+func TestDeleteCredentialRemovesProfileAndSecret(t *testing.T) {
+	a := newTestApp(t)
+	provider := &a.settings.Providers[0]
+	a.newCredential(provider)
+	id := provider.CredentialID
+	account := credentialAccount(id)
+	a.apiKeys[account] = "draft-key"
+
+	a.deleteCredential(provider)
+
+	if a.credentialByID(id) != nil {
+		t.Fatal("deleted credential is still listed")
+	}
+	if got := a.APIKey(account); got != "" {
+		t.Fatalf("deleted credential key = %q", got)
+	}
+	if provider.CredentialID == "" || provider.CredentialID == id {
+		t.Fatalf("provider did not get a fresh credential: %q", provider.CredentialID)
+	}
+}
+
+// Deleting a provider that shares a credential profile leaves the secret for
+// the provider still using it.
+func TestDeletingAProviderKeepsASharedCredentialSecret(t *testing.T) {
+	a := newTestApp(t)
+	first := models.NewProviderSetting(models.ProviderOpenAICompatible)
+	second := models.NewProviderSetting(models.ProviderOpenAICompatible)
+	first.CredentialID = "shared"
+	second.CredentialID = "shared"
+	a.settings.Credentials = append(a.settings.Credentials, models.ApiCredentialProfile{ID: "shared", Name: "共享凭据"})
+	a.settings.Providers = append(a.settings.Providers, first, second)
+	a.apiKeys[credentialAccount("shared")] = "shared-key"
+
+	a.deleteProvider(first.ID)
+
+	if a.credentialByID("shared") == nil {
+		t.Fatal("the shared credential was removed")
+	}
+	if got := a.APIKey(credentialAccount("shared")); got != "shared-key" {
+		t.Fatalf("shared credential key = %q", got)
+	}
+	if got := a.providerAPIKey(&a.settings.Providers[len(a.settings.Providers)-1]); got != "shared-key" {
+		t.Fatalf("remaining provider key = %q", got)
+	}
+}

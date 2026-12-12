@@ -38,6 +38,7 @@ func importProject(item ProjectBackup) Backup {
 	payload.ReaderOffset = item.Snapshot.ReaderOffset
 	payload.ReaderBookmarkOffset = item.Snapshot.ReaderBookmarkOffset
 	payload.EnabledUniverseEntryIDs = item.Snapshot.EnabledUniverseEntryIDs
+	payload.SharedSourceIDs = append([]string(nil), item.Snapshot.SharedSourceIDs...)
 	payload.LocalSourceDocuments = append([]models.LocalSourceDocument(nil), item.Snapshot.LocalSourceDocuments...)
 	payload.ComposerDraft = item.Snapshot.ComposerDraft
 	payload.DeletedChatMessageIDs = item.Snapshot.DeletedChatMessageIDs

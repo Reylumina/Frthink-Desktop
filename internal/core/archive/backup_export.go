@@ -54,6 +54,7 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		BodyAppendReceipts:       payload.BodyAppendReceipts,
 		LastBodyAppendUndo:       payload.LastBodyAppendUndo,
 		CharacterGroups:          world.CharacterGroups,
+		SharedSourceIDs:          append([]string(nil), payload.SharedSourceIDs...),
 	}
 	_ = project
 	return snapshot
@@ -84,6 +85,7 @@ type snapshot struct {
 	BodyAppendReceipts       []models.BodyAppendReceipt   `json:"bodyAppendReceipts"`
 	LastBodyAppendUndo       *models.BodyAppendReceipt    `json:"lastBodyAppendUndo,omitempty"`
 	CharacterGroups          []models.CharacterGroup      `json:"characterGroups"`
+	SharedSourceIDs          []string                     `json:"sharedSourceIds,omitempty"`
 }
 
 type archiveMessage struct {

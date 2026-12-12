@@ -76,13 +76,13 @@ func writeAtomic(path string, data []byte) error {
 		return fmt.Errorf("写入 %s 的临时文件：%w", filepath.Base(path), err)
 	}
 	name := tmp.Name()
-	defer os.Remove(name)
+	defer func() { _ = os.Remove(name) }()
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -130,6 +130,65 @@ func (s *Store) SaveSettings(settings models.AppSettings) error {
 // only the encryption-free disk write to a goroutine.
 func (s *Store) SaveSettingsJSON(data []byte) error {
 	return writeAtomic(filepath.Join(s.Root, "settings.json"), data)
+}
+
+// SharedSources is the app-wide shared reference library. Documents are stored
+// once and referenced by project id lists, so a long source is not copied into
+// every book that cites it.
+type SharedSources struct {
+	Version   int                          `json:"version"`
+	Documents []models.LocalSourceDocument `json:"documents"`
+}
+
+func (s *Store) sharedSourcesPath() string {
+	return filepath.Join(s.Root, "shared-sources.json")
+}
+
+// LoadSharedSources reads the shared reference library. A missing file is an
+// empty library; a damaged one is an error so the caller does not overwrite it.
+func (s *Store) LoadSharedSources() (SharedSources, error) {
+	data, err := os.ReadFile(s.sharedSourcesPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return SharedSources{Version: 1, Documents: []models.LocalSourceDocument{}}, nil
+	}
+	if err != nil {
+		return SharedSources{}, err
+	}
+	if IsEncrypted(data) {
+		if s.Cipher == nil {
+			return SharedSources{}, ErrCorrupted
+		}
+		data, err = s.Cipher.Open(data)
+		if err != nil {
+			return SharedSources{}, ErrCorrupted
+		}
+	}
+	var file SharedSources
+	if err := json.Unmarshal(data, &file); err != nil {
+		return SharedSources{}, fmt.Errorf("shared-sources.json: %w", err)
+	}
+	if file.Documents == nil {
+		file.Documents = []models.LocalSourceDocument{}
+	}
+	return file, nil
+}
+
+// SaveSharedSources encrypts and writes the shared reference library.
+func (s *Store) SaveSharedSources(documents []models.LocalSourceDocument) error {
+	if documents == nil {
+		documents = []models.LocalSourceDocument{}
+	}
+	data, err := json.Marshal(SharedSources{Version: 1, Documents: documents})
+	if err != nil {
+		return err
+	}
+	if s.Cipher != nil {
+		data, err = s.Cipher.Seal(data)
+		if err != nil {
+			return err
+		}
+	}
+	return writeAtomic(s.sharedSourcesPath(), data)
 }
 
 // LoadProjects reads every project directory and sorts by update time.
@@ -312,6 +371,51 @@ func (s *Store) RecordDeletionTombstone(projectID string) error {
 		return err
 	}
 	return writeAtomic(s.tombstonesPath(), data)
+}
+
+// MergeDeletionTombstones upserts tombstones from a backup or a paired
+// device. The newer markedAt wins so a restore cannot resurrect a book that
+// was deleted later, while an explicitly recreated book can still clear its
+// tombstone through ClearDeletionTombstone.
+func (s *Store) MergeDeletionTombstones(incoming []models.ProjectDeletionTombstone) ([]models.ProjectDeletionTombstone, error) {
+	items, err := s.LoadDeletionTombstones()
+	if err != nil {
+		return nil, err
+	}
+	indexByID := make(map[string]int, len(items))
+	for i := range items {
+		indexByID[items[i].ProjectID] = i
+	}
+	changed := false
+	for _, item := range incoming {
+		if item.ProjectID == "" || item.MarkedAt <= 0 {
+			continue
+		}
+		if i, ok := indexByID[item.ProjectID]; ok {
+			if item.MarkedAt > items[i].MarkedAt {
+				items[i].MarkedAt = item.MarkedAt
+				changed = true
+			}
+			continue
+		}
+		items = append(items, models.ProjectDeletionTombstone{
+			ProjectID: item.ProjectID,
+			MarkedAt:  item.MarkedAt,
+		})
+		indexByID[item.ProjectID] = len(items) - 1
+		changed = true
+	}
+	if !changed {
+		return items, nil
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeAtomic(s.tombstonesPath(), data); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 // ClearDeletionTombstone removes a tombstone when a project ID is restored or recreated.

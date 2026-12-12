@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -45,8 +44,11 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 		if err != nil {
 			return nil, normalizeError(err)
 		}
-		data, _ := io.ReadAll(resp.Body)
+		data, readErr := readCompletionBody(resp.Body)
 		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return data, nil
 		}
@@ -206,7 +208,8 @@ func (c *OpenAI) CompleteToolCall(ctx context.Context, request Request) ([]model
 	if request.FailOnLength && strings.EqualFold(finishReasonOf(response), "length") {
 		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}
 	}
-	_, _, calls := turnOf(response, request)
+	prose, reasoning, calls := turnOf(response, request)
+	c.reportUsage(request, response, prose, reasoning, calls)
 	if len(calls) == 0 {
 		return nil, &Error{Kind: ErrEmptyResponse, Detail: "未返回 tool_calls：" + clip(raw)}
 	}

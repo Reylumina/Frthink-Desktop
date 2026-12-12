@@ -179,12 +179,8 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 			})
 		})
 	})
-	ui.Modal(c, &a.worldGroupOpen, func() {
-		a.worldGroupDialog(c, s)
-	})
-	ui.Modal(c, &a.charLibraryOpen, func() {
-		a.charLibraryDialog(c, s)
-	})
+	a.worldGroupDialog(c, s)
+	a.charLibraryDialog(c, s)
 }
 
 func (a *App) saveCharacterToLibrary(card models.CharacterCard) {
@@ -210,114 +206,118 @@ func (a *App) saveCharacterToLibrary(card models.CharacterCard) {
 func (a *App) charLibraryDialog(c *ui.Context, s *Session) {
 	p := deskPalette(c.Theme())
 	world := &s.Payload.World
-	ui.Column(c).Width(460).Gap(Space3).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "人物卡库（"+strconv.Itoa(len(a.settings.CharacterLibrary))+"）").
-				FontSize(TypeBodySize).FontWeight(600).Grow(1)
-			if textAction(c, "关闭").Clicked() {
-				a.charLibraryOpen = false
-			}
-		})
-		divider(c)
-		if len(a.settings.CharacterLibrary) == 0 {
-			ui.Column(c).FillWidth().Padding(Space4, 0).Gap(Space1).Children(func() {
-				ui.Text(c, "人物卡库为空").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-				ui.Text(c, "在任意书的人物卡详情右上角点击「存入人物卡库」，即可跨书复用。").
-					FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-			})
-			return
-		}
-		deleteIdx := -1
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(340).Children(func() {
-			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-				for i := range a.settings.CharacterLibrary {
-					entry := a.settings.CharacterLibrary[i]
-					ui.Row(c).FillWidth().Padding(Space2, Space3).Gap(Space2).Radius(RadiusControl).
-						Background(p.Field).Border(1, p.Rule).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, entry.Name).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).MaxLines(1)
-							summary := strings.TrimSpace(entry.Identity)
-							if summary == "" {
-								summary = strings.TrimSpace(entry.Personality)
-							}
-							if summary != "" {
-								ui.Text(c, summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
-							}
-						})
-						if textAction(c, "导入本书").Clicked() {
-							imported := entry
-							imported.ID = models.NewID()
-							imported.Aliases = append([]string(nil), entry.Aliases...)
-							enabled := true
-							imported.Enabled = &enabled
-							world.Characters = append(world.Characters, imported)
-							a.worldCharacter = len(world.Characters) - 1
-							s.scheduleSave(a)
-							a.charLibraryOpen = false
-							a.Toast("已导入人物：" + imported.Name)
-						}
-						if dangerAction(c, "移除").Clicked() {
-							deleteIdx = i
-						}
-					})
+	kit.Dialog(c, &a.charLibraryOpen, func() {
+		ui.Column(c).Width(460).Gap(Space3).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "人物卡库（"+strconv.Itoa(len(a.settings.CharacterLibrary))+"）").
+					FontSize(TypeBodySize).FontWeight(600).Grow(1)
+				if textAction(c, "关闭").Clicked() {
+					a.charLibraryOpen = false
 				}
 			})
+			divider(c)
+			if len(a.settings.CharacterLibrary) == 0 {
+				ui.Column(c).FillWidth().Padding(Space4, 0).Gap(Space1).Children(func() {
+					ui.Text(c, "人物卡库为空").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
+					ui.Text(c, "在任意书的人物卡详情右上角点击「存入人物卡库」，即可跨书复用。").
+						FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+				})
+				return
+			}
+			deleteIdx := -1
+			ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(340).Children(func() {
+				ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+					for i := range a.settings.CharacterLibrary {
+						entry := a.settings.CharacterLibrary[i]
+						ui.Row(c).FillWidth().Padding(Space2, Space3).Gap(Space2).Radius(RadiusControl).
+							Background(p.Field).Border(1, p.Rule).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+								ui.Text(c, entry.Name).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).MaxLines(1)
+								summary := strings.TrimSpace(entry.Identity)
+								if summary == "" {
+									summary = strings.TrimSpace(entry.Personality)
+								}
+								if summary != "" {
+									ui.Text(c, summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
+								}
+							})
+							if textAction(c, "导入本书").Clicked() {
+								imported := entry
+								imported.ID = models.NewID()
+								imported.Aliases = append([]string(nil), entry.Aliases...)
+								enabled := true
+								imported.Enabled = &enabled
+								world.Characters = append(world.Characters, imported)
+								a.worldCharacter = len(world.Characters) - 1
+								s.scheduleSave(a)
+								a.charLibraryOpen = false
+								a.Toast("已导入人物：" + imported.Name)
+							}
+							if dangerAction(c, "移除").Clicked() {
+								deleteIdx = i
+							}
+						})
+					}
+				})
+			})
+			if deleteIdx >= 0 && deleteIdx < len(a.settings.CharacterLibrary) {
+				a.settings.CharacterLibrary = append(a.settings.CharacterLibrary[:deleteIdx], a.settings.CharacterLibrary[deleteIdx+1:]...)
+				a.scheduleSettingsSave()
+			}
 		})
-		if deleteIdx >= 0 && deleteIdx < len(a.settings.CharacterLibrary) {
-			a.settings.CharacterLibrary = append(a.settings.CharacterLibrary[:deleteIdx], a.settings.CharacterLibrary[deleteIdx+1:]...)
-			a.scheduleSettingsSave()
-		}
 	})
 }
 
 func (a *App) worldGroupDialog(c *ui.Context, s *Session) {
 	p := deskPalette(c.Theme())
 	world := &s.Payload.World
-	ui.Column(c).Width(420).Gap(Space3).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "人物分组").FontSize(TypeBodySize).FontWeight(600).Grow(1)
-			if textAction(c, "新建分组").Clicked() {
-				world.CharacterGroups = append(world.CharacterGroups, models.CharacterGroup{
-					ID: models.NewID(), Name: "新分组", Enabled: true,
-				})
-				s.scheduleSave(a)
-			}
-		})
-		divider(c)
-		if len(world.CharacterGroups) == 0 {
-			ui.Text(c, "还没有分组。").FontSize(TypeSmallSize).TextColor(p.InkMuted).Padding(Space2, 0)
-		} else {
-			scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(220)).Children(func() {
-				ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-					for i := range world.CharacterGroups {
-						group := &world.CharacterGroups[i]
-						ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-							if kit.CompactTextInput(c, &group.Name).Placeholder("分组名").Grow(1).Changed() {
-								s.scheduleSave(a)
-							}
-							if checkBox(c, &group.Enabled, "启用").Changed() {
-								s.scheduleSave(a)
-							}
-							if dangerAction(c, "删除").Clicked() {
-								removedID := group.ID
-								world.CharacterGroups = append(world.CharacterGroups[:i], world.CharacterGroups[i+1:]...)
-								for ci := range world.Characters {
-									if world.Characters[ci].GroupID == removedID {
-										world.Characters[ci].GroupID = ""
-									}
-								}
-								s.scheduleSave(a)
-								return
-							}
-						})
-					}
-				})
+	kit.Dialog(c, &a.worldGroupOpen, func() {
+		ui.Column(c).Width(420).Gap(Space3).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "人物分组").FontSize(TypeBodySize).FontWeight(600).Grow(1)
+				if textAction(c, "新建分组").Clicked() {
+					world.CharacterGroups = append(world.CharacterGroups, models.CharacterGroup{
+						ID: models.NewID(), Name: "新分组", Enabled: true,
+					})
+					s.scheduleSave(a)
+				}
 			})
-		}
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			if primaryButton(c, "完成").Clicked() {
-				a.worldGroupOpen = false
+			divider(c)
+			if len(world.CharacterGroups) == 0 {
+				ui.Text(c, "还没有分组。").FontSize(TypeSmallSize).TextColor(p.InkMuted).Padding(Space2, 0)
+			} else {
+				ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(220).Children(func() {
+					ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+						for i := range world.CharacterGroups {
+							group := &world.CharacterGroups[i]
+							ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+								if kit.CompactTextInput(c, &group.Name).Placeholder("分组名").Grow(1).Changed() {
+									s.scheduleSave(a)
+								}
+								if checkBox(c, &group.Enabled, "启用").Changed() {
+									s.scheduleSave(a)
+								}
+								if dangerAction(c, "删除").Clicked() {
+									removedID := group.ID
+									world.CharacterGroups = append(world.CharacterGroups[:i], world.CharacterGroups[i+1:]...)
+									for ci := range world.Characters {
+										if world.Characters[ci].GroupID == removedID {
+											world.Characters[ci].GroupID = ""
+										}
+									}
+									s.scheduleSave(a)
+									return
+								}
+							})
+						}
+					})
+				})
 			}
+			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+				if primaryButton(c, "完成").Clicked() {
+					a.worldGroupOpen = false
+				}
+			})
 		})
 	})
 }

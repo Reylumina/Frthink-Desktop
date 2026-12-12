@@ -40,10 +40,7 @@ func (c *OpenAI) trimmedBase() string {
 }
 
 func (c *OpenAI) endpoint(path string, deepSeekBeta bool) (string, error) {
-	base := c.trimmedBase()
-	if strings.HasSuffix(base, "/chat/completions") {
-		base = strings.TrimSuffix(base, "/chat/completions")
-	}
+	base := strings.TrimSuffix(c.trimmedBase(), "/chat/completions")
 	if deepSeekBeta && c.provider.IsDeepSeek() {
 		if strings.HasSuffix(base, "/v1") {
 			base = strings.TrimSuffix(base, "/v1") + "/beta"
@@ -120,7 +117,7 @@ func (c *OpenAI) runStream(ctx context.Context, request Request, events chan<- E
 		text := string(body)
 		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			if !c.provider.IsDeepSeek() && req.SendStreamOptions && isUnsupportedStreamOptions(resp.StatusCode, text) {
+			if req.SendStreamOptions && isUnsupportedStreamOptions(resp.StatusCode, text) {
 				req.SendStreamOptions = false
 				continue
 			}

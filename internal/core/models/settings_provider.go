@@ -5,6 +5,13 @@ import (
 	"strings"
 )
 
+// ApiCredentialProfile is one named API key. The secret lives in the OS
+// credential store under the profile id, never in settings or archives.
+type ApiCredentialProfile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // ProviderSetting is one configured provider. The API key is kept apart in
 // the OS credential store.
 type ProviderSetting struct {
@@ -16,6 +23,7 @@ type ProviderSetting struct {
 	MaxTokens         int                     `json:"maxTokens"`
 	Stream            bool                    `json:"stream"`
 	Enabled           bool                    `json:"enabled"`
+	CredentialID      string                  `json:"credentialId,omitempty"`
 	Thinking          *bool                   `json:"thinking,omitempty"`
 	ThinkingLevel     *ThinkingLevel          `json:"thinkingLevel,omitempty"`
 	ReasoningOffStyle *ReasoningOffStyle      `json:"reasoningOffStyle,omitempty"`

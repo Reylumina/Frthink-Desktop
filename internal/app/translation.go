@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -42,7 +41,7 @@ func (a *App) translationPage(c *ui.Context, id string) {
 					ui.Spacer(c).Grow(1)
 				}
 				if quietButton(c, "阅读").Clicked() {
-					a.router.Push("/read/" + s.Project.ID)
+					a.switchPage("/read/" + s.Project.ID)
 				}
 				if quietButton(c, "返回创作").Clicked() {
 					a.goBack("/write/" + s.Project.ID)
@@ -102,17 +101,9 @@ func (a *App) applyTranslationSource(s *Session, path string) {
 }
 
 func readTranslationSource(path string) (string, error) {
-	info, err := os.Stat(path)
+	data, err := readFileWithin(path, maxTranslationBytes, "原文文件")
 	if err != nil {
-		return "", fmt.Errorf("读取文件信息失败：%w", err)
-	}
-	const maxBytes = 50 * 1024 * 1024
-	if info.Size() > maxBytes {
-		return "", fmt.Errorf("原文文件过大（超过 50 MiB）")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("读取文件失败：%w", err)
+		return "", err
 	}
 	text, err := models.DecodeTextFile(data)
 	if err != nil {
@@ -227,7 +218,7 @@ func (a *App) translationSegmentPane(c *ui.Context, s *Session) {
 			})
 			return
 		}
-		scrollFade(ui.List(c, &a.translationList, len(s.TranslationPlan), func(i int) {
+		ui.List(c, &a.translationList, len(s.TranslationPlan), func(i int) {
 			item := s.TranslationPlan[i]
 			translated, hasTranslation := s.translationText(item.Hash)
 			ui.Column(c).FillWidth().Padding(0, 0, Space3, 0).Children(func() {
@@ -266,6 +257,6 @@ func (a *App) translationSegmentPane(c *ui.Context, s *Session) {
 					}
 				})
 			})
-		}).Scrollbars(false).Grow(1))
+		}).Scrollbars(false).Grow(1)
 	})
 }

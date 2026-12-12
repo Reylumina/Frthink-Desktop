@@ -76,7 +76,6 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 					}
 				}).Scrollbars(false).Grow(1).Padding(chatTranscriptTopInset, 0, Space2, 0).
 					TrackScroll(&s.ChatScroll)
-				scrollFade(list)
 				// A short conversation sits in the middle of the pane. Pinning two
 				// turns to the bottom edge left most of a desktop window blank above
 				// them, and top-aligning left the same blank below; centered reads as
@@ -125,6 +124,7 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 		well.Children(func() {
 			ui.Column(c).FillWidth().Padding(Space3, Space5, Space3, Space5).Gap(Space2).Children(func() {
 				a.composerShortcutStrip(c, s, p)
+				a.characterIngestRow(c, p)
 				height := float32(48)
 				if narrow {
 					height = 44
@@ -133,6 +133,8 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 				if a.settings.ActiveProvider() == nil {
 					placeholder = "先在设置里添加 AI 服务商"
 				}
+				// The composer well is borderless by design; kit.TextArea would
+				// paint a field surface inside it.
 				composer := ui.TextArea(c, &s.Draft).Height(height).MinHeight(height).
 					Radius(0).Background(ui.Transparent).Border(0, ui.Transparent).
 					Placeholder(placeholder).FontSize(TypeUISize)

@@ -68,7 +68,7 @@ func showNativeFileDialog(title, mode, initialDir, defaultName string, exts []st
 
 	hr, _, _ := procCoInitialize.Call(0, coinitApartmentThreaded)
 	if hr == 0 || hr == 1 { // S_OK or S_FALSE
-		defer procCoUninit.Call()
+		defer func() { _, _, _ = procCoUninit.Call() }()
 	}
 
 	buf := make([]uint16, 4096)

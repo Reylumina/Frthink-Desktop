@@ -461,18 +461,3 @@ func (a *App) applyDefaultTheme() {
 	}
 	a.settings.ThemeName = string(design.ThemeEditorial)
 }
-
-// scrollFade softens the top and bottom edges of a scroll container with a
-// paint-only linear mask so scrolling rows fade cleanly without blocking hits.
-func scrollFade(e ui.Element) ui.Element {
-	black := ui.RGB(0, 0, 0)
-	return e.MaskLinearGradient(ui.LinearGradient{
-		Angle: 180,
-		Stops: []ui.GradientStop{
-			{Color: ui.Transparent, At: 0},
-			{Color: black, At: 0.025},
-			{Color: black, At: 0.975},
-			{Color: ui.Transparent, At: 1},
-		},
-	})
-}

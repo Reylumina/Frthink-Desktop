@@ -70,7 +70,7 @@ func TestTheShelfSubmenuIsReachableTwice(t *testing.T) {
 	tt.Frame()
 
 	rightClickShelfCard(t, tt, "雨夜手记")
-	if err := tt.ChooseMenuItem("导出", "书项目存档"); err != nil {
+	if err := tt.ChooseMenuItem("导出", "书项目 JSON"); err != nil {
 		t.Fatalf("the archive item is not reachable: %v", err)
 	}
 	tt.Frame()
@@ -79,7 +79,7 @@ func TestTheShelfSubmenuIsReachableTwice(t *testing.T) {
 	}
 	tt.Frame()
 	rightClickShelfCard(t, tt, "雨夜手记")
-	if err := tt.ChooseMenuItem("导出", "书项目存档"); err != nil {
+	if err := tt.ChooseMenuItem("导出", "书项目 JSON"); err != nil {
 		t.Fatalf("the submenu is not reachable the second time: %v", err)
 	}
 }

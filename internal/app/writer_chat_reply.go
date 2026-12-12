@@ -307,11 +307,6 @@ func splitChatChapterTitle(text string) (string, string) {
 func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {
 	open := a.replyMenuID == message.ID
 	m := ui.MenuBase(c, &open)
-	if open {
-		a.replyMenuID = message.ID
-	} else if a.replyMenuID == message.ID {
-		a.replyMenuID = ""
-	}
 	m.Trigger.Cursor(ui.CursorPointer).Label("回复操作").Tooltip("回复操作").
 		Size(24, 24).Center().Radius(RadiusTight).
 		Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionPress)
@@ -355,6 +350,11 @@ func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMes
 			if item("追加到末尾", false) {
 				s.AppendToManuscript(a, *message)
 			}
+			if message.Role == models.RoleAssistant {
+				if item("提取人物卡", false) {
+					a.ingestCharacterCard(s, *message)
+				}
+			}
 		}
 		if item("回退到此", false) {
 			a.rollbackTo(s, message.ID)
@@ -385,6 +385,14 @@ func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMes
 			a.Toast("已删除消息")
 		}
 	})
+	// MyGo closes the menu inside Popup for Escape, Tab, an outside press and
+	// a chosen item, after writing the closed state into open. Copy it back
+	// only now, or the next build reads a stale id and reopens the menu.
+	if open {
+		a.replyMenuID = message.ID
+	} else if a.replyMenuID == message.ID {
+		a.replyMenuID = ""
+	}
 }
 
 func (a *App) variantPicker(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {

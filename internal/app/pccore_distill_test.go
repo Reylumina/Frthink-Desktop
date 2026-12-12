@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"frthink/internal/core/models"
@@ -46,6 +47,31 @@ func TestBuildVerifiedPatch(t *testing.T) {
 	if ac != 2 || ae != 1 || len(world.Characters) != 2 || len(world.Events) != 1 || world.StyleTemplate == "" {
 		t.Fatalf("unexpected applyVerifiedPatch result: ac=%d ae=%d chars=%d events=%d style=%q",
 			ac, ae, len(world.Characters), len(world.Events), world.StyleTemplate)
+	}
+}
+
+func TestApplyVerifiedPatchMatchesAliasesAndDedupesLines(t *testing.T) {
+	world := models.NewWorldBook()
+	existing := models.NewCharacterCard("林渊")
+	existing.Aliases = []string{"阿渊"}
+	existing.Identity = "北境守夜人"
+	world.Characters = append(world.Characters, existing)
+
+	patch := models.VerifiedPatch{Characters: []models.CharacterPatch{{
+		Name:     "阿渊",
+		Aliases:  []string{"阿渊", "守夜人"},
+		Identity: "北境守夜人\n南境流亡者",
+	}}}
+	added, _ := applyVerifiedPatch(&world, patch, true)
+	if added != 0 || len(world.Characters) != 1 {
+		t.Fatalf("alias match added a duplicate: added=%d chars=%d", added, len(world.Characters))
+	}
+	got := world.Characters[0]
+	if got.Identity != "北境守夜人\n南境流亡者" {
+		t.Fatalf("identity = %q", got.Identity)
+	}
+	if strings.Join(got.Aliases, ",") != "阿渊,守夜人" {
+		t.Fatalf("aliases = %v", got.Aliases)
 	}
 }
 

@@ -224,17 +224,9 @@ func (a *App) applyManuscript(s *Session, text string, chapters []models.Chapter
 // readManuscriptFile is the blocking half of the import: stat, size guard, read,
 // decode and the chapter scan, so the UI thread only receives the result.
 func readManuscriptFile(path string) (string, []models.Chapter, error) {
-	info, err := os.Stat(path)
+	data, err := readFileWithin(path, maxManuscriptBytes, "正文文件")
 	if err != nil {
-		return "", nil, fmt.Errorf("读取文件信息失败：%w", err)
-	}
-	const maxBytes = 12 * 1024 * 1024
-	if info.Size() > maxBytes {
-		return "", nil, fmt.Errorf("正文文件过大（超过 12 MB）")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", nil, fmt.Errorf("读取文件失败：%w", err)
+		return "", nil, err
 	}
 	text, err := models.DecodeTextFile(data)
 	if err != nil {

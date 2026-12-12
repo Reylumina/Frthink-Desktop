@@ -31,7 +31,7 @@ func (a *App) manuscriptPreview(c *ui.Context, s *Session) {
 			ui.Text(c, title).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).
 				MaxLines(1).Grow(1)
 			if textAction(c, "打开").Clicked() {
-				a.router.Push("/manuscript/" + s.Project.ID)
+				a.pushPage("/manuscript/" + s.Project.ID)
 			}
 		})
 		divider(c)

@@ -153,8 +153,8 @@ func (a *App) startWorldRefresh(s *Session) {
 	request.Stream = false
 	request.Temperature = 0.2
 	request.MaxTokens = provider.MaxTokens
-	if request.MaxTokens < 2048 {
-		request.MaxTokens = 2048
+	if request.MaxTokens < minCompletionTokens {
+		request.MaxTokens = minCompletionTokens
 	}
 	request.FailOnLength = true
 	refreshCtx, stop := context.WithCancel(context.Background())
@@ -491,59 +491,6 @@ func mergeWorldRefreshSnapshot(dst *models.WorldBook, src models.WorldBook) {
 	dst.LastRefreshedAt = src.LastRefreshedAt
 }
 
-func stripJSONFence(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if !strings.HasPrefix(raw, "```") {
-		return raw
-	}
-	raw = strings.TrimPrefix(raw, "```")
-	if newline := strings.IndexByte(raw, '\n'); newline >= 0 {
-		raw = raw[newline+1:]
-	} else {
-		return ""
-	}
-	if end := strings.LastIndex(raw, "```"); end >= 0 {
-		raw = raw[:end]
-	}
-	return strings.TrimSpace(raw)
-}
-
 func isNoAdditions(text string) bool {
 	return strings.Contains(strings.ToUpper(text), prompts.NoAdditionsMarker)
-}
-
-func extractFirstJSONObject(raw string) (string, bool) {
-	start := strings.IndexByte(raw, '{')
-	if start < 0 {
-		return "", false
-	}
-	depth := 0
-	inString := false
-	escaped := false
-	for i := start; i < len(raw); i++ {
-		ch := raw[i]
-		if inString {
-			switch {
-			case escaped:
-				escaped = false
-			case ch == '\\':
-				escaped = true
-			case ch == '"':
-				inString = false
-			}
-			continue
-		}
-		switch ch {
-		case '"':
-			inString = true
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return raw[start : i+1], true
-			}
-		}
-	}
-	return "", false
 }

@@ -131,6 +131,7 @@ type ProjectPayload struct {
 	ReaderBookmarkOffset         int                           `json:"readerBookmarkOffset"`
 	NarrativeSyncOffset          int                           `json:"narrativeSyncOffset"`
 	EnabledUniverseEntryIDs      []string                      `json:"enabledUniverseEntryIDs"`
+	SharedSourceIDs              []string                      `json:"sharedSourceIds"`
 	LocalSourceDocuments         []LocalSourceDocument         `json:"localSourceDocuments,omitempty"`
 	ComposerDraft                string                        `json:"composerDraft"`
 	DeletedChatMessageIDs        []string                      `json:"deletedChatMessageIDs"`
@@ -169,6 +170,9 @@ func (p *ProjectPayload) Normalize() {
 	}
 	if p.EnabledUniverseEntryIDs == nil {
 		p.EnabledUniverseEntryIDs = []string{}
+	}
+	if p.SharedSourceIDs == nil {
+		p.SharedSourceIDs = []string{}
 	}
 	if p.LocalSourceDocuments == nil {
 		p.LocalSourceDocuments = []LocalSourceDocument{}

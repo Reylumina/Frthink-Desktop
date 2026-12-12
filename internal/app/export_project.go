@@ -1,34 +1,61 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
 )
 
-// exportProjectArchive writes a book without opening it. The shelf can hand over a
-// copy while another book is open, which is what its card menu offers; an open book
-// goes through ExportCurrentProject so the editor's buffer is what gets saved.
-func (a *App) exportProjectArchive(project models.Project) {
+// exportProject writes a book without opening it. The shelf can hand over a
+// copy while another book is open, which is what its card menu offers; an open
+// book goes through ExportCurrentProject so the editor's buffer is what gets
+// saved.
+func (a *App) exportProject(project models.Project) {
+	a.exportProjectAs(project, false)
+}
+
+// exportProjectCompat writes the gzip+base64 envelope the iOS and Android
+// clients open.
+func (a *App) exportProjectCompat(project models.Project) {
+	a.exportProjectAs(project, true)
+}
+
+func (a *App) exportProjectAs(project models.Project, compat bool) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		a.ExportCurrentProject()
+		a.exportCurrentProjectAs(compat)
 		return
 	}
 	st := a.store
 	settings := a.settings
 	a.Toast("正在导出书项目…")
 	go func() {
-		data, err := readProjectArchive(st, settings, project)
+		item, err := readExportProject(st, settings, project)
+		var data []byte
+		if err == nil {
+			if compat {
+				data, err = frarchive.ExportProjectEnvelope(
+					item.Project, item.Payload, item.Universe, item.Source,
+					item.Translations, item.Narrative, item.StoryGraph,
+				)
+			} else {
+				data, err = frarchive.ExportProjectJSON(
+					item.Project, item.Payload, item.Universe, item.Source,
+					item.Translations, item.Narrative, item.StoryGraph,
+				)
+			}
+		}
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error(err.Error())
 				return
 			}
-			a.showSaveFile("导出书项目", safeFileName(project.Title)+".frthink", []string{"frthink"}, func(path string) {
+			ext := "json"
+			if compat {
+				ext = frarchive.FileExtension
+			}
+			a.showSaveFile("导出书项目", projectExportName(project.Title, ext), []string{ext}, func(path string) {
 				go func() {
 					err := os.WriteFile(path, data, 0o600)
 					a.runOnUI(func() {
@@ -36,59 +63,16 @@ func (a *App) exportProjectArchive(project models.Project) {
 							a.Error("写入存档失败：" + err.Error())
 							return
 						}
-						a.Toast("已导出书项目")
+						if compat {
+							a.Toast("兼容存档已导出")
+						} else {
+							a.Toast("已导出书项目 JSON")
+						}
 					})
 				}()
 			})
 		})
 	}()
-}
-
-// readProjectArchive gathers one closed book and packs it. Every read and the
-// encoding run here, so the shelf keeps painting while a long book is exported. It
-// fills the payload from the body pages and passes the translation source, which is
-// the order frarchive.Export expects; the earlier call passed the body as the source
-// and lost the manuscript.
-func readProjectArchive(st *store.Store, settings models.AppSettings, project models.Project) ([]byte, error) {
-	if err := checkPayloadPresent(st, project); err != nil {
-		return nil, fmt.Errorf("导出书项目失败：%w", err)
-	}
-	payload, err := st.LoadPayload(project.ID)
-	if err != nil {
-		return nil, fmt.Errorf("读取书项目失败：%w", err)
-	}
-	if err := ensurePayloadBodyIn(st, &payload, project.ID); err != nil {
-		return nil, fmt.Errorf("读取正文分页失败：%w", err)
-	}
-	source, err := st.LoadSource(project.ID)
-	if err != nil {
-		return nil, fmt.Errorf("读取翻译原文失败：%w", err)
-	}
-	translations, err := st.LoadTranslations(project.ID)
-	if err != nil {
-		return nil, fmt.Errorf("读取译文失败：%w", err)
-	}
-	narrativeData, err := st.LoadNarrative(project.ID)
-	if err != nil {
-		return nil, fmt.Errorf("读取剧情线失败：%w", err)
-	}
-	graphData, err := st.LoadStoryGraph(project.ID)
-	if err != nil {
-		return nil, fmt.Errorf("读取剧情线失败：%w", err)
-	}
-	data, err := frarchive.Export(
-		project,
-		payload,
-		settings.EnabledUniverseEntries(payload.EnabledUniverseEntryIDs),
-		source,
-		translations,
-		narrativeData,
-		graphData,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("导出失败：%w", err)
-	}
-	return data, nil
 }
 
 // exportProjectBody writes a book's manuscript as plain text without opening it.

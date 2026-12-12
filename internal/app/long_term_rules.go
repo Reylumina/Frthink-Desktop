@@ -95,7 +95,7 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 	request.Temperature = provider.Temperature
 	request.MaxTokens = min(provider.MaxTokens, 4096)
 	if request.MaxTokens <= 0 {
-		request.MaxTokens = 2048
+		request.MaxTokens = minCompletionTokens
 	}
 	request.FailOnLength = true
 

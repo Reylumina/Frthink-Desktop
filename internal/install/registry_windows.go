@@ -60,7 +60,7 @@ func (OSHost) WriteRegistry(key string, values []Value) error {
 	if r != 0 {
 		return fmt.Errorf("RegCreateKeyExW: %w", syscall.Errno(r))
 	}
-	defer procRegCloseKey.Call(hKey)
+	defer func() { _, _, _ = procRegCloseKey.Call(hKey) }()
 
 	for _, v := range values {
 		namePtr, err := syscall.UTF16PtrFromString(v.Name)
@@ -122,7 +122,7 @@ func readRegistryString(key, name string) string {
 	if r != 0 {
 		return ""
 	}
-	defer procRegCloseKey.Call(hKey)
+	defer func() { _, _, _ = procRegCloseKey.Call(hKey) }()
 
 	namePtr, err := syscall.UTF16PtrFromString(name)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 // Every network path builds its client through newProviderClient, so the token
 // accounting stays in one place. Only the connection probe constructs a client of its
 // own, because it reports a result rather than usage, and this test allows exactly that
-// one exception in settings_providers.go.
+// one exception in settings_provider_actions.go.
 func TestClientsAreBuiltThroughOneFactory(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -24,7 +24,7 @@ func TestClientsAreBuiltThroughOneFactory(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		if name == "client_factory.go" || name == "settings_providers.go" {
+		if name == "client_factory.go" || name == "settings_provider_actions.go" {
 			continue
 		}
 		source, err := os.ReadFile(filepath.Join(".", name))

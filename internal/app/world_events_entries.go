@@ -93,7 +93,7 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 			a.worldWorldbookList.Selected = nil
 			a.worldWorldbookList.Key = func(i int) any { return world.WorldbookEntries[filtered[i]].ID }
 			a.worldWorldbookList.Label = func(i int) string { return world.WorldbookEntries[filtered[i]].Title }
-			list := scrollFade(ui.List(c, &a.worldWorldbookList, len(filtered), func(i int) {
+			list := ui.List(c, &a.worldWorldbookList, len(filtered), func(i int) {
 				idx := filtered[i]
 				entry := world.WorldbookEntries[idx]
 				row := worldIndexRow(c, p, entry.Title, preview(entry.Body, 28), idx == a.worldWorldbook)
@@ -101,7 +101,7 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 					a.worldWorldbook = idx
 					a.syncWorldKeys(entry)
 				}
-			}).Scrollbars(false).MinHeight(0).Grow(1))
+			}).Scrollbars(false).MinHeight(0).Grow(1)
 			if list.Changed() && a.worldWorldbook >= 0 && a.worldWorldbook < len(world.WorldbookEntries) {
 				a.syncWorldKeys(world.WorldbookEntries[a.worldWorldbook])
 			}

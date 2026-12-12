@@ -84,8 +84,11 @@ func normalizeError(err error) *Error {
 	if errors.As(err, &apiErr) {
 		return apiErr
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return &Error{Kind: ErrCancelled}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &Error{Kind: ErrTimeout}
 	}
 	return &Error{Kind: ErrStream, Detail: err.Error()}
 }

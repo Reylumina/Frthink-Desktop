@@ -21,7 +21,9 @@ func (a *App) ensureAPIKeyDraft() {
 	a.apiKeyDraft = a.providerAPIKey(provider)
 }
 
-func providerKeyAccount(provider *models.ProviderSetting) string {
+// legacyProviderKeyAccount is the pre-credential keychain account. It stays
+// readable so an upgrade can copy the key into the provider's credential.
+func legacyProviderKeyAccount(provider *models.ProviderSetting) string {
 	if provider == nil {
 		return ""
 	}
@@ -33,6 +35,20 @@ func providerKeyAccount(provider *models.ProviderSetting) string {
 	return provider.ID
 }
 
+// credentialAccount is the keychain account of one credential profile.
+func credentialAccount(id string) string { return "credential." + id }
+
+// providerKeyAccount is the account the provider's current key is written to.
+func providerKeyAccount(provider *models.ProviderSetting) string {
+	if provider == nil {
+		return ""
+	}
+	if provider.CredentialID != "" {
+		return credentialAccount(provider.CredentialID)
+	}
+	return legacyProviderKeyAccount(provider)
+}
+
 func (a *App) providerAPIKey(provider *models.ProviderSetting) string {
 	if provider == nil {
 		return ""
@@ -41,8 +57,10 @@ func (a *App) providerAPIKey(provider *models.ProviderSetting) string {
 	if key := a.APIKey(account); key != "" {
 		return key
 	}
-	if account != provider.ID {
-		return a.APIKey(provider.ID)
+	// An upgraded profile reads through its legacy key until the first edit
+	// writes the new credential account.
+	if legacy := legacyProviderKeyAccount(provider); legacy != account {
+		return a.APIKey(legacy)
 	}
 	return ""
 }

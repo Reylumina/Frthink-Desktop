@@ -11,9 +11,20 @@ Push-Location $root
 try {
     $mygo = Join-Path $env:TEMP "mygo.exe"
     if (-not (Test-Path $mygo)) {
-        Push-Location (Join-Path $root "third_party\mygo")
-        go build -o $mygo ./cmd/mygo
-        Pop-Location
+        # The MyGo CLI ships in the framework module the app already requires;
+        # build it from there so the packer matches the framework version.
+        $mygoDir = go list -m -f "{{.Dir}}" github.com/egoist/mygo
+        if ($LASTEXITCODE -ne 0 -or -not $mygoDir) {
+            throw "github.com/egoist/mygo is not in the module graph"
+        }
+        Push-Location $mygoDir
+        try {
+            go build -o $mygo ./cmd/mygo
+        }
+        finally {
+            Pop-Location
+        }
+        if ($LASTEXITCODE -ne 0) { throw "mygo CLI build failed" }
     }
 
     & $mygo build -platform windows/amd64 -skip-installer

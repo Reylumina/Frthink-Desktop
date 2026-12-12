@@ -294,8 +294,8 @@ func TestSettingsOpensSkillsAsASecondaryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/materials" {
-		t.Fatalf("writing section path = %q", a.router.Path())
+	if a.router.Path() != "/settings" || a.settingsTabState != settingsTabWriting {
+		t.Fatalf("writing section = %q tab %d", a.router.Path(), a.settingsTabState)
 	}
 	if !tt.HasText("提示词集成") || tt.HasText("全局预设与技能") {
 		t.Fatalf("writing overview texts = %q", tt.Texts())
@@ -337,10 +337,14 @@ func TestUniverseAndSkillsPages(t *testing.T) {
 	a.universeSelected = "universe-test"
 	a.router.Replace("/universe")
 	tt.Frame()
-	if !tt.HasText("宇宙") || !tt.HasText("新建宇宙资料") || !tt.HasText("全局预设") {
+	if !tt.HasText("宇宙") || !tt.HasText("新建资料") || !tt.HasText("全局预设") {
 		t.Fatalf("universe texts = %q", tt.Texts())
 	}
 	before := len(a.settings.UniverseEntries)
+	if err := tt.Click("新建资料"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("新建宇宙资料"); err != nil {
 		t.Fatal(err)
 	}
@@ -372,6 +376,33 @@ func TestUniverseAndSkillsPages(t *testing.T) {
 	tt.Frame()
 	if len(a.settings.Skills) != skillsBefore+1 {
 		t.Fatalf("skills=%d want %d", len(a.settings.Skills), skillsBefore+1)
+	}
+}
+
+func TestUniverseCreateMenuFitsANarrowCard(t *testing.T) {
+	a := newTestApp(t)
+	a.settings.UniverseEntries = []models.UniverseEntry{{
+		ID: "universe-narrow", Title: "禁止", Kind: models.UniversePreset,
+		Body: "禁止出现转折性段落。", Enabled: true, UpdatedAt: models.Now(),
+	}}
+	a.universeSelected = "universe-narrow"
+	tt := ui.NewTester(a.View, 700, 900)
+	a.router.Replace("/universe")
+	tt.Frame()
+
+	rect, ok := tt.Find("新建资料")
+	if !ok {
+		t.Fatalf("create trigger missing: %q", tt.Texts())
+	}
+	if rect.X+rect.W > 700 {
+		t.Fatalf("create trigger overflows the window: %+v", rect)
+	}
+	if err := tt.Click("新建资料"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("新建宇宙资料") || !tt.HasText("新建共享资料") || !tt.HasText("导入共享资料") {
+		t.Fatalf("create menu = %q", tt.Texts())
 	}
 }
 
@@ -597,7 +628,7 @@ func TestSettingsCategoryOrder(t *testing.T) {
 		path string
 		want string
 	}{
-		{"/archive", "导出全部书项目"},
+		{"/archive", "批量导出书项目"},
 		{"/storage", "累计消耗"},
 		{"/about", "Power by Fr33"},
 	}
@@ -747,11 +778,11 @@ func TestArchiveImportAddsBook(t *testing.T) {
 	}
 	payload.Manuscript = "导入正文"
 	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Source."), 0, "译文。")
-	data, err := frarchive.Export(project, payload, nil, "Source.", []models.TranslationSegment{translation}, json.RawMessage(`{"atNodeID":"n1"}`), json.RawMessage(`{"rootNodeID":"root"}`))
+	data, err := frarchive.ExportProjectJSON(project, payload, nil, "Source.", []models.TranslationSegment{translation}, json.RawMessage(`{"atNodeID":"n1"}`), json.RawMessage(`{"rootNodeID":"root"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "book.frthink")
+	path := filepath.Join(t.TempDir(), "book.json")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -798,11 +829,11 @@ func TestArchiveImportAddsBook(t *testing.T) {
 		t.Fatalf("translations = %+v, err = %v", translations, err)
 	}
 	narrativeData, err := a.store.LoadNarrative(importedID)
-	if err != nil || !strings.Contains(string(narrativeData), `"atNodeID":"n1"`) {
+	if err != nil || !strings.Contains(string(narrativeData), `"atNodeID": "n1"`) {
 		t.Fatalf("narrative = %s, err = %v", narrativeData, err)
 	}
 	graphData, err := a.store.LoadStoryGraph(importedID)
-	if err != nil || !strings.Contains(string(graphData), `"rootNodeID":"root"`) {
+	if err != nil || !strings.Contains(string(graphData), `"rootNodeID": "root"`) {
 		t.Fatalf("story graph = %s, err = %v", graphData, err)
 	}
 }
@@ -1156,7 +1187,7 @@ func TestNarrowLayoutBuilds(t *testing.T) {
 	}
 	a.router.Replace("/archive")
 	tt.Frame()
-	if !tt.HasText("导出全部书项目") || !tt.HasText("导入全量存档") {
+	if !tt.HasText("批量导出书项目") {
 		t.Fatalf("narrow archive texts = %q", tt.Texts())
 	}
 }

@@ -1,14 +1,9 @@
 package archive
 
 import (
-	"bytes"
-	"compress/gzip"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"strings"
 
 	"frthink/internal/core/models"
 )
@@ -28,49 +23,77 @@ type ExportProject struct {
 // FullBackup is a decoded full backup. Settings is the raw settings object,
 // because iOS, Android and the desktop write different key sets in it.
 type FullBackup struct {
-	Settings        json.RawMessage
-	CorpusLibrary   json.RawMessage
-	Projects        []Backup
-	ActiveProjectID string
+	Settings           json.RawMessage
+	CorpusLibrary      json.RawMessage
+	Projects           []Backup
+	ActiveProjectID    string
+	DeletionTombstones []models.ProjectDeletionTombstone
+	SharedSources      []models.LocalSourceDocument
 }
 
 type fullPayload struct {
-	FormatVersion   int             `json:"formatVersion"`
-	CreatedAt       int64           `json:"createdAt"`
-	Settings        json.RawMessage `json:"settings"`
-	Projects        []ProjectBackup `json:"projects"`
-	ActiveProjectID string          `json:"activeProjectId"`
-	CorpusLibrary   json.RawMessage `json:"corpusLibrary"`
+	FormatVersion      int                               `json:"formatVersion"`
+	CreatedAt          int64                             `json:"createdAt"`
+	Settings           json.RawMessage                   `json:"settings"`
+	Projects           []ProjectBackup                   `json:"projects"`
+	ActiveProjectID    string                            `json:"activeProjectId"`
+	CorpusLibrary      json.RawMessage                   `json:"corpusLibrary"`
+	DeletionTombstones []models.ProjectDeletionTombstone `json:"projectDeletionTombstones,omitempty"`
+	SharedSources      []models.LocalSourceDocument      `json:"sharedSources,omitempty"`
 }
 
 // ExportFull writes every book and the shared settings as one full backup.
-func ExportFull(settings any, projects []ExportProject, activeProjectID string, corpus any) ([]byte, error) {
+// Tombstones travel with the archive so a restore on another device does not
+// resurrect books that were permanently deleted after the archive's books
+// were last edited.
+func buildFullPayload(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone, sharedSources []models.LocalSourceDocument) (fullPayload, error) {
 	now := models.Now().UnixMilli()
 	rawSettings, err := json.Marshal(settings)
 	if err != nil {
-		return nil, err
+		return fullPayload{}, err
 	}
 	rawCorpus, err := json.Marshal(corpus)
 	if err != nil {
-		return nil, err
+		return fullPayload{}, err
 	}
 	backups := make([]ProjectBackup, 0, len(projects))
 	for _, item := range projects {
 		backups = append(backups, buildProjectBackup(item, now))
 	}
-	inner := fullPayload{
-		FormatVersion:   PayloadVersion,
-		CreatedAt:       now,
-		Settings:        rawSettings,
-		Projects:        backups,
-		ActiveProjectID: activeProjectID,
-		CorpusLibrary:   rawCorpus,
+	return fullPayload{
+		FormatVersion:      PayloadVersion,
+		CreatedAt:          now,
+		Settings:           rawSettings,
+		Projects:           backups,
+		ActiveProjectID:    activeProjectID,
+		CorpusLibrary:      rawCorpus,
+		DeletionTombstones: tombstones,
+		SharedSources:      sharedSources,
+	}, nil
+}
+
+// ExportFullJSON writes every book and the shared settings as one readable
+// JSON document.
+func ExportFullJSON(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone, sharedSources []models.LocalSourceDocument) ([]byte, error) {
+	inner, err := buildFullPayload(settings, projects, activeProjectID, corpus, tombstones, sharedSources)
+	if err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(inner, "", "  ")
+}
+
+// ExportFullEnvelope writes the full backup in the gzip+base64 envelope the
+// iOS and Android clients exchange.
+func ExportFullEnvelope(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone, sharedSources []models.LocalSourceDocument) ([]byte, error) {
+	inner, err := buildFullPayload(settings, projects, activeProjectID, corpus, tombstones, sharedSources)
+	if err != nil {
+		return nil, err
 	}
 	return encodeEnvelope(FullFormat, inner)
 }
 
-// ReadFull parses a full backup from disk. A single-book archive is
-// rejected; use ReadFile for that.
+// ReadFull parses a full backup from disk. A single-book JSON is rejected;
+// use ReadFile for that.
 func ReadFull(path string) (FullBackup, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -86,12 +109,18 @@ func ReadFull(path string) (FullBackup, error) {
 	return ParseFull(data)
 }
 
-// ParseFull reads a full backup envelope. Unlike Parse, it keeps the settings
+// ParseFull reads a full backup JSON. Unlike Parse, it keeps the settings
 // object and the active project id.
 func ParseFull(data []byte) (FullBackup, error) {
-	plain, envelope, err := openEnvelope(data)
+	if len(data) > MaxBytes {
+		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
+	}
+	plain, envelope, err := decodeArchive(data)
 	if err != nil {
 		return FullBackup{}, err
+	}
+	if envelope != nil && !isFullBackupFormat(envelope.Format) {
+		return FullBackup{}, fmt.Errorf("这是单本书的存档，请使用「导入书项目存档」")
 	}
 	var inner fullPayload
 	if err := json.Unmarshal(plain, &inner); err != nil {
@@ -100,28 +129,34 @@ func ParseFull(data []byte) (FullBackup, error) {
 	if inner.FormatVersion > PayloadVersion {
 		return FullBackup{}, fmt.Errorf("存档内容版本过新：%d", inner.FormatVersion)
 	}
-	// The format decides what the file is, so it is checked before the contents: a
-	// single-book archive brought here is a wrong button, not a damaged full backup.
-	// Android full backups may also use writing-workspace-backup or *-full-backup,
-	// distinguished by the presence of settings.
-	if !isFullBackupFormat(envelope.Format) && envelope.Format != ProjectFormat && !strings.HasSuffix(envelope.Format, "-backup") {
-		return FullBackup{}, fmt.Errorf("这不是全量备份：单本书的存档请在书架用「导入」打开")
-	}
 	if len(inner.Settings) == 0 || string(inner.Settings) == "null" {
-		if envelope.Format == ProjectFormat {
-			return FullBackup{}, fmt.Errorf("这不是全量备份：单本书的存档请在书架用「导入」打开")
+		return FullBackup{}, fmt.Errorf("这不是全量备份：单本书的存档请用「导入书项目」")
+	}
+	tombstones := make([]models.ProjectDeletionTombstone, 0, len(inner.DeletionTombstones))
+	tombstoned := make(map[string]bool, len(inner.DeletionTombstones))
+	for _, item := range inner.DeletionTombstones {
+		if item.ProjectID == "" || item.MarkedAt <= 0 {
+			continue
 		}
-		return FullBackup{}, fmt.Errorf("全量备份里没有设置，无法恢复")
+		tombstones = append(tombstones, item)
+		tombstoned[item.ProjectID] = true
 	}
 	projects := make([]Backup, 0, len(inner.Projects))
 	for _, item := range inner.Projects {
+		// A tombstone in the same archive wins over the book it names: the
+		// deleting device wrote both, and the archive should not undo a delete.
+		if tombstoned[item.ProjectID] {
+			continue
+		}
 		projects = append(projects, importProject(item))
 	}
 	return FullBackup{
-		Settings:        inner.Settings,
-		CorpusLibrary:   inner.CorpusLibrary,
-		Projects:        projects,
-		ActiveProjectID: inner.ActiveProjectID,
+		Settings:           inner.Settings,
+		CorpusLibrary:      inner.CorpusLibrary,
+		Projects:           projects,
+		ActiveProjectID:    inner.ActiveProjectID,
+		DeletionTombstones: tombstones,
+		SharedSources:      append([]models.LocalSourceDocument(nil), inner.SharedSources...),
 	}, nil
 }
 
@@ -168,65 +203,4 @@ func buildProjectBackup(item ExportProject, now int64) ProjectBackup {
 		backup.Translations = append(backup.Translations, archiveTranslation(segment))
 	}
 	return backup
-}
-
-func encodeEnvelope(format string, inner any) ([]byte, error) {
-	plain, err := json.Marshal(inner)
-	if err != nil {
-		return nil, err
-	}
-	var compressed bytes.Buffer
-	writer := gzip.NewWriter(&compressed)
-	if _, err := writer.Write(plain); err != nil {
-		return nil, err
-	}
-	if err := writer.Close(); err != nil {
-		return nil, err
-	}
-	now := models.Now().UnixMilli()
-	envelope := Envelope{
-		Format:      format,
-		Version:     EnvelopeVersion,
-		Compression: CompressionName,
-		CreatedAt:   now,
-		Payload:     base64.StdEncoding.EncodeToString(compressed.Bytes()),
-	}
-	return json.MarshalIndent(envelope, "", "  ")
-}
-
-func openEnvelope(data []byte) ([]byte, Envelope, error) {
-	var envelope Envelope
-	if len(data) > MaxBytes {
-		return nil, envelope, fmt.Errorf("存档超过 300 MiB，拒绝读取")
-	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
-		return nil, envelope, fmt.Errorf("存档信封无法解析：%w", err)
-	}
-	if envelope.Version != EnvelopeVersion {
-		return nil, envelope, fmt.Errorf("不支持的存档版本：%d", envelope.Version)
-	}
-	if envelope.Compression != CompressionName {
-		return nil, envelope, fmt.Errorf("不支持的压缩方式：%s", envelope.Compression)
-	}
-	if envelope.Format != ProjectFormat && !isFullBackupFormat(envelope.Format) && !strings.HasSuffix(envelope.Format, "-backup") {
-		return nil, envelope, fmt.Errorf("不支持的存档类型：%s", envelope.Format)
-	}
-	compressed, err := base64.StdEncoding.DecodeString(envelope.Payload)
-	if err != nil {
-		return nil, envelope, fmt.Errorf("存档载荷不是有效的 base64：%w", err)
-	}
-	reader, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return nil, envelope, fmt.Errorf("存档载荷不是有效的 gzip：%w", err)
-	}
-	defer func() { _ = reader.Close() }()
-	plain, err := io.ReadAll(io.LimitReader(reader, MaxBytes))
-	if err != nil {
-		return nil, envelope, fmt.Errorf("存档载荷解压失败：%w", err)
-	}
-	return plain, envelope, nil
-}
-
-func isFullBackupFormat(format string) bool {
-	return format == FullFormat || strings.HasSuffix(format, "-full-backup")
 }

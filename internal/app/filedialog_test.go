@@ -14,7 +14,7 @@ func TestInWindowFileDialogFiltersAndOpens(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "chapter.txt"), []byte("正文"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "book.frthink"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "book.json"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a.lastFileDir = dir
@@ -25,8 +25,8 @@ func TestInWindowFileDialogFiltersAndOpens(t *testing.T) {
 	if !tt.HasText("chapter.txt") || !tt.HasText("取消") {
 		t.Fatalf("dialog = %q", tt.Texts())
 	}
-	if tt.HasText("book.frthink") {
-		t.Fatalf("the extension filter kept book.frthink: %q", tt.Texts())
+	if tt.HasText("book.json") {
+		t.Fatalf("the extension filter kept book.json: %q", tt.Texts())
 	}
 	if err := tt.Click("chapter.txt"); err != nil {
 		t.Fatal(err)
@@ -46,13 +46,13 @@ func TestInWindowFileDialogFiltersAndOpens(t *testing.T) {
 func TestInWindowFileDialogConfirmsOverwriteTwice(t *testing.T) {
 	a := newTestApp(t)
 	dir := t.TempDir()
-	target := filepath.Join(dir, "backup.frthink")
+	target := filepath.Join(dir, "backup.json")
 	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a.lastFileDir = dir
 	var saved string
-	a.showSaveFile("导出全部书项目", "backup.frthink", []string{"frthink"}, func(path string) { saved = path })
+	a.showSaveFile("导出全部书项目", "backup.json", []string{"json"}, func(path string) { saved = path })
 	a.fileDialog.dialog.Name = "backup"
 	if path, ok := a.fileDialog.dialog.Confirm(); ok {
 		t.Fatalf("confirmed %q before the overwrite was accepted", path)

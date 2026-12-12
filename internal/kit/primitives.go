@@ -55,12 +55,27 @@ func CardMaterial(c *ui.Context) ui.Element {
 	return card
 }
 
-// ModalShell wraps modal content with a consistent spring sheet entrance.
-func ModalShell(c *ui.Context, width float32, body func()) {
-	ui.Column(c).Width(width).Gap(design.Space4).Transition(ui.ElementTransition{
-		Animation: &SpringSheet,
-		Colors:    true,
-		Position:  true,
-		Enter:     &ui.Motion{Y: 8, Opacity: 0},
-	}).Children(body)
+// Dialog shows body in a centered dialog over a dimmed window while *open.
+// MyGo builds a new overlay subtree in one frame, so an entrance declared on
+// an element inside the panel never runs; the fade sits on the backdrop, the
+// one element the overlay layer keeps as its own child.
+func Dialog(c *ui.Context, open *bool, body func()) {
+	t := c.Theme()
+	w, h := c.Size()
+	ui.DialogBase(c, open, func(back, panel ui.Element) {
+		back.Background(ui.RGBA(0, 0, 0, 0.4)).
+			Transition(ui.ElementTransition{Animation: &SpringSheet, Enter: &ui.Motion{Opacity: 0}})
+		panel.Padding(t.Space(5)).Gap(t.Space(3)).Radius(t.Space(2.5)).
+			Background(t.Background).MaxWidth(w-t.Space(10)).MaxHeight(h-t.Space(10)).
+			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.3))
+		body()
+	})
+}
+
+// ModalShell is Dialog with one fixed width and the standard gap, for the
+// dialogs whose body does not size itself.
+func ModalShell(c *ui.Context, open *bool, width float32, body func()) {
+	Dialog(c, open, func() {
+		ui.Column(c).Width(width).Gap(design.Space4).Children(body)
+	})
 }

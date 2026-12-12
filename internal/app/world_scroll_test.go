@@ -23,10 +23,6 @@ func TestWorldCharacterDetailScrollsInViewport(t *testing.T) {
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 
-	if tt.HasText("启用这张人物卡") {
-		// Even if visible on a large screen, scrolling down at x=800, y=450 must move
-		// the detail pane without clipping or locking scrollY at 0.
-	}
 	// Scroll inside the right-hand character detail pane (x=800, y=450).
 	tt.Scroll(800, 450, 0, 320)
 	tt.Frame()

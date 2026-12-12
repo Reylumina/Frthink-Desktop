@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -138,9 +139,34 @@ func (a *App) universeIndexHead(c *ui.Context) moduleHead {
 		state = fmt.Sprintf("%d 条", n)
 	}
 	return moduleHead{Title: "宇宙资料", Hint: hint, State: state, Actions: func() {
-		if quietButton(c, "新建宇宙资料").Clicked() {
-			a.newUniverseEntry()
+		// One compact trigger keeps the index header inside a 286 DIP pane.
+		// Three capsule buttons used to run past the card's right edge.
+		anchor := quietButton(c, "新建资料")
+		if anchor.Clicked() {
+			a.universeCreateOpen = !a.universeCreateOpen
 		}
+		ui.PopoverBase(c, anchor, &a.universeCreateOpen, func(panel ui.Element) {
+			panel = stylePopover(c, panel, 148, Space2)
+			panel.Children(func() {
+				ui.Column(c).FillWidth().Gap(1).Children(func() {
+					item := func(label string) bool {
+						return textAction(c, label).FillWidth().Height(28).FontSize(TypeSmallSize).Clicked()
+					}
+					if item("新建宇宙资料") {
+						a.universeCreateOpen = false
+						a.newUniverseEntry()
+					}
+					if item("新建共享资料") {
+						a.universeCreateOpen = false
+						a.openSharedSourceModal(nil)
+					}
+					if item("导入共享资料") {
+						a.universeCreateOpen = false
+						a.importSharedSource(a.session)
+					}
+				})
+			})
+		})
 	}}
 }
 
@@ -194,6 +220,58 @@ func (a *App) universeList(c *ui.Context, entries []models.UniverseEntry) {
 				a.universeRow(c, entry)
 			}
 		})
+	}
+	a.sharedSourceList(c)
+}
+
+// sharedSourceList collects the app-wide reference library beside the typed
+// universe entries. A document can be edited here and cited by any book.
+func (a *App) sharedSourceList(c *ui.Context) {
+	p := deskPalette(c.Theme())
+	if len(a.sharedSources) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Padding(Space3, 0, 0, 0).Gap(Space1).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+			ui.Text(c, "共享资料").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
+			ui.Spacer(c).Grow(1)
+			ui.Text(c, fmt.Sprintf("%d", len(a.sharedSources))).FontSize(TypeCaptionSize).
+				TextColor(p.InkTertiary).FontFeatures("tnum")
+		})
+		divider(c)
+	})
+	ui.Column(c).Gap(1).Children(func() {
+		for i := range a.sharedSources {
+			a.sharedSourceRow(c, &a.sharedSources[i])
+		}
+	})
+}
+
+func (a *App) sharedSourceRow(c *ui.Context, doc *models.LocalSourceDocument) {
+	detail, warning := "", false
+	if a.session != nil && !slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID) {
+		detail, warning = "本书未引用 · "+formatCount(utf8.RuneCountInString(doc.Content))+" 字", false
+	} else {
+		detail = preview(doc.Content, 70)
+	}
+	row := libraryRow(c, libraryEntry{
+		Label:    doc.Name,
+		Title:    doc.Name,
+		Detail:   detail,
+		Warning:  warning,
+		Selected: a.sharedSourceOpen && a.sharedSourceDraft.ID == doc.ID,
+		Trailing: func() {
+			if a.session == nil {
+				return
+			}
+			on := slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID)
+			if compactSwitch(c, &on, "本书引用「"+doc.Name+"」").Clicked() {
+				a.linkSharedSource(a.session, doc.ID, on)
+			}
+		},
+	})
+	if row.Clicked() {
+		a.openSharedSourceModal(doc)
 	}
 }
 

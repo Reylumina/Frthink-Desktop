@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"strings"
 
@@ -42,7 +41,10 @@ func (c *Gemini) sendOnce(ctx context.Context, req Request, cacheName string) (*
 		return nil, "", normalizeError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := readCompletionBody(resp.Body)
+	if err != nil {
+		return nil, "", err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, string(data), &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
 	}
@@ -186,6 +188,18 @@ func (c *Gemini) CompleteToolCall(ctx context.Context, request Request) ([]model
 				args = "{}"
 			}
 			calls = append(calls, models.LLMToolCall{ID: models.NewID(), FunctionName: part.FunctionCall.Name, Arguments: args})
+		}
+	}
+	if c.onUsage != nil {
+		var promptTokens, completionTokens, totalTokens *int
+		if usage := response.UsageMetadata; usage != nil {
+			promptTokens = intPtrIfPositive(usage.PromptTokenCount)
+			completionTokens = intPtrIfPositive(usage.completion())
+			totalTokens = intPtrIfPositive(usage.TotalTokenCount)
+		}
+		total := ResolveUsage(promptTokens, completionTokens, totalTokens, request, "", "", calls, true)
+		if total > 0 {
+			c.onUsage(total)
 		}
 	}
 	if len(calls) == 0 {

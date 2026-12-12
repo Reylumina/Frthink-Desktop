@@ -20,7 +20,7 @@ func (c *OpenAI) consumeStream(ctx context.Context, body io.ReadCloser, req Requ
 	state := newStreamReader(req, events, c.onUsage)
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: &Error{Kind: ErrCancelled}}
+			events <- Event{Type: EventError, Err: contextError(ctx)}
 			return
 		}
 		line := scanner.Text()

@@ -13,6 +13,15 @@ const (
 	ThemeDark   AppTheme = "dark"
 )
 
+// PC Core binding. The port is the one the Android client expects by default;
+// the modes are the values stored in settings and accepted by the server.
+const (
+	DefaultCoreServerPort = 8765
+	CoreBindLAN           = "lan"
+	CoreBindTailscale     = "tailscale"
+	CoreBindLoopback      = "loopback"
+)
+
 // ReaderFontChoice selects the typography family used in the reader and editor,
 // mirroring Android v0.8.227's ReaderFontChoice.
 type ReaderFontChoice string
@@ -147,6 +156,7 @@ type ChatShortcut struct {
 type AppSettings struct {
 	Providers                []ProviderSetting      `json:"providers"`
 	ActiveProviderID         string                 `json:"activeProviderID"`
+	Credentials              []ApiCredentialProfile `json:"credentials,omitempty"`
 	CorpusEnabled            bool                   `json:"corpusEnabled"`
 	OwnerID                  string                 `json:"ownerID"`
 	StreamByDefault          bool                   `json:"streamByDefault"`
@@ -167,20 +177,23 @@ type AppSettings struct {
 	// ThemeName selects one of the six palette families. It is optional and
 	// additive: an archive written before the families existed has none, and
 	// resolves to the neutral desk.
-	ThemeName                 string          `json:"themeName,omitempty"`
-	BodyFontSize              float64         `json:"bodyFontSize"`
-	ReaderLineHeight          float64         `json:"readerLineHeight"`
-	ParagraphGap              float64         `json:"paragraphGap"`
-	ReaderDisplayFontSize     float64         `json:"readerDisplayFontSize,omitempty"`
-	ReaderDisplayLineHeight   float64         `json:"readerDisplayLineHeight,omitempty"`
-	ReaderDisplayParagraphGap float64         `json:"readerDisplayParagraphGap,omitempty"`
-	ReaderDarkPage            bool            `json:"readerDarkPage"`
-	ContextWindowTokens       int             `json:"contextWindowTokens"`
-	InputBudgetTokens         int             `json:"inputBudgetTokens"`
-	ReservedOutputTokens      int             `json:"reservedOutputTokens"`
-	LimitAnimationFrameRate   bool            `json:"limitAnimationFrameRate"`
-	MotionFrameRate           MotionFrameRate `json:"motionFrameRate,omitempty"`
-	HapticsEnabled            bool            `json:"hapticsEnabled"`
+	ThemeName                 string  `json:"themeName,omitempty"`
+	BodyFontSize              float64 `json:"bodyFontSize"`
+	ReaderLineHeight          float64 `json:"readerLineHeight"`
+	ParagraphGap              float64 `json:"paragraphGap"`
+	ReaderDisplayFontSize     float64 `json:"readerDisplayFontSize,omitempty"`
+	ReaderDisplayLineHeight   float64 `json:"readerDisplayLineHeight,omitempty"`
+	ReaderDisplayParagraphGap float64 `json:"readerDisplayParagraphGap,omitempty"`
+	ReaderDarkPage            bool    `json:"readerDarkPage"`
+	ContextWindowTokens       int     `json:"contextWindowTokens"`
+	InputBudgetTokens         int     `json:"inputBudgetTokens"`
+	ReservedOutputTokens      int     `json:"reservedOutputTokens"`
+	// The frame-rate pair comes from the Android client and is kept in backups
+	// for parity. MyGo paints view animations at the display's rate and offers
+	// no global cap, so the desktop app does not apply it.
+	LimitAnimationFrameRate bool            `json:"limitAnimationFrameRate"`
+	MotionFrameRate         MotionFrameRate `json:"motionFrameRate,omitempty"`
+	HapticsEnabled          bool            `json:"hapticsEnabled"`
 	// TrashRetentionDays is how long a trashed book stays restorable. Zero
 	// means the trash is never purged automatically, which is what archives
 	// written before this setting existed keep doing.
@@ -353,10 +366,10 @@ func (s *AppSettings) Normalize() {
 		}
 	}
 	if s.CoreServerPort <= 0 {
-		s.CoreServerPort = 8765
+		s.CoreServerPort = DefaultCoreServerPort
 	}
 	if s.CoreBindMode == "" {
-		s.CoreBindMode = "lan"
+		s.CoreBindMode = CoreBindLAN
 	}
 	if s.OwnerID == "" {
 		s.OwnerID = NewID()

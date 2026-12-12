@@ -78,16 +78,14 @@ func (a *App) navIcon(c *ui.Context, glyph *ui.SVG, label, path string) {
 		ui.Icon(c, glyph).Size(18, 18).TextColor(color)
 	})
 	if item.Clicked() && a.router.Path() != path {
-		a.router.Push(path)
+		a.switchPage(path)
 	}
 }
 
-type sidebarNavActiveMatch struct{}
-
 // navRow is the desktop rail's destination: one 34 DIP row with a 16 DIP
-// glyph and a 14 DIP label on a single baseline. The active highlight pill
-// uses matched geometry so moving between destinations glides smoothly along
-// the rail.
+// glyph and a 14 DIP label on a single baseline. The active highlight appears
+// with the page: a section switch is a tab change, not a move along the rail,
+// so a pill gliding across the empty rows would only cover their labels.
 func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 	t := c.Theme()
 	p := deskPalette(t)
@@ -97,7 +95,7 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 	}
 	item := clickableBase(c).Label(label).FillWidth().Height(34).
 		Padding(0, Space3).Gap(Space3).Justify(ui.Start).AlignItems(ui.Center).
-		Radius(10).Border(1, ui.Transparent).Transition(motionPress)
+		Radius(RadiusControl).Border(1, ui.Transparent).Transition(motionPress)
 	if !active && item.Hovered() {
 		item.Background(p.Hover)
 	}
@@ -106,17 +104,10 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 	}
 	item.Children(func() {
 		if active {
-			pill := ui.Box(c).Key("sidebar-nav-pill").Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(10).
+			pill := ui.Box(c).Key("sidebar-nav-pill").Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(RadiusControl).
+				IgnoreInput(true).
 				Background(p.Sheet).Border(1, p.Rule.Alpha(0.65)).
-				InsetShadow(0, 1, 0, 0, p.Rim).
-				Transition(ui.ElementTransition{
-					Animation: &springSheet,
-					Match:     sidebarNavActiveMatch{},
-					Colors:    true,
-					Shadows:   true,
-					Position:  true,
-					Size:      true,
-				})
+				InsetShadow(0, 1, 0, 0, p.Rim)
 			if !t.Dark {
 				_, _, shadow := elevation(p, 1)
 				pill.Shadow(0, 1, 4, 0, shadow.Alpha(0.45))
@@ -139,6 +130,6 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 		})
 	})
 	if item.Clicked() && a.router.Path() != path {
-		a.router.Push(path)
+		a.switchPage(path)
 	}
 }

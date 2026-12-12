@@ -92,13 +92,13 @@ func (a *App) toastView(c *ui.Context) {
 		}
 	}
 	a.toasts = kept
-	if len(a.toasts) == 0 {
-		return
-	}
 	p := deskPalette(c.Theme())
 	dy, blur, shadow := elevation(p, 2)
 	items := append([]toastEntry(nil), a.toasts...)
 	var dismissID uint64
+	// The stack is built even when empty: its first toast then enters under a
+	// parent that already existed, and its last one can exit before the stack
+	// goes.
 	ui.Column(c).Absolute().Bottom(Space6).Right(Space6).Gap(Space3).AlignItems(ui.End).Children(func() {
 		for _, item := range items {
 			item := item
@@ -143,6 +143,8 @@ func (a *App) banner(c *ui.Context) {
 	ui.Row(c).FillWidth().Padding(Space2, Space4).Gap(Space2).AlignItems(ui.Center).
 		Background(p.Danger).Children(func() {
 		ui.Text(c, a.lastError).FontSize(TypeSmallSize).TextColor(p.OnAccent).Grow(1)
+		// The banner paints on a danger fill, so its close control follows the
+		// banner ink instead of the desk button kit.
 		closeBtn := ui.Button(c, "关闭").Cursor(ui.CursorPointer).Height(ControlHeightSmall).
 			Padding(0, Space2).Radius(RadiusTight).
 			Background(ui.Transparent).Border(0, ui.Transparent).

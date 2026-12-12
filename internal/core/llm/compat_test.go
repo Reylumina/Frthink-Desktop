@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ func TestNormalizeErrorKeepsCancellationAndWrapsTransportFailures(t *testing.T) 
 	if got := normalizeError(context.Canceled); got == nil || got.Kind != ErrCancelled {
 		t.Fatalf("cancel = %+v", got)
 	}
-	if got := normalizeError(context.DeadlineExceeded); got == nil || got.Kind != ErrCancelled {
+	if got := normalizeError(context.DeadlineExceeded); got == nil || got.Kind != ErrTimeout {
 		t.Fatalf("deadline = %+v", got)
 	}
 	apiErr := &Error{Kind: ErrTruncated, Detail: "cut"}
@@ -90,6 +91,44 @@ func TestNormalizeErrorKeepsCancellationAndWrapsTransportFailures(t *testing.T) 
 	}
 	if got := normalizeError(nil); got != nil {
 		t.Fatalf("nil produced %+v", got)
+	}
+}
+
+// A stream has no total client timeout: a long chapter may run for far longer
+// than the old 15 minute ceiling, and the author stops it through the request
+// context instead.
+func TestStreamingClientHasNoTotalTimeout(t *testing.T) {
+	client := newHTTPClient()
+	if client.Timeout != 0 {
+		t.Fatalf("client timeout = %v, want no total timeout", client.Timeout)
+	}
+	if sharedTransport.ResponseHeaderTimeout <= 0 {
+		t.Fatal("the transport has no response header timeout")
+	}
+	if IsCancelled(&Error{Kind: ErrTimeout}) {
+		t.Fatal("a timeout is reported as a user cancellation")
+	}
+}
+
+// Gemini's Schema message has no additionalProperties field, and protobuf JSON
+// rejects unknown fields instead of ignoring them.
+func TestGeminiToolSchemaDropsUnsupportedKeywords(t *testing.T) {
+	tools := geminiTools([]models.LLMToolDefinition{{
+		Name:           "create_character_card",
+		ParametersJSON: `{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","additionalProperties":false}},"required":["name"]}`,
+	}})
+	if len(tools) != 1 {
+		t.Fatalf("tools = %+v", tools)
+	}
+	data, err := json.Marshal(tools[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "additionalProperties") {
+		t.Fatalf("unsupported keyword survived: %s", data)
+	}
+	if !strings.Contains(string(data), `"name"`) || !strings.Contains(string(data), `"required"`) {
+		t.Fatalf("the schema lost its shape: %s", data)
 	}
 }
 

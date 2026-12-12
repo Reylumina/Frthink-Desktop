@@ -8,6 +8,16 @@ import (
 	"frthink/internal/core/models"
 )
 
+// truncatedFinish reports the finish reasons that mean the provider stopped at
+// the output limit rather than at a natural end.
+func truncatedFinish(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "length", "max_tokens", "max_output_tokens", "max_tokens_reached":
+		return true
+	}
+	return false
+}
+
 // Send appends the draft and starts one assistant response.
 func (s *Session) Send(a *App) {
 	if s.Streaming {
@@ -125,12 +135,14 @@ func (s *Session) startGeneration(
 	if a.agentMode {
 		ag := a.activeAgentProfile()
 		s.AgentTask = models.AgentTaskUi{
+			ID:       models.NewID(),
 			Status:   "running",
 			Visible:  true,
 			CanPause: true,
 			Phase:    "准备上下文",
 			Summary:  ag.Name + " · " + model,
 		}
+		s.recordAgentTaskEvent("running", "准备上下文")
 	}
 
 	if !request.Stream {
@@ -168,6 +180,7 @@ func (s *Session) startGeneration(
 					s.noteGenerationDelta(delta)
 					if a.agentMode && s.AgentTask.Visible {
 						s.AgentTask.Phase = "正文撰写"
+						s.recordAgentTaskEvent("running", "正文撰写")
 					}
 					s.appendContent(assistantID, delta)
 					s.checkpointDuringGeneration(a)
@@ -183,6 +196,7 @@ func (s *Session) startGeneration(
 					s.noteGenerationDelta(reasoning)
 					if a.agentMode && s.AgentTask.Visible {
 						s.AgentTask.Phase = "思考推演"
+						s.recordAgentTaskEvent("running", "思考推演")
 					}
 					s.appendReasoning(assistantID, reasoning)
 					s.checkpointDuringGeneration(a)
@@ -191,12 +205,16 @@ func (s *Session) startGeneration(
 			case llm.EventFinished:
 				finished = true
 				detail := event.Detail
+				reason := event.Reason
 				a.Update(func() {
 					if s.streamRun != run {
 						return
 					}
 					s.finishGenerationStats(detail)
 					s.finishStream(a, assistantID, model)
+					if truncatedFinish(reason) {
+						a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
+					}
 					a.Invalidate()
 				})
 			case llm.EventError:

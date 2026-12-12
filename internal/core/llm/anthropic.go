@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -90,7 +91,7 @@ func (c *Anthropic) makeRequest(ctx context.Context, subpath string, body []byte
 	if strings.TrimSpace(c.apiKey) != "" {
 		req.Header.Set("x-api-key", c.apiKey)
 	}
-	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("anthropic-version", anthropicAPIVersion)
 	return req, nil
 }
 
@@ -198,26 +199,28 @@ func applyAnthropicTools(body map[string]any, request Request, systemTokens int)
 	return forcesTool
 }
 
+// anthropicAPIVersion is the Messages version that accepts adaptive thinking
+// and effort. It also rejects temperature, so the request body leaves it out.
+const anthropicAPIVersion = "2026-10-21"
+
+// anthropicThinkingRejected reports the 400 older or newer Claude models return
+// for a thinking shape they do not support. Callers retry without it.
+func anthropicThinkingRejected(err error) bool {
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.Kind != ErrHTTP || apiErr.Status != 400 {
+		return false
+	}
+	body := strings.ToLower(apiErr.Body)
+	return strings.Contains(body, "thinking") || strings.Contains(body, "output_config")
+}
+
 func applyAnthropicThinking(body map[string]any, request Request, providerLevel models.ThinkingLevel, forcesTool bool) {
 	level := effectiveThinkingLevel(request, providerLevel)
-	temperature := min(max(request.Temperature, 0), 1)
-	if !forcesTool && level != models.ThinkingOff && request.MaxTokens > 1024 {
-		budget := 0
-		switch level {
-		case models.ThinkingLow:
-			budget = 2048
-		case models.ThinkingHigh:
-			budget = 8192
-		case models.ThinkingMax:
-			budget = 16384
-		}
-		budget = min(budget, request.MaxTokens-1)
-		if budget >= 1024 {
-			body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
-			temperature = 1
-		}
+	if forcesTool || level == models.ThinkingOff || request.MaxTokens <= 1024 {
+		return
 	}
-	body["temperature"] = temperature
+	body["thinking"] = map[string]any{"type": "adaptive", "display": "summarized"}
+	body["output_config"] = map[string]any{"effort": string(level)}
 }
 
 func applyAnthropicHistoryBreakpoint(chat []anthropicMessage) {
@@ -297,6 +300,14 @@ func (c *Anthropic) runStream(ctx context.Context, request Request, events chan<
 		return
 	}
 	resp, err := c.openStream(ctx, body)
+	if err != nil && !req.OmitThinking && anthropicThinkingRejected(err) {
+		// Current Claude models reject the manual thinking block. Keep the
+		// reply rather than failing the turn: retry once without it.
+		req.OmitThinking = true
+		if body, err = c.requestBody(req); err == nil {
+			resp, err = c.openStream(ctx, body)
+		}
+	}
 	if err != nil {
 		events <- Event{Type: EventError, Err: err}
 		return

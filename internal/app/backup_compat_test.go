@@ -1,9 +1,6 @@
 package app
 
 import (
-	"bytes"
-	"compress/gzip"
-	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -65,26 +62,8 @@ func TestFullBackupImportsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var compressed bytes.Buffer
-	writer := gzip.NewWriter(&compressed)
-	if _, err := writer.Write(raw); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	envelope, err := json.Marshal(map[string]any{
-		"format":      frarchive.FullFormat,
-		"version":     1,
-		"compression": "gzip+base64",
-		"createdAt":   1764374400000,
-		"payload":     base64.StdEncoding.EncodeToString(compressed.Bytes()),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "android.frthink")
-	if err := os.WriteFile(path, envelope, 0o600); err != nil {
+	path := filepath.Join(t.TempDir(), "android.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 

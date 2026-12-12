@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -54,15 +56,35 @@ func newHTTPRequest(ctx context.Context, endpoint string, body []byte, accept st
 	return req, nil
 }
 
-func newHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout: 15 * time.Minute,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     90 * time.Second,
-		},
+// contextError classifies the context's failure: a deadline is a timeout the
+// author did not ask for, while a cancelled context is a stop.
+func contextError(ctx context.Context) *Error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &Error{Kind: ErrTimeout}
 	}
+	return &Error{Kind: ErrCancelled}
 }
+
+func newHTTPClient() *http.Client {
+	return &http.Client{Transport: sharedTransport}
+}
+
+// sharedTransport keeps connections alive across provider clients. The app
+// builds one client per request, so a per-client Transport would open a new
+// connection every turn and lose keep-alive reuse.
+var sharedTransport = &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	MaxIdleConns:          16,
+	MaxIdleConnsPerHost:   8,
+	IdleConnTimeout:       90 * time.Second,
+	ResponseHeaderTimeout: 2 * time.Minute,
+}
+
+// nonStreamingTimeout bounds a request that reads the whole body. A stream
+// has no total timeout: a long chapter may take far longer than any fixed
+// limit, and the author stops it through the request context.
+const nonStreamingTimeout = 10 * time.Minute
 
 func validateEndpoint(raw string) (string, error) {
 	parsed, err := url.Parse(raw)
@@ -75,7 +97,27 @@ func validateEndpoint(raw string) (string, error) {
 	return raw, nil
 }
 
+// maxCompletionBodyBytes caps a non-streaming completion reply. It is far above
+// any real answer but stops a wrong endpoint from filling memory.
+const maxCompletionBodyBytes = 32 << 20
+
+// readCompletionBody reads a non-streaming completion and reports a read or
+// size failure instead of passing a short body off as a complete reply.
+func readCompletionBody(body io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, maxCompletionBodyBytes+1))
+	if err != nil {
+		return nil, &Error{Kind: ErrStream, Detail: "读取响应失败：" + err.Error()}
+	}
+	if len(data) > maxCompletionBodyBytes {
+		return nil, &Error{Kind: ErrStream, Detail: "响应超过 32 MiB"}
+	}
+	return data, nil
+}
+
 func doJSONRequest(client *http.Client, req *http.Request) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(req.Context(), nonStreamingTimeout)
+	defer cancel()
+	req = req.WithContext(ctx)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, normalizeError(err)

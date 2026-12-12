@@ -18,6 +18,8 @@ func (s *Session) requestMessagesFor(a *App, history []models.ChatMessage) []mod
 
 func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage, budget llm.Budget) []models.LLMMessage {
 	body, bodyRange := s.promptBody(a)
+	sourceDocs := append([]models.LocalSourceDocument(nil), s.Payload.LocalSourceDocuments...)
+	sourceDocs = append(sourceDocs, a.sharedDocumentsFor(s)...)
 	assembly := prompts.From(
 		s.Payload.World,
 		body,
@@ -26,7 +28,7 @@ func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage
 		s.Project.ID,
 		s.Payload.EnabledUniverseEntryIDs,
 		bodyRange,
-	).WithSourceDocuments(s.Payload.LocalSourceDocuments)
+	).WithSourceDocuments(sourceDocs)
 	s.lastSourceIDs = assembly.SourceIDs()
 	if a.settings.ExcludeAssistantChatHistory {
 		filtered := make([]models.ChatMessage, 0, len(history))

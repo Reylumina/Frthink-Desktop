@@ -18,7 +18,7 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 			}
 			if item("提示词回看") {
 				a.writerMoreOpen = false
-				a.router.Push("/prompts/" + s.Project.ID)
+				a.pushPage("/prompts/" + s.Project.ID)
 			}
 			agentLabel := "写作 Agent：关闭"
 			if a.agentMode {
@@ -55,6 +55,10 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 			if item("导出书项目") {
 				a.writerMoreOpen = false
 				a.ExportCurrentProject()
+			}
+			if item("导出兼容存档 (.frthink)") {
+				a.writerMoreOpen = false
+				a.ExportCurrentProjectCompat()
 			}
 			if item("关闭书项目") {
 				a.writerMoreOpen = false

@@ -30,7 +30,7 @@ func (a *App) branchesPage(c *ui.Context, id string) {
 	p := deskPalette(theme)
 	branches := a.Branches(project)
 
-	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().Background(p.Paper)).Children(func() {
+	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().Background(p.Paper).Children(func() {
 		ui.Column(c).Width(760).AlignSelf(ui.Center).Padding(Space6, Space12).Gap(Space5).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(Space3).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(Space1).Children(func() {

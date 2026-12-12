@@ -18,7 +18,7 @@ func (a *App) skillsWorkspace(c *ui.Context) {
 	a.ensureSkillSelection()
 	narrow := isNarrow(c) || a.pageWidth(c) < 900
 	if narrow {
-		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).MinHeight(0)).Children(func() {
+		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(Space4).Children(func() {
 				cardMaterial(c).Padding(Space4).Children(func() {
 					a.skillsList(c)
@@ -30,7 +30,7 @@ func (a *App) skillsWorkspace(c *ui.Context) {
 		})
 		return
 	}
-	scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).FillWidth()).Children(func() {
+	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).FillWidth().Children(func() {
 		// The index and the editor share one height, so the page reads as one workspace
 		// rather than two cards that stop at different places.
 		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(Space4).Children(func() {

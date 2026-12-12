@@ -3,7 +3,6 @@ package llm
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -34,8 +33,12 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 		if err != nil {
 			return completedResponsesReply{}, normalizeError(err)
 		}
-		data, _ = io.ReadAll(resp.Body)
+		var readErr error
+		data, readErr = readCompletionBody(resp.Body)
 		_ = resp.Body.Close()
+		if readErr != nil {
+			return completedResponsesReply{}, readErr
+		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			lastErr = nil
 			break

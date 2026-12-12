@@ -121,6 +121,10 @@ func (a *App) pcCoreCard(c *ui.Context) {
 		if backendChoice == backendLabels[1] {
 			nextBackend = "pc_core"
 		}
+		if nextBackend == "pc_core" && !running {
+			ui.Text(c, "本地服务未运行，重型蒸馏将回退在线模式。").Key("pc-core-backend-note").
+				FontSize(TypeCaptionSize).TextColor(p.Warning).Transition(motionCollapse)
+		}
 		if nextBackend != a.settings.HeavyDistillationBackend && (a.settings.HeavyDistillationBackend != "" || nextBackend != "online") {
 			a.settings.HeavyDistillationBackend = nextBackend
 			a.scheduleSettingsSave()
@@ -137,9 +141,9 @@ func (a *App) pcCoreCard(c *ui.Context) {
 
 		// Bind mode & port side by side on a clean 2-column grid
 		modes := []struct{ key, label string }{
-			{"lan", "局域网 (0.0.0.0)"},
-			{"tailscale", "Tailscale 直连 (100.64.0.0/10)"},
-			{"loopback", "仅本机回环 (127.0.0.1)"},
+			{models.CoreBindLAN, "局域网 (0.0.0.0)"},
+			{models.CoreBindTailscale, "Tailscale 直连 (100.64.0.0/10)"},
+			{models.CoreBindLoopback, "仅本机回环 (127.0.0.1)"},
 		}
 		labels := make([]string, len(modes))
 		currentLabel := modes[0].label
@@ -161,7 +165,7 @@ func (a *App) pcCoreCard(c *ui.Context) {
 					a.corePortDraft = strconv.Itoa(a.settings.CoreServerPort)
 				}
 				prevPort := a.corePortDraft
-				settingTextInput(c, &a.corePortDraft, "端口", "8765", false)
+				settingTextInput(c, &a.corePortDraft, "端口", strconv.Itoa(models.DefaultCoreServerPort), false)
 				if a.corePortDraft != prevPort {
 					if v, err := strconv.Atoi(strings.TrimSpace(a.corePortDraft)); err == nil && v > 0 && v <= 65535 {
 						a.settings.CoreServerPort = v
@@ -202,7 +206,7 @@ func (a *App) pcCoreCard(c *ui.Context) {
 					a.scheduleSettingsSave()
 				}
 			})
-			if a.settings.CoreBindMode != "loopback" && len(strings.TrimSpace(a.settings.CoreDeviceToken)) < pccore.MinDeviceTokenLen {
+			if a.settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(a.settings.CoreDeviceToken)) < pccore.MinDeviceTokenLen {
 				ui.Text(c, fmt.Sprintf("非本机回环监听需要至少 %d 位设备令牌。", pccore.MinDeviceTokenLen)).
 					FontSize(TypeCaptionSize).TextColor(p.Danger)
 			}

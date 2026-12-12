@@ -1,7 +1,7 @@
 // Package models holds the value types shared by the desktop port.
 //
 // Field names and JSON tags mirror the Swift models in Frthink-iOS so that a
-// project directory or a .frthink archive can move between the two apps.
+// project directory or a JSON archive can move between the two apps.
 package models
 
 import (
@@ -30,7 +30,7 @@ func DateFromMillis(ms int64) Date {
 }
 
 // Millis returns the epoch milliseconds of the date.
-func (d Date) Millis() int64 { return d.Time.UnixMilli() }
+func (d Date) Millis() int64 { return d.UnixMilli() }
 
 // IsZero reports whether the date is unset.
 func (d Date) IsZero() bool { return d.Time.IsZero() }

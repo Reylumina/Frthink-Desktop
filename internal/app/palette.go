@@ -21,10 +21,10 @@ type paletteCommand struct {
 func (a *App) paletteCommands() []paletteCommand {
 	commands := []paletteCommand{
 		{Label: "新建书项目", Detail: "从空白正文开始", Run: func() { a.NewProject("") }},
-		{Label: "打开书架", Detail: "全部书项目", Run: func() { a.router.Push("/library") }},
-		{Label: "打开设置", Detail: "模型服务与技能", Shortcut: "Cmd/Ctrl + ,", Run: func() { a.router.Push("/settings") }},
-		{Label: "打开宇宙", Detail: "共享设定库", Run: func() { a.router.Push("/universe") }},
-		{Label: "打开全局预设与技能", Detail: "共享技能库", Run: func() { a.router.Push("/materials/skills") }},
+		{Label: "打开书架", Detail: "全部书项目", Run: func() { a.switchPage("/library") }},
+		{Label: "打开设置", Detail: "模型服务与技能", Shortcut: "Cmd/Ctrl + ,", Run: func() { a.switchPage("/settings") }},
+		{Label: "打开宇宙", Detail: "共享设定库", Run: func() { a.switchPage("/universe") }},
+		{Label: "打开全局预设与技能", Detail: "共享技能库", Run: func() { a.pushPage("/materials/skills") }},
 		{Label: "切换专注模式", Detail: "隐藏侧栏与码字机", Shortcut: "Cmd/Ctrl + Shift + F", Run: func() {
 			a.focusMode = !a.focusMode
 		}},
@@ -39,11 +39,12 @@ func (a *App) paletteCommands() []paletteCommand {
 				a.SaveSession()
 				a.Toast("已保存")
 			}},
-			paletteCommand{Label: "打开当前创作", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 1", Run: func() { a.router.Push("/write/" + id) }},
-			paletteCommand{Label: "打开当前阅读", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 2", Run: func() { a.router.Push("/read/" + id) }},
-			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { a.router.Push("/world/" + id) }},
-			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { a.router.Push("/prompts/" + id) }},
-			paletteCommand{Label: "导出当前书项目", Detail: ".frthink 存档", Run: func() { a.ExportCurrentProject() }},
+			paletteCommand{Label: "打开当前创作", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 1", Run: func() { a.switchPage("/write/" + id) }},
+			paletteCommand{Label: "打开当前阅读", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 2", Run: func() { a.switchPage("/read/" + id) }},
+			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { a.switchPage("/world/" + id) }},
+			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { a.pushPage("/prompts/" + id) }},
+			paletteCommand{Label: "导出当前书项目", Detail: "可读 JSON", Run: func() { a.ExportCurrentProject() }},
+			paletteCommand{Label: "导出兼容存档", Detail: ".frthink，供 iOS 与 Android 导入", Run: func() { a.ExportCurrentProjectCompat() }},
 		)
 	}
 	return commands
@@ -135,7 +136,7 @@ func (a *App) palette(c *ui.Context) {
 			})
 			return
 		}
-		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(340)).Children(func() {
+		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(340).Children(func() {
 			ui.Column(c).Gap(1).Children(func() {
 				for i, command := range commands {
 					selected := i == a.paletteIndex

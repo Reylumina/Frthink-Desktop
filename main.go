@@ -142,7 +142,7 @@ func main() {
 			StateKey:        "main",
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			Vibrancy:        mygo.VibrancyGlass,
-			BackgroundColor: "light-dark(#EAE4DA, #141210)",
+			BackgroundColor: "light-dark(#E5DAC8, #140F0C)",
 			Content:         ui.View(application.View),
 		})
 		if err := win.SetIcon(appIconPNG); err != nil {
@@ -166,16 +166,19 @@ func buildMenu(a *app.App) *mygo.Menu {
 			{Label: "新建书项目", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.NewProject("")
 			}},
-			{Label: "导入 .frthink 存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: "导入书项目存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ImportArchive()
 			}},
-			{Label: "导入全量备份…", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: "导入全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ImportFullBackup()
 			}},
 			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ExportCurrentProject()
 			}},
-			{Label: "导出全量备份…", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: "导出兼容存档 (.frthink)…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ExportCurrentProjectCompat()
+			}},
+			{Label: "导出全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ExportFullBackup()
 			}},
 			{Label: "关闭书项目", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {

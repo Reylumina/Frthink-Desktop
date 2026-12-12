@@ -1,8 +1,8 @@
 package app
 
 import (
-	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -84,6 +84,9 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 					if textAction(c, "导入本地资料").Clicked() {
 						a.importLocalSourceDocument(s)
 					}
+					if textAction(c, "导入共享资料").Clicked() {
+						a.importSharedSource(s)
+					}
 				},
 			}, func() {
 				if len(s.Payload.LocalSourceDocuments) == 0 {
@@ -103,8 +106,8 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 								if !doc.SendWholeSource && doc.PromptEndCodePoint <= doc.PromptStartCodePoint {
 									doc.PromptStartCodePoint = 0
 									end := totalRunes
-									if end > 5000 {
-										end = 5000
+									if end > defaultSourceRangeRunes {
+										end = defaultSourceRangeRunes
 									}
 									doc.PromptEndCodePoint = end
 								}
@@ -113,6 +116,10 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 							ui.Spacer(c).Grow(1)
 							ui.Text(c, formatCount(totalRunes)+" 字").
 								FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+							if textAction(c, "转为共享").Clicked() {
+								a.promoteLocalSourceToShared(s, i)
+								removed = true
+							}
 							if dangerAction(c, "移除").Clicked() {
 								delete(a.rangeDrafts, doc.ID)
 								s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments[:i], s.Payload.LocalSourceDocuments[i+1:]...)
@@ -167,6 +174,33 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 					})
 					if removed {
 						break
+					}
+				}
+				if len(a.sharedSources) > 0 {
+					divider(c)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "共享资料").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
+						ui.Spacer(c).Grow(1)
+						if textAction(c, "管理").Clicked() {
+							a.switchPage("/universe")
+							a.Invalidate()
+						}
+					})
+					for i := range a.sharedSources {
+						doc := a.sharedSources[i]
+						linked := slices.Contains(s.Payload.SharedSourceIDs, doc.ID)
+						total := utf8.RuneCountInString(doc.Content)
+						ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+							if checkBox(c, &linked, doc.Name).Changed() {
+								a.linkSharedSource(s, doc.ID, linked)
+							}
+							ui.Spacer(c).Grow(1)
+							ui.Text(c, formatCount(total)+" 字").
+								FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+							if textAction(c, "编辑").Clicked() {
+								a.openSharedSourceModal(a.sharedSourceByID(doc.ID))
+							}
+						})
 					}
 				}
 			})
@@ -354,9 +388,9 @@ func (a *App) worldAreaField(c *ui.Context, s *Session, label string, value *str
 
 func (a *App) importLocalSourceDocument(s *Session) {
 	a.showOpenFile("导入本地参考资料", []string{"txt", "md", "markdown"}, func(path string) {
-		data, err := os.ReadFile(path)
+		data, err := readFileWithin(path, maxImportTextBytes, "本地资料")
 		if err != nil {
-			a.Error("读取本地资料失败：" + err.Error())
+			a.Error(err.Error())
 			return
 		}
 		decoded, err := models.DecodeTextFile(data)

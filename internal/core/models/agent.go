@@ -22,20 +22,35 @@ type SkillProfile struct {
 	BoundAgentIDs []string `json:"boundAgentIds,omitempty"`
 }
 
+// AgentTaskEvent is one ordered step in a writing agent task. The field set
+// follows Android v0.8.236's AgentTaskEvents so a paired client can show the
+// same timeline.
+type AgentTaskEvent struct {
+	Seq       int    `json:"seq"`
+	TaskID    string `json:"taskId"`
+	Status    string `json:"status"`
+	Summary   string `json:"summary"`
+	Timestamp int64  `json:"timestamp"`
+}
+
 // AgentTaskUi tracks the live status of an active writing agent task.
 type AgentTaskUi struct {
-	Status        string `json:"status"`
-	Summary       string `json:"summary"`
-	CanPause      bool   `json:"canPause"`
-	Visible       bool   `json:"visible"`
-	Compact       bool   `json:"compact"`
-	Phase         string `json:"phase"`
-	CurrentTool   string `json:"currentTool"`
-	GoalSummary   string `json:"goalSummary"`
-	NextAction    string `json:"nextAction"`
-	EvidenceCount int    `json:"evidenceCount"`
-	IssueCount    int    `json:"issueCount"`
-	DraftStatus   string `json:"draftStatus"`
+	Status        string           `json:"status"`
+	Summary       string           `json:"summary"`
+	CanPause      bool             `json:"canPause"`
+	Visible       bool             `json:"visible"`
+	Compact       bool             `json:"compact"`
+	Phase         string           `json:"phase"`
+	CurrentTool   string           `json:"currentTool"`
+	GoalSummary   string           `json:"goalSummary"`
+	NextAction    string           `json:"nextAction"`
+	EvidenceCount int              `json:"evidenceCount"`
+	IssueCount    int              `json:"issueCount"`
+	DraftStatus   string           `json:"draftStatus"`
+	ID            string           `json:"id,omitempty"`
+	EventSeq      int              `json:"eventSeq,omitempty"`
+	Expanded      bool             `json:"expanded,omitempty"`
+	Events        []AgentTaskEvent `json:"events,omitempty"`
 }
 
 // AgentTurnUi records one turn executed by the writing agent.

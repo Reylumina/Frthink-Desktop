@@ -140,12 +140,23 @@ var (
 )
 
 var (
-	// springRoute drives crisp, zero-ghosting native ui.Router transitions.
-	springRoute = kit.SpringRoute
-	// springSheet drives matched-geometry pills and modal sheets with an iOS
-	// fast-attack, silky-settle spring.
+	// springSheet drives the chat rail's active capsule (matched geometry);
+	// dialogs fade in through kit.Dialog's own SpringSheet.
 	springSheet = kit.SpringSheet
+	// springPage is the iOS navigation push and pop: 350 ms, critically
+	// damped, so the page arrives at once without overshoot.
+	springPage = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0}}
 )
+
+// pageEnterFor bounds how long a page keeps its entrance transition. It must
+// stay while the spring runs, and end after it: a remount once the slide is
+// over, such as a window resize across the shell breakpoint, must not replay
+// the entrance.
+var pageEnterFor = springPage.Spring.SettleTime() + 16*time.Millisecond
+
+// pageSlide is how far a pushed or popped page travels. iOS moves the whole
+// width on a phone; a desktop keeps the direction readable with a short slide.
+const pageSlide float32 = 40
 
 // motionScroll glides the transcript between anchor turns with zero overshoot.
 var motionScroll = kit.MotionScroll
@@ -154,6 +165,11 @@ var motionScroll = kit.MotionScroll
 // anchor jump restores the list's top padding: two frames at 60 fps.
 const railSettle = 32 * time.Millisecond
 
-// readerCacheDelay keeps parsed reader paragraphs alive past the
-// outgoing route crossfade before releasing them.
-const readerCacheDelay = 350 * time.Millisecond
+// readerCacheDelay keeps parsed reader paragraphs alive for the page slide
+// back to the reader. It follows the same settle time, so the cache is
+// released exactly when the entrance has finished.
+var readerCacheDelay = springPage.Spring.SettleTime()
+
+// pcCorePollInterval paces job polling while heavy distillation runs on the
+// local PC Core server.
+const pcCorePollInterval = 500 * time.Millisecond

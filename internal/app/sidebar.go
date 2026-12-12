@@ -35,11 +35,7 @@ func (a *App) sidebar(c *ui.Context, narrow bool) {
 			ctxKey = "chapters:" + a.session.Project.ID
 		}
 		ui.Column(c).Key("sidebar-ctx:"+ctxKey).Grow(1).MinHeight(0).Padding(Space2, Space3, 0, Space4).
-			Transition(ui.ElementTransition{
-				Animation: &springRoute,
-				Colors:    true,
-				Enter:     &ui.Motion{Y: 6, Opacity: 0},
-			}).Children(func() {
+			Transition(motionTabSwap).Children(func() {
 			if a.sidebarShowsChapters() {
 				a.sidebarBook(c)
 			} else {
@@ -90,7 +86,7 @@ func (a *App) bookSwitcher(c *ui.Context) {
 	button.Menu(func(m *ui.Menu) {
 		if m.Item("回收站").Chosen() {
 			a.showTrash = true
-			a.router.Push("/library")
+			a.switchPage("/library")
 		}
 		if m.Item("新建书项目").Chosen() {
 			a.NewProject("")
@@ -226,7 +222,7 @@ func (a *App) sidebarBook(c *ui.Context) {
 	total := s.manuscriptOffset() + s.windowUTF16()
 	s.SidebarChapterList.Key = func(i int) any { return chapters[filtered[i]].ID }
 	s.SidebarChapterList.Label = func(i int) string { return chapters[filtered[i]].Title }
-	scrollFade(ui.List(c, &s.SidebarChapterList, len(filtered), func(i int) {
+	ui.List(c, &s.SidebarChapterList, len(filtered), func(i int) {
 		index := filtered[i]
 		chapter := chapters[index]
 		count := total - chapter.Location
@@ -263,11 +259,11 @@ func (a *App) sidebarBook(c *ui.Context) {
 				a.Toast("先载入更早的正文页")
 			}
 			if strings.HasPrefix(path, "/write/") {
-				a.router.Push("/read/" + s.Project.ID)
+				a.switchPage("/read/" + s.Project.ID)
 			}
 			a.Invalidate()
 		}
-	}).Scrollbars(false).Grow(1))
+	}).Scrollbars(false).Grow(1)
 }
 
 func (a *App) sidebarShelf(c *ui.Context) {
@@ -299,7 +295,7 @@ func (a *App) sidebarShelf(c *ui.Context) {
 				if textAction(c, "返回书架").Clicked() {
 					a.showTrash = false
 					if a.router.Path() != "/library" {
-						a.router.Push("/library")
+						a.switchPage("/library")
 					}
 				}
 			}
@@ -338,7 +334,7 @@ func (a *App) sidebarShelf(c *ui.Context) {
 		})
 		if row.Clicked() {
 			if project.IsTrashed() {
-				a.router.Push("/library")
+				a.switchPage("/library")
 			} else {
 				a.OpenProject(project)
 			}

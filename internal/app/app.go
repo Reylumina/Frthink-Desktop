@@ -19,6 +19,7 @@ import (
 	"frthink/internal/core/pccore"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
+	"frthink/internal/kit"
 	"frthink/internal/version"
 )
 
@@ -39,6 +40,16 @@ type App struct {
 	store  *store.Store
 	window *mygo.Window
 	router *ui.Router
+
+	// pendingMove is the navigation the next path change performs; pageMove is
+	// the one the page shown entered with, kept only for the slide's duration.
+	pendingMove   pageMove
+	pageMove      pageMove
+	pageAt        time.Time
+	lastRoutePath string
+	// readerLeftAt is when the reader page was left; the parsed paragraphs
+	// stay cached for readerCacheDelay after it, then are released.
+	readerLeftAt time.Time
 
 	settings models.AppSettings
 	projects []models.Project
@@ -116,9 +127,11 @@ type App struct {
 	archiveProjectID    string
 	storageBytes        int64
 	storageMeasured     bool
+	storageBusy         bool
+	storageRun          int
+	settingsTabState    settingsTab
 	focusMode           bool
 	railHidden          bool
-	sidebarWidth        float32
 	// previewWidth is the manuscript column beside the conversation.
 	previewWidth       float32
 	chatStatsOpen      bool
@@ -157,11 +170,19 @@ type App struct {
 	bookTitleDraft     string
 	bookSynopsisDraft  string
 	bookCoverPayload   string
-	coverCache         map[string]ui.ImageSource
-	coverOrder         []string
-	rulesCacheID       string
-	rulesCacheWorld    models.WorldBook
-	rulesCacheLoaded   bool
+	// sharedSources is the app-wide reference library. Books cite documents by
+	// id; the text lives here once, not in every payload.
+	sharedSources     []models.LocalSourceDocument
+	sharedSourceOpen  bool
+	sharedSourceDraft models.LocalSourceDocument
+	sharedSourceStart string
+	sharedSourceEnd   string
+	sharedSourceIsNew bool
+	coverCache        map[string]ui.ImageSource
+	coverOrder        []string
+	rulesCacheID      string
+	rulesCacheWorld   models.WorldBook
+	rulesCacheLoaded  bool
 
 	corpusLibrary      int
 	newCorpusName      string
@@ -186,22 +207,27 @@ type App struct {
 	cachedMDKey       string
 	cachedMDTheme     *markdown.Theme
 
-	universeSelected string
-	skillsSelected   string
+	universeSelected   string
+	universeCreateOpen bool
+	skillsSelected     string
 
 	worldRefreshing       bool
 	worldRefreshRun       int
 	worldRefresh          string
 	worldRefreshStop      context.CancelFunc
+	characterIngestBusy   bool
+	characterIngestRun    int
+	characterIngestStop   context.CancelFunc
 	worldOverviewExpanded bool
 
 	// openRun counts project opens. A load runs its store reads on a goroutine, and
 	// its result is dropped when another open started in between.
 	openRun int
 	// pendingRoute is pushed once the book that was asked for is installed, so the
-	// writer never appears before its session exists.
-	pendingRoute string
-	readerLeftAt time.Time
+	// writer never appears before its session exists; pendingRouteSwitch says the
+	// request replaces the book already open rather than opening the first one.
+	pendingRoute       string
+	pendingRouteSwitch bool
 	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
 	// composer until the author takes it or moves on.
 	withdrawn *withdrawnTurns
@@ -217,18 +243,19 @@ type App struct {
 // MyGo has one.
 func New(st *store.Store) *App {
 	router := ui.NewRouter("/library")
-	router.Transition = ui.TransitionMatch
-	router.Animation = &springRoute
+	// The router swaps entries at once; routedPage applies the iOS push and pop
+	// motion to only the arriving page, so two layouts never cross-fade.
+	router.Transition = ui.TransitionNone
 	a := &App{
-		store:        st,
-		router:       router,
-		apiKeys:      map[string]string{},
-		coverCache:   map[string]ui.ImageSource{},
-		tagDrafts:    map[string]tagDraft{},
-		rangeDrafts:  map[string]rangeDraft{},
-		worldSection: "故事设定",
-		sidebarWidth: SidebarWidthWide,
-		previewWidth: PreviewWidth,
+		store:         st,
+		router:        router,
+		lastRoutePath: router.Path(),
+		apiKeys:       map[string]string{},
+		coverCache:    map[string]ui.ImageSource{},
+		tagDrafts:     map[string]tagDraft{},
+		rangeDrafts:   map[string]rangeDraft{},
+		worldSection:  "故事设定",
+		previewWidth:  PreviewWidth,
 	}
 	settings, err := st.LoadSettings()
 	if err != nil {
@@ -237,6 +264,7 @@ func New(st *store.Store) *App {
 	}
 	a.settings = settings
 	a.applyDefaultTheme()
+	a.ensureCredentialProfiles()
 	if len(a.settings.Skills) == 0 {
 		a.settings.Skills = DefaultSkills()
 	}
@@ -245,6 +273,11 @@ func New(st *store.Store) *App {
 		a.lastError = err.Error()
 	}
 	a.projects = projects
+	sharedSources, err := st.LoadSharedSources()
+	if err != nil {
+		a.lastError = err.Error()
+	}
+	a.sharedSources = sharedSources.Documents
 	a.rebuildBranchCounts()
 	a.purgeExpiredTrash()
 	a.initPCCoreAndDiagnostics()
@@ -302,74 +335,6 @@ func (a *App) Invalidate() {
 	}
 }
 
-type toastEntry struct {
-	id   uint64
-	text string
-	at   time.Time
-}
-
-const (
-	toastStackLimit = 3
-	toastDuration   = 3 * time.Second
-)
-
-// Toast shows a short message for three seconds, stacking up to three items.
-func (a *App) Toast(text string) {
-	if text == "" {
-		return
-	}
-	a.nextToast++
-	id := a.nextToast
-	now := time.Now()
-	// Refresh an identical active toast in place instead of duplicating it.
-	for i := range a.toasts {
-		if a.toasts[i].text == text {
-			a.toasts[i].id = id
-			a.toasts[i].at = now
-			a.Invalidate()
-			a.scheduleToastExpire(id)
-			return
-		}
-	}
-	a.toasts = append(a.toasts, toastEntry{id: id, text: text, at: now})
-	if len(a.toasts) > toastStackLimit {
-		a.toasts = a.toasts[len(a.toasts)-toastStackLimit:]
-	}
-	a.Invalidate()
-	a.scheduleToastExpire(id)
-}
-
-func (a *App) scheduleToastExpire(id uint64) {
-	time.AfterFunc(toastDuration, func() {
-		a.Update(func() {
-			for i := range a.toasts {
-				if a.toasts[i].id == id && time.Since(a.toasts[i].at) >= toastDuration {
-					a.toasts = append(a.toasts[:i], a.toasts[i+1:]...)
-					a.Invalidate()
-					return
-				}
-			}
-		})
-	})
-}
-
-func (a *App) dismissToast(id uint64) {
-	for i := range a.toasts {
-		if a.toasts[i].id == id {
-			a.toasts = append(a.toasts[:i], a.toasts[i+1:]...)
-			a.Invalidate()
-			return
-		}
-	}
-}
-
-// Error records an error for the banner.
-func (a *App) Error(text string) {
-	a.lastError = text
-	a.Invalidate()
-}
-
-// ApplyTheme maps the app setting to MyGo's window appearance.
 func (a *App) ApplyTheme() {
 	switch a.settings.Theme {
 	case models.ThemeDark:
@@ -451,14 +416,17 @@ func (a *App) View(c *ui.Context) {
 			a.toastView(c)
 		})
 	})
-	ui.Modal(c, &a.paletteOpen, func() {
+	kit.Dialog(c, &a.paletteOpen, func() {
 		a.palette(c)
 	})
-	ui.Modal(c, &a.fileDialogOpen, func() {
+	kit.Dialog(c, &a.fileDialogOpen, func() {
 		a.fileDialogView(c)
 	})
-	ui.Modal(c, &a.confirmOpen, func() {
+	kit.Dialog(c, &a.confirmOpen, func() {
 		a.confirmView(c)
+	})
+	kit.Dialog(c, &a.sharedSourceOpen, func() {
+		a.sharedSourceDialog(c)
 	})
 }
 
@@ -480,25 +448,25 @@ func (a *App) SaveAll() {
 // that is not open yet stays on the shelf rather than opening a blank page.
 func (a *App) showWriterPage() {
 	if a.session == nil {
-		a.router.Push("/library")
+		a.switchPage("/library")
 		return
 	}
-	a.router.Push("/write/" + a.session.Project.ID)
+	a.switchPage("/write/" + a.session.Project.ID)
 }
 
 // showReaderPage routes to the open book's reader, the target of Cmd+2.
 func (a *App) showReaderPage() {
 	if a.session == nil {
-		a.router.Push("/library")
+		a.switchPage("/library")
 		return
 	}
-	a.router.Push("/read/" + a.session.Project.ID)
+	a.switchPage("/read/" + a.session.Project.ID)
 }
 
 // ShowSettings routes to the settings page and loads the selected key once.
 func (a *App) ShowSettings() {
 	a.ensureAPIKeyDraft()
-	a.router.Push("/settings")
+	a.switchPage("/settings")
 }
 
 // Close stops background work and saves before the window goes.

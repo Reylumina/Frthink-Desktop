@@ -15,8 +15,8 @@ func TestAppearanceTabShowsManuscriptPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/appearance" {
-		t.Fatalf("appearance tab path = %q", a.router.Path())
+	if a.router.Path() != "/settings" || a.settingsTabState != settingsTabAppearance {
+		t.Fatalf("appearance tab = %q tab %d", a.router.Path(), a.settingsTabState)
 	}
 	for _, want := range []string{"外观与交互", "正文预览", "段落间距"} {
 		if !tt.HasText(want) {

@@ -68,44 +68,45 @@ func (a *App) library(c *ui.Context) {
 				})
 			})
 
-			if a.showTrash {
-				scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0)).Children(func() {
-					a.trashGrid(c, projects)
-				})
-				return
-			}
-			if len(projects) == 0 {
-				a.libraryEmpty(c)
-				return
-			}
-			if len(projects) > 2 || strings.TrimSpace(a.librarySearch) != "" {
-				ui.Row(c).FillWidth().Shrink(0).Gap(Space2).AlignItems(ui.Center).Children(func() {
-					kit.SearchField(c, &a.librarySearch, "搜索书名或简介…").Width(280)
-					if strings.TrimSpace(a.librarySearch) != "" {
-						if quietButton(c, "清除").Clicked() {
-							a.librarySearch = ""
+			ui.Column(c).Key(fmt.Sprintf("library-view:%t", a.showTrash)).FillWidth().Grow(1).MinHeight(0).
+				Gap(Space5).Transition(motionTabSwap).Children(func() {
+				if a.showTrash {
+					ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0).Children(func() {
+						a.trashGrid(c, projects)
+					})
+					return
+				}
+				if len(projects) == 0 {
+					a.libraryEmpty(c)
+					return
+				}
+				if len(projects) > 2 || strings.TrimSpace(a.librarySearch) != "" {
+					ui.Row(c).FillWidth().Shrink(0).Gap(Space2).AlignItems(ui.Center).Children(func() {
+						kit.SearchField(c, &a.librarySearch, "搜索书名或简介…").Width(280)
+						if strings.TrimSpace(a.librarySearch) != "" {
+							if quietButton(c, "清除").Clicked() {
+								a.librarySearch = ""
+							}
 						}
-					}
-				})
-			}
-			filtered := filterShelfProjects(projects, a.librarySearch)
-			if len(filtered) == 0 {
-				ui.Column(c).FillWidth().Padding(Space8, 0).Gap(Space2).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "没有匹配的书项目").FontSize(TypeUISize).FontWeight(600)
-					ui.Text(c, "换个关键词试试，或清除筛选。").FontSize(TypeSmallSize).TextColor(p.InkMuted)
-				})
-				return
-			}
-			if strings.TrimSpace(a.librarySearch) == "" && len(filtered) > 0 {
-				a.shelfHeroCard(c, filtered[0], p)
-			}
-			ruledSectionHead(c, "全部书目", fmt.Sprintf("%d 本", len(filtered)), nil)
-			a.shelfGrid(c, filtered)
+					})
+				}
+				filtered := filterShelfProjects(projects, a.librarySearch)
+				if len(filtered) == 0 {
+					ui.Column(c).FillWidth().Padding(Space8, 0).Gap(Space2).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "没有匹配的书项目").FontSize(TypeUISize).FontWeight(600)
+						ui.Text(c, "换个关键词试试，或清除筛选。").FontSize(TypeSmallSize).TextColor(p.InkMuted)
+					})
+					return
+				}
+				if strings.TrimSpace(a.librarySearch) == "" && len(filtered) > 0 {
+					a.shelfHeroCard(c, filtered[0], p)
+				}
+				ruledSectionHead(c, "全部书目", fmt.Sprintf("%d 本", len(filtered)), nil)
+				a.shelfGrid(c, filtered)
+			})
 		})
 	})
-	ui.Modal(c, &a.bookInfoOpen, func() {
-		a.bookInfoDialog(c)
-	})
+	a.bookInfoDialog(c)
 }
 
 // shelfRow is how many cards fit side by side in the shelf: never one in a wide
@@ -139,7 +140,7 @@ func (a *App) shelfGrid(c *ui.Context, projects []models.Project) {
 	if firstRow > lastRow {
 		firstRow = lastRow
 	}
-	scrollFade(ui.Scroll(c).TrackScroll(&a.shelfScroll).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0)).Children(func() {
+	ui.Scroll(c).TrackScroll(&a.shelfScroll).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Children(func() {
 			if firstRow > 0 {
 				ui.Box(c).Height(float32(firstRow) * approxRowHeight)
@@ -188,7 +189,7 @@ func (a *App) libraryContextMenu(target ui.Element, project models.Project) {
 			a.openProjectTo(project, "/read/"+project.ID)
 		}
 		if m.Item("分支").Chosen() {
-			a.router.Push("/branches/" + project.ID)
+			a.pushPage("/branches/" + project.ID)
 		}
 		if m.Item("编辑信息").Chosen() {
 			a.beginBookInfo(project)
@@ -197,8 +198,11 @@ func (a *App) libraryContextMenu(target ui.Element, project models.Project) {
 		// Two ways of taking the book away, grouped because they are file-level
 		// operations on a book the author has not opened.
 		m.Submenu("导出", func(m *ui.Menu) {
-			if m.Item("书项目存档").Chosen() {
-				a.exportProjectArchive(project)
+			if m.Item("书项目 JSON").Chosen() {
+				a.exportProject(project)
+			}
+			if m.Item("兼容存档 (.frthink)").Chosen() {
+				a.exportProjectCompat(project)
 			}
 			if m.Item("正文 Markdown").Chosen() {
 				a.exportProjectBody(project)
@@ -273,12 +277,7 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 	p := deskPalette(t)
 	card := clickableBase(c).Key(project.ID).Label(project.Title).Width(shelfCardWidth).
 		Padding(Space3).Gap(Space3).Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).
-		InsetShadow(0, 1, 0, 0, p.Rim).Transition(ui.ElementTransition{
-		Animation: motionSurface.Animation,
-		Colors:    true,
-		Shadows:   true,
-		Position:  true,
-	})
+		InsetShadow(0, 1, 0, 0, p.Rim).Transition(motionSurface)
 	if !t.Dark {
 		dy, blur, shadow := elevation(p, 1)
 		card.Shadow(0, dy, blur, 0, shadow)
@@ -286,7 +285,7 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 	a.libraryContextMenu(card, project)
 	hovered := card.Hovered()
 	if hovered {
-		card.BorderColor(p.Edge).Translate(0, -2)
+		card.BorderColor(p.Edge)
 		if !t.Dark {
 			dy2, blur2, shadow2 := elevation(p, 2)
 			card.Shadow(0, dy2, blur2, 0, shadow2)

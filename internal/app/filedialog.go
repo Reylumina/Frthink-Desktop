@@ -24,6 +24,12 @@ func (a *App) showSaveFile(title, defaultName string, exts []string, accept func
 	a.showFileDialog(title, "save", defaultName, exts, accept)
 }
 
+// showOpenFolder uses the in-window picker; the native open dialog selects
+// files, not folders.
+func (a *App) showOpenFolder(title string, accept func(string)) {
+	a.openInWindowFileDialog(title, "dir", a.lastFileDir, "", nil, accept)
+}
+
 func (a *App) showFileDialog(title, mode, defaultName string, exts []string, accept func(string)) {
 	dir := a.lastFileDir
 	if a.window != nil {
@@ -67,8 +73,11 @@ func (a *App) openInWindowFileDialog(title, mode, dir, defaultName string, exts 
 }
 
 func fileDialogMode(mode string) filedialog.Mode {
-	if mode == "save" {
+	switch mode {
+	case "save":
 		return filedialog.ModeSave
+	case "dir":
+		return filedialog.ModeDir
 	}
 	return filedialog.ModeOpen
 }
@@ -101,7 +110,11 @@ func (a *App) fileDialogView(c *ui.Context) {
 	case result.Accepted:
 		accept := a.fileDialog.accept
 		a.fileDialogOpen = false
-		a.lastFileDir = filepath.Dir(result.Path)
+		if info, err := os.Stat(result.Path); err == nil && info.IsDir() {
+			a.lastFileDir = result.Path
+		} else {
+			a.lastFileDir = filepath.Dir(result.Path)
+		}
 		if accept != nil {
 			accept(result.Path)
 		}

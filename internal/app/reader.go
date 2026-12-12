@@ -112,7 +112,7 @@ func (a *App) readerToolbar(c *ui.Context, s *Session, top int, id string) {
 			if quietButton(c, "翻译").Clicked() {
 				s.Payload.ReaderOffset = top
 				s.SaveNow(a)
-				a.router.Push("/translate/" + id)
+				a.pushPage("/translate/" + id)
 			}
 			if quietButton(c, "返回创作").Clicked() {
 				s.Payload.ReaderOffset = top
@@ -356,7 +356,7 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 			})
 			return
 		}
-		scrollFade(ui.List(c, &s.ReaderChapterList, len(s.Payload.Chapters), func(i int) {
+		ui.List(c, &s.ReaderChapterList, len(s.Payload.Chapters), func(i int) {
 			chapter := s.Payload.Chapters[i]
 			current := currentChapter != nil && currentChapter.ID == chapter.ID
 			row := clickableBase(c).Label(chapter.Title).FillWidth().Padding(Space1, Space2).
@@ -378,7 +378,7 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 			if row.Clicked() {
 				s.JumpReaderChapter(chapter)
 			}
-		}).Scrollbars(false).Grow(1))
+		}).Scrollbars(false).Grow(1)
 	})
 }
 
@@ -403,12 +403,12 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 				ui.Text(c, "先在翻译工作台分段并翻译，即可在此沉浸阅读译文。").
 					FontSize(TypeSmallSize).TextColor(p.InkMuted)
 				if primaryButton(c, "前往翻译工作台").Clicked() {
-					a.router.Push("/translate/" + s.Project.ID)
+					a.pushPage("/translate/" + s.Project.ID)
 				}
 			})
 			return
 		}
-		scrollFade(ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1)).Children(func() {
+		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
 			ui.Column(c).Width(a.readerTextWidth(c, narrow)).AlignSelf(ui.Center).
 				Padding(Space6, 0).Gap(float32(a.settings.EffectiveReaderParagraphGap())).Children(func() {
 				for _, paragraph := range translated {
@@ -429,7 +429,7 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 	}
 	s.ReaderList.Key = func(i int) any { return s.ReaderParagraphs[i].UTF16 }
 	s.ReaderList.Label = func(i int) string { return preview(s.ReaderParagraphs[i].Text, 40) }
-	list := ui.List(c, &s.ReaderList, len(s.ReaderParagraphs), func(i int) {
+	ui.List(c, &s.ReaderList, len(s.ReaderParagraphs), func(i int) {
 		paragraph := s.ReaderParagraphs[i]
 		currentMatch := len(s.ReaderMatches) > 0 && s.ReaderMatch < len(s.ReaderMatches) && s.ReaderMatches[s.ReaderMatch] == i
 		ui.Row(c).Justify(ui.Center).Padding(0, 0, float32(a.settings.EffectiveReaderParagraphGap()), 0).Children(func() {
@@ -458,7 +458,6 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 			})
 		})
 	}).Scrollbars(false).Padding(Space4, 0, Space8, 0).Grow(1)
-	scrollFade(list)
 }
 
 func (a *App) readerTextWidth(c *ui.Context, narrow bool) float32 {

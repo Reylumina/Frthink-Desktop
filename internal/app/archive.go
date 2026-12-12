@@ -11,10 +11,14 @@ import (
 	"frthink/internal/core/store"
 )
 
-// ExportCurrentProject asks for a destination and writes a .frthink file.
-// The dialog and the save both run on the UI thread; a book is small enough
-// that moving it to a goroutine would add races for little gain.
-func (a *App) ExportCurrentProject() {
+// ExportCurrentProject asks for a destination and writes a JSON file.
+func (a *App) ExportCurrentProject() { a.exportCurrentProjectAs(false) }
+
+// ExportCurrentProjectCompat writes the gzip+base64 envelope the iOS and
+// Android clients open.
+func (a *App) ExportCurrentProjectCompat() { a.exportCurrentProjectAs(true) }
+
+func (a *App) exportCurrentProjectAs(compat bool) {
 	s := a.session
 	if s == nil {
 		a.Toast("书架里还没有书项目")
@@ -39,7 +43,13 @@ func (a *App) ExportCurrentProject() {
 		a.Error("读取正文分页失败：" + err.Error())
 		return
 	}
-	data, err := frarchive.Export(
+	export := frarchive.ExportProjectJSON
+	ext := "json"
+	if compat {
+		export = frarchive.ExportProjectEnvelope
+		ext = frarchive.FileExtension
+	}
+	data, err := export(
 		s.Project,
 		s.Payload,
 		a.settings.EnabledUniverseEntries(s.Payload.EnabledUniverseEntryIDs),
@@ -52,7 +62,7 @@ func (a *App) ExportCurrentProject() {
 		a.Error("导出失败：" + err.Error())
 		return
 	}
-	a.showSaveFile("导出书项目", safeFileName(s.Project.Title)+".frthink", []string{"frthink"}, func(path string) {
+	a.showSaveFile("导出书项目", projectExportName(s.Project.Title, ext), []string{ext}, func(path string) {
 		go func() {
 			err := os.WriteFile(path, data, 0o600)
 			a.runOnUI(func() {
@@ -60,7 +70,11 @@ func (a *App) ExportCurrentProject() {
 					a.Error("写入存档失败：" + err.Error())
 					return
 				}
-				a.Toast("书项目存档已导出：" + filepath.Base(path))
+				if compat {
+					a.Toast("兼容存档已导出")
+				} else {
+					a.Toast("书项目 JSON 已导出：" + filepath.Base(path))
+				}
 			})
 		}()
 	})
@@ -90,9 +104,9 @@ func ensurePayloadBodyIn(st *store.Store, payload *models.ProjectPayload, projec
 	return nil
 }
 
-// ImportArchive asks for a .frthink file and adds every book it contains.
+// ImportArchive asks for a JSON file and adds every book it contains.
 func (a *App) ImportArchive() {
-	a.showOpenFile("导入书项目存档", []string{"frthink"}, func(path string) {
+	a.showOpenFile("导入书项目存档", []string{"json", frarchive.FileExtension}, func(path string) {
 		a.Toast("正在导入书项目存档…")
 		ownerID := a.settings.OwnerID
 		go func() {

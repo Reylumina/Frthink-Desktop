@@ -155,6 +155,17 @@ func chatRailBand(n int, height float32) float32 {
 // accent capsule glide smoothly along the rail between turns.
 type chatRailActiveMatch struct{}
 
+// railAnchorMotion glides the capsule between turns: Position and Size take
+// part because it is matched geometry, travelling and resizing to the row it
+// marks.
+var railAnchorMotion = ui.ElementTransition{
+	Animation: &springSheet,
+	Match:     chatRailActiveMatch{},
+	Colors:    true,
+	Position:  true,
+	Size:      true,
+}
+
 // chatRailActive reports the node whose turn the viewport is reading. While an
 // anchor jump is in flight, it locks onto the destination turn so the active
 // capsule glides straight to the target instead of flickering across midway turns.
@@ -193,7 +204,7 @@ func (a *App) chatRailEstimateY(s *Session, row int, maxY, viewH float32) float3
 		switch {
 		case msg.Role == models.RoleUser:
 			h = 64.0 + math.Ceil(runes/28.0)*22.0
-		case !a.chatReplyOpen[msg.ID] && !(s.Streaming && s.StreamingMessageID == msg.ID):
+		case !a.chatReplyOpen[msg.ID] && (!s.Streaming || s.StreamingMessageID != msg.ID):
 			// Collapsed assistant cards have a compact, bounded height.
 			h = 108.0
 		default:
@@ -266,8 +277,7 @@ func (a *App) chatRailAdvance(c *ui.Context, s *Session) {
 		// reveal() drives a wheel glide, which ScrollState.Scrolling does not
 		// report. Once the offset holds still for two frames, give the row
 		// back the list's top padding: ScrollStart lines it up with the
-		// container edge and would otherwise clip its first line under the
-		// scroll fade.
+		// container edge and would otherwise clip its first line.
 		now := c.Now()
 		if math.Abs(float64(s.ChatScroll.Y-a.rail.stillY)) >= 0.5 {
 			a.rail.stillY = s.ChatScroll.Y
@@ -343,13 +353,7 @@ func (a *App) chatRailNode(c *ui.Context, s *Session, p palette, turns []chatTur
 				color = p.AccentHover
 			}
 			pill := ui.Box(c).Key("rail-active-pill").Size(4, 16).Radius(2).
-				Background(color).Transition(ui.ElementTransition{
-				Animation: &springSheet,
-				Match:     chatRailActiveMatch{},
-				Colors:    true,
-				Position:  true,
-				Size:      true,
-			})
+				Background(color).Transition(railAnchorMotion)
 			if pressed {
 				pill.Scale(0.88, 0.88)
 			}

@@ -1,11 +1,7 @@
 package archive
 
 import (
-	"bytes"
-	"compress/gzip"
-	"encoding/base64"
 	"encoding/json"
-	"io"
 	"os"
 	"strings"
 	"testing"
@@ -50,49 +46,34 @@ func sampleProject(t *testing.T) (models.Project, models.ProjectPayload, []model
 	return project, payload, universe
 }
 
-func TestExportEnvelope(t *testing.T) {
+func TestExportWritesReadableJSON(t *testing.T) {
 	project, payload, universe := sampleProject(t)
-	data, err := Export(project, payload, universe, "Hello.", []models.TranslationSegment{models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")}, nil, nil)
+	data, err := ExportProjectJSON(project, payload, universe, "Hello.", []models.TranslationSegment{models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var envelope Envelope
-	if err := json.Unmarshal(data, &envelope); err != nil {
+	var doc Payload
+	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if envelope.Format != ProjectFormat || envelope.Version != EnvelopeVersion {
-		t.Fatalf("envelope = %+v", envelope)
+	if doc.FormatVersion != PayloadVersion || len(doc.Projects) != 1 {
+		t.Fatalf("document = %+v", doc)
 	}
-	compressed, err := base64.StdEncoding.DecodeString(envelope.Payload)
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(string(data), "authoritativeBody") {
+		t.Fatalf("payload lost the body key: %s", data)
 	}
-	reader, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(string(data), `"content": "共享设定"`) {
+		t.Fatalf("universe entry lost the Android content key: %s", data)
 	}
-	plain, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reader.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(plain), "authoritativeBody") {
-		t.Fatalf("inner payload = %s", plain)
-	}
-	if !strings.Contains(string(plain), `"content":"共享设定"`) {
-		t.Fatalf("universe entry lost the Android content key: %s", plain)
-	}
-	if !strings.Contains(string(plain), `"index":0`) || !strings.Contains(string(plain), `"text":"你好。"`) {
-		t.Fatalf("translation lost the Android index/text keys: %s", plain)
+	if !strings.Contains(string(data), `"index": 0`) || !strings.Contains(string(data), `"text": "你好。"`) {
+		t.Fatalf("translation lost the Android index/text keys: %s", data)
 	}
 }
 
 func TestRoundTrip(t *testing.T) {
 	project, payload, universe := sampleProject(t)
 	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")
-	data, err := Export(project, payload, universe, "Hello.", []models.TranslationSegment{translation}, json.RawMessage(`{"atNodeID":"n1"}`), json.RawMessage(`{"rootNodeID":"root"}`))
+	data, err := ExportProjectJSON(project, payload, universe, "Hello.", []models.TranslationSegment{translation}, json.RawMessage(`{"atNodeID":"n1"}`), json.RawMessage(`{"rootNodeID":"root"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,25 +118,20 @@ func TestRoundTrip(t *testing.T) {
 	if got.SourceText != "Hello." || len(got.Translations) != 1 || got.Translations[0].Payload != "你好。" {
 		t.Fatalf("translation workspace = %q, %+v", got.SourceText, got.Translations)
 	}
-	if !strings.Contains(string(got.Narrative), `"atNodeID":"n1"`) {
+	if !strings.Contains(string(got.Narrative), `"atNodeID": "n1"`) {
 		t.Fatalf("narrative = %s", got.Narrative)
 	}
-	if !strings.Contains(string(got.StoryGraph), `"rootNodeID":"root"`) {
+	if !strings.Contains(string(got.StoryGraph), `"rootNodeID": "root"`) {
 		t.Fatalf("story graph = %s", got.StoryGraph)
 	}
 }
 
-func TestParseRejectsUnknownVersion(t *testing.T) {
-	data := []byte(`{"format":"writing-workspace-backup","version":9,"compression":"gzip+base64","payload":""}`)
-	if _, err := Parse(data); err == nil {
-		t.Fatal("expected an error")
+func TestParseRejectsBrokenJSON(t *testing.T) {
+	if _, err := Parse([]byte("not an archive")); err == nil {
+		t.Fatal("broken JSON was accepted")
 	}
-}
-
-func TestParseRejectsBadCompression(t *testing.T) {
-	data := []byte(`{"format":"writing-workspace-backup","version":1,"compression":"zip","payload":""}`)
-	if _, err := Parse(data); err == nil {
-		t.Fatal("expected an error")
+	if _, err := Parse([]byte(`{"formatVersion":9,"projects":[]}`)); err == nil {
+		t.Fatal("a newer payload version was accepted")
 	}
 }
 
@@ -165,7 +141,7 @@ func TestParseRejectsBadCompression(t *testing.T) {
 func TestRealFixture(t *testing.T) {
 	path := os.Getenv("FRTHINK_ARCHIVE_FIXTURE")
 	if path == "" {
-		t.Skip("set FRTHINK_ARCHIVE_FIXTURE to an iOS .frthink export")
+		t.Skip("set FRTHINK_ARCHIVE_FIXTURE to an iOS JSON export")
 	}
 	backups, err := ReadFile(path)
 	if err != nil {

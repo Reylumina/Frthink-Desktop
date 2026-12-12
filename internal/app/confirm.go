@@ -19,7 +19,7 @@ func (a *App) askConfirm(title, message string, destructive bool, accept func())
 
 func (a *App) confirmView(c *ui.Context) {
 	p := deskPalette(c.Theme())
-	kit.ModalShell(c, 420, func() {
+	kit.ModalShell(c, &a.confirmOpen, 420, func() {
 		ui.Text(c, a.confirmTitle).FontSize(TypeHeadingSize).FontWeight(600)
 		ui.Text(c, a.confirmMessage).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
 			TextColor(p.InkMuted).MaxLines(4)

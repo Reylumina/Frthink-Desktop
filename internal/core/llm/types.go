@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"frthink/internal/core/models"
 )
@@ -109,6 +110,7 @@ const (
 	ErrHTTP          ErrorKind = "http"
 	ErrDecoding      ErrorKind = "decoding"
 	ErrCancelled     ErrorKind = "canceled"
+	ErrTimeout       ErrorKind = "timeout"
 	ErrEmptyResponse ErrorKind = "emptyResponse"
 	ErrTruncated     ErrorKind = "truncated"
 	ErrStream        ErrorKind = "streamError"
@@ -141,6 +143,8 @@ func (e *Error) Error() string {
 		return "响应解析失败：" + e.Detail
 	case ErrCancelled:
 		return "已取消。"
+	case ErrTimeout:
+		return "请求超时，请检查网络，或缩短单次输出上限后重试。"
 	case ErrEmptyResponse:
 		if e.Detail == "" {
 			return "模型返回了空响应，请检查模型兼容性或切换流式模式。"
@@ -160,7 +164,7 @@ func IsCancelled(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return true
 	}
 	var apiErr *Error
@@ -184,7 +188,7 @@ func (r Request) JSONBody(isDeepSeek bool, kind models.ProviderKind, providerLev
 		"messages": serialized,
 		"stream":   r.Stream,
 	}
-	if r.Stream && !isDeepSeek && r.SendStreamOptions && kind != models.ProviderOpenCodeGo {
+	if r.Stream && r.SendStreamOptions && kind != models.ProviderOpenCodeGo {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
 
@@ -220,8 +224,25 @@ func (r Request) JSONBody(isDeepSeek bool, kind models.ProviderKind, providerLev
 		}
 	}
 
-	body["max_tokens"] = r.MaxTokens
+	// OpenAI's reasoning families reject max_tokens and take the newer name.
+	limitField := "max_tokens"
+	if usesMaxCompletionTokens(r.Model) {
+		limitField = "max_completion_tokens"
+	}
+	body[limitField] = r.MaxTokens
 	return json.Marshal(body)
+}
+
+// usesMaxCompletionTokens reports the models whose Chat Completions endpoint
+// replaced max_tokens with max_completion_tokens.
+func usesMaxCompletionTokens(model string) bool {
+	name := strings.ToLower(strings.TrimSpace(model))
+	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5", "gpt-6"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func serializeMessage(message models.LLMMessage, dialect models.ReasoningDialect) map[string]any {

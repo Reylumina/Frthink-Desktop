@@ -3,9 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -27,7 +25,10 @@ func (c *Anthropic) send(ctx context.Context, request Request) (*anthropicRespon
 		return nil, "", normalizeError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := readCompletionBody(resp.Body)
+	if err != nil {
+		return nil, "", err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, string(data), &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
 	}
@@ -44,6 +45,10 @@ func (c *Anthropic) send(ctx context.Context, request Request) (*anthropicRespon
 // Complete returns one non-streaming reply with think tags removed.
 func (c *Anthropic) Complete(ctx context.Context, request Request) (string, error) {
 	response, raw, err := c.send(ctx, request)
+	if err != nil && !request.OmitThinking && anthropicThinkingRejected(err) {
+		request.OmitThinking = true
+		response, raw, err = c.send(ctx, request)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -139,17 +144,12 @@ func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResu
 // CompleteToolCall returns tool_use blocks from one non-streaming reply.
 func (c *Anthropic) CompleteToolCall(ctx context.Context, request Request) ([]models.LLMToolCall, error) {
 	response, raw, err := c.send(ctx, request)
+	if err != nil && !request.OmitThinking && anthropicThinkingRejected(err) {
+		request.OmitThinking = true
+		response, raw, err = c.send(ctx, request)
+	}
 	if err != nil {
-		var apiErr *Error
-		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && apiErr.Status == 400 &&
-			!request.OmitThinking && strings.Contains(strings.ToLower(apiErr.Body), "thinking") {
-			retry := request
-			retry.OmitThinking = true
-			response, raw, err = c.send(ctx, retry)
-		}
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	if request.FailOnLength && response.StopReason == "max_tokens" {
 		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=max_tokens"}
@@ -164,6 +164,17 @@ func (c *Anthropic) CompleteToolCall(ctx context.Context, request Request) ([]mo
 			args = "{}"
 		}
 		calls = append(calls, models.LLMToolCall{ID: block.ID, FunctionName: block.Name, Arguments: args})
+	}
+	if c.onUsage != nil {
+		var promptTokens, completionTokens *int
+		if response.Usage != nil {
+			promptTokens = intPtrIfPositive(response.Usage.prompt())
+			completionTokens = intPtrIfPositive(response.Usage.completion())
+		}
+		total := ResolveUsage(promptTokens, completionTokens, nil, request, "", "", calls, true)
+		if total > 0 {
+			c.onUsage(total)
+		}
 	}
 	if len(calls) == 0 {
 		return nil, &Error{Kind: ErrEmptyResponse, Detail: "Anthropic 未返回 tool_use 块：" + clip(raw)}

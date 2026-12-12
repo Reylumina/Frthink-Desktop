@@ -191,9 +191,10 @@ func TestResponsesFallback(t *testing.T) {
 	req := NewRequest("grok-4", []models.LLMMessage{{Role: "user", Content: "hi"}})
 	var out strings.Builder
 	for ev := range client.Stream(context.Background(), req) {
-		if ev.Type == EventDelta {
+		switch ev.Type {
+		case EventDelta:
 			out.WriteString(ev.Text)
-		} else if ev.Type == EventError {
+		case EventError:
 			t.Fatalf("unexpected error: %v", ev.Err)
 		}
 	}

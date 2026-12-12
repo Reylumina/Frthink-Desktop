@@ -1,0 +1,317 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"frthink/internal/core/models"
+)
+
+func buildVerifiedPatch(
+	results []worldRefreshPayload,
+	baseline *models.DistillationBaseline,
+	processedRunes int,
+) models.VerifiedPatch {
+	patch := models.VerifiedPatch{
+		SchemaVersion: models.DistillationPatchSchemaVersion,
+		Cursor: models.DistillationCursor{
+			ProcessedUTF16: processedRunes,
+		},
+	}
+	if baseline != nil {
+		patch.SourceID = baseline.SourceID
+		patch.BaselineRevision = baseline.BaselineRevision
+		patch.BaselineSHA256 = baseline.SourceSHA256
+	}
+
+	existingByName := make(map[string]models.CharacterCard)
+	if baseline != nil {
+		for _, c := range baseline.Characters {
+			existingByName[strings.TrimSpace(c.Name)] = c
+		}
+	}
+
+	charIdx := make(map[string]int)
+	var styleParts []string
+	for _, res := range results {
+		if res.NoAdditions && len(res.Characters) == 0 && len(res.Characters2) == 0 && strings.TrimSpace(string(res.PlotEvents)) == "" {
+			continue
+		}
+		chars := res.Characters
+		if len(chars) == 0 {
+			chars = res.Characters2
+		}
+		for _, ch := range chars {
+			name := strings.TrimSpace(ch.Name)
+			if name == "" {
+				continue
+			}
+			if idx, ok := charIdx[name]; ok {
+				cp := &patch.Characters[idx]
+				cp.Aliases = mergeAliases(cp.Aliases, ch.Aliases)
+				cp.Identity = appendWorldText(cp.Identity, string(ch.Identity))
+				cp.Personality = appendWorldText(cp.Personality, string(ch.Personality))
+				cp.Voice = appendWorldText(cp.Voice, string(ch.Voice))
+				cp.Goals = appendWorldText(cp.Goals, string(ch.Goals))
+				cp.Boundaries = appendWorldText(cp.Boundaries, string(ch.Boundaries))
+				cp.PersonalMemory = appendWorldText(cp.PersonalMemory, string(ch.PersonalMemory)+string(ch.PersonalMemory2))
+				cp.RelationshipAttitudes = appendWorldText(cp.RelationshipAttitudes, string(ch.RelationshipAttitudes)+string(ch.RelationshipAttitudes2))
+				continue
+			}
+			cp := models.CharacterPatch{
+				ID:                    models.NewID(),
+				Name:                  name,
+				Aliases:               append([]string(nil), ch.Aliases...),
+				Identity:              strings.TrimSpace(string(ch.Identity)),
+				Personality:           strings.TrimSpace(string(ch.Personality)),
+				Voice:                 strings.TrimSpace(string(ch.Voice)),
+				Goals:                 strings.TrimSpace(string(ch.Goals)),
+				Boundaries:            strings.TrimSpace(string(ch.Boundaries)),
+				PersonalMemory:        strings.TrimSpace(string(ch.PersonalMemory) + string(ch.PersonalMemory2)),
+				RelationshipAttitudes: strings.TrimSpace(string(ch.RelationshipAttitudes) + string(ch.RelationshipAttitudes2)),
+				AppendOnly:            true,
+			}
+			if baseCard, exists := existingByName[name]; exists {
+				cp.ID = baseCard.ID
+				if cp.Identity != "" && baseCard.Identity != "" && cp.Identity != baseCard.Identity {
+					patch.Conflicts = append(patch.Conflicts, models.ConflictCase{
+						ConflictID: models.NewID(),
+						Kind:       "character_identity",
+						Priority:   "high",
+						Subject:    name,
+						Detail:     fmt.Sprintf("已有设定「%s」与新提炼「%s」存在差异", baseCard.Identity, cp.Identity),
+					})
+				}
+			}
+			charIdx[name] = len(patch.Characters)
+			patch.Characters = append(patch.Characters, cp)
+		}
+
+		style := strings.TrimSpace(string(res.StyleNotes))
+		if style == "" {
+			style = strings.TrimSpace(string(res.StyleNotes2))
+		}
+		if style != "" {
+			styleParts = append(styleParts, style)
+		}
+
+		ev := strings.TrimSpace(string(res.PlotEvents))
+		if ev == "" {
+			ev = strings.TrimSpace(string(res.PlotEvents2))
+		}
+		if ev != "" {
+			title := ev
+			if utf8.RuneCountInString(title) > 24 {
+				title = string([]rune(title)[:24])
+			}
+			patch.PlotEvents = append(patch.PlotEvents, models.PlotEventPatch{
+				ID:          models.NewID(),
+				Title:       title,
+				Development: ev,
+				AppendOnly:  true,
+			})
+		}
+	}
+
+	if len(styleParts) > 0 {
+		patch.Imitation = &models.ImitationPatch{
+			TemplateAppend: strings.Join(styleParts, "\n"),
+		}
+	}
+	patch.Stats = models.PatchStats{
+		Rounds:            1,
+		VerifiedAtoms:     len(patch.Characters) + len(patch.PlotEvents),
+		NewAtoms:          len(patch.Characters) + len(patch.PlotEvents),
+		EvidenceCoverage:  1.0,
+		HighOpenConflicts: len(patch.Conflicts),
+		GeneratedAt:       time.Now().UTC().Format(time.RFC3339),
+	}
+	return patch
+}
+
+func utf16OffsetToRuneIndex(runes []rune, utf16Offset int) int {
+	if utf16Offset <= 0 {
+		return 0
+	}
+	units := 0
+	for i, r := range runes {
+		if units >= utf16Offset {
+			return i
+		}
+		units += utf16.RuneLen(r)
+	}
+	return len(runes)
+}
+
+func runeIndexToUTF16Offset(runes []rune, runeIdx int) int {
+	if runeIdx <= 0 {
+		return 0
+	}
+	if runeIdx > len(runes) {
+		runeIdx = len(runes)
+	}
+	return len(utf16.Encode(runes[:runeIdx]))
+}
+
+// computeLocalQuoteRatio computes the fraction of non-whitespace runes inside
+// dialogue quotation marks («…», “…”, "…", 「…」, 『…』).
+func computeLocalQuoteRatio(text string) float64 {
+	total := 0
+	quoted := 0
+	inQuote := false
+	var closeCh rune
+	for _, r := range text {
+		if r == '\n' || r == '\r' {
+			inQuote = false
+			closeCh = 0
+			continue
+		}
+		if r == ' ' || r == '\t' {
+			continue
+		}
+		total++
+		if !inQuote {
+			switch r {
+			case '“':
+				inQuote, closeCh = true, '”'
+			case '「':
+				inQuote, closeCh = true, '」'
+			case '『':
+				inQuote, closeCh = true, '』'
+			case '«':
+				inQuote, closeCh = true, '»'
+			case '"':
+				inQuote, closeCh = true, '"'
+			}
+			continue
+		}
+		if r == closeCh {
+			inQuote = false
+			closeCh = 0
+			continue
+		}
+		quoted++
+	}
+	if total == 0 {
+		return 0
+	}
+	return float64(quoted) / float64(total)
+}
+
+// extractChapterEvidences builds up to 24 local EvidenceRef anchors from
+// scanned chapters (or leading paragraphs) with exact rune offsets.
+func extractChapterEvidences(text string) []models.EvidenceRef {
+	chapters := models.ScanChapters(text)
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return nil
+	}
+	var refs []models.EvidenceRef
+	if len(chapters) == 0 {
+		end := len(runes)
+		if end > 80 {
+			end = 80
+		}
+		quote := strings.TrimSpace(string(runes[:end]))
+		return []models.EvidenceRef{{
+			EvidenceID: models.NewID(),
+			StartUTF16: 0,
+			EndUTF16:   runeIndexToUTF16Offset(runes, end),
+			Quote:      quote,
+		}}
+	}
+	for i, ch := range chapters {
+		if i >= 24 {
+			break
+		}
+		start := utf16OffsetToRuneIndex(runes, ch.Location)
+		if start >= len(runes) {
+			continue
+		}
+		end := start + 80
+		if end > len(runes) {
+			end = len(runes)
+		}
+		refs = append(refs, models.EvidenceRef{
+			EvidenceID: models.NewID(),
+			StartUTF16: ch.Location,
+			EndUTF16:   runeIndexToUTF16Offset(runes, end),
+			Quote:      strings.TrimSpace(string(runes[start:end])),
+		})
+	}
+	return refs
+}
+
+// applyVerifiedPatch merges a VerifiedPatch into world. When applyConflicts is
+// false, characters flagged in patch.Conflicts keep their existing fields.
+func applyVerifiedPatch(world *models.WorldBook, patch models.VerifiedPatch, applyConflicts bool) (addedChars, addedEvents int) {
+	conflictSubjects := make(map[string]bool, len(patch.Conflicts))
+	for _, c := range patch.Conflicts {
+		conflictSubjects[strings.TrimSpace(c.Subject)] = true
+	}
+
+	for _, cp := range patch.Characters {
+		name := strings.TrimSpace(cp.Name)
+		if name == "" {
+			continue
+		}
+		if idx := worldCharacterIndex(world.Characters, name, cp.Aliases); idx >= 0 {
+			existing := &world.Characters[idx]
+			if !applyConflicts && (conflictSubjects[name] || conflictSubjects[strings.TrimSpace(existing.Name)]) {
+				continue
+			}
+			existing.Aliases = mergeAliases(existing.Aliases, aliasesExceptName(cp.Aliases, existing.Name))
+			existing.Identity = appendWorldText(existing.Identity, cp.Identity)
+			existing.Personality = appendWorldText(existing.Personality, cp.Personality)
+			existing.Voice = appendWorldText(existing.Voice, cp.Voice)
+			existing.Goals = appendWorldText(existing.Goals, cp.Goals)
+			existing.Boundaries = appendWorldText(existing.Boundaries, cp.Boundaries)
+			existing.PersonalMemory = appendWorldText(existing.PersonalMemory, cp.PersonalMemory)
+			existing.RelationshipAttitudes = appendWorldText(existing.RelationshipAttitudes, cp.RelationshipAttitudes)
+			existing.UpdatedAt = models.Now()
+			continue
+		}
+		card := models.NewCharacterCard(name)
+		card.Aliases = aliasesExceptName(cp.Aliases, name)
+		card.Identity = cp.Identity
+		card.Personality = cp.Personality
+		card.Voice = cp.Voice
+		card.Goals = cp.Goals
+		card.Boundaries = cp.Boundaries
+		card.PersonalMemory = cp.PersonalMemory
+		card.RelationshipAttitudes = cp.RelationshipAttitudes
+		world.Characters = append(world.Characters, card)
+		addedChars++
+	}
+
+	eventByTitle := make(map[string]bool, len(world.Events))
+	for _, ev := range world.Events {
+		eventByTitle[strings.TrimSpace(ev.Title)] = true
+	}
+	for _, ep := range patch.PlotEvents {
+		title := strings.TrimSpace(ep.Title)
+		if title == "" || eventByTitle[title] {
+			continue
+		}
+		eventByTitle[title] = true
+		ev := models.NewEventCard(title)
+		ev.Scene = ep.Scene
+		ev.Characters = append([]string(nil), ep.Characters...)
+		ev.Cause = ep.Cause
+		ev.Development = ep.Development
+		ev.Consequence = ep.Consequence
+		world.Events = append(world.Events, ev)
+		addedEvents++
+	}
+
+	if patch.Imitation != nil && strings.TrimSpace(patch.Imitation.TemplateAppend) != "" {
+		world.StyleTemplate = appendWorldText(world.StyleTemplate, patch.Imitation.TemplateAppend)
+	}
+	return addedChars, addedEvents
+}
+
+// startHeavyDistillation runs chunked distillation using the active model
+// and resumes from OnlineDistillationCheckpoint when the manuscript hash matches.

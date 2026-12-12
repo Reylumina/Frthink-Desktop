@@ -43,7 +43,7 @@ func pickFolderNative(title string) (path string, ok bool, fallback bool) {
 
 	hr, _, _ := procCoInitialize.Call(0, coinitAPartment)
 	if hr == 0 || hr == 1 {
-		defer procCoUninit.Call()
+		defer func() { _, _, _ = procCoUninit.Call() }()
 	}
 	titlePtr, err := syscall.UTF16PtrFromString(title)
 	if err != nil {
@@ -59,7 +59,7 @@ func pickFolderNative(title string) (path string, ok bool, fallback bool) {
 	if pidl == 0 {
 		return "", false, false
 	}
-	defer procCoTaskMemFre.Call(pidl)
+	defer func() { _, _, _ = procCoTaskMemFre.Call(pidl) }()
 
 	buf := make([]uint16, 32768)
 	ret, _, _ := procSHGetPathFromIDList.Call(pidl, uintptr(unsafe.Pointer(&buf[0])))

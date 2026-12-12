@@ -63,7 +63,7 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 			}
 			materialLink(c, "提示词回看", snapLabel, func() {
 				a.writerMaterialsOpen = false
-				a.router.Push("/prompts/" + s.Project.ID)
+				a.pushPage("/prompts/" + s.Project.ID)
 			})
 		})
 	})

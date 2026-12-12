@@ -21,12 +21,9 @@ func TestFullBackupRoundTrip(t *testing.T) {
 		}},
 		{Project: models.NewProject("第二本"), Payload: models.NewProjectPayload()},
 	}
-	data, err := ExportFull(settings, projects, project.ID, map[string]any{"enabled": true, "collections": []any{}})
+	data, err := ExportFullJSON(settings, projects, project.ID, map[string]any{"enabled": true, "collections": []any{}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), FullFormat) {
-		t.Fatalf("envelope does not use %s", FullFormat)
 	}
 	if _, err := Parse(data); err == nil {
 		t.Fatal("full backup was accepted by the project-only parser")
@@ -38,7 +35,7 @@ func TestFullBackupRoundTrip(t *testing.T) {
 	if full.ActiveProjectID != project.ID || len(full.Projects) != 2 {
 		t.Fatalf("full = %+v", full)
 	}
-	if !strings.Contains(string(full.CorpusLibrary), `"enabled":true`) {
+	if !strings.Contains(string(full.CorpusLibrary), `"enabled": true`) {
 		t.Fatalf("corpus = %s", full.CorpusLibrary)
 	}
 	var got map[string]any
@@ -56,60 +53,84 @@ func TestFullBackupRoundTrip(t *testing.T) {
 	}
 }
 
-func TestParseFullRejectsProjectArchive(t *testing.T) {
+func TestFullBackupCarriesDeletionTombstones(t *testing.T) {
 	project, payload, universe := sampleProject(t)
-	data, err := Export(project, payload, universe, "", nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ParseFull(data); err == nil {
-		t.Fatal("project archive was accepted as a full backup")
-	}
-}
-
-func TestParseFullAcceptsProjectFormatEnvelope(t *testing.T) {
-	project, payload, universe := sampleProject(t)
-	inner := fullPayload{
-		FormatVersion:   PayloadVersion,
-		CreatedAt:       models.Now().UnixMilli(),
-		Settings:        json.RawMessage(`{"globalPreset":"安卓"}`),
-		Projects:        []ProjectBackup{buildProjectBackup(ExportProject{Project: project, Payload: payload, Universe: universe}, models.Now().UnixMilli())},
-		ActiveProjectID: project.ID,
-	}
-	data, err := encodeEnvelope(ProjectFormat, inner)
+	tombstones := []models.ProjectDeletionTombstone{{
+		ProjectID: project.ID,
+		MarkedAt:  1700000000000,
+	}}
+	data, err := ExportFullJSON(
+		map[string]any{"ownerID": "owner-1"},
+		[]ExportProject{{Project: project, Payload: payload, Universe: universe}},
+		project.ID,
+		map[string]any{},
+		tombstones,
+		nil,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	full, err := ParseFull(data)
 	if err != nil {
-		t.Fatalf("ParseFull rejected Android full backup with ProjectFormat envelope: %v", err)
+		t.Fatal(err)
 	}
-	if len(full.Projects) != 1 {
-		t.Fatalf("projects = %d", len(full.Projects))
+	if len(full.DeletionTombstones) != 1 ||
+		full.DeletionTombstones[0].ProjectID != project.ID ||
+		full.DeletionTombstones[0].MarkedAt != 1700000000000 {
+		t.Fatalf("tombstones = %+v", full.DeletionTombstones)
+	}
+	if len(full.Projects) != 0 {
+		t.Fatalf("tombstoned project was restored: %d books", len(full.Projects))
 	}
 }
 
-func TestParseFullAcceptsChapleapFullBackup(t *testing.T) {
+func TestFullBackupCarriesSharedSources(t *testing.T) {
 	project, payload, universe := sampleProject(t)
-	inner := fullPayload{
-		FormatVersion:   PayloadVersion,
-		CreatedAt:       models.Now().UnixMilli(),
-		Settings:        json.RawMessage(`{"globalPreset":"旧版全量"}`),
-		Projects:        []ProjectBackup{buildProjectBackup(ExportProject{Project: project, Payload: payload, Universe: universe}, models.Now().UnixMilli())},
-		ActiveProjectID: project.ID,
+	payload.SharedSourceIDs = []string{"shared-1"}
+	docs := []models.LocalSourceDocument{{
+		ID:                   "shared-1",
+		Name:                 "共享设定",
+		MediaType:            "text/plain",
+		Content:              "这是一份跨书共享的设定。",
+		EnabledForPrompt:     true,
+		SendWholeSource:      true,
+		PromptStartCodePoint: -1,
+		PromptEndCodePoint:   -1,
+		ImportedAt:           1700000000000,
+	}}
+	data, err := ExportFullJSON(
+		map[string]any{"ownerID": "owner-1"},
+		[]ExportProject{{Project: project, Payload: payload, Universe: universe}},
+		project.ID,
+		map[string]any{},
+		nil,
+		docs,
+	)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, format := range []string{"chapleap-full-backup", "trama-full-backup"} {
-		data, err := encodeEnvelope(format, inner)
-		if err != nil {
-			t.Fatal(err)
-		}
-		full, err := ParseFull(data)
-		if err != nil {
-			t.Fatalf("ParseFull(%s) failed: %v", format, err)
-		}
-		if len(full.Projects) != 1 {
-			t.Fatalf("ParseFull(%s) projects = %d", format, len(full.Projects))
-		}
+	full, err := ParseFull(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.SharedSources) != 1 || full.SharedSources[0].ID != "shared-1" ||
+		full.SharedSources[0].Content != docs[0].Content {
+		t.Fatalf("shared sources = %+v", full.SharedSources)
+	}
+	if len(full.Projects) != 1 || len(full.Projects[0].Payload.SharedSourceIDs) != 1 ||
+		full.Projects[0].Payload.SharedSourceIDs[0] != "shared-1" {
+		t.Fatalf("project shared source ids = %+v", full.Projects)
+	}
+}
+
+func TestParseFullRejectsProjectArchive(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	data, err := ExportProjectJSON(project, payload, universe, "", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseFull(data); err == nil {
+		t.Fatal("project archive was accepted as a full backup")
 	}
 }
 

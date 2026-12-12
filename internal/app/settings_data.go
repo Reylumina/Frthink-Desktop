@@ -23,7 +23,7 @@ func (a *App) settingsArchiveBody(c *ui.Context) {
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
 				if secondaryButton(c, "导出书项目").Clicked() {
 					if project, ok := a.archiveProject(projects); ok {
-						a.exportProjectArchive(project)
+						a.exportProject(project)
 					} else {
 						a.Toast("书架里还没有书项目")
 					}
@@ -38,11 +38,18 @@ func (a *App) settingsArchiveBody(c *ui.Context) {
 			divider(c)
 			a.trashRetentionRow(c)
 		})
-		moduleCard(c, moduleHead{Title: "全部项目", Hint: "所有书项目与全局设置，不含 API 信息。"}, func() {
+		moduleCard(c, moduleHead{Title: "全部项目", Hint: "对每本书执行单书导出，各写一个 JSON。"}, func() {
 			settingsValueRow(c, "项目", fmt.Sprintf("%d 个（回收站 %d）", len(projects), len(trashed)))
 			divider(c)
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
-				if secondaryButton(c, "导出全部书项目").Clicked() {
+				if secondaryButton(c, "批量导出书项目").Clicked() {
+					a.exportAllProjects()
+				}
+			})
+		})
+		moduleCard(c, moduleHead{Title: "全量存档", Hint: "设置、语料、共享资料、删除记录与全部书项目写入一个 JSON。"}, func() {
+			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
+				if secondaryButton(c, "导出全量存档").Clicked() {
 					a.ExportFullBackup()
 				}
 				if secondaryButton(c, "导入全量存档").Clicked() {
@@ -150,16 +157,24 @@ func (a *App) archiveProject(projects []models.Project) (models.Project, bool) {
 func (a *App) settingsStorageBody(c *ui.Context) {
 	projects := a.visibleProjects(false)
 	trashed := a.visibleProjects(true)
-	if !a.storageMeasured {
+	if !a.storageMeasured && !a.storageBusy {
 		a.measureStorage()
 	}
 	settingsScroll(c, func() {
 		moduleCard(c, moduleHead{Title: "软件占用", Hint: "只统计文件大小，不读取正文。"}, func() {
-			settingsValueRow(c, "目录占用", formatBytes(a.storageBytes))
+			value := formatBytes(a.storageBytes)
+			if a.storageBusy {
+				value = "计算中…"
+			}
+			settingsValueRow(c, "目录占用", value)
 			divider(c)
 			settingsValueRow(c, "书项目", fmt.Sprintf("%d 本（回收站 %d）", len(projects), len(trashed)))
 			divider(c)
 			ui.Row(c).FillWidth().Children(func() {
+				if a.storageBusy {
+					ui.Text(c, "正在扫描目录…").FontSize(TypeCaptionSize).TextColor(deskPalette(c.Theme()).InkTertiary)
+					return
+				}
 				if textAction(c, "重新计算").Clicked() {
 					a.storageMeasured = false
 					a.measureStorage()
@@ -201,25 +216,39 @@ func settingsValueRow(c *ui.Context, label, value string) {
 	})
 }
 
-// measureStorage walks the settings directory once per visit. The walk reads
-// metadata only, so a library of a few hundred books costs a directory scan
-// rather than a parse.
+// measureStorage walks the settings directory on a goroutine and posts the
+// total back to the UI thread. The walk reads metadata only, so a library of a
+// few hundred books costs a directory scan rather than a parse, and a stale run
+// cannot overwrite the result of a newer one.
 func (a *App) measureStorage() {
-	var total int64
-	_ = filepath.WalkDir(a.store.Root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil //nolint:nilerr // one unreadable entry must not discard the total
-		}
-		if entry.IsDir() {
+	a.storageRun++
+	run := a.storageRun
+	a.storageBusy = true
+	root := a.store.Root
+	go func() {
+		var total int64
+		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil //nolint:nilerr // one unreadable entry must not discard the total
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			if info, infoErr := entry.Info(); infoErr == nil {
+				total += info.Size()
+			}
 			return nil
-		}
-		if info, infoErr := entry.Info(); infoErr == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	a.storageBytes = total
-	a.storageMeasured = true
+		})
+		a.runOnUI(func() {
+			if run != a.storageRun {
+				return
+			}
+			a.storageBytes = total
+			a.storageMeasured = true
+			a.storageBusy = false
+			a.Invalidate()
+		})
+	}()
 }
 
 func formatBytes(bytes int64) string {

@@ -1,7 +1,7 @@
 // Package kit provides shared, desk-styled native MyGo UI components built
-// on top of MyGo's base primitives and internal/design tokens. Both internal/app
-// and internal/filedialog consume these helpers so controls stay consistent
-// across every window and dialog.
+// on top of MyGo's base primitives and internal/design tokens. internal/app,
+// internal/filedialog and the setup program consume these helpers so controls
+// stay consistent across every window and dialog.
 package kit
 
 import (
@@ -54,7 +54,6 @@ var (
 		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
 		Exit:         &ui.Motion{Collapse: true, Opacity: 0},
 	}
-	SpringRoute  = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.0}}
 	SpringSheet  = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.06}}
 	MotionScroll = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.0}}
 )

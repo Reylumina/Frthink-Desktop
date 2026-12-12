@@ -179,7 +179,7 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 	})
 	ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(func() {
 		if quietButton(c, "正文").Clicked() {
-			a.router.Push("/manuscript/" + s.Project.ID)
+			a.pushPage("/manuscript/" + s.Project.ID)
 		}
 		rangeAnchor := headerIconButton(c, iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
 		if rangeAnchor.Clicked() {

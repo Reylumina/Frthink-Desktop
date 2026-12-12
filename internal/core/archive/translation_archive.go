@@ -73,7 +73,7 @@ func importArchivedTranslation(raw archivedTranslation) (models.TranslationSegme
 	return segment, true
 }
 
-// Export builds a one-project .frthink file. universe should contain the
+// Export builds a one-project JSON payload. universe should contain the
 // shared entries enabled for this project; others are filtered out. source
 // and translations carry the translation workspace, which lives beside the
 // payload in separate encrypted files.

@@ -94,8 +94,8 @@ func TestNavigateClearsName(t *testing.T) {
 
 func TestSaveExtAndOverwriteConfirm(t *testing.T) {
 	dir := t.TempDir()
-	target := writeFile(t, dir, "book.frthink", "old")
-	d := Dialog{Mode: ModeSave, Exts: []string{"frthink"}}
+	target := writeFile(t, dir, "book.json", "old")
+	d := Dialog{Mode: ModeSave, Exts: []string{"json"}}
 	d.Begin(dir, "book")
 	if path, ok := d.Confirm(); ok {
 		t.Fatalf("overwrote without asking: %q", path)
@@ -108,10 +108,10 @@ func TestSaveExtAndOverwriteConfirm(t *testing.T) {
 		t.Fatalf("second confirm = %q, %v", path, ok)
 	}
 
-	fresh := Dialog{Mode: ModeSave, Exts: []string{"frthink"}}
+	fresh := Dialog{Mode: ModeSave, Exts: []string{"json"}}
 	fresh.Begin(dir, "other")
 	path, ok = fresh.Confirm()
-	if !ok || path != filepath.Join(dir, "other.frthink") {
+	if !ok || path != filepath.Join(dir, "other.json") {
 		t.Fatalf("extension not added: %q, %v", path, ok)
 	}
 }
@@ -175,6 +175,30 @@ func TestViewReportsAnAcceptedChoice(t *testing.T) {
 	tt.Frame()
 	if d.Name != filepath.Join(dir, "chapter.txt") {
 		t.Fatalf("accepted = %q", d.Name)
+	}
+}
+
+func TestDoubleClickAcceptsAFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "chapter.txt", "正文")
+	d := Dialog{Mode: ModeOpen, Title: "导入正文", Exts: []string{"txt"}}
+	d.Begin(dir, "")
+	var got Result
+	tt := ui.NewTester(func(c *ui.Context) {
+		if result := d.View(c); result.Accepted {
+			got = result
+		}
+	}, 1000, 600)
+	tt.Frame()
+	if err := tt.Click("chapter.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("chapter.txt"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got.Path != filepath.Join(dir, "chapter.txt") {
+		t.Fatalf("double click = %+v", got)
 	}
 }
 

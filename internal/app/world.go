@@ -200,10 +200,8 @@ func (a *App) contentWidth(c *ui.Context) float32 {
 	return value
 }
 
-// pageWidth is the room a routed page gets beside the rail. The rail is a
-// Split, so the number follows the width the author dragged rather than the
-// nominal 240 DIP constant; with the rail hidden the page owns the whole
-// window.
+// pageWidth is the room a routed page gets beside the rail. The rail has one
+// fixed width; with it hidden the page owns the whole window.
 func (a *App) pageWidth(c *ui.Context) float32 {
 	width, _ := c.Size()
 	if isNarrow(c) {
@@ -212,7 +210,7 @@ func (a *App) pageWidth(c *ui.Context) float32 {
 	if a.railHidden {
 		return width
 	}
-	return width - a.sidebarWidth
+	return width - SidebarWidthWide
 }
 
 func (a *App) confirmDelete(message string, accept func()) {

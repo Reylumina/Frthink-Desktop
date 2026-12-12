@@ -90,11 +90,11 @@ func TestOpenAIToolCalls(t *testing.T) {
 	}
 }
 
-func TestOpenAIDeepSeekOmitsStreamOptions(t *testing.T) {
+func TestOpenAIDeepSeekRequestsStreamUsage(t *testing.T) {
 	server := sseServer(t, func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(body), "stream_options") {
-			t.Errorf("body contains stream_options: %s", body)
+		if !strings.Contains(string(body), "stream_options") || !strings.Contains(string(body), "include_usage") {
+			t.Errorf("DeepSeek stream did not request usage: %s", body)
 		}
 		writeSSE(w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
 		writeSSE(w, `[DONE]`)
@@ -107,6 +107,25 @@ func TestOpenAIDeepSeekOmitsStreamOptions(t *testing.T) {
 	text, _, _ := collect(t, client, request)
 	if text != "ok" {
 		t.Fatalf("text = %q", text)
+	}
+}
+
+func TestOpenAIReasoningModelsUseMaxCompletionTokens(t *testing.T) {
+	request := NewRequest("o3-mini", []models.LLMMessage{models.UserMessage("hi")})
+	request.MaxTokens = 1234
+	body, err := request.JSONBody(false, models.ProviderOpenAICompatible, models.ThinkingOff, models.ReasoningNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["max_completion_tokens"] != float64(1234) {
+		t.Fatalf("max_completion_tokens = %v", decoded["max_completion_tokens"])
+	}
+	if _, ok := decoded["max_tokens"]; ok {
+		t.Fatalf("the reasoning model still received max_tokens: %s", body)
 	}
 }
 

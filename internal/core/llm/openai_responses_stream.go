@@ -93,7 +93,7 @@ func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser,
 
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: &Error{Kind: ErrCancelled}}
+			events <- Event{Type: EventError, Err: contextError(ctx)}
 			return
 		}
 		line := strings.TrimSpace(scanner.Text())
@@ -114,7 +114,7 @@ func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser,
 	}
 	if err := scanner.Err(); err != nil {
 		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: &Error{Kind: ErrCancelled}}
+			events <- Event{Type: EventError, Err: contextError(ctx)}
 			return
 		}
 		events <- Event{Type: EventError, Err: normalizeError(err)}

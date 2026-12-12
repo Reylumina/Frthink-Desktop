@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ func TestFinishStreamRecordsGlobalCacheMetrics(t *testing.T) {
 		Started:         time.Now().Add(-200 * time.Millisecond),
 		PromptTokens:    1000,
 		CacheReadTokens: 700,
+		Reported:        true,
 	}
 
 	s.finishStream(a, reply.ID, "test-model")
@@ -36,6 +38,32 @@ func TestFinishStreamRecordsGlobalCacheMetrics(t *testing.T) {
 	}
 	if a.settings.GlobalCacheMetricsRequests != 1 {
 		t.Fatalf("GlobalCacheMetricsRequests = %d, want 1", a.settings.GlobalCacheMetricsRequests)
+	}
+}
+
+// An estimate is not a provider report and must not move the advertised cache
+// hit rate.
+func TestFinishStreamSkipsGlobalCacheMetricsForEstimates(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("估算统计")
+	s := a.session
+	reply := models.NewChatMessage(models.RoleAssistant, "正文回复。")
+	s.Payload.Messages = []models.ChatMessage{
+		models.NewChatMessage(models.RoleUser, "继续写"),
+		reply,
+	}
+	s.Streaming = true
+	s.StreamingMessageID = reply.ID
+	s.generation = generationStats{
+		Started:      time.Now().Add(-200 * time.Millisecond),
+		PromptTokens: 1000,
+	}
+
+	s.finishStream(a, reply.ID, "test-model")
+
+	if a.settings.GlobalPromptCacheMissTokens != 0 || a.settings.GlobalCacheMetricsRequests != 0 {
+		t.Fatalf("estimated usage entered the cache rate: miss=%d requests=%d",
+			a.settings.GlobalPromptCacheMissTokens, a.settings.GlobalCacheMetricsRequests)
 	}
 }
 
@@ -64,6 +92,29 @@ func TestFailStreamMarksAgentTaskFailed(t *testing.T) {
 	}
 	if s.AgentTask.CanPause {
 		t.Fatalf("AgentTask.CanPause = true, want false")
+	}
+	if n := len(s.AgentTask.Events); n == 0 || s.AgentTask.Events[n-1].Status != "failed" {
+		t.Fatalf("AgentTask.Events = %+v", s.AgentTask.Events)
+	}
+}
+
+func TestRecordAgentTaskEventDeduplicatesAndCaps(t *testing.T) {
+	s := &Session{}
+	s.AgentTask.Visible = true
+	s.recordAgentTaskEvent("running", "准备上下文")
+	s.recordAgentTaskEvent("running", "准备上下文")
+	if len(s.AgentTask.Events) != 1 || s.AgentTask.Events[0].TaskID == "" {
+		t.Fatalf("events = %+v", s.AgentTask.Events)
+	}
+	for i := 0; i < maxAgentTaskEvents+5; i++ {
+		s.recordAgentTaskEvent("running", fmt.Sprintf("step-%d", i))
+	}
+	if len(s.AgentTask.Events) != maxAgentTaskEvents {
+		t.Fatalf("events = %d, want %d", len(s.AgentTask.Events), maxAgentTaskEvents)
+	}
+	last := s.AgentTask.Events[len(s.AgentTask.Events)-1]
+	if last.Seq != s.AgentTask.EventSeq || last.Summary != "step-28" {
+		t.Fatalf("last event = %+v seq=%d", last, s.AgentTask.EventSeq)
 	}
 }
 
