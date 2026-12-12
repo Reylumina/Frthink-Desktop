@@ -120,7 +120,7 @@ scripts/                    安装包和发布脚本
 ### 环境要求
 
 - Go 1.27 及以上
-- Task、golangci-lint、gofumpt、lefthook
+- Task、golangci-lint、gofumpt；lefthook 用于提交前钩子
 - 构建安装包需 PowerShell 7（`pwsh`）
 
 ### 编译和测试
