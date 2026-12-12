@@ -82,7 +82,7 @@ func (a *App) exportDiagnosticsReport() {
 		a.Toast("诊断报告生成失败：" + err.Error())
 		return
 	}
-	a.openFileSaveDialog("导出任务诊断报告", "Frthink-任务诊断.json", func(path string) {
+	a.openFileSaveDialog("导出任务诊断报告", exportName("Diagnostics", exportStamp(), "json"), func(path string) {
 		if err := os.WriteFile(path, raw, 0o600); err != nil {
 			a.Toast("诊断报告导出失败，请检查保存位置")
 			return

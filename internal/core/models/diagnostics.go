@@ -28,7 +28,7 @@ type DiagnosticEvent struct {
 	Finish             string `json:"finish,omitempty"`
 }
 
-// DiagnosticReport is the JSON payload exported as Frthink-任务诊断.json.
+// DiagnosticReport is the JSON payload exported as Frthink-Diagnostics-<stamp>.json.
 type DiagnosticReport struct {
 	Format      string            `json:"format"`
 	AppVersion  string            `json:"appVersion"`

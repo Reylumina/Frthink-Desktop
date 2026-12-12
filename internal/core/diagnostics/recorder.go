@@ -106,7 +106,7 @@ func (r *Recorder) Clear() {
 	}
 }
 
-// BuildReport constructs a DiagnosticReport ready for export as Frthink-任务诊断.json.
+// BuildReport constructs a DiagnosticReport ready for export as Frthink-Diagnostics-<stamp>.json.
 func (r *Recorder) BuildReport(appVersion string) models.DiagnosticReport {
 	return models.DiagnosticReport{
 		Format:      models.DiagnosticReportFormat,

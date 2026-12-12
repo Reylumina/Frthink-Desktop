@@ -266,7 +266,7 @@ func (a *App) exportManuscript(s *Session) {
 				a.Error("当前作品暂无可导出的正文。")
 				return
 			}
-			a.showSaveFile("导出正文", safeFileName(s.Project.Title)+".txt", []string{"txt"}, func(path string) {
+			a.showSaveFile("导出正文", projectExportName(s.Project.Title, "txt"), []string{"txt"}, func(path string) {
 				go func() {
 					err := os.WriteFile(path, []byte(text), 0o644)
 					a.runOnUI(func() {

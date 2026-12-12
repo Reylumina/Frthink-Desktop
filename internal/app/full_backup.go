@@ -45,7 +45,7 @@ func (a *App) ExportFullBackup() {
 				a.Error(err.Error())
 				return
 			}
-			a.showSaveFile("导出全量存档", exportName("全量存档", exportStamp(), "json"), []string{"json"}, func(path string) {
+			a.showSaveFile("导出全量存档", exportName("FullBackup", exportStamp(), "json"), []string{"json"}, func(path string) {
 				a.Toast("正在写出全量存档…")
 				go func() {
 					err := os.WriteFile(path, data, 0o600)

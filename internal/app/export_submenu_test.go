@@ -48,7 +48,11 @@ func TestTheShelfMenuExportsABookItDoesNotOpen(t *testing.T) {
 	if a.session.Project.ID != openID || openID == closedID {
 		t.Fatalf("the export opened another book: %q", a.session.Project.ID)
 	}
-	written, err := os.ReadFile(filepath.Join(dir, "另一本.txt"))
+	matches, err := filepath.Glob(filepath.Join(dir, "Frthink-另一本-*.txt"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("exported files = %v, want one Frthink-另一本-<stamp>.txt", matches)
+	}
+	written, err := os.ReadFile(matches[0])
 	if err != nil {
 		t.Fatalf("no text was written: %v", err)
 	}
