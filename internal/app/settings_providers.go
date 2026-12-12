@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 func isLoopbackBaseURL(raw string) bool {
@@ -208,19 +209,22 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			if selected == "" {
 				selected = ids[0]
 			}
-			selectField(c, &selected, ids, func(id string) string { return labels[id] }, 0, ControlHeightComfort)
+			credential := a.credentialByID(selected)
+			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+				selectField(c, &selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort)
+				if credential != nil {
+					before := credential.Name
+					kit.TextInput(c, &credential.Name).Placeholder("给这把 Key 起名，如主力、备用").
+						FillWidth().Grow(1)
+					if credential.Name != before {
+						a.scheduleSettingsSave()
+					}
+				}
+			})
 			if selected != provider.CredentialID {
 				provider.CredentialID = selected
 				a.ensureAPIKeyDraft()
 				a.scheduleSettingsSave()
-			}
-			credential := a.credentialByID(selected)
-			if credential != nil {
-				before := credential.Name
-				settingTextInput(c, &credential.Name, "凭据名称", "例如：主力 Key", false)
-				if credential.Name != before {
-					a.scheduleSettingsSave()
-				}
 			}
 			ui.Row(c).Gap(Space4).AlignItems(ui.Center).Children(func() {
 				if textAction(c, "新建凭据").Clicked() {
