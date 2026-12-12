@@ -136,13 +136,13 @@ func appendWorldText(existing, incoming string) string {
 		return existing
 	}
 	seen := map[string]bool{}
-	for _, line := range strings.Split(existing, "\n") {
+	for line := range strings.SplitSeq(existing, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			seen[line] = true
 		}
 	}
 	lines := make([]string, 0)
-	for _, line := range strings.Split(incoming, "\n") {
+	for line := range strings.SplitSeq(incoming, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || seen[line] {
 			continue

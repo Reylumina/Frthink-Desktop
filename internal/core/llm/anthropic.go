@@ -355,5 +355,3 @@ func (c *Anthropic) openStream(ctx context.Context, body []byte) (io.ReadCloser,
 	}
 	return resp.Body, nil
 }
-
-func boolPointer(value bool) *bool { return &value }

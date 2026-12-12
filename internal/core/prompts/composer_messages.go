@@ -56,10 +56,7 @@ func LLMMessages(messages []models.ChatMessage, policy models.ReasoningContextPo
 			keepReasoning[i] = true
 		}
 	case models.ReasoningContextRecentTwo:
-		start := len(assistantIndices) - 2
-		if start < 0 {
-			start = 0
-		}
+		start := max(len(assistantIndices)-2, 0)
 		for _, i := range assistantIndices[start:] {
 			keepReasoning[i] = true
 		}

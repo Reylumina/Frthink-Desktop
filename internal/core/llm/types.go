@@ -169,8 +169,7 @@ func IsCancelled(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return true
 	}
-	var apiErr *Error
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*Error](err); ok {
 		return apiErr.Kind == ErrCancelled
 	}
 	return false

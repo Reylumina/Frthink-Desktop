@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,8 +93,8 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		s.mu.RLock()
 		out := make([]models.DistillationJob, 0, len(s.jobOrder))
-		for i := len(s.jobOrder) - 1; i >= 0; i-- {
-			if job, ok := s.jobs[s.jobOrder[i]]; ok {
+		for _, id := range slices.Backward(s.jobOrder) {
+			if job, ok := s.jobs[id]; ok {
 				out = append(out, job)
 			}
 		}

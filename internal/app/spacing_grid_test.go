@@ -82,16 +82,16 @@ func spacingCalls(source []byte) []spacingCall {
 			index += offset
 			offset = index + len(needle)
 			rest := text[offset:]
-			end := strings.IndexByte(rest, ')')
-			if end < 0 {
+			before, _, ok := strings.Cut(rest, ")")
+			if !ok {
 				break
 			}
-			args := rest[:end]
+			args := before
 			if strings.TrimSpace(args) == "" {
 				continue
 			}
 			values := make([]int, 0, 4)
-			for _, part := range strings.Split(args, ",") {
+			for part := range strings.SplitSeq(args, ",") {
 				value, err := strconv.Atoi(strings.TrimSpace(part))
 				if err != nil {
 					continue

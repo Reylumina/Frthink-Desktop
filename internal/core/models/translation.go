@@ -68,7 +68,7 @@ func TranslationSegments(text string) []string {
 		return nil
 	}
 	var sentences []string
-	for _, block := range strings.Split(normalized, "\n\n") {
+	for block := range strings.SplitSeq(normalized, "\n\n") {
 		trimmed := strings.TrimSpace(block)
 		if trimmed == "" {
 			continue

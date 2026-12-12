@@ -64,7 +64,7 @@ func settle(t *testing.T, tt *ui.Tester, in *Installer) {
 	// The install runs on a goroutine and reports back through the view, so a tight
 	// frame loop can outrun it when the whole suite is compiling and testing in
 	// parallel. Every step yields to the scheduler once and the cap is a half second.
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		tt.Frame()
 		if in.Status != StatusRunning {
 			return

@@ -36,10 +36,10 @@ type pcCoreDistillClient struct {
 // the server actually bound. A wildcard bind is reached through 127.0.0.1.
 func newPCCoreDistillClient(addr, token string) *pcCoreDistillClient {
 	host := strings.TrimSpace(addr)
-	if strings.HasPrefix(host, "0.0.0.0:") {
-		host = "127.0.0.1:" + strings.TrimPrefix(host, "0.0.0.0:")
-	} else if strings.HasPrefix(host, "[::]:") {
-		host = "127.0.0.1:" + strings.TrimPrefix(host, "[::]:")
+	if after, ok := strings.CutPrefix(host, "0.0.0.0:"); ok {
+		host = "127.0.0.1:" + after
+	} else if after, ok := strings.CutPrefix(host, "[::]:"); ok {
+		host = "127.0.0.1:" + after
 	}
 	return &pcCoreDistillClient{
 		baseURL: "http://" + host,

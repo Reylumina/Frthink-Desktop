@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -49,12 +50,7 @@ func (a *App) worldPage(c *ui.Context, id string) {
 // validWorldSection keeps a section name that no longer exists, as the corpus
 // tab after its move to settings, from leaving the page on an untabbed default.
 func validWorldSection(section string) bool {
-	for _, candidate := range worldSections {
-		if candidate == section {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(worldSections, section)
 }
 
 // worldSectionBody renders the section the tabs chose with a keyed spring swap.

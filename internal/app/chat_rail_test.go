@@ -159,7 +159,7 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 	const turns = 12
 	prose := strings.Repeat("海风穿过石缝，雨落在泥里，灯把两个人的影子拉得很长。", 24)
 	messages := make([]models.ChatMessage, 0, turns*2)
-	for i := 0; i < turns; i++ {
+	for i := range turns {
 		messages = append(messages,
 			models.NewChatMessage(models.RoleUser, fmt.Sprintf("第%d回合，慢一点写。", i+1)),
 			models.NewChatMessage(models.RoleAssistant, prose))
@@ -182,7 +182,7 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 	from := a.session.ChatScroll.Y
 
 	// A jump would land in one frame; a glide moves over several.
-	for f := 0; f < 6; f++ {
+	for range 6 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		if a.session.ChatScroll.Y == from {
@@ -195,7 +195,7 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 	// Let the glide settle, the exact alignment run, and the padding glide
 	// finish. Phase 3 is the alignment; the jump returns to idle after it.
 	sawAlignment := false
-	for f := 0; f < 70; f++ {
+	for range 70 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		if a.rail.glide == 3 {

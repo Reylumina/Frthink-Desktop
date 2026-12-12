@@ -13,7 +13,7 @@ func BenchmarkScanChapters(b *testing.B) {
 	var builder strings.Builder
 	for i := 1; i <= 400; i++ {
 		fmt.Fprintf(&builder, "第%d章 雨夜\n", i)
-		for line := 0; line < 8; line++ {
+		for range 8 {
 			builder.WriteString("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见楼下有人走动。\n")
 		}
 	}

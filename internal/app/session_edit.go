@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -24,13 +25,7 @@ func (s *Session) Insert(a *App, message models.ChatMessage) {
 
 func (s *Session) applyInsert(a *App, text string) {
 	body := s.Editor.String()
-	cursor := s.EditorState.Cursor()
-	if cursor < 0 {
-		cursor = 0
-	}
-	if cursor > len(body) {
-		cursor = len(body)
-	}
+	cursor := min(max(s.EditorState.Cursor(), 0), len(body))
 	for cursor > 0 && cursor < len(body) && !utf8.RuneStart(body[cursor]) {
 		cursor--
 	}
@@ -116,16 +111,13 @@ func (s *Session) UndoInsert(a *App) {
 	}
 	s.Editor.Edit(editor.Edit{Start: start, End: end})
 	if s.Payload.SceneBoundaryOffset != nil && receipt.Location < *s.Payload.SceneBoundaryOffset {
-		next := *s.Payload.SceneBoundaryOffset - utf16Length(receipt.Text)
-		if next < 0 {
-			next = 0
-		}
+		next := max(*s.Payload.SceneBoundaryOffset-utf16Length(receipt.Text), 0)
 		s.Payload.SceneBoundaryOffset = &next
 	}
 	s.Payload.LastBodyAppendUndo = nil
 	s.Payload.LastBodyAppendRedo = receipt
-	for i := len(s.Payload.BodyAppendReceipts) - 1; i >= 0; i-- {
-		if s.Payload.BodyAppendReceipts[i].ID == receipt.ID {
+	for i, v := range slices.Backward(s.Payload.BodyAppendReceipts) {
+		if v.ID == receipt.ID {
 			s.Payload.BodyAppendReceipts = append(s.Payload.BodyAppendReceipts[:i], s.Payload.BodyAppendReceipts[i+1:]...)
 			break
 		}

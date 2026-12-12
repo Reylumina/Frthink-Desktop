@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"unicode/utf8"
 
 	"frthink/internal/core/llm"
@@ -46,10 +47,7 @@ func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage
 	historyMessages := prompts.LLMMessages(history, policy)
 	if budget.EffectiveInputBudget > 0 {
 		prefixCost := llm.EstimateMessages(prompts.WritingMessages(assembly, nil, "", nil))
-		historyBudget := budget.EffectiveInputBudget - prefixCost
-		if historyBudget < 0 {
-			historyBudget = 0
-		}
+		historyBudget := max(budget.EffectiveInputBudget-prefixCost, 0)
 		historyMessages = trimHistoryToBudget(historyMessages, historyBudget)
 	}
 	if a.agentMode {
@@ -67,8 +65,8 @@ func trimHistoryToBudget(messages []models.LLMMessage, budget int) []models.LLMM
 	}
 	used := 0
 	keepFrom := len(messages)
-	for i := len(messages) - 1; i >= 0; i-- {
-		cost := llm.Estimate(messages[i].Content) + llm.Estimate(messages[i].ReasoningContent) + 4
+	for i, message := range slices.Backward(messages) {
+		cost := llm.Estimate(message.Content) + llm.Estimate(message.ReasoningContent) + 4
 		if used+cost > budget && keepFrom < len(messages) {
 			break
 		}

@@ -23,7 +23,7 @@ func BenchmarkOpenProject(b *testing.B) {
 	payload := models.NewProjectPayload()
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 20000)
 	payload.Chapters = []models.Chapter{{ID: models.NewID(), Title: "第一章"}}
-	for i := 0; i < 400; i++ {
+	for i := range 400 {
 		payload.Messages = append(payload.Messages, models.NewChatMessage(models.RoleAssistant, fmt.Sprintf("第 %d 段回复内容，用于撑起上下文体积。", i)))
 	}
 	if err := st.SaveProject(project); err != nil {
@@ -54,7 +54,7 @@ func BenchmarkRequestMessages(b *testing.B) {
 	s := a.session
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见门外有人停下。\n", 16000)
 	s.Editor.Set(body)
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleUser, fmt.Sprintf("第 %d 个问题，接着写。", i)))
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleAssistant, strings.Repeat("回答内容。", 40)))
 	}
@@ -79,7 +79,7 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 	a.NewProject("大书")
 	s := a.session
 	s.Editor.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见门外有人停下。\n", 16000))
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleUser, fmt.Sprintf("第 %d 个问题，接着写。", i)))
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleAssistant, strings.Repeat("回答内容。", 40)))
 	}

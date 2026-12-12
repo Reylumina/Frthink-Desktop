@@ -288,11 +288,11 @@ func (a *App) chatBody(c *ui.Context, s *Session, message *models.ChatMessage, p
 // line in the middle is emphasis and stays in the body; only the first line
 // earns the chapter head.
 func splitChatChapterTitle(text string) (string, string) {
-	nl := strings.IndexByte(text, '\n')
-	if nl < 0 {
+	before, after, ok := strings.Cut(text, "\n")
+	if !ok {
 		return "", text
 	}
-	first := strings.TrimSpace(strings.TrimSuffix(text[:nl], "\r"))
+	first := strings.TrimSpace(strings.TrimSuffix(before, "\r"))
 	if len(first) < 4 || !strings.HasPrefix(first, "**") || !strings.HasSuffix(first, "**") {
 		return "", text
 	}
@@ -300,7 +300,7 @@ func splitChatChapterTitle(text string) (string, string) {
 	if title == "" || strings.Contains(title, "**") {
 		return "", text
 	}
-	return title, text[nl+1:]
+	return title, after
 }
 
 // replyMenuButton renders a compact 132 DIP overflow menu for assistant turns.

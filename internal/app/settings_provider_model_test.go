@@ -57,7 +57,7 @@ func TestModelFieldFiltersItsOptions(t *testing.T) {
 	provider := &a.settings.Providers[a.settingsProvider]
 	provider.Model = "model-one"
 	list := make([]string, 0, 41)
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		list = append(list, fmt.Sprintf("gemini-%02d", i))
 	}
 	list = append(list, "deepseek-chat")

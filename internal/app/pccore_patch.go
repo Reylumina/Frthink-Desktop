@@ -211,10 +211,7 @@ func extractChapterEvidences(text string) []models.EvidenceRef {
 	}
 	var refs []models.EvidenceRef
 	if len(chapters) == 0 {
-		end := len(runes)
-		if end > 80 {
-			end = 80
-		}
+		end := min(len(runes), 80)
 		quote := strings.TrimSpace(string(runes[:end]))
 		return []models.EvidenceRef{{
 			EvidenceID: models.NewID(),
@@ -231,10 +228,7 @@ func extractChapterEvidences(text string) []models.EvidenceRef {
 		if start >= len(runes) {
 			continue
 		}
-		end := start + 80
-		if end > len(runes) {
-			end = len(runes)
-		}
+		end := min(start+80, len(runes))
 		refs = append(refs, models.EvidenceRef{
 			EvidenceID: models.NewID(),
 			StartUTF16: ch.Location,

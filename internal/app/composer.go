@@ -313,10 +313,7 @@ func (a *App) thinkingRow(c *ui.Context, provider *models.ProviderSetting, p pal
 		return
 	}
 	current := provider.EffectiveThinkingLevel()
-	index := slices.Index(levels, current)
-	if index < 0 {
-		index = 0
-	}
+	index := max(slices.Index(levels, current), 0)
 	thinking := current != models.ThinkingOff
 	value := float64(index)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {

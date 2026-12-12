@@ -106,7 +106,7 @@ func TestRecordAgentTaskEventDeduplicatesAndCaps(t *testing.T) {
 	if len(s.AgentTask.Events) != 1 || s.AgentTask.Events[0].TaskID == "" {
 		t.Fatalf("events = %+v", s.AgentTask.Events)
 	}
-	for i := 0; i < maxAgentTaskEvents+5; i++ {
+	for i := range maxAgentTaskEvents + 5 {
 		s.recordAgentTaskEvent("running", fmt.Sprintf("step-%d", i))
 	}
 	if len(s.AgentTask.Events) != maxAgentTaskEvents {

@@ -139,10 +139,7 @@ func (a *App) providerBudgets(c *ui.Context) {
 				}
 			}).Grow(1)
 		})
-		promptBudget := a.settings.InputBudgetTokens - a.settings.ReservedOutputTokens
-		if promptBudget < 0 {
-			promptBudget = 0
-		}
+		promptBudget := max(a.settings.InputBudgetTokens-a.settings.ReservedOutputTokens, 0)
 		settingsValueRow(c, "提示词预算", fmt.Sprintf("%dK（%d token）", promptBudget/1024, promptBudget))
 	})
 }

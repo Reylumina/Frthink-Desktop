@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -183,9 +184,7 @@ func (s *Session) translationTargets(indexes []int, force bool) ([]models.Planne
 		return targets, ""
 	}
 	cache := make(map[string]string, len(s.TranslationCache))
-	for key, value := range s.TranslationCache {
-		cache[key] = value
-	}
+	maps.Copy(cache, s.TranslationCache)
 	pending := targets[:0]
 	for _, item := range targets {
 		if strings.TrimSpace(cache[item.Hash]) == "" {

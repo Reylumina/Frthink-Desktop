@@ -198,10 +198,7 @@ func (a *App) sharedSourceDialog(c *ui.Context) {
 				if !draft.SendWholeSource {
 					start := max(0, draft.PromptStartCodePoint)
 					if start == 0 && draft.PromptEndCodePoint == 0 {
-						end := totalRunes
-						if end > defaultSourceRangeRunes {
-							end = defaultSourceRangeRunes
-						}
+						end := min(totalRunes, defaultSourceRangeRunes)
 						draft.PromptEndCodePoint = end
 					}
 					a.sharedSourceStart = strconv.Itoa(max(0, draft.PromptStartCodePoint))

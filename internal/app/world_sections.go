@@ -105,10 +105,7 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 							if checkBox(c, &doc.SendWholeSource, "整篇").Changed() {
 								if !doc.SendWholeSource && doc.PromptEndCodePoint <= doc.PromptStartCodePoint {
 									doc.PromptStartCodePoint = 0
-									end := totalRunes
-									if end > defaultSourceRangeRunes {
-										end = defaultSourceRangeRunes
-									}
+									end := min(totalRunes, defaultSourceRangeRunes)
 									doc.PromptEndCodePoint = end
 								}
 								s.scheduleSave(a)

@@ -81,10 +81,7 @@ func (a *App) runPCCoreDistillation(
 	request := llm.NewRequest(model, nil)
 	request.Stream = false
 	request.Temperature = 0.2
-	request.MaxTokens = providerCopy.MaxTokens
-	if request.MaxTokens < minCompletionTokens {
-		request.MaxTokens = minCompletionTokens
-	}
+	request.MaxTokens = max(providerCopy.MaxTokens, minCompletionTokens)
 	request.FailOnLength = true
 
 	var results []worldRefreshPayload

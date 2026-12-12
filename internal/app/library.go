@@ -113,13 +113,7 @@ func (a *App) library(c *ui.Context) {
 // window, never more than six.
 func (a *App) shelfRow(c *ui.Context) int {
 	available := a.libraryWidth(c) - Space6*2
-	columns := int((available + Space5) / (shelfCardWidth + Space5))
-	if columns < 2 {
-		columns = 2
-	}
-	if columns > 6 {
-		columns = 6
-	}
+	columns := min(max(int((available+Space5)/(shelfCardWidth+Space5)), 2), 6)
 	return columns
 }
 
@@ -367,7 +361,7 @@ func (a *App) libraryEmpty(c *ui.Context) {
 	p := deskPalette(c.Theme())
 	ui.Column(c).FillWidth().Padding(Space12, 0).Gap(Space3).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Gap(Space1).Children(func() {
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				ui.Box(c).Width(34).Height(58).Radius(RadiusTight).
 					Background(p.Sheet.Alpha(0.62)).Border(1, p.Rule)
 			}

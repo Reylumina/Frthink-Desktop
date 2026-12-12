@@ -380,10 +380,7 @@ func (a *App) chatRailNode(c *ui.Context, s *Session, p palette, turns []chatTur
 	if _, _, held := cell.Dragged(); held {
 		dragging = true
 		_, y, _ := cell.PointerPosition()
-		index := int((float32(i)*node + y) / node)
-		if index < 0 {
-			index = 0
-		}
+		index := max(int((float32(i)*node+y)/node), 0)
 		if index >= len(turns) {
 			index = len(turns) - 1
 		}

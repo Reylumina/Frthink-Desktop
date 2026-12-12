@@ -47,7 +47,7 @@ func BenchmarkShelfFrameManyBooks(b *testing.B) {
 	app := New(st)
 	rootID := models.NewID()
 	app.projects = make([]models.Project, 0, 300)
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		project := models.NewProject(fmt.Sprintf("Book %d", i))
 		if i%7 == 0 {
 			project.BranchRootID = rootID

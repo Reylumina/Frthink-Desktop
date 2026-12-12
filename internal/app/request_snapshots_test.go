@@ -26,7 +26,7 @@ func snapshotWithTokens(tokens int) models.RequestSnapshot {
 // total tokens as well as by count. Both caps are asserted here.
 func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 	payload := models.NewProjectPayload()
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		payload.RequestSnapshots = append(payload.RequestSnapshots, snapshotWithTokens(10))
 	}
 	trimRequestSnapshots(&payload)
@@ -35,7 +35,7 @@ func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 	}
 
 	payload = models.NewProjectPayload()
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		payload.RequestSnapshots = append(payload.RequestSnapshots, snapshotWithTokens(60_000))
 	}
 	newest := payload.RequestSnapshots[len(payload.RequestSnapshots)-1].ID

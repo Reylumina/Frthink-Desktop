@@ -88,10 +88,7 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 	))
 	request.Stream = false
 	request.Temperature = 0.2
-	request.MaxTokens = provider.MaxTokens
-	if request.MaxTokens < minCompletionTokens {
-		request.MaxTokens = minCompletionTokens
-	}
+	request.MaxTokens = max(provider.MaxTokens, minCompletionTokens)
 
 	go func() {
 		started := time.Now()
@@ -221,10 +218,7 @@ func splitCorpusFragments(text string, maxRunes int) []string {
 		if len(runes) > maxRunes {
 			flush()
 			for start := 0; start < len(runes); start += maxRunes {
-				end := start + maxRunes
-				if end > len(runes) {
-					end = len(runes)
-				}
+				end := min(start+maxRunes, len(runes))
 				if part := strings.TrimSpace(string(runes[start:end])); part != "" {
 					out = append(out, part)
 				}

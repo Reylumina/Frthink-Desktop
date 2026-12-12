@@ -27,7 +27,7 @@ func TestCoverGradientIsStableAndVaried(t *testing.T) {
 		t.Fatal("the same id produced two different covers")
 	}
 	seen := map[[2]ui.Color]bool{}
-	for index := 0; index < 60; index++ {
+	for index := range 60 {
 		seed := "book-" + hex.EncodeToString([]byte{byte(index)})
 		first, second := CoverGradient(seed)
 		seen[[2]ui.Color{first, second}] = true

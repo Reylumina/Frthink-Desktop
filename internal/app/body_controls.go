@@ -157,18 +157,10 @@ func (a *App) setBodyRange(s *Session, index int) {
 
 func (a *App) setContinuationAnchor(s *Session) {
 	text := s.Editor.String()
-	cursor := s.EditorState.Cursor()
-	if cursor < 0 {
-		cursor = 0
-	}
-	if cursor > len(text) {
-		cursor = len(text)
-	}
+	cursor := min(max(s.EditorState.Cursor(), 0), len(text))
 	offset := s.manuscriptOffset() + utf16Length(text[:cursor])
 	total := s.manuscriptOffset() + utf16Length(text)
-	if offset > total {
-		offset = total
-	}
+	offset = min(offset, total)
 	s.Payload.ContinuationAnchor = &offset
 	s.scheduleSave(a)
 	if offset >= total {

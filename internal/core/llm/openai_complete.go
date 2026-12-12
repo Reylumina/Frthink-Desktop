@@ -31,7 +31,7 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 	req := request
 	req.Stream = false
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		body, err := c.body(req)
 		if err != nil {
 			return nil, err

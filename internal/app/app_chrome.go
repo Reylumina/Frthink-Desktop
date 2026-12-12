@@ -101,7 +101,6 @@ func (a *App) toastView(c *ui.Context) {
 	// goes.
 	ui.Column(c).Absolute().Bottom(Space6).Right(Space6).Gap(Space3).AlignItems(ui.End).Children(func() {
 		for _, item := range items {
-			item := item
 			ui.Row(c).Key(fmt.Sprintf("toast-%d", item.id)).MaxWidth(356).
 				Padding(Space2, Space3, Space2, Space4).Gap(Space2).AlignItems(ui.Center).
 				Radius(RadiusPill).Background(p.Inverse).

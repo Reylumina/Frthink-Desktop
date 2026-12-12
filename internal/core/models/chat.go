@@ -212,11 +212,11 @@ func (SummaryKey) MessageID(key string) string {
 		return ""
 	}
 	rest := strings.TrimPrefix(key, "user:")
-	idx := strings.LastIndex(rest, ":")
-	if idx < 0 {
+	before, _, ok := strings.CutLast(rest, ":")
+	if !ok {
 		return ""
 	}
-	id := rest[:idx]
+	id := before
 	if id == "" {
 		return ""
 	}

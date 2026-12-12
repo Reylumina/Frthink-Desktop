@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"testing"
 
 	"frthink/internal/core/models"
@@ -92,12 +93,7 @@ func TestInterruptedMarkerReachesTheDisk(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		for _, id := range payload.InterruptedMessageIDs {
-			if id == reply.ID {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(payload.InterruptedMessageIDs, reply.ID)
 	})
 }
 

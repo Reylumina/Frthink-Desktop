@@ -292,7 +292,7 @@ func (a *App) readerFooter(c *ui.Context, s *Session, top int, narrow bool) {
 				const ticks = 48
 				step := (r.W - 2) / float32(ticks-1)
 				caretX := r.X + (r.W-2)*progress
-				for i := 0; i < ticks; i++ {
+				for i := range ticks {
 					x := r.X + float32(i)*step
 					h := float32(4)
 					if i%8 == 0 || i == ticks-1 {

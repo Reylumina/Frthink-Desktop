@@ -123,6 +123,35 @@ func TestFullBackupCarriesSharedSources(t *testing.T) {
 	}
 }
 
+// The new thinking levels travel as their wire names, and the desktop decodes
+// them back unchanged.
+func TestFullBackupCarriesTheNewThinkingLevels(t *testing.T) {
+	settings := models.NewSettings()
+	settings.Providers = []models.ProviderSetting{models.NewProviderSetting(models.ProviderOpenRouter)}
+	for _, level := range []models.ThinkingLevel{models.ThinkingMinimal, models.ThinkingMedium, models.ThinkingXHigh} {
+		settings.Providers[0].ThinkingLevel = &level
+		data, err := ExportFullJSON(settings, nil, "", map[string]any{}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		full, err := ParseFull(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(full.Settings), `"thinkingLevel"`) {
+			t.Fatalf("settings carry no thinkingLevel: %s", full.Settings)
+		}
+		var decoded models.AppSettings
+		if err := json.Unmarshal(full.Settings, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if len(decoded.Providers) != 1 || decoded.Providers[0].ThinkingLevel == nil ||
+			*decoded.Providers[0].ThinkingLevel != level {
+			t.Fatalf("decoded level = %+v", decoded.Providers)
+		}
+	}
+}
+
 func TestParseFullRejectsProjectArchive(t *testing.T) {
 	project, payload, universe := sampleProject(t)
 	data, err := ExportProjectJSON(project, payload, universe, "", nil, nil, nil)

@@ -111,8 +111,7 @@ func normalizeError(err error) *Error {
 	if err == nil {
 		return nil
 	}
-	var apiErr *Error
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*Error](err); ok {
 		return apiErr
 	}
 	if errors.Is(err, context.Canceled) {

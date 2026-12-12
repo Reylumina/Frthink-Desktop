@@ -39,12 +39,12 @@ func TestLineHeightsComeFromTheScale(t *testing.T) {
 func lineHeightLiterals(source string) []string {
 	text := joinChainedCalls(source)
 	values := make([]string, 0)
-	for _, call := range strings.Split(text, ".LineHeight(") {
-		end := strings.IndexByte(call, ')')
-		if end < 0 {
+	for call := range strings.SplitSeq(text, ".LineHeight(") {
+		before, _, ok := strings.Cut(call, ")")
+		if !ok {
 			continue
 		}
-		argument := strings.TrimSpace(call[:end])
+		argument := strings.TrimSpace(before)
 		if _, err := strconv.ParseFloat(argument, 64); err == nil {
 			values = append(values, argument)
 		}

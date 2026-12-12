@@ -15,11 +15,11 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	tt.Frame()
 
 	body := "第一章 初遇\n\n"
-	for i := 0; i < 45; i++ {
+	for range 45 {
 		body += "雨落在石阶上，夜色慢慢沉下来。\n\n"
 	}
 	body += "第二章 离别\n\n"
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		body += "风从港口吹来，灯塔在雾里闪烁。\n\n"
 	}
 	a.session.Editor.Set(body)

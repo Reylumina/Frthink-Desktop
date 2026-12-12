@@ -1,6 +1,9 @@
 package models
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // UntitledTitle is shown when a project has no title.
 const UntitledTitle = "未命名书项目"
@@ -107,10 +110,7 @@ func (d LocalSourceDocument) PromptText() string {
 	if start >= len(runes) {
 		return ""
 	}
-	end := d.PromptEndCodePoint
-	if end > len(runes) {
-		end = len(runes)
-	}
+	end := min(d.PromptEndCodePoint, len(runes))
 	return string(runes[start:end])
 }
 
@@ -206,10 +206,8 @@ func (p *ProjectPayload) RecoverInterruptedGeneration() string {
 	}
 	id := *p.GeneratingMessageID
 	p.GeneratingMessageID = nil
-	for _, existing := range p.InterruptedMessageIDs {
-		if existing == id {
-			return id
-		}
+	if slices.Contains(p.InterruptedMessageIDs, id) {
+		return id
 	}
 	p.InterruptedMessageIDs = append(p.InterruptedMessageIDs, id)
 	return id

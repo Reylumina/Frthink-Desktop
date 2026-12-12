@@ -39,7 +39,7 @@ func TestStoragePageVisualizesTokenUse(t *testing.T) {
 // so a long conversation does not estimate every turn on every frame.
 func TestSessionTurnUsageKeepsTheNewestSixteenReplies(t *testing.T) {
 	s := &Session{}
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		s.Payload.Messages = append(s.Payload.Messages,
 			models.NewChatMessage(models.RoleAssistant, strings.Repeat("字", i+1)))
 	}

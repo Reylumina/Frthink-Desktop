@@ -46,7 +46,7 @@ func TestTheShelfReflowsWithTheWindow(t *testing.T) {
 			}
 			rows[rect.Y]++
 		}
-		for i := 0; i < len(rects); i++ {
+		for i := range rects {
 			for j := i + 1; j < len(rects); j++ {
 				if overlaps(rects[i], rects[j]) {
 					t.Fatalf("at %d the cards %q and %q overlap", width, titles[i], titles[j])

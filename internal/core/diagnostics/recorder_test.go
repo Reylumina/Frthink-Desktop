@@ -12,7 +12,7 @@ func TestRecorderRingBufferAndExport(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "task-diagnostics.json")
 	rec := NewRecorder(path)
 
-	for i := 0; i < maxEvents+25; i++ {
+	for i := range maxEvents + 25 {
 		rec.Record(models.DiagnosticEvent{
 			TaskRef:      "task-1",
 			Operation:    "chat_stream",

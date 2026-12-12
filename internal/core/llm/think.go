@@ -151,10 +151,7 @@ func StripThinkTags(text string, startsInsideThink bool) (prose, reasoning strin
 }
 
 func trailingPartialPrefixLength(tag, text string) int {
-	maxLen := len(tag) - 1
-	if len(text) < maxLen {
-		maxLen = len(text)
-	}
+	maxLen := min(len(text), len(tag)-1)
 	for length := maxLen; length >= 1; length-- {
 		if strings.HasSuffix(text, tag[:length]) {
 			return length

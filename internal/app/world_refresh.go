@@ -152,10 +152,7 @@ func (a *App) startWorldRefresh(s *Session) {
 	request := llm.NewRequest(model, nil)
 	request.Stream = false
 	request.Temperature = 0.2
-	request.MaxTokens = provider.MaxTokens
-	if request.MaxTokens < minCompletionTokens {
-		request.MaxTokens = minCompletionTokens
-	}
+	request.MaxTokens = max(provider.MaxTokens, minCompletionTokens)
 	request.FailOnLength = true
 	refreshCtx, stop := context.WithCancel(context.Background())
 	a.worldRefreshStop = stop
@@ -313,20 +310,8 @@ func (a *App) worldRefreshWindow(model string, characters []models.CharacterCard
 	if chunkTokens < 512 {
 		return 0, 0, fmt.Errorf("可用输入预算不足")
 	}
-	size := chunkTokens * 5 / 6
-	if size < 1000 {
-		size = 1000
-	}
-	if size > 100000 {
-		size = 100000
-	}
-	overlap := size / 16
-	if overlap < 200 {
-		overlap = 200
-	}
-	if overlap > 2000 {
-		overlap = 2000
-	}
+	size := min(max(chunkTokens*5/6, 1000), 100000)
+	overlap := min(max(size/16, 200), 2000)
 	if overlap >= size/2 {
 		overlap = size / 4
 	}
@@ -351,10 +336,7 @@ func worldRefreshChunks(runes []rune, start, size, overlap int) []worldChunk {
 	}
 	var chunks []worldChunk
 	for pos := start; pos < len(runes); {
-		end := pos + size
-		if end > len(runes) {
-			end = len(runes)
-		}
+		end := min(pos+size, len(runes))
 		if end < len(runes) {
 			for cut := end; cut > pos+size*3/4; cut-- {
 				if runes[cut-1] == '\n' {

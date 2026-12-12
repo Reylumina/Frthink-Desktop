@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -420,13 +421,7 @@ func (w *WorldBook) ApplySummaryUpdate(content string, newKeys []string, now int
 		}
 	}
 	for _, key := range newKeys {
-		found := false
-		for _, existing := range keys {
-			if existing == key {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(keys, key)
 		if !found {
 			keys = append(keys, key)
 		}
@@ -444,13 +439,7 @@ func (w *WorldBook) ApplySummaryUpdate(content string, newKeys []string, now int
 		if id == "" {
 			continue
 		}
-		found := false
-		for _, existing := range ids {
-			if existing == id {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(ids, id)
 		if !found {
 			ids = append(ids, id)
 		}

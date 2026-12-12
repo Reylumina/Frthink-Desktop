@@ -184,7 +184,7 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 		}
 	}
 	pageStarts := make([]int, pageCount)
-	for index := 0; index < startPage; index++ {
+	for index := range startPage {
 		if oldMeta != nil && index < len(oldMeta.PageStarts) {
 			pageStarts[index] = oldMeta.PageStarts[index]
 		} else {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,10 +100,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 		if hit > stats.PromptTokens && stats.PromptTokens > 0 {
 			hit = stats.PromptTokens
 		}
-		miss := stats.PromptTokens - hit
-		if miss < 0 {
-			miss = 0
-		}
+		miss := max(stats.PromptTokens-hit, 0)
 		a.settings.GlobalPromptCacheHitTokens += int64(hit)
 		a.settings.GlobalPromptCacheMissTokens += int64(miss)
 		a.settings.GlobalCacheMetricsRequests++
@@ -160,8 +158,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 	if err != nil && !llm.IsCancelled(err) {
 		stats := s.lastGeneration
 		httpStatus := 0
-		var llmErr *llm.Error
-		if errors.As(err, &llmErr) {
+		if llmErr, ok := errors.AsType[*llm.Error](err); ok {
 			httpStatus = llmErr.Status
 		}
 		a.recordDiagnostic(models.DiagnosticEvent{
@@ -190,12 +187,7 @@ func (s *Session) messageIndex(id string) int {
 }
 
 func (s *Session) isInterrupted(id string) bool {
-	for _, existing := range s.Payload.InterruptedMessageIDs {
-		if existing == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.Payload.InterruptedMessageIDs, id)
 }
 
 func (s *Session) clearInterrupted(id string) {

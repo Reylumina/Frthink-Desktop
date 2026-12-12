@@ -118,12 +118,9 @@ func (s *Session) readerIndexForOffset(offset int) int {
 	if len(s.ReaderParagraphs) == 0 {
 		return -1
 	}
-	index := sort.Search(len(s.ReaderParagraphs), func(i int) bool {
+	index := max(sort.Search(len(s.ReaderParagraphs), func(i int) bool {
 		return s.ReaderParagraphs[i].UTF16 > offset
-	}) - 1
-	if index < 0 {
-		index = 0
-	}
+	})-1, 0)
 	return index
 }
 
@@ -190,10 +187,7 @@ func (s *Session) StepReaderChapter(delta, top int) {
 	} else if delta > 0 {
 		index = -1
 	}
-	next := index + delta
-	if next < 0 {
-		next = 0
-	}
+	next := max(index+delta, 0)
 	if next >= len(s.Payload.Chapters) {
 		next = len(s.Payload.Chapters) - 1
 	}

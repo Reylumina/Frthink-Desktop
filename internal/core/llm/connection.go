@@ -14,7 +14,7 @@ func probeConnection(ctx context.Context, client Client, model string) error {
 	probe := NewRequest(model, []models.LLMMessage{models.UserMessage("ping")})
 	probe.Stream = false
 	probe.MaxTokens = 64
-	probe.Thinking = boolPointer(false)
+	probe.Thinking = new(false)
 	_, err := client.Complete(ctx, probe)
 	return err
 }

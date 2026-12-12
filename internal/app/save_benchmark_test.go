@@ -26,7 +26,7 @@ func BenchmarkSaveNow(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	for i := 0; i < 400; i++ {
+	for i := range 400 {
 		payload.Messages = append(payload.Messages, models.NewChatMessage(models.RoleAssistant,
 			fmt.Sprintf("第 %d 段回复，用来撑起一次保存要序列化的上下文体积。", i)))
 	}

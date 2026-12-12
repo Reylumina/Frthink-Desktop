@@ -48,8 +48,8 @@ func (c *OpenAIResponses) endpoint(path string) (string, error) {
 			target = base + "/responses"
 		}
 	case "/models":
-		if strings.HasSuffix(base, "/responses") {
-			target = strings.TrimSuffix(base, "/responses") + "/models"
+		if before, ok := strings.CutSuffix(base, "/responses"); ok {
+			target = before + "/models"
 		} else {
 			target = base + "/models"
 		}
@@ -155,10 +155,7 @@ func (r Request) ResponsesJSONBody(providerLevel models.ThinkingLevel, offStyle 
 		})
 	}
 
-	maxOutput := r.MaxTokens
-	if maxOutput < 1 {
-		maxOutput = 1
-	}
+	maxOutput := max(r.MaxTokens, 1)
 	body := map[string]any{
 		"model":             r.Model,
 		"input":             inputItems,

@@ -45,12 +45,12 @@ func TestFontSizesStayOnTheTypeScale(t *testing.T) {
 func fontSizeLiterals(source string) []string {
 	text := joinChainedCalls(source)
 	values := make([]string, 0)
-	for _, call := range strings.Split(text, ".FontSize(") {
-		end := strings.IndexByte(call, ')')
-		if end < 0 {
+	for call := range strings.SplitSeq(text, ".FontSize(") {
+		before, _, ok := strings.Cut(call, ")")
+		if !ok {
 			continue
 		}
-		argument := strings.TrimSpace(call[:end])
+		argument := strings.TrimSpace(before)
 		if _, err := strconv.Atoi(argument); err == nil {
 			values = append(values, argument)
 		}

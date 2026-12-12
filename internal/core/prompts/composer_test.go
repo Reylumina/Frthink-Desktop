@@ -53,7 +53,7 @@ func TestWritingBlockOrder(t *testing.T) {
 	world.StyleTemplate = "仿写模板正文"
 	world.Events = []models.EventCard{models.NewEventCard("开场")}
 	world.WorldbookEntries = []models.WorldbookEntry{{ID: "w1", Title: "城", Body: "某城", Enabled: true}}
-	world.Characters = []models.CharacterCard{{ID: "c1", Name: "林见", Enabled: boolPtr(true)}}
+	world.Characters = []models.CharacterCard{{ID: "c1", Name: "林见", Enabled: new(true)}}
 	world.LongTermRules = "保持第一人称。"
 	world.SummarySourceHash = (models.SummaryKey{}).SourceHash([]string{"user:m1:hash"})
 	world.SummarySourceMessageKeys = []string{"user:m1:hash"}
@@ -109,8 +109,6 @@ func TestWritingMessagesPutBodyBeforeImitation(t *testing.T) {
 		t.Fatalf("last message = %q", messages[len(messages)-1].Content)
 	}
 }
-
-func boolPtr(value bool) *bool { return &value }
 
 // The recentTwo policy keeps the reasoning of the last two assistant turns, and
 // with a single turn that means that one. iOS asks for the same thing
