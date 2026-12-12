@@ -145,14 +145,6 @@ GOOS=darwin GOARCH=arm64 go build ./...
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 ```
 
-## 7. 文档
-
-- `docs/ARCHITECTURE.md`：分层、数据流、存储格式和协议
-- `docs/DESIGN.md`：主题、排版、间距和动效规范
-- `docs/DEVELOPMENT.md`：工具链、测试方式和常见改动路径
-- `docs/STATUS.md`：需求和实现的对应关系、验证命令和基准数据
-- `docs/UI_DESIGN_REFERENCES.md` 和 `docs/UI_REDESIGN_PLAN.md`：外部设计调研和历史重绘计划
-
 ## 致谢和许可证
 
 Frthink Desktop 是 Fr33 开发的 Android 应用 Frthink 的非官方桌面移植版，与原作者无隶属关系。
