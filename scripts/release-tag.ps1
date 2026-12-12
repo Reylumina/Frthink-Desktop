@@ -65,7 +65,7 @@ try {
         throw "v$version already exists"
     }
 
-    $message = "Trama $version"
+    $message = "Frthink $version"
     if (-not $Apply) {
         Write-Output "would tag: v$version"
         Write-Output "message:   $message"
