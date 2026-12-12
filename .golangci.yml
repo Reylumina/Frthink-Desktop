@@ -8,6 +8,11 @@ linters:
     - revive
     - misspell
     - modernize
+    - gocritic
+  settings:
+    gocritic:
+      enabled-tags:
+        - diagnostic
   exclusions:
     generated: lax
     presets:

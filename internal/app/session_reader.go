@@ -57,7 +57,8 @@ func (s *Session) SyncReader(a *App) {
 					merged[len(merged)-1].Text += winParagraphs[0].Text
 					winParagraphs = winParagraphs[1:]
 				}
-				s.ReaderParagraphs = append(merged, winParagraphs...)
+				merged = append(merged, winParagraphs...)
+				s.ReaderParagraphs = merged
 			} else {
 				s.ReaderParagraphs = models.SplitParagraphs(s.Editor.String())
 			}

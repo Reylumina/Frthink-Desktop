@@ -53,11 +53,12 @@ func (s seeds) palette() Palette {
 	rule, ink := ui.Hex(s.rule), ui.Hex(s.ink)
 	accent, onAccent := ui.Hex(s.accent), ui.Hex(s.onAccent)
 	var shellColor ui.Color
-	if s.shell != "" {
+	switch {
+	case s.shell != "":
 		shellColor = ui.Hex(s.shell)
-	} else if s.dark {
+	case s.dark:
 		shellColor = paper.Mix(ui.Hex("#000000"), 0.30)
-	} else {
+	default:
 		shellColor = paper.Mix(ink, 0.055)
 	}
 	p := Palette{

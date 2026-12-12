@@ -40,13 +40,14 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 		names, err := client.ListModels(ctx)
 		a.Update(func() {
 			a.chatModelBusy[snapshot.ID] = false
-			if err != nil {
+			switch {
+			case err != nil:
 				a.chatModelErr[snapshot.ID] = err.Error()
 				a.Toast("获取模型失败：" + err.Error())
-			} else if len(names) == 0 {
+			case len(names) == 0:
 				a.chatModelErr[snapshot.ID] = "服务商未返回任何模型"
 				a.Toast("服务商未返回任何模型")
-			} else {
+			default:
 				a.chatModelOptions[snapshot.ID] = names
 				a.chatModelErr[snapshot.ID] = ""
 				for i := range a.settings.Providers {
