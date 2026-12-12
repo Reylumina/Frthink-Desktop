@@ -29,6 +29,37 @@ func isUnsupportedReasoning(status int, body string) bool {
 	return rejectedField(status, body, "reasoning", "effort", "summary")
 }
 
+// requiresReasoning reports a 4xx that refuses to run with reasoning turned
+// off. The disable field itself is the error, so the caller retries without it
+// and lets the endpoint use its default, which is reasoning on.
+func requiresReasoning(status int, body string) bool {
+	if status < 400 || status >= 500 {
+		return false
+	}
+	lower := strings.ToLower(body)
+	for _, phrase := range []string{
+		"reasoning is mandatory",
+		"reasoning cannot be disabled",
+		"reasoning can not be disabled",
+		"reasoning cannot be turned off",
+		"reasoning must be enabled",
+		"cannot disable reasoning",
+		"不能禁用推理", "推理不可关闭", "推理不能关闭", "推理为必选项", "必须开启推理",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// rejectsReasoning reports a 4xx that either forbids switching reasoning off or
+// does not know the requested effort. The caller retries without the field and
+// lets the endpoint's default apply.
+func rejectsReasoning(status int, body string) bool {
+	return requiresReasoning(status, body) || isUnsupportedReasoning(status, body)
+}
+
 // isUnsupportedTemperature reports a 4xx that rejects temperature.
 func isUnsupportedTemperature(status int, body string) bool {
 	return rejectedField(status, body, "temperature")

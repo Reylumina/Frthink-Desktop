@@ -144,6 +144,8 @@ type App struct {
 	chatModelOptions   map[string][]string
 	chatModelBusy      map[string]bool
 	chatModelErr       map[string]string
+	reasoningCaps      map[string]map[string]models.ReasoningCapability
+	reasoningBusy      map[string]bool
 	modelSearch        string
 	paletteOpen        bool
 	paletteQuery       string
@@ -338,6 +340,7 @@ func (a *App) Invalidate() {
 	}
 }
 
+// ApplyTheme pushes the saved appearance to MyGo's theme source.
 func (a *App) ApplyTheme() {
 	switch a.settings.Theme {
 	case models.ThemeDark:
@@ -349,12 +352,12 @@ func (a *App) ApplyTheme() {
 	}
 }
 
-// View builds the window: a shelf sidebar beside the routed page.
 // SetIcon sets the mark shown in the app-drawn title bar and the sidebar.
 func (a *App) SetIcon(icon ui.ImageSource) {
 	a.icon = icon
 }
 
+// View builds the window: a shelf sidebar beside the routed page.
 func (a *App) View(c *ui.Context) {
 	a.applyDesign(c)
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -433,6 +436,7 @@ func (a *App) View(c *ui.Context) {
 	})
 }
 
+// SaveSession writes the open book now, if one is open.
 func (a *App) SaveSession() {
 	if a.session == nil {
 		return
@@ -485,6 +489,7 @@ func (a *App) Close() {
 	a.closed = true
 }
 
+// DefaultSkills returns the built-in skills a new settings file starts with.
 func DefaultSkills() []models.Skill {
 	return []models.Skill{{
 		ID:      "builtin-free-writing-agent",

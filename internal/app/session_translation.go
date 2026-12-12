@@ -121,7 +121,7 @@ func (s *Session) StartTranslation(a *App, indexes []int, force bool) {
 
 	go func() {
 		defer cancel()
-		if s.runTranslationBatch(a, run, targets, client, requestBase, owner, sourceVersion, ctx) {
+		if s.runTranslationBatch(ctx, a, run, targets, client, requestBase, owner, sourceVersion) {
 			s.finishTranslationRun(a, run)
 		}
 	}()
@@ -202,7 +202,7 @@ func (s *Session) translationTargets(indexes []int, force bool) ([]models.Planne
 // each result on the UI thread. It reports whether the run reached its end, which
 // includes a cancel, because the caller still has to clear the running state for
 // those; a failure or a displaced session has already been reported.
-func (s *Session) runTranslationBatch(a *App, run int, targets []models.PlannedTranslation, client llm.Client, requestBase llm.Request, owner string, sourceVersion uint64, ctx context.Context) bool {
+func (s *Session) runTranslationBatch(ctx context.Context, a *App, run int, targets []models.PlannedTranslation, client llm.Client, requestBase llm.Request, owner string, sourceVersion uint64) bool {
 	for _, item := range targets {
 		if ctx.Err() != nil {
 			return true

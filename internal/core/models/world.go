@@ -8,6 +8,7 @@ import (
 // WorldbookActivationMode controls when a worldbook entry enters the prompt.
 type WorldbookActivationMode string
 
+// When a worldbook entry joins the prompt.
 const (
 	WorldbookConstant WorldbookActivationMode = "constant"
 	WorldbookKeyword  WorldbookActivationMode = "keyword"
@@ -134,6 +135,7 @@ func (s CharacterDynamicSnapshot) RenderedSummary(characterName string) string {
 // PlotThreadStatus is the lifecycle of a plot thread.
 type PlotThreadStatus string
 
+// Whether a plot thread is still running.
 const (
 	PlotThreadOpen     PlotThreadStatus = "open"
 	PlotThreadResolved PlotThreadStatus = "resolved"

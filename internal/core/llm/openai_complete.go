@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -65,6 +66,11 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 		}
 		if stripped, ok := stripTrailingPrefill(req.Messages); ok && isUnsupportedPrefill(resp.StatusCode, text) {
 			req.Messages = stripped
+			continue
+		}
+		if !req.OmitThinking && !req.ForceThinkingDisabledLiteral &&
+			rejectsReasoning(resp.StatusCode, text) {
+			req.OmitThinking = true
 			continue
 		}
 		return nil, lastErr
@@ -223,6 +229,62 @@ func (c *OpenAI) ListModels(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return fetchOpenAIModelList(c.httpClient, req)
+}
+
+// ModelReasoning reads the per-model reasoning metadata that /models publishes,
+// as OpenRouter does: supported efforts, the default effort, whether thinking
+// is mandatory and whether a token budget is offered. A provider without the
+// object yields an empty map.
+func (c *OpenAI) ModelReasoning(ctx context.Context) (map[string]models.ReasoningCapability, error) {
+	req, err := c.makeRequest(ctx, "/models", nil, "application/json", "", false)
+	if err != nil {
+		return nil, err
+	}
+	data, err := doJSONRequest(c.httpClient, req)
+	if err != nil {
+		return nil, err
+	}
+	var decoded struct {
+		Data []struct {
+			ID        string `json:"id"`
+			Reasoning *struct {
+				SupportedEfforts  []string `json:"supported_efforts"`
+				DefaultEffort     string   `json:"default_effort"`
+				DefaultEnabled    *bool    `json:"default_enabled"`
+				Mandatory         bool     `json:"mandatory"`
+				SupportsMaxTokens bool     `json:"supports_max_tokens"`
+			} `json:"reasoning"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return nil, &Error{Kind: ErrDecoding, Detail: "模型列表结构不符合预期"}
+	}
+	out := make(map[string]models.ReasoningCapability)
+	for _, item := range decoded.Data {
+		if item.ID == "" || item.Reasoning == nil {
+			continue
+		}
+		capability := models.ReasoningCapability{
+			Mandatory: item.Reasoning.Mandatory,
+			MaxTokens: item.Reasoning.SupportsMaxTokens,
+		}
+		if item.Reasoning.DefaultEnabled != nil {
+			capability.DefaultOn = *item.Reasoning.DefaultEnabled
+		}
+		if level, ok := models.ParseThinkingLevel(item.Reasoning.DefaultEffort); ok {
+			capability.Default = level
+		}
+		for _, name := range item.Reasoning.SupportedEfforts {
+			if level, ok := models.ParseThinkingLevel(name); ok {
+				capability.Supported = append(capability.Supported, level)
+			}
+		}
+		slices.SortFunc(capability.Supported, func(a, b models.ThinkingLevel) int {
+			return a.Rank() - b.Rank()
+		})
+		out[item.ID] = capability
+	}
+	return out, nil
 }
 
 // TestConnection sends a short non-streaming request.

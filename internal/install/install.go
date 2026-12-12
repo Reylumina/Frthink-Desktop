@@ -67,6 +67,7 @@ type Options struct {
 // window shows.
 type Phase int
 
+// The coarse stages of an installation, in the order the checklist shows them.
 const (
 	PhasePrepare Phase = iota
 	PhaseWrite

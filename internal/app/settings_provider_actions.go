@@ -57,6 +57,7 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 					}
 				}
 				a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
+				a.ensureReasoningCaps(&snapshot)
 			}
 			a.Invalidate()
 		})

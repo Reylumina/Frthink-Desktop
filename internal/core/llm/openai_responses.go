@@ -244,7 +244,7 @@ func retryResponsesRequest(req *Request, status int, body string) bool {
 	if status < 400 || status >= 500 {
 		return false
 	}
-	if !req.OmitThinking && isUnsupportedReasoning(status, body) {
+	if !req.OmitThinking && !req.ForceThinkingDisabledLiteral && rejectsReasoning(status, body) {
 		req.OmitThinking = true
 		return true
 	}

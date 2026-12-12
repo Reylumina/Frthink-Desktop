@@ -94,7 +94,7 @@ func TestDeletingAProviderKeepsASharedCredentialSecret(t *testing.T) {
 	second := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	first.CredentialID = "shared"
 	second.CredentialID = "shared"
-	a.settings.Credentials = append(a.settings.Credentials, models.ApiCredentialProfile{ID: "shared", Name: "共享凭据", ProviderID: second.ID})
+	a.settings.Credentials = append(a.settings.Credentials, models.APICredentialProfile{ID: "shared", Name: "共享凭据", ProviderID: second.ID})
 	a.settings.Providers = append(a.settings.Providers, first, second)
 	a.apiKeys[credentialAccount("shared")] = "shared-key"
 
@@ -165,7 +165,7 @@ func TestDuplicateCredentialNamesCollapseToThePointedOne(t *testing.T) {
 	a := newTestApp(t)
 	provider := &a.settings.Providers[0]
 	provider.CredentialID = "keep"
-	a.settings.Credentials = []models.ApiCredentialProfile{
+	a.settings.Credentials = []models.APICredentialProfile{
 		{ID: "keep", Name: "默认", ProviderID: provider.ID},
 		{ID: "dup1", Name: "默认", ProviderID: provider.ID},
 		{ID: "dup2", Name: "默认", ProviderID: provider.ID},

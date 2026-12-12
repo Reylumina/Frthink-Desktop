@@ -8,6 +8,7 @@ import (
 // ProviderKind is one LLM protocol family.
 type ProviderKind string
 
+// The provider protocol families the desktop supports.
 const (
 	ProviderDeepSeek         ProviderKind = "DEEPSEEK"
 	ProviderOpenRouter       ProviderKind = "OPENROUTER"
@@ -70,6 +71,7 @@ func (k ProviderKind) DefaultModel() string { return ModelCatalog{}.LatestFor(k)
 // OpenAICompatiblePreset is an explicit OpenAI-compatible provider preset.
 type OpenAICompatiblePreset string
 
+// The OpenAI-compatible presets, in settings order.
 const (
 	PresetCustom      OpenAICompatiblePreset = "custom"
 	PresetOpenAI      OpenAICompatiblePreset = "openAI"
@@ -268,6 +270,7 @@ func MatchPreset(baseURL string) OpenAICompatiblePreset {
 // OpenAIWireProtocol selects the underlying wire protocol for custom providers.
 type OpenAIWireProtocol string
 
+// The wire protocols an OpenAI-compatible provider may speak.
 const (
 	WireChatCompletions   OpenAIWireProtocol = "chatCompletions"
 	WireResponses         OpenAIWireProtocol = "responses"
@@ -291,47 +294,130 @@ func (p OpenAIWireProtocol) Title() string {
 	}
 }
 
-// ThinkingLevel is the reasoning effort.
+// ThinkingLevel is the reasoning effort. The values above off are the effort
+// names the OpenAI and OpenRouter APIs accept, so a level travels unchanged
+// wherever that vocabulary is spoken.
 type ThinkingLevel string
 
+// The reasoning strength ladder, from off to max. The values above off are the
+// effort names the OpenAI and OpenRouter APIs accept.
 const (
-	ThinkingOff  ThinkingLevel = "off"
-	ThinkingLow  ThinkingLevel = "low"
-	ThinkingHigh ThinkingLevel = "high"
-	ThinkingMax  ThinkingLevel = "max"
+	ThinkingOff     ThinkingLevel = "off"
+	ThinkingMinimal ThinkingLevel = "minimal"
+	ThinkingLow     ThinkingLevel = "low"
+	ThinkingMedium  ThinkingLevel = "medium"
+	ThinkingHigh    ThinkingLevel = "high"
+	ThinkingXHigh   ThinkingLevel = "xhigh"
+	ThinkingMax     ThinkingLevel = "max"
 )
+
+// ThinkingLadder lists every level from least to most reasoning, in the order
+// a slider shows them.
+func ThinkingLadder() []ThinkingLevel {
+	return []ThinkingLevel{
+		ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium,
+		ThinkingHigh, ThinkingXHigh, ThinkingMax,
+	}
+}
+
+// ParseThinkingLevel reads a provider effort name. "none" and the empty
+// string both mean off.
+func ParseThinkingLevel(name string) (ThinkingLevel, bool) {
+	switch ThinkingLevel(strings.ToLower(strings.TrimSpace(name))) {
+	case ThinkingMinimal:
+		return ThinkingMinimal, true
+	case ThinkingLow:
+		return ThinkingLow, true
+	case ThinkingMedium:
+		return ThinkingMedium, true
+	case ThinkingHigh:
+		return ThinkingHigh, true
+	case ThinkingXHigh:
+		return ThinkingXHigh, true
+	case ThinkingMax:
+		return ThinkingMax, true
+	case ThinkingOff, "none", "":
+		return ThinkingOff, true
+	default:
+		return ThinkingOff, false
+	}
+}
 
 // Rank orders the levels.
 func (l ThinkingLevel) Rank() int {
 	switch l {
-	case ThinkingLow:
+	case ThinkingMinimal:
 		return 1
-	case ThinkingHigh:
+	case ThinkingLow:
 		return 2
-	case ThinkingMax:
+	case ThinkingMedium:
 		return 3
+	case ThinkingHigh:
+		return 4
+	case ThinkingXHigh:
+		return 5
+	case ThinkingMax:
+		return 6
 	default:
 		return 0
 	}
 }
 
-// DisplayName is the label shown in settings.
+// DisplayName is the label shown in settings. The strength names stay in the
+// English spelling every provider, OpenRouter and the archives already use.
 func (l ThinkingLevel) DisplayName() string {
 	switch l {
-	case ThinkingLow:
-		return "低"
-	case ThinkingHigh:
-		return "高"
-	case ThinkingMax:
-		return "最高"
+	case ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax:
+		return string(l)
 	default:
-		return "关闭"
+		return "off"
 	}
+}
+
+// ClampThinkingLevel moves an on-level to the allowed level of the nearest
+// rank, so a setting carried over from another provider never sends a value
+// this endpoint rejects. Off is left alone: it means "send no override", which
+// every endpoint accepts.
+func ClampThinkingLevel(level ThinkingLevel, allowed []ThinkingLevel) ThinkingLevel {
+	if level == ThinkingOff {
+		return ThinkingOff
+	}
+	best := ThinkingOff
+	bestDistance := -1
+	for _, candidate := range allowed {
+		if candidate == ThinkingOff {
+			continue
+		}
+		distance := absInt(level.Rank() - candidate.Rank())
+		if bestDistance < 0 || distance < bestDistance {
+			best, bestDistance = candidate, distance
+		}
+	}
+	return best
+}
+
+func absInt(value int) int {
+	if value < 0 {
+		return -value
+	}
+	return value
+}
+
+// ReasoningCapability is the reasoning metadata a provider publishes for one
+// model. It is transient state derived from the provider's model list and is
+// never written to settings.json.
+type ReasoningCapability struct {
+	Supported []ThinkingLevel
+	Default   ThinkingLevel
+	DefaultOn bool
+	Mandatory bool
+	MaxTokens bool
 }
 
 // ReasoningContextPolicy controls how historical thinking is replayed.
 type ReasoningContextPolicy string
 
+// How much historical thinking is replayed with the conversation.
 const (
 	ReasoningContextNone      ReasoningContextPolicy = "none"
 	ReasoningContextRecentTwo ReasoningContextPolicy = "recentTwo"
@@ -341,6 +427,7 @@ const (
 // ReasoningOffStyle is the field used to disable reasoning.
 type ReasoningOffStyle string
 
+// The request field a provider uses to switch reasoning off.
 const (
 	ReasoningNone                ReasoningOffStyle = "none"
 	ReasoningEffortNone          ReasoningOffStyle = "reasoningEffortNone"

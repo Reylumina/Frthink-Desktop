@@ -149,7 +149,7 @@ func main() {
 			log.Print(err)
 		}
 		application.SetWindow(win)
-		win.OnClose(func(event *mygo.CloseEvent) {
+		win.OnClose(func(_ *mygo.CloseEvent) {
 			application.Close()
 		})
 		mygo.App.SetMenu(buildMenu(application))

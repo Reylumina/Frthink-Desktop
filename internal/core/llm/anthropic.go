@@ -173,7 +173,7 @@ func (c *Anthropic) requestBody(request Request) ([]byte, error) {
 		applyAnthropicHistoryBreakpoint(chat)
 	}
 	forcesTool := applyAnthropicTools(body, request, systemTokens)
-	applyAnthropicThinking(body, request, c.provider.EffectiveThinkingLevel(), forcesTool)
+	applyAnthropicThinking(body, request, c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), forcesTool)
 	return json.Marshal(body)
 }
 

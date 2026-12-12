@@ -227,7 +227,7 @@ func (a *App) measureStorage() {
 	root := a.store.Root
 	go func() {
 		var total int64
-		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return nil //nolint:nilerr // one unreadable entry must not discard the total
 			}

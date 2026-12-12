@@ -10,6 +10,7 @@ import (
 	"frthink/internal/kit"
 )
 
+// View builds the file picker and reports the path the author chose.
 func (d *Dialog) View(c *ui.Context) Result {
 	// The picker is used by the setup program too, which does not go through the
 	// application's frame, so it installs the shared theme itself. Applying it

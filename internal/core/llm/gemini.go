@@ -147,15 +147,11 @@ func (c *Gemini) requestBody(request Request, cachedContentName string) ([]byte,
 		"maxOutputTokens": max(1, request.MaxTokens),
 	}
 	forcesTool := request.ToolChoiceName != ""
-	level := effectiveThinkingLevel(request, c.provider.EffectiveThinkingLevel())
+	level := effectiveThinkingLevel(request, c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()))
 	if !forcesTool && level != models.ThinkingOff {
-		geminiLevel := "HIGH"
-		if level == models.ThinkingLow {
-			geminiLevel = "LOW"
-		}
 		generation["thinkingConfig"] = map[string]any{
 			"includeThoughts": true,
-			"thinkingLevel":   geminiLevel,
+			"thinkingLevel":   strings.ToUpper(string(level)),
 		}
 	}
 	body := map[string]any{

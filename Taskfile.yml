@@ -1,0 +1,26 @@
+# The repository gate. `task quick` is what the session Stop hook runs; `task
+# check` adds the cross-platform builds and is what lefthook runs before a
+# commit.
+version: "3"
+
+tasks:
+  quick:
+    desc: Format, vet, lint, build and test the working tree.
+    cmds:
+      - pwsh -NoProfile -File tools/quick.ps1
+  check:
+    desc: quick plus the Linux and macOS cross builds.
+    cmds:
+      - pwsh -NoProfile -File tools/quick.ps1 -Full
+  fmt:
+    desc: Format the Go tree with gofumpt.
+    cmds:
+      - gofumpt -w internal main.go cmd
+  lint:
+    desc: Run golangci-lint and print the findings.
+    cmds:
+      - golangci-lint run
+  hooks:
+    desc: Install the lefthook pre-commit hook.
+    cmds:
+      - lefthook install -f

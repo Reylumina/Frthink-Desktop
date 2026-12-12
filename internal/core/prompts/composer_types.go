@@ -7,6 +7,7 @@ import (
 // PromptCategory is one of the eight block categories in the spec.
 type PromptCategory string
 
+// The eight block categories the prompt spec defines.
 const (
 	CategoryPreset            PromptCategory = "全局预设"
 	CategoryAgentPrompt       PromptCategory = "智能体指令"

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -120,10 +121,64 @@ func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
 			a.Invalidate()
 		})
 	}(provider.ID)
+	a.ensureReasoningCaps(provider)
+}
+
+// reasoningLister is the client method that reads per-model reasoning metadata.
+type reasoningLister interface {
+	ModelReasoning(context.Context) (map[string]models.ReasoningCapability, error)
+}
+
+// ensureReasoningCaps asks an OpenRouter provider once for the reasoning
+// metadata of every model it serves, so the thinking slider offers exactly the
+// efforts the selected model accepts.
+func (a *App) ensureReasoningCaps(provider *models.ProviderSetting) {
+	if provider == nil || provider.Kind != models.ProviderOpenRouter {
+		return
+	}
+	if a.reasoningCaps == nil {
+		a.reasoningCaps = map[string]map[string]models.ReasoningCapability{}
+	}
+	if a.reasoningBusy == nil {
+		a.reasoningBusy = map[string]bool{}
+	}
+	if _, ok := a.reasoningCaps[provider.ID]; ok || a.reasoningBusy[provider.ID] {
+		return
+	}
+	lister, ok := a.newProviderClient(provider, a.providerAPIKey(provider)).(reasoningLister)
+	if !ok {
+		return
+	}
+	a.reasoningBusy[provider.ID] = true
+	go func(id string) {
+		caps, err := lister.ModelReasoning(context.Background())
+		a.Update(func() {
+			a.reasoningBusy[id] = false
+			if err == nil && len(caps) > 0 {
+				a.reasoningCaps[id] = caps
+			}
+			a.Invalidate()
+		})
+	}(provider.ID)
+}
+
+// attachReasoningCapability copies the fetched metadata onto the provider the
+// panel and the request builders read. It is transient and never saved.
+func (a *App) attachReasoningCapability(provider *models.ProviderSetting) {
+	if provider == nil || provider.Kind != models.ProviderOpenRouter {
+		return
+	}
+	capability, ok := a.reasoningCaps[provider.ID][provider.ResolvedModel()]
+	if !ok {
+		provider.ReasoningCaps = nil
+		return
+	}
+	provider.ReasoningCaps = &capability
 }
 
 func (a *App) composerModelPanel(c *ui.Context, provider *models.ProviderSetting, panel ui.Element) {
 	p := deskPalette(c.Theme())
+	a.attachReasoningCapability(provider)
 	panel = stylePopover(c, panel, 320, Space4).Clip()
 	panel.Children(func() {
 		ui.Column(c).FillWidth().Gap(Space3).Children(func() {
@@ -138,7 +193,7 @@ func (a *App) composerModelPanel(c *ui.Context, provider *models.ProviderSetting
 				divider(c)
 				ui.Column(c).FillWidth().Gap(Space3).Children(func() {
 					ui.Text(c, "推理参数").FontSize(TypeCaptionSize).FontWeight(500).TextColor(p.InkMuted)
-					a.thinkingSegments(c, provider, p)
+					a.thinkingRow(c, provider, p)
 					a.temperatureRow(c, provider, p)
 					a.outputRow(c, provider, p)
 				})
@@ -245,74 +300,80 @@ func (a *App) modelRow(c *ui.Context, provider *models.ProviderSetting, name str
 	}
 }
 
-// thinkingSegments exposes the four reasoning strength levels (关闭 / 低 / 高 / 极高)
-// as one spring-animated segmented control.
-func (a *App) thinkingSegments(c *ui.Context, provider *models.ProviderSetting, p palette) {
-	levels := []models.ThinkingLevel{
-		models.ThinkingOff,
-		models.ThinkingLow,
-		models.ThinkingHigh,
-		models.ThinkingMax,
+// thinkingRow is the reasoning strength slider: one stop per level the active
+// provider accepts, from off through max. The name at the right is the exact
+// effort being sent, so a level this model does not know is never shown as
+// selected.
+func (a *App) thinkingRow(c *ui.Context, provider *models.ProviderSetting, p palette) {
+	if provider == nil {
+		return
 	}
-	labels := make([]string, len(levels))
-	for i, lvl := range levels {
-		labels[i] = lvl.DisplayName()
+	levels := provider.SupportedThinkingLevels()
+	if len(levels) == 0 {
+		return
 	}
-	activeIdx := 0
 	current := provider.EffectiveThinkingLevel()
-	for i, lvl := range levels {
-		if lvl == current {
-			activeIdx = i
-			break
-		}
+	index := slices.Index(levels, current)
+	if index < 0 {
+		index = 0
 	}
+	thinking := current != models.ThinkingOff
+	value := float64(index)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
 		ui.Text(c, "思考").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
-		track := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(2, 2).Gap(1).
-			Background(p.Field).Radius(RadiusControl).AlignItems(ui.Center).Clip()
-		pos := track.AnimateTo("thinking-seg", float32(activeIdx), ui.Snappy)
-		if pos > float32(len(levels)-1) {
-			pos = float32(len(levels) - 1)
+		levelSlider(c, &value, len(levels)).Grow(1).Label("思考")
+		color, weight := p.InkMuted, 400
+		if thinking {
+			color, weight = p.Ink, 500
 		}
-		track.Draw(func(painter *ui.Painter, r ui.Rect) {
-			n := float32(len(levels))
-			if n <= 0 || r.W <= 4 {
-				return
-			}
-			innerW := r.W - 4
-			segW := (innerW - (n - 1)) / n
-			if segW < 0 {
-				segW = 0
-			}
-			x := r.X + 2 + pos*(segW+1)
-			painter.Fill(ui.Rect{X: x, Y: r.Y + 2, W: segW, H: r.H - 4}, p.Sheet, RadiusTight)
-		})
-		track.Children(func() {
-			for i, label := range labels {
-				active := i == activeIdx
-				segment := clickableBase(c).Label(label).Grow(1).MinWidth(0).Height(22).Center().
-					Radius(RadiusTight).Background(ui.Transparent).Transition(motionPress)
-				if segment.Pressed() {
-					segment.Scale(0.96, 0.96)
-				} else if !active && segment.Hovered() {
-					segment.Background(p.Hover)
-				}
-				segment.Children(func() {
-					color, weight := p.InkMuted, 400
-					if active {
-						color, weight = p.Ink, 600
-					}
-					ui.Text(c, label).FontSize(TypeMicroSize).FontWeight(weight).TextColor(color).MaxLines(1)
-				})
-				if segment.Clicked() {
-					chosen := levels[i]
-					provider.ThinkingLevel = &chosen
-					a.scheduleSettingsSave()
-					a.Invalidate()
-				}
-			}
-		})
+		ui.Text(c, current.DisplayName()).FontSize(TypeMicroSize).FontWeight(weight).
+			TextColor(color).Width(52).TextAlign(ui.End)
 	})
+	next := int(value + 0.5)
+	if next < 0 {
+		next = 0
+	} else if next >= len(levels) {
+		next = len(levels) - 1
+	}
+	if next != index {
+		chosen := levels[next]
+		provider.ThinkingLevel = &chosen
+		a.scheduleSettingsSave()
+		a.Invalidate()
+	}
+}
+
+// levelSlider is the discrete slider in the model panel: the same 4 DIP track
+// and 14 DIP thumb as panelSlider, with a hairline tick at every stop so the
+// number of levels is visible before the first drag.
+func levelSlider(c *ui.Context, value *float64, steps int) ui.Element {
+	t := c.Theme()
+	slider := ui.SliderBase(c, value, 0, float64(steps-1)).FillWidth().Height(24).
+		Step(1).Cursor(ui.CursorPointer)
+	slider.Draw(func(p *ui.Painter, r ui.Rect) {
+		if steps < 2 || r.W <= 14 {
+			return
+		}
+		frac := float32(*value / float64(steps-1))
+		if frac < 0 {
+			frac = 0
+		} else if frac > 1 {
+			frac = 1
+		}
+		cy := r.Y + r.H/2
+		p.Fill(ui.Rect{X: r.X, Y: cy - 2, W: r.W, H: 4}, t.Text.Alpha(0.10), 2)
+		x := r.X + 7 + (r.W-14)*frac
+		if frac > 0 {
+			p.Fill(ui.Rect{X: r.X, Y: cy - 2, W: x - r.X, H: 4}, t.Accent, 2)
+		}
+		for i := range steps {
+			tick := r.X + 7 + (r.W-14)*float32(i)/float32(steps-1)
+			p.Fill(ui.Rect{X: tick - 1, Y: cy + 4, W: 2, H: 2}, t.Text.Alpha(0.22), 1)
+		}
+		p.Fill(ui.Rect{X: x - 7, Y: cy - 7, W: 14, H: 14}, t.Accent, 7)
+		p.Fill(ui.Rect{X: x - 5, Y: cy - 5, W: 10, H: 10}, t.Surface, 5)
+	})
+	return slider
 }
 
 func (a *App) temperatureRow(c *ui.Context, provider *models.ProviderSetting, p palette) {

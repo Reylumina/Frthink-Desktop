@@ -47,6 +47,7 @@ type LLMToolCall struct {
 // the assistant prefill key.
 type ReasoningDialect string
 
+// The reasoning dialect a model family speaks.
 const (
 	DialectDeepSeek ReasoningDialect = "deepseek"
 	DialectKimi     ReasoningDialect = "kimi"

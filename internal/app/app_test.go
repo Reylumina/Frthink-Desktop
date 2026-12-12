@@ -653,31 +653,63 @@ func TestThinkingLevelSitsInComposer(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("思考") || !tt.HasText("低") || !tt.HasText("高") || !tt.HasText("最高") || !tt.HasText("温度") {
+	if !tt.HasText("推理参数") || !tt.HasText("off") || !tt.HasText("温度") {
 		t.Fatalf("model panel texts = %q", tt.Texts())
 	}
-	if err := tt.Click("高"); err != nil {
-		t.Fatal(err)
+
+	provider := a.settings.ActiveProvider()
+	if provider == nil {
+		t.Fatal("no active provider")
 	}
-	tt.Frame()
-	if provider := a.settings.ActiveProvider(); provider == nil || provider.EffectiveThinkingLevel() != models.ThinkingHigh {
-		t.Fatalf("thinking level = %+v", provider)
+	levels := provider.SupportedThinkingLevels()
+	slider, ok := tt.AccessByRole(ui.RoleSlider, "思考")
+	if !ok {
+		t.Fatal("thinking slider is missing")
+	}
+	if int(slider.Max)+1 != len(levels) || int(slider.Min) != 0 {
+		t.Fatalf("slider range = %v to %v, levels = %v", slider.Min, slider.Max, levels)
 	}
 
-	// Switch active provider to Anthropic to verify all 4 levels including 最高.
-	anth := models.NewProviderSetting(models.ProviderAnthropic)
-	a.settings.Providers = append(a.settings.Providers, anth)
-	a.settings.ActiveProviderID = anth.ID
+	// Home resets to off; every Right step moves one level up.
+	tt.ClickAt(slider.Bounds.X+slider.Bounds.W/2, slider.Bounds.Y+slider.Bounds.H/2)
 	tt.Frame()
-	if !tt.HasText("最高") {
-		t.Fatalf("anthropic model panel missing 最高: %q", tt.Texts())
-	}
-	if err := tt.Click("最高"); err != nil {
-		t.Fatal(err)
-	}
+	tt.Key(0, ui.KeyHome)
 	tt.Frame()
-	if provider := a.settings.ActiveProvider(); provider == nil || provider.EffectiveThinkingLevel() != models.ThinkingMax {
-		t.Fatalf("anthropic thinking level = %+v", provider)
+	highIndex := 0
+	for i, level := range levels {
+		if level == models.ThinkingHigh {
+			highIndex = i
+		}
+	}
+	for i := 0; i < highIndex; i++ {
+		tt.Key(0, ui.KeyRight)
+		tt.Frame()
+	}
+	if got := provider.EffectiveThinkingLevel(); got != models.ThinkingHigh {
+		t.Fatalf("thinking level = %q, want high", got)
+	}
+	if !tt.HasText("high") {
+		t.Fatalf("level name missing from the row: %q", tt.Texts())
+	}
+
+	// Anthropic exposes the full ladder through max.
+	a.settings.Providers = append(a.settings.Providers, models.NewProviderSetting(models.ProviderAnthropic))
+	a.settings.ActiveProviderID = a.settings.Providers[len(a.settings.Providers)-1].ID
+	tt.Frame()
+	anth := a.settings.ActiveProvider()
+	slider, ok = tt.AccessByRole(ui.RoleSlider, "思考")
+	if !ok {
+		t.Fatal("thinking slider is missing for Anthropic")
+	}
+	if int(slider.Max)+1 != len(anth.SupportedThinkingLevels()) {
+		t.Fatalf("Anthropic slider stops = %v, levels = %v", slider.Max, anth.SupportedThinkingLevels())
+	}
+	tt.ClickAt(slider.Bounds.X+slider.Bounds.W/2, slider.Bounds.Y+slider.Bounds.H/2)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if got := anth.EffectiveThinkingLevel(); got != models.ThinkingMax {
+		t.Fatalf("Anthropic thinking level = %q, want max", got)
 	}
 }
 

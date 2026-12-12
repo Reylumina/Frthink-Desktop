@@ -134,7 +134,7 @@ func (s *Session) startGeneration(
 	s.beginGeneration(model)
 	if a.agentMode {
 		ag := a.activeAgentProfile()
-		s.AgentTask = models.AgentTaskUi{
+		s.AgentTask = models.AgentTaskUI{
 			ID:       models.NewID(),
 			Status:   "running",
 			Visible:  true,

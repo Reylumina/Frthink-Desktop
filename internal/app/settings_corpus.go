@@ -141,7 +141,7 @@ func (a *App) corpusLibraries(c *ui.Context, libraries []models.CorpusLibrary) {
 // corpusEntries draws the search filter, add row and the entries of the selected library. The add row
 // and every entry use the same two column widths, so the labels above the first row keep
 // pointing at the fields under them.
-func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, p palette) {
+func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, _ palette) {
 	if a.corpusLibrary < 0 || a.corpusLibrary >= len(libraries) {
 		return
 	}

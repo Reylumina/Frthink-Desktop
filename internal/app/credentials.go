@@ -7,7 +7,7 @@ import (
 	"frthink/internal/core/models"
 )
 
-func (a *App) credentialByID(id string) *models.ApiCredentialProfile {
+func (a *App) credentialByID(id string) *models.APICredentialProfile {
 	for i := range a.settings.Credentials {
 		if a.settings.Credentials[i].ID == id {
 			return &a.settings.Credentials[i]
@@ -19,8 +19,8 @@ func (a *App) credentialByID(id string) *models.ApiCredentialProfile {
 // credentialsFor lists one provider's own profiles in creation order. A
 // profile only ever serves the provider that owns it: switching to another
 // provider's key would send the wrong secret to this provider's endpoint.
-func (a *App) credentialsFor(providerID string) []*models.ApiCredentialProfile {
-	var own []*models.ApiCredentialProfile
+func (a *App) credentialsFor(providerID string) []*models.APICredentialProfile {
+	var own []*models.APICredentialProfile
 	for i := range a.settings.Credentials {
 		if a.settings.Credentials[i].ProviderID == providerID {
 			own = append(own, &a.settings.Credentials[i])
@@ -64,7 +64,7 @@ func (a *App) ensureCredentialProfiles() {
 			continue
 		}
 		previous := p.CredentialID
-		profile := models.ApiCredentialProfile{ID: models.NewID(), Name: p.DisplayTitle(), ProviderID: p.ID}
+		profile := models.APICredentialProfile{ID: models.NewID(), Name: p.DisplayTitle(), ProviderID: p.ID}
 		a.settings.Credentials = append(a.settings.Credentials, profile)
 		p.CredentialID = profile.ID
 		legacyAccount := legacyProviderKeyAccount(p)
@@ -135,7 +135,7 @@ func (a *App) newCredential(provider *models.ProviderSetting) {
 	for used[fmt.Sprintf("凭据 %d", n)] {
 		n++
 	}
-	profile := models.ApiCredentialProfile{
+	profile := models.APICredentialProfile{
 		ID:         models.NewID(),
 		Name:       fmt.Sprintf("凭据 %d", n),
 		ProviderID: provider.ID,

@@ -13,6 +13,7 @@ import (
 // EventType is the kind of a stream event.
 type EventType int
 
+// The kinds of event a stream emits.
 const (
 	EventDelta EventType = iota
 	EventReasoning
@@ -103,6 +104,7 @@ type TurnClient interface {
 // ErrorKind classifies an LLM failure.
 type ErrorKind string
 
+// The classified failure kinds a client reports.
 const (
 	ErrNotConfigured ErrorKind = "notConfigured"
 	ErrMissingAPIKey ErrorKind = "missingAPIKey"
@@ -319,10 +321,21 @@ func applyThinking(body map[string]any, r Request, isDeepSeek bool, kind models.
 	}
 	switch {
 	case isDeepSeek:
+		// DeepSeek takes the switch plus a strength of low, high or max.
 		body["thinking"] = map[string]any{"type": "enabled"}
 		body["reasoning_effort"] = string(level)
 	case kind == models.ProviderOpenRouter:
+		// OpenRouter's unified field: effort is minimal through max.
 		body["reasoning"] = map[string]any{"effort": string(level)}
+	case offStyle == models.ReasoningThinkingDisabled:
+		// The vendors that switch reasoning with thinking.type (Zhipu, Kimi)
+		// turn it on with the same field.
+		body["thinking"] = map[string]any{"type": "enabled"}
+	case offStyle == models.ReasoningEnableThinkingFalse:
+		// Qwen switches reasoning with enable_thinking.
+		body["enable_thinking"] = true
+	case offStyle == models.ReasoningDisabled:
+		body["reasoning"] = map[string]any{"enabled": true}
 	default:
 		body["reasoning_effort"] = string(level)
 	}

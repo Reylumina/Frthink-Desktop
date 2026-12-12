@@ -120,22 +120,27 @@ scripts/                    安装包和发布脚本
 ### 环境要求
 
 - Go 1.27 及以上
+- Task、golangci-lint、gofumpt、lefthook
 - 构建安装包需 PowerShell 7（`pwsh`）
 
 ### 编译和测试
 
+仓库的检查入口是 `task quick`，它依次执行 gofumpt 格式检查、`go vet`、`go build`、golangci-lint 和全部测试：
+
 ```sh
-gofmt -l internal main.go
-go vet ./...
-go build -o dist/windows-amd64/Frthink.exe .
-go test ./... -count=1
+task quick
 ```
 
-交叉编译检查：
+提交前和发布前用 `task check`，额外做 Linux 与 macOS 交叉编译：
 
 ```sh
-GOOS=linux GOARCH=amd64 go build ./...
-GOOS=darwin GOARCH=arm64 go build ./...
+task check
+```
+
+单独构建 Windows 可执行文件：
+
+```sh
+go build -o dist/windows-amd64/Frthink.exe .
 ```
 
 构建 Windows 安装程序，输出 `dist/windows-amd64/FrthinkSetup.exe`：

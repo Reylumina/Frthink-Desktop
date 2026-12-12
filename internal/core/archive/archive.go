@@ -16,7 +16,8 @@ import (
 
 const (
 	// MaxBytes is the same 300 MiB ceiling as the original clients.
-	MaxBytes       = 314_572_800
+	MaxBytes = 314_572_800
+	// PayloadVersion is the payload envelope version this build reads and writes.
 	PayloadVersion = 1
 )
 

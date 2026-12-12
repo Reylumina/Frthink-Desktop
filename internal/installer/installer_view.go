@@ -13,6 +13,7 @@ import (
 	"frthink/internal/kit"
 )
 
+// View builds the setup wizard and pumps its install events.
 func (in *Installer) View(c *ui.Context) {
 	in.Pump()
 	if in.Status == StatusRunning || in.events != nil {

@@ -7,7 +7,7 @@ import (
 // ModelCatalog holds the default model names as of the iOS catalog date.
 type ModelCatalog struct{}
 
-// AsOf is the date the catalog was last checked.
+// ModelCatalogAsOf is the date the catalog was last checked.
 const ModelCatalogAsOf = "2026-11-14"
 
 // LatestFor returns the newest model name for a provider kind.

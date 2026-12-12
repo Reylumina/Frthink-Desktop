@@ -27,7 +27,7 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 	var resp *http.Response
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		body, err := req.ResponsesJSONBody(c.provider.EffectiveThinkingLevel(), c.provider.EffectiveReasoningOffStyle())
+		body, err := req.ResponsesJSONBody(c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), c.provider.EffectiveReasoningOffStyle())
 		if err != nil {
 			events <- Event{Type: EventError, Err: err}
 			return

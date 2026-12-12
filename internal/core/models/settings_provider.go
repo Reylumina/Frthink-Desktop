@@ -2,13 +2,14 @@ package models
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
-// ApiCredentialProfile is one named API key belonging to a single provider.
+// APICredentialProfile is one named API key belonging to a single provider.
 // The secret lives in the OS credential store under the profile id, never in
 // settings or archives.
-type ApiCredentialProfile struct {
+type APICredentialProfile struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	ProviderID string `json:"providerId,omitempty"`
@@ -31,6 +32,10 @@ type ProviderSetting struct {
 	ReasoningOffStyle *ReasoningOffStyle      `json:"reasoningOffStyle,omitempty"`
 	Preset            *OpenAICompatiblePreset `json:"preset,omitempty"`
 	WireProtocol      *OpenAIWireProtocol     `json:"wireProtocol,omitempty"`
+
+	// ReasoningCaps is the model's published reasoning metadata, filled after a
+	// provider model list refresh. It is transient and never persisted.
+	ReasoningCaps *ReasoningCapability `json:"-"`
 }
 
 // NewProviderSetting creates a provider with the iOS defaults.
@@ -122,28 +127,111 @@ func (p *ProviderSetting) normalizePresetURL() {
 	}
 }
 
-// SupportedThinkingLevels returns the reasoning levels supported by the
-// provider's protocol, preset, and model.
+// SupportedThinkingLevels returns the reasoning levels the provider's protocol,
+// preset and model accept, in slider order. A published capability wins; the
+// rest are the documented efforts of each protocol family.
 func (p ProviderSetting) SupportedThinkingLevels() []ThinkingLevel {
-	if p.Kind == ProviderAnthropic ||
-		(p.Kind == ProviderOpenAICompatible && p.EffectiveWireProtocol() == WireAnthropicMessages) {
+	if caps := p.ReasoningCaps; caps != nil {
+		levels := make([]ThinkingLevel, 0, len(caps.Supported)+1)
+		if !caps.Mandatory {
+			levels = append(levels, ThinkingOff)
+		}
+		for _, level := range caps.Supported {
+			if level != ThinkingOff {
+				levels = append(levels, level)
+			}
+		}
+		if len(levels) > 0 {
+			return orderThinkingLevels(levels)
+		}
+		// A model that publishes only the mandatory flag accepts the gateway
+		// efforts but cannot be switched off.
+		if caps.Mandatory {
+			return orderThinkingLevels([]ThinkingLevel{
+				ThinkingMinimal, ThinkingLow, ThinkingMedium,
+				ThinkingHigh, ThinkingXHigh, ThinkingMax,
+			})
+		}
+		return ThinkingLadder()
+	}
+	if p.Kind == ProviderAnthropic {
+		return []ThinkingLevel{
+			ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax,
+		}
+	}
+	if p.Kind == ProviderOpenAICompatible && p.EffectiveWireProtocol() == WireAnthropicMessages {
 		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}
 	}
-	if p.IsDeepSeek() {
-		return []ThinkingLevel{ThinkingOff, ThinkingHigh}
+	if p.Kind == ProviderOpenRouter {
+		return ThinkingLadder()
+	}
+	if p.Kind == ProviderGemini {
+		return geminiThinkingLevels(p.ResolvedModel())
+	}
+	if p.Kind == ProviderDeepSeek || p.IsDeepSeek() {
+		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}
 	}
 	lower := strings.ToLower(p.ResolvedModel())
-	if strings.Contains(lower, "deepseek") || strings.Contains(lower, "glm") ||
-		strings.Contains(lower, "kimi") || strings.Contains(lower, "moonshot") {
+	switch {
+	case strings.Contains(lower, "deepseek"):
+		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}
+	case strings.Contains(lower, "glm"), strings.Contains(lower, "kimi"),
+		strings.Contains(lower, "moonshot"):
 		return []ThinkingLevel{ThinkingOff, ThinkingHigh}
 	}
 	if preset := p.ResolvedPreset(); preset != nil {
 		switch *preset {
-		case PresetKimi, PresetZai, PresetQwen, PresetMiniMax:
+		case PresetOpenAI:
+			return []ThinkingLevel{ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}
+		case PresetGrok:
+			return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh}
+		case PresetKimi, PresetZai, PresetQwen, PresetMiniMax, PresetHunyuan, PresetOllamaCloud:
 			return []ThinkingLevel{ThinkingOff, ThinkingHigh}
 		}
 	}
 	return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh}
+}
+
+// ClampThinkingLevel moves level to the nearest one this provider accepts.
+func (p ProviderSetting) ClampThinkingLevel(level ThinkingLevel) ThinkingLevel {
+	return ClampThinkingLevel(level, p.SupportedThinkingLevels())
+}
+
+// geminiThinkingLevels is the thinking_level set Google documents per Gemini
+// generation. Gemini 3 and 4 always think, so they have no off step.
+func geminiThinkingLevels(model string) []ThinkingLevel {
+	name := strings.ToLower(model)
+	switch {
+	case strings.Contains(name, "gemini-4"):
+		if strings.Contains(name, "neon") || strings.Contains(name, "hydrogen") {
+			return []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}
+		}
+		return []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh}
+	case strings.Contains(name, "gemini-3.8"):
+		return []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh}
+	case strings.Contains(name, "gemini-3.6"),
+		strings.Contains(name, "gemini-3.5-flash-lite"),
+		strings.Contains(name, "gemini-3.1-flash-lite"):
+		return []ThinkingLevel{ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}
+	case strings.Contains(name, "gemini-3.1-pro"):
+		return []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh}
+	case strings.Contains(name, "gemini-3-pro"):
+		return []ThinkingLevel{ThinkingLow, ThinkingHigh}
+	default:
+		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}
+	}
+}
+
+// orderThinkingLevels sorts levels from least to most reasoning and drops
+// duplicates, so a slider's steps follow one fixed direction.
+func orderThinkingLevels(levels []ThinkingLevel) []ThinkingLevel {
+	sorted := make([]ThinkingLevel, 0, len(levels))
+	for _, candidate := range ThinkingLadder() {
+		if slices.Contains(levels, candidate) {
+			sorted = append(sorted, candidate)
+		}
+	}
+	return sorted
 }
 
 // EffectiveThinkingLevel resolves the thinking switch and level.
@@ -196,8 +284,14 @@ func (p ProviderSetting) EffectiveReasoningOffStyle() ReasoningOffStyle {
 	if p.IsDeepSeek() {
 		return ReasoningThinkingDisabled
 	}
-	if p.IsOpenCode() || p.Kind == ProviderOpenRouter {
+	if p.IsOpenCode() {
+		// OpenCode and the OpenAI-style gateways take the effort spelling.
 		return ReasoningEffortNone
+	}
+	if p.Kind == ProviderOpenRouter {
+		// OpenRouter's unified field is the reasoning object; enabled=false is
+		// its documented way to switch reasoning off.
+		return ReasoningDisabled
 	}
 	lower := strings.ToLower(p.ResolvedModel())
 	switch {

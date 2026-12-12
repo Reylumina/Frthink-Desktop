@@ -51,8 +51,8 @@ type Session struct {
 	StreamStopped      bool
 	streamRun          int
 	// AgentTask tracks live writing-agent status for the writer status strip,
-	// mirroring Android v0.8.236 AgentTaskUi.
-	AgentTask models.AgentTaskUi
+	// mirroring Android v0.8.236 AgentTaskUI.
+	AgentTask models.AgentTaskUI
 	// generation collects the live and last-finished numbers the status
 	// capsule reports. They are display data only; nothing in the request
 	// path reads them.

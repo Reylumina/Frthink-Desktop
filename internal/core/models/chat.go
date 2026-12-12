@@ -11,6 +11,7 @@ import (
 // ChatRole is the author of a chat message.
 type ChatRole string
 
+// Chat roles as the OpenAI wire spells them.
 const (
 	RoleUser      ChatRole = "user"
 	RoleAssistant ChatRole = "assistant"
@@ -21,6 +22,7 @@ const (
 // The local transcript always keeps the full content.
 type MessageContextMode string
 
+// How a chat message enters the next request.
 const (
 	MessageContextNormal      MessageContextMode = "normal"
 	MessageContextSummaryOnly MessageContextMode = "summaryOnly"

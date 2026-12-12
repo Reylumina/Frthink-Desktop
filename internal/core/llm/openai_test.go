@@ -90,6 +90,63 @@ func TestOpenAIToolCalls(t *testing.T) {
 	}
 }
 
+// An endpoint that requires reasoning answers 400 when the request disables it;
+// the client retries without the disable field instead of failing the reply.
+func TestOpenAIStreamRetriesWhenReasoningIsMandatory(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "reasoning_effort") || strings.Contains(string(body), `"reasoning"`) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled.","code":400,"metadata":{"provider_name":null}}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSE(w, `{"choices":[{"delta":{"content":"照常写"},"finish_reason":"stop"}]}`)
+		writeSSE(w, `[DONE]`)
+	}))
+	defer server.Close()
+	provider := models.NewProviderSetting(models.ProviderOpenRouter)
+	provider.BaseURL = server.URL
+	client := NewOpenAI(server.URL, "k", provider, nil)
+	text, _, _ := collect(t, client, NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")}))
+	if text != "照常写" || attempts != 2 {
+		t.Fatalf("text = %q, attempts = %d", text, attempts)
+	}
+}
+
+// The same 400 on the non-streaming path retries without the disable field.
+func TestOpenAICompleteRetriesWhenReasoningIsMandatory(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "reasoning_effort") || strings.Contains(string(body), `"reasoning"`) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled.","code":400,"metadata":{"provider_name":null}}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"照常写"},"finish_reason":"stop"}]}`)
+	}))
+	defer server.Close()
+	provider := models.NewProviderSetting(models.ProviderOpenRouter)
+	provider.BaseURL = server.URL
+	client := NewOpenAI(server.URL, "k", provider, nil)
+	request := NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")})
+	request.Stream = false
+	text, err := client.Complete(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "照常写" || attempts != 2 {
+		t.Fatalf("text = %q, attempts = %d", text, attempts)
+	}
+}
+
 func TestOpenAIDeepSeekRequestsStreamUsage(t *testing.T) {
 	server := sseServer(t, func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)

@@ -1,0 +1,30 @@
+# The lint gate: Go's default linters plus the naming, comment and spelling
+# checks Effective Go and the Code Review Comments ask for. golangci-lint v2.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - revive
+    - misspell
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      # Tests name their functions TestXxx by convention, and table callbacks
+      # legitimately take unused parameters.
+      - path: _test\.go
+        linters: [revive]
+        text: exported
+      - path: _test\.go
+        linters: [revive]
+        text: unused-parameter
+
+formatters:
+  # gofumpt is enforced by the format hook and tools/quick.ps1; the bundled
+  # formatter disagrees with the CLI on import grouping, so it stays out here.
+  enable:
+    - gofmt
+    - goimports

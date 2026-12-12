@@ -78,7 +78,7 @@ func TestFailStreamMarksAgentTaskFailed(t *testing.T) {
 	}
 	s.Streaming = true
 	s.StreamingMessageID = reply.ID
-	s.AgentTask = models.AgentTaskUi{
+	s.AgentTask = models.AgentTaskUI{
 		Visible:  true,
 		Status:   "running",
 		Phase:    "流式生成中",

@@ -33,8 +33,8 @@ type AgentTaskEvent struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
-// AgentTaskUi tracks the live status of an active writing agent task.
-type AgentTaskUi struct {
+// AgentTaskUI tracks the live status of an active writing agent task.
+type AgentTaskUI struct {
 	Status        string           `json:"status"`
 	Summary       string           `json:"summary"`
 	CanPause      bool             `json:"canPause"`
@@ -53,8 +53,8 @@ type AgentTaskUi struct {
 	Events        []AgentTaskEvent `json:"events,omitempty"`
 }
 
-// AgentTurnUi records one turn executed by the writing agent.
-type AgentTurnUi struct {
+// AgentTurnUI records one turn executed by the writing agent.
+type AgentTurnUI struct {
 	ID             string   `json:"id"`
 	Index          int      `json:"index"`
 	Title          string   `json:"title"`

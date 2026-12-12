@@ -101,6 +101,8 @@ func (s *Session) refreshReaderMatches() {
 	}
 }
 
+// SetReaderQuery filters the reader to the paragraphs containing query and
+// jumps to the first match.
 func (s *Session) SetReaderQuery(query string) {
 	if query == s.ReaderQuery {
 		return
@@ -132,6 +134,8 @@ func (s *Session) readerTopOffset() int {
 	return s.Payload.ReaderOffset
 }
 
+// JumpReaderToOffset scrolls the reader so the paragraph at offset sits at the
+// top.
 func (s *Session) JumpReaderToOffset(offset int) {
 	if index := s.readerIndexForOffset(offset); index >= 0 {
 		s.ReaderList.ScrollTo(index, ui.Start)
@@ -139,10 +143,12 @@ func (s *Session) JumpReaderToOffset(offset int) {
 	}
 }
 
+// JumpReaderChapter jumps to the first paragraph of chapter.
 func (s *Session) JumpReaderChapter(chapter models.Chapter) {
 	s.JumpReaderToOffset(chapter.Location)
 }
 
+// SetReaderBookmark records the paragraph at the top of the reader and saves.
 func (s *Session) SetReaderBookmark(a *App) {
 	s.Payload.ReaderBookmarkOffset = s.readerTopOffset()
 	s.scheduleSave(a)
@@ -151,12 +157,14 @@ func (s *Session) SetReaderBookmark(a *App) {
 	}
 }
 
+// JumpReaderBookmark returns to the recorded bookmark, if there is one.
 func (s *Session) JumpReaderBookmark() {
 	if s.Payload.ReaderBookmarkOffset > 0 {
 		s.JumpReaderToOffset(s.Payload.ReaderBookmarkOffset)
 	}
 }
 
+// ClearReaderBookmark drops the bookmark and saves the payload.
 func (s *Session) ClearReaderBookmark(a *App) {
 	s.Payload.ReaderBookmarkOffset = 0
 	s.scheduleSave(a)
@@ -165,6 +173,7 @@ func (s *Session) ClearReaderBookmark(a *App) {
 	}
 }
 
+// StepReaderChapter moves delta chapters from the one containing top.
 func (s *Session) StepReaderChapter(delta, top int) {
 	if len(s.Payload.Chapters) == 0 {
 		return
@@ -191,6 +200,7 @@ func (s *Session) StepReaderChapter(delta, top int) {
 	s.JumpReaderChapter(s.Payload.Chapters[next])
 }
 
+// TranslatedParagraphs returns the translated segments as reader paragraphs.
 func (s *Session) TranslatedParagraphs() []models.Paragraph {
 	if len(s.TranslationPlan) == 0 {
 		return nil
@@ -207,6 +217,7 @@ func (s *Session) TranslatedParagraphs() []models.Paragraph {
 	return models.SplitParagraphs(strings.Join(parts, "\n\n"))
 }
 
+// ReaderProgressPercent reports how far offset sits through the book, 0 to 100.
 func (s *Session) ReaderProgressPercent(top int) int {
 	total := 0
 	if n := len(s.ReaderParagraphs); n > 0 {
@@ -226,6 +237,7 @@ func (s *Session) ReaderProgressPercent(top int) int {
 	return pct
 }
 
+// NextReaderMatch moves the selection delta matches and scrolls to it.
 func (s *Session) NextReaderMatch(delta int) {
 	if len(s.ReaderMatches) == 0 {
 		return
@@ -234,6 +246,7 @@ func (s *Session) NextReaderMatch(delta int) {
 	s.ReaderList.ScrollTo(s.ReaderMatches[s.ReaderMatch], ui.Center)
 }
 
+// ReaderChapterAt returns the chapter containing offset, or nil.
 func (s *Session) ReaderChapterAt(offset int) *models.Chapter {
 	if len(s.Payload.Chapters) == 0 {
 		return nil

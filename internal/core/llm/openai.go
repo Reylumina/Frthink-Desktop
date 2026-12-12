@@ -78,7 +78,7 @@ func (c *OpenAI) body(req Request) ([]byte, error) {
 	return req.JSONBody(
 		c.isDeepSeek(),
 		c.provider.Kind,
-		c.provider.EffectiveThinkingLevel(),
+		c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()),
 		c.provider.EffectiveReasoningOffStyle(),
 	)
 }
@@ -129,6 +129,11 @@ func (c *OpenAI) runStream(ctx context.Context, request Request, events chan<- E
 			}
 			if stripped, ok := stripTrailingPrefill(req.Messages); ok && isUnsupportedPrefill(resp.StatusCode, text) {
 				req.Messages = stripped
+				continue
+			}
+			if !req.OmitThinking && !req.ForceThinkingDisabledLiteral &&
+				rejectsReasoning(resp.StatusCode, text) {
+				req.OmitThinking = true
 				continue
 			}
 		}

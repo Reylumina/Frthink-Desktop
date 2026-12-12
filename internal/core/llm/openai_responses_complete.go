@@ -21,7 +21,7 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 	var data []byte
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		body, err := req.ResponsesJSONBody(c.provider.EffectiveThinkingLevel(), c.provider.EffectiveReasoningOffStyle())
+		body, err := req.ResponsesJSONBody(c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), c.provider.EffectiveReasoningOffStyle())
 		if err != nil {
 			return completedResponsesReply{}, err
 		}
