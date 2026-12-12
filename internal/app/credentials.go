@@ -64,7 +64,7 @@ func (a *App) ensureCredentialProfiles() {
 			continue
 		}
 		previous := p.CredentialID
-		profile := models.ApiCredentialProfile{ID: models.NewID(), Name: "默认", ProviderID: p.ID}
+		profile := models.ApiCredentialProfile{ID: models.NewID(), Name: p.DisplayTitle(), ProviderID: p.ID}
 		a.settings.Credentials = append(a.settings.Credentials, profile)
 		p.CredentialID = profile.ID
 		legacyAccount := legacyProviderKeyAccount(p)

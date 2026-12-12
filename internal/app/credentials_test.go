@@ -39,6 +39,9 @@ func TestCredentialMigrationCopiesLegacyKey(t *testing.T) {
 	if provider.CredentialID == "" {
 		t.Fatal("migration did not assign a credential")
 	}
+	if got := a.credentialByID(provider.CredentialID).Name; got != provider.DisplayTitle() {
+		t.Fatalf("auto-created credential name = %q, want the provider title %q", got, provider.DisplayTitle())
+	}
 	if got := a.APIKey(credentialAccount(provider.CredentialID)); got != "legacy-key" {
 		t.Fatalf("credential key = %q, want the legacy key", got)
 	}
