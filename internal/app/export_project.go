@@ -13,18 +13,8 @@ import (
 // book goes through ExportCurrentProject so the editor's buffer is what gets
 // saved.
 func (a *App) exportProject(project models.Project) {
-	a.exportProjectAs(project, false)
-}
-
-// exportProjectCompat writes the gzip+base64 envelope the iOS and Android
-// clients open.
-func (a *App) exportProjectCompat(project models.Project) {
-	a.exportProjectAs(project, true)
-}
-
-func (a *App) exportProjectAs(project models.Project, compat bool) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		a.exportCurrentProjectAs(compat)
+		a.exportCurrentProject()
 		return
 	}
 	st := a.store
@@ -34,28 +24,17 @@ func (a *App) exportProjectAs(project models.Project, compat bool) {
 		item, err := readExportProject(st, settings, project)
 		var data []byte
 		if err == nil {
-			if compat {
-				data, err = frarchive.ExportProjectEnvelope(
-					item.Project, item.Payload, item.Universe, item.Source,
-					item.Translations, item.Narrative, item.StoryGraph,
-				)
-			} else {
-				data, err = frarchive.ExportProjectJSON(
-					item.Project, item.Payload, item.Universe, item.Source,
-					item.Translations, item.Narrative, item.StoryGraph,
-				)
-			}
+			data, err = frarchive.ExportProjectJSON(
+				item.Project, item.Payload, item.Universe, item.Source,
+				item.Translations, item.Narrative, item.StoryGraph,
+			)
 		}
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error(err.Error())
 				return
 			}
-			ext := "json"
-			if compat {
-				ext = frarchive.FileExtension
-			}
-			a.showSaveFile("导出书项目", projectExportName(project.Title, ext), []string{ext}, func(path string) {
+			a.showSaveFile("导出书项目", projectExportName(project.Title, "json"), []string{"json"}, func(path string) {
 				go func() {
 					err := os.WriteFile(path, data, 0o600)
 					a.runOnUI(func() {
@@ -63,11 +42,7 @@ func (a *App) exportProjectAs(project models.Project, compat bool) {
 							a.Error("写入存档失败：" + err.Error())
 							return
 						}
-						if compat {
-							a.Toast("兼容存档已导出")
-						} else {
-							a.Toast("已导出书项目 JSON")
-						}
+						a.Toast("已导出书项目 JSON")
 					})
 				}()
 			})

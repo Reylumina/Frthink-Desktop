@@ -57,34 +57,22 @@ func TestFullJSONExportIsReadable(t *testing.T) {
 	}
 }
 
-// The compatibility export is still the gzip+base64 envelope the iOS and
-// Android clients open, and the reader accepts it without giving up readable
-// JSON.
-func TestProjectEnvelopeStillRoundTrips(t *testing.T) {
+// A single-book JSON is not a full backup, and a full backup is not a single
+// book: each parser refuses the other shape.
+func TestProjectJSONAsFullBackupIsRejected(t *testing.T) {
 	project, payload, universe := sampleProject(t)
-	data, err := ExportProjectEnvelope(project, payload, universe, "原文", nil, nil, nil)
+	data, err := ExportProjectJSON(project, payload, universe, "原文", nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"compression": "gzip+base64"`) ||
-		!strings.Contains(string(data), ProjectFormat) {
-		t.Fatalf("the envelope header is missing: %s", data[:120])
-	}
-	backups, err := Parse(data)
-	if err != nil {
-		t.Fatalf("the envelope did not read back: %v", err)
-	}
-	if len(backups) != 1 || backups[0].Project.Title != project.Title {
-		t.Fatalf("backups = %+v", backups)
-	}
 	if _, err := ParseFull(data); err == nil || !strings.Contains(err.Error(), "单本书") {
-		t.Fatalf("a project envelope as a full backup = %v", err)
+		t.Fatalf("a project JSON as a full backup = %v", err)
 	}
 }
 
-func TestFullEnvelopeStillRoundTrips(t *testing.T) {
+func TestFullJSONStillRoundTrips(t *testing.T) {
 	project, payload, universe := sampleProject(t)
-	data, err := ExportFullEnvelope(
+	data, err := ExportFullJSON(
 		map[string]any{"ownerID": "owner-1"},
 		[]ExportProject{{Project: project, Payload: payload, Universe: universe}},
 		project.ID,
@@ -97,12 +85,12 @@ func TestFullEnvelopeStillRoundTrips(t *testing.T) {
 	}
 	full, err := ParseFull(data)
 	if err != nil {
-		t.Fatalf("the full envelope did not read back: %v", err)
+		t.Fatalf("the full JSON did not read back: %v", err)
 	}
 	if len(full.Projects) != 1 || full.ActiveProjectID != project.ID {
 		t.Fatalf("full = %+v", full)
 	}
 	if _, err := Parse(data); err == nil || !strings.Contains(err.Error(), "全量备份") {
-		t.Fatalf("a full envelope as a project backup = %v", err)
+		t.Fatalf("a full JSON as a project backup = %v", err)
 	}
 }

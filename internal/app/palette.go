@@ -44,7 +44,6 @@ func (a *App) paletteCommands() []paletteCommand {
 			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { a.switchPage("/world/" + id) }},
 			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { a.pushPage("/prompts/" + id) }},
 			paletteCommand{Label: "导出当前书项目", Detail: "可读 JSON", Run: func() { a.ExportCurrentProject() }},
-			paletteCommand{Label: "导出兼容存档", Detail: ".frthink，供 iOS 与 Android 导入", Run: func() { a.ExportCurrentProjectCompat() }},
 		)
 	}
 	return commands

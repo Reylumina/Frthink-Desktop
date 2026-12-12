@@ -175,9 +175,6 @@ func buildMenu(a *app.App) *mygo.Menu {
 			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ExportCurrentProject()
 			}},
-			{Label: "导出兼容存档 (.frthink)…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ExportCurrentProjectCompat()
-			}},
 			{Label: "导出全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.ExportFullBackup()
 			}},

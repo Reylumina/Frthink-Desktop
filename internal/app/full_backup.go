@@ -196,7 +196,7 @@ func readExportProject(st *store.Store, settings models.AppSettings, project mod
 // ImportFullBackup reads a full backup, adds its books and merges settings
 // that the archive actually contains. Missing keys keep the local value.
 func (a *App) ImportFullBackup() {
-	a.showOpenFile("导入全量存档", []string{"json", frarchive.FileExtension}, func(path string) {
+	a.showOpenFile("导入全量存档", []string{"json"}, func(path string) {
 		a.Toast("正在恢复全量存档…")
 		go func() {
 			full, err := frarchive.ReadFull(path)

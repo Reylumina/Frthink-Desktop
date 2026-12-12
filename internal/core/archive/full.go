@@ -82,16 +82,6 @@ func ExportFullJSON(settings any, projects []ExportProject, activeProjectID stri
 	return json.MarshalIndent(inner, "", "  ")
 }
 
-// ExportFullEnvelope writes the full backup in the gzip+base64 envelope the
-// iOS and Android clients exchange.
-func ExportFullEnvelope(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone, sharedSources []models.LocalSourceDocument) ([]byte, error) {
-	inner, err := buildFullPayload(settings, projects, activeProjectID, corpus, tombstones, sharedSources)
-	if err != nil {
-		return nil, err
-	}
-	return encodeEnvelope(FullFormat, inner)
-}
-
 // ReadFull parses a full backup from disk. A single-book JSON is rejected;
 // use ReadFile for that.
 func ReadFull(path string) (FullBackup, error) {
@@ -115,15 +105,8 @@ func ParseFull(data []byte) (FullBackup, error) {
 	if len(data) > MaxBytes {
 		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
-	plain, envelope, err := decodeArchive(data)
-	if err != nil {
-		return FullBackup{}, err
-	}
-	if envelope != nil && !isFullBackupFormat(envelope.Format) {
-		return FullBackup{}, fmt.Errorf("这是单本书的存档，请使用「导入书项目存档」")
-	}
 	var inner fullPayload
-	if err := json.Unmarshal(plain, &inner); err != nil {
+	if err := json.Unmarshal(data, &inner); err != nil {
 		return FullBackup{}, fmt.Errorf("存档内容无法解析：%w", err)
 	}
 	if inner.FormatVersion > PayloadVersion {

@@ -201,9 +201,6 @@ func (a *App) libraryContextMenu(target ui.Element, project models.Project) {
 			if m.Item("书项目 JSON").Chosen() {
 				a.exportProject(project)
 			}
-			if m.Item("兼容存档 (.frthink)").Chosen() {
-				a.exportProjectCompat(project)
-			}
 			if m.Item("正文 Markdown").Chosen() {
 				a.exportProjectBody(project)
 			}

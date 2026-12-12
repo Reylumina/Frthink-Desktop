@@ -1,7 +1,5 @@
-// Package archive reads and writes Frthink backups. The desktop writes the
-// readable JSON document by default and can also write the gzip+base64
-// envelope the iOS and Android clients exchange. The importer accepts both
-// forms, so a file from either client opens here.
+// Package archive reads and writes Frthink backups as readable JSON, the same
+// document the phone clients write. There is one archive form only.
 //
 // The snapshot keys follow the Android backup shape that iOS already reads,
 // so a desktop export opens on both clients. The importer also accepts the
@@ -81,17 +79,6 @@ func ExportProjectJSON(project models.Project, payload models.ProjectPayload, un
 	return json.MarshalIndent(inner, "", "  ")
 }
 
-// ExportProjectEnvelope writes one book in the gzip+base64 envelope the iOS
-// and Android clients exchange.
-func ExportProjectEnvelope(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph json.RawMessage) ([]byte, error) {
-	now := models.Now().UnixMilli()
-	inner := buildProjectPayload(ExportProject{
-		Project: project, Payload: payload, Universe: universe,
-		Source: source, Translations: translations, Narrative: narrativeWorkspace, StoryGraph: storyGraph,
-	}, now)
-	return encodeEnvelope(ProjectFormat, inner)
-}
-
 // ReadFile parses and validates a JSON backup file.
 func ReadFile(path string) ([]Backup, error) {
 	info, err := os.Stat(path)
@@ -115,21 +102,14 @@ func Parse(data []byte) ([]Backup, error) {
 	if len(data) > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
-	plain, envelope, err := decodeArchive(data)
-	if err != nil {
-		return nil, err
-	}
-	if envelope != nil && isFullBackupFormat(envelope.Format) {
-		return nil, fmt.Errorf("这是全量备份，请使用「导入全量存档」")
-	}
 	var probe struct {
 		Settings json.RawMessage `json:"settings"`
 	}
-	if err := json.Unmarshal(plain, &probe); err == nil && len(probe.Settings) > 0 && string(probe.Settings) != "null" {
+	if err := json.Unmarshal(data, &probe); err == nil && len(probe.Settings) > 0 && string(probe.Settings) != "null" {
 		return nil, fmt.Errorf("这是全量备份，请使用「导入全量存档」")
 	}
 	var payload Payload
-	if err := json.Unmarshal(plain, &payload); err != nil {
+	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, fmt.Errorf("存档内容无法解析：%w", err)
 	}
 	if payload.FormatVersion > PayloadVersion {

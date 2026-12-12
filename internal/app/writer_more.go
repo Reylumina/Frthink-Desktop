@@ -56,10 +56,6 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 				a.writerMoreOpen = false
 				a.ExportCurrentProject()
 			}
-			if item("导出兼容存档 (.frthink)") {
-				a.writerMoreOpen = false
-				a.ExportCurrentProjectCompat()
-			}
 			if item("关闭书项目") {
 				a.writerMoreOpen = false
 				a.CloseProject()
