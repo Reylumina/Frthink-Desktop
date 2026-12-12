@@ -192,6 +192,8 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 		}
 		ui.Column(c).Gap(Space1).Children(func() {
 			settingLabel(c, "API 凭据")
+			ui.Text(c, "同一平台可存多套 API Key，切换凭据即切换下方填写的 Key。只用一套时保持默认即可，不必新建。").
+				FontSize(TypeCaptionSize).FontWeight(400).TextColor(c.Theme().TextMuted)
 			ids := make([]string, 0, len(a.settings.Credentials))
 			labels := make(map[string]string, len(a.settings.Credentials))
 			for _, profile := range a.settings.Credentials {
