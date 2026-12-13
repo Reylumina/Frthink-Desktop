@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows_10%2F11%20%7C%20macOS%20%7C%20Linux-black?style=flat-square)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
 
-**Frthink Desktop** 是基于 Go 和 [MyGo](https://github.com/egoist/mygo) 构建的桌面端长篇小说创作工作台，支持 Windows 安装包分发，也可在 macOS 和 Linux 上编译运行。本项目是 Fr33 开发的 Android 应用 Frthink 的非官方桌面移植版，与原作者无隶属关系。
+**Frthink Desktop** 是基于 Go 和 [MyGo](https://github.com/egoist/mygo) 构建的桌面端长篇小说创作工作台，支持 Windows 安装包分发，也可在 macOS 和 Linux 上编译运行。本项目是 Fr33 开发的 Android 应用 Frthink 的桌面移植版。
 
 ## 架构
 
@@ -151,4 +151,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
 ## 致谢和许可证
 
-原作的作者是 Fr33，原应用为 Android 应用 Frthink，包名 `com.frthink.app`，原版署名 `Power by Fr33`。本项目的界面结构、交互和提示词体系均移植自该应用（[frthink.com](https://frthink.com)），原应用和原版提示词的版权归原作者 Fr33 所有。本仓库的原创代码和文档采用 [MIT 许可证](LICENSE)，版权归 Reylumina 所有，原应用和原版提示词不在 MIT 授权范围内，版权仍归 Fr33。第三方依赖遵循各自的许可证。
+界面结构、交互和提示词体系来自 Fr33 开发的 Frthink（包名 `com.frthink.app`，原版署名 `Power by Fr33`，[frthink.com](https://frthink.com)），版权归 Fr33 所有。本仓库的原创代码和文档采用 [MIT 许可证](LICENSE)，版权归 Reylumina 所有。第三方依赖遵循各自的许可证。

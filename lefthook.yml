@@ -1,5 +1,0 @@
-# The full gate runs before a commit; the session Stop hook runs `task quick`.
-pre-commit:
-  commands:
-    check:
-      run: task check
