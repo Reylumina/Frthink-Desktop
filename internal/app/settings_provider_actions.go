@@ -97,7 +97,15 @@ func (a *App) selectProvider(index int) {
 		return
 	}
 	a.settingsProvider = index
-	a.apiKeyDraft = a.providerAPIKey(&a.settings.Providers[index])
+	provider := &a.settings.Providers[index]
+	// Picking a service in the strip is also how the author chooses the
+	// service the writer uses; otherwise the composer keeps the old one and
+	// the settings page appears not to switch. A disabled tab stays editorial.
+	if provider.Enabled && a.settings.ActiveProviderID != provider.ID {
+		a.settings.ActiveProviderID = provider.ID
+		a.scheduleSettingsSave()
+	}
+	a.apiKeyDraft = a.providerAPIKey(provider)
 	a.settingsStatus = ""
 }
 

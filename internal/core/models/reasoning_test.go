@@ -104,6 +104,18 @@ func TestPublishedReasoningCapabilityOverridesTheLadder(t *testing.T) {
 	if got := provider.SupportedThinkingLevels(); !slices.Equal(got, want) {
 		t.Fatalf("bare mandatory levels = %v, want %v", got, want)
 	}
+
+	// An optional model that publishes no on-level must still offer the full
+	// ladder; a single off stop leaves the slider with one dead position.
+	for _, caps := range []*ReasoningCapability{
+		{},
+		{Supported: []ThinkingLevel{ThinkingOff}},
+	} {
+		provider.ReasoningCaps = caps
+		if got := provider.SupportedThinkingLevels(); !slices.Equal(got, ThinkingLadder()) {
+			t.Fatalf("caps %+v levels = %v, want the ladder", caps, got)
+		}
+	}
 }
 
 func TestClampThinkingLevelKeepsOffAndTheNearestStep(t *testing.T) {

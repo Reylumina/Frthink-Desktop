@@ -424,7 +424,7 @@ func TestGlobalLibraryPagesWithoutBook(t *testing.T) {
 func TestWorldRefreshWindowUsesInputBudget(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.InputBudgetTokens = 32768
-	a.settings.ReservedOutputTokens = 30000
+	a.settings.ReservedOutputTokens = 32768
 	size, overlap, err := a.worldRefreshWindow("deepseek-flash", nil, "", "")
 	if err != nil {
 		t.Fatal(err)

@@ -255,7 +255,7 @@ func NewSettings() AppSettings {
 		ReaderLineHeight:                    DefaultReaderLineHeight,
 		ParagraphGap:                        6,
 		InputBudgetTokens:                   131072,
-		ReservedOutputTokens:                30000,
+		ReservedOutputTokens:                32768,
 		HapticsEnabled:                      true,
 		TrashRetentionDays:                  30,
 		ConversationSummaryThresholdPercent: 95,
@@ -350,7 +350,7 @@ func (s *AppSettings) Normalize() {
 		s.InputBudgetTokens = 131072
 	}
 	if s.ReservedOutputTokens <= 0 {
-		s.ReservedOutputTokens = 30000
+		s.ReservedOutputTokens = 32768
 	}
 	if s.ReaderDisplayFontSize > 0 {
 		if s.ReaderDisplayFontSize < MinBodyFontSize {

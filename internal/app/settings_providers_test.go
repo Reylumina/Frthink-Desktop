@@ -89,6 +89,42 @@ func TestAddAndDeleteProvider(t *testing.T) {
 	}
 }
 
+func TestSelectingAProviderMakesItCurrent(t *testing.T) {
+	a := newTestApp(t)
+	a.settings.Providers = []models.ProviderSetting{
+		models.NewProviderSetting(models.ProviderDeepSeek),
+		models.NewProviderSetting(models.ProviderAnthropic),
+	}
+	a.settings.ActiveProviderID = a.settings.Providers[0].ID
+
+	a.selectProvider(1)
+	if a.settings.ActiveProviderID != a.settings.Providers[1].ID {
+		t.Fatalf("active provider = %q, want %q", a.settings.ActiveProviderID, a.settings.Providers[1].ID)
+	}
+
+	// A disabled service is edited in place and does not take over the writer.
+	a.settings.Providers[0].Enabled = false
+	a.selectProvider(0)
+	if a.settings.ActiveProviderID != a.settings.Providers[1].ID {
+		t.Fatalf("a disabled provider became current: %q", a.settings.ActiveProviderID)
+	}
+}
+
+func TestOutputTokenLabelUsesBinaryK(t *testing.T) {
+	if got := formatOutputTokens(2048); got != "2K" {
+		t.Fatalf("2048 = %q", got)
+	}
+	if got := formatOutputTokens(32768); got != "32K" {
+		t.Fatalf("32768 = %q", got)
+	}
+	if got := formatOutputTokens(131072); got != "128K" {
+		t.Fatalf("131072 = %q", got)
+	}
+	if stop := outputTokenStops[nearestOutputTokenStop(0)]; stop != 32768 {
+		t.Fatalf("a missing cap snapped to %d, want 32768", stop)
+	}
+}
+
 func TestInitialFiveProvidersAreLocked(t *testing.T) {
 	a := newTestApp(t)
 	if len(a.settings.Providers) != 5 {

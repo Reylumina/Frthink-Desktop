@@ -55,7 +55,7 @@ func (a *App) composerModelPill(c *ui.Context) {
 		}
 	}
 	ui.PopoverBase(c, button, &a.modelMenuOpen, func(panel ui.Element) {
-		a.composerModelPanel(c, provider, panel)
+		a.composerModelPanel(c, panel)
 	})
 }
 
@@ -176,8 +176,11 @@ func (a *App) attachReasoningCapability(provider *models.ProviderSetting) {
 	provider.ReasoningCaps = &capability
 }
 
-func (a *App) composerModelPanel(c *ui.Context, provider *models.ProviderSetting, panel ui.Element) {
+func (a *App) composerModelPanel(c *ui.Context, panel ui.Element) {
 	p := deskPalette(c.Theme())
+	// Read the active provider again: picking a model from another group in
+	// the open panel changes it, and the reasoning rows must follow.
+	provider := a.settings.ActiveProvider()
 	a.attachReasoningCapability(provider)
 	panel = stylePopover(c, panel, 320, Space4).Clip()
 	panel.Children(func() {
@@ -294,7 +297,8 @@ func (a *App) modelRow(c *ui.Context, provider *models.ProviderSetting, name str
 	if row.Clicked() {
 		a.settings.ActiveProviderID = provider.ID
 		provider.Model = name
-		a.modelMenuOpen = false
+		// Keep the panel open: the reasoning rows below belong to the model
+		// that was just picked, and closing would hide the change.
 		a.scheduleSettingsSave()
 		a.Invalidate()
 	}
@@ -387,18 +391,65 @@ func (a *App) temperatureRow(c *ui.Context, provider *models.ProviderSetting, p 
 	}
 }
 
+// outputTokenStops are the binary output caps the slider snaps to, so every
+// stop reads as a whole K (2K, 4K, 8K … 128K).
+var outputTokenStops = []int{2048, 4096, 8192, 16384, 32768, 65536, 131072}
+
 func (a *App) outputRow(c *ui.Context, provider *models.ProviderSetting, p palette) {
-	value := float64(provider.MaxTokens)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-		ui.Text(c, "输出").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
-		panelSlider(c, &value, 1000, 130000).Step(1000).Grow(1)
-		ui.Text(c, formatCount(int(value+0.5))).FontSize(TypeMicroSize).TextColor(p.InkMuted).
-			Width(52).TextAlign(ui.End).FontFeatures("tnum")
-	})
-	if next := int(value + 0.5); next != provider.MaxTokens {
-		provider.MaxTokens = next
+	index := slices.Index(outputTokenStops, provider.MaxTokens)
+	if index < 0 {
+		index = nearestOutputTokenStop(provider.MaxTokens)
+		provider.MaxTokens = outputTokenStops[index]
 		a.scheduleSettingsSave()
 	}
+	value := float64(index)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+		ui.Text(c, "输出").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
+		ui.Column(c).Grow(1).Children(func() {
+			notchSlider(c, &value, 0, float64(len(outputTokenStops)-1), 1)
+		})
+		ui.Text(c, formatOutputTokens(outputTokenStops[clampOutputStop(int(value+0.5))])).FontSize(TypeMicroSize).TextColor(p.InkMuted).
+			Width(52).TextAlign(ui.End).FontFeatures("tnum")
+	})
+	if next := clampOutputStop(int(value + 0.5)); next != index {
+		provider.MaxTokens = outputTokenStops[next]
+		a.scheduleSettingsSave()
+	}
+}
+
+// nearestOutputTokenStop picks the closest binary stop to a value saved before
+// the slider used them; a missing value starts at 32K.
+func nearestOutputTokenStop(tokens int) int {
+	if tokens <= 0 {
+		return slices.Index(outputTokenStops, 32768)
+	}
+	best, bestDistance := 0, -1
+	for i, stop := range outputTokenStops {
+		distance := stop - tokens
+		if distance < 0 {
+			distance = -distance
+		}
+		if bestDistance < 0 || distance < bestDistance {
+			best, bestDistance = i, distance
+		}
+	}
+	return best
+}
+
+// clampOutputStop keeps a rounded slider position inside the stop list.
+func clampOutputStop(index int) int {
+	if index < 0 {
+		return 0
+	}
+	if index >= len(outputTokenStops) {
+		return len(outputTokenStops) - 1
+	}
+	return index
+}
+
+// formatOutputTokens reads the cap in binary K, matching the slider stops.
+func formatOutputTokens(n int) string {
+	return fmt.Sprintf("%dK", n/1024)
 }
 
 // panelSlider is the compact slider in the model panel: a 4 DIP track and a

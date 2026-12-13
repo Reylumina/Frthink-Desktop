@@ -46,7 +46,7 @@ func NewProviderSetting(kind ProviderKind) ProviderSetting {
 		BaseURL:     kind.DefaultBaseURL(),
 		Model:       kind.DefaultModel(),
 		Temperature: 0.2,
-		MaxTokens:   30000,
+		MaxTokens:   32768,
 		Stream:      true,
 		Enabled:     true,
 	}
@@ -132,27 +132,26 @@ func (p *ProviderSetting) normalizePresetURL() {
 // rest are the documented efforts of each protocol family.
 func (p ProviderSetting) SupportedThinkingLevels() []ThinkingLevel {
 	if caps := p.ReasoningCaps; caps != nil {
-		levels := make([]ThinkingLevel, 0, len(caps.Supported)+1)
+		efforts := make([]ThinkingLevel, 0, len(caps.Supported)+1)
 		if !caps.Mandatory {
-			levels = append(levels, ThinkingOff)
+			efforts = append(efforts, ThinkingOff)
 		}
 		for _, level := range caps.Supported {
 			if level != ThinkingOff {
-				levels = append(levels, level)
+				efforts = append(efforts, level)
 			}
 		}
-		if len(levels) > 0 {
-			return orderThinkingLevels(levels)
+		// A model that publishes no on-level accepts the gateway efforts; a
+		// mandatory one cannot be switched off, an optional one keeps off.
+		// Returning a single stop would leave the slider dead and invisible.
+		if len(efforts) <= 1 && !caps.Mandatory || len(efforts) == 0 {
+			ladder := ThinkingLadder()
+			if caps.Mandatory {
+				ladder = ladder[1:]
+			}
+			return ladder
 		}
-		// A model that publishes only the mandatory flag accepts the gateway
-		// efforts but cannot be switched off.
-		if caps.Mandatory {
-			return orderThinkingLevels([]ThinkingLevel{
-				ThinkingMinimal, ThinkingLow, ThinkingMedium,
-				ThinkingHigh, ThinkingXHigh, ThinkingMax,
-			})
-		}
-		return ThinkingLadder()
+		return orderThinkingLevels(efforts)
 	}
 	if p.Kind == ProviderAnthropic {
 		return []ThinkingLevel{
