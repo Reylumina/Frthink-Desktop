@@ -89,7 +89,7 @@ func TestAddAndDeleteProvider(t *testing.T) {
 	}
 }
 
-func TestSelectingAProviderMakesItCurrent(t *testing.T) {
+func TestSelectingAProviderIsEditorialOnly(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.Providers = []models.ProviderSetting{
 		models.NewProviderSetting(models.ProviderDeepSeek),
@@ -98,15 +98,11 @@ func TestSelectingAProviderMakesItCurrent(t *testing.T) {
 	a.settings.ActiveProviderID = a.settings.Providers[0].ID
 
 	a.selectProvider(1)
-	if a.settings.ActiveProviderID != a.settings.Providers[1].ID {
-		t.Fatalf("active provider = %q, want %q", a.settings.ActiveProviderID, a.settings.Providers[1].ID)
+	if a.settings.ActiveProviderID != a.settings.Providers[0].ID {
+		t.Fatalf("editing a service changed the active one: %q", a.settings.ActiveProviderID)
 	}
-
-	// A disabled service is edited in place and does not take over the writer.
-	a.settings.Providers[0].Enabled = false
-	a.selectProvider(0)
-	if a.settings.ActiveProviderID != a.settings.Providers[1].ID {
-		t.Fatalf("a disabled provider became current: %q", a.settings.ActiveProviderID)
+	if a.settingsProvider != 1 {
+		t.Fatalf("settingsProvider = %d, want 1", a.settingsProvider)
 	}
 }
 
