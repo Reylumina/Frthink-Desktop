@@ -151,11 +151,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
 ## 致谢和许可证
 
-Frthink Desktop 是 Fr33 开发的 Android 应用 Frthink 的非官方桌面移植版，与原作者无隶属关系。
-
-- 原作：Fr33
-- 原应用：Frthink（Android，`com.frthink.app`）
-- 原版署名：`Power by Fr33`
-- 本项目的界面结构、交互和提示词体系移植自 Fr33 开发的 [Frthink](https://frthink.com)，原应用及原版提示词版权归原作者 Fr33 所有。
-- 本仓库的原创代码和文档采用 [MIT 许可证](LICENSE)，版权归 Reylumina 所有；原应用及原版提示词不在 MIT 授权范围内，版权仍归 Fr33。
-- 第三方依赖遵循其各自许可证。
+原作的作者是 Fr33，原应用为 Android 应用 Frthink，包名 `com.frthink.app`，原版署名 `Power by Fr33`。本项目的界面结构、交互和提示词体系均移植自该应用（[frthink.com](https://frthink.com)），原应用和原版提示词的版权归原作者 Fr33 所有。本仓库的原创代码和文档采用 [MIT 许可证](LICENSE)，版权归 Reylumina 所有，原应用和原版提示词不在 MIT 授权范围内，版权仍归 Fr33。第三方依赖遵循各自的许可证。
