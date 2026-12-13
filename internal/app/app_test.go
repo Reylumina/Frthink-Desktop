@@ -713,6 +713,38 @@ func TestThinkingLevelSitsInComposer(t *testing.T) {
 	}
 }
 
+func TestModelPanelListsOnlyTheActiveProvider(t *testing.T) {
+	a := newTestApp(t)
+	a.settings.Providers = []models.ProviderSetting{
+		models.NewProviderSetting(models.ProviderDeepSeek),
+		models.NewProviderSetting(models.ProviderOpenRouter),
+	}
+	active := &a.settings.Providers[0]
+	other := &a.settings.Providers[1]
+	active.Model = "deepseek-flash"
+	other.Model = "openrouter-flagship"
+	a.settings.ActiveProviderID = active.ID
+	a.apiKeys = map[string]string{active.ID: "k", other.ID: "k"}
+	a.chatModelOptions = map[string][]string{
+		active.ID: {"deepseek-chat"},
+		other.ID:  {"openrouter-only"},
+	}
+
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+	if err := tt.Click("模型与思考"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("deepseek-chat") {
+		t.Fatalf("active service models are missing: %q", tt.Texts())
+	}
+	if tt.HasText("openrouter-only") || tt.HasText("OpenRouter") {
+		t.Fatalf("another service leaked into the composer: %q", tt.Texts())
+	}
+}
+
 func TestSettingsOwnsCorpusAndDiagnostics(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 820)

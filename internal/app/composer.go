@@ -59,30 +59,21 @@ func (a *App) composerModelPill(c *ui.Context) {
 	})
 }
 
-// configuredProviders is the model panel's source: a provider the author
-// enabled and gave a key. A vendor with no key is not a choice, so it stays out
-// of the list until it is usable.
-func (a *App) configuredProviders() []*models.ProviderSetting {
-	out := make([]*models.ProviderSetting, 0, len(a.settings.Providers))
-	for i := range a.settings.Providers {
-		provider := &a.settings.Providers[i]
-		if !provider.Enabled {
-			continue
-		}
-		if strings.TrimSpace(a.providerAPIKey(provider)) == "" {
-			continue
-		}
-		out = append(out, provider)
+// chatProvider is the service the writer uses, when it can be called. The
+// composer lists this one only: picking another service belongs to settings,
+// not to the model list.
+func (a *App) chatProvider() *models.ProviderSetting {
+	provider := a.settings.ActiveProvider()
+	if provider == nil || !provider.Enabled || strings.TrimSpace(a.providerAPIKey(provider)) == "" {
+		return nil
 	}
-	return out
+	return provider
 }
 
-// ensureChatModels asks each configured provider for its model list once. The
-// panel opens instantly with what is known and fills in as answers arrive.
+// ensureChatModels asks the active service for its model list once. The panel
+// opens instantly with what is known and fills in as the answer arrives.
 func (a *App) ensureChatModels() {
-	for _, provider := range a.configuredProviders() {
-		a.ensureChatModelsFor(provider)
-	}
+	a.ensureChatModelsFor(a.chatProvider())
 }
 
 func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
@@ -205,16 +196,16 @@ func (a *App) composerModelPanel(c *ui.Context, panel ui.Element) {
 	})
 }
 
-// configuredModelList is one vertical list, grouped by provider: the vendor
-// name is a quiet label above its models, and the current model carries the
-// selected state. There are no provider chips and no second switcher.
+// configuredModelList is the active service's models: the vendor name is a
+// quiet label above the list, and the current model carries the selected
+// state. Other services are chosen in settings.
 func (a *App) configuredModelList(c *ui.Context, p palette) {
-	providers := a.configuredProviders()
-	if len(providers) == 0 {
+	provider := a.chatProvider()
+	if provider == nil {
 		ui.Column(c).FillWidth().Padding(Space3, Space4).Gap(Space2).
 			Radius(RadiusControl).Background(p.Field).Border(1, p.Rule.Alpha(0.6)).Children(func() {
-			ui.Text(c, "还没有可用的服务商").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-			ui.Text(c, "先在设置里填入 API Key 并启用服务商。").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+			ui.Text(c, "当前服务商不可用").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
+			ui.Text(c, "在设置里填入 API Key 并启用它。").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 			ui.Row(c).Padding(Space1, 0, 0, 0).Children(func() {
 				if primaryButtonHeight(c, "打开设置", ControlHeight).Clicked() {
 					a.modelMenuOpen = false
@@ -229,9 +220,7 @@ func (a *App) configuredModelList(c *ui.Context, p palette) {
 	total := 0
 	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(276).Children(func() {
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			for _, provider := range providers {
-				total += a.modelGroup(c, provider, query, p)
-			}
+			total = a.modelGroup(c, provider, query, p)
 		})
 	})
 	if total == 0 {
