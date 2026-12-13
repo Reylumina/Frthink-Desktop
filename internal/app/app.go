@@ -370,40 +370,7 @@ func (a *App) View(c *ui.Context) {
 		c.Root().Background(deskPalette(theme).Shell)
 	}
 	ui.Column(c).Fill().Background(shellBackground(c)).Children(func() {
-		c.OnWindowShortcut(ui.Cmd, ui.KeyB, func() {
-			a.railHidden = !a.railHidden
-			a.Invalidate()
-		})
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() {
-			a.focusMode = !a.focusMode
-			a.Invalidate()
-		})
-		c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() {
-			a.paletteOpen = !a.paletteOpen
-			if a.paletteOpen {
-				a.paletteQuery = ""
-				a.paletteIndex = 0
-			}
-			a.Invalidate()
-		})
-		// The three keys every word processor has: save, settings, and the pages the author
-		// moves between while writing.
-		c.OnWindowShortcut(ui.Cmd, ui.KeyS, func() {
-			if a.session == nil {
-				return
-			}
-			a.SaveSession()
-			a.Toast("已保存")
-		})
-		c.OnWindowShortcut(ui.Cmd, ui.KeyComma, func() {
-			a.ShowSettings()
-		})
-		c.OnWindowShortcut(ui.Cmd, ui.Key1, func() {
-			a.showWriterPage()
-		})
-		c.OnWindowShortcut(ui.Cmd, ui.Key2, func() {
-			a.showReaderPage()
-		})
+		a.bindShortcuts(c)
 		a.windowBar(c)
 		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 			switch {
@@ -478,13 +445,22 @@ func (a *App) ShowSettings() {
 
 // Close stops background work and saves before the window goes.
 func (a *App) Close() {
+	if a.session != nil {
+		a.session.stopSaveTimer()
+		a.session.Stop(a)
+		a.session.StopTranslation(a)
+	}
+	a.cancelProjectBackgroundWork()
+	if a.apiKeyTimer != nil {
+		active := a.apiKeyTimer.Stop()
+		a.apiKeyTimer = nil
+		if active {
+			a.SaveSettings()
+		}
+	}
 	a.SaveAll()
 	if a.pcCore != nil {
 		a.pcCore.Stop()
-	}
-	if a.session != nil {
-		a.session.Stop(a)
-		a.session.StopTranslation(a)
 	}
 	a.closed = true
 }

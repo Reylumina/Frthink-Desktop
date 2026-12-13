@@ -465,7 +465,7 @@ func (a *App) readerTextWidth(c *ui.Context, narrow bool) float32 {
 	if !narrow {
 		width = a.pageWidth(c) - 120
 	}
-	if limit := bodyMeasure(float64(a.settings.BodyFontSize)) * 46 / 36; width > limit {
+	if limit := bodyMeasure(float64(a.settings.EffectiveReaderFontSize())) * 46 / 36; width > limit {
 		width = limit
 	}
 	if width < 260 {

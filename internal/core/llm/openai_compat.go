@@ -16,7 +16,19 @@ func isUnsupportedTools(status int, body string) bool {
 
 // isUnsupportedPrefill reports a 4xx that rejects an assistant prefill.
 func isUnsupportedPrefill(status int, body string) bool {
-	return rejectedField(status, body, "prefix", "prefill", "继续", "assistant")
+	if rejectedField(status, body, "prefix", "prefill", "继续") {
+		return true
+	}
+	if !rejectedField(status, body, "assistant") {
+		return false
+	}
+	lower := strings.ToLower(body)
+	for _, hint := range []string{"last message", "final message", "trailing", "continue", "continuation", "续写"} {
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+	return false
 }
 
 // isUnsupportedStreamOptions reports a 4xx that rejects stream_options.
@@ -26,7 +38,7 @@ func isUnsupportedStreamOptions(status int, body string) bool {
 
 // isUnsupportedReasoning reports a 4xx that rejects reasoning parameters.
 func isUnsupportedReasoning(status int, body string) bool {
-	return rejectedField(status, body, "reasoning", "effort", "summary")
+	return rejectedField(status, body, "reasoning", "effort", "summary", "thinking", "enable_thinking")
 }
 
 // requiresReasoning reports a 4xx that refuses to run with reasoning turned

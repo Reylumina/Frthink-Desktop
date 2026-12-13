@@ -213,6 +213,10 @@ func (a *App) requestAgentApproval(kind, summary string, onApprove func()) {
 		onApprove()
 		return
 	}
+	if a.confirmOpen {
+		a.Toast("当前有待处理的确认弹窗，请先处理")
+		return
+	}
 	a.askConfirm("Agent 操作审批", summary, false, onApprove)
 }
 
@@ -220,6 +224,10 @@ func (a *App) requestAgentApproval(kind, summary string, onApprove func()) {
 // sides when a remote BodySyncOperation conflicts with a newer local version.
 func (a *App) promptBodyConflictResolution(projectID string, recovery models.BodyRecoveryPoint) {
 	if recovery.Remote == nil {
+		return
+	}
+	if a.confirmOpen {
+		a.Error("当前有待处理的确认弹窗，请先处理后再合并远端同步冲突")
 		return
 	}
 	msg := fmt.Sprintf(
@@ -260,7 +268,12 @@ func (a *App) promptBodyConflictResolution(projectID string, recovery models.Bod
 		paged := a.store.HasBodyPages(projectID)
 		current := payload.Manuscript
 		if paged {
-			if body, exists, err := a.store.LoadBody(projectID); err == nil && exists {
+			body, exists, err := a.store.LoadBody(projectID)
+			if err != nil {
+				a.Error("写入远端冲突片段失败：" + err.Error())
+				return
+			}
+			if exists {
 				current = body
 			}
 		}

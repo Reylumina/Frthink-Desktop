@@ -33,6 +33,7 @@ type Store struct {
 	Cipher         *Cipher
 	draftMu        sync.Mutex
 	draftClearedAt map[string]int64
+	tombstoneMu    sync.Mutex
 }
 
 // New creates the directory layout and returns a store. cipher may be nil
@@ -53,12 +54,21 @@ func DefaultRoot() (string, error) {
 	return filepath.Join(base, "Frthink"), nil
 }
 
-func (s *Store) projectDir(id string) string {
-	return filepath.Join(s.Root, "projects", id)
+func (s *Store) projectDir(id string) (string, error) {
+	if err := ValidProjectID(id); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.Root, "projects", id), nil
 }
 
 // ProjectDir is the public form of projectDir.
-func (s *Store) ProjectDir(id string) string { return s.projectDir(id) }
+func (s *Store) ProjectDir(id string) string {
+	dir, err := s.projectDir(id)
+	if err != nil {
+		return ""
+	}
+	return dir
+}
 
 func writeAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
@@ -227,16 +237,24 @@ func (s *Store) LoadProjects() ([]models.Project, error) {
 
 // SaveProject writes one project's metadata.
 func (s *Store) SaveProject(project models.Project) error {
+	dir, err := s.projectDir(project.ID)
+	if err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(project, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(s.projectDir(project.ID), "project.json"), data)
+	return writeAtomic(filepath.Join(dir, "project.json"), data)
 }
 
 // DeleteProject removes a project directory.
 func (s *Store) DeleteProject(id string) error {
-	return os.RemoveAll(s.projectDir(id))
+	dir, err := s.projectDir(id)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
 }
 
 // CreateProject creates a project and its empty payload.
@@ -247,6 +265,7 @@ func (s *Store) CreateProject(title string) (models.Project, error) {
 		return models.Project{}, err
 	}
 	if err := s.SavePayload(project.ID, payload); err != nil {
+		_ = s.DeleteProject(project.ID)
 		return models.Project{}, err
 	}
 	return project, nil
@@ -256,7 +275,11 @@ func (s *Store) CreateProject(title string) (models.Project, error) {
 // empty payload; an unreadable file yields ErrCorrupted so the caller never
 // overwrites a book with a blank one.
 func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
-	path := filepath.Join(s.projectDir(projectID), "payload.json")
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return models.ProjectPayload{}, err
+	}
+	path := filepath.Join(dir, "payload.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return models.NewProjectPayload(), nil
@@ -286,7 +309,11 @@ func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
 // together with its payload, so a directory without one is a fault the open path
 // must report rather than present as a blank book.
 func (s *Store) HasPayload(projectID string) (bool, error) {
-	info, err := os.Stat(filepath.Join(s.projectDir(projectID), "payload.json"))
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Stat(filepath.Join(dir, "payload.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -298,6 +325,10 @@ func (s *Store) HasPayload(projectID string) (bool, error) {
 
 // SavePayload encrypts and writes payload.json atomically.
 func (s *Store) SavePayload(projectID string, payload models.ProjectPayload) error {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return err
+	}
 	payload.Normalize()
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -309,7 +340,7 @@ func (s *Store) SavePayload(projectID string, payload models.ProjectPayload) err
 			return err
 		}
 	}
-	return writeAtomic(filepath.Join(s.projectDir(projectID), "payload.json"), data)
+	return writeAtomic(filepath.Join(dir, "payload.json"), data)
 }
 
 // TouchProject updates a project's timestamp and revision, then saves it.
@@ -326,8 +357,7 @@ func (s *Store) tombstonesPath() string {
 	return filepath.Join(s.Root, "deletion_tombstones.json")
 }
 
-// LoadDeletionTombstones reads recorded project deletion tombstones.
-func (s *Store) LoadDeletionTombstones() ([]models.ProjectDeletionTombstone, error) {
+func (s *Store) loadDeletionTombstones() ([]models.ProjectDeletionTombstone, error) {
 	data, err := os.ReadFile(s.tombstonesPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -342,12 +372,21 @@ func (s *Store) LoadDeletionTombstones() ([]models.ProjectDeletionTombstone, err
 	return out, nil
 }
 
+// LoadDeletionTombstones reads recorded project deletion tombstones.
+func (s *Store) LoadDeletionTombstones() ([]models.ProjectDeletionTombstone, error) {
+	s.tombstoneMu.Lock()
+	defer s.tombstoneMu.Unlock()
+	return s.loadDeletionTombstones()
+}
+
 // RecordDeletionTombstone appends or updates a tombstone for a permanently deleted project.
 func (s *Store) RecordDeletionTombstone(projectID string) error {
 	if projectID == "" {
 		return nil
 	}
-	items, err := s.LoadDeletionTombstones()
+	s.tombstoneMu.Lock()
+	defer s.tombstoneMu.Unlock()
+	items, err := s.loadDeletionTombstones()
 	if err != nil {
 		return err
 	}
@@ -378,7 +417,9 @@ func (s *Store) RecordDeletionTombstone(projectID string) error {
 // was deleted later, while an explicitly recreated book can still clear its
 // tombstone through ClearDeletionTombstone.
 func (s *Store) MergeDeletionTombstones(incoming []models.ProjectDeletionTombstone) ([]models.ProjectDeletionTombstone, error) {
-	items, err := s.LoadDeletionTombstones()
+	s.tombstoneMu.Lock()
+	defer s.tombstoneMu.Unlock()
+	items, err := s.loadDeletionTombstones()
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +464,9 @@ func (s *Store) ClearDeletionTombstone(projectID string) error {
 	if projectID == "" {
 		return nil
 	}
-	items, err := s.LoadDeletionTombstones()
+	s.tombstoneMu.Lock()
+	defer s.tombstoneMu.Unlock()
+	items, err := s.loadDeletionTombstones()
 	if err != nil || len(items) == 0 {
 		return err
 	}

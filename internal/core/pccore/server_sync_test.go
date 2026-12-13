@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"frthink/internal/core/models"
@@ -58,5 +59,64 @@ func TestBodySyncTombstoneReturnsDeletedAndConflict(t *testing.T) {
 	h.ServeHTTP(opRec, opReq)
 	if opRec.Code != http.StatusConflict {
 		t.Fatalf("POST operations status = %d, want 409: %s", opRec.Code, opRec.Body.String())
+	}
+
+	// Locks endpoint should also reject tombstoned project with 409.
+	lkBody, _ := json.Marshal(map[string]any{"locks": []models.BodyLockSnapshot{{ID: "lk1", Start: 0, End: 5}}})
+	lkReq := httptest.NewRequest(http.MethodPost, "/v1/body-sync/locks?projectId="+proj.ID, bytes.NewReader(lkBody))
+	lkRec := httptest.NewRecorder()
+	h.ServeHTTP(lkRec, lkReq)
+	if lkRec.Code != http.StatusConflict {
+		t.Fatalf("POST locks on tombstoned project status = %d, want 409: %s", lkRec.Code, lkRec.Body.String())
+	}
+}
+
+func TestBodySyncLocksValidationAndMaxBody(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := st.CreateProject("锁测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, "test", nil)
+	h := srv.Handler()
+
+	// Invalid lock range (Start >= End) -> 400.
+	badBody, _ := json.Marshal(map[string]any{"locks": []models.BodyLockSnapshot{{ID: "lk1", Start: 5, End: 5}}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/body-sync/locks?projectId="+proj.ID, bytes.NewReader(badBody))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid lock range status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+
+	// Open project -> 409.
+	srv.SetProjectOpenCheck(func(id string) bool { return id == proj.ID })
+	goodBody, _ := json.Marshal(map[string]any{"locks": []models.BodyLockSnapshot{{ID: "lk1", Start: 0, End: 5}}})
+	req = httptest.NewRequest(http.MethodPost, "/v1/body-sync/locks?projectId="+proj.ID, bytes.NewReader(goodBody))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("open project locks status = %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+	srv.SetProjectOpenCheck(nil)
+
+	// Valid lock succeeds.
+	req = httptest.NewRequest(http.MethodPost, "/v1/body-sync/locks?projectId="+proj.ID, bytes.NewReader(goodBody))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid locks status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	// Oversized JSON body -> 413.
+	oversized := `{"tombstones":[{"projectId":"` + strings.Repeat("a", maxJSONBodyBytes+16) + `","markedAt":1}]}`
+	req = httptest.NewRequest(http.MethodPost, "/v1/tombstones", strings.NewReader(oversized))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body status = %d, want 413: %s", rec.Code, rec.Body.String())
 	}
 }

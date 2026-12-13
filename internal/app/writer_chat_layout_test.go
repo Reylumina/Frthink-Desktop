@@ -174,3 +174,52 @@ func TestModelPanelListsConfiguredProvidersOnly(t *testing.T) {
 		t.Fatalf("selection = %s / %s", a.settings.ActiveProviderID, active.Model)
 	}
 }
+
+func TestThinkingRowSingleLevelDoesNotRenderBlankSlider(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	or := models.NewProviderSetting(models.ProviderOpenRouter)
+	or.Model = "test/single-effort"
+	a.settings.Providers = []models.ProviderSetting{or}
+	a.settings.ActiveProviderID = or.ID
+	a.apiKeys[or.ID] = "test-key"
+	a.chatModelOptions = map[string][]string{or.ID: {"test/single-effort"}}
+	a.chatModelBusy = map[string]bool{}
+	a.chatModelErr = map[string]string{}
+	a.reasoningCaps = map[string]map[string]models.ReasoningCapability{
+		or.ID: {
+			"test/single-effort": {
+				Mandatory: true,
+				Supported: []models.ThinkingLevel{models.ThinkingMedium},
+			},
+		},
+	}
+
+	if err := tt.Click("模型与思考"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("思考") || !tt.HasText(models.ThinkingMedium.DisplayName()) {
+		t.Fatalf("single-level thinking row missing label: %q", tt.Texts())
+	}
+	if got := accessWithRoleAndName(tt, ui.RoleSlider, "思考"); len(got) != 0 {
+		t.Fatalf("single-level thinking row should not render a blank slider, got %d", len(got))
+	}
+}
+
+func TestUserMessageRowHasFocusableMenuButtonAtRest(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	a.session.Payload.Messages = []models.ChatMessage{
+		models.NewChatMessage(models.RoleUser, "先写一段雨夜。"),
+	}
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleMenuButton, "消息操作"); !ok {
+		t.Fatal("user message overflow menu button is not reachable in accessibility tree at rest")
+	}
+}

@@ -116,28 +116,36 @@ func (a *App) archiveProjectRow(c *ui.Context, projects []models.Project) {
 				TextColor(deskPalette(c.Theme()).InkMuted)
 			return
 		}
-		labels := make([]string, 0, len(projects))
-		choice := ""
-		for _, project := range projects {
+		counts := make(map[string]int, len(projects))
+		titles := make([]string, len(projects))
+		for i, project := range projects {
 			title := project.Title
 			if title == "" {
 				title = "未命名"
 			}
-			labels = append(labels, title)
+			titles[i] = title
+			counts[title]++
+		}
+		ids := make([]string, 0, len(projects))
+		labels := make(map[string]string, len(projects))
+		dupIndex := make(map[string]int)
+		hasSelected := false
+		for i, project := range projects {
+			ids = append(ids, project.ID)
+			label := titles[i]
+			if counts[label] > 1 {
+				dupIndex[label]++
+				label = fmt.Sprintf("%s（%d）", label, dupIndex[label])
+			}
+			labels[project.ID] = label
 			if project.ID == a.archiveProjectID {
-				choice = title
+				hasSelected = true
 			}
 		}
-		if choice == "" {
-			choice = labels[0]
+		if !hasSelected {
 			a.archiveProjectID = projects[0].ID
 		}
-		settingSelect(c, &choice, labels)
-		for i, label := range labels {
-			if label == choice {
-				a.archiveProjectID = projects[i].ID
-			}
-		}
+		selectField(c, &a.archiveProjectID, ids, func(id string) string { return labels[id] }, 0, ControlHeightComfort)
 	})
 }
 

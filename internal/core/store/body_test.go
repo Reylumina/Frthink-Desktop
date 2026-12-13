@@ -129,4 +129,28 @@ func TestCopyBody(t *testing.T) {
 	if err != nil || loaded != text {
 		t.Fatalf("loaded len=%d err=%v", len(loaded), err)
 	}
+
+	// Copying a shorter book over a longer one removes stale trailing pages.
+	shorter, _ := st.CreateProject("短书")
+	if err := st.SaveBody(shorter.ID, "短内容", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CopyBody(shorter.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists, _ := st.LoadBodyPage(target.ID, 1); exists {
+		t.Fatal("stale trailing page in target was not removed by CopyBody")
+	}
+}
+
+func TestBodyPageRangesFinalUTF16End(t *testing.T) {
+	text := strings.Repeat("a", BodyPageSize+100)
+	ranges := bodyPageRanges(text)
+	if len(ranges) != 2 {
+		t.Fatalf("expected 2 pages, got %d", len(ranges))
+	}
+	last := ranges[len(ranges)-1]
+	if last.utf16Start != BodyPageSize || last.utf16End != BodyPageSize+100 {
+		t.Fatalf("unexpected final page range: %+v", last)
+	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +15,11 @@ import (
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
+)
+
+const (
+	maxStoredSources = 200
+	maxStoredJobs    = 200
 )
 
 func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
@@ -34,8 +38,7 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, models.DistillationSourceListResponse{Sources: out})
 	case http.MethodPost:
 		var req models.CreateSourceRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+		if !decodeJSONBody(w, r, &req) {
 			return
 		}
 		if strings.TrimSpace(req.Text) == "" {
@@ -64,6 +67,12 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
 		s.sources[id] = storedSource{meta: meta, text: req.Text, sha: sha}
+		s.sourceOrder = append(s.sourceOrder, id)
+		for len(s.sources) > maxStoredSources && len(s.sourceOrder) > 0 {
+			oldest := s.sourceOrder[0]
+			s.sourceOrder = s.sourceOrder[1:]
+			delete(s.sources, oldest)
+		}
 		s.mu.Unlock()
 		writeJSON(w, http.StatusCreated, meta)
 	default:
@@ -105,28 +114,23 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, models.DistillationJobListResponse{Jobs: out})
 	case http.MethodPost:
 		var req models.CreateJobRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+		if !decodeJSONBody(w, r, &req) {
 			return
 		}
-		s.mu.RLock()
-		src, ok := s.sources[req.SourceID]
-		var existingJob models.DistillationJob
-		hasExisting := false
-		if key := strings.TrimSpace(req.IdempotencyKey); key != "" {
+		key := strings.TrimSpace(req.IdempotencyKey)
+		s.mu.Lock()
+		if key != "" {
 			if prevID, found := s.idempotency[key]; found {
 				if prevJob, jobOK := s.jobs[prevID]; jobOK {
-					existingJob = prevJob
-					hasExisting = true
+					s.mu.Unlock()
+					writeJSON(w, http.StatusOK, prevJob)
+					return
 				}
 			}
 		}
-		s.mu.RUnlock()
-		if hasExisting {
-			writeJSON(w, http.StatusOK, existingJob)
-			return
-		}
+		src, ok := s.sources[req.SourceID]
 		if !ok {
+			s.mu.Unlock()
 			writeJSONError(w, http.StatusNotFound, "source_not_found", "unknown sourceId")
 			return
 		}
@@ -140,13 +144,14 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: now,
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		s.mu.Lock()
 		s.jobs[jobID] = job
 		s.jobOrder = append(s.jobOrder, jobID)
 		s.cancels[jobID] = cancel
-		if key := strings.TrimSpace(req.IdempotencyKey); key != "" {
+		if key != "" {
 			s.idempotency[key] = jobID
 		}
+		s.pruneJobsLocked()
+		s.jobWG.Add(1)
 		s.mu.Unlock()
 
 		s.emitEvent("distillation.job.queued", jobID, req.SourceID, "queued", "已加入蒸馏队列")
@@ -157,7 +162,34 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) pruneJobsLocked() {
+	if len(s.jobOrder) <= maxStoredJobs {
+		return
+	}
+	excess := len(s.jobOrder) - maxStoredJobs
+	kept := make([]string, 0, len(s.jobOrder))
+	for _, id := range s.jobOrder {
+		if excess > 0 {
+			if _, active := s.cancels[id]; !active {
+				delete(s.jobs, id)
+				delete(s.patches, id)
+				delete(s.conflicts, id)
+				for k, v := range s.idempotency {
+					if v == id {
+						delete(s.idempotency, k)
+					}
+				}
+				excess--
+				continue
+			}
+		}
+		kept = append(kept, id)
+	}
+	s.jobOrder = kept
+}
+
 func (s *Server) runDistillationJob(ctx context.Context, jobID string, src storedSource, baseline *models.DistillationBaseline) {
+	defer s.jobWG.Done()
 	defer func() {
 		s.mu.Lock()
 		if cancel, ok := s.cancels[jobID]; ok {
@@ -251,11 +283,15 @@ func (s *Server) runDistillationJob(ctx context.Context, jobID string, src store
 	highConflicts := 0
 	s.mu.Lock()
 	s.patches[jobID] = patch
-	for _, c := range patch.Conflicts {
-		s.conflicts[c.ConflictID] = c
-		if strings.EqualFold(c.Priority, "high") {
-			highConflicts++
+	if len(patch.Conflicts) > 0 {
+		jobConflicts := make(map[string]models.ConflictCase, len(patch.Conflicts))
+		for _, c := range patch.Conflicts {
+			jobConflicts[c.ConflictID] = c
+			if strings.EqualFold(c.Priority, "high") {
+				highConflicts++
+			}
 		}
+		s.conflicts[jobID] = jobConflicts
 	}
 	delete(s.cancels, jobID)
 	s.mu.Unlock()
@@ -315,19 +351,6 @@ func (s *Server) handleJobByID(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if strings.HasSuffix(rest, "/cancel") && r.Method == http.MethodPost {
-		id := strings.TrimSuffix(rest, "/cancel")
-		s.mu.Lock()
-		cancel, running := s.cancels[id]
-		s.mu.Unlock()
-		if !running {
-			writeJSONError(w, http.StatusNotFound, "not_found", "job not running")
-			return
-		}
-		cancel()
-		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
-		return
-	}
 	if strings.HasSuffix(rest, "/patch") && r.Method == http.MethodGet {
 		id := strings.TrimSuffix(rest, "/patch")
 		s.mu.RLock()
@@ -360,22 +383,49 @@ func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/v1/distillation/conflicts/")
-	id := strings.TrimSuffix(rest, "/resolve")
-	var req models.ResolveConflictRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+	if !strings.HasSuffix(rest, "/resolve") {
+		writeJSONError(w, http.StatusNotFound, "not_found", "conflict resolve path required")
 		return
 	}
+	id := strings.TrimSuffix(rest, "/resolve")
+	if id == "" || strings.Contains(id, "/") {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid conflict id")
+		return
+	}
+	var req models.ResolveConflictRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	jobID := strings.TrimSpace(r.URL.Query().Get("jobId"))
+	var resolved models.ConflictCase
+	ok := false
 	s.mu.Lock()
-	c, ok := s.conflicts[id]
-	if ok {
-		c.Resolution = req.Resolution
-		s.conflicts[id] = c
+	if jobID != "" {
+		if jc := s.conflicts[jobID]; jc != nil {
+			if c, found := jc[id]; found {
+				c.Resolution = req.Resolution
+				jc[id] = c
+				resolved = c
+				ok = true
+			}
+		}
+	} else {
+		for _, jid := range slices.Backward(s.jobOrder) {
+			if jc := s.conflicts[jid]; jc != nil {
+				if c, found := jc[id]; found {
+					c.Resolution = req.Resolution
+					jc[id] = c
+					resolved = c
+					ok = true
+					break
+				}
+			}
+		}
 	}
 	s.mu.Unlock()
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "not_found", "conflict not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, c)
+	writeJSON(w, http.StatusOK, resolved)
 }

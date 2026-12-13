@@ -280,7 +280,7 @@ func (p ProviderSetting) EffectiveReasoningOffStyle() ReasoningOffStyle {
 	if p.ReasoningOffStyle != nil {
 		return *p.ReasoningOffStyle
 	}
-	if p.IsDeepSeek() {
+	if p.Kind == ProviderDeepSeek || p.IsDeepSeek() {
 		return ReasoningThinkingDisabled
 	}
 	if p.IsOpenCode() {

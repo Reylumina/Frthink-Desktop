@@ -99,18 +99,22 @@ func ReadFull(path string) (FullBackup, error) {
 	return ParseFull(data)
 }
 
-// ParseFull reads a full backup JSON. Unlike Parse, it keeps the settings
-// object and the active project id.
+// ParseFull reads a full backup JSON or .frthink envelope. Unlike Parse, it
+// keeps the settings object and the active project id.
 func ParseFull(data []byte) (FullBackup, error) {
 	if len(data) > MaxBytes {
 		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		return FullBackup{}, err
+	}
 	var inner fullPayload
-	if err := json.Unmarshal(data, &inner); err != nil {
+	if err := json.Unmarshal(plain, &inner); err != nil {
 		return FullBackup{}, fmt.Errorf("存档内容无法解析：%w", err)
 	}
-	if inner.FormatVersion > PayloadVersion {
-		return FullBackup{}, fmt.Errorf("存档内容版本过新：%d", inner.FormatVersion)
+	if err := validateFormatVersion(inner.FormatVersion); err != nil {
+		return FullBackup{}, err
 	}
 	if len(inner.Settings) == 0 || string(inner.Settings) == "null" {
 		return FullBackup{}, fmt.Errorf("这不是全量备份：单本书的存档请用「导入书项目」")
@@ -124,6 +128,7 @@ func ParseFull(data []byte) (FullBackup, error) {
 		tombstones = append(tombstones, item)
 		tombstoned[item.ProjectID] = true
 	}
+	keptItems := make([]ProjectBackup, 0, len(inner.Projects))
 	projects := make([]Backup, 0, len(inner.Projects))
 	for _, item := range inner.Projects {
 		// A tombstone in the same archive wins over the book it names: the
@@ -131,13 +136,19 @@ func ParseFull(data []byte) (FullBackup, error) {
 		if tombstoned[item.ProjectID] {
 			continue
 		}
+		keptItems = append(keptItems, item)
 		projects = append(projects, importProject(item))
+	}
+	idMap := remapProjectRelations(keptItems, projects)
+	activeProjectID := inner.ActiveProjectID
+	if mapped, ok := idMap[activeProjectID]; ok {
+		activeProjectID = mapped
 	}
 	return FullBackup{
 		Settings:           inner.Settings,
 		CorpusLibrary:      inner.CorpusLibrary,
 		Projects:           projects,
-		ActiveProjectID:    inner.ActiveProjectID,
+		ActiveProjectID:    activeProjectID,
 		DeletionTombstones: tombstones,
 		SharedSources:      append([]models.LocalSourceDocument(nil), inner.SharedSources...),
 	}, nil

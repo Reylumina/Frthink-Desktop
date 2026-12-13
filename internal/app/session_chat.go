@@ -20,6 +20,7 @@ func (s *Session) DeleteMessage(a *App, messageID string) {
 	if !slices.Contains(s.Payload.DeletedChatMessageIDs, messageID) {
 		s.Payload.DeletedChatMessageIDs = append(s.Payload.DeletedChatMessageIDs, messageID)
 	}
+	a.withdrawn = nil
 	s.scheduleSave(a)
 }
 
@@ -121,12 +122,17 @@ func (s *Session) DeleteSelectedVariant(a *App, messageID string) {
 		message.SelectedVariant = len(message.Variants) - 1
 	}
 	s.Payload.Messages[index] = message
+	a.withdrawn = nil
 	s.scheduleSave(a)
 }
 
 // ClearConversation drops every turn, the way iOS clearConversation does. The
 // manuscript and the narrative state are left alone.
 func (s *Session) ClearConversation(a *App) {
+	if s.Streaming {
+		s.Stop(a)
+	}
+	a.withdrawn = nil
 	if len(s.Payload.Messages) == 0 {
 		return
 	}

@@ -96,6 +96,16 @@ func resolveResponsesThinking(req Request, providerLevel models.ThinkingLevel) m
 	return providerLevel
 }
 
+func responsesEffort(level models.ThinkingLevel) string {
+	switch level {
+	case models.ThinkingMinimal, models.ThinkingLow, models.ThinkingMedium,
+		models.ThinkingHigh, models.ThinkingXHigh, models.ThinkingMax:
+		return string(level)
+	default:
+		return "high"
+	}
+}
+
 // ResponsesJSONBody builds the /responses payload matching OpenAIResponsesClient.
 func (r Request) ResponsesJSONBody(providerLevel models.ThinkingLevel, offStyle models.ReasoningOffStyle) ([]byte, error) {
 	systemParts := make([]string, 0, 2)
@@ -169,10 +179,7 @@ func (r Request) ResponsesJSONBody(providerLevel models.ThinkingLevel, offStyle 
 
 	level := resolveResponsesThinking(r, providerLevel)
 	if level != models.ThinkingOff {
-		effort := "high"
-		if level == models.ThinkingLow {
-			effort = "low"
-		}
+		effort := responsesEffort(level)
 		body["reasoning"] = map[string]any{
 			"effort":  effort,
 			"summary": "auto",

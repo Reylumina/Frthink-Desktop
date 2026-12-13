@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
+	"unicode/utf16"
 
 	"frthink/internal/core/models"
 )
@@ -23,23 +23,32 @@ func ValidProjectID(projectID string) error {
 	return nil
 }
 
-func (s *Store) draftJournalPath(projectID string) string {
-	return filepath.Join(s.projectDir(projectID), "draft-journal.json")
+func (s *Store) draftJournalPath(projectID string) (string, error) {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "draft-journal.json"), nil
 }
 
-func (s *Store) bodyLocksPath(projectID string) string {
-	return filepath.Join(s.projectDir(projectID), "body-locks.json")
+func (s *Store) bodyLocksPath(projectID string) (string, error) {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "body-locks.json"), nil
 }
 
 // LoadDraftJournal reads the encrypted incremental draft journal for a project.
 // Missing files return an empty journal with nil error.
 func (s *Store) LoadDraftJournal(projectID string) (models.IncrementalDraftJournal, error) {
-	if err := ValidProjectID(projectID); err != nil {
+	journalPath, err := s.draftJournalPath(projectID)
+	if err != nil {
 		return models.IncrementalDraftJournal{}, err
 	}
 	s.draftMu.Lock()
 	defer s.draftMu.Unlock()
-	raw, exists, err := s.readEncryptedFile(s.draftJournalPath(projectID))
+	raw, exists, err := s.readEncryptedFile(journalPath)
 	if err != nil {
 		return models.IncrementalDraftJournal{}, err
 	}
@@ -60,7 +69,12 @@ func (s *Store) LoadDraftJournal(projectID string) (models.IncrementalDraftJourn
 // Writes older than the most recent ClearDraftJournal timestamp are skipped so
 // a delayed autosave goroutine cannot resurrect a cleared journal.
 func (s *Store) SaveDraftJournal(journal models.IncrementalDraftJournal) error {
-	if err := ValidProjectID(journal.ProjectID); err != nil {
+	dir, err := s.projectDir(journal.ProjectID)
+	if err != nil {
+		return err
+	}
+	journalPath, err := s.draftJournalPath(journal.ProjectID)
+	if err != nil {
 		return err
 	}
 	s.draftMu.Lock()
@@ -68,19 +82,20 @@ func (s *Store) SaveDraftJournal(journal models.IncrementalDraftJournal) error {
 	if s.draftClearedAt != nil && journal.UpdatedAt > 0 && journal.UpdatedAt <= s.draftClearedAt[journal.ProjectID] {
 		return nil
 	}
-	if err := os.MkdirAll(s.projectDir(journal.ProjectID), 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {
 		return err
 	}
-	return s.writeEncryptedFile(s.draftJournalPath(journal.ProjectID), raw)
+	return s.writeEncryptedFile(journalPath, raw)
 }
 
 // ClearDraftJournal removes the draft journal once changes are merged into payload.json.
 func (s *Store) ClearDraftJournal(projectID string) error {
-	if err := ValidProjectID(projectID); err != nil {
+	journalPath, err := s.draftJournalPath(projectID)
+	if err != nil {
 		return err
 	}
 	s.draftMu.Lock()
@@ -89,7 +104,7 @@ func (s *Store) ClearDraftJournal(projectID string) error {
 		s.draftClearedAt = make(map[string]int64)
 	}
 	s.draftClearedAt[projectID] = time.Now().UnixMilli()
-	err := os.Remove(s.draftJournalPath(projectID))
+	err = os.Remove(journalPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -98,10 +113,11 @@ func (s *Store) ClearDraftJournal(projectID string) error {
 
 // LoadBodyLocks reads the active body range locks for a project.
 func (s *Store) LoadBodyLocks(projectID string) ([]models.BodyLockSnapshot, error) {
-	if err := ValidProjectID(projectID); err != nil {
+	locksPath, err := s.bodyLocksPath(projectID)
+	if err != nil {
 		return nil, err
 	}
-	raw, exists, err := s.readEncryptedFile(s.bodyLocksPath(projectID))
+	raw, exists, err := s.readEncryptedFile(locksPath)
 	if err != nil {
 		return nil, err
 	}
@@ -117,17 +133,55 @@ func (s *Store) LoadBodyLocks(projectID string) ([]models.BodyLockSnapshot, erro
 
 // SaveBodyLocks atomically persists the active body range locks for a project.
 func (s *Store) SaveBodyLocks(projectID string, locks []models.BodyLockSnapshot) error {
-	if err := ValidProjectID(projectID); err != nil {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(s.projectDir(projectID), 0o755); err != nil {
+	locksPath, err := s.bodyLocksPath(projectID)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(locks)
 	if err != nil {
 		return err
 	}
-	return s.writeEncryptedFile(s.bodyLocksPath(projectID), raw)
+	return s.writeEncryptedFile(locksPath, raw)
+}
+
+func utf16OffsetToByteIndex(text string, utf16Offset int) int {
+	if utf16Offset <= 0 {
+		return 0
+	}
+	units := 0
+	for byteIdx, r := range text {
+		if units >= utf16Offset {
+			return byteIdx
+		}
+		w := utf16.RuneLen(r)
+		if w < 0 {
+			w = 1
+		}
+		if units+w > utf16Offset {
+			return byteIdx
+		}
+		units += w
+	}
+	return len(text)
+}
+
+func applyBodyReplacement(text string, start, end int, replacement string) string {
+	if start < 0 {
+		start = 0
+	}
+	if end < start {
+		end = start
+	}
+	byteStart := utf16OffsetToByteIndex(text, start)
+	byteEnd := max(utf16OffsetToByteIndex(text, end), byteStart)
+	return text[:byteStart] + replacement + text[byteEnd:]
 }
 
 // ApplyBodySyncOperation validates locks and baseVersion before applying a
@@ -145,6 +199,7 @@ func ApplyBodySyncOperation(
 		}
 	}
 
+	remoteText := applyBodyReplacement(currentBody, op.Start, op.End, op.Replacement)
 	if op.BaseVersion != currentVersion {
 		return currentBody, currentVersion, &models.BodyRecoveryPoint{
 			BaseVersion: currentVersion,
@@ -152,27 +207,10 @@ func ApplyBodySyncOperation(
 			LocalText:   currentBody,
 			Remote: &models.BodyConflictBranch{
 				Version: op.BaseVersion,
-				Text:    op.Replacement,
+				Text:    remoteText,
 			},
 		}, nil
 	}
 
-	runes := []rune(currentBody)
-	start := op.Start
-	end := op.End
-	if start < 0 {
-		start = 0
-	}
-	if end < start {
-		end = start
-	}
-	if start > len(runes) {
-		start = len(runes)
-	}
-	if end > len(runes) {
-		end = len(runes)
-	}
-	candidate := string(runes[:start]) + op.Replacement + string(runes[end:])
-	_ = utf8.RuneCountInString(candidate)
-	return candidate, currentVersion + 1, nil, nil
+	return remoteText, currentVersion + 1, nil, nil
 }

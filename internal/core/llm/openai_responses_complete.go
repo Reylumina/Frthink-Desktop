@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -128,6 +129,9 @@ func (c *OpenAIResponses) Complete(ctx context.Context, req Request) (string, er
 		return "", &Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"}
 	}
 	if strings.TrimSpace(parsed.text) == "" {
+		if all := strings.TrimSpace(parsed.reasoning); all != "" {
+			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", len([]rune(all)))}
+		}
 		return "", &Error{Kind: ErrEmptyResponse, Detail: "Responses API 返回空内容"}
 	}
 	return parsed.text, nil
@@ -157,6 +161,9 @@ func (c *OpenAIResponses) CompleteToolCall(ctx context.Context, req Request) ([]
 	}
 	if req.FailOnLength && parsed.incompleteReason == "max_output_tokens" {
 		return nil, &Error{Kind: ErrTruncated, Detail: "工具调用输出被截断"}
+	}
+	if len(parsed.toolCalls) == 0 {
+		return nil, &Error{Kind: ErrEmptyResponse, Detail: "Responses API 未返回工具调用"}
 	}
 	return parsed.toolCalls, nil
 }

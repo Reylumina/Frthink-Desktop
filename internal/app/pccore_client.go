@@ -14,8 +14,13 @@ import (
 	"frthink/internal/core/models"
 )
 
+var errPCCoreJobCancelled = errors.New("PC Core 蒸馏任务已取消")
+
+const pcCoreMaxPollFailures = 3
+
 // distillationRunner is the signature shared by the in-process online path
 // and the local PC Core HTTP path.
+
 type distillationRunner func(
 	ctx context.Context,
 	sourceText string,
@@ -155,6 +160,7 @@ func (c *pcCoreDistillClient) distill(
 		}
 	}
 	report()
+	pollFailures := 0
 
 	for {
 		switch job.State {
@@ -172,7 +178,7 @@ func (c *pcCoreDistillClient) distill(
 			}
 			return models.VerifiedPatch{}, errors.New("PC Core 蒸馏失败：" + detail)
 		case "cancelled":
-			return models.VerifiedPatch{}, errors.New("PC Core 蒸馏任务已取消")
+			return models.VerifiedPatch{}, errPCCoreJobCancelled
 		}
 		select {
 		case <-ctx.Done():
@@ -183,9 +189,14 @@ func (c *pcCoreDistillClient) distill(
 		case <-time.After(pcCorePollInterval):
 		}
 		if err := c.do(ctx, http.MethodGet, "/v1/distillation/jobs/"+job.ID, nil, &job); err != nil {
+			pollFailures++
+			if pollFailures < pcCoreMaxPollFailures {
+				continue
+			}
 			cancelJob()
 			return models.VerifiedPatch{}, err
 		}
+		pollFailures = 0
 		report()
 	}
 }
@@ -209,7 +220,7 @@ func (a *App) distillationRunnerForBackend() distillationRunner {
 	client := newPCCoreDistillClient(addr, a.settings.CoreDeviceToken)
 	return func(ctx context.Context, sourceText string, baseline *models.DistillationBaseline, onProgress func(done, total int, stage string)) (models.VerifiedPatch, error) {
 		patch, err := client.distill(ctx, sourceText, baseline, onProgress)
-		if err == nil || ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil || errors.Is(err, errPCCoreJobCancelled) {
 			return patch, err
 		}
 		a.Update(func() {

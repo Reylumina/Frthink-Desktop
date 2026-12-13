@@ -89,6 +89,7 @@ type Server struct {
 
 	mu             sync.RWMutex
 	bodySyncMu     sync.Mutex
+	jobWG          sync.WaitGroup
 	isProjectOpen  func(projectID string) bool
 	onBodyConflict func(projectID string, recovery models.BodyRecoveryPoint)
 	token          string
@@ -98,11 +99,12 @@ type Server struct {
 	running        bool
 
 	sources     map[string]storedSource
+	sourceOrder []string
 	jobs        map[string]models.DistillationJob
 	idempotency map[string]string
 	jobOrder    []string
 	patches     map[string]models.VerifiedPatch
-	conflicts   map[string]models.ConflictCase
+	conflicts   map[string]map[string]models.ConflictCase
 	cancels     map[string]context.CancelFunc
 	events      []models.DistillationEvent
 	nextSeq     int64
@@ -125,7 +127,7 @@ func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, d
 		jobs:        make(map[string]models.DistillationJob),
 		idempotency: make(map[string]string),
 		patches:     make(map[string]models.VerifiedPatch),
-		conflicts:   make(map[string]models.ConflictCase),
+		conflicts:   make(map[string]map[string]models.ConflictCase),
 		cancels:     make(map[string]context.CancelFunc),
 	}
 }
@@ -166,16 +168,20 @@ func (s *Server) Start(port int, token, bindMode string) error {
 
 	s.Stop()
 
-	host := "0.0.0.0"
+	var host string
 	switch bindMode {
 	case models.CoreBindLoopback:
 		host = "127.0.0.1"
+	case models.CoreBindLAN:
+		host = "0.0.0.0"
 	case models.CoreBindTailscale:
 		_, ts := LocalInterfaceIPs()
 		if len(ts) == 0 {
 			return fmt.Errorf("未检测到 Tailscale 虚拟网卡地址（100.64.0.0/10）")
 		}
 		host = ts[0]
+	default:
+		return fmt.Errorf("不支持的监听模式: %q", bindMode)
 	}
 	addr := fmt.Sprintf("%s:%d", host, port)
 	ln, err := net.Listen("tcp", addr)
@@ -232,6 +238,7 @@ func (s *Server) Stop() {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}
+	s.jobWG.Wait()
 }
 
 // Status reports whether the server is listening and its bound address.
@@ -374,6 +381,21 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		Model:         modelName,
 		Backend:       "frthink-desktop-core",
 	})
+}
+
+const maxJSONBodyBytes = 32 << 20
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "payload_too_large", err.Error())
+			return false
+		}
+		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return false
+	}
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

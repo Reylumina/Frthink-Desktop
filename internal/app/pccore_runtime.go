@@ -46,7 +46,10 @@ func (a *App) StartPCCoreIfEnabled() {
 	if a.pcCore == nil || !a.settings.CoreServerEnabled {
 		return
 	}
-	_ = a.pcCore.Start(a.settings.CoreServerPort, a.settings.CoreDeviceToken, a.settings.CoreBindMode)
+	if err := a.pcCore.Start(a.settings.CoreServerPort, a.settings.CoreDeviceToken, a.settings.CoreBindMode); err != nil {
+		a.Toast("PC Core 启动失败：" + err.Error())
+		a.settings.CoreServerEnabled = false
+	}
 }
 
 func (a *App) syncPCCoreServer() {

@@ -239,6 +239,9 @@ func (a *App) startHeavyDistillation(s *Session) {
 					fmt.Sprintf("检测到 %d 处人物设定差异（例如「%s」）。\n确定 = 合并全部新设定（含冲突项），取消 = 暂不合入本次蒸馏结果。", len(patch.Conflicts), patch.Conflicts[0].Subject),
 					false,
 					func() {
+						if a.session != s {
+							return
+						}
 						ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
 						updateCheckpoint()
 						s.SaveNow(a)
@@ -249,6 +252,9 @@ func (a *App) startHeavyDistillation(s *Session) {
 			}
 			summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
 			a.requestAgentApproval("world", summary, func() {
+				if a.session != s {
+					return
+				}
 				ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
 				updateCheckpoint()
 				s.SaveNow(a)

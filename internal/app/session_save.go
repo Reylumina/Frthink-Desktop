@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,15 +33,10 @@ type saveSnapshot struct {
 func (s *Session) takeSnapshot() saveSnapshot {
 	snap := saveSnapshot{
 		ProjectID:     s.Project.ID,
-		Payload:       s.Payload,
+		Payload:       cloneProjectPayload(s.Payload),
 		Text:          s.Editor.String(),
 		editorVersion: s.Editor.Version(),
 	}
-	// The payload is copied by value, so its slices still point at the arrays the
-	// UI thread appends to while the write runs. Copy the ones a frame can change
-	// (messages, chapters) instead of leaving a data race behind the goroutine.
-	snap.Payload.Messages = append([]models.ChatMessage(nil), s.Payload.Messages...)
-	snap.Payload.Chapters = append([]models.Chapter(nil), s.Payload.Chapters...)
 	if s.SourceEditor != nil && s.SourceEditor.Modified() && !s.SourceLoadFailed {
 		snap.source = s.SourceEditor.String()
 		snap.hasSource = true
@@ -55,6 +52,146 @@ func (s *Session) takeSnapshot() saveSnapshot {
 	snap.Payload.Chapters = models.ScanChapters(snap.Text)
 	snap.Chapters = snap.Payload.Chapters
 	return snap
+}
+
+func cloneProjectPayload(src models.ProjectPayload) models.ProjectPayload {
+	out := src
+	out.Chapters = slices.Clone(src.Chapters)
+	out.Messages = cloneChatMessages(src.Messages)
+	out.World = cloneWorldBook(src.World)
+	out.EnabledUniverseEntryIDs = slices.Clone(src.EnabledUniverseEntryIDs)
+	out.SharedSourceIDs = slices.Clone(src.SharedSourceIDs)
+	out.LocalSourceDocuments = slices.Clone(src.LocalSourceDocuments)
+	out.DeletedChatMessageIDs = slices.Clone(src.DeletedChatMessageIDs)
+	out.RequestSnapshots = cloneRequestSnapshots(src.RequestSnapshots)
+	out.BodyAppendReceipts = slices.Clone(src.BodyAppendReceipts)
+	out.InterruptedMessageIDs = slices.Clone(src.InterruptedMessageIDs)
+	return out
+}
+
+func cloneChatMessages(src []models.ChatMessage) []models.ChatMessage {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Variants = slices.Clone(out[i].Variants)
+		out[i].VariantReasonings = slices.Clone(out[i].VariantReasonings)
+	}
+	return out
+}
+
+func cloneRequestSnapshots(src []models.RequestSnapshot) []models.RequestSnapshot {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].SourceIDs = slices.Clone(out[i].SourceIDs)
+		out[i].Messages = slices.Clone(out[i].Messages)
+	}
+	return out
+}
+
+func cloneWorldBook(src models.WorldBook) models.WorldBook {
+	out := src
+	out.SummarizedMessageIDs = slices.Clone(src.SummarizedMessageIDs)
+	out.Characters = cloneCharacterCards(src.Characters)
+	out.CharacterGroups = slices.Clone(src.CharacterGroups)
+	out.Events = cloneEventCards(src.Events)
+	out.OpenThreads = clonePlotThreads(src.OpenThreads)
+	out.ActiveEpistemicGaps = slices.Clone(src.ActiveEpistemicGaps)
+	out.Corpus = cloneCorpusEntries(src.Corpus)
+	out.WorldbookEntries = cloneWorldbookEntries(src.WorldbookEntries)
+	out.Relationships = slices.Clone(src.Relationships)
+	out.CharacterSummaries = slices.Clone(src.CharacterSummaries)
+	out.MaterialChunkHashes = maps.Clone(src.MaterialChunkHashes)
+	out.MaterialSourceProgress = maps.Clone(src.MaterialSourceProgress)
+	out.CompletedAnalysisSegments = slices.Clone(src.CompletedAnalysisSegments)
+	out.AnalysisSegments = slices.Clone(src.AnalysisSegments)
+	if src.AnalysisMergedDraft != nil {
+		draft := *src.AnalysisMergedDraft
+		draft.Aliases = slices.Clone(draft.Aliases)
+		out.AnalysisMergedDraft = &draft
+	}
+	out.AnalysisMergedCards = cloneCharacterCards(src.AnalysisMergedCards)
+	out.SummarySourceMessageKeys = slices.Clone(src.SummarySourceMessageKeys)
+	out.SummaryPreviousRevisions = cloneSummaryRevisions(src.SummaryPreviousRevisions)
+	return out
+}
+
+func cloneCharacterCards(src []models.CharacterCard) []models.CharacterCard {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Aliases = slices.Clone(out[i].Aliases)
+		out[i].CustomEntries = slices.Clone(out[i].CustomEntries)
+		out[i].Memories = slices.Clone(out[i].Memories)
+		out[i].SnapshotConflicts = slices.Clone(out[i].SnapshotConflicts)
+		if out[i].DynamicSnapshot != nil {
+			ds := *out[i].DynamicSnapshot
+			ds.Possessions = slices.Clone(ds.Possessions)
+			out[i].DynamicSnapshot = &ds
+		}
+	}
+	return out
+}
+
+func cloneEventCards(src []models.EventCard) []models.EventCard {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Characters = slices.Clone(out[i].Characters)
+	}
+	return out
+}
+
+func clonePlotThreads(src []models.PlotThread) []models.PlotThread {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].RelatedCharacters = slices.Clone(out[i].RelatedCharacters)
+	}
+	return out
+}
+
+func cloneCorpusEntries(src []models.CorpusEntry) []models.CorpusEntry {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Tags = slices.Clone(out[i].Tags)
+	}
+	return out
+}
+
+func cloneWorldbookEntries(src []models.WorldbookEntry) []models.WorldbookEntry {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Keys = slices.Clone(out[i].Keys)
+	}
+	return out
+}
+
+func cloneSummaryRevisions(src []models.SummaryRevision) []models.SummaryRevision {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].SourceMessageKeys = slices.Clone(out[i].SourceMessageKeys)
+	}
+	return out
 }
 
 // saveResult is what the UI thread applies once the files are written.

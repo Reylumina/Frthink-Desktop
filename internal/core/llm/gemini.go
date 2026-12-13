@@ -69,11 +69,13 @@ func (c *Gemini) makeRequest(ctx context.Context, subpath string, body []byte, a
 const (
 	geminiExplicitCacheMinTokens = 4096
 	geminiCacheFailureTTL        = 5 * time.Minute
+	geminiCacheMaxEntries        = 128
 )
 
 var geminiCacheRegistry = struct {
 	mu       sync.Mutex
 	items    map[string]string
+	itemKeys []string
 	failures map[string]time.Time
 }{
 	items:    make(map[string]string),
@@ -243,7 +245,9 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	}
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		recordGeminiCacheFailure(key)
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+			recordGeminiCacheFailure(key)
+		}
 		return "", ""
 	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -263,6 +267,14 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 		return "", ""
 	}
 	geminiCacheRegistry.mu.Lock()
+	if _, exists := geminiCacheRegistry.items[key]; !exists {
+		if len(geminiCacheRegistry.itemKeys) >= geminiCacheMaxEntries {
+			evict := geminiCacheRegistry.itemKeys[0]
+			geminiCacheRegistry.itemKeys = geminiCacheRegistry.itemKeys[1:]
+			delete(geminiCacheRegistry.items, evict)
+		}
+		geminiCacheRegistry.itemKeys = append(geminiCacheRegistry.itemKeys, key)
+	}
 	geminiCacheRegistry.items[key] = name
 	geminiCacheRegistry.mu.Unlock()
 	return key, name
@@ -280,8 +292,26 @@ func invalidateGeminiCache(key string) {
 // recordGeminiCacheFailure stops a model or key that rejected cachedContents
 // from paying the same failed round trip on every request for a while.
 func recordGeminiCacheFailure(key string) {
+	now := time.Now()
 	geminiCacheRegistry.mu.Lock()
-	geminiCacheRegistry.failures[key] = time.Now().Add(geminiCacheFailureTTL)
+	for k, expiry := range geminiCacheRegistry.failures {
+		if !now.Before(expiry) {
+			delete(geminiCacheRegistry.failures, k)
+		}
+	}
+	if _, exists := geminiCacheRegistry.failures[key]; !exists && len(geminiCacheRegistry.failures) >= geminiCacheMaxEntries {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, expiry := range geminiCacheRegistry.failures {
+			if oldestKey == "" || expiry.Before(oldestTime) {
+				oldestKey, oldestTime = k, expiry
+			}
+		}
+		if oldestKey != "" {
+			delete(geminiCacheRegistry.failures, oldestKey)
+		}
+	}
+	geminiCacheRegistry.failures[key] = now.Add(geminiCacheFailureTTL)
 	geminiCacheRegistry.mu.Unlock()
 }
 
@@ -372,6 +402,10 @@ func (c *Gemini) runStream(ctx context.Context, request Request, events chan<- E
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if ctx.Err() != nil {
+			events <- Event{Type: EventError, Err: normalizeError(ctx.Err())}
+			return
+		}
 		events <- Event{Type: EventError, Err: normalizeError(err)}
 		return
 	}

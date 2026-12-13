@@ -49,7 +49,11 @@ func (s *Store) writeEncryptedFile(path string, plain []byte) error {
 // LoadSource reads the translation source text. A missing file is an empty
 // source, not corruption.
 func (s *Store) LoadSource(projectID string) (string, error) {
-	data, _, err := s.readEncryptedFile(filepath.Join(s.projectDir(projectID), "source.txt"))
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	data, _, err := s.readEncryptedFile(filepath.Join(dir, "source.txt"))
 	if err != nil {
 		return "", err
 	}
@@ -58,15 +62,20 @@ func (s *Store) LoadSource(projectID string) (string, error) {
 
 // SaveSource writes the translation source text encrypted.
 func (s *Store) SaveSource(projectID, source string) error {
-	return s.writeEncryptedFile(
-		filepath.Join(s.projectDir(projectID), "source.txt"),
-		[]byte(source),
-	)
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return err
+	}
+	return s.writeEncryptedFile(filepath.Join(dir, "source.txt"), []byte(source))
 }
 
 // LoadTranslations reads the segment cache. A missing file is an empty cache.
 func (s *Store) LoadTranslations(projectID string) ([]models.TranslationSegment, error) {
-	data, exists, err := s.readEncryptedFile(filepath.Join(s.projectDir(projectID), "translations.json"))
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return nil, err
+	}
+	data, exists, err := s.readEncryptedFile(filepath.Join(dir, "translations.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +92,10 @@ func (s *Store) LoadTranslations(projectID string) ([]models.TranslationSegment,
 // SaveTranslations writes the segment cache encrypted. The JSON array keeps
 // the same shape as the iOS translations.json file.
 func (s *Store) SaveTranslations(projectID string, segments []models.TranslationSegment) error {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return err
+	}
 	if segments == nil {
 		segments = []models.TranslationSegment{}
 	}
@@ -90,8 +103,5 @@ func (s *Store) SaveTranslations(projectID string, segments []models.Translation
 	if err != nil {
 		return err
 	}
-	return s.writeEncryptedFile(
-		filepath.Join(s.projectDir(projectID), "translations.json"),
-		data,
-	)
+	return s.writeEncryptedFile(filepath.Join(dir, "translations.json"), data)
 }

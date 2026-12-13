@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -142,5 +144,111 @@ func TestPCCoreAuthAndDistillationLifecycle(t *testing.T) {
 		!bytes.Contains(gw.Body.Bytes(), []byte("book-new")) ||
 		!bytes.Contains(gw.Body.Bytes(), []byte("book-old")) {
 		t.Fatalf("tombstones get unexpected: status=%d body=%s", gw.Code, gw.Body.String())
+	}
+}
+
+func TestServerStartRejectsUnknownBindModeAndStopWaitsForJobs(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobExited atomic.Bool
+	jobStarted := make(chan struct{})
+	srv := NewServer(st, nil, "test", func(ctx context.Context, _ string, _ *models.DistillationBaseline, _ func(int, int, string)) (models.VerifiedPatch, error) {
+		close(jobStarted)
+		<-ctx.Done()
+		time.Sleep(30 * time.Millisecond)
+		jobExited.Store(true)
+		return models.VerifiedPatch{}, ctx.Err()
+	})
+	tok, err := GenerateDeviceToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(18080, tok, "unknown-mode"); err == nil {
+		srv.Stop()
+		t.Fatal("expected Start to reject unknown bindMode")
+	}
+
+	h := srv.Handler()
+	srcBody, _ := json.Marshal(models.CreateSourceRequest{Title: "t", Text: "hello"})
+	srcRec := httptest.NewRecorder()
+	h.ServeHTTP(srcRec, httptest.NewRequest(http.MethodPost, "/v1/distillation/sources", bytes.NewReader(srcBody)))
+	var src models.DistillationSource
+	_ = json.Unmarshal(srcRec.Body.Bytes(), &src)
+
+	jobBody, _ := json.Marshal(models.CreateJobRequest{SourceID: src.ID})
+	jobRec := httptest.NewRecorder()
+	h.ServeHTTP(jobRec, httptest.NewRequest(http.MethodPost, "/v1/distillation/jobs", bytes.NewReader(jobBody)))
+	if jobRec.Code != http.StatusCreated {
+		t.Fatalf("create job status=%d", jobRec.Code)
+	}
+	<-jobStarted
+	srv.Stop()
+	if !jobExited.Load() {
+		t.Fatal("Stop() returned before active distillation job goroutine exited")
+	}
+}
+
+func TestConcurrentJobIdempotencyAndConflictIsolation(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, "test", func(ctx context.Context, text string, _ *models.DistillationBaseline, _ func(int, int, string)) (models.VerifiedPatch, error) {
+		return models.VerifiedPatch{
+			SchemaVersion: models.DistillationPatchSchemaVersion,
+			Conflicts:     []models.ConflictCase{{ConflictID: "cf1", Kind: "character", Priority: "high", Subject: text}},
+		}, nil
+	})
+	h := srv.Handler()
+
+	srcBody, _ := json.Marshal(models.CreateSourceRequest{Title: "s1", Text: "src-1"})
+	srcRec := httptest.NewRecorder()
+	h.ServeHTTP(srcRec, httptest.NewRequest(http.MethodPost, "/v1/distillation/sources", bytes.NewReader(srcBody)))
+	var src models.DistillationSource
+	_ = json.Unmarshal(srcRec.Body.Bytes(), &src)
+
+	var wg sync.WaitGroup
+	codes := make([]int, 8)
+	ids := make([]string, 8)
+	for i := range 8 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			b, _ := json.Marshal(models.CreateJobRequest{SourceID: src.ID, IdempotencyKey: "idem-1"})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/distillation/jobs", bytes.NewReader(b)))
+			codes[idx] = rec.Code
+			var j models.DistillationJob
+			_ = json.Unmarshal(rec.Body.Bytes(), &j)
+			ids[idx] = j.ID
+		}(i)
+	}
+	wg.Wait()
+	for i := 1; i < len(ids); i++ {
+		if ids[i] == "" || ids[i] != ids[0] {
+			t.Fatalf("idempotency race: ids=%v codes=%v", ids, codes)
+		}
+	}
+
+	// Wait for job completion and test conflict /resolve suffix validation.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		jw := httptest.NewRecorder()
+		h.ServeHTTP(jw, httptest.NewRequest(http.MethodGet, "/v1/distillation/jobs/"+ids[0], nil))
+		var j models.DistillationJob
+		_ = json.Unmarshal(jw.Body.Bytes(), &j)
+		if j.State == "completed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Missing /resolve suffix should return 404.
+	badRes := httptest.NewRecorder()
+	h.ServeHTTP(badRes, httptest.NewRequest(http.MethodPost, "/v1/distillation/conflicts/cf1", bytes.NewReader([]byte(`{"resolution":"keep_new"}`))))
+	if badRes.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 without /resolve suffix, got %d", badRes.Code)
 	}
 }

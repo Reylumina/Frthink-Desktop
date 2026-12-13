@@ -70,6 +70,7 @@ func (a *App) globalSettings(c *ui.Context) {
 				notchSlider(c, &size, models.MinBodyFontSize, models.MaxBodyFontSize, 1)
 				if size != a.settings.BodyFontSize {
 					a.settings.BodyFontSize = size
+					a.scheduleSettingsSave()
 				}
 			}).FillWidth()
 			settingSlider(c, "行间距", fmt.Sprintf("%.1f", a.settings.ReaderLineHeight), func() {
@@ -77,6 +78,7 @@ func (a *App) globalSettings(c *ui.Context) {
 				notchSlider(c, &lineHeight, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1)
 				if lineHeight != a.settings.ReaderLineHeight {
 					a.settings.ReaderLineHeight = lineHeight
+					a.scheduleSettingsSave()
 				}
 			}).FillWidth()
 			settingSlider(c, "段落间距", fmt.Sprintf("%.0f", a.settings.ParagraphGap), func() {
@@ -84,6 +86,7 @@ func (a *App) globalSettings(c *ui.Context) {
 				notchSlider(c, &gap, 0, 24, 1)
 				if gap != a.settings.ParagraphGap {
 					a.settings.ParagraphGap = gap
+					a.scheduleSettingsSave()
 				}
 			}).FillWidth()
 		})

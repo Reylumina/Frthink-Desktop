@@ -53,8 +53,12 @@ func importUniverse(entries []archivedUniverseEntry) []models.UniverseEntry {
 		if kind == "" {
 			kind = models.UniverseWorldbook
 		}
+		id := entry.ID
+		if id == "" {
+			id = models.NewID()
+		}
 		out = append(out, models.UniverseEntry{
-			ID:        entry.ID,
+			ID:        id,
 			Title:     entry.Title,
 			Body:      body,
 			Kind:      kind,

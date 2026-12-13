@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -212,16 +214,14 @@ func (a *App) loadProject(project models.Project) {
 	}()
 }
 
-// resetProjectTransient drops what belonged to the book being left and stops its
-// streaming work. iOS cancels both when its pane goes away; a reply that keeps
-// running here would only produce deltas the session guards throw away.
-func (a *App) resetProjectTransient(project models.Project) {
-	a.openRun++
-	a.withdrawn = nil
-	a.replyMenuID = ""
-	a.exitChatSelection()
+func (a *App) cancelProjectBackgroundWork() {
 	a.stopRewrite()
-	a.rewriteOpen = false
+	if a.rulesStop != nil {
+		a.rulesStop()
+		a.rulesStop = nil
+	}
+	a.rulesUpdating = false
+	a.rulesRun++
 	if a.characterIngestStop != nil {
 		a.characterIngestStop()
 		a.characterIngestStop = nil
@@ -235,7 +235,26 @@ func (a *App) resetProjectTransient(project models.Project) {
 	a.worldRefreshing = false
 	a.worldRefreshRun++
 	a.worldRefresh = ""
+}
+
+func (a *App) clearConfirmDialog() {
+	a.confirmOpen = false
+	a.confirmAccept = nil
+}
+
+// resetProjectTransient drops what belonged to the book being left and stops its
+// streaming work. iOS cancels both when its pane goes away; a reply that keeps
+// running here would only produce deltas the session guards throw away.
+func (a *App) resetProjectTransient(project models.Project) {
+	a.openRun++
+	a.withdrawn = nil
+	a.replyMenuID = ""
+	a.exitChatSelection()
+	a.rewriteOpen = false
+	a.clearConfirmDialog()
+	a.cancelProjectBackgroundWork()
 	if a.session != nil && a.session.Project.ID != project.ID {
+		a.session.stopSaveTimer()
 		a.session.Stop(a)
 		a.session.cancelTranslation()
 	}
@@ -337,13 +356,11 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 func (a *App) CloseProject() {
 	// A load still running must not install a session after the book was closed.
 	a.openRun++
-	if a.worldRefreshStop != nil {
-		a.worldRefreshStop()
-		a.worldRefreshStop = nil
+	a.clearConfirmDialog()
+	a.cancelProjectBackgroundWork()
+	if a.session != nil {
+		a.session.stopSaveTimer()
 	}
-	a.worldRefreshing = false
-	a.worldRefreshRun++
-	a.worldRefresh = ""
 	a.SaveSession()
 	if a.session != nil {
 		a.session.Stop(a)
@@ -355,3 +372,45 @@ func (a *App) CloseProject() {
 }
 
 // SaveSession persists the open book.
+func (a *App) bindShortcuts(c *ui.Context) {
+	nav := func(mod ui.Modifiers, key ui.Key, fn func()) {
+		c.OnWindowShortcut(mod, key, func() {
+			if !a.hasModalOpen() {
+				fn()
+			}
+		})
+	}
+	nav(ui.Cmd, ui.KeyB, func() {
+		a.railHidden = !a.railHidden
+		a.Invalidate()
+	})
+	nav(ui.Cmd|ui.Shift, ui.KeyF, func() {
+		a.focusMode = !a.focusMode
+		a.Invalidate()
+	})
+	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() {
+		if a.hasModalOpen() && !a.paletteOpen {
+			return
+		}
+		a.paletteOpen = !a.paletteOpen
+		if a.paletteOpen {
+			a.paletteQuery = ""
+			a.paletteIndex = 0
+		}
+		a.Invalidate()
+	})
+	c.OnWindowShortcut(ui.Cmd, ui.KeyS, func() {
+		if a.session != nil {
+			a.SaveSession()
+			a.Toast("已保存")
+		}
+	})
+	nav(ui.Cmd, ui.KeyComma, a.ShowSettings)
+	nav(ui.Cmd, ui.Key1, a.showWriterPage)
+	nav(ui.Cmd, ui.Key2, a.showReaderPage)
+}
+
+func (a *App) hasModalOpen() bool {
+	return a.confirmOpen || a.fileDialogOpen || a.bookInfoOpen ||
+		a.worldGroupOpen || a.charLibraryOpen || a.sharedSourceOpen || a.paletteOpen
+}

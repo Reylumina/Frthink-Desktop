@@ -201,11 +201,14 @@ func (c *OpenAI) CompleteToolCall(ctx context.Context, request Request) ([]model
 	if err != nil {
 		var apiErr *Error
 		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && apiErr.Status == 400 &&
-			!request.ForceThinkingDisabledLiteral &&
-			(strings.Contains(strings.ToLower(apiErr.Body), "thinking") || strings.Contains(strings.ToLower(apiErr.Body), "reasoning")) {
-			retry := request
-			retry.ForceThinkingDisabledLiteral = true
-			response, raw, err = c.completePayload(ctx, retry)
+			!request.OmitThinking &&
+			!request.ForceThinkingDisabledLiteral {
+			lower := strings.ToLower(apiErr.Body)
+			if strings.Contains(lower, "reasoning") && !strings.Contains(lower, "thinking") {
+				retry := request
+				retry.ForceThinkingDisabledLiteral = true
+				response, raw, err = c.completePayload(ctx, retry)
+			}
 		}
 		if err != nil {
 			return nil, err

@@ -185,10 +185,25 @@ func (a *App) addProviderKind(label string) {
 	}
 	provider := models.NewProviderSetting(kind)
 	a.settings.Providers = append(a.settings.Providers, provider)
+	a.ensureCredentialProfiles()
 	a.settingsProvider = len(a.settings.Providers) - 1
 	a.apiKeyDraft = ""
 	a.settingsStatus = ""
 	a.scheduleSettingsSave()
+}
+
+// invalidateProviderModels clears cached model lists and fetch errors for a
+// provider so the composer refetches models after configuration changes.
+func (a *App) invalidateProviderModels(providerID string) {
+	if providerID == "" {
+		return
+	}
+	if a.chatModelErr != nil {
+		delete(a.chatModelErr, providerID)
+	}
+	if a.chatModelOptions != nil {
+		delete(a.chatModelOptions, providerID)
+	}
 }
 
 func kindChoices() []string {

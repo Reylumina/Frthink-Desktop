@@ -268,6 +268,9 @@ func (s *AppSettings) Normalize() {
 		s.Providers = []ProviderSetting{}
 	}
 	for i := range s.Providers {
+		if s.Providers[i].ID == "" {
+			s.Providers[i].ID = NewID()
+		}
 		s.Providers[i].normalizePresetURL()
 	}
 	if s.UniverseEntries == nil {
@@ -281,6 +284,42 @@ func (s *AppSettings) Normalize() {
 	}
 	if s.CorpusLibraries == nil {
 		s.CorpusLibraries = []CorpusLibrary{}
+	}
+	for i := range s.CorpusLibraries {
+		if s.CorpusLibraries[i].Entries == nil {
+			s.CorpusLibraries[i].Entries = []CorpusEntry{}
+		}
+		for j := range s.CorpusLibraries[i].Entries {
+			if s.CorpusLibraries[i].Entries[j].Tags == nil {
+				s.CorpusLibraries[i].Entries[j].Tags = []string{}
+			}
+		}
+		if s.CorpusLibraries[i].ProcessedKeys == nil {
+			s.CorpusLibraries[i].ProcessedKeys = []string{}
+		}
+		if s.CorpusLibraries[i].DeletedTextKeys == nil {
+			s.CorpusLibraries[i].DeletedTextKeys = []string{}
+		}
+		if s.CorpusLibraries[i].ClassifiedKeys == nil {
+			s.CorpusLibraries[i].ClassifiedKeys = []string{}
+		}
+	}
+	if s.CharacterLibrary == nil {
+		s.CharacterLibrary = []CharacterCard{}
+	}
+	for i := range s.CharacterLibrary {
+		if s.CharacterLibrary[i].Aliases == nil {
+			s.CharacterLibrary[i].Aliases = []string{}
+		}
+		if s.CharacterLibrary[i].CustomEntries == nil {
+			s.CharacterLibrary[i].CustomEntries = []CharacterCardCustomEntry{}
+		}
+		if s.CharacterLibrary[i].Memories == nil {
+			s.CharacterLibrary[i].Memories = []CharacterMemory{}
+		}
+		if s.CharacterLibrary[i].SnapshotConflicts == nil {
+			s.CharacterLibrary[i].SnapshotConflicts = []string{}
+		}
 	}
 	if s.ChatShortcuts == nil {
 		s.ChatShortcuts = []ChatShortcut{}

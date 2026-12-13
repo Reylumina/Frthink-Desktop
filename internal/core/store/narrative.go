@@ -7,7 +7,11 @@ import (
 // LoadNarrative reads the narrative workspace JSON. A missing file returns
 // nil so a new book starts with an empty workspace.
 func (s *Store) LoadNarrative(projectID string) ([]byte, error) {
-	data, exists, err := s.readEncryptedFile(filepath.Join(s.projectDir(projectID), "narrative.json"))
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return nil, err
+	}
+	data, exists, err := s.readEncryptedFile(filepath.Join(dir, "narrative.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -19,8 +23,9 @@ func (s *Store) LoadNarrative(projectID string) ([]byte, error) {
 
 // SaveNarrative writes the narrative workspace encrypted and atomically.
 func (s *Store) SaveNarrative(projectID string, data []byte) error {
-	return s.writeEncryptedFile(
-		filepath.Join(s.projectDir(projectID), "narrative.json"),
-		data,
-	)
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return err
+	}
+	return s.writeEncryptedFile(filepath.Join(dir, "narrative.json"), data)
 }

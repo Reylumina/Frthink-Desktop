@@ -112,6 +112,9 @@ func (s *streamReader) consume(payload string) bool {
 	}
 	s.applyUsage(chunk.Usage)
 	if len(chunk.Choices) == 0 {
+		if chunk.ReasoningContent != "" {
+			s.pushReasoning(chunk.ReasoningContent)
+		}
 		if chunk.Content != "" {
 			s.pushText(chunk.Content)
 		}
@@ -180,10 +183,14 @@ func (s *streamReader) applyWholeMessage(message *completionMessage) {
 	}
 	for _, call := range message.ToolCalls {
 		s.emitted = true
+		args := strings.TrimSpace(call.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		}
 		s.events <- Event{Type: EventToolCalls, Calls: []models.LLMToolCall{{
 			ID:           call.ID,
 			FunctionName: call.Function.Name,
-			Arguments:    call.Function.Arguments,
+			Arguments:    args,
 		}}}
 	}
 }
@@ -217,9 +224,19 @@ func (s *streamReader) forward(event Event) {
 // the id and the JSON arguments each come in separate deltas under one index.
 func (s *streamReader) mergeToolDelta(delta toolCallDelta) {
 	s.emitted = true
-	index := delta.Index
-	if index == 0 && s.maxToolIndex < 0 && len(s.pending) == 0 && delta.ID == "" && delta.Function.Name == "" {
+	index := 0
+	switch {
+	case delta.Index != nil:
+		index = *delta.Index
+		if index == 0 && s.maxToolIndex >= 0 && delta.ID != "" {
+			if existing := s.pending[0]; existing != nil && existing.ID != "" && existing.ID != delta.ID {
+				index = s.maxToolIndex + 1
+			}
+		}
+	case (delta.ID != "" || delta.Function.Name != "") && s.maxToolIndex >= 0:
 		index = s.maxToolIndex + 1
+	case s.maxToolIndex >= 0:
+		index = s.maxToolIndex
 	}
 	s.maxToolIndex = max(s.maxToolIndex, index)
 	call := s.pending[index]

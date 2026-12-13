@@ -30,72 +30,86 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		localSources = []models.LocalSourceDocument{}
 	}
 	snapshot := snapshot{
-		SchemaVersion:            20,
-		AuthoritativeBody:        payload.Manuscript,
-		Manuscript:               payload.Manuscript,
-		Chapters:                 payload.Chapters,
-		Messages:                 archiveMessages(payload.Messages),
-		World:                    archiveWorldFrom(world),
-		ProjectAssistantPrompt:   payload.AssistantSupplement,
-		AssistantSupplement:      payload.AssistantSupplement,
-		CharacterCards:           archiveCharacters(world.Characters),
-		Worldbooks:               archiveWorldbooks(world.WorldbookEntries),
-		ConversationSummary:      archiveSummaryFrom(world, summaryKeys, summaryHash),
-		LocalSourceDocuments:     localSources,
-		ContinuationAnchorOffset: payload.ContinuationAnchor,
-		BodyPromptSendWhole:      payload.BodyPromptSendWhole,
-		BodyPromptTailCodePoints: payload.BodyPromptTailCodePoints,
-		ReaderOffset:             payload.ReaderOffset,
-		ReaderBookmarkOffset:     payload.ReaderBookmarkOffset,
-		EnabledUniverseEntryIDs:  payload.EnabledUniverseEntryIDs,
-		ComposerDraft:            payload.ComposerDraft,
-		DeletedChatMessageIDs:    payload.DeletedChatMessageIDs,
-		RequestSnapshots:         archiveRequestSnapshots(payload.RequestSnapshots),
-		BodyAppendReceipts:       payload.BodyAppendReceipts,
-		LastBodyAppendUndo:       payload.LastBodyAppendUndo,
-		CharacterGroups:          world.CharacterGroups,
-		SharedSourceIDs:          append([]string(nil), payload.SharedSourceIDs...),
+		SchemaVersion:                20,
+		AuthoritativeBody:            payload.Manuscript,
+		Manuscript:                   payload.Manuscript,
+		Chapters:                     payload.Chapters,
+		Messages:                     archiveMessages(payload.Messages),
+		World:                        archiveWorldFrom(world),
+		ProjectAssistantPrompt:       payload.AssistantSupplement,
+		AssistantSupplement:          payload.AssistantSupplement,
+		CharacterCards:               archiveCharacters(world.Characters),
+		Worldbooks:                   archiveWorldbooks(world.WorldbookEntries),
+		ConversationSummary:          archiveSummaryFrom(world, summaryKeys, summaryHash),
+		LocalSourceDocuments:         localSources,
+		ContinuationAnchorOffset:     payload.ContinuationAnchor,
+		ContinuationAnchorPrefixHash: payload.ContinuationAnchorPrefixHash,
+		SceneBoundaryOffset:          payload.SceneBoundaryOffset,
+		BodyPromptSendWhole:          payload.BodyPromptSendWhole,
+		BodyPromptTailCodePoints:     payload.BodyPromptTailCodePoints,
+		ReaderOffset:                 payload.ReaderOffset,
+		ReaderBookmarkOffset:         payload.ReaderBookmarkOffset,
+		NarrativeSyncOffset:          payload.NarrativeSyncOffset,
+		EnabledUniverseEntryIDs:      payload.EnabledUniverseEntryIDs,
+		ComposerDraft:                payload.ComposerDraft,
+		DeletedChatMessageIDs:        payload.DeletedChatMessageIDs,
+		RequestSnapshots:             archiveRequestSnapshots(payload.RequestSnapshots),
+		BodyAppendReceipts:           payload.BodyAppendReceipts,
+		LastBodyAppendUndo:           payload.LastBodyAppendUndo,
+		LastBodyAppendRedo:           payload.LastBodyAppendRedo,
+		OnlineDistillationCheckpoint: payload.OnlineDistillationCheckpoint,
+		CharacterGroups:              world.CharacterGroups,
+		SharedSourceIDs:              append([]string(nil), payload.SharedSourceIDs...),
 	}
 	_ = project
 	return snapshot
 }
 
 type snapshot struct {
-	SchemaVersion            int                          `json:"schemaVersion"`
-	AuthoritativeBody        string                       `json:"authoritativeBody"`
-	Manuscript               string                       `json:"manuscript"`
-	Chapters                 []models.Chapter             `json:"chapters"`
-	Messages                 []archiveMessage             `json:"messages"`
-	World                    archiveWorld                 `json:"world"`
-	ProjectAssistantPrompt   string                       `json:"projectAssistantPrompt"`
-	AssistantSupplement      string                       `json:"assistantSupplement,omitempty"`
-	CharacterCards           []archiveCharacter           `json:"characterCards"`
-	Worldbooks               []archiveWorldbook           `json:"worldbooks"`
-	ConversationSummary      archiveSummaryJSON           `json:"conversationSummary"`
-	LocalSourceDocuments     []models.LocalSourceDocument `json:"localSourceDocuments"`
-	ContinuationAnchorOffset *int                         `json:"continuationAnchorOffset,omitempty"`
-	BodyPromptSendWhole      bool                         `json:"bodyPromptSendWhole"`
-	BodyPromptTailCodePoints int                          `json:"bodyPromptTailCodePoints"`
-	ReaderOffset             int                          `json:"readerOffset"`
-	ReaderBookmarkOffset     int                          `json:"readerBookmarkOffset"`
-	EnabledUniverseEntryIDs  []string                     `json:"enabledUniverseEntryIds"`
-	ComposerDraft            string                       `json:"composerDraft"`
-	DeletedChatMessageIDs    []string                     `json:"deletedChatMessageIds"`
-	RequestSnapshots         []archiveRequestSnapshot     `json:"requestSnapshots"`
-	BodyAppendReceipts       []models.BodyAppendReceipt   `json:"bodyAppendReceipts"`
-	LastBodyAppendUndo       *models.BodyAppendReceipt    `json:"lastBodyAppendUndo,omitempty"`
-	CharacterGroups          []models.CharacterGroup      `json:"characterGroups"`
-	SharedSourceIDs          []string                     `json:"sharedSourceIds,omitempty"`
+	SchemaVersion                int                                  `json:"schemaVersion"`
+	AuthoritativeBody            string                               `json:"authoritativeBody"`
+	Manuscript                   string                               `json:"manuscript"`
+	Chapters                     []models.Chapter                     `json:"chapters"`
+	Messages                     []archiveMessage                     `json:"messages"`
+	World                        archiveWorld                         `json:"world"`
+	ProjectAssistantPrompt       string                               `json:"projectAssistantPrompt"`
+	AssistantSupplement          string                               `json:"assistantSupplement,omitempty"`
+	CharacterCards               []archiveCharacter                   `json:"characterCards"`
+	Worldbooks                   []archiveWorldbook                   `json:"worldbooks"`
+	ConversationSummary          archiveSummaryJSON                   `json:"conversationSummary"`
+	LocalSourceDocuments         []models.LocalSourceDocument         `json:"localSourceDocuments"`
+	ContinuationAnchorOffset     *int                                 `json:"continuationAnchorOffset,omitempty"`
+	ContinuationAnchorPrefixHash string                               `json:"continuationAnchorPrefixHash,omitempty"`
+	SceneBoundaryOffset          *int                                 `json:"sceneBoundaryOffset,omitempty"`
+	BodyPromptSendWhole          bool                                 `json:"bodyPromptSendWhole"`
+	BodyPromptTailCodePoints     int                                  `json:"bodyPromptTailCodePoints"`
+	ReaderOffset                 int                                  `json:"readerOffset"`
+	ReaderBookmarkOffset         int                                  `json:"readerBookmarkOffset"`
+	NarrativeSyncOffset          int                                  `json:"narrativeSyncOffset,omitempty"`
+	EnabledUniverseEntryIDs      []string                             `json:"enabledUniverseEntryIds"`
+	ComposerDraft                string                               `json:"composerDraft"`
+	DeletedChatMessageIDs        []string                             `json:"deletedChatMessageIds"`
+	RequestSnapshots             []archiveRequestSnapshot             `json:"requestSnapshots"`
+	BodyAppendReceipts           []models.BodyAppendReceipt           `json:"bodyAppendReceipts"`
+	LastBodyAppendUndo           *models.BodyAppendReceipt            `json:"lastBodyAppendUndo,omitempty"`
+	LastBodyAppendRedo           *models.BodyAppendReceipt            `json:"lastBodyAppendRedo,omitempty"`
+	OnlineDistillationCheckpoint *models.OnlineDistillationCheckpoint `json:"onlineDistillationCheckpoint,omitempty"`
+	CharacterGroups              []models.CharacterGroup              `json:"characterGroups"`
+	SharedSourceIDs              []string                             `json:"sharedSourceIds,omitempty"`
 }
 
 type archiveMessage struct {
-	ID              string           `json:"id"`
-	Kind            string           `json:"kind"`
-	Title           string           `json:"title"`
-	Content         string           `json:"content"`
-	IsAccepted      bool             `json:"isAccepted"`
-	Versions        []archiveVersion `json:"versions"`
-	ActiveVersionID string           `json:"activeVersionId"`
+	ID                string                    `json:"id"`
+	Kind              string                    `json:"kind"`
+	Title             string                    `json:"title"`
+	Content           string                    `json:"content"`
+	IsAccepted        bool                      `json:"isAccepted"`
+	Versions          []archiveVersion          `json:"versions"`
+	ActiveVersionID   string                    `json:"activeVersionId"`
+	Model             *string                   `json:"model,omitempty"`
+	VariantReasonings []string                  `json:"variantReasonings,omitempty"`
+	ContextMode       models.MessageContextMode `json:"contextMode,omitempty"`
+	PrunedSummary     string                    `json:"prunedSummary,omitempty"`
 }
 
 type archiveVersion struct {
@@ -108,34 +122,55 @@ type archiveVersion struct {
 }
 
 type archiveWorld struct {
-	CurrentState           string                                   `json:"currentState"`
-	PlotOutline            string                                   `json:"plotOutline"`
-	ImitationTemplate      string                                   `json:"imitationTemplate"`
-	StyleNotes             string                                   `json:"styleNotes"`
-	Characters             []string                                 `json:"characters"`
-	Relationships          []string                                 `json:"relationships"`
-	Events                 []any                                    `json:"events"`
-	PlotEvents             []models.EventCard                       `json:"plotEvents"`
-	CharacterGroups        []models.CharacterGroup                  `json:"characterGroups"`
-	MaterialChunkHashes    map[string]string                        `json:"materialChunkHashes"`
-	MaterialSourceProgress map[string]models.MaterialSourceProgress `json:"materialSourceProgress"`
+	Setting                         string                                   `json:"setting,omitempty"`
+	CurrentState                    string                                   `json:"currentState"`
+	PlotOutline                     string                                   `json:"plotOutline"`
+	ImitationTemplate               string                                   `json:"imitationTemplate"`
+	StyleNotes                      string                                   `json:"styleNotes"`
+	Characters                      []string                                 `json:"characters"`
+	Relationships                   []string                                 `json:"relationships"`
+	Events                          []any                                    `json:"events"`
+	PlotEvents                      []models.EventCard                       `json:"plotEvents"`
+	CharacterGroups                 []models.CharacterGroup                  `json:"characterGroups"`
+	OpenThreads                     []models.PlotThread                      `json:"openThreads,omitempty"`
+	ActiveEpistemicGaps             []string                                 `json:"activeEpistemicGaps,omitempty"`
+	LastStateSyncOffset             *int                                     `json:"lastStateSyncOffset,omitempty"`
+	Corpus                          []models.CorpusEntry                     `json:"corpus,omitempty"`
+	CharacterSummaries              []string                                 `json:"characterSummaries,omitempty"`
+	MaterialChunkHashes             map[string]string                        `json:"materialChunkHashes"`
+	MaterialSourceProgress          map[string]models.MaterialSourceProgress `json:"materialSourceProgress"`
+	LastRefreshedAt                 *models.Date                             `json:"lastRefreshedAt,omitempty"`
+	RefreshedUpTo                   int                                      `json:"refreshedUpTo,omitempty"`
+	AnalysisSourceHash              string                                   `json:"analysisSourceHash,omitempty"`
+	AnalysisSegmentCount            int                                      `json:"analysisSegmentCount,omitempty"`
+	CompletedAnalysisSegments       []int                                    `json:"completedAnalysisSegments,omitempty"`
+	AnalysisSourceCodePointCount    int                                      `json:"analysisSourceCodePointCount,omitempty"`
+	AnalysisSegments                []models.CharacterAnalysisSegment        `json:"analysisSegments,omitempty"`
+	AnalysisMergedDraft             *models.CharacterDraft                   `json:"analysisMergedDraft,omitempty"`
+	AnalysisMergedCards             []models.CharacterCard                   `json:"analysisMergedCards,omitempty"`
+	AnalysisCharacterBaselineSHA256 string                                   `json:"analysisCharacterBaselineSHA256,omitempty"`
+	AnalysisWorldMaterialSHA256     string                                   `json:"analysisWorldMaterialSHA256,omitempty"`
+	AnalysisWorldRefreshComplete    bool                                     `json:"analysisWorldRefreshComplete,omitempty"`
 }
 
 type archiveCharacter struct {
-	ID                    string                        `json:"id"`
-	Name                  string                        `json:"name"`
-	Identity              string                        `json:"identity"`
-	Personality           string                        `json:"personality"`
-	Voice                 string                        `json:"voice"`
-	Goals                 string                        `json:"goals"`
-	Boundaries            string                        `json:"boundaries"`
-	Aliases               []string                      `json:"aliases"`
-	PersonalMemory        string                        `json:"personalMemory,omitempty"`
-	RelationshipAttitudes string                        `json:"relationshipAttitudes,omitempty"`
-	Memories              []models.CharacterMemory      `json:"memories"`
-	Enabled               bool                          `json:"enabled"`
-	GroupID               string                        `json:"groupId"`
-	CustomEntries         []archiveCharacterCustomEntry `json:"customEntries"`
+	ID                    string                           `json:"id"`
+	Name                  string                           `json:"name"`
+	Identity              string                           `json:"identity"`
+	Personality           string                           `json:"personality"`
+	Voice                 string                           `json:"voice"`
+	Goals                 string                           `json:"goals"`
+	Boundaries            string                           `json:"boundaries"`
+	Aliases               []string                         `json:"aliases"`
+	PersonalMemory        string                           `json:"personalMemory,omitempty"`
+	RelationshipAttitudes string                           `json:"relationshipAttitudes,omitempty"`
+	Memories              []models.CharacterMemory         `json:"memories"`
+	DynamicSnapshot       *models.CharacterDynamicSnapshot `json:"dynamicSnapshot,omitempty"`
+	SnapshotConflicts     []string                         `json:"snapshotConflicts,omitempty"`
+	UpdatedAt             models.Date                      `json:"updatedAt,omitzero"`
+	Enabled               bool                             `json:"enabled"`
+	GroupID               string                           `json:"groupId"`
+	CustomEntries         []archiveCharacterCustomEntry    `json:"customEntries"`
 }
 
 type archiveCharacterCustomEntry struct {
@@ -145,12 +180,14 @@ type archiveCharacterCustomEntry struct {
 }
 
 type archiveWorldbook struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Keywords string `json:"keywords"`
-	Content  string `json:"content"`
-	Enabled  bool   `json:"enabled"`
-	Dynamic  bool   `json:"dynamic"`
+	ID        string      `json:"id"`
+	Title     string      `json:"title"`
+	Keywords  string      `json:"keywords"`
+	Content   string      `json:"content"`
+	Enabled   bool        `json:"enabled"`
+	Dynamic   bool        `json:"dynamic"`
+	Order     *int        `json:"order,omitempty"`
+	UpdatedAt models.Date `json:"updatedAt,omitzero"`
 }
 
 type archiveSummaryJSON struct {
@@ -215,13 +252,17 @@ func archiveMessages(messages []models.ChatMessage) []archiveMessage {
 			activeID = versions[active].ID
 		}
 		out = append(out, archiveMessage{
-			ID:              message.ID,
-			Kind:            kind,
-			Title:           title,
-			Content:         message.Content(),
-			IsAccepted:      false,
-			Versions:        versions,
-			ActiveVersionID: activeID,
+			ID:                message.ID,
+			Kind:              kind,
+			Title:             title,
+			Content:           message.Content(),
+			IsAccepted:        false,
+			Versions:          versions,
+			ActiveVersionID:   activeID,
+			Model:             message.Model,
+			VariantReasonings: append([]string(nil), message.VariantReasonings...),
+			ContextMode:       message.ContextMode,
+			PrunedSummary:     message.PrunedSummary,
 		})
 	}
 	return out
@@ -238,17 +279,35 @@ func archiveWorldFrom(world models.WorldBook) archiveWorld {
 		}
 	}
 	return archiveWorld{
-		CurrentState:           world.CurrentState,
-		PlotOutline:            world.PlotOutline,
-		ImitationTemplate:      world.StyleTemplate,
-		StyleNotes:             world.StyleNotes,
-		Characters:             lines,
-		Relationships:          world.Relationships,
-		Events:                 []any{},
-		PlotEvents:             world.Events,
-		CharacterGroups:        world.CharacterGroups,
-		MaterialChunkHashes:    world.MaterialChunkHashes,
-		MaterialSourceProgress: world.MaterialSourceProgress,
+		Setting:                         world.Setting,
+		CurrentState:                    world.CurrentState,
+		PlotOutline:                     world.PlotOutline,
+		ImitationTemplate:               world.StyleTemplate,
+		StyleNotes:                      world.StyleNotes,
+		Characters:                      lines,
+		Relationships:                   world.Relationships,
+		Events:                          []any{},
+		PlotEvents:                      world.Events,
+		CharacterGroups:                 world.CharacterGroups,
+		OpenThreads:                     world.OpenThreads,
+		ActiveEpistemicGaps:             world.ActiveEpistemicGaps,
+		LastStateSyncOffset:             world.LastStateSyncOffset,
+		Corpus:                          world.Corpus,
+		CharacterSummaries:              world.CharacterSummaries,
+		MaterialChunkHashes:             world.MaterialChunkHashes,
+		MaterialSourceProgress:          world.MaterialSourceProgress,
+		LastRefreshedAt:                 world.LastRefreshedAt,
+		RefreshedUpTo:                   world.RefreshedUpTo,
+		AnalysisSourceHash:              world.AnalysisSourceHash,
+		AnalysisSegmentCount:            world.AnalysisSegmentCount,
+		CompletedAnalysisSegments:       world.CompletedAnalysisSegments,
+		AnalysisSourceCodePointCount:    world.AnalysisSourceCodePointCount,
+		AnalysisSegments:                world.AnalysisSegments,
+		AnalysisMergedDraft:             world.AnalysisMergedDraft,
+		AnalysisMergedCards:             world.AnalysisMergedCards,
+		AnalysisCharacterBaselineSHA256: world.AnalysisCharacterBaselineSHA256,
+		AnalysisWorldMaterialSHA256:     world.AnalysisWorldMaterialSHA256,
+		AnalysisWorldRefreshComplete:    world.AnalysisWorldRefreshComplete,
 	}
 }
 
@@ -271,6 +330,9 @@ func archiveCharacters(cards []models.CharacterCard) []archiveCharacter {
 			PersonalMemory:        card.PersonalMemory,
 			RelationshipAttitudes: card.RelationshipAttitudes,
 			Memories:              card.Memories,
+			DynamicSnapshot:       card.DynamicSnapshot,
+			SnapshotConflicts:     card.SnapshotConflicts,
+			UpdatedAt:             card.UpdatedAt,
 			Enabled:               card.IsEnabled(),
 			GroupID:               card.GroupID,
 			CustomEntries:         entries,
@@ -283,12 +345,14 @@ func archiveWorldbooks(entries []models.WorldbookEntry) []archiveWorldbook {
 	out := make([]archiveWorldbook, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, archiveWorldbook{
-			ID:       entry.ID,
-			Title:    entry.Title,
-			Keywords: strings.Join(entry.Keys, ","),
-			Content:  entry.Body,
-			Enabled:  entry.Enabled,
-			Dynamic:  entry.ResolvedActivationMode() == models.WorldbookKeyword,
+			ID:        entry.ID,
+			Title:     entry.Title,
+			Keywords:  strings.Join(entry.Keys, ","),
+			Content:   entry.Body,
+			Enabled:   entry.Enabled,
+			Dynamic:   entry.ResolvedActivationMode() == models.WorldbookKeyword,
+			Order:     entry.Order,
+			UpdatedAt: entry.UpdatedAt,
 		})
 	}
 	return out

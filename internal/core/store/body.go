@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -53,28 +54,44 @@ func bodyPageRanges(text string) []bodyRange {
 	if startByte < len(text) {
 		ranges = append(ranges, bodyRange{
 			byteStart: startByte, byteEnd: len(text),
-			utf16Start: startUTF16, utf16End: units,
+			utf16Start: startUTF16, utf16End: startUTF16 + units,
 		})
 	}
 	return ranges
 }
 
-func (s *Store) bodyPagesDir(projectID string) string {
-	return filepath.Join(s.projectDir(projectID), "body.pages")
+func (s *Store) bodyPagesDir(projectID string) (string, error) {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "body.pages"), nil
 }
 
-func (s *Store) bodyPagePath(projectID string, index int) string {
-	return filepath.Join(s.bodyPagesDir(projectID), fmt.Sprintf("%04d.bin", index))
+func (s *Store) bodyPagePath(projectID string, index int) (string, error) {
+	pagesDir, err := s.bodyPagesDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(pagesDir, fmt.Sprintf("%04d.bin", index)), nil
 }
 
-func (s *Store) bodyMetaPath(projectID string) string {
-	return filepath.Join(s.projectDir(projectID), "body.meta.json")
+func (s *Store) bodyMetaPath(projectID string) (string, error) {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "body.meta.json"), nil
 }
 
 // HasBodyPages reports whether page files exist, even when the header is
 // missing. The caller can then refuse to replace them with an empty body.
 func (s *Store) HasBodyPages(projectID string) bool {
-	entries, err := os.ReadDir(s.bodyPagesDir(projectID))
+	pagesDir, err := s.bodyPagesDir(projectID)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(pagesDir)
 	if err != nil {
 		return false
 	}
@@ -88,7 +105,11 @@ func (s *Store) HasBodyPages(projectID string) bool {
 
 // LoadBodyMeta reads only the page header. A missing file returns nil.
 func (s *Store) LoadBodyMeta(projectID string) (*BodyMeta, error) {
-	data, exists, err := s.readEncryptedFile(s.bodyMetaPath(projectID))
+	metaPath, err := s.bodyMetaPath(projectID)
+	if err != nil {
+		return nil, err
+	}
+	data, exists, err := s.readEncryptedFile(metaPath)
 	if err != nil {
 		return nil, err
 	}
@@ -108,9 +129,13 @@ func (s *Store) LoadBodyMeta(projectID string) (*BodyMeta, error) {
 // LoadBodyPage decrypts one page. Missing pages are reported as exists=false.
 func (s *Store) LoadBodyPage(projectID string, index int) (text string, exists bool, err error) {
 	if index < 0 {
-		return "", false, nil
+		return "", false, ValidProjectID(projectID)
 	}
-	data, exists, err := s.readEncryptedFile(s.bodyPagePath(projectID, index))
+	pagePath, err := s.bodyPagePath(projectID, index)
+	if err != nil {
+		return "", false, err
+	}
+	data, exists, err := s.readEncryptedFile(pagePath)
 	if err != nil || !exists {
 		return "", exists, err
 	}
@@ -120,6 +145,9 @@ func (s *Store) LoadBodyPage(projectID string, index int) (text string, exists b
 // LoadBodyRange joins pages [start, end). A missing page is an error so a
 // caller never silently loses a prefix.
 func (s *Store) LoadBodyRange(projectID string, start, end int) (text string, err error) {
+	if err := ValidProjectID(projectID); err != nil {
+		return "", err
+	}
 	if start < 0 {
 		start = 0
 	}
@@ -167,22 +195,25 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 	if err != nil {
 		return err
 	}
+	pagesDir, err := s.bodyPagesDir(projectID)
+	if err != nil {
+		return err
+	}
 	ranges := bodyPageRanges(text)
-	if err := os.MkdirAll(s.bodyPagesDir(projectID), 0o755); err != nil {
+	if err := os.MkdirAll(pagesDir, 0o755); err != nil {
 		return err
 	}
 	for index, current := range ranges {
+		pagePath, err := s.bodyPagePath(projectID, startPage+index)
+		if err != nil {
+			return err
+		}
 		page := []byte(text[current.byteStart:current.byteEnd])
-		if err := s.writeEncryptedFile(s.bodyPagePath(projectID, startPage+index), page); err != nil {
+		if err := s.writeEncryptedFile(pagePath, page); err != nil {
 			return err
 		}
 	}
 	pageCount := startPage + len(ranges)
-	if oldMeta != nil {
-		for index := pageCount; index < oldMeta.PageCount; index++ {
-			_ = os.Remove(s.bodyPagePath(projectID, index))
-		}
-	}
 	pageStarts := make([]int, pageCount)
 	for index := range startPage {
 		if oldMeta != nil && index < len(oldMeta.PageStarts) {
@@ -222,7 +253,21 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 	if err != nil {
 		return err
 	}
-	return s.writeEncryptedFile(s.bodyMetaPath(projectID), data)
+	metaPath, err := s.bodyMetaPath(projectID)
+	if err != nil {
+		return err
+	}
+	if err := s.writeEncryptedFile(metaPath, data); err != nil {
+		return err
+	}
+	if oldMeta != nil {
+		for index := pageCount; index < oldMeta.PageCount; index++ {
+			if p, pErr := s.bodyPagePath(projectID, index); pErr == nil {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	return nil
 }
 
 // CopyBody copies page files and metadata to a new project, used when a
@@ -232,23 +277,58 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 	if err != nil || meta == nil {
 		return err
 	}
-	if err := os.MkdirAll(s.bodyPagesDir(toProjectID), 0o755); err != nil {
-		return err
-	}
-	for index := 0; index < meta.PageCount; index++ {
-		data, err := os.ReadFile(s.bodyPagePath(fromProjectID, index))
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(s.bodyPagePath(toProjectID, index), data, 0o600); err != nil {
-			return err
-		}
-	}
-	data, err := os.ReadFile(s.bodyMetaPath(fromProjectID))
+	toPagesDir, err := s.bodyPagesDir(toProjectID)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.bodyMetaPath(toProjectID), data, 0o600)
+	if err := os.MkdirAll(toPagesDir, 0o755); err != nil {
+		return err
+	}
+	for index := 0; index < meta.PageCount; index++ {
+		fromPage, err := s.bodyPagePath(fromProjectID, index)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(fromPage)
+		if err != nil {
+			return err
+		}
+		toPage, err := s.bodyPagePath(toProjectID, index)
+		if err != nil {
+			return err
+		}
+		if err := writeAtomic(toPage, data); err != nil {
+			return err
+		}
+	}
+	fromMeta, err := s.bodyMetaPath(fromProjectID)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(fromMeta)
+	if err != nil {
+		return err
+	}
+	toMeta, err := s.bodyMetaPath(toProjectID)
+	if err != nil {
+		return err
+	}
+	if err := writeAtomic(toMeta, data); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(toPagesDir)
+	if err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".bin") {
+				continue
+			}
+			idx, convErr := strconv.Atoi(strings.TrimSuffix(entry.Name(), ".bin"))
+			if convErr == nil && idx >= meta.PageCount {
+				_ = os.Remove(filepath.Join(toPagesDir, entry.Name()))
+			}
+		}
+	}
+	return nil
 }
 
 func utf16Length(text string) int {

@@ -31,12 +31,15 @@ func importProject(item ProjectBackup) Backup {
 		payload.AssistantSupplement = item.Snapshot.AssistantSupplement
 	}
 	payload.ContinuationAnchor = item.Snapshot.ContinuationAnchorOffset
+	payload.ContinuationAnchorPrefixHash = item.Snapshot.ContinuationAnchorPrefixHash
+	payload.SceneBoundaryOffset = item.Snapshot.SceneBoundaryOffset
 	payload.BodyPromptSendWhole = item.Snapshot.BodyPromptSendWhole
 	if item.Snapshot.BodyPromptTailCodePoints > 0 {
 		payload.BodyPromptTailCodePoints = item.Snapshot.BodyPromptTailCodePoints
 	}
 	payload.ReaderOffset = item.Snapshot.ReaderOffset
 	payload.ReaderBookmarkOffset = item.Snapshot.ReaderBookmarkOffset
+	payload.NarrativeSyncOffset = item.Snapshot.NarrativeSyncOffset
 	payload.EnabledUniverseEntryIDs = item.Snapshot.EnabledUniverseEntryIDs
 	payload.SharedSourceIDs = append([]string(nil), item.Snapshot.SharedSourceIDs...)
 	payload.LocalSourceDocuments = append([]models.LocalSourceDocument(nil), item.Snapshot.LocalSourceDocuments...)
@@ -45,10 +48,13 @@ func importProject(item ProjectBackup) Backup {
 	payload.RequestSnapshots = importRequestSnapshots(item.Snapshot.RequestSnapshots)
 	payload.BodyAppendReceipts = item.Snapshot.BodyAppendReceipts
 	payload.LastBodyAppendUndo = item.Snapshot.LastBodyAppendUndo
+	payload.LastBodyAppendRedo = item.Snapshot.LastBodyAppendRedo
+	payload.OnlineDistillationCheckpoint = item.Snapshot.OnlineDistillationCheckpoint
 	payload.Normalize()
 	translations := make([]models.TranslationSegment, 0, len(item.Translations))
 	for _, raw := range item.Translations {
 		if segment, ok := importArchivedTranslation(raw); ok {
+			segment.Project = project.ID
 			translations = append(translations, segment)
 		}
 	}
@@ -100,11 +106,15 @@ func importMessages(messages []archiveMessage, deleted []string) []models.ChatMe
 			created = models.DateFromMillis(raw.Versions[0].CreatedAt)
 		}
 		out = append(out, models.ChatMessage{
-			ID:              raw.ID,
-			Role:            role,
-			Variants:        variants,
-			SelectedVariant: selected,
-			CreatedAt:       created,
+			ID:                raw.ID,
+			Role:              role,
+			Variants:          variants,
+			SelectedVariant:   selected,
+			CreatedAt:         created,
+			Model:             raw.Model,
+			VariantReasonings: append([]string(nil), raw.VariantReasonings...),
+			ContextMode:       raw.ContextMode,
+			PrunedSummary:     raw.PrunedSummary,
 		})
 	}
 	return out
@@ -112,14 +122,36 @@ func importMessages(messages []archiveMessage, deleted []string) []models.ChatMe
 
 func importWorld(s snapshot) models.WorldBook {
 	world := models.NewWorldBook()
+	world.Setting = s.World.Setting
 	world.CurrentState = s.World.CurrentState
 	world.PlotOutline = s.World.PlotOutline
 	world.StyleTemplate = s.World.ImitationTemplate
 	world.StyleNotes = s.World.StyleNotes
 	world.Relationships = s.World.Relationships
+	world.OpenThreads = s.World.OpenThreads
+	world.ActiveEpistemicGaps = s.World.ActiveEpistemicGaps
+	world.LastStateSyncOffset = s.World.LastStateSyncOffset
+	world.Corpus = s.World.Corpus
+	world.CharacterSummaries = s.World.CharacterSummaries
 	world.MaterialChunkHashes = s.World.MaterialChunkHashes
 	world.MaterialSourceProgress = s.World.MaterialSourceProgress
-	world.CharacterGroups = s.World.CharacterGroups
+	world.LastRefreshedAt = s.World.LastRefreshedAt
+	world.RefreshedUpTo = s.World.RefreshedUpTo
+	world.AnalysisSourceHash = s.World.AnalysisSourceHash
+	world.AnalysisSegmentCount = s.World.AnalysisSegmentCount
+	world.CompletedAnalysisSegments = s.World.CompletedAnalysisSegments
+	world.AnalysisSourceCodePointCount = s.World.AnalysisSourceCodePointCount
+	world.AnalysisSegments = s.World.AnalysisSegments
+	world.AnalysisMergedDraft = s.World.AnalysisMergedDraft
+	world.AnalysisMergedCards = s.World.AnalysisMergedCards
+	world.AnalysisCharacterBaselineSHA256 = s.World.AnalysisCharacterBaselineSHA256
+	world.AnalysisWorldMaterialSHA256 = s.World.AnalysisWorldMaterialSHA256
+	world.AnalysisWorldRefreshComplete = s.World.AnalysisWorldRefreshComplete
+	if len(s.CharacterGroups) > 0 {
+		world.CharacterGroups = s.CharacterGroups
+	} else {
+		world.CharacterGroups = s.World.CharacterGroups
+	}
 	world.Characters = importCharacters(s.CharacterCards, s.World.Characters)
 	world.WorldbookEntries = importWorldbooks(s.Worldbooks)
 	world.Events = s.World.PlotEvents
@@ -173,6 +205,11 @@ func importCharacters(cards []archiveCharacter, fallback []string) []models.Char
 		card.PersonalMemory = raw.PersonalMemory
 		card.RelationshipAttitudes = raw.RelationshipAttitudes
 		card.Memories = raw.Memories
+		card.DynamicSnapshot = raw.DynamicSnapshot
+		card.SnapshotConflicts = raw.SnapshotConflicts
+		if !raw.UpdatedAt.IsZero() {
+			card.UpdatedAt = raw.UpdatedAt
+		}
 		card.GroupID = raw.GroupID
 		enabled := raw.Enabled
 		card.Enabled = &enabled
@@ -198,7 +235,11 @@ func importWorldbooks(entries []archiveWorldbook) []models.WorldbookEntry {
 			Title:     raw.Title,
 			Body:      raw.Content,
 			Enabled:   raw.Enabled,
+			Order:     raw.Order,
 			UpdatedAt: models.Now(),
+		}
+		if !raw.UpdatedAt.IsZero() {
+			entry.UpdatedAt = raw.UpdatedAt
 		}
 		if entry.ID == "" {
 			entry.ID = models.NewID()

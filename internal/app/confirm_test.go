@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
 )
 
 func TestInWindowConfirmDelete(t *testing.T) {
@@ -24,5 +26,42 @@ func TestInWindowConfirmDelete(t *testing.T) {
 	}
 	if a.confirmOpen {
 		t.Fatal("dialog stayed open after deleting")
+	}
+}
+
+func TestConfirmDeleteCharacterByIDSurvivesMutatedSlice(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("人物删除测试")
+	s := a.session
+	charA := models.NewCharacterCard("沈默")
+	charB := models.NewCharacterCard("林晚")
+	s.Payload.World.Characters = []models.CharacterCard{charA, charB}
+	a.worldSection = "人物卡"
+	a.worldCharacter = 0
+
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.router.Replace("/world/" + s.Project.ID)
+	settlePage(tt)
+
+	if err := tt.Click("删除人物"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// Mutate slice while confirm dialog is open: prepend a new character so
+	// charA shifts from index 0 to index 1.
+	charC := models.NewCharacterCard("顾言")
+	s.Payload.World.Characters = append([]models.CharacterCard{charC}, s.Payload.World.Characters...)
+
+	if err := tt.Click("删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if len(s.Payload.World.Characters) != 2 {
+		t.Fatalf("characters len = %d, want 2: %+v", len(s.Payload.World.Characters), s.Payload.World.Characters)
+	}
+	if s.Payload.World.Characters[0].ID != charC.ID || s.Payload.World.Characters[1].ID != charB.ID {
+		t.Fatalf("wrong character deleted: got %q, %q", s.Payload.World.Characters[0].Name, s.Payload.World.Characters[1].Name)
 	}
 }

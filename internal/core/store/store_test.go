@@ -3,8 +3,10 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"frthink/internal/core/models"
@@ -323,5 +325,58 @@ func TestDeletionTombstonesRoundTrip(t *testing.T) {
 	}
 	if len(items) != 0 {
 		t.Fatalf("tombstones after clear = %+v", items)
+	}
+}
+
+func TestInvalidProjectIDRejected(t *testing.T) {
+	st, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, badID := range []string{"", ".", "..", "../escape", `a\b`} {
+		if err := st.SaveProject(models.Project{ID: badID}); err == nil {
+			t.Fatalf("SaveProject(%q) should fail", badID)
+		}
+		if err := st.DeleteProject(badID); err == nil {
+			t.Fatalf("DeleteProject(%q) should fail", badID)
+		}
+		if _, err := st.LoadPayload(badID); err == nil {
+			t.Fatalf("LoadPayload(%q) should fail", badID)
+		}
+		if err := st.SavePayload(badID, models.NewProjectPayload()); err == nil {
+			t.Fatalf("SavePayload(%q) should fail", badID)
+		}
+		if _, _, err := st.LoadBody(badID); err == nil {
+			t.Fatalf("LoadBody(%q) should fail", badID)
+		}
+		if err := st.SaveBody(badID, "text", nil); err == nil {
+			t.Fatalf("SaveBody(%q) should fail", badID)
+		}
+	}
+}
+
+func TestConcurrentDeletionTombstones(t *testing.T) {
+	st, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			id := fmt.Sprintf("book-%d", idx)
+			if err := st.RecordDeletionTombstone(id); err != nil {
+				t.Errorf("RecordDeletionTombstone(%s): %v", id, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	items, err := st.LoadDeletionTombstones()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 16 {
+		t.Fatalf("expected 16 tombstones, got %d", len(items))
 	}
 }

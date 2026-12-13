@@ -61,14 +61,15 @@ func TestApplyBodySyncOperationLockAndConflict(t *testing.T) {
 		t.Fatalf("expected ErrBodyLocked, got %v", err)
 	}
 
-	// Version conflict preserves both sides in BodyRecoveryPoint without splicing stale offsets.
+	// Version conflict preserves both sides in BodyRecoveryPoint without overwriting currentBody,
+	// with Remote.Text containing the full remote-applied manuscript.
 	body, ver, rec, err := ApplyBodySyncOperation("你好世界", 2, locks, models.BodySyncOperation{
 		ID: "op2", BaseVersion: 1, Start: 0, End: 2, Replacement: "再见",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if body != "你好世界" || ver != 2 || rec == nil || rec.Remote == nil || rec.Remote.Text != "再见" {
+	if body != "你好世界" || ver != 2 || rec == nil || rec.Remote == nil || rec.Remote.Text != "再见世界" {
 		t.Fatalf("unexpected conflict result: body=%q ver=%d rec=%+v", body, ver, rec)
 	}
 
@@ -78,5 +79,13 @@ func TestApplyBodySyncOperationLockAndConflict(t *testing.T) {
 	})
 	if err != nil || rec != nil || body != "再见世界" || ver != 3 {
 		t.Fatalf("unexpected apply result: body=%q ver=%d rec=%+v err=%v", body, ver, rec, err)
+	}
+
+	// UTF-16 offsets account for surrogate pairs (emoji = 2 UTF-16 code units).
+	body, ver, rec, err = ApplyBodySyncOperation("a😀b", 1, nil, models.BodySyncOperation{
+		ID: "op4", BaseVersion: 1, Start: 3, End: 4, Replacement: "c",
+	})
+	if err != nil || rec != nil || body != "a😀c" || ver != 2 {
+		t.Fatalf("unexpected utf16 apply result: body=%q ver=%d rec=%+v err=%v", body, ver, rec, err)
 	}
 }

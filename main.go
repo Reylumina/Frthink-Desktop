@@ -125,7 +125,6 @@ func main() {
 			log.Fatal("无法初始化书稿密钥，已停止启动以免写入明文")
 		}
 		st.Cipher = cipher
-		application.StartPCCoreIfEnabled()
 		// Open on the display under the pointer, then let StateKey restore the
 		// last position and size on subsequent launches.
 		bounds := windowBoundsFor(launchDisplay().WorkArea)
@@ -149,6 +148,7 @@ func main() {
 			log.Print(err)
 		}
 		application.SetWindow(win)
+		application.StartPCCoreIfEnabled()
 		win.OnClose(func(_ *mygo.CloseEvent) {
 			application.Close()
 		})
@@ -240,13 +240,15 @@ func loadCipher(root string) *store.Cipher {
 	}
 	if err != nil {
 		log.Print(err)
+		if fileKey, ok := readKeyFile(root); ok {
+			return cipherFrom(fileKey)
+		}
+		// Never generate a new key over an unreadable keyring: a transient
+		// keyring failure would write a replacement .payload-key that shadows
+		// the real key on future launches.
+		return nil
 	}
-	if fileKey, ok := readKeyFile(root); ok {
-		return cipherFrom(fileKey)
-	}
-	// The keyring is readable but has no key, or it failed unexpectedly.
-	// Prefer a stable per-user file over writing a new key into the keyring:
-	// an unexpected read failure must not overwrite an existing secret.
+	// Keyring succeeded without error but returned a non-32-byte value.
 	key = make([]byte, 32)
 	if _, readErr := rand.Read(key); readErr != nil {
 		log.Print(readErr)

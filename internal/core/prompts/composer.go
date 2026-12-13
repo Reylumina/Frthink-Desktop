@@ -129,7 +129,7 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 	}
 	if a.AIFlavorRules != "" {
 		blocks = append(blocks, PromptBlock{
-			Key:      "preference:style",
+			Key:      "rules:ai-flavor",
 			Category: CategorySkill,
 			Title:    "全局审查规则",
 			Body: Render(StylePreferenceTemplate, map[string]string{
@@ -218,7 +218,7 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 	}
 	if a.ConversationSummary != "" {
 		blocks = append(blocks, PromptBlock{
-			Key:      "summary:conversation:" + ShortHash(a.ConversationSummary),
+			Key:      "summary:long-term",
 			Category: CategoryChatHistory,
 			Title:    "长期规则摘要",
 			Body: Render(LongTermRulesLogBlockTemplate, map[string]string{
@@ -266,6 +266,7 @@ func WritingPrefixMessages(a PromptAssembly, fewShotMessages []models.LLMMessage
 		return block.Category == CategoryChatHistory ||
 			block.Category == CategoryAuthoritativeBody ||
 			userBlockKeys[block.Key] ||
+			block.Key == "summary:long-term" ||
 			strings.HasPrefix(block.Key, "summary:conversation:")
 	}
 

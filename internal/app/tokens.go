@@ -172,4 +172,4 @@ var readerCacheDelay = springPage.Spring.SettleTime()
 
 // pcCorePollInterval paces job polling while heavy distillation runs on the
 // local PC Core server.
-const pcCorePollInterval = 500 * time.Millisecond
+var pcCorePollInterval = 500 * time.Millisecond

@@ -133,3 +133,25 @@ func TestClampThinkingLevelKeepsOffAndTheNearestStep(t *testing.T) {
 		t.Fatalf("a ladder without on-levels returned %q", got)
 	}
 }
+
+func TestClampThinkingLevelClampsOffForMandatoryModels(t *testing.T) {
+	mandatory := []ThinkingLevel{ThinkingHigh, ThinkingMinimal, ThinkingLow}
+	if got := ClampThinkingLevel(ThinkingOff, mandatory); got != ThinkingMinimal {
+		t.Fatalf("off clamped for mandatory model = %q, want %q", got, ThinkingMinimal)
+	}
+	gemini3Pro := []ThinkingLevel{ThinkingLow, ThinkingHigh}
+	if got := ClampThinkingLevel(ThinkingOff, gemini3Pro); got != ThinkingLow {
+		t.Fatalf("off clamped for gemini3Pro = %q, want %q", got, ThinkingLow)
+	}
+}
+
+func TestProviderDeepSeekEffectiveReasoningOffStyle(t *testing.T) {
+	p := ProviderSetting{
+		Kind:    ProviderDeepSeek,
+		BaseURL: "https://proxy.example.com/v1",
+		Model:   "custom-model",
+	}
+	if got := p.EffectiveReasoningOffStyle(); got != ReasoningThinkingDisabled {
+		t.Fatalf("EffectiveReasoningOffStyle = %q, want %q", got, ReasoningThinkingDisabled)
+	}
+}

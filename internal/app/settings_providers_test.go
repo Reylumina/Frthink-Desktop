@@ -146,3 +146,69 @@ func TestInitialFiveProvidersAreLocked(t *testing.T) {
 		}
 	}
 }
+
+func TestAddProviderKindCreatesCredentialAndShowsAPIKeyField(t *testing.T) {
+	a := newTestApp(t)
+	a.addProviderKind("DeepSeek")
+	added := a.selectedProvider()
+	if added == nil || added.CredentialID == "" {
+		t.Fatalf("added provider missing credential profile: %+v", added)
+	}
+	if a.credentialByID(added.CredentialID) == nil {
+		t.Fatalf("credential profile %q not created", added.CredentialID)
+	}
+
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.router.Replace("/settings")
+	settlePage(tt)
+
+	if !tt.HasText("API Key") {
+		t.Fatalf("API Key field did not render immediately after addProviderKind: %q", tt.Texts())
+	}
+
+	a.chatModelErr = map[string]string{added.ID: "old error"}
+	a.chatModelOptions = map[string][]string{added.ID: {"old-model"}}
+	a.invalidateProviderModels(added.ID)
+	if _, ok := a.chatModelErr[added.ID]; ok {
+		t.Fatalf("chatModelErr not cleared: %v", a.chatModelErr)
+	}
+	if _, ok := a.chatModelOptions[added.ID]; ok {
+		t.Fatalf("chatModelOptions not cleared: %v", a.chatModelOptions)
+	}
+}
+
+func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("同名书")
+	a.NewProject("同名书")
+
+	projects, err := a.store.LoadProjects()
+	if err != nil || len(projects) < 2 {
+		t.Fatalf("LoadProjects = (%d, %v), want >= 2", len(projects), err)
+	}
+	wantFirst := projects[0].ID
+	wantSecond := projects[1].ID
+
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.settingsTabState = settingsTabArchive
+	a.router.Replace("/settings")
+	settlePage(tt)
+
+	if !tt.HasText("同名书（1）") {
+		t.Fatalf("archive project selector did not disambiguate duplicate titles: %q", tt.Texts())
+	}
+	if err := tt.Click("同名书（1）"); err != nil {
+		t.Fatal(err)
+	}
+	settlePage(tt)
+	if !tt.HasText("同名书（2）") {
+		t.Fatalf("second duplicate title missing from dropdown: %q", tt.Texts())
+	}
+	if err := tt.Click("同名书（2）"); err != nil {
+		t.Fatal(err)
+	}
+	settlePage(tt)
+	if a.archiveProjectID != wantSecond || a.archiveProjectID == wantFirst {
+		t.Fatalf("archiveProjectID = %q, want %q (first=%q)", a.archiveProjectID, wantSecond, wantFirst)
+	}
+}

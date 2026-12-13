@@ -72,9 +72,9 @@ func TestWritingBlockOrder(t *testing.T) {
 		keys = append(keys, block.Key)
 	}
 	want := []string{
-		"assistant:project:p1", "preset:global", "skill:s1", "preference:style",
+		"assistant:project:p1", "preset:global", "skill:s1", "rules:ai-flavor",
 		"universe:u1", "world:imitation-template", "world:plot-outline",
-		"worldbook:w1", "character:c1", "summary:conversation:" + ShortHash(world.LongTermRules),
+		"worldbook:w1", "character:c1", "summary:long-term",
 		"body:authoritative",
 	}
 	if strings.Join(keys, "|") != strings.Join(want, "|") {
@@ -82,6 +82,20 @@ func TestWritingBlockOrder(t *testing.T) {
 	}
 	if got := blocks[len(blocks)-1].Title; !strings.Contains(got, "末尾 2 字") {
 		t.Fatalf("body range title = %q", got)
+	}
+	sourceIDs := assembly.SourceIDs()
+	if strings.Join(keys, "|") != strings.Join(sourceIDs, "|") {
+		t.Fatalf("WritingBlocks keys %v != SourceIDs %v", keys, sourceIDs)
+	}
+}
+
+func TestRenderSinglePass(t *testing.T) {
+	got := Render("{{a}} and {{b}}", map[string]string{
+		"a": "{{b}}",
+		"b": "done",
+	})
+	if got != "{{b}} and done" {
+		t.Fatalf("Render = %q, want %q", got, "{{b}} and done")
 	}
 }
 

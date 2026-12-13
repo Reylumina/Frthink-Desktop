@@ -42,13 +42,18 @@ func (c *Anthropic) send(ctx context.Context, request Request) (*anthropicRespon
 	return &decoded, string(data), nil
 }
 
-// Complete returns one non-streaming reply with think tags removed.
-func (c *Anthropic) Complete(ctx context.Context, request Request) (string, error) {
+func (c *Anthropic) sendWithThinkingRetry(ctx context.Context, request Request) (*anthropicResponse, string, error) {
 	response, raw, err := c.send(ctx, request)
 	if err != nil && !request.OmitThinking && anthropicThinkingRejected(err) {
 		request.OmitThinking = true
 		response, raw, err = c.send(ctx, request)
 	}
+	return response, raw, err
+}
+
+// Complete returns one non-streaming reply with think tags removed.
+func (c *Anthropic) Complete(ctx context.Context, request Request) (string, error) {
+	response, raw, err := c.sendWithThinkingRetry(ctx, request)
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +101,7 @@ func (c *Anthropic) Complete(ctx context.Context, request Request) (string, erro
 
 // CompleteTurn returns prose, reasoning and tool calls from one non-streaming reply.
 func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResult, error) {
-	response, raw, err := c.send(ctx, request)
+	response, raw, err := c.sendWithThinkingRetry(ctx, request)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -143,11 +148,7 @@ func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResu
 
 // CompleteToolCall returns tool_use blocks from one non-streaming reply.
 func (c *Anthropic) CompleteToolCall(ctx context.Context, request Request) ([]models.LLMToolCall, error) {
-	response, raw, err := c.send(ctx, request)
-	if err != nil && !request.OmitThinking && anthropicThinkingRejected(err) {
-		request.OmitThinking = true
-		response, raw, err = c.send(ctx, request)
-	}
+	response, raw, err := c.sendWithThinkingRetry(ctx, request)
 	if err != nil {
 		return nil, err
 	}

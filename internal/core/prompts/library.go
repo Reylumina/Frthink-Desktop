@@ -94,11 +94,14 @@ const (
 
 // Render replaces {{key}} placeholders once, without expanding values.
 func Render(template string, values map[string]string) string {
-	out := template
-	for key, value := range values {
-		out = strings.ReplaceAll(out, "{{"+key+"}}", value)
+	if len(values) == 0 || !strings.Contains(template, "{{") {
+		return template
 	}
-	return out
+	pairs := make([]string, 0, len(values)*2)
+	for key, value := range values {
+		pairs = append(pairs, "{{"+key+"}}", value)
+	}
+	return strings.NewReplacer(pairs...).Replace(template)
 }
 
 // CharacterBlock renders one character card (P11). Empty fields are dropped

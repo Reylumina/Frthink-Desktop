@@ -1,7 +1,6 @@
 package pccore
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -76,8 +75,7 @@ func (s *Server) handleTombstones(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Tombstones []models.ProjectDeletionTombstone `json:"tombstones"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+		if !decodeJSONBody(w, r, &body) {
 			return
 		}
 		merged, err := s.store.MergeDeletionTombstones(body.Tombstones)
@@ -95,6 +93,10 @@ func (s *Server) handleTombstones(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBodySyncSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
+		return
+	}
 	if s.store == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "no_store", "store unavailable")
 		return
@@ -104,6 +106,8 @@ func (s *Server) handleBodySyncSession(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_project_id", err.Error())
 		return
 	}
+	s.bodySyncMu.Lock()
+	defer s.bodySyncMu.Unlock()
 	proj, err := s.findProject(projectID)
 	if err != nil {
 		if s.hasDeletionTombstone(projectID) {
@@ -153,7 +157,9 @@ func (s *Server) handleBodySyncLocks(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
+		s.bodySyncMu.Lock()
 		locks, err := s.store.LoadBodyLocks(projectID)
+		s.bodySyncMu.Unlock()
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "locks_error", err.Error())
 			return
@@ -166,9 +172,39 @@ func (s *Server) handleBodySyncLocks(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Locks []models.BodyLockSnapshot `json:"locks"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+		if !decodeJSONBody(w, r, &body) {
 			return
+		}
+		for _, lk := range body.Locks {
+			if lk.Start < 0 || lk.Start >= lk.End {
+				writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid lock range: start must be >= 0 and < end")
+				return
+			}
+		}
+		s.mu.RLock()
+		openCheck := s.isProjectOpen
+		s.mu.RUnlock()
+		if openCheck != nil && openCheck(projectID) {
+			writeJSONError(w, http.StatusConflict, "project_open_in_desktop", "桌面端正在编辑该项目，请先关闭或保存后再更新正文锁")
+			return
+		}
+		s.bodySyncMu.Lock()
+		defer s.bodySyncMu.Unlock()
+		proj, err := s.findProject(projectID)
+		if err != nil {
+			if s.hasDeletionTombstone(projectID) {
+				writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止更新正文锁")
+				return
+			}
+			writeJSONError(w, http.StatusNotFound, "project_not_found", err.Error())
+			return
+		}
+		if proj.IsTrashed() {
+			writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止更新正文锁")
+			return
+		}
+		if body.Locks == nil {
+			body.Locks = []models.BodyLockSnapshot{}
 		}
 		if err := s.store.SaveBodyLocks(projectID, body.Locks); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "locks_save_error", err.Error())
@@ -195,8 +231,7 @@ func (s *Server) handleBodySyncOperations(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var op models.BodySyncOperation
-	if err := json.NewDecoder(r.Body).Decode(&op); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
+	if !decodeJSONBody(w, r, &op) {
 		return
 	}
 

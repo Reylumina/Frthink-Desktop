@@ -114,6 +114,7 @@ func (a *App) ImportArchive() {
 				a.mergeUniverse(shared)
 				a.RefreshProjects()
 				a.showTrash = false
+				a.refreshImportedOpenProject(backups)
 				if applyErr != nil {
 					a.Error("导入时写入失败：" + applyErr.Error())
 					a.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", imported))
@@ -133,7 +134,37 @@ func (a *App) applyArchive(backups []frarchive.Backup) (int, error) {
 	a.mergeUniverse(shared)
 	a.RefreshProjects()
 	a.showTrash = false
+	a.refreshImportedOpenProject(backups)
 	return imported, err
+}
+
+func (a *App) refreshImportedOpenProject(backups []frarchive.Backup) {
+	if a.session == nil {
+		return
+	}
+	openID := a.session.Project.ID
+	for _, backup := range backups {
+		if backup.Project.ID != openID {
+			continue
+		}
+		target := a.session.Project
+		for _, p := range a.projects {
+			if p.ID == openID {
+				target = p
+				break
+			}
+		}
+		route := a.router.Path()
+		a.session.stopSaveTimer()
+		a.session.Stop(a)
+		a.session.StopTranslation(a)
+		a.session = nil
+		a.OpenProject(target)
+		if route != "" && route != "/write/"+openID {
+			a.pendingRoute = route
+		}
+		return
+	}
 }
 
 // writeArchive saves every book and returns the shared entries to merge, how many it

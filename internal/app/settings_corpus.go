@@ -103,10 +103,14 @@ func (a *App) corpusLibraries(c *ui.Context, libraries []models.CorpusLibrary) {
 			a.saveCorpusSettings()
 		}
 		if dangerAction(c, "删除语料库").Clicked() {
+			id := library.ID
 			a.confirmDelete("删除「"+library.Name+"」？", func() {
-				a.settings.CorpusLibraries = append(a.settings.CorpusLibraries[:a.corpusLibrary], a.settings.CorpusLibraries[a.corpusLibrary+1:]...)
-				a.corpusLibrary = 0
-				a.saveCorpusSettings()
+				var removed bool
+				a.settings.CorpusLibraries, removed = removeByID(a.settings.CorpusLibraries, id, func(l models.CorpusLibrary) string { return l.ID })
+				if removed {
+					a.corpusLibrary = 0
+					a.saveCorpusSettings()
+				}
 			})
 		}
 	})

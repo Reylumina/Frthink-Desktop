@@ -2,6 +2,7 @@ package models
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -376,10 +377,11 @@ func (l ThinkingLevel) DisplayName() string {
 
 // ClampThinkingLevel moves an on-level to the allowed level of the nearest
 // rank, so a setting carried over from another provider never sends a value
-// this endpoint rejects. Off is left alone: it means "send no override", which
-// every endpoint accepts.
+// this endpoint rejects. Off is left alone when allowed includes it; for
+// mandatory-thinking models (allowed non-empty without ThinkingOff), Off clamps
+// to the lowest-rank allowed level.
 func ClampThinkingLevel(level ThinkingLevel, allowed []ThinkingLevel) ThinkingLevel {
-	if level == ThinkingOff {
+	if level == ThinkingOff && (len(allowed) == 0 || slices.Contains(allowed, ThinkingOff)) {
 		return ThinkingOff
 	}
 	best := ThinkingOff

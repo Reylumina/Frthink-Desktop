@@ -7,9 +7,14 @@
 package archive
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"frthink/internal/core/models"
 )
@@ -19,7 +24,26 @@ const (
 	MaxBytes = 314_572_800
 	// PayloadVersion is the payload envelope version this build reads and writes.
 	PayloadVersion = 1
+	// EnvelopeVersion is the outer .frthink envelope version.
+	EnvelopeVersion = 1
+	// CompressionName is the compression scheme used in .frthink envelopes.
+	CompressionName = "gzip+base64"
+	// ProjectFormat is the .frthink format identifier for workspace backups.
+	ProjectFormat = "writing-workspace-backup"
+	// ProjectsFormat is the .frthink format identifier for project backups in Android v0.8.236.
+	ProjectsFormat = "writing-projects-backup"
+	// FullFormat is the .frthink format identifier for full backups.
+	FullFormat = "frthink-full-backup"
 )
+
+// Envelope is the outer JSON of a .frthink file (FrthinkArchiveEnvelope in Android v0.8.236).
+type Envelope struct {
+	Format      string `json:"format"`
+	Version     int    `json:"version"`
+	Compression string `json:"compression"`
+	CreatedAt   int64  `json:"createdAt"`
+	Payload     string `json:"payload"`
+}
 
 // ProjectBackup is one book inside a backup payload.
 type ProjectBackup struct {
@@ -96,25 +120,29 @@ func ReadFile(path string) ([]Backup, error) {
 	return Parse(data)
 }
 
-// Parse decodes a JSON backup and maps each project into the desktop data
-// model. The project id is regenerated so importing a backup twice does not
-// overwrite the first copy.
+// Parse decodes a JSON or .frthink envelope backup and maps each project into
+// the desktop data model. The project id is regenerated so importing a backup
+// twice does not overwrite the first copy.
 func Parse(data []byte) ([]Backup, error) {
 	if len(data) > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		return nil, err
+	}
 	var probe struct {
 		Settings json.RawMessage `json:"settings"`
 	}
-	if err := json.Unmarshal(data, &probe); err == nil && len(probe.Settings) > 0 && string(probe.Settings) != "null" {
+	if err := json.Unmarshal(plain, &probe); err == nil && len(probe.Settings) > 0 && string(probe.Settings) != "null" {
 		return nil, fmt.Errorf("这是全量备份，请使用「导入全量存档」")
 	}
 	var payload Payload
-	if err := json.Unmarshal(data, &payload); err != nil {
+	if err := json.Unmarshal(plain, &payload); err != nil {
 		return nil, fmt.Errorf("存档内容无法解析：%w", err)
 	}
-	if payload.FormatVersion > PayloadVersion {
-		return nil, fmt.Errorf("存档内容版本过新：%d", payload.FormatVersion)
+	if err := validateFormatVersion(payload.FormatVersion); err != nil {
+		return nil, err
 	}
 	backups := make([]Backup, 0, len(payload.Projects))
 	for _, item := range payload.Projects {
@@ -123,7 +151,77 @@ func Parse(data []byte) ([]Backup, error) {
 	if len(backups) == 0 {
 		return nil, fmt.Errorf("存档里没有书项目")
 	}
+	remapProjectRelations(payload.Projects, backups)
 	return backups, nil
+}
+
+func unwrapEnvelope(data []byte) ([]byte, error) {
+	var probe struct {
+		Format      string `json:"format"`
+		Compression string `json:"compression"`
+		Payload     string `json:"payload"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil || (probe.Format == "" && probe.Compression == "" && probe.Payload == "") {
+		return data, nil
+	}
+	var env Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, fmt.Errorf("存档信封无法解析：%w", err)
+	}
+	if env.Version != EnvelopeVersion {
+		return nil, fmt.Errorf("不支持的存档版本：%d", env.Version)
+	}
+	if env.Compression != CompressionName {
+		return nil, fmt.Errorf("不支持的压缩方式：%s", env.Compression)
+	}
+	if env.Format != ProjectFormat && env.Format != ProjectsFormat && env.Format != FullFormat && !strings.HasSuffix(env.Format, "-backup") {
+		return nil, fmt.Errorf("不支持的存档类型：%s", env.Format)
+	}
+	compressed, err := base64.StdEncoding.DecodeString(env.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("存档载荷不是有效的 base64：%w", err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, fmt.Errorf("存档载荷不是有效的 gzip：%w", err)
+	}
+	defer func() { _ = reader.Close() }()
+	plain, err := io.ReadAll(io.LimitReader(reader, MaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("存档载荷解压失败：%w", err)
+	}
+	if len(plain) > MaxBytes {
+		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
+	}
+	return plain, nil
+}
+
+func validateFormatVersion(version int) error {
+	if version < 0 {
+		return fmt.Errorf("存档内容版本无效：%d", version)
+	}
+	if version > PayloadVersion {
+		return fmt.Errorf("存档内容版本过新：%d", version)
+	}
+	return nil
+}
+
+func remapProjectRelations(items []ProjectBackup, backups []Backup) map[string]string {
+	idMap := make(map[string]string, len(items))
+	for i, item := range items {
+		if i < len(backups) && item.ProjectID != "" {
+			idMap[item.ProjectID] = backups[i].Project.ID
+		}
+	}
+	for i, item := range items {
+		if i >= len(backups) || item.BranchRootID == "" {
+			continue
+		}
+		if mapped, ok := idMap[item.BranchRootID]; ok {
+			backups[i].Project.BranchRootID = mapped
+		}
+	}
+	return idMap
 }
 
 // snapshotFrom maps the desktop payload into the Android snapshot shape.

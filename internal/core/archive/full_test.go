@@ -32,8 +32,8 @@ func TestFullBackupRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if full.ActiveProjectID != project.ID || len(full.Projects) != 2 {
-		t.Fatalf("full = %+v", full)
+	if full.ActiveProjectID == project.ID || len(full.Projects) != 2 || full.ActiveProjectID != full.Projects[0].Project.ID {
+		t.Fatalf("full.ActiveProjectID = %q, projects[0].ID = %q", full.ActiveProjectID, full.Projects[0].Project.ID)
 	}
 	if !strings.Contains(string(full.CorpusLibrary), `"enabled": true`) {
 		t.Fatalf("corpus = %s", full.CorpusLibrary)
@@ -160,6 +160,47 @@ func TestParseFullRejectsProjectArchive(t *testing.T) {
 	}
 	if _, err := ParseFull(data); err == nil {
 		t.Fatal("project archive was accepted as a full backup")
+	}
+}
+
+func TestFullBackupEnvelopeAndBranchRemapping(t *testing.T) {
+	root := models.NewProject("主线")
+	branch := models.NewProject("分支")
+	branch.BranchRootID = root.ID
+	branch.BranchOrder = 1
+
+	data, err := ExportFullJSON(
+		map[string]any{"ownerID": "owner-1"},
+		[]ExportProject{
+			{Project: branch, Payload: models.NewProjectPayload()},
+			{Project: root, Payload: models.NewProjectPayload()},
+		},
+		branch.ID,
+		map[string]any{},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envBytes := wrapTestEnvelope(t, FullFormat, data)
+	full, err := ParseFull(envBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Projects) != 2 {
+		t.Fatalf("projects = %d", len(full.Projects))
+	}
+	gotBranch := full.Projects[0].Project
+	gotRoot := full.Projects[1].Project
+	if gotBranch.ID == branch.ID || gotRoot.ID == root.ID {
+		t.Fatalf("expected regenerated IDs, got branch=%q root=%q", gotBranch.ID, gotRoot.ID)
+	}
+	if gotBranch.BranchRootID != gotRoot.ID {
+		t.Fatalf("branch root = %q, want %q", gotBranch.BranchRootID, gotRoot.ID)
+	}
+	if full.ActiveProjectID != gotBranch.ID {
+		t.Fatalf("activeProjectID = %q, want %q", full.ActiveProjectID, gotBranch.ID)
 	}
 }
 

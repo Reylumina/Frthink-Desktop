@@ -194,6 +194,9 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			})
 		}
 		if provider.BaseURL != prevURL || provider.Model != prevModel {
+			if provider.BaseURL != prevURL {
+				a.invalidateProviderModels(provider.ID)
+			}
 			a.scheduleSettingsSave()
 		}
 		ui.Column(c).Gap(Space1).Children(func() {
@@ -229,6 +232,7 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			if selected != provider.CredentialID {
 				provider.CredentialID = selected
 				a.ensureAPIKeyDraft()
+				a.invalidateProviderModels(provider.ID)
 				a.scheduleSettingsSave()
 			}
 			ui.Row(c).Gap(Space4).AlignItems(ui.Center).Children(func() {
@@ -248,6 +252,7 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			settingTextInput(c, &a.apiKeyDraft, "API Key", "sk-…", true)
 			if a.apiKeyDraft != before {
 				a.autosaveAPIKey(provider)
+				a.invalidateProviderModels(provider.ID)
 			}
 		})
 		if errText := a.chatModelErr[provider.ID]; errText != "" {
@@ -270,6 +275,7 @@ func (a *App) providerGeneration(c *ui.Context, provider *models.ProviderSetting
 				notchSlider(c, &value, 0, 2, 0.1)
 				if value != provider.Temperature {
 					provider.Temperature = value
+					a.scheduleSettingsSave()
 				}
 			}).Grow(1)
 			settingSlider(c, "最大输出", fmt.Sprintf("%d", provider.MaxTokens), func() {
@@ -277,10 +283,15 @@ func (a *App) providerGeneration(c *ui.Context, provider *models.ProviderSetting
 				notchSlider(c, &value, 1024, 131072, 4096)
 				if int(value) != provider.MaxTokens {
 					provider.MaxTokens = int(value)
+					a.scheduleSettingsSave()
 				}
 			}).Grow(1)
 		})
+		prevEnabled := provider.Enabled
 		settingSwitch(c, &provider.Enabled, "启用此AI服务商")
+		if provider.Enabled != prevEnabled {
+			a.scheduleSettingsSave()
+		}
 	})
 }
 
@@ -299,6 +310,7 @@ func (a *App) providerProtocolPickers(c *ui.Context, provider *models.ProviderSe
 			proto := selectedProto
 			a.swapProtocolBaseURL(provider, prevProto, proto)
 			provider.WireProtocol = &proto
+			a.invalidateProviderModels(provider.ID)
 			a.scheduleSettingsSave()
 		}
 		return
@@ -344,6 +356,7 @@ func (a *App) providerProtocolPickers(c *ui.Context, provider *models.ProviderSe
 		}
 		provider.WireProtocol = &proto
 		a.apiKeyDraft = a.providerAPIKey(provider)
+		a.invalidateProviderModels(provider.ID)
 		a.scheduleSettingsSave()
 	}
 	if selectedPreset != prevPreset {
@@ -361,6 +374,7 @@ func (a *App) providerProtocolPickers(c *ui.Context, provider *models.ProviderSe
 			}
 		}
 		a.apiKeyDraft = a.providerAPIKey(provider)
+		a.invalidateProviderModels(provider.ID)
 		a.scheduleSettingsSave()
 	}
 }

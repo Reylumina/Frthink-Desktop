@@ -202,3 +202,46 @@ func TestResponsesFallback(t *testing.T) {
 		t.Fatalf("attempts=%d out=%q", attempts, out.String())
 	}
 }
+
+func TestResponsesJSONBodyMapsAllThinkingLevels(t *testing.T) {
+	req := NewRequest("gpt-5", []models.LLMMessage{models.UserMessage("hi")})
+	for _, level := range []models.ThinkingLevel{
+		models.ThinkingMinimal, models.ThinkingLow, models.ThinkingMedium,
+		models.ThinkingHigh, models.ThinkingXHigh, models.ThinkingMax,
+	} {
+		raw, err := req.ResponsesJSONBody(level, models.ReasoningEffortNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		reasoning, _ := body["reasoning"].(map[string]any)
+		if reasoning["effort"] != string(level) {
+			t.Fatalf("level %q -> effort %v", level, reasoning["effort"])
+		}
+	}
+}
+
+func TestResponsesCompleteDiagnosticsAndEmptyToolCalls(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"output":[{"type":"message","content":[{"type":"output_text","text":"<think>先想一想</think>"}]}]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	wire := models.WireResponses
+	provider := models.ProviderSetting{Kind: models.ProviderOpenAICompatible, WireProtocol: &wire, Model: "gpt-5"}
+	client := NewClient(server.URL, "k", provider, nil).(*OpenAIResponses)
+	req := NewRequest("gpt-5", []models.LLMMessage{models.UserMessage("hi")})
+
+	if _, err := client.Complete(context.Background(), req); err == nil || !strings.Contains(err.Error(), "仅返回思考内容") {
+		t.Fatalf("Complete err = %v, want thinking-only diagnostic", err)
+	}
+	if _, err := client.CompleteToolCall(context.Background(), req); err == nil {
+		t.Fatal("CompleteToolCall expected ErrEmptyResponse when zero tool calls returned")
+	} else if apiErr, ok := err.(*Error); !ok || apiErr.Kind != ErrEmptyResponse {
+		t.Fatalf("CompleteToolCall err = %v, want ErrEmptyResponse", err)
+	}
+}

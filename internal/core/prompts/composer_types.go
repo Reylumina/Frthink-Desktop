@@ -42,11 +42,6 @@ func (b PromptBlock) Rendered() string {
 
 // PromptAssembly is the input to the 14-slot writer prompt.
 type PromptAssembly struct {
-	Skill     struct{ ID, Name, Content string }
-	Universe  struct{ ID, Name, Content string }
-	Corpus    struct{ LibraryID, LibraryName, EntryID, EntryName, Category, Text string }
-	Worldbook struct{ ID, Name, Content string }
-
 	ProjectID                   string
 	ProjectAssistantInstruction string
 	GlobalPreset                string

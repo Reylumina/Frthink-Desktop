@@ -186,7 +186,7 @@ func (d *Dialog) Confirm() (string, bool) {
 		return "", false
 	}
 	path := name
-	if !filepath.IsAbs(path) && !strings.ContainsAny(path, `/\`) {
+	if !filepath.IsAbs(path) && d.Dir != "" {
 		path = filepath.Join(d.Dir, path)
 	}
 	if d.Mode == ModeSave {

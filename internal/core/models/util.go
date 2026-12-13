@@ -5,6 +5,7 @@
 package models
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -40,8 +41,12 @@ func (d Date) MarshalJSON() ([]byte, error) {
 	return json.Marshal(d.Time.UTC().Format("2006-01-02T15:04:05Z"))
 }
 
-// UnmarshalJSON accepts RFC 3339 with or without fractional seconds.
+// UnmarshalJSON accepts RFC 3339 with or without fractional seconds, and JSON null.
 func (d *Date) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		d.Time = time.Time{}
+		return nil
+	}
 	var raw string
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"frthink/internal/core/models"
 )
@@ -145,5 +148,156 @@ func TestClipKeepsTheMessageReadable(t *testing.T) {
 	}
 	if !strings.HasPrefix(clipped, "雨雨") {
 		t.Fatalf("clipped text is not the head of the body")
+	}
+}
+
+func TestCompatReasoningAndPrefillNarrowing(t *testing.T) {
+	if !isUnsupportedReasoning(400, `unknown field thinking`) {
+		t.Fatal("expected thinking to be detected as unsupported reasoning")
+	}
+	if !isUnsupportedReasoning(400, `unsupported parameter: enable_thinking`) {
+		t.Fatal("expected enable_thinking to be detected as unsupported reasoning")
+	}
+	if isUnsupportedPrefill(400, `{"error":"invalid assistant message content"}`) {
+		t.Fatal("unrelated invalid assistant message should not be treated as unsupported prefill")
+	}
+	if !isUnsupportedPrefill(400, `assistant cannot be the last message, not supported`) {
+		t.Fatal("expected trailing assistant rejection to be treated as unsupported prefill")
+	}
+}
+
+func TestOpenAIStreamFixes(t *testing.T) {
+	events := make(chan Event, 16)
+	reader := newStreamReader(Request{}, events, nil)
+	if !reader.consume(`{"choices":[],"reasoning_content":"思考中","content":"正文"}`) {
+		t.Fatal("consume returned false")
+	}
+	if !reader.consume(`{"choices":[{"delta":{},"message":{"content":"","tool_calls":[{"id":"c1","function":{"name":"ping","arguments":""}}]}}]}`) {
+		t.Fatal("consume returned false for whole message")
+	}
+	reader.mergeToolDelta(toolCallDelta{ID: "call_1", Function: struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}{Name: "first"}})
+	reader.mergeToolDelta(toolCallDelta{Function: struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}{Arguments: `{"a":1}`}})
+	reader.mergeToolDelta(toolCallDelta{ID: "call_2", Function: struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}{Name: "second", Arguments: `{"b":2}`}})
+	reader.finish()
+	close(events)
+
+	var gotReasoning, gotDelta string
+	var gotCalls []models.LLMToolCall
+	for ev := range events {
+		switch ev.Type {
+		case EventReasoning:
+			gotReasoning += ev.Text
+		case EventDelta:
+			gotDelta += ev.Text
+		case EventToolCalls:
+			gotCalls = append(gotCalls, ev.Calls...)
+		}
+	}
+	if gotReasoning != "思考中" || gotDelta != "正文" {
+		t.Fatalf("reasoning=%q delta=%q", gotReasoning, gotDelta)
+	}
+	if len(gotCalls) != 3 || gotCalls[0].Arguments != "{}" || gotCalls[1].ID != "call_1" || gotCalls[1].Arguments != `{"a":1}` || gotCalls[2].ID != "call_2" {
+		t.Fatalf("calls = %+v", gotCalls)
+	}
+}
+
+func TestOpenAICompleteToolCallSkipsForceLiteralWhenOmitOrThinkingRejected(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"unknown parameter thinking"}}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewOpenAI(server.URL, "k", models.NewProviderSetting(models.ProviderDeepSeek), nil)
+	req := NewRequest("deepseek-chat", []models.LLMMessage{models.UserMessage("hi")})
+	req.OmitThinking = true
+	if _, err := client.CompleteToolCall(context.Background(), req); err == nil {
+		t.Fatal("expected error")
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (should not retry with ForceThinkingDisabledLiteral)", calls)
+	}
+}
+
+func TestAnthropicCompleteTurnRetriesWithoutThinking(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, hasThinking := body["thinking"]; hasThinking {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"thinking is not supported"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	on := true
+	provider := models.NewProviderSetting(models.ProviderAnthropic)
+	provider.Thinking = &on
+	client := NewAnthropic(server.URL, "k", provider, nil)
+	turn, err := client.CompleteTurn(context.Background(), NewRequest("claude", []models.LLMMessage{models.UserMessage("hi")}))
+	if err != nil {
+		t.Fatalf("CompleteTurn err = %v", err)
+	}
+	if attempts != 2 || turn.Text != "ok" {
+		t.Fatalf("attempts=%d turn=%+v", attempts, turn)
+	}
+}
+
+func TestGeminiCacheCancelDoesNotRecordFailureAndCapsSize(t *testing.T) {
+	geminiCacheRegistry.mu.Lock()
+	geminiCacheRegistry.items = make(map[string]string)
+	geminiCacheRegistry.itemKeys = nil
+	geminiCacheRegistry.failures = make(map[string]time.Time)
+	geminiCacheRegistry.mu.Unlock()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	provider := models.NewProviderSetting(models.ProviderGemini)
+	provider.ID = "g1"
+	client := NewGemini(server.URL, "k", provider, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := NewRequest("gemini-2.5-pro", []models.LLMMessage{
+		models.SystemMessage(strings.Repeat("系统设定背景规则。", 1200)),
+		models.UserMessage("hi"),
+	})
+	_, name := client.resolveExplicitCacheName(ctx, req)
+	if name != "" {
+		t.Fatalf("expected empty cache name on canceled ctx, got %q", name)
+	}
+	geminiCacheRegistry.mu.Lock()
+	failCount := len(geminiCacheRegistry.failures)
+	geminiCacheRegistry.mu.Unlock()
+	if failCount != 0 {
+		t.Fatalf("failures recorded on canceled ctx: %d", failCount)
+	}
+
+	for i := range geminiCacheMaxEntries + 10 {
+		recordGeminiCacheFailure(strings.Repeat("k", 1) + string(rune('a'+i%26)) + string(rune('0'+i/26)))
+	}
+	geminiCacheRegistry.mu.Lock()
+	bounded := len(geminiCacheRegistry.failures) <= geminiCacheMaxEntries
+	geminiCacheRegistry.mu.Unlock()
+	if !bounded {
+		t.Fatal("geminiCacheRegistry.failures exceeded cap")
 	}
 }

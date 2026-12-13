@@ -178,7 +178,7 @@ type streamChunk struct {
 }
 
 type toolCallDelta struct {
-	Index    int    `json:"index"`
+	Index    *int   `json:"index"`
 	ID       string `json:"id"`
 	Function struct {
 		Name      string `json:"name"`

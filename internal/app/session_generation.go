@@ -34,6 +34,7 @@ func (s *Session) Send(a *App) {
 	// Sending is the author leaving the transcript to work again, so multi-select
 	// closes the way it does on iOS when a generation starts.
 	a.exitChatSelection()
+	a.withdrawn = nil
 	userMessage := models.NewChatMessage(models.RoleUser, text)
 	assistant := models.NewChatMessage(models.RoleAssistant, "")
 	s.Payload.Messages = append(s.Payload.Messages, userMessage, assistant)
@@ -57,6 +58,7 @@ func (s *Session) Regenerate(a *App, messageID string) {
 	}
 	message := &s.Payload.Messages[index]
 	message.AddVariant("")
+	a.withdrawn = nil
 	// iOS clears the marker before regenerating, so the new reply is not shown as
 	// interrupted after a stop of an earlier attempt.
 	s.clearInterrupted(messageID)

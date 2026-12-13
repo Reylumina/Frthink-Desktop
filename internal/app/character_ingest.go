@@ -209,11 +209,14 @@ func (a *App) ingestCharacterCard(s *Session, message models.ChatMessage) {
 		calls, err := client.CompleteToolCall(ctx, request)
 
 		a.Update(func() {
+			if run == a.characterIngestRun {
+				a.characterIngestBusy = false
+				a.characterIngestStop = nil
+			}
 			if a.session != s || run != a.characterIngestRun {
+				a.Invalidate()
 				return
 			}
-			a.characterIngestBusy = false
-			a.characterIngestStop = nil
 			a.Invalidate()
 			if ctx.Err() == context.Canceled {
 				return

@@ -190,7 +190,8 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 		})
 		selection := s.EditorState.Selection()
 		hasSelection := selection.Anchor != selection.Head
-		if !hasSelection {
+		if !hasSelection && a.rewriteOpen {
+			a.stopRewrite()
 			a.rewriteOpen = false
 		}
 		if hasSelection {

@@ -1,6 +1,9 @@
 package archive
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"strings"
@@ -8,6 +11,30 @@ import (
 
 	"frthink/internal/core/models"
 )
+
+func wrapTestEnvelope(t *testing.T, format string, plain []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	env := Envelope{
+		Format:      format,
+		Version:     EnvelopeVersion,
+		Compression: CompressionName,
+		CreatedAt:   models.Now().UnixMilli(),
+		Payload:     base64.StdEncoding.EncodeToString(buf.Bytes()),
+	}
+	out, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
 
 func sampleProject(t *testing.T) (models.Project, models.ProjectPayload, []models.UniverseEntry) {
 	t.Helper()
@@ -132,6 +159,165 @@ func TestParseRejectsBrokenJSON(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"formatVersion":9,"projects":[]}`)); err == nil {
 		t.Fatal("a newer payload version was accepted")
+	}
+	if _, err := Parse([]byte(`{"formatVersion":-1,"projects":[]}`)); err == nil {
+		t.Fatal("a negative payload version was accepted")
+	}
+}
+
+func TestFrthinkEnvelopeRoundTripAndErrors(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")
+	plain, err := ExportProjectJSON(project, payload, universe, "Hello.", []models.TranslationSegment{translation}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{ProjectFormat, ProjectsFormat} {
+		envData := wrapTestEnvelope(t, format, plain)
+		backups, err := Parse(envData)
+		if err != nil {
+			t.Fatalf("Parse(.frthink %s) failed: %v", format, err)
+		}
+		if len(backups) != 1 || backups[0].Project.Title != project.Title {
+			t.Fatalf("backups = %+v", backups)
+		}
+		if backups[0].Translations[0].Project != backups[0].Project.ID {
+			t.Fatalf("translation project = %q, want %q", backups[0].Translations[0].Project, backups[0].Project.ID)
+		}
+	}
+
+	badVersion, _ := json.Marshal(Envelope{Format: ProjectFormat, Version: 2, Compression: CompressionName, Payload: "e30="})
+	if _, err := Parse(badVersion); err == nil {
+		t.Fatal("expected unsupported envelope version error")
+	}
+	badComp, _ := json.Marshal(Envelope{Format: ProjectFormat, Version: 1, Compression: "zlib", Payload: "e30="})
+	if _, err := Parse(badComp); err == nil {
+		t.Fatal("expected unsupported compression error")
+	}
+	badFormat, _ := json.Marshal(Envelope{Format: "unknown", Version: 1, Compression: CompressionName, Payload: "e30="})
+	if _, err := Parse(badFormat); err == nil {
+		t.Fatal("expected unsupported format error")
+	}
+}
+
+func TestPreservedFieldsAndIDRemapping(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	sceneBoundary := 42
+	stateSync := 18
+	wbOrder := 3
+	modelName := "gpt-test"
+	now := models.DateFromMillis(1764374400000)
+
+	payload.ContinuationAnchorPrefixHash = "prefix-sha"
+	payload.SceneBoundaryOffset = &sceneBoundary
+	payload.NarrativeSyncOffset = 99
+	payload.LastBodyAppendRedo = &models.BodyAppendReceipt{ID: "redo-1", Location: 5, Text: "重做", CreatedAt: now}
+	payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
+		SourceHash: "src-hash", InstructionHash: "inst-hash", Start: 120, Stage: 2, Index: 1, Style: "冷峻",
+	}
+	payload.Messages[1].Model = &modelName
+	payload.Messages[1].VariantReasonings = []string{"r0", "r1"}
+	payload.Messages[1].ContextMode = models.MessageContextSummaryOnly
+	payload.Messages[1].PrunedSummary = "精简摘要"
+
+	payload.World.Setting = "废土设定"
+	payload.World.OpenThreads = []models.PlotThread{{ID: "pt1", Title: "伏笔", Obligation: "回收", Status: models.PlotThreadOpen, UpdatedAt: now}}
+	payload.World.ActiveEpistemicGaps = []string{"信息差1"}
+	payload.World.LastStateSyncOffset = &stateSync
+	payload.World.Corpus = []models.CorpusEntry{{ID: "ce1", Title: "短句", Text: "风吹过。", CreatedAt: now}}
+	payload.World.CharacterSummaries = []string{"林见：守夜人"}
+	payload.World.CharacterGroups = []models.CharacterGroup{{ID: "g1", Name: "主角团", Enabled: true}}
+	payload.World.LastRefreshedAt = &now
+	payload.World.RefreshedUpTo = 500
+	payload.World.AnalysisSourceHash = "ash"
+	payload.World.AnalysisSegmentCount = 4
+	payload.World.CompletedAnalysisSegments = []int{0, 1}
+	payload.World.AnalysisSourceCodePointCount = 1000
+	payload.World.AnalysisSegments = []models.CharacterAnalysisSegment{{Index: 0, StartCodePoint: 0, EndCodePoint: 500, ExtractedFields: "{}"}}
+	payload.World.AnalysisMergedDraft = &models.CharacterDraft{Name: "林见"}
+	payload.World.AnalysisMergedCards = []models.CharacterCard{models.NewCharacterCard("林见")}
+	payload.World.AnalysisCharacterBaselineSHA256 = "base-sha"
+	payload.World.AnalysisWorldMaterialSHA256 = "mat-sha"
+	payload.World.AnalysisWorldRefreshComplete = true
+
+	payload.World.Characters[0].DynamicSnapshot = &models.CharacterDynamicSnapshot{
+		Location: "城门", Condition: "警觉", Possessions: []string{"提灯"}, UpdatedAt: now,
+	}
+	payload.World.Characters[0].SnapshotConflicts = []string{"位置冲突"}
+	payload.World.Characters[0].UpdatedAt = now
+	payload.World.WorldbookEntries[0].Order = &wbOrder
+	payload.World.WorldbookEntries[0].UpdatedAt = now
+
+	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")
+	data, err := ExportProjectJSON(project, payload, universe, "Hello.", []models.TranslationSegment{translation}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backups, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := backups[0]
+	if got.Payload.ContinuationAnchorPrefixHash != "prefix-sha" ||
+		got.Payload.SceneBoundaryOffset == nil || *got.Payload.SceneBoundaryOffset != 42 ||
+		got.Payload.NarrativeSyncOffset != 99 ||
+		got.Payload.LastBodyAppendRedo == nil || got.Payload.LastBodyAppendRedo.ID != "redo-1" ||
+		got.Payload.OnlineDistillationCheckpoint == nil || got.Payload.OnlineDistillationCheckpoint.Style != "冷峻" {
+		t.Fatalf("payload fields lost: %+v", got.Payload)
+	}
+	msg := got.Payload.Messages[1]
+	if msg.Model == nil || *msg.Model != "gpt-test" ||
+		len(msg.VariantReasonings) != 2 || msg.VariantReasonings[1] != "r1" ||
+		msg.ContextMode != models.MessageContextSummaryOnly || msg.PrunedSummary != "精简摘要" {
+		t.Fatalf("message fields lost: %+v", msg)
+	}
+	w := got.Payload.World
+	if w.Setting != "废土设定" || len(w.OpenThreads) != 1 || len(w.ActiveEpistemicGaps) != 1 ||
+		w.LastStateSyncOffset == nil || *w.LastStateSyncOffset != 18 ||
+		len(w.Corpus) != 1 || len(w.CharacterSummaries) != 1 || len(w.CharacterGroups) != 1 ||
+		w.LastRefreshedAt == nil || w.RefreshedUpTo != 500 ||
+		w.AnalysisSourceHash != "ash" || w.AnalysisSegmentCount != 4 ||
+		len(w.CompletedAnalysisSegments) != 2 || w.AnalysisSourceCodePointCount != 1000 ||
+		len(w.AnalysisSegments) != 1 || w.AnalysisMergedDraft == nil ||
+		len(w.AnalysisMergedCards) != 1 || w.AnalysisCharacterBaselineSHA256 != "base-sha" ||
+		w.AnalysisWorldMaterialSHA256 != "mat-sha" || !w.AnalysisWorldRefreshComplete {
+		t.Fatalf("world fields lost: %+v", w)
+	}
+	if w.Characters[0].DynamicSnapshot == nil || w.Characters[0].DynamicSnapshot.Location != "城门" ||
+		len(w.Characters[0].SnapshotConflicts) != 1 || w.Characters[0].UpdatedAt.Millis() != now.Millis() {
+		t.Fatalf("character fields lost: %+v", w.Characters[0])
+	}
+	if w.WorldbookEntries[0].Order == nil || *w.WorldbookEntries[0].Order != 3 ||
+		w.WorldbookEntries[0].UpdatedAt.Millis() != now.Millis() {
+		t.Fatalf("worldbook fields lost: %+v", w.WorldbookEntries[0])
+	}
+	if got.Translations[0].Project != got.Project.ID || got.Translations[0].Project == project.ID {
+		t.Fatalf("translation project not remapped: got %q, want %q", got.Translations[0].Project, got.Project.ID)
+	}
+
+	// Top-level characterGroups fallback + empty universe ID generation + formatVersion 0 compatibility.
+	rawMap := map[string]any{
+		"formatVersion": 0,
+		"projects": []any{map[string]any{
+			"projectId": "orig-1",
+			"title":     "兼容书",
+			"snapshot": map[string]any{
+				"characterGroups": []any{map[string]any{"id": "top-g", "name": "顶层分组", "enabled": true}},
+				"world":           map[string]any{},
+			},
+			"universeEntries": []any{map[string]any{"title": "无ID条目", "content": "内容", "enabled": true}},
+		}},
+	}
+	rawBytes, _ := json.Marshal(rawMap)
+	compat, err := Parse(rawBytes)
+	if err != nil {
+		t.Fatalf("formatVersion 0 rejected: %v", err)
+	}
+	if len(compat[0].Payload.World.CharacterGroups) != 1 || compat[0].Payload.World.CharacterGroups[0].ID != "top-g" {
+		t.Fatalf("top-level characterGroups lost: %+v", compat[0].Payload.World.CharacterGroups)
+	}
+	if len(compat[0].UniverseEntries) != 1 || compat[0].UniverseEntries[0].ID == "" {
+		t.Fatalf("universe entry ID not generated: %+v", compat[0].UniverseEntries)
 	}
 }
 

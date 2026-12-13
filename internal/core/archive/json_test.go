@@ -87,7 +87,7 @@ func TestFullJSONStillRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the full JSON did not read back: %v", err)
 	}
-	if len(full.Projects) != 1 || full.ActiveProjectID != project.ID {
+	if len(full.Projects) != 1 || full.ActiveProjectID != full.Projects[0].Project.ID {
 		t.Fatalf("full = %+v", full)
 	}
 	if _, err := Parse(data); err == nil || !strings.Contains(err.Error(), "全量备份") {

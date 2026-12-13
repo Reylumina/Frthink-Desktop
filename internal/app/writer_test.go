@@ -311,3 +311,28 @@ func TestChapterByteOffsetsUseUTF16Locations(t *testing.T) {
 		t.Fatalf("cached offsets = %v", again)
 	}
 }
+
+func TestWriterMoreDisablesClearConversationWhileStreaming(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	s := a.session
+	s.Payload.Messages = []models.ChatMessage{
+		models.NewChatMessage(models.RoleUser, "写一句"),
+	}
+	s.Streaming = true
+	tt.Frame()
+
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("清空聊天记录") {
+		t.Fatalf("more menu missing 清空聊天记录: %q", tt.Texts())
+	}
+	_ = tt.Click("清空聊天记录")
+	tt.Frame()
+	if a.confirmOpen {
+		t.Fatal("清空聊天记录 should be disabled while streaming")
+	}
+}

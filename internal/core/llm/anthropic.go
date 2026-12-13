@@ -331,6 +331,10 @@ func (c *Anthropic) runStream(ctx context.Context, request Request, events chan<
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if ctx.Err() != nil {
+			events <- Event{Type: EventError, Err: normalizeError(ctx.Err())}
+			return
+		}
 		events <- Event{Type: EventError, Err: normalizeError(err)}
 		return
 	}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -91,6 +92,9 @@ type Session struct {
 	windowUnitsVersion     uint64
 
 	saveTimer           *time.Timer
+	writeMu             sync.Mutex
+	saveSeq             uint64
+	draftJournalSeq     uint64
 	translationStop     context.CancelFunc
 	translationRun      int
 	lastSaved           time.Time
@@ -219,7 +223,16 @@ func (s *Session) Sync(a *App) {
 					}},
 					UpdatedAt: s.draftJournalAt.UnixMilli(),
 				}
-				go func() { _ = a.store.SaveDraftJournal(journal) }()
+				seq := s.draftJournalSeq
+				st := a.store
+				go func() {
+					s.writeMu.Lock()
+					defer s.writeMu.Unlock()
+					if seq != s.draftJournalSeq {
+						return
+					}
+					_ = st.SaveDraftJournal(journal)
+				}()
 			}
 		}
 	}
@@ -261,11 +274,18 @@ func (s *Session) SaveNow(a *App) {
 	if s == nil {
 		return
 	}
+	s.stopSaveTimer()
+	s.savePending = false
 	if s.BodyError != "" {
 		a.Error("正文分页读取失败，已停止保存以免覆盖原稿：" + s.BodyError)
 		return
 	}
-	result, errs := writeSave(a.store, s.takeSnapshot())
+	s.saveSeq++
+	s.draftJournalSeq++
+	snapshot := s.takeSnapshot()
+	s.writeMu.Lock()
+	result, errs := writeSave(a.store, snapshot)
+	s.writeMu.Unlock()
 	s.applySave(a, result, errs)
 }
 
@@ -283,13 +303,20 @@ func (s *Session) SaveAsync(a *App) {
 		s.savePending = true
 		return
 	}
+	s.saveSeq++
+	seq := s.saveSeq
+	s.draftJournalSeq++
 	snapshot := s.takeSnapshot()
 	s.saving = true
 	go func() {
+		s.writeMu.Lock()
 		result, errs := writeSave(a.store, snapshot)
+		s.writeMu.Unlock()
 		a.Update(func() {
 			s.saving = false
-			s.applySave(a, result, errs)
+			if seq == s.saveSeq {
+				s.applySave(a, result, errs)
+			}
 			if s.savePending {
 				s.savePending = false
 				s.SaveAsync(a)

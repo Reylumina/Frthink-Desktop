@@ -45,7 +45,8 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 				a.writerMoreOpen = false
 				s.RedoInsert(a)
 			}
-			if item("清空聊天记录") {
+			if clearBtn := textAction(c, "清空聊天记录").FillWidth().Height(28).FontSize(TypeSmallSize).
+				Disabled(s.Streaming); clearBtn.Clicked() {
 				a.writerMoreOpen = false
 				a.askConfirm("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {
 					s.ClearConversation(a)

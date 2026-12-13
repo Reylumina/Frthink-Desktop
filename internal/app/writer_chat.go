@@ -267,13 +267,15 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 		footer := ui.Row(c).Height(24).AlignItems(ui.Center).Gap(Space1).AlignSelf(ui.End)
 		footer.Children(func() {
 			a.messageTokenLine(c, s, message, p)
-			// Keep the footer built while this row's menu is open: the pointer
-			// moves to the menu, the row stops being hovered, and a trigger
-			// that unmounts takes the open menu with it.
-			if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin() && a.overflowMenuKey != "msg:"+message.ID) {
+			if s.Streaming || a.chatSelection {
 				return
 			}
-			a.messageIconButton(c, iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+			active := row.Hovered() || row.FocusWithin() || a.overflowMenuKey == "msg:"+message.ID
+			if active {
+				a.messageIconButton(c, iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+			}
+			// Keep the compact overflow trigger mounted so keyboard Tab navigation
+			// can reach user message actions without cluttering the resting layout.
 			a.userActionsMenu(c, s, message)
 		})
 	})

@@ -116,11 +116,14 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 		started := time.Now()
 		raw, err := client.Complete(ctx, request)
 		a.Update(func() {
+			if a.rulesRun == run {
+				a.rulesUpdating = false
+				a.rulesStop = nil
+			}
 			if a.session != s || a.rulesRun != run {
+				a.Invalidate()
 				return
 			}
-			a.rulesUpdating = false
-			a.rulesStop = nil
 			if err != nil {
 				if ctx.Err() == context.Canceled {
 					a.rulesStatus = "已停止归纳"

@@ -73,7 +73,12 @@ func (a *App) chatProvider() *models.ProviderSetting {
 // ensureChatModels asks the active service for its model list once. The panel
 // opens instantly with what is known and fills in as the answer arrives.
 func (a *App) ensureChatModels() {
-	a.ensureChatModelsFor(a.chatProvider())
+	provider := a.chatProvider()
+	if provider == nil {
+		return
+	}
+	delete(a.chatModelErr, provider.ID)
+	a.ensureChatModelsFor(provider)
 }
 
 func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
@@ -95,7 +100,7 @@ func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
 	if a.chatModelBusy[provider.ID] {
 		return
 	}
-	if _, failed := a.chatModelErr[provider.ID]; failed {
+	if a.chatModelErr[provider.ID] != "" {
 		return
 	}
 	a.chatModelBusy[provider.ID] = true
@@ -107,6 +112,7 @@ func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
 			if err != nil {
 				a.chatModelErr[id] = err.Error()
 			} else {
+				delete(a.chatModelErr, id)
 				a.chatModelOptions[id] = names
 			}
 			a.Invalidate()
@@ -307,7 +313,21 @@ func (a *App) thinkingRow(c *ui.Context, provider *models.ProviderSetting, p pal
 	}
 	current := provider.EffectiveThinkingLevel()
 	index := max(slices.Index(levels, current), 0)
-	thinking := current != models.ThinkingOff
+	shown := levels[index]
+	thinking := shown != models.ThinkingOff
+	if len(levels) == 1 {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Height(24).Children(func() {
+			ui.Text(c, "思考").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
+			ui.Spacer(c).Grow(1)
+			color, weight := p.InkMuted, 400
+			if thinking {
+				color, weight = p.Ink, 500
+			}
+			ui.Text(c, shown.DisplayName()).FontSize(TypeMicroSize).FontWeight(weight).
+				TextColor(color).TextAlign(ui.End)
+		})
+		return
+	}
 	value := float64(index)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
 		ui.Text(c, "思考").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
@@ -316,7 +336,7 @@ func (a *App) thinkingRow(c *ui.Context, provider *models.ProviderSetting, p pal
 		if thinking {
 			color, weight = p.Ink, 500
 		}
-		ui.Text(c, current.DisplayName()).FontSize(TypeMicroSize).FontWeight(weight).
+		ui.Text(c, shown.DisplayName()).FontSize(TypeMicroSize).FontWeight(weight).
 			TextColor(color).Width(52).TextAlign(ui.End)
 	})
 	next := int(value + 0.5)
@@ -370,7 +390,7 @@ func (a *App) temperatureRow(c *ui.Context, provider *models.ProviderSetting, p 
 	value := provider.Temperature
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
 		ui.Text(c, "温度").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
-		panelSlider(c, &value, 0, 1.5).Step(0.05).Grow(1)
+		panelSlider(c, &value, 0, 2).Step(0.05).Grow(1)
 		ui.Text(c, fmt.Sprintf("%.2f", value)).FontSize(TypeMicroSize).TextColor(p.InkMuted).
 			Width(40).TextAlign(ui.End).FontFeatures("tnum")
 	})

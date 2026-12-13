@@ -123,7 +123,10 @@ func doJSONRequest(client *http.Client, req *http.Request) ([]byte, error) {
 		return nil, normalizeError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, normalizeError(err)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
 	}

@@ -39,3 +39,21 @@ func TestAppearanceTabShowsManuscriptPreview(t *testing.T) {
 		}
 	}
 }
+
+func TestReaderTextWidthUsesReaderFontSize(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("字号宽度测试")
+
+	var smallW, largeW float32
+	measure := ui.NewTester(func(c *ui.Context) {
+		a.settings.BodyFontSize = 16
+		a.settings.ReaderDisplayFontSize = 14
+		smallW = a.readerTextWidth(c, false)
+		a.settings.ReaderDisplayFontSize = 24
+		largeW = a.readerTextWidth(c, false)
+	}, 1400, 900)
+	measure.Frame()
+	if largeW <= smallW {
+		t.Fatalf("readerTextWidth did not follow ReaderDisplayFontSize: small=%.1f large=%.1f", smallW, largeW)
+	}
+}

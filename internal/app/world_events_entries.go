@@ -45,10 +45,14 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 				event := &world.Events[a.worldEvent]
 				moduleCard(c, moduleHead{Title: event.Title, Actions: func() {
 					if dangerAction(c, "删除事件").Clicked() {
+						id := event.ID
 						a.confirmDelete("删除事件「"+event.Title+"」？", func() {
-							world.Events = append(world.Events[:a.worldEvent], world.Events[a.worldEvent+1:]...)
-							a.worldEvent = 0
-							s.scheduleSave(a)
+							var removed bool
+							world.Events, removed = removeByID(world.Events, id, func(e models.EventCard) string { return e.ID })
+							if removed {
+								a.worldEvent = 0
+								s.scheduleSave(a)
+							}
 						})
 					}
 				}}, func() {
@@ -131,10 +135,14 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 				}
 				moduleCard(c, moduleHead{Title: entry.Title, Actions: func() {
 					if dangerAction(c, "删除条目").Clicked() {
+						id := entry.ID
 						a.confirmDelete("删除条目「"+entry.Title+"」？", func() {
-							world.WorldbookEntries = append(world.WorldbookEntries[:a.worldWorldbook], world.WorldbookEntries[a.worldWorldbook+1:]...)
-							a.worldWorldbook = 0
-							s.scheduleSave(a)
+							var removed bool
+							world.WorldbookEntries, removed = removeByID(world.WorldbookEntries, id, func(e models.WorldbookEntry) string { return e.ID })
+							if removed {
+								a.worldWorldbook = 0
+								s.scheduleSave(a)
+							}
 						})
 					}
 				}}, func() {

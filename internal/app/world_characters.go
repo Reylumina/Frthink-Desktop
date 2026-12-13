@@ -118,10 +118,14 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 						a.saveCharacterToLibrary(*card)
 					}
 					if dangerAction(c, "删除人物").Clicked() {
+						id := card.ID
 						a.confirmDelete("删除人物「"+card.Name+"」？", func() {
-							world.Characters = append(world.Characters[:a.worldCharacter], world.Characters[a.worldCharacter+1:]...)
-							a.worldCharacter = 0
-							s.scheduleSave(a)
+							var removed bool
+							world.Characters, removed = removeByID(world.Characters, id, func(c models.CharacterCard) string { return c.ID })
+							if removed {
+								a.worldCharacter = 0
+								s.scheduleSave(a)
+							}
 						})
 					}
 				}}, func() {
@@ -181,6 +185,17 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 	})
 	a.worldGroupDialog(c, s)
 	a.charLibraryDialog(c, s)
+}
+
+// removeByID deletes the first element whose id matches target, returning the
+// updated slice and whether an element was removed.
+func removeByID[T any](items []T, target string, idOf func(T) string) ([]T, bool) {
+	for i := range items {
+		if idOf(items[i]) == target {
+			return append(items[:i], items[i+1:]...), true
+		}
+	}
+	return items, false
 }
 
 func (a *App) saveCharacterToLibrary(card models.CharacterCard) {

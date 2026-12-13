@@ -89,7 +89,7 @@ func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser,
 		pending:  make(map[string]*responsesToolEntry),
 	}
 	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 
 	for scanner.Scan() {
 		if ctx.Err() != nil {
