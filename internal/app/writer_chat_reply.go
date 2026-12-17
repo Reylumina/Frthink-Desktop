@@ -191,7 +191,7 @@ func (a *App) reasoningTrigger(c *ui.Context, message *models.ChatMessage, p pal
 	}
 }
 
-// reasoningPanel is the opened thinking, drawn above the reply in a quiet
+// reasoningPanel is the opened thinking, drawn below the reply in a quiet
 // left-accented card with a smooth spring enter/exit transition.
 func (a *App) reasoningPanel(c *ui.Context, _ ui.Element, message *models.ChatMessage, p palette) {
 	reasoning := strings.TrimSpace(message.Reasoning())
