@@ -259,9 +259,10 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 			Radius(RadiusSheet).Padding(Space2, Space3)
 		bubble.Children(func() {
 			bodySize := max(float32(TypeCaptionSize), a.writerBodyFontSize()-1)
-			bodyLine := a.writerProseLineHeight() - 1
-			ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-				for _, paragraph := range splitProseParagraphs(message.Content()) {
+			bodyLine := a.writerProseLineHeight()
+			gap := max(float32(Space1), float32(a.settings.ParagraphGap))
+			ui.Column(c).FillWidth().Gap(gap).Children(func() {
+				for _, paragraph := range splitUserBubbleParagraphs(message.Content()) {
 					ui.Text(c, paragraph).Font(a.uiFontFamily()).FontSize(bodySize).
 						LineHeight(bodyLine).TextColor(p.Ink)
 				}
@@ -285,6 +286,22 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 		})
 	})
 	return row
+}
+
+// splitUserBubbleParagraphs splits user instructions on newlines so single-Return
+// paragraphs still receive paragraph spacing inside the bubble.
+func splitUserBubbleParagraphs(text string) []string {
+	raw := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(raw))
+	for _, line := range raw {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 && strings.TrimSpace(text) != "" {
+		out = append(out, strings.TrimSpace(text))
+	}
+	return out
 }
 
 // splitProseParagraphs cuts prose at blank lines and drops the edges, so the
