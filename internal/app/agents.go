@@ -352,8 +352,8 @@ func (a *App) agentTaskStrip(c *ui.Context, s *Session) {
 		phaseColor = p.Danger
 	}
 	ui.Column(c).Key("agent-task").FillWidth().Gap(Space1).Children(func() {
-		ui.Row(c).Key("agent-task-strip").FillWidth().Padding(Space2, Space3).Gap(Space2).
-			Radius(RadiusControl).Background(p.Sheet).Border(1, p.Rule).
+		kit.ApplySurfaceBevel(ui.Row(c).Key("agent-task-strip").FillWidth().Padding(Space2, Space3).Gap(Space2).
+			Radius(RadiusControl).Background(p.Sheet), p, c.Theme().Dark).
 			AlignItems(ui.Center).Transition(motionCollapse).Children(func() {
 			ui.Icon(c, iconSpark).Size(14, 14).TextColor(phaseColor)
 			if s.AgentTask.Phase != "" {

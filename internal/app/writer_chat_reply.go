@@ -24,14 +24,9 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 	open := a.chatReplyOpen[message.ID] || streaming
 	row := ui.Column(c).Padding(Space2, 0, Space2, 0)
 	row.Children(func() {
-		// Editorial prose column directly on the paper substrate with a quiet
-		// left accent rule instead of a heavy boxed card around every reply.
-		ruleColor := p.Accent.Alpha(0.28)
-		if streaming {
-			ruleColor = p.Accent.Alpha(0.75)
-		}
-		cardCol := ui.Column(c).FillWidth().Padding(Space2, 0, Space2, Space4).Gap(Space2).
-			BorderWidth(0, 0, 0, 2).BorderColor(ruleColor).Transition(motionSurface)
+		// Prose sits directly on the paper substrate: no box and no side rule, so
+		// the only filled shape in the transcript is the author's own bubble.
+		cardCol := ui.Column(c).FillWidth().Padding(Space1, 0).Gap(Space1).Transition(motionSurface)
 		cardCol.Children(func() {
 			// Identity line + optional thinking disclosure sit above the prose so the
 			// reply has a clear visual anchor and reasoning leads into the answer.
@@ -50,7 +45,6 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 						toggle.Scale(0.97, 0.97)
 					}
 					toggle.Children(func() {
-						ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.Accent)
 						ui.Text(c, "码字机").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted).MaxLines(1).Shrink(0)
 						rotation := float32(0)
 						if open {
@@ -64,7 +58,6 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 					}
 					a.reasoningTrigger(c, message, p)
 				})
-				a.reasoningPanel(c, cardCol, message, p)
 				if open {
 					ui.Column(c).Key("reply-body:" + message.ID).FillWidth().Shrink(0).
 						Transition(motionCollapse).Children(func() {
@@ -85,8 +78,9 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 						LineHeight(a.writerProseLineHeight()).TextColor(p.InkMuted).
 						FillWidth().MaxLines(1)
 				}
+				a.reasoningPanel(c, cardCol, message, p)
 			})
-			footer := ui.Row(c).Height(28).AlignItems(ui.Center).Gap(Space2)
+			footer := ui.Row(c).Height(24).AlignItems(ui.Center).Gap(Space2)
 			footer.Children(func() {
 				if message.ContextModeValue() == models.MessageContextSummaryOnly {
 					ui.Text(c, "仅发摘要").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
@@ -176,21 +170,20 @@ func (a *App) reasoningTrigger(c *ui.Context, message *models.ChatMessage, p pal
 		a.chatThinkingOpen = map[string]bool{}
 	}
 	open := a.chatThinkingOpen[message.ID]
-	trigger := clickableBase(c).Label("思考过程").Height(ControlHeightSmall).Padding(0, Space1).
+	trigger := clickableBase(c).Label("思考过程").Height(ControlHeightSmall).Padding(0, Space2).
 		Radius(RadiusTight).Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionHover)
-	if trigger.Hovered() {
+	if open {
+		trigger.Background(p.Hover)
+	} else if trigger.Hovered() {
 		trigger.Background(p.Hover)
 	}
 	trigger.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(Space1).Children(func() {
-			rotation := float32(0)
-			if open {
-				rotation = 90
-			}
-			ui.Icon(c, iconChevronRight).Size(10, 10).Rotate(rotation).TextColor(p.InkTertiary)
-			ui.Text(c, "思考过程").FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
-				TextColor(p.InkMuted)
-		})
+		labelColor := p.InkTertiary
+		if open || trigger.Hovered() {
+			labelColor = p.InkMuted
+		}
+		ui.Text(c, "思考过程").FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
+			TextColor(labelColor)
 	})
 	if trigger.Clicked() {
 		a.chatThinkingOpen[message.ID] = !open
@@ -205,8 +198,8 @@ func (a *App) reasoningPanel(c *ui.Context, _ ui.Element, message *models.ChatMe
 	if reasoning == "" || !a.chatThinkingOpen[message.ID] {
 		return
 	}
-	ui.Row(c).Key("reply-thinking:"+message.ID).FillWidth().Padding(Space3).Gap(Space3).
-		Radius(RadiusControl).Background(p.Field).Border(1, p.Rule).
+	ui.Row(c).Key("reply-thinking:" + message.ID).FillWidth().Padding(Space3).Gap(Space3).
+		Radius(RadiusControl).Background(p.Field).
 		AlignItems(ui.Stretch).Transition(motionSurface).
 		Children(func() {
 			ui.Box(c).Width(2).FillHeight().Radius(RadiusPill).Background(p.Accent.Alpha(0.55))

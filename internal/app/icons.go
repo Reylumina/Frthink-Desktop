@@ -14,8 +14,8 @@ func icon(shapes string) *ui.SVG {
 
 var (
 	iconBook         = icon(`<path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h12.5v16H7a2.5 2.5 0 0 0-2.5 2.5z"/><path d="M4.5 5.5v16M8.5 7.5h7M8.5 11.5h5"/>`)
-	iconBookBand     = icon(`<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 3.5v17M13 8h3"/>`)
 	iconBookPages    = icon(`<path d="M5 6a2.5 2.5 0 0 1 2.5-2.5H19v15H7.5A2.5 2.5 0 0 0 5 21z"/><path d="M5 6v15M9 8h6.5M9 11.5h6.5M9 15h4"/>`)
+	iconCoverBook    = icon(`<rect x="5" y="3.5" width="14" height="17" rx="3"/><path d="M9 8.5h6M9 12h6M9 15.5h3.5"/>`)
 	iconBookShelf    = icon(`<path d="M3 20h18"/><rect x="4.5" y="5" width="3.5" height="15" rx="0.8"/><rect x="9.5" y="7" width="3.5" height="13" rx="0.8"/><path d="m14.8 6.4 3.4-.9 2.3 13.7-3.4.8z"/>`)
 	iconPen          = icon(`<path d="M16.8 3.8a2.1 2.1 0 0 1 3 3L8.2 18.4 4 19.6l1.2-4.2z"/><path d="m14.5 6.1 3.4 3.4M12 20h8"/>`)
 	iconRead         = icon(`<path d="M2.5 6a2.5 2.5 0 0 1 2.5-2.5h4.5A2.5 2.5 0 0 1 12 6v14.5a2 2 0 0 0-2-2H4.5a2 2 0 0 1-2-2z"/><path d="M21.5 6A2.5 2.5 0 0 0 19 3.5h-4.5A2.5 2.5 0 0 0 12 6v14.5a2 2 0 0 1 2-2h5.5a2 2 0 0 0 2-2z"/>`)

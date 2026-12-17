@@ -127,12 +127,16 @@ func (a *App) themeRow(c *ui.Context) {
 		return
 	}
 	if name := themeNameFromLabel(choice); name != "" {
-		a.settings.ThemeName = string(name)
-		a.scheduleSettingsSave()
-		if a.window != nil {
-			a.ApplyTheme()
-			a.Invalidate()
-		}
+		a.selectThemeName(name)
+	}
+}
+
+func (a *App) selectThemeName(name design.ThemeName) {
+	a.settings.ThemeName = string(name)
+	a.scheduleSettingsSave()
+	if a.window != nil {
+		a.ApplyTheme()
+		a.Invalidate()
 	}
 }
 
@@ -211,12 +215,7 @@ func (a *App) themeSwatchStrip(c *ui.Context) {
 				ui.Text(c, design.ThemeLabel(name)).FontSize(TypeCaptionSize).FontWeight(weight).TextColor(color)
 			})
 			if pill.Clicked() && !selected {
-				a.settings.ThemeName = string(name)
-				a.scheduleSettingsSave()
-				if a.window != nil {
-					a.ApplyTheme()
-					a.Invalidate()
-				}
+				a.selectThemeName(name)
 			}
 		}
 	})

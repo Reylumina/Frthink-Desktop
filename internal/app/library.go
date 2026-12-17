@@ -229,11 +229,9 @@ func filterShelfProjects(projects []models.Project, query string) []models.Proje
 // shelfHeroCard highlights the most recently edited book at the top of the
 // shelf with its synopsis, stats, and primary Continue action.
 func (a *App) shelfHeroCard(c *ui.Context, project models.Project, p palette) {
-	hero := ui.Row(c).FillWidth().Shrink(0).Padding(Space6).Gap(Space6).
+	hero := kit.ApplySurfaceBevel(ui.Row(c).FillWidth().Shrink(0).Padding(Space6).Gap(Space6).
 		Radius(RadiusSheet).Background(p.Sheet).
-		Border(1, p.Rule.Alpha(0.75)).
-		InsetShadow(0, 1, 0, 0, p.Rim).
-		AlignItems(ui.Center)
+		AlignItems(ui.Center), p, c.Theme().Dark)
 	if !c.Theme().Dark {
 		_, _, shadow := elevation(p, 1)
 		hero.Shadow(0, 4, 18, 0, shadow.Alpha(0.55))
@@ -267,20 +265,12 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 	t := c.Theme()
 	p := deskPalette(t)
 	card := clickableBase(c).Key(project.ID).Label(project.Title).Width(shelfCardWidth).
-		Padding(Space3).Gap(Space3).Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).
-		InsetShadow(0, 1, 0, 0, p.Rim).Transition(motionSurface)
-	if !t.Dark {
-		dy, blur, shadow := elevation(p, 1)
-		card.Shadow(0, dy, blur, 0, shadow)
-	}
+		Padding(Space2).Gap(Space2).Radius(RadiusSheet).Background(ui.Transparent).
+		Transition(motionSurface)
 	a.libraryContextMenu(card, project)
 	hovered := card.Hovered()
 	if hovered {
-		card.BorderColor(p.Edge)
-		if !t.Dark {
-			dy2, blur2, shadow2 := elevation(p, 2)
-			card.Shadow(0, dy2, blur2, 0, shadow2)
-		}
+		card.Background(p.Hover)
 	}
 	if card.Pressed() {
 		card.Scale(0.98, 0.98)
@@ -290,7 +280,7 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 		// direction, so a 144-DIP cover left the title a sliver beside it.
 		ui.Column(c).FillWidth().Gap(Space2).AlignItems(ui.Start).Children(func() {
 			ui.Box(c).Width(shelfCoverWidth).Height(shelfCoverHeight).Children(func() {
-				a.bookCoverWithCaption(c, project, shelfCoverWidth, shelfCoverHeight, false)
+				a.bookCover(c, project, shelfCoverWidth, shelfCoverHeight)
 				if hovered {
 					ui.Box(c).Absolute().Right(Space2).Bottom(Space2).
 						Padding(2, Space2).Radius(RadiusPill).Background(p.Sheet.Alpha(0.92)).
@@ -300,8 +290,7 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 				}
 			})
 			ui.Column(c).Width(shelfCoverWidth).Gap(Space1).Children(func() {
-				ui.Text(c, project.Title).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
-					FontWeight(600).TextColor(p.Ink).MaxLines(2)
+				// The title is printed on the cover, so only the size and date sit here.
 				ui.Text(c, cardMeta(project)).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
 					TextColor(p.InkTertiary).MaxLines(1).FontFeatures("tnum")
 			})
@@ -380,65 +369,80 @@ func (a *App) libraryEmpty(c *ui.Context) {
 	})
 }
 
+// bookCover draws a book's cover as a rounded rectangle: its image when it has
+// one, otherwise the gradient with one default book mark and the title under it.
+// Tiles under 64 DIP are too small for text and carry the mark alone.
 func (a *App) bookCover(c *ui.Context, project models.Project, width, height float32) {
-	a.bookCoverWithCaption(c, project, width, height, true)
-}
-
-// bookCoverWithCaption draws the cover, with the title written across its foot
-// only where nothing else shows the title. A shelf card puts the title beneath
-// the cover, so the same words twice on one card read as a mistake.
-func (a *App) bookCoverWithCaption(c *ui.Context, project models.Project, width, height float32, caption bool) {
+	radius := float32(10)
+	if width < 64 {
+		radius = 6
+	}
 	if project.CoverImagePayload != nil {
 		if source := a.coverImage(*project.CoverImagePayload); source != nil {
-			ui.Image(c, source).Size(width, height).Fit(ui.Cover).Radius(2, 8, 8, 2)
+			ui.Image(c, source).Size(width, height).Fit(ui.Cover).Radius(radius)
 			return
 		}
 	}
-	from, to := design.CoverGradient(project.ID)
-	spine := max(4, width*0.06)
-	ui.Box(c).Width(width).Height(height).Radius(2, 8, 8, 2).Gradient(to, from, 155).
-		Border(1, design.CoverEdge).InsetShadow(0, 1, 0, 0, design.CoverEdge).Clip().Children(func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(spine).Background(design.CoverSpine)
-		ui.Box(c).Absolute().Left(spine).Top(0).Bottom(0).Width(1).Background(design.CoverCrease)
-		ui.Column(c).Fill().Padding(Space2, Space2).Justify(ui.SpaceBetween).Children(func() {
-			mark := min(float32(40), max(float32(18), width*0.30))
-			ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
-				if width >= 96 {
-					badge := mark * 1.65
-					ui.Box(c).Size(badge, badge).Radius(RadiusPill).
-						Background(design.CoverSpine).Border(1, design.CoverEdge).Center().Children(func() {
-						ui.Icon(c, shelfCoverMark(project.ID)).Size(mark, mark).TextColor(design.CoverInk)
-					})
-				} else {
-					ui.Icon(c, shelfCoverMark(project.ID)).Size(mark, mark).TextColor(design.CoverInk)
-				}
+	p := deskPalette(c.Theme())
+	top, bottom, ink, edge := design.CoverStyle(p, design.CoverHue(project.ID, a.projectIDs()))
+	cover := ui.Box(c).Width(width).Height(height).Radius(radius).
+		LinearGradient(ui.LinearGradient{
+			Angle: 155,
+			Oklab: true,
+			Stops: []ui.GradientStop{
+				{Color: top, At: 0},
+				{Color: top.Mix(bottom, 0.45), At: 0.5},
+				{Color: bottom, At: 1},
+			},
+		}).
+		BorderWidth(1).
+		BorderLinearGradient(ui.LinearGradient{
+			Angle: 180,
+			Oklab: true,
+			Stops: []ui.GradientStop{
+				{Color: ink.Alpha(0.22), At: 0},
+				{Color: edge, At: 0.5},
+				{Color: edge.Mix(p.Shell, 0.4), At: 1},
+			},
+		}).
+		Clip()
+	cover.Children(func() {
+		if width >= 64 {
+			// Soft upper-left paper sheen using Oklab radial gradient.
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
+				RadialGradient(ui.RadialGradient{
+					Center: ui.Point{X: 0.25, Y: 0.2},
+					Oklab:  true,
+					Stops: []ui.GradientStop{
+						{Color: ui.RGBA(255, 255, 255, 0.10), At: 0},
+						{Color: ui.Transparent, At: 1},
+					},
+				})
+		}
+		if width < 64 {
+			mark := width * 0.62
+			ui.Box(c).Fill().Center().Children(func() {
+				ui.Icon(c, iconCoverBook).Size(mark, mark).TextColor(ink)
 			})
-			if caption {
-				ui.Text(c, coverCaption(project.Title)).FontSize(TypeCaptionSize).
-					TextColor(design.CoverInkMuted).MaxLines(1)
-			}
+			return
+		}
+		mark := min(float32(40), width*0.3)
+		ui.Column(c).Fill().Padding(Space3).Gap(Space3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Icon(c, iconCoverBook).Size(mark, mark).TextColor(ink)
+			ui.Text(c, strings.TrimSpace(project.Title)).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
+				FontWeight(600).TextColor(ink).TextAlign(ui.Center).MaxLines(3).FillWidth()
 		})
 	})
 }
 
-// shelfCoverMarks are the marks a cover without an image can carry: four closed-book
-// coverThumbnails are rendered in a single stroke weight per book.
-// same reason, since a title's first character is the same glyph for every book that
-// shares a first word and says nothing about the one behind it.
-var shelfCoverMarks = []*ui.SVG{iconBook, iconBookBand, iconBookPages, iconBookShelf}
-
-func shelfCoverMark(seed string) *ui.SVG {
-	return shelfCoverMarks[design.CoverMark(seed)%len(shelfCoverMarks)]
-}
-
-func coverCaption(title string) string {
-	runes := []rune(strings.TrimSpace(title))
-	if len(runes) <= 8 {
-		return title
-	}
-	return string(runes[:8])
-}
-
 func (a *App) libraryWidth(c *ui.Context) float32 {
 	return a.contentWidth(c)
+}
+
+func (a *App) projectIDs() []string {
+	ids := make([]string, 0, len(a.projects))
+	for _, project := range a.projects {
+		ids = append(ids, project.ID)
+	}
+	return ids
 }

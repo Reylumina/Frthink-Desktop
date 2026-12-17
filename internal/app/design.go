@@ -513,12 +513,23 @@ func libraryRow(c *ui.Context, entry libraryEntry) ui.Element {
 func stylePopover(c *ui.Context, panel ui.Element, width, padding float32) ui.Element {
 	p := deskPalette(c.Theme())
 	dy, blur, shadow := elevation(p, 2)
-	return panel.Width(width).Padding(padding).
-		Background(p.Sheet).
-		Border(1, p.Edge).Radius(RadiusSheet).
-		InsetShadow(0, 1, 0, 0, p.Rim).
+	return kit.ApplySurfaceBevel(panel.Width(width).Padding(padding).
+		Background(p.Sheet).Radius(RadiusSheet).
 		Shadow(0, dy, blur, 0, shadow).
-		Transition(motionOverlay)
+		Transition(motionOverlay), p, c.Theme().Dark)
+}
+
+// railSelectionPill paints the active selection pill shared by the main sidebar
+// and settings rail so both rails share one surface treatment in light and dark mode.
+func railSelectionPill(c *ui.Context, key string, p palette, dark bool) {
+	pill := ui.Box(c).Key(key).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(RadiusControl).
+		IgnoreInput(true).
+		Background(p.Sheet).
+		InsetShadow(0, 1, 0, 0, p.Rim)
+	if !dark {
+		_, _, shadow := elevation(p, 1)
+		pill.Border(1, p.Rule.Alpha(0.65)).Shadow(0, 1, 4, 0, shadow.Alpha(0.45))
+	}
 }
 
 // applyDefaultTheme resolves a settings document that names no palette family
@@ -528,4 +539,12 @@ func (a *App) applyDefaultTheme() {
 		return
 	}
 	a.settings.ThemeName = string(design.ThemeEditorial)
+}
+
+// ThemeName returns the active palette family name.
+func (a *App) ThemeName() design.ThemeName {
+	if design.KnownTheme(a.settings.ThemeName) {
+		return design.ThemeName(a.settings.ThemeName)
+	}
+	return design.ThemeEditorial
 }

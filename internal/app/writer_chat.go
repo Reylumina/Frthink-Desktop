@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 // The 码字机 dock is the co-writer side of the writing desk. It sits under the
@@ -76,6 +77,7 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 					}
 				}).Scrollbars(false).Grow(1).Padding(chatTranscriptTopInset, 0, Space2, 0).
 					TrackScroll(&s.ChatScroll)
+				kit.ApplyTopScrollFade(list, 0.03)
 				// A short conversation sits in the middle of the pane. Pinning two
 				// turns to the bottom edge left most of a desktop window blank above
 				// them, and top-aligning left the same blank below; centered reads as
@@ -115,11 +117,13 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 	_, _, shadow := elevation(p, 2)
 	ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).Padding(Space2, 0, Space5, 0).Children(func() {
 		ui.Spacer(c).Width(chatRailWidth + Space1)
-		well := ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).Border(1, p.Rule.Alpha(0.75)).
-			Radius(RadiusWindow).InsetShadow(0, 1, 0, 0, p.Rim).Shadow(0, 8, 28, 0, shadow.Alpha(0.65)).
+		well := ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).
+			Radius(RadiusWindow).Shadow(0, 8, 28, 0, shadow.Alpha(0.65)).
 			Transition(motionSurface)
 		if s.Streaming {
-			well.BorderColor(p.Accent.Alpha(0.48)).Shadow(0, 8, 28, 0, p.Accent.Alpha(0.18))
+			well.Border(1, p.Accent.Alpha(0.48)).Shadow(0, 8, 28, 0, p.Accent.Alpha(0.18))
+		} else {
+			kit.ApplySurfaceBevel(well, p, c.Theme().Dark)
 		}
 		well.Children(func() {
 			ui.Column(c).FillWidth().Padding(Space3, Space5, Space3, Space5).Gap(Space2).Children(func() {
@@ -247,14 +251,15 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 	p := deskPalette(c.Theme())
 	row := ui.Column(c).Padding(Space5, 0, Space1, 0).Gap(Space1)
 	row.Children(func() {
-		// Borderless soft-tinted matte slab with generous padding, 18 pt radius,
-		// and unified body typography so multi-paragraph prompts breathe cleanly.
+		// Borderless soft-tinted matte slab, 18 pt radius, and unified body
+		// typography so multi-paragraph prompts breathe cleanly. The padding is
+		// 8/12: the prose line height already supplies the vertical air.
 		bubble := ui.Column(c).MaxWidth(a.chatBubbleWidth(c)).AlignSelf(ui.End).
-			Background(p.Field.Mix(p.Accent, 0.07)).
-			Radius(RadiusSheet).Padding(Space4, Space5)
+			Background(p.Sheet.Mix(p.Accent, 0.08)).
+			Radius(RadiusSheet).Padding(Space2, Space3)
 		bubble.Children(func() {
-			bodySize := a.writerBodyFontSize()
-			bodyLine := a.writerProseLineHeight()
+			bodySize := max(float32(TypeCaptionSize), a.writerBodyFontSize()-1)
+			bodyLine := a.writerProseLineHeight() - 1
 			ui.Column(c).FillWidth().Gap(Space3).Children(func() {
 				for _, paragraph := range splitProseParagraphs(message.Content()) {
 					ui.Text(c, paragraph).Font(a.uiFontFamily()).FontSize(bodySize).

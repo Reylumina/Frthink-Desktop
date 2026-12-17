@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"frthink/internal/app"
 	"frthink/internal/core/store"
+	"frthink/internal/design"
 	"frthink/internal/version"
 )
 
@@ -131,6 +133,9 @@ func main() {
 		if icon, err := ui.DecodeImage(appIconPNG); err == nil {
 			application.SetIcon(icon)
 		}
+		themeName := application.ThemeName()
+		lightShell := design.PaletteFor(themeName, false).Shell
+		darkShell := design.PaletteFor(themeName, true).Shell
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:           version.AppName,
 			Position:        &mygo.Point{X: bounds.X, Y: bounds.Y},
@@ -141,7 +146,7 @@ func main() {
 			StateKey:        "main",
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			Vibrancy:        mygo.VibrancyGlass,
-			BackgroundColor: "light-dark(#E5DAC8, #140F0C)",
+			BackgroundColor: fmt.Sprintf("light-dark(#%02X%02X%02X, #%02X%02X%02X)", lightShell.R, lightShell.G, lightShell.B, darkShell.R, darkShell.G, darkShell.B),
 			Content:         ui.View(application.View),
 		})
 		if err := win.SetIcon(appIconPNG); err != nil {

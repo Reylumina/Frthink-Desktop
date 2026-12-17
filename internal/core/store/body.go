@@ -289,7 +289,7 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(fromPage)
+		data, err := readFileRetry(fromPage)
 		if err != nil {
 			return err
 		}
@@ -305,7 +305,7 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(fromMeta)
+	data, err := readFileRetry(fromMeta)
 	if err != nil {
 		return err
 	}

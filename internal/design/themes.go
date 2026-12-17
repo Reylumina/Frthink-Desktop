@@ -99,16 +99,18 @@ func (s seeds) palette() Palette {
 		OnInverse: paper,
 	}
 	if s.dark {
-		p.Rule = ink.Alpha(0.08)
-		p.RuleStrong = ink.Alpha(0.14)
-		p.Edge = ink.Alpha(0.12)
-		p.Scrollbar = paper.Alpha(0.22)
+		// Keep each theme's tinted rule/edge instead of replacing them with neutral
+		// white alphas, and keep Field recessed below Paper (Shell < Field < Paper < Sheet)
+		// so the physical desk -> folio -> raised card -> recessed well hierarchy
+		// matches light mode.
+		p.Field = paper.Mix(shellColor, 0.45)
+		p.Scrollbar = ink.Alpha(0.16)
 		p.ShadowFaint = ui.RGBA(0, 0, 0, 0.24)
 		p.ShadowRaised = ui.RGBA(0, 0, 0, 0.36)
 		p.ShadowOverlay = ui.RGBA(0, 0, 0, 0.50)
 		p.ShadowControl = ui.RGBA(0, 0, 0, 0.30)
 		p.Scrim = ui.RGBA(0, 0, 0, 0.55)
-		p.Rim = ink.Alpha(0.08)
+		p.Rim = ink.Alpha(0.04)
 		return p
 	}
 	p.ShadowFaint = ui.RGBA(0, 0, 0, 0.03)
@@ -132,13 +134,13 @@ var families = map[ThemeName][2]seeds{
 		chartIn: "#2352E0", chartOut: "#2F8F6B", chartContext: "#B4761F",
 	}, {
 		dark:  true,
-		shell: "#080A0D",
-		paper: "#111419", sheet: "#191E26", field: "#212731",
-		rule: "#28303B", ink: "#F2F5F9",
-		inkMuted: "#9AA5B4", inkTert: "#707C8C",
-		accent: "#7CA4FF", accentHover: "#92B4FF", accentPressed: "#658FF0", onAccent: "#0A1018",
-		danger: "#FF7A70", warning: "#E0B25C", success: "#5FC79C",
-		chartIn: "#7CA4FF", chartOut: "#5FC79C", chartContext: "#DFAE6A",
+		shell: "#0E1014",
+		paper: "#14171D", sheet: "#1D212A", field: "#111419",
+		rule: "#282E39", ink: "#F1F4F8",
+		inkMuted: "#9BA4B3", inkTert: "#6E7786",
+		accent: "#78A0F5", accentHover: "#8EB0F8", accentPressed: "#628CE6", onAccent: "#0A1018",
+		danger: "#E06B62", warning: "#D4A652", success: "#4EB589",
+		chartIn: "#6C94F5", chartOut: "#4EB589", chartContext: "#D4A652",
 	}},
 
 	ThemeEditorial: {{
@@ -152,13 +154,13 @@ var families = map[ThemeName][2]seeds{
 		chartIn: "#BC441C", chartOut: "#6E7F4A", chartContext: "#C08A3E",
 	}, {
 		dark:  true,
-		shell: "#140F0C",
-		paper: "#1E1713", sheet: "#28201A", field: "#312821",
-		rule: "#3E332A", ink: "#F5EEE4",
-		inkMuted: "#B2A596", inkTert: "#85796C",
-		accent: "#EC8554", accentHover: "#F5986B", accentPressed: "#D37041", onAccent: "#1B1108",
-		danger: "#F0806A", warning: "#D8AA5E", success: "#8FB56F",
-		chartIn: "#EC8554", chartOut: "#8FB56F", chartContext: "#D8AA5E",
+		shell: "#11100F",
+		paper: "#181615", sheet: "#221F1D", field: "#141211",
+		rule: "#302C29", ink: "#F3EFEA",
+		inkMuted: "#ABA29A", inkTert: "#7D756E",
+		accent: "#DE724A", accentHover: "#EA8560", accentPressed: "#C85F38", onAccent: "#1B1108",
+		danger: "#D96E5B", warning: "#CC9C52", success: "#7FA660",
+		chartIn: "#DF7E52", chartOut: "#7FA660", chartContext: "#CC9C52",
 	}},
 
 	ThemeBotanical: {{
@@ -172,13 +174,13 @@ var families = map[ThemeName][2]seeds{
 		chartIn: "#1D6A46", chartOut: "#6A8F5A", chartContext: "#C39A45",
 	}, {
 		dark:  true,
-		shell: "#071A13",
-		paper: "#0F241C", sheet: "#163026", field: "#1E3B30",
-		rule: "#26473A", ink: "#EBF5EE",
-		inkMuted: "#9AB8A6", inkTert: "#6E8F7C",
-		accent: "#6FD19B", accentHover: "#86DFAD", accentPressed: "#57BA84", onAccent: "#07180F",
-		danger: "#F08374", warning: "#D9B35F", success: "#6FD19B",
-		chartIn: "#6FD19B", chartOut: "#A5C97F", chartContext: "#D9B35F",
+		shell: "#0E1110",
+		paper: "#141917", sheet: "#1D2421", field: "#111513",
+		rule: "#28322E", ink: "#EFF4F1",
+		inkMuted: "#98A9A0", inkTert: "#6D7E75",
+		accent: "#5EC290", accentHover: "#74CFA1", accentPressed: "#49AC7A", onAccent: "#07180F",
+		danger: "#DC7264", warning: "#CCA352", success: "#5CC08A",
+		chartIn: "#5CC08A", chartOut: "#92BC70", chartContext: "#CCA352",
 	}},
 
 	ThemeTide: {{
@@ -192,33 +194,33 @@ var families = map[ThemeName][2]seeds{
 		chartIn: "#14668C", chartOut: "#2E9C8A", chartContext: "#D97742",
 	}, {
 		dark:  true,
-		shell: "#08121C",
-		paper: "#101D2B", sheet: "#17283A", field: "#1F3347",
-		rule: "#283E54", ink: "#EDF4F9",
-		inkMuted: "#96B0C4", inkTert: "#6B869C",
-		accent: "#36C6E0", accentHover: "#54D4EB", accentPressed: "#22AFC8", onAccent: "#061920",
-		danger: "#F0786A", warning: "#DFAE6A", success: "#5FCBB0",
-		chartIn: "#36C6E0", chartOut: "#5FCBB0", chartContext: "#E39A62",
+		shell: "#0E1115",
+		paper: "#141920", sheet: "#1C232D", field: "#11151B",
+		rule: "#28323F", ink: "#EEF3F8",
+		inkMuted: "#96A5B5", inkTert: "#6B7B8B",
+		accent: "#52B7D4", accentHover: "#6BC5DF", accentPressed: "#3EA2BF", onAccent: "#061920",
+		danger: "#DE6D60", warning: "#D2A05C", success: "#4EB89E",
+		chartIn: "#49B5D1", chartOut: "#4EB89E", chartContext: "#D68E56",
 	}},
 
 	ThemePaper: {{
 		// Ochre Vellum sunlit butter-ochre desk, cream folio, burnished old-gold.
-		shell: "#EAD8AE",
-		paper: "#FAF3E0", sheet: "#FFFDF6", field: "#EFE3C6",
-		rule: "#DECBA0", ink: "#282216",
+		shell: "#E9DFCC",
+		paper: "#FAF6EC", sheet: "#FFFDF8", field: "#EFE8D8",
+		rule: "#DFD5C0", ink: "#282216",
 		inkMuted: "#635943", inkTert: "#8E8268",
 		accent: "#9E5A0D", accentHover: "#B26815", accentPressed: "#804708", onAccent: "#FFFAF0",
 		danger: "#B2402C", warning: "#8A5C10", success: "#5C7022",
 		chartIn: "#9E5A0D", chartOut: "#6F7A2E", chartContext: "#C08A3E",
 	}, {
 		dark:  true,
-		shell: "#171109",
-		paper: "#22190E", sheet: "#2C2113", field: "#362919",
-		rule: "#443522", ink: "#F6ECD9",
-		inkMuted: "#B8A58A", inkTert: "#8C7A60",
-		accent: "#E8A64B", accentHover: "#F2B864", accentPressed: "#CF9036", onAccent: "#1B1105",
-		danger: "#ED7F6A", warning: "#D8B05C", success: "#9DBA6C",
-		chartIn: "#E8A64B", chartOut: "#9DBA6C", chartContext: "#D8B05C",
+		shell: "#12100E",
+		paper: "#191714", sheet: "#23201B", field: "#151310",
+		rule: "#332E27", ink: "#F4EFE6",
+		inkMuted: "#AEA496", inkTert: "#80776A",
+		accent: "#DBA958", accentHover: "#E6B96E", accentPressed: "#C49344", onAccent: "#1B1105",
+		danger: "#DC705C", warning: "#CC9F4E", success: "#8CAB5E",
+		chartIn: "#D49642", chartOut: "#8CAB5E", chartContext: "#CC9F4E",
 	}},
 
 	ThemeCeladon: {{
@@ -232,13 +234,13 @@ var families = map[ThemeName][2]seeds{
 		chartIn: "#147A70", chartOut: "#4E9A8A", chartContext: "#C39A45",
 	}, {
 		dark:  true,
-		shell: "#09171C",
-		paper: "#11242B", sheet: "#183039", field: "#203C46",
-		rule: "#294954", ink: "#EBF5F7",
-		inkMuted: "#9AB9C2", inkTert: "#6E8E98",
-		accent: "#46C9B8", accentHover: "#5FD8C8", accentPressed: "#33B2A2", onAccent: "#071A1D",
-		danger: "#E2705F", warning: "#D9A85C", success: "#63C0A0",
-		chartIn: "#46C9B8", chartOut: "#7CBF8A", chartContext: "#C9A063",
+		shell: "#0E1112",
+		paper: "#14191B", sheet: "#1D2427", field: "#111517",
+		rule: "#283236", ink: "#EFF4F5",
+		inkMuted: "#97A8AC", inkTert: "#6C7D81",
+		accent: "#52C0B2", accentHover: "#6ACDC0", accentPressed: "#3EAA9D", onAccent: "#071A1D",
+		danger: "#D96A5A", warning: "#CC9B52", success: "#52B392",
+		chartIn: "#45B9AA", chartOut: "#72B380", chartContext: "#BF965A",
 	}},
 }
 

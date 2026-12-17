@@ -61,11 +61,10 @@ func (a *App) bookSwitcher(c *ui.Context) {
 		}
 	}
 	_, _, shadow := elevation(p, 1)
-	button := clickableBase(c).Label(bookSwitcherName).FillWidth().Height(46).
+	button := kit.ApplySurfaceBevel(clickableBase(c).Label(bookSwitcherName).FillWidth().Height(46).
 		Padding(Space1, Space3).Gap(Space3).AlignItems(ui.Center).Radius(12).
-		Background(p.Sheet.Alpha(0.75)).Border(1, p.Rule.Alpha(0.6)).
-		InsetShadow(0, 1, 0, 0, p.Rim).Shadow(0, 1, 4, 0, shadow.Alpha(0.35)).
-		Transition(motionPress)
+		Background(p.Sheet.Alpha(0.75)).Shadow(0, 1, 4, 0, shadow.Alpha(0.35)).
+		Transition(motionPress), p, c.Theme().Dark)
 	button.Description(title)
 	if button.Hovered() {
 		button.Background(p.Sheet).BorderColor(p.Edge)
@@ -75,7 +74,7 @@ func (a *App) bookSwitcher(c *ui.Context) {
 	}
 	button.Children(func() {
 		if s := a.session; s != nil {
-			a.bookCoverWithCaption(c, s.Project, 24, 32, false)
+			a.bookCover(c, s.Project, 24, 32)
 		}
 		ui.Text(c, title).Font(a.uiFontFamily()).FontSize(TypeUISize).FontWeight(600).MaxLines(1).Grow(1)
 		if meta != "" {
@@ -320,7 +319,7 @@ func (a *App) sidebarShelf(c *ui.Context) {
 			row.Background(theme.SurfaceHover)
 		}
 		row.Children(func() {
-			a.bookCoverWithCaption(c, project, 26, 34, false)
+			a.bookCover(c, project, 26, 34)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				weight := 400
 				if active {

@@ -332,8 +332,8 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 	p := deskPalette(c.Theme())
 	_, _, shadow := elevation(p, 1)
 	currentChapter := s.ReaderChapterAt(top)
-	column := ui.Column(c).Gap(Space2).Background(p.Sheet).Padding(Space3).
-		Border(1, p.Rule.Alpha(0.7)).Radius(RadiusSheet).Shadow(0, 1, 4, 0, shadow.Alpha(0.55)).
+	column := kit.ApplySurfaceBevel(ui.Column(c).Gap(Space2).Background(p.Sheet).Padding(Space3).
+		Radius(RadiusSheet).Shadow(0, 1, 4, 0, shadow.Alpha(0.55)), p, c.Theme().Dark).
 		Transition(motionOverlay)
 	if compact {
 		column.FillWidth().Height(170)

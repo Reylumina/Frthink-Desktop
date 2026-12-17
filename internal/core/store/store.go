@@ -107,10 +107,21 @@ func writeAtomic(path string, data []byte) error {
 	}
 }
 
+// readFileRetry reads path with short backoff on transient Windows sharing
+// violations when an atomic rename or OS scanner momentarily holds the target.
+func readFileRetry(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	for attempt := 0; err != nil && !errors.Is(err, os.ErrNotExist) && attempt < 4; attempt++ {
+		time.Sleep(time.Duration(15*(attempt+1)) * time.Millisecond)
+		data, err = os.ReadFile(path)
+	}
+	return data, err
+}
+
 // LoadSettings reads settings.json, or returns factory settings.
 func (s *Store) LoadSettings() (models.AppSettings, error) {
 	path := filepath.Join(s.Root, "settings.json")
-	data, err := os.ReadFile(path)
+	data, err := readFileRetry(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return models.NewSettings(), nil
 	}
@@ -157,7 +168,7 @@ func (s *Store) sharedSourcesPath() string {
 // LoadSharedSources reads the shared reference library. A missing file is an
 // empty library; a damaged one is an error so the caller does not overwrite it.
 func (s *Store) LoadSharedSources() (SharedSources, error) {
-	data, err := os.ReadFile(s.sharedSourcesPath())
+	data, err := readFileRetry(s.sharedSourcesPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return SharedSources{Version: 1, Documents: []models.LocalSourceDocument{}}, nil
 	}
@@ -216,7 +227,7 @@ func (s *Store) LoadProjects() ([]models.Project, error) {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name(), "project.json"))
+		data, err := readFileRetry(filepath.Join(dir, entry.Name(), "project.json"))
 		if err != nil {
 			continue
 		}
@@ -280,7 +291,7 @@ func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
 		return models.ProjectPayload{}, err
 	}
 	path := filepath.Join(dir, "payload.json")
-	data, err := os.ReadFile(path)
+	data, err := readFileRetry(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return models.NewProjectPayload(), nil
 	}
@@ -358,7 +369,7 @@ func (s *Store) tombstonesPath() string {
 }
 
 func (s *Store) loadDeletionTombstones() ([]models.ProjectDeletionTombstone, error) {
-	data, err := os.ReadFile(s.tombstonesPath())
+	data, err := readFileRetry(s.tombstonesPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

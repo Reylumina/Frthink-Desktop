@@ -231,7 +231,7 @@ func TestReplyCollapsedSnippetMatchesBodyFontSize(t *testing.T) {
 	if userH <= 0 {
 		t.Fatalf("user bubble text not found: %q", tt.Texts())
 	}
-	if diff := userH - expandedH; diff > 2 || diff < -2 {
-		t.Fatalf("user bubble line height %.1f differs from assistant reply %.1f", userH, expandedH)
+	if userH >= expandedH {
+		t.Fatalf("user bubble line height %.1f should be tighter than assistant reply %.1f", userH, expandedH)
 	}
 }

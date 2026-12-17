@@ -40,14 +40,47 @@ func StatusPill(c *ui.Context, label string, color ui.Color) {
 	})
 }
 
+// ApplySurfaceBevel gives a raised card or well a 1 pt directional border whose top
+// edge catches soft light and whose bottom edge settles into the substrate, using
+// Oklab interpolation so dark surfaces avoid flat grey outlines.
+func ApplySurfaceBevel(el ui.Element, p design.Palette, dark bool) ui.Element {
+	top := p.Rim.Mix(p.Rule, 0.55)
+	bottom := p.RuleStrong.Alpha(0.85)
+	if dark {
+		top = p.Ink.Alpha(0.11)
+		bottom = p.Shell.Mix(p.Rule, 0.55)
+	}
+	return el.BorderWidth(1).BorderLinearGradient(ui.LinearGradient{
+		Angle: 180,
+		Oklab: true,
+		Stops: []ui.GradientStop{
+			{Color: top, At: 0},
+			{Color: p.Rule, At: 0.45},
+			{Color: bottom, At: 1},
+		},
+	})
+}
+
+// ApplyTopScrollFade softens the top edge of a scrollable list so lines fade
+// beneath the toolbar instead of clipping hard against the hairline.
+func ApplyTopScrollFade(el ui.Element, stop float32) ui.Element {
+	mask := ui.RGB(0, 0, 0)
+	return el.MaskLinearGradient(ui.LinearGradient{
+		Angle: 180,
+		Stops: []ui.GradientStop{
+			{Color: ui.Transparent, At: 0},
+			{Color: mask, At: stop},
+			{Color: mask, At: 1},
+		},
+	})
+}
+
 // CardMaterial returns the shared raised card column: p.Sheet, RadiusSheet,
-// 1 pt hairline border, top specular rim, and light-mode-only elevation.
+// 1 pt directional bevel border, and light-mode-only ambient elevation.
 func CardMaterial(c *ui.Context) ui.Element {
 	t := c.Theme()
 	p := design.For(t)
-	card := ui.Column(c).Background(p.Sheet).Radius(design.RadiusSheet).
-		Border(1, p.Rule.Alpha(0.75)).
-		InsetShadow(0, 1, 0, 0, p.Rim)
+	card := ApplySurfaceBevel(ui.Column(c).Background(p.Sheet).Radius(design.RadiusSheet), p, t.Dark)
 	if !t.Dark {
 		_, _, shadow := design.Elevation(p, 1)
 		card.Shadow(0, 2, 12, 0, shadow.Alpha(0.55))

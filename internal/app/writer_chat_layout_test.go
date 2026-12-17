@@ -65,8 +65,8 @@ func TestThinkingStartsCollapsed(t *testing.T) {
 			answerY = info.Bounds.Y
 		}
 	}
-	if thinkingY < 0 || answerY < 0 || thinkingY >= answerY {
-		t.Fatalf("thinking (y=%.1f) should sit above answer (y=%.1f)", thinkingY, answerY)
+	if thinkingY < 0 || answerY < 0 || thinkingY <= answerY {
+		t.Fatalf("thinking (y=%.1f) should sit below answer (y=%.1f)", thinkingY, answerY)
 	}
 }
 

@@ -104,14 +104,7 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 	}
 	item.Children(func() {
 		if active {
-			pill := ui.Box(c).Key("sidebar-nav-pill").Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(RadiusControl).
-				IgnoreInput(true).
-				Background(p.Sheet).Border(1, p.Rule.Alpha(0.65)).
-				InsetShadow(0, 1, 0, 0, p.Rim)
-			if !t.Dark {
-				_, _, shadow := elevation(p, 1)
-				pill.Shadow(0, 1, 4, 0, shadow.Alpha(0.45))
-			}
+			railSelectionPill(c, "sidebar-nav-pill", p, t.Dark)
 		}
 		iconColor := p.InkMuted
 		labelColor := p.InkMuted

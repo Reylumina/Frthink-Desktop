@@ -18,47 +18,54 @@ func compositeOver(ink, background ui.Color) ui.Color {
 	return ui.RGB(mix(ink.R, background.R), mix(ink.G, background.G), mix(ink.B, background.B))
 }
 
-// A cover is chosen from a book id, so one book keeps its cover and two books usually do
-// not share one. Both properties are what the shelf depends on.
-func TestCoverGradientIsStableAndVaried(t *testing.T) {
-	top, bottom := CoverGradient("book-1")
-	againTop, againBottom := CoverGradient("book-1")
-	if top != againTop || bottom != againBottom {
-		t.Fatal("the same id produced two different covers")
-	}
-	seen := map[[2]ui.Color]bool{}
-	for index := range 60 {
-		seed := "book-" + hex.EncodeToString([]byte{byte(index)})
-		first, second := CoverGradient(seed)
-		seen[[2]ui.Color{first, second}] = true
-	}
-	if len(seen) != len(coverTints) {
-		t.Fatalf("%d of %d tints are reachable", len(seen), len(coverTints))
-	}
-}
-
-// The caption sits at the light end of every tint, so it has to stay readable on all of
-// them; the alpha is part of the color, not an afterthought.
-func TestCoverInkStaysReadableOnEveryTint(t *testing.T) {
-	for index, tint := range coverTints {
-		for _, background := range tint {
-			ink := compositeOver(CoverInk, background)
-			muted := compositeOver(CoverInkMuted, background)
-			if got := contrast(ink, background); got < 4.5 {
-				t.Errorf("tint %d: the title ink is %.2f:1", index, got)
-			}
-			if got := contrast(muted, background); got < 3.2 {
-				t.Errorf("tint %d: the caption ink is %.2f:1", index, got)
-			}
-		}
-	}
-}
-
 // The reader's dark page is chosen per book rather than by the theme, so its ink is
 // measured against its own paper rather than against the palette.
 func TestReaderDarkPageInkStaysReadable(t *testing.T) {
 	ink := compositeOver(ReaderDarkInk, ReaderDarkPaper)
 	if got := contrast(ink, ReaderDarkPaper); got < 10 {
 		t.Fatalf("the reader ink is %.2f:1 on its dark page", got)
+	}
+}
+
+// Every theme, light and dark, has to keep a cover title readable on both stops of every
+// hue a book can draw.
+func TestCoverStyleInkIsReadableInEveryTheme(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		for _, name := range ThemeNames() {
+			p := PaletteFor(name, dark)
+			for index := range 8 {
+				seed := "book-" + hex.EncodeToString([]byte{byte(index)})
+				top, bottom, ink, _ := CoverStyle(p, CoverHue(seed, nil))
+				for _, stop := range []ui.Color{top, bottom} {
+					if got := contrast(ink, stop); got < 4.5 {
+						t.Errorf("%s dark=%v seed %d: title ink is %.2f:1", name, dark, index, got)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Books on one shelf must not share a color, and the usual three or four books must be
+// easy to tell apart.
+func TestCoverHueKeepsShelfBooksApart(t *testing.T) {
+	ids := []string{"e4f85ef4-1782-40ad-aa2d-ae66ff613b61", "0a1b2c3d-1111-2222-3333-444455556666", "ffeeddcc-9999-8888-7777-666655554444", "12345678-aaaa-bbbb-cccc-ddddeeeeffff"}
+	hues := make([]float64, len(ids))
+	for index, id := range ids {
+		hues[index] = CoverHue(id, ids)
+		if again := CoverHue(id, ids); again != hues[index] {
+			t.Fatalf("%s changed hue between calls", id)
+		}
+	}
+	for first := range hues {
+		for second := first + 1; second < len(hues); second++ {
+			gap := math.Abs(hues[first] - hues[second])
+			if gap > 180 {
+				gap = 360 - gap
+			}
+			if gap < 40 {
+				t.Errorf("books %d and %d are %.0f degrees apart", first, second, gap)
+			}
+		}
 	}
 }

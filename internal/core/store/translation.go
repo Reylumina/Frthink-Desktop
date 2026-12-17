@@ -12,7 +12,7 @@ import (
 // readEncryptedFile reads one optional encrypted file. A missing file is
 // reported with exists=false, not as an error, so a new book opens cleanly.
 func (s *Store) readEncryptedFile(path string) (data []byte, exists bool, err error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readFileRetry(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}

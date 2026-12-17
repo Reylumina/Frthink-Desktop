@@ -85,7 +85,6 @@ func (a *App) settingsPage(c *ui.Context) {
 func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
 	t := c.Theme()
 	p := deskPalette(t)
-	dy, blur, shadow := elevation(p, 1)
 	for i, label := range settingsTabLabels {
 		index := settingsTab(i)
 		active := index == activeTab
@@ -100,12 +99,7 @@ func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
 		}
 		item.Children(func() {
 			if active {
-				pill := ui.Box(c).Key("settings-rail-pill").Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(RadiusControl).
-					IgnoreInput(true).
-					Background(p.Sheet).Border(1, p.Edge).InsetShadow(0, 1, 0, 0, p.Rim)
-				if !t.Dark {
-					pill.Shadow(0, dy, blur, 0, shadow)
-				}
+				railSelectionPill(c, "settings-rail-pill", p, t.Dark)
 			}
 			color, weight := p.InkMuted, 400
 			iconColor := p.InkMuted

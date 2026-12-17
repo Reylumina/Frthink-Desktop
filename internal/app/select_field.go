@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/kit"
 )
 
 // popupListMaxHeight caps how tall a dropdown's option list may grow. A list
@@ -54,8 +56,8 @@ func selectField[T comparable](c *ui.Context, selected *T, options []T, label fu
 	})
 	parts.Popup(func(panel ui.Element) {
 		dy, blur, shadow := elevation(p, 2)
-		panel.Padding(Space1).Background(p.Sheet).Border(1, p.Rule).
-			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Transition(motionOverlay)
+		kit.ApplySurfaceBevel(panel.Padding(Space1).Background(p.Sheet).
+			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Transition(motionOverlay), p, t.Dark)
 		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(popupListMaxHeight).Children(func() {
 			ui.Column(c).Gap(1).Children(func() {
 				for _, option := range options {
@@ -114,8 +116,8 @@ func comboField(c *ui.Context, text *string, placeholder string, options []strin
 	}
 	parts.Popup(func(panel ui.Element) {
 		dy, blur, shadow := elevation(p, 2)
-		panel.Padding(Space1).Background(p.Sheet).Border(1, p.Rule).
-			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Transition(motionOverlay)
+		kit.ApplySurfaceBevel(panel.Padding(Space1).Background(p.Sheet).
+			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Transition(motionOverlay), p, t.Dark)
 		if !q.open {
 			q.open, q.base = true, *text
 		}

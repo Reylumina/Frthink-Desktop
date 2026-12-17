@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -94,7 +95,7 @@ type Session struct {
 	saveTimer           *time.Timer
 	writeMu             sync.Mutex
 	saveSeq             uint64
-	draftJournalSeq     uint64
+	draftJournalSeq     atomic.Uint64
 	translationStop     context.CancelFunc
 	translationRun      int
 	lastSaved           time.Time
@@ -223,12 +224,12 @@ func (s *Session) Sync(a *App) {
 					}},
 					UpdatedAt: s.draftJournalAt.UnixMilli(),
 				}
-				seq := s.draftJournalSeq
+				seq := s.draftJournalSeq.Load()
 				st := a.store
 				go func() {
 					s.writeMu.Lock()
 					defer s.writeMu.Unlock()
-					if seq != s.draftJournalSeq {
+					if seq != s.draftJournalSeq.Load() {
 						return
 					}
 					_ = st.SaveDraftJournal(journal)
@@ -281,7 +282,7 @@ func (s *Session) SaveNow(a *App) {
 		return
 	}
 	s.saveSeq++
-	s.draftJournalSeq++
+	s.draftJournalSeq.Add(1)
 	snapshot := s.takeSnapshot()
 	s.writeMu.Lock()
 	result, errs := writeSave(a.store, snapshot)
@@ -305,7 +306,7 @@ func (s *Session) SaveAsync(a *App) {
 	}
 	s.saveSeq++
 	seq := s.saveSeq
-	s.draftJournalSeq++
+	s.draftJournalSeq.Add(1)
 	snapshot := s.takeSnapshot()
 	s.saving = true
 	go func() {
