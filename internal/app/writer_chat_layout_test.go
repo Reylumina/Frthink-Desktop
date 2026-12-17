@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -221,5 +222,79 @@ func TestUserMessageRowHasFocusableMenuButtonAtRest(t *testing.T) {
 
 	if _, ok := tt.AccessByRole(ui.RoleMenuButton, "消息操作"); !ok {
 		t.Fatal("user message overflow menu button is not reachable in accessibility tree at rest")
+	}
+}
+
+// TestUserBubbleLinesHaveLeadingAndParagraphGap verifies that single-newline
+// lines inside a user bubble render with the expected line leading and explicit
+// paragraph spacing rather than collapsing into a single dense block.
+func TestUserBubbleLinesHaveLeadingAndParagraphGap(t *testing.T) {
+	a := newTestApp(t)
+	a.settings.BodyFontSize = 15
+	a.settings.ReaderLineHeight = 1.5
+	a.settings.ParagraphGap = 12
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	a.session.Payload.Messages = []models.ChatMessage{
+		models.NewChatMessage(models.RoleUser, "第一段指令。\n第二段指令。"),
+	}
+	settlePage(tt)
+
+	var p1, p2 ui.Rect
+	for _, info := range tt.AccessAll() {
+		if info.Role != ui.RoleText {
+			continue
+		}
+		switch info.Name {
+		case "第一段指令。":
+			p1 = info.Bounds
+		case "第二段指令。":
+			p2 = info.Bounds
+		}
+	}
+	if p1.H <= 0 || p2.H <= 0 {
+		t.Fatalf("bubble paragraphs missing: p1=%+v p2=%+v texts=%q", p1, p2, tt.Texts())
+	}
+	if p1.H < 20 {
+		t.Fatalf("bubble line height %.1f is too tight for 14 pt * 1.8 leading", p1.H)
+	}
+	gap := p2.Y - (p1.Y + p1.H)
+	if gap < 10 || gap > 14 {
+		t.Fatalf("bubble paragraph gap = %.1f, want ~12 DIP", gap)
+	}
+}
+
+// TestWriterTranscriptAndComposerAlignOnCenterline verifies that the transcript
+// prose column and the composer input text share the exact left edge regardless
+// of whether the anchor rail has enough turns to render dots.
+func TestWriterTranscriptAndComposerAlignOnCenterline(t *testing.T) {
+	for _, turns := range []int{1, 3} {
+		a := newTestApp(t)
+		tt := ui.NewTester(a.View, 1280, 820)
+		newBook(t, tt)
+		for i := range turns {
+			a.session.Payload.Messages = append(a.session.Payload.Messages,
+				models.NewChatMessage(models.RoleUser, fmt.Sprintf("指令 %d", i+1)),
+				models.NewChatMessage(models.RoleAssistant, fmt.Sprintf("回复 %d", i+1)),
+			)
+		}
+		settlePage(tt)
+
+		var replyX, modelPillX float32 = -1, -1
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == "展开回复" && replyX < 0 {
+				replyX = info.Bounds.X
+			}
+			if info.Role == ui.RoleButton && info.Name == "模型与思考" {
+				modelPillX = info.Bounds.X
+			}
+		}
+		if replyX < 0 || modelPillX < 0 {
+			t.Fatalf("turns=%d: missing replyX=%.1f or modelPillX=%.1f", turns, replyX, modelPillX)
+		}
+		if diff := replyX - modelPillX; diff < -3 || diff > 3 {
+			t.Fatalf("turns=%d: transcript left (%.1f) and composer left (%.1f) differ by %.1f DIP",
+				turns, replyX, modelPillX, diff)
+		}
 	}
 }

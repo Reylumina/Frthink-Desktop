@@ -1,16 +1,50 @@
 package app
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
 
 // The settings form controls keep one shape across every tab: the same label, the
 // same control height and the same switch, so a row from one tab reads like a row
 // from another.
+// typographySliders draws the shared font-size, line-height and paragraph-gap
+// controls used by both the appearance settings and the reader display popover.
+func typographySliders(c *ui.Context, sizeLabel, lineLabel, gapLabel string, size, lineHeight, gap *float64, onChange func()) {
+	vSize := *size
+	settingSlider(c, sizeLabel, fmt.Sprintf("%.0f pt", vSize), func() {
+		next := vSize
+		notchSlider(c, &next, models.MinBodyFontSize, models.MaxBodyFontSize, 1)
+		if next != vSize {
+			*size = next
+			onChange()
+		}
+	}).FillWidth()
+	vLine := *lineHeight
+	settingSlider(c, lineLabel, fmt.Sprintf("%.1f 倍", vLine), func() {
+		next := vLine
+		notchSlider(c, &next, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1)
+		if next != vLine {
+			*lineHeight = next
+			onChange()
+		}
+	}).FillWidth()
+	vGap := *gap
+	settingSlider(c, gapLabel, fmt.Sprintf("%.0f pt", vGap), func() {
+		next := vGap
+		notchSlider(c, &next, 0, 24, 2)
+		if next != vGap {
+			*gap = next
+			onChange()
+		}
+	}).FillWidth()
+}
+
 func settingLabel(c *ui.Context, label string) {
 	ui.Text(c, label).FontSize(TypeSmallSize).FontWeight(400).TextColor(c.Theme().TextMuted)
 }
@@ -74,7 +108,7 @@ func notchSlider(c *ui.Context, value *float64, lo, hi, step float64) {
 			tick := func(at float64) {
 				frac := float32(at / (hi - lo))
 				x := r.X + 7 + (w-14)*frac
-				p.Fill(ui.Rect{X: x - 0.5, Y: cy + 6, W: 1, H: 3}, t.TextMuted.Alpha(0.38), 0.5)
+				p.Fill(ui.Rect{X: x - 0.5, Y: cy + 7, W: 1, H: 4}, t.TextMuted.Alpha(0.45), 0.5)
 			}
 			last := 0
 			for k := 0; k <= steps; k += every {

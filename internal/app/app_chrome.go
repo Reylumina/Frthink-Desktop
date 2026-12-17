@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 	"frthink/internal/version"
 )
 
@@ -101,21 +102,37 @@ func (a *App) toastView(c *ui.Context) {
 	// goes.
 	ui.Column(c).Absolute().Bottom(Space6).Right(Space6).Gap(Space3).AlignItems(ui.End).Children(func() {
 		for _, item := range items {
-			ui.Row(c).Key(fmt.Sprintf("toast-%d", item.id)).MaxWidth(356).
+			dark := c.Theme().Dark
+			bg := p.Inverse
+			fg := p.OnInverse
+			closeColor := p.OnInverse.Alpha(0.75)
+			closeHover := p.OnInverse.Alpha(0.14)
+			if dark {
+				bg = p.Sheet
+				fg = p.Ink
+				closeColor = p.InkMuted
+				closeHover = p.Hover
+			}
+			toast := ui.Row(c).Key(fmt.Sprintf("toast-%d", item.id)).MaxWidth(356).
 				Padding(Space2, Space3, Space2, Space4).Gap(Space2).AlignItems(ui.Center).
-				Radius(RadiusPill).Background(p.Inverse).
-				Border(1, p.OnInverse.Alpha(0.12)).
+				Radius(RadiusPill).Background(bg).
 				Shadow(0, dy, blur, 0, shadow).
-				Transition(motionOverlay).Children(func() {
+				Transition(motionOverlay)
+			if dark {
+				kit.ApplySurfaceBevel(toast, p, true)
+			} else {
+				toast.Border(1, p.OnInverse.Alpha(0.12))
+			}
+			toast.Children(func() {
 				ui.Icon(c, iconCheck).Size(15, 15).TextColor(p.Success).Shrink(0)
-				ui.Text(c, item.text).TextColor(p.OnInverse).FontSize(TypeSmallSize).FontWeight(500).MaxLines(2)
+				ui.Text(c, item.text).TextColor(fg).FontSize(TypeSmallSize).FontWeight(500).MaxLines(2)
 				closeBtn := clickableBase(c).Label("关闭提示").Size(20, 20).Center().Radius(RadiusPill).
 					Background(ui.Transparent).Transition(motionPress)
 				if closeBtn.Hovered() {
-					closeBtn.Background(p.OnInverse.Alpha(0.14))
+					closeBtn.Background(closeHover)
 				}
 				closeBtn.Children(func() {
-					ui.Icon(c, iconX).Size(12, 12).TextColor(p.OnInverse.Alpha(0.75))
+					ui.Icon(c, iconX).Size(12, 12).TextColor(closeColor)
 				})
 				if closeBtn.Clicked() {
 					dismissID = item.id

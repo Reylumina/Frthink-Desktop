@@ -206,7 +206,7 @@ const (
 	// MaxReaderLineHeight is the loosest line spacing the reader offers.
 	MaxReaderLineHeight = 2.0
 	// DefaultReaderLineHeight is the spacing a new setting starts with.
-	DefaultReaderLineHeight = 1.3
+	DefaultReaderLineHeight = 1.5
 )
 
 // The body size offers 12 to 20 points and starts at 14. The slider and the
@@ -251,9 +251,9 @@ func NewSettings() AppSettings {
 		// Default to system light/dark appearance paired with the 暖陶纸感 desk.
 		Theme:                               ThemeSystem,
 		ThemeName:                           "editorial",
-		BodyFontSize:                        14,
+		BodyFontSize:                        15,
 		ReaderLineHeight:                    DefaultReaderLineHeight,
-		ParagraphGap:                        6,
+		ParagraphGap:                        12,
 		InputBudgetTokens:                   131072,
 		ReservedOutputTokens:                32768,
 		HapticsEnabled:                      true,
@@ -359,7 +359,7 @@ func (s *AppSettings) Normalize() {
 		s.ReasoningContextPolicy = ReasoningContextRecentTwo
 	}
 	if s.BodyFontSize <= 0 {
-		s.BodyFontSize = 14
+		s.BodyFontSize = 15
 	}
 	if s.BodyFontSize < MinBodyFontSize {
 		s.BodyFontSize = MinBodyFontSize

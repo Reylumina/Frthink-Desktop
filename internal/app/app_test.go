@@ -1032,7 +1032,7 @@ func TestCorpusSectionBuilds(t *testing.T) {
 
 func TestBodyTypographyDefaults(t *testing.T) {
 	settings := models.NewSettings()
-	if settings.BodyFontSize != 14 || settings.ReaderLineHeight != 1.3 || settings.ParagraphGap != 6 {
+	if settings.BodyFontSize != 15 || settings.ReaderLineHeight != 1.5 || settings.ParagraphGap != 12 {
 		t.Fatalf("typography = %.0f / %.1f / %.0f", settings.BodyFontSize, settings.ReaderLineHeight, settings.ParagraphGap)
 	}
 }

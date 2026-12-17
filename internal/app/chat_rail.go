@@ -312,7 +312,8 @@ func (a *App) chatRail(c *ui.Context, s *Session, p palette) {
 	band := chatRailBand(len(turns), height)
 	node := band / float32(len(turns))
 
-	rail := ui.Column(c).Width(chatRailHitWidth).FillHeight().Justify(ui.Center)
+	rail := ui.Column(c).Absolute().Top(0).Bottom(0).Right(Space1).
+		Width(chatRailHitWidth).Justify(ui.Center)
 	dragging := false
 	rail.Children(func() {
 		ui.Column(c).Width(chatRailHitWidth).Height(band).Children(func() {

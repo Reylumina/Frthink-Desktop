@@ -19,88 +19,86 @@ import (
 func (a *App) chatTranscript(c *ui.Context, s *Session) {
 	theme := c.Theme()
 	a.chatRailAdvance(c, s)
-	ui.Row(c).Grow(1).Shrink(1).MinHeight(0).Justify(ui.Center).Children(func() {
-		// The rail's gutter is mirrored on the left so the measure stays on
-		// the pane's center line.
-		ui.Spacer(c).Width(chatRailWidth + Space1)
-		ui.Column(c).Width(a.chatMeasureFor(c)).FillHeight().MinHeight(0).Children(func() {
-			switch {
-			case len(s.Payload.Messages) == 0:
-				p := deskPalette(theme)
-				ui.Column(c).Grow(1).Padding(Space6, Space3).Center().Children(func() {
-					cardMaterial(c).MaxWidth(460).Padding(Space6).Gap(Space3).
-						AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconSpark).Size(20, 20).TextColor(p.Accent)
-						ui.Text(c, "从这里开始写").Font(a.uiFontFamily()).FontSize(TypeTitleSize).FontWeight(600)
-						ui.Text(c, "把想法发给码字机，它会结合世界观与正文接着往下写。").
-							FontSize(TypeSmallSize).TextColor(p.InkMuted)
-						ui.Row(c).Gap(Space2).Wrap().Justify(ui.Center).Padding(Space1, 0, 0, 0).Children(func() {
-							for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
-								chip := clickableBase(c).Label(prompt).Padding(Space1, Space3).
-									Radius(RadiusPill).Background(p.Field).Border(1, p.Rule).
-									Transition(motionPress)
-								if chip.Hovered() {
-									chip.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+	ui.Box(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().Children(func() {
+		ui.Row(c).Fill().Justify(ui.Center).Children(func() {
+			ui.Column(c).Width(a.chatMeasureFor(c)).FillHeight().MinHeight(0).Children(func() {
+				switch {
+				case len(s.Payload.Messages) == 0:
+					p := deskPalette(theme)
+					ui.Column(c).Grow(1).Padding(Space6, Space3).Center().Children(func() {
+						cardMaterial(c).MaxWidth(460).Padding(Space6).Gap(Space3).
+							AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, iconSpark).Size(20, 20).TextColor(p.Accent)
+							ui.Text(c, "从这里开始写").Font(a.uiFontFamily()).FontSize(TypeTitleSize).FontWeight(600)
+							ui.Text(c, "把想法发给码字机，它会结合世界观与正文接着往下写。").
+								FontSize(TypeSmallSize).TextColor(p.InkMuted)
+							ui.Row(c).Gap(Space2).Wrap().Justify(ui.Center).Padding(Space1, 0, 0, 0).Children(func() {
+								for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
+									chip := clickableBase(c).Label(prompt).Padding(Space1, Space3).
+										Radius(RadiusPill).Background(p.Field).Border(1, p.Rule).
+										Transition(motionPress)
+									if chip.Hovered() {
+										chip.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+									}
+									if chip.Pressed() {
+										chip.Scale(0.97, 0.97)
+									}
+									chip.Children(func() {
+										ui.Text(c, prompt).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+									})
+									if chip.Clicked() {
+										s.Draft = prompt
+									}
 								}
-								if chip.Pressed() {
-									chip.Scale(0.97, 0.97)
-								}
-								chip.Children(func() {
-									ui.Text(c, prompt).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-								})
-								if chip.Clicked() {
-									s.Draft = prompt
-								}
-							}
+							})
 						})
 					})
-				})
-			default:
-				list := ui.List(c, &s.ChatList, len(s.Payload.Messages), func(i int) {
-					// A row action can remove messages while the list still walks the count it
-					// read at the start of the frame, so a vanished index draws nothing.
-					if i < 0 || i >= len(s.Payload.Messages) {
-						return
+				default:
+					list := ui.List(c, &s.ChatList, len(s.Payload.Messages), func(i int) {
+						// A row action can remove messages while the list still walks the count it
+						// read at the start of the frame, so a vanished index draws nothing.
+						if i < 0 || i >= len(s.Payload.Messages) {
+							return
+						}
+						row := a.messageRow(c, s, i)
+						// Phase 2 of a rail click: the glide has reached the right
+						// neighborhood, so ask MyGo to line this exact row up with
+						// the top of the viewport. reveal() measures the row itself,
+						// which is exact even when its prose grew after the estimate.
+						if a.rail.glide == 2 && i == a.rail.target {
+							row.ScrollIntoView(ui.ScrollIntoViewOptions{
+								Block: ui.ScrollStart, Animation: &motionScroll,
+							})
+							a.rail.stillY = s.ChatScroll.Y
+							a.rail.stillAt = c.Now()
+							a.rail.glide = 3
+						}
+					}).Scrollbars(false).Grow(1).Padding(chatTranscriptTopInset, 0, Space2, 0).
+						TrackScroll(&s.ChatScroll)
+					kit.ApplyTopScrollFade(list, 0.03)
+					// A short conversation sits in the middle of the pane. Pinning two
+					// turns to the bottom edge left most of a desktop window blank above
+					// them, and top-aligning left the same blank below; centered reads as
+					// a page with a short thread rather than as a rendering fault.
+					if transcriptFillsPane(s) {
+						list.Justify(ui.End)
+					} else {
+						list.Justify(ui.Start)
 					}
-					row := a.messageRow(c, s, i)
-					// Phase 2 of a rail click: the glide has reached the right
-					// neighborhood, so ask MyGo to line this exact row up with
-					// the top of the viewport. reveal() measures the row itself,
-					// which is exact even when its prose grew after the estimate.
-					if a.rail.glide == 2 && i == a.rail.target {
-						row.ScrollIntoView(ui.ScrollIntoViewOptions{
-							Block: ui.ScrollStart, Animation: &motionScroll,
-						})
-						a.rail.stillY = s.ChatScroll.Y
-						a.rail.stillAt = c.Now()
-						a.rail.glide = 3
-					}
-				}).Scrollbars(false).Grow(1).Padding(chatTranscriptTopInset, 0, Space2, 0).
-					TrackScroll(&s.ChatScroll)
-				kit.ApplyTopScrollFade(list, 0.03)
-				// A short conversation sits in the middle of the pane. Pinning two
-				// turns to the bottom edge left most of a desktop window blank above
-				// them, and top-aligning left the same blank below; centered reads as
-				// a page with a short thread rather than as a rendering fault.
-				if transcriptFillsPane(s) {
-					list.Justify(ui.End)
-				} else {
-					list.Justify(ui.Start)
 				}
-			}
-			if s.StreamError != "" {
-				ui.Row(c).FillWidth().Padding(Space2, Space5).Gap(Space6).Children(func() {
-					ui.Text(c, s.StreamError).TextColor(theme.Danger).FontSize(TypeCaptionSize).Grow(1)
-					if textAction(c, "关闭").Clicked() {
-						s.StreamError = ""
-					}
-				})
-			}
-			a.withdrawUndoRow(c, s)
-			a.agentTaskStrip(c, s)
+				if s.StreamError != "" {
+					ui.Row(c).FillWidth().Padding(Space2, Space5).Gap(Space6).Children(func() {
+						ui.Text(c, s.StreamError).TextColor(theme.Danger).FontSize(TypeCaptionSize).Grow(1)
+						if textAction(c, "关闭").Clicked() {
+							s.StreamError = ""
+						}
+					})
+				}
+				a.withdrawUndoRow(c, s)
+				a.agentTaskStrip(c, s)
+			})
 		})
 		a.chatRail(c, s, deskPalette(theme))
-		ui.Spacer(c).Width(Space1)
 	})
 }
 
@@ -116,8 +114,11 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 	p := deskPalette(c.Theme())
 	_, _, shadow := elevation(p, 2)
 	ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).Padding(Space2, 0, Space5, 0).Children(func() {
-		ui.Spacer(c).Width(chatRailWidth + Space1)
-		well := ui.Column(c).Width(a.chatMeasureFor(c)).Background(p.Sheet).
+		// Expand the composer shell by its horizontal padding (Space5 on each side)
+		// and center it without a one-sided gutter so the input text aligns flush
+		// with the transcript prose above.
+		wellWidth := min(a.chatMeasureFor(c)+Space5*2, a.writerPaperWidth(c)-Space4*2)
+		well := ui.Column(c).Width(wellWidth).Background(p.Sheet).
 			Radius(RadiusWindow).Shadow(0, 8, 28, 0, shadow.Alpha(0.65)).
 			Transition(motionSurface)
 		if s.Streaming {
@@ -165,7 +166,6 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 				})
 			})
 		})
-		ui.Spacer(c).Width(chatRailHitWidth + Space1)
 	})
 }
 

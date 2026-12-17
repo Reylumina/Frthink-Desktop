@@ -29,9 +29,9 @@ func (a *App) composerModelPill(c *ui.Context) {
 		label = provider.ResolvedModel()
 		thinking = provider.EffectiveThinkingLevel() != models.ThinkingOff
 	}
-	button := clickableBase(c).Label("模型与思考").Height(ControlHeightSmall).Padding(0, Space3).
+	button := kit.ApplySurfaceBevel(clickableBase(c).Label("模型与思考").Height(ControlHeightSmall).Padding(0, Space3).
 		Gap(Space1).AlignItems(ui.Center).Radius(RadiusPill).
-		Background(p.Field).Border(1, p.Rule).
+		Background(p.Field), p, c.Theme().Dark).
 		Transition(motionPress).Tooltip("模型与思考")
 	if button.Pressed() {
 		button.Scale(0.97, 0.97)

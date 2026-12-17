@@ -238,30 +238,15 @@ func (a *App) readerDisplayPopover(c *ui.Context, s *Session, panel ui.Element) 
 				})
 			}
 		})
-		settingSlider(c, "阅读字号", fmt.Sprintf("%.0f pt", a.settings.EffectiveReaderFontSize()), func() {
-			size := a.settings.EffectiveReaderFontSize()
-			notchSlider(c, &size, models.MinBodyFontSize, models.MaxBodyFontSize, 1)
-			if size != a.settings.EffectiveReaderFontSize() {
-				a.settings.ReaderDisplayFontSize = size
-				a.scheduleSettingsSave()
-			}
-		}).FillWidth()
-		settingSlider(c, "阅读行距", fmt.Sprintf("%.1f", a.settings.EffectiveReaderLineHeight()), func() {
-			lh := a.settings.EffectiveReaderLineHeight()
-			notchSlider(c, &lh, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1)
-			if lh != a.settings.EffectiveReaderLineHeight() {
-				a.settings.ReaderDisplayLineHeight = lh
-				a.scheduleSettingsSave()
-			}
-		}).FillWidth()
-		settingSlider(c, "阅读段距", fmt.Sprintf("%.0f", a.settings.EffectiveReaderParagraphGap()), func() {
-			gap := a.settings.EffectiveReaderParagraphGap()
-			notchSlider(c, &gap, 0, 32, 1)
-			if gap != a.settings.EffectiveReaderParagraphGap() {
-				a.settings.ReaderDisplayParagraphGap = gap
-				a.scheduleSettingsSave()
-			}
-		}).FillWidth()
+		size := a.settings.EffectiveReaderFontSize()
+		lh := a.settings.EffectiveReaderLineHeight()
+		gap := a.settings.EffectiveReaderParagraphGap()
+		typographySliders(c, "阅读字号", "阅读行距", "阅读段距", &size, &lh, &gap, func() {
+			a.settings.ReaderDisplayFontSize = size
+			a.settings.ReaderDisplayLineHeight = lh
+			a.settings.ReaderDisplayParagraphGap = gap
+			a.scheduleSettingsSave()
+		})
 		divider(c)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
 			ui.Text(c, "护眼深色纸张").FontSize(TypeSmallSize).TextColor(p.Ink).Grow(1).MinWidth(0).MaxLines(1)

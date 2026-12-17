@@ -1,8 +1,6 @@
 package app
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -65,30 +63,9 @@ func (a *App) globalSettings(c *ui.Context) {
 			a.readerFontRow(c)
 		})
 		ui.Column(c).Gap(Space4).Children(func() {
-			settingSlider(c, "正文字号", fmt.Sprintf("%.0f pt", a.settings.BodyFontSize), func() {
-				size := a.settings.BodyFontSize
-				notchSlider(c, &size, models.MinBodyFontSize, models.MaxBodyFontSize, 1)
-				if size != a.settings.BodyFontSize {
-					a.settings.BodyFontSize = size
-					a.scheduleSettingsSave()
-				}
-			}).FillWidth()
-			settingSlider(c, "行间距", fmt.Sprintf("%.1f", a.settings.ReaderLineHeight), func() {
-				lineHeight := a.settings.ReaderLineHeight
-				notchSlider(c, &lineHeight, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1)
-				if lineHeight != a.settings.ReaderLineHeight {
-					a.settings.ReaderLineHeight = lineHeight
-					a.scheduleSettingsSave()
-				}
-			}).FillWidth()
-			settingSlider(c, "段落间距", fmt.Sprintf("%.0f", a.settings.ParagraphGap), func() {
-				gap := a.settings.ParagraphGap
-				notchSlider(c, &gap, 0, 24, 1)
-				if gap != a.settings.ParagraphGap {
-					a.settings.ParagraphGap = gap
-					a.scheduleSettingsSave()
-				}
-			}).FillWidth()
+			typographySliders(c, "正文字号", "行间距", "段落间距",
+				&a.settings.BodyFontSize, &a.settings.ReaderLineHeight, &a.settings.ParagraphGap,
+				a.scheduleSettingsSave)
 		})
 	})
 }
