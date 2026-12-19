@@ -114,7 +114,7 @@ func (b *releaseUpdateBackend) Relaunch() {
 	if b.setupPath == "" {
 		return
 	}
-	cmd := exec.Command(b.setupPath)
+	cmd := exec.Command(b.setupPath, "/S", "--wait-pid="+strconv.Itoa(os.Getpid()))
 	cmd.Dir = filepath.Dir(b.setupPath)
 	if err := cmd.Start(); err != nil {
 		return
@@ -534,7 +534,7 @@ func (a *App) settingsUpdateCard(c *ui.Context) {
 			case updateStageDownloading:
 				quietButton(c, "正在下载…").Disabled(true)
 			case updateStageReady:
-				if primaryButton(c, "运行安装程序").Clicked() {
+				if primaryButton(c, "立即重启更新").Clicked() {
 					a.updater().Relaunch()
 				}
 			default:
@@ -566,7 +566,7 @@ func (a *App) updateStatusText() string {
 		}
 		return "正在下载更新…"
 	case updateStageReady:
-		return "更新已下载，运行安装程序完成更新"
+		return "更新已下载，点击安装并重启"
 	case updateStageError:
 		return a.update.errText
 	default:

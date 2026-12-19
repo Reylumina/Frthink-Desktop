@@ -229,3 +229,38 @@ func TestBrowseOpensNonEmptyDirPicker(t *testing.T) {
 		t.Fatalf("expected empty auto-created folder %q to be removed on cancel, err=%v", child, err)
 	}
 }
+
+func TestSilentInstallFinishesWithoutWindow(t *testing.T) {
+	host := newFakeHost()
+	in := newTestWizard(host)
+	launched := ""
+	in.Launch = func(path string) error {
+		launched = path
+		return nil
+	}
+	in.RunSilent()
+	if in.Status != StatusDone {
+		t.Fatalf("status = %v, err = %q", in.Status, in.Err)
+	}
+	if len(host.files) != 2 {
+		t.Fatalf("files = %v", host.files)
+	}
+	if in.StartWhenDone && in.Launch != nil {
+		if err := in.Launch(in.InstalledPath()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if launched != `C:\Users\tester\Programs\`+version.AppName+`\`+version.Executable {
+		t.Fatalf("launched = %q", launched)
+	}
+}
+
+func TestSilentInstallReportsFailure(t *testing.T) {
+	host := newFakeHost()
+	host.fail = true
+	in := newTestWizard(host)
+	in.RunSilent()
+	if in.Status != StatusFailed || in.Err == "" {
+		t.Fatalf("status = %v, err = %q", in.Status, in.Err)
+	}
+}

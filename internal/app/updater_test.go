@@ -154,8 +154,8 @@ func TestSettingsAboutShowsUpdateFlow(t *testing.T) {
 		tt.Frame()
 		return a.update.stage == updateStageReady
 	})
-	if err := tt.Click("运行安装程序"); err != nil {
-		t.Fatalf("click 运行安装程序: %v", err)
+	if err := tt.Click("立即重启更新"); err != nil {
+		t.Fatalf("click 立即重启更新: %v", err)
 	}
 	if !backend.relaunched {
 		t.Fatal("expected installation launch")

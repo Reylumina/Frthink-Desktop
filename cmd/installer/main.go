@@ -11,10 +11,15 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/install"
 	"frthink/internal/installer"
 	"frthink/internal/version"
 )
@@ -55,9 +60,27 @@ func loadPayload() []byte {
 }
 
 func main() {
+	args := os.Args[1:]
 	wizard := installer.New(appName, appVersion, publisher, exeName, loadPayload(),
 		installer.DefaultInstallDir(appName))
+	if silentRequested(args) {
+		if pid := waitPID(args); pid > 0 {
+			install.WaitForProcessExit(pid, 30*time.Second)
+		}
+		wizard.RunSilent()
+		if wizard.Status == installer.StatusDone {
+			if wizard.StartWhenDone && wizard.Launch != nil {
+				_ = wizard.Launch(wizard.InstalledPath())
+			}
+			return
+		}
+		// A silent run that failed falls through to the wizard so the author
+		// sees the reason and can retry or choose another folder.
+	}
+	showWizard(wizard)
+}
 
+func showWizard(wizard *installer.Installer) {
 	mygo.App.SetName(appName + " 安装程序")
 	mygo.App.SetVersion(appVersion)
 	mygo.App.WhenReady(func() {
@@ -79,4 +102,29 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Println(err)
 	}
+}
+
+func silentRequested(args []string) bool {
+	for _, arg := range args {
+		switch strings.ToLower(strings.TrimSpace(arg)) {
+		case "/s", "-s", "--silent", "/silent", "/quiet", "--quiet":
+			return true
+		}
+	}
+	return false
+}
+
+func waitPID(args []string) int {
+	for i, raw := range args {
+		arg := strings.TrimSpace(raw)
+		if value, ok := strings.CutPrefix(arg, "--wait-pid="); ok {
+			pid, _ := strconv.Atoi(value)
+			return pid
+		}
+		if arg == "--wait-pid" && i+1 < len(args) {
+			pid, _ := strconv.Atoi(strings.TrimSpace(args[i+1]))
+			return pid
+		}
+	}
+	return 0
 }

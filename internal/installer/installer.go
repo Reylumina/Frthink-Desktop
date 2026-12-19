@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"frthink/internal/filedialog"
 	"frthink/internal/install"
@@ -202,6 +203,27 @@ func (in *Installer) Quit() {
 		in.cancel()
 		in.cancel = nil
 	}
+}
+
+// RunSilent runs the installation without a window and waits for it to end.
+// Completion leaves StatusDone; a failure leaves StatusFailed and Err set so
+// the caller can fall back to the wizard.
+func (in *Installer) RunSilent() {
+	in.Start()
+	for in.Status == StatusRunning {
+		in.Pump()
+		if in.Status == StatusRunning {
+			if in.events == nil {
+				in.Status = StatusFailed
+				if in.Err == "" {
+					in.Err = "安装未完成"
+				}
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	in.Pump()
 }
 
 // Pump drains the reports that arrived since the last frame. The window calls

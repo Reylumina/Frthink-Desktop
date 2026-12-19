@@ -15,7 +15,7 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 
 - **Body Split Editor & Paged Manuscript Window**: Wide windows open the real manuscript editor beside the conversation, sharing the draft buffer, chapter styling, selection, and autosave; its title and close action sit in the unified top bar. Large books load only the tail page window, with a banner showing the total character count and actions to load the previous page or the whole manuscript.
 - **Continuation Anchor Marker**: A saved continuation anchor is marked in the manuscript editor by an 18 DIP `Accent` four-point spark in the right page inset, level with the anchored row and clear of prose glyphs.
-- **Built-in Updater**: Settings checks the latest GitHub Release through configurable mirrors with direct fallback, reports 「当前已是最新版本」 when none is newer, downloads `FrthinkSetup.exe` directly, and runs the installer. No separate update manifest or archive is published.
+- **Built-in Updater**: Settings checks the latest GitHub Release through configurable mirrors with direct fallback, reports 「当前已是最新版本」 when none is newer, downloads `FrthinkSetup.exe` directly, installs it silently (`/S`), and relaunches the new version. No separate update manifest or archive is published.
 - **Usage & Generation Dashboard**: The storage and usage settings page now renders per-model token charts, cache hit rates, and generation timings with shared palette tokens; agent profiles, skill bindings, and world settings expose their full editable fields.
 
 ### Changed
