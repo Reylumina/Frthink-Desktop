@@ -90,7 +90,7 @@ sequenceDiagram
 - **单书导出**：书架的「导出」子菜单提供「书项目 JSON」和正文导出。JSON 文件名形如 `Frthink-书名-YYYYMMDD-HHmm.json`，可读且便于检查。
 - **批量导出**：选择文件夹后对每本书执行同样的单书 JSON 导出，重名时自动追加序号。
 - **全量存档**：设置、语料库、共享资料、删除墓碑和全部书项目写入 JSON，用「导入全量存档」恢复；导入时按删除时间和资料更新时间合并，避免恢复已删书或旧资料；批量写入失败会回滚已改动的项目与设置。
-- **应用内更新**：设置页「检查更新」读取已签名的发布清单，按镜像顺序回退直连 GitHub；没有新版本时提示「当前已是最新版本」，有更新时显示下载与安装进度。
+- **应用内更新**：设置页「检查更新」读取 GitHub 最新 Release（按镜像顺序回退直连）；没有新版本时提示「当前已是最新版本」，有更新时直接下载 `FrthinkSetup.exe` 并运行安装程序，发布页只提供安装包与便携版。
 - **文本互通**：支持 UTF-8、UTF-16、GB18030 文本导入，以及 `.txt` 正文导出。
 
 ## 5. 目录结构
@@ -154,3 +154,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 ## 致谢和许可证
 
 界面结构、交互和提示词体系来自 Fr33 开发的 Frthink（包名 `com.frthink.app`，原版署名 `Power by Fr33`，[frthink.com](https://frthink.com)），版权归 Fr33 所有。本仓库的原创代码和文档采用 [MIT 许可证](LICENSE)，版权归 Reylumina 所有。第三方依赖遵循各自的许可证。
+

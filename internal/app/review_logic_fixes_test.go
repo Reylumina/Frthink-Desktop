@@ -191,10 +191,9 @@ func TestReaderProgressUsesUTF16Length(t *testing.T) {
 	}
 }
 
-func TestUpdateFallbackReturnsNotFoundOnlyWhenEveryCandidateIs404(t *testing.T) {
-	oldMirrors := defaultGitHubMirrors
-	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
-
+func TestUpdateAPINotFoundMeansNoReleasePublished(t *testing.T) {
+	oldAPI := githubAPIReleaseLatest
+	t.Cleanup(func() { githubAPIReleaseLatest = oldAPI })
 	notFound := httptest.NewServer(http.NotFoundHandler())
 	defer notFound.Close()
 	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -205,17 +204,17 @@ func TestUpdateFallbackReturnsNotFoundOnlyWhenEveryCandidateIs404(t *testing.T) 
 	deadURL := dead.URL
 	dead.Close()
 
-	src := newGitHubMirrorUpdateSource("")
-	defaultGitHubMirrors = []string{notFound.URL + "/?u={url}"}
-
-	if _, err := src.fetchWithFallback(context.Background(), notFound.URL+"/update.json", true); !errors.Is(err, errNoUpdatePublished) {
-		t.Fatalf("all-404 error = %v, want errNoUpdatePublished", err)
+	githubAPIReleaseLatest = notFound.URL
+	if _, err := fetchReleaseFromAPI(context.Background(), notFound.Client()); !errors.Is(err, errNoUpdatePublished) {
+		t.Fatalf("404 API error = %v, want errNoUpdatePublished", err)
 	}
-	if _, err := src.fetchWithFallback(context.Background(), deadURL+"/update.json", true); err == nil || errors.Is(err, errNoUpdatePublished) {
-		t.Fatalf("mixed network error = %v, want real failure", err)
+	githubAPIReleaseLatest = deadURL
+	if _, err := fetchReleaseFromAPI(context.Background(), http.DefaultClient); err == nil || errors.Is(err, errNoUpdatePublished) {
+		t.Fatalf("network error = %v, want real failure", err)
 	}
-	if _, err := src.fetchWithFallback(context.Background(), html.URL+"/update.json", true); err == nil || errors.Is(err, errNoUpdatePublished) {
-		t.Fatalf("mixed decode error = %v, want real failure", err)
+	githubAPIReleaseLatest = html.URL
+	if _, err := fetchReleaseFromAPI(context.Background(), html.Client()); err == nil || errors.Is(err, errNoUpdatePublished) {
+		t.Fatalf("invalid JSON = %v, want real failure", err)
 	}
 }
 

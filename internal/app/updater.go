@@ -1,15 +1,17 @@
 package app
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"runtime"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -20,10 +22,16 @@ import (
 )
 
 const (
-	githubReleaseBase    = "https://github.com/Reylumina/Frthink-Desktop/releases/latest/download/"
-	updateManifestProbe  = 8 * time.Second
-	updateDownloadTimout = 10 * time.Minute
+	githubRepo              = "Reylumina/Frthink-Desktop"
+	githubWebReleasesLatest = "https://github.com/" + githubRepo + "/releases/latest"
+	githubReleaseDownload   = "https://github.com/" + githubRepo + "/releases/download/"
+	setupAssetName          = "FrthinkSetup.exe"
+	updateProbeTimeout      = 8 * time.Second
+	updateDownloadTimeout   = 10 * time.Minute
+	updateMaxReleaseBytes   = 1 << 20
 )
+
+var githubAPIReleaseLatest = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
 
 var defaultGitHubMirrors = []string{
 	"https://ghfast.top/",
@@ -31,7 +39,7 @@ var defaultGitHubMirrors = []string{
 	"https://ghproxy.net/",
 }
 
-var errNoUpdatePublished = errors.New("no update manifest published")
+var errNoUpdatePublished = errors.New("no release published")
 
 type updateHTTPStatusError struct {
 	code int
@@ -62,30 +70,57 @@ type updateCandidate struct {
 
 type updateBackend interface {
 	Enabled() bool
-	SetSource(src mygo.UpdateSource)
+	SetMirror(mirror string)
 	Check(ctx context.Context) (*updateCandidate, error)
 	Relaunch()
 }
 
-type mygoUpdateBackend struct{}
-
-func (mygoUpdateBackend) Enabled() bool { return mygo.Updater.Enabled() }
-
-func (mygoUpdateBackend) SetSource(src mygo.UpdateSource) { mygo.Updater.SetSource(src) }
-
-func (mygoUpdateBackend) Check(ctx context.Context) (*updateCandidate, error) {
-	up, err := mygo.Updater.Check(ctx)
-	if err != nil || up == nil {
-		return nil, err
-	}
-	return &updateCandidate{
-		version: up.Version,
-		notes:   up.Notes,
-		install: up.Install,
-	}, nil
+type releaseUpdateBackend struct {
+	client    *http.Client
+	mirror    string
+	setupPath string
 }
 
-func (mygoUpdateBackend) Relaunch() { mygo.App.Relaunch() }
+func (b *releaseUpdateBackend) Enabled() bool { return mygo.Updater.Enabled() }
+
+func (b *releaseUpdateBackend) SetMirror(mirror string) { b.mirror = strings.TrimSpace(mirror) }
+
+func (b *releaseUpdateBackend) Check(ctx context.Context) (*updateCandidate, error) {
+	release, err := fetchLatestRelease(ctx, b.client, b.mirror)
+	if err != nil {
+		return nil, err
+	}
+	latest := strings.TrimPrefix(strings.TrimSpace(release.TagName), "v")
+	if latest == "" || compareUpdateVersions(latest, version.Version) <= 0 {
+		return nil, nil
+	}
+	assetURL, assetSize := release.setupAsset()
+	if assetURL == "" {
+		assetURL = githubReleaseDownload + strings.TrimSpace(release.TagName) + "/" + setupAssetName
+	}
+	candidate := &updateCandidate{version: latest, notes: release.Body}
+	candidate.install = func(runCtx context.Context, progress func(downloaded, total int64)) error {
+		path, err := downloadSetupInstall(runCtx, b.client, b.mirror, assetURL, assetSize, progress)
+		if err != nil {
+			return err
+		}
+		b.setupPath = path
+		return nil
+	}
+	return candidate, nil
+}
+
+func (b *releaseUpdateBackend) Relaunch() {
+	if b.setupPath == "" {
+		return
+	}
+	cmd := exec.Command(b.setupPath)
+	cmd.Dir = filepath.Dir(b.setupPath)
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	mygo.App.Quit()
+}
 
 type updateUIState struct {
 	stage      updateStage
@@ -101,77 +136,149 @@ func (a *App) updater() updateBackend {
 	if a.update.backend != nil {
 		return a.update.backend
 	}
-	return mygoUpdateBackend{}
+	a.update.backend = &releaseUpdateBackend{client: &http.Client{Timeout: updateDownloadTimeout}}
+	return a.update.backend
 }
 
-// githubMirrorUpdateSource implements mygo.UpdateSource so signed manifests and
-// archives published on GitHub Releases can be fetched without a proxy via
-// configurable mirror prefixes while still relying on MyGo's Ed25519 signature check.
-type githubMirrorUpdateSource struct {
-	customMirror string
-	client       *http.Client
-
-	mu         sync.Mutex
-	lastPrefix string
+type githubRelease struct {
+	TagName string               `json:"tag_name"`
+	Body    string               `json:"body"`
+	Assets  []githubReleaseAsset `json:"assets"`
 }
 
-func newGitHubMirrorUpdateSource(customMirror string) *githubMirrorUpdateSource {
-	return &githubMirrorUpdateSource{
-		customMirror: strings.TrimSpace(customMirror),
-		client:       &http.Client{Timeout: updateDownloadTimout},
-	}
+type githubReleaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
 }
 
-func (s *githubMirrorUpdateSource) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
-	manifestName := fmt.Sprintf("update-%s-%s.json", runtime.GOOS, runtime.GOARCH)
-	return s.fetchWithFallback(ctx, githubReleaseBase+manifestName, true)
-}
-
-func (s *githubMirrorUpdateSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
-	return s.fetchWithFallback(ctx, rawURL, false)
-}
-
-func (s *githubMirrorUpdateSource) fetchWithFallback(ctx context.Context, rawURL string, expectJSON bool) (io.ReadCloser, error) {
-	candidates := s.orderedCandidates(rawURL)
-	var lastErr error
-	allNotFound := expectJSON && len(candidates) > 0
-	for _, item := range candidates {
-		attemptCtx := ctx
-		var cancel context.CancelFunc
-		if expectJSON {
-			attemptCtx, cancel = context.WithTimeout(ctx, updateManifestProbe)
-		}
-		body, err := s.fetchOne(attemptCtx, item.url, expectJSON)
-		if cancel != nil {
-			cancel()
-		}
-		if err == nil {
-			s.mu.Lock()
-			s.lastPrefix = item.prefix
-			s.mu.Unlock()
-			return body, nil
-		}
-		if !expectJSON || !isUpdateNotFound(err) {
-			allNotFound = false
-		}
-		lastErr = err
-		if ctx.Err() != nil {
-			allNotFound = false
-			break
+func (r *githubRelease) setupAsset() (string, int64) {
+	for _, asset := range r.Assets {
+		if strings.EqualFold(asset.Name, setupAssetName) {
+			return asset.BrowserDownloadURL, asset.Size
 		}
 	}
-	if allNotFound {
+	return "", 0
+}
+
+func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string) (*githubRelease, error) {
+	release, apiErr := fetchReleaseFromAPI(ctx, client)
+	if apiErr == nil || errors.Is(apiErr, errNoUpdatePublished) {
+		return release, apiErr
+	}
+	tag, tagErr := fetchLatestReleaseTag(ctx, client, mirror)
+	if tagErr == nil && tag != "" {
+		return &githubRelease{TagName: tag}, nil
+	}
+	return nil, apiErr
+}
+
+func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*githubRelease, error) {
+	attemptCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, githubAPIReleaseLatest, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "frthink-updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
 		return nil, errNoUpdatePublished
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &updateHTTPStatusError{code: resp.StatusCode}
+	}
+	var release githubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, updateMaxReleaseBytes)).Decode(&release); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(release.TagName) == "" {
+		return nil, errors.New("更新信息缺少版本号")
+	}
+	return &release, nil
+}
+
+func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror string) (string, error) {
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var lastErr error
+	for _, item := range orderedCandidates(mirror, githubWebReleasesLatest) {
+		attemptCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, item.url, nil)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		req.Header.Set("User-Agent", "frthink-updater")
+		resp, err := noRedirect.Do(req)
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		loc := resp.Header.Get("Location")
+		_ = resp.Body.Close()
+		if tag := releaseTagFromLocation(loc); tag != "" {
+			return tag, nil
+		}
+		lastErr = errors.New("更新地址未返回版本信息")
 	}
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的更新通道")
 	}
-	return nil, lastErr
+	return "", lastErr
 }
 
-func isUpdateNotFound(err error) bool {
-	var statusErr *updateHTTPStatusError
-	return errors.As(err, &statusErr) && statusErr.code == http.StatusNotFound
+func releaseTagFromLocation(location string) string {
+	if location == "" {
+		return ""
+	}
+	for _, marker := range []string{"/releases/tag/", "/tag/"} {
+		if _, rest, ok := strings.Cut(location, marker); ok {
+			if cut := strings.IndexAny(rest, "/?#"); cut >= 0 {
+				rest = rest[:cut]
+			}
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}
+
+func compareUpdateVersions(a, b string) int {
+	parse := func(v string) []int {
+		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+		v, _, _ = strings.Cut(v, "-")
+		v, _, _ = strings.Cut(v, "+")
+		parts := strings.Split(v, ".")
+		out := make([]int, len(parts))
+		for i, part := range parts {
+			out[i], _ = strconv.Atoi(part)
+		}
+		return out
+	}
+	av, bv := parse(a), parse(b)
+	for i := 0; i < len(av) || i < len(bv); i++ {
+		var x, y int
+		if i < len(av) {
+			x = av[i]
+		}
+		if i < len(bv) {
+			y = bv[i]
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 type mirrorCandidate struct {
@@ -179,26 +286,13 @@ type mirrorCandidate struct {
 	url    string
 }
 
-func (s *githubMirrorUpdateSource) orderedCandidates(rawURL string) []mirrorCandidate {
-	prefixes := updateMirrorPrefixes(s.customMirror)
-	s.mu.Lock()
-	preferred := s.lastPrefix
-	s.mu.Unlock()
-
+func orderedCandidates(custom string, rawURL string) []mirrorCandidate {
+	prefixes := updateMirrorPrefixes(custom)
 	candidates := make([]mirrorCandidate, 0, len(prefixes)+1)
-	if preferred != "" {
+	for _, prefix := range prefixes {
 		candidates = append(candidates, mirrorCandidate{
-			prefix: preferred,
-			url:    applyMirrorPrefix(preferred, rawURL),
-		})
-	}
-	for _, p := range prefixes {
-		if p == preferred && preferred != "" {
-			continue
-		}
-		candidates = append(candidates, mirrorCandidate{
-			prefix: p,
-			url:    applyMirrorPrefix(p, rawURL),
+			prefix: prefix,
+			url:    applyMirrorPrefix(prefix, rawURL),
 		})
 	}
 	// Keep direct GitHub last so mainland users do not block on a timed-out
@@ -230,33 +324,83 @@ func applyMirrorPrefix(prefix, rawURL string) string {
 	return strings.TrimRight(prefix, "/") + "/" + rawURL
 }
 
-func (s *githubMirrorUpdateSource) fetchOne(ctx context.Context, targetURL string, expectJSON bool) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawURL string, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+	var lastErr error
+	for _, item := range orderedCandidates(mirror, rawURL) {
+		path, err := downloadSetupFile(ctx, client, item.url, knownSize, progress)
+		if err == nil {
+			return path, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("没有可用的更新通道")
+	}
+	return "", lastErr
+}
+
+func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	req.Header.Set("User-Agent", "frthink-updater")
-	resp, err := s.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_ = resp.Body.Close()
-		return nil, &updateHTTPStatusError{code: resp.StatusCode}
-	}
-	if !expectJSON {
-		return resp.Body, nil
+		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", &updateHTTPStatusError{code: resp.StatusCode}
+	}
+	file, err := os.CreateTemp("", "FrthinkSetup-*.exe")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return nil, errors.New("返回的不是有效更新清单")
+	path := file.Name()
+	total := resp.ContentLength
+	if total <= 0 {
+		total = knownSize
 	}
-	return io.NopCloser(bytes.NewReader(data)), nil
+	if progress != nil {
+		progress(0, total)
+	}
+	buf := make([]byte, 32<<10)
+	var downloaded, lastReported int64
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, err := file.Write(buf[:n]); err != nil {
+				_ = file.Close()
+				_ = os.Remove(path)
+				return "", err
+			}
+			downloaded += int64(n)
+			if progress != nil && (downloaded-lastReported >= 256<<10 || downloaded == total) {
+				progress(downloaded, total)
+				lastReported = downloaded
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			_ = file.Close()
+			_ = os.Remove(path)
+			return "", readErr
+		}
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	if progress != nil {
+		progress(downloaded, total)
+	}
+	return path, nil
 }
 
 func (a *App) startUpdateCheck() {
@@ -277,7 +421,7 @@ func (a *App) startUpdateCheck() {
 	a.update.stage = updateStageChecking
 	a.update.errText = ""
 	a.update.available = nil
-	backend.SetSource(newGitHubMirrorUpdateSource(a.settings.UpdateMirror))
+	backend.SetMirror(a.settings.UpdateMirror)
 
 	go func() {
 		candidate, err := backend.Check(ctx)
@@ -390,7 +534,7 @@ func (a *App) settingsUpdateCard(c *ui.Context) {
 			case updateStageDownloading:
 				quietButton(c, "正在下载…").Disabled(true)
 			case updateStageReady:
-				if primaryButton(c, "立即重启更新").Clicked() {
+				if primaryButton(c, "运行安装程序").Clicked() {
 					a.updater().Relaunch()
 				}
 			default:
@@ -422,7 +566,7 @@ func (a *App) updateStatusText() string {
 		}
 		return "正在下载更新…"
 	case updateStageReady:
-		return "更新已下载，重启即可完成更新"
+		return "更新已下载，运行安装程序完成更新"
 	case updateStageError:
 		return a.update.errText
 	default:
