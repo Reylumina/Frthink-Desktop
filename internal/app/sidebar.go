@@ -127,6 +127,7 @@ func (a *App) sidebarWorkbench(c *ui.Context) {
 func (a *App) sidebarFooter(c *ui.Context) {
 	ui.Column(c).FillWidth().Padding(Space2, Space3, Space3, Space4).Gap(Space2).Children(func() {
 		divider(c)
+		a.sidebarUpdateNotice(c)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space1).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				a.navRow(c, nil, "设置", "/settings")
@@ -160,8 +161,61 @@ func (a *App) sidebarRail(c *ui.Context) {
 			a.navIcon(c, nil, "宇宙", "/universe")
 		}
 		a.appearanceCycleButton(c)
+		a.sidebarRailUpdateNotice(c)
 		a.navIcon(c, nil, "设置", "/settings")
 	})
+}
+
+// sidebarUpdateNotice advertises a newer release in the footer without
+// interrupting the current page; clicking opens the update log in Settings.
+func (a *App) sidebarUpdateNotice(c *ui.Context) {
+	version := a.availableUpdateNotice()
+	if version == "" {
+		return
+	}
+	p := deskPalette(c.Theme())
+	label := "发现新版本 v" + version
+	item := clickableBase(c).Label(label).FillWidth().Height(34).
+		Padding(0, Space3).Gap(Space3).Justify(ui.Start).AlignItems(ui.Center).
+		Radius(RadiusControl).Transition(motionPress).Tooltip("查看更新日志并更新")
+	if item.Hovered() {
+		item.Background(p.Selection)
+	}
+	if item.Pressed() {
+		item.Scale(0.985, 0.985)
+	}
+	item.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).Children(func() {
+			ui.Box(c).Width(22).Height(34).Justify(ui.Center).AlignItems(ui.Start).Children(func() {
+				ui.Icon(c, iconSpark).Size(16, 16).TextColor(p.Accent)
+			})
+			ui.Text(c, label).FontSize(TypeUISize).FontWeight(600).TextColor(p.Accent).MaxLines(1).Grow(1)
+		})
+	})
+	if item.Clicked() {
+		a.switchPage("/about")
+	}
+}
+
+// sidebarRailUpdateNotice is the narrow rail's version of the update notice.
+func (a *App) sidebarRailUpdateNotice(c *ui.Context) {
+	version := a.availableUpdateNotice()
+	if version == "" {
+		return
+	}
+	p := deskPalette(c.Theme())
+	label := "发现新版本 v" + version
+	item := clickableBase(c).Label(label).Size(44, 36).Center().Radius(RadiusControl).
+		Background(p.Selection).Transition(motionPress).Tooltip(label)
+	if item.Pressed() {
+		item.Scale(0.96, 0.96)
+	}
+	item.Children(func() {
+		ui.Icon(c, iconSpark).Size(18, 18).TextColor(p.Accent)
+	})
+	if item.Clicked() {
+		a.switchPage("/about")
+	}
 }
 
 // sidebarShowsChapters reports whether the sidebar shows the open book's

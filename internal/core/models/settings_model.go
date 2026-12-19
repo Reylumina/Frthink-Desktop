@@ -118,6 +118,8 @@ type AppSettings struct {
 	// resolves to the neutral desk.
 	ThemeName                 string  `json:"themeName,omitempty"`
 	UpdateMirror              string  `json:"updateMirror,omitempty"`
+	DisableAutoUpdateCheck    bool    `json:"disableAutoUpdateCheck,omitempty"`
+	UpdateSkippedVersion      string  `json:"updateSkippedVersion,omitempty"`
 	BodyFontSize              float64 `json:"bodyFontSize"`
 	ReaderLineHeight          float64 `json:"readerLineHeight"`
 	ParagraphGap              float64 `json:"paragraphGap"`

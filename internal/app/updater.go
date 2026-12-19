@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/kit"
 	"frthink/internal/version"
@@ -38,6 +39,9 @@ var defaultGitHubMirrors = []string{
 	"https://gh-proxy.com/",
 	"https://ghproxy.net/",
 }
+
+// autoUpdateCheckDelay keeps the launch check out of the first paint.
+var autoUpdateCheckDelay = 3 * time.Second
 
 var errNoUpdatePublished = errors.New("no release published")
 
@@ -403,14 +407,54 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	return path, nil
 }
 
-func (a *App) startUpdateCheck() {
+func (a *App) startUpdateCheck() { a.runUpdateCheck(false) }
+
+// StartAutoUpdateCheck runs one silent check after launch when the setting
+// allows it. Network and API failures leave no visible state; only a newer
+// release raises the sidebar notice.
+func (a *App) StartAutoUpdateCheck() {
+	if a.settings.DisableAutoUpdateCheck || a.update.stage != updateStageIdle {
+		return
+	}
+	delay := autoUpdateCheckDelay
+	go func() {
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		a.Update(func() {
+			if a.closed.Load() || a.settings.DisableAutoUpdateCheck || a.update.stage != updateStageIdle {
+				return
+			}
+			a.runUpdateCheck(true)
+		})
+	}()
+}
+
+// availableUpdateNotice returns the version to advertise in the sidebar, or
+// empty when there is no pending update or the author deferred that version.
+func (a *App) availableUpdateNotice() string {
+	if a.update.available == nil {
+		return ""
+	}
+	if a.update.stage != updateStageAvailable && a.update.stage != updateStageReady {
+		return ""
+	}
+	if a.update.available.version == a.settings.UpdateSkippedVersion {
+		return ""
+	}
+	return a.update.available.version
+}
+
+func (a *App) runUpdateCheck(silent bool) {
 	if a.update.stage == updateStageChecking || a.update.stage == updateStageDownloading {
 		return
 	}
 	backend := a.updater()
 	if !backend.Enabled() {
-		a.update.stage = updateStageUnsupported
-		a.update.errText = ""
+		if !silent {
+			a.update.stage = updateStageUnsupported
+			a.update.errText = ""
+		}
 		return
 	}
 	if a.update.cancel != nil {
@@ -430,17 +474,18 @@ func (a *App) startUpdateCheck() {
 				return
 			}
 			a.update.cancel = nil
-			if errors.Is(err, errNoUpdatePublished) {
+			if errors.Is(err, errNoUpdatePublished) || (err == nil && candidate == nil) {
 				a.update.stage = updateStageUpToDate
 				return
 			}
 			if err != nil {
+				if silent {
+					a.update.stage = updateStageIdle
+					a.update.errText = ""
+					return
+				}
 				a.update.stage = updateStageError
 				a.update.errText = err.Error()
-				return
-			}
-			if candidate == nil {
-				a.update.stage = updateStageUpToDate
 				return
 			}
 			a.update.stage = updateStageAvailable
@@ -493,6 +538,11 @@ func (a *App) settingsUpdateCard(c *ui.Context) {
 	p := deskPalette(c.Theme())
 	moduleCard(c, moduleHead{Title: "软件更新"}, func() {
 		settingsValueRow(c, "当前版本", "v"+version.Version)
+		autoCheck := !a.settings.DisableAutoUpdateCheck
+		if compactSwitchRow(c, &autoCheck, "启动后自动检查更新") {
+			a.settings.DisableAutoUpdateCheck = !autoCheck
+			a.scheduleSettingsSave()
+		}
 		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "镜像加速").FontSize(TypeUISize).TextColor(p.Ink).Width(72).Shrink(0)
 			prev := a.settings.UpdateMirror
@@ -517,16 +567,24 @@ func (a *App) settingsUpdateCard(c *ui.Context) {
 			}
 		}
 		if a.update.available != nil && strings.TrimSpace(a.update.available.notes) != "" {
-			ui.Text(c, preview(strings.TrimSpace(a.update.available.notes), 180)).
-				FontSize(TypeCaptionSize).TextColor(p.InkMuted).LineHeight(TypeCaptionLine).MaxLines(4)
+			ui.Text(c, "更新日志").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
+			a.md.Theme = a.chatMarkdownTheme(c.Theme())
+			markdown.View(c, strings.TrimSpace(a.update.available.notes), &a.md)
 		}
 		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 			switch a.update.stage {
 			case updateStageChecking:
 				quietButton(c, "正在检查…").Disabled(true)
 			case updateStageAvailable:
-				if primaryButton(c, "下载并更新").Clicked() {
+				if primaryButton(c, "立即更新").Clicked() {
 					a.startUpdateInstall()
+				}
+				if secondaryButton(c, "稍后").Clicked() {
+					if a.update.available != nil {
+						a.settings.UpdateSkippedVersion = a.update.available.version
+						a.scheduleSettingsSave()
+						a.Toast("已暂缓提示 v" + a.update.available.version)
+					}
 				}
 				if secondaryButton(c, "重新检查").Clicked() {
 					a.startUpdateCheck()

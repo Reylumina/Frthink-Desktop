@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -16,11 +18,18 @@ type stubUpdateBackend struct {
 	candidate  *updateCandidate
 	err        error
 	relaunched bool
+	checked    chan struct{}
 }
 
 func (b *stubUpdateBackend) Enabled() bool           { return b.enabled }
 func (b *stubUpdateBackend) SetMirror(mirror string) { b.mirror = mirror }
 func (b *stubUpdateBackend) Check(context.Context) (*updateCandidate, error) {
+	if b.checked != nil {
+		select {
+		case b.checked <- struct{}{}:
+		default:
+		}
+	}
 	return b.candidate, b.err
 }
 func (b *stubUpdateBackend) Relaunch() { b.relaunched = true }
@@ -125,7 +134,7 @@ func TestSettingsAboutShowsUpdateFlow(t *testing.T) {
 		enabled: true,
 		candidate: &updateCandidate{
 			version: "0.5.56",
-			notes:   "改为直接下载安装程序。",
+			notes:   "改为直接下载安装程序。\n\n- 支持静默安装",
 			install: func(_ context.Context, progress func(downloaded, total int64)) error {
 				progress(50, 100)
 				return nil
@@ -144,11 +153,14 @@ func TestSettingsAboutShowsUpdateFlow(t *testing.T) {
 		tt.Frame()
 		return a.update.stage == updateStageAvailable
 	})
-	if !tt.HasText("下载并更新") {
-		t.Fatalf("expected 下载并更新 button, got %q", tt.Texts())
+	if !tt.HasText("更新日志") || !tt.HasText("改为直接下载安装程序。") || !tt.HasText("支持静默安装") {
+		t.Fatalf("update log is not shown in full: %q", tt.Texts())
 	}
-	if err := tt.Click("下载并更新"); err != nil {
-		t.Fatalf("click 下载并更新: %v", err)
+	if !tt.HasText("立即更新") || !tt.HasText("稍后") {
+		t.Fatalf("expected 立即更新 and 稍后 actions, got %q", tt.Texts())
+	}
+	if err := tt.Click("立即更新"); err != nil {
+		t.Fatalf("click 立即更新: %v", err)
 	}
 	waitFor(t, "update ready", func() bool {
 		tt.Frame()
@@ -159,6 +171,87 @@ func TestSettingsAboutShowsUpdateFlow(t *testing.T) {
 	}
 	if !backend.relaunched {
 		t.Fatal("expected installation launch")
+	}
+}
+
+func TestAutoUpdateCheckShowsSidebarNoticeAndDeferHidesIt(t *testing.T) {
+	a := newTestApp(t)
+	backend := &stubUpdateBackend{
+		enabled:   true,
+		candidate: &updateCandidate{version: "0.5.56", notes: "更新说明"},
+	}
+	a.update.backend = backend
+	tt := ui.NewTester(a.View, 1400, 900)
+	a.router.Replace("/library")
+	settlePage(tt)
+
+	oldDelay := autoUpdateCheckDelay
+	autoUpdateCheckDelay = 0
+	t.Cleanup(func() { autoUpdateCheckDelay = oldDelay })
+
+	a.StartAutoUpdateCheck()
+	waitFor(t, "update available", func() bool {
+		tt.Frame()
+		return a.update.stage == updateStageAvailable
+	})
+	tt.Frame()
+	if !tt.HasText("发现新版本 v0.5.56") {
+		t.Fatalf("sidebar has no update notice: %q", tt.Texts())
+	}
+
+	a.router.Replace("/about")
+	settlePage(tt)
+	if err := tt.Click("稍后"); err != nil {
+		t.Fatalf("click 稍后: %v", err)
+	}
+	if a.settings.UpdateSkippedVersion != "0.5.56" {
+		t.Fatalf("skipped version = %q", a.settings.UpdateSkippedVersion)
+	}
+	a.router.Replace("/library")
+	settlePage(tt)
+	if tt.HasText("发现新版本 v0.5.56") {
+		t.Fatal("sidebar notice ignored the deferred version")
+	}
+}
+
+func TestAutoUpdateCheckStaysSilentOnErrorAndHonorsSwitch(t *testing.T) {
+	a := newTestApp(t)
+	backend := &stubUpdateBackend{
+		enabled: true,
+		err:     errors.New("network down"),
+		checked: make(chan struct{}, 1),
+	}
+	a.update.backend = backend
+	oldDelay := autoUpdateCheckDelay
+	autoUpdateCheckDelay = 0
+	t.Cleanup(func() { autoUpdateCheckDelay = oldDelay })
+
+	a.StartAutoUpdateCheck()
+	select {
+	case <-backend.checked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background check did not run")
+	}
+	time.Sleep(20 * time.Millisecond)
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.router.Replace("/about")
+	settlePage(tt)
+	if a.update.stage != updateStageIdle {
+		t.Fatalf("silent failure stage = %v, want idle", a.update.stage)
+	}
+	if tt.HasText("无法检查更新") || tt.HasText("检查更新失败") {
+		t.Fatalf("silent failure leaked into settings: %q", tt.Texts())
+	}
+
+	disabled := newTestApp(t)
+	disabled.settings.DisableAutoUpdateCheck = true
+	backend2 := &stubUpdateBackend{enabled: true, checked: make(chan struct{}, 1)}
+	disabled.update.backend = backend2
+	disabled.StartAutoUpdateCheck()
+	select {
+	case <-backend2.checked:
+		t.Fatal("automatic check ran while disabled")
+	case <-time.After(30 * time.Millisecond):
 	}
 }
 

@@ -157,6 +157,7 @@ func main() {
 		}
 		application.SetWindow(win)
 		application.StartPCCoreIfEnabled()
+		application.StartAutoUpdateCheck()
 		win.OnClose(func(_ *mygo.CloseEvent) {
 			application.Close()
 		})
