@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -35,12 +36,9 @@ func (a *App) beginRewrite(s *Session) {
 		start, end = end, start
 	}
 	body := s.Editor.String()
-	if start < 0 {
-		start = 0
-	}
-	if end > len(body) {
-		end = len(body)
-	}
+	version := s.Editor.Version()
+	start = utf8Boundary(body, start)
+	end = utf8Boundary(body, end)
 	if start >= end {
 		a.Toast("先在正文中选中要改写的片段")
 		return
@@ -55,6 +53,8 @@ func (a *App) beginRewrite(s *Session) {
 	a.rewriteError = ""
 	a.rewriteLoading = false
 	a.rewriteOpen = true
+	a.rewriteVersion = version
+	a.rewriteVersionSet = true
 }
 
 func tailRunes(text string, limit int) string {
@@ -204,6 +204,7 @@ func (a *App) startRewrite(s *Session) {
 }
 
 func (a *App) stopRewrite() {
+	a.rewriteVersionSet = false
 	if a.rewriteStop != nil {
 		a.rewriteStop()
 		a.rewriteStop = nil
@@ -219,8 +220,14 @@ func (a *App) applyRewrite(s *Session) {
 		return
 	}
 	body := s.Editor.String()
+	if !a.rewriteVersionSet || a.rewriteVersion != s.Editor.Version() {
+		a.rewriteVersionSet = false
+		a.rewriteError = "正文已修改，选区已失效，请重新选择后再改写"
+		return
+	}
 	start, end := a.rewriteStartByte, a.rewriteEndByte
-	if start < 0 || end > len(body) || start >= end || body[start:end] != a.rewriteSelected {
+	if start < 0 || end > len(body) || start >= end ||
+		!utf8.ValidString(body[start:end]) || body[start:end] != a.rewriteSelected {
 		a.rewriteError = "选区已变化，请重新选择后再改写"
 		return
 	}
@@ -231,11 +238,12 @@ func (a *App) applyRewrite(s *Session) {
 	a.rewriteOpen = false
 	a.rewriteResult = ""
 	a.rewriteSelected = ""
+	a.rewriteVersionSet = false
 	a.Toast("已替换选区")
 }
 
 func (a *App) rewritePanel(c *ui.Context, s *Session, panel ui.Element) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	panel = stylePopover(c, panel, 430, Space3)
 	panel.Children(func() {
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
@@ -245,10 +253,10 @@ func (a *App) rewritePanel(c *ui.Context, s *Session, panel ui.Element) {
 					a.rewriteOpen = false
 				}
 			})
-			ui.Text(c, a.rewriteSelected).FontSize(TypeCaptionSize).LineHeight(TypeBodyLine).TextColor(theme.TextMuted).MaxLines(4)
-			ui.Text(c, fmt.Sprintf("%d 字", len([]rune(a.rewriteSelected)))).FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+			ui.Text(c, a.rewriteSelected).FontSize(TypeCaptionSize).LineHeight(TypeBodyLine).TextColor(p.InkMuted).MaxLines(4)
+			ui.Text(c, fmt.Sprintf("%d 字", len([]rune(a.rewriteSelected)))).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 
-			ui.Text(c, "改写要求").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+			ui.Text(c, "改写要求").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 			kit.TextArea(c, &a.rewriteInstruction).Height(70).Placeholder("例如：更克制、更具体")
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
 				if textAction(c, "更简洁").Clicked() {
@@ -263,13 +271,13 @@ func (a *App) rewritePanel(c *ui.Context, s *Session, panel ui.Element) {
 			})
 
 			if a.rewriteError != "" {
-				ui.Text(c, a.rewriteError).TextColor(theme.Danger).FontSize(TypeCaptionSize)
+				ui.Text(c, a.rewriteError).TextColor(p.Danger).FontSize(TypeCaptionSize)
 			}
 			if a.rewriteLoading {
-				ui.Text(c, "正在改写…").TextColor(theme.TextMuted).FontSize(TypeCaptionSize)
+				ui.Text(c, "正在改写…").TextColor(p.InkMuted).FontSize(TypeCaptionSize)
 			}
 			if a.rewriteResult != "" {
-				ui.Text(c, "改写结果").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+				ui.Text(c, "改写结果").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 				kit.TextArea(c, &a.rewriteResult).Height(130)
 			}
 

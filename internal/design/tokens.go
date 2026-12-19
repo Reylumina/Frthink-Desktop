@@ -45,8 +45,6 @@ const (
 	ControlHeightLarge   float32 = 36
 	ControlHeightComfort float32 = 40
 	ControlHeightRow     float32 = 44
-	ControlHeightTall    float32 = 56
-	TitleBarHeight       float32 = 32
 )
 
 // Type scale. Every step has one line height, chosen inside 1.4 to 1.6 for
@@ -64,7 +62,6 @@ const (
 	TypeSubtitleSize float32 = 20
 	TypeSubtitleLine float32 = 1.25
 	TypeHeadingSize  float32 = 16
-	TypeHeadingLine  float32 = 1.4
 	TypeBodySize     float32 = 16
 	TypeBodyLine     float32 = 1.55
 	TypeUISize       float32 = 14
@@ -74,7 +71,6 @@ const (
 	TypeCaptionSize  float32 = 12
 	TypeCaptionLine  float32 = 1.4
 	TypeMicroSize    float32 = 12
-	TypeMicroLine    float32 = 1.4
 	TypeTightLine    float32 = 1.0
 	// TextOpticalRise is how far a line of caption type sits below the center
 	// of the box the text system gives it, measured in the running app at 12 pt.
@@ -104,6 +100,11 @@ type Palette struct {
 	// Rule is a hairline; RuleStrong separates the chrome from the page.
 	Rule       ui.Color
 	RuleStrong ui.Color
+	// RuleFaint, RuleSubtle and RuleMid derive the quiet divider weights from
+	// Rule so surfaces never hand-pick alpha values.
+	RuleFaint  ui.Color
+	RuleSubtle ui.Color
+	RuleMid    ui.Color
 	// Edge is the 1 px rim of a raised surface: a step darker than the shadow
 	// and a step lighter than RuleStrong, so a card keeps a crisp outline under a
 	// soft shadow instead of dissolving into a blurry halo.
@@ -114,6 +115,16 @@ type Palette struct {
 	Ink         ui.Color
 	InkMuted    ui.Color
 	InkTertiary ui.Color
+	// FieldBorder and FieldHover color resting and hovered form fields;
+	// ControlHoverBorder is the slightly stronger hover edge of tonal buttons.
+	FieldBorder        ui.Color
+	FieldHover         ui.Color
+	ControlHoverBorder ui.Color
+	FocusHalo          ui.Color
+	Tick               ui.Color
+	DangerSurface      ui.Color
+	DangerBorder       ui.Color
+	DangerHover        ui.Color
 
 	// Accent is the single signal color: selection, focus, the primary action
 	// and the one rule that marks the margin.
@@ -149,10 +160,6 @@ type Palette struct {
 	// own rather than as a raised sheet.
 	ShadowControl ui.Color
 	Scrim         ui.Color
-	// Rim is the 1 px top specular highlight on raised cards; light themes mix
-	// toward white while dark themes use a subtle ink alpha so dark cards never
-	// show a harsh grey line.
-	Rim ui.Color
 }
 
 // Light is the daylight desk: neutral gray surfaces, near-black ink, and one near-black
@@ -172,10 +179,21 @@ func Light() Palette {
 		Rule:       ui.Hex("#E5E5E5"),
 		RuleStrong: ui.Hex("#D4D4D4"),
 		Edge:       ui.Hex("#C9C9C9"),
+		RuleFaint:  ui.Hex("#E5E5E5").Alpha(0.55),
+		RuleSubtle: ui.Hex("#E5E5E5").Alpha(0.65),
+		RuleMid:    ui.Hex("#E5E5E5").Alpha(0.75),
 
-		Ink:         ui.Hex("#0A0A0A"),
-		InkMuted:    ui.Hex("#737373"),
-		InkTertiary: ui.Hex("#8C8C8C"),
+		Ink:                ui.Hex("#0A0A0A"),
+		InkMuted:           ui.Hex("#737373"),
+		InkTertiary:        ui.Hex("#8C8C8C"),
+		FieldBorder:        ui.Hex("#0A0A0A").Alpha(0.10),
+		FieldHover:         ui.Hex("#0A0A0A").Alpha(0.18),
+		ControlHoverBorder: ui.Hex("#0A0A0A").Alpha(0.16),
+		FocusHalo:          ui.Hex("#171717").Alpha(0.10),
+		Tick:               ui.Hex("#737373").Alpha(0.45),
+		DangerSurface:      ui.Hex("#D00009").Alpha(0.06),
+		DangerBorder:       ui.Hex("#D00009").Alpha(0.32),
+		DangerHover:        ui.Hex("#D00009").Alpha(0.10),
 
 		Accent:        ui.Hex("#171717"),
 		AccentHover:   ui.Hex("#262626"),
@@ -185,9 +203,9 @@ func Light() Palette {
 		Danger:       ui.Hex("#D00009"),
 		Warning:      ui.Hex("#A16207"),
 		Success:      ui.Hex("#0F7A3D"),
-		ChartInput:   ui.Hex("#4C7DF0"),
-		ChartOutput:  ui.Hex("#2E9A72"),
-		ChartContext: ui.Hex("#C08338"),
+		ChartInput:   ui.Hex("#2A78D6"),
+		ChartOutput:  ui.Hex("#D45B2A"),
+		ChartContext: ui.Hex("#138F63"),
 
 		Selection: ui.RGBA(23, 23, 23, 0.10),
 		Focus:     ui.RGBA(23, 23, 23, 0.45),
@@ -200,7 +218,6 @@ func Light() Palette {
 		ShadowRaised:  ui.RGBA(0, 0, 0, 0.08),
 		ShadowOverlay: ui.RGBA(0, 0, 0, 0.16),
 		Scrim:         ui.RGBA(0, 0, 0, 0.35),
-		Rim:           ui.RGBA(255, 255, 255, 0.72),
 	}
 }
 
@@ -221,10 +238,21 @@ func Dark() Palette {
 		Rule:       ui.Hex("#2E2E2E"),
 		RuleStrong: ui.Hex("#3D3D3D"),
 		Edge:       ui.Hex("#4A4A4A"),
+		RuleFaint:  ui.Hex("#2E2E2E").Alpha(0.55),
+		RuleSubtle: ui.Hex("#2E2E2E").Alpha(0.65),
+		RuleMid:    ui.Hex("#2E2E2E").Alpha(0.75),
 
-		Ink:         ui.Hex("#FAFAFA"),
-		InkMuted:    ui.Hex("#A1A1A1"),
-		InkTertiary: ui.Hex("#737373"),
+		Ink:                ui.Hex("#FAFAFA"),
+		InkMuted:           ui.Hex("#A1A1A1"),
+		InkTertiary:        ui.Hex("#737373"),
+		FieldBorder:        ui.Hex("#FAFAFA").Alpha(0.10),
+		FieldHover:         ui.Hex("#FAFAFA").Alpha(0.18),
+		ControlHoverBorder: ui.Hex("#FAFAFA").Alpha(0.16),
+		FocusHalo:          ui.Hex("#E5E5E5").Alpha(0.10),
+		Tick:               ui.Hex("#A1A1A1").Alpha(0.45),
+		DangerSurface:      ui.Hex("#FF6467").Alpha(0.06),
+		DangerBorder:       ui.Hex("#FF6467").Alpha(0.32),
+		DangerHover:        ui.Hex("#FF6467").Alpha(0.10),
 
 		Accent:        ui.Hex("#E5E5E5"),
 		AccentHover:   ui.Hex("#F5F5F5"),
@@ -235,9 +263,9 @@ func Dark() Palette {
 		Warning: ui.Hex("#E0A458"),
 		Success: ui.Hex("#6FC29B"),
 
-		ChartInput:   ui.Hex("#7FA5FF"),
-		ChartOutput:  ui.Hex("#5FC79C"),
-		ChartContext: ui.Hex("#DFAE6A"),
+		ChartInput:   ui.Hex("#3987E5"),
+		ChartOutput:  ui.Hex("#D95926"),
+		ChartContext: ui.Hex("#199E70"),
 		Selection:    ui.RGBA(229, 229, 229, 0.16),
 		Focus:        ui.RGBA(229, 229, 229, 0.55),
 		Scrollbar:    ui.RGBA(250, 250, 250, 0.20),
@@ -249,7 +277,6 @@ func Dark() Palette {
 		ShadowRaised:  ui.RGBA(0, 0, 0, 0.36),
 		ShadowOverlay: ui.RGBA(0, 0, 0, 0.50),
 		Scrim:         ui.RGBA(0, 0, 0, 0.52),
-		Rim:           ui.RGBA(255, 255, 255, 0.08),
 	}
 }
 
@@ -263,12 +290,15 @@ func For(t *ui.Theme) Palette {
 
 // Elevation returns the shadow arguments for one level of the ladder, so a
 // surface passes a level instead of four numbers: 0 is a resting sheet, 1 a
-// hovered card or sticky header, 2 a popover, toast or modal.
+// hovered card or sticky header, 2 a popover, toast or modal, and 3 a centered
+// dialog above the scrim.
 func Elevation(p Palette, level int) (dy, blur float32, color ui.Color) {
-	switch level {
-	case 2:
+	switch {
+	case level >= 3:
+		return Space3, Space10, p.ShadowOverlay
+	case level == 2:
 		return Space2, Space6, p.ShadowOverlay
-	case 1:
+	case level == 1:
 		return 2, Space2, p.ShadowRaised
 	default:
 		return 1, 2, p.ShadowFaint

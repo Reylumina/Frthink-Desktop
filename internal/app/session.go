@@ -91,6 +91,12 @@ type Session struct {
 	chapterFiltered        []int
 	windowUnits            int
 	windowUnitsVersion     uint64
+	anchorMarkVersion      uint64
+	anchorMarkAnchor       int
+	anchorMarkStart        int
+	anchorMarkByte         int
+	anchorMarkComputed     bool
+	anchorMarkVisible      bool
 
 	saveTimer           *time.Timer
 	writeMu             sync.Mutex
@@ -224,7 +230,7 @@ func (s *Session) Sync(a *App) {
 					}},
 					UpdatedAt: s.draftJournalAt.UnixMilli(),
 				}
-				seq := s.draftJournalSeq.Load()
+				seq := s.draftJournalSeq.Add(1)
 				st := a.store
 				go func() {
 					s.writeMu.Lock()
@@ -350,6 +356,21 @@ func utf16Suffix(text string, offset int) string {
 
 func utf16Length(text string) int {
 	return models.UTF16Length(text)
+}
+
+// utf8Boundary floors a byte offset to the start of its rune, so slices taken
+// from editor offsets never split a multi-byte character or a surrogate pair.
+func utf8Boundary(text string, at int) int {
+	if at <= 0 {
+		return 0
+	}
+	if at >= len(text) {
+		return len(text)
+	}
+	for at > 0 && !utf8.RuneStart(text[at]) {
+		at--
+	}
+	return at
 }
 
 // windowUTF16 is the UTF-16 length of the editor window. The writer header, the chapter

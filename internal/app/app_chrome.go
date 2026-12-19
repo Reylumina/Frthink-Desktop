@@ -119,7 +119,7 @@ func (a *App) toastView(c *ui.Context) {
 				Shadow(0, dy, blur, 0, shadow).
 				Transition(motionOverlay)
 			if dark {
-				kit.ApplySurfaceBevel(toast, p, true)
+				kit.ApplySurfaceBevel(toast, p)
 			} else {
 				toast.Border(1, p.OnInverse.Alpha(0.12))
 			}

@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -72,11 +73,12 @@ type App struct {
 	apiKeyTimer      *time.Timer
 	settingsStatus   string
 	apiKeys          map[string]string
-	closed           bool
+	closed           atomic.Bool
 	settingsTimer    *time.Timer
 	settingsWriting  bool
 	settingsPending  bool
 	settingsMu       sync.Mutex
+	settingsSeq      atomic.Uint64
 
 	worldSection       string
 	worldCharacter     int
@@ -121,7 +123,6 @@ type App struct {
 	rulesLoadedFor string
 	rulesNotice    string
 	bodyMenuOpen   bool
-	replyMenuID    string
 	// overflowMenuKey names the one three-dot popover that is open, shared by
 	// every moreMenuButton so two menus never show at once.
 	overflowMenuKey     string
@@ -137,6 +138,8 @@ type App struct {
 	railHidden          bool
 	// previewWidth is the manuscript column beside the conversation.
 	previewWidth       float32
+	previewHidden      bool
+	previewOpenForced  bool
 	chatStatsOpen      bool
 	chatThinkingOpen   map[string]bool
 	chatReplyOpen      map[string]bool
@@ -166,6 +169,8 @@ type App struct {
 	rewriteAfter       string
 	rewriteStartByte   int
 	rewriteEndByte     int
+	rewriteVersion     uint64
+	rewriteVersionSet  bool
 	rewriteError       string
 	rewriteLoading     bool
 	rewriteRun         int
@@ -178,6 +183,7 @@ type App struct {
 	// sharedSources is the app-wide reference library. Books cite documents by
 	// id; the text lives here once, not in every payload.
 	sharedSources     []models.LocalSourceDocument
+	sharedSourcesErr  string
 	sharedSourceOpen  bool
 	sharedSourceDraft models.LocalSourceDocument
 	sharedSourceStart string
@@ -204,13 +210,14 @@ type App struct {
 	librarySearch      string
 	shelfScroll        ui.ScrollState
 
-	cachedThemeDark   bool
-	cachedThemeName   string
-	cachedUIFont      models.ReaderFontChoice
-	cachedTheme       *ui.Theme
-	cachedEditorTheme *editor.Theme
-	cachedMDKey       string
-	cachedMDTheme     *markdown.Theme
+	cachedThemeDark      bool
+	cachedThemeName      string
+	cachedUIFont         models.ReaderFontChoice
+	cachedTheme          *ui.Theme
+	cachedEditorThemeKey string
+	cachedEditorTheme    *editor.Theme
+	cachedMDKey          string
+	cachedMDTheme        *markdown.Theme
 
 	universeSelected   string
 	universeCreateOpen bool
@@ -228,6 +235,9 @@ type App struct {
 	// openRun counts project opens. A load runs its store reads on a goroutine, and
 	// its result is dropped when another open started in between.
 	openRun int
+	// openingProjectID names the book whose store reads are in flight, so the
+	// per-frame route guard does not restart the same open on every frame.
+	openingProjectID string
 	// pendingRoute is pushed once the book that was asked for is installed, so the
 	// writer never appears before its session exists; pendingRouteSwitch says the
 	// request replaces the book already open rather than opening the first one.
@@ -242,6 +252,7 @@ type App struct {
 	corePortDraft string
 	agentMode     bool
 	activeAgentID string
+	update        updateUIState
 }
 
 // New loads settings and the shelf. The window is attached later, once
@@ -281,6 +292,7 @@ func New(st *store.Store) *App {
 	sharedSources, err := st.LoadSharedSources()
 	if err != nil {
 		a.lastError = err.Error()
+		a.sharedSourcesErr = err.Error()
 	}
 	a.sharedSources = sharedSources.Documents
 	a.rebuildBranchCounts()
@@ -311,6 +323,9 @@ func (a *App) updateWindowTitle() {
 // runOnUI runs fn on the UI thread and waits. Unlike Update, the caller can
 // rely on the closure having finished when this returns.
 func (a *App) runOnUI(fn func()) {
+	if a.closed.Load() {
+		return
+	}
 	if a.window == nil {
 		fn()
 		return
@@ -320,7 +335,7 @@ func (a *App) runOnUI(fn func()) {
 
 // Update runs fn on the UI thread without waiting.
 func (a *App) Update(fn func()) {
-	if a.closed {
+	if a.closed.Load() {
 		return
 	}
 	if a.window == nil {
@@ -332,7 +347,7 @@ func (a *App) Update(fn func()) {
 
 // Invalidate asks for a new frame.
 func (a *App) Invalidate() {
-	if a.closed {
+	if a.closed.Load() {
 		return
 	}
 	if a.window != nil {
@@ -378,7 +393,7 @@ func (a *App) View(c *ui.Context) {
 				a.mainContent(c)
 			case narrow:
 				a.sidebar(c, true)
-				ui.Box(c).Width(1).FillHeight().Background(theme.Border)
+				kit.VerticalRule(c)
 				a.mainContent(c)
 			default:
 				ui.Box(c).Width(SidebarWidthWide).FillHeight().Children(func() {
@@ -460,9 +475,15 @@ func (a *App) Close() {
 	}
 	a.SaveAll()
 	if a.pcCore != nil {
-		a.pcCore.Stop()
+		core := a.pcCore
+		a.pcCore = nil
+		go core.Stop()
 	}
-	a.closed = true
+	if a.update.cancel != nil {
+		a.update.cancel()
+		a.update.cancel = nil
+	}
+	a.closed.Store(true)
 }
 
 // DefaultSkills returns the built-in skills a new settings file starts with.

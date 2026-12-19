@@ -70,6 +70,42 @@ func TestStopDropsAnEmptyReply(t *testing.T) {
 	}
 }
 
+// A corrupted selectedVariant must not slice outside the variants list when
+// the empty regenerated variant is discarded.
+func TestDropEmptyAssistantVariantClampsSelection(t *testing.T) {
+	s := &Session{Payload: models.ProjectPayload{Messages: []models.ChatMessage{{
+		ID:                "assistant-1",
+		Role:              models.RoleAssistant,
+		Variants:          []string{"保留内容", "  "},
+		VariantReasonings: []string{"思考", "新思考"},
+		SelectedVariant:   9,
+	}}}}
+
+	s.dropEmptyAssistantVariant("assistant-1")
+
+	if len(s.Payload.Messages) != 1 {
+		t.Fatalf("message count = %d, want 1", len(s.Payload.Messages))
+	}
+	message := s.Payload.Messages[0]
+	if len(message.Variants) != 1 || message.Variants[0] != "保留内容" || message.SelectedVariant != 0 {
+		t.Fatalf("variants = %#v, selected = %d", message.Variants, message.SelectedVariant)
+	}
+	if len(message.VariantReasonings) != 1 || message.VariantReasonings[0] != "思考" {
+		t.Fatalf("reasonings = %#v", message.VariantReasonings)
+	}
+}
+
+func TestDropEmptyAssistantVariantRemovesMessageWithoutVariants(t *testing.T) {
+	s := &Session{Payload: models.ProjectPayload{Messages: []models.ChatMessage{{
+		ID:   "assistant-1",
+		Role: models.RoleAssistant,
+	}}}}
+	s.dropEmptyAssistantVariant("assistant-1")
+	if len(s.Payload.Messages) != 0 {
+		t.Fatalf("an empty message without variants survived: %#v", s.Payload.Messages)
+	}
+}
+
 // The marker has to reach the payload, or reopening the book loses the fact that
 // the reply was stopped.
 func TestInterruptedMarkerReachesTheDisk(t *testing.T) {

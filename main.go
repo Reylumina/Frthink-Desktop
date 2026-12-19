@@ -116,17 +116,20 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	application := app.New(st)
 	mygo.App.SetName(appName)
 	mygo.App.SetVersion(appVersion)
+	// The key must exist before app.New reads encrypted shared sources or
+	// settings; otherwise a first frame would see an empty library and the
+	// next save could overwrite the real file.
+	cipher := loadCipher(root)
+	if cipher == nil {
+		log.Fatal("无法初始化书稿密钥，已停止启动以免写入明文")
+	}
+	st.Cipher = cipher
+	application := app.New(st)
 	mygo.App.SetWindowStateStore(windowStateFile{path: filepath.Join(root, "window-state.json")})
 
 	mygo.App.WhenReady(func() {
-		cipher := loadCipher(root)
-		if cipher == nil {
-			log.Fatal("无法初始化书稿密钥，已停止启动以免写入明文")
-		}
-		st.Cipher = cipher
 		// Open on the display under the pointer, then let StateKey restore the
 		// last position and size on subsequent launches.
 		bounds := windowBoundsFor(launchDisplay().WorkArea)

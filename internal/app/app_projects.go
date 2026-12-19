@@ -11,26 +11,39 @@ import (
 )
 
 func (a *App) ensureSessionForRoute() {
-	// The writer page loads its session when opened from the shelf. A deep
-	// link or a restart lands here with no session, so load it once.
-	if a.session != nil {
-		return
-	}
 	path := a.router.Path()
+	id := ""
+	matched := false
 	for _, prefix := range []string{"/write/", "/read/", "/world/", "/prompts/", "/translate/", "/manuscript/"} {
-		if !strings.HasPrefix(path, prefix) {
-			continue
+		if trimmed, ok := strings.CutPrefix(path, prefix); ok {
+			id = trimmed
+			matched = true
+			break
 		}
-		id := strings.TrimPrefix(path, prefix)
-		for _, project := range a.projects {
-			if project.ID == id {
-				a.loadProject(project)
-				return
-			}
-		}
-		a.replacePage("/library")
+	}
+	if !matched {
 		return
 	}
+	// A project route owns the window. The session can still name an older
+	// book when history changes the path without going through OpenProject.
+	if a.session != nil && a.session.Project.ID == id {
+		return
+	}
+	if a.openingProjectID == id {
+		return
+	}
+	for _, project := range a.projects {
+		if project.ID == id {
+			if a.session != nil {
+				a.SaveSession()
+			}
+			a.pendingRoute = ""
+			a.pendingRouteSwitch = false
+			a.loadProject(project)
+			return
+		}
+	}
+	a.replacePage("/library")
 }
 
 // RefreshProjects rereads the shelf.
@@ -110,14 +123,10 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 	if meta.PageCount <= 0 {
 		return nil, ""
 	}
-	empty := payload.Manuscript == ""
-	if !empty && utf16Length(payload.Manuscript) != meta.UTF16Length {
-		return nil, ""
-	}
 	if len(payload.Chapters) == 0 {
 		payload.Chapters = meta.Chapters
 	}
-	window, tail, message := loadTailWindow(st, project, meta, empty)
+	window, tail, message := loadTailWindow(st, project, meta)
 	if tail != "" {
 		payload.Manuscript = tail
 	}
@@ -134,7 +143,7 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 // loadTailWindow reads the last two pages a book opens on. Only a book with no
 // manuscript in its payload reports a damaged tail, because that payload is the only
 // copy of the text the writer would otherwise present.
-func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMeta, manuscriptEmpty bool) (*BodyWindow, string, string) {
+func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMeta) (*BodyWindow, string, string) {
 	if meta.PageCount <= 2 {
 		return nil, "", ""
 	}
@@ -146,27 +155,27 @@ func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMet
 	tail, err := st.LoadBodyRange(project.ID, startPage, meta.PageCount)
 	switch {
 	case err != nil:
-		return nil, "", damagedTail("正文尾页读取失败："+err.Error(), manuscriptEmpty)
+		return nil, "", damagedTail("正文尾页读取失败：" + err.Error())
 	case start+utf16Length(tail) != meta.UTF16Length:
-		return nil, "", damagedTail("正文尾页长度与元信息不一致", manuscriptEmpty)
+		return nil, "", damagedTail("正文尾页长度与元信息不一致")
 	}
 	prefix := meta.CharacterCount - len([]rune(tail))
 	if prefix < 0 {
-		return nil, "", damagedTail("正文页字符数与元信息不一致", manuscriptEmpty)
+		return nil, "", damagedTail("正文页字符数与元信息不一致")
 	}
 	window := &BodyWindow{
 		StartPage: startPage, StartUTF16: start, PrefixCharacterCount: prefix,
 		TotalUTF16: meta.UTF16Length, TotalCharacterCount: meta.CharacterCount,
+		PageStarts: append([]int(nil), meta.PageStarts...), PageSize: meta.PageSize,
 	}
 	return window, tail, ""
 }
 
-// damagedTail reports a page fault only when the payload has no text to fall back on.
-func damagedTail(message string, manuscriptEmpty bool) string {
-	if manuscriptEmpty {
-		return message
-	}
-	return ""
+// damagedTail always reports a page fault: even when an older payload text
+// exists as a readable fallback, saving must stay blocked so it cannot
+// overwrite newer page files with that stale copy.
+func damagedTail(message string) string {
+	return message
 }
 
 // OpenProject saves the current book, loads the chosen one and routes to it. The
@@ -197,6 +206,7 @@ func (a *App) openProjectTo(project models.Project, route string) {
 func (a *App) loadProject(project models.Project) {
 	a.resetProjectTransient(project)
 	run := a.openRun
+	a.openingProjectID = project.ID
 	st := a.store
 	if a.window == nil {
 		a.applyProjectSnapshot(readProjectSnapshot(st, project))
@@ -248,7 +258,9 @@ func (a *App) clearConfirmDialog() {
 func (a *App) resetProjectTransient(project models.Project) {
 	a.openRun++
 	a.withdrawn = nil
-	a.replyMenuID = ""
+	if strings.HasPrefix(a.overflowMenuKey, "reply:") {
+		a.overflowMenuKey = ""
+	}
 	a.exitChatSelection()
 	a.rewriteOpen = false
 	a.clearConfirmDialog()
@@ -272,6 +284,7 @@ type projectSnapshot struct {
 	translations   []models.TranslationSegment
 	translationErr error
 	draftRecovered bool
+	draftSkipped   bool
 	failed         error
 }
 
@@ -296,12 +309,21 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 	snapshot.window, snapshot.bodyError = openBodyWindow(st, project, &snapshot.payload)
 	if journal, jErr := st.LoadDraftJournal(project.ID); jErr == nil && len(journal.Deltas) > 0 && journal.BaseVersion == project.Revision {
 		last := journal.Deltas[len(journal.Deltas)-1]
-		if snapshot.window == nil {
+		switch {
+		case snapshot.window == nil:
 			snapshot.payload.Manuscript = last.Text
 			snapshot.draftRecovered = true
-		} else if last.Start == snapshot.window.StartUTF16 {
+		case last.Start == snapshot.window.StartUTF16:
 			snapshot.payload.Manuscript = last.Text
 			snapshot.draftRecovered = true
+		case last.Start >= 0 && last.Start < snapshot.window.StartUTF16 &&
+			utf16Length(last.Text) == snapshot.window.TotalUTF16-last.Start:
+			// The draft was written after the author expanded earlier pages;
+			// trim its extra prefix back to the default tail window.
+			snapshot.payload.Manuscript = utf16Suffix(last.Text, snapshot.window.StartUTF16-last.Start)
+			snapshot.draftRecovered = true
+		default:
+			snapshot.draftSkipped = true
 		}
 	}
 	snapshot.source, snapshot.sourceErr = st.LoadSource(project.ID)
@@ -311,10 +333,14 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 
 // applyProjectSnapshot installs a loaded book on the UI thread.
 func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
+	a.openingProjectID = ""
 	if snapshot.failed != nil {
 		a.pendingRoute = ""
 		a.pendingRouteSwitch = false
 		a.Error(snapshot.failed.Error())
+		if a.router.Path() != "/library" {
+			a.replacePage("/library")
+		}
 		return
 	}
 	payload := snapshot.payload
@@ -330,6 +356,8 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	}
 	if snapshot.draftRecovered {
 		a.Toast("已从离线草稿日志恢复未保存正文")
+	} else if snapshot.draftSkipped {
+		a.Toast("检测到未保存草稿，但与当前正文窗口不一致，已跳过恢复")
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
 	a.updateWindowTitle()
@@ -356,6 +384,7 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 func (a *App) CloseProject() {
 	// A load still running must not install a session after the book was closed.
 	a.openRun++
+	a.openingProjectID = ""
 	a.clearConfirmDialog()
 	a.cancelProjectBackgroundWork()
 	if a.session != nil {

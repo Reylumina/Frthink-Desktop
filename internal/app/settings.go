@@ -83,8 +83,7 @@ func (a *App) settingsPage(c *ui.Context) {
 // The active highlight changes with the section at once, as a tab selection
 // does; a pill gliding between rows would cover the labels it passes.
 func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
-	t := c.Theme()
-	p := deskPalette(t)
+	p := deskPalette(c.Theme())
 	for i, label := range settingsTabLabels {
 		index := settingsTab(i)
 		active := index == activeTab
@@ -99,7 +98,7 @@ func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
 		}
 		item.Children(func() {
 			if active {
-				railSelectionPill(c, "settings-rail-pill", p, t.Dark)
+				railSelectionPill(c, "settings-rail-pill", p)
 			}
 			color, weight := p.InkMuted, 400
 			iconColor := p.InkMuted
@@ -205,7 +204,7 @@ func (a *App) settingsBodyContent(c *ui.Context, tab settingsTab, _ bool) {
 		a.settingsAboutBody(c)
 	case settingsTabAppearance:
 		settingsScroll(c, func() {
-			moduleCard(c, moduleHead{Title: "外观与排版", Hint: "主题、字体与阅读版式实时生效。"}, func() {
+			moduleCard(c, moduleHead{Title: "外观与排版"}, func() {
 				a.globalSettings(c)
 			})
 			moduleCard(c, moduleHead{Title: "正文预览"}, func() {
@@ -224,9 +223,6 @@ func (a *App) settingsBodyContent(c *ui.Context, tab settingsTab, _ bool) {
 		})
 	}
 }
-
-// appearancePreview renders sample prose at the current body size, line
-// height, and paragraph gap so typography sliders update a live sample.
 
 func (a *App) settingsPageHeader(c *ui.Context) {
 	p := deskPalette(c.Theme())

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,7 +118,7 @@ func (a *App) ImportArchive() {
 				a.refreshImportedOpenProject(backups)
 				if applyErr != nil {
 					a.Error("导入时写入失败：" + applyErr.Error())
-					a.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", imported))
+					a.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(backups)-imported))
 				} else {
 					a.Toast(fmt.Sprintf("存档已导入，共 %d 本书", imported))
 				}
@@ -169,61 +170,216 @@ func (a *App) refreshImportedOpenProject(backups []frarchive.Backup) {
 
 // writeArchive saves every book and returns the shared entries to merge, how many it
 // wrote and the first failure. It reads and writes the store only, so the import
-// runs it on a goroutine; a book whose payload fails is removed so the shelf never
-// shows a half-created project.
+// runs it on a goroutine. Each book is transactional: a failure restores an
+// existing project and removes a new one, so neither half-written books nor their
+// shared entries reach the shelf.
 func writeArchive(st *store.Store, ownerID string, backups []frarchive.Backup) ([]models.UniverseEntry, int, error) {
 	imported := 0
 	var firstErr error
 	shared := make([]models.UniverseEntry, 0)
 	for _, backup := range backups {
-		project := backup.Project
-		if err := st.SaveProject(project); err != nil {
+		if err := writeArchiveProject(st, ownerID, backup); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
-		}
-		payload := backup.Payload
-		if err := st.SavePayload(project.ID, payload); err != nil {
-			_ = st.DeleteProject(project.ID)
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if backup.SourceText != "" {
-			if err := st.SaveSource(project.ID, backup.SourceText); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		if len(backup.Translations) > 0 {
-			translations := make([]models.TranslationSegment, 0, len(backup.Translations))
-			for _, segment := range backup.Translations {
-				segment.Project = project.ID
-				segment.Owner = ownerID
-				if segment.ID == "" {
-					segment.ID = models.NewID()
-				}
-				translations = append(translations, segment)
-			}
-			if err := st.SaveTranslations(project.ID, translations); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
-			if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
-			if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil && firstErr == nil {
-				firstErr = err
-			}
 		}
 		shared = append(shared, backup.UniverseEntries...)
 		imported++
 	}
 	return shared, imported, firstErr
+}
+
+var archiveImportFiles = []string{
+	"project.json",
+	"payload.json",
+	"source.txt",
+	"translations.json",
+	"narrative.json",
+	"story_graph.json",
+}
+
+const (
+	archiveFileMissing = iota
+	archiveFileRegular
+	archiveFileOther
+)
+
+type archiveFileSnapshot struct {
+	path  string
+	saved string
+	mode  os.FileMode
+	state int
+}
+
+// writeArchiveProject commits one imported book. The files the import can
+// overwrite are snapshotted first; any later failure restores them in place
+// (or removes files that did not exist before), so an existing project is not
+// destroyed and a new one is never left half-created.
+func writeArchiveProject(st *store.Store, ownerID string, backup frarchive.Backup) (err error) {
+	project := backup.Project
+	dir := st.ProjectDir(project.ID)
+	var snapshots []archiveFileSnapshot
+	var snapshotDir string
+	dirExisted := false
+	if dir != "" {
+		_, statErr := os.Stat(dir)
+		if statErr == nil {
+			dirExisted = true
+		} else if !os.IsNotExist(statErr) {
+			return statErr
+		}
+		snapshots, snapshotDir, err = snapshotArchiveFiles(dir)
+		if err != nil {
+			return fmt.Errorf("准备导入项目失败：%w", err)
+		}
+	}
+
+	committed := false
+	defer func() {
+		if committed {
+			if snapshotDir != "" {
+				_ = os.RemoveAll(snapshotDir)
+			}
+			return
+		}
+		if dir != "" {
+			if restoreErr := restoreArchiveFiles(dir, snapshots, dirExisted); restoreErr != nil {
+				if err == nil {
+					err = fmt.Errorf("恢复原项目失败：%w", restoreErr)
+				} else {
+					err = fmt.Errorf("%w；恢复原项目失败：%v", err, restoreErr)
+				}
+			}
+		}
+		if snapshotDir != "" {
+			_ = os.RemoveAll(snapshotDir)
+		}
+	}()
+
+	if err := st.SaveProject(project); err != nil {
+		return err
+	}
+	if err := st.SavePayload(project.ID, backup.Payload); err != nil {
+		return err
+	}
+	if backup.SourceText != "" {
+		if err := st.SaveSource(project.ID, backup.SourceText); err != nil {
+			return err
+		}
+	}
+	if len(backup.Translations) > 0 {
+		translations := make([]models.TranslationSegment, 0, len(backup.Translations))
+		for _, segment := range backup.Translations {
+			segment.Project = project.ID
+			segment.Owner = ownerID
+			if segment.ID == "" {
+				segment.ID = models.NewID()
+			}
+			translations = append(translations, segment)
+		}
+		if err := st.SaveTranslations(project.ID, translations); err != nil {
+			return err
+		}
+	}
+	if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
+		if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil {
+			return err
+		}
+	}
+	if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
+		if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil {
+			return err
+		}
+	}
+	committed = true
+	return nil
+}
+
+func snapshotArchiveFiles(dir string) ([]archiveFileSnapshot, string, error) {
+	snapshots := make([]archiveFileSnapshot, 0, len(archiveImportFiles))
+	var snapshotDir string
+	cleanup := func() {
+		if snapshotDir != "" {
+			_ = os.RemoveAll(snapshotDir)
+		}
+	}
+	for _, name := range archiveImportFiles {
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		snapshot := archiveFileSnapshot{path: path, state: archiveFileMissing}
+		switch {
+		case os.IsNotExist(err):
+			snapshots = append(snapshots, snapshot)
+			continue
+		case err != nil:
+			cleanup()
+			return nil, "", err
+		case !info.Mode().IsRegular():
+			snapshot.state = archiveFileOther
+			snapshots = append(snapshots, snapshot)
+			continue
+		}
+		if snapshotDir == "" {
+			snapshotDir, err = os.MkdirTemp("", "frthink-import-backup-*")
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		snapshot.state = archiveFileRegular
+		snapshot.mode = info.Mode().Perm()
+		snapshot.saved = filepath.Join(snapshotDir, name)
+		if err := copyArchiveFile(path, snapshot.saved, snapshot.mode); err != nil {
+			cleanup()
+			return nil, "", err
+		}
+		snapshots = append(snapshots, snapshot)
+	}
+	return snapshots, snapshotDir, nil
+}
+
+func restoreArchiveFiles(dir string, snapshots []archiveFileSnapshot, dirExisted bool) error {
+	var firstErr error
+	record := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for _, snapshot := range snapshots {
+		switch snapshot.state {
+		case archiveFileMissing:
+			if err := os.Remove(snapshot.path); err != nil && !os.IsNotExist(err) {
+				record(err)
+			}
+		case archiveFileRegular:
+			record(copyArchiveFile(snapshot.saved, snapshot.path, snapshot.mode))
+		case archiveFileOther:
+			continue
+		}
+	}
+	if !dirExisted {
+		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+			record(err)
+		}
+	}
+	return firstErr
+}
+
+func copyArchiveFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // mergeUniverse adds shared entries without duplicating ids and enables them
@@ -242,7 +398,7 @@ func (a *App) mergeUniverse(entries []models.UniverseEntry) {
 			existing[entry.ID] = true
 		}
 	}
-	if err := a.store.SaveSettings(a.settings); err != nil {
+	if err := a.saveSettingsNow(); err != nil {
 		a.Error("保存共享世界书失败：" + err.Error())
 	}
 }

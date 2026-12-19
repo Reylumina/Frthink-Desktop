@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 // promptReviewPage shows the exact messages stored before each request.
@@ -29,7 +30,7 @@ func (a *App) promptReviewPage(c *ui.Context, id string) {
 		// different material from its body.
 		ui.Column(c).FillWidth().Children(func() {
 			ui.Column(c).Width(a.contentWidth(c)).AlignSelf(ui.Center).Padding(Space6, 0, Space4, 0).Children(func() {
-				pageHeader(c, "", "提示词回看", fmt.Sprintf("%d 次请求", len(snapshots)), func() {
+				a.masthead(c, "提示词回看", fmt.Sprintf("%d 次请求", len(snapshots)), func() {
 					if secondaryButton(c, "返回创作").Clicked() {
 						a.goBack("/write/" + id)
 					}
@@ -44,7 +45,7 @@ func (a *App) promptReviewPage(c *ui.Context, id string) {
 					ui.Icon(c, iconBook).Size(20, 20).TextColor(p.Accent)
 				})
 				ui.Text(c, "还没有请求记录").FontSize(TypeHeadingSize).FontWeight(600)
-				ui.Text(c, "发送一次对话后，这里会保存实际发出的完整提示词。").
+				ui.Text(c, "发送对话后保存完整提示词。").
 					TextColor(p.InkMuted).FontSize(TypeCaptionSize)
 			})
 			return
@@ -81,7 +82,11 @@ func (a *App) clampPromptIndex(length int) {
 // author wants to open.
 func (a *App) promptList(c *ui.Context, snapshots []models.RequestSnapshot, compact bool) {
 	p := deskPalette(c.Theme())
-	column := ui.Column(c).Gap(Space3).Background(p.Sheet).Padding(Space4).Radius(RadiusSheet).Clip()
+	column := kit.ApplySurfaceBevel(
+		ui.Column(c).Gap(Space3).Background(p.Sheet).Padding(Space4).Radius(RadiusSheet).Clip(),
+		p,
+	)
+	column = kit.ElevateCard(column, p, c.Theme().Dark)
 	if compact {
 		column.FillWidth().Height(150)
 	} else {

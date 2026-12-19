@@ -33,50 +33,32 @@ func quietUntilHover(control ui.Element, revealed bool) ui.Element {
 // of the app, with the hover fill and a bolder current choice. A width of zero
 // fills the column.
 func selectField[T comparable](c *ui.Context, selected *T, options []T, label func(T) string, width, height float32) ui.Element {
-	t := c.Theme()
-	p := deskPalette(t)
+	p := deskPalette(c.Theme())
 	parts := ui.SelectBase(c, selected)
-	trigger := parts.Trigger.Height(height).Padding(0, Space3).Radius(RadiusControl).
-		Background(fieldColor(t)).Border(1, t.Border).Justify(ui.Start).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Transition(motionHover)
+	trigger := parts.Trigger.Height(height).Padding(0, Space3).
+		Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	trigger = kit.ApplyFieldSurface(c, trigger, RadiusControl)
 	if width > 0 {
 		trigger.Width(width)
 	} else {
 		trigger.FillWidth()
-	}
-	if trigger.Hovered() {
-		trigger.BorderColor(t.Text.Alpha(0.28))
-	}
-	if trigger.Focused() {
-		trigger.BorderColor(t.Accent).Shadow(0, 0, 0, 3, t.Accent.Alpha(0.14))
 	}
 	trigger.Children(func() {
 		ui.Text(c, label(*selected)).FontSize(TypeUISize).TextColor(p.Ink).MaxLines(1).Grow(1)
 		ui.Icon(c, iconChevron).Size(12, 12).TextColor(p.InkTertiary)
 	})
 	parts.Popup(func(panel ui.Element) {
-		dy, blur, shadow := elevation(p, 2)
-		kit.ApplySurfaceBevel(panel.Padding(Space1).Background(p.Sheet).
-			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Transition(motionOverlay), p, t.Dark)
+		overlaySurface(c, panel.Padding(Space1))
 		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(popupListMaxHeight).Children(func() {
 			ui.Column(c).Gap(1).Children(func() {
 				for _, option := range options {
-					item := parts.Item(option).Height(28).Padding(0, Space2).
-						Radius(RadiusControl).Justify(ui.Start).AlignItems(ui.Center).Transition(motionHover)
+					isSelected := option == *selected
+					item := parts.Item(option)
 					if width > 0 {
-						item.Width(width - 2*Space1)
+						optionRow(c, p, item, label(option), isSelected, width)
+					} else {
+						optionRow(c, p, item, label(option), isSelected, 0)
 					}
-					if item.Highlighted() {
-						item.Background(p.Hover)
-					}
-					item.Children(func() {
-						weight := 400
-						if option == *selected {
-							weight = 600
-						}
-						ui.Text(c, label(option)).FontSize(TypeUISize).FontWeight(weight).
-							TextColor(p.Ink).MaxLines(1)
-					})
 				}
 			})
 		})
@@ -101,23 +83,15 @@ type comboQuery struct {
 // name, where the text must stay writable (a provider may serve a model the
 // list does not name) and the list is the convenience.
 func comboField(c *ui.Context, text *string, placeholder string, options []string, height float32) ui.Element {
-	t := c.Theme()
-	p := deskPalette(t)
+	p := deskPalette(c.Theme())
 	parts := ui.ComboboxBase(c, text)
 	q := ui.Local(parts.Input, "comboQuery", func() comboQuery { return comboQuery{} })
-	input := parts.Input.Height(height).Padding(0, Space3).Radius(RadiusControl).
-		Background(fieldColor(t)).Border(1, t.Border).TextColor(p.Ink).PlaceholderColor(p.InkTertiary).
-		Placeholder(placeholder).FontSize(TypeSmallSize).FillWidth().Transition(motionHover)
-	if input.Hovered() && !input.Focused() {
-		input.BorderColor(t.Text.Alpha(0.28))
-	}
-	if input.Focused() {
-		input.Background(p.Sheet).BorderColor(t.Accent).Shadow(0, 0, 0, 3, t.Accent.Alpha(0.14))
-	}
+	input := parts.Input.Height(height).Padding(0, Space3).
+		TextColor(p.Ink).PlaceholderColor(p.InkTertiary).
+		Placeholder(placeholder).FontSize(TypeSmallSize).FillWidth()
+	input = kit.ApplyFieldSurface(c, input, RadiusControl)
 	parts.Popup(func(panel ui.Element) {
-		dy, blur, shadow := elevation(p, 2)
-		kit.ApplySurfaceBevel(panel.Padding(Space1).Background(p.Sheet).
-			Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).Transition(motionOverlay), p, t.Dark)
+		overlaySurface(c, panel.Padding(Space1))
 		if !q.open {
 			q.open, q.base = true, *text
 		}
@@ -139,19 +113,8 @@ func comboField(c *ui.Context, text *string, placeholder string, options []strin
 						continue
 					}
 					shown++
-					item := parts.Item(option).Height(28).Padding(0, Space2).
-						Radius(RadiusControl).Justify(ui.Start).AlignItems(ui.Center).Transition(motionHover)
-					if item.Highlighted() {
-						item.Background(p.Hover)
-					}
-					item.Children(func() {
-						weight := 400
-						if option == *text {
-							weight = 600
-						}
-						ui.Text(c, option).FontSize(TypeUISize).FontWeight(weight).
-							TextColor(p.Ink).MaxLines(1)
-					})
+					isSelected := option == *text
+					optionRow(c, p, parts.Item(option), option, isSelected, 0)
 				}
 				if shown == 0 {
 					ui.Text(c, "没有匹配的模型").FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
@@ -167,4 +130,27 @@ func comboField(c *ui.Context, text *string, placeholder string, options []strin
 		q.open = false
 	}
 	return input
+}
+
+func optionRow(c *ui.Context, p palette, item ui.Element, label string, selected bool, width float32) ui.Element {
+	item.Height(ControlHeight).Padding(0, Space2).
+		Radius(RadiusTight).Justify(ui.Start).AlignItems(ui.Center).Transition(motionHover)
+	if width > 0 {
+		item.Width(width - 2*Space1)
+	}
+	if selected {
+		item.Background(p.Selected)
+	}
+	if item.Highlighted() || item.Hovered() {
+		item.Background(p.Hover)
+	}
+	item.Children(func() {
+		weight := 400
+		if selected {
+			weight = 600
+		}
+		ui.Text(c, label).FontSize(TypeUISize).FontWeight(weight).
+			TextColor(p.Ink).MaxLines(1)
+	})
+	return item
 }

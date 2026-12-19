@@ -44,13 +44,11 @@ func mergeWorldRefresh(world *models.WorldBook, payload worldRefreshPayload) (ad
 		card.UpdatedAt = now
 		updated++
 	}
-	if !payload.NoAdditions {
-		if notes := strings.TrimSpace(string(payload.StyleNotes)); notes != "" {
-			world.StyleNotes = appendWorldText(world.StyleNotes, notes)
-		}
-		if plot := strings.TrimSpace(string(payload.PlotEvents)); plot != "" {
-			world.PlotOutline = appendWorldText(world.PlotOutline, plot)
-		}
+	if notes := strings.TrimSpace(string(payload.StyleNotes)); notes != "" {
+		world.StyleNotes = appendWorldText(world.StyleNotes, notes)
+	}
+	if plot := strings.TrimSpace(string(payload.PlotEvents)); plot != "" {
+		world.PlotOutline = appendWorldText(world.PlotOutline, plot)
 	}
 	return added, updated
 }
@@ -116,6 +114,81 @@ func cleanAliases(aliases []string) []string {
 
 func mergeAliases(existing, incoming []string) []string {
 	return cleanAliases(append(append([]string(nil), existing...), incoming...))
+}
+
+// worldRefreshBaseline records the world as it was when a refresh started.
+// Merging the finished refresh against this snapshot lets lines added during
+// the run land on the live cards without overwriting edits made meanwhile.
+type worldRefreshBaseline struct {
+	characters    []models.CharacterCard
+	styleNotes    string
+	plotOutline   string
+	styleTemplate string
+}
+
+func snapshotWorldRefreshBaseline(world models.WorldBook) worldRefreshBaseline {
+	characters := make([]models.CharacterCard, len(world.Characters))
+	for i, card := range world.Characters {
+		characters[i] = card
+		characters[i].Aliases = append([]string(nil), card.Aliases...)
+	}
+	return worldRefreshBaseline{
+		characters:    characters,
+		styleNotes:    world.StyleNotes,
+		plotOutline:   world.PlotOutline,
+		styleTemplate: world.StyleTemplate,
+	}
+}
+
+func refreshLineDelta(before, after string) string {
+	seen := make(map[string]bool)
+	for line := range strings.SplitSeq(before, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			seen[line] = true
+		}
+	}
+	added := make([]string, 0)
+	for line := range strings.SplitSeq(after, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		added = append(added, line)
+	}
+	return strings.Join(added, "\n")
+}
+
+func aliasDelta(before, after []string) []string {
+	seen := make(map[string]bool, len(before))
+	for _, alias := range before {
+		if key := normalizeEntityName(alias); key != "" {
+			seen[key] = true
+		}
+	}
+	out := make([]string, 0)
+	for _, alias := range after {
+		key := normalizeEntityName(alias)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, alias)
+	}
+	return out
+}
+
+func mergeRefreshProse(dst *string, before, after string) bool {
+	delta := refreshLineDelta(before, after)
+	if delta == "" {
+		return false
+	}
+	next := appendWorldText(*dst, delta)
+	if next == *dst {
+		return false
+	}
+	*dst = next
+	return true
 }
 
 func aliasesExceptName(aliases []string, name string) []string {

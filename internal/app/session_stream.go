@@ -231,15 +231,23 @@ func (s *Session) Stop(a *App) {
 // empty newly regenerated variant when earlier variants exist.
 func (s *Session) dropEmptyAssistantVariant(messageID string) {
 	i := s.messageIndex(messageID)
-	if i < 0 || strings.TrimSpace(s.Payload.Messages[i].Content()) != "" {
+	if i < 0 {
 		return
 	}
 	message := &s.Payload.Messages[i]
+	if len(message.Variants) == 0 {
+		s.Payload.Messages = slices.Delete(s.Payload.Messages, i, i+1)
+		return
+	}
+	selected := min(max(message.SelectedVariant, 0), len(message.Variants)-1)
+	message.SelectedVariant = selected
+	if strings.TrimSpace(message.Variants[selected]) != "" {
+		return
+	}
 	if len(message.Variants) > 1 {
-		selected := message.SelectedVariant
-		message.Variants = append(message.Variants[:selected], message.Variants[selected+1:]...)
+		message.Variants = slices.Delete(message.Variants, selected, selected+1)
 		if selected < len(message.VariantReasonings) {
-			message.VariantReasonings = append(message.VariantReasonings[:selected], message.VariantReasonings[selected+1:]...)
+			message.VariantReasonings = slices.Delete(message.VariantReasonings, selected, selected+1)
 		}
 		if selected >= len(message.Variants) {
 			selected = len(message.Variants) - 1
@@ -247,7 +255,7 @@ func (s *Session) dropEmptyAssistantVariant(messageID string) {
 		message.SelectedVariant = selected
 		return
 	}
-	s.Payload.Messages = append(s.Payload.Messages[:i], s.Payload.Messages[i+1:]...)
+	s.Payload.Messages = slices.Delete(s.Payload.Messages, i, i+1)
 }
 
 // interruptStream ends a generation the author stopped. The partial reply stays in

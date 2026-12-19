@@ -22,10 +22,12 @@ var (
 // washed into the sheet color: soft by day, deep at night. The ink comes from the same hue
 // pulled toward the palette ink until it clears 4.5:1 on both stops.
 func CoverStyle(p Palette, hueDegrees float64) (top, bottom, ink, edge ui.Color) {
-	hue := hslColor(hueDegrees, 0.60, 0.50).Mix(p.Accent, 0.25)
-	lo, hi := float32(0.16), float32(0.30)
+	// Restrained editorial cloth palette: lower chroma pulled closer to the
+	// active theme accent so shelf covers read as one coherent book series.
+	hue := hslColor(hueDegrees, 0.38, 0.44).Mix(p.Accent, 0.30)
+	lo, hi := float32(0.12), float32(0.18)
 	if relLuminance(p.Paper) < 0.5 {
-		lo, hi = 0.22, 0.36
+		lo, hi = 0.18, 0.25
 	}
 	top, bottom = p.Sheet.Mix(hue, lo), p.Sheet.Mix(hue, hi)
 	ink = p.Ink
@@ -36,7 +38,7 @@ func CoverStyle(p Palette, hueDegrees float64) (top, bottom, ink, edge ui.Color)
 			break
 		}
 	}
-	return top, bottom, ink, ink.Alpha(0.16)
+	return top, bottom, ink, ink.Alpha(0.18)
 }
 
 // hslColor converts a hue in degrees, saturation and lightness to an opaque color.

@@ -28,7 +28,7 @@ func (a *App) appearancePreview(c *ui.Context) {
 // registers in its view; nothing here is aspirational.
 func (a *App) shortcutsCard(c *ui.Context) {
 	p := deskPalette(c.Theme())
-	moduleCard(c, moduleHead{Title: "快捷键", Hint: "Windows 与 Linux 用 Ctrl，macOS 用 ⌘。"}, func() {
+	moduleCard(c, moduleHead{Title: "快捷键"}, func() {
 		ui.Column(c).FillWidth().Gap(Space1).Children(func() {
 			for _, row := range appShortcuts {
 				ui.Row(c).FillWidth().MinHeight(ControlHeight).AlignItems(ui.Center).Gap(Space3).Children(func() {
@@ -70,8 +70,9 @@ func (a *App) globalSettings(c *ui.Context) {
 	})
 }
 
-// themeRow separates appearance mode (System / Light / Dark 3-in-1 icon) from
-// the six theme style families so switching light/dark never resets the style.
+// themeRow switches appearance mode (System / Light / Dark 3-in-1 icon);
+// the six style families live in the swatch strip below so there is one control
+// per choice.
 func (a *App) themeRow(c *ui.Context) {
 	p := deskPalette(c.Theme())
 	modeLabel := "跟随系统"
@@ -88,24 +89,6 @@ func (a *App) themeRow(c *ui.Context) {
 			a.appearanceCycleButton(c)
 		})
 	})
-	family := design.ThemeLabel(design.ThemeName(a.settings.ThemeName))
-	if family == "" {
-		family = design.ThemeLabel(design.ThemeEditorial)
-	}
-	options := familyLabels()
-	choice := family
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).Children(func() {
-		ui.Text(c, "主题").FontSize(TypeSmallSize).Grow(1).MinWidth(0)
-		ui.Column(c).Width(200).Children(func() {
-			selectField(c, &choice, options, func(label string) string { return label }, 0, ControlHeightComfort)
-		})
-	})
-	if choice == family {
-		return
-	}
-	if name := themeNameFromLabel(choice); name != "" {
-		a.selectThemeName(name)
-	}
 }
 
 func (a *App) selectThemeName(name design.ThemeName) {
@@ -179,7 +162,7 @@ func (a *App) themeSwatchStrip(c *ui.Context) {
 			}
 			pill.Children(func() {
 				// Miniature two-tone specimen chip: paper ground + accent spine.
-				ui.Row(c).Size(16, 12).Radius(3).Background(pal.Paper).Border(1, pal.RuleStrong).Clip().Children(func() {
+				ui.Row(c).Size(16, 12).Radius(RadiusMark).Background(pal.Paper).Border(1, pal.RuleStrong).Clip().Children(func() {
 					ui.Box(c).Width(4).FillHeight().Background(pal.Accent)
 					ui.Box(c).Grow(1).FillHeight().Background(pal.Sheet)
 				})
@@ -196,24 +179,4 @@ func (a *App) themeSwatchStrip(c *ui.Context) {
 			}
 		}
 	})
-}
-
-// familyLabels are the six palette names offered in the theme picker.
-func familyLabels() []string {
-	labels := make([]string, 0, len(design.ThemeNames()))
-	for _, name := range design.ThemeNames() {
-		labels = append(labels, design.ThemeLabel(name))
-	}
-	return labels
-}
-
-// themeNameFromLabel maps a picker label back to its family, or "" for a
-// rendering choice.
-func themeNameFromLabel(label string) design.ThemeName {
-	for _, name := range design.ThemeNames() {
-		if design.ThemeLabel(name) == label {
-			return name
-		}
-	}
-	return ""
 }

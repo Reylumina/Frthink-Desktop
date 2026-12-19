@@ -56,7 +56,7 @@ func TestShelfAndWriterBuild(t *testing.T) {
 	}
 	newBook(t, tt)
 	tt.Frame()
-	if !tt.HasText("码字机") {
+	if !tt.HasText("从这里开始写") {
 		t.Fatalf("writer texts = %q", tt.Texts())
 	}
 	if !tt.HasText("发送") {
@@ -1241,7 +1241,7 @@ func TestNarrowLayoutBuilds(t *testing.T) {
 	}
 	newBook(t, tt)
 	tt.Frame()
-	if !tt.HasText("码字机") || !tt.HasText("发送") {
+	if !tt.HasText("从这里开始写") || !tt.HasText("发送") {
 		t.Fatalf("narrow writer texts = %q", tt.Texts())
 	}
 	a.ShowSettings()

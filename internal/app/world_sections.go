@@ -2,10 +2,7 @@ package app
 
 import (
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -24,210 +21,12 @@ func (a *App) worldSetting(c *ui.Context, s *Session) {
 	wide := !isNarrow(c) && a.pageWidth(c) >= 820
 	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0).Children(func() {
 		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space4).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
-			moduleCard(c, moduleHead{
-				Title: "本书资料与同步",
-				Hint:  "从正文增量提取人物卡、文风笔记与事件；基础设定与补充指令按需展开。",
-			}, func() {
-				enabledChars := 0
-				for _, card := range world.Characters {
-					if card.IsEnabled() {
-						enabledChars++
-					}
-				}
-				enabledEntries := 0
-				for _, entry := range world.WorldbookEntries {
-					if entry.Enabled {
-						enabledEntries++
-					}
-				}
-				renderStats := func() {
-					ui.Row(c).Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
-						statusPillIn(c, "正文 "+formatCount(s.WordCount)+" 字", p.InkMuted)
-						statusPillIn(c, "已启用人物 "+strconv.Itoa(enabledChars)+" 张", p.InkMuted)
-						statusPillIn(c, "已启用世界书 "+strconv.Itoa(enabledEntries)+" 条", p.InkMuted)
-					})
-				}
-				renderActions := func() {
-					ui.Row(c).Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
-						if !a.worldRefreshing {
-							if primaryButton(c, "从正文提取设定").Clicked() {
-								a.startWorldRefresh(s)
-							}
-							if secondaryButton(c, "重型蒸馏").Clicked() {
-								a.startHeavyDistillation(s)
-							}
-						}
-						toggleLabel := "展开基础设定与大纲"
-						if a.worldOverviewExpanded {
-							toggleLabel = "收起基础设定与大纲"
-						}
-						if secondaryButton(c, toggleLabel).Clicked() {
-							a.worldOverviewExpanded = !a.worldOverviewExpanded
-						}
-					})
-				}
-				if wide {
-					ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Children(renderStats)
-						renderActions()
-					})
-				} else {
-					renderStats()
-					renderActions()
-				}
-			})
-
-			moduleCard(c, moduleHead{
-				Title: "本地参考资料",
-				Hint:  "挂载外部大纲或设定 .txt / .md 文件，勾选后随世界书稳定前缀注入上下文。",
-				Actions: func() {
-					if textAction(c, "导入本地资料").Clicked() {
-						a.importLocalSourceDocument(s)
-					}
-					if textAction(c, "导入共享资料").Clicked() {
-						a.importSharedSource(s)
-					}
-				},
-			}, func() {
-				if len(s.Payload.LocalSourceDocuments) == 0 {
-					ui.Text(c, "尚未挂载本地参考文档。").FontSize(TypeSmallSize).TextColor(p.InkMuted)
-					return
-				}
-				for i := 0; i < len(s.Payload.LocalSourceDocuments); i++ {
-					doc := &s.Payload.LocalSourceDocuments[i]
-					removed := false
-					totalRunes := utf8.RuneCountInString(doc.Content)
-					ui.Column(c).FillWidth().Gap(Space1).Children(func() {
-						ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-							if checkBox(c, &doc.EnabledForPrompt, doc.Name).Changed() {
-								s.scheduleSave(a)
-							}
-							if checkBox(c, &doc.SendWholeSource, "整篇").Changed() {
-								if !doc.SendWholeSource && doc.PromptEndCodePoint <= doc.PromptStartCodePoint {
-									doc.PromptStartCodePoint = 0
-									end := min(totalRunes, defaultSourceRangeRunes)
-									doc.PromptEndCodePoint = end
-								}
-								s.scheduleSave(a)
-							}
-							ui.Spacer(c).Grow(1)
-							ui.Text(c, formatCount(totalRunes)+" 字").
-								FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
-							if textAction(c, "转为共享").Clicked() {
-								a.promoteLocalSourceToShared(s, i)
-								removed = true
-							}
-							if dangerAction(c, "移除").Clicked() {
-								delete(a.rangeDrafts, doc.ID)
-								s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments[:i], s.Payload.LocalSourceDocuments[i+1:]...)
-								s.scheduleSave(a)
-								removed = true
-							}
-						})
-						if !removed && !doc.SendWholeSource {
-							if a.rangeDrafts == nil {
-								a.rangeDrafts = map[string]rangeDraft{}
-							}
-							curStart := max(0, doc.PromptStartCodePoint)
-							curEnd := max(0, doc.PromptEndCodePoint)
-							draft, ok := a.rangeDrafts[doc.ID]
-							if !ok {
-								draft = rangeDraft{
-									start:       strconv.Itoa(curStart),
-									end:         strconv.Itoa(curEnd),
-									syncedStart: curStart,
-									syncedEnd:   curEnd,
-								}
-							} else {
-								if draft.syncedStart != curStart {
-									draft.start = strconv.Itoa(curStart)
-									draft.syncedStart = curStart
-								}
-								if draft.syncedEnd != curEnd {
-									draft.end = strconv.Itoa(curEnd)
-									draft.syncedEnd = curEnd
-								}
-							}
-							ui.Row(c).FillWidth().Padding(0, 0, Space1, Space5).Gap(Space2).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "截取字符").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-								if kit.CompactTextInput(c, &draft.start).Width(84).Changed() {
-									if v, err := strconv.Atoi(strings.TrimSpace(draft.start)); err == nil && v >= 0 {
-										doc.PromptStartCodePoint = v
-										draft.syncedStart = v
-										s.scheduleSave(a)
-									}
-								}
-								ui.Text(c, "—").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
-								if kit.CompactTextInput(c, &draft.end).Width(84).Changed() {
-									if v, err := strconv.Atoi(strings.TrimSpace(draft.end)); err == nil && v >= 0 {
-										doc.PromptEndCodePoint = v
-										draft.syncedEnd = v
-										s.scheduleSave(a)
-									}
-								}
-							})
-							a.rangeDrafts[doc.ID] = draft
-						}
-					})
-					if removed {
-						break
-					}
-				}
-				if len(a.sharedSources) > 0 {
-					divider(c)
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "共享资料").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-						ui.Spacer(c).Grow(1)
-						if textAction(c, "管理").Clicked() {
-							a.switchPage("/universe")
-							a.Invalidate()
-						}
-					})
-					for i := range a.sharedSources {
-						doc := a.sharedSources[i]
-						linked := slices.Contains(s.Payload.SharedSourceIDs, doc.ID)
-						total := utf8.RuneCountInString(doc.Content)
-						ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-							if checkBox(c, &linked, doc.Name).Changed() {
-								a.linkSharedSource(s, doc.ID, linked)
-							}
-							ui.Spacer(c).Grow(1)
-							ui.Text(c, formatCount(total)+" 字").
-								FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
-							if textAction(c, "编辑").Clicked() {
-								a.openSharedSourceModal(a.sharedSourceByID(doc.ID))
-							}
-						})
-					}
-				}
-			})
-
+			a.worldSettingSyncCard(c, s, p, wide)
+			a.worldSettingSourcesCard(c, s, p)
 			if !a.worldOverviewExpanded {
 				return
 			}
-			if wide {
-				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						a.worldAreaCard(c, s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 160)
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						a.worldAreaCard(c, s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 160)
-					})
-				})
-				ui.Row(c).FillWidth().Gap(Space4).AlignItems(ui.Stretch).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						a.worldAreaCard(c, s, moduleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 180)
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						a.worldAreaCard(c, s, moduleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, &s.Payload.AssistantSupplement, 180)
-					})
-				})
-				return
-			}
-			a.worldAreaCard(c, s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 140)
-			a.worldAreaCard(c, s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 100)
-			a.worldAreaCard(c, s, moduleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 160)
-			a.worldAreaCard(c, s, moduleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, &s.Payload.AssistantSupplement, 100)
+			a.worldSettingOverview(c, s, world, wide)
 		})
 	})
 }
@@ -237,7 +36,7 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 	wide := !isNarrow(c) && a.pageWidth(c) >= 820
 	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0).Children(func() {
 		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space4).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
-			moduleCard(c, moduleHead{Title: "长期规则", Hint: "写作中需长期遵守的规范，可由近期对话归纳更新。", Actions: func() {
+			moduleCard(c, moduleHead{Title: "长期规则", Hint: "可由近期对话归纳更新。", Actions: func() {
 				if a.rulesUpdating {
 					if textAction(c, "停止").Clicked() {
 						a.stopLongTermRulesUpdate()
@@ -258,7 +57,7 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 						a.worldAreaCard(c, s, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, &world.StyleTemplate, 180)
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "记录叙事节奏与用词特征，可从正文提炼更新。", Actions: func() {
+						a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
 							if !a.worldRefreshing && textAction(c, "从正文提炼").Clicked() {
 								a.startWorldRefresh(s)
 							}
@@ -268,7 +67,7 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 				return
 			}
 			a.worldAreaCard(c, s, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, &world.StyleTemplate, 180)
-			a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "记录叙事节奏与用词特征，可从正文提炼更新。", Actions: func() {
+			a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
 				if !a.worldRefreshing && textAction(c, "从正文提炼").Clicked() {
 					a.startWorldRefresh(s)
 				}
@@ -420,17 +219,7 @@ func (a *App) importLocalSourceDocument(s *Session) {
 }
 
 func (a *App) worldEmptyState(c *ui.Context, glyph *ui.SVG, title, subtitle, actionLabel string, onAction func()) {
-	p := deskPalette(c.Theme())
-	cardMaterial(c).FillWidth().Padding(Space6).Gap(Space3).AlignItems(ui.Start).Children(func() {
-		ui.Icon(c, glyph).Size(24, 24).TextColor(p.InkTertiary)
-		ui.Column(c).Gap(Space1).Children(func() {
-			ui.Text(c, title).FontSize(TypeHeadingSize).FontWeight(600).TextColor(p.Ink)
-			ui.Text(c, subtitle).FontSize(TypeSmallSize).TextColor(p.InkMuted)
-		})
-		if actionLabel != "" && onAction != nil {
-			if secondaryButton(c, actionLabel).Clicked() {
-				onAction()
-			}
-		}
+	cardMaterial(c).FillWidth().Children(func() {
+		emptyState(c, glyph, title, subtitle, actionLabel, onAction)
 	})
 }

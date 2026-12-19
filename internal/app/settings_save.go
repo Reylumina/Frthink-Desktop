@@ -43,17 +43,28 @@ func (a *App) flushSettingsSave() {
 		a.settingsTimer.Stop()
 		a.settingsTimer = nil
 	}
+	if err := a.saveSettingsNow(); err != nil {
+		a.Error("保存设置失败：" + err.Error())
+	}
+}
+
+// saveSettingsNow is the single synchronous settings writer. It invalidates
+// any in-flight async snapshot and serializes with the background queue, so a
+// stale snapshot can never land after a newer direct save.
+func (a *App) saveSettingsNow() error {
+	if a.settingsTimer != nil {
+		a.settingsTimer.Stop()
+		a.settingsTimer = nil
+	}
 	data, err := a.settingsJSON()
 	if err != nil {
-		a.Error("保存设置失败：" + err.Error())
-		return
+		return err
 	}
+	a.settingsSeq.Add(1)
 	a.settingsMu.Lock()
 	err = a.store.SaveSettingsJSON(data)
 	a.settingsMu.Unlock()
-	if err != nil {
-		a.Error("保存设置失败：" + err.Error())
-	}
+	return err
 }
 
 // writeSettingsAsync encodes on the UI thread, where the settings value lives, and
@@ -69,12 +80,17 @@ func (a *App) writeSettingsAsync() {
 		a.Error("保存设置失败：" + err.Error())
 		return
 	}
+	a.settingsSeq.Add(1)
+	seq := a.settingsSeq.Load()
 	a.settingsWriting = true
 	a.settingsPending = false
 	st := a.store
 	go func() {
 		a.settingsMu.Lock()
-		writeErr := st.SaveSettingsJSON(data)
+		var writeErr error
+		if seq == a.settingsSeq.Load() {
+			writeErr = st.SaveSettingsJSON(data)
+		}
 		a.settingsMu.Unlock()
 		a.runOnUI(func() {
 			a.settingsWriting = false

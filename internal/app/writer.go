@@ -29,7 +29,7 @@ func (a *App) writer(c *ui.Context, id string) {
 	s := a.session
 	if s == nil || s.Project.ID != id {
 		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开书项目…").TextColor(c.Theme().TextMuted)
+			ui.Text(c, "正在打开书项目…").TextColor(deskPalette(c.Theme()).InkMuted)
 		})
 		return
 	}
@@ -127,17 +127,35 @@ func (a *App) syncBodyTypography(s *Session) {
 }
 
 func (a *App) writerHeader(c *ui.Context, s *Session, narrow bool) {
-	// Compact single-line writing bar: left-aligned book title + quiet inline
-	// stats on one 48 DIP row, leaving maximum vertical room for the prose.
+	p := deskPalette(c.Theme())
+	splitOpen := a.manuscriptPreviewVisible(c)
+	// Single integrated 44 DIP top bar: when the manuscript split pane is open,
+	// its chapter title and close button share the same row directly above the
+	// pane border so there is no stacked double header or corner gap.
 	ui.Column(c).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().Height(ControlHeightTall).
-			Padding(0, Space6+a.headerReserve(c), 0, Space6).
-			AlignItems(ui.Center).Gap(Space3).Children(func() {
-			a.writerHeaderBody(c, s, narrow)
+		ui.Row(c).FillWidth().Height(ControlHeightRow).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).FillHeight().Padding(0, Space6).Gap(Space3).
+				AlignItems(ui.Center).Children(func() {
+				a.writerHeaderBody(c, s, narrow)
+			})
+			if splitOpen {
+				ui.Row(c).Width(a.previewWidth).Shrink(0).FillHeight().Background(p.Sheet).
+					BorderWidth(0, 0, 0, 1).BorderColor(p.RuleSubtle).
+					Padding(0, Space4, 0, Space5).Gap(Space2).AlignItems(ui.Center).Children(func() {
+					title := "正文"
+					if chapter, ok := chapterAtCursor(s); ok {
+						title = chapter.Title
+					}
+					ui.Text(c, title).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).
+						MaxLines(1).Grow(1)
+					if iconButton(c, iconX, "收起").Tooltip("收起正文分栏").Clicked() {
+						a.previewHidden = true
+						a.previewOpenForced = false
+					}
+				})
+			}
 		})
-		ui.Box(c).FillWidth().Padding(0, Space6).Children(func() {
-			divider(c)
-		})
+		divider(c)
 	})
 }
 
@@ -155,31 +173,28 @@ func (a *App) writerMetaLine(s *Session, narrow bool) string {
 	return strings.Join(meta, " · ")
 }
 
-// headerReserve is the room the inspector takes on the right, so the header
-// controls stay aligned with the chat pane when the manuscript preview is open.
-func (a *App) headerReserve(c *ui.Context) float32 {
-	reserve := float32(0)
-	if a.manuscriptPreviewVisible(c) {
-		reserve += a.previewWidth + 1
-	}
-	return reserve
-}
-
 // writerHeaderBody lays out the left-aligned serif book title, inline metadata,
 // and the right-aligned action cluster on one calm horizontal line.
 func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).Grow(1).MinWidth(0).Gap(Space3).AlignItems(ui.Baseline).Children(func() {
-		ui.Text(c, s.Project.Title).Font(a.uiFontFamily()).FontSize(TypeHeadingSize).FontWeight(600).
-			MaxLines(1).Shrink(0)
-		if !narrow {
-			ui.Text(c, a.writerMetaLine(s, narrow)).FontSize(TypeCaptionSize).
-				TextColor(p.InkTertiary).MaxLines(1).FontFeatures("tnum")
-		}
-	})
-	ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(func() {
-		if quietButton(c, "正文").Clicked() {
-			a.pushPage("/manuscript/" + s.Project.ID)
+	meta := ""
+	if !narrow {
+		meta = a.writerMetaLine(s, narrow)
+	}
+	a.workbenchHeading(c, s.Project.Title, meta)
+	workbenchActions(c, func() {
+		canSplit := !isNarrow(c) && !a.focusMode && a.pageWidth(c) >= 900
+		if quietButton(c, "正文").Tooltip("显示或收起右侧正文预览分栏").Clicked() {
+			if canSplit {
+				if a.manuscriptPreviewVisible(c) {
+					a.previewHidden = true
+					a.previewOpenForced = false
+				} else {
+					a.previewHidden = false
+					a.previewOpenForced = true
+				}
+			} else {
+				a.pushPage("/manuscript/" + s.Project.ID)
+			}
 		}
 		rangeAnchor := headerIconButton(c, iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
 		if rangeAnchor.Clicked() {
@@ -238,7 +253,8 @@ func (a *App) manuscript(c *ui.Context, s *Session, narrow bool) {
 		Padding(28, padding)
 	card.Children(func() {
 		ui.Column(c).Width(width).FillHeight().AlignSelf(ui.Center).Children(func() {
-			editor.View(c, s.EditorState).Grow(1).FillWidth()
+			a.bodyWindowBanner(c, s)
+			a.manuscriptEditor(c, s).Grow(1).FillWidth()
 		})
 	})
 }
@@ -284,12 +300,18 @@ func (a *App) syncManuscriptStyles(s *Session) {
 			if gap < 0.5 {
 				gap = 0.5
 			}
-			styles = append(styles, editor.LineStyle{Line: line, LineHeight: gap / size})
+			lh := gap / size
+			// Keep empty separator lines tall enough that the caret does not
+			// collapse into a stubby bar when clicked.
+			if lh < 0.9 {
+				lh = 0.9
+			}
+			styles = append(styles, editor.LineStyle{Line: line, LineHeight: lh})
 		case models.IsChapterHeading(lineText):
 			styles = append(styles, editor.LineStyle{
 				Line:       line,
-				Font:       ui.Font{Family: a.readerFontFamily(), Size: 22, Weight: 600},
-				LineHeight: 1.35,
+				Font:       ui.Font{Family: a.readerFontFamily(), Size: ChapterTitleSize, Weight: 600},
+				LineHeight: ChapterTitleLine,
 			})
 		}
 		if end >= len(text) {

@@ -68,7 +68,7 @@ func (a *App) taskModelsCard(c *ui.Context) {
 	for _, item := range a.settings.Providers {
 		ids = append(ids, item.ID)
 	}
-	moduleCard(c, moduleHead{Title: "任务模型", Hint: "为不同任务单独指定服务商或模型。"}, func() {
+	moduleCard(c, moduleHead{Title: "任务模型"}, func() {
 		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "翻译模型").FontSize(TypeUISize).TextColor(p.Ink).Grow(1)
 			transID := a.settings.TranslationProviderID
@@ -94,7 +94,8 @@ func (a *App) taskModelsCard(c *ui.Context) {
 func (a *App) providerEditor(c *ui.Context) {
 	provider := a.selectedProvider()
 	if provider == nil {
-		ui.Text(c, "尚未选择 AI 服务商").TextColor(c.Theme().TextMuted)
+		p := deskPalette(c.Theme())
+		ui.Text(c, "尚未选择 AI 服务商").TextColor(p.InkMuted)
 		return
 	}
 	ui.Column(c).Key("provider:" + provider.ID).Gap(Space5).Transition(motionTabSwap).Children(func() {
@@ -112,7 +113,7 @@ var (
 // using discrete power-of-two stops (input 8K/32K/64K/128K/256K/512K, output
 // 4K/8K/16K/32K/64K) so every tick on the rail matches a snap stop.
 func (a *App) providerBudgets(c *ui.Context) {
-	moduleCard(c, moduleHead{Title: "长上下文预算", Hint: "控制每轮发送给模型的上下文长度与单次回复上限。"}, func() {
+	moduleCard(c, moduleHead{Title: "长上下文预算"}, func() {
 		ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
 			settingSlider(c, "输入预算", fmt.Sprintf("%dK（%d token）", a.settings.InputBudgetTokens/1024, a.settings.InputBudgetTokens), func() {
 				orig := slices.Index(inputBudgetStops, a.settings.InputBudgetTokens)
@@ -147,7 +148,8 @@ func (a *App) providerBudgets(c *ui.Context) {
 // providerConnection holds what it takes to reach the service, and the checks that belong to
 // it: a test call, whether it is the active provider, which one translates.
 func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting) {
-	moduleCard(c, moduleHead{Title: provider.DisplayTitle(), Hint: "配置服务地址、模型与 API Key。", Actions: func() {
+	p := deskPalette(c.Theme())
+	moduleCard(c, moduleHead{Title: provider.DisplayTitle(), Actions: func() {
 		if !isNarrow(c) {
 			a.providerActions(c, provider)
 		}
@@ -201,8 +203,8 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 		}
 		ui.Column(c).Gap(Space1).Children(func() {
 			settingLabel(c, "API 凭据")
-			ui.Text(c, "同一平台可存多套 API Key，切换凭据即切换下方填写的 Key。只用一套时保持默认即可，不必新建。").
-				FontSize(TypeCaptionSize).FontWeight(400).TextColor(c.Theme().TextMuted)
+			ui.Text(c, "可保存多套 API Key，按需切换。").
+				FontSize(TypeCaptionSize).FontWeight(400).TextColor(p.InkMuted)
 			own := a.credentialsFor(provider.ID)
 			ids := make([]string, 0, len(own))
 			labels := make(map[string]string, len(own))
@@ -256,7 +258,9 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 			}
 		})
 		if errText := a.chatModelErr[provider.ID]; errText != "" {
-			ui.Text(c, "获取模型失败："+errText).FontSize(TypeCaptionSize).TextColor(deskPalette(c.Theme()).Danger)
+			errorCallout(c, "获取模型失败", errText, "重试", func() {
+				a.FetchProviderModels(provider)
+			})
 		}
 		if isNarrow(c) {
 			a.providerActions(c, provider)
@@ -268,7 +272,7 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 // streaming, and whether it takes part at all. The reasoning level lives beside the
 // composer, where the author sets it for the next reply.
 func (a *App) providerGeneration(c *ui.Context, provider *models.ProviderSetting) {
-	moduleCard(c, moduleHead{Title: "生成参数", Hint: "调整生成随机度、单次输出上限与启用状态。"}, func() {
+	moduleCard(c, moduleHead{Title: "生成参数"}, func() {
 		ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
 			settingSlider(c, "温度", fmt.Sprintf("%.2f", provider.Temperature), func() {
 				value := provider.Temperature

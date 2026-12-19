@@ -65,7 +65,6 @@ func (a *App) selectedUniverseEntry() *models.UniverseEntry {
 }
 
 func (a *App) universePage(c *ui.Context) {
-	p := deskPalette(c.Theme())
 	entries := a.sortedUniverseEntries()
 	if a.selectedUniverseEntry() == nil {
 		if len(entries) > 0 {
@@ -75,28 +74,9 @@ func (a *App) universePage(c *ui.Context) {
 		}
 	}
 	narrow := isNarrow(c) || a.pageWidth(c) < 900
-	// The masthead and the two panes share one band, so the page has a left edge
-	// rather than controls at the window's corners.
 	band := a.contentWidth(c)
 	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Column(c).Width(band).AlignSelf(ui.Center).Padding(Space6, 0, 0, 0).Gap(Space2).Children(func() {
-				ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Grow(1).MinWidth(0).Gap(Space3).AlignItems(ui.Baseline).Children(func() {
-						ui.Text(c, "宇宙").Font(a.uiFontFamily()).FontSize(pageTitleSize(c)).FontWeight(600).
-							LineHeight(TypeTitleLine).LetterSpacing(-0.5).MaxLines(1)
-						if !narrow {
-							ui.Text(c, "全局预设、共享世界书与 Skill，跨书共用").
-								FontSize(TypeSmallSize).TextColor(p.InkTertiary).MaxLines(1)
-						}
-					})
-					if secondaryButton(c, "返回").Clicked() {
-						a.goBack("/library")
-					}
-				})
-				divider(c)
-			})
-		})
+		a.universeHeader(c, narrow)
 		// Nothing to edit yet: one card holding the empty state, not an empty
 		// index beside an empty editor.
 		if len(entries) == 0 {
@@ -127,6 +107,18 @@ func (a *App) universePage(c *ui.Context) {
 	})
 }
 
+func (a *App) universeHeader(c *ui.Context, narrow bool) {
+	meta := ""
+	if !narrow {
+		meta = "全局预设、共享世界书与 Skill，跨书共用"
+	}
+	a.pageWorkbenchHeader(c, "宇宙", meta, func() {
+		if quietButton(c, "返回").Clicked() {
+			a.goBack("/library")
+		}
+	})
+}
+
 // universeIndexHead names the index once, and carries the create action the masthead used
 // to hold.
 func (a *App) universeIndexHead(c *ui.Context) moduleHead {
@@ -150,7 +142,7 @@ func (a *App) universeIndexHead(c *ui.Context) moduleHead {
 			panel.Children(func() {
 				ui.Column(c).FillWidth().Gap(1).Children(func() {
 					item := func(label string) bool {
-						return textAction(c, label).FillWidth().Height(28).FontSize(TypeSmallSize).Clicked()
+						return textAction(c, label).FillWidth().Height(ControlHeight).FontSize(TypeSmallSize).Clicked()
 					}
 					if item("新建宇宙资料") {
 						a.universeCreateOpen = false
@@ -185,18 +177,15 @@ func (a *App) universeEditorHead(_ *ui.Context) moduleHead {
 }
 
 func (a *App) universeList(c *ui.Context, entries []models.UniverseEntry) {
-	p := deskPalette(c.Theme())
 	if len(entries) == 0 {
-		ui.Column(c).Grow(1).Center().Padding(Space6, 0).Gap(Space2).Children(func() {
-			ui.Text(c, "还没有宇宙资料").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-			ui.Text(c, "全局预设、共享世界书和 Skill 都放在这里，跨书共用。").
-				FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(2)
-			if primaryButton(c, "新建宇宙资料").Clicked() {
+		emptyState(c, iconPlanet, "还没有宇宙资料",
+			"全局预设、共享世界书和 Skill 都放在这里，跨书共用。",
+			"新建宇宙资料", func() {
 				a.newUniverseEntry()
-			}
-		})
+			})
 		return
 	}
+	p := deskPalette(c.Theme())
 	for _, kind := range universeKinds {
 		group := make([]models.UniverseEntry, 0)
 		for _, entry := range entries {
@@ -314,6 +303,7 @@ func (a *App) newUniverseEntry() {
 	}
 	a.settings.UniverseEntries = append(a.settings.UniverseEntries, entry)
 	a.universeSelected = entry.ID
+	a.Invalidate()
 }
 
 // universeEditor is one entry's form. It reads as a settings page: a header
@@ -324,13 +314,12 @@ func (a *App) universeEditor(c *ui.Context) {
 	p := deskPalette(theme)
 	entry := a.selectedUniverseEntry()
 	if entry == nil {
-		ui.Column(c).Grow(1).Center().Padding(Space10).Gap(Space1).Children(func() {
-			ui.Text(c, "还没有选中资料").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.InkMuted)
-			ui.Text(c, "在左侧新建一条，或选中已有的一条。").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+		ui.Column(c).Grow(1).Justify(ui.Center).Children(func() {
+			emptyState(c, iconUniverse, "还没有选中资料", "在左侧新建一条，或选中已有的一条。", "", nil)
 		})
 		return
 	}
-	ui.Column(c).FillWidth().Gap(Space3).Children(func() {
+	ui.Column(c).FillWidth().Gap(Space4).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).Children(func() {
 			ui.Text(c, universeKindLabel(entry.Kind)).FontSize(TypeCaptionSize).TextColor(p.InkMuted).Grow(1)
 			on, label := a.universeEnabled(*entry)
@@ -338,7 +327,6 @@ func (a *App) universeEditor(c *ui.Context) {
 				a.toggleUniverseEntry(*entry, on)
 			}
 		})
-		divider(c)
 		universeField(c, "类型", func() {
 			kind := universeKindLabel(entry.Kind)
 			selectField(c, &kind, []string{"全局预设", "共享世界书", "Skill"},
@@ -349,12 +337,12 @@ func (a *App) universeEditor(c *ui.Context) {
 			}
 		})
 		universeField(c, "标题", func() {
-			kit.TextInput(c, &entry.Title).Label("标题").Placeholder("通用叙事视角约定")
+			kit.TextInput(c, &entry.Title).FillWidth().Label("标题").Placeholder("通用叙事视角约定")
 		})
-		ui.Column(c).Grow(1).Gap(Space2).Children(func() {
-			ui.Text(c, "内容").FontSize(TypeSmallSize).TextColor(p.InkMuted)
+		ui.Column(c).FillWidth().Grow(1).Gap(Space1).Children(func() {
+			settingLabel(c, "内容")
 			kit.TextArea(c, &entry.Body).Label("内容").Placeholder("这部分会作为共享资料注入，写清适用范围。").
-				Height(240).Grow(1)
+				Height(240).FillWidth().Grow(1)
 		})
 		divider(c)
 		footer := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2)
@@ -373,13 +361,12 @@ func (a *App) universeEditor(c *ui.Context) {
 	})
 }
 
-// universeField is one form row: the label on a fixed column so every field
-// starts on the same edge, the control filling the rest of the row.
+// universeField stacks a label above its control so the label reads closer to
+// its input than to the next field group.
 func universeField(c *ui.Context, label string, control func()) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).Children(func() {
-		ui.Text(c, label).FontSize(TypeSmallSize).TextColor(p.InkMuted).Width(32)
-		ui.Column(c).Grow(1).MinWidth(0).Children(control)
+	ui.Column(c).FillWidth().Gap(Space1).Children(func() {
+		settingLabel(c, label)
+		ui.Column(c).FillWidth().MinWidth(0).Children(control)
 	})
 }
 
@@ -446,7 +433,7 @@ func (a *App) saveUniverseSettings() bool {
 		a.settings.Skills[i].Name = strings.TrimSpace(a.settings.Skills[i].Name)
 	}
 	a.settings.Normalize()
-	if err := a.store.SaveSettings(a.settings); err != nil {
+	if err := a.saveSettingsNow(); err != nil {
 		a.Error("保存失败：" + err.Error())
 		return false
 	}

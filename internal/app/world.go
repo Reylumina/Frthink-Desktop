@@ -17,7 +17,7 @@ func (a *App) worldPage(c *ui.Context, id string) {
 	s := a.session
 	if s == nil || s.Project.ID != id {
 		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开世界…").TextColor(c.Theme().TextMuted)
+			ui.Text(c, "正在打开世界…").TextColor(deskPalette(c.Theme()).InkMuted)
 		})
 		return
 	}
@@ -28,13 +28,8 @@ func (a *App) worldPage(c *ui.Context, id string) {
 	// The whole page inherits paper from the folio sheet, like 创作 and 阅读, so the
 	// three desks read as one product without square corners bleeding over the sheet.
 	ui.Column(c).Fill().Children(func() {
-		// The masthead and its tabs are drawn in the content band, so they line up
-		// with the fields below instead of running to the window's edges.
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Column(c).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
-				a.worldHeader(c, s, narrow, id)
-			})
-		})
+		a.worldHeader(c, s, narrow, id)
+		a.worldSubHeader(c, narrow)
 		content := ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			ui.Row(c).Grow(1).MinHeight(0).FillWidth().Width(a.contentWidth(c)).AlignSelf(ui.Center).
 				AlignItems(ui.Stretch).Children(func() {
@@ -72,43 +67,50 @@ func (a *App) worldSectionBody(c *ui.Context, s *Session) {
 	})
 }
 
-// worldHeader is one layout for both widths. The sections are tabs rather than
-// a dropdown: seven named destinations fit on a line and each is one click
-// away, where a select hid the structure behind a press.
 func (a *App) worldHeader(c *ui.Context, s *Session, narrow bool, id string) {
-	p := deskPalette(c.Theme())
-	// The horizontal inset is zero: the band itself is the content width, so the title,
-	// the tabs and the fields below share one left edge.
-	ui.Column(c).FillWidth().Padding(Space6, 0, 0, 0).Gap(Space2).Children(func() {
-		ui.Row(c).FillWidth().Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Gap(Space3).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, "世界").Font(a.uiFontFamily()).FontSize(pageTitleSize(c)).FontWeight(600).
-					LineHeight(TypeTitleLine).LetterSpacing(-0.5).MaxLines(1)
-				if !narrow && s.Project.Title != "" {
-					ui.Text(c, s.Project.Title).FontSize(TypeSmallSize).TextColor(p.InkTertiary).MaxLines(1)
-				}
-			})
+	meta := ""
+	if !narrow {
+		meta = s.Project.Title
+	}
+	// The title bar and the section tabs form one header group; the hairline
+	// sits under the tab strip instead of between the two rows.
+	workbenchBarRow(c, func() {
+		a.workbenchHeading(c, "世界", meta)
+		workbenchActions(c, func() {
 			if a.worldRefreshing {
 				if quietButton(c, "停止").Clicked() {
 					a.cancelWorldRefresh()
 				}
 			}
-			if secondaryButton(c, "返回创作").Clicked() {
+			if quietButton(c, "返回创作").Clicked() {
 				s.SaveNow(a)
 				a.goBack("/write/" + id)
 			}
-			if primaryButton(c, "保存").Disabled(a.worldRefreshing).Clicked() {
+			if primaryButtonHeight(c, "保存", ControlHeight).Disabled(a.worldRefreshing).Clicked() {
 				s.SaveNow(a)
 				a.Toast("世界书已保存")
 			}
 		})
-		ui.Column(c).FillWidth().Children(func() {
+	})
+}
+
+// worldSubHeader holds the section tabs and refresh status in the same centered
+// band as the page content, below the full-width workbench header.
+func (a *App) worldSubHeader(c *ui.Context, narrow bool) {
+	p := deskPalette(c.Theme())
+	ui.Column(c).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Padding(Space2, Space6, 0, Space6).Children(func() {
 			a.worldTabs(c, narrow)
-			divider(c)
 		})
-		if a.worldRefreshing && a.worldRefresh != "" {
-			ui.Text(c, a.worldRefresh).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
-				TextColor(p.InkMuted).MaxLines(2)
+		divider(c)
+		if a.worldRefreshing {
+			ui.Column(c).FillWidth().Padding(Space2, Space6, 0, Space6).Gap(Space1).Children(func() {
+				if a.worldRefresh != "" {
+					ui.Text(c, a.worldRefresh).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
+						TextColor(p.InkMuted).MaxLines(2)
+				}
+				skeletonBar(c).Width(240)
+			})
 		}
 	})
 }

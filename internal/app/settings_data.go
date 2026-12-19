@@ -18,7 +18,7 @@ func (a *App) settingsArchiveBody(c *ui.Context) {
 	projects := a.visibleProjects(false)
 	trashed := a.visibleProjects(true)
 	settingsScroll(c, func() {
-		moduleCard(c, moduleHead{Title: "书项目存档", Hint: "一本书的完整存档，可在另一台设备导入。"}, func() {
+		moduleCard(c, moduleHead{Title: "书项目存档"}, func() {
 			a.archiveProjectRow(c, projects)
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
 				if secondaryButton(c, "导出书项目").Clicked() {
@@ -33,12 +33,12 @@ func (a *App) settingsArchiveBody(c *ui.Context) {
 				}
 			})
 		})
-		moduleCard(c, moduleHead{Title: "回收站", Hint: "移入回收站的书先保留，到期后自动删除。"}, func() {
+		moduleCard(c, moduleHead{Title: "回收站", Hint: "到期自动删除。"}, func() {
 			settingsValueRow(c, "已保留", fmt.Sprintf("%d 本", len(trashed)))
 			divider(c)
 			a.trashRetentionRow(c)
 		})
-		moduleCard(c, moduleHead{Title: "全部项目", Hint: "对每本书执行单书导出，各写一个 JSON。"}, func() {
+		moduleCard(c, moduleHead{Title: "全部项目", Hint: "每本书各导出一个 JSON。"}, func() {
 			settingsValueRow(c, "项目", fmt.Sprintf("%d 个（回收站 %d）", len(projects), len(trashed)))
 			divider(c)
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
@@ -47,7 +47,7 @@ func (a *App) settingsArchiveBody(c *ui.Context) {
 				}
 			})
 		})
-		moduleCard(c, moduleHead{Title: "全量存档", Hint: "设置、语料、共享资料、删除记录与全部书项目写入一个 JSON。"}, func() {
+		moduleCard(c, moduleHead{Title: "全量存档", Hint: "全部设置、资料与书项目写入一个 JSON。"}, func() {
 			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
 				if secondaryButton(c, "导出全量存档").Clicked() {
 					a.ExportFullBackup()
@@ -92,7 +92,7 @@ func (a *App) trashRetentionRow(c *ui.Context) {
 	ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, "自动清理").FontSize(TypeUISize).TextColor(p.Ink)
-			ui.Text(c, "启动时删除超过保留期的书项目与正文。").
+			ui.Text(c, "启动时清理过期项目。").
 				FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
 		})
 		ui.Column(c).Width(140).Children(func() { settingSelect(c, &choice, labels) })
@@ -163,13 +163,14 @@ func (a *App) archiveProject(projects []models.Project) (models.Project, bool) {
 
 // settingsStorageBody reports directory usage, token consumption, and diagnostics.
 func (a *App) settingsStorageBody(c *ui.Context) {
+	p := deskPalette(c.Theme())
 	projects := a.visibleProjects(false)
 	trashed := a.visibleProjects(true)
 	if !a.storageMeasured && !a.storageBusy {
 		a.measureStorage()
 	}
 	settingsScroll(c, func() {
-		moduleCard(c, moduleHead{Title: "软件占用", Hint: "只统计文件大小，不读取正文。"}, func() {
+		moduleCard(c, moduleHead{Title: "软件占用"}, func() {
 			value := formatBytes(a.storageBytes)
 			if a.storageBusy {
 				value = "计算中…"
@@ -180,7 +181,10 @@ func (a *App) settingsStorageBody(c *ui.Context) {
 			divider(c)
 			ui.Row(c).FillWidth().Children(func() {
 				if a.storageBusy {
-					ui.Text(c, "正在扫描目录…").FontSize(TypeCaptionSize).TextColor(deskPalette(c.Theme()).InkTertiary)
+					ui.Column(c).FillWidth().Gap(Space1).Children(func() {
+						ui.Text(c, "正在扫描目录…").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+						skeletonBar(c).Width(220)
+					})
 					return
 				}
 				if textAction(c, "重新计算").Clicked() {
@@ -208,11 +212,10 @@ func (a *App) settingsAboutBody(c *ui.Context) {
 					ui.Text(c, "Power by Fr33").FontSize(TypeUISize).TextColor(p.InkMuted)
 				})
 			})
-			ui.Text(c, "本应用是 Android 版 Frthink（原作者 Fr33）的桌面移植，非官方版本。").
-				FontSize(TypeSmallSize).TextColor(p.InkMuted).LineHeight(TypeCaptionLine)
-			ui.Text(c, "原应用及其提示词由原作者创作，版权归原作者所有。").
-				FontSize(TypeSmallSize).TextColor(p.InkMuted).LineHeight(TypeCaptionLine)
+			ui.Text(c, "本应用为 Android 版 Frthink（原作者 Fr33）的非官方桌面移植，原应用及其提示词版权归原作者所有。").
+				FontSize(TypeSmallSize).TextColor(p.InkMuted).LineHeight(TypeSmallLine)
 		})
+		a.settingsUpdateCard(c)
 	})
 }
 

@@ -43,7 +43,6 @@ const (
 	ControlHeightLarge   float32 = design.ControlHeightLarge
 	ControlHeightComfort float32 = design.ControlHeightComfort
 	ControlHeightRow     float32 = design.ControlHeightRow
-	ControlHeightTall    float32 = design.ControlHeightTall
 )
 
 // Type scale.
@@ -55,7 +54,6 @@ const (
 	TypeSubtitleSize float32 = design.TypeSubtitleSize
 	TypeSubtitleLine float32 = design.TypeSubtitleLine
 	TypeHeadingSize  float32 = design.TypeHeadingSize
-	TypeHeadingLine  float32 = design.TypeHeadingLine
 	TypeBodySize     float32 = design.TypeBodySize
 	TypeBodyLine     float32 = design.TypeBodyLine
 	TypeUISize       float32 = design.TypeUISize
@@ -65,32 +63,19 @@ const (
 	TypeCaptionSize  float32 = design.TypeCaptionSize
 	TypeCaptionLine  float32 = design.TypeCaptionLine
 	TypeMicroSize    float32 = design.TypeMicroSize
-	TypeMicroLine    float32 = design.TypeMicroLine
 	TypeTightLine    float32 = design.TypeTightLine
 	TextOpticalRise  float32 = design.TextOpticalRise
-)
 
-// Weight steps. Three weights are enough; a fourth reads as noise.
-const (
-	WeightRegular  int = 400
-	WeightMedium   int = 500
-	WeightSemibold int = 600
+	// Chapter headings share one scale in the manuscript editor, reader and
+	// conversation replies; the surface still chooses the UI or reader family.
+	ChapterTitleSize float32 = TypeSubtitleSize
+	ChapterTitleLine float32 = TypeSubtitleLine
 )
 
 // Layout metrics specific to the desk shell.
 const (
 	SidebarWidthWide   float32 = 216
 	SidebarWidthNarrow float32 = 64
-	SidebarMinWidth    float32 = 200
-	SidebarMaxWidth    float32 = 360
-
-	// InspectorWidth is the right column of the writing desk: the chapter
-	// outline and the story graph. It takes the rail's width so the two
-	// columns frame the conversation evenly, and the manuscript keeps the
-	// middle of the window.
-	InspectorWidth    float32 = SidebarWidthWide
-	InspectorMinWidth float32 = 184
-	InspectorMaxWidth float32 = 320
 
 	// PreviewWidth is the manuscript column beside the conversation on a wide
 	// window. It is wider than the inspector because it holds prose at the
@@ -99,11 +84,7 @@ const (
 	PreviewMinWidth float32 = 320
 	PreviewMaxWidth float32 = 720
 
-	PageGutter      float32 = 32
-	PageGutterTight float32 = 20
-	PanelGutter     float32 = 24
-	CardInset       float32 = 16
-	RowGutter       float32 = 16
+	PanelGutter float32 = 24
 )
 
 // bodyMeasure is the reading measure of the manuscript: 36 characters at the body size.

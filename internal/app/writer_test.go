@@ -47,6 +47,44 @@ func TestInsertAtCursor(t *testing.T) {
 	}
 }
 
+func TestRewriteSelectionSnapsToUTF8Boundaries(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("边界")
+	s := a.session
+	text := "a🙂b"
+	s.Editor.Set(text)
+	// Byte 2 falls inside the four-byte emoji, byte 5 starts the trailing b.
+	s.EditorState.SetSelections(editor.Selection{Anchor: 2, Head: 5})
+
+	a.beginRewrite(s)
+
+	if !a.rewriteOpen {
+		t.Fatalf("rewrite did not open: %#v", a.toasts)
+	}
+	if a.rewriteSelected != "🙂" {
+		t.Fatalf("rewriteSelected = %q, want the complete emoji", a.rewriteSelected)
+	}
+}
+
+func TestUTF8BoundaryFloorsOffsets(t *testing.T) {
+	text := "a🙂b"
+	if got := utf8Boundary(text, -3); got != 0 {
+		t.Fatalf("negative offset = %d, want 0", got)
+	}
+	if got := utf8Boundary(text, 2); got != 1 {
+		t.Fatalf("mid-rune offset = %d, want 1", got)
+	}
+	if got := utf8Boundary(text, 4); got != 1 {
+		t.Fatalf("last emoji byte = %d, want 1", got)
+	}
+	if got := utf8Boundary(text, 5); got != 5 {
+		t.Fatalf("rune-start offset = %d, want 5", got)
+	}
+	if got := utf8Boundary(text, 99); got != len(text) {
+		t.Fatalf("past-end offset = %d, want %d", got, len(text))
+	}
+}
+
 func TestWriterMaterialsPanel(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 820)

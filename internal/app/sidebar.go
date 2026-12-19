@@ -60,14 +60,13 @@ func (a *App) bookSwitcher(c *ui.Context) {
 			meta = state
 		}
 	}
-	_, _, shadow := elevation(p, 1)
-	button := kit.ApplySurfaceBevel(clickableBase(c).Label(bookSwitcherName).FillWidth().Height(46).
-		Padding(Space1, Space3).Gap(Space3).AlignItems(ui.Center).Radius(12).
-		Background(p.Sheet.Alpha(0.75)).Shadow(0, 1, 4, 0, shadow.Alpha(0.35)).
-		Transition(motionPress), p, c.Theme().Dark)
+	button := clickableBase(c).Label(bookSwitcherName).FillWidth().Height(ControlHeightRow).
+		Padding(Space1, Space3).Gap(Space3).AlignItems(ui.Center).Radius(RadiusControl).
+		Background(p.Sheet).Border(1, p.Rule).
+		Transition(motionPress)
 	button.Description(title)
 	if button.Hovered() {
-		button.Background(p.Sheet).BorderColor(p.Edge)
+		button.Background(p.Hover).BorderColor(p.Edge)
 	}
 	if button.Pressed() {
 		button.Scale(0.985, 0.985)
@@ -138,16 +137,16 @@ func (a *App) sidebarFooter(c *ui.Context) {
 }
 
 func (a *App) sidebarRail(c *ui.Context) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	ui.Column(c).Width(SidebarWidthNarrow).FillHeight().
 		Padding(Space2, Space2).Gap(Space2).Children(func() {
 		newBook := clickableBase(c).Label("新建书项目").Size(44, 36).Center().Radius(RadiusControl).
 			Background(ui.Transparent).Transition(motionPress).Tooltip("新建书项目")
 		if newBook.Hovered() {
-			newBook.Background(theme.SurfaceHover)
+			newBook.Background(p.Hover)
 		}
 		newBook.Children(func() {
-			ui.Icon(c, iconPlus).Size(18, 18).TextColor(theme.Accent)
+			ui.Icon(c, iconPlus).Size(18, 18).TextColor(p.Accent)
 		})
 		if newBook.Clicked() {
 			a.NewProject("")
@@ -175,9 +174,8 @@ func (a *App) sidebarShowsChapters() bool {
 }
 
 func (a *App) sidebarBook(c *ui.Context) {
-	theme := c.Theme()
 	s := a.session
-	p := deskPalette(theme)
+	p := deskPalette(c.Theme())
 	ui.Column(c).FillWidth().Padding(Space2, Space1, Space1, Space1).Gap(Space1).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "目录").FontSize(TypeCaptionSize).FontWeight(500).TextColor(p.InkTertiary).MaxLines(1)
@@ -189,7 +187,7 @@ func (a *App) sidebarBook(c *ui.Context) {
 	})
 	if s.BodyWindow != nil {
 		ui.Text(c, fmt.Sprintf("正文从第 %d 页载入", s.BodyWindow.StartPage+1)).
-			FontSize(TypeCaptionSize).TextColor(theme.Warning).Padding(Space1, Space1)
+			FontSize(TypeCaptionSize).TextColor(p.Warning).Padding(Space1, Space1)
 	}
 	chapters := s.Payload.Chapters
 	if len(chapters) == 0 {
@@ -215,7 +213,7 @@ func (a *App) sidebarBook(c *ui.Context) {
 		s.chapterFiltered = filtered
 	}
 	if len(filtered) == 0 {
-		ui.Text(c, "没有匹配的章节").FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(Space2, Space1)
+		ui.Text(c, "没有匹配的章节").FontSize(TypeCaptionSize).TextColor(p.InkMuted).Padding(Space2, Space1)
 		return
 	}
 	total := s.manuscriptOffset() + s.windowUTF16()
@@ -266,8 +264,7 @@ func (a *App) sidebarBook(c *ui.Context) {
 }
 
 func (a *App) sidebarShelf(c *ui.Context) {
-	theme := c.Theme()
-	p := deskPalette(theme)
+	p := deskPalette(c.Theme())
 	projects := make([]models.Project, 0, len(a.projects))
 	for _, project := range a.projects {
 		if project.IsTrashed() != a.showTrash {
@@ -304,7 +301,7 @@ func (a *App) sidebarShelf(c *ui.Context) {
 	a.projectList.Key = func(i int) any { return projects[i].ID }
 	a.projectList.Label = func(i int) string { return projects[i].Title }
 	if len(projects) == 0 {
-		ui.Text(c, "回收站是空的。").FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(Space2, Space1)
+		ui.Text(c, "回收站是空的。").FontSize(TypeCaptionSize).TextColor(p.InkMuted).Padding(Space2, Space1)
 		ui.Spacer(c).Grow(1)
 		return
 	}
@@ -314,9 +311,9 @@ func (a *App) sidebarShelf(c *ui.Context) {
 		row := clickableBase(c).Label(project.Title).FillWidth().Height(40).Padding(0, Space2).Gap(Space3).
 			AlignItems(ui.Center).Radius(RadiusControl).Transition(motionPress)
 		if active {
-			row.Background(deskPalette(theme).Selected)
+			row.Background(p.Selected)
 		} else if row.Hovered() {
-			row.Background(theme.SurfaceHover)
+			row.Background(p.Hover)
 		}
 		row.Children(func() {
 			a.bookCover(c, project, 26, 34)
@@ -327,7 +324,7 @@ func (a *App) sidebarShelf(c *ui.Context) {
 				}
 				ui.Text(c, project.Title).FontSize(TypeUISize).FontWeight(weight).MaxLines(1)
 				ui.Text(c, sidebarMeta(project, a.branchCounts)).
-					FontSize(TypeCaptionSize).TextColor(theme.TextMuted).
+					FontSize(TypeCaptionSize).TextColor(p.InkMuted).
 					MaxLines(1).FontFeatures("tnum")
 			})
 		})
@@ -340,7 +337,3 @@ func (a *App) sidebarShelf(c *ui.Context) {
 		}
 	}).Scrollbars(false).Grow(1)
 }
-
-// sidebarFootnote was the quiet tally under the context list. The shelf rows
-// and the page header already carry those counts, so the footer ends at the
-// destination rows.

@@ -7,6 +7,10 @@
   "copyright": "Copyright © 2026 Frthink",
   "icon": "assets/icon-1024.png",
   "out": "dist",
+  "updates": {
+    "publicKey": "4M7GQ0Oe/xsXtgyREfkW1gYtXOYZtZulSEqdwJ4FQhE=",
+    "github": "Reylumina/Frthink-Desktop"
+  },
   "windows": {
     "displayName": "Frthink"
   }

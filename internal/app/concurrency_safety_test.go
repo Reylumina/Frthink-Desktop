@@ -35,6 +35,11 @@ func TestTakeSnapshotDeepCopiesNestedSlices(t *testing.T) {
 		Messages:  []models.LLMMessage{models.UserMessage("hi")},
 	}}
 	s.Payload.BodyAppendReceipts = []models.BodyAppendReceipt{{ID: "rec-1", Text: "append"}}
+	anchor, boundary := 12, 34
+	s.Payload.ContinuationAnchor = &anchor
+	s.Payload.SceneBoundaryOffset = &boundary
+	s.Payload.LastBodyAppendUndo = &models.BodyAppendReceipt{ID: "rec-1", Text: "append"}
+	s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{SourceHash: "hash", Start: 12}
 
 	card := models.NewCharacterCard("林渊")
 	card.Aliases = []string{"阿渊"}
@@ -58,6 +63,10 @@ func TestTakeSnapshotDeepCopiesNestedSlices(t *testing.T) {
 	s.Payload.RequestSnapshots[0].SourceIDs[0] = "mutated"
 	s.Payload.RequestSnapshots[0].Messages[0].Content = "mutated"
 	s.Payload.BodyAppendReceipts[0].Text = "mutated"
+	*s.Payload.ContinuationAnchor = 99
+	*s.Payload.SceneBoundaryOffset = 99
+	s.Payload.LastBodyAppendUndo.Text = "mutated"
+	s.Payload.OnlineDistillationCheckpoint.Start = 99
 	s.Payload.World.Characters[0].Aliases[0] = "mutated"
 	s.Payload.World.Characters[0].Memories[0].Content = "mutated"
 	s.Payload.World.Characters[0].CustomEntries[0].Body = "mutated"
@@ -73,6 +82,12 @@ func TestTakeSnapshotDeepCopiesNestedSlices(t *testing.T) {
 		snap.Payload.RequestSnapshots[0].SourceIDs[0] != "src-1" ||
 		snap.Payload.RequestSnapshots[0].Messages[0].Content != "hi" ||
 		snap.Payload.BodyAppendReceipts[0].Text != "append" ||
+		*snap.Payload.ContinuationAnchor != 12 ||
+		*snap.Payload.SceneBoundaryOffset != 34 ||
+		snap.Payload.LastBodyAppendUndo == s.Payload.LastBodyAppendUndo ||
+		snap.Payload.LastBodyAppendUndo.Text != "append" ||
+		snap.Payload.OnlineDistillationCheckpoint == s.Payload.OnlineDistillationCheckpoint ||
+		snap.Payload.OnlineDistillationCheckpoint.Start != 12 ||
 		snap.Payload.World.Characters[0].Aliases[0] != "阿渊" ||
 		snap.Payload.World.Characters[0].Memories[0].Content != "初遇" ||
 		snap.Payload.World.Characters[0].CustomEntries[0].Body != "长剑" ||

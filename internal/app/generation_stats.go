@@ -11,12 +11,10 @@ import (
 	"frthink/internal/core/llm"
 )
 
-// These are measurement windows, not interaction timings. They are written as
-// fractions of a second so the motion lint, which bans millisecond literals in
-// page code, does not read them as UI motion that belongs in the tokens.
+// These are measurement windows, not interaction timings.
 const (
-	generationSampleEvery = 2 * time.Second / 5
-	generationMinWindow   = time.Second / 10
+	generationSampleEvery = 400 * time.Millisecond
+	generationMinWindow   = 100 * time.Millisecond
 )
 
 // generationStats is what one turn cost: the token split the provider
@@ -299,7 +297,7 @@ func (a *App) cacheBar(c *ui.Context, stats generationStats) {
 		hit := float32(rate * 100)
 		ui.Row(c).FillWidth().Height(4).Radius(RadiusPill).Background(p.Rule).Clip().Children(func() {
 			if hit > 0 {
-				ui.Box(c).Grow(hit).FillHeight().Background(p.ChartOutput)
+				ui.Box(c).Grow(hit).FillHeight().Background(cacheHitColor(p))
 			}
 			if hit < 100 {
 				ui.Box(c).Grow(100 - hit).FillHeight()
@@ -317,20 +315,24 @@ func (a *App) contextBar(c *ui.Context, stats generationStats) {
 		statLine(c, "上下文", "—")
 		return
 	}
-	used := float64(stats.ContextTokens) / float64(stats.ContextBudget)
-	if used > 1 {
-		used = 1
+	ratio := float64(stats.ContextTokens) / float64(stats.ContextBudget)
+	if ratio > 1 {
+		ratio = 1
 	}
-	percent := int(used*100 + 0.5)
+	percent := int(ratio*100 + 0.5)
+	fill, readout := p.ChartContext, p.Ink
+	if ratio >= 0.9 {
+		fill, readout = p.Warning, p.Warning
+	}
 	ui.Column(c).FillWidth().Gap(Space1).Children(func() {
 		ui.Row(c).FillWidth().Height(24).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "上下文占用").FontSize(TypeMicroSize).TextColor(p.InkMuted).Grow(1)
 			ui.Text(c, fmt.Sprintf("%d%%", percent)).FontSize(TypeCaptionSize).
-				TextColor(p.Ink).FontFeatures("tnum")
+				TextColor(readout).FontFeatures("tnum")
 		})
 		ui.Row(c).FillWidth().Height(4).Radius(RadiusPill).Background(p.Rule).Clip().Children(func() {
 			if percent > 0 {
-				ui.Box(c).Grow(float32(percent)).FillHeight().Background(p.InkMuted)
+				ui.Box(c).Grow(float32(percent)).FillHeight().Background(fill)
 			}
 			if percent < 100 {
 				ui.Box(c).Grow(float32(100 - percent)).FillHeight()

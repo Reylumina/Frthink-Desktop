@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/kit"
 )
 
 // Multi-select on the transcript: the author marks several turns and deletes
@@ -137,12 +139,14 @@ func (a *App) chatSelectionBox(c *ui.Context, id string) {
 // composer's width and its raised sheet so the bar does not move the page.
 func (a *App) chatSelectionBar(c *ui.Context, s *Session) {
 	p := deskPalette(c.Theme())
-	dy, blur, shadow := elevation(p, 0)
 	ui.Row(c).FillWidth().Shrink(0).Width(a.writerPaneWidth(c)).Justify(ui.Center).Children(func() {
 		ui.Column(c).Width(a.chatMeasureFor(c)).Padding(Space2, Space3, Space2, Space3).Children(func() {
-			ui.Row(c).FillWidth().Height(ControlHeightLarge).AlignItems(ui.Center).Gap(Space2).
-				Background(p.Sheet).Radius(RadiusSheet).Shadow(0, dy, blur, 0, shadow).
-				Padding(Space1, Space3).Children(func() {
+			bar := ui.Row(c).FillWidth().Height(ControlHeightLarge).AlignItems(ui.Center).Gap(Space2).
+				Background(p.Sheet).Radius(RadiusSheet).
+				Padding(Space1, Space3)
+			bar = kit.ElevateCard(bar, p, c.Theme().Dark)
+			bar.Border(1, p.Rule)
+			bar.Children(func() {
 				label := "全选"
 				if a.allChatMessagesSelected(s) {
 					label = "取消全选"

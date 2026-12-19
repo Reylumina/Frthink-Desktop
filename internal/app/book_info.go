@@ -69,7 +69,7 @@ func (a *App) applyBookCover(path string) {
 	go func() {
 		payload, err := readCoverImage(path)
 		a.runOnUI(func() {
-			if a.closed {
+			if a.closed.Load() {
 				return
 			}
 			if err != nil {

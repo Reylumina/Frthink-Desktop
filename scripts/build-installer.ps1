@@ -27,15 +27,29 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "mygo CLI build failed" }
     }
 
+    # Load the local updater signing key if present so `mygo build` emits
+    # signed update-<target>.json manifests alongside the release binaries.
+    if (-not $env:MYGO_UPDATER_PRIVATE_KEY) {
+        $keyFile = Join-Path $env:APPDATA "mygo\update-keys\mygo-update.key"
+        if (Test-Path $keyFile) {
+            $env:MYGO_UPDATER_PRIVATE_KEY = (Get-Content -Raw $keyFile).Trim()
+        }
+    }
+
     & $mygo build -platform windows/amd64 -skip-installer
     if ($LASTEXITCODE -ne 0) { throw "mygo build failed" }
 
     $app = Join-Path $root "dist\windows-amd64\Frthink.exe"
     if (-not (Test-Path $app)) { throw "missing $app" }
-    # Preserve Frthink.exe across the second mygo build, which prunes prior
-    # targets listed in dist/windows-amd64/.mygo-files.
-    $appStage = Join-Path $env:TEMP "frthink_app_stage.exe"
-    Copy-Item $app $appStage -Force
+    # Preserve Frthink.exe and signed update artifacts across the second mygo build,
+    # which prunes prior targets listed in dist/windows-amd64/.mygo-files.
+    $stageDir = Join-Path $env:TEMP "frthink_release_stage"
+    if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $stageDir | Out-Null
+    $outWin = Join-Path $root "dist\windows-amd64"
+    Get-ChildItem $outWin -File | Where-Object {
+        $_.Name -eq "Frthink.exe" -or $_.Name -like "update-*.json" -or $_.Name -like "*.tar.gz" -or $_.Name -like "*.delta"
+    } | ForEach-Object { Copy-Item $_.FullName (Join-Path $stageDir $_.Name) -Force }
 
     $rawPayload = Join-Path $root "cmd\installer\payload\app.exe"
     if (Test-Path $rawPayload) { Remove-Item $rawPayload -Force }
@@ -77,7 +91,10 @@ func main() {
     if (-not (Test-Path $built)) { throw "missing $built" }
     $setupPath = Join-Path $root "dist\windows-amd64\FrthinkSetup.exe"
     Move-Item $built $setupPath -Force
-    Move-Item $appStage $app -Force
+    Get-ChildItem $stageDir -File | ForEach-Object {
+        Move-Item $_.FullName (Join-Path $outWin $_.Name) -Force
+    }
+    Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $root "dist\Frthink.exe"), (Join-Path $root "dist\FrthinkSetup.exe")
 
     $setup = Get-Item $setupPath

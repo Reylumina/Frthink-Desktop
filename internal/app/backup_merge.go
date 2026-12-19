@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -181,8 +182,13 @@ func (a *App) replaceSettings(local map[string]any) error {
 	merged.CoreBindMode = a.settings.CoreBindMode
 	merged.CoreDeviceToken = a.settings.CoreDeviceToken
 	merged.Normalize()
+	previous := cloneAppSettings(a.settings)
 	a.settings = merged
-	return a.store.SaveSettings(a.settings)
+	if err := a.saveSettingsNow(); err != nil {
+		a.settings = previous
+		return err
+	}
+	return nil
 }
 
 func (a *App) backupCorpusNode() any {
@@ -193,7 +199,7 @@ func (a *App) backupCorpusNode() any {
 	for _, library := range a.settings.CorpusLibraries {
 		entries := make([]map[string]any, 0, len(library.Entries))
 		for _, entry := range library.Entries {
-			tags := entry.Tags
+			tags := slices.Clone(entry.Tags)
 			if tags == nil {
 				tags = []string{}
 			}
@@ -206,15 +212,15 @@ func (a *App) backupCorpusNode() any {
 				"tags": tags, "createdAt": 0, "updatedAt": 0,
 			})
 		}
-		processed := library.ProcessedKeys
+		processed := slices.Clone(library.ProcessedKeys)
 		if processed == nil {
 			processed = []string{}
 		}
-		deleted := library.DeletedTextKeys
+		deleted := slices.Clone(library.DeletedTextKeys)
 		if deleted == nil {
 			deleted = []string{}
 		}
-		classified := library.ClassifiedKeys
+		classified := slices.Clone(library.ClassifiedKeys)
 		if classified == nil {
 			classified = []string{}
 		}
@@ -313,8 +319,10 @@ func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 	if len(libraries) == 0 {
 		return nil
 	}
+	previous := cloneAppSettings(a.settings)
+	next := cloneAppSettings(a.settings)
 	byID := map[string]int{}
-	for i, library := range a.settings.CorpusLibraries {
+	for i, library := range next.CorpusLibraries {
 		byID[library.ID] = i
 	}
 	changed := false
@@ -322,37 +330,42 @@ func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 		if imported.ID == "" || len(imported.Entries) == 0 {
 			continue
 		}
-		if imported.Enabled && !a.settings.CorpusEnabled {
-			a.settings.CorpusEnabled = true
+		if imported.Enabled && !next.CorpusEnabled {
+			next.CorpusEnabled = true
 			changed = true
 		}
 		if index, ok := byID[imported.ID]; ok {
 			seen := map[string]bool{}
-			for _, entry := range a.settings.CorpusLibraries[index].Entries {
+			for _, entry := range next.CorpusLibraries[index].Entries {
 				seen[entry.ID] = true
 			}
 			for _, entry := range imported.Entries {
 				if entry.ID == "" || seen[entry.ID] {
 					continue
 				}
-				a.settings.CorpusLibraries[index].Entries = append(a.settings.CorpusLibraries[index].Entries, entry)
+				next.CorpusLibraries[index].Entries = append(next.CorpusLibraries[index].Entries, entry)
 				changed = true
 			}
 			continue
 		}
-		a.settings.CorpusLibraries = append(a.settings.CorpusLibraries, imported)
-		byID[imported.ID] = len(a.settings.CorpusLibraries) - 1
+		next.CorpusLibraries = append(next.CorpusLibraries, imported)
+		byID[imported.ID] = len(next.CorpusLibraries) - 1
 		changed = true
 	}
-	if node.Enabled && !a.settings.CorpusEnabled {
-		a.settings.CorpusEnabled = true
+	if node.Enabled && !next.CorpusEnabled {
+		next.CorpusEnabled = true
 		changed = true
 	}
 	if !changed {
 		return nil
 	}
-	a.settings.Normalize()
-	return a.store.SaveSettings(a.settings)
+	next.Normalize()
+	a.settings = next
+	if err := a.saveSettingsNow(); err != nil {
+		a.settings = previous
+		return err
+	}
+	return nil
 }
 
 func mergeUniverseJSON(localValue, archivedValue any) any {

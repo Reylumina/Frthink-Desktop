@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/design"
 )
 
 func TestPaletteSubmit(t *testing.T) {
@@ -39,6 +40,34 @@ func TestPaletteSubmit(t *testing.T) {
 	}
 	if got := a.router.Path(); got != "/settings" {
 		t.Fatalf("path = %q, want /settings", got)
+	}
+}
+
+func TestReaderDarkPageSwapsToDarkChromeTheme(t *testing.T) {
+	light := design.PaletteFor(design.ThemeEditorial, false)
+	dark := readerDarkTheme(&ui.Theme{Text: light.Ink, Background: light.Shell})
+	if !dark.Dark {
+		t.Fatal("reader dark theme is not dark")
+	}
+	if dark.Background != design.ReaderDarkPaper {
+		t.Fatalf("background = %v, want the reader dark paper", dark.Background)
+	}
+	if p := design.For(dark); p.InkMuted == light.InkMuted {
+		t.Fatalf("chrome palette did not switch to a dark family: %v", p.InkMuted)
+	}
+}
+
+func TestSettingsRoutesActivateTheSettingsNavItem(t *testing.T) {
+	a := newTestApp(t)
+	for _, path := range []string{
+		"/settings", "/appearance", "/materials", "/materials/skills", "/materials/corpus",
+		"/materials/rules", "/materials/worldbuild", "/materials/prompts", "/archive",
+		"/storage", "/about", "/skills",
+	} {
+		a.router.Replace(path)
+		if !a.navActive("/settings") {
+			t.Errorf("navActive(/settings) is false on %s", path)
+		}
 	}
 }
 

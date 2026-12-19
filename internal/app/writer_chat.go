@@ -17,31 +17,30 @@ import (
 // column keeps the prose at a readable measure; the list follows the end while
 // a turn streams.
 func (a *App) chatTranscript(c *ui.Context, s *Session) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	a.chatRailAdvance(c, s)
 	ui.Box(c).Grow(1).Shrink(1).MinHeight(0).FillWidth().Children(func() {
 		ui.Row(c).Fill().Justify(ui.Center).Children(func() {
 			ui.Column(c).Width(a.chatMeasureFor(c)).FillHeight().MinHeight(0).Children(func() {
 				switch {
 				case len(s.Payload.Messages) == 0:
-					p := deskPalette(theme)
 					ui.Column(c).Grow(1).Padding(Space6, Space3).Center().Children(func() {
 						cardMaterial(c).MaxWidth(460).Padding(Space6).Gap(Space3).
 							AlignItems(ui.Center).Children(func() {
 							ui.Icon(c, iconSpark).Size(20, 20).TextColor(p.Accent)
 							ui.Text(c, "从这里开始写").Font(a.uiFontFamily()).FontSize(TypeTitleSize).FontWeight(600)
-							ui.Text(c, "把想法发给码字机，它会结合世界观与正文接着往下写。").
+							ui.Text(c, "结合世界观与正文续写。").
 								FontSize(TypeSmallSize).TextColor(p.InkMuted)
 							ui.Row(c).Gap(Space2).Wrap().Justify(ui.Center).Padding(Space1, 0, 0, 0).Children(func() {
 								for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
 									chip := clickableBase(c).Label(prompt).Padding(Space1, Space3).
-										Radius(RadiusPill).Background(p.Field).Border(1, p.Rule).
+										Radius(RadiusPill).Background(p.Sheet).Border(1, p.Rule).
 										Transition(motionPress)
 									if chip.Hovered() {
-										chip.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+										chip.Background(p.Hover).BorderColor(p.Edge)
 									}
 									if chip.Pressed() {
-										chip.Scale(0.97, 0.97)
+										chip.Background(p.Pressed).Scale(0.97, 0.97)
 									}
 									chip.Children(func() {
 										ui.Text(c, prompt).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
@@ -88,7 +87,7 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 				}
 				if s.StreamError != "" {
 					ui.Row(c).FillWidth().Padding(Space2, Space5).Gap(Space6).Children(func() {
-						ui.Text(c, s.StreamError).TextColor(theme.Danger).FontSize(TypeCaptionSize).Grow(1)
+						ui.Text(c, s.StreamError).TextColor(p.Danger).FontSize(TypeCaptionSize).Grow(1)
 						if textAction(c, "关闭").Clicked() {
 							s.StreamError = ""
 						}
@@ -98,7 +97,7 @@ func (a *App) chatTranscript(c *ui.Context, s *Session) {
 				a.agentTaskStrip(c, s)
 			})
 		})
-		a.chatRail(c, s, deskPalette(theme))
+		a.chatRail(c, s, p)
 	})
 }
 
@@ -112,19 +111,18 @@ func (a *App) chatComposer(c *ui.Context, s *Session, narrow bool) {
 		return
 	}
 	p := deskPalette(c.Theme())
-	_, _, shadow := elevation(p, 2)
 	ui.Row(c).FillWidth().Shrink(0).Justify(ui.Center).Padding(Space2, 0, Space5, 0).Children(func() {
 		// Expand the composer shell by its horizontal padding (Space5 on each side)
 		// and center it without a one-sided gutter so the input text aligns flush
 		// with the transcript prose above.
 		wellWidth := min(a.chatMeasureFor(c)+Space5*2, a.writerPaperWidth(c)-Space4*2)
 		well := ui.Column(c).Width(wellWidth).Background(p.Sheet).
-			Radius(RadiusWindow).Shadow(0, 8, 28, 0, shadow.Alpha(0.65)).
+			Radius(RadiusWindow).
 			Transition(motionSurface)
+		well = kit.ElevateCard(well, p, c.Theme().Dark)
+		kit.ApplySurfaceBevel(well, p)
 		if s.Streaming {
-			well.Border(1, p.Accent.Alpha(0.48)).Shadow(0, 8, 28, 0, p.Accent.Alpha(0.18))
-		} else {
-			kit.ApplySurfaceBevel(well, p, c.Theme().Dark)
+			well.Border(1, p.Focus)
 		}
 		well.Children(func() {
 			ui.Column(c).FillWidth().Padding(Space3, Space5, Space3, Space5).Gap(Space2).Children(func() {
@@ -186,12 +184,12 @@ func (a *App) composerShortcutStrip(c *ui.Context, s *Session, p palette) {
 				continue
 			}
 			chip := clickableBase(c).Label(sc.Name).Padding(2, Space2).
-				Radius(RadiusPill).Background(p.Field).Border(1, p.Rule).
+				Radius(RadiusPill).Background(p.Sheet).Border(1, p.Rule).
 				Transition(motionPress)
 			if chip.Pressed() {
-				chip.Scale(0.95, 0.95)
+				chip.Background(p.Pressed).Scale(0.95, 0.95)
 			} else if chip.Hovered() {
-				chip.Background(p.Hover).BorderColor(p.Accent.Alpha(0.4))
+				chip.Background(p.Hover).BorderColor(p.Edge)
 			}
 			chip.Children(func() {
 				ui.Text(c, sc.Name).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
@@ -251,14 +249,14 @@ func (a *App) userMessageRow(c *ui.Context, s *Session, message *models.ChatMess
 	p := deskPalette(c.Theme())
 	row := ui.Column(c).Padding(Space5, 0, Space1, 0).Gap(Space1)
 	row.Children(func() {
-		// Borderless soft-tinted matte slab, 18 pt radius, and unified body
-		// typography so multi-paragraph prompts breathe cleanly. The padding is
-		// 8/12: the prose line height already supplies the vertical air.
+		// Neutral stone slab (Option C): Paper mixed slightly toward Ink with no
+		// border, so user turns stay clearly legible with zero accent tint cast
+		// across all light and dark desks.
 		bubble := ui.Column(c).MaxWidth(a.chatBubbleWidth(c)).AlignSelf(ui.End).
-			Background(p.Sheet.Mix(p.Accent, 0.08)).
+			Background(p.Paper.Mix(p.Ink, 0.065)).
 			Radius(RadiusSheet).Padding(Space2, Space3)
 		bubble.Children(func() {
-			bodySize := max(float32(TypeCaptionSize), a.writerBodyFontSize()-1)
+			bodySize := a.writerBodyFontSize()
 			bodyLine := a.writerProseLineHeight()
 			gap := max(float32(Space1), float32(a.settings.ParagraphGap))
 			ui.Column(c).FillWidth().Gap(gap).Children(func() {
@@ -372,20 +370,7 @@ func transcriptFillsPane(s *Session) bool {
 // messageIconButton is one icon in a turn's footer: a quiet 24 pt target that
 // only takes the row's ink when the pointer reaches it.
 func (a *App) messageIconButton(c *ui.Context, ic *ui.SVG, label string, onClick func()) {
-	p := deskPalette(c.Theme())
-	button := clickableBase(c).Label(label).Tooltip(label).Size(24, 24).Center().Radius(RadiusTight).
-		Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionPress)
-	color := p.InkTertiary
-	if button.Hovered() {
-		button.Background(p.Hover)
-		color = p.Ink
-	}
-	if button.Pressed() {
-		button.Scale(0.92, 0.92)
-	}
-	button.Children(func() {
-		ui.Icon(c, ic).Size(14, 14).TextColor(color)
-	})
+	button := kit.GhostIconButton(c, ic, label, 24, RadiusTight, 14)
 	if button.Clicked() {
 		onClick()
 	}

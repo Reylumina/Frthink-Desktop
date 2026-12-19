@@ -29,22 +29,26 @@ func (a *App) composerModelPill(c *ui.Context) {
 		label = provider.ResolvedModel()
 		thinking = provider.EffectiveThinkingLevel() != models.ThinkingOff
 	}
-	button := kit.ApplySurfaceBevel(clickableBase(c).Label("模型与思考").Height(ControlHeightSmall).Padding(0, Space3).
+	button := clickableBase(c).Label("模型与思考").Height(ControlHeightSmall).Padding(0, Space3).
 		Gap(Space1).AlignItems(ui.Center).Radius(RadiusPill).
-		Background(p.Field), p, c.Theme().Dark).
+		Background(p.Sheet).Border(1, p.Rule).
 		Transition(motionPress).Tooltip("模型与思考")
-	if button.Pressed() {
-		button.Scale(0.97, 0.97)
-	}
 	if button.Hovered() {
 		button.Background(p.Hover).BorderColor(p.Edge)
 	}
+	if button.Pressed() {
+		button.Background(p.Pressed).Scale(0.97, 0.97)
+	}
 	button.Children(func() {
+		labelColor := p.InkMuted
+		if button.Hovered() || a.modelMenuOpen {
+			labelColor = p.Ink
+		}
 		if thinking {
-			ui.Icon(c, iconModel).Size(12, 12).TextColor(p.InkMuted)
+			ui.Icon(c, iconModel).Size(12, 12).TextColor(p.Accent)
 		}
 		ui.Text(c, label).FontSize(TypeSmallSize).LineHeight(TypeCompactLine).
-			TextColor(p.InkMuted).MaxLines(1).MaxWidth(200).
+			TextColor(labelColor).MaxLines(1).MaxWidth(200).
 			Padding(0, 0, 2*TextOpticalRise, 0)
 	})
 	if button.Clicked() {
@@ -64,7 +68,10 @@ func (a *App) composerModelPill(c *ui.Context) {
 // not to the model list.
 func (a *App) chatProvider() *models.ProviderSetting {
 	provider := a.settings.ActiveProvider()
-	if provider == nil || !provider.Enabled || strings.TrimSpace(a.providerAPIKey(provider)) == "" {
+	if provider == nil || !provider.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(a.providerAPIKey(provider)) == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		return nil
 	}
 	return provider
@@ -209,7 +216,7 @@ func (a *App) configuredModelList(c *ui.Context, p palette) {
 	provider := a.chatProvider()
 	if provider == nil {
 		ui.Column(c).FillWidth().Padding(Space3, Space4).Gap(Space2).
-			Radius(RadiusControl).Background(p.Field).Border(1, p.Rule.Alpha(0.6)).Children(func() {
+			Radius(RadiusControl).Background(p.Field).Border(1, p.RuleSubtle).Children(func() {
 			ui.Text(c, "当前服务商不可用").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
 			ui.Text(c, "在设置里填入 API Key 并启用它。").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 			ui.Row(c).Padding(Space1, 0, 0, 0).Children(func() {
@@ -261,15 +268,17 @@ func (a *App) modelGroup(c *ui.Context, provider *models.ProviderSetting, query 
 			a.modelRow(c, provider, name, p)
 		}
 		if a.chatModelBusy[provider.ID] {
-			ui.Text(c, "正在获取模型列表…").FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
-				Padding(Space1, Space2)
+			ui.Column(c).FillWidth().Padding(Space2).Gap(Space2).Children(func() {
+				ui.Text(c, "正在获取模型列表…").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+				skeletonBar(c).Width(196)
+				skeletonBar(c).Width(136)
+			})
 		} else if errText := a.chatModelErr[provider.ID]; errText != "" {
-			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Padding(Space1, Space2).Children(func() {
-				ui.Text(c, "模型列表获取失败").FontSize(TypeCaptionSize).TextColor(p.Danger).Grow(1)
-				if textAction(c, "重试").Clicked() {
+			ui.Column(c).FillWidth().Padding(Space1, 0).Children(func() {
+				errorCallout(c, "模型列表获取失败", errText, "重试", func() {
 					delete(a.chatModelErr, provider.ID)
 					a.ensureChatModelsFor(provider)
-				}
+				})
 			})
 		}
 	})
@@ -357,33 +366,9 @@ func (a *App) thinkingRow(c *ui.Context, provider *models.ProviderSetting, p pal
 // and 14 DIP thumb as panelSlider, with a hairline tick at every stop so the
 // number of levels is visible before the first drag.
 func levelSlider(c *ui.Context, value *float64, steps int) ui.Element {
-	t := c.Theme()
-	slider := ui.SliderBase(c, value, 0, float64(steps-1)).FillWidth().Height(24).
-		Step(1).Cursor(ui.CursorPointer)
-	slider.Draw(func(p *ui.Painter, r ui.Rect) {
-		if steps < 2 || r.W <= 14 {
-			return
-		}
-		frac := float32(*value / float64(steps-1))
-		if frac < 0 {
-			frac = 0
-		} else if frac > 1 {
-			frac = 1
-		}
-		cy := r.Y + r.H/2
-		p.Fill(ui.Rect{X: r.X, Y: cy - 2, W: r.W, H: 4}, t.Text.Alpha(0.10), 2)
-		x := r.X + 7 + (r.W-14)*frac
-		if frac > 0 {
-			p.Fill(ui.Rect{X: r.X, Y: cy - 2, W: x - r.X, H: 4}, t.Accent, 2)
-		}
-		for i := range steps {
-			tick := r.X + 7 + (r.W-14)*float32(i)/float32(steps-1)
-			p.Fill(ui.Rect{X: tick - 1, Y: cy + 4, W: 2, H: 2}, t.Text.Alpha(0.22), 1)
-		}
-		p.Fill(ui.Rect{X: x - 7, Y: cy - 7, W: 14, H: 14}, t.Accent, 7)
-		p.Fill(ui.Rect{X: x - 5, Y: cy - 5, W: 10, H: 10}, t.Surface, 5)
+	return kit.Slider(c, value, kit.SliderOptions{
+		Lo: 0, Hi: float64(steps - 1), Step: 1, Height: 24, TrackHeight: 4, Ticks: true,
 	})
-	return slider
 }
 
 func (a *App) temperatureRow(c *ui.Context, provider *models.ProviderSetting, p palette) {
@@ -464,30 +449,5 @@ func formatOutputTokens(n int) string {
 // panelSlider is the compact slider in the model panel: a 4 DIP track and a
 // 14 DIP thumb, one look for temperature and output.
 func panelSlider(c *ui.Context, value *float64, lo, hi float64) ui.Element {
-	t := c.Theme()
-	slider := ui.SliderBase(c, value, lo, hi).FillWidth().Height(24).
-		Cursor(ui.CursorPointer)
-	slider.Draw(func(p *ui.Painter, r ui.Rect) {
-		frac := float32(0)
-		if hi > lo {
-			frac = float32((*value - lo) / (hi - lo))
-		}
-		if frac < 0 {
-			frac = 0
-		} else if frac > 1 {
-			frac = 1
-		}
-		cy := r.Y + r.H/2
-		p.Fill(ui.Rect{X: r.X, Y: cy - 2, W: r.W, H: 4}, t.Text.Alpha(0.10), 2)
-		x := r.X + 7 + (r.W-14)*frac
-		if r.W < 14 {
-			x = r.X + r.W*frac
-		}
-		if frac > 0 {
-			p.Fill(ui.Rect{X: r.X, Y: cy - 2, W: x - r.X, H: 4}, t.Accent, 2)
-		}
-		p.Fill(ui.Rect{X: x - 7, Y: cy - 7, W: 14, H: 14}, t.Accent, 7)
-		p.Fill(ui.Rect{X: x - 5, Y: cy - 5, W: 10, H: 10}, t.Surface, 5)
-	})
-	return slider
+	return kit.Slider(c, value, kit.SliderOptions{Lo: lo, Hi: hi, Height: 24, TrackHeight: 4})
 }

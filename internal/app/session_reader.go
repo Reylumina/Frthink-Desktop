@@ -217,7 +217,7 @@ func (s *Session) ReaderProgressPercent(top int) int {
 	total := 0
 	if n := len(s.ReaderParagraphs); n > 0 {
 		last := s.ReaderParagraphs[n-1]
-		total = last.UTF16 + len([]rune(last.Text))
+		total = last.UTF16 + utf16Length(last.Text)
 	}
 	if total <= 0 {
 		return 0

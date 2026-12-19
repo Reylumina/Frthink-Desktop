@@ -98,7 +98,7 @@ func TestReplyMenuClosesOnEscape(t *testing.T) {
 	}
 }
 
-// A press outside the menu closes it without leaving replyMenuID set.
+// A press outside the menu closes it without leaving the reply menu key set.
 func TestReplyMenuClosesOnOutsidePress(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("菜单的书")
@@ -132,9 +132,9 @@ func TestReplyMenuClosesOnOutsidePress(t *testing.T) {
 // state, so returning to it does not show a menu nobody opened.
 func TestResetProjectTransientClearsReplyMenu(t *testing.T) {
 	a := newTestApp(t)
-	a.replyMenuID = "message-1"
+	a.overflowMenuKey = replyMenuKey("message-1")
 	a.resetProjectTransient(models.Project{ID: "another-book"})
-	if a.replyMenuID != "" {
-		t.Fatalf("replyMenuID = %q", a.replyMenuID)
+	if a.overflowMenuKey != "" {
+		t.Fatalf("overflowMenuKey = %q", a.overflowMenuKey)
 	}
 }

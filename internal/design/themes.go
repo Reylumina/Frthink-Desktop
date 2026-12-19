@@ -75,10 +75,21 @@ func (s seeds) palette() Palette {
 		Rule:       rule,
 		RuleStrong: rule.Mix(ink, 0.14),
 		Edge:       rule.Mix(ink, 0.22),
+		RuleFaint:  rule.Alpha(0.55),
+		RuleSubtle: rule.Alpha(0.65),
+		RuleMid:    rule.Alpha(0.75),
 
-		Ink:         ink,
-		InkMuted:    ui.Hex(s.inkMuted),
-		InkTertiary: ui.Hex(s.inkTert),
+		Ink:                ink,
+		InkMuted:           ui.Hex(s.inkMuted),
+		InkTertiary:        ui.Hex(s.inkTert),
+		FieldBorder:        ink.Alpha(0.10),
+		FieldHover:         ink.Alpha(0.18),
+		ControlHoverBorder: ink.Alpha(0.16),
+		FocusHalo:          accent.Alpha(0.10),
+		Tick:               ui.Hex(s.inkMuted).Alpha(0.45),
+		DangerSurface:      ui.Hex(s.danger).Alpha(0.06),
+		DangerBorder:       ui.Hex(s.danger).Alpha(0.32),
+		DangerHover:        ui.Hex(s.danger).Alpha(0.10),
 
 		Accent:        accent,
 		AccentHover:   ui.Hex(s.accentHover),
@@ -103,14 +114,13 @@ func (s seeds) palette() Palette {
 		// white alphas, and keep Field recessed below Paper (Shell < Field < Paper < Sheet)
 		// so the physical desk -> folio -> raised card -> recessed well hierarchy
 		// matches light mode.
-		p.Field = paper.Mix(shellColor, 0.45)
+		p.Field = paper.Mix(shellColor, 0.65)
 		p.Scrollbar = ink.Alpha(0.16)
 		p.ShadowFaint = ui.RGBA(0, 0, 0, 0.24)
 		p.ShadowRaised = ui.RGBA(0, 0, 0, 0.36)
 		p.ShadowOverlay = ui.RGBA(0, 0, 0, 0.50)
 		p.ShadowControl = ui.RGBA(0, 0, 0, 0.30)
 		p.Scrim = ui.RGBA(0, 0, 0, 0.55)
-		p.Rim = ink.Alpha(0.04)
 		return p
 	}
 	p.ShadowFaint = ui.RGBA(0, 0, 0, 0.03)
@@ -118,136 +128,134 @@ func (s seeds) palette() Palette {
 	p.ShadowOverlay = ui.RGBA(0, 0, 0, 0.14)
 	p.ShadowControl = ui.RGBA(0, 0, 0, 0.10)
 	p.Scrim = ui.RGBA(0, 0, 0, 0.35)
-	p.Rim = sheet.Mix(ui.Hex("#FFFFFF"), 0.45)
 	return p
 }
 
 var families = map[ThemeName][2]seeds{
 	ThemeCloud: {{
 		// Swiss mineral gallery: architectural concrete desk, pure gallery paper, electric cobalt.
-		shell: "#E4E8EE",
-		paper: "#FAFAFC", sheet: "#FFFFFF", field: "#EDF1F6",
-		rule: "#DCE1E8", ink: "#10141A",
-		inkMuted: "#535C68", inkTert: "#828B97",
+		shell: "#E9EDF3",
+		paper: "#FAFAFC", sheet: "#FFFFFF", field: "#EFF2F6",
+		rule: "#DFE4EB", ink: "#10141A",
+		inkMuted: "#4B5460", inkTert: "#636D7A",
 		accent: "#2352E0", accentHover: "#3362EE", accentPressed: "#1B42B8", onAccent: "#FFFFFF",
 		danger: "#C0281F", warning: "#9A6A0B", success: "#1C7A4B",
-		chartIn: "#2352E0", chartOut: "#2F8F6B", chartContext: "#B4761F",
+		chartIn: "#2A78D6", chartOut: "#D45B2A", chartContext: "#138F63",
 	}, {
 		dark:  true,
-		shell: "#15181E",
-		paper: "#1C2028", sheet: "#252A34", field: "#171A21",
-		rule: "#323946", ink: "#F2F5F9",
-		inkMuted: "#A2ACBB", inkTert: "#758090",
+		shell: "#13161C",
+		paper: "#1B1F27", sheet: "#252B36", field: "#151820",
+		rule: "#2F3643", ink: "#F2F5F9",
+		inkMuted: "#A8B2C2", inkTert: "#8A95A8",
 		accent: "#7DA4F7", accentHover: "#92B4FA", accentPressed: "#6790E8", onAccent: "#0A1018",
 		danger: "#E06B62", warning: "#D4A652", success: "#4EB589",
-		chartIn: "#6C94F5", chartOut: "#4EB589", chartContext: "#D4A652",
+		chartIn: "#3987E5", chartOut: "#D95926", chartContext: "#199E70",
 	}},
 
 	ThemeEditorial: {{
 		// Roman oat parchment & terracotta vermilion press (default).
-		shell: "#E5DAC8",
-		paper: "#F5EFE4", sheet: "#FFFDF9", field: "#EAE1D2",
-		rule: "#DDD3C2", ink: "#29231E",
-		inkMuted: "#665D53", inkTert: "#90867B",
+		shell: "#EBE4D8",
+		paper: "#F6F1E8", sheet: "#FFFDF9", field: "#EDE6DA",
+		rule: "#E1D8C9", ink: "#29231E",
+		inkMuted: "#5C5349", inkTert: "#6E6459",
 		accent: "#BC441C", accentHover: "#CE5228", accentPressed: "#993513", onAccent: "#FFF9F4",
 		danger: "#A3301E", warning: "#8A5A12", success: "#4B6B34",
-		chartIn: "#BC441C", chartOut: "#6E7F4A", chartContext: "#C08A3E",
+		chartIn: "#2A78D6", chartOut: "#D45B2A", chartContext: "#138F63",
 	}, {
 		dark:  true,
-		shell: "#181614",
-		paper: "#201D1A", sheet: "#2A2622", field: "#1A1715",
-		rule: "#3A342F", ink: "#F4EFEA",
-		inkMuted: "#B2A99F", inkTert: "#857D74",
+		shell: "#151311",
+		paper: "#1F1C19", sheet: "#2B2622", field: "#181513",
+		rule: "#38322C", ink: "#F4EFEA",
+		inkMuted: "#B8AFA4", inkTert: "#998F84",
 		accent: "#E37B54", accentHover: "#EE8E6A", accentPressed: "#CE6842", onAccent: "#1B1108",
 		danger: "#D96E5B", warning: "#CC9C52", success: "#7FA660",
-		chartIn: "#DF7E52", chartOut: "#7FA660", chartContext: "#CC9C52",
+		chartIn: "#3987E5", chartOut: "#D95926", chartContext: "#199E70",
 	}},
 
 	ThemeBotanical: {{
 		// Baize Folio heritage green-baize desk & crisp botanical vellum.
-		shell: "#D4E2D7",
-		paper: "#F4F8F4", sheet: "#FDFEFB", field: "#E5EFE7",
-		rule: "#CEE0D2", ink: "#16241B",
-		inkMuted: "#4B6253", inkTert: "#768E7E",
+		shell: "#E0EAE2",
+		paper: "#F5F8F5", sheet: "#FDFEFB", field: "#E8EFE9",
+		rule: "#D5E2D7", ink: "#16241B",
+		inkMuted: "#43584B", inkTert: "#566E5E",
 		accent: "#1D6A46", accentHover: "#277D55", accentPressed: "#155436", onAccent: "#F7FBF7",
 		danger: "#B03A2E", warning: "#8A6A1E", success: "#1D6A46",
-		chartIn: "#1D6A46", chartOut: "#6A8F5A", chartContext: "#C39A45",
+		chartIn: "#2A78D6", chartOut: "#D45B2A", chartContext: "#138F63",
 	}, {
 		dark:  true,
-		shell: "#141917",
-		paper: "#1B211E", sheet: "#242C28", field: "#161B19",
-		rule: "#313D37", ink: "#EFF4F1",
-		inkMuted: "#9FB0A7", inkTert: "#73857C",
+		shell: "#121715",
+		paper: "#1A201D", sheet: "#242D29", field: "#141917",
+		rule: "#2E3A34", ink: "#EFF4F1",
+		inkMuted: "#A4B6AD", inkTert: "#869B91",
 		accent: "#64C795", accentHover: "#79D3A6", accentPressed: "#50B281", onAccent: "#07180F",
 		danger: "#DC7264", warning: "#CCA352", success: "#5CC08A",
-		chartIn: "#5CC08A", chartOut: "#92BC70", chartContext: "#CCA352",
+		chartIn: "#3987E5", chartOut: "#D95926", chartContext: "#199E70",
 	}},
 
 	ThemeTide: {{
 		// Mediterranean coastal sky desk & ocean cerulean ink.
-		shell: "#D5E5F0",
-		paper: "#F2F8FC", sheet: "#FFFFFF", field: "#E3EEF6",
-		rule: "#CCE0EE", ink: "#12212D",
-		inkMuted: "#4A5F70", inkTert: "#768C9E",
+		shell: "#E0EBF2",
+		paper: "#F3F8FC", sheet: "#FFFFFF", field: "#E7EFF5",
+		rule: "#D3E2EE", ink: "#12212D",
+		inkMuted: "#425666", inkTert: "#556C7E",
 		accent: "#14668C", accentHover: "#1D79A3", accentPressed: "#0E5272", onAccent: "#F6FCFE",
 		danger: "#C0392B", warning: "#9A6A0B", success: "#1B7F6B",
-		chartIn: "#14668C", chartOut: "#2E9C8A", chartContext: "#D97742",
+		chartIn: "#2A78D6", chartOut: "#D45B2A", chartContext: "#138F63",
 	}, {
 		dark:  true,
-		shell: "#14181E",
-		paper: "#1B212A", sheet: "#242C38", field: "#161B22",
-		rule: "#313C4B", ink: "#EEF3F8",
-		inkMuted: "#9DACBD", inkTert: "#728294",
+		shell: "#12161C",
+		paper: "#1A2029", sheet: "#242D39", field: "#141920",
+		rule: "#2E3947", ink: "#EEF3F8",
+		inkMuted: "#A3B3C4", inkTert: "#8697AA",
 		accent: "#5ABEDB", accentHover: "#72CBE5", accentPressed: "#46A8C5", onAccent: "#061920",
 		danger: "#DE6D60", warning: "#D2A05C", success: "#4EB89E",
-		chartIn: "#49B5D1", chartOut: "#4EB89E", chartContext: "#D68E56",
+		chartIn: "#3987E5", chartOut: "#D95926", chartContext: "#199E70",
 	}},
 
 	ThemePaper: {{
 		// Ochre Vellum sunlit butter-ochre desk, cream folio, burnished old-gold.
-		shell: "#E9DFCC",
-		paper: "#FAF6EC", sheet: "#FFFDF8", field: "#EFE8D8",
-		rule: "#DFD5C0", ink: "#282216",
-		inkMuted: "#635943", inkTert: "#8E8268",
+		shell: "#ECE5D7",
+		paper: "#FAF6EC", sheet: "#FFFDF8", field: "#F0EADF",
+		rule: "#E2DAC8", ink: "#282216",
+		inkMuted: "#594F3B", inkTert: "#6B604A",
 		accent: "#9E5A0D", accentHover: "#B26815", accentPressed: "#804708", onAccent: "#FFFAF0",
 		danger: "#B2402C", warning: "#8A5C10", success: "#5C7022",
-		chartIn: "#9E5A0D", chartOut: "#6F7A2E", chartContext: "#C08A3E",
+		chartIn: "#2A78D6", chartOut: "#D45B2A", chartContext: "#138F63",
 	}, {
 		dark:  true,
-		shell: "#191613",
-		paper: "#211E19", sheet: "#2B2721", field: "#1B1814",
-		rule: "#3C362E", ink: "#F4EFE6",
-		inkMuted: "#B4AA9B", inkTert: "#877E70",
+		shell: "#161310",
+		paper: "#201D18", sheet: "#2C2721", field: "#181511",
+		rule: "#3A342C", ink: "#F4EFE6",
+		inkMuted: "#BBB0A1", inkTert: "#9D9182",
 		accent: "#DFB060", accentHover: "#EABF76", accentPressed: "#C89A4B", onAccent: "#1B1105",
 		danger: "#DC705C", warning: "#CC9F4E", success: "#8CAB5E",
-		chartIn: "#D49642", chartOut: "#8CAB5E", chartContext: "#CC9F4E",
+		chartIn: "#3987E5", chartOut: "#D95926", chartContext: "#199E70",
 	}},
 
 	ThemeCeladon: {{
 		// Song-dynasty celadon glaze desk & translucent porcelain paper.
-		shell: "#D1E5E3",
-		paper: "#F1F8F8", sheet: "#FFFFFF", field: "#E1EFEF",
-		rule: "#C7DFDF", ink: "#102428",
-		inkMuted: "#476268", inkTert: "#748F95",
+		shell: "#DEECEB",
+		paper: "#F2F8F8", sheet: "#FFFFFF", field: "#E5EFEF",
+		rule: "#CFE2E2", ink: "#102428",
+		inkMuted: "#3F585E", inkTert: "#536E74",
 		accent: "#147A70", accentHover: "#1C8F84", accentPressed: "#0E635B", onAccent: "#F4FCFB",
 		danger: "#B03A33", warning: "#8A6A1E", success: "#2A7F63",
-		chartIn: "#147A70", chartOut: "#4E9A8A", chartContext: "#C39A45",
+		chartIn: "#2A78D6", chartOut: "#D45B2A", chartContext: "#138F63",
 	}, {
 		dark:  true,
-		shell: "#14181A",
-		paper: "#1B2123", sheet: "#242C2F", field: "#161B1D",
-		rule: "#313C40", ink: "#EFF4F5",
-		inkMuted: "#9EB0B4", inkTert: "#728488",
+		shell: "#121618",
+		paper: "#1A2022", sheet: "#242D30", field: "#14191B",
+		rule: "#2E393D", ink: "#EFF4F5",
+		inkMuted: "#A4B6BA", inkTert: "#869A9F",
 		accent: "#5AC5B7", accentHover: "#72D2C5", accentPressed: "#46B0A2", onAccent: "#071A1D",
 		danger: "#D96A5A", warning: "#CC9B52", success: "#52B392",
-		chartIn: "#45B9AA", chartOut: "#72B380", chartContext: "#BF965A",
+		chartIn: "#3987E5", chartOut: "#D95926", chartContext: "#199E70",
 	}},
 }
 
-// active is the family the running window draws with, and activePalettes caches
-// its precomputed light/dark palettes so per-frame For() calls do zero work.
+// activePalettes caches the running family's precomputed light/dark palettes
+// so per-frame For() calls do zero work.
 var (
-	active         ThemeName
 	cachedLight    Palette
 	cachedDark     Palette
 	cachedPalettes map[ThemeName][2]Palette
@@ -276,16 +284,11 @@ func KnownTheme(name string) bool {
 // desk, so a settings file from a newer build never leaves the window unstyled.
 func SetActiveTheme(name ThemeName) {
 	if pair, ok := cachedPalettes[name]; ok {
-		active = name
 		activePalettes = pair
 		return
 	}
-	active = ""
 	activePalettes = [2]Palette{cachedLight, cachedDark}
 }
-
-// ActiveTheme returns the family in use.
-func ActiveTheme() ThemeName { return active }
 
 // ThemeNames lists the families in the order a picker shows them.
 func ThemeNames() []ThemeName {

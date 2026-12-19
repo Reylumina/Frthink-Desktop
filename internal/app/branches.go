@@ -22,7 +22,7 @@ func (a *App) branchesPage(c *ui.Context, id string) {
 	}
 	if !found {
 		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "书项目不存在").TextColor(c.Theme().TextMuted)
+			ui.Text(c, "书项目不存在").TextColor(deskPalette(c.Theme()).InkMuted)
 		})
 		return
 	}

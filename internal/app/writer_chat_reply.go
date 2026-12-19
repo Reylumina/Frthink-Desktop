@@ -95,7 +95,7 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 					a.variantPicker(c, s, message, p)
 				}
 				ui.Spacer(c).Grow(1)
-				if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin() && a.replyMenuID != message.ID) {
+				if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin() && a.overflowMenuKey != replyMenuKey(message.ID)) {
 					return
 				}
 				if strings.TrimSpace(message.Content()) != "" {
@@ -103,7 +103,7 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 					a.messageIconButton(c, iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
 					a.messageIconButton(c, iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
 				}
-				a.replyMenuButton(c, s, message, p)
+				a.replyMenuButton(c, s, message)
 			})
 		})
 	})
@@ -202,7 +202,7 @@ func (a *App) reasoningPanel(c *ui.Context, _ ui.Element, message *models.ChatMe
 		Radius(RadiusControl).Background(p.Field).
 		AlignItems(ui.Stretch).Transition(motionSurface).
 		Children(func() {
-			ui.Box(c).Width(2).FillHeight().Radius(RadiusPill).Background(p.Accent.Alpha(0.55))
+			ui.Box(c).Width(2).FillHeight().Radius(RadiusPill).Background(p.Focus)
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				a.reasoningParagraphs(c, reasoning, p)
 			})
@@ -246,8 +246,8 @@ func (a *App) chatBody(c *ui.Context, s *Session, message *models.ChatMessage, p
 	title, rest := splitChatChapterTitle(text)
 	if title != "" {
 		ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-			ui.Text(c, title).Font(a.uiFontFamily()).FontSize(TypeSubtitleSize).FontWeight(600).
-				LineHeight(TypeSubtitleLine).LetterSpacing(-0.3).TextColor(p.Ink)
+			ui.Text(c, title).Font(a.uiFontFamily()).FontSize(ChapterTitleSize).FontWeight(600).
+				LineHeight(ChapterTitleLine).TextColor(p.Ink)
 			writerSheetRule(c)
 		})
 		text = rest
@@ -296,79 +296,45 @@ func splitChatChapterTitle(text string) (string, string) {
 	return title, after
 }
 
-// replyMenuButton renders a compact 132 DIP overflow menu for assistant turns.
-func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {
-	open := a.replyMenuID == message.ID
-	m := ui.MenuBase(c, &open)
-	m.Trigger.Cursor(ui.CursorPointer).Label("回复操作").Tooltip("回复操作").
-		Size(24, 24).Center().Radius(RadiusTight).
-		Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionPress)
-	color := p.InkTertiary
-	if open || m.Trigger.Hovered() {
-		m.Trigger.Background(p.Hover)
-		color = p.Ink
-	}
-	if m.Trigger.Pressed() {
-		m.Trigger.Scale(0.92, 0.92)
-	}
-	m.Trigger.Children(func() {
-		ui.Icon(c, iconMore).Size(14, 14).TextColor(color)
-	})
-	m.Popup(func(panel ui.Element) {
-		stylePopover(c, panel, 132, Space2).Gap(1)
-		item := func(label string, danger bool) bool {
-			it := m.Item().Cursor(ui.CursorPointer).FillWidth().Height(28).
-				Padding(0, Space2).Radius(RadiusTight).Justify(ui.Start).
-				AlignItems(ui.Center).Transition(motionPress)
-			textColor := p.Ink
-			if danger {
-				textColor = p.Danger
-			}
-			if it.Highlighted() || it.Hovered() {
-				if danger {
-					it.Background(p.Danger.Alpha(0.10))
-				} else {
-					it.Background(p.Hover)
-				}
-			}
-			it.Children(func() {
-				ui.Text(c, label).FontSize(TypeSmallSize).TextColor(textColor).MaxLines(1)
-			})
-			return it.Clicked()
-		}
+func replyMenuKey(messageID string) string { return "reply:" + messageID }
+
+// replyMenuButton renders the assistant turn overflow menu through the shared
+// moreMenuButton so only one overflow menu can be open across the writer.
+func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMessage) {
+	a.moreMenuButton(c, replyMenuKey(message.ID), "回复操作", func(m *popMenu) {
 		if strings.TrimSpace(message.Content()) != "" {
-			if item("复制", false) {
+			if m.Item("复制") {
 				a.copyMessageText(message.Content())
 			}
-			if item("追加到末尾", false) {
+			if m.Item("追加到末尾") {
 				s.AppendToManuscript(a, *message)
 			}
 			if message.Role == models.RoleAssistant {
-				if item("提取人物卡", false) {
+				if m.Item("提取人物卡") {
 					a.ingestCharacterCard(s, *message)
 				}
 			}
 		}
-		if item("回退到此", false) {
+		if m.Item("回退到此") {
 			a.rollbackTo(s, message.ID)
 		}
 		if message.HasBranches() {
-			divider(c)
-			if item("清理历史版本", false) {
+			m.Separator()
+			if m.Item("清理历史版本") {
 				s.KeepOnlySelectedVariant(message.ID)
 				s.scheduleSave(a)
 				a.Toast("已清理历史版本")
 			}
 		}
-		divider(c)
-		if item("多选消息", false) {
+		m.Separator()
+		if m.Item("多选消息") {
 			a.beginChatSelection(s, message.ID)
 		}
 		label := "删除气泡"
 		if message.HasBranches() {
 			label = "删除当前版本"
 		}
-		if item(label, true) {
+		if m.DangerItem(label) {
 			if message.HasBranches() {
 				s.DeleteSelectedVariant(a, message.ID)
 				a.Toast("已删除当前版本")
@@ -378,14 +344,6 @@ func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMes
 			a.Toast("已删除消息")
 		}
 	})
-	// MyGo closes the menu inside Popup for Escape, Tab, an outside press and
-	// a chosen item, after writing the closed state into open. Copy it back
-	// only now, or the next build reads a stale id and reopens the menu.
-	if open {
-		a.replyMenuID = message.ID
-	} else if a.replyMenuID == message.ID {
-		a.replyMenuID = ""
-	}
 }
 
 func (a *App) variantPicker(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {

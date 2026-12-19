@@ -234,7 +234,7 @@ func (a *App) charLibraryDialog(c *ui.Context, s *Session) {
 			if len(a.settings.CharacterLibrary) == 0 {
 				ui.Column(c).FillWidth().Padding(Space4, 0).Gap(Space1).Children(func() {
 					ui.Text(c, "人物卡库为空").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-					ui.Text(c, "在任意书的人物卡详情右上角点击「存入人物卡库」，即可跨书复用。").
+					ui.Text(c, "在人物卡详情点击「存入人物卡库」即可复用。").
 						FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 				})
 				return
@@ -303,6 +303,7 @@ func (a *App) worldGroupDialog(c *ui.Context, s *Session) {
 			} else {
 				ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(220).Children(func() {
 					ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+						removeID := ""
 						for i := range world.CharacterGroups {
 							group := &world.CharacterGroups[i]
 							ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
@@ -313,17 +314,18 @@ func (a *App) worldGroupDialog(c *ui.Context, s *Session) {
 									s.scheduleSave(a)
 								}
 								if dangerAction(c, "删除").Clicked() {
-									removedID := group.ID
-									world.CharacterGroups = append(world.CharacterGroups[:i], world.CharacterGroups[i+1:]...)
-									for ci := range world.Characters {
-										if world.Characters[ci].GroupID == removedID {
-											world.Characters[ci].GroupID = ""
-										}
-									}
-									s.scheduleSave(a)
-									return
+									removeID = group.ID
 								}
 							})
+						}
+						if removeID != "" {
+							world.CharacterGroups, _ = removeByID(world.CharacterGroups, removeID, func(group models.CharacterGroup) string { return group.ID })
+							for ci := range world.Characters {
+								if world.Characters[ci].GroupID == removeID {
+									world.Characters[ci].GroupID = ""
+								}
+							}
+							s.scheduleSave(a)
 						}
 					})
 				})

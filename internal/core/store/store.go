@@ -27,6 +27,10 @@ import (
 // ErrCorrupted is returned when a project file exists but cannot be read.
 var ErrCorrupted = errors.New("project data is corrupted or cannot be decrypted")
 
+// ErrPayloadMissing is returned when a project directory no longer has
+// payload.json. A missing payload must never look like an empty new book.
+var ErrPayloadMissing = errors.New("payload.json 不存在")
+
 // Store is one Frthink data root.
 type Store struct {
 	Root           string
@@ -282,9 +286,9 @@ func (s *Store) CreateProject(title string) (models.Project, error) {
 	return project, nil
 }
 
-// LoadPayload reads and decrypts payload.json. A missing file yields an
-// empty payload; an unreadable file yields ErrCorrupted so the caller never
-// overwrites a book with a blank one.
+// LoadPayload reads and decrypts payload.json. A missing file yields
+// ErrPayloadMissing; an unreadable file yields ErrCorrupted so no caller can
+// overwrite a book with a blank one.
 func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
 	dir, err := s.projectDir(projectID)
 	if err != nil {
@@ -293,7 +297,7 @@ func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
 	path := filepath.Join(dir, "payload.json")
 	data, err := readFileRetry(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return models.NewProjectPayload(), nil
+		return models.ProjectPayload{}, ErrPayloadMissing
 	}
 	if err != nil {
 		return models.ProjectPayload{}, err

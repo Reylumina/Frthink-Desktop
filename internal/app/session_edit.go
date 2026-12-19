@@ -3,7 +3,6 @@ package app
 import (
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"frthink/internal/core/models"
 
@@ -25,10 +24,7 @@ func (s *Session) Insert(a *App, message models.ChatMessage) {
 
 func (s *Session) applyInsert(a *App, text string) {
 	body := s.Editor.String()
-	cursor := min(max(s.EditorState.Cursor(), 0), len(body))
-	for cursor > 0 && cursor < len(body) && !utf8.RuneStart(body[cursor]) {
-		cursor--
-	}
+	cursor := utf8Boundary(body, s.EditorState.Cursor())
 	location := s.manuscriptOffset() + utf16Length(body[:cursor])
 	if s.Payload.SceneBoundaryOffset != nil && location < *s.Payload.SceneBoundaryOffset {
 		*s.Payload.SceneBoundaryOffset += utf16Length(text)

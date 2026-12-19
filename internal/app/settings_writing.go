@@ -36,7 +36,7 @@ func (a *App) settingsWritingBody(c *ui.Context) {
 func (a *App) settingsPromptIntegrationPage(c *ui.Context) {
 	p := deskPalette(c.Theme())
 	settingsScroll(c, func() {
-		moduleCard(c, moduleHead{Title: "提示词集成", Hint: "按固定 14 段稳定前缀顺序组装写作上下文。"}, func() {
+		moduleCard(c, moduleHead{Title: "提示词集成"}, func() {
 			presetState := "未填写"
 			if strings.TrimSpace(a.settings.GlobalPreset) != "" {
 				presetState = "已配置"
@@ -61,7 +61,7 @@ func (a *App) settingsPromptIntegrationPage(c *ui.Context) {
 		})
 		moduleCard(c, moduleHead{Title: "当前书上下文与回看"}, func() {
 			if a.session == nil {
-				ui.Text(c, "打开一本书后，可直接查看最近一次请求发出的完整提示词。").
+				ui.Text(c, "打开书项目后查看最近一次请求提示词。").
 					FontSize(TypeSmallSize).TextColor(p.InkMuted)
 				return
 			}
@@ -77,10 +77,10 @@ func (a *App) settingsPromptIntegrationPage(c *ui.Context) {
 
 func (a *App) settingsWritingOverview(c *ui.Context) {
 	settingsScroll(c, func() {
-		moduleCard(c, moduleHead{Title: "提示词与资料", Hint: "预设、技能、规则与语料都在提示词集成里管理。"}, func() {
+		moduleCard(c, moduleHead{Title: "提示词与资料"}, func() {
 			a.drillRow(c, "提示词集成", fmt.Sprintf("%d 个技能 · %d 个语料库", len(a.settings.Skills), len(a.settings.CorpusLibraries)), "/materials/prompts")
 		})
-		moduleCard(c, moduleHead{Title: "写作行为", Hint: "对每一本书生效。"}, func() {
+		moduleCard(c, moduleHead{Title: "写作行为"}, func() {
 			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 				prevCorpus, prevExclude := a.settings.CorpusEnabled, a.settings.ExcludeAssistantChatHistory
 				settingSwitch(c, &a.settings.CorpusEnabled, "启用语料收集库")
@@ -125,7 +125,7 @@ func (a *App) conversationSummaryCard(c *ui.Context) {
 			AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, "触发阈值").FontSize(TypeUISize).TextColor(p.Ink)
-				ui.Text(c, "会话估算达到输入预算的这个比例时自动整理。").FontSize(TypeCaptionSize).
+				ui.Text(c, "达到输入预算比例时自动归纳。").FontSize(TypeCaptionSize).
 					TextColor(p.InkMuted).MaxLines(1)
 			})
 			ui.Column(c).Width(120).Children(func() {
@@ -159,7 +159,7 @@ func (a *App) settingsWorldBuildPage(c *ui.Context) {
 		})
 		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
 			ui.Column(c).FillWidth().Padding(Space2, 0, Space6, 0).Gap(Space4).Children(func() {
-				moduleCard(c, moduleHead{Title: "世界建立要求", Hint: "刷新人物卡、提取世界设定时的额外全局要求。"}, func() {
+				moduleCard(c, moduleHead{Title: "世界建立要求"}, func() {
 					field := kit.TextArea(c, &a.settings.WorldBuildInstruction).
 						Label("世界建立要求").Placeholder("世界建立时的额外要求").
 						Height(220)

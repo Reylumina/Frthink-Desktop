@@ -17,7 +17,6 @@ func styleTemplatePreview(s *Session) string {
 }
 
 func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) {
-	theme := c.Theme()
 	panel = stylePopover(c, panel, 300, Space3)
 	panel.Children(func() {
 		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
@@ -42,7 +41,7 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 			}
 			materialRow(c, "原文", sourceValue)
 
-			ui.Box(c).Height(1).FillWidth().Background(theme.Border)
+			divider(c)
 
 			materialSection(c, "注入上下文")
 			materialRow(c, "仿写模板", styleTemplatePreview(s))
@@ -52,7 +51,7 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 			}
 			materialRow(c, "长期规则", rulesValue)
 
-			ui.Box(c).Height(1).FillWidth().Background(theme.Border)
+			divider(c)
 
 			materialSection(c, "续写控制")
 			materialRow(c, "正文发送范围", bodyRangeLabel(s))
@@ -70,28 +69,29 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 }
 
 func materialSection(c *ui.Context, label string) {
-	ui.Text(c, label).FontSize(TypeMicroSize).TextColor(c.Theme().TextMuted).Padding(Space1, 0, 0, 0)
+	ui.Text(c, label).FontSize(TypeMicroSize).TextColor(deskPalette(c.Theme()).InkMuted).Padding(Space1, 0, 0, 0)
 }
 
 func materialRow(c *ui.Context, label, value string) {
+	p := deskPalette(c.Theme())
 	ui.Row(c).FillWidth().MinHeight(24).Padding(2, 0).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(c.Theme().TextMuted).MaxLines(1).Shrink(0)
-		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(c.Theme().Text).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
+		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(p.InkMuted).MaxLines(1).Shrink(0)
+		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(p.Ink).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
 	})
 }
 
 // materialLink opens a secondary writing materials page from the writer popover.
 func materialLink(c *ui.Context, label, value string, action func()) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	row := clickableBase(c).Label(label).FillWidth().Padding(Space1, 0).Gap(Space2).
 		AlignItems(ui.Center).Radius(RadiusTight).Transition(motionHover)
 	if row.Hovered() {
-		row.Background(theme.SurfaceHover)
+		row.Background(p.Hover)
 	}
 	row.Children(func() {
-		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(theme.TextMuted).MaxLines(1).Shrink(0)
-		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(theme.Text).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
-		ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(theme.TextMuted)
+		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(p.InkMuted).MaxLines(1).Shrink(0)
+		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(p.Ink).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
+		ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(p.InkMuted)
 	})
 	if row.Clicked() {
 		action()

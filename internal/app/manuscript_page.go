@@ -17,7 +17,7 @@ func (a *App) manuscriptPage(c *ui.Context, id string) {
 	s := a.session
 	if s == nil || s.Project.ID != id {
 		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开正文…").TextColor(c.Theme().TextMuted)
+			ui.Text(c, "正在打开正文…").TextColor(deskPalette(c.Theme()).InkMuted)
 		})
 		return
 	}
@@ -25,10 +25,11 @@ func (a *App) manuscriptPage(c *ui.Context, id string) {
 	a.syncBodyTypography(s)
 	a.syncManuscriptStyles(s)
 	theme := c.Theme()
+	p := deskPalette(theme)
 	s.EditorState.Theme = a.editorTheme(theme)
 	narrow := isNarrow(c)
 	// The manuscript is a white page edge to edge; the rail is the only chrome around it.
-	ui.Column(c).Fill().Background(deskPalette(theme).Sheet).Children(func() {
+	ui.Column(c).Fill().Background(p.Sheet).Children(func() {
 		a.manuscriptHeader(c, s, narrow)
 		divider(c)
 		a.manuscript(c, s, narrow)
@@ -36,16 +37,16 @@ func (a *App) manuscriptPage(c *ui.Context, id string) {
 }
 
 func (a *App) manuscriptHeader(c *ui.Context, s *Session, narrow bool) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	ui.Row(c).FillWidth().Padding(Space3, Space4).Gap(Space3).AlignItems(ui.Center).Children(func() {
 		back := clickableBase(c).Label("返回码字机").Height(ControlHeightSmall).Padding(0, Space2).
 			Gap(Space1).Radius(RadiusControl).Transition(motionHover)
 		if back.Hovered() {
-			back.Background(theme.SurfaceHover)
+			back.Background(p.Hover)
 		}
 		back.Children(func() {
-			ui.Icon(c, iconArrow).Size(15, 15).TextColor(theme.TextMuted)
-			ui.Text(c, "码字机").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+			ui.Icon(c, iconArrow).Size(15, 15).TextColor(p.InkMuted)
+			ui.Text(c, "码字机").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 		})
 		if back.Clicked() {
 			a.goBack("/write/" + s.Project.ID)
@@ -62,7 +63,7 @@ func (a *App) manuscriptHeader(c *ui.Context, s *Session, narrow bool) {
 				meta = append(meta, saveLabel(s))
 			}
 			ui.Text(c, strings.Join(meta, " · ")).FontSize(TypeCaptionSize).
-				TextColor(theme.TextMuted).MaxLines(1).FontFeatures("tnum")
+				TextColor(p.InkMuted).MaxLines(1).FontFeatures("tnum")
 		})
 		if hasLineIndent(s.Editor.String()) {
 			if quietButton(c, "去首行缩进").Clicked() {

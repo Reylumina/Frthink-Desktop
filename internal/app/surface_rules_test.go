@@ -29,9 +29,8 @@ func accessWithRoleAndName(tt *ui.Tester, role ui.Role, name string) []ui.Access
 	return matches
 }
 
-// A page header puts a 36 DIP primary beside a secondary control. The two used to be 36
-// and 32, which left the row sitting on two baselines; the secondary now uses the same
-// height whenever it shares a row with the primary.
+// A page header puts its actions on one compact workbench-control height so the
+// primary and secondary capsules share a baseline inside the 44 DIP bar.
 func TestPageHeaderActionsShareOneHeight(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1440, 900)
@@ -53,8 +52,8 @@ func TestPageHeaderActionsShareOneHeight(t *testing.T) {
 	if save[0].Bounds.H != back[0].Bounds.H {
 		t.Fatalf("header actions are %.1f and %.1f DIP high", save[0].Bounds.H, back[0].Bounds.H)
 	}
-	if save[0].Bounds.H != ControlHeightLarge {
-		t.Fatalf("header action height = %.1f, want %.1f", save[0].Bounds.H, ControlHeightLarge)
+	if save[0].Bounds.H != ControlHeight {
+		t.Fatalf("header action height = %.1f, want %.1f", save[0].Bounds.H, ControlHeight)
 	}
 }
 

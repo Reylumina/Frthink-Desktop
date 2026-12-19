@@ -58,10 +58,10 @@ func (a *App) ensureSkillSelection() {
 }
 
 func (a *App) skillsList(c *ui.Context) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	sectionLabel(c, "技能")
 	if len(a.settings.Skills) == 0 {
-		ui.Text(c, "还没有技能").FontSize(TypeCaptionSize).TextColor(theme.TextMuted).Padding(2, 0)
+		ui.Text(c, "还没有技能").FontSize(TypeCaptionSize).TextColor(p.InkMuted).Padding(2, 0)
 	} else {
 		ui.Column(c).Gap(1).Children(func() {
 			for i := range a.settings.Skills {
@@ -141,7 +141,7 @@ func (a *App) selectedSkill() *models.Skill {
 }
 
 func (a *App) skillEditor(c *ui.Context) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	switch a.skillsSelected {
 	case skillsPresetID:
 		a.skillTextEditor(c, "全局预设", &a.settings.GlobalPreset, "预设内容")
@@ -161,9 +161,9 @@ func (a *App) skillEditor(c *ui.Context) {
 		return
 	}
 	ui.Column(c).Gap(Space3).Children(func() {
-		ui.Text(c, "技能名").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+		ui.Text(c, "技能名").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 		kit.TextInput(c, &skill.Name).Label("技能名")
-		ui.Text(c, "技能内容").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+		ui.Text(c, "技能内容").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 		kit.TextArea(c, &skill.Content).Label("技能内容").Placeholder("技能内容").Height(280)
 		checkBox(c, &skill.Enabled, "启用技能")
 		ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(func() {

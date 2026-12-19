@@ -34,7 +34,9 @@ type worldRefreshPayload struct {
 	StyleNotes2 worldProse              `json:"styleNotes"`
 	PlotEvents  worldProse              `json:"plot_events"`
 	PlotEvents2 worldProse              `json:"plotEvents"`
-	NoAdditions bool                    `json:"-"`
+	// NoAdditions is kept for legacy whole-response callers. Field-level
+	// markers are cleared below and never suppress sibling fields.
+	NoAdditions bool `json:"-"`
 }
 
 // worldProse accepts either a JSON string or a string array. Some models
@@ -103,6 +105,7 @@ func (a *App) startWorldRefresh(s *Session) {
 	runes := []rune(manuscript)
 	sourceHash := fmt.Sprintf("%x", sha256.Sum256([]byte(manuscript)))
 	world := s.Payload.World
+	baseline := snapshotWorldRefreshBaseline(world)
 	world.Characters = append([]models.CharacterCard(nil), world.Characters...)
 	world.AnalysisSegments = append([]models.CharacterAnalysisSegment(nil), world.AnalysisSegments...)
 	world.CompletedAnalysisSegments = append([]int(nil), world.CompletedAnalysisSegments...)
@@ -225,7 +228,7 @@ func (a *App) startWorldRefresh(s *Session) {
 					if a.session != s {
 						return
 					}
-					mergeWorldRefreshSnapshot(&s.Payload.World, nextWorld)
+					mergeWorldRefreshSnapshot(&s.Payload.World, nextWorld, baseline)
 					s.SaveNow(a)
 				})
 			}
@@ -409,7 +412,6 @@ func parseWorldRefresh(raw string) (worldRefreshPayload, error) {
 		payload.PlotEvents = payload.PlotEvents2
 	}
 	if isNoAdditions(string(payload.StyleNotes)) {
-		payload.NoAdditions = true
 		payload.StyleNotes = ""
 	}
 	if isNoAdditions(string(payload.PlotEvents)) {
@@ -420,50 +422,92 @@ func parseWorldRefresh(raw string) (worldRefreshPayload, error) {
 
 // mergeWorldRefreshSnapshot applies extracted world-refresh outputs onto the
 // live WorldBook without clobbering concurrent edits to rules, outline, events,
-// or newly added characters.
-func mergeWorldRefreshSnapshot(dst *models.WorldBook, src models.WorldBook) {
+// or newly added characters. Text fields receive only the lines the refresh
+// added since baseline, so a card edited while the refresh ran keeps both edits.
+func mergeWorldRefreshSnapshot(dst *models.WorldBook, src models.WorldBook, baseline worldRefreshBaseline) {
 	if dst == nil {
 		return
 	}
-	byID := make(map[string]int, len(dst.Characters))
-	byName := make(map[string]int, len(dst.Characters))
-	for i, ch := range dst.Characters {
-		if ch.ID != "" {
-			byID[ch.ID] = i
+	indexCards := func(cards []models.CharacterCard) (map[string]int, map[string]int) {
+		byID := make(map[string]int, len(cards))
+		byName := make(map[string]int, len(cards))
+		for i, ch := range cards {
+			if ch.ID != "" {
+				byID[ch.ID] = i
+			}
+			if key := strings.ToLower(strings.TrimSpace(ch.Name)); key != "" {
+				byName[key] = i
+			}
 		}
-		if key := strings.ToLower(strings.TrimSpace(ch.Name)); key != "" {
-			byName[key] = i
-		}
+		return byID, byName
 	}
-	for _, card := range src.Characters {
-		idx := -1
+	findCard := func(byID, byName map[string]int, card models.CharacterCard) int {
 		if card.ID != "" {
 			if found, ok := byID[card.ID]; ok {
-				idx = found
+				return found
 			}
 		}
-		if idx < 0 {
-			if key := strings.ToLower(strings.TrimSpace(card.Name)); key != "" {
-				if found, ok := byName[key]; ok {
-					idx = found
-				}
+		if key := strings.ToLower(strings.TrimSpace(card.Name)); key != "" {
+			if found, ok := byName[key]; ok {
+				return found
 			}
 		}
-		if idx >= 0 {
-			dst.Characters[idx] = card
-		} else {
+		return -1
+	}
+	liveByID, liveByName := indexCards(dst.Characters)
+	baseByID, baseByName := indexCards(baseline.characters)
+	for _, card := range src.Characters {
+		dstIdx := findCard(liveByID, liveByName, card)
+		if dstIdx < 0 {
+			// A card the author deleted while the refresh ran stays deleted.
+			if findCard(baseByID, baseByName, card) >= 0 {
+				continue
+			}
 			dst.Characters = append(dst.Characters, card)
+			if card.ID != "" {
+				liveByID[card.ID] = len(dst.Characters) - 1
+			}
+			if key := strings.ToLower(strings.TrimSpace(card.Name)); key != "" {
+				liveByName[key] = len(dst.Characters) - 1
+			}
+			continue
+		}
+		baseIdx := findCard(baseByID, baseByName, card)
+		live := &dst.Characters[dstIdx]
+		changed := false
+		if baseIdx < 0 {
+			// A card created by an earlier refresh chunk; merge every line so
+			// a same-named card added by the author keeps both sets of facts.
+			changed = appendWorldTextField(&live.Identity, card.Identity) || changed
+			changed = appendWorldTextField(&live.Personality, card.Personality) || changed
+			changed = appendWorldTextField(&live.Voice, card.Voice) || changed
+			changed = appendWorldTextField(&live.Goals, card.Goals) || changed
+			changed = appendWorldTextField(&live.Boundaries, card.Boundaries) || changed
+			changed = appendWorldTextField(&live.PersonalMemory, card.PersonalMemory) || changed
+			changed = appendWorldTextField(&live.RelationshipAttitudes, card.RelationshipAttitudes) || changed
+			live.Aliases = mergeAliases(live.Aliases, aliasesExceptName(cleanAliases(card.Aliases), live.Name))
+		} else {
+			base := baseline.characters[baseIdx]
+			changed = mergeRefreshProse(&live.Identity, base.Identity, card.Identity) || changed
+			changed = mergeRefreshProse(&live.Personality, base.Personality, card.Personality) || changed
+			changed = mergeRefreshProse(&live.Voice, base.Voice, card.Voice) || changed
+			changed = mergeRefreshProse(&live.Goals, base.Goals, card.Goals) || changed
+			changed = mergeRefreshProse(&live.Boundaries, base.Boundaries, card.Boundaries) || changed
+			changed = mergeRefreshProse(&live.PersonalMemory, base.PersonalMemory, card.PersonalMemory) || changed
+			changed = mergeRefreshProse(&live.RelationshipAttitudes, base.RelationshipAttitudes, card.RelationshipAttitudes) || changed
+			if extra := aliasDelta(base.Aliases, card.Aliases); len(extra) > 0 {
+				live.Aliases = mergeAliases(live.Aliases, aliasesExceptName(extra, live.Name))
+			}
+		}
+		if changed {
+			live.UpdatedAt = card.UpdatedAt
 		}
 	}
-	if notes := strings.TrimSpace(src.StyleNotes); notes != "" {
-		dst.StyleNotes = appendWorldText(dst.StyleNotes, notes)
-	}
-	if plot := strings.TrimSpace(src.PlotOutline); plot != "" {
-		dst.PlotOutline = appendWorldText(dst.PlotOutline, plot)
-	}
-	if strings.TrimSpace(src.StyleTemplate) != "" && strings.TrimSpace(dst.StyleTemplate) == "" {
-		dst.StyleTemplate = src.StyleTemplate
-	} else if strings.TrimSpace(src.StyleTemplate) != "" && src.StyleTemplate != dst.StyleTemplate && strings.HasPrefix(src.StyleTemplate, dst.StyleTemplate) {
+	mergeRefreshProse(&dst.StyleNotes, baseline.styleNotes, src.StyleNotes)
+	mergeRefreshProse(&dst.PlotOutline, baseline.plotOutline, src.PlotOutline)
+	if strings.TrimSpace(src.StyleTemplate) != "" && dst.StyleTemplate != src.StyleTemplate &&
+		dst.StyleTemplate == baseline.styleTemplate &&
+		strings.HasPrefix(src.StyleTemplate, baseline.styleTemplate) {
 		dst.StyleTemplate = src.StyleTemplate
 	}
 	dst.AnalysisSegments = src.AnalysisSegments
@@ -474,6 +518,15 @@ func mergeWorldRefreshSnapshot(dst *models.WorldBook, src models.WorldBook) {
 	dst.RefreshedUpTo = src.RefreshedUpTo
 	dst.AnalysisSourceHash = src.AnalysisSourceHash
 	dst.LastRefreshedAt = src.LastRefreshedAt
+}
+
+func appendWorldTextField(dst *string, incoming string) bool {
+	next := appendWorldText(*dst, incoming)
+	if next == *dst {
+		return false
+	}
+	*dst = next
+	return true
 }
 
 func isNoAdditions(text string) bool {

@@ -77,10 +77,10 @@ func (a *App) ensureCredentialProfiles() {
 		changed = true
 	}
 	if changed {
-		_ = a.store.SaveSettings(a.settings)
+		_ = a.saveSettingsNow()
 	}
 	if a.dedupeCredentialNames() {
-		_ = a.store.SaveSettings(a.settings)
+		_ = a.saveSettingsNow()
 	}
 }
 

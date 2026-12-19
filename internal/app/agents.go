@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -35,154 +34,11 @@ func (a *App) agentSettingsCard(c *ui.Context) {
 	moduleCard(c, moduleHead{
 		Title: "写作 Agent 与技能",
 	}, func() {
-		if compactSwitchRow(c, &a.agentMode, "启用写作 Agent 模式") {
-			a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
-		}
+		a.agentModeSettings(c)
 		divider(c)
-		if compactSwitchRow(c, &a.settings.RequireAgentApproval, "正文修改需人工确认") {
-			a.scheduleSettingsSave()
-		}
+		active = a.agentProfileEditor(c, active)
 		divider(c)
-		if compactSwitchRow(c, &a.settings.RequireWorldApproval, "世界观/人物变更需人工确认") {
-			a.scheduleSettingsSave()
-		}
-		divider(c)
-
-		// Active Agent selector & editor
-		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-				agentLabels := make([]string, len(a.settings.Agents))
-				currentAgentLabel := active.Name
-				for i, ag := range a.settings.Agents {
-					agentLabels[i] = ag.Name
-				}
-				selectedAgent := currentAgentLabel
-				ui.Column(c).Width(200).Children(func() {
-					settingSelect(c, &selectedAgent, agentLabels)
-				})
-				for _, ag := range a.settings.Agents {
-					if ag.Name == selectedAgent && ag.ID != active.ID {
-						a.activeAgentID = ag.ID
-						active = ag
-						break
-					}
-				}
-				ui.Spacer(c).Grow(1)
-				if textAction(c, "新增 Agent").Clicked() {
-					newAg := models.AgentProfile{
-						ID:           models.NewID(),
-						Name:         fmt.Sprintf("Agent %d", len(a.settings.Agents)+1),
-						Role:         "自定义写作角色",
-						SystemPrompt: "你是一个专注于长篇小说创作的写作 Agent。",
-						ModelRole:    "writing",
-						Enabled:      true,
-					}
-					a.settings.Agents = append(a.settings.Agents, newAg)
-					a.activeAgentID = newAg.ID
-					a.scheduleSettingsSave()
-				}
-				if len(a.settings.Agents) > 1 && textAction(c, "删除").Clicked() {
-					for idx, ag := range a.settings.Agents {
-						if ag.ID == active.ID {
-							a.settings.Agents = append(a.settings.Agents[:idx], a.settings.Agents[idx+1:]...)
-							a.activeAgentID = a.settings.Agents[0].ID
-							a.scheduleSettingsSave()
-							break
-						}
-					}
-				}
-			})
-
-			for i := range a.settings.Agents {
-				if a.settings.Agents[i].ID != active.ID {
-					continue
-				}
-				ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
-					ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-						settingLabel(c, "Agent 名称")
-						prevName := a.settings.Agents[i].Name
-						settingTextInput(c, &a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false)
-						if a.settings.Agents[i].Name != prevName {
-							a.scheduleSettingsSave()
-						}
-					})
-					ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-						settingLabel(c, "角色定位")
-						prevRole := a.settings.Agents[i].Role
-						settingTextInput(c, &a.settings.Agents[i].Role, "角色定位", "角色定位", false)
-						if a.settings.Agents[i].Role != prevRole {
-							a.scheduleSettingsSave()
-						}
-					})
-				})
-				if kit.TextArea(c, &a.settings.Agents[i].SystemPrompt).Height(84).
-					Placeholder("输入 Agent 系统规范…").Changed() {
-					a.scheduleSettingsSave()
-				}
-				break
-			}
-		})
-		divider(c)
-
-		// SkillProfile list
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-			ui.Text(c, fmt.Sprintf("SkillProfile（%d 个）", len(a.settings.SkillProfiles))).
-				FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).Grow(1)
-			if textAction(c, "新增 Skill").Clicked() {
-				a.settings.SkillProfiles = append(a.settings.SkillProfiles, models.SkillProfile{
-					ID:            models.NewID(),
-					Name:          "新 Skill",
-					Prompt:        "",
-					Enabled:       true,
-					BoundAgentIDs: []string{active.ID},
-				})
-				a.scheduleSettingsSave()
-			}
-		})
-		deleteSkillIdx := -1
-		for i := range a.settings.SkillProfiles {
-			sk := &a.settings.SkillProfiles[i]
-			ui.Column(c).FillWidth().Gap(Space2).Padding(Space2, 0).Children(func() {
-				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-					if kit.TextInput(c, &sk.Name).Placeholder("Skill 名称").Grow(1).Changed() {
-						a.scheduleSettingsSave()
-					}
-					bound := slices.Contains(sk.BoundAgentIDs, active.ID)
-					bindLabel := "绑定当前"
-					if bound {
-						bindLabel = "已绑定当前"
-					}
-					if textAction(c, bindLabel).Clicked() {
-						if bound {
-							var next []string
-							for _, id := range sk.BoundAgentIDs {
-								if id != active.ID {
-									next = append(next, id)
-								}
-							}
-							sk.BoundAgentIDs = next
-						} else {
-							sk.BoundAgentIDs = append(sk.BoundAgentIDs, active.ID)
-						}
-						a.scheduleSettingsSave()
-					}
-					if compactSwitch(c, &sk.Enabled, "启用 "+sk.Name).Clicked() {
-						a.scheduleSettingsSave()
-					}
-					if textAction(c, "删除").Clicked() {
-						deleteSkillIdx = i
-					}
-				})
-				if kit.TextArea(c, &sk.Prompt).Height(64).
-					Placeholder("Skill 提示词（对绑定的 Agent 与写作请求生效）…").Changed() {
-					a.scheduleSettingsSave()
-				}
-			})
-		}
-		if deleteSkillIdx >= 0 && deleteSkillIdx < len(a.settings.SkillProfiles) {
-			a.settings.SkillProfiles = append(a.settings.SkillProfiles[:deleteSkillIdx], a.settings.SkillProfiles[deleteSkillIdx+1:]...)
-			a.scheduleSettingsSave()
-		}
+		a.skillProfilesEditor(c, p, active.ID)
 	})
 }
 
@@ -353,7 +209,7 @@ func (a *App) agentTaskStrip(c *ui.Context, s *Session) {
 	}
 	ui.Column(c).Key("agent-task").FillWidth().Gap(Space1).Children(func() {
 		kit.ApplySurfaceBevel(ui.Row(c).Key("agent-task-strip").FillWidth().Padding(Space2, Space3).Gap(Space2).
-			Radius(RadiusControl).Background(p.Sheet), p, c.Theme().Dark).
+			Radius(RadiusControl).Background(p.Sheet), p).
 			AlignItems(ui.Center).Transition(motionCollapse).Children(func() {
 			ui.Icon(c, iconSpark).Size(14, 14).TextColor(phaseColor)
 			if s.AgentTask.Phase != "" {

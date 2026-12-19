@@ -125,7 +125,7 @@ func (a *App) rulesSummary(c *ui.Context, world models.WorldBook, fromSession bo
 	if text == "" {
 		ui.Column(c).FillWidth().Padding(Space4, 0).Gap(Space1).Children(func() {
 			ui.Text(c, "还没有长期规则").FontSize(TypeUISize).FontWeight(600)
-			ui.Text(c, "在码字机里提出写作要求后，可在世界的「长期规则」卡片里从最近对话归纳。").
+			ui.Text(c, "可在世界「长期规则」中从对话归纳。").
 				FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 		})
 	} else {

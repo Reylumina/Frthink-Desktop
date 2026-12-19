@@ -43,10 +43,22 @@ func (a *App) sharedDocumentsFor(s *Session) []models.LocalSourceDocument {
 }
 
 func (a *App) saveSharedSources() bool {
-	if err := a.store.SaveSharedSources(a.sharedSources); err != nil {
+	return a.saveSharedSourcesCandidate(a.sharedSources)
+}
+
+// saveSharedSourcesCandidate writes the library first, then publishes the
+// in-memory value. A failed write leaves the current library and book links
+// exactly as they were.
+func (a *App) saveSharedSourcesCandidate(next []models.LocalSourceDocument) bool {
+	if a.sharedSourcesErr != "" {
+		a.Error("共享资料库无法读取，已阻止覆盖原文件：" + a.sharedSourcesErr)
+		return false
+	}
+	if err := a.store.SaveSharedSources(next); err != nil {
 		a.Error("保存共享资料失败：" + err.Error())
 		return false
 	}
+	a.sharedSources = next
 	return true
 }
 
@@ -119,9 +131,8 @@ func (a *App) importSharedSource(s *Session) {
 			PromptEndCodePoint:   -1,
 			ImportedAt:           models.Now().UnixMilli(),
 		}
-		a.sharedSources = append(a.sharedSources, doc)
-		if !a.saveSharedSources() {
-			a.sharedSources = a.sharedSources[:len(a.sharedSources)-1]
+		next := append(slices.Clone(a.sharedSources), doc)
+		if !a.saveSharedSourcesCandidate(next) {
 			return
 		}
 		if s != nil {
@@ -141,9 +152,8 @@ func (a *App) promoteLocalSourceToShared(s *Session, index int) {
 	local := s.Payload.LocalSourceDocuments[index]
 	local.ID = models.NewID()
 	local.EnabledForPrompt = true
-	a.sharedSources = append(a.sharedSources, local)
-	if !a.saveSharedSources() {
-		a.sharedSources = a.sharedSources[:len(a.sharedSources)-1]
+	next := append(slices.Clone(a.sharedSources), local)
+	if !a.saveSharedSourcesCandidate(next) {
 		return
 	}
 	s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments[:index], s.Payload.LocalSourceDocuments[index+1:]...)
@@ -278,25 +288,26 @@ func (a *App) saveSharedSourceDraft() {
 	}
 	draft.EnabledForPrompt = true
 	draft.ImportedAt = models.Now().UnixMilli()
+	candidate := slices.Clone(a.sharedSources)
 	if a.sharedSourceIsNew {
-		a.sharedSources = append(a.sharedSources, *draft)
+		candidate = append(candidate, *draft)
 	} else {
 		updated := false
-		for i := range a.sharedSources {
-			if a.sharedSources[i].ID == draft.ID {
-				a.sharedSources[i] = *draft
+		for i := range candidate {
+			if candidate[i].ID == draft.ID {
+				candidate[i] = *draft
 				updated = true
 				break
 			}
 		}
 		if !updated {
-			a.sharedSources = append(a.sharedSources, *draft)
+			candidate = append(candidate, *draft)
 		}
 	}
-	a.sharedSourceIsNew = false
-	if !a.saveSharedSources() {
+	if !a.saveSharedSourcesCandidate(candidate) {
 		return
 	}
+	a.sharedSourceIsNew = false
 	if s := a.session; s != nil && a.sharedSourceByID(draft.ID) != nil {
 		a.linkSharedSource(s, draft.ID, true)
 	}
@@ -306,15 +317,17 @@ func (a *App) saveSharedSourceDraft() {
 }
 
 func (a *App) deleteSharedSource(id string) {
-	a.sharedSources = slices.DeleteFunc(a.sharedSources, func(doc models.LocalSourceDocument) bool {
+	next := slices.DeleteFunc(slices.Clone(a.sharedSources), func(doc models.LocalSourceDocument) bool {
 		return doc.ID == id
 	})
+	if !a.saveSharedSourcesCandidate(next) {
+		a.Invalidate()
+		return
+	}
 	if s := a.session; s != nil {
 		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
 		s.scheduleSave(a)
 	}
-	if a.saveSharedSources() {
-		a.Toast("已删除共享资料")
-	}
+	a.Toast("已删除共享资料")
 	a.Invalidate()
 }

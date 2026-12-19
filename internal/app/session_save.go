@@ -66,6 +66,32 @@ func cloneProjectPayload(src models.ProjectPayload) models.ProjectPayload {
 	out.RequestSnapshots = cloneRequestSnapshots(src.RequestSnapshots)
 	out.BodyAppendReceipts = slices.Clone(src.BodyAppendReceipts)
 	out.InterruptedMessageIDs = slices.Clone(src.InterruptedMessageIDs)
+	if src.ContinuationAnchor != nil {
+		value := *src.ContinuationAnchor
+		out.ContinuationAnchor = &value
+	}
+	if src.SceneBoundaryOffset != nil {
+		value := *src.SceneBoundaryOffset
+		out.SceneBoundaryOffset = &value
+	}
+	if src.LastBodyAppendUndo != nil {
+		value := *src.LastBodyAppendUndo
+		out.LastBodyAppendUndo = &value
+	}
+	if src.LastBodyAppendRedo != nil {
+		value := *src.LastBodyAppendRedo
+		out.LastBodyAppendRedo = &value
+	}
+	if src.GeneratingMessageID != nil {
+		value := *src.GeneratingMessageID
+		out.GeneratingMessageID = &value
+	}
+	if src.OnlineDistillationCheckpoint != nil {
+		checkpoint := *src.OnlineDistillationCheckpoint
+		checkpoint.Characters = cloneCharacterCards(src.OnlineDistillationCheckpoint.Characters)
+		checkpoint.Events = cloneEventCards(src.OnlineDistillationCheckpoint.Events)
+		out.OnlineDistillationCheckpoint = &checkpoint
+	}
 	return out
 }
 
@@ -89,6 +115,9 @@ func cloneRequestSnapshots(src []models.RequestSnapshot) []models.RequestSnapsho
 	for i := range out {
 		out[i].SourceIDs = slices.Clone(out[i].SourceIDs)
 		out[i].Messages = slices.Clone(out[i].Messages)
+		for j := range out[i].Messages {
+			out[i].Messages[j].ToolCalls = slices.Clone(out[i].Messages[j].ToolCalls)
+		}
 	}
 	return out
 }
@@ -117,6 +146,14 @@ func cloneWorldBook(src models.WorldBook) models.WorldBook {
 	out.AnalysisMergedCards = cloneCharacterCards(src.AnalysisMergedCards)
 	out.SummarySourceMessageKeys = slices.Clone(src.SummarySourceMessageKeys)
 	out.SummaryPreviousRevisions = cloneSummaryRevisions(src.SummaryPreviousRevisions)
+	if src.LastStateSyncOffset != nil {
+		value := *src.LastStateSyncOffset
+		out.LastStateSyncOffset = &value
+	}
+	if src.LastRefreshedAt != nil {
+		value := *src.LastRefreshedAt
+		out.LastRefreshedAt = &value
+	}
 	return out
 }
 
@@ -130,6 +167,10 @@ func cloneCharacterCards(src []models.CharacterCard) []models.CharacterCard {
 		out[i].CustomEntries = slices.Clone(out[i].CustomEntries)
 		out[i].Memories = slices.Clone(out[i].Memories)
 		out[i].SnapshotConflicts = slices.Clone(out[i].SnapshotConflicts)
+		if out[i].Enabled != nil {
+			value := *out[i].Enabled
+			out[i].Enabled = &value
+		}
 		if out[i].DynamicSnapshot != nil {
 			ds := *out[i].DynamicSnapshot
 			ds.Possessions = slices.Clone(ds.Possessions)
@@ -179,6 +220,14 @@ func cloneWorldbookEntries(src []models.WorldbookEntry) []models.WorldbookEntry 
 	out := slices.Clone(src)
 	for i := range out {
 		out[i].Keys = slices.Clone(out[i].Keys)
+		if out[i].ActivationMode != nil {
+			value := *out[i].ActivationMode
+			out[i].ActivationMode = &value
+		}
+		if out[i].Order != nil {
+			value := *out[i].Order
+			out[i].Order = &value
+		}
 	}
 	return out
 }

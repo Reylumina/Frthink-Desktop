@@ -111,7 +111,7 @@ func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
 		if in.StartMenuDir != "" {
 			ui.Box(c).FillWidth().Height(1).Background(p.Rule)
 			ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-				ui.Switch(c, &in.CreateShortcut).Cursor(ui.CursorPointer)
+				kit.Switch(c, &in.CreateShortcut, "创建开始菜单快捷方式")
 				ui.Text(c, "创建开始菜单快捷方式").FontSize(design.TypeSmallSize).
 					LineHeight(design.TypeSmallLine).TextColor(p.Ink)
 			})
@@ -164,7 +164,7 @@ func (in *Installer) doneStep(c *ui.Context, p design.Palette) {
 	ui.Text(c, "程序已安装到 "+in.TargetDir).FontSize(design.TypeSmallSize).
 		LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
 	ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-		ui.Switch(c, &in.StartWhenDone)
+		kit.Switch(c, &in.StartWhenDone, "完成后启动 "+in.AppName)
 		ui.Text(c, "完成后启动 "+in.AppName).FontSize(design.TypeSmallSize).TextColor(p.InkMuted)
 	})
 	ui.Spacer(c).Grow(1)

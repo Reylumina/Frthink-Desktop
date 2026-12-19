@@ -14,7 +14,7 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 	panel.Children(func() {
 		ui.Column(c).FillWidth().Gap(1).Children(func() {
 			item := func(label string) bool {
-				return textAction(c, label).FillWidth().Height(28).FontSize(TypeSmallSize).Clicked()
+				return textAction(c, label).FillWidth().Height(ControlHeight).FontSize(TypeSmallSize).Clicked()
 			}
 			if item("提示词回看") {
 				a.writerMoreOpen = false
@@ -31,7 +31,7 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 			}
 			divider(c)
 			if s.BodyWindow != nil {
-				if load := textAction(c, "加载更早").FillWidth().Height(28).FontSize(TypeSmallSize).
+				if load := textAction(c, "加载更早").FillWidth().Height(ControlHeight).FontSize(TypeSmallSize).
 					Disabled(s.BodyWindow.StartPage == 0); load.Clicked() {
 					a.writerMoreOpen = false
 					s.LoadEarlierPage(a)
@@ -45,7 +45,7 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 				a.writerMoreOpen = false
 				s.RedoInsert(a)
 			}
-			if clearBtn := textAction(c, "清空聊天记录").FillWidth().Height(28).FontSize(TypeSmallSize).
+			if clearBtn := textAction(c, "清空聊天记录").FillWidth().Height(ControlHeight).FontSize(TypeSmallSize).
 				Disabled(s.Streaming); clearBtn.Clicked() {
 				a.writerMoreOpen = false
 				a.askConfirm("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {

@@ -1,7 +1,11 @@
 package app
 
 import (
+	"fmt"
+	"strings"
+
 	"frthink/internal/core/models"
+	"frthink/internal/core/store"
 )
 
 // BodyWindow is the tail slice of a large manuscript held by the editor.
@@ -13,6 +17,8 @@ type BodyWindow struct {
 	PrefixCharacterCount int
 	TotalUTF16           int
 	TotalCharacterCount  int
+	PageStarts           []int
+	PageSize             int
 }
 
 // HasBodyWindow reports whether the editor holds only the tail.
@@ -31,6 +37,9 @@ func (s *Session) FullManuscript(a *App) (string, error) {
 	prefix, err := a.store.LoadBodyRange(s.Project.ID, 0, s.BodyWindow.StartPage)
 	if err != nil {
 		return "", err
+	}
+	if utf16Length(prefix) != s.BodyWindow.StartUTF16 {
+		return "", fmt.Errorf("正文分页与窗口元信息不一致")
 	}
 	return prefix + s.Editor.String(), nil
 }
@@ -51,7 +60,13 @@ func (s *Session) LoadEarlierPage(a *App) {
 	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
 		return
 	}
-	page, exists, err := a.store.LoadBodyPage(s.Project.ID, s.BodyWindow.StartPage-1)
+	if s.BodyError != "" {
+		a.Error("正文分页读取失败，已停止展开以免覆盖原稿：" + s.BodyError)
+		return
+	}
+	window := s.BodyWindow
+	index := window.StartPage - 1
+	page, exists, err := a.store.LoadBodyPage(s.Project.ID, index)
 	if err != nil || !exists {
 		if err != nil {
 			a.Error("读取更早的正文页失败：" + err.Error())
@@ -61,15 +76,90 @@ func (s *Session) LoadEarlierPage(a *App) {
 		return
 	}
 	prefixCharacters := len([]rune(page))
-	if prefixCharacters > s.BodyWindow.PrefixCharacterCount || utf16Length(page) > s.BodyWindow.StartUTF16 {
+	if !window.pageLengthMatches(index, utf16Length(page)) ||
+		prefixCharacters > window.PrefixCharacterCount || utf16Length(page) > window.StartUTF16 {
 		a.Toast("正文页字符数与元信息不一致")
 		return
 	}
-	s.Editor.Set(page + s.Editor.String())
-	s.BodyWindow.StartPage--
-	s.BodyWindow.StartUTF16 -= utf16Length(page)
-	s.BodyWindow.PrefixCharacterCount -= prefixCharacters
+	window.StartPage--
+	window.StartUTF16 -= utf16Length(page)
+	window.PrefixCharacterCount -= prefixCharacters
+	// Reset is a structural replacement: it clears the undo stack so Ctrl+Z
+	// cannot shrink the buffer while the window metadata still claims the
+	// earlier pages are loaded. SaveNow persists the wider window at once.
+	s.Editor.Reset(page + s.Editor.String())
+	s.lineStylesSet = false
+	s.SaveNow(a)
 	a.Invalidate()
+}
+
+// LoadAllEarlierPages prepends every remaining page before the editor window
+// so the author can view and edit the entire manuscript at once.
+func (s *Session) LoadAllEarlierPages(a *App) {
+	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
+		return
+	}
+	if s.BodyError != "" {
+		a.Error("正文分页读取失败，已停止展开以免覆盖原稿：" + s.BodyError)
+		return
+	}
+	window := s.BodyWindow
+	var prefix strings.Builder
+	prefixCharacters, prefixUnits := 0, 0
+	for index := range window.StartPage {
+		page, exists, err := a.store.LoadBodyPage(s.Project.ID, index)
+		if err != nil {
+			a.Error("读取完整正文失败：" + err.Error())
+			return
+		}
+		if !exists {
+			a.Toast("更早的正文页不存在")
+			return
+		}
+		pageUnits := utf16Length(page)
+		if !window.pageLengthMatches(index, pageUnits) {
+			a.Toast("正文页字符数与元信息不一致")
+			return
+		}
+		prefix.WriteString(page)
+		prefixCharacters += len([]rune(page))
+		prefixUnits += pageUnits
+	}
+	if prefixUnits != window.StartUTF16 || prefixCharacters != window.PrefixCharacterCount {
+		a.Toast("正文页字符数与元信息不一致")
+		return
+	}
+	window.StartPage = 0
+	window.StartUTF16 = 0
+	window.PrefixCharacterCount = 0
+	s.Editor.Reset(prefix.String() + s.Editor.String())
+	s.lineStylesSet = false
+	s.SaveNow(a)
+	a.Invalidate()
+}
+
+// pageLengthMatches verifies an earlier page against the saved page directory.
+// Exact when PageStarts is present; legacy windows without it allow a page to
+// end one UTF-16 unit early when a surrogate pair crossed the boundary.
+func (w *BodyWindow) pageLengthMatches(index, units int) bool {
+	if w == nil || index < 0 || index >= w.StartPage {
+		return false
+	}
+	if index+1 < len(w.PageStarts) {
+		return units == w.PageStarts[index+1]-w.PageStarts[index]
+	}
+	pageSize := w.PageSize
+	if pageSize <= 0 {
+		pageSize = store.BodyPageSize
+	}
+	if index == w.StartPage-1 {
+		start := index * pageSize
+		if index < len(w.PageStarts) {
+			start = w.PageStarts[index]
+		}
+		return units == w.StartUTF16-start
+	}
+	return units == pageSize || units == pageSize-1
 }
 
 func (s *Session) windowChapters() []models.Chapter {

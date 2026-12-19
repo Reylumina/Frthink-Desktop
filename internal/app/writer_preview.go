@@ -1,67 +1,58 @@
 package app
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 )
 
 // manuscriptPreviewVisible reports whether the manuscript fits beside the
-// conversation. It yields to the inspector: three columns at once is a wall of
-// text, so the plot column wins when the author opened it.
+// conversation. It opens automatically on wide windows (>= 1080 DIP) unless
+// explicitly closed, and can be toggled manually down to 900 DIP.
 func (a *App) manuscriptPreviewVisible(c *ui.Context) bool {
-	if isNarrow(c) || a.focusMode {
+	if isNarrow(c) || a.focusMode || a.previewHidden {
 		return false
 	}
-	return a.pageWidth(c) >= 1080
+	w := a.pageWidth(c)
+	if a.previewOpenForced {
+		return w >= 900
+	}
+	return w >= 1080
 }
 
-// manuscriptPreview is the manuscript beside the conversation: the paragraphs
-// the author is continuing, read-only, ending where the next reply will begin.
-// It is text, not an editor view: two editors on one buffer would fight over the
-// cursor, and the author does not type here.
-func (a *App) manuscriptPreview(c *ui.Context, s *Session) {
+// bodyWindowBanner notifies the author when only the tail of a long manuscript
+// is loaded in the editor and offers lightweight expansion controls.
+func (a *App) bodyWindowBanner(c *ui.Context, s *Session) {
+	if s == nil || s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
+		return
+	}
 	p := deskPalette(c.Theme())
-	ui.Column(c).FillHeight().Background(p.Sheet).
-		BorderWidth(0, 0, 0, 1).BorderColor(p.Rule).Children(func() {
-		ui.Row(c).FillWidth().Height(ControlHeightTall).Padding(0, Space4).Gap(Space2).
-			AlignItems(ui.Center).Children(func() {
-			title := "正文"
-			if chapter, ok := chapterAtCursor(s); ok {
-				title = chapter.Title
-			}
-			ui.Text(c, title).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).
-				MaxLines(1).Grow(1)
-			if textAction(c, "打开").Clicked() {
-				a.pushPage("/manuscript/" + s.Project.ID)
-			}
-		})
-		divider(c)
-		paragraphs := manuscriptPreviewParagraphs(s.Editor.String())
-		if len(paragraphs) == 0 {
-			ui.Column(c).Grow(1).Center().Padding(Space4).Children(func() {
-				ui.Text(c, "正文还是空的").FontSize(TypeSmallSize).TextColor(p.InkMuted)
-			})
-			return
+	ui.Row(c).FillWidth().Height(32).Padding(0, Space6).Gap(Space2).AlignItems(ui.Center).
+		Background(p.Field.Alpha(0.42)).
+		BorderWidth(0, 0, 1, 0).BorderColor(p.RuleFaint).Children(func() {
+		label := fmt.Sprintf("仅显示末尾 · 共 %s 字", formatCount(s.BodyWindow.TotalCharacterCount))
+		ui.Text(c, label).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
+			FontFeatures("tnum").MaxLines(1).Grow(1)
+		if textAction(c, "加载更早").FontSize(TypeCaptionSize).Height(24).Clicked() {
+			s.LoadEarlierPage(a)
 		}
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(Space4, Space5).Gap(Space2).Children(func() {
-				for _, paragraph := range paragraphs {
-					ui.Text(c, paragraph).Font(a.readerFontFamily()).FontSize(float32(a.settings.BodyFontSize)).
-						LineHeight(float32(a.settings.ReaderLineHeight)).TextColor(p.Ink).
-						FillWidth()
-				}
-			})
-		})
+		if textAction(c, "显示全部").FontSize(TypeCaptionSize).Height(24).TextColor(p.Accent).Clicked() {
+			s.LoadAllEarlierPages(a)
+		}
 	})
 }
 
-// manuscriptPreviewParagraphs keeps the tail of the manuscript. The whole book
-// in a 460 DIP column is a scroll nobody reads; the last screenful is what the
-// next reply continues from.
-func manuscriptPreviewParagraphs(text string) []string {
-	paragraphs := splitProseParagraphs(text)
-	const keep = 24
-	if len(paragraphs) > keep {
-		paragraphs = paragraphs[len(paragraphs)-keep:]
-	}
-	return paragraphs
+// manuscriptPreview embeds the real manuscript editor beside the conversation
+// so the author has full editing, selection, rewrite, chapter styling, and
+// auto-save in split view. Its title and close button live in the unified
+// writer header directly above.
+func (a *App) manuscriptPreview(c *ui.Context, s *Session) {
+	p := deskPalette(c.Theme())
+	ui.Column(c).FillHeight().Background(p.Sheet).
+		BorderWidth(0, 0, 0, 1).BorderColor(p.RuleSubtle).Children(func() {
+		a.bodyWindowBanner(c, s)
+		ui.Column(c).Grow(1).MinHeight(0).FillWidth().Padding(Space4, Space6).Children(func() {
+			a.manuscriptEditor(c, s).Grow(1).FillWidth()
+		})
+	})
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -12,33 +13,34 @@ import (
 
 // readerPage is a calm, distraction-free editorial reading surface.
 // The reading canvas uses the selected paper tone edge-to-edge, with a
-// quiet 48 DIP top bar, optional chapter drawer, Liquid Glass search &
+// quiet 44 DIP top bar, optional chapter drawer, Liquid Glass search &
 // display popovers, and a minimal running footer.
 func (a *App) readerPage(c *ui.Context, id string) {
 	s := a.session
 	if s == nil || s.Project.ID != id {
 		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开正文…").TextColor(c.Theme().TextMuted)
+			ui.Text(c, "正在打开正文…").TextColor(deskPalette(c.Theme()).InkMuted)
 		})
 		return
 	}
 	s.SyncReader(a)
-	p := deskPalette(c.Theme())
-	paper := a.readerPaper(c, s)
-	if !s.ReaderDarkPage {
-		paper = p.Paper
+	if s.ReaderDarkPage {
+		sheet := ui.Themed(c, readerDarkTheme(c.Theme())).Fill().Background(design.ReaderDarkPaper)
+		if !a.railHidden && !isNarrow(c) {
+			sheet.Radius(RadiusSheet).Clip()
+		}
+		sheet.Children(func() { a.readerDesk(c, s, id) })
+		return
 	}
+	a.readerDesk(c, s, id)
+}
+
+func (a *App) readerDesk(c *ui.Context, s *Session, id string) {
 	narrow := isNarrow(c) || a.pageWidth(c) < 760
 	showInlineChapters := isNarrow(c) && s.ReaderShowChapters
 	top := s.readerTopOffset()
 
 	root := ui.Column(c).Fill()
-	if s.ReaderDarkPage {
-		root.Background(paper)
-		if !a.railHidden && !isNarrow(c) {
-			root.Radius(RadiusSheet)
-		}
-	}
 	root.Children(func() {
 		a.readerToolbar(c, s, top, id)
 		if showInlineChapters {
@@ -56,19 +58,34 @@ func (a *App) readerPage(c *ui.Context, id string) {
 	})
 }
 
+// readerDarkTheme swaps the frame to the active family's dark palette while the
+// reader's night paper is open, so the toolbar, footer, search and display
+// popovers all use readable dark-mode tokens rather than the light family.
+func readerDarkTheme(t *ui.Theme) *ui.Theme {
+	dark := *t
+	dark.Dark = true
+	design.ApplyTheme(&dark, design.For(&dark))
+	dark.Background = design.ReaderDarkPaper
+	dark.Text = design.ReaderDarkInk
+	return &dark
+}
+
 func (a *App) readerToolbar(c *ui.Context, s *Session, top int, id string) {
 	p := deskPalette(c.Theme())
-	ui.Column(c).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().Height(ControlHeightTall).Padding(0, Space6).Gap(Space3).
-			AlignItems(ui.Center).Children(func() {
+	narrow := isNarrow(c)
+	workbenchTopBar(c, func() {
+		title := s.Project.Title
+		if title == "" {
+			title = "阅读"
+		}
+		meta := ""
+		if !narrow {
+			meta = a.readerMetaLine(s, top)
+		}
+		a.workbenchHeading(c, title, meta)
+		workbenchActions(c, func() {
 			a.readerSourceToggle(c, s)
-			if !isNarrow(c) && s.Project.Title != "" {
-				ui.Box(c).Width(1).Height(14).Background(p.Rule.Alpha(0.8))
-				ui.Text(c, s.Project.Title).Font(a.readerFontFamily()).FontSize(TypeSmallSize).
-					TextColor(p.InkMuted).MaxLines(1)
-			}
-			ui.Spacer(c).Grow(1)
-			if isNarrow(c) {
+			if narrow {
 				tocBtn := headerIconButton(c, iconBookPages, "目录")
 				if s.ReaderShowChapters {
 					tocBtn.Background(p.Selected)
@@ -120,8 +137,16 @@ func (a *App) readerToolbar(c *ui.Context, s *Session, top int, id string) {
 				a.goBack("/write/" + id)
 			}
 		})
-		divider(c)
 	})
+}
+
+func (a *App) readerMetaLine(s *Session, top int) string {
+	meta := make([]string, 0, 2)
+	if chapter := s.ReaderChapterAt(top); chapter != nil {
+		meta = append(meta, chapter.Title)
+	}
+	meta = append(meta, fmt.Sprintf("%s 字", formatCount(s.WordCount)))
+	return strings.Join(meta, " · ")
 }
 
 func (a *App) readerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
@@ -315,11 +340,11 @@ func (a *App) readerFooter(c *ui.Context, s *Session, top int, narrow bool) {
 
 func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 	p := deskPalette(c.Theme())
-	_, _, shadow := elevation(p, 1)
 	currentChapter := s.ReaderChapterAt(top)
 	column := kit.ApplySurfaceBevel(ui.Column(c).Gap(Space2).Background(p.Sheet).Padding(Space3).
-		Radius(RadiusSheet).Shadow(0, 1, 4, 0, shadow.Alpha(0.55)), p, c.Theme().Dark).
+		Radius(RadiusSheet), p).
 		Transition(motionOverlay)
+	column = kit.ElevateCard(column, p, c.Theme().Dark)
 	if compact {
 		column.FillWidth().Height(170)
 	} else {
@@ -336,7 +361,7 @@ func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
 		if len(s.Payload.Chapters) == 0 {
 			ui.Column(c).Grow(1).Center().Padding(Space4).Gap(Space1).Children(func() {
 				ui.Text(c, "暂无章节").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.InkMuted)
-				ui.Text(c, "在正文中使用章节标题后会自动出现在这里。").
+				ui.Text(c, "添加章节标题后自动生成目录。").
 					FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
 			})
 			return
@@ -383,13 +408,10 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 	if s.ReaderTranslationMode {
 		translated := s.TranslatedParagraphs()
 		if len(translated) == 0 {
-			ui.Column(c).Grow(1).Center().Gap(Space3).Children(func() {
-				ui.Text(c, "暂无译文").FontSize(TypeBodySize).FontWeight(600).TextColor(a.readerInk(c))
-				ui.Text(c, "先在翻译工作台分段并翻译，即可在此沉浸阅读译文。").
-					FontSize(TypeSmallSize).TextColor(p.InkMuted)
-				if primaryButton(c, "前往翻译工作台").Clicked() {
+			ui.Column(c).Grow(1).Center().Padding(Space6).Children(func() {
+				emptyState(c, iconTranslate, "暂无译文", "先在翻译工作台完成翻译。", "前往翻译工作台", func() {
 					a.pushPage("/translate/" + s.Project.ID)
-				}
+				})
 			})
 			return
 		}
@@ -397,7 +419,7 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 			ui.Column(c).Width(a.readerTextWidth(c, narrow)).AlignSelf(ui.Center).
 				Padding(Space6, 0).Gap(float32(a.settings.EffectiveReaderParagraphGap())).Children(func() {
 				for _, paragraph := range translated {
-					ui.Text(c, paragraph.Text).Font(a.readerFontFamily()).FontSize(float32(a.settings.EffectiveReaderFontSize())).
+					ui.Text(c, readerIndent(paragraph.Text)).Font(a.readerFontFamily()).FontSize(float32(a.settings.EffectiveReaderFontSize())).
 						LineHeight(float32(a.settings.EffectiveReaderLineHeight())).TextColor(a.readerInk(c)).
 						FillWidth()
 				}
@@ -407,8 +429,8 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 	}
 
 	if len(s.ReaderParagraphs) == 0 {
-		ui.Column(c).Grow(1).Center().Gap(Space2).Children(func() {
-			ui.Text(c, "暂无正文").FontSize(TypeBodySize).FontWeight(600).TextColor(a.readerInk(c))
+		ui.Column(c).Grow(1).Center().Padding(Space6).Children(func() {
+			emptyState(c, iconRead, "暂无正文", "写作内容会自动在此排版显示。", "", nil)
 		})
 		return
 	}
@@ -430,15 +452,15 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 				}
 				chapter := s.ReaderChapterAt(paragraph.UTF16)
 				if chapter != nil && chapter.Location == paragraph.UTF16 {
-					ui.Text(c, chapter.Title).Font(a.readerFontFamily()).FontSize(readerTitleSize(c)).FontWeight(600).
-						LineHeight(TypeSubtitleLine).Padding(Space8, 0, Space4, 0).TextColor(a.readerInk(c))
+					ui.Text(c, chapter.Title).Font(a.readerFontFamily()).FontSize(ChapterTitleSize).FontWeight(600).
+						LineHeight(ChapterTitleLine).Padding(Space8, 0, Space4, 0).TextColor(a.readerInk(c))
 					return
 				}
 				color := a.readerInk(c)
 				if currentMatch {
 					color = p.Accent
 				}
-				ui.Text(c, paragraph.Text).Font(a.readerFontFamily()).FontSize(float32(a.settings.EffectiveReaderFontSize())).
+				ui.Text(c, readerIndent(paragraph.Text)).Font(a.readerFontFamily()).FontSize(float32(a.settings.EffectiveReaderFontSize())).
 					LineHeight(float32(a.settings.EffectiveReaderLineHeight())).TextColor(color).FillWidth()
 			})
 		})
@@ -463,16 +485,55 @@ func (a *App) readerBandWidth(c *ui.Context, narrow bool) float32 {
 	return a.readerTextWidth(c, narrow) + Space6*2
 }
 
-func (a *App) readerPaper(c *ui.Context, s *Session) ui.Color {
-	if s != nil && s.ReaderDarkPage {
-		return design.ReaderDarkPaper
+func (a *App) readerInk(c *ui.Context) ui.Color {
+	if t := c.Theme(); t != nil {
+		return t.Text
 	}
-	return deskPalette(c.Theme()).Sheet
+	return deskPalette(nil).Ink
 }
 
-func (a *App) readerInk(c *ui.Context) ui.Color {
-	if a.session != nil && a.session.ReaderDarkPage {
-		return design.ReaderDarkInk
+// readerIndent adds classic Chinese two-em first-line indentation ("\u3000\u3000")
+// to every body paragraph line, normalizing existing leading spaces/tabs and
+// skipping empty lines and Markdown structural lines.
+func readerIndent(text string) string {
+	if text == "" {
+		return text
 	}
-	return c.Theme().Text
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = indentBodyLine(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func indentBodyLine(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || isMarkdownBlockLine(trimmed) {
+		return trimmed
+	}
+	// Strip any partial/ASCII leading whitespace and apply exact two full-width em.
+	return "\u3000\u3000" + trimmed
+}
+
+func isMarkdownBlockLine(trimmed string) bool {
+	if strings.HasPrefix(trimmed, "#") ||
+		strings.HasPrefix(trimmed, ">") ||
+		strings.HasPrefix(trimmed, "```") ||
+		strings.HasPrefix(trimmed, "- ") ||
+		strings.HasPrefix(trimmed, "* ") ||
+		strings.HasPrefix(trimmed, "+ ") ||
+		strings.HasPrefix(trimmed, "---") ||
+		strings.HasPrefix(trimmed, "***") ||
+		strings.HasPrefix(trimmed, "___") {
+		return true
+	}
+	// Ordered list item, e.g. "1. foo" or "12) bar"
+	i := 0
+	for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
+		i++
+	}
+	if i > 0 && i+1 < len(trimmed) && (trimmed[i] == '.' || trimmed[i] == ')') && trimmed[i+1] == ' ' {
+		return true
+	}
+	return false
 }

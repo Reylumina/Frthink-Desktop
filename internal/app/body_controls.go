@@ -121,6 +121,7 @@ func (a *App) bodyMenuPanel(c *ui.Context, s *Session, panel ui.Element) {
 					if textAction(c, "取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).Clicked() {
 						s.Payload.ContinuationAnchor = nil
 						s.scheduleSave(a)
+						a.Invalidate()
 						a.Toast("已取消续写锚点")
 					}
 				})
@@ -157,12 +158,13 @@ func (a *App) setBodyRange(s *Session, index int) {
 
 func (a *App) setContinuationAnchor(s *Session) {
 	text := s.Editor.String()
-	cursor := min(max(s.EditorState.Cursor(), 0), len(text))
+	cursor := utf8Boundary(text, s.EditorState.Cursor())
 	offset := s.manuscriptOffset() + utf16Length(text[:cursor])
 	total := s.manuscriptOffset() + utf16Length(text)
 	offset = min(offset, total)
 	s.Payload.ContinuationAnchor = &offset
 	s.scheduleSave(a)
+	a.Invalidate()
 	if offset >= total {
 		a.Toast("续写锚点已设在正文末尾")
 		return

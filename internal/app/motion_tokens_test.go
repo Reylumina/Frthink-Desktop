@@ -23,7 +23,7 @@ func TestMotionComesFromTheTokens(t *testing.T) {
 		"motionCollapse": true, "springSheet": true,
 		"springPage": true, "railAnchorMotion": true,
 	}
-	durationFree := map[string]bool{"tokens.go": true, "settings_save.go": true}
+	durationFree := map[string]bool{"tokens.go": true, "settings_save.go": true, "generation_stats.go": true}
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)

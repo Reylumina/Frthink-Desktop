@@ -117,6 +117,7 @@ type AppSettings struct {
 	// additive: an archive written before the families existed has none, and
 	// resolves to the neutral desk.
 	ThemeName                 string  `json:"themeName,omitempty"`
+	UpdateMirror              string  `json:"updateMirror,omitempty"`
 	BodyFontSize              float64 `json:"bodyFontSize"`
 	ReaderLineHeight          float64 `json:"readerLineHeight"`
 	ParagraphGap              float64 `json:"paragraphGap"`

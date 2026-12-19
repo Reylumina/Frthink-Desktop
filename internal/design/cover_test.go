@@ -27,6 +27,24 @@ func TestReaderDarkPageInkStaysReadable(t *testing.T) {
 	}
 }
 
+// The reader's toolbar and footer use the active family's dark palette while
+// the night paper is open. Every family's muted inks must clear the 4.5:1
+// text floor on that fixed paper.
+func TestReaderDarkPageChromeTokensStayReadable(t *testing.T) {
+	for _, name := range ThemeNames() {
+		p := PaletteFor(name, true)
+		for label, color := range map[string]ui.Color{
+			"InkMuted":    p.InkMuted,
+			"InkTertiary": p.InkTertiary,
+		} {
+			got := contrast(compositeOver(color, ReaderDarkPaper), ReaderDarkPaper)
+			if got < 4.5 {
+				t.Errorf("%s %s on reader dark paper is %.2f:1", name, label, got)
+			}
+		}
+	}
+}
+
 // Every theme, light and dark, has to keep a cover title readable on both stops of every
 // hue a book can draw.
 func TestCoverStyleInkIsReadableInEveryTheme(t *testing.T) {

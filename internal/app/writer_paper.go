@@ -2,6 +2,8 @@ package app
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/kit"
 )
 
 // The writing conversation's geometry. The manuscript and reader use paper;
@@ -72,20 +74,5 @@ func writerSheetRule(c *ui.Context) {
 // primary button is only filled while the window is emphasized, so the accent
 // is set explicitly; a background window otherwise shows an outlined button.
 func writerSendButton(c *ui.Context, label string, height float32) ui.Element {
-	p := deskPalette(c.Theme())
-	button := clickableBase(c).Label(label).Height(height).
-		Padding(0, Space5).Radius(RadiusPill).
-		Background(p.Accent).Border(0, ui.Transparent).
-		InsetShadow(0, 1, 0, 0, p.OnAccent.Alpha(0.22)).
-		TextColor(p.OnAccent).Transition(motionPress)
-	if button.Hovered() {
-		button.Background(p.AccentHover)
-	}
-	if button.Pressed() {
-		button.Background(p.AccentPressed).Scale(0.96, 0.96)
-	}
-	button.Children(func() {
-		ui.Text(c, label).FontSize(TypeUISize).FontWeight(600).TextColor(p.OnAccent)
-	})
-	return button
+	return kit.PrimaryButtonHeight(c, label, height)
 }

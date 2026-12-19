@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
@@ -68,7 +69,7 @@ func (a *App) ExportFullBackup() {
 func (a *App) snapshotFullBackup() (fullBackupSource, error) {
 	source := fullBackupSource{
 		Projects:      append([]models.Project(nil), a.projects...),
-		Settings:      a.settings,
+		Settings:      cloneAppSettings(a.settings),
 		SettingsValue: a.backupSettingsObject(),
 		CorpusValue:   a.backupCorpusNode(),
 		SharedSources: append([]models.LocalSourceDocument(nil), a.sharedSources...),
@@ -115,7 +116,7 @@ func (a *App) exportAllProjects() {
 	// already-snapshotted settings, so a shelf of a hundred books does not stop the
 	// window while it runs.
 	projects := append([]models.Project(nil), a.projects...)
-	settings := a.settings
+	settings := cloneAppSettings(a.settings)
 	a.showOpenFolder("选择批量导出文件夹", func(dir string) {
 		a.Toast("正在批量导出…")
 		go func() {
@@ -206,13 +207,11 @@ func (a *App) ImportFullBackup() {
 					a.Invalidate()
 					return
 				}
-				imported, applyErr := a.applyFullArchive(full)
-				settingsErr := a.mergeBackupSettings(full.Settings)
-				corpusErr := a.mergeBackupCorpus(full.CorpusLibrary)
+				imported, applyErr, settingsErr, corpusErr := a.applyFullBackup(full)
 				switch {
 				case applyErr != nil:
 					a.Error("导入书项目失败：" + applyErr.Error())
-					a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，设置合并状态需检查", imported))
+					a.Toast("全量存档未导入，本机项目与设置保持不变")
 				case settingsErr != nil:
 					a.Error("导入设置失败：" + settingsErr.Error())
 					a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，设置未完整合并", imported))
@@ -228,42 +227,58 @@ func (a *App) ImportFullBackup() {
 	})
 }
 
+// applyFullBackup applies the archive in dependency order: books and shared
+// sources first, then settings and corpus. A rejected archive never reaches
+// the configuration steps.
+func (a *App) applyFullBackup(full frarchive.FullBackup) (imported int, applyErr, settingsErr, corpusErr error) {
+	imported, applyErr = a.applyFullArchive(full)
+	if applyErr != nil {
+		return imported, applyErr, nil, nil
+	}
+	settingsErr = a.mergeBackupSettings(full.Settings)
+	if settingsErr != nil {
+		return imported, nil, settingsErr, nil
+	}
+	corpusErr = a.mergeBackupCorpus(full.CorpusLibrary)
+	return imported, nil, nil, corpusErr
+}
+
 // applyFullArchive merges the archive's deletion tombstones before restoring
 // books. A tombstone newer than the local book's last edit wins: the book is
 // removed locally, matching the permanent delete on the other device. A local
 // book edited after the delete is kept and its stale tombstone is cleared so
 // it can still be imported later.
 func (a *App) applyFullArchive(full frarchive.FullBackup) (int, error) {
-	if len(full.SharedSources) > 0 {
-		a.sharedSources = mergeSharedSources(a.sharedSources, full.SharedSources)
-		if err := a.store.SaveSharedSources(a.sharedSources); err != nil {
-			return 0, err
-		}
+	if len(full.SharedSources) > 0 && a.sharedSourcesErr != "" {
+		return 0, fmt.Errorf("共享资料库无法读取，未覆盖原文件：%s", a.sharedSourcesErr)
 	}
-	merged, err := a.store.MergeDeletionTombstones(full.DeletionTombstones)
+	sharedCandidate := a.sharedSources
+	if len(full.SharedSources) > 0 {
+		sharedCandidate = mergeSharedSources(a.sharedSources, full.SharedSources)
+	}
+
+	existingTombstones, err := a.store.LoadDeletionTombstones()
 	if err != nil {
 		return 0, err
 	}
-	tombstones := make(map[string]models.ProjectDeletionTombstone, len(merged))
-	for _, item := range merged {
-		tombstones[item.ProjectID] = item
+	mergedTombstones := previewMergedTombstones(existingTombstones, full.DeletionTombstones)
+	tombstones := make(map[string]int64, len(mergedTombstones))
+	for _, item := range mergedTombstones {
+		tombstones[item.ProjectID] = item.MarkedAt
 	}
+	var clearTombstones []string
+	var deleteProjects []models.Project
 	for _, project := range append([]models.Project(nil), a.projects...) {
 		item, ok := tombstones[project.ID]
 		if !ok {
 			continue
 		}
-		if project.UpdatedAt.Millis() > item.MarkedAt {
-			_ = a.store.ClearDeletionTombstone(project.ID)
+		if project.UpdatedAt.Millis() > item {
+			clearTombstones = append(clearTombstones, project.ID)
 			delete(tombstones, project.ID)
 			continue
 		}
-		if a.session != nil && a.session.Project.ID == project.ID {
-			a.CloseProject()
-		}
-		if err := a.store.DeleteProject(project.ID); err != nil {
-			return 0, err
-		}
+		deleteProjects = append(deleteProjects, project)
 	}
 	backups := make([]frarchive.Backup, 0, len(full.Projects))
 	for _, backup := range full.Projects {
@@ -272,7 +287,318 @@ func (a *App) applyFullArchive(full frarchive.FullBackup) (int, error) {
 		}
 		backups = append(backups, backup)
 	}
-	return a.applyArchive(backups)
+	seenBackups := make(map[string]bool, len(backups))
+	txnIDs := make([]string, 0, len(backups)+len(deleteProjects))
+	seenTxnIDs := make(map[string]bool, len(backups)+len(deleteProjects))
+	addTxnID := func(id string) {
+		if !seenTxnIDs[id] {
+			seenTxnIDs[id] = true
+			txnIDs = append(txnIDs, id)
+		}
+	}
+	for _, backup := range backups {
+		id := backup.Project.ID
+		if err := store.ValidProjectID(id); err != nil {
+			return 0, fmt.Errorf("导入书项目 id 无效：%w", err)
+		}
+		if seenBackups[id] {
+			return 0, fmt.Errorf("存档包含重复书项目：%s", id)
+		}
+		seenBackups[id] = true
+		addTxnID(id)
+	}
+	deleteIDs := make(map[string]bool, len(deleteProjects))
+	for _, project := range deleteProjects {
+		if err := store.ValidProjectID(project.ID); err != nil {
+			return 0, fmt.Errorf("待删除书项目 id 无效：%w", err)
+		}
+		deleteIDs[project.ID] = true
+		addTxnID(project.ID)
+	}
+	if a.session != nil && deleteIDs[a.session.Project.ID] {
+		a.CloseProject()
+	}
+
+	txn, err := beginFullImportTxn(a.store, txnIDs)
+	if err != nil {
+		return 0, err
+	}
+	defer txn.close()
+
+	var sharedSnapshot *fileContentSnapshot
+	if len(full.SharedSources) > 0 {
+		snapshot, snapErr := captureFileContent(filepath.Join(a.store.Root, "shared-sources.json"))
+		if snapErr != nil {
+			return txn.rollbackResult(snapErr, nil, nil)
+		}
+		sharedSnapshot = &snapshot
+	}
+	var tombstoneSnapshot *fileContentSnapshot
+	if len(full.DeletionTombstones) > 0 || len(clearTombstones) > 0 || len(deleteProjects) > 0 {
+		snapshot, snapErr := captureFileContent(filepath.Join(a.store.Root, "deletion_tombstones.json"))
+		if snapErr != nil {
+			return txn.rollbackResult(snapErr, sharedSnapshot, nil)
+		}
+		tombstoneSnapshot = &snapshot
+	}
+	rollback := func(cause error) (int, error) {
+		return txn.rollbackResult(cause, sharedSnapshot, tombstoneSnapshot)
+	}
+
+	sharedEntries, imported, err := writeFullArchiveProjects(a.store, a.settings.OwnerID, backups)
+	if err != nil {
+		return rollback(err)
+	}
+	if len(full.SharedSources) > 0 {
+		if err := a.store.SaveSharedSources(sharedCandidate); err != nil {
+			return rollback(err)
+		}
+	}
+	if len(full.DeletionTombstones) > 0 || len(clearTombstones) > 0 || len(deleteProjects) > 0 {
+		if _, err := a.store.MergeDeletionTombstones(full.DeletionTombstones); err != nil {
+			return rollback(err)
+		}
+		for _, id := range clearTombstones {
+			if err := a.store.ClearDeletionTombstone(id); err != nil {
+				return rollback(err)
+			}
+		}
+		for _, project := range deleteProjects {
+			if err := a.store.DeleteProject(project.ID); err != nil {
+				return rollback(err)
+			}
+		}
+	}
+
+	if len(full.SharedSources) > 0 {
+		a.sharedSources = sharedCandidate
+	}
+	a.mergeUniverse(sharedEntries)
+	a.RefreshProjects()
+	a.showTrash = false
+	a.refreshImportedOpenProject(backups)
+	return imported, nil
+}
+
+func previewMergedTombstones(existing, incoming []models.ProjectDeletionTombstone) []models.ProjectDeletionTombstone {
+	items := append([]models.ProjectDeletionTombstone(nil), existing...)
+	indexByID := make(map[string]int, len(items))
+	for i := range items {
+		indexByID[items[i].ProjectID] = i
+	}
+	for _, item := range incoming {
+		if item.ProjectID == "" || item.MarkedAt <= 0 {
+			continue
+		}
+		if i, ok := indexByID[item.ProjectID]; ok {
+			if item.MarkedAt > items[i].MarkedAt {
+				items[i].MarkedAt = item.MarkedAt
+			}
+			continue
+		}
+		items = append(items, item)
+		indexByID[item.ProjectID] = len(items) - 1
+	}
+	return items
+}
+
+type fileContentSnapshot struct {
+	path    string
+	existed bool
+	data    []byte
+}
+
+func captureFileContent(path string) (fileContentSnapshot, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return fileContentSnapshot{path: path}, nil
+	}
+	if err != nil {
+		return fileContentSnapshot{}, err
+	}
+	return fileContentSnapshot{path: path, existed: true, data: data}, nil
+}
+
+func (f *fileContentSnapshot) restore() error {
+	if f == nil {
+		return nil
+	}
+	if !f.existed {
+		err := os.Remove(f.path)
+		if err == nil || os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(f.path, f.data, 0o600)
+}
+
+type projectDirSnapshot struct {
+	id       string
+	existed  bool
+	copyPath string
+}
+
+type fullImportTxn struct {
+	store    *store.Store
+	tempDir  string
+	projects []projectDirSnapshot
+}
+
+func beginFullImportTxn(st *store.Store, ids []string) (*fullImportTxn, error) {
+	for _, id := range ids {
+		if err := store.ValidProjectID(id); err != nil {
+			return nil, fmt.Errorf("书项目 id 无效：%w", err)
+		}
+	}
+	tempDir, err := os.MkdirTemp(st.Root, ".full-import-rollback-")
+	if err != nil {
+		return nil, err
+	}
+	txn := &fullImportTxn{store: st, tempDir: tempDir}
+	for i, id := range ids {
+		dir := st.ProjectDir(id)
+		info, statErr := os.Stat(dir)
+		switch {
+		case statErr == nil:
+			if !info.IsDir() {
+				txn.close()
+				return nil, fmt.Errorf("书项目路径不是目录：%s", dir)
+			}
+			copyPath := filepath.Join(tempDir, fmt.Sprintf("%04d", i))
+			if err := copyDirTree(dir, copyPath); err != nil {
+				txn.close()
+				return nil, fmt.Errorf("备份书项目「%s」失败：%w", id, err)
+			}
+			txn.projects = append(txn.projects, projectDirSnapshot{id: id, existed: true, copyPath: copyPath})
+		case os.IsNotExist(statErr):
+			txn.projects = append(txn.projects, projectDirSnapshot{id: id})
+		default:
+			txn.close()
+			return nil, statErr
+		}
+	}
+	return txn, nil
+}
+
+func (tx *fullImportTxn) rollbackResult(cause error, shared, tombstones *fileContentSnapshot) (int, error) {
+	var rollbackErr error
+	for _, item := range tx.projects {
+		dir := tx.store.ProjectDir(item.id)
+		if err := os.RemoveAll(dir); err != nil && rollbackErr == nil {
+			rollbackErr = err
+		}
+		if item.existed {
+			if err := copyDirTree(item.copyPath, dir); err != nil && rollbackErr == nil {
+				rollbackErr = fmt.Errorf("恢复书项目「%s」失败：%w", item.id, err)
+			}
+		}
+	}
+	for _, snapshot := range []*fileContentSnapshot{shared, tombstones} {
+		if err := snapshot.restore(); err != nil && rollbackErr == nil {
+			rollbackErr = err
+		}
+	}
+	if rollbackErr != nil {
+		return 0, fmt.Errorf("%w（回滚未完全成功：%v）", cause, rollbackErr)
+	}
+	return 0, cause
+}
+
+func (tx *fullImportTxn) close() {
+	if tx.tempDir != "" {
+		_ = os.RemoveAll(tx.tempDir)
+		tx.tempDir = ""
+	}
+}
+
+func copyDirTree(src, dst string) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("源路径不是目录：%s", src)
+	}
+	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		from := filepath.Join(src, entry.Name())
+		to := filepath.Join(dst, entry.Name())
+		entryInfo, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entryInfo.IsDir() {
+			if err := copyDirTree(from, to); err != nil {
+				return err
+			}
+			continue
+		}
+		data, err := os.ReadFile(from)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(to, data, entryInfo.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeFullArchiveProjects(st *store.Store, ownerID string, backups []frarchive.Backup) ([]models.UniverseEntry, int, error) {
+	shared := make([]models.UniverseEntry, 0)
+	imported := 0
+	for _, backup := range backups {
+		project := backup.Project
+		if err := st.SaveProject(project); err != nil {
+			return nil, 0, fmt.Errorf("保存书项目「%s」失败：%w", project.Title, err)
+		}
+		payload := backup.Payload
+		if err := st.SavePayload(project.ID, payload); err != nil {
+			return nil, 0, fmt.Errorf("保存书项目「%s」载荷失败：%w", project.Title, err)
+		}
+		if backup.SourceText != "" {
+			if err := st.SaveSource(project.ID, backup.SourceText); err != nil {
+				return nil, 0, fmt.Errorf("保存书项目「%s」翻译原文失败：%w", project.Title, err)
+			}
+		}
+		if len(backup.Translations) > 0 {
+			translations := make([]models.TranslationSegment, 0, len(backup.Translations))
+			for _, segment := range backup.Translations {
+				segment.Project = project.ID
+				segment.Owner = ownerID
+				if segment.ID == "" {
+					segment.ID = models.NewID()
+				}
+				translations = append(translations, segment)
+			}
+			if err := st.SaveTranslations(project.ID, translations); err != nil {
+				return nil, 0, fmt.Errorf("保存书项目「%s」译文失败：%w", project.Title, err)
+			}
+		}
+		if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
+			if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil {
+				return nil, 0, fmt.Errorf("保存书项目「%s」剧情线失败：%w", project.Title, err)
+			}
+		}
+		if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
+			if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil {
+				return nil, 0, fmt.Errorf("保存书项目「%s」故事图失败：%w", project.Title, err)
+			}
+		}
+		shared = append(shared, backup.UniverseEntries...)
+		imported++
+	}
+	return shared, imported, nil
 }
 
 // backupSettingsObject starts from the iOS settings JSON and adds the keys
@@ -316,8 +642,9 @@ func (a *App) backupSettingsObject() map[string]any {
 	dict["cacheMetricsRequests"] = a.settings.GlobalCacheMetricsRequests
 	dict["credentials"] = []any{}
 	dict["activeCredentialId"] = ""
-	dict["agents"] = a.settings.Agents
-	dict["skillProfiles"] = a.settings.SkillProfiles
+	cloned := cloneAppSettings(a.settings)
+	dict["agents"] = cloned.Agents
+	dict["skillProfiles"] = cloned.SkillProfiles
 	dict["readerFont"] = string(a.settings.ReaderFont)
 	dict["aiFlavorRulesDraft"] = a.settings.AIFlavorRules
 	dict["promptBlocks"] = []any{}

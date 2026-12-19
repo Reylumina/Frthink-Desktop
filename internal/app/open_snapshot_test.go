@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
 
@@ -129,5 +132,47 @@ func TestOpeningABookCompletesBeforeItReturns(t *testing.T) {
 	}
 	if got := a.router.Path(); got != "/write/"+project.ID {
 		t.Fatalf("path = %q", got)
+	}
+}
+
+// A deep link is checked on every frame until the session exists. While the
+// store read for that book is still in flight, the route guard must not start
+// another open that cancels the one before it.
+func TestEnsureSessionForRouteSkipsAnInFlightOpen(t *testing.T) {
+	a := &App{
+		router:           ui.NewRouter("/write/book-1"),
+		projects:         []models.Project{{ID: "book-1"}},
+		openingProjectID: "book-1",
+	}
+	a.ensureSessionForRoute()
+	if a.openRun != 0 {
+		t.Fatalf("the route guard restarted the in-flight open: openRun = %d", a.openRun)
+	}
+	if a.session != nil {
+		t.Fatal("the route guard installed a session without a store read")
+	}
+}
+
+// A deep link whose book cannot be read must land on the shelf instead of
+// retrying the failed open on every frame.
+func TestFailedOpenReturnsToTheShelf(t *testing.T) {
+	a := newTestApp(t)
+	missing, err := a.store.CreateProject("无常")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(a.store.ProjectDir(missing.ID), "payload.json")); err != nil {
+		t.Fatal(err)
+	}
+	a.router.Replace("/write/" + missing.ID)
+	a.pendingRoute = "/write/" + missing.ID
+
+	a.applyProjectSnapshot(readProjectSnapshot(a.store, missing))
+
+	if got := a.router.Path(); got != "/library" {
+		t.Fatalf("path after a failed open = %q, want /library", got)
+	}
+	if a.openingProjectID != "" {
+		t.Fatalf("openingProjectID = %q after a failed open", a.openingProjectID)
 	}
 }

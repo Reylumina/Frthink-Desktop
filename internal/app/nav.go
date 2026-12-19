@@ -20,7 +20,7 @@ func navGlyph(label string) *ui.SVG {
 	case "翻译":
 		return iconTranslate
 	case "世界":
-		return iconUniverse
+		return iconGlobe
 	case "剧情线":
 		return iconSpark
 	case "宇宙":
@@ -49,13 +49,14 @@ func (a *App) navActive(path string) bool {
 	}
 	if path == "/settings" {
 		return current == "/settings" || current == "/materials" || current == "/appearance" ||
-			current == "/archive" || current == "/storage" || current == "/about" || current == "/skills"
+			current == "/archive" || current == "/storage" || current == "/about" ||
+			strings.HasPrefix(current, "/materials/") || strings.HasPrefix(current, "/skills")
 	}
 	return strings.HasPrefix(current, path)
 }
 
 func (a *App) navIcon(c *ui.Context, glyph *ui.SVG, label, path string) {
-	t := c.Theme()
+	p := deskPalette(c.Theme())
 	active := a.navActive(path)
 	if glyph == nil {
 		glyph = navGlyph(label)
@@ -63,17 +64,19 @@ func (a *App) navIcon(c *ui.Context, glyph *ui.SVG, label, path string) {
 	item := clickableBase(c).Label(label).Size(44, 36).Center().Radius(RadiusControl).
 		Background(ui.Transparent).Transition(motionPress).Tooltip(label)
 	if active {
-		item.Background(t.SurfaceHover)
+		item.Background(p.Sheet)
 	} else if item.Hovered() {
-		item.Background(t.SurfaceHover)
+		item.Background(p.Hover)
 	}
 	if item.Pressed() {
 		item.Scale(0.96, 0.96)
 	}
 	item.Children(func() {
-		color := t.TextMuted
+		color := p.InkMuted
 		if active {
-			color = t.Accent
+			color = p.Accent
+		} else if item.Hovered() {
+			color = p.Ink
 		}
 		ui.Icon(c, glyph).Size(18, 18).TextColor(color)
 	})
@@ -87,8 +90,7 @@ func (a *App) navIcon(c *ui.Context, glyph *ui.SVG, label, path string) {
 // with the page: a section switch is a tab change, not a move along the rail,
 // so a pill gliding across the empty rows would only cover their labels.
 func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
-	t := c.Theme()
-	p := deskPalette(t)
+	p := deskPalette(c.Theme())
 	active := a.navActive(path)
 	if glyph == nil {
 		glyph = navGlyph(label)
@@ -104,7 +106,7 @@ func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
 	}
 	item.Children(func() {
 		if active {
-			railSelectionPill(c, "sidebar-nav-pill", p, t.Dark)
+			railSelectionPill(c, "sidebar-nav-pill", p)
 		}
 		iconColor := p.InkMuted
 		labelColor := p.InkMuted

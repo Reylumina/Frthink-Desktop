@@ -30,44 +30,16 @@ func (a *App) library(c *ui.Context) {
 			total += *project.BodyCharacterCount
 		}
 	}
+	p := deskPalette(theme)
+	colophon := fmt.Sprintf("%d 本书 · %s 字", len(projects), formatCount(total))
+	if len(projects) > 0 {
+		colophon += " · 最近 " + projects[0].UpdatedAt.Format("01-02 15:04")
+	}
 
 	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).Width(a.libraryWidth(c)).AlignSelf(ui.Center).FillHeight().MinHeight(0).
-			Padding(Space6, 0, Space4, 0).Gap(Space5).Children(func() {
-			p := deskPalette(theme)
-			colophon := fmt.Sprintf("%d 本书 · %s 字", len(projects), formatCount(total))
-			if len(projects) > 0 {
-				colophon += " · 最近 " + projects[0].UpdatedAt.Format("01-02 15:04")
-			}
-			ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.End).Gap(Space4).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Gap(Space3).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, title).Font(a.uiFontFamily()).FontSize(pageTitleSize(c)).
-						FontWeight(600).LineHeight(TypeTitleLine).LetterSpacing(-0.5)
-					ui.Text(c, colophon).FontSize(TypeSmallSize).TextColor(p.InkTertiary).FontFeatures("tnum").MaxLines(1)
-				})
-				ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(func() {
-					label := fmt.Sprintf("回收站 %d", trashCount)
-					if a.showTrash {
-						label = "返回书架"
-					}
-					if secondaryButton(c, label).Clicked() {
-						a.showTrash = !a.showTrash
-					}
-					if secondaryButton(c, "导入存档").Clicked() {
-						a.ImportArchive()
-					}
-					if !a.showTrash {
-						if len(projects) == 0 {
-							if primaryButton(c, "新建书项目").Clicked() {
-								a.NewProject("")
-							}
-						} else if secondaryButton(c, "新建书项目").Clicked() {
-							a.NewProject("")
-						}
-					}
-				})
-			})
-
+		a.libraryHeader(c, title, colophon, trashCount, len(projects))
+		ui.Column(c).Width(a.contentWidth(c)).AlignSelf(ui.Center).FillHeight().MinHeight(0).
+			Padding(Space5, 0, Space4, 0).Gap(Space5).Children(func() {
 			ui.Column(c).Key(fmt.Sprintf("library-view:%t", a.showTrash)).FillWidth().Grow(1).MinHeight(0).
 				Gap(Space5).Transition(motionTabSwap).Children(func() {
 				if a.showTrash {
@@ -92,9 +64,8 @@ func (a *App) library(c *ui.Context) {
 				}
 				filtered := filterShelfProjects(projects, a.librarySearch)
 				if len(filtered) == 0 {
-					ui.Column(c).FillWidth().Padding(Space8, 0).Gap(Space2).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "没有匹配的书项目").FontSize(TypeUISize).FontWeight(600)
-						ui.Text(c, "换个关键词试试，或清除筛选。").FontSize(TypeSmallSize).TextColor(p.InkMuted)
+					ui.Column(c).FillWidth().Grow(1).Justify(ui.Center).Children(func() {
+						emptyState(c, iconSearch, "没有匹配的书项目", "换个关键词试试，或清除筛选。", "", nil)
 					})
 					return
 				}
@@ -109,10 +80,30 @@ func (a *App) library(c *ui.Context) {
 	a.bookInfoDialog(c)
 }
 
+func (a *App) libraryHeader(c *ui.Context, title, colophon string, trashCount, projectCount int) {
+	a.pageWorkbenchHeader(c, title, colophon, func() {
+		label := fmt.Sprintf("回收站 %d", trashCount)
+		if a.showTrash {
+			label = "返回书架"
+		}
+		if quietButton(c, label).Clicked() {
+			a.showTrash = !a.showTrash
+		}
+		if quietButton(c, "导入存档").Clicked() {
+			a.ImportArchive()
+		}
+		if !a.showTrash && projectCount > 0 {
+			if quietButton(c, "新建书项目").Clicked() {
+				a.NewProject("")
+			}
+		}
+	})
+}
+
 // shelfRow is how many cards fit side by side in the shelf: never one in a wide
 // window, never more than six.
 func (a *App) shelfRow(c *ui.Context) int {
-	available := a.libraryWidth(c) - Space6*2
+	available := a.contentWidth(c) - Space6*2
 	columns := min(max(int((available+Space5)/(shelfCardWidth+Space5)), 2), 6)
 	return columns
 }
@@ -123,33 +114,32 @@ func (a *App) shelfRow(c *ui.Context) int {
 func (a *App) shelfGrid(c *ui.Context, projects []models.Project) {
 	perRow := a.shelfRow(c)
 	rowCount := (len(projects) + perRow - 1) / perRow
-	const approxRowHeight float32 = 296 // card (~276 DIP) + Space5 (20 DIP)
 	_, viewH := c.Size()
 	if viewH <= 0 {
 		viewH = 820
 	}
 	scrollY := max(float32(0), a.shelfScroll.Y)
-	firstRow := max(0, int((scrollY-approxRowHeight)/approxRowHeight))
-	lastRow := min(rowCount, int((scrollY+viewH+approxRowHeight)/approxRowHeight)+1)
+	firstRow := max(0, int((scrollY-shelfRowHeight)/shelfRowHeight))
+	lastRow := min(rowCount, int((scrollY+viewH+shelfRowHeight)/shelfRowHeight)+1)
 	if firstRow > lastRow {
 		firstRow = lastRow
 	}
 	ui.Scroll(c).TrackScroll(&a.shelfScroll).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Children(func() {
 			if firstRow > 0 {
-				ui.Box(c).Height(float32(firstRow) * approxRowHeight)
+				ui.Box(c).Height(float32(firstRow) * shelfRowHeight)
 			}
 			for row := firstRow; row < lastRow; row++ {
 				start := row * perRow
 				end := min(start+perRow, len(projects))
-				ui.Row(c).Key(fmt.Sprintf("shelf-row-%d", row)).FillWidth().Padding(0, 0, Space5, 0).Gap(Space5).AlignItems(ui.Start).Children(func() {
+				ui.Row(c).Key(fmt.Sprintf("shelf-row-%d", row)).FillWidth().Padding(0, 0, shelfRowGap, 0).Gap(Space5).AlignItems(ui.Start).Children(func() {
 					for _, project := range projects[start:end] {
 						a.libraryCard(c, project)
 					}
 				})
 			}
 			if lastRow < rowCount {
-				ui.Box(c).Height(float32(rowCount-lastRow) * approxRowHeight)
+				ui.Box(c).Height(float32(rowCount-lastRow) * shelfRowHeight)
 			}
 		})
 	})
@@ -159,9 +149,16 @@ func (a *App) shelfGrid(c *ui.Context, projects []models.Project) {
 // shape a shelf has on paper, so a library of one book reads as a shelf rather
 // than as a page with a hole in it.
 const (
-	shelfCardWidth   float32 = 168
-	shelfCoverWidth  float32 = 144
-	shelfCoverHeight float32 = 192
+	shelfCardWidth        float32 = 168
+	shelfCoverWidth       float32 = 144
+	shelfCoverHeight      float32 = 192
+	shelfCoverThumbWidth  float32 = 48
+	shelfCoverThumbHeight float32 = 62
+	shelfCaptionHeight    float32 = 17
+	// Card = 2*Space2 padding + cover + gap + caption; each grid row adds shelfRowGap.
+	shelfCardHeight = 2*Space2 + shelfCoverHeight + Space2 + shelfCaptionHeight
+	shelfRowGap     = Space5
+	shelfRowHeight  = shelfCardHeight + shelfRowGap
 )
 
 func (a *App) libraryContextMenu(target ui.Element, project models.Project) {
@@ -172,7 +169,7 @@ func (a *App) libraryContextMenu(target ui.Element, project models.Project) {
 			}
 			m.Separator()
 			if m.Item("永久删除").Danger().Chosen() {
-				a.DeleteProjectForever(project)
+				a.confirmDeleteProject(project)
 			}
 			return
 		}
@@ -231,18 +228,15 @@ func filterShelfProjects(projects []models.Project, query string) []models.Proje
 func (a *App) shelfHeroCard(c *ui.Context, project models.Project, p palette) {
 	hero := kit.ApplySurfaceBevel(ui.Row(c).FillWidth().Shrink(0).Padding(Space6).Gap(Space6).
 		Radius(RadiusSheet).Background(p.Sheet).
-		AlignItems(ui.Center), p, c.Theme().Dark)
-	if !c.Theme().Dark {
-		_, _, shadow := elevation(p, 1)
-		hero.Shadow(0, 4, 18, 0, shadow.Alpha(0.55))
-	}
+		AlignItems(ui.Center), p)
+	hero = kit.ElevateCard(hero, p, c.Theme().Dark)
 	hero.Children(func() {
 		a.bookCover(c, project, 84, 116)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(Space2).Children(func() {
 			ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "最近在写").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.Accent).MaxLines(1)
 				ui.Text(c, "·").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
-				ui.Text(c, cardMeta(project)).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+				ui.Text(c, shelfSubtitle(project)).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
 			})
 			ui.Text(c, project.Title).Font(a.uiFontFamily()).FontSize(pageTitleSize(c)).
 				LineHeight(TypeTitleLine).FontWeight(600).TextColor(p.Ink).MaxLines(1)
@@ -291,7 +285,7 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 			})
 			ui.Column(c).Width(shelfCoverWidth).Gap(Space1).Children(func() {
 				// The title is printed on the cover, so only the size and date sit here.
-				ui.Text(c, cardMeta(project)).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
+				ui.Text(c, shelfSubtitle(project)).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
 					TextColor(p.InkTertiary).MaxLines(1).FontFeatures("tnum")
 			})
 		})
@@ -301,71 +295,50 @@ func (a *App) libraryCard(c *ui.Context, project models.Project) {
 	}
 }
 
-// cardMeta is the line under a shelf title: the book's size and when it changed.
-func cardMeta(project models.Project) string {
-	count := 0
-	if project.BodyCharacterCount != nil {
-		count = *project.BodyCharacterCount
-	}
-	return fmt.Sprintf("%s 字 · %s", formatCount(count), project.UpdatedAt.Format("01-02 15:04"))
-}
-
 func (a *App) trashGrid(c *ui.Context, projects []models.Project) {
-	theme := c.Theme()
+	p := deskPalette(c.Theme())
 	if len(projects) == 0 {
-		ui.Column(c).FillWidth().Padding(56, Space6).Gap(Space3).Children(func() {
-			ui.Text(c, "回收站是空的").FontSize(TypeSubtitleSize).FontWeight(600)
-			ui.Text(c, "被移入回收站的书会留在这里。").FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+		cardMaterial(c).FillWidth().Children(func() {
+			emptyState(c, iconTrash, "回收站是空的", "被移入回收站的书会留在这里。", "", nil)
 		})
 		return
 	}
 	ui.Column(c).FillWidth().Gap(Space2).Children(func() {
 		for _, project := range projects {
-			p := deskPalette(theme)
 			row := ui.Row(c).FillWidth().Padding(Space3, Space4).Gap(Space4).Radius(RadiusControl).
 				Background(p.Sheet).Border(1, p.Rule).AlignItems(ui.Center).Transition(motionPress)
 			if row.Hovered() {
 				row.Background(p.Hover).BorderColor(p.Edge)
 			}
 			row.Children(func() {
-				a.bookCover(c, project, 48, 62)
+				a.bookCover(c, project, shelfCoverThumbWidth, shelfCoverThumbHeight)
 				ui.Column(c).Grow(1).Gap(3).Children(func() {
 					ui.Text(c, project.Title).FontSize(TypeUISize).FontWeight(600)
-					ui.Text(c, shelfSubtitle(project)).FontSize(TypeCaptionSize).TextColor(theme.TextMuted)
+					ui.Text(c, shelfSubtitle(project)).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 				})
 				if textAction(c, "恢复").Clicked() {
 					a.RestoreProject(project)
 				}
 				if dangerAction(c, "彻底删除").Clicked() {
-					a.confirmDelete("彻底删除「"+project.Title+"」？", func() {
-						a.DeleteProjectForever(project)
-					})
+					a.confirmDeleteProject(project)
 				}
 			})
 		}
 	})
 }
 
+func (a *App) confirmDeleteProject(project models.Project) {
+	a.confirmDelete("彻底删除「"+project.Title+"」？", func() {
+		a.DeleteProjectForever(project)
+	})
+}
+
 func (a *App) libraryEmpty(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	ui.Column(c).FillWidth().Padding(Space12, 0).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Gap(Space1).Children(func() {
-			for range 3 {
-				ui.Box(c).Width(34).Height(58).Radius(RadiusTight).
-					Background(p.Sheet.Alpha(0.62)).Border(1, p.Rule)
-			}
-		})
-		ui.Text(c, "还没有书项目").FontSize(TypeSubtitleSize).LineHeight(TypeSubtitleLine).FontWeight(600)
-		ui.Text(c, "新建一本，或导入已有的书项目存档。").FontSize(TypeSmallSize).
-			LineHeight(TypeSmallLine).TextColor(p.InkMuted)
-		ui.Row(c).Gap(Space2).Padding(Space2, 0, 0, 0).Children(func() {
-			if primaryButton(c, "新建书项目").Clicked() {
+	cardMaterial(c).FillWidth().Children(func() {
+		emptyState(c, iconBookShelf, "还没有书项目",
+			"新建一本，或导入已有的书项目存档。", "新建书项目", func() {
 				a.NewProject("")
-			}
-			if secondaryButton(c, "导入存档").Clicked() {
-				a.ImportArchive()
-			}
-		})
+			})
 	})
 }
 
@@ -373,9 +346,9 @@ func (a *App) libraryEmpty(c *ui.Context) {
 // one, otherwise the gradient with one default book mark and the title under it.
 // Tiles under 64 DIP are too small for text and carry the mark alone.
 func (a *App) bookCover(c *ui.Context, project models.Project, width, height float32) {
-	radius := float32(10)
+	radius := RadiusControl
 	if width < 64 {
-		radius = 6
+		radius = RadiusTight
 	}
 	if project.CoverImagePayload != nil {
 		if source := a.coverImage(*project.CoverImagePayload); source != nil {
@@ -395,16 +368,7 @@ func (a *App) bookCover(c *ui.Context, project models.Project, width, height flo
 				{Color: bottom, At: 1},
 			},
 		}).
-		BorderWidth(1).
-		BorderLinearGradient(ui.LinearGradient{
-			Angle: 180,
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: ink.Alpha(0.22), At: 0},
-				{Color: edge, At: 0.5},
-				{Color: edge.Mix(p.Shell, 0.4), At: 1},
-			},
-		}).
+		Border(1, edge).
 		Clip()
 	cover.Children(func() {
 		if width >= 64 {
@@ -433,10 +397,6 @@ func (a *App) bookCover(c *ui.Context, project models.Project, width, height flo
 				FontWeight(600).TextColor(ink).TextAlign(ui.Center).MaxLines(3).FillWidth()
 		})
 	})
-}
-
-func (a *App) libraryWidth(c *ui.Context) float32 {
-	return a.contentWidth(c)
 }
 
 func (a *App) projectIDs() []string {
