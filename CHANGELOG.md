@@ -1,0 +1,158 @@
+# Changelog
+
+All notable changes to Frthink Desktop are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): a patch for a
+compatible fix, a minor version for a compatible feature, and a major version
+only when the `.frthink` envelope, the JSON field names, or the prompt text
+change in a way an older client cannot read.
+
+Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
+
+## [0.5.55] 2026 年 12 月 19 日
+
+### Added
+
+- **Body Split Editor & Paged Manuscript Window**: Wide windows open the real manuscript editor beside the conversation, sharing the draft buffer, chapter styling, selection, and autosave; its title and close action sit in the unified top bar. Large books load only the tail page window, with a banner showing the total character count and actions to load the previous page or the whole manuscript.
+- **Continuation Anchor Marker**: A saved continuation anchor is marked in the manuscript editor by an 18 DIP `Accent` four-point spark in the right page inset, level with the anchored row and clear of prose glyphs.
+- **Built-in Updater**: Settings checks signed `update-<os>-<arch>.json` manifests through configurable GitHub mirrors with direct fallback, reports 「已是最新版本」 when no update is published, and displays download and install progress.
+- **Usage & Generation Dashboard**: The storage and usage settings page now renders per-model token charts, cache hit rates, and generation timings with shared palette tokens; agent profiles, skill bindings, and world settings expose their full editable fields.
+
+### Changed
+
+- **Dark Mode & Theme Palette**: Rebuilt all six dark themes on low-saturation charcoal/ink substrates to restore the `Shell < Field < Paper < Sheet` hierarchy with theme-tinted rules, subdued top rim speculars, refined accents, dark-surface `p.Sheet` toasts, and dynamic `light-dark(...)` window startup background synced to the active theme.
+- **MyGo Surface & Cover Craft**: Unified raised cards, popovers, dropdowns, reader chapter drawer, model pill, and composer well on `kit.ApplySurfaceBevel` (`Oklab` directional `BorderLinearGradient`); upgraded book covers to rounded rectangles with a bespoke `iconCoverBook`, collision-free `CoverHue` spacing, `Oklab` multi-stop gradients, and an upper-left `RadialGradient` paper sheen; added `kit.ApplyTopScrollFade` to the writer transcript.
+- **Writer Alignment & Typography Defaults**: Anchored `chatRail` as an overlay on the right edge so the transcript and widened composer share one exact centerline and left text edge; tightened user bubble padding (`8/12` DIP) with one-step smaller typography than assistant prose, removed the assistant left rule/spark icon, fixed adjacent chevrons on collapsed thinking triggers, and moved the expanded reasoning panel below the reply body; updated default typography to `15 pt / 1.5 / 12 pt` and unified paragraph gap sliders to `0–24` step `2`.
+- **Unified Workbench Chrome & Typography**: Writer, Reader, Translation, Shelf, World and Universe share the 44 DIP `workbenchTopBar` / `workbenchHeading`, `Space6` left edge and one title baseline; their toolbars, buttons, and reading/translation/manuscript typography now follow one scale, including shared chapter titles and first-line indent. Shared `kit.Switch`, `kit.Checkbox`, `kit.Slider`, bevel cards and overlay surfaces replace per-page variants.
+- **Backup, Archive & Shared Sources**: Full backup import, archive import, settings writes and shared-source edits are transactional: failed writes roll back memory and disk, archive import restores touched files and removes empty project directories, and deletion tombstones merge by newest timestamp.
+- **Refactoring**: Consolidated sidebar/settings active selection pills (`railSelectionPill`), theme selection handler (`selectThemeName`), shared `typographySliders`, and removed obsolete six-tint cover constants and helpers; split large files into `design_chrome.go`, `design_surface.go`, `topbar.go`, `updater.go`, `settings_usage_chart.go`, `settings_clone.go`, `agents_settings.go` and `world_sections_settings.go`, and extracted `kit/boolean.go` and `kit/slider.go`; added `ui.NewTester` layout tests for user bubble leading/gap, transcript/composer centerline alignment, workbench headers and the continuation anchor.
+
+### Fixed
+
+- **User Bubble Spacing**: Fixed the accidental `-1` subtraction on `writerProseLineHeight()` (multiplier) and added `splitUserBubbleParagraphs` so single-newline instructions carry paragraph spacing.
+- **Windows File Sharing & Concurrency**: Added `readFileRetry` across `internal/core/store` to eliminate transient Windows sharing violations during concurrent atomic saves, and converted `Session.draftJournalSeq` to `atomic.Uint64`.
+- **Startup & Shared Sources**: The keyring cipher is installed before `app.New`, so encrypted settings and shared sources load instead of appearing empty and being overwritten by the next save.
+- **Paged Body Undo Safety**: Loading earlier pages resets the buffer structurally instead of pushing an undoable edit, and saves validate body-window invariants so Ctrl+Z cannot drop earlier pages.
+- **World, Rewrite & Reader Logic**: `[NO_ADDITIONS]` sentinels are scoped to their own world field; rewrite rejects selections whose manuscript version changed; reader progress counts UTF-16 units; missing `payload.json` returns an error instead of a blank project; loopback providers no longer require an API key.
+- **Updater & Settings**: 404 update manifests mean 「没有发布新版本」 rather than a network failure, mirrors fall back in order, and settings, corpus, and shared-source saves roll back on write failure.
+
+## [0.5.54] 2026 年 12 月 13 日
+
+### Added
+
+- **Reasoning Ladder**: Thinking strength covers `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. Each provider offers the efforts it documents: OpenAI `minimal` through `high`, DeepSeek `low` through `max`, Anthropic through `max`, Gemini 4 `low` through `xhigh`, OpenRouter the values its `/models` metadata publishes.
+- **OpenRouter Capability Discovery**: The client reads `reasoning.supported_efforts`, `default_effort`, `default_enabled`, `mandatory` and `supports_max_tokens` from `/models` once per provider and clamps the slider to the selected model's levels.
+- **Thinking Slider**: The segmented control is replaced by a discrete slider with one tick per supported level and the effort name at the right.
+- **Archive Test**: A full-backup test exports and re-imports `minimal`, `medium` and `xhigh`, pinning the `thinkingLevel` wire values the Android reader receives.
+
+### Changed
+
+- **OpenRouter Parameters**: Reasoning on sends `reasoning.effort`; off sends `reasoning.enabled: false`, the documented unified field, instead of the bare `reasoning_effort` alias.
+- **Vendor Fields**: DeepSeek keeps `thinking.type` plus `reasoning_effort`; Zhipu, Kimi and Moonshot switch with `thinking.type`; Qwen with `enable_thinking`; Gemini sends the documented `thinkingLevel`.
+- **Provider Safety**: A level carried over from another provider clamps to the nearest accepted one; a 4xx that rejects the effort or forbids disabling reasoning retries once without the field.
+- **Toolchain**: `Taskfile.yml`, `tools/quick.ps1`, `.golangci.yml` and `lefthook.yml` add `task quick`, `task check` and the pre-commit hook. Lint runs the default set plus `revive`, `misspell`, `modernize` and `gocritic`'s diagnostic tag; the findings are fixed across the tree.
+- **Settings Split**: Appearance and typography settings moved to `settings_display.go`, keeping every production file under 500 measured lines.
+- **Docs**: The historical UI redesign plan marks its thinking-strength control as superseded, and the installer payload README describes the gzip payload the build writes.
+
+### Fixed
+
+- **Storage, Archive & PC Core**: Added `unwrapEnvelope` for Android `v0.8.236` backup envelopes alongside plain JSON, preserved missing backup fields and remapped translation/branch/active IDs on import, serialized tombstone updates, fixed `SaveBodyWindow` atomicity and `CopyBody` stale page cleanup, preserved full remote text on body-sync conflicts, and hardened PC Core locks, payload size limits, idempotency, and shutdown.
+- **Models, LLM & Prompts**: Fixed `ClampThinkingLevel` for mandatory-thinking models, mapped all `ThinkingLevel` values in Responses API, expanded `rejectsReasoning` to `thinking`/`enable_thinking`, added `Anthropic.CompleteTurn` thinking retry, checked stream read/cancel errors, bounded `geminiCacheRegistry`, aligned `PromptBlock.Key` with `SourceIDs()`, and made `prompts.Render` single-pass.
+- **App Lifecycle, Concurrency & UI**: Prevented `loadCipher` from overwriting an unreadable keyring, started PC Core after `SetWindow`, fixed `filedialog` relative subpaths, deep-copied `takeSnapshot()`, serialized `writeSave`/`SaveDraftJournal`, stopped timers and background tasks cleanly on close/switch, aborted paged conflict overwrite on `LoadBody` error, called `ensureCredentialProfiles()` on `addProviderKind`, fixed single-level thinking row rendering, keyed archive project selector by ID, removed delete-confirmation index races, and added `scheduleSettingsSave()` to missing controls.
+
+## [0.5.53] 2026 年 12 月 12 日
+
+### Added
+
+- **Deletion Tombstone Propagation**: Full backups now carry `projectDeletionTombstones`; import merges them by newest `markedAt`, removes local books whose delete is newer than the last edit, keeps locally edited books and clears their stale tombstone, and skips tombstoned books from the archive. PC Core exposes `GET/POST /v1/tombstones` for paired clients.
+- **Agent Task Timeline**: `AgentTaskUi` now carries an id, an event sequence and an ordered, capped `AgentTaskEvent` list. Generation start, phase changes and terminal states append events; the writer strip expands into a step timeline.
+- **PC Core Distillation Backend**: Selecting the local PC Core backend now creates a source and job over HTTP, polls progress and fetches the verified patch. A stopped server or a failed job falls back to the in-process online path; stopping the poll cancels the server job through `POST /v1/distillation/jobs/{id}/cancel`.
+- **Shared Source Creation**: The world page offers 新建共享资料, which creates and links a shared source without leaving the book.
+
+### Fixed
+
+- **Reply Menu Close**: The 回复操作 menu now closes on a second trigger, a chosen item, Escape and an outside press. MyGo closes the menu inside `Popup`; the app copies the closed state back only after it returns.
+- **Settings Rail**: The six sections switch in place under `/settings`, keeping the rail mounted, focus retained and deep links working. The active pill is `IgnoreInput(true)`, so it no longer swallows clicks during its 280 ms match animation.
+- **File Picker**: A double click on a file reports an accepted path instead of only writing the display name.
+- **Character Ingest**: Writes ask for world approval, completed turns from a closed session are dropped, cards merge by name or alias, omitted fields stay unchanged and custom entries merge by title.
+- **Shared Sources**: Edits advance `ImportedAt`, a timestamp tie keeps the local copy, and export naming stops on any `os.Stat` error instead of looping.
+- **Universe Header Overflow**: The three capsule actions on 宇宙资料 collapse into one 新建资料 menu, so the index header fits the 286 DIP pane and a narrow window without running past the card edge.
+- **Page Navigation**: A pushed page slides in from the right, a popped page from the left, 40 DIP over a 350 ms critically damped spring; a top-level section switch replaces the page at once. Only the arriving page animates, so no two layouts are ever drawn on top of each other and nothing flashes. The Router's own Back/Forward keys and mouse buttons keep the same directions: the Router's page element hears the key first, and a change it makes while building is re-keyed and slides in the same frame. Settings sections switch in place with the same policy.
+- **Dialog Entrance**: Dialogs used to appear at once because MyGo builds a new overlay subtree in one frame and never runs a transition declared inside its panel. `kit.Dialog` now applies the `springSheet` fade to the backdrop of every dialog, and all seven modal hosts (palette, file picker, confirm, book info, shared source, character group, character library) plus the setup program's picker use it.
+- **Toast Stack**: The stack keeps a stable container so its first toast enters and its last exits, and an identical message refreshes in place instead of replaying its entrance.
+- **Book Switch**: Opening the first book from the shelf pushes the writer; opening another while one is open switches in place instead of sliding as a deeper page. The palette's prompt review and shared skills entries now push like their in-page entry points.
+- **Scroll Masks**: Removed the edge gradient mask from every scroll container. It faded the first row even at rest, cutting card titles on the skills, settings and world pages; scrolling content now clips at the container edge. The now-identity `scrollFade` wrapper and its stale comments are gone.
+- **Archives**: Full backup export is restored; project and full archives export readable JSON by default and keep the `.frthink` envelope for iOS and Android; import accepts both.
+- **Anthropic Protocol**: Requests use API version `2026-10-21`, adaptive thinking with `display: summarized`, `output_config.effort` and no `temperature`; a rejected thinking shape retries once without it.
+- **Network and Usage**: Streaming requests no longer carry a 15 minute total timeout, timeouts are distinct from cancellation, non-streaming replies are read with a 32 MiB cap and a checked read error, tool calls report usage, GPT-5 and GPT-6 series use `max_completion_tokens`, DeepSeek streams usage, Gemini schemas drop unsupported fields and cache failures, and a length-truncated reply raises a toast.
+
+### Changed
+
+- **Motion Ledger**: The installer wizard now reuses `kit.MotionPress` / `kit.MotionHover` / `kit.MotionSurface` instead of carrying a second set of springs; the chat rail capsule is the named `railAnchorMotion`; the shelf and trash body, the sidebar content swap and every tab use `motionTabSwap`; the unused `springRoute` token is gone. The reader cache is released on `springPage`'s settle time through one guarded method, replacing the nested duplicate branches in `mainContent`. The release script builds the MyGo CLI from the module graph instead of a removed `third_party/mygo` path.
+- **Shared Control Surface**: Agent and skill fields use `kit.TextInput` / `kit.TextArea`, the model search uses `kit.SearchField`, and the file picker uses `kit.CompactTextInput`; the picker's local button wrappers were removed. The unused `App.sidebarWidth` field is gone and the rail uses one width constant.
+- **Structure**: `settings_providers.go` is split into UI and actions; the settings page into state, chrome and appearance; the writing page into behavior and corpus; the file dialog into state and view; the installer into state and view; the PC Core server into `server.go`, `server_jobs.go` and `server_sync.go`; the distillation patch builder into `pccore_patch.go`. Every production file is now under 500 lines. Text imports share a size guarded reader, JSON replies share one fence and balanced-object scanner, and distillation merging reuses the world helpers.
+- **Dead Control**: The desktop appearance page no longer shows 界面动画帧率; MyGo has no global frame-rate cap, and the backup fields remain for cross-client parity.
+- **Docs**: `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/DESIGN.md`, `docs/STATUS.md`, `PLAN.md` and the Artideck quickstart were refreshed; the motion table, palette examples, rail width and the stale `TestDesignPreview` reference were corrected. A final pass removed stale claims and prose connectors from every local Markdown file.
+
+## [0.5.52] 2026 年 12 月 6 日
+
+### Added
+
+- **Shared UI Kit (`internal/kit`) & Stacked Toasts**: Extracted shared native MyGo controls (`Button`, `TextInput`, `CompactTextInput`, `TextArea`, `SearchField`, `HairlineRule`, `KbdChip`, `StatusPill`, `CardMaterial`, `ModalShell`) reused across `internal/app` and `internal/filedialog`; upgraded `App.Toast` to a 3-item dismissible stack with `ui.NewTester` coverage (`TestToastStackingAndDismiss`, `TestPaletteSubmit`, `TestWorldEventsAndEntries`, `TestNarrowSkillsAndRules`, `TestManuscriptCrumb`, `TestWorldDialogsAndBuildPage`).
+- **UI Research & Redesign Docs**: Added `docs/UI_DESIGN_REFERENCES.md` and `docs/UI_REDESIGN_PLAN.md`.
+
+### Changed
+
+- **Type Scale & Surface Consistency**: Aligned `TypeSubtitleSize` (`20`) and `TypeHeadingSize` (`16`) with `type_scale_test.go`, replaced hardcoded radii/dividers/raw inputs across Shelf, Writer, Reader, World, Universe, Skills, Settings, and FileDialog with `internal/kit`, matched `main.go` startup background to the default `editorial` theme, and removed stale `Ctrl+Shift+B` shortcut documentation.
+
+### Fixed
+
+- **Navigation, Popovers & Form Drafts**: Fixed async `OpenProject` overwriting `/read/{id}` routes (`openProjectTo`), cleared `chatSelection` and `rewriteOpen`/`rewriteRun` when switching books or losing selection, added `/manuscript/` to `windowCrumb`, added `a.Invalidate()` on async cover decode, keyed virtualized `shelfGrid` cards and `palette` rows, added `.AutoFocus()` on command palette search, fixed `universeRow` status text parity, fixed `filedialog` image preview truncation past 8 KiB, added `Rim` to fallback `Light()`/`Dark()` palettes, preserved live typing drafts for corpus tags (`tagDrafts`) and local source ranges (`rangeDrafts`), keyed `rulesProjectRow` by project ID, and fixed narrow-mode scrolling and index heights in `skillsWorkspace` / `worldIndexPane`.
+- **Installer, MyGo & Layout Polish**: Upgraded `github.com/egoist/mygo` to `v0.11.2-0.20261204000232-e577a4d76f94`; replaced `reg.exe` subprocesses with in-process Win32 `advapi32` registry APIs and added `InstallLocation` memory; added async native Windows folder browsing (`SHBrowseForFolderW`), `StatusRunning` frame invalidation, and clean `win.Close()` / `mygo.App.Quit()` exit; enlarged installer window to `720×560`; narrowed wide sidebar to `216 DIP` with balanced `16 DIP` outer padding; matched manuscript width to Reader and added `去首行缩进` action; compacted `readerMorePanel` and `replyMenuButton`; moved `重型蒸馏` to World Overview; kept build outputs in `dist/windows-amd64/`.
+
+## [0.5.51] 2026 年 12 月 6 日
+
+### Fixed & Changed
+
+- **Android `v0.8.236` PC Core Parity & Concurrency Fixes**: Aligned `/v1/distillation/*` and `/v1/body-sync/*` wire formats (`OnlineDistillationCheckpoint`, `BodyConflictBranch`, deletion tombstones), fixed `Stop()`/`Send()` `streamRun` generation race, `failStream` `AgentTask.Status`, `trimHistoryToBudget`, `applySave` version guards, and deferred PC Core start until `st.Cipher` is ready.
+- **Studio-Desk Motion & Hygiene**: Replaced `route_motion.go` with native `ui.Router` `TransitionMatch` with the critically damped `springRoute`, fixed active sidebar highlight pill `ZIndex`, and removed version/device phrasing from symbol and test names.
+
+## [0.5.50] 2026 年 12 月 6 日
+
+### Added & Changed
+
+- **Multi-Protocol AI Providers**: Locked the 5 built-in providers against deletion while allowing custom providers to be removed; enabled OpenAI Responses (`/responses`) and Anthropic Messages (`/anthropic/v1/messages`) across DeepSeek, Command Code, and OpenDesign with unified HTTP request construction.
+- **Fluid Spring Motion & Navigation**: Tuned app-wide spring motion (`260 至 460 ms`), unified `goBack` navigation across all pages, clamped body/reader font bounds to `12 至 20 pt`, unified Writer typography, and upgraded installer payload compression to gzip level 9.
+
+## [0.5.49] 2026 年 12 月 6 日
+
+### Added & Changed
+
+- **Font Separation & Reader Controls**: Separated `UIFont` (`界面字体`) from `ReaderFont` (`阅读字体`) and added independent Reader display controls (`ReaderDisplayFontSize`, `ReaderDisplayLineHeight`, `ReaderDisplayParagraphGap`).
+- **Studio-Desk Shell & Six Themes**: Unified `shellBackground`, redesigned 6 light/dark theme families (`editorial` default with System/Light/Dark 3-in-1 cycling), redrew 28 SVG icons at `1.4 pt`, and added World Markdown preview/edit toggle.
+- **Memory & Conversation Summary**: Replaced whole-text `[]rune` allocations in `CodePointTail` and UTF-16 helpers with zero-alloc slicing, gated `IncrementalDraftJournal` by editor version, added `对话总结` (80%/90%/95% auto-summary), `长期规则摘要`, and `autoSceneContextPruning`.
+
+## [0.5.48] 2026 年 12 月 3 日
+
+- Added cross-book `CharacterLibrary` management, 14-segment prompt integration inspector, 4-choice Reader font picker (`系统默认`, `霞鹜文楷`, `宋体`, `黑体`), simplified Reader/Translation toolbars, and hid transient Windows console windows in the installer.
+
+## [0.5.47] 2026 年 12 月 3 日
+
+- Added PC Core HTTP server (`internal/core/pccore`) for LAN/Tailscale heavy distillation and body sync, `AgentProfile` / `SkillProfile` management with approval gates, `internal/core/diagnostics` ring-buffered event export, `IncrementalDraftJournal` recovery, and KV Cache hit-rate telemetry.
+
+## [0.5.46] 2026 年 12 月 1 日
+
+- Redesigned Writer into a flat writing conversation with compact 20 pt header, `Field` user bubbles, unboxed left-aligned assistant prose, reserved hover/focus action footer, and streamlined token diagnostics.
+
+## [0.5.1] 至 [0.5.45] 2026 年 11 月 30 日至 2026 年 12 月 1 日
+
+- **Writer, Reader & World Polish**: Built `chatRail` anchor jumping, multi-select & withdraw/rollback, inline selection rewrite, prompt review (`/prompts/{id}`), translation workspace (`/translate/{id}`), corpus library & AI extraction, chat shortcuts, and local reference documents (`.txt`/`.md` with encoding detection and range slicing).
+- **Theming & Native Controls**: Built the in-window `ui.Modal` file picker (`internal/filedialog`) with Win32 native dialog priority, `SelectField[T]`, `Confirm` modal, `PopoverMenus`, and fluid title sizing.
+
+## [0.4.0] 至 [0.5.0] 2026 年 11 月 29 日至 2026 年 11 月 30 日
+
+- Established the Studio Desk design system (`internal/design`), single-row shelf/writer/reader layout, 64 DIP narrow icon rail, `12 至 28 pt` type scale, and `ui.NewTester` headless UI regression suite.
+
+## [0.1.0] 至 [0.3.0] 2026 年 11 月 29 日至 2026 年 11 月 30 日
+
+- Initial Go and MyGo desktop port: AES-256-GCM encrypted `payload.json` & paged manuscript storage (`internal/core/store`), `.frthink` archive import/export (`internal/core/archive`), verbatim 14-slot prompt library (`internal/core/prompts`), OpenAI/Anthropic/Gemini LLM clients (`internal/core/llm`), Shelf, Writer, Reader, World, Universe, Settings, and Windows per-user setup wizard (`cmd/installer`).
