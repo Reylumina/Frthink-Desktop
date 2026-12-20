@@ -1,9 +1,6 @@
 package archive
 
 import (
-	"bytes"
-	"compress/gzip"
-	"encoding/base64"
 	"encoding/json"
 	"os"
 	"strings"
@@ -11,30 +8,6 @@ import (
 
 	"frthink/internal/core/models"
 )
-
-func wrapTestEnvelope(t *testing.T, format string, plain []byte) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(plain); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	env := Envelope{
-		Format:      format,
-		Version:     EnvelopeVersion,
-		Compression: CompressionName,
-		CreatedAt:   models.Now().UnixMilli(),
-		Payload:     base64.StdEncoding.EncodeToString(buf.Bytes()),
-	}
-	out, err := json.Marshal(env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
 
 func sampleProject(t *testing.T) (models.Project, models.ProjectPayload, []models.UniverseEntry) {
 	t.Helper()
@@ -162,41 +135,6 @@ func TestParseRejectsBrokenJSON(t *testing.T) {
 	}
 	if _, err := Parse([]byte(`{"formatVersion":-1,"projects":[]}`)); err == nil {
 		t.Fatal("a negative payload version was accepted")
-	}
-}
-
-func TestFrthinkEnvelopeRoundTripAndErrors(t *testing.T) {
-	project, payload, universe := sampleProject(t)
-	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")
-	plain, err := ExportProjectJSON(project, payload, universe, "Hello.", []models.TranslationSegment{translation}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, format := range []string{ProjectFormat, ProjectsFormat} {
-		envData := wrapTestEnvelope(t, format, plain)
-		backups, err := Parse(envData)
-		if err != nil {
-			t.Fatalf("Parse(.frthink %s) failed: %v", format, err)
-		}
-		if len(backups) != 1 || backups[0].Project.Title != project.Title {
-			t.Fatalf("backups = %+v", backups)
-		}
-		if backups[0].Translations[0].Project != backups[0].Project.ID {
-			t.Fatalf("translation project = %q, want %q", backups[0].Translations[0].Project, backups[0].Project.ID)
-		}
-	}
-
-	badVersion, _ := json.Marshal(Envelope{Format: ProjectFormat, Version: 2, Compression: CompressionName, Payload: "e30="})
-	if _, err := Parse(badVersion); err == nil {
-		t.Fatal("expected unsupported envelope version error")
-	}
-	badComp, _ := json.Marshal(Envelope{Format: ProjectFormat, Version: 1, Compression: "zlib", Payload: "e30="})
-	if _, err := Parse(badComp); err == nil {
-		t.Fatal("expected unsupported compression error")
-	}
-	badFormat, _ := json.Marshal(Envelope{Format: "unknown", Version: 1, Compression: CompressionName, Payload: "e30="})
-	if _, err := Parse(badFormat); err == nil {
-		t.Fatal("expected unsupported format error")
 	}
 }
 

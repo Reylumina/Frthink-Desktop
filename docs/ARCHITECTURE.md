@@ -162,11 +162,8 @@ via `ExportProjectJSON` / `Parse` / `ReadFile`. Full backups add `settings`,
 `activeProjectId`, `corpusLibrary`, `projectDeletionTombstones`, and
 `sharedSources`.
 
-Full backups stream on both export (`WriteFullJSON`) and import
-(`PlanFullImport`, `FullBackupPlan.EachProject`, `EachSharedSource`). `.frthink`
-(`version = 1`, `compression = "gzip+base64"`) envelopes are detected
-key-order-independently and unwrapped via streaming `base64.NewDecoder` →
-`gzip.NewReader` → temporary file instead of full in-memory copies. Imports
+Full backups use JSON and stream on both export (`WriteFullJSON`) and import
+(`PlanFullImport`, `FullBackupPlan.EachProject`, `EachSharedSource`). Imports
 merge deletion tombstones and timestamps transactionally, page large imported
 manuscripts (`> 2 * BodyPageSize`), and roll back touched files (`body.pages/`,
 `shared-sources/*.bin`, settings) via streaming `io.Copy` and `WriteFileAtomic`

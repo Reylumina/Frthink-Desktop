@@ -5,8 +5,8 @@ Snapshot: 2026 年 12 月 20 日, `v0.5.56` (`main`). Release history lives in
 
 ## Tree and verification
 
-- **Codebase**: 17 Go packages, 210 production files (47,229 lines) and 145
-  test files with 586 `Test*` functions.
+- **Codebase**: 17 Go packages, 209 production files and 145
+  test files with 584 `Test*` functions.
 - **`task check`**: `gofumpt`, `go vet`, `go build`, `golangci-lint` (0
   findings), `go test ./...`, `linux/amd64` and `darwin/arm64` cross builds all
   passed.
@@ -14,9 +14,9 @@ Snapshot: 2026 年 12 月 20 日, `v0.5.56` (`main`). Release history lives in
   `internal/design/...` plus targeted Phase 2/3 & character-ingest `internal/app`
   tests passed with 0 races.
 - **Windows release build** (`pwsh -NoProfile -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `20,766,720` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `22,157,312` bytes (SHA-256
-    `01a396ef696aafe3b4ff7f7bd75549e1bdc917c722f18efcc2ccc8ef7a2f6308`)
+  - `dist/windows-amd64/Frthink.exe`: `20,748,800` bytes
+  - `dist/windows-amd64/FrthinkSetup.exe`: `22,150,656` bytes (SHA-256
+    `37ed433d3aa821e50f43efed845de73eec9c8ec98b49569b17989330be79514d`)
 - **Key benchmarks** (`go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)

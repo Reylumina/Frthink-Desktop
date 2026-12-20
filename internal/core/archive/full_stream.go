@@ -3,7 +3,6 @@ package archive
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,7 +30,6 @@ type fullProjectProbe struct {
 type FullBackupPlan struct {
 	Header              FullBackupHeader
 	path                string
-	removePath          bool
 	projectsOffset      int64
 	sharedSourcesOffset int64
 	newIDs              []string
@@ -40,8 +38,7 @@ type FullBackupPlan struct {
 }
 
 // PlanFullImport validates the archive header and indexes its books without
-// materializing any manuscript. Envelope archives are streamed to a temporary
-// plain JSON file first; Close removes that file.
+// materializing any manuscript.
 func PlanFullImport(path string) (*FullBackupPlan, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -50,19 +47,11 @@ func PlanFullImport(path string) (*FullBackupPlan, error) {
 	if info.Size() > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
-	resolved, temporary, err := resolveArchiveFile(path)
+	plan, err := planFullJSONFile(path)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := planFullJSONFile(resolved)
-	if err != nil {
-		if temporary {
-			_ = os.Remove(resolved)
-		}
-		return nil, err
-	}
-	plan.path = resolved
-	plan.removePath = temporary
+	plan.path = path
 	return plan, nil
 }
 
@@ -221,18 +210,9 @@ func (p *FullBackupPlan) KeptProjects() int {
 	return kept
 }
 
-// Close removes the temporary unwrapped file created for an envelope archive.
-// It is safe to call more than once and does nothing for plain JSON files.
+// Close releases plan resources. It is safe to call more than once.
 func (p *FullBackupPlan) Close() error {
-	if p == nil || !p.removePath {
-		return nil
-	}
-	p.removePath = false
-	err := os.Remove(p.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+	return nil
 }
 
 // EachProject seeks straight to the indexed projects array, decodes every kept
