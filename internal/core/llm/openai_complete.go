@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -31,7 +32,7 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 	req := request
 	req.Stream = false
 	var lastErr error
-	for range 3 {
+	for range 4 {
 		body, err := c.body(req)
 		if err != nil {
 			return nil, err
@@ -81,6 +82,8 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 // completePayload decodes one non-streaming reply, and reports the raw body so an
 // empty answer can be explained with what the server actually sent.
 func (c *OpenAI) completePayload(ctx context.Context, request Request) (*completionResponse, string, error) {
+	ctx, cancel := withNonStreamingTimeout(ctx)
+	defer cancel()
 	data, err := c.send(ctx, request)
 	if err != nil {
 		return nil, "", err
@@ -156,22 +159,17 @@ func finishReasonOf(response *completionResponse) string {
 
 // Complete returns one non-streaming reply with the think tags removed.
 func (c *OpenAI) Complete(ctx context.Context, request Request) (string, error) {
-	response, raw, err := c.completePayload(ctx, request)
+	turn, err := c.CompleteTurn(ctx, request)
 	if err != nil {
 		return "", err
 	}
-	if request.FailOnLength && strings.EqualFold(finishReasonOf(response), "length") {
-		return "", &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}
-	}
-	prose, reasoning, calls := turnOf(response, request)
-	c.reportUsage(request, response, prose, reasoning, calls)
-	if strings.TrimSpace(prose) == "" {
-		if all := strings.TrimSpace(reasoning); all != "" {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", len([]rune(all)))}
+	if strings.TrimSpace(turn.Text) == "" {
+		if all := strings.TrimSpace(turn.Reasoning); all != "" {
+			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
 		}
-		return "", &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
+		return "", &Error{Kind: ErrEmptyResponse, Detail: clip(turn.raw)}
 	}
-	return prose, nil
+	return turn.Text, nil
 }
 
 // CompleteTurn returns prose, reasoning and tool calls from one reply. A reply
@@ -188,38 +186,68 @@ func (c *OpenAI) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 	c.reportUsage(request, response, prose, reasoning, calls)
 	if strings.TrimSpace(prose) == "" && len(calls) == 0 {
 		if all := strings.TrimSpace(reasoning); all != "" {
-			return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", len([]rune(all)))}
+			return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
 		}
 		return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
 	}
-	return TurnResult{Text: prose, Reasoning: reasoning, Calls: calls}, nil
+	return TurnResult{Text: prose, Reasoning: reasoning, Calls: calls, raw: raw}, nil
+}
+
+func (c *OpenAI) completeToolCallPayload(ctx context.Context, request Request) (*completionResponse, string, error) {
+	response, raw, err := c.completePayload(ctx, request)
+	if err == nil {
+		return response, raw, nil
+	}
+	if apiErr, ok := errors.AsType[*Error](err); ok && apiErr.Kind == ErrHTTP && apiErr.Status == 400 &&
+		!request.OmitThinking &&
+		!request.ForceThinkingDisabledLiteral {
+		lower := strings.ToLower(apiErr.Body)
+		if strings.Contains(lower, "reasoning") && !strings.Contains(lower, "thinking") {
+			retry := request
+			retry.ForceThinkingDisabledLiteral = true
+			return c.completePayload(ctx, retry)
+		}
+	}
+	return nil, "", err
+}
+
+func canDisableThinkingRetry(request Request) bool {
+	if request.OmitThinking || request.ForceThinkingDisabledLiteral {
+		return false
+	}
+	return request.Thinking == nil || *request.Thinking
 }
 
 // CompleteToolCall returns the tool calls of one reply.
 func (c *OpenAI) CompleteToolCall(ctx context.Context, request Request) ([]models.LLMToolCall, error) {
-	response, raw, err := c.completePayload(ctx, request)
+	response, raw, err := c.completeToolCallPayload(ctx, request)
 	if err != nil {
-		var apiErr *Error
-		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && apiErr.Status == 400 &&
-			!request.OmitThinking &&
-			!request.ForceThinkingDisabledLiteral {
-			lower := strings.ToLower(apiErr.Body)
-			if strings.Contains(lower, "reasoning") && !strings.Contains(lower, "thinking") {
-				retry := request
-				retry.ForceThinkingDisabledLiteral = true
-				response, raw, err = c.completePayload(ctx, retry)
-			}
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	if request.FailOnLength && strings.EqualFold(finishReasonOf(response), "length") {
-		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}
+		return nil, err
 	}
 	prose, reasoning, calls := turnOf(response, request)
 	c.reportUsage(request, response, prose, reasoning, calls)
+	truncated := strings.EqualFold(finishReasonOf(response), "length")
+	if len(calls) == 0 && canDisableThinkingRetry(request) && (truncated || strings.TrimSpace(reasoning) != "") {
+		thinking := false
+		retry := request
+		retry.Thinking = &thinking
+		if retryResp, retryRaw, retryErr := c.completeToolCallPayload(ctx, retry); retryErr == nil {
+			response, raw = retryResp, retryRaw
+			prose, reasoning, calls = turnOf(response, retry)
+			c.reportUsage(retry, response, prose, reasoning, calls)
+			truncated = strings.EqualFold(finishReasonOf(response), "length")
+		}
+	}
+	if request.FailOnLength && truncated {
+		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}
+	}
 	if len(calls) == 0 {
+		if truncated {
+			return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=length（未返回 tool_calls）"}
+		}
+		if all := strings.TrimSpace(reasoning); all != "" {
+			return nil, &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），未返回 tool_calls。", utf8.RuneCountInString(all))}
+		}
 		return nil, &Error{Kind: ErrEmptyResponse, Detail: "未返回 tool_calls：" + clip(raw)}
 	}
 	return calls, nil

@@ -106,10 +106,10 @@ func (a *App) fileDialogView(c *ui.Context) {
 	result := a.fileDialog.dialog.View(c)
 	switch {
 	case result.Closed:
-		a.fileDialogOpen = false
+		a.clearFileDialog()
 	case result.Accepted:
 		accept := a.fileDialog.accept
-		a.fileDialogOpen = false
+		a.clearFileDialog()
 		if info, err := os.Stat(result.Path); err == nil && info.IsDir() {
 			a.lastFileDir = result.Path
 		} else {
@@ -120,4 +120,11 @@ func (a *App) fileDialogView(c *ui.Context) {
 		}
 		a.Invalidate()
 	}
+}
+
+// clearFileDialog drops the picker and its directory listing so a large
+// listing is not retained after the sheet closes.
+func (a *App) clearFileDialog() {
+	a.fileDialogOpen = false
+	a.fileDialog = fileDialogState{}
 }

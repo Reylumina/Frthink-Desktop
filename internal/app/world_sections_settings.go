@@ -54,7 +54,7 @@ func (a *App) worldSettingStatsRow(c *ui.Context, s *Session, p palette, enabled
 
 func (a *App) worldSettingActionsRow(c *ui.Context, s *Session) {
 	ui.Row(c).Gap(Space2).Wrap().AlignItems(ui.Center).Children(func() {
-		if !a.worldRefreshing {
+		if !a.worldTask.active() {
 			if primaryButton(c, "从正文提取设定").Clicked() {
 				a.startWorldRefresh(s)
 			}
@@ -85,12 +85,14 @@ func (a *App) worldSettingSourcesCard(c *ui.Context, s *Session, p palette) {
 			}
 		},
 	}, func() {
-		if len(s.Payload.LocalSourceDocuments) == 0 {
+		if len(s.Payload.LocalSourceDocuments) == 0 && len(a.sharedSources) == 0 {
 			emptyState(c, iconBookPages, "尚未挂载本地参考文档",
 				"导入 .txt 或 .md 大纲与设定，勾选后随世界书注入上下文。", "", nil)
 			return
 		}
-		a.worldSettingLocalSources(c, s, p)
+		if len(s.Payload.LocalSourceDocuments) > 0 {
+			a.worldSettingLocalSources(c, s, p)
+		}
 		a.worldSettingSharedSources(c, s, p)
 	})
 }

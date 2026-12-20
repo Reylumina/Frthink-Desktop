@@ -260,8 +260,18 @@ func TestPlanFullImportStreamsBooksWithRemappingAndMetadata(t *testing.T) {
 	if len(plan.Header.DeletionTombstones) != 1 || plan.Header.DeletionTombstones[0].ProjectID != removed.ID {
 		t.Fatalf("header tombstones = %+v", plan.Header.DeletionTombstones)
 	}
-	if len(plan.Header.SharedSources) != 1 || plan.Header.SharedSources[0].Content != "海雾。" {
-		t.Fatalf("header shared sources = %+v", plan.Header.SharedSources)
+	if plan.Header.SharedSourceCount != 1 {
+		t.Fatalf("header shared source count = %d, want 1", plan.Header.SharedSourceCount)
+	}
+	var streamedShared []models.LocalSourceDocument
+	if err := plan.EachSharedSource(func(doc models.LocalSourceDocument) error {
+		streamedShared = append(streamedShared, doc)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(streamedShared) != 1 || streamedShared[0].Content != "海雾。" {
+		t.Fatalf("streamed shared sources = %+v", streamedShared)
 	}
 	var got []Backup
 	if err := plan.EachProject(func(backup Backup) error {
@@ -312,6 +322,7 @@ func TestPlanFullImportFallsBackToEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = plan.Close() }()
 	var got []Backup
 	if err := plan.EachProject(func(backup Backup) error {
 		got = append(got, backup)

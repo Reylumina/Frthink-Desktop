@@ -34,6 +34,11 @@ func newTestApp(t *testing.T) *App {
 	// A pending autosave would write into the temporary directory while the test ends,
 	// which makes TempDir cleanup report "directory is not empty".
 	t.Cleanup(func() {
+		a.stopReaderCacheTimer()
+		if a.updateCheckTimer != nil {
+			a.updateCheckTimer.Stop()
+			a.updateCheckTimer = nil
+		}
 		if a.session != nil {
 			a.session.stopSaveTimer()
 			// An in-flight autosave can land after the test ends and make the
@@ -44,6 +49,9 @@ func newTestApp(t *testing.T) *App {
 			}
 		}
 		a.stopSettingsTimer()
+		if a.diagnostics != nil {
+			a.diagnostics.Close()
+		}
 	})
 	return a
 }
@@ -472,11 +480,11 @@ func TestWorldRefreshUsesProvider(t *testing.T) {
 
 	a.startWorldRefresh(a.session)
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && a.worldRefreshing {
+	for time.Now().Before(deadline) && a.worldTask.active() {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if requests.Load() == 0 || a.worldRefreshing {
-		t.Fatalf("requests=%d refreshing=%v", requests.Load(), a.worldRefreshing)
+	if requests.Load() == 0 || a.worldTask.active() {
+		t.Fatalf("requests=%d refreshing=%v", requests.Load(), a.worldTask.active())
 	}
 	cards := a.session.Payload.World.Characters
 	if len(cards) != 1 || cards[0].Name != "某人" || cards[0].Identity != "守夜人" ||
@@ -523,19 +531,19 @@ func TestWorldRefreshCanBeCancelled(t *testing.T) {
 		t.Fatalf("stop action missing; texts = %q", tt.Texts())
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !a.worldRefreshing {
+	for time.Now().Before(deadline) && !a.worldTask.active() {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !a.worldRefreshing {
+	if !a.worldTask.active() {
 		t.Fatal("refresh did not start")
 	}
 	started := time.Now()
 	a.cancelWorldRefresh()
 	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && a.worldRefreshing {
+	for time.Now().Before(deadline) && a.worldTask.active() {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if a.worldRefreshing {
+	if a.worldTask.active() {
 		t.Fatal("refresh did not stop")
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {

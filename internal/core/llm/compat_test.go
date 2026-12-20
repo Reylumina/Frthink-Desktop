@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"frthink/internal/core/models"
 )
@@ -261,9 +260,10 @@ func TestAnthropicCompleteTurnRetriesWithoutThinking(t *testing.T) {
 
 func TestGeminiCacheCancelDoesNotRecordFailureAndCapsSize(t *testing.T) {
 	geminiCacheRegistry.mu.Lock()
-	geminiCacheRegistry.items = make(map[string]string)
+	clear(geminiCacheRegistry.items)
 	geminiCacheRegistry.itemKeys = nil
-	geminiCacheRegistry.failures = make(map[string]time.Time)
+	clear(geminiCacheRegistry.expiries)
+	clear(geminiCacheRegistry.failures)
 	geminiCacheRegistry.mu.Unlock()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -299,5 +299,87 @@ func TestGeminiCacheCancelDoesNotRecordFailureAndCapsSize(t *testing.T) {
 	geminiCacheRegistry.mu.Unlock()
 	if !bounded {
 		t.Fatal("geminiCacheRegistry.failures exceeded cap")
+	}
+}
+
+func TestOpenAICompleteToolCallRetriesWithoutThinkingOnReasoningOnly(t *testing.T) {
+	var attempts int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		thinking, _ := body["thinking"].(map[string]any)
+		if thinking["type"] == "enabled" {
+			_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"still thinking..."}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"create_character_card","arguments":"{\"name\":\"林渊\"}"}}]}}]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	provider := models.NewProviderSetting(models.ProviderDeepSeek)
+	level := models.ThinkingHigh
+	provider.ThinkingLevel = &level
+	client := NewOpenAI(server.URL, "k", provider, nil)
+	req := NewRequest("deepseek-flash", []models.LLMMessage{models.UserMessage("hi")})
+	req.Tools = []models.LLMToolDefinition{{Name: "create_character_card", ParametersJSON: `{"type":"object"}`}}
+	req.ToolChoiceName = "create_character_card"
+	req.FailOnLength = true
+
+	calls, err := client.CompleteToolCall(context.Background(), req)
+	if err != nil {
+		t.Fatalf("CompleteToolCall error = %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
+	}
+	if len(calls) != 1 || calls[0].FunctionName != "create_character_card" {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+func TestOpenAICompleteToolCallReportsReasoningOnlyAndLengthErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		body      string
+		wantKind  ErrorKind
+		wantMatch string
+	}{
+		{
+			name:      "reasoning only without tool_calls",
+			body:      `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"","reasoning_content":"思考过程"}}]}`,
+			wantKind:  ErrEmptyResponse,
+			wantMatch: "仅返回思考内容（4 字），未返回 tool_calls。",
+		},
+		{
+			name:      "truncated without tool_calls",
+			body:      `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"思考过程"}}]}`,
+			wantKind:  ErrTruncated,
+			wantMatch: "finish_reason=length",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(server.Close)
+
+			provider := models.NewProviderSetting(models.ProviderDeepSeek)
+			client := NewOpenAI(server.URL, "k", provider, nil)
+			req := NewRequest("deepseek-flash", []models.LLMMessage{models.UserMessage("hi")})
+			off := false
+			req.Thinking = &off
+
+			_, err := client.CompleteToolCall(context.Background(), req)
+			apiErr, ok := errors.AsType[*Error](err)
+			if !ok {
+				t.Fatalf("err = %v, want *Error", err)
+			}
+			if apiErr.Kind != tc.wantKind || !strings.Contains(apiErr.Error(), tc.wantMatch) {
+				t.Fatalf("err = (%q, %q), want kind %q containing %q", apiErr.Kind, apiErr.Error(), tc.wantKind, tc.wantMatch)
+			}
+		})
 	}
 }

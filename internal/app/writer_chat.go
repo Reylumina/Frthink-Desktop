@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -359,7 +360,7 @@ func transcriptFillsPane(s *Session) bool {
 	const fillsAt = 900
 	runes := 0
 	for _, message := range s.Payload.Messages {
-		runes += len([]rune(message.Content()))
+		runes += utf8.RuneCountInString(message.Content())
 		if runes >= fillsAt {
 			return true
 		}

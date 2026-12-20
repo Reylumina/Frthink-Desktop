@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -118,5 +120,38 @@ func TestBodySyncLocksValidationAndMaxBody(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized body status = %d, want 413: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBodySyncSessionReadsPagedManuscriptBeforePayload(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := st.CreateProject("分页同步")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat("分页正文。", store.BodyPageSize) // more than two pages
+	if err := st.SaveBody(proj.ID, body, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(st.ProjectDir(proj.ID), "payload.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(st, nil, "test", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/body-sync/session?projectId="+proj.ID, nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("session status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var session models.BodySyncSession
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	if session.BaseText != body || session.LocalText != body {
+		t.Fatalf("session text length = %d / %d, want %d", len(session.BaseText), len(session.LocalText), len(body))
 	}
 }

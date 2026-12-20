@@ -87,3 +87,30 @@ func TestCoverHueKeepsShelfBooksApart(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverHuesMatchesSingleHelper(t *testing.T) {
+	ids := []string{
+		"e4f85ef4-1782-40ad-aa2d-ae66ff613b61",
+		"0a1b2c3d-1111-2222-3333-444455556666",
+		"ffeeddcc-9999-8888-7777-666655554444",
+		"12345678-aaaa-bbbb-cccc-ddddeeeeffff",
+		"duplicate-id",
+		"duplicate-id",
+	}
+	hues := CoverHues(ids)
+	if len(hues) != 5 {
+		t.Fatalf("CoverHues returned %d entries, want 5", len(hues))
+	}
+	for _, id := range ids {
+		want := CoverHue(id, []string{
+			"e4f85ef4-1782-40ad-aa2d-ae66ff613b61",
+			"0a1b2c3d-1111-2222-3333-444455556666",
+			"ffeeddcc-9999-8888-7777-666655554444",
+			"12345678-aaaa-bbbb-cccc-ddddeeeeffff",
+			"duplicate-id",
+		})
+		if got := hues[id]; got != want {
+			t.Fatalf("CoverHues[%q] = %v, want %v", id, got, want)
+		}
+	}
+}

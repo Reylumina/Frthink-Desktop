@@ -7,7 +7,6 @@
 package archive
 
 import (
-	"bytes"
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
@@ -113,11 +112,18 @@ func ReadFile(path string) ([]Backup, error) {
 	if info.Size() > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
-	data, err := os.ReadFile(path)
+	resolved, temporary, err := resolveArchiveFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data)
+	if temporary {
+		defer func() { _ = os.Remove(resolved) }()
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return nil, err
+	}
+	return parseProjectPlain(data)
 }
 
 // Parse decodes a JSON or .frthink envelope backup and maps each project into
@@ -131,6 +137,10 @@ func Parse(data []byte) ([]Backup, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseProjectPlain(plain)
+}
+
+func parseProjectPlain(plain []byte) ([]Backup, error) {
 	var probe struct {
 		Settings json.RawMessage `json:"settings"`
 	}
@@ -156,39 +166,23 @@ func Parse(data []byte) ([]Backup, error) {
 }
 
 func unwrapEnvelope(data []byte) ([]byte, error) {
-	var probe struct {
-		Format      string `json:"format"`
-		Compression string `json:"compression"`
-		Payload     string `json:"payload"`
-	}
-	if err := json.Unmarshal(data, &probe); err != nil || (probe.Format == "" && probe.Compression == "" && probe.Payload == "") {
+	var env Envelope
+	if err := json.Unmarshal(data, &env); err != nil ||
+		(env.Format == "" && env.Version == 0 && env.Compression == "" && env.Payload == "") {
 		return data, nil
 	}
-	var env Envelope
-	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, fmt.Errorf("存档信封无法解析：%w", err)
+	if err := validateEnvelope(env); err != nil {
+		return nil, err
 	}
-	if env.Version != EnvelopeVersion {
-		return nil, fmt.Errorf("不支持的存档版本：%d", env.Version)
-	}
-	if env.Compression != CompressionName {
-		return nil, fmt.Errorf("不支持的压缩方式：%s", env.Compression)
-	}
-	if env.Format != ProjectFormat && env.Format != ProjectsFormat && env.Format != FullFormat && !strings.HasSuffix(env.Format, "-backup") {
-		return nil, fmt.Errorf("不支持的存档类型：%s", env.Format)
-	}
-	compressed, err := base64.StdEncoding.DecodeString(env.Payload)
+	compressed := base64.NewDecoder(base64.StdEncoding, strings.NewReader(env.Payload))
+	reader, err := gzip.NewReader(compressed)
 	if err != nil {
-		return nil, fmt.Errorf("存档载荷不是有效的 base64：%w", err)
-	}
-	reader, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return nil, fmt.Errorf("存档载荷不是有效的 gzip：%w", err)
+		return nil, envelopeReadError(err)
 	}
 	defer func() { _ = reader.Close() }()
 	plain, err := io.ReadAll(io.LimitReader(reader, MaxBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("存档载荷解压失败：%w", err)
+		return nil, envelopeReadError(err)
 	}
 	if len(plain) > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")

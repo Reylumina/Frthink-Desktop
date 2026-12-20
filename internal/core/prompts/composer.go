@@ -257,15 +257,13 @@ func WritingPrefixMessages(a PromptAssembly, fewShotMessages []models.LLMMessage
 	blocks := WritingBlocks(a)
 	blocks = append(blocks, a.AppendedBlocks...)
 
-	userBlockKeys := map[string]bool{
-		"body:authoritative":       true,
-		"task:continuation-anchor": true,
-		"world:imitation-template": true,
-	}
 	isUserSide := func(block PromptBlock) bool {
+		switch block.Key {
+		case "body:authoritative", "task:continuation-anchor", "world:imitation-template":
+			return true
+		}
 		return block.Category == CategoryChatHistory ||
 			block.Category == CategoryAuthoritativeBody ||
-			userBlockKeys[block.Key] ||
 			block.Key == "summary:long-term" ||
 			strings.HasPrefix(block.Key, "summary:conversation:")
 	}

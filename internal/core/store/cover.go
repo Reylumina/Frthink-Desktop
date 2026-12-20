@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,10 @@ func (s *Store) migrateInlineProjectCover(dir string, project *models.Project) {
 	project.CoverImagePayload = nil
 	project.CoverImageExternal = true
 	if data, err := json.MarshalIndent(project, "", "  "); err == nil {
-		_ = writeAtomic(filepath.Join(dir, "project.json"), data)
+		_ = WriteFileAtomic(filepath.Join(dir, "project.json"), func(w io.Writer) error {
+			_, err := w.Write(data)
+			return err
+		})
 	}
 }
 

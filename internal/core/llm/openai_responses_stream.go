@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -26,20 +25,20 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 	req.Stream = true
 	var resp *http.Response
 	var lastErr error
-	for range 3 {
+	for range 4 {
 		body, err := req.ResponsesJSONBody(c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), c.provider.EffectiveReasoningOffStyle())
 		if err != nil {
-			events <- Event{Type: EventError, Err: err}
+			sendEvent(ctx, events, Event{Type: EventError, Err: err})
 			return
 		}
 		httpReq, err := c.makeRequest(ctx, "/responses", body, "text/event-stream", req.AttemptID)
 		if err != nil {
-			events <- Event{Type: EventError, Err: err}
+			sendEvent(ctx, events, Event{Type: EventError, Err: err})
 			return
 		}
 		resp, err = c.httpClient.Do(httpReq)
 		if err != nil {
-			events <- Event{Type: EventError, Err: normalizeError(err)}
+			sendEvent(ctx, events, Event{Type: EventError, Err: normalizeError(err)})
 			return
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -51,18 +50,19 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 		text := string(errBody)
 		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
 		if !retryResponsesRequest(&req, resp.StatusCode, text) {
-			events <- Event{Type: EventError, Err: lastErr}
+			sendEvent(ctx, events, Event{Type: EventError, Err: lastErr})
 			return
 		}
 	}
 	if lastErr != nil {
-		events <- Event{Type: EventError, Err: lastErr}
+		sendEvent(ctx, events, Event{Type: EventError, Err: lastErr})
 		return
 	}
 	c.consumeStream(ctx, resp.Body, req, events)
 }
 
 type responsesStreamState struct {
+	ctx         context.Context
 	splitter    *ThinkSplitter
 	emitted     bool
 	finish      string
@@ -85,39 +85,27 @@ type responsesToolEntry struct {
 func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser, req Request, events chan<- Event) {
 	defer func() { _ = body.Close() }()
 	state := responsesStreamState{
+		ctx:      ctx,
 		splitter: NewThinkSplitter(false),
 		pending:  make(map[string]*responsesToolEntry),
 	}
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-
-	for scanner.Scan() {
-		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: contextError(ctx)}
-			return
-		}
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" {
-			continue
-		}
+	var streamErr error
+	err := scanSSE(ctx, body, nil, func(payload string) bool {
 		if payload == "[DONE]" {
-			break
+			return false
 		}
 		if err := state.handleEvent(payload, events); err != nil {
-			events <- Event{Type: EventError, Err: err}
-			return
+			streamErr = err
+			return false
 		}
+		return true
+	})
+	if streamErr != nil {
+		state.send(events, Event{Type: EventError, Err: streamErr})
+		return
 	}
-	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: contextError(ctx)}
-			return
-		}
-		events <- Event{Type: EventError, Err: normalizeError(err)}
+	if err != nil {
+		sendEvent(ctx, events, Event{Type: EventError, Err: err})
 		return
 	}
 
@@ -126,14 +114,14 @@ func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser,
 	}
 	calls := state.collectedCalls()
 	if len(calls) > 0 {
-		events <- Event{Type: EventToolCalls, Calls: calls}
+		state.send(events, Event{Type: EventToolCalls, Calls: calls})
 	}
 	if req.FailOnLength && state.finish == "max_output_tokens" {
-		events <- Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"}}
+		state.send(events, Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"}})
 		return
 	}
 	if !state.emitted && len(calls) == 0 {
-		events <- Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "Responses API 未返回任何内容"}}
+		state.send(events, Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "Responses API 未返回任何内容"}})
 		return
 	}
 	total := ResolveUsage(state.inTokens, state.outTokens, state.totalTokens, req, state.output.String(), state.reasoning.String(), calls, state.emitted)
@@ -153,7 +141,11 @@ func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser,
 			detail.CacheReadTokens = *state.cached
 		}
 	}
-	events <- Event{Type: EventFinished, Reason: state.finish, Usage: total, Detail: detail}
+	state.send(events, Event{Type: EventFinished, Reason: state.finish, Usage: total, Detail: detail})
+}
+
+func (s *responsesStreamState) send(events chan<- Event, ev Event) bool {
+	return sendEvent(s.ctx, events, ev)
 }
 
 func (s *responsesStreamState) emitSplit(ev Event, events chan<- Event) {
@@ -163,7 +155,7 @@ func (s *responsesStreamState) emitSplit(ev Event, events chan<- Event) {
 	case EventReasoning:
 		s.reasoning.WriteString(ev.Text)
 	}
-	events <- ev
+	s.send(events, ev)
 }
 
 func (s *responsesStreamState) ensureTool(key string) *responsesToolEntry {
@@ -271,7 +263,7 @@ func (s *responsesStreamState) dispatchEvent(env *responsesSSEEnvelope, events c
 		if env.Delta != "" {
 			s.emitted = true
 			s.reasoning.WriteString(env.Delta)
-			events <- Event{Type: EventReasoning, Text: env.Delta}
+			s.send(events, Event{Type: EventReasoning, Text: env.Delta})
 		}
 	case "response.output_item.added", "response.output_item.done",
 		"response.function_call_arguments.delta", "response.function_call_arguments.done":

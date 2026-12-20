@@ -20,6 +20,9 @@ func (s *Session) DeleteMessage(a *App, messageID string) {
 	if !slices.Contains(s.Payload.DeletedChatMessageIDs, messageID) {
 		s.Payload.DeletedChatMessageIDs = append(s.Payload.DeletedChatMessageIDs, messageID)
 	}
+	delete(s.tokenCache, messageID)
+	delete(a.chatReplyOpen, messageID)
+	delete(a.chatThinkingOpen, messageID)
 	a.withdrawn = nil
 	s.scheduleSave(a)
 }
@@ -133,6 +136,9 @@ func (s *Session) ClearConversation(a *App) {
 		s.Stop(a)
 	}
 	a.withdrawn = nil
+	s.tokenCache = nil
+	a.chatReplyOpen = nil
+	a.chatThinkingOpen = nil
 	if len(s.Payload.Messages) == 0 {
 		return
 	}

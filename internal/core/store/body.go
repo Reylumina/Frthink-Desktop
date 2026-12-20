@@ -2,8 +2,11 @@ package store
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +30,7 @@ type BodyMeta struct {
 	PageSize       int              `json:"pageSize"`
 	PageCount      int              `json:"pageCount"`
 	PageStarts     []int            `json:"pageStarts,omitempty"`
+	PageHashes     []string         `json:"pageHashes,omitempty"`
 }
 
 type bodyRange struct {
@@ -128,18 +132,22 @@ func (s *Store) LoadBodyMeta(projectID string) (*BodyMeta, error) {
 
 // LoadBodyPage decrypts one page. Missing pages are reported as exists=false.
 func (s *Store) LoadBodyPage(projectID string, index int) (text string, exists bool, err error) {
-	if index < 0 {
-		return "", false, ValidProjectID(projectID)
-	}
-	pagePath, err := s.bodyPagePath(projectID, index)
-	if err != nil {
-		return "", false, err
-	}
-	data, exists, err := s.readEncryptedFile(pagePath)
+	data, exists, err := s.loadBodyPageBytes(projectID, index)
 	if err != nil || !exists {
 		return "", exists, err
 	}
 	return string(data), true, nil
+}
+
+func (s *Store) loadBodyPageBytes(projectID string, index int) (data []byte, exists bool, err error) {
+	if index < 0 {
+		return nil, false, ValidProjectID(projectID)
+	}
+	pagePath, err := s.bodyPagePath(projectID, index)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.readEncryptedFile(pagePath)
 }
 
 // LoadBodyRange joins pages [start, end). A missing page is an error so a
@@ -152,15 +160,28 @@ func (s *Store) LoadBodyRange(projectID string, start, end int) (text string, er
 		start = 0
 	}
 	var builder strings.Builder
+	size := 0
 	for index := start; index < end; index++ {
-		page, exists, err := s.LoadBodyPage(projectID, index)
+		pagePath, pathErr := s.bodyPagePath(projectID, index)
+		if pathErr != nil {
+			return "", pathErr
+		}
+		if info, statErr := os.Stat(pagePath); statErr == nil {
+			size += int(info.Size())
+		}
+	}
+	if size > 0 {
+		builder.Grow(size)
+	}
+	for index := start; index < end; index++ {
+		page, exists, err := s.loadBodyPageBytes(projectID, index)
 		if err != nil {
 			return "", err
 		}
 		if !exists {
 			return "", fmt.Errorf("正文第 %d 页缺失", index)
 		}
-		builder.WriteString(page)
+		_, _ = builder.Write(page)
 	}
 	return builder.String(), nil
 }
@@ -181,39 +202,59 @@ func (s *Store) LoadBody(projectID string) (string, bool, error) {
 
 // SaveBody writes the whole manuscript as fixed-size pages, then the header.
 func (s *Store) SaveBody(projectID, text string, chapters []models.Chapter) error {
-	return s.SaveBodyWindow(projectID, text, 0, 0, 0, chapters)
+	_, err := s.SaveBodyWindow(projectID, text, 0, 0, 0, chapters)
+	return err
 }
 
 // SaveBodyWindow rewrites pages from startPage to the end and keeps pages
 // before startPage untouched. windowStart is the UTF-16 offset of text in the
-// full manuscript; prefixCharacterCount is the code-point length before it.
-func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, prefixCharacterCount int, chapters []models.Chapter) error {
+// full manuscript; prefixCharacterCount is the code-point length before it. It
+// returns the metadata it just wrote so callers do not have to decrypt it again.
+func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, prefixCharacterCount int, chapters []models.Chapter) (*BodyMeta, error) {
 	if startPage < 0 || windowStart < 0 || prefixCharacterCount < 0 {
-		return fmt.Errorf("正文窗口参数无效")
+		return nil, fmt.Errorf("正文窗口参数无效")
 	}
 	oldMeta, err := s.LoadBodyMeta(projectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pagesDir, err := s.bodyPagesDir(projectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ranges := bodyPageRanges(text)
 	if err := os.MkdirAll(pagesDir, 0o755); err != nil {
-		return err
-	}
-	for index, current := range ranges {
-		pagePath, err := s.bodyPagePath(projectID, startPage+index)
-		if err != nil {
-			return err
-		}
-		page := []byte(text[current.byteStart:current.byteEnd])
-		if err := s.writeEncryptedFile(pagePath, page); err != nil {
-			return err
-		}
+		return nil, err
 	}
 	pageCount := startPage + len(ranges)
+	pageHashes := make([]string, pageCount)
+	if oldMeta != nil {
+		for index := range min(startPage, len(oldMeta.PageHashes)) {
+			pageHashes[index] = oldMeta.PageHashes[index]
+		}
+	}
+	for index, current := range ranges {
+		pageIndex := startPage + index
+		pagePath, err := s.bodyPagePath(projectID, pageIndex)
+		if err != nil {
+			return nil, err
+		}
+		pageText := text[current.byteStart:current.byteEnd]
+		hash := bodyPageHash(pageText)
+		pageHashes[pageIndex] = hash
+		unchanged := oldMeta != nil &&
+			pageIndex < oldMeta.PageCount &&
+			pageIndex < len(oldMeta.PageHashes) &&
+			oldMeta.PageHashes[pageIndex] == hash
+		if unchanged {
+			if _, statErr := os.Stat(pagePath); statErr == nil {
+				continue
+			}
+		}
+		if err := s.writeEncryptedFile(pagePath, []byte(pageText)); err != nil {
+			return nil, err
+		}
+	}
 	pageStarts := make([]int, pageCount)
 	for index := range startPage {
 		if oldMeta != nil && index < len(oldMeta.PageStarts) {
@@ -241,24 +282,25 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 	slices.SortStableFunc(mergedChapters, func(a, b models.Chapter) int {
 		return cmp.Compare(a.Location, b.Location)
 	})
-	meta := BodyMeta{
+	meta := &BodyMeta{
 		CharacterCount: prefixCharacterCount + utf8.RuneCountInString(text),
 		UTF16Length:    windowStart + utf16Length(text),
 		Chapters:       mergedChapters,
 		PageSize:       BodyPageSize,
 		PageCount:      pageCount,
 		PageStarts:     pageStarts,
+		PageHashes:     pageHashes,
 	}
 	data, err := json.Marshal(meta)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	metaPath, err := s.bodyMetaPath(projectID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.writeEncryptedFile(metaPath, data); err != nil {
-		return err
+		return nil, err
 	}
 	if oldMeta != nil {
 		for index := pageCount; index < oldMeta.PageCount; index++ {
@@ -267,7 +309,15 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 			}
 		}
 	}
-	return nil
+	return meta, nil
+}
+
+func bodyPageHash(text string) string {
+	digest := sha256.New()
+	_, _ = io.WriteString(digest, text)
+	var sum [sha256.Size]byte
+	digest.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
 }
 
 // CopyBody copies page files and metadata to a new project, used when a
@@ -297,7 +347,7 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 		if err != nil {
 			return err
 		}
-		if err := writeAtomic(toPage, data); err != nil {
+		if err := writeBytes(toPage, data); err != nil {
 			return err
 		}
 	}
@@ -313,7 +363,7 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeAtomic(toMeta, data); err != nil {
+	if err := writeBytes(toMeta, data); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(toPagesDir)

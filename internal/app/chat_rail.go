@@ -58,17 +58,6 @@ type chatTurn struct {
 	preview string
 }
 
-// chatTurnCount counts author turns without allocating preview strings.
-func chatTurnCount(s *Session) int {
-	n := 0
-	for i := range s.Payload.Messages {
-		if s.Payload.Messages[i].Role == models.RoleUser {
-			n++
-		}
-	}
-	return n
-}
-
 // chatTurnPreview collapses whitespace and keeps at most 20 runes without
 // splitting or converting the whole message into a rune slice.
 func chatTurnPreview(text string) string {

@@ -3,9 +3,13 @@ package pccore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -301,5 +305,107 @@ func TestPCCoreSourceByteBudgetAndStopClearsMemory(t *testing.T) {
 	if len(srv.sources) != 0 || srv.sourceBytes != 0 || len(srv.patches) != 0 || len(srv.conflicts) != 0 {
 		t.Fatalf("Stop retained sources=%d bytes=%d patches=%d conflicts=%d",
 			len(srv.sources), srv.sourceBytes, len(srv.patches), len(srv.conflicts))
+	}
+}
+
+func TestServerStartConfiguresTimeoutAndClearsStopping(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, "test", nil)
+	srv.mu.Lock()
+	srv.stopping = true
+	srv.mu.Unlock()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	token, err := GenerateDeviceToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(port, token, models.CoreBindLoopback); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+
+	srv.mu.RLock()
+	httpServer := srv.server
+	stopping := srv.stopping
+	running := srv.running
+	srv.mu.RUnlock()
+	if httpServer == nil || !running || stopping {
+		t.Fatalf("server state nil=%v running=%v stopping=%v", httpServer == nil, running, stopping)
+	}
+	if httpServer.IdleTimeout != 60*time.Second {
+		t.Fatalf("IdleTimeout = %v, want 60s", httpServer.IdleTimeout)
+	}
+}
+
+func TestStoppingServerRejectsNewJobs(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, "test", nil)
+	h := srv.Handler()
+
+	sourceBody, _ := json.Marshal(models.CreateSourceRequest{Title: "t", Text: "文本"})
+	srcRec := httptest.NewRecorder()
+	h.ServeHTTP(srcRec, httptest.NewRequest(http.MethodPost, "/v1/distillation/sources", bytes.NewReader(sourceBody)))
+	if srcRec.Code != http.StatusCreated {
+		t.Fatalf("create source status = %d", srcRec.Code)
+	}
+	var src models.DistillationSource
+	_ = json.Unmarshal(srcRec.Body.Bytes(), &src)
+	wantHash := sha256.Sum256([]byte("文本"))
+	srv.mu.RLock()
+	gotSHA := srv.sources[src.ID].sha
+	srv.mu.RUnlock()
+	if gotSHA != hex.EncodeToString(wantHash[:]) {
+		t.Fatalf("source sha = %q, want %q", gotSHA, hex.EncodeToString(wantHash[:]))
+	}
+
+	srv.mu.Lock()
+	srv.stopping = true
+	srv.mu.Unlock()
+	jobBody, _ := json.Marshal(models.CreateJobRequest{SourceID: src.ID})
+	jobRec := httptest.NewRecorder()
+	h.ServeHTTP(jobRec, httptest.NewRequest(http.MethodPost, "/v1/distillation/jobs", bytes.NewReader(jobBody)))
+	if jobRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("job while stopping status = %d, want 503: %s", jobRec.Code, jobRec.Body.String())
+	}
+}
+
+func TestStoredPatchesRespectByteBudget(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, "test", nil)
+	srv.patchByteBudget = 1200
+
+	srv.mu.Lock()
+	srv.storePatchLocked("big", models.VerifiedPatch{
+		Characters: []models.CharacterPatch{{ID: "c", Name: strings.Repeat("长", 2000)}},
+	})
+	if _, ok := srv.patches["big"]; ok {
+		srv.mu.Unlock()
+		t.Fatal("oversized single patch was retained")
+	}
+	for i := range 4 {
+		id := "job-" + string(rune('a'+i))
+		srv.storePatchLocked(id, models.VerifiedPatch{
+			Characters: []models.CharacterPatch{{ID: id, Name: strings.Repeat("角", 100)}},
+		})
+	}
+	retained, bytesUsed := len(srv.patches), srv.patchBytes
+	srv.mu.Unlock()
+	if bytesUsed > srv.patchByteBudget || retained == 0 || retained >= 4 {
+		t.Fatalf("retained patches=%d bytes=%d budget=%d", retained, bytesUsed, srv.patchByteBudget)
 	}
 }

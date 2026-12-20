@@ -104,15 +104,55 @@ func (s *Session) startGeneration(
 			}
 		}
 	}
+	providerCopy := *provider
+	apiKey := a.providerAPIKey(provider)
+	streamByDefault := a.settings.StreamByDefault
 
-	messages := s.requestMessagesWithBudget(a, history, budget)
+	if a.window == nil {
+		assembled := assemblePrompt(s.capturePromptInputs(a, history, budget, false))
+		if s.streamRun != run || !s.Streaming {
+			return
+		}
+		s.launchGeneration(a, assistantID, model, providerCopy, apiKey, streamByDefault, budget, run, assembled)
+		return
+	}
+
+	inputs := s.capturePromptInputs(a, history, budget, true)
+	go func() {
+		assembled := assemblePrompt(inputs)
+		a.runOnUI(func() {
+			if s.streamRun != run || !s.Streaming {
+				return
+			}
+			s.launchGeneration(a, assistantID, model, providerCopy, apiKey, streamByDefault, budget, run, assembled)
+		})
+	}()
+}
+
+// launchGeneration installs the assembled prompt on the UI thread and starts
+// the provider request.
+func (s *Session) launchGeneration(
+	a *App,
+	assistantID, model string,
+	provider models.ProviderSetting,
+	apiKey string,
+	streamByDefault bool,
+	budget llm.Budget,
+	run int,
+	assembled promptAssembly,
+) {
+	s.applyPromptAssembly(assembled)
+	if assembled.bodyLoadErr != nil {
+		a.Toast("正文分页读取失败，本次只发送编辑窗口：" + assembled.bodyLoadErr.Error())
+	}
 	snapshot := models.RequestSnapshot{
 		ID:                       models.NewID(),
 		CreatedAt:                models.Now(),
 		ModelID:                  model,
-		SourceIDs:                s.lastSourceIDs,
-		Messages:                 messages,
-		EstimatedInputTokens:     llm.EstimateMessages(messages),
+		SourceIDs:                assembled.sourceIDs,
+		Messages:                 assembled.messages,
+		EstimatedInputTokens:     assembled.estimatedTokens,
+		OmittedHistoryMessages:   assembled.omittedHistory,
 		InputBudgetTokens:        budget.InputBudget,
 		ModelContextWindowTokens: budget.ContextWindow,
 		OutputReserveTokens:      budget.OutputBudget,
@@ -121,8 +161,8 @@ func (s *Session) startGeneration(
 	trimRequestSnapshots(&s.Payload)
 	s.scheduleSave(a)
 
-	request := llm.NewRequest(model, messages)
-	request.Stream = provider.Stream && a.settings.StreamByDefault
+	request := llm.NewRequest(model, assembled.messages)
+	request.Stream = provider.Stream && streamByDefault
 	request.Temperature = provider.Temperature
 	request.MaxTokens = provider.MaxTokens
 	if request.MaxTokens <= 0 {
@@ -130,9 +170,9 @@ func (s *Session) startGeneration(
 	}
 	request.SendStreamOptions = true
 
-	client := a.newProviderClient(provider, a.providerAPIKey(provider))
+	client := a.newProviderClient(&provider, apiKey)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	s.StreamCancel = cancel
 	s.beginGeneration(model)
 	if a.agentMode {

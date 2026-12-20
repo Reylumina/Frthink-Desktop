@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -35,15 +36,20 @@ func (s *Store) readEncryptedFile(path string) (data []byte, exists bool, err er
 }
 
 func (s *Store) writeEncryptedFile(path string, plain []byte) error {
-	data := plain
-	if s.Cipher != nil {
-		sealed, err := s.Cipher.Seal(plain)
-		if err != nil {
-			return err
-		}
-		data = sealed
+	write := func(w io.Writer, data []byte) error {
+		_, err := w.Write(data)
+		return err
 	}
-	return writeAtomic(path, data)
+	if s.Cipher == nil {
+		return WriteFileAtomic(path, func(w io.Writer) error {
+			return write(w, plain)
+		})
+	}
+	return s.Cipher.withSealed(plain, func(sealed []byte) error {
+		return WriteFileAtomic(path, func(w io.Writer) error {
+			return write(w, sealed)
+		})
+	})
 }
 
 // LoadSource reads the translation source text. A missing file is an empty

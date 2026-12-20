@@ -32,7 +32,7 @@ func (a *App) writerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
 			divider(c)
 			if s.BodyWindow != nil {
 				if load := textAction(c, "加载更早").FillWidth().Height(ControlHeight).FontSize(TypeSmallSize).
-					Disabled(s.BodyWindow.StartPage == 0); load.Clicked() {
+					Disabled(s.BodyWindow.StartPage == 0 || s.bodyExpandRunning); load.Clicked() {
 					a.writerMoreOpen = false
 					s.LoadEarlierPage(a)
 				}

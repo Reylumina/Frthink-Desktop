@@ -23,17 +23,11 @@ func (s *Server) findProject(projectID string) (models.Project, error) {
 	return models.Project{}, errors.New("project not found")
 }
 
-func (s *Server) loadProjectBodyText(projectID string, payload models.ProjectPayload) (string, error) {
-	if s.store.HasBodyPages(projectID) {
-		text, exists, err := s.store.LoadBody(projectID)
-		if err != nil {
-			return "", err
-		}
-		if exists {
-			return text, nil
-		}
+func (s *Server) loadPagedBody(projectID string) (text string, exists bool, err error) {
+	if !s.store.HasBodyPages(projectID) {
+		return "", false, nil
 	}
-	return payload.Manuscript, nil
+	return s.store.LoadBody(projectID)
 }
 
 func (s *Server) hasDeletionTombstone(projectID string) bool {
@@ -123,15 +117,18 @@ func (s *Server) handleBodySyncSession(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "project_not_found", err.Error())
 		return
 	}
-	payload, err := s.store.LoadPayload(projectID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "payload_error", err.Error())
-		return
-	}
-	body, err := s.loadProjectBodyText(projectID, payload)
+	body, paged, err := s.loadPagedBody(projectID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "body_error", err.Error())
 		return
+	}
+	if !paged {
+		payload, payloadErr := s.store.LoadPayload(projectID)
+		if payloadErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "payload_error", payloadErr.Error())
+			return
+		}
+		body = payload.Manuscript
 	}
 	writeJSON(w, http.StatusOK, models.BodySyncSession{
 		CoreIdentity: "frthink-pc-core",
@@ -259,15 +256,18 @@ func (s *Server) handleBodySyncOperations(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止恢复待同步正文")
 		return
 	}
+	body, paged, err := s.loadPagedBody(projectID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "body_error", err.Error())
+		return
+	}
 	payload, err := s.store.LoadPayload(projectID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "payload_error", err.Error())
 		return
 	}
-	body, err := s.loadProjectBodyText(projectID, payload)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "body_error", err.Error())
-		return
+	if !paged {
+		body = payload.Manuscript
 	}
 	locks, err := s.store.LoadBodyLocks(projectID)
 	if err != nil {

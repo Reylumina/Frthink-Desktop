@@ -2,6 +2,7 @@ package prompts
 
 import (
 	"fmt"
+	"math/bits"
 	"strings"
 	"unicode/utf8"
 
@@ -33,11 +34,19 @@ func CodePointTail(text string, limit int) string {
 // ShortHash is the 12-hex block-key hash (FNV-1a 64).
 func ShortHash(text string) string {
 	var hash uint64 = 0xcbf29ce484222325
-	for _, b := range []byte(text) {
-		hash ^= uint64(b)
+	for index := range len(text) {
+		hash ^= uint64(text[index])
 		hash *= 0x100000001b3
 	}
-	return fmt.Sprintf("%012x", hash)[:12]
+	if digits := (bits.Len64(hash) + 3) / 4; digits > 12 {
+		hash >>= uint((digits - 12) * 4)
+	}
+	const hexDigits = "0123456789abcdef"
+	var out [12]byte
+	for index := range out {
+		out[index] = hexDigits[(hash>>uint((11-index)*4))&0xf]
+	}
+	return string(out[:])
 }
 
 // LLMMessages maps chat messages to request messages, dropping empty

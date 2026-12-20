@@ -21,11 +21,20 @@ const (
 )
 
 func headRunes(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
+	if limit <= 0 {
+		return ""
+	}
+	if len(text) <= limit {
 		return text
 	}
-	return string(runes[:limit])
+	count := 0
+	for offset := range text {
+		if count == limit {
+			return text[:offset]
+		}
+		count++
+	}
+	return text
 }
 
 func (a *App) beginRewrite(s *Session) {
@@ -51,7 +60,6 @@ func (a *App) beginRewrite(s *Session) {
 	a.rewriteInstruction = ""
 	a.rewriteResult = ""
 	a.rewriteError = ""
-	a.rewriteLoading = false
 	a.rewriteOpen = true
 	a.rewriteVersion = version
 	a.rewriteVersionSet = true
@@ -61,11 +69,21 @@ func tailRunes(text string, limit int) string {
 	if limit <= 0 {
 		return ""
 	}
-	runes := []rune(text)
-	if len(runes) <= limit {
+	if len(text) <= limit {
 		return text
 	}
-	return string(runes[len(runes)-limit:])
+	end := len(text)
+	for range limit {
+		if end == 0 {
+			return text
+		}
+		_, size := utf8.DecodeLastRuneInString(text[:end])
+		if size == 0 {
+			return text
+		}
+		end -= size
+	}
+	return text[end:]
 }
 
 func (a *App) rewriteMessages(s *Session) []models.LLMMessage {
@@ -117,7 +135,7 @@ func (a *App) appendRewritePrompt(text string) {
 }
 
 func (a *App) startRewrite(s *Session) {
-	if a.rewriteLoading {
+	if a.rewriteTask.active() {
 		return
 	}
 	provider, key, ok := a.readyProvider(a.settings.ActiveProvider())
@@ -137,20 +155,25 @@ func (a *App) startRewrite(s *Session) {
 	}
 	request.FailOnLength = true
 
-	a.rewriteLoading = true
 	a.rewriteError = ""
 	a.rewriteResult = ""
-	a.rewriteRun++
-	run := a.rewriteRun
-	ctx, cancel := context.WithCancel(context.Background())
-	a.rewriteStop = cancel
+	a.clearRewriteStream()
+	ctx, run, cancel := a.rewriteTask.start(a.lifecycleContext())
 
 	client := a.newProviderClient(provider, key)
 
-	update := func(text string, loading bool, errText string) {
+	finish := func(text string, errText string, cancelTask bool) {
 		a.Update(func() {
-			if a.session != s || a.rewriteRun != run {
+			if a.session != s || !a.rewriteTask.current(run) {
 				return
+			}
+			a.rewriteStreamMu.Lock()
+			pending := a.rewriteStreamBuf
+			a.rewriteStreamBuf = nil
+			a.rewriteStreamSched = false
+			a.rewriteStreamMu.Unlock()
+			if len(pending) > 0 {
+				a.rewriteResult += string(pending)
 			}
 			if text != "" {
 				a.rewriteResult = text
@@ -158,7 +181,9 @@ func (a *App) startRewrite(s *Session) {
 			if errText != "" {
 				a.rewriteError = errText
 			}
-			a.rewriteLoading = loading
+			if cancelTask {
+				a.rewriteTask.finish(run)
+			}
 			a.Invalidate()
 		})
 	}
@@ -169,13 +194,13 @@ func (a *App) startRewrite(s *Session) {
 			raw, err := client.Complete(ctx, request)
 			if err != nil {
 				if ctx.Err() == context.Canceled {
-					update("", false, "")
+					finish("", "", true)
 					return
 				}
-				update("", false, "改写失败："+err.Error())
+				finish("", "改写失败："+err.Error(), true)
 				return
 			}
-			update(strings.TrimSpace(raw), false, "")
+			finish(strings.TrimSpace(raw), "", true)
 			return
 		}
 		var result strings.Builder
@@ -184,33 +209,67 @@ func (a *App) startRewrite(s *Session) {
 			switch event.Type {
 			case llm.EventDelta:
 				result.WriteString(event.Text)
-				update(result.String(), true, "")
+				a.appendRewriteDelta(run, event.Text)
 			case llm.EventFinished:
 				finished = true
-				update(strings.TrimSpace(result.String()), false, "")
+				finish(strings.TrimSpace(result.String()), "", true)
 			case llm.EventError:
 				finished = true
-				update("", false, "改写失败："+event.Err.Error())
+				finish("", "改写失败："+event.Err.Error(), true)
 			}
 		}
 		if !finished {
 			if ctx.Err() == context.Canceled {
-				update("", false, "")
+				finish("", "", true)
 				return
 			}
-			update(strings.TrimSpace(result.String()), false, "")
+			finish(strings.TrimSpace(result.String()), "", true)
 		}
 	}()
 }
 
+func (a *App) clearRewriteStream() {
+	a.rewriteStreamMu.Lock()
+	a.rewriteStreamBuf = nil
+	a.rewriteStreamSched = false
+	a.rewriteStreamMu.Unlock()
+}
+
+// appendRewriteDelta coalesces streamed deltas onto at most one UI update per
+// frame, so a fast model does not concatenate the whole result per delta.
+func (a *App) appendRewriteDelta(run uint64, text string) {
+	if text == "" || !a.rewriteTask.current(run) {
+		return
+	}
+	a.rewriteStreamMu.Lock()
+	a.rewriteStreamBuf = append(a.rewriteStreamBuf, text...)
+	if a.rewriteStreamSched {
+		a.rewriteStreamMu.Unlock()
+		return
+	}
+	a.rewriteStreamSched = true
+	a.rewriteStreamMu.Unlock()
+	a.Update(func() {
+		if !a.rewriteTask.current(run) {
+			return
+		}
+		a.rewriteStreamMu.Lock()
+		pending := a.rewriteStreamBuf
+		a.rewriteStreamBuf = nil
+		a.rewriteStreamSched = false
+		a.rewriteStreamMu.Unlock()
+		if len(pending) == 0 {
+			return
+		}
+		a.rewriteResult += string(pending)
+		a.Invalidate()
+	})
+}
+
 func (a *App) stopRewrite() {
 	a.rewriteVersionSet = false
-	if a.rewriteStop != nil {
-		a.rewriteStop()
-		a.rewriteStop = nil
-	}
-	a.rewriteRun++
-	a.rewriteLoading = false
+	a.rewriteTask.stop()
+	a.clearRewriteStream()
 }
 
 func (a *App) applyRewrite(s *Session) {
@@ -254,7 +313,7 @@ func (a *App) rewritePanel(c *ui.Context, s *Session, panel ui.Element) {
 				}
 			})
 			ui.Text(c, a.rewriteSelected).FontSize(TypeCaptionSize).LineHeight(TypeBodyLine).TextColor(p.InkMuted).MaxLines(4)
-			ui.Text(c, fmt.Sprintf("%d 字", len([]rune(a.rewriteSelected)))).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+			ui.Text(c, fmt.Sprintf("%d 字", utf8.RuneCountInString(a.rewriteSelected))).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 
 			ui.Text(c, "改写要求").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 			kit.TextArea(c, &a.rewriteInstruction).Height(70).Placeholder("例如：更克制、更具体")
@@ -273,7 +332,7 @@ func (a *App) rewritePanel(c *ui.Context, s *Session, panel ui.Element) {
 			if a.rewriteError != "" {
 				ui.Text(c, a.rewriteError).TextColor(p.Danger).FontSize(TypeCaptionSize)
 			}
-			if a.rewriteLoading {
+			if a.rewriteTask.active() {
 				ui.Text(c, "正在改写…").TextColor(p.InkMuted).FontSize(TypeCaptionSize)
 			}
 			if a.rewriteResult != "" {
@@ -283,7 +342,7 @@ func (a *App) rewritePanel(c *ui.Context, s *Session, panel ui.Element) {
 
 			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 				switch {
-				case a.rewriteLoading:
+				case a.rewriteTask.active():
 					if textAction(c, "停止").Clicked() {
 						a.stopRewrite()
 					}

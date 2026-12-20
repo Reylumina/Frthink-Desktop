@@ -15,25 +15,38 @@ import (
 
 const maxEvents = 500
 
-// Recorder stores recent DiagnosticEvent entries in memory and optionally
-// mirrors them to a local JSON file.
+// Recorder stores recent DiagnosticEvent entries in a bounded ring and
+// coalesces background persistence to a local JSON file.
 type Recorder struct {
-	mu       sync.Mutex
-	writeMu  sync.Mutex
-	events   []models.DiagnosticEvent
-	filePath string
+	mu           sync.Mutex
+	cond         *sync.Cond
+	events       []models.DiagnosticEvent
+	head         int
+	count        int
+	seq          uint64
+	persistedSeq uint64
+	filePath     string
+	wake         chan struct{}
+	done         chan struct{}
+	closed       bool
 }
 
 // NewRecorder creates a Recorder. If filePath is non-empty, existing events are
-// loaded on creation and new events are persisted atomically.
+// loaded on creation and later changes are persisted asynchronously in order.
 func NewRecorder(filePath string) *Recorder {
 	r := &Recorder{
-		events:   make([]models.DiagnosticEvent, 0, 64),
+		events:   make([]models.DiagnosticEvent, maxEvents),
 		filePath: filePath,
+		wake:     make(chan struct{}, 1),
+		done:     make(chan struct{}),
 	}
-	if filePath != "" {
-		r.loadExisting()
+	r.cond = sync.NewCond(&r.mu)
+	if filePath == "" {
+		close(r.done)
+		return r
 	}
+	r.loadExisting()
+	go r.persistLoop()
 	return r
 }
 
@@ -43,67 +56,193 @@ func (r *Recorder) loadExisting() {
 		return
 	}
 	var report models.DiagnosticReport
-	if err := json.Unmarshal(raw, &report); err == nil && len(report.Events) > 0 {
-		if len(report.Events) > maxEvents {
-			report.Events = report.Events[len(report.Events)-maxEvents:]
-		}
-		r.events = append(r.events, report.Events...)
+	if err := json.Unmarshal(raw, &report); err != nil || len(report.Events) == 0 {
+		return
+	}
+	events := report.Events
+	if len(events) > maxEvents {
+		events = events[len(events)-maxEvents:]
+	}
+	for _, event := range events {
+		r.appendLocked(event)
+	}
+}
+
+func (r *Recorder) appendLocked(event models.DiagnosticEvent) {
+	if r.count < maxEvents {
+		r.events[(r.head+r.count)%maxEvents] = event
+		r.count++
+		return
+	}
+	r.events[r.head] = event
+	r.head = (r.head + 1) % maxEvents
+}
+
+func (r *Recorder) signalLocked() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
 	}
 }
 
 // Record appends one DiagnosticEvent, capping the ring buffer at maxEvents.
-func (r *Recorder) Record(ev models.DiagnosticEvent) {
-	if ev.Timestamp == 0 {
-		ev.Timestamp = time.Now().UnixMilli()
+// Disk persistence is coalesced on the recorder goroutine.
+func (r *Recorder) Record(event models.DiagnosticEvent) {
+	if event.Timestamp == 0 {
+		event.Timestamp = time.Now().UnixMilli()
 	}
 	r.mu.Lock()
-	r.events = append(r.events, ev)
-	if len(r.events) > maxEvents {
-		r.events = append([]models.DiagnosticEvent(nil), r.events[len(r.events)-maxEvents:]...)
+	r.appendLocked(event)
+	if !r.closed {
+		r.seq++
+		r.signalLocked()
 	}
-	snapshot := append([]models.DiagnosticEvent(nil), r.events...)
-	path := r.filePath
 	r.mu.Unlock()
+}
 
-	if path != "" {
-		r.writeMu.Lock()
-		defer r.writeMu.Unlock()
-		_ = os.MkdirAll(filepath.Dir(path), 0o755)
-		report := models.DiagnosticReport{
-			Format:      models.DiagnosticReportFormat,
-			Platform:    runtime.GOOS + "/" + runtime.GOARCH,
-			GeneratedAt: time.Now().UnixMilli(),
-			Events:      snapshot,
-		}
-		if data, err := json.MarshalIndent(report, "", "  "); err == nil {
-			tmp := path + ".tmp"
-			if os.WriteFile(tmp, data, 0o600) == nil {
-				_ = os.Rename(tmp, path)
-			}
-		}
+// Count reports how many events are currently retained without allocating.
+func (r *Recorder) Count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.count
+}
+
+func (r *Recorder) copyEventsLocked() []models.DiagnosticEvent {
+	out := make([]models.DiagnosticEvent, r.count)
+	first := min(r.count, maxEvents-r.head)
+	copy(out, r.events[r.head:r.head+first])
+	if first < r.count {
+		copy(out[first:], r.events[:r.count-first])
 	}
+	return out
 }
 
 // Events returns a copy of the recorded events in chronological order.
 func (r *Recorder) Events() []models.DiagnosticEvent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]models.DiagnosticEvent, len(r.events))
-	copy(out, r.events)
-	return out
+	return r.copyEventsLocked()
 }
 
 // Clear removes all recorded events.
 func (r *Recorder) Clear() {
 	r.mu.Lock()
-	r.events = r.events[:0]
-	path := r.filePath
-	r.mu.Unlock()
-	if path != "" {
-		r.writeMu.Lock()
-		defer r.writeMu.Unlock()
-		_ = os.Remove(path)
+	clear(r.events)
+	r.head = 0
+	r.count = 0
+	if !r.closed {
+		r.seq++
+		r.signalLocked()
 	}
+	r.mu.Unlock()
+}
+
+func (r *Recorder) persistLoop() {
+	defer close(r.done)
+	for {
+		<-r.wake
+		for {
+			r.mu.Lock()
+			target := r.seq
+			if target <= r.persistedSeq {
+				closed := r.closed
+				r.mu.Unlock()
+				if closed {
+					return
+				}
+				break
+			}
+			events := r.copyEventsLocked()
+			path := r.filePath
+			r.mu.Unlock()
+
+			persistReport(path, events)
+
+			r.mu.Lock()
+			r.persistedSeq = max(r.persistedSeq, target)
+			r.cond.Broadcast()
+			closed := r.closed
+			more := r.seq > r.persistedSeq
+			r.mu.Unlock()
+			if closed && !more {
+				return
+			}
+			if !more {
+				break
+			}
+		}
+	}
+}
+
+func persistReport(path string, events []models.DiagnosticEvent) {
+	if len(events) == 0 {
+		_ = os.Remove(path)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	report := models.DiagnosticReport{
+		Format:      models.DiagnosticReportFormat,
+		Platform:    runtime.GOOS + "/" + runtime.GOARCH,
+		GeneratedAt: time.Now().UnixMilli(),
+		Events:      events,
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return
+	}
+	name := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	if err := os.Rename(name, path); err != nil {
+		return
+	}
+	committed = true
+}
+
+// Flush waits until every mutation made before the call has reached disk.
+func (r *Recorder) Flush() {
+	if r.filePath == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	target := r.seq
+	for r.persistedSeq < target {
+		r.cond.Wait()
+	}
+}
+
+// Close flushes pending writes and stops the persistence goroutine. It is safe
+// to call more than once.
+func (r *Recorder) Close() {
+	r.mu.Lock()
+	if !r.closed {
+		r.closed = true
+		r.signalLocked()
+	}
+	r.mu.Unlock()
+	<-r.done
 }
 
 // BuildReport constructs a DiagnosticReport ready for export as Frthink-Diagnostics-<stamp>.json.

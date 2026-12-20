@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode/utf16"
 
 	"frthink/internal/core/models"
@@ -103,7 +102,7 @@ func (s *Store) ClearDraftJournal(projectID string) error {
 	if s.draftClearedAt == nil {
 		s.draftClearedAt = make(map[string]int64)
 	}
-	s.draftClearedAt[projectID] = time.Now().UnixMilli()
+	s.draftClearedAt[projectID] = s.Now().UnixMilli()
 	err = os.Remove(journalPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

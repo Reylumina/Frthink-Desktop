@@ -46,6 +46,9 @@ func (a *App) settingsRulesPage(c *ui.Context) {
 	}
 	if !valid {
 		selected = projects[0].ID
+		if a.rulesProjectID != selected {
+			a.releaseRulesCache()
+		}
 		a.rulesProjectID = selected
 	}
 	if a.rulesLoadedFor != selected {
@@ -60,9 +63,13 @@ func (a *App) settingsRulesPage(c *ui.Context) {
 			moduleCard(c, moduleHead{Title: "当前摘要", Hint: "会写进每一轮提示词。"}, func() {
 				a.rulesProjectRow(c, projects)
 				divider(c)
-				if a.rulesEditing {
+				switch {
+				case !fromSession && a.rulesCacheLoading && a.rulesCacheID == selected:
+					ui.Text(c, "正在读取长期规则…").FontSize(TypeCaptionSize).
+						TextColor(deskPalette(c.Theme()).InkMuted)
+				case a.rulesEditing:
 					a.rulesEditor(c, selected)
-				} else {
+				default:
 					a.rulesSummary(c, world, fromSession)
 					ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 						if secondaryButton(c, "编辑摘要").Clicked() {
@@ -111,6 +118,7 @@ func (a *App) rulesProjectRow(c *ui.Context, projects []models.Project) {
 		return titles[id]
 	}, 0, ControlHeightComfort)
 	if selected != a.rulesProjectID {
+		a.releaseRulesCache()
 		a.rulesProjectID = selected
 		a.rulesLoadedFor = selected
 		a.rulesEditing = false
@@ -131,7 +139,7 @@ func (a *App) rulesSummary(c *ui.Context, world models.WorldBook, fromSession bo
 	} else {
 		ui.Text(c, text).FontSize(TypeUISize).LineHeight(TypeBodyLine).TextColor(p.Ink)
 	}
-	if fromSession && a.rulesUpdating {
+	if fromSession && a.rulesTask.active() {
 		ui.Text(c, "正在归纳长期规则…").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 	}
 }
@@ -139,7 +147,7 @@ func (a *App) rulesSummary(c *ui.Context, world models.WorldBook, fromSession bo
 func (a *App) rulesEditor(c *ui.Context, projectID string) {
 	p := deskPalette(c.Theme())
 	kit.TextArea(c, &a.rulesDraft).Height(240).Placeholder("长期规则")
-	if a.rulesUpdating {
+	if a.rulesTask.active() {
 		ui.Text(c, "正在归纳长期规则…").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 	}
 	ui.Row(c).FillWidth().Gap(Space2).Children(func() {
@@ -166,19 +174,95 @@ func (a *App) rulesEditor(c *ui.Context, projectID string) {
 // pending edit is shown before autosave runs.
 func (a *App) rulesWorld(projectID string) (models.WorldBook, bool) {
 	if s := a.session; s != nil && s.Project.ID == projectID {
+		if a.rulesCacheID != "" && a.rulesCacheID != projectID {
+			a.releaseRulesCache()
+		}
 		return s.Payload.World, true
 	}
 	if a.rulesCacheLoaded && a.rulesCacheID == projectID {
 		return a.rulesCacheWorld, false
 	}
-	payload, err := a.store.LoadPayload(projectID)
-	if err != nil {
+	if a.rulesCacheFailed && a.rulesCacheFailedID == projectID {
 		return models.WorldBook{}, false
 	}
+	if a.rulesCacheLoading && a.rulesCacheID == projectID {
+		return models.WorldBook{}, false
+	}
+	if a.rulesCacheID != projectID {
+		a.releaseRulesCache()
+	}
+	if a.store == nil {
+		a.rulesCacheFailed = true
+		a.rulesCacheFailedID = projectID
+		return models.WorldBook{}, false
+	}
+	// Headless tests read inline so the next frame sees the stored summary;
+	// a real window loads it off the UI thread and caches a miss.
+	if a.window == nil {
+		payload, err := a.store.LoadPayload(projectID)
+		if err != nil {
+			a.rulesCacheFailed = true
+			a.rulesCacheFailedID = projectID
+			return models.WorldBook{}, false
+		}
+		a.storeRulesCache(projectID, payload.World)
+		return payload.World, false
+	}
 	a.rulesCacheID = projectID
-	a.rulesCacheWorld = payload.World
+	a.rulesCacheLoading = true
+	a.rulesCacheFailed = false
+	a.rulesCacheFailedID = ""
+	a.rulesCacheRun++
+	run := a.rulesCacheRun
+	st := a.store
+	go func() {
+		payload, err := st.LoadPayload(projectID)
+		a.runOnUI(func() {
+			if a.closed.Load() || run != a.rulesCacheRun || a.rulesCacheID != projectID {
+				return
+			}
+			a.rulesCacheLoading = false
+			if err != nil {
+				a.rulesCacheFailed = true
+				a.rulesCacheFailedID = projectID
+				a.Invalidate()
+				return
+			}
+			a.storeRulesCache(projectID, payload.World)
+			a.Invalidate()
+		})
+	}()
+	return models.WorldBook{}, false
+}
+
+func (a *App) storeRulesCache(projectID string, world models.WorldBook) {
+	a.rulesCacheID = projectID
+	a.rulesCacheWorld = world
 	a.rulesCacheLoaded = true
-	return payload.World, false
+	a.rulesCacheFailed = false
+	a.rulesCacheFailedID = ""
+	a.rulesCacheLoading = false
+}
+
+// releaseRulesCache drops the closed-book payload snapshot once the rules
+// view is left or another book is chosen.
+func (a *App) releaseRulesCache() {
+	a.rulesCacheRun++
+	a.rulesCacheID = ""
+	a.rulesCacheWorld = models.WorldBook{}
+	a.rulesCacheLoaded = false
+	a.rulesCacheFailed = false
+	a.rulesCacheFailedID = ""
+	a.rulesCacheLoading = false
+}
+
+func (a *App) settleRulesCache() {
+	if a.router == nil || strings.HasPrefix(a.router.Path(), "/materials/rules") {
+		return
+	}
+	if a.rulesCacheLoaded || a.rulesCacheFailed || a.rulesCacheLoading || a.rulesCacheID != "" {
+		a.releaseRulesCache()
+	}
 }
 
 func (a *App) saveRulesText(projectID, text string) bool {
@@ -204,8 +288,7 @@ func (a *App) saveRulesText(projectID, text string) bool {
 		return false
 	}
 	if a.rulesCacheID == projectID {
-		a.rulesCacheWorld = payload.World
-		a.rulesCacheLoaded = true
+		a.storeRulesCache(projectID, payload.World)
 	}
 	return true
 }
@@ -219,6 +302,7 @@ func (a *App) restoreRulesRevision(projectID string) {
 		}
 		s.scheduleSave(a)
 		s.SaveNow(a)
+		a.storeRulesCache(projectID, s.Payload.World)
 		a.Toast("已恢复上一个摘要版本")
 		a.Invalidate()
 		return
@@ -236,6 +320,7 @@ func (a *App) restoreRulesRevision(projectID string) {
 		a.Error("保存长期规则失败：" + err.Error())
 		return
 	}
+	a.storeRulesCache(projectID, payload.World)
 	a.Toast("已恢复上一个摘要版本")
 	a.Invalidate()
 }

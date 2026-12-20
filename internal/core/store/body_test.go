@@ -89,16 +89,16 @@ func TestBodyWindowKeepsPrefix(t *testing.T) {
 	}
 	newTail := strings.Repeat("丙", 100)
 	chapters := []models.Chapter{{ID: "c2", Title: "第二章", Location: 0}}
-	if err := st.SaveBodyWindow(project.ID, newTail, 1, BodyPageSize, BodyPageSize, chapters); err != nil {
+	meta, err := st.SaveBodyWindow(project.ID, newTail, 1, BodyPageSize, BodyPageSize, chapters)
+	if err != nil {
 		t.Fatal(err)
 	}
 	loaded, _, err := st.LoadBody(project.ID)
 	if err != nil || loaded != prefix+newTail {
 		t.Fatalf("loaded len=%d err=%v", len(loaded), err)
 	}
-	meta, err := st.LoadBodyMeta(project.ID)
-	if err != nil {
-		t.Fatal(err)
+	if meta == nil {
+		t.Fatal("SaveBodyWindow returned nil meta")
 	}
 	if meta.PageCount != 2 || len(meta.Chapters) != 2 || meta.Chapters[1].Location != BodyPageSize {
 		t.Fatalf("meta = %+v", meta)
@@ -108,6 +108,56 @@ func TestBodyWindowKeepsPrefix(t *testing.T) {
 	}
 	if _, exists, _ := st.LoadBodyPage(project.ID, 2); exists {
 		t.Fatal("stale page was not removed")
+	}
+}
+
+func TestBodyWindowSkipsUnchangedPageWrites(t *testing.T) {
+	st, err := New(t.TempDir(), testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("跳过未变页")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := strings.Repeat("甲", BodyPageSize)
+	if err := st.SaveBody(project.ID, prefix+strings.Repeat("乙", 100), nil); err != nil {
+		t.Fatal(err)
+	}
+	pagePath, err := st.bodyPagePath(project.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(pagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := st.SaveBodyWindow(project.ID, strings.Repeat("乙", 100), 1, BodyPageSize, BodyPageSize, nil)
+	if err != nil || meta == nil || meta.PageCount != 2 {
+		t.Fatalf("unchanged save meta=%+v err=%v", meta, err)
+	}
+	after, err := os.ReadFile(pagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("unchanged body page was rewritten")
+	}
+
+	meta, err = st.SaveBodyWindow(project.ID, strings.Repeat("丙", 100), 1, BodyPageSize, BodyPageSize, nil)
+	if err != nil || meta == nil {
+		t.Fatalf("changed save meta=%+v err=%v", meta, err)
+	}
+	changed, err := os.ReadFile(pagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(after, changed) {
+		t.Fatal("changed body page kept old ciphertext")
+	}
+	loaded, _, err := st.LoadBody(project.ID)
+	if err != nil || loaded != prefix+strings.Repeat("丙", 100) {
+		t.Fatalf("loaded len=%d err=%v", len(loaded), err)
 	}
 }
 

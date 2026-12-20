@@ -37,7 +37,7 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0).Children(func() {
 		ui.Column(c).Padding(Space4, 0, Space6, 0).Gap(Space4).Width(a.contentWidth(c)).AlignSelf(ui.Center).Children(func() {
 			moduleCard(c, moduleHead{Title: "长期规则", Hint: "可由近期对话归纳更新。", Actions: func() {
-				if a.rulesUpdating {
+				if a.rulesTask.active() {
 					if textAction(c, "停止").Clicked() {
 						a.stopLongTermRulesUpdate()
 					}
@@ -58,7 +58,7 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 						a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
-							if !a.worldRefreshing && textAction(c, "从正文提炼").Clicked() {
+							if !a.worldTask.active() && textAction(c, "从正文提炼").Clicked() {
 								a.startWorldRefresh(s)
 							}
 						}}, &world.StyleNotes, 180)
@@ -68,7 +68,7 @@ func (a *App) worldStyle(c *ui.Context, s *Session) {
 			}
 			a.worldAreaCard(c, s, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, &world.StyleTemplate, 180)
 			a.worldAreaCard(c, s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
-				if !a.worldRefreshing && textAction(c, "从正文提炼").Clicked() {
+				if !a.worldTask.active() && textAction(c, "从正文提炼").Clicked() {
 					a.startWorldRefresh(s)
 				}
 			}}, &world.StyleNotes, 140)

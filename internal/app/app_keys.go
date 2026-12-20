@@ -74,8 +74,14 @@ func (a *App) APIKey(providerID string) string {
 	if key, ok := a.apiKeys[providerID]; ok {
 		return key
 	}
+	if a.apiKeys == nil {
+		a.apiKeys = map[string]string{}
+	}
 	secret, err := mygo.Secrets.Get("frthink.provider." + providerID)
 	if err != nil {
+		// Cache missing credentials as empty so steady UI frames do not repeat
+		// synchronous OS keychain lookups on every render pass.
+		a.apiKeys[providerID] = ""
 		return ""
 	}
 	a.apiKeys[providerID] = string(secret)
@@ -88,6 +94,7 @@ func (a *App) SetAPIKey(providerID, key string) error {
 		return nil
 	}
 	a.apiKeys[providerID] = key
+	a.refreshCoreRuntime()
 	if strings.TrimSpace(key) == "" {
 		_ = mygo.Secrets.Delete("frthink.provider." + providerID)
 		return nil

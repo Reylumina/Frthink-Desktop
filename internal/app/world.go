@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -36,7 +37,7 @@ func (a *App) worldPage(c *ui.Context, id string) {
 				a.worldSectionBody(c, s)
 			})
 		})
-		if a.worldRefreshing {
+		if a.worldTask.active() {
 			content.Disabled(true).DimDisabled(false)
 		}
 	})
@@ -77,7 +78,7 @@ func (a *App) worldHeader(c *ui.Context, s *Session, narrow bool, id string) {
 	workbenchBarRow(c, func() {
 		a.workbenchHeading(c, "世界", meta)
 		workbenchActions(c, func() {
-			if a.worldRefreshing {
+			if a.worldTask.active() {
 				if quietButton(c, "停止").Clicked() {
 					a.cancelWorldRefresh()
 				}
@@ -86,7 +87,7 @@ func (a *App) worldHeader(c *ui.Context, s *Session, narrow bool, id string) {
 				s.SaveNow(a)
 				a.goBack("/write/" + id)
 			}
-			if primaryButtonHeight(c, "保存", ControlHeight).Disabled(a.worldRefreshing).Clicked() {
+			if primaryButtonHeight(c, "保存", ControlHeight).Disabled(a.worldTask.active()).Clicked() {
 				s.SaveNow(a)
 				a.Toast("世界书已保存")
 			}
@@ -103,7 +104,7 @@ func (a *App) worldSubHeader(c *ui.Context, narrow bool) {
 			a.worldTabs(c, narrow)
 		})
 		divider(c)
-		if a.worldRefreshing {
+		if a.worldTask.active() {
 			ui.Column(c).FillWidth().Padding(Space2, Space6, 0, Space6).Gap(Space1).Children(func() {
 				if a.worldRefresh != "" {
 					ui.Text(c, a.worldRefresh).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
@@ -158,12 +159,67 @@ func splitKeys(text string) []string {
 }
 
 func preview(text string, limit int) string {
-	text = models.SingleLine(text)
-	runes := []rune(text)
-	if len(runes) <= limit {
+	if limit < 0 {
+		limit = 0
+	}
+	if !strings.ContainsAny(text, "\r\n") {
+		count := 0
+		for offset := 0; offset < len(text); {
+			if count == limit {
+				return text[:offset] + "…"
+			}
+			_, size := utf8.DecodeRuneInString(text[offset:])
+			if size == 0 {
+				break
+			}
+			offset += size
+			count++
+		}
 		return text
 	}
-	return string(runes[:limit]) + "…"
+	var b strings.Builder
+	b.Grow(min(len(text), limit*3+3))
+	runes := 0
+	truncated := false
+	writePart := func(part string) bool {
+		for offset := 0; offset < len(part); {
+			if runes >= limit {
+				truncated = true
+				return false
+			}
+			r, size := utf8.DecodeRuneInString(part[offset:])
+			if size == 0 {
+				break
+			}
+			b.WriteRune(r)
+			offset += size
+			runes++
+		}
+		return true
+	}
+	first := true
+	start := 0
+	for i := 0; i <= len(text); i++ {
+		if i < len(text) && text[i] != '\r' && text[i] != '\n' {
+			continue
+		}
+		part := strings.TrimSpace(text[start:i])
+		start = i + 1
+		if part == "" {
+			continue
+		}
+		if !first && !writePart("；") {
+			break
+		}
+		first = false
+		if !writePart(part) {
+			break
+		}
+	}
+	if truncated {
+		b.WriteString("…")
+	}
+	return b.String()
 }
 
 func (a *App) indexWidth(c *ui.Context) float32 {

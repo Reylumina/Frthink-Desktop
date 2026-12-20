@@ -210,6 +210,7 @@ func (a *App) purgeExpiredTrash() {
 		kept = append(kept, project)
 	}
 	a.projects = kept
+	a.projectsRev++
 }
 
 // TrashProject moves a book out of the active shelf.

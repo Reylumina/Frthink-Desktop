@@ -15,7 +15,7 @@ import (
 // grid of covers. The same grid switches to the trash.
 func (a *App) library(c *ui.Context) {
 	theme := c.Theme()
-	projects := a.visibleProjects(a.showTrash)
+	projects := a.cachedVisibleProjects(a.showTrash)
 	trashCount := len(projects)
 	if !a.showTrash {
 		trashCount = a.countProjects(true)
@@ -43,9 +43,7 @@ func (a *App) library(c *ui.Context) {
 			ui.Column(c).Key(fmt.Sprintf("library-view:%t", a.showTrash)).FillWidth().Grow(1).MinHeight(0).
 				Gap(Space5).Transition(motionTabSwap).Children(func() {
 				if a.showTrash {
-					ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().Grow(1).MinHeight(0).Children(func() {
-						a.trashGrid(c, projects)
-					})
+					a.trashGrid(c, projects)
 					return
 				}
 				if len(projects) == 0 {
@@ -62,7 +60,7 @@ func (a *App) library(c *ui.Context) {
 						}
 					})
 				}
-				filtered := filterShelfProjects(projects, a.librarySearch)
+				filtered := a.cachedFilteredProjects(projects, a.showTrash)
 				if len(filtered) == 0 {
 					ui.Column(c).FillWidth().Grow(1).Justify(ui.Center).Children(func() {
 						emptyState(c, iconSearch, "没有匹配的书项目", "换个关键词试试，或清除筛选。", "", nil)
@@ -87,6 +85,9 @@ func (a *App) libraryHeader(c *ui.Context, title, colophon string, trashCount, p
 			label = "返回书架"
 		}
 		if quietButton(c, label).Clicked() {
+			if !a.showTrash {
+				a.trashGridState = ui.GridState{}
+			}
 			a.showTrash = !a.showTrash
 		}
 		if quietButton(c, "导入存档").Clicked() {
@@ -303,28 +304,33 @@ func (a *App) trashGrid(c *ui.Context, projects []models.Project) {
 		})
 		return
 	}
-	ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-		for _, project := range projects {
-			row := ui.Row(c).FillWidth().Padding(Space3, Space4).Gap(Space4).Radius(RadiusControl).
-				Background(p.Sheet).Border(1, p.Rule).AlignItems(ui.Center).Transition(motionPress)
-			if row.Hovered() {
-				row.Background(p.Hover).BorderColor(p.Edge)
-			}
-			row.Children(func() {
-				a.bookCover(c, project, shelfCoverThumbWidth, shelfCoverThumbHeight)
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, project.Title).FontSize(TypeUISize).FontWeight(600)
-					ui.Text(c, shelfSubtitle(project)).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-				})
-				if textAction(c, "恢复").Clicked() {
-					a.RestoreProject(project)
-				}
-				if dangerAction(c, "彻底删除").Clicked() {
-					a.confirmDeleteProject(project)
-				}
-			})
+	const (
+		trashCellMinWidth float32 = 380
+		trashCellHeight   float32 = 92
+	)
+	a.trashGridState.Key = func(i int) any { return projects[i].ID }
+	a.trashGridState.Label = func(i int) string { return projects[i].Title }
+	ui.GridView(c, &a.trashGridState, len(projects), trashCellMinWidth, trashCellHeight, func(i int) {
+		project := projects[i]
+		row := ui.Row(c).FillWidth().FillHeight().Padding(Space2, Space3).Gap(Space3).Radius(RadiusControl).
+			Background(p.Sheet).Border(1, p.Rule).AlignItems(ui.Center).Transition(motionPress)
+		if row.Hovered() {
+			row.Background(p.Hover).BorderColor(p.Edge)
 		}
-	})
+		row.Children(func() {
+			a.bookCover(c, project, shelfCoverThumbWidth, shelfCoverThumbHeight)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, project.Title).FontSize(TypeUISize).FontWeight(600).MaxLines(1)
+				ui.Text(c, shelfSubtitle(project)).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1).FontFeatures("tnum")
+			})
+			if textAction(c, "恢复").Clicked() {
+				a.RestoreProject(project)
+			}
+			if dangerAction(c, "彻底删除").Clicked() {
+				a.confirmDeleteProject(project)
+			}
+		})
+	}).Gap(Space3).Grow(1).MinHeight(0)
 }
 
 func (a *App) confirmDeleteProject(project models.Project) {

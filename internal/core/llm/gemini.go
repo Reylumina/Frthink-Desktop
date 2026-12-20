@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,15 +70,20 @@ const (
 	geminiExplicitCacheMinTokens = 4096
 	geminiCacheFailureTTL        = 5 * time.Minute
 	geminiCacheMaxEntries        = 128
+	geminiCacheRemoteTTL         = "900s"
 )
+
+var geminiCacheTTL = 15 * time.Minute
 
 var geminiCacheRegistry = struct {
 	mu       sync.Mutex
 	items    map[string]string
 	itemKeys []string
+	expiries map[string]time.Time
 	failures map[string]time.Time
 }{
 	items:    make(map[string]string),
+	expiries: make(map[string]time.Time),
 	failures: make(map[string]time.Time),
 }
 
@@ -211,11 +216,29 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	if estimated < geminiExplicitCacheMinTokens {
 		return "", ""
 	}
-	sum := sha256.Sum256([]byte(c.provider.ID + "|" + c.baseURL + "|" + request.Model + "|" + systemText + "|" + toolsJSON))
+	digest := sha256.New()
+	_, _ = io.WriteString(digest, c.provider.ID)
+	_, _ = io.WriteString(digest, "|")
+	_, _ = io.WriteString(digest, c.baseURL)
+	_, _ = io.WriteString(digest, "|")
+	_, _ = io.WriteString(digest, request.Model)
+	_, _ = io.WriteString(digest, "|")
+	_, _ = io.WriteString(digest, systemText)
+	_, _ = io.WriteString(digest, "|")
+	_, _ = io.WriteString(digest, toolsJSON)
+	var sum [sha256.Size]byte
+	digest.Sum(sum[:0])
 	key := hex.EncodeToString(sum[:])
 
+	now := time.Now()
 	geminiCacheRegistry.mu.Lock()
+	pruneGeminiCachesLocked(now)
 	existing := geminiCacheRegistry.items[key]
+	if existing != "" {
+		if _, tracked := geminiCacheRegistry.expiries[key]; !tracked {
+			geminiCacheRegistry.expiries[key] = now.Add(geminiCacheTTL)
+		}
+	}
 	retryAt := geminiCacheRegistry.failures[key]
 	geminiCacheRegistry.mu.Unlock()
 	if existing != "" {
@@ -227,7 +250,7 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 
 	createBody := map[string]any{
 		"model": "models/" + request.Model,
-		"ttl":   "900s",
+		"ttl":   geminiCacheRemoteTTL,
 		"systemInstruction": map[string]any{
 			"parts": []map[string]any{{"text": systemText}},
 		},
@@ -239,13 +262,15 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	if err != nil {
 		return "", ""
 	}
-	httpReq, err := c.makeRequest(ctx, "/cachedContents", payload, "application/json", "")
+	createCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	httpReq, err := c.makeRequest(createCtx, "/cachedContents", payload, "application/json", "")
 	if err != nil {
 		return "", ""
 	}
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		if createCtx.Err() == nil && !errors.Is(err, context.Canceled) {
 			recordGeminiCacheFailure(key)
 		}
 		return "", ""
@@ -266,18 +291,40 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	if name == "" {
 		return "", ""
 	}
+	now = time.Now()
 	geminiCacheRegistry.mu.Lock()
-	if _, exists := geminiCacheRegistry.items[key]; !exists {
-		if len(geminiCacheRegistry.itemKeys) >= geminiCacheMaxEntries {
-			evict := geminiCacheRegistry.itemKeys[0]
-			geminiCacheRegistry.itemKeys = geminiCacheRegistry.itemKeys[1:]
-			delete(geminiCacheRegistry.items, evict)
-		}
-		geminiCacheRegistry.itemKeys = append(geminiCacheRegistry.itemKeys, key)
+	pruneGeminiCachesLocked(now)
+	if existing := geminiCacheRegistry.items[key]; existing != "" {
+		geminiCacheRegistry.mu.Unlock()
+		return key, existing
+	}
+	if len(geminiCacheRegistry.itemKeys) >= geminiCacheMaxEntries {
+		evict := geminiCacheRegistry.itemKeys[0]
+		geminiCacheRegistry.itemKeys = slices.Delete(geminiCacheRegistry.itemKeys, 0, 1)
+		delete(geminiCacheRegistry.items, evict)
+		delete(geminiCacheRegistry.expiries, evict)
 	}
 	geminiCacheRegistry.items[key] = name
+	geminiCacheRegistry.expiries[key] = now.Add(geminiCacheTTL)
+	geminiCacheRegistry.itemKeys = append(geminiCacheRegistry.itemKeys, key)
 	geminiCacheRegistry.mu.Unlock()
 	return key, name
+}
+
+func pruneGeminiCachesLocked(now time.Time) {
+	for key, expiry := range geminiCacheRegistry.expiries {
+		if !now.Before(expiry) {
+			delete(geminiCacheRegistry.items, key)
+			delete(geminiCacheRegistry.expiries, key)
+		}
+	}
+	geminiCacheRegistry.itemKeys = slices.DeleteFunc(geminiCacheRegistry.itemKeys, func(key string) bool {
+		if _, ok := geminiCacheRegistry.items[key]; !ok {
+			return true
+		}
+		expiry, tracked := geminiCacheRegistry.expiries[key]
+		return tracked && !now.Before(expiry)
+	})
 }
 
 func invalidateGeminiCache(key string) {
@@ -286,6 +333,10 @@ func invalidateGeminiCache(key string) {
 	}
 	geminiCacheRegistry.mu.Lock()
 	delete(geminiCacheRegistry.items, key)
+	delete(geminiCacheRegistry.expiries, key)
+	geminiCacheRegistry.itemKeys = slices.DeleteFunc(geminiCacheRegistry.itemKeys, func(item string) bool {
+		return item == key
+	})
 	geminiCacheRegistry.mu.Unlock()
 }
 
@@ -366,7 +417,7 @@ func (c *Gemini) runStream(ctx context.Context, request Request, events chan<- E
 	cacheKey, cacheName := c.resolveExplicitCacheName(ctx, req)
 	body, err := c.requestBody(req, cacheName)
 	if err != nil {
-		events <- Event{Type: EventError, Err: normalizeError(err)}
+		sendEvent(ctx, events, Event{Type: EventError, Err: normalizeError(err)})
 		return
 	}
 	resp, err := c.openStream(ctx, req.Model, body, req.AttemptID)
@@ -380,33 +431,16 @@ func (c *Gemini) runStream(ctx context.Context, request Request, events chan<- E
 		}
 	}
 	if err != nil {
-		events <- Event{Type: EventError, Err: err}
+		sendEvent(ctx, events, Event{Type: EventError, Err: err})
 		return
 	}
 	defer func() { _ = resp.Close() }()
 
 	state := newGeminiStream(req, events, c.onUsage)
-	scanner := bufio.NewScanner(resp)
-	scanner.Buffer(make([]byte, 64*1024), 4<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" {
-			continue
-		}
-		if !state.consume(payload) {
-			return
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: normalizeError(ctx.Err())}
-			return
-		}
-		events <- Event{Type: EventError, Err: normalizeError(err)}
+	state.ctx = ctx
+	err = scanSSE(ctx, resp, nil, state.consume)
+	if err != nil {
+		sendEvent(ctx, events, Event{Type: EventError, Err: err})
 		return
 	}
 	state.finish()

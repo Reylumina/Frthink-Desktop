@@ -40,11 +40,38 @@ func universeKindFromLabel(label string) models.UniverseEntryKind {
 }
 
 func (a *App) sortedUniverseEntries() []models.UniverseEntry {
+	key := universeCacheKey{
+		count:       len(a.settings.UniverseEntries),
+		rev:         a.settingsRev,
+		fingerprint: universeEntriesFingerprint(a.settings.UniverseEntries),
+	}
+	if a.universeCacheValid && a.universeCacheKey == key {
+		return a.universeCache
+	}
 	entries := append([]models.UniverseEntry(nil), a.settings.UniverseEntries...)
 	slices.SortStableFunc(entries, func(a, b models.UniverseEntry) int {
 		return b.UpdatedAt.Compare(a.UpdatedAt.Time)
 	})
+	a.universeCache = entries
+	a.universeCacheKey = key
+	a.universeCacheValid = true
 	return entries
+}
+
+func universeEntriesFingerprint(entries []models.UniverseEntry) uint64 {
+	h := hashAddInt(uint64(fnvOffset64), len(entries))
+	for i := range entries {
+		entry := &entries[i]
+		h = hashAddString(h, entry.ID)
+		h = hashAddString(h, string(entry.Kind))
+		h = hashAddString(h, entry.Title)
+		h = hashAddString(h, entry.Body)
+		h = hashAddInt(h, int(entry.UpdatedAt.UnixNano()))
+		if entry.Enabled {
+			h = hashAddInt(h, 1)
+		}
+	}
+	return h
 }
 
 func (a *App) universeEntry(id string) *models.UniverseEntry {
@@ -185,26 +212,28 @@ func (a *App) universeList(c *ui.Context, entries []models.UniverseEntry) {
 	}
 	p := deskPalette(c.Theme())
 	for _, kind := range universeKinds {
-		group := make([]models.UniverseEntry, 0)
+		count := 0
 		for _, entry := range entries {
 			if entry.Kind == kind {
-				group = append(group, entry)
+				count++
 			}
 		}
-		if len(group) == 0 {
+		if count == 0 {
 			continue
 		}
 		ui.Column(c).FillWidth().Padding(Space2, 0, Space1, 0).Gap(Space1).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
 				ui.Text(c, universeKindLabel(kind)).FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
 				ui.Spacer(c).Grow(1)
-				ui.Text(c, fmt.Sprintf("%d", len(group))).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+				ui.Text(c, fmt.Sprintf("%d", count)).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
 			})
 			divider(c)
 		})
 		ui.Column(c).Gap(1).Children(func() {
-			for _, entry := range group {
-				a.universeRow(c, entry)
+			for i := range entries {
+				if entries[i].Kind == kind {
+					a.universeRow(c, entries[i])
+				}
 			}
 		})
 	}
@@ -300,6 +329,7 @@ func (a *App) newUniverseEntry() {
 		Enabled: true, UpdatedAt: models.Now(),
 	}
 	a.settings.UniverseEntries = append(a.settings.UniverseEntries, entry)
+	a.universeCacheValid = false
 	a.universeSelected = entry.ID
 	a.Invalidate()
 }
@@ -370,6 +400,7 @@ func universeField(c *ui.Context, label string, control func()) {
 
 func (a *App) deleteUniverseEntry(id string) {
 	a.settings.UniverseEntries = removeUniverseEntry(a.settings.UniverseEntries, id)
+	a.universeCacheValid = false
 	a.settings.EnabledUniverseEntryIDs = removeString(a.settings.EnabledUniverseEntryIDs, id)
 	if s := a.session; s != nil {
 		s.Payload.EnabledUniverseEntryIDs = removeString(s.Payload.EnabledUniverseEntryIDs, id)

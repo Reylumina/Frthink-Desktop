@@ -3,10 +3,12 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
@@ -60,11 +62,16 @@ func (a *App) ExportFullBackup() {
 // thread. A tombstone read failure aborts the export rather than writing a
 // backup that could resurrect a deleted book.
 func (a *App) snapshotFullBackup() (fullBackupSource, error) {
+	settings := cloneAppSettings(a.settings)
+	projects := append([]models.Project(nil), a.projects...)
+	for i := range projects {
+		projects[i] = cloneProjectForExport(projects[i])
+	}
 	source := fullBackupSource{
-		Projects:      append([]models.Project(nil), a.projects...),
-		Settings:      cloneAppSettings(a.settings),
-		SettingsValue: a.backupSettingsObject(),
-		CorpusValue:   a.backupCorpusNode(),
+		Projects:      projects,
+		Settings:      settings,
+		SettingsValue: backupSettingsObjectFrom(settings),
+		CorpusValue:   backupCorpusNodeFrom(settings),
 		SharedSources: append([]models.LocalSourceDocument(nil), a.sharedSources...),
 	}
 	if a.session != nil {
@@ -143,6 +150,9 @@ func (a *App) exportAllProjects() {
 	// already-snapshotted settings, so a shelf of a hundred books does not stop the
 	// window while it runs.
 	projects := append([]models.Project(nil), a.projects...)
+	for i := range projects {
+		projects[i] = cloneProjectForExport(projects[i])
+	}
 	settings := cloneAppSettings(a.settings)
 	a.showOpenFolder("选择批量导出文件夹", func(dir string) {
 		a.Toast("正在批量导出…")
@@ -165,7 +175,10 @@ func (a *App) exportAllProjects() {
 					return
 				}
 				path := uniqueExportPath(dir, exportName(entry.Project.Title, stamp, "json"))
-				if err := os.WriteFile(path, data, 0o600); err != nil {
+				if err := store.WriteFileAtomic(path, func(w io.Writer) error {
+					_, err := w.Write(data)
+					return err
+				}); err != nil {
 					title := entry.Project.Title
 					a.runOnUI(func() { a.Error("写入「" + title + "」失败：" + err.Error()) })
 					return
@@ -245,159 +258,6 @@ func (a *App) ImportFullBackup() {
 	})
 }
 
-// applyFullBackup applies the archive in dependency order: books and shared
-// sources first, then settings and corpus. A rejected archive never reaches
-// the configuration steps.
-func (a *App) applyFullBackup(full frarchive.FullBackup) (imported int, applyErr, settingsErr, corpusErr error) {
-	imported, applyErr = a.applyFullArchive(full)
-	if applyErr != nil {
-		return imported, applyErr, nil, nil
-	}
-	settingsErr = a.mergeBackupSettings(full.Settings)
-	if settingsErr != nil {
-		return imported, nil, settingsErr, nil
-	}
-	corpusErr = a.mergeBackupCorpus(full.CorpusLibrary)
-	return imported, nil, nil, corpusErr
-}
-
-// applyFullArchive merges the archive's deletion tombstones before restoring
-// books. A tombstone newer than the local book's last edit wins: the book is
-// removed locally, matching the permanent delete on the other device. A local
-// book edited after the delete is kept and its stale tombstone is cleared so
-// it can still be imported later.
-func (a *App) applyFullArchive(full frarchive.FullBackup) (int, error) {
-	if len(full.SharedSources) > 0 && a.sharedSourcesErr != "" {
-		return 0, fmt.Errorf("共享资料库无法读取，未覆盖原文件：%s", a.sharedSourcesErr)
-	}
-	sharedCandidate := a.sharedSources
-	if len(full.SharedSources) > 0 {
-		sharedCandidate = mergeSharedSources(a.sharedSources, full.SharedSources)
-	}
-
-	existingTombstones, err := a.store.LoadDeletionTombstones()
-	if err != nil {
-		return 0, err
-	}
-	mergedTombstones := previewMergedTombstones(existingTombstones, full.DeletionTombstones)
-	tombstones := make(map[string]int64, len(mergedTombstones))
-	for _, item := range mergedTombstones {
-		tombstones[item.ProjectID] = item.MarkedAt
-	}
-	var clearTombstones []string
-	var deleteProjects []models.Project
-	for _, project := range append([]models.Project(nil), a.projects...) {
-		item, ok := tombstones[project.ID]
-		if !ok {
-			continue
-		}
-		if project.UpdatedAt.Millis() > item {
-			clearTombstones = append(clearTombstones, project.ID)
-			delete(tombstones, project.ID)
-			continue
-		}
-		deleteProjects = append(deleteProjects, project)
-	}
-	backups := make([]frarchive.Backup, 0, len(full.Projects))
-	for _, backup := range full.Projects {
-		if _, deleted := tombstones[backup.Project.ID]; deleted {
-			continue
-		}
-		backups = append(backups, backup)
-	}
-	seenBackups := make(map[string]bool, len(backups))
-	txnIDs := make([]string, 0, len(backups)+len(deleteProjects))
-	seenTxnIDs := make(map[string]bool, len(backups)+len(deleteProjects))
-	addTxnID := func(id string) {
-		if !seenTxnIDs[id] {
-			seenTxnIDs[id] = true
-			txnIDs = append(txnIDs, id)
-		}
-	}
-	for _, backup := range backups {
-		id := backup.Project.ID
-		if err := store.ValidProjectID(id); err != nil {
-			return 0, fmt.Errorf("导入书项目 id 无效：%w", err)
-		}
-		if seenBackups[id] {
-			return 0, fmt.Errorf("存档包含重复书项目：%s", id)
-		}
-		seenBackups[id] = true
-		addTxnID(id)
-	}
-	deleteIDs := make(map[string]bool, len(deleteProjects))
-	for _, project := range deleteProjects {
-		if err := store.ValidProjectID(project.ID); err != nil {
-			return 0, fmt.Errorf("待删除书项目 id 无效：%w", err)
-		}
-		deleteIDs[project.ID] = true
-		addTxnID(project.ID)
-	}
-	if a.session != nil && deleteIDs[a.session.Project.ID] {
-		a.CloseProject()
-	}
-
-	txn, err := beginFullImportTxn(a.store, txnIDs)
-	if err != nil {
-		return 0, err
-	}
-	defer txn.close()
-
-	var sharedSnapshot *fileContentSnapshot
-	if len(full.SharedSources) > 0 {
-		snapshot, snapErr := captureFileContent(filepath.Join(a.store.Root, "shared-sources.json"))
-		if snapErr != nil {
-			return txn.rollbackResult(snapErr, nil, nil)
-		}
-		sharedSnapshot = &snapshot
-	}
-	var tombstoneSnapshot *fileContentSnapshot
-	if len(full.DeletionTombstones) > 0 || len(clearTombstones) > 0 || len(deleteProjects) > 0 {
-		snapshot, snapErr := captureFileContent(filepath.Join(a.store.Root, "deletion_tombstones.json"))
-		if snapErr != nil {
-			return txn.rollbackResult(snapErr, sharedSnapshot, nil)
-		}
-		tombstoneSnapshot = &snapshot
-	}
-	rollback := func(cause error) (int, error) {
-		return txn.rollbackResult(cause, sharedSnapshot, tombstoneSnapshot)
-	}
-
-	sharedEntries, imported, err := writeFullArchiveProjects(a.store, a.settings.OwnerID, backups)
-	if err != nil {
-		return rollback(err)
-	}
-	if len(full.DeletionTombstones) > 0 || len(clearTombstones) > 0 || len(deleteProjects) > 0 {
-		if _, err := a.store.MergeDeletionTombstones(full.DeletionTombstones); err != nil {
-			return rollback(err)
-		}
-		for _, id := range clearTombstones {
-			if err := a.store.ClearDeletionTombstone(id); err != nil {
-				return rollback(err)
-			}
-		}
-		for _, project := range deleteProjects {
-			if err := a.store.DeleteProject(project.ID); err != nil {
-				return rollback(err)
-			}
-		}
-	}
-	if len(full.SharedSources) > 0 {
-		if err := a.store.SaveSharedSources(sharedCandidate); err != nil {
-			return rollback(err)
-		}
-	}
-
-	if len(full.SharedSources) > 0 {
-		a.publishSharedSources(sharedCandidate)
-	}
-	a.mergeUniverse(sharedEntries)
-	a.RefreshProjects()
-	a.showTrash = false
-	a.refreshImportedOpenProject(backups)
-	return imported, nil
-}
-
 func previewMergedTombstones(existing, incoming []models.ProjectDeletionTombstone) []models.ProjectDeletionTombstone {
 	items := append([]models.ProjectDeletionTombstone(nil), existing...)
 	indexByID := make(map[string]int, len(items))
@@ -420,38 +280,11 @@ func previewMergedTombstones(existing, incoming []models.ProjectDeletionTombston
 	return items
 }
 
-type fileContentSnapshot struct {
+type savedPath struct {
 	path    string
 	existed bool
-	data    []byte
-}
-
-func captureFileContent(path string) (fileContentSnapshot, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return fileContentSnapshot{path: path}, nil
-	}
-	if err != nil {
-		return fileContentSnapshot{}, err
-	}
-	return fileContentSnapshot{path: path, existed: true, data: data}, nil
-}
-
-func (f *fileContentSnapshot) restore() error {
-	if f == nil {
-		return nil
-	}
-	if !f.existed {
-		err := os.Remove(f.path)
-		if err == nil || os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(f.path, f.data, 0o600)
+	isDir   bool
+	saved   string
 }
 
 type projectDirSnapshot struct {
@@ -461,9 +294,15 @@ type projectDirSnapshot struct {
 }
 
 type fullImportTxn struct {
-	store    *store.Store
-	tempDir  string
-	projects []projectDirSnapshot
+	store       *store.Store
+	tempDir     string
+	snapshotSeq int
+	projects    []projectDirSnapshot
+}
+
+func (tx *fullImportTxn) nextSnapshot(label string) string {
+	tx.snapshotSeq++
+	return filepath.Join(tx.tempDir, fmt.Sprintf("%s-%04d", label, tx.snapshotSeq))
 }
 
 func beginFullImportTxn(st *store.Store, ids []string) (*fullImportTxn, error) {
@@ -477,7 +316,7 @@ func beginFullImportTxn(st *store.Store, ids []string) (*fullImportTxn, error) {
 		return nil, err
 	}
 	txn := &fullImportTxn{store: st, tempDir: tempDir}
-	for i, id := range ids {
+	for _, id := range ids {
 		dir := st.ProjectDir(id)
 		info, statErr := os.Stat(dir)
 		switch {
@@ -486,7 +325,7 @@ func beginFullImportTxn(st *store.Store, ids []string) (*fullImportTxn, error) {
 				txn.close()
 				return nil, fmt.Errorf("书项目路径不是目录：%s", dir)
 			}
-			copyPath := filepath.Join(tempDir, fmt.Sprintf("%04d", i))
+			copyPath := txn.nextSnapshot("project")
 			if err := copyDirTree(dir, copyPath); err != nil {
 				txn.close()
 				return nil, fmt.Errorf("备份书项目「%s」失败：%w", id, err)
@@ -502,28 +341,70 @@ func beginFullImportTxn(st *store.Store, ids []string) (*fullImportTxn, error) {
 	return txn, nil
 }
 
-func (tx *fullImportTxn) rollbackResult(cause error, shared, tombstones *fileContentSnapshot) (int, error) {
-	var rollbackErr error
+// capturePath streams a file or directory into the transaction's rollback
+// area before an import overwrites it.
+func (tx *fullImportTxn) capturePath(path string) (savedPath, error) {
+	saved := tx.nextSnapshot("path")
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return savedPath{path: path}, nil
+	}
+	if err != nil {
+		return savedPath{}, err
+	}
+	if info.IsDir() {
+		if err := copyDirTree(path, saved); err != nil {
+			return savedPath{}, err
+		}
+		return savedPath{path: path, existed: true, isDir: true, saved: saved}, nil
+	}
+	if !info.Mode().IsRegular() {
+		return savedPath{}, fmt.Errorf("无法备份非普通文件：%s", path)
+	}
+	if err := copyFileStreaming(path, saved); err != nil {
+		return savedPath{}, err
+	}
+	return savedPath{path: path, existed: true, saved: saved}, nil
+}
+
+func (snap savedPath) restore() error {
+	if snap.path == "" {
+		return nil
+	}
+	if err := os.RemoveAll(snap.path); err != nil {
+		return err
+	}
+	if !snap.existed {
+		return nil
+	}
+	if snap.isDir {
+		return copyDirTree(snap.saved, snap.path)
+	}
+	return copyFileStreaming(snap.saved, snap.path)
+}
+
+func (tx *fullImportTxn) rollbackResult(cause error, snapshots ...savedPath) error {
+	var errs []error
 	for _, item := range tx.projects {
 		dir := tx.store.ProjectDir(item.id)
-		if err := os.RemoveAll(dir); err != nil && rollbackErr == nil {
-			rollbackErr = err
+		if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("清理书项目「%s」失败：%w", item.id, err))
 		}
 		if item.existed {
-			if err := copyDirTree(item.copyPath, dir); err != nil && rollbackErr == nil {
-				rollbackErr = fmt.Errorf("恢复书项目「%s」失败：%w", item.id, err)
+			if err := copyDirTree(item.copyPath, dir); err != nil {
+				errs = append(errs, fmt.Errorf("恢复书项目「%s」失败：%w", item.id, err))
 			}
 		}
 	}
-	for _, snapshot := range []*fileContentSnapshot{shared, tombstones} {
-		if err := snapshot.restore(); err != nil && rollbackErr == nil {
-			rollbackErr = err
+	for _, snapshot := range slices.Backward(snapshots) {
+		if err := snapshot.restore(); err != nil {
+			errs = append(errs, fmt.Errorf("恢复 %s 失败：%w", snapshot.path, err))
 		}
 	}
-	if rollbackErr != nil {
-		return 0, fmt.Errorf("%w（回滚未完全成功：%v）", cause, rollbackErr)
+	if len(errs) > 0 {
+		return errors.Join(cause, fmt.Errorf("回滚未完全成功：%w", errors.Join(errs...)))
 	}
-	return 0, cause
+	return cause
 }
 
 func (tx *fullImportTxn) close() {
@@ -561,76 +442,38 @@ func copyDirTree(src, dst string) error {
 			}
 			continue
 		}
-		data, err := os.ReadFile(from)
-		if err != nil {
-			return err
+		if !entryInfo.Mode().IsRegular() {
+			return fmt.Errorf("无法复制非普通文件：%s", from)
 		}
-		if err := os.WriteFile(to, data, entryInfo.Mode().Perm()); err != nil {
+		if err := copyFileStreaming(from, to); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func writeFullArchiveProjects(st *store.Store, ownerID string, backups []frarchive.Backup) ([]models.UniverseEntry, int, error) {
-	shared := make([]models.UniverseEntry, 0)
-	imported := 0
-	for _, backup := range backups {
-		entries, err := writeFullArchiveProject(st, ownerID, backup)
-		if err != nil {
-			return nil, 0, err
-		}
-		shared = append(shared, entries...)
-		imported++
+func copyFileStreaming(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
 	}
-	return shared, imported, nil
-}
-
-func writeFullArchiveProject(st *store.Store, ownerID string, backup frarchive.Backup) ([]models.UniverseEntry, error) {
-	project := backup.Project
-	if err := st.SaveProject(project); err != nil {
-		return nil, fmt.Errorf("保存书项目「%s」失败：%w", project.Title, err)
-	}
-	payload := backup.Payload
-	if err := st.SavePayload(project.ID, payload); err != nil {
-		return nil, fmt.Errorf("保存书项目「%s」载荷失败：%w", project.Title, err)
-	}
-	if backup.SourceText != "" {
-		if err := st.SaveSource(project.ID, backup.SourceText); err != nil {
-			return nil, fmt.Errorf("保存书项目「%s」翻译原文失败：%w", project.Title, err)
-		}
-	}
-	if len(backup.Translations) > 0 {
-		translations := make([]models.TranslationSegment, 0, len(backup.Translations))
-		for _, segment := range backup.Translations {
-			segment.Project = project.ID
-			segment.Owner = ownerID
-			if segment.ID == "" {
-				segment.ID = models.NewID()
-			}
-			translations = append(translations, segment)
-		}
-		if err := st.SaveTranslations(project.ID, translations); err != nil {
-			return nil, fmt.Errorf("保存书项目「%s」译文失败：%w", project.Title, err)
-		}
-	}
-	if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
-		if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil {
-			return nil, fmt.Errorf("保存书项目「%s」剧情线失败：%w", project.Title, err)
-		}
-	}
-	if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
-		if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil {
-			return nil, fmt.Errorf("保存书项目「%s」故事图失败：%w", project.Title, err)
-		}
-	}
-	return backup.UniverseEntries, nil
+	defer func() { _ = in.Close() }()
+	return store.WriteFileAtomic(dst, func(w io.Writer) error {
+		_, err := io.Copy(w, in)
+		return err
+	})
 }
 
 // backupSettingsObject starts from the iOS settings JSON and adds the keys
 // Android reads. Extra keys are ignored by iOS and by desktop.
 func (a *App) backupSettingsObject() map[string]any {
-	data, _ := json.Marshal(a.settings)
+	return backupSettingsObjectFrom(cloneAppSettings(a.settings))
+}
+
+// backupSettingsObjectFrom builds the portable settings object from a snapshot
+// whose nested slices are already private to this export.
+func backupSettingsObjectFrom(settings models.AppSettings) map[string]any {
+	data, _ := json.Marshal(settings)
 	dict := map[string]any{}
 	_ = json.Unmarshal(data, &dict)
 	// Strip machine-local PC Core server configuration and device token so a
@@ -639,23 +482,23 @@ func (a *App) backupSettingsObject() map[string]any {
 	delete(dict, "coreServerEnabled")
 	delete(dict, "coreServerPort")
 	delete(dict, "coreBindMode")
-	provider := a.settings.ActiveProvider()
-	translationProvider := a.translationProvider()
-	dict["globalPreset"] = a.settings.GlobalPreset
-	dict["aiFlavorRules"] = a.settings.AIFlavorRules
-	dict["worldBuildInstruction"] = a.settings.WorldBuildInstruction
-	dict["plotOutlineInstruction"] = a.settings.PlotOutlineInstruction
-	dict["imitationInstruction"] = a.settings.ImitationInstruction
-	dict["inputBudgetTokens"] = a.settings.InputBudgetTokens
-	dict["outputBudgetTokens"] = a.settings.ReservedOutputTokens
-	dict["autoConversationSummary"] = a.settings.AutoConversationSummary
-	dict["conversationSummaryThresholdPercent"] = a.settings.ConversationSummaryThresholdPercent
-	dict["excludeAssistantChatHistory"] = a.settings.ExcludeAssistantChatHistory
-	dict["summaryModel"] = a.settings.SummaryModel
-	dict["owner"] = a.settings.OwnerID
-	dict["corpusEnabled"] = a.settings.CorpusEnabled
-	dict["requireApproval"] = a.settings.RequireAgentApproval
-	dict["requireWorldApproval"] = a.settings.RequireWorldApproval
+	provider := settings.ActiveProvider()
+	translationProvider := translationProviderFor(settings)
+	dict["globalPreset"] = settings.GlobalPreset
+	dict["aiFlavorRules"] = settings.AIFlavorRules
+	dict["worldBuildInstruction"] = settings.WorldBuildInstruction
+	dict["plotOutlineInstruction"] = settings.PlotOutlineInstruction
+	dict["imitationInstruction"] = settings.ImitationInstruction
+	dict["inputBudgetTokens"] = settings.InputBudgetTokens
+	dict["outputBudgetTokens"] = settings.ReservedOutputTokens
+	dict["autoConversationSummary"] = settings.AutoConversationSummary
+	dict["conversationSummaryThresholdPercent"] = settings.ConversationSummaryThresholdPercent
+	dict["excludeAssistantChatHistory"] = settings.ExcludeAssistantChatHistory
+	dict["summaryModel"] = settings.SummaryModel
+	dict["owner"] = settings.OwnerID
+	dict["corpusEnabled"] = settings.CorpusEnabled
+	dict["requireApproval"] = settings.RequireAgentApproval
+	dict["requireWorldApproval"] = settings.RequireWorldApproval
 	dict["supportModel"] = ""
 	dict["availableModels"] = []string{}
 	dict["modelCapabilities"] = []any{}
@@ -663,28 +506,27 @@ func (a *App) backupSettingsObject() map[string]any {
 	dict["apiConfigured"] = false
 	dict["promptTokens"] = int64(0)
 	dict["completionTokens"] = int64(0)
-	dict["promptCacheHitTokens"] = a.settings.GlobalPromptCacheHitTokens
-	dict["promptCacheMissTokens"] = a.settings.GlobalPromptCacheMissTokens
-	dict["cacheMetricsRequests"] = a.settings.GlobalCacheMetricsRequests
+	dict["promptCacheHitTokens"] = settings.GlobalPromptCacheHitTokens
+	dict["promptCacheMissTokens"] = settings.GlobalPromptCacheMissTokens
+	dict["cacheMetricsRequests"] = settings.GlobalCacheMetricsRequests
 	dict["credentials"] = []any{}
 	dict["activeCredentialId"] = ""
-	cloned := cloneAppSettings(a.settings)
-	dict["agents"] = cloned.Agents
-	dict["skillProfiles"] = cloned.SkillProfiles
-	dict["readerFont"] = string(a.settings.ReaderFont)
-	dict["aiFlavorRulesDraft"] = a.settings.AIFlavorRules
+	dict["agents"] = settings.Agents
+	dict["skillProfiles"] = settings.SkillProfiles
+	dict["readerFont"] = string(settings.ReaderFont)
+	dict["aiFlavorRulesDraft"] = settings.AIFlavorRules
 	dict["promptBlocks"] = []any{}
-	motionFPS := string(a.settings.MotionFrameRate)
+	motionFPS := string(settings.MotionFrameRate)
 	if motionFPS == "" {
-		if a.settings.LimitAnimationFrameRate {
+		if settings.LimitAnimationFrameRate {
 			motionFPS = string(models.MotionFPS60)
 		} else {
 			motionFPS = string(models.MotionFPS120)
 		}
 	}
 	dict["motionFrameRate"] = motionFPS
-	dict["writingFontSize"] = int(a.settings.BodyFontSize)
-	dict["readingFontSize"] = int(a.settings.BodyFontSize)
+	dict["writingFontSize"] = int(settings.BodyFontSize)
+	dict["readingFontSize"] = int(settings.BodyFontSize)
 	dict["primaryModel"] = ""
 	dict["writingModel"] = ""
 	dict["translationModel"] = ""
@@ -710,8 +552,8 @@ func (a *App) backupSettingsObject() map[string]any {
 		dict["supportModel"] = translationProvider.ResolvedModel()
 		dict["translationModel"] = translationProvider.ResolvedModel()
 	}
-	skills := make([]map[string]any, 0, len(a.settings.Skills))
-	for _, skill := range a.settings.Skills {
+	skills := make([]map[string]any, 0, len(settings.Skills))
+	for _, skill := range settings.Skills {
 		skills = append(skills, map[string]any{
 			"id": skill.ID, "name": skill.Name, "content": skill.Content,
 			"prompt": skill.Content, "enabled": skill.Enabled,
@@ -719,7 +561,7 @@ func (a *App) backupSettingsObject() map[string]any {
 	}
 	dict["skills"] = skills
 	worldbooks := make([]map[string]any, 0)
-	for _, entry := range a.settings.UniverseEntries {
+	for _, entry := range settings.UniverseEntries {
 		if entry.Kind != models.UniverseWorldbook {
 			continue
 		}
@@ -739,40 +581,10 @@ func (a *App) mergeBackupSettings(raw json.RawMessage) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	archived := map[string]any{}
-	if err := json.Unmarshal(raw, &archived); err != nil {
-		return fmt.Errorf("settings: %w", err)
-	}
-	localData, err := json.Marshal(a.settings)
-	if err != nil {
+	previous := a.settings
+	next := cloneAppSettings(a.settings)
+	if err := a.applyBackupSettings(&next, raw); err != nil {
 		return err
 	}
-	local := map[string]any{}
-	if err := json.Unmarshal(localData, &local); err != nil {
-		return err
-	}
-
-	// Secrets never travel in an archive, and credential ids are machine-local,
-	// so the import keeps this machine's credential list and lets the migration
-	// below attach any provider the archive brought in.
-	delete(archived, "credentials")
-	delete(archived, "credentialSecrets")
-	delete(archived, "activeCredentialId")
-	delete(archived, "activeCredentialID")
-
-	normalizeOutputBudget(archived, local)
-	normalizeSkillEntries(archived)
-	mergeFlatWorldbooks(archived, local)
-	mergeArchivedKeys(archived, local)
-
-	// Android provider aliases only fill what a provider record is missing, so an iOS
-	// export keeps its richer records and an Android archive still arrives with a
-	// provider that can be called.
-	a.mergeFlatProviderFields(local, archived)
-	reconcileActiveProvider(local, a.settings.ActiveProviderID)
-	if err := a.replaceSettings(local); err != nil {
-		return err
-	}
-	a.ensureCredentialProfiles()
-	return nil
+	return a.commitImportedSettings(previous, next, true)
 }

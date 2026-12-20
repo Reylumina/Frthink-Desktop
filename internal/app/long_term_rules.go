@@ -41,7 +41,7 @@ func pendingUserMessages(messages []models.ChatMessage, summarized []string, lim
 }
 
 func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage, auto bool) {
-	if s == nil || a.session != s || a.rulesUpdating {
+	if s == nil || a.session != s || a.rulesTask.active() {
 		return
 	}
 	provider := a.settings.ActiveProvider()
@@ -99,13 +99,10 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 	}
 	request.FailOnLength = true
 
-	a.rulesUpdating = true
+	ctx, cancel := context.WithTimeout(a.lifecycleContext(), 120*time.Second)
+	run := a.rulesTask.begin(cancel)
 	a.rulesAuto = auto
 	a.rulesStatus = "正在归纳长期规则…"
-	a.rulesRun++
-	run := a.rulesRun
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	a.rulesStop = cancel
 	client := a.newProviderClient(provider, key)
 	keys := make([]string, 0, len(selected))
 	for _, message := range selected {
@@ -116,11 +113,11 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 		started := time.Now()
 		raw, err := client.Complete(ctx, request)
 		a.Update(func() {
-			if a.rulesRun == run {
-				a.rulesUpdating = false
-				a.rulesStop = nil
+			current := a.rulesTask.current(run)
+			if current {
+				a.rulesTask.finish(run)
 			}
-			if a.session != s || a.rulesRun != run {
+			if !current || a.session != s {
 				a.Invalidate()
 				return
 			}
@@ -187,12 +184,7 @@ func (a *App) setRulesStatus(message string, auto bool) {
 }
 
 func (a *App) stopLongTermRulesUpdate() {
-	if a.rulesStop != nil {
-		a.rulesStop()
-		a.rulesStop = nil
-	}
-	a.rulesRun++
-	a.rulesUpdating = false
+	a.rulesTask.stop()
 	a.rulesStatus = "已停止归纳"
 	a.Invalidate()
 }
@@ -201,7 +193,7 @@ func (a *App) stopLongTermRulesUpdate() {
 // configured share of the input budget. It is silent on success; a failure
 // leaves the current log in place.
 func (a *App) maybeAutoSummarize(s *Session) {
-	if s == nil || a.session != s || !a.settings.AutoConversationSummary || a.rulesUpdating {
+	if s == nil || a.session != s || !a.settings.AutoConversationSummary || a.rulesTask.active() {
 		return
 	}
 	provider := a.settings.ActiveProvider()

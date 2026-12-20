@@ -33,10 +33,12 @@ func (a *App) bodyWindowBanner(c *ui.Context, s *Session) {
 		label := fmt.Sprintf("仅显示末尾 · 共 %s 字", formatCount(s.BodyWindow.TotalCharacterCount))
 		ui.Text(c, label).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
 			FontFeatures("tnum").MaxLines(1).Grow(1)
-		if textAction(c, "加载更早").FontSize(TypeCaptionSize).Height(24).Clicked() {
+		if textAction(c, "加载更早").FontSize(TypeCaptionSize).Height(24).
+			Disabled(s.bodyExpandRunning).Clicked() {
 			s.LoadEarlierPage(a)
 		}
-		if textAction(c, "显示全部").FontSize(TypeCaptionSize).Height(24).TextColor(p.Accent).Clicked() {
+		if textAction(c, "显示全部").FontSize(TypeCaptionSize).Height(24).TextColor(p.Accent).
+			Disabled(s.bodyExpandRunning).Clicked() {
 			s.LoadAllEarlierPages(a)
 		}
 	})

@@ -58,7 +58,7 @@ motion:
     duration: 220ms
     timingFunction: spring
   overlay:
-    duration: 240ms
+    duration: 120ms
     timingFunction: spring
   scroll:
     duration: 260ms
@@ -97,48 +97,45 @@ Tokens live in `internal/design/themes.go` as the single source of truth across 
 
 ## Typography
 
-- **Type Scale**: Six DIP steps (`12, 13, 14, 16, 20, 28` pt) enforced by `TestFontSizesStayOnTheTypeScale`. Configurable body/reader font size spans `12 至 20 pt` (`MinBodyFontSize = 12`, `MaxBodyFontSize = 20`).
-- **UI vs. Reader Font Separation**: `UIFont` (`界面字体`) governs chrome, headings, menus, and all Writer conversation text (assistant replies, Markdown, collapsed reply previews and user prompt bubbles share `writerBodyFontSize()` and `writerProseLineHeight()`); `ReaderFont` (`阅读字体`) governs only the Reader and Manuscript prose. Chapter headings share `ChapterTitleSize` (20 pt) and `ChapterTitleLine` (1.25) across the manuscript editor, Reader and conversation replies, while each surface keeps its UI or reader font family.
+- **Type Scale**: Six DIP steps (`12, 13, 14, 16, 20, 28` pt) enforced by `TestFontSizesStayOnTheTypeScale`. Configurable body/reader font size spans `12–20 pt` (`MinBodyFontSize = 12`, `MaxBodyFontSize = 20`).
+- **UI/Manuscript vs. Reader Separation**: `UIFont` (`界面字体`) and `BodyFontSize` govern chrome, headings, menus, Writer conversation text (`writerBodyFontSize()`, `writerProseLineHeight()`), and the Manuscript editor (`manuscriptTextWidth`). `ReaderFont` (`阅读字体`) and `ReaderDisplay*` overrides govern only the Reader surface, so tuning reading display never alters the editing canvas. Chapter headings share `ChapterTitleSize` (20 pt) and `ChapterTitleLine` (1.25) while keeping each surface's font family.
 - **Measure & Figures**: Prose columns stay bounded (`bodyMeasure`), while counters, token counts, and timestamps use `FontFeatures("tnum")`.
 
 ## Layout
 
-- **Header Consistency**: Writer, Reader, Shelf, World and Universe share the same `44 DIP` (`ControlHeightRow`) workbench header with the `Space6` (`24 DIP`) left edge, 16 pt semibold title, 12 pt quiet meta line and full-width hairline through `workbenchHeading` / `workbenchActions`. Content stays in the centered `contentWidth` (`max 1120 DIP`) band. Settings keeps the larger page title with `Space6` top padding.
-- **Compact Toolbars**: Writer (`writerHeader`), Reader (`readerToolbar`), Translation, Shelf, World and Universe use a `44 DIP` (`ControlHeightRow`) single-line bar with the shared `Space6` horizontal inset and trailing capsule actions. They share `workbenchBarRow` / `workbenchTopBar`; Writer integrates its split-pane title and close button into the same header row instead of stacking a second toolbar. World keeps one hairline under its title+tabs header group.
+- **Unified Workbench Header**: Writer, Reader, Translation, Shelf, World and Universe share a `44 DIP` (`ControlHeightRow`) single-line header (`workbenchBarRow` / `workbenchTopBar`) with `Space6` (`24 DIP`) horizontal inset, 16 pt semibold title, 12 pt quiet meta line, trailing actions, and one full-width hairline. Writer integrates its split-pane title and close action into the same row; World keeps one hairline under its title+tabs header; Settings keeps a larger page title with `Space6` top padding. Content stays centered in `contentWidth` (`max 1120 DIP`).
 - **Navigation Rail**: Wide (`216 DIP`, fixed-width without `ui.Split` hover seams) or narrow (`64 DIP` icon rail). Chapter TOC renders only on `/read/{id}`.
 
 ## Window Chrome & Installer
 
-- **Shared Title Bar (`internal/kit/titlebar.go`)**: The app and the Windows setup program both set `TitleBarHidden` and `HideWindowButtons` and draw `kit.WindowTitleBar` at `WindowTitleBarHeight` (`40 DIP`). The bar sits on `p.Shell`, carries a 20 DIP product mark, a 13 pt semibold title and an optional caption subtitle on the left, and the window controls on the right. Controls are `36×28 DIP` with `4 DIP` gaps and `RadiusTight`; minimize, maximize/restore and close glyphs share a centered `10×10 DIP` optical box with a `1.35 DIP` stroke. Hover uses `p.Hover`, press uses `p.Pressed`, and close hover uses `p.Danger` with `p.OnAccent`. Controls use `MaximizeButton()` for snapping and stay outside the Tab order.
-- **Setup Window**: The wizard opens at `720×440 DIP` (minimum `640×440`), with the shared title bar above a `p.Paper` body using `Space5` / `Space8` padding and a single `p.Sheet` decision card. It keeps the same neutral palette as the app, offers install location, Desktop and Start Menu shortcut creation and post-install launch, then reports progress and completion with the shared buttons and `kit.Switch`.
+- **Shared Title Bar (`internal/kit/titlebar.go`)**: Both the app and the Windows setup program set `TitleBarHidden` and `HideWindowButtons` and render `kit.WindowTitleBar` at `40 DIP` on `p.Shell` (20 DIP mark, 13 pt semibold title, optional caption subtitle, and `36×28 DIP` window controls with `4 DIP` gaps, `10×10 DIP` `1.35 DIP`-stroke glyphs, `MaximizeButton()` snapping, outside the Tab order).
+- **Setup Window**: Opens at `720×440 DIP` (minimum `640×440`) on `p.Paper` with a single `p.Sheet` card using the shared controls and neutral palette.
 
-## Elevation & Depth
+## Elevation, Depth & Shapes
 
-Four tonal layers (`Shell` -> `Field` -> `Paper` -> `Sheet`) establish hierarchy without heavy drop shadows: `Field` sits recessed below `Paper` and `Sheet` in both light and dark modes. Raised surfaces use `kit.ApplySurfaceBevel` (`1 pt` hairline from the family's `Rule` token) and `kit.ElevateCard`: light mode gets a restrained contact + ambient micro-shadow, while dark mode stays flat and separates by tonal steps and hairlines. Popovers, dropdowns, toasts and dialogs use `kit.ElevateOverlay` with the `design.Elevation` ladder. Inputs sit recessed in `p.Field` and lift to `p.Sheet` with an accent border and a soft focus ring through `kit.ApplyFieldSurface`. Only the writer transcript uses `kit.ApplyTopScrollFade` beneath its top header inset; detail scroll panes holding cards omit top fade masks so borders and shadows never clip.
+Four tonal layers (`Shell` → `Field` → `Paper` → `Sheet`) establish hierarchy without heavy shadows. Raised surfaces use `kit.ApplySurfaceBevel` (`1 pt` `Rule` hairline) and `kit.ElevateCard` (subtle micro-shadow in light mode, flat tonal steps in dark mode); popovers, dropdowns, toasts, and dialogs use `kit.ElevateOverlay`. Inputs lift from `p.Field` to `p.Sheet` on focus through `kit.ApplyFieldSurface`. Only the writer transcript uses `kit.ApplyTopScrollFade` beneath its header inset.
 
-## Shapes
-
-Strict 4 pt radius ladder (`RadiusMark = 4`, `RadiusTight = 8`, `RadiusControl = 12`, `RadiusSheet = 16`, `RadiusWindow = 20`, `RadiusPill = 999`). Primary and secondary buttons use full-pill capsules (`RadiusPill`).
+Corner radii follow a strict 4 pt ladder (`RadiusMark = 4`, `RadiusTight = 8`, `RadiusControl = 12`, `RadiusSheet = 16`, `RadiusWindow = 20`, `RadiusPill = 999`), with full-pill capsules for primary and secondary buttons.
 
 ## Motion & Micro-interaction
 
-- Hover and press animate color, shadow, and transform (`Scale(0.96 至 0.98)`) without changing layout bounds (`TestHoverAnimatesWithoutResizingTheControl`).
-- Shared spring tokens (`motionHover` 160 ms, `motionPress` 200 ms, `motionSurface` 220 ms, `motionSwitch` 260 ms, `motionOverlay` 240/120 ms, `motionTabSwap` 200 ms, `motionCollapse` 260/160 ms, `springSheet` 280 ms, `springPage` 350 ms, `motionScroll` 260 ms; bounce ≤ 0.08, zero on page/scroll/collapse) drive buttons, the rail anchor capsule (`4×16` active pill), thinking disclosures and popovers. Page navigation uses `springPage`: a pushed page slides in from the right and a popped page from the left over 40 DIP. A top-level section switch, as a tab bar change, replaces the page at once; sidebar and settings selection highlights change with the section rather than gliding across it. Dialogs fade in through `kit.Dialog` over `springSheet`; the shelf and trash body, and the sidebar's shelf and chapters list, swap with `motionTabSwap`.
+- Hover and press animate color, shadow, and transform without changing layout bounds (`TestHoverAnimatesWithoutResizingTheControl`). Popover triggers (`GhostIconButton`, `composerModelPill`) avoid shrinking their outer hit box on press so repeat clicks close reliably, and `stylePopover` keeps a `6 DIP` clearance margin from its anchor.
+- Shared spring tokens (`internal/kit/motion.go`, aliased in `internal/app/tokens.go`): `motionHover` 160 ms, `motionPress` 200 ms, `motionSurface` 220 ms, `motionSwitch` 260 ms, `motionOverlay` 120/70 ms (zero bounce), `motionTabSwap` 200 ms, `motionCollapse` 260/160 ms, `springSheet` 280 ms, `springPage` 350 ms (40 DIP push/pop slide; top-level section switches swap in place), `motionScroll` 260 ms.
 
 ## Voice & Content Strategy
 
-UI copy is written in concise, direct Simplified Chinese: single-line baseline page headers (`title and quiet inline subtitle`), one clear purpose per hint, no bilingual ALL-CAPS eyebrows or filler prose, and actionable tooltips on icon-only controls.
+UI copy is concise, direct Simplified Chinese: single-line baseline page headers, one purpose per hint, no bilingual ALL-CAPS eyebrows or filler prose, and actionable tooltips on icon-only controls.
 
 ## Components
 
-- **In-Window Menus (`ui.PopoverMenus`)**: All right-click context menus, dropdowns, and submenus render inside the window using the active theme and `UIFont`. Overflow triggers, including assistant reply and user message menus, share `moreMenuButton`.
-- **Continuation Anchor (`continuation_anchor.go`)**: In the manuscript editor a saved continuation anchor is marked by an 18 DIP `Accent` four-point spark in the right page inset, level with its row, so it stays prominent without covering prose glyphs. It paints no row wash, margin bar, or trailing rule, so color stays on the anchor itself. Anchors on pages outside the loaded window draw nothing until that page is loaded.
-- **Shared Native Controls (`internal/kit`)**: Buttons and ghost icon buttons, tonal capsules, inputs, text areas, search fields, sliders, `Switch` (`38×22` track in a `28 DIP` target), `Checkbox`, hairline dividers, `kbdChip` keycaps, `statusPill`, `CardMaterial`, `ApplySurfaceBevel`, `ElevateCard`, `ElevateOverlay`, `ApplyFieldSurface`, `ApplyTopScrollFade`, `WindowTitleBar`, `Dialog` and `ModalShell` live in `internal/kit` so `internal/app`, `internal/filedialog` and the setup program share one look, entrance and focus behavior. Side rails share `railSelectionPill`.
-- **Tactile Feedback**: Notifications render as a dismissible stack of up to 3 toast pills (`p.Inverse` / `p.OnInverse` in light mode; `p.Sheet` with `kit.ApplySurfaceBevel` and `p.Ink` in dark mode, `356 DIP` max width); the stack keeps a stable container so the first toast enters and the last exits, and an identical message refreshes in place without replaying its entrance. Keyboard shortcuts render as hairline `kbdChip` keycaps; focused text inputs lift from recessed `p.Field` to `p.Sheet` with an accent ring. The writer transcript centers independently of the right-edge `chatRail` overlay so prose and composer stay on one centerline.
-- **World (`world.go`, `world_sections.go`, `world_characters.go`, `world_events_entries.go`)**: Five underline tabs (`概览`, `世界书`, `人物卡`, `事件卡`, `模板与规则`) and unified `重型蒸馏` with SHA-256 checkpoint resume.
-- **Settings (`settings*.go`)**: Six categories; the rail swaps the body in place through `settingsTabState`, so the rail stays mounted, focus is kept and no route transition runs. `连接与模型` locks the initial five built-in providers (`isLockedProvider`) against deletion while allowing user-added providers to be removed, separated from `全局配置` (`任务模型`, `长上下文预算`, `PC Core 联动`).
+- **In-Window Menus & Popovers (`ui.PopoverMenus`, `ui.PopoverBase`)**: Context menus, dropdowns, and writer/reader popovers render inside the window using the active theme and `UIFont`. Writer popover triggers carry stable `c.Key(...)` identities and close sibling popovers in one pass.
+- **Virtualized Collections**: Shelf, trash grid (`ui.GridView`), Reader and translated Reader (`ui.List`), Prompt Review, Corpus entries, and large model dropdowns virtualize rows so steady frames scale with visible items rather than collection size.
+- **Continuation Anchor (`continuation_anchor.go`)**: Marked by an 18 DIP `Accent` four-point spark in the right editor inset, level with its row, with no row wash or margin bar; anchors outside the loaded page window stay hidden until loaded.
+- **Shared Native Controls (`internal/kit`)**: Buttons, ghost icon buttons, tonal capsules, inputs, text areas, search fields, sliders, `Switch`, `Checkbox`, hairlines, `kbdChip`, `statusPill`, surface bevel/elevation helpers, `WindowTitleBar`, `Dialog`, `ModalShell`, and `railSelectionPill`.
+- **Tactile Feedback**: Dismissible stack of up to 3 toast pills (`356 DIP` max width) in a stable container; `chatRail` anchors on the right edge independently of the centered transcript/composer column.
+- **World & Settings**: World uses five underline tabs (`概览`, `世界书`, `人物卡`, `事件卡`, `模板与规则`) and SHA-256 checkpoint distillation; Settings uses six categories swapped in place via `settingsTabState` with the five initial built-in providers locked against deletion.
 
 ## Do's and Don'ts
 
-- **Do**: Keep all sizing in DIPs, preserve JSON wire tags and verbatim prompt bytes, reuse shared controls (`moreMenuButton`, `settingSwitch`, `kit.Switch`, `kit.Checkbox`, `workbenchTopBar`, `statusPillIn`, `kbdChip`), and test new pages with `ui.NewTester`.
-- **Don't**: Add bilingual ALL-CAPS eyebrows (`ATELIER · ...`), decorative card gradients, tinted icon-box badges, dark-mode murky card drop shadows, nested `ui.Scroll` containers inside scrollable pages, or redundant dividers between every form row.
+- **Do**: Keep all sizing in DIPs, preserve JSON wire tags and verbatim prompt bytes, reuse shared `internal/kit` controls and MyGo native virtualized widgets (`ui.List`, `ui.GridView`, `ui/editor.Snapshot`), and test new pages with `ui.NewTester`.
+- **Don't**: Add bilingual ALL-CAPS eyebrows, decorative card gradients, tinted icon-box badges, dark-mode murky shadows, nested `ui.Scroll` containers inside scrollable pages, or redundant dividers between every form row.

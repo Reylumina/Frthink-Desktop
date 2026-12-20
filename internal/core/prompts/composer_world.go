@@ -1,7 +1,7 @@
 package prompts
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -11,7 +11,15 @@ import (
 func WorldRefreshMessages(existingCharacters []models.CharacterCard, existingStyleTemplate, digest string, incremental, wholeText bool, segment *Segment, targetCharacter, worldBuildInstruction string) []models.LLMMessage {
 	segmentSuffix := "1"
 	if segment != nil {
-		segmentSuffix = fmt.Sprintf("%d", segment.Index)
+		segmentSuffix = strconv.Itoa(segment.Index)
+	}
+	var digestHash string
+	if digest != "" || len(existingCharacters) > 0 {
+		digestHash = ShortHash(digest)
+	}
+	characterLines := make([]string, 0, len(existingCharacters))
+	for _, card := range existingCharacters {
+		characterLines = append(characterLines, CharacterBaseline(card))
 	}
 	var blocks []PromptBlock
 	blocks = append(blocks, PromptBlock{
@@ -36,12 +44,8 @@ func WorldRefreshMessages(existingCharacters []models.CharacterCard, existingSty
 	}
 	if incremental {
 		baseline := make([]string, 0, 2)
-		if len(existingCharacters) > 0 {
-			lines := make([]string, 0, len(existingCharacters))
-			for _, card := range existingCharacters {
-				lines = append(lines, CharacterBaseline(card))
-			}
-			baseline = append(baseline, strings.Join(lines, "\n"))
+		if len(characterLines) > 0 {
+			baseline = append(baseline, strings.Join(characterLines, "\n"))
 		}
 		if existingStyleTemplate != "" {
 			baseline = append(baseline, existingStyleTemplate)
@@ -57,9 +61,9 @@ func WorldRefreshMessages(existingCharacters []models.CharacterCard, existingSty
 		}
 	}
 	if digest != "" {
-		key := "task:character-extraction:" + ShortHash(digest) + ":" + segmentSuffix
+		key := "task:character-extraction:" + digestHash + ":" + segmentSuffix
 		if wholeText {
-			key = "task:whole-manuscript:" + ShortHash(digest)
+			key = "task:whole-manuscript:" + digestHash
 		}
 		body := SegmentBody(digest, segment)
 		if wholeText {
@@ -73,16 +77,12 @@ func WorldRefreshMessages(existingCharacters []models.CharacterCard, existingSty
 			Locked:   true,
 		})
 	}
-	if len(existingCharacters) > 0 {
-		lines := make([]string, 0, len(existingCharacters))
-		for _, card := range existingCharacters {
-			lines = append(lines, CharacterBaseline(card))
-		}
+	if len(characterLines) > 0 {
 		blocks = append(blocks, PromptBlock{
-			Key:      "task:existing-character-cards:" + ShortHash(digest) + ":" + segmentSuffix,
+			Key:      "task:existing-character-cards:" + digestHash + ":" + segmentSuffix,
 			Category: CategoryCharacter,
 			Title:    ExistingCharacterCardsTitle,
-			Body:     strings.Join(lines, "\n"),
+			Body:     strings.Join(characterLines, "\n"),
 			Locked:   true,
 		})
 	}

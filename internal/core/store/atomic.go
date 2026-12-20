@@ -31,7 +31,7 @@ func WriteFileAtomic(path string, write func(io.Writer) error) error {
 			_ = os.Remove(name)
 		}
 	}()
-	buffered := bufio.NewWriterSize(tmp, 256<<10)
+	buffered := bufio.NewWriterSize(tmp, 64<<10)
 	if err := write(buffered); err != nil {
 		_ = tmp.Close()
 		return err

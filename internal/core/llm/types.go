@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -93,6 +94,7 @@ type TurnResult struct {
 	Text      string
 	Reasoning string
 	Calls     []models.LLMToolCall
+	raw       string
 }
 
 // TurnClient is implemented by providers that can return prose and tool calls
@@ -137,7 +139,7 @@ func (e *Error) Error() string {
 		return "服务地址不合法：" + e.Detail
 	case ErrHTTP:
 		body := e.Body
-		if len([]rune(body)) > 300 {
+		if utf8.RuneCountInString(body) > 300 {
 			body = string([]rune(body)[:300])
 		}
 		return fmt.Sprintf("请求失败（HTTP %d）：%s", e.Status, body)

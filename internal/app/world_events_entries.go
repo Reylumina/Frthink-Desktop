@@ -21,6 +21,7 @@ func (a *App) worldEvents(c *ui.Context, s *Session) {
 	}
 	pane.Children(func() {
 		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
+			kind:  "events",
 			title: "事件卡", hint: "事件会按顺序接进大纲。", searchHint: "搜索事件或人物",
 			createPlaceholder: "新事件标题", createAction: "新建事件", createFallback: "新事件",
 			query: &a.worldEventQuery, draft: &a.newEventTitle, list: &a.worldEventList,
@@ -78,13 +79,6 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 	theme := c.Theme()
 	p := deskPalette(theme)
 	world := &s.Payload.World
-	query := strings.ToLower(strings.TrimSpace(a.worldBookQuery))
-	filtered := make([]int, 0, len(world.WorldbookEntries))
-	for i, entry := range world.WorldbookEntries {
-		if query == "" || strings.Contains(strings.ToLower(entry.Title+"\n"+entry.Body+"\n"+strings.Join(entry.Keys, " ")), query) {
-			filtered = append(filtered, i)
-		}
-	}
 	a.clampIndex(&a.worldWorldbook, len(world.WorldbookEntries))
 	narrow := isNarrow(c) || a.pageWidth(c) < 760
 	pane := ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch)
@@ -92,37 +86,30 @@ func (a *App) worldEntries(c *ui.Context, s *Session) {
 		pane = ui.Column(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4)
 	}
 	pane.Children(func() {
-		indexPane := modulePane(c, moduleHead{Title: "世界书", Hint: "常驻条目每轮带上，关键词条目在正文出现时触发。"}, func() {
-			kit.SearchField(c, &a.worldBookQuery, "搜索世界书").FillWidth()
-			a.worldWorldbookList.Selected = nil
-			a.worldWorldbookList.Key = func(i int) any { return world.WorldbookEntries[filtered[i]].ID }
-			a.worldWorldbookList.Label = func(i int) string { return world.WorldbookEntries[filtered[i]].Title }
-			list := ui.List(c, &a.worldWorldbookList, len(filtered), func(i int) {
-				idx := filtered[i]
-				entry := world.WorldbookEntries[idx]
-				row := worldIndexRow(c, p, entry.Title, preview(entry.Body, 28), idx == a.worldWorldbook)
-				if row.Clicked() {
-					a.worldWorldbook = idx
-					a.syncWorldKeys(entry)
-				}
-			}).Scrollbars(false).MinHeight(0).Grow(1)
-			if list.Changed() && a.worldWorldbook >= 0 && a.worldWorldbook < len(world.WorldbookEntries) {
-				a.syncWorldKeys(world.WorldbookEntries[a.worldWorldbook])
-			}
-			a.worldCreateRow(c, &a.newWorldbookTitle, "新条目标题", "新建条目", "新条目", func(title string) {
+		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
+			kind:  "worldbook",
+			title: "世界书", hint: "常驻条目每轮带上，关键词条目在正文出现时触发。",
+			searchHint:        "搜索世界书",
+			createPlaceholder: "新条目标题", createAction: "新建条目", createFallback: "新条目",
+			query: &a.worldBookQuery, draft: &a.newWorldbookTitle, list: &a.worldWorldbookList,
+			selected: &a.worldWorldbook, count: len(world.WorldbookEntries),
+			item: func(i int) (string, string, string) {
+				entry := world.WorldbookEntries[i]
+				return entry.ID, entry.Title, entry.Body + "\n" + strings.Join(entry.Keys, " ")
+			},
+			onCreate: func(title string) {
 				world.WorldbookEntries = append(world.WorldbookEntries, models.WorldbookEntry{
 					ID: models.NewID(), Title: title, Enabled: true, UpdatedAt: models.Now(),
 				})
 				a.worldWorldbook = len(world.WorldbookEntries) - 1
 				a.syncWorldKeys(world.WorldbookEntries[a.worldWorldbook])
-				s.scheduleSave(a)
-			})
-		}).Scrollbars(false)
-		if narrow {
-			indexPane.FillWidth().Height(260)
-		} else {
-			indexPane.Width(a.indexWidth(c)).FillHeight()
-		}
+			},
+			onSelect: func(index int) {
+				if index >= 0 && index < len(world.WorldbookEntries) {
+					a.syncWorldKeys(world.WorldbookEntries[index])
+				}
+			},
+		}, nil)
 		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0).Children(func() {
 			ui.Column(c).Padding(Space3, Space3, Space6, Space3).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
 				if a.worldWorldbook < 0 || a.worldWorldbook >= len(world.WorldbookEntries) {

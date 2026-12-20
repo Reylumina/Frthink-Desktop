@@ -24,7 +24,7 @@ func (a *App) readerPage(c *ui.Context, id string) {
 	}
 	s.SyncReader(a)
 	if s.ReaderDarkPage {
-		sheet := ui.Themed(c, readerDarkTheme(c.Theme())).Fill().Background(design.ReaderDarkPaper)
+		sheet := ui.Themed(c, a.readerDarkTheme(c.Theme())).Fill().Background(design.ReaderDarkPaper)
 		if !a.railHidden && !isNarrow(c) {
 			sheet.Radius(RadiusSheet).Clip()
 		}
@@ -67,6 +67,16 @@ func readerDarkTheme(t *ui.Theme) *ui.Theme {
 	dark.Background = design.ReaderDarkPaper
 	dark.Text = design.ReaderDarkInk
 	return &dark
+}
+
+func (a *App) readerDarkTheme(t *ui.Theme) *ui.Theme {
+	key := readerDarkThemeKey{dark: t.Dark, themeName: a.settings.ThemeName, uiFont: a.settings.UIFont}
+	if a.cachedReaderDarkTheme != nil && a.cachedReaderDarkKey == key {
+		return a.cachedReaderDarkTheme
+	}
+	a.cachedReaderDarkKey = key
+	a.cachedReaderDarkTheme = readerDarkTheme(t)
+	return a.cachedReaderDarkTheme
 }
 
 func (a *App) readerToolbar(c *ui.Context, s *Session, top int, id string) {
@@ -184,7 +194,7 @@ func (a *App) readerSearchPopover(c *ui.Context, s *Session, panel ui.Element) {
 		ui.Text(c, "搜索正文").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
 		field := kit.SearchField(c, &s.ReaderQuery, "输入关键词…").FillWidth()
 		if field.Changed() {
-			s.SetReaderQuery(s.ReaderQuery)
+			s.SearchReader(a)
 		}
 		if s.ReaderQuery != "" {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
@@ -414,16 +424,22 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 			})
 			return
 		}
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).Width(a.readerTextWidth(c, narrow)).AlignSelf(ui.Center).
-				Padding(Space6, 0).Gap(float32(a.settings.EffectiveReaderParagraphGap())).Children(func() {
-				for _, paragraph := range translated {
+		s.ReaderTranslatedList.Key = func(i int) any {
+			return translated[i].UTF16
+		}
+		s.ReaderTranslatedList.Label = func(i int) string {
+			return preview(translated[i].Text, 40)
+		}
+		ui.List(c, &s.ReaderTranslatedList, len(translated), func(i int) {
+			paragraph := translated[i]
+			ui.Row(c).Justify(ui.Center).Padding(0, 0, float32(a.settings.EffectiveReaderParagraphGap()), 0).Children(func() {
+				ui.Column(c).Width(a.readerTextWidth(c, narrow)).Children(func() {
 					ui.Text(c, readerIndent(paragraph.Text)).Font(a.readerFontFamily()).FontSize(float32(a.settings.EffectiveReaderFontSize())).
 						LineHeight(float32(a.settings.EffectiveReaderLineHeight())).TextColor(a.readerInk(c)).
 						FillWidth()
-				}
+				})
 			})
-		})
+		}).Scrollbars(false).Padding(Space6, 0, Space6, 0).Grow(1)
 		return
 	}
 
@@ -501,20 +517,56 @@ func readerIndent(text string) string {
 	if text == "" {
 		return text
 	}
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = indentBodyLine(line)
+	unchanged := true
+	for start := 0; ; {
+		end := strings.IndexByte(text[start:], '\n')
+		line := text[start:]
+		if end >= 0 {
+			line = text[start : start+end]
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !isMarkdownBlockLine(trimmed) {
+			if len(line) != len(trimmed)+6 || !strings.HasPrefix(line, "\u3000\u3000") || line[6:] != trimmed {
+				unchanged = false
+				break
+			}
+		} else if line != trimmed {
+			unchanged = false
+			break
+		}
+		if end < 0 {
+			break
+		}
+		start += end + 1
 	}
-	return strings.Join(lines, "\n")
-}
-
-func indentBodyLine(line string) string {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" || isMarkdownBlockLine(trimmed) {
-		return trimmed
+	if unchanged {
+		return text
 	}
-	// Strip any partial/ASCII leading whitespace and apply exact two full-width em.
-	return "\u3000\u3000" + trimmed
+	var builder strings.Builder
+	builder.Grow(len(text) + 6)
+	start := 0
+	first := true
+	for {
+		if !first {
+			builder.WriteByte('\n')
+		}
+		first = false
+		end := strings.IndexByte(text[start:], '\n')
+		line := text[start:]
+		if end >= 0 {
+			line = text[start : start+end]
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !isMarkdownBlockLine(trimmed) {
+			builder.WriteString("\u3000\u3000")
+		}
+		builder.WriteString(trimmed)
+		if end < 0 {
+			break
+		}
+		start += end + 1
+	}
+	return builder.String()
 }
 
 func isMarkdownBlockLine(trimmed string) bool {

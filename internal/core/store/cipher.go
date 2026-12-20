@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"sync"
 )
 
 // cipherMagic is the file header of an encrypted payload, matching the iOS
@@ -18,6 +19,15 @@ var ErrNotEncrypted = errors.New("data is not encrypted")
 // Cipher seals and opens local files with AES-256-GCM.
 type Cipher struct {
 	aead cipher.AEAD
+}
+
+const maxPooledSealBuffer = 4 << 20
+
+var cipherSealPool = sync.Pool{
+	New: func() any {
+		buffer := make([]byte, 0, 4096)
+		return &buffer
+	},
 }
 
 // NewCipher builds a cipher from a 32-byte key.
@@ -51,42 +61,49 @@ func IsEncrypted(data []byte) bool {
 
 // Seal returns magic + nonce + ciphertext + tag.
 func (c *Cipher) Seal(plain []byte) ([]byte, error) {
-	nonce := make([]byte, c.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
-	out := make([]byte, 0, len(cipherMagic)+len(nonce)+len(plain)+c.aead.Overhead())
-	out = append(out, cipherMagic...)
-	out = append(out, nonce...)
-	out = c.aead.Seal(out, nonce, plain, nil)
-	return out, nil
+	total := len(cipherMagic) + c.aead.NonceSize() + len(plain) + c.aead.Overhead()
+	out := make([]byte, 0, total)
+	return c.sealInto(&out, plain)
 }
 
 // SealInPlace encrypts and returns magic + nonce + ciphertext + tag while
-// reusing plain's backing array when it has the spare capacity. The caller
-// must not use plain afterwards. SavePayload passes its fresh json.Marshal
-// buffer here so a large payload is not held twice during encryption.
+// reserving the header and nonce prefix before sealing, so plaintext never has
+// to be shifted right and copied inside the output buffer.
 func (c *Cipher) SealInPlace(plain []byte) ([]byte, error) {
-	nonce := make([]byte, c.aead.NonceSize())
+	return c.Seal(plain)
+}
+
+func (c *Cipher) sealInto(buffer *[]byte, plain []byte) ([]byte, error) {
+	headerLen := len(cipherMagic) + c.aead.NonceSize()
+	total := headerLen + len(plain) + c.aead.Overhead()
+	buf := *buffer
+	if cap(buf) < total {
+		buf = make([]byte, total)
+	} else {
+		buf = buf[:total]
+	}
+	copy(buf[:len(cipherMagic)], cipherMagic)
+	nonce := buf[len(cipherMagic):headerLen]
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	headerLen := len(cipherMagic) + len(nonce)
-	total := headerLen + len(plain) + c.aead.Overhead()
-	var buf []byte
-	if cap(plain) >= total {
-		buf = plain[:total]
-		copy(buf[headerLen:], buf[:len(plain)])
-	} else {
-		buf = make([]byte, total)
-		copy(buf[headerLen:], plain)
+	*buffer = buf
+	return c.aead.Seal(buf[:headerLen], nonce, plain, nil), nil
+}
+
+func (c *Cipher) withSealed(plain []byte, fn func([]byte) error) error {
+	slot := cipherSealPool.Get().(*[]byte)
+	defer func() {
+		if cap(*slot) <= maxPooledSealBuffer {
+			*slot = (*slot)[:0]
+			cipherSealPool.Put(slot)
+		}
+	}()
+	sealed, err := c.sealInto(slot, plain)
+	if err != nil {
+		return err
 	}
-	plainStart := headerLen
-	plainEnd := headerLen + len(plain)
-	sealed := c.aead.Seal(buf[plainStart:plainStart], nonce, buf[plainStart:plainEnd], nil)
-	copy(buf[:len(cipherMagic)], cipherMagic)
-	copy(buf[len(cipherMagic):headerLen], nonce)
-	return buf[:plainStart+len(sealed)], nil
+	return fn(sealed)
 }
 
 // Open decrypts data produced by Seal.

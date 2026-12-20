@@ -2,7 +2,9 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui/editor"
 
@@ -83,32 +85,115 @@ func (s *Session) LoadEarlierPage(a *App) {
 		a.Error("正文分页读取失败，已停止展开以免覆盖原稿：" + s.BodyError)
 		return
 	}
+	if s.bodyExpandRunning {
+		return
+	}
 	window := s.BodyWindow
 	index := window.StartPage - 1
-	page, exists, err := a.store.LoadBodyPage(s.Project.ID, index)
-	if err != nil || !exists {
-		if err != nil {
-			a.Error("读取更早的正文页失败：" + err.Error())
-		} else {
-			a.Toast("更早的正文页不存在")
+	if a.window == nil {
+		page, exists, err := a.store.LoadBodyPage(s.Project.ID, index)
+		if err != nil || !exists {
+			if err != nil {
+				a.Error("读取更早的正文页失败：" + err.Error())
+			} else {
+				a.Toast("更早的正文页不存在")
+			}
+			return
 		}
+		prefixCharacters := utf8.RuneCountInString(page)
+		units := utf16Length(page)
+		if !window.pageLengthMatches(index, units) ||
+			prefixCharacters > window.PrefixCharacterCount || units > window.StartUTF16 {
+			a.Toast("正文页字符数与元信息不一致")
+			return
+		}
+		s.applyBodyExpansion(a, page+s.Editor.String(), window.StartPage-1,
+			window.StartUTF16-units, window.PrefixCharacterCount-prefixCharacters)
 		return
 	}
-	prefixCharacters := len([]rune(page))
-	if !window.pageLengthMatches(index, utf16Length(page)) ||
-		prefixCharacters > window.PrefixCharacterCount || utf16Length(page) > window.StartUTF16 {
-		a.Toast("正文页字符数与元信息不一致")
-		return
+	windowCopy := *window
+	windowCopy.PageStarts = slices.Clone(window.PageStarts)
+	projectID := s.Project.ID
+	editorVersion := s.Editor.Version()
+	tail := s.Editor.Snapshot()
+	st := a.store
+	s.bodyExpandRunning = true
+	s.bodyExpandRun++
+	run := s.bodyExpandRun
+	a.Invalidate()
+	go func() {
+		result := readEarlierPageExpansion(st, projectID, windowCopy, tail)
+		a.runOnUI(func() {
+			if run != s.bodyExpandRun || a.session != s {
+				return
+			}
+			s.bodyExpandRunning = false
+			a.Invalidate()
+			if result.errMsg != "" {
+				a.Error(result.errMsg)
+				return
+			}
+			if result.toast != "" {
+				a.Toast(result.toast)
+				return
+			}
+			if s.BodyWindow == nil || s.BodyWindow.StartPage != windowCopy.StartPage ||
+				s.Editor.Version() != editorVersion {
+				return
+			}
+			s.applyBodyExpansion(a, result.text, result.startPage, result.startUTF16, result.prefixChars)
+		})
+	}()
+}
+
+// readEarlierPageExpansion reads and validates the page before the window and
+// joins it with the immutable tail snapshot. It runs off the UI thread.
+func readEarlierPageExpansion(st *store.Store, projectID string, window BodyWindow, tail editor.Snapshot) bodyExpansionResult {
+	var result bodyExpansionResult
+	index := window.StartPage - 1
+	page, exists, err := st.LoadBodyPage(projectID, index)
+	switch {
+	case err != nil:
+		result.errMsg = "读取更早的正文页失败：" + err.Error()
+	case !exists:
+		result.toast = "更早的正文页不存在"
+	default:
+		prefixCharacters := utf8.RuneCountInString(page)
+		units := utf16Length(page)
+		if !window.pageLengthMatches(index, units) ||
+			prefixCharacters > window.PrefixCharacterCount || units > window.StartUTF16 {
+			result.toast = "正文页字符数与元信息不一致"
+			break
+		}
+		result.text = page + tail.String()
+		result.startPage = window.StartPage - 1
+		result.startUTF16 = window.StartUTF16 - units
+		result.prefixChars = window.PrefixCharacterCount - prefixCharacters
 	}
-	window.StartPage--
-	window.StartUTF16 -= utf16Length(page)
-	window.PrefixCharacterCount -= prefixCharacters
-	// Reset is a structural replacement: it clears the undo stack so Ctrl+Z
-	// cannot shrink the buffer while the window metadata still claims the
-	// earlier pages are loaded. SaveNow persists the wider window at once.
-	s.Editor.Reset(page + s.Editor.String())
+	return result
+}
+
+type bodyExpansionResult struct {
+	text        string
+	startPage   int
+	startUTF16  int
+	prefixChars int
+	errMsg      string
+	toast       string
+}
+
+// applyBodyExpansion installs the widened window on the UI thread. Reset is a
+// structural replacement: it clears the undo stack so Ctrl+Z cannot shrink
+// the buffer while the window metadata still claims the earlier pages are
+// loaded. The next save persists the wider window; expanding pages alone does
+// not need to rewrite the manuscript to disk.
+func (s *Session) applyBodyExpansion(a *App, text string, startPage, startUTF16, prefixChars int) {
+	s.BodyWindow.StartPage = startPage
+	s.BodyWindow.StartUTF16 = startUTF16
+	s.BodyWindow.PrefixCharacterCount = prefixChars
+	s.Editor.Reset(text)
+	s.bodyDirty = true
 	s.lineStylesSet = false
-	s.SaveNow(a)
 	a.Invalidate()
 }
 
@@ -122,39 +207,105 @@ func (s *Session) LoadAllEarlierPages(a *App) {
 		a.Error("正文分页读取失败，已停止展开以免覆盖原稿：" + s.BodyError)
 		return
 	}
+	if s.bodyExpandRunning {
+		return
+	}
 	window := s.BodyWindow
-	var prefix strings.Builder
-	prefixCharacters, prefixUnits := 0, 0
-	for index := range window.StartPage {
-		page, exists, err := a.store.LoadBodyPage(s.Project.ID, index)
-		if err != nil {
-			a.Error("读取完整正文失败：" + err.Error())
-			return
+	if a.window == nil {
+		var prefix strings.Builder
+		prefixCharacters, prefixUnits := 0, 0
+		for index := range window.StartPage {
+			page, exists, err := a.store.LoadBodyPage(s.Project.ID, index)
+			if err != nil {
+				a.Error("读取完整正文失败：" + err.Error())
+				return
+			}
+			if !exists {
+				a.Toast("更早的正文页不存在")
+				return
+			}
+			pageUnits := utf16Length(page)
+			if !window.pageLengthMatches(index, pageUnits) {
+				a.Toast("正文页字符数与元信息不一致")
+				return
+			}
+			prefix.WriteString(page)
+			prefixCharacters += utf8.RuneCountInString(page)
+			prefixUnits += pageUnits
 		}
-		if !exists {
-			a.Toast("更早的正文页不存在")
-			return
-		}
-		pageUnits := utf16Length(page)
-		if !window.pageLengthMatches(index, pageUnits) {
+		if prefixUnits != window.StartUTF16 || prefixCharacters != window.PrefixCharacterCount {
 			a.Toast("正文页字符数与元信息不一致")
 			return
 		}
+		s.applyBodyExpansion(a, prefix.String()+s.Editor.String(), 0, 0, 0)
+		return
+	}
+	windowCopy := *window
+	windowCopy.PageStarts = slices.Clone(window.PageStarts)
+	projectID := s.Project.ID
+	editorVersion := s.Editor.Version()
+	tail := s.Editor.Snapshot()
+	st := a.store
+	s.bodyExpandRunning = true
+	s.bodyExpandRun++
+	run := s.bodyExpandRun
+	a.Invalidate()
+	go func() {
+		result := readAllEarlierPagesExpansion(st, projectID, windowCopy, tail)
+		a.runOnUI(func() {
+			if run != s.bodyExpandRun || a.session != s {
+				return
+			}
+			s.bodyExpandRunning = false
+			a.Invalidate()
+			if result.errMsg != "" {
+				a.Error(result.errMsg)
+				return
+			}
+			if result.toast != "" {
+				a.Toast(result.toast)
+				return
+			}
+			if s.BodyWindow == nil || s.BodyWindow.StartPage != windowCopy.StartPage ||
+				s.Editor.Version() != editorVersion {
+				return
+			}
+			s.applyBodyExpansion(a, result.text, 0, 0, 0)
+		})
+	}()
+}
+
+// readAllEarlierPagesExpansion reads every page before the window, validates
+// the totals against the window metadata and joins them with the tail snapshot.
+func readAllEarlierPagesExpansion(st *store.Store, projectID string, window BodyWindow, tail editor.Snapshot) bodyExpansionResult {
+	var result bodyExpansionResult
+	var prefix strings.Builder
+	prefixCharacters, prefixUnits := 0, 0
+	for index := range window.StartPage {
+		page, exists, err := st.LoadBodyPage(projectID, index)
+		if err != nil {
+			result.errMsg = "读取完整正文失败：" + err.Error()
+			return result
+		}
+		if !exists {
+			result.toast = "更早的正文页不存在"
+			return result
+		}
+		pageUnits := utf16Length(page)
+		if !window.pageLengthMatches(index, pageUnits) {
+			result.toast = "正文页字符数与元信息不一致"
+			return result
+		}
 		prefix.WriteString(page)
-		prefixCharacters += len([]rune(page))
+		prefixCharacters += utf8.RuneCountInString(page)
 		prefixUnits += pageUnits
 	}
 	if prefixUnits != window.StartUTF16 || prefixCharacters != window.PrefixCharacterCount {
-		a.Toast("正文页字符数与元信息不一致")
-		return
+		result.toast = "正文页字符数与元信息不一致"
+		return result
 	}
-	window.StartPage = 0
-	window.StartUTF16 = 0
-	window.PrefixCharacterCount = 0
-	s.Editor.Reset(prefix.String() + s.Editor.String())
-	s.lineStylesSet = false
-	s.SaveNow(a)
-	a.Invalidate()
+	result.text = prefix.String() + tail.String()
+	return result
 }
 
 // pageLengthMatches verifies an earlier page against the saved page directory.

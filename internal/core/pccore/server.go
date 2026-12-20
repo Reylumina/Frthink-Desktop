@@ -98,6 +98,7 @@ type Server struct {
 	server         *http.Server
 	listenAddr     string
 	running        bool
+	stopping       bool
 
 	sources     map[string]storedSource
 	sourceOrder []string
@@ -110,6 +111,9 @@ type Server struct {
 	idempotency      map[string]string
 	jobOrder         []string
 	patches          map[string]models.VerifiedPatch
+	patchOrder       []string
+	patchBytes       int
+	patchByteBudget  int
 	conflicts        map[string]map[string]models.ConflictCase
 	cancels          map[string]context.CancelFunc
 	events           []models.DistillationEvent
@@ -134,6 +138,7 @@ func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, d
 		jobs:             make(map[string]models.DistillationJob),
 		idempotency:      make(map[string]string),
 		patches:          make(map[string]models.VerifiedPatch),
+		patchByteBudget:  maxStoredPatchBytes,
 		conflicts:        make(map[string]map[string]models.ConflictCase),
 		cancels:          make(map[string]context.CancelFunc),
 	}
@@ -199,6 +204,7 @@ func (s *Server) Start(port int, token, bindMode string) error {
 	srv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	s.mu.Lock()
@@ -206,6 +212,7 @@ func (s *Server) Start(port int, token, bindMode string) error {
 	s.server = srv
 	s.listenAddr = ln.Addr().String()
 	s.running = true
+	s.stopping = false
 	s.mu.Unlock()
 
 	go func() {
@@ -234,24 +241,32 @@ func (s *Server) Stop() {
 	s.server = nil
 	s.running = false
 	s.listenAddr = ""
+	s.stopping = true
+	s.mu.Unlock()
+
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := srv.Shutdown(ctx); err != nil {
+			_ = srv.Close()
+		}
+		cancel()
+	}
+	s.mu.Lock()
 	for _, cancel := range s.cancels {
 		cancel()
 	}
 	s.cancels = make(map[string]context.CancelFunc)
 	s.mu.Unlock()
-
-	if srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-	}
 	s.jobWG.Wait()
 	s.mu.Lock()
 	s.sources = make(map[string]storedSource)
 	s.sourceOrder = nil
 	s.sourceBytes = 0
 	s.patches = make(map[string]models.VerifiedPatch)
+	s.patchOrder = nil
+	s.patchBytes = 0
 	s.conflicts = make(map[string]map[string]models.ConflictCase)
+	s.stopping = false
 	s.mu.Unlock()
 }
 

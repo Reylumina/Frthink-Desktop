@@ -101,13 +101,7 @@ func (s *Store) writeSharedSourcesFile(file sharedSourcesFile) error {
 	if err != nil {
 		return err
 	}
-	if s.Cipher != nil {
-		data, err = s.Cipher.SealInPlace(data)
-		if err != nil {
-			return err
-		}
-	}
-	return writeAtomic(s.sharedSourcesPath(), data)
+	return s.writeEncryptedFile(s.sharedSourcesPath(), data)
 }
 
 // sharedSourceStats counts runes and builds a short preview without turning a
@@ -286,10 +280,20 @@ func (s *Store) LoadSharedSources() (SharedSources, error) {
 // content to its own encrypted file. A caller that did not load Content for an
 // unchanged document leaves that document's existing content file in place.
 func (s *Store) SaveSharedSources(documents []models.LocalSourceDocument) error {
+	return s.SaveSharedSourcesWithStats(documents, nil, nil)
+}
+
+// SaveSharedSourcesWithStats writes the library index and uses the supplied
+// stats for metadata-only documents whose content files were written earlier,
+// as a streaming archive import does.
+func (s *Store) SaveSharedSourcesWithStats(documents []models.LocalSourceDocument, contentRunes map[string]int, previews map[string]string) error {
 	if documents == nil {
 		documents = []models.LocalSourceDocument{}
 	}
-	previous, _, _ := s.readSharedSourcesFile()
+	previous, _, err := s.readSharedSourcesFile()
+	if err != nil {
+		return err
+	}
 	previousByID := make(map[string]sharedSourceEntry, len(previous.Documents))
 	for _, entry := range previous.Documents {
 		previousByID[entry.ID] = entry
@@ -313,33 +317,37 @@ func (s *Store) SaveSharedSources(documents []models.LocalSourceDocument) error 
 		}
 		content := doc.Content
 		existing, hadPrevious := previousByID[doc.ID]
-		wroteContent := false
 		if content != "" {
 			if err := s.writeEncryptedFile(s.sharedSourceContentPath(doc.ID), []byte(content)); err != nil {
 				return err
 			}
-			wroteContent = true
 		} else if hadPrevious && existing.Content != "" {
-			// A legacy index carried inline text that the caller did not load;
-			// preserve it in its external content file.
-			if _, err := os.Stat(s.sharedSourceContentPath(doc.ID)); errors.Is(err, os.ErrNotExist) {
-				if err := s.writeEncryptedFile(s.sharedSourceContentPath(doc.ID), []byte(existing.Content)); err != nil {
-					return err
+			if _, supplied := contentRunes[doc.ID]; !supplied {
+				// A legacy index carried inline text that the caller did not load;
+				// preserve it in its external content file.
+				if _, err := os.Stat(s.sharedSourceContentPath(doc.ID)); errors.Is(err, os.ErrNotExist) {
+					if err := s.writeEncryptedFile(s.sharedSourceContentPath(doc.ID), []byte(existing.Content)); err != nil {
+						return err
+					}
 				}
+				content = existing.Content
 			}
-			content = existing.Content
 		}
-		if content != "" {
+		switch {
+		case content != "":
 			runes, previewText := sharedSourceStats(content)
-			if wroteContent || entry.ContentRunes == 0 {
+			entry.ContentRunes = runes
+			entry.Preview = previewText
+		default:
+			if runes, ok := contentRunes[doc.ID]; ok {
 				entry.ContentRunes = runes
+				if previews != nil {
+					entry.Preview = previews[doc.ID]
+				}
+			} else if hadPrevious {
+				entry.ContentRunes = existing.ContentRunes
+				entry.Preview = existing.Preview
 			}
-			if wroteContent || entry.Preview == "" {
-				entry.Preview = previewText
-			}
-		} else if hadPrevious {
-			entry.ContentRunes = existing.ContentRunes
-			entry.Preview = existing.Preview
 		}
 		file.Documents = append(file.Documents, entry)
 	}
@@ -348,6 +356,27 @@ func (s *Store) SaveSharedSources(documents []models.LocalSourceDocument) error 
 	}
 	s.cleanupSharedSourceFiles(keepFiles)
 	return nil
+}
+
+// SaveSharedSourceContent writes one document's encrypted content file and
+// returns the rune count and preview for its index entry. The caller writes the
+// index later with SaveSharedSourcesWithStats.
+func (s *Store) SaveSharedSourceContent(id, content string) (int, string, error) {
+	if id == "" {
+		return 0, "", errors.New("共享资料 id 不能为空")
+	}
+	if content == "" {
+		err := os.Remove(s.sharedSourceContentPath(id))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, "", err
+		}
+		return 0, "", nil
+	}
+	if err := s.writeEncryptedFile(s.sharedSourceContentPath(id), []byte(content)); err != nil {
+		return 0, "", err
+	}
+	runes, previewText := sharedSourceStats(content)
+	return runes, previewText, nil
 }
 
 func (s *Store) cleanupSharedSourceFiles(keep map[string]bool) {

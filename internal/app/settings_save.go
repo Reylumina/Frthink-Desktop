@@ -14,6 +14,7 @@ var settingsSaveDelay = 400 * time.Millisecond
 // scheduleSettingsSave queues a settings write and returns immediately. Repeated
 // calls within the delay collapse into one write.
 func (a *App) scheduleSettingsSave() {
+	a.refreshCoreRuntime()
 	if a.settingsTimer != nil {
 		a.settingsTimer.Stop()
 	}
@@ -56,6 +57,7 @@ func (a *App) saveSettingsNow() error {
 		a.settingsTimer.Stop()
 		a.settingsTimer = nil
 	}
+	a.refreshCoreRuntime()
 	data, err := a.settingsJSON()
 	if err != nil {
 		return err

@@ -85,6 +85,10 @@ const (
 	PreviewMaxWidth float32 = 720
 
 	PanelGutter float32 = 24
+
+	// readerSearchDebounce is the quiet period before a reader search scans the
+	// book off the UI thread after typing.
+	readerSearchDebounce = 140 * time.Millisecond
 )
 
 // bodyMeasure is the reading measure of the manuscript: 36 characters at the body size.

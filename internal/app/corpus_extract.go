@@ -30,7 +30,7 @@ type corpusExtractResult struct {
 // startCorpusExtract extracts reusable sentences from pasted text into the selected
 // corpus library using prompts.CorpusMessages (P56/P58).
 func (a *App) startCorpusExtract(libraryID, rawDraft string) {
-	if a.corpusExtracting {
+	if a.corpusTask.active() {
 		a.Toast("语料提取正在进行中…")
 		return
 	}
@@ -46,7 +46,7 @@ func (a *App) startCorpusExtract(libraryID, rawDraft string) {
 // assistant bubbles in the active book, extracts reusable lines, and records
 // processedKeys so the same bubble is not re-sent.
 func (a *App) startCorpusSessionExtract(libraryID string) {
-	if a.corpusExtracting {
+	if a.corpusTask.active() {
 		a.Toast("语料提取正在进行中…")
 		return
 	}
@@ -77,7 +77,8 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 		return
 	}
 
-	a.corpusExtracting = true
+	ctx, cancel := context.WithTimeout(a.lifecycleContext(), 120*time.Second)
+	run := a.corpusTask.begin(cancel)
 	a.Invalidate()
 
 	client := a.newProviderClient(provider, key)
@@ -91,13 +92,19 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 	request.MaxTokens = max(provider.MaxTokens, minCompletionTokens)
 
 	go func() {
+		defer cancel()
 		started := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		raw, err := client.Complete(ctx, request)
-		cancel()
 
 		a.Update(func() {
-			a.corpusExtracting = false
+			current := a.corpusTask.current(run)
+			if current {
+				a.corpusTask.finish(run)
+			}
+			if !current || (err != nil && ctx.Err() == context.Canceled) {
+				a.Invalidate()
+				return
+			}
 			if err != nil {
 				a.recordDiagnostic(models.DiagnosticEvent{
 					Operation: "corpus_extract",
@@ -153,6 +160,17 @@ func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []s
 			a.Invalidate()
 		})
 	}()
+}
+
+// stopCorpusExtraction cancels an in-flight extraction without reporting its
+// cancelled request as a failure.
+func (a *App) stopCorpusExtraction() {
+	if !a.corpusTask.active() {
+		return
+	}
+	a.corpusTask.stop()
+	a.Toast("已停止语料提取")
+	a.Invalidate()
 }
 
 func (a *App) findCorpusLibrary(id string) (models.CorpusLibrary, bool) {

@@ -1,7 +1,6 @@
 package design
 
 import (
-	"hash/fnv"
 	"math"
 	"slices"
 
@@ -95,30 +94,54 @@ func CoverHue(seed string, all []string) float64 {
 	slices.Sort(ids)
 	var taken []float64
 	for _, id := range ids {
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(id))
-		hue := float64(h.Sum32() % 360)
-		for range 9 {
-			free := true
-			for _, other := range taken {
-				gap := math.Abs(hue - other)
-				if gap > 180 {
-					gap = 360 - gap
-				}
-				if gap < 40 {
-					free = false
-					break
-				}
-			}
-			if free {
-				break
-			}
-			hue = math.Mod(hue+40, 360)
-		}
+		hue := settleCoverHue(id, taken)
 		if id == seed {
 			return hue
 		}
 		taken = append(taken, hue)
 	}
 	return 0
+}
+
+// CoverHues settles every book hue once for a whole shelf, sorting ids once
+// and returning the same hues as calling CoverHue per id.
+func CoverHues(ids []string) map[string]float64 {
+	unique := slices.Clone(ids)
+	slices.Sort(unique)
+	unique = slices.Compact(unique)
+	out := make(map[string]float64, len(unique))
+	taken := make([]float64, 0, len(unique))
+	for _, id := range unique {
+		hue := settleCoverHue(id, taken)
+		taken = append(taken, hue)
+		out[id] = hue
+	}
+	return out
+}
+
+func settleCoverHue(id string, taken []float64) float64 {
+	hash := uint32(2166136261)
+	for index := range len(id) {
+		hash ^= uint32(id[index])
+		hash *= 16777619
+	}
+	hue := float64(hash % 360)
+	for range 9 {
+		free := true
+		for _, other := range taken {
+			gap := math.Abs(hue - other)
+			if gap > 180 {
+				gap = 360 - gap
+			}
+			if gap < 40 {
+				free = false
+				break
+			}
+		}
+		if free {
+			break
+		}
+		hue = math.Mod(hue+40, 360)
+	}
+	return hue
 }

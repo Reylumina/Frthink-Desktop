@@ -127,14 +127,19 @@ func (a *App) corpusLibraries(c *ui.Context, libraries []models.CorpusLibrary) {
 			Placeholder("粘贴小说片段或样章，按上方筛选规则由 AI 自动摘录原句…")
 		ui.Row(c).FillWidth().Gap(Space2).Children(func() {
 			extractLabel := "AI 提取片段"
-			if a.corpusExtracting {
+			if a.corpusTask.active() {
 				extractLabel = "提取中…"
 			}
-			if secondaryButton(c, extractLabel).Disabled(a.corpusExtracting).Clicked() {
+			if secondaryButton(c, extractLabel).Disabled(a.corpusTask.active()).Clicked() {
 				a.startCorpusExtract(library.ID, a.corpusExtractDraft)
 			}
+			if a.corpusTask.active() {
+				if quietButton(c, "停止提取").Clicked() {
+					a.stopCorpusExtraction()
+				}
+			}
 			if a.session != nil {
-				if quietButton(c, "从当前书对话提取").Disabled(a.corpusExtracting).Clicked() {
+				if quietButton(c, "从当前书对话提取").Disabled(a.corpusTask.active()).Clicked() {
 					a.startCorpusSessionExtract(library.ID)
 				}
 			}
@@ -177,71 +182,220 @@ func (a *App) corpusEntries(c *ui.Context, libraries []models.CorpusLibrary, _ p
 				ID: models.NewID(), Source: "manual", Title: title, Text: text,
 				Category: strings.TrimSpace(a.newCorpusCategory), Tags: []string{}, CreatedAt: models.Now(),
 			})
+			a.corpusSelected = library.Entries[len(library.Entries)-1].ID
 			a.newCorpusTitle = ""
 			a.newCorpusCategory = ""
 			a.newCorpusText = ""
+			a.corpusList.ScrollTo(len(library.Entries)-1, ui.End)
 			a.saveCorpusSettings()
 		}
 	})
-	for i := 0; i < len(library.Entries); i++ {
-		entry := &library.Entries[i]
-		if !corpusEntryMatchesSearch(*entry, a.corpusSearch) {
-			continue
-		}
-		deleted := false
-		// A hairline starts every entry, including the first, so the add row above is not
-		// mistaken for one more entry.
-		divider(c)
-		ui.Column(c).FillWidth().Padding(Space2, 0).Gap(Space2).Children(func() {
-			row := ui.Row(c).Gap(Space2).AlignItems(ui.Center)
-			revealed := row.Hovered()
-			row.Children(func() {
-				if kit.CompactTextInput(c, &entry.Title).Width(160).Changed() {
-					a.saveCorpusSettings()
-				}
-				if kit.CompactTextInput(c, &entry.Category).Placeholder("分类").Width(120).Changed() {
-					a.saveCorpusSettings()
-				}
-				ui.Spacer(c).Grow(1)
-				remove := quietUntilHover(dangerAction(c, "删除"), revealed)
-				if remove.Clicked() {
-					if key := corpusTextKey(entry.Text); key != "" {
-						library.DeletedTextKeys = appendUnique(library.DeletedTextKeys, key)
-					}
-					delete(a.tagDrafts, entry.ID)
-					library.Entries = append(library.Entries[:i], library.Entries[i+1:]...)
-					a.saveCorpusSettings()
-					deleted = true
-				}
+	a.corpusEntryList(c, library)
+}
+
+func (a *App) corpusEntryList(c *ui.Context, library *models.CorpusLibrary) {
+	filtered := a.corpusFilteredEntries(library)
+	if len(filtered) == 0 {
+		if len(library.Entries) > 0 {
+			ui.Column(c).FillWidth().Padding(Space4, 0).Children(func() {
+				ui.Text(c, "没有匹配的语料").FontSize(TypeCaptionSize).
+					TextColor(deskPalette(c.Theme()).InkMuted)
 			})
-			if !deleted && kit.TextArea(c, &entry.Text).Height(80).Clip().Changed() {
-				a.saveCorpusSettings()
-			}
-			if !deleted {
-				if a.tagDrafts == nil {
-					a.tagDrafts = map[string]tagDraft{}
-				}
-				joined := strings.Join(entry.Tags, "，")
-				state, ok := a.tagDrafts[entry.ID]
-				if !ok || state.synced != joined {
-					state = tagDraft{draft: joined, synced: joined}
-				}
-				if kit.CompactTextInput(c, &state.draft).Placeholder("标签（逗号分隔，如：夜景，动作）").FillWidth().Changed() {
-					entry.Tags = splitKeys(state.draft)
-					a.saveCorpusSettings()
-					state.synced = strings.Join(entry.Tags, "，")
-				}
-				a.tagDrafts[entry.ID] = state
-			}
-		})
-		if deleted {
+		}
+		return
+	}
+	selectedVisible := false
+	for _, index := range filtered {
+		if index >= 0 && index < len(library.Entries) && library.Entries[index].ID == a.corpusSelected {
+			selectedVisible = true
 			break
 		}
 	}
+	if !selectedVisible {
+		a.corpusSelected = library.Entries[filtered[0]].ID
+	}
+	height := float32(0)
+	for _, index := range filtered {
+		if index >= 0 && index < len(library.Entries) && library.Entries[index].ID == a.corpusSelected {
+			height += 188
+		} else {
+			height += 44
+		}
+	}
+	height = min(height, 460)
+	a.corpusList.Key = func(i int) any {
+		index := filtered[i]
+		if index < 0 || index >= len(library.Entries) || len(library.Entries) == 0 {
+			return i
+		}
+		return library.Entries[index].ID
+	}
+	a.corpusList.Label = func(i int) string {
+		index := filtered[i]
+		if index < 0 || index >= len(library.Entries) {
+			return ""
+		}
+		entry := &library.Entries[index]
+		return strings.TrimSpace(entry.Title + " " + entry.Category)
+	}
+	deleted := false
+	ui.List(c, &a.corpusList, len(filtered), func(i int) {
+		if deleted || i < 0 || i >= len(filtered) {
+			return
+		}
+		index := filtered[i]
+		if index < 0 || index >= len(library.Entries) {
+			return
+		}
+		entry := &library.Entries[index]
+		if entry.ID == a.corpusSelected {
+			a.corpusActiveEntryRow(c, library, entry, &deleted)
+			return
+		}
+		a.corpusCompactEntryRow(c, library, entry, &deleted)
+	}).Scrollbars(false).Height(height).Padding(0)
+}
+
+func (a *App) corpusActiveEntryRow(c *ui.Context, library *models.CorpusLibrary, entry *models.CorpusEntry, deleted *bool) {
+	ui.Column(c).FillWidth().Padding(Space2, 0).Gap(Space2).Children(func() {
+		row := ui.Row(c).Gap(Space2).AlignItems(ui.Center)
+		revealed := row.Hovered()
+		row.Children(func() {
+			if kit.CompactTextInput(c, &entry.Title).Width(160).Changed() {
+				a.saveCorpusSettings()
+			}
+			if kit.CompactTextInput(c, &entry.Category).Placeholder("分类").Width(120).Changed() {
+				a.saveCorpusSettings()
+			}
+			ui.Spacer(c).Grow(1)
+			remove := quietUntilHover(dangerAction(c, "删除"), revealed)
+			if remove.Clicked() {
+				a.deleteCorpusEntry(library, entry.ID, deleted)
+			}
+		})
+		if *deleted {
+			return
+		}
+		if kit.TextArea(c, &entry.Text).Height(80).Clip().Changed() {
+			a.saveCorpusSettings()
+		}
+		if a.tagDrafts == nil {
+			a.tagDrafts = map[string]tagDraft{}
+		}
+		joined := strings.Join(entry.Tags, "，")
+		state, ok := a.tagDrafts[entry.ID]
+		if !ok || state.synced != joined {
+			state = tagDraft{draft: joined, synced: joined}
+		}
+		if kit.CompactTextInput(c, &state.draft).Placeholder("标签（逗号分隔，如：夜景，动作）").FillWidth().Changed() {
+			entry.Tags = splitKeys(state.draft)
+			a.saveCorpusSettings()
+			state.synced = strings.Join(entry.Tags, "，")
+		}
+		a.tagDrafts[entry.ID] = state
+	})
+}
+
+func (a *App) corpusCompactEntryRow(c *ui.Context, library *models.CorpusLibrary, entry *models.CorpusEntry, deleted *bool) {
+	p := deskPalette(c.Theme())
+	ui.Column(c).FillWidth().Padding(Space1, 0).Gap(Space1).Children(func() {
+		row := ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center)
+		revealed := row.Hovered()
+		row.Children(func() {
+			summary := clickableBase(c).Label(entry.Title).Grow(1).MinWidth(0).
+				Padding(Space1, Space2).Radius(RadiusTight).FocusRing(false)
+			if summary.Hovered() {
+				summary.Background(p.Hover)
+			}
+			summary.Children(func() {
+				ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+					title := strings.TrimSpace(entry.Title)
+					if title == "" {
+						title = "未命名语料"
+					}
+					ui.Text(c, title).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).
+						Width(160).MaxLines(1)
+					if category := strings.TrimSpace(entry.Category); category != "" {
+						ui.Text(c, category).FontSize(TypeCaptionSize).TextColor(p.InkMuted).
+							Width(120).MaxLines(1)
+					}
+					ui.Text(c, preview(entry.Text, 56)).FontSize(TypeCaptionSize).
+						TextColor(p.InkMuted).MaxLines(1).Grow(1).MinWidth(0)
+				})
+			})
+			if summary.Clicked() {
+				a.corpusSelected = entry.ID
+				c.Invalidate()
+			}
+			remove := quietUntilHover(dangerAction(c, "删除"), revealed)
+			if remove.Clicked() {
+				a.deleteCorpusEntry(library, entry.ID, deleted)
+			}
+		})
+	})
+}
+
+func (a *App) deleteCorpusEntry(library *models.CorpusLibrary, entryID string, deleted *bool) {
+	for i := range library.Entries {
+		if library.Entries[i].ID != entryID {
+			continue
+		}
+		if key := corpusTextKey(library.Entries[i].Text); key != "" {
+			library.DeletedTextKeys = appendUnique(library.DeletedTextKeys, key)
+		}
+		delete(a.tagDrafts, entryID)
+		library.Entries = append(library.Entries[:i], library.Entries[i+1:]...)
+		if a.corpusSelected == entryID {
+			a.corpusSelected = ""
+		}
+		*deleted = true
+		a.saveCorpusSettings()
+		return
+	}
+}
+
+func (a *App) corpusFilteredEntries(library *models.CorpusLibrary) []int {
+	query := strings.ToLower(strings.TrimSpace(a.corpusSearch))
+	key := corpusFilterKey{
+		libraryID: library.ID, query: query, count: len(library.Entries),
+		rev: a.corpusRev, fingerprint: corpusEntriesFingerprint(library),
+	}
+	if a.corpusFilterValid && a.corpusFilterKey == key {
+		return a.corpusFiltered
+	}
+	filtered := make([]int, 0, len(library.Entries))
+	for i := range library.Entries {
+		if corpusEntryMatchesSearch(library.Entries[i], a.corpusSearch) {
+			filtered = append(filtered, i)
+		}
+	}
+	a.corpusFiltered = filtered
+	a.corpusFilterKey = key
+	a.corpusFilterValid = true
+	return filtered
+}
+
+func corpusEntriesFingerprint(library *models.CorpusLibrary) uint64 {
+	h := hashAddString(uint64(fnvOffset64), library.ID)
+	h = hashAddInt(h, len(library.Entries))
+	for i := range library.Entries {
+		entry := &library.Entries[i]
+		h = hashAddString(h, entry.ID)
+		h = hashAddString(h, entry.Title)
+		h = hashAddString(h, entry.Category)
+		h = hashAddString(h, entry.Text)
+		h = hashAddInt(h, len(entry.Tags))
+		for _, tag := range entry.Tags {
+			h = hashAddString(h, tag)
+		}
+	}
+	return h
 }
 
 func (a *App) saveCorpusSettings() {
 	a.settings.Normalize()
+	a.corpusRev++
+	a.corpusFilterValid = false
 	a.scheduleSettingsSave()
 }
 

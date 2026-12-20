@@ -17,9 +17,6 @@ import (
 
 func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMessage) ui.Element {
 	p := deskPalette(c.Theme())
-	if a.chatReplyOpen == nil {
-		a.chatReplyOpen = map[string]bool{}
-	}
 	streaming := s.Streaming && s.StreamingMessageID == message.ID
 	open := a.chatReplyOpen[message.ID] || streaming
 	row := ui.Column(c).Padding(Space2, 0, Space2, 0)
@@ -53,6 +50,9 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 						ui.Icon(c, iconChevronRight).Size(11, 11).Rotate(rotation).Transition(motionSwitch).TextColor(p.InkTertiary)
 					})
 					if toggle.Clicked() && !streaming {
+						if a.chatReplyOpen == nil {
+							a.chatReplyOpen = map[string]bool{}
+						}
 						a.chatReplyOpen[message.ID] = !open
 						a.Invalidate()
 					}
@@ -111,43 +111,58 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 }
 
 type cachedMessageTokens struct {
-	variant      int
-	contentLen   int
-	reasoningLen int
-	tokens       int
+	variant         int
+	contentLen      int
+	reasoningLen    int
+	tokens          int
+	bodyTokens      int
+	reasoningTokens int
+	valid           bool
+}
+
+func estimateMessageTokens(variant int, content, reasoning string) cachedMessageTokens {
+	body := llm.Estimate(content)
+	reasoningTokens := 0
+	if reasoning != "" {
+		reasoningTokens = llm.Estimate(reasoning)
+	}
+	return cachedMessageTokens{
+		variant:         variant,
+		contentLen:      len(content),
+		reasoningLen:    len(reasoning),
+		tokens:          body + reasoningTokens,
+		bodyTokens:      body,
+		reasoningTokens: reasoningTokens,
+		valid:           true,
+	}
+}
+
+func bufferedMessageTokens(s *Session, message *models.ChatMessage, streaming bool) cachedMessageTokens {
+	content := message.Content()
+	reasoning := message.Reasoning()
+	if s != nil && !streaming {
+		if cached, ok := s.tokenCache[message.ID]; ok && cached.valid &&
+			cached.variant == message.SelectedVariant &&
+			cached.contentLen == len(content) &&
+			cached.reasoningLen == len(reasoning) {
+			return cached
+		}
+	}
+	entry := estimateMessageTokens(message.SelectedVariant, content, reasoning)
+	if s != nil && !streaming {
+		if s.tokenCache == nil {
+			s.tokenCache = make(map[string]cachedMessageTokens, 16)
+		}
+		s.tokenCache[message.ID] = entry
+	}
+	return entry
 }
 
 // messageTokenLine reports the turn's size in the footer, where the eye finds
 // it after reading the reply: a plain count, not an approximation mark.
 func (a *App) messageTokenLine(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {
-	content := message.Content()
-	reasoning := message.Reasoning()
 	streaming := s != nil && s.Streaming && s.StreamingMessageID == message.ID
-	var tokens int
-	if !streaming && s != nil {
-		if s.tokenCache == nil {
-			s.tokenCache = make(map[string]cachedMessageTokens, 16)
-		} else if cached, ok := s.tokenCache[message.ID]; ok &&
-			cached.variant == message.SelectedVariant &&
-			cached.contentLen == len(content) &&
-			cached.reasoningLen == len(reasoning) {
-			tokens = cached.tokens
-		}
-	}
-	if tokens == 0 {
-		tokens = llm.Estimate(content)
-		if reasoning != "" {
-			tokens += llm.Estimate(reasoning)
-		}
-		if !streaming && s != nil {
-			s.tokenCache[message.ID] = cachedMessageTokens{
-				variant:      message.SelectedVariant,
-				contentLen:   len(content),
-				reasoningLen: len(reasoning),
-				tokens:       tokens,
-			}
-		}
-	}
+	tokens := bufferedMessageTokens(s, message, streaming).tokens
 	if tokens <= 0 {
 		return
 	}
@@ -166,9 +181,6 @@ func (a *App) reasoningTrigger(c *ui.Context, message *models.ChatMessage, p pal
 	if reasoning == "" {
 		return
 	}
-	if a.chatThinkingOpen == nil {
-		a.chatThinkingOpen = map[string]bool{}
-	}
 	open := a.chatThinkingOpen[message.ID]
 	trigger := clickableBase(c).Label("思考过程").Height(ControlHeightSmall).Padding(0, Space2).
 		Radius(RadiusTight).Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionHover)
@@ -186,6 +198,9 @@ func (a *App) reasoningTrigger(c *ui.Context, message *models.ChatMessage, p pal
 			TextColor(labelColor)
 	})
 	if trigger.Clicked() {
+		if a.chatThinkingOpen == nil {
+			a.chatThinkingOpen = map[string]bool{}
+		}
 		a.chatThinkingOpen[message.ID] = !open
 		a.Invalidate()
 	}

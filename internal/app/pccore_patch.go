@@ -225,32 +225,63 @@ func extractChapterEvidences(text string) []models.EvidenceRef {
 	chapters := models.ScanChapters(text)
 	var refs []models.EvidenceRef
 	if len(chapters) == 0 {
-		endByte := byteOffsetForRuneIndex(text, 80)
+		endByte, units := scanRuneWindow(text, 0, 80)
 		quote := strings.TrimSpace(text[:endByte])
 		return []models.EvidenceRef{{
 			EvidenceID: models.NewID(),
 			StartUTF16: 0,
-			EndUTF16:   models.UTF16Length(text[:endByte]),
+			EndUTF16:   units,
 			Quote:      quote,
 		}}
 	}
+	bytePos, utf16Pos := 0, 0
 	for i, ch := range chapters {
 		if i >= 24 {
 			break
 		}
-		startByte := byteOffsetForUTF16(text, ch.Location)
-		if startByte >= len(text) {
+		if ch.Location < utf16Pos {
 			continue
 		}
-		endByte := startByte + byteOffsetForRuneIndex(text[startByte:], 80)
+		for bytePos < len(text) && utf16Pos < ch.Location {
+			r, width := utf8.DecodeRuneInString(text[bytePos:])
+			bytePos += width
+			if r > 0xFFFF {
+				utf16Pos += 2
+			} else {
+				utf16Pos++
+			}
+		}
+		if utf16Pos != ch.Location || bytePos >= len(text) {
+			continue
+		}
+		endByte, units := scanRuneWindow(text, bytePos, 80)
 		refs = append(refs, models.EvidenceRef{
 			EvidenceID: models.NewID(),
 			StartUTF16: ch.Location,
-			EndUTF16:   ch.Location + models.UTF16Length(text[startByte:endByte]),
-			Quote:      strings.TrimSpace(text[startByte:endByte]),
+			EndUTF16:   ch.Location + units,
+			Quote:      strings.TrimSpace(text[bytePos:endByte]),
 		})
 	}
 	return refs
+}
+
+// scanRuneWindow returns the byte end and UTF-16 length of up to limit runes
+// starting at bytePos.
+func scanRuneWindow(text string, bytePos, limit int) (int, int) {
+	units := 0
+	for range limit {
+		if bytePos >= len(text) {
+			break
+		}
+		r, width := utf8.DecodeRuneInString(text[bytePos:])
+		bytePos += width
+		if r > 0xFFFF {
+			units += 2
+		} else {
+			units++
+		}
+	}
+	return bytePos, units
 }
 
 // applyVerifiedPatch merges a VerifiedPatch into world. When applyConflicts is

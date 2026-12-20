@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -36,6 +37,9 @@ func (a *App) ensureSessionForRoute() {
 	for _, project := range a.projects {
 		if project.ID == id {
 			if a.session != nil {
+				a.session.Stop(a)
+				a.session.cancelTranslation(a)
+				a.session.stopReaderBackgroundWork()
 				a.SaveSession()
 			}
 			a.pendingRoute = ""
@@ -54,9 +58,11 @@ func (a *App) RefreshProjects() {
 		a.Error(err.Error())
 		return
 	}
+	old := a.projects
 	a.projects = projects
+	a.projectsRev++
 	a.rebuildBranchCounts()
-	a.clearCoverCache()
+	a.pruneCoverCache(old, projects)
 }
 
 // rebuildBranchCounts indexes non-trashed books by branch root, so shelf rows
@@ -84,11 +90,7 @@ func (a *App) rebuildProjectHues() {
 	for _, project := range a.projects {
 		ids = append(ids, project.ID)
 	}
-	hues := make(map[string]float64, len(ids))
-	for _, id := range ids {
-		hues[id] = design.CoverHue(id, ids)
-	}
-	a.projectHues = hues
+	a.projectHues = design.CoverHues(ids)
 }
 
 func (a *App) projectHue(id string) float64 {
@@ -187,7 +189,7 @@ func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMet
 	case start+utf16Length(tail) != meta.UTF16Length:
 		return nil, "", damagedTail("正文尾页长度与元信息不一致")
 	}
-	prefix := meta.CharacterCount - len([]rune(tail))
+	prefix := meta.CharacterCount - utf8.RuneCountInString(tail)
 	if prefix < 0 {
 		return nil, "", damagedTail("正文页字符数与元信息不一致")
 	}
@@ -217,6 +219,11 @@ func (a *App) openProjectTo(project models.Project, route string) {
 	if a.session != nil && a.session.Project.ID == project.ID {
 		a.pushPage(route)
 		return
+	}
+	if a.session != nil {
+		a.session.Stop(a)
+		a.session.cancelTranslation(a)
+		a.session.stopReaderBackgroundWork()
 	}
 	a.SaveSession()
 	a.pendingRoute = route
@@ -254,24 +261,10 @@ func (a *App) loadProject(project models.Project) {
 
 func (a *App) cancelProjectBackgroundWork() {
 	a.stopRewrite()
-	if a.rulesStop != nil {
-		a.rulesStop()
-		a.rulesStop = nil
-	}
-	a.rulesUpdating = false
-	a.rulesRun++
-	if a.characterIngestStop != nil {
-		a.characterIngestStop()
-		a.characterIngestStop = nil
-	}
-	a.characterIngestBusy = false
-	a.characterIngestRun++
-	if a.worldRefreshStop != nil {
-		a.worldRefreshStop()
-		a.worldRefreshStop = nil
-	}
-	a.worldRefreshing = false
-	a.worldRefreshRun++
+	a.rulesTask.stop()
+	a.ingestTask.stop()
+	a.worldTask.stop()
+	a.worldTaskLabel = ""
 	a.worldRefresh = ""
 }
 
@@ -297,9 +290,10 @@ func (a *App) resetProjectTransient(project models.Project) {
 		a.clearProjectViewCaches()
 	}
 	if a.session != nil && a.session.Project.ID != project.ID {
-		a.session.stopSaveTimer()
 		a.session.Stop(a)
 		a.session.cancelTranslation(a)
+		a.session.stopReaderBackgroundWork()
+		a.session.stopSaveTimer()
 	}
 }
 
@@ -309,13 +303,78 @@ func (a *App) resetProjectTransient(project models.Project) {
 func (a *App) clearProjectViewCaches() {
 	a.chatThinkingOpen = nil
 	a.chatReplyOpen = nil
+	a.chatSelection = false
+	a.chatSelected = nil
+	a.rail = chatRailState{}
+	a.writerMaterialsOpen = false
+	a.writerMoreOpen = false
+	a.bodyMenuOpen = false
+	a.modelMenuOpen = false
+	a.modelSearch = ""
+	a.chatStatsOpen = false
+	a.overflowMenuKey = ""
+	a.promptSnapshots = ui.ListState{}
+	a.selectedPrompt = 0
+	a.promptMessages = ui.ListState{}
+	a.promptMessagesFor = ""
+	a.translationList = ui.ListState{}
+	a.corpusSelected = ""
+	a.corpusList = ui.ListState{}
+	a.corpusFilterValid = false
+	a.corpusFiltered = nil
+	a.tagDrafts = nil
+	a.rangeDrafts = nil
+	a.worldSection = worldSections[0]
+	a.worldCharacter = 0
+	a.worldEvent = 0
+	a.worldWorldbook = 0
+	a.worldCharacterList = ui.ListState{}
+	a.worldEventList = ui.ListState{}
+	a.worldWorldbookList = ui.ListState{}
+	a.newCharacterName = ""
+	a.newEventTitle = ""
+	a.newWorldbookTitle = ""
+	a.worldCharQuery = ""
+	a.worldCharSortByNew = false
+	a.worldGroupOpen = false
+	a.charLibraryOpen = false
+	a.worldEventQuery = ""
+	a.worldBookQuery = ""
+	a.worldKeysFor = ""
+	a.worldKeysDraft = ""
+	a.worldFilterValid = false
+	a.worldFiltered = nil
+	a.worldRefresh = ""
+	a.worldTaskLabel = ""
+	a.worldOverviewExpanded = false
 	a.rulesCacheLoaded = false
+	a.rulesCacheFailed = false
+	a.rulesCacheFailedID = ""
+	a.rulesCacheLoading = false
+	a.rulesCacheRun++
 	a.rulesCacheID = ""
 	a.rulesCacheWorld = models.WorldBook{}
 	a.rulesLoadedFor = ""
+	a.rulesProjectID = ""
 	a.rulesEditing = false
 	a.rulesDraft = ""
 	a.rulesNotice = ""
+	a.rewriteOpen = false
+	a.rewriteInstruction = ""
+	a.rewriteResult = ""
+	a.rewriteSelected = ""
+	a.rewriteBefore = ""
+	a.rewriteAfter = ""
+	a.rewriteStartByte = 0
+	a.rewriteEndByte = 0
+	a.rewriteVersion = 0
+	a.rewriteVersionSet = false
+	a.rewriteError = ""
+	a.rewriteStreamMu.Lock()
+	a.rewriteStreamBuf = nil
+	a.rewriteStreamSched = false
+	a.rewriteStreamMu.Unlock()
+	a.closeBookInfo()
 }
 
 // projectSnapshot is everything one open reads from the store, kept together so the
@@ -408,8 +467,12 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
 	a.session.readerStore = a.store
+	a.refreshCoreRuntime()
 	a.updateWindowTitle()
 	a.session.BodyError = snapshot.bodyError
+	if snapshot.draftRecovered {
+		a.session.bodyDirty = true
+	}
 	if snapshot.window != nil {
 		a.session.BodyWindow = snapshot.window
 		a.session.Payload.Manuscript = ""
@@ -436,14 +499,14 @@ func (a *App) CloseProject() {
 	a.clearConfirmDialog()
 	a.cancelProjectBackgroundWork()
 	if a.session != nil {
+		a.session.Stop(a)
+		a.session.StopTranslation(a)
+		a.session.stopReaderBackgroundWork()
 		a.session.stopSaveTimer()
 	}
 	a.SaveSession()
-	if a.session != nil {
-		a.session.Stop(a)
-		a.session.StopTranslation(a)
-	}
 	a.session = nil
+	a.refreshCoreRuntime()
 	a.exitChatSelection()
 	a.clearProjectViewCaches()
 	a.switchPage("/library")
@@ -490,6 +553,6 @@ func (a *App) bindShortcuts(c *ui.Context) {
 }
 
 func (a *App) hasModalOpen() bool {
-	return a.confirmOpen || a.fileDialogOpen || a.bookInfoOpen ||
+	return a.confirmOpen || a.fileDialogOpen || a.bookInfoOpen || a.rewriteOpen ||
 		a.worldGroupOpen || a.charLibraryOpen || a.sharedSourceOpen || a.paletteOpen
 }

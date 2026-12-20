@@ -10,6 +10,72 @@ import (
 	"frthink/internal/core/models"
 )
 
+func writeFullBackupForTest(t *testing.T, full frarchive.FullBackup) string {
+	t.Helper()
+	settings := any(json.RawMessage(`{}`))
+	if len(full.Settings) > 0 && string(full.Settings) != "null" {
+		settings = full.Settings
+	}
+	var corpus any
+	if len(full.CorpusLibrary) > 0 && string(full.CorpusLibrary) != "null" {
+		corpus = full.CorpusLibrary
+	}
+	projects := make([]frarchive.ExportProject, 0, len(full.Projects))
+	for _, backup := range full.Projects {
+		projects = append(projects, frarchive.ExportProject{
+			Project:      backup.Project,
+			Payload:      backup.Payload,
+			Universe:     backup.UniverseEntries,
+			Source:       backup.SourceText,
+			Translations: backup.Translations,
+			Narrative:    backup.Narrative,
+			StoryGraph:   backup.StoryGraph,
+		})
+	}
+	data, err := frarchive.ExportFullJSON(
+		settings, projects, full.ActiveProjectID, corpus,
+		full.DeletionTombstones, full.SharedSources,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "full.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func runStreamingImportForTest(
+	t *testing.T,
+	a *App,
+	path string,
+	before func(*frarchive.FullBackupPlan),
+) (int, error) {
+	t.Helper()
+	plan, err := frarchive.PlanFullImport(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = plan.Close() }()
+	if before != nil {
+		before(plan)
+	}
+	existing, err := a.store.LoadDeletionTombstones()
+	if err != nil {
+		return 0, err
+	}
+	job, err := a.prepareStreamingImport(plan, existing)
+	if err != nil {
+		return 0, err
+	}
+	if job.openDeleted {
+		a.CloseProject()
+	}
+	_, imported, err := a.executeStreamingImport(plan, job)
+	return imported, err
+}
+
 func breakAppStoreWrites(t *testing.T, a *App) {
 	t.Helper()
 	blocked := filepath.Join(t.TempDir(), "blocked-root")
@@ -107,9 +173,9 @@ func TestApplyFullArchiveRollsBackSharedSourcesWhenSaveFails(t *testing.T) {
 			ID: "s1", Name: "存档", Content: "存档内容", ImportedAt: 2,
 		}},
 	}
-
-	if _, err := a.applyFullArchive(full); err == nil {
-		t.Fatal("applyFullArchive succeeded despite blocked shared-source writes")
+	path := writeFullBackupForTest(t, full)
+	if _, err := runStreamingImportForTest(t, a, path, nil); err == nil {
+		t.Fatal("streaming import succeeded despite blocked shared-source writes")
 	}
 	if len(a.sharedSources) != 1 || a.sharedSources[0].Content != "本地内容" {
 		t.Fatalf("memory kept the failed shared-source merge: %+v", a.sharedSources)
@@ -120,25 +186,43 @@ func TestApplyFullArchiveRestoresProjectDirsWhenImportFails(t *testing.T) {
 	a := newTestApp(t)
 	first := models.NewProject("先导入的书")
 	second := models.NewProject("第二本失败")
-	payloadDir := filepath.Join(a.store.Root, "projects", second.ID, "payload.json")
-	if err := os.MkdirAll(payloadDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	full := frarchive.FullBackup{
 		Projects: []frarchive.Backup{
 			{Project: first, Payload: models.NewProjectPayload()},
 			{Project: second, Payload: models.NewProjectPayload()},
 		},
 	}
-
-	if _, err := a.applyFullArchive(full); err == nil {
-		t.Fatal("applyFullArchive succeeded with a blocked payload path")
+	path := writeFullBackupForTest(t, full)
+	var firstDir, payloadDir, marker string
+	_, err := runStreamingImportForTest(t, a, path, func(plan *frarchive.FullBackupPlan) {
+		ids := plan.ProjectIDs()
+		if len(ids) != 2 {
+			t.Fatalf("plan project ids = %v", ids)
+		}
+		firstDir = filepath.Join(a.store.Root, "projects", ids[0])
+		payloadDir = filepath.Join(a.store.Root, "projects", ids[1], "payload.json")
+		marker = filepath.Join(firstDir, "sentinel.txt")
+		if err := os.MkdirAll(firstDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(marker, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(payloadDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err == nil {
+		t.Fatal("streaming import succeeded with a blocked payload path")
 	}
-	if _, err := os.Stat(filepath.Join(a.store.Root, "projects", first.ID)); !os.IsNotExist(err) {
-		t.Fatalf("first imported project was left behind: stat err = %v", err)
+	if data, readErr := os.ReadFile(marker); readErr != nil || string(data) != "keep" {
+		t.Fatalf("pre-existing project directory was not restored: data=%q err=%v", data, readErr)
 	}
 	if info, err := os.Stat(payloadDir); err != nil || !info.IsDir() {
-		t.Fatalf("pre-existing project directory was not restored: info=%v err=%v", info, err)
+		t.Fatalf("pre-existing payload path was not restored: info=%v err=%v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(firstDir, "project.json")); !os.IsNotExist(err) {
+		t.Fatalf("first imported project was left behind: stat err = %v", err)
 	}
 }
 
@@ -153,14 +237,10 @@ func TestApplyFullBackupStopsConfigMergeWhenArchiveRejected(t *testing.T) {
 		Settings:      json.RawMessage(`{"globalPreset":"存档预设"}`),
 		CorpusLibrary: json.RawMessage(`{"id":"c1","name":"存档语料","enabled":true,"entries":[{"id":"e1","title":"雨","text":"雨声。"}]}`),
 	}
-
-	imported, applyErr, settingsErr, corpusErr := a.applyFullBackup(full)
-
-	if imported != 0 || applyErr == nil {
-		t.Fatalf("archive was not rejected: imported=%d applyErr=%v", imported, applyErr)
-	}
-	if settingsErr != nil || corpusErr != nil {
-		t.Fatalf("config merge ran after rejection: settingsErr=%v corpusErr=%v", settingsErr, corpusErr)
+	path := writeFullBackupForTest(t, full)
+	a.importFullBackupFile(path)
+	if a.lastError == "" {
+		t.Fatal("archive was not rejected")
 	}
 	if a.settings.GlobalPreset != "本地预设" || a.settings.CorpusEnabled || len(a.settings.CorpusLibraries) != 0 {
 		t.Fatalf("settings changed after rejected archive: preset=%q corpus=%v libs=%+v",
@@ -193,22 +273,23 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 			ID: "s1", Name: "共享", Content: "海雾。", ImportedAt: 10,
 		}},
 	}
-
-	imported, err := a.applyFullArchive(full)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if imported != 1 {
-		t.Fatalf("imported = %d, want 1", imported)
+	path := writeFullBackupForTest(t, full)
+	a.importFullBackupFile(path)
+	if a.lastError != "" {
+		t.Fatalf("import reported %q", a.lastError)
 	}
 	if _, err := os.Stat(filepath.Join(a.store.Root, "projects", old.ID)); !os.IsNotExist(err) {
 		t.Fatalf("tombstoned project still exists: %v", err)
 	}
-	if len(a.projects) != 1 || a.projects[0].ID != fresh.ID {
+	if len(a.projects) != 1 || a.projects[0].Title != fresh.Title {
 		t.Fatalf("projects after import = %+v", a.projects)
 	}
 	if len(a.sharedSources) != 1 || a.sharedSources[0].ID != "s1" {
 		t.Fatalf("shared sources after import = %+v", a.sharedSources)
+	}
+	content, err := a.store.LoadSharedSourceContent("s1")
+	if err != nil || content != "海雾。" {
+		t.Fatalf("shared source content = %q err=%v", content, err)
 	}
 	if leftovers, _ := filepath.Glob(filepath.Join(a.store.Root, ".full-import-rollback-*")); len(leftovers) != 0 {
 		t.Fatalf("rollback temp directories leaked: %v", leftovers)

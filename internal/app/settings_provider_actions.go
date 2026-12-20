@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -34,7 +33,7 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 	a.chatModelErr[provider.ID] = ""
 	snapshot := *provider
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
 		client := llm.NewClient(snapshot.BaseURLForDisplay(), key, snapshot, nil)
 		names, err := client.ListModels(ctx)
@@ -76,7 +75,7 @@ func (a *App) TestProvider(provider *models.ProviderSetting) {
 	snapshot := *provider
 	go func() {
 		started := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := a.networkContext(60 * time.Second)
 		defer cancel()
 		client := llm.NewClient(snapshot.BaseURLForDisplay(), key, snapshot, nil)
 		err := client.TestConnection(ctx)

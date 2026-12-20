@@ -97,6 +97,54 @@ func Render(template string, values map[string]string) string {
 	if len(values) == 0 || !strings.Contains(template, "{{") {
 		return template
 	}
+	if len(values) <= 2 {
+		type pair struct {
+			placeholder string
+			value       string
+		}
+		var pairs [2]pair
+		pairCount := 0
+		size := len(template)
+		for key, value := range values {
+			placeholder := "{{" + key + "}}"
+			pairs[pairCount] = pair{placeholder: placeholder, value: value}
+			pairCount++
+			if len(value) > len(placeholder) {
+				size += (len(value) - len(placeholder)) * strings.Count(template, placeholder)
+			}
+		}
+		var out strings.Builder
+		out.Grow(size)
+		pos := 0
+		for pos < len(template) {
+			bestIndex := -1
+			bestPair := -1
+			for index := range pairCount {
+				candidate := pairs[index]
+				offset := strings.Index(template[pos:], candidate.placeholder)
+				if offset < 0 {
+					continue
+				}
+				at := pos + offset
+				if bestIndex < 0 || at < bestIndex ||
+					(at == bestIndex && len(candidate.placeholder) > len(pairs[bestPair].placeholder)) {
+					bestIndex = at
+					bestPair = index
+				}
+			}
+			if bestPair < 0 {
+				if pos == 0 {
+					return template
+				}
+				out.WriteString(template[pos:])
+				break
+			}
+			out.WriteString(template[pos:bestIndex])
+			out.WriteString(pairs[bestPair].value)
+			pos = bestIndex + len(pairs[bestPair].placeholder)
+		}
+		return out.String()
+	}
 	pairs := make([]string, 0, len(values)*2)
 	for key, value := range values {
 		pairs = append(pairs, "{{"+key+"}}", value)

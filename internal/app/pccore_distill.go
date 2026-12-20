@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,43 +19,48 @@ func (a *App) runPCCoreDistillation(
 	onProgress func(done, total int, stage string),
 ) (models.VerifiedPatch, error) {
 	started := time.Now()
+	state := a.coreState.Load()
+	if state == nil {
+		return models.VerifiedPatch{}, errors.New("未配置可用的 AI 服务商")
+	}
 	var providerCopy models.ProviderSetting
-	var hasProvider bool
-	var apiKey string
-	var worldBuildInstruction string
-	var summaryModel string
-	var chunkRunes, overlapRunes int
-	var winErr error
+	hasProvider := state.hasProvider
+	providerCopy = state.provider
+	apiKey := state.apiKey
+	worldBuildInstruction := state.worldBuildInstruction
+	summaryModel := state.summaryModel
 	var baseChars []models.CharacterCard
+	var baselineCopy *models.DistillationBaseline
 	var baseStyle string
 	startUTF16 := 0
 	if baseline != nil {
-		baseChars = baseline.Characters
-		baseStyle = baseline.ImitationTemplate
-		if baseline.Cursor.ProcessedUTF16 > 0 {
-			startUTF16 = baseline.Cursor.ProcessedUTF16
+		copied := *baseline
+		copied.Characters = cloneCharacterCards(baseline.Characters)
+		copied.PlotEvents = cloneEventCards(baseline.PlotEvents)
+		baselineCopy = &copied
+		baseChars = copied.Characters
+		baseStyle = copied.ImitationTemplate
+		if copied.Cursor.ProcessedUTF16 > 0 {
+			startUTF16 = copied.Cursor.ProcessedUTF16
 		}
 	}
-	a.runOnUI(func() {
-		worldBuildInstruction = a.settings.WorldBuildInstruction
-		summaryModel = strings.TrimSpace(a.settings.SummaryModel)
-		if p := a.settings.ActiveProvider(); p != nil {
-			providerCopy = *p
-			hasProvider = true
-			apiKey = a.providerAPIKey(p)
-			winModel := summaryModel
-			if winModel == "" {
-				winModel = providerCopy.ResolvedModel()
-			}
-			chunkRunes, overlapRunes, winErr = a.worldRefreshWindow(winModel, baseChars, baseStyle, worldBuildInstruction)
-		}
-	})
 	if !hasProvider {
 		return models.VerifiedPatch{}, errors.New("未配置可用的 AI 服务商")
 	}
 	if strings.TrimSpace(apiKey) == "" && !isLoopbackBaseURL(providerCopy.BaseURLForDisplay()) {
 		return models.VerifiedPatch{}, fmt.Errorf("未配置 %s 的 API Key", providerCopy.DisplayTitle())
 	}
+	model := summaryModel
+	if model == "" {
+		model = providerCopy.ResolvedModel()
+	}
+	budgetSettings := models.AppSettings{
+		InputBudgetTokens:    state.inputBudgetTokens,
+		ReservedOutputTokens: state.reservedOutputTokens,
+	}
+	chunkRunes, overlapRunes, winErr := worldRefreshWindowFor(
+		budgetSettings, state.contextWindowTokens, model, baseChars, baseStyle, worldBuildInstruction,
+	)
 	if winErr != nil {
 		return models.VerifiedPatch{}, winErr
 	}
@@ -71,10 +74,6 @@ func (a *App) runPCCoreDistillation(
 		}, nil
 	}
 
-	model := summaryModel
-	if model == "" {
-		model = providerCopy.ResolvedModel()
-	}
 	client := a.newProviderClient(&providerCopy, apiKey)
 	request := llm.NewRequest(model, nil)
 	request.Stream = false
@@ -97,7 +96,9 @@ func (a *App) runPCCoreDistillation(
 			len(baseChars) > 0, false, segment, "",
 			worldBuildInstruction,
 		)
-		resp, err := client.Complete(ctx, request)
+		chunkCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+		resp, err := client.Complete(chunkCtx, request)
+		cancel()
 		if err != nil {
 			a.recordDiagnostic(models.DiagnosticEvent{
 				Operation: "distillation",
@@ -129,7 +130,7 @@ func (a *App) runPCCoreDistillation(
 		}
 	}
 
-	patch := buildVerifiedPatch(results, baseline, utf16OffsetForRuneIndex(sourceText, processed))
+	patch := buildVerifiedPatch(results, baselineCopy, utf16OffsetForRuneIndex(sourceText, processed))
 	if quoteRatio := computeLocalQuoteRatio(sourceText); quoteRatio > 0 {
 		if patch.Imitation == nil {
 			patch.Imitation = &models.ImitationPatch{}
@@ -151,7 +152,7 @@ func (a *App) runPCCoreDistillation(
 }
 
 func (a *App) startHeavyDistillation(s *Session) {
-	if s == nil || a.worldRefreshing {
+	if s == nil || a.worldTask.active() {
 		return
 	}
 	const label = "重型蒸馏"
@@ -159,14 +160,16 @@ func (a *App) startHeavyDistillation(s *Session) {
 	baseline := &models.DistillationBaseline{
 		SourceID:          s.Project.ID,
 		BaselineRevision:  s.Project.Revision,
-		Characters:        append([]models.CharacterCard(nil), world.Characters...),
-		PlotEvents:        append([]models.EventCard(nil), world.Events...),
+		Characters:        cloneCharacterCards(world.Characters),
+		PlotEvents:        cloneEventCards(world.Events),
 		ImitationTemplate: world.StyleTemplate,
 	}
 	var checkpoint models.OnlineDistillationCheckpoint
 	hasCheckpoint := false
 	if saved := s.Payload.OnlineDistillationCheckpoint; saved != nil {
 		checkpoint = *saved
+		checkpoint.Characters = cloneCharacterCards(saved.Characters)
+		checkpoint.Events = cloneEventCards(saved.Events)
 		hasCheckpoint = true
 	}
 	editorSnapshot := s.Editor.Snapshot()
@@ -178,26 +181,23 @@ func (a *App) startHeavyDistillation(s *Session) {
 	st := a.store
 	projectID := s.Project.ID
 
-	a.worldRefreshing = true
-	a.worldRefreshRun++
-	run := a.worldRefreshRun
+	ctx, run, stop := a.worldTask.start(a.lifecycleContext())
 	a.worldRefresh = "正在执行" + label + "…"
+	a.worldTaskLabel = label
 	a.Invalidate()
 
-	ctx, stop := context.WithCancel(context.Background())
-	a.worldRefreshStop = stop
 	runner := a.distillationRunnerForBackend()
 
 	go func() {
 		defer stop()
 		finishEarly := func(message string) {
 			a.runOnUI(func() {
-				if a.session != s || a.worldRefreshRun != run {
+				if a.session != s || !a.worldTask.current(run) {
 					return
 				}
-				a.worldRefreshing = false
-				a.worldRefreshStop = nil
+				a.worldTask.finish(run)
 				a.worldRefresh = ""
+				a.worldTaskLabel = ""
 				a.Invalidate()
 				a.Toast(message)
 			})
@@ -215,15 +215,14 @@ func (a *App) startHeavyDistillation(s *Session) {
 			finishEarly("已停止" + label)
 			return
 		}
-		sum := sha256.Sum256([]byte(manuscript))
-		sourceHash := hex.EncodeToString(sum[:])
+		sourceHash := sha256Hex(manuscript)
 		baseline.SourceSHA256 = sourceHash
 		if hasCheckpoint && checkpoint.SourceHash == sourceHash && checkpoint.Start > 0 {
 			baseline.Cursor.ProcessedUTF16 = checkpoint.Start
 		}
 		patch, err := runner(ctx, manuscript, baseline, func(done, total int, stage string) {
 			a.Update(func() {
-				if a.session != s || a.worldRefreshRun != run {
+				if a.session != s || !a.worldTask.current(run) {
 					return
 				}
 				a.worldRefresh = fmt.Sprintf("正在%s %d/%d（%s）…", label, done, total, stage)
@@ -231,12 +230,12 @@ func (a *App) startHeavyDistillation(s *Session) {
 			})
 		})
 		a.runOnUI(func() {
-			if a.session != s || a.worldRefreshRun != run {
+			if a.session != s || !a.worldTask.current(run) {
 				return
 			}
-			a.worldRefreshing = false
-			a.worldRefreshStop = nil
+			a.worldTask.finish(run)
 			a.worldRefresh = ""
+			a.worldTaskLabel = ""
 			a.Invalidate()
 
 			if ctx.Err() == context.Canceled {

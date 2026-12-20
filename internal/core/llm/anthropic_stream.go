@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 // splitter, thinking blocks, tool calls that arrive as partial JSON, the usage
 // counters and the stop reason.
 type anthropicStreamReader struct {
+	ctx      context.Context
 	events   chan<- Event
 	req      Request
 	onUsage  func(int)
@@ -34,12 +36,17 @@ type anthropicStreamReader struct {
 
 func newAnthropicStream(req Request, events chan<- Event, onUsage func(int)) *anthropicStreamReader {
 	return &anthropicStreamReader{
+		ctx:      context.Background(),
 		events:   events,
 		req:      req,
 		onUsage:  onUsage,
 		splitter: NewThinkSplitter(StartsInsideThink(req.Messages)),
 		pending:  map[int]*anthropicPendingCall{},
 	}
+}
+
+func (s *anthropicStreamReader) send(event Event) bool {
+	return sendEvent(s.ctx, s.events, event)
 }
 
 // consume applies one event payload. It returns false when the stream reported
@@ -51,7 +58,7 @@ func (s *anthropicStreamReader) consume(payload string) bool {
 		return true
 	}
 	if event.Error != nil {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: event.Error.detail()}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: event.Error.detail()}})
 		return false
 	}
 	s.applyUsage(event)
@@ -100,7 +107,7 @@ func (s *anthropicStreamReader) applyDelta(event anthropicEvent) {
 	if event.Delta.Thinking != "" {
 		s.emitted = true
 		s.reasoning.WriteString(event.Delta.Thinking)
-		s.events <- Event{Type: EventReasoning, Text: event.Delta.Thinking}
+		s.send(Event{Type: EventReasoning, Text: event.Delta.Thinking})
 	}
 	if event.Delta.Text != "" {
 		s.emitted = true
@@ -123,7 +130,7 @@ func (s *anthropicStreamReader) forward(event Event) {
 	case EventReasoning:
 		s.reasoning.WriteString(event.Text)
 	}
-	s.events <- event
+	s.send(event)
 }
 
 // finish flushes the splitter and the tool calls, then reports the outcome:
@@ -136,18 +143,18 @@ func (s *anthropicStreamReader) finish() {
 	s.collectToolCalls()
 	if len(s.calls) > 0 {
 		s.emitted = true
-		s.events <- Event{Type: EventToolCalls, Calls: s.calls}
+		s.send(Event{Type: EventToolCalls, Calls: s.calls})
 	}
 	if !s.emitted && s.undecodable == 0 {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "（连接建立但没有收到任何文本）"}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "（连接建立但没有收到任何文本）"}})
 		return
 	}
 	if !s.emitted && !s.sawStop && s.stopReason == "" {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "流中没有可解析的内容，且未收到结束标记；本次回复可能不完整。"}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "流中没有可解析的内容，且未收到结束标记；本次回复可能不完整。"}})
 		return
 	}
 	if s.req.FailOnLength && strings.EqualFold(s.stopReason, "length") {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "模型输出达到长度上限"}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "模型输出达到长度上限"}})
 		return
 	}
 	total := ResolveUsage(
@@ -166,7 +173,7 @@ func (s *anthropicStreamReader) finish() {
 		CacheWriteTokens: s.cacheWriteTokens,
 		Reported:         s.promptTokens > 0 || s.completionTokens > 0,
 	}
-	s.events <- Event{Type: EventFinished, Reason: s.stopReason, Usage: total, Detail: detail}
+	s.send(Event{Type: EventFinished, Reason: s.stopReason, Usage: total, Detail: detail})
 }
 
 func (s *anthropicStreamReader) collectToolCalls() {

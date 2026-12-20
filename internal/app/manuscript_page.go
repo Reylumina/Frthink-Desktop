@@ -65,26 +65,12 @@ func (a *App) manuscriptHeader(c *ui.Context, s *Session, narrow bool) {
 			ui.Text(c, strings.Join(meta, " · ")).FontSize(TypeCaptionSize).
 				TextColor(p.InkMuted).MaxLines(1).FontFeatures("tnum")
 		})
-		if hasLineIndent(s.Editor.String()) {
+		if editorHasLineIndent(s) {
 			if quietButton(c, "去首行缩进").Clicked() {
 				trimLineIndent(s, a)
 			}
 		}
 	})
-}
-
-func hasLineIndent(text string) bool {
-	for start := 0; start < len(text); {
-		if text[start] == ' ' || text[start] == '\t' || strings.HasPrefix(text[start:], "\u3000") {
-			return true
-		}
-		nl := strings.IndexByte(text[start:], '\n')
-		if nl < 0 {
-			break
-		}
-		start += nl + 1
-	}
-	return false
 }
 
 func trimLineIndent(s *Session, a *App) {

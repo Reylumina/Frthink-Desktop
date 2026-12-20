@@ -52,7 +52,7 @@ func TestTakeSnapshotDeepCopiesNestedSlices(t *testing.T) {
 	s.Payload.World.WorldbookEntries = []models.WorldbookEntry{{ID: "wb1", Title: "灵脉", Keys: []string{"灵气"}}}
 	s.Payload.World.CharacterGroups = []models.CharacterGroup{{ID: "g1", Name: "主角团", Enabled: true}}
 
-	snap := s.takeSnapshot()
+	snap := s.takeSnapshot(true)
 
 	// Mutate every slice and nested slice in the live session payload.
 	s.Payload.Messages[0].Variants[0] = "mutated"
@@ -103,17 +103,17 @@ func TestCloseProjectAndResetTransientClearAsyncFlagsAndModals(t *testing.T) {
 	a.NewProject("项目A")
 
 	var rulesCancelled, ingestCancelled atomic.Bool
-	a.rulesUpdating = true
-	a.rulesStop = func() { rulesCancelled.Store(true) }
-	a.characterIngestBusy = true
-	a.characterIngestStop = func() { ingestCancelled.Store(true) }
+	a.rulesTask.running.Store(true)
+	a.rulesTask.cancel = func() { rulesCancelled.Store(true) }
+	a.ingestTask.running.Store(true)
+	a.ingestTask.cancel = func() { ingestCancelled.Store(true) }
 	a.confirmOpen = true
 	a.confirmAccept = func() {}
 
 	a.CloseProject()
 
-	if a.rulesUpdating || a.characterIngestBusy {
-		t.Fatalf("async flags still true after CloseProject: rules=%v ingest=%v", a.rulesUpdating, a.characterIngestBusy)
+	if a.rulesTask.active() || a.ingestTask.active() {
+		t.Fatalf("async flags still true after CloseProject: rules=%v ingest=%v", a.rulesTask.active(), a.ingestTask.active())
 	}
 	if !rulesCancelled.Load() || !ingestCancelled.Load() {
 		t.Fatalf("cancel funcs not called: rules=%v ingest=%v", rulesCancelled.Load(), ingestCancelled.Load())

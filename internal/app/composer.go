@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -29,15 +30,14 @@ func (a *App) composerModelPill(c *ui.Context) {
 		label = provider.ResolvedModel()
 		thinking = provider.EffectiveThinkingLevel() != models.ThinkingOff
 	}
-	button := clickableBase(c).Label("模型与思考").Height(ControlHeightSmall).Padding(0, Space3).
+	button := clickableBase(c).Key("composer-model-pill").Label("模型与思考").Height(ControlHeightSmall).Padding(0, Space3).
 		Gap(Space1).AlignItems(ui.Center).Radius(RadiusPill).
 		Background(p.Sheet).Border(1, p.Rule).
 		Transition(motionPress).Tooltip("模型与思考")
-	if button.Hovered() {
-		button.Background(p.Hover).BorderColor(p.Edge)
-	}
 	if button.Pressed() {
-		button.Background(p.Pressed).Scale(0.97, 0.97)
+		button.Background(p.Pressed).BorderColor(p.Edge)
+	} else if button.Hovered() || a.modelMenuOpen {
+		button.Background(p.Hover).BorderColor(p.Edge)
 	}
 	button.Children(func() {
 		labelColor := p.InkMuted
@@ -52,7 +52,9 @@ func (a *App) composerModelPill(c *ui.Context) {
 			Padding(0, 0, 2*TextOpticalRise, 0)
 	})
 	if button.Clicked() {
-		a.modelMenuOpen = !a.modelMenuOpen
+		next := !a.modelMenuOpen
+		a.closeWriterPopovers()
+		a.modelMenuOpen = next
 		if a.modelMenuOpen {
 			a.modelSearch = ""
 			a.ensureChatModels()
@@ -113,7 +115,9 @@ func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
 	a.chatModelBusy[provider.ID] = true
 	client := a.newProviderClient(provider, a.providerAPIKey(provider))
 	go func(id string) {
-		names, err := client.ListModels(context.Background())
+		ctx, cancel := a.networkContext(30 * time.Second)
+		defer cancel()
+		names, err := client.ListModels(ctx)
 		a.Update(func() {
 			a.chatModelBusy[id] = false
 			if err != nil {
@@ -155,7 +159,9 @@ func (a *App) ensureReasoningCaps(provider *models.ProviderSetting) {
 	}
 	a.reasoningBusy[provider.ID] = true
 	go func(id string) {
-		caps, err := lister.ModelReasoning(context.Background())
+		ctx, cancel := a.networkContext(30 * time.Second)
+		defer cancel()
+		caps, err := lister.ModelReasoning(ctx)
 		a.Update(func() {
 			a.reasoningBusy[id] = false
 			if err == nil && len(caps) > 0 {
@@ -230,43 +236,20 @@ func (a *App) configuredModelList(c *ui.Context, p palette) {
 	}
 	kit.SearchField(c, &a.modelSearch, "搜索模型").FillWidth().Height(32)
 	query := strings.ToLower(strings.TrimSpace(a.modelSearch))
-	total := 0
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(276).Children(func() {
-		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			total = a.modelGroup(c, provider, query, p)
-		})
-	})
-	if total == 0 {
-		ui.Text(c, "没有匹配的模型").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-	}
-}
-
-func (a *App) modelGroup(c *ui.Context, provider *models.ProviderSetting, query string, p palette) int {
-	current := provider.ResolvedModel()
-	names := []string{current}
-	seen := map[string]bool{current: true}
-	for _, name := range a.chatModelOptions[provider.ID] {
-		if strings.TrimSpace(name) == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		names = append(names, name)
-	}
-	matched := make([]string, 0, len(names))
-	for _, name := range names {
-		if query == "" || strings.Contains(strings.ToLower(name), query) {
-			matched = append(matched, name)
-		}
-	}
+	matched := a.chatModelMatches(provider, query)
 	if len(matched) == 0 {
-		return 0
+		ui.Text(c, "没有匹配的模型").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+		return
 	}
 	ui.Column(c).FillWidth().Gap(1).Children(func() {
 		ui.Text(c, provider.DisplayTitle()).FontSize(TypeMicroSize).TextColor(p.InkMuted).
 			Padding(Space1, Space2)
-		for _, name := range matched {
-			a.modelRow(c, provider, name, p)
-		}
+		listHeight := min(float32(len(matched))*28, 276)
+		a.chatModelList.Key = func(i int) any { return matched[i] }
+		a.chatModelList.Label = func(i int) string { return matched[i] }
+		ui.List(c, &a.chatModelList, len(matched), func(i int) {
+			a.modelRow(c, provider, matched[i], p)
+		}).Scrollbars(false).Height(listHeight)
 		if a.chatModelBusy[provider.ID] {
 			ui.Column(c).FillWidth().Padding(Space2).Gap(Space2).Children(func() {
 				ui.Text(c, "正在获取模型列表…").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
@@ -282,7 +265,42 @@ func (a *App) modelGroup(c *ui.Context, provider *models.ProviderSetting, query 
 			})
 		}
 	})
-	return len(matched)
+}
+
+// chatModelMatches merges the active model with the fetched options and caches
+// the filtered names, so opening the panel does not rebuild the list each frame.
+func (a *App) chatModelMatches(provider *models.ProviderSetting, query string) []string {
+	current := provider.ResolvedModel()
+	options := a.chatModelOptions[provider.ID]
+	key := chatModelMatchKey{
+		providerID: provider.ID, query: query, current: current, optionsLen: len(options),
+	}
+	if len(options) > 0 {
+		key.optionsFirst = options[0]
+		key.optionsLast = options[len(options)-1]
+	}
+	if a.chatModelMatchSet && a.chatModelMatchKey == key {
+		return a.chatModelMatched
+	}
+	matched := make([]string, 0, len(options)+1)
+	seen := make(map[string]bool, len(options)+1)
+	add := func(name string) {
+		if strings.TrimSpace(name) == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		if query == "" || strings.Contains(strings.ToLower(name), query) {
+			matched = append(matched, name)
+		}
+	}
+	add(current)
+	for _, name := range options {
+		add(name)
+	}
+	a.chatModelMatched = matched
+	a.chatModelMatchKey = key
+	a.chatModelMatchSet = true
+	return matched
 }
 
 func (a *App) modelRow(c *ui.Context, provider *models.ProviderSetting, name string, p palette) {

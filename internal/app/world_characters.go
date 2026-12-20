@@ -12,6 +12,7 @@ import (
 )
 
 type worldEntityPaneSpec struct {
+	kind                                  string
 	title, hint, refreshLabel, searchHint string
 	createPlaceholder, createAction       string
 	createFallback                        string
@@ -21,25 +22,48 @@ type worldEntityPaneSpec struct {
 	count                                 int
 	item                                  func(index int) (id, name, detail string)
 	onCreate                              func(name string)
+	onSelect                              func(index int)
 }
 
 func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec worldEntityPaneSpec, extraAction func()) {
-	filtered := make([]int, 0, spec.count)
 	q := strings.ToLower(strings.TrimSpace(*spec.query))
-	for i := 0; i < spec.count; i++ {
-		_, name, detail := spec.item(i)
-		if q == "" || strings.Contains(strings.ToLower(name+"\n"+detail), q) {
-			filtered = append(filtered, i)
-		}
+	key := worldIndexCacheKey{
+		kind: spec.kind, query: q,
+		sortByNew:   a.worldCharSortByNew && spec.kind == "characters",
+		count:       spec.count,
+		fingerprint: worldIndexFingerprint(spec.kind, s, spec.count),
 	}
-	if a.worldCharSortByNew && spec.title == "人物卡" {
-		slices.SortStableFunc(filtered, func(i, j int) int {
-			return s.Payload.World.Characters[j].UpdatedAt.Compare(s.Payload.World.Characters[i].UpdatedAt.Time)
-		})
-	} else if spec.title == "人物卡" {
-		slices.SortStableFunc(filtered, func(i, j int) int {
-			return strings.Compare(s.Payload.World.Characters[i].Name, s.Payload.World.Characters[j].Name)
-		})
+	var filtered []int
+	if a.worldFilterValid && a.worldFilterKey == key {
+		filtered = a.worldFiltered
+	} else {
+		filtered = make([]int, 0, spec.count)
+		if q == "" {
+			for i := range spec.count {
+				filtered = append(filtered, i)
+			}
+		} else {
+			for i := 0; i < spec.count; i++ {
+				_, name, detail := spec.item(i)
+				if strings.Contains(strings.ToLower(name+"\n"+detail), q) {
+					filtered = append(filtered, i)
+				}
+			}
+		}
+		if spec.kind == "characters" {
+			if key.sortByNew {
+				slices.SortStableFunc(filtered, func(i, j int) int {
+					return s.Payload.World.Characters[j].UpdatedAt.Compare(s.Payload.World.Characters[i].UpdatedAt.Time)
+				})
+			} else {
+				slices.SortStableFunc(filtered, func(i, j int) int {
+					return strings.Compare(s.Payload.World.Characters[i].Name, s.Payload.World.Characters[j].Name)
+				})
+			}
+		}
+		a.worldFiltered = filtered
+		a.worldFilterKey = key
+		a.worldFilterValid = true
 	}
 	spec.list.Key = func(i int) any { id, _, _ := spec.item(filtered[i]); return id }
 	spec.list.Label = func(i int) string { _, name, _ := spec.item(filtered[i]); return name }
@@ -47,7 +71,7 @@ func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec 
 		if extraAction != nil {
 			extraAction()
 		}
-		if spec.refreshLabel != "" && !a.worldRefreshing && textAction(c, spec.refreshLabel).Clicked() {
+		if spec.refreshLabel != "" && !a.worldTask.active() && textAction(c, spec.refreshLabel).Clicked() {
 			a.startWorldRefresh(s)
 		}
 	}}, spec.query, spec.searchHint, spec.list, len(filtered), func(i int) {
@@ -56,6 +80,9 @@ func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec 
 		row := worldIndexRow(c, p, name, preview(detail, 28), idx == *spec.selected)
 		if row.Clicked() {
 			*spec.selected = idx
+			if spec.onSelect != nil {
+				spec.onSelect(idx)
+			}
 		}
 	}, func() {
 		a.worldCreateRow(c, spec.draft, spec.createPlaceholder, spec.createAction, spec.createFallback, func(name string) {
@@ -63,6 +90,48 @@ func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec 
 			s.scheduleSave(a)
 		})
 	})
+}
+
+func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
+	h := hashAddString(uint64(fnvOffset64), kind)
+	h = hashAddInt(h, count)
+	if s == nil {
+		return h
+	}
+	world := &s.Payload.World
+	switch kind {
+	case "characters":
+		for i := 0; i < count && i < len(world.Characters); i++ {
+			card := &world.Characters[i]
+			h = hashAddString(h, card.ID)
+			h = hashAddString(h, card.Name)
+			h = hashAddString(h, card.Identity)
+			h = hashAddInt(h, len(card.Aliases))
+			for _, alias := range card.Aliases {
+				h = hashAddString(h, alias)
+			}
+			h = hashAddInt(h, int(card.UpdatedAt.UnixNano()))
+		}
+	case "events":
+		for i := 0; i < count && i < len(world.Events); i++ {
+			ev := &world.Events[i]
+			h = hashAddString(h, ev.ID)
+			h = hashAddString(h, ev.Title)
+			h = hashAddString(h, ev.Scene)
+		}
+	case "worldbook":
+		for i := 0; i < count && i < len(world.WorldbookEntries); i++ {
+			entry := &world.WorldbookEntries[i]
+			h = hashAddString(h, entry.ID)
+			h = hashAddString(h, entry.Title)
+			h = hashAddString(h, entry.Body)
+			h = hashAddInt(h, len(entry.Keys))
+			for _, key := range entry.Keys {
+				h = hashAddString(h, key)
+			}
+		}
+	}
+	return h
 }
 
 func (a *App) worldCharacters(c *ui.Context, s *Session) {
@@ -77,6 +146,7 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 	}
 	pane.Children(func() {
 		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
+			kind:  "characters",
 			title: "人物卡", hint: "只带上勾选的人物。", searchHint: "搜索姓名或别称",
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
 			query: &a.worldCharQuery, draft: &a.newCharacterName, list: &a.worldCharacterList,

@@ -63,6 +63,7 @@ func (a *App) applyDesign(c *ui.Context) {
 	a.cachedThemeName = a.settings.ThemeName
 	a.cachedUIFont = a.settings.UIFont
 	a.cachedEditorTheme = nil
+	a.cachedReaderDarkTheme = nil
 	c.SetTheme(&base)
 }
 
@@ -121,11 +122,7 @@ func cardHead(c *ui.Context, p design.Palette, head moduleHead) {
 // manuscriptEditorTheme removes the code editor's active-line strip and code
 // palette, leaving a plain page with an ink caret. Cached per theme on App.
 func (a *App) editorTheme(t *ui.Theme) *editor.Theme {
-	mode := "light"
-	if t.Dark {
-		mode = "dark"
-	}
-	key := mode + "|" + a.settings.ThemeName
+	key := editorThemeKey{dark: t.Dark, name: a.settings.ThemeName}
 	if a.cachedEditorTheme != nil && a.cachedEditorThemeKey == key {
 		return a.cachedEditorTheme
 	}

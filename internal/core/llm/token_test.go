@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"strings"
 	"testing"
 
 	"frthink/internal/core/models"
@@ -31,6 +32,55 @@ func TestTrimTailKeepsBudget(t *testing.T) {
 	}
 	if len([]rune(got)) != 2 {
 		t.Fatalf("trimmed %q, want two runes", got)
+	}
+	if TrimTail(text, 5) != "" {
+		t.Fatal("budget below the fixed six-token floor should return empty")
+	}
+	if TrimTail(text, 100) != text {
+		t.Fatal("budget above the full estimate should keep the whole text")
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = TrimTail(text, 12)
+	})
+	if allocs != 0 {
+		t.Fatalf("TrimTail allocated %.1f times per call", allocs)
+	}
+}
+
+func TestTrimTailMatchesReferenceSearch(t *testing.T) {
+	texts := []string{
+		"一二三四五六七八九十",
+		"abc 123\n雨夜😀한국어",
+		strings.Repeat("混合 Ab 1。\n", 30),
+	}
+	reference := func(text string, budget int) string {
+		if budget <= 0 {
+			return ""
+		}
+		if Estimate(text) <= budget {
+			return text
+		}
+		runes := []rune(text)
+		low, high := 0, len(runes)
+		best := ""
+		for low <= high {
+			mid := (low + high) / 2
+			candidate := string(runes[len(runes)-mid:])
+			if Estimate(candidate) <= budget {
+				best = candidate
+				low = mid + 1
+			} else {
+				high = mid - 1
+			}
+		}
+		return best
+	}
+	for _, text := range texts {
+		for budget := range 80 {
+			if got, want := TrimTail(text, budget), reference(text, budget); got != want {
+				t.Fatalf("TrimTail(%q, %d) = %q, want %q", text, budget, got, want)
+			}
+		}
 	}
 }
 

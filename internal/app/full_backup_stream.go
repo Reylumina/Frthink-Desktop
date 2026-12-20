@@ -2,7 +2,10 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
+	"unicode/utf8"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
@@ -11,10 +14,16 @@ import (
 
 type streamingImportJob struct {
 	sharedCandidate    []models.LocalSourceDocument
+	sharedRunes        map[string]int
+	sharedPreviews     map[string]string
+	localSources       []models.LocalSourceDocument
+	localRunes         map[string]int
+	localPreviews      map[string]string
 	hasShared          bool
 	incomingTombstones []models.ProjectDeletionTombstone
 	clearTombstones    []string
 	deleteProjects     []models.Project
+	deletedIDs         []string
 	hasTombstoneWork   bool
 	openDeleted        bool
 	ownerID            string
@@ -25,20 +34,22 @@ func (a *App) prepareStreamingImport(
 	existingTombstones []models.ProjectDeletionTombstone,
 ) (*streamingImportJob, error) {
 	header := plan.Header
-	if len(header.SharedSources) > 0 && a.sharedSourcesErr != "" {
+	if header.SharedSourceCount > 0 && a.sharedSourcesErr != "" {
 		return nil, fmt.Errorf("共享资料库无法读取，未覆盖原文件：%s", a.sharedSourcesErr)
 	}
 	job := &streamingImportJob{ownerID: a.settings.OwnerID}
-	if len(header.SharedSources) > 0 {
+	if header.SharedSourceCount > 0 {
 		job.hasShared = true
-		job.sharedCandidate = mergeSharedSources(a.sharedSources, header.SharedSources)
+		job.localSources = slices.Clone(a.sharedSources)
+		job.localRunes = maps.Clone(a.sharedSourceRunes)
+		job.localPreviews = maps.Clone(a.sharedSourcePrev)
 	}
 	mergedTombstones := previewMergedTombstones(existingTombstones, header.DeletionTombstones)
 	tombstones := make(map[string]int64, len(mergedTombstones))
 	for _, item := range mergedTombstones {
 		tombstones[item.ProjectID] = item.MarkedAt
 	}
-	for _, project := range append([]models.Project(nil), a.projects...) {
+	for _, project := range slices.Clone(a.projects) {
 		markedAt, ok := tombstones[project.ID]
 		if !ok {
 			continue
@@ -52,6 +63,7 @@ func (a *App) prepareStreamingImport(
 			return nil, fmt.Errorf("待删除书项目 id 无效：%w", err)
 		}
 		job.deleteProjects = append(job.deleteProjects, project)
+		job.deletedIDs = append(job.deletedIDs, project.ID)
 	}
 	job.incomingTombstones = header.DeletionTombstones
 	job.hasTombstoneWork = len(header.DeletionTombstones) > 0 ||
@@ -91,37 +103,39 @@ func (a *App) executeStreamingImport(
 	}
 	defer txn.close()
 
-	var sharedSnapshot *fileContentSnapshot
-	if job.hasShared {
-		snapshot, snapErr := captureFileContent(filepath.Join(a.store.Root, "shared-sources.json"))
+	var snapshots []savedPath
+	capture := func(path string) error {
+		snapshot, snapErr := txn.capturePath(path)
 		if snapErr != nil {
-			_, rollbackErr := txn.rollbackResult(snapErr, nil, nil)
-			return nil, 0, rollbackErr
+			return snapErr
 		}
-		sharedSnapshot = &snapshot
+		snapshots = append(snapshots, snapshot)
+		return nil
 	}
-	var tombstoneSnapshot *fileContentSnapshot
-	if job.hasTombstoneWork {
-		snapshot, snapErr := captureFileContent(filepath.Join(a.store.Root, "deletion_tombstones.json"))
-		if snapErr != nil {
-			_, rollbackErr := txn.rollbackResult(snapErr, sharedSnapshot, nil)
-			return nil, 0, rollbackErr
+	if job.hasShared {
+		if err := capture(filepath.Join(a.store.Root, "shared-sources.json")); err != nil {
+			return nil, 0, txn.rollbackResult(err, snapshots...)
 		}
-		tombstoneSnapshot = &snapshot
+		if err := capture(filepath.Join(a.store.Root, "shared-sources")); err != nil {
+			return nil, 0, txn.rollbackResult(err, snapshots...)
+		}
+	}
+	if job.hasTombstoneWork {
+		if err := capture(filepath.Join(a.store.Root, "deletion_tombstones.json")); err != nil {
+			return nil, 0, txn.rollbackResult(err, snapshots...)
+		}
 	}
 	rollback := func(cause error) ([]models.UniverseEntry, int, error) {
-		_, err := txn.rollbackResult(cause, sharedSnapshot, tombstoneSnapshot)
-		return nil, 0, err
+		return nil, 0, txn.rollbackResult(cause, snapshots...)
 	}
 
 	shared := make([]models.UniverseEntry, 0)
 	imported := 0
 	if err := plan.EachProject(func(backup frarchive.Backup) error {
-		entries, writeErr := writeFullArchiveProject(a.store, job.ownerID, backup)
-		if writeErr != nil {
-			return writeErr
+		if err := writeImportedBook(a.store, job.ownerID, backup); err != nil {
+			return err
 		}
-		shared = append(shared, entries...)
+		shared = append(shared, backup.UniverseEntries...)
 		imported++
 		return nil
 	}); err != nil {
@@ -143,11 +157,86 @@ func (a *App) executeStreamingImport(
 		}
 	}
 	if job.hasShared {
-		if err := a.store.SaveSharedSources(job.sharedCandidate); err != nil {
+		if err := a.importSharedSources(plan, job); err != nil {
 			return rollback(err)
 		}
 	}
 	return shared, imported, nil
+}
+
+// importSharedSources writes each archive document's content to its own store
+// file while only keeping metadata in memory, then writes the merged index.
+func (a *App) importSharedSources(plan *frarchive.FullBackupPlan, job *streamingImportJob) error {
+	candidate := slices.Clone(job.localSources)
+	byID := make(map[string]int, len(candidate))
+	for i := range candidate {
+		if candidate[i].ID == "" {
+			candidate[i].ID = models.NewID()
+		}
+		byID[candidate[i].ID] = i
+	}
+	runes := maps.Clone(job.localRunes)
+	if runes == nil {
+		runes = make(map[string]int, len(candidate))
+	}
+	previews := maps.Clone(job.localPreviews)
+	if previews == nil {
+		previews = make(map[string]string, len(candidate))
+	}
+	for i := range candidate {
+		doc := &candidate[i]
+		if doc.Content != "" {
+			runes[doc.ID] = utf8.RuneCountInString(doc.Content)
+			previews[doc.ID] = preview(doc.Content, 70)
+			continue
+		}
+		if _, ok := runes[doc.ID]; !ok {
+			runes[doc.ID] = 0
+			previews[doc.ID] = ""
+		}
+	}
+	if err := plan.EachSharedSource(func(doc models.LocalSourceDocument) error {
+		if doc.ID == "" {
+			doc.ID = models.NewID()
+		}
+		content := doc.Content
+		doc.Content = ""
+		if index, ok := byID[doc.ID]; ok {
+			if doc.ImportedAt <= candidate[index].ImportedAt {
+				return nil
+			}
+			if err := a.storeSharedSourceContent(doc.ID, content, runes, previews); err != nil {
+				return err
+			}
+			candidate[index] = doc
+			return nil
+		}
+		if err := a.storeSharedSourceContent(doc.ID, content, runes, previews); err != nil {
+			return err
+		}
+		byID[doc.ID] = len(candidate)
+		candidate = append(candidate, doc)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := a.store.SaveSharedSourcesWithStats(candidate, runes, previews); err != nil {
+		return err
+	}
+	job.sharedCandidate = candidate
+	job.sharedRunes = runes
+	job.sharedPreviews = previews
+	return nil
+}
+
+func (a *App) storeSharedSourceContent(id, content string, runes map[string]int, previews map[string]string) error {
+	count, previewText, err := a.store.SaveSharedSourceContent(id, content)
+	if err != nil {
+		return err
+	}
+	runes[id] = count
+	previews[id] = previewText
+	return nil
 }
 
 // importFullBackupFile runs the streaming restore off the UI thread. The disk
@@ -166,6 +255,7 @@ func (a *App) importFullBackupFile(path string) {
 		reportPlanError(err)
 		return
 	}
+	defer func() { _ = plan.Close() }()
 	existingTombstones, err := a.store.LoadDeletionTombstones()
 	if err != nil {
 		reportPlanError(err)
@@ -209,14 +299,19 @@ func (a *App) importFullBackupFile(path string) {
 			return
 		}
 		if job.hasShared {
+			a.sharedSourceRunes = maps.Clone(job.sharedRunes)
+			a.sharedSourcePrev = maps.Clone(job.sharedPreviews)
 			a.publishSharedSources(job.sharedCandidate)
 		}
-		a.mergeUniverse(sharedEntries)
 		a.RefreshProjects()
 		a.showTrash = false
-		settingsErr := a.mergeBackupSettings(plan.Header.Settings)
-		corpusErr := a.mergeBackupCorpus(plan.Header.CorpusLibrary)
+		affected := append(slices.Clone(job.deletedIDs), plan.ProjectIDs()...)
+		a.refreshImportedOpenProjectIDs(affected)
+		settingsErr, corpusErr := a.mergeImportedSettings(plan.Header.Settings, plan.Header.CorpusLibrary, sharedEntries)
 		switch {
+		case settingsErr != nil && corpusErr != nil:
+			a.Error(fmt.Sprintf("导入设置失败：%v；导入语料库失败：%v", settingsErr, corpusErr))
+			a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，设置与语料库未完整合并", imported))
 		case settingsErr != nil:
 			a.Error("导入设置失败：" + settingsErr.Error())
 			a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，设置未完整合并", imported))

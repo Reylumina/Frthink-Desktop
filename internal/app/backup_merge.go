@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -164,39 +165,45 @@ func reconcileActiveProvider(local map[string]any, localProviderID string) {
 // replaceSettings decodes the merged map and saves it, keeping the local values
 // that describe this machine rather than the one that made the backup.
 func (a *App) replaceSettings(local map[string]any) error {
-	mergedData, err := json.Marshal(local)
+	merged, err := settingsFromMergedMap(local, a.settings)
 	if err != nil {
 		return err
 	}
+	return a.commitImportedSettings(a.settings, merged, true)
+}
+
+func settingsFromMergedMap(local map[string]any, machine models.AppSettings) (models.AppSettings, error) {
+	mergedData, err := json.Marshal(local)
+	if err != nil {
+		return models.AppSettings{}, err
+	}
 	var merged models.AppSettings
 	if err := json.Unmarshal(mergedData, &merged); err != nil {
-		return fmt.Errorf("settings merge: %w", err)
+		return models.AppSettings{}, fmt.Errorf("settings merge: %w", err)
 	}
-	merged.OwnerID = a.settings.OwnerID
-	merged.Theme = a.settings.Theme
-	merged.BodyFontSize = a.settings.BodyFontSize
-	merged.LimitAnimationFrameRate = a.settings.LimitAnimationFrameRate
-	merged.HapticsEnabled = a.settings.HapticsEnabled
-	merged.CoreServerEnabled = a.settings.CoreServerEnabled
-	merged.CoreServerPort = a.settings.CoreServerPort
-	merged.CoreBindMode = a.settings.CoreBindMode
-	merged.CoreDeviceToken = a.settings.CoreDeviceToken
+	merged.OwnerID = machine.OwnerID
+	merged.Theme = machine.Theme
+	merged.BodyFontSize = machine.BodyFontSize
+	merged.LimitAnimationFrameRate = machine.LimitAnimationFrameRate
+	merged.HapticsEnabled = machine.HapticsEnabled
+	merged.CoreServerEnabled = machine.CoreServerEnabled
+	merged.CoreServerPort = machine.CoreServerPort
+	merged.CoreBindMode = machine.CoreBindMode
+	merged.CoreDeviceToken = machine.CoreDeviceToken
 	merged.Normalize()
-	previous := cloneAppSettings(a.settings)
-	a.settings = merged
-	if err := a.saveSettingsNow(); err != nil {
-		a.settings = previous
-		return err
-	}
-	return nil
+	return merged, nil
 }
 
 func (a *App) backupCorpusNode() any {
-	if len(a.settings.CorpusLibraries) == 0 {
+	return backupCorpusNodeFrom(a.settings)
+}
+
+func backupCorpusNodeFrom(settings models.AppSettings) any {
+	if len(settings.CorpusLibraries) == 0 {
 		return nil
 	}
-	collections := make([]map[string]any, 0, len(a.settings.CorpusLibraries))
-	for _, library := range a.settings.CorpusLibraries {
+	collections := make([]map[string]any, 0, len(settings.CorpusLibraries))
+	for _, library := range settings.CorpusLibraries {
 		entries := make([]map[string]any, 0, len(library.Entries))
 		for _, entry := range library.Entries {
 			tags := slices.Clone(entry.Tags)
@@ -234,7 +241,7 @@ func (a *App) backupCorpusNode() any {
 	}
 	return map[string]any{
 		"id": "desktop-corpus", "name": "本机语料库",
-		"enabled": a.settings.CorpusEnabled, "collections": collections,
+		"enabled": settings.CorpusEnabled, "collections": collections,
 		"revision": int64(0), "rules": "", "entries": []any{},
 		"processedKeys": []string{}, "deletedTextKeys": []string{}, "classifiedKeys": []string{},
 	}
@@ -307,22 +314,134 @@ func (n backupCorpusNodeJSON) toLibraries() []models.CorpusLibrary {
 	return out
 }
 
-func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
+// applyBackupSettings overlays one archive settings object onto dst without
+// writing the settings file. The caller commits the result once.
+func (a *App) applyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
+	archived := map[string]any{}
+	if err := json.Unmarshal(raw, &archived); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	localData, err := json.Marshal(*dst)
+	if err != nil {
+		return err
+	}
+	local := map[string]any{}
+	if err := json.Unmarshal(localData, &local); err != nil {
+		return err
+	}
+
+	// Secrets never travel in an archive, and credential ids are machine-local,
+	// so the import keeps this machine's credential list and lets the migration
+	// below attach any provider the archive brought in.
+	delete(archived, "credentials")
+	delete(archived, "credentialSecrets")
+	delete(archived, "activeCredentialId")
+	delete(archived, "activeCredentialID")
+
+	normalizeOutputBudget(archived, local)
+	normalizeSkillEntries(archived)
+	mergeFlatWorldbooks(archived, local)
+	mergeArchivedKeys(archived, local)
+
+	// Android provider aliases only fill what a provider record is missing, so an iOS
+	// export keeps its richer records and an Android archive still arrives with a
+	// provider that can be called.
+	a.mergeFlatProviderFields(local, archived)
+	reconcileActiveProvider(local, dst.ActiveProviderID)
+	merged, err := settingsFromMergedMap(local, *dst)
+	if err != nil {
+		return err
+	}
+	*dst = merged
+	return nil
+}
+
+// commitImportedSettings installs next and writes it once. A failed write puts
+// back the previous in-memory settings and refreshes the PC Core snapshot.
+func (a *App) commitImportedSettings(previous, next models.AppSettings, reconcile bool) error {
+	a.settings = next
+	if reconcile {
+		a.reconcileCredentialProfiles()
+	}
+	if err := a.saveSettingsNow(); err != nil {
+		a.settings = previous
+		a.refreshCoreRuntime()
+		return err
+	}
+	return nil
+}
+
+func (a *App) mergeImportedSettings(
+	settingsRaw, corpusRaw json.RawMessage,
+	universe []models.UniverseEntry,
+) (settingsErr, corpusErr error) {
+	previous := a.settings
+	next := cloneAppSettings(a.settings)
+	changed := mergeUniverseEntries(&next, universe)
+	if len(settingsRaw) > 0 && string(settingsRaw) != "null" {
+		if err := a.applyBackupSettings(&next, settingsRaw); err != nil {
+			settingsErr = err
+		} else {
+			changed = true
+		}
+	}
+	corpusChanged, err := a.mergeBackupCorpusInto(&next, corpusRaw)
+	if err != nil {
+		corpusErr = err
+	} else if corpusChanged {
+		changed = true
+	}
+	if !changed {
+		return settingsErr, corpusErr
+	}
+	if err := a.commitImportedSettings(previous, next, true); err != nil {
+		saveErr := fmt.Errorf("保存设置失败：%w", err)
+		if settingsErr != nil {
+			settingsErr = errors.Join(settingsErr, saveErr)
+		} else {
+			settingsErr = saveErr
+		}
+	}
+	return settingsErr, corpusErr
+}
+
+func mergeUniverseEntries(dst *models.AppSettings, entries []models.UniverseEntry) bool {
+	if len(entries) == 0 {
+		return false
+	}
+	existing := make(map[string]bool, len(dst.UniverseEntries))
+	for _, entry := range dst.UniverseEntries {
+		existing[entry.ID] = true
+	}
+	changed := false
+	for _, entry := range entries {
+		if existing[entry.ID] {
+			continue
+		}
+		dst.UniverseEntries = append(dst.UniverseEntries, entry)
+		existing[entry.ID] = true
+		changed = true
+	}
+	return changed
+}
+
+func (a *App) mergeBackupCorpusInto(dst *models.AppSettings, raw json.RawMessage) (bool, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false, nil
+	}
 	var node backupCorpusNodeJSON
 	if err := json.Unmarshal(raw, &node); err != nil {
-		return fmt.Errorf("corpus: %w", err)
+		return false, fmt.Errorf("corpus: %w", err)
 	}
 	libraries := node.toLibraries()
 	if len(libraries) == 0 {
-		return nil
+		return false, nil
 	}
-	previous := cloneAppSettings(a.settings)
-	next := cloneAppSettings(a.settings)
-	byID := map[string]int{}
-	for i, library := range next.CorpusLibraries {
+	byID := make(map[string]int, len(dst.CorpusLibraries))
+	for i, library := range dst.CorpusLibraries {
 		byID[library.ID] = i
 	}
 	changed := false
@@ -330,42 +449,47 @@ func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 		if imported.ID == "" || len(imported.Entries) == 0 {
 			continue
 		}
-		if imported.Enabled && !next.CorpusEnabled {
-			next.CorpusEnabled = true
+		if imported.Enabled && !dst.CorpusEnabled {
+			dst.CorpusEnabled = true
 			changed = true
 		}
 		if index, ok := byID[imported.ID]; ok {
-			seen := map[string]bool{}
-			for _, entry := range next.CorpusLibraries[index].Entries {
+			seen := make(map[string]bool, len(dst.CorpusLibraries[index].Entries))
+			for _, entry := range dst.CorpusLibraries[index].Entries {
 				seen[entry.ID] = true
 			}
 			for _, entry := range imported.Entries {
 				if entry.ID == "" || seen[entry.ID] {
 					continue
 				}
-				next.CorpusLibraries[index].Entries = append(next.CorpusLibraries[index].Entries, entry)
+				dst.CorpusLibraries[index].Entries = append(dst.CorpusLibraries[index].Entries, entry)
 				changed = true
 			}
 			continue
 		}
-		next.CorpusLibraries = append(next.CorpusLibraries, imported)
-		byID[imported.ID] = len(next.CorpusLibraries) - 1
+		dst.CorpusLibraries = append(dst.CorpusLibraries, imported)
+		byID[imported.ID] = len(dst.CorpusLibraries) - 1
 		changed = true
 	}
-	if node.Enabled && !next.CorpusEnabled {
-		next.CorpusEnabled = true
+	if node.Enabled && !dst.CorpusEnabled {
+		dst.CorpusEnabled = true
 		changed = true
 	}
 	if !changed {
-		return nil
+		return false, nil
 	}
-	next.Normalize()
-	a.settings = next
-	if err := a.saveSettingsNow(); err != nil {
-		a.settings = previous
+	dst.Normalize()
+	return true, nil
+}
+
+func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
+	previous := a.settings
+	next := cloneAppSettings(a.settings)
+	changed, err := a.mergeBackupCorpusInto(&next, raw)
+	if err != nil || !changed {
 		return err
 	}
-	return nil
+	return a.commitImportedSettings(previous, next, false)
 }
 
 func mergeUniverseJSON(localValue, archivedValue any) any {

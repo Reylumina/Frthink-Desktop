@@ -105,12 +105,12 @@ func TestAutoSummaryWaitsForTheConfiguredShare(t *testing.T) {
 	}
 
 	a.maybeAutoSummarize(s)
-	if requests.Load() != 0 || a.rulesUpdating {
+	if requests.Load() != 0 || a.rulesTask.active() {
 		t.Fatal("a disabled summary ran")
 	}
 	a.settings.AutoConversationSummary = true
 	a.maybeAutoSummarize(s)
-	if requests.Load() != 0 || a.rulesUpdating {
+	if requests.Load() != 0 || a.rulesTask.active() {
 		t.Fatal("a short conversation triggered the summary")
 	}
 

@@ -1,12 +1,34 @@
 package app
 
 import (
-	"os"
+	"io"
 	"strings"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
+	"frthink/internal/core/store"
 )
+
+func cloneProjectForExport(project models.Project) models.Project {
+	out := project
+	if project.CoverImagePayload != nil {
+		value := *project.CoverImagePayload
+		out.CoverImagePayload = &value
+	}
+	if project.TrashedAt != nil {
+		value := *project.TrashedAt
+		out.TrashedAt = &value
+	}
+	if project.BodyCharacterCount != nil {
+		value := *project.BodyCharacterCount
+		out.BodyCharacterCount = &value
+	}
+	if project.BodyUTF16Length != nil {
+		value := *project.BodyUTF16Length
+		out.BodyUTF16Length = &value
+	}
+	return out
+}
 
 // exportProject writes a book without opening it. The shelf can hand over a
 // copy while another book is open, which is what its card menu offers; an open
@@ -18,7 +40,8 @@ func (a *App) exportProject(project models.Project) {
 		return
 	}
 	st := a.store
-	settings := a.settings
+	project = cloneProjectForExport(project)
+	settings := cloneAppSettings(a.settings)
 	a.Toast("正在导出书项目…")
 	go func() {
 		item, err := readExportProject(st, settings, project)
@@ -36,7 +59,10 @@ func (a *App) exportProject(project models.Project) {
 			}
 			a.showSaveFile("导出书项目", projectExportName(project.Title, "json"), []string{"json"}, func(path string) {
 				go func() {
-					err := os.WriteFile(path, data, 0o600)
+					err := store.WriteFileAtomic(path, func(w io.Writer) error {
+						_, err := w.Write(data)
+						return err
+					})
 					a.runOnUI(func() {
 						if err != nil {
 							a.Error("写入存档失败：" + err.Error())
@@ -71,7 +97,10 @@ func (a *App) exportProjectBody(project models.Project) {
 			}
 			a.showSaveFile("导出正文", projectExportName(project.Title, "txt"), []string{"txt"}, func(path string) {
 				go func() {
-					err := os.WriteFile(path, []byte(text), 0o644)
+					err := store.WriteFileAtomic(path, func(w io.Writer) error {
+						_, err := io.WriteString(w, text)
+						return err
+					})
 					a.runOnUI(func() {
 						if err != nil {
 							a.Error("写入正文失败：" + err.Error())

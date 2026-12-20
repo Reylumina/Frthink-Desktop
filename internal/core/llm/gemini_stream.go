@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 // think splitter, thought parts, function calls, the usage counts and the finish
 // reason.
 type geminiStreamReader struct {
+	ctx      context.Context
 	events   chan<- Event
 	req      Request
 	onUsage  func(int)
@@ -31,11 +33,16 @@ type geminiStreamReader struct {
 
 func newGeminiStream(req Request, events chan<- Event, onUsage func(int)) *geminiStreamReader {
 	return &geminiStreamReader{
+		ctx:      context.Background(),
 		events:   events,
 		req:      req,
 		onUsage:  onUsage,
 		splitter: NewThinkSplitter(false),
 	}
+}
+
+func (s *geminiStreamReader) send(event Event) bool {
+	return sendEvent(s.ctx, s.events, event)
 }
 
 // consume applies one response payload. It returns false when the stream
@@ -47,7 +54,7 @@ func (s *geminiStreamReader) consume(payload string) bool {
 		return true
 	}
 	if chunk.Error != nil {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: chunk.Error.detail()}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: chunk.Error.detail()}})
 		return false
 	}
 	if usage := chunk.UsageMetadata; usage != nil {
@@ -107,7 +114,7 @@ func (s *geminiStreamReader) applyPart(part geminiPart) {
 	s.emitted = true
 	if part.Thought {
 		s.reasoning.WriteString(part.Text)
-		s.events <- Event{Type: EventReasoning, Text: part.Text}
+		s.send(Event{Type: EventReasoning, Text: part.Text})
 		return
 	}
 	for _, split := range s.splitter.Push(part.Text) {
@@ -122,7 +129,7 @@ func (s *geminiStreamReader) forward(event Event) {
 	case EventReasoning:
 		s.reasoning.WriteString(event.Text)
 	}
-	s.events <- event
+	s.send(event)
 }
 
 // finish flushes the splitter and the calls, then reports the outcome: a stream
@@ -133,18 +140,18 @@ func (s *geminiStreamReader) finish() {
 		s.forward(split)
 	}
 	if len(s.calls) > 0 {
-		s.events <- Event{Type: EventToolCalls, Calls: s.calls}
+		s.send(Event{Type: EventToolCalls, Calls: s.calls})
 	}
 	if !s.emitted && s.undecodable == 0 {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "（连接建立但没有收到任何文本）"}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "（连接建立但没有收到任何文本）"}})
 		return
 	}
 	if !s.emitted {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "流中没有可解析的内容，且未收到结束标记；本次回复可能不完整。"}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "流中没有可解析的内容，且未收到结束标记；本次回复可能不完整。"}})
 		return
 	}
 	if s.req.FailOnLength && strings.EqualFold(s.finishReason, "length") {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "模型输出达到长度上限"}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "模型输出达到长度上限"}})
 		return
 	}
 	total := ResolveUsage(
@@ -162,5 +169,5 @@ func (s *geminiStreamReader) finish() {
 		CacheReadTokens:  s.cacheReadTokens,
 		Reported:         s.promptTokens > 0 || s.completionTokens > 0,
 	}
-	s.events <- Event{Type: EventFinished, Reason: s.finishReason, Usage: total, Detail: detail}
+	s.send(Event{Type: EventFinished, Reason: s.finishReason, Usage: total, Detail: detail})
 }

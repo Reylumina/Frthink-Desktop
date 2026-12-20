@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"unicode"
 
 	"frthink/internal/core/models"
 )
@@ -10,14 +11,48 @@ import (
 // only unseen lines to prose fields and never deletes an existing field.
 func mergeWorldRefresh(world *models.WorldBook, payload worldRefreshPayload) (added, updated int) {
 	now := models.Now()
+	index := make(map[string]int, len(world.Characters)*2)
+	register := func(cardIndex int) {
+		card := &world.Characters[cardIndex]
+		if key := normalizeEntityName(card.Name); key != "" {
+			if _, exists := index[key]; !exists {
+				index[key] = cardIndex
+			}
+		}
+		for _, alias := range card.Aliases {
+			if key := normalizeEntityName(alias); key != "" {
+				if _, exists := index[key]; !exists {
+					index[key] = cardIndex
+				}
+			}
+		}
+	}
+	for i := range world.Characters {
+		register(i)
+	}
+	find := func(name string, aliases []string) int {
+		if key := normalizeEntityName(name); key != "" {
+			if cardIndex, ok := index[key]; ok {
+				return cardIndex
+			}
+		}
+		for _, alias := range aliases {
+			if key := normalizeEntityName(alias); key != "" {
+				if cardIndex, ok := index[key]; ok {
+					return cardIndex
+				}
+			}
+		}
+		return -1
+	}
 	for _, incoming := range payload.Characters {
 		name := strings.TrimSpace(incoming.Name)
 		if name == "" {
 			continue
 		}
 		aliases := cleanAliases([]string(incoming.Aliases))
-		index := worldCharacterIndex(world.Characters, name, aliases)
-		if index < 0 {
+		cardIndex := find(name, aliases)
+		if cardIndex < 0 {
 			card := models.NewCharacterCard(name)
 			card.Aliases = aliasesExceptName(aliases, name)
 			card.Identity = strings.TrimSpace(string(incoming.Identity))
@@ -29,10 +64,11 @@ func mergeWorldRefresh(world *models.WorldBook, payload worldRefreshPayload) (ad
 			card.RelationshipAttitudes = strings.TrimSpace(string(incoming.relationshipAttitudes()))
 			card.UpdatedAt = now
 			world.Characters = append(world.Characters, card)
+			register(len(world.Characters) - 1)
 			added++
 			continue
 		}
-		card := &world.Characters[index]
+		card := &world.Characters[cardIndex]
 		card.Identity = appendWorldText(card.Identity, string(incoming.Identity))
 		card.Personality = appendWorldText(card.Personality, string(incoming.Personality))
 		card.Voice = appendWorldText(card.Voice, string(incoming.Voice))
@@ -42,6 +78,13 @@ func mergeWorldRefresh(world *models.WorldBook, payload worldRefreshPayload) (ad
 		card.RelationshipAttitudes = appendWorldText(card.RelationshipAttitudes, string(incoming.relationshipAttitudes()))
 		card.Aliases = mergeAliases(card.Aliases, aliasesExceptName(aliases, card.Name))
 		card.UpdatedAt = now
+		for _, alias := range card.Aliases {
+			if key := normalizeEntityName(alias); key != "" {
+				if _, exists := index[key]; !exists {
+					index[key] = cardIndex
+				}
+			}
+		}
 		updated++
 	}
 	if notes := strings.TrimSpace(string(payload.StyleNotes)); notes != "" {
@@ -68,33 +111,66 @@ func (c worldRefreshCharacter) relationshipAttitudes() worldProse {
 }
 
 func worldCharacterIndex(cards []models.CharacterCard, name string, aliases []string) int {
-	targets := append([]string{name}, aliases...)
+	if len(cards) == 0 {
+		return -1
+	}
+	index := make(map[string]int, len(cards)*2)
 	for i := range cards {
-		if namesOverlap(cards[i].Name, cards[i].Aliases, targets) {
-			return i
+		if key := normalizeEntityName(cards[i].Name); key != "" {
+			if _, exists := index[key]; !exists {
+				index[key] = i
+			}
+		}
+		for _, alias := range cards[i].Aliases {
+			if key := normalizeEntityName(alias); key != "" {
+				if _, exists := index[key]; !exists {
+					index[key] = i
+				}
+			}
+		}
+	}
+	if key := normalizeEntityName(name); key != "" {
+		if cardIndex, ok := index[key]; ok {
+			return cardIndex
+		}
+	}
+	for _, alias := range aliases {
+		if key := normalizeEntityName(alias); key != "" {
+			if cardIndex, ok := index[key]; ok {
+				return cardIndex
+			}
 		}
 	}
 	return -1
 }
 
-func namesOverlap(name string, aliases, targets []string) bool {
-	own := append([]string{name}, aliases...)
-	for _, left := range own {
-		left = normalizeEntityName(left)
-		if left == "" {
-			continue
-		}
-		for _, right := range targets {
-			if left == normalizeEntityName(right) {
-				return true
-			}
+func normalizeEntityName(name string) string {
+	if name == "" {
+		return ""
+	}
+	hasSpace := false
+	for _, r := range name {
+		if unicode.IsSpace(r) {
+			hasSpace = true
+			break
 		}
 	}
-	return false
-}
-
-func normalizeEntityName(name string) string {
-	return strings.ToLower(strings.Join(strings.Fields(name), ""))
+	if !hasSpace {
+		lower := strings.ToLower(name)
+		if lower == name {
+			return name
+		}
+		return lower
+	}
+	var builder strings.Builder
+	builder.Grow(len(name))
+	for _, r := range name {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		builder.WriteRune(unicode.ToLower(r))
+	}
+	return builder.String()
 }
 
 func cleanAliases(aliases []string) []string {
@@ -207,6 +283,9 @@ func appendWorldText(existing, incoming string) string {
 	incoming = strings.TrimSpace(incoming)
 	if incoming == "" || isNoAdditions(incoming) {
 		return existing
+	}
+	if strings.TrimSpace(existing) == "" && !strings.Contains(incoming, "\n") {
+		return incoming
 	}
 	seen := map[string]bool{}
 	for line := range strings.SplitSeq(existing, "\n") {

@@ -140,11 +140,10 @@ func GhostIconButton(c *ui.Context, glyph *ui.SVG, label string, size, radius, i
 	button := Clickable(c).Label(label).Size(size, size).
 		Center().Radius(radius).Background(ui.Transparent).
 		Transition(MotionPress).Tooltip(label)
-	if button.Hovered() {
-		button.Background(p.Hover)
-	}
 	if button.Pressed() {
-		button.Scale(0.94, 0.94)
+		button.Background(p.Pressed)
+	} else if button.Hovered() {
+		button.Background(p.Hover)
 	}
 	button.Children(func() {
 		color := p.InkMuted

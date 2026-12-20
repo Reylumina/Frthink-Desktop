@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"frthink/internal/core/models"
 )
@@ -411,6 +412,37 @@ func TestSharedSourcesIndexSeparatesContentFiles(t *testing.T) {
 	}
 }
 
+func TestSaveSharedSourcesPropagatesIndexReadErrors(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongKey, err := NewCipher(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := wrongKey.Seal([]byte(`{"version":1,"documents":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := st.sharedSourcesPath()
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = st.SaveSharedSources([]models.LocalSourceDocument{{ID: "doc", Content: "新内容"}})
+	if !errors.Is(err, ErrCorrupted) {
+		t.Fatalf("SaveSharedSources error = %v, want ErrCorrupted", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original, after) {
+		t.Fatal("corrupted shared-sources index was overwritten")
+	}
+}
+
 func TestLegacyInlineSharedSourcesMigrateToContentFiles(t *testing.T) {
 	root := t.TempDir()
 	cipher := testCipher(t)
@@ -630,5 +662,59 @@ func TestConcurrentDeletionTombstones(t *testing.T) {
 	}
 	if len(items) != 16 {
 		t.Fatalf("expected 16 tombstones, got %d", len(items))
+	}
+}
+
+func TestDeleteProjectClearsDraftClearedClock(t *testing.T) {
+	st, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("清理时钟")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClearDraftJournal(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	st.draftMu.Lock()
+	_, recorded := st.draftClearedAt[project.ID]
+	st.draftMu.Unlock()
+	if !recorded {
+		t.Fatal("ClearDraftJournal did not record its timestamp")
+	}
+	if err := st.DeleteProject(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	st.draftMu.Lock()
+	_, leaked := st.draftClearedAt[project.ID]
+	st.draftMu.Unlock()
+	if leaked {
+		t.Fatal("DeleteProject left a draftClearedAt entry behind")
+	}
+}
+
+func TestClearDraftJournalUsesStoreClock(t *testing.T) {
+	original := Now
+	fixed := time.UnixMilli(1_700_000_123_456)
+	Now = func() time.Time { return fixed }
+	t.Cleanup(func() { Now = original })
+
+	st, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("时钟")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClearDraftJournal(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	st.draftMu.Lock()
+	got := st.draftClearedAt[project.ID]
+	st.draftMu.Unlock()
+	if got != fixed.UnixMilli() {
+		t.Fatalf("draft cleared timestamp = %d, want %d", got, fixed.UnixMilli())
 	}
 }

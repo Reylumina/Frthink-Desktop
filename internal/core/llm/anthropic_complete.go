@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -43,6 +44,8 @@ func (c *Anthropic) send(ctx context.Context, request Request) (*anthropicRespon
 }
 
 func (c *Anthropic) sendWithThinkingRetry(ctx context.Context, request Request) (*anthropicResponse, string, error) {
+	ctx, cancel := withNonStreamingTimeout(ctx)
+	defer cancel()
 	response, raw, err := c.send(ctx, request)
 	if err != nil && !request.OmitThinking && anthropicThinkingRejected(err) {
 		request.OmitThinking = true
@@ -53,50 +56,20 @@ func (c *Anthropic) sendWithThinkingRetry(ctx context.Context, request Request) 
 
 // Complete returns one non-streaming reply with think tags removed.
 func (c *Anthropic) Complete(ctx context.Context, request Request) (string, error) {
-	response, raw, err := c.sendWithThinkingRetry(ctx, request)
+	turn, err := c.CompleteTurn(ctx, request)
 	if err != nil {
 		return "", err
 	}
-	if request.FailOnLength && response.StopReason == "max_tokens" {
-		return "", &Error{Kind: ErrTruncated, Detail: "finish_reason=max_tokens"}
-	}
-	var text, reasoning strings.Builder
-	var calls []models.LLMToolCall
-	for _, block := range response.Content {
-		switch block.Type {
-		case "text":
-			text.WriteString(block.Text)
-		case "thinking":
-			reasoning.WriteString(block.Thinking)
-		case "tool_use":
-			args := strings.TrimSpace(string(block.Input))
-			if args == "" || args == "null" {
-				args = "{}"
-			}
-			calls = append(calls, models.LLMToolCall{ID: block.ID, FunctionName: block.Name, Arguments: args})
+	if strings.TrimSpace(turn.Text) == "" {
+		if all := strings.TrimSpace(turn.Reasoning); all != "" {
+			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
 		}
-	}
-	if response.Usage != nil && c.onUsage != nil {
-		total := ResolveUsage(
-			intPtrIfPositive(response.Usage.prompt()),
-			intPtrIfPositive(response.Usage.completion()),
-			nil, request, text.String(), reasoning.String(), calls, true,
-		)
-		if total > 0 {
-			c.onUsage(total)
-		}
-	}
-	prose, splitReasoning := StripThinkTags(text.String(), StartsInsideThink(request.Messages))
-	if strings.TrimSpace(prose) == "" {
-		if all := reasoning.String() + splitReasoning; strings.TrimSpace(all) != "" {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", len([]rune(all)))}
-		}
-		if calls != nil {
+		if len(turn.Calls) > 0 {
 			return "", &Error{Kind: ErrEmptyResponse, Detail: "Anthropic 只返回了工具调用，没有正文。"}
 		}
-		return "", &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
+		return "", &Error{Kind: ErrEmptyResponse, Detail: clip(turn.raw)}
 	}
-	return prose, nil
+	return turn.Text, nil
 }
 
 // CompleteTurn returns prose, reasoning and tool calls from one non-streaming reply.
@@ -139,11 +112,11 @@ func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResu
 	}
 	if strings.TrimSpace(prose) == "" && len(calls) == 0 {
 		if all := reasoning.String(); strings.TrimSpace(all) != "" {
-			return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", len([]rune(all)))}
+			return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
 		}
 		return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
 	}
-	return TurnResult{Text: prose, Reasoning: reasoning.String(), Calls: calls}, nil
+	return TurnResult{Text: prose, Reasoning: reasoning.String(), Calls: calls, raw: raw}, nil
 }
 
 // CompleteToolCall returns tool_use blocks from one non-streaming reply.

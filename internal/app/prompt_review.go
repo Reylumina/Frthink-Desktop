@@ -54,18 +54,14 @@ func (a *App) promptReviewPage(c *ui.Context, id string) {
 		if isNarrow(c) {
 			band.Children(func() {
 				a.promptList(c, snapshots, true)
-				ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-					a.promptDetail(c, snapshots[a.selectedPrompt], true)
-				})
+				a.promptDetail(c, snapshots[a.selectedPrompt], true)
 			})
 			return
 		}
 		band.Children(func() {
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				a.promptList(c, snapshots, false)
-				ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-					a.promptDetail(c, snapshots[a.selectedPrompt], false)
-				})
+				a.promptDetail(c, snapshots[a.selectedPrompt], false)
 			})
 		})
 	})
@@ -131,7 +127,7 @@ func (a *App) promptDetail(c *ui.Context, snap models.RequestSnapshot, narrow bo
 	if width > 820 {
 		width = 820
 	}
-	ui.Column(c).Width(width).Padding(Space5).Gap(Space2).Children(func() {
+	ui.Column(c).Width(width).Grow(1).MinHeight(0).Padding(Space5).Gap(Space2).Children(func() {
 		ui.Text(c, snap.ModelID).FontSize(TypeHeadingSize).FontWeight(600)
 		ui.Text(c, fmt.Sprintf("创建于 %s · 上下文窗口 %d token · 输出预留 %d token",
 			snap.CreatedAt.Format("2006-01-02 15:04"), snap.ModelContextWindowTokens, snap.OutputReserveTokens)).
@@ -165,16 +161,37 @@ func (a *App) promptDetail(c *ui.Context, snap models.RequestSnapshot, narrow bo
 			}
 		})
 		divider(c)
-		for i, message := range snap.Messages {
-			role := promptRoleLabel(message.Role)
-			ui.Column(c).Padding(Space3, Space3).Gap(Space2).Radius(RadiusControl).Background(p.Sheet).
-				Border(1, p.Rule).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d · %s", i+1, role)).TextColor(p.InkMuted).
-					FontSize(TypeCaptionSize).FontWeight(600)
-				ui.Text(c, message.Content).FontSize(TypeSmallSize).LineHeight(TypeSmallLine)
-			})
+		if len(snap.Messages) == 0 {
+			return
 		}
+		if a.promptMessagesFor != snap.ID {
+			a.promptMessages = ui.ListState{}
+			a.promptMessagesFor = snap.ID
+		}
+		a.promptMessages.Key = func(i int) any {
+			return promptMessageKey{snapID: snap.ID, index: i}
+		}
+		a.promptMessages.Label = func(i int) string {
+			return fmt.Sprintf("%d · %s", i+1, promptRoleLabel(snap.Messages[i].Role))
+		}
+		ui.List(c, &a.promptMessages, len(snap.Messages), func(i int) {
+			message := snap.Messages[i]
+			role := promptRoleLabel(message.Role)
+			ui.Row(c).FillWidth().Padding(0, 0, Space2, 0).Children(func() {
+				ui.Column(c).FillWidth().Padding(Space3, Space3).Gap(Space2).Radius(RadiusControl).Background(p.Sheet).
+					Border(1, p.Rule).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d · %s", i+1, role)).TextColor(p.InkMuted).
+						FontSize(TypeCaptionSize).FontWeight(600)
+					ui.Text(c, message.Content).FontSize(TypeSmallSize).LineHeight(TypeSmallLine)
+				})
+			})
+		}).Scrollbars(false).Grow(1).MinHeight(0)
 	})
+}
+
+type promptMessageKey struct {
+	snapID string
+	index  int
 }
 
 func promptRoleLabel(role string) string {

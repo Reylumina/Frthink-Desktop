@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -23,13 +22,14 @@ func (a *App) translationPage(c *ui.Context, id string) {
 		return
 	}
 	s.Sync(a)
+	s.SourceState.Theme = a.editorTheme(c.Theme())
 	p := deskPalette(c.Theme())
 	provider := a.translationProvider()
 	providerLabel := "尚未选择 AI 服务商"
 	if provider != nil {
 		providerLabel = provider.DisplayTitle() + " · " + provider.ResolvedModel()
 	}
-	stale := s.TranslationVersion != s.SourceEditor.Version() && strings.TrimSpace(s.SourceEditor.String()) != ""
+	stale := s.TranslationVersion != s.SourceEditor.Version() && sourceNonEmpty(s)
 	narrow := isNarrow(c) || a.pageWidth(c) < 860
 
 	ui.Column(c).Fill().Children(func() {
@@ -145,7 +145,7 @@ func (a *App) translationControlCard(c *ui.Context, s *Session, stale bool) {
 	p := deskPalette(c.Theme())
 	cardMaterial(c).FillWidth().Padding(Space4).Gap(Space3).Children(func() {
 		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Wrap().Children(func() {
-			canTranslate := !s.TranslationRunning && len(s.pendingTranslationIndexes()) > 0
+			canTranslate := !s.TranslationRunning && s.TranslationDone < s.TranslationTotal
 			translate := primaryButton(c, "翻译全部").Disabled(!canTranslate)
 			if translate.Clicked() && canTranslate {
 				s.StartTranslation(a, s.pendingTranslationIndexes(), false)

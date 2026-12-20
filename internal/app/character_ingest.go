@@ -144,19 +144,14 @@ func mergeCardEntries(existing, incoming []models.CharacterCardCustomEntry) []mo
 // stopCharacterIngest cancels the in-flight extraction and invalidates its
 // callback so a late reply cannot land after the stop.
 func (a *App) stopCharacterIngest() {
-	if a.characterIngestStop != nil {
-		a.characterIngestStop()
-		a.characterIngestStop = nil
-	}
-	a.characterIngestRun++
-	a.characterIngestBusy = false
+	a.ingestTask.stop()
 	a.Invalidate()
 	a.Toast("已停止人物卡入库")
 }
 
 // characterIngestRow shows the in-flight extraction above the composer.
 func (a *App) characterIngestRow(c *ui.Context, p palette) {
-	if !a.characterIngestBusy {
+	if !a.ingestTask.active() {
 		return
 	}
 	ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
@@ -168,10 +163,25 @@ func (a *App) characterIngestRow(c *ui.Context, p palette) {
 	})
 }
 
+// characterIngestRequest builds the single-shot tool call request for
+// character card extraction. Thinking is disabled so reasoning models do not
+// burn the token budget or conflict with forced tool_choice.
+func characterIngestRequest(model, content string, providerMaxTokens int) llm.Request {
+	request := llm.NewRequest(model, prompts.CharacterIngestMessages(content))
+	request.Stream = false
+	request.Tools = []models.LLMToolDefinition{prompts.CreateCharacterCardTool}
+	request.ToolChoiceName = prompts.CreateCharacterCardTool.Name
+	request.MaxTokens = max(providerMaxTokens, minCompletionTokens)
+	thinking := false
+	request.Thinking = &thinking
+	request.FailOnLength = true
+	return request
+}
+
 // ingestCharacterCard asks the active provider to turn one writer reply into
 // a character card through the create_character_card tool.
 func (a *App) ingestCharacterCard(s *Session, message models.ChatMessage) {
-	if s == nil || a.characterIngestBusy {
+	if s == nil || a.ingestTask.active() {
 		return
 	}
 	content := strings.TrimSpace(message.Content())
@@ -190,30 +200,24 @@ func (a *App) ingestCharacterCard(s *Session, message models.ChatMessage) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	a.characterIngestBusy = true
-	a.characterIngestStop = cancel
-	a.characterIngestRun++
-	run := a.characterIngestRun
+	ctx, run, cancel := a.ingestTask.start(a.lifecycleContext())
 	client := a.newProviderClient(provider, key)
 	model := provider.ResolvedModel()
+	maxTokens := provider.MaxTokens
 	a.Toast("人物卡入库中…")
 	a.Invalidate()
 
 	go func() {
-		request := llm.NewRequest(model, prompts.CharacterIngestMessages(content))
-		request.Stream = false
-		request.Tools = []models.LLMToolDefinition{prompts.CreateCharacterCardTool}
-		request.ToolChoiceName = prompts.CreateCharacterCardTool.Name
-		request.MaxTokens = minCompletionTokens
+		defer cancel()
+		request := characterIngestRequest(model, content, maxTokens)
 		calls, err := client.CompleteToolCall(ctx, request)
 
 		a.Update(func() {
-			if run == a.characterIngestRun {
-				a.characterIngestBusy = false
-				a.characterIngestStop = nil
+			current := a.ingestTask.current(run)
+			if current {
+				a.ingestTask.finish(run)
 			}
-			if a.session != s || run != a.characterIngestRun {
+			if a.session != s || !current {
 				a.Invalidate()
 				return
 			}

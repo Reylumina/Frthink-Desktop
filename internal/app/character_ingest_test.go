@@ -142,3 +142,27 @@ func TestCharacterCardAliasesDropNameAndDuplicates(t *testing.T) {
 		t.Fatalf("aliases = %+v", card.Aliases)
 	}
 }
+
+func TestCharacterIngestRequestDisablesThinkingAndUsesProviderBudget(t *testing.T) {
+	req := characterIngestRequest("deepseek-flash", "林渊是剑修。", 8192)
+	if req.Stream {
+		t.Fatal("expected non-streaming request")
+	}
+	if req.Thinking == nil || *req.Thinking {
+		t.Fatalf("Thinking = %v, want false", req.Thinking)
+	}
+	if req.MaxTokens != 8192 {
+		t.Fatalf("MaxTokens = %d, want 8192", req.MaxTokens)
+	}
+	if !req.FailOnLength {
+		t.Fatal("expected FailOnLength to be enabled")
+	}
+	if req.ToolChoiceName != "create_character_card" || len(req.Tools) != 1 {
+		t.Fatalf("tool choice = %q, tools = %d", req.ToolChoiceName, len(req.Tools))
+	}
+
+	small := characterIngestRequest("deepseek-flash", "林渊是剑修。", 512)
+	if small.MaxTokens != minCompletionTokens {
+		t.Fatalf("small MaxTokens = %d, want %d", small.MaxTokens, minCompletionTokens)
+	}
+}

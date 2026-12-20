@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -296,7 +295,7 @@ func (c *Anthropic) runStream(ctx context.Context, request Request, events chan<
 	req.Stream = true
 	body, err := c.requestBody(req)
 	if err != nil {
-		events <- Event{Type: EventError, Err: normalizeError(err)}
+		sendEvent(ctx, events, Event{Type: EventError, Err: normalizeError(err)})
 		return
 	}
 	resp, err := c.openStream(ctx, body)
@@ -309,33 +308,16 @@ func (c *Anthropic) runStream(ctx context.Context, request Request, events chan<
 		}
 	}
 	if err != nil {
-		events <- Event{Type: EventError, Err: err}
+		sendEvent(ctx, events, Event{Type: EventError, Err: err})
 		return
 	}
 	defer func() { _ = resp.Close() }()
 
 	state := newAnthropicStream(req, events, c.onUsage)
-	scanner := bufio.NewScanner(resp)
-	scanner.Buffer(make([]byte, 64*1024), 4<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" {
-			continue
-		}
-		if !state.consume(payload) {
-			return
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: normalizeError(ctx.Err())}
-			return
-		}
-		events <- Event{Type: EventError, Err: normalizeError(err)}
+	state.ctx = ctx
+	err = scanSSE(ctx, resp, nil, state.consume)
+	if err != nil {
+		sendEvent(ctx, events, Event{Type: EventError, Err: err})
 		return
 	}
 	state.finish()

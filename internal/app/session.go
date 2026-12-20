@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,8 +45,16 @@ type Session struct {
 	TranslationTotal        int
 	TranslationError        string
 	translationDirty        int
+	translationIndex        map[string]int
+	translationPlanCount    map[string]int
+	translationSaveSeq      atomic.Uint64
+	translationSaveMu       sync.Mutex
+	translationSavePending  *pendingTranslationSave
+	translationSaveWriting  bool
 	SourceLoadFailed        bool
 	TranslationFailed       bool
+	bodyExpandRunning       bool
+	bodyExpandRun           int
 
 	Streaming          bool
 	StreamingMessageID string
@@ -79,6 +86,7 @@ type Session struct {
 	ReaderList             ui.ListState
 	ReaderChapterList      ui.ListState
 	SidebarChapterList     ui.ListState
+	ReaderTranslatedList   ui.ListState
 	ReaderParagraphs       []models.Paragraph
 	readerStore            *store.Store
 	readerPrefixRefs       []readerParagraphRef
@@ -87,8 +95,19 @@ type Session struct {
 	readerPrefixReady      bool
 	readerPrefixEndsNL     bool
 	readerBoundaryMerged   bool
+	readerWindowStartsNL   bool
+	readerWindowShifted    bool
+	readerMergedText       string
+	readerMergedValid      bool
 	readerPageCache        map[int]readerPageEntry
 	readerPageOrder        []int
+	readerBoundaryText     map[readerParagraphRef]string
+	readerPrefixLoading    bool
+	readerPrefixLoadingFor int
+	readerPrefixRun        int
+	readerSearchTimer      *time.Timer
+	readerSearchCancel     context.CancelFunc
+	readerSearchRun        int
 	translatedCache        []models.Paragraph
 	translatedCacheVersion uint64
 	translatedCacheValid   bool
@@ -108,8 +127,9 @@ type Session struct {
 	chapterFilterQuery     string
 	chapterFilterCount     int
 	chapterFiltered        []int
-	windowUnits            int
-	windowUnitsVersion     uint64
+	editorStats            bufferStats
+	sourceStats            bufferStats
+	chapterVersion         uint64
 	anchorMarkVersion      uint64
 	anchorMarkAnchor       int
 	anchorMarkStart        int
@@ -117,20 +137,24 @@ type Session struct {
 	anchorMarkComputed     bool
 	anchorMarkVisible      bool
 
-	saveTimer           *time.Timer
-	writeMu             sync.Mutex
-	saveSeq             uint64
-	draftJournalSeq     atomic.Uint64
-	draftJournalMu      sync.Mutex
-	draftJournalPending *pendingDraftJournal
-	draftJournalWriting bool
-	translationStop     context.CancelFunc
-	translationRun      int
-	lastSaved           time.Time
-	lastCheckpoint      time.Time
-	draftJournalAt      time.Time
-	draftJournalVersion uint64
-	lastSourceIDs       []string
+	saveTimer              *time.Timer
+	scheduledEditorVersion uint64
+	scheduledSourceVersion uint64
+	savedEditorVersion     uint64
+	bodyDirty              bool
+	writeMu                sync.Mutex
+	saveSeq                atomic.Uint64
+	draftJournalSeq        atomic.Uint64
+	draftJournalMu         sync.Mutex
+	draftJournalPending    *pendingDraftJournal
+	draftJournalWriting    bool
+	translationStop        context.CancelFunc
+	translationRun         int
+	lastSaved              time.Time
+	lastCheckpoint         time.Time
+	draftJournalAt         time.Time
+	draftJournalVersion    uint64
+	lastSourceIDs          []string
 
 	chatTurnsCache    []chatTurn
 	chatTurnsMsgCount int
@@ -161,9 +185,10 @@ type pendingDraftJournal struct {
 func NewSession(project models.Project, payload models.ProjectPayload, source string, translations []models.TranslationSegment) *Session {
 	buffer := editor.NewBuffer(payload.Manuscript)
 	s := &Session{
-		Project: project,
-		Payload: payload,
-		Editor:  buffer,
+		Project:            project,
+		Payload:            payload,
+		Editor:             buffer,
+		savedEditorVersion: buffer.Version(),
 		EditorState: &editor.State{
 			Buffer:         buffer,
 			SoftWrap:       true,
@@ -223,7 +248,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 func (s *Session) Sync(a *App) {
 	s.flushStreamBuffers()
 	if s.EditorState != nil {
-		if want := a.readerFontFamily(); s.EditorState.Font.Family != want {
+		if want := a.uiFontFamily(); s.EditorState.Font.Family != want {
 			s.EditorState.Font.Family = want
 			s.lineStylesSet = false
 		}
@@ -235,32 +260,35 @@ func (s *Session) Sync(a *App) {
 		s.Payload.ComposerDraft = s.Draft
 		s.scheduleSave(a)
 	}
-	if s.Editor.Modified() || s.SourceEditor.Modified() {
+	editorDirty := s.Editor.Modified() && s.Editor.Version() != s.scheduledEditorVersion
+	sourceDirty := s.SourceEditor != nil && s.SourceEditor.Modified() &&
+		s.SourceEditor.Version() != s.scheduledSourceVersion
+	if editorDirty || sourceDirty {
 		s.scheduleSave(a)
-		if s.Editor.Modified() && a.store != nil {
-			version := s.Editor.Version()
-			if version != s.draftJournalVersion && time.Since(s.draftJournalAt) >= time.Second/2 {
-				s.draftJournalAt = time.Now()
-				s.draftJournalVersion = version
-				startOffset := 0
-				if s.BodyWindow != nil {
-					startOffset = s.BodyWindow.StartUTF16
-				}
-				journal := models.IncrementalDraftJournal{
-					ProjectID:   s.Project.ID,
-					BaseVersion: s.Project.Revision,
-					Deltas: []models.IncrementalDraftDelta{{
-						ID:        models.NewID(),
-						Seq:       s.draftJournalAt.UnixMilli(),
-						Start:     startOffset,
-						Text:      s.Editor.String(),
-						Timestamp: s.draftJournalAt.UnixMilli(),
-					}},
-					UpdatedAt: s.draftJournalAt.UnixMilli(),
-				}
-				seq := s.draftJournalSeq.Add(1)
-				s.queueDraftJournal(a.store, seq, journal)
+	}
+	if s.Editor.Modified() && a.store != nil {
+		version := s.Editor.Version()
+		if version != s.draftJournalVersion && time.Since(s.draftJournalAt) >= time.Second/2 {
+			s.draftJournalAt = time.Now()
+			s.draftJournalVersion = version
+			startOffset := 0
+			if s.BodyWindow != nil {
+				startOffset = s.BodyWindow.StartUTF16
 			}
+			journal := models.IncrementalDraftJournal{
+				ProjectID:   s.Project.ID,
+				BaseVersion: s.Project.Revision,
+				Deltas: []models.IncrementalDraftDelta{{
+					ID:        models.NewID(),
+					Seq:       s.draftJournalAt.UnixMilli(),
+					Start:     startOffset,
+					Text:      s.Editor.String(),
+					Timestamp: s.draftJournalAt.UnixMilli(),
+				}},
+				UpdatedAt: s.draftJournalAt.UnixMilli(),
+			}
+			seq := s.draftJournalSeq.Add(1)
+			s.queueDraftJournal(a.store, seq, journal)
 		}
 	}
 }
@@ -328,6 +356,12 @@ func (s *Session) scheduleSave(a *App) {
 	if s.saveTimer != nil {
 		s.saveTimer.Stop()
 	}
+	if s.Editor != nil {
+		s.scheduledEditorVersion = s.Editor.Version()
+	}
+	if s.SourceEditor != nil {
+		s.scheduledSourceVersion = s.SourceEditor.Version()
+	}
 	s.saveTimer = time.AfterFunc(autosaveDelay, func() {
 		a.Update(func() {
 			// The encryption and the disk writes run off the UI thread; the
@@ -345,20 +379,35 @@ func (s *Session) SaveNow(a *App) {
 	if s == nil {
 		return
 	}
+	s.flushTranslations(a)
 	s.stopSaveTimer()
 	s.savePending = false
+	seq := s.saveSeq.Add(1)
+	s.draftJournalSeq.Add(1)
+	s.clearPendingDraftJournal()
 	if s.BodyError != "" {
+		// Advance the sequence and wait for any in-flight writer so a closed
+		// or deleted project cannot be touched after this returns.
+		s.drainWrites()
 		a.Error("正文分页读取失败，已停止保存以免覆盖原稿：" + s.BodyError)
 		return
 	}
-	s.saveSeq++
-	s.draftJournalSeq.Add(1)
-	s.clearPendingDraftJournal()
-	snapshot := s.takeSnapshot()
+	snapshot := s.takeSnapshot(false)
 	s.writeMu.Lock()
-	result, errs := writeSave(a.store, snapshot)
+	var result saveResult
+	if seq == s.saveSeq.Load() {
+		result = writeSave(a.store, snapshot)
+	}
 	s.writeMu.Unlock()
-	s.applySave(a, result, errs)
+	if seq == s.saveSeq.Load() {
+		s.applySave(a, result)
+	}
+}
+
+func (s *Session) drainWrites() uint64 {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.saveSeq.Load()
 }
 
 // SaveAsync writes the same files as SaveNow without holding the UI thread:
@@ -375,20 +424,22 @@ func (s *Session) SaveAsync(a *App) {
 		s.savePending = true
 		return
 	}
-	s.saveSeq++
-	seq := s.saveSeq
+	seq := s.saveSeq.Add(1)
 	s.draftJournalSeq.Add(1)
 	s.clearPendingDraftJournal()
-	snapshot := s.takeSnapshot()
+	snapshot := s.takeSnapshot(true)
 	s.saving = true
 	go func() {
 		s.writeMu.Lock()
-		result, errs := writeSave(a.store, snapshot)
+		var result saveResult
+		if seq == s.saveSeq.Load() {
+			result = writeSave(a.store, snapshot)
+		}
 		s.writeMu.Unlock()
 		a.Update(func() {
 			s.saving = false
-			if seq == s.saveSeq {
-				s.applySave(a, result, errs)
+			if seq == s.saveSeq.Load() {
+				s.applySave(a, result)
 			}
 			if s.savePending {
 				s.savePending = false
@@ -443,12 +494,7 @@ func utf8Boundary(text string, at int) int {
 // list and the continuation anchor ask for it on every frame, so it is recomputed only
 // when the text version changes rather than counted each time.
 func (s *Session) windowUTF16() int {
-	version := s.Editor.Version()
-	if version != s.windowUnitsVersion {
-		s.windowUnits = utf16Length(s.Editor.String())
-		s.windowUnitsVersion = version
-	}
-	return s.windowUnits
+	return s.editorBufferStats().units
 }
 
 func byteOffsetForUTF16(text string, units int) int {
@@ -471,7 +517,3 @@ func byteOffsetForUTF16(text string, units int) int {
 	}
 	return len(text)
 }
-
-// lastSourceIDs is filled by requestMessages for the request snapshot.
-// It is not persisted.
-var _ = fmt.Sprintf

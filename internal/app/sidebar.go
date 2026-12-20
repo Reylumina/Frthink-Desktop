@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
 
@@ -250,7 +249,10 @@ func (a *App) sidebarBook(c *ui.Context) {
 	if len(chapters) > 6 || s.ChapterQuery != "" {
 		kit.SearchField(c, &s.ChapterQuery, "搜索章节").FillWidth()
 	}
-	active := currentChapterIndex(s)
+	var activeID string
+	if current := s.ReaderChapterAt(s.readerTopOffset()); current != nil {
+		activeID = current.ID
+	}
 	query := strings.ToLower(strings.TrimSpace(s.ChapterQuery))
 	var filtered []int
 	if s.chapterFiltered != nil && s.chapterFilterQuery == query && s.chapterFilterCount == len(chapters) {
@@ -284,15 +286,17 @@ func (a *App) sidebarBook(c *ui.Context) {
 			count = 0
 		}
 		row := clickableBase(c).Label(chapter.Title).FillWidth().Height(34).Padding(0, Space2).Gap(Space2).
-			Justify(ui.Start).AlignItems(ui.Center).Radius(RadiusTight).FocusRing(false).Transition(motionPress)
-		if index == active {
+			Justify(ui.Start).AlignItems(ui.Center).Radius(RadiusTight).FocusRing(false).Transition(motionPress).
+			AccessSelected(activeID != "" && chapter.ID == activeID)
+		active := activeID != "" && chapter.ID == activeID
+		if active {
 			row.Background(p.Selected)
 		} else if row.Hovered() {
 			row.Background(p.Hover)
 		}
 		row.Children(func() {
 			color, weight := p.InkMuted, 400
-			if index == active {
+			if active {
 				color, weight = p.Ink, 600
 				ui.Box(c).Width(2).Height(16).Radius(1).Background(p.Accent)
 			}
@@ -319,16 +323,7 @@ func (a *App) sidebarBook(c *ui.Context) {
 
 func (a *App) sidebarShelf(c *ui.Context) {
 	p := deskPalette(c.Theme())
-	projects := make([]models.Project, 0, len(a.projects))
-	for _, project := range a.projects {
-		if project.IsTrashed() != a.showTrash {
-			continue
-		}
-		if a.session != nil && a.session.Project.ID == project.ID {
-			continue
-		}
-		projects = append(projects, project)
-	}
+	projects := a.cachedSidebarProjects(a.showTrash)
 	if len(projects) == 0 && !a.showTrash {
 		ui.Spacer(c).Grow(1)
 		return

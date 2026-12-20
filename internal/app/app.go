@@ -50,16 +50,29 @@ type App struct {
 	lastRoutePath string
 	// readerLeftAt is when the reader page was left; the parsed paragraphs
 	// stay cached for readerCacheDelay after it, then are released.
-	readerLeftAt time.Time
+	readerLeftAt     time.Time
+	readerCacheTimer *time.Timer
 
 	settings models.AppSettings
 	projects []models.Project
 
-	projectList  ui.ListState
-	branchCounts map[string]int
-	projectHues  map[string]float64
-	newTitle     string
-	showTrash    bool
+	projectList    ui.ListState
+	branchCounts   map[string]int
+	projectHues    map[string]float64
+	newTitle       string
+	showTrash      bool
+	trashGridState ui.GridState
+
+	projectsRev     uint64
+	shelfVisibleKey shelfVisibleKey
+	shelfVisible    []models.Project
+	shelfVisibleOK  bool
+	shelfFilterKey  shelfFilterKey
+	shelfFiltered   []models.Project
+	shelfFilterOK   bool
+	sidebarListKey  shelfSidebarKey
+	sidebarList     []models.Project
+	sidebarListOK   bool
 
 	session *Session
 	md      markdown.Options
@@ -75,6 +88,8 @@ type App struct {
 	settingsStatus   string
 	apiKeys          map[string]string
 	closed           atomic.Bool
+	lifeCtx          context.Context
+	lifeCancel       context.CancelFunc
 	settingsTimer    *time.Timer
 	settingsWriting  bool
 	settingsPending  bool
@@ -99,9 +114,14 @@ type App struct {
 	worldBookQuery     string
 	worldKeysFor       string
 	worldKeysDraft     string
+	worldFilterKey     worldIndexCacheKey
+	worldFiltered      []int
+	worldFilterValid   bool
 
-	promptSnapshots ui.ListState
-	selectedPrompt  int
+	promptSnapshots   ui.ListState
+	selectedPrompt    int
+	promptMessages    ui.ListState
+	promptMessagesFor string
 
 	translationList ui.ListState
 
@@ -113,10 +133,8 @@ type App struct {
 	// rail holds the anchor rail's drag and click-jump state. It lives in
 	// chat_rail.go beside the code that drives it.
 	rail           chatRailState
-	rulesUpdating  bool
 	rulesStatus    string
-	rulesRun       int
-	rulesStop      context.CancelFunc
+	rulesTask      bgTask
 	rulesAuto      bool
 	rulesProjectID string
 	rulesEditing   bool
@@ -145,9 +163,13 @@ type App struct {
 	chatThinkingOpen   map[string]bool
 	chatReplyOpen      map[string]bool
 	modelMenuOpen      bool
+	chatModelList      ui.ListState
 	chatModelOptions   map[string][]string
 	chatModelBusy      map[string]bool
 	chatModelErr       map[string]string
+	chatModelMatchKey  chatModelMatchKey
+	chatModelMatched   []string
+	chatModelMatchSet  bool
 	reasoningCaps      map[string]map[string]models.ReasoningCapability
 	reasoningBusy      map[string]bool
 	modelSearch        string
@@ -173,32 +195,41 @@ type App struct {
 	rewriteVersion     uint64
 	rewriteVersionSet  bool
 	rewriteError       string
-	rewriteLoading     bool
-	rewriteRun         int
-	rewriteStop        context.CancelFunc
+	rewriteTask        bgTask
+	rewriteStreamMu    sync.Mutex
+	rewriteStreamBuf   []byte
+	rewriteStreamSched bool
 	bookInfoOpen       bool
 	bookInfoID         string
 	bookTitleDraft     string
 	bookSynopsisDraft  string
 	bookCoverPayload   string
+	bookCoverDirty     bool
+	bookCoverLoading   bool
+	bookCoverLoadSeq   uint64
 	// sharedSources is the app-wide reference index. Books cite documents by
 	// id; document text lives in encrypted store files and loads on demand.
-	sharedSources     []models.LocalSourceDocument
-	sharedSourcesErr  string
-	sharedSourceRunes map[string]int
-	sharedSourcePrev  map[string]string
-	sharedSourceOpen  bool
-	sharedSourceDraft models.LocalSourceDocument
-	sharedSourceStart string
-	sharedSourceEnd   string
-	sharedSourceIsNew bool
-	fullImportBusy    bool
-	coverCache        map[string]coverCacheEntry
-	coverOrder        []string
-	coverBytes        int
-	rulesCacheID      string
-	rulesCacheWorld   models.WorldBook
-	rulesCacheLoaded  bool
+	sharedSources      []models.LocalSourceDocument
+	sharedSourcesErr   string
+	sharedSourceRunes  map[string]int
+	sharedSourcePrev   map[string]string
+	sharedSourceOpen   bool
+	sharedSourceDraft  models.LocalSourceDocument
+	sharedSourceStart  string
+	sharedSourceEnd    string
+	sharedSourceIsNew  bool
+	fullImportBusy     bool
+	coverCache         map[string]coverCacheEntry
+	coverOrder         []string
+	coverBytes         int
+	coverSeq           uint64
+	rulesCacheID       string
+	rulesCacheWorld    models.WorldBook
+	rulesCacheLoaded   bool
+	rulesCacheFailed   bool
+	rulesCacheFailedID string
+	rulesCacheLoading  bool
+	rulesCacheRun      int
 
 	corpusLibrary      int
 	newCorpusName      string
@@ -207,34 +238,43 @@ type App struct {
 	newCorpusText      string
 	corpusSearch       string
 	corpusExtractDraft string
-	corpusExtracting   bool
+	corpusTask         bgTask
 	tagDrafts          map[string]tagDraft
 	rangeDrafts        map[string]rangeDraft
+	corpusList         ui.ListState
+	corpusSelected     string
+	corpusFilterKey    corpusFilterKey
+	corpusFiltered     []int
+	corpusFilterValid  bool
+	corpusRev          uint64
 	newShortcutName    string
 	newShortcutText    string
 	librarySearch      string
 	shelfScroll        ui.ScrollState
 
-	cachedThemeDark      bool
-	cachedThemeName      string
-	cachedUIFont         models.ReaderFontChoice
-	cachedTheme          *ui.Theme
-	cachedEditorThemeKey string
-	cachedEditorTheme    *editor.Theme
-	cachedMDKey          string
-	cachedMDTheme        *markdown.Theme
+	cachedThemeDark       bool
+	cachedThemeName       string
+	cachedUIFont          models.ReaderFontChoice
+	cachedTheme           *ui.Theme
+	cachedReaderDarkKey   readerDarkThemeKey
+	cachedReaderDarkTheme *ui.Theme
+	cachedEditorThemeKey  editorThemeKey
+	cachedEditorTheme     *editor.Theme
+	cachedMDKey           markdownThemeKey
+	cachedMDTheme         *markdown.Theme
+	settingsRev           uint64
+	universeCacheKey      universeCacheKey
+	universeCache         []models.UniverseEntry
+	universeCacheValid    bool
 
 	universeSelected   string
 	universeCreateOpen bool
 	skillsSelected     string
 
-	worldRefreshing       bool
-	worldRefreshRun       int
+	worldTask             bgTask
 	worldRefresh          string
-	worldRefreshStop      context.CancelFunc
-	characterIngestBusy   bool
-	characterIngestRun    int
-	characterIngestStop   context.CancelFunc
+	worldTaskLabel        string
+	ingestTask            bgTask
 	worldOverviewExpanded bool
 
 	// openRun counts project opens. A load runs its store reads on a goroutine, and
@@ -252,12 +292,23 @@ type App struct {
 	// composer until the author takes it or moves on.
 	withdrawn *withdrawnTurns
 
-	diagnostics   *diagnostics.Recorder
-	pcCore        *pccore.Server
-	corePortDraft string
-	agentMode     bool
-	activeAgentID string
-	update        updateUIState
+	diagnostics      *diagnostics.Recorder
+	pcCore           *pccore.Server
+	coreState        atomic.Pointer[coreRuntimeState]
+	pcSyncMu         sync.Mutex
+	pcSyncSeq        atomic.Uint64
+	coreClosing      atomic.Bool
+	interfaceIPsAt   time.Time
+	lanIPs           []string
+	tailscaleIPs     []string
+	corePortDraft    string
+	agentMode        bool
+	activeAgentID    string
+	update           updateUIState
+	updateCheckTimer *time.Timer
+	bgTrimTimer      *time.Timer
+	bgTrimRunning    atomic.Bool
+	windowHooks      []func()
 }
 
 // New loads settings and the shelf. The window is attached later, once
@@ -267,10 +318,13 @@ func New(st *store.Store) *App {
 	// The router swaps entries at once; routedPage applies the iOS push and pop
 	// motion to only the arriving page, so two layouts never cross-fade.
 	router.Transition = ui.TransitionNone
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	a := &App{
 		store:         st,
 		router:        router,
 		lastRoutePath: router.Path(),
+		lifeCtx:       lifeCtx,
+		lifeCancel:    lifeCancel,
 		apiKeys:       map[string]string{},
 		coverCache:    map[string]coverCacheEntry{},
 		tagDrafts:     map[string]tagDraft{},
@@ -308,9 +362,24 @@ func New(st *store.Store) *App {
 	return a
 }
 
+// lifecycleContext is cancelled when the app closes so background network
+// work stops with it.
+func (a *App) lifecycleContext() context.Context {
+	if a.lifeCtx != nil {
+		return a.lifeCtx
+	}
+	return context.Background()
+}
+
+// networkContext derives a timeout-bounded context from the app lifecycle.
+func (a *App) networkContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(a.lifecycleContext(), timeout)
+}
+
 // SetWindow attaches the window used for UI-thread updates.
 func (a *App) SetWindow(win *mygo.Window) {
 	a.window = win
+	a.bindWindowMemoryHooks(win)
 	a.ApplyTheme()
 	a.updateWindowTitle()
 }
@@ -384,8 +453,11 @@ func (a *App) View(c *ui.Context) {
 	if !a.sharedSourceOpen && a.sharedSourceDraft.Content != "" {
 		a.sharedSourceDraft = models.LocalSourceDocument{}
 	}
-	if !a.bookInfoOpen && a.bookCoverPayload != "" {
-		a.bookCoverPayload = ""
+	if !a.fileDialogOpen {
+		a.fileDialog = fileDialogState{}
+	}
+	if !a.bookInfoOpen && (a.bookInfoID != "" || a.bookCoverPayload != "" || a.bookCoverDirty || a.bookCoverLoading) {
+		a.closeBookInfo()
 	}
 	a.applyDesign(c)
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -473,12 +545,23 @@ func (a *App) ShowSettings() {
 
 // Close stops background work and saves before the window goes.
 func (a *App) Close() {
+	if a.closed.Load() {
+		return
+	}
+	a.stopReaderCacheTimer()
+	a.unbindWindowMemoryHooks()
+	if a.updateCheckTimer != nil {
+		a.updateCheckTimer.Stop()
+		a.updateCheckTimer = nil
+	}
 	if a.session != nil {
-		a.session.stopSaveTimer()
 		a.session.Stop(a)
 		a.session.StopTranslation(a)
+		a.session.stopReaderBackgroundWork()
+		a.session.stopSaveTimer()
 	}
 	a.cancelProjectBackgroundWork()
+	a.corpusTask.stop()
 	if a.apiKeyTimer != nil {
 		active := a.apiKeyTimer.Stop()
 		a.apiKeyTimer = nil
@@ -487,16 +570,21 @@ func (a *App) Close() {
 		}
 	}
 	a.SaveAll()
-	if a.pcCore != nil {
-		core := a.pcCore
-		a.pcCore = nil
-		go core.Stop()
+	a.closed.Store(true)
+	if a.lifeCancel != nil {
+		a.lifeCancel()
+		a.lifeCancel = nil
 	}
 	if a.update.cancel != nil {
 		a.update.cancel()
 		a.update.cancel = nil
 	}
-	a.closed.Store(true)
+	if a.diagnostics != nil {
+		a.diagnostics.Close()
+	}
+	a.coreClosing.Store(true)
+	a.pcSyncSeq.Add(1)
+	a.stopPCCore(5 * time.Second)
 }
 
 // DefaultSkills returns the built-in skills a new settings file starts with.

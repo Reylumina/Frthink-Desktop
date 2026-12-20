@@ -33,6 +33,14 @@ func (a *App) credentialsFor(providerID string) []*models.APICredentialProfile {
 // a legacy provider key into it. It runs after settings load and after an
 // import, so a provider never points at a credential that is not in the list.
 func (a *App) ensureCredentialProfiles() {
+	if a.reconcileCredentialProfiles() {
+		_ = a.saveSettingsNow()
+	}
+}
+
+// reconcileCredentialProfiles applies the same repair without writing
+// settings, so an import can batch it with its single settings save.
+func (a *App) reconcileCredentialProfiles() bool {
 	changed := false
 	seen := make(map[string]bool, len(a.settings.Credentials))
 	cleaned := a.settings.Credentials[:0]
@@ -76,12 +84,10 @@ func (a *App) ensureCredentialProfiles() {
 		}
 		changed = true
 	}
-	if changed {
-		_ = a.saveSettingsNow()
-	}
 	if a.dedupeCredentialNames() {
-		_ = a.saveSettingsNow()
+		changed = true
 	}
+	return changed
 }
 
 // dedupeCredentialNames drops the duplicate-named profiles a provider ended up

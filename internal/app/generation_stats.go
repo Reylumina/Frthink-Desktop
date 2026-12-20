@@ -187,9 +187,11 @@ func (a *App) composerStatus(c *ui.Context, s *Session, narrow bool) {
 	if live && a.agentMode {
 		label = "Agent · " + label
 	}
-	anchor := generationChip(c, label, live).Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
+	anchor := generationChip(c.Key("composer-stats-chip"), label, live).Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
 	if anchor.Clicked() {
-		a.chatStatsOpen = !a.chatStatsOpen
+		next := !a.chatStatsOpen
+		a.closeWriterPopovers()
+		a.chatStatsOpen = next
 	}
 	ui.PopoverBase(c, anchor, &a.chatStatsOpen, func(panel ui.Element) {
 		a.generationStatsPanel(c, stats, live, panel)

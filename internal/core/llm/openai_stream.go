@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,33 +14,25 @@ import (
 func (c *OpenAI) consumeStream(ctx context.Context, body io.ReadCloser, req Request, events chan<- Event) {
 	defer func() { _ = body.Close() }()
 
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	state := newStreamReader(req, events, c.onUsage)
-	for scanner.Scan() {
-		if ctx.Err() != nil {
-			events <- Event{Type: EventError, Err: contextError(ctx)}
-			return
-		}
-		line := scanner.Text()
-		state.noteLine(line)
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+	state.ctx = ctx
+	stopped := false
+	err := scanSSE(ctx, body, state.noteLine, func(payload string) bool {
 		if payload == "[DONE]" {
 			state.sawDone = true
-			break
-		}
-		if payload == "" {
-			continue
+			return false
 		}
 		if !state.consume(payload) {
-			return
+			stopped = true
+			return false
 		}
+		return true
+	})
+	if err != nil {
+		sendEvent(ctx, events, Event{Type: EventError, Err: err})
+		return
 	}
-	if err := scanner.Err(); err != nil {
-		events <- Event{Type: EventError, Err: normalizeError(err)}
+	if stopped {
 		return
 	}
 	state.finish()
@@ -53,6 +44,7 @@ func (c *OpenAI) consumeStream(ctx context.Context, body io.ReadCloser, req Requ
 // reading lines from understanding them, and lets each piece be checked on its
 // own.
 type streamReader struct {
+	ctx      context.Context
 	events   chan<- Event
 	req      Request
 	onUsage  func(int)
@@ -70,6 +62,7 @@ type streamReader struct {
 	cacheReadTokens  int
 
 	pending      map[int]*models.LLMToolCall
+	toolArgs     map[int]*strings.Builder
 	maxToolIndex int
 
 	output    strings.Builder
@@ -78,20 +71,32 @@ type streamReader struct {
 
 func newStreamReader(req Request, events chan<- Event, onUsage func(int)) *streamReader {
 	return &streamReader{
+		ctx:          context.Background(),
 		events:       events,
 		req:          req,
 		onUsage:      onUsage,
 		splitter:     NewThinkSplitter(StartsInsideThink(req.Messages)),
 		pending:      map[int]*models.LLMToolCall{},
+		toolArgs:     map[int]*strings.Builder{},
 		maxToolIndex: -1,
 	}
 }
 
+func (s *streamReader) send(event Event) bool {
+	return sendEvent(s.ctx, s.events, event)
+}
+
+const maxRawLogLineBytes = 512
+
 // noteLine keeps the first lines of an unparsable stream for the error report.
 func (s *streamReader) noteLine(line string) {
-	if len(s.rawLog) < 40 && line != "" {
-		s.rawLog = append(s.rawLog, line)
+	if s.emitted || s.sawDone || len(s.rawLog) >= 40 || line == "" {
+		return
 	}
+	if len(line) > maxRawLogLineBytes {
+		line = truncateUTF8(line, maxRawLogLineBytes) + "…"
+	}
+	s.rawLog = append(s.rawLog, line)
 }
 
 // consume applies one data payload. It returns false when the stream ended with
@@ -107,7 +112,7 @@ func (s *streamReader) consume(payload string) bool {
 		if detail == "" {
 			detail = chunk.Error.Detail
 		}
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: detail}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: detail}})
 		return false
 	}
 	s.applyUsage(chunk.Usage)
@@ -187,11 +192,11 @@ func (s *streamReader) applyWholeMessage(message *completionMessage) {
 		if args == "" {
 			args = "{}"
 		}
-		s.events <- Event{Type: EventToolCalls, Calls: []models.LLMToolCall{{
+		s.send(Event{Type: EventToolCalls, Calls: []models.LLMToolCall{{
 			ID:           call.ID,
 			FunctionName: call.Function.Name,
 			Arguments:    args,
-		}}}
+		}}})
 	}
 }
 
@@ -207,7 +212,7 @@ func (s *streamReader) pushText(text string) {
 func (s *streamReader) pushReasoning(text string) {
 	s.emitted = true
 	s.reasoning.WriteString(text)
-	s.events <- Event{Type: EventReasoning, Text: text}
+	s.send(Event{Type: EventReasoning, Text: text})
 }
 
 func (s *streamReader) forward(event Event) {
@@ -217,7 +222,7 @@ func (s *streamReader) forward(event Event) {
 	case EventReasoning:
 		s.reasoning.WriteString(event.Text)
 	}
-	s.events <- event
+	s.send(event)
 }
 
 // mergeToolDelta accumulates a tool call that arrives in fragments: the name,
@@ -251,7 +256,12 @@ func (s *streamReader) mergeToolDelta(delta toolCallDelta) {
 		call.FunctionName += delta.Function.Name
 	}
 	if delta.Function.Arguments != "" {
-		call.Arguments += delta.Function.Arguments
+		builder := s.toolArgs[index]
+		if builder == nil {
+			builder = &strings.Builder{}
+			s.toolArgs[index] = builder
+		}
+		builder.WriteString(delta.Function.Arguments)
 	}
 }
 
@@ -263,10 +273,10 @@ func (s *streamReader) finish() {
 	}
 	s.emitToolCalls()
 	if s.emitted && s.undecodable > 0 && s.finishReason == "" && !s.sawDone {
-		s.events <- Event{Type: EventError, Err: &Error{
+		s.send(Event{Type: EventError, Err: &Error{
 			Kind:   ErrStream,
 			Detail: fmt.Sprintf("流中有 %d 行无法解析，且未收到结束标记；本次回复可能不完整。", s.undecodable),
-		}}
+		}})
 		return
 	}
 	if !s.emitted {
@@ -274,7 +284,7 @@ func (s *streamReader) finish() {
 		if detail == "" {
 			detail = "（连接建立但没有收到任何 SSE 行）"
 		}
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: clip(detail)}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: clip(detail)}})
 		return
 	}
 	usageTotal := ResolveUsage(
@@ -287,7 +297,7 @@ func (s *streamReader) finish() {
 		s.onUsage(usageTotal)
 	}
 	if s.req.FailOnLength && strings.EqualFold(s.finishReason, "length") {
-		s.events <- Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}}
+		s.send(Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}})
 		return
 	}
 	detail := UsageDetail{
@@ -296,7 +306,7 @@ func (s *streamReader) finish() {
 		CacheReadTokens:  s.cacheReadTokens,
 		Reported:         s.promptTokens > 0 || s.completionTokens > 0,
 	}
-	s.events <- Event{Type: EventFinished, Reason: s.finishReason, Usage: usageTotal, Detail: detail}
+	s.send(Event{Type: EventFinished, Reason: s.finishReason, Usage: usageTotal, Detail: detail})
 }
 
 func (s *streamReader) emitToolCalls() {
@@ -310,17 +320,20 @@ func (s *streamReader) emitToolCalls() {
 	sort.Ints(indices)
 	calls := make([]models.LLMToolCall, 0, len(indices))
 	for _, index := range indices {
-		call := s.pending[index]
+		call := *s.pending[index]
+		if builder := s.toolArgs[index]; builder != nil {
+			call.Arguments = builder.String()
+		}
 		if strings.TrimSpace(call.FunctionName) == "" {
 			continue
 		}
 		if call.Arguments == "" {
 			call.Arguments = "{}"
 		}
-		calls = append(calls, *call)
+		calls = append(calls, call)
 	}
 	if len(calls) > 0 {
 		s.emitted = true
-		s.events <- Event{Type: EventToolCalls, Calls: calls}
+		s.send(Event{Type: EventToolCalls, Calls: calls})
 	}
 }

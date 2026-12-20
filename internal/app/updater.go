@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -30,6 +31,7 @@ const (
 	updateProbeTimeout      = 8 * time.Second
 	updateDownloadTimeout   = 10 * time.Minute
 	updateMaxReleaseBytes   = 1 << 20
+	updateMaxSetupBytes     = 512 << 20
 )
 
 var githubAPIReleaseLatest = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
@@ -80,6 +82,7 @@ type updateBackend interface {
 }
 
 type releaseUpdateBackend struct {
+	mu        sync.RWMutex
 	client    *http.Client
 	mirror    string
 	setupPath string
@@ -87,10 +90,39 @@ type releaseUpdateBackend struct {
 
 func (b *releaseUpdateBackend) Enabled() bool { return mygo.Updater.Enabled() }
 
-func (b *releaseUpdateBackend) SetMirror(mirror string) { b.mirror = strings.TrimSpace(mirror) }
+func (b *releaseUpdateBackend) SetMirror(mirror string) {
+	b.mu.Lock()
+	b.mirror = strings.TrimSpace(mirror)
+	b.mu.Unlock()
+}
+
+func (b *releaseUpdateBackend) currentMirror() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.mirror
+}
+
+func (b *releaseUpdateBackend) takeSetupPath() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	path := b.setupPath
+	b.setupPath = ""
+	return path
+}
+
+func (b *releaseUpdateBackend) setSetupPath(path string) {
+	b.mu.Lock()
+	previous := b.setupPath
+	b.setupPath = path
+	b.mu.Unlock()
+	if previous != "" && previous != path {
+		_ = os.Remove(previous)
+	}
+}
 
 func (b *releaseUpdateBackend) Check(ctx context.Context) (*updateCandidate, error) {
-	release, err := fetchLatestRelease(ctx, b.client, b.mirror)
+	mirror := b.currentMirror()
+	release, err := fetchLatestRelease(ctx, b.client, mirror)
 	if err != nil {
 		return nil, err
 	}
@@ -104,22 +136,30 @@ func (b *releaseUpdateBackend) Check(ctx context.Context) (*updateCandidate, err
 	}
 	candidate := &updateCandidate{version: latest, notes: release.Body}
 	candidate.install = func(runCtx context.Context, progress func(downloaded, total int64)) error {
-		path, err := downloadSetupInstall(runCtx, b.client, b.mirror, assetURL, assetSize, progress)
+		// Remove a previously downloaded installer before fetching a new one
+		// so temp installers do not pile up across retries.
+		if previous := b.takeSetupPath(); previous != "" {
+			_ = os.Remove(previous)
+		}
+		path, err := downloadSetupInstall(runCtx, b.client, b.currentMirror(), assetURL, assetSize, progress)
 		if err != nil {
 			return err
 		}
-		b.setupPath = path
+		b.setSetupPath(path)
 		return nil
 	}
 	return candidate, nil
 }
 
 func (b *releaseUpdateBackend) Relaunch() {
-	if b.setupPath == "" {
+	b.mu.RLock()
+	setupPath := b.setupPath
+	b.mu.RUnlock()
+	if setupPath == "" {
 		return
 	}
-	cmd := exec.Command(b.setupPath, "/S", "--wait-pid="+strconv.Itoa(os.Getpid()))
-	cmd.Dir = filepath.Dir(b.setupPath)
+	cmd := exec.Command(setupPath, "/S", "--wait-pid="+strconv.Itoa(os.Getpid()))
+	cmd.Dir = filepath.Dir(setupPath)
 	if err := cmd.Start(); err != nil {
 		return
 	}
@@ -208,27 +248,14 @@ func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*githubRelea
 }
 
 func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror string) (string, error) {
-	noRedirect := *client
-	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	var lastErr error
 	for _, item := range orderedCandidates(mirror, githubWebReleasesLatest) {
-		attemptCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
-		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, item.url, nil)
-		if err != nil {
-			cancel()
-			lastErr = err
-			continue
-		}
-		req.Header.Set("User-Agent", "frthink-updater")
-		resp, err := noRedirect.Do(req)
-		cancel()
+		tag, err := fetchReleaseTagOnce(ctx, client, item.url)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		loc := resp.Header.Get("Location")
-		_ = resp.Body.Close()
-		if tag := releaseTagFromLocation(loc); tag != "" {
+		if tag != "" {
 			return tag, nil
 		}
 		lastErr = errors.New("更新地址未返回版本信息")
@@ -237,6 +264,24 @@ func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror stri
 		lastErr = errors.New("没有可用的更新通道")
 	}
 	return "", lastErr
+}
+
+func fetchReleaseTagOnce(ctx context.Context, client *http.Client, url string) (string, error) {
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	attemptCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "frthink-updater")
+	resp, err := noRedirect.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return releaseTagFromLocation(resp.Header.Get("Location")), nil
 }
 
 func releaseTagFromLocation(location string) string {
@@ -347,6 +392,9 @@ func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawU
 }
 
 func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+	if knownSize > updateMaxSetupBytes {
+		return "", fmt.Errorf("更新安装程序超过大小上限")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
@@ -360,11 +408,21 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", &updateHTTPStatusError{code: resp.StatusCode}
 	}
+	if resp.ContentLength > updateMaxSetupBytes {
+		return "", fmt.Errorf("更新安装程序超过大小上限")
+	}
 	file, err := os.CreateTemp("", "FrthinkSetup-*.exe")
 	if err != nil {
 		return "", err
 	}
 	path := file.Name()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = file.Close()
+			_ = os.Remove(path)
+		}
+	}()
 	total := resp.ContentLength
 	if total <= 0 {
 		total = knownSize
@@ -372,17 +430,19 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	if progress != nil {
 		progress(0, total)
 	}
+	limited := io.LimitReader(resp.Body, updateMaxSetupBytes+1)
 	buf := make([]byte, 32<<10)
 	var downloaded, lastReported int64
 	for {
-		n, readErr := resp.Body.Read(buf)
+		n, readErr := limited.Read(buf)
 		if n > 0 {
+			downloaded += int64(n)
+			if downloaded > updateMaxSetupBytes {
+				return "", fmt.Errorf("更新安装程序超过大小上限")
+			}
 			if _, err := file.Write(buf[:n]); err != nil {
-				_ = file.Close()
-				_ = os.Remove(path)
 				return "", err
 			}
-			downloaded += int64(n)
 			if progress != nil && (downloaded-lastReported >= 256<<10 || downloaded == total) {
 				progress(downloaded, total)
 				lastReported = downloaded
@@ -392,15 +452,13 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 			break
 		}
 		if readErr != nil {
-			_ = file.Close()
-			_ = os.Remove(path)
 			return "", readErr
 		}
 	}
 	if err := file.Close(); err != nil {
-		_ = os.Remove(path)
 		return "", err
 	}
+	keep = true
 	if progress != nil {
 		progress(downloaded, total)
 	}
@@ -413,21 +471,26 @@ func (a *App) startUpdateCheck() { a.runUpdateCheck(false) }
 // allows it. Network and API failures leave no visible state; only a newer
 // release raises the sidebar notice.
 func (a *App) StartAutoUpdateCheck() {
-	if a.settings.DisableAutoUpdateCheck || a.update.stage != updateStageIdle {
+	if a.settings.DisableAutoUpdateCheck || a.update.stage != updateStageIdle || a.closed.Load() {
 		return
 	}
+	if a.updateCheckTimer != nil {
+		a.updateCheckTimer.Stop()
+		a.updateCheckTimer = nil
+	}
 	delay := autoUpdateCheckDelay
-	go func() {
-		if delay > 0 {
-			time.Sleep(delay)
-		}
+	if delay <= 0 {
+		a.runUpdateCheck(true)
+		return
+	}
+	a.updateCheckTimer = time.AfterFunc(delay, func() {
 		a.Update(func() {
 			if a.closed.Load() || a.settings.DisableAutoUpdateCheck || a.update.stage != updateStageIdle {
 				return
 			}
 			a.runUpdateCheck(true)
 		})
-	}()
+	})
 }
 
 // availableUpdateNotice returns the version to advertise in the sidebar, or
@@ -460,7 +523,7 @@ func (a *App) runUpdateCheck(silent bool) {
 	if a.update.cancel != nil {
 		a.update.cancel()
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	a.update.cancel = cancel
 	a.update.stage = updateStageChecking
 	a.update.errText = ""
@@ -474,6 +537,7 @@ func (a *App) runUpdateCheck(silent bool) {
 				return
 			}
 			a.update.cancel = nil
+			cancel()
 			if errors.Is(err, errNoUpdatePublished) || (err == nil && candidate == nil) {
 				a.update.stage = updateStageUpToDate
 				return
@@ -502,7 +566,7 @@ func (a *App) startUpdateInstall() {
 	if a.update.cancel != nil {
 		a.update.cancel()
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	a.update.cancel = cancel
 	a.update.stage = updateStageDownloading
 	a.update.downloaded = 0
@@ -524,6 +588,7 @@ func (a *App) startUpdateInstall() {
 				return
 			}
 			a.update.cancel = nil
+			cancel()
 			if err != nil {
 				a.update.stage = updateStageError
 				a.update.errText = err.Error()

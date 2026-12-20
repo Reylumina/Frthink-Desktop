@@ -86,6 +86,17 @@ var sharedTransport = &http.Transport{
 // limit, and the author stops it through the request context.
 const nonStreamingTimeout = 10 * time.Minute
 
+func noopCancel() {}
+
+// withNonStreamingTimeout applies the completion ceiling only when the caller
+// did not already provide a tighter deadline.
+func withNonStreamingTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= nonStreamingTimeout {
+		return ctx, noopCancel
+	}
+	return context.WithTimeout(ctx, nonStreamingTimeout)
+}
+
 func validateEndpoint(raw string) (string, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -115,7 +126,7 @@ func readCompletionBody(body io.Reader) ([]byte, error) {
 }
 
 func doJSONRequest(client *http.Client, req *http.Request) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(req.Context(), nonStreamingTimeout)
+	ctx, cancel := withNonStreamingTimeout(req.Context())
 	defer cancel()
 	req = req.WithContext(ctx)
 	resp, err := client.Do(req)

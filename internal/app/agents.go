@@ -153,6 +153,7 @@ func (a *App) promptBodyConflictResolution(projectID string, recovery models.Bod
 			if a.projects[i].ID == projectID {
 				if updated, err := a.store.TouchProject(a.projects[i]); err == nil {
 					a.projects[i] = updated
+					a.projectsRev++
 				}
 				break
 			}

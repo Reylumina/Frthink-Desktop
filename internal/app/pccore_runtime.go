@@ -2,18 +2,37 @@ package app
 
 import (
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
 	"frthink/internal/core/pccore"
+	"frthink/internal/core/store"
 	"frthink/internal/version"
 )
+
+const interfaceIPCacheTTL = 8 * time.Second
+
+// coreRuntimeState mirrors the parts of UI-owned state that PC Core HTTP
+// handlers and distillation jobs need. Publishing it on the UI thread lets
+// those goroutines work without calling back into the UI thread.
+type coreRuntimeState struct {
+	openProjectID         string
+	provider              models.ProviderSetting
+	hasProvider           bool
+	apiKey                string
+	summaryModel          string
+	worldBuildInstruction string
+	inputBudgetTokens     int
+	reservedOutputTokens  int
+	contextWindowTokens   int
+}
 
 func (a *App) initPCCoreAndDiagnostics() {
 	diagPath := ""
@@ -24,20 +43,41 @@ func (a *App) initPCCoreAndDiagnostics() {
 	a.corePortDraft = strconv.Itoa(a.settings.CoreServerPort)
 	a.pcCore = pccore.NewServer(a.store, a.diagnostics, version.Version, a.runPCCoreDistillation)
 	a.pcCore.SetProjectOpenCheck(func(projectID string) bool {
-		open := false
-		a.runOnUI(func() {
-			open = a.session != nil && a.session.Project.ID == projectID
-		})
-		return open
+		state := a.coreState.Load()
+		return state != nil && state.openProjectID == projectID
 	})
 	a.pcCore.SetBodyConflictHandler(func(projectID string, recovery models.BodyRecoveryPoint) {
 		a.Update(func() {
 			a.promptBodyConflictResolution(projectID, recovery)
 		})
 	})
-	if prov := a.settings.ActiveProvider(); prov != nil {
-		a.pcCore.SetModelName(prov.Model)
+	a.refreshCoreRuntime()
+}
+
+// refreshCoreRuntime publishes a thread-safe snapshot of the open project and
+// the settings PC Core jobs read. It runs on the UI thread.
+func (a *App) refreshCoreRuntime() {
+	state := &coreRuntimeState{
+		summaryModel:          strings.TrimSpace(a.settings.SummaryModel),
+		worldBuildInstruction: a.settings.WorldBuildInstruction,
+		inputBudgetTokens:     a.settings.InputBudgetTokens,
+		reservedOutputTokens:  a.settings.ReservedOutputTokens,
+		contextWindowTokens:   a.settings.ContextWindowTokens,
 	}
+	if a.session != nil {
+		state.openProjectID = a.session.Project.ID
+	}
+	if prov := a.settings.ActiveProvider(); prov != nil {
+		state.provider = *prov
+		state.hasProvider = true
+		state.apiKey = a.providerAPIKey(prov)
+		if a.pcCore != nil {
+			a.pcCore.SetModelName(prov.Model)
+		}
+	} else if a.pcCore != nil {
+		a.pcCore.SetModelName("")
+	}
+	a.coreState.Store(state)
 }
 
 // StartPCCoreIfEnabled starts the PC Core HTTP server once the store cipher is
@@ -46,27 +86,94 @@ func (a *App) StartPCCoreIfEnabled() {
 	if a.pcCore == nil || !a.settings.CoreServerEnabled {
 		return
 	}
-	if err := a.pcCore.Start(a.settings.CoreServerPort, a.settings.CoreDeviceToken, a.settings.CoreBindMode); err != nil {
-		a.Toast("PC Core 启动失败：" + err.Error())
-		a.settings.CoreServerEnabled = false
-	}
+	a.syncPCCoreServer()
+}
+
+type coreSyncRequest struct {
+	seq       uint64
+	enabled   bool
+	port      int
+	token     string
+	bindMode  string
+	modelName string
 }
 
 func (a *App) syncPCCoreServer() {
 	if a.pcCore == nil {
 		return
 	}
-	if prov := a.settings.ActiveProvider(); prov != nil {
-		a.pcCore.SetModelName(prov.Model)
+	a.refreshCoreRuntime()
+	req := coreSyncRequest{
+		seq:      a.pcSyncSeq.Add(1),
+		enabled:  a.settings.CoreServerEnabled,
+		port:     a.settings.CoreServerPort,
+		token:    a.settings.CoreDeviceToken,
+		bindMode: a.settings.CoreBindMode,
 	}
-	if !a.settings.CoreServerEnabled {
-		a.pcCore.Stop()
+	if prov := a.settings.ActiveProvider(); prov != nil {
+		req.modelName = prov.Model
+	}
+	core := a.pcCore
+	if a.window == nil {
+		a.applyCoreSync(core, req)
 		return
 	}
-	if err := a.pcCore.Start(a.settings.CoreServerPort, a.settings.CoreDeviceToken, a.settings.CoreBindMode); err != nil {
-		a.Toast("PC Core 启动失败：" + err.Error())
-		a.settings.CoreServerEnabled = false
+	go a.applyCoreSync(core, req)
+}
+
+func (a *App) applyCoreSync(core *pccore.Server, req coreSyncRequest) {
+	a.pcSyncMu.Lock()
+	defer a.pcSyncMu.Unlock()
+	if core == nil || a.coreClosing.Load() || req.seq != a.pcSyncSeq.Load() {
+		return
 	}
+	core.SetModelName(req.modelName)
+	if !req.enabled {
+		core.Stop()
+		return
+	}
+	if err := core.Start(req.port, req.token, req.bindMode); err != nil {
+		a.Update(func() {
+			if a.coreClosing.Load() || req.seq != a.pcSyncSeq.Load() {
+				return
+			}
+			a.Toast("PC Core 启动失败：" + err.Error())
+			a.settings.CoreServerEnabled = false
+			a.refreshCoreRuntime()
+		})
+	}
+}
+
+// stopPCCore waits for a server stop up to timeout.
+func (a *App) stopPCCore(timeout time.Duration) {
+	core := a.pcCore
+	if core == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.pcSyncMu.Lock()
+		core.Stop()
+		a.pcSyncMu.Unlock()
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
+// localInterfaceIPs caches the OS interface scan for a few seconds so settings
+// frames do not hit the network stack every paint.
+func (a *App) localInterfaceIPs() (lanIPs, tailscaleIPs []string) {
+	if !a.interfaceIPsAt.IsZero() && time.Since(a.interfaceIPsAt) < interfaceIPCacheTTL {
+		return a.lanIPs, a.tailscaleIPs
+	}
+	a.lanIPs, a.tailscaleIPs = pccore.LocalInterfaceIPs()
+	a.interfaceIPsAt = time.Now()
+	return a.lanIPs, a.tailscaleIPs
 }
 
 func (a *App) recordDiagnostic(ev models.DiagnosticEvent) {
@@ -86,7 +193,10 @@ func (a *App) exportDiagnosticsReport() {
 		return
 	}
 	a.openFileSaveDialog("导出任务诊断报告", exportName("Diagnostics", exportStamp(), "json"), func(path string) {
-		if err := os.WriteFile(path, raw, 0o600); err != nil {
+		if err := store.WriteFileAtomic(path, func(w io.Writer) error {
+			_, err := w.Write(raw)
+			return err
+		}); err != nil {
 			a.Toast("诊断报告导出失败，请检查保存位置")
 			return
 		}
@@ -215,7 +325,7 @@ func (a *App) pcCoreCard(c *ui.Context) {
 			}
 		})
 
-		lanIPs, tsIPs := pccore.LocalInterfaceIPs()
+		lanIPs, tsIPs := a.localInterfaceIPs()
 		if len(lanIPs) > 0 || len(tsIPs) > 0 {
 			divider(c)
 			if len(lanIPs) > 0 {
@@ -245,7 +355,7 @@ func (a *App) pcCoreCard(c *ui.Context) {
 func (a *App) diagnosticsCard(c *ui.Context) {
 	count := 0
 	if a.diagnostics != nil {
-		count = len(a.diagnostics.Events())
+		count = a.diagnostics.Count()
 	}
 	moduleCard(c, moduleHead{
 		Title: "任务诊断",

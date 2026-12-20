@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -17,11 +18,13 @@ type completedResponsesReply struct {
 }
 
 func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) (completedResponsesReply, error) {
+	ctx, cancel := withNonStreamingTimeout(ctx)
+	defer cancel()
 	req := request
 	req.Stream = false
 	var data []byte
 	var lastErr error
-	for range 3 {
+	for range 4 {
 		body, err := req.ResponsesJSONBody(c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), c.provider.EffectiveReasoningOffStyle())
 		if err != nil {
 			return completedResponsesReply{}, err
@@ -121,20 +124,17 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 
 // Complete sends a non-streaming request and returns the prose.
 func (c *OpenAIResponses) Complete(ctx context.Context, req Request) (string, error) {
-	parsed, err := c.performComplete(ctx, req)
+	turn, err := c.CompleteTurn(ctx, req)
 	if err != nil {
 		return "", err
 	}
-	if req.FailOnLength && parsed.incompleteReason == "max_output_tokens" {
-		return "", &Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"}
-	}
-	if strings.TrimSpace(parsed.text) == "" {
-		if all := strings.TrimSpace(parsed.reasoning); all != "" {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", len([]rune(all)))}
+	if strings.TrimSpace(turn.Text) == "" {
+		if all := strings.TrimSpace(turn.Reasoning); all != "" {
+			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
 		}
 		return "", &Error{Kind: ErrEmptyResponse, Detail: "Responses API 返回空内容"}
 	}
-	return parsed.text, nil
+	return turn.Text, nil
 }
 
 // CompleteTurn sends a non-streaming request that may return both prose and tool calls.

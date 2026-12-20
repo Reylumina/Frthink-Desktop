@@ -109,9 +109,8 @@ func (a *App) writerPaneWidth(c *ui.Context) float32 {
 	return width
 }
 
-// syncBodyTypography keeps the editor on the same body size and line height
-// as the reader. The editor lays out from State on every frame, so assigning
-// the values is enough; a settings change takes effect without reloading.
+// syncBodyTypography applies the global body font size, line height and
+// paragraph gap to the manuscript editor without pulling reader display overrides.
 func (a *App) syncBodyTypography(s *Session) {
 	size := float32(a.settings.BodyFontSize)
 	lineHeight := float32(a.settings.ReaderLineHeight)
@@ -169,8 +168,22 @@ func (a *App) writerMetaLine(s *Session, narrow bool) string {
 	if !narrow {
 		meta = append(meta, saveLabel(s))
 	}
-	meta = append(meta, fmt.Sprintf("对话 %d 轮", chatTurnCount(s)))
+	meta = append(meta, fmt.Sprintf("对话 %d 轮", len(chatTurns(s))))
 	return strings.Join(meta, " · ")
+}
+
+// closeWriterPopovers dismisses every writer-surface popover so switching
+// between secondary menus happens cleanly in a single frame.
+func (a *App) closeWriterPopovers() {
+	a.modelMenuOpen = false
+	a.chatStatsOpen = false
+	a.bodyMenuOpen = false
+	a.writerMaterialsOpen = false
+	a.writerMoreOpen = false
+	if a.rewriteOpen {
+		a.stopRewrite()
+		a.rewriteOpen = false
+	}
 }
 
 // writerHeaderBody lays out the left-aligned serif book title, inline metadata,
@@ -196,9 +209,11 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 				a.pushPage("/manuscript/" + s.Project.ID)
 			}
 		}
-		rangeAnchor := headerIconButton(c, iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
+		rangeAnchor := headerIconButton(c.Key("writer-range"), iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
 		if rangeAnchor.Clicked() {
-			a.bodyMenuOpen = !a.bodyMenuOpen
+			next := !a.bodyMenuOpen
+			a.closeWriterPopovers()
+			a.bodyMenuOpen = next
 		}
 		ui.PopoverBase(c, rangeAnchor, &a.bodyMenuOpen, func(panel ui.Element) {
 			a.bodyMenuPanel(c, s, panel)
@@ -210,12 +225,13 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 			a.rewriteOpen = false
 		}
 		if hasSelection {
-			rewriteAnchor := headerIconButton(c, iconPen, "改写").Tooltip("改写选中的正文片段")
+			rewriteAnchor := headerIconButton(c.Key("writer-rewrite"), iconPen, "改写").Tooltip("改写选中的正文片段")
 			if rewriteAnchor.Clicked() {
 				if a.rewriteOpen {
 					a.stopRewrite()
 					a.rewriteOpen = false
 				} else {
+					a.closeWriterPopovers()
 					a.beginRewrite(s)
 				}
 			}
@@ -223,21 +239,39 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 				a.rewritePanel(c, s, panel)
 			})
 		}
-		materialsAnchor := headerIconButton(c, iconFolder, "资料").Tooltip("查看当前生效的写作资料与规则")
+		materialsAnchor := headerIconButton(c.Key("writer-materials"), iconFolder, "资料").Tooltip("查看当前生效的写作资料与规则")
 		if materialsAnchor.Clicked() {
-			a.writerMaterialsOpen = !a.writerMaterialsOpen
+			next := !a.writerMaterialsOpen
+			a.closeWriterPopovers()
+			a.writerMaterialsOpen = next
 		}
 		ui.PopoverBase(c, materialsAnchor, &a.writerMaterialsOpen, func(panel ui.Element) {
 			a.writerMaterialsPanel(c, s, panel)
 		})
-		moreAnchor := headerIconButton(c, iconMore, "更多").Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
+		moreAnchor := headerIconButton(c.Key("writer-more"), iconMore, "更多").Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
 		if moreAnchor.Clicked() {
-			a.writerMoreOpen = !a.writerMoreOpen
+			next := !a.writerMoreOpen
+			a.closeWriterPopovers()
+			a.writerMoreOpen = next
 		}
 		ui.PopoverBase(c, moreAnchor, &a.writerMoreOpen, func(panel ui.Element) {
 			a.writerMorePanel(c, s, panel)
 		})
 	})
+}
+
+func (a *App) manuscriptTextWidth(c *ui.Context, narrow bool) float32 {
+	width := a.pageWidth(c) - 56
+	if !narrow {
+		width = a.pageWidth(c) - 120
+	}
+	if limit := bodyMeasure(a.settings.BodyFontSize) * 46 / 36; width > limit {
+		width = limit
+	}
+	if width < 260 {
+		width = 260
+	}
+	return width
 }
 
 func (a *App) manuscript(c *ui.Context, s *Session, narrow bool) {
@@ -246,7 +280,7 @@ func (a *App) manuscript(c *ui.Context, s *Session, narrow bool) {
 	if narrow {
 		padding = 28
 	}
-	width := a.readerTextWidth(c, narrow)
+	width := a.manuscriptTextWidth(c, narrow)
 	// The paper is the one white surface in the desk, so the manuscript reads
 	// as a sheet rather than as more chrome.
 	card := ui.Column(c).Grow(1).MinWidth(0).Background(deskPalette(theme).Sheet).
@@ -310,7 +344,7 @@ func (a *App) syncManuscriptStyles(s *Session) {
 		case models.IsChapterHeading(lineText):
 			styles = append(styles, editor.LineStyle{
 				Line:       line,
-				Font:       ui.Font{Family: a.readerFontFamily(), Size: ChapterTitleSize, Weight: 600},
+				Font:       ui.Font{Family: a.uiFontFamily(), Size: ChapterTitleSize, Weight: 600},
 				LineHeight: ChapterTitleLine,
 			})
 		}
@@ -361,13 +395,15 @@ func (s *Session) chapterByteOffsetsFor(text string) []int {
 		s.chapterLocations[i] = chapters[i].Location
 	}
 	s.chapterBase = base
+	s.chapterVersion = s.Editor.Version()
 	s.chapterOffsets = offsets
 	return offsets
 }
 
 func (s *Session) chapterCacheMatches() bool {
 	chapters := s.Payload.Chapters
-	if s.chapterBase != s.manuscriptOffset() || len(s.chapterLocations) != len(chapters) {
+	if s.chapterVersion != s.Editor.Version() ||
+		s.chapterBase != s.manuscriptOffset() || len(s.chapterLocations) != len(chapters) {
 		return false
 	}
 	for i := range chapters {
@@ -399,7 +435,14 @@ func chapterAtCursor(s *Session) (models.Chapter, bool) {
 // the reader: one size, one line height, and a block gap that follows the
 // paragraph setting, so a reply reads like the prose around it.
 func (a *App) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
-	key := fmt.Sprintf("%v|%s|%s|%.1f|%.2f|%.1f", t.Dark, a.settings.ThemeName, a.settings.UIFont, a.settings.BodyFontSize, a.settings.ReaderLineHeight, a.settings.ParagraphGap)
+	key := markdownThemeKey{
+		dark:         t.Dark,
+		themeName:    a.settings.ThemeName,
+		uiFont:       a.settings.UIFont,
+		bodySize:     a.settings.BodyFontSize,
+		lineHeight:   a.settings.ReaderLineHeight,
+		paragraphGap: a.settings.ParagraphGap,
+	}
 	if a.cachedMDTheme != nil && a.cachedMDKey == key {
 		return a.cachedMDTheme
 	}

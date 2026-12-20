@@ -253,11 +253,18 @@ func ReadFull(path string) (FullBackup, error) {
 	if info.Size() > MaxBytes {
 		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
-	data, err := os.ReadFile(path)
+	resolved, temporary, err := resolveArchiveFile(path)
 	if err != nil {
 		return FullBackup{}, err
 	}
-	return ParseFull(data)
+	if temporary {
+		defer func() { _ = os.Remove(resolved) }()
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return FullBackup{}, err
+	}
+	return parseFullPlain(data)
 }
 
 // ParseFull reads a full backup JSON or .frthink envelope. Unlike Parse, it
@@ -270,6 +277,10 @@ func ParseFull(data []byte) (FullBackup, error) {
 	if err != nil {
 		return FullBackup{}, err
 	}
+	return parseFullPlain(plain)
+}
+
+func parseFullPlain(plain []byte) (FullBackup, error) {
 	var inner fullPayload
 	if err := json.Unmarshal(plain, &inner); err != nil {
 		return FullBackup{}, fmt.Errorf("存档内容无法解析：%w", err)

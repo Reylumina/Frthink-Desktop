@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 )
 
@@ -104,7 +103,9 @@ func sessionTurnUsage(s *Session) []turnBar {
 		if message.Role != models.RoleAssistant {
 			continue
 		}
-		bar := turnBar{body: llm.Estimate(message.Content()), reasoning: llm.Estimate(message.Reasoning())}
+		streaming := s.Streaming && s.StreamingMessageID == message.ID
+		entry := bufferedMessageTokens(s, message, streaming)
+		bar := turnBar{body: entry.bodyTokens, reasoning: entry.reasoningTokens}
 		if bar.body+bar.reasoning <= 0 {
 			continue
 		}

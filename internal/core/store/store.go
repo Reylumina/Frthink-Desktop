@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,41 +69,11 @@ func (s *Store) ProjectDir(id string) string {
 	return dir
 }
 
-func writeAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+func writeBytes(path string, data []byte) error {
+	return WriteFileAtomic(path, func(w io.Writer) error {
+		_, err := w.Write(data)
 		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	for attempt := 0; err != nil && attempt < 4; attempt++ {
-		// Windows can refuse a create while a scanner or another writer holds
-		// the directory for a moment; the next attempt usually succeeds.
-		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
-		tmp, err = os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	}
-	if err != nil {
-		return fmt.Errorf("写入 %s 的临时文件：%w", filepath.Base(path), err)
-	}
-	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	for attempt := 0; ; attempt++ {
-		err = os.Rename(name, path)
-		if err == nil || attempt == 4 {
-			return err
-		}
-		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
-	}
+	})
 }
 
 // readFileRetry reads path with short backoff on transient Windows sharing
@@ -148,7 +119,7 @@ func (s *Store) SaveSettings(settings models.AppSettings) error {
 // caller can encode on the UI thread, where the settings value lives, and leave
 // only the encryption-free disk write to a goroutine.
 func (s *Store) SaveSettingsJSON(data []byte) error {
-	return writeAtomic(filepath.Join(s.Root, "settings.json"), data)
+	return writeBytes(filepath.Join(s.Root, "settings.json"), data)
 }
 
 // LoadProjects reads every project directory and sorts by update time.
@@ -211,7 +182,7 @@ func (s *Store) SaveProject(project models.Project) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(dir, "project.json"), data)
+	return writeBytes(filepath.Join(dir, "project.json"), data)
 }
 
 // DeleteProject removes a project directory.
@@ -220,7 +191,13 @@ func (s *Store) DeleteProject(id string) error {
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	s.draftMu.Lock()
+	delete(s.draftClearedAt, id)
+	s.draftMu.Unlock()
+	return nil
 }
 
 // CreateProject creates a project and its empty payload.
@@ -300,13 +277,7 @@ func (s *Store) SavePayload(projectID string, payload models.ProjectPayload) err
 	if err != nil {
 		return err
 	}
-	if s.Cipher != nil {
-		data, err = s.Cipher.SealInPlace(data)
-		if err != nil {
-			return err
-		}
-	}
-	return writeAtomic(filepath.Join(dir, "payload.json"), data)
+	return s.writeEncryptedFile(filepath.Join(dir, "payload.json"), data)
 }
 
 // TouchProject updates a project's timestamp and revision, then saves it.
@@ -356,7 +327,7 @@ func (s *Store) RecordDeletionTombstone(projectID string) error {
 	if err != nil {
 		return err
 	}
-	now := Now().UnixMilli()
+	now := s.Now().UnixMilli()
 	updated := false
 	for i := range items {
 		if items[i].ProjectID == projectID {
@@ -375,7 +346,7 @@ func (s *Store) RecordDeletionTombstone(projectID string) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(s.tombstonesPath(), data)
+	return writeBytes(s.tombstonesPath(), data)
 }
 
 // MergeDeletionTombstones upserts tombstones from a backup or a paired
@@ -419,7 +390,7 @@ func (s *Store) MergeDeletionTombstones(incoming []models.ProjectDeletionTombsto
 	if err != nil {
 		return nil, err
 	}
-	if err := writeAtomic(s.tombstonesPath(), data); err != nil {
+	if err := writeBytes(s.tombstonesPath(), data); err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -449,8 +420,13 @@ func (s *Store) ClearDeletionTombstone(projectID string) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(s.tombstonesPath(), data)
+	return writeBytes(s.tombstonesPath(), data)
 }
 
 // Now is exposed for tests that need stable timestamps.
 var Now = time.Now
+
+// Now returns the store clock used for persisted timestamps.
+func (s *Store) Now() time.Time {
+	return Now()
+}

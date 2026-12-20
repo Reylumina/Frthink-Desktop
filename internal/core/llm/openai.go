@@ -102,10 +102,10 @@ func (c *OpenAI) runStream(ctx context.Context, request Request, events chan<- E
 	req := request
 	req.Stream = true
 	var lastErr error
-	for range 3 {
+	for range 5 {
 		resp, err := c.openStream(ctx, req)
 		if err != nil {
-			events <- Event{Type: EventError, Err: normalizeError(err)}
+			sendEvent(ctx, events, Event{Type: EventError, Err: normalizeError(err)})
 			return
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -139,7 +139,7 @@ func (c *OpenAI) runStream(ctx context.Context, request Request, events chan<- E
 		}
 		break
 	}
-	events <- Event{Type: EventError, Err: lastErr}
+	sendEvent(ctx, events, Event{Type: EventError, Err: lastErr})
 }
 
 func (c *OpenAI) openStream(ctx context.Context, req Request) (*http.Response, error) {

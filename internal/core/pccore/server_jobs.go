@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -21,6 +22,8 @@ const (
 	maxStoredSources     = 200
 	maxStoredSourceBytes = 64 << 20
 	maxStoredJobs        = 200
+	maxStoredPatches     = 200
+	maxStoredPatchBytes  = 16 << 20
 )
 
 func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +49,10 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, "empty_source", "text is required")
 			return
 		}
-		sum := sha256.Sum256([]byte(req.Text))
+		digest := sha256.New()
+		_, _ = io.WriteString(digest, req.Text)
+		var sum [sha256.Size]byte
+		digest.Sum(sum[:0])
 		sha := hex.EncodeToString(sum[:])
 
 		s.mu.Lock()
@@ -89,7 +95,7 @@ func (s *Server) addSourceLocked(src storedSource) {
 			break
 		}
 		oldest := s.sourceOrder[0]
-		s.sourceOrder = s.sourceOrder[1:]
+		s.sourceOrder = slices.Delete(s.sourceOrder, 0, 1)
 		if existing, ok := s.sources[oldest]; ok {
 			s.sourceBytes -= len(existing.text)
 			delete(s.sources, oldest)
@@ -136,6 +142,11 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		key := strings.TrimSpace(req.IdempotencyKey)
 		s.mu.Lock()
+		if s.stopping {
+			s.mu.Unlock()
+			writeJSONError(w, http.StatusServiceUnavailable, "stopping", "PC Core 正在停止")
+			return
+		}
 		if key != "" {
 			if prevID, found := s.idempotency[key]; found {
 				if prevJob, jobOK := s.jobs[prevID]; jobOK {
@@ -172,7 +183,10 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 
 		s.emitEvent("distillation.job.queued", jobID, req.SourceID, "queued", "已加入蒸馏队列")
-		go s.runDistillationJob(ctx, jobID, src, req.Baseline)
+		go func() {
+			defer cancel()
+			s.runDistillationJob(ctx, jobID, src, req.Baseline)
+		}()
 		writeJSON(w, http.StatusCreated, job)
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
@@ -189,7 +203,7 @@ func (s *Server) pruneJobsLocked() {
 		if excess > 0 {
 			if _, active := s.cancels[id]; !active {
 				delete(s.jobs, id)
-				delete(s.patches, id)
+				s.removePatchLocked(id)
 				delete(s.conflicts, id)
 				for k, v := range s.idempotency {
 					if v == id {
@@ -299,7 +313,7 @@ func (s *Server) runDistillationJob(ctx context.Context, jobID string, src store
 
 	highConflicts := 0
 	s.mu.Lock()
-	s.patches[jobID] = patch
+	s.storePatchLocked(jobID, patch)
 	if len(patch.Conflicts) > 0 {
 		jobConflicts := make(map[string]models.ConflictCase, len(patch.Conflicts))
 		for _, c := range patch.Conflicts {
@@ -322,6 +336,87 @@ func (s *Server) runDistillationJob(ctx context.Context, jobID string, src store
 		j.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	})
 	s.emitEvent("distillation.job.completed", jobID, src.meta.ID, "completed", "重型蒸馏完成")
+}
+
+func (s *Server) storePatchLocked(jobID string, patch models.VerifiedPatch) {
+	s.removePatchLocked(jobID)
+	size := patchStorageSize(patch)
+	budget := s.patchByteBudget
+	if budget <= 0 {
+		budget = maxStoredPatchBytes
+	}
+	if size > budget {
+		return
+	}
+	s.patches[jobID] = patch
+	s.patchBytes += size
+	s.patchOrder = append(s.patchOrder, jobID)
+	for len(s.patches) > maxStoredPatches || s.patchBytes > budget {
+		evict := ""
+		for _, id := range s.patchOrder {
+			if _, ok := s.patches[id]; ok && id != jobID {
+				evict = id
+				break
+			}
+		}
+		if evict == "" {
+			break
+		}
+		s.removePatchLocked(evict)
+	}
+}
+
+func (s *Server) removePatchLocked(jobID string) {
+	patch, ok := s.patches[jobID]
+	if !ok {
+		return
+	}
+	s.patchBytes = max(0, s.patchBytes-patchStorageSize(patch))
+	delete(s.patches, jobID)
+	s.patchOrder = slices.DeleteFunc(s.patchOrder, func(id string) bool {
+		return id == jobID
+	})
+}
+
+func stringSliceBytes(values []string) int {
+	size := 0
+	for _, value := range values {
+		size += len(value)
+	}
+	return size
+}
+
+func patchStorageSize(patch models.VerifiedPatch) int {
+	size := 192 + len(patch.SchemaVersion) + len(patch.SourceID) + len(patch.BaselineSHA256) +
+		len(patch.Cursor.PrefixHash) + len(patch.Cursor.PromptHash)
+	for _, card := range patch.Characters {
+		size += 160 + len(card.ID) + len(card.Name) + len(card.Identity) + len(card.Personality) +
+			len(card.Voice) + len(card.Goals) + len(card.Boundaries) + len(card.PersonalMemory) +
+			len(card.RelationshipAttitudes) + stringSliceBytes(card.Aliases) + stringSliceBytes(card.EvidenceIDs)
+	}
+	if patch.Imitation != nil {
+		size += 64 + len(patch.Imitation.TemplateAppend)
+		for _, section := range patch.Imitation.Sections {
+			size += 64 + len(section.Key) + len(section.Title) + len(section.Content) + stringSliceBytes(section.EvidenceIDs)
+		}
+	}
+	for _, event := range patch.PlotEvents {
+		size += 160 + len(event.ID) + len(event.Title) + len(event.Scene) + len(event.Cause) +
+			len(event.Development) + len(event.Consequence) + stringSliceBytes(event.Characters) + stringSliceBytes(event.EvidenceIDs)
+	}
+	for _, conflict := range patch.Conflicts {
+		size += 128 + len(conflict.ConflictID) + len(conflict.Kind) + len(conflict.Priority) +
+			len(conflict.Subject) + len(conflict.Detail) + len(conflict.Resolution) +
+			stringSliceBytes(conflict.AtomIDs) + stringSliceBytes(conflict.EvidenceIDs)
+	}
+	for _, question := range patch.OpenQuestions {
+		size += 96 + len(question.QuestionID) + len(question.Question) + stringSliceBytes(question.ChunkIDs) +
+			stringSliceBytes(question.EvidenceIDs)
+	}
+	for _, evidence := range patch.Evidences {
+		size += 96 + len(evidence.EvidenceID) + len(evidence.ChunkID) + len(evidence.QuoteSHA256) + len(evidence.Quote)
+	}
+	return size
 }
 
 func (s *Server) updateJob(jobID string, fn func(*models.DistillationJob)) {

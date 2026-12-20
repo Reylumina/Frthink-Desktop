@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -34,10 +33,9 @@ func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) 
 			materialRow(c, "事件卡", fmt.Sprintf("%d 张", len(s.Payload.World.Events)))
 			materialRow(c, "世界书", fmt.Sprintf("%d 条", len(s.Payload.World.WorldbookEntries)))
 			materialRow(c, "本地资料", fmt.Sprintf("%d 份", len(s.Payload.LocalSourceDocuments)))
-			source := s.SourceEditor.String()
 			sourceValue := "未导入"
-			if strings.TrimSpace(source) != "" {
-				sourceValue = fmt.Sprintf("%s 字", formatCount(utf8.RuneCountInString(source)))
+			if sourceNonEmpty(s) {
+				sourceValue = fmt.Sprintf("%s 字", formatCount(sourceRuneCount(s)))
 			}
 			materialRow(c, "原文", sourceValue)
 

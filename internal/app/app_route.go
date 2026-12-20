@@ -94,14 +94,28 @@ func (a *App) settleReaderCache() {
 	}
 	if strings.HasPrefix(a.router.Path(), "/read/") {
 		a.readerLeftAt = time.Time{}
+		a.stopReaderCacheTimer()
 		return
 	}
 	if a.readerLeftAt.IsZero() {
 		a.readerLeftAt = time.Now()
-		time.AfterFunc(readerCacheDelay, func() { a.Update(a.releaseReaderCache) })
+		a.stopReaderCacheTimer()
+		a.readerCacheTimer = time.AfterFunc(readerCacheDelay, func() {
+			a.Update(func() {
+				a.releaseReaderCache()
+			})
+		})
 		return
 	}
 	a.releaseReaderCache()
+}
+
+// stopReaderCacheTimer cancels the deferred reader cache release.
+func (a *App) stopReaderCacheTimer() {
+	if a.readerCacheTimer != nil {
+		a.readerCacheTimer.Stop()
+		a.readerCacheTimer = nil
+	}
 }
 
 // releaseReaderCache drops the cache once the reader stayed closed for the
@@ -116,6 +130,7 @@ func (a *App) releaseReaderCache() {
 	}
 	s.releaseReaderCache()
 	a.readerLeftAt = time.Time{}
+	a.stopReaderCacheTimer()
 }
 
 // mainContent is the routed page beside the rail. It is one builder for both
@@ -123,6 +138,7 @@ func (a *App) releaseReaderCache() {
 // page itself must not change shape between them.
 func (a *App) mainContent(c *ui.Context) {
 	a.settleReaderCache()
+	a.settleRulesCache()
 	p := deskPalette(c.Theme())
 	move, enter := a.pageEntry(c.Now())
 	// On wide windows with the rail open, the active page rests as a seamless

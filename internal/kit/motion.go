@@ -34,13 +34,13 @@ var (
 		Position:  true,
 	}
 	MotionOverlay = ui.ElementTransition{
-		Animation:    &ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.04}},
-		ExitDuration: 120 * time.Millisecond,
+		Animation:    &ui.Animation{Spring: ui.SpringOptions{Duration: 120 * time.Millisecond, Bounce: 0.0}},
+		ExitDuration: 70 * time.Millisecond,
 		ExitEase:     ui.EaseIn,
 		Colors:       true,
 		Shadows:      true,
-		Enter:        &ui.Motion{Y: 4, Opacity: 0, Scale: 0.985},
-		Exit:         &ui.Motion{Y: 2, Opacity: 0, Scale: 0.99},
+		Enter:        &ui.Motion{Y: 2, Opacity: 0, Scale: 0.99},
+		Exit:         &ui.Motion{Y: 1, Opacity: 0, Scale: 0.995},
 	}
 	MotionTabSwap = ui.ElementTransition{
 		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.0}},

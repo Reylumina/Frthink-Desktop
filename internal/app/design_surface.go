@@ -107,7 +107,7 @@ func overlaySurface(c *ui.Context, panel ui.Element) ui.Element {
 // 1 pt rule, the overlay step of the elevation ladder and the overlay motion.
 // Every popover in the app builds on it so they cannot drift apart.
 func stylePopover(c *ui.Context, panel ui.Element, width, padding float32) ui.Element {
-	return overlaySurface(c, panel.Width(width).Padding(padding))
+	return overlaySurface(c, panel.Margin(6, 0, 0, 0).Width(width).Padding(padding))
 }
 
 // railSelectionPill paints the active selection pill shared by the main sidebar

@@ -2,9 +2,8 @@ package app
 
 import (
 	"fmt"
-	"os"
+	"io"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -25,7 +24,7 @@ func bodyCharacterCount(s *Session) int {
 	if s.BodyWindow != nil {
 		return s.BodyWindow.TotalCharacterCount
 	}
-	return utf8.RuneCountInString(s.Editor.String())
+	return editorRuneCount(s)
 }
 
 func bodyRangeIndex(p models.ProjectPayload) int {
@@ -262,7 +261,10 @@ func (a *App) exportManuscript(s *Session) {
 			}
 			a.showSaveFile("导出正文", projectExportName(s.Project.Title, "txt"), []string{"txt"}, func(path string) {
 				go func() {
-					err := os.WriteFile(path, []byte(text), 0o644)
+					err := store.WriteFileAtomic(path, func(w io.Writer) error {
+						_, err := io.WriteString(w, text)
+						return err
+					})
 					a.runOnUI(func() {
 						if err != nil {
 							a.Error("写入正文失败：" + err.Error())

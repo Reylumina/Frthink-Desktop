@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -96,7 +95,7 @@ func (c worldChunk) textFrom(source string) string {
 // chunks. The source hash and saved offset decide whether to resume; cards and
 // prose merge append-only so a later chunk cannot overwrite earlier facts.
 func (a *App) startWorldRefresh(s *Session) {
-	if s == nil || a.worldRefreshing {
+	if s == nil || a.worldTask.active() {
 		return
 	}
 	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
@@ -130,10 +129,9 @@ func (a *App) startWorldRefresh(s *Session) {
 	st := a.store
 	projectID := s.Project.ID
 
-	a.worldRefreshing = true
-	a.worldRefreshRun++
-	run := a.worldRefreshRun
+	refreshCtx, run, stop := a.worldTask.start(a.lifecycleContext())
 	a.worldRefresh = "正在刷新世界…"
+	a.worldTaskLabel = "刷新"
 	a.Invalidate()
 
 	client := a.newProviderClient(provider, a.providerAPIKey(provider))
@@ -142,20 +140,17 @@ func (a *App) startWorldRefresh(s *Session) {
 	request.Temperature = 0.2
 	request.MaxTokens = max(provider.MaxTokens, minCompletionTokens)
 	request.FailOnLength = true
-	refreshCtx, stop := context.WithCancel(context.Background())
-	a.worldRefreshStop = stop
-
 	go func() {
 		defer stop()
 		started := time.Now()
 		finishEarly := func(message string) {
 			a.runOnUI(func() {
-				if a.session != s || a.worldRefreshRun != run {
+				if a.session != s || !a.worldTask.current(run) {
 					return
 				}
-				a.worldRefreshing = false
-				a.worldRefreshStop = nil
+				a.worldTask.finish(run)
 				a.worldRefresh = ""
+				a.worldTaskLabel = ""
 				a.Invalidate()
 				if message != "" {
 					a.Toast(message)
@@ -172,7 +167,7 @@ func (a *App) startWorldRefresh(s *Session) {
 			return
 		}
 		totalRunes := utf8.RuneCountInString(manuscript)
-		sourceHash := fmt.Sprintf("%x", sha256.Sum256([]byte(manuscript)))
+		sourceHash := sha256Hex(manuscript)
 		if world.AnalysisSourceHash != sourceHash {
 			world.AnalysisSegments = []models.CharacterAnalysisSegment{}
 			world.CompletedAnalysisSegments = []int{}
@@ -205,7 +200,7 @@ func (a *App) startWorldRefresh(s *Session) {
 				break
 			}
 			a.Update(func() {
-				if a.session != s || a.worldRefreshRun != run {
+				if a.session != s || !a.worldTask.current(run) {
 					return
 				}
 				a.worldRefresh = fmt.Sprintf("正在刷新世界 %d/%d…", i+1, len(chunks))
@@ -251,7 +246,7 @@ func (a *App) startWorldRefresh(s *Session) {
 			world.LastRefreshedAt = &now
 		}
 		a.runOnUI(func() {
-			if a.session != s || a.worldRefreshRun != run {
+			if a.session != s || !a.worldTask.current(run) {
 				return
 			}
 			if processed > 0 {
@@ -265,9 +260,9 @@ func (a *App) startWorldRefresh(s *Session) {
 					s.SaveNow(a)
 				})
 			}
-			a.worldRefreshing = false
-			a.worldRefreshStop = nil
+			a.worldTask.finish(run)
 			a.worldRefresh = ""
+			a.worldTaskLabel = ""
 			a.Invalidate()
 			if canceled {
 				a.Toast("已停止刷新")
@@ -318,19 +313,35 @@ func worldRefreshSummary(added, updated int) string {
 }
 
 func (a *App) cancelWorldRefresh() {
-	if a.worldRefreshStop == nil || !a.worldRefreshing {
+	if !a.worldTask.active() {
 		return
 	}
-	a.worldRefreshStop()
-	a.worldRefresh = "正在停止刷新…"
+	label := a.worldTaskLabel
+	if label == "" {
+		label = "刷新"
+	}
+	a.worldTask.stop()
+	a.worldRefresh = ""
+	a.worldTaskLabel = ""
 	a.Invalidate()
+	a.Toast("已停止" + label)
 }
 
 // worldRefreshWindow derives the chunk size from the effective input budget,
 // not from a fixed character count. The prompt overhead is measured with the
 // current character baseline, so a large world book also shrinks the chunks.
 func (a *App) worldRefreshWindow(model string, characters []models.CharacterCard, styleTemplate, instruction string) (int, int, error) {
-	budget, err := llm.MakeBudget(a.settings, model, a.settings.ContextWindowTokens)
+	return worldRefreshWindowFor(a.settings, a.settings.ContextWindowTokens, model, characters, styleTemplate, instruction)
+}
+
+func worldRefreshWindowFor(
+	budgetSettings models.AppSettings,
+	contextWindow int,
+	model string,
+	characters []models.CharacterCard,
+	styleTemplate, instruction string,
+) (int, int, error) {
+	budget, err := llm.MakeBudget(budgetSettings, model, contextWindow)
 	if err != nil {
 		return 0, 0, err
 	}

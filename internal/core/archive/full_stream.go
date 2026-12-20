@@ -3,7 +3,9 @@ package archive
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"frthink/internal/core/models"
@@ -15,7 +17,7 @@ type FullBackupHeader struct {
 	CorpusLibrary      json.RawMessage
 	ActiveProjectID    string
 	DeletionTombstones []models.ProjectDeletionTombstone
-	SharedSources      []models.LocalSourceDocument
+	SharedSourceCount  int
 }
 
 type fullProjectProbe struct {
@@ -24,20 +26,22 @@ type fullProjectProbe struct {
 }
 
 // FullBackupPlan holds the lightweight index of a full backup file. EachProject
-// reopens the file and decodes one book at a time, so importing a large library
-// keeps only the current book in memory instead of the whole archive.
+// seeks to the projects array and decodes one book at a time, so importing a
+// large library keeps only the current book in memory.
 type FullBackupPlan struct {
-	Header   FullBackupHeader
-	path     string
-	newIDs   []string
-	probes   []fullProjectProbe
-	idMap    map[string]string
-	envelope *FullBackup
+	Header              FullBackupHeader
+	path                string
+	removePath          bool
+	projectsOffset      int64
+	sharedSourcesOffset int64
+	newIDs              []string
+	probes              []fullProjectProbe
+	idMap               map[string]string
 }
 
 // PlanFullImport validates the archive header and indexes its books without
-// materializing any manuscript. Envelope archives fall back to the in-memory
-// parser because their payload has to be decompressed as one unit.
+// materializing any manuscript. Envelope archives are streamed to a temporary
+// plain JSON file first; Close removes that file.
 func PlanFullImport(path string) (*FullBackupPlan, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -46,6 +50,23 @@ func PlanFullImport(path string) (*FullBackupPlan, error) {
 	if info.Size() > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
+	resolved, temporary, err := resolveArchiveFile(path)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := planFullJSONFile(resolved)
+	if err != nil {
+		if temporary {
+			_ = os.Remove(resolved)
+		}
+		return nil, err
+	}
+	plan.path = resolved
+	plan.removePath = temporary
+	return plan, nil
+}
+
+func planFullJSONFile(path string) (*FullBackupPlan, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -70,18 +91,12 @@ func PlanFullImport(path string) (*FullBackupPlan, error) {
 	if !ok {
 		return nil, fmt.Errorf("存档内容无法解析：缺少字段名")
 	}
-	if key == "format" || key == "compression" || key == "payload" {
-		_ = file.Close()
-		full, err := ReadFull(path)
-		if err != nil {
-			return nil, err
-		}
-		return planFromEnvelope(full), nil
-	}
 
 	var header FullBackupHeader
 	var formatVersion int
 	var probes []fullProjectProbe
+	projectsOffset := int64(-1)
+	sharedSourcesOffset := int64(-1)
 	handleField := func(name string) error {
 		switch name {
 		case "formatVersion":
@@ -98,11 +113,21 @@ func PlanFullImport(path string) (*FullBackupPlan, error) {
 		case "projectDeletionTombstones":
 			return decoder.Decode(&header.DeletionTombstones)
 		case "sharedSources":
-			return decoder.Decode(&header.SharedSources)
+			count, offset, err := scanSharedSources(decoder)
+			if err != nil {
+				return err
+			}
+			header.SharedSourceCount = count
+			sharedSourcesOffset = offset
+			return nil
 		case "projects":
-			var err error
-			probes, err = scanProjectProbes(decoder)
-			return err
+			scanned, offset, err := scanProjectProbes(decoder)
+			if err != nil {
+				return err
+			}
+			probes = scanned
+			projectsOffset = offset
+			return nil
 		default:
 			return skipJSONValue(decoder)
 		}
@@ -158,25 +183,13 @@ func PlanFullImport(path string) (*FullBackupPlan, error) {
 		header.ActiveProjectID = mapped
 	}
 	return &FullBackupPlan{
-		Header: header,
-		path:   path,
-		newIDs: newIDs,
-		probes: probes,
-		idMap:  idMap,
+		Header:              header,
+		projectsOffset:      projectsOffset,
+		sharedSourcesOffset: sharedSourcesOffset,
+		newIDs:              newIDs,
+		probes:              probes,
+		idMap:               idMap,
 	}, nil
-}
-
-func planFromEnvelope(full FullBackup) *FullBackupPlan {
-	return &FullBackupPlan{
-		Header: FullBackupHeader{
-			Settings:           full.Settings,
-			CorpusLibrary:      full.CorpusLibrary,
-			ActiveProjectID:    full.ActiveProjectID,
-			DeletionTombstones: full.DeletionTombstones,
-			SharedSources:      full.SharedSources,
-		},
-		envelope: &full,
-	}
 }
 
 // ProjectIDs returns the generated ids of the books this plan will import, so
@@ -184,13 +197,6 @@ func planFromEnvelope(full FullBackup) *FullBackupPlan {
 func (p *FullBackupPlan) ProjectIDs() []string {
 	if p == nil {
 		return nil
-	}
-	if p.envelope != nil {
-		ids := make([]string, 0, len(p.envelope.Projects))
-		for _, backup := range p.envelope.Projects {
-			ids = append(ids, backup.Project.ID)
-		}
-		return ids
 	}
 	ids := make([]string, 0, len(p.newIDs))
 	for _, id := range p.newIDs {
@@ -206,9 +212,6 @@ func (p *FullBackupPlan) KeptProjects() int {
 	if p == nil {
 		return 0
 	}
-	if p.envelope != nil {
-		return len(p.envelope.Projects)
-	}
 	kept := 0
 	for _, id := range p.newIDs {
 		if id != "" {
@@ -218,18 +221,28 @@ func (p *FullBackupPlan) KeptProjects() int {
 	return kept
 }
 
-// EachProject decodes every kept book in archive order and calls fn before
-// releasing it. A decoding or callback error stops the import immediately.
+// Close removes the temporary unwrapped file created for an envelope archive.
+// It is safe to call more than once and does nothing for plain JSON files.
+func (p *FullBackupPlan) Close() error {
+	if p == nil || !p.removePath {
+		return nil
+	}
+	p.removePath = false
+	err := os.Remove(p.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// EachProject seeks straight to the indexed projects array, decodes every kept
+// book in archive order and calls fn before releasing it. A decoding or
+// callback error stops the import immediately.
 func (p *FullBackupPlan) EachProject(fn func(Backup) error) error {
 	if p == nil {
 		return fmt.Errorf("全量存档未解析")
 	}
-	if p.envelope != nil {
-		for _, backup := range p.envelope.Projects {
-			if err := fn(backup); err != nil {
-				return err
-			}
-		}
+	if p.projectsOffset < 0 {
 		return nil
 	}
 	file, err := os.Open(p.path)
@@ -237,23 +250,49 @@ func (p *FullBackupPlan) EachProject(fn func(Backup) error) error {
 		return err
 	}
 	defer func() { _ = file.Close() }()
+	if _, err := file.Seek(p.projectsOffset, io.SeekStart); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bufio.NewReaderSize(file, 64<<10))
-	if _, err := decoder.Token(); err != nil {
+	return p.decodeProjects(decoder, fn)
+}
+
+// EachSharedSource streams shared-source documents from the indexed array one
+// at a time so callers do not have to keep every document's content in memory.
+func (p *FullBackupPlan) EachSharedSource(fn func(models.LocalSourceDocument) error) error {
+	if p == nil {
+		return fmt.Errorf("全量存档未解析")
+	}
+	if p.sharedSourcesOffset < 0 {
+		return nil
+	}
+	file, err := os.Open(p.path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Seek(p.sharedSourcesOffset, io.SeekStart); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bufio.NewReaderSize(file, 64<<10))
+	token, err := decoder.Token()
+	if err != nil {
 		return fmt.Errorf("存档内容无法解析：%w", err)
 	}
+	if delim, ok := token.(json.Delim); !ok || delim != '[' {
+		return fmt.Errorf("存档内容无法解析：sharedSources 不是数组")
+	}
 	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
+		var doc models.LocalSourceDocument
+		if err := decoder.Decode(&doc); err != nil {
 			return fmt.Errorf("存档内容无法解析：%w", err)
 		}
-		name, _ := token.(string)
-		if name != "projects" {
-			if err := skipJSONValue(decoder); err != nil {
-				return fmt.Errorf("存档内容无法解析：%w", err)
-			}
-			continue
+		if err := fn(doc); err != nil {
+			return err
 		}
-		return p.decodeProjects(decoder, fn)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return fmt.Errorf("存档内容无法解析：%w", err)
 	}
 	return nil
 }
@@ -303,26 +342,52 @@ func (p *FullBackupPlan) decodeProjects(decoder *json.Decoder, fn func(Backup) e
 	return nil
 }
 
-func scanProjectProbes(decoder *json.Decoder) ([]fullProjectProbe, error) {
+func scanProjectProbes(decoder *json.Decoder) ([]fullProjectProbe, int64, error) {
 	token, err := decoder.Token()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if delim, ok := token.(json.Delim); !ok || delim != '[' {
-		return nil, fmt.Errorf("projects 不是数组")
+		return nil, 0, fmt.Errorf("projects 不是数组")
 	}
+	offset := decoder.InputOffset() - 1
 	probes := make([]fullProjectProbe, 0)
 	for decoder.More() {
 		var probe fullProjectProbe
 		if err := decoder.Decode(&probe); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		probes = append(probes, probe)
 	}
 	if _, err := decoder.Token(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return probes, nil
+	return probes, offset, nil
+}
+
+func scanSharedSources(decoder *json.Decoder) (int, int64, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return 0, 0, err
+	}
+	if token == nil {
+		return 0, -1, nil
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '[' {
+		return 0, 0, fmt.Errorf("sharedSources 不是数组")
+	}
+	offset := decoder.InputOffset() - 1
+	count := 0
+	for decoder.More() {
+		if err := skipJSONValue(decoder); err != nil {
+			return 0, 0, err
+		}
+		count++
+	}
+	if _, err := decoder.Token(); err != nil {
+		return 0, 0, err
+	}
+	return count, offset, nil
 }
 
 func skipJSONValue(decoder *json.Decoder) error {
