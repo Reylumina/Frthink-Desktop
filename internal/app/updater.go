@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,8 +29,11 @@ const (
 	githubWebReleasesLatest = "https://github.com/" + githubRepo + "/releases/latest"
 	githubReleaseDownload   = "https://github.com/" + githubRepo + "/releases/download/"
 	setupAssetName          = "FrthinkSetup.exe"
-	updateProbeTimeout      = 8 * time.Second
+	updateProbeTimeout      = 6 * time.Second
 	updateDownloadTimeout   = 10 * time.Minute
+	updateHeaderTimeout     = 6 * time.Second
+	updateStallTimeout      = 12 * time.Second
+	updateProgressInterval  = time.Second / 10
 	updateMaxReleaseBytes   = 1 << 20
 	updateMaxSetupBytes     = 512 << 20
 )
@@ -176,11 +180,26 @@ type updateUIState struct {
 	backend    updateBackend
 }
 
+func newUpdateHTTPClient() *http.Client {
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: updateHeaderTimeout,
+		IdleConnTimeout:       30 * time.Second,
+	}
+	return &http.Client{Transport: transport}
+}
+
 func (a *App) updater() updateBackend {
 	if a.update.backend != nil {
 		return a.update.backend
 	}
-	a.update.backend = &releaseUpdateBackend{client: &http.Client{Timeout: updateDownloadTimeout}}
+	a.update.backend = &releaseUpdateBackend{client: newUpdateHTTPClient()}
 	return a.update.backend
 }
 
@@ -206,13 +225,29 @@ func (r *githubRelease) setupAsset() (string, int64) {
 }
 
 func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string) (*githubRelease, error) {
-	release, apiErr := fetchReleaseFromAPI(ctx, client)
+	// Run the GitHub API probe and the parallel tag redirect race together so
+	// a rate-limited or blocked API never delays fallback by a full timeout.
+	raceCtx, cancelRace := context.WithCancel(ctx)
+	defer cancelRace()
+
+	type tagResult struct {
+		tag string
+		err error
+	}
+	tagCh := make(chan tagResult, 1)
+	go func() {
+		tag, err := fetchLatestReleaseTag(raceCtx, client, mirror)
+		tagCh <- tagResult{tag: tag, err: err}
+	}()
+
+	release, apiErr := fetchReleaseFromAPI(raceCtx, client)
 	if apiErr == nil || errors.Is(apiErr, errNoUpdatePublished) {
+		cancelRace()
 		return release, apiErr
 	}
-	tag, tagErr := fetchLatestReleaseTag(ctx, client, mirror)
-	if tagErr == nil && tag != "" {
-		return &githubRelease{TagName: tag}, nil
+	res := <-tagCh
+	if res.err == nil && res.tag != "" {
+		return &githubRelease{TagName: res.tag}, nil
 	}
 	return nil, apiErr
 }
@@ -248,17 +283,53 @@ func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*githubRelea
 }
 
 func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror string) (string, error) {
-	var lastErr error
-	for _, item := range orderedCandidates(mirror, githubWebReleasesLatest) {
-		tag, err := fetchReleaseTagOnce(ctx, client, item.url)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if tag != "" {
+	candidates := orderedCandidates(mirror, githubWebReleasesLatest)
+	if len(candidates) == 0 {
+		return "", errors.New("没有可用的更新通道")
+	}
+	// If the author configured a custom mirror, honor it before racing fallbacks.
+	if strings.TrimSpace(mirror) != "" {
+		if tag, err := fetchReleaseTagOnce(ctx, client, candidates[0].url); err == nil && tag != "" {
 			return tag, nil
 		}
-		lastErr = errors.New("更新地址未返回版本信息")
+		candidates = candidates[1:]
+		if len(candidates) == 0 {
+			return "", errors.New("更新地址未返回版本信息")
+		}
+	}
+
+	raceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type outcome struct {
+		tag string
+		err error
+	}
+	results := make(chan outcome, len(candidates))
+	var wg sync.WaitGroup
+	for _, item := range candidates {
+		wg.Go(func() {
+			tag, err := fetchReleaseTagOnce(raceCtx, client, item.url)
+			if err == nil && tag == "" {
+				err = errors.New("更新地址未返回版本信息")
+			}
+			results <- outcome{tag: tag, err: err}
+		})
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	var lastErr error
+	for res := range results {
+		if res.err == nil && res.tag != "" {
+			cancel()
+			return res.tag, nil
+		}
+		if res.err != nil {
+			lastErr = res.err
+		}
 	}
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的更新通道")
@@ -374,16 +445,45 @@ func applyMirrorPrefix(prefix, rawURL string) string {
 }
 
 func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawURL string, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+	if knownSize > updateMaxSetupBytes {
+		return "", fmt.Errorf("更新安装程序超过大小上限")
+	}
+	dlCtx, cancelDL := context.WithTimeout(ctx, updateDownloadTimeout)
+	defer cancelDL()
+
+	candidates := orderedCandidates(mirror, rawURL)
 	var lastErr error
-	for _, item := range orderedCandidates(mirror, rawURL) {
-		path, err := downloadSetupFile(ctx, client, item.url, knownSize, progress)
+
+	// Honor an explicit custom mirror first; fall through to parallel racing if it fails.
+	if strings.TrimSpace(mirror) != "" && len(candidates) > 0 {
+		path, err := downloadSetupFile(dlCtx, client, candidates[0].url, knownSize, progress)
 		if err == nil {
 			return path, nil
 		}
 		lastErr = err
-		if ctx.Err() != nil {
+		if dlCtx.Err() != nil {
+			return "", lastErr
+		}
+		candidates = candidates[1:]
+	}
+
+	remaining := candidates
+	for len(remaining) > 0 && dlCtx.Err() == nil {
+		winnerIdx, resp, cancelWinner, err := openFastestSetupResponse(dlCtx, client, remaining)
+		if err != nil {
+			lastErr = err
 			break
 		}
+		path, err := streamSetupResponse(dlCtx, resp, cancelWinner, knownSize, progress)
+		if err == nil {
+			return path, nil
+		}
+		lastErr = err
+		// Drop the failed/stalled channel and race the remaining channels.
+		next := make([]mirrorCandidate, 0, len(remaining)-1)
+		next = append(next, remaining[:winnerIdx]...)
+		next = append(next, remaining[winnerIdx+1:]...)
+		remaining = next
 	}
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的更新通道")
@@ -391,26 +491,127 @@ func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawU
 	return "", lastErr
 }
 
+// openFastestSetupResponse races direct GitHub and mirror candidates until the
+// first healthy 2xx response arrives, then cancels all slower attempts.
+func openFastestSetupResponse(ctx context.Context, client *http.Client, candidates []mirrorCandidate) (int, *http.Response, context.CancelFunc, error) {
+	type opened struct {
+		index  int
+		resp   *http.Response
+		cancel context.CancelFunc
+		err    error
+	}
+
+	results := make(chan opened, len(candidates))
+	cancels := make([]context.CancelFunc, len(candidates))
+	for i, item := range candidates {
+		reqCtx, reqCancel := context.WithCancel(ctx)
+		cancels[i] = reqCancel
+		go func(idx int, targetURL string, c context.Context, cancel context.CancelFunc) {
+			headerTimer := time.AfterFunc(updateHeaderTimeout, cancel)
+			req, err := http.NewRequestWithContext(c, http.MethodGet, targetURL, nil)
+			if err != nil {
+				headerTimer.Stop()
+				cancel()
+				results <- opened{index: idx, err: err}
+				return
+			}
+			req.Header.Set("User-Agent", "frthink-updater")
+			resp, err := client.Do(req)
+			headerTimer.Stop()
+			if err != nil {
+				cancel()
+				results <- opened{index: idx, err: err}
+				return
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				_ = resp.Body.Close()
+				cancel()
+				results <- opened{index: idx, err: &updateHTTPStatusError{code: resp.StatusCode}}
+				return
+			}
+			if resp.ContentLength > updateMaxSetupBytes {
+				_ = resp.Body.Close()
+				cancel()
+				results <- opened{index: idx, err: fmt.Errorf("更新安装程序超过大小上限")}
+				return
+			}
+			results <- opened{index: idx, resp: resp, cancel: cancel}
+		}(i, item.url, reqCtx, reqCancel)
+	}
+
+	var lastErr error
+	pending := len(candidates)
+	for pending > 0 {
+		res := <-results
+		pending--
+		if res.err == nil && res.resp != nil {
+			for i, cancel := range cancels {
+				if i != res.index {
+					cancel()
+				}
+			}
+			go func(left int) {
+				for range left {
+					extra := <-results
+					if extra.resp != nil {
+						_ = extra.resp.Body.Close()
+					}
+					if extra.cancel != nil {
+						extra.cancel()
+					}
+				}
+			}(pending)
+			return res.index, res.resp, res.cancel, nil
+		}
+		if res.err != nil {
+			lastErr = res.err
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("没有可用的更新通道")
+	}
+	return -1, nil, nil, lastErr
+}
+
 func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress func(downloaded, total int64)) (string, error) {
 	if knownSize > updateMaxSetupBytes {
 		return "", fmt.Errorf("更新安装程序超过大小上限")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	reqCtx, cancel := context.WithCancel(ctx)
+	headerTimer := time.AfterFunc(updateHeaderTimeout, cancel)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
+		headerTimer.Stop()
+		cancel()
 		return "", err
 	}
 	req.Header.Set("User-Agent", "frthink-updater")
 	resp, err := client.Do(req)
+	headerTimer.Stop()
 	if err != nil {
+		cancel()
 		return "", err
 	}
-	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_ = resp.Body.Close()
+		cancel()
 		return "", &updateHTTPStatusError{code: resp.StatusCode}
 	}
 	if resp.ContentLength > updateMaxSetupBytes {
+		_ = resp.Body.Close()
+		cancel()
 		return "", fmt.Errorf("更新安装程序超过大小上限")
 	}
+	return streamSetupResponse(ctx, resp, cancel, knownSize, progress)
+}
+
+func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+	defer func() {
+		_ = resp.Body.Close()
+		if cancel != nil {
+			cancel()
+		}
+	}()
 	file, err := os.CreateTemp("", "FrthinkSetup-*.exe")
 	if err != nil {
 		return "", err
@@ -430,12 +631,21 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	if progress != nil {
 		progress(0, total)
 	}
+	stallTimer := time.AfterFunc(updateStallTimeout, func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	defer stallTimer.Stop()
+
 	limited := io.LimitReader(resp.Body, updateMaxSetupBytes+1)
 	buf := make([]byte, 32<<10)
-	var downloaded, lastReported int64
+	var downloaded int64
+	lastReport := time.Now()
 	for {
 		n, readErr := limited.Read(buf)
 		if n > 0 {
+			stallTimer.Reset(updateStallTimeout)
 			downloaded += int64(n)
 			if downloaded > updateMaxSetupBytes {
 				return "", fmt.Errorf("更新安装程序超过大小上限")
@@ -443,15 +653,19 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 			if _, err := file.Write(buf[:n]); err != nil {
 				return "", err
 			}
-			if progress != nil && (downloaded-lastReported >= 256<<10 || downloaded == total) {
+			now := time.Now()
+			if progress != nil && (now.Sub(lastReport) >= updateProgressInterval || (total > 0 && downloaded == total)) {
 				progress(downloaded, total)
-				lastReported = downloaded
+				lastReport = now
 			}
 		}
 		if readErr == io.EOF {
 			break
 		}
 		if readErr != nil {
+			if parentCtx.Err() == nil && errors.Is(readErr, context.Canceled) {
+				return "", errors.New("下载通道长时间无响应")
+			}
 			return "", readErr
 		}
 	}
@@ -685,7 +899,11 @@ func (a *App) updateStatusText() string {
 	case updateStageDownloading:
 		if a.update.total > 0 {
 			pct := int(a.update.downloaded * 100 / a.update.total)
-			return fmt.Sprintf("正在下载更新（%d%%）…", pct)
+			return fmt.Sprintf("正在下载更新（%d%% · %.1f / %.1f MB）…",
+				pct, float64(a.update.downloaded)/(1<<20), float64(a.update.total)/(1<<20))
+		}
+		if a.update.downloaded > 0 {
+			return fmt.Sprintf("正在下载更新（%.1f MB）…", float64(a.update.downloaded)/(1<<20))
 		}
 		return "正在下载更新…"
 	case updateStageReady:

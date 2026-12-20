@@ -285,3 +285,36 @@ func TestSettingsAboutUpdateNoReleaseAndUnsupportedAreNotErrors(t *testing.T) {
 		t.Fatalf("expected up-to-date message, got %q", tt.Texts())
 	}
 }
+
+func TestDownloadSetupInstallRacesMirrorsAndSkipsHangingMirror(t *testing.T) {
+	oldMirrors := defaultGitHubMirrors
+	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
+
+	hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer hanging.Close()
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "4")
+		_, _ = w.Write([]byte("fast"))
+	}))
+	defer fast.Close()
+	defaultGitHubMirrors = []string{hanging.URL + "/?u={url}", fast.URL + "/?u={url}"}
+
+	start := time.Now()
+	path, err := downloadSetupInstall(context.Background(), fast.Client(), "", fast.URL+"/direct", 4, func(int64, int64) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("parallel race took %v, expected immediate fast mirror", elapsed)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "fast" {
+		t.Fatalf("downloaded %q, want fast", data)
+	}
+}
