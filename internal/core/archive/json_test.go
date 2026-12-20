@@ -6,18 +6,26 @@ import (
 	"testing"
 )
 
-func TestProjectJSONExportIsReadable(t *testing.T) {
+func TestProjectJSONExportMatchesAndroidFormat(t *testing.T) {
 	project, payload, universe := sampleProject(t)
 	payload.SharedSourceIDs = []string{"shared-1"}
 	data, err := ExportProjectJSON(project, payload, universe, "原文", nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "gzip") || strings.Contains(string(data), "base64") {
-		t.Fatalf("JSON export still carries an archive envelope: %s", data[:80])
+	var env Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Format != ProjectFormat || env.Version != EnvelopeVersion || env.Compression != CompressionName || env.Payload == "" {
+		t.Fatalf("unexpected wrapper = %+v", env)
+	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var doc Payload
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := json.Unmarshal(plain, &doc); err != nil {
 		t.Fatal(err)
 	}
 	if len(doc.Projects) != 1 || doc.Projects[0].Title != project.Title {
@@ -28,7 +36,7 @@ func TestProjectJSONExportIsReadable(t *testing.T) {
 	}
 }
 
-func TestFullJSONExportIsReadable(t *testing.T) {
+func TestFullJSONExportMatchesAndroidFormat(t *testing.T) {
 	project, payload, universe := sampleProject(t)
 	data, err := ExportFullJSON(
 		map[string]any{"ownerID": "owner-1"},
@@ -41,8 +49,19 @@ func TestFullJSONExportIsReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var env Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Format != FullFormat || env.Version != EnvelopeVersion || env.Compression != CompressionName || env.Payload == "" {
+		t.Fatalf("unexpected wrapper = %+v", env)
+	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := json.Unmarshal(plain, &doc); err != nil {
 		t.Fatal(err)
 	}
 	if doc["activeProjectId"] != project.ID {

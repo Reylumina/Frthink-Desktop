@@ -185,7 +185,11 @@ func TestFullBackupEnvelopeAndBranchRemapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	envBytes := wrapTestEnvelope(t, FullFormat, data)
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envBytes := wrapTestEnvelope(t, "chapleap-full-backup", plain)
 	full, err := ParseFull(envBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -314,8 +318,8 @@ func TestPlanFullImportFallsBackToEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "full.frthink")
-	if err := os.WriteFile(path, wrapTestEnvelope(t, FullFormat, data), 0o600); err != nil {
+	path := filepath.Join(t.TempDir(), "full.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := PlanFullImport(path)

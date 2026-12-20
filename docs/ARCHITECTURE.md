@@ -157,19 +157,21 @@ estimator.
 
 ## Archive format
 
-Single-book backups (`Frthink-<title>-YYYYMMDD-HHmm.json`) use readable JSON
-via `ExportProjectJSON` / `Parse` / `ReadFile`. Full backups add `settings`,
-`activeProjectId`, `corpusLibrary`, `projectDeletionTombstones`, and
-`sharedSources`.
+Single-book backups (`Frthink-<title>-YYYYMMDD-HHmm.json`) and full backups
+stream Android `v0.8.236`-compatible `gzip+base64` JSON (`writing-workspace-backup`
+/ `frthink-full-backup`, `version = 1`) via `ExportProjectJSON` and
+`WriteFullJSON`. Full backups add `settings`, `activeProjectId`,
+`corpusLibrary`, `projectDeletionTombstones`, and `sharedSources`.
 
-Full backups use JSON and stream on both export (`WriteFullJSON`) and import
-(`PlanFullImport`, `FullBackupPlan.EachProject`, `EachSharedSource`). Compressed
-`gzip+base64` JSON backups (`version = 1`, `*-backup` formats) are detected
-key-order-independently and unwrapped via streaming `base64.NewDecoder` →
-`gzip.NewReader` → temporary file. Imports merge deletion tombstones and
-timestamps transactionally, page large imported manuscripts (`> 2 * BodyPageSize`),
-and roll back touched files (`body.pages/`, `shared-sources/*.bin`, settings)
-via streaming `io.Copy` and `WriteFileAtomic` on failure.
+On import (`ReadFile`, `Parse`, `PlanFullImport`, `FullBackupPlan.EachProject`,
+`EachSharedSource`), compressed `gzip+base64` JSON backups (`*-backup` formats
+including `chapleap-full-backup`) are detected key-order-independently and
+unwrapped via streaming `base64.NewDecoder` → `gzip.NewReader` → temporary
+file, while uncompressed JSON backups remain readable. Imports merge deletion
+tombstones and timestamps transactionally, page large imported manuscripts
+(`> 2 * BodyPageSize`), and roll back touched files (`body.pages/`,
+`shared-sources/*.bin`, settings) via streaming `io.Copy` and `WriteFileAtomic`
+on failure.
 
 ## Shelf, branches, corpus, and shared universe
 

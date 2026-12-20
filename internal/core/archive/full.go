@@ -59,12 +59,18 @@ type FullBackupStream struct {
 	SharedSourceAt    func(index int) (models.LocalSourceDocument, error)
 }
 
-// WriteFullJSON streams a readable full backup document to w. Tombstones
-// travel with the archive so a restore on another device does not resurrect
-// books that were permanently deleted after the archive's books were last
-// edited.
+// WriteFullJSON streams an Android-compatible gzip+base64 full backup JSON
+// document to w. Tombstones travel with the archive so a restore on another
+// device does not resurrect books that were permanently deleted after the
+// archive's books were last edited.
 func WriteFullJSON(w io.Writer, stream FullBackupStream) error {
 	now := models.Now().UnixMilli()
+	return writeCompressedJSON(w, FullFormat, now, func(inner io.Writer) error {
+		return writeFullInnerJSON(inner, stream, now)
+	})
+}
+
+func writeFullInnerJSON(w io.Writer, stream FullBackupStream, now int64) error {
 	rawSettings, err := json.Marshal(stream.Settings)
 	if err != nil {
 		return err

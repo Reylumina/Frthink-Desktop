@@ -12,6 +12,32 @@ import (
 	"strings"
 )
 
+// writeCompressedJSON streams an Android-compatible gzip+base64 JSON backup
+// wrapper directly to w without buffering the inner JSON in memory.
+func writeCompressedJSON(w io.Writer, format string, now int64, writeInner func(io.Writer) error) error {
+	header := fmt.Sprintf(`{"format":%q,"version":%d,"compression":%q,"createdAt":%d,"payload":"`,
+		format, EnvelopeVersion, CompressionName, now)
+	if _, err := io.WriteString(w, header); err != nil {
+		return err
+	}
+	b64 := base64.NewEncoder(base64.StdEncoding, w)
+	gz := gzip.NewWriter(b64)
+	if err := writeInner(gz); err != nil {
+		_ = gz.Close()
+		_ = b64.Close()
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		_ = b64.Close()
+		return err
+	}
+	if err := b64.Close(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "\"}\n")
+	return err
+}
+
 func validateEnvelope(env Envelope) error {
 	if env.Version != EnvelopeVersion {
 		return fmt.Errorf("不支持的存档版本：%d", env.Version)

@@ -79,21 +79,25 @@ func TestExportWritesReadableJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var doc Payload
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := json.Unmarshal(plain, &doc); err != nil {
 		t.Fatal(err)
 	}
 	if doc.FormatVersion != PayloadVersion || len(doc.Projects) != 1 {
 		t.Fatalf("document = %+v", doc)
 	}
-	if !strings.Contains(string(data), "authoritativeBody") {
-		t.Fatalf("payload lost the body key: %s", data)
+	if !strings.Contains(string(plain), "authoritativeBody") {
+		t.Fatalf("payload lost the body key: %s", plain)
 	}
-	if !strings.Contains(string(data), `"content": "共享设定"`) {
-		t.Fatalf("universe entry lost the Android content key: %s", data)
+	if !strings.Contains(string(plain), `"content": "共享设定"`) {
+		t.Fatalf("universe entry lost the Android content key: %s", plain)
 	}
-	if !strings.Contains(string(data), `"index": 0`) || !strings.Contains(string(data), `"text": "你好。"`) {
-		t.Fatalf("translation lost the Android index/text keys: %s", data)
+	if !strings.Contains(string(plain), `"index": 0`) || !strings.Contains(string(plain), `"text": "你好。"`) {
+		t.Fatalf("translation lost the Android index/text keys: %s", plain)
 	}
 }
 
@@ -168,7 +172,11 @@ func TestParseRejectsBrokenJSON(t *testing.T) {
 func TestFrthinkEnvelopeRoundTripAndErrors(t *testing.T) {
 	project, payload, universe := sampleProject(t)
 	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")
-	plain, err := ExportProjectJSON(project, payload, universe, "Hello.", []models.TranslationSegment{translation}, nil, nil)
+	exported, err := ExportProjectJSON(project, payload, universe, "Hello.", []models.TranslationSegment{translation}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := unwrapEnvelope(exported)
 	if err != nil {
 		t.Fatal(err)
 	}

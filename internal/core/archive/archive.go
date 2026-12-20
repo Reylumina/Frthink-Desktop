@@ -7,6 +7,7 @@
 package archive
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
@@ -93,14 +94,23 @@ func buildProjectPayload(item ExportProject, now int64) Payload {
 	}
 }
 
-// ExportProjectJSON writes one book as a readable JSON document.
+// ExportProjectJSON writes one book as an Android-compatible gzip+base64 JSON
+// backup document.
 func ExportProjectJSON(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph json.RawMessage) ([]byte, error) {
 	now := models.Now().UnixMilli()
 	inner := buildProjectPayload(ExportProject{
 		Project: project, Payload: payload, Universe: universe,
 		Source: source, Translations: translations, Narrative: narrativeWorkspace, StoryGraph: storyGraph,
 	}, now)
-	return json.MarshalIndent(inner, "", "  ")
+	var out bytes.Buffer
+	if err := writeCompressedJSON(&out, ProjectFormat, now, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(inner)
+	}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // ReadFile parses and validates a JSON backup file.
