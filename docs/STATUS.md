@@ -15,8 +15,8 @@ Snapshot: 2026 年 12 月 20 日, `v0.5.56` (`main`). Release history lives in
   tests passed with 0 races.
 - **Windows release build** (`pwsh -NoProfile -File scripts/build-installer.ps1`):
   - `dist/windows-amd64/Frthink.exe`: `20,749,824` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `22,155,264` bytes (SHA-256
-    `362431fe3e6c9d98c0efcf3b46a62968436f96614bdfe63fb82bd2fba94f8cb9`)
+  - `dist/windows-amd64/FrthinkSetup.exe`: `22,154,752` bytes (SHA-256
+    `8c57bc2c7d6cd6a02dc10627c0f634a07a2281054234a4ade4ba2a4120640e85`)
 - **Key benchmarks** (`go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)

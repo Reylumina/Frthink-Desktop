@@ -163,6 +163,8 @@ func (a *App) characterIngestRow(c *ui.Context, p palette) {
 	})
 }
 
+const minCharacterIngestTokens = 4096
+
 // characterIngestRequest builds the single-shot tool call request for
 // character card extraction. Thinking is disabled so reasoning models do not
 // burn the token budget or conflict with forced tool_choice.
@@ -171,7 +173,7 @@ func characterIngestRequest(model, content string, providerMaxTokens int) llm.Re
 	request.Stream = false
 	request.Tools = []models.LLMToolDefinition{prompts.CreateCharacterCardTool}
 	request.ToolChoiceName = prompts.CreateCharacterCardTool.Name
-	request.MaxTokens = max(providerMaxTokens, minCompletionTokens)
+	request.MaxTokens = max(providerMaxTokens, minCharacterIngestTokens)
 	thinking := false
 	request.Thinking = &thinking
 	request.FailOnLength = true

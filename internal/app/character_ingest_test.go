@@ -162,7 +162,7 @@ func TestCharacterIngestRequestDisablesThinkingAndUsesProviderBudget(t *testing.
 	}
 
 	small := characterIngestRequest("deepseek-flash", "林渊是剑修。", 512)
-	if small.MaxTokens != minCompletionTokens {
-		t.Fatalf("small MaxTokens = %d, want %d", small.MaxTokens, minCompletionTokens)
+	if small.MaxTokens != minCharacterIngestTokens {
+		t.Fatalf("small MaxTokens = %d, want %d", small.MaxTokens, minCharacterIngestTokens)
 	}
 }

@@ -192,7 +192,7 @@ on failure.
 ## Character ingest
 
 The reply menu calls `create_character_card` through `CompleteToolCall` via
-`characterIngestRequest` (thinking disabled, `max(provider.MaxTokens, 2048)`,
+`characterIngestRequest` (thinking disabled, `max(provider.MaxTokens, 4096)`,
 `FailOnLength: true`). `characterCardFromToolCall` decodes snake_case arguments
 into a `CharacterCard`, `mergeCharacterCard` updates matching characters in
 place, unknown fields become custom entries, and `a.ingestTask` (`bgTask`)
