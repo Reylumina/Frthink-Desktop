@@ -9,6 +9,24 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
+## [Unreleased]
+
+### Added
+
+- **Shared Window Title Bar**: The app and Windows setup program render the same 40 DIP `kit.WindowTitleBar` with custom minimize, maximize/restore and close controls outside the Tab order; native window buttons are hidden through `HideWindowButtons`.
+- **Installer Shortcuts and Launch**: The setup wizard creates Desktop and Start Menu `.lnk` shortcuts with the install directory as working directory, removes both during uninstall, and starts the installed app synchronously before closing; a launch failure keeps the wizard open with retry and close actions. The wizard window is compacted to `720×440` DIP (minimum `640×440`) with the shared title bar and neutral palette.
+
+### Changed
+
+- **Memory and Storage**: Reader pages before the live window are indexed virtually with a six-page text LRU; full backups stream through `WriteFullJSON` and import book by book through `PlanFullImport` / `FullBackupPlan.EachProject`; shared-source text moves to per-document `shared-sources/*.bin` files; project covers move to encrypted `cover.b64`; large files decrypt and encrypt in place (`OpenInPlace`, `SealInPlace`), and streaming deltas coalesce once per frame or checkpoint. Legacy inline shared-source libraries and inline covers migrate on first read without data loss.
+- **Retention and Allocation**: Request snapshots drop cleared entries and trim on project open; the draft journal keeps one pending snapshot and skips stale or superseded writes; cover bitmaps decode scaled into a bounded 24-entry / 24 MiB LRU; PC Core sources are capped at 200 entries and 64 MiB and cleared on stop; world refresh and distillation plan chunks without a whole-book rune copy; translated reader paragraphs, cover hues and per-book caches clear on switch.
+- **Documentation**: README and project docs describe the shared title bar, compact setup window, split shared-source storage, external covers, streaming full backup and reader virtualization; outdated claims and comments are removed.
+
+### Fixed
+
+- **Shared Title Bar Alignment**: Title-bar glyphs share a 10×10 DIP optical box with a 1.35 DIP stroke and draw at the exact button center.
+- **Installer Shortcut and Launch Reliability**: Shortcut folders resolve through Windows Known Folders, and launch happens before the setup process closes.
+
 ## [0.5.55] 2026 年 12 月 19 日
 
 ### Added

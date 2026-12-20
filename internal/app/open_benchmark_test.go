@@ -9,10 +9,9 @@ import (
 	"frthink/internal/core/store"
 )
 
-// BenchmarkOpenProject measures how long the shelf freezes when a book is opened,
-// because loadProject still reads the payload, the body, the source and the
-// narrative on the UI thread. The number is the argument for moving those reads
-// to a goroutine, so it is recorded rather than guessed.
+// BenchmarkOpenProject measures the synchronous store work needed to open a book:
+// payload, body window, draft journal, source and translations. Headless tests
+// run that work inline; a real window owns it on a goroutine.
 func BenchmarkOpenProject(b *testing.B) {
 	st, err := store.New(b.TempDir(), nil)
 	if err != nil {

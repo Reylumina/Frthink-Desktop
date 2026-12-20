@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/design"
 )
 
 func (a *App) ensureSessionForRoute() {
@@ -55,6 +56,7 @@ func (a *App) RefreshProjects() {
 	}
 	a.projects = projects
 	a.rebuildBranchCounts()
+	a.clearCoverCache()
 }
 
 // rebuildBranchCounts indexes non-trashed books by branch root, so shelf rows
@@ -72,6 +74,32 @@ func (a *App) rebuildBranchCounts() {
 		counts[root]++
 	}
 	a.branchCounts = counts
+	a.rebuildProjectHues()
+}
+
+// rebuildProjectHues settles every cover hue once per shelf change instead of
+// sorting the project list again for each card on every frame.
+func (a *App) rebuildProjectHues() {
+	ids := make([]string, 0, len(a.projects))
+	for _, project := range a.projects {
+		ids = append(ids, project.ID)
+	}
+	hues := make(map[string]float64, len(ids))
+	for _, id := range ids {
+		hues[id] = design.CoverHue(id, ids)
+	}
+	a.projectHues = hues
+}
+
+func (a *App) projectHue(id string) float64 {
+	if hue, ok := a.projectHues[id]; ok {
+		return hue
+	}
+	a.rebuildProjectHues()
+	if hue, ok := a.projectHues[id]; ok {
+		return hue
+	}
+	return design.CoverHue(id, nil)
 }
 
 // NewProject creates a book and opens it.
@@ -265,11 +293,29 @@ func (a *App) resetProjectTransient(project models.Project) {
 	a.rewriteOpen = false
 	a.clearConfirmDialog()
 	a.cancelProjectBackgroundWork()
+	if a.session == nil || a.session.Project.ID != project.ID {
+		a.clearProjectViewCaches()
+	}
 	if a.session != nil && a.session.Project.ID != project.ID {
 		a.session.stopSaveTimer()
 		a.session.Stop(a)
-		a.session.cancelTranslation()
+		a.session.cancelTranslation(a)
 	}
+}
+
+// clearProjectViewCaches releases per-book UI state that would otherwise keep
+// prompt disclosures, a rules snapshot and draft strings alive after the book
+// is switched or closed.
+func (a *App) clearProjectViewCaches() {
+	a.chatThinkingOpen = nil
+	a.chatReplyOpen = nil
+	a.rulesCacheLoaded = false
+	a.rulesCacheID = ""
+	a.rulesCacheWorld = models.WorldBook{}
+	a.rulesLoadedFor = ""
+	a.rulesEditing = false
+	a.rulesDraft = ""
+	a.rulesNotice = ""
 }
 
 // projectSnapshot is everything one open reads from the store, kept together so the
@@ -305,6 +351,7 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 		snapshot.failed = fmt.Errorf("打开书项目失败：%w", err)
 		return snapshot
 	}
+	trimRequestSnapshots(&payload)
 	snapshot.payload = payload
 	snapshot.window, snapshot.bodyError = openBodyWindow(st, project, &snapshot.payload)
 	if journal, jErr := st.LoadDraftJournal(project.ID); jErr == nil && len(journal.Deltas) > 0 && journal.BaseVersion == project.Revision {
@@ -360,6 +407,7 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 		a.Toast("检测到未保存草稿，但与当前正文窗口不一致，已跳过恢复")
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
+	a.session.readerStore = a.store
 	a.updateWindowTitle()
 	a.session.BodyError = snapshot.bodyError
 	if snapshot.window != nil {
@@ -396,6 +444,8 @@ func (a *App) CloseProject() {
 		a.session.StopTranslation(a)
 	}
 	a.session = nil
+	a.exitChatSelection()
+	a.clearProjectViewCaches()
 	a.switchPage("/library")
 	a.updateWindowTitle()
 }

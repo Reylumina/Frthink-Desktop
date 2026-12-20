@@ -1,6 +1,5 @@
-// Tests reach a workspace through the sidebar's book switcher, because the rail no longer
-// carries a full-width create button. Keeping the path in one helper means a future change
-// to where the action lives is one edit rather than fifty.
+// Tests reach a workspace through the sidebar's book switcher helper, keeping the action
+// path in one place when its location changes.
 package app
 
 import (

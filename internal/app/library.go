@@ -350,14 +350,12 @@ func (a *App) bookCover(c *ui.Context, project models.Project, width, height flo
 	if width < 64 {
 		radius = RadiusTight
 	}
-	if project.CoverImagePayload != nil {
-		if source := a.coverImage(*project.CoverImagePayload); source != nil {
-			ui.Image(c, source).Size(width, height).Fit(ui.Cover).Radius(radius)
-			return
-		}
+	if source := a.projectCoverSource(project); source != nil {
+		ui.Image(c, source).Size(width, height).Fit(ui.Cover).Radius(radius)
+		return
 	}
 	p := deskPalette(c.Theme())
-	top, bottom, ink, edge := design.CoverStyle(p, design.CoverHue(project.ID, a.projectIDs()))
+	top, bottom, ink, edge := design.CoverStyle(p, a.projectHue(project.ID))
 	cover := ui.Box(c).Width(width).Height(height).Radius(radius).
 		LinearGradient(ui.LinearGradient{
 			Angle: 155,
@@ -397,12 +395,4 @@ func (a *App) bookCover(c *ui.Context, project models.Project, width, height flo
 				FontWeight(600).TextColor(ink).TextAlign(ui.Center).MaxLines(3).FillWidth()
 		})
 	})
-}
-
-func (a *App) projectIDs() []string {
-	ids := make([]string, 0, len(a.projects))
-	for _, project := range a.projects {
-		ids = append(ids, project.ID)
-	}
-	return ids
 }

@@ -13,10 +13,8 @@ import (
 )
 
 // saveSnapshot is one save's input, captured on the UI thread. Everything after
-// the capture is a pure write over the store, so it can run anywhere. The
-// translation source, the narrative workspace and the story graph are encoded
-// here too: JSON encoding is cheap, while encrypting and writing are not, and
-// encoding on this side keeps the goroutine off state the frames mutate.
+// the capture is a pure write over the store, so it can run anywhere without
+// racing the frame state or the editor buffers.
 type saveSnapshot struct {
 	ProjectID string
 	Payload   models.ProjectPayload
@@ -31,6 +29,7 @@ type saveSnapshot struct {
 }
 
 func (s *Session) takeSnapshot() saveSnapshot {
+	s.flushStreamBuffers()
 	snap := saveSnapshot{
 		ProjectID:     s.Project.ID,
 		Payload:       cloneProjectPayload(s.Payload),
@@ -45,7 +44,7 @@ func (s *Session) takeSnapshot() saveSnapshot {
 	if s.BodyWindow != nil {
 		window := *s.BodyWindow
 		snap.Window = &window
-		snap.Chapters = s.windowChapters()
+		snap.Chapters = models.ScanChapters(snap.Text)
 		return snap
 	}
 	snap.Payload.Manuscript = snap.Text

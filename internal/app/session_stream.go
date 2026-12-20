@@ -14,20 +14,84 @@ func (s *Session) appendContent(messageID, text string) {
 	if text == "" {
 		return
 	}
-	if i := s.messageIndex(messageID); i >= 0 {
-		message := &s.Payload.Messages[i]
-		message.SetContent(message.Content() + text)
+	i := s.messageIndex(messageID)
+	if i < 0 {
+		return
 	}
+	message := &s.Payload.Messages[i]
+	variant := message.SelectedVariant
+	if variant < 0 || variant >= len(message.Variants) {
+		variant = 0
+	}
+	if !s.Streaming {
+		s.flushStreamBuffers()
+		message.SetContent(message.Content() + text)
+		return
+	}
+	if s.streamContentSet && (s.streamContentMsg != messageID || s.streamContentVar != variant) {
+		s.flushStreamBuffers()
+	}
+	s.streamContentMsg = messageID
+	s.streamContentVar = variant
+	s.streamContentSet = true
+	s.streamContentBuf = append(s.streamContentBuf, text...)
 }
 
 func (s *Session) appendReasoning(messageID, text string) {
 	if text == "" {
 		return
 	}
-	if i := s.messageIndex(messageID); i >= 0 {
-		message := &s.Payload.Messages[i]
-		message.SetReasoning(message.Reasoning()+text, message.SelectedVariant)
+	i := s.messageIndex(messageID)
+	if i < 0 {
+		return
 	}
+	message := &s.Payload.Messages[i]
+	variant := message.SelectedVariant
+	if !s.Streaming {
+		s.flushStreamBuffers()
+		message.SetReasoning(message.Reasoning()+text, variant)
+		return
+	}
+	if s.streamReasonSet && (s.streamReasonMsg != messageID || s.streamReasonVar != variant) {
+		s.flushStreamBuffers()
+	}
+	s.streamReasonMsg = messageID
+	s.streamReasonVar = variant
+	s.streamReasonSet = true
+	s.streamReasonBuf = append(s.streamReasonBuf, text...)
+}
+
+// flushStreamBuffers folds the bytes buffered since the previous frame into
+// the target chat variants once. Streaming deltas often arrive several per
+// frame; concatenating on every delta made a long reply copy its whole prefix
+// quadratically.
+func (s *Session) flushStreamBuffers() {
+	if s.streamContentSet {
+		if i := s.messageIndex(s.streamContentMsg); i >= 0 && len(s.streamContentBuf) > 0 {
+			message := &s.Payload.Messages[i]
+			if s.streamContentVar >= 0 && s.streamContentVar < len(message.Variants) {
+				message.Variants[s.streamContentVar] += string(s.streamContentBuf)
+			}
+		}
+		s.streamContentBuf = s.streamContentBuf[:0]
+		s.streamContentSet = false
+		s.streamContentMsg = ""
+	}
+	if s.streamReasonSet {
+		if i := s.messageIndex(s.streamReasonMsg); i >= 0 && len(s.streamReasonBuf) > 0 {
+			message := &s.Payload.Messages[i]
+			message.SetReasoning(message.Reasoning()+string(s.streamReasonBuf), s.streamReasonVar)
+		}
+		s.streamReasonBuf = s.streamReasonBuf[:0]
+		s.streamReasonSet = false
+		s.streamReasonMsg = ""
+	}
+}
+
+func (s *Session) dropStreamBuffers() {
+	s.flushStreamBuffers()
+	s.streamContentBuf = nil
+	s.streamReasonBuf = nil
 }
 
 // generationCheckpointInterval is how often a running generation is written to
@@ -47,14 +111,20 @@ func (s *Session) checkpointDuringGeneration(a *App) {
 	if !s.lastCheckpoint.IsZero() && now.Sub(s.lastCheckpoint) < generationCheckpointInterval {
 		return
 	}
+	if s.saving || s.savePending {
+		return
+	}
 	s.lastCheckpoint = now
+	s.flushStreamBuffers()
 	s.SaveAsync(a)
 }
 
 func (s *Session) finishStream(a *App, messageID, model string) {
+	s.flushStreamBuffers()
 	// If Stop() already finalized this message as interrupted, ignore any
 	// trailing completion callback so the interrupted marker is preserved.
 	if !s.Streaming && s.isInterrupted(messageID) {
+		s.dropStreamBuffers()
 		return
 	}
 	// A stopped or non-streaming turn reaches here without an EventFinished.
@@ -84,6 +154,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	s.StreamingMessageID = ""
 	s.StreamCancel = nil
 	s.Payload.GeneratingMessageID = nil
+	s.dropStreamBuffers()
 	if s.AgentTask.Visible {
 		s.AgentTask.Status = "completed"
 		s.AgentTask.Phase = "已完成"
@@ -127,6 +198,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 }
 
 func (s *Session) failStream(a *App, messageID string, err error) {
+	s.flushStreamBuffers()
 	if !s.generation.Started.IsZero() {
 		s.finishGenerationStats(llm.UsageDetail{})
 	}
@@ -144,6 +216,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 	s.StreamingMessageID = ""
 	s.StreamCancel = nil
 	s.Payload.GeneratingMessageID = nil
+	s.dropStreamBuffers()
 	if s.AgentTask.Visible {
 		s.AgentTask.Status = "failed"
 		s.AgentTask.Phase = "已失败"
@@ -178,7 +251,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 }
 
 func (s *Session) messageIndex(id string) int {
-	for i := range s.Payload.Messages {
+	for i := range slices.Backward(s.Payload.Messages) {
 		if s.Payload.Messages[i].ID == id {
 			return i
 		}
@@ -265,11 +338,13 @@ func (s *Session) dropEmptyAssistantVariant(messageID string) {
 // reply is dropped rather than reported as an empty-response error, because the
 // author asked to stop.
 func (s *Session) interruptStream(a *App, messageID string) {
+	s.flushStreamBuffers()
 	s.Streaming = false
 	s.StreamingMessageID = ""
 	s.StreamCancel = nil
 	s.StreamStopped = false
 	s.Payload.GeneratingMessageID = nil
+	s.dropStreamBuffers()
 	index := s.messageIndex(messageID)
 	switch {
 	case index < 0:

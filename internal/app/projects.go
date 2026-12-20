@@ -91,7 +91,13 @@ func (a *App) CreateBranch(project models.Project) {
 	order := maxOrder + 1
 	branch := models.NewProject(project.Title + " · 分支 " + strconv.Itoa(order))
 	branch.Synopsis = project.Synopsis
-	branch.CoverImagePayload = project.CoverImagePayload
+	if project.CoverImagePayload != nil {
+		branch.CoverImagePayload = project.CoverImagePayload
+	} else if project.CoverImageExternal {
+		if cover, coverErr := a.store.LoadProjectCover(project.ID); coverErr == nil && cover != "" {
+			branch.CoverImagePayload = &cover
+		}
+	}
 	branch.BranchRootID = root
 	branch.BranchOrder = order
 	zero := 0

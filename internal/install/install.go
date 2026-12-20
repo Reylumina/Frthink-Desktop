@@ -18,18 +18,19 @@ type Value struct {
 	DWORD bool
 }
 
-// Shortcut describes the Start menu entry.
+// Shortcut describes a Desktop or Start menu entry.
 type Shortcut struct {
 	Path        string
 	Target      string
 	Arguments   string
 	Description string
 	Icon        string
+	WorkingDir  string
 }
 
 // Host is everything the installer needs from the machine. The Windows
-// implementation shells out to the OS where a syscall would need COM or the
-// registry API; tests substitute a recorder.
+// implementation writes shortcuts through WScript.Shell and registry values
+// through advapi32; tests substitute a recorder.
 type Host interface {
 	MkdirAll(path string) error
 	WriteFile(path string, data []byte) error
@@ -56,7 +57,9 @@ type Options struct {
 	// %APPDATA%\Microsoft\Windows\Start Menu\Programs. The caller resolves
 	// it, so this package stays free of environment lookups.
 	StartMenuDir string
-	// CreateShortcut adds the Start menu entry when set.
+	// DesktopDir is the current user's Desktop folder. Empty skips that entry.
+	DesktopDir string
+	// CreateShortcut adds the Desktop and Start menu entries when set.
 	CreateShortcut bool
 	// UninstallKey is the registry key below HKCU, relative to
 	// Software\Microsoft\Windows\CurrentVersion\Uninstall.
@@ -84,7 +87,7 @@ func PhaseLabel(p Phase) string {
 	case PhaseWrite:
 		return "写入程序文件"
 	case PhaseShortcut:
-		return "创建开始菜单快捷方式"
+		return "创建快捷方式"
 	case PhaseRegister:
 		return "登记卸载信息"
 	case PhaseDone:
@@ -157,15 +160,11 @@ func Install(ctx context.Context, opt Options, host Host) <-chan Progress {
 		}
 
 		if opt.CreateShortcut {
-			shortcut := Shortcut{
-				Path:        filepath.Join(opt.StartMenuDir, opt.AppName+".lnk"),
-				Target:      exePath,
-				Description: opt.AppName,
-				Icon:        exePath,
-			}
-			if err := host.CreateShortcut(shortcut); err != nil {
-				fail(PhaseShortcut, fmt.Errorf("创建快捷方式失败：%w", err))
-				return
+			for _, shortcut := range shortcutSpecs(opt, exePath) {
+				if err := host.CreateShortcut(shortcut); err != nil {
+					fail(PhaseShortcut, fmt.Errorf("创建快捷方式失败：%w", err))
+					return
+				}
 			}
 		}
 		if !report(PhaseShortcut, 0.75) {
@@ -195,10 +194,30 @@ func validate(opt Options) error {
 		return fmt.Errorf("安装包缺少程序名")
 	case len(opt.Payload) == 0:
 		return fmt.Errorf("安装包不完整：没有可安装的程序")
-	case opt.CreateShortcut && strings.TrimSpace(opt.StartMenuDir) == "":
-		return fmt.Errorf("没有可用的开始菜单目录")
+	case opt.CreateShortcut && strings.TrimSpace(opt.StartMenuDir) == "" && strings.TrimSpace(opt.DesktopDir) == "":
+		return fmt.Errorf("没有可用的快捷方式目录")
 	}
 	return nil
+}
+
+func shortcutSpecs(opt Options, exePath string) []Shortcut {
+	name := opt.AppName + ".lnk"
+	dirs := []string{opt.DesktopDir, opt.StartMenuDir}
+	specs := make([]Shortcut, 0, len(dirs))
+	for _, dir := range dirs {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		specs = append(specs, Shortcut{
+			Path:        filepath.Join(dir, name),
+			Target:      exePath,
+			Description: opt.AppName,
+			Icon:        exePath,
+			WorkingDir:  opt.TargetDir,
+		})
+	}
+	return specs
 }
 
 func (o Options) registryKey() string {
@@ -229,7 +248,13 @@ func uninstallScript(opt Options) string {
 	lines := []string{
 		"@echo off",
 		"reg delete \"" + opt.registryKey() + "\" /f >nul 2>nul",
-		"rmdir /s /q \"" + opt.TargetDir + "\"",
 	}
+	for _, dir := range []string{opt.DesktopDir, opt.StartMenuDir} {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		lines = append(lines, "del /f /q \""+filepath.Join(dir, opt.AppName+".lnk")+"\" >nul 2>nul")
+	}
+	lines = append(lines, "rmdir /s /q \""+opt.TargetDir+"\"")
 	return strings.Join(lines, "\r\n") + "\r\n"
 }

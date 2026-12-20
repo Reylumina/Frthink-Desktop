@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -132,7 +131,6 @@ func (a *App) universeIndexHead(c *ui.Context) moduleHead {
 	}
 	return moduleHead{Title: "宇宙资料", Hint: hint, State: state, Actions: func() {
 		// One compact trigger keeps the index header inside a 286 DIP pane.
-		// Three capsule buttons used to run past the card's right edge.
 		anchor := quietButton(c, "新建资料")
 		if anchor.Clicked() {
 			a.universeCreateOpen = !a.universeCreateOpen
@@ -239,9 +237,9 @@ func (a *App) sharedSourceList(c *ui.Context) {
 func (a *App) sharedSourceRow(c *ui.Context, doc *models.LocalSourceDocument) {
 	detail, warning := "", false
 	if a.session != nil && !slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID) {
-		detail, warning = "本书未引用 · "+formatCount(utf8.RuneCountInString(doc.Content))+" 字", false
+		detail, warning = "本书未引用 · "+formatCount(a.sharedSourceRuneCount(doc))+" 字", false
 	} else {
-		detail = preview(doc.Content, 70)
+		detail = a.sharedSourcePreviewText(doc)
 	}
 	row := libraryRow(c, libraryEntry{
 		Label:    doc.Name,

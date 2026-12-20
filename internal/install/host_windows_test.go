@@ -20,7 +20,10 @@ func TestOSHostCreatesAReadableShortcut(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "Frthink Desktop.lnk")
-	spec := Shortcut{Path: link, Target: target, Description: "Frthink Desktop", Icon: target}
+	spec := Shortcut{
+		Path: link, Target: target, Description: "Frthink Desktop", Icon: target,
+		WorkingDir: dir,
+	}
 
 	if err := (OSHost{}).CreateShortcut(spec); err != nil {
 		t.Skipf("this machine cannot create shortcuts: %v", err)
@@ -37,6 +40,14 @@ func TestOSHostCreatesAReadableShortcut(t *testing.T) {
 	got := strings.TrimSpace(string(out))
 	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(target)) {
 		t.Fatalf("target = %q, want %q", got, target)
+	}
+	script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + psQuote(link) + "); $s.WorkingDirectory"
+	out, err = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("reading the shortcut working directory failed: %v: %s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); !strings.EqualFold(filepath.Clean(got), filepath.Clean(dir)) {
+		t.Fatalf("working directory = %q, want %q", got, dir)
 	}
 }
 
@@ -93,5 +104,9 @@ func TestDefaultsResolveToTheUserProfile(t *testing.T) {
 	}
 	if got := StartMenuPrograms(); !strings.HasPrefix(got, appData) {
 		t.Fatalf("start menu = %q, want below %q", got, appData)
+	}
+	desktop := DesktopDir()
+	if desktop == "" || !filepath.IsAbs(desktop) {
+		t.Fatalf("desktop = %q, want an absolute known-folder path", desktop)
 	}
 }

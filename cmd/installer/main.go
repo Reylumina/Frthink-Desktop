@@ -1,6 +1,6 @@
 // Command installer is the setup program for Frthink. It ships the
-// application binary inside itself and installs it per user, with a Start menu
-// entry and an uninstall entry, so the release no longer depends on a
+// application binary inside itself and installs it per user, with Desktop and
+// Start menu shortcuts and an uninstall entry, so releases do not need a
 // platform-drawn installer wizard.
 package main
 
@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"embed"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -19,8 +20,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/assets"
+	"frthink/internal/design"
 	"frthink/internal/install"
 	"frthink/internal/installer"
+	"frthink/internal/kit"
 	"frthink/internal/version"
 )
 
@@ -31,10 +35,10 @@ const (
 	exeName    = version.Executable
 )
 
-// payloadFS carries the program. The release script copies the built
-// executable to payload/app.exe before compiling this command; a checkout
-// without it still builds, and the window then reports that the setup package
-// is incomplete instead of installing nothing.
+// payloadFS carries the program. The build script compresses the built
+// executable into payload/app.exe.gz before compiling this command; a checkout
+// without a payload still builds, and the window then reports that the setup
+// package is incomplete instead of installing nothing.
 //
 //go:embed all:payload
 var payloadFS embed.FS
@@ -84,18 +88,31 @@ func showWizard(wizard *installer.Installer) {
 	mygo.App.SetName(appName + " 安装程序")
 	mygo.App.SetVersion(appVersion)
 	mygo.App.WhenReady(func() {
+		lightShell := design.Light().Shell
+		darkShell := design.Dark().Shell
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           appName + " 安装程序",
-			Width:           720,
-			Height:          560,
-			MinWidth:        640,
-			MinHeight:       480,
-			BackgroundColor: "light-dark(#FBF9F4, #1B1815)",
-			Content:         ui.View(wizard.View),
+			Title:             appName + " 安装程序",
+			Width:             installer.WindowWidth,
+			Height:            installer.WindowHeight,
+			MinWidth:          installer.MinWindowWidth,
+			MinHeight:         installer.MinWindowHeight,
+			TitleBarStyle:     mygo.TitleBarHidden,
+			TitleBarHeight:    int(kit.WindowTitleBarHeight),
+			HideWindowButtons: true,
+			BackgroundColor: fmt.Sprintf("light-dark(#%02X%02X%02X, #%02X%02X%02X)",
+				lightShell.R, lightShell.G, lightShell.B, darkShell.R, darkShell.G, darkShell.B),
+			Content: ui.View(wizard.View),
 		})
+		wizard.Minimize = win.Minimize
+		wizard.ToggleMaximize = win.ToggleMaximize
+		wizard.IsMaximized = win.IsMaximized
 		wizard.Update = win.Update
-		wizard.Close = func() {
-			win.Close()
+		wizard.Close = win.Close
+		if icon, err := ui.DecodeBitmapScaled(assets.IconPNG, 256); err == nil {
+			wizard.Icon = icon
+		}
+		if err := win.SetIcon(assets.IconPNG); err != nil {
+			log.Print(err)
 		}
 		win.OnClose(func(*mygo.CloseEvent) { mygo.App.Quit() })
 	})

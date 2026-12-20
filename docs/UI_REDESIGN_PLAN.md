@@ -1,8 +1,8 @@
 # Frthink Desktop UI 重绘计划（UI Redesign Plan）
 
-> 状态说明：本文件是 2026 年 12 月 6 日的历史重绘计划，不是当前实现说明。字号、圆角、动效数值、文件位置和控件名称均已被后续版本取代，当前实现以 `docs/STATUS.md`、`docs/DESIGN.md` 和代码为准。
+> 状态说明：本文件是 2026 年 12 月 6 日的历史重绘计划，不是当前实现说明。文中的行号、字号、圆角、动效数值、文件清单和控件名称都是当时的历史基线，不代表当前实现；当前实现以 `README.md`、`docs/STATUS.md`、`docs/DESIGN.md`、`docs/ARCHITECTURE.md` 和代码为准。
 
-> 基于现有代码全量扫描和 [UI_DESIGN_REFERENCES.md](file:///c:/Projects/Frthink-Desktop/docs/UI_DESIGN_REFERENCES.md) 工程基线，面向 MyGo (`v0.11.2`) 原生 `ui` 体系制定。**原则：不引入 WebView，不改动兼容线（JSON Wire Tag / Prompt 原文 / `.frthink` / AES-256-GCM 加密），全部交互和业务状态100% 保留。**
+> 基于 2026 年 12 月 6 日代码全量扫描和 [UI_DESIGN_REFERENCES.md](UI_DESIGN_REFERENCES.md) 工程基线，面向 MyGo (`v0.11.2`) 原生 `ui` 体系制定。**原则：不引入 WebView，不改动兼容线（JSON Wire Tag / Prompt 原文 / `.frthink` / AES-256-GCM 加密），全部交互和业务状态100% 保留。**
 
 ---
 

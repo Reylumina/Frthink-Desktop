@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	maxStoredSources = 200
-	maxStoredJobs    = 200
+	maxStoredSources     = 200
+	maxStoredSourceBytes = 64 << 20
+	maxStoredJobs        = 200
 )
 
 func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
@@ -66,17 +67,33 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 			State:     "ready",
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
-		s.sources[id] = storedSource{meta: meta, text: req.Text, sha: sha}
-		s.sourceOrder = append(s.sourceOrder, id)
-		for len(s.sources) > maxStoredSources && len(s.sourceOrder) > 0 {
-			oldest := s.sourceOrder[0]
-			s.sourceOrder = s.sourceOrder[1:]
-			delete(s.sources, oldest)
-		}
+		s.addSourceLocked(storedSource{meta: meta, text: req.Text, sha: sha})
 		s.mu.Unlock()
 		writeJSON(w, http.StatusCreated, meta)
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
+	}
+}
+
+func (s *Server) addSourceLocked(src storedSource) {
+	s.sources[src.meta.ID] = src
+	s.sourceOrder = append(s.sourceOrder, src.meta.ID)
+	s.sourceBytes += len(src.text)
+	budget := s.sourceByteBudget
+	if budget <= 0 {
+		budget = maxStoredSourceBytes
+	}
+	for len(s.sources) > maxStoredSources ||
+		(s.sourceBytes > budget && len(s.sources) > 1) {
+		if len(s.sourceOrder) == 0 {
+			break
+		}
+		oldest := s.sourceOrder[0]
+		s.sourceOrder = s.sourceOrder[1:]
+		if existing, ok := s.sources[oldest]; ok {
+			s.sourceBytes -= len(existing.text)
+			delete(s.sources, oldest)
+		}
 	}
 }
 

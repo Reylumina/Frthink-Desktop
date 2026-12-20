@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
@@ -78,8 +79,17 @@ func (p *worldProse) UnmarshalJSON(data []byte) error {
 }
 
 type worldChunk struct {
-	text       string
-	start, end int
+	start, end         int
+	byteStart, byteEnd int
+}
+
+// textFrom slices the source by byte offsets, so a planned chunk shares the
+// manuscript's storage instead of copying every chunk up front.
+func (c worldChunk) textFrom(source string) string {
+	if c.byteStart < 0 || c.byteEnd > len(source) || c.byteStart > c.byteEnd {
+		return ""
+	}
+	return source[c.byteStart:c.byteEnd]
 }
 
 // startWorldRefresh sends the manuscript to the active provider in overlapping
@@ -93,17 +103,6 @@ func (a *App) startWorldRefresh(s *Session) {
 	if !ok {
 		return
 	}
-	manuscript, err := s.FullManuscript(a)
-	if err != nil {
-		a.Toast("正文读取失败：" + err.Error())
-		return
-	}
-	if strings.TrimSpace(manuscript) == "" {
-		a.Toast("当前正文为空，无法刷新人物卡。")
-		return
-	}
-	runes := []rune(manuscript)
-	sourceHash := fmt.Sprintf("%x", sha256.Sum256([]byte(manuscript)))
 	world := s.Payload.World
 	baseline := snapshotWorldRefreshBaseline(world)
 	world.Characters = append([]models.CharacterCard(nil), world.Characters...)
@@ -111,23 +110,6 @@ func (a *App) startWorldRefresh(s *Session) {
 	world.CompletedAnalysisSegments = append([]int(nil), world.CompletedAnalysisSegments...)
 	for i := range world.Characters {
 		world.Characters[i].Aliases = append([]string(nil), world.Characters[i].Aliases...)
-	}
-	if world.AnalysisSourceHash != sourceHash {
-		world.AnalysisSegments = []models.CharacterAnalysisSegment{}
-		world.CompletedAnalysisSegments = []int{}
-		world.AnalysisSegmentCount = 0
-		world.AnalysisMergedCards = []models.CharacterCard{}
-		world.AnalysisMergedDraft = nil
-		world.AnalysisWorldRefreshComplete = false
-		world.RefreshedUpTo = 0
-	}
-	start := 0
-	if world.AnalysisSourceHash == sourceHash && world.RefreshedUpTo > 0 && world.RefreshedUpTo <= len(runes) {
-		start = world.RefreshedUpTo
-	}
-	if start >= len(runes) {
-		a.Toast("当前正文已完成世界刷新。")
-		return
 	}
 	model := strings.TrimSpace(a.settings.SummaryModel)
 	if model == "" {
@@ -139,11 +121,14 @@ func (a *App) startWorldRefresh(s *Session) {
 		a.Toast("世界刷新无法开始：" + err.Error())
 		return
 	}
-	chunks := worldRefreshChunks(runes, start, chunkRunes, overlapRunes)
-	if len(chunks) == 0 {
-		a.Toast("当前正文已完成世界刷新。")
-		return
+	editorSnapshot := s.Editor.Snapshot()
+	var window *BodyWindow
+	if s.BodyWindow != nil {
+		copied := *s.BodyWindow
+		window = &copied
 	}
+	st := a.store
+	projectID := s.Project.ID
 
 	a.worldRefreshing = true
 	a.worldRefreshRun++
@@ -161,7 +146,55 @@ func (a *App) startWorldRefresh(s *Session) {
 	a.worldRefreshStop = stop
 
 	go func() {
+		defer stop()
 		started := time.Now()
+		finishEarly := func(message string) {
+			a.runOnUI(func() {
+				if a.session != s || a.worldRefreshRun != run {
+					return
+				}
+				a.worldRefreshing = false
+				a.worldRefreshStop = nil
+				a.worldRefresh = ""
+				a.Invalidate()
+				if message != "" {
+					a.Toast(message)
+				}
+			})
+		}
+		manuscript, err := manuscriptFromEditorSnapshot(st, projectID, editorSnapshot, window)
+		if err != nil {
+			finishEarly("正文读取失败：" + err.Error())
+			return
+		}
+		if strings.TrimSpace(manuscript) == "" {
+			finishEarly("当前正文为空，无法刷新人物卡。")
+			return
+		}
+		totalRunes := utf8.RuneCountInString(manuscript)
+		sourceHash := fmt.Sprintf("%x", sha256.Sum256([]byte(manuscript)))
+		if world.AnalysisSourceHash != sourceHash {
+			world.AnalysisSegments = []models.CharacterAnalysisSegment{}
+			world.CompletedAnalysisSegments = []int{}
+			world.AnalysisSegmentCount = 0
+			world.AnalysisMergedCards = []models.CharacterCard{}
+			world.AnalysisMergedDraft = nil
+			world.AnalysisWorldRefreshComplete = false
+			world.RefreshedUpTo = 0
+		}
+		start := 0
+		if world.AnalysisSourceHash == sourceHash && world.RefreshedUpTo > 0 && world.RefreshedUpTo <= totalRunes {
+			start = world.RefreshedUpTo
+		}
+		if start >= totalRunes {
+			finishEarly("当前正文已完成世界刷新。")
+			return
+		}
+		chunks := worldRefreshChunks(manuscript, start, chunkRunes, overlapRunes)
+		if len(chunks) == 0 {
+			finishEarly("当前正文已完成世界刷新。")
+			return
+		}
 		added, updated := 0, 0
 		processed := 0
 		var failure error
@@ -180,7 +213,7 @@ func (a *App) startWorldRefresh(s *Session) {
 			})
 			segment := &prompts.Segment{Index: i + 1, Total: len(chunks), Start: chunk.start + 1, End: chunk.end}
 			request.Messages = prompts.WorldRefreshMessages(
-				world.Characters, world.StyleTemplate, chunk.text,
+				world.Characters, world.StyleTemplate, chunk.textFrom(manuscript),
 				len(world.Characters) > 0, false, segment, "",
 				worldBuildInstruction,
 			)
@@ -210,8 +243,8 @@ func (a *App) startWorldRefresh(s *Session) {
 			})
 			world.CompletedAnalysisSegments = appendUnique(world.CompletedAnalysisSegments, segmentIndex)
 			world.AnalysisSegmentCount = len(world.AnalysisSegments)
-			world.AnalysisSourceCodePointCount = len(runes)
-			world.AnalysisWorldRefreshComplete = chunk.end >= len(runes)
+			world.AnalysisSourceCodePointCount = totalRunes
+			world.AnalysisWorldRefreshComplete = chunk.end >= totalRunes
 			world.RefreshedUpTo = chunk.end
 			world.AnalysisSourceHash = sourceHash
 			now := models.Now()
@@ -324,10 +357,11 @@ func (a *App) worldRefreshWindow(model string, characters []models.CharacterCard
 	return size, overlap, nil
 }
 
-// worldRefreshChunks cuts at the last newline in the final quarter of a chunk
-// when possible. The overlap keeps a name or sentence that sits on a boundary
-// intact for the next request.
-func worldRefreshChunks(runes []rune, start, size, overlap int) []worldChunk {
+// worldRefreshChunks plans chunks by code point offset while slicing the
+// source lazily by byte range. Cuts land on the last newline in the final
+// quarter of a chunk when possible, and overlap keeps a name or sentence on a
+// boundary intact for the next request.
+func worldRefreshChunks(text string, start, size, overlap int) []worldChunk {
 	if start < 0 {
 		start = 0
 	}
@@ -340,28 +374,73 @@ func worldRefreshChunks(runes []rune, start, size, overlap int) []worldChunk {
 	if overlap >= size/2 {
 		overlap = size / 4
 	}
+	totalRunes := utf8.RuneCountInString(text)
+	if start >= totalRunes {
+		return nil
+	}
+	posByte := byteOffsetForRuneIndex(text, start)
 	var chunks []worldChunk
-	for pos := start; pos < len(runes); {
-		end := min(pos+size, len(runes))
-		if end < len(runes) {
-			for cut := end; cut > pos+size*3/4; cut-- {
-				if runes[cut-1] == '\n' {
-					end = cut
-					break
-				}
+	for pos := start; pos < totalRunes; {
+		limit := min(pos+size, totalRunes)
+		scanByte := posByte
+		cp := pos
+		quarter := pos + size*3/4
+		lastNewlineByte, lastNewlineCP := -1, -1
+		for cp < limit {
+			r, width := utf8.DecodeRuneInString(text[scanByte:])
+			if r == '\n' && cp >= quarter {
+				lastNewlineByte, lastNewlineCP = scanByte, cp
 			}
+			scanByte += width
+			cp++
 		}
-		chunks = append(chunks, worldChunk{text: string(runes[pos:end]), start: pos, end: end})
-		if end >= len(runes) {
+		end, endByte := cp, scanByte
+		if limit < totalRunes && lastNewlineByte >= 0 {
+			end = lastNewlineCP + 1
+			endByte = lastNewlineByte + 1
+		}
+		chunks = append(chunks, worldChunk{
+			start: pos, end: end, byteStart: posByte, byteEnd: endByte,
+		})
+		if end >= totalRunes {
 			break
 		}
 		next := end - overlap
 		if next <= pos {
 			next = end
 		}
+		posByte = byteOffsetBeforeRune(text, endByte, end-next)
 		pos = next
 	}
 	return chunks
+}
+
+// byteOffsetForRuneIndex converts a code point offset into a byte offset.
+func byteOffsetForRuneIndex(text string, index int) int {
+	if index <= 0 {
+		return 0
+	}
+	offset := 0
+	for range index {
+		if offset >= len(text) {
+			break
+		}
+		_, width := utf8.DecodeRuneInString(text[offset:])
+		offset += width
+	}
+	return offset
+}
+
+// byteOffsetBeforeRune walks back count code points from offset.
+func byteOffsetBeforeRune(text string, offset, count int) int {
+	for range count {
+		if offset <= 0 {
+			break
+		}
+		_, width := utf8.DecodeLastRuneInString(text[:offset])
+		offset -= width
+	}
+	return offset
 }
 
 // parseWorldRefresh accepts the compact object, the characters_list alias and

@@ -27,7 +27,7 @@ func (s *Store) readEncryptedFile(path string) (data []byte, exists bool, err er
 	if s.Cipher == nil {
 		return nil, true, ErrCorrupted
 	}
-	plain, err := s.Cipher.Open(raw)
+	plain, err := s.Cipher.OpenInPlace(raw)
 	if err != nil {
 		return nil, true, ErrCorrupted
 	}

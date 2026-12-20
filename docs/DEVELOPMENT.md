@@ -23,6 +23,16 @@ task lint       # golangci-lint run
 task hooks      # install the lefthook pre-commit hook
 ```
 
+Build the Windows installer locally (it does not create a release or tag):
+
+```powershell
+pwsh -File scripts/build-installer.ps1
+```
+
+The script builds `Frthink.exe`, writes the gzip payload to
+`cmd/installer/payload/app.exe.gz`, and embeds it into
+`dist/windows-amd64/FrthinkSetup.exe`.
+
 The raw commands are still available:
 
 ```sh
@@ -64,6 +74,7 @@ build on `ui.DialogBase`, so a tester can open, click and close them headlessly;
 `internal/kit/dialog_test.go` covers the entrance and `internal/app` covers the
 confirmation flows. Only the native Windows file dialog needs an `HWND`; without
 one the app falls back to the in-window picker.
+`internal/kit/titlebar_test.go` covers the shared app and setup title bar.
 
 ## Adding a provider protocol
 
@@ -82,19 +93,23 @@ sync.
 ## Archive work
 
 The archive rules live in `internal/core/archive`. The desktop
-writes readable JSON, the same document the phone clients write. Before changing a key, read `internal/core/archive/archive.go`,
-the iOS `Archive.swift`/`ArchiveSnapshot.swift`,
-and the archive test. Keep the Android-shaped keys for cross-client reading. Add a
-round-trip assertion for every new field, including variants, summaries, character
-cards and worldbook entries.
+writes readable JSON, the same document the phone clients write. Before
+changing a key, read `internal/core/archive/archive.go`, `full.go` and
+`full_stream.go`, and keep the Android-shaped keys for cross-client reading.
+Add a round-trip assertion for every new field, including variants, summaries,
+character cards and worldbook entries.
 
 A real compatibility check needs an iOS export and an iOS import of a desktop
 export. That cannot run in this repository; mark it unverified until done.
 The translation source and cache travel in the same backup payload as
 `sourceText` and `translations`; round-trip tests in
 `internal/core/archive/archive_test.go` cover both. Full backups add a
-`settings` object and are tested in `internal/core/archive/full_test.go`;
-settings merge tests live in `internal/app/app_test.go`.
+`settings` object: `WriteFullJSON` streams export output, `PlanFullImport` and
+`FullBackupPlan.EachProject` decode one book at a time on import, and
+`ReadFull` / `ParseFull` remain for in-memory callers and `.frthink` envelope
+archives. `full_test.go`, `full_stream_test.go` and
+`internal/app/full_backup_stream_test.go` cover the streaming paths; settings
+merge tests live in `internal/app/app_test.go`.
 
 ## Menus and settings sections
 
@@ -119,22 +134,32 @@ Tests in `internal/core/store/body_test.go` cover UTF-16 boundaries, window
 saves, stale-page removal and prefix preservation.
 
 When changing the writer, remember that `Session.Editor` may hold only the
-tail. Use `Session.FullManuscript(a)` for reader, whole-body prompts, export
-and checks; use the editor directly only for tail-window operations. A missing
-page must set `Session.BodyError` and block saves instead of writing an empty
-payload over the book.
+tail. The reader uses `Session.SyncReader(a)` to maintain its virtual
+paragraph/page index over the prefix pages plus the live tail. Whole-body
+prompts and checks use `Session.FullManuscript(a)`; world refresh and PC Core
+jobs use `manuscriptFromEditorSnapshot` off the UI thread; exports and backups
+use `ensurePayloadBodyIn` or the store readers. Use the editor directly only
+for tail-window operations. A missing page must set `Session.BodyError` and
+block saves instead of writing an empty payload over the book.
 
 ## Local data and reset
 
 `os.UserConfigDir()/Frthink` holds settings and books. To test from a clean
 state without touching the real library, point the app at another directory in
 a test or move the folder aside. Never delete a user's real `payload.json`
-while debugging encryption; use a temp root. A paged book also has
-`body.meta.json` and `body.pages/*.bin`; keep them together.
+while debugging encryption; use a temp root. The root keeps
+`shared-sources.json` beside `shared-sources/*.bin`, and each project directory
+keeps `project.json`, `cover.b64`, `payload.json`, `body.meta.json`,
+`body.pages/*.bin`, `body-locks.json`, `draft-journal.json`, `source.txt` and
+`translations.json` together. Legacy inline covers and shared-source text
+migrate automatically on load; do not remove one side of a split by hand.
 
 ## Style
 
 Code comments explain intent and compatibility constraints, not the mechanics
 of a loop. Prompt strings and JSON tags are compatibility data, not prose to
-edit. UI strings and the README are Chinese; code comments, commit messages,
-`PLAN.md`, `CHANGELOG.md` and `docs/` are English.
+edit. UI strings, `README.md` and `dist/RELEASE-*.md` are Simplified Chinese;
+code comments, commit messages, `PLAN.md`, `CHANGELOG.md` and the engineering
+docs (`ARCHITECTURE.md`, `DESIGN.md`, `DEVELOPMENT.md`, `STATUS.md`) are
+English. `docs/UI_DESIGN_REFERENCES.md` and `docs/UI_REDESIGN_PLAN.md` are
+Chinese historical research and redesign archives.

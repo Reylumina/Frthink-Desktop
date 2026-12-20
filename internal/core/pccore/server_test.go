@@ -252,3 +252,54 @@ func TestConcurrentJobIdempotencyAndConflictIsolation(t *testing.T) {
 		t.Fatalf("expected 404 without /resolve suffix, got %d", badRes.Code)
 	}
 }
+
+func TestPCCoreSourceByteBudgetAndStopClearsMemory(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(st, nil, "test", nil)
+	srv.sourceByteBudget = 12
+	h := srv.Handler()
+	post := func(text string) models.DistillationSource {
+		body, _ := json.Marshal(models.CreateSourceRequest{Title: "s", Text: text})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/distillation/sources", bytes.NewReader(body)))
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create source status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var src models.DistillationSource
+		if err := json.Unmarshal(rec.Body.Bytes(), &src); err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+
+	first := post("12345")
+	second := post("67890")
+	third := post("abcde")
+	if srv.sourceBytes != 10 {
+		t.Fatalf("retained source bytes = %d, want 10", srv.sourceBytes)
+	}
+	if _, ok := srv.sources[first.ID]; ok {
+		t.Fatal("oldest source survived the byte budget")
+	}
+	if _, ok := srv.sources[second.ID]; !ok {
+		t.Fatal("second source was evicted before the oldest")
+	}
+	if _, ok := srv.sources[third.ID]; !ok {
+		t.Fatal("newest source was not retained")
+	}
+
+	srv.mu.Lock()
+	srv.patches[third.ID] = models.VerifiedPatch{SourceID: third.ID}
+	srv.conflicts[third.ID] = map[string]models.ConflictCase{"c": {ConflictID: "c"}}
+	srv.mu.Unlock()
+	srv.Stop()
+	srv.mu.RLock()
+	defer srv.mu.RUnlock()
+	if len(srv.sources) != 0 || srv.sourceBytes != 0 || len(srv.patches) != 0 || len(srv.conflicts) != 0 {
+		t.Fatalf("Stop retained sources=%d bytes=%d patches=%d conflicts=%d",
+			len(srv.sources), srv.sourceBytes, len(srv.patches), len(srv.conflicts))
+	}
+}

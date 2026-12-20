@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// OSHost is the real machine. Shortcuts and registry values go through the
-// standard Windows tools rather than COM or the registry API: both commands are
-// present on every supported Windows version, they report a failure through
-// their exit status, and the quoting stays in one place.
+// OSHost is the real machine. Shortcuts are written through WScript.Shell from
+// a hidden PowerShell process; registry values go through the Win32 advapi32
+// calls in registry_windows.go, while uninstall.cmd removes the uninstall key
+// with reg.exe.
 type OSHost struct{}
 
 // MkdirAll creates the program's directory.
@@ -40,6 +40,7 @@ func (OSHost) CreateShortcut(spec Shortcut) error {
 		"$link = $shell.CreateShortcut(" + psQuote(spec.Path) + ")",
 		"$link.TargetPath = " + psQuote(spec.Target),
 		"$link.Arguments = " + psQuote(spec.Arguments),
+		"$link.WorkingDirectory = " + psQuote(spec.WorkingDir),
 		"$link.Description = " + psQuote(spec.Description),
 		"$link.IconLocation = " + psQuote(spec.Icon),
 		"$link.Save()",
@@ -86,9 +87,27 @@ func readRememberedDir(appName string) string {
 
 // StartMenuPrograms is the current user's Start menu folder.
 func StartMenuPrograms() string {
+	if dir := windowsStartMenuPrograms(); dir != "" {
+		return dir
+	}
 	base := os.Getenv("APPDATA")
 	if base == "" {
 		return ""
 	}
 	return filepath.Join(base, "Microsoft", "Windows", "Start Menu", "Programs")
+}
+
+// DesktopDir is the current user's Desktop folder.
+func DesktopDir() string {
+	if dir := windowsDesktopDir(); dir != "" {
+		return dir
+	}
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, "Desktop")
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -66,4 +67,18 @@ func BenchmarkShelfFrameManyBooks(b *testing.B) {
 
 func BenchmarkWriterFrame(b *testing.B) {
 	benchmarkFrame(b, func(id string) string { return "/write/" + id })
+}
+
+// A twelve-megabyte manuscript is planned as byte ranges; chunk text is sliced
+// lazily instead of copying every chunk up front.
+func BenchmarkWorldRefreshChunksLargeBook(b *testing.B) {
+	text := strings.Repeat("雨落在某城的铁皮屋顶上。\n", 500_000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		chunks := worldRefreshChunks(text, 0, 100_000, 1250)
+		if len(chunks) == 0 || len(chunks[0].textFrom(text)) == 0 {
+			b.Fatal("empty chunk plan")
+		}
+	}
 }

@@ -1,13 +1,19 @@
 package app
 
 import (
+	"bytes"
 	"encoding/base64"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
 )
 
 // pngBytes writes a tiny valid PNG, so the decode half of the cover import is
@@ -71,4 +77,137 @@ func TestCoverImportLandsOnTheUIThread(t *testing.T) {
 	a.bookCoverPayload = ""
 	a.applyBookCover(writeTempFile(t, "cover.png", pngBytes(t)))
 	waitFor(t, "the cover", func() bool { return a.bookCoverPayload != "" })
+}
+
+func encodedCover(t *testing.T, width, height int) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	fill := color.RGBA{R: 120, G: 90, B: 200, A: 255}
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = fill.R, fill.G, fill.B, fill.A
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func TestCoverImageDecodesAtDisplayScaleAndReusesCache(t *testing.T) {
+	a := newTestApp(t)
+	raw := encodedCover(t, 1200, 800)
+	source := a.coverImage(raw)
+	if source == nil {
+		t.Fatal("large cover did not decode")
+	}
+	width, height := ui.ImageSize(source)
+	if width > maxCoverDisplaySide || height > maxCoverDisplaySide || width <= 0 || height <= 0 {
+		t.Fatalf("cover decoded at %.0fx%.0f, want side <= %d", width, height, maxCoverDisplaySide)
+	}
+	if again := a.coverImage(raw); again != source {
+		t.Fatal("cover cache missed on the same payload")
+	}
+	if len(a.coverCache) != 1 {
+		t.Fatalf("cache has %d entries after one cover", len(a.coverCache))
+	}
+}
+
+func TestCoverCacheRespectsByteAndEntryBudgets(t *testing.T) {
+	a := newTestApp(t)
+	for _, key := range []string{"old-1", "old-2"} {
+		a.coverCache[key] = coverCacheEntry{bytes: maxCoverCacheBytes / 2}
+		a.coverOrder = append(a.coverOrder, key)
+		a.coverBytes += maxCoverCacheBytes / 2
+	}
+	raw := encodedCover(t, 8, 8)
+	if a.coverImage(raw) == nil {
+		t.Fatal("cover did not decode")
+	}
+	if a.coverBytes > maxCoverCacheBytes {
+		t.Fatalf("cache bytes = %d, budget = %d", a.coverBytes, maxCoverCacheBytes)
+	}
+	if len(a.coverCache) != 2 {
+		t.Fatalf("byte budget should evict one entry, left %d", len(a.coverCache))
+	}
+	if _, ok := a.coverCache["old-1"]; ok {
+		t.Fatal("oldest entry was not evicted for the byte budget")
+	}
+
+	a.coverCache = map[string]coverCacheEntry{}
+	a.coverOrder = nil
+	a.coverBytes = 0
+	for i := range maxCoverCacheEntries {
+		key := "limit-" + string(rune('a'+i))
+		a.coverCache[key] = coverCacheEntry{bytes: 1}
+		a.coverOrder = append(a.coverOrder, key)
+		a.coverBytes++
+	}
+	if a.coverImage(encodedCover(t, 8, 8)) == nil {
+		t.Fatal("cover did not decode at the entry limit")
+	}
+	if len(a.coverCache) != maxCoverCacheEntries {
+		t.Fatalf("entry budget kept %d covers", len(a.coverCache))
+	}
+}
+
+func TestCoverCacheInvalidationDropsKey(t *testing.T) {
+	a := newTestApp(t)
+	raw := encodedCover(t, 32, 32)
+	if a.coverImageFor("project:book", raw) == nil {
+		t.Fatal("cover did not decode")
+	}
+	a.invalidateCover("project:book")
+	if len(a.coverCache) != 0 || a.coverBytes != 0 || len(a.coverOrder) != 0 {
+		t.Fatalf("invalidation left cache=%d bytes=%d order=%d", len(a.coverCache), a.coverBytes, len(a.coverOrder))
+	}
+}
+
+func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("封面书")
+	project := a.session.Project
+	a.beginBookInfo(project)
+	a.bookCoverPayload = encodedCover(t, 64, 48)
+	a.saveBookInfo()
+	if a.bookInfoOpen || a.bookCoverPayload != "" {
+		t.Fatalf("dialog left state behind: open=%v payload=%d", a.bookInfoOpen, len(a.bookCoverPayload))
+	}
+	var updated models.Project
+	for _, item := range a.projects {
+		if item.ID == project.ID {
+			updated = item
+		}
+	}
+	if updated.CoverImagePayload != nil || !updated.CoverImageExternal {
+		t.Fatalf("project kept inline cover in memory: %+v", updated)
+	}
+	if a.session.Project.CoverImagePayload != nil || !a.session.Project.CoverImageExternal {
+		t.Fatalf("session kept inline cover: %+v", a.session.Project)
+	}
+	if a.projectCoverSource(updated) == nil {
+		t.Fatal("external cover did not decode from disk")
+	}
+	if _, err := os.Stat(filepath.Join(a.store.ProjectDir(project.ID), "cover.b64")); err != nil {
+		t.Fatalf("external cover file missing: %v", err)
+	}
+	entry, err := readExportProject(a.store, a.settings, updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Project.CoverImagePayload == nil || *entry.Project.CoverImagePayload == "" {
+		t.Fatal("archive export lost the external cover")
+	}
+	a.CreateBranch(updated)
+	var branch models.Project
+	for _, item := range a.projects {
+		if item.ID != project.ID {
+			branch = item
+		}
+	}
+	if branch.ID == "" || !branch.CoverImageExternal {
+		t.Fatalf("branch did not inherit cover: %+v", branch)
+	}
+	if cover, err := a.store.LoadProjectCover(branch.ID); err != nil || cover == "" {
+		t.Fatalf("branch cover file = %q err=%v", cover, err)
+	}
 }

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
@@ -63,13 +62,12 @@ func (a *App) runPCCoreDistillation(
 		return models.VerifiedPatch{}, winErr
 	}
 
-	runes := []rune(sourceText)
-	startRune := utf16OffsetToRuneIndex(runes, startUTF16)
-	chunks := worldRefreshChunks(runes, startRune, chunkRunes, overlapRunes)
+	startRune := runeIndexForUTF16Offset(sourceText, startUTF16)
+	chunks := worldRefreshChunks(sourceText, startRune, chunkRunes, overlapRunes)
 	if len(chunks) == 0 {
 		return models.VerifiedPatch{
 			SchemaVersion: models.DistillationPatchSchemaVersion,
-			Cursor:        models.DistillationCursor{ProcessedUTF16: len(utf16.Encode(runes))},
+			Cursor:        models.DistillationCursor{ProcessedUTF16: models.UTF16Length(sourceText)},
 		}, nil
 	}
 
@@ -95,7 +93,7 @@ func (a *App) runPCCoreDistillation(
 		}
 		segment := &prompts.Segment{Index: i + 1, Total: len(chunks), Start: chunk.start + 1, End: chunk.end}
 		request.Messages = prompts.WorldRefreshMessages(
-			baseChars, baseStyle, chunk.text,
+			baseChars, baseStyle, chunk.textFrom(sourceText),
 			len(baseChars) > 0, false, segment, "",
 			worldBuildInstruction,
 		)
@@ -131,7 +129,7 @@ func (a *App) runPCCoreDistillation(
 		}
 	}
 
-	patch := buildVerifiedPatch(results, baseline, runeIndexToUTF16Offset(runes, processed))
+	patch := buildVerifiedPatch(results, baseline, utf16OffsetForRuneIndex(sourceText, processed))
 	if quoteRatio := computeLocalQuoteRatio(sourceText); quoteRatio > 0 {
 		if patch.Imitation == nil {
 			patch.Imitation = &models.ImitationPatch{}
@@ -156,33 +154,30 @@ func (a *App) startHeavyDistillation(s *Session) {
 	if s == nil || a.worldRefreshing {
 		return
 	}
-	manuscript, err := s.FullManuscript(a)
-	if err != nil {
-		a.Toast("正文读取失败：" + err.Error())
-		return
-	}
-	if strings.TrimSpace(manuscript) == "" {
-		a.Toast("当前正文为空，无法执行重型蒸馏。")
-		return
-	}
-	sum := sha256.Sum256([]byte(manuscript))
-	sourceHash := hex.EncodeToString(sum[:])
-
+	const label = "重型蒸馏"
+	world := s.Payload.World
 	baseline := &models.DistillationBaseline{
 		SourceID:          s.Project.ID,
-		SourceSHA256:      sourceHash,
 		BaselineRevision:  s.Project.Revision,
-		Characters:        append([]models.CharacterCard(nil), s.Payload.World.Characters...),
-		PlotEvents:        append([]models.EventCard(nil), s.Payload.World.Events...),
-		ImitationTemplate: s.Payload.World.StyleTemplate,
+		Characters:        append([]models.CharacterCard(nil), world.Characters...),
+		PlotEvents:        append([]models.EventCard(nil), world.Events...),
+		ImitationTemplate: world.StyleTemplate,
 	}
-	if s.Payload.OnlineDistillationCheckpoint != nil &&
-		s.Payload.OnlineDistillationCheckpoint.SourceHash == sourceHash &&
-		s.Payload.OnlineDistillationCheckpoint.Start > 0 {
-		baseline.Cursor.ProcessedUTF16 = s.Payload.OnlineDistillationCheckpoint.Start
+	var checkpoint models.OnlineDistillationCheckpoint
+	hasCheckpoint := false
+	if saved := s.Payload.OnlineDistillationCheckpoint; saved != nil {
+		checkpoint = *saved
+		hasCheckpoint = true
 	}
+	editorSnapshot := s.Editor.Snapshot()
+	var window *BodyWindow
+	if s.BodyWindow != nil {
+		copied := *s.BodyWindow
+		window = &copied
+	}
+	st := a.store
+	projectID := s.Project.ID
 
-	const label = "重型蒸馏"
 	a.worldRefreshing = true
 	a.worldRefreshRun++
 	run := a.worldRefreshRun
@@ -194,6 +189,38 @@ func (a *App) startHeavyDistillation(s *Session) {
 	runner := a.distillationRunnerForBackend()
 
 	go func() {
+		defer stop()
+		finishEarly := func(message string) {
+			a.runOnUI(func() {
+				if a.session != s || a.worldRefreshRun != run {
+					return
+				}
+				a.worldRefreshing = false
+				a.worldRefreshStop = nil
+				a.worldRefresh = ""
+				a.Invalidate()
+				a.Toast(message)
+			})
+		}
+		manuscript, err := manuscriptFromEditorSnapshot(st, projectID, editorSnapshot, window)
+		if err != nil {
+			finishEarly("正文读取失败：" + err.Error())
+			return
+		}
+		if strings.TrimSpace(manuscript) == "" {
+			finishEarly("当前正文为空，无法执行重型蒸馏。")
+			return
+		}
+		if ctx.Err() != nil {
+			finishEarly("已停止" + label)
+			return
+		}
+		sum := sha256.Sum256([]byte(manuscript))
+		sourceHash := hex.EncodeToString(sum[:])
+		baseline.SourceSHA256 = sourceHash
+		if hasCheckpoint && checkpoint.SourceHash == sourceHash && checkpoint.Start > 0 {
+			baseline.Cursor.ProcessedUTF16 = checkpoint.Start
+		}
 		patch, err := runner(ctx, manuscript, baseline, func(done, total int, stage string) {
 			a.Update(func() {
 				if a.session != s || a.worldRefreshRun != run {

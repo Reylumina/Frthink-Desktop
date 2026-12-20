@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"frthink/internal/core/models"
+	"github.com/egoist/mygo/ui/editor"
+
 	"frthink/internal/core/store"
 )
 
@@ -42,6 +43,24 @@ func (s *Session) FullManuscript(a *App) (string, error) {
 		return "", fmt.Errorf("正文分页与窗口元信息不一致")
 	}
 	return prefix + s.Editor.String(), nil
+}
+
+// manuscriptFromEditorSnapshot joins the unchanged prefix pages with an
+// immutable editor snapshot. Callers can run it off the UI thread without
+// racing edits or copying the editor window on the UI thread.
+func manuscriptFromEditorSnapshot(st *store.Store, projectID string, snapshot editor.Snapshot, window *BodyWindow) (string, error) {
+	tail := snapshot.String()
+	if window == nil {
+		return tail, nil
+	}
+	prefix, err := st.LoadBodyRange(projectID, 0, window.StartPage)
+	if err != nil {
+		return "", err
+	}
+	if utf16Length(prefix) != window.StartUTF16 {
+		return "", fmt.Errorf("正文分页与窗口元信息不一致")
+	}
+	return prefix + tail, nil
 }
 
 // manuscriptOffset is the UTF-16 position of the editor's first character in
@@ -160,8 +179,4 @@ func (w *BodyWindow) pageLengthMatches(index, units int) bool {
 		return units == w.StartUTF16-start
 	}
 	return units == pageSize || units == pageSize-1
-}
-
-func (s *Session) windowChapters() []models.Chapter {
-	return models.ScanChapters(s.Editor.String())
 }

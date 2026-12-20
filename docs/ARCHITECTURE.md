@@ -41,6 +41,11 @@ updates through `App.Update` (`Window.Update`).
   edits. `Session.applySave` checks `Editor.Version()` and
   `SourceEditor.Version()` before `MarkSaved()`, so keystrokes typed during an
   async write stay dirty.
+- Window chrome: `internal/kit/titlebar.go` renders the shared 40 DIP
+  app-drawn title bar for both `main.go` and `cmd/installer`. Both windows hide
+  the native buttons through MyGo's `HideWindowButtons`; the shared bar draws
+  the product mark, title and custom minimize, maximize/restore and close
+  controls (`36×28` DIP, `4` DIP gap) outside the Tab order.
 - Page transitions: the router swaps entries at once (`TransitionNone`). A
   pushed page slides in from the right and a popped page from the left over
   40 DIP with the critically damped `springPage` (350 ms, no bounce); a
@@ -65,11 +70,13 @@ Data lives under `<root>` (`%AppData%\Frthink` on Windows):
 
 ```text
 <root>/settings.json                          settings and provider records (keys in the OS keyring)
-<root>/shared-sources.json                    shared reference library (AES-256-GCM)
+<root>/shared-sources.json                    shared reference index (AES-256-GCM)
+<root>/shared-sources/<hash>.bin              shared reference text per document (AES-256-GCM)
 <root>/deletion_tombstones.json               project deletion tombstones
 <root>/task-diagnostics.json                  diagnostic event ring buffer
 <root>/window-state.json                      remembered window position
 <root>/projects/<id>/project.json             project metadata
+<root>/projects/<id>/cover.b64                cover image payload (AES-256-GCM)
 <root>/projects/<id>/payload.json             payload and source documents (AES-256-GCM)
 <root>/projects/<id>/body.meta.json           manuscript metadata (AES-256-GCM)
 <root>/projects/<id>/body.pages/*.bin         paged manuscript content (AES-256-GCM)
@@ -82,6 +89,9 @@ Data lives under `<root>` (`%AppData%\Frthink` on Windows):
 Writes go through a temporary file, `fsync`, and atomic rename. `LoadPayload`
 and `LoadBodyMeta` distinguish "missing" from "unreadable": a wrong key or a
 damaged file returns `ErrCorrupted` and is never replaced with empty state.
+Large reads and writes use `Cipher.OpenInPlace` and `Cipher.SealInPlace` so the
+decrypted or encrypted bytes reuse the caller's buffer instead of allocating a
+second full-size copy.
 The 32 byte payload key lives in the OS keyring and is mirrored to
 `<root>/.payload-key` (mode `0600`) for recovery across keyring outages.
 `main.go` initializes `store.Store.Cipher` before starting PC Core, so no
@@ -170,9 +180,15 @@ A single book backup is readable JSON:
 ```
 
 A full backup adds `settings`, `activeProjectId`, `corpusLibrary`,
-`projectDeletionTombstones`, and `sharedSources`. Both shapes are written by
-`internal/core/archive` and read back through `Parse` and `ParseFull`. The
-desktop writes readable JSON, the same document the phone clients write.
+`projectDeletionTombstones`, and `sharedSources`. The desktop writes readable
+JSON, the same document the phone clients write. Single-book backups are
+written by `ExportProjectJSON` and parsed by `Parse` or `ReadFile`; full
+backups are written by `WriteFullJSON` and, on the app import path, indexed by
+`PlanFullImport` and decoded one book at a time through
+`FullBackupPlan.EachProject`, so a large library is not held in memory as one
+decoded archive. `ExportFullJSON`, `ReadFull` and `ParseFull` remain for
+in-memory callers and `.frthink` envelope archives, whose payload has to be
+decompressed as one unit.
 
 Export names follow `Frthink-<title>-YYYYMMDD-HHmm.json`. The batch export runs
 the single book export once per project into a chosen folder and appends a
@@ -196,9 +212,18 @@ keeps its text and clears the stale tombstone.
   in `AppSettings`. Universe entries require both the global `Enabled` flag and
   a per-book `EnabledUniverseEntryIDs` entry. Corpus libraries honor global or
   per-book `ProjectID` scope.
-- Shared references live once in `shared-sources.json`. `ProjectPayload` keeps
-  only `SharedSourceIDs`; promoting a local document moves the text into the
-  shared library and replaces the local copy with a reference.
+- Shared references live once in the library: `shared-sources.json` stores the
+  small index (metadata, rune count and preview), while each document's text
+  sits in its own encrypted file under `shared-sources/`. Startup loads only
+  the index; editing, prompt injection and backup load one document on demand.
+  `ProjectPayload` keeps only `SharedSourceIDs`; promoting a local document
+  moves the text into the shared library and replaces the local copy with a
+  reference. Legacy inline `shared-sources.json` libraries migrate on first
+  read.
+- Project covers are externalized from `project.json` into `cover.b64` on
+  save; legacy inline covers migrate when the shelf loads. The shelf decodes
+  the cover on demand into a bounded bitmap LRU instead of retaining base64
+  payloads for every book.
 
 ## Character ingest
 
@@ -243,7 +268,9 @@ the extraction.
 - **Reader** (`internal/app/reader.go`): `models.ScanChapters` and
   `models.SplitParagraphs` build a virtualized `ui.List` indexed by UTF-16
   offset, sharing the index across table of contents jumps and full text
-  search.
+  search. A paged book indexes earlier pages as paragraph offsets and page
+  spans with a small page-text LRU; only the live editor window's paragraphs
+  stay materialized, and leaving the reader releases the index and page cache.
 - **Translation** (`internal/core/models/translation.go`,
   `internal/app/translation.go`): `TranslationPlan` splits text on blank lines
   and terminal punctuation, merges segments below 40 runes, and caps at 600

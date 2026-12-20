@@ -3,7 +3,7 @@
 #   pwsh -File scripts/build-installer.ps1
 #
 # The result is dist/windows-amd64/FrthinkSetup.exe, which installs per user into
-# %LOCALAPPDATA%\Programs\Frthink and registers an uninstall entry.
+# %LOCALAPPDATA%\Programs\Frthink by default and registers an uninstall entry.
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -55,7 +55,7 @@ try {
     if (Test-Path $rawPayload) { Remove-Item $rawPayload -Force }
     $payload = Join-Path $root "cmd\installer\payload\app.exe.gz"
     # Compress at maximum gzip level (level 9) via Go's compress/gzip to keep
-    # FrthinkSetup.exe compact (under 20 MB) with zero external tool dependencies.
+    # FrthinkSetup.exe compact with zero external tool dependencies.
     $gzScript = Join-Path $env:TEMP "frthink_gzip9.go"
     @'
 package main

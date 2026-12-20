@@ -3,6 +3,7 @@ package models
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // UntitledTitle is shown when a project has no title.
@@ -17,6 +18,7 @@ type Project struct {
 	UpdatedAt          Date    `json:"updatedAt"`
 	Revision           int     `json:"revision"`
 	CoverImagePayload  *string `json:"coverImagePayload,omitempty"`
+	CoverImageExternal bool    `json:"-"`
 	BranchRootID       string  `json:"branchRootId"`
 	BranchOrder        int     `json:"branchOrder"`
 	TrashedAt          *Date   `json:"trashedAt,omitempty"`
@@ -105,13 +107,25 @@ func (d LocalSourceDocument) PromptText() string {
 	if d.SendWholeSource || d.PromptStartCodePoint < 0 || d.PromptEndCodePoint <= d.PromptStartCodePoint {
 		return d.Content
 	}
-	runes := []rune(d.Content)
-	start := d.PromptStartCodePoint
-	if start >= len(runes) {
-		return ""
+	start, end := d.PromptStartCodePoint, d.PromptEndCodePoint
+	startByte := -1
+	bytePos, cp := 0, 0
+	for cp < end && bytePos < len(d.Content) {
+		if cp == start {
+			startByte = bytePos
+		}
+		_, width := utf8.DecodeRuneInString(d.Content[bytePos:])
+		bytePos += width
+		cp++
 	}
-	end := min(d.PromptEndCodePoint, len(runes))
-	return string(runes[start:end])
+	if startByte < 0 {
+		if cp == start {
+			startByte = bytePos
+		} else {
+			return ""
+		}
+	}
+	return d.Content[startByte:bytePos]
 }
 
 // ProjectPayload is everything a book owns besides its identity: the

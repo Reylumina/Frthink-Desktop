@@ -40,8 +40,19 @@ func (a *App) exportCurrentProject() {
 		a.Error("读取正文分页失败：" + err.Error())
 		return
 	}
+	project := s.Project
+	if project.CoverImagePayload == nil && project.CoverImageExternal {
+		cover, coverErr := a.store.LoadProjectCover(project.ID)
+		if coverErr != nil {
+			a.Error("读取封面失败：" + coverErr.Error())
+			return
+		}
+		if cover != "" {
+			project.CoverImagePayload = &cover
+		}
+	}
 	data, err := frarchive.ExportProjectJSON(
-		s.Project,
+		project,
 		s.Payload,
 		a.settings.EnabledUniverseEntries(s.Payload.EnabledUniverseEntryIDs),
 		s.SourceEditor.String(),
@@ -193,6 +204,7 @@ func writeArchive(st *store.Store, ownerID string, backups []frarchive.Backup) (
 var archiveImportFiles = []string{
 	"project.json",
 	"payload.json",
+	"cover.b64",
 	"source.txt",
 	"translations.json",
 	"narrative.json",

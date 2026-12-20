@@ -1,4 +1,4 @@
-// Package installer holds the setup window: a three-step wizard over the work
+// Package installer holds the setup window: an installer wizard over the work
 // in internal/install. It owns no filesystem logic, so the window can be driven
 // headlessly and the installation itself tested without a desktop.
 package installer
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"frthink/internal/filedialog"
 	"frthink/internal/install"
 	"frthink/internal/kit"
@@ -22,6 +24,15 @@ var (
 	motionPress   = kit.MotionPress
 	motionHover   = kit.MotionHover
 	motionSurface = kit.MotionSurface
+)
+
+// The setup window's size in DIPs. The compact height keeps the single
+// decision card on screen without the empty band a standard wizard carries.
+const (
+	WindowWidth     = 720
+	WindowHeight    = 440
+	MinWindowWidth  = 640
+	MinWindowHeight = 440
 )
 
 // Status is the wizard's step.
@@ -56,10 +67,19 @@ type Installer struct {
 	DefaultDir string
 	// StartMenuDir is where the shortcut goes; empty disables the option.
 	StartMenuDir string
+	// DesktopDir is the current user's Desktop; empty disables the option.
+	DesktopDir string
 	// Host is the machine. Leave nil for the real one.
 	Host install.Host
 	// Launch opens the program once it is installed; replace it in tests.
 	Launch func(path string) error
+	// Icon is the product mark drawn in the custom title bar.
+	Icon ui.ImageSource
+	// Minimize, ToggleMaximize and IsMaximized bind the custom title-bar
+	// controls to the real window.
+	Minimize       func()
+	ToggleMaximize func()
+	IsMaximized    func() bool
 	// Close asks the window to shut down. The wizard never ends the process
 	// itself, so a headless run can finish a step without killing the test.
 	Close func()
@@ -78,6 +98,8 @@ type Installer struct {
 	Progress float64
 	Phase    install.Phase
 	Err      string
+	// LaunchErr reports why starting the installed program failed, if it did.
+	LaunchErr string
 
 	cancel context.CancelFunc
 	events <-chan install.Progress
@@ -91,6 +113,8 @@ type Installer struct {
 
 // New returns a wizard that has not started.
 func New(appName, version, publisher, executable string, payload []byte, defaultDir string) *Installer {
+	startMenuDir := install.StartMenuPrograms()
+	desktopDir := install.DesktopDir()
 	return &Installer{
 		AppName:        appName,
 		Version:        version,
@@ -99,8 +123,9 @@ func New(appName, version, publisher, executable string, payload []byte, default
 		Payload:        payload,
 		DefaultDir:     defaultDir,
 		TargetDir:      defaultDir,
-		StartMenuDir:   install.StartMenuPrograms(),
-		CreateShortcut: install.StartMenuPrograms() != "",
+		StartMenuDir:   startMenuDir,
+		DesktopDir:     desktopDir,
+		CreateShortcut: startMenuDir != "" || desktopDir != "",
 		StartWhenDone:  true,
 		Launch:         launch,
 	}
@@ -184,6 +209,7 @@ func (in *Installer) Start() {
 	in.Progress = 0
 	in.Phase = install.PhasePrepare
 	in.Err = ""
+	in.LaunchErr = ""
 	opt := install.Options{
 		AppName:        in.AppName,
 		Version:        in.Version,
@@ -192,7 +218,8 @@ func (in *Installer) Start() {
 		Executable:     in.Executable,
 		Payload:        in.Payload,
 		StartMenuDir:   in.StartMenuDir,
-		CreateShortcut: in.CreateShortcut && in.StartMenuDir != "",
+		DesktopDir:     in.DesktopDir,
+		CreateShortcut: in.CreateShortcut && (in.StartMenuDir != "" || in.DesktopDir != ""),
 	}
 	in.events = install.Install(ctx, opt, host)
 }
@@ -261,6 +288,19 @@ func (in *Installer) Pump() {
 // InstalledPath is the program's path once installed.
 func (in *Installer) InstalledPath() string {
 	return filepath.Join(in.TargetDir, in.Executable)
+}
+
+// finish starts the installed program before closing the setup process. The
+// launch must stay synchronous: closing first can end the process before the
+// child is created.
+func (in *Installer) finish() {
+	if in.StartWhenDone && in.Launch != nil {
+		if err := in.Launch(in.InstalledPath()); err != nil {
+			in.LaunchErr = "启动失败：" + err.Error()
+			return
+		}
+	}
+	in.requestClose()
 }
 
 // View renders the current step.

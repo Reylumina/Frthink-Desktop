@@ -24,35 +24,30 @@ func shellBackground(c *ui.Context) ui.Color {
 }
 
 func (a *App) windowBar(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	bar := c.TitleBar()
-	// The window controls occupy less than the platform band MyGo reserves
-	// on Windows; 40 DIP keeps them clear without the empty strip a 64 DIP
-	// bar leaves under them.
-	height := float32(40)
-	if bar.Height > height && bar.Height < 48 {
-		height = bar.Height
-	}
-	ui.Row(c).FillWidth().Height(height).
-		Padding(0, bar.Right+Space2, 0, bar.Left+Space4).
-		DragWindow().AlignItems(ui.Center).Gap(Space2).Children(func() {
-		if a.icon != nil {
-			ui.Box(c).Size(20, 20).Radius(RadiusMark).Border(1, p.Rule.Alpha(0.75)).Padding(1, 1).
-				Children(func() {
-					ui.Image(c, a.icon).Size(18, 18).Fit(ui.Cover).Radius(RadiusMark)
-				})
-		} else {
-			ui.Box(c).Size(18, 18).Radius(RadiusMark).Background(p.Accent).Center().Children(func() {
-				ui.Text(c, markLetter()).FontSize(TypeCaptionSize).FontWeight(700).TextColor(p.OnAccent)
-			})
-		}
-		ui.Text(c, version.AppName).Font(a.uiFontFamily()).FontSize(TypeSmallSize).
-			FontWeight(600).TextColor(p.Ink)
-		if crumb := a.windowCrumb(); crumb != "" {
-			ui.Text(c, "·").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
-			ui.Text(c, crumb).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
-		}
-		ui.Spacer(c).Grow(1)
+	kit.WindowTitleBar(c, kit.TitleBarOptions{
+		Icon:     a.icon,
+		Mark:     markLetter(),
+		Title:    version.AppName,
+		Subtitle: a.windowCrumb(),
+		Font:     a.uiFontFamily(),
+		IsMaximized: func() bool {
+			return a.window != nil && a.window.IsMaximized()
+		},
+		OnMinimize: func() {
+			if a.window != nil {
+				a.window.Minimize()
+			}
+		},
+		OnToggleMaximize: func() {
+			if a.window != nil {
+				a.window.ToggleMaximize()
+			}
+		},
+		OnClose: func() {
+			if a.window != nil {
+				a.window.Close()
+			}
+		},
 	})
 }
 

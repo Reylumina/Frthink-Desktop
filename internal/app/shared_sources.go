@@ -22,6 +22,83 @@ func (a *App) sharedSourceByID(id string) *models.LocalSourceDocument {
 	return nil
 }
 
+func (a *App) sharedSourceRuneCount(doc *models.LocalSourceDocument) int {
+	if doc == nil {
+		return 0
+	}
+	if doc.Content != "" {
+		return utf8.RuneCountInString(doc.Content)
+	}
+	if a.sharedSourceRunes != nil {
+		if count, ok := a.sharedSourceRunes[doc.ID]; ok {
+			return count
+		}
+	}
+	return 0
+}
+
+func (a *App) sharedSourcePreviewText(doc *models.LocalSourceDocument) string {
+	if doc == nil {
+		return ""
+	}
+	if doc.Content != "" {
+		return preview(doc.Content, 70)
+	}
+	if a.sharedSourcePrev != nil {
+		if text, ok := a.sharedSourcePrev[doc.ID]; ok {
+			return text
+		}
+	}
+	return ""
+}
+
+func (a *App) sharedSourceContent(doc *models.LocalSourceDocument) (string, error) {
+	if doc == nil {
+		return "", nil
+	}
+	if doc.Content != "" {
+		return doc.Content, nil
+	}
+	if a.store == nil {
+		return "", nil
+	}
+	return a.store.LoadSharedSourceContent(doc.ID)
+}
+
+// publishSharedSources keeps only metadata and the size/preview index in
+// memory. Document text stays in its encrypted store file until an edit or a
+// prompt actually needs it.
+func (a *App) publishSharedSources(next []models.LocalSourceDocument) {
+	if a.sharedSourceRunes == nil {
+		a.sharedSourceRunes = map[string]int{}
+	}
+	if a.sharedSourcePrev == nil {
+		a.sharedSourcePrev = map[string]string{}
+	}
+	published := slices.Clone(next)
+	alive := make(map[string]bool, len(published))
+	for i := range published {
+		doc := &published[i]
+		alive[doc.ID] = true
+		if doc.Content != "" {
+			a.sharedSourceRunes[doc.ID] = utf8.RuneCountInString(doc.Content)
+			a.sharedSourcePrev[doc.ID] = preview(doc.Content, 70)
+			doc.Content = ""
+		}
+	}
+	for id := range a.sharedSourceRunes {
+		if !alive[id] {
+			delete(a.sharedSourceRunes, id)
+		}
+	}
+	for id := range a.sharedSourcePrev {
+		if !alive[id] {
+			delete(a.sharedSourcePrev, id)
+		}
+	}
+	a.sharedSources = published
+}
+
 // sharedDocumentsFor returns the shared references a book cites. Linking a
 // document is what enables it for that book, so the copy handed to the prompt
 // assembly is always enabled.
@@ -36,6 +113,11 @@ func (a *App) sharedDocumentsFor(s *Session) []models.LocalSourceDocument {
 			continue
 		}
 		copied := *doc
+		if copied.Content == "" {
+			if content, err := a.sharedSourceContent(doc); err == nil {
+				copied.Content = content
+			}
+		}
 		copied.EnabledForPrompt = true
 		docs = append(docs, copied)
 	}
@@ -50,6 +132,10 @@ func (a *App) saveSharedSources() bool {
 // in-memory value. A failed write leaves the current library and book links
 // exactly as they were.
 func (a *App) saveSharedSourcesCandidate(next []models.LocalSourceDocument) bool {
+	if a.fullImportBusy {
+		a.Toast("正在恢复全量存档，请稍候")
+		return false
+	}
 	if a.sharedSourcesErr != "" {
 		a.Error("共享资料库无法读取，已阻止覆盖原文件：" + a.sharedSourcesErr)
 		return false
@@ -58,7 +144,7 @@ func (a *App) saveSharedSourcesCandidate(next []models.LocalSourceDocument) bool
 		a.Error("保存共享资料失败：" + err.Error())
 		return false
 	}
-	a.sharedSources = next
+	a.publishSharedSources(next)
 	return true
 }
 
@@ -105,6 +191,10 @@ func (a *App) linkSharedSource(s *Session, id string, on bool) {
 // open, links the new document to it.
 func (a *App) importSharedSource(s *Session) {
 	a.showOpenFile("导入共享资料", []string{"txt", "md", "markdown"}, func(path string) {
+		if a.fullImportBusy {
+			a.Toast("正在恢复全量存档，请稍候")
+			return
+		}
 		data, err := readFileWithin(path, maxImportTextBytes, "共享资料")
 		if err != nil {
 			a.Error(err.Error())
@@ -149,6 +239,10 @@ func (a *App) promoteLocalSourceToShared(s *Session, index int) {
 	if s == nil || index < 0 || index >= len(s.Payload.LocalSourceDocuments) {
 		return
 	}
+	if a.fullImportBusy {
+		a.Toast("正在恢复全量存档，请稍候")
+		return
+	}
 	local := s.Payload.LocalSourceDocuments[index]
 	local.ID = models.NewID()
 	local.EnabledForPrompt = true
@@ -176,7 +270,16 @@ func (a *App) openSharedSourceModal(doc *models.LocalSourceDocument) {
 		}
 		a.sharedSourceIsNew = true
 	} else {
-		a.sharedSourceDraft = *doc
+		copied := *doc
+		if copied.Content == "" {
+			content, err := a.sharedSourceContent(doc)
+			if err != nil {
+				a.Error("读取共享资料失败：" + err.Error())
+				return
+			}
+			copied.Content = content
+		}
+		a.sharedSourceDraft = copied
 		a.sharedSourceIsNew = false
 	}
 	if a.sharedSourceDraft.SendWholeSource {
@@ -312,11 +415,16 @@ func (a *App) saveSharedSourceDraft() {
 		a.linkSharedSource(s, draft.ID, true)
 	}
 	a.sharedSourceOpen = false
+	a.sharedSourceDraft = models.LocalSourceDocument{}
 	a.Toast("共享资料已保存")
 	a.Invalidate()
 }
 
 func (a *App) deleteSharedSource(id string) {
+	if a.fullImportBusy {
+		a.Toast("正在恢复全量存档，请稍候")
+		return
+	}
 	next := slices.DeleteFunc(slices.Clone(a.sharedSources), func(doc models.LocalSourceDocument) bool {
 		return doc.ID == id
 	})

@@ -1,70 +1,317 @@
 package app
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
 )
 
+const readerPageCacheEntries = 6
+
+type readerParagraphRef struct {
+	utf16     int
+	startPage int
+	endPage   int
+}
+
+type readerPageEntry struct {
+	text       string
+	paragraphs []models.Paragraph
+}
+
+func (s *Session) resetReaderPageCache() {
+	s.readerPageCache = nil
+	s.readerPageOrder = nil
+}
+
+func (s *Session) touchReaderPageOrder(page int) {
+	for i, existing := range s.readerPageOrder {
+		if existing == page {
+			copy(s.readerPageOrder[i:], s.readerPageOrder[i+1:])
+			s.readerPageOrder[len(s.readerPageOrder)-1] = page
+			return
+		}
+	}
+}
+
+func (s *Session) readerPageLoad(page int) (readerPageEntry, bool) {
+	if entry, ok := s.readerPageCache[page]; ok {
+		s.touchReaderPageOrder(page)
+		return entry, true
+	}
+	if s.readerStore == nil || s.BodyWindow == nil || page < 0 || page >= s.BodyWindow.StartPage {
+		return readerPageEntry{}, false
+	}
+	text, exists, err := s.readerStore.LoadBodyPage(s.Project.ID, page)
+	if err != nil || !exists {
+		return readerPageEntry{}, false
+	}
+	entry := readerPageEntry{text: text, paragraphs: models.SplitParagraphs(text)}
+	if s.readerPageCache == nil {
+		s.readerPageCache = map[int]readerPageEntry{}
+	}
+	for len(s.readerPageOrder) >= readerPageCacheEntries {
+		oldest := s.readerPageOrder[0]
+		s.readerPageOrder = s.readerPageOrder[1:]
+		delete(s.readerPageCache, oldest)
+	}
+	s.readerPageCache[page] = entry
+	s.readerPageOrder = append(s.readerPageOrder, page)
+	return entry, true
+}
+
+// buildReaderPrefixIndex scans the pages before the editor window once and
+// records only paragraph offsets and page spans. The text of earlier pages is
+// dropped page by page instead of staying resident for the whole book.
+func (s *Session) buildReaderPrefixIndex() error {
+	window := s.BodyWindow
+	if window == nil || window.StartPage <= 0 {
+		s.readerPrefixRefs = nil
+		s.readerPrefixPages = nil
+		s.readerPrefixEndsNL = false
+		s.readerBoundaryMerged = false
+		s.readerPrefixStartPage = 0
+		s.readerPrefixReady = false
+		return nil
+	}
+	if s.readerStore == nil {
+		return fmt.Errorf("读取正文分页失败：存储未初始化")
+	}
+	refs := make([]readerParagraphRef, 0)
+	pageStarts := make([]int, window.StartPage)
+	pageStart := 0
+	lineStart := 0
+	lineStartPage := 0
+	lineEndPage := 0
+	lineHasContent := false
+	endsNL := false
+	for pageIndex := 0; pageIndex < window.StartPage; pageIndex++ {
+		page, exists, err := s.readerStore.LoadBodyPage(s.Project.ID, pageIndex)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return fmt.Errorf("正文第 %d 页缺失", pageIndex)
+		}
+		pageStarts[pageIndex] = pageStart
+		units := 0
+		for _, r := range page {
+			width := 1
+			if r > 0xFFFF {
+				width = 2
+			}
+			if r == '\n' {
+				if lineHasContent {
+					refs = append(refs, readerParagraphRef{
+						utf16: lineStart, startPage: lineStartPage, endPage: lineEndPage,
+					})
+				}
+				units += width
+				lineStart = pageStart + units
+				lineStartPage = pageIndex
+				lineEndPage = pageIndex
+				lineHasContent = false
+				continue
+			}
+			if !unicode.IsSpace(r) {
+				if !lineHasContent {
+					lineHasContent = true
+					if lineStart == pageStart {
+						lineStartPage = pageIndex
+					}
+				}
+				lineEndPage = pageIndex
+			}
+			units += width
+		}
+		pageStart += units
+		endsNL = strings.HasSuffix(page, "\n")
+	}
+	if lineHasContent {
+		refs = append(refs, readerParagraphRef{
+			utf16: lineStart, startPage: lineStartPage, endPage: lineEndPage,
+		})
+	}
+	s.readerPrefixRefs = refs
+	s.readerPrefixPages = pageStarts
+	s.readerPrefixEndsNL = endsNL
+	s.readerPrefixStartPage = window.StartPage
+	s.readerPrefixReady = true
+	s.readerBoundaryMerged = false
+	s.resetReaderPageCache()
+	return nil
+}
+
+func (s *Session) readerParagraphTextForRef(ref readerParagraphRef) (string, bool) {
+	if !s.readerPrefixReady || s.BodyWindow == nil ||
+		ref.startPage < 0 || ref.endPage < ref.startPage ||
+		ref.endPage >= len(s.readerPrefixPages) {
+		return "", false
+	}
+	if ref.startPage == ref.endPage {
+		entry, ok := s.readerPageLoad(ref.startPage)
+		if !ok {
+			return "", false
+		}
+		local := ref.utf16 - s.readerPrefixPages[ref.startPage]
+		return readerParagraphTextAt(entry.paragraphs, local)
+	}
+	var builder strings.Builder
+	for page := ref.startPage; page <= ref.endPage; page++ {
+		entry, ok := s.readerPageLoad(page)
+		if !ok {
+			return "", false
+		}
+		builder.WriteString(entry.text)
+	}
+	local := ref.utf16 - s.readerPrefixPages[ref.startPage]
+	return readerParagraphTextAt(models.SplitParagraphs(builder.String()), local)
+}
+
+func readerParagraphTextAt(paragraphs []models.Paragraph, utf16 int) (string, bool) {
+	index := sort.Search(len(paragraphs), func(i int) bool {
+		return paragraphs[i].UTF16 >= utf16
+	})
+	if index < len(paragraphs) && paragraphs[index].UTF16 == utf16 {
+		return paragraphs[index].Text, true
+	}
+	return "", false
+}
+
+func (s *Session) readerParagraphCount() int {
+	n := len(s.readerPrefixRefs)
+	if n == 0 {
+		return len(s.ReaderParagraphs)
+	}
+	count := n + len(s.ReaderParagraphs)
+	if s.readerBoundaryMerged && len(s.ReaderParagraphs) > 0 {
+		count--
+	}
+	return count
+}
+
+func (s *Session) readerParagraphUTF16(index int) int {
+	if index < 0 {
+		return 0
+	}
+	n := len(s.readerPrefixRefs)
+	if n == 0 {
+		if index < len(s.ReaderParagraphs) {
+			return s.ReaderParagraphs[index].UTF16
+		}
+		return 0
+	}
+	if index < n {
+		return s.readerPrefixRefs[index].utf16
+	}
+	winIndex := index - n
+	if s.readerBoundaryMerged {
+		winIndex++
+	}
+	if winIndex >= 0 && winIndex < len(s.ReaderParagraphs) {
+		return s.ReaderParagraphs[winIndex].UTF16
+	}
+	return 0
+}
+
+func (s *Session) readerParagraphAt(index int) (models.Paragraph, bool) {
+	if index < 0 {
+		return models.Paragraph{}, false
+	}
+	n := len(s.readerPrefixRefs)
+	if n == 0 {
+		if index < len(s.ReaderParagraphs) {
+			return s.ReaderParagraphs[index], true
+		}
+		return models.Paragraph{}, false
+	}
+	if index < n {
+		ref := s.readerPrefixRefs[index]
+		text, ok := s.readerParagraphTextForRef(ref)
+		if !ok {
+			return models.Paragraph{}, false
+		}
+		if index == n-1 && s.readerBoundaryMerged && len(s.ReaderParagraphs) > 0 {
+			text += s.ReaderParagraphs[0].Text
+		}
+		return models.Paragraph{Text: text, UTF16: ref.utf16}, true
+	}
+	winIndex := index - n
+	if s.readerBoundaryMerged {
+		winIndex++
+	}
+	if winIndex >= 0 && winIndex < len(s.ReaderParagraphs) {
+		return s.ReaderParagraphs[winIndex], true
+	}
+	return models.Paragraph{}, false
+}
+
 // releaseReaderCache drops parsed paragraph slices when the user leaves the
 // reader so long paged manuscripts do not stay duplicated in memory.
 func (s *Session) releaseReaderCache() {
-	if s == nil || (!s.ReaderPrepared && s.ReaderParagraphs == nil && s.readerPrefixParagraphs == nil) {
+	if s == nil || (!s.ReaderPrepared && s.ReaderParagraphs == nil && s.readerPrefixRefs == nil && s.readerPageCache == nil) {
 		return
 	}
 	s.ReaderParagraphs = nil
-	s.readerPrefixParagraphs = nil
+	s.readerPrefixRefs = nil
+	s.readerPrefixPages = nil
+	s.readerBoundaryMerged = false
+	s.resetReaderPageCache()
+	s.translatedCache = nil
+	s.translatedCacheValid = false
 	s.ReaderMatches = nil
 	s.ReaderPrepared = false
 	s.readerPrefixReady = false
+	s.readerPrefixEndsNL = false
 	s.readerPrefixStartPage = 0
 }
 
 // SyncReader keeps the reader index and the saved scroll offset in step with
 // the editor. Paragraph splitting only runs when the editor version changes.
 func (s *Session) SyncReader(a *App) {
+	if a != nil && a.store != nil {
+		s.readerStore = a.store
+	}
 	version := s.Editor.Version()
 	if !s.ReaderPrepared || version != s.ReaderVersion {
+		winText := s.Editor.String()
+		winParagraphs := models.SplitParagraphs(winText)
 		if s.BodyWindow != nil && s.BodyWindow.StartPage > 0 {
 			if !s.readerPrefixReady || s.readerPrefixStartPage != s.BodyWindow.StartPage {
-				prefix, err := a.store.LoadBodyRange(s.Project.ID, 0, s.BodyWindow.StartPage)
-				if err != nil {
+				if err := s.buildReaderPrefixIndex(); err != nil {
 					a.Toast("正文分页读取失败：" + err.Error())
-				} else {
-					s.readerPrefixParagraphs = models.SplitParagraphs(prefix)
-					s.readerPrefixStartPage = s.BodyWindow.StartPage
-					s.readerPrefixEndsNL = strings.HasSuffix(prefix, "\n")
-					s.readerPrefixReady = true
+					s.readerPrefixRefs = nil
+					s.readerPrefixPages = nil
+					s.readerPrefixEndsNL = false
+					s.readerPrefixStartPage = 0
+					s.readerPrefixReady = false
+					s.resetReaderPageCache()
 				}
 			}
 			if s.readerPrefixReady {
-				winText := s.Editor.String()
-				winParagraphs := models.SplitParagraphs(winText)
 				offset := s.BodyWindow.StartUTF16
 				for i := range winParagraphs {
 					winParagraphs[i].UTF16 += offset
 				}
-				total := len(s.readerPrefixParagraphs) + len(winParagraphs)
-				merged := s.ReaderParagraphs[:0]
-				if cap(merged) < total {
-					merged = make([]models.Paragraph, 0, total)
-				}
-				merged = append(merged, s.readerPrefixParagraphs...)
-				if !s.readerPrefixEndsNL && len(merged) > 0 && len(winParagraphs) > 0 && !strings.HasPrefix(winText, "\n") {
-					merged[len(merged)-1].Text += winParagraphs[0].Text
-					winParagraphs = winParagraphs[1:]
-				}
-				merged = append(merged, winParagraphs...)
-				s.ReaderParagraphs = merged
+				s.readerBoundaryMerged = len(s.readerPrefixRefs) > 0 && len(winParagraphs) > 0 &&
+					!s.readerPrefixEndsNL && !strings.HasPrefix(winText, "\n")
 			} else {
-				s.ReaderParagraphs = models.SplitParagraphs(s.Editor.String())
+				s.readerBoundaryMerged = false
 			}
 		} else {
-			s.ReaderParagraphs = models.SplitParagraphs(s.Editor.String())
+			s.readerPrefixRefs = nil
+			s.readerPrefixPages = nil
+			s.readerPrefixReady = false
+			s.readerPrefixEndsNL = false
+			s.readerPrefixStartPage = 0
+			s.readerBoundaryMerged = false
 		}
+		s.ReaderParagraphs = winParagraphs
 		s.ReaderVersion = version
 		if !s.ReaderPrepared {
 			s.ReaderPrepared = true
@@ -77,8 +324,8 @@ func (s *Session) SyncReader(a *App) {
 	}
 	if s.readerJumpPending {
 		s.readerJumpPending = false
-	} else if first, _ := s.ReaderList.Visible(); first >= 0 && first < len(s.ReaderParagraphs) {
-		s.Payload.ReaderOffset = s.ReaderParagraphs[first].UTF16
+	} else if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
+		s.Payload.ReaderOffset = s.readerParagraphUTF16(first)
 	}
 }
 
@@ -89,8 +336,10 @@ func (s *Session) refreshReaderMatches() {
 		s.ReaderMatch = 0
 		return
 	}
-	for i, paragraph := range s.ReaderParagraphs {
-		if strings.Contains(strings.ToLower(paragraph.Text), query) {
+	count := s.readerParagraphCount()
+	for i := range count {
+		paragraph, ok := s.readerParagraphAt(i)
+		if ok && strings.Contains(strings.ToLower(paragraph.Text), query) {
 			s.ReaderMatches = append(s.ReaderMatches, i)
 			if len(s.ReaderMatches) >= 200 {
 				break
@@ -116,18 +365,19 @@ func (s *Session) SetReaderQuery(query string) {
 }
 
 func (s *Session) readerIndexForOffset(offset int) int {
-	if len(s.ReaderParagraphs) == 0 {
+	count := s.readerParagraphCount()
+	if count == 0 {
 		return -1
 	}
-	index := max(sort.Search(len(s.ReaderParagraphs), func(i int) bool {
-		return s.ReaderParagraphs[i].UTF16 > offset
+	index := max(sort.Search(count, func(i int) bool {
+		return s.readerParagraphUTF16(i) > offset
 	})-1, 0)
 	return index
 }
 
 func (s *Session) readerTopOffset() int {
-	if first, _ := s.ReaderList.Visible(); first >= 0 && first < len(s.ReaderParagraphs) {
-		return s.ReaderParagraphs[first].UTF16
+	if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
+		return s.readerParagraphUTF16(first)
 	}
 	return s.Payload.ReaderOffset
 }
@@ -197,7 +447,13 @@ func (s *Session) StepReaderChapter(delta, top int) {
 
 // TranslatedParagraphs returns the translated segments as reader paragraphs.
 func (s *Session) TranslatedParagraphs() []models.Paragraph {
+	if s.translatedCacheValid && s.translatedCacheVersion == s.translationCacheVersion {
+		return s.translatedCache
+	}
 	if len(s.TranslationPlan) == 0 {
+		s.translatedCache = nil
+		s.translatedCacheValid = true
+		s.translatedCacheVersion = s.translationCacheVersion
 		return nil
 	}
 	var parts []string
@@ -207,15 +463,23 @@ func (s *Session) TranslatedParagraphs() []models.Paragraph {
 		}
 	}
 	if len(parts) == 0 {
+		s.translatedCache = nil
+		s.translatedCacheValid = true
+		s.translatedCacheVersion = s.translationCacheVersion
 		return nil
 	}
-	return models.SplitParagraphs(strings.Join(parts, "\n\n"))
+	s.translatedCache = models.SplitParagraphs(strings.Join(parts, "\n\n"))
+	s.translatedCacheValid = true
+	s.translatedCacheVersion = s.translationCacheVersion
+	return s.translatedCache
 }
 
 // ReaderProgressPercent reports how far offset sits through the book, 0 to 100.
 func (s *Session) ReaderProgressPercent(top int) int {
 	total := 0
-	if n := len(s.ReaderParagraphs); n > 0 {
+	if s.BodyWindow != nil && s.BodyWindow.TotalUTF16 > 0 {
+		total = s.BodyWindow.TotalUTF16
+	} else if n := len(s.ReaderParagraphs); n > 0 {
 		last := s.ReaderParagraphs[n-1]
 		total = last.UTF16 + utf16Length(last.Text)
 	}

@@ -19,11 +19,23 @@ func trimRequestSnapshots(payload *models.ProjectPayload) {
 	for _, snapshot := range payload.RequestSnapshots {
 		total += snapshot.EstimatedInputTokens
 	}
-	for len(payload.RequestSnapshots) > requestSnapshotLimit ||
-		(total > requestSnapshotTokenBudget && len(payload.RequestSnapshots) > 1) {
-		total -= payload.RequestSnapshots[0].EstimatedInputTokens
-		payload.RequestSnapshots = payload.RequestSnapshots[1:]
+	drop := 0
+	for len(payload.RequestSnapshots)-drop > requestSnapshotLimit ||
+		(total > requestSnapshotTokenBudget && len(payload.RequestSnapshots)-drop > 1) {
+		total -= payload.RequestSnapshots[drop].EstimatedInputTokens
+		drop++
 	}
+	if drop == 0 {
+		return
+	}
+	// Reslicing past the dropped entries would leave their prompt strings
+	// reachable through the backing array. Shift and clear them so the trimmed
+	// history is actually collectable before the next save.
+	oldLen := len(payload.RequestSnapshots)
+	newLen := oldLen - drop
+	copy(payload.RequestSnapshots, payload.RequestSnapshots[drop:])
+	clear(payload.RequestSnapshots[newLen:oldLen])
+	payload.RequestSnapshots = payload.RequestSnapshots[:newLen]
 }
 
 // deleteRequestSnapshots drops the records the author selected. Only the audit log

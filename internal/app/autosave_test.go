@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"frthink/internal/core/models"
 )
 
 // payloadText reads what the shelf would open for a project.
@@ -100,4 +102,79 @@ func TestAutosaveCoalescesWrite(t *testing.T) {
 	waitFor(t, "both writes to settle", func() bool {
 		return !s.saving && !s.savePending && payloadText(t, a, s.Project.ID) == "后补的一段"
 	})
+}
+
+func draftJournalForTest(text string) models.IncrementalDraftJournal {
+	now := time.Now().UnixMilli()
+	return models.IncrementalDraftJournal{
+		ProjectID:   "test",
+		BaseVersion: 1,
+		Deltas: []models.IncrementalDraftDelta{{
+			ID:        models.NewID(),
+			Seq:       now,
+			Text:      text,
+			Timestamp: now,
+		}},
+		UpdatedAt: now,
+	}
+}
+
+func TestDraftJournalQueuesOnlyLatestSnapshot(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("草稿合并")
+	s := a.session
+	first := draftJournalForTest("第一版")
+	first.ProjectID = s.Project.ID
+	second := draftJournalForTest("第二版")
+	second.ProjectID = s.Project.ID
+	third := draftJournalForTest("第三版")
+	third.ProjectID = s.Project.ID
+
+	s.writeMu.Lock()
+	firstSeq := s.draftJournalSeq.Add(1)
+	s.queueDraftJournal(a.store, firstSeq, first)
+	secondSeq := s.draftJournalSeq.Add(1)
+	s.queueDraftJournal(a.store, secondSeq, second)
+	thirdSeq := s.draftJournalSeq.Add(1)
+	s.queueDraftJournal(a.store, thirdSeq, third)
+	s.draftJournalMu.Lock()
+	if s.draftJournalPending == nil || s.draftJournalPending.seq != thirdSeq {
+		s.draftJournalMu.Unlock()
+		s.writeMu.Unlock()
+		t.Fatalf("queued snapshot was not coalesced to the latest")
+	}
+	s.draftJournalMu.Unlock()
+	s.writeMu.Unlock()
+
+	waitFor(t, "the coalesced draft journal to write", func() bool {
+		s.draftJournalMu.Lock()
+		defer s.draftJournalMu.Unlock()
+		return !s.draftJournalWriting && s.draftJournalPending == nil
+	})
+	journal, err := a.store.LoadDraftJournal(s.Project.ID)
+	if err != nil || len(journal.Deltas) == 0 || journal.Deltas[0].Text != "第三版" {
+		t.Fatalf("stored journal = %+v, err=%v", journal, err)
+	}
+}
+
+func TestClearPendingDraftJournalSkipsStaleWrite(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("草稿清理")
+	s := a.session
+	journal := draftJournalForTest("不应写入")
+	journal.ProjectID = s.Project.ID
+
+	s.writeMu.Lock()
+	seq := s.draftJournalSeq.Add(1)
+	s.queueDraftJournal(a.store, seq, journal)
+	s.clearPendingDraftJournal()
+	s.writeMu.Unlock()
+	waitFor(t, "the stale draft worker to exit", func() bool {
+		s.draftJournalMu.Lock()
+		defer s.draftJournalMu.Unlock()
+		return !s.draftJournalWriting
+	})
+	if stored, err := a.store.LoadDraftJournal(s.Project.ID); err == nil && len(stored.Deltas) > 0 {
+		t.Fatalf("cleared draft journal still wrote: %+v", stored)
+	}
 }

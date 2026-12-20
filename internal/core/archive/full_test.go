@@ -2,6 +2,8 @@ package archive
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -212,5 +214,112 @@ func TestExportFiltersDanglingUniverseEntryIDs(t *testing.T) {
 		if id == "missing-universe-id" {
 			t.Fatalf("dangling universe id leaked into snapshot: %+v", backup.Snapshot.EnabledUniverseEntryIDs)
 		}
+	}
+}
+
+func TestPlanFullImportStreamsBooksWithRemappingAndMetadata(t *testing.T) {
+	root := models.NewProject("主线")
+	branch := models.NewProject("分支")
+	branch.BranchRootID = root.ID
+	branch.BranchOrder = 1
+	removed := models.NewProject("已删除")
+	payload := models.NewProjectPayload()
+	payload.Manuscript = "正文内容"
+	payload.SharedSourceIDs = []string{"shared-1"}
+	docs := []models.LocalSourceDocument{{
+		ID: "shared-1", Name: "共享设定", Content: "海雾。",
+		EnabledForPrompt: true, SendWholeSource: true,
+		PromptStartCodePoint: -1, PromptEndCodePoint: -1, ImportedAt: 10,
+	}}
+	data, err := ExportFullJSON(
+		map[string]any{"ownerID": "owner-1", "globalPreset": "冷峻"},
+		[]ExportProject{
+			{Project: branch, Payload: payload, Source: "source"},
+			{Project: root, Payload: models.NewProjectPayload()},
+			{Project: removed, Payload: models.NewProjectPayload()},
+		},
+		branch.ID,
+		map[string]any{"enabled": true},
+		[]models.ProjectDeletionTombstone{{ProjectID: removed.ID, MarkedAt: 1700000000000}},
+		docs,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "full.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanFullImport(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.KeptProjects() != 2 || len(plan.ProjectIDs()) != 2 {
+		t.Fatalf("plan kept=%d ids=%d, want 2", plan.KeptProjects(), len(plan.ProjectIDs()))
+	}
+	if len(plan.Header.DeletionTombstones) != 1 || plan.Header.DeletionTombstones[0].ProjectID != removed.ID {
+		t.Fatalf("header tombstones = %+v", plan.Header.DeletionTombstones)
+	}
+	if len(plan.Header.SharedSources) != 1 || plan.Header.SharedSources[0].Content != "海雾。" {
+		t.Fatalf("header shared sources = %+v", plan.Header.SharedSources)
+	}
+	var got []Backup
+	if err := plan.EachProject(func(backup Backup) error {
+		got = append(got, backup)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("imported %d projects, want 2", len(got))
+	}
+	gotBranch, gotRoot := got[0].Project, got[1].Project
+	if gotBranch.Title != "分支" || gotRoot.Title != "主线" {
+		t.Fatalf("titles = %q / %q", gotBranch.Title, gotRoot.Title)
+	}
+	if gotBranch.ID == branch.ID || gotRoot.ID == root.ID {
+		t.Fatalf("ids were not regenerated: branch=%q root=%q", gotBranch.ID, gotRoot.ID)
+	}
+	if gotBranch.BranchRootID != gotRoot.ID {
+		t.Fatalf("branch root = %q, want %q", gotBranch.BranchRootID, gotRoot.ID)
+	}
+	if plan.Header.ActiveProjectID != gotBranch.ID {
+		t.Fatalf("activeProjectID = %q, want %q", plan.Header.ActiveProjectID, gotBranch.ID)
+	}
+	if got[0].Payload.Manuscript != "正文内容" || got[0].SourceText != "source" {
+		t.Fatalf("branch payload/source = %q / %q", got[0].Payload.Manuscript, got[0].SourceText)
+	}
+}
+
+func TestPlanFullImportFallsBackToEnvelope(t *testing.T) {
+	root := models.NewProject("主线")
+	data, err := ExportFullJSON(
+		map[string]any{"ownerID": "owner-1"},
+		[]ExportProject{{Project: root, Payload: models.NewProjectPayload()}},
+		root.ID,
+		map[string]any{},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "full.frthink")
+	if err := os.WriteFile(path, wrapTestEnvelope(t, FullFormat, data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanFullImport(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []Backup
+	if err := plan.EachProject(func(backup Backup) error {
+		got = append(got, backup)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Project.Title != "主线" || plan.Header.ActiveProjectID != got[0].Project.ID {
+		t.Fatalf("envelope plan = %+v / %+v", plan.Header, got)
 	}
 }

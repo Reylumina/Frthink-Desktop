@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,14 +16,13 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/assets"
 	"frthink/internal/app"
 	"frthink/internal/core/store"
 	"frthink/internal/design"
+	"frthink/internal/kit"
 	"frthink/internal/version"
 )
-
-//go:embed assets/icon-1024.png
-var appIconPNG []byte
 
 const (
 	appName    = version.AppName
@@ -133,26 +131,28 @@ func main() {
 		// Open on the display under the pointer, then let StateKey restore the
 		// last position and size on subsequent launches.
 		bounds := windowBoundsFor(launchDisplay().WorkArea)
-		if icon, err := ui.DecodeImage(appIconPNG); err == nil {
+		if icon, err := ui.DecodeBitmapScaled(assets.IconPNG, 256); err == nil {
 			application.SetIcon(icon)
 		}
 		themeName := application.ThemeName()
 		lightShell := design.PaletteFor(themeName, false).Shell
 		darkShell := design.PaletteFor(themeName, true).Shell
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           version.AppName,
-			Position:        &mygo.Point{X: bounds.X, Y: bounds.Y},
-			Width:           bounds.Width,
-			Height:          bounds.Height,
-			MinWidth:        480,
-			MinHeight:       360,
-			StateKey:        "main",
-			TitleBarStyle:   mygo.TitleBarHiddenInset,
-			Vibrancy:        mygo.VibrancyGlass,
-			BackgroundColor: fmt.Sprintf("light-dark(#%02X%02X%02X, #%02X%02X%02X)", lightShell.R, lightShell.G, lightShell.B, darkShell.R, darkShell.G, darkShell.B),
-			Content:         ui.View(application.View),
+			Title:             version.AppName,
+			Position:          &mygo.Point{X: bounds.X, Y: bounds.Y},
+			Width:             bounds.Width,
+			Height:            bounds.Height,
+			MinWidth:          480,
+			MinHeight:         360,
+			StateKey:          "main",
+			TitleBarStyle:     mygo.TitleBarHidden,
+			TitleBarHeight:    int(kit.WindowTitleBarHeight),
+			HideWindowButtons: true,
+			Vibrancy:          mygo.VibrancyGlass,
+			BackgroundColor:   fmt.Sprintf("light-dark(#%02X%02X%02X, #%02X%02X%02X)", lightShell.R, lightShell.G, lightShell.B, darkShell.R, darkShell.G, darkShell.B),
+			Content:           ui.View(application.View),
 		})
-		if err := win.SetIcon(appIconPNG); err != nil {
+		if err := win.SetIcon(assets.IconPNG); err != nil {
 			log.Print(err)
 		}
 		application.SetWindow(win)

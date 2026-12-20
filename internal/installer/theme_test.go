@@ -52,7 +52,7 @@ func asRGBA(c ui.Color) color.RGBA {
 // of the machine while it is open rather than only at launch.
 func TestTheSetupProgramFollowsALiveThemeSwitch(t *testing.T) {
 	in := newTestWizard(newFakeHost())
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 
 	tt.SetDark(false)
 	tt.Frame()

@@ -207,7 +207,7 @@ func (a *App) worldSettingSharedSources(c *ui.Context, s *Session, p palette) {
 
 func (a *App) worldSettingSharedSourceRow(c *ui.Context, s *Session, p palette, doc models.LocalSourceDocument) {
 	linked := slices.Contains(s.Payload.SharedSourceIDs, doc.ID)
-	total := utf8.RuneCountInString(doc.Content)
+	total := a.sharedSourceRuneCount(&doc)
 	ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 		if checkBox(c, &linked, doc.Name).Changed() {
 			a.linkSharedSource(s, doc.ID, linked)

@@ -8,6 +8,17 @@ import (
 
 func importProject(item ProjectBackup) Backup {
 	project := models.NewProject(item.Title)
+	return importProjectInto(project, item)
+}
+
+func importProjectWithID(item ProjectBackup, id string) Backup {
+	project := models.NewProject(item.Title)
+	project.ID = id
+	project.BranchRootID = id
+	return importProjectInto(project, item)
+}
+
+func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	project.Synopsis = item.Synopsis
 	project.BranchOrder = item.BranchOrder
 	if item.TrashedAt > 0 {

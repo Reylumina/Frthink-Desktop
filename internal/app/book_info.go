@@ -12,12 +12,21 @@ import (
 )
 
 func (a *App) beginBookInfo(project models.Project) {
+	a.invalidateCover("bookinfo:" + a.bookInfoID)
 	a.bookInfoID = project.ID
+	a.invalidateCover("bookinfo:" + project.ID)
 	a.bookTitleDraft = project.Title
 	a.bookSynopsisDraft = project.Synopsis
 	a.bookCoverPayload = ""
 	if project.CoverImagePayload != nil {
 		a.bookCoverPayload = *project.CoverImagePayload
+	} else if project.CoverImageExternal {
+		cover, err := a.store.LoadProjectCover(project.ID)
+		if err != nil {
+			a.Error("读取封面失败：" + err.Error())
+		} else {
+			a.bookCoverPayload = cover
+		}
 	}
 	a.bookInfoOpen = true
 }
@@ -37,25 +46,37 @@ func (a *App) saveBookInfo() {
 		project.Synopsis = synopsis
 		if a.bookCoverPayload == "" {
 			project.CoverImagePayload = nil
+			project.CoverImageExternal = false
+			if err := a.store.DeleteProjectCover(project.ID); err != nil {
+				a.Error("移除封面失败：" + err.Error())
+				return
+			}
 		} else {
 			payload := a.bookCoverPayload
 			project.CoverImagePayload = &payload
+			project.CoverImageExternal = true
 		}
 		project.UpdatedAt = models.Now()
 		if err := a.store.SaveProject(project); err != nil {
 			a.Error("保存书项目信息失败：" + err.Error())
 			return
 		}
+		project.CoverImagePayload = nil
+		project.CoverImageExternal = a.bookCoverPayload != ""
 		a.projects[i] = project
 		if a.session != nil && a.session.Project.ID == project.ID {
 			a.session.Project = project
 		}
+		a.invalidateCover("project:" + project.ID)
+		a.invalidateCover("bookinfo:" + project.ID)
 		a.rebuildBranchCounts()
 		a.bookInfoOpen = false
+		a.bookCoverPayload = ""
 		a.Toast("书项目信息已更新")
 		return
 	}
 	a.bookInfoOpen = false
+	a.bookCoverPayload = ""
 }
 
 func (a *App) pickBookCover() {
@@ -77,6 +98,7 @@ func (a *App) applyBookCover(path string) {
 				return
 			}
 			a.bookCoverPayload = payload
+			a.invalidateCover("bookinfo:" + a.bookInfoID)
 			a.Invalidate()
 		})
 	}()
@@ -89,7 +111,7 @@ func readCoverImage(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := ui.DecodeImage(data); err != nil {
+	if _, err := ui.DecodeBitmapScaled(data, maxCoverDisplaySide); err != nil {
 		return "", fmt.Errorf("不支持的图片格式")
 	}
 	return base64.StdEncoding.EncodeToString(data), nil
@@ -102,6 +124,7 @@ func (a *App) bookInfoDialog(c *ui.Context) {
 			ui.Text(c, "书项目信息").FontSize(TypeHeadingSize).FontWeight(600).Grow(1)
 			if textAction(c, "关闭").Clicked() {
 				a.bookInfoOpen = false
+				a.bookCoverPayload = ""
 			}
 		})
 		ui.Text(c, "书名与简介会显示在书架和工作台。").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
@@ -110,7 +133,7 @@ func (a *App) bookInfoDialog(c *ui.Context) {
 		kit.TextArea(c, &a.bookSynopsisDraft).Height(92).Placeholder("一句话介绍这本书")
 		ui.Text(c, "封面").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
 		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-			if source := a.coverImage(a.bookCoverPayload); source != nil {
+			if source := a.coverImageFor("bookinfo:"+a.bookInfoID, a.bookCoverPayload); source != nil {
 				ui.Image(c, source).Size(48, 64).Fit(ui.Cover).Radius(RadiusMark)
 			} else {
 				ui.Box(c).Size(48, 64).Radius(RadiusMark).Background(p.Field).Border(1, p.Rule)
@@ -120,12 +143,14 @@ func (a *App) bookInfoDialog(c *ui.Context) {
 			}
 			if a.bookCoverPayload != "" && textAction(c, "移除封面").Clicked() {
 				a.bookCoverPayload = ""
+				a.invalidateCover("bookinfo:" + a.bookInfoID)
 			}
 		})
 		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c).Grow(1)
 			if kit.QuietButton(c, "取消").Height(ControlHeightLarge).Clicked() {
 				a.bookInfoOpen = false
+				a.bookCoverPayload = ""
 			}
 			if primaryButton(c, "保存").Clicked() {
 				a.saveBookInfo()

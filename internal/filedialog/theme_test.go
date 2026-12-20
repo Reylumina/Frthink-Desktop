@@ -64,8 +64,8 @@ func TestThePickerFollowsALiveThemeSwitch(t *testing.T) {
 	tt.SetDark(false)
 	tt.Frame()
 	light := tt.Image()
-	// Inputs paint p.Field now, so the exact Paper count no longer describes
-	// the frame; which surface dominates does.
+	// Inputs paint p.Field, so the test checks the dominant surface rather
+	// than an exact Paper pixel count.
 	if got := countColor(light, asRGBA(design.Dark().Paper)); got != 0 {
 		t.Fatalf("a light picker drew %d pixels of the dark surface", got)
 	}

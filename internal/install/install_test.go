@@ -68,6 +68,7 @@ func testOptions() Options {
 		Executable:     "Frthink.exe",
 		Payload:        []byte("MZ-program"),
 		StartMenuDir:   `C:\Users\tester\Start Menu\Programs`,
+		DesktopDir:     `C:\Users\tester\Desktop`,
 		CreateShortcut: true,
 	}
 }
@@ -99,11 +100,20 @@ func TestInstallWritesProgramShortcutAndEntry(t *testing.T) {
 	if _, ok := host.files[filepath.Join(opt.TargetDir, "uninstall.cmd")]; !ok {
 		t.Fatalf("uninstaller missing: %v", keys(host.files))
 	}
-	if len(host.links) != 1 || host.links[0].Target != exePath {
+	if len(host.links) != 2 {
 		t.Fatalf("links = %+v", host.links)
 	}
-	if !strings.HasSuffix(host.links[0].Path, "Frthink Desktop.lnk") {
-		t.Fatalf("shortcut path = %s", host.links[0].Path)
+	wantPaths := []string{
+		`C:\Users\tester\Desktop\Frthink Desktop.lnk`,
+		`C:\Users\tester\Start Menu\Programs\Frthink Desktop.lnk`,
+	}
+	for i, link := range host.links {
+		if link.Target != exePath || link.WorkingDir != opt.TargetDir {
+			t.Fatalf("link %d = %+v", i, link)
+		}
+		if link.Path != wantPaths[i] {
+			t.Fatalf("shortcut path %d = %s, want %s", i, link.Path, wantPaths[i])
+		}
 	}
 	if len(host.registry) != 1 {
 		t.Fatalf("registry writes = %d", len(host.registry))
@@ -194,6 +204,22 @@ func TestUninstallScriptRemovesEntryThenFiles(t *testing.T) {
 	}
 	if !strings.Contains(script, "Uninstall\\Frthink Desktop") {
 		t.Fatalf("script key missing:\n%s", script)
+	}
+	desktopAt := strings.Index(script, `C:\Users\tester\Desktop\Frthink Desktop.lnk`)
+	startAt := strings.Index(script, `C:\Users\tester\Start Menu\Programs\Frthink Desktop.lnk`)
+	removeAt := strings.Index(script, "rmdir")
+	if desktopAt < 0 || startAt < 0 || desktopAt > removeAt || startAt > removeAt {
+		t.Fatalf("uninstall script does not remove both shortcuts before the directory:\n%s", script)
+	}
+}
+
+func TestInstallRejectsShortcutWithoutDirectories(t *testing.T) {
+	opt := testOptions()
+	opt.StartMenuDir = ""
+	opt.DesktopDir = ""
+	got := drain(t, Install(context.Background(), opt, newRecorder()))
+	if err := lastError(got); err == nil || !strings.Contains(err.Error(), "快捷方式目录") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

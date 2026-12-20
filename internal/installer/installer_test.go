@@ -53,8 +53,12 @@ func newTestWizard(host *fakeHost) *Installer {
 		`C:\Users\tester\Programs\`+version.AppName)
 	in.Host = host
 	in.StartMenuDir = `C:\Users\tester\Start Menu\Programs`
+	in.DesktopDir = `C:\Users\tester\Desktop`
 	in.CreateShortcut = true
 	in.Launch = func(string) error { return nil }
+	in.Minimize = func() {}
+	in.ToggleMaximize = func() {}
+	in.IsMaximized = func() bool { return false }
 	return in
 }
 
@@ -77,7 +81,7 @@ func settle(t *testing.T, tt *ui.Tester, in *Installer) {
 func TestWizardInstallsThroughItsSteps(t *testing.T) {
 	host := newFakeHost()
 	in := newTestWizard(host)
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
 
 	if !tt.HasText("安装位置") || !tt.HasText("安装") {
@@ -94,8 +98,16 @@ func TestWizardInstallsThroughItsSteps(t *testing.T) {
 	if len(host.files) != 2 {
 		t.Fatalf("files = %v", host.files)
 	}
-	if len(host.links) != 1 || !strings.HasSuffix(host.links[0].Path, version.AppName+".lnk") {
+	if len(host.links) != 2 {
 		t.Fatalf("links = %+v", host.links)
+	}
+	for _, link := range host.links {
+		if !strings.HasSuffix(link.Path, version.AppName+".lnk") {
+			t.Fatalf("link path = %q", link.Path)
+		}
+		if link.WorkingDir != in.TargetDir {
+			t.Fatalf("link working directory = %q, want %q", link.WorkingDir, in.TargetDir)
+		}
 	}
 	if len(host.values) == 0 {
 		t.Fatal("no uninstall values written")
@@ -109,7 +121,7 @@ func TestWizardReportsFailureAndRetries(t *testing.T) {
 	host := newFakeHost()
 	host.fail = true
 	in := newTestWizard(host)
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
@@ -140,7 +152,7 @@ func TestWizardRefusesAnEmptyPayload(t *testing.T) {
 	in := New("Frthink Desktop", "0.1.3", "Frthink", "Frthink.exe", nil, `C:\Users\tester\Programs\Frthink`)
 	in.Host = newFakeHost()
 	in.CreateShortcut = false
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
@@ -155,7 +167,7 @@ func TestWizardRefusesAnEmptyPayload(t *testing.T) {
 func TestWizardRestoresTheDefaultLocation(t *testing.T) {
 	in := newTestWizard(newFakeHost())
 	in.TargetDir = `D:\somewhere else`
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	if err := tt.Click("恢复默认位置"); err != nil {
 		t.Fatal(err)
@@ -170,7 +182,7 @@ func TestCancellingReturnsToTheWelcomeStep(t *testing.T) {
 	host := newFakeHost()
 	in := newTestWizard(host)
 	in.Host = &blockingHost{fakeHost: host}
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
@@ -197,7 +209,7 @@ func TestBrowseOpensNonEmptyDirPicker(t *testing.T) {
 	parent := t.TempDir()
 	child := filepath.Join(parent, "Frthink") // does not exist yet
 	in := New("Frthink", "0.5.46", "Frthink", "Frthink.exe", []byte("app"), child)
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	if err := tt.Click("浏览…"); err != nil {
 		t.Fatalf("click 浏览…: %v", err)
@@ -262,5 +274,123 @@ func TestSilentInstallReportsFailure(t *testing.T) {
 	in.RunSilent()
 	if in.Status != StatusFailed || in.Err == "" {
 		t.Fatalf("status = %v, err = %q", in.Status, in.Err)
+	}
+}
+
+func TestWizardStartsInstalledAppBeforeClosing(t *testing.T) {
+	host := newFakeHost()
+	in := newTestWizard(host)
+	closed := false
+	launched := ""
+	in.Close = func() { closed = true }
+	in.Launch = func(path string) error {
+		if closed {
+			t.Fatal("installer closed before starting the installed app")
+		}
+		launched = path
+		return nil
+	}
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
+	tt.Frame()
+	if err := tt.Click("安装"); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, tt, in)
+	if err := tt.Click("完成并启动"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if launched != in.InstalledPath() {
+		t.Fatalf("launched = %q, want %q", launched, in.InstalledPath())
+	}
+	if !closed {
+		t.Fatal("installer stayed open after launching")
+	}
+}
+
+func TestWizardHonoursLaunchToggleAndFitsCompactWindow(t *testing.T) {
+	host := newFakeHost()
+	in := newTestWizard(host)
+	closed := false
+	launched := ""
+	in.Close = func() { closed = true }
+	in.Launch = func(path string) error {
+		launched = path
+		return nil
+	}
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
+	tt.Frame()
+
+	if !tt.HasText("创建桌面和开始菜单快捷方式") || !tt.HasText("安装完成后启动 "+version.AppName) {
+		t.Fatalf("welcome options missing: %q", tt.Texts())
+	}
+	for _, label := range []string{"最小化", "最大化", "关闭", "退出安装", "安装"} {
+		info, ok := tt.Access(label)
+		if !ok || info.Bounds.H <= 0 || info.Bounds.Y+info.Bounds.H > WindowHeight {
+			t.Fatalf("%s out of the compact window: %+v (ok=%v)", label, info, ok)
+		}
+	}
+	title, ok := tt.Access(version.AppName + " " + version.Version)
+	if !ok || title.Bounds.Y < 40 {
+		t.Fatalf("page content overlaps the title bar: %+v (ok=%v)", title, ok)
+	}
+	if err := tt.Click("安装完成后启动 " + version.AppName); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if in.StartWhenDone {
+		t.Fatal("launch toggle did not turn off")
+	}
+
+	if err := tt.Click("安装"); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, tt, in)
+	if err := tt.Click("完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if launched != "" {
+		t.Fatalf("launched %q while the toggle was off", launched)
+	}
+	if !closed {
+		t.Fatal("installer did not close after 完成")
+	}
+}
+
+func TestWizardLaunchFailureStaysOpenAndRetries(t *testing.T) {
+	host := newFakeHost()
+	in := newTestWizard(host)
+	closed := false
+	fail := true
+	launched := ""
+	in.Close = func() { closed = true }
+	in.Launch = func(path string) error {
+		if fail {
+			return errors.New("未找到程序")
+		}
+		launched = path
+		return nil
+	}
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
+	tt.Frame()
+	if err := tt.Click("安装"); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, tt, in)
+	if err := tt.Click("完成并启动"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if closed || !tt.HasText("启动失败：未找到程序") || !tt.HasText("重试启动") || !tt.HasText("关闭") {
+		t.Fatalf("launch failure state = closed:%v texts:%q", closed, tt.Texts())
+	}
+	fail = false
+	if err := tt.Click("重试启动"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if launched != in.InstalledPath() || !closed {
+		t.Fatalf("retry launched=%q closed=%v", launched, closed)
 	}
 }

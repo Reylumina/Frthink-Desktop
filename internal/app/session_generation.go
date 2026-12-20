@@ -87,6 +87,7 @@ func (s *Session) startGeneration(
 ) {
 	s.StreamError = ""
 	s.StreamStopped = false
+	s.dropStreamBuffers()
 	s.Streaming = true
 	s.StreamingMessageID = assistantID
 	s.streamRun++

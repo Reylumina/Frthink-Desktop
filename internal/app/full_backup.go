@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -39,28 +41,19 @@ func (a *App) ExportFullBackup() {
 		return
 	}
 	a.Toast("正在打包全量存档…")
-	go func() {
-		data, count, err := a.fullBackupDocument(source)
-		a.runOnUI(func() {
-			if err != nil {
-				a.Error(err.Error())
-				return
-			}
-			a.showSaveFile("导出全量存档", exportName("FullBackup", exportStamp(), "json"), []string{"json"}, func(path string) {
-				a.Toast("正在写出全量存档…")
-				go func() {
-					err := os.WriteFile(path, data, 0o600)
-					a.runOnUI(func() {
-						if err != nil {
-							a.Error("写入全量存档失败：" + err.Error())
-							return
-						}
-						a.Toast(fmt.Sprintf("全量存档已导出，共 %d 本书", count))
-					})
-				}()
+	a.showSaveFile("导出全量存档", exportName("FullBackup", exportStamp(), "json"), []string{"json"}, func(path string) {
+		a.Toast("正在写出全量存档…")
+		go func() {
+			count, err := a.writeFullBackupFile(path, source)
+			a.runOnUI(func() {
+				if err != nil {
+					a.Error("写入全量存档失败：" + err.Error())
+					return
+				}
+				a.Toast(fmt.Sprintf("全量存档已导出，共 %d 本书", count))
 			})
-		})
-	}()
+		}()
+	})
 }
 
 // snapshotFullBackup copies what the goroutine needs while still on the UI
@@ -88,22 +81,56 @@ func (a *App) snapshotFullBackup() (fullBackupSource, error) {
 // fullBackupDocument reads every book and encodes the full archive. It only
 // touches the store and the snapshot, so the export runs it on a goroutine.
 func (a *App) fullBackupDocument(source fullBackupSource) ([]byte, int, error) {
-	entries := make([]frarchive.ExportProject, 0, len(source.Projects))
-	for _, project := range source.Projects {
-		entry, err := readExportProject(a.store, source.Settings, project)
-		if err != nil {
-			return nil, 0, err
-		}
-		entries = append(entries, entry)
-	}
-	data, err := frarchive.ExportFullJSON(
-		source.SettingsValue, entries, source.ActiveID,
-		source.CorpusValue, source.Tombstones, source.SharedSources,
-	)
+	var buffer bytes.Buffer
+	err := frarchive.WriteFullJSON(&buffer, a.fullBackupStream(source))
 	if err != nil {
 		return nil, 0, fmt.Errorf("生成全量存档失败：%w", err)
 	}
-	return data, len(entries), nil
+	return buffer.Bytes(), len(source.Projects), nil
+}
+
+func (a *App) fullBackupStream(source fullBackupSource) frarchive.FullBackupStream {
+	return frarchive.FullBackupStream{
+		Settings:          source.SettingsValue,
+		Corpus:            source.CorpusValue,
+		ActiveProjectID:   source.ActiveID,
+		Tombstones:        source.Tombstones,
+		ProjectCount:      len(source.Projects),
+		SharedSourceCount: len(source.SharedSources),
+		ProjectAt: func(index int) (frarchive.ExportProject, error) {
+			if index < 0 || index >= len(source.Projects) {
+				return frarchive.ExportProject{}, fmt.Errorf("书项目索引越界：%d", index)
+			}
+			return readExportProject(a.store, source.Settings, source.Projects[index])
+		},
+		SharedSourceAt: func(index int) (models.LocalSourceDocument, error) {
+			if index < 0 || index >= len(source.SharedSources) {
+				return models.LocalSourceDocument{}, fmt.Errorf("共享资料索引越界：%d", index)
+			}
+			doc := source.SharedSources[index]
+			if doc.Content == "" {
+				content, err := a.store.LoadSharedSourceContent(doc.ID)
+				if err != nil {
+					return models.LocalSourceDocument{}, fmt.Errorf("读取共享资料「%s」失败：%w", doc.Name, err)
+				}
+				doc.Content = content
+			}
+			return doc, nil
+		},
+	}
+}
+
+// writeFullBackupFile streams every book straight to a temporary file beside
+// the destination and renames it on success, so a full backup never holds the
+// whole archive in memory.
+func (a *App) writeFullBackupFile(path string, source fullBackupSource) (int, error) {
+	err := store.WriteFileAtomic(path, func(w io.Writer) error {
+		return frarchive.WriteFullJSON(w, a.fullBackupStream(source))
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(source.Projects), nil
 }
 
 func (a *App) exportAllProjects() {
@@ -157,6 +184,15 @@ func (a *App) exportAllProjects() {
 // store read it needs, with the failure named after the book so a message says which
 // one stopped the export.
 func readExportProject(st *store.Store, settings models.AppSettings, project models.Project) (frarchive.ExportProject, error) {
+	if project.CoverImagePayload == nil && project.CoverImageExternal {
+		cover, err := st.LoadProjectCover(project.ID)
+		if err != nil {
+			return frarchive.ExportProject{}, fmt.Errorf("读取「%s」封面失败：%w", project.Title, err)
+		}
+		if cover != "" {
+			project.CoverImagePayload = &cover
+		}
+	}
 	if err := checkPayloadPresent(st, project); err != nil {
 		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」失败，未生成不完整的备份：%w", project.Title, err)
 	}
@@ -197,32 +233,14 @@ func readExportProject(st *store.Store, settings models.AppSettings, project mod
 // ImportFullBackup reads a full backup, adds its books and merges settings
 // that the archive actually contains. Missing keys keep the local value.
 func (a *App) ImportFullBackup() {
+	if a.fullImportBusy {
+		a.Toast("正在恢复全量存档，请稍候")
+		return
+	}
 	a.showOpenFile("导入全量存档", []string{"json"}, func(path string) {
 		a.Toast("正在恢复全量存档…")
 		go func() {
-			full, err := frarchive.ReadFull(path)
-			a.Update(func() {
-				if err != nil {
-					a.Error("导入全量存档失败：" + err.Error())
-					a.Invalidate()
-					return
-				}
-				imported, applyErr, settingsErr, corpusErr := a.applyFullBackup(full)
-				switch {
-				case applyErr != nil:
-					a.Error("导入书项目失败：" + applyErr.Error())
-					a.Toast("全量存档未导入，本机项目与设置保持不变")
-				case settingsErr != nil:
-					a.Error("导入设置失败：" + settingsErr.Error())
-					a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，设置未完整合并", imported))
-				case corpusErr != nil:
-					a.Error("导入语料库失败：" + corpusErr.Error())
-					a.Toast(fmt.Sprintf("全量存档已恢复，%d 本书，语料库未完整合并", imported))
-				default:
-					a.Toast(fmt.Sprintf("全量存档已恢复，共 %d 本书", imported))
-				}
-				a.Invalidate()
-			})
+			a.importFullBackupFile(path)
 		}()
 	})
 }
@@ -349,11 +367,6 @@ func (a *App) applyFullArchive(full frarchive.FullBackup) (int, error) {
 	if err != nil {
 		return rollback(err)
 	}
-	if len(full.SharedSources) > 0 {
-		if err := a.store.SaveSharedSources(sharedCandidate); err != nil {
-			return rollback(err)
-		}
-	}
 	if len(full.DeletionTombstones) > 0 || len(clearTombstones) > 0 || len(deleteProjects) > 0 {
 		if _, err := a.store.MergeDeletionTombstones(full.DeletionTombstones); err != nil {
 			return rollback(err)
@@ -369,9 +382,14 @@ func (a *App) applyFullArchive(full frarchive.FullBackup) (int, error) {
 			}
 		}
 	}
+	if len(full.SharedSources) > 0 {
+		if err := a.store.SaveSharedSources(sharedCandidate); err != nil {
+			return rollback(err)
+		}
+	}
 
 	if len(full.SharedSources) > 0 {
-		a.sharedSources = sharedCandidate
+		a.publishSharedSources(sharedCandidate)
 	}
 	a.mergeUniverse(sharedEntries)
 	a.RefreshProjects()
@@ -558,47 +576,55 @@ func writeFullArchiveProjects(st *store.Store, ownerID string, backups []frarchi
 	shared := make([]models.UniverseEntry, 0)
 	imported := 0
 	for _, backup := range backups {
-		project := backup.Project
-		if err := st.SaveProject(project); err != nil {
-			return nil, 0, fmt.Errorf("保存书项目「%s」失败：%w", project.Title, err)
+		entries, err := writeFullArchiveProject(st, ownerID, backup)
+		if err != nil {
+			return nil, 0, err
 		}
-		payload := backup.Payload
-		if err := st.SavePayload(project.ID, payload); err != nil {
-			return nil, 0, fmt.Errorf("保存书项目「%s」载荷失败：%w", project.Title, err)
-		}
-		if backup.SourceText != "" {
-			if err := st.SaveSource(project.ID, backup.SourceText); err != nil {
-				return nil, 0, fmt.Errorf("保存书项目「%s」翻译原文失败：%w", project.Title, err)
-			}
-		}
-		if len(backup.Translations) > 0 {
-			translations := make([]models.TranslationSegment, 0, len(backup.Translations))
-			for _, segment := range backup.Translations {
-				segment.Project = project.ID
-				segment.Owner = ownerID
-				if segment.ID == "" {
-					segment.ID = models.NewID()
-				}
-				translations = append(translations, segment)
-			}
-			if err := st.SaveTranslations(project.ID, translations); err != nil {
-				return nil, 0, fmt.Errorf("保存书项目「%s」译文失败：%w", project.Title, err)
-			}
-		}
-		if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
-			if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil {
-				return nil, 0, fmt.Errorf("保存书项目「%s」剧情线失败：%w", project.Title, err)
-			}
-		}
-		if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
-			if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil {
-				return nil, 0, fmt.Errorf("保存书项目「%s」故事图失败：%w", project.Title, err)
-			}
-		}
-		shared = append(shared, backup.UniverseEntries...)
+		shared = append(shared, entries...)
 		imported++
 	}
 	return shared, imported, nil
+}
+
+func writeFullArchiveProject(st *store.Store, ownerID string, backup frarchive.Backup) ([]models.UniverseEntry, error) {
+	project := backup.Project
+	if err := st.SaveProject(project); err != nil {
+		return nil, fmt.Errorf("保存书项目「%s」失败：%w", project.Title, err)
+	}
+	payload := backup.Payload
+	if err := st.SavePayload(project.ID, payload); err != nil {
+		return nil, fmt.Errorf("保存书项目「%s」载荷失败：%w", project.Title, err)
+	}
+	if backup.SourceText != "" {
+		if err := st.SaveSource(project.ID, backup.SourceText); err != nil {
+			return nil, fmt.Errorf("保存书项目「%s」翻译原文失败：%w", project.Title, err)
+		}
+	}
+	if len(backup.Translations) > 0 {
+		translations := make([]models.TranslationSegment, 0, len(backup.Translations))
+		for _, segment := range backup.Translations {
+			segment.Project = project.ID
+			segment.Owner = ownerID
+			if segment.ID == "" {
+				segment.ID = models.NewID()
+			}
+			translations = append(translations, segment)
+		}
+		if err := st.SaveTranslations(project.ID, translations); err != nil {
+			return nil, fmt.Errorf("保存书项目「%s」译文失败：%w", project.Title, err)
+		}
+	}
+	if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
+		if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil {
+			return nil, fmt.Errorf("保存书项目「%s」剧情线失败：%w", project.Title, err)
+		}
+	}
+	if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
+		if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil {
+			return nil, fmt.Errorf("保存书项目「%s」故事图失败：%w", project.Title, err)
+		}
+	}
+	return backup.UniverseEntries, nil
 }
 
 // backupSettingsObject starts from the iOS settings JSON and adds the keys

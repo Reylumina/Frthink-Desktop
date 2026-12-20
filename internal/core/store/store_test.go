@@ -2,10 +2,13 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -39,6 +42,35 @@ func TestCipherRoundTrip(t *testing.T) {
 	}
 	if string(plain) != "书稿" {
 		t.Fatalf("plain = %q", plain)
+	}
+}
+
+func TestCipherSealInPlaceHandlesTightAndSpareCapacity(t *testing.T) {
+	cipher := testCipher(t)
+	for _, text := range []string{"", "书稿", strings.Repeat("长正文。", 500)} {
+		plain := []byte(text)
+		tight := slices.Clip(plain)
+		sealed, err := cipher.SealInPlace(tight)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !IsEncrypted(sealed) {
+			t.Fatal("sealed in place is not encrypted")
+		}
+		opened, err := cipher.Open(sealed)
+		if err != nil || string(opened) != text {
+			t.Fatalf("round trip = %q err=%v", opened, err)
+		}
+		loose := make([]byte, 0, len(plain)+64)
+		loose = append(loose, plain...)
+		sealed, err = cipher.SealInPlace(loose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened, err = cipher.Open(sealed)
+		if err != nil || string(opened) != text {
+			t.Fatalf("loose round trip = %q err=%v", opened, err)
+		}
 	}
 }
 
@@ -298,6 +330,226 @@ func TestSharedSourcesMissingFileIsEmpty(t *testing.T) {
 	}
 	if len(got.Documents) != 0 {
 		t.Fatalf("shared sources = %+v", got.Documents)
+	}
+}
+
+func TestSharedSourcesIndexSeparatesContentFiles(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := []models.LocalSourceDocument{
+		{
+			ID: "shared-a", Name: "资料甲", Content: "甲的内容。",
+			EnabledForPrompt: true, SendWholeSource: true,
+			PromptStartCodePoint: -1, PromptEndCodePoint: -1, ImportedAt: 1,
+		},
+		{
+			ID: "shared-b", Name: "资料乙", Content: "乙的正文。",
+			EnabledForPrompt: true, SendWholeSource: true,
+			PromptStartCodePoint: -1, PromptEndCodePoint: -1, ImportedAt: 2,
+		},
+	}
+	if err := st.SaveSharedSources(docs); err != nil {
+		t.Fatal(err)
+	}
+	indexRaw, err := os.ReadFile(filepath.Join(root, "shared-sources.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsEncrypted(indexRaw) || bytes.Contains(indexRaw, []byte("甲的内容")) {
+		t.Fatal("shared source index is not encrypted or still carries inline content")
+	}
+	entries, err := os.ReadDir(st.sharedSourcesDir())
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("content files = %d, err = %v", len(entries), err)
+	}
+	for _, entry := range entries {
+		raw, err := os.ReadFile(filepath.Join(st.sharedSourcesDir(), entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !IsEncrypted(raw) || bytes.Contains(raw, []byte("的内容")) || bytes.Contains(raw, []byte("的正文")) {
+			t.Fatalf("content file %s is not encrypted properly", entry.Name())
+		}
+	}
+
+	meta, err := st.LoadSharedSourcesMeta()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.Documents) != 2 {
+		t.Fatalf("meta documents = %+v", meta.Documents)
+	}
+	for _, doc := range meta.Documents {
+		if doc.Content != "" {
+			t.Fatalf("metadata retained content: %+v", doc)
+		}
+	}
+	if meta.ContentRunes["shared-a"] != 5 || meta.Previews["shared-a"] != "甲的内容。" {
+		t.Fatalf("meta stats = %+v / %+v", meta.ContentRunes, meta.Previews)
+	}
+	content, err := st.LoadSharedSourceContent("shared-b")
+	if err != nil || content != "乙的正文。" {
+		t.Fatalf("loaded content = %q, err = %v", content, err)
+	}
+
+	// Saving a renamed metadata-only document keeps the content file intact.
+	renamed := meta.Documents[0]
+	renamed.Name = "资料甲改名"
+	if err := st.SaveSharedSources([]models.LocalSourceDocument{renamed}); err != nil {
+		t.Fatal(err)
+	}
+	content, err = st.LoadSharedSourceContent("shared-a")
+	if err != nil || content != "甲的内容。" {
+		t.Fatalf("renamed content = %q, err = %v", content, err)
+	}
+	entries, err = os.ReadDir(st.sharedSourcesDir())
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("orphan content files were not cleaned: %d, err = %v", len(entries), err)
+	}
+}
+
+func TestLegacyInlineSharedSourcesMigrateToContentFiles(t *testing.T) {
+	root := t.TempDir()
+	cipher := testCipher(t)
+	st, err := New(root, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyContent := strings.Repeat("旧资料正文。", 20) + "末尾标记"
+	legacy := SharedSources{Version: 1, Documents: []models.LocalSourceDocument{{
+		ID: "legacy", Name: "旧资料", Content: legacyContent,
+		EnabledForPrompt: true, SendWholeSource: true,
+		PromptStartCodePoint: -1, PromptEndCodePoint: -1, ImportedAt: 1,
+	}}}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := cipher.Seal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.sharedSourcesPath(), sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	meta, err := st.LoadSharedSourcesMeta()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.Documents) != 1 || meta.Documents[0].Content != "" {
+		t.Fatalf("legacy inline content was not externalized: %+v", meta.Documents)
+	}
+	if meta.ContentRunes["legacy"] != len([]rune(legacyContent)) {
+		t.Fatalf("legacy rune count = %d", meta.ContentRunes["legacy"])
+	}
+	content, err := st.LoadSharedSourceContent("legacy")
+	if err != nil || content != legacyContent {
+		t.Fatalf("migrated content = %q err=%v", content, err)
+	}
+	indexRaw, err := os.ReadFile(st.sharedSourcesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := cipher.Open(indexRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(plain, []byte("末尾标记")) || bytes.Contains(plain, []byte(`"content"`)) {
+		t.Fatal("legacy migration left content in the metadata index")
+	}
+}
+
+func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
+	root := t.TempDir()
+	st, err := New(root, testCipher(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("封面书")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cover := "data:image/png;base64,AAAA"
+	project.CoverImagePayload = &cover
+	if err := st.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	projectJSON, err := os.ReadFile(filepath.Join(st.ProjectDir(project.ID), "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(projectJSON, []byte("AAAA")) || bytes.Contains(projectJSON, []byte("coverImagePayload")) {
+		t.Fatalf("project.json still carries the inline cover: %s", projectJSON)
+	}
+	coverRaw, err := os.ReadFile(filepath.Join(st.ProjectDir(project.ID), "cover.b64"))
+	if err != nil || !IsEncrypted(coverRaw) {
+		t.Fatalf("cover file is missing or not encrypted: err=%v", err)
+	}
+	loaded, err := st.LoadProjects()
+	if err != nil || len(loaded) != 1 {
+		t.Fatalf("projects = %+v err=%v", loaded, err)
+	}
+	if loaded[0].CoverImagePayload != nil || !loaded[0].CoverImageExternal {
+		t.Fatalf("loaded project cover state = %+v", loaded[0])
+	}
+	if got, err := st.LoadProjectCover(project.ID); err != nil || got != cover {
+		t.Fatalf("loaded cover = %q err=%v", got, err)
+	}
+	// A metadata-only save keeps the external file.
+	if err := st.SaveProject(loaded[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.LoadProjectCover(project.ID); err != nil || got != cover {
+		t.Fatalf("cover lost after metadata save: %q err=%v", got, err)
+	}
+	if err := st.DeleteProjectCover(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.LoadProjectCover(project.ID); err != nil || got != "" {
+		t.Fatalf("cover after delete = %q err=%v", got, err)
+	}
+
+	// Simulate an old project.json with the cover inline; loading migrates it.
+	legacy := models.NewProject("旧封面")
+	legacyCover := "data:image/png;base64,BBBB"
+	legacy.CoverImagePayload = &legacyCover
+	legacyDir := filepath.Join(root, "projects", legacy.ID)
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyData, err := json.MarshalIndent(legacy, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "project.json"), legacyData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projects, err := st.LoadProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrated models.Project
+	for _, item := range projects {
+		if item.ID == legacy.ID {
+			migrated = item
+		}
+	}
+	if !migrated.CoverImageExternal || migrated.CoverImagePayload != nil {
+		t.Fatalf("legacy cover not migrated in memory: %+v", migrated)
+	}
+	if got, err := st.LoadProjectCover(legacy.ID); err != nil || got != legacyCover {
+		t.Fatalf("migrated cover = %q err=%v", got, err)
+	}
+	rewritten, err := os.ReadFile(filepath.Join(legacyDir, "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(rewritten, []byte("BBBB")) {
+		t.Fatalf("migrated project.json still carries inline cover: %s", rewritten)
 	}
 }
 

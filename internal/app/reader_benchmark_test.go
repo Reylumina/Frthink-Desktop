@@ -9,10 +9,9 @@ import (
 	"frthink/internal/core/store"
 )
 
-// BenchmarkReaderRebuildOnAPagedBook measures the work the reader does on the UI
-// thread every time the editor version changes. For a paged book the paragraph index
-// is built from the whole manuscript, which means reading every earlier page, so the
-// number decides whether that build can stay on the UI thread.
+// BenchmarkReaderRebuildOnAPagedBook measures the reader sync the UI thread runs
+// whenever the editor version changes. The prefix index is built once per window
+// and reused; later edits only split the current window into paragraphs.
 func BenchmarkReaderRebuildOnAPagedBook(b *testing.B) {
 	st, err := store.New(b.TempDir(), nil)
 	if err != nil {

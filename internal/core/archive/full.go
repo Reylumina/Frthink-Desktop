@@ -1,9 +1,12 @@
 package archive
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
 
 	"frthink/internal/core/models"
 )
@@ -42,44 +45,202 @@ type fullPayload struct {
 	SharedSources      []models.LocalSourceDocument      `json:"sharedSources,omitempty"`
 }
 
-// ExportFull writes every book and the shared settings as one full backup.
-// Tombstones travel with the archive so a restore on another device does not
-// resurrect books that were permanently deleted after the archive's books
-// were last edited.
-func buildFullPayload(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone, sharedSources []models.LocalSourceDocument) (fullPayload, error) {
+// FullBackupStream describes a full backup whose books and shared sources are
+// produced one at a time, so a large library never has to sit in memory at
+// once. ProjectAt and SharedSourceAt are called once per array element.
+type FullBackupStream struct {
+	Settings          any
+	Corpus            any
+	ActiveProjectID   string
+	Tombstones        []models.ProjectDeletionTombstone
+	ProjectCount      int
+	ProjectAt         func(index int) (ExportProject, error)
+	SharedSourceCount int
+	SharedSourceAt    func(index int) (models.LocalSourceDocument, error)
+}
+
+// WriteFullJSON streams a readable full backup document to w. Tombstones
+// travel with the archive so a restore on another device does not resurrect
+// books that were permanently deleted after the archive's books were last
+// edited.
+func WriteFullJSON(w io.Writer, stream FullBackupStream) error {
 	now := models.Now().UnixMilli()
-	rawSettings, err := json.Marshal(settings)
+	rawSettings, err := json.Marshal(stream.Settings)
 	if err != nil {
-		return fullPayload{}, err
+		return err
 	}
-	rawCorpus, err := json.Marshal(corpus)
+	rawCorpus, err := json.Marshal(stream.Corpus)
 	if err != nil {
-		return fullPayload{}, err
+		return err
 	}
-	backups := make([]ProjectBackup, 0, len(projects))
-	for _, item := range projects {
-		backups = append(backups, buildProjectBackup(item, now))
+	if _, err := io.WriteString(w, "{\n  \"formatVersion\": "+strconv.Itoa(PayloadVersion)+",\n"); err != nil {
+		return err
 	}
-	return fullPayload{
-		FormatVersion:      PayloadVersion,
-		CreatedAt:          now,
-		Settings:           rawSettings,
-		Projects:           backups,
-		ActiveProjectID:    activeProjectID,
-		CorpusLibrary:      rawCorpus,
-		DeletionTombstones: tombstones,
-		SharedSources:      sharedSources,
-	}, nil
+	if _, err := io.WriteString(w, "  \"createdAt\": "+strconv.FormatInt(now, 10)+",\n"); err != nil {
+		return err
+	}
+	if err := writeIndentedField(w, "settings", rawSettings, true); err != nil {
+		return err
+	}
+	if err := writeStreamArray(w, "projects", stream.ProjectCount, func(index int) (any, error) {
+		if stream.ProjectAt == nil {
+			return nil, fmt.Errorf("全量备份缺少书项目读取器")
+		}
+		entry, err := stream.ProjectAt(index)
+		if err != nil {
+			return nil, err
+		}
+		return buildProjectBackup(entry, now), nil
+	}, true); err != nil {
+		return err
+	}
+	rawActive, err := json.Marshal(stream.ActiveProjectID)
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, "  \"activeProjectId\": "); err != nil {
+		return err
+	}
+	if _, err := w.Write(rawActive); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, ",\n"); err != nil {
+		return err
+	}
+	hasTombstones := len(stream.Tombstones) > 0
+	hasShared := stream.SharedSourceCount > 0
+	if err := writeIndentedField(w, "corpusLibrary", rawCorpus, hasTombstones || hasShared); err != nil {
+		return err
+	}
+	if hasTombstones {
+		rawTombstones, err := json.Marshal(stream.Tombstones)
+		if err != nil {
+			return err
+		}
+		if err := writeIndentedField(w, "projectDeletionTombstones", rawTombstones, hasShared); err != nil {
+			return err
+		}
+	}
+	if hasShared {
+		if err := writeStreamArray(w, "sharedSources", stream.SharedSourceCount, func(index int) (any, error) {
+			if stream.SharedSourceAt == nil {
+				return nil, fmt.Errorf("全量备份缺少共享资料读取器")
+			}
+			return stream.SharedSourceAt(index)
+		}, false); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(w, "}\n")
+	return err
+}
+
+func writeIndentedField(w io.Writer, name string, raw []byte, trailingComma bool) error {
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, raw, "  ", "  "); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, "  "+strconv.Quote(name)+": "); err != nil {
+		return err
+	}
+	if _, err := w.Write(indented.Bytes()); err != nil {
+		return err
+	}
+	if trailingComma {
+		_, err := io.WriteString(w, ",\n")
+		return err
+	}
+	_, err := io.WriteString(w, "\n")
+	return err
+}
+
+func writeStreamArray(w io.Writer, name string, count int, at func(int) (any, error), trailingComma bool) error {
+	if _, err := io.WriteString(w, "  "+strconv.Quote(name)+": "); err != nil {
+		return err
+	}
+	if count == 0 {
+		if trailingComma {
+			_, err := io.WriteString(w, "[],\n")
+			return err
+		}
+		_, err := io.WriteString(w, "[]\n")
+		return err
+	}
+	if _, err := io.WriteString(w, "[\n"); err != nil {
+		return err
+	}
+	for index := range count {
+		item, err := at(index)
+		if err != nil {
+			return err
+		}
+		raw, err := json.MarshalIndent(item, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := writeIndentedLines(w, raw, "    "); err != nil {
+			return err
+		}
+		if index < count-1 {
+			if _, err := io.WriteString(w, ",\n"); err != nil {
+				return err
+			}
+		} else if _, err := io.WriteString(w, "\n"); err != nil {
+			return err
+		}
+	}
+	if trailingComma {
+		_, err := io.WriteString(w, "  ],\n")
+		return err
+	}
+	_, err := io.WriteString(w, "  ]\n")
+	return err
+}
+
+func writeIndentedLines(w io.Writer, raw []byte, prefix string) error {
+	for start := 0; start < len(raw); {
+		end := bytes.IndexByte(raw[start:], '\n')
+		if end < 0 {
+			end = len(raw)
+		} else {
+			end += start
+		}
+		if _, err := io.WriteString(w, prefix); err != nil {
+			return err
+		}
+		if _, err := w.Write(raw[start:end]); err != nil {
+			return err
+		}
+		if end >= len(raw) {
+			return nil
+		}
+		if _, err := io.WriteString(w, "\n"); err != nil {
+			return err
+		}
+		start = end + 1
+	}
+	return nil
 }
 
 // ExportFullJSON writes every book and the shared settings as one readable
-// JSON document.
+// JSON document. It keeps the in-memory signature for callers with ready
+// projects; ExportFullBackup streams from disk through WriteFullJSON.
 func ExportFullJSON(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone, sharedSources []models.LocalSourceDocument) ([]byte, error) {
-	inner, err := buildFullPayload(settings, projects, activeProjectID, corpus, tombstones, sharedSources)
+	var buffer bytes.Buffer
+	err := WriteFullJSON(&buffer, FullBackupStream{
+		Settings:          settings,
+		Corpus:            corpus,
+		ActiveProjectID:   activeProjectID,
+		Tombstones:        tombstones,
+		ProjectCount:      len(projects),
+		ProjectAt:         func(index int) (ExportProject, error) { return projects[index], nil },
+		SharedSourceCount: len(sharedSources),
+		SharedSourceAt:    func(index int) (models.LocalSourceDocument, error) { return sharedSources[index], nil },
+	})
 	if err != nil {
 		return nil, err
 	}
-	return json.MarshalIndent(inner, "", "  ")
+	return buffer.Bytes(), nil
 }
 
 // ReadFull parses a full backup from disk. A single-book JSON is rejected;

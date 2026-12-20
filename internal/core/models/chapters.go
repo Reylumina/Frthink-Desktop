@@ -67,7 +67,7 @@ func SplitParagraphs(text string) []Paragraph {
 	if text == "" {
 		return []Paragraph{}
 	}
-	paragraphs := make([]Paragraph, 0)
+	paragraphs := make([]Paragraph, 0, strings.Count(text, "\n")+1)
 	// The offset of a paragraph is the UTF-16 position of its raw line start, so it
 	// accumulates: converting the whole prefix once per line made this quadratic, and
 	// the reader rebuilds this index on every edit.

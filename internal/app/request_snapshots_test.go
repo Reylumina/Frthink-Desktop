@@ -55,6 +55,47 @@ func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 	}
 }
 
+func TestTrimmedSnapshotsReleaseBackingReferences(t *testing.T) {
+	payload := models.NewProjectPayload()
+	for range 40 {
+		payload.RequestSnapshots = append(payload.RequestSnapshots, snapshotWithTokens(10))
+	}
+	trimRequestSnapshots(&payload)
+	backing := payload.RequestSnapshots[:cap(payload.RequestSnapshots)]
+	for i := len(payload.RequestSnapshots); i < len(backing); i++ {
+		if backing[i].ID != "" || backing[i].Messages != nil {
+			t.Fatalf("trimmed slot %d still holds a snapshot reference", i)
+		}
+	}
+}
+
+func TestOpeningOversizedSnapshotLogTrimsIt(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("超预算回看")
+	s := a.session
+	for range 10 {
+		s.Payload.RequestSnapshots = append(s.Payload.RequestSnapshots, snapshotWithTokens(60_000))
+	}
+	newest := s.Payload.RequestSnapshots[len(s.Payload.RequestSnapshots)-1].ID
+	a.SaveSession()
+
+	a.loadProject(s.Project)
+	opened := a.session
+	if opened == nil {
+		t.Fatalf("project failed to open: %q", a.lastError)
+	}
+	total := 0
+	for _, snapshot := range opened.Payload.RequestSnapshots {
+		total += snapshot.EstimatedInputTokens
+	}
+	if len(opened.Payload.RequestSnapshots) != 3 || total > requestSnapshotTokenBudget {
+		t.Fatalf("open kept %d records with %d tokens", len(opened.Payload.RequestSnapshots), total)
+	}
+	if opened.Payload.RequestSnapshots[len(opened.Payload.RequestSnapshots)-1].ID != newest {
+		t.Fatalf("open dropped the newest snapshot")
+	}
+}
+
 // One oversized prompt is still kept: an author who sends a huge request must be able
 // to open it afterwards, which is the exception iOS makes.
 func TestAnOversizedSnapshotSurvivesAlone(t *testing.T) {

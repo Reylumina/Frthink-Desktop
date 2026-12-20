@@ -1,13 +1,7 @@
-// Package store persists projects and settings on disk. The layout follows
-// the iOS FileStore:
-//
-//	<root>/settings.json
-//	<root>/projects/<id>/project.json
-//	<root>/projects/<id>/payload.json   (AES-256-GCM)
-//
-// The desktop port keeps the manuscript inside payload.json for now; body
-// paging is a follow-up so a 500k-character book does not have to load as a
-// whole before the first frame.
+// Package store persists settings, shared references and projects on disk.
+// Large manuscripts are split into encrypted body pages, shared reference text
+// and covers sit in their own encrypted files, and payload.json keeps the
+// remaining project state.
 package store
 
 import (
@@ -157,65 +151,6 @@ func (s *Store) SaveSettingsJSON(data []byte) error {
 	return writeAtomic(filepath.Join(s.Root, "settings.json"), data)
 }
 
-// SharedSources is the app-wide shared reference library. Documents are stored
-// once and referenced by project id lists, so a long source is not copied into
-// every book that cites it.
-type SharedSources struct {
-	Version   int                          `json:"version"`
-	Documents []models.LocalSourceDocument `json:"documents"`
-}
-
-func (s *Store) sharedSourcesPath() string {
-	return filepath.Join(s.Root, "shared-sources.json")
-}
-
-// LoadSharedSources reads the shared reference library. A missing file is an
-// empty library; a damaged one is an error so the caller does not overwrite it.
-func (s *Store) LoadSharedSources() (SharedSources, error) {
-	data, err := readFileRetry(s.sharedSourcesPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return SharedSources{Version: 1, Documents: []models.LocalSourceDocument{}}, nil
-	}
-	if err != nil {
-		return SharedSources{}, err
-	}
-	if IsEncrypted(data) {
-		if s.Cipher == nil {
-			return SharedSources{}, ErrCorrupted
-		}
-		data, err = s.Cipher.Open(data)
-		if err != nil {
-			return SharedSources{}, ErrCorrupted
-		}
-	}
-	var file SharedSources
-	if err := json.Unmarshal(data, &file); err != nil {
-		return SharedSources{}, fmt.Errorf("shared-sources.json: %w", err)
-	}
-	if file.Documents == nil {
-		file.Documents = []models.LocalSourceDocument{}
-	}
-	return file, nil
-}
-
-// SaveSharedSources encrypts and writes the shared reference library.
-func (s *Store) SaveSharedSources(documents []models.LocalSourceDocument) error {
-	if documents == nil {
-		documents = []models.LocalSourceDocument{}
-	}
-	data, err := json.Marshal(SharedSources{Version: 1, Documents: documents})
-	if err != nil {
-		return err
-	}
-	if s.Cipher != nil {
-		data, err = s.Cipher.Seal(data)
-		if err != nil {
-			return err
-		}
-	}
-	return writeAtomic(s.sharedSourcesPath(), data)
-}
-
 // LoadProjects reads every project directory and sorts by update time.
 func (s *Store) LoadProjects() ([]models.Project, error) {
 	dir := filepath.Join(s.Root, "projects")
@@ -242,6 +177,7 @@ func (s *Store) LoadProjects() ([]models.Project, error) {
 		if project.ID == "" {
 			project.ID = entry.Name()
 		}
+		s.migrateInlineProjectCover(filepath.Join(dir, entry.Name()), &project)
 		projects = append(projects, project)
 	}
 	slices.SortFunc(projects, func(a, b models.Project) int {
@@ -255,6 +191,21 @@ func (s *Store) SaveProject(project models.Project) error {
 	dir, err := s.projectDir(project.ID)
 	if err != nil {
 		return err
+	}
+	if project.CoverImagePayload != nil {
+		payload := *project.CoverImagePayload
+		project.CoverImagePayload = nil
+		if strings.TrimSpace(payload) == "" {
+			if err := s.DeleteProjectCover(project.ID); err != nil {
+				return err
+			}
+			project.CoverImageExternal = false
+		} else {
+			if err := s.writeEncryptedFile(filepath.Join(dir, "cover.b64"), []byte(payload)); err != nil {
+				return err
+			}
+			project.CoverImageExternal = true
+		}
 	}
 	data, err := json.MarshalIndent(project, "", "  ")
 	if err != nil {
@@ -307,7 +258,7 @@ func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
 		if s.Cipher == nil {
 			return models.ProjectPayload{}, ErrCorrupted
 		}
-		plain, err = s.Cipher.Open(data)
+		plain, err = s.Cipher.OpenInPlace(data)
 		if err != nil {
 			return models.ProjectPayload{}, ErrCorrupted
 		}
@@ -350,7 +301,7 @@ func (s *Store) SavePayload(projectID string, payload models.ProjectPayload) err
 		return err
 	}
 	if s.Cipher != nil {
-		data, err = s.Cipher.Seal(data)
+		data, err = s.Cipher.SealInPlace(data)
 		if err != nil {
 			return err
 		}

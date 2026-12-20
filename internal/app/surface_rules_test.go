@@ -84,10 +84,10 @@ func TestWorldAreaCardsNameTheirFieldOnce(t *testing.T) {
 	}
 }
 
-// The provider strip and the two provider modules are one content column. A wrapper
-// card used to inset the modules by another 24 DIP, so the strip's label and the module
-// card's left border did not share a left edge. The card's border is read from the frame
-// because the accessibility tree exposes the heading, not the surface it sits on.
+// The provider strip and the two provider modules share one content column, so the
+// strip's label and the module card's left border share the same left edge. The card's
+// border is read from the frame because the accessibility tree exposes the heading, not
+// the surface it sits on.
 func TestSettingsProviderModulesShareTheStripEdge(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1440, 900)

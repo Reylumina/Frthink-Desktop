@@ -57,6 +57,7 @@ type App struct {
 
 	projectList  ui.ListState
 	branchCounts map[string]int
+	projectHues  map[string]float64
 	newTitle     string
 	showTrash    bool
 
@@ -180,17 +181,21 @@ type App struct {
 	bookTitleDraft     string
 	bookSynopsisDraft  string
 	bookCoverPayload   string
-	// sharedSources is the app-wide reference library. Books cite documents by
-	// id; the text lives here once, not in every payload.
+	// sharedSources is the app-wide reference index. Books cite documents by
+	// id; document text lives in encrypted store files and loads on demand.
 	sharedSources     []models.LocalSourceDocument
 	sharedSourcesErr  string
+	sharedSourceRunes map[string]int
+	sharedSourcePrev  map[string]string
 	sharedSourceOpen  bool
 	sharedSourceDraft models.LocalSourceDocument
 	sharedSourceStart string
 	sharedSourceEnd   string
 	sharedSourceIsNew bool
-	coverCache        map[string]ui.ImageSource
+	fullImportBusy    bool
+	coverCache        map[string]coverCacheEntry
 	coverOrder        []string
+	coverBytes        int
 	rulesCacheID      string
 	rulesCacheWorld   models.WorldBook
 	rulesCacheLoaded  bool
@@ -267,7 +272,7 @@ func New(st *store.Store) *App {
 		router:        router,
 		lastRoutePath: router.Path(),
 		apiKeys:       map[string]string{},
-		coverCache:    map[string]ui.ImageSource{},
+		coverCache:    map[string]coverCacheEntry{},
 		tagDrafts:     map[string]tagDraft{},
 		rangeDrafts:   map[string]rangeDraft{},
 		worldSection:  "故事设定",
@@ -289,12 +294,14 @@ func New(st *store.Store) *App {
 		a.lastError = err.Error()
 	}
 	a.projects = projects
-	sharedSources, err := st.LoadSharedSources()
+	sharedSources, err := st.LoadSharedSourcesMeta()
 	if err != nil {
 		a.lastError = err.Error()
 		a.sharedSourcesErr = err.Error()
 	}
 	a.sharedSources = sharedSources.Documents
+	a.sharedSourceRunes = sharedSources.ContentRunes
+	a.sharedSourcePrev = sharedSources.Previews
 	a.rebuildBranchCounts()
 	a.purgeExpiredTrash()
 	a.initPCCoreAndDiagnostics()
@@ -374,6 +381,12 @@ func (a *App) SetIcon(icon ui.ImageSource) {
 
 // View builds the window: a shelf sidebar beside the routed page.
 func (a *App) View(c *ui.Context) {
+	if !a.sharedSourceOpen && a.sharedSourceDraft.Content != "" {
+		a.sharedSourceDraft = models.LocalSourceDocument{}
+	}
+	if !a.bookInfoOpen && a.bookCoverPayload != "" {
+		a.bookCoverPayload = ""
+	}
 	a.applyDesign(c)
 	c.SetMenuPresentation(ui.PopoverMenus)
 	a.ensureSessionForRoute()

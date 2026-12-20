@@ -1,6 +1,7 @@
 // Package pccore implements the local PC Core HTTP server that pairs with
-// Android v0.8.227 over LAN or Tailscale, exposing health, event replay,
-// heavy distillation jobs, conflict resolution, and body sync endpoints.
+// Android v0.8.227 and v0.8.236 over LAN or Tailscale, exposing health, event
+// replay, heavy distillation jobs, conflict resolution, and body sync
+// endpoints.
 package pccore
 
 import (
@@ -25,7 +26,7 @@ import (
 )
 
 // MinDeviceTokenLen is the minimum PC Core device token length required by
-// Android v0.8.227.
+// paired Android clients.
 const MinDeviceTokenLen = 32
 
 // GenerateDeviceToken returns a cryptographically random 48-character hex token.
@@ -100,14 +101,19 @@ type Server struct {
 
 	sources     map[string]storedSource
 	sourceOrder []string
-	jobs        map[string]models.DistillationJob
-	idempotency map[string]string
-	jobOrder    []string
-	patches     map[string]models.VerifiedPatch
-	conflicts   map[string]map[string]models.ConflictCase
-	cancels     map[string]context.CancelFunc
-	events      []models.DistillationEvent
-	nextSeq     int64
+	sourceBytes int
+	// sourceByteBudget bounds retained source text in memory. It defaults to
+	// maxStoredSourceBytes and is a field so tests can exercise eviction with
+	// small payloads.
+	sourceByteBudget int
+	jobs             map[string]models.DistillationJob
+	idempotency      map[string]string
+	jobOrder         []string
+	patches          map[string]models.VerifiedPatch
+	conflicts        map[string]map[string]models.ConflictCase
+	cancels          map[string]context.CancelFunc
+	events           []models.DistillationEvent
+	nextSeq          int64
 }
 
 type storedSource struct {
@@ -119,16 +125,17 @@ type storedSource struct {
 // NewServer constructs a PC Core Server backed by st and diag.
 func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, distillFn DistillChunkFunc) *Server {
 	return &Server{
-		store:       st,
-		diagnostics: diag,
-		appVersion:  appVersion,
-		distillFn:   distillFn,
-		sources:     make(map[string]storedSource),
-		jobs:        make(map[string]models.DistillationJob),
-		idempotency: make(map[string]string),
-		patches:     make(map[string]models.VerifiedPatch),
-		conflicts:   make(map[string]map[string]models.ConflictCase),
-		cancels:     make(map[string]context.CancelFunc),
+		store:            st,
+		diagnostics:      diag,
+		appVersion:       appVersion,
+		distillFn:        distillFn,
+		sources:          make(map[string]storedSource),
+		sourceByteBudget: maxStoredSourceBytes,
+		jobs:             make(map[string]models.DistillationJob),
+		idempotency:      make(map[string]string),
+		patches:          make(map[string]models.VerifiedPatch),
+		conflicts:        make(map[string]map[string]models.ConflictCase),
+		cancels:          make(map[string]context.CancelFunc),
 	}
 }
 
@@ -239,6 +246,13 @@ func (s *Server) Stop() {
 		_ = srv.Shutdown(ctx)
 	}
 	s.jobWG.Wait()
+	s.mu.Lock()
+	s.sources = make(map[string]storedSource)
+	s.sourceOrder = nil
+	s.sourceBytes = 0
+	s.patches = make(map[string]models.VerifiedPatch)
+	s.conflicts = make(map[string]map[string]models.ConflictCase)
+	s.mu.Unlock()
 }
 
 // Status reports whether the server is listening and its bound address.

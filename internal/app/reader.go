@@ -11,10 +11,9 @@ import (
 	"frthink/internal/kit"
 )
 
-// readerPage is a calm, distraction-free editorial reading surface.
-// The reading canvas uses the selected paper tone edge-to-edge, with a
-// quiet 44 DIP top bar, optional chapter drawer, Liquid Glass search &
-// display popovers, and a minimal running footer.
+// readerPage is a calm, distraction-free editorial reading surface: a 44 DIP
+// workbench top bar, optional chapter drawer, search and display popovers, and
+// a minimal running footer over the selected paper tone.
 func (a *App) readerPage(c *ui.Context, id string) {
 	s := a.session
 	if s == nil || s.Project.ID != id {
@@ -428,16 +427,19 @@ func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) 
 		return
 	}
 
-	if len(s.ReaderParagraphs) == 0 {
+	if s.readerParagraphCount() == 0 {
 		ui.Column(c).Grow(1).Center().Padding(Space6).Children(func() {
 			emptyState(c, iconRead, "暂无正文", "写作内容会自动在此排版显示。", "", nil)
 		})
 		return
 	}
-	s.ReaderList.Key = func(i int) any { return s.ReaderParagraphs[i].UTF16 }
-	s.ReaderList.Label = func(i int) string { return preview(s.ReaderParagraphs[i].Text, 40) }
-	ui.List(c, &s.ReaderList, len(s.ReaderParagraphs), func(i int) {
-		paragraph := s.ReaderParagraphs[i]
+	s.ReaderList.Key = func(i int) any { return s.readerParagraphUTF16(i) }
+	s.ReaderList.Label = func(i int) string {
+		paragraph, _ := s.readerParagraphAt(i)
+		return preview(paragraph.Text, 40)
+	}
+	ui.List(c, &s.ReaderList, s.readerParagraphCount(), func(i int) {
+		paragraph, _ := s.readerParagraphAt(i)
 		currentMatch := len(s.ReaderMatches) > 0 && s.ReaderMatch < len(s.ReaderMatches) && s.ReaderMatches[s.ReaderMatch] == i
 		ui.Row(c).Justify(ui.Center).Padding(0, 0, float32(a.settings.EffectiveReaderParagraphGap()), 0).Children(func() {
 			ui.Column(c).Width(a.readerTextWidth(c, narrow)).Children(func() {

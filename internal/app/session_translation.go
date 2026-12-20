@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"maps"
 	"strconv"
 	"strings"
 
@@ -11,12 +10,17 @@ import (
 	"frthink/internal/core/prompts"
 )
 
+const translationSaveBatch = 4
+
 // RebuildTranslationPlan re-segments the current source and rebuilds the
 // hash cache. It is called on open and when the user presses 分段.
 func (s *Session) RebuildTranslationPlan() {
 	source := s.SourceEditor.String()
 	s.TranslationPlan = models.TranslationPlan(source)
 	s.TranslationCache = models.TranslationCache(s.Translations, s.Project.ID)
+	s.translationCacheVersion++
+	s.translatedCache = nil
+	s.translatedCacheValid = false
 	s.TranslationVersion = s.SourceEditor.Version()
 	s.TranslationError = ""
 	s.TranslationDone = 0
@@ -76,6 +80,9 @@ func (s *Session) applyTranslation(item models.PlannedTranslation, text, owner s
 		s.TranslationCache = map[string]string{}
 	}
 	s.TranslationCache[item.Hash] = text
+	s.translationCacheVersion++
+	s.translatedCache = nil
+	s.translatedCacheValid = false
 	s.TranslationDone = 0
 	for _, planned := range s.TranslationPlan {
 		if s.TranslationCache[planned.Hash] != "" {
@@ -91,7 +98,9 @@ func (s *Session) saveTranslations(a *App) {
 	}
 	if err := a.store.SaveTranslations(s.Project.ID, s.Translations); err != nil {
 		a.Error("保存译文失败：" + err.Error())
+		return
 	}
+	s.translationDirty = 0
 }
 
 // StartTranslation runs one batch. indexes refer to the current plan;
@@ -183,11 +192,9 @@ func (s *Session) translationTargets(indexes []int, force bool) ([]models.Planne
 	if force {
 		return targets, ""
 	}
-	cache := make(map[string]string, len(s.TranslationCache))
-	maps.Copy(cache, s.TranslationCache)
 	pending := targets[:0]
 	for _, item := range targets {
-		if strings.TrimSpace(cache[item.Hash]) == "" {
+		if strings.TrimSpace(s.TranslationCache[item.Hash]) == "" {
 			pending = append(pending, item)
 		}
 	}
@@ -217,6 +224,9 @@ func (s *Session) runTranslationBatch(ctx context.Context, a *App, run int, targ
 				if run != s.translationRun || a.session != s {
 					return
 				}
+				if s.translationDirty > 0 {
+					s.saveTranslations(a)
+				}
 				s.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段翻译失败：" + err.Error()
 				s.TranslationRunning = false
 				s.translationStop = nil
@@ -241,6 +251,9 @@ func (s *Session) applyTranslatedItem(a *App, run int, item models.PlannedTransl
 			return
 		}
 		if s.SourceEditor.Version() != sourceVersion {
+			if s.translationDirty > 0 {
+				s.saveTranslations(a)
+			}
 			s.TranslationError = "原文已修改，请重新分段后再翻译。"
 			s.TranslationRunning = false
 			s.translationStop = nil
@@ -254,7 +267,10 @@ func (s *Session) applyTranslatedItem(a *App, run int, item models.PlannedTransl
 		}
 		stopped = false
 		s.applyTranslation(item, text, owner)
-		s.saveTranslations(a)
+		s.translationDirty++
+		if s.translationDirty >= translationSaveBatch {
+			s.saveTranslations(a)
+		}
 		a.Invalidate()
 	})
 	return !stopped
@@ -266,6 +282,9 @@ func (s *Session) finishTranslationRun(a *App, run int) {
 	a.runOnUI(func() {
 		if run != s.translationRun || a.session != s {
 			return
+		}
+		if s.translationDirty > 0 {
+			s.saveTranslations(a)
 		}
 		s.TranslationRunning = false
 		s.translationStop = nil
@@ -285,9 +304,12 @@ func (s *Session) finishTranslationRun(a *App, run int) {
 
 // cancelTranslation stops a running batch without announcing it, for the paths that
 // leave the page: switching books, or closing the app.
-func (s *Session) cancelTranslation() {
+func (s *Session) cancelTranslation(a *App) {
 	if !s.TranslationRunning {
 		return
+	}
+	if s.translationDirty > 0 {
+		s.saveTranslations(a)
 	}
 	s.translationRun++
 	if s.translationStop != nil {
@@ -302,7 +324,7 @@ func (s *Session) StopTranslation(a *App) {
 	if !s.TranslationRunning {
 		return
 	}
-	s.cancelTranslation()
+	s.cancelTranslation(a)
 	a.Toast("已停止翻译")
 }
 

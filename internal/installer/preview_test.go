@@ -5,15 +5,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"frthink/assets"
 )
 
 // TestSetupPreview writes the wizard's steps for design review. It is skipped
 // unless FRTHINK_PREVIEW is set, so a normal run never touches the tree.
 func TestWizardOpensTheFolderPicker(t *testing.T) {
 	in := newTestWizard(newFakeHost())
-	tt := ui.NewTester(in.View, 520, 460)
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	if err := tt.Click("浏览…"); err != nil {
 		t.Fatal(err)
@@ -45,8 +48,12 @@ func TestSetupPreview(t *testing.T) {
 	}
 	host := newFakeHost()
 	in := newTestWizard(host)
-	tt := ui.NewTester(in.View, 520, 460)
+	if icon, err := ui.DecodeImage(assets.IconPNG); err == nil {
+		in.Icon = icon
+	}
+	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-welcome.png")
 
 	if err := tt.Click("安装"); err != nil {
@@ -57,12 +64,14 @@ func TestSetupPreview(t *testing.T) {
 	in.Progress = 0.35
 	in.Phase = 1
 	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-running.png")
 
 	in.Status = StatusDone
 	in.Progress = 1
 	in.Phase = 4
 	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-done.png")
 }
 

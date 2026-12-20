@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/store"
 )
 
 // Session is one open book: its payload, the editor buffer and the chat
@@ -33,18 +34,20 @@ type Session struct {
 	Draft      string
 	WordCount  int
 
-	SourceEditor       *editor.Buffer
-	SourceState        *editor.State
-	Translations       []models.TranslationSegment
-	TranslationPlan    []models.PlannedTranslation
-	TranslationCache   map[string]string
-	TranslationVersion uint64
-	TranslationRunning bool
-	TranslationDone    int
-	TranslationTotal   int
-	TranslationError   string
-	SourceLoadFailed   bool
-	TranslationFailed  bool
+	SourceEditor            *editor.Buffer
+	SourceState             *editor.State
+	Translations            []models.TranslationSegment
+	TranslationPlan         []models.PlannedTranslation
+	TranslationCache        map[string]string
+	TranslationVersion      uint64
+	translationCacheVersion uint64
+	TranslationRunning      bool
+	TranslationDone         int
+	TranslationTotal        int
+	TranslationError        string
+	translationDirty        int
+	SourceLoadFailed        bool
+	TranslationFailed       bool
 
 	Streaming          bool
 	StreamingMessageID string
@@ -52,6 +55,14 @@ type Session struct {
 	StreamError        string
 	StreamStopped      bool
 	streamRun          int
+	streamContentBuf   []byte
+	streamContentMsg   string
+	streamContentVar   int
+	streamContentSet   bool
+	streamReasonBuf    []byte
+	streamReasonMsg    string
+	streamReasonVar    int
+	streamReasonSet    bool
 	// AgentTask tracks live writing-agent status for the writer status strip,
 	// mirroring Android v0.8.236 AgentTaskUI.
 	AgentTask models.AgentTaskUI
@@ -69,10 +80,18 @@ type Session struct {
 	ReaderChapterList      ui.ListState
 	SidebarChapterList     ui.ListState
 	ReaderParagraphs       []models.Paragraph
-	readerPrefixParagraphs []models.Paragraph
+	readerStore            *store.Store
+	readerPrefixRefs       []readerParagraphRef
+	readerPrefixPages      []int
 	readerPrefixStartPage  int
 	readerPrefixReady      bool
 	readerPrefixEndsNL     bool
+	readerBoundaryMerged   bool
+	readerPageCache        map[int]readerPageEntry
+	readerPageOrder        []int
+	translatedCache        []models.Paragraph
+	translatedCacheVersion uint64
+	translatedCacheValid   bool
 	ReaderVersion          uint64
 	ReaderPrepared         bool
 	readerJumpPending      bool
@@ -102,6 +121,9 @@ type Session struct {
 	writeMu             sync.Mutex
 	saveSeq             uint64
 	draftJournalSeq     atomic.Uint64
+	draftJournalMu      sync.Mutex
+	draftJournalPending *pendingDraftJournal
+	draftJournalWriting bool
 	translationStop     context.CancelFunc
 	translationRun      int
 	lastSaved           time.Time
@@ -128,6 +150,11 @@ type Session struct {
 	chapterOffsets   []int
 	chapterLocations []int
 	chapterBase      int
+}
+
+type pendingDraftJournal struct {
+	seq     uint64
+	journal models.IncrementalDraftJournal
 }
 
 // NewSession prepares a book for the writer page.
@@ -194,6 +221,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 // Sync runs each frame: an edit to the manuscript or to the translation source
 // schedules the one autosave that writes both.
 func (s *Session) Sync(a *App) {
+	s.flushStreamBuffers()
 	if s.EditorState != nil {
 		if want := a.readerFontFamily(); s.EditorState.Font.Family != want {
 			s.EditorState.Font.Family = want
@@ -231,18 +259,54 @@ func (s *Session) Sync(a *App) {
 					UpdatedAt: s.draftJournalAt.UnixMilli(),
 				}
 				seq := s.draftJournalSeq.Add(1)
-				st := a.store
-				go func() {
-					s.writeMu.Lock()
-					defer s.writeMu.Unlock()
-					if seq != s.draftJournalSeq.Load() {
-						return
-					}
-					_ = st.SaveDraftJournal(journal)
-				}()
+				s.queueDraftJournal(a.store, seq, journal)
 			}
 		}
 	}
+}
+
+// queueDraftJournal keeps at most one waiting snapshot. A slow save or
+// encryption can otherwise leave a row of goroutines each holding a full
+// editor window while waiting for writeMu.
+func (s *Session) queueDraftJournal(st *store.Store, seq uint64, journal models.IncrementalDraftJournal) {
+	s.draftJournalMu.Lock()
+	s.draftJournalPending = &pendingDraftJournal{seq: seq, journal: journal}
+	if s.draftJournalWriting {
+		s.draftJournalMu.Unlock()
+		return
+	}
+	s.draftJournalWriting = true
+	s.draftJournalMu.Unlock()
+	go s.writeDraftJournals(st)
+}
+
+func (s *Session) writeDraftJournals(st *store.Store) {
+	for {
+		s.draftJournalMu.Lock()
+		pending := s.draftJournalPending
+		if pending == nil {
+			s.draftJournalWriting = false
+			s.draftJournalMu.Unlock()
+			return
+		}
+		s.draftJournalPending = nil
+		s.draftJournalMu.Unlock()
+
+		s.writeMu.Lock()
+		if pending.seq == s.draftJournalSeq.Load() {
+			_ = st.SaveDraftJournal(pending.journal)
+		}
+		s.writeMu.Unlock()
+	}
+}
+
+// clearPendingDraftJournal drops a snapshot queued behind a full save. The
+// save is about to clear the journal on disk, so writing this snapshot later
+// would only recreate a stale file.
+func (s *Session) clearPendingDraftJournal() {
+	s.draftJournalMu.Lock()
+	s.draftJournalPending = nil
+	s.draftJournalMu.Unlock()
 }
 
 // autosaveDelay is how long an edit waits before the autosave runs. iOS uses the same
@@ -289,6 +353,7 @@ func (s *Session) SaveNow(a *App) {
 	}
 	s.saveSeq++
 	s.draftJournalSeq.Add(1)
+	s.clearPendingDraftJournal()
 	snapshot := s.takeSnapshot()
 	s.writeMu.Lock()
 	result, errs := writeSave(a.store, snapshot)
@@ -313,6 +378,7 @@ func (s *Session) SaveAsync(a *App) {
 	s.saveSeq++
 	seq := s.saveSeq
 	s.draftJournalSeq.Add(1)
+	s.clearPendingDraftJournal()
 	snapshot := s.takeSnapshot()
 	s.saving = true
 	go func() {

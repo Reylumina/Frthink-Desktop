@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
@@ -132,28 +131,44 @@ func buildVerifiedPatch(
 	return patch
 }
 
-func utf16OffsetToRuneIndex(runes []rune, utf16Offset int) int {
+func runeIndexForUTF16Offset(text string, utf16Offset int) int {
 	if utf16Offset <= 0 {
 		return 0
 	}
 	units := 0
-	for i, r := range runes {
+	index := 0
+	for _, r := range text {
 		if units >= utf16Offset {
-			return i
+			return index
 		}
-		units += utf16.RuneLen(r)
+		if r >= 0x10000 {
+			units += 2
+		} else {
+			units++
+		}
+		index++
 	}
-	return len(runes)
+	return index
 }
 
-func runeIndexToUTF16Offset(runes []rune, runeIdx int) int {
+func utf16OffsetForRuneIndex(text string, runeIdx int) int {
 	if runeIdx <= 0 {
 		return 0
 	}
-	if runeIdx > len(runes) {
-		runeIdx = len(runes)
+	units := 0
+	index := 0
+	for _, r := range text {
+		if index >= runeIdx {
+			break
+		}
+		if r >= 0x10000 {
+			units += 2
+		} else {
+			units++
+		}
+		index++
 	}
-	return len(utf16.Encode(runes[:runeIdx]))
+	return units
 }
 
 // computeLocalQuoteRatio computes the fraction of non-whitespace runes inside
@@ -204,19 +219,18 @@ func computeLocalQuoteRatio(text string) float64 {
 // extractChapterEvidences builds up to 24 local EvidenceRef anchors from
 // scanned chapters (or leading paragraphs) with exact rune offsets.
 func extractChapterEvidences(text string) []models.EvidenceRef {
-	chapters := models.ScanChapters(text)
-	runes := []rune(text)
-	if len(runes) == 0 {
+	if text == "" {
 		return nil
 	}
+	chapters := models.ScanChapters(text)
 	var refs []models.EvidenceRef
 	if len(chapters) == 0 {
-		end := min(len(runes), 80)
-		quote := strings.TrimSpace(string(runes[:end]))
+		endByte := byteOffsetForRuneIndex(text, 80)
+		quote := strings.TrimSpace(text[:endByte])
 		return []models.EvidenceRef{{
 			EvidenceID: models.NewID(),
 			StartUTF16: 0,
-			EndUTF16:   runeIndexToUTF16Offset(runes, end),
+			EndUTF16:   models.UTF16Length(text[:endByte]),
 			Quote:      quote,
 		}}
 	}
@@ -224,16 +238,16 @@ func extractChapterEvidences(text string) []models.EvidenceRef {
 		if i >= 24 {
 			break
 		}
-		start := utf16OffsetToRuneIndex(runes, ch.Location)
-		if start >= len(runes) {
+		startByte := byteOffsetForUTF16(text, ch.Location)
+		if startByte >= len(text) {
 			continue
 		}
-		end := min(start+80, len(runes))
+		endByte := startByte + byteOffsetForRuneIndex(text[startByte:], 80)
 		refs = append(refs, models.EvidenceRef{
 			EvidenceID: models.NewID(),
 			StartUTF16: ch.Location,
-			EndUTF16:   runeIndexToUTF16Offset(runes, end),
-			Quote:      strings.TrimSpace(string(runes[start:end])),
+			EndUTF16:   ch.Location + models.UTF16Length(text[startByte:endByte]),
+			Quote:      strings.TrimSpace(text[startByte:endByte]),
 		})
 	}
 	return refs

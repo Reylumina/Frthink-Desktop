@@ -573,24 +573,27 @@ func TestWorldRefreshParseAndMerge(t *testing.T) {
 
 func TestWorldRefreshChunksResumeAndOverlap(t *testing.T) {
 	text := strings.Repeat("雨", 45000)
-	runes := []rune(text)
-	chunks := worldRefreshChunks(runes, 0, 20000, 1200)
+	chunks := worldRefreshChunks(text, 0, 20000, 1200)
 	if len(chunks) != 3 {
 		t.Fatalf("chunks=%d", len(chunks))
 	}
-	if chunks[0].start != 0 || chunks[len(chunks)-1].end != len(runes) {
+	totalRunes := len([]rune(text))
+	if chunks[0].start != 0 || chunks[len(chunks)-1].end != totalRunes {
 		t.Fatalf("chunks=%+v", chunks)
 	}
 	for i, chunk := range chunks {
 		if chunk.end-chunk.start > 20000 {
 			t.Fatalf("chunk %d too large: %d", i, chunk.end-chunk.start)
 		}
+		if got := len([]rune(chunk.textFrom(text))); got != chunk.end-chunk.start {
+			t.Fatalf("chunk %d text has %d runes, range says %d", i, got, chunk.end-chunk.start)
+		}
 		if i > 0 && chunk.start >= chunks[i-1].end {
 			t.Fatalf("chunk %d does not overlap: %+v", i, chunks)
 		}
 	}
-	resumed := worldRefreshChunks(runes, 19000, 20000, 1200)
-	if len(resumed) == 0 || resumed[0].start != 19000 || resumed[len(resumed)-1].end != len(runes) {
+	resumed := worldRefreshChunks(text, 19000, 20000, 1200)
+	if len(resumed) == 0 || resumed[0].start != 19000 || resumed[len(resumed)-1].end != totalRunes {
 		t.Fatalf("resumed=%+v", resumed)
 	}
 }

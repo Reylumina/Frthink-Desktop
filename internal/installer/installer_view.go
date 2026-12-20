@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -21,28 +23,41 @@ func (in *Installer) View(c *ui.Context) {
 	}
 	// The setup program shares the application's palette, so the wizard does not
 	// look like a different product. The stock theme is replaced before any
+	// widget is built.
 	theme := *c.Theme()
 	design.ApplyTheme(&theme, design.For(&theme))
 	c.SetTheme(&theme)
 	p := design.For(&theme)
-	ui.Column(c).Fill().Background(p.Paper).Padding(design.Space8, design.Space10).
-		Gap(design.Space5).Children(func() {
-		ui.Column(c).FillWidth().Gap(design.Space2).Children(func() {
-			ui.Text(c, productTitle(in.AppName, in.Version)).FontSize(design.TypeSubtitleSize).
-				LineHeight(design.TypeSubtitleLine).FontWeight(600)
-			ui.Text(c, in.subtitle()).FontSize(design.TypeSmallSize).
-				LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
+	ui.Column(c).Fill().Background(p.Shell).Children(func() {
+		kit.WindowTitleBar(c, kit.TitleBarOptions{
+			Icon:             in.Icon,
+			Mark:             titleBarMark(in.AppName),
+			Title:            in.AppName,
+			Subtitle:         "安装程序",
+			IsMaximized:      in.IsMaximized,
+			OnMinimize:       in.Minimize,
+			OnToggleMaximize: in.ToggleMaximize,
+			OnClose:          in.requestClose,
 		})
-		switch in.Status {
-		case StatusRunning:
-			in.runningStep(c, p)
-		case StatusDone:
-			in.doneStep(c, p)
-		case StatusFailed:
-			in.failedStep(c, p)
-		default:
-			in.welcomeStep(c, p)
-		}
+		ui.Column(c).FillWidth().Grow(1).Background(p.Paper).
+			Padding(design.Space5, design.Space8).Gap(design.Space3).Children(func() {
+			ui.Column(c).FillWidth().Gap(design.Space1).Children(func() {
+				ui.Text(c, productTitle(in.AppName, in.Version)).FontSize(design.TypeSubtitleSize).
+					LineHeight(design.TypeSubtitleLine).FontWeight(600)
+				ui.Text(c, in.subtitle()).FontSize(design.TypeSmallSize).
+					LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
+			})
+			switch in.Status {
+			case StatusRunning:
+				in.runningStep(c, p)
+			case StatusDone:
+				in.doneStep(c, p)
+			case StatusFailed:
+				in.failedStep(c, p)
+			default:
+				in.welcomeStep(c, p)
+			}
+		})
 	})
 	kit.Dialog(c, &in.pickerOpen, func() {
 		result := in.picker.View(c)
@@ -54,6 +69,15 @@ func (in *Installer) View(c *ui.Context) {
 			in.pickerOpen = false
 		}
 	})
+}
+
+func titleBarMark(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	r, _ := utf8.DecodeRuneInString(trimmed)
+	return strings.ToUpper(string(r))
 }
 
 func productTitle(name, version string) string {
@@ -108,14 +132,11 @@ func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
 				in.TargetDir = in.DefaultDir
 			}
 		})
-		if in.StartMenuDir != "" {
-			ui.Box(c).FillWidth().Height(1).Background(p.Rule)
-			ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-				kit.Switch(c, &in.CreateShortcut, "创建开始菜单快捷方式")
-				ui.Text(c, "创建开始菜单快捷方式").FontSize(design.TypeSmallSize).
-					LineHeight(design.TypeSmallLine).TextColor(p.Ink)
-			})
+		ui.Box(c).FillWidth().Height(1).Background(p.Rule)
+		if in.StartMenuDir != "" || in.DesktopDir != "" {
+			in.optionRow(c, p, &in.CreateShortcut, "创建桌面和开始菜单快捷方式")
 		}
+		in.optionRow(c, p, &in.StartWhenDone, "安装完成后启动 "+in.AppName)
 	})
 	ui.Spacer(c).Grow(1)
 	ui.Row(c).FillWidth().Gap(design.Space2).Justify(ui.End).AlignItems(ui.Center).Children(func() {
@@ -125,6 +146,14 @@ func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
 		if primaryButton(c, "安装").Clicked() {
 			in.Start()
 		}
+	})
+}
+
+func (in *Installer) optionRow(c *ui.Context, p design.Palette, value *bool, label string) {
+	ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
+		kit.Switch(c, value, label)
+		ui.Text(c, label).FontSize(design.TypeSmallSize).
+			LineHeight(design.TypeSmallLine).TextColor(p.Ink)
 	})
 }
 
@@ -161,24 +190,36 @@ func (in *Installer) runningStep(c *ui.Context, p design.Palette) {
 }
 
 func (in *Installer) doneStep(c *ui.Context, p design.Palette) {
+	willLaunch := in.StartWhenDone && in.Launch != nil
 	ui.Text(c, "程序已安装到 "+in.TargetDir).FontSize(design.TypeSmallSize).
-		LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
-	ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-		kit.Switch(c, &in.StartWhenDone, "完成后启动 "+in.AppName)
-		ui.Text(c, "完成后启动 "+in.AppName).FontSize(design.TypeSmallSize).TextColor(p.InkMuted)
-	})
+		LineHeight(design.TypeBodyLine).TextColor(p.InkMuted).MaxLines(2)
+	if willLaunch {
+		ui.Text(c, "点击“完成并启动”打开 "+in.AppName+"。").
+			FontSize(design.TypeSmallSize).LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
+	} else {
+		ui.Text(c, "点击“完成”关闭安装程序。").
+			FontSize(design.TypeSmallSize).LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
+	}
+	if in.LaunchErr != "" {
+		ui.Text(c, in.LaunchErr).FontSize(design.TypeSmallSize).
+			LineHeight(design.TypeSmallLine).TextColor(p.Danger).MaxLines(2)
+	}
 	ui.Spacer(c).Grow(1)
-	ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-		if primaryButton(c, "完成").Clicked() {
-			if in.StartWhenDone && in.Launch != nil {
-				target := in.InstalledPath()
-				if in.Update != nil {
-					go func() { _ = in.Launch(target) }()
-				} else {
-					_ = in.Launch(target)
-				}
+	ui.Row(c).FillWidth().Gap(design.Space2).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+		if in.LaunchErr != "" {
+			if quietButton(c, p, "关闭").Clicked() {
+				in.requestClose()
 			}
-			in.requestClose()
+		}
+		label := "完成"
+		if willLaunch {
+			label = "完成并启动"
+			if in.LaunchErr != "" {
+				label = "重试启动"
+			}
+		}
+		if primaryButton(c, label).Clicked() {
+			in.finish()
 		}
 	})
 }
