@@ -163,11 +163,13 @@ via `ExportProjectJSON` / `Parse` / `ReadFile`. Full backups add `settings`,
 `sharedSources`.
 
 Full backups use JSON and stream on both export (`WriteFullJSON`) and import
-(`PlanFullImport`, `FullBackupPlan.EachProject`, `EachSharedSource`). Imports
-merge deletion tombstones and timestamps transactionally, page large imported
-manuscripts (`> 2 * BodyPageSize`), and roll back touched files (`body.pages/`,
-`shared-sources/*.bin`, settings) via streaming `io.Copy` and `WriteFileAtomic`
-on failure.
+(`PlanFullImport`, `FullBackupPlan.EachProject`, `EachSharedSource`). Compressed
+`gzip+base64` JSON backups (`version = 1`, `*-backup` formats) are detected
+key-order-independently and unwrapped via streaming `base64.NewDecoder` →
+`gzip.NewReader` → temporary file. Imports merge deletion tombstones and
+timestamps transactionally, page large imported manuscripts (`> 2 * BodyPageSize`),
+and roll back touched files (`body.pages/`, `shared-sources/*.bin`, settings)
+via streaming `io.Copy` and `WriteFileAtomic` on failure.
 
 ## Shelf, branches, corpus, and shared universe
 

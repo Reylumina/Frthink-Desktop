@@ -84,7 +84,7 @@ sequenceDiagram
 ## 4. 数据、备份与更新
 
 - **加密存储与分页正文**：单书工作区（`payload.json`、超过 2 页自动分页的 `body.pages/*.bin`、`cover.b64`）、删除墓碑与共享资料库均使用 AES-256-GCM 加密，写入走原子替换并跳过未改动分页；密钥缺失或文件损坏时返回错误，不覆盖原数据。
-- **导出与流式全量存档**：支持单书 JSON（`Frthink-书名-YYYYMMDD-HHmm.json`）、批量单书 JSON、`.txt` 正文以及流式全量 JSON 存档（逐本流式读写并流式导入共享资料）；导入按时间戳合并删除墓碑与资料，失败自动原子回滚。
+- **导出与流式全量存档**：支持单书 JSON（`Frthink-书名-YYYYMMDD-HHmm.json`）、批量单书 JSON、`.txt` 正文以及流式全量 JSON 存档（自动兼容 `gzip+base64` 压缩封装的 JSON 备份，逐本流式读写并流式导入共享资料）；导入按时间戳合并删除墓碑与资料，失败自动原子回滚。
 - **应用内更新**：启动后后台静默检查 GitHub 最新 Release（可在设置关闭），支持镜像回退，确认后下载 `FrthinkSetup.exe` 静默覆盖安装并自动重启。发布页仅提供 `FrthinkSetup.exe` 与便携版 `Frthink.exe`。
 
 ## 5. 目录结构

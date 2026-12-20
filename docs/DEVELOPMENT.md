@@ -67,8 +67,9 @@ UI loaders so headless tests remain deterministic.
 - JSON wire tags in `internal/core/models` and keys in `internal/core/archive`
   mirror Android `v0.8.236` and iOS. Add round-trip tests for every new field;
   real iOS/Android device round-trips must be marked unverified until run.
-- Full JSON backups stream through `PlanFullImport` / `EachProject` /
-  `EachSharedSource` (`full_stream.go`).
+- Full JSON backups (including `gzip+base64` compressed JSON backups) stream
+  through `PlanFullImport` / `EachProject` / `EachSharedSource`
+  (`full_stream.go`, `envelope.go`).
 - Remember `Session.Editor` may hold only the trailing 2-page window on paged
   books: use `Session.FullManuscript(a)` / `manuscriptFromEditorSnapshot` /
   `ensurePayloadBodyIn` for whole-book operations, and `Editor.Snapshot()` for

@@ -7,9 +7,13 @@
 package archive
 
 import (
+	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"frthink/internal/core/models"
 )
@@ -17,9 +21,28 @@ import (
 const (
 	// MaxBytes is the same 300 MiB ceiling as the original clients.
 	MaxBytes = 314_572_800
-	// PayloadVersion is the archive JSON format version this build reads and writes.
+	// PayloadVersion is the payload envelope version this build reads and writes.
 	PayloadVersion = 1
+	// EnvelopeVersion is the outer .frthink envelope version.
+	EnvelopeVersion = 1
+	// CompressionName is the compression scheme used in .frthink envelopes.
+	CompressionName = "gzip+base64"
+	// ProjectFormat is the .frthink format identifier for workspace backups.
+	ProjectFormat = "writing-workspace-backup"
+	// ProjectsFormat is the .frthink format identifier for project backups in Android v0.8.236.
+	ProjectsFormat = "writing-projects-backup"
+	// FullFormat is the .frthink format identifier for full backups.
+	FullFormat = "frthink-full-backup"
 )
+
+// Envelope is the outer JSON of a .frthink file (FrthinkArchiveEnvelope in Android v0.8.236).
+type Envelope struct {
+	Format      string `json:"format"`
+	Version     int    `json:"version"`
+	Compression string `json:"compression"`
+	CreatedAt   int64  `json:"createdAt"`
+	Payload     string `json:"payload"`
+}
 
 // ProjectBackup is one book inside a backup payload.
 type ProjectBackup struct {
@@ -89,28 +112,43 @@ func ReadFile(path string) ([]Backup, error) {
 	if info.Size() > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
-	data, err := os.ReadFile(path)
+	resolved, temporary, err := resolveArchiveFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data)
+	if temporary {
+		defer func() { _ = os.Remove(resolved) }()
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return nil, err
+	}
+	return parseProjectPlain(data)
 }
 
-// Parse decodes a JSON backup and maps each project into the desktop data
-// model. The project id is regenerated so importing a backup twice does not
-// overwrite the first copy.
+// Parse decodes a JSON or .frthink envelope backup and maps each project into
+// the desktop data model. The project id is regenerated so importing a backup
+// twice does not overwrite the first copy.
 func Parse(data []byte) ([]Backup, error) {
 	if len(data) > MaxBytes {
 		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		return nil, err
+	}
+	return parseProjectPlain(plain)
+}
+
+func parseProjectPlain(plain []byte) ([]Backup, error) {
 	var probe struct {
 		Settings json.RawMessage `json:"settings"`
 	}
-	if err := json.Unmarshal(data, &probe); err == nil && len(probe.Settings) > 0 && string(probe.Settings) != "null" {
+	if err := json.Unmarshal(plain, &probe); err == nil && len(probe.Settings) > 0 && string(probe.Settings) != "null" {
 		return nil, fmt.Errorf("这是全量备份，请使用「导入全量存档」")
 	}
 	var payload Payload
-	if err := json.Unmarshal(data, &payload); err != nil {
+	if err := json.Unmarshal(plain, &payload); err != nil {
 		return nil, fmt.Errorf("存档内容无法解析：%w", err)
 	}
 	if err := validateFormatVersion(payload.FormatVersion); err != nil {
@@ -125,6 +163,31 @@ func Parse(data []byte) ([]Backup, error) {
 	}
 	remapProjectRelations(payload.Projects, backups)
 	return backups, nil
+}
+
+func unwrapEnvelope(data []byte) ([]byte, error) {
+	var env Envelope
+	if err := json.Unmarshal(data, &env); err != nil ||
+		(env.Format == "" && env.Version == 0 && env.Compression == "" && env.Payload == "") {
+		return data, nil
+	}
+	if err := validateEnvelope(env); err != nil {
+		return nil, err
+	}
+	compressed := base64.NewDecoder(base64.StdEncoding, strings.NewReader(env.Payload))
+	reader, err := gzip.NewReader(compressed)
+	if err != nil {
+		return nil, envelopeReadError(err)
+	}
+	defer func() { _ = reader.Close() }()
+	plain, err := io.ReadAll(io.LimitReader(reader, MaxBytes+1))
+	if err != nil {
+		return nil, envelopeReadError(err)
+	}
+	if len(plain) > MaxBytes {
+		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
+	}
+	return plain, nil
 }
 
 func validateFormatVersion(version int) error {

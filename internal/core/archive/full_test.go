@@ -165,7 +165,7 @@ func TestParseFullRejectsProjectArchive(t *testing.T) {
 	}
 }
 
-func TestFullBackupBranchRemapping(t *testing.T) {
+func TestFullBackupEnvelopeAndBranchRemapping(t *testing.T) {
 	root := models.NewProject("主线")
 	branch := models.NewProject("分支")
 	branch.BranchRootID = root.ID
@@ -185,7 +185,8 @@ func TestFullBackupBranchRemapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, err := ParseFull(data)
+	envBytes := wrapTestEnvelope(t, FullFormat, data)
+	full, err := ParseFull(envBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,5 +298,39 @@ func TestPlanFullImportStreamsBooksWithRemappingAndMetadata(t *testing.T) {
 	}
 	if got[0].Payload.Manuscript != "正文内容" || got[0].SourceText != "source" {
 		t.Fatalf("branch payload/source = %q / %q", got[0].Payload.Manuscript, got[0].SourceText)
+	}
+}
+
+func TestPlanFullImportFallsBackToEnvelope(t *testing.T) {
+	root := models.NewProject("主线")
+	data, err := ExportFullJSON(
+		map[string]any{"ownerID": "owner-1"},
+		[]ExportProject{{Project: root, Payload: models.NewProjectPayload()}},
+		root.ID,
+		map[string]any{},
+		nil,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "full.frthink")
+	if err := os.WriteFile(path, wrapTestEnvelope(t, FullFormat, data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanFullImport(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = plan.Close() }()
+	var got []Backup
+	if err := plan.EachProject(func(backup Backup) error {
+		got = append(got, backup)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Project.Title != "主线" || plan.Header.ActiveProjectID != got[0].Project.ID {
+		t.Fatalf("envelope plan = %+v / %+v", plan.Header, got)
 	}
 }

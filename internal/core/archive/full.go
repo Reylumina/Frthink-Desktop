@@ -243,8 +243,8 @@ func ExportFullJSON(settings any, projects []ExportProject, activeProjectID stri
 	return buffer.Bytes(), nil
 }
 
-// ReadFull parses a full backup JSON file from disk. A single-book JSON is
-// rejected; use ReadFile for that.
+// ReadFull parses a full backup from disk. A single-book JSON is rejected;
+// use ReadFile for that.
 func ReadFull(path string) (FullBackup, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -253,21 +253,36 @@ func ReadFull(path string) (FullBackup, error) {
 	if info.Size() > MaxBytes {
 		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
-	data, err := os.ReadFile(path)
+	resolved, temporary, err := resolveArchiveFile(path)
 	if err != nil {
 		return FullBackup{}, err
 	}
-	return ParseFull(data)
+	if temporary {
+		defer func() { _ = os.Remove(resolved) }()
+	}
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return FullBackup{}, err
+	}
+	return parseFullPlain(data)
 }
 
-// ParseFull reads a full backup JSON document. Unlike Parse, it keeps the
-// settings object and the active project id.
+// ParseFull reads a full backup JSON or .frthink envelope. Unlike Parse, it
+// keeps the settings object and the active project id.
 func ParseFull(data []byte) (FullBackup, error) {
 	if len(data) > MaxBytes {
 		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
 	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		return FullBackup{}, err
+	}
+	return parseFullPlain(plain)
+}
+
+func parseFullPlain(plain []byte) (FullBackup, error) {
 	var inner fullPayload
-	if err := json.Unmarshal(data, &inner); err != nil {
+	if err := json.Unmarshal(plain, &inner); err != nil {
 		return FullBackup{}, fmt.Errorf("存档内容无法解析：%w", err)
 	}
 	if err := validateFormatVersion(inner.FormatVersion); err != nil {
