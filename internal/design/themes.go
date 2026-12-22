@@ -1,6 +1,6 @@
 package design
 
-import "github.com/egoist/mygo/ui"
+import "github.com/egoist/mygo/style"
 
 // A theme family is one palette built from fourteen seeds. Everything else in
 // Palette is derived, so a family states what makes it itself — its paper, its
@@ -49,15 +49,15 @@ type seeds struct {
 }
 
 func (s seeds) palette() Palette {
-	paper, sheet, field := ui.Hex(s.paper), ui.Hex(s.sheet), ui.Hex(s.field)
-	rule, ink := ui.Hex(s.rule), ui.Hex(s.ink)
-	accent, onAccent := ui.Hex(s.accent), ui.Hex(s.onAccent)
-	var shellColor ui.Color
+	paper, sheet, field := style.Hex(s.paper), style.Hex(s.sheet), style.Hex(s.field)
+	rule, ink := style.Hex(s.rule), style.Hex(s.ink)
+	accent, onAccent := style.Hex(s.accent), style.Hex(s.onAccent)
+	var shellColor style.Color
 	switch {
 	case s.shell != "":
-		shellColor = ui.Hex(s.shell)
+		shellColor = style.Hex(s.shell)
 	case s.dark:
-		shellColor = paper.Mix(ui.Hex("#000000"), 0.30)
+		shellColor = paper.Mix(style.Hex("#000000"), 0.30)
 	default:
 		shellColor = paper.Mix(ink, 0.055)
 	}
@@ -80,28 +80,28 @@ func (s seeds) palette() Palette {
 		RuleMid:    rule.Alpha(0.75),
 
 		Ink:                ink,
-		InkMuted:           ui.Hex(s.inkMuted),
-		InkTertiary:        ui.Hex(s.inkTert),
+		InkMuted:           style.Hex(s.inkMuted),
+		InkTertiary:        style.Hex(s.inkTert),
 		FieldBorder:        ink.Alpha(0.10),
 		FieldHover:         ink.Alpha(0.18),
 		ControlHoverBorder: ink.Alpha(0.16),
 		FocusHalo:          accent.Alpha(0.10),
-		Tick:               ui.Hex(s.inkMuted).Alpha(0.45),
-		DangerSurface:      ui.Hex(s.danger).Alpha(0.06),
-		DangerBorder:       ui.Hex(s.danger).Alpha(0.32),
-		DangerHover:        ui.Hex(s.danger).Alpha(0.10),
+		Tick:               style.Hex(s.inkMuted).Alpha(0.45),
+		DangerSurface:      style.Hex(s.danger).Alpha(0.06),
+		DangerBorder:       style.Hex(s.danger).Alpha(0.32),
+		DangerHover:        style.Hex(s.danger).Alpha(0.10),
 
 		Accent:        accent,
-		AccentHover:   ui.Hex(s.accentHover),
-		AccentPressed: ui.Hex(s.accentPressed),
+		AccentHover:   style.Hex(s.accentHover),
+		AccentPressed: style.Hex(s.accentPressed),
 		OnAccent:      onAccent,
 
-		Danger:       ui.Hex(s.danger),
-		Warning:      ui.Hex(s.warning),
-		Success:      ui.Hex(s.success),
-		ChartInput:   ui.Hex(s.chartIn),
-		ChartOutput:  ui.Hex(s.chartOut),
-		ChartContext: ui.Hex(s.chartContext),
+		Danger:       style.Hex(s.danger),
+		Warning:      style.Hex(s.warning),
+		Success:      style.Hex(s.success),
+		ChartInput:   style.Hex(s.chartIn),
+		ChartOutput:  style.Hex(s.chartOut),
+		ChartContext: style.Hex(s.chartContext),
 
 		Selection: accent.Alpha(0.14),
 		Focus:     accent.Alpha(0.55),
@@ -116,18 +116,18 @@ func (s seeds) palette() Palette {
 		// matches light mode.
 		p.Field = paper.Mix(shellColor, 0.65)
 		p.Scrollbar = ink.Alpha(0.16)
-		p.ShadowFaint = ui.RGBA(0, 0, 0, 0.24)
-		p.ShadowRaised = ui.RGBA(0, 0, 0, 0.36)
-		p.ShadowOverlay = ui.RGBA(0, 0, 0, 0.50)
-		p.ShadowControl = ui.RGBA(0, 0, 0, 0.30)
-		p.Scrim = ui.RGBA(0, 0, 0, 0.55)
+		p.ShadowFaint = style.RGBA(0, 0, 0, 0.24)
+		p.ShadowRaised = style.RGBA(0, 0, 0, 0.36)
+		p.ShadowOverlay = style.RGBA(0, 0, 0, 0.50)
+		p.ShadowControl = style.RGBA(0, 0, 0, 0.30)
+		p.Scrim = style.RGBA(0, 0, 0, 0.55)
 		return p
 	}
-	p.ShadowFaint = ui.RGBA(0, 0, 0, 0.03)
-	p.ShadowRaised = ui.RGBA(0, 0, 0, 0.06)
-	p.ShadowOverlay = ui.RGBA(0, 0, 0, 0.14)
-	p.ShadowControl = ui.RGBA(0, 0, 0, 0.10)
-	p.Scrim = ui.RGBA(0, 0, 0, 0.35)
+	p.ShadowFaint = style.RGBA(0, 0, 0, 0.03)
+	p.ShadowRaised = style.RGBA(0, 0, 0, 0.06)
+	p.ShadowOverlay = style.RGBA(0, 0, 0, 0.14)
+	p.ShadowControl = style.RGBA(0, 0, 0, 0.10)
+	p.Scrim = style.RGBA(0, 0, 0, 0.35)
 	return p
 }
 

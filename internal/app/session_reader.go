@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
@@ -216,7 +216,8 @@ func (s *Session) startReaderPrefixLoad(a *App) {
 				s.shiftReaderWindowParagraphs()
 				s.applyReaderBoundary()
 				if idx := s.readerIndexForOffset(s.Payload.ReaderOffset); idx >= 0 {
-					s.ReaderList.ScrollTo(idx, ui.Start)
+					s.scrollReaderTo(idx, style.Start)
+					s.readerJumpRow = idx + 1
 					s.readerJumpPending = true
 				}
 				s.requestReaderSearch(a, 0)
@@ -447,7 +448,8 @@ func (s *Session) SyncReader(a *App) {
 		if !s.ReaderPrepared {
 			s.ReaderPrepared = true
 			if index := s.readerIndexForOffset(s.Payload.ReaderOffset); index >= 0 {
-				s.ReaderList.ScrollTo(index, ui.Start)
+				s.scrollReaderTo(index, style.Start)
+				s.readerJumpRow = index + 1
 				s.readerJumpPending = true
 			}
 		}
@@ -461,8 +463,10 @@ func (s *Session) SyncReader(a *App) {
 	if s.readerJumpPending {
 		s.readerJumpPending = false
 	} else if !s.readerPrefixLoading {
-		if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
-			s.Payload.ReaderOffset = s.readerParagraphUTF16(first)
+		if s.ReaderList != nil {
+			if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
+				s.Payload.ReaderOffset = s.readerParagraphUTF16(first)
+			}
 		}
 	}
 }
@@ -505,7 +509,6 @@ func (s *Session) requestReaderSearch(a *App, delay time.Duration) {
 		if len(s.ReaderMatches) > 0 || s.ReaderMatch != 0 {
 			s.ReaderMatches = nil
 			s.ReaderMatch = 0
-			a.Invalidate()
 		}
 		return
 	}
@@ -563,9 +566,14 @@ func (s *Session) startReaderSearch(a *App, run int, query string) {
 				}
 			}
 			if len(s.ReaderMatches) > 0 {
-				s.ReaderList.ScrollTo(s.ReaderMatches[0], ui.Center)
+				s.readerJumpRow = s.ReaderMatches[0] + 1
+			} else if top := s.readerIndexForOffset(s.readerTopOffset()); top >= 0 {
+				s.readerJumpRow = top + 1
 			}
-			a.Invalidate()
+			s.bumpReaderBody()
+			if len(s.ReaderMatches) > 0 {
+				s.scrollReaderTo(s.ReaderMatches[0], style.Center)
+			}
 		})
 	}()
 }
@@ -700,9 +708,10 @@ func (s *Session) SetReaderQuery(query string) {
 		return
 	}
 	s.ReaderQuery = query
+	s.readerQuerySignal().Set(query)
 	s.refreshReaderMatches()
 	if len(s.ReaderMatches) > 0 {
-		s.ReaderList.ScrollTo(s.ReaderMatches[0], ui.Center)
+		s.scrollReaderTo(s.ReaderMatches[0], style.Center)
 	}
 }
 
@@ -718,17 +727,27 @@ func (s *Session) readerIndexForOffset(offset int) int {
 }
 
 func (s *Session) readerTopOffset() int {
-	if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
-		return s.readerParagraphUTF16(first)
+	if s.ReaderList != nil {
+		if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
+			return s.readerParagraphUTF16(first)
+		}
 	}
 	return s.Payload.ReaderOffset
+}
+
+func (s *Session) scrollReaderTo(index int, align style.Alignment) {
+	if s.ReaderList != nil {
+		s.ReaderList.ScrollTo(index, align)
+	}
 }
 
 // JumpReaderToOffset scrolls the reader so the paragraph at offset sits at the
 // top.
 func (s *Session) JumpReaderToOffset(offset int) {
 	if index := s.readerIndexForOffset(offset); index >= 0 {
-		s.ReaderList.ScrollTo(index, ui.Start)
+		s.Payload.ReaderOffset = offset
+		s.readerJumpRow = index + 1
+		s.scrollReaderTo(index, style.Start)
 		s.readerJumpPending = true
 	}
 }
@@ -844,7 +863,10 @@ func (s *Session) NextReaderMatch(delta int) {
 		return
 	}
 	s.ReaderMatch = (s.ReaderMatch + delta + len(s.ReaderMatches)) % len(s.ReaderMatches)
-	s.ReaderList.ScrollTo(s.ReaderMatches[s.ReaderMatch], ui.Center)
+	target := s.ReaderMatches[s.ReaderMatch]
+	s.readerJumpRow = target + 1
+	s.bumpReaderBody()
+	s.scrollReaderTo(target, style.Center)
 }
 
 // ReaderChapterAt returns the chapter containing offset, or nil.

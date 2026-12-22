@@ -1,9 +1,10 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/kit"
+	"frthink/internal/design"
 )
 
 // popMenu draws one app overflow menu in the 132 DIP popover the reply menu
@@ -11,111 +12,175 @@ import (
 // to its widest label and drew a wide sheet here, out of step with every other
 // menu in the product, so these menus are drawn as the app's own rows.
 type popMenu struct {
-	c     *ui.Context
-	parts ui.MenuParts
-	p     palette
+	parts *ui.MenuParts
 }
 
 // Separator draws the product's hairline after an item.
-func (m *popMenu) Separator() { divider(m.c) }
-
-// Item draws one row and reports whether it was chosen.
-func (m *popMenu) Item(label string) bool { return m.row(label, false, false) }
-
-// DangerItem draws one row in the danger color, for a row that deletes.
-func (m *popMenu) DangerItem(label string) bool { return m.row(label, true, false) }
-
-// DisabledItem draws one row that cannot be chosen.
-func (m *popMenu) DisabledItem(label string, disabled bool) bool {
-	return m.row(label, false, disabled)
+func (m *popMenu) Separator() {
+	divider()
 }
 
-func (m *popMenu) row(label string, danger, disabled bool) bool {
-	p := m.p
-	it := m.parts.Item().Cursor(ui.CursorPointer).FillWidth().Height(ControlHeight).
-		Padding(0, Space2).Radius(RadiusTight).Justify(ui.Start).
-		AlignItems(ui.Center).Transition(motionPress)
-	textColor := p.Ink
-	if danger {
-		textColor = p.Danger
-	}
-	if disabled {
-		textColor = p.InkTertiary
-	}
-	if it.Highlighted() || it.Hovered() {
-		if danger {
-			it.Background(p.DangerHover)
-		} else {
-			it.Background(p.Hover)
-		}
+// Item draws one row and runs onClick when it is chosen.
+func (m *popMenu) Item(label string, onClick func()) {
+	m.row(label, false, false, onClick)
+}
+
+// DangerItem draws one row in the danger color, for a row that deletes.
+func (m *popMenu) DangerItem(label string, onClick func()) {
+	m.row(label, true, false, onClick)
+}
+
+// DisabledItem draws one row that cannot be chosen.
+func (m *popMenu) DisabledItem(label string, disabled bool, onClick func()) {
+	m.row(label, false, disabled, onClick)
+}
+
+func (m *popMenu) row(label string, danger, disabled bool, onClick func()) {
+	c := ui.Current()
+	it := m.parts.Item().Style(
+		style.Cursor(style.CursorPointer),
+		style.Width(style.Fill),
+		style.Height(ControlHeight),
+		style.Padding(0, Space2),
+		style.Radius(RadiusTight),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		deskStyle(c, func(p design.Palette) style.Attr {
+			hover := p.Hover
+			if danger {
+				hover = p.DangerHover
+			}
+			if disabled {
+				hover = style.Transparent
+			}
+			return style.Of(
+				style.Hover(style.Background(hover)),
+				style.Focused(style.Background(hover)),
+			)
+		}),
+		motionPress,
+	)
+	it.Disabled(disabled)
+	if !disabled && onClick != nil {
+		it.OnClick(func() {
+			m.parts.Close()
+			onClick()
+		})
 	}
 	it.Children(func() {
-		ui.Text(m.c, label).FontSize(TypeSmallSize).TextColor(textColor).MaxLines(1)
+		ui.Text(label).Style(
+			style.FontSize(TypeSmallSize),
+			style.MaxLines(1),
+			deskStyle(c, func(p design.Palette) style.Attr {
+				textColor := p.Ink
+				if danger {
+					textColor = p.Danger
+				}
+				if disabled {
+					textColor = p.InkTertiary
+				}
+				return style.TextColor(textColor)
+			}),
+		)
 	})
-	if disabled {
-		return false
-	}
-	return it.Clicked()
 }
 
 // moreMenuButton is the unified 24 pt three-dot menu trigger shared by chat
 // turns, replies, and list rows so every overflow menu looks and behaves alike.
 // Its rows are the app's own 132 DIP popover, not the platform menu. key names
 // this one trigger among the others on screen, so only one menu is ever open.
-func (a *App) moreMenuButton(c *ui.Context, key, label string, build func(*popMenu)) ui.Element {
-	p := deskPalette(c.Theme())
-	open := a.overflowMenuKey == key
-	m := ui.MenuBase(c, &open)
-	trigger := m.Trigger.Cursor(ui.CursorPointer).Label(label).Tooltip(label).
-		Size(24, 24).Center().Radius(RadiusTight).
-		Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionPress)
-	color := p.InkTertiary
-	if open || trigger.Hovered() {
-		trigger.Background(p.Hover)
-		color = p.Ink
-	}
-	if trigger.Pressed() {
-		trigger.Scale(0.92, 0.92)
-	}
+func (a *App) moreMenuButton(key, label string, build func(*popMenu)) ui.Element {
+	c := ui.Current()
+	open := ui.NewSignal(a.overflowMenuKey == key)
+	firstWatch := true
+	ui.Watch(open.Get, func(v, _ bool) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		if v {
+			a.overflowMenuKey = key
+		} else if a.overflowMenuKey == key {
+			a.overflowMenuKey = ""
+		}
+		a.Invalidate()
+	})
+	m := ui.MenuBase(open)
+	trigger := m.Trigger.Style(
+		style.Cursor(style.CursorPointer),
+		style.Width(24),
+		style.Height(24),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Radius(RadiusTight),
+		style.BorderWidth(0),
+		style.BorderColor(style.Transparent),
+		deskStyle(c, func(p design.Palette) style.Attr {
+			bg := style.Transparent
+			if open.Get() {
+				bg = p.Hover
+			}
+			return style.Of(
+				style.Background(bg),
+				style.Hover(style.Background(p.Hover)),
+				style.Pressed(style.Scale(0.92)),
+			)
+		}),
+		motionPress,
+	).Label(label).Tooltip(label)
 	trigger.Children(func() {
-		ui.Icon(c, iconMore).Size(14, 14).TextColor(color)
+		ui.Icon(iconMore).Style(
+			style.Width(14),
+			style.Height(14),
+			deskStyle(c, func(p design.Palette) style.Attr {
+				color := p.InkTertiary
+				if open.Get() {
+					color = p.Ink
+				}
+				return style.Of(
+					style.TextColor(color),
+					style.GroupHover(style.TextColor(p.Ink)),
+				)
+			}),
+		)
 	})
 	m.Popup(func(panel ui.Element) {
-		stylePopover(c, panel, 132, Space2).Gap(1)
-		build(&popMenu{c: c, parts: m, p: p})
+		stylePopover(panel, 132, Space2).Style(style.Gap(1))
+		build(&popMenu{parts: m})
 	})
-	// MyGo closes the menu in the popup for Escape, Tab, an outside press and a
-	// chosen row, after writing the closed state into open. Copy it back only
-	// now, or the next build reads a stale key and reopens the menu.
-	if open {
-		a.overflowMenuKey = key
-	} else if a.overflowMenuKey == key {
-		a.overflowMenuKey = ""
-	}
 	return trigger
 }
 
 // overlaySurface gives a floating panel the shared sheet face, hairline rule,
 // overlay elevation step and overlay motion.
-func overlaySurface(c *ui.Context, panel ui.Element) ui.Element {
-	p := deskPalette(c.Theme())
-	surface := kit.ApplySurfaceBevel(panel.Background(p.Sheet).Radius(RadiusSheet), p)
-	return kit.ElevateOverlay(surface.Transition(motionOverlay), p, 2)
+func overlaySurface(panel ui.Element) ui.Element {
+	c := ui.Current()
+	return panel.Style(
+		style.Radius(RadiusSheet),
+		motionOverlay,
+		deskFloatingStyle(c, 2),
+	)
 }
 
 // stylePopover gives a popover panel the floating surface: the sheet face, a
 // 1 pt rule, the overlay step of the elevation ladder and the overlay motion.
 // Every popover in the app builds on it so they cannot drift apart.
-func stylePopover(c *ui.Context, panel ui.Element, width, padding float32) ui.Element {
-	return overlaySurface(c, panel.Margin(6, 0, 0, 0).Width(width).Padding(padding))
+func stylePopover(panel ui.Element, width, padding float32) ui.Element {
+	return overlaySurface(panel.Style(style.Margin(6, 0, 0, 0), style.Width(width), style.Padding(padding)))
 }
 
 // railSelectionPill paints the active selection pill shared by the main sidebar
 // and settings rail so both rails share one surface treatment in light and dark mode.
-func railSelectionPill(c *ui.Context, key string, p palette) {
-	pill := ui.Box(c).Key(key).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).Radius(RadiusControl).
-		IgnoreInput(true).
-		Background(p.Sheet)
-	kit.ElevateOverlay(pill, p, 1)
-	kit.ApplySurfaceBevel(pill, p)
+func railSelectionPill(key string) {
+	c := ui.Current()
+	ui.Box().Key(key).Style(
+		style.Position(style.Absolute),
+		style.Top(0),
+		style.Right(0),
+		style.Bottom(0),
+		style.Left(0),
+		style.ZIndex(0),
+		style.Radius(RadiusControl),
+		deskFloatingStyle(c, 1),
+	).IgnoreInput(true)
 }

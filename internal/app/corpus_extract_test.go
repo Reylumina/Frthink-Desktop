@@ -88,6 +88,7 @@ func TestCorpusSettingsExtractAndSearchUI(t *testing.T) {
 	}
 
 	a.corpusSearch = "雨线"
+	a.Invalidate()
 	tt.Frame()
 	if countDeleteButtons() != 1 || !tt.HasText("清除筛选") {
 		t.Fatalf("search filter did not narrow corpus entries to 1, got %d (%q)", countDeleteButtons(), tt.Texts())

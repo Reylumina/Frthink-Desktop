@@ -13,7 +13,7 @@ import (
 func newBook(t *testing.T, tt *ui.Tester) {
 	t.Helper()
 	if openBookSwitcher(t, tt) {
-		if err := tt.ChooseMenuItem("新建书项目"); err != nil {
+		if err := tt.Click("新建书项目"); err != nil {
 			t.Fatalf("the book switcher has no create item: %v", err)
 		}
 	}
@@ -39,9 +39,9 @@ func openBookSwitcher(t *testing.T, tt *ui.Tester) bool {
 		}
 		return false
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
-	if len(tt.Menu()) == 0 {
+	if !tt.HasText("新建书项目") {
 		t.Fatalf("the book switcher opened no menu")
 	}
 	return true

@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows_10%2F11%20%7C%20macOS%20%7C%20Linux-black?style=flat-square)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
 
-**Frthink Desktop** 是基于 Go 和 [MyGo](https://github.com/egoist/mygo) 构建的原生桌面端长篇小说创作工作台（无 WebView），提供 Windows 安装包与便携版分发，也可在 macOS 和 Linux 上编译运行。本项目是 Fr33 开发的 Android 应用 Frthink 的桌面移植版。
+**Frthink Desktop** 是基于 Go 1.27 和 [MyGo](https://github.com/egoist/mygo)（保留模式原生 UI，无 WebView）构建的桌面端长篇小说创作工作台，提供 Windows 安装包与便携版分发，也可在 macOS 和 Linux 上编译运行。本项目是 Fr33 开发的 Android 应用 Frthink 的桌面移植版。
 
 ## 架构
 

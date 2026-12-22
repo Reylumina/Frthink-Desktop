@@ -29,11 +29,20 @@ menus, and the OS credential store.
 
 ## UI state, threading, and lifecycle
 
-`App.View` runs on the UI thread. Widgets bind directly to plain Go structs
-owned by `App` and `Session`. Background goroutines (LLM streaming, world
-refresh, long-term rules, character ingest, corpus extract, rewrite, autosave,
-archive I/O, cover decode, reader indexing/search, translation) marshal UI
-updates through `App.Update` (`Window.Update`).
+`App.View` runs on the UI thread using MyGo `v1.0.0-beta.14` retained UI.
+Shell regions are isolated into independent reactive signal domains
+(`windowBarRev`, `sidebarRev`, `rev`, `toastRev`, `dialogRev`, modal boolean
+signals, and `shellLayout`) so toasts, dialogs, and theme switches do not
+rebuild main content. High-frequency inputs (`kit.SearchField`, `kit.Dialog`,
+`kit.ModalShell`) bind persistent `*ui.Signal` values and update only local
+`ui.Dynamic` / `ui.Show` result slots. LLM streaming deltas (`EventDelta` /
+`EventReasoning`) drive a per-session `Session.streamRev` signal so only the
+active reply and live stats pill refresh during generation, and reader search
+highlights update through `Session.readerBodyRev`. Background goroutines (LLM
+streaming, world refresh, long-term rules, character ingest, corpus extract,
+rewrite, autosave, archive I/O, cover decode, reader indexing/search,
+translation) marshal UI updates through `App.Update` (`Window.Update`) and
+`writeSignal`.
 
 - **Sessions & Save Pipeline** (`session.go`, `session_save.go`): `Session`
   owns one open book (`Editor *editor.Buffer`, `Payload`, chat list, active
@@ -54,9 +63,10 @@ updates through `App.Update` (`Window.Update`).
 - **Window Memory Release** (`memory_trim.go`): `SetWindow` binds MyGo's
   `OnMinimize`, `OnHide`, `OnBlur` (15 s idle delay, cancelled on
   `OnFocus`/`OnRestore`/`OnShow`) hooks to drop reloadable UI caches (cover
-  LRU, reader page/paragraph caches, view/filter caches, `tokenCache`, closed
-  dialog/rules caches), call `debug.FreeOSMemory()` off the UI thread, and trim
-  the Windows process working set (`SetProcessWorkingSetSizeEx`).
+  LRU, reader page/paragraph caches, view/world/chapter filter caches,
+  `tokenCache`, closed dialog/rules caches), call `debug.FreeOSMemory()` off
+  the UI thread, and trim the Windows process working set
+  (`SetProcessWorkingSetSizeEx`).
 - **Chrome, Motion & Menus**: `internal/kit/titlebar.go` renders the shared
   40 DIP app-drawn title bar for both `main.go` and `cmd/installer` with
   `HideWindowButtons`. Router swaps entries with `TransitionNone`; pushed/popped

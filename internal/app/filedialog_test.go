@@ -38,7 +38,7 @@ func TestInWindowFileDialogFiltersAndOpens(t *testing.T) {
 	if opened != filepath.Join(dir, "chapter.txt") {
 		t.Fatalf("opened = %q", opened)
 	}
-	if a.fileDialogOpen {
+	if a.fileDialogOpen.Peek() {
 		t.Fatal("dialog stayed open after opening a file")
 	}
 }

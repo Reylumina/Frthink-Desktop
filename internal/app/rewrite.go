@@ -2,10 +2,10 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -301,68 +301,90 @@ func (a *App) applyRewrite(s *Session) {
 	a.Toast("已替换选区")
 }
 
-func (a *App) rewritePanel(c *ui.Context, s *Session, panel ui.Element) {
-	p := deskPalette(c.Theme())
-	panel = stylePopover(c, panel, 430, Space3)
+func (a *App) rewritePanel(s *Session, panel ui.Element) {
+	c := ui.Current()
+	panel = stylePopover(panel, 430, Space3)
 	panel.Children(func() {
-		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "改写选中正文").FontSize(TypeUISize).FontWeight(600).Grow(1)
-				if textAction(c, "收起").Clicked() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Text("改写选中正文").Style(style.FontSize(TypeUISize), style.FontWeight(600), style.Grow(1))
+				textAction("收起").OnClick(func() {
 					a.rewriteOpen = false
-				}
+					a.Invalidate()
+				})
 			})
-			ui.Text(c, a.rewriteSelected).FontSize(TypeCaptionSize).LineHeight(TypeBodyLine).TextColor(p.InkMuted).MaxLines(4)
-			ui.Text(c, fmt.Sprintf("%d 字", utf8.RuneCountInString(a.rewriteSelected))).FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+			ui.Text(a.rewriteSelected).Style(
+				style.FontSize(TypeCaptionSize),
+				style.LineHeight(TypeBodyLine),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.MaxLines(4),
+			)
+			ui.Textf("%d 字", utf8.RuneCountInString(a.rewriteSelected)).Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 
-			ui.Text(c, "改写要求").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-			kit.TextArea(c, &a.rewriteInstruction).Height(70).Placeholder("例如：更克制、更具体")
-			ui.Row(c).FillWidth().Gap(Space2).Children(func() {
-				if textAction(c, "更简洁").Clicked() {
+			ui.Text("改写要求").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			kit.TextArea(&a.rewriteInstruction).Style(style.Height(70)).Placeholder("例如：更克制、更具体")
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				textAction("更简洁").OnClick(func() {
 					a.appendRewritePrompt("在不删信息的前提下压缩句子，去掉空泛修饰。")
-				}
-				if textAction(c, "更有画面感").Clicked() {
+				})
+				textAction("更有画面感").OnClick(func() {
 					a.appendRewritePrompt("把抽象概括改成可感知的动作、声音和细节，不要堆形容词。")
-				}
-				if textAction(c, "只修病句").Clicked() {
+				})
+				textAction("只修病句").OnClick(func() {
 					a.appendRewritePrompt("只修语病、错别字和指代不清，尽量保留原句。")
-				}
+				})
 			})
 
 			if a.rewriteError != "" {
-				ui.Text(c, a.rewriteError).TextColor(p.Danger).FontSize(TypeCaptionSize)
+				ui.Text(a.rewriteError).Style(
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
+					style.FontSize(TypeCaptionSize),
+				)
 			}
 			if a.rewriteTask.active() {
-				ui.Text(c, "正在改写…").TextColor(p.InkMuted).FontSize(TypeCaptionSize)
+				ui.Text("正在改写…").Style(
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.FontSize(TypeCaptionSize),
+				)
 			}
 			if a.rewriteResult != "" {
-				ui.Text(c, "改写结果").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-				kit.TextArea(c, &a.rewriteResult).Height(130)
+				ui.Text("改写结果").Style(
+					style.FontSize(TypeCaptionSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
+				kit.TextArea(&a.rewriteResult).Style(style.Height(130))
 			}
 
-			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 				switch {
 				case a.rewriteTask.active():
-					if textAction(c, "停止").Clicked() {
+					textAction("停止").OnClick(func() {
 						a.stopRewrite()
-					}
+					})
 				case a.rewriteResult == "":
-					if primaryButton(c, "开始改写").Clicked() {
+					primaryButton("开始改写").OnClick(func() {
 						a.startRewrite(s)
-					}
+					})
 				default:
-					if primaryButton(c, "替换选区").Clicked() {
+					primaryButton("替换选区").OnClick(func() {
 						a.applyRewrite(s)
-					}
-					if textAction(c, "重新生成").Clicked() {
+					})
+					textAction("重新生成").OnClick(func() {
 						a.startRewrite(s)
-					}
+					})
 				}
-				ui.Spacer(c).Grow(1)
-				if textAction(c, "取消").Clicked() {
+				ui.Spacer().Style(style.Grow(1))
+				textAction("取消").OnClick(func() {
 					a.stopRewrite()
 					a.rewriteOpen = false
-				}
+					a.Invalidate()
+				})
 			})
 		})
 	})

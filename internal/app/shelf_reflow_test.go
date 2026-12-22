@@ -33,7 +33,7 @@ func TestTheShelfReflowsWithTheWindow(t *testing.T) {
 	tt := ui.NewTester(a.View, 900, 820)
 
 	perRow := func(width int) int {
-		tt.SetSize(width, 820)
+		tt.Resize(float32(width), 820)
 		tt.Frame()
 		rects := shelfCardRects(t, tt, titles)
 		rows := map[float32]int{}

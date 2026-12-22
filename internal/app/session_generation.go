@@ -38,7 +38,7 @@ func (s *Session) Send(a *App) {
 	userMessage := models.NewChatMessage(models.RoleUser, text)
 	assistant := models.NewChatMessage(models.RoleAssistant, "")
 	s.Payload.Messages = append(s.Payload.Messages, userMessage, assistant)
-	s.Draft = ""
+	s.setDraft("")
 	s.startGeneration(a, assistant.ID, s.Payload.Messages[:len(s.Payload.Messages)-1], provider, budget)
 }
 
@@ -94,6 +94,7 @@ func (s *Session) startGeneration(
 	run := s.streamRun
 	generatingID := assistantID
 	s.Payload.GeneratingMessageID = &generatingID
+	a.Invalidate()
 
 	model := provider.ResolvedModel()
 	if a.agentMode {
@@ -221,13 +222,19 @@ func (s *Session) launchGeneration(
 					}
 					s.generation.VisibleChunks++
 					s.noteGenerationDelta(delta)
+					phaseChanged := false
 					if a.agentMode && s.AgentTask.Visible {
+						previousPhase := s.AgentTask.Phase
 						s.AgentTask.Phase = "正文撰写"
 						s.recordAgentTaskEvent("running", "正文撰写")
+						phaseChanged = s.AgentTask.Phase != previousPhase
 					}
 					s.appendContent(assistantID, delta)
 					s.checkpointDuringGeneration(a)
-					a.Invalidate()
+					s.bumpStreamRev(a)
+					if phaseChanged {
+						a.Invalidate()
+					}
 				})
 			case llm.EventReasoning:
 				reasoning := event.Text
@@ -237,13 +244,19 @@ func (s *Session) launchGeneration(
 					}
 					s.generation.ReasoningChunks++
 					s.noteGenerationDelta(reasoning)
+					phaseChanged := false
 					if a.agentMode && s.AgentTask.Visible {
+						previousPhase := s.AgentTask.Phase
 						s.AgentTask.Phase = "思考推演"
 						s.recordAgentTaskEvent("running", "思考推演")
+						phaseChanged = s.AgentTask.Phase != previousPhase
 					}
 					s.appendReasoning(assistantID, reasoning)
 					s.checkpointDuringGeneration(a)
-					a.Invalidate()
+					s.bumpStreamRev(a)
+					if phaseChanged {
+						a.Invalidate()
+					}
 				})
 			case llm.EventFinished:
 				finished = true

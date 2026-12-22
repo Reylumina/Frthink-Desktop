@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
@@ -44,7 +45,7 @@ func dominantColor(img *image.RGBA) color.RGBA {
 	return best
 }
 
-func asRGBA(c ui.Color) color.RGBA {
+func asRGBA(c s.Color) color.RGBA {
 	return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 }
 
@@ -58,11 +59,12 @@ func TestThePickerFollowsALiveThemeSwitch(t *testing.T) {
 	dialog := Dialog{Mode: ModeOpen, Title: "导入正文", Exts: []string{"txt"}}
 	dialog.Begin(dir, "")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		dialog.View(c)
+	tt := ui.NewTester(func() {
+		dialog.View(nil, nil)
 	}, 1000, 600)
 	tt.SetDark(false)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	light := tt.Image()
 	// Inputs paint p.Field, so the test checks the dominant surface rather
 	// than an exact Paper pixel count.
@@ -77,6 +79,7 @@ func TestThePickerFollowsALiveThemeSwitch(t *testing.T) {
 
 	tt.SetDark(true)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	dark := tt.Image()
 	// The frame must now be made of the dark surfaces. The exact paper count
 	// cannot say that: inputs paint Field and dark text uses the same near-white

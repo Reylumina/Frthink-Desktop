@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/kit"
@@ -29,7 +30,7 @@ func (a *App) paletteCommands() []paletteCommand {
 			a.focusMode = !a.focusMode
 		}},
 		{Label: "切换侧栏", Detail: "显示或隐藏工作台", Shortcut: "Cmd/Ctrl + B", Run: func() {
-			a.railHidden = !a.railHidden
+			writeSignal(a, a.railHidden, !a.railHidden.Peek())
 		}},
 	}
 	if a.session != nil {
@@ -39,8 +40,12 @@ func (a *App) paletteCommands() []paletteCommand {
 				a.SaveSession()
 				a.Toast("已保存")
 			}},
-			paletteCommand{Label: "打开当前创作", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 1", Run: func() { a.switchPage("/write/" + id) }},
-			paletteCommand{Label: "打开当前阅读", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 2", Run: func() { a.switchPage("/read/" + id) }},
+			paletteCommand{Label: "打开当前创作", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 1", Run: func() {
+				a.switchPage("/write/" + id)
+			}},
+			paletteCommand{Label: "打开当前阅读", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 2", Run: func() {
+				a.switchPage("/read/" + id)
+			}},
 			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { a.switchPage("/world/" + id) }},
 			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { a.pushPage("/prompts/" + id) }},
 			paletteCommand{Label: "导出当前书项目", Detail: "可读 JSON", Run: func() { a.ExportCurrentProject() }},
@@ -52,7 +57,11 @@ func (a *App) paletteCommands() []paletteCommand {
 // paletteMatches filters the commands by the typed query, keeping the order of
 // paletteCommands so the arrow keys move through a stable list.
 func (a *App) paletteMatches() []paletteCommand {
-	query := strings.ToLower(strings.TrimSpace(a.paletteQuery))
+	return a.paletteMatchesQuery(a.paletteQuery)
+}
+
+func (a *App) paletteMatchesQuery(raw string) []paletteCommand {
+	query := strings.ToLower(strings.TrimSpace(raw))
 	if query == "" {
 		return a.paletteCommands()
 	}
@@ -66,11 +75,35 @@ func (a *App) paletteMatches() []paletteCommand {
 	return matches
 }
 
+func (a *App) paletteQuerySignal() *ui.Signal[string] {
+	if a.paletteQuerySig == nil {
+		a.paletteQuerySig = ui.NewSignal(a.paletteQuery)
+	}
+	return a.paletteQuerySig
+}
+
+func (a *App) paletteIndexSignal() *ui.Signal[int] {
+	if a.paletteIndexSig == nil {
+		a.paletteIndexSig = ui.NewSignal(a.paletteIndex)
+	}
+	return a.paletteIndexSig
+}
+
+func (a *App) setPaletteQuery(query string) {
+	a.paletteQuery = query
+	a.paletteQuerySignal().Set(query)
+}
+
+func (a *App) setPaletteIndex(index int) {
+	a.paletteIndex = index
+	a.paletteIndexSignal().Set(index)
+}
+
 // movePaletteSelection clamps the highlighted row, so shrinking the result list
 // never leaves the selection past its end.
 func (a *App) movePaletteSelection(delta, count int) {
 	if count == 0 {
-		a.paletteIndex = 0
+		a.setPaletteIndex(0)
 		return
 	}
 	next := a.paletteIndex + delta
@@ -80,8 +113,7 @@ func (a *App) movePaletteSelection(delta, count int) {
 	if next >= count {
 		next = 0
 	}
-	a.paletteIndex = next
-	a.Invalidate()
+	a.setPaletteIndex(next)
 }
 
 // runPaletteCommand closes the palette first, so a command that opens another
@@ -95,80 +127,133 @@ func (a *App) runPaletteCommand(commands []paletteCommand) {
 		index = 0
 	}
 	command := commands[index]
-	a.paletteOpen = false
+	writeSignal(a, a.paletteOpen, false)
 	command.Run()
 	a.Invalidate()
 }
 
-func (a *App) palette(c *ui.Context) {
-	theme := c.Theme()
-	p := deskPalette(theme)
-	ui.Column(c).Width(560).Gap(Space2).Children(func() {
-		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.InkTertiary)
-			field := kit.SearchField(c, &a.paletteQuery, "搜索命令，例如：设置、阅读、导出").AutoFocus().Grow(1)
-			kbdChip(c, "Esc")
-			// Submitted applies this frame's typing before the list is filtered, so Enter
-			// runs the row the author sees rather than the one from the last query.
-			submitted := field.Submitted()
-			commands := a.paletteMatches()
-			if a.paletteIndex >= len(commands) {
-				a.paletteIndex = len(commands) - 1
-			}
-			if a.paletteIndex < 0 {
+func (a *App) palette() {
+	c := ui.Current()
+	querySig := a.paletteQuerySignal()
+	indexSig := a.paletteIndexSignal()
+	commands := a.paletteMatches()
+	if a.paletteIndex >= len(commands) {
+		a.paletteIndex = len(commands) - 1
+	}
+	if a.paletteIndex < 0 {
+		a.paletteIndex = 0
+	}
+	ui.Column().Style(style.Width(560), style.Gap(Space2)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+			field := kit.SearchField(querySig, "搜索命令，例如：设置、阅读、导出", func() {
+				a.runPaletteCommand(a.paletteMatches())
+			}).AutoFocus().Style(style.Grow(1))
+			field.OnChange(func() {
+				a.setPaletteQuery(querySig.Peek())
+				a.setPaletteIndex(0)
+			})
+			field.OnShortcut(0, ui.KeyDown, func() {
+				a.movePaletteSelection(1, len(a.paletteMatches()))
+			})
+			field.OnShortcut(0, ui.KeyUp, func() {
+				a.movePaletteSelection(-1, len(a.paletteMatches()))
+			})
+			kbdChip("Esc")
+		})
+		divider()
+		ui.Dynamic(func() {
+			query := querySig.Get()
+			index := indexSig.Get()
+			commands := a.paletteMatchesQuery(query)
+			if len(commands) == 0 {
 				a.paletteIndex = 0
-			}
-			// The arrows work while the field has focus, which is where they are typed.
-			c.OnShortcut(0, ui.KeyDown, func() { a.movePaletteSelection(1, len(commands)) })
-			c.OnShortcut(0, ui.KeyUp, func() { a.movePaletteSelection(-1, len(commands)) })
-			if submitted {
-				a.runPaletteCommand(commands)
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(Space6, Space2),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Gap(Space1),
+				).Children(func() {
+					ui.Text("没有匹配的命令").Style(
+						style.FontSize(TypeSmallSize),
+						style.FontWeight(500),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
+					ui.Text("试试输入「设置」「书架」「阅读」或「导出」").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+					)
+				})
 				return
 			}
-		})
-		divider(c)
-		commands := a.paletteMatches()
-		if len(commands) == 0 {
-			ui.Column(c).FillWidth().Padding(Space6, Space2).Center().Gap(Space1).Children(func() {
-				ui.Text(c, "没有匹配的命令").FontSize(TypeSmallSize).FontWeight(500).TextColor(p.InkMuted)
-				ui.Text(c, "试试输入「设置」「书架」「阅读」或「导出」").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
-			})
-			return
-		}
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(340).Children(func() {
-			ui.Column(c).Gap(1).Children(func() {
-				for i, command := range commands {
-					selected := i == a.paletteIndex
-					row := clickableBase(c).Key(command.Label).Label(command.Label).FillWidth().Height(ControlHeightRow).
-						Padding(0, Space3).Gap(Space3).Radius(RadiusControl).Justify(ui.Start).
-						AlignItems(ui.Center).Transition(motionPress)
-					if selected {
-						row.Background(p.Selected)
-					} else if row.Hovered() {
-						row.Background(p.Hover)
-					}
-					row.Children(func() {
-						ui.Icon(c, paletteGlyph(command.Label)).Size(16, 16).TextColor(p.InkMuted)
-						ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-							ui.Text(c, command.Label).FontSize(TypeSmallSize).FontWeight(500).TextColor(p.Ink).MaxLines(1)
-							if command.Detail != "" {
-								ui.Text(c, command.Detail).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
+			selected := index
+			if selected >= len(commands) {
+				selected = len(commands) - 1
+			}
+			if selected < 0 {
+				selected = 0
+			}
+			a.paletteIndex = selected
+			ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Height(340)).Children(func() {
+				ui.Column().Style(style.Gap(1)).Children(func() {
+					for i, command := range commands {
+						selectedRow := i == selected
+						rowStyle := []style.Attr{
+							style.Width(style.Fill),
+							style.Height(ControlHeightRow),
+							style.Padding(0, Space3),
+							style.Gap(Space3),
+							style.Radius(RadiusControl),
+							style.Justify(style.Start),
+							style.Align(style.Center),
+							motionPress,
+							deskStyle(c, func(p palette) style.Attr {
+								attrs := style.Hover(style.Background(p.Hover))
+								if selectedRow {
+									return style.Of(attrs, style.Background(p.Selected))
+								}
+								return attrs
+							}),
+						}
+						row := clickableBase().Key(command.Label).Label(command.Label).Style(rowStyle...)
+						row.Children(func() {
+							ui.Icon(paletteGlyph(command.Label)).Style(
+								style.Width(16),
+								style.Height(16),
+								style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+							)
+							ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+								ui.Text(command.Label).Style(
+									style.FontSize(TypeSmallSize),
+									style.FontWeight(500),
+									style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+									style.MaxLines(1),
+								)
+								if command.Detail != "" {
+									ui.Text(command.Detail).Style(
+										style.FontSize(TypeCaptionSize),
+										style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+										style.MaxLines(1),
+									)
+								}
+							})
+							if command.Shortcut != "" {
+								kbdChip(command.Shortcut)
 							}
 						})
-						if command.Shortcut != "" {
-							kbdChip(c, command.Shortcut)
-						}
-					})
-					if row.Clicked() {
-						a.paletteIndex = i
-						a.runPaletteCommand(commands)
+						row.OnClick(func() {
+							a.setPaletteIndex(i)
+							a.runPaletteCommand(commands)
+						})
 					}
-				}
+				})
 			})
 		})
-		divider(c)
-		ui.Text(c, "↑↓ 选择 · ↵ 执行 · Esc 关闭 · Cmd/Ctrl+K 再次打开").
-			FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+		divider()
+		ui.Text("↑↓ 选择 · ↵ 执行 · Esc 关闭 · Cmd/Ctrl+K 再次打开").Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		)
 	})
 }
 

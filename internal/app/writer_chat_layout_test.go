@@ -39,6 +39,7 @@ func TestThinkingStartsCollapsed(t *testing.T) {
 	message := models.NewChatMessage(models.RoleAssistant, "海风从石缝里穿过。")
 	message.SetReasoning(reasoning, 0)
 	a.session.Payload.Messages = []models.ChatMessage{message}
+	a.Invalidate()
 	tt.Frame()
 	label := "思考过程"
 	if !tt.HasText(label) {
@@ -83,6 +84,7 @@ func TestChatTurnsCarryTokenCounts(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, "石猴出世这一段太快了，慢下来。"),
 		models.NewChatMessage(models.RoleAssistant, "海风从石缝里穿过。"),
 	}
+	a.Invalidate()
 	tt.Frame()
 	countTokens := func() int {
 		count := 0
@@ -135,7 +137,7 @@ func TestWriterRailUsesChapters(t *testing.T) {
 		t.Fatalf("reader chapter rows = %d: %q", len(chapter), tt.Texts())
 	}
 	bounds := chapter[0].Bounds
-	tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 	tt.Frame()
 	if want := "/read/" + a.session.Project.ID; a.router.Path() != want {
 		t.Fatalf("chapter route = %q, want %q", a.router.Path(), want)
@@ -218,6 +220,7 @@ func TestUserMessageRowHasFocusableMenuButtonAtRest(t *testing.T) {
 	a.session.Payload.Messages = []models.ChatMessage{
 		models.NewChatMessage(models.RoleUser, "先写一段雨夜。"),
 	}
+	a.Invalidate()
 	tt.Frame()
 
 	if _, ok := tt.AccessByRole(ui.RoleMenuButton, "消息操作"); !ok {
@@ -238,6 +241,7 @@ func TestUserBubbleLinesHaveLeadingAndParagraphGap(t *testing.T) {
 	a.session.Payload.Messages = []models.ChatMessage{
 		models.NewChatMessage(models.RoleUser, "第一段指令。\n第二段指令。"),
 	}
+	a.Invalidate()
 	settlePage(tt)
 
 	var p1, p2 ui.Rect
@@ -278,6 +282,7 @@ func TestWriterTranscriptAndComposerAlignOnCenterline(t *testing.T) {
 				models.NewChatMessage(models.RoleAssistant, fmt.Sprintf("回复 %d", i+1)),
 			)
 		}
+		a.Invalidate()
 		settlePage(tt)
 
 		var replyX, modelPillX float32 = -1, -1

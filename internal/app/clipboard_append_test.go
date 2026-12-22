@@ -59,7 +59,7 @@ func clickRowMenu(t *testing.T, tt *ui.Tester, label string, n int) {
 			continue
 		}
 		center := info.Bounds
-		tt.ClickAt(center.X+center.W/2, center.Y+center.H/2)
+		tt.ClickAt(ui.Point{X: center.X + center.W/2, Y: center.Y + center.H/2})
 		return
 	}
 	t.Fatalf("the page shows %d of %q, wanted #%d", found, label, n)
@@ -125,6 +125,6 @@ func hoverText(t *testing.T, tt *ui.Tester, text string) {
 	if !ok {
 		t.Fatalf("no line %q on the page: %v", text, tt.Texts())
 	}
-	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	tt.Frame()
 }

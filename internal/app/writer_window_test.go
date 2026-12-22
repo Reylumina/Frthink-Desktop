@@ -28,7 +28,7 @@ func TestWriterKeepsTheComposerInsideTheWindow(t *testing.T) {
 	for _, size := range sizes {
 		t.Run(size.name, func(t *testing.T) {
 			a := newTestApp(t)
-			tt := ui.NewTester(a.View, size.w, size.h)
+			tt := ui.NewTester(a.View, float32(size.w), float32(size.h))
 			newBook(t, tt)
 			tt.Frame()
 			seedWriterTranscript(a)

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/llm"
@@ -78,7 +79,7 @@ func TestStoragePageVisualizesTokenUseCacheBreakdown(t *testing.T) {
 	for _, sample := range []struct {
 		name  string
 		angle float64
-		want  ui.Color
+		want  style.Color
 	}{
 		{"hit", math.Pi / 2, cacheHitColor(pal)},
 		{"miss", math.Pi * 1.84, pal.ChartInput},
@@ -149,7 +150,7 @@ func TestSessionTurnUsageChartHoverReadout(t *testing.T) {
 	plotTop := heading.Y + heading.H + Space4
 	plotLeft := zero.X + zero.W + Space2
 	plotRight := badge.X + badge.W
-	tt.Move((plotLeft+plotRight)/2, plotTop+turnChartHeight/2)
+	tt.MoveTo(ui.Point{X: (plotLeft + plotRight) / 2, Y: plotTop + turnChartHeight/2})
 	tt.Frame()
 
 	if tt.HasText(title) {

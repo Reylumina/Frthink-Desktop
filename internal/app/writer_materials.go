@@ -4,94 +4,141 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func styleTemplatePreview(s *Session) string {
-	style := strings.TrimSpace(s.Payload.World.StyleTemplate)
+func styleTemplatePreview(session *Session) string {
+	style := strings.TrimSpace(session.Payload.World.StyleTemplate)
 	if style == "" {
 		return "未填写"
 	}
 	return preview(style, 28)
 }
 
-func (a *App) writerMaterialsPanel(c *ui.Context, s *Session, panel ui.Element) {
-	panel = stylePopover(c, panel, 300, Space3)
+func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
+	panel = stylePopover(panel, 300, Space3)
 	panel.Children(func() {
-		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "写作资料").FontSize(TypeSmallSize).FontWeight(600).Grow(1)
-				if textAction(c, "收起").Clicked() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Text("写作资料").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
+				textAction("收起").OnClick(func() {
 					a.writerMaterialsOpen = false
-				}
+					a.Invalidate()
+				})
 			})
 
-			materialSection(c, "当前书稿")
-			materialRow(c, "正文", fmt.Sprintf("%s 字", formatCount(bodyCharacterCount(s))))
-			materialRow(c, "章节", fmt.Sprintf("%d 章", len(s.Payload.Chapters)))
-			materialRow(c, "人物卡", fmt.Sprintf("%d 张", len(s.Payload.World.Characters)))
-			materialRow(c, "事件卡", fmt.Sprintf("%d 张", len(s.Payload.World.Events)))
-			materialRow(c, "世界书", fmt.Sprintf("%d 条", len(s.Payload.World.WorldbookEntries)))
-			materialRow(c, "本地资料", fmt.Sprintf("%d 份", len(s.Payload.LocalSourceDocuments)))
+			materialSection("当前书稿")
+			materialRow("正文", fmt.Sprintf("%s 字", formatCount(bodyCharacterCount(session))))
+			materialRow("章节", fmt.Sprintf("%d 章", len(session.Payload.Chapters)))
+			materialRow("人物卡", fmt.Sprintf("%d 张", len(session.Payload.World.Characters)))
+			materialRow("事件卡", fmt.Sprintf("%d 张", len(session.Payload.World.Events)))
+			materialRow("世界书", fmt.Sprintf("%d 条", len(session.Payload.World.WorldbookEntries)))
+			materialRow("本地资料", fmt.Sprintf("%d 份", len(session.Payload.LocalSourceDocuments)))
 			sourceValue := "未导入"
-			if sourceNonEmpty(s) {
-				sourceValue = fmt.Sprintf("%s 字", formatCount(sourceRuneCount(s)))
+			if sourceNonEmpty(session) {
+				sourceValue = fmt.Sprintf("%s 字", formatCount(sourceRuneCount(session)))
 			}
-			materialRow(c, "原文", sourceValue)
+			materialRow("原文", sourceValue)
 
-			divider(c)
+			divider()
 
-			materialSection(c, "注入上下文")
-			materialRow(c, "仿写模板", styleTemplatePreview(s))
+			materialSection("注入上下文")
+			materialRow("仿写模板", styleTemplatePreview(session))
 			rulesValue := "未填写"
-			if strings.TrimSpace(s.Payload.World.LongTermRules) != "" {
+			if strings.TrimSpace(session.Payload.World.LongTermRules) != "" {
 				rulesValue = "已配置"
 			}
-			materialRow(c, "长期规则", rulesValue)
+			materialRow("长期规则", rulesValue)
 
-			divider(c)
+			divider()
 
-			materialSection(c, "续写控制")
-			materialRow(c, "正文发送范围", bodyRangeLabel(s))
-			materialRow(c, "续写锚点", continuationAnchorLabel(s))
+			materialSection("续写控制")
+			materialRow("正文发送范围", bodyRangeLabel(session))
+			materialRow("续写锚点", continuationAnchorLabel(session))
 			snapLabel := "暂无记录"
-			if n := len(s.Payload.RequestSnapshots); n > 0 {
+			if n := len(session.Payload.RequestSnapshots); n > 0 {
 				snapLabel = fmt.Sprintf("%d 条记录", n)
 			}
-			materialLink(c, "提示词回看", snapLabel, func() {
+			materialLink("提示词回看", snapLabel, func() {
 				a.writerMaterialsOpen = false
-				a.pushPage("/prompts/" + s.Project.ID)
+				a.pushPage("/prompts/" + session.Project.ID)
 			})
 		})
 	})
 }
 
-func materialSection(c *ui.Context, label string) {
-	ui.Text(c, label).FontSize(TypeMicroSize).TextColor(deskPalette(c.Theme()).InkMuted).Padding(Space1, 0, 0, 0)
+func materialSection(label string) {
+	c := ui.Current()
+	ui.Text(label).Style(
+		style.FontSize(TypeMicroSize),
+		style.Padding(Space1, 0, 0, 0),
+		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+	)
 }
 
-func materialRow(c *ui.Context, label, value string) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().MinHeight(24).Padding(2, 0).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(p.InkMuted).MaxLines(1).Shrink(0)
-		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(p.Ink).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
+func materialRow(label, value string) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.MinHeight(24),
+		style.Padding(2, 0),
+		style.Gap(Space3),
+		style.Align(style.Center),
+	).Children(func() {
+		ui.Text(label).Style(
+			style.FontSize(TypeMicroSize),
+			style.MaxLines(1),
+			style.NoShrink(true),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		ui.Text(value).Style(
+			style.FontSize(TypeCaptionSize),
+			style.MaxLines(1),
+			style.Grow(1),
+			style.MinWidth(0),
+			style.TextAlign(style.End),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
 	})
 }
 
 // materialLink opens a secondary writing materials page from the writer popover.
-func materialLink(c *ui.Context, label, value string, action func()) {
-	p := deskPalette(c.Theme())
-	row := clickableBase(c).Label(label).FillWidth().Padding(Space1, 0).Gap(Space2).
-		AlignItems(ui.Center).Radius(RadiusTight).Transition(motionHover)
-	if row.Hovered() {
-		row.Background(p.Hover)
-	}
+func materialLink(label, value string, action func()) {
+	c := ui.Current()
+	row := clickableBase().Label(label).Style(
+		style.Width(style.Fill),
+		style.Padding(Space1, 0),
+		style.Gap(Space2),
+		style.Align(style.Center),
+		style.Radius(RadiusTight),
+		motionHover,
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}),
+	)
 	row.Children(func() {
-		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(p.InkMuted).MaxLines(1).Shrink(0)
-		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(p.Ink).MaxLines(1).Grow(1).MinWidth(0).TextAlign(ui.End)
-		ui.Icon(c, iconChevronRight).Size(12, 12).TextColor(p.InkMuted)
+		ui.Text(label).Style(
+			style.FontSize(TypeMicroSize),
+			style.MaxLines(1),
+			style.NoShrink(true),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		ui.Text(value).Style(
+			style.FontSize(TypeCaptionSize),
+			style.MaxLines(1),
+			style.Grow(1),
+			style.MinWidth(0),
+			style.TextAlign(style.End),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
+		ui.Icon(iconChevronRight).Style(
+			style.Width(12),
+			style.Height(12),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		action()
-	}
+	})
 }

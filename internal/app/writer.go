@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 // chatMeasure is the reading width of the conversation and the composer. The
@@ -25,64 +27,84 @@ const chatBubbleMax float32 = 640
 // writer is the 码字机: the conversation is the page, the composer is fixed at
 // the bottom, and the manuscript is its own full-screen page. The right column
 // is the book's structure, not a second prompt surface.
-func (a *App) writer(c *ui.Context, id string) {
+func (a *App) writer(id string) {
+	c := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开书项目…").TextColor(deskPalette(c.Theme()).InkMuted)
+		ui.Column().Style(centerFillStyle).Children(func() {
+			ui.Text("正在打开书项目…").Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		return
 	}
 	s.Sync(a)
 	a.syncBodyTypography(s)
 	a.syncManuscriptStyles(s)
-	theme := c.Theme()
-	s.EditorState.Theme = a.editorTheme(theme)
-	a.md.Theme = a.chatMarkdownTheme(theme)
-	narrow := isNarrow(c) || a.pageWidth(c) < 900
+	ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
+		if et := a.editorTheme(theme); s.EditorState.Theme != et {
+			s.EditorState.Theme = et
+			s.EditorState.Refresh()
+		}
+		a.md.Theme = a.chatMarkdownTheme(theme)
+	})
+	narrow := isNarrow() || a.pageWidth() < 900
 
 	// The header, transcript and composer share one flat work plane. The
 	// manuscript and reader own paper; the writing conversation does not.
-	ui.Column(c).Fill().Children(func() {
-		a.writerHeader(c, s, narrow)
+	ui.Column().Style(fillAreaStyle).Children(func() {
+		a.writerHeader(s, narrow)
 		modeKey := "chat"
 		if a.focusMode {
 			modeKey = "focus"
-		} else if a.manuscriptPreviewVisible(c) {
+		} else if a.manuscriptPreviewVisible() {
 			modeKey = "split"
 		}
-		ui.Column(c).Key("writer-mode:" + modeKey).Grow(1).FillWidth().MinHeight(0).
-			Transition(motionTabSwap).Children(func() {
+		ui.Column().Key("writer-mode:"+modeKey).Style(
+			style.Grow(1),
+			style.Width(style.Fill),
+			style.MinHeight(0),
+			motionTabSwap,
+		).Children(func() {
 			if a.focusMode {
-				a.manuscript(c, s, narrow)
+				a.manuscript(s, narrow)
 				return
 			}
 			// A wide window keeps the manuscript beside the conversation. On iOS the
 			// body sits behind a button because a phone shows one column at a time;
 			// here both fit, and reading what came before while writing what comes
 			// next is the whole task.
-			if a.manuscriptPreviewVisible(c) {
-				ui.Split(c, &a.previewWidth, func() {
-					a.chatColumn(c, s, narrow)
+			if a.manuscriptPreviewVisible() {
+				ui.Split(a.previewWidth, func() {
+					a.chatColumn(s, narrow)
 				}, func() {
-					a.manuscriptPreview(c, s)
-				}).SplitLimits(ui.SplitLimits{
+					a.manuscriptPreview(s)
+				}).Limits(ui.SplitLimits{
 					FirstMin: 520, SecondMin: PreviewMinWidth, SecondMax: PreviewMaxWidth,
-				}).SplitReset(PreviewWidth).SplitSecond().SplitGap(0).FillWidth().Grow(1).MinHeight(0)
+				}).Reset(PreviewWidth).Second().Gap(0).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
 				return
 			}
-			a.chatColumn(c, s, narrow)
+			a.chatColumn(s, narrow)
 		})
 	})
 }
 
 // chatColumn centers the transcript's measure on one edge-to-edge plane. The
 // width limit is typography, not a card: there is no outer rim, radius or shadow.
-func (a *App) chatColumn(c *ui.Context, s *Session, narrow bool) {
-	ui.Row(c).Grow(1).MinWidth(0).FillHeight().Justify(ui.Center).Children(func() {
-		writerPaper(c).Width(a.writerPaperWidth(c)).FillHeight().MinHeight(0).Children(func() {
-			a.chatTranscript(c, s)
-			a.chatComposer(c, s, narrow)
+func (a *App) chatColumn(s *Session, narrow bool) {
+	ui.Row().Style(
+		style.Grow(1),
+		style.MinWidth(0),
+		style.Height(style.Fill),
+		style.Justify(style.Center),
+	).Children(func() {
+		writerPaper().Style(
+			style.Width(func() float32 { return a.writerPaperWidth() }),
+			style.Height(style.Fill),
+			style.MinHeight(0),
+		).Children(func() {
+			a.chatTranscript(s)
+			a.chatComposer(s, narrow)
 		})
 	})
 }
@@ -90,8 +112,8 @@ func (a *App) chatColumn(c *ui.Context, s *Session, narrow bool) {
 // chatMeasureFor is the width of the centered conversation column. The flat
 // plane owns the outer bounds: the measure is what remains after its margins
 // and the anchor gutter, so dragging the inspector cannot overflow the prose.
-func (a *App) chatMeasureFor(c *ui.Context) float32 {
-	width := a.writerPaperWidth(c) - writerPaperInset*2 - writerPaperGutter
+func (a *App) chatMeasureFor() float32 {
+	width := a.writerPaperWidth() - writerPaperInset*2 - writerPaperGutter
 	if width > chatMeasure {
 		width = chatMeasure
 	}
@@ -101,10 +123,10 @@ func (a *App) chatMeasureFor(c *ui.Context) float32 {
 	return width
 }
 
-func (a *App) writerPaneWidth(c *ui.Context) float32 {
-	width := a.pageWidth(c)
-	if a.manuscriptPreviewVisible(c) {
-		width -= a.previewWidth + 1
+func (a *App) writerPaneWidth() float32 {
+	width := a.pageWidth()
+	if a.manuscriptPreviewVisible() {
+		width -= a.previewWidth.Peek() + 1
 	}
 	return width
 }
@@ -115,46 +137,76 @@ func (a *App) syncBodyTypography(s *Session) {
 	size := float32(a.settings.BodyFontSize)
 	lineHeight := float32(a.settings.ReaderLineHeight)
 	paragraphGap := float32(a.settings.ParagraphGap)
-	if s.EditorState.Font.Size == size && s.EditorState.Font.LineHeight == lineHeight && s.EditorState.LineHeight == lineHeight && s.styleParagraphGap == paragraphGap {
+	if s.EditorState.Font.Size == size && s.EditorState.LineHeight == lineHeight && s.styleParagraphGap == paragraphGap {
 		return
 	}
 	s.EditorState.Font.Size = size
-	s.EditorState.Font.LineHeight = lineHeight
 	s.EditorState.LineHeight = lineHeight
+	s.EditorState.Refresh()
 	s.styleParagraphGap = paragraphGap
 	s.lineStylesSet = false
 }
 
-func (a *App) writerHeader(c *ui.Context, s *Session, narrow bool) {
-	p := deskPalette(c.Theme())
-	splitOpen := a.manuscriptPreviewVisible(c)
+func (a *App) writerHeader(s *Session, narrow bool) {
+	c := ui.Current()
+	splitOpen := a.manuscriptPreviewVisible()
 	// Single integrated 44 DIP top bar: when the manuscript split pane is open,
 	// its chapter title and close button share the same row directly above the
 	// pane border so there is no stacked double header or corner gap.
-	ui.Column(c).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().Height(ControlHeightRow).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).FillHeight().Padding(0, Space6).Gap(Space3).
-				AlignItems(ui.Center).Children(func() {
-				a.writerHeaderBody(c, s, narrow)
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Height(ControlHeightRow),
+			style.Align(style.Center),
+		).Children(func() {
+			ui.Row().Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Height(style.Fill),
+				style.Padding(0, Space6),
+				style.Gap(Space3),
+				style.Align(style.Center),
+			).Children(func() {
+				a.writerHeaderBody(s, narrow)
 			})
 			if splitOpen {
-				ui.Row(c).Width(a.previewWidth).Shrink(0).FillHeight().Background(p.Sheet).
-					BorderWidth(0, 0, 0, 1).BorderColor(p.RuleSubtle).
-					Padding(0, Space4, 0, Space5).Gap(Space2).AlignItems(ui.Center).Children(func() {
-					title := "正文"
-					if chapter, ok := chapterAtCursor(s); ok {
-						title = chapter.Title
-					}
-					ui.Text(c, title).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).
-						MaxLines(1).Grow(1)
-					if iconButton(c, iconX, "收起").Tooltip("收起正文分栏").Clicked() {
+				ui.Row().Style(
+					style.Width(func() float32 { return a.previewWidth.Get() }),
+					style.NoShrink(true),
+					style.Height(style.Fill),
+					style.Padding(0, Space4, 0, Space5),
+					style.Gap(Space2),
+					style.Align(style.Center),
+					style.BorderWidth(0, 0, 0, 1),
+					deskStyle(c, func(p palette) style.Attr {
+						return style.Of(
+							style.Background(p.Sheet),
+							style.BorderColor(p.RuleSubtle),
+						)
+					}),
+				).Children(func() {
+					ui.Dynamic(func() {
+						title := "正文"
+						if chapter, ok := chapterAtCursor(s); ok {
+							title = chapter.Title
+						}
+						ui.Text(title).Style(
+							style.FontSize(TypeSmallSize),
+							style.FontWeight(600),
+							style.MaxLines(1),
+							style.Grow(1),
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+						)
+					})
+					iconButton(iconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
 						a.previewHidden = true
 						a.previewOpenForced = false
-					}
+						a.Invalidate()
+					})
 				})
 			}
 		})
-		divider(c)
+		divider()
 	})
 }
 
@@ -188,17 +240,19 @@ func (a *App) closeWriterPopovers() {
 
 // writerHeaderBody lays out the left-aligned serif book title, inline metadata,
 // and the right-aligned action cluster on one calm horizontal line.
-func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
-	meta := ""
-	if !narrow {
-		meta = a.writerMetaLine(s, narrow)
+func (a *App) writerHeaderBody(s *Session, narrow bool) {
+	if narrow {
+		a.workbenchHeading(s.Project.Title, "")
+	} else {
+		a.workbenchHeadingDynamic(s.Project.Title, func() string {
+			return a.writerMetaLine(s, narrow)
+		})
 	}
-	a.workbenchHeading(c, s.Project.Title, meta)
-	workbenchActions(c, func() {
-		canSplit := !isNarrow(c) && !a.focusMode && a.pageWidth(c) >= 900
-		if quietButton(c, "正文").Tooltip("显示或收起右侧正文预览分栏").Clicked() {
+	workbenchActions(func() {
+		canSplit := !isNarrow() && !a.focusMode && a.pageWidth() >= 900
+		quietButton("正文").Tooltip("显示或收起右侧正文预览分栏").OnClick(func() {
 			if canSplit {
-				if a.manuscriptPreviewVisible(c) {
+				if a.manuscriptPreviewVisible() {
 					a.previewHidden = true
 					a.previewOpenForced = false
 				} else {
@@ -208,25 +262,31 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 			} else {
 				a.pushPage("/manuscript/" + s.Project.ID)
 			}
-		}
-		rangeAnchor := headerIconButton(c.Key("writer-range"), iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
-		if rangeAnchor.Clicked() {
+			a.Invalidate()
+		})
+		rangeAnchor := headerIconButton(iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
+		rangeAnchor.OnClick(func() {
 			next := !a.bodyMenuOpen
 			a.closeWriterPopovers()
 			a.bodyMenuOpen = next
-		}
-		ui.PopoverBase(c, rangeAnchor, &a.bodyMenuOpen, func(panel ui.Element) {
-			a.bodyMenuPanel(c, s, panel)
+			a.Invalidate()
 		})
-		selection := s.EditorState.Selection()
-		hasSelection := selection.Anchor != selection.Head
-		if !hasSelection && a.rewriteOpen {
-			a.stopRewrite()
-			a.rewriteOpen = false
+		kit.PopoverBase(rangeAnchor, &a.bodyMenuOpen, func(panel ui.Element) {
+			a.bodyMenuPanel(s, panel)
+		})
+		hasSelection := func() bool {
+			selection := s.EditorState.Selection()
+			return selection.Anchor != selection.Head
 		}
-		if hasSelection {
-			rewriteAnchor := headerIconButton(c.Key("writer-rewrite"), iconPen, "改写").Tooltip("改写选中的正文片段")
-			if rewriteAnchor.Clicked() {
+		ui.Watch(hasSelection, func(selected, _ bool) {
+			if !selected && a.rewriteOpen {
+				a.stopRewrite()
+				a.rewriteOpen = false
+			}
+		})
+		ui.Show(hasSelection, func() {
+			rewriteAnchor := headerIconButton(iconPen, "改写").Tooltip("改写选中的正文片段")
+			rewriteAnchor.OnClick(func() {
 				if a.rewriteOpen {
 					a.stopRewrite()
 					a.rewriteOpen = false
@@ -234,36 +294,39 @@ func (a *App) writerHeaderBody(c *ui.Context, s *Session, narrow bool) {
 					a.closeWriterPopovers()
 					a.beginRewrite(s)
 				}
-			}
-			ui.PopoverBase(c, rewriteAnchor, &a.rewriteOpen, func(panel ui.Element) {
-				a.rewritePanel(c, s, panel)
+				a.Invalidate()
 			})
-		}
-		materialsAnchor := headerIconButton(c.Key("writer-materials"), iconFolder, "资料").Tooltip("查看当前生效的写作资料与规则")
-		if materialsAnchor.Clicked() {
+			kit.PopoverBase(rewriteAnchor, &a.rewriteOpen, func(panel ui.Element) {
+				a.rewritePanel(s, panel)
+			})
+		})
+		materialsAnchor := headerIconButton(iconFolder, "资料").Tooltip("查看当前生效的写作资料与规则")
+		materialsAnchor.OnClick(func() {
 			next := !a.writerMaterialsOpen
 			a.closeWriterPopovers()
 			a.writerMaterialsOpen = next
-		}
-		ui.PopoverBase(c, materialsAnchor, &a.writerMaterialsOpen, func(panel ui.Element) {
-			a.writerMaterialsPanel(c, s, panel)
+			a.Invalidate()
 		})
-		moreAnchor := headerIconButton(c.Key("writer-more"), iconMore, "更多").Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
-		if moreAnchor.Clicked() {
+		kit.PopoverBase(materialsAnchor, &a.writerMaterialsOpen, func(panel ui.Element) {
+			a.writerMaterialsPanel(s, panel)
+		})
+		moreAnchor := headerIconButton(iconMore, "更多").Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
+		moreAnchor.OnClick(func() {
 			next := !a.writerMoreOpen
 			a.closeWriterPopovers()
 			a.writerMoreOpen = next
-		}
-		ui.PopoverBase(c, moreAnchor, &a.writerMoreOpen, func(panel ui.Element) {
-			a.writerMorePanel(c, s, panel)
+			a.Invalidate()
+		})
+		kit.PopoverBase(moreAnchor, &a.writerMoreOpen, func(panel ui.Element) {
+			a.writerMorePanel(s, panel)
 		})
 	})
 }
 
-func (a *App) manuscriptTextWidth(c *ui.Context, narrow bool) float32 {
-	width := a.pageWidth(c) - 56
+func (a *App) manuscriptTextWidth(narrow bool) float32 {
+	width := a.pageWidth() - 56
 	if !narrow {
-		width = a.pageWidth(c) - 120
+		width = a.pageWidth() - 120
 	}
 	if limit := bodyMeasure(a.settings.BodyFontSize) * 46 / 36; width > limit {
 		width = limit
@@ -274,21 +337,29 @@ func (a *App) manuscriptTextWidth(c *ui.Context, narrow bool) float32 {
 	return width
 }
 
-func (a *App) manuscript(c *ui.Context, s *Session, narrow bool) {
-	theme := c.Theme()
+func (a *App) manuscript(s *Session, narrow bool) {
+	c := ui.Current()
 	padding := float32(60)
 	if narrow {
 		padding = 28
 	}
-	width := a.manuscriptTextWidth(c, narrow)
+	width := a.manuscriptTextWidth(narrow)
 	// The paper is the one white surface in the desk, so the manuscript reads
 	// as a sheet rather than as more chrome.
-	card := ui.Column(c).Grow(1).MinWidth(0).Background(deskPalette(theme).Sheet).
-		Padding(28, padding)
+	card := ui.Column().Style(
+		style.Grow(1),
+		style.MinWidth(0),
+		style.Background(deskColor(c, func(p palette) style.Color { return p.Sheet })),
+		style.Padding(28, padding),
+	)
 	card.Children(func() {
-		ui.Column(c).Width(width).FillHeight().AlignSelf(ui.Center).Children(func() {
-			a.bodyWindowBanner(c, s)
-			a.manuscriptEditor(c, s).Grow(1).FillWidth()
+		ui.Column().Style(
+			style.Width(width),
+			style.Height(style.Fill),
+			style.AlignSelf(style.Center),
+		).Children(func() {
+			a.bodyWindowBanner(s)
+			a.manuscriptEditor(s).Style(style.Grow(1), style.Width(style.Fill))
 		})
 	})
 }
@@ -344,7 +415,7 @@ func (a *App) syncManuscriptStyles(s *Session) {
 		case models.IsChapterHeading(lineText):
 			styles = append(styles, editor.LineStyle{
 				Line:       line,
-				Font:       ui.Font{Family: a.uiFontFamily(), Size: ChapterTitleSize, Weight: 600},
+				Font:       editor.Font{Family: a.uiFontFamily(), Size: ChapterTitleSize, Weight: 600},
 				LineHeight: ChapterTitleLine,
 			})
 		}

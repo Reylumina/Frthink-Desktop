@@ -62,6 +62,16 @@ func newTestWizard(host *fakeHost) *Installer {
 	return in
 }
 
+func assertReactiveClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
+	if s := tt.StaticEffects(); len(s) > 0 {
+		t.Fatalf("static effects: %v", s)
+	}
+}
+
 // settle pumps frames until the wizard leaves the running step.
 func settle(t *testing.T, tt *ui.Tester, in *Installer) {
 	t.Helper()
@@ -71,6 +81,7 @@ func settle(t *testing.T, tt *ui.Tester, in *Installer) {
 	for range 500 {
 		tt.Frame()
 		if in.Status != StatusRunning {
+			assertReactiveClean(t, tt)
 			return
 		}
 		time.Sleep(time.Millisecond)
@@ -83,6 +94,7 @@ func TestWizardInstallsThroughItsSteps(t *testing.T) {
 	in := newTestWizard(host)
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 
 	if !tt.HasText("安装位置") || !tt.HasText("安装") {
 		t.Fatalf("welcome step = %q", tt.Texts())
@@ -115,6 +127,7 @@ func TestWizardInstallsThroughItsSteps(t *testing.T) {
 	if !tt.HasText("安装完成。") {
 		t.Fatalf("done step = %q", tt.Texts())
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestWizardReportsFailureAndRetries(t *testing.T) {
@@ -123,6 +136,7 @@ func TestWizardReportsFailureAndRetries(t *testing.T) {
 	in := newTestWizard(host)
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +160,7 @@ func TestWizardReportsFailureAndRetries(t *testing.T) {
 	if in.Status != StatusDone {
 		t.Fatalf("retry status = %v, err = %q", in.Status, in.Err)
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestWizardRefusesAnEmptyPayload(t *testing.T) {
@@ -154,6 +169,7 @@ func TestWizardRefusesAnEmptyPayload(t *testing.T) {
 	in.CreateShortcut = false
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +178,7 @@ func TestWizardRefusesAnEmptyPayload(t *testing.T) {
 	if in.Status != StatusFailed || !strings.Contains(in.Err, "安装包不完整") {
 		t.Fatalf("status = %v, err = %q", in.Status, in.Err)
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestWizardRestoresTheDefaultLocation(t *testing.T) {
@@ -169,6 +186,7 @@ func TestWizardRestoresTheDefaultLocation(t *testing.T) {
 	in.TargetDir = `D:\somewhere else`
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("恢复默认位置"); err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +194,7 @@ func TestWizardRestoresTheDefaultLocation(t *testing.T) {
 	if in.TargetDir != in.DefaultDir {
 		t.Fatalf("target = %q, want %q", in.TargetDir, in.DefaultDir)
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestCancellingReturnsToTheWelcomeStep(t *testing.T) {
@@ -184,6 +203,7 @@ func TestCancellingReturnsToTheWelcomeStep(t *testing.T) {
 	in.Host = &blockingHost{fakeHost: host}
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +215,7 @@ func TestCancellingReturnsToTheWelcomeStep(t *testing.T) {
 	if in.Status != StatusWelcome {
 		t.Fatalf("status = %v", in.Status)
 	}
+	assertReactiveClean(t, tt)
 }
 
 // blockingHost never finishes a write, so a run stays in the installing step
@@ -211,6 +232,7 @@ func TestBrowseOpensNonEmptyDirPicker(t *testing.T) {
 	in := New("Frthink", "0.5.46", "Frthink", "Frthink.exe", []byte("app"), child)
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("浏览…"); err != nil {
 		t.Fatalf("click 浏览…: %v", err)
 	}
@@ -218,7 +240,7 @@ func TestBrowseOpensNonEmptyDirPicker(t *testing.T) {
 	if !in.pickerOpen {
 		t.Fatal("expected picker modal to open")
 	}
-	info, ok := tt.Access("选择此文件夹")
+	info, ok := tt.AccessNamed("选择此文件夹")
 	if !ok || info.Bounds.H <= 0 || info.Bounds.W <= 0 {
 		t.Fatalf("picker collapsed inside modal: %+v (ok=%v)", info, ok)
 	}
@@ -240,6 +262,7 @@ func TestBrowseOpensNonEmptyDirPicker(t *testing.T) {
 	if _, err := os.Stat(child); !os.IsNotExist(err) {
 		t.Fatalf("expected empty auto-created folder %q to be removed on cancel, err=%v", child, err)
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestSilentInstallFinishesWithoutWindow(t *testing.T) {
@@ -292,6 +315,7 @@ func TestWizardStartsInstalledAppBeforeClosing(t *testing.T) {
 	}
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
 	}
@@ -306,6 +330,7 @@ func TestWizardStartsInstalledAppBeforeClosing(t *testing.T) {
 	if !closed {
 		t.Fatal("installer stayed open after launching")
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestWizardHonoursLaunchToggleAndFitsCompactWindow(t *testing.T) {
@@ -320,17 +345,18 @@ func TestWizardHonoursLaunchToggleAndFitsCompactWindow(t *testing.T) {
 	}
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 
 	if !tt.HasText("创建桌面和开始菜单快捷方式") || !tt.HasText("安装完成后启动 "+version.AppName) {
 		t.Fatalf("welcome options missing: %q", tt.Texts())
 	}
 	for _, label := range []string{"最小化", "最大化", "关闭", "退出安装", "安装"} {
-		info, ok := tt.Access(label)
+		info, ok := tt.AccessNamed(label)
 		if !ok || info.Bounds.H <= 0 || info.Bounds.Y+info.Bounds.H > WindowHeight {
 			t.Fatalf("%s out of the compact window: %+v (ok=%v)", label, info, ok)
 		}
 	}
-	title, ok := tt.Access(version.AppName + " " + version.Version)
+	title, ok := tt.AccessNamed(version.AppName + " " + version.Version)
 	if !ok || title.Bounds.Y < 40 {
 		t.Fatalf("page content overlaps the title bar: %+v (ok=%v)", title, ok)
 	}
@@ -341,6 +367,7 @@ func TestWizardHonoursLaunchToggleAndFitsCompactWindow(t *testing.T) {
 	if in.StartWhenDone {
 		t.Fatal("launch toggle did not turn off")
 	}
+	assertReactiveClean(t, tt)
 
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
@@ -356,6 +383,7 @@ func TestWizardHonoursLaunchToggleAndFitsCompactWindow(t *testing.T) {
 	if !closed {
 		t.Fatal("installer did not close after 完成")
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestWizardLaunchFailureStaysOpenAndRetries(t *testing.T) {
@@ -374,6 +402,7 @@ func TestWizardLaunchFailureStaysOpenAndRetries(t *testing.T) {
 	}
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("安装"); err != nil {
 		t.Fatal(err)
 	}
@@ -385,6 +414,7 @@ func TestWizardLaunchFailureStaysOpenAndRetries(t *testing.T) {
 	if closed || !tt.HasText("启动失败：未找到程序") || !tt.HasText("重试启动") || !tt.HasText("关闭") {
 		t.Fatalf("launch failure state = closed:%v texts:%q", closed, tt.Texts())
 	}
+	assertReactiveClean(t, tt)
 	fail = false
 	if err := tt.Click("重试启动"); err != nil {
 		t.Fatal(err)
@@ -393,4 +423,5 @@ func TestWizardLaunchFailureStaysOpenAndRetries(t *testing.T) {
 	if launched != in.InstalledPath() || !closed {
 		t.Fatalf("retry launched=%q closed=%v", launched, closed)
 	}
+	assertReactiveClean(t, tt)
 }

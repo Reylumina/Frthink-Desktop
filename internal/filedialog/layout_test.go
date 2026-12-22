@@ -16,10 +16,11 @@ func TestThePickerKeepsItsActionsAtTheWindowFoot(t *testing.T) {
 	d := Dialog{Mode: ModeOpen, Title: "导入正文", Exts: []string{"txt"}}
 	d.Begin(dir, "")
 	const height = 530
-	tt := ui.NewTester(func(c *ui.Context) {
-		d.View(c)
+	tt := ui.NewTester(func() {
+		d.View(nil, nil)
 	}, 960, height)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 
 	confirm, ok := boundsOf(tt, "打开")
 	if !ok {

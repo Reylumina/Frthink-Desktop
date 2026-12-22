@@ -24,7 +24,7 @@ func TestInWindowConfirmDelete(t *testing.T) {
 	if !accepted {
 		t.Fatal("the accepted action did not run")
 	}
-	if a.confirmOpen {
+	if a.confirmOpen.Peek() {
 		t.Fatal("dialog stayed open after deleting")
 	}
 }

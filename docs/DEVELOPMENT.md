@@ -2,24 +2,26 @@
 
 ## Toolchain
 
-- Go 1.27.3 and MyGo (`github.com/egoist/mygo`) via `go.mod` (no Node, no
-  frontend build, no cgo for release builds).
-- Task, `golangci-lint` 2.x, `gofumpt`, PowerShell 7 (`pwsh`), and `lefthook`.
-  The session Stop hook runs `task quick`; commits run `task check`.
+- Go 1.27.3 and MyGo `v1.0.0-beta.14` (`github.com/egoist/mygo`, retained UI)
+  via `go.mod` (no Node, no frontend build, no cgo for release builds).
+- Task, `mygo` CLI (`v1.0.0-beta.14`), `golangci-lint` 2.x, `gofumpt`,
+  PowerShell 7 (`pwsh`), and `lefthook`. The session Stop hook runs
+  `task quick`; commits run `task check`.
 
 Read the relevant MyGo source in the Go module cache
 (`go list -m -f '{{.Dir}}' github.com/egoist/mygo`) before building a custom
-control or helper. Prefer native MyGo primitives (`ui.List`, `ui.GridView`,
-`ui/editor.Buffer.Snapshot`, `ui.SelectBase`, `ui.ComboboxBase`,
-`ui.PopoverBase`, `ui.DialogBase`, `ui.Local`, `mygo.Secrets`) and Go 1.27
-stdlib utilities (`slices`, `maps`, `strings.SplitSeq`, `sync.Pool`,
-`sync.WaitGroup.Go`, `sync/atomic`, `errors.AsType`) over hand-rolled
-implementations.
+control or helper. Prefer native MyGo 1.0 primitives (`ui.Signal`, `ui.Show`,
+`ui.Dynamic`, `ui.List`, `ui.GridView`, `ui/editor.Buffer.Snapshot`,
+`ui.SelectBase`, `ui.ComboboxBase`, `ui.PopoverBase`, `ui.DialogBase`,
+`ui.SearchField`, `style.Of`/`style.Hover`/`style.Pressed`, `mygo.Secrets`)
+and Go 1.27 stdlib utilities (`log/slog`, `slices`, `maps`, `strings.SplitSeq`,
+`sync.Pool`, `sync.WaitGroup.Go`, `sync/atomic`, `errors.AsType`) over
+hand-rolled implementations.
 
 ## Commands
 
 ```sh
-task quick      # gofumpt, go vet, go build, golangci-lint, go test
+task quick      # gofumpt, go vet, mygo vet, go build, golangci-lint, go test
 task check      # quick plus Linux/amd64 and darwin/arm64 cross builds
 task fmt        # gofumpt -w internal main.go cmd
 task lint       # golangci-lint run
@@ -37,20 +39,22 @@ pwsh -NoProfile -File scripts/build-installer.ps1
 `modernize`, and `gocritic`'s diagnostic tag. Keep `gofumpt` as the formatter
 of record through `task fmt` / `tools/quick.ps1`.
 
-Run targeted tests or race checks:
+Run targeted tests and MyGo reactive checks:
 
 ```sh
 go test ./internal/core/llm -run TestAnthropicStream -v
-go test -race ./internal/core/... ./internal/design/...
+mygo vet .
 ```
 
 ## Headless UI tests
 
-`internal/app/*_test.go` uses `ui.NewTester` against the real `App.View`. Add
-or extend a tester case for every new page, popover, or control flow. Only the
-native Windows file dialog requires an `HWND`; without one the app falls back
-to the in-window picker. Keep `a.window == nil` synchronous fallbacks in async
-UI loaders so headless tests remain deterministic.
+`internal/app/*_test.go` uses `ui.NewTester` against the real `App.View`,
+including reactive hygiene checks (`tt.Untracked()`, `tt.StaticEffects()`, and
+remake isolation in `reactive_hygiene_test.go`). Add or extend a tester case
+for every new page, popover, or control flow. Only the native Windows file
+dialog requires an `HWND`; without one the app falls back to the in-window
+picker. Keep `a.window == nil` synchronous fallbacks in async UI loaders so
+headless tests remain deterministic.
 
 ## Adding a provider protocol
 

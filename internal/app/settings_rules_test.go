@@ -34,6 +34,7 @@ func TestWritingSettingsShowsSummaryAndRules(t *testing.T) {
 		t.Fatalf("the threshold showed while the summary is off: %q", tt.Texts())
 	}
 	a.settings.AutoConversationSummary = true
+	a.Invalidate()
 	tt.Frame()
 	if !tt.HasText("触发阈值") || !tt.HasText("95%") {
 		t.Fatalf("summary card texts = %q", tt.Texts())

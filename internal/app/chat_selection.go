@@ -3,9 +3,8 @@ package app
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"frthink/internal/kit"
 )
 
 // Multi-select on the transcript: the author marks several turns and deletes
@@ -111,56 +110,86 @@ func (a *App) confirmDeleteSelectedMessages(s *Session) {
 }
 
 // chatSelectionBox is one turn's check box, drawn at the row's leading edge.
-func (a *App) chatSelectionBox(c *ui.Context, id string) {
-	p := deskPalette(c.Theme())
+func (a *App) chatSelectionBox(id string) {
+	c := ui.Current()
 	selected := a.chatSelected[id]
-	box := clickableBase(c).Label("选择这条消息").Size(24, 24).Center().
-		Radius(RadiusTight).Background(ui.Transparent).Border(0, ui.Transparent).
-		Transition(motionHover)
-	color := p.InkTertiary
-	if selected {
-		color = p.Accent
-	} else if box.Hovered() {
-		color = p.Ink
-	}
+	box := clickableBase().Label("选择这条消息").Style(
+		style.Width(24),
+		style.Height(24),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Radius(RadiusTight),
+		style.Background(style.Transparent),
+		style.BorderWidth(0),
+		style.BorderColor(style.Transparent),
+		motionHover,
+	)
 	box.Children(func() {
 		glyph := iconCircle
 		if selected {
 			glyph = iconCheck
 		}
-		ui.Icon(c, glyph).Size(17, 17).TextColor(color)
+		ui.Icon(glyph).Style(
+			style.Width(17),
+			style.Height(17),
+			deskStyle(c, func(p palette) style.Attr {
+				color := p.InkTertiary
+				if selected {
+					color = p.Accent
+				}
+				return style.Of(
+					style.TextColor(color),
+					style.GroupHover(style.TextColor(p.Ink)),
+				)
+			}),
+		)
 	})
-	if box.Clicked() {
+	box.OnClick(func() {
 		a.toggleChatMessage(id)
-	}
+		a.Invalidate()
+	})
 }
 
 // chatSelectionBar replaces the composer while the mode is on. It keeps the
 // composer's width and its raised sheet so the bar does not move the page.
-func (a *App) chatSelectionBar(c *ui.Context, s *Session) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().Shrink(0).Width(a.writerPaneWidth(c)).Justify(ui.Center).Children(func() {
-		ui.Column(c).Width(a.chatMeasureFor(c)).Padding(Space2, Space3, Space2, Space3).Children(func() {
-			bar := ui.Row(c).FillWidth().Height(ControlHeightLarge).AlignItems(ui.Center).Gap(Space2).
-				Background(p.Sheet).Radius(RadiusSheet).
-				Padding(Space1, Space3)
-			bar = kit.ElevateCard(bar, p, c.Theme().Dark)
-			bar.Border(1, p.Rule)
+func (a *App) chatSelectionBar(s *Session) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(a.writerPaneWidth()),
+		style.NoShrink(true),
+		style.Justify(style.Center),
+	).Children(func() {
+		ui.Column().Style(
+			style.Width(a.chatMeasureFor()),
+			style.Padding(Space2, Space3, Space2, Space3),
+		).Children(func() {
+			bar := ui.Row().Style(
+				style.Width(style.Fill),
+				style.Height(ControlHeightLarge),
+				style.Align(style.Center),
+				style.Gap(Space2),
+				style.Radius(RadiusSheet),
+				style.Padding(Space1, Space3),
+				deskCardStyle(c),
+			)
 			bar.Children(func() {
 				label := "全选"
 				if a.allChatMessagesSelected(s) {
 					label = "取消全选"
 				}
-				if textAction(c, label).Clicked() {
+				textAction(label).OnClick(func() {
 					a.toggleAllChatMessages(s)
-				}
-				ui.Text(c, fmt.Sprintf("已选 %d 条", len(a.chatSelected))).
-					FontSize(TypeSmallSize).TextColor(p.InkMuted).FontFeatures("tnum")
-				ui.Spacer(c).Grow(1)
-				a.chatSelectionDeleteButton(c, s, p)
-				if textAction(c, "完成").Clicked() {
+				})
+				ui.Textf("已选 %d 条", len(a.chatSelected)).Style(
+					style.FontSize(TypeSmallSize),
+					style.FontFeatures("tnum"),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
+				ui.Spacer().Style(style.Grow(1))
+				a.chatSelectionDeleteButton(s)
+				textAction("完成").OnClick(func() {
 					a.exitChatSelection()
-				}
+				})
 			})
 		})
 	})
@@ -169,18 +198,35 @@ func (a *App) chatSelectionBar(c *ui.Context, s *Session) {
 // chatSelectionDeleteButton is the bar's one destructive action. It stays flat
 // while nothing is marked or a turn is streaming, so the bar cannot offer a
 // deletion the session would refuse.
-func (a *App) chatSelectionDeleteButton(c *ui.Context, s *Session, p palette) {
-	button := ui.Button(c, "删除").Cursor(ui.CursorPointer).Height(ControlHeightSmall).Padding(0, Space3).
-		Radius(RadiusTight).FontSize(TypeCaptionSize).FontWeight(600).Transition(motionPress)
-	if len(a.chatSelected) == 0 || s.Streaming {
-		button.Background(p.Hover).TextColor(p.InkTertiary)
-		return
+func (a *App) chatSelectionDeleteButton(s *Session) {
+	c := ui.Current()
+	buttonStyle := []style.Attr{
+		style.Cursor(style.CursorPointer),
+		style.Height(ControlHeightSmall),
+		style.Padding(0, Space3),
+		style.Radius(RadiusTight),
+		style.FontSize(TypeCaptionSize),
+		style.FontWeight(600),
+		motionPress,
 	}
-	button.Background(p.Danger).TextColor(p.OnAccent)
-	if button.Hovered() {
-		button.Background(p.Danger.Alpha(0.88))
-	}
-	if button.Clicked() {
-		a.confirmDeleteSelectedMessages(s)
+	disabled := len(a.chatSelected) == 0 || s.Streaming
+	buttonStyle = append(buttonStyle, deskStyle(c, func(p palette) style.Attr {
+		if disabled {
+			return style.Of(
+				style.Background(p.Hover),
+				style.TextColor(p.InkTertiary),
+			)
+		}
+		return style.Of(
+			style.Background(p.Danger),
+			style.TextColor(p.OnAccent),
+			style.Hover(style.Background(p.Danger.Alpha(0.88))),
+		)
+	}))
+	button := ui.Button("删除").Style(buttonStyle...)
+	if !disabled {
+		button.OnClick(func() {
+			a.confirmDeleteSelectedMessages(s)
+		})
 	}
 }

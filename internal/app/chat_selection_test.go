@@ -45,11 +45,11 @@ func TestMultiSelectDeletesOnlyTheMarkedTurns(t *testing.T) {
 	}
 
 	a.confirmDeleteSelectedMessages(s)
-	if !a.confirmOpen {
+	if !a.confirmOpen.Peek() {
 		t.Fatal("deletion ran without asking")
 	}
 	accept := a.confirmAccept
-	a.confirmOpen = false
+	a.confirmOpen.Set(false)
 	a.confirmAccept = nil
 	accept()
 

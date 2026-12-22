@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
@@ -32,49 +33,68 @@ var settingsTabLabels = []string{"连接与模型", "提示词与资料", "存�
 var settingsTabNames = []string{"providers", "writing", "archive", "storage", "appearance", "about"}
 
 func (a *App) currentSettingsTab() settingsTab {
+	path := ui.Untrack(a.router.Path)
 	switch {
-	case strings.HasPrefix(a.router.Path(), "/skills"):
+	case strings.HasPrefix(path, "/skills"):
 		a.settingsTabState = settingsTabWriting
-	case strings.HasPrefix(a.router.Path(), "/materials"):
+	case strings.HasPrefix(path, "/materials"):
 		a.settingsTabState = settingsTabWriting
-	case strings.HasPrefix(a.router.Path(), "/archive"):
+	case strings.HasPrefix(path, "/archive"):
 		a.settingsTabState = settingsTabArchive
-	case strings.HasPrefix(a.router.Path(), "/storage"):
+	case strings.HasPrefix(path, "/storage"):
 		a.settingsTabState = settingsTabStorage
-	case strings.HasPrefix(a.router.Path(), "/appearance"):
+	case strings.HasPrefix(path, "/appearance"):
 		a.settingsTabState = settingsTabAppearance
-	case strings.HasPrefix(a.router.Path(), "/about"):
+	case strings.HasPrefix(path, "/about"):
 		a.settingsTabState = settingsTabAbout
 	}
 	return a.settingsTabState
 }
 
-func (a *App) settingsPage(c *ui.Context) {
+func (a *App) settingsPage() {
 	tab := a.currentSettingsTab()
-	narrow := isNarrow(c) || a.pageWidth(c) < 900
+	narrow := isNarrow() || a.pageWidth() < 900
 	if narrow {
-		ui.Column(c).Fill().
-			Padding(Space6, Space5, 0, Space5).Children(func() {
-			a.settingsPageHeader(c)
-			a.settingsTabs(c, tab)
-			ui.Column(c).Grow(1).MinHeight(0).Children(func() { a.settingsBody(c, tab, true) })
-			divider(c)
-			a.settingsFooter(c)
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.Padding(Space6, Space5, 0, Space5),
+		).Children(func() {
+			a.settingsPageHeader()
+			a.settingsTabs(tab)
+			ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() { a.settingsBody(tab, true) })
+			divider()
+			a.settingsFooter()
 		})
 		return
 	}
 	// Settings is a section rail beside its content, centered inside a full-bleed
 	// paper backdrop so wide windows never show mismatched shell bands on the sides.
-	band := a.contentWidth(c)
-	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).FillHeight().Width(band).AlignSelf(ui.Center).Padding(Space6, 0, 0, 0).Children(func() {
-			a.settingsPageHeader(c)
-			ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Gap(Space6).Padding(Space5, 0, 0, 0).Children(func() {
-				ui.Column(c).Width(224).Padding(Space1, Space1).Gap(Space1).Children(func() { a.settingsRail(c, tab) })
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() { a.settingsBody(c, tab, false) })
+	band := a.contentWidth()
+	ui.Column().Style(fillAreaStyle).Children(func() {
+		ui.Column().Style(
+			style.Height(style.Fill),
+			style.Width(band),
+			style.AlignSelf(style.Center),
+			style.Padding(Space6, 0, 0, 0),
+		).Children(func() {
+			a.settingsPageHeader()
+			ui.Row().Style(
+				style.Grow(1),
+				style.Width(style.Fill),
+				style.Align(style.Stretch),
+				style.Gap(Space6),
+				style.Padding(Space5, 0, 0, 0),
+			).Children(func() {
+				ui.Column().Style(
+					style.Width(224),
+					style.Padding(Space1, Space1),
+					style.Gap(Space1),
+				).Children(func() { a.settingsRail(tab) })
+				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() { a.settingsBody(tab, false) })
 			})
-			divider(c)
-			a.settingsFooter(c)
+			divider()
+			a.settingsFooter()
 		})
 	})
 }
@@ -82,41 +102,88 @@ func (a *App) settingsPage(c *ui.Context) {
 // settingsRail is the vertical section list: glyph, label, and live summary.
 // The active highlight changes with the section at once, as a tab selection
 // does; a pill gliding between rows would cover the labels it passes.
-func (a *App) settingsRail(c *ui.Context, activeTab settingsTab) {
-	p := deskPalette(c.Theme())
+func (a *App) settingsRail(activeTab settingsTab) {
+	c := ui.Current()
 	for i, label := range settingsTabLabels {
 		index := settingsTab(i)
 		active := index == activeTab
-		item := clickableBase(c).Label(label).FillWidth().Height(ControlHeightLarge).
-			Padding(0, Space3).Gap(Space3).Justify(ui.Start).AlignItems(ui.Center).
-			Radius(RadiusControl).Border(1, ui.Transparent).FocusRing(false).Transition(motionPress)
-		if !active && item.Hovered() {
-			item.Background(p.Hover)
+		itemStyle := []style.Attr{
+			style.Width(style.Fill),
+			style.Height(ControlHeightLarge),
+			style.Padding(0, Space3),
+			style.Gap(Space3),
+			style.Justify(style.Start),
+			style.Align(style.Center),
+			style.Radius(RadiusControl),
+			style.BorderWidth(1),
+			style.BorderColor(style.Transparent),
+			style.Pressed(style.Scale(0.985)),
+			motionPress,
 		}
-		if item.Pressed() {
-			item.Scale(0.985, 0.985)
+		if !active {
+			itemStyle = append(itemStyle, deskStyle(c, func(p design.Palette) style.Attr {
+				return style.Hover(style.Background(p.Hover))
+			}))
 		}
+		item := clickableBase().Label(label).Style(itemStyle...).FocusRing(false)
 		item.Children(func() {
 			if active {
-				railSelectionPill(c, "settings-rail-pill", p)
+				railSelectionPill("settings-rail-pill")
 			}
-			color, weight := p.InkMuted, 400
-			iconColor := p.InkMuted
+			weight := 400
 			if active {
-				color, weight = p.Ink, 600
-				iconColor = p.Accent
+				weight = 600
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).ZIndex(1).Children(func() {
-				ui.Icon(c, settingsTabGlyph(index)).Size(16, 16).TextColor(iconColor).Transition(motionHover)
-				keepOneLine(ui.Text(c, label).FontSize(TypeUISize).FontWeight(weight).TextColor(color).Grow(1).MinWidth(0).Transition(motionHover), label)
-				if detail := a.settingsTabDetail(index); detail != "" {
-					ui.Text(c, detail).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).MaxLines(1)
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.ZIndex(1)).Children(func() {
+				ui.Icon(settingsTabGlyph(index)).Style(
+					style.Width(16),
+					style.Height(16),
+					motionHover,
+					deskStyle(c, func(p design.Palette) style.Attr {
+						iconColor := p.InkMuted
+						if active {
+							iconColor = p.Accent
+						}
+						return style.TextColor(iconColor)
+					}),
+				)
+				keepOneLine(ui.Text(label).Style(
+					style.FontSize(TypeUISize),
+					style.FontWeight(style.Weight(weight)),
+					style.Grow(1),
+					style.MinWidth(0),
+					motionHover,
+					deskStyle(c, func(p design.Palette) style.Attr {
+						color := p.InkMuted
+						if active {
+							color = p.Ink
+						}
+						return style.TextColor(color)
+					}),
+				), label)
+				if index == settingsTabAppearance {
+					ui.Dynamic(func() {
+						detail := design.ThemeLabel(a.themeFamily.Get())
+						ui.Text(detail).Style(
+							style.FontSize(TypeCaptionSize),
+							style.MaxLines(1),
+							style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+						)
+					})
+				} else if detail := a.settingsTabDetail(index); detail != "" {
+					ui.Text(detail).Style(
+						style.FontSize(TypeCaptionSize),
+						style.MaxLines(1),
+						style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+					)
 				}
 			})
 		})
-		if item.Clicked() && !active {
-			a.switchSettingsTab(index)
-		}
+		item.OnClick(func() {
+			if !active {
+				a.switchSettingsTab(index)
+			}
+		})
 	}
 }
 
@@ -151,8 +218,6 @@ func (a *App) settingsTabDetail(tab settingsTab) string {
 		return fmt.Sprintf("%d 个技能", len(a.settings.Skills))
 	case settingsTabArchive:
 		return fmt.Sprintf("%d 本", a.countProjects(false))
-	case settingsTabAppearance:
-		return design.ThemeLabel(design.ThemeName(a.settings.ThemeName))
 	case settingsTabAbout:
 		return "v" + version.Version
 	}
@@ -178,76 +243,90 @@ func (a *App) switchSettingsTab(tab settingsTab) {
 
 // settingsScroll wraps a tab body in the shared scroll column so every
 // settings tab keeps the same outer inset and card shadow room.
-func settingsScroll(c *ui.Context, body func()) {
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Padding(Space4, Space3, Space8, Space3).Gap(Space5).Children(body)
+func settingsScroll(body func()) {
+	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(Space4, Space3, Space8, Space3), style.Gap(Space5)).Children(body)
 	})
 }
 
 // settingsBody renders the active tab. Sections switch at once, as tab bar
 // sections do; the rail highlight changes with them.
-func (a *App) settingsBody(c *ui.Context, tab settingsTab, narrow bool) {
-	ui.Column(c).Key(fmt.Sprintf("settings-tab:%d", tab)).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		a.settingsBodyContent(c, tab, narrow)
+func (a *App) settingsBody(tab settingsTab, narrow bool) {
+	ui.Column().Key(fmt.Sprintf("settings-tab:%d", tab)).Style(
+		style.Grow(1),
+		style.Width(style.Fill),
+		style.MinHeight(0),
+	).Children(func() {
+		a.settingsBodyContent(tab, narrow)
 	})
 }
 
-func (a *App) settingsBodyContent(c *ui.Context, tab settingsTab, _ bool) {
+func (a *App) settingsBodyContent(tab settingsTab, _ bool) {
 	switch tab {
 	case settingsTabWriting:
-		a.settingsWritingBody(c)
+		a.settingsWritingBody()
 	case settingsTabArchive:
-		a.settingsArchiveBody(c)
+		a.settingsArchiveBody()
 	case settingsTabStorage:
-		a.settingsStorageBody(c)
+		a.settingsStorageBody()
 	case settingsTabAbout:
-		a.settingsAboutBody(c)
+		a.settingsAboutBody()
 	case settingsTabAppearance:
-		settingsScroll(c, func() {
-			moduleCard(c, moduleHead{Title: "外观与排版"}, func() {
-				a.globalSettings(c)
+		settingsScroll(func() {
+			moduleCard(moduleHead{Title: "外观与排版"}, func() {
+				a.globalSettings()
 			})
-			moduleCard(c, moduleHead{Title: "正文预览"}, func() {
-				a.appearancePreview(c)
+			moduleCard(moduleHead{Title: "正文预览"}, func() {
+				a.appearancePreview()
 			})
-			a.shortcutsCard(c)
+			a.shortcutsCard()
 		})
 	default:
-		settingsScroll(c, func() {
-			a.providerStrip(c)
-			a.providerEditor(c)
-			ruledSectionHead(c, "全局配置", "", nil)
-			a.taskModelsCard(c)
-			a.providerBudgets(c)
-			a.pcCoreCard(c)
+		settingsScroll(func() {
+			a.providerStrip()
+			a.providerEditor()
+			ruledSectionHead("全局配置", "", nil)
+			a.taskModelsCard()
+			a.providerBudgets()
+			a.pcCoreCard()
 		})
 	}
 }
 
-func (a *App) settingsPageHeader(c *ui.Context) {
-	p := deskPalette(c.Theme())
+func (a *App) settingsPageHeader() {
+	c := ui.Current()
 	title := a.settingsShellTitle()
 	subtitle := ""
 	if title == "设置" {
 		subtitle = "云模型、提示词与本地数据"
 	}
-	ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(Space3).AlignItems(ui.Baseline).Children(func() {
-			ui.Text(c, title).Font(a.uiFontFamily()).FontSize(pageTitleSize(c)).FontWeight(600).
-				LineHeight(TypeTitleLine).LetterSpacing(-0.5).MaxLines(1)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space3), style.Align(style.Baseline)).Children(func() {
+			ui.Text(title).Style(
+				style.Font(a.uiFontFamily()),
+				pageTitleSizeStyle(c),
+				style.FontWeight(600),
+				style.LineHeight(TypeTitleLine),
+				style.LetterSpacing(-0.5),
+				style.MaxLines(1),
+			)
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(TypeSmallSize).TextColor(p.InkTertiary).MaxLines(1)
+				ui.Text(subtitle).Style(
+					style.FontSize(TypeSmallSize),
+					style.MaxLines(1),
+					style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+				)
 			}
 		})
-		if secondaryButton(c, "返回").Clicked() {
+		secondaryButton("返回").OnClick(func() {
 			a.goBack("/library")
-		}
+		})
 	})
 }
 
 // settingsShellTitle names the active settings page or secondary sub-page.
 func (a *App) settingsShellTitle() string {
-	path := a.router.Path()
+	path := ui.Untrack(a.router.Path)
 	switch {
 	case strings.HasPrefix(path, "/materials/skills"), strings.HasPrefix(path, "/skills"):
 		return "全局预设与技能"
@@ -264,33 +343,46 @@ func (a *App) settingsShellTitle() string {
 	}
 }
 
-func (a *App) settingsTabs(c *ui.Context, activeTab settingsTab) {
+func (a *App) settingsTabs(activeTab settingsTab) {
 	index := int(activeTab)
-	ui.Column(c).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().Gap(Space3).Wrap().Children(func() {
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Wrap(true)).Children(func() {
 			for i, label := range settingsTabLabels {
 				active := i == index
-				tab := underlineTab(c, label, active, TypeSmallSize, ControlHeightSmall, Space1)
-				if tab.Clicked() && i != index {
-					a.switchSettingsTab(settingsTab(i))
-				}
+				tab := underlineTab(label, active, TypeSmallSize, ControlHeightSmall, Space1)
+				tab.OnClick(func() {
+					if i != index {
+						a.switchSettingsTab(settingsTab(i))
+					}
+				})
 			}
 		})
-		divider(c)
+		divider()
 	})
 }
 
-func (a *App) settingsFooter(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Padding(Space3, 0).Children(func() {
-		if primaryButton(c, "保存设置").Clicked() {
+func (a *App) settingsFooter() {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Gap(Space3),
+		style.Align(style.Center),
+		style.Padding(Space3, 0),
+	).Children(func() {
+		primaryButton("保存设置").OnClick(func() {
 			a.SaveSettings()
-		}
+		})
 		if a.settingsStatus != "" {
-			ui.Text(c, a.settingsStatus).TextColor(p.InkMuted).FontSize(TypeCaptionSize)
+			ui.Text(a.settingsStatus).Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+			)
 		}
-		ui.Spacer(c).Grow(1)
-		ui.Text(c, fmt.Sprintf("%s v%s", version.AppName, version.Version)).
-			TextColor(p.InkTertiary).FontSize(TypeCaptionSize).FontFeatures("tnum")
+		ui.Spacer().Style(style.Grow(1))
+		ui.Textf("%s v%s", version.AppName, version.Version).Style(
+			style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+			style.FontSize(TypeCaptionSize),
+			style.FontFeatures("tnum"),
+		)
 	})
 }

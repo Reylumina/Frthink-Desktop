@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -17,7 +18,7 @@ type worldEntityPaneSpec struct {
 	createPlaceholder, createAction       string
 	createFallback                        string
 	query, draft                          *string
-	list                                  *ui.ListState
+	querySig                              *ui.Signal[string]
 	selected                              *int
 	count                                 int
 	item                                  func(index int) (id, name, detail string)
@@ -25,19 +26,22 @@ type worldEntityPaneSpec struct {
 	onSelect                              func(index int)
 }
 
-func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec worldEntityPaneSpec, extraAction func()) {
-	q := strings.ToLower(strings.TrimSpace(*spec.query))
-	key := worldIndexCacheKey{
-		kind: spec.kind, query: q,
-		sortByNew:   a.worldCharSortByNew && spec.kind == "characters",
-		count:       spec.count,
-		fingerprint: worldIndexFingerprint(spec.kind, s, spec.count),
-	}
-	var filtered []int
-	if a.worldFilterValid && a.worldFilterKey == key {
-		filtered = a.worldFiltered
-	} else {
-		filtered = make([]int, 0, spec.count)
+func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extraAction func()) {
+	c := ui.Current()
+	sortByNew := a.worldCharSortByNew && spec.kind == "characters"
+	fingerprint := worldIndexFingerprint(spec.kind, s, spec.count)
+	filterItems := func(queryText string) []int {
+		q := strings.ToLower(strings.TrimSpace(queryText))
+		key := worldIndexCacheKey{
+			kind: spec.kind, query: q,
+			sortByNew:   sortByNew,
+			count:       spec.count,
+			fingerprint: fingerprint,
+		}
+		if a.worldFilterValid && a.worldFilterKey == key {
+			return a.worldFiltered
+		}
+		filtered := make([]int, 0, spec.count)
 		if q == "" {
 			for i := range spec.count {
 				filtered = append(filtered, i)
@@ -51,7 +55,7 @@ func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec 
 			}
 		}
 		if spec.kind == "characters" {
-			if key.sortByNew {
+			if sortByNew {
 				slices.SortStableFunc(filtered, func(i, j int) int {
 					return s.Payload.World.Characters[j].UpdatedAt.Compare(s.Payload.World.Characters[i].UpdatedAt.Time)
 				})
@@ -64,32 +68,61 @@ func (a *App) renderWorldEntityIndex(c *ui.Context, s *Session, p palette, spec 
 		a.worldFiltered = filtered
 		a.worldFilterKey = key
 		a.worldFilterValid = true
+		return filtered
 	}
-	spec.list.Key = func(i int) any { id, _, _ := spec.item(filtered[i]); return id }
-	spec.list.Label = func(i int) string { _, name, _ := spec.item(filtered[i]); return name }
-	a.worldIndexPane(c, moduleHead{Title: spec.title, Hint: spec.hint, Actions: func() {
+	a.worldIndexPane(moduleHead{Title: spec.title, Hint: spec.hint, Actions: func() {
 		if extraAction != nil {
 			extraAction()
 		}
-		if spec.refreshLabel != "" && !a.worldTask.active() && textAction(c, spec.refreshLabel).Clicked() {
-			a.startWorldRefresh(s)
+		if spec.refreshLabel != "" && !a.worldTask.active() {
+			textAction(spec.refreshLabel).OnClick(func() {
+				a.startWorldRefresh(s)
+			})
 		}
-	}}, spec.query, spec.searchHint, spec.list, len(filtered), func(i int) {
-		idx := filtered[i]
+	}}, spec.query, spec.querySig, spec.searchHint, filterItems, func(i int) string {
+		id, _, _ := spec.item(i)
+		return id
+	}, func(i int) string {
+		_, name, _ := spec.item(i)
+		return name
+	}, func(idx int) {
 		_, name, detail := spec.item(idx)
-		row := worldIndexRow(c, p, name, preview(detail, 28), idx == *spec.selected)
-		if row.Clicked() {
+		row := worldIndexRow(c, name, preview(detail, 28), idx == *spec.selected)
+		row.OnClick(func() {
 			*spec.selected = idx
 			if spec.onSelect != nil {
 				spec.onSelect(idx)
 			}
-		}
+			a.Invalidate()
+		})
 	}, func() {
-		a.worldCreateRow(c, spec.draft, spec.createPlaceholder, spec.createAction, spec.createFallback, func(name string) {
+		a.worldCreateRow(spec.draft, spec.createPlaceholder, spec.createAction, spec.createFallback, func(name string) {
 			spec.onCreate(name)
 			s.scheduleSave(a)
+			a.Invalidate()
 		})
 	})
+}
+
+func (a *App) worldCharQuerySignal() *ui.Signal[string] {
+	if a.worldCharQuerySig == nil || a.worldCharQuerySig.Peek() != a.worldCharQuery {
+		a.worldCharQuerySig = ui.NewSignal(a.worldCharQuery)
+	}
+	return a.worldCharQuerySig
+}
+
+func (a *App) worldEventQuerySignal() *ui.Signal[string] {
+	if a.worldEventQuerySig == nil || a.worldEventQuerySig.Peek() != a.worldEventQuery {
+		a.worldEventQuerySig = ui.NewSignal(a.worldEventQuery)
+	}
+	return a.worldEventQuerySig
+}
+
+func (a *App) worldBookQuerySignal() *ui.Signal[string] {
+	if a.worldBookQuerySig == nil || a.worldBookQuerySig.Peek() != a.worldBookQuery {
+		a.worldBookQuerySig = ui.NewSignal(a.worldBookQuery)
+	}
+	return a.worldBookQuerySig
 }
 
 func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
@@ -134,22 +167,19 @@ func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
 	return h
 }
 
-func (a *App) worldCharacters(c *ui.Context, s *Session) {
-	theme := c.Theme()
-	p := deskPalette(theme)
+func (a *App) worldCharacters(s *Session) {
+	c := ui.Current()
 	world := &s.Payload.World
 	a.clampIndex(&a.worldCharacter, len(world.Characters))
-	narrow := isNarrow(c) || a.pageWidth(c) < 760
-	pane := ui.Row(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4).AlignItems(ui.Stretch)
-	if narrow {
-		pane = ui.Column(c).Fill().MinHeight(0).Padding(Space3, 0, Space5, 0).Gap(Space4)
-	}
+	narrow := isNarrow() || a.pageWidth() < 760
+	pane := worldSplitPane(narrow)
 	pane.Children(func() {
-		a.renderWorldEntityIndex(c, s, p, worldEntityPaneSpec{
+		a.renderWorldEntityIndex(s, worldEntityPaneSpec{
 			kind:  "characters",
 			title: "人物卡", hint: "只带上勾选的人物。", searchHint: "搜索姓名或别称",
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
-			query: &a.worldCharQuery, draft: &a.newCharacterName, list: &a.worldCharacterList,
+			query: &a.worldCharQuery, draft: &a.newCharacterName,
+			querySig: a.worldCharQuerySignal(),
 			selected: &a.worldCharacter, count: len(world.Characters),
 			item: func(i int) (string, string, string) {
 				card := world.Characters[i]
@@ -164,30 +194,32 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 			if a.worldCharSortByNew {
 				sortLabel = "最近更新"
 			}
-			if textAction(c, sortLabel).Clicked() {
+			textAction(sortLabel).OnClick(func() {
 				a.worldCharSortByNew = !a.worldCharSortByNew
-			}
-			if textAction(c, "分组").Clicked() {
-				a.worldGroupOpen = true
-			}
-			if textAction(c, "人物卡库").Clicked() {
-				a.charLibraryOpen = true
-			}
+				a.Invalidate()
+			})
+			textAction("分组").OnClick(func() {
+				writeSignal(a, a.worldGroupOpen, true)
+			})
+			textAction("人物卡库").OnClick(func() {
+				writeSignal(a, a.charLibraryOpen, true)
+			})
 		})
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().MinHeight(0).Children(func() {
-			ui.Column(c).Padding(Space3, Space3, Space6, Space3).Gap(Space5).Width(a.detailWidth(c)).Children(func() {
+		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
+			ui.Column().Style(a.worldDetailStyle()).Children(func() {
 				if a.worldCharacter < 0 || a.worldCharacter >= len(world.Characters) {
-					a.worldEmptyState(c, iconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
+					a.worldEmptyState(iconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
 						a.startWorldRefresh(s)
 					})
 					return
 				}
 				card := &world.Characters[a.worldCharacter]
-				moduleCard(c, moduleHead{Title: card.Name, Actions: func() {
-					if textAction(c, "存入人物卡库").Clicked() {
+				moduleCard(moduleHead{Title: card.Name, Actions: func() {
+					textAction("存入人物卡库").OnClick(func() {
 						a.saveCharacterToLibrary(*card)
-					}
-					if dangerAction(c, "删除人物").Clicked() {
+						a.Invalidate()
+					})
+					dangerAction("删除人物").OnClick(func() {
 						id := card.ID
 						a.confirmDelete("删除人物「"+card.Name+"」？", func() {
 							var removed bool
@@ -196,28 +228,36 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 								a.worldCharacter = 0
 								s.scheduleSave(a)
 							}
+							a.Invalidate()
 						})
-					}
+					})
 				}}, func() {
-					if kit.TextInput(c, &card.Name).Label("姓名").Changed() {
+					kit.TextInput(&card.Name).Label("姓名").OnChange(func() {
 						s.scheduleSave(a)
-					}
-					a.worldArea(c, s, "身份", &card.Identity, 72)
-					a.worldArea(c, s, "性格", &card.Personality, 80)
-					a.worldArea(c, s, "说话方式", &card.Voice, 72)
+						a.Invalidate()
+					})
+					a.worldArea(s, "身份", &card.Identity, 72)
+					a.worldArea(s, "性格", &card.Personality, 80)
+					a.worldArea(s, "说话方式", &card.Voice, 72)
 				})
-				moduleCard(c, moduleHead{Title: "动机与边界"}, func() {
-					a.worldArea(c, s, "目标", &card.Goals, 72)
-					a.worldArea(c, s, "边界", &card.Boundaries, 72)
+				moduleCard(moduleHead{Title: "动机与边界"}, func() {
+					a.worldArea(s, "目标", &card.Goals, 72)
+					a.worldArea(s, "边界", &card.Boundaries, 72)
 				})
-				moduleCard(c, moduleHead{Title: "记忆与关系"}, func() {
-					a.worldArea(c, s, "个人记忆", &card.PersonalMemory, 90)
-					a.worldArea(c, s, "关系态度", &card.RelationshipAttitudes, 72)
+				moduleCard(moduleHead{Title: "记忆与关系"}, func() {
+					a.worldArea(s, "个人记忆", &card.PersonalMemory, 90)
+					a.worldArea(s, "关系态度", &card.RelationshipAttitudes, 72)
 					if len(card.Aliases) > 0 {
-						ui.Text(c, "别名："+strings.Join(card.Aliases, "、")).TextColor(p.InkMuted).FontSize(TypeCaptionSize)
+						ui.Text("别名："+strings.Join(card.Aliases, "、")).Style(
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+							style.FontSize(TypeCaptionSize),
+						)
 					}
 					if len(card.Memories) > 0 {
-						ui.Text(c, "已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").TextColor(p.InkMuted).FontSize(TypeCaptionSize)
+						ui.Text("已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").Style(
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+							style.FontSize(TypeCaptionSize),
+						)
 					}
 					groupIDs := make([]string, 0, 1+len(world.CharacterGroups))
 					groupIDs = append(groupIDs, "")
@@ -235,26 +275,32 @@ func (a *App) worldCharacters(c *ui.Context, s *Session) {
 					for _, g := range world.CharacterGroups {
 						groupIDs = append(groupIDs, g.ID)
 					}
-					ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "所属分组").TextColor(p.InkMuted).FontSize(TypeSmallSize).Width(72)
+					ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+						ui.Text("所属分组").Style(
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+							style.FontSize(TypeSmallSize),
+							style.Width(72),
+						)
 						selectedGroup := card.GroupID
-						selectField(c, &selectedGroup, groupIDs, groupName, 180, ControlHeight)
-						if selectedGroup != card.GroupID {
+						selectField(&selectedGroup, groupIDs, groupName, 180, ControlHeight, func() {
+							if selectedGroup == card.GroupID {
+								return
+							}
 							card.GroupID = selectedGroup
 							s.scheduleSave(a)
-						}
+							a.Invalidate()
+						})
 					})
 					enabled := card.IsEnabled()
-					if checkBox(c, &enabled, "启用这张人物卡").Changed() {
+					checkBox(&enabled, "启用这张人物卡").OnChange(func() {
 						card.Enabled = &enabled
 						s.scheduleSave(a)
-					}
+						a.Invalidate()
+					})
 				})
 			})
 		})
 	})
-	a.worldGroupDialog(c, s)
-	a.charLibraryDialog(c, s)
 }
 
 // removeByID deletes the first element whose id matches target, returning the
@@ -288,122 +334,163 @@ func (a *App) saveCharacterToLibrary(card models.CharacterCard) {
 	a.Toast("已存入人物卡库：" + copyCard.Name)
 }
 
-func (a *App) charLibraryDialog(c *ui.Context, s *Session) {
-	p := deskPalette(c.Theme())
+func (a *App) charLibraryDialog(s *Session) {
+	c := ui.Current()
 	world := &s.Payload.World
-	kit.Dialog(c, &a.charLibraryOpen, func() {
-		ui.Column(c).Width(460).Gap(Space3).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "人物卡库（"+strconv.Itoa(len(a.settings.CharacterLibrary))+"）").
-					FontSize(TypeBodySize).FontWeight(600).Grow(1)
-				if textAction(c, "关闭").Clicked() {
-					a.charLibraryOpen = false
-				}
+	ui.Column().Style(style.Width(460), style.Gap(Space3)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text("人物卡库（"+strconv.Itoa(len(a.settings.CharacterLibrary))+"）").Style(
+				style.FontSize(TypeBodySize),
+				style.FontWeight(600),
+				style.Grow(1),
+			)
+			textAction("关闭").OnClick(func() {
+				writeSignal(a, a.charLibraryOpen, false)
 			})
-			divider(c)
-			if len(a.settings.CharacterLibrary) == 0 {
-				ui.Column(c).FillWidth().Padding(Space4, 0).Gap(Space1).Children(func() {
-					ui.Text(c, "人物卡库为空").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-					ui.Text(c, "在人物卡详情点击「存入人物卡库」即可复用。").
-						FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-				})
-				return
-			}
-			deleteIdx := -1
-			ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(340).Children(func() {
-				ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-					for i := range a.settings.CharacterLibrary {
-						entry := a.settings.CharacterLibrary[i]
-						ui.Row(c).FillWidth().Padding(Space2, Space3).Gap(Space2).Radius(RadiusControl).
-							Background(p.Field).Border(1, p.Rule).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								ui.Text(c, entry.Name).FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).MaxLines(1)
-								summary := strings.TrimSpace(entry.Identity)
-								if summary == "" {
-									summary = strings.TrimSpace(entry.Personality)
-								}
-								if summary != "" {
-									ui.Text(c, summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
-								}
-							})
-							if textAction(c, "导入本书").Clicked() {
-								imported := entry
-								imported.ID = models.NewID()
-								imported.Aliases = append([]string(nil), entry.Aliases...)
-								enabled := true
-								imported.Enabled = &enabled
-								world.Characters = append(world.Characters, imported)
-								a.worldCharacter = len(world.Characters) - 1
-								s.scheduleSave(a)
-								a.charLibraryOpen = false
-								a.Toast("已导入人物：" + imported.Name)
+		})
+		divider()
+		if len(a.settings.CharacterLibrary) == 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(Space4, 0), style.Gap(Space1)).Children(func() {
+				ui.Text("人物卡库为空").Style(
+					style.FontSize(TypeSmallSize),
+					style.FontWeight(600),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				)
+				ui.Text("在人物卡详情点击「存入人物卡库」即可复用。").Style(
+					style.FontSize(TypeCaptionSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
+			})
+			return
+		}
+		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(
+			style.Width(style.Fill),
+			style.MaxHeight(340),
+		).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				for i := range a.settings.CharacterLibrary {
+					entry := a.settings.CharacterLibrary[i]
+					ui.Row().Style(
+						style.Width(style.Fill),
+						style.Padding(Space2, Space3),
+						style.Gap(Space2),
+						style.Radius(RadiusControl),
+						style.Align(style.Center),
+						deskStyle(c, func(p palette) style.Attr {
+							return style.Of(
+								style.Background(p.Field),
+								style.BorderWidth(1),
+								style.BorderColor(p.Rule),
+							)
+						}),
+					).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(entry.Name).Style(
+								style.FontSize(TypeSmallSize),
+								style.FontWeight(600),
+								style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+								style.MaxLines(1),
+							)
+							summary := strings.TrimSpace(entry.Identity)
+							if summary == "" {
+								summary = strings.TrimSpace(entry.Personality)
 							}
-							if dangerAction(c, "移除").Clicked() {
-								deleteIdx = i
+							if summary != "" {
+								ui.Text(summary).Style(
+									style.FontSize(TypeCaptionSize),
+									style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+									style.MaxLines(1),
+								)
 							}
 						})
-					}
-				})
+						textAction("导入本书").OnClick(func() {
+							imported := entry
+							imported.ID = models.NewID()
+							imported.Aliases = append([]string(nil), entry.Aliases...)
+							enabled := true
+							imported.Enabled = &enabled
+							world.Characters = append(world.Characters, imported)
+							a.worldCharacter = len(world.Characters) - 1
+							s.scheduleSave(a)
+							writeSignal(a, a.charLibraryOpen, false)
+							a.Toast("已导入人物：" + imported.Name)
+							a.Invalidate()
+						})
+						dangerAction("移除").OnClick(func() {
+							a.settings.CharacterLibrary = append(a.settings.CharacterLibrary[:i], a.settings.CharacterLibrary[i+1:]...)
+							a.scheduleSettingsSave()
+							a.invalidateDialogs()
+							a.Invalidate()
+						})
+					})
+				}
 			})
-			if deleteIdx >= 0 && deleteIdx < len(a.settings.CharacterLibrary) {
-				a.settings.CharacterLibrary = append(a.settings.CharacterLibrary[:deleteIdx], a.settings.CharacterLibrary[deleteIdx+1:]...)
-				a.scheduleSettingsSave()
-			}
 		})
 	})
 }
 
-func (a *App) worldGroupDialog(c *ui.Context, s *Session) {
-	p := deskPalette(c.Theme())
+func (a *App) worldGroupDialog(s *Session) {
+	c := ui.Current()
 	world := &s.Payload.World
-	kit.Dialog(c, &a.worldGroupOpen, func() {
-		ui.Column(c).Width(420).Gap(Space3).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "人物分组").FontSize(TypeBodySize).FontWeight(600).Grow(1)
-				if textAction(c, "新建分组").Clicked() {
-					world.CharacterGroups = append(world.CharacterGroups, models.CharacterGroup{
-						ID: models.NewID(), Name: "新分组", Enabled: true,
-					})
-					s.scheduleSave(a)
-				}
-			})
-			divider(c)
-			if len(world.CharacterGroups) == 0 {
-				ui.Text(c, "还没有分组。").FontSize(TypeSmallSize).TextColor(p.InkMuted).Padding(Space2, 0)
-			} else {
-				ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Height(220).Children(func() {
-					ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-						removeID := ""
-						for i := range world.CharacterGroups {
-							group := &world.CharacterGroups[i]
-							ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-								if kit.CompactTextInput(c, &group.Name).Placeholder("分组名").Grow(1).Changed() {
-									s.scheduleSave(a)
-								}
-								if checkBox(c, &group.Enabled, "启用").Changed() {
-									s.scheduleSave(a)
-								}
-								if dangerAction(c, "删除").Clicked() {
-									removeID = group.ID
-								}
-							})
-						}
-						if removeID != "" {
-							world.CharacterGroups, _ = removeByID(world.CharacterGroups, removeID, func(group models.CharacterGroup) string { return group.ID })
-							for ci := range world.Characters {
-								if world.Characters[ci].GroupID == removeID {
-									world.Characters[ci].GroupID = ""
-								}
-							}
-							s.scheduleSave(a)
-						}
-					})
+	ui.Column().Style(style.Width(420), style.Gap(Space3)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text("人物分组").Style(style.FontSize(TypeBodySize), style.FontWeight(600), style.Grow(1))
+			textAction("新建分组").OnClick(func() {
+				world.CharacterGroups = append(world.CharacterGroups, models.CharacterGroup{
+					ID: models.NewID(), Name: "新分组", Enabled: true,
 				})
-			}
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				if primaryButton(c, "完成").Clicked() {
-					a.worldGroupOpen = false
-				}
+				s.scheduleSave(a)
+				a.invalidateDialogs()
+				a.Invalidate()
+			})
+		})
+		divider()
+		if len(world.CharacterGroups) == 0 {
+			ui.Text("还没有分组。").Style(
+				style.FontSize(TypeSmallSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.Padding(Space2, 0),
+			)
+		} else {
+			ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Height(220)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+					for i := range world.CharacterGroups {
+						group := &world.CharacterGroups[i]
+						ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+							kit.CompactTextInput(&group.Name).Placeholder("分组名").Style(style.Grow(1)).OnChange(func() {
+								s.scheduleSave(a)
+								a.invalidateDialogs()
+								a.Invalidate()
+							})
+							checkBox(&group.Enabled, "启用").OnChange(func() {
+								s.scheduleSave(a)
+								a.invalidateDialogs()
+								a.Invalidate()
+							})
+							groupID := group.ID
+							dangerAction("删除").OnClick(func() {
+								world.CharacterGroups, _ = removeByID(
+									world.CharacterGroups,
+									groupID,
+									func(group models.CharacterGroup) string { return group.ID },
+								)
+								for ci := range world.Characters {
+									if world.Characters[ci].GroupID == groupID {
+										world.Characters[ci].GroupID = ""
+									}
+								}
+								s.scheduleSave(a)
+								a.invalidateDialogs()
+								a.Invalidate()
+							})
+						})
+					}
+				})
+			})
+		}
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+			primaryButton("完成").OnClick(func() {
+				writeSignal(a, a.worldGroupOpen, false)
 			})
 		})
 	})

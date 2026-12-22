@@ -110,7 +110,7 @@ func TestSharedSourceContentLoadsOnDemandAfterRestart(t *testing.T) {
 		t.Fatalf("prompt documents = %+v", docs)
 	}
 	restarted.openSharedSourceModal(doc)
-	if !restarted.sharedSourceOpen || restarted.sharedSourceDraft.Content != "海雾常年不散。" {
-		t.Fatalf("editor draft = %+v open=%v", restarted.sharedSourceDraft, restarted.sharedSourceOpen)
+	if !restarted.sharedSourceOpen.Peek() || restarted.sharedSourceDraft.Content != "海雾常年不散。" {
+		t.Fatalf("editor draft = %+v open=%v", restarted.sharedSourceDraft, restarted.sharedSourceOpen.Peek())
 	}
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
@@ -16,10 +17,10 @@ func TestReaderDarkThemeUsesSingleInkSource(t *testing.T) {
 		t.Fatalf("reader dark Text = %v, want ReaderDarkInk %v", dark.Text, design.ReaderDarkInk)
 	}
 
-	var got ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Themed(c, dark).Children(func() {
-			got = (&App{}).readerInk(c)
+	var got style.Color
+	tt := ui.NewTester(func() {
+		ui.Themed(dark).Children(func() {
+			got = (&App{}).readerInk()
 		})
 	}, 200, 100)
 	tt.Frame()
@@ -29,9 +30,9 @@ func TestReaderDarkThemeUsesSingleInkSource(t *testing.T) {
 }
 
 func TestWorkbenchTopBarUsesSharedHeightAndInset(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		workbenchTopBar(c, func() {
-			ui.Button(c, "顶栏探针").FillHeight()
+	tt := ui.NewTester(func() {
+		workbenchTopBar(func() {
+			ui.Button("顶栏探针").Style(style.Height(style.Fill))
 		})
 	}, 640, 120)
 	tt.Frame()
@@ -50,11 +51,11 @@ func TestWorkbenchTopBarUsesSharedHeightAndInset(t *testing.T) {
 
 func TestBooleanControlsShareUnifiedGeometryAndSemantics(t *testing.T) {
 	inlineOn, settingOn, boxOn := false, true, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(Space3).Gap(Space3).Children(func() {
-			compactSwitch(c, &inlineOn, "行内开关")
-			settingSwitch(c, &settingOn, "设置开关")
-			checkBox(c, &boxOn, "复选框")
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Padding(Space3), style.Gap(Space3)).Children(func() {
+			compactSwitch(&inlineOn, "行内开关")
+			settingSwitch(&settingOn, "设置开关")
+			checkBox(&boxOn, "复选框")
 		})
 	}, 420, 260)
 	tt.Frame()

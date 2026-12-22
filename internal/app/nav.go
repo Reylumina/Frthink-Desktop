@@ -3,7 +3,10 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/design"
 )
 
 // The rail's destinations live here: the glyph each label takes, which route counts as
@@ -37,7 +40,7 @@ func navGlyph(label string) *ui.SVG {
 }
 
 func (a *App) navActive(path string) bool {
-	current := a.router.Path()
+	current := ui.Untrack(a.router.Path)
 	if strings.HasPrefix(path, "/write/") {
 		return strings.HasPrefix(current, "/write/")
 	}
@@ -55,76 +58,130 @@ func (a *App) navActive(path string) bool {
 	return strings.HasPrefix(current, path)
 }
 
-func (a *App) navIcon(c *ui.Context, glyph *ui.SVG, label, path string) {
-	p := deskPalette(c.Theme())
+func (a *App) navIcon(glyph *ui.SVG, label, path string) {
+	c := ui.Current()
 	active := a.navActive(path)
 	if glyph == nil {
 		glyph = navGlyph(label)
 	}
-	item := clickableBase(c).Label(label).Size(44, 36).Center().Radius(RadiusControl).
-		Background(ui.Transparent).Transition(motionPress).Tooltip(label)
-	if active {
-		item.Background(p.Sheet)
-	} else if item.Hovered() {
-		item.Background(p.Hover)
+	itemStyle := []style.Attr{
+		style.Width(44),
+		style.Height(36),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Radius(RadiusControl),
+		style.Background(style.Transparent),
+		style.Pressed(style.Scale(0.96)),
+		motionPress,
 	}
-	if item.Pressed() {
-		item.Scale(0.96, 0.96)
-	}
-	item.Children(func() {
-		color := p.InkMuted
+	itemStyle = append(itemStyle, deskStyle(c, func(p design.Palette) style.Attr {
+		attrs := style.Of(style.Hover(style.Background(p.Hover)))
 		if active {
-			color = p.Accent
-		} else if item.Hovered() {
-			color = p.Ink
+			attrs = style.Of(attrs, style.Background(p.Sheet))
 		}
-		ui.Icon(c, glyph).Size(18, 18).TextColor(color)
+		return attrs
+	}))
+	item := clickableBase().Label(label).Style(itemStyle...).Tooltip(label)
+	item.Children(func() {
+		ui.Icon(glyph).Style(
+			style.Width(18),
+			style.Height(18),
+			deskStyle(c, func(p design.Palette) style.Attr {
+				color := p.InkMuted
+				if active {
+					color = p.Accent
+				}
+				return style.Of(
+					style.TextColor(color),
+					style.GroupHover(style.TextColor(p.Ink)),
+				)
+			}),
+		)
 	})
-	if item.Clicked() && a.router.Path() != path {
-		a.switchPage(path)
-	}
+	item.OnClick(func() {
+		if a.router.Path() != path {
+			a.switchPage(path)
+		}
+	})
 }
 
 // navRow is the desktop rail's destination: one 34 DIP row with a 16 DIP
 // glyph and a 14 DIP label on a single baseline. The active highlight appears
 // with the page: a section switch is a tab change, not a move along the rail,
 // so a pill gliding across the empty rows would only cover their labels.
-func (a *App) navRow(c *ui.Context, glyph *ui.SVG, label, path string) {
-	p := deskPalette(c.Theme())
+func (a *App) navRow(glyph *ui.SVG, label, path string) {
+	c := ui.Current()
 	active := a.navActive(path)
 	if glyph == nil {
 		glyph = navGlyph(label)
 	}
-	item := clickableBase(c).Label(label).FillWidth().Height(34).
-		Padding(0, Space3).Gap(Space3).Justify(ui.Start).AlignItems(ui.Center).
-		Radius(RadiusControl).Border(1, ui.Transparent).Transition(motionPress)
-	if !active && item.Hovered() {
-		item.Background(p.Hover)
+	itemStyle := []style.Attr{
+		style.Width(style.Fill),
+		style.Height(34),
+		style.Padding(0, Space3),
+		style.Gap(Space3),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		style.Radius(RadiusControl),
+		style.BorderWidth(1),
+		style.BorderColor(style.Transparent),
+		style.Pressed(style.Scale(0.985)),
+		motionPress,
 	}
-	if item.Pressed() {
-		item.Scale(0.985, 0.985)
+	if !active {
+		itemStyle = append(itemStyle, deskStyle(c, func(p design.Palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}))
 	}
+	item := clickableBase().Label(label).Style(itemStyle...)
 	item.Children(func() {
 		if active {
-			railSelectionPill(c, "sidebar-nav-pill", p)
+			railSelectionPill("sidebar-nav-pill")
 		}
-		iconColor := p.InkMuted
-		labelColor := p.InkMuted
 		weight := 400
 		if active {
-			iconColor = p.Accent
-			labelColor = p.Ink
 			weight = 600
 		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).ZIndex(1).Children(func() {
-			ui.Box(c).Width(22).Height(34).Justify(ui.Center).AlignItems(ui.Start).Children(func() {
-				ui.Icon(c, glyph).Size(17, 17).TextColor(iconColor).Transition(motionHover)
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.ZIndex(1)).Children(func() {
+			ui.Box().Style(style.Width(22), style.Height(34), style.Justify(style.Center), style.Align(style.Start)).Children(func() {
+				ui.Icon(glyph).Style(
+					style.Width(17),
+					style.Height(17),
+					motionHover,
+					deskStyle(c, func(p design.Palette) style.Attr {
+						iconColor := p.InkMuted
+						if active {
+							iconColor = p.Accent
+						}
+						return style.Of(
+							style.TextColor(iconColor),
+							style.GroupHover(style.TextColor(p.Ink)),
+						)
+					}),
+				)
 			})
-			ui.Text(c, label).FontSize(TypeUISize).FontWeight(weight).
-				TextColor(labelColor).MaxLines(1).Grow(1).Transition(motionHover)
+			ui.Text(label).Style(
+				style.FontSize(TypeUISize),
+				style.FontWeight(style.Weight(weight)),
+				style.MaxLines(1),
+				style.Grow(1),
+				motionHover,
+				deskStyle(c, func(p design.Palette) style.Attr {
+					labelColor := p.InkMuted
+					if active {
+						labelColor = p.Ink
+					}
+					return style.Of(
+						style.TextColor(labelColor),
+						style.GroupHover(style.TextColor(p.Ink)),
+					)
+				}),
+			)
 		})
 	})
-	if item.Clicked() && a.router.Path() != path {
-		a.switchPage(path)
-	}
+	item.OnClick(func() {
+		if a.router.Path() != path {
+			a.switchPage(path)
+		}
+	})
 }

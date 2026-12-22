@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/egoist/mygo/ui"
-
 	"frthink/internal/filedialog"
 )
 
@@ -68,8 +66,7 @@ func (a *App) openInWindowFileDialog(title, mode, dir, defaultName string, exts 
 		accept: accept,
 	}
 	a.fileDialog.dialog.Begin(dir, defaultName)
-	a.fileDialogOpen = true
-	a.Invalidate()
+	writeSignal(a, a.fileDialogOpen, true)
 }
 
 func fileDialogMode(mode string) filedialog.Mode {
@@ -102,29 +99,27 @@ func (a *App) filePlaces() []filedialog.Place {
 
 // fileDialogView draws one frame of the picker and applies its result: closing
 // hides the sheet, accepting remembers the folder and hands the path back.
-func (a *App) fileDialogView(c *ui.Context) {
-	result := a.fileDialog.dialog.View(c)
-	switch {
-	case result.Closed:
-		a.clearFileDialog()
-	case result.Accepted:
+func (a *App) fileDialogView() {
+	a.fileDialog.dialog.View(func(path string) {
 		accept := a.fileDialog.accept
 		a.clearFileDialog()
-		if info, err := os.Stat(result.Path); err == nil && info.IsDir() {
-			a.lastFileDir = result.Path
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			a.lastFileDir = path
 		} else {
-			a.lastFileDir = filepath.Dir(result.Path)
+			a.lastFileDir = filepath.Dir(path)
 		}
 		if accept != nil {
-			accept(result.Path)
+			accept(path)
 		}
 		a.Invalidate()
-	}
+	}, func() {
+		a.clearFileDialog()
+	})
 }
 
 // clearFileDialog drops the picker and its directory listing so a large
 // listing is not retained after the sheet closes.
 func (a *App) clearFileDialog() {
-	a.fileDialogOpen = false
+	writeSignal(a, a.fileDialogOpen, false)
 	a.fileDialog = fileDialogState{}
 }

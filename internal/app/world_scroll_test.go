@@ -24,7 +24,7 @@ func TestWorldCharacterDetailScrollsInViewport(t *testing.T) {
 	settlePage(tt)
 
 	// Scroll inside the right-hand character detail pane (x=800, y=450).
-	tt.Scroll(800, 450, 0, 320)
+	tt.Scroll(ui.Point{X: 800, Y: 450}, 0, 320)
 	tt.Frame()
 
 	if !tt.HasText("启用这张人物卡") {

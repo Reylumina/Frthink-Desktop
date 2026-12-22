@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
@@ -44,7 +45,7 @@ func dominantColor(img *image.RGBA) color.RGBA {
 	return best
 }
 
-func asRGBA(c ui.Color) color.RGBA {
+func asRGBA(c s.Color) color.RGBA {
 	return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 }
 
@@ -56,6 +57,7 @@ func TestTheSetupProgramFollowsALiveThemeSwitch(t *testing.T) {
 
 	tt.SetDark(false)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	light := tt.Image()
 	if got := countColor(light, asRGBA(design.Light().Paper)); got < 500 {
 		t.Fatalf("the light setup surface covers %d pixels", got)
@@ -63,6 +65,7 @@ func TestTheSetupProgramFollowsALiveThemeSwitch(t *testing.T) {
 
 	tt.SetDark(true)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	dark := tt.Image()
 	if got := countColor(dark, asRGBA(design.Dark().Paper)); got < 500 {
 		t.Fatalf("the dark setup surface covers %d pixels after the switch", got)
@@ -71,7 +74,9 @@ func TestTheSetupProgramFollowsALiveThemeSwitch(t *testing.T) {
 	// cannot say that: dark text uses the same near-white as the light paper.
 	darkPalette := design.Dark()
 	if got := dominantColor(dark); got != asRGBA(darkPalette.Paper) &&
-		got != asRGBA(darkPalette.Shell) && got != asRGBA(darkPalette.Rail) {
+		got != asRGBA(darkPalette.Shell) && got != asRGBA(darkPalette.Rail) &&
+		got != asRGBA(darkPalette.Sheet) {
 		t.Fatalf("the switched setup is mostly %v, want a dark surface", got)
 	}
+	assertReactiveClean(t, tt)
 }

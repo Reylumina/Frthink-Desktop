@@ -142,6 +142,7 @@ func (a *App) SaveSettings() {
 	}
 	a.ApplyTheme()
 	a.settingsStatus = "已保存"
+	a.Invalidate()
 	a.Toast("设置已保存")
 }
 

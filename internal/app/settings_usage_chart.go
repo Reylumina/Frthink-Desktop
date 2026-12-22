@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -23,7 +24,7 @@ const (
 
 // cacheHitColor is the one token the cache bars, ring and legend use for hits.
 // It uses ChartContext (emerald/teal) to match Trama's Chart.cached semantics.
-func cacheHitColor(p palette) ui.Color { return p.ChartContext }
+func cacheHitColor(p palette) style.Color { return p.ChartContext }
 
 // drawCacheRing paints the hit and miss shares as a donut with a 0.64 inner
 // radius. The round caps and the seam keep the two slices visibly apart.

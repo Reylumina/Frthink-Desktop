@@ -78,9 +78,9 @@ func TestShelfAndWriterBuild(t *testing.T) {
 func TestReaderTextWidthFitsThePage(t *testing.T) {
 	a := newTestApp(t)
 	var page, width float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		page = a.pageWidth(c)
-		width = a.readerTextWidth(c, false)
+	tt := ui.NewTester(func() {
+		page = a.pageWidth()
+		width = a.readerTextWidth(false)
 	}, 1000, 800)
 	tt.Frame()
 	if width > page-56 || width > 680 || width < 260 {
@@ -682,7 +682,7 @@ func TestThinkingLevelSitsInComposer(t *testing.T) {
 	}
 
 	// Home resets to off; every Right step moves one level up.
-	tt.ClickAt(slider.Bounds.X+slider.Bounds.W/2, slider.Bounds.Y+slider.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: slider.Bounds.X + slider.Bounds.W/2, Y: slider.Bounds.Y + slider.Bounds.H/2})
 	tt.Frame()
 	tt.Key(0, ui.KeyHome)
 	tt.Frame()
@@ -706,6 +706,7 @@ func TestThinkingLevelSitsInComposer(t *testing.T) {
 	// Anthropic exposes the full ladder through max.
 	a.settings.Providers = append(a.settings.Providers, models.NewProviderSetting(models.ProviderAnthropic))
 	a.settings.ActiveProviderID = a.settings.Providers[len(a.settings.Providers)-1].ID
+	a.Invalidate()
 	tt.Frame()
 	anth := a.settings.ActiveProvider()
 	slider, ok = tt.AccessByRole(ui.RoleSlider, "思考")
@@ -715,7 +716,7 @@ func TestThinkingLevelSitsInComposer(t *testing.T) {
 	if int(slider.Max)+1 != len(anth.SupportedThinkingLevels()) {
 		t.Fatalf("Anthropic slider stops = %v, levels = %v", slider.Max, anth.SupportedThinkingLevels())
 	}
-	tt.ClickAt(slider.Bounds.X+slider.Bounds.W/2, slider.Bounds.Y+slider.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: slider.Bounds.X + slider.Bounds.W/2, Y: slider.Bounds.Y + slider.Bounds.H/2})
 	tt.Frame()
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
@@ -825,16 +826,19 @@ func TestWorldPageBuilds(t *testing.T) {
 		t.Fatalf("world texts = %q", tt.Texts())
 	}
 	a.worldSection = "人物卡"
+	a.Invalidate()
 	tt.Frame()
 	if !tt.HasText("人物卡") {
 		t.Fatalf("character section texts = %q", tt.Texts())
 	}
 	a.worldSection = "世界书"
+	a.Invalidate()
 	tt.Frame()
 	if !tt.HasText("世界书") {
 		t.Fatalf("worldbook section texts = %q", tt.Texts())
 	}
 	a.worldSection = "模板与规则"
+	a.Invalidate()
 	tt.Frame()
 	if !tt.HasText("长期规则") || !tt.HasText("仿写模板") {
 		t.Fatalf("style section texts = %q", tt.Texts())
@@ -1108,7 +1112,7 @@ func TestBookInfoUpdatesProjectAndSession(t *testing.T) {
 	a.bookTitleDraft = "新书名"
 	a.bookSynopsisDraft = "新的简介"
 	a.saveBookInfo()
-	if a.bookInfoOpen {
+	if a.bookInfoOpen.Peek() {
 		t.Fatal("dialog stayed open")
 	}
 	if a.session.Project.Title != "新书名" || a.session.Project.Synopsis != "新的简介" {
@@ -1131,6 +1135,7 @@ func TestSidebarShowsPausedSave(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	a.session.BodyError = "正文页损坏"
+	a.invalidateSidebar()
 	tt.Frame()
 	if !tt.HasText("保存已暂停") {
 		t.Fatalf("sidebar footer = %q", tt.Texts())
@@ -1145,7 +1150,7 @@ func TestShelfTrashActionRoutesFromWriter(t *testing.T) {
 	if !openBookSwitcher(t, tt) {
 		t.Fatal("the wide writer lost its book switcher")
 	}
-	if err := tt.ChooseMenuItem("回收站"); err != nil {
+	if err := tt.Click("回收站"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

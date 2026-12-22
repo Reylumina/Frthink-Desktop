@@ -118,7 +118,7 @@ func TestWriterMaterialsRowDoesNotWrapLabels(t *testing.T) {
 
 	tt := ui.NewTester(app.View, 1280, 820)
 	tt.Frame()
-	info, ok := tt.Access("仿写模板")
+	info, ok := tt.AccessNamed("仿写模板")
 	if !ok {
 		t.Fatalf("expected 仿写模板 label in materials panel: %q", tt.Texts())
 	}

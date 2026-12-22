@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -32,6 +33,7 @@ func TestAnchorRailNodesHaveFullHitAreas(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	a.session.Payload.Messages = railMessages()
+	a.Invalidate()
 	tt.Frame()
 
 	for _, name := range []string{"第一章，慢一点。", "再写一章。"} {
@@ -102,6 +104,11 @@ func TestAnchorRailPreviewWaitsThenSwitchesAtOnce(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, second),
 		models.NewChatMessage(models.RoleAssistant, "雨落下来。"),
 	}
+	a.Invalidate()
+	tt.Frame()
+	// Clear any tooltip left warm by the book-switcher click in newBook.
+	tt.MoveTo(ui.Point{X: 640, Y: 400})
+	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 	firstTip, secondTip := strings.Repeat("风", 20)+"…", strings.Repeat("雨", 20)+"…"
 
@@ -124,12 +131,14 @@ func TestAnchorRailPreviewWaitsThenSwitchesAtOnce(t *testing.T) {
 			t.Fatalf("anchor %q drawn %d times", name, len(nodes))
 		}
 		b := nodes[0].Bounds
-		tt.Move(b.X+b.W/2, b.Y+b.H/2)
+		tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		tt.Frame()
 	}
 
 	rest(firstTip)
-	tt.Advance(250 * time.Millisecond)
+	// Each Tester step already ends with a frame, which advances the clock by
+	// 16 ms; stay below the 300 ms delay after those frames are counted.
+	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	if got := countTip(firstTip); got > baseFirst {
 		t.Fatalf("the preview showed before the pointer rested 300 ms: %d occurrences", got)
@@ -165,6 +174,7 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 			models.NewChatMessage(models.RoleAssistant, prose))
 	}
 	a.session.Payload.Messages = messages
+	a.Invalidate()
 	tt.Frame()
 
 	const target = 14 // eighth author turn
@@ -174,18 +184,18 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 		t.Fatalf("anchor %q drawn %d times", preview, len(nodes))
 	}
 	b := nodes[0].Bounds
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	tt.Frame()
 	if a.rail.glide == 0 {
 		t.Fatalf("the click did not start a glide: phase %d", a.rail.glide)
 	}
-	from := a.session.ChatScroll.Y
+	from := a.session.ChatScroll.Y()
 
 	// A jump would land in one frame; a glide moves over several.
 	for range 6 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if a.session.ChatScroll.Y == from {
+		if a.session.ChatScroll.Y() == from {
 			t.Fatal("the transcript did not start moving on the click frame")
 		}
 		if a.rail.glide == 0 {
@@ -203,14 +213,14 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 		}
 	}
 	if !sawAlignment {
-		t.Fatalf("the exact alignment was never asked: offset %.1f", a.session.ChatScroll.Y)
+		t.Fatalf("the exact alignment was never asked: offset %.1f", a.session.ChatScroll.Y())
 	}
-	landed := a.session.ChatScroll.Y
-	a.session.ChatList.ScrollTo(target, ui.Start)
+	landed := a.session.ChatScroll.Y()
+	a.session.ChatList.ScrollTo(target, style.Start)
 	tt.Frame()
-	if math.Abs(float64(a.session.ChatScroll.Y-landed)) > 1 {
+	if math.Abs(float64(a.session.ChatScroll.Y()-landed)) > 1 {
 		t.Fatalf("the jump landed at %.1f, but the row's exact top is %.1f",
-			landed, a.session.ChatScroll.Y)
+			landed, a.session.ChatScroll.Y())
 	}
 }
 

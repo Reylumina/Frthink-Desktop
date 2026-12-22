@@ -18,6 +18,16 @@ func writeFile(t *testing.T, dir, name, body string) string {
 	return path
 }
 
+func assertReactiveClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
+	if s := tt.StaticEffects(); len(s) > 0 {
+		t.Fatalf("static effects: %v", s)
+	}
+}
+
 func TestBeginListsFoldersAndExts(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "chapter.txt", "正文")
@@ -153,13 +163,14 @@ func TestViewReportsAnAcceptedChoice(t *testing.T) {
 	writeFile(t, dir, "chapter.txt", "正文")
 	d := Dialog{Mode: ModeOpen, Title: "导入正文", Exts: []string{"txt"}}
 	d.Begin(dir, "")
-	tt := ui.NewTester(func(c *ui.Context) {
-		if result := d.View(c); result.Accepted {
-			d.Name = result.Path
-		}
+	tt := ui.NewTester(func() {
+		d.View(func(path string) {
+			d.Name = path
+		}, nil)
 	}, 1000, 600)
 	tt.Frame()
-	if !tt.HasText("chapter.txt") || !tt.HasText("那选择一个文件查看内容") && !tt.HasText("选择一个文件查看内容") {
+	assertReactiveClean(t, tt)
+	if !tt.HasText("chapter.txt") || !tt.HasText("选择一个文件查看内容") {
 		t.Fatalf("view = %q", tt.Texts())
 	}
 	if err := tt.Click("chapter.txt"); err != nil {
@@ -176,6 +187,7 @@ func TestViewReportsAnAcceptedChoice(t *testing.T) {
 	if d.Name != filepath.Join(dir, "chapter.txt") {
 		t.Fatalf("accepted = %q", d.Name)
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestDoubleClickAcceptsAFile(t *testing.T) {
@@ -183,23 +195,25 @@ func TestDoubleClickAcceptsAFile(t *testing.T) {
 	writeFile(t, dir, "chapter.txt", "正文")
 	d := Dialog{Mode: ModeOpen, Title: "导入正文", Exts: []string{"txt"}}
 	d.Begin(dir, "")
-	var got Result
-	tt := ui.NewTester(func(c *ui.Context) {
-		if result := d.View(c); result.Accepted {
-			got = result
-		}
+	var got string
+	tt := ui.NewTester(func() {
+		d.View(func(path string) {
+			got = path
+		}, nil)
 	}, 1000, 600)
 	tt.Frame()
-	if err := tt.Click("chapter.txt"); err != nil {
-		t.Fatal(err)
+	assertReactiveClean(t, tt)
+	rect, ok := tt.Find("chapter.txt")
+	if !ok {
+		t.Fatalf("chapter.txt missing: %q", tt.Texts())
 	}
-	if err := tt.Click("chapter.txt"); err != nil {
-		t.Fatal(err)
-	}
+	tt.PressButton(rect.Center(), 0, 2)
+	tt.ReleaseButton(rect.Center(), 0)
 	tt.Frame()
-	if got.Path != filepath.Join(dir, "chapter.txt") {
-		t.Fatalf("double click = %+v", got)
+	if got != filepath.Join(dir, "chapter.txt") {
+		t.Fatalf("double click = %q", got)
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestCreateFolderAndRenameEntry(t *testing.T) {

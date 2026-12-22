@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -13,62 +14,95 @@ import (
 // iOS 正文 page. The conversation owns the writer route; the paper gets its own
 // page so both surfaces keep a readable measure and the chat never becomes a
 // reading pane.
-func (a *App) manuscriptPage(c *ui.Context, id string) {
+func (a *App) manuscriptPage(id string) {
+	c := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开正文…").TextColor(deskPalette(c.Theme()).InkMuted)
+		ui.Column().Style(centerFillStyle).Children(func() {
+			ui.Text("正在打开正文…").Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		return
 	}
 	s.Sync(a)
 	a.syncBodyTypography(s)
 	a.syncManuscriptStyles(s)
-	theme := c.Theme()
-	p := deskPalette(theme)
-	s.EditorState.Theme = a.editorTheme(theme)
-	narrow := isNarrow(c)
+	ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
+		if et := a.editorTheme(theme); s.EditorState.Theme != et {
+			s.EditorState.Theme = et
+			s.EditorState.Refresh()
+		}
+	})
+	narrow := isNarrow()
 	// The manuscript is a white page edge to edge; the rail is the only chrome around it.
-	ui.Column(c).Fill().Background(p.Sheet).Children(func() {
-		a.manuscriptHeader(c, s, narrow)
-		divider(c)
-		a.manuscript(c, s, narrow)
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Background(deskColor(c, func(p palette) style.Color { return p.Sheet })),
+	).Children(func() {
+		a.manuscriptHeader(s, narrow)
+		divider()
+		a.manuscript(s, narrow)
 	})
 }
 
-func (a *App) manuscriptHeader(c *ui.Context, s *Session, narrow bool) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().Padding(Space3, Space4).Gap(Space3).AlignItems(ui.Center).Children(func() {
-		back := clickableBase(c).Label("返回码字机").Height(ControlHeightSmall).Padding(0, Space2).
-			Gap(Space1).Radius(RadiusControl).Transition(motionHover)
-		if back.Hovered() {
-			back.Background(p.Hover)
-		}
+func (a *App) manuscriptHeader(s *Session, narrow bool) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Padding(Space3, Space4),
+		style.Gap(Space3),
+		style.Align(style.Center),
+	).Children(func() {
+		back := clickableBase().Label("返回码字机").Style(
+			style.Height(ControlHeightSmall),
+			style.Padding(0, Space2),
+			style.Gap(Space1),
+			style.Radius(RadiusControl),
+			motionHover,
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Hover(style.Background(p.Hover))
+			}),
+		)
 		back.Children(func() {
-			ui.Icon(c, iconArrow).Size(15, 15).TextColor(p.InkMuted)
-			ui.Text(c, "码字机").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+			ui.Icon(iconArrow).Style(
+				style.Width(15),
+				style.Height(15),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Text("码字机").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
-		if back.Clicked() {
+		back.OnClick(func() {
 			a.goBack("/write/" + s.Project.ID)
-		}
-		actionRule(c)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, s.Project.Title).FontSize(TypeUISize).FontWeight(600).MaxLines(1)
-			meta := make([]string, 0, 4)
-			if chapter, ok := chapterAtCursor(s); ok {
-				meta = append(meta, chapter.Title)
-			}
-			meta = append(meta, fmt.Sprintf("%s 字", formatCount(s.WordCount)))
-			if !narrow {
-				meta = append(meta, saveLabel(s))
-			}
-			ui.Text(c, strings.Join(meta, " · ")).FontSize(TypeCaptionSize).
-				TextColor(p.InkMuted).MaxLines(1).FontFeatures("tnum")
+		})
+		actionRule()
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(s.Project.Title).Style(style.FontSize(TypeUISize), style.FontWeight(600), style.MaxLines(1))
+			ui.Dynamic(func() {
+				meta := make([]string, 0, 4)
+				if chapter, ok := chapterAtCursor(s); ok {
+					meta = append(meta, chapter.Title)
+				}
+				meta = append(meta, fmt.Sprintf("%s 字", formatCount(s.WordCount)))
+				if !narrow {
+					meta = append(meta, saveLabel(s))
+				}
+				ui.Text(strings.Join(meta, " · ")).Style(
+					style.FontSize(TypeCaptionSize),
+					style.MaxLines(1),
+					style.FontFeatures("tnum"),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
+			})
 		})
 		if editorHasLineIndent(s) {
-			if quietButton(c, "去首行缩进").Clicked() {
+			quietButton("去首行缩进").OnClick(func() {
 				trimLineIndent(s, a)
-			}
+			})
 		}
 	})
 }

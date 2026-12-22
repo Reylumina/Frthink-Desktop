@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -14,46 +15,59 @@ import (
 // readerPage is a calm, distraction-free editorial reading surface: a 44 DIP
 // workbench top bar, optional chapter drawer, search and display popovers, and
 // a minimal running footer over the selected paper tone.
-func (a *App) readerPage(c *ui.Context, id string) {
+func (a *App) readerPage(id string) {
+	c := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开正文…").TextColor(deskPalette(c.Theme()).InkMuted)
+		ui.Column().Style(centerFillStyle).Children(func() {
+			ui.Text("正在打开正文…").Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		return
 	}
 	s.SyncReader(a)
 	if s.ReaderDarkPage {
-		sheet := ui.Themed(c, a.readerDarkTheme(c.Theme())).Fill().Background(design.ReaderDarkPaper)
-		if !a.railHidden && !isNarrow(c) {
-			sheet.Radius(RadiusSheet).Clip()
+		sheet := ui.Themed(func() *ui.Theme {
+			return a.readerDarkTheme(c.Theme())
+		}).Style(fillAreaStyle, style.Background(design.ReaderDarkPaper))
+		if !a.railHidden.Peek() && !isNarrow() {
+			sheet.Style(style.Radius(RadiusSheet), style.Overflow(style.Clip))
 		}
-		sheet.Children(func() { a.readerDesk(c, s, id) })
+		sheet.Children(func() { a.readerDesk(s, id) })
 		return
 	}
-	a.readerDesk(c, s, id)
+	a.readerDesk(s, id)
 }
 
-func (a *App) readerDesk(c *ui.Context, s *Session, id string) {
-	narrow := isNarrow(c) || a.pageWidth(c) < 760
-	showInlineChapters := isNarrow(c) && s.ReaderShowChapters
+func (a *App) readerDesk(s *Session, id string) {
+	narrow := isNarrow() || a.pageWidth() < 760
+	showInlineChapters := isNarrow() && s.ReaderShowChapters
 	top := s.readerTopOffset()
 
-	root := ui.Column(c).Fill()
+	root := ui.Column().Style(fillAreaStyle)
 	root.Children(func() {
-		a.readerToolbar(c, s, top, id)
+		a.readerToolbar(s, top, id)
 		if showInlineChapters {
-			ui.Column(c).FillWidth().Padding(Space2, Space4, 0, Space4).Children(func() {
-				a.readerChapters(c, s, top, true)
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Padding(Space2, Space4, 0, Space4),
+			).Children(func() {
+				a.readerChapters(s, top, true)
 			})
 		}
-		ui.Row(c).Grow(1).FillWidth().Padding(Space3, Space4, 0, Space4).Gap(Space5).
-			AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-				a.readerText(c, s, narrow)
+		ui.Row().Style(
+			style.Grow(1),
+			style.Width(style.Fill),
+			style.Padding(Space3, Space4, 0, Space4),
+			style.Gap(Space5),
+			style.Align(style.Stretch),
+		).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+				a.readerText(s, narrow)
 			})
 		})
-		a.readerFooter(c, s, top, narrow)
+		a.readerFooter(s, top, narrow)
 	})
 }
 
@@ -79,10 +93,10 @@ func (a *App) readerDarkTheme(t *ui.Theme) *ui.Theme {
 	return a.cachedReaderDarkTheme
 }
 
-func (a *App) readerToolbar(c *ui.Context, s *Session, top int, id string) {
-	p := deskPalette(c.Theme())
-	narrow := isNarrow(c)
-	workbenchTopBar(c, func() {
+func (a *App) readerToolbar(s *Session, top int, id string) {
+	c := ui.Current()
+	narrow := isNarrow()
+	workbenchTopBar(func() {
 		title := s.Project.Title
 		if title == "" {
 			title = "阅读"
@@ -91,60 +105,64 @@ func (a *App) readerToolbar(c *ui.Context, s *Session, top int, id string) {
 		if !narrow {
 			meta = a.readerMetaLine(s, top)
 		}
-		a.workbenchHeading(c, title, meta)
-		workbenchActions(c, func() {
-			a.readerSourceToggle(c, s)
+		a.workbenchHeading(title, meta)
+		workbenchActions(func() {
+			a.readerSourceToggle(s)
 			if narrow {
-				tocBtn := headerIconButton(c, iconBookPages, "目录")
+				tocBtn := headerIconButton(iconBookPages, "目录")
 				if s.ReaderShowChapters {
-					tocBtn.Background(p.Selected)
+					tocBtn.Style(style.Background(deskColor(c, func(p palette) style.Color { return p.Selected })))
 				}
-				if tocBtn.Clicked() {
+				tocBtn.OnClick(func() {
 					s.ReaderShowChapters = !s.ReaderShowChapters
-				}
-			}
-			if !s.ReaderTranslationMode {
-				searchBtn := headerIconButton(c, iconSearch, "搜索正文")
-				if s.ReaderShowSearch || s.ReaderQuery != "" {
-					searchBtn.Background(p.Selected)
-				}
-				if searchBtn.Clicked() {
-					s.ReaderShowSearch = !s.ReaderShowSearch
-				}
-				ui.PopoverBase(c, searchBtn, &s.ReaderShowSearch, func(panel ui.Element) {
-					a.readerSearchPopover(c, s, panel)
+					a.Invalidate()
 				})
 			}
-			displayBtn := headerIconButton(c, iconSliders, "阅读显示")
+			if !s.ReaderTranslationMode {
+				searchBtn := headerIconButton(iconSearch, "搜索正文")
+				if s.ReaderShowSearch || s.ReaderQuery != "" {
+					searchBtn.Style(style.Background(deskColor(c, func(p palette) style.Color { return p.Selected })))
+				}
+				searchBtn.OnClick(func() {
+					s.ReaderShowSearch = !s.ReaderShowSearch
+					a.Invalidate()
+				})
+				kit.PopoverBase(searchBtn, &s.ReaderShowSearch, func(panel ui.Element) {
+					a.readerSearchPopover(s, panel)
+				})
+			}
+			displayBtn := headerIconButton(iconSliders, "阅读显示")
 			if s.ReaderShowDisplay {
-				displayBtn.Background(p.Selected)
+				displayBtn.Style(style.Background(deskColor(c, func(p palette) style.Color { return p.Selected })))
 			}
-			if displayBtn.Clicked() {
+			displayBtn.OnClick(func() {
 				s.ReaderShowDisplay = !s.ReaderShowDisplay
-			}
-			ui.PopoverBase(c, displayBtn, &s.ReaderShowDisplay, func(panel ui.Element) {
-				a.readerDisplayPopover(c, s, panel)
+				a.Invalidate()
 			})
-			moreBtn := headerIconButton(c, iconMore, "更多阅读操作")
+			kit.PopoverBase(displayBtn, &s.ReaderShowDisplay, func(panel ui.Element) {
+				a.readerDisplayPopover(s, panel)
+			})
+			moreBtn := headerIconButton(iconMore, "更多阅读操作")
 			if s.ReaderShowMore {
-				moreBtn.Background(p.Selected)
+				moreBtn.Style(style.Background(deskColor(c, func(p palette) style.Color { return p.Selected })))
 			}
-			if moreBtn.Clicked() {
+			moreBtn.OnClick(func() {
 				s.ReaderShowMore = !s.ReaderShowMore
-			}
-			ui.PopoverBase(c, moreBtn, &s.ReaderShowMore, func(panel ui.Element) {
-				a.readerMorePanel(c, s, panel)
+				a.Invalidate()
 			})
-			if quietButton(c, "翻译").Clicked() {
+			kit.PopoverBase(moreBtn, &s.ReaderShowMore, func(panel ui.Element) {
+				a.readerMorePanel(s, panel)
+			})
+			quietButton("翻译").OnClick(func() {
 				s.Payload.ReaderOffset = top
 				s.SaveNow(a)
 				a.pushPage("/translate/" + id)
-			}
-			if quietButton(c, "返回创作").Clicked() {
+			})
+			quietButton("返回创作").OnClick(func() {
 				s.Payload.ReaderOffset = top
 				s.SaveNow(a)
 				a.goBack("/write/" + id)
-			}
+			})
 		})
 	})
 }
@@ -158,66 +176,92 @@ func (a *App) readerMetaLine(s *Session, top int) string {
 	return strings.Join(meta, " · ")
 }
 
-func (a *App) readerMorePanel(c *ui.Context, s *Session, panel ui.Element) {
-	panel = stylePopover(c, panel, 124, Space2)
+func (a *App) readerMorePanel(s *Session, panel ui.Element) {
+	panel = stylePopover(panel, 124, Space2)
 	panel.Children(func() {
-		ui.Column(c).FillWidth().Gap(1).Children(func() {
-			item := func(label string) bool {
-				return textAction(c, label).FillWidth().Height(28).FontSize(TypeSmallSize).Clicked()
-			}
-			if item("在此处加书签") {
-				s.ReaderShowMore = false
-				s.SetReaderBookmark(a)
-			}
-			if s.Payload.ReaderBookmarkOffset > 0 {
-				if item("跳到书签") {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
+			item := func(label string, fn func()) {
+				textAction(label).Style(
+					style.Width(style.Fill),
+					style.Height(28),
+					style.FontSize(TypeSmallSize),
+				).OnClick(func() {
 					s.ReaderShowMore = false
-					s.JumpReaderBookmark()
-				}
-				if dangerAction(c, "清除书签").FillWidth().Height(28).FontSize(TypeSmallSize).Justify(ui.Start).Clicked() {
+					fn()
+					a.Invalidate()
+				})
+			}
+			item("在此处加书签", func() { s.SetReaderBookmark(a) })
+			if s.Payload.ReaderBookmarkOffset > 0 {
+				item("跳到书签", func() { s.JumpReaderBookmark() })
+				dangerAction("清除书签").Style(
+					style.Width(style.Fill),
+					style.Height(28),
+					style.FontSize(TypeSmallSize),
+					style.Justify(style.Start),
+				).OnClick(func() {
 					s.ReaderShowMore = false
 					s.ClearReaderBookmark(a)
-				}
+					a.Invalidate()
+				})
 			}
-			divider(c)
-			if item("导出正文") {
-				s.ReaderShowMore = false
+			divider()
+			item("导出正文", func() {
 				a.exportProjectBody(s.Project)
-			}
+			})
 		})
 	})
 }
 
-func (a *App) readerSearchPopover(c *ui.Context, s *Session, panel ui.Element) {
-	p := deskPalette(c.Theme())
-	stylePopover(c, panel, 300, Space4).Gap(Space3).Children(func() {
-		ui.Text(c, "搜索正文").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-		field := kit.SearchField(c, &s.ReaderQuery, "输入关键词…").FillWidth()
-		if field.Changed() {
+func (a *App) readerSearchPopover(s *Session, panel ui.Element) {
+	c := ui.Current()
+	querySig := s.readerQuerySignal()
+	stylePopover(panel, 300, Space4).Style(style.Gap(Space3)).Children(func() {
+		ui.Text("搜索正文").Style(
+			style.FontSize(TypeSmallSize),
+			style.FontWeight(600),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
+		kit.SearchField(querySig, "输入关键词…").Style(style.Width(style.Fill)).OnChange(func() {
+			s.ReaderQuery = querySig.Peek()
 			s.SearchReader(a)
-		}
-		if s.ReaderQuery != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+			s.bumpReaderBody()
+		})
+		ui.Dynamic(func() {
+			if querySig.Get() == "" {
+				return
+			}
+			_ = s.readerBodySignal().Get()
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Align(style.Center),
+				style.Gap(Space2),
+			).Children(func() {
 				status := "无匹配"
 				if len(s.ReaderMatches) > 0 {
 					status = fmt.Sprintf("第 %d / %d 处", s.ReaderMatch+1, len(s.ReaderMatches))
 				}
-				ui.Text(c, status).TextColor(p.InkMuted).FontSize(TypeCaptionSize).FontFeatures("tnum").Grow(1)
+				ui.Text(status).Style(
+					style.FontSize(TypeCaptionSize),
+					style.FontFeatures("tnum"),
+					style.Grow(1),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
 				if len(s.ReaderMatches) > 0 {
-					if quietButton(c, "上一处").Clicked() {
+					quietButton("上一处").OnClick(func() {
 						s.NextReaderMatch(-1)
-					}
-					if quietButton(c, "下一处").Clicked() {
+					})
+					quietButton("下一处").OnClick(func() {
 						s.NextReaderMatch(1)
-					}
+					})
 				}
 			})
-		}
+		})
 	})
 }
 
-func (a *App) readerSourceToggle(c *ui.Context, s *Session) {
-	ui.Row(c).Gap(Space3).AlignItems(ui.Center).Children(func() {
+func (a *App) readerSourceToggle(s *Session) {
+	ui.Row().Style(style.Gap(Space3), style.Align(style.Center)).Children(func() {
 		for _, item := range []struct {
 			label string
 			trans bool
@@ -226,48 +270,85 @@ func (a *App) readerSourceToggle(c *ui.Context, s *Session) {
 			{label: "译文", trans: true},
 		} {
 			active := s.ReaderTranslationMode == item.trans
-			btn := underlineTab(c, item.label, active, TypeSmallSize, ControlHeightSmall, Space1)
-			if btn.Clicked() && !active {
+			btn := underlineTab(item.label, active, TypeSmallSize, ControlHeightSmall, Space1)
+			btn.OnClick(func() {
+				if active {
+					return
+				}
 				s.ReaderTranslationMode = item.trans
 				a.Invalidate()
-			}
+			})
 		}
 	})
 }
 
-func (a *App) readerDisplayPopover(c *ui.Context, s *Session, panel ui.Element) {
-	p := deskPalette(c.Theme())
-	stylePopover(c, panel, 300, Space4).Gap(Space3).Children(func() {
-		ui.Text(c, "阅读显示").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-		ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-			ui.Text(c, "字体").FontSize(TypeSmallSize).TextColor(p.InkMuted)
+func (a *App) readerDisplayPopover(s *Session, panel ui.Element) {
+	c := ui.Current()
+	stylePopover(panel, 300, Space4).Style(style.Gap(Space3)).Children(func() {
+		ui.Text("阅读显示").Style(
+			style.FontSize(TypeSmallSize),
+			style.FontWeight(600),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+			ui.Text("字体").Style(
+				style.FontSize(TypeSmallSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 			choices := models.AllReaderFontChoices()
 			for i := 0; i < len(choices); i += 2 {
-				ui.Row(c).FillWidth().Gap(Space2).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 					for j := i; j < i+2 && j < len(choices); j++ {
 						ch := choices[j]
 						active := a.settings.ReaderFont == ch || (a.settings.ReaderFont == "" && ch == models.ReaderFontSystemDefault)
-						btn := clickableBase(c).Label(ch.Title()).Grow(1).MinWidth(0).Height(30).
-							Padding(0, Space2).Radius(RadiusControl).Center().
-							Border(1, p.Rule).Background(p.Paper).FocusRing(false).Transition(motionHover).AccessSelected(active)
-						if active {
-							btn.Border(1, p.Accent).Background(p.Accent.Alpha(0.10))
-						} else if btn.Hovered() {
-							btn.Background(p.Hover)
+						btnStyle := []style.Attr{
+							style.Grow(1),
+							style.MinWidth(0),
+							style.Height(30),
+							style.Padding(0, Space2),
+							style.Radius(RadiusControl),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							motionHover,
 						}
-						btn.Children(func() {
-							ink := p.Ink
+						btnStyle = append(btnStyle, deskStyle(c, func(p palette) style.Attr {
+							attrs := style.Of(
+								style.BorderWidth(1),
+								style.BorderColor(p.Rule),
+								style.Background(p.Paper),
+							)
 							if active {
-								ink = p.Accent
+								return style.Of(
+									attrs,
+									style.BorderColor(p.Accent),
+									style.Background(p.Accent.Alpha(0.10)),
+								)
 							}
-							ui.Text(c, ch.Title()).Font(fontFamilyFor(ch)).FontSize(TypeCaptionSize).
-								TextColor(ink).MaxLines(1)
+							return style.Of(attrs, style.Hover(style.Background(p.Hover)))
+						}))
+						btn := clickableBase().Label(ch.Title()).Style(btnStyle...).FocusRing(false).AccessSelected(active)
+						btn.Children(func() {
+							ui.Text(ch.Title()).Style(
+								style.Font(fontFamilyFor(ch)),
+								style.FontSize(TypeCaptionSize),
+								style.MaxLines(1),
+								deskStyle(c, func(p palette) style.Attr {
+									ink := p.Ink
+									if active {
+										ink = p.Accent
+									}
+									return style.TextColor(ink)
+								}),
+							)
 						})
-						if btn.Clicked() && !active {
+						btn.OnClick(func() {
+							if active {
+								return
+							}
 							a.settings.ReaderFont = ch
 							a.scheduleSettingsSave()
 							a.Invalidate()
-						}
+						})
 					}
 				})
 			}
@@ -275,30 +356,42 @@ func (a *App) readerDisplayPopover(c *ui.Context, s *Session, panel ui.Element) 
 		size := a.settings.EffectiveReaderFontSize()
 		lh := a.settings.EffectiveReaderLineHeight()
 		gap := a.settings.EffectiveReaderParagraphGap()
-		typographySliders(c, "阅读字号", "阅读行距", "阅读段距", &size, &lh, &gap, func() {
+		typographySliders("阅读字号", "阅读行距", "阅读段距", &size, &lh, &gap, func() {
 			a.settings.ReaderDisplayFontSize = size
 			a.settings.ReaderDisplayLineHeight = lh
 			a.settings.ReaderDisplayParagraphGap = gap
 			a.scheduleSettingsSave()
 		})
-		divider(c)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-			ui.Text(c, "护眼深色纸张").FontSize(TypeSmallSize).TextColor(p.Ink).Grow(1).MinWidth(0).MaxLines(1)
-			compactSwitch(c, &s.ReaderDarkPage, "护眼深色纸张")
+		divider()
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+			ui.Text("护眼深色纸张").Style(
+				style.FontSize(TypeSmallSize),
+				style.Grow(1),
+				style.MinWidth(0),
+				style.MaxLines(1),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			)
+			compactSwitch(&s.ReaderDarkPage, "护眼深色纸张", func() {
+				a.Invalidate()
+			})
 		})
 	})
 }
 
-func (a *App) readerFooter(c *ui.Context, s *Session, top int, narrow bool) {
-	p := deskPalette(c.Theme())
+func (a *App) readerFooter(s *Session, top int, narrow bool) {
+	c := ui.Current()
 	chapter := s.ReaderChapterAt(top)
 	chapterLabel := s.Project.Title
 	if chapter != nil && chapter.Title != "" {
 		chapterLabel = chapter.Title
 	}
 	pct := s.ReaderProgressPercent(top)
-	bandW := a.readerBandWidth(c, narrow)
-	ui.Column(c).FillWidth().Width(bandW).AlignSelf(ui.Center).Padding(Space2, 0, 0, 0).Children(func() {
+	bandW := a.readerBandWidth(narrow)
+	ui.Column().Style(
+		style.Width(bandW),
+		style.AlignSelf(style.Center),
+		style.Padding(Space2, 0, 0, 0),
+	).Children(func() {
 		if !s.ReaderTranslationMode {
 			trackW := bandW - Space5*2
 			if trackW < 80 {
@@ -307,7 +400,12 @@ func (a *App) readerFooter(c *ui.Context, s *Session, top int, narrow bool) {
 			// Dawn Chapter-inspired page ruler: 1 pt ticks in read/unread tones
 			// with a crisp accent caret at the current reading position.
 			progress := float32(pct) / 100
-			ui.Box(c).Width(trackW).Height(10).AlignSelf(ui.Center).Draw(func(painter *ui.Painter, r ui.Rect) {
+			ui.Box().Style(
+				style.Width(trackW),
+				style.Height(10),
+				style.AlignSelf(style.Center),
+			).Draw(func(painter *ui.Painter, r ui.Rect) {
+				p := deskPalette(painter.Theme())
 				const ticks = 48
 				step := (r.W - 2) / float32(ticks-1)
 				caretX := r.X + (r.W-2)*progress
@@ -328,167 +426,277 @@ func (a *App) readerFooter(c *ui.Context, s *Session, top int, narrow bool) {
 				}
 			})
 		}
-		ui.Row(c).FillWidth().
-			Height(ControlHeight).Padding(0, Space5).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, chapterLabel).FontSize(TypeCaptionSize).TextColor(p.InkTertiary).MaxLines(1).Grow(1)
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Height(ControlHeight),
+			style.Padding(0, Space5),
+			style.Gap(Space3),
+			style.Align(style.Center),
+		).Children(func() {
+			ui.Text(chapterLabel).Style(
+				style.FontSize(TypeCaptionSize),
+				style.MaxLines(1),
+				style.Grow(1),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			)
 			if !s.ReaderTranslationMode {
-				ui.Text(c, fmt.Sprintf("%d%%", pct)).
-					FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+				ui.Textf("%d%%", pct).Style(
+					style.FontSize(TypeCaptionSize),
+					style.FontFeatures("tnum"),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				)
 			}
 			if len(s.Payload.Chapters) > 0 && !s.ReaderTranslationMode {
-				if textAction(c, "上一章").Clicked() {
+				textAction("上一章").OnClick(func() {
 					s.StepReaderChapter(-1, top)
-				}
-				if textAction(c, "下一章").Clicked() {
+					a.Invalidate()
+				})
+				textAction("下一章").OnClick(func() {
 					s.StepReaderChapter(1, top)
-				}
+					a.Invalidate()
+				})
 			}
 		})
 	})
 }
 
-func (a *App) readerChapters(c *ui.Context, s *Session, top int, compact bool) {
-	p := deskPalette(c.Theme())
+func (a *App) readerChapters(s *Session, top int, compact bool) {
+	c := ui.Current()
 	currentChapter := s.ReaderChapterAt(top)
-	column := kit.ApplySurfaceBevel(ui.Column(c).Gap(Space2).Background(p.Sheet).Padding(Space3).
-		Radius(RadiusSheet), p).
-		Transition(motionOverlay)
-	column = kit.ElevateCard(column, p, c.Theme().Dark)
+	column := ui.Column().Style(
+		style.Gap(Space2),
+		style.Padding(Space3),
+		style.Radius(RadiusSheet),
+		motionOverlay,
+		deskCardStyle(c),
+	)
 	if compact {
-		column.FillWidth().Height(170)
+		column.Style(style.Width(style.Fill), style.Height(170))
 	} else {
-		column.Width(240).FillHeight()
+		column.Style(style.Width(240), style.Height(style.Fill))
 	}
 	column.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "目录").TextColor(p.Ink).FontSize(TypeSmallSize).FontWeight(600).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d 章", len(s.Payload.Chapters))).
-				TextColor(p.InkTertiary).FontSize(TypeCaptionSize).FontFeatures("tnum")
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text("目录").Style(
+				style.FontSize(TypeSmallSize),
+				style.FontWeight(600),
+				style.Grow(1),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			)
+			ui.Textf("%d 章", len(s.Payload.Chapters)).Style(
+				style.FontSize(TypeCaptionSize),
+				style.FontFeatures("tnum"),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			)
 		})
-		s.ReaderChapterList.Key = func(i int) any { return s.Payload.Chapters[i].ID }
-		s.ReaderChapterList.Label = func(i int) string { return s.Payload.Chapters[i].Title }
 		if len(s.Payload.Chapters) == 0 {
-			ui.Column(c).Grow(1).Center().Padding(Space4).Gap(Space1).Children(func() {
-				ui.Text(c, "暂无章节").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.InkMuted)
-				ui.Text(c, "添加章节标题后自动生成目录。").
-					FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+			ui.Column().Style(
+				style.Grow(1),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Padding(Space4),
+				style.Gap(Space1),
+			).Children(func() {
+				ui.Text("暂无章节").Style(
+					style.FontSize(TypeSmallSize),
+					style.FontWeight(600),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
+				ui.Text("添加章节标题后自动生成目录。").Style(
+					style.FontSize(TypeCaptionSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				)
 			})
 			return
 		}
-		ui.List(c, &s.ReaderChapterList, len(s.Payload.Chapters), func(i int) {
-			chapter := s.Payload.Chapters[i]
+		ui.List(s.Payload.Chapters, func(chapter models.Chapter) string { return chapter.ID }, func(chapter models.Chapter, _ ui.ListRow) {
 			current := currentChapter != nil && currentChapter.ID == chapter.ID
-			row := clickableBase(c).Label(chapter.Title).FillWidth().Padding(Space1, Space2).
-				Radius(RadiusTight).FocusRing(false).Transition(motionSurface).AccessSelected(current)
-			if current {
-				row.Background(p.Selected)
-			} else if row.Hovered() {
-				row.Background(p.Hover)
+			rowStyle := []style.Attr{
+				style.Width(style.Fill),
+				style.Padding(Space1, Space2),
+				style.Radius(RadiusTight),
+				motionSurface,
 			}
+			rowStyle = append(rowStyle, deskStyle(c, func(p palette) style.Attr {
+				if current {
+					return style.Background(p.Selected)
+				}
+				return style.Hover(style.Background(p.Hover))
+			}))
+			row := clickableBase().Label(chapter.Title).Style(rowStyle...).FocusRing(false).AccessSelected(current)
 			row.Children(func() {
-				color := p.InkMuted
 				weight := 400
 				if current {
-					color, weight = p.Ink, 600
+					weight = 600
 				}
-				ui.Text(c, chapter.Title).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
-					FontWeight(weight).TextColor(color).MaxLines(1)
+				ui.Text(chapter.Title).Style(
+					style.FontSize(TypeSmallSize),
+					style.LineHeight(TypeSmallLine),
+					style.FontWeight(style.Weight(weight)),
+					style.MaxLines(1),
+					deskStyle(c, func(p palette) style.Attr {
+						color := p.InkMuted
+						if current {
+							color = p.Ink
+						}
+						return style.TextColor(color)
+					}),
+				)
 			})
-			if row.Clicked() {
+			row.OnClick(func() {
 				s.JumpReaderChapter(chapter)
-			}
-		}).Scrollbars(false).Grow(1)
+				a.Invalidate()
+			})
+		}).RowLabel(func(chapter models.Chapter) string { return chapter.Title }).Scrollbars(false).Style(style.Grow(1))
 	})
 }
 
-func (a *App) readerText(c *ui.Context, s *Session, narrow bool) {
-	p := deskPalette(c.Theme())
+func (a *App) readerText(s *Session, narrow bool) {
 	modeKey := "read"
 	if s.ReaderTranslationMode {
 		modeKey = "translate"
 	}
-	ui.Column(c).Key("reader-mode:" + modeKey).Grow(1).FillHeight().MinHeight(0).
-		Transition(motionTabSwap).Children(func() {
-		a.readerTextBody(c, s, narrow, p)
+	ui.Column().Key("reader-mode:"+modeKey).Style(
+		style.Grow(1),
+		style.Height(style.Fill),
+		style.MinHeight(0),
+		motionTabSwap,
+	).Children(func() {
+		ui.Dynamic(func() {
+			s.readerBodySignal().Get()
+			a.readerTextBody(s, narrow)
+		})
 	})
 }
 
-func (a *App) readerTextBody(c *ui.Context, s *Session, narrow bool, p palette) {
+func (a *App) readerTextBody(s *Session, narrow bool) {
+	c := ui.Current()
 	if s.ReaderTranslationMode {
 		translated := s.TranslatedParagraphs()
 		if len(translated) == 0 {
-			ui.Column(c).Grow(1).Center().Padding(Space6).Children(func() {
-				emptyState(c, iconTranslate, "暂无译文", "先在翻译工作台完成翻译。", "前往翻译工作台", func() {
+			ui.Column().Style(
+				style.Grow(1),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Padding(Space6),
+			).Children(func() {
+				emptyState(iconTranslate, "暂无译文", "先在翻译工作台完成翻译。", "前往翻译工作台", func() {
 					a.pushPage("/translate/" + s.Project.ID)
 				})
 			})
 			return
 		}
-		s.ReaderTranslatedList.Key = func(i int) any {
-			return translated[i].UTF16
-		}
-		s.ReaderTranslatedList.Label = func(i int) string {
-			return preview(translated[i].Text, 40)
-		}
-		ui.List(c, &s.ReaderTranslatedList, len(translated), func(i int) {
-			paragraph := translated[i]
-			ui.Row(c).Justify(ui.Center).Padding(0, 0, float32(a.settings.EffectiveReaderParagraphGap()), 0).Children(func() {
-				ui.Column(c).Width(a.readerTextWidth(c, narrow)).Children(func() {
-					ui.Text(c, readerIndent(paragraph.Text)).Font(a.readerFontFamily()).FontSize(float32(a.settings.EffectiveReaderFontSize())).
-						LineHeight(float32(a.settings.EffectiveReaderLineHeight())).TextColor(a.readerInk(c)).
-						FillWidth()
+		ui.List(translated, func(paragraph models.Paragraph) int { return paragraph.UTF16 }, func(paragraph models.Paragraph, _ ui.ListRow) {
+			ui.Row().Style(
+				style.Justify(style.Center),
+				style.Padding(0, 0, float32(a.settings.EffectiveReaderParagraphGap()), 0),
+			).Children(func() {
+				ui.Column().Style(style.Width(a.readerTextWidth(narrow))).Children(func() {
+					ui.Text(readerIndent(paragraph.Text)).Style(
+						style.Font(a.readerFontFamily()),
+						style.FontSize(float32(a.settings.EffectiveReaderFontSize())),
+						style.LineHeight(float32(a.settings.EffectiveReaderLineHeight())),
+						style.TextColor(style.Palette.Text),
+						style.Width(style.Fill),
+					)
 				})
 			})
-		}).Scrollbars(false).Padding(Space6, 0, Space6, 0).Grow(1)
+		}).RowLabel(func(paragraph models.Paragraph) string { return preview(paragraph.Text, 40) }).Scrollbars(false).Style(style.Padding(Space6, 0, Space6, 0), style.Grow(1))
 		return
 	}
 
 	if s.readerParagraphCount() == 0 {
-		ui.Column(c).Grow(1).Center().Padding(Space6).Children(func() {
-			emptyState(c, iconRead, "暂无正文", "写作内容会自动在此排版显示。", "", nil)
+		ui.Column().Style(
+			style.Grow(1),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Padding(Space6),
+		).Children(func() {
+			emptyState(iconRead, "暂无正文", "写作内容会自动在此排版显示。", "", nil)
 		})
 		return
 	}
-	s.ReaderList.Key = func(i int) any { return s.readerParagraphUTF16(i) }
-	s.ReaderList.Label = func(i int) string {
-		paragraph, _ := s.readerParagraphAt(i)
-		return preview(paragraph.Text, 40)
+	count := s.readerParagraphCount()
+	indexes := make([]int, count)
+	for i := range indexes {
+		indexes[i] = i
 	}
-	ui.List(c, &s.ReaderList, s.readerParagraphCount(), func(i int) {
+	s.ReaderList = ui.List(indexes, func(i int) int { return s.readerParagraphUTF16(i) }, func(i int, _ ui.ListRow) {
 		paragraph, _ := s.readerParagraphAt(i)
 		currentMatch := len(s.ReaderMatches) > 0 && s.ReaderMatch < len(s.ReaderMatches) && s.ReaderMatches[s.ReaderMatch] == i
-		ui.Row(c).Justify(ui.Center).Padding(0, 0, float32(a.settings.EffectiveReaderParagraphGap()), 0).Children(func() {
-			ui.Column(c).Width(a.readerTextWidth(c, narrow)).Children(func() {
+		ui.Row().Style(
+			style.Justify(style.Center),
+			style.Padding(0, 0, float32(a.settings.EffectiveReaderParagraphGap()), 0),
+		).Children(func() {
+			ui.Column().Style(style.Width(a.readerTextWidth(narrow))).Children(func() {
 				if i == 0 {
-					ui.Column(c).FillWidth().Padding(Space6, 0, Space4, 0).Gap(Space2).Children(func() {
-						ui.Text(c, s.Project.Title).Font(a.readerFontFamily()).FontSize(TypeTitleSize).FontWeight(600).
-							LineHeight(TypeTitleLine).TextColor(a.readerInk(c))
-						ui.Text(c, fmt.Sprintf("%d 章 · %s 字", len(s.Payload.Chapters), formatCount(s.WordCount))).
-							FontSize(TypeCaptionSize).TextColor(p.InkTertiary).FontFeatures("tnum")
-						ui.Box(c).Width(28).Height(2).Radius(RadiusPill).Background(p.Accent.Alpha(0.55))
+					ui.Column().Style(
+						style.Width(style.Fill),
+						style.Padding(Space6, 0, Space4, 0),
+						style.Gap(Space2),
+					).Children(func() {
+						ui.Text(s.Project.Title).Style(
+							style.Font(a.readerFontFamily()),
+							style.FontSize(TypeTitleSize),
+							style.FontWeight(600),
+							style.LineHeight(TypeTitleLine),
+							style.TextColor(style.Palette.Text),
+						)
+						ui.Textf("%d 章 · %s 字", len(s.Payload.Chapters), formatCount(s.WordCount)).Style(
+							style.FontSize(TypeCaptionSize),
+							style.FontFeatures("tnum"),
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+						)
+						ui.Box().Style(
+							style.Width(28),
+							style.Height(2),
+							style.Radius(RadiusPill),
+							style.Background(deskColor(c, func(p palette) style.Color { return p.Accent.Alpha(0.55) })),
+						)
 					})
 				}
 				chapter := s.ReaderChapterAt(paragraph.UTF16)
 				if chapter != nil && chapter.Location == paragraph.UTF16 {
-					ui.Text(c, chapter.Title).Font(a.readerFontFamily()).FontSize(ChapterTitleSize).FontWeight(600).
-						LineHeight(ChapterTitleLine).Padding(Space8, 0, Space4, 0).TextColor(a.readerInk(c))
+					ui.Text(chapter.Title).Style(
+						style.Font(a.readerFontFamily()),
+						style.FontSize(ChapterTitleSize),
+						style.FontWeight(600),
+						style.LineHeight(ChapterTitleLine),
+						style.Padding(Space8, 0, Space4, 0),
+						style.TextColor(style.Palette.Text),
+					)
 					return
 				}
-				color := a.readerInk(c)
-				if currentMatch {
-					color = p.Accent
+				bodyStyle := []style.Attr{
+					style.Font(a.readerFontFamily()),
+					style.FontSize(float32(a.settings.EffectiveReaderFontSize())),
+					style.LineHeight(float32(a.settings.EffectiveReaderLineHeight())),
+					style.Width(style.Fill),
 				}
-				ui.Text(c, readerIndent(paragraph.Text)).Font(a.readerFontFamily()).FontSize(float32(a.settings.EffectiveReaderFontSize())).
-					LineHeight(float32(a.settings.EffectiveReaderLineHeight())).TextColor(color).FillWidth()
+				if currentMatch {
+					bodyStyle = append(bodyStyle, style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })))
+				} else {
+					bodyStyle = append(bodyStyle, style.TextColor(style.Palette.Text))
+				}
+				ui.Text(readerIndent(paragraph.Text)).Style(bodyStyle...)
 			})
 		})
-	}).Scrollbars(false).Padding(Space4, 0, Space8, 0).Grow(1)
+	}).RowLabel(func(i int) string {
+		paragraph, _ := s.readerParagraphAt(i)
+		return preview(paragraph.Text, 40)
+	})
+	s.ReaderList.Style(style.Padding(Space4, 0, Space8, 0), style.Grow(1)).Scrollbars(false)
+	if s.readerJumpRow > 0 && s.readerJumpRow <= count {
+		row := s.readerJumpRow - 1
+		s.readerJumpRow = 0
+		s.ReaderList.ScrollTo(row, style.Start)
+	}
 }
 
-func (a *App) readerTextWidth(c *ui.Context, narrow bool) float32 {
-	width := a.pageWidth(c) - 56
+func (a *App) readerTextWidth(narrow bool) float32 {
+	width := a.pageWidth() - 56
 	if !narrow {
-		width = a.pageWidth(c) - 120
+		width = a.pageWidth() - 120
 	}
 	if limit := bodyMeasure(float64(a.settings.EffectiveReaderFontSize())) * 46 / 36; width > limit {
 		width = limit
@@ -499,11 +707,12 @@ func (a *App) readerTextWidth(c *ui.Context, narrow bool) float32 {
 	return width
 }
 
-func (a *App) readerBandWidth(c *ui.Context, narrow bool) float32 {
-	return a.readerTextWidth(c, narrow) + Space6*2
+func (a *App) readerBandWidth(narrow bool) float32 {
+	return a.readerTextWidth(narrow) + Space6*2
 }
 
-func (a *App) readerInk(c *ui.Context) ui.Color {
+func (a *App) readerInk() style.Color {
+	c := ui.Current()
 	if t := c.Theme(); t != nil {
 		return t.Text
 	}

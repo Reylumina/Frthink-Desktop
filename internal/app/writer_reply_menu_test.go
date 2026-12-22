@@ -121,7 +121,7 @@ func TestReplyMenuClosesOnOutsidePress(t *testing.T) {
 	if !ok {
 		t.Fatalf("the reply line vanished: %v", tt.Texts())
 	}
-	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.ClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	tt.Frame()
 	if tt.HasText("追加到末尾") {
 		t.Fatalf("the reply menu stayed open after an outside press: %v", tt.Texts())

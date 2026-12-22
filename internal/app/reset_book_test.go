@@ -76,10 +76,13 @@ func TestTheShelfCardResetsThroughAConfirmation(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 	rightClickShelfCard(t, tt, "重置的架")
-	if err := tt.ChooseMenuItem("重置本书…"); err != nil {
+	if err := tt.Click("重置本书…"); err != nil {
 		t.Fatalf("the card menu has no reset item: %v", err)
 	}
-	waitFor(t, "the confirmation", func() bool { return a.confirmOpen })
+	waitFor(t, "the confirmation", func() bool {
+		tt.Frame()
+		return a.confirmOpen.Peek()
+	})
 	tt.Frame()
 	if !strings.Contains(a.confirmMessage, "保留正文与章节") {
 		t.Fatalf("the confirmation says %q", a.confirmMessage)

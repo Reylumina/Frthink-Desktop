@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -15,55 +16,89 @@ import (
 // its token line, and the per-message menu with the variant stepper. The
 // transcript, the composer and the user turns stay in writer_chat.go.
 
-func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMessage) ui.Element {
-	p := deskPalette(c.Theme())
+func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Element {
+	c := ui.Current()
 	streaming := s.Streaming && s.StreamingMessageID == message.ID
 	open := a.chatReplyOpen[message.ID] || streaming
-	row := ui.Column(c).Padding(Space2, 0, Space2, 0)
+	row := ui.Column().Style(style.Padding(Space2, 0, Space2, 0))
+	hovered := ui.NewSignal(false)
+	row.OnHover(func(in bool) { hovered.Set(in) })
+	streamSensitive := func(draw func()) {
+		if !streaming {
+			draw()
+			return
+		}
+		ui.Dynamic(func() {
+			s.streamSignal().Get()
+			s.flushStreamBuffers()
+			draw()
+		})
+	}
 	row.Children(func() {
 		// Prose sits directly on the paper substrate: no box and no side rule, so
 		// the only filled shape in the transcript is the author's own bubble.
-		cardCol := ui.Column(c).FillWidth().Padding(Space1, 0).Gap(Space1).Transition(motionSurface)
+		cardCol := ui.Column().Style(style.Width(style.Fill), style.Padding(Space1, 0), style.Gap(Space1), motionSurface)
 		cardCol.Children(func() {
 			// Identity line + optional thinking disclosure sit above the prose so the
 			// reply has a clear visual anchor and reasoning leads into the answer.
-			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-					toggle := clickableBase(c).Label("展开回复").Height(ControlHeightSmall).
-						Padding(0, Space1).Gap(Space2).AlignItems(ui.Center).Radius(RadiusTight).
-						Background(ui.Transparent).Transition(motionPress)
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+					toggle := clickableBase().Label("展开回复").Style(
+						style.Height(ControlHeightSmall),
+						style.Padding(0, Space1),
+						style.Gap(Space2),
+						style.Align(style.Center),
+						style.Radius(RadiusTight),
+						style.Background(style.Transparent),
+						style.Pressed(style.Scale(0.97)),
+						motionPress,
+						deskStyle(c, func(p palette) style.Attr {
+							return style.Hover(style.Background(p.Hover))
+						}),
+					)
 					if open {
 						toggle.Label("收起回复")
 					}
-					if toggle.Hovered() {
-						toggle.Background(p.Hover)
-					}
-					if toggle.Pressed() {
-						toggle.Scale(0.97, 0.97)
-					}
 					toggle.Children(func() {
-						ui.Text(c, "码字机").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted).MaxLines(1).Shrink(0)
+						ui.Text("码字机").Style(
+							style.FontSize(TypeCaptionSize),
+							style.FontWeight(600),
+							style.MaxLines(1),
+							style.NoShrink(true),
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						)
 						rotation := float32(0)
 						if open {
 							rotation = 90
 						}
-						ui.Icon(c, iconChevronRight).Size(11, 11).Rotate(rotation).Transition(motionSwitch).TextColor(p.InkTertiary)
+						ui.Icon(iconChevronRight).Style(
+							style.Width(11),
+							style.Height(11),
+							style.Rotate(rotation),
+							motionSwitch,
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+						)
 					})
-					if toggle.Clicked() && !streaming {
+					toggle.OnClick(func() {
+						if streaming {
+							return
+						}
 						if a.chatReplyOpen == nil {
 							a.chatReplyOpen = map[string]bool{}
 						}
 						a.chatReplyOpen[message.ID] = !open
 						a.Invalidate()
-					}
-					a.reasoningTrigger(c, message, p)
+					})
+					streamSensitive(func() { a.reasoningTrigger(message) })
 				})
 				if open {
-					ui.Column(c).Key("reply-body:" + message.ID).FillWidth().Shrink(0).
-						Transition(motionCollapse).Children(func() {
-						ui.Column(c).Key(fmt.Sprintf("reply-var:%s:%d", message.ID, message.SelectedVariant)).
-							FillWidth().Shrink(0).Transition(motionTabSwap).Children(func() {
-							a.chatBody(c, s, message, p)
+					ui.Column().Key("reply-body:"+message.ID).Style(style.Width(style.Fill), style.NoShrink(true), motionCollapse).Children(func() {
+						ui.Column().Key(fmt.Sprintf("reply-var:%s:%d", message.ID, message.SelectedVariant)).Style(
+							style.Width(style.Fill),
+							style.NoShrink(true),
+							motionTabSwap,
+						).Children(func() {
+							streamSensitive(func() { a.chatBody(s, message) })
 						})
 					})
 				} else {
@@ -73,37 +108,52 @@ func (a *App) replyMessageRow(c *ui.Context, s *Session, message *models.ChatMes
 					} else {
 						snippet = preview(snippet, 48)
 					}
-					ui.Text(c, snippet).Key("reply-snippet:" + message.ID).
-						Font(a.uiFontFamily()).FontSize(a.writerBodyFontSize()).
-						LineHeight(a.writerProseLineHeight()).TextColor(p.InkMuted).
-						FillWidth().MaxLines(1)
+					ui.Text(snippet).Key("reply-snippet:"+message.ID).Style(
+						style.Font(a.uiFontFamily()),
+						style.FontSize(a.writerBodyFontSize()),
+						style.LineHeight(a.writerProseLineHeight()),
+						style.Width(style.Fill),
+						style.MaxLines(1),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
 				}
-				a.reasoningPanel(c, cardCol, message, p)
+				streamSensitive(func() { a.reasoningPanel(cardCol, message) })
 			})
-			footer := ui.Row(c).Height(24).AlignItems(ui.Center).Gap(Space2)
+			footer := ui.Row().Style(style.Height(24), style.Align(style.Center), style.Gap(Space2))
 			footer.Children(func() {
 				if message.ContextModeValue() == models.MessageContextSummaryOnly {
-					ui.Text(c, "仅发摘要").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+					ui.Text("仅发摘要").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+					)
 				} else if message.ContextModeValue() == models.MessageContextExcluded {
-					ui.Text(c, "不发送").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
+					ui.Text("不发送").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+					)
 				}
 				if s.isInterrupted(message.ID) {
-					ui.Text(c, "已中断").TextColor(p.Warning).FontSize(TypeCaptionSize)
+					ui.Text("已中断").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
+					)
 				}
-				a.messageTokenLine(c, s, message, p)
+				streamSensitive(func() { a.messageTokenLine(s, message) })
 				if message.HasBranches() && !s.Streaming {
-					a.variantPicker(c, s, message, p)
+					a.variantPicker(s, message)
 				}
-				ui.Spacer(c).Grow(1)
-				if s.Streaming || a.chatSelection || (!row.Hovered() && !row.FocusWithin() && a.overflowMenuKey != replyMenuKey(message.ID)) {
-					return
-				}
-				if strings.TrimSpace(message.Content()) != "" {
-					a.messageIconButton(c, iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
-					a.messageIconButton(c, iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
-					a.messageIconButton(c, iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
-				}
-				a.replyMenuButton(c, s, message)
+				ui.Spacer().Style(style.Grow(1))
+				ui.Show(func() bool {
+					return !s.Streaming && !a.chatSelection &&
+						(hovered.Get() || row.FocusWithin() || a.overflowMenuKey == replyMenuKey(message.ID))
+				}, func() {
+					if strings.TrimSpace(message.Content()) != "" {
+						a.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
+						a.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
+						a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+					}
+					a.replyMenuButton(s, message)
+				})
 			})
 		})
 	})
@@ -160,79 +210,124 @@ func bufferedMessageTokens(s *Session, message *models.ChatMessage, streaming bo
 
 // messageTokenLine reports the turn's size in the footer, where the eye finds
 // it after reading the reply: a plain count, not an approximation mark.
-func (a *App) messageTokenLine(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {
+func (a *App) messageTokenLine(s *Session, message *models.ChatMessage) {
+	c := ui.Current()
 	streaming := s != nil && s.Streaming && s.StreamingMessageID == message.ID
 	tokens := bufferedMessageTokens(s, message, streaming).tokens
 	if tokens <= 0 {
 		return
 	}
-	ui.Box(c).Height(24).Center().Children(func() {
-		ui.Text(c, fmt.Sprintf("%d token", tokens)).
-			FontSize(TypeCaptionSize).LineHeight(TypeTightLine).TextColor(p.InkTertiary).
-			FontFeatures("tnum").Padding(0, 0, 2*TextOpticalRise, 0)
+	ui.Box().Style(
+		style.Height(24),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+	).Children(func() {
+		ui.Textf("%d token", tokens).Style(
+			style.FontSize(TypeCaptionSize),
+			style.LineHeight(TypeTightLine),
+			style.FontFeatures("tnum"),
+			style.Padding(0, 0, 2*TextOpticalRise, 0),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		)
 	})
 }
 
 // reasoningTrigger opens a reply's thinking from the diagnostic line below the
 // answer. The disclosure remains visible at rest; the secondary prose stays
 // collapsed until the author asks for it.
-func (a *App) reasoningTrigger(c *ui.Context, message *models.ChatMessage, p palette) {
+func (a *App) reasoningTrigger(message *models.ChatMessage) {
+	c := ui.Current()
 	reasoning := strings.TrimSpace(message.Reasoning())
 	if reasoning == "" {
 		return
 	}
 	open := a.chatThinkingOpen[message.ID]
-	trigger := clickableBase(c).Label("思考过程").Height(ControlHeightSmall).Padding(0, Space2).
-		Radius(RadiusTight).Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionHover)
-	if open {
-		trigger.Background(p.Hover)
-	} else if trigger.Hovered() {
-		trigger.Background(p.Hover)
+	hovered := ui.NewSignal(false)
+	triggerStyle := []style.Attr{
+		style.Height(ControlHeightSmall),
+		style.Padding(0, Space2),
+		style.Radius(RadiusTight),
+		style.Background(style.Transparent),
+		style.BorderWidth(0),
+		style.BorderColor(style.Transparent),
+		motionHover,
 	}
-	trigger.Children(func() {
-		labelColor := p.InkTertiary
-		if open || trigger.Hovered() {
-			labelColor = p.InkMuted
-		}
-		ui.Text(c, "思考过程").FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
-			TextColor(labelColor)
+	if open {
+		triggerStyle = append(triggerStyle, deskStyle(c, func(p palette) style.Attr {
+			return style.Background(p.Hover)
+		}))
+	} else {
+		triggerStyle = append(triggerStyle, deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}))
+	}
+	trigger := clickableBase().Label("思考过程").Style(triggerStyle...).OnHover(func(in bool) {
+		hovered.Set(in)
 	})
-	if trigger.Clicked() {
+	trigger.Children(func() {
+		ui.Text("思考过程").Style(
+			style.FontSize(TypeCaptionSize),
+			style.LineHeight(TypeCaptionLine),
+			style.TextColor(func() style.Color {
+				p := deskPalette(c.Theme())
+				if open || hovered.Get() {
+					return p.InkMuted
+				}
+				return p.InkTertiary
+			}),
+		)
+	})
+	trigger.OnClick(func() {
 		if a.chatThinkingOpen == nil {
 			a.chatThinkingOpen = map[string]bool{}
 		}
 		a.chatThinkingOpen[message.ID] = !open
 		a.Invalidate()
-	}
+	})
 }
 
 // reasoningPanel is the opened thinking, drawn below the reply in a quiet
 // left-accented card with a smooth spring enter/exit transition.
-func (a *App) reasoningPanel(c *ui.Context, _ ui.Element, message *models.ChatMessage, p palette) {
+func (a *App) reasoningPanel(_ ui.Element, message *models.ChatMessage) {
+	c := ui.Current()
 	reasoning := strings.TrimSpace(message.Reasoning())
 	if reasoning == "" || !a.chatThinkingOpen[message.ID] {
 		return
 	}
-	ui.Row(c).Key("reply-thinking:" + message.ID).FillWidth().Padding(Space3).Gap(Space3).
-		Radius(RadiusControl).Background(p.Field).
-		AlignItems(ui.Stretch).Transition(motionSurface).
-		Children(func() {
-			ui.Box(c).Width(2).FillHeight().Radius(RadiusPill).Background(p.Focus)
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				a.reasoningParagraphs(c, reasoning, p)
-			})
+	ui.Row().Key("reply-thinking:"+message.ID).Style(
+		style.Width(style.Fill),
+		style.Padding(Space3),
+		style.Gap(Space3),
+		style.Radius(RadiusControl),
+		style.Align(style.Stretch),
+		motionSurface,
+		style.Background(deskColor(c, func(p palette) style.Color { return p.Field })),
+	).Children(func() {
+		ui.Box().Style(
+			style.Width(2),
+			style.Height(style.Fill),
+			style.Radius(RadiusPill),
+			style.Background(deskColor(c, func(p palette) style.Color { return p.Focus })),
+		)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			a.reasoningParagraphs(reasoning)
 		})
+	})
 }
 
-func (a *App) reasoningParagraphs(c *ui.Context, reasoning string, p palette) {
+func (a *App) reasoningParagraphs(reasoning string) {
+	c := ui.Current()
 	gap := float32(a.settings.ParagraphGap)
 	if gap < 0 {
 		gap = 0
 	}
-	ui.Column(c).FillWidth().Gap(gap).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
 		for _, paragraph := range splitProseParagraphs(reasoning) {
-			ui.Text(c, paragraph).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
-				TextColor(p.InkMuted)
+			ui.Text(paragraph).Style(
+				style.FontSize(TypeSmallSize),
+				style.LineHeight(TypeSmallLine),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		}
 	})
 }
@@ -253,25 +348,31 @@ func (a *App) writerBodyFontSize() float32 {
 
 // chatBody draws one reply. Plain prose takes the body's size and line height
 // with natural left alignment; structured replies keep the Markdown renderer.
-func (a *App) chatBody(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {
+func (a *App) chatBody(s *Session, message *models.ChatMessage) {
+	c := ui.Current()
 	text := message.Content()
 	streaming := message.ID == s.StreamingMessageID
 	// A reply that opens with a bold-only line is a chapter, not a paragraph.
 	// Set it as a head with its own rule so the prose below reads as a book.
 	title, rest := splitChatChapterTitle(text)
 	if title != "" {
-		ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-			ui.Text(c, title).Font(a.uiFontFamily()).FontSize(ChapterTitleSize).FontWeight(600).
-				LineHeight(ChapterTitleLine).TextColor(p.Ink)
-			writerSheetRule(c)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+			ui.Text(title).Style(
+				style.Font(a.uiFontFamily()),
+				style.FontSize(ChapterTitleSize),
+				style.FontWeight(600),
+				style.LineHeight(ChapterTitleLine),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			)
+			writerSheetRule()
 		})
 		text = rest
 	}
 	if !isPlainProse(text) {
 		if streaming {
-			markdown.Stream(c, text, &a.md)
+			markdown.Stream(text, !streaming, &a.md)
 		} else {
-			markdown.View(c, text, &a.md)
+			markdown.View(text, &a.md)
 		}
 		return
 	}
@@ -284,10 +385,14 @@ func (a *App) chatBody(c *ui.Context, s *Session, message *models.ChatMessage, p
 	}
 	bodySize := a.writerBodyFontSize()
 	bodyLine := a.writerProseLineHeight()
-	ui.Column(c).FillWidth().Gap(gap).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
 		for _, paragraph := range splitProseParagraphs(text) {
-			ui.Text(c, paragraph).Font(a.uiFontFamily()).FontSize(bodySize).
-				LineHeight(bodyLine).TextColor(p.Ink)
+			ui.Text(paragraph).Style(
+				style.Font(a.uiFontFamily()),
+				style.FontSize(bodySize),
+				style.LineHeight(bodyLine),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			)
 		}
 	})
 }
@@ -315,41 +420,41 @@ func replyMenuKey(messageID string) string { return "reply:" + messageID }
 
 // replyMenuButton renders the assistant turn overflow menu through the shared
 // moreMenuButton so only one overflow menu can be open across the writer.
-func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMessage) {
-	a.moreMenuButton(c, replyMenuKey(message.ID), "回复操作", func(m *popMenu) {
+func (a *App) replyMenuButton(s *Session, message *models.ChatMessage) {
+	a.moreMenuButton(replyMenuKey(message.ID), "回复操作", func(m *popMenu) {
 		if strings.TrimSpace(message.Content()) != "" {
-			if m.Item("复制") {
+			m.Item("复制", func() {
 				a.copyMessageText(message.Content())
-			}
-			if m.Item("追加到末尾") {
+			})
+			m.Item("追加到末尾", func() {
 				s.AppendToManuscript(a, *message)
-			}
+			})
 			if message.Role == models.RoleAssistant {
-				if m.Item("提取人物卡") {
+				m.Item("提取人物卡", func() {
 					a.ingestCharacterCard(s, *message)
-				}
+				})
 			}
 		}
-		if m.Item("回退到此") {
+		m.Item("回退到此", func() {
 			a.rollbackTo(s, message.ID)
-		}
+		})
 		if message.HasBranches() {
 			m.Separator()
-			if m.Item("清理历史版本") {
+			m.Item("清理历史版本", func() {
 				s.KeepOnlySelectedVariant(message.ID)
 				s.scheduleSave(a)
 				a.Toast("已清理历史版本")
-			}
+			})
 		}
 		m.Separator()
-		if m.Item("多选消息") {
+		m.Item("多选消息", func() {
 			a.beginChatSelection(s, message.ID)
-		}
+		})
 		label := "删除气泡"
 		if message.HasBranches() {
 			label = "删除当前版本"
 		}
-		if m.DangerItem(label) {
+		m.DangerItem(label, func() {
 			if message.HasBranches() {
 				s.DeleteSelectedVariant(a, message.ID)
 				a.Toast("已删除当前版本")
@@ -357,33 +462,54 @@ func (a *App) replyMenuButton(c *ui.Context, s *Session, message *models.ChatMes
 			}
 			s.DeleteMessage(a, message.ID)
 			a.Toast("已删除消息")
-		}
+		})
 	})
 }
 
-func (a *App) variantPicker(c *ui.Context, s *Session, message *models.ChatMessage, p palette) {
-	a.variantStep(c, iconChevronRight, 180, "上一版本", func() { s.SelectVariant(a, message.ID, -1) })
-	ui.Text(c, fmt.Sprintf("%d/%d", message.SelectedVariant+1, len(message.Variants))).
-		TextColor(p.InkTertiary).FontSize(TypeCaptionSize).FontFeatures("tnum")
-	a.variantStep(c, iconChevronRight, 0, "下一版本", func() { s.SelectVariant(a, message.ID, 1) })
+func (a *App) variantPicker(s *Session, message *models.ChatMessage) {
+	c := ui.Current()
+	a.variantStep(iconChevronRight, 180, "上一版本", func() { s.SelectVariant(a, message.ID, -1) })
+	ui.Textf("%d/%d", message.SelectedVariant+1, len(message.Variants)).Style(
+		style.FontSize(TypeCaptionSize),
+		style.FontFeatures("tnum"),
+		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+	)
+	a.variantStep(iconChevronRight, 0, "下一版本", func() { s.SelectVariant(a, message.ID, 1) })
 }
 
 // variantStep is one chevron of the version switcher. The arrows are drawn, not
 // typed: a ‹ and a › come from the text system and sit on a different optical
 // center from the icons beside them.
-func (a *App) variantStep(c *ui.Context, glyph *ui.SVG, rotation float32, label string, onClick func()) {
-	p := deskPalette(c.Theme())
-	button := clickableBase(c).Label(label).Tooltip(label).Size(20, 20).Center().Radius(RadiusTight).
-		Background(ui.Transparent).Border(0, ui.Transparent).Transition(motionHover)
-	color := p.InkTertiary
-	if button.Hovered() {
-		button.Background(p.Hover)
-		color = p.Ink
-	}
+func (a *App) variantStep(glyph *ui.SVG, rotation float32, label string, onClick func()) {
+	c := ui.Current()
+	button := clickableBase().Label(label).Tooltip(label).Group().Style(
+		style.Width(20),
+		style.Height(20),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Radius(RadiusTight),
+		style.Background(style.Transparent),
+		style.BorderWidth(0),
+		style.BorderColor(style.Transparent),
+		motionHover,
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}),
+	)
 	button.Children(func() {
-		ui.Icon(c, glyph).Size(12, 12).Rotate(rotation).TextColor(color)
+		ui.Icon(glyph).Style(
+			style.Width(12),
+			style.Height(12),
+			style.Rotate(rotation),
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Of(
+					style.TextColor(p.InkTertiary),
+					style.GroupHover(style.TextColor(p.Ink)),
+				)
+			}),
+		)
 	})
-	if button.Clicked() {
+	button.OnClick(func() {
 		onClick()
-	}
+	})
 }

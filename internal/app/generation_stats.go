@@ -6,9 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/llm"
+	"frthink/internal/kit"
 )
 
 // These are measurement windows, not interaction timings.
@@ -175,7 +177,18 @@ func (a *App) liveGenerationStats(s *Session) (generationStats, bool, bool) {
 // composerStatus is the capsule beside the send button. It reports the live
 // turn while one runs and the previous turn after it ends. With no numbers to
 // show it renders nothing, as the harness status lines do: quiet when healthy.
-func (a *App) composerStatus(c *ui.Context, s *Session, narrow bool) {
+func (a *App) composerStatus(s *Session, narrow bool) {
+	if s.Streaming {
+		ui.Dynamic(func() {
+			s.streamSignal().Get()
+			a.composerStatusBody(s, narrow)
+		})
+		return
+	}
+	a.composerStatusBody(s, narrow)
+}
+
+func (a *App) composerStatusBody(s *Session, narrow bool) {
 	stats, hasStats, live := a.liveGenerationStats(s)
 	if !hasStats {
 		return
@@ -187,14 +200,15 @@ func (a *App) composerStatus(c *ui.Context, s *Session, narrow bool) {
 	if live && a.agentMode {
 		label = "Agent · " + label
 	}
-	anchor := generationChip(c.Key("composer-stats-chip"), label, live).Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
-	if anchor.Clicked() {
+	anchor := generationChip(label, live).Key("composer-stats-chip").Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
+	anchor.OnClick(func() {
 		next := !a.chatStatsOpen
 		a.closeWriterPopovers()
 		a.chatStatsOpen = next
-	}
-	ui.PopoverBase(c, anchor, &a.chatStatsOpen, func(panel ui.Element) {
-		a.generationStatsPanel(c, stats, live, panel)
+		a.Invalidate()
+	})
+	kit.PopoverBase(anchor, &a.chatStatsOpen, func(panel ui.Element) {
+		a.generationStatsPanel(stats, live, panel)
 	})
 }
 
@@ -220,101 +234,147 @@ func generationCapsuleLabel(stats generationStats, live bool) string {
 
 // generationChip is a quiet readout, not a second button: no border and no
 // fill at rest, a field behind it on hover, and a tooltip that names the panel.
-func generationChip(c *ui.Context, label string, live bool) ui.Element {
-	t := c.Theme()
-	p := deskPalette(t)
-	button := clickableBase(c).Label("本轮生成状态").Height(24).Padding(0, Space2).
-		Radius(RadiusTight).Background(ui.Transparent).Border(0, ui.Transparent).
-		Transition(motionHover).Tooltip("本轮生成")
-	if button.Hovered() {
-		button.Background(p.Field)
-	}
+func generationChip(label string, live bool) ui.Element {
+	c := ui.Current()
+	button := clickableBase().Label("本轮生成状态").Style(
+		style.Height(24),
+		style.Padding(0, Space2),
+		style.Radius(RadiusTight),
+		style.Background(style.Transparent),
+		style.BorderWidth(0),
+		style.BorderColor(style.Transparent),
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Field))
+		}),
+		motionHover,
+	).Tooltip("本轮生成")
 	button.Children(func() {
-		color := p.InkTertiary
-		if live {
-			color = p.InkMuted
-		}
-		ui.Text(c, label).FontSize(TypeCaptionSize).TextColor(color).FontFeatures("tnum")
+		ui.Text(label).Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color {
+				if live {
+					return p.InkMuted
+				}
+				return p.InkTertiary
+			})),
+			style.FontFeatures("tnum"),
+		)
 	})
 	return button
 }
 
-func (a *App) generationStatsPanel(c *ui.Context, stats generationStats, live bool, panel ui.Element) {
-	p := deskPalette(c.Theme())
-	panel = stylePopover(c, panel, 252, Space3)
+func (a *App) generationStatsPanel(stats generationStats, live bool, panel ui.Element) {
+	c := ui.Current()
+	panel = stylePopover(panel, 252, Space3)
 	panel.Children(func() {
-		ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "本轮生成").FontSize(TypeSmallSize).FontWeight(600).Grow(1)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Text("本轮生成").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
 				if live {
-					ui.Text(c, "进行中").FontSize(TypeMicroSize).TextColor(p.Accent)
+					ui.Text("进行中").Style(
+						style.FontSize(TypeMicroSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+					)
 				} else if stats.Estimated {
-					ui.Text(c, "含估算").FontSize(TypeMicroSize).TextColor(p.InkTertiary)
+					ui.Text("含估算").Style(
+						style.FontSize(TypeMicroSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+					)
 				}
-				if iconButton(c, iconX, "收起").Clicked() {
+				iconButton(iconX, "收起").OnClick(func() {
 					a.chatStatsOpen = false
-				}
+					a.Invalidate()
+				})
 			})
-			ui.Column(c).FillWidth().Children(func() {
-				statLine(c, "模型", stats.Model)
-				statLine(c, "输出速度", rateLabel(stats.TPS))
-				statLine(c, "首字延迟", durationLabel(stats.TTFT))
-				statLine(c, "耗时", durationLabel(stats.Duration))
+			ui.Column().Style(style.Width(style.Fill)).Children(func() {
+				statLine("模型", stats.Model)
+				statLine("输出速度", rateLabel(stats.TPS))
+				statLine("首字延迟", durationLabel(stats.TTFT))
+				statLine("耗时", durationLabel(stats.Duration))
 			})
-			divider(c)
-			ui.Column(c).FillWidth().Children(func() {
-				statLine(c, "输出", tokenLabel(stats.CompletionTokens))
-				statLine(c, "输入", tokenLabel(stats.PromptTokens))
-				a.cacheBar(c, stats)
+			divider()
+			ui.Column().Style(style.Width(style.Fill)).Children(func() {
+				statLine("输出", tokenLabel(stats.CompletionTokens))
+				statLine("输入", tokenLabel(stats.PromptTokens))
+				a.cacheBar(stats)
 			})
-			a.contextBar(c, stats)
+			a.contextBar(stats)
 		})
 	})
 }
 
-func statLine(c *ui.Context, label, value string) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().Height(24).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(TypeMicroSize).TextColor(p.InkMuted).Grow(1)
+func statLine(label, value string) {
+	c := ui.Current()
+	ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
+		ui.Text(label).Style(
+			style.FontSize(TypeMicroSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.Grow(1),
+		)
 		if value == "" {
 			value = "—"
 		}
-		ui.Text(c, value).FontSize(TypeCaptionSize).TextColor(p.Ink).FontFeatures("tnum").MaxLines(1)
+		ui.Text(value).Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.FontFeatures("tnum"),
+			style.MaxLines(1),
+		)
 	})
 }
 
-func (a *App) cacheBar(c *ui.Context, stats generationStats) {
-	p := deskPalette(c.Theme())
+func (a *App) cacheBar(stats generationStats) {
+	c := ui.Current()
 	rate, ok := stats.CacheRate()
 	if !ok {
-		statLine(c, "缓存命中", "—")
+		statLine("缓存命中", "—")
 		return
 	}
-	ui.Column(c).FillWidth().Gap(Space1).Children(func() {
-		ui.Row(c).FillWidth().Height(24).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "缓存命中").FontSize(TypeMicroSize).TextColor(p.InkMuted).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d%%", int(rate*100+0.5))).FontSize(TypeCaptionSize).
-				TextColor(p.Ink).FontFeatures("tnum")
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
+			ui.Text("缓存命中").Style(
+				style.FontSize(TypeMicroSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.Grow(1),
+			)
+			ui.Textf("%d%%", int(rate*100+0.5)).Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.FontFeatures("tnum"),
+			)
 		})
 		hit := float32(rate * 100)
-		ui.Row(c).FillWidth().Height(4).Radius(RadiusPill).Background(p.Rule).Clip().Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Height(4),
+			style.Radius(RadiusPill),
+			style.Background(deskColor(c, func(p palette) style.Color { return p.Rule })),
+			style.Overflow(style.Clip),
+		).Children(func() {
 			if hit > 0 {
-				ui.Box(c).Grow(hit).FillHeight().Background(cacheHitColor(p))
+				ui.Box().Style(
+					style.Grow(hit),
+					style.Height(style.Fill),
+					style.Background(deskColor(c, cacheHitColor)),
+				)
 			}
 			if hit < 100 {
-				ui.Box(c).Grow(100 - hit).FillHeight()
+				ui.Box().Style(style.Grow(100-hit), style.Height(style.Fill))
 			}
 		})
-		ui.Text(c, fmt.Sprintf("命中 %s · 未命中 %s",
-			tokenLabel(stats.CacheReadTokens), tokenLabel(stats.PromptTokens-stats.CacheReadTokens))).
-			FontSize(TypeMicroSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+		ui.Textf("命中 %s · 未命中 %s",
+			tokenLabel(stats.CacheReadTokens), tokenLabel(stats.PromptTokens-stats.CacheReadTokens)).Style(
+			style.FontSize(TypeMicroSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			style.FontFeatures("tnum"),
+		)
 	})
 }
 
-func (a *App) contextBar(c *ui.Context, stats generationStats) {
-	p := deskPalette(c.Theme())
+func (a *App) contextBar(stats generationStats) {
+	c := ui.Current()
 	if stats.ContextBudget <= 0 {
-		statLine(c, "上下文", "—")
+		statLine("上下文", "—")
 		return
 	}
 	ratio := float64(stats.ContextTokens) / float64(stats.ContextBudget)
@@ -322,26 +382,50 @@ func (a *App) contextBar(c *ui.Context, stats generationStats) {
 		ratio = 1
 	}
 	percent := int(ratio*100 + 0.5)
-	fill, readout := p.ChartContext, p.Ink
-	if ratio >= 0.9 {
-		fill, readout = p.Warning, p.Warning
-	}
-	ui.Column(c).FillWidth().Gap(Space1).Children(func() {
-		ui.Row(c).FillWidth().Height(24).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "上下文占用").FontSize(TypeMicroSize).TextColor(p.InkMuted).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d%%", percent)).FontSize(TypeCaptionSize).
-				TextColor(readout).FontFeatures("tnum")
+	fill := deskColor(c, func(p palette) style.Color {
+		if ratio >= 0.9 {
+			return p.Warning
+		}
+		return p.ChartContext
+	})
+	readout := deskColor(c, func(p palette) style.Color {
+		if ratio >= 0.9 {
+			return p.Warning
+		}
+		return p.Ink
+	})
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
+			ui.Text("上下文占用").Style(
+				style.FontSize(TypeMicroSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.Grow(1),
+			)
+			ui.Textf("%d%%", percent).Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(readout),
+				style.FontFeatures("tnum"),
+			)
 		})
-		ui.Row(c).FillWidth().Height(4).Radius(RadiusPill).Background(p.Rule).Clip().Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Height(4),
+			style.Radius(RadiusPill),
+			style.Background(deskColor(c, func(p palette) style.Color { return p.Rule })),
+			style.Overflow(style.Clip),
+		).Children(func() {
 			if percent > 0 {
-				ui.Box(c).Grow(float32(percent)).FillHeight().Background(fill)
+				ui.Box().Style(style.Grow(float32(percent)), style.Height(style.Fill), style.Background(fill))
 			}
 			if percent < 100 {
-				ui.Box(c).Grow(float32(100 - percent)).FillHeight()
+				ui.Box().Style(style.Grow(float32(100-percent)), style.Height(style.Fill))
 			}
 		})
-		ui.Text(c, fmt.Sprintf("%s / %s token", formatTokens(stats.ContextTokens), formatTokens(stats.ContextBudget))).
-			FontSize(TypeMicroSize).TextColor(p.InkTertiary).FontFeatures("tnum")
+		ui.Textf("%s / %s token", formatTokens(stats.ContextTokens), formatTokens(stats.ContextBudget)).Style(
+			style.FontSize(TypeMicroSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			style.FontFeatures("tnum"),
+		)
 	})
 }
 

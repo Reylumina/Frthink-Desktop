@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
@@ -33,44 +34,91 @@ type TitleBarOptions struct {
 
 // WindowTitleBar renders the shared title bar: a draggable brand row with a
 // product mark on the left and evenly centered window controls on the right.
-func WindowTitleBar(c *ui.Context, opt TitleBarOptions) {
-	p := design.For(c.Theme())
+func WindowTitleBar(opt TitleBarOptions) {
+	c := ui.Current()
 	font := opt.Font
 	if font == "" {
 		font = design.FontFamily
 	}
-	ui.Row(c).FillWidth().Height(WindowTitleBarHeight).
-		Padding(0, design.Space2, 0, design.Space4).DragWindow().
-		AlignItems(ui.Center).Gap(design.Space2).Children(func() {
-		titleBarMark(c, p, opt.Icon, opt.Mark)
-		ui.Text(c, opt.Title).Font(font).FontSize(design.TypeSmallSize).
-			FontWeight(600).TextColor(p.Ink)
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Height(WindowTitleBarHeight),
+		s.Padding(0, design.Space2, 0, design.Space4),
+		s.Align(s.Center),
+		s.Gap(design.Space2),
+	).DragWindow().Children(func() {
+		titleBarMark(c, opt.Icon, opt.Mark)
+		ui.Text(opt.Title).Style(
+			s.Font(font),
+			s.FontSize(design.TypeSmallSize),
+			s.FontWeight(600),
+			paletteStyle(c, func(p design.Palette) s.Attr {
+				return s.TextColor(p.Ink)
+			}),
+		)
 		if opt.Subtitle != "" {
-			ui.Text(c, "·").FontSize(design.TypeCaptionSize).TextColor(p.InkTertiary)
-			ui.Text(c, opt.Subtitle).Font(font).FontSize(design.TypeCaptionSize).
-				TextColor(p.InkMuted).MaxLines(1)
+			ui.Text("·").Style(
+				s.FontSize(design.TypeCaptionSize),
+				paletteStyle(c, func(p design.Palette) s.Attr {
+					return s.TextColor(p.InkTertiary)
+				}),
+			)
+			ui.Text(opt.Subtitle).Style(
+				s.Font(font),
+				s.FontSize(design.TypeCaptionSize),
+				s.MaxLines(1),
+				paletteStyle(c, func(p design.Palette) s.Attr {
+					return s.TextColor(p.InkMuted)
+				}),
+			)
 		}
-		ui.Spacer(c).Grow(1)
+		ui.Spacer().Style(s.Grow(1))
 		if opt.OnMinimize != nil || opt.OnToggleMaximize != nil || opt.OnClose != nil {
-			titleBarControls(c, p, opt)
+			titleBarControls(c, opt)
 		}
 	})
 }
 
-func titleBarMark(c *ui.Context, p design.Palette, icon ui.ImageSource, mark string) {
+func titleBarMark(c *ui.Context, icon ui.ImageSource, mark string) {
 	if icon != nil {
-		ui.Box(c).Size(20, 20).Radius(design.RadiusMark).
-			Border(1, p.Rule.Alpha(0.75)).Padding(1, 1).Children(func() {
-			ui.Image(c, icon).Size(18, 18).Fit(ui.Cover).Radius(design.RadiusMark)
+		ui.Box().Style(
+			s.Width(20),
+			s.Height(20),
+			s.Radius(design.RadiusMark),
+			s.BorderWidth(1),
+			s.Padding(1, 1),
+			paletteStyle(c, func(p design.Palette) s.Attr {
+				return s.BorderColor(p.Rule.Alpha(0.75))
+			}),
+		).Children(func() {
+			ui.Image(func() ui.ImageSource { return icon }).Fit(ui.Cover).Style(
+				s.Width(18),
+				s.Height(18),
+				s.Radius(design.RadiusMark),
+			)
 		})
 		return
 	}
 	if mark == "" {
 		return
 	}
-	ui.Box(c).Size(18, 18).Radius(design.RadiusMark).Background(p.Accent).
-		Center().Children(func() {
-		ui.Text(c, mark).FontSize(design.TypeCaptionSize).FontWeight(700).TextColor(p.OnAccent)
+	ui.Box().Style(
+		s.Width(18),
+		s.Height(18),
+		s.Radius(design.RadiusMark),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		paletteStyle(c, func(p design.Palette) s.Attr {
+			return s.Background(p.Accent)
+		}),
+	).Children(func() {
+		ui.Text(mark).Style(
+			s.FontSize(design.TypeCaptionSize),
+			s.FontWeight(700),
+			paletteStyle(c, func(p design.Palette) s.Attr {
+				return s.TextColor(p.OnAccent)
+			}),
+		)
 	})
 }
 
@@ -83,10 +131,10 @@ const (
 	titleControlClose
 )
 
-func titleBarControls(c *ui.Context, p design.Palette, opt TitleBarOptions) {
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(titleButtonGap).Children(func() {
+func titleBarControls(c *ui.Context, opt TitleBarOptions) {
+	ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(titleButtonGap)).Children(func() {
 		if opt.OnMinimize != nil {
-			titleControlButton(c, p, "最小化", titleControlMinimize, false, opt.OnMinimize)
+			titleControlButton(c, "最小化", titleControlMinimize, false, opt.OnMinimize)
 		}
 		if opt.OnToggleMaximize != nil {
 			shape := titleControlMaximize
@@ -95,55 +143,79 @@ func titleBarControls(c *ui.Context, p design.Palette, opt TitleBarOptions) {
 				shape = titleControlRestore
 				label = "还原"
 			}
-			titleControlButton(c, p, label, shape, true, opt.OnToggleMaximize)
+			titleControlButton(c, label, shape, true, opt.OnToggleMaximize)
 		}
 		if opt.OnClose != nil {
-			titleControlButton(c, p, "关闭", titleControlClose, false, opt.OnClose)
+			titleControlButton(c, "关闭", titleControlClose, false, opt.OnClose)
 		}
 	})
 }
 
-func titleControlButton(c *ui.Context, p design.Palette, label string, shape titleControlShape, snap bool, onActivate func()) {
-	button := ui.Box(c).Label(label).Role(ui.RoleButton).Size(titleButtonWidth, titleButtonHeight).
-		Center().Cursor(ui.CursorPointer).Radius(design.RadiusTight).Background(ui.Transparent).
-		Transition(MotionPress).Tooltip(label)
+func titleControlButton(
+	c *ui.Context,
+	label string,
+	shape titleControlShape,
+	snap bool,
+	onActivate func(),
+) {
+	hovered := ui.NewSignal(false)
+	button := ui.Box().Label(label).Role(ui.RoleButton).Style(
+		s.Width(titleButtonWidth),
+		s.Height(titleButtonHeight),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Cursor(s.CursorPointer),
+		s.Radius(design.RadiusTight),
+		s.Background(s.Transparent),
+		paletteStyle(c, func(p design.Palette) s.Attr {
+			hoverBackground := p.Hover
+			pressedBackground := p.Pressed
+			if shape == titleControlClose {
+				hoverBackground = p.Danger
+				pressedBackground = p.Danger.MixOklab(p.Ink, 0.12)
+			}
+			return s.Of(
+				s.Hover(s.Background(hoverBackground)),
+				s.Pressed(
+					s.Background(pressedBackground),
+					s.Scale(0.94),
+				),
+			)
+		}),
+		MotionPress,
+	).Tooltip(label)
 	if snap {
 		button = button.MaximizeButton()
 	}
-	if shape == titleControlClose {
-		if button.Hovered() {
-			button.Background(p.Danger)
-		}
-		if button.Pressed() {
-			button.Background(p.Danger.MixOklab(p.Ink, 0.12))
-		}
-	} else {
-		if button.Hovered() {
-			button.Background(p.Hover)
-		}
-		if button.Pressed() {
-			button.Background(p.Pressed)
-		}
-	}
-	color := p.InkMuted
-	if button.Hovered() {
-		color = p.Ink
-	}
-	if shape == titleControlClose && button.Hovered() {
-		color = p.OnAccent
-	}
-	if button.Pressed() {
-		button.Scale(0.94, 0.94)
-	}
+	button.OnHover(func(in bool) {
+		hovered.Set(in)
+	})
+	button.OnClick(func() {
+		onActivate()
+	})
 	button.DrawOver(func(painter *ui.Painter, box ui.Rect) {
+		p := design.For(painter.Theme())
+		color := titleGlyphColor(p, shape, hovered.Peek())
 		paintTitleControl(painter, box, shape, color)
 	})
-	if button.Clicked() {
-		onActivate()
-	}
+	ui.Effect(func() {
+		c.Theme()
+		hovered.Get()
+		button.Repaint()
+	})
 }
 
-func paintTitleControl(painter *ui.Painter, box ui.Rect, shape titleControlShape, color ui.Color) {
+func titleGlyphColor(p design.Palette, shape titleControlShape, hovered bool) s.Color {
+	if !hovered {
+		return p.InkMuted
+	}
+	if shape == titleControlClose {
+		return p.OnAccent
+	}
+	return p.Ink
+}
+
+func paintTitleControl(painter *ui.Painter, box ui.Rect, shape titleControlShape, color s.Color) {
 	cx, cy := box.X+box.W/2, box.Y+box.H/2
 	half := titleGlyphSize / 2
 	capRadius := titleGlyphStroke / 2
@@ -153,16 +225,27 @@ func paintTitleControl(painter *ui.Painter, box ui.Rect, shape titleControlShape
 		path.MoveTo(cx-half+capRadius, cy).LineTo(cx+half-capRadius, cy)
 		painter.StrokePath(&path, titleGlyphStroke, color)
 	case titleControlMaximize:
-		painter.Stroke(ui.Rect{X: cx - half, Y: cy - half, W: titleGlyphSize, H: titleGlyphSize},
-			color, 1.8, titleGlyphStroke)
+		painter.Border(
+			ui.Rect{
+				X: cx - half, Y: cy - half,
+				W: titleGlyphSize, H: titleGlyphSize,
+			},
+			color,
+			titleGlyphStroke,
+			1.8,
+		)
 	case titleControlRestore:
 		var back ui.Path
 		back.MoveTo(cx-2.4, cy-half+capRadius).LineTo(cx+half-capRadius, cy-half+capRadius).
 			LineTo(cx+half-0.5, cy+2.4)
 		back.Join(ui.MiterJoin)
 		painter.StrokePath(&back, titleGlyphStroke, color)
-		painter.Stroke(ui.Rect{X: cx - half, Y: cy - 2.4, W: 7.4, H: 7.4},
-			color, 1.8, titleGlyphStroke)
+		painter.Border(
+			ui.Rect{X: cx - half, Y: cy - 2.4, W: 7.4, H: 7.4},
+			color,
+			titleGlyphStroke,
+			1.8,
+		)
 	case titleControlClose:
 		var path ui.Path
 		path.MoveTo(cx-half+capRadius, cy-half+capRadius).

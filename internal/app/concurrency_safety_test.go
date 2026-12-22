@@ -107,7 +107,7 @@ func TestCloseProjectAndResetTransientClearAsyncFlagsAndModals(t *testing.T) {
 	a.rulesTask.cancel = func() { rulesCancelled.Store(true) }
 	a.ingestTask.running.Store(true)
 	a.ingestTask.cancel = func() { ingestCancelled.Store(true) }
-	a.confirmOpen = true
+	a.confirmOpen.Set(true)
 	a.confirmAccept = func() {}
 
 	a.CloseProject()
@@ -118,8 +118,8 @@ func TestCloseProjectAndResetTransientClearAsyncFlagsAndModals(t *testing.T) {
 	if !rulesCancelled.Load() || !ingestCancelled.Load() {
 		t.Fatalf("cancel funcs not called: rules=%v ingest=%v", rulesCancelled.Load(), ingestCancelled.Load())
 	}
-	if a.confirmOpen || a.confirmAccept != nil {
-		t.Fatalf("stale confirm dialog not cleared: open=%v accept=%v", a.confirmOpen, a.confirmAccept != nil)
+	if a.confirmOpen.Peek() || a.confirmAccept != nil {
+		t.Fatalf("stale confirm dialog not cleared: open=%v accept=%v", a.confirmOpen.Peek(), a.confirmAccept != nil)
 	}
 }
 
@@ -194,11 +194,11 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 		Remote:      &models.BodyConflictBranch{Version: 2, Text: "远端片段"},
 	}
 	a.promptBodyConflictResolution(projectID, recovery)
-	if !a.confirmOpen || a.confirmAccept == nil {
+	if !a.confirmOpen.Peek() || a.confirmAccept == nil {
 		t.Fatal("expected confirmation dialog to open")
 	}
 	accept := a.confirmAccept
-	a.confirmOpen = false
+	a.confirmOpen.Set(false)
 	a.confirmAccept = nil
 	accept()
 
@@ -215,7 +215,7 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 
 	// Also verify promptBodyConflictResolution does not clobber an already-open confirm dialog.
 	existingCalled := false
-	a.confirmOpen = true
+	a.confirmOpen.Set(true)
 	a.confirmTitle = "已有弹窗"
 	a.confirmAccept = func() { existingCalled = true }
 	a.promptBodyConflictResolution(projectID, recovery)
@@ -237,7 +237,7 @@ func TestWindowShortcutsIgnoredWhenModalOpen(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 
-	a.confirmOpen = true
+	a.confirmOpen.Set(true)
 	a.confirmTitle = "确认"
 	tt.Frame()
 

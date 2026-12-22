@@ -4,64 +4,98 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/kit"
 )
 
 // promptReviewPage shows the exact messages stored before each request.
 // prompt_review.go renders the prompt inspection page for the last request snapshot.
-func (a *App) promptReviewPage(c *ui.Context, id string) {
+func (a *App) promptReviewPage(id string) {
+	c := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开提示词…").TextColor(deskPalette(c.Theme()).InkMuted)
+		ui.Column().Style(centerFillStyle).Children(func() {
+			ui.Text("正在打开提示词…").Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		return
 	}
-	p := deskPalette(c.Theme())
 	snapshots := s.Payload.RequestSnapshots
 	a.clampPromptIndex(len(snapshots))
 
-	ui.Column(c).Fill().Children(func() {
+	ui.Column().Style(fillAreaStyle).Children(func() {
 		// The masthead sits on the paper and in the content band, like every other desk
 		// page; the old full-width white band made this the only page whose header had a
 		// different material from its body.
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Column(c).Width(a.contentWidth(c)).AlignSelf(ui.Center).Padding(Space6, 0, Space4, 0).Children(func() {
-				a.masthead(c, "提示词回看", fmt.Sprintf("%d 次请求", len(snapshots)), func() {
-					if secondaryButton(c, "返回创作").Clicked() {
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(
+				style.Width(a.contentWidth()),
+				style.AlignSelf(style.Center),
+				style.Padding(Space6, 0, Space4, 0),
+			).Children(func() {
+				a.masthead("提示词回看", fmt.Sprintf("%d 次请求", len(snapshots)), func() {
+					secondaryButton("返回创作").OnClick(func() {
 						a.goBack("/write/" + id)
-					}
+					})
 				})
 			})
 		})
-		divider(c)
+		divider()
 		if len(snapshots) == 0 {
-			ui.Column(c).Grow(1).Center().Gap(Space3).Children(func() {
-				ui.Box(c).Size(48, 48).Radius(RadiusPill).Background(p.Sheet).
-					Border(1, p.Rule).Center().Children(func() {
-					ui.Icon(c, iconBook).Size(20, 20).TextColor(p.Accent)
+			ui.Column().Style(
+				style.Grow(1),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Gap(Space3),
+			).Children(func() {
+				ui.Box().Style(
+					style.Width(48),
+					style.Height(48),
+					style.Radius(RadiusPill),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					deskStyle(c, func(p palette) style.Attr {
+						return style.Of(
+							style.Background(p.Sheet),
+							style.BorderWidth(1),
+							style.BorderColor(p.Rule),
+						)
+					}),
+				).Children(func() {
+					ui.Icon(iconBook).Style(
+						style.Width(20),
+						style.Height(20),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+					)
 				})
-				ui.Text(c, "还没有请求记录").FontSize(TypeHeadingSize).FontWeight(600)
-				ui.Text(c, "发送对话后保存完整提示词。").
-					TextColor(p.InkMuted).FontSize(TypeCaptionSize)
+				ui.Text("还没有请求记录").Style(style.FontSize(TypeHeadingSize), style.FontWeight(600))
+				ui.Text("发送对话后保存完整提示词。").Style(
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.FontSize(TypeCaptionSize),
+				)
 			})
 			return
 		}
-		band := ui.Column(c).Grow(1).Width(a.contentWidth(c)).AlignSelf(ui.Center).Padding(Space5, 0, Space5, 0)
-		if isNarrow(c) {
+		band := ui.Column().Style(
+			style.Grow(1),
+			style.Width(a.contentWidth()),
+			style.AlignSelf(style.Center),
+			style.Padding(Space5, 0, Space5, 0),
+		)
+		if isNarrow() {
 			band.Children(func() {
-				a.promptList(c, snapshots, true)
-				a.promptDetail(c, snapshots[a.selectedPrompt], true)
+				a.promptList(snapshots, true)
+				a.promptDetail(snapshots[a.selectedPrompt], true)
 			})
 			return
 		}
 		band.Children(func() {
-			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-				a.promptList(c, snapshots, false)
-				a.promptDetail(c, snapshots[a.selectedPrompt], false)
+			ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
+				a.promptList(snapshots, false)
+				a.promptDetail(snapshots[a.selectedPrompt], false)
 			})
 		})
 	})
@@ -76,46 +110,43 @@ func (a *App) clampPromptIndex(length int) {
 // promptList is the request index. Each row carries the time, the model and how
 // much of the input budget it used, because those three decide which request an
 // author wants to open.
-func (a *App) promptList(c *ui.Context, snapshots []models.RequestSnapshot, compact bool) {
-	p := deskPalette(c.Theme())
-	column := kit.ApplySurfaceBevel(
-		ui.Column(c).Gap(Space3).Background(p.Sheet).Padding(Space4).Radius(RadiusSheet).Clip(),
-		p,
+func (a *App) promptList(snapshots []models.RequestSnapshot, compact bool) {
+	c := ui.Current()
+	column := ui.Column().Style(
+		style.Gap(Space3),
+		style.Padding(Space4),
+		style.Radius(RadiusSheet),
+		style.Overflow(style.Clip),
+		deskCardStyle(c),
 	)
-	column = kit.ElevateCard(column, p, c.Theme().Dark)
 	if compact {
-		column.FillWidth().Height(150)
+		column.Style(style.Width(style.Fill), style.Height(150))
 	} else {
-		column.Width(280).FillHeight()
+		column.Style(style.Width(280), style.Height(style.Fill))
 	}
 	column.Children(func() {
-		sectionLabel(c, "请求")
-		a.promptSnapshots.Selected = nil
-		a.promptSnapshots.Key = func(i int) any { return snapshots[i].ID }
-		a.promptSnapshots.Label = func(i int) string {
-			return snapshots[i].CreatedAt.Format("01-02 15:04") + " " + snapshots[i].ModelID
-		}
-		list := ui.List(c, &a.promptSnapshots, len(snapshots), func(i int) {
-			snap := snapshots[i]
-			row := libraryRow(c, libraryEntry{
+		sectionLabel("请求")
+		ui.List(snapshots, func(snap models.RequestSnapshot) string { return snap.ID }, func(snap models.RequestSnapshot, r ui.ListRow) {
+			index := r.Index()
+			row := libraryRow(libraryEntry{
 				Label:    snap.CreatedAt.Format("01-02 15:04") + " " + snap.ModelID,
 				Title:    snap.CreatedAt.Format("01-02 15:04"),
 				Detail:   fmt.Sprintf("%s · 约 %d / %d token", snap.ModelID, snap.EstimatedInputTokens, snap.InputBudgetTokens),
-				Selected: i == a.selectedPrompt,
+				Selected: index == a.selectedPrompt,
 			})
-			if row.Clicked() {
-				a.selectedPrompt = i
-			}
-		}).Scrollbars(false).Grow(1)
-		if list.Changed() {
-			a.clampPromptIndex(len(snapshots))
-		}
+			row.OnClick(func() {
+				a.selectedPrompt = index
+				a.Invalidate()
+			})
+		}).RowLabel(func(snap models.RequestSnapshot) string {
+			return snap.CreatedAt.Format("01-02 15:04") + " " + snap.ModelID
+		}).Scrollbars(false).Style(style.Grow(1))
 	})
 }
 
-func (a *App) promptDetail(c *ui.Context, snap models.RequestSnapshot, narrow bool) {
-	p := deskPalette(c.Theme())
-	width := a.contentWidth(c)
+func (a *App) promptDetail(snap models.RequestSnapshot, narrow bool) {
+	c := ui.Current()
+	width := a.contentWidth()
 	if !narrow {
 		// The list keeps its 280 DIP index and one gutter; the detail takes the rest of
 		// the band and stops at a readable measure.
@@ -127,66 +158,101 @@ func (a *App) promptDetail(c *ui.Context, snap models.RequestSnapshot, narrow bo
 	if width > 820 {
 		width = 820
 	}
-	ui.Column(c).Width(width).Grow(1).MinHeight(0).Padding(Space5).Gap(Space2).Children(func() {
-		ui.Text(c, snap.ModelID).FontSize(TypeHeadingSize).FontWeight(600)
-		ui.Text(c, fmt.Sprintf("创建于 %s · 上下文窗口 %d token · 输出预留 %d token",
-			snap.CreatedAt.Format("2006-01-02 15:04"), snap.ModelContextWindowTokens, snap.OutputReserveTokens)).
-			TextColor(p.InkMuted).FontSize(TypeCaptionSize).FontFeatures("tnum")
+	ui.Column().Style(
+		style.Width(width),
+		style.Grow(1),
+		style.MinHeight(0),
+		style.Padding(Space5),
+		style.Gap(Space2),
+	).Children(func() {
+		ui.Text(snap.ModelID).Style(style.FontSize(TypeHeadingSize), style.FontWeight(600))
+		ui.Textf("创建于 %s · 上下文窗口 %d token · 输出预留 %d token",
+			snap.CreatedAt.Format("2006-01-02 15:04"), snap.ModelContextWindowTokens, snap.OutputReserveTokens).Style(
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.FontSize(TypeCaptionSize),
+			style.FontFeatures("tnum"),
+		)
 		if len(snap.SourceIDs) > 0 {
 			sources := make([]string, 0, len(snap.SourceIDs))
 			for _, source := range snap.SourceIDs {
 				sources = append(sources, promptSourceLabel(source))
 			}
-			ui.Text(c, "来源："+strings.Join(sources, " · ")).TextColor(p.InkMuted).FontSize(TypeCaptionSize)
+			ui.Text("来源："+strings.Join(sources, " · ")).Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.FontSize(TypeCaptionSize),
+			)
 		}
 		if snap.OmittedHistoryMessages > 0 {
-			ui.Text(c, fmt.Sprintf("为了放进上下文，省略了 %d 条历史消息", snap.OmittedHistoryMessages)).
-				TextColor(p.Warning).FontSize(TypeCaptionSize)
+			ui.Textf("为了放进上下文，省略了 %d 条历史消息", snap.OmittedHistoryMessages).Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
+				style.FontSize(TypeCaptionSize),
+			)
 		}
-		ui.Row(c).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			if textAction(c, "删除这条").Clicked() {
+		ui.Row().Style(style.Gap(Space3), style.Align(style.Center)).Children(func() {
+			textAction("删除这条").OnClick(func() {
 				if s := a.session; s != nil {
 					s.deleteRequestSnapshots(a, []string{snap.ID})
 					a.Toast("已删除这条记录")
+					a.Invalidate()
 				}
-			}
-			if textAction(c, "清空记录").Clicked() {
+			})
+			textAction("清空记录").OnClick(func() {
 				if s := a.session; s != nil {
 					a.askConfirm("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
 						s.clearRequestSnapshots(a)
 						a.selectedPrompt = 0
 						a.Toast("已清空请求记录")
+						a.Invalidate()
 					})
 				}
-			}
+			})
 		})
-		divider(c)
+		divider()
 		if len(snap.Messages) == 0 {
 			return
 		}
-		if a.promptMessagesFor != snap.ID {
-			a.promptMessages = ui.ListState{}
-			a.promptMessagesFor = snap.ID
+		messages := make([]promptMessageItem, len(snap.Messages))
+		for i, message := range snap.Messages {
+			messages[i] = promptMessageItem{snapID: snap.ID, index: i, message: message}
 		}
-		a.promptMessages.Key = func(i int) any {
-			return promptMessageKey{snapID: snap.ID, index: i}
-		}
-		a.promptMessages.Label = func(i int) string {
-			return fmt.Sprintf("%d · %s", i+1, promptRoleLabel(snap.Messages[i].Role))
-		}
-		ui.List(c, &a.promptMessages, len(snap.Messages), func(i int) {
-			message := snap.Messages[i]
+		ui.List(messages, func(item promptMessageItem) promptMessageKey {
+			return promptMessageKey{snapID: item.snapID, index: item.index}
+		}, func(item promptMessageItem, _ ui.ListRow) {
+			i := item.index
+			message := item.message
 			role := promptRoleLabel(message.Role)
-			ui.Row(c).FillWidth().Padding(0, 0, Space2, 0).Children(func() {
-				ui.Column(c).FillWidth().Padding(Space3, Space3).Gap(Space2).Radius(RadiusControl).Background(p.Sheet).
-					Border(1, p.Rule).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d · %s", i+1, role)).TextColor(p.InkMuted).
-						FontSize(TypeCaptionSize).FontWeight(600)
-					ui.Text(c, message.Content).FontSize(TypeSmallSize).LineHeight(TypeSmallLine)
+			ui.Row().Style(style.Width(style.Fill), style.Padding(0, 0, Space2, 0)).Children(func() {
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(Space3, Space3),
+					style.Gap(Space2),
+					style.Radius(RadiusControl),
+					deskStyle(c, func(p palette) style.Attr {
+						return style.Of(
+							style.Background(p.Sheet),
+							style.BorderWidth(1),
+							style.BorderColor(p.Rule),
+						)
+					}),
+				).Children(func() {
+					ui.Textf("%d · %s", i+1, role).Style(
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.FontSize(TypeCaptionSize),
+						style.FontWeight(600),
+					)
+					ui.Text(message.Content).Style(style.FontSize(TypeSmallSize), style.LineHeight(TypeSmallLine))
 				})
 			})
-		}).Scrollbars(false).Grow(1).MinHeight(0)
+		}).RowLabel(func(item promptMessageItem) string {
+			return fmt.Sprintf("%d · %s", item.index+1, promptRoleLabel(item.message.Role))
+		}).Scrollbars(false).Style(style.Grow(1), style.MinHeight(0))
 	})
+}
+
+type promptMessageItem struct {
+	snapID  string
+	index   int
+	message models.LLMMessage
 }
 
 type promptMessageKey struct {

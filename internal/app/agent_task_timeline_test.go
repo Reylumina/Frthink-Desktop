@@ -25,6 +25,7 @@ func TestAgentTaskTimelineExpands(t *testing.T) {
 	}
 	a.session.recordAgentTaskEvent("running", "准备上下文")
 	a.session.recordAgentTaskEvent("running", "正文撰写")
+	a.Invalidate()
 	tt.Frame()
 
 	if tt.HasText("准备上下文") {

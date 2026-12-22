@@ -5,17 +5,17 @@ import (
 	"math"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // compositeOver draws a translucent ink over an opaque background, which is what the
 // cover caption actually does.
-func compositeOver(ink, background ui.Color) ui.Color {
+func compositeOver(ink, background s.Color) s.Color {
 	alpha := float64(ink.A) / 255
 	mix := func(foreground, behind uint8) uint8 {
 		return uint8(math.Round(alpha*float64(foreground) + (1-alpha)*float64(behind)))
 	}
-	return ui.RGB(mix(ink.R, background.R), mix(ink.G, background.G), mix(ink.B, background.B))
+	return s.RGB(mix(ink.R, background.R), mix(ink.G, background.G), mix(ink.B, background.B))
 }
 
 // The reader's dark page is chosen per book rather than by the theme, so its ink is
@@ -33,7 +33,7 @@ func TestReaderDarkPageInkStaysReadable(t *testing.T) {
 func TestReaderDarkPageChromeTokensStayReadable(t *testing.T) {
 	for _, name := range ThemeNames() {
 		p := PaletteFor(name, true)
-		for label, color := range map[string]ui.Color{
+		for label, color := range map[string]s.Color{
 			"InkMuted":    p.InkMuted,
 			"InkTertiary": p.InkTertiary,
 		} {
@@ -54,7 +54,7 @@ func TestCoverStyleInkIsReadableInEveryTheme(t *testing.T) {
 			for index := range 8 {
 				seed := "book-" + hex.EncodeToString([]byte{byte(index)})
 				top, bottom, ink, _ := CoverStyle(p, CoverHue(seed, nil))
-				for _, stop := range []ui.Color{top, bottom} {
+				for _, stop := range []s.Color{top, bottom} {
 					if got := contrast(ink, stop); got < 4.5 {
 						t.Errorf("%s dark=%v seed %d: title ink is %.2f:1", name, dark, index, got)
 					}

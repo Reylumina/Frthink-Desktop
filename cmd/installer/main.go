@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -112,12 +112,12 @@ func showWizard(wizard *installer.Installer) {
 			wizard.Icon = icon
 		}
 		if err := win.SetIcon(assets.IconPNG); err != nil {
-			log.Print(err)
+			slog.Warn("set window icon", "err", err)
 		}
 		win.OnClose(func(*mygo.CloseEvent) { mygo.App.Quit() })
 	})
 	if err := mygo.App.Run(); err != nil {
-		log.Println(err)
+		slog.Error("run installer", "err", err)
 	}
 }
 

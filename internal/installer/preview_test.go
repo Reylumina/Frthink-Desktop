@@ -18,6 +18,7 @@ func TestWizardOpensTheFolderPicker(t *testing.T) {
 	in := newTestWizard(newFakeHost())
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	if err := tt.Click("浏览…"); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +54,7 @@ func TestSetupPreview(t *testing.T) {
 	}
 	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-welcome.png")
 
@@ -63,6 +65,7 @@ func TestSetupPreview(t *testing.T) {
 	in.Status = StatusRunning
 	in.Progress = 0.35
 	in.Phase = 1
+	in.bump()
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-running.png")
@@ -70,6 +73,7 @@ func TestSetupPreview(t *testing.T) {
 	in.Status = StatusDone
 	in.Progress = 1
 	in.Phase = 4
+	in.bump()
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-done.png")

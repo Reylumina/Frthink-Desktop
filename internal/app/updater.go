@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -731,6 +732,8 @@ func (a *App) runUpdateCheck(silent bool) {
 		if !silent {
 			a.update.stage = updateStageUnsupported
 			a.update.errText = ""
+			a.invalidateSidebar()
+			a.Invalidate()
 		}
 		return
 	}
@@ -743,6 +746,8 @@ func (a *App) runUpdateCheck(silent bool) {
 	a.update.errText = ""
 	a.update.available = nil
 	backend.SetMirror(a.settings.UpdateMirror)
+	a.invalidateSidebar()
+	a.Invalidate()
 
 	go func() {
 		candidate, err := backend.Check(ctx)
@@ -754,20 +759,28 @@ func (a *App) runUpdateCheck(silent bool) {
 			cancel()
 			if errors.Is(err, errNoUpdatePublished) || (err == nil && candidate == nil) {
 				a.update.stage = updateStageUpToDate
+				a.invalidateSidebar()
+				a.Invalidate()
 				return
 			}
 			if err != nil {
 				if silent {
 					a.update.stage = updateStageIdle
 					a.update.errText = ""
+					a.invalidateSidebar()
+					a.Invalidate()
 					return
 				}
 				a.update.stage = updateStageError
 				a.update.errText = err.Error()
+				a.invalidateSidebar()
+				a.Invalidate()
 				return
 			}
 			a.update.stage = updateStageAvailable
 			a.update.available = candidate
+			a.invalidateSidebar()
+			a.Invalidate()
 		})
 	}()
 }
@@ -786,6 +799,8 @@ func (a *App) startUpdateInstall() {
 	a.update.downloaded = 0
 	a.update.total = 0
 	a.update.errText = ""
+	a.invalidateSidebar()
+	a.Invalidate()
 
 	go func() {
 		err := candidate.install(ctx, func(downloaded, total int64) {
@@ -795,6 +810,7 @@ func (a *App) startUpdateInstall() {
 				}
 				a.update.downloaded = downloaded
 				a.update.total = total
+				a.Invalidate()
 			})
 		})
 		a.Update(func() {
@@ -806,78 +822,100 @@ func (a *App) startUpdateInstall() {
 			if err != nil {
 				a.update.stage = updateStageError
 				a.update.errText = err.Error()
+				a.invalidateSidebar()
+				a.Invalidate()
 				return
 			}
 			a.update.stage = updateStageReady
+			a.invalidateSidebar()
+			a.Invalidate()
 		})
 	}()
 }
 
-func (a *App) settingsUpdateCard(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	moduleCard(c, moduleHead{Title: "软件更新"}, func() {
-		settingsValueRow(c, "当前版本", "v"+version.Version)
+func (a *App) settingsUpdateCard() {
+	c := ui.Current()
+	moduleCard(moduleHead{Title: "软件更新"}, func() {
+		settingsValueRow("当前版本", "v"+version.Version)
 		autoCheck := !a.settings.DisableAutoUpdateCheck
-		if compactSwitchRow(c, &autoCheck, "启动后自动检查更新") {
+		settingSwitch(&autoCheck, "启动后自动检查更新", func() {
 			a.settings.DisableAutoUpdateCheck = !autoCheck
 			a.scheduleSettingsSave()
-		}
-		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "镜像加速").FontSize(TypeUISize).TextColor(p.Ink).Width(72).Shrink(0)
-			prev := a.settings.UpdateMirror
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				settingTextInput(c, &a.settings.UpdateMirror, "镜像加速", "可选，留空自动选择", false)
+			a.Invalidate()
+		})
+		ui.Row().Style(formRowStyle).Children(func() {
+			ui.Text("镜像加速").Style(
+				style.FontSize(TypeUISize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.Width(72),
+				style.NoShrink(true),
+			)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				settingTextInput(&a.settings.UpdateMirror, "镜像加速", "可选，留空自动选择", false, func() {
+					a.scheduleSettingsSave()
+				})
 			})
-			if a.settings.UpdateMirror != prev {
-				a.scheduleSettingsSave()
-			}
 		})
 		if status := a.updateStatusText(); status != "" {
 			if a.update.stage == updateStageError {
-				kit.ErrorCallout(c, "无法检查更新", a.update.errText, "重试", func() {
+				kit.ErrorCallout("无法检查更新", a.update.errText, "重试", func() {
 					a.startUpdateCheck()
 				})
 			} else {
-				color := p.InkMuted
-				if a.update.stage == updateStageReady || a.update.stage == updateStageAvailable {
-					color = p.Accent
-				}
-				ui.Text(c, status).FontSize(TypeSmallSize).TextColor(color).LineHeight(TypeCaptionLine)
+				color := deskColor(c, func(p palette) style.Color {
+					if a.update.stage == updateStageReady || a.update.stage == updateStageAvailable {
+						return p.Accent
+					}
+					return p.InkMuted
+				})
+				ui.Text(status).Style(
+					style.FontSize(TypeSmallSize),
+					style.TextColor(color),
+					style.LineHeight(TypeCaptionLine),
+				)
 			}
 		}
 		if a.update.available != nil && strings.TrimSpace(a.update.available.notes) != "" {
-			ui.Text(c, "更新日志").FontSize(TypeCaptionSize).FontWeight(600).TextColor(p.InkMuted)
-			a.md.Theme = a.chatMarkdownTheme(c.Theme())
-			markdown.View(c, strings.TrimSpace(a.update.available.notes), &a.md)
+			ui.Text("更新日志").Style(
+				style.FontSize(TypeCaptionSize),
+				style.FontWeight(600),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
+				a.md.Theme = a.chatMarkdownTheme(theme)
+			})
+			markdown.View(strings.TrimSpace(a.update.available.notes), &a.md)
 		}
-		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 			switch a.update.stage {
 			case updateStageChecking:
-				quietButton(c, "正在检查…").Disabled(true)
+				quietButton("正在检查…").Disabled(true)
 			case updateStageAvailable:
-				if primaryButton(c, "立即更新").Clicked() {
+				primaryButton("立即更新").OnClick(func() {
 					a.startUpdateInstall()
-				}
-				if secondaryButton(c, "稍后").Clicked() {
+				})
+				secondaryButton("稍后").OnClick(func() {
 					if a.update.available != nil {
 						a.settings.UpdateSkippedVersion = a.update.available.version
 						a.scheduleSettingsSave()
+						a.invalidateSidebar()
+						a.Invalidate()
 						a.Toast("已暂缓提示 v" + a.update.available.version)
 					}
-				}
-				if secondaryButton(c, "重新检查").Clicked() {
+				})
+				secondaryButton("重新检查").OnClick(func() {
 					a.startUpdateCheck()
-				}
+				})
 			case updateStageDownloading:
-				quietButton(c, "正在下载…").Disabled(true)
+				quietButton("正在下载…").Disabled(true)
 			case updateStageReady:
-				if primaryButton(c, "立即重启更新").Clicked() {
+				primaryButton("立即重启更新").OnClick(func() {
 					a.updater().Relaunch()
-				}
+				})
 			default:
-				if primaryButton(c, "检查更新").Clicked() {
+				primaryButton("检查更新").OnClick(func() {
 					a.startUpdateCheck()
-				}
+				})
 			}
 		})
 	})

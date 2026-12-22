@@ -7,53 +7,80 @@ package kit
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+func spring(duration time.Duration, bounce float64) ui.Animation {
+	return ui.Animation{
+		Spring: ui.SpringOptions{Duration: duration, Bounce: bounce},
+	}
+}
+
 // Motion tokens shared across all surfaces and dialogs.
 var (
-	MotionHover = ui.ElementTransition{
-		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 160 * time.Millisecond, Bounce: 0.0}},
+	MotionHover = s.Of(ui.Animate(&ui.Transition{
+		Animation: spring(160*time.Millisecond, 0),
 		Colors:    true,
-		Shadows:   true,
-	}
-	MotionPress = ui.ElementTransition{
-		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.06}},
+		Shadow:    true,
+	}))
+	MotionPress = s.Of(ui.Animate(&ui.Transition{
+		Animation: spring(200*time.Millisecond, 0.06),
 		Colors:    true,
-		Shadows:   true,
-	}
-	MotionSurface = ui.ElementTransition{
-		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.0}},
+		Shadow:    true,
+	}))
+	MotionSurface = s.Of(ui.Animate(&ui.Transition{
+		Animation: spring(220*time.Millisecond, 0),
 		Colors:    true,
-		Shadows:   true,
-	}
-	MotionSwitch = ui.ElementTransition{
-		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.08}},
+		Shadow:    true,
+	}))
+	MotionSwitch = s.Of(ui.Animate(&ui.Transition{
+		Animation: spring(260*time.Millisecond, 0.08),
 		Colors:    true,
-		Shadows:   true,
+		Shadow:    true,
 		Position:  true,
-	}
-	MotionOverlay = ui.ElementTransition{
-		Animation:    &ui.Animation{Spring: ui.SpringOptions{Duration: 120 * time.Millisecond, Bounce: 0.0}},
-		ExitDuration: 70 * time.Millisecond,
-		ExitEase:     ui.EaseIn,
-		Colors:       true,
-		Shadows:      true,
-		Enter:        &ui.Motion{Y: 2, Opacity: 0, Scale: 0.99},
-		Exit:         &ui.Motion{Y: 1, Opacity: 0, Scale: 0.995},
-	}
-	MotionTabSwap = ui.ElementTransition{
-		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.0}},
+	}))
+	MotionOverlay = s.Of(
+		ui.Animate(&ui.Transition{
+			Animation:    spring(120*time.Millisecond, 0),
+			ExitDuration: 70 * time.Millisecond,
+			ExitEase:     ui.EaseIn,
+			Colors:       true,
+			Opacity:      true,
+			Shadow:       true,
+			Pose:         true,
+		}),
+		s.Enter(s.Y(2), s.Opacity(0), s.Scale(0.99)),
+		s.Exit(s.Y(1), s.Opacity(0), s.Scale(0.995)),
+	)
+	MotionTabSwap = s.Of(
+		ui.Animate(&ui.Transition{
+			Animation: spring(200*time.Millisecond, 0),
+			Colors:    true,
+			Opacity:   true,
+		}),
+		s.Enter(s.Opacity(0)),
+	)
+	MotionCollapse = s.Of(
+		ui.Animate(&ui.Transition{
+			Animation:    spring(260*time.Millisecond, 0),
+			ExitDuration: 160 * time.Millisecond,
+			ExitEase:     ui.EaseIn,
+			Opacity:      true,
+			Pose:         true,
+			Size:         true,
+		}),
+		s.Enter(s.Collapse(true), s.Opacity(0)),
+		s.Exit(s.Collapse(true), s.Opacity(0)),
+	)
+	SpringSheet  = spring(280*time.Millisecond, 0.06)
+	MotionScroll = spring(260*time.Millisecond, 0)
+
+	motionSheet = ui.Animate(&ui.Transition{
+		Animation: SpringSheet,
 		Colors:    true,
-		Enter:     &ui.Motion{Opacity: 0},
-	}
-	MotionCollapse = ui.ElementTransition{
-		Animation:    &ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.0}},
-		ExitDuration: 160 * time.Millisecond,
-		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
-		Exit:         &ui.Motion{Collapse: true, Opacity: 0},
-	}
-	SpringSheet  = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.06}}
-	MotionScroll = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.0}}
+		Opacity:   true,
+		Shadow:    true,
+		Pose:      true,
+	})
 )

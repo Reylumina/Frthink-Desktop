@@ -21,7 +21,7 @@ func TestOneClickOpensABookFromTheShelf(t *testing.T) {
 		t.Fatalf("the card is not on the shelf: %q", tt.Texts())
 	}
 	rect := info.Bounds
-	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.ClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	tt.Frame()
 
 	if got := a.router.Path(); !strings.HasPrefix(got, "/write/") {

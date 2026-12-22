@@ -25,12 +25,13 @@ type Session struct {
 	BodyWindow     *BodyWindow
 	BodyError      string
 	BodyWriteError string
-	ChatList       ui.ListState
+	ChatList       *ui.ListElement[int, string]
 	// ChatScroll tracks the transcript's offset in DIPs. The anchor rail
-	// glides it with ScrollTo; ListState.ScrollTo remains the exact jump for
+	// glides it with ScrollTo; ChatList.ScrollTo remains the exact jump for
 	// scrubbing and for the final alignment.
-	ChatScroll ui.ScrollState
+	ChatScroll *ui.ScrollState
 	Draft      string
+	DraftSig   *ui.Signal[string]
 	WordCount  int
 
 	SourceEditor            *editor.Buffer
@@ -58,6 +59,7 @@ type Session struct {
 
 	Streaming          bool
 	StreamingMessageID string
+	streamRev          *ui.Signal[uint64]
 	StreamCancel       context.CancelFunc
 	StreamError        string
 	StreamStopped      bool
@@ -83,10 +85,7 @@ type Session struct {
 	// statistics; the per-turn chart counts only replies after it.
 	usageFloor int
 
-	ReaderList             ui.ListState
-	ReaderChapterList      ui.ListState
-	SidebarChapterList     ui.ListState
-	ReaderTranslatedList   ui.ListState
+	ReaderList             *ui.ListElement[int, int]
 	ReaderParagraphs       []models.Paragraph
 	readerStore            *store.Store
 	readerPrefixRefs       []readerParagraphRef
@@ -114,6 +113,7 @@ type Session struct {
 	ReaderVersion          uint64
 	ReaderPrepared         bool
 	readerJumpPending      bool
+	readerJumpRow          int // row+1 to restore on the next reader mount; 0 none
 	ReaderQuery            string
 	ReaderMatches          []int
 	ReaderMatch            int
@@ -124,9 +124,12 @@ type Session struct {
 	ReaderShowMore         bool
 	ReaderShowSearch       bool
 	ChapterQuery           string
+	chapterQuerySig        *ui.Signal[string]
 	chapterFilterQuery     string
 	chapterFilterCount     int
 	chapterFiltered        []int
+	readerQuerySig         *ui.Signal[string]
+	readerBodyRev          *ui.Signal[uint64]
 	editorStats            bufferStats
 	sourceStats            bufferStats
 	chapterVersion         uint64
@@ -181,6 +184,32 @@ type pendingDraftJournal struct {
 	journal models.IncrementalDraftJournal
 }
 
+func (s *Session) chapterQuerySignal() *ui.Signal[string] {
+	if s.chapterQuerySig == nil {
+		s.chapterQuerySig = ui.NewSignal(s.ChapterQuery)
+	}
+	return s.chapterQuerySig
+}
+
+func (s *Session) readerQuerySignal() *ui.Signal[string] {
+	if s.readerQuerySig == nil || s.readerQuerySig.Peek() != s.ReaderQuery {
+		s.readerQuerySig = ui.NewSignal(s.ReaderQuery)
+	}
+	return s.readerQuerySig
+}
+
+func (s *Session) readerBodySignal() *ui.Signal[uint64] {
+	if s.readerBodyRev == nil {
+		s.readerBodyRev = ui.NewSignal[uint64](0)
+	}
+	return s.readerBodyRev
+}
+
+func (s *Session) bumpReaderBody() {
+	sig := s.readerBodySignal()
+	sig.Set(sig.Peek() + 1)
+}
+
 // NewSession prepares a book for the writer page.
 func NewSession(project models.Project, payload models.ProjectPayload, source string, translations []models.TranslationSegment) *Session {
 	buffer := editor.NewBuffer(payload.Manuscript)
@@ -188,6 +217,9 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		Project:            project,
 		Payload:            payload,
 		Editor:             buffer,
+		chapterQuerySig:    ui.NewSignal(""),
+		readerQuerySig:     ui.NewSignal(""),
+		readerBodyRev:      ui.NewSignal[uint64](0),
 		savedEditorVersion: buffer.Version(),
 		EditorState: &editor.State{
 			Buffer:         buffer,
@@ -200,13 +232,15 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 			NoScrollbars:   true,
 			Placeholder:    "从这里开始写正文…",
 			Label:          "正文",
-			Font:           ui.Font{Family: designSans, Size: TypeBodySize, LineHeight: TypeBodyLine},
+			Font:           editor.Font{Family: designSans, Size: TypeBodySize},
 			LineHeight:     TypeBodyLine,
 		},
-		ChatList:  ui.ListState{FollowEnd: true},
-		WordCount: utf8.RuneCountInString(payload.Manuscript),
+		ChatScroll: ui.NewScrollState(),
+		WordCount:  utf8.RuneCountInString(payload.Manuscript),
 		// The composer comes back the way the author left it.
-		Draft: payload.ComposerDraft,
+		Draft:     payload.ComposerDraft,
+		DraftSig:  ui.NewSignal(payload.ComposerDraft),
+		streamRev: ui.NewSignal[uint64](0),
 	}
 	s.SourceEditor = editor.NewBuffer(source)
 	s.SourceState = &editor.State{
@@ -219,28 +253,39 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		NoAutoClose:    true,
 		NoScrollbars:   true,
 		Placeholder:    "粘贴或导入原文，然后分段翻译…",
-		Font:           ui.Font{Family: designSans, Size: TypeBodySize, LineHeight: TypeBodyLine},
+		Font:           editor.Font{Family: designSans, Size: TypeBodySize},
+		LineHeight:     TypeBodyLine,
 	}
 	s.Translations = translations
 	s.RebuildTranslationPlan()
-	// Both closures guard the index: a row action can remove messages while the list is
-	// still building the rest of the frame, which would otherwise index past the end.
-	s.ChatList.Key = func(i int) any {
-		if i < 0 || i >= len(s.Payload.Messages) {
-			return i
-		}
-		return s.Payload.Messages[i].ID
-	}
-	s.ChatList.Label = func(i int) string {
-		if i < 0 || i >= len(s.Payload.Messages) {
-			return ""
-		}
-		return models.SingleLine(s.Payload.Messages[i].Content())
-	}
 	if len(s.Payload.Chapters) == 0 && s.Payload.Manuscript != "" {
 		s.Payload.Chapters = models.ScanChapters(s.Payload.Manuscript)
 	}
 	return s
+}
+
+// setDraft updates the composer's plain state and its editing signal together.
+func (s *Session) setDraft(text string) {
+	s.Draft = text
+	if s.DraftSig == nil {
+		s.DraftSig = ui.NewSignal(text)
+		return
+	}
+	if s.DraftSig.Peek() != text {
+		s.DraftSig.Set(text)
+	}
+}
+
+func (s *Session) streamSignal() *ui.Signal[uint64] {
+	if s.streamRev == nil {
+		s.streamRev = ui.NewSignal[uint64](0)
+	}
+	return s.streamRev
+}
+
+func (s *Session) bumpStreamRev(a *App) {
+	sig := s.streamSignal()
+	writeSignal(a, sig, sig.Peek()+1)
 }
 
 // Sync runs each frame: an edit to the manuscript or to the translation source
@@ -251,6 +296,7 @@ func (s *Session) Sync(a *App) {
 		if want := a.uiFontFamily(); s.EditorState.Font.Family != want {
 			s.EditorState.Font.Family = want
 			s.lineStylesSet = false
+			s.EditorState.Refresh()
 		}
 	}
 	// The draft is part of the payload, so a half-typed instruction survives closing

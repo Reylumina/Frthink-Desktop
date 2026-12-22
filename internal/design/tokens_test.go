@@ -4,11 +4,12 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // luminance is the WCAG relative luminance of an opaque color.
-func luminance(c ui.Color) float64 {
+func luminance(c s.Color) float64 {
 	channel := func(value uint8) float64 {
 		normalized := float64(value) / 255
 		if normalized <= 0.04045 {
@@ -20,7 +21,7 @@ func luminance(c ui.Color) float64 {
 }
 
 // contrast is the WCAG contrast ratio between two opaque colors.
-func contrast(a, b ui.Color) float64 {
+func contrast(a, b s.Color) float64 {
 	high, low := luminance(a), luminance(b)
 	if low > high {
 		high, low = low, high
@@ -37,8 +38,8 @@ func contrast(a, b ui.Color) float64 {
 func TestPaletteContrastPairs(t *testing.T) {
 	type pair struct {
 		name       string
-		foreground ui.Color
-		background ui.Color
+		foreground s.Color
+		background s.Color
 		minimum    float64
 	}
 	for _, theme := range []struct {

@@ -106,11 +106,6 @@ type palette = design.Palette
 // without threading the struct through every call.
 func deskPalette(t *ui.Theme) palette { return design.For(t) }
 
-// elevation returns the shadow arguments for one level of the ladder.
-func elevation(p palette, level int) (dy, blur float32, color ui.Color) {
-	return design.Elevation(p, level)
-}
-
 // Motion tokens. Following iOS spring physics: fast initial attack, smooth
 // critically-damped deceleration, zero layout-box trailing on ordinary
 // buttons/cards, and no overlapping ghost exits or blur smearing.
@@ -146,8 +141,9 @@ const pageSlide float32 = 40
 // motionScroll glides the transcript between anchor turns with zero overshoot.
 var motionScroll = kit.MotionScroll
 
-// railSettle is how long the tracked scroll offset must hold still before the
-// anchor jump restores the list's top padding: two frames at 60 fps.
+// railSettle is how long the tracked scroll offset must hold still after the
+// exact alignment before the rail jump releases its destination lock: two
+// frames at 60 fps.
 const railSettle = 32 * time.Millisecond
 
 // readerCacheDelay keeps parsed reader paragraphs alive for the page slide

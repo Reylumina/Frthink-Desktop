@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -41,10 +42,11 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 		text:      draft,
 	}
 	if restored {
-		s.Draft = draft
+		s.setDraft(draft)
 		s.Payload.ComposerDraft = draft
 	}
 	s.scheduleSave(a)
+	a.Invalidate()
 	if restored {
 		a.Toast("已回退指令，指令已放回输入框")
 		return
@@ -54,19 +56,28 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 
 // withdrawUndoRow offers the withdrawn dialog back above the composer, the way iOS
 // shows an undo prompt after 撤回. It draws nothing when there is nothing to restore.
-func (a *App) withdrawUndoRow(c *ui.Context, s *Session) {
+func (a *App) withdrawUndoRow(s *Session) {
+	c := ui.Current()
 	pending := a.withdrawn
 	if pending == nil || pending.projectID != s.Project.ID {
 		return
 	}
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().Padding(Space2, Space3).Gap(Space2).AlignItems(ui.Center).
-		Background(p.Field).Children(func() {
-		ui.Text(c, "已撤回一段对话").FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
-			TextColor(p.InkMuted).Grow(1)
-		if textAction(c, "撤销").Clicked() {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Padding(Space2, Space3),
+		style.Gap(Space2),
+		style.Align(style.Center),
+		style.Background(deskColor(c, func(p palette) style.Color { return p.Field })),
+	).Children(func() {
+		ui.Text("已撤回一段对话").Style(
+			style.FontSize(TypeCaptionSize),
+			style.LineHeight(TypeCaptionLine),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		textAction("撤销").OnClick(func() {
 			a.undoWithdraw(s)
-		}
+		})
 	})
 }
 
@@ -98,7 +109,7 @@ func (a *App) withdrawMessage(s *Session, messageID string) {
 	if len(removed) == 0 {
 		return
 	}
-	s.Draft = text
+	s.setDraft(text)
 	s.Payload.ComposerDraft = text
 	a.withdrawn = &withdrawnTurns{
 		projectID: s.Project.ID,
@@ -108,6 +119,7 @@ func (a *App) withdrawMessage(s *Session, messageID string) {
 		text:      text,
 	}
 	s.scheduleSave(a)
+	a.Invalidate()
 	a.Toast("已撤回指令")
 }
 
@@ -120,10 +132,11 @@ func (a *App) undoWithdraw(s *Session) {
 	}
 	s.RestoreMessages(pending.messages, pending.index)
 	if s.Draft == pending.text {
-		s.Draft = pending.draft
+		s.setDraft(pending.draft)
 		s.Payload.ComposerDraft = pending.draft
 	}
 	a.withdrawn = nil
 	s.scheduleSave(a)
+	a.Invalidate()
 	a.Toast("已恢复对话")
 }

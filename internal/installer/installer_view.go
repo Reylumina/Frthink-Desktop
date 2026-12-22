@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
@@ -15,21 +17,47 @@ import (
 	"frthink/internal/kit"
 )
 
-// View builds the setup wizard and pumps its install events.
-func (in *Installer) View(c *ui.Context) {
+// View builds the setup wizard. The install channel is pumped through a
+// timer while a run is in flight, so every state change stays on the UI thread.
+func (in *Installer) View() {
+	c := ui.Current()
+	installDesign(c)
+	rev := in.ensureRev()
+	ui.Dynamic(func() {
+		rev.Get()
+		in.viewBody(c)
+	})
+}
+
+// installDesign installs the desk palette for both appearances so the wizard
+// follows a live system theme switch without restarting.
+func installDesign(c *ui.Context) {
+	current := ui.Untrack(c.Theme)
+	if current.Font == design.FontFamily && current.Radius == design.RadiusControl {
+		return
+	}
+	base := *current
+	light := base
+	light.Dark = false
+	design.ApplyTheme(&light, design.For(&light))
+	dark := base
+	dark.Dark = true
+	design.ApplyTheme(&dark, design.For(&dark))
+	c.SetThemes(&light, &dark)
+}
+
+func (in *Installer) viewBody(c *ui.Context) {
 	in.Pump()
 	if in.Status == StatusRunning || in.events != nil {
-		c.AnimationFrame()
+		cancel := c.After(16*time.Millisecond, func() {
+			in.Pump()
+			in.bump()
+		})
+		ui.OnCleanup(cancel)
 	}
-	// The setup program shares the application's palette, so the wizard does not
-	// look like a different product. The stock theme is replaced before any
-	// widget is built.
-	theme := *c.Theme()
-	design.ApplyTheme(&theme, design.For(&theme))
-	c.SetTheme(&theme)
-	p := design.For(&theme)
-	ui.Column(c).Fill().Background(p.Shell).Children(func() {
-		kit.WindowTitleBar(c, kit.TitleBarOptions{
+	p := design.For(c.Theme())
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+		kit.WindowTitleBar(kit.TitleBarOptions{
 			Icon:             in.Icon,
 			Mark:             titleBarMark(in.AppName),
 			Title:            in.AppName,
@@ -39,35 +67,53 @@ func (in *Installer) View(c *ui.Context) {
 			OnToggleMaximize: in.ToggleMaximize,
 			OnClose:          in.requestClose,
 		})
-		ui.Column(c).FillWidth().Grow(1).Background(p.Paper).
-			Padding(design.Space5, design.Space8).Gap(design.Space3).Children(func() {
-			ui.Column(c).FillWidth().Gap(design.Space1).Children(func() {
-				ui.Text(c, productTitle(in.AppName, in.Version)).FontSize(design.TypeSubtitleSize).
-					LineHeight(design.TypeSubtitleLine).FontWeight(600)
-				ui.Text(c, in.subtitle()).FontSize(design.TypeSmallSize).
-					LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Grow(1),
+			s.Background(p.Paper),
+			s.Padding(design.Space5, design.Space8),
+			s.Gap(design.Space3),
+		).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(design.Space1)).Children(func() {
+				ui.Text(productTitle(in.AppName, in.Version)).Style(
+					s.FontSize(design.TypeSubtitleSize),
+					s.LineHeight(design.TypeSubtitleLine),
+					s.FontWeight(600),
+				)
+				ui.Text(in.subtitle()).Style(
+					s.FontSize(design.TypeSmallSize),
+					s.LineHeight(design.TypeSmallLine),
+					s.TextColor(p.InkMuted),
+				)
 			})
 			switch in.Status {
 			case StatusRunning:
-				in.runningStep(c, p)
+				in.runningStep(p)
 			case StatusDone:
-				in.doneStep(c, p)
+				in.doneStep(p)
 			case StatusFailed:
-				in.failedStep(c, p)
+				in.failedStep(p)
 			default:
-				in.welcomeStep(c, p)
+				in.welcomeStep(p)
 			}
 		})
 	})
-	kit.Dialog(c, &in.pickerOpen, func() {
-		result := in.picker.View(c)
-		switch {
-		case result.Closed:
-			in.pickerOpen = false
-		case result.Accepted:
-			in.applyChosenLocation(result.Path)
-			in.pickerOpen = false
-		}
+	pickerOpen := in.pickerSignal()
+	ui.Watch(pickerOpen.Get, func(open, _ bool) {
+		in.pickerOpen = open
+	})
+	kit.Dialog(pickerOpen, func() {
+		in.picker.View(
+			func(path string) {
+				in.applyChosenLocation(path)
+				in.setPickerOpen(false)
+				in.bump()
+			},
+			func() {
+				in.setPickerOpen(false)
+				in.bump()
+			},
+		)
 	})
 }
 
@@ -99,18 +145,34 @@ func (in *Installer) subtitle() string {
 	return "选择安装位置，然后开始安装。"
 }
 
-func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
-	ui.Column(c).FillWidth().Padding(design.Space4).Gap(design.Space3).
-		Background(p.Sheet).Radius(design.RadiusSheet).Border(1, p.Rule.Alpha(0.7)).
-		Transition(motionSurface).Children(func() {
-		ui.Text(c, "安装位置").FontSize(design.TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-		ui.TextInput(c, &in.TargetDir).FillWidth().Height(design.ControlHeightLarge).
-			Padding(0, design.Space3).Radius(design.RadiusControl).Background(p.Field).
-			Border(1, p.Rule).Transition(motionHover)
-		ui.Row(c).FillWidth().Gap(design.Space3).AlignItems(ui.Center).Children(func() {
-			if btn := textAction(c, p, "浏览…").Disabled(in.browsing); btn.Clicked() {
+func (in *Installer) welcomeStep(p design.Palette) {
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Padding(design.Space4),
+		s.Gap(design.Space3),
+		s.Background(p.Sheet),
+		s.Radius(design.RadiusSheet),
+		s.BorderWidth(1),
+		s.BorderColor(p.Rule.Alpha(0.7)),
+		motionSurface,
+	).Children(func() {
+		ui.Text("安装位置").Style(s.FontSize(design.TypeSmallSize), s.FontWeight(600), s.TextColor(p.Ink))
+		kit.TextInput(&in.TargetDir).Style(
+			s.Width(s.Fill),
+			s.Height(design.ControlHeightLarge),
+			s.Padding(0, design.Space3),
+			s.Radius(design.RadiusControl),
+			s.Background(p.Field),
+			s.BorderWidth(1),
+			s.BorderColor(p.Rule),
+			motionHover,
+		)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space3), s.Align(s.Center)).Children(func() {
+			browse := textAction(p, "浏览…").Disabled(in.browsing)
+			browse.OnClick(func() {
 				if in.Update != nil {
 					in.browsing = true
+					in.bump()
 					go func() {
 						path, ok, fallback := pickFolderNative("选择安装位置")
 						in.Update(func() {
@@ -121,45 +183,51 @@ func (in *Installer) welcomeStep(c *ui.Context, p design.Palette) {
 							case fallback:
 								in.openFallbackPicker()
 							}
+							in.bump()
 						})
 					}()
 				} else {
 					in.openFallbackPicker()
+					in.bump()
 				}
-			}
-			if textAction(c, p, "恢复默认位置").Clicked() {
+			})
+			textAction(p, "恢复默认位置").OnClick(func() {
 				in.cleanupCreatedDir()
 				in.TargetDir = in.DefaultDir
-			}
+				in.bump()
+			})
 		})
-		ui.Box(c).FillWidth().Height(1).Background(p.Rule)
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(p.Rule))
 		if in.StartMenuDir != "" || in.DesktopDir != "" {
-			in.optionRow(c, p, &in.CreateShortcut, "创建桌面和开始菜单快捷方式")
+			in.optionRow(p, &in.CreateShortcut, "创建桌面和开始菜单快捷方式")
 		}
-		in.optionRow(c, p, &in.StartWhenDone, "安装完成后启动 "+in.AppName)
+		in.optionRow(p, &in.StartWhenDone, "安装完成后启动 "+in.AppName)
 	})
-	ui.Spacer(c).Grow(1)
-	ui.Row(c).FillWidth().Gap(design.Space2).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		if quietButton(c, p, "退出安装").Clicked() {
+	ui.Spacer().Style(s.Grow(1))
+	ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+		quietButton(p, "退出安装").OnClick(func() {
 			in.requestClose()
-		}
-		if primaryButton(c, "安装").Clicked() {
+		})
+		primaryButton("安装").OnClick(func() {
 			in.Start()
-		}
+		})
 	})
 }
 
-func (in *Installer) optionRow(c *ui.Context, p design.Palette, value *bool, label string) {
-	ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-		kit.Switch(c, value, label)
-		ui.Text(c, label).FontSize(design.TypeSmallSize).
-			LineHeight(design.TypeSmallLine).TextColor(p.Ink)
+func (in *Installer) optionRow(p design.Palette, value *bool, label string) {
+	ui.Row().Style(s.Gap(design.Space2), s.Align(s.Center)).Children(func() {
+		kit.Switch(value, label)
+		ui.Text(label).Style(
+			s.FontSize(design.TypeSmallSize),
+			s.LineHeight(design.TypeSmallLine),
+			s.TextColor(p.Ink),
+		)
 	})
 }
 
-func (in *Installer) runningStep(c *ui.Context, p design.Palette) {
-	ui.Progress(c, in.Progress).FillWidth()
-	ui.Column(c).FillWidth().Gap(design.Space1).Children(func() {
+func (in *Installer) runningStep(p design.Palette) {
+	ui.ProgressBar(in.Progress).Style(s.Width(s.Fill))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(design.Space1)).Children(func() {
 		for _, phase := range []install.Phase{
 			install.PhasePrepare, install.PhaseWrite, install.PhaseShortcut, install.PhaseRegister,
 		} {
@@ -173,43 +241,55 @@ func (in *Installer) runningStep(c *ui.Context, p design.Palette) {
 				mark = "›"
 				color = p.Ink
 			}
-			ui.Row(c).Gap(design.Space2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, mark).FontSize(design.TypeSmallSize).TextColor(color).Width(12)
-				ui.Text(c, install.PhaseLabel(phase)).FontSize(design.TypeSmallSize).
-					LineHeight(design.TypeSmallLine).TextColor(color)
+			ui.Row().Style(s.Gap(design.Space2), s.Align(s.Center)).Children(func() {
+				ui.Text(mark).Style(s.FontSize(design.TypeSmallSize), s.TextColor(color), s.Width(12))
+				ui.Text(install.PhaseLabel(phase)).Style(
+					s.FontSize(design.TypeSmallSize),
+					s.LineHeight(design.TypeSmallLine),
+					s.TextColor(color),
+				)
 			})
 		}
 	})
-	ui.Spacer(c).Grow(1)
-	ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-		if quietButton(c, p, "取消安装").Clicked() {
+	ui.Spacer().Style(s.Grow(1))
+	ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+		quietButton(p, "取消安装").OnClick(func() {
 			in.Quit()
 			in.Status = StatusWelcome
-		}
+			in.bump()
+		})
 	})
 }
 
-func (in *Installer) doneStep(c *ui.Context, p design.Palette) {
+func (in *Installer) doneStep(p design.Palette) {
 	willLaunch := in.StartWhenDone && in.Launch != nil
-	ui.Text(c, "程序已安装到 "+in.TargetDir).FontSize(design.TypeSmallSize).
-		LineHeight(design.TypeBodyLine).TextColor(p.InkMuted).MaxLines(2)
+	ui.Text("程序已安装到 "+in.TargetDir).Style(
+		s.FontSize(design.TypeSmallSize),
+		s.LineHeight(design.TypeBodyLine),
+		s.TextColor(p.InkMuted),
+		s.MaxLines(2),
+	)
 	if willLaunch {
-		ui.Text(c, "点击“完成并启动”打开 "+in.AppName+"。").
-			FontSize(design.TypeSmallSize).LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
+		ui.Text("点击“完成并启动”打开 "+in.AppName+"。").
+			Style(s.FontSize(design.TypeSmallSize), s.LineHeight(design.TypeSmallLine), s.TextColor(p.InkMuted))
 	} else {
-		ui.Text(c, "点击“完成”关闭安装程序。").
-			FontSize(design.TypeSmallSize).LineHeight(design.TypeSmallLine).TextColor(p.InkMuted)
+		ui.Text("点击“完成”关闭安装程序。").
+			Style(s.FontSize(design.TypeSmallSize), s.LineHeight(design.TypeSmallLine), s.TextColor(p.InkMuted))
 	}
 	if in.LaunchErr != "" {
-		ui.Text(c, in.LaunchErr).FontSize(design.TypeSmallSize).
-			LineHeight(design.TypeSmallLine).TextColor(p.Danger).MaxLines(2)
+		ui.Text(in.LaunchErr).Style(
+			s.FontSize(design.TypeSmallSize),
+			s.LineHeight(design.TypeSmallLine),
+			s.TextColor(p.Danger),
+			s.MaxLines(2),
+		)
 	}
-	ui.Spacer(c).Grow(1)
-	ui.Row(c).FillWidth().Gap(design.Space2).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+	ui.Spacer().Style(s.Grow(1))
+	ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 		if in.LaunchErr != "" {
-			if quietButton(c, p, "关闭").Clicked() {
+			quietButton(p, "关闭").OnClick(func() {
 				in.requestClose()
-			}
+			})
 		}
 		label := "完成"
 		if willLaunch {
@@ -218,64 +298,78 @@ func (in *Installer) doneStep(c *ui.Context, p design.Palette) {
 				label = "重试启动"
 			}
 		}
-		if primaryButton(c, label).Clicked() {
+		primaryButton(label).OnClick(func() {
 			in.finish()
-		}
+		})
 	})
 }
 
-func (in *Installer) failedStep(c *ui.Context, p design.Palette) {
-	ui.Text(c, in.Err).FontSize(design.TypeSmallSize).LineHeight(design.TypeBodyLine).TextColor(p.Danger)
-	ui.Text(c, "可以修改安装位置后重试；已经写入的文件会留在原处。").
-		FontSize(design.TypeCaptionSize).LineHeight(design.TypeCaptionLine).TextColor(p.InkTertiary)
-	ui.Spacer(c).Grow(1)
-	ui.Row(c).FillWidth().Gap(design.Space2).Justify(ui.End).Children(func() {
-		if quietButton(c, p, "返回").Clicked() {
+func (in *Installer) failedStep(p design.Palette) {
+	ui.Text(in.Err).Style(
+		s.FontSize(design.TypeSmallSize),
+		s.LineHeight(design.TypeBodyLine),
+		s.TextColor(p.Danger),
+	)
+	ui.Text("可以修改安装位置后重试；已经写入的文件会留在原处。").
+		Style(s.FontSize(design.TypeCaptionSize), s.LineHeight(design.TypeCaptionLine), s.TextColor(p.InkTertiary))
+	ui.Spacer().Style(s.Grow(1))
+	ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Justify(s.End)).Children(func() {
+		quietButton(p, "返回").OnClick(func() {
 			in.Status = StatusWelcome
 			in.Err = ""
-		}
-		if primaryButton(c, "重试").Clicked() {
+			in.bump()
+		})
+		primaryButton("重试").OnClick(func() {
 			in.Start()
-		}
+		})
 	})
 }
 
-func primaryButton(c *ui.Context, label string) ui.Element {
-	button := ui.PrimaryButton(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightLarge).
-		Padding(0, design.Space4).Radius(design.RadiusControl).
-		FontSize(design.TypeUISize).FontWeight(600).Transition(motionPress)
-	if button.Pressed() {
-		button.Scale(0.97, 0.97)
-	}
-	return button
+func primaryButton(label string) ui.Element {
+	return ui.PrimaryButton(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(design.ControlHeightLarge),
+		s.Padding(0, design.Space4),
+		s.Radius(design.RadiusControl),
+		s.FontSize(design.TypeUISize),
+		s.FontWeight(600),
+		s.Pressed(s.Scale(0.97)),
+		motionPress,
+	)
 }
 
-func quietButton(c *ui.Context, p design.Palette, label string) ui.Element {
-	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightLarge).
-		Padding(0, design.Space3).Radius(design.RadiusControl).
-		Background(ui.Transparent).Border(1, p.Rule).TextColor(p.Ink).
-		FontSize(design.TypeSmallSize).Transition(motionPress)
-	if button.Hovered() {
-		button.Background(p.Hover)
-	}
-	if button.Pressed() {
-		button.Scale(0.97, 0.97)
-	}
-	return button
+func quietButton(p design.Palette, label string) ui.Element {
+	return ui.Button(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(design.ControlHeightLarge),
+		s.Padding(0, design.Space3),
+		s.Radius(design.RadiusControl),
+		s.Background(s.Transparent),
+		s.BorderWidth(1),
+		s.BorderColor(p.Rule),
+		s.TextColor(p.Ink),
+		s.FontSize(design.TypeSmallSize),
+		s.Hover(s.Background(p.Hover)),
+		s.Pressed(s.Scale(0.97)),
+		motionPress,
+	)
 }
 
-func textAction(c *ui.Context, p design.Palette, label string) ui.Element {
-	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightSmall).
-		Padding(0, design.Space2).Radius(design.RadiusTight).
-		Background(ui.Transparent).Border(0, ui.Transparent).
-		TextColor(p.InkMuted).FontSize(design.TypeCaptionSize).Transition(motionPress)
-	if button.Hovered() {
-		button.Background(p.Hover).TextColor(p.Accent)
-	}
-	if button.Pressed() {
-		button.Scale(0.97, 0.97)
-	}
-	return button
+func textAction(p design.Palette, label string) ui.Element {
+	return ui.Button(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(design.ControlHeightSmall),
+		s.Padding(0, design.Space2),
+		s.Radius(design.RadiusTight),
+		s.Background(s.Transparent),
+		s.BorderWidth(0),
+		s.BorderColor(s.Transparent),
+		s.TextColor(p.InkMuted),
+		s.FontSize(design.TypeCaptionSize),
+		s.Hover(s.Background(p.Hover), s.TextColor(p.Accent)),
+		s.Pressed(s.Scale(0.97)),
+		motionPress,
+	)
 }
 
 func installerPlaces(defaultDir string) []filedialog.Place {

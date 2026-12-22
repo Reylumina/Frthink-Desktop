@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
@@ -20,6 +21,7 @@ import (
 	"frthink/internal/core/pccore"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
+	"frthink/internal/design"
 	"frthink/internal/kit"
 	"frthink/internal/version"
 )
@@ -40,14 +42,28 @@ type rangeDraft struct {
 type App struct {
 	store  *store.Store
 	window *mygo.Window
+	uiCtx  *ui.Context
 	router *ui.Router
+	// rev wakes the routed page after page state changes on the UI thread.
+	rev *ui.Signal[uint64]
+	// windowBarRev and sidebarRev wake the shell chrome, while toastRev and
+	// dialogRev isolate transient surfaces from the page and from each other.
+	windowBarRev *ui.Signal[uint64]
+	sidebarRev   *ui.Signal[uint64]
+	toastRev     *ui.Signal[uint64]
+	dialogRev    *ui.Signal[uint64]
+	// themeMode and themeFamily mirror the appearance settings so theme
+	// controls restyle in place instead of rebuilding their region.
+	themeMode   *ui.Signal[models.AppTheme]
+	themeFamily *ui.Signal[design.ThemeName]
 
 	// pendingMove is the navigation the next path change performs; pageMove is
 	// the one the page shown entered with, kept only for the slide's duration.
-	pendingMove   pageMove
-	pageMove      pageMove
-	pageAt        time.Time
-	lastRoutePath string
+	pendingMove         pageMove
+	pendingMoveExplicit bool
+	pageMove            pageMove
+	pageAt              time.Time
+	lastRoutePath       string
 	// readerLeftAt is when the reader page was left; the parsed paragraphs
 	// stay cached for readerCacheDelay after it, then are released.
 	readerLeftAt     time.Time
@@ -56,12 +72,10 @@ type App struct {
 	settings models.AppSettings
 	projects []models.Project
 
-	projectList    ui.ListState
-	branchCounts   map[string]int
-	projectHues    map[string]float64
-	newTitle       string
-	showTrash      bool
-	trashGridState ui.GridState
+	branchCounts map[string]int
+	projectHues  map[string]float64
+	newTitle     string
+	showTrash    bool
 
 	projectsRev     uint64
 	shelfVisibleKey shelfVisibleKey
@@ -88,42 +102,41 @@ type App struct {
 	settingsStatus   string
 	apiKeys          map[string]string
 	closed           atomic.Bool
-	lifeCtx          context.Context
-	lifeCancel       context.CancelFunc
-	settingsTimer    *time.Timer
-	settingsWriting  bool
-	settingsPending  bool
-	settingsMu       sync.Mutex
-	settingsSeq      atomic.Uint64
+	// offUI counts background callbacks running inline for a headless test.
+	// Signal writes from them are posted to the next UI frame instead of
+	// touching the reactive graph on the worker goroutine.
+	offUI           atomic.Int32
+	lifeCtx         context.Context
+	lifeCancel      context.CancelFunc
+	settingsTimer   *time.Timer
+	settingsWriting bool
+	settingsPending bool
+	settingsMu      sync.Mutex
+	settingsSeq     atomic.Uint64
 
 	worldSection       string
 	worldCharacter     int
 	worldEvent         int
 	worldWorldbook     int
-	worldCharacterList ui.ListState
-	worldEventList     ui.ListState
-	worldWorldbookList ui.ListState
 	newCharacterName   string
 	newEventTitle      string
 	newWorldbookTitle  string
 	worldCharQuery     string
+	worldCharQuerySig  *ui.Signal[string]
 	worldCharSortByNew bool
-	worldGroupOpen     bool
-	charLibraryOpen    bool
+	worldGroupOpen     *ui.Signal[bool]
+	charLibraryOpen    *ui.Signal[bool]
 	worldEventQuery    string
+	worldEventQuerySig *ui.Signal[string]
 	worldBookQuery     string
+	worldBookQuerySig  *ui.Signal[string]
 	worldKeysFor       string
 	worldKeysDraft     string
 	worldFilterKey     worldIndexCacheKey
 	worldFiltered      []int
 	worldFilterValid   bool
 
-	promptSnapshots   ui.ListState
-	selectedPrompt    int
-	promptMessages    ui.ListState
-	promptMessagesFor string
-
-	translationList ui.ListState
+	selectedPrompt int
 
 	// chatSelection is the transcript's multi-select mode. While it is on the
 	// composer gives its place to the selection bar and every turn takes a check
@@ -154,16 +167,15 @@ type App struct {
 	storageRun          int
 	settingsTabState    settingsTab
 	focusMode           bool
-	railHidden          bool
+	railHidden          *ui.Signal[bool]
 	// previewWidth is the manuscript column beside the conversation.
-	previewWidth       float32
+	previewWidth       *ui.Signal[float32]
 	previewHidden      bool
 	previewOpenForced  bool
 	chatStatsOpen      bool
 	chatThinkingOpen   map[string]bool
 	chatReplyOpen      map[string]bool
 	modelMenuOpen      bool
-	chatModelList      ui.ListState
 	chatModelOptions   map[string][]string
 	chatModelBusy      map[string]bool
 	chatModelErr       map[string]string
@@ -173,13 +185,16 @@ type App struct {
 	reasoningCaps      map[string]map[string]models.ReasoningCapability
 	reasoningBusy      map[string]bool
 	modelSearch        string
-	paletteOpen        bool
+	modelSearchSig     *ui.Signal[string]
+	paletteOpen        *ui.Signal[bool]
 	paletteQuery       string
+	paletteQuerySig    *ui.Signal[string]
 	paletteIndex       int
-	fileDialogOpen     bool
+	paletteIndexSig    *ui.Signal[int]
+	fileDialogOpen     *ui.Signal[bool]
 	fileDialog         fileDialogState
 	lastFileDir        string
-	confirmOpen        bool
+	confirmOpen        *ui.Signal[bool]
 	confirmTitle       string
 	confirmMessage     string
 	confirmDestructive bool
@@ -199,7 +214,7 @@ type App struct {
 	rewriteStreamMu    sync.Mutex
 	rewriteStreamBuf   []byte
 	rewriteStreamSched bool
-	bookInfoOpen       bool
+	bookInfoOpen       *ui.Signal[bool]
 	bookInfoID         string
 	bookTitleDraft     string
 	bookSynopsisDraft  string
@@ -213,7 +228,7 @@ type App struct {
 	sharedSourcesErr   string
 	sharedSourceRunes  map[string]int
 	sharedSourcePrev   map[string]string
-	sharedSourceOpen   bool
+	sharedSourceOpen   *ui.Signal[bool]
 	sharedSourceDraft  models.LocalSourceDocument
 	sharedSourceStart  string
 	sharedSourceEnd    string
@@ -237,11 +252,12 @@ type App struct {
 	newCorpusCategory  string
 	newCorpusText      string
 	corpusSearch       string
+	corpusSearchSig    *ui.Signal[string]
 	corpusExtractDraft string
 	corpusTask         bgTask
 	tagDrafts          map[string]tagDraft
 	rangeDrafts        map[string]rangeDraft
-	corpusList         ui.ListState
+	corpusList         *ui.ListElement[int, string]
 	corpusSelected     string
 	corpusFilterKey    corpusFilterKey
 	corpusFiltered     []int
@@ -250,12 +266,16 @@ type App struct {
 	newShortcutName    string
 	newShortcutText    string
 	librarySearch      string
-	shelfScroll        ui.ScrollState
+	librarySearchSig   *ui.Signal[string]
+	shelfScroll        *ui.ScrollState
 
 	cachedThemeDark       bool
 	cachedThemeName       string
 	cachedUIFont          models.ReaderFontChoice
 	cachedTheme           *ui.Theme
+	cachedLightTheme      *ui.Theme
+	cachedDarkTheme       *ui.Theme
+	cachedThemePair       designThemeKey
 	cachedReaderDarkKey   readerDarkThemeKey
 	cachedReaderDarkTheme *ui.Theme
 	cachedEditorThemeKey  editorThemeKey
@@ -317,20 +337,58 @@ func New(st *store.Store) *App {
 	router := ui.NewRouter("/library")
 	// The router swaps entries at once; routedPage applies the iOS push and pop
 	// motion to only the arriving page, so two layouts never cross-fade.
-	router.Transition = ui.TransitionNone
+	router.Transition = ui.PageNone
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	a := &App{
-		store:         st,
-		router:        router,
-		lastRoutePath: router.Path(),
-		lifeCtx:       lifeCtx,
-		lifeCancel:    lifeCancel,
-		apiKeys:       map[string]string{},
-		coverCache:    map[string]coverCacheEntry{},
-		tagDrafts:     map[string]tagDraft{},
-		rangeDrafts:   map[string]rangeDraft{},
-		worldSection:  "故事设定",
-		previewWidth:  PreviewWidth,
+		store:            st,
+		router:           router,
+		rev:              ui.NewSignal[uint64](0),
+		windowBarRev:     ui.NewSignal[uint64](0),
+		sidebarRev:       ui.NewSignal[uint64](0),
+		toastRev:         ui.NewSignal[uint64](0),
+		dialogRev:        ui.NewSignal[uint64](0),
+		themeMode:        ui.NewSignal(models.ThemeSystem),
+		themeFamily:      ui.NewSignal(design.ThemeEditorial),
+		worldGroupOpen:   ui.NewSignal(false),
+		charLibraryOpen:  ui.NewSignal(false),
+		paletteOpen:      ui.NewSignal(false),
+		paletteQuerySig:  ui.NewSignal(""),
+		paletteIndexSig:  ui.NewSignal(0),
+		fileDialogOpen:   ui.NewSignal(false),
+		confirmOpen:      ui.NewSignal(false),
+		sharedSourceOpen: ui.NewSignal(false),
+		bookInfoOpen:     ui.NewSignal(false),
+		railHidden:       ui.NewSignal(false),
+		librarySearchSig: ui.NewSignal(""),
+		shelfScroll:      ui.NewScrollState(),
+		lastRoutePath:    router.Path(),
+		lifeCtx:          lifeCtx,
+		lifeCancel:       lifeCancel,
+		apiKeys:          map[string]string{},
+		coverCache:       map[string]coverCacheEntry{},
+		tagDrafts:        map[string]tagDraft{},
+		rangeDrafts:      map[string]rangeDraft{},
+		worldSection:     "故事设定",
+		previewWidth:     ui.NewSignal[float32](PreviewWidth),
+	}
+	// Record the direction of navigations the Router starts itself, such as
+	// Alt+Left and the Back/Forward keys. App-initiated navigations set
+	// pendingMove explicitly and keep their chosen policy.
+	router.BeforeNavigate = func(ev ui.NavigationEvent) bool {
+		if a.pendingMoveExplicit {
+			return true
+		}
+		switch ev.Kind {
+		case ui.NavigateBack:
+			a.pendingMove = pageBack
+		case ui.NavigateForward:
+			a.pendingMove = pageForward
+		case ui.NavigateReplace:
+			a.pendingMove = pageSwitch
+		default:
+			a.pendingMove = pageForward
+		}
+		return true
 	}
 	settings, err := st.LoadSettings()
 	if err != nil {
@@ -339,6 +397,7 @@ func New(st *store.Store) *App {
 	}
 	a.settings = settings
 	a.applyDefaultTheme()
+	a.syncThemeSignals()
 	a.ensureCredentialProfiles()
 	if len(a.settings.Skills) == 0 {
 		a.settings.Skills = DefaultSkills()
@@ -403,10 +462,28 @@ func (a *App) runOnUI(fn func()) {
 		return
 	}
 	if a.window == nil {
+		a.offUI.Add(1)
+		defer a.offUI.Add(-1)
 		fn()
 		return
 	}
 	mygo.RunOnMain(fn)
+}
+
+// writeSignal sets a UI signal from application code. A background callback
+// running inline for a headless test queues the write for the next UI frame,
+// so the reactive graph always runs on the UI goroutine.
+func writeSignal[T comparable](a *App, sig *ui.Signal[T], v T) {
+	if sig == nil {
+		return
+	}
+	if a.window == nil && a.uiCtx != nil && a.offUI.Load() > 0 {
+		a.Update(func() {
+			sig.Set(v)
+		})
+		return
+	}
+	sig.Set(v)
 }
 
 // Update runs fn on the UI thread without waiting.
@@ -415,91 +492,274 @@ func (a *App) Update(fn func()) {
 		return
 	}
 	if a.window == nil {
+		if a.uiCtx != nil {
+			a.uiCtx.Post(fn)
+			return
+		}
 		fn()
 		return
 	}
 	a.window.Update(fn)
 }
 
-// Invalidate asks for a new frame.
+// Invalidate wakes the routed page after a state change.
 func (a *App) Invalidate() {
 	if a.closed.Load() {
 		return
 	}
-	if a.window != nil {
-		a.window.Invalidate()
+	a.Update(a.bumpRev)
+}
+
+func (a *App) bumpRev() {
+	rev := a.rev
+	if rev == nil {
+		return
 	}
+	rev.Set(rev.Peek() + 1)
+}
+
+// invalidateWindowBar wakes only the app-drawn window bar.
+func (a *App) invalidateWindowBar() {
+	if a.closed.Load() {
+		return
+	}
+	a.Update(func() {
+		if rev := a.windowBarRev; rev != nil {
+			rev.Set(rev.Peek() + 1)
+		}
+	})
+}
+
+// invalidateSidebar wakes only the workspace rail beside the page.
+func (a *App) invalidateSidebar() {
+	if a.closed.Load() {
+		return
+	}
+	a.Update(func() {
+		if rev := a.sidebarRev; rev != nil {
+			rev.Set(rev.Peek() + 1)
+		}
+	})
+}
+
+// invalidateChrome wakes the window bar and sidebar after shell state changes.
+func (a *App) invalidateChrome() {
+	if a.closed.Load() {
+		return
+	}
+	a.Update(func() {
+		if rev := a.windowBarRev; rev != nil {
+			rev.Set(rev.Peek() + 1)
+		}
+		if rev := a.sidebarRev; rev != nil {
+			rev.Set(rev.Peek() + 1)
+		}
+	})
+}
+
+// invalidateToasts wakes only the toast stack.
+func (a *App) invalidateToasts() {
+	if a.closed.Load() {
+		return
+	}
+	a.Update(func() {
+		if rev := a.toastRev; rev != nil {
+			rev.Set(rev.Peek() + 1)
+		}
+	})
+}
+
+// invalidateDialogs wakes the open modal bodies.
+func (a *App) invalidateDialogs() {
+	if a.closed.Load() {
+		return
+	}
+	a.Update(func() {
+		if rev := a.dialogRev; rev != nil {
+			rev.Set(rev.Peek() + 1)
+		}
+	})
 }
 
 // ApplyTheme pushes the saved appearance to MyGo's theme source.
 func (a *App) ApplyTheme() {
-	switch a.settings.Theme {
-	case models.ThemeDark:
-		mygo.Theme.SetSource(mygo.ThemeDark)
-	case models.ThemeLight:
-		mygo.Theme.SetSource(mygo.ThemeLight)
-	default:
-		mygo.Theme.SetSource(mygo.ThemeSystem)
+	if a.window != nil {
+		switch a.settings.Theme {
+		case models.ThemeDark:
+			mygo.Theme.SetSource(mygo.ThemeDark)
+		case models.ThemeLight:
+			mygo.Theme.SetSource(mygo.ThemeLight)
+		default:
+			mygo.Theme.SetSource(mygo.ThemeSystem)
+		}
 	}
+	a.syncThemeSignals()
+	a.applyDesign()
 }
 
 // SetIcon sets the mark shown in the app-drawn title bar and the sidebar.
 func (a *App) SetIcon(icon ui.ImageSource) {
 	a.icon = icon
+	a.invalidateWindowBar()
 }
 
-// View builds the window: a shelf sidebar beside the routed page.
-func (a *App) View(c *ui.Context) {
-	if !a.sharedSourceOpen && a.sharedSourceDraft.Content != "" {
+// prepareView runs the one-time per-mount cleanups and installs the theme and
+// menu presentation before the retained regions are built.
+func (a *App) prepareView(c *ui.Context) {
+	if !a.sharedSourceOpen.Peek() && a.sharedSourceDraft.Content != "" {
 		a.sharedSourceDraft = models.LocalSourceDocument{}
 	}
-	if !a.fileDialogOpen {
+	if !a.fileDialogOpen.Peek() {
 		a.fileDialog = fileDialogState{}
 	}
-	if !a.bookInfoOpen && (a.bookInfoID != "" || a.bookCoverPayload != "" || a.bookCoverDirty || a.bookCoverLoading) {
+	if !a.bookInfoOpen.Peek() &&
+		(a.bookInfoID != "" || a.bookCoverPayload != "" || a.bookCoverDirty || a.bookCoverLoading) {
 		a.closeBookInfo()
 	}
-	a.applyDesign(c)
+	a.applyDesign()
 	c.SetMenuPresentation(ui.PopoverMenus)
 	a.ensureSessionForRoute()
-	theme := c.Theme()
-	narrow := isNarrow(c)
-	if c.Vibrancy() {
-		c.Root().Background(ui.Transparent)
-	} else {
-		c.Root().Background(deskPalette(theme).Shell)
+	c.Root().Style(style.Dynamic(func() style.Attr {
+		if c.Vibrancy().Get() {
+			return style.Background(style.Transparent)
+		}
+		return style.Background(deskPalette(c.Theme()).Shell)
+	}))
+}
+
+// shellLayoutKey is the small state the shell geometry follows: the narrow
+// breakpoint and the rail toggle. DynamicOn rebuilds the split only when the
+// key changes, not on every pixel of a resize.
+type shellLayoutKey struct {
+	narrow     bool
+	railHidden bool
+}
+
+// View builds the window: a shelf sidebar beside the routed page. Each region
+// owns a signal, so page updates rebuild only the page, shell updates only the
+// chrome, and transient toasts and dialogs wake only their own layers.
+func (a *App) View() {
+	a.uiCtx = ui.Current()
+	a.prepareView(a.uiCtx)
+	a.bindShortcuts()
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Dynamic(func() style.Attr { return style.Background(shellBackground()) }),
+	).Children(func() {
+		ui.Dynamic(func() {
+			a.windowBarRev.Get()
+			_ = a.router.Path()
+			a.windowBar()
+		})
+		ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
+			ui.DynamicOn(a.shellLayout, func(layout shellLayoutKey) {
+				switch {
+				case layout.railHidden:
+					a.mainContentRegion()
+				case layout.narrow:
+					ui.Dynamic(func() {
+						a.sidebarRev.Get()
+						_ = a.router.Path()
+						a.sidebar(true)
+					})
+					kit.VerticalRule()
+					a.mainContentRegion()
+				default:
+					ui.Box().Style(style.Width(SidebarWidthWide), style.Height(style.Fill)).Children(func() {
+						ui.Dynamic(func() {
+							a.sidebarRev.Get()
+							_ = a.router.Path()
+							a.sidebar(false)
+						})
+					})
+					a.mainContentRegion()
+				}
+			})
+			ui.Dynamic(func() {
+				a.toastRev.Get()
+				a.toastView()
+			})
+		})
+		a.dialogsView()
+	})
+}
+
+// shellLayout reads the window width and rail toggle as the key of the shell
+// split, so a resize only remakes the rail and page at the narrow breakpoint.
+func (a *App) shellLayout() shellLayoutKey {
+	width := ui.Current().Size().Get().Width
+	return shellLayoutKey{
+		narrow:     width < 900,
+		railHidden: a.railHidden.Get(),
 	}
-	ui.Column(c).Fill().Background(shellBackground(c)).Children(func() {
-		a.bindShortcuts(c)
-		a.windowBar(c)
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			switch {
-			case a.railHidden:
-				a.mainContent(c)
-			case narrow:
-				a.sidebar(c, true)
-				kit.VerticalRule(c)
-				a.mainContent(c)
-			default:
-				ui.Box(c).Width(SidebarWidthWide).FillHeight().Children(func() {
-					a.sidebar(c, false)
-				})
-				a.mainContent(c)
-			}
-			a.toastView(c)
+}
+
+// mainContentRegion is the routed page's own reactive scope.
+func (a *App) mainContentRegion() {
+	ui.Dynamic(func() {
+		ui.Current().Size().Get()
+		a.mainContent()
+	})
+}
+
+// bannerRegion keeps the error banner on the page revision without rebuilding
+// the pages beneath it.
+func (a *App) bannerRegion() {
+	ui.Dynamic(func() {
+		a.rev.Get()
+		a.banner()
+	})
+}
+
+// dialogsView mounts the app's modal sheets from their open signals. Each
+// body subscribes to dialogRev so its own state changes refresh it without
+// touching the page or chrome behind it.
+func (a *App) dialogsView() {
+	a.dialogBody(a.paletteOpen, func() {
+		a.palette()
+	})
+	kit.Dialog(a.fileDialogOpen, func() {
+		a.fileDialogView()
+	})
+	a.modalDialog(a.confirmOpen, 420, func() {
+		a.confirmView()
+	})
+	a.modalDialog(a.sharedSourceOpen, 560, func() {
+		a.sharedSourceDialog()
+	})
+	a.modalDialog(a.bookInfoOpen, 460, func() {
+		a.bookInfoDialog()
+	})
+	a.dialogBody(a.charLibraryOpen, func() {
+		if s := a.session; s != nil {
+			a.charLibraryDialog(s)
+		}
+	})
+	a.dialogBody(a.worldGroupOpen, func() {
+		if s := a.session; s != nil {
+			a.worldGroupDialog(s)
+		}
+	})
+}
+
+// dialogBody binds one modal body to dialogRev while its layer is open.
+func (a *App) dialogBody(open *ui.Signal[bool], body func()) {
+	kit.Dialog(open, func() {
+		ui.Dynamic(func() {
+			a.dialogRev.Get()
+			body()
 		})
 	})
-	kit.Dialog(c, &a.paletteOpen, func() {
-		a.palette(c)
-	})
-	kit.Dialog(c, &a.fileDialogOpen, func() {
-		a.fileDialogView(c)
-	})
-	kit.Dialog(c, &a.confirmOpen, func() {
-		a.confirmView(c)
-	})
-	kit.Dialog(c, &a.sharedSourceOpen, func() {
-		a.sharedSourceDialog(c)
+}
+
+// modalDialog binds a fixed-width modal body to dialogRev while it is open.
+func (a *App) modalDialog(open *ui.Signal[bool], width float32, body func()) {
+	kit.ModalShell(open, width, func() {
+		ui.Dynamic(func() {
+			a.dialogRev.Get()
+			body()
+		})
 	})
 }
 

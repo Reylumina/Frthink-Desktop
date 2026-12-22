@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/prompts"
@@ -14,29 +15,30 @@ import (
 // summary, chat shortcuts, and writing agent configuration. Secondary managers
 // open as routed sub-pages.
 
-func (a *App) settingsWritingBody(c *ui.Context) {
+func (a *App) settingsWritingBody() {
+	path := ui.Untrack(a.router.Path)
 	switch {
-	case strings.HasPrefix(a.router.Path(), "/materials/skills"), strings.HasPrefix(a.router.Path(), "/skills"):
-		a.settingsSkillsPage(c)
-	case strings.HasPrefix(a.router.Path(), "/materials/corpus"):
-		a.settingsCorpusPage(c)
-	case strings.HasPrefix(a.router.Path(), "/materials/rules"):
-		a.settingsRulesPage(c)
-	case strings.HasPrefix(a.router.Path(), "/materials/worldbuild"):
-		a.settingsWorldBuildPage(c)
-	case strings.HasPrefix(a.router.Path(), "/materials/prompts"):
-		a.settingsPromptIntegrationPage(c)
+	case strings.HasPrefix(path, "/materials/skills"), strings.HasPrefix(path, "/skills"):
+		a.settingsSkillsPage()
+	case strings.HasPrefix(path, "/materials/corpus"):
+		a.settingsCorpusPage()
+	case strings.HasPrefix(path, "/materials/rules"):
+		a.settingsRulesPage()
+	case strings.HasPrefix(path, "/materials/worldbuild"):
+		a.settingsWorldBuildPage()
+	case strings.HasPrefix(path, "/materials/prompts"):
+		a.settingsPromptIntegrationPage()
 	default:
-		a.settingsWritingOverview(c)
+		a.settingsWritingOverview()
 	}
 }
 
 // settingsPromptIntegrationPage is the unified 提示词集成 manager aggregating
 // global preset, skills, AI flavor rules, corpus, long-term rules and prompt review.
-func (a *App) settingsPromptIntegrationPage(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	settingsScroll(c, func() {
-		moduleCard(c, moduleHead{Title: "提示词集成"}, func() {
+func (a *App) settingsPromptIntegrationPage() {
+	c := ui.Current()
+	settingsScroll(func() {
+		moduleCard(moduleHead{Title: "提示词集成"}, func() {
 			presetState := "未填写"
 			if strings.TrimSpace(a.settings.GlobalPreset) != "" {
 				presetState = "已配置"
@@ -45,66 +47,73 @@ func (a *App) settingsPromptIntegrationPage(c *ui.Context) {
 			if strings.TrimSpace(a.settings.AIFlavorRules) != "" {
 				flavorState = "已配置"
 			}
-			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-				a.drillRow(c, "全局预设", presetState, "/materials/skills")
-				a.drillRow(c, "去 AI 味规则", flavorState, "/materials/skills")
-				a.drillRow(c, "可开关技能", fmt.Sprintf("%d 个技能", len(a.settings.Skills)), "/materials/skills")
-				a.drillRow(c, "语料收集库", fmt.Sprintf("%d 个库", len(a.settings.CorpusLibraries)), "/materials/corpus")
-				a.drillRow(c, "长期规则摘要", a.rulesProjectLabel(), "/materials/rules")
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				a.drillRow("全局预设", presetState, "/materials/skills")
+				a.drillRow("去 AI 味规则", flavorState, "/materials/skills")
+				a.drillRow("可开关技能", fmt.Sprintf("%d 个技能", len(a.settings.Skills)), "/materials/skills")
+				a.drillRow("语料收集库", fmt.Sprintf("%d 个库", len(a.settings.CorpusLibraries)), "/materials/corpus")
+				a.drillRow("长期规则摘要", a.rulesProjectLabel(), "/materials/rules")
 				wbState := "出厂默认"
 				if strings.TrimSpace(a.settings.WorldBuildInstruction) != "" &&
 					a.settings.WorldBuildInstruction != prompts.WorldBuildInstructionDefault {
 					wbState = "已自定义"
 				}
-				a.drillRow(c, "世界建立要求", wbState, "/materials/worldbuild")
+				a.drillRow("世界建立要求", wbState, "/materials/worldbuild")
 			})
 		})
-		moduleCard(c, moduleHead{Title: "当前书上下文与回看"}, func() {
+		moduleCard(moduleHead{Title: "当前书上下文与回看"}, func() {
 			if a.session == nil {
-				ui.Text(c, "打开书项目后查看最近一次请求提示词。").
-					FontSize(TypeSmallSize).TextColor(p.InkMuted)
+				ui.Text("打开书项目后查看最近一次请求提示词。").Style(
+					style.FontSize(TypeSmallSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
 				return
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-				ui.Text(c, "当前书："+a.session.Project.Title).FontSize(TypeSmallSize).TextColor(p.Ink).Grow(1)
-				if secondaryButton(c, "打开提示词回看").Clicked() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+				ui.Text("当前书："+a.session.Project.Title).Style(
+					style.FontSize(TypeSmallSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+					style.Grow(1),
+				)
+				secondaryButton("打开提示词回看").OnClick(func() {
 					a.pushPage("/prompts/" + a.session.Project.ID)
-				}
+				})
 			})
 		})
 	})
 }
 
-func (a *App) settingsWritingOverview(c *ui.Context) {
-	settingsScroll(c, func() {
-		moduleCard(c, moduleHead{Title: "提示词与资料"}, func() {
-			a.drillRow(c, "提示词集成", fmt.Sprintf("%d 个技能 · %d 个语料库", len(a.settings.Skills), len(a.settings.CorpusLibraries)), "/materials/prompts")
+func (a *App) settingsWritingOverview() {
+	settingsScroll(func() {
+		moduleCard(moduleHead{Title: "提示词与资料"}, func() {
+			a.drillRow("提示词集成", fmt.Sprintf("%d 个技能 · %d 个语料库", len(a.settings.Skills), len(a.settings.CorpusLibraries)), "/materials/prompts")
 		})
-		moduleCard(c, moduleHead{Title: "写作行为"}, func() {
-			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-				prevCorpus, prevExclude := a.settings.CorpusEnabled, a.settings.ExcludeAssistantChatHistory
-				settingSwitch(c, &a.settings.CorpusEnabled, "启用语料收集库")
-				settingSwitch(c, &a.settings.ExcludeAssistantChatHistory, "发送上下文时隐藏历史 AI 回复")
-				if a.settings.CorpusEnabled != prevCorpus || a.settings.ExcludeAssistantChatHistory != prevExclude {
+		moduleCard(moduleHead{Title: "写作行为"}, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				settingSwitch(&a.settings.CorpusEnabled, "启用语料收集库", func() {
 					a.scheduleSettingsSave()
-				}
-				a.streamSettingSwitch(c)
+					a.Invalidate()
+				})
+				settingSwitch(&a.settings.ExcludeAssistantChatHistory, "发送上下文时隐藏历史 AI 回复", func() {
+					a.scheduleSettingsSave()
+				})
+				a.streamSettingSwitch()
 			})
 		})
-		a.conversationSummaryCard(c)
-		a.chatShortcutsCard(c)
-		a.agentSettingsCard(c)
+		a.conversationSummaryCard()
+		a.chatShortcutsCard()
+		a.agentSettingsCard()
 	})
 }
 
 // conversationSummaryCard configures automatic conversation summarization.
-func (a *App) conversationSummaryCard(c *ui.Context) {
-	moduleCard(c, moduleHead{Title: "对话总结", Hint: "上下文接近上限时，把最近的写作要求并入长期规则。"}, func() {
-		prev := a.settings.AutoConversationSummary
-		settingSwitch(c, &a.settings.AutoConversationSummary, "自动总结")
-		if a.settings.AutoConversationSummary != prev {
+func (a *App) conversationSummaryCard() {
+	c := ui.Current()
+	moduleCard(moduleHead{Title: "对话总结", Hint: "上下文接近上限时，把最近的写作要求并入长期规则。"}, func() {
+		settingSwitch(&a.settings.AutoConversationSummary, "自动总结", func() {
 			a.scheduleSettingsSave()
-		}
+			a.Invalidate()
+		})
 		if !a.settings.AutoConversationSummary {
 			return
 		}
@@ -120,24 +129,36 @@ func (a *App) conversationSummaryCard(c *ui.Context) {
 		if choice == "" {
 			choice = labels[len(labels)-1]
 		}
-		p := deskPalette(c.Theme())
-		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Padding(0, Space2).Gap(Space3).
-			AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, "触发阈值").FontSize(TypeUISize).TextColor(p.Ink)
-				ui.Text(c, "达到输入预算比例时自动归纳。").FontSize(TypeCaptionSize).
-					TextColor(p.InkMuted).MaxLines(1)
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.MinHeight(ControlHeightRow),
+			style.Padding(0, Space2),
+			style.Gap(Space3),
+			style.Align(style.Center),
+		).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+				ui.Text("触发阈值").Style(
+					style.FontSize(TypeUISize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				)
+				ui.Text("达到输入预算比例时自动归纳。").Style(
+					style.FontSize(TypeCaptionSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.MaxLines(1),
+				)
 			})
-			ui.Column(c).Width(120).Children(func() {
-				settingSelect(c, &choice, labels)
+			ui.Column().Style(style.Width(120)).Children(func() {
+				settingSelect(&choice, labels, func() {
+					for i, label := range labels {
+						if label == choice && summaryThresholds[i] != a.settings.ConversationSummaryThresholdPercent {
+							a.settings.ConversationSummaryThresholdPercent = summaryThresholds[i]
+							a.scheduleSettingsSave()
+							a.Invalidate()
+						}
+					}
+				})
 			})
 		})
-		for i, label := range labels {
-			if label == choice && summaryThresholds[i] != a.settings.ConversationSummaryThresholdPercent {
-				a.settings.ConversationSummaryThresholdPercent = summaryThresholds[i]
-				a.scheduleSettingsSave()
-			}
-		}
 	})
 }
 
@@ -150,22 +171,25 @@ func (a *App) rulesProjectLabel() string {
 	return "先打开一本书"
 }
 
-func (a *App) settingsWorldBuildPage(c *ui.Context) {
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		a.settingsSubHeader(c, "恢复出厂值", func() {
+func (a *App) settingsWorldBuildPage() {
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		a.settingsSubHeader("恢复出厂值", func() {
 			a.settings.WorldBuildInstruction = prompts.WorldBuildInstructionDefault
 			a.scheduleSettingsSave()
 			a.Toast("已恢复世界建立默认要求")
 		})
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(Space2, 0, Space6, 0).Gap(Space4).Children(func() {
-				moduleCard(c, moduleHead{Title: "世界建立要求"}, func() {
-					field := kit.TextArea(c, &a.settings.WorldBuildInstruction).
-						Label("世界建立要求").Placeholder("世界建立时的额外要求").
-						Height(220)
-					if field.Changed() {
+		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Padding(Space2, 0, Space6, 0),
+				style.Gap(Space4),
+			).Children(func() {
+				moduleCard(moduleHead{Title: "世界建立要求"}, func() {
+					kit.TextArea(&a.settings.WorldBuildInstruction).
+						Label("世界建立要求").
+						Placeholder("世界建立时的额外要求").Style(style.Height(220)).OnChange(func() {
 						a.scheduleSettingsSave()
-					}
+					})
 				})
 			})
 		})
@@ -173,57 +197,80 @@ func (a *App) settingsWorldBuildPage(c *ui.Context) {
 }
 
 // drillRow is a navigation row with a title, trailing detail, and chevron.
-func (a *App) drillRow(c *ui.Context, title, detail, path string) {
-	p := deskPalette(c.Theme())
-	row := clickableBase(c).Label(title).FillWidth().Height(ControlHeightRow).
-		Padding(0, Space2).Gap(Space2).Justify(ui.Start).AlignItems(ui.Center).
-		Radius(RadiusTight).Transition(motionPress)
-	if row.Pressed() {
-		row.Scale(0.985, 0.985)
-	}
-	if row.Hovered() {
-		row.Background(p.Hover)
-	}
+func (a *App) drillRow(title, detail, path string) {
+	c := ui.Current()
+	row := clickableBase().Label(title).Style(
+		style.Width(style.Fill),
+		style.Height(ControlHeightRow),
+		style.Padding(0, Space2),
+		style.Gap(Space2),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		style.Radius(RadiusTight),
+		style.Pressed(style.Scale(0.985)),
+		motionPress,
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}),
+	)
 	row.Children(func() {
-		ui.Text(c, title).FontSize(TypeUISize).TextColor(p.Ink).Grow(1)
+		ui.Text(title).Style(
+			style.FontSize(TypeUISize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.Grow(1),
+		)
 		if detail != "" {
-			ui.Text(c, detail).FontSize(TypeCaptionSize).TextColor(p.InkMuted).FontFeatures("tnum")
+			ui.Text(detail).Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.FontFeatures("tnum"),
+			)
 		}
-		ui.Icon(c, iconChevronRight).Size(14, 14).TextColor(p.InkTertiary)
+		ui.Icon(iconChevronRight).Style(
+			style.Width(14),
+			style.Height(14),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		)
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.pushPage(path)
-	}
+	})
 }
 
 // streamSettingSwitch updates the global streaming default and propagates it to
 // all configured providers so none silently ignore the setting.
-func (a *App) streamSettingSwitch(c *ui.Context) ui.Element {
+func (a *App) streamSettingSwitch() ui.Element {
 	on := a.settings.StreamByDefault
-	row := settingSwitch(c, &on, "默认流式输出")
-	if on != a.settings.StreamByDefault {
+	return settingSwitch(&on, "默认流式输出", func() {
+		if on == a.settings.StreamByDefault {
+			return
+		}
 		a.settings.StreamByDefault = on
 		for i := range a.settings.Providers {
 			a.settings.Providers[i].Stream = on
 		}
 		a.scheduleSettingsSave()
-	}
-	return row
-}
-
-func (a *App) settingsSkillsPage(c *ui.Context) {
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		a.settingsSubHeader(c, "新建技能", a.newSkill)
-		a.skillsWorkspace(c)
+		a.Invalidate()
 	})
 }
 
-func (a *App) settingsCorpusPage(c *ui.Context) {
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		a.settingsSubHeader(c, "", nil)
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(Space2, 0, Space6, 0).Gap(Space5).Children(func() {
-				a.corpusSettings(c)
+func (a *App) settingsSkillsPage() {
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		a.settingsSubHeader("新建技能", a.newSkill)
+		a.skillsWorkspace()
+	})
+}
+
+func (a *App) settingsCorpusPage() {
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		a.settingsSubHeader("", nil)
+		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Padding(Space2, 0, Space6, 0),
+				style.Gap(Space5),
+			).Children(func() {
+				a.corpusSettings()
 			})
 		})
 	})
@@ -232,25 +279,48 @@ func (a *App) settingsCorpusPage(c *ui.Context) {
 // settingsSubHeader is the back row of a secondary settings page. The page
 // title already names the page, so this row only carries the way back and the
 // page's own action.
-func (a *App) settingsSubHeader(c *ui.Context, action string, run func()) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().Height(ControlHeightRow).Gap(Space2).AlignItems(ui.Center).Children(func() {
-		back := clickableBase(c).Label("返回提示词与资料").Height(ControlHeight).Padding(0, Space2).
-			Gap(Space1).Radius(RadiusTight).Background(ui.Transparent).Border(0, ui.Transparent).
-			Transition(motionHover)
-		if back.Hovered() {
-			back.Background(p.Hover)
-		}
+func (a *App) settingsSubHeader(action string, run func()) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Height(ControlHeightRow),
+		style.Gap(Space2),
+		style.Align(style.Center),
+	).Children(func() {
+		back := clickableBase().Label("返回提示词与资料").Style(
+			style.Height(ControlHeight),
+			style.Padding(0, Space2),
+			style.Gap(Space1),
+			style.Radius(RadiusTight),
+			style.Background(style.Transparent),
+			style.BorderWidth(0),
+			style.BorderColor(style.Transparent),
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Hover(style.Background(p.Hover))
+			}),
+			motionHover,
+		)
 		back.Children(func() {
-			ui.Icon(c, iconArrow).Size(14, 14).TextColor(p.InkMuted)
-			ui.Text(c, "提示词与资料").FontSize(TypeSmallSize).TextColor(p.InkMuted)
+			ui.Icon(iconArrow).Style(
+				style.Width(14),
+				style.Height(14),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Text("提示词与资料").Style(
+				style.FontSize(TypeSmallSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
-		if back.Clicked() {
+		back.OnClick(func() {
 			a.goBack("/materials")
-		}
-		ui.Spacer(c).Grow(1)
-		if action != "" && secondaryButton(c, action).Clicked() {
-			run()
+		})
+		ui.Spacer().Style(style.Grow(1))
+		if action != "" {
+			secondaryButton(action).OnClick(func() {
+				if run != nil {
+					run()
+				}
+			})
 		}
 	})
 }

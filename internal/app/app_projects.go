@@ -13,7 +13,7 @@ import (
 )
 
 func (a *App) ensureSessionForRoute() {
-	path := a.router.Path()
+	path := ui.Untrack(a.router.Path)
 	id := ""
 	matched := false
 	for _, prefix := range []string{"/write/", "/read/", "/world/", "/prompts/", "/translate/", "/manuscript/"} {
@@ -63,6 +63,8 @@ func (a *App) RefreshProjects() {
 	a.projectsRev++
 	a.rebuildBranchCounts()
 	a.pruneCoverCache(old, projects)
+	a.invalidateSidebar()
+	a.Invalidate()
 }
 
 // rebuildBranchCounts indexes non-trashed books by branch root, so shelf rows
@@ -269,7 +271,7 @@ func (a *App) cancelProjectBackgroundWork() {
 }
 
 func (a *App) clearConfirmDialog() {
-	a.confirmOpen = false
+	writeSignal(a, a.confirmOpen, false)
 	a.confirmAccept = nil
 }
 
@@ -311,15 +313,12 @@ func (a *App) clearProjectViewCaches() {
 	a.bodyMenuOpen = false
 	a.modelMenuOpen = false
 	a.modelSearch = ""
+	writeSignal(a, a.modelSearchSignal(), "")
 	a.chatStatsOpen = false
 	a.overflowMenuKey = ""
-	a.promptSnapshots = ui.ListState{}
 	a.selectedPrompt = 0
-	a.promptMessages = ui.ListState{}
-	a.promptMessagesFor = ""
-	a.translationList = ui.ListState{}
 	a.corpusSelected = ""
-	a.corpusList = ui.ListState{}
+	a.corpusList = nil
 	a.corpusFilterValid = false
 	a.corpusFiltered = nil
 	a.tagDrafts = nil
@@ -328,18 +327,18 @@ func (a *App) clearProjectViewCaches() {
 	a.worldCharacter = 0
 	a.worldEvent = 0
 	a.worldWorldbook = 0
-	a.worldCharacterList = ui.ListState{}
-	a.worldEventList = ui.ListState{}
-	a.worldWorldbookList = ui.ListState{}
 	a.newCharacterName = ""
 	a.newEventTitle = ""
 	a.newWorldbookTitle = ""
 	a.worldCharQuery = ""
+	writeSignal(a, a.worldCharQuerySignal(), "")
 	a.worldCharSortByNew = false
-	a.worldGroupOpen = false
-	a.charLibraryOpen = false
+	writeSignal(a, a.worldGroupOpen, false)
+	writeSignal(a, a.charLibraryOpen, false)
 	a.worldEventQuery = ""
+	writeSignal(a, a.worldEventQuerySignal(), "")
 	a.worldBookQuery = ""
+	writeSignal(a, a.worldBookQuerySignal(), "")
 	a.worldKeysFor = ""
 	a.worldKeysDraft = ""
 	a.worldFilterValid = false
@@ -413,7 +412,8 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 	trimRequestSnapshots(&payload)
 	snapshot.payload = payload
 	snapshot.window, snapshot.bodyError = openBodyWindow(st, project, &snapshot.payload)
-	if journal, jErr := st.LoadDraftJournal(project.ID); jErr == nil && len(journal.Deltas) > 0 && journal.BaseVersion == project.Revision {
+	if journal, jErr := st.LoadDraftJournal(project.ID); jErr == nil &&
+		len(journal.Deltas) > 0 && journal.BaseVersion == project.Revision {
 		last := journal.Deltas[len(journal.Deltas)-1]
 		switch {
 		case snapshot.window == nil:
@@ -478,6 +478,7 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 		a.session.Payload.Manuscript = ""
 		a.session.WordCount = snapshot.window.TotalCharacterCount
 	}
+	a.invalidateSidebar()
 	a.session.SourceLoadFailed = snapshot.sourceErr != nil
 	a.session.TranslationFailed = snapshot.translationErr != nil
 	if route := a.pendingRoute; route != "" {
@@ -511,37 +512,38 @@ func (a *App) CloseProject() {
 	a.clearProjectViewCaches()
 	a.switchPage("/library")
 	a.updateWindowTitle()
+	a.invalidateSidebar()
+	a.Invalidate()
 }
 
 // SaveSession persists the open book.
-func (a *App) bindShortcuts(c *ui.Context) {
+func (a *App) bindShortcuts() {
 	nav := func(mod ui.Modifiers, key ui.Key, fn func()) {
-		c.OnWindowShortcut(mod, key, func() {
+		ui.Shortcut(mod, key, func() {
 			if !a.hasModalOpen() {
 				fn()
 			}
 		})
 	}
 	nav(ui.Cmd, ui.KeyB, func() {
-		a.railHidden = !a.railHidden
-		a.Invalidate()
+		writeSignal(a, a.railHidden, !a.railHidden.Peek())
 	})
 	nav(ui.Cmd|ui.Shift, ui.KeyF, func() {
 		a.focusMode = !a.focusMode
 		a.Invalidate()
 	})
-	c.OnWindowShortcut(ui.Cmd, ui.KeyK, func() {
-		if a.hasModalOpen() && !a.paletteOpen {
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+		if a.hasModalOpen() && !a.paletteOpen.Peek() {
 			return
 		}
-		a.paletteOpen = !a.paletteOpen
-		if a.paletteOpen {
-			a.paletteQuery = ""
-			a.paletteIndex = 0
+		open := !a.paletteOpen.Peek()
+		if open {
+			a.setPaletteQuery("")
+			a.setPaletteIndex(0)
 		}
-		a.Invalidate()
+		writeSignal(a, a.paletteOpen, open)
 	})
-	c.OnWindowShortcut(ui.Cmd, ui.KeyS, func() {
+	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
 		if a.session != nil {
 			a.SaveSession()
 			a.Toast("已保存")
@@ -553,6 +555,6 @@ func (a *App) bindShortcuts(c *ui.Context) {
 }
 
 func (a *App) hasModalOpen() bool {
-	return a.confirmOpen || a.fileDialogOpen || a.bookInfoOpen || a.rewriteOpen ||
-		a.worldGroupOpen || a.charLibraryOpen || a.sharedSourceOpen || a.paletteOpen
+	return a.confirmOpen.Peek() || a.fileDialogOpen.Peek() || a.bookInfoOpen.Peek() || a.rewriteOpen ||
+		a.worldGroupOpen.Peek() || a.charLibraryOpen.Peek() || a.sharedSourceOpen.Peek() || a.paletteOpen.Peek()
 }

@@ -46,7 +46,7 @@ func TestHoverAnimatesWithoutResizingTheControl(t *testing.T) {
 	}
 	before := tt.Image()
 
-	tt.Move(rest.X+rest.W/2, rest.Y+rest.H/2)
+	tt.MoveTo(ui.Point{X: rest.X + rest.W/2, Y: rest.Y + rest.H/2})
 	tt.Advance(60 * time.Millisecond)
 	tt.Frame()
 	mid, ok := switcherBounds(tt)
@@ -79,7 +79,7 @@ func TestHoverAnimatesWithoutResizingTheControl(t *testing.T) {
 	// A press shows the same rule: the control compresses through a paint transform and
 	// a color change, and its box stays where the layout put it.
 	centreX, centreY := rest.X+rest.W/2, rest.Y+rest.H/2
-	tt.Press(centreX, centreY)
+	tt.PressButton(ui.Point{X: centreX, Y: centreY}, 0, 1)
 	tt.Advance(40 * time.Millisecond)
 	tt.Frame()
 	pressed, ok := switcherBounds(tt)
@@ -90,7 +90,7 @@ func TestHoverAnimatesWithoutResizingTheControl(t *testing.T) {
 		t.Fatalf("the pressed control is %.1fx%.1f against %.1fx%.1f at rest",
 			pressed.W, pressed.H, rest.W, rest.H)
 	}
-	tt.Release(centreX, centreY)
+	tt.ReleaseButton(ui.Point{X: centreX, Y: centreY}, 0)
 	tt.Frame()
 }
 
@@ -107,10 +107,9 @@ func TestPageMotionsFollowNavigationDirection(t *testing.T) {
 		{"pop", pageBack, -pageSlide},
 		{"section", pageSwitch, 0},
 	} {
-		got := pageMotion(tc.move)
-		if got.X != tc.x || got.Opacity != 1 {
-			t.Fatalf("%s enters at X=%.0f opacity %.0f, want X=%.0f opacity 1",
-				tc.name, got.X, got.Opacity, tc.x)
+		got := pageMotionX(tc.move)
+		if got != tc.x {
+			t.Fatalf("%s enters at X=%.0f, want X=%.0f", tc.name, got, tc.x)
 		}
 	}
 }
@@ -270,7 +269,7 @@ func TestRouterBackFromAFreshPageKeepsThePopDirection(t *testing.T) {
 		t.Fatalf("the card is not on the shelf: %q", tt.Texts())
 	}
 	rect := info.Bounds
-	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.ClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()

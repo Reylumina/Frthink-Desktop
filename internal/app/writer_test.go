@@ -211,7 +211,7 @@ func rightClickShelfCard(t *testing.T, tt *ui.Tester, title string) {
 		t.Fatalf("the card %q is not on the shelf: %q", title, tt.Texts())
 	}
 	rect := info.Bounds
-	tt.RightClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
 	tt.Frame()
 }
 
@@ -370,7 +370,7 @@ func TestWriterMoreDisablesClearConversationWhileStreaming(t *testing.T) {
 	}
 	_ = tt.Click("清空聊天记录")
 	tt.Frame()
-	if a.confirmOpen {
+	if a.confirmOpen.Peek() {
 		t.Fatal("清空聊天记录 should be disabled while streaming")
 	}
 }

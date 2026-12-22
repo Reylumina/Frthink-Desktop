@@ -133,7 +133,10 @@ func TestPromptReviewDeletesSnapshot(t *testing.T) {
 	if err := tt.Click("清空记录"); err != nil {
 		t.Fatalf("the review page has no clear action: %v", err)
 	}
-	waitFor(t, "the confirmation", func() bool { return a.confirmOpen })
+	waitFor(t, "the confirmation", func() bool {
+		tt.Frame()
+		return a.confirmOpen.Peek()
+	})
 	tt.Frame()
 	if err := tt.Click("删除"); err != nil {
 		t.Fatalf("the confirmation has no accept action: %v", err)

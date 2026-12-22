@@ -14,7 +14,7 @@ func TestAppTitleBarUsesCenteredCustomControls(t *testing.T) {
 	tt.Frame()
 
 	for _, label := range []string{"最小化", "最大化", "关闭"} {
-		info, ok := tt.Access(label)
+		info, ok := tt.AccessNamed(label)
 		if !ok {
 			t.Fatalf("%s control missing from the app title bar", label)
 		}

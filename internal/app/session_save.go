@@ -418,6 +418,8 @@ func (s *Session) applySave(a *App, result saveResult) {
 		s.SourceEditor.MarkSaved()
 	}
 	if result.bodyErr != nil || result.payloadErr != nil {
+		a.invalidateSidebar()
+		a.Invalidate()
 		return
 	}
 	s.BodyError = ""
@@ -464,13 +466,23 @@ func (s *Session) applySave(a *App, result saveResult) {
 		}
 		a.replaceProject(s.Project)
 	}
+	a.invalidateSidebar()
+	a.Invalidate()
 }
 
 func (a *App) replaceProject(project models.Project) {
 	for i := range a.projects {
 		if a.projects[i].ID == project.ID {
 			a.projects[i] = project
+			slices.SortStableFunc(a.projects, func(left, right models.Project) int {
+				// Project dates persist at whole-second precision; compare at
+				// that precision so the cached order matches a store reload.
+				lt := left.UpdatedAt.Truncate(time.Second)
+				rt := right.UpdatedAt.Truncate(time.Second)
+				return rt.Compare(lt)
+			})
 			a.projectsRev++
+			a.invalidateSidebar()
 			return
 		}
 	}

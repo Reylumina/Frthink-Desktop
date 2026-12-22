@@ -26,7 +26,7 @@ func (a *App) Toast(text string) {
 	for i := range a.toasts {
 		if a.toasts[i].text == text {
 			a.toasts[i].at = now
-			a.Invalidate()
+			a.invalidateToasts()
 			a.scheduleToastExpire(a.toasts[i].id)
 			return
 		}
@@ -35,7 +35,7 @@ func (a *App) Toast(text string) {
 	if len(a.toasts) > toastStackLimit {
 		a.toasts = a.toasts[len(a.toasts)-toastStackLimit:]
 	}
-	a.Invalidate()
+	a.invalidateToasts()
 	a.scheduleToastExpire(id)
 }
 
@@ -45,7 +45,7 @@ func (a *App) scheduleToastExpire(id uint64) {
 			for i := range a.toasts {
 				if a.toasts[i].id == id && time.Since(a.toasts[i].at) >= toastDuration {
 					a.toasts = append(a.toasts[:i], a.toasts[i+1:]...)
-					a.Invalidate()
+					a.invalidateToasts()
 					return
 				}
 			}
@@ -57,7 +57,7 @@ func (a *App) dismissToast(id uint64) {
 	for i := range a.toasts {
 		if a.toasts[i].id == id {
 			a.toasts = append(a.toasts[:i], a.toasts[i+1:]...)
-			a.Invalidate()
+			a.invalidateToasts()
 			return
 		}
 	}

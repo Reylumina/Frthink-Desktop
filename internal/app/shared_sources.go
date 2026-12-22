@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -185,6 +186,7 @@ func (a *App) linkSharedSource(s *Session, id string, on bool) {
 		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
 	}
 	s.scheduleSave(a)
+	a.Invalidate()
 }
 
 // importSharedSource reads a file into the shared library and, when a book is
@@ -250,7 +252,10 @@ func (a *App) promoteLocalSourceToShared(s *Session, index int) {
 	if !a.saveSharedSourcesCandidate(next) {
 		return
 	}
-	s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments[:index], s.Payload.LocalSourceDocuments[index+1:]...)
+	s.Payload.LocalSourceDocuments = append(
+		s.Payload.LocalSourceDocuments[:index],
+		s.Payload.LocalSourceDocuments[index+1:]...,
+	)
 	a.linkSharedSource(s, local.ID, true)
 	a.Toast("已转为共享资料：" + local.Name)
 	a.Invalidate()
@@ -289,69 +294,82 @@ func (a *App) openSharedSourceModal(doc *models.LocalSourceDocument) {
 		a.sharedSourceStart = strconv.Itoa(max(0, a.sharedSourceDraft.PromptStartCodePoint))
 		a.sharedSourceEnd = strconv.Itoa(max(0, a.sharedSourceDraft.PromptEndCodePoint))
 	}
-	a.sharedSourceOpen = true
+	writeSignal(a, a.sharedSourceOpen, true)
 }
 
-func (a *App) sharedSourceDialog(c *ui.Context) {
-	p := deskPalette(c.Theme())
+func (a *App) sharedSourceDialog() {
+	c := ui.Current()
 	draft := &a.sharedSourceDraft
 	totalRunes := utf8.RuneCountInString(draft.Content)
-	kit.ModalShell(c, &a.sharedSourceOpen, 560, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "共享资料").FontSize(TypeHeadingSize).FontWeight(600).Grow(1)
-			if textAction(c, "关闭").Clicked() {
-				a.sharedSourceOpen = false
-			}
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+		ui.Text("共享资料").Style(style.FontSize(TypeHeadingSize), style.FontWeight(600), style.Grow(1))
+		textAction("关闭").OnClick(func() {
+			writeSignal(a, a.sharedSourceOpen, false)
 		})
-		ui.Text(c, "导入一次，多个书项目按需引用；正文只保存一份。").
-			FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-		kit.TextInput(c, &draft.Name).Label("名称").Placeholder("参考资料名称")
-		ui.Row(c).FillWidth().Gap(Space3).AlignItems(ui.Center).Children(func() {
-			if checkBox(c, &draft.SendWholeSource, "整篇注入").Changed() {
-				if !draft.SendWholeSource {
-					start := max(0, draft.PromptStartCodePoint)
-					if start == 0 && draft.PromptEndCodePoint == 0 {
-						end := min(totalRunes, defaultSourceRangeRunes)
-						draft.PromptEndCodePoint = end
-					}
-					a.sharedSourceStart = strconv.Itoa(max(0, draft.PromptStartCodePoint))
-					a.sharedSourceEnd = strconv.Itoa(max(0, draft.PromptEndCodePoint))
+	})
+	ui.Text("导入一次，多个书项目按需引用；正文只保存一份。").Style(
+		style.FontSize(TypeCaptionSize),
+		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+	)
+	kit.TextInput(&draft.Name).Label("名称").Placeholder("参考资料名称")
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(func() {
+		checkBox(&draft.SendWholeSource, "整篇注入").OnChange(func() {
+			if !draft.SendWholeSource {
+				start := max(0, draft.PromptStartCodePoint)
+				if start == 0 && draft.PromptEndCodePoint == 0 {
+					end := min(totalRunes, defaultSourceRangeRunes)
+					draft.PromptEndCodePoint = end
 				}
+				a.sharedSourceStart = strconv.Itoa(max(0, draft.PromptStartCodePoint))
+				a.sharedSourceEnd = strconv.Itoa(max(0, draft.PromptEndCodePoint))
 			}
-			ui.Spacer(c).Grow(1)
-			ui.Text(c, formatCount(totalRunes)+" 字").FontSize(TypeCaptionSize).
-				TextColor(p.InkTertiary).FontFeatures("tnum")
+			a.invalidateDialogs()
 		})
-		if !draft.SendWholeSource {
-			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "截取字符").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-				kit.CompactTextInput(c, &a.sharedSourceStart).Width(84)
-				ui.Text(c, "—").TextColor(p.InkTertiary)
-				kit.CompactTextInput(c, &a.sharedSourceEnd).Width(84)
+		ui.Spacer().Style(style.Grow(1))
+		ui.Text(formatCount(totalRunes)+" 字").Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			style.FontFeatures("tnum"),
+		)
+	})
+	if !draft.SendWholeSource {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+			ui.Text("截取字符").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			kit.CompactTextInput(&a.sharedSourceStart).Style(style.Width(84))
+			ui.Text("—").Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			)
+			kit.CompactTextInput(&a.sharedSourceEnd).Style(style.Width(84))
+		})
+	}
+	ui.Column().Style(style.Gap(Space1)).Children(func() {
+		ui.Text("内容").Style(
+			style.FontSize(TypeSmallSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		kit.TextArea(&draft.Content).Label("内容").Placeholder("粘贴或编辑参考资料原文。").Style(
+			style.Height(260),
+		)
+	})
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		if !a.sharedSourceIsNew {
+			dangerAction("删除").OnClick(func() {
+				id := draft.ID
+				a.confirmDelete("删除此共享资料？引用它的书项目将不再注入。", func() {
+					a.deleteSharedSource(id)
+					writeSignal(a, a.sharedSourceOpen, false)
+				})
 			})
 		}
-		ui.Column(c).Gap(Space1).Children(func() {
-			ui.Text(c, "内容").FontSize(TypeSmallSize).TextColor(p.InkMuted)
-			kit.TextArea(c, &draft.Content).Label("内容").Placeholder("粘贴或编辑参考资料原文。").
-				Height(260)
+		ui.Spacer().Style(style.Grow(1))
+		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
+			writeSignal(a, a.sharedSourceOpen, false)
 		})
-		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-			if !a.sharedSourceIsNew {
-				if dangerAction(c, "删除").Clicked() {
-					id := draft.ID
-					a.confirmDelete("删除此共享资料？引用它的书项目将不再注入。", func() {
-						a.deleteSharedSource(id)
-						a.sharedSourceOpen = false
-					})
-				}
-			}
-			ui.Spacer(c).Grow(1)
-			if kit.QuietButton(c, "取消").Height(ControlHeightLarge).Clicked() {
-				a.sharedSourceOpen = false
-			}
-			if primaryButton(c, "保存").Clicked() {
-				a.saveSharedSourceDraft()
-			}
+		primaryButton("保存").OnClick(func() {
+			a.saveSharedSourceDraft()
 		})
 	})
 }
@@ -414,7 +432,7 @@ func (a *App) saveSharedSourceDraft() {
 	if s := a.session; s != nil && a.sharedSourceByID(draft.ID) != nil {
 		a.linkSharedSource(s, draft.ID, true)
 	}
-	a.sharedSourceOpen = false
+	writeSignal(a, a.sharedSourceOpen, false)
 	a.sharedSourceDraft = models.LocalSourceDocument{}
 	a.Toast("共享资料已保存")
 	a.Invalidate()

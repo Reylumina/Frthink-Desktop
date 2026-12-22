@@ -1,22 +1,23 @@
 # Status
 
-Snapshot: 2026 年 12 月 20 日, `v0.5.56` (`main`). Release history lives in
+Snapshot: 2026 年 12 月 23 日, `v0.5.57` (`main`). Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification
 
-- **Codebase**: 17 Go packages, 210 production files and 145
-  test files with 586 `Test*` functions.
-- **`task check`**: `gofumpt`, `go vet`, `go build`, `golangci-lint` (0
-  findings), `go test ./...`, `linux/amd64` and `darwin/arm64` cross builds all
-  passed.
-- **`go test -race`**: all 8 packages under `internal/core/...` and
-  `internal/design/...` plus targeted Phase 2/3 & character-ingest `internal/app`
-  tests passed with 0 races.
+- **Codebase**: 17 Go packages, 212 production files and 146
+  test files with 590 `Test*` functions.
+- **`task check`**: `gofumpt`, `go vet`, `mygo vet` (0 warnings), `go build`,
+  `golangci-lint` (0 findings), `go test ./...`, `linux/amd64` and
+  `darwin/arm64` cross builds all passed.
+- **Reactive hygiene** (`internal/app/reactive_hygiene_test.go`,
+  `internal/kit/input_test.go`, `internal/kit/dialog_test.go`): `Untracked()`
+  and `StaticEffects()` empty across shell navigation, theme switching,
+  toasts, modals, streaming replies, and search boxes.
 - **Windows release build** (`pwsh -NoProfile -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `20,779,008` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `22,166,528` bytes (SHA-256
-    `5631466f1442e0a66aa486e1d2088564346827eba2c3e8e62a9a43b356bec4a5`)
+  - `dist/windows-amd64/Frthink.exe`: `25,555,456` bytes
+  - `dist/windows-amd64/FrthinkSetup.exe`: `24,884,224` bytes (SHA-256
+    `061b1f32ae9d1d26368eeb62e8221abe2525c7fdbd86fac226b34d03d61e8fb8`)
 - **Key benchmarks** (`go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)

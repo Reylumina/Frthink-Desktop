@@ -168,6 +168,7 @@ func (a *App) ImportArchive() {
 				a.mergeUniverse(shared)
 				a.RefreshProjects()
 				a.showTrash = false
+				a.invalidateSidebar()
 				a.refreshImportedOpenProject(backups)
 				if applyErr != nil {
 					a.Error("导入时写入失败：" + applyErr.Error())
@@ -188,6 +189,7 @@ func (a *App) applyArchive(backups []frarchive.Backup) (int, error) {
 	a.mergeUniverse(shared)
 	a.RefreshProjects()
 	a.showTrash = false
+	a.invalidateSidebar()
 	a.refreshImportedOpenProject(backups)
 	return imported, err
 }

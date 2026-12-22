@@ -15,7 +15,7 @@ func openModelField(t *testing.T, tt *ui.Tester) {
 	if !ok {
 		t.Fatalf("no model label: %q", tt.Texts())
 	}
-	tt.ClickAt(label.X+label.W-24, label.Y+label.H+Space1+ControlHeightComfort/2)
+	tt.ClickAt(ui.Point{X: label.X + label.W - 24, Y: label.Y + label.H + Space1 + ControlHeightComfort/2})
 	tt.Frame()
 }
 

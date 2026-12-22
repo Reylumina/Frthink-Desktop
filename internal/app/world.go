@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -14,27 +15,35 @@ var worldSections = []string{"概览", "世界书", "人物卡", "事件卡", "�
 
 // worldPage edits the book's world book: setting, characters, events,
 // worldbook entries and style rules.
-func (a *App) worldPage(c *ui.Context, id string) {
+func (a *App) worldPage(id string) {
+	c := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "正在打开世界…").TextColor(deskPalette(c.Theme()).InkMuted)
+		ui.Column().Style(centerFillStyle).Children(func() {
+			ui.Text("正在打开世界…").Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		return
 	}
 	if !validWorldSection(a.worldSection) {
 		a.worldSection = worldSections[0]
 	}
-	narrow := isNarrow(c) || a.pageWidth(c) < 760
+	narrow := isNarrow() || a.pageWidth() < 760
 	// The whole page inherits paper from the folio sheet, like 创作 and 阅读, so the
 	// three desks read as one product without square corners bleeding over the sheet.
-	ui.Column(c).Fill().Children(func() {
-		a.worldHeader(c, s, narrow, id)
-		a.worldSubHeader(c, narrow)
-		content := ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			ui.Row(c).Grow(1).MinHeight(0).FillWidth().Width(a.contentWidth(c)).AlignSelf(ui.Center).
-				AlignItems(ui.Stretch).Children(func() {
-				a.worldSectionBody(c, s)
+	ui.Column().Style(fillAreaStyle).Children(func() {
+		a.worldHeader(s, narrow, id)
+		a.worldSubHeader(narrow)
+		content := ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+			ui.Row().Style(
+				style.Grow(1),
+				style.MinHeight(0),
+				style.Width(a.contentWidth()),
+				style.AlignSelf(style.Center),
+				style.Align(style.Stretch),
+			).Children(func() {
+				a.worldSectionBody(s)
 			})
 		})
 		if a.worldTask.active() {
@@ -50,85 +59,137 @@ func validWorldSection(section string) bool {
 }
 
 // worldSectionBody renders the section the tabs chose with a keyed spring swap.
-func (a *App) worldSectionBody(c *ui.Context, s *Session) {
-	ui.Column(c).Key("world-tab:" + a.worldSection).Grow(1).FillHeight().MinHeight(0).
-		Transition(motionTabSwap).Children(func() {
+func (a *App) worldSectionBody(s *Session) {
+	ui.Column().Key("world-tab:"+a.worldSection).Style(
+		style.Grow(1),
+		style.Height(style.Fill),
+		style.MinHeight(0),
+		motionTabSwap,
+	).Children(func() {
 		switch a.worldSection {
 		case "人物卡":
-			a.worldCharacters(c, s)
+			a.worldCharacters(s)
 		case "事件卡":
-			a.worldEvents(c, s)
+			a.worldEvents(s)
 		case "世界书":
-			a.worldEntries(c, s)
+			a.worldEntries(s)
 		case "模板与规则":
-			a.worldStyle(c, s)
+			a.worldStyle(s)
 		default:
-			a.worldSetting(c, s)
+			a.worldSetting(s)
 		}
 	})
 }
 
-func (a *App) worldHeader(c *ui.Context, s *Session, narrow bool, id string) {
+// worldSplitPane builds the two-column world layout: the entity index beside
+// the detail column on a wide window, stacked in narrow windows.
+func worldSplitPane(narrow bool) ui.Element {
+	if narrow {
+		return ui.Column().Style(
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.MinHeight(0),
+			style.Padding(Space3, 0, Space5, 0),
+			style.Gap(Space4),
+		)
+	}
+	return ui.Row().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.MinHeight(0),
+		style.Padding(Space3, 0, Space5, 0),
+		style.Gap(Space4),
+		style.Align(style.Stretch),
+	)
+}
+
+// worldDetailStyle lays out the selected entity's detail column with the
+// shared measure and section gap.
+func (a *App) worldDetailStyle() style.Attr {
+	return style.Of(
+		style.Padding(Space3, Space3, Space6, Space3),
+		style.Gap(Space5),
+		style.Width(a.detailWidth()),
+	)
+}
+
+func (a *App) worldHeader(s *Session, narrow bool, id string) {
 	meta := ""
 	if !narrow {
 		meta = s.Project.Title
 	}
 	// The title bar and the section tabs form one header group; the hairline
 	// sits under the tab strip instead of between the two rows.
-	workbenchBarRow(c, func() {
-		a.workbenchHeading(c, "世界", meta)
-		workbenchActions(c, func() {
+	workbenchBarRow(func() {
+		a.workbenchHeading("世界", meta)
+		workbenchActions(func() {
 			if a.worldTask.active() {
-				if quietButton(c, "停止").Clicked() {
+				quietButton("停止").OnClick(func() {
 					a.cancelWorldRefresh()
-				}
+				})
 			}
-			if quietButton(c, "返回创作").Clicked() {
+			quietButton("返回创作").OnClick(func() {
 				s.SaveNow(a)
 				a.goBack("/write/" + id)
-			}
-			if primaryButtonHeight(c, "保存", ControlHeight).Disabled(a.worldTask.active()).Clicked() {
+			})
+			primaryButtonHeight("保存", ControlHeight).Disabled(a.worldTask.active()).OnClick(func() {
 				s.SaveNow(a)
 				a.Toast("世界书已保存")
-			}
+			})
 		})
 	})
 }
 
 // worldSubHeader holds the section tabs and refresh status in the same centered
 // band as the page content, below the full-width workbench header.
-func (a *App) worldSubHeader(c *ui.Context, narrow bool) {
-	p := deskPalette(c.Theme())
-	ui.Column(c).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(Space2, Space6, 0, Space6).Children(func() {
-			a.worldTabs(c, narrow)
+func (a *App) worldSubHeader(narrow bool) {
+	c := ui.Current()
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(Space2, Space6, 0, Space6)).Children(func() {
+			a.worldTabs(narrow)
 		})
-		divider(c)
+		divider()
 		if a.worldTask.active() {
-			ui.Column(c).FillWidth().Padding(Space2, Space6, 0, Space6).Gap(Space1).Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Padding(Space2, Space6, 0, Space6),
+				style.Gap(Space1),
+			).Children(func() {
 				if a.worldRefresh != "" {
-					ui.Text(c, a.worldRefresh).FontSize(TypeCaptionSize).LineHeight(TypeCaptionLine).
-						TextColor(p.InkMuted).MaxLines(2)
+					ui.Text(a.worldRefresh).Style(
+						style.FontSize(TypeCaptionSize),
+						style.LineHeight(TypeCaptionLine),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.MaxLines(2),
+					)
 				}
-				skeletonBar(c).Width(240)
+				skeletonBar().Style(style.Width(240))
 			})
 		}
 	})
 }
 
-func (a *App) worldTabs(c *ui.Context, narrow bool) {
+func (a *App) worldTabs(narrow bool) {
 	size := TypeUISize
 	if narrow {
 		size = TypeSmallSize
 	}
-	ui.Row(c).FillWidth().Gap(Space5).AlignItems(ui.Center).Wrap().Children(func() {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Gap(Space5),
+		style.Align(style.Center),
+		style.Wrap(true),
+	).Children(func() {
 		for _, section := range worldSections {
 			active := section == a.worldSection
-			tab := underlineTab(c, section, active, size, ControlHeight, Space1)
-			if tab.Clicked() && !active {
+			tab := underlineTab(section, active, size, ControlHeight, Space1)
+			tab.OnClick(func() {
+				if active {
+					return
+				}
 				a.worldSection = section
 				a.Invalidate()
-			}
+			})
 		}
 	})
 }
@@ -222,8 +283,8 @@ func preview(text string, limit int) string {
 	return b.String()
 }
 
-func (a *App) indexWidth(c *ui.Context) float32 {
-	if isNarrow(c) {
+func (a *App) indexWidth() float32 {
+	if isNarrow() {
 		return 160
 	}
 	return 270
@@ -232,8 +293,8 @@ func (a *App) indexWidth(c *ui.Context) float32 {
 // detailWidth is the room the detail pane gets beside the index. It is measured
 // from the content band the world page draws in, not from the window: the band is
 // capped, so a wider window must not widen the fields past it.
-func (a *App) detailWidth(c *ui.Context) float32 {
-	value := a.contentWidth(c) - a.indexWidth(c) - Space5
+func (a *App) detailWidth() float32 {
+	value := a.contentWidth() - a.indexWidth() - Space5
 	if value < 220 {
 		value = 220
 	}
@@ -243,8 +304,8 @@ func (a *App) detailWidth(c *ui.Context) float32 {
 	return value
 }
 
-func (a *App) contentWidth(c *ui.Context) float32 {
-	value := a.pageWidth(c) - 48
+func (a *App) contentWidth() float32 {
+	value := a.pageWidth() - 48
 	if value > 1120 {
 		value = 1120
 	}
@@ -256,12 +317,13 @@ func (a *App) contentWidth(c *ui.Context) float32 {
 
 // pageWidth is the room a routed page gets beside the rail. The rail has one
 // fixed width; with it hidden the page owns the whole window.
-func (a *App) pageWidth(c *ui.Context) float32 {
-	width, _ := c.Size()
-	if isNarrow(c) {
+func (a *App) pageWidth() float32 {
+	c := ui.Current()
+	width := c.Size().Peek().Width
+	if isNarrow() {
 		return width - SidebarWidthNarrow
 	}
-	if a.railHidden {
+	if a.railHidden.Peek() {
 		return width
 	}
 	return width - SidebarWidthWide

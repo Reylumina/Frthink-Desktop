@@ -105,10 +105,45 @@ type Installer struct {
 	events <-chan install.Progress
 
 	// picker is the shared folder chooser, opened from the location field.
-	picker         filedialog.Dialog
-	pickerOpen     bool
-	browsing       bool
-	createdTempDir string
+	picker           filedialog.Dialog
+	pickerOpen       bool
+	pickerOpenSignal *ui.Signal[bool]
+	browsing         bool
+	createdTempDir   string
+
+	rev *ui.Signal[uint64]
+}
+
+// pickerSignal returns the folder picker's open signal, creating it on first
+// use so zero-value test installers still have a persistent signal.
+func (in *Installer) pickerSignal() *ui.Signal[bool] {
+	if in.pickerOpenSignal == nil {
+		in.pickerOpenSignal = ui.NewSignal(in.pickerOpen)
+	}
+	return in.pickerOpenSignal
+}
+
+// setPickerOpen keeps legacy pickerOpen readers and the dialog signal in sync.
+func (in *Installer) setPickerOpen(open bool) {
+	in.pickerOpen = open
+	in.pickerSignal().Set(open)
+}
+
+// ensureRev returns the signal that wakes the retained wizard after a state
+// change, creating it on first use.
+func (in *Installer) ensureRev() *ui.Signal[uint64] {
+	if in.rev == nil {
+		in.rev = ui.NewSignal[uint64](0)
+	}
+	return in.rev
+}
+
+// bump asks the retained view to rebuild after a state change.
+func (in *Installer) bump() {
+	if in.rev == nil {
+		return
+	}
+	in.rev.Set(in.rev.Peek() + 1)
 }
 
 // New returns a wizard that has not started.
@@ -170,6 +205,7 @@ func (in *Installer) applyChosenLocation(chosen string) {
 		}
 	}
 	in.TargetDir = chosen
+	in.bump()
 }
 
 func (in *Installer) openFallbackPicker() {
@@ -179,7 +215,8 @@ func (in *Installer) openFallbackPicker() {
 		Places: installerPlaces(in.DefaultDir),
 	}
 	in.picker.Begin(in.TargetDir, "")
-	in.pickerOpen = true
+	in.setPickerOpen(true)
+	in.bump()
 }
 
 // requestClose ends the wizard, through the window hook when there is one.
@@ -222,6 +259,7 @@ func (in *Installer) Start() {
 		CreateShortcut: in.CreateShortcut && (in.StartMenuDir != "" || in.DesktopDir != ""),
 	}
 	in.events = install.Install(ctx, opt, host)
+	in.bump()
 }
 
 // Quit stops the running installation.
@@ -297,6 +335,7 @@ func (in *Installer) finish() {
 	if in.StartWhenDone && in.Launch != nil {
 		if err := in.Launch(in.InstalledPath()); err != nil {
 			in.LaunchErr = "启动失败：" + err.Error()
+			in.bump()
 			return
 		}
 	}

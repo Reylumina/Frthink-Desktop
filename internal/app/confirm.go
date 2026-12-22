@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/kit"
@@ -13,36 +14,42 @@ func (a *App) askConfirm(title, message string, destructive bool, accept func())
 	a.confirmMessage = message
 	a.confirmDestructive = destructive
 	a.confirmAccept = accept
-	a.confirmOpen = true
-	a.Invalidate()
+	if a.confirmOpen.Peek() {
+		a.invalidateDialogs()
+		return
+	}
+	writeSignal(a, a.confirmOpen, true)
 }
 
-func (a *App) confirmView(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	kit.ModalShell(c, &a.confirmOpen, 420, func() {
-		ui.Text(c, a.confirmTitle).FontSize(TypeHeadingSize).FontWeight(600)
-		ui.Text(c, a.confirmMessage).FontSize(TypeSmallSize).LineHeight(TypeSmallLine).
-			TextColor(p.InkMuted).MaxLines(4)
-		ui.Row(c).FillWidth().Gap(Space2).Justify(ui.End).Children(func() {
-			if kit.QuietButton(c, "取消").Height(ControlHeightLarge).Clicked() {
-				a.confirmOpen = false
+func (a *App) confirmView() {
+	c := ui.Current()
+	ui.Text(a.confirmTitle).Style(style.FontSize(TypeHeadingSize), style.FontWeight(600))
+	ui.Text(a.confirmMessage).Style(
+		style.FontSize(TypeSmallSize),
+		style.LineHeight(TypeSmallLine),
+		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		style.MaxLines(4),
+	)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Justify(style.End)).Children(func() {
+		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
+			writeSignal(a, a.confirmOpen, false)
+		})
+		label := "确定"
+		var button ui.Element
+		if a.confirmDestructive {
+			label = "删除"
+			button = kit.DangerButton(label)
+		} else {
+			button = kit.PrimaryButton(label)
+		}
+		button.OnClick(func() {
+			accept := a.confirmAccept
+			writeSignal(a, a.confirmOpen, false)
+			a.confirmAccept = nil
+			if accept != nil {
+				accept()
 			}
-			label := "确定"
-			var button ui.Element
-			if a.confirmDestructive {
-				label = "删除"
-				button = kit.DangerButton(c, label)
-			} else {
-				button = kit.PrimaryButton(c, label)
-			}
-			if button.Clicked() {
-				accept := a.confirmAccept
-				a.confirmOpen = false
-				a.confirmAccept = nil
-				if accept != nil {
-					accept()
-				}
-			}
+			a.Invalidate()
 		})
 	})
 }

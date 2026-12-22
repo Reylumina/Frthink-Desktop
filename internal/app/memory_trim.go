@@ -109,13 +109,15 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	a.sidebarListOK = false
 	a.corpusFiltered = nil
 	a.corpusFilterValid = false
+	a.worldFiltered = nil
+	a.worldFilterValid = false
 	a.universeCache = nil
 	a.universeCacheValid = false
 	a.cachedReaderDarkTheme = nil
-	if !a.fileDialogOpen {
+	if !a.fileDialogOpen.Peek() {
 		a.fileDialog = fileDialogState{}
 	}
-	if !a.bookInfoOpen {
+	if !a.bookInfoOpen.Peek() {
 		a.closeBookInfo()
 	}
 	a.settleRulesCache()
@@ -126,6 +128,9 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	if s := a.session; s != nil {
 		s.resetReaderPageCache()
 		s.tokenCache = nil
+		s.chapterFiltered = nil
+		s.chapterFilterQuery = ""
+		s.chapterFilterCount = 0
 		if aggressive && !strings.HasPrefix(path, "/read/") {
 			s.ReaderParagraphs = nil
 			s.ReaderPrepared = false

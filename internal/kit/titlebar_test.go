@@ -1,14 +1,39 @@
 package kit
 
 import (
+	"image"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
+func assertReactiveClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reads: %v", u)
+	}
+	if s := tt.StaticEffects(); len(s) > 0 {
+		t.Fatalf("static effects: %v", s)
+	}
+}
+
+func differentPixels(a, b *image.RGBA) int {
+	bounds := a.Bounds()
+	count := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+				count++
+			}
+		}
+	}
+	return count
+}
+
 func titleBarTester(maximized *bool, minimize, toggle, onClose func()) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		WindowTitleBar(c, TitleBarOptions{
+	return ui.NewTester(func() {
+		WindowTitleBar(TitleBarOptions{
 			Mark:             "F",
 			Title:            "Frthink",
 			Subtitle:         "安装程序",
@@ -17,7 +42,7 @@ func titleBarTester(maximized *bool, minimize, toggle, onClose func()) *ui.Teste
 			OnToggleMaximize: toggle,
 			OnClose:          onClose,
 		})
-	}, 720, int(WindowTitleBarHeight))
+	}, 720, WindowTitleBarHeight)
 }
 
 func TestWindowTitleBarCentersControlsOnTheRight(t *testing.T) {
@@ -27,7 +52,7 @@ func TestWindowTitleBarCentersControlsOnTheRight(t *testing.T) {
 
 	controls := make([]ui.AccessInfo, 0, 3)
 	for _, label := range []string{"最小化", "最大化", "关闭"} {
-		info, ok := tt.Access(label)
+		info, ok := tt.AccessNamed(label)
 		if !ok {
 			t.Fatalf("%s control missing", label)
 		}
@@ -48,6 +73,7 @@ func TestWindowTitleBarCentersControlsOnTheRight(t *testing.T) {
 			t.Fatalf("gap before %s = %.1f, want %.1f", []string{"", "最大化", "关闭"}[i], got, titleButtonGap)
 		}
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestWindowTitleBarControlsInvokeWindowActions(t *testing.T) {
@@ -76,7 +102,7 @@ func TestWindowTitleBarControlsInvokeWindowActions(t *testing.T) {
 	restored := 0
 	restoreTester := titleBarTester(&restoreMax, func() {}, func() { restored++ }, func() {})
 	restoreTester.Frame()
-	if _, ok := restoreTester.Access("还原"); !ok {
+	if _, ok := restoreTester.AccessNamed("还原"); !ok {
 		t.Fatalf("maximized title bar did not show 还原; texts = %q", restoreTester.Texts())
 	}
 	if err := restoreTester.Click("还原"); err != nil {
@@ -85,6 +111,8 @@ func TestWindowTitleBarControlsInvokeWindowActions(t *testing.T) {
 	if restored != 1 {
 		t.Fatalf("restore actions = %d", restored)
 	}
+	assertReactiveClean(t, tt)
+	assertReactiveClean(t, restoreTester)
 }
 
 func TestWindowTitleBarControlsAreNotInTheTabOrder(t *testing.T) {
@@ -98,6 +126,7 @@ func TestWindowTitleBarControlsAreNotInTheTabOrder(t *testing.T) {
 			t.Fatalf("Tab focused the %s window control", label)
 		}
 	}
+	assertReactiveClean(t, tt)
 }
 
 func TestWindowTitleBarGlyphsShareOneOpticalSize(t *testing.T) {
@@ -124,7 +153,7 @@ func TestWindowTitleBarGlyphsShareOneOpticalSize(t *testing.T) {
 	}
 	var minBox, maxBox, closeBox glyphBox
 	for _, label := range []string{"最小化", "最大化", "关闭"} {
-		info, ok := tt.Access(label)
+		info, ok := tt.AccessNamed(label)
 		if !ok {
 			t.Fatalf("%s control missing", label)
 		}
@@ -161,6 +190,48 @@ func TestWindowTitleBarGlyphsShareOneOpticalSize(t *testing.T) {
 	if absInt(maxHeight-closeHeight) > 1 {
 		t.Fatalf("maximize/close glyph heights differ: max=%d close=%d", maxHeight, closeHeight)
 	}
+	assertReactiveClean(t, tt)
+}
+
+// TestWindowTitleBarFollowsThemeWithoutRebuildingTheView pins the reactive
+// palette bindings: switching the window's appearance must repaint the title
+// bar through its styles without running the view body again or remaking any
+// subtree.
+func TestWindowTitleBarFollowsThemeWithoutRebuildingTheView(t *testing.T) {
+	maximized := false
+	builds := 0
+	tt := ui.NewTester(func() {
+		builds++
+		WindowTitleBar(TitleBarOptions{
+			Mark:             "F",
+			Title:            "Frthink",
+			Subtitle:         "安装程序",
+			IsMaximized:      func() bool { return maximized },
+			OnMinimize:       func() {},
+			OnToggleMaximize: func() {},
+			OnClose:          func() {},
+		})
+	}, 720, WindowTitleBarHeight)
+	tt.SetDark(false)
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	light := tt.Image()
+
+	tt.SetDark(true)
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	dark := tt.Image()
+
+	if builds != 1 {
+		t.Fatalf("theme switch rebuilt the view %d times", builds)
+	}
+	if remakes := tt.Remakes(); len(remakes) != 0 {
+		t.Fatalf("theme switch remade %d subtrees", len(remakes))
+	}
+	if diff := differentPixels(light, dark); diff == 0 {
+		t.Fatal("the title bar styles did not follow the theme switch")
+	}
+	assertReactiveClean(t, tt)
 }
 
 func absInt(v int) int {

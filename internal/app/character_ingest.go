@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/llm"
@@ -150,16 +151,25 @@ func (a *App) stopCharacterIngest() {
 }
 
 // characterIngestRow shows the in-flight extraction above the composer.
-func (a *App) characterIngestRow(c *ui.Context, p palette) {
+func (a *App) characterIngestRow() {
 	if !a.ingestTask.active() {
 		return
 	}
-	ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.Accent)
-		ui.Text(c, "人物卡入库中…").FontSize(TypeCaptionSize).TextColor(p.InkMuted).Grow(1)
-		if textAction(c, "停止").Clicked() {
+	c := ui.Current()
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		ui.Icon(iconSpark).Style(
+			style.Width(12),
+			style.Height(12),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+		)
+		ui.Text("人物卡入库中…").Style(
+			style.FontSize(TypeCaptionSize),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		textAction("停止").OnClick(func() {
 			a.stopCharacterIngest()
-		}
+		})
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -13,14 +14,22 @@ import (
 // settingsRulesPage edits a book's long-term rules summary and restores its
 // previous revision from the prompt integration sub-page.
 
-func (a *App) settingsRulesPage(c *ui.Context) {
+func (a *App) settingsRulesPage() {
+	c := ui.Current()
 	projects := a.visibleProjects(false)
-	a.settingsSubHeader(c, "", nil)
+	a.settingsSubHeader("", nil)
 	if len(projects) == 0 {
-		ui.Column(c).Grow(1).Center().Gap(Space2).Children(func() {
-			ui.Text(c, "书架里还没有书项目").FontSize(TypeUISize).FontWeight(600)
-			ui.Text(c, "打开一本书后可以查看和编辑它的长期规则。").FontSize(TypeCaptionSize).
-				TextColor(deskPalette(c.Theme()).InkMuted)
+		ui.Column().Style(
+			style.Grow(1),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Gap(Space2),
+		).Children(func() {
+			ui.Text("书架里还没有书项目").Style(style.FontSize(TypeUISize), style.FontWeight(600))
+			ui.Text("打开一本书后可以查看和编辑它的长期规则。").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		return
 	}
@@ -58,47 +67,58 @@ func (a *App) settingsRulesPage(c *ui.Context) {
 		a.rulesNotice = ""
 	}
 	world, fromSession := a.rulesWorld(selected)
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Padding(Space2, 0, Space6, 0).Gap(Space5).Children(func() {
-			moduleCard(c, moduleHead{Title: "当前摘要", Hint: "会写进每一轮提示词。"}, func() {
-				a.rulesProjectRow(c, projects)
-				divider(c)
+	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(Space2, 0, Space6, 0),
+			style.Gap(Space5),
+		).Children(func() {
+			moduleCard(moduleHead{Title: "当前摘要", Hint: "会写进每一轮提示词。"}, func() {
+				a.rulesProjectRow(projects)
+				divider()
 				switch {
 				case !fromSession && a.rulesCacheLoading && a.rulesCacheID == selected:
-					ui.Text(c, "正在读取长期规则…").FontSize(TypeCaptionSize).
-						TextColor(deskPalette(c.Theme()).InkMuted)
+					ui.Text("正在读取长期规则…").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
 				case a.rulesEditing:
-					a.rulesEditor(c, selected)
+					a.rulesEditor(selected)
 				default:
-					a.rulesSummary(c, world, fromSession)
-					ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-						if secondaryButton(c, "编辑摘要").Clicked() {
+					a.rulesSummary(world, fromSession)
+					ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+						secondaryButton("编辑摘要").OnClick(func() {
 							a.rulesEditing = true
 							a.rulesDraft = world.LongTermRules
 							a.rulesNotice = ""
-						}
-						if textAction(c, "恢复上一版").Disabled(len(world.SummaryPreviousRevisions) == 0).Clicked() {
+							a.Invalidate()
+						})
+						textAction("恢复上一版").Disabled(len(world.SummaryPreviousRevisions) == 0).OnClick(func() {
 							a.askConfirm("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
 								a.restoreRulesRevision(selected)
 							})
-						}
-						ui.Spacer(c).Grow(1)
+						})
+						ui.Spacer().Style(style.Grow(1))
 						if world.SummaryUpdatedAt > 0 {
-							ui.Text(c, "上次更新 "+formatRulesTime(world.SummaryUpdatedAt)).
-								FontSize(TypeCaptionSize).TextColor(deskPalette(c.Theme()).InkMuted)
+							ui.Text("上次更新 "+formatRulesTime(world.SummaryUpdatedAt)).Style(
+								style.FontSize(TypeCaptionSize),
+								style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+							)
 						}
 					})
 				}
 				if a.rulesNotice != "" {
-					ui.Text(c, a.rulesNotice).FontSize(TypeCaptionSize).
-						TextColor(deskPalette(c.Theme()).InkMuted)
+					ui.Text(a.rulesNotice).Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
 				}
 			})
 		})
 	})
 }
 
-func (a *App) rulesProjectRow(c *ui.Context, projects []models.Project) {
+func (a *App) rulesProjectRow(projects []models.Project) {
 	ids := make([]string, 0, len(projects))
 	titles := make(map[string]string, len(projects))
 	for _, project := range projects {
@@ -113,45 +133,59 @@ func (a *App) rulesProjectRow(c *ui.Context, projects []models.Project) {
 	if _, ok := titles[selected]; !ok {
 		selected = ids[0]
 	}
-	settingLabel(c, "当前书")
-	selectField(c, &selected, ids, func(id string) string {
+	settingLabel("当前书")
+	selectField(&selected, ids, func(id string) string {
 		return titles[id]
-	}, 0, ControlHeightComfort)
-	if selected != a.rulesProjectID {
-		a.releaseRulesCache()
-		a.rulesProjectID = selected
-		a.rulesLoadedFor = selected
-		a.rulesEditing = false
-		a.rulesDraft = ""
-		a.rulesNotice = ""
-	}
+	}, 0, ControlHeightComfort, func() {
+		if selected != a.rulesProjectID {
+			a.releaseRulesCache()
+			a.rulesProjectID = selected
+			a.rulesLoadedFor = selected
+			a.rulesEditing = false
+			a.rulesDraft = ""
+			a.rulesNotice = ""
+			a.Invalidate()
+		}
+	})
 }
 
-func (a *App) rulesSummary(c *ui.Context, world models.WorldBook, fromSession bool) {
-	p := deskPalette(c.Theme())
+func (a *App) rulesSummary(world models.WorldBook, fromSession bool) {
+	c := ui.Current()
 	text := strings.TrimSpace(world.LongTermRules)
 	if text == "" {
-		ui.Column(c).FillWidth().Padding(Space4, 0).Gap(Space1).Children(func() {
-			ui.Text(c, "还没有长期规则").FontSize(TypeUISize).FontWeight(600)
-			ui.Text(c, "可在世界「长期规则」中从对话归纳。").
-				FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+		ui.Column().Style(style.Width(style.Fill), style.Padding(Space4, 0), style.Gap(Space1)).Children(func() {
+			ui.Text("还没有长期规则").Style(style.FontSize(TypeUISize), style.FontWeight(600))
+			ui.Text("可在世界「长期规则」中从对话归纳。").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 	} else {
-		ui.Text(c, text).FontSize(TypeUISize).LineHeight(TypeBodyLine).TextColor(p.Ink)
+		ui.Text(text).Style(
+			style.FontSize(TypeUISize),
+			style.LineHeight(TypeBodyLine),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
 	}
 	if fromSession && a.rulesTask.active() {
-		ui.Text(c, "正在归纳长期规则…").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+		ui.Text("正在归纳长期规则…").Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
 	}
 }
 
-func (a *App) rulesEditor(c *ui.Context, projectID string) {
-	p := deskPalette(c.Theme())
-	kit.TextArea(c, &a.rulesDraft).Height(240).Placeholder("长期规则")
+func (a *App) rulesEditor(projectID string) {
+	c := ui.Current()
+	kit.TextArea(&a.rulesDraft).Style(style.Height(240)).Placeholder("长期规则")
 	if a.rulesTask.active() {
-		ui.Text(c, "正在归纳长期规则…").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+		ui.Text("正在归纳长期规则…").Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
 	}
-	ui.Row(c).FillWidth().Gap(Space2).Children(func() {
-		if primaryButton(c, "保存摘要").Clicked() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		primaryButton("保存摘要").OnClick(func() {
 			text := strings.TrimSpace(a.rulesDraft)
 			if a.saveRulesText(projectID, text) {
 				a.rulesEditing = false
@@ -161,12 +195,13 @@ func (a *App) rulesEditor(c *ui.Context, projectID string) {
 				a.rulesNotice = "摘要没有变化"
 			}
 			a.Invalidate()
-		}
-		if textAction(c, "取消").Clicked() {
+		})
+		textAction("取消").OnClick(func() {
 			a.rulesEditing = false
 			a.rulesDraft = ""
 			a.rulesNotice = ""
-		}
+			a.Invalidate()
+		})
 	})
 }
 
@@ -273,6 +308,7 @@ func (a *App) saveRulesText(projectID, text string) bool {
 		}
 		s.scheduleSave(a)
 		s.SaveNow(a)
+		a.Invalidate()
 		return true
 	}
 	payload, err := a.store.LoadPayload(projectID)

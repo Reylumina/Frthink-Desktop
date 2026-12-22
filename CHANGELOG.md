@@ -11,6 +11,20 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 
 ## [Unreleased]
 
+## [0.5.57] 2026 年 12 月 23 日
+
+### Changed
+
+- **MyGo v1.0.0-beta.14 Retained UI Migration**: Upgraded `github.com/egoist/mygo` from `v0.11.x` immediate mode to `v1.0.0-beta.14` retained mode across `internal/design`, `internal/kit`, `internal/filedialog`, `internal/installer`, `cmd/installer`, and `internal/app` while keeping `internal/core/*` completely untouched and archive/wire-compatible.
+- **Fine-Grained Reactive Shell & Streaming Isolation**: Split global app invalidation into isolated signal domains (`windowBarRev`, `sidebarRev`, `rev`, `toastRev`, `dialogRev`, modal boolean signals, and `shellLayout`) so toasts, dialogs, and theme switches no longer rebuild main content; decoupled LLM streaming deltas (`EventDelta` / `EventReasoning`) onto a per-session `streamRev` signal so streaming updates only the active reply and live stats pill with zero full-page rebuilds; added `internal/app/reactive_hygiene_test.go` asserting `Untracked()`, `StaticEffects()`, and remake isolation.
+- **Native Signal Controls & Style Cleanup**: Replaced legacy pointer-bridge wrappers (`kit.SearchField`, `kit.Dialog`, `kit.ModalShell`) with persistent `*ui.Signal` APIs across all seven search views (command palette, library, chapter sidebar, model picker, reader search, corpus search, and worldbook/character/event index panes), removed the unused `pressed` signal in `kit.WindowTitleBar`, standardized declarative `style` / `s.Of(...)` formatting, and migrated entrypoint fatal logging in `main.go` and `cmd/installer/main.go` to `log/slog`.
+- **Quality Gate & Memory Trim**: Added `mygo vet .` (0 warnings) to `tools/quick.ps1` / `task quick` / `task check`, and extended `releaseInactiveMemory` to also clear `worldFiltered` and `chapterFiltered` caches.
+
+### Fixed
+
+- **Search Box Icon Overlap, Duplicate Icon & Live Filtering**: Restored `kit.SearchField` horizontal padding (`Padding(0, 26, 0, 28)`) so MyGo's built-in magnifying glass and clear button no longer overlap placeholder/input text; removed the duplicate search icon in the command palette; wired live reactive filtering across library, sidebar chapter, worldbook, model picker, corpus, and reader search boxes without tearing down the input or interrupting IME composition.
+- **Chat Rail & Folded Reply Tests**: Restored `list.RowLabel` on the writer transcript list and switched `chat_rail` scroll syncing to `ui.OnFrame` + `List.ScrollTo`.
+
 ## [0.5.56] 2026 年 12 月 20 日
 
 ### Added

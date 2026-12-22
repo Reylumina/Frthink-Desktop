@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -22,33 +23,39 @@ func isLoopbackBaseURL(raw string) bool {
 }
 
 // providerStrip is the horizontal list of configured providers with an add menu.
-func (a *App) providerStrip(c *ui.Context) {
-	ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-		ruledSectionHead(c, "AI 服务商", fmt.Sprintf("%d 个", len(a.settings.Providers)), func() {
-			add := textAction(c, "添加服务商")
+func (a *App) providerStrip() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		ruledSectionHead("AI 服务商", fmt.Sprintf("%d 个", len(a.settings.Providers)), func() {
+			add := textAction("添加服务商")
 			add.Menu(func(m *ui.Menu) {
 				for _, kind := range kindChoices() {
-					if m.Item(kind).Chosen() {
+					m.Item(kind).OnClick(func() {
 						a.addProviderKind(kind)
-					}
+					})
 				}
 			})
 		})
-		ui.Row(c).FillWidth().Gap(Space5).Wrap().AlignItems(ui.Center).Padding(Space1, 0).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Gap(Space5),
+			style.Wrap(true),
+			style.Align(style.Center),
+			style.Padding(Space1, 0),
+		).Children(func() {
 			for i := range a.settings.Providers {
 				provider := a.settings.Providers[i]
 				active := i == a.settingsProvider
-				tab := underlineTab(c, provider.DisplayTitle(), active, TypeUISize, ControlHeightSmall, Space1)
-				if tab.Clicked() {
+				tab := underlineTab(provider.DisplayTitle(), active, TypeUISize, ControlHeightSmall, Space1)
+				tab.OnClick(func() {
 					a.selectProvider(i)
-				}
+				})
 			}
 		})
 	})
 }
 
-func (a *App) taskModelsCard(c *ui.Context) {
-	p := deskPalette(c.Theme())
+func (a *App) taskModelsCard() {
+	c := ui.Current()
 	ids := make([]string, 0, 1+len(a.settings.Providers))
 	ids = append(ids, "")
 	labelFor := func(id string) string {
@@ -68,39 +75,49 @@ func (a *App) taskModelsCard(c *ui.Context) {
 	for _, item := range a.settings.Providers {
 		ids = append(ids, item.ID)
 	}
-	moduleCard(c, moduleHead{Title: "任务模型"}, func() {
-		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "翻译模型").FontSize(TypeUISize).TextColor(p.Ink).Grow(1)
+	moduleCard(moduleHead{Title: "任务模型"}, func() {
+		ui.Row().Style(formRowStyle).Children(func() {
+			ui.Text("翻译模型").Style(
+				style.FontSize(TypeUISize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.Grow(1),
+			)
 			transID := a.settings.TranslationProviderID
-			selectField(c, &transID, ids, labelFor, 240, ControlHeightComfort)
-			if transID != a.settings.TranslationProviderID {
-				a.settings.TranslationProviderID = transID
-				a.scheduleSettingsSave()
-			}
-		})
-		ui.Row(c).FillWidth().MinHeight(ControlHeightRow).Gap(Space3).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "摘要模型").FontSize(TypeUISize).TextColor(p.Ink).Grow(1)
-			before := a.settings.SummaryModel
-			ui.Column(c).Width(240).Children(func() {
-				settingTextInput(c, &a.settings.SummaryModel, "摘要模型", "留空则跟随当前模型", false)
+			selectField(&transID, ids, labelFor, 240, ControlHeightComfort, func() {
+				if transID != a.settings.TranslationProviderID {
+					a.settings.TranslationProviderID = transID
+					a.scheduleSettingsSave()
+					a.Invalidate()
+				}
 			})
-			if a.settings.SummaryModel != before {
-				a.scheduleSettingsSave()
-			}
+		})
+		ui.Row().Style(formRowStyle).Children(func() {
+			ui.Text("摘要模型").Style(
+				style.FontSize(TypeUISize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.Grow(1),
+			)
+			ui.Column().Style(style.Width(240)).Children(func() {
+				settingTextInput(&a.settings.SummaryModel, "摘要模型", "留空则跟随当前模型", false, func() {
+					a.scheduleSettingsSave()
+				})
+			})
 		})
 	})
 }
 
-func (a *App) providerEditor(c *ui.Context) {
+func (a *App) providerEditor() {
+	c := ui.Current()
 	provider := a.selectedProvider()
 	if provider == nil {
-		p := deskPalette(c.Theme())
-		ui.Text(c, "尚未选择 AI 服务商").TextColor(p.InkMuted)
+		ui.Text("尚未选择 AI 服务商").Style(
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
 		return
 	}
-	ui.Column(c).Key("provider:" + provider.ID).Gap(Space5).Transition(motionTabSwap).Children(func() {
-		a.providerConnection(c, provider)
-		a.providerGeneration(c, provider)
+	ui.Column().Key("provider:"+provider.ID).Style(style.Gap(Space5), motionTabSwap).Children(func() {
+		a.providerConnection(provider)
+		a.providerGeneration(provider)
 	})
 }
 
@@ -112,50 +129,54 @@ var (
 // providerBudgets configures the global context budget across all providers
 // using discrete power-of-two stops (input 8K/32K/64K/128K/256K/512K, output
 // 4K/8K/16K/32K/64K) so every tick on the rail matches a snap stop.
-func (a *App) providerBudgets(c *ui.Context) {
-	moduleCard(c, moduleHead{Title: "长上下文预算"}, func() {
-		ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
-			settingSlider(c, "输入预算", fmt.Sprintf("%dK（%d token）", a.settings.InputBudgetTokens/1024, a.settings.InputBudgetTokens), func() {
+func (a *App) providerBudgets() {
+	moduleCard(moduleHead{Title: "长上下文预算"}, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
+			settingSlider("输入预算", fmt.Sprintf("%dK（%d token）", a.settings.InputBudgetTokens/1024, a.settings.InputBudgetTokens), func() {
 				orig := slices.Index(inputBudgetStops, a.settings.InputBudgetTokens)
 				if orig < 0 {
 					orig = 3
 				}
 				idx := float64(orig)
-				notchSlider(c, &idx, 0, float64(len(inputBudgetStops)-1), 1)
-				if chosen := int(idx); chosen != orig {
-					a.settings.InputBudgetTokens = inputBudgetStops[chosen]
-					a.scheduleSettingsSave()
-				}
-			}).Grow(1)
-			settingSlider(c, "单轮输出上限", fmt.Sprintf("%dK（%d token）", a.settings.ReservedOutputTokens/1024, a.settings.ReservedOutputTokens), func() {
+				notchSlider(&idx, 0, float64(len(inputBudgetStops)-1), 1, func() {
+					if chosen := int(idx); chosen != orig {
+						a.settings.InputBudgetTokens = inputBudgetStops[chosen]
+						a.scheduleSettingsSave()
+						a.Invalidate()
+					}
+				})
+			}).Style(style.Grow(1))
+			settingSlider("单轮输出上限", fmt.Sprintf("%dK（%d token）", a.settings.ReservedOutputTokens/1024, a.settings.ReservedOutputTokens), func() {
 				orig := slices.Index(outputBudgetStops, a.settings.ReservedOutputTokens)
 				if orig < 0 {
 					orig = 3
 				}
 				idx := float64(orig)
-				notchSlider(c, &idx, 0, float64(len(outputBudgetStops)-1), 1)
-				if chosen := int(idx); chosen != orig {
-					a.settings.ReservedOutputTokens = outputBudgetStops[chosen]
-					a.scheduleSettingsSave()
-				}
-			}).Grow(1)
+				notchSlider(&idx, 0, float64(len(outputBudgetStops)-1), 1, func() {
+					if chosen := int(idx); chosen != orig {
+						a.settings.ReservedOutputTokens = outputBudgetStops[chosen]
+						a.scheduleSettingsSave()
+						a.Invalidate()
+					}
+				})
+			}).Style(style.Grow(1))
 		})
 		promptBudget := max(a.settings.InputBudgetTokens-a.settings.ReservedOutputTokens, 0)
-		settingsValueRow(c, "提示词预算", fmt.Sprintf("%dK（%d token）", promptBudget/1024, promptBudget))
+		settingsValueRow("提示词预算", fmt.Sprintf("%dK（%d token）", promptBudget/1024, promptBudget))
 	})
 }
 
 // providerConnection holds what it takes to reach the service, and the checks that belong to
 // it: a test call, whether it is the active provider, which one translates.
-func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting) {
-	p := deskPalette(c.Theme())
-	moduleCard(c, moduleHead{Title: provider.DisplayTitle(), Actions: func() {
-		if !isNarrow(c) {
-			a.providerActions(c, provider)
+func (a *App) providerConnection(provider *models.ProviderSetting) {
+	c := ui.Current()
+	moduleCard(moduleHead{Title: provider.DisplayTitle(), Actions: func() {
+		if !isNarrow() {
+			a.providerActions(provider)
 		}
 	}}, func() {
 		if provider.Kind == models.ProviderOpenAICompatible || provider.Kind == models.ProviderDeepSeek {
-			a.providerProtocolPickers(c, provider)
+			a.providerProtocolPickers(provider)
 		}
 		basePlaceholder := provider.Kind.DefaultBaseURL()
 		if basePlaceholder == "" {
@@ -165,46 +186,49 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 		if modelPlaceholder == "" {
 			modelPlaceholder = "模型名"
 		}
-		prevURL, prevModel := provider.BaseURL, provider.Model
 		modelList := a.chatModelOptions[provider.ID]
 		urlCol := func() {
-			ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-				settingLabel(c, "服务地址")
-				settingTextInput(c, &provider.BaseURL, "服务地址", basePlaceholder, false)
+			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+				settingLabel("服务地址")
+				settingTextInput(&provider.BaseURL, "服务地址", basePlaceholder, false, func() {
+					a.invalidateProviderModels(provider.ID)
+					a.scheduleSettingsSave()
+				})
 			})
 		}
 		modelCol := func() {
-			ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-				settingLabel(c, "模型")
+			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+				settingLabel("模型")
 				// A fetched list makes the field a combobox, so the name can
 				// be picked from it or still typed freehand; without one it
 				// stays a plain input.
 				if len(modelList) > 0 {
-					comboField(c, &provider.Model, modelPlaceholder, modelList, ControlHeightComfort)
+					comboField(&provider.Model, modelPlaceholder, modelList, ControlHeightComfort, func() {
+						a.scheduleSettingsSave()
+					})
 				} else {
-					settingTextInput(c, &provider.Model, "模型", modelPlaceholder, false)
+					settingTextInput(&provider.Model, "模型", modelPlaceholder, false, func() {
+						a.scheduleSettingsSave()
+					})
 				}
 			})
 		}
-		if isNarrow(c) {
+		if isNarrow() {
 			urlCol()
 			modelCol()
 		} else {
-			ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
 				urlCol()
 				modelCol()
 			})
 		}
-		if provider.BaseURL != prevURL || provider.Model != prevModel {
-			if provider.BaseURL != prevURL {
-				a.invalidateProviderModels(provider.ID)
-			}
-			a.scheduleSettingsSave()
-		}
-		ui.Column(c).Gap(Space1).Children(func() {
-			settingLabel(c, "API 凭据")
-			ui.Text(c, "可保存多套 API Key，按需切换。").
-				FontSize(TypeCaptionSize).FontWeight(400).TextColor(p.InkMuted)
+		ui.Column().Style(style.Gap(Space1)).Children(func() {
+			settingLabel("API 凭据")
+			ui.Text("可保存多套 API Key，按需切换。").Style(
+				style.FontSize(TypeCaptionSize),
+				style.FontWeight(400),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 			own := a.credentialsFor(provider.ID)
 			ids := make([]string, 0, len(own))
 			labels := make(map[string]string, len(own))
@@ -220,50 +244,50 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 				selected = ids[0]
 			}
 			credential := a.credentialByID(selected)
-			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-				selectField(c, &selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort)
-				if credential != nil {
-					before := credential.Name
-					kit.TextInput(c, &credential.Name).Placeholder("给这把 Key 起名，如主力、备用").
-						FillWidth().Grow(1)
-					if credential.Name != before {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+				selectField(&selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort, func() {
+					if selected != provider.CredentialID {
+						provider.CredentialID = selected
+						a.ensureAPIKeyDraft()
+						a.invalidateProviderModels(provider.ID)
 						a.scheduleSettingsSave()
+						a.Invalidate()
 					}
+				})
+				if credential != nil {
+					kit.TextInput(&credential.Name).Placeholder("给这把 Key 起名，如主力、备用").Style(
+						style.Width(style.Fill),
+						style.Grow(1),
+					).OnChange(func() {
+						a.scheduleSettingsSave()
+					})
 				}
 			})
-			if selected != provider.CredentialID {
-				provider.CredentialID = selected
-				a.ensureAPIKeyDraft()
-				a.invalidateProviderModels(provider.ID)
-				a.scheduleSettingsSave()
-			}
-			ui.Row(c).Gap(Space4).AlignItems(ui.Center).Children(func() {
-				if textAction(c, "新建凭据").Clicked() {
+			ui.Row().Style(style.Gap(Space4), style.Align(style.Center)).Children(func() {
+				textAction("新建凭据").OnClick(func() {
 					a.newCredential(provider)
-				}
+				})
 				if len(own) > 1 {
-					if textAction(c, "删除凭据").Clicked() {
+					textAction("删除凭据").OnClick(func() {
 						a.deleteCredential(provider)
-					}
+					})
 				}
 			})
 		})
-		ui.Column(c).Gap(Space1).Children(func() {
-			settingLabel(c, "API Key")
-			before := a.apiKeyDraft
-			settingTextInput(c, &a.apiKeyDraft, "API Key", "sk-…", true)
-			if a.apiKeyDraft != before {
+		ui.Column().Style(style.Gap(Space1)).Children(func() {
+			settingLabel("API Key")
+			settingTextInput(&a.apiKeyDraft, "API Key", "sk-…", true, func() {
 				a.autosaveAPIKey(provider)
 				a.invalidateProviderModels(provider.ID)
-			}
+			})
 		})
 		if errText := a.chatModelErr[provider.ID]; errText != "" {
-			errorCallout(c, "获取模型失败", errText, "重试", func() {
+			errorCallout("获取模型失败", errText, "重试", func() {
 				a.FetchProviderModels(provider)
 			})
 		}
-		if isNarrow(c) {
-			a.providerActions(c, provider)
+		if isNarrow() {
+			a.providerActions(provider)
 		}
 	})
 }
@@ -271,52 +295,60 @@ func (a *App) providerConnection(c *ui.Context, provider *models.ProviderSetting
 // providerGeneration holds what the service answers with: temperature, the output ceiling,
 // streaming, and whether it takes part at all. The reasoning level lives beside the
 // composer, where the author sets it for the next reply.
-func (a *App) providerGeneration(c *ui.Context, provider *models.ProviderSetting) {
-	moduleCard(c, moduleHead{Title: "生成参数"}, func() {
-		ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
-			settingSlider(c, "温度", fmt.Sprintf("%.2f", provider.Temperature), func() {
+func (a *App) providerGeneration(provider *models.ProviderSetting) {
+	moduleCard(moduleHead{Title: "生成参数"}, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
+			settingSlider("温度", fmt.Sprintf("%.2f", provider.Temperature), func() {
 				value := provider.Temperature
-				notchSlider(c, &value, 0, 2, 0.1)
-				if value != provider.Temperature {
-					provider.Temperature = value
-					a.scheduleSettingsSave()
-				}
-			}).Grow(1)
-			settingSlider(c, "最大输出", fmt.Sprintf("%d", provider.MaxTokens), func() {
+				base := provider.Temperature
+				notchSlider(&value, 0, 2, 0.1, func() {
+					if value != base {
+						provider.Temperature = value
+						a.scheduleSettingsSave()
+						a.Invalidate()
+					}
+				})
+			}).Style(style.Grow(1))
+			settingSlider("最大输出", fmt.Sprintf("%d", provider.MaxTokens), func() {
 				value := float64(provider.MaxTokens)
-				notchSlider(c, &value, 1024, 131072, 4096)
-				if int(value) != provider.MaxTokens {
-					provider.MaxTokens = int(value)
-					a.scheduleSettingsSave()
-				}
-			}).Grow(1)
+				base := provider.MaxTokens
+				notchSlider(&value, 1024, 131072, 4096, func() {
+					if int(value) != base {
+						provider.MaxTokens = int(value)
+						a.scheduleSettingsSave()
+						a.Invalidate()
+					}
+				})
+			}).Style(style.Grow(1))
 		})
-		prevEnabled := provider.Enabled
-		settingSwitch(c, &provider.Enabled, "启用此AI服务商")
-		if provider.Enabled != prevEnabled {
+		settingSwitch(&provider.Enabled, "启用此AI服务商", func() {
 			a.scheduleSettingsSave()
-		}
+			a.Invalidate()
+		})
 	})
 }
 
-func (a *App) providerProtocolPickers(c *ui.Context, provider *models.ProviderSetting) {
+func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 	prevProto := provider.EffectiveWireProtocol()
 	selectedProto := prevProto
 
 	if provider.Kind == models.ProviderDeepSeek {
-		ui.Column(c).FillWidth().Gap(Space1).Children(func() {
-			settingLabel(c, "接口协议")
-			selectField(c, &selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+			settingLabel("接口协议")
+			selectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
 				return p.Title()
-			}, 0, ControlHeightComfort)
+			}, 0, ControlHeightComfort, func() {
+				if selectedProto == prevProto {
+					return
+				}
+				proto := selectedProto
+				a.swapProtocolBaseURL(provider, prevProto, proto)
+				provider.WireProtocol = &proto
+				a.invalidateProviderModels(provider.ID)
+				a.scheduleSettingsSave()
+				a.Invalidate()
+			})
 		})
-		if selectedProto != prevProto {
-			proto := selectedProto
-			a.swapProtocolBaseURL(provider, prevProto, proto)
-			provider.WireProtocol = &proto
-			a.invalidateProviderModels(provider.ID)
-			a.scheduleSettingsSave()
-		}
 		return
 	}
 
@@ -327,26 +359,10 @@ func (a *App) providerProtocolPickers(c *ui.Context, provider *models.ProviderSe
 	selectedPreset := prevPreset
 	presets := models.OpenAICompatiblePresetsFor(selectedProto)
 
-	renderPickers := func() {
-		ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-			settingLabel(c, "接口协议")
-			selectField(c, &selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
-				return p.Title()
-			}, 0, ControlHeightComfort)
-		})
-		ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-			settingLabel(c, "服务端点")
-			selectField(c, &selectedPreset, presets, func(p models.OpenAICompatiblePreset) string {
-				return p.Title()
-			}, 0, ControlHeightComfort)
-		})
-	}
-	if isNarrow(c) {
-		ui.Column(c).FillWidth().Gap(Space3).Children(renderPickers)
-	} else {
-		ui.Row(c).FillWidth().Gap(PanelGutter).Children(renderPickers)
-	}
-	if selectedProto != prevProto {
+	applyProto := func() {
+		if selectedProto == prevProto {
+			return
+		}
 		proto := selectedProto
 		if !selectedPreset.SupportsWireProtocol(proto) {
 			custom := models.PresetCustom
@@ -362,8 +378,12 @@ func (a *App) providerProtocolPickers(c *ui.Context, provider *models.ProviderSe
 		a.apiKeyDraft = a.providerAPIKey(provider)
 		a.invalidateProviderModels(provider.ID)
 		a.scheduleSettingsSave()
+		a.Invalidate()
 	}
-	if selectedPreset != prevPreset {
+	applyPreset := func() {
+		if selectedPreset == prevPreset {
+			return
+		}
 		preset := selectedPreset
 		provider.Preset = &preset
 		if preset == models.PresetCustom {
@@ -380,39 +400,65 @@ func (a *App) providerProtocolPickers(c *ui.Context, provider *models.ProviderSe
 		a.apiKeyDraft = a.providerAPIKey(provider)
 		a.invalidateProviderModels(provider.ID)
 		a.scheduleSettingsSave()
+		a.Invalidate()
+	}
+	renderPickers := func() {
+		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+			settingLabel("接口协议")
+			selectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
+				return p.Title()
+			}, 0, ControlHeightComfort, applyProto)
+		})
+		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+			settingLabel("服务端点")
+			selectField(&selectedPreset, presets, func(p models.OpenAICompatiblePreset) string {
+				return p.Title()
+			}, 0, ControlHeightComfort, applyPreset)
+		})
+	}
+	if isNarrow() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(renderPickers)
+	} else {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(renderPickers)
 	}
 }
 
-func (a *App) providerActions(c *ui.Context, provider *models.ProviderSetting) {
-	ui.Row(c).Gap(Space4).Wrap().AlignItems(ui.Center).Children(func() {
-		if textAction(c, "测试连接").Clicked() {
+func (a *App) providerActions(provider *models.ProviderSetting) {
+	ui.Row().Style(style.Gap(Space4), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		textAction("测试连接").OnClick(func() {
 			a.TestProvider(provider)
-		}
+		})
 		fetchLabel := "获取模型"
 		if a.chatModelBusy[provider.ID] {
 			fetchLabel = "正在获取…"
 		}
-		if btn := textAction(c, fetchLabel).Disabled(a.chatModelBusy[provider.ID]); btn.Clicked() {
+		textAction(fetchLabel).Disabled(a.chatModelBusy[provider.ID]).OnClick(func() {
 			a.FetchProviderModels(provider)
-		}
+		})
 		if a.settings.ActiveProviderID == provider.ID {
-			statusPill(c, "当前")
-		} else if textAction(c, "设为当前").Clicked() {
-			a.settings.ActiveProviderID = provider.ID
-			a.settingsStatus = "当前AI服务商已切换"
-			a.scheduleSettingsSave()
+			statusPill("当前")
+		} else {
+			textAction("设为当前").OnClick(func() {
+				a.settings.ActiveProviderID = provider.ID
+				a.settingsStatus = "当前AI服务商已切换"
+				a.scheduleSettingsSave()
+				a.Invalidate()
+			})
 		}
 		if a.settings.TranslationProviderID == provider.ID {
-			statusPill(c, "翻译")
-		} else if textAction(c, "设为翻译").Clicked() {
-			a.settings.TranslationProviderID = provider.ID
-			a.settingsStatus = "翻译服务商已切换"
-			a.scheduleSettingsSave()
+			statusPill("翻译")
+		} else {
+			textAction("设为翻译").OnClick(func() {
+				a.settings.TranslationProviderID = provider.ID
+				a.settingsStatus = "翻译服务商已切换"
+				a.scheduleSettingsSave()
+				a.Invalidate()
+			})
 		}
 		if !a.isLockedProvider(provider.ID) {
-			if dangerAction(c, "删除").Clicked() {
+			dangerAction("删除").OnClick(func() {
 				a.deleteProvider(provider.ID)
-			}
+			})
 		}
 	})
 }

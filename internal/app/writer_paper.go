@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/kit"
@@ -34,8 +35,8 @@ const (
 // writerPaperWidth is the flat plane's width for the current pane. It leaves a
 // 16 DIP margin on each side and stops at the width a full 780 DIP measure
 // needs, so a maximized window gets a readable column rather than a banner.
-func (a *App) writerPaperWidth(c *ui.Context) float32 {
-	width := a.writerPaneWidth(c) - Space4*2
+func (a *App) writerPaperWidth() float32 {
+	width := a.writerPaneWidth() - Space4*2
 	if limit := chatMeasure + writerPaperGutter + writerPaperInset*2; width > limit {
 		width = limit
 	}
@@ -59,20 +60,25 @@ func (a *App) writerProseLineHeight() float32 {
 // writerPaper is the conversation's flat work plane. Paper language belongs to
 // the manuscript and reader; the writing desk needs only a readable measure and
 // generous turn spacing, not a second framed object inside the window.
-func writerPaper(c *ui.Context) ui.Element {
-	return ui.Column(c)
+func writerPaper() ui.Element {
+	return ui.Column()
 }
 
 // writerSheetRule is the hairline that divides a chapter head from its prose
 // and the composer from the transcript. It uses the semantic Rule color so
 // all six desks keep the same contrast.
-func writerSheetRule(c *ui.Context) {
-	ui.Box(c).FillWidth().Height(1).Background(deskPalette(c.Theme()).Rule)
+func writerSheetRule() {
+	c := ui.Current()
+	ui.Box().Style(
+		style.Width(style.Fill),
+		style.Height(1),
+		style.Background(deskColor(c, func(p palette) style.Color { return p.Rule })),
+	)
 }
 
 // writerSendButton is the one solid primary action on the page. MyGo's stock
 // primary button is only filled while the window is emphasized, so the accent
 // is set explicitly; a background window otherwise shows an outlined button.
-func writerSendButton(c *ui.Context, label string, height float32) ui.Element {
-	return kit.PrimaryButtonHeight(c, label, height)
+func writerSendButton(label string, height float32) ui.Element {
+	return kit.PrimaryButtonHeight(label, height)
 }

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/kit"
@@ -24,13 +25,13 @@ const largeOptionThreshold = 24
 // quietUntilHover dims a row's secondary control until the pointer reaches the
 // row, as a list does with its per-row actions. The control keeps its place in
 // the tab order and stays legible; it simply stops competing with the row's own
-// content for the eye. A row that reports itself hovered passes revealed, and
-// the control reads at full strength.
-func quietUntilHover(control ui.Element, revealed bool) ui.Element {
-	if revealed {
-		return control
-	}
-	return control.Opacity(0.38)
+// content for the eye.
+func quietUntilHover(control ui.Element) ui.Element {
+	return control.Style(
+		style.Opacity(0.38),
+		style.GroupHover(style.Opacity(1)),
+		style.Focused(style.Opacity(1)),
+	)
 }
 
 // selectField is the app's dropdown. MyGo's Select paints the row under the
@@ -38,214 +39,230 @@ func quietUntilHover(control ui.Element, revealed bool) ui.Element {
 // menu opened from a form showed a black band that no other surface shows. The
 // trigger keeps the field look; the popup uses the same quiet rows as the rest
 // of the app, with the hover fill and a bolder current choice. A width of zero
-// fills the column.
-func selectField[T comparable](c *ui.Context, selected *T, options []T, label func(T) string, width, height float32) ui.Element {
+// fills the column. onChange runs after the chosen value is written back.
+func selectField[T comparable](selected *T, options []T, label func(T) string, width, height float32, onChange ...func()) ui.Element {
 	if len(options) > largeOptionThreshold {
-		return largeSelectField(c, selected, options, label, width, height)
+		return largeSelectField(selected, options, label, width, height, onChange...)
 	}
-	p := deskPalette(c.Theme())
-	parts := ui.SelectBase(c, selected)
-	trigger := parts.Trigger.Height(height).Padding(0, Space3).
-		Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	trigger = kit.ApplyFieldSurface(c, trigger, RadiusControl)
+	c := ui.Current()
+	sig := ui.NewSignal(*selected)
+	parts := ui.SelectBase(sig)
+	triggerStyle := []style.Attr{
+		style.Height(height),
+		style.Padding(0, Space3),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		style.Cursor(style.CursorPointer),
+	}
 	if width > 0 {
-		trigger.Width(width)
+		triggerStyle = append(triggerStyle, style.Width(width))
 	} else {
-		trigger.FillWidth()
+		triggerStyle = append(triggerStyle, style.Width(style.Fill))
 	}
+	trigger := parts.Trigger.Style(triggerStyle...)
+	trigger = kit.ApplyFieldSurface(trigger, RadiusControl)
 	trigger.Children(func() {
-		ui.Text(c, label(*selected)).FontSize(TypeUISize).TextColor(p.Ink).MaxLines(1).Grow(1)
-		ui.Icon(c, iconChevron).Size(12, 12).TextColor(p.InkTertiary)
+		ui.Text(func() string { return label(sig.Get()) }).Style(
+			style.FontSize(TypeUISize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.MaxLines(1),
+			style.Grow(1),
+		)
+		ui.Icon(iconChevron).Style(
+			style.Width(12),
+			style.Height(12),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		)
 	})
 	parts.Popup(func(panel ui.Element) {
-		overlaySurface(c, panel.Padding(Space1))
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(popupListMaxHeight).Children(func() {
-			ui.Column(c).Gap(1).Children(func() {
+		panel.Style(style.Padding(Space1))
+		overlaySurface(panel)
+		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Width(style.Fill), style.MaxHeight(popupListMaxHeight)).Children(func() {
+			ui.Column().Style(style.Gap(1)).Children(func() {
 				for _, option := range options {
-					isSelected := option == *selected
-					item := parts.Item(option)
-					if width > 0 {
-						optionRow(c, p, item, label(option), isSelected, width)
-					} else {
-						optionRow(c, p, item, label(option), isSelected, 0)
-					}
+					optionRow(c, parts.Item(option), label(option), sig, option, width)
 				}
 			})
 		})
 	})
+	ui.Watch(sig.Get, func(v, _ T) {
+		*selected = v
+		if len(onChange) > 0 && onChange[0] != nil {
+			onChange[0]()
+		}
+	})
 	return trigger
-}
-
-type optionKey[T comparable] struct{ value T }
-
-type largeSelectState struct {
-	open      bool
-	highlight int
-	list      ui.ListState
 }
 
 // largeSelectField is the virtualized select for long option lists (hundreds of
 // models). It keeps the trigger and popover look of selectField, while the
 // popup builds only the visible rows with ui.List; keyboard navigation stays on
 // the trigger so focus does not move into the scrolling list.
-func largeSelectField[T comparable](c *ui.Context, selected *T, options []T, label func(T) string, width, height float32) ui.Element {
-	p := deskPalette(c.Theme())
-	trigger := clickableBase(c).Height(height).Padding(0, Space3).
-		Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	trigger = kit.ApplyFieldSurface(c, trigger, RadiusControl)
-	if width > 0 {
-		trigger.Width(width)
-	} else {
-		trigger.FillWidth()
+func largeSelectField[T comparable](selected *T, options []T, label func(T) string, width, height float32, onChange ...func()) ui.Element {
+	c := ui.Current()
+	sig := ui.NewSignal(*selected)
+	open := ui.NewSignal(false)
+	highlight := ui.NewSignal(-1)
+	triggerStyle := []style.Attr{
+		style.Height(height),
+		style.Padding(0, Space3),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		style.Cursor(style.CursorPointer),
 	}
-	state := ui.Local(trigger, "largeSelect", func() largeSelectState {
-		return largeSelectState{highlight: -1}
-	})
+	if width > 0 {
+		triggerStyle = append(triggerStyle, style.Width(width))
+	} else {
+		triggerStyle = append(triggerStyle, style.Width(style.Fill))
+	}
+	trigger := clickableBase().Style(triggerStyle...)
+	trigger = kit.ApplyFieldSurface(trigger, RadiusControl)
 	trigger.Children(func() {
-		ui.Text(c, label(*selected)).FontSize(TypeUISize).TextColor(p.Ink).MaxLines(1).Grow(1)
-		ui.Icon(c, iconChevron).Size(12, 12).TextColor(p.InkTertiary)
+		ui.Text(func() string { return label(sig.Get()) }).Style(
+			style.FontSize(TypeUISize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.MaxLines(1),
+			style.Grow(1),
+		)
+		ui.Icon(iconChevron).Style(
+			style.Width(12),
+			style.Height(12),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		)
 	})
 	selectedIndex := func() int {
-		if index := slices.Index(options, *selected); index >= 0 {
+		if index := slices.Index(options, sig.Peek()); index >= 0 {
 			return index
 		}
 		return 0
 	}
+	var list *ui.ListElement[T, int]
 	openAtSelection := func() {
-		state.open = true
-		state.highlight = selectedIndex()
-		state.list.ScrollTo(state.highlight, ui.Center)
-		c.Invalidate()
+		highlight.Set(selectedIndex())
+		open.Set(true)
+		if list != nil {
+			list.ScrollTo(highlight.Peek(), style.Center)
+		}
 	}
 	choose := func(index int) {
 		if index < 0 || index >= len(options) {
 			return
 		}
-		*selected = options[index]
-		state.highlight = index
-		state.open = false
-		c.Invalidate()
+		sig.Set(options[index])
+		highlight.Set(index)
+		open.Set(false)
 	}
 	move := func(delta int) {
 		if len(options) == 0 {
 			return
 		}
-		next := state.highlight
+		next := highlight.Peek()
 		if next < 0 || next >= len(options) {
 			next = selectedIndex()
 		} else {
 			next += delta
 		}
 		next = min(max(next, 0), len(options)-1)
-		if next != state.highlight {
-			state.highlight = next
-			state.list.ScrollTo(next, ui.Center)
+		if next != highlight.Peek() {
+			highlight.Set(next)
+			if list != nil {
+				list.ScrollTo(next, style.Center)
+			}
 		}
 	}
-	if trigger.Clicked() {
-		if state.open {
-			state.open = false
+	trigger.OnClick(func() {
+		if open.Peek() {
+			open.Set(false)
 		} else {
 			openAtSelection()
 		}
-	}
+	})
 	trigger = trigger.
 		OnShortcut(0, ui.KeyDown, func() {
-			if state.open {
+			if open.Peek() {
 				move(1)
 			} else {
 				openAtSelection()
 			}
 		}).
 		OnShortcut(0, ui.KeyUp, func() {
-			if state.open {
+			if open.Peek() {
 				move(-1)
 			} else {
 				openAtSelection()
 			}
 		}).
 		OnShortcut(0, ui.KeyHome, func() {
-			if state.open && len(options) > 0 {
-				state.highlight = 0
-				state.list.ScrollTo(0, ui.Start)
-				c.Invalidate()
+			if open.Peek() && len(options) > 0 {
+				highlight.Set(0)
+				if list != nil {
+					list.ScrollTo(0, style.Start)
+				}
 			}
 		}).
 		OnShortcut(0, ui.KeyEnd, func() {
-			if state.open && len(options) > 0 {
-				state.highlight = len(options) - 1
-				state.list.ScrollTo(state.highlight, ui.End)
-				c.Invalidate()
+			if open.Peek() && len(options) > 0 {
+				highlight.Set(len(options) - 1)
+				if list != nil {
+					list.ScrollTo(highlight.Peek(), style.End)
+				}
 			}
 		}).
 		OnShortcut(0, ui.KeyEnter, func() {
-			if state.open {
-				choose(state.highlight)
+			if open.Peek() {
+				choose(highlight.Peek())
 			} else {
 				openAtSelection()
 			}
 		}).
 		OnShortcut(0, ui.KeyEscape, func() {
-			if state.open {
-				state.open = false
-				c.Invalidate()
+			if open.Peek() {
+				open.Set(false)
 			}
 		})
-	ui.PopoverBase(c, trigger, &state.open, func(panel ui.Element) {
-		panel = overlaySurface(c, panel.Padding(Space1))
+	ui.PopoverBase(trigger, open, func(panel ui.Element) {
+		panel.Style(style.Padding(Space1))
+		panel = overlaySurface(panel)
 		if width > 0 {
-			panel.Width(width)
+			panel.Style(style.Width(width))
 		} else {
-			panel.MinWidth(220)
+			panel.Style(style.MinWidth(220))
 		}
 		panel.Role(ui.RoleListBox)
-		state.list.Selected = &state.highlight
-		state.list.KeepAccent = true
-		state.list.SelectionColor = p.Selected
-		state.list.SelectionTextColor = p.Ink
-		state.list.Key = func(i int) any { return optionKey[T]{value: options[i]} }
-		state.list.Label = func(i int) string { return label(options[i]) }
-		list := ui.List(c, &state.list, len(options), func(i int) {
-			option := options[i]
+		list = ui.List(options, func(v T) int { return slices.Index(options, v) }, func(option T, r ui.ListRow) {
+			index := r.Index()
+			row := r.Element().Style(
+				style.Width(style.Fill),
+				style.Height(ControlHeight),
+				style.Padding(0, Space2),
+				style.Radius(RadiusTight),
+				style.Align(style.Center),
+				deskStyle(c, func(p palette) style.Attr {
+					return style.Hover(style.Background(p.Hover))
+				}),
+			)
+			row.OnClick(func() { choose(index) })
 			weight := 400
-			if option == *selected {
+			if option == sig.Peek() {
 				weight = 600
 			}
-			ui.Row(c).Height(ControlHeight).Padding(0, Space2).Radius(RadiusTight).AlignItems(ui.Center).
-				OnClick(func() { choose(i) }).Children(func() {
-				ui.Text(c, label(option)).FontSize(TypeUISize).FontWeight(weight).
-					TextColor(p.Ink).MaxLines(1)
-			})
-		}).Scrollbars(false).Height(min(float32(len(options))*ControlHeight, popupListMaxHeight))
-		if list.Changed() && state.highlight >= 0 && state.highlight < len(options) {
-			choose(state.highlight)
-			trigger.Focus()
+			ui.Text(label(option)).Style(
+				style.FontSize(TypeUISize),
+				style.FontWeight(style.Weight(weight)),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.MaxLines(1),
+			)
+		})
+		list.Style(style.Height(min(float32(len(options))*ControlHeight, popupListMaxHeight))).Scrollbars(false)
+		list.ScrollTo(max(highlight.Peek(), 0), style.Center)
+	})
+	ui.Watch(sig.Get, func(v, _ T) {
+		*selected = v
+		if len(onChange) > 0 && onChange[0] != nil {
+			onChange[0]()
 		}
 	})
 	return trigger
-}
-
-// comboQuery is the filter state of a comboField, kept for the field between
-// frames. The field's text is the model itself, so opening it fills the input
-// with the current name rather than clearing it; typing then appends to that
-// name, and what the user typed is the text past it. Remembering the name the
-// popup opened with is what lets typing filter, the way a native combobox
-// selects its text as it opens.
-type comboQuery struct {
-	open       bool
-	base       string
-	highlight  int
-	list       ui.ListState
-	matchKey   comboMatchKey
-	matched    []string
-	matchValid bool
-}
-
-type comboMatchKey struct {
-	query string
-	count int
-	first string
-	last  string
 }
 
 // comboField is the editable sibling of selectField: a text field that keeps
@@ -253,232 +270,133 @@ type comboMatchKey struct {
 // an arrow key or a click takes one. The settings page uses it for a model
 // name, where the text must stay writable (a provider may serve a model the
 // list does not name) and the list is the convenience.
-func comboField(c *ui.Context, text *string, placeholder string, options []string, height float32) ui.Element {
-	if len(options) > largeOptionThreshold {
-		return largeComboField(c, text, placeholder, options, height)
-	}
-	p := deskPalette(c.Theme())
-	parts := ui.ComboboxBase(c, text)
-	q := ui.Local(parts.Input, "comboQuery", func() comboQuery { return comboQuery{} })
-	input := parts.Input.Height(height).Padding(0, Space3).
-		TextColor(p.Ink).PlaceholderColor(p.InkTertiary).
-		Placeholder(placeholder).FontSize(TypeSmallSize).FillWidth()
-	input = kit.ApplyFieldSurface(c, input, RadiusControl)
-	parts.Popup(func(panel ui.Element) {
-		overlaySurface(c, panel.Padding(Space1))
-		if !q.open {
-			q.open, q.base = true, *text
+func comboField(text *string, placeholder string, options []string, height float32, onChange ...func()) ui.Element {
+	c := ui.Current()
+	base := strings.ToLower(strings.TrimSpace(*text))
+	sig := ui.NewSignal(*text)
+	cb := ui.ComboboxBase(sig)
+	input := cb.Input.Placeholder(placeholder).Style(
+		style.Height(height),
+		style.Padding(0, Space3),
+		style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		style.PlaceholderColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		style.FontSize(TypeSmallSize),
+		style.Width(style.Fill),
+	)
+	input = kit.ApplyFieldSurface(input, RadiusControl)
+	input.OnChange(func() {
+		*text = sig.Peek()
+		if len(onChange) > 0 && onChange[0] != nil {
+			onChange[0]()
 		}
-		// What the user typed is the text apart from the name the popup
-		// opened with, which typing appends to on either side of it.
-		query := strings.ToLower(strings.TrimSpace(*text))
-		base := strings.ToLower(q.base)
-		switch {
-		case base != "" && strings.HasPrefix(query, base):
-			query = strings.TrimSpace(query[len(base):])
-		case base != "" && strings.HasSuffix(query, base):
-			query = strings.TrimSpace(query[:len(query)-len(base)])
-		}
-		shown := 0
-		ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).FillWidth().MaxHeight(popupListMaxHeight).Children(func() {
-			ui.Column(c).FillWidth().Gap(1).Children(func() {
-				for _, option := range options {
-					if query != "" && !strings.Contains(strings.ToLower(option), query) {
-						continue
-					}
-					shown++
-					isSelected := option == *text
-					optionRow(c, p, parts.Item(option), option, isSelected, 0)
-				}
-				if shown == 0 {
-					ui.Text(c, "没有匹配的模型").FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
-						Padding(Space1, Space2)
-				}
-			})
-		})
 	})
-	if chosen, ok := parts.Chosen(); ok {
-		*text = chosen
-	}
-	if !parts.Open() {
-		q.open = false
-	}
-	return input
-}
-
-// largeComboField is the editable sibling of largeSelectField. The text input
-// keeps the filter typing, while the option popup is a virtual List so a
-// provider that reports hundreds of models does not build hundreds of rows.
-func largeComboField(c *ui.Context, text *string, placeholder string, options []string, height float32) ui.Element {
-	p := deskPalette(c.Theme())
-	input := ui.TextInputBase(c, text).Height(height).Padding(0, Space3).
-		TextColor(p.Ink).PlaceholderColor(p.InkTertiary).
-		Placeholder(placeholder).FontSize(TypeSmallSize).FillWidth()
-	input = kit.ApplyFieldSurface(c, input, RadiusControl)
-	q := ui.Local(input, "comboQuery", func() comboQuery { return comboQuery{highlight: -1} })
-	anchor := input
-	openPopup := func(base string, highlight int) {
-		q.open = true
-		q.base = base
-		q.highlight = highlight
-		q.list = ui.ListState{}
-	}
-	choose := func(name string) {
-		*text = name
-		q.open = false
-		q.highlight = -1
-		anchor.Focus()
-		c.Invalidate()
-	}
-	move := func(delta int) {
-		if len(q.matched) == 0 {
-			return
+	apply := func(option string) {
+		*text = option
+		if len(onChange) > 0 && onChange[0] != nil {
+			onChange[0]()
 		}
-		if q.highlight < 0 || q.highlight >= len(q.matched) {
-			q.highlight = 0
-			if delta < 0 {
-				q.highlight = len(q.matched) - 1
+	}
+	cb.Popup(func(panel ui.Element) {
+		panel.Style(style.Padding(Space1))
+		overlaySurface(panel)
+		filtered := func() []string {
+			if !cb.Filtering() {
+				return options
 			}
-		} else {
-			q.highlight = min(max(q.highlight+delta, 0), len(q.matched)-1)
-		}
-		q.list.ScrollTo(q.highlight, ui.Center)
-		c.Invalidate()
-	}
-	if input.Submitted() && q.open && q.highlight >= 0 && q.highlight < len(q.matched) {
-		choose(q.matched[q.highlight])
-	}
-	if input.Changed() {
-		if !q.open {
-			openPopup("", 0)
-		} else {
-			q.highlight = 0
-		}
-	} else if input.Clicked() && !q.open {
-		openPopup(*text, -1)
-	}
-	input = input.
-		OnShortcut(0, ui.KeyDown, func() {
-			if q.open {
-				move(1)
-				return
+			query := strings.ToLower(strings.TrimSpace(cb.Filter()))
+			// The field holds the current name when it opens, so typing
+			// appends to it; what the user typed is the text past that name.
+			if base != "" && strings.HasPrefix(query, base) {
+				query = strings.TrimSpace(query[len(base):])
 			}
-			openPopup(*text, 0)
-			c.Invalidate()
-		}).
-		OnShortcut(0, ui.KeyUp, func() {
-			if !q.open {
-				openPopup(*text, -1)
+			if query == "" {
+				return options
 			}
-			move(-1)
-			c.Invalidate()
-		}).
-		OnShortcut(0, ui.KeyEscape, func() {
-			if q.open {
-				q.open = false
-				q.highlight = -1
-				c.Invalidate()
+			matched := make([]string, 0, len(options))
+			for _, option := range options {
+				if strings.Contains(strings.ToLower(option), query) {
+					matched = append(matched, option)
+				}
 			}
-		})
-	ui.PopoverBase(c, anchor, &q.open, func(panel ui.Element) {
-		panel = overlaySurface(c, panel.Padding(Space1))
-		panel.MinWidth(240)
-		query, _ := comboFilterText(*text, q.base)
-		matched := q.filteredOptions(options, query)
-		if input.Changed() && len(matched) > 0 {
-			q.highlight = 0
+			return matched
 		}
-		if q.highlight >= len(matched) {
-			q.highlight = len(matched) - 1
-		}
-		if len(matched) == 0 {
-			ui.Text(c, "没有匹配的模型").FontSize(TypeCaptionSize).TextColor(p.InkTertiary).
-				Padding(Space1, Space2)
-			return
-		}
-		q.list.Selected = &q.highlight
-		q.list.KeepAccent = true
-		q.list.SelectionColor = p.Selected
-		q.list.SelectionTextColor = p.Ink
-		q.list.Key = func(i int) any { return optionKey[string]{value: matched[i]} }
-		q.list.Label = func(i int) string { return matched[i] }
-		list := ui.List(c, &q.list, len(matched), func(i int) {
-			option := matched[i]
+		ui.List(filtered, func(option string) string { return option }, func(option string, _ ui.ListRow) {
+			row := cb.Item(option).Style(
+				style.Width(style.Fill),
+				style.Height(ControlHeight),
+				style.Padding(0, Space2),
+				style.Radius(RadiusTight),
+				style.Align(style.Center),
+				deskStyle(c, func(p palette) style.Attr {
+					return style.Of(
+						style.Hover(style.Background(p.Hover)),
+						style.Checked(style.Background(p.Selected)),
+					)
+				}),
+			)
+			row.OnClick(func() { apply(option) })
 			weight := 400
-			if option == *text {
+			if option == sig.Peek() {
 				weight = 600
 			}
-			row := ui.Row(c).FillWidth().Height(ControlHeight).Padding(0, Space2).
-				Radius(RadiusTight).AlignItems(ui.Center).OnClick(func() { choose(option) })
-			if option == *text && i != q.highlight {
-				row.Background(p.Selected)
-			}
 			row.Children(func() {
-				ui.Text(c, option).FontSize(TypeUISize).FontWeight(weight).TextColor(p.Ink).MaxLines(1)
+				ui.Text(option).Style(
+					style.FontSize(TypeUISize),
+					style.FontWeight(style.Weight(weight)),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+					style.MaxLines(1),
+				)
 			})
-		}).Scrollbars(false).FillWidth().Height(min(float32(len(matched))*ControlHeight, popupListMaxHeight))
-		if list.Changed() && q.highlight >= 0 && q.highlight < len(matched) {
-			choose(matched[q.highlight])
-			return
-		}
+		}).Scrollbars(false).Style(
+			style.Width(style.Fill),
+			style.Height(func() float32 {
+				return min(float32(len(filtered()))*ControlHeight, popupListMaxHeight)
+			}),
+		)
+		cb.Empty(func() {
+			ui.Text("没有匹配的模型").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				style.Padding(Space1, Space2),
+			)
+		})
 	})
-	if !q.open {
-		q.highlight = -1
-	}
 	return input
 }
 
-func comboFilterText(text, base string) (query, lowerBase string) {
-	query = strings.ToLower(strings.TrimSpace(text))
-	lowerBase = strings.ToLower(base)
-	switch {
-	case lowerBase != "" && strings.HasPrefix(query, lowerBase):
-		query = strings.TrimSpace(query[len(lowerBase):])
-	case lowerBase != "" && strings.HasSuffix(query, lowerBase):
-		query = strings.TrimSpace(query[:len(query)-len(lowerBase)])
+func optionRow[T comparable](c *ui.Context, item ui.Element, label string, selected *ui.Signal[T], value T, width float32) {
+	rowStyle := []style.Attr{
+		style.Height(ControlHeight),
+		style.Padding(0, Space2),
+		style.Radius(RadiusTight),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		motionHover,
+		deskStyle(c, func(p palette) style.Attr {
+			attrs := style.Of(
+				style.Hover(style.Background(p.Hover)),
+				style.Checked(style.Background(p.Selected)),
+			)
+			if selected.Get() == value {
+				return style.Of(attrs, style.Background(p.Selected))
+			}
+			return attrs
+		}),
 	}
-	return query, lowerBase
-}
-
-func (q *comboQuery) filteredOptions(options []string, query string) []string {
-	key := comboMatchKey{query: query, count: len(options)}
-	if len(options) > 0 {
-		key.first, key.last = options[0], options[len(options)-1]
-	}
-	if q.matchValid && q.matchKey == key {
-		return q.matched
-	}
-	matched := make([]string, 0, len(options))
-	for _, option := range options {
-		if query == "" || strings.Contains(strings.ToLower(option), query) {
-			matched = append(matched, option)
-		}
-	}
-	q.matched = matched
-	q.matchKey = key
-	q.matchValid = true
-	return matched
-}
-
-func optionRow(c *ui.Context, p palette, item ui.Element, label string, selected bool, width float32) ui.Element {
-	item.Height(ControlHeight).Padding(0, Space2).
-		Radius(RadiusTight).Justify(ui.Start).AlignItems(ui.Center).Transition(motionHover)
 	if width > 0 {
-		item.Width(width - 2*Space1)
+		rowStyle = append(rowStyle, style.Width(width-2*Space1))
 	}
-	if selected {
-		item.Background(p.Selected)
-	}
-	if item.Highlighted() || item.Hovered() {
-		item.Background(p.Hover)
-	}
+	item.Style(rowStyle...)
 	item.Children(func() {
 		weight := 400
-		if selected {
+		if selected.Peek() == value {
 			weight = 600
 		}
-		ui.Text(c, label).FontSize(TypeUISize).FontWeight(weight).
-			TextColor(p.Ink).MaxLines(1)
+		ui.Text(label).Style(
+			style.FontSize(TypeUISize),
+			style.FontWeight(style.Weight(weight)),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.MaxLines(1),
+		)
 	})
-	return item
 }

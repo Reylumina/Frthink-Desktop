@@ -4,44 +4,48 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
 
-func (a *App) agentModeSettings(c *ui.Context) {
-	if compactSwitchRow(c, &a.agentMode, "启用写作 Agent 模式") {
+func (a *App) agentModeSettings() {
+	settingSwitch(&a.agentMode, "启用写作 Agent 模式", func() {
 		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
-	}
-	divider(c)
-	if compactSwitchRow(c, &a.settings.RequireAgentApproval, "正文修改需人工确认") {
+		a.Invalidate()
+	})
+	divider()
+	settingSwitch(&a.settings.RequireAgentApproval, "正文修改需人工确认", func() {
 		a.scheduleSettingsSave()
-	}
-	divider(c)
-	if compactSwitchRow(c, &a.settings.RequireWorldApproval, "世界观/人物变更需人工确认") {
+		a.Invalidate()
+	})
+	divider()
+	settingSwitch(&a.settings.RequireWorldApproval, "世界观/人物变更需人工确认", func() {
 		a.scheduleSettingsSave()
-	}
+		a.Invalidate()
+	})
 }
 
-func (a *App) agentProfileEditor(c *ui.Context, active models.AgentProfile) models.AgentProfile {
-	ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-		a.agentProfileSelector(c, &active)
-		a.agentProfileFields(c, active.ID)
+func (a *App) agentProfileEditor(active models.AgentProfile) models.AgentProfile {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		a.agentProfileSelector(&active)
+		a.agentProfileFields(active.ID)
 	})
 	return active
 }
 
-func (a *App) agentProfileSelector(c *ui.Context, active *models.AgentProfile) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
+func (a *App) agentProfileSelector(active *models.AgentProfile) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
 		agentLabels := make([]string, len(a.settings.Agents))
 		currentAgentLabel := active.Name
 		for i, ag := range a.settings.Agents {
 			agentLabels[i] = ag.Name
 		}
 		selectedAgent := currentAgentLabel
-		ui.Column(c).Width(200).Children(func() {
-			settingSelect(c, &selectedAgent, agentLabels)
+		ui.Column().Style(style.Width(200)).Children(func() {
+			settingSelect(&selectedAgent, agentLabels)
 		})
 		for _, ag := range a.settings.Agents {
 			if ag.Name == selectedAgent && ag.ID != active.ID {
@@ -50,12 +54,14 @@ func (a *App) agentProfileSelector(c *ui.Context, active *models.AgentProfile) {
 				break
 			}
 		}
-		ui.Spacer(c).Grow(1)
-		if textAction(c, "新增 Agent").Clicked() {
+		ui.Spacer().Style(style.Grow(1))
+		textAction("新增 Agent").OnClick(func() {
 			a.addAgentProfile()
-		}
-		if len(a.settings.Agents) > 1 && textAction(c, "删除").Clicked() {
-			a.deleteAgentProfile(active.ID)
+		})
+		if len(a.settings.Agents) > 1 {
+			textAction("删除").OnClick(func() {
+				a.deleteAgentProfile(active.ID)
+			})
 		}
 	})
 }
@@ -72,6 +78,7 @@ func (a *App) addAgentProfile() {
 	a.settings.Agents = append(a.settings.Agents, newAg)
 	a.activeAgentID = newAg.ID
 	a.scheduleSettingsSave()
+	a.Invalidate()
 }
 
 func (a *App) deleteAgentProfile(agentID string) {
@@ -80,58 +87,55 @@ func (a *App) deleteAgentProfile(agentID string) {
 			a.settings.Agents = append(a.settings.Agents[:idx], a.settings.Agents[idx+1:]...)
 			a.activeAgentID = a.settings.Agents[0].ID
 			a.scheduleSettingsSave()
+			a.Invalidate()
 			break
 		}
 	}
 }
 
-func (a *App) agentProfileFields(c *ui.Context, agentID string) {
+func (a *App) agentProfileFields(agentID string) {
 	for i := range a.settings.Agents {
 		if a.settings.Agents[i].ID != agentID {
 			continue
 		}
-		ui.Row(c).FillWidth().Gap(PanelGutter).Children(func() {
-			ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-				settingLabel(c, "Agent 名称")
-				prevName := a.settings.Agents[i].Name
-				settingTextInput(c, &a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false)
-				if a.settings.Agents[i].Name != prevName {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+				settingLabel("Agent 名称")
+				settingTextInput(&a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false, func() {
 					a.scheduleSettingsSave()
-				}
+				})
 			})
-			ui.Column(c).Grow(1).Gap(Space1).Children(func() {
-				settingLabel(c, "角色定位")
-				prevRole := a.settings.Agents[i].Role
-				settingTextInput(c, &a.settings.Agents[i].Role, "角色定位", "角色定位", false)
-				if a.settings.Agents[i].Role != prevRole {
+			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+				settingLabel("角色定位")
+				settingTextInput(&a.settings.Agents[i].Role, "角色定位", "角色定位", false, func() {
 					a.scheduleSettingsSave()
-				}
+				})
 			})
 		})
-		if kit.TextArea(c, &a.settings.Agents[i].SystemPrompt).Height(84).
-			Placeholder("输入 Agent 系统规范…").Changed() {
+		kit.TextArea(&a.settings.Agents[i].SystemPrompt).Style(style.Height(84)).Placeholder(
+			"输入 Agent 系统规范…",
+		).OnChange(func() {
 			a.scheduleSettingsSave()
-		}
+		})
 		break
 	}
 }
 
-func (a *App) skillProfilesEditor(c *ui.Context, p palette, activeAgentID string) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-		ui.Text(c, fmt.Sprintf("SkillProfile（%d 个）", len(a.settings.SkillProfiles))).
-			FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).Grow(1)
-		if textAction(c, "新增 Skill").Clicked() {
+func (a *App) skillProfilesEditor(activeAgentID string) {
+	c := ui.Current()
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+		ui.Textf("SkillProfile（%d 个）", len(a.settings.SkillProfiles)).Style(
+			style.FontSize(TypeSmallSize),
+			style.FontWeight(600),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
+		textAction("新增 Skill").OnClick(func() {
 			a.addSkillProfile(activeAgentID)
-		}
+		})
 	})
-	deleteSkillIdx := -1
 	for i := range a.settings.SkillProfiles {
-		if a.skillProfileRow(c, i, activeAgentID) {
-			deleteSkillIdx = i
-		}
-	}
-	if deleteSkillIdx >= 0 && deleteSkillIdx < len(a.settings.SkillProfiles) {
-		a.deleteSkillProfile(deleteSkillIdx)
+		a.skillProfileRow(i, activeAgentID)
 	}
 }
 
@@ -144,42 +148,43 @@ func (a *App) addSkillProfile(agentID string) {
 		BoundAgentIDs: []string{agentID},
 	})
 	a.scheduleSettingsSave()
+	a.Invalidate()
 }
 
 func (a *App) deleteSkillProfile(index int) {
 	a.settings.SkillProfiles = append(a.settings.SkillProfiles[:index], a.settings.SkillProfiles[index+1:]...)
 	a.scheduleSettingsSave()
+	a.Invalidate()
 }
 
-func (a *App) skillProfileRow(c *ui.Context, index int, activeAgentID string) bool {
+func (a *App) skillProfileRow(index int, activeAgentID string) {
 	sk := &a.settings.SkillProfiles[index]
-	deleteClicked := false
-	ui.Column(c).FillWidth().Gap(Space2).Padding(Space2, 0).Children(func() {
-		ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-			if kit.TextInput(c, &sk.Name).Placeholder("Skill 名称").Grow(1).Changed() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2), style.Padding(Space2, 0)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+			kit.TextInput(&sk.Name).Placeholder("Skill 名称").Style(style.Grow(1)).OnChange(func() {
 				a.scheduleSettingsSave()
-			}
+			})
 			bound := slices.Contains(sk.BoundAgentIDs, activeAgentID)
 			bindLabel := "绑定当前"
 			if bound {
 				bindLabel = "已绑定当前"
 			}
-			if textAction(c, bindLabel).Clicked() {
+			textAction(bindLabel).OnClick(func() {
 				a.toggleSkillBinding(sk, activeAgentID)
-			}
-			if compactSwitch(c, &sk.Enabled, "启用 "+sk.Name).Clicked() {
+			})
+			compactSwitch(&sk.Enabled, "启用 "+sk.Name, func() {
 				a.scheduleSettingsSave()
-			}
-			if textAction(c, "删除").Clicked() {
-				deleteClicked = true
-			}
+			})
+			textAction("删除").OnClick(func() {
+				a.deleteSkillProfile(index)
+			})
 		})
-		if kit.TextArea(c, &sk.Prompt).Height(64).
-			Placeholder("Skill 提示词（对绑定的 Agent 与写作请求生效）…").Changed() {
+		kit.TextArea(&sk.Prompt).Style(style.Height(64)).Placeholder(
+			"Skill 提示词（对绑定的 Agent 与写作请求生效）…",
+		).OnChange(func() {
 			a.scheduleSettingsSave()
-		}
+		})
 	})
-	return deleteClicked
 }
 
 func (a *App) toggleSkillBinding(sk *models.SkillProfile, agentID string) {
@@ -195,4 +200,5 @@ func (a *App) toggleSkillBinding(sk *models.SkillProfile, agentID string) {
 		sk.BoundAgentIDs = append(sk.BoundAgentIDs, agentID)
 	}
 	a.scheduleSettingsSave()
+	a.Invalidate()
 }

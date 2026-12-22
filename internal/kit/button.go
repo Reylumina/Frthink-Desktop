@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
@@ -8,149 +9,232 @@ import (
 
 // Clickable returns a pointer-cursor ButtonBase, the root for custom buttons,
 // rows and tabs.
-func Clickable(c *ui.Context) ui.Element {
-	return ui.ButtonBase(c).Cursor(ui.CursorPointer)
+func Clickable() ui.Element {
+	return ui.ButtonBase().Style(s.Cursor(s.CursorPointer))
 }
 
 // PrimaryButton renders the signature full-pill primary capsule action.
-func PrimaryButton(c *ui.Context, label string) ui.Element {
-	return PrimaryButtonHeight(c, label, design.ControlHeightLarge)
+func PrimaryButton(label string) ui.Element {
+	return PrimaryButtonHeight(label, design.ControlHeightLarge)
 }
 
 // PrimaryButtonHeight renders a full-pill primary capsule at a custom height.
-func PrimaryButtonHeight(c *ui.Context, label string, height float32) ui.Element {
-	t := c.Theme()
-	p := design.For(t)
-	button := ui.PrimaryButton(c, label).Cursor(ui.CursorPointer).Height(height).
-		Radius(design.RadiusPill).Padding(0, design.Space5).
-		Background(p.Accent).TextColor(p.OnAccent).
-		FontSize(design.TypeUISize).FontWeight(600).Transition(MotionPress)
-	if !t.Dark {
-		button.Shadow(0, 1, 2, 0, p.ShadowControl)
-	}
-	if button.Hovered() {
-		button.Background(p.AccentHover)
-	}
-	if button.Pressed() {
-		button.Background(p.AccentPressed).Scale(0.97, 0.97)
-	}
-	return button
+func PrimaryButtonHeight(label string, height float32) ui.Element {
+	c := ui.Current()
+	return ui.PrimaryButton(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(height),
+		s.Radius(design.RadiusPill),
+		s.Padding(0, design.Space5),
+		s.FontSize(design.TypeUISize),
+		s.FontWeight(600),
+		MotionPress,
+		themeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
+			attrs := s.Of(
+				s.Background(p.Accent),
+				s.TextColor(p.OnAccent),
+				s.Hover(s.Background(p.AccentHover)),
+				s.Pressed(
+					s.Background(p.AccentPressed),
+					s.Scale(0.97),
+				),
+			)
+			if t.Dark {
+				return attrs
+			}
+			return s.Of(
+				attrs,
+				s.Shadow(liftShadow(p.ShadowControl)),
+			)
+		}),
+	)
 }
 
 // SecondaryButton renders a crisp tonal capsule action paired beside PrimaryButton.
-func SecondaryButton(c *ui.Context, label string) ui.Element {
-	return tonalCapsuleButton(c, label, design.ControlHeightLarge, design.Space4, design.TypeSmallSize, false)
+func SecondaryButton(label string) ui.Element {
+	return tonalCapsuleButton(
+		label,
+		design.ControlHeightLarge,
+		design.Space4,
+		design.TypeSmallSize,
+		false,
+	)
 }
 
 // QuietButton renders a 32 DIP secondary capsule action for compact rows and dialogs.
-func QuietButton(c *ui.Context, label string) ui.Element {
-	return tonalCapsuleButton(c, label, design.ControlHeight, design.Space3, design.TypeCaptionSize, true)
+func QuietButton(label string) ui.Element {
+	return tonalCapsuleButton(
+		label,
+		design.ControlHeight,
+		design.Space3,
+		design.TypeCaptionSize,
+		true,
+	)
 }
 
-func tonalCapsuleButton(c *ui.Context, label string, height, padX, fontSize float32, shrink bool) ui.Element {
-	t := c.Theme()
-	p := design.For(t)
-	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(height).
-		Padding(0, padX).Radius(design.RadiusPill).
-		Background(p.Sheet).Border(1, p.FieldBorder).
-		TextColor(p.Ink).FontSize(fontSize).FontWeight(500).Transition(MotionPress)
-	if shrink {
-		button.Shrink(0)
-	}
-	if !t.Dark {
-		button.Shadow(0, 1, 2, 0, p.ShadowFaint)
-	}
-	if button.Hovered() {
-		button.Background(p.Hover).BorderColor(p.ControlHoverBorder)
-	}
-	if button.Pressed() {
-		button.Background(p.Pressed).Scale(0.97, 0.97)
-	}
-	return button
+func tonalCapsuleButton(label string, height, padX, fontSize float32, shrink bool) ui.Element {
+	c := ui.Current()
+	return ui.Button(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(height),
+		s.Padding(0, padX),
+		s.Radius(design.RadiusPill),
+		s.FontSize(fontSize),
+		s.FontWeight(500),
+		s.When(shrink, s.NoShrink(true)),
+		MotionPress,
+		themeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
+			attrs := s.Of(
+				s.Background(p.Sheet),
+				s.BorderWidth(1),
+				s.BorderColor(p.FieldBorder),
+				s.TextColor(p.Ink),
+				s.Hover(
+					s.Background(p.Hover),
+					s.BorderColor(p.ControlHoverBorder),
+				),
+				s.Pressed(
+					s.Background(p.Pressed),
+					s.Scale(0.97),
+				),
+			)
+			if t.Dark {
+				return attrs
+			}
+			return s.Of(
+				attrs,
+				s.Shadow(liftShadow(p.ShadowFaint)),
+			)
+		}),
+	)
 }
 
 // DangerButton renders a solid destructive capsule button for confirmation dialogs.
-func DangerButton(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	p := design.For(t)
-	hover := p.Danger.MixOklab(p.Ink, 0.10)
-	pressed := p.Danger.MixOklab(p.Ink, 0.20)
-	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightLarge).
-		Padding(0, design.Space5).Radius(design.RadiusPill).
-		Background(p.Danger).
-		TextColor(p.OnAccent).FontSize(design.TypeUISize).FontWeight(600).Transition(MotionPress)
-	if button.Hovered() {
-		button.Background(hover)
-	}
-	if button.Pressed() {
-		button.Background(pressed).Scale(0.97, 0.97)
-	}
-	return button
+func DangerButton(label string) ui.Element {
+	c := ui.Current()
+	return ui.Button(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(design.ControlHeightLarge),
+		s.Padding(0, design.Space5),
+		s.Radius(design.RadiusPill),
+		s.FontSize(design.TypeUISize),
+		s.FontWeight(600),
+		MotionPress,
+		paletteStyle(c, func(p design.Palette) s.Attr {
+			hover := p.Danger.MixOklab(p.Ink, 0.10)
+			pressed := p.Danger.MixOklab(p.Ink, 0.20)
+			return s.Of(
+				s.Background(p.Danger),
+				s.TextColor(p.OnAccent),
+				s.Hover(s.Background(hover)),
+				s.Pressed(
+					s.Background(pressed),
+					s.Scale(0.97),
+				),
+			)
+		}),
+	)
 }
 
 // TextAction renders a compact ghost text button.
-func TextAction(c *ui.Context, label string) ui.Element {
-	p := design.For(c.Theme())
-	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightSmall).
-		Padding(0, design.Space2).Radius(design.RadiusTight).
-		Background(ui.Transparent).Border(0, ui.Transparent).
-		TextColor(p.InkMuted).FontSize(design.TypeCaptionSize).FontWeight(500).
-		Justify(ui.Start).Transition(MotionPress)
-	if button.Hovered() {
-		button.Background(p.Hover).TextColor(p.Ink)
-	}
-	if button.Pressed() {
-		button.Background(p.Pressed).Scale(0.97, 0.97)
-	}
-	return button
+func TextAction(label string) ui.Element {
+	c := ui.Current()
+	return ui.Button(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(design.ControlHeightSmall),
+		s.Padding(0, design.Space2),
+		s.Radius(design.RadiusTight),
+		s.Background(s.Transparent),
+		s.BorderWidth(0),
+		s.BorderColor(s.Transparent),
+		s.FontSize(design.TypeCaptionSize),
+		s.FontWeight(500),
+		s.Justify(s.Start),
+		MotionPress,
+		paletteStyle(c, func(p design.Palette) s.Attr {
+			return s.Of(
+				s.TextColor(p.InkMuted),
+				s.Hover(
+					s.Background(p.Hover),
+					s.TextColor(p.Ink),
+				),
+				s.Pressed(
+					s.Background(p.Pressed),
+					s.Scale(0.97),
+				),
+			)
+		}),
+	)
 }
 
 // DangerAction renders a compact ghost destructive text button.
-func DangerAction(c *ui.Context, label string) ui.Element {
-	p := design.For(c.Theme())
-	button := ui.Button(c, label).Cursor(ui.CursorPointer).Height(design.ControlHeightSmall).
-		Padding(0, design.Space2).Radius(design.RadiusTight).
-		Background(ui.Transparent).Border(0, ui.Transparent).
-		TextColor(p.InkMuted).FontSize(design.TypeCaptionSize).
-		Justify(ui.Start).Transition(MotionPress)
-	if button.Hovered() {
-		button.Background(p.DangerHover).TextColor(p.Danger)
-	}
-	if button.Pressed() {
-		button.Scale(0.97, 0.97)
-	}
-	return button
+func DangerAction(label string) ui.Element {
+	c := ui.Current()
+	return ui.Button(label).Style(
+		s.Cursor(s.CursorPointer),
+		s.Height(design.ControlHeightSmall),
+		s.Padding(0, design.Space2),
+		s.Radius(design.RadiusTight),
+		s.Background(s.Transparent),
+		s.BorderWidth(0),
+		s.BorderColor(s.Transparent),
+		s.FontSize(design.TypeCaptionSize),
+		s.Justify(s.Start),
+		MotionPress,
+		paletteStyle(c, func(p design.Palette) s.Attr {
+			return s.Of(
+				s.TextColor(p.InkMuted),
+				s.Hover(
+					s.Background(p.DangerHover),
+					s.TextColor(p.Danger),
+				),
+				s.Pressed(s.Scale(0.97)),
+			)
+		}),
+	)
 }
 
 // IconButton renders a 28 DIP square ghost icon button with tooltip and label.
-func IconButton(c *ui.Context, glyph *ui.SVG, label string) ui.Element {
-	return GhostIconButton(c, glyph, label, design.ControlHeightSmall, design.RadiusTight, 15)
+func IconButton(glyph *ui.SVG, label string) ui.Element {
+	return GhostIconButton(glyph, label, design.ControlHeightSmall, design.RadiusTight, 15)
 }
 
 // HeaderIconButton renders a 32 DIP ghost icon button for page headers and toolbars.
-func HeaderIconButton(c *ui.Context, glyph *ui.SVG, label string) ui.Element {
-	return GhostIconButton(c, glyph, label, design.ControlHeight, design.RadiusControl, 16)
+func HeaderIconButton(glyph *ui.SVG, label string) ui.Element {
+	return GhostIconButton(glyph, label, design.ControlHeight, design.RadiusControl, 16)
 }
 
 // GhostIconButton renders a transparent square icon target that takes a quiet
 // neutral fill on hover and a small press scale. Every icon-only action shares
 // this face so row, header and transcript controls stay on one geometry.
-func GhostIconButton(c *ui.Context, glyph *ui.SVG, label string, size, radius, iconSize float32) ui.Element {
-	p := design.For(c.Theme())
-	button := Clickable(c).Label(label).Size(size, size).
-		Center().Radius(radius).Background(ui.Transparent).
-		Transition(MotionPress).Tooltip(label)
-	if button.Pressed() {
-		button.Background(p.Pressed)
-	} else if button.Hovered() {
-		button.Background(p.Hover)
-	}
+func GhostIconButton(glyph *ui.SVG, label string, size, radius, iconSize float32) ui.Element {
+	c := ui.Current()
+	button := Clickable().Label(label).Group().Style(
+		s.Width(size),
+		s.Height(size),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Radius(radius),
+		s.Background(s.Transparent),
+		MotionPress,
+		paletteStyle(c, func(p design.Palette) s.Attr {
+			return s.Of(
+				s.Hover(s.Background(p.Hover)),
+				s.Pressed(s.Background(p.Pressed)),
+			)
+		}),
+	).Tooltip(label)
 	button.Children(func() {
-		color := p.InkMuted
-		if button.Hovered() {
-			color = p.Ink
-		}
-		ui.Icon(c, glyph).Size(iconSize, iconSize).TextColor(color)
+		ui.Icon(glyph).Style(
+			s.Width(iconSize),
+			s.Height(iconSize),
+			paletteStyle(c, func(p design.Palette) s.Attr {
+				return s.Of(
+					s.TextColor(p.InkMuted),
+					s.GroupHover(s.TextColor(p.Ink)),
+				)
+			}),
+		)
 	})
 	return button
 }

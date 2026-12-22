@@ -305,6 +305,7 @@ func (a *App) importFullBackupFile(path string) {
 		}
 		a.RefreshProjects()
 		a.showTrash = false
+		a.invalidateSidebar()
 		affected := append(slices.Clone(job.deletedIDs), plan.ProjectIDs()...)
 		a.refreshImportedOpenProjectIDs(affected)
 		settingsErr, corpusErr := a.mergeImportedSettings(plan.Header.Settings, plan.Header.CorpusLibrary, sharedEntries)

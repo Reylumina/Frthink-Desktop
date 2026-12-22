@@ -4,7 +4,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/design"
 )
 
 // pageMove is how a route change arrives. iOS navigation slides a pushed page
@@ -18,13 +21,12 @@ const (
 	pageBack
 )
 
-// pageEntry returns the motion for the page now shown and consumes the pending
-// navigation. Keeping the motion for the lifetime of the entry means a rebuild
-// mid-flight cannot retarget it; the motion expires once the slide is over so a
+// pageEntry returns the navigation direction for the page now shown and
+// consumes the pending move. The direction expires once the slide is over so a
 // later remount cannot replay it. now is the frame's time, which the tester
 // advances, rather than the wall clock.
-func (a *App) pageEntry(now time.Time) (pageMove, ui.Motion) {
-	if path := a.router.Path(); path != a.lastRoutePath {
+func (a *App) pageEntry(path string, now time.Time) pageMove {
+	if path != a.lastRoutePath {
 		a.lastRoutePath = path
 		a.pageMove = a.pendingMove
 		a.pendingMove = pageSwitch
@@ -32,27 +34,39 @@ func (a *App) pageEntry(now time.Time) (pageMove, ui.Motion) {
 	}
 	if a.pageMove == pageSwitch || now.Sub(a.pageAt) > pageEnterFor {
 		a.pageMove = pageSwitch
-		return pageSwitch, pageMotion(pageSwitch)
+		return pageSwitch
 	}
-	return a.pageMove, pageMotion(a.pageMove)
+	return a.pageMove
 }
 
-// pageMotion is where a page arrives from: the right going deeper, the left
-// coming back, and nowhere when a section replaces another.
-func pageMotion(move pageMove) ui.Motion {
+// pageMotionX is the horizontal offset a page arrives from: the right going
+// deeper, the left coming back, and nowhere when a section replaces another.
+func pageMotionX(move pageMove) float32 {
 	switch move {
 	case pageForward:
-		return ui.Motion{X: pageSlide, Opacity: 1}
+		return pageSlide
 	case pageBack:
-		return ui.Motion{X: -pageSlide, Opacity: 1}
+		return -pageSlide
 	default:
-		return ui.Motion{Opacity: 1}
+		return 0
 	}
 }
 
-// goForward returns to the page the user came back from.
-func (a *App) goForward() {
-	a.navigate(pageForward, func() { a.router.Forward() })
+// pageEnterAttrs builds the entrance for a routed page: a pushed or popped
+// page slides in 40 DIP over the page spring, while a section switch arrives
+// in place.
+func pageEnterAttrs(move pageMove) style.Attr {
+	if move == pageSwitch {
+		return style.Attr{}
+	}
+	return style.Of(
+		ui.Animate(&ui.Transition{
+			Animation: springPage,
+			Position:  true,
+			Opacity:   true,
+		}),
+		style.Enter(style.X(pageMotionX(move))),
+	)
 }
 
 // navigate applies one page policy, reports whether the route moved, and
@@ -61,11 +75,14 @@ func (a *App) goForward() {
 func (a *App) navigate(move pageMove, run func()) bool {
 	before := a.router.Path()
 	a.pendingMove = move
+	a.pendingMoveExplicit = true
 	run()
+	a.pendingMoveExplicit = false
 	if a.router.Path() == before {
 		a.pendingMove = pageSwitch
 		return false
 	}
+	a.Invalidate()
 	return true
 }
 
@@ -136,77 +153,72 @@ func (a *App) releaseReaderCache() {
 // mainContent is the routed page beside the rail. It is one builder for both
 // shells: the rail is either a resizable split or a fixed icon strip, and the
 // page itself must not change shape between them.
-func (a *App) mainContent(c *ui.Context) {
+func (a *App) mainContent() {
+	c := ui.Current()
 	a.settleReaderCache()
 	a.settleRulesCache()
-	p := deskPalette(c.Theme())
-	move, enter := a.pageEntry(c.Now())
 	// On wide windows with the rail open, the active page rests as a seamless
 	// borderless rounded folio sheet on the deeper studio desk (pure tonal
 	// separation between p.Shell and p.Paper, zero seam or shadow clipping).
-	if !a.railHidden && !isNarrow(c) {
-		ui.Column(c).Grow(1).MinWidth(0).Padding(0, Space3, Space3, Space1).Children(func() {
-			sheet := ui.Column(c).Fill().Background(p.Paper).Radius(RadiusSheet).Clip()
+	if !a.railHidden.Peek() && !isNarrow() {
+		ui.Column().Style(
+			style.Grow(1),
+			style.MinWidth(0),
+			style.Padding(0, Space3, Space3, Space1),
+		).Children(func() {
+			sheet := ui.Column().Style(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				deskStyle(c, func(p design.Palette) style.Attr {
+					return style.Background(p.Paper)
+				}),
+				style.Radius(RadiusSheet),
+				style.Overflow(style.Clip),
+			)
 			sheet.Children(func() {
-				a.banner(c)
-				a.routedPage(c, move, enter)
+				a.bannerRegion()
+				a.routedPage()
 			})
 		})
 		return
 	}
-	content := ui.Column(c).Grow(1).MinWidth(0).Background(p.Paper)
+	content := ui.Column().Style(
+		style.Grow(1),
+		style.MinWidth(0),
+		deskStyle(c, func(p design.Palette) style.Attr {
+			return style.Background(p.Paper)
+		}),
+	)
 	content.Children(func() {
-		a.banner(c)
-		a.routedPage(c, move, enter)
+		a.bannerRegion()
+		a.routedPage()
 	})
-}
-
-// routerMove classifies a change the Router made itself: a back leaves a page
-// to go forward to, while a forward at the end of history, or a link push,
-// does not. A forward with more ahead reads as a back, reversing only that
-// rare step's slide.
-func (a *App) routerMove() pageMove {
-	if a.router.CanGoForward() {
-		return pageBack
-	}
-	return pageForward
 }
 
 // routedPage is the frame every page enters through: a switch replaces it at
-// once, while a push or pop slides only the arriving page.
-func (a *App) routedPage(c *ui.Context, move pageMove, enter ui.Motion) {
-	start := a.router.Path()
-	page := ui.Column(c).Key("route:" + start).Grow(1).MinWidth(0).MinHeight(0).Clip()
-	if move != pageSwitch {
-		page.Transition(ui.ElementTransition{Animation: &springPage, Enter: &enter})
-	}
-	page.Children(func() {
-		a.router.View(c, func(r *ui.Route) {
-			// MyGo's Router takes Back, Forward, Alt+arrows and Cmd+[ ] itself
-			// and calls the router directly. The Router's own page element is
-			// the focused one, so registering here hears the key before the
-			// Router does and records the direction.
-			rp := r.Page()
-			rp.OnShortcut(0, ui.KeyBack, func() { a.goBack("") })
-			rp.OnShortcut(0, ui.KeyForward, func() { a.goForward() })
-			rp.OnShortcut(ui.Alt, ui.KeyLeft, func() { a.goBack("") })
-			rp.OnShortcut(ui.Alt, ui.KeyRight, func() { a.goForward() })
-			rp.OnShortcut(ui.Super, ui.KeyBracketLeft, func() { a.goBack("") })
-			rp.OnShortcut(ui.Super, ui.KeyBracketRight, func() { a.goForward() })
-			ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() { a.routePage(c, r) })
+// once, while a push or pop slides only the arriving page. Only a route change
+// remakes this frame; page state updates wake the inner content alone.
+func (a *App) routedPage() {
+	ui.DynamicOn(func() string { return a.router.Path() }, func(path string) {
+		move := a.pageEntry(path, ui.Current().Now())
+		page := ui.Column().Key("route:"+path).Style(
+			style.Grow(1),
+			style.MinWidth(0),
+			style.MinHeight(0),
+			style.Overflow(style.Clip),
+			pageEnterAttrs(move),
+		)
+		page.Children(func() {
+			a.router.View(func(r *ui.Route) {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+					ui.Dynamic(func() {
+						a.rev.Get()
+						a.routePage(r)
+					})
+				})
+			})
 		})
 	})
-	// The Router can change the page while it builds, for a key or a link it
-	// takes itself. Mount the page under the path it ended at, with the
-	// direction that change has, so the slide starts in this frame.
-	if end := a.router.Path(); end != start {
-		move := a.routerMove()
-		a.lastRoutePath, a.pageMove, a.pageAt = end, move, c.Now()
-		a.pendingMove = pageSwitch
-		enter := pageMotion(move)
-		page.Key("route:" + end)
-		page.Transition(ui.ElementTransition{Animation: &springPage, Enter: &enter})
-	}
 }
 
 // goBack returns to the previous route in history so every page goes back to
@@ -222,26 +234,26 @@ func (a *App) goBack(fallback string) {
 }
 
 // routePage builds the page the route names.
-func (a *App) routePage(c *ui.Context, r *ui.Route) {
+func (a *App) routePage(r *ui.Route) {
 	switch {
 	case r.Match("/library"):
-		a.library(c)
+		a.library()
 	case r.Match("/write/{id}"):
-		a.writer(c, r.Param("id"))
+		a.writer(r.Param("id"))
 	case r.Match("/manuscript/{id}"):
-		a.manuscriptPage(c, r.Param("id"))
+		a.manuscriptPage(r.Param("id"))
 	case r.Match("/read/{id}"):
-		a.readerPage(c, r.Param("id"))
+		a.readerPage(r.Param("id"))
 	case r.Match("/branches/{id}"):
-		a.branchesPage(c, r.Param("id"))
+		a.branchesPage(r.Param("id"))
 	case r.Match("/world/{id}"):
-		a.worldPage(c, r.Param("id"))
+		a.worldPage(r.Param("id"))
 	case r.Match("/prompts/{id}"):
-		a.promptReviewPage(c, r.Param("id"))
+		a.promptReviewPage(r.Param("id"))
 	case r.Match("/translate/{id}"):
-		a.translationPage(c, r.Param("id"))
+		a.translationPage(r.Param("id"))
 	case r.Match("/universe"):
-		a.universePage(c)
+		a.universePage()
 	case r.Match("/skills"),
 		r.Match("/materials"),
 		r.Match("/materials/skills"),
@@ -254,8 +266,8 @@ func (a *App) routePage(c *ui.Context, r *ui.Route) {
 		r.Match("/about"),
 		r.Match("/appearance"),
 		r.Match("/settings"):
-		a.settingsPage(c)
+		a.settingsPage()
 	default:
-		ui.Text(c, "未找到页面").Padding(Space4)
+		ui.Text("未找到页面").Style(style.Padding(Space4))
 	}
 }

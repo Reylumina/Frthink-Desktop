@@ -22,6 +22,7 @@ func TestWorldHeaderSharesWriterLeftEdge(t *testing.T) {
 	a.router.Replace("/world/" + a.session.Project.ID)
 	a.worldSection = "概览"
 	a.worldOverviewExpanded = true
+	a.Invalidate()
 	settlePage(tt)
 
 	title, ok := leftEdgeOf(tt, "世界")

@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -14,58 +15,81 @@ import (
 // from another.
 // typographySliders draws the shared font-size, line-height and paragraph-gap
 // controls used by both the appearance settings and the reader display popover.
-func typographySliders(c *ui.Context, sizeLabel, lineLabel, gapLabel string, size, lineHeight, gap *float64, onChange func()) {
+func typographySliders(sizeLabel, lineLabel, gapLabel string, size, lineHeight, gap *float64, onChange func()) {
 	vSize := *size
-	settingSlider(c, sizeLabel, fmt.Sprintf("%.0f pt", vSize), func() {
-		next := vSize
-		notchSlider(c, &next, models.MinBodyFontSize, models.MaxBodyFontSize, 1)
-		if next != vSize {
-			*size = next
-			onChange()
-		}
-	}).FillWidth()
+	settingSlider(sizeLabel, fmt.Sprintf("%.0f pt", vSize), func() {
+		value := vSize
+		notchSlider(&value, models.MinBodyFontSize, models.MaxBodyFontSize, 1, func() {
+			if value != *size {
+				*size = value
+				onChange()
+			}
+		})
+	}).Style(style.Width(style.Fill))
 	vLine := *lineHeight
-	settingSlider(c, lineLabel, fmt.Sprintf("%.1f 倍", vLine), func() {
-		next := vLine
-		notchSlider(c, &next, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1)
-		if next != vLine {
-			*lineHeight = next
-			onChange()
-		}
-	}).FillWidth()
+	settingSlider(lineLabel, fmt.Sprintf("%.1f 倍", vLine), func() {
+		value := vLine
+		notchSlider(&value, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1, func() {
+			if value != *lineHeight {
+				*lineHeight = value
+				onChange()
+			}
+		})
+	}).Style(style.Width(style.Fill))
 	vGap := *gap
-	settingSlider(c, gapLabel, fmt.Sprintf("%.0f pt", vGap), func() {
-		next := vGap
-		notchSlider(c, &next, 0, 24, 2)
-		if next != vGap {
-			*gap = next
-			onChange()
-		}
-	}).FillWidth()
+	settingSlider(gapLabel, fmt.Sprintf("%.0f pt", vGap), func() {
+		value := vGap
+		notchSlider(&value, 0, 24, 2, func() {
+			if value != *gap {
+				*gap = value
+				onChange()
+			}
+		})
+	}).Style(style.Width(style.Fill))
 }
 
-func settingLabel(c *ui.Context, label string) {
-	p := deskPalette(c.Theme())
-	ui.Text(c, label).FontSize(TypeSmallSize).FontWeight(500).TextColor(p.InkMuted)
+func settingLabel(label string) {
+	c := ui.Current()
+	ui.Text(label).Style(
+		style.FontSize(TypeSmallSize),
+		style.FontWeight(500),
+		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+	)
 }
 
-func settingTextInput(c *ui.Context, value *string, label, placeholder string, password bool) {
-	input := kit.TextInput(c, value).Label(label).Placeholder(placeholder).FillWidth()
+func settingTextInput(value *string, label, placeholder string, password bool, onChange ...func()) {
+	var input ui.Element
 	if password {
-		input.Password()
+		input = kit.PasswordInput(value)
+	} else {
+		input = kit.TextInput(value)
+	}
+	input = input.Label(label).Placeholder(placeholder).Style(style.Width(style.Fill))
+	if len(onChange) > 0 {
+		input.OnChange(onChange[0])
 	}
 }
 
-func settingSelect(c *ui.Context, selected *string, options []string) {
-	selectField(c, selected, options, func(option string) string { return option }, 0, ControlHeightComfort)
+func settingSelect(selected *string, options []string, onChange ...func()) {
+	selectField(selected, options, func(option string) string { return option }, 0, ControlHeightComfort, onChange...)
 }
 
-func settingSlider(c *ui.Context, label, value string, control func()) ui.Element {
-	p := deskPalette(c.Theme())
-	return ui.Column(c).Gap(Space1).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(TypeSmallSize).FontWeight(500).TextColor(p.InkMuted).Grow(1)
-			ui.Text(c, value).FontSize(TypeCaptionSize).FontWeight(400).TextColor(p.InkMuted).FontFeatures("tnum")
+func settingSlider(label, value string, control func()) ui.Element {
+	c := ui.Current()
+	return ui.Column().Style(style.Gap(Space1)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Text(label).Style(
+				style.FontSize(TypeSmallSize),
+				style.FontWeight(500),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.Grow(1),
+			)
+			ui.Text(value).Style(
+				style.FontSize(TypeCaptionSize),
+				style.FontWeight(400),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.FontFeatures("tnum"),
+			)
 		})
 		control()
 	})
@@ -75,25 +99,39 @@ func settingSlider(c *ui.Context, label, value string, control func()) ui.Elemen
 // a 2 pt accent fill, faint snap marks and a 14 pt thumb with a 10 pt paper
 // center. SliderBase keeps drag, keyboard stepping, snapping and accessibility
 // behavior native.
-func notchSlider(c *ui.Context, value *float64, lo, hi, step float64) {
-	kit.Slider(c, value, kit.SliderOptions{
+func notchSlider(value *float64, lo, hi, step float64, onChange ...func()) {
+	kit.Slider(value, kit.SliderOptions{
 		Lo: lo, Hi: hi, Step: step, Height: 36, TrackHeight: 2, Ticks: true,
-	})
+	}, onChange...)
 }
 
-func settingSwitch(c *ui.Context, on *bool, label string) ui.Element {
-	p := deskPalette(c.Theme())
-	row := clickableBase(c).Label(label).Role(ui.RoleSwitch).Checked(*on).
-		FillWidth().Height(ControlHeightComfort).Padding(0, Space2).Radius(RadiusTight).Transition(motionSwitch)
-	if row.Hovered() {
-		row.Background(p.Hover)
-	}
-	if row.Clicked() {
-		*on = !*on
-	}
+func settingSwitch(on *bool, label string, onChange ...func()) ui.Element {
+	c := ui.Current()
+	sig := ui.NewSignal(*on)
+	row := clickableBase().Label(label).Role(ui.RoleSwitch).Group().Checked(func() bool { return sig.Get() }).Style(
+		style.Width(style.Fill),
+		style.Height(ControlHeightComfort),
+		style.Padding(0, Space2),
+		style.Radius(RadiusTight),
+		style.Background(style.Transparent),
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Of(
+				style.Hover(style.Background(p.Hover)),
+				style.Pressed(style.Background(p.Pressed)),
+			)
+		}),
+		motionSwitch,
+	)
+	row.OnClick(func() {
+		sig.Set(!sig.Peek())
+		*on = sig.Peek()
+		if len(onChange) > 0 && onChange[0] != nil {
+			onChange[0]()
+		}
+	})
 	row.Children(func() {
-		ui.Text(c, label).FontSize(TypeUISize).FontWeight(400).Grow(1)
-		kit.SwitchFace(c, *on, row.Pressed(), row.Hovered())
+		ui.Text(label).Style(style.FontSize(TypeUISize), style.FontWeight(400), style.Grow(1))
+		kit.SwitchFace(sig)
 	})
 	return row
 }
@@ -101,6 +139,10 @@ func settingSwitch(c *ui.Context, on *bool, label string) ui.Element {
 // compactSwitch is the switch used inside list rows, where the label is
 // already the row's text. It keeps the same 38 by 22 face and 28 DIP target as
 // every other standalone switch.
-func compactSwitch(c *ui.Context, on *bool, label string) ui.Element {
-	return kit.Switch(c, on, label)
+func compactSwitch(on *bool, label string, onChange ...func()) ui.Element {
+	el := kit.Switch(on, label)
+	if len(onChange) > 0 && onChange[0] != nil {
+		el.OnChange(onChange[0])
+	}
+	return el
 }

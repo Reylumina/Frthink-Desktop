@@ -5,11 +5,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
-	"frthink/internal/kit"
 )
 
 func (a *App) activeAgentProfile() models.AgentProfile {
@@ -24,21 +24,20 @@ func (a *App) activeAgentProfile() models.AgentProfile {
 	return a.settings.Agents[0]
 }
 
-func (a *App) agentSettingsCard(c *ui.Context) {
-	p := deskPalette(c.Theme())
+func (a *App) agentSettingsCard() {
 	if len(a.settings.Agents) == 0 {
 		a.settings.Agents = models.DefaultAgentProfiles()
 	}
 	active := a.activeAgentProfile()
 
-	moduleCard(c, moduleHead{
+	moduleCard(moduleHead{
 		Title: "写作 Agent 与技能",
 	}, func() {
-		a.agentModeSettings(c)
-		divider(c)
-		active = a.agentProfileEditor(c, active)
-		divider(c)
-		a.skillProfilesEditor(c, p, active.ID)
+		a.agentModeSettings()
+		divider()
+		active = a.agentProfileEditor(active)
+		divider()
+		a.skillProfilesEditor(active.ID)
 	})
 }
 
@@ -69,7 +68,7 @@ func (a *App) requestAgentApproval(kind, summary string, onApprove func()) {
 		onApprove()
 		return
 	}
-	if a.confirmOpen {
+	if a.confirmOpen.Peek() {
 		a.Toast("当前有待处理的确认弹窗，请先处理")
 		return
 	}
@@ -82,7 +81,7 @@ func (a *App) promptBodyConflictResolution(projectID string, recovery models.Bod
 	if recovery.Remote == nil {
 		return
 	}
-	if a.confirmOpen {
+	if a.confirmOpen.Peek() {
 		a.Error("当前有待处理的确认弹窗，请先处理后再合并远端同步冲突")
 		return
 	}
@@ -194,32 +193,48 @@ func (s *Session) recordAgentTaskEvent(status, summary string) {
 
 // agentTaskStrip renders the live agent task status row above the composer
 // when Writing Agent mode is active.
-func (a *App) agentTaskStrip(c *ui.Context, s *Session) {
+func (a *App) agentTaskStrip(s *Session) {
+	c := ui.Current()
 	if !a.agentMode || !s.AgentTask.Visible {
 		return
 	}
-	p := deskPalette(c.Theme())
-	phaseColor := p.Accent
-	switch s.AgentTask.Status {
-	case "completed":
-		phaseColor = p.Success
-	case "interrupted":
-		phaseColor = p.Warning
-	case "failed":
-		phaseColor = p.Danger
-	}
-	ui.Column(c).Key("agent-task").FillWidth().Gap(Space1).Children(func() {
-		kit.ApplySurfaceBevel(ui.Row(c).Key("agent-task-strip").FillWidth().Padding(Space2, Space3).Gap(Space2).
-			Radius(RadiusControl).Background(p.Sheet), p).
-			AlignItems(ui.Center).Transition(motionCollapse).Children(func() {
-			ui.Icon(c, iconSpark).Size(14, 14).TextColor(phaseColor)
+	ui.Column().Key("agent-task").Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+		ui.Row().Key("agent-task-strip").Style(
+			style.Width(style.Fill),
+			style.Padding(Space2, Space3),
+			style.Gap(Space2),
+			style.Radius(RadiusControl),
+			style.Align(style.Center),
+			motionCollapse,
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Of(
+					style.Background(p.Sheet),
+					style.BorderWidth(1),
+					style.BorderColor(p.Rule),
+				)
+			}),
+		).Children(func() {
+			ui.Icon(iconSpark).Style(
+				style.Width(14),
+				style.Height(14),
+				style.TextColor(deskColor(c, func(p palette) style.Color {
+					return agentPhaseColor(p, s.AgentTask.Status)
+				})),
+			)
 			if s.AgentTask.Phase != "" {
-				statusPillIn(c, s.AgentTask.Phase, phaseColor)
+				statusPillIn(s.AgentTask.Phase, deskColor(c, func(p palette) style.Color {
+					return agentPhaseColor(p, s.AgentTask.Status)
+				}))
 			}
 			if s.AgentTask.Summary != "" {
-				ui.Text(c, s.AgentTask.Summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1).Grow(1)
+				ui.Text(s.AgentTask.Summary).Style(
+					style.FontSize(TypeCaptionSize),
+					style.MaxLines(1),
+					style.Grow(1),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
 			} else {
-				ui.Spacer(c).Grow(1)
+				ui.Spacer().Style(style.Grow(1))
 			}
 			if len(s.AgentTask.Events) > 0 {
 				glyph := iconChevronRight
@@ -228,25 +243,40 @@ func (a *App) agentTaskStrip(c *ui.Context, s *Session) {
 					glyph = iconChevron
 					label = "收起任务步骤"
 				}
-				if iconButton(c, glyph, label).Clicked() {
+				iconButton(glyph, label).OnClick(func() {
 					s.AgentTask.Expanded = !s.AgentTask.Expanded
-				}
+					a.Invalidate()
+				})
 			}
 			if !s.Streaming {
-				if iconButton(c, iconX, "收起任务状态").Clicked() {
+				iconButton(iconX, "收起任务状态").OnClick(func() {
 					s.AgentTask.Visible = false
 					s.AgentTask.Expanded = false
-				}
+					a.Invalidate()
+				})
 			}
 		})
 		if s.AgentTask.Expanded {
-			agentTaskTimeline(c, s, p)
+			agentTaskTimeline(s)
 		}
 	})
 }
 
+func agentPhaseColor(p palette, status string) style.Color {
+	switch status {
+	case "completed":
+		return p.Success
+	case "interrupted":
+		return p.Warning
+	case "failed":
+		return p.Danger
+	}
+	return p.Accent
+}
+
 // agentTaskTimeline shows the latest steps of the live task under the strip.
-func agentTaskTimeline(c *ui.Context, s *Session, p palette) {
+func agentTaskTimeline(s *Session) {
+	c := ui.Current()
 	events := s.AgentTask.Events
 	if len(events) == 0 {
 		return
@@ -255,21 +285,25 @@ func agentTaskTimeline(c *ui.Context, s *Session, p palette) {
 	if len(events) > 8 {
 		start = len(events) - 8
 	}
-	ui.Column(c).Key("agent-task-timeline").FillWidth().Padding(0, Space4).Gap(Space1).
-		Transition(motionCollapse).Children(func() {
+	ui.Column().Key("agent-task-timeline").Style(
+		style.Width(style.Fill),
+		style.Padding(0, Space4),
+		style.Gap(Space1),
+		motionCollapse,
+	).Children(func() {
 		for _, event := range events[start:] {
-			color := p.Accent
-			switch event.Status {
-			case "completed":
-				color = p.Success
-			case "interrupted":
-				color = p.Warning
-			case "failed":
-				color = p.Danger
-			}
-			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "•").FontSize(TypeCaptionSize).TextColor(color)
-				ui.Text(c, event.Summary).FontSize(TypeCaptionSize).TextColor(p.InkMuted).Grow(1)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+				ui.Text("•").Style(
+					style.FontSize(TypeCaptionSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color {
+						return agentPhaseColor(p, event.Status)
+					})),
+				)
+				ui.Text(event.Summary).Style(
+					style.FontSize(TypeCaptionSize),
+					style.Grow(1),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
 			})
 		}
 	})

@@ -12,10 +12,9 @@ var iconAnchorSpark = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000
 // manuscriptEditor renders the shared manuscript editor with a visible
 // continuation-anchor marker. The marker is cached per editor version and
 // anchor value, so ordinary frames do not rescan the text.
-func (a *App) manuscriptEditor(c *ui.Context, s *Session) ui.Element {
-	p := deskPalette(c.Theme())
+func (a *App) manuscriptEditor(s *Session) ui.Element {
 	byteOffset, visible := s.continuationAnchorMarker()
-	view := editor.View(c, s.EditorState)
+	view := editor.View(s.EditorState)
 	if !visible {
 		return view
 	}
@@ -24,7 +23,7 @@ func (a *App) manuscriptEditor(c *ui.Context, s *Session) ui.Element {
 		if !ok {
 			return
 		}
-		paintContinuationAnchor(painter, box, caret, p)
+		paintContinuationAnchor(painter, box, caret, deskPalette(painter.Theme()))
 	})
 }
 

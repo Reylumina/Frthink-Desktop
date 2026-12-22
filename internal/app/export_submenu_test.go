@@ -3,7 +3,6 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -32,13 +31,19 @@ func TestTheShelfMenuExportsABookItDoesNotOpen(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 	rightClickShelfCard(t, tt, "另一本")
-	if menu := tt.Menu(); !slices.Contains(menu, "导出") {
-		t.Fatalf("the card menu has no export submenu: %v", menu)
+	if !tt.HasText("导出") {
+		t.Fatalf("the card menu has no export submenu: %q", tt.Texts())
 	}
-	if err := tt.ChooseMenuItem("导出", "正文 Markdown"); err != nil {
+	if err := tt.Hover("导出"); err != nil {
+		t.Fatalf("hover 导出: %v", err)
+	}
+	if err := tt.Click("正文 Markdown"); err != nil {
 		t.Fatalf("the submenu item is not reachable: %v", err)
 	}
-	waitFor(t, "the save dialog", func() bool { return a.fileDialogOpen })
+	waitFor(t, "the save dialog", func() bool {
+		tt.Frame()
+		return a.fileDialogOpen.Peek()
+	})
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
 		t.Fatalf("the save dialog has no confirm action: %v", err)
@@ -74,16 +79,23 @@ func TestTheShelfSubmenuIsReachableTwice(t *testing.T) {
 	tt.Frame()
 
 	rightClickShelfCard(t, tt, "雨夜手记")
-	if err := tt.ChooseMenuItem("导出", "书项目 JSON"); err != nil {
+	if err := tt.Hover("导出"); err != nil {
+		t.Fatalf("hover 导出: %v", err)
+	}
+	if err := tt.Click("书项目 JSON"); err != nil {
 		t.Fatalf("the archive item is not reachable: %v", err)
 	}
 	tt.Frame()
-	if a.fileDialogOpen {
-		a.fileDialogOpen = false
+	if a.fileDialogOpen.Peek() {
+		a.fileDialogOpen.Set(false)
+		a.Invalidate()
 	}
 	tt.Frame()
 	rightClickShelfCard(t, tt, "雨夜手记")
-	if err := tt.ChooseMenuItem("导出", "书项目 JSON"); err != nil {
+	if err := tt.Hover("导出"); err != nil {
+		t.Fatalf("hover 导出: %v", err)
+	}
+	if err := tt.Click("书项目 JSON"); err != nil {
 		t.Fatalf("the submenu is not reachable the second time: %v", err)
 	}
 }

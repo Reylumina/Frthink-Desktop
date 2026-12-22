@@ -36,15 +36,6 @@ type Place struct {
 	Path  string
 }
 
-// Result is what one frame of the picker reports.
-type Result struct {
-	// Closed is set when the user dismissed the picker.
-	Closed bool
-	// Accepted is set with Path when the user confirmed a choice.
-	Accepted bool
-	Path     string
-}
-
 // Dialog is the picker's state machine and its drawing.
 type Dialog struct {
 	Mode  Mode
@@ -62,14 +53,13 @@ type Dialog struct {
 	entries []entry
 	pending string
 	preview preview
-	// accepted holds a choice made inside a row (a double click on a file);
-	// View reports it at the end of the frame.
-	accepted string
 
 	newFolderOpen bool
 	newFolderName string
 	renameTarget  string
 	renameDraft   string
+
+	rev *ui.Signal[uint64]
 }
 
 type entry struct {
@@ -234,7 +224,8 @@ func (d *Dialog) CreateFolder(name string) error {
 func (d *Dialog) RenameEntry(oldName, newName string) error {
 	oldName = strings.TrimSpace(oldName)
 	newName = strings.TrimSpace(newName)
-	if oldName == "" || newName == "" || newName == "." || newName == ".." || strings.ContainsAny(newName, `/\`) {
+	if oldName == "" || newName == "" || newName == "." || newName == ".." ||
+		strings.ContainsAny(newName, `/\`) {
 		d.Err = "请输入有效的新名称"
 		return os.ErrInvalid
 	}
@@ -279,8 +270,17 @@ func homeDir() string {
 	return "."
 }
 
-// View draws one frame and reports the user's choice, if any.
-func (d *Dialog) finish(path string) {
-	d.accepted = path
-	d.Err = ""
+// revSignal returns the signal that wakes the retained picker after a state
+// change, creating it on first use.
+func (d *Dialog) revSignal() *ui.Signal[uint64] {
+	if d.rev == nil {
+		d.rev = ui.NewSignal[uint64](0)
+	}
+	return d.rev
+}
+
+// changed asks the retained view to rebuild after a state change.
+func (d *Dialog) changed() {
+	rev := d.revSignal()
+	rev.Set(rev.Peek() + 1)
 }

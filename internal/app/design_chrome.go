@@ -3,6 +3,7 @@ package app
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -36,41 +37,87 @@ func fontFamilyFor(choice models.ReaderFontChoice) string {
 	}
 }
 
+// designThemeKey identifies the desk theme pair built for one palette family
+// and interface font.
+type designThemeKey struct {
+	name string
+	font models.ReaderFontChoice
+}
+
+// syncThemeSignals mirrors the appearance settings into the signals the theme
+// controls follow, so switching light and dark restyles in place.
+func (a *App) syncThemeSignals() {
+	if a.themeMode != nil {
+		if mode := a.settings.Theme; a.themeMode.Peek() != mode {
+			writeSignal(a, a.themeMode, mode)
+		}
+	}
+	family := design.ThemeName(a.settings.ThemeName)
+	if !design.KnownTheme(string(family)) {
+		family = design.ThemeEditorial
+	}
+	if a.themeFamily != nil && a.themeFamily.Peek() != family {
+		writeSignal(a, a.themeFamily, family)
+	}
+}
+
 // applyDesign installs the desk tokens into the MyGo theme, so stock controls
 // and drawn surfaces share one palette, radius, spacing unit and type size.
-// Only theme attributes change; every widget stays native.
-func (a *App) applyDesign(c *ui.Context) {
-	cur := c.Theme()
-	dark := cur.Dark
-	switch a.settings.Theme {
-	case models.ThemeDark:
-		dark = true
-	case models.ThemeLight:
-		dark = false
-	}
-	if a.cachedTheme != nil && a.cachedThemeDark == dark && a.cachedThemeName == a.settings.ThemeName && a.cachedUIFont == a.settings.UIFont {
-		c.SetTheme(a.cachedTheme)
+// The light and dark pairs are installed together for the system appearance,
+// so a theme switch repaints bindings without remaking the view.
+func (a *App) applyDesign() {
+	c := a.uiCtx
+	if c == nil {
 		return
 	}
-	base := *cur
-	base.Dark = dark
-	design.SetActiveTheme(design.ThemeName(a.settings.ThemeName))
-	p := deskPalette(&base)
-	design.ApplyTheme(&base, p)
-	base.Font = a.uiFontFamily()
-	a.cachedTheme = &base
-	a.cachedThemeDark = dark
-	a.cachedThemeName = a.settings.ThemeName
-	a.cachedUIFont = a.settings.UIFont
-	a.cachedEditorTheme = nil
-	a.cachedReaderDarkTheme = nil
-	c.SetTheme(&base)
+	cur := ui.Untrack(c.Theme)
+	if cur == nil {
+		return
+	}
+	name := a.settings.ThemeName
+	if !design.KnownTheme(name) {
+		name = string(design.ThemeEditorial)
+	}
+	design.SetActiveTheme(design.ThemeName(name))
+	key := designThemeKey{name: name, font: a.settings.UIFont}
+	if a.cachedThemePair != key || a.cachedLightTheme == nil || a.cachedDarkTheme == nil {
+		light := *cur
+		light.Dark = false
+		design.ApplyTheme(&light, deskPalette(&light))
+		light.Font = a.uiFontFamily()
+		dark := *cur
+		dark.Dark = true
+		design.ApplyTheme(&dark, deskPalette(&dark))
+		dark.Font = light.Font
+		a.cachedLightTheme = &light
+		a.cachedDarkTheme = &dark
+		a.cachedThemePair = key
+		a.cachedThemeName = name
+		a.cachedUIFont = key.font
+		a.cachedEditorTheme = nil
+		a.cachedReaderDarkTheme = nil
+	}
+	switch a.settings.Theme {
+	case models.ThemeDark:
+		a.cachedTheme, a.cachedThemeDark = a.cachedDarkTheme, true
+		c.SetTheme(a.cachedDarkTheme)
+	case models.ThemeLight:
+		a.cachedTheme, a.cachedThemeDark = a.cachedLightTheme, false
+		c.SetTheme(a.cachedLightTheme)
+	default:
+		c.SetThemes(a.cachedLightTheme, a.cachedDarkTheme)
+		if t := ui.Untrack(c.Theme); t != nil && t.Dark {
+			a.cachedTheme, a.cachedThemeDark = a.cachedDarkTheme, true
+		} else {
+			a.cachedTheme, a.cachedThemeDark = a.cachedLightTheme, false
+		}
+	}
 }
 
 // cardMaterial is the shared card surface: a sheet background, hairline
 // border, and light-mode dual micro-shadow. Dark cards stay flat.
-func cardMaterial(c *ui.Context) ui.Element {
-	return kit.CardMaterial(c)
+func cardMaterial() ui.Element {
+	return kit.CardMaterial()
 }
 
 // moduleHead is a card's header: a title, the hint under it, an optional state
@@ -82,18 +129,17 @@ type moduleHead struct {
 	Actions func()
 }
 
-func moduleCard(c *ui.Context, head moduleHead, body func()) {
-	modulePane(c, head, body).FillWidth()
+func moduleCard(head moduleHead, body func()) {
+	modulePane(head, body).Style(style.Width(style.Fill))
 }
 
 // modulePane builds the same card but leaves its size to the caller, for a pane that sits
 // beside another one and takes a fixed width or a share of the row. The padding is 16 DIP,
 // the title sits 4 DIP above its hint, and the body starts 12 DIP below the header.
-func modulePane(c *ui.Context, head moduleHead, body func()) ui.Element {
-	p := deskPalette(c.Theme())
-	return cardMaterial(c).MinHeight(0).Padding(Space5).Children(func() {
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(Space4).Children(func() {
-			ui.Column(c).FillWidth().Shrink(0).Gap(Space1).Children(func() { cardHead(c, p, head) })
+func modulePane(head moduleHead, body func()) ui.Element {
+	return cardMaterial().Style(style.MinHeight(0), style.Padding(Space5)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(Space4)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.NoShrink(true), style.Gap(Space1)).Children(func() { cardHead(head) })
 			body()
 		})
 	})
@@ -101,21 +147,32 @@ func modulePane(c *ui.Context, head moduleHead, body func()) ui.Element {
 
 // cardHead draws the title row and hint a module card opens with. It is split out only so a
 // card drawn without a body still shares the same header rhythm.
-func cardHead(c *ui.Context, p design.Palette, head moduleHead) {
+func cardHead(head moduleHead) {
+	c := ui.Current()
 	if head.Title != "" {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space3).Children(func() {
-			ui.Text(c, head.Title).FontSize(TypeHeadingSize).FontWeight(600).LetterSpacing(-0.2).MaxLines(1).Shrink(0)
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).Children(func() {
+			ui.Text(head.Title).Style(
+				style.FontSize(TypeHeadingSize),
+				style.FontWeight(600),
+				style.LetterSpacing(-0.2),
+				style.MaxLines(1),
+				style.NoShrink(true),
+			)
 			if head.State != "" {
-				statusPillIn(c, head.State, p.InkMuted)
+				statusPillIn(head.State, deskColor(c, func(p design.Palette) style.Color { return p.InkMuted }))
 			}
-			ui.Spacer(c).Grow(1)
+			ui.Spacer().Style(style.Grow(1))
 			if head.Actions != nil {
 				head.Actions()
 			}
 		})
 	}
 	if head.Hint != "" {
-		ui.Text(c, head.Hint).FontSize(TypeSmallSize).TextColor(p.InkMuted).MaxLines(1)
+		ui.Text(head.Hint).Style(
+			style.FontSize(TypeSmallSize),
+			style.MaxLines(1),
+			style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+		)
 	}
 }
 
@@ -138,7 +195,7 @@ func manuscriptEditorTheme(t *ui.Theme) *editor.Theme {
 	// so the text sits on paper rather than on a tinted band.
 	et.Background = p.Sheet
 	et.Text = p.Ink
-	et.ActiveLine = ui.Transparent
+	et.ActiveLine = style.Transparent
 	et.LineNumber = p.InkMuted.Alpha(0.55)
 	et.Selection = p.Selection
 	et.InactiveSelection = p.Selection.Alpha(0.45)
@@ -149,19 +206,29 @@ func manuscriptEditorTheme(t *ui.Theme) *editor.Theme {
 // masthead is the one title row every top-level page shares: the fluid page
 // title, a quiet inline subtitle and the page actions aligned to the trailing
 // edge. Section content stays aligned to the start of this row.
-func (a *App) masthead(c *ui.Context, title, subtitle string, actions func()) {
-	p := deskPalette(c.Theme())
-	ui.Row(c).FillWidth().Gap(Space3).Wrap().AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(Space3).AlignItems(ui.Baseline).Children(func() {
-			ui.Text(c, title).Font(a.uiFontFamily()).FontSize(pageTitleSize(c)).FontWeight(600).
-				LineHeight(TypeTitleLine).LetterSpacing(pageTitleTracking).MaxLines(1)
+func (a *App) masthead(title, subtitle string, actions func()) {
+	c := ui.Current()
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space3), style.Align(style.Baseline)).Children(func() {
+			ui.Text(title).Style(
+				style.Font(a.uiFontFamily()),
+				pageTitleSizeStyle(c),
+				style.FontWeight(600),
+				style.LineHeight(TypeTitleLine),
+				style.LetterSpacing(pageTitleTracking),
+				style.MaxLines(1),
+			)
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(TypeSmallSize).TextColor(p.InkTertiary).
-					FontFeatures("tnum").MaxLines(1)
+				ui.Text(subtitle).Style(
+					style.FontSize(TypeSmallSize),
+					style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+					style.FontFeatures("tnum"),
+					style.MaxLines(1),
+				)
 			}
 		})
 		if actions != nil {
-			ui.Row(c).Gap(Space2).AlignItems(ui.Center).Children(actions)
+			ui.Row().Style(style.Gap(Space2), style.Align(style.Center)).Children(actions)
 		}
 	})
 }
@@ -199,36 +266,52 @@ const pageTitleTracking float32 = -0.5
 // pageTitle draws the one heading every page shares. The size steps down with the window
 // in pageTitleSize, while the weight and the leading stay put, which is what makes the
 // pages read as one product.
-func pageTitle(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(pageTitleSize(c)).FontWeight(600).LineHeight(TypeTitleLine).LetterSpacing(pageTitleTracking)
+func pageTitle(text string) {
+	c := ui.Current()
+	ui.Text(text).Style(
+		pageTitleSizeStyle(c),
+		style.FontWeight(600),
+		style.LineHeight(TypeTitleLine),
+		style.LetterSpacing(pageTitleTracking),
+	)
 }
 
-func pageTitleSize(c *ui.Context) float32 {
-	width, _ := c.Size()
-	return fluidSize(width, titleCompactWidth, titleWideWidth, 24, 28)
+func pageTitleSizeStyle(c *ui.Context) style.Attr {
+	return sizeStyle(c, func(size ui.Size) style.Attr {
+		return style.FontSize(fluidSize(size.Width, titleCompactWidth, titleWideWidth, 24, 28))
+	})
 }
 
-func sectionLabel(c *ui.Context, text string) {
-	ui.Text(c, text).FontSize(TypeCaptionSize).FontWeight(400).TextColor(deskPalette(c.Theme()).InkMuted)
+func sectionLabel(text string) {
+	c := ui.Current()
+	ui.Text(text).Style(
+		style.FontSize(TypeCaptionSize),
+		style.FontWeight(400),
+		style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+	)
 }
 
 // ruledSectionHead draws a quiet editorial section header: semibold title,
 // an optional tabular count pill, optional trailing actions, and a 1 px
 // hairline rule spanning the column.
-func ruledSectionHead(c *ui.Context, title, count string, actions func()) {
-	p := deskPalette(c.Theme())
-	ui.Column(c).FillWidth().Gap(Space2).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-			ui.Text(c, title).FontSize(TypeHeadingSize).FontWeight(600).MaxLines(1).Shrink(0)
+func ruledSectionHead(title, count string, actions func()) {
+	c := ui.Current()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+			ui.Text(title).Style(style.FontSize(TypeHeadingSize), style.FontWeight(600), style.MaxLines(1), style.NoShrink(true))
 			if count != "" {
-				statusPillIn(c, count, p.InkMuted)
+				statusPillIn(count, deskColor(c, func(p design.Palette) style.Color { return p.InkMuted }))
 			}
-			ui.Spacer(c).Grow(1)
+			ui.Spacer().Style(style.Grow(1))
 			if actions != nil {
 				actions()
 			}
 		})
-		ui.Box(c).FillWidth().Height(1).Background(p.RuleMid)
+		ui.Box().Style(
+			style.Width(style.Fill),
+			style.Height(1),
+			style.Background(deskColor(c, func(p design.Palette) style.Color { return p.RuleMid })),
+		)
 	})
 }
 

@@ -132,7 +132,10 @@ func TestMoreMenuClearsChat(t *testing.T) {
 	if err := tt.Click("清空聊天记录"); err != nil {
 		t.Fatalf("the more menu has no clear item: %v", err)
 	}
-	waitFor(t, "the confirmation", func() bool { return a.confirmOpen })
+	waitFor(t, "the confirmation", func() bool {
+		tt.Frame()
+		return a.confirmOpen.Peek()
+	})
 	if len(s.Payload.Messages) != 1 {
 		t.Fatalf("the confirmation did not wait: %d messages", len(s.Payload.Messages))
 	}

@@ -16,14 +16,14 @@ func TestPaletteSubmit(t *testing.T) {
 	tt.Frame()
 
 	// Focus the manuscript editor first so Cmd+K tests autofocusing SearchField from another widget.
-	if info, ok := tt.Access("正文"); ok {
-		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	if info, ok := tt.AccessNamed("正文"); ok {
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 		tt.Frame()
 	}
 
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	if !a.paletteOpen {
+	if !a.paletteOpen.Peek() {
 		t.Fatal("Cmd+K did not open command palette")
 	}
 
@@ -35,7 +35,7 @@ func TestPaletteSubmit(t *testing.T) {
 
 	tt.Key(0, ui.KeyEnter)
 	settlePage(tt)
-	if a.paletteOpen {
+	if a.paletteOpen.Peek() {
 		t.Fatal("Enter left command palette open")
 	}
 	if got := a.router.Path(); got != "/settings" {
@@ -216,7 +216,7 @@ func TestWorldDialogsAndBuildPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.worldGroupOpen || !tt.HasText("人物分组") {
+	if !a.worldGroupOpen.Peek() || !tt.HasText("人物分组") {
 		t.Fatalf("worldGroupDialog did not open: %q", tt.Texts())
 	}
 	if err := tt.Click("新建分组"); err != nil {
@@ -235,7 +235,7 @@ func TestWorldDialogsAndBuildPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.charLibraryOpen || !tt.HasText("人物卡库为空") {
+	if !a.charLibraryOpen.Peek() || !tt.HasText("人物卡库为空") {
 		t.Fatalf("charLibraryDialog did not open: %q", tt.Texts())
 	}
 	if err := tt.Click("关闭"); err != nil {
@@ -299,10 +299,10 @@ func TestManuscriptTrimIndent(t *testing.T) {
 
 func focusCreateInput(t *testing.T, tt *ui.Tester, action string) {
 	t.Helper()
-	info, ok := tt.Access(action)
+	info, ok := tt.AccessNamed(action)
 	if !ok {
 		t.Fatalf("missing create button %q: %q", action, tt.Texts())
 	}
-	tt.ClickAt(info.Bounds.X-40, info.Bounds.Y+info.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: info.Bounds.X - 40, Y: info.Bounds.Y + info.Bounds.H/2})
 	tt.Frame()
 }

@@ -13,7 +13,7 @@ func TestPaletteKeyboardRun(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	a.router.Push("/write/" + a.session.Project.ID)
-	a.paletteOpen = true
+	a.paletteOpen.Set(true)
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 
@@ -49,7 +49,7 @@ func TestPaletteKeyboardRun(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.paletteOpen {
+	if a.paletteOpen.Peek() {
 		t.Fatalf("Enter left the palette open")
 	}
 	if path := a.router.Path(); path != "/library" {
@@ -61,7 +61,7 @@ func TestPaletteKeyboardRun(t *testing.T) {
 // and Enter then does nothing rather than running an unrelated command.
 func TestPaletteSelectionBounds(t *testing.T) {
 	a := newTestApp(t)
-	a.paletteOpen = true
+	a.paletteOpen.Set(true)
 	a.paletteQuery = "打开书架"
 	a.paletteIndex = 5
 	tt := ui.NewTester(a.View, 1280, 820)
@@ -72,6 +72,7 @@ func TestPaletteSelectionBounds(t *testing.T) {
 
 	a.paletteQuery = "没有这条命令"
 	a.paletteIndex = 3
+	a.invalidateDialogs()
 	tt.Frame()
 	if a.paletteIndex != 0 {
 		t.Fatalf("empty results kept the selection at %d", a.paletteIndex)

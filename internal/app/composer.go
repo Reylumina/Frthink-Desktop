@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -21,47 +22,76 @@ import (
 // level. It shows only the model name: the provider and the level live in the
 // panel, so the composer footer keeps one short line instead of a capsule of
 // labels. A spark marks that thinking is on, without spelling out the level.
-func (a *App) composerModelPill(c *ui.Context) {
+func (a *App) composerModelPill() {
+	c := ui.Current()
 	provider := a.settings.ActiveProvider()
-	p := deskPalette(c.Theme())
 	label := "选择模型"
 	thinking := false
 	if provider != nil {
 		label = provider.ResolvedModel()
 		thinking = provider.EffectiveThinkingLevel() != models.ThinkingOff
 	}
-	button := clickableBase(c).Key("composer-model-pill").Label("模型与思考").Height(ControlHeightSmall).Padding(0, Space3).
-		Gap(Space1).AlignItems(ui.Center).Radius(RadiusPill).
-		Background(p.Sheet).Border(1, p.Rule).
-		Transition(motionPress).Tooltip("模型与思考")
-	if button.Pressed() {
-		button.Background(p.Pressed).BorderColor(p.Edge)
-	} else if button.Hovered() || a.modelMenuOpen {
-		button.Background(p.Hover).BorderColor(p.Edge)
+	buttonStyle := []style.Attr{
+		style.Height(ControlHeightSmall),
+		style.Padding(0, Space3),
+		style.Gap(Space1),
+		style.Align(style.Center),
+		style.Radius(RadiusPill),
+		motionPress,
 	}
+	buttonStyle = append(buttonStyle, deskStyle(c, func(p palette) style.Attr {
+		attrs := style.Of(
+			style.Background(p.Sheet),
+			style.BorderWidth(1),
+			style.BorderColor(p.Rule),
+			style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
+			style.Pressed(style.Background(p.Pressed), style.BorderColor(p.Edge)),
+		)
+		if a.modelMenuOpen {
+			return style.Of(attrs, style.Background(p.Hover), style.BorderColor(p.Edge))
+		}
+		return attrs
+	}))
+	button := clickableBase().Key("composer-model-pill").Label("模型与思考").Style(buttonStyle...).Tooltip("模型与思考")
 	button.Children(func() {
-		labelColor := p.InkMuted
-		if button.Hovered() || a.modelMenuOpen {
-			labelColor = p.Ink
-		}
 		if thinking {
-			ui.Icon(c, iconModel).Size(12, 12).TextColor(p.Accent)
+			ui.Icon(iconModel).Style(
+				style.Width(12),
+				style.Height(12),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+			)
 		}
-		ui.Text(c, label).FontSize(TypeSmallSize).LineHeight(TypeCompactLine).
-			TextColor(labelColor).MaxLines(1).MaxWidth(200).
-			Padding(0, 0, 2*TextOpticalRise, 0)
+		ui.Text(label).Style(
+			style.FontSize(TypeSmallSize),
+			style.LineHeight(TypeCompactLine),
+			style.MaxLines(1),
+			style.MaxWidth(200),
+			style.Padding(0, 0, 2*TextOpticalRise, 0),
+			deskStyle(c, func(p palette) style.Attr {
+				labelColor := p.InkMuted
+				if a.modelMenuOpen {
+					labelColor = p.Ink
+				}
+				return style.Of(
+					style.TextColor(labelColor),
+					style.GroupHover(style.TextColor(p.Ink)),
+				)
+			}),
+		)
 	})
-	if button.Clicked() {
+	button.OnClick(func() {
 		next := !a.modelMenuOpen
 		a.closeWriterPopovers()
 		a.modelMenuOpen = next
 		if a.modelMenuOpen {
 			a.modelSearch = ""
+			a.modelSearchSignal().Set("")
 			a.ensureChatModels()
 		}
-	}
-	ui.PopoverBase(c, button, &a.modelMenuOpen, func(panel ui.Element) {
-		a.composerModelPanel(c, panel)
+		a.Invalidate()
+	})
+	kit.PopoverBase(button, &a.modelMenuOpen, func(panel ui.Element) {
+		a.composerModelPanel(panel)
 	})
 }
 
@@ -186,29 +216,39 @@ func (a *App) attachReasoningCapability(provider *models.ProviderSetting) {
 	provider.ReasoningCaps = &capability
 }
 
-func (a *App) composerModelPanel(c *ui.Context, panel ui.Element) {
-	p := deskPalette(c.Theme())
+func (a *App) composerModelPanel(panel ui.Element) {
+	c := ui.Current()
 	// Read the active provider again: picking a model from another group in
 	// the open panel changes it, and the reasoning rows must follow.
 	provider := a.settings.ActiveProvider()
 	a.attachReasoningCapability(provider)
-	panel = stylePopover(c, panel, 320, Space4).Clip()
+	panel = stylePopover(panel, 320, Space4).Style(style.Overflow(style.Clip))
 	panel.Children(func() {
-		ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "模型与参数").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink).Grow(1)
-				if iconButton(c, iconX, "收起").Clicked() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Text("模型与参数").Style(
+					style.FontSize(TypeSmallSize),
+					style.FontWeight(600),
+					style.Grow(1),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				)
+				iconButton(iconX, "收起").OnClick(func() {
 					a.modelMenuOpen = false
-				}
+					a.Invalidate()
+				})
 			})
-			a.configuredModelList(c, p)
+			a.configuredModelList()
 			if provider != nil {
-				divider(c)
-				ui.Column(c).FillWidth().Gap(Space3).Children(func() {
-					ui.Text(c, "推理参数").FontSize(TypeCaptionSize).FontWeight(500).TextColor(p.InkMuted)
-					a.thinkingRow(c, provider, p)
-					a.temperatureRow(c, provider, p)
-					a.outputRow(c, provider, p)
+				divider()
+				ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+					ui.Text("推理参数").Style(
+						style.FontSize(TypeCaptionSize),
+						style.FontWeight(500),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
+					a.thinkingRow(provider)
+					a.temperatureRow(provider)
+					a.outputRow(provider)
 				})
 			}
 		})
@@ -218,53 +258,94 @@ func (a *App) composerModelPanel(c *ui.Context, panel ui.Element) {
 // configuredModelList is the active service's models: the vendor name is a
 // quiet label above the list, and the current model carries the selected
 // state. Other services are chosen in settings.
-func (a *App) configuredModelList(c *ui.Context, p palette) {
+func (a *App) configuredModelList() {
+	c := ui.Current()
 	provider := a.chatProvider()
 	if provider == nil {
-		ui.Column(c).FillWidth().Padding(Space3, Space4).Gap(Space2).
-			Radius(RadiusControl).Background(p.Field).Border(1, p.RuleSubtle).Children(func() {
-			ui.Text(c, "当前服务商不可用").FontSize(TypeSmallSize).FontWeight(600).TextColor(p.Ink)
-			ui.Text(c, "在设置里填入 API Key 并启用它。").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-			ui.Row(c).Padding(Space1, 0, 0, 0).Children(func() {
-				if primaryButtonHeight(c, "打开设置", ControlHeight).Clicked() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(Space3, Space4),
+			style.Gap(Space2),
+			style.Radius(RadiusControl),
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Of(
+					style.Background(p.Field),
+					style.BorderWidth(1),
+					style.BorderColor(p.RuleSubtle),
+				)
+			}),
+		).Children(func() {
+			ui.Text("当前服务商不可用").Style(
+				style.FontSize(TypeSmallSize),
+				style.FontWeight(600),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			)
+			ui.Text("在设置里填入 API Key 并启用它。").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Row().Style(style.Padding(Space1, 0, 0, 0)).Children(func() {
+				primaryButtonHeight("打开设置", ControlHeight).OnClick(func() {
 					a.modelMenuOpen = false
+					a.Invalidate()
 					a.ShowSettings()
-				}
+				})
 			})
 		})
 		return
 	}
-	kit.SearchField(c, &a.modelSearch, "搜索模型").FillWidth().Height(32)
-	query := strings.ToLower(strings.TrimSpace(a.modelSearch))
-	matched := a.chatModelMatches(provider, query)
-	if len(matched) == 0 {
-		ui.Text(c, "没有匹配的模型").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
-		return
-	}
-	ui.Column(c).FillWidth().Gap(1).Children(func() {
-		ui.Text(c, provider.DisplayTitle()).FontSize(TypeMicroSize).TextColor(p.InkMuted).
-			Padding(Space1, Space2)
-		listHeight := min(float32(len(matched))*28, 276)
-		a.chatModelList.Key = func(i int) any { return matched[i] }
-		a.chatModelList.Label = func(i int) string { return matched[i] }
-		ui.List(c, &a.chatModelList, len(matched), func(i int) {
-			a.modelRow(c, provider, matched[i], p)
-		}).Scrollbars(false).Height(listHeight)
-		if a.chatModelBusy[provider.ID] {
-			ui.Column(c).FillWidth().Padding(Space2).Gap(Space2).Children(func() {
-				ui.Text(c, "正在获取模型列表…").FontSize(TypeCaptionSize).TextColor(p.InkTertiary)
-				skeletonBar(c).Width(196)
-				skeletonBar(c).Width(136)
-			})
-		} else if errText := a.chatModelErr[provider.ID]; errText != "" {
-			ui.Column(c).FillWidth().Padding(Space1, 0).Children(func() {
-				errorCallout(c, "模型列表获取失败", errText, "重试", func() {
-					delete(a.chatModelErr, provider.ID)
-					a.ensureChatModelsFor(provider)
-				})
-			})
-		}
+	searchSig := a.modelSearchSignal()
+	kit.SearchField(searchSig, "搜索模型").Style(style.Width(style.Fill), style.Height(32)).OnChange(func() {
+		a.modelSearch = searchSig.Peek()
 	})
+	ui.Dynamic(func() {
+		text := searchSig.Get()
+		a.modelSearch = text
+		query := strings.ToLower(strings.TrimSpace(text))
+		matched := a.chatModelMatches(provider, query)
+		if len(matched) == 0 {
+			ui.Text("没有匹配的模型").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			return
+		}
+		ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
+			ui.Text(provider.DisplayTitle()).Style(
+				style.FontSize(TypeMicroSize),
+				style.Padding(Space1, Space2),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			listHeight := min(float32(len(matched))*28, 276)
+			ui.List(matched, func(name string) string { return name }, func(name string, _ ui.ListRow) {
+				a.modelRow(provider, name)
+			}).Scrollbars(false).Style(style.Height(listHeight))
+			if a.chatModelBusy[provider.ID] {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(Space2), style.Gap(Space2)).Children(func() {
+					ui.Text("正在获取模型列表…").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+					)
+					skeletonBar().Style(style.Width(196))
+					skeletonBar().Style(style.Width(136))
+				})
+			} else if errText := a.chatModelErr[provider.ID]; errText != "" {
+				ui.Column().Style(style.Width(style.Fill), style.Padding(Space1, 0)).Children(func() {
+					errorCallout("模型列表获取失败", errText, "重试", func() {
+						delete(a.chatModelErr, provider.ID)
+						a.ensureChatModelsFor(provider)
+					})
+				})
+			}
+		})
+	})
+}
+
+func (a *App) modelSearchSignal() *ui.Signal[string] {
+	if a.modelSearchSig == nil || a.modelSearchSig.Peek() != a.modelSearch {
+		a.modelSearchSig = ui.NewSignal(a.modelSearch)
+	}
+	return a.modelSearchSig
 }
 
 // chatModelMatches merges the active model with the fetched options and caches
@@ -303,37 +384,52 @@ func (a *App) chatModelMatches(provider *models.ProviderSetting, query string) [
 	return matched
 }
 
-func (a *App) modelRow(c *ui.Context, provider *models.ProviderSetting, name string, p palette) {
+func (a *App) modelRow(provider *models.ProviderSetting, name string) {
+	c := ui.Current()
 	active := provider.ID == a.settings.ActiveProviderID && name == provider.ResolvedModel()
-	row := clickableBase(c).Label(name).FillWidth().Height(28).Padding(0, Space2).
-		Radius(RadiusTight).Transition(motionHover)
-	if row.Hovered() {
-		row.Background(p.Hover)
-	}
+	row := clickableBase().Label(name).Style(
+		style.Width(style.Fill),
+		style.Height(28),
+		style.Padding(0, Space2),
+		style.Radius(RadiusTight),
+		motionHover,
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}),
+	)
 	row.Children(func() {
-		ui.Text(c, name).FontSize(TypeSmallSize).TextColor(p.Ink).MaxLines(1).Grow(1)
+		ui.Text(name).Style(
+			style.FontSize(TypeSmallSize),
+			style.MaxLines(1),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
 		if active {
-			ui.Text(c, "当前").FontSize(TypeMicroSize).TextColor(p.InkMuted)
+			ui.Text("当前").Style(
+				style.FontSize(TypeMicroSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		}
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.settings.ActiveProviderID = provider.ID
 		provider.Model = name
 		// Keep the panel open: the reasoning rows below belong to the model
 		// that was just picked, and closing would hide the change.
 		a.scheduleSettingsSave()
 		a.Invalidate()
-	}
+	})
 }
 
 // thinkingRow is the reasoning strength slider: one stop per level the active
 // provider accepts, from off through max. The name at the right is the exact
 // effort being sent, so a level this model does not know is never shown as
 // selected.
-func (a *App) thinkingRow(c *ui.Context, provider *models.ProviderSetting, p palette) {
+func (a *App) thinkingRow(provider *models.ProviderSetting) {
 	if provider == nil {
 		return
 	}
+	c := ui.Current()
 	levels := provider.SupportedThinkingLevels()
 	if len(levels) == 0 {
 		return
@@ -343,90 +439,147 @@ func (a *App) thinkingRow(c *ui.Context, provider *models.ProviderSetting, p pal
 	shown := levels[index]
 	thinking := shown != models.ThinkingOff
 	if len(levels) == 1 {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Height(24).Children(func() {
-			ui.Text(c, "思考").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
-			ui.Spacer(c).Grow(1)
-			color, weight := p.InkMuted, 400
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2), style.Height(24)).Children(func() {
+			ui.Text("思考").Style(
+				style.FontSize(TypeMicroSize),
+				style.Width(28),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Spacer().Style(style.Grow(1))
+			weight := 400
 			if thinking {
-				color, weight = p.Ink, 500
+				weight = 500
 			}
-			ui.Text(c, shown.DisplayName()).FontSize(TypeMicroSize).FontWeight(weight).
-				TextColor(color).TextAlign(ui.End)
+			ui.Text(shown.DisplayName()).Style(
+				style.FontSize(TypeMicroSize),
+				style.FontWeight(style.Weight(weight)),
+				style.TextAlign(style.End),
+				deskStyle(c, func(p palette) style.Attr {
+					color := p.InkMuted
+					if thinking {
+						color = p.Ink
+					}
+					return style.TextColor(color)
+				}),
+			)
 		})
 		return
 	}
-	value := float64(index)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-		ui.Text(c, "思考").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
-		levelSlider(c, &value, len(levels)).Grow(1).Label("思考")
-		color, weight := p.InkMuted, 400
-		if thinking {
-			color, weight = p.Ink, 500
-		}
-		ui.Text(c, shown.DisplayName()).FontSize(TypeMicroSize).FontWeight(weight).
-			TextColor(color).Width(52).TextAlign(ui.End)
+	offIndex := slices.Index(levels, models.ThinkingOff)
+	sig := ui.NewSignal(float64(index))
+	levelIndex := func(v float64) int {
+		return min(max(int(v+0.5), 0), len(levels)-1)
+	}
+	levelAt := func() int { return levelIndex(sig.Get()) }
+	levelPeek := func() int { return levelIndex(sig.Peek()) }
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+		ui.Text("思考").Style(
+			style.FontSize(TypeMicroSize),
+			style.Width(28),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		kit.SliderSignal(sig, kit.SliderOptions{
+			Lo: 0, Hi: float64(len(levels) - 1), Step: 1, Height: 24, TrackHeight: 4, Ticks: true,
+		}, func() {
+			next := levelPeek()
+			if next == index {
+				return
+			}
+			chosen := levels[next]
+			provider.ThinkingLevel = &chosen
+			a.scheduleSettingsSave()
+		}).Style(style.Grow(1)).Label("思考")
+		ui.Text(func() string {
+			return levels[levelAt()].DisplayName()
+		}).Style(
+			style.FontSize(TypeMicroSize),
+			style.FontWeight(func() style.Weight {
+				if levelAt() != offIndex {
+					return style.Weight(500)
+				}
+				return style.Weight(400)
+			}),
+			style.TextColor(func() style.Color {
+				p := deskPalette(c.Theme())
+				if levelAt() != offIndex {
+					return p.Ink
+				}
+				return p.InkMuted
+			}),
+			style.Width(52),
+			style.TextAlign(style.End),
+		)
 	})
-	next := int(value + 0.5)
-	if next < 0 {
-		next = 0
-	} else if next >= len(levels) {
-		next = len(levels) - 1
-	}
-	if next != index {
-		chosen := levels[next]
-		provider.ThinkingLevel = &chosen
-		a.scheduleSettingsSave()
-		a.Invalidate()
-	}
 }
 
-// levelSlider is the discrete slider in the model panel: the same 4 DIP track
-// and 14 DIP thumb as panelSlider, with a hairline tick at every stop so the
-// number of levels is visible before the first drag.
-func levelSlider(c *ui.Context, value *float64, steps int) ui.Element {
-	return kit.Slider(c, value, kit.SliderOptions{
-		Lo: 0, Hi: float64(steps - 1), Step: 1, Height: 24, TrackHeight: 4, Ticks: true,
+func (a *App) temperatureRow(provider *models.ProviderSetting) {
+	c := ui.Current()
+	sig := ui.NewSignal(provider.Temperature)
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+		ui.Text("温度").Style(
+			style.FontSize(TypeMicroSize),
+			style.Width(28),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		kit.SliderSignal(sig, kit.SliderOptions{
+			Lo: 0, Hi: 2, Step: 0.05, Height: 24, TrackHeight: 4,
+		}, func() {
+			value := sig.Peek()
+			if value != provider.Temperature {
+				provider.Temperature = value
+				a.scheduleSettingsSave()
+			}
+		}).Style(style.Grow(1))
+		ui.Textf("%.2f", sig).Style(
+			style.FontSize(TypeMicroSize),
+			style.Width(40),
+			style.TextAlign(style.End),
+			style.FontFeatures("tnum"),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
 	})
-}
-
-func (a *App) temperatureRow(c *ui.Context, provider *models.ProviderSetting, p palette) {
-	value := provider.Temperature
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-		ui.Text(c, "温度").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
-		panelSlider(c, &value, 0, 2).Step(0.05).Grow(1)
-		ui.Text(c, fmt.Sprintf("%.2f", value)).FontSize(TypeMicroSize).TextColor(p.InkMuted).
-			Width(40).TextAlign(ui.End).FontFeatures("tnum")
-	})
-	if value != provider.Temperature {
-		provider.Temperature = value
-		a.scheduleSettingsSave()
-	}
 }
 
 // outputTokenStops are the binary output caps the slider snaps to, so every
 // stop reads as a whole K (2K, 4K, 8K … 128K).
 var outputTokenStops = []int{2048, 4096, 8192, 16384, 32768, 65536, 131072}
 
-func (a *App) outputRow(c *ui.Context, provider *models.ProviderSetting, p palette) {
+func (a *App) outputRow(provider *models.ProviderSetting) {
+	c := ui.Current()
 	index := slices.Index(outputTokenStops, provider.MaxTokens)
 	if index < 0 {
 		index = nearestOutputTokenStop(provider.MaxTokens)
 		provider.MaxTokens = outputTokenStops[index]
 		a.scheduleSettingsSave()
 	}
-	value := float64(index)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(Space2).Children(func() {
-		ui.Text(c, "输出").FontSize(TypeMicroSize).TextColor(p.InkMuted).Width(28)
-		ui.Column(c).Grow(1).Children(func() {
-			notchSlider(c, &value, 0, float64(len(outputTokenStops)-1), 1)
+	sig := ui.NewSignal(float64(index))
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+		ui.Text("输出").Style(
+			style.FontSize(TypeMicroSize),
+			style.Width(28),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		ui.Column().Style(style.Grow(1)).Children(func() {
+			kit.SliderSignal(sig, kit.SliderOptions{
+				Lo: 0, Hi: float64(len(outputTokenStops) - 1), Step: 1, Height: 36, TrackHeight: 2, Ticks: true,
+			}, func() {
+				next := clampOutputStop(int(sig.Peek() + 0.5))
+				if next != index {
+					provider.MaxTokens = outputTokenStops[next]
+					a.scheduleSettingsSave()
+				}
+			})
 		})
-		ui.Text(c, formatOutputTokens(outputTokenStops[clampOutputStop(int(value+0.5))])).FontSize(TypeMicroSize).TextColor(p.InkMuted).
-			Width(52).TextAlign(ui.End).FontFeatures("tnum")
+		ui.Text(func() string {
+			return formatOutputTokens(outputTokenStops[clampOutputStop(int(sig.Get()+0.5))])
+		}).Style(
+			style.FontSize(TypeMicroSize),
+			style.Width(52),
+			style.TextAlign(style.End),
+			style.FontFeatures("tnum"),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
 	})
-	if next := clampOutputStop(int(value + 0.5)); next != index {
-		provider.MaxTokens = outputTokenStops[next]
-		a.scheduleSettingsSave()
-	}
 }
 
 // nearestOutputTokenStop picks the closest binary stop to a value saved before
@@ -462,10 +615,4 @@ func clampOutputStop(index int) int {
 // formatOutputTokens reads the cap in binary K, matching the slider stops.
 func formatOutputTokens(n int) string {
 	return fmt.Sprintf("%dK", n/1024)
-}
-
-// panelSlider is the compact slider in the model panel: a 4 DIP track and a
-// 14 DIP thumb, one look for temperature and output.
-func panelSlider(c *ui.Context, value *float64, lo, hi float64) ui.Element {
-	return kit.Slider(c, value, kit.SliderOptions{Lo: lo, Hi: hi, Height: 24, TrackHeight: 4})
 }

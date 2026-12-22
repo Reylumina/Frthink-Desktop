@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -51,39 +52,59 @@ var (
 )
 
 // appearanceCycleButton is the 3-in-1 System / Light / Dark cycling icon.
-func (a *App) appearanceCycleButton(c *ui.Context) {
-	p := deskPalette(c.Theme())
-	glyph := iconThemeSystem
-	tip := "外观：跟随系统（点击切换浅色）"
-	next := models.ThemeLight
-	switch a.settings.Theme {
-	case models.ThemeLight:
-		glyph = iconThemeLight
-		tip = "外观：浅色（点击切换深色）"
-		next = models.ThemeDark
-	case models.ThemeDark:
-		glyph = iconThemeDark
-		tip = "外观：深色（点击切换跟随系统）"
-		next = models.ThemeSystem
-	}
-	btn := clickableBase(c).Label("切换外观").Size(34, 34).Center().
-		Radius(RadiusControl).Background(ui.Transparent).
-		Transition(motionPress).Tooltip(tip)
-	if btn.Hovered() {
-		btn.Background(p.Hover)
-	}
-	if btn.Pressed() {
-		btn.Scale(0.95, 0.95)
-	}
-	btn.Children(func() {
-		ui.Icon(c, glyph).Size(16, 16).TextColor(p.InkMuted)
-	})
-	if btn.Clicked() {
-		a.settings.Theme = next
-		a.scheduleSettingsSave()
-		if a.window != nil {
-			a.ApplyTheme()
+func (a *App) appearanceCycleButton() {
+	c := ui.Current()
+	mode := a.themeMode
+	glyph := func() *ui.SVG {
+		switch mode.Get() {
+		case models.ThemeLight:
+			return iconThemeLight
+		case models.ThemeDark:
+			return iconThemeDark
+		default:
+			return iconThemeSystem
 		}
-		a.Invalidate()
 	}
+	tip := func() string {
+		switch mode.Get() {
+		case models.ThemeLight:
+			return "外观：浅色（点击切换深色）"
+		case models.ThemeDark:
+			return "外观：深色（点击切换跟随系统）"
+		default:
+			return "外观：跟随系统（点击切换浅色）"
+		}
+	}
+	btn := clickableBase().Label("切换外观").Style(
+		style.Width(34),
+		style.Height(34),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Radius(RadiusControl),
+		style.Background(style.Transparent),
+		style.Pressed(style.Scale(0.95)),
+		motionPress,
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}),
+	).Tooltip(tip)
+	btn.Children(func() {
+		ui.Icon(glyph).Style(
+			style.Width(16),
+			style.Height(16),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+	})
+	btn.OnClick(func() {
+		switch mode.Peek() {
+		case models.ThemeLight:
+			a.settings.Theme = models.ThemeDark
+		case models.ThemeDark:
+			a.settings.Theme = models.ThemeSystem
+		default:
+			a.settings.Theme = models.ThemeLight
+		}
+		a.scheduleSettingsSave()
+		a.ApplyTheme()
+	})
 }

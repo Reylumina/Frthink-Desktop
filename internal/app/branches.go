@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
@@ -11,7 +12,8 @@ import (
 // branchesPage lists the parallel drafts of one book. It is a page rather
 // than a shelf filter so the current branch, word counts and creation action
 // stay together.
-func (a *App) branchesPage(c *ui.Context, id string) {
+func (a *App) branchesPage(id string) {
+	c := ui.Current()
 	var project models.Project
 	found := false
 	for _, candidate := range a.projects {
@@ -21,34 +23,46 @@ func (a *App) branchesPage(c *ui.Context, id string) {
 		}
 	}
 	if !found {
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, "书项目不存在").TextColor(deskPalette(c.Theme()).InkMuted)
+		ui.Column().Style(centerFillStyle).Children(func() {
+			ui.Text("书项目不存在").Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		return
 	}
-	theme := c.Theme()
-	p := deskPalette(theme)
 	branches := a.Branches(project)
 
-	ui.Scroll(c).Scrollbars(false).KeepScrollbars(false).Fill().Background(p.Paper).Children(func() {
-		ui.Column(c).Width(760).AlignSelf(ui.Center).Padding(Space6, Space12).Gap(Space5).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(Space3).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(Space1).Children(func() {
-					pageTitle(c, "分支")
-					ui.Text(c, fmt.Sprintf("%s · %d 条分支", project.Title, len(branches))).
-						FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1)
+	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Background(deskColor(c, func(p palette) style.Color { return p.Paper })),
+	).Children(func() {
+		ui.Column().Style(
+			style.Width(760),
+			style.AlignSelf(style.Center),
+			style.Padding(Space6, Space12),
+			style.Gap(Space5),
+		).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(Space3)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space1)).Children(func() {
+					pageTitle("分支")
+					ui.Textf("%s · %d 条分支", project.Title, len(branches)).Style(
+						style.FontSize(TypeCaptionSize),
+						style.MaxLines(1),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
 				})
-				if secondaryButton(c, "返回").Clicked() {
+				secondaryButton("返回").OnClick(func() {
 					a.goBack("/library")
-				}
-				if primaryButton(c, "新建分支").Clicked() {
+				})
+				primaryButton("新建分支").OnClick(func() {
 					a.CreateBranch(project)
-				}
+				})
 			})
 
-			ui.Column(c).FillWidth().Gap(Space2).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				for _, branch := range branches {
-					a.branchRow(c, p, branch, branch.ID == project.ID)
+					a.branchRow(branch, branch.ID == project.ID)
 				}
 			})
 		})
@@ -59,43 +73,85 @@ func (a *App) branchesPage(c *ui.Context, id string) {
 // word count line. The whole row is one control, so the pointer, the keyboard and the
 // accessibility tree agree that opening this draft is what the row does. The old row put
 // an 打开 link inside a clickable row, which nested two controls in one line.
-func (a *App) branchRow(c *ui.Context, p palette, branch models.Project, current bool) {
-	row := clickableBase(c).Label(branch.Title).FillWidth().Padding(Space3, Space3).Gap(Space3).
-		Radius(RadiusSheet).Background(p.Sheet).Border(1, p.Rule).FocusRing(false).AlignItems(ui.Center).
-		AccessSelected(current).Transition(motionSurface)
-	if current {
-		row.Background(p.Selected)
-	} else if row.Hovered() {
-		row.Background(p.Hover).BorderColor(p.Ink.Alpha(0.18))
+func (a *App) branchRow(branch models.Project, current bool) {
+	c := ui.Current()
+	rowStyle := []style.Attr{
+		style.Width(style.Fill),
+		style.Padding(Space3, Space3),
+		style.Gap(Space3),
+		style.Radius(RadiusSheet),
+		style.Align(style.Center),
+		motionSurface,
 	}
+	rowStyle = append(rowStyle, deskStyle(c, func(p palette) style.Attr {
+		attrs := style.Of(
+			style.Background(p.Sheet),
+			style.BorderWidth(1),
+			style.BorderColor(p.Rule),
+		)
+		if current {
+			return style.Of(attrs, style.Background(p.Selected))
+		}
+		return style.Of(attrs, style.Hover(style.Background(p.Hover), style.BorderColor(p.Ink.Alpha(0.18))))
+	}))
+	row := clickableBase().Label(branch.Title).Style(rowStyle...).FocusRing(false).AccessSelected(current)
 	row.Children(func() {
 		orderLabel := "主"
 		if branch.BranchOrder > 0 {
 			orderLabel = fmt.Sprintf("%d", branch.BranchOrder)
 		}
-		ui.Box(c).Size(40, 40).Radius(RadiusControl).Background(p.Accent.Alpha(0.12)).Center().Children(func() {
-			ui.Text(c, orderLabel).FontSize(TypeBodySize).FontWeight(600).TextColor(p.Accent)
+		ui.Box().Style(
+			style.Width(40),
+			style.Height(40),
+			style.Radius(RadiusControl),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Background(deskColor(c, func(p palette) style.Color { return p.Accent.Alpha(0.12) })),
+		).Children(func() {
+			ui.Text(orderLabel).Style(
+				style.FontSize(TypeBodySize),
+				style.FontWeight(600),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+			)
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(Space1).Children(func() {
-			ui.Row(c).FillWidth().Gap(Space2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, branch.Title).FontSize(TypeBodySize).FontWeight(600).MaxLines(1)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space1)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+				ui.Text(branch.Title).Style(style.FontSize(TypeBodySize), style.FontWeight(600), style.MaxLines(1))
 				if current {
-					ui.Text(c, "当前").FontSize(TypeCaptionSize).Padding(Space1, Space2).Radius(RadiusMark).
-						Background(p.Accent.Alpha(0.12)).TextColor(p.Accent)
+					ui.Text("当前").Style(
+						style.FontSize(TypeCaptionSize),
+						style.Padding(Space1, Space2),
+						style.Radius(RadiusMark),
+						deskStyle(c, func(p palette) style.Attr {
+							return style.Of(
+								style.Background(p.Accent.Alpha(0.12)),
+								style.TextColor(p.Accent),
+							)
+						}),
+					)
 				}
 			})
-			ui.Text(c, branchMeta(branch)).FontSize(TypeCaptionSize).TextColor(p.InkMuted).MaxLines(1).
-				FontFeatures("tnum")
+			ui.Text(branchMeta(branch)).Style(
+				style.FontSize(TypeCaptionSize),
+				style.MaxLines(1),
+				style.FontFeatures("tnum"),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		// The open affordance is a hint, not a second button: the row is the button. The
 		// current draft has nothing to open, so it keeps the hint off.
 		if !current {
-			ui.Text(c, "打开").FontSize(TypeCaptionSize).TextColor(p.InkMuted)
+			ui.Text("打开").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		}
 	})
-	if row.Clicked() && !current {
-		a.OpenProject(branch)
-	}
+	row.OnClick(func() {
+		if !current {
+			a.OpenProject(branch)
+		}
+	})
 }
 
 func branchMeta(project models.Project) string {

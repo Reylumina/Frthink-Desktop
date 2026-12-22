@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -105,14 +105,17 @@ func main() {
 	debug.SetMemoryLimit(256 << 20)
 	root, err := store.DefaultRoot()
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("resolve data directory", "err", err)
+		os.Exit(1)
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
-		log.Fatal(err)
+		slog.Error("create data directory", "root", root, "err", err)
+		os.Exit(1)
 	}
 	st, err := store.New(root, nil)
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("open data store", "root", root, "err", err)
+		os.Exit(1)
 	}
 	mygo.App.SetName(appName)
 	mygo.App.SetVersion(appVersion)
@@ -121,7 +124,8 @@ func main() {
 	// next save could overwrite the real file.
 	cipher := loadCipher(root)
 	if cipher == nil {
-		log.Fatal("无法初始化书稿密钥，已停止启动以免写入明文")
+		slog.Error("无法初始化书稿密钥，已停止启动以免写入明文")
+		os.Exit(1)
 	}
 	st.Cipher = cipher
 	application := app.New(st)
@@ -153,7 +157,7 @@ func main() {
 			Content:           ui.View(application.View),
 		})
 		if err := win.SetIcon(assets.IconPNG); err != nil {
-			log.Print(err)
+			slog.Warn("set window icon", "err", err)
 		}
 		application.SetWindow(win)
 		application.StartPCCoreIfEnabled()
@@ -164,7 +168,8 @@ func main() {
 		mygo.App.SetMenu(buildMenu(application))
 	})
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		slog.Error("run application", "err", err)
+		os.Exit(1)
 	}
 }
 
@@ -215,7 +220,7 @@ func loadCipher(root string) *store.Cipher {
 		key, err := mygo.Secrets.Get("frthink.payload-key")
 		if err != nil || !bytes.Equal(key, fileKey) {
 			if setErr := mygo.Secrets.Set("frthink.payload-key", fileKey); setErr != nil {
-				log.Print(setErr)
+				slog.Warn("sync payload key to credential store", "err", setErr)
 			}
 		}
 		return cipherFrom(fileKey)
@@ -223,7 +228,7 @@ func loadCipher(root string) *store.Cipher {
 	key, err := mygo.Secrets.Get("frthink.payload-key")
 	if err == nil && len(key) == 32 {
 		if writeErr := writeKeyFile(root, key); writeErr != nil {
-			log.Print(writeErr)
+			slog.Warn("write payload key file", "err", writeErr)
 		}
 		return cipherFrom(key)
 	}
@@ -233,22 +238,22 @@ func loadCipher(root string) *store.Cipher {
 		}
 		key = make([]byte, 32)
 		if _, readErr := rand.Read(key); readErr != nil {
-			log.Print(readErr)
+			slog.Warn("generate payload key", "err", readErr)
 			return nil
 		}
 		if setErr := mygo.Secrets.Set("frthink.payload-key", key); setErr != nil {
-			log.Print(setErr)
+			slog.Warn("store payload key in credential store", "err", setErr)
 		}
 		// Keep a recovery copy: a keyring that is temporarily unavailable
 		// must not cause a new key to be generated over existing books.
 		if writeErr := writeKeyFile(root, key); writeErr != nil {
-			log.Print(writeErr)
+			slog.Warn("write payload key file", "err", writeErr)
 			return nil
 		}
 		return cipherFrom(key)
 	}
 	if err != nil {
-		log.Print(err)
+		slog.Warn("read payload key from credential store", "err", err)
 		if fileKey, ok := readKeyFile(root); ok {
 			return cipherFrom(fileKey)
 		}
@@ -260,11 +265,11 @@ func loadCipher(root string) *store.Cipher {
 	// Keyring succeeded without error but returned a non-32-byte value.
 	key = make([]byte, 32)
 	if _, readErr := rand.Read(key); readErr != nil {
-		log.Print(readErr)
+		slog.Warn("generate payload key", "err", readErr)
 		return nil
 	}
 	if writeErr := writeKeyFile(root, key); writeErr != nil {
-		log.Print(writeErr)
+		slog.Warn("write payload key file", "err", writeErr)
 		return nil
 	}
 	return cipherFrom(key)
@@ -273,7 +278,7 @@ func loadCipher(root string) *store.Cipher {
 func cipherFrom(key []byte) *store.Cipher {
 	cipher, err := store.NewCipher(key)
 	if err != nil {
-		log.Print(err)
+		slog.Warn("parse payload key", "err", err)
 		return nil
 	}
 	return cipher

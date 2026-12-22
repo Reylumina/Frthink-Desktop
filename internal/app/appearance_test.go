@@ -45,12 +45,12 @@ func TestReaderTextWidthUsesReaderFontSize(t *testing.T) {
 	a.NewProject("字号宽度测试")
 
 	var smallW, largeW float32
-	measure := ui.NewTester(func(c *ui.Context) {
+	measure := ui.NewTester(func() {
 		a.settings.BodyFontSize = 16
 		a.settings.ReaderDisplayFontSize = 14
-		smallW = a.readerTextWidth(c, false)
+		smallW = a.readerTextWidth(false)
 		a.settings.ReaderDisplayFontSize = 24
-		largeW = a.readerTextWidth(c, false)
+		largeW = a.readerTextWidth(false)
 	}, 1400, 900)
 	measure.Frame()
 	if largeW <= smallW {

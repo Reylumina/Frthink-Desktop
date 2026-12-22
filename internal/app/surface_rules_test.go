@@ -19,7 +19,7 @@ func settlePage(tt *ui.Tester) {
 
 // accessWithRoleAndName returns the accessibility entries with one role and name, so a
 // test can tell the card's heading from the text field it names.
-func accessWithRoleAndName(tt *ui.Tester, role ui.Role, name string) []ui.AccessInfo {
+func accessWithRoleAndName(tt *ui.Tester, role ui.AccessRole, name string) []ui.AccessInfo {
 	matches := make([]ui.AccessInfo, 0, 1)
 	for _, info := range tt.AccessAll() {
 		if info.Role == role && info.Name == name {
@@ -38,6 +38,7 @@ func TestPageHeaderActionsShareOneHeight(t *testing.T) {
 	tt.Frame()
 	a.router.Replace("/world/" + a.session.Project.ID)
 	a.worldOverviewExpanded = true
+	a.Invalidate()
 	tt.Frame()
 	settlePage(tt)
 
@@ -66,6 +67,7 @@ func TestWorldAreaCardsNameTheirFieldOnce(t *testing.T) {
 	tt.Frame()
 	a.router.Replace("/world/" + a.session.Project.ID)
 	a.worldOverviewExpanded = true
+	a.Invalidate()
 	tt.Frame()
 	settlePage(tt)
 
@@ -258,7 +260,7 @@ func TestCorpusEntryColumnsMatchTheAddRow(t *testing.T) {
 	settlePage(tt)
 	// The corpus entries card follows the library card, so the add row and its entry
 	// need one scroll before both are inside the clipped view.
-	tt.Scroll(640, 500, 0, 260)
+	tt.Scroll(ui.Point{X: 640, Y: 500}, 0, 260)
 	tt.Frame()
 
 	addTitle, addCategory := ui.Rect{}, ui.Rect{}

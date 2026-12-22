@@ -4,15 +4,15 @@ import (
 	"math"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // The reader can be given a dark page of its own, whatever the app theme is, because a
 // long session at night is a per-book decision rather than a theme. The pair is fixed ink
 // on fixed paper and belongs to no palette, so it lives here with its contrast measured.
 var (
-	ReaderDarkPaper = ui.RGB(17, 17, 19)
-	ReaderDarkInk   = ui.RGBA(238, 238, 238, 0.92)
+	ReaderDarkPaper = s.RGB(17, 17, 19)
+	ReaderDarkInk   = s.RGBA(238, 238, 238, 0.92)
 )
 
 // CoverStyle derives a placeholder cover from the active palette. The book id picks a hue
@@ -20,7 +20,7 @@ var (
 // pulled toward the theme accent so every cover belongs to the theme, and the result is
 // washed into the sheet color: soft by day, deep at night. The ink comes from the same hue
 // pulled toward the palette ink until it clears 4.5:1 on both stops.
-func CoverStyle(p Palette, hueDegrees float64) (top, bottom, ink, edge ui.Color) {
+func CoverStyle(p Palette, hueDegrees float64) (top, bottom, ink, edge s.Color) {
 	// Restrained editorial cloth palette: lower chroma pulled closer to the
 	// active theme accent so shelf covers read as one coherent book series.
 	hue := hslColor(hueDegrees, 0.38, 0.44).Mix(p.Accent, 0.30)
@@ -41,7 +41,7 @@ func CoverStyle(p Palette, hueDegrees float64) (top, bottom, ink, edge ui.Color)
 }
 
 // hslColor converts a hue in degrees, saturation and lightness to an opaque color.
-func hslColor(hue, saturation, lightness float64) ui.Color {
+func hslColor(hue, saturation, lightness float64) s.Color {
 	chroma := (1 - math.Abs(2*lightness-1)) * saturation
 	x := chroma * (1 - math.Abs(math.Mod(hue/60, 2)-1))
 	m := lightness - chroma/2
@@ -60,10 +60,10 @@ func hslColor(hue, saturation, lightness float64) ui.Color {
 	default:
 		r, g, b = chroma, 0, x
 	}
-	return ui.RGB(uint8(math.Round((r+m)*255)), uint8(math.Round((g+m)*255)), uint8(math.Round((b+m)*255)))
+	return s.RGB(uint8(math.Round((r+m)*255)), uint8(math.Round((g+m)*255)), uint8(math.Round((b+m)*255)))
 }
 
-func relLuminance(c ui.Color) float64 {
+func relLuminance(c s.Color) float64 {
 	channel := func(value uint8) float64 {
 		normalized := float64(value) / 255
 		if normalized <= 0.04045 {
@@ -74,7 +74,7 @@ func relLuminance(c ui.Color) float64 {
 	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
 }
 
-func contrastRatio(a, b ui.Color) float64 {
+func contrastRatio(a, b s.Color) float64 {
 	high, low := relLuminance(a), relLuminance(b)
 	if low > high {
 		high, low = low, high

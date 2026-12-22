@@ -35,10 +35,11 @@ func TestPickerPreview(t *testing.T) {
 			d.Select(item)
 		}
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		_ = d.View(c)
+	tt := ui.NewTester(func() {
+		d.View(nil, nil)
 	}, 960, 520)
 	tt.Frame()
+	assertReactiveClean(t, tt)
 
 	if err := os.MkdirAll("tmp", 0o755); err != nil {
 		t.Fatal(err)
