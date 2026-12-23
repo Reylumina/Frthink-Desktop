@@ -210,36 +210,6 @@ func manuscriptEditorTheme(t *ui.Theme) *editor.Theme {
 	return et
 }
 
-// masthead is the one title row every top-level page shares: the fluid page
-// title, a quiet inline subtitle and the page actions aligned to the trailing
-// edge. Section content stays aligned to the start of this row.
-func (a *App) masthead(title, subtitle string, actions func()) {
-	c := ui.Current()
-	ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Wrap(true), style.Align(style.Center)).Children(func() {
-		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space3), style.Align(style.Baseline)).Children(func() {
-			ui.Text(title).Style(
-				style.Font(a.uiFontFamily()),
-				pageTitleSizeStyle(c),
-				style.FontWeight(600),
-				style.LineHeight(TypeTitleLine),
-				style.LetterSpacing(pageTitleTracking),
-				style.MaxLines(1),
-			)
-			if subtitle != "" {
-				ui.Text(subtitle).Style(
-					style.FontSize(TypeSmallSize),
-					style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-					style.FontFeatures("tnum"),
-					style.MaxLines(1),
-				)
-			}
-		})
-		if actions != nil {
-			ui.Row().Style(style.Gap(Space2), style.Align(style.Center)).Children(actions)
-		}
-	})
-}
-
 // Page titles follow the Windows Fluent ramp at wide widths: 24 to 28 pt. A
 // hard step at one DIP width lands on a common Windows laptop size (1920 by
 // 1080 at 150% is 1280 DIPs), where dragging the window by one pixel would move
