@@ -32,112 +32,56 @@ type themeCacheState struct {
 // deskStyle builds attributes from the active palette and rebuilds them when
 // the window's theme changes.
 func deskStyle(c *ui.Context, build func(design.Palette) style.Attr) style.Attr {
-	return style.Dynamic(func() style.Attr {
-		return build(design.For(c.Theme()))
-	})
+	return kit.DeskStyle(c, build)
 }
 
 // themeStyle builds attributes from the active theme and palette, for the few
 // controls whose appearance also depends on light or dark mode.
 func themeStyle(c *ui.Context, build func(*ui.Theme, design.Palette) style.Attr) style.Attr {
-	return style.Dynamic(func() style.Attr {
-		t := c.Theme()
-		return build(t, design.For(t))
-	})
+	return kit.ThemeStyle(c, build)
 }
 
 // sizeStyle builds attributes from the current window size and rebuilds them
 // when the window resizes or zooms.
 func sizeStyle(c *ui.Context, build func(ui.Size) style.Attr) style.Attr {
-	return style.Dynamic(func() style.Attr {
-		return build(c.Size().Get())
-	})
+	return kit.SizeStyle(c, build)
 }
 
 // deskColor returns a reactive color selected from the active palette.
 func deskColor(c *ui.Context, pick func(design.Palette) style.Color) func() style.Color {
-	return func() style.Color {
-		return pick(design.For(c.Theme()))
-	}
+	return kit.DeskColor(c, pick)
 }
 
 // deskCardStyle paints a raised sheet with the same light-mode dual micro
 // shadow and dark-mode tonal separation as kit.CardMaterial.
 func deskCardStyle(c *ui.Context) style.Attr {
-	return themeStyle(c, func(t *ui.Theme, p design.Palette) style.Attr {
-		attrs := style.Of(
-			style.Background(p.Sheet),
-			style.BorderWidth(1),
-			style.BorderColor(p.Rule),
-		)
-		if t.Dark {
-			return attrs
-		}
-		return style.Of(
-			attrs,
-			style.Shadow(
-				style.BoxShadow{X: 0, Y: 1, Blur: 2, Color: p.ShadowFaint},
-				style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -2, Color: p.ShadowRaised},
-			),
-		)
-	})
+	return kit.DeskCardStyle(c)
 }
 
 // deskFloatingStyle gives a popover or floating pill its sheet face, hairline
 // rim and shared elevation step.
 func deskFloatingStyle(c *ui.Context, level int) style.Attr {
-	return deskStyle(c, func(p design.Palette) style.Attr {
-		dy, blur, color := design.Elevation(p, level)
-		return style.Of(
-			style.Background(p.Sheet),
-			style.BorderWidth(1),
-			style.BorderColor(p.Rule),
-			style.Shadow(style.BoxShadow{X: 0, Y: dy, Blur: blur, Color: color}),
-		)
-	})
+	return kit.DeskFloatingStyle(c, level)
 }
 
 // centerFillStyle centers content in the full parent box; empty, loading and
 // placeholder pages share it so they sit on one optical axis.
-var centerFillStyle = style.Of(
-	style.Width(style.Fill),
-	style.Height(style.Fill),
-	style.Align(style.Center),
-	style.Justify(style.Center),
-)
+var centerFillStyle = kit.CenterFillStyle
 
 // fillAreaStyle stretches a surface to fill the parent box.
-var fillAreaStyle = style.Of(
-	style.Width(style.Fill),
-	style.Height(style.Fill),
-)
+var fillAreaStyle = kit.FillAreaStyle
 
 // fillScrollStyle fills a scrollable pane: full width and height, allowed to
 // shrink below its content so the inner list owns the overflow.
-var fillScrollStyle = style.Of(
-	style.Width(style.Fill),
-	style.Height(style.Fill),
-	style.MinHeight(0),
-)
+var fillScrollStyle = kit.FillScrollStyle
 
 // absoluteFillStyle pins a surface to all four edges of its positioned
 // parent, for rounding over a chart or under a gradient veil.
-var absoluteFillStyle = style.Of(
-	style.Position(style.Absolute),
-	style.Top(0),
-	style.Left(0),
-	style.Right(0),
-	style.Bottom(0),
-)
+var absoluteFillStyle = kit.AbsoluteFillStyle
 
 // formRowStyle lays out one row of a settings form: full width, tall enough
 // for a control, with the shared row gap and centered alignment.
-var formRowStyle = style.Of(
-	style.Width(style.Fill),
-	style.MinHeight(ControlHeightRow),
-	style.Gap(Space3),
-	style.Align(style.Center),
-)
+var formRowStyle = kit.FormRowStyle
 
 // underlineTab renders a quiet editorial tab sitting on a baseline rule: active
 // tabs carry a 2 px accent bottom border and semibold ink; inactive tabs stay

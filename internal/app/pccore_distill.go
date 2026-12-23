@@ -104,7 +104,7 @@ func (a *App) runPCCoreDistillation(
 		return models.VerifiedPatch{}, winErr
 	}
 
-	startRune := runeIndexForUTF16Offset(sourceText, startUTF16)
+	startRune := pccore.RuneIndexForUTF16Offset(sourceText, startUTF16)
 	chunks := worldRefreshChunks(sourceText, startRune, chunkRunes, overlapRunes)
 	if len(chunks) == 0 {
 		return models.VerifiedPatch{
@@ -169,15 +169,15 @@ func (a *App) runPCCoreDistillation(
 		}
 	}
 
-	patch := buildVerifiedPatch(results, baselineCopy, utf16OffsetForRuneIndex(sourceText, processed))
-	if quoteRatio := computeLocalQuoteRatio(sourceText); quoteRatio > 0 {
+	patch := pccore.BuildVerifiedPatch(results, baselineCopy, pccore.UTF16OffsetForRuneIndex(sourceText, processed))
+	if quoteRatio := pccore.ComputeLocalQuoteRatio(sourceText); quoteRatio > 0 {
 		if patch.Imitation == nil {
 			patch.Imitation = &models.ImitationPatch{}
 		}
 		patch.Imitation.QuoteRatio = quoteRatio
 	}
 	if len(patch.Evidences) == 0 {
-		patch.Evidences = extractChapterEvidences(sourceText)
+		patch.Evidences = pccore.ExtractChapterEvidences(sourceText)
 	}
 	a.recordDiagnostic(models.DiagnosticEvent{
 		Operation: "distillation",
@@ -307,7 +307,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 						if a.session != s {
 							return
 						}
-						ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
+						ac, ae := pccore.ApplyVerifiedPatch(&s.Payload.World, patch, true)
 						updateCheckpoint()
 						s.SaveNow(a)
 						a.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, ac, ae))
@@ -321,7 +321,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 				if a.session != s {
 					return
 				}
-				ac, ae := applyVerifiedPatch(&s.Payload.World, patch, true)
+				ac, ae := pccore.ApplyVerifiedPatch(&s.Payload.World, patch, true)
 				updateCheckpoint()
 				s.SaveNow(a)
 				quotePct := 0.0
