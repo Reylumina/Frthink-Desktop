@@ -29,17 +29,17 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 	for range 4 {
 		body, err := req.ResponsesJSONBody(c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), c.provider.EffectiveReasoningOffStyle())
 		if err != nil {
-			sendEvent(ctx, events, Event{Type: EventError, Err: err})
+			sendStreamError(ctx, events, streamErrorEvent(err, "", ""))
 			return
 		}
 		httpReq, err := c.makeRequest(ctx, "/responses", body, "text/event-stream", req.AttemptID)
 		if err != nil {
-			sendEvent(ctx, events, Event{Type: EventError, Err: err})
+			sendStreamError(ctx, events, streamErrorEvent(err, "", ""))
 			return
 		}
 		resp, err = c.httpClient.Do(httpReq)
 		if err != nil {
-			sendEvent(ctx, events, Event{Type: EventError, Err: normalizeError(err)})
+			sendStreamError(ctx, events, streamErrorEvent(normalizeError(err), "", ""))
 			return
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -51,12 +51,12 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 		text := string(errBody)
 		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
 		if !retryResponsesRequest(&req, resp.StatusCode, text) {
-			sendEvent(ctx, events, Event{Type: EventError, Err: lastErr})
+			sendStreamError(ctx, events, streamErrorEvent(lastErr, "", ""))
 			return
 		}
 	}
 	if lastErr != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: lastErr})
+		sendStreamError(ctx, events, streamErrorEvent(lastErr, "", ""))
 		return
 	}
 	c.consumeStream(ctx, resp.Body, req, events)
@@ -102,11 +102,11 @@ func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser,
 		return true
 	})
 	if streamErr != nil {
-		state.send(events, Event{Type: EventError, Err: streamErr})
+		sendStreamError(ctx, events, state.partialError(streamErr, events))
 		return
 	}
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: err})
+		sendStreamError(ctx, events, state.partialError(err, events))
 		return
 	}
 
@@ -118,11 +118,16 @@ func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser,
 		state.send(events, Event{Type: EventToolCalls, Calls: calls})
 	}
 	if req.FailOnLength && state.finish == "max_output_tokens" {
-		state.send(events, Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"}})
+		sendStreamError(ctx, events, streamErrorEvent(
+			&Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"},
+			state.output.String(), state.reasoning.String(),
+		))
 		return
 	}
 	if !state.emitted && len(calls) == 0 {
-		state.send(events, Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "Responses API 未返回任何内容"}})
+		sendStreamError(ctx, events, streamErrorEvent(
+			&Error{Kind: ErrEmptyResponse, Detail: "Responses API 未返回任何内容"}, "", "",
+		))
 		return
 	}
 	total := ResolveUsage(state.inTokens, state.outTokens, state.totalTokens, req, state.output.String(), state.reasoning.String(), calls, state.emitted)
@@ -157,6 +162,15 @@ func (s *responsesStreamState) emitSplit(ev Event, events chan<- Event) {
 		s.reasoning.WriteString(ev.Text)
 	}
 	s.send(events, ev)
+}
+
+// partialError flushes text still buffered in the think splitter and returns
+// the terminal error event carrying all output accumulated before the failure.
+func (s *responsesStreamState) partialError(err error, events chan<- Event) Event {
+	for _, ev := range s.splitter.Finish() {
+		s.emitSplit(ev, events)
+	}
+	return streamErrorEvent(err, s.output.String(), s.reasoning.String())
 }
 
 func (s *responsesStreamState) ensureTool(key string) *responsesToolEntry {

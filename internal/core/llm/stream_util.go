@@ -3,8 +3,11 @@ package llm
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
+	"net"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 )
 
@@ -12,6 +15,139 @@ const (
 	sseScannerInitialBuffer = 64 * 1024
 	sseScannerMaxToken      = 4 * 1024 * 1024
 )
+
+// StreamFailureClass categorizes why a streaming response stopped.
+type StreamFailureClass string
+
+const (
+	// StreamFailureTransient is an interruption another mirror or retry may fix.
+	StreamFailureTransient StreamFailureClass = "transient"
+	// StreamFailureTimeout is a deadline or transport timeout.
+	StreamFailureTimeout StreamFailureClass = "timeout"
+	// StreamFailureCanceled is a caller-initiated cancellation.
+	StreamFailureCanceled StreamFailureClass = "canceled"
+	// StreamFailureFatal is a request or provider error retrying will not fix.
+	StreamFailureFatal StreamFailureClass = "fatal"
+)
+
+// StreamRetryPolicy is the shared retry decision for streaming requests.
+// MaxAttempts counts the initial attempt; zero means the default of two.
+type StreamRetryPolicy struct {
+	MaxAttempts int
+}
+
+// DefaultStreamRetryPolicy allows one retry for transient and timeout errors.
+var DefaultStreamRetryPolicy = StreamRetryPolicy{MaxAttempts: 2}
+
+// ShouldRetry reports whether attempt (0-based) may be retried after err.
+func (p StreamRetryPolicy) ShouldRetry(attempt int, err error) bool {
+	if err == nil {
+		return false
+	}
+	limit := p.MaxAttempts
+	if limit <= 0 {
+		limit = 2
+	}
+	if attempt+1 >= limit {
+		return false
+	}
+	switch ClassifyStreamError(err) {
+	case StreamFailureTransient, StreamFailureTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+// ClassifyStreamError maps a streaming or transport error onto the shared
+// transient/timeout/canceled/fatal classes.
+func ClassifyStreamError(err error) StreamFailureClass {
+	if err == nil {
+		return StreamFailureFatal
+	}
+	if errors.Is(err, context.Canceled) {
+		return StreamFailureCanceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return StreamFailureTimeout
+	}
+	if apiErr, ok := errors.AsType[*Error](err); ok {
+		switch apiErr.Kind {
+		case ErrCancelled:
+			return StreamFailureCanceled
+		case ErrTimeout:
+			return StreamFailureTimeout
+		case ErrHTTP:
+			if apiErr.Status == 408 || apiErr.Status == 425 || apiErr.Status == 429 || apiErr.Status >= 500 {
+				return StreamFailureTransient
+			}
+			return StreamFailureFatal
+		case ErrStream:
+			return StreamFailureTransient
+		default:
+			return StreamFailureFatal
+		}
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return StreamFailureTransient
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok {
+		if netErr.Timeout() {
+			return StreamFailureTimeout
+		}
+		return StreamFailureTransient
+	}
+	return StreamFailureFatal
+}
+
+func streamTerminationReason(err error) string {
+	switch ClassifyStreamError(err) {
+	case StreamFailureTransient:
+		return "interrupted"
+	case StreamFailureTimeout:
+		return "timeout"
+	case StreamFailureCanceled:
+		return "canceled"
+	default:
+		return "fatal"
+	}
+}
+
+// streamErrorEvent builds the terminal EventError for a failed stream while
+// retaining whatever visible and thinking text was already accumulated.
+func streamErrorEvent(err error, output, reasoning string) Event {
+	return Event{
+		Type:             EventError,
+		Err:              err,
+		Text:             output,
+		PartialReasoning: reasoning,
+		Reason:           streamTerminationReason(err),
+		FailureClass:     ClassifyStreamError(err),
+	}
+}
+
+// sendStreamError delivers a terminal error event. Unlike sendEvent it makes
+// a best-effort non-blocking delivery after the request context expired, so a
+// timeout can still carry its partial output instead of ending silently.
+func sendStreamError(ctx context.Context, events chan<- Event, event Event) bool {
+	select {
+	case events <- event:
+		return true
+	default:
+	}
+	select {
+	case events <- event:
+		return true
+	case <-ctx.Done():
+		select {
+		case events <- event:
+			return true
+		default:
+			return false
+		}
+	}
+}
 
 // sendEvent delivers one stream event unless the request context is cancelled
 // while the consumer is not receiving, which keeps provider goroutines from

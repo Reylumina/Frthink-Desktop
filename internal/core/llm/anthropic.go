@@ -295,7 +295,7 @@ func (c *Anthropic) runStream(ctx context.Context, request Request, events chan<
 	req.Stream = true
 	body, err := c.requestBody(req)
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: normalizeError(err)})
+		sendStreamError(ctx, events, streamErrorEvent(normalizeError(err), "", ""))
 		return
 	}
 	resp, err := c.openStream(ctx, body)
@@ -308,16 +308,29 @@ func (c *Anthropic) runStream(ctx context.Context, request Request, events chan<
 		}
 	}
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: err})
+		sendStreamError(ctx, events, streamErrorEvent(err, "", ""))
 		return
 	}
 	defer func() { _ = resp.Close() }()
 
 	state := newAnthropicStream(req, events, c.onUsage)
 	state.ctx = ctx
-	err = scanSSE(ctx, resp, nil, state.consume)
+	stopped := false
+	err = scanSSE(ctx, resp, nil, func(payload string) bool {
+		if !state.consume(payload) {
+			stopped = true
+			return false
+		}
+		return true
+	})
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: err})
+		sendStreamError(ctx, events, state.partialError(err))
+		return
+	}
+	if stopped {
+		if state.terminalErr != nil {
+			sendStreamError(ctx, events, state.partialError(state.terminalErr))
+		}
 		return
 	}
 	state.finish()

@@ -33,6 +33,7 @@ type anthropicStreamReader struct {
 	sawStop          bool
 	undecodable      int
 	stopReason       string
+	terminalErr      error
 }
 
 func newAnthropicStream(req Request, events chan<- Event, onUsage func(int)) *anthropicStreamReader {
@@ -59,7 +60,7 @@ func (s *anthropicStreamReader) consume(payload string) bool {
 		return true
 	}
 	if event.Error != nil {
-		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: event.Error.detail()}})
+		s.terminalErr = &Error{Kind: ErrStream, Detail: event.Error.detail()}
 		return false
 	}
 	s.applyUsage(event)
@@ -134,6 +135,15 @@ func (s *anthropicStreamReader) forward(event Event) {
 	s.send(event)
 }
 
+// partialError flushes text still buffered in the think splitter and returns
+// the terminal error event carrying all output accumulated before the failure.
+func (s *anthropicStreamReader) partialError(err error) Event {
+	for _, split := range s.splitter.Finish() {
+		s.forward(split)
+	}
+	return streamErrorEvent(err, s.output.String(), s.reasoning.String())
+}
+
 // finish flushes the splitter and the tool calls, then reports the outcome:
 // a stream with nothing to show is an error, not an empty success.
 func (s *anthropicStreamReader) finish() {
@@ -147,15 +157,15 @@ func (s *anthropicStreamReader) finish() {
 		s.send(Event{Type: EventToolCalls, Calls: s.calls})
 	}
 	if !s.emitted && s.undecodable == 0 {
-		s.send(Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: "（连接建立但没有收到任何文本）"}})
+		s.send(streamErrorEvent(&Error{Kind: ErrEmptyResponse, Detail: "（连接建立但没有收到任何文本）"}, s.output.String(), s.reasoning.String()))
 		return
 	}
 	if !s.emitted && !s.sawStop && s.stopReason == "" {
-		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "流中没有可解析的内容，且未收到结束标记；本次回复可能不完整。"}})
+		s.send(streamErrorEvent(&Error{Kind: ErrStream, Detail: "流中没有可解析的内容，且未收到结束标记；本次回复可能不完整。"}, s.output.String(), s.reasoning.String()))
 		return
 	}
 	if s.req.FailOnLength && strings.EqualFold(s.stopReason, "length") {
-		s.send(Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "模型输出达到长度上限"}})
+		s.send(streamErrorEvent(&Error{Kind: ErrTruncated, Detail: "模型输出达到长度上限"}, s.output.String(), s.reasoning.String()))
 		return
 	}
 	total := ResolveUsage(

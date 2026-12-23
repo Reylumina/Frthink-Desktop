@@ -24,6 +24,7 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 
 - **Settings Slider Horizontal Jitter**: Replaced flex-basis-auto two-column slider rows in `长上下文预算` and `生成参数` with MyGo's native equal-track CSS Grid (`style.Columns(style.Repeat(2, style.Fr(1)))`) so changing readout digit widths no longer shifts slider tracks while dragging.
 - **Updater System Proxy & Slow-Mirror Failover**: Added Windows system proxy registry support (`Internet Settings` `ProxyEnable`/`ProxyServer`/`ProxyOverride`) alongside `ProxyFromEnvironment`, prioritized direct GitHub downloads when an active proxy is detected so throttled public mirrors cannot hijack the connection, and added a 64 KiB/s minimum-throughput failover guard when fallback channels remain.
+- **LLM Streaming Resilience & Partial Output Retention**: Unified stream error classification (`transient`, `timeout`, `canceled`, `fatal`) and partial output retention (`Text` / `PartialReasoning`, flushing `ThinkSplitter`) across OpenAI Responses, Anthropic, and Gemini; fixed Anthropic and Gemini continuing into `state.finish()` after an embedded stream error; added table-driven resilience tests.
 - **Test Determinism & Hygiene**: Fixed tie-timestamp ordering flakiness in `TestArchiveProjectRowDisambiguatesDuplicateTitles`, added missing `t.Cleanup(tt.Close)` calls in provider/archive UI tests, and consolidated repetitive reactive hygiene assertions behind `t.Helper()` utilities.
 
 ## [0.5.57] 2026-12-23

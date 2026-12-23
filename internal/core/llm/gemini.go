@@ -417,7 +417,7 @@ func (c *Gemini) runStream(ctx context.Context, request Request, events chan<- E
 	cacheKey, cacheName := c.resolveExplicitCacheName(ctx, req)
 	body, err := c.requestBody(req, cacheName)
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: normalizeError(err)})
+		sendStreamError(ctx, events, streamErrorEvent(normalizeError(err), "", ""))
 		return
 	}
 	resp, err := c.openStream(ctx, req.Model, body, req.AttemptID)
@@ -430,16 +430,29 @@ func (c *Gemini) runStream(ctx context.Context, request Request, events chan<- E
 		}
 	}
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: err})
+		sendStreamError(ctx, events, streamErrorEvent(err, "", ""))
 		return
 	}
 	defer func() { _ = resp.Close() }()
 
 	state := newGeminiStream(req, events, c.onUsage)
 	state.ctx = ctx
-	err = scanSSE(ctx, resp, nil, state.consume)
+	stopped := false
+	err = scanSSE(ctx, resp, nil, func(payload string) bool {
+		if !state.consume(payload) {
+			stopped = true
+			return false
+		}
+		return true
+	})
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: err})
+		sendStreamError(ctx, events, state.partialError(err))
+		return
+	}
+	if stopped {
+		if state.terminalErr != nil {
+			sendStreamError(ctx, events, state.partialError(state.terminalErr))
+		}
 		return
 	}
 	state.finish()

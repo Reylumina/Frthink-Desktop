@@ -31,6 +31,13 @@ type Event struct {
 	Reason string
 	Err    error
 	Usage  int
+	// PartialReasoning carries the accumulated thinking text when an error
+	// event preserves a partially streamed reply. Text carries the visible
+	// partial output in that case.
+	PartialReasoning string
+	// FailureClass classifies an EventError so callers can distinguish
+	// transient interruptions from timeouts, cancellation and fatal errors.
+	FailureClass StreamFailureClass
 	// Detail carries the split usage a provider reported, when it reports
 	// one. Usage stays the total so existing accounting is unchanged.
 	Detail UsageDetail
