@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -48,6 +49,12 @@ var defaultGitHubMirrors = []string{
 	"https://gh-proxy.com/",
 	"https://ghproxy.net/",
 }
+
+var (
+	updateSlowGrace               = 5 * time.Second
+	updateMinBytesPerSec    int64 = 64 << 10
+	errUpdateChannelTooSlow       = errors.New("下载通道速度过慢")
+)
 
 // ErrNoUpdatePublished reports that the release API has no published release.
 var ErrNoUpdatePublished = errors.New("no release published")
@@ -181,7 +188,7 @@ func (b *ReleaseBackend) Relaunch() {
 
 func newHTTPClient() *http.Client {
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		Proxy: proxyFunc,
 		DialContext: (&net.Dialer{
 			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
@@ -447,7 +454,7 @@ func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawU
 
 	// Honor an explicit custom mirror first; fall through to parallel racing if it fails.
 	if strings.TrimSpace(mirror) != "" && len(candidates) > 0 {
-		path, err := downloadSetupFile(dlCtx, client, candidates[0].url, knownSize, progress)
+		path, err := downloadSetupFile(dlCtx, client, candidates[0].url, knownSize, progress, len(candidates) > 1)
 		if err == nil {
 			return path, nil
 		}
@@ -458,6 +465,22 @@ func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawU
 		candidates = candidates[1:]
 	}
 
+	// With a system proxy active, direct GitHub usually beats public mirrors.
+	// Try it once while mirrors remain as fallback before racing them.
+	if len(candidates) > 1 && hasActiveProxy(client, rawURL) {
+		path, err := downloadSetupFile(dlCtx, client, rawURL, knownSize, progress, true)
+		if err == nil {
+			return path, nil
+		}
+		lastErr = err
+		if dlCtx.Err() != nil {
+			return "", lastErr
+		}
+		candidates = slices.DeleteFunc(candidates, func(c mirrorCandidate) bool {
+			return c.prefix == ""
+		})
+	}
+
 	remaining := candidates
 	for len(remaining) > 0 && dlCtx.Err() == nil {
 		winnerIdx, resp, cancelWinner, err := openFastestSetupResponse(dlCtx, client, remaining)
@@ -465,7 +488,7 @@ func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawU
 			lastErr = err
 			break
 		}
-		path, err := streamSetupResponse(dlCtx, resp, cancelWinner, knownSize, progress)
+		path, err := streamSetupResponse(dlCtx, resp, cancelWinner, knownSize, progress, len(remaining) > 1)
 		if err == nil {
 			return path, nil
 		}
@@ -539,7 +562,7 @@ func openFastestSetupResponse(ctx context.Context, client *http.Client, candidat
 	return -1, nil, nil, lastErr
 }
 
-func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress Progress) (string, error) {
+func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress Progress, abortOnSlow bool) (string, error) {
 	if knownSize > updateMaxSetupBytes {
 		return "", fmt.Errorf("更新安装程序超过大小上限")
 	}
@@ -547,7 +570,7 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	if err != nil {
 		return "", err
 	}
-	return streamSetupResponse(ctx, resp, cancel, knownSize, progress)
+	return streamSetupResponse(ctx, resp, cancel, knownSize, progress, abortOnSlow)
 }
 
 // openSetupRequest starts one setup download attempt with the shared header
@@ -582,7 +605,7 @@ func openSetupRequest(ctx context.Context, client *http.Client, url string) (*ht
 	return resp, cancel, nil
 }
 
-func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress Progress) (string, error) {
+func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress Progress, abortOnSlow bool) (string, error) {
 	defer func() {
 		_ = resp.Body.Close()
 		if cancel != nil {
@@ -615,24 +638,46 @@ func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel 
 	})
 	defer stallTimer.Stop()
 
+	started := time.Now()
+	var downloaded atomic.Int64
+	var slowAborted atomic.Bool
+	if abortOnSlow {
+		slowTimer := time.AfterFunc(updateSlowGrace, func() {
+			if channelTooSlow(updateSlowGrace, downloaded.Load()) {
+				slowAborted.Store(true)
+				if cancel != nil {
+					cancel()
+				}
+			}
+		})
+		defer slowTimer.Stop()
+	}
+
 	limited := io.LimitReader(resp.Body, updateMaxSetupBytes+1)
 	buf := make([]byte, 32<<10)
-	var downloaded int64
 	lastReport := time.Now()
 	for {
 		n, readErr := limited.Read(buf)
 		if n > 0 {
 			stallTimer.Reset(updateStallTimeout)
-			downloaded += int64(n)
-			if downloaded > updateMaxSetupBytes {
+			downloaded.Add(int64(n))
+			current := downloaded.Load()
+			if current > updateMaxSetupBytes {
 				return "", fmt.Errorf("更新安装程序超过大小上限")
+			}
+			if abortOnSlow && channelTooSlow(time.Since(started), current) {
+				slowAborted.Store(true)
+				if cancel != nil {
+					cancel()
+				}
+				return "", errUpdateChannelTooSlow
 			}
 			if _, err := file.Write(buf[:n]); err != nil {
 				return "", err
 			}
 			now := time.Now()
-			if progress != nil && (now.Sub(lastReport) >= updateProgressInterval || (total > 0 && downloaded == total)) {
-				progress(downloaded, total)
+			if progress != nil && (now.Sub(lastReport) >= updateProgressInterval || (total > 0 && current == total)) {
+				progress(current, total)
 				lastReport = now
 			}
 		}
@@ -640,6 +685,9 @@ func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel 
 			break
 		}
 		if readErr != nil {
+			if slowAborted.Load() {
+				return "", errUpdateChannelTooSlow
+			}
 			if parentCtx.Err() == nil && errors.Is(readErr, context.Canceled) {
 				return "", errors.New("下载通道长时间无响应")
 			}
@@ -651,7 +699,11 @@ func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel 
 	}
 	keep = true
 	if progress != nil {
-		progress(downloaded, total)
+		progress(downloaded.Load(), total)
 	}
 	return path, nil
+}
+
+func channelTooSlow(elapsed time.Duration, downloaded int64) bool {
+	return elapsed >= updateSlowGrace && downloaded*int64(time.Second) < updateMinBytesPerSec*int64(elapsed)
 }

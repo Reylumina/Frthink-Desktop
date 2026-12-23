@@ -5,9 +5,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func stubHasActiveProxy(t *testing.T, active bool) {
+	t.Helper()
+	old := hasActiveProxy
+	hasActiveProxy = func(*http.Client, string) bool { return active }
+	t.Cleanup(func() { hasActiveProxy = old })
+}
 
 func TestApplyMirrorPrefix(t *testing.T) {
 	raw := "https://github.com/Reylumina/Frthink-Desktop/releases/download/v0.5.56/FrthinkSetup.exe"
@@ -105,6 +113,7 @@ func TestUpdateAPINotFoundMeansNoReleasePublished(t *testing.T) {
 func TestDownloadSetupInstallFallsBackToNextMirror(t *testing.T) {
 	oldMirrors := defaultGitHubMirrors
 	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
+	stubHasActiveProxy(t, false)
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -133,6 +142,7 @@ func TestDownloadSetupInstallFallsBackToNextMirror(t *testing.T) {
 func TestDownloadSetupInstallRacesMirrorsAndSkipsHangingMirror(t *testing.T) {
 	oldMirrors := defaultGitHubMirrors
 	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
+	stubHasActiveProxy(t, false)
 
 	hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
@@ -166,6 +176,7 @@ func TestDownloadSetupInstallRacesMirrorsAndSkipsHangingMirror(t *testing.T) {
 func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
 	oldAPI := githubAPIReleaseLatest
 	t.Cleanup(func() { githubAPIReleaseLatest = oldAPI })
+	stubHasActiveProxy(t, false)
 
 	installer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "4")
@@ -230,5 +241,168 @@ func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
 	}
 	if string(data) != "exe!" {
 		t.Fatalf("downloaded %q, want exe!", data)
+	}
+}
+
+func TestDownloadSetupInstallTriesDirectFirstWithProxy(t *testing.T) {
+	oldMirrors := defaultGitHubMirrors
+	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
+	stubHasActiveProxy(t, true)
+
+	var mirrorHits atomic.Int64
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mirrorHits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer mirror.Close()
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "6")
+		_, _ = w.Write([]byte("direct"))
+	}))
+	defer direct.Close()
+	defaultGitHubMirrors = []string{mirror.URL + "/?u={url}"}
+
+	path, err := downloadSetupInstall(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 6, func(int64, int64) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	if hits := mirrorHits.Load(); hits != 0 {
+		t.Fatalf("mirror hits = %d, want 0 when direct succeeds first", hits)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "direct" {
+		t.Fatalf("downloaded %q, want direct", data)
+	}
+}
+
+func TestDownloadSetupInstallDirectFirstFallsBackToMirror(t *testing.T) {
+	oldMirrors := defaultGitHubMirrors
+	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
+	stubHasActiveProxy(t, true)
+
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer direct.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "6")
+		_, _ = w.Write([]byte("mirror"))
+	}))
+	defer mirror.Close()
+	defaultGitHubMirrors = []string{mirror.URL + "/?u={url}"}
+
+	path, err := downloadSetupInstall(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 6, func(int64, int64) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "mirror" {
+		t.Fatalf("downloaded %q, want mirror", data)
+	}
+}
+
+func TestDownloadSetupInstallSlowChannelAbortsAndFallsBack(t *testing.T) {
+	oldMirrors := defaultGitHubMirrors
+	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
+	oldGrace, oldMin := updateSlowGrace, updateMinBytesPerSec
+	t.Cleanup(func() {
+		updateSlowGrace, updateMinBytesPerSec = oldGrace, oldMin
+	})
+	updateSlowGrace = 50 * time.Millisecond
+	updateMinBytesPerSec = 1 << 20
+	stubHasActiveProxy(t, false)
+
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1048576")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		chunk := make([]byte, 16)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}))
+	defer slow.Close()
+	slowClient := slow.Client()
+
+	if _, err := downloadSetupFile(t.Context(), slowClient, slow.URL, 1048576, nil, true); err == nil || err.Error() != "下载通道速度过慢" {
+		t.Fatalf("abortOnSlow error = %v, want 下载通道速度过慢", err)
+	}
+
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(120 * time.Millisecond)
+		w.Header().Set("Content-Length", "4")
+		_, _ = w.Write([]byte("fast"))
+	}))
+	defer direct.Close()
+	defaultGitHubMirrors = []string{slow.URL + "/?u={url}"}
+
+	path, err := downloadSetupInstall(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 4, func(int64, int64) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "fast" {
+		t.Fatalf("downloaded %q, want fast", data)
+	}
+}
+
+func TestDownloadSetupInstallLastChannelSlowCompletes(t *testing.T) {
+	oldMirrors := defaultGitHubMirrors
+	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
+	oldGrace, oldMin := updateSlowGrace, updateMinBytesPerSec
+	t.Cleanup(func() {
+		updateSlowGrace, updateMinBytesPerSec = oldGrace, oldMin
+	})
+	updateSlowGrace = 20 * time.Millisecond
+	updateMinBytesPerSec = 1 << 20
+	stubHasActiveProxy(t, false)
+
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "4")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("sl"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		time.Sleep(80 * time.Millisecond)
+		_, _ = w.Write([]byte("ow"))
+	}))
+	defer slow.Close()
+	defaultGitHubMirrors = nil
+
+	path, err := downloadSetupInstall(t.Context(), slow.Client(), "", slow.URL+"/FrthinkSetup.exe", 4, func(int64, int64) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "slow" {
+		t.Fatalf("downloaded %q, want slow", data)
 	}
 }

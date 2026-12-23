@@ -22,6 +22,7 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 
 ### Fixed
 
+- **Updater System Proxy & Slow-Mirror Failover**: Added Windows system proxy registry support (`Internet Settings` `ProxyEnable`/`ProxyServer`/`ProxyOverride`) alongside `ProxyFromEnvironment`, prioritized direct GitHub downloads when an active proxy is detected so throttled public mirrors cannot hijack the connection, and added a 64 KiB/s minimum-throughput failover guard when fallback channels remain.
 - **Test Determinism & Hygiene**: Fixed tie-timestamp ordering flakiness in `TestArchiveProjectRowDisambiguatesDuplicateTitles`, added missing `t.Cleanup(tt.Close)` calls in provider/archive UI tests, and consolidated repetitive reactive hygiene assertions behind `t.Helper()` utilities.
 
 ## [0.5.57] 2026-12-23
