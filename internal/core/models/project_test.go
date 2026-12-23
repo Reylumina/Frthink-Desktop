@@ -50,8 +50,7 @@ func BenchmarkLocalSourcePromptTextRange(b *testing.B) {
 		PromptEndCodePoint:   1_005_000,
 	}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if len(doc.PromptText()) != 5000 {
 			b.Fatal("unexpected slice length")
 		}

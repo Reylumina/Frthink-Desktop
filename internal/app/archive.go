@@ -486,7 +486,7 @@ func (a *App) mergeUniverse(entries []models.UniverseEntry) {
 	}
 	previous := a.settings
 	next := cloneAppSettings(a.settings)
-	if !mergeUniverseEntries(&next, entries) {
+	if !frarchive.MergeUniverseEntries(&next, entries) {
 		return
 	}
 	if err := a.commitImportedSettings(previous, next, false); err != nil {

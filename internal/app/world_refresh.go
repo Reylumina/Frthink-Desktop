@@ -13,68 +13,16 @@ import (
 	"frthink/internal/core/prompts"
 )
 
-type worldRefreshCharacter struct {
-	Name                   string       `json:"name"`
-	Identity               worldProse   `json:"identity"`
-	Personality            worldProse   `json:"personality"`
-	Voice                  worldProse   `json:"voice"`
-	Goals                  worldProse   `json:"goals"`
-	Boundaries             worldProse   `json:"boundaries"`
-	Aliases                worldAliases `json:"aliases"`
-	PersonalMemory         worldProse   `json:"personal_memory"`
-	PersonalMemory2        worldProse   `json:"personalMemory"`
-	RelationshipAttitudes  worldProse   `json:"relationship_attitudes"`
-	RelationshipAttitudes2 worldProse   `json:"relationshipAttitudes"`
-}
+// Compatibility aliases keep existing app call sites on the models payload
+// types; the merge engine lives in internal/core/models.
+type (
+	worldRefreshPayload   = models.WorldRefreshPayload
+	worldRefreshCharacter = models.WorldRefreshCharacter
+)
 
-type worldRefreshPayload struct {
-	Characters  []worldRefreshCharacter `json:"characters"`
-	Characters2 []worldRefreshCharacter `json:"characters_list"`
-	StyleNotes  worldProse              `json:"style_notes"`
-	StyleNotes2 worldProse              `json:"styleNotes"`
-	PlotEvents  worldProse              `json:"plot_events"`
-	PlotEvents2 worldProse              `json:"plotEvents"`
-	// NoAdditions is kept for legacy whole-response callers. Field-level
-	// markers are cleared below and never suppress sibling fields.
-	NoAdditions bool `json:"-"`
-}
-
-// worldProse accepts either a JSON string or a string array. Some models
-// wrap short prose fields in arrays even though the contract asks for a
-// string.
-type worldProse string
-
-type worldAliases []string
-
-func (a *worldAliases) UnmarshalJSON(data []byte) error {
-	var list []string
-	if err := json.Unmarshal(data, &list); err == nil {
-		*a = list
-		return nil
-	}
-	var single string
-	if err := json.Unmarshal(data, &single); err == nil {
-		if strings.TrimSpace(single) == "" {
-			*a = nil
-		} else {
-			*a = []string{single}
-		}
-	}
-	return nil
-}
-
-func (p *worldProse) UnmarshalJSON(data []byte) error {
-	var text string
-	if err := json.Unmarshal(data, &text); err == nil {
-		*p = worldProse(text)
-		return nil
-	}
-	var list []string
-	if err := json.Unmarshal(data, &list); err == nil {
-		*p = worldProse(strings.Join(list, "；"))
-		return nil
-	}
-	return nil
+// mergeWorldRefresh keeps existing app tests on the models merge engine.
+func mergeWorldRefresh(world *models.WorldBook, payload models.WorldRefreshPayload) (added, updated int) {
+	return models.MergeWorldRefresh(world, payload)
 }
 
 type worldChunk struct {
@@ -103,7 +51,7 @@ func (a *App) startWorldRefresh(s *Session) {
 		return
 	}
 	world := s.Payload.World
-	baseline := snapshotWorldRefreshBaseline(world)
+	baseline := models.SnapshotWorldRefreshBaseline(world)
 	world.Characters = append([]models.CharacterCard(nil), world.Characters...)
 	world.AnalysisSegments = append([]models.CharacterAnalysisSegment(nil), world.AnalysisSegments...)
 	world.CompletedAnalysisSegments = append([]int(nil), world.CompletedAnalysisSegments...)
@@ -228,7 +176,7 @@ func (a *App) startWorldRefresh(s *Session) {
 				failure = fmt.Errorf("世界刷新解析失败：%w", parseErr)
 				break
 			}
-			chunkAdded, chunkUpdated := mergeWorldRefresh(&world, payload)
+			chunkAdded, chunkUpdated := models.MergeWorldRefresh(&world, payload)
 			added += chunkAdded
 			updated += chunkUpdated
 			processed++
@@ -256,7 +204,7 @@ func (a *App) startWorldRefresh(s *Session) {
 					if a.session != s {
 						return
 					}
-					mergeWorldRefreshSnapshot(&s.Payload.World, nextWorld, baseline)
+					models.MergeWorldRefreshSnapshot(&s.Payload.World, nextWorld, baseline)
 					s.SaveNow(a)
 				})
 			}
@@ -457,26 +405,26 @@ func byteOffsetBeforeRune(text string, offset, count int) int {
 // parseWorldRefresh accepts the compact object, the characters_list alias and
 // a top-level card array. Empty character arrays are valid and mean that this
 // chunk added nobody.
-func parseWorldRefresh(raw string) (worldRefreshPayload, error) {
+func parseWorldRefresh(raw string) (models.WorldRefreshPayload, error) {
 	raw = strings.TrimSpace(raw)
 	if strings.EqualFold(raw, prompts.NoAdditionsMarker) {
-		return worldRefreshPayload{NoAdditions: true}, nil
+		return models.WorldRefreshPayload{NoAdditions: true}, nil
 	}
 	stripped := stripJSONFence(raw)
 	if strings.HasPrefix(stripped, "[") {
-		var cards []worldRefreshCharacter
+		var cards []models.WorldRefreshCharacter
 		if err := json.Unmarshal([]byte(stripped), &cards); err != nil {
-			return worldRefreshPayload{}, err
+			return models.WorldRefreshPayload{}, err
 		}
-		return worldRefreshPayload{Characters: cards}, nil
+		return models.WorldRefreshPayload{Characters: cards}, nil
 	}
 	object, ok := extractFirstJSONObject(raw)
 	if !ok {
-		return worldRefreshPayload{}, fmt.Errorf("响应里没有 JSON 对象")
+		return models.WorldRefreshPayload{}, fmt.Errorf("响应里没有 JSON 对象")
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(object), &fields); err != nil {
-		return worldRefreshPayload{}, err
+		return models.WorldRefreshPayload{}, err
 	}
 	known := false
 	for _, key := range []string{"characters", "characters_list", "style_notes", "styleNotes", "plot_events", "plotEvents"} {
@@ -486,11 +434,11 @@ func parseWorldRefresh(raw string) (worldRefreshPayload, error) {
 		}
 	}
 	if !known {
-		return worldRefreshPayload{}, fmt.Errorf("响应里没有 characters / style_notes / plot_events")
+		return models.WorldRefreshPayload{}, fmt.Errorf("响应里没有 characters / style_notes / plot_events")
 	}
-	var payload worldRefreshPayload
+	var payload models.WorldRefreshPayload
 	if err := json.Unmarshal([]byte(object), &payload); err != nil {
-		return worldRefreshPayload{}, err
+		return models.WorldRefreshPayload{}, err
 	}
 	if len(payload.Characters) == 0 {
 		payload.Characters = payload.Characters2
@@ -508,115 +456,6 @@ func parseWorldRefresh(raw string) (worldRefreshPayload, error) {
 		payload.PlotEvents = ""
 	}
 	return payload, nil
-}
-
-// mergeWorldRefreshSnapshot applies extracted world-refresh outputs onto the
-// live WorldBook without clobbering concurrent edits to rules, outline, events,
-// or newly added characters. Text fields receive only the lines the refresh
-// added since baseline, so a card edited while the refresh ran keeps both edits.
-func mergeWorldRefreshSnapshot(dst *models.WorldBook, src models.WorldBook, baseline worldRefreshBaseline) {
-	if dst == nil {
-		return
-	}
-	indexCards := func(cards []models.CharacterCard) (map[string]int, map[string]int) {
-		byID := make(map[string]int, len(cards))
-		byName := make(map[string]int, len(cards))
-		for i, ch := range cards {
-			if ch.ID != "" {
-				byID[ch.ID] = i
-			}
-			if key := strings.ToLower(strings.TrimSpace(ch.Name)); key != "" {
-				byName[key] = i
-			}
-		}
-		return byID, byName
-	}
-	findCard := func(byID, byName map[string]int, card models.CharacterCard) int {
-		if card.ID != "" {
-			if found, ok := byID[card.ID]; ok {
-				return found
-			}
-		}
-		if key := strings.ToLower(strings.TrimSpace(card.Name)); key != "" {
-			if found, ok := byName[key]; ok {
-				return found
-			}
-		}
-		return -1
-	}
-	liveByID, liveByName := indexCards(dst.Characters)
-	baseByID, baseByName := indexCards(baseline.characters)
-	for _, card := range src.Characters {
-		dstIdx := findCard(liveByID, liveByName, card)
-		if dstIdx < 0 {
-			// A card the author deleted while the refresh ran stays deleted.
-			if findCard(baseByID, baseByName, card) >= 0 {
-				continue
-			}
-			dst.Characters = append(dst.Characters, card)
-			if card.ID != "" {
-				liveByID[card.ID] = len(dst.Characters) - 1
-			}
-			if key := strings.ToLower(strings.TrimSpace(card.Name)); key != "" {
-				liveByName[key] = len(dst.Characters) - 1
-			}
-			continue
-		}
-		baseIdx := findCard(baseByID, baseByName, card)
-		live := &dst.Characters[dstIdx]
-		changed := false
-		if baseIdx < 0 {
-			// A card created by an earlier refresh chunk; merge every line so
-			// a same-named card added by the author keeps both sets of facts.
-			changed = appendWorldTextField(&live.Identity, card.Identity) || changed
-			changed = appendWorldTextField(&live.Personality, card.Personality) || changed
-			changed = appendWorldTextField(&live.Voice, card.Voice) || changed
-			changed = appendWorldTextField(&live.Goals, card.Goals) || changed
-			changed = appendWorldTextField(&live.Boundaries, card.Boundaries) || changed
-			changed = appendWorldTextField(&live.PersonalMemory, card.PersonalMemory) || changed
-			changed = appendWorldTextField(&live.RelationshipAttitudes, card.RelationshipAttitudes) || changed
-			live.Aliases = mergeAliases(live.Aliases, aliasesExceptName(cleanAliases(card.Aliases), live.Name))
-		} else {
-			base := baseline.characters[baseIdx]
-			changed = mergeRefreshProse(&live.Identity, base.Identity, card.Identity) || changed
-			changed = mergeRefreshProse(&live.Personality, base.Personality, card.Personality) || changed
-			changed = mergeRefreshProse(&live.Voice, base.Voice, card.Voice) || changed
-			changed = mergeRefreshProse(&live.Goals, base.Goals, card.Goals) || changed
-			changed = mergeRefreshProse(&live.Boundaries, base.Boundaries, card.Boundaries) || changed
-			changed = mergeRefreshProse(&live.PersonalMemory, base.PersonalMemory, card.PersonalMemory) || changed
-			changed = mergeRefreshProse(&live.RelationshipAttitudes, base.RelationshipAttitudes, card.RelationshipAttitudes) || changed
-			if extra := aliasDelta(base.Aliases, card.Aliases); len(extra) > 0 {
-				live.Aliases = mergeAliases(live.Aliases, aliasesExceptName(extra, live.Name))
-			}
-		}
-		if changed {
-			live.UpdatedAt = card.UpdatedAt
-		}
-	}
-	mergeRefreshProse(&dst.StyleNotes, baseline.styleNotes, src.StyleNotes)
-	mergeRefreshProse(&dst.PlotOutline, baseline.plotOutline, src.PlotOutline)
-	if strings.TrimSpace(src.StyleTemplate) != "" && dst.StyleTemplate != src.StyleTemplate &&
-		dst.StyleTemplate == baseline.styleTemplate &&
-		strings.HasPrefix(src.StyleTemplate, baseline.styleTemplate) {
-		dst.StyleTemplate = src.StyleTemplate
-	}
-	dst.AnalysisSegments = src.AnalysisSegments
-	dst.CompletedAnalysisSegments = src.CompletedAnalysisSegments
-	dst.AnalysisSegmentCount = src.AnalysisSegmentCount
-	dst.AnalysisSourceCodePointCount = src.AnalysisSourceCodePointCount
-	dst.AnalysisWorldRefreshComplete = src.AnalysisWorldRefreshComplete
-	dst.RefreshedUpTo = src.RefreshedUpTo
-	dst.AnalysisSourceHash = src.AnalysisSourceHash
-	dst.LastRefreshedAt = src.LastRefreshedAt
-}
-
-func appendWorldTextField(dst *string, incoming string) bool {
-	next := appendWorldText(*dst, incoming)
-	if next == *dst {
-		return false
-	}
-	*dst = next
-	return true
 }
 
 func isNoAdditions(text string) bool {

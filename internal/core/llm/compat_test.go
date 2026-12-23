@@ -245,9 +245,8 @@ func TestAnthropicCompleteTurnRetriesWithoutThinking(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	on := true
 	provider := models.NewProviderSetting(models.ProviderAnthropic)
-	provider.Thinking = &on
+	provider.Thinking = new(true)
 	client := NewAnthropic(server.URL, "k", provider, nil)
 	turn, err := client.CompleteTurn(context.Background(), NewRequest("claude", []models.LLMMessage{models.UserMessage("hi")}))
 	if err != nil {
@@ -274,7 +273,7 @@ func TestGeminiCacheCancelDoesNotRecordFailureAndCapsSize(t *testing.T) {
 	provider := models.NewProviderSetting(models.ProviderGemini)
 	provider.ID = "g1"
 	client := NewGemini(server.URL, "k", provider, nil)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	req := NewRequest("gemini-2.5-pro", []models.LLMMessage{
 		models.SystemMessage(strings.Repeat("系统设定背景规则。", 1200)),
@@ -319,8 +318,7 @@ func TestOpenAICompleteToolCallRetriesWithoutThinkingOnReasoningOnly(t *testing.
 	t.Cleanup(server.Close)
 
 	provider := models.NewProviderSetting(models.ProviderDeepSeek)
-	level := models.ThinkingHigh
-	provider.ThinkingLevel = &level
+	provider.ThinkingLevel = new(models.ThinkingHigh)
 	client := NewOpenAI(server.URL, "k", provider, nil)
 	req := NewRequest("deepseek-flash", []models.LLMMessage{models.UserMessage("hi")})
 	req.Tools = []models.LLMToolDefinition{{Name: "create_character_card", ParametersJSON: `{"type":"object"}`}}
@@ -369,8 +367,7 @@ func TestOpenAICompleteToolCallReportsReasoningOnlyAndLengthErrors(t *testing.T)
 			provider := models.NewProviderSetting(models.ProviderDeepSeek)
 			client := NewOpenAI(server.URL, "k", provider, nil)
 			req := NewRequest("deepseek-flash", []models.LLMMessage{models.UserMessage("hi")})
-			off := false
-			req.Thinking = &off
+			req.Thinking = new(false)
 
 			_, err := client.CompleteToolCall(context.Background(), req)
 			apiErr, ok := errors.AsType[*Error](err)

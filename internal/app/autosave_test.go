@@ -131,25 +131,17 @@ func TestDraftJournalQueuesOnlyLatestSnapshot(t *testing.T) {
 	third.ProjectID = s.Project.ID
 
 	s.writeMu.Lock()
-	firstSeq := s.draftJournalSeq.Add(1)
-	s.queueDraftJournal(a.store, firstSeq, first)
-	secondSeq := s.draftJournalSeq.Add(1)
-	s.queueDraftJournal(a.store, secondSeq, second)
-	thirdSeq := s.draftJournalSeq.Add(1)
-	s.queueDraftJournal(a.store, thirdSeq, third)
-	s.draftJournalMu.Lock()
-	if s.draftJournalPending == nil || s.draftJournalPending.seq != thirdSeq {
-		s.draftJournalMu.Unlock()
+	s.queueDraftJournal(a.store, first)
+	s.queueDraftJournal(a.store, second)
+	s.queueDraftJournal(a.store, third)
+	if s.draftJournalWriter.idle() {
 		s.writeMu.Unlock()
-		t.Fatalf("queued snapshot was not coalesced to the latest")
+		t.Fatal("draft writer completed while writeMu was held")
 	}
-	s.draftJournalMu.Unlock()
 	s.writeMu.Unlock()
 
 	waitFor(t, "the coalesced draft journal to write", func() bool {
-		s.draftJournalMu.Lock()
-		defer s.draftJournalMu.Unlock()
-		return !s.draftJournalWriting && s.draftJournalPending == nil
+		return s.draftJournalWriter.idle()
 	})
 	journal, err := a.store.LoadDraftJournal(s.Project.ID)
 	if err != nil || len(journal.Deltas) == 0 || journal.Deltas[0].Text != "第三版" {
@@ -165,14 +157,11 @@ func TestClearPendingDraftJournalSkipsStaleWrite(t *testing.T) {
 	journal.ProjectID = s.Project.ID
 
 	s.writeMu.Lock()
-	seq := s.draftJournalSeq.Add(1)
-	s.queueDraftJournal(a.store, seq, journal)
+	s.queueDraftJournal(a.store, journal)
 	s.clearPendingDraftJournal()
 	s.writeMu.Unlock()
 	waitFor(t, "the stale draft worker to exit", func() bool {
-		s.draftJournalMu.Lock()
-		defer s.draftJournalMu.Unlock()
-		return !s.draftJournalWriting
+		return s.draftJournalWriter.idle()
 	})
 	if stored, err := a.store.LoadDraftJournal(s.Project.ID); err == nil && len(stored.Deltas) > 0 {
 		t.Fatalf("cleared draft journal still wrote: %+v", stored)

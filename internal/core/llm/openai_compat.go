@@ -139,7 +139,7 @@ func intPtrIfPositive(value int) *int {
 	if value <= 0 {
 		return nil
 	}
-	return &value
+	return new(value)
 }
 
 // clip shortens a server body so an error message stays readable.

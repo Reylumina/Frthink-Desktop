@@ -19,12 +19,12 @@ func TestMergeWorldRefreshSnapshotPreservesLiveCardEdits(t *testing.T) {
 		PlotOutline: "旧主线",
 		StyleNotes:  "旧文风",
 	}
-	baseline := snapshotWorldRefreshBaseline(world)
+	baseline := models.SnapshotWorldRefreshBaseline(world)
 
 	// Working copy the background refresh mutates.
 	refreshed := world
 	refreshed.Characters = append([]models.CharacterCard(nil), world.Characters...)
-	mergeWorldRefresh(&refreshed, worldRefreshPayload{Characters: []worldRefreshCharacter{{
+	models.MergeWorldRefresh(&refreshed, models.WorldRefreshPayload{Characters: []models.WorldRefreshCharacter{{
 		Name:     "林渊",
 		Aliases:  []string{"玄衣"},
 		Identity: "剑客",
@@ -37,7 +37,7 @@ func TestMergeWorldRefreshSnapshotPreservesLiveCardEdits(t *testing.T) {
 	live.Characters[0].Aliases = append([]string(nil), world.Characters[0].Aliases...)
 	live.PlotOutline = "旧主线\n作者新线索"
 
-	mergeWorldRefreshSnapshot(&live, refreshed, baseline)
+	models.MergeWorldRefreshSnapshot(&live, refreshed, baseline)
 
 	liveCard := live.Characters[0]
 	if !strings.Contains(liveCard.Identity, "作者新设定") || !strings.Contains(liveCard.Identity, "剑客") {
@@ -59,16 +59,16 @@ func TestMergeWorldRefreshSnapshotPreservesLiveCardEdits(t *testing.T) {
 func TestMergeWorldRefreshSnapshotRespectsDeletesAndAddsNewCards(t *testing.T) {
 	card := models.NewCharacterCard("林渊")
 	world := models.WorldBook{Characters: []models.CharacterCard{card}}
-	baseline := snapshotWorldRefreshBaseline(world)
+	baseline := models.SnapshotWorldRefreshBaseline(world)
 	refreshed := world
 	refreshed.Characters = append([]models.CharacterCard(nil), world.Characters...)
-	mergeWorldRefresh(&refreshed, worldRefreshPayload{Characters: []worldRefreshCharacter{
+	models.MergeWorldRefresh(&refreshed, models.WorldRefreshPayload{Characters: []models.WorldRefreshCharacter{
 		{Name: "林渊", Identity: "剑客"},
 		{Name: "苏晚", Identity: "医师"},
 	}})
 
 	live := models.WorldBook{}
-	mergeWorldRefreshSnapshot(&live, refreshed, baseline)
+	models.MergeWorldRefreshSnapshot(&live, refreshed, baseline)
 
 	if len(live.Characters) != 1 || live.Characters[0].Name != "苏晚" {
 		t.Fatalf("characters = %#v, want only the new card", live.Characters)

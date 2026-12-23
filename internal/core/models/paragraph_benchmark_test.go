@@ -10,8 +10,7 @@ import (
 func BenchmarkSplitParagraphs(b *testing.B) {
 	text := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 8000)
 	b.SetBytes(int64(len(text)))
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if len(SplitParagraphs(text)) == 0 {
 			b.Fatal("no paragraphs")
 		}
@@ -23,8 +22,7 @@ func BenchmarkSplitParagraphs(b *testing.B) {
 func BenchmarkUTF16Length(b *testing.B) {
 	text := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 8000)
 	b.SetBytes(int64(len(text)))
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if UTF16Length(text) == 0 {
 			b.Fatal("empty")
 		}

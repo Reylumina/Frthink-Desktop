@@ -38,8 +38,10 @@ func BenchmarkSaveNow(b *testing.B) {
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 4000)
 	s.Editor.Set(body)
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	i := 0
+	for b.Loop() {
 		s.Editor.Set(fmt.Sprintf("%s第 %d 次修改。", body, i))
 		s.SaveNow(a)
+		i++
 	}
 }

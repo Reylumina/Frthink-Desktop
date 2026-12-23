@@ -1,4 +1,4 @@
-package app
+package pccore
 
 import (
 	"bytes"
@@ -14,46 +14,42 @@ import (
 	"frthink/internal/core/models"
 )
 
-var errPCCoreJobCancelled = errors.New("PC Core 蒸馏任务已取消")
+// ErrJobCancelled is returned when the server reports that a distillation
+// job was cancelled.
+var ErrJobCancelled = errors.New("PC Core 蒸馏任务已取消")
 
-const pcCoreMaxPollFailures = 3
+const maxPollFailures = 3
 
-// distillationRunner is the signature shared by the in-process online path
-// and the local PC Core HTTP path.
+// distillPollInterval paces job polling while heavy distillation runs on the
+// local PC Core server.
+var distillPollInterval = 500 * time.Millisecond
 
-type distillationRunner func(
-	ctx context.Context,
-	sourceText string,
-	baseline *models.DistillationBaseline,
-	onProgress func(done, total int, stage string),
-) (models.VerifiedPatch, error)
-
-// pcCoreDistillClient submits heavy distillation to the local PC Core server.
+// DistillClient submits heavy distillation to the local PC Core server.
 // The server owns the job, so progress and the finished patch stay available
 // while the user navigates away from the book.
-type pcCoreDistillClient struct {
+type DistillClient struct {
 	baseURL string
 	token   string
 	http    *http.Client
 }
 
-// newPCCoreDistillClient builds a loopback-friendly client from the address
-// the server actually bound. A wildcard bind is reached through 127.0.0.1.
-func newPCCoreDistillClient(addr, token string) *pcCoreDistillClient {
+// NewDistillClient builds a loopback-friendly client from the address the
+// server actually bound. A wildcard bind is reached through 127.0.0.1.
+func NewDistillClient(addr, token string) *DistillClient {
 	host := strings.TrimSpace(addr)
 	if after, ok := strings.CutPrefix(host, "0.0.0.0:"); ok {
 		host = "127.0.0.1:" + after
 	} else if after, ok := strings.CutPrefix(host, "[::]:"); ok {
 		host = "127.0.0.1:" + after
 	}
-	return &pcCoreDistillClient{
+	return &DistillClient{
 		baseURL: "http://" + host,
 		token:   strings.TrimSpace(token),
 		http:    &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
-func (c *pcCoreDistillClient) do(ctx context.Context, method, path string, in, out any) error {
+func (c *DistillClient) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		raw, err := json.Marshal(in)
@@ -102,9 +98,9 @@ func (c *pcCoreDistillClient) do(ctx context.Context, method, path string, in, o
 	return nil
 }
 
-// distill creates a source and a job, polls the job until it finishes and
+// Run creates a source and a job, polls the job until it finishes and
 // returns the verified patch.
-func (c *pcCoreDistillClient) distill(
+func (c *DistillClient) Run(
 	ctx context.Context,
 	sourceText string,
 	baseline *models.DistillationBaseline,
@@ -178,7 +174,7 @@ func (c *pcCoreDistillClient) distill(
 			}
 			return models.VerifiedPatch{}, errors.New("PC Core 蒸馏失败：" + detail)
 		case "cancelled":
-			return models.VerifiedPatch{}, errPCCoreJobCancelled
+			return models.VerifiedPatch{}, ErrJobCancelled
 		}
 		select {
 		case <-ctx.Done():
@@ -186,11 +182,11 @@ func (c *pcCoreDistillClient) distill(
 			// cancel the server task or it would keep spending tokens.
 			cancelJob()
 			return models.VerifiedPatch{}, ctx.Err()
-		case <-time.After(pcCorePollInterval):
+		case <-time.After(distillPollInterval):
 		}
 		if err := c.do(ctx, http.MethodGet, "/v1/distillation/jobs/"+job.ID, nil, &job); err != nil {
 			pollFailures++
-			if pollFailures < pcCoreMaxPollFailures {
+			if pollFailures < maxPollFailures {
 				continue
 			}
 			cancelJob()
@@ -198,34 +194,5 @@ func (c *pcCoreDistillClient) distill(
 		}
 		pollFailures = 0
 		report()
-	}
-}
-
-// distillationRunnerForBackend selects the configured backend. When pc_core
-// is selected but its server is not listening, the online in-process path is
-// used, so a stopped server never blocks a distillation.
-func (a *App) distillationRunnerForBackend() distillationRunner {
-	online := a.runPCCoreDistillation
-	if a.settings.HeavyDistillationBackend != "pc_core" {
-		return online
-	}
-	running, addr := false, ""
-	if a.pcCore != nil {
-		running, addr = a.pcCore.Status()
-	}
-	if !running || strings.TrimSpace(addr) == "" {
-		a.Toast("本地 PC Core 未运行，已回退在线蒸馏")
-		return online
-	}
-	client := newPCCoreDistillClient(addr, a.settings.CoreDeviceToken)
-	return func(ctx context.Context, sourceText string, baseline *models.DistillationBaseline, onProgress func(done, total int, stage string)) (models.VerifiedPatch, error) {
-		patch, err := client.distill(ctx, sourceText, baseline, onProgress)
-		if err == nil || ctx.Err() != nil || errors.Is(err, errPCCoreJobCancelled) {
-			return patch, err
-		}
-		a.Update(func() {
-			a.Toast("PC Core 蒸馏失败，已回退在线蒸馏：" + err.Error())
-		})
-		return online(ctx, sourceText, baseline, onProgress)
 	}
 }

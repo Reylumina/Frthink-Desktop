@@ -87,13 +87,14 @@ func (a *App) taskModelsCard() {
 		if id == "" {
 			return "跟随当前"
 		}
-		for _, item := range a.settings.Providers {
-			if item.ID == id {
-				if model := item.ResolvedModel(); model != "" {
-					return item.DisplayTitle() + " · " + model
-				}
-				return item.DisplayTitle()
+		if i := slices.IndexFunc(a.settings.Providers, func(item models.ProviderSetting) bool {
+			return item.ID == id
+		}); i >= 0 {
+			item := &a.settings.Providers[i]
+			if model := item.ResolvedModel(); model != "" {
+				return item.DisplayTitle() + " · " + model
 			}
+			return item.DisplayTitle()
 		}
 		return "跟随当前"
 	}
@@ -107,10 +108,10 @@ func (a *App) taskModelsCard() {
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
 				style.Grow(1),
 			)
-			transID := a.settings.TranslationProviderID
-			selectField(&transID, ids, labelFor, 240, ControlHeightComfort, func() {
-				if transID != a.settings.TranslationProviderID {
-					a.settings.TranslationProviderID = transID
+			transID := new(a.settings.TranslationProviderID)
+			selectField(transID, ids, labelFor, 240, ControlHeightComfort, func() {
+				if *transID != a.settings.TranslationProviderID {
+					a.settings.TranslationProviderID = *transID
 					a.scheduleSettingsSave()
 					a.bumpProviderRev()
 				}
@@ -288,15 +289,15 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 			if len(ids) == 0 {
 				return
 			}
-			selected := provider.CredentialID
-			if selected == "" {
-				selected = ids[0]
+			selected := new(provider.CredentialID)
+			if *selected == "" {
+				*selected = ids[0]
 			}
-			credential := a.credentialByID(selected)
+			credential := a.credentialByID(*selected)
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-				selectField(&selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort, func() {
-					if selected != provider.CredentialID {
-						provider.CredentialID = selected
+				selectField(selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort, func() {
+					if *selected != provider.CredentialID {
+						provider.CredentialID = *selected
 						a.ensureAPIKeyDraft()
 						a.invalidateProviderModels(provider.ID)
 						a.scheduleSettingsSave()
@@ -394,7 +395,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 				}
 				proto := selectedProto
 				a.swapProtocolBaseURL(provider, prevProto, proto)
-				provider.WireProtocol = &proto
+				provider.WireProtocol = new(proto)
 				a.invalidateProviderModels(provider.ID)
 				a.scheduleSettingsSave()
 				a.bumpProviderRev()
@@ -416,8 +417,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 		}
 		proto := selectedProto
 		if !selectedPreset.SupportsWireProtocol(proto) {
-			custom := models.PresetCustom
-			provider.Preset = &custom
+			provider.Preset = new(models.PresetCustom)
 			if strings.EqualFold(strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/"), strings.TrimRight(selectedPreset.BaseURLFor(prevProto), "/")) {
 				provider.BaseURL = ""
 			}
@@ -425,7 +425,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 		} else {
 			a.swapProtocolBaseURL(provider, prevProto, proto)
 		}
-		provider.WireProtocol = &proto
+		provider.WireProtocol = new(proto)
 		a.apiKeyDraft = a.providerAPIKey(provider)
 		a.invalidateProviderModels(provider.ID)
 		a.scheduleSettingsSave()
@@ -436,7 +436,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 			return
 		}
 		preset := selectedPreset
-		provider.Preset = &preset
+		provider.Preset = new(preset)
 		if preset == models.PresetCustom {
 			if prevPreset != models.PresetCustom {
 				provider.BaseURL = ""

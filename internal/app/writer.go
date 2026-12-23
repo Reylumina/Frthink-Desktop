@@ -34,7 +34,7 @@ type writerUIState struct {
 	// composer gives its place to the selection bar and every turn takes a check
 	// box, the way iOS replaces the input with WriterSelectionBar.
 	chatSelection bool
-	chatSelected  map[string]bool
+	chatSelected  *ui.Set[string]
 	// rail holds the anchor rail's drag and click-jump state. It lives in
 	// chat_rail.go beside the code that drives it.
 	rail                chatRailState
@@ -58,6 +58,9 @@ type writerUIState struct {
 	// activeAgentSig lets the agent settings strip and editor switch
 	// without rebuilding the settings page.
 	activeAgentSig *ui.Signal[string]
+	// agentsRev wakes the agent profile selector and skill editor after
+	// profile changes without rebuilding the settings page.
+	agentsRev *ui.Signal[uint64]
 }
 
 // writer is the 码字机: the conversation is the page, the composer is fixed at

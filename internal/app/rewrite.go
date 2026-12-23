@@ -24,7 +24,11 @@ const (
 // rewriteState holds the inline rewrite popover's selection, stream buffer and
 // background task.
 type rewriteState struct {
-	rewriteOpen        *ui.Signal[bool]
+	rewriteOpen *ui.Signal[bool]
+	rewriteRev  *ui.Signal[uint64]
+	// rewritePromptRev counts programmatic instruction edits from prompt chips,
+	// so the stable instruction field refreshes without remaking on stream ticks.
+	rewritePromptRev   uint64
 	rewriteInstruction string
 	rewriteResult      string
 	rewriteSelected    string
@@ -39,6 +43,20 @@ type rewriteState struct {
 	rewriteStreamMu    sync.Mutex
 	rewriteStreamBuf   []byte
 	rewriteStreamSched bool
+}
+
+// rewriteRevSignal is the revision shared by the rewrite popover's dynamic body.
+func (a *App) rewriteRevSignal() *ui.Signal[uint64] {
+	if a.rewriteRev == nil {
+		a.rewriteRev = ui.NewSignal[uint64](0)
+	}
+	return a.rewriteRev
+}
+
+// invalidateRewrite wakes the rewrite popover without rebuilding the writer page.
+func (a *App) invalidateRewrite() {
+	sig := a.rewriteRevSignal()
+	writeSignal(a, sig, sig.Peek()+1)
 }
 
 func headRunes(text string, limit int) string {
@@ -147,14 +165,16 @@ func (a *App) appendRewritePrompt(text string) {
 	current := strings.TrimSpace(a.rewriteInstruction)
 	if current == "" {
 		a.rewriteInstruction = text
-		a.Invalidate()
+		a.rewritePromptRev++
+		a.invalidateRewrite()
 		return
 	}
 	if strings.Contains(current, text) {
 		return
 	}
 	a.rewriteInstruction = current + "\n" + text
-	a.Invalidate()
+	a.rewritePromptRev++
+	a.invalidateRewrite()
 }
 
 func (a *App) startRewrite(s *Session) {
@@ -182,7 +202,7 @@ func (a *App) startRewrite(s *Session) {
 	a.rewriteResult = ""
 	a.clearRewriteStream()
 	ctx, run, cancel := a.rewriteTask.start(a.lifecycleContext())
-	a.Invalidate()
+	a.invalidateRewrite()
 
 	client := a.newProviderClient(provider, key)
 
@@ -208,7 +228,7 @@ func (a *App) startRewrite(s *Session) {
 			if cancelTask {
 				a.rewriteTask.finish(run)
 			}
-			a.Invalidate()
+			a.invalidateRewrite()
 		})
 	}
 
@@ -286,7 +306,7 @@ func (a *App) appendRewriteDelta(run uint64, text string) {
 			return
 		}
 		a.rewriteResult += string(pending)
-		a.Invalidate()
+		a.invalidateRewrite()
 	})
 }
 
@@ -300,21 +320,21 @@ func (a *App) applyRewrite(s *Session) {
 	result := strings.TrimSpace(a.rewriteResult)
 	if result == "" {
 		a.rewriteError = "改写结果为空"
-		a.Invalidate()
+		a.invalidateRewrite()
 		return
 	}
 	body := s.Editor.String()
 	if !a.rewriteVersionSet || a.rewriteVersion != s.Editor.Version() {
 		a.rewriteVersionSet = false
 		a.rewriteError = "正文已修改，选区已失效，请重新选择后再改写"
-		a.Invalidate()
+		a.invalidateRewrite()
 		return
 	}
 	start, end := a.rewriteStartByte, a.rewriteEndByte
 	if start < 0 || end > len(body) || start >= end ||
 		!utf8.ValidString(body[start:end]) || body[start:end] != a.rewriteSelected {
 		a.rewriteError = "选区已变化，请重新选择后再改写"
-		a.Invalidate()
+		a.invalidateRewrite()
 		return
 	}
 	s.Editor.Edit(editorEdit(start, end, result))
@@ -355,7 +375,12 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				style.FontSize(TypeCaptionSize),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
-			kit.TextArea(&a.rewriteInstruction).Style(style.Height(70)).Placeholder("例如：更克制、更具体")
+			ui.DynamicOn(func() uint64 {
+				a.rewriteRevSignal().Get()
+				return a.rewritePromptRev
+			}, func(uint64) {
+				kit.TextArea(&a.rewriteInstruction).Style(style.Height(70)).Placeholder("例如：更克制、更具体")
+			})
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				textAction("更简洁").OnClick(func() {
 					a.appendRewritePrompt("在不删信息的前提下压缩句子，去掉空泛修饰。")
@@ -368,49 +393,52 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				})
 			})
 
-			if a.rewriteError != "" {
-				ui.Text(a.rewriteError).Style(
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
-					style.FontSize(TypeCaptionSize),
-				)
-			}
-			if a.rewriteTask.active() {
-				ui.Text("正在改写…").Style(
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					style.FontSize(TypeCaptionSize),
-				)
-			}
-			if a.rewriteResult != "" {
-				ui.Text("改写结果").Style(
-					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-				)
-				kit.TextArea(&a.rewriteResult).Style(style.Height(130))
-			}
-
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-				switch {
-				case a.rewriteTask.active():
-					textAction("停止").OnClick(func() {
-						a.stopRewrite()
-						a.Invalidate()
-					})
-				case a.rewriteResult == "":
-					primaryButton("开始改写").OnClick(func() {
-						a.startRewrite(s)
-					})
-				default:
-					primaryButton("替换选区").OnClick(func() {
-						a.applyRewrite(s)
-					})
-					textAction("重新生成").OnClick(func() {
-						a.startRewrite(s)
-					})
+			ui.Dynamic(func() {
+				a.rewriteRevSignal().Get()
+				if a.rewriteError != "" {
+					ui.Text(a.rewriteError).Style(
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
+						style.FontSize(TypeCaptionSize),
+					)
 				}
-				ui.Spacer().Style(style.Grow(1))
-				textAction("取消").OnClick(func() {
-					a.stopRewrite()
-					writeSignal(a, a.rewriteOpen, false)
+				if a.rewriteTask.active() {
+					ui.Text("正在改写…").Style(
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.FontSize(TypeCaptionSize),
+					)
+				}
+				if a.rewriteResult != "" {
+					ui.Text("改写结果").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
+					kit.TextArea(&a.rewriteResult).Style(style.Height(130))
+				}
+
+				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+					switch {
+					case a.rewriteTask.active():
+						textAction("停止").OnClick(func() {
+							a.stopRewrite()
+							a.invalidateRewrite()
+						})
+					case a.rewriteResult == "":
+						primaryButton("开始改写").OnClick(func() {
+							a.startRewrite(s)
+						})
+					default:
+						primaryButton("替换选区").OnClick(func() {
+							a.applyRewrite(s)
+						})
+						textAction("重新生成").OnClick(func() {
+							a.startRewrite(s)
+						})
+					}
+					ui.Spacer().Style(style.Grow(1))
+					textAction("取消").OnClick(func() {
+						a.stopRewrite()
+						writeSignal(a, a.rewriteOpen, false)
+					})
 				})
 			})
 		})

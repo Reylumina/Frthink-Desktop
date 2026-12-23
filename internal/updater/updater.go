@@ -1,4 +1,8 @@
-package app
+// Package updater is the auto-update engine: it discovers the latest GitHub
+// release, downloads the setup installer through direct and mirror channels
+// with header, stall and size limits, and launches the installer on relaunch.
+// It keeps no UI state.
+package updater
 
 import (
 	"context"
@@ -11,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,67 +48,69 @@ var defaultGitHubMirrors = []string{
 	"https://ghproxy.net/",
 }
 
-// autoUpdateCheckDelay keeps the launch check out of the first paint.
-var autoUpdateCheckDelay = 3 * time.Second
+// ErrNoUpdatePublished reports that the release API has no published release.
+var ErrNoUpdatePublished = errors.New("no release published")
 
-var errNoUpdatePublished = errors.New("no release published")
+// Progress receives the installer bytes downloaded so far and the total size
+// when the server reports one.
+type Progress func(downloaded, total int64)
 
-type updateHTTPStatusError struct {
-	code int
+// Candidate is a newer published release and the download that installs it.
+type Candidate struct {
+	Version string
+	Notes   string
+	Install func(ctx context.Context, progress Progress) error
 }
 
-func (e *updateHTTPStatusError) Error() string {
-	return fmt.Sprintf("HTTP %d", e.code)
-}
-
-type updateStage int
-
-const (
-	updateStageIdle updateStage = iota
-	updateStageChecking
-	updateStageUpToDate
-	updateStageUnsupported
-	updateStageAvailable
-	updateStageDownloading
-	updateStageReady
-	updateStageError
-)
-
-type updateCandidate struct {
-	version string
-	notes   string
-	install func(ctx context.Context, progress func(downloaded, total int64)) error
-}
-
-type updateBackend interface {
+// Backend checks for a newer release, downloads its installer and relaunches
+// into the installed build.
+type Backend interface {
 	Enabled() bool
 	SetMirror(mirror string)
-	Check(ctx context.Context) (*updateCandidate, error)
+	Check(ctx context.Context) (*Candidate, error)
 	Relaunch()
 }
 
-type releaseUpdateBackend struct {
+type httpStatusError struct {
+	code int
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("HTTP %d", e.code)
+}
+
+// ReleaseBackend implements Backend against GitHub releases and their mirror
+// proxies.
+type ReleaseBackend struct {
 	mu        sync.RWMutex
 	client    *http.Client
 	mirror    string
 	setupPath string
 }
 
-func (b *releaseUpdateBackend) Enabled() bool { return mygo.Updater.Enabled() }
+// NewReleaseBackend returns a ReleaseBackend using the default update HTTP
+// client.
+func NewReleaseBackend() *ReleaseBackend {
+	return &ReleaseBackend{client: newHTTPClient()}
+}
 
-func (b *releaseUpdateBackend) SetMirror(mirror string) {
+// Enabled reports whether the running build can update itself in place.
+func (b *ReleaseBackend) Enabled() bool { return mygo.Updater.Enabled() }
+
+// SetMirror sets the optional custom mirror prefix.
+func (b *ReleaseBackend) SetMirror(mirror string) {
 	b.mu.Lock()
 	b.mirror = strings.TrimSpace(mirror)
 	b.mu.Unlock()
 }
 
-func (b *releaseUpdateBackend) currentMirror() string {
+func (b *ReleaseBackend) currentMirror() string {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.mirror
 }
 
-func (b *releaseUpdateBackend) takeSetupPath() string {
+func (b *ReleaseBackend) takeSetupPath() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	path := b.setupPath
@@ -111,7 +118,7 @@ func (b *releaseUpdateBackend) takeSetupPath() string {
 	return path
 }
 
-func (b *releaseUpdateBackend) setSetupPath(path string) {
+func (b *ReleaseBackend) setSetupPath(path string) {
 	b.mu.Lock()
 	previous := b.setupPath
 	b.setupPath = path
@@ -121,22 +128,24 @@ func (b *releaseUpdateBackend) setSetupPath(path string) {
 	}
 }
 
-func (b *releaseUpdateBackend) Check(ctx context.Context) (*updateCandidate, error) {
+// Check returns a candidate when the latest release is newer than this build,
+// or nil when the build is current.
+func (b *ReleaseBackend) Check(ctx context.Context) (*Candidate, error) {
 	mirror := b.currentMirror()
 	release, err := fetchLatestRelease(ctx, b.client, mirror)
 	if err != nil {
 		return nil, err
 	}
 	latest := strings.TrimPrefix(strings.TrimSpace(release.TagName), "v")
-	if latest == "" || compareUpdateVersions(latest, version.Version) <= 0 {
+	if latest == "" || CompareVersions(latest, version.Version) <= 0 {
 		return nil, nil
 	}
 	assetURL, assetSize := release.setupAsset()
 	if assetURL == "" {
 		assetURL = githubReleaseDownload + strings.TrimSpace(release.TagName) + "/" + setupAssetName
 	}
-	candidate := &updateCandidate{version: latest, notes: release.Body}
-	candidate.install = func(runCtx context.Context, progress func(downloaded, total int64)) error {
+	candidate := &Candidate{Version: latest, Notes: release.Body}
+	candidate.Install = func(runCtx context.Context, progress Progress) error {
 		// Remove a previously downloaded installer before fetching a new one
 		// so temp installers do not pile up across retries.
 		if previous := b.takeSetupPath(); previous != "" {
@@ -152,7 +161,9 @@ func (b *releaseUpdateBackend) Check(ctx context.Context) (*updateCandidate, err
 	return candidate, nil
 }
 
-func (b *releaseUpdateBackend) Relaunch() {
+// Relaunch starts the downloaded setup program silently and quits this app so
+// the installer can replace it.
+func (b *ReleaseBackend) Relaunch() {
 	b.mu.RLock()
 	setupPath := b.setupPath
 	b.mu.RUnlock()
@@ -167,7 +178,7 @@ func (b *releaseUpdateBackend) Relaunch() {
 	mygo.App.Quit()
 }
 
-func newUpdateHTTPClient() *http.Client {
+func newHTTPClient() *http.Client {
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
@@ -220,7 +231,7 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string)
 	}()
 
 	release, apiErr := fetchReleaseFromAPI(raceCtx, client)
-	if apiErr == nil || errors.Is(apiErr, errNoUpdatePublished) {
+	if apiErr == nil || errors.Is(apiErr, ErrNoUpdatePublished) {
 		cancelRace()
 		return release, apiErr
 	}
@@ -246,10 +257,10 @@ func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*githubRelea
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, errNoUpdatePublished
+		return nil, ErrNoUpdatePublished
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &updateHTTPStatusError{code: resp.StatusCode}
+		return nil, &httpStatusError{code: resp.StatusCode}
 	}
 	var release githubRelease
 	if err := json.NewDecoder(io.LimitReader(resp.Body, updateMaxReleaseBytes)).Decode(&release); err != nil {
@@ -349,7 +360,9 @@ func releaseTagFromLocation(location string) string {
 	return ""
 }
 
-func compareUpdateVersions(a, b string) int {
+// CompareVersions compares two dotted version strings, ignoring a leading "v"
+// and pre-release or build metadata, and returns -1, 0 or 1.
+func CompareVersions(a, b string) int {
 	parse := func(v string) []int {
 		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 		v, _, _ = strings.Cut(v, "-")
@@ -362,7 +375,7 @@ func compareUpdateVersions(a, b string) int {
 		return out
 	}
 	av, bv := parse(a), parse(b)
-	for i := 0; i < len(av) || i < len(bv); i++ {
+	for i := range max(len(av), len(bv)) {
 		var x, y int
 		if i < len(av) {
 			x = av[i]
@@ -401,12 +414,13 @@ func orderedCandidates(custom string, rawURL string) []mirrorCandidate {
 }
 
 func updateMirrorPrefixes(custom string) []string {
-	var out []string
-	if trimmed := strings.TrimSpace(custom); trimmed != "" {
+	trimmed := strings.TrimSpace(custom)
+	out := make([]string, 0, len(defaultGitHubMirrors)+1)
+	if trimmed != "" {
 		out = append(out, trimmed)
 	}
 	for _, m := range defaultGitHubMirrors {
-		if m != strings.TrimSpace(custom) {
+		if m != trimmed {
 			out = append(out, m)
 		}
 	}
@@ -423,7 +437,7 @@ func applyMirrorPrefix(prefix, rawURL string) string {
 	return strings.TrimRight(prefix, "/") + "/" + rawURL
 }
 
-func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawURL string, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawURL string, knownSize int64, progress Progress) (string, error) {
 	if knownSize > updateMaxSetupBytes {
 		return "", fmt.Errorf("更新安装程序超过大小上限")
 	}
@@ -459,10 +473,7 @@ func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawU
 		}
 		lastErr = err
 		// Drop the failed/stalled channel and race the remaining channels.
-		next := make([]mirrorCandidate, 0, len(remaining)-1)
-		next = append(next, remaining[:winnerIdx]...)
-		next = append(next, remaining[winnerIdx+1:]...)
-		remaining = next
+		remaining = slices.Delete(remaining, winnerIdx, winnerIdx+1)
 	}
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的更新通道")
@@ -505,7 +516,7 @@ func openFastestSetupResponse(ctx context.Context, client *http.Client, candidat
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 				_ = resp.Body.Close()
 				cancel()
-				results <- opened{index: idx, err: &updateHTTPStatusError{code: resp.StatusCode}}
+				results <- opened{index: idx, err: &httpStatusError{code: resp.StatusCode}}
 				return
 			}
 			if resp.ContentLength > updateMaxSetupBytes {
@@ -552,7 +563,7 @@ func openFastestSetupResponse(ctx context.Context, client *http.Client, candidat
 	return -1, nil, nil, lastErr
 }
 
-func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress Progress) (string, error) {
 	if knownSize > updateMaxSetupBytes {
 		return "", fmt.Errorf("更新安装程序超过大小上限")
 	}
@@ -574,7 +585,7 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_ = resp.Body.Close()
 		cancel()
-		return "", &updateHTTPStatusError{code: resp.StatusCode}
+		return "", &httpStatusError{code: resp.StatusCode}
 	}
 	if resp.ContentLength > updateMaxSetupBytes {
 		_ = resp.Body.Close()
@@ -584,7 +595,7 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	return streamSetupResponse(ctx, resp, cancel, knownSize, progress)
 }
 
-func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress func(downloaded, total int64)) (string, error) {
+func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress Progress) (string, error) {
 	defer func() {
 		_ = resp.Body.Close()
 		if cancel != nil {

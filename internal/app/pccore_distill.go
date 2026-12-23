@@ -9,8 +9,47 @@ import (
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/core/pccore"
 	"frthink/internal/core/prompts"
 )
+
+// distillationRunner is the signature shared by the in-process online path
+// and the local PC Core HTTP path.
+type distillationRunner func(
+	ctx context.Context,
+	sourceText string,
+	baseline *models.DistillationBaseline,
+	onProgress func(done, total int, stage string),
+) (models.VerifiedPatch, error)
+
+// distillationRunnerForBackend selects the configured backend. When pc_core
+// is selected but its server is not listening, the online in-process path is
+// used, so a stopped server never blocks a distillation.
+func (a *App) distillationRunnerForBackend() distillationRunner {
+	online := a.runPCCoreDistillation
+	if a.settings.HeavyDistillationBackend != "pc_core" {
+		return online
+	}
+	running, addr := false, ""
+	if a.pcCore != nil {
+		running, addr = a.pcCore.Status()
+	}
+	if !running || strings.TrimSpace(addr) == "" {
+		a.Toast("本地 PC Core 未运行，已回退在线蒸馏")
+		return online
+	}
+	client := pccore.NewDistillClient(addr, a.settings.CoreDeviceToken)
+	return func(ctx context.Context, sourceText string, baseline *models.DistillationBaseline, onProgress func(done, total int, stage string)) (models.VerifiedPatch, error) {
+		patch, err := client.Run(ctx, sourceText, baseline, onProgress)
+		if err == nil || ctx.Err() != nil || errors.Is(err, pccore.ErrJobCancelled) {
+			return patch, err
+		}
+		a.Update(func() {
+			a.Toast("PC Core 蒸馏失败，已回退在线蒸馏：" + err.Error())
+		})
+		return online(ctx, sourceText, baseline, onProgress)
+	}
+}
 
 func (a *App) runPCCoreDistillation(
 	ctx context.Context,

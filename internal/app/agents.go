@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -183,13 +184,12 @@ func (a *App) promptBodyConflictResolution(projectID string, recovery models.Bod
 			a.Error("写入远端冲突片段失败：" + err.Error())
 			return
 		}
-		for i := range a.projects {
-			if a.projects[i].ID == projectID {
-				if updated, err := a.store.TouchProject(a.projects[i]); err == nil {
-					a.projects[i] = updated
-					a.projectsRev++
-				}
-				break
+		if i := slices.IndexFunc(a.projects, func(project models.Project) bool {
+			return project.ID == projectID
+		}); i >= 0 {
+			if updated, err := a.store.TouchProject(a.projects[i]); err == nil {
+				a.projects[i] = updated
+				a.projectsRev++
 			}
 		}
 		a.Toast("已合入远端冲突内容")

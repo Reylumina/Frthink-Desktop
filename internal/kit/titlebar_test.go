@@ -46,8 +46,7 @@ func titleBarTester(maximized *bool, minimize, toggle, onClose func()) *ui.Teste
 }
 
 func TestWindowTitleBarCentersControlsOnTheRight(t *testing.T) {
-	maximized := false
-	tt := titleBarTester(&maximized, func() {}, func() {}, func() {})
+	tt := titleBarTester(new(false), func() {}, func() {}, func() {})
 	tt.Frame()
 
 	controls := make([]ui.AccessInfo, 0, 3)
@@ -98,9 +97,8 @@ func TestWindowTitleBarControlsInvokeWindowActions(t *testing.T) {
 		t.Fatalf("actions minimized=%d toggled=%d closed=%d maximized=%v", minimized, toggled, closed, maximized)
 	}
 
-	restoreMax := true
 	restored := 0
-	restoreTester := titleBarTester(&restoreMax, func() {}, func() { restored++ }, func() {})
+	restoreTester := titleBarTester(new(true), func() {}, func() { restored++ }, func() {})
 	restoreTester.Frame()
 	if _, ok := restoreTester.AccessNamed("还原"); !ok {
 		t.Fatalf("maximized title bar did not show 还原; texts = %q", restoreTester.Texts())
@@ -116,8 +114,7 @@ func TestWindowTitleBarControlsInvokeWindowActions(t *testing.T) {
 }
 
 func TestWindowTitleBarControlsAreNotInTheTabOrder(t *testing.T) {
-	maximized := false
-	tt := titleBarTester(&maximized, func() {}, func() {}, func() {})
+	tt := titleBarTester(new(false), func() {}, func() {}, func() {})
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
@@ -130,8 +127,7 @@ func TestWindowTitleBarControlsAreNotInTheTabOrder(t *testing.T) {
 }
 
 func TestWindowTitleBarGlyphsShareOneOpticalSize(t *testing.T) {
-	maximized := false
-	tt := titleBarTester(&maximized, func() {}, func() {}, func() {})
+	tt := titleBarTester(new(false), func() {}, func() {}, func() {})
 	tt.Frame()
 	img := tt.Image()
 	background := img.RGBAAt(0, 0)

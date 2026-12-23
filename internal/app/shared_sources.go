@@ -24,10 +24,24 @@ type sharedSourceState struct {
 	sharedSourceRunes map[string]int
 	sharedSourcePrev  map[string]string
 	sharedSourceOpen  *ui.Signal[bool]
+	// sharedSourcesRev wakes the shared-source index and dialog in place.
+	sharedSourcesRev  *ui.Signal[uint64]
 	sharedSourceDraft models.LocalSourceDocument
 	sharedSourceStart string
 	sharedSourceEnd   string
 	sharedSourceIsNew bool
+}
+
+func (a *App) sharedSourcesRevSignal() *ui.Signal[uint64] {
+	if a.sharedSourcesRev == nil {
+		a.sharedSourcesRev = ui.NewSignal[uint64](0)
+	}
+	return a.sharedSourcesRev
+}
+
+func (a *App) invalidateSharedSources() {
+	sig := a.sharedSourcesRevSignal()
+	writeSignal(a, sig, sig.Peek()+1)
 }
 
 func (a *App) sharedSourceByID(id string) *models.LocalSourceDocument {
@@ -114,6 +128,7 @@ func (a *App) publishSharedSources(next []models.LocalSourceDocument) {
 		}
 	}
 	a.sharedSources = published
+	a.invalidateSharedSources()
 }
 
 // sharedDocumentsFor returns the shared references a book cites. Linking a
@@ -202,7 +217,7 @@ func (a *App) linkSharedSource(s *Session, id string, on bool) {
 		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
 	}
 	s.scheduleSave(a)
-	a.Invalidate()
+	a.invalidateSharedSources()
 }
 
 // importSharedSource reads a file into the shared library and, when a book is
@@ -247,7 +262,6 @@ func (a *App) importSharedSource(s *Session) {
 			a.linkSharedSource(s, doc.ID, true)
 		}
 		a.Toast("已导入共享资料：" + doc.Name)
-		a.Invalidate()
 	})
 }
 
@@ -268,10 +282,7 @@ func (a *App) promoteLocalSourceToShared(s *Session, index int) {
 	if !a.saveSharedSourcesCandidate(next) {
 		return
 	}
-	s.Payload.LocalSourceDocuments = append(
-		s.Payload.LocalSourceDocuments[:index],
-		s.Payload.LocalSourceDocuments[index+1:]...,
-	)
+	s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
 	a.linkSharedSource(s, local.ID, true)
 	a.Toast("已转为共享资料：" + local.Name)
 	a.Invalidate()
@@ -314,6 +325,13 @@ func (a *App) openSharedSourceModal(doc *models.LocalSourceDocument) {
 }
 
 func (a *App) sharedSourceDialog() {
+	ui.Dynamic(func() {
+		a.sharedSourcesRevSignal().Get()
+		a.sharedSourceDialogBody()
+	})
+}
+
+func (a *App) sharedSourceDialogBody() {
 	c := ui.Current()
 	draft := &a.sharedSourceDraft
 	totalRunes := utf8.RuneCountInString(draft.Content)
@@ -429,15 +447,11 @@ func (a *App) saveSharedSourceDraft() {
 	if a.sharedSourceIsNew {
 		candidate = append(candidate, *draft)
 	} else {
-		updated := false
-		for i := range candidate {
-			if candidate[i].ID == draft.ID {
-				candidate[i] = *draft
-				updated = true
-				break
-			}
-		}
-		if !updated {
+		if i := slices.IndexFunc(candidate, func(doc models.LocalSourceDocument) bool {
+			return doc.ID == draft.ID
+		}); i >= 0 {
+			candidate[i] = *draft
+		} else {
 			candidate = append(candidate, *draft)
 		}
 	}
@@ -451,7 +465,6 @@ func (a *App) saveSharedSourceDraft() {
 	writeSignal(a, a.sharedSourceOpen, false)
 	a.sharedSourceDraft = models.LocalSourceDocument{}
 	a.Toast("共享资料已保存")
-	a.Invalidate()
 }
 
 func (a *App) deleteSharedSource(id string) {
@@ -463,7 +476,6 @@ func (a *App) deleteSharedSource(id string) {
 		return doc.ID == id
 	})
 	if !a.saveSharedSourcesCandidate(next) {
-		a.Invalidate()
 		return
 	}
 	if s := a.session; s != nil {
@@ -471,5 +483,4 @@ func (a *App) deleteSharedSource(id string) {
 		s.scheduleSave(a)
 	}
 	a.Toast("已删除共享资料")
-	a.Invalidate()
 }

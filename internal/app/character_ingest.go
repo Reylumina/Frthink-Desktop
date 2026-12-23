@@ -59,7 +59,7 @@ func characterCardFromToolCall(call models.LLMToolCall) (models.CharacterCard, e
 	card.Boundaries = strings.TrimSpace(draft.Boundaries)
 	card.PersonalMemory = strings.TrimSpace(draft.PersonalMemory)
 	card.RelationshipAttitudes = strings.TrimSpace(draft.RelationshipAttitudes)
-	card.Aliases = aliasesExceptName(cleanAliases(draft.Aliases), name)
+	card.Aliases = models.AliasesExceptName(models.CleanAliases(draft.Aliases), name)
 	for _, entry := range draft.CustomEntries {
 		title := strings.TrimSpace(entry.Name)
 		body := strings.TrimSpace(entry.Content)
@@ -80,9 +80,9 @@ func characterCardFromToolCall(call models.LLMToolCall) (models.CharacterCard, e
 // snapshot and group survive the refresh; an incoming empty field keeps the
 // text the author already had.
 func mergeCharacterCard(world *models.WorldBook, card models.CharacterCard) (models.CharacterCard, bool) {
-	index := worldCharacterIndex(world.Characters, card.Name, card.Aliases)
+	index := models.WorldCharacterIndex(world.Characters, card.Name, card.Aliases)
 	if index < 0 {
-		card.Aliases = aliasesExceptName(cleanAliases(card.Aliases), card.Name)
+		card.Aliases = models.AliasesExceptName(models.CleanAliases(card.Aliases), card.Name)
 		card.UpdatedAt = models.Now()
 		world.Characters = append(world.Characters, card)
 		return card, false
@@ -94,7 +94,7 @@ func mergeCharacterCard(world *models.WorldBook, card models.CharacterCard) (mod
 	card.DynamicSnapshot = existing.DynamicSnapshot
 	card.GroupID = existing.GroupID
 	card.Enabled = existing.Enabled
-	card.Aliases = mergeAliases(existing.Aliases, aliasesExceptName(cleanAliases(card.Aliases), existing.Name))
+	card.Aliases = models.MergeAliases(existing.Aliases, models.AliasesExceptName(models.CleanAliases(card.Aliases), existing.Name))
 	card.Identity = preferText(card.Identity, existing.Identity)
 	card.Personality = preferText(card.Personality, existing.Personality)
 	card.Voice = preferText(card.Voice, existing.Voice)
@@ -123,10 +123,10 @@ func mergeCardEntries(existing, incoming []models.CharacterCardCustomEntry) []mo
 	out := append([]models.CharacterCardCustomEntry(nil), existing...)
 	index := make(map[string]int, len(out))
 	for i := range out {
-		index[normalizeEntityName(out[i].Title)] = i
+		index[models.NormalizeEntityName(out[i].Title)] = i
 	}
 	for _, entry := range incoming {
-		key := normalizeEntityName(entry.Title)
+		key := models.NormalizeEntityName(entry.Title)
 		if key == "" {
 			continue
 		}

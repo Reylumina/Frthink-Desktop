@@ -62,7 +62,7 @@ func referenceParagraphs(text string) []Paragraph {
 }
 
 func indexByte(text string, b byte) int {
-	for i := 0; i < len(text); i++ {
+	for i := range len(text) {
 		if text[i] == b {
 			return i
 		}

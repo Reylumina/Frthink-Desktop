@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -120,13 +121,10 @@ func (a *App) skillRow(skill models.Skill, sel *ui.Selector[string]) {
 			return sel.Is(skill.ID)
 		},
 		Trailing: func() {
-			enabled := skill.Enabled
-			compactSwitch(&enabled, "启用「"+skill.Name+"」", func() {
-				for i := range a.settings.Skills {
-					if a.settings.Skills[i].ID == skill.ID {
-						a.settings.Skills[i].Enabled = enabled
-						break
-					}
+			enabled := new(skill.Enabled)
+			compactSwitch(enabled, "启用「"+skill.Name+"」", func() {
+				if saved := a.skillByID(skill.ID); saved != nil {
+					saved.Enabled = *enabled
 				}
 				a.saveUniverseSettings()
 				a.Invalidate()
@@ -238,11 +236,8 @@ func (a *App) skillTextEditor(title string, text *string, placeholder string) {
 }
 
 func (a *App) deleteSkill(id string) {
-	for i := range a.settings.Skills {
-		if a.settings.Skills[i].ID == id {
-			a.settings.Skills = append(a.settings.Skills[:i], a.settings.Skills[i+1:]...)
-			break
-		}
+	if i := slices.IndexFunc(a.settings.Skills, func(skill models.Skill) bool { return skill.ID == id }); i >= 0 {
+		a.settings.Skills = slices.Delete(a.settings.Skills, i, i+1)
 	}
 	if a.skillsSelected == id {
 		next := skillsPresetID

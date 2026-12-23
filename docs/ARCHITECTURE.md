@@ -280,7 +280,7 @@ guards cancellation.
 ## Testing strategy
 
 - `internal/core/*` tests are pure Go with `httptest` SSE/HTTP servers and
-  isolated AES temp stores, verified under `-race`.
+  isolated AES temp stores.
 - `internal/app` tests build real MyGo view trees through `ui.NewTester` to
   verify layout, contrast, focus, popovers, virtualization, retained-UI
   invalidation (`retained_invalidation_test.go`), reactive remake isolation

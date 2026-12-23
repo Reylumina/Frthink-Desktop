@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,26 +33,48 @@ type corpusState struct {
 	corpusFilterKey      corpusFilterKey
 	corpusFiltered       []int
 	corpusFilterValid    bool
-	corpusRev            uint64
+	corpusRev            *ui.Signal[uint64]
+}
+
+// corpusRevSignal is the revision shared by the corpus dynamic regions so
+// library, entry, shortcut and extraction changes update in place.
+func (a *App) corpusRevSignal() *ui.Signal[uint64] {
+	if a.corpusRev == nil {
+		a.corpusRev = ui.NewSignal[uint64](0)
+	}
+	return a.corpusRev
+}
+
+// invalidateCorpus wakes the corpus regions without rebuilding the page.
+func (a *App) invalidateCorpus() {
+	sig := a.corpusRevSignal()
+	writeSignal(a, sig, sig.Peek()+1)
 }
 
 func (a *App) corpusSettings() {
+	moduleCard(moduleHead{Title: "语料收集库", Hint: "可跨书共用的表达参考，按库启用。"}, func() {
+		ui.Dynamic(func() {
+			a.corpusRevSignal().Get()
+			a.corpusLibraries()
+		})
+	})
+	ui.Dynamic(func() {
+		a.corpusRevSignal().Get()
+		if len(a.settings.CorpusLibraries) == 0 {
+			return
+		}
+		moduleCard(moduleHead{Title: "语料", Hint: "原句逐字保留，只作为可选表达参考。"}, func() {
+			a.corpusEntries()
+		})
+	})
+}
+
+// corpusLibraries draws the library picker and the selected library's rules.
+func (a *App) corpusLibraries() {
 	libraries := a.settings.CorpusLibraries
 	if a.corpusLibrary < 0 || a.corpusLibrary >= len(libraries) {
 		a.corpusLibrary = 0
 	}
-	moduleCard(moduleHead{Title: "语料收集库", Hint: "可跨书共用的表达参考，按库启用。"}, func() {
-		a.corpusLibraries(libraries)
-	})
-	if len(libraries) > 0 {
-		moduleCard(moduleHead{Title: "语料", Hint: "原句逐字保留，只作为可选表达参考。"}, func() {
-			a.corpusEntries(libraries)
-		})
-	}
-}
-
-// corpusLibraries draws the library picker and the selected library's rules.
-func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 	c := ui.Current()
 	ui.Row().Style(style.Gap(Space2)).Children(func() {
 		kit.CompactTextInput(&a.newCorpusName).Placeholder("新语料库名称").Style(style.Grow(1))
@@ -63,8 +86,7 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 			// When a book is open, scope the new library to that book; otherwise global.
 			var projectID *string
 			if s := a.session; s != nil {
-				id := s.Project.ID
-				projectID = &id
+				projectID = new(s.Project.ID)
 			}
 			a.settings.CorpusLibraries = append(a.settings.CorpusLibraries, models.CorpusLibrary{
 				ID: models.NewID(), Name: name, Entries: []models.CorpusEntry{},
@@ -75,7 +97,7 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 			a.corpusLibrary = len(a.settings.CorpusLibraries) - 1
 			a.newCorpusName = ""
 			a.saveCorpusSettings()
-			a.Invalidate()
+			a.invalidateCorpus()
 		})
 	})
 	if len(libraries) == 0 {
@@ -111,7 +133,7 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 			index := i
 			onSelect := func() {
 				a.corpusLibrary = index
-				a.Invalidate()
+				a.invalidateCorpus()
 			}
 			if i == a.corpusLibrary && selectedNameSig != nil {
 				corpusLibraryRow(c, selectedNameSig, scope, len(library.Entries), true, onSelect)
@@ -144,7 +166,7 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 					a.corpusLibrary = 0
 					a.saveCorpusSettings()
 				}
-				a.Invalidate()
+				a.invalidateCorpus()
 			})
 		})
 	})
@@ -227,7 +249,8 @@ func (a *App) corpusLibraryNameSignal(name string) *ui.Signal[string] {
 // corpusEntries draws the search filter, add row and the entries of the selected library. The add row
 // and every entry use the same two column widths, so the labels above the first row keep
 // pointing at the fields under them.
-func (a *App) corpusEntries(libraries []models.CorpusLibrary) {
+func (a *App) corpusEntries() {
+	libraries := a.settings.CorpusLibraries
 	if a.corpusLibrary < 0 || a.corpusLibrary >= len(libraries) {
 		return
 	}
@@ -274,7 +297,7 @@ func (a *App) corpusEntries(libraries []models.CorpusLibrary) {
 				a.corpusList.ScrollTo(len(library.Entries)-1, style.End)
 			}
 			a.saveCorpusSettings()
-			a.Invalidate()
+			a.invalidateCorpus()
 		})
 	})
 	ui.Dynamic(func() {
@@ -314,10 +337,10 @@ func (a *App) ensureCorpusSelection(library *models.CorpusLibrary) {
 		}
 		return
 	}
-	for _, index := range filtered {
-		if index >= 0 && index < len(library.Entries) && library.Entries[index].ID == a.corpusSelected {
-			return
-		}
+	if slices.ContainsFunc(filtered, func(index int) bool {
+		return index >= 0 && index < len(library.Entries) && library.Entries[index].ID == a.corpusSelected
+	}) {
+		return
 	}
 	a.setCorpusSelected(library.Entries[filtered[0]].ID)
 }
@@ -400,7 +423,6 @@ func (a *App) corpusActiveEntryRow(library *models.CorpusLibrary, entry *models.
 			remove := quietUntilHover(dangerAction("删除"))
 			remove.OnClick(func() {
 				a.deleteCorpusEntry(library, entry.ID)
-				a.Invalidate()
 			})
 		})
 		kit.TextArea(&entry.Text).Style(style.Height(80), style.Overflow(style.Clip)).OnChange(func() {
@@ -474,42 +496,40 @@ func (a *App) corpusCompactEntryRow(library *models.CorpusLibrary, entry *models
 			remove := quietUntilHover(dangerAction("删除"))
 			remove.OnClick(func() {
 				a.deleteCorpusEntry(library, entry.ID)
-				a.Invalidate()
 			})
 		})
 	})
 }
 
 func (a *App) deleteCorpusEntry(library *models.CorpusLibrary, entryID string) {
-	for i := range library.Entries {
-		if library.Entries[i].ID != entryID {
-			continue
-		}
-		if key := corpusTextKey(library.Entries[i].Text); key != "" {
-			library.DeletedTextKeys = appendUnique(library.DeletedTextKeys, key)
-		}
-		delete(a.tagDrafts, entryID)
-		library.Entries = append(library.Entries[:i], library.Entries[i+1:]...)
-		if a.corpusSelected == entryID {
-			a.setCorpusSelected("")
-		}
-		a.saveCorpusSettings()
+	index := slices.IndexFunc(library.Entries, func(entry models.CorpusEntry) bool { return entry.ID == entryID })
+	if index < 0 {
 		return
 	}
+	if key := models.CorpusTextKey(library.Entries[index].Text); key != "" {
+		library.DeletedTextKeys = appendUnique(library.DeletedTextKeys, key)
+	}
+	delete(a.tagDrafts, entryID)
+	library.Entries = slices.Delete(library.Entries, index, index+1)
+	if a.corpusSelected == entryID {
+		a.setCorpusSelected("")
+	}
+	a.saveCorpusSettings()
+	a.invalidateCorpus()
 }
 
 func (a *App) corpusFilteredEntries(library *models.CorpusLibrary) []int {
 	query := strings.ToLower(strings.TrimSpace(a.corpusSearch))
 	key := corpusFilterKey{
 		libraryID: library.ID, query: query, count: len(library.Entries),
-		rev: a.corpusRev, fingerprint: corpusEntriesFingerprint(library),
+		rev: a.corpusRevSignal().Peek(), fingerprint: corpusEntriesFingerprint(library),
 	}
 	if a.corpusFilterValid && a.corpusFilterKey == key {
 		return a.corpusFiltered
 	}
 	filtered := make([]int, 0, len(library.Entries))
 	for i := range library.Entries {
-		if corpusEntryMatchesSearch(library.Entries[i], a.corpusSearch) {
+		if models.CorpusEntryMatchesSearch(library.Entries[i], a.corpusSearch) {
 			filtered = append(filtered, i)
 		}
 	}
@@ -538,7 +558,6 @@ func corpusEntriesFingerprint(library *models.CorpusLibrary) uint64 {
 
 func (a *App) saveCorpusSettings() {
 	a.settings.Normalize()
-	a.corpusRev++
 	a.corpusFilterValid = false
 	a.scheduleSettingsSave()
 }
@@ -546,46 +565,49 @@ func (a *App) saveCorpusSettings() {
 func (a *App) chatShortcutsCard() {
 	c := ui.Current()
 	moduleCard(moduleHead{Title: "聊天快捷指令", Hint: "在创作输入框上方一键填入常用写作指令。"}, func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-			kit.CompactTextInput(&a.newShortcutName).Placeholder("名称（如：续写冲突）").Style(style.Width(150))
-			kit.CompactTextInput(&a.newShortcutText).Placeholder("点击后填入的指令内容").Style(style.Grow(1))
-			quietButton("添加").OnClick(func() {
-				name := strings.TrimSpace(a.newShortcutName)
-				text := strings.TrimSpace(a.newShortcutText)
-				if text == "" {
-					return
-				}
-				if name == "" {
-					name = preview(text, 10)
-				}
-				a.settings.ChatShortcuts = append(a.settings.ChatShortcuts, models.ChatShortcut{
-					ID: models.NewID(), Name: name, Text: text, Enabled: true,
+		ui.Dynamic(func() {
+			a.corpusRevSignal().Get()
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				kit.CompactTextInput(&a.newShortcutName).Placeholder("名称（如：续写冲突）").Style(style.Width(150))
+				kit.CompactTextInput(&a.newShortcutText).Placeholder("点击后填入的指令内容").Style(style.Grow(1))
+				quietButton("添加").OnClick(func() {
+					name := strings.TrimSpace(a.newShortcutName)
+					text := strings.TrimSpace(a.newShortcutText)
+					if text == "" {
+						return
+					}
+					if name == "" {
+						name = preview(text, 10)
+					}
+					a.settings.ChatShortcuts = append(a.settings.ChatShortcuts, models.ChatShortcut{
+						ID: models.NewID(), Name: name, Text: text, Enabled: true,
+					})
+					a.newShortcutName = ""
+					a.newShortcutText = ""
+					a.settings.Normalize()
+					a.scheduleSettingsSave()
+					a.invalidateCorpus()
 				})
-				a.newShortcutName = ""
-				a.newShortcutText = ""
-				a.settings.Normalize()
-				a.scheduleSettingsSave()
-				a.Invalidate()
 			})
+			for i := range a.settings.ChatShortcuts {
+				sc := &a.settings.ChatShortcuts[i]
+				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+					checkBox(&sc.Enabled, sc.Name).OnChange(func() {
+						a.scheduleSettingsSave()
+					})
+					ui.Text(preview(sc.Text, 36)).Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.MaxLines(1),
+						style.Grow(1),
+					)
+					dangerAction("删除").OnClick(func() {
+						a.settings.ChatShortcuts = slices.Delete(a.settings.ChatShortcuts, i, i+1)
+						a.scheduleSettingsSave()
+						a.invalidateCorpus()
+					})
+				})
+			}
 		})
-		for i := 0; i < len(a.settings.ChatShortcuts); i++ {
-			sc := &a.settings.ChatShortcuts[i]
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-				checkBox(&sc.Enabled, sc.Name).OnChange(func() {
-					a.scheduleSettingsSave()
-				})
-				ui.Text(preview(sc.Text, 36)).Style(
-					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					style.MaxLines(1),
-					style.Grow(1),
-				)
-				dangerAction("删除").OnClick(func() {
-					a.settings.ChatShortcuts = append(a.settings.ChatShortcuts[:i], a.settings.ChatShortcuts[i+1:]...)
-					a.scheduleSettingsSave()
-					a.Invalidate()
-				})
-			})
-		}
 	})
 }

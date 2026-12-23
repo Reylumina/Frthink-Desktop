@@ -106,7 +106,7 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extra
 		a.worldCreateRow(spec.draft, spec.createPlaceholder, spec.createAction, spec.createFallback, func(name string) {
 			spec.onCreate(name)
 			s.scheduleSave(a)
-			a.Invalidate()
+			a.invalidateWorld()
 		})
 	})
 }
@@ -165,7 +165,7 @@ func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
 	world := &s.Payload.World
 	switch kind {
 	case "characters":
-		for i := 0; i < count && i < len(world.Characters); i++ {
+		for i := range min(count, len(world.Characters)) {
 			card := &world.Characters[i]
 			h = hashAddString(h, card.ID)
 			h = hashAddString(h, card.Name)
@@ -177,14 +177,14 @@ func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
 			h = hashAddInt(h, int(card.UpdatedAt.UnixNano()))
 		}
 	case "events":
-		for i := 0; i < count && i < len(world.Events); i++ {
+		for i := range min(count, len(world.Events)) {
 			ev := &world.Events[i]
 			h = hashAddString(h, ev.ID)
 			h = hashAddString(h, ev.Title)
 			h = hashAddString(h, ev.Scene)
 		}
 	case "worldbook":
-		for i := 0; i < count && i < len(world.WorldbookEntries); i++ {
+		for i := range min(count, len(world.WorldbookEntries)) {
 			entry := &world.WorldbookEntries[i]
 			h = hashAddString(h, entry.ID)
 			h = hashAddString(h, entry.Title)
@@ -219,8 +219,7 @@ func (a *App) worldCharacters(s *Session) {
 				return card.ID, card.Name, card.Identity + "\n" + strings.Join(card.Aliases, " ")
 			},
 			onCreate: func(name string) {
-				world.Characters = append(world.Characters, models.NewCharacterCard(name))
-				a.setWorldCharacter(len(world.Characters) - 1)
+				a.createWorldCharacter(s, name)
 			},
 		}, func() {
 			sortLabel := "按姓名"
@@ -229,7 +228,7 @@ func (a *App) worldCharacters(s *Session) {
 			}
 			textAction(sortLabel).OnClick(func() {
 				a.worldCharSortByNew = !a.worldCharSortByNew
-				a.Invalidate()
+				a.invalidateWorld()
 			})
 			textAction("分组").OnClick(func() {
 				writeSignal(a, a.worldGroupOpen, true)
@@ -240,6 +239,7 @@ func (a *App) worldCharacters(s *Session) {
 		})
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
 			ui.Dynamic(func() {
+				a.worldRevSignal().Get()
 				index := selSig.Get()
 				ui.Column().Style(a.worldDetailStyle()).Children(func() {
 					if index < 0 || index >= len(world.Characters) {
@@ -252,18 +252,12 @@ func (a *App) worldCharacters(s *Session) {
 					moduleCard(moduleHead{Title: card.Name, TitleValue: a.worldIndexTitle(func() string { return card.Name }), Actions: func() {
 						textAction("存入人物卡库").OnClick(func() {
 							a.saveCharacterToLibrary(*card)
-							a.Invalidate()
+							a.invalidateWorld()
 						})
 						dangerAction("删除人物").OnClick(func() {
 							id := card.ID
 							a.confirmDelete("删除人物「"+card.Name+"」？", func() {
-								var removed bool
-								world.Characters, removed = removeByID(world.Characters, id, func(c models.CharacterCard) string { return c.ID })
-								if removed {
-									a.setWorldCharacter(0)
-									s.scheduleSave(a)
-								}
-								a.Invalidate()
+								a.deleteWorldCharacter(s, id)
 							})
 						})
 					}}, func() {
@@ -300,10 +294,10 @@ func (a *App) worldCharacters(s *Session) {
 							if id == "" {
 								return "未分组"
 							}
-							for _, g := range world.CharacterGroups {
-								if g.ID == id {
-									return g.Name
-								}
+							if i := slices.IndexFunc(world.CharacterGroups, func(group models.CharacterGroup) bool {
+								return group.ID == id
+							}); i >= 0 {
+								return world.CharacterGroups[i].Name
 							}
 							return "未分组"
 						}
@@ -316,21 +310,21 @@ func (a *App) worldCharacters(s *Session) {
 								style.FontSize(TypeSmallSize),
 								style.Width(72),
 							)
-							selectedGroup := card.GroupID
-							selectField(&selectedGroup, groupIDs, groupName, 180, ControlHeight, func() {
-								if selectedGroup == card.GroupID {
+							selectedGroup := new(card.GroupID)
+							selectField(selectedGroup, groupIDs, groupName, 180, ControlHeight, func() {
+								if *selectedGroup == card.GroupID {
 									return
 								}
-								card.GroupID = selectedGroup
+								card.GroupID = *selectedGroup
 								s.scheduleSave(a)
-								a.Invalidate()
+								a.invalidateWorld()
 							})
 						})
-						enabled := card.IsEnabled()
-						checkBox(&enabled, "启用这张人物卡").OnChange(func() {
-							card.Enabled = &enabled
+						enabled := new(card.IsEnabled())
+						checkBox(enabled, "启用这张人物卡").OnChange(func() {
+							card.Enabled = enabled
 							s.scheduleSave(a)
-							a.Invalidate()
+							a.invalidateWorld()
 						})
 					})
 				})
@@ -339,15 +333,35 @@ func (a *App) worldCharacters(s *Session) {
 	})
 }
 
+// createWorldCharacter appends a new card and points the detail pane at it.
+func (a *App) createWorldCharacter(s *Session, name string) {
+	world := &s.Payload.World
+	world.Characters = append(world.Characters, models.NewCharacterCard(name))
+	a.setWorldCharacter(len(world.Characters) - 1)
+}
+
+// deleteWorldCharacter removes a character and refreshes the mounted world
+// panes without rebuilding the routed page.
+func (a *App) deleteWorldCharacter(s *Session, id string) bool {
+	world := &s.Payload.World
+	var removed bool
+	world.Characters, removed = removeByID(world.Characters, id, func(c models.CharacterCard) string { return c.ID })
+	if removed {
+		a.setWorldCharacter(0)
+		s.scheduleSave(a)
+	}
+	a.invalidateWorld()
+	return removed
+}
+
 // removeByID deletes the first element whose id matches target, returning the
 // updated slice and whether an element was removed.
 func removeByID[T any](items []T, target string, idOf func(T) string) ([]T, bool) {
-	for i := range items {
-		if idOf(items[i]) == target {
-			return append(items[:i], items[i+1:]...), true
-		}
+	i := slices.IndexFunc(items, func(item T) bool { return idOf(item) == target })
+	if i < 0 {
+		return items, false
 	}
-	return items, false
+	return slices.Delete(items, i, i+1), true
 }
 
 func (a *App) saveCharacterToLibrary(card models.CharacterCard) {
@@ -443,20 +457,19 @@ func (a *App) charLibraryDialog(s *Session) {
 							imported := entry
 							imported.ID = models.NewID()
 							imported.Aliases = append([]string(nil), entry.Aliases...)
-							enabled := true
-							imported.Enabled = &enabled
+							imported.Enabled = new(true)
 							world.Characters = append(world.Characters, imported)
 							a.setWorldCharacter(len(world.Characters) - 1)
 							s.scheduleSave(a)
 							writeSignal(a, a.charLibraryOpen, false)
 							a.Toast("已导入人物：" + imported.Name)
-							a.Invalidate()
+							a.invalidateWorld()
 						})
 						dangerAction("移除").OnClick(func() {
-							a.settings.CharacterLibrary = append(a.settings.CharacterLibrary[:i], a.settings.CharacterLibrary[i+1:]...)
+							a.settings.CharacterLibrary = slices.Delete(a.settings.CharacterLibrary, i, i+1)
 							a.scheduleSettingsSave()
 							a.invalidateDialogs()
-							a.Invalidate()
+							a.invalidateWorld()
 						})
 					})
 				}
@@ -477,7 +490,7 @@ func (a *App) worldGroupDialog(s *Session) {
 				})
 				s.scheduleSave(a)
 				a.invalidateDialogs()
-				a.Invalidate()
+				a.invalidateWorld()
 			})
 		})
 		divider()
@@ -499,7 +512,7 @@ func (a *App) worldGroupDialog(s *Session) {
 							checkBox(&group.Enabled, "启用").OnChange(func() {
 								s.scheduleSave(a)
 								a.invalidateDialogs()
-								a.Invalidate()
+								a.invalidateWorld()
 							})
 							groupID := group.ID
 							dangerAction("删除").OnClick(func() {
@@ -515,7 +528,7 @@ func (a *App) worldGroupDialog(s *Session) {
 								}
 								s.scheduleSave(a)
 								a.invalidateDialogs()
-								a.Invalidate()
+								a.invalidateWorld()
 							})
 						})
 					}
@@ -525,7 +538,7 @@ func (a *App) worldGroupDialog(s *Session) {
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
 			primaryButton("完成").OnClick(func() {
 				writeSignal(a, a.worldGroupOpen, false)
-				a.Invalidate()
+				a.invalidateWorld()
 			})
 		})
 	})

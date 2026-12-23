@@ -35,7 +35,7 @@ func BenchmarkOpenProject(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		a.loadProject(project)
 	}
 }
@@ -59,7 +59,7 @@ func BenchmarkRequestMessages(b *testing.B) {
 	}
 	history := s.Payload.Messages
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if messages := s.requestMessagesFor(a, history); len(messages) == 0 {
 			b.Fatal("empty prompt")
 		}
@@ -85,7 +85,7 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 	a.SaveAll()
 	project := s.Project
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		b.StopTimer()
 		a.loadProject(project)
 		history := a.session.Payload.Messages

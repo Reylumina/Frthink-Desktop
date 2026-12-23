@@ -45,7 +45,10 @@ type worldState struct {
 	worldFilterValid   bool
 	// worldIndexRev wakes only the left entity index list and heading while an
 	// entity name is typed in the detail column.
-	worldIndexRev         *ui.Signal[uint64]
+	worldIndexRev *ui.Signal[uint64]
+	// worldRev wakes the world page panes after an entity or group edit that
+	// changes what they show.
+	worldRev              *ui.Signal[uint64]
 	worldTask             bgTask
 	worldRefresh          string
 	worldTaskLabel        string
@@ -82,6 +85,7 @@ func (a *App) worldPage(id string) {
 				style.Align(style.Stretch),
 			).Children(func() {
 				ui.Dynamic(func() {
+					a.worldRevSignal().Get()
 					a.worldSectionBody(s, secSig.Get())
 				})
 			})
@@ -103,6 +107,28 @@ func (a *App) worldSectionSignal() *ui.Signal[worldSection] {
 		a.worldSectionSig = ui.NewSignal(a.worldSection)
 	}
 	return a.worldSectionSig
+}
+
+// worldRevSignal is the revision shared by the world page panes after an edit
+// that changes the entity list or the selected entity's detail.
+func (a *App) worldRevSignal() *ui.Signal[uint64] {
+	if a.worldRev == nil {
+		a.worldRev = ui.NewSignal[uint64](0)
+	}
+	return a.worldRev
+}
+
+// invalidateWorld wakes the world page panes and the entity index without
+// rebuilding the routed page or shell. Typing stays on bumpWorldIndexRev so a
+// focused text field keeps its element while the list and heading follow it.
+func (a *App) invalidateWorld() {
+	if a.closed.Load() {
+		return
+	}
+	rev := a.worldRevSignal()
+	writeSignal(a, rev, rev.Peek()+1)
+	index := a.worldIndexSignal()
+	writeSignal(a, index, index.Peek()+1)
 }
 
 func (a *App) setWorldSection(section worldSection) {
@@ -315,14 +341,13 @@ func splitKeys(text string) []string {
 	parts := strings.FieldsFunc(text, func(r rune) bool {
 		return r == ',' || r == '，' || r == ';' || r == '；' || r == '\n'
 	})
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part != "" {
-			out = append(out, part)
-		}
+	if parts == nil {
+		return []string{}
 	}
-	return out
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return slices.DeleteFunc(parts, func(part string) bool { return part == "" })
 }
 
 func preview(text string, limit int) string {

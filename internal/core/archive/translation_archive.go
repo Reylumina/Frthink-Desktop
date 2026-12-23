@@ -19,20 +19,19 @@ type archivedTranslation struct {
 }
 
 func archiveTranslation(segment models.TranslationSegment) archivedTranslation {
-	position := segment.Segment
-	updated := segment.UpdatedAt
+	position := new(segment.Segment)
 	return archivedTranslation{
 		ID:         segment.ID,
 		Owner:      segment.Owner,
 		Project:    segment.Project,
 		Target:     segment.Target,
 		SourceHash: segment.SourceHash,
-		Segment:    &position,
-		Index:      &position,
+		Segment:    position,
+		Index:      position,
 		Payload:    segment.Payload,
 		Text:       segment.Payload,
 		ChunkHash:  models.ContentHash(segment.Payload),
-		UpdatedAt:  &updated,
+		UpdatedAt:  new(segment.UpdatedAt),
 	}
 }
 

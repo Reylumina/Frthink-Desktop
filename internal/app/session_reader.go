@@ -764,12 +764,14 @@ func (s *Session) SetReaderBookmark(a *App) {
 	if a.window != nil {
 		a.Toast("已记录阅读书签")
 	}
+	s.bumpReaderBody()
 }
 
 // JumpReaderBookmark returns to the recorded bookmark, if there is one.
 func (s *Session) JumpReaderBookmark() {
 	if s.Payload.ReaderBookmarkOffset > 0 {
 		s.JumpReaderToOffset(s.Payload.ReaderBookmarkOffset)
+		s.bumpReaderBody()
 	}
 }
 
@@ -780,6 +782,7 @@ func (s *Session) ClearReaderBookmark(a *App) {
 	if a.window != nil {
 		a.Toast("已清除阅读书签")
 	}
+	s.bumpReaderBody()
 }
 
 // StepReaderChapter moves delta chapters from the one containing top.

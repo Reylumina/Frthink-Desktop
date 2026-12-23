@@ -131,7 +131,7 @@ func TestFullBackupCarriesTheNewThinkingLevels(t *testing.T) {
 	settings := models.NewSettings()
 	settings.Providers = []models.ProviderSetting{models.NewProviderSetting(models.ProviderOpenRouter)}
 	for _, level := range []models.ThinkingLevel{models.ThinkingMinimal, models.ThinkingMedium, models.ThinkingXHigh} {
-		settings.Providers[0].ThinkingLevel = &level
+		settings.Providers[0].ThinkingLevel = new(level)
 		data, err := ExportFullJSON(settings, nil, "", map[string]any{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)

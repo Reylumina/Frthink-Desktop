@@ -59,11 +59,9 @@ func (p ProviderSetting) ResolvedPreset() *OpenAICompatiblePreset {
 		if p.Preset != nil {
 			return p.Preset
 		}
-		preset := MatchPreset(p.BaseURLForDisplay())
-		return &preset
+		return new(MatchPreset(p.BaseURLForDisplay()))
 	case ProviderOpenCodeGo:
-		preset := PresetOpenCodeGo
-		return &preset
+		return new(PresetOpenCodeGo)
 	default:
 		return nil
 	}

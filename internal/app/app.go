@@ -101,14 +101,12 @@ type App struct {
 	// offUI counts background callbacks running inline for a headless test.
 	// Signal writes from them are posted to the next UI frame instead of
 	// touching the reactive graph on the worker goroutine.
-	offUI           atomic.Int32
-	lifeCtx         context.Context
-	lifeCancel      context.CancelFunc
-	settingsTimer   *time.Timer
-	settingsWriting bool
-	settingsPending bool
-	settingsMu      sync.Mutex
-	settingsSeq     atomic.Uint64
+	offUI          atomic.Int32
+	lifeCtx        context.Context
+	lifeCancel     context.CancelFunc
+	settingsTimer  *time.Timer
+	settingsWriter coalescedWriter[[]byte]
+	settingsMu     sync.Mutex
 
 	selectedPrompt int
 	// selectedPromptSig lets the prompt review page switch detail panes
@@ -134,9 +132,11 @@ type App struct {
 
 	universeSelected    string
 	universeSelectedSig *ui.Signal[string]
-	universeCreateOpen  *ui.Signal[bool]
-	skillsSelected      string
-	skillsSelectedSig   *ui.Signal[string]
+	// universeRev wakes the universe index and editor after entry mutations.
+	universeRev        *ui.Signal[uint64]
+	universeCreateOpen *ui.Signal[bool]
+	skillsSelected     string
+	skillsSelectedSig  *ui.Signal[string]
 
 	// openRun counts project opens. A load runs its store reads on a goroutine, and
 	// its result is dropped when another open started in between.

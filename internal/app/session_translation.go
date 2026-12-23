@@ -9,13 +9,11 @@ import (
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
-	"frthink/internal/core/store"
 )
 
 const translationSaveBatch = 4
 
 type pendingTranslationSave struct {
-	seq       uint64
 	projectID string
 	segments  []models.TranslationSegment
 	dirty     int
@@ -159,10 +157,7 @@ func (s *Session) saveTranslationsNow(a *App) {
 	if a.store == nil {
 		return
 	}
-	s.translationSaveSeq.Add(1)
-	s.translationSaveMu.Lock()
-	s.translationSavePending = nil
-	s.translationSaveMu.Unlock()
+	s.translationWriter.invalidate()
 	s.writeMu.Lock()
 	err := a.store.SaveTranslations(s.Project.ID, s.Translations)
 	s.writeMu.Unlock()
@@ -184,63 +179,49 @@ func (s *Session) queueTranslationSave(a *App) {
 	if st == nil {
 		return
 	}
-	seq := s.translationSaveSeq.Add(1)
 	snapshot := pendingTranslationSave{
-		seq:       seq,
 		projectID: s.Project.ID,
 		segments:  slices.Clone(s.Translations),
 		dirty:     s.translationDirty,
 	}
 	s.translationDirty = 0
-	s.translationSaveMu.Lock()
-	if s.translationSavePending != nil {
-		snapshot.dirty += s.translationSavePending.dirty
-	}
-	s.translationSavePending = &snapshot
-	start := !s.translationSaveWriting
-	if start {
-		s.translationSaveWriting = true
-	}
-	s.translationSaveMu.Unlock()
-	if start {
-		go s.drainTranslationSaves(a, st)
-	}
+	s.translationWriter.enqueue(
+		snapshot,
+		func(prev, next pendingTranslationSave) pendingTranslationSave {
+			next.dirty += prev.dirty
+			return next
+		},
+		func(seq uint64, pending pendingTranslationSave) {
+			s.writeMu.Lock()
+			var err error
+			if s.translationWriter.isCurrent(seq) {
+				err = st.SaveTranslations(pending.projectID, pending.segments)
+			}
+			s.writeMu.Unlock()
+			if err == nil {
+				return
+			}
+			a.runOnUI(func() {
+				if a.session == s {
+					s.restoreTranslationDirty(seq, pending.dirty)
+				}
+				a.Error("保存译文失败：" + err.Error())
+			})
+		},
+	)
 }
 
-func (s *Session) drainTranslationSaves(a *App, st *store.Store) {
-	for {
-		s.translationSaveMu.Lock()
-		pending := s.translationSavePending
-		s.translationSavePending = nil
-		if pending == nil {
-			s.translationSaveWriting = false
-			s.translationSaveMu.Unlock()
-			return
-		}
-		s.translationSaveMu.Unlock()
-		s.writeMu.Lock()
-		var err error
-		if pending.seq == s.translationSaveSeq.Load() {
-			err = st.SaveTranslations(pending.projectID, pending.segments)
-		}
-		s.writeMu.Unlock()
-		if err == nil {
-			continue
-		}
-		seq, dirty := pending.seq, pending.dirty
-		a.runOnUI(func() {
-			if a.session == s && s.translationSaveSeq.Load() == seq {
-				s.translationDirty += dirty
-			} else if a.session == s {
-				s.translationSaveMu.Lock()
-				if s.translationSavePending != nil {
-					s.translationSavePending.dirty += dirty
-				}
-				s.translationSaveMu.Unlock()
-			}
-			a.Error("保存译文失败：" + err.Error())
-		})
+// restoreTranslationDirty keeps a failed snapshot's pending-change count so a
+// later batch or close still retries it, merging into a newer queued snapshot
+// when one already superseded the failed write.
+func (s *Session) restoreTranslationDirty(seq uint64, dirty int) {
+	if s.translationWriter.isCurrent(seq) {
+		s.translationDirty += dirty
+		return
 	}
+	s.translationWriter.updatePending(func(pending *pendingTranslationSave) {
+		pending.dirty += dirty
+	})
 }
 
 // flushTranslations writes any queued translation updates synchronously. It is
@@ -249,14 +230,11 @@ func (s *Session) flushTranslations(a *App) {
 	if s == nil || a == nil || a.store == nil {
 		return
 	}
-	s.translationSaveMu.Lock()
-	needWrite := s.translationDirty > 0 || s.translationSavePending != nil || s.translationSaveWriting
-	s.translationSavePending = nil
-	s.translationSaveMu.Unlock()
+	needWrite := s.translationDirty > 0 || !s.translationWriter.idle()
 	if !needWrite {
 		return
 	}
-	s.translationSaveSeq.Add(1)
+	s.translationWriter.invalidate()
 	if s.TranslationFailed {
 		s.translationDirty = 0
 		return

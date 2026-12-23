@@ -75,33 +75,24 @@ func cloneProjectPayload(src models.ProjectPayload) models.ProjectPayload {
 	out.RequestSnapshots = cloneRequestSnapshots(src.RequestSnapshots)
 	out.BodyAppendReceipts = slices.Clone(src.BodyAppendReceipts)
 	out.InterruptedMessageIDs = slices.Clone(src.InterruptedMessageIDs)
-	if src.ContinuationAnchor != nil {
-		value := *src.ContinuationAnchor
-		out.ContinuationAnchor = &value
-	}
-	if src.SceneBoundaryOffset != nil {
-		value := *src.SceneBoundaryOffset
-		out.SceneBoundaryOffset = &value
-	}
-	if src.LastBodyAppendUndo != nil {
-		value := *src.LastBodyAppendUndo
-		out.LastBodyAppendUndo = &value
-	}
-	if src.LastBodyAppendRedo != nil {
-		value := *src.LastBodyAppendRedo
-		out.LastBodyAppendRedo = &value
-	}
-	if src.GeneratingMessageID != nil {
-		value := *src.GeneratingMessageID
-		out.GeneratingMessageID = &value
-	}
+	out.ContinuationAnchor = clonePtr(src.ContinuationAnchor)
+	out.SceneBoundaryOffset = clonePtr(src.SceneBoundaryOffset)
+	out.LastBodyAppendUndo = clonePtr(src.LastBodyAppendUndo)
+	out.LastBodyAppendRedo = clonePtr(src.LastBodyAppendRedo)
+	out.GeneratingMessageID = clonePtr(src.GeneratingMessageID)
+	out.OnlineDistillationCheckpoint = clonePtr(src.OnlineDistillationCheckpoint)
 	if src.OnlineDistillationCheckpoint != nil {
-		checkpoint := *src.OnlineDistillationCheckpoint
-		checkpoint.Characters = cloneCharacterCards(src.OnlineDistillationCheckpoint.Characters)
-		checkpoint.Events = cloneEventCards(src.OnlineDistillationCheckpoint.Events)
-		out.OnlineDistillationCheckpoint = &checkpoint
+		out.OnlineDistillationCheckpoint.Characters = cloneCharacterCards(src.OnlineDistillationCheckpoint.Characters)
+		out.OnlineDistillationCheckpoint.Events = cloneEventCards(src.OnlineDistillationCheckpoint.Events)
 	}
 	return out
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
 }
 
 func cloneChatMessages(src []models.ChatMessage) []models.ChatMessage {

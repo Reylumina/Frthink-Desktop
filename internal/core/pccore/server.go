@@ -322,6 +322,11 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) emitEvent(typ, jobID, sourceID, stage, msg string) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.emitEventLocked(typ, jobID, sourceID, stage, msg)
+}
+
+func (s *Server) emitEventLocked(typ, jobID, sourceID, stage, msg string) {
 	s.nextSeq++
 	ev := models.DistillationEvent{
 		Seq:       s.nextSeq,
@@ -336,7 +341,6 @@ func (s *Server) emitEvent(typ, jobID, sourceID, stage, msg string) {
 	if len(s.events) > 1000 {
 		s.events = append([]models.DistillationEvent(nil), s.events[len(s.events)-1000:]...)
 	}
-	s.mu.Unlock()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

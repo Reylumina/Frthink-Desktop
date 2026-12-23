@@ -19,8 +19,7 @@ func BenchmarkScanChapters(b *testing.B) {
 	}
 	text := builder.String()
 	b.SetBytes(int64(len(text)))
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if len(ScanChapters(text)) != 400 {
 			b.Fatal("chapter count changed")
 		}

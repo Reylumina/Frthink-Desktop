@@ -1,6 +1,9 @@
 package app
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 type toastEntry struct {
 	id   uint64
@@ -42,24 +45,24 @@ func (a *App) Toast(text string) {
 func (a *App) scheduleToastExpire(id uint64) {
 	time.AfterFunc(toastDuration, func() {
 		a.Update(func() {
-			for i := range a.toasts {
-				if a.toasts[i].id == id && time.Since(a.toasts[i].at) >= toastDuration {
-					a.toasts = append(a.toasts[:i], a.toasts[i+1:]...)
-					a.invalidateToasts()
-					return
-				}
+			before := len(a.toasts)
+			a.toasts = slices.DeleteFunc(a.toasts, func(entry toastEntry) bool {
+				return entry.id == id && time.Since(entry.at) >= toastDuration
+			})
+			if len(a.toasts) != before {
+				a.invalidateToasts()
 			}
 		})
 	})
 }
 
 func (a *App) dismissToast(id uint64) {
-	for i := range a.toasts {
-		if a.toasts[i].id == id {
-			a.toasts = append(a.toasts[:i], a.toasts[i+1:]...)
-			a.invalidateToasts()
-			return
-		}
+	before := len(a.toasts)
+	a.toasts = slices.DeleteFunc(a.toasts, func(entry toastEntry) bool {
+		return entry.id == id
+	})
+	if len(a.toasts) != before {
+		a.invalidateToasts()
 	}
 }
 

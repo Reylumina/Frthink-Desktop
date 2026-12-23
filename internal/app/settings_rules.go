@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ type rulesState struct {
 	rulesStatus        string
 	rulesTask          bgTask
 	rulesAuto          bool
+	rulesRev           *ui.Signal[uint64]
 	rulesProjectID     string
 	rulesEditing       bool
 	rulesDraft         string
@@ -29,6 +31,36 @@ type rulesState struct {
 	rulesCacheFailedID string
 	rulesCacheLoading  bool
 	rulesCacheRun      int
+}
+
+func (a *App) rulesRevSignal() *ui.Signal[uint64] {
+	if a.rulesRev == nil {
+		a.rulesRev = ui.NewSignal[uint64](0)
+	}
+	return a.rulesRev
+}
+
+func (a *App) invalidateRules() {
+	sig := a.rulesRevSignal()
+	writeSignal(a, sig, sig.Peek()+1)
+}
+
+func (a *App) syncRulesSelection(projects []models.Project) string {
+	selected := a.rulesProjectID
+	if !slices.ContainsFunc(projects, func(project models.Project) bool { return project.ID == selected }) {
+		selected = projects[0].ID
+		if a.rulesProjectID != selected {
+			a.releaseRulesCache()
+		}
+		a.rulesProjectID = selected
+	}
+	if a.rulesLoadedFor != selected {
+		a.rulesLoadedFor = selected
+		a.rulesEditing = false
+		a.rulesDraft = ""
+		a.rulesNotice = ""
+	}
+	return selected
 }
 
 // settingsRulesPage edits a book's long-term rules summary and restores its
@@ -54,39 +86,14 @@ func (a *App) settingsRulesPage() {
 		return
 	}
 	if a.session != nil {
-		found := false
-		for _, project := range projects {
-			if project.ID == a.session.Project.ID {
-				found = true
-				break
-			}
-		}
+		found := slices.ContainsFunc(projects, func(project models.Project) bool {
+			return project.ID == a.session.Project.ID
+		})
 		if found && a.rulesProjectID == "" {
 			a.rulesProjectID = a.session.Project.ID
 		}
 	}
-	selected := a.rulesProjectID
-	valid := false
-	for _, project := range projects {
-		if project.ID == selected {
-			valid = true
-			break
-		}
-	}
-	if !valid {
-		selected = projects[0].ID
-		if a.rulesProjectID != selected {
-			a.releaseRulesCache()
-		}
-		a.rulesProjectID = selected
-	}
-	if a.rulesLoadedFor != selected {
-		a.rulesLoadedFor = selected
-		a.rulesEditing = false
-		a.rulesDraft = ""
-		a.rulesNotice = ""
-	}
-	world, fromSession := a.rulesWorld(selected)
+	a.syncRulesSelection(projects)
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
 		ui.Column().Style(
 			style.Width(style.Fill),
@@ -96,43 +103,48 @@ func (a *App) settingsRulesPage() {
 			moduleCard(moduleHead{Title: "当前摘要", Hint: "会写进每一轮提示词。"}, func() {
 				a.rulesProjectRow(projects)
 				divider()
-				switch {
-				case !fromSession && a.rulesCacheLoading && a.rulesCacheID == selected:
-					ui.Text("正在读取长期规则…").Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					)
-				case a.rulesEditing:
-					a.rulesEditor(selected)
-				default:
-					a.rulesSummary(world, fromSession)
-					ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-						secondaryButton("编辑摘要").OnClick(func() {
-							a.rulesEditing = true
-							a.rulesDraft = world.LongTermRules
-							a.rulesNotice = ""
-							a.Invalidate()
-						})
-						textAction("恢复上一版").Disabled(len(world.SummaryPreviousRevisions) == 0).OnClick(func() {
-							a.askConfirm("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
-								a.restoreRulesRevision(selected)
+				ui.Dynamic(func() {
+					a.rulesRevSignal().Get()
+					selected := a.syncRulesSelection(projects)
+					world, fromSession := a.rulesWorld(selected)
+					switch {
+					case !fromSession && a.rulesCacheLoading && a.rulesCacheID == selected:
+						ui.Text("正在读取长期规则…").Style(
+							style.FontSize(TypeCaptionSize),
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						)
+					case a.rulesEditing:
+						a.rulesEditor(selected)
+					default:
+						a.rulesSummary(world, fromSession)
+						ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+							secondaryButton("编辑摘要").OnClick(func() {
+								a.rulesEditing = true
+								a.rulesDraft = world.LongTermRules
+								a.rulesNotice = ""
+								a.invalidateRules()
 							})
+							textAction("恢复上一版").Disabled(len(world.SummaryPreviousRevisions) == 0).OnClick(func() {
+								a.askConfirm("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
+									a.restoreRulesRevision(selected)
+								})
+							})
+							ui.Spacer().Style(style.Grow(1))
+							if world.SummaryUpdatedAt > 0 {
+								ui.Text("上次更新 "+formatRulesTime(world.SummaryUpdatedAt)).Style(
+									style.FontSize(TypeCaptionSize),
+									style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+								)
+							}
 						})
-						ui.Spacer().Style(style.Grow(1))
-						if world.SummaryUpdatedAt > 0 {
-							ui.Text("上次更新 "+formatRulesTime(world.SummaryUpdatedAt)).Style(
-								style.FontSize(TypeCaptionSize),
-								style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-							)
-						}
-					})
-				}
-				if a.rulesNotice != "" {
-					ui.Text(a.rulesNotice).Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					)
-				}
+					}
+					if a.rulesNotice != "" {
+						ui.Text(a.rulesNotice).Style(
+							style.FontSize(TypeCaptionSize),
+							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						)
+					}
+				})
 			})
 		})
 	})
@@ -149,22 +161,18 @@ func (a *App) rulesProjectRow(projects []models.Project) {
 		ids = append(ids, project.ID)
 		titles[project.ID] = title
 	}
-	selected := a.rulesProjectID
-	if _, ok := titles[selected]; !ok {
-		selected = ids[0]
+	selected := new(a.rulesProjectID)
+	if _, ok := titles[*selected]; !ok {
+		*selected = ids[0]
 	}
 	settingLabel("当前书")
-	selectField(&selected, ids, func(id string) string {
+	selectField(selected, ids, func(id string) string {
 		return titles[id]
 	}, 0, ControlHeightComfort, func() {
-		if selected != a.rulesProjectID {
+		if *selected != a.rulesProjectID {
 			a.releaseRulesCache()
-			a.rulesProjectID = selected
-			a.rulesLoadedFor = selected
-			a.rulesEditing = false
-			a.rulesDraft = ""
-			a.rulesNotice = ""
-			a.Invalidate()
+			a.rulesProjectID = *selected
+			a.invalidateRules()
 		}
 	})
 }
@@ -207,20 +215,20 @@ func (a *App) rulesEditor(projectID string) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 		primaryButton("保存摘要").OnClick(func() {
 			text := strings.TrimSpace(a.rulesDraft)
-			if a.saveRulesText(projectID, text) {
+			if a.applyRulesText(projectID, text) {
 				a.rulesEditing = false
 				a.rulesNotice = "摘要已保存"
 				a.Toast("摘要已保存")
 			} else {
 				a.rulesNotice = "摘要没有变化"
 			}
-			a.Invalidate()
+			a.invalidateRules()
 		})
 		textAction("取消").OnClick(func() {
 			a.rulesEditing = false
 			a.rulesDraft = ""
 			a.rulesNotice = ""
-			a.Invalidate()
+			a.invalidateRules()
 		})
 	})
 }
@@ -280,11 +288,11 @@ func (a *App) rulesWorld(projectID string) (models.WorldBook, bool) {
 			if err != nil {
 				a.rulesCacheFailed = true
 				a.rulesCacheFailedID = projectID
-				a.Invalidate()
+				a.invalidateRules()
 				return
 			}
 			a.storeRulesCache(projectID, payload.World)
-			a.Invalidate()
+			a.invalidateRules()
 		})
 	}()
 	return models.WorldBook{}, false
@@ -321,14 +329,20 @@ func (a *App) settleRulesCache() {
 }
 
 func (a *App) saveRulesText(projectID, text string) bool {
+	if !a.applyRulesText(projectID, text) {
+		return false
+	}
+	a.invalidateRules()
+	return true
+}
+
+func (a *App) applyRulesText(projectID, text string) bool {
 	now := models.Now().Millis()
 	if s := a.session; s != nil && s.Project.ID == projectID {
 		if !s.Payload.World.ApplySummaryUpdate(text, nil, now) {
 			return false
 		}
 		s.scheduleSave(a)
-		s.SaveNow(a)
-		a.Invalidate()
 		return true
 	}
 	payload, err := a.store.LoadPayload(projectID)
@@ -357,10 +371,9 @@ func (a *App) restoreRulesRevision(projectID string) {
 			return
 		}
 		s.scheduleSave(a)
-		s.SaveNow(a)
 		a.storeRulesCache(projectID, s.Payload.World)
 		a.Toast("已恢复上一个摘要版本")
-		a.Invalidate()
+		a.invalidateRules()
 		return
 	}
 	payload, err := a.store.LoadPayload(projectID)
@@ -378,7 +391,7 @@ func (a *App) restoreRulesRevision(projectID string) {
 	}
 	a.storeRulesCache(projectID, payload.World)
 	a.Toast("已恢复上一个摘要版本")
-	a.Invalidate()
+	a.invalidateRules()
 }
 
 func formatRulesTime(millis int64) string {

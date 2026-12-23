@@ -9,9 +9,8 @@ import (
 )
 
 func TestAnthropicSendsAdaptiveThinking(t *testing.T) {
-	level := models.ThinkingHigh
 	provider := models.NewProviderSetting(models.ProviderAnthropic)
-	provider.ThinkingLevel = &level
+	provider.ThinkingLevel = new(models.ThinkingHigh)
 	client := NewAnthropic(provider.BaseURLForDisplay(), "test-key", provider, nil)
 
 	body, err := client.requestBody(NewRequest("claude-opus-5-5", []models.LLMMessage{models.UserMessage("hi")}))

@@ -179,14 +179,13 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 			s.idempotency[key] = jobID
 		}
 		s.pruneJobsLocked()
-		s.jobWG.Add(1)
-		s.mu.Unlock()
-
-		s.emitEvent("distillation.job.queued", jobID, req.SourceID, "queued", "已加入蒸馏队列")
-		go func() {
+		s.emitEventLocked("distillation.job.queued", jobID, req.SourceID, "queued", "已加入蒸馏队列")
+		s.jobWG.Go(func() {
 			defer cancel()
 			s.runDistillationJob(ctx, jobID, src, req.Baseline)
-		}()
+		})
+		s.mu.Unlock()
+
 		writeJSON(w, http.StatusCreated, job)
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
@@ -220,7 +219,6 @@ func (s *Server) pruneJobsLocked() {
 }
 
 func (s *Server) runDistillationJob(ctx context.Context, jobID string, src storedSource, baseline *models.DistillationBaseline) {
-	defer s.jobWG.Done()
 	defer func() {
 		s.mu.Lock()
 		if cancel, ok := s.cancels[jobID]; ok {

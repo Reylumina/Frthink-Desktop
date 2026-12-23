@@ -12,7 +12,7 @@ const (
 )
 
 func hashAddString(h uint64, v string) uint64 {
-	for i := 0; i < len(v); i++ {
+	for i := range len(v) {
 		h ^= uint64(v[i])
 		h *= fnvPrime64
 	}

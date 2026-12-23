@@ -1,10 +1,7 @@
 package app
 
 import (
-	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,33 +185,6 @@ func TestReaderProgressUsesUTF16Length(t *testing.T) {
 	}
 	if got := s.ReaderProgressPercent(1); got != 50 {
 		t.Fatalf("half progress = %d, want 50", got)
-	}
-}
-
-func TestUpdateAPINotFoundMeansNoReleasePublished(t *testing.T) {
-	oldAPI := githubAPIReleaseLatest
-	t.Cleanup(func() { githubAPIReleaseLatest = oldAPI })
-	notFound := httptest.NewServer(http.NotFoundHandler())
-	defer notFound.Close()
-	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("<html>not json</html>"))
-	}))
-	defer html.Close()
-	dead := httptest.NewServer(http.NotFoundHandler())
-	deadURL := dead.URL
-	dead.Close()
-
-	githubAPIReleaseLatest = notFound.URL
-	if _, err := fetchReleaseFromAPI(context.Background(), notFound.Client()); !errors.Is(err, errNoUpdatePublished) {
-		t.Fatalf("404 API error = %v, want errNoUpdatePublished", err)
-	}
-	githubAPIReleaseLatest = deadURL
-	if _, err := fetchReleaseFromAPI(context.Background(), http.DefaultClient); err == nil || errors.Is(err, errNoUpdatePublished) {
-		t.Fatalf("network error = %v, want real failure", err)
-	}
-	githubAPIReleaseLatest = html.URL
-	if _, err := fetchReleaseFromAPI(context.Background(), html.Client()); err == nil || errors.Is(err, errNoUpdatePublished) {
-		t.Fatalf("invalid JSON = %v, want real failure", err)
 	}
 }
 

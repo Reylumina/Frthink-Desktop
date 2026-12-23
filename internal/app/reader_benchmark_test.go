@@ -36,8 +36,10 @@ func BenchmarkReaderRebuildOnAPagedBook(b *testing.B) {
 		b.Fatal("the benchmark book did not open as a window")
 	}
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	i := 0
+	for b.Loop() {
 		s.Editor.Set(fmt.Sprintf("雨落在某城的铁皮屋顶上。%d", i))
 		s.SyncReader(a)
+		i++
 	}
 }

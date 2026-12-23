@@ -62,7 +62,7 @@ func (a *App) saveSettingsNow() error {
 	if err != nil {
 		return err
 	}
-	a.settingsSeq.Add(1)
+	a.settingsWriter.invalidate()
 	a.settingsMu.Lock()
 	err = a.store.SaveSettingsJSON(data)
 	a.settingsMu.Unlock()
@@ -73,39 +73,30 @@ func (a *App) saveSettingsNow() error {
 // leaves the write to a goroutine. One writer runs at a time and a request that
 // arrives mid-write coalesces into a single follow-up.
 func (a *App) writeSettingsAsync() {
-	if a.settingsWriting {
-		a.settingsPending = true
-		return
-	}
 	data, err := a.settingsJSON()
 	if err != nil {
 		a.Error("保存设置失败：" + err.Error())
 		return
 	}
-	a.settingsSeq.Add(1)
-	seq := a.settingsSeq.Load()
-	a.settingsWriting = true
-	a.settingsPending = false
 	st := a.store
-	go func() {
-		a.settingsMu.Lock()
-		var writeErr error
-		if seq == a.settingsSeq.Load() {
-			writeErr = st.SaveSettingsJSON(data)
-		}
-		a.settingsMu.Unlock()
-		a.runOnUI(func() {
-			a.settingsWriting = false
+	a.settingsWriter.enqueue(
+		data,
+		func(_, next []byte) []byte { return next },
+		func(seq uint64, data []byte) {
+			a.settingsMu.Lock()
+			var writeErr error
+			if a.settingsWriter.isCurrent(seq) {
+				writeErr = st.SaveSettingsJSON(data)
+			}
+			a.settingsMu.Unlock()
 			if writeErr != nil {
-				a.Error("保存设置失败：" + writeErr.Error())
-				a.Invalidate()
-				return
+				a.runOnUI(func() {
+					a.Error("保存设置失败：" + writeErr.Error())
+					a.Invalidate()
+				})
 			}
-			if a.settingsPending {
-				a.writeSettingsAsync()
-			}
-		})
-	}()
+		},
+	)
 }
 
 // settingsJSON normalizes the current settings and encodes them for the writer.

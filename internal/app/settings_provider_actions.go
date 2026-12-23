@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,12 +51,11 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 			default:
 				a.chatModelOptions[snapshot.ID] = names
 				a.chatModelErr[snapshot.ID] = ""
-				for i := range a.settings.Providers {
-					if a.settings.Providers[i].ID == snapshot.ID && strings.TrimSpace(a.settings.Providers[i].Model) == "" {
-						a.settings.Providers[i].Model = names[0]
-						a.scheduleSettingsSave()
-						break
-					}
+				if i := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
+					return provider.ID == snapshot.ID && strings.TrimSpace(provider.Model) == ""
+				}); i >= 0 {
+					a.settings.Providers[i].Model = names[0]
+					a.scheduleSettingsSave()
 				}
 				a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
 				a.ensureReasoningCaps(&snapshot)
@@ -108,30 +108,21 @@ func (a *App) isLockedProvider(id string) bool {
 	if id == "" {
 		return false
 	}
-	for _, kind := range models.SelectableProviderKinds() {
-		for i := range a.settings.Providers {
-			if a.settings.Providers[i].Kind == kind {
-				if a.settings.Providers[i].ID == id {
-					return true
-				}
-				break
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(models.SelectableProviderKinds(), func(kind models.ProviderKind) bool {
+		i := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
+			return provider.Kind == kind
+		})
+		return i >= 0 && a.settings.Providers[i].ID == id
+	})
 }
 
 func (a *App) deleteProvider(id string) {
 	if a.isLockedProvider(id) {
 		return
 	}
-	idx := -1
-	for i := range a.settings.Providers {
-		if a.settings.Providers[i].ID == id {
-			idx = i
-			break
-		}
-	}
+	idx := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
+		return provider.ID == id
+	})
 	if idx < 0 {
 		return
 	}
@@ -141,7 +132,7 @@ func (a *App) deleteProvider(id string) {
 	delete(a.chatModelBusy, removed.ID)
 	delete(a.chatModelErr, removed.ID)
 
-	a.settings.Providers = append(a.settings.Providers[:idx], a.settings.Providers[idx+1:]...)
+	a.settings.Providers = slices.Delete(a.settings.Providers, idx, idx+1)
 	// The credential profile, and its secret, go only after the provider list
 	// no longer references them; another provider may share the profile.
 	a.pruneCredential(removed.CredentialID)

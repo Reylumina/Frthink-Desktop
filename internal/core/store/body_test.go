@@ -35,7 +35,7 @@ func TestBodyPagesRoundTrip(t *testing.T) {
 	if meta.PageCount < 2 || meta.UTF16Length != utf16Length(text) || meta.CharacterCount != len([]rune(text)) {
 		t.Fatalf("meta = %+v", meta)
 	}
-	for index := 0; index < meta.PageCount; index++ {
+	for index := range meta.PageCount {
 		page, exists, err := st.LoadBodyPage(project.ID, index)
 		if err != nil || !exists || page == "" {
 			t.Fatalf("page %d exists=%v err=%v", index, exists, err)

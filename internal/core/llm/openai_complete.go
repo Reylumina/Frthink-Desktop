@@ -228,9 +228,8 @@ func (c *OpenAI) CompleteToolCall(ctx context.Context, request Request) ([]model
 	c.reportUsage(request, response, prose, reasoning, calls)
 	truncated := strings.EqualFold(finishReasonOf(response), "length")
 	if len(calls) == 0 && canDisableThinkingRetry(request) && (truncated || strings.TrimSpace(reasoning) != "") {
-		thinking := false
 		retry := request
-		retry.Thinking = &thinking
+		retry.Thinking = new(false)
 		if retryResp, retryRaw, retryErr := c.completeToolCallPayload(ctx, retry); retryErr == nil {
 			response, raw = retryResp, retryRaw
 			prose, reasoning, calls = turnOf(response, retry)

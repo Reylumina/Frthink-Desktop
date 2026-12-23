@@ -25,8 +25,7 @@ func TestAnthropicBase(t *testing.T) {
 	}
 	for _, tc := range cases {
 		provider := models.NewProviderSetting(models.ProviderOpenAICompatible)
-		preset := tc.preset
-		provider.Preset = &preset
+		provider.Preset = new(tc.preset)
 		provider.WireProtocol = tc.wire
 		provider.BaseURL = tc.base
 		if got := anthropicBaseFor(tc.base, provider); got != tc.want {

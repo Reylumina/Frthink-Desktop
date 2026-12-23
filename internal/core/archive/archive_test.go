@@ -210,20 +210,16 @@ func TestFrthinkEnvelopeRoundTripAndErrors(t *testing.T) {
 
 func TestPreservedFieldsAndIDRemapping(t *testing.T) {
 	project, payload, universe := sampleProject(t)
-	sceneBoundary := 42
-	stateSync := 18
-	wbOrder := 3
-	modelName := "gpt-test"
 	now := models.DateFromMillis(1764374400000)
 
 	payload.ContinuationAnchorPrefixHash = "prefix-sha"
-	payload.SceneBoundaryOffset = &sceneBoundary
+	payload.SceneBoundaryOffset = new(42)
 	payload.NarrativeSyncOffset = 99
 	payload.LastBodyAppendRedo = &models.BodyAppendReceipt{ID: "redo-1", Location: 5, Text: "重做", CreatedAt: now}
 	payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
 		SourceHash: "src-hash", InstructionHash: "inst-hash", Start: 120, Stage: 2, Index: 1, Style: "冷峻",
 	}
-	payload.Messages[1].Model = &modelName
+	payload.Messages[1].Model = new("gpt-test")
 	payload.Messages[1].VariantReasonings = []string{"r0", "r1"}
 	payload.Messages[1].ContextMode = models.MessageContextSummaryOnly
 	payload.Messages[1].PrunedSummary = "精简摘要"
@@ -231,7 +227,7 @@ func TestPreservedFieldsAndIDRemapping(t *testing.T) {
 	payload.World.Setting = "废土设定"
 	payload.World.OpenThreads = []models.PlotThread{{ID: "pt1", Title: "伏笔", Obligation: "回收", Status: models.PlotThreadOpen, UpdatedAt: now}}
 	payload.World.ActiveEpistemicGaps = []string{"信息差1"}
-	payload.World.LastStateSyncOffset = &stateSync
+	payload.World.LastStateSyncOffset = new(18)
 	payload.World.Corpus = []models.CorpusEntry{{ID: "ce1", Title: "短句", Text: "风吹过。", CreatedAt: now}}
 	payload.World.CharacterSummaries = []string{"林见：守夜人"}
 	payload.World.CharacterGroups = []models.CharacterGroup{{ID: "g1", Name: "主角团", Enabled: true}}
@@ -253,7 +249,7 @@ func TestPreservedFieldsAndIDRemapping(t *testing.T) {
 	}
 	payload.World.Characters[0].SnapshotConflicts = []string{"位置冲突"}
 	payload.World.Characters[0].UpdatedAt = now
-	payload.World.WorldbookEntries[0].Order = &wbOrder
+	payload.World.WorldbookEntries[0].Order = new(3)
 	payload.World.WorldbookEntries[0].UpdatedAt = now
 
 	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")

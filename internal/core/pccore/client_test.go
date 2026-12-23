@@ -1,4 +1,4 @@
-package app
+package pccore
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/pccore"
 )
 
 func TestPCCoreDistillClientRunsJobAndReturnsPatch(t *testing.T) {
@@ -18,8 +17,11 @@ func TestPCCoreDistillClientRunsJobAndReturnsPatch(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
-	const token = "00000000000000000000000000000000"
-	srv := pccore.NewServer(nil, nil, "test", func(
+	token, err := GenerateDeviceToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(nil, nil, "test", func(
 		ctx context.Context,
 		text string,
 		baseline *models.DistillationBaseline,
@@ -37,12 +39,12 @@ func TestPCCoreDistillClientRunsJobAndReturnsPatch(t *testing.T) {
 	}
 	defer srv.Stop()
 
-	client := newPCCoreDistillClient(fmt.Sprintf("127.0.0.1:%d", port), token)
+	client := NewDistillClient(fmt.Sprintf("127.0.0.1:%d", port), token)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	var progress []string
-	patch, err := client.distill(ctx, "正文", &models.DistillationBaseline{
+	patch, err := client.Run(ctx, "正文", &models.DistillationBaseline{
 		SourceID:     "book-1",
 		SourceSHA256: "abc",
 	}, func(done, total int, stage string) {

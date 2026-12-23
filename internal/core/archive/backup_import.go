@@ -22,12 +22,10 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	project.Synopsis = item.Synopsis
 	project.BranchOrder = item.BranchOrder
 	if item.TrashedAt > 0 {
-		trashed := models.DateFromMillis(item.TrashedAt)
-		project.TrashedAt = &trashed
+		project.TrashedAt = new(models.DateFromMillis(item.TrashedAt))
 	}
 	if item.CoverImageBase64 != "" {
-		cover := item.CoverImageBase64
-		project.CoverImagePayload = &cover
+		project.CoverImagePayload = new(item.CoverImageBase64)
 	}
 	payload := models.NewProjectPayload()
 	payload.Manuscript = item.Snapshot.AuthoritativeBody
@@ -222,8 +220,7 @@ func importCharacters(cards []archiveCharacter, fallback []string) []models.Char
 			card.UpdatedAt = raw.UpdatedAt
 		}
 		card.GroupID = raw.GroupID
-		enabled := raw.Enabled
-		card.Enabled = &enabled
+		card.Enabled = new(raw.Enabled)
 		card.CustomEntries = make([]models.CharacterCardCustomEntry, 0, len(raw.CustomEntries))
 		for _, entry := range raw.CustomEntries {
 			card.CustomEntries = append(card.CustomEntries, models.CharacterCardCustomEntry{
@@ -256,8 +253,7 @@ func importWorldbooks(entries []archiveWorldbook) []models.WorldbookEntry {
 			entry.ID = models.NewID()
 		}
 		if raw.Dynamic {
-			mode := models.WorldbookKeyword
-			entry.ActivationMode = &mode
+			entry.ActivationMode = new(models.WorldbookKeyword)
 		}
 		if raw.Keywords != "" {
 			entry.Keys = strings.Split(raw.Keywords, ",")

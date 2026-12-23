@@ -11,49 +11,61 @@ import (
 	"frthink/internal/kit"
 )
 
+func (a *App) agentsRevSignal() *ui.Signal[uint64] {
+	if a.agentsRev == nil {
+		a.agentsRev = ui.NewSignal[uint64](0)
+	}
+	return a.agentsRev
+}
+
+func (a *App) invalidateAgents() {
+	sig := a.agentsRevSignal()
+	writeSignal(a, sig, sig.Peek()+1)
+}
+
 func (a *App) agentModeSettings() {
 	settingSwitch(&a.agentMode, "启用写作 Agent 模式", func() {
 		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
-		a.Invalidate()
 	})
 	divider()
 	settingSwitch(&a.settings.RequireAgentApproval, "正文修改需人工确认", func() {
 		a.scheduleSettingsSave()
-		a.Invalidate()
 	})
 	divider()
 	settingSwitch(&a.settings.RequireWorldApproval, "世界观/人物变更需人工确认", func() {
 		a.scheduleSettingsSave()
-		a.Invalidate()
 	})
 }
 
 func (a *App) agentProfileSelector(agentSig *ui.Signal[string]) {
-	sel := ui.NewSelector(agentSig)
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Align(style.Center),
-		style.Gap(Space4),
-		style.Wrap(true),
-	).Children(func() {
-		for _, ag := range a.settings.Agents {
-			agent := ag
-			tab := underlineTabReactive(agent.Name, func() bool {
-				return sel.Is(agent.ID)
-			}, TypeUISize, ControlHeightSmall, Space1)
-			tab.OnClick(func() {
-				a.setActiveAgent(agent.ID)
+	ui.Dynamic(func() {
+		a.agentsRevSignal().Get()
+		sel := ui.NewSelector(agentSig)
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Align(style.Center),
+			style.Gap(Space4),
+			style.Wrap(true),
+		).Children(func() {
+			for _, ag := range a.settings.Agents {
+				agent := ag
+				tab := underlineTabReactive(agent.Name, func() bool {
+					return sel.Is(agent.ID)
+				}, TypeUISize, ControlHeightSmall, Space1)
+				tab.OnClick(func() {
+					a.setActiveAgent(agent.ID)
+				})
+			}
+			ui.Spacer().Style(style.Grow(1))
+			textAction("新增 Agent").OnClick(func() {
+				a.addAgentProfile()
 			})
-		}
-		ui.Spacer().Style(style.Grow(1))
-		textAction("新增 Agent").OnClick(func() {
-			a.addAgentProfile()
+			if len(a.settings.Agents) > 1 {
+				textAction("删除").OnClick(func() {
+					a.deleteAgentProfile(a.activeAgentID)
+				})
+			}
 		})
-		if len(a.settings.Agents) > 1 {
-			textAction("删除").OnClick(func() {
-				a.deleteAgentProfile(a.activeAgentID)
-			})
-		}
 	})
 }
 
@@ -69,18 +81,18 @@ func (a *App) addAgentProfile() {
 	a.settings.Agents = append(a.settings.Agents, newAg)
 	a.setActiveAgent(newAg.ID)
 	a.scheduleSettingsSave()
-	a.Invalidate()
+	a.invalidateAgents()
 }
 
 func (a *App) deleteAgentProfile(agentID string) {
 	for idx, ag := range a.settings.Agents {
 		if ag.ID == agentID {
-			a.settings.Agents = append(a.settings.Agents[:idx], a.settings.Agents[idx+1:]...)
+			a.settings.Agents = slices.Delete(a.settings.Agents, idx, idx+1)
 			if len(a.settings.Agents) > 0 {
 				a.setActiveAgent(a.settings.Agents[0].ID)
 			}
 			a.scheduleSettingsSave()
-			a.Invalidate()
+			a.invalidateAgents()
 			break
 		}
 	}
@@ -96,6 +108,7 @@ func (a *App) agentProfileFields(agentID string) {
 				settingLabel("Agent 名称")
 				settingTextInput(&a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false, func() {
 					a.scheduleSettingsSave()
+					a.invalidateAgents()
 				})
 			})
 			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
@@ -115,21 +128,24 @@ func (a *App) agentProfileFields(agentID string) {
 }
 
 func (a *App) skillProfilesEditor(activeAgentID string) {
-	c := ui.Current()
-	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
-		ui.Textf("SkillProfile（%d 个）", len(a.settings.SkillProfiles)).Style(
-			style.FontSize(TypeSmallSize),
-			style.FontWeight(600),
-			style.Grow(1),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-		)
-		textAction("新增 Skill").OnClick(func() {
-			a.addSkillProfile(activeAgentID)
+	ui.Dynamic(func() {
+		a.agentsRevSignal().Get()
+		c := ui.Current()
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+			ui.Textf("SkillProfile（%d 个）", len(a.settings.SkillProfiles)).Style(
+				style.FontSize(TypeSmallSize),
+				style.FontWeight(600),
+				style.Grow(1),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			)
+			textAction("新增 Skill").OnClick(func() {
+				a.addSkillProfile(activeAgentID)
+			})
 		})
+		for i := range a.settings.SkillProfiles {
+			a.skillProfileRow(i, activeAgentID)
+		}
 	})
-	for i := range a.settings.SkillProfiles {
-		a.skillProfileRow(i, activeAgentID)
-	}
 }
 
 func (a *App) addSkillProfile(agentID string) {
@@ -141,13 +157,13 @@ func (a *App) addSkillProfile(agentID string) {
 		BoundAgentIDs: []string{agentID},
 	})
 	a.scheduleSettingsSave()
-	a.Invalidate()
+	a.invalidateAgents()
 }
 
 func (a *App) deleteSkillProfile(index int) {
-	a.settings.SkillProfiles = append(a.settings.SkillProfiles[:index], a.settings.SkillProfiles[index+1:]...)
+	a.settings.SkillProfiles = slices.Delete(a.settings.SkillProfiles, index, index+1)
 	a.scheduleSettingsSave()
-	a.Invalidate()
+	a.invalidateAgents()
 }
 
 func (a *App) skillProfileRow(index int, activeAgentID string) {
@@ -193,5 +209,5 @@ func (a *App) toggleSkillBinding(sk *models.SkillProfile, agentID string) {
 		sk.BoundAgentIDs = append(sk.BoundAgentIDs, agentID)
 	}
 	a.scheduleSettingsSave()
-	a.Invalidate()
+	a.invalidateAgents()
 }

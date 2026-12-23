@@ -50,14 +50,14 @@ func buildVerifiedPatch(
 			}
 			if idx, ok := charIdx[name]; ok {
 				cp := &patch.Characters[idx]
-				cp.Aliases = mergeAliases(cp.Aliases, ch.Aliases)
-				cp.Identity = appendWorldText(cp.Identity, string(ch.Identity))
-				cp.Personality = appendWorldText(cp.Personality, string(ch.Personality))
-				cp.Voice = appendWorldText(cp.Voice, string(ch.Voice))
-				cp.Goals = appendWorldText(cp.Goals, string(ch.Goals))
-				cp.Boundaries = appendWorldText(cp.Boundaries, string(ch.Boundaries))
-				cp.PersonalMemory = appendWorldText(cp.PersonalMemory, string(ch.PersonalMemory)+string(ch.PersonalMemory2))
-				cp.RelationshipAttitudes = appendWorldText(cp.RelationshipAttitudes, string(ch.RelationshipAttitudes)+string(ch.RelationshipAttitudes2))
+				cp.Aliases = models.MergeAliases(cp.Aliases, ch.Aliases)
+				cp.Identity = models.AppendWorldText(cp.Identity, string(ch.Identity))
+				cp.Personality = models.AppendWorldText(cp.Personality, string(ch.Personality))
+				cp.Voice = models.AppendWorldText(cp.Voice, string(ch.Voice))
+				cp.Goals = models.AppendWorldText(cp.Goals, string(ch.Goals))
+				cp.Boundaries = models.AppendWorldText(cp.Boundaries, string(ch.Boundaries))
+				cp.PersonalMemory = models.AppendWorldText(cp.PersonalMemory, string(ch.PersonalMemory)+string(ch.PersonalMemory2))
+				cp.RelationshipAttitudes = models.AppendWorldText(cp.RelationshipAttitudes, string(ch.RelationshipAttitudes)+string(ch.RelationshipAttitudes2))
 				continue
 			}
 			cp := models.CharacterPatch{
@@ -297,24 +297,24 @@ func applyVerifiedPatch(world *models.WorldBook, patch models.VerifiedPatch, app
 		if name == "" {
 			continue
 		}
-		if idx := worldCharacterIndex(world.Characters, name, cp.Aliases); idx >= 0 {
+		if idx := models.WorldCharacterIndex(world.Characters, name, cp.Aliases); idx >= 0 {
 			existing := &world.Characters[idx]
 			if !applyConflicts && (conflictSubjects[name] || conflictSubjects[strings.TrimSpace(existing.Name)]) {
 				continue
 			}
-			existing.Aliases = mergeAliases(existing.Aliases, aliasesExceptName(cp.Aliases, existing.Name))
-			existing.Identity = appendWorldText(existing.Identity, cp.Identity)
-			existing.Personality = appendWorldText(existing.Personality, cp.Personality)
-			existing.Voice = appendWorldText(existing.Voice, cp.Voice)
-			existing.Goals = appendWorldText(existing.Goals, cp.Goals)
-			existing.Boundaries = appendWorldText(existing.Boundaries, cp.Boundaries)
-			existing.PersonalMemory = appendWorldText(existing.PersonalMemory, cp.PersonalMemory)
-			existing.RelationshipAttitudes = appendWorldText(existing.RelationshipAttitudes, cp.RelationshipAttitudes)
+			existing.Aliases = models.MergeAliases(existing.Aliases, models.AliasesExceptName(cp.Aliases, existing.Name))
+			existing.Identity = models.AppendWorldText(existing.Identity, cp.Identity)
+			existing.Personality = models.AppendWorldText(existing.Personality, cp.Personality)
+			existing.Voice = models.AppendWorldText(existing.Voice, cp.Voice)
+			existing.Goals = models.AppendWorldText(existing.Goals, cp.Goals)
+			existing.Boundaries = models.AppendWorldText(existing.Boundaries, cp.Boundaries)
+			existing.PersonalMemory = models.AppendWorldText(existing.PersonalMemory, cp.PersonalMemory)
+			existing.RelationshipAttitudes = models.AppendWorldText(existing.RelationshipAttitudes, cp.RelationshipAttitudes)
 			existing.UpdatedAt = models.Now()
 			continue
 		}
 		card := models.NewCharacterCard(name)
-		card.Aliases = aliasesExceptName(cp.Aliases, name)
+		card.Aliases = models.AliasesExceptName(cp.Aliases, name)
 		card.Identity = cp.Identity
 		card.Personality = cp.Personality
 		card.Voice = cp.Voice
@@ -347,7 +347,7 @@ func applyVerifiedPatch(world *models.WorldBook, patch models.VerifiedPatch, app
 	}
 
 	if patch.Imitation != nil && strings.TrimSpace(patch.Imitation.TemplateAppend) != "" {
-		world.StyleTemplate = appendWorldText(world.StyleTemplate, patch.Imitation.TemplateAppend)
+		world.StyleTemplate = models.AppendWorldText(world.StyleTemplate, patch.Imitation.TemplateAppend)
 	}
 	return addedChars, addedEvents
 }

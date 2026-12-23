@@ -49,14 +49,14 @@ func BenchmarkWindowUnits(b *testing.B) {
 	s.Editor.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 8000))
 
 	b.Run("cached", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			if s.windowUTF16() == 0 {
 				b.Fatal("empty")
 			}
 		}
 	})
 	b.Run("counted", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			if utf16Length(s.Editor.String()) == 0 {
 				b.Fatal("empty")
 			}

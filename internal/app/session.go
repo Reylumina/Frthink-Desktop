@@ -15,17 +15,19 @@ import (
 )
 
 // Session is one open book: its payload, the editor buffer and the chat
-// state. All fields are touched on the UI thread; background streams reach
-// them through App.Update.
+// state. Domain state is embedded so field access stays unchanged across the
+// package; background streams reach it through App.Update.
 type Session struct {
-	Project        models.Project
-	Payload        models.ProjectPayload
-	Editor         *editor.Buffer
-	EditorState    *editor.State
-	BodyWindow     *BodyWindow
-	BodyError      string
-	BodyWriteError string
-	ChatList       *ui.ListElement[int, string]
+	Project           models.Project
+	Payload           models.ProjectPayload
+	Editor            *editor.Buffer
+	EditorState       *editor.State
+	BodyWindow        *BodyWindow
+	BodyError         string
+	BodyWriteError    string
+	bodyExpandRunning bool
+	bodyExpandRun     int
+	ChatList          *ui.ListElement[int, string]
 	// ChatScroll tracks the transcript's offset in DIPs. The anchor rail
 	// glides it with ScrollTo; ChatList.ScrollTo remains the exact jump for
 	// scrubbing and for the final alignment.
@@ -34,29 +36,13 @@ type Session struct {
 	DraftSig   *ui.Signal[string]
 	WordCount  int
 
-	SourceEditor            *editor.Buffer
-	SourceState             *editor.State
-	Translations            []models.TranslationSegment
-	TranslationPlan         []models.PlannedTranslation
-	TranslationCache        map[string]string
-	TranslationVersion      uint64
-	translationCacheVersion uint64
-	TranslationRunning      bool
-	TranslationDone         int
-	TranslationTotal        int
-	TranslationError        string
-	translationDirty        int
-	translationIndex        map[string]int
-	translationPlanCount    map[string]int
-	translationSaveSeq      atomic.Uint64
-	translationSaveMu       sync.Mutex
-	translationSavePending  *pendingTranslationSave
-	translationSaveWriting  bool
-	SourceLoadFailed        bool
-	TranslationFailed       bool
-	bodyExpandRunning       bool
-	bodyExpandRun           int
+	sessionStreamState
+	sessionReaderState
+	sessionTranslationState
+	sessionSaveState
+}
 
+type sessionStreamState struct {
 	Streaming          bool
 	StreamingMessageID string
 	streamRev          *ui.Signal[uint64]
@@ -92,6 +78,14 @@ type Session struct {
 	// statistics; the per-turn chart counts only replies after it.
 	usageFloor int
 
+	chatTurnsCache    []chatTurn
+	chatTurnsMsgCount int
+	chatTurnsFirstID  string
+	chatTurnsLastID   string
+	tokenCache        map[string]cachedMessageTokens
+}
+
+type sessionReaderState struct {
 	ReaderList             *ui.ListElement[int, int]
 	ReaderParagraphs       []models.Paragraph
 	readerStore            *store.Store
@@ -137,16 +131,51 @@ type Session struct {
 	chapterFiltered        []int
 	readerQuerySig         *ui.Signal[string]
 	readerBodyRev          *ui.Signal[uint64]
-	editorStats            bufferStats
-	sourceStats            bufferStats
-	chapterVersion         uint64
-	anchorMarkVersion      uint64
-	anchorMarkAnchor       int
-	anchorMarkStart        int
-	anchorMarkByte         int
-	anchorMarkComputed     bool
-	anchorMarkVisible      bool
+	readerFontRev          *ui.Signal[uint64]
 
+	// Derived manuscript layout and presentation caches shared by the editor,
+	// chapter list, reader and continuation anchor.
+	editorStats        bufferStats
+	chapterVersion     uint64
+	anchorMarkVersion  uint64
+	anchorMarkAnchor   int
+	anchorMarkStart    int
+	anchorMarkByte     int
+	anchorMarkComputed bool
+	anchorMarkVisible  bool
+	lineStyleVersion   uint64
+	lineStylesSet      bool
+	styleParagraphGap  float32
+
+	chapterOffsets   []int
+	chapterLocations []int
+	chapterBase      int
+}
+
+type sessionTranslationState struct {
+	SourceEditor            *editor.Buffer
+	SourceState             *editor.State
+	Translations            []models.TranslationSegment
+	TranslationPlan         []models.PlannedTranslation
+	TranslationCache        map[string]string
+	TranslationVersion      uint64
+	translationCacheVersion uint64
+	TranslationRunning      bool
+	TranslationDone         int
+	TranslationTotal        int
+	TranslationError        string
+	translationDirty        int
+	translationIndex        map[string]int
+	translationPlanCount    map[string]int
+	translationWriter       coalescedWriter[pendingTranslationSave]
+	SourceLoadFailed        bool
+	TranslationFailed       bool
+	translationStop         context.CancelFunc
+	translationRun          int
+	sourceStats             bufferStats
+}
+
+type sessionSaveState struct {
 	saveTimer              *time.Timer
 	scheduledEditorVersion uint64
 	scheduledSourceVersion uint64
@@ -154,41 +183,17 @@ type Session struct {
 	bodyDirty              bool
 	writeMu                sync.Mutex
 	saveSeq                atomic.Uint64
-	draftJournalSeq        atomic.Uint64
-	draftJournalMu         sync.Mutex
-	draftJournalPending    *pendingDraftJournal
-	draftJournalWriting    bool
-	translationStop        context.CancelFunc
-	translationRun         int
+	draftJournalWriter     coalescedWriter[models.IncrementalDraftJournal]
 	lastSaved              time.Time
 	lastCheckpoint         time.Time
 	draftJournalAt         time.Time
 	draftJournalVersion    uint64
 	lastSourceIDs          []string
 
-	chatTurnsCache    []chatTurn
-	chatTurnsMsgCount int
-	chatTurnsFirstID  string
-	chatTurnsLastID   string
-	tokenCache        map[string]cachedMessageTokens
-
 	// saving and savePending guard the asynchronous autosave: one write runs at
 	// a time, and an edit that arrives during it schedules another.
 	saving      bool
 	savePending bool
-
-	lineStyleVersion  uint64
-	lineStylesSet     bool
-	styleParagraphGap float32
-
-	chapterOffsets   []int
-	chapterLocations []int
-	chapterBase      int
-}
-
-type pendingDraftJournal struct {
-	seq     uint64
-	journal models.IncrementalDraftJournal
 }
 
 func (s *Session) chapterQuerySignal() *ui.Signal[string] {
@@ -210,6 +215,13 @@ func (s *Session) readerBodySignal() *ui.Signal[uint64] {
 		s.readerBodyRev = ui.NewSignal[uint64](0)
 	}
 	return s.readerBodyRev
+}
+
+func (s *Session) readerFontSignal() *ui.Signal[uint64] {
+	if s.readerFontRev == nil {
+		s.readerFontRev = ui.NewSignal[uint64](0)
+	}
+	return s.readerFontRev
 }
 
 func (s *Session) readerShowDisplaySignal() *ui.Signal[bool] {
@@ -238,20 +250,18 @@ func (s *Session) bumpReaderBody() {
 	sig.Set(sig.Peek() + 1)
 }
 
+func (s *Session) bumpReaderFont() {
+	sig := s.readerFontSignal()
+	sig.Set(sig.Peek() + 1)
+}
+
 // NewSession prepares a book for the writer page.
 func NewSession(project models.Project, payload models.ProjectPayload, source string, translations []models.TranslationSegment) *Session {
 	buffer := editor.NewBuffer(payload.Manuscript)
 	s := &Session{
-		Project:            project,
-		Payload:            payload,
-		Editor:             buffer,
-		chapterQuerySig:    ui.NewSignal(""),
-		readerQuerySig:     ui.NewSignal(""),
-		readerBodyRev:      ui.NewSignal[uint64](0),
-		ReaderShowDisplay:  ui.NewSignal(false),
-		ReaderShowMore:     ui.NewSignal(false),
-		ReaderShowSearch:   ui.NewSignal(false),
-		savedEditorVersion: buffer.Version(),
+		Project: project,
+		Payload: payload,
+		Editor:  buffer,
 		EditorState: &editor.State{
 			Buffer:         buffer,
 			SoftWrap:       true,
@@ -269,11 +279,19 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  utf8.RuneCountInString(payload.Manuscript),
 		// The composer comes back the way the author left it.
-		Draft:              payload.ComposerDraft,
-		DraftSig:           ui.NewSignal(payload.ComposerDraft),
-		streamRev:          ui.NewSignal[uint64](0),
-		reasoningStreamRev: ui.NewSignal[uint64](0),
+		Draft:    payload.ComposerDraft,
+		DraftSig: ui.NewSignal(payload.ComposerDraft),
 	}
+	s.chapterQuerySig = ui.NewSignal("")
+	s.readerQuerySig = ui.NewSignal("")
+	s.readerBodyRev = ui.NewSignal[uint64](0)
+	s.readerFontRev = ui.NewSignal[uint64](0)
+	s.ReaderShowDisplay = ui.NewSignal(false)
+	s.ReaderShowMore = ui.NewSignal(false)
+	s.ReaderShowSearch = ui.NewSignal(false)
+	s.savedEditorVersion = buffer.Version()
+	s.streamRev = ui.NewSignal[uint64](0)
+	s.reasoningStreamRev = ui.NewSignal[uint64](0)
 	s.SourceEditor = editor.NewBuffer(source)
 	s.SourceState = &editor.State{
 		Buffer:         s.SourceEditor,
@@ -377,8 +395,7 @@ func (s *Session) Sync(a *App) {
 				}},
 				UpdatedAt: s.draftJournalAt.UnixMilli(),
 			}
-			seq := s.draftJournalSeq.Add(1)
-			s.queueDraftJournal(a.store, seq, journal)
+			s.queueDraftJournal(a.store, journal)
 		}
 	}
 }
@@ -386,45 +403,25 @@ func (s *Session) Sync(a *App) {
 // queueDraftJournal keeps at most one waiting snapshot. A slow save or
 // encryption can otherwise leave a row of goroutines each holding a full
 // editor window while waiting for writeMu.
-func (s *Session) queueDraftJournal(st *store.Store, seq uint64, journal models.IncrementalDraftJournal) {
-	s.draftJournalMu.Lock()
-	s.draftJournalPending = &pendingDraftJournal{seq: seq, journal: journal}
-	if s.draftJournalWriting {
-		s.draftJournalMu.Unlock()
-		return
-	}
-	s.draftJournalWriting = true
-	s.draftJournalMu.Unlock()
-	go s.writeDraftJournals(st)
-}
-
-func (s *Session) writeDraftJournals(st *store.Store) {
-	for {
-		s.draftJournalMu.Lock()
-		pending := s.draftJournalPending
-		if pending == nil {
-			s.draftJournalWriting = false
-			s.draftJournalMu.Unlock()
-			return
-		}
-		s.draftJournalPending = nil
-		s.draftJournalMu.Unlock()
-
-		s.writeMu.Lock()
-		if pending.seq == s.draftJournalSeq.Load() {
-			_ = st.SaveDraftJournal(pending.journal)
-		}
-		s.writeMu.Unlock()
-	}
+func (s *Session) queueDraftJournal(st *store.Store, journal models.IncrementalDraftJournal) {
+	s.draftJournalWriter.enqueue(
+		journal,
+		func(_, next models.IncrementalDraftJournal) models.IncrementalDraftJournal { return next },
+		func(seq uint64, journal models.IncrementalDraftJournal) {
+			s.writeMu.Lock()
+			if s.draftJournalWriter.isCurrent(seq) {
+				_ = st.SaveDraftJournal(journal)
+			}
+			s.writeMu.Unlock()
+		},
+	)
 }
 
 // clearPendingDraftJournal drops a snapshot queued behind a full save. The
 // save is about to clear the journal on disk, so writing this snapshot later
 // would only recreate a stale file.
 func (s *Session) clearPendingDraftJournal() {
-	s.draftJournalMu.Lock()
-	s.draftJournalPending = nil
-	s.draftJournalMu.Unlock()
+	s.draftJournalWriter.invalidate()
 }
 
 // autosaveDelay is how long an edit waits before the autosave runs. iOS uses the same
@@ -473,7 +470,6 @@ func (s *Session) SaveNow(a *App) {
 	s.stopSaveTimer()
 	s.savePending = false
 	seq := s.saveSeq.Add(1)
-	s.draftJournalSeq.Add(1)
 	s.clearPendingDraftJournal()
 	if s.BodyError != "" {
 		// Advance the sequence and wait for any in-flight writer so a closed
@@ -515,7 +511,6 @@ func (s *Session) SaveAsync(a *App) {
 		return
 	}
 	seq := s.saveSeq.Add(1)
-	s.draftJournalSeq.Add(1)
 	s.clearPendingDraftJournal()
 	snapshot := s.takeSnapshot(true)
 	s.saving = true

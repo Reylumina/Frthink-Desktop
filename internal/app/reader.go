@@ -197,7 +197,6 @@ func (a *App) readerMorePanel(s *Session, panel ui.Element) {
 				).OnClick(func() {
 					writeSignal(a, s.readerShowMoreSignal(), false)
 					fn()
-					a.Invalidate()
 				})
 			}
 			item("在此处加书签", func() { s.SetReaderBookmark(a) })
@@ -211,7 +210,6 @@ func (a *App) readerMorePanel(s *Session, panel ui.Element) {
 				).OnClick(func() {
 					writeSignal(a, s.readerShowMoreSignal(), false)
 					s.ClearReaderBookmark(a)
-					a.Invalidate()
 				})
 			}
 			divider()
@@ -304,63 +302,67 @@ func (a *App) readerDisplayPopover(s *Session, panel ui.Element) {
 				style.FontSize(TypeSmallSize),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
-			choices := models.AllReaderFontChoices()
-			for i := 0; i < len(choices); i += 2 {
-				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-					for j := i; j < i+2 && j < len(choices); j++ {
-						ch := choices[j]
-						active := a.settings.ReaderFont == ch || (a.settings.ReaderFont == "" && ch == models.ReaderFontSystemDefault)
-						btnStyle := []style.Attr{
-							style.Grow(1),
-							style.MinWidth(0),
-							style.Height(30),
-							style.Padding(0, Space2),
-							style.Radius(RadiusControl),
-							style.Align(style.Center),
-							style.Justify(style.Center),
-							motionHover,
-						}
-						btnStyle = append(btnStyle, deskStyle(c, func(p palette) style.Attr {
-							attrs := style.Of(
-								style.BorderWidth(1),
-								style.BorderColor(p.Rule),
-								style.Background(p.Paper),
-							)
-							if active {
-								return style.Of(
-									attrs,
-									style.BorderColor(p.Accent),
-									style.Background(p.Accent.Alpha(0.10)),
+			ui.Dynamic(func() {
+				s.readerFontSignal().Get()
+				choices := models.AllReaderFontChoices()
+				for i := 0; i < len(choices); i += 2 {
+					ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+						for j := i; j < i+2 && j < len(choices); j++ {
+							ch := choices[j]
+							active := a.settings.ReaderFont == ch || (a.settings.ReaderFont == "" && ch == models.ReaderFontSystemDefault)
+							btnStyle := []style.Attr{
+								style.Grow(1),
+								style.MinWidth(0),
+								style.Height(30),
+								style.Padding(0, Space2),
+								style.Radius(RadiusControl),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								motionHover,
+							}
+							btnStyle = append(btnStyle, deskStyle(c, func(p palette) style.Attr {
+								attrs := style.Of(
+									style.BorderWidth(1),
+									style.BorderColor(p.Rule),
+									style.Background(p.Paper),
 								)
-							}
-							return style.Of(attrs, style.Hover(style.Background(p.Hover)))
-						}))
-						btn := clickableBase().Label(ch.Title()).Style(btnStyle...).FocusRing(false).AccessSelected(active)
-						btn.Children(func() {
-							ui.Text(ch.Title()).Style(
-								style.Font(fontFamilyFor(ch)),
-								style.FontSize(TypeCaptionSize),
-								style.MaxLines(1),
-								deskStyle(c, func(p palette) style.Attr {
-									ink := p.Ink
-									if active {
-										ink = p.Accent
-									}
-									return style.TextColor(ink)
-								}),
-							)
-						})
-						btn.OnClick(func() {
-							if active {
-								return
-							}
-							a.settings.ReaderFont = ch
-							a.scheduleSettingsSave()
-							a.Invalidate()
-						})
-					}
-				})
-			}
+								if active {
+									return style.Of(
+										attrs,
+										style.BorderColor(p.Accent),
+										style.Background(p.Accent.Alpha(0.10)),
+									)
+								}
+								return style.Of(attrs, style.Hover(style.Background(p.Hover)))
+							}))
+							btn := clickableBase().Label(ch.Title()).Style(btnStyle...).FocusRing(false).AccessSelected(active)
+							btn.Children(func() {
+								ui.Text(ch.Title()).Style(
+									style.Font(fontFamilyFor(ch)),
+									style.FontSize(TypeCaptionSize),
+									style.MaxLines(1),
+									deskStyle(c, func(p palette) style.Attr {
+										ink := p.Ink
+										if active {
+											ink = p.Accent
+										}
+										return style.TextColor(ink)
+									}),
+								)
+							})
+							btn.OnClick(func() {
+								if active {
+									return
+								}
+								a.settings.ReaderFont = ch
+								a.scheduleSettingsSave()
+								s.bumpReaderBody()
+								s.bumpReaderFont()
+							})
+						}
+					})
+				}
+			})
 		})
 		size := a.settings.EffectiveReaderFontSize()
 		lh := a.settings.EffectiveReaderLineHeight()

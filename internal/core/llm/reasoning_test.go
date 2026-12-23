@@ -35,8 +35,7 @@ func TestOpenRouterReasoningBody(t *testing.T) {
 	provider.Model = "openai/gpt-6.3-astra"
 	request := NewRequest(provider.Model, []models.LLMMessage{models.UserMessage("hi")})
 
-	high := models.ThinkingHigh
-	provider.ThinkingLevel = &high
+	provider.ThinkingLevel = new(models.ThinkingHigh)
 	body := decodeRequestBody(t, request, provider)
 	reasoning, ok := body["reasoning"].(map[string]any)
 	if !ok || reasoning["effort"] != "high" {
@@ -46,8 +45,7 @@ func TestOpenRouterReasoningBody(t *testing.T) {
 		t.Fatalf("OpenRouter got the bare effort alias: %v", body)
 	}
 
-	off := models.ThinkingOff
-	provider.ThinkingLevel = &off
+	provider.ThinkingLevel = new(models.ThinkingOff)
 	body = decodeRequestBody(t, request, provider)
 	reasoning, ok = body["reasoning"].(map[string]any)
 	if !ok || reasoning["enabled"] != false {
@@ -60,16 +58,14 @@ func TestDeepSeekReasoningBody(t *testing.T) {
 	provider := models.NewProviderSetting(models.ProviderDeepSeek)
 	request := NewRequest(provider.ResolvedModel(), []models.LLMMessage{models.UserMessage("hi")})
 
-	maxLevel := models.ThinkingMax
-	provider.ThinkingLevel = &maxLevel
+	provider.ThinkingLevel = new(models.ThinkingMax)
 	body := decodeRequestBody(t, request, provider)
 	thinking, ok := body["thinking"].(map[string]any)
 	if !ok || thinking["type"] != "enabled" || body["reasoning_effort"] != "max" {
 		t.Fatalf("body = %v", body)
 	}
 
-	off := models.ThinkingOff
-	provider.ThinkingLevel = &off
+	provider.ThinkingLevel = new(models.ThinkingOff)
 	body = decodeRequestBody(t, request, provider)
 	thinking, ok = body["thinking"].(map[string]any)
 	if !ok || thinking["type"] != "disabled" {
@@ -81,8 +77,7 @@ func TestDeepSeekReasoningBody(t *testing.T) {
 func TestGeminiThinkingLevelFollowsTheModel(t *testing.T) {
 	provider := models.NewProviderSetting(models.ProviderGemini)
 	provider.Model = "gemini-4-neon"
-	xhigh := models.ThinkingXHigh
-	provider.ThinkingLevel = &xhigh
+	provider.ThinkingLevel = new(models.ThinkingXHigh)
 	client := NewGemini(provider.BaseURL, "k", provider, nil)
 
 	body, err := client.requestBody(NewRequest(provider.Model, []models.LLMMessage{models.UserMessage("hi")}), "")
@@ -159,8 +154,7 @@ func TestOpenAIStreamRetriesUnsupportedEffort(t *testing.T) {
 	defer server.Close()
 	provider := models.NewProviderSetting(models.ProviderOpenRouter)
 	provider.BaseURL = server.URL
-	maxLevel := models.ThinkingMax
-	provider.ThinkingLevel = &maxLevel
+	provider.ThinkingLevel = new(models.ThinkingMax)
 	client := NewOpenAI(server.URL, "k", provider, nil)
 	text, _, _ := collect(t, client, NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")}))
 	if text != "照常写" || attempts != 2 {

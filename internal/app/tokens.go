@@ -150,7 +150,3 @@ const railSettle = 32 * time.Millisecond
 // back to the reader. It follows the same settle time, so the cache is
 // released exactly when the entrance has finished.
 var readerCacheDelay = springPage.Spring.SettleTime()
-
-// pcCorePollInterval paces job polling while heavy distillation runs on the
-// local PC Core server.
-var pcCorePollInterval = 500 * time.Millisecond

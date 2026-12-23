@@ -184,14 +184,13 @@ func (c *OpenAIResponses) TestConnection(ctx context.Context) error {
 		_, err := c.ListModels(ctx)
 		return err
 	}
-	thinking := false
 	probe := Request{
 		Model:        model,
 		Messages:     []models.LLMMessage{{Role: "user", Content: "ping"}},
 		Stream:       false,
 		Temperature:  0,
 		MaxTokens:    16,
-		Thinking:     &thinking,
+		Thinking:     new(false),
 		OmitThinking: true,
 	}
 	_, err := c.performComplete(ctx, probe)

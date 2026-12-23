@@ -129,8 +129,7 @@ func TestSingleLineCollapsesLineBreaks(t *testing.T) {
 // offsets that outlived their scene.
 func TestProjectPayloadNormalizeFillsCollectionsAndRepairsOffsets(t *testing.T) {
 	var payload ProjectPayload
-	negative := -12
-	payload.SceneBoundaryOffset = &negative
+	payload.SceneBoundaryOffset = new(-12)
 	payload.NarrativeSyncOffset = -5
 	payload.Messages = []ChatMessage{{ID: "m1"}}
 
@@ -159,8 +158,7 @@ func TestProjectPayloadNormalizeFillsCollectionsAndRepairsOffsets(t *testing.T) 
 // pretending the reply is still arriving.
 func TestRecoverInterruptedGenerationMarksTheMessageOnce(t *testing.T) {
 	payload := NewProjectPayload()
-	stale := "a1"
-	payload.GeneratingMessageID = &stale
+	payload.GeneratingMessageID = new("a1")
 
 	if got := payload.RecoverInterruptedGeneration(); got != "a1" {
 		t.Fatalf("recovered %q", got)
@@ -173,14 +171,13 @@ func TestRecoverInterruptedGenerationMarksTheMessageOnce(t *testing.T) {
 	}
 
 	// A second recovery on the same payload adds nothing.
-	payload.GeneratingMessageID = &stale
+	payload.GeneratingMessageID = new("a1")
 	payload.RecoverInterruptedGeneration()
 	if len(payload.InterruptedMessageIDs) != 1 {
 		t.Fatalf("markers duplicated: %v", payload.InterruptedMessageIDs)
 	}
 
-	empty := ""
-	payload.GeneratingMessageID = &empty
+	payload.GeneratingMessageID = new("")
 	if got := payload.RecoverInterruptedGeneration(); got != "" {
 		t.Fatalf("an empty id produced %q", got)
 	}

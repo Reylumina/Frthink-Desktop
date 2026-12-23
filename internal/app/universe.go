@@ -107,56 +107,71 @@ func (a *App) setUniverseSelected(id string) {
 	}
 }
 
+func (a *App) universeRevSignal() *ui.Signal[uint64] {
+	if a.universeRev == nil {
+		a.universeRev = ui.NewSignal[uint64](0)
+	}
+	return a.universeRev
+}
+
+func (a *App) invalidateUniverse() {
+	sig := a.universeRevSignal()
+	writeSignal(a, sig, sig.Peek()+1)
+}
+
 func (a *App) universePage() {
-	entries := a.sortedUniverseEntries()
 	selSig := a.universeSelectedSignal()
 	narrow := isNarrow() || a.pageWidth() < 900
 	band := a.contentWidth()
 	ui.Column().Style(fillAreaStyle).Children(func() {
 		a.universeHeader(narrow)
-		// Nothing to edit yet: one card holding the empty state, not an empty
-		// index beside an empty editor.
-		if len(entries) == 0 {
+		ui.Dynamic(func() {
+			a.universeRevSignal().Get()
+			entries := a.sortedUniverseEntries()
+			// Nothing to edit yet: one card holding the empty state, not an empty
+			// index beside an empty editor.
+			if len(entries) == 0 {
+				ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+					ui.Column().Style(
+						style.Width(band),
+						style.AlignSelf(style.Center),
+						style.Padding(Space5, 0, Space6, 0),
+					).Children(func() {
+						modulePane(moduleHead{Title: "宇宙资料", Hint: "全局写作用，每本书可以单独启用。"},
+							func() { a.universeList(entries, selSig) }).Style(style.Width(style.Fill))
+					})
+				})
+				return
+			}
+			if narrow {
+				ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
+					ui.Column().Style(
+						style.Width(band),
+						style.AlignSelf(style.Center),
+						style.Padding(Space4, 0, Space6, 0),
+						style.Gap(Space3),
+					).Children(func() {
+						moduleCard(a.universeIndexHead(), func() { a.universeList(entries, selSig) })
+						moduleCard(a.universeEditorHead(selSig), func() {
+							ui.Dynamic(func() { a.universeEditor(selSig.Get()) })
+						})
+					})
+				})
+				return
+			}
 			ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
-				ui.Column().Style(
+				ui.Row().Style(
 					style.Width(band),
 					style.AlignSelf(style.Center),
 					style.Padding(Space5, 0, Space6, 0),
+					style.Gap(Space4),
+					style.Align(style.Stretch),
 				).Children(func() {
-					modulePane(moduleHead{Title: "宇宙资料", Hint: "全局写作用，每本书可以单独启用。"},
-						func() { a.universeList(entries, selSig) }).Style(style.Width(style.Fill))
-				})
-			})
-			return
-		}
-		if narrow {
-			ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
-				ui.Column().Style(
-					style.Width(band),
-					style.AlignSelf(style.Center),
-					style.Padding(Space4, 0, Space6, 0),
-					style.Gap(Space3),
-				).Children(func() {
-					moduleCard(a.universeIndexHead(), func() { a.universeList(entries, selSig) })
-					moduleCard(a.universeEditorHead(selSig), func() {
+					modulePane(a.universeIndexHead(), func() { a.universeList(entries, selSig) }).Style(style.Width(286), style.Height(style.Fill))
+					modulePane(a.universeEditorHead(selSig), func() {
 						ui.Dynamic(func() { a.universeEditor(selSig.Get()) })
-					})
+					}).Style(style.Grow(1), style.Height(style.Fill))
 				})
-			})
-			return
-		}
-		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
-			ui.Row().Style(
-				style.Width(band),
-				style.AlignSelf(style.Center),
-				style.Padding(Space5, 0, Space6, 0),
-				style.Gap(Space4),
-				style.Align(style.Stretch),
-			).Children(func() {
-				modulePane(a.universeIndexHead(), func() { a.universeList(entries, selSig) }).Style(style.Width(286), style.Height(style.Fill))
-				modulePane(a.universeEditorHead(selSig), func() {
-					ui.Dynamic(func() { a.universeEditor(selSig.Get()) })
-				}).Style(style.Grow(1), style.Height(style.Fill))
 			})
 		})
 	})
@@ -249,6 +264,7 @@ func (a *App) universeList(entries []models.UniverseEntry, selSig *ui.Signal[str
 			"新建宇宙资料", func() {
 				a.newUniverseEntry()
 			})
+		a.sharedSourceListRegion()
 		return
 	}
 	for _, kind := range universeKinds {
@@ -289,7 +305,16 @@ func (a *App) universeList(entries []models.UniverseEntry, selSig *ui.Signal[str
 			}
 		})
 	}
-	a.sharedSourceList()
+	a.sharedSourceListRegion()
+}
+
+// sharedSourceListRegion refreshes the shared reference index on its own
+// revision so library edits do not remake the routed page.
+func (a *App) sharedSourceListRegion() {
+	ui.Dynamic(func() {
+		a.sharedSourcesRevSignal().Get()
+		a.sharedSourceList()
+	})
 }
 
 // sharedSourceList collects the app-wide reference library beside the typed
@@ -343,10 +368,9 @@ func (a *App) sharedSourceRow(doc *models.LocalSourceDocument) {
 			if a.session == nil {
 				return
 			}
-			on := slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID)
-			compactSwitch(&on, "本书引用「"+doc.Name+"」", func() {
-				a.linkSharedSource(a.session, doc.ID, on)
-				a.Invalidate()
+			on := new(slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID))
+			compactSwitch(on, "本书引用「"+doc.Name+"」", func() {
+				a.linkSharedSource(a.session, doc.ID, *on)
 			})
 		},
 	})
@@ -397,7 +421,7 @@ func (a *App) newUniverseEntry() {
 	a.settings.UniverseEntries = append(a.settings.UniverseEntries, entry)
 	a.universeCacheValid = false
 	a.setUniverseSelected(entry.ID)
-	a.Invalidate()
+	a.invalidateUniverse()
 }
 
 // universeEditor is one entry's form. It reads as a settings page: a header
@@ -425,13 +449,13 @@ func (a *App) universeEditor(selected string) {
 			})
 		})
 		universeField("类型", func() {
-			kind := universeKindLabel(entry.Kind)
-			selectField(&kind, []string{"全局预设", "共享世界书", "Skill"},
+			kind := new(universeKindLabel(entry.Kind))
+			selectField(kind, []string{"全局预设", "共享世界书", "Skill"},
 				func(option string) string { return option }, 0, ControlHeight, func() {
-					if next := universeKindFromLabel(kind); next != entry.Kind {
+					if next := universeKindFromLabel(*kind); next != entry.Kind {
 						entry.Kind = next
 						entry.UpdatedAt = models.Now()
-						a.Invalidate()
+						a.invalidateUniverse()
 					}
 				})
 		})
@@ -489,7 +513,7 @@ func (a *App) deleteUniverseEntry(id string) {
 	if a.saveUniverseSettings() {
 		a.Toast("已删除")
 	}
-	a.Invalidate()
+	a.invalidateUniverse()
 }
 
 func (a *App) saveUniverseEntry(entry *models.UniverseEntry) {
@@ -502,7 +526,7 @@ func (a *App) saveUniverseEntry(entry *models.UniverseEntry) {
 	if a.saveUniverseSettings() {
 		a.Toast("已保存")
 	}
-	a.Invalidate()
+	a.invalidateUniverse()
 }
 
 func (a *App) universeEnabled(entry models.UniverseEntry) (bool, string) {
@@ -522,7 +546,7 @@ func (a *App) toggleUniverseEntry(entry models.UniverseEntry, on bool) {
 		}
 		s.Payload.EnabledUniverseEntryIDs = ids
 		s.scheduleSave(a)
-		a.Invalidate()
+		a.invalidateUniverse()
 		return
 	}
 	if on {
@@ -531,7 +555,7 @@ func (a *App) toggleUniverseEntry(entry models.UniverseEntry, on bool) {
 		a.settings.EnabledUniverseEntryIDs = removeString(a.settings.EnabledUniverseEntryIDs, entry.ID)
 	}
 	a.saveUniverseSettings()
-	a.Invalidate()
+	a.invalidateUniverse()
 }
 
 func (a *App) saveUniverseSettings() bool {
@@ -548,14 +572,10 @@ func (a *App) saveUniverseSettings() bool {
 }
 
 func pruneBlankUniverseEntries(entries []models.UniverseEntry) []models.UniverseEntry {
-	out := entries[:0]
-	for _, entry := range entries {
-		entry.Title = strings.TrimSpace(entry.Title)
-		if entry.Title != "" {
-			out = append(out, entry)
-		}
+	for i := range entries {
+		entries[i].Title = strings.TrimSpace(entries[i].Title)
 	}
-	return out
+	return slices.DeleteFunc(entries, func(entry models.UniverseEntry) bool { return entry.Title == "" })
 }
 
 func universeDeletePrompt(title string) string {
@@ -567,13 +587,7 @@ func universeDeletePrompt(title string) string {
 }
 
 func removeUniverseEntry(entries []models.UniverseEntry, id string) []models.UniverseEntry {
-	out := entries[:0]
-	for _, entry := range entries {
-		if entry.ID != id {
-			out = append(out, entry)
-		}
-	}
-	return out
+	return slices.DeleteFunc(entries, func(entry models.UniverseEntry) bool { return entry.ID == id })
 }
 
 func removeString(values []string, target string) []string {

@@ -45,13 +45,11 @@ func TestOpenAIResponsesRequestBodyAndStream(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	var totalUsage int
-	wire := models.WireResponses
-	level := models.ThinkingHigh
 	provider := models.ProviderSetting{
 		Kind:          models.ProviderOpenAICompatible,
 		Model:         "gpt-5",
-		ThinkingLevel: &level,
-		WireProtocol:  &wire,
+		ThinkingLevel: new(models.ThinkingHigh),
+		WireProtocol:  new(models.WireResponses),
 	}
 	client := NewClient(server.URL, "sk-resp", provider, func(tokens int) {
 		totalUsage += tokens
@@ -123,11 +121,10 @@ func TestOpenAIResponsesCompleteTurnAndDispatch(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	wire := models.WireResponses
 	provider := models.ProviderSetting{
 		Kind:         models.ProviderOpenAICompatible,
 		Model:        "gpt-5",
-		WireProtocol: &wire,
+		WireProtocol: new(models.WireResponses),
 	}
 	client := NewClient(server.URL+"/v1", "sk-resp", provider, nil)
 	turnClient, ok := client.(TurnClient)
@@ -149,8 +146,7 @@ func TestOpenAIResponsesCompleteTurnAndDispatch(t *testing.T) {
 		t.Fatalf("TestConnection: %v", err)
 	}
 
-	anthWire := models.WireAnthropicMessages
-	anthProvider := models.ProviderSetting{Kind: models.ProviderOpenAICompatible, WireProtocol: &anthWire}
+	anthProvider := models.ProviderSetting{Kind: models.ProviderOpenAICompatible, WireProtocol: new(models.WireAnthropicMessages)}
 	if _, ok := NewClient(server.URL, "k", anthProvider, nil).(*Anthropic); !ok {
 		t.Fatalf("expected *Anthropic for WireAnthropicMessages")
 	}
@@ -179,13 +175,11 @@ func TestResponsesFallback(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	wire := models.WireResponses
-	preset := models.PresetGrok
 	provider := models.ProviderSetting{
 		Kind:         models.ProviderOpenAICompatible,
-		Preset:       &preset,
+		Preset:       new(models.PresetGrok),
 		Model:        "grok-4",
-		WireProtocol: &wire,
+		WireProtocol: new(models.WireResponses),
 	}
 	client := NewClient(server.URL, "sk-grok", provider, nil)
 	req := NewRequest("grok-4", []models.LLMMessage{{Role: "user", Content: "hi"}})
@@ -231,8 +225,7 @@ func TestResponsesCompleteDiagnosticsAndEmptyToolCalls(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	wire := models.WireResponses
-	provider := models.ProviderSetting{Kind: models.ProviderOpenAICompatible, WireProtocol: &wire, Model: "gpt-5"}
+	provider := models.ProviderSetting{Kind: models.ProviderOpenAICompatible, WireProtocol: new(models.WireResponses), Model: "gpt-5"}
 	client := NewClient(server.URL, "k", provider, nil).(*OpenAIResponses)
 	req := NewRequest("gpt-5", []models.LLMMessage{models.UserMessage("hi")})
 

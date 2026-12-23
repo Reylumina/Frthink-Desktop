@@ -334,7 +334,7 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 	if err := os.MkdirAll(toPagesDir, 0o755); err != nil {
 		return err
 	}
-	for index := 0; index < meta.PageCount; index++ {
+	for index := range meta.PageCount {
 		fromPage, err := s.bodyPagePath(fromProjectID, index)
 		if err != nil {
 			return err

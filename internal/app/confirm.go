@@ -8,12 +8,28 @@ import (
 )
 
 // confirmState holds the in-window confirmation dialog's message and action.
+type confirmSpec struct {
+	title       string
+	message     string
+	destructive bool
+}
+
 type confirmState struct {
-	confirmOpen        *ui.Signal[bool]
+	confirmOpen    *ui.Signal[bool]
+	confirmSpecSig *ui.Signal[confirmSpec]
+	// confirmTitle, confirmMessage and confirmDestructive mirror the active
+	// spec for callers outside the dialog body.
 	confirmTitle       string
 	confirmMessage     string
 	confirmDestructive bool
 	confirmAccept      func()
+}
+
+func (a *App) confirmSpecSignal() *ui.Signal[confirmSpec] {
+	if a.confirmSpecSig == nil {
+		a.confirmSpecSig = ui.NewSignal(confirmSpec{})
+	}
+	return a.confirmSpecSig
 }
 
 // askConfirm opens an in-window confirmation instead of the platform message
@@ -23,8 +39,12 @@ func (a *App) askConfirm(title, message string, destructive bool, accept func())
 	a.confirmMessage = message
 	a.confirmDestructive = destructive
 	a.confirmAccept = accept
+	a.confirmSpecSignal().Set(confirmSpec{
+		title:       title,
+		message:     message,
+		destructive: destructive,
+	})
 	if a.confirmOpen.Peek() {
-		a.invalidateDialogs()
 		return
 	}
 	writeSignal(a, a.confirmOpen, true)
@@ -32,8 +52,9 @@ func (a *App) askConfirm(title, message string, destructive bool, accept func())
 
 func (a *App) confirmView() {
 	c := ui.Current()
-	ui.Text(a.confirmTitle).Style(style.FontSize(TypeHeadingSize), style.FontWeight(600))
-	ui.Text(a.confirmMessage).Style(
+	spec := a.confirmSpecSignal()
+	ui.Text(func() string { return spec.Get().title }).Style(style.FontSize(TypeHeadingSize), style.FontWeight(600))
+	ui.Text(func() string { return spec.Get().message }).Style(
 		style.FontSize(TypeSmallSize),
 		style.LineHeight(TypeSmallLine),
 		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
@@ -43,15 +64,7 @@ func (a *App) confirmView() {
 		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
 			writeSignal(a, a.confirmOpen, false)
 		})
-		label := "确定"
-		var button ui.Element
-		if a.confirmDestructive {
-			label = "删除"
-			button = kit.DangerButton(label)
-		} else {
-			button = kit.PrimaryButton(label)
-		}
-		button.OnClick(func() {
+		accept := func() {
 			accept := a.confirmAccept
 			writeSignal(a, a.confirmOpen, false)
 			a.confirmAccept = nil
@@ -59,6 +72,11 @@ func (a *App) confirmView() {
 				accept()
 			}
 			a.Invalidate()
+		}
+		ui.Show(func() bool { return spec.Get().destructive }, func() {
+			kit.DangerButton("删除").OnClick(accept)
+		}, func() {
+			kit.PrimaryButton("确定").OnClick(accept)
 		})
 	})
 }

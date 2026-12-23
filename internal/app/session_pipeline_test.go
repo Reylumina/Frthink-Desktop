@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 )
@@ -186,7 +187,7 @@ func TestFullBackupStripsPCCoreTokenAndPreservesLocalBind(t *testing.T) {
 		"requireApproval":   true,
 		"skills":            []any{},
 	}
-	mergeArchivedKeys(archived, local)
+	frarchive.MergeArchivedKeys(archived, local)
 
 	if local["coreDeviceToken"] != "local-token-keep-me" || local["coreBindMode"] != "lan" {
 		t.Fatalf("local PC Core config overwritten: %+v", local)

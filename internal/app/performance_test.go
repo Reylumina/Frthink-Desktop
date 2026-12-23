@@ -31,7 +31,7 @@ func benchmarkFrame(b *testing.B, route func(string) string) {
 		tester.Frame()
 	}
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		tester.Frame()
 	}
 }
@@ -60,7 +60,7 @@ func BenchmarkShelfFrameManyBooks(b *testing.B) {
 	tester := ui.NewTester(app.View, 1280, 820)
 	tester.Frame()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		tester.Frame()
 	}
 }
@@ -75,7 +75,7 @@ func BenchmarkWorldRefreshChunksLargeBook(b *testing.B) {
 	text := strings.Repeat("雨落在某城的铁皮屋顶上。\n", 500_000)
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		chunks := worldRefreshChunks(text, 0, 100_000, 1250)
 		if len(chunks) == 0 || len(chunks[0].textFrom(text)) == 0 {
 			b.Fatal("empty chunk plan")

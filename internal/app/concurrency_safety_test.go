@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/pccore"
 	"frthink/internal/core/store"
 )
 
@@ -284,8 +285,8 @@ func TestPCCoreDistillDoesNotFallbackOnCancelledAndRetriesTransientPollErrors(t 
 	}))
 	defer srv.Close()
 
-	client := newPCCoreDistillClient(strings.TrimPrefix(srv.URL, "http://"), "token")
-	patch, err := client.distill(context.Background(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
+	client := pccore.NewDistillClient(strings.TrimPrefix(srv.URL, "http://"), "token")
+	patch, err := client.Run(context.Background(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
 	if err != nil {
 		t.Fatalf("expected transient poll errors to recover, got %v", err)
 	}
@@ -293,7 +294,7 @@ func TestPCCoreDistillDoesNotFallbackOnCancelledAndRetriesTransientPollErrors(t 
 		t.Fatalf("unexpected patch: %+v", patch)
 	}
 
-	// Verify server-reported "cancelled" returns errPCCoreJobCancelled.
+	// Verify server-reported "cancelled" returns pccore.ErrJobCancelled.
 	cancelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/distillation/sources" {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "src-2"})
@@ -302,9 +303,9 @@ func TestPCCoreDistillDoesNotFallbackOnCancelledAndRetriesTransientPollErrors(t 
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "job-2", "state": "cancelled"})
 	}))
 	defer cancelSrv.Close()
-	cancelClient := newPCCoreDistillClient(strings.TrimPrefix(cancelSrv.URL, "http://"), "token")
-	_, err = cancelClient.distill(context.Background(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
-	if !errors.Is(err, errPCCoreJobCancelled) {
-		t.Fatalf("expected errPCCoreJobCancelled, got %v", err)
+	cancelClient := pccore.NewDistillClient(strings.TrimPrefix(cancelSrv.URL, "http://"), "token")
+	_, err = cancelClient.Run(context.Background(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
+	if !errors.Is(err, pccore.ErrJobCancelled) {
+		t.Fatalf("expected pccore.ErrJobCancelled, got %v", err)
 	}
 }

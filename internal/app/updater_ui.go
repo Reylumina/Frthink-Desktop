@@ -12,25 +12,66 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/kit"
+	"frthink/internal/updater"
 	"frthink/internal/version"
+)
+
+// autoUpdateCheckDelay keeps the launch check out of the first paint.
+var autoUpdateCheckDelay = 3 * time.Second
+
+type updateStage int
+
+const (
+	updateStageIdle updateStage = iota
+	updateStageChecking
+	updateStageUpToDate
+	updateStageUnsupported
+	updateStageAvailable
+	updateStageDownloading
+	updateStageReady
+	updateStageError
 )
 
 type updateUIState struct {
 	stage      updateStage
-	available  *updateCandidate
+	available  *updater.Candidate
 	downloaded int64
 	total      int64
 	errText    string
 	cancel     context.CancelFunc
-	backend    updateBackend
+	backend    updater.Backend
+	updateRev  *ui.Signal[uint64]
 }
 
-func (a *App) updater() updateBackend {
+// revSignal lazily creates the revision signal that wakes the update card.
+func (u *updateUIState) revSignal() *ui.Signal[uint64] {
+	if u.updateRev == nil {
+		u.updateRev = ui.NewSignal[uint64](0)
+	}
+	return u.updateRev
+}
+
+func (a *App) updater() updater.Backend {
 	if a.update.backend != nil {
 		return a.update.backend
 	}
-	a.update.backend = &releaseUpdateBackend{client: newUpdateHTTPClient()}
+	a.update.backend = updater.NewReleaseBackend()
 	return a.update.backend
+}
+
+// bumpUpdateRev refreshes the local update status and actions.
+func (a *App) bumpUpdateRev() {
+	rev := a.update.revSignal()
+	rev.Set(rev.Peek() + 1)
+}
+
+// syncUpdateUI refreshes the update card and wakes the workspace rail only
+// when its badge changes.
+func (a *App) syncUpdateUI(previousNotice string) {
+	a.bumpUpdateRev()
+	if a.availableUpdateNotice() != previousNotice {
+		a.invalidateSidebar()
+	}
 }
 
 func (a *App) startUpdateCheck() { a.runUpdateCheck(false) }
@@ -70,10 +111,10 @@ func (a *App) availableUpdateNotice() string {
 	if a.update.stage != updateStageAvailable && a.update.stage != updateStageReady {
 		return ""
 	}
-	if a.update.available.version == a.settings.UpdateSkippedVersion {
+	if a.update.available.Version == a.settings.UpdateSkippedVersion {
 		return ""
 	}
-	return a.update.available.version
+	return a.update.available.Version
 }
 
 func (a *App) runUpdateCheck(silent bool) {
@@ -83,10 +124,10 @@ func (a *App) runUpdateCheck(silent bool) {
 	backend := a.updater()
 	if !backend.Enabled() {
 		if !silent {
+			previous := a.availableUpdateNotice()
 			a.update.stage = updateStageUnsupported
 			a.update.errText = ""
-			a.invalidateSidebar()
-			a.Invalidate()
+			a.syncUpdateUI(previous)
 		}
 		return
 	}
@@ -95,12 +136,12 @@ func (a *App) runUpdateCheck(silent bool) {
 	}
 	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	a.update.cancel = cancel
+	previous := a.availableUpdateNotice()
 	a.update.stage = updateStageChecking
 	a.update.errText = ""
 	a.update.available = nil
 	backend.SetMirror(a.settings.UpdateMirror)
-	a.invalidateSidebar()
-	a.Invalidate()
+	a.syncUpdateUI(previous)
 
 	go func() {
 		candidate, err := backend.Check(ctx)
@@ -110,60 +151,57 @@ func (a *App) runUpdateCheck(silent bool) {
 			}
 			a.update.cancel = nil
 			cancel()
-			if errors.Is(err, errNoUpdatePublished) || (err == nil && candidate == nil) {
+			previous := a.availableUpdateNotice()
+			if errors.Is(err, updater.ErrNoUpdatePublished) || (err == nil && candidate == nil) {
 				a.update.stage = updateStageUpToDate
-				a.invalidateSidebar()
-				a.Invalidate()
+				a.syncUpdateUI(previous)
 				return
 			}
 			if err != nil {
 				if silent {
 					a.update.stage = updateStageIdle
 					a.update.errText = ""
-					a.invalidateSidebar()
-					a.Invalidate()
+					a.syncUpdateUI(previous)
 					return
 				}
 				a.update.stage = updateStageError
 				a.update.errText = err.Error()
-				a.invalidateSidebar()
-				a.Invalidate()
+				a.syncUpdateUI(previous)
 				return
 			}
 			a.update.stage = updateStageAvailable
 			a.update.available = candidate
-			a.invalidateSidebar()
-			a.Invalidate()
+			a.syncUpdateUI(previous)
 		})
 	}()
 }
 
 func (a *App) startUpdateInstall() {
 	candidate := a.update.available
-	if candidate == nil || candidate.install == nil || a.update.stage == updateStageDownloading {
+	if candidate == nil || candidate.Install == nil || a.update.stage == updateStageDownloading {
 		return
 	}
 	if a.update.cancel != nil {
 		a.update.cancel()
 	}
 	ctx, cancel := context.WithCancel(a.lifecycleContext())
+	previous := a.availableUpdateNotice()
 	a.update.cancel = cancel
 	a.update.stage = updateStageDownloading
 	a.update.downloaded = 0
 	a.update.total = 0
 	a.update.errText = ""
-	a.invalidateSidebar()
-	a.Invalidate()
+	a.syncUpdateUI(previous)
 
 	go func() {
-		err := candidate.install(ctx, func(downloaded, total int64) {
+		err := candidate.Install(ctx, func(downloaded, total int64) {
 			a.Update(func() {
 				if ctx.Err() != nil {
 					return
 				}
 				a.update.downloaded = downloaded
 				a.update.total = total
-				a.Invalidate()
+				a.bumpUpdateRev()
 			})
 		})
 		a.Update(func() {
@@ -172,16 +210,15 @@ func (a *App) startUpdateInstall() {
 			}
 			a.update.cancel = nil
 			cancel()
+			previous := a.availableUpdateNotice()
 			if err != nil {
 				a.update.stage = updateStageError
 				a.update.errText = err.Error()
-				a.invalidateSidebar()
-				a.Invalidate()
+				a.syncUpdateUI(previous)
 				return
 			}
 			a.update.stage = updateStageReady
-			a.invalidateSidebar()
-			a.Invalidate()
+			a.syncUpdateUI(previous)
 		})
 	}()
 }
@@ -209,68 +246,76 @@ func (a *App) settingsUpdateCard() {
 				})
 			})
 		})
-		if status := a.updateStatusText(); status != "" {
-			if a.update.stage == updateStageError {
-				kit.ErrorCallout("无法检查更新", a.update.errText, "重试", func() {
-					a.startUpdateCheck()
-				})
-			} else {
-				color := deskColor(c, func(p palette) style.Color {
-					if a.update.stage == updateStageReady || a.update.stage == updateStageAvailable {
-						return p.Accent
-					}
-					return p.InkMuted
-				})
-				ui.Text(status).Style(
-					style.FontSize(TypeSmallSize),
-					style.TextColor(color),
-					style.LineHeight(TypeCaptionLine),
-				)
-			}
-		}
-		if a.update.available != nil && strings.TrimSpace(a.update.available.notes) != "" {
-			ui.Text("更新日志").Style(
-				style.FontSize(TypeCaptionSize),
-				style.FontWeight(600),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-			)
-			ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
-				a.md.Theme = a.chatMarkdownTheme(theme)
-			})
-			markdown.View(strings.TrimSpace(a.update.available.notes), &a.md)
-		}
-		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-			switch a.update.stage {
-			case updateStageChecking:
-				quietButton("正在检查…").Disabled(true)
-			case updateStageAvailable:
-				primaryButton("立即更新").OnClick(func() {
-					a.startUpdateInstall()
-				})
-				secondaryButton("稍后").OnClick(func() {
-					if a.update.available != nil {
-						a.settings.UpdateSkippedVersion = a.update.available.version
-						a.scheduleSettingsSave()
-						a.invalidateSidebar()
-						a.Invalidate()
-						a.Toast("已暂缓提示 v" + a.update.available.version)
-					}
-				})
-				secondaryButton("重新检查").OnClick(func() {
-					a.startUpdateCheck()
-				})
-			case updateStageDownloading:
-				quietButton("正在下载…").Disabled(true)
-			case updateStageReady:
-				primaryButton("立即重启更新").OnClick(func() {
-					a.updater().Relaunch()
-				})
-			default:
-				primaryButton("检查更新").OnClick(func() {
-					a.startUpdateCheck()
-				})
-			}
+		ui.Dynamic(func() {
+			a.update.revSignal().Get()
+			a.updateCardStatus(c)
 		})
+	})
+}
+
+// updateCardStatus renders the update status, release notes and actions inside
+// the card's local revision boundary.
+func (a *App) updateCardStatus(c *ui.Context) {
+	if status := a.updateStatusText(); status != "" {
+		if a.update.stage == updateStageError {
+			kit.ErrorCallout("无法检查更新", a.update.errText, "重试", func() {
+				a.startUpdateCheck()
+			})
+		} else {
+			color := deskColor(c, func(p palette) style.Color {
+				if a.update.stage == updateStageReady || a.update.stage == updateStageAvailable {
+					return p.Accent
+				}
+				return p.InkMuted
+			})
+			ui.Text(status).Style(
+				style.FontSize(TypeSmallSize),
+				style.TextColor(color),
+				style.LineHeight(TypeCaptionLine),
+			)
+		}
+	}
+	if a.update.available != nil && strings.TrimSpace(a.update.available.Notes) != "" {
+		ui.Text("更新日志").Style(
+			style.FontSize(TypeCaptionSize),
+			style.FontWeight(600),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
+			a.md.Theme = a.chatMarkdownTheme(theme)
+		})
+		markdown.View(strings.TrimSpace(a.update.available.Notes), &a.md)
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		switch a.update.stage {
+		case updateStageChecking:
+			quietButton("正在检查…").Disabled(true)
+		case updateStageAvailable:
+			primaryButton("立即更新").OnClick(func() {
+				a.startUpdateInstall()
+			})
+			secondaryButton("稍后").OnClick(func() {
+				if a.update.available != nil {
+					a.settings.UpdateSkippedVersion = a.update.available.Version
+					a.scheduleSettingsSave()
+					a.invalidateSidebar()
+					a.Toast("已暂缓提示 v" + a.update.available.Version)
+				}
+			})
+			secondaryButton("重新检查").OnClick(func() {
+				a.startUpdateCheck()
+			})
+		case updateStageDownloading:
+			quietButton("正在下载…").Disabled(true)
+		case updateStageReady:
+			primaryButton("立即重启更新").OnClick(func() {
+				a.updater().Relaunch()
+			})
+		default:
+			primaryButton("检查更新").OnClick(func() {
+				a.startUpdateCheck()
+			})
+		}
 	})
 }
 
@@ -284,7 +329,7 @@ func (a *App) updateStatusText() string {
 		return "当前为便携版或开发版，请前往 Releases 页面手动更新。"
 	case updateStageAvailable:
 		if a.update.available != nil {
-			return fmt.Sprintf("发现新版本 v%s", a.update.available.version)
+			return fmt.Sprintf("发现新版本 v%s", a.update.available.Version)
 		}
 		return ""
 	case updateStageDownloading:

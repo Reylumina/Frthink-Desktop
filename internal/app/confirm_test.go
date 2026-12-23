@@ -29,6 +29,55 @@ func TestInWindowConfirmDelete(t *testing.T) {
 	}
 }
 
+// Updating an already-open confirmation swaps its title, message and action
+// reactively without invalidating the dialog layer or the page behind it.
+func TestAskConfirmUpdatesOpenDialogReactively(t *testing.T) {
+	a := newTestApp(t)
+	first := false
+	second := false
+	a.askConfirm("第一次确认", "第一条提示", false, func() { first = true })
+	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if !tt.HasExactText("第一次确认") || !tt.HasExactText("第一条提示") || !tt.HasExactText("确定") {
+		t.Fatalf("initial dialog = %q", tt.Texts())
+	}
+	assertReactiveClean(t, tt)
+
+	rev := a.rev.Peek()
+	from := len(tt.Remakes())
+	a.askConfirm("第二次确认", "第二条提示", true, func() { second = true })
+	tt.Frame()
+	if !a.confirmOpen.Peek() {
+		t.Fatal("updating the open confirmation closed it")
+	}
+	if !tt.HasExactText("第二次确认") || !tt.HasExactText("第二条提示") || !tt.HasExactText("删除") {
+		t.Fatalf("updated dialog = %q", tt.Texts())
+	}
+	if tt.HasExactText("第一次确认") || tt.HasExactText("第一条提示") || tt.HasExactText("确定") {
+		t.Fatalf("stale dialog content stayed: %q", tt.Texts())
+	}
+	if a.rev.Peek() != rev {
+		t.Fatalf("updating the confirmation bumped rev from %d to %d", rev, a.rev.Peek())
+	}
+	if remakes := remakesSince(tt, from); len(remakes) != 0 {
+		t.Fatalf("updating the confirmation remade %v", remakeLocations(remakes))
+	}
+	assertReactiveClean(t, tt)
+
+	if err := tt.Click("删除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if first || !second {
+		t.Fatalf("accept actions: first=%v second=%v", first, second)
+	}
+	if a.confirmOpen.Peek() {
+		t.Fatal("dialog stayed open after accepting")
+	}
+	assertReactiveClean(t, tt)
+}
+
 func TestConfirmDeleteCharacterByIDSurvivesMutatedSlice(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("人物删除测试")

@@ -102,7 +102,7 @@ func (a *App) worldSettingSourcesCard(s *Session) {
 }
 
 func (a *App) worldSettingLocalSources(s *Session) {
-	for i := 0; i < len(s.Payload.LocalSourceDocuments); i++ {
+	for i := range s.Payload.LocalSourceDocuments {
 		doc := &s.Payload.LocalSourceDocuments[i]
 		a.worldSettingLocalSourceRow(s, doc, i)
 	}
@@ -138,7 +138,7 @@ func (a *App) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocu
 			})
 			dangerAction("移除").OnClick(func() {
 				delete(a.rangeDrafts, doc.ID)
-				s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments[:index], s.Payload.LocalSourceDocuments[index+1:]...)
+				s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
 				s.scheduleSave(a)
 				a.Invalidate()
 			})
