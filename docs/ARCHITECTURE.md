@@ -30,19 +30,48 @@ menus, and the OS credential store.
 ## UI state, threading, and lifecycle
 
 `App.View` runs on the UI thread using MyGo `v1.0.0-beta.14` retained UI.
-Shell regions are isolated into independent reactive signal domains
-(`windowBarRev`, `sidebarRev`, `rev`, `toastRev`, `dialogRev`, modal boolean
-signals, and `shellLayout`) so toasts, dialogs, and theme switches do not
-rebuild main content. High-frequency inputs (`kit.SearchField`, `kit.Dialog`,
-`kit.ModalShell`) bind persistent `*ui.Signal` values and update only local
-`ui.Dynamic` / `ui.Show` result slots. LLM streaming deltas (`EventDelta` /
-`EventReasoning`) drive a per-session `Session.streamRev` signal so only the
-active reply and live stats pill refresh during generation, and reader search
-highlights update through `Session.readerBodyRev`. Background goroutines (LLM
-streaming, world refresh, long-term rules, character ingest, corpus extract,
-rewrite, autosave, archive I/O, cover decode, reader indexing/search,
-translation) marshal UI updates through `App.Update` (`Window.Update`) and
-`writeSignal`.
+Domain UI state is decomposed out of `App` into 14 embedded sub-state structs
+co-located with the feature files that own them (`worldState`, `rulesState`,
+`rewriteState`, `corpusState`, `bookInfoState`, `sharedSourceState`,
+`paletteState`, `confirmState`, `themeCacheState`, `shelfState`,
+`providerUIState`, `writerUIState`, `pcCoreUIState`, `storageArchiveState`),
+keeping `App` focused on shell chrome, routing, persistence, and lifecycle
+coordination; the auto-updater is likewise split between pure engine logic
+(`updater.go`) and UI/controller flow (`updater_ui.go`).
+
+Shell and page regions are isolated into independent reactive signal domains:
+- **Shell & overlays**: `windowBarRev`, `sidebarRev`, `rev`, `toastRev`,
+  `dialogRev`, `themeMode`/`themeFamily`, `shellLayout`, modal boolean signals
+  (`kit.Dialog` / `kit.ModalShell`), persistent `*ui.Signal[bool]` popover
+  signals (`kit.PopoverBase`), and the shared `overflowMenuKey`
+  (`*ui.Signal[string]`) for three-dot overflow menus (`moreMenuButton`).
+- **Localized feature domains**: `providerRev` (settings provider editor and
+  rail summary), `composerPillRev` (model/thinking pill),
+  `appearancePreviewRev` (appearance typography preview), `worldIndexRev` and
+  `corpusLibraryNameSig` (live title/list labels without tearing down focused
+  `TextInput`s), and `Session.readerBodyRev` (reader display and search
+  highlights).
+- **O(1) tab & master-detail selection**: Settings tabs, World sections,
+  Skills, Shared Universe, Corpus, World entities (characters, events,
+  worldbook entries), Prompt Review snapshots, Writing Agents, and Archive
+  target project selection all bind persistent selection signals with
+  `ui.NewSelector` and localized `ui.Dynamic` detail panes so switching tabs or
+  rows never rebuilds the page shell or list.
+- **Sliders & inputs**: All sliders use `kit.SliderSignal` (`notchSliderSignal`)
+  with reactive numeric readouts (legacy `*float64` pointer bridges have been
+  removed), and `kit.SearchField` binds persistent `*ui.Signal[string]` values.
+- **Streaming & reply toggles**: When windowed, LLM streaming deltas
+  (`EventDelta` / `EventReasoning`) coalesce per frame (~31 ms, immediate when
+  headless), route to separate `Session.streamRev` (content) and
+  `Session.reasoningStreamRev` (thinking) signals, and update live token counts
+  in O(1) incrementally during streaming. Individual reply and thinking
+  disclosures use per-row local `*ui.Signal[bool]` toggles without full-page
+  invalidation.
+
+Background goroutines (LLM streaming, world refresh, long-term rules, character
+ingest, corpus extract, rewrite, autosave, archive I/O, cover decode, reader
+indexing/search, translation) marshal UI updates through `App.Update`
+(`Window.Update`) and `writeSignal`.
 
 - **Sessions & Save Pipeline** (`session.go`, `session_save.go`): `Session`
   owns one open book (`Editor *editor.Buffer`, `Payload`, chat list, active
@@ -71,9 +100,12 @@ translation) marshal UI updates through `App.Update` (`Window.Update`) and
   40 DIP app-drawn title bar for both `main.go` and `cmd/installer` with
   `HideWindowButtons`. Router swaps entries with `TransitionNone`; pushed/popped
   pages slide 40 DIP over `springPage` (350 ms), while top-level section
-  switches replace in place. `ui.MenuBase` menus sync their closed state back
-  to app state only after `Popup` returns. Writer popover triggers carry stable
-  `c.Key(...)` identities and avoid shrinking outer hit boxes on press.
+  switches replace in place. `kit.PopoverBase` takes a persistent
+  `*ui.Signal[bool]` directly, and `moreMenuButton` syncs its per-row
+  `ui.MenuBase` signal with `App.overflowMenuKey` via `ui.Watch` so opening or
+  closing any popover or overflow menu never rebuilds main content. Writer
+  popover triggers carry stable `c.Key(...)` identities and avoid shrinking
+  outer hit boxes on press.
 
 ## Persistence
 
@@ -250,8 +282,9 @@ guards cancellation.
 - `internal/core/*` tests are pure Go with `httptest` SSE/HTTP servers and
   isolated AES temp stores, verified under `-race`.
 - `internal/app` tests build real MyGo view trees through `ui.NewTester` to
-  verify layout, contrast, focus, popovers, virtualization, and user flows
-  headlessly.
-- `task quick` runs `gofumpt`, `go vet`, `go build`, `golangci-lint` (zero
-  findings), and `go test ./...`; `task check` adds Linux/amd64 and
-  darwin/arm64 cross builds.
+  verify layout, contrast, focus, popovers, virtualization, retained-UI
+  invalidation (`retained_invalidation_test.go`), reactive remake isolation
+  (`reactive_hygiene_test.go`), and user flows headlessly.
+- `task quick` runs `gofumpt`, `go vet`, `mygo vet`, `go build`,
+  `golangci-lint` (zero findings), and `go test ./...`; `task check` adds
+  Linux/amd64 and darwin/arm64 cross builds.

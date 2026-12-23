@@ -5,15 +5,18 @@ Snapshot: 2026 年 12 月 23 日, `v0.5.57` (`main`). Release history lives in
 
 ## Tree and verification
 
-- **Codebase**: 17 Go packages, 212 production files and 146
-  test files with 590 `Test*` functions.
+- **Codebase**: 17 Go packages, 214 production files and 148
+  test files with 634 `Test*` functions.
 - **`task check`**: `gofumpt`, `go vet`, `mygo vet` (0 warnings), `go build`,
   `golangci-lint` (0 findings), `go test ./...`, `linux/amd64` and
   `darwin/arm64` cross builds all passed.
-- **Reactive hygiene** (`internal/app/reactive_hygiene_test.go`,
-  `internal/kit/input_test.go`, `internal/kit/dialog_test.go`): `Untracked()`
-  and `StaticEffects()` empty across shell navigation, theme switching,
-  toasts, modals, streaming replies, and search boxes.
+- **Reactive hygiene & invalidation** (`internal/app/reactive_hygiene_test.go`,
+  `internal/app/retained_invalidation_test.go`, `internal/kit/input_test.go`,
+  `internal/kit/dialog_test.go`): `Untracked()` and `StaticEffects()` empty
+  across shell navigation, theme switching, toasts, modals, popovers, overflow
+  menus, sliders, tabs/master-detail selections, streaming replies (split
+  content/reasoning signals + O(1) incremental token estimates), reply/thinking
+  toggles, and search boxes.
 - **Windows release build** (`pwsh -NoProfile -File scripts/build-installer.ps1`):
   - `dist/windows-amd64/Frthink.exe`: `25,555,456` bytes
   - `dist/windows-amd64/FrthinkSetup.exe`: `24,884,224` bytes (SHA-256

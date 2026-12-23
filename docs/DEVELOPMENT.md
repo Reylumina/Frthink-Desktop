@@ -10,13 +10,14 @@
 
 Read the relevant MyGo source in the Go module cache
 (`go list -m -f '{{.Dir}}' github.com/egoist/mygo`) before building a custom
-control or helper. Prefer native MyGo 1.0 primitives (`ui.Signal`, `ui.Show`,
-`ui.Dynamic`, `ui.List`, `ui.GridView`, `ui/editor.Buffer.Snapshot`,
-`ui.SelectBase`, `ui.ComboboxBase`, `ui.PopoverBase`, `ui.DialogBase`,
-`ui.SearchField`, `style.Of`/`style.Hover`/`style.Pressed`, `mygo.Secrets`)
-and Go 1.27 stdlib utilities (`log/slog`, `slices`, `maps`, `strings.SplitSeq`,
-`sync.Pool`, `sync.WaitGroup.Go`, `sync/atomic`, `errors.AsType`) over
-hand-rolled implementations.
+control or helper. Prefer native MyGo 1.0 primitives (`ui.Signal`,
+`ui.NewSelector`, `ui.Show`, `ui.Dynamic`, `ui.List`, `ui.GridView`,
+`ui/editor.Buffer.Snapshot`, `ui.SelectBase`, `ui.ComboboxBase`,
+`ui.PopoverBase`, `ui.DialogBase`, `ui.SearchField`, `kit.SliderSignal`,
+`style.Of`/`style.Hover`/`style.Pressed`, `mygo.Secrets`) and Go 1.27 stdlib
+utilities (`log/slog`, `slices`, `maps`, `strings.SplitSeq`, `sync.Pool`,
+`sync.WaitGroup.Go`, `sync/atomic`, `errors.AsType`) over hand-rolled
+implementations.
 
 ## Commands
 
@@ -84,13 +85,28 @@ headless tests remain deterministic.
 
 ## UI gotchas
 
-- **Menus & Popovers**: Copy `ui.MenuBase`'s closed `open` flag back into app
-  state only after `Popup` returns. Give conditionally adjacent popover anchors
-  stable `c.Key(...)` keys before construction, keep a `6 DIP` margin on
-  popovers (`stylePopover`), and never shrink a trigger's outer hit box on
+- **Menus & Popovers**: Pass persistent `*ui.Signal[bool]` values to
+  `kit.PopoverBase` and `kit.Dialog` so opening or closing overlays never
+  rebuilds the page. `moreMenuButton` syncs its `ui.MenuBase` signal with
+  `App.overflowMenuKey` via `ui.Watch`. Give conditionally adjacent popover
+  anchors stable `c.Key(...)` keys before construction, keep a `6 DIP` margin
+  on popovers (`stylePopover`), and never shrink a trigger's outer hit box on
   press.
-- **Settings sections**: Swapped in place via `settingsTabState`; keep
-  `railSelectionPill` marked `IgnoreInput(true)` so it never swallows presses.
+- **Inputs & Sliders**: Never call full-page `a.Invalidate()` inside a
+  `TextInput.OnChange` or slider drag callback — rebuilding the page tears down
+  the focused input (breaking CJK IME composition) or mid-drag slider. Use
+  `kit.SliderSignal` with reactive text readouts (`settingSliderDynamic`) and
+  localized signals (`worldIndexRev`, `corpusLibraryNameSig`,
+  `appearancePreviewRev`, `Session.readerBodyRev`) for linked labels/previews.
+- **Tabs & Master-Detail Lists**: Drive section tabs and list selections with
+  persistent signals + `ui.NewSelector` + localized `ui.Dynamic` detail panes
+  (e.g. `settingsTabSig`, `worldSectionSig`, `skillsSelectedSig`,
+  `universeSelectedSig`, `corpusSelectedSig`, `selectedPromptSig`,
+  `activeAgentSig`, `archiveProjectSig`); keep `railSelectionPill` marked
+  `IgnoreInput(true)` so it never swallows presses.
+- **State ownership**: Put new feature UI fields in a domain-owned embedded
+  sub-state struct beside the feature file rather than adding flat fields to
+  `App` in `internal/app/app.go`.
 
 ## Documentation language
 
