@@ -646,14 +646,12 @@ func TestConcurrentDeletionTombstones(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for i := range 16 {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			id := fmt.Sprintf("book-%d", idx)
+		wg.Go(func() {
+			id := fmt.Sprintf("book-%d", i)
 			if err := st.RecordDeletionTombstone(id); err != nil {
 				t.Errorf("RecordDeletionTombstone(%s): %v", id, err)
 			}
-		}(i)
+		})
 	}
 	wg.Wait()
 	items, err := st.LoadDeletionTombstones()

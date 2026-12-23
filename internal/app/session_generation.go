@@ -3,10 +3,104 @@ package app
 import (
 	"context"
 	"strings"
+	"time"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 )
+
+// streamBatchWindow coalesces provider chunks into one UI update per display
+// frame (~31 ms) while a reply streams into a window.
+const streamBatchWindow = time.Second / 32
+
+type streamDeltaKind uint8
+
+const (
+	streamDeltaContent streamDeltaKind = iota
+	streamDeltaReasoning
+)
+
+type streamDeltaPart struct {
+	kind streamDeltaKind
+	text []byte
+}
+
+// streamDeltaBatch accumulates the chunks a provider sent during one frame
+// window so the UI thread receives a single update.
+type streamDeltaBatch struct {
+	parts           []streamDeltaPart
+	visibleChunks   int
+	reasoningChunks int
+}
+
+func (b *streamDeltaBatch) empty() bool { return len(b.parts) == 0 }
+
+func (b *streamDeltaBatch) add(kind streamDeltaKind, text string) {
+	if kind == streamDeltaContent {
+		b.visibleChunks++
+	} else {
+		b.reasoningChunks++
+	}
+	if n := len(b.parts); n > 0 && b.parts[n-1].kind == kind {
+		if text != "" {
+			b.parts[n-1].text = append(b.parts[n-1].text, text...)
+		}
+		return
+	}
+	part := streamDeltaPart{kind: kind}
+	if text != "" {
+		part.text = []byte(text)
+	}
+	b.parts = append(b.parts, part)
+}
+
+func (b streamDeltaBatch) apply(s *Session, a *App, assistantID string) {
+	if b.empty() {
+		return
+	}
+	s.generation.VisibleChunks += b.visibleChunks
+	s.generation.ReasoningChunks += b.reasoningChunks
+	phaseChanged := false
+	for _, part := range b.parts {
+		if s.applyStreamPart(a, assistantID, part.kind, string(part.text)) {
+			phaseChanged = true
+		}
+	}
+	s.checkpointDuringGeneration(a)
+	if b.visibleChunks > 0 {
+		s.bumpStreamRev(a)
+	}
+	if b.reasoningChunks > 0 {
+		s.bumpReasoningStreamRev(a)
+	}
+	if phaseChanged {
+		a.Invalidate()
+	}
+}
+
+// applyStreamPart folds one content or reasoning delta into the live session
+// and reports whether the agent phase changed.
+func (s *Session) applyStreamPart(a *App, assistantID string, kind streamDeltaKind, text string) bool {
+	s.noteGenerationDelta(text)
+	phaseChanged := false
+	if a.agentMode && s.AgentTask.Visible {
+		previousPhase := s.AgentTask.Phase
+		if kind == streamDeltaContent {
+			s.AgentTask.Phase = "正文撰写"
+			s.recordAgentTaskEvent("running", "正文撰写")
+		} else {
+			s.AgentTask.Phase = "思考推演"
+			s.recordAgentTaskEvent("running", "思考推演")
+		}
+		phaseChanged = s.AgentTask.Phase != previousPhase
+	}
+	if kind == streamDeltaContent {
+		s.appendContent(assistantID, text)
+	} else {
+		s.appendReasoning(assistantID, text)
+	}
+	return phaseChanged
+}
 
 // truncatedFinish reports the finish reasons that mean the provider stopped at
 // the output limit rather than at a natural end.
@@ -209,90 +303,141 @@ func (s *Session) launchGeneration(
 		return
 	}
 
+	batchStream := a.window != nil
 	go func() {
 		defer cancel()
-		finished := false
-		for event := range client.Stream(ctx, request) {
-			switch event.Type {
-			case llm.EventDelta:
-				delta := event.Text
-				a.Update(func() {
-					if s.streamRun != run {
-						return
-					}
-					s.generation.VisibleChunks++
-					s.noteGenerationDelta(delta)
-					phaseChanged := false
-					if a.agentMode && s.AgentTask.Visible {
-						previousPhase := s.AgentTask.Phase
-						s.AgentTask.Phase = "正文撰写"
-						s.recordAgentTaskEvent("running", "正文撰写")
-						phaseChanged = s.AgentTask.Phase != previousPhase
-					}
-					s.appendContent(assistantID, delta)
-					s.checkpointDuringGeneration(a)
-					s.bumpStreamRev(a)
-					if phaseChanged {
+		stream := client.Stream(ctx, request)
+		if !batchStream {
+			finished := false
+			for event := range stream {
+				switch event.Type {
+				case llm.EventDelta:
+					delta := event.Text
+					a.Update(func() {
+						if s.streamRun != run {
+							return
+						}
+						s.generation.VisibleChunks++
+						phaseChanged := s.applyStreamPart(a, assistantID, streamDeltaContent, delta)
+						s.checkpointDuringGeneration(a)
+						s.bumpStreamRev(a)
+						if phaseChanged {
+							a.Invalidate()
+						}
+					})
+				case llm.EventReasoning:
+					reasoning := event.Text
+					a.Update(func() {
+						if s.streamRun != run {
+							return
+						}
+						s.generation.ReasoningChunks++
+						phaseChanged := s.applyStreamPart(a, assistantID, streamDeltaReasoning, reasoning)
+						s.checkpointDuringGeneration(a)
+						s.bumpReasoningStreamRev(a)
+						if phaseChanged {
+							a.Invalidate()
+						}
+					})
+				case llm.EventFinished:
+					finished = true
+					detail := event.Detail
+					reason := event.Reason
+					a.Update(func() {
+						if s.streamRun != run {
+							return
+						}
+						s.finishGenerationStats(detail)
+						s.finishStream(a, assistantID, model)
+						if truncatedFinish(reason) {
+							a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
+						}
 						a.Invalidate()
-					}
-				})
-			case llm.EventReasoning:
-				reasoning := event.Text
-				a.Update(func() {
-					if s.streamRun != run {
-						return
-					}
-					s.generation.ReasoningChunks++
-					s.noteGenerationDelta(reasoning)
-					phaseChanged := false
-					if a.agentMode && s.AgentTask.Visible {
-						previousPhase := s.AgentTask.Phase
-						s.AgentTask.Phase = "思考推演"
-						s.recordAgentTaskEvent("running", "思考推演")
-						phaseChanged = s.AgentTask.Phase != previousPhase
-					}
-					s.appendReasoning(assistantID, reasoning)
-					s.checkpointDuringGeneration(a)
-					s.bumpStreamRev(a)
-					if phaseChanged {
+					})
+				case llm.EventError:
+					finished = true
+					streamErr := event.Err
+					a.Update(func() {
+						if s.streamRun != run {
+							return
+						}
+						s.failStream(a, assistantID, streamErr)
 						a.Invalidate()
-					}
-				})
-			case llm.EventFinished:
-				finished = true
-				detail := event.Detail
-				reason := event.Reason
+					})
+				}
+			}
+			if !finished {
 				a.Update(func() {
 					if s.streamRun != run {
 						return
 					}
-					s.finishGenerationStats(detail)
 					s.finishStream(a, assistantID, model)
-					if truncatedFinish(reason) {
-						a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
-					}
-					a.Invalidate()
-				})
-			case llm.EventError:
-				finished = true
-				streamErr := event.Err
-				a.Update(func() {
-					if s.streamRun != run {
-						return
-					}
-					s.failStream(a, assistantID, streamErr)
 					a.Invalidate()
 				})
 			}
+			return
 		}
-		if !finished {
+
+		// Coalesce chunks received within one frame window into a single UI
+		// update, flushing on the ticker and immediately before finish, error
+		// or channel close.
+		batch := streamDeltaBatch{}
+		ticker := time.NewTicker(streamBatchWindow)
+		defer ticker.Stop()
+		flush := func(then func()) {
+			if batch.empty() && then == nil {
+				return
+			}
+			pending := batch
+			batch = streamDeltaBatch{}
 			a.Update(func() {
 				if s.streamRun != run {
 					return
 				}
-				s.finishStream(a, assistantID, model)
-				a.Invalidate()
+				pending.apply(s, a, assistantID)
+				if then != nil {
+					then()
+				}
 			})
+		}
+		for {
+			select {
+			case event, ok := <-stream:
+				if !ok {
+					flush(func() {
+						s.finishStream(a, assistantID, model)
+						a.Invalidate()
+					})
+					return
+				}
+				switch event.Type {
+				case llm.EventDelta:
+					batch.add(streamDeltaContent, event.Text)
+				case llm.EventReasoning:
+					batch.add(streamDeltaReasoning, event.Text)
+				case llm.EventFinished:
+					detail := event.Detail
+					reason := event.Reason
+					flush(func() {
+						s.finishGenerationStats(detail)
+						s.finishStream(a, assistantID, model)
+						if truncatedFinish(reason) {
+							a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
+						}
+						a.Invalidate()
+					})
+					return
+				case llm.EventError:
+					streamErr := event.Err
+					flush(func() {
+						s.failStream(a, assistantID, streamErr)
+						a.Invalidate()
+					})
+					return
+				}
+			case <-ticker.C:
+				flush(nil)
+			}
 		}
 	}()
 }

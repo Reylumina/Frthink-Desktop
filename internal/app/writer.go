@@ -24,6 +24,42 @@ const chatMeasure float32 = 780
 // narrow enough that the eye still finds the start of the next line.
 const chatBubbleMax float32 = 640
 
+// writerUIState holds the writing desk's composer, chat selection, anchor
+// rail, preview and agent controls.
+type writerUIState struct {
+	// composerPillRev and appearancePreviewRev wake two small dynamic regions
+	// whose state also lives in plain settings fields.
+	composerPillRev *ui.Signal[uint64]
+	// chatSelection is the transcript's multi-select mode. While it is on the
+	// composer gives its place to the selection bar and every turn takes a check
+	// box, the way iOS replaces the input with WriterSelectionBar.
+	chatSelection bool
+	chatSelected  map[string]bool
+	// rail holds the anchor rail's drag and click-jump state. It lives in
+	// chat_rail.go beside the code that drives it.
+	rail                chatRailState
+	bodyMenuOpen        *ui.Signal[bool]
+	writerMaterialsOpen *ui.Signal[bool]
+	writerMoreOpen      *ui.Signal[bool]
+	focusMode           bool
+	// previewWidth is the manuscript column beside the conversation.
+	previewWidth      *ui.Signal[float32]
+	previewHidden     bool
+	previewOpenForced bool
+	chatStatsOpen     *ui.Signal[bool]
+	chatThinkingOpen  map[string]bool
+	chatReplyOpen     map[string]bool
+	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
+	// composer until the author takes it or moves on.
+	withdrawn     *withdrawnTurns
+	rangeDrafts   map[string]rangeDraft
+	agentMode     bool
+	activeAgentID string
+	// activeAgentSig lets the agent settings strip and editor switch
+	// without rebuilding the settings page.
+	activeAgentSig *ui.Signal[string]
+}
+
 // writer is the 码字机: the conversation is the page, the composer is fixed at
 // the bottom, and the manuscript is its own full-screen page. The right column
 // is the book's structure, not a second prompt surface.
@@ -227,14 +263,14 @@ func (a *App) writerMetaLine(s *Session, narrow bool) string {
 // closeWriterPopovers dismisses every writer-surface popover so switching
 // between secondary menus happens cleanly in a single frame.
 func (a *App) closeWriterPopovers() {
-	a.modelMenuOpen = false
-	a.chatStatsOpen = false
-	a.bodyMenuOpen = false
-	a.writerMaterialsOpen = false
-	a.writerMoreOpen = false
-	if a.rewriteOpen {
+	writeSignal(a, a.modelMenuOpen, false)
+	writeSignal(a, a.chatStatsOpen, false)
+	writeSignal(a, a.bodyMenuOpen, false)
+	writeSignal(a, a.writerMaterialsOpen, false)
+	writeSignal(a, a.writerMoreOpen, false)
+	if a.rewriteOpen != nil && a.rewriteOpen.Peek() {
 		a.stopRewrite()
-		a.rewriteOpen = false
+		writeSignal(a, a.rewriteOpen, false)
 	}
 }
 
@@ -266,12 +302,11 @@ func (a *App) writerHeaderBody(s *Session, narrow bool) {
 		})
 		rangeAnchor := headerIconButton(iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
 		rangeAnchor.OnClick(func() {
-			next := !a.bodyMenuOpen
+			next := !a.bodyMenuOpen.Peek()
 			a.closeWriterPopovers()
-			a.bodyMenuOpen = next
-			a.Invalidate()
+			writeSignal(a, a.bodyMenuOpen, next)
 		})
-		kit.PopoverBase(rangeAnchor, &a.bodyMenuOpen, func(panel ui.Element) {
+		kit.PopoverBase(rangeAnchor, a.bodyMenuOpen, func(panel ui.Element) {
 			a.bodyMenuPanel(s, panel)
 		})
 		hasSelection := func() bool {
@@ -279,45 +314,42 @@ func (a *App) writerHeaderBody(s *Session, narrow bool) {
 			return selection.Anchor != selection.Head
 		}
 		ui.Watch(hasSelection, func(selected, _ bool) {
-			if !selected && a.rewriteOpen {
+			if !selected && a.rewriteOpen != nil && a.rewriteOpen.Peek() {
 				a.stopRewrite()
-				a.rewriteOpen = false
+				writeSignal(a, a.rewriteOpen, false)
 			}
 		})
 		ui.Show(hasSelection, func() {
 			rewriteAnchor := headerIconButton(iconPen, "改写").Tooltip("改写选中的正文片段")
 			rewriteAnchor.OnClick(func() {
-				if a.rewriteOpen {
+				if a.rewriteOpen.Peek() {
 					a.stopRewrite()
-					a.rewriteOpen = false
+					writeSignal(a, a.rewriteOpen, false)
 				} else {
 					a.closeWriterPopovers()
 					a.beginRewrite(s)
 				}
-				a.Invalidate()
 			})
-			kit.PopoverBase(rewriteAnchor, &a.rewriteOpen, func(panel ui.Element) {
+			kit.PopoverBase(rewriteAnchor, a.rewriteOpen, func(panel ui.Element) {
 				a.rewritePanel(s, panel)
 			})
 		})
 		materialsAnchor := headerIconButton(iconFolder, "资料").Tooltip("查看当前生效的写作资料与规则")
 		materialsAnchor.OnClick(func() {
-			next := !a.writerMaterialsOpen
+			next := !a.writerMaterialsOpen.Peek()
 			a.closeWriterPopovers()
-			a.writerMaterialsOpen = next
-			a.Invalidate()
+			writeSignal(a, a.writerMaterialsOpen, next)
 		})
-		kit.PopoverBase(materialsAnchor, &a.writerMaterialsOpen, func(panel ui.Element) {
+		kit.PopoverBase(materialsAnchor, a.writerMaterialsOpen, func(panel ui.Element) {
 			a.writerMaterialsPanel(s, panel)
 		})
 		moreAnchor := headerIconButton(iconMore, "更多").Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
 		moreAnchor.OnClick(func() {
-			next := !a.writerMoreOpen
+			next := !a.writerMoreOpen.Peek()
 			a.closeWriterPopovers()
-			a.writerMoreOpen = next
-			a.Invalidate()
+			writeSignal(a, a.writerMoreOpen, next)
 		})
-		kit.PopoverBase(moreAnchor, &a.writerMoreOpen, func(panel ui.Element) {
+		kit.PopoverBase(moreAnchor, a.writerMoreOpen, func(panel ui.Element) {
 			a.writerMorePanel(s, panel)
 		})
 	})

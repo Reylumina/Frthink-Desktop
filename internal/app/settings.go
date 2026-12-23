@@ -33,26 +33,51 @@ var settingsTabLabels = []string{"连接与模型", "提示词与资料", "存�
 var settingsTabNames = []string{"providers", "writing", "archive", "storage", "appearance", "about"}
 
 func (a *App) currentSettingsTab() settingsTab {
-	path := ui.Untrack(a.router.Path)
+	tab := settingsTabForPath(ui.Untrack(a.router.Path), a.settingsTabState)
+	a.settingsTabState = tab
+	return tab
+}
+
+func settingsTabForPath(path string, fallback settingsTab) settingsTab {
 	switch {
 	case strings.HasPrefix(path, "/skills"):
-		a.settingsTabState = settingsTabWriting
+		return settingsTabWriting
 	case strings.HasPrefix(path, "/materials"):
-		a.settingsTabState = settingsTabWriting
+		return settingsTabWriting
 	case strings.HasPrefix(path, "/archive"):
-		a.settingsTabState = settingsTabArchive
+		return settingsTabArchive
 	case strings.HasPrefix(path, "/storage"):
-		a.settingsTabState = settingsTabStorage
+		return settingsTabStorage
 	case strings.HasPrefix(path, "/appearance"):
-		a.settingsTabState = settingsTabAppearance
+		return settingsTabAppearance
 	case strings.HasPrefix(path, "/about"):
-		a.settingsTabState = settingsTabAbout
+		return settingsTabAbout
 	}
-	return a.settingsTabState
+	return fallback
+}
+
+func (a *App) settingsTabSignal() *ui.Signal[settingsTab] {
+	if a.settingsTabSig == nil {
+		a.settingsTabSig = ui.NewSignal(a.settingsTabState)
+	}
+	return a.settingsTabSig
+}
+
+func (a *App) applySettingsTab(tab settingsTab) {
+	if int(tab) < 0 || int(tab) >= len(settingsTabNames) {
+		return
+	}
+	a.settingsTabState = tab
+	if a.settingsTabSig == nil {
+		a.settingsTabSig = ui.NewSignal(tab)
+	} else if a.settingsTabSig.Peek() != tab {
+		a.settingsTabSig.Set(tab)
+	}
 }
 
 func (a *App) settingsPage() {
-	tab := a.currentSettingsTab()
+	a.currentSettingsTab()
+	tabSig := a.settingsTabSignal()
 	narrow := isNarrow() || a.pageWidth() < 900
 	if narrow {
 		ui.Column().Style(
@@ -61,8 +86,10 @@ func (a *App) settingsPage() {
 			style.Padding(Space6, Space5, 0, Space5),
 		).Children(func() {
 			a.settingsPageHeader()
-			a.settingsTabs(tab)
-			ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() { a.settingsBody(tab, true) })
+			a.settingsTabs()
+			ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				ui.Dynamic(func() { a.settingsBody(tabSig.Get(), true) })
+			})
 			divider()
 			a.settingsFooter()
 		})
@@ -90,8 +117,10 @@ func (a *App) settingsPage() {
 					style.Width(224),
 					style.Padding(Space1, Space1),
 					style.Gap(Space1),
-				).Children(func() { a.settingsRail(tab) })
-				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() { a.settingsBody(tab, false) })
+				).Children(func() { a.settingsRail() })
+				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					ui.Dynamic(func() { a.settingsBody(tabSig.Get(), false) })
+				})
 			})
 			divider()
 			a.settingsFooter()
@@ -102,11 +131,12 @@ func (a *App) settingsPage() {
 // settingsRail is the vertical section list: glyph, label, and live summary.
 // The active highlight changes with the section at once, as a tab selection
 // does; a pill gliding between rows would cover the labels it passes.
-func (a *App) settingsRail(activeTab settingsTab) {
+func (a *App) settingsRail() {
 	c := ui.Current()
+	tabSig := a.settingsTabSignal()
+	sel := ui.NewSelector(tabSig)
 	for i, label := range settingsTabLabels {
 		index := settingsTab(i)
-		active := index == activeTab
 		itemStyle := []style.Attr{
 			style.Width(style.Fill),
 			style.Height(ControlHeightLarge),
@@ -120,48 +150,54 @@ func (a *App) settingsRail(activeTab settingsTab) {
 			style.Pressed(style.Scale(0.985)),
 			motionPress,
 		}
-		if !active {
-			itemStyle = append(itemStyle, deskStyle(c, func(p design.Palette) style.Attr {
-				return style.Hover(style.Background(p.Hover))
-			}))
-		}
+		itemStyle = append(itemStyle, style.Dynamic(func() style.Attr {
+			p := design.For(c.Theme())
+			if sel.Is(index) {
+				return style.Attr{}
+			}
+			return style.Hover(style.Background(p.Hover))
+		}))
 		item := clickableBase().Label(label).Style(itemStyle...).FocusRing(false)
+		item.AccessSelected(func() bool { return sel.Is(index) })
 		item.Children(func() {
-			if active {
-				railSelectionPill("settings-rail-pill")
-			}
-			weight := 400
-			if active {
-				weight = 600
-			}
+			ui.Show(func() bool { return sel.Is(index) }, func() {
+				railSelectionPill(fmt.Sprintf("settings-rail-pill-%d", index))
+			})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.ZIndex(1)).Children(func() {
 				ui.Icon(settingsTabGlyph(index)).Style(
 					style.Width(16),
 					style.Height(16),
 					motionHover,
-					deskStyle(c, func(p design.Palette) style.Attr {
-						iconColor := p.InkMuted
-						if active {
-							iconColor = p.Accent
+					style.Dynamic(func() style.Attr {
+						p := design.For(c.Theme())
+						color := p.InkMuted
+						if sel.Is(index) {
+							color = p.Accent
 						}
-						return style.TextColor(iconColor)
+						return style.TextColor(color)
 					}),
 				)
 				keepOneLine(ui.Text(label).Style(
 					style.FontSize(TypeUISize),
-					style.FontWeight(style.Weight(weight)),
 					style.Grow(1),
 					style.MinWidth(0),
 					motionHover,
-					deskStyle(c, func(p design.Palette) style.Attr {
+					style.Dynamic(func() style.Attr {
+						p := design.For(c.Theme())
+						weight := 400
 						color := p.InkMuted
-						if active {
+						if sel.Is(index) {
+							weight = 600
 							color = p.Ink
 						}
-						return style.TextColor(color)
+						return style.Of(
+							style.FontWeight(style.Weight(weight)),
+							style.TextColor(color),
+						)
 					}),
 				), label)
-				if index == settingsTabAppearance {
+				switch index {
+				case settingsTabAppearance:
 					ui.Dynamic(func() {
 						detail := design.ThemeLabel(a.themeFamily.Get())
 						ui.Text(detail).Style(
@@ -170,19 +206,29 @@ func (a *App) settingsRail(activeTab settingsTab) {
 							style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 						)
 					})
-				} else if detail := a.settingsTabDetail(index); detail != "" {
-					ui.Text(detail).Style(
-						style.FontSize(TypeCaptionSize),
-						style.MaxLines(1),
-						style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-					)
+				case settingsTabProviders:
+					ui.Dynamic(func() {
+						a.providerRev.Get()
+						detail := a.settingsTabDetail(settingsTabProviders)
+						ui.Text(detail).Style(
+							style.FontSize(TypeCaptionSize),
+							style.MaxLines(1),
+							style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+						)
+					})
+				default:
+					if detail := a.settingsTabDetail(index); detail != "" {
+						ui.Text(detail).Style(
+							style.FontSize(TypeCaptionSize),
+							style.MaxLines(1),
+							style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+						)
+					}
 				}
 			})
 		})
 		item.OnClick(func() {
-			if !active {
-				a.switchSettingsTab(index)
-			}
+			a.setSettingsTab(index)
 		})
 	}
 }
@@ -224,21 +270,19 @@ func (a *App) settingsTabDetail(tab settingsTab) string {
 	return ""
 }
 
-// switchSettingsTab is the one place the six settings sections are named, so
+// setSettingsTab is the one place the six settings sections are named, so
 // the rail and the narrow category row cannot drift apart. The section is app
 // state, not a route: the page stays mounted, the rail keeps the focus and the
 // body swaps without a page transition. Deep links such as /materials/skills
 // and /archive still select their section through currentSettingsTab.
-func (a *App) switchSettingsTab(tab settingsTab) {
+func (a *App) setSettingsTab(tab settingsTab) {
 	if int(tab) < 0 || int(tab) >= len(settingsTabNames) {
 		return
 	}
-	a.settingsTabState = tab
+	a.applySettingsTab(tab)
 	if a.router.Path() != "/settings" {
 		a.replacePage("/settings")
-		return
 	}
-	a.Invalidate()
 }
 
 // settingsScroll wraps a tab body in the shared scroll column so every
@@ -283,10 +327,16 @@ func (a *App) settingsBodyContent(tab settingsTab, _ bool) {
 		})
 	default:
 		settingsScroll(func() {
-			a.providerStrip()
-			a.providerEditor()
+			ui.Dynamic(func() {
+				a.providerRev.Get()
+				a.providerStrip()
+				a.providerEditor()
+			})
 			ruledSectionHead("全局配置", "", nil)
-			a.taskModelsCard()
+			ui.Dynamic(func() {
+				a.providerRev.Get()
+				a.taskModelsCard()
+			})
 			a.providerBudgets()
 			a.pcCoreCard()
 		})
@@ -343,17 +393,18 @@ func (a *App) settingsShellTitle() string {
 	}
 }
 
-func (a *App) settingsTabs(activeTab settingsTab) {
-	index := int(activeTab)
+func (a *App) settingsTabs() {
+	tabSig := a.settingsTabSignal()
+	sel := ui.NewSelector(tabSig)
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Wrap(true)).Children(func() {
 			for i, label := range settingsTabLabels {
-				active := i == index
-				tab := underlineTab(label, active, TypeSmallSize, ControlHeightSmall, Space1)
+				index := i
+				tab := underlineTabReactive(label, func() bool {
+					return sel.Is(settingsTab(index))
+				}, TypeSmallSize, ControlHeightSmall, Space1)
 				tab.OnClick(func() {
-					if i != index {
-						a.switchSettingsTab(settingsTab(i))
-					}
+					a.setSettingsTab(settingsTab(index))
 				})
 			}
 		})
@@ -372,12 +423,16 @@ func (a *App) settingsFooter() {
 		primaryButton("保存设置").OnClick(func() {
 			a.SaveSettings()
 		})
-		if a.settingsStatus != "" {
+		ui.Dynamic(func() {
+			a.providerRev.Get()
+			if a.settingsStatus == "" {
+				return
+			}
 			ui.Text(a.settingsStatus).Style(
 				style.FontSize(TypeCaptionSize),
 				style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 			)
-		}
+		})
 		ui.Spacer().Style(style.Grow(1))
 		ui.Textf("%s v%s", version.AppName, version.Version).Style(
 			style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),

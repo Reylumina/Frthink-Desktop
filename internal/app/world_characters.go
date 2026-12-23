@@ -20,6 +20,8 @@ type worldEntityPaneSpec struct {
 	query, draft                          *string
 	querySig                              *ui.Signal[string]
 	selected                              *int
+	selectedSig                           *ui.Signal[int]
+	setSelected                           func(int)
 	count                                 int
 	item                                  func(index int) (id, name, detail string)
 	onCreate                              func(name string)
@@ -29,14 +31,13 @@ type worldEntityPaneSpec struct {
 func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extraAction func()) {
 	c := ui.Current()
 	sortByNew := a.worldCharSortByNew && spec.kind == "characters"
-	fingerprint := worldIndexFingerprint(spec.kind, s, spec.count)
 	filterItems := func(queryText string) []int {
 		q := strings.ToLower(strings.TrimSpace(queryText))
 		key := worldIndexCacheKey{
 			kind: spec.kind, query: q,
 			sortByNew:   sortByNew,
 			count:       spec.count,
-			fingerprint: fingerprint,
+			fingerprint: worldIndexFingerprint(spec.kind, s, spec.count),
 		}
 		if a.worldFilterValid && a.worldFilterKey == key {
 			return a.worldFiltered
@@ -47,7 +48,7 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extra
 				filtered = append(filtered, i)
 			}
 		} else {
-			for i := 0; i < spec.count; i++ {
+			for i := range spec.count {
 				_, name, detail := spec.item(i)
 				if strings.Contains(strings.ToLower(name+"\n"+detail), q) {
 					filtered = append(filtered, i)
@@ -70,6 +71,7 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extra
 		a.worldFilterValid = true
 		return filtered
 	}
+	sel := ui.NewSelector(spec.selectedSig)
 	a.worldIndexPane(moduleHead{Title: spec.title, Hint: spec.hint, Actions: func() {
 		if extraAction != nil {
 			extraAction()
@@ -87,13 +89,18 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extra
 		return name
 	}, func(idx int) {
 		_, name, detail := spec.item(idx)
-		row := worldIndexRow(c, name, preview(detail, 28), idx == *spec.selected)
+		row := worldIndexRow(c, name, preview(detail, 28), func() bool {
+			return sel.Is(idx)
+		})
 		row.OnClick(func() {
-			*spec.selected = idx
+			if spec.setSelected != nil {
+				spec.setSelected(idx)
+			} else if spec.selected != nil {
+				*spec.selected = idx
+			}
 			if spec.onSelect != nil {
 				spec.onSelect(idx)
 			}
-			a.Invalidate()
 		})
 	}, func() {
 		a.worldCreateRow(spec.draft, spec.createPlaceholder, spec.createAction, spec.createFallback, func(name string) {
@@ -116,6 +123,30 @@ func (a *App) worldEventQuerySignal() *ui.Signal[string] {
 		a.worldEventQuerySig = ui.NewSignal(a.worldEventQuery)
 	}
 	return a.worldEventQuerySig
+}
+
+// worldIndexSignal is the revision shared by the world entity index and the
+// matching detail headings.
+func (a *App) worldIndexSignal() *ui.Signal[uint64] {
+	if a.worldIndexRev == nil {
+		a.worldIndexRev = ui.NewSignal[uint64](0)
+	}
+	return a.worldIndexRev
+}
+
+// bumpWorldIndexRev refreshes the index and headings after an entity rename
+// without rebuilding the editor column that holds the text input.
+func (a *App) bumpWorldIndexRev() {
+	rev := a.worldIndexSignal()
+	rev.Set(rev.Peek() + 1)
+}
+
+// worldIndexTitle binds a card heading to live entity changes.
+func (a *App) worldIndexTitle(value func() string) func() string {
+	return func() string {
+		a.worldIndexSignal().Get()
+		return value()
+	}
 }
 
 func (a *App) worldBookQuerySignal() *ui.Signal[string] {
@@ -171,6 +202,7 @@ func (a *App) worldCharacters(s *Session) {
 	c := ui.Current()
 	world := &s.Payload.World
 	a.clampIndex(&a.worldCharacter, len(world.Characters))
+	selSig := a.worldCharacterSignal()
 	narrow := isNarrow() || a.pageWidth() < 760
 	pane := worldSplitPane(narrow)
 	pane.Children(func() {
@@ -180,14 +212,15 @@ func (a *App) worldCharacters(s *Session) {
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
 			query: &a.worldCharQuery, draft: &a.newCharacterName,
 			querySig: a.worldCharQuerySignal(),
-			selected: &a.worldCharacter, count: len(world.Characters),
+			selected: &a.worldCharacter, selectedSig: selSig, setSelected: a.setWorldCharacter,
+			count: len(world.Characters),
 			item: func(i int) (string, string, string) {
 				card := world.Characters[i]
 				return card.ID, card.Name, card.Identity + "\n" + strings.Join(card.Aliases, " ")
 			},
 			onCreate: func(name string) {
 				world.Characters = append(world.Characters, models.NewCharacterCard(name))
-				a.worldCharacter = len(world.Characters) - 1
+				a.setWorldCharacter(len(world.Characters) - 1)
 			},
 		}, func() {
 			sortLabel := "按姓名"
@@ -206,96 +239,99 @@ func (a *App) worldCharacters(s *Session) {
 			})
 		})
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
-			ui.Column().Style(a.worldDetailStyle()).Children(func() {
-				if a.worldCharacter < 0 || a.worldCharacter >= len(world.Characters) {
-					a.worldEmptyState(iconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
-						a.startWorldRefresh(s)
-					})
-					return
-				}
-				card := &world.Characters[a.worldCharacter]
-				moduleCard(moduleHead{Title: card.Name, Actions: func() {
-					textAction("存入人物卡库").OnClick(func() {
-						a.saveCharacterToLibrary(*card)
-						a.Invalidate()
-					})
-					dangerAction("删除人物").OnClick(func() {
-						id := card.ID
-						a.confirmDelete("删除人物「"+card.Name+"」？", func() {
-							var removed bool
-							world.Characters, removed = removeByID(world.Characters, id, func(c models.CharacterCard) string { return c.ID })
-							if removed {
-								a.worldCharacter = 0
-								s.scheduleSave(a)
-							}
+			ui.Dynamic(func() {
+				index := selSig.Get()
+				ui.Column().Style(a.worldDetailStyle()).Children(func() {
+					if index < 0 || index >= len(world.Characters) {
+						a.worldEmptyState(iconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
+							a.startWorldRefresh(s)
+						})
+						return
+					}
+					card := &world.Characters[index]
+					moduleCard(moduleHead{Title: card.Name, TitleValue: a.worldIndexTitle(func() string { return card.Name }), Actions: func() {
+						textAction("存入人物卡库").OnClick(func() {
+							a.saveCharacterToLibrary(*card)
 							a.Invalidate()
 						})
+						dangerAction("删除人物").OnClick(func() {
+							id := card.ID
+							a.confirmDelete("删除人物「"+card.Name+"」？", func() {
+								var removed bool
+								world.Characters, removed = removeByID(world.Characters, id, func(c models.CharacterCard) string { return c.ID })
+								if removed {
+									a.setWorldCharacter(0)
+									s.scheduleSave(a)
+								}
+								a.Invalidate()
+							})
+						})
+					}}, func() {
+						kit.TextInput(&card.Name).Label("姓名").OnChange(func() {
+							s.scheduleSave(a)
+							a.bumpWorldIndexRev()
+						})
+						a.worldArea(s, "身份", &card.Identity, 72)
+						a.worldArea(s, "性格", &card.Personality, 80)
+						a.worldArea(s, "说话方式", &card.Voice, 72)
 					})
-				}}, func() {
-					kit.TextInput(&card.Name).Label("姓名").OnChange(func() {
-						s.scheduleSave(a)
-						a.Invalidate()
+					moduleCard(moduleHead{Title: "动机与边界"}, func() {
+						a.worldArea(s, "目标", &card.Goals, 72)
+						a.worldArea(s, "边界", &card.Boundaries, 72)
 					})
-					a.worldArea(s, "身份", &card.Identity, 72)
-					a.worldArea(s, "性格", &card.Personality, 80)
-					a.worldArea(s, "说话方式", &card.Voice, 72)
-				})
-				moduleCard(moduleHead{Title: "动机与边界"}, func() {
-					a.worldArea(s, "目标", &card.Goals, 72)
-					a.worldArea(s, "边界", &card.Boundaries, 72)
-				})
-				moduleCard(moduleHead{Title: "记忆与关系"}, func() {
-					a.worldArea(s, "个人记忆", &card.PersonalMemory, 90)
-					a.worldArea(s, "关系态度", &card.RelationshipAttitudes, 72)
-					if len(card.Aliases) > 0 {
-						ui.Text("别名："+strings.Join(card.Aliases, "、")).Style(
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-							style.FontSize(TypeCaptionSize),
-						)
-					}
-					if len(card.Memories) > 0 {
-						ui.Text("已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").Style(
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-							style.FontSize(TypeCaptionSize),
-						)
-					}
-					groupIDs := make([]string, 0, 1+len(world.CharacterGroups))
-					groupIDs = append(groupIDs, "")
-					groupName := func(id string) string {
-						if id == "" {
+					moduleCard(moduleHead{Title: "记忆与关系"}, func() {
+						a.worldArea(s, "个人记忆", &card.PersonalMemory, 90)
+						a.worldArea(s, "关系态度", &card.RelationshipAttitudes, 72)
+						if len(card.Aliases) > 0 {
+							ui.Text("别名："+strings.Join(card.Aliases, "、")).Style(
+								style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+								style.FontSize(TypeCaptionSize),
+							)
+						}
+						if len(card.Memories) > 0 {
+							ui.Text("已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").Style(
+								style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+								style.FontSize(TypeCaptionSize),
+							)
+						}
+						groupIDs := make([]string, 0, 1+len(world.CharacterGroups))
+						groupIDs = append(groupIDs, "")
+						groupName := func(id string) string {
+							if id == "" {
+								return "未分组"
+							}
+							for _, g := range world.CharacterGroups {
+								if g.ID == id {
+									return g.Name
+								}
+							}
 							return "未分组"
 						}
 						for _, g := range world.CharacterGroups {
-							if g.ID == id {
-								return g.Name
-							}
+							groupIDs = append(groupIDs, g.ID)
 						}
-						return "未分组"
-					}
-					for _, g := range world.CharacterGroups {
-						groupIDs = append(groupIDs, g.ID)
-					}
-					ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-						ui.Text("所属分组").Style(
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-							style.FontSize(TypeSmallSize),
-							style.Width(72),
-						)
-						selectedGroup := card.GroupID
-						selectField(&selectedGroup, groupIDs, groupName, 180, ControlHeight, func() {
-							if selectedGroup == card.GroupID {
-								return
-							}
-							card.GroupID = selectedGroup
+						ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+							ui.Text("所属分组").Style(
+								style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+								style.FontSize(TypeSmallSize),
+								style.Width(72),
+							)
+							selectedGroup := card.GroupID
+							selectField(&selectedGroup, groupIDs, groupName, 180, ControlHeight, func() {
+								if selectedGroup == card.GroupID {
+									return
+								}
+								card.GroupID = selectedGroup
+								s.scheduleSave(a)
+								a.Invalidate()
+							})
+						})
+						enabled := card.IsEnabled()
+						checkBox(&enabled, "启用这张人物卡").OnChange(func() {
+							card.Enabled = &enabled
 							s.scheduleSave(a)
 							a.Invalidate()
 						})
-					})
-					enabled := card.IsEnabled()
-					checkBox(&enabled, "启用这张人物卡").OnChange(func() {
-						card.Enabled = &enabled
-						s.scheduleSave(a)
-						a.Invalidate()
 					})
 				})
 			})
@@ -410,7 +446,7 @@ func (a *App) charLibraryDialog(s *Session) {
 							enabled := true
 							imported.Enabled = &enabled
 							world.Characters = append(world.Characters, imported)
-							a.worldCharacter = len(world.Characters) - 1
+							a.setWorldCharacter(len(world.Characters) - 1)
 							s.scheduleSave(a)
 							writeSignal(a, a.charLibraryOpen, false)
 							a.Toast("已导入人物：" + imported.Name)
@@ -459,8 +495,6 @@ func (a *App) worldGroupDialog(s *Session) {
 						ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 							kit.CompactTextInput(&group.Name).Placeholder("分组名").Style(style.Grow(1)).OnChange(func() {
 								s.scheduleSave(a)
-								a.invalidateDialogs()
-								a.Invalidate()
 							})
 							checkBox(&group.Enabled, "启用").OnChange(func() {
 								s.scheduleSave(a)
@@ -491,6 +525,7 @@ func (a *App) worldGroupDialog(s *Session) {
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
 			primaryButton("完成").OnClick(func() {
 				writeSignal(a, a.worldGroupOpen, false)
+				a.Invalidate()
 			})
 		})
 	})

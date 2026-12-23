@@ -3,10 +3,31 @@ package app
 import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 
+	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
 )
+
+// themeCacheState caches the theme pairs and per-surface themes built for the
+// current appearance settings.
+type themeCacheState struct {
+	cachedThemeDark       bool
+	cachedThemeName       string
+	cachedUIFont          models.ReaderFontChoice
+	cachedTheme           *ui.Theme
+	cachedLightTheme      *ui.Theme
+	cachedDarkTheme       *ui.Theme
+	cachedThemePair       designThemeKey
+	cachedReaderDarkKey   readerDarkThemeKey
+	cachedReaderDarkTheme *ui.Theme
+	cachedEditorThemeKey  editorThemeKey
+	cachedEditorTheme     *editor.Theme
+	cachedMDKey           markdownThemeKey
+	cachedMDTheme         *markdown.Theme
+}
 
 // deskStyle builds attributes from the active palette and rebuilds them when
 // the window's theme changes.
@@ -122,6 +143,16 @@ var formRowStyle = style.Of(
 // tabs carry a 2 px accent bottom border and semibold ink; inactive tabs stay
 // muted and brighten on hover.
 func underlineTab(label string, active bool, fontSize, height, padX float32) ui.Element {
+	return underlineTabWith(label, func() bool { return active }, fontSize, height, padX)
+}
+
+// underlineTabReactive is underlineTab with a selection owned by a reactive
+// caller, so only the tab whose active state changes updates its appearance.
+func underlineTabReactive(label string, active func() bool, fontSize, height, padX float32) ui.Element {
+	return underlineTabWith(label, active, fontSize, height, padX)
+}
+
+func underlineTabWith(label string, active func() bool, fontSize, height, padX float32) ui.Element {
 	c := ui.Current()
 	attrs := []style.Attr{
 		style.Height(height),
@@ -129,12 +160,13 @@ func underlineTab(label string, active bool, fontSize, height, padX float32) ui.
 		style.Radius(0),
 		style.Background(style.Transparent),
 		style.Pressed(style.Scale(0.97)),
-		deskStyle(c, func(p design.Palette) style.Attr {
+		style.Dynamic(func() style.Attr {
+			p := design.For(c.Theme())
 			attrs := style.Of(
 				style.Hover(style.Background(p.Hover)),
 				style.Focused(style.Background(p.Hover)),
 			)
-			if active {
+			if active() {
 				return style.Of(
 					attrs,
 					style.BorderWidth(0, 0, 2, 0),
@@ -151,20 +183,19 @@ func underlineTab(label string, active bool, fontSize, height, padX float32) ui.
 	}
 	tab := clickableBase().Label(label).Role(ui.RoleTab).AccessSelected(active).Style(attrs...).FocusRing(false)
 	tab.Children(func() {
-		weight := 400
-		if active {
-			weight = 600
-		}
 		ui.Text(label).Style(
 			style.FontSize(fontSize),
-			style.FontWeight(style.Weight(weight)),
 			style.MaxLines(1),
-			deskStyle(c, func(p design.Palette) style.Attr {
+			style.Dynamic(func() style.Attr {
+				p := design.For(c.Theme())
+				weight := 400
 				color := p.InkMuted
-				if active {
+				if active() {
+					weight = 600
 					color = p.Ink
 				}
 				return style.Of(
+					style.FontWeight(style.Weight(weight)),
 					style.TextColor(color),
 					style.GroupHover(style.TextColor(p.Ink)),
 				)
@@ -299,12 +330,13 @@ func actionRule() {
 // libraryEntry describes one row in a library index. Title and Detail are the
 // two lines; Trailing adds a control at the end, usually the row's switch.
 type libraryEntry struct {
-	Label    string
-	Title    string
-	Detail   string
-	Warning  bool
-	Selected bool
-	Trailing func()
+	Label        string
+	Title        string
+	Detail       string
+	Warning      bool
+	Selected     bool
+	SelectedFunc func() bool
+	Trailing     func()
 }
 
 // libraryRow draws one selectable row of a library index. Selection is a
@@ -318,6 +350,10 @@ type libraryEntry struct {
 // universe and skill rows reachable only by pointer.
 func libraryRow(entry libraryEntry) ui.Element {
 	c := ui.Current()
+	selected := func() bool { return entry.Selected }
+	if entry.SelectedFunc != nil {
+		selected = entry.SelectedFunc
+	}
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
 		style.Padding(Space2, Space2),
@@ -326,8 +362,9 @@ func libraryRow(entry libraryEntry) ui.Element {
 		style.Radius(RadiusControl),
 		motionHover,
 	}
-	rowStyle = append(rowStyle, deskStyle(c, func(p design.Palette) style.Attr {
-		if entry.Selected {
+	rowStyle = append(rowStyle, style.Dynamic(func() style.Attr {
+		p := design.For(c.Theme())
+		if selected() {
 			return style.Background(p.Selected)
 		}
 		return style.Hover(style.Background(p.Hover))
@@ -343,7 +380,7 @@ func libraryRow(entry libraryEntry) ui.Element {
 			style.Radius(RadiusTight),
 			style.Pressed(style.Scale(0.99)),
 			motionSurface,
-		).AccessSelected(entry.Selected)
+		).AccessSelected(selected)
 		button.Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(Space1)).Children(func() {
 				ui.Text(entry.Title).Style(style.FontSize(TypeUISize), style.FontWeight(600), style.MaxLines(1))

@@ -13,12 +13,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
-	"frthink/internal/core/pccore"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
 	"frthink/internal/design"
@@ -40,12 +38,32 @@ type rangeDraft struct {
 
 // App is the whole application state. MyGo calls View on the UI thread.
 type App struct {
+	// Domain-owned UI state lives beside the feature file that owns it and is
+	// embedded so field access stays unchanged across the package.
+	worldState
+	rulesState
+	rewriteState
+	corpusState
+	bookInfoState
+	sharedSourceState
+	paletteState
+	confirmState
+	themeCacheState
+	shelfState
+	providerUIState
+	writerUIState
+	pcCoreUIState
+	storageArchiveState
+
 	store  *store.Store
 	window *mygo.Window
 	uiCtx  *ui.Context
 	router *ui.Router
 	// rev wakes the routed page after page state changes on the UI thread.
 	rev *ui.Signal[uint64]
+	// appearancePreviewRev wakes a small dynamic region whose state also lives
+	// in plain settings fields.
+	appearancePreviewRev *ui.Signal[uint64]
 	// windowBarRev and sidebarRev wake the shell chrome, while toastRev and
 	// dialogRev isolate transient surfaces from the page and from each other.
 	windowBarRev *ui.Signal[uint64]
@@ -70,23 +88,6 @@ type App struct {
 	readerCacheTimer *time.Timer
 
 	settings models.AppSettings
-	projects []models.Project
-
-	branchCounts map[string]int
-	projectHues  map[string]float64
-	newTitle     string
-	showTrash    bool
-
-	projectsRev     uint64
-	shelfVisibleKey shelfVisibleKey
-	shelfVisible    []models.Project
-	shelfVisibleOK  bool
-	shelfFilterKey  shelfFilterKey
-	shelfFiltered   []models.Project
-	shelfFilterOK   bool
-	sidebarListKey  shelfSidebarKey
-	sidebarList     []models.Project
-	sidebarListOK   bool
 
 	session *Session
 	md      markdown.Options
@@ -96,12 +97,7 @@ type App struct {
 	nextToast uint64
 	lastError string
 
-	settingsProvider int
-	apiKeyDraft      string
-	apiKeyTimer      *time.Timer
-	settingsStatus   string
-	apiKeys          map[string]string
-	closed           atomic.Bool
+	closed atomic.Bool
 	// offUI counts background callbacks running inline for a headless test.
 	// Signal writes from them are posted to the next UI frame instead of
 	// touching the reactive graph on the worker goroutine.
@@ -114,188 +110,33 @@ type App struct {
 	settingsMu      sync.Mutex
 	settingsSeq     atomic.Uint64
 
-	worldSection       string
-	worldCharacter     int
-	worldEvent         int
-	worldWorldbook     int
-	newCharacterName   string
-	newEventTitle      string
-	newWorldbookTitle  string
-	worldCharQuery     string
-	worldCharQuerySig  *ui.Signal[string]
-	worldCharSortByNew bool
-	worldGroupOpen     *ui.Signal[bool]
-	charLibraryOpen    *ui.Signal[bool]
-	worldEventQuery    string
-	worldEventQuerySig *ui.Signal[string]
-	worldBookQuery     string
-	worldBookQuerySig  *ui.Signal[string]
-	worldKeysFor       string
-	worldKeysDraft     string
-	worldFilterKey     worldIndexCacheKey
-	worldFiltered      []int
-	worldFilterValid   bool
-
 	selectedPrompt int
+	// selectedPromptSig lets the prompt review page switch detail panes
+	// without rebuilding the snapshot index.
+	selectedPromptSig *ui.Signal[int]
 
-	// chatSelection is the transcript's multi-select mode. While it is on the
-	// composer gives its place to the selection bar and every turn takes a check
-	// box, the way iOS replaces the input with WriterSelectionBar.
-	chatSelection bool
-	chatSelected  map[string]bool
-	// rail holds the anchor rail's drag and click-jump state. It lives in
-	// chat_rail.go beside the code that drives it.
-	rail           chatRailState
-	rulesStatus    string
-	rulesTask      bgTask
-	rulesAuto      bool
-	rulesProjectID string
-	rulesEditing   bool
-	rulesDraft     string
-	rulesLoadedFor string
-	rulesNotice    string
-	bodyMenuOpen   bool
 	// overflowMenuKey names the one three-dot popover that is open, shared by
 	// every moreMenuButton so two menus never show at once.
-	overflowMenuKey     string
-	writerMaterialsOpen bool
-	writerMoreOpen      bool
-	archiveProjectID    string
-	storageBytes        int64
-	storageMeasured     bool
-	storageBusy         bool
-	storageRun          int
-	settingsTabState    settingsTab
-	focusMode           bool
-	railHidden          *ui.Signal[bool]
-	// previewWidth is the manuscript column beside the conversation.
-	previewWidth       *ui.Signal[float32]
-	previewHidden      bool
-	previewOpenForced  bool
-	chatStatsOpen      bool
-	chatThinkingOpen   map[string]bool
-	chatReplyOpen      map[string]bool
-	modelMenuOpen      bool
-	chatModelOptions   map[string][]string
-	chatModelBusy      map[string]bool
-	chatModelErr       map[string]string
-	chatModelMatchKey  chatModelMatchKey
-	chatModelMatched   []string
-	chatModelMatchSet  bool
-	reasoningCaps      map[string]map[string]models.ReasoningCapability
-	reasoningBusy      map[string]bool
-	modelSearch        string
-	modelSearchSig     *ui.Signal[string]
-	paletteOpen        *ui.Signal[bool]
-	paletteQuery       string
-	paletteQuerySig    *ui.Signal[string]
-	paletteIndex       int
-	paletteIndexSig    *ui.Signal[int]
-	fileDialogOpen     *ui.Signal[bool]
-	fileDialog         fileDialogState
-	lastFileDir        string
-	confirmOpen        *ui.Signal[bool]
-	confirmTitle       string
-	confirmMessage     string
-	confirmDestructive bool
-	confirmAccept      func()
-	rewriteOpen        bool
-	rewriteInstruction string
-	rewriteResult      string
-	rewriteSelected    string
-	rewriteBefore      string
-	rewriteAfter       string
-	rewriteStartByte   int
-	rewriteEndByte     int
-	rewriteVersion     uint64
-	rewriteVersionSet  bool
-	rewriteError       string
-	rewriteTask        bgTask
-	rewriteStreamMu    sync.Mutex
-	rewriteStreamBuf   []byte
-	rewriteStreamSched bool
-	bookInfoOpen       *ui.Signal[bool]
-	bookInfoID         string
-	bookTitleDraft     string
-	bookSynopsisDraft  string
-	bookCoverPayload   string
-	bookCoverDirty     bool
-	bookCoverLoading   bool
-	bookCoverLoadSeq   uint64
-	// sharedSources is the app-wide reference index. Books cite documents by
-	// id; document text lives in encrypted store files and loads on demand.
-	sharedSources      []models.LocalSourceDocument
-	sharedSourcesErr   string
-	sharedSourceRunes  map[string]int
-	sharedSourcePrev   map[string]string
-	sharedSourceOpen   *ui.Signal[bool]
-	sharedSourceDraft  models.LocalSourceDocument
-	sharedSourceStart  string
-	sharedSourceEnd    string
-	sharedSourceIsNew  bool
-	fullImportBusy     bool
-	coverCache         map[string]coverCacheEntry
-	coverOrder         []string
-	coverBytes         int
-	coverSeq           uint64
-	rulesCacheID       string
-	rulesCacheWorld    models.WorldBook
-	rulesCacheLoaded   bool
-	rulesCacheFailed   bool
-	rulesCacheFailedID string
-	rulesCacheLoading  bool
-	rulesCacheRun      int
+	overflowMenuKey  *ui.Signal[string]
+	settingsTabState settingsTab
+	settingsTabSig   *ui.Signal[settingsTab]
+	railHidden       *ui.Signal[bool]
+	fileDialogOpen   *ui.Signal[bool]
+	fileDialog       fileDialogState
+	lastFileDir      string
+	newShortcutName  string
+	newShortcutText  string
 
-	corpusLibrary      int
-	newCorpusName      string
-	newCorpusTitle     string
-	newCorpusCategory  string
-	newCorpusText      string
-	corpusSearch       string
-	corpusSearchSig    *ui.Signal[string]
-	corpusExtractDraft string
-	corpusTask         bgTask
-	tagDrafts          map[string]tagDraft
-	rangeDrafts        map[string]rangeDraft
-	corpusList         *ui.ListElement[int, string]
-	corpusSelected     string
-	corpusFilterKey    corpusFilterKey
-	corpusFiltered     []int
-	corpusFilterValid  bool
-	corpusRev          uint64
-	newShortcutName    string
-	newShortcutText    string
-	librarySearch      string
-	librarySearchSig   *ui.Signal[string]
-	shelfScroll        *ui.ScrollState
+	settingsRev        uint64
+	universeCacheKey   universeCacheKey
+	universeCache      []models.UniverseEntry
+	universeCacheValid bool
 
-	cachedThemeDark       bool
-	cachedThemeName       string
-	cachedUIFont          models.ReaderFontChoice
-	cachedTheme           *ui.Theme
-	cachedLightTheme      *ui.Theme
-	cachedDarkTheme       *ui.Theme
-	cachedThemePair       designThemeKey
-	cachedReaderDarkKey   readerDarkThemeKey
-	cachedReaderDarkTheme *ui.Theme
-	cachedEditorThemeKey  editorThemeKey
-	cachedEditorTheme     *editor.Theme
-	cachedMDKey           markdownThemeKey
-	cachedMDTheme         *markdown.Theme
-	settingsRev           uint64
-	universeCacheKey      universeCacheKey
-	universeCache         []models.UniverseEntry
-	universeCacheValid    bool
-
-	universeSelected   string
-	universeCreateOpen bool
-	skillsSelected     string
-
-	worldTask             bgTask
-	worldRefresh          string
-	worldTaskLabel        string
-	ingestTask            bgTask
-	worldOverviewExpanded bool
+	universeSelected    string
+	universeSelectedSig *ui.Signal[string]
+	universeCreateOpen  *ui.Signal[bool]
+	skillsSelected      string
+	skillsSelectedSig   *ui.Signal[string]
 
 	// openRun counts project opens. A load runs its store reads on a goroutine, and
 	// its result is dropped when another open started in between.
@@ -308,22 +149,8 @@ type App struct {
 	// request replaces the book already open rather than opening the first one.
 	pendingRoute       string
 	pendingRouteSwitch bool
-	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
-	// composer until the author takes it or moves on.
-	withdrawn *withdrawnTurns
 
 	diagnostics      *diagnostics.Recorder
-	pcCore           *pccore.Server
-	coreState        atomic.Pointer[coreRuntimeState]
-	pcSyncMu         sync.Mutex
-	pcSyncSeq        atomic.Uint64
-	coreClosing      atomic.Bool
-	interfaceIPsAt   time.Time
-	lanIPs           []string
-	tailscaleIPs     []string
-	corePortDraft    string
-	agentMode        bool
-	activeAgentID    string
 	update           updateUIState
 	updateCheckTimer *time.Timer
 	bgTrimTimer      *time.Timer
@@ -340,36 +167,48 @@ func New(st *store.Store) *App {
 	router.Transition = ui.PageNone
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	a := &App{
-		store:            st,
-		router:           router,
-		rev:              ui.NewSignal[uint64](0),
-		windowBarRev:     ui.NewSignal[uint64](0),
-		sidebarRev:       ui.NewSignal[uint64](0),
-		toastRev:         ui.NewSignal[uint64](0),
-		dialogRev:        ui.NewSignal[uint64](0),
-		themeMode:        ui.NewSignal(models.ThemeSystem),
-		themeFamily:      ui.NewSignal(design.ThemeEditorial),
-		worldGroupOpen:   ui.NewSignal(false),
-		charLibraryOpen:  ui.NewSignal(false),
-		paletteOpen:      ui.NewSignal(false),
-		paletteQuerySig:  ui.NewSignal(""),
-		paletteIndexSig:  ui.NewSignal(0),
-		fileDialogOpen:   ui.NewSignal(false),
-		confirmOpen:      ui.NewSignal(false),
-		sharedSourceOpen: ui.NewSignal(false),
-		bookInfoOpen:     ui.NewSignal(false),
-		railHidden:       ui.NewSignal(false),
-		librarySearchSig: ui.NewSignal(""),
-		shelfScroll:      ui.NewScrollState(),
-		lastRoutePath:    router.Path(),
-		lifeCtx:          lifeCtx,
-		lifeCancel:       lifeCancel,
-		apiKeys:          map[string]string{},
-		coverCache:       map[string]coverCacheEntry{},
-		tagDrafts:        map[string]tagDraft{},
-		rangeDrafts:      map[string]rangeDraft{},
-		worldSection:     "故事设定",
-		previewWidth:     ui.NewSignal[float32](PreviewWidth),
+		store:                st,
+		router:               router,
+		rev:                  ui.NewSignal[uint64](0),
+		providerRev:          ui.NewSignal[uint64](0),
+		composerPillRev:      ui.NewSignal[uint64](0),
+		appearancePreviewRev: ui.NewSignal[uint64](0),
+		windowBarRev:         ui.NewSignal[uint64](0),
+		sidebarRev:           ui.NewSignal[uint64](0),
+		toastRev:             ui.NewSignal[uint64](0),
+		dialogRev:            ui.NewSignal[uint64](0),
+		themeMode:            ui.NewSignal(models.ThemeSystem),
+		themeFamily:          ui.NewSignal(design.ThemeEditorial),
+		bodyMenuOpen:         ui.NewSignal(false),
+		overflowMenuKey:      ui.NewSignal(""),
+		writerMaterialsOpen:  ui.NewSignal(false),
+		writerMoreOpen:       ui.NewSignal(false),
+		chatStatsOpen:        ui.NewSignal(false),
+		modelMenuOpen:        ui.NewSignal(false),
+		rewriteOpen:          ui.NewSignal(false),
+		universeCreateOpen:   ui.NewSignal(false),
+		paletteOpen:          ui.NewSignal(false),
+		paletteQuerySig:      ui.NewSignal(""),
+		paletteIndexSig:      ui.NewSignal(0),
+		fileDialogOpen:       ui.NewSignal(false),
+		confirmOpen:          ui.NewSignal(false),
+		sharedSourceOpen:     ui.NewSignal(false),
+		bookInfoOpen:         ui.NewSignal(false),
+		railHidden:           ui.NewSignal(false),
+		librarySearchSig:     ui.NewSignal(""),
+		shelfScroll:          ui.NewScrollState(),
+		lastRoutePath:        router.Path(),
+		lifeCtx:              lifeCtx,
+		lifeCancel:           lifeCancel,
+		apiKeys:              map[string]string{},
+		coverCache:           map[string]coverCacheEntry{},
+		tagDrafts:            map[string]tagDraft{},
+		rangeDrafts:          map[string]rangeDraft{},
+		worldSection:         worldSections[0],
+		worldGroupOpen:       ui.NewSignal(false),
+		charLibraryOpen:      ui.NewSignal(false),
+		worldIndexRev:        ui.NewSignal[uint64](0),
+		previewWidth:         ui.NewSignal[float32](PreviewWidth),
 	}
 	// Record the direction of navigations the Router starts itself, such as
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
@@ -511,11 +350,70 @@ func (a *App) Invalidate() {
 }
 
 func (a *App) bumpRev() {
+	a.syncSelectionState(ui.Untrack(a.router.Path))
 	rev := a.rev
 	if rev == nil {
 		return
 	}
 	rev.Set(rev.Peek() + 1)
+}
+
+func (a *App) watchReactiveState() {
+	ui.Watch(a.router.Path, func(path, _ string) {
+		a.syncSelectionState(path)
+	})
+}
+
+func (a *App) syncSelectionState(path string) {
+	a.applySettingsTab(settingsTabForPath(path, a.settingsTabState))
+	if !validWorldSection(a.worldSection) {
+		a.worldSection = worldSections[0]
+	}
+	a.ensureSkillSelection()
+	if a.corpusLibrary >= 0 && a.corpusLibrary < len(a.settings.CorpusLibraries) {
+		a.ensureCorpusSelection(&a.settings.CorpusLibraries[a.corpusLibrary])
+	}
+	if a.selectedUniverseEntry() == nil {
+		selected := ""
+		if entries := a.sortedUniverseEntries(); len(entries) > 0 {
+			selected = entries[0].ID
+		}
+		a.setUniverseSelected(selected)
+	}
+	a.syncSelectionSignals()
+}
+
+func (a *App) syncSelectionSignals() {
+	if a.settingsTabSig != nil && a.settingsTabSig.Peek() != a.settingsTabState {
+		a.settingsTabSig.Set(a.settingsTabState)
+	}
+	if a.worldSectionSig != nil && a.worldSectionSig.Peek() != a.worldSection {
+		a.worldSectionSig.Set(a.worldSection)
+	}
+	if a.skillsSelectedSig != nil && a.skillsSelectedSig.Peek() != a.skillsSelected {
+		a.skillsSelectedSig.Set(a.skillsSelected)
+	}
+	if a.universeSelectedSig != nil && a.universeSelectedSig.Peek() != a.universeSelected {
+		a.universeSelectedSig.Set(a.universeSelected)
+	}
+	if a.corpusSelectedSig != nil && a.corpusSelectedSig.Peek() != a.corpusSelected {
+		a.corpusSelectedSig.Set(a.corpusSelected)
+	}
+}
+
+// bumpProviderRev wakes the settings provider section and its rail summary
+// after provider state changes, leaving the rest of the page mounted.
+func (a *App) bumpProviderRev() {
+	if a.closed.Load() {
+		return
+	}
+	a.Update(func() {
+		rev := a.providerRev
+		if rev == nil {
+			return
+		}
+		rev.Set(rev.Peek() + 1)
+	})
 }
 
 // invalidateWindowBar wakes only the app-drawn window bar.
@@ -642,6 +540,7 @@ func (a *App) View() {
 	a.uiCtx = ui.Current()
 	a.prepareView(a.uiCtx)
 	a.bindShortcuts()
+	a.watchReactiveState()
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),

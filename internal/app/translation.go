@@ -197,6 +197,7 @@ func (a *App) translationControlCard(s *Session, stale bool) {
 			})
 			secondaryButton("分段").Disabled(s.TranslationRunning).OnClick(func() {
 				s.RebuildTranslationPlan()
+				a.Invalidate()
 			})
 			if s.TranslationRunning {
 				secondaryButton("停止").OnClick(func() {

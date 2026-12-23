@@ -91,19 +91,18 @@ func (m *popMenu) row(label string, danger, disabled bool, onClick func()) {
 // this one trigger among the others on screen, so only one menu is ever open.
 func (a *App) moreMenuButton(key, label string, build func(*popMenu)) ui.Element {
 	c := ui.Current()
-	open := ui.NewSignal(a.overflowMenuKey == key)
-	firstWatch := true
+	open := ui.NewSignal(a.overflowMenuKey.Peek() == key)
 	ui.Watch(open.Get, func(v, _ bool) {
-		if firstWatch {
-			firstWatch = false
-			return
-		}
 		if v {
-			a.overflowMenuKey = key
-		} else if a.overflowMenuKey == key {
-			a.overflowMenuKey = ""
+			a.overflowMenuKey.Set(key)
+		} else if a.overflowMenuKey.Peek() == key {
+			a.overflowMenuKey.Set("")
 		}
-		a.Invalidate()
+	})
+	ui.Watch(a.overflowMenuKey.Get, func(current, _ string) {
+		if current != key && open.Peek() {
+			open.Set(false)
+		}
 	})
 	m := ui.MenuBase(open)
 	trigger := m.Trigger.Style(

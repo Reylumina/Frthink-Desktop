@@ -89,6 +89,128 @@ func TestAddAndDeleteProvider(t *testing.T) {
 	}
 }
 
+func TestProviderTabClickUpdatesMountedEditor(t *testing.T) {
+	a := newTestApp(t)
+	a.settings.Providers = []models.ProviderSetting{
+		models.NewProviderSetting(models.ProviderDeepSeek),
+		models.NewProviderSetting(models.ProviderAnthropic),
+	}
+	a.settings.ActiveProviderID = a.settings.Providers[0].ID
+	a.settingsProvider = 0
+
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.router.Replace("/settings")
+	settlePage(tt)
+	if !tt.HasText("接口协议") {
+		t.Fatalf("DeepSeek editor did not render first: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Claude"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settingsProvider != 1 {
+		t.Fatalf("settingsProvider = %d, want 1", a.settingsProvider)
+	}
+	if tt.HasText("接口协议") {
+		t.Fatalf("editor stayed on DeepSeek after switching tabs: %q", tt.Texts())
+	}
+	if !tt.HasText("设为当前") {
+		t.Fatalf("editor did not reveal 设为当前 after switching tabs: %q", tt.Texts())
+	}
+	if a.settings.ActiveProviderID != a.settings.Providers[0].ID {
+		t.Fatalf("switching tabs changed the active provider: %q", a.settings.ActiveProviderID)
+	}
+
+	if err := tt.Click("设为当前"); err != nil {
+		t.Fatalf("click 设为当前: %v; texts = %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if a.settings.ActiveProviderID != a.settings.Providers[1].ID {
+		t.Fatalf("active provider = %q, want %q", a.settings.ActiveProviderID, a.settings.Providers[1].ID)
+	}
+	if tt.HasText("设为当前") {
+		t.Fatalf("editor still offers 设为当前 after activating: %q", tt.Texts())
+	}
+	if !tt.HasExactText("当前") {
+		t.Fatalf("editor did not show 当前 after activating: %q", tt.Texts())
+	}
+}
+
+func TestAddProviderKindUpdatesMountedSettingsPage(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.router.Replace("/settings")
+	settlePage(tt)
+	if !tt.HasText("5 个") {
+		t.Fatalf("provider count did not start at 5: %q", tt.Texts())
+	}
+
+	a.addProviderKind("Gemini")
+	tt.Frame()
+	if !tt.HasText("6 个") {
+		t.Fatalf("provider count did not update after adding: %q", tt.Texts())
+	}
+	if a.settingsProvider != len(a.settings.Providers)-1 {
+		t.Fatalf("settingsProvider = %d, want %d", a.settingsProvider, len(a.settings.Providers)-1)
+	}
+	if tt.HasText("接口协议") {
+		t.Fatalf("editor stayed on the previous provider: %q", tt.Texts())
+	}
+	if !tt.HasText("设为当前") {
+		t.Fatalf("added provider is not selected in the editor: %q", tt.Texts())
+	}
+}
+
+func TestCredentialActionsUpdateMountedSettingsPage(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	a.router.Replace("/settings")
+	settlePage(tt)
+	if tt.HasText("删除凭据") {
+		t.Fatalf("a single credential should not expose 删除凭据: %q", tt.Texts())
+	}
+
+	if err := tt.Click("新建凭据"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	provider := a.selectedProvider()
+	own := a.credentialsFor(provider.ID)
+	if len(own) != 2 {
+		t.Fatalf("credentials after 新建凭据 = %d, want 2", len(own))
+	}
+	created := a.credentialByID(provider.CredentialID)
+	if created == nil {
+		t.Fatalf("new credential %q is not selected", provider.CredentialID)
+	}
+	createdID, createdName := created.ID, created.Name
+	if !tt.HasText(createdName) {
+		t.Fatalf("new credential %q is not shown immediately: %q", createdName, tt.Texts())
+	}
+	if !tt.HasText("删除凭据") {
+		t.Fatalf("删除凭据 did not appear after 新建凭据: %q", tt.Texts())
+	}
+
+	if err := tt.Click("删除凭据"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	provider = a.selectedProvider()
+	if own := a.credentialsFor(provider.ID); len(own) != 1 {
+		t.Fatalf("credentials after 删除凭据 = %d, want 1", len(own))
+	}
+	if a.credentialByID(createdID) != nil {
+		t.Fatalf("deleted credential %q is still listed", createdID)
+	}
+	if tt.HasText(createdName) {
+		t.Fatalf("deleted credential %q is still shown: %q", createdName, tt.Texts())
+	}
+	if tt.HasText("删除凭据") {
+		t.Fatalf("删除凭据 stayed visible with one credential: %q", tt.Texts())
+	}
+}
+
 func TestSelectingAProviderIsEditorialOnly(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.Providers = []models.ProviderSetting{

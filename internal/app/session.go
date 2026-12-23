@@ -60,6 +60,7 @@ type Session struct {
 	Streaming          bool
 	StreamingMessageID string
 	streamRev          *ui.Signal[uint64]
+	reasoningStreamRev *ui.Signal[uint64]
 	StreamCancel       context.CancelFunc
 	StreamError        string
 	StreamStopped      bool
@@ -72,6 +73,12 @@ type Session struct {
 	streamReasonMsg    string
 	streamReasonVar    int
 	streamReasonSet    bool
+	// streamEst* tracks the running token estimate for the streaming reply,
+	// so a frame never rescans the whole accumulated text.
+	streamEstMsgID        string
+	streamEstVar          int
+	streamEstBodyTokens   int
+	streamEstReasonTokens int
 	// AgentTask tracks live writing-agent status for the writer status strip,
 	// mirroring Android v0.8.236 AgentTaskUI.
 	AgentTask models.AgentTaskUI
@@ -120,9 +127,9 @@ type Session struct {
 	ReaderShowChapters     bool
 	ReaderTranslationMode  bool
 	ReaderDarkPage         bool
-	ReaderShowDisplay      bool
-	ReaderShowMore         bool
-	ReaderShowSearch       bool
+	ReaderShowDisplay      *ui.Signal[bool]
+	ReaderShowMore         *ui.Signal[bool]
+	ReaderShowSearch       *ui.Signal[bool]
 	ChapterQuery           string
 	chapterQuerySig        *ui.Signal[string]
 	chapterFilterQuery     string
@@ -205,6 +212,27 @@ func (s *Session) readerBodySignal() *ui.Signal[uint64] {
 	return s.readerBodyRev
 }
 
+func (s *Session) readerShowDisplaySignal() *ui.Signal[bool] {
+	if s.ReaderShowDisplay == nil {
+		s.ReaderShowDisplay = ui.NewSignal(false)
+	}
+	return s.ReaderShowDisplay
+}
+
+func (s *Session) readerShowMoreSignal() *ui.Signal[bool] {
+	if s.ReaderShowMore == nil {
+		s.ReaderShowMore = ui.NewSignal(false)
+	}
+	return s.ReaderShowMore
+}
+
+func (s *Session) readerShowSearchSignal() *ui.Signal[bool] {
+	if s.ReaderShowSearch == nil {
+		s.ReaderShowSearch = ui.NewSignal(false)
+	}
+	return s.ReaderShowSearch
+}
+
 func (s *Session) bumpReaderBody() {
 	sig := s.readerBodySignal()
 	sig.Set(sig.Peek() + 1)
@@ -220,6 +248,9 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		chapterQuerySig:    ui.NewSignal(""),
 		readerQuerySig:     ui.NewSignal(""),
 		readerBodyRev:      ui.NewSignal[uint64](0),
+		ReaderShowDisplay:  ui.NewSignal(false),
+		ReaderShowMore:     ui.NewSignal(false),
+		ReaderShowSearch:   ui.NewSignal(false),
 		savedEditorVersion: buffer.Version(),
 		EditorState: &editor.State{
 			Buffer:         buffer,
@@ -238,9 +269,10 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  utf8.RuneCountInString(payload.Manuscript),
 		// The composer comes back the way the author left it.
-		Draft:     payload.ComposerDraft,
-		DraftSig:  ui.NewSignal(payload.ComposerDraft),
-		streamRev: ui.NewSignal[uint64](0),
+		Draft:              payload.ComposerDraft,
+		DraftSig:           ui.NewSignal(payload.ComposerDraft),
+		streamRev:          ui.NewSignal[uint64](0),
+		reasoningStreamRev: ui.NewSignal[uint64](0),
 	}
 	s.SourceEditor = editor.NewBuffer(source)
 	s.SourceState = &editor.State{
@@ -285,6 +317,18 @@ func (s *Session) streamSignal() *ui.Signal[uint64] {
 
 func (s *Session) bumpStreamRev(a *App) {
 	sig := s.streamSignal()
+	writeSignal(a, sig, sig.Peek()+1)
+}
+
+func (s *Session) reasoningStreamSignal() *ui.Signal[uint64] {
+	if s.reasoningStreamRev == nil {
+		s.reasoningStreamRev = ui.NewSignal[uint64](0)
+	}
+	return s.reasoningStreamRev
+}
+
+func (s *Session) bumpReasoningStreamRev(a *App) {
+	sig := s.reasoningStreamSignal()
 	writeSignal(a, sig, sig.Peek()+1)
 }
 

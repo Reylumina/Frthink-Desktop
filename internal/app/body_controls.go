@@ -87,28 +87,28 @@ func (a *App) bodyMenuPanel(s *Session, panel ui.Element) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 				ui.Text("正文").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
 				textAction("收起").OnClick(func() {
-					a.bodyMenuOpen = false
-					a.Invalidate()
+					writeSignal(a, a.bodyMenuOpen, false)
 				})
 			})
 
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+				bodyIdxSig := ui.NewSignal(float64(bodyRangeIndex(s.Payload)))
 				ui.Row().Style(style.Width(style.Fill)).Children(func() {
 					ui.Text("发送范围").Style(
 						style.FontSize(TypeMicroSize),
 						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 						style.Grow(1),
 					)
-					ui.Text(bodyRangeLabel(s)).Style(
+					ui.Text(func() string {
+						bodyIdxSig.Get()
+						return bodyRangeLabel(s)
+					}).Style(
 						style.FontSize(TypeCaptionSize),
 						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 					)
 				})
-				index := float64(bodyRangeIndex(s.Payload))
-				notchSlider(&index, 0, float64(len(bodyRangeValues)-1), 1, func() {
-					if next := int(index + 0.5); next != bodyRangeIndex(s.Payload) {
-						a.setBodyRange(s, next)
-					}
+				notchSliderSignal(bodyIdxSig, 0, float64(len(bodyRangeValues)-1), 1, func() {
+					a.applyBodyRange(s, int(bodyIdxSig.Peek()+0.5))
 				})
 				ui.Row().Style(style.Width(style.Fill)).Children(func() {
 					ui.Text("发全文").Style(
@@ -152,14 +152,12 @@ func (a *App) bodyMenuPanel(s *Session, panel ui.Element) {
 
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				textAction("导入正文…").OnClick(func() {
-					a.bodyMenuOpen = false
+					writeSignal(a, a.bodyMenuOpen, false)
 					a.importManuscript(s)
-					a.Invalidate()
 				})
 				textAction("导出正文…").OnClick(func() {
-					a.bodyMenuOpen = false
+					writeSignal(a, a.bodyMenuOpen, false)
 					a.exportManuscript(s)
-					a.Invalidate()
 				})
 			})
 		})
@@ -167,6 +165,13 @@ func (a *App) bodyMenuPanel(s *Session, panel ui.Element) {
 }
 
 func (a *App) setBodyRange(s *Session, index int) {
+	a.applyBodyRange(s, index)
+	a.Invalidate()
+}
+
+// applyBodyRange updates the payload and queues a save without rebuilding the
+// page, so a slider drag never tears down the control under the pointer.
+func (a *App) applyBodyRange(s *Session, index int) {
 	if index < 0 {
 		index = 0
 	}
@@ -179,7 +184,6 @@ func (a *App) setBodyRange(s *Session, index int) {
 		s.Payload.BodyPromptTailCodePoints = value
 	}
 	s.scheduleSave(a)
-	a.Invalidate()
 }
 
 func (a *App) setContinuationAnchor(s *Session) {
@@ -238,6 +242,7 @@ func (a *App) applyManuscript(s *Session, text string, chapters []models.Chapter
 	s.Payload.Manuscript = text
 	s.Payload.Chapters = chapters
 	s.SaveNow(a)
+	a.Invalidate()
 	a.Toast(fmt.Sprintf("已导入正文，共 %s 字", formatCount(bodyCharacterCount(s))))
 }
 

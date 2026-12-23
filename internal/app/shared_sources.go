@@ -14,6 +14,22 @@ import (
 	"frthink/internal/kit"
 )
 
+// sharedSourceState holds the app-wide reference index and the shared source
+// dialog's edit state.
+type sharedSourceState struct {
+	// sharedSources is the app-wide reference index. Books cite documents by
+	// id; document text lives in encrypted store files and loads on demand.
+	sharedSources     []models.LocalSourceDocument
+	sharedSourcesErr  string
+	sharedSourceRunes map[string]int
+	sharedSourcePrev  map[string]string
+	sharedSourceOpen  *ui.Signal[bool]
+	sharedSourceDraft models.LocalSourceDocument
+	sharedSourceStart string
+	sharedSourceEnd   string
+	sharedSourceIsNew bool
+}
+
 func (a *App) sharedSourceByID(id string) *models.LocalSourceDocument {
 	for i := range a.sharedSources {
 		if a.sharedSources[i].ID == id {

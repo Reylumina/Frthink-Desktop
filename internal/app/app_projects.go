@@ -281,11 +281,11 @@ func (a *App) clearConfirmDialog() {
 func (a *App) resetProjectTransient(project models.Project) {
 	a.openRun++
 	a.withdrawn = nil
-	if strings.HasPrefix(a.overflowMenuKey, "reply:") {
-		a.overflowMenuKey = ""
+	if strings.HasPrefix(a.overflowMenuKey.Peek(), "reply:") {
+		writeSignal(a, a.overflowMenuKey, "")
 	}
 	a.exitChatSelection()
-	a.rewriteOpen = false
+	writeSignal(a, a.rewriteOpen, false)
 	a.clearConfirmDialog()
 	a.cancelProjectBackgroundWork()
 	if a.session == nil || a.session.Project.ID != project.ID {
@@ -308,25 +308,25 @@ func (a *App) clearProjectViewCaches() {
 	a.chatSelection = false
 	a.chatSelected = nil
 	a.rail = chatRailState{}
-	a.writerMaterialsOpen = false
-	a.writerMoreOpen = false
-	a.bodyMenuOpen = false
-	a.modelMenuOpen = false
+	writeSignal(a, a.writerMaterialsOpen, false)
+	writeSignal(a, a.writerMoreOpen, false)
+	writeSignal(a, a.bodyMenuOpen, false)
+	writeSignal(a, a.modelMenuOpen, false)
 	a.modelSearch = ""
 	writeSignal(a, a.modelSearchSignal(), "")
-	a.chatStatsOpen = false
-	a.overflowMenuKey = ""
-	a.selectedPrompt = 0
-	a.corpusSelected = ""
+	writeSignal(a, a.chatStatsOpen, false)
+	writeSignal(a, a.overflowMenuKey, "")
+	a.setSelectedPrompt(0)
+	a.setCorpusSelected("")
 	a.corpusList = nil
 	a.corpusFilterValid = false
 	a.corpusFiltered = nil
 	a.tagDrafts = nil
 	a.rangeDrafts = nil
-	a.worldSection = worldSections[0]
-	a.worldCharacter = 0
-	a.worldEvent = 0
-	a.worldWorldbook = 0
+	a.setWorldSection(worldSections[0])
+	a.setWorldCharacter(0)
+	a.setWorldEvent(0)
+	a.setWorldWorldbook(0)
 	a.newCharacterName = ""
 	a.newEventTitle = ""
 	a.newWorldbookTitle = ""
@@ -358,7 +358,7 @@ func (a *App) clearProjectViewCaches() {
 	a.rulesEditing = false
 	a.rulesDraft = ""
 	a.rulesNotice = ""
-	a.rewriteOpen = false
+	writeSignal(a, a.rewriteOpen, false)
 	a.rewriteInstruction = ""
 	a.rewriteResult = ""
 	a.rewriteSelected = ""
@@ -555,6 +555,6 @@ func (a *App) bindShortcuts() {
 }
 
 func (a *App) hasModalOpen() bool {
-	return a.confirmOpen.Peek() || a.fileDialogOpen.Peek() || a.bookInfoOpen.Peek() || a.rewriteOpen ||
+	return a.confirmOpen.Peek() || a.fileDialogOpen.Peek() || a.bookInfoOpen.Peek() || a.rewriteOpen.Peek() ||
 		a.worldGroupOpen.Peek() || a.charLibraryOpen.Peek() || a.sharedSourceOpen.Peek() || a.paletteOpen.Peek()
 }

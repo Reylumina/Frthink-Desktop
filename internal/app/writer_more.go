@@ -20,9 +20,8 @@ func (a *App) writerMorePanel(s *Session, panel ui.Element) {
 					style.Height(ControlHeight),
 					style.FontSize(TypeSmallSize),
 				).OnClick(func() {
-					a.writerMoreOpen = false
+					writeSignal(a, a.writerMoreOpen, false)
 					fn()
-					a.Invalidate()
 				})
 			}
 			item("提示词回看", func() {
@@ -35,6 +34,7 @@ func (a *App) writerMorePanel(s *Session, panel ui.Element) {
 			item(agentLabel, func() {
 				a.agentMode = !a.agentMode
 				a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
+				a.Invalidate()
 			})
 			divider()
 			if s.BodyWindow != nil {
@@ -43,28 +43,32 @@ func (a *App) writerMorePanel(s *Session, panel ui.Element) {
 					style.Height(ControlHeight),
 					style.FontSize(TypeSmallSize),
 				).Disabled(s.BodyWindow.StartPage == 0 || s.bodyExpandRunning).OnClick(func() {
-					a.writerMoreOpen = false
+					writeSignal(a, a.writerMoreOpen, false)
 					s.LoadEarlierPage(a)
-					a.Invalidate()
 				})
 			}
 			if s.Payload.LastBodyAppendUndo != nil {
-				item("撤销插入", func() { s.UndoInsert(a) })
+				item("撤销插入", func() {
+					s.UndoInsert(a)
+					a.Invalidate()
+				})
 			}
 			if s.Payload.LastBodyAppendRedo != nil {
-				item("重做插入", func() { s.RedoInsert(a) })
+				item("重做插入", func() {
+					s.RedoInsert(a)
+					a.Invalidate()
+				})
 			}
 			textAction("清空聊天记录").Style(
 				style.Width(style.Fill),
 				style.Height(ControlHeight),
 				style.FontSize(TypeSmallSize),
 			).Disabled(s.Streaming).OnClick(func() {
-				a.writerMoreOpen = false
+				writeSignal(a, a.writerMoreOpen, false)
 				a.askConfirm("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {
 					s.ClearConversation(a)
 					a.Toast("已清空聊天记录")
 				})
-				a.Invalidate()
 			})
 			item("导出书项目", func() {
 				a.ExportCurrentProject()

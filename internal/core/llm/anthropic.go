@@ -205,8 +205,8 @@ const anthropicAPIVersion = "2026-10-21"
 // anthropicThinkingRejected reports the 400 older or newer Claude models return
 // for a thinking shape they do not support. Callers retry without it.
 func anthropicThinkingRejected(err error) bool {
-	var apiErr *Error
-	if !errors.As(err, &apiErr) || apiErr.Kind != ErrHTTP || apiErr.Status != 400 {
+	apiErr, ok := errors.AsType[*Error](err)
+	if !ok || apiErr.Kind != ErrHTTP || apiErr.Status != 400 {
 		return false
 	}
 	body := strings.ToLower(apiErr.Body)

@@ -110,7 +110,7 @@ func (a *App) worldAreaCard(s *Session, head moduleHead, value *string, height f
 // rather than a clickable Column, so the row takes keyboard focus and Enter selects it
 // as the pointer does; inside MyGo's List a plain Row is only a list item and the arrow
 // keys have no selection to move.
-func worldIndexRow(c *ui.Context, name, detail string, selected bool) ui.Element {
+func worldIndexRow(c *ui.Context, name, detail string, selected func() bool) ui.Element {
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
 		style.Padding(Space2, Space3),
@@ -118,12 +118,13 @@ func worldIndexRow(c *ui.Context, name, detail string, selected bool) ui.Element
 		style.BorderWidth(1),
 		style.BorderColor(style.Transparent),
 		motionPress,
-		deskStyle(c, func(p palette) style.Attr {
+		style.Dynamic(func() style.Attr {
+			p := deskPalette(c.Theme())
 			attrs := style.Of(
 				style.Hover(style.Background(p.Hover)),
 				style.Pressed(style.Background(p.Pressed), style.Scale(0.985)),
 			)
-			if selected {
+			if selected() {
 				return style.Of(
 					attrs,
 					style.Background(p.Accent.Alpha(0.10)),
@@ -135,23 +136,41 @@ func worldIndexRow(c *ui.Context, name, detail string, selected bool) ui.Element
 	}
 	row := clickableBase().Label(name).Style(rowStyle...).FocusRing(false).AccessSelected(selected)
 	row.Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-			if selected {
-				ui.Box().Style(
-					style.Width(3),
-					style.Height(22),
-					style.Radius(RadiusPill),
-					style.Background(deskColor(c, func(p palette) style.Color { return p.Accent })),
-				)
-			}
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space1)).Children(func() {
-				weight := 500
-				if selected {
-					weight = 600
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Align(style.Center),
+			style.Gap(func() float32 {
+				if selected() {
+					return Space2
 				}
+				return 0
+			}),
+		).Children(func() {
+			ui.Box().Style(
+				style.Height(22),
+				style.Radius(RadiusPill),
+				style.Width(func() float32 {
+					if selected() {
+						return 3
+					}
+					return 0
+				}),
+				style.Background(func() style.Color {
+					if selected() {
+						return deskPalette(c.Theme()).Accent
+					}
+					return style.Transparent
+				}),
+			)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space1)).Children(func() {
 				ui.Text(name).Style(
 					style.FontSize(TypeUISize),
-					style.FontWeight(style.Weight(weight)),
+					style.FontWeight(func() style.Weight {
+						if selected() {
+							return style.Weight(600)
+						}
+						return style.Weight(500)
+					}),
 					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
 				)
 				ui.Text(detail).Style(
@@ -186,9 +205,12 @@ func (a *App) worldIndexPane(head moduleHead, query *string, querySig *ui.Signal
 		create()
 		divider()
 		list := func(queryText string) {
-			ui.List(items(queryText), key, func(item int, _ ui.ListRow) {
-				row(item)
-			}).RowLabel(func(item int) string { return label(item) }).Scrollbars(false).Style(style.Padding(Space1, 0, Space2, 0), style.Grow(1), style.MinHeight(0))
+			ui.Dynamic(func() {
+				a.worldIndexSignal().Get()
+				ui.List(items(queryText), key, func(item int, _ ui.ListRow) {
+					row(item)
+				}).RowLabel(func(item int) string { return label(item) }).Scrollbars(false).Style(style.Padding(Space1, 0, Space2, 0), style.Grow(1), style.MinHeight(0))
+			})
 		}
 		if querySig == nil {
 			list("")

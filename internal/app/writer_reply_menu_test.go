@@ -132,9 +132,9 @@ func TestReplyMenuClosesOnOutsidePress(t *testing.T) {
 // state, so returning to it does not show a menu nobody opened.
 func TestResetProjectTransientClearsReplyMenu(t *testing.T) {
 	a := newTestApp(t)
-	a.overflowMenuKey = replyMenuKey("message-1")
+	a.overflowMenuKey.Set(replyMenuKey("message-1"))
 	a.resetProjectTransient(models.Project{ID: "another-book"})
-	if a.overflowMenuKey != "" {
-		t.Fatalf("overflowMenuKey = %q", a.overflowMenuKey)
+	if got := a.overflowMenuKey.Peek(); got != "" {
+		t.Fatalf("overflowMenuKey = %q", got)
 	}
 }

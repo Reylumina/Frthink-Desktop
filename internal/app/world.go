@@ -11,7 +11,47 @@ import (
 	"frthink/internal/core/models"
 )
 
-var worldSections = []string{"概览", "世界书", "人物卡", "事件卡", "模板与规则"}
+type worldSection string
+
+var worldSections = []worldSection{"概览", "世界书", "人物卡", "事件卡", "模板与规则"}
+
+// worldState holds the world book page's section selection, entity drafts,
+// cached filters and background refresh tasks.
+type worldState struct {
+	worldSection       worldSection
+	worldSectionSig    *ui.Signal[worldSection]
+	worldCharacter     int
+	worldCharacterSig  *ui.Signal[int]
+	worldEvent         int
+	worldEventSig      *ui.Signal[int]
+	worldWorldbook     int
+	worldWorldbookSig  *ui.Signal[int]
+	newCharacterName   string
+	newEventTitle      string
+	newWorldbookTitle  string
+	worldCharQuery     string
+	worldCharQuerySig  *ui.Signal[string]
+	worldCharSortByNew bool
+	worldGroupOpen     *ui.Signal[bool]
+	charLibraryOpen    *ui.Signal[bool]
+	worldEventQuery    string
+	worldEventQuerySig *ui.Signal[string]
+	worldBookQuery     string
+	worldBookQuerySig  *ui.Signal[string]
+	worldKeysFor       string
+	worldKeysDraft     string
+	worldFilterKey     worldIndexCacheKey
+	worldFiltered      []int
+	worldFilterValid   bool
+	// worldIndexRev wakes only the left entity index list and heading while an
+	// entity name is typed in the detail column.
+	worldIndexRev         *ui.Signal[uint64]
+	worldTask             bgTask
+	worldRefresh          string
+	worldTaskLabel        string
+	ingestTask            bgTask
+	worldOverviewExpanded bool
+}
 
 // worldPage edits the book's world book: setting, characters, events,
 // worldbook entries and style rules.
@@ -26,9 +66,7 @@ func (a *App) worldPage(id string) {
 		})
 		return
 	}
-	if !validWorldSection(a.worldSection) {
-		a.worldSection = worldSections[0]
-	}
+	secSig := a.worldSectionSignal()
 	narrow := isNarrow() || a.pageWidth() < 760
 	// The whole page inherits paper from the folio sheet, like 创作 and 阅读, so the
 	// three desks read as one product without square corners bleeding over the sheet.
@@ -43,7 +81,9 @@ func (a *App) worldPage(id string) {
 				style.AlignSelf(style.Center),
 				style.Align(style.Stretch),
 			).Children(func() {
-				a.worldSectionBody(s)
+				ui.Dynamic(func() {
+					a.worldSectionBody(s, secSig.Get())
+				})
 			})
 		})
 		if a.worldTask.active() {
@@ -54,19 +94,86 @@ func (a *App) worldPage(id string) {
 
 // validWorldSection keeps a section name that no longer exists, as the corpus
 // tab after its move to settings, from leaving the page on an untabbed default.
-func validWorldSection(section string) bool {
+func validWorldSection(section worldSection) bool {
 	return slices.Contains(worldSections, section)
 }
 
+func (a *App) worldSectionSignal() *ui.Signal[worldSection] {
+	if a.worldSectionSig == nil {
+		a.worldSectionSig = ui.NewSignal(a.worldSection)
+	}
+	return a.worldSectionSig
+}
+
+func (a *App) setWorldSection(section worldSection) {
+	if !validWorldSection(section) {
+		return
+	}
+	a.worldSection = section
+	if a.worldSectionSig == nil {
+		a.worldSectionSig = ui.NewSignal(section)
+	} else if a.worldSectionSig.Peek() != section {
+		a.worldSectionSig.Set(section)
+	}
+}
+
+func (a *App) worldCharacterSignal() *ui.Signal[int] {
+	if a.worldCharacterSig == nil || a.worldCharacterSig.Peek() != a.worldCharacter {
+		a.worldCharacterSig = ui.NewSignal(a.worldCharacter)
+	}
+	return a.worldCharacterSig
+}
+
+func (a *App) setWorldCharacter(index int) {
+	a.worldCharacter = index
+	if a.worldCharacterSig == nil {
+		a.worldCharacterSig = ui.NewSignal(index)
+	} else if a.worldCharacterSig.Peek() != index {
+		a.worldCharacterSig.Set(index)
+	}
+}
+
+func (a *App) worldEventSignal() *ui.Signal[int] {
+	if a.worldEventSig == nil || a.worldEventSig.Peek() != a.worldEvent {
+		a.worldEventSig = ui.NewSignal(a.worldEvent)
+	}
+	return a.worldEventSig
+}
+
+func (a *App) setWorldEvent(index int) {
+	a.worldEvent = index
+	if a.worldEventSig == nil {
+		a.worldEventSig = ui.NewSignal(index)
+	} else if a.worldEventSig.Peek() != index {
+		a.worldEventSig.Set(index)
+	}
+}
+
+func (a *App) worldWorldbookSignal() *ui.Signal[int] {
+	if a.worldWorldbookSig == nil || a.worldWorldbookSig.Peek() != a.worldWorldbook {
+		a.worldWorldbookSig = ui.NewSignal(a.worldWorldbook)
+	}
+	return a.worldWorldbookSig
+}
+
+func (a *App) setWorldWorldbook(index int) {
+	a.worldWorldbook = index
+	if a.worldWorldbookSig == nil {
+		a.worldWorldbookSig = ui.NewSignal(index)
+	} else if a.worldWorldbookSig.Peek() != index {
+		a.worldWorldbookSig.Set(index)
+	}
+}
+
 // worldSectionBody renders the section the tabs chose with a keyed spring swap.
-func (a *App) worldSectionBody(s *Session) {
-	ui.Column().Key("world-tab:"+a.worldSection).Style(
+func (a *App) worldSectionBody(s *Session, section worldSection) {
+	ui.Column().Key("world-tab:"+string(section)).Style(
 		style.Grow(1),
 		style.Height(style.Fill),
 		style.MinHeight(0),
 		motionTabSwap,
 	).Children(func() {
-		switch a.worldSection {
+		switch section {
 		case "人物卡":
 			a.worldCharacters(s)
 		case "事件卡":
@@ -174,6 +281,8 @@ func (a *App) worldTabs(narrow bool) {
 	if narrow {
 		size = TypeSmallSize
 	}
+	secSig := a.worldSectionSignal()
+	sel := ui.NewSelector(secSig)
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Gap(Space5),
@@ -181,14 +290,11 @@ func (a *App) worldTabs(narrow bool) {
 		style.Wrap(true),
 	).Children(func() {
 		for _, section := range worldSections {
-			active := section == a.worldSection
-			tab := underlineTab(section, active, size, ControlHeight, Space1)
+			tab := underlineTabReactive(string(section), func() bool {
+				return sel.Is(section)
+			}, size, ControlHeight, Space1)
 			tab.OnClick(func() {
-				if active {
-					return
-				}
-				a.worldSection = section
-				a.Invalidate()
+				a.setWorldSection(section)
 			})
 		}
 	})

@@ -119,38 +119,47 @@ func (a *App) readerToolbar(s *Session, top int, id string) {
 				})
 			}
 			if !s.ReaderTranslationMode {
+				searchOpen := s.readerShowSearchSignal()
 				searchBtn := headerIconButton(iconSearch, "搜索正文")
-				if s.ReaderShowSearch || s.ReaderQuery != "" {
-					searchBtn.Style(style.Background(deskColor(c, func(p palette) style.Color { return p.Selected })))
-				}
+				searchBtn.Style(deskStyle(c, func(p palette) style.Attr {
+					if searchOpen.Get() || s.ReaderQuery != "" {
+						return style.Background(p.Selected)
+					}
+					return style.Attr{}
+				}))
 				searchBtn.OnClick(func() {
-					s.ReaderShowSearch = !s.ReaderShowSearch
-					a.Invalidate()
+					writeSignal(a, searchOpen, !searchOpen.Peek())
 				})
-				kit.PopoverBase(searchBtn, &s.ReaderShowSearch, func(panel ui.Element) {
+				kit.PopoverBase(searchBtn, searchOpen, func(panel ui.Element) {
 					a.readerSearchPopover(s, panel)
 				})
 			}
+			displayOpen := s.readerShowDisplaySignal()
 			displayBtn := headerIconButton(iconSliders, "阅读显示")
-			if s.ReaderShowDisplay {
-				displayBtn.Style(style.Background(deskColor(c, func(p palette) style.Color { return p.Selected })))
-			}
+			displayBtn.Style(deskStyle(c, func(p palette) style.Attr {
+				if displayOpen.Get() {
+					return style.Background(p.Selected)
+				}
+				return style.Attr{}
+			}))
 			displayBtn.OnClick(func() {
-				s.ReaderShowDisplay = !s.ReaderShowDisplay
-				a.Invalidate()
+				writeSignal(a, displayOpen, !displayOpen.Peek())
 			})
-			kit.PopoverBase(displayBtn, &s.ReaderShowDisplay, func(panel ui.Element) {
+			kit.PopoverBase(displayBtn, displayOpen, func(panel ui.Element) {
 				a.readerDisplayPopover(s, panel)
 			})
+			moreOpen := s.readerShowMoreSignal()
 			moreBtn := headerIconButton(iconMore, "更多阅读操作")
-			if s.ReaderShowMore {
-				moreBtn.Style(style.Background(deskColor(c, func(p palette) style.Color { return p.Selected })))
-			}
+			moreBtn.Style(deskStyle(c, func(p palette) style.Attr {
+				if moreOpen.Get() {
+					return style.Background(p.Selected)
+				}
+				return style.Attr{}
+			}))
 			moreBtn.OnClick(func() {
-				s.ReaderShowMore = !s.ReaderShowMore
-				a.Invalidate()
+				writeSignal(a, moreOpen, !moreOpen.Peek())
 			})
-			kit.PopoverBase(moreBtn, &s.ReaderShowMore, func(panel ui.Element) {
+			kit.PopoverBase(moreBtn, moreOpen, func(panel ui.Element) {
 				a.readerMorePanel(s, panel)
 			})
 			quietButton("翻译").OnClick(func() {
@@ -186,7 +195,7 @@ func (a *App) readerMorePanel(s *Session, panel ui.Element) {
 					style.Height(28),
 					style.FontSize(TypeSmallSize),
 				).OnClick(func() {
-					s.ReaderShowMore = false
+					writeSignal(a, s.readerShowMoreSignal(), false)
 					fn()
 					a.Invalidate()
 				})
@@ -200,7 +209,7 @@ func (a *App) readerMorePanel(s *Session, panel ui.Element) {
 					style.FontSize(TypeSmallSize),
 					style.Justify(style.Start),
 				).OnClick(func() {
-					s.ReaderShowMore = false
+					writeSignal(a, s.readerShowMoreSignal(), false)
 					s.ClearReaderBookmark(a)
 					a.Invalidate()
 				})
@@ -361,6 +370,7 @@ func (a *App) readerDisplayPopover(s *Session, panel ui.Element) {
 			a.settings.ReaderDisplayLineHeight = lh
 			a.settings.ReaderDisplayParagraphGap = gap
 			a.scheduleSettingsSave()
+			s.bumpReaderBody()
 		})
 		divider()
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {

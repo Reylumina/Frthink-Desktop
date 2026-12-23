@@ -263,14 +263,14 @@ func TestReaderMorePanelCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.session.ReaderShowMore || !tt.HasText("在此处加书签") || !tt.HasText("导出正文") {
+	if !a.session.readerShowMoreSignal().Peek() || !tt.HasText("在此处加书签") || !tt.HasText("导出正文") {
 		t.Fatalf("readerMorePanel did not open: %q", tt.Texts())
 	}
 	if err := tt.Click("在此处加书签"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.session.ReaderShowMore {
+	if a.session.readerShowMoreSignal().Peek() {
 		t.Fatal("readerMorePanel stayed open after clicking action")
 	}
 }

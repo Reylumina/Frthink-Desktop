@@ -16,28 +16,63 @@ func (a *App) activeAgentProfile() models.AgentProfile {
 	if len(a.settings.Agents) == 0 {
 		a.settings.Agents = models.DefaultAgentProfiles()
 	}
-	for _, ag := range a.settings.Agents {
-		if ag.ID == a.activeAgentID {
-			return ag
-		}
+	if ag := a.agentProfileByID(a.activeAgentID); ag != nil {
+		return *ag
 	}
 	return a.settings.Agents[0]
+}
+
+func (a *App) agentProfileByID(id string) *models.AgentProfile {
+	for i := range a.settings.Agents {
+		if a.settings.Agents[i].ID == id {
+			return &a.settings.Agents[i]
+		}
+	}
+	return nil
+}
+
+func (a *App) activeAgentSignal() *ui.Signal[string] {
+	id := a.activeAgentID
+	if a.agentProfileByID(id) == nil && len(a.settings.Agents) > 0 {
+		id = a.settings.Agents[0].ID
+		a.activeAgentID = id
+	}
+	if a.activeAgentSig == nil || a.activeAgentSig.Peek() != id {
+		a.activeAgentSig = ui.NewSignal(id)
+	}
+	return a.activeAgentSig
+}
+
+func (a *App) setActiveAgent(id string) {
+	a.activeAgentID = id
+	if a.activeAgentSig == nil {
+		a.activeAgentSig = ui.NewSignal(id)
+	} else if a.activeAgentSig.Peek() != id {
+		a.activeAgentSig.Set(id)
+	}
 }
 
 func (a *App) agentSettingsCard() {
 	if len(a.settings.Agents) == 0 {
 		a.settings.Agents = models.DefaultAgentProfiles()
 	}
-	active := a.activeAgentProfile()
+	agentSig := a.activeAgentSignal()
 
 	moduleCard(moduleHead{
 		Title: "写作 Agent 与技能",
 	}, func() {
 		a.agentModeSettings()
 		divider()
-		active = a.agentProfileEditor(active)
-		divider()
-		a.skillProfilesEditor(active.ID)
+		a.agentProfileSelector(agentSig)
+		ui.Dynamic(func() {
+			agentID := agentSig.Get()
+			if a.agentProfileByID(agentID) == nil {
+				agentID = a.settings.Agents[0].ID
+			}
+			a.agentProfileFields(agentID)
+			divider()
+			a.skillProfilesEditor(agentID)
+		})
 	})
 }
 

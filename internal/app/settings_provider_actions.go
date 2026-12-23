@@ -31,6 +31,7 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 	}
 	a.chatModelBusy[provider.ID] = true
 	a.chatModelErr[provider.ID] = ""
+	a.bumpProviderRev()
 	snapshot := *provider
 	go func() {
 		ctx, cancel := a.networkContext(30 * time.Second)
@@ -59,7 +60,7 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 				a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
 				a.ensureReasoningCaps(&snapshot)
 			}
-			a.Invalidate()
+			a.bumpProviderRev()
 		})
 	}()
 }
@@ -86,7 +87,6 @@ func (a *App) TestProvider(provider *models.ProviderSetting) {
 			} else {
 				a.Toast(fmt.Sprintf("%s 连接成功 · %d ms", snapshot.DisplayTitle(), elapsed))
 			}
-			a.Invalidate()
 		})
 	}()
 }
@@ -98,6 +98,7 @@ func (a *App) selectProvider(index int) {
 	a.settingsProvider = index
 	a.apiKeyDraft = a.providerAPIKey(&a.settings.Providers[index])
 	a.settingsStatus = ""
+	a.bumpProviderRev()
 }
 
 // isLockedProvider reports whether id is one of the initial five built-in
@@ -165,7 +166,7 @@ func (a *App) deleteProvider(id string) {
 	a.ensureAPIKeyDraft()
 	a.settingsStatus = "已删除服务商"
 	a.scheduleSettingsSave()
-	a.Invalidate()
+	a.bumpProviderRev()
 }
 
 // addProviderKind appends a service of the chosen kind and selects it, so the author lands
@@ -189,6 +190,7 @@ func (a *App) addProviderKind(label string) {
 	a.apiKeyDraft = ""
 	a.settingsStatus = ""
 	a.scheduleSettingsSave()
+	a.bumpProviderRev()
 }
 
 // invalidateProviderModels clears cached model lists and fetch errors for a

@@ -396,7 +396,7 @@ func (a *App) userMessageRow(s *Session, message *models.ChatMessage) ui.Element
 				return
 			}
 			ui.Show(func() bool {
-				return hovered.Get() || row.FocusWithin() || a.overflowMenuKey == "msg:"+message.ID
+				return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == "msg:"+message.ID
 			}, func() {
 				a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
 			})

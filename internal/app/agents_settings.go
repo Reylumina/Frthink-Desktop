@@ -28,31 +28,22 @@ func (a *App) agentModeSettings() {
 	})
 }
 
-func (a *App) agentProfileEditor(active models.AgentProfile) models.AgentProfile {
-	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-		a.agentProfileSelector(&active)
-		a.agentProfileFields(active.ID)
-	})
-	return active
-}
-
-func (a *App) agentProfileSelector(active *models.AgentProfile) {
-	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
-		agentLabels := make([]string, len(a.settings.Agents))
-		currentAgentLabel := active.Name
-		for i, ag := range a.settings.Agents {
-			agentLabels[i] = ag.Name
-		}
-		selectedAgent := currentAgentLabel
-		ui.Column().Style(style.Width(200)).Children(func() {
-			settingSelect(&selectedAgent, agentLabels)
-		})
+func (a *App) agentProfileSelector(agentSig *ui.Signal[string]) {
+	sel := ui.NewSelector(agentSig)
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(Space4),
+		style.Wrap(true),
+	).Children(func() {
 		for _, ag := range a.settings.Agents {
-			if ag.Name == selectedAgent && ag.ID != active.ID {
-				a.activeAgentID = ag.ID
-				*active = ag
-				break
-			}
+			agent := ag
+			tab := underlineTabReactive(agent.Name, func() bool {
+				return sel.Is(agent.ID)
+			}, TypeUISize, ControlHeightSmall, Space1)
+			tab.OnClick(func() {
+				a.setActiveAgent(agent.ID)
+			})
 		}
 		ui.Spacer().Style(style.Grow(1))
 		textAction("新增 Agent").OnClick(func() {
@@ -60,7 +51,7 @@ func (a *App) agentProfileSelector(active *models.AgentProfile) {
 		})
 		if len(a.settings.Agents) > 1 {
 			textAction("删除").OnClick(func() {
-				a.deleteAgentProfile(active.ID)
+				a.deleteAgentProfile(a.activeAgentID)
 			})
 		}
 	})
@@ -76,7 +67,7 @@ func (a *App) addAgentProfile() {
 		Enabled:      true,
 	}
 	a.settings.Agents = append(a.settings.Agents, newAg)
-	a.activeAgentID = newAg.ID
+	a.setActiveAgent(newAg.ID)
 	a.scheduleSettingsSave()
 	a.Invalidate()
 }
@@ -85,7 +76,9 @@ func (a *App) deleteAgentProfile(agentID string) {
 	for idx, ag := range a.settings.Agents {
 		if ag.ID == agentID {
 			a.settings.Agents = append(a.settings.Agents[:idx], a.settings.Agents[idx+1:]...)
-			a.activeAgentID = a.settings.Agents[0].ID
+			if len(a.settings.Agents) > 0 {
+				a.setActiveAgent(a.settings.Agents[0].ID)
+			}
 			a.scheduleSettingsSave()
 			a.Invalidate()
 			break

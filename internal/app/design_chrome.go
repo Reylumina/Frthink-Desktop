@@ -123,10 +123,11 @@ func cardMaterial() ui.Element {
 // moduleHead is a card's header: a title, the hint under it, an optional state
 // pill beside the title and the actions at the end of its row.
 type moduleHead struct {
-	Title   string
-	Hint    string
-	State   string
-	Actions func()
+	Title      string
+	TitleValue func() string
+	Hint       string
+	State      string
+	Actions    func()
 }
 
 func moduleCard(head moduleHead, body func()) {
@@ -149,9 +150,15 @@ func modulePane(head moduleHead, body func()) ui.Element {
 // card drawn without a body still shares the same header rhythm.
 func cardHead(head moduleHead) {
 	c := ui.Current()
-	if head.Title != "" {
+	if head.Title != "" || head.TitleValue != nil {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).Children(func() {
-			ui.Text(head.Title).Style(
+			var title ui.Element
+			if head.TitleValue != nil {
+				title = ui.Text(head.TitleValue)
+			} else {
+				title = ui.Text(head.Title)
+			}
+			title.Style(
 				style.FontSize(TypeHeadingSize),
 				style.FontWeight(600),
 				style.LetterSpacing(-0.2),

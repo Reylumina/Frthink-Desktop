@@ -11,7 +11,7 @@ package filedialog
 import (
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -121,11 +121,14 @@ func (d *Dialog) Reload() {
 		}
 		d.entries = append(d.entries, entry{name: name, dir: isDir})
 	}
-	sort.Slice(d.entries, func(i, j int) bool {
-		if d.entries[i].dir != d.entries[j].dir {
-			return d.entries[i].dir
+	slices.SortFunc(d.entries, func(left, right entry) int {
+		if left.dir != right.dir {
+			if left.dir {
+				return -1
+			}
+			return 1
 		}
-		return strings.ToLower(d.entries[i].name) < strings.ToLower(d.entries[j].name)
+		return strings.Compare(strings.ToLower(left.name), strings.ToLower(right.name))
 	})
 }
 

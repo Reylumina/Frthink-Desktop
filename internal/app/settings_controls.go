@@ -16,31 +16,34 @@ import (
 // typographySliders draws the shared font-size, line-height and paragraph-gap
 // controls used by both the appearance settings and the reader display popover.
 func typographySliders(sizeLabel, lineLabel, gapLabel string, size, lineHeight, gap *float64, onChange func()) {
-	vSize := *size
-	settingSlider(sizeLabel, fmt.Sprintf("%.0f pt", vSize), func() {
-		value := vSize
-		notchSlider(&value, models.MinBodyFontSize, models.MaxBodyFontSize, 1, func() {
-			if value != *size {
+	sizeSig := ui.NewSignal(*size)
+	settingSliderDynamic(sizeLabel, func() string {
+		return fmt.Sprintf("%.0f pt", sizeSig.Get())
+	}, func() {
+		notchSliderSignal(sizeSig, models.MinBodyFontSize, models.MaxBodyFontSize, 1, func() {
+			if value := sizeSig.Peek(); value != *size {
 				*size = value
 				onChange()
 			}
 		})
 	}).Style(style.Width(style.Fill))
-	vLine := *lineHeight
-	settingSlider(lineLabel, fmt.Sprintf("%.1f 倍", vLine), func() {
-		value := vLine
-		notchSlider(&value, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1, func() {
-			if value != *lineHeight {
+	lineSig := ui.NewSignal(*lineHeight)
+	settingSliderDynamic(lineLabel, func() string {
+		return fmt.Sprintf("%.1f 倍", lineSig.Get())
+	}, func() {
+		notchSliderSignal(lineSig, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1, func() {
+			if value := lineSig.Peek(); value != *lineHeight {
 				*lineHeight = value
 				onChange()
 			}
 		})
 	}).Style(style.Width(style.Fill))
-	vGap := *gap
-	settingSlider(gapLabel, fmt.Sprintf("%.0f pt", vGap), func() {
-		value := vGap
-		notchSlider(&value, 0, 24, 2, func() {
-			if value != *gap {
+	gapSig := ui.NewSignal(*gap)
+	settingSliderDynamic(gapLabel, func() string {
+		return fmt.Sprintf("%.0f pt", gapSig.Get())
+	}, func() {
+		notchSliderSignal(gapSig, 0, 24, 2, func() {
+			if value := gapSig.Peek(); value != *gap {
 				*gap = value
 				onChange()
 			}
@@ -74,7 +77,9 @@ func settingSelect(selected *string, options []string, onChange ...func()) {
 	selectField(selected, options, func(option string) string { return option }, 0, ControlHeightComfort, onChange...)
 }
 
-func settingSlider(label, value string, control func()) ui.Element {
+// settingSliderDynamic binds the trailing readout to a reactive value so a
+// slider drag updates its label without rebuilding the control.
+func settingSliderDynamic(label string, value func() string, control func()) ui.Element {
 	c := ui.Current()
 	return ui.Column().Style(style.Gap(Space1)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
@@ -95,12 +100,11 @@ func settingSlider(label, value string, control func()) ui.Element {
 	})
 }
 
-// notchSlider is the native SliderBase drawn as a hairline rail: a 2 pt track,
-// a 2 pt accent fill, faint snap marks and a 14 pt thumb with a 10 pt paper
-// center. SliderBase keeps drag, keyboard stepping, snapping and accessibility
-// behavior native.
-func notchSlider(value *float64, lo, hi, step float64, onChange ...func()) {
-	kit.Slider(value, kit.SliderOptions{
+// notchSliderSignal is the native SliderBase drawn as a hairline rail, editing
+// a caller-owned signal so reactive readouts follow the same value the slider
+// moves.
+func notchSliderSignal(sig *ui.Signal[float64], lo, hi, step float64, onChange ...func()) {
+	kit.SliderSignal(sig, kit.SliderOptions{
 		Lo: lo, Hi: hi, Step: step, Height: 36, TrackHeight: 2, Ticks: true,
 	}, onChange...)
 }

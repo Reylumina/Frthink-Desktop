@@ -1,8 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 
 	"frthink/internal/core/models"
@@ -46,11 +47,11 @@ func (a *App) Branches(project models.Project) []models.Project {
 			out = append(out, candidate)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].BranchOrder == out[j].BranchOrder {
-			return out[i].UpdatedAt.Before(out[j].UpdatedAt.Time)
+	slices.SortFunc(out, func(left, right models.Project) int {
+		if c := cmp.Compare(left.BranchOrder, right.BranchOrder); c != 0 {
+			return c
 		}
-		return out[i].BranchOrder < out[j].BranchOrder
+		return left.UpdatedAt.Compare(right.UpdatedAt.Time)
 	})
 	return out
 }

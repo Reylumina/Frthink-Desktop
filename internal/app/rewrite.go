@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
@@ -19,6 +20,26 @@ const (
 	rewriteBefore    = 500
 	rewriteAfter     = 300
 )
+
+// rewriteState holds the inline rewrite popover's selection, stream buffer and
+// background task.
+type rewriteState struct {
+	rewriteOpen        *ui.Signal[bool]
+	rewriteInstruction string
+	rewriteResult      string
+	rewriteSelected    string
+	rewriteBefore      string
+	rewriteAfter       string
+	rewriteStartByte   int
+	rewriteEndByte     int
+	rewriteVersion     uint64
+	rewriteVersionSet  bool
+	rewriteError       string
+	rewriteTask        bgTask
+	rewriteStreamMu    sync.Mutex
+	rewriteStreamBuf   []byte
+	rewriteStreamSched bool
+}
 
 func headRunes(text string, limit int) string {
 	if limit <= 0 {
@@ -60,7 +81,7 @@ func (a *App) beginRewrite(s *Session) {
 	a.rewriteInstruction = ""
 	a.rewriteResult = ""
 	a.rewriteError = ""
-	a.rewriteOpen = true
+	writeSignal(a, a.rewriteOpen, true)
 	a.rewriteVersion = version
 	a.rewriteVersionSet = true
 }
@@ -126,12 +147,14 @@ func (a *App) appendRewritePrompt(text string) {
 	current := strings.TrimSpace(a.rewriteInstruction)
 	if current == "" {
 		a.rewriteInstruction = text
+		a.Invalidate()
 		return
 	}
 	if strings.Contains(current, text) {
 		return
 	}
 	a.rewriteInstruction = current + "\n" + text
+	a.Invalidate()
 }
 
 func (a *App) startRewrite(s *Session) {
@@ -159,6 +182,7 @@ func (a *App) startRewrite(s *Session) {
 	a.rewriteResult = ""
 	a.clearRewriteStream()
 	ctx, run, cancel := a.rewriteTask.start(a.lifecycleContext())
+	a.Invalidate()
 
 	client := a.newProviderClient(provider, key)
 
@@ -276,29 +300,33 @@ func (a *App) applyRewrite(s *Session) {
 	result := strings.TrimSpace(a.rewriteResult)
 	if result == "" {
 		a.rewriteError = "改写结果为空"
+		a.Invalidate()
 		return
 	}
 	body := s.Editor.String()
 	if !a.rewriteVersionSet || a.rewriteVersion != s.Editor.Version() {
 		a.rewriteVersionSet = false
 		a.rewriteError = "正文已修改，选区已失效，请重新选择后再改写"
+		a.Invalidate()
 		return
 	}
 	start, end := a.rewriteStartByte, a.rewriteEndByte
 	if start < 0 || end > len(body) || start >= end ||
 		!utf8.ValidString(body[start:end]) || body[start:end] != a.rewriteSelected {
 		a.rewriteError = "选区已变化，请重新选择后再改写"
+		a.Invalidate()
 		return
 	}
 	s.Editor.Edit(editorEdit(start, end, result))
 	after := start + len(result)
 	s.EditorState.SetSelections(editorSelection(after))
 	s.scheduleSave(a)
-	a.rewriteOpen = false
+	writeSignal(a, a.rewriteOpen, false)
 	a.rewriteResult = ""
 	a.rewriteSelected = ""
 	a.rewriteVersionSet = false
 	a.Toast("已替换选区")
+	a.Invalidate()
 }
 
 func (a *App) rewritePanel(s *Session, panel ui.Element) {
@@ -309,8 +337,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 				ui.Text("改写选中正文").Style(style.FontSize(TypeUISize), style.FontWeight(600), style.Grow(1))
 				textAction("收起").OnClick(func() {
-					a.rewriteOpen = false
-					a.Invalidate()
+					writeSignal(a, a.rewriteOpen, false)
 				})
 			})
 			ui.Text(a.rewriteSelected).Style(
@@ -366,6 +393,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				case a.rewriteTask.active():
 					textAction("停止").OnClick(func() {
 						a.stopRewrite()
+						a.Invalidate()
 					})
 				case a.rewriteResult == "":
 					primaryButton("开始改写").OnClick(func() {
@@ -382,8 +410,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				ui.Spacer().Style(style.Grow(1))
 				textAction("取消").OnClick(func() {
 					a.stopRewrite()
-					a.rewriteOpen = false
-					a.Invalidate()
+					writeSignal(a, a.rewriteOpen, false)
 				})
 			})
 		})

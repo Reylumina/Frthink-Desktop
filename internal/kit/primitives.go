@@ -268,11 +268,9 @@ func CardMaterial() ui.Element {
 	)
 }
 
-// PopoverBase shows fn's panel anchored to anchor while *open is true.
-func PopoverBase(anchor ui.Element, open *bool, fn func(panel ui.Element), place ...ui.Placement) {
-	sig := ui.NewSignal(*open)
-	ui.Watch(sig.Get, func(v, _ bool) { *open = v })
-	ui.PopoverBase(anchor, sig, fn, place...)
+// PopoverBase shows fn's panel anchored to anchor while open is true.
+func PopoverBase(anchor ui.Element, open *ui.Signal[bool], fn func(panel ui.Element), place ...ui.Placement) {
+	ui.PopoverBase(anchor, open, fn, place...)
 }
 
 // Dialog shows body in a centered dialog over a dimmed window while open is

@@ -7,6 +7,15 @@ import (
 	"frthink/internal/kit"
 )
 
+// confirmState holds the in-window confirmation dialog's message and action.
+type confirmState struct {
+	confirmOpen        *ui.Signal[bool]
+	confirmTitle       string
+	confirmMessage     string
+	confirmDestructive bool
+	confirmAccept      func()
+}
+
 // askConfirm opens an in-window confirmation instead of the platform message
 // box, so destructive actions keep the app's type and spacing.
 func (a *App) askConfirm(title, message string, destructive bool, accept func()) {

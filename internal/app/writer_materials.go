@@ -23,8 +23,7 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 				ui.Text("写作资料").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
 				textAction("收起").OnClick(func() {
-					a.writerMaterialsOpen = false
-					a.Invalidate()
+					writeSignal(a, a.writerMaterialsOpen, false)
 				})
 			})
 
@@ -61,7 +60,7 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 				snapLabel = fmt.Sprintf("%d 条记录", n)
 			}
 			materialLink("提示词回看", snapLabel, func() {
-				a.writerMaterialsOpen = false
+				writeSignal(a, a.writerMaterialsOpen, false)
 				a.pushPage("/prompts/" + session.Project.ID)
 			})
 		})

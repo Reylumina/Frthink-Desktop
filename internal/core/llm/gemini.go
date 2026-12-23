@@ -422,8 +422,7 @@ func (c *Gemini) runStream(ctx context.Context, request Request, events chan<- E
 	}
 	resp, err := c.openStream(ctx, req.Model, body, req.AttemptID)
 	if err != nil && cacheName != "" {
-		var apiErr *Error
-		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && (apiErr.Status == 400 || apiErr.Status == 403 || apiErr.Status == 404) {
+		if apiErr, ok := errors.AsType[*Error](err); ok && apiErr.Kind == ErrHTTP && (apiErr.Status == 400 || apiErr.Status == 403 || apiErr.Status == 404) {
 			invalidateGeminiCache(cacheKey)
 			if fallbackBody, bodyErr := c.requestBody(req, ""); bodyErr == nil {
 				resp, err = c.openStream(ctx, req.Model, fallbackBody, req.AttemptID)

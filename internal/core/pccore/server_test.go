@@ -217,17 +217,15 @@ func TestConcurrentJobIdempotencyAndConflictIsolation(t *testing.T) {
 	codes := make([]int, 8)
 	ids := make([]string, 8)
 	for i := range 8 {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
+		wg.Go(func() {
 			b, _ := json.Marshal(models.CreateJobRequest{SourceID: src.ID, IdempotencyKey: "idem-1"})
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/distillation/jobs", bytes.NewReader(b)))
-			codes[idx] = rec.Code
+			codes[i] = rec.Code
 			var j models.DistillationJob
 			_ = json.Unmarshal(rec.Body.Bytes(), &j)
-			ids[idx] = j.ID
-		}(i)
+			ids[i] = j.ID
+		})
 	}
 	wg.Wait()
 	for i := 1; i < len(ids); i++ {

@@ -20,8 +20,7 @@ func (c *Gemini) send(ctx context.Context, request Request) (*geminiResponse, st
 	cacheKey, cacheName := c.resolveExplicitCacheName(ctx, req)
 	resp, raw, err := c.sendOnce(ctx, req, cacheName)
 	if err != nil && cacheName != "" {
-		var apiErr *Error
-		if errors.As(err, &apiErr) && apiErr.Kind == ErrHTTP && (apiErr.Status == 400 || apiErr.Status == 403 || apiErr.Status == 404) {
+		if apiErr, ok := errors.AsType[*Error](err); ok && apiErr.Kind == ErrHTTP && (apiErr.Status == 400 || apiErr.Status == 403 || apiErr.Status == 404) {
 			invalidateGeminiCache(cacheKey)
 			return c.sendOnce(ctx, req, "")
 		}

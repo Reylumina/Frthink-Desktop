@@ -12,6 +12,33 @@ import (
 	"frthink/internal/kit"
 )
 
+// shelfState holds the shelf's project list, cached filters, cover cache and
+// scroll position.
+type shelfState struct {
+	projects         []models.Project
+	branchCounts     map[string]int
+	projectHues      map[string]float64
+	newTitle         string
+	showTrash        bool
+	projectsRev      uint64
+	shelfVisibleKey  shelfVisibleKey
+	shelfVisible     []models.Project
+	shelfVisibleOK   bool
+	shelfFilterKey   shelfFilterKey
+	shelfFiltered    []models.Project
+	shelfFilterOK    bool
+	sidebarListKey   shelfSidebarKey
+	sidebarList      []models.Project
+	sidebarListOK    bool
+	coverCache       map[string]coverCacheEntry
+	coverOrder       []string
+	coverBytes       int
+	coverSeq         uint64
+	librarySearch    string
+	librarySearchSig *ui.Signal[string]
+	shelfScroll      *ui.ScrollState
+}
+
 // library is the shelf dashboard: the page title, one quiet summary line and a
 // grid of covers. The same grid switches to the trash.
 func (a *App) library() {

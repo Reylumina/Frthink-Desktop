@@ -58,7 +58,7 @@ func TestRewriteSelectionSnapsToUTF8Boundaries(t *testing.T) {
 
 	a.beginRewrite(s)
 
-	if !a.rewriteOpen {
+	if !a.rewriteOpen.Peek() {
 		t.Fatalf("rewrite did not open: %#v", a.toasts)
 	}
 	if a.rewriteSelected != "🙂" {

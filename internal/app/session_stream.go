@@ -31,6 +31,8 @@ func (s *Session) appendContent(messageID, text string) {
 	if s.streamContentSet && (s.streamContentMsg != messageID || s.streamContentVar != variant) {
 		s.flushStreamBuffers()
 	}
+	s.ensureStreamEstimate(message, messageID, variant)
+	s.streamEstBodyTokens += llm.Estimate(text)
 	s.streamContentMsg = messageID
 	s.streamContentVar = variant
 	s.streamContentSet = true
@@ -55,6 +57,8 @@ func (s *Session) appendReasoning(messageID, text string) {
 	if s.streamReasonSet && (s.streamReasonMsg != messageID || s.streamReasonVar != variant) {
 		s.flushStreamBuffers()
 	}
+	s.ensureStreamEstimate(message, messageID, variant)
+	s.streamEstReasonTokens += llm.Estimate(text)
 	s.streamReasonMsg = messageID
 	s.streamReasonVar = variant
 	s.streamReasonSet = true
@@ -92,6 +96,34 @@ func (s *Session) dropStreamBuffers() {
 	s.flushStreamBuffers()
 	s.streamContentBuf = nil
 	s.streamReasonBuf = nil
+	s.resetStreamTokenEstimate()
+}
+
+// resetStreamTokenEstimate clears the live estimate so the next streaming
+// message starts from its own text.
+func (s *Session) resetStreamTokenEstimate() {
+	s.streamEstMsgID = ""
+	s.streamEstVar = 0
+	s.streamEstBodyTokens = 0
+	s.streamEstReasonTokens = 0
+}
+
+// ensureStreamEstimate starts a fresh incremental estimate when the streaming
+// target changes, seeding it once from any text the target already holds.
+func (s *Session) ensureStreamEstimate(message *models.ChatMessage, messageID string, variant int) {
+	if s.streamEstMsgID == messageID && s.streamEstVar == variant {
+		return
+	}
+	s.streamEstMsgID = messageID
+	s.streamEstVar = variant
+	s.streamEstBodyTokens = 0
+	s.streamEstReasonTokens = 0
+	if content := message.Content(); content != "" {
+		s.streamEstBodyTokens = llm.Estimate(content)
+	}
+	if reasoning := message.Reasoning(); reasoning != "" {
+		s.streamEstReasonTokens = llm.Estimate(reasoning)
+	}
 }
 
 // generationCheckpointInterval is how often a running generation is written to

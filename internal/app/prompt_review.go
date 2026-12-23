@@ -25,6 +25,16 @@ func (a *App) promptReviewPage(id string) {
 	}
 	snapshots := s.Payload.RequestSnapshots
 	a.clampPromptIndex(len(snapshots))
+	selSig := a.selectedPromptSignal()
+	detail := func(narrow bool) {
+		ui.Dynamic(func() {
+			index := selSig.Get()
+			if index < 0 || index >= len(snapshots) {
+				index = 0
+			}
+			a.promptDetail(snapshots[index], narrow)
+		})
+	}
 
 	ui.Column().Style(fillAreaStyle).Children(func() {
 		// The masthead sits on the paper and in the content band, like every other desk
@@ -87,15 +97,15 @@ func (a *App) promptReviewPage(id string) {
 		)
 		if isNarrow() {
 			band.Children(func() {
-				a.promptList(snapshots, true)
-				a.promptDetail(snapshots[a.selectedPrompt], true)
+				a.promptList(snapshots, true, selSig)
+				detail(true)
 			})
 			return
 		}
 		band.Children(func() {
 			ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
-				a.promptList(snapshots, false)
-				a.promptDetail(snapshots[a.selectedPrompt], false)
+				a.promptList(snapshots, false, selSig)
+				detail(false)
 			})
 		})
 	})
@@ -103,15 +113,32 @@ func (a *App) promptReviewPage(id string) {
 
 func (a *App) clampPromptIndex(length int) {
 	if a.selectedPrompt < 0 || a.selectedPrompt >= length {
-		a.selectedPrompt = 0
+		a.setSelectedPrompt(0)
+	}
+}
+
+func (a *App) selectedPromptSignal() *ui.Signal[int] {
+	if a.selectedPromptSig == nil || a.selectedPromptSig.Peek() != a.selectedPrompt {
+		a.selectedPromptSig = ui.NewSignal(a.selectedPrompt)
+	}
+	return a.selectedPromptSig
+}
+
+func (a *App) setSelectedPrompt(index int) {
+	a.selectedPrompt = index
+	if a.selectedPromptSig == nil {
+		a.selectedPromptSig = ui.NewSignal(index)
+	} else if a.selectedPromptSig.Peek() != index {
+		a.selectedPromptSig.Set(index)
 	}
 }
 
 // promptList is the request index. Each row carries the time, the model and how
 // much of the input budget it used, because those three decide which request an
 // author wants to open.
-func (a *App) promptList(snapshots []models.RequestSnapshot, compact bool) {
+func (a *App) promptList(snapshots []models.RequestSnapshot, compact bool, selSig *ui.Signal[int]) {
 	c := ui.Current()
+	sel := ui.NewSelector(selSig)
 	column := ui.Column().Style(
 		style.Gap(Space3),
 		style.Padding(Space4),
@@ -127,16 +154,19 @@ func (a *App) promptList(snapshots []models.RequestSnapshot, compact bool) {
 	column.Children(func() {
 		sectionLabel("请求")
 		ui.List(snapshots, func(snap models.RequestSnapshot) string { return snap.ID }, func(snap models.RequestSnapshot, r ui.ListRow) {
-			index := r.Index()
-			row := libraryRow(libraryEntry{
-				Label:    snap.CreatedAt.Format("01-02 15:04") + " " + snap.ModelID,
-				Title:    snap.CreatedAt.Format("01-02 15:04"),
-				Detail:   fmt.Sprintf("%s · 约 %d / %d token", snap.ModelID, snap.EstimatedInputTokens, snap.InputBudgetTokens),
-				Selected: index == a.selectedPrompt,
-			})
-			row.OnClick(func() {
-				a.selectedPrompt = index
-				a.Invalidate()
+			ui.Dynamic(func() {
+				index := r.Index()
+				row := libraryRow(libraryEntry{
+					Label:  snap.CreatedAt.Format("01-02 15:04") + " " + snap.ModelID,
+					Title:  snap.CreatedAt.Format("01-02 15:04"),
+					Detail: fmt.Sprintf("%s · 约 %d / %d token", snap.ModelID, snap.EstimatedInputTokens, snap.InputBudgetTokens),
+					SelectedFunc: func() bool {
+						return sel.Is(index)
+					},
+				})
+				row.OnClick(func() {
+					a.setSelectedPrompt(index)
+				})
 			})
 		}).RowLabel(func(snap models.RequestSnapshot) string {
 			return snap.CreatedAt.Format("01-02 15:04") + " " + snap.ModelID
@@ -200,7 +230,7 @@ func (a *App) promptDetail(snap models.RequestSnapshot, narrow bool) {
 				if s := a.session; s != nil {
 					a.askConfirm("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
 						s.clearRequestSnapshots(a)
-						a.selectedPrompt = 0
+						a.setSelectedPrompt(0)
 						a.Toast("已清空请求记录")
 						a.Invalidate()
 					})

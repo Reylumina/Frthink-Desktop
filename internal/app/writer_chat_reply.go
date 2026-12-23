@@ -19,7 +19,8 @@ import (
 func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Element {
 	c := ui.Current()
 	streaming := s.Streaming && s.StreamingMessageID == message.ID
-	open := a.chatReplyOpen[message.ID] || streaming
+	replyOpen := ui.NewSignal(a.chatReplyOpen[message.ID] || streaming)
+	thinkingOpen := ui.NewSignal(a.chatThinkingOpen[message.ID])
 	row := ui.Column().Style(style.Padding(Space2, 0, Space2, 0))
 	hovered := ui.NewSignal(false)
 	row.OnHover(func(in bool) { hovered.Set(in) })
@@ -28,11 +29,7 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 			draw()
 			return
 		}
-		ui.Dynamic(func() {
-			s.streamSignal().Get()
-			s.flushStreamBuffers()
-			draw()
-		})
+		ui.Dynamic(draw)
 	}
 	row.Children(func() {
 		// Prose sits directly on the paper substrate: no box and no side rule, so
@@ -43,7 +40,12 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 			// reply has a clear visual anchor and reasoning leads into the answer.
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
-					toggle := clickableBase().Label("展开回复").Style(
+					toggle := clickableBase().Label(func() string {
+						if replyOpen.Get() {
+							return "收起回复"
+						}
+						return "展开回复"
+					}).Style(
 						style.Height(ControlHeightSmall),
 						style.Padding(0, Space1),
 						style.Gap(Space2),
@@ -56,9 +58,6 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 							return style.Hover(style.Background(p.Hover))
 						}),
 					)
-					if open {
-						toggle.Label("收起回复")
-					}
 					toggle.Children(func() {
 						ui.Text("码字机").Style(
 							style.FontSize(TypeCaptionSize),
@@ -67,14 +66,15 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 							style.NoShrink(true),
 							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 						)
-						rotation := float32(0)
-						if open {
-							rotation = 90
-						}
 						ui.Icon(iconChevronRight).Style(
 							style.Width(11),
 							style.Height(11),
-							style.Rotate(rotation),
+							style.Rotate(func() float32 {
+								if replyOpen.Get() {
+									return 90
+								}
+								return 0
+							}),
 							motionSwitch,
 							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 						)
@@ -86,12 +86,13 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 						if a.chatReplyOpen == nil {
 							a.chatReplyOpen = map[string]bool{}
 						}
-						a.chatReplyOpen[message.ID] = !open
-						a.Invalidate()
+						next := !replyOpen.Peek()
+						a.chatReplyOpen[message.ID] = next
+						replyOpen.Set(next)
 					})
-					streamSensitive(func() { a.reasoningTrigger(message) })
+					streamSensitive(func() { a.reasoningTrigger(s, message, thinkingOpen) })
 				})
-				if open {
+				ui.Show(replyOpen, func() {
 					ui.Column().Key("reply-body:"+message.ID).Style(style.Width(style.Fill), style.NoShrink(true), motionCollapse).Children(func() {
 						ui.Column().Key(fmt.Sprintf("reply-var:%s:%d", message.ID, message.SelectedVariant)).Style(
 							style.Width(style.Fill),
@@ -101,7 +102,7 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 							streamSensitive(func() { a.chatBody(s, message) })
 						})
 					})
-				} else {
+				}, func() {
 					snippet := strings.TrimSpace(message.Content())
 					if snippet == "" {
 						snippet = "（空回复）"
@@ -116,8 +117,8 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 						style.MaxLines(1),
 						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 					)
-				}
-				streamSensitive(func() { a.reasoningPanel(cardCol, message) })
+				})
+				streamSensitive(func() { a.reasoningPanel(s, message, thinkingOpen) })
 			})
 			footer := ui.Row().Style(style.Height(24), style.Align(style.Center), style.Gap(Space2))
 			footer.Children(func() {
@@ -145,7 +146,7 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 				ui.Spacer().Style(style.Grow(1))
 				ui.Show(func() bool {
 					return !s.Streaming && !a.chatSelection &&
-						(hovered.Get() || row.FocusWithin() || a.overflowMenuKey == replyMenuKey(message.ID))
+						(hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID))
 				}, func() {
 					if strings.TrimSpace(message.Content()) != "" {
 						a.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
@@ -190,6 +191,19 @@ func estimateMessageTokens(variant int, content, reasoning string) cachedMessage
 func bufferedMessageTokens(s *Session, message *models.ChatMessage, streaming bool) cachedMessageTokens {
 	content := message.Content()
 	reasoning := message.Reasoning()
+	if streaming && s != nil && s.streamEstMsgID == message.ID && s.streamEstVar == message.SelectedVariant {
+		body := s.streamEstBodyTokens
+		reasoningTokens := s.streamEstReasonTokens
+		return cachedMessageTokens{
+			variant:         message.SelectedVariant,
+			contentLen:      len(content),
+			reasoningLen:    len(reasoning),
+			tokens:          body + reasoningTokens,
+			bodyTokens:      body,
+			reasoningTokens: reasoningTokens,
+			valid:           true,
+		}
+	}
 	if s != nil && !streaming {
 		if cached, ok := s.tokenCache[message.ID]; ok && cached.valid &&
 			cached.variant == message.SelectedVariant &&
@@ -213,6 +227,11 @@ func bufferedMessageTokens(s *Session, message *models.ChatMessage, streaming bo
 func (a *App) messageTokenLine(s *Session, message *models.ChatMessage) {
 	c := ui.Current()
 	streaming := s != nil && s.Streaming && s.StreamingMessageID == message.ID
+	if streaming {
+		s.streamSignal().Get()
+		s.reasoningStreamSignal().Get()
+		s.flushStreamBuffers()
+	}
 	tokens := bufferedMessageTokens(s, message, streaming).tokens
 	if tokens <= 0 {
 		return
@@ -235,13 +254,16 @@ func (a *App) messageTokenLine(s *Session, message *models.ChatMessage) {
 // reasoningTrigger opens a reply's thinking from the diagnostic line below the
 // answer. The disclosure remains visible at rest; the secondary prose stays
 // collapsed until the author asks for it.
-func (a *App) reasoningTrigger(message *models.ChatMessage) {
+func (a *App) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
 	c := ui.Current()
+	if s.Streaming && s.StreamingMessageID == message.ID {
+		s.reasoningStreamSignal().Get()
+		s.flushStreamBuffers()
+	}
 	reasoning := strings.TrimSpace(message.Reasoning())
 	if reasoning == "" {
 		return
 	}
-	open := a.chatThinkingOpen[message.ID]
 	hovered := ui.NewSignal(false)
 	triggerStyle := []style.Attr{
 		style.Height(ControlHeightSmall),
@@ -251,15 +273,15 @@ func (a *App) reasoningTrigger(message *models.ChatMessage) {
 		style.BorderWidth(0),
 		style.BorderColor(style.Transparent),
 		motionHover,
-	}
-	if open {
-		triggerStyle = append(triggerStyle, deskStyle(c, func(p palette) style.Attr {
-			return style.Background(p.Hover)
-		}))
-	} else {
-		triggerStyle = append(triggerStyle, deskStyle(c, func(p palette) style.Attr {
-			return style.Hover(style.Background(p.Hover))
-		}))
+		deskStyle(c, func(p palette) style.Attr {
+			if open.Get() {
+				return style.Background(p.Hover)
+			}
+			return style.Of(
+				style.Background(style.Transparent),
+				style.Hover(style.Background(p.Hover)),
+			)
+		}),
 	}
 	trigger := clickableBase().Label("思考过程").Style(triggerStyle...).OnHover(func(in bool) {
 		hovered.Set(in)
@@ -270,7 +292,7 @@ func (a *App) reasoningTrigger(message *models.ChatMessage) {
 			style.LineHeight(TypeCaptionLine),
 			style.TextColor(func() style.Color {
 				p := deskPalette(c.Theme())
-				if open || hovered.Get() {
+				if open.Get() || hovered.Get() {
 					return p.InkMuted
 				}
 				return p.InkTertiary
@@ -281,36 +303,43 @@ func (a *App) reasoningTrigger(message *models.ChatMessage) {
 		if a.chatThinkingOpen == nil {
 			a.chatThinkingOpen = map[string]bool{}
 		}
-		a.chatThinkingOpen[message.ID] = !open
-		a.Invalidate()
+		next := !open.Peek()
+		a.chatThinkingOpen[message.ID] = next
+		open.Set(next)
 	})
 }
 
 // reasoningPanel is the opened thinking, drawn below the reply in a quiet
 // left-accented card with a smooth spring enter/exit transition.
-func (a *App) reasoningPanel(_ ui.Element, message *models.ChatMessage) {
-	c := ui.Current()
+func (a *App) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
+	if s.Streaming && s.StreamingMessageID == message.ID {
+		s.reasoningStreamSignal().Get()
+		s.flushStreamBuffers()
+	}
 	reasoning := strings.TrimSpace(message.Reasoning())
-	if reasoning == "" || !a.chatThinkingOpen[message.ID] {
+	if reasoning == "" {
 		return
 	}
-	ui.Row().Key("reply-thinking:"+message.ID).Style(
-		style.Width(style.Fill),
-		style.Padding(Space3),
-		style.Gap(Space3),
-		style.Radius(RadiusControl),
-		style.Align(style.Stretch),
-		motionSurface,
-		style.Background(deskColor(c, func(p palette) style.Color { return p.Field })),
-	).Children(func() {
-		ui.Box().Style(
-			style.Width(2),
-			style.Height(style.Fill),
-			style.Radius(RadiusPill),
-			style.Background(deskColor(c, func(p palette) style.Color { return p.Focus })),
-		)
-		ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-			a.reasoningParagraphs(reasoning)
+	ui.Show(open, func() {
+		c := ui.Current()
+		ui.Row().Key("reply-thinking:"+message.ID).Style(
+			style.Width(style.Fill),
+			style.Padding(Space3),
+			style.Gap(Space3),
+			style.Radius(RadiusControl),
+			style.Align(style.Stretch),
+			motionSurface,
+			style.Background(deskColor(c, func(p palette) style.Color { return p.Field })),
+		).Children(func() {
+			ui.Box().Style(
+				style.Width(2),
+				style.Height(style.Fill),
+				style.Radius(RadiusPill),
+				style.Background(deskColor(c, func(p palette) style.Color { return p.Focus })),
+			)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				a.reasoningParagraphs(reasoning)
+			})
 		})
 	})
 }
@@ -350,8 +379,12 @@ func (a *App) writerBodyFontSize() float32 {
 // with natural left alignment; structured replies keep the Markdown renderer.
 func (a *App) chatBody(s *Session, message *models.ChatMessage) {
 	c := ui.Current()
-	text := message.Content()
 	streaming := message.ID == s.StreamingMessageID
+	if streaming {
+		s.streamSignal().Get()
+		s.flushStreamBuffers()
+	}
+	text := message.Content()
 	// A reply that opens with a bold-only line is a chapter, not a paragraph.
 	// Set it as a head with its own rule so the prose below reads as a book.
 	title, rest := splitChatChapterTitle(text)
@@ -443,6 +476,7 @@ func (a *App) replyMenuButton(s *Session, message *models.ChatMessage) {
 			m.Item("清理历史版本", func() {
 				s.KeepOnlySelectedVariant(message.ID)
 				s.scheduleSave(a)
+				a.Invalidate()
 				a.Toast("已清理历史版本")
 			})
 		}

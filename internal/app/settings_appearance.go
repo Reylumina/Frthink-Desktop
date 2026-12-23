@@ -9,26 +9,41 @@ import (
 )
 
 func (a *App) appearancePreview() {
-	c := ui.Current()
-	ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
-		ui.Text("第一章 · 夜航船").Style(
-			style.Font(a.readerFontFamily()),
-			style.FontSize(TypeSubtitleSize),
-			style.LineHeight(TypeSubtitleLine),
-			style.FontWeight(600),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-		)
-		ui.Column().Style(style.Width(style.Fill), style.Gap(float32(a.settings.ParagraphGap))).Children(func() {
-			for _, paragraph := range appearanceSampleProse {
-				ui.Text(paragraph).Style(
-					style.Font(a.readerFontFamily()),
-					style.FontSize(float32(a.settings.BodyFontSize)),
-					style.LineHeight(float32(a.settings.ReaderLineHeight)),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-				)
-			}
+	ui.Dynamic(func() {
+		a.appearancePreviewSignal().Get()
+		c := ui.Current()
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+			ui.Text("第一章 · 夜航船").Style(
+				style.Font(a.readerFontFamily()),
+				style.FontSize(TypeSubtitleSize),
+				style.LineHeight(TypeSubtitleLine),
+				style.FontWeight(600),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			)
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(a.settings.ParagraphGap))).Children(func() {
+				for _, paragraph := range appearanceSampleProse {
+					ui.Text(paragraph).Style(
+						style.Font(a.readerFontFamily()),
+						style.FontSize(float32(a.settings.BodyFontSize)),
+						style.LineHeight(float32(a.settings.ReaderLineHeight)),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+					)
+				}
+			})
 		})
 	})
+}
+
+func (a *App) appearancePreviewSignal() *ui.Signal[uint64] {
+	if a.appearancePreviewRev == nil {
+		a.appearancePreviewRev = ui.NewSignal[uint64](0)
+	}
+	return a.appearancePreviewRev
+}
+
+func (a *App) bumpAppearancePreview() {
+	sig := a.appearancePreviewSignal()
+	sig.Set(sig.Peek() + 1)
 }
 
 // shortcutsCard lists the window's key bindings. Every row is a binding the app
@@ -82,7 +97,10 @@ func (a *App) globalSettings() {
 		ui.Column().Style(style.Gap(Space4)).Children(func() {
 			typographySliders("正文字号", "行间距", "段落间距",
 				&a.settings.BodyFontSize, &a.settings.ReaderLineHeight, &a.settings.ParagraphGap,
-				a.scheduleSettingsSave)
+				func() {
+					a.scheduleSettingsSave()
+					a.bumpAppearancePreview()
+				})
 		})
 	})
 }

@@ -25,6 +25,7 @@ func (s *Session) DeleteMessage(a *App, messageID string) {
 	delete(a.chatThinkingOpen, messageID)
 	a.withdrawn = nil
 	s.scheduleSave(a)
+	a.Invalidate()
 }
 
 // SelectVariant moves one message between its regenerated variants.
@@ -39,6 +40,7 @@ func (s *Session) SelectVariant(a *App, messageID string, delta int) {
 	}
 	message.SelectedVariant = (message.SelectedVariant + delta + len(message.Variants)) % len(message.Variants)
 	s.scheduleSave(a)
+	a.Invalidate()
 }
 
 // WithdrawFrom removes a message and every message after it, the way iOS
@@ -127,6 +129,7 @@ func (s *Session) DeleteSelectedVariant(a *App, messageID string) {
 	s.Payload.Messages[index] = message
 	a.withdrawn = nil
 	s.scheduleSave(a)
+	a.Invalidate()
 }
 
 // ClearConversation drops every turn, the way iOS clearConversation does. The
@@ -139,11 +142,11 @@ func (s *Session) ClearConversation(a *App) {
 	s.tokenCache = nil
 	a.chatReplyOpen = nil
 	a.chatThinkingOpen = nil
-	if len(s.Payload.Messages) == 0 {
-		return
+	if len(s.Payload.Messages) > 0 {
+		s.Payload.Messages = []models.ChatMessage{}
+		s.scheduleSave(a)
 	}
-	s.Payload.Messages = []models.ChatMessage{}
-	s.scheduleSave(a)
+	a.Invalidate()
 }
 
 // appendUnique appends each item not already present in base.

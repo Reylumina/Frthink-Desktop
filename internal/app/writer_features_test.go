@@ -114,7 +114,7 @@ func TestWriterMaterialsRowDoesNotWrapLabels(t *testing.T) {
 	app := New(st)
 	app.NewProject("测试书")
 	app.session.Payload.World.StyleTemplate = "## 一、行文逻辑与口癖；### 1. 叙事节奏与句式长度"
-	app.writerMaterialsOpen = true
+	app.writerMaterialsOpen.Set(true)
 
 	tt := ui.NewTester(app.View, 1280, 820)
 	tt.Frame()

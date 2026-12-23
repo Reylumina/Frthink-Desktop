@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -33,6 +35,20 @@ type coreRuntimeState struct {
 	inputBudgetTokens     int
 	reservedOutputTokens  int
 	contextWindowTokens   int
+}
+
+// pcCoreUIState holds the PC Core server, its published runtime state and LAN
+// address discovery cache.
+type pcCoreUIState struct {
+	pcCore         *pccore.Server
+	coreState      atomic.Pointer[coreRuntimeState]
+	pcSyncMu       sync.Mutex
+	pcSyncSeq      atomic.Uint64
+	coreClosing    atomic.Bool
+	interfaceIPsAt time.Time
+	lanIPs         []string
+	tailscaleIPs   []string
+	corePortDraft  string
 }
 
 func (a *App) initPCCoreAndDiagnostics() {
@@ -131,6 +147,7 @@ func (a *App) applyCoreSync(core *pccore.Server, req coreSyncRequest) {
 	core.SetModelName(req.modelName)
 	if !req.enabled {
 		core.Stop()
+		a.Invalidate()
 		return
 	}
 	if err := core.Start(req.port, req.token, req.bindMode); err != nil {
@@ -141,8 +158,11 @@ func (a *App) applyCoreSync(core *pccore.Server, req coreSyncRequest) {
 			a.Toast("PC Core 启动失败：" + err.Error())
 			a.settings.CoreServerEnabled = false
 			a.refreshCoreRuntime()
+			a.Invalidate()
 		})
+		return
 	}
+	a.Invalidate()
 }
 
 // stopPCCore waits for a server stop up to timeout.

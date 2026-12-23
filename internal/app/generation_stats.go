@@ -202,12 +202,11 @@ func (a *App) composerStatusBody(s *Session, narrow bool) {
 	}
 	anchor := generationChip(label, live).Key("composer-stats-chip").Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
 	anchor.OnClick(func() {
-		next := !a.chatStatsOpen
+		next := !a.chatStatsOpen.Peek()
 		a.closeWriterPopovers()
-		a.chatStatsOpen = next
-		a.Invalidate()
+		writeSignal(a, a.chatStatsOpen, next)
 	})
-	kit.PopoverBase(anchor, &a.chatStatsOpen, func(panel ui.Element) {
+	kit.PopoverBase(anchor, a.chatStatsOpen, func(panel ui.Element) {
 		a.generationStatsPanel(stats, live, panel)
 	})
 }
@@ -282,8 +281,7 @@ func (a *App) generationStatsPanel(stats generationStats, live bool, panel ui.El
 					)
 				}
 				iconButton(iconX, "收起").OnClick(func() {
-					a.chatStatsOpen = false
-					a.Invalidate()
+					writeSignal(a, a.chatStatsOpen, false)
 				})
 			})
 			ui.Column().Style(style.Width(style.Fill)).Children(func() {

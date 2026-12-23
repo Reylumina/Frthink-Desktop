@@ -8,8 +8,32 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/design"
 	"frthink/internal/kit"
 )
+
+// corpusState holds the corpus library editor's selection, search, drafts and
+// extraction task.
+type corpusState struct {
+	corpusLibrary        int
+	newCorpusName        string
+	newCorpusTitle       string
+	newCorpusCategory    string
+	newCorpusText        string
+	corpusSearch         string
+	corpusSearchSig      *ui.Signal[string]
+	corpusLibraryNameSig *ui.Signal[string]
+	corpusExtractDraft   string
+	corpusTask           bgTask
+	tagDrafts            map[string]tagDraft
+	corpusList           *ui.ListElement[int, string]
+	corpusSelected       string
+	corpusSelectedSig    *ui.Signal[string]
+	corpusFilterKey      corpusFilterKey
+	corpusFiltered       []int
+	corpusFilterValid    bool
+	corpusRev            uint64
+}
 
 func (a *App) corpusSettings() {
 	libraries := a.settings.CorpusLibraries
@@ -70,6 +94,10 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 		})
 		return
 	}
+	var selectedNameSig *ui.Signal[string]
+	if a.corpusLibrary >= 0 && a.corpusLibrary < len(libraries) {
+		selectedNameSig = a.corpusLibraryNameSignal(libraries[a.corpusLibrary].Name)
+	}
 	// A short library picker is a column, not a virtualized list: the settings
 	// router may build the outgoing and incoming pages in one pass, and one
 	// ListState cannot serve both.
@@ -80,32 +108,16 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 			if library.ProjectID != nil {
 				scope = "本书"
 			}
-			rowStyle := []style.Attr{
-				style.Width(style.Fill),
-				style.Padding(Space2, Space3),
-				style.Radius(RadiusControl),
-				motionSurface,
-				deskStyle(c, func(p palette) style.Attr {
-					if i == a.corpusLibrary {
-						return style.Background(p.Selected)
-					}
-					return style.Hover(style.Background(p.Hover))
-				}),
-			}
-			row := clickableBase().Label(library.Name).Style(rowStyle...).FocusRing(false).AccessSelected(i == a.corpusLibrary)
-			row.Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(Space1)).Children(func() {
-					ui.Text(library.Name).Style(style.FontSize(TypeSmallSize), style.FontWeight(600))
-					ui.Textf("%s · %d 条", scope, len(library.Entries)).Style(
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						style.FontSize(TypeCaptionSize),
-					)
-				})
-			})
-			row.OnClick(func() {
-				a.corpusLibrary = i
+			index := i
+			onSelect := func() {
+				a.corpusLibrary = index
 				a.Invalidate()
-			})
+			}
+			if i == a.corpusLibrary && selectedNameSig != nil {
+				corpusLibraryRow(c, selectedNameSig, scope, len(library.Entries), true, onSelect)
+			} else {
+				corpusLibraryRow(c, library.Name, scope, len(library.Entries), false, onSelect)
+			}
 		}
 	})
 	if a.corpusLibrary < 0 || a.corpusLibrary >= len(libraries) {
@@ -116,7 +128,9 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 	ui.Row().Style(style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		kit.TextInput(&library.Name).Label("名称").Style(style.Grow(1)).OnChange(func() {
 			a.saveCorpusSettings()
-			a.Invalidate()
+			if a.corpusLibraryNameSig != nil {
+				a.corpusLibraryNameSig.Set(library.Name)
+			}
 		})
 		checkBox(&library.Enabled, "启用").OnChange(func() {
 			a.saveCorpusSettings()
@@ -174,6 +188,42 @@ func (a *App) corpusLibraries(libraries []models.CorpusLibrary) {
 	})
 }
 
+// corpusLibraryRow renders one selector row. name is bound as a signal for the
+// selected library so renames update the picker label without rebuilding the
+// editor or the name input below it.
+func corpusLibraryRow[V ui.StringValue](c *ui.Context, name V, scope string, count int, selected bool, onSelect func()) {
+	rowStyle := []style.Attr{
+		style.Width(style.Fill),
+		style.Padding(Space2, Space3),
+		style.Radius(RadiusControl),
+		motionSurface,
+		deskStyle(c, func(p palette) style.Attr {
+			if selected {
+				return style.Background(p.Selected)
+			}
+			return style.Hover(style.Background(p.Hover))
+		}),
+	}
+	row := clickableBase().Label(name).Style(rowStyle...).FocusRing(false).AccessSelected(selected)
+	row.Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(Space1)).Children(func() {
+			ui.Text(name).Style(style.FontSize(TypeSmallSize), style.FontWeight(600))
+			ui.Textf("%s · %d 条", scope, count).Style(
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.FontSize(TypeCaptionSize),
+			)
+		})
+	})
+	row.OnClick(onSelect)
+}
+
+func (a *App) corpusLibraryNameSignal(name string) *ui.Signal[string] {
+	if a.corpusLibraryNameSig == nil || a.corpusLibraryNameSig.Peek() != name {
+		a.corpusLibraryNameSig = ui.NewSignal(name)
+	}
+	return a.corpusLibraryNameSig
+}
+
 // corpusEntries draws the search filter, add row and the entries of the selected library. The add row
 // and every entry use the same two column widths, so the labels above the first row keep
 // pointing at the fields under them.
@@ -183,15 +233,18 @@ func (a *App) corpusEntries(libraries []models.CorpusLibrary) {
 	}
 	library := &a.settings.CorpusLibraries[a.corpusLibrary]
 	searchSig := a.corpusSearchSignal()
+	selSig := a.corpusSelectedSignal()
 	if len(library.Entries) > 0 || strings.TrimSpace(a.corpusSearch) != "" {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 			kit.SearchField(searchSig, "搜索标题、分类、原句或标签…").Style(style.Grow(1)).OnChange(func() {
 				a.corpusSearch = searchSig.Peek()
+				a.ensureCorpusSelection(library)
 			})
 			ui.Show(func() bool { return strings.TrimSpace(searchSig.Get()) != "" }, func() {
 				quietButton("清除筛选").OnClick(func() {
 					a.corpusSearch = ""
 					searchSig.Set("")
+					a.ensureCorpusSelection(library)
 				})
 			})
 		})
@@ -213,7 +266,7 @@ func (a *App) corpusEntries(libraries []models.CorpusLibrary) {
 				ID: models.NewID(), Source: "manual", Title: title, Text: text,
 				Category: strings.TrimSpace(a.newCorpusCategory), Tags: []string{}, CreatedAt: models.Now(),
 			})
-			a.corpusSelected = library.Entries[len(library.Entries)-1].ID
+			a.setCorpusSelected(library.Entries[len(library.Entries)-1].ID)
 			a.newCorpusTitle = ""
 			a.newCorpusCategory = ""
 			a.newCorpusText = ""
@@ -226,7 +279,7 @@ func (a *App) corpusEntries(libraries []models.CorpusLibrary) {
 	})
 	ui.Dynamic(func() {
 		a.corpusSearch = searchSig.Get()
-		a.corpusEntryList(library)
+		a.corpusEntryList(library, a.corpusFilteredEntries(library), selSig)
 	})
 }
 
@@ -237,9 +290,40 @@ func (a *App) corpusSearchSignal() *ui.Signal[string] {
 	return a.corpusSearchSig
 }
 
-func (a *App) corpusEntryList(library *models.CorpusLibrary) {
-	c := ui.Current()
+func (a *App) corpusSelectedSignal() *ui.Signal[string] {
+	if a.corpusSelectedSig == nil {
+		a.corpusSelectedSig = ui.NewSignal(a.corpusSelected)
+	}
+	return a.corpusSelectedSig
+}
+
+func (a *App) setCorpusSelected(id string) {
+	a.corpusSelected = id
+	if a.corpusSelectedSig == nil {
+		a.corpusSelectedSig = ui.NewSignal(id)
+	} else if a.corpusSelectedSig.Peek() != id {
+		a.corpusSelectedSig.Set(id)
+	}
+}
+
+func (a *App) ensureCorpusSelection(library *models.CorpusLibrary) {
 	filtered := a.corpusFilteredEntries(library)
+	if len(filtered) == 0 {
+		if a.corpusSelected != "" {
+			a.setCorpusSelected("")
+		}
+		return
+	}
+	for _, index := range filtered {
+		if index >= 0 && index < len(library.Entries) && library.Entries[index].ID == a.corpusSelected {
+			return
+		}
+	}
+	a.setCorpusSelected(library.Entries[filtered[0]].ID)
+}
+
+func (a *App) corpusEntryList(library *models.CorpusLibrary, filtered []int, selSig *ui.Signal[string]) {
+	c := ui.Current()
 	if len(filtered) == 0 {
 		if len(library.Entries) > 0 {
 			ui.Column().Style(style.Width(style.Fill), style.Padding(Space4, 0)).Children(func() {
@@ -251,25 +335,18 @@ func (a *App) corpusEntryList(library *models.CorpusLibrary) {
 		}
 		return
 	}
-	selectedVisible := false
-	for _, index := range filtered {
-		if index >= 0 && index < len(library.Entries) && library.Entries[index].ID == a.corpusSelected {
-			selectedVisible = true
-			break
+	sel := ui.NewSelector(selSig)
+	height := func() float32 {
+		total := float32(0)
+		for _, index := range filtered {
+			if index >= 0 && index < len(library.Entries) && sel.Is(library.Entries[index].ID) {
+				total += 188
+			} else {
+				total += 44
+			}
 		}
+		return min(total, 460)
 	}
-	if !selectedVisible {
-		a.corpusSelected = library.Entries[filtered[0]].ID
-	}
-	height := float32(0)
-	for _, index := range filtered {
-		if index >= 0 && index < len(library.Entries) && library.Entries[index].ID == a.corpusSelected {
-			height += 188
-		} else {
-			height += 44
-		}
-	}
-	height = min(height, 460)
 	a.corpusList = ui.List(filtered, func(index int) string {
 		if index < 0 || index >= len(library.Entries) {
 			return strconv.Itoa(index)
@@ -280,11 +357,25 @@ func (a *App) corpusEntryList(library *models.CorpusLibrary) {
 			return
 		}
 		entry := &library.Entries[index]
-		if entry.ID == a.corpusSelected {
-			a.corpusActiveEntryRow(library, entry)
-			return
-		}
-		a.corpusCompactEntryRow(library, entry)
+		ui.Dynamic(func() {
+			active := sel.Is(entry.ID)
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Dynamic(func() style.Attr {
+					p := design.For(c.Theme())
+					if sel.Is(entry.ID) {
+						return style.Background(p.Selected)
+					}
+					return style.Attr{}
+				}),
+			).AccessSelected(func() bool { return sel.Is(entry.ID) }).Children(func() {
+				if active {
+					a.corpusActiveEntryRow(library, entry)
+					return
+				}
+				a.corpusCompactEntryRow(library, entry)
+			})
+		})
 	}).RowLabel(func(index int) string {
 		if index < 0 || index >= len(library.Entries) {
 			return ""
@@ -301,11 +392,9 @@ func (a *App) corpusActiveEntryRow(library *models.CorpusLibrary, entry *models.
 		row.Children(func() {
 			kit.CompactTextInput(&entry.Title).Style(style.Width(160)).OnChange(func() {
 				a.saveCorpusSettings()
-				a.Invalidate()
 			})
 			kit.CompactTextInput(&entry.Category).Placeholder("分类").Style(style.Width(120)).OnChange(func() {
 				a.saveCorpusSettings()
-				a.Invalidate()
 			})
 			ui.Spacer().Style(style.Grow(1))
 			remove := quietUntilHover(dangerAction("删除"))
@@ -380,8 +469,7 @@ func (a *App) corpusCompactEntryRow(library *models.CorpusLibrary, entry *models
 				})
 			})
 			summary.OnClick(func() {
-				a.corpusSelected = entry.ID
-				a.Invalidate()
+				a.setCorpusSelected(entry.ID)
 			})
 			remove := quietUntilHover(dangerAction("删除"))
 			remove.OnClick(func() {
@@ -403,7 +491,7 @@ func (a *App) deleteCorpusEntry(library *models.CorpusLibrary, entryID string) {
 		delete(a.tagDrafts, entryID)
 		library.Entries = append(library.Entries[:i], library.Entries[i+1:]...)
 		if a.corpusSelected == entryID {
-			a.corpusSelected = ""
+			a.setCorpusSelected("")
 		}
 		a.saveCorpusSettings()
 		return

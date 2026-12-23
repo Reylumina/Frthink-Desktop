@@ -272,6 +272,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 						updateCheckpoint()
 						s.SaveNow(a)
 						a.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, ac, ae))
+						a.Invalidate()
 					},
 				)
 				return
@@ -289,6 +290,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 					quotePct = patch.Imitation.QuoteRatio * 100
 				}
 				a.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", label, ac, ae, quotePct))
+				a.Invalidate()
 			})
 		})
 	}()

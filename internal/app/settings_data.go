@@ -21,16 +21,20 @@ func (a *App) settingsArchiveBody() {
 	settingsScroll(func() {
 		moduleCard(moduleHead{Title: "书项目存档"}, func() {
 			a.archiveProjectRow(projects)
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				secondaryButton("导出书项目").OnClick(func() {
-					if project, ok := a.archiveProject(projects); ok {
-						a.exportProject(project)
-					} else {
-						a.Toast("书架里还没有书项目")
-					}
-				})
-				secondaryButton("导入书项目存档").OnClick(func() {
-					a.ImportArchive()
+			ui.Dynamic(func() {
+				a.archiveProjectSignal().Get()
+				project, ok := a.archiveProject(projects)
+				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+					secondaryButton("导出书项目").OnClick(func() {
+						if ok {
+							a.exportProject(project)
+						} else {
+							a.Toast("书架里还没有书项目")
+						}
+					})
+					secondaryButton("导入书项目存档").OnClick(func() {
+						a.ImportArchive()
+					})
 				})
 			})
 		})
@@ -153,10 +157,28 @@ func (a *App) archiveProjectRow(projects []models.Project) {
 			}
 		}
 		if !hasSelected {
-			a.archiveProjectID = projects[0].ID
+			a.setArchiveProject(projects[0].ID)
 		}
-		selectField(&a.archiveProjectID, ids, func(id string) string { return labels[id] }, 0, ControlHeightComfort)
+		selectField(&a.archiveProjectID, ids, func(id string) string { return labels[id] }, 0, ControlHeightComfort, func() {
+			a.setArchiveProject(a.archiveProjectID)
+		})
 	})
+}
+
+func (a *App) archiveProjectSignal() *ui.Signal[string] {
+	if a.archiveProjectSig == nil || a.archiveProjectSig.Peek() != a.archiveProjectID {
+		a.archiveProjectSig = ui.NewSignal(a.archiveProjectID)
+	}
+	return a.archiveProjectSig
+}
+
+func (a *App) setArchiveProject(id string) {
+	a.archiveProjectID = id
+	if a.archiveProjectSig == nil {
+		a.archiveProjectSig = ui.NewSignal(id)
+	} else if a.archiveProjectSig.Peek() != id {
+		a.archiveProjectSig.Set(id)
+	}
 }
 
 func (a *App) archiveProject(projects []models.Project) (models.Project, bool) {
@@ -241,6 +263,10 @@ func (a *App) settingsAboutBody() {
 }
 
 func settingsValueRow(label, value string) {
+	settingsValueRowDynamic(label, func() string { return value })
+}
+
+func settingsValueRowDynamic(label string, value func() string) {
 	c := ui.Current()
 	ui.Row().Style(formRowStyle).Children(func() {
 		ui.Text(label).Style(

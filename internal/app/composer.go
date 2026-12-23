@@ -24,13 +24,6 @@ import (
 // labels. A spark marks that thinking is on, without spelling out the level.
 func (a *App) composerModelPill() {
 	c := ui.Current()
-	provider := a.settings.ActiveProvider()
-	label := "选择模型"
-	thinking := false
-	if provider != nil {
-		label = provider.ResolvedModel()
-		thinking = provider.EffectiveThinkingLevel() != models.ThinkingOff
-	}
 	buttonStyle := []style.Attr{
 		style.Height(ControlHeightSmall),
 		style.Padding(0, Space3),
@@ -47,21 +40,33 @@ func (a *App) composerModelPill() {
 			style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
 			style.Pressed(style.Background(p.Pressed), style.BorderColor(p.Edge)),
 		)
-		if a.modelMenuOpen {
+		if a.modelMenuOpen.Get() {
 			return style.Of(attrs, style.Background(p.Hover), style.BorderColor(p.Edge))
 		}
 		return attrs
 	}))
 	button := clickableBase().Key("composer-model-pill").Label("模型与思考").Style(buttonStyle...).Tooltip("模型与思考")
+	pillRev := a.composerPillSignal()
 	button.Children(func() {
-		if thinking {
+		ui.Show(func() bool {
+			pillRev.Get()
+			provider := a.settings.ActiveProvider()
+			return provider != nil && provider.EffectiveThinkingLevel() != models.ThinkingOff
+		}, func() {
 			ui.Icon(iconModel).Style(
 				style.Width(12),
 				style.Height(12),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
 			)
-		}
-		ui.Text(label).Style(
+		})
+		ui.Text(func() string {
+			pillRev.Get()
+			provider := a.settings.ActiveProvider()
+			if provider == nil {
+				return "选择模型"
+			}
+			return provider.ResolvedModel()
+		}).Style(
 			style.FontSize(TypeSmallSize),
 			style.LineHeight(TypeCompactLine),
 			style.MaxLines(1),
@@ -69,7 +74,7 @@ func (a *App) composerModelPill() {
 			style.Padding(0, 0, 2*TextOpticalRise, 0),
 			deskStyle(c, func(p palette) style.Attr {
 				labelColor := p.InkMuted
-				if a.modelMenuOpen {
+				if a.modelMenuOpen.Get() {
 					labelColor = p.Ink
 				}
 				return style.Of(
@@ -80,19 +85,30 @@ func (a *App) composerModelPill() {
 		)
 	})
 	button.OnClick(func() {
-		next := !a.modelMenuOpen
+		next := !a.modelMenuOpen.Peek()
 		a.closeWriterPopovers()
-		a.modelMenuOpen = next
-		if a.modelMenuOpen {
+		writeSignal(a, a.modelMenuOpen, next)
+		if next {
 			a.modelSearch = ""
 			a.modelSearchSignal().Set("")
 			a.ensureChatModels()
 		}
-		a.Invalidate()
 	})
-	kit.PopoverBase(button, &a.modelMenuOpen, func(panel ui.Element) {
+	kit.PopoverBase(button, a.modelMenuOpen, func(panel ui.Element) {
 		a.composerModelPanel(panel)
 	})
+}
+
+func (a *App) composerPillSignal() *ui.Signal[uint64] {
+	if a.composerPillRev == nil {
+		a.composerPillRev = ui.NewSignal[uint64](0)
+	}
+	return a.composerPillRev
+}
+
+func (a *App) bumpComposerPill() {
+	sig := a.composerPillSignal()
+	sig.Set(sig.Peek() + 1)
 }
 
 // chatProvider is the service the writer uses, when it can be called. The
@@ -233,8 +249,7 @@ func (a *App) composerModelPanel(panel ui.Element) {
 					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
 				)
 				iconButton(iconX, "收起").OnClick(func() {
-					a.modelMenuOpen = false
-					a.Invalidate()
+					writeSignal(a, a.modelMenuOpen, false)
 				})
 			})
 			a.configuredModelList()
@@ -286,8 +301,7 @@ func (a *App) configuredModelList() {
 			)
 			ui.Row().Style(style.Padding(Space1, 0, 0, 0)).Children(func() {
 				primaryButtonHeight("打开设置", ControlHeight).OnClick(func() {
-					a.modelMenuOpen = false
-					a.Invalidate()
+					writeSignal(a, a.modelMenuOpen, false)
 					a.ShowSettings()
 				})
 			})
@@ -417,6 +431,7 @@ func (a *App) modelRow(provider *models.ProviderSetting, name string) {
 		// Keep the panel open: the reasoning rows below belong to the model
 		// that was just picked, and closing would hide the change.
 		a.scheduleSettingsSave()
+		a.bumpComposerPill()
 		a.Invalidate()
 	})
 }
@@ -488,6 +503,7 @@ func (a *App) thinkingRow(provider *models.ProviderSetting) {
 			chosen := levels[next]
 			provider.ThinkingLevel = &chosen
 			a.scheduleSettingsSave()
+			a.bumpComposerPill()
 		}).Style(style.Grow(1)).Label("思考")
 		ui.Text(func() string {
 			return levels[levelAt()].DisplayName()

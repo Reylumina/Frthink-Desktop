@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,30 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
+
+// providerUIState holds the settings provider selection, credential drafts,
+// model picker data and background model/reasoning fetch status.
+type providerUIState struct {
+	// providerRev wakes only the settings provider section and its rail
+	// summary, so provider state changes never rebuild the rest of the page.
+	providerRev       *ui.Signal[uint64]
+	settingsProvider  int
+	apiKeyDraft       string
+	apiKeyTimer       *time.Timer
+	settingsStatus    string
+	apiKeys           map[string]string
+	chatModelOptions  map[string][]string
+	chatModelBusy     map[string]bool
+	chatModelErr      map[string]string
+	chatModelMatchKey chatModelMatchKey
+	chatModelMatched  []string
+	chatModelMatchSet bool
+	reasoningCaps     map[string]map[string]models.ReasoningCapability
+	reasoningBusy     map[string]bool
+	modelSearch       string
+	modelSearchSig    *ui.Signal[string]
+	modelMenuOpen     *ui.Signal[bool]
+}
 
 func isLoopbackBaseURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -87,7 +112,7 @@ func (a *App) taskModelsCard() {
 				if transID != a.settings.TranslationProviderID {
 					a.settings.TranslationProviderID = transID
 					a.scheduleSettingsSave()
-					a.Invalidate()
+					a.bumpProviderRev()
 				}
 			})
 		})
@@ -130,40 +155,64 @@ var (
 // using discrete power-of-two stops (input 8K/32K/64K/128K/256K/512K, output
 // 4K/8K/16K/32K/64K) so every tick on the rail matches a snap stop.
 func (a *App) providerBudgets() {
+	inputIndex := slices.Index(inputBudgetStops, a.settings.InputBudgetTokens)
+	if inputIndex < 0 {
+		inputIndex = 3
+	}
+	outputIndex := slices.Index(outputBudgetStops, a.settings.ReservedOutputTokens)
+	if outputIndex < 0 {
+		outputIndex = 3
+	}
+	inputIdxSig := ui.NewSignal(float64(inputIndex))
+	outputIdxSig := ui.NewSignal(float64(outputIndex))
+	budgetReadout := func(value int) string {
+		return fmt.Sprintf("%dK（%d token）", value/1024, value)
+	}
+	selectedStop := func(stops []int, sig *ui.Signal[float64]) int {
+		index := clampStopIndex(int(sig.Get()+0.5), len(stops))
+		return stops[index]
+	}
 	moduleCard(moduleHead{Title: "长上下文预算"}, func() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
-			settingSlider("输入预算", fmt.Sprintf("%dK（%d token）", a.settings.InputBudgetTokens/1024, a.settings.InputBudgetTokens), func() {
-				orig := slices.Index(inputBudgetStops, a.settings.InputBudgetTokens)
-				if orig < 0 {
-					orig = 3
-				}
-				idx := float64(orig)
-				notchSlider(&idx, 0, float64(len(inputBudgetStops)-1), 1, func() {
-					if chosen := int(idx); chosen != orig {
-						a.settings.InputBudgetTokens = inputBudgetStops[chosen]
+			settingSliderDynamic("输入预算", func() string {
+				return budgetReadout(selectedStop(inputBudgetStops, inputIdxSig))
+			}, func() {
+				notchSliderSignal(inputIdxSig, 0, float64(len(inputBudgetStops)-1), 1, func() {
+					chosen := inputBudgetStops[clampStopIndex(int(inputIdxSig.Peek()+0.5), len(inputBudgetStops))]
+					if chosen != a.settings.InputBudgetTokens {
+						a.settings.InputBudgetTokens = chosen
 						a.scheduleSettingsSave()
-						a.Invalidate()
 					}
 				})
 			}).Style(style.Grow(1))
-			settingSlider("单轮输出上限", fmt.Sprintf("%dK（%d token）", a.settings.ReservedOutputTokens/1024, a.settings.ReservedOutputTokens), func() {
-				orig := slices.Index(outputBudgetStops, a.settings.ReservedOutputTokens)
-				if orig < 0 {
-					orig = 3
-				}
-				idx := float64(orig)
-				notchSlider(&idx, 0, float64(len(outputBudgetStops)-1), 1, func() {
-					if chosen := int(idx); chosen != orig {
-						a.settings.ReservedOutputTokens = outputBudgetStops[chosen]
+			settingSliderDynamic("单轮输出上限", func() string {
+				return budgetReadout(selectedStop(outputBudgetStops, outputIdxSig))
+			}, func() {
+				notchSliderSignal(outputIdxSig, 0, float64(len(outputBudgetStops)-1), 1, func() {
+					chosen := outputBudgetStops[clampStopIndex(int(outputIdxSig.Peek()+0.5), len(outputBudgetStops))]
+					if chosen != a.settings.ReservedOutputTokens {
+						a.settings.ReservedOutputTokens = chosen
 						a.scheduleSettingsSave()
-						a.Invalidate()
 					}
 				})
 			}).Style(style.Grow(1))
 		})
-		promptBudget := max(a.settings.InputBudgetTokens-a.settings.ReservedOutputTokens, 0)
-		settingsValueRow("提示词预算", fmt.Sprintf("%dK（%d token）", promptBudget/1024, promptBudget))
+		settingsValueRowDynamic("提示词预算", func() string {
+			input := selectedStop(inputBudgetStops, inputIdxSig)
+			output := selectedStop(outputBudgetStops, outputIdxSig)
+			return budgetReadout(max(input-output, 0))
+		})
 	})
+}
+
+func clampStopIndex(index, count int) int {
+	if index < 0 {
+		return 0
+	}
+	if index >= count {
+		return count - 1
+	}
+	return index
 }
 
 // providerConnection holds what it takes to reach the service, and the checks that belong to
@@ -251,7 +300,7 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 						a.ensureAPIKeyDraft()
 						a.invalidateProviderModels(provider.ID)
 						a.scheduleSettingsSave()
-						a.Invalidate()
+						a.bumpProviderRev()
 					}
 				})
 				if credential != nil {
@@ -297,33 +346,35 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 // composer, where the author sets it for the next reply.
 func (a *App) providerGeneration(provider *models.ProviderSetting) {
 	moduleCard(moduleHead{Title: "生成参数"}, func() {
+		tempSig := ui.NewSignal(provider.Temperature)
+		maxTokensSig := ui.NewSignal(float64(provider.MaxTokens))
 		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
-			settingSlider("温度", fmt.Sprintf("%.2f", provider.Temperature), func() {
-				value := provider.Temperature
-				base := provider.Temperature
-				notchSlider(&value, 0, 2, 0.1, func() {
-					if value != base {
+			settingSliderDynamic("温度", func() string {
+				return fmt.Sprintf("%.2f", tempSig.Get())
+			}, func() {
+				notchSliderSignal(tempSig, 0, 2, 0.1, func() {
+					value := tempSig.Peek()
+					if value != provider.Temperature {
 						provider.Temperature = value
 						a.scheduleSettingsSave()
-						a.Invalidate()
 					}
 				})
 			}).Style(style.Grow(1))
-			settingSlider("最大输出", fmt.Sprintf("%d", provider.MaxTokens), func() {
-				value := float64(provider.MaxTokens)
-				base := provider.MaxTokens
-				notchSlider(&value, 1024, 131072, 4096, func() {
-					if int(value) != base {
-						provider.MaxTokens = int(value)
+			settingSliderDynamic("最大输出", func() string {
+				return fmt.Sprintf("%d", int(maxTokensSig.Get()+0.5))
+			}, func() {
+				notchSliderSignal(maxTokensSig, 1024, 131072, 4096, func() {
+					value := int(maxTokensSig.Peek() + 0.5)
+					if value != provider.MaxTokens {
+						provider.MaxTokens = value
 						a.scheduleSettingsSave()
-						a.Invalidate()
 					}
 				})
 			}).Style(style.Grow(1))
 		})
 		settingSwitch(&provider.Enabled, "启用此AI服务商", func() {
 			a.scheduleSettingsSave()
-			a.Invalidate()
+			a.bumpProviderRev()
 		})
 	})
 }
@@ -346,7 +397,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 				provider.WireProtocol = &proto
 				a.invalidateProviderModels(provider.ID)
 				a.scheduleSettingsSave()
-				a.Invalidate()
+				a.bumpProviderRev()
 			})
 		})
 		return
@@ -378,7 +429,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 		a.apiKeyDraft = a.providerAPIKey(provider)
 		a.invalidateProviderModels(provider.ID)
 		a.scheduleSettingsSave()
-		a.Invalidate()
+		a.bumpProviderRev()
 	}
 	applyPreset := func() {
 		if selectedPreset == prevPreset {
@@ -400,7 +451,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 		a.apiKeyDraft = a.providerAPIKey(provider)
 		a.invalidateProviderModels(provider.ID)
 		a.scheduleSettingsSave()
-		a.Invalidate()
+		a.bumpProviderRev()
 	}
 	renderPickers := func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
@@ -442,7 +493,7 @@ func (a *App) providerActions(provider *models.ProviderSetting) {
 				a.settings.ActiveProviderID = provider.ID
 				a.settingsStatus = "当前AI服务商已切换"
 				a.scheduleSettingsSave()
-				a.Invalidate()
+				a.bumpProviderRev()
 			})
 		}
 		if a.settings.TranslationProviderID == provider.ID {
@@ -452,7 +503,7 @@ func (a *App) providerActions(provider *models.ProviderSetting) {
 				a.settings.TranslationProviderID = provider.ID
 				a.settingsStatus = "翻译服务商已切换"
 				a.scheduleSettingsSave()
-				a.Invalidate()
+				a.bumpProviderRev()
 			})
 		}
 		if !a.isLockedProvider(provider.ID) {

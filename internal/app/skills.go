@@ -16,16 +16,18 @@ const (
 )
 
 func (a *App) skillsWorkspace() {
-	a.ensureSkillSelection()
+	selSig := a.skillsSelectedSignal()
 	narrow := isNarrow() || a.pageWidth() < 900
 	if narrow {
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space4)).Children(func() {
 				cardMaterial().Style(style.Padding(Space4)).Children(func() {
-					a.skillsList()
+					a.skillsList(selSig)
 				})
 				cardMaterial().Style(style.Padding(Space4)).Children(func() {
-					a.skillEditor()
+					ui.Dynamic(func() {
+						a.skillEditor(selSig.Get())
+					})
 				})
 			})
 		})
@@ -37,11 +39,13 @@ func (a *App) skillsWorkspace() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(Space4)).Children(func() {
 			index := cardMaterial().Style(style.Width(286), style.Padding(Space5), style.Overflow(style.Clip))
 			index.Children(func() {
-				a.skillsList()
+				a.skillsList(selSig)
 			})
 			editor := cardMaterial().Style(style.Grow(1), style.Padding(Space5), style.Gap(Space4), style.Overflow(style.Clip))
 			editor.Children(func() {
-				a.skillEditor()
+				ui.Dynamic(func() {
+					a.skillEditor(selSig.Get())
+				})
 			})
 		})
 	})
@@ -51,15 +55,32 @@ func (a *App) ensureSkillSelection() {
 	if a.skillsSelected == "" ||
 		(a.skillsSelected != skillsPresetID && a.skillsSelected != skillsFlavorID && a.selectedSkill() == nil) {
 		if len(a.settings.Skills) > 0 {
-			a.skillsSelected = a.settings.Skills[0].ID
+			a.setSkillsSelected(a.settings.Skills[0].ID)
 		} else {
-			a.skillsSelected = skillsPresetID
+			a.setSkillsSelected(skillsPresetID)
 		}
 	}
 }
 
-func (a *App) skillsList() {
+func (a *App) skillsSelectedSignal() *ui.Signal[string] {
+	if a.skillsSelectedSig == nil {
+		a.skillsSelectedSig = ui.NewSignal(a.skillsSelected)
+	}
+	return a.skillsSelectedSig
+}
+
+func (a *App) setSkillsSelected(id string) {
+	a.skillsSelected = id
+	if a.skillsSelectedSig == nil {
+		a.skillsSelectedSig = ui.NewSignal(id)
+	} else if a.skillsSelectedSig.Peek() != id {
+		a.skillsSelectedSig.Set(id)
+	}
+}
+
+func (a *App) skillsList(selSig *ui.Signal[string]) {
 	c := ui.Current()
+	sel := ui.NewSelector(selSig)
 	sectionLabel("技能")
 	if len(a.settings.Skills) == 0 {
 		ui.Text("还没有技能").Style(
@@ -71,18 +92,18 @@ func (a *App) skillsList() {
 		ui.Column().Style(style.Gap(1)).Children(func() {
 			for i := range a.settings.Skills {
 				skill := a.settings.Skills[i]
-				a.skillRow(skill)
+				a.skillRow(skill, sel)
 			}
 		})
 	}
 	sectionLabel("预设与规则")
 	ui.Column().Style(style.Gap(1)).Children(func() {
-		a.fixedSkillRow(skillsPresetID, "全局预设", a.settings.GlobalPreset)
-		a.fixedSkillRow(skillsFlavorID, "去 AI 味规则", a.settings.AIFlavorRules)
+		a.fixedSkillRow(skillsPresetID, "全局预设", a.settings.GlobalPreset, sel)
+		a.fixedSkillRow(skillsFlavorID, "去 AI 味规则", a.settings.AIFlavorRules, sel)
 	})
 }
 
-func (a *App) skillRow(skill models.Skill) {
+func (a *App) skillRow(skill models.Skill, sel *ui.Selector[string]) {
 	name := skill.Name
 	if strings.TrimSpace(name) == "" {
 		name = "未命名技能"
@@ -92,10 +113,12 @@ func (a *App) skillRow(skill models.Skill) {
 		detail = "未填写"
 	}
 	row := libraryRow(libraryEntry{
-		Label:    skill.Name,
-		Title:    name,
-		Detail:   detail,
-		Selected: skill.ID == a.skillsSelected,
+		Label:  skill.Name,
+		Title:  name,
+		Detail: detail,
+		SelectedFunc: func() bool {
+			return sel.Is(skill.ID)
+		},
 		Trailing: func() {
 			enabled := skill.Enabled
 			compactSwitch(&enabled, "启用「"+skill.Name+"」", func() {
@@ -111,46 +134,51 @@ func (a *App) skillRow(skill models.Skill) {
 		},
 	})
 	row.OnClick(func() {
-		a.skillsSelected = skill.ID
-		a.Invalidate()
+		a.setSkillsSelected(skill.ID)
 	})
 }
 
-func (a *App) fixedSkillRow(id, title, body string) {
+func (a *App) fixedSkillRow(id, title, body string, sel *ui.Selector[string]) {
 	detail := preview(body, 60)
 	if detail == "" {
 		detail = "未填写"
 	}
 	row := libraryRow(libraryEntry{
-		Label:    title,
-		Title:    title,
-		Detail:   detail,
-		Selected: a.skillsSelected == id,
+		Label:  title,
+		Title:  title,
+		Detail: detail,
+		SelectedFunc: func() bool {
+			return sel.Is(id)
+		},
 	})
 	row.OnClick(func() {
-		a.skillsSelected = id
-		a.Invalidate()
+		a.setSkillsSelected(id)
 	})
 }
 
 func (a *App) newSkill() {
 	skill := models.Skill{ID: models.NewID(), Enabled: true}
 	a.settings.Skills = append(a.settings.Skills, skill)
-	a.skillsSelected = skill.ID
+	a.setSkillsSelected(skill.ID)
+	a.Invalidate()
 }
 
 func (a *App) selectedSkill() *models.Skill {
+	return a.skillByID(a.skillsSelected)
+}
+
+func (a *App) skillByID(id string) *models.Skill {
 	for i := range a.settings.Skills {
-		if a.settings.Skills[i].ID == a.skillsSelected {
+		if a.settings.Skills[i].ID == id {
 			return &a.settings.Skills[i]
 		}
 	}
 	return nil
 }
 
-func (a *App) skillEditor() {
+func (a *App) skillEditor(selected string) {
 	c := ui.Current()
-	switch a.skillsSelected {
+	switch selected {
 	case skillsPresetID:
 		a.skillTextEditor("全局预设", &a.settings.GlobalPreset, "预设内容")
 		return
@@ -158,7 +186,7 @@ func (a *App) skillEditor() {
 		a.skillTextEditor("去 AI 味规则", &a.settings.AIFlavorRules, "写作规则")
 		return
 	}
-	skill := a.selectedSkill()
+	skill := a.skillByID(selected)
 	if skill == nil {
 		ui.Column().Style(style.Padding(Space10), style.Gap(Space3)).Children(func() {
 			ui.Text("还没有技能").Style(style.FontSize(TypeHeadingSize), style.FontWeight(600))
@@ -217,14 +245,16 @@ func (a *App) deleteSkill(id string) {
 		}
 	}
 	if a.skillsSelected == id {
-		a.skillsSelected = skillsPresetID
+		next := skillsPresetID
 		if len(a.settings.Skills) > 0 {
-			a.skillsSelected = a.settings.Skills[0].ID
+			next = a.settings.Skills[0].ID
 		}
+		a.setSkillsSelected(next)
 	}
 	if a.saveUniverseSettings() {
 		a.Toast("已删除技能")
 	}
+	a.Invalidate()
 }
 
 func skillDeletePrompt(name string) string {

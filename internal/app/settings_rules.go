@@ -11,6 +11,26 @@ import (
 	"frthink/internal/kit"
 )
 
+// rulesState holds the long-term rules page's book selection, draft, notice
+// and cached world snapshot.
+type rulesState struct {
+	rulesStatus        string
+	rulesTask          bgTask
+	rulesAuto          bool
+	rulesProjectID     string
+	rulesEditing       bool
+	rulesDraft         string
+	rulesLoadedFor     string
+	rulesNotice        string
+	rulesCacheID       string
+	rulesCacheWorld    models.WorldBook
+	rulesCacheLoaded   bool
+	rulesCacheFailed   bool
+	rulesCacheFailedID string
+	rulesCacheLoading  bool
+	rulesCacheRun      int
+}
+
 // settingsRulesPage edits a book's long-term rules summary and restores its
 // previous revision from the prompt integration sub-page.
 

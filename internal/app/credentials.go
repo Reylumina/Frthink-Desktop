@@ -150,6 +150,7 @@ func (a *App) newCredential(provider *models.ProviderSetting) {
 	provider.CredentialID = profile.ID
 	a.apiKeyDraft = ""
 	a.scheduleSettingsSave()
+	a.bumpProviderRev()
 }
 
 // deleteCredential removes the provider's own credential and its stored
@@ -165,6 +166,7 @@ func (a *App) deleteCredential(provider *models.ProviderSetting) {
 	a.ensureCredentialProfiles()
 	a.apiKeyDraft = a.providerAPIKey(provider)
 	a.scheduleSettingsSave()
+	a.bumpProviderRev()
 }
 
 // pruneCredential drops a credential no provider references any more, along

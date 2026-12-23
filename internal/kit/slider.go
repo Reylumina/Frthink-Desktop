@@ -19,18 +19,6 @@ type SliderOptions struct {
 	Ticks        bool
 }
 
-// Slider renders a hairline rail with an accent fill, optional snap marks and a
-// 14 DIP thumb with a paper center.
-func Slider(value *float64, opts SliderOptions, onChange ...func()) ui.Element {
-	sig := ui.NewSignal(*value)
-	return SliderSignal(sig, opts, func() {
-		*value = sig.Peek()
-		if len(onChange) > 0 && onChange[0] != nil {
-			onChange[0]()
-		}
-	})
-}
-
 // SliderSignal is Slider editing sig directly, so controls whose labels follow
 // the value can read the same signal without rebuilding the view.
 func SliderSignal(sig *ui.Signal[float64], opts SliderOptions, onChange ...func()) ui.Element {

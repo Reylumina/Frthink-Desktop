@@ -12,6 +12,19 @@ import (
 	"frthink/internal/kit"
 )
 
+// bookInfoState holds the book-info editor dialog's draft fields and cover
+// loading state.
+type bookInfoState struct {
+	bookInfoOpen      *ui.Signal[bool]
+	bookInfoID        string
+	bookTitleDraft    string
+	bookSynopsisDraft string
+	bookCoverPayload  string
+	bookCoverDirty    bool
+	bookCoverLoading  bool
+	bookCoverLoadSeq  uint64
+}
+
 func (a *App) beginBookInfo(project models.Project) {
 	wasOpen := a.bookInfoOpen.Peek()
 	a.closeBookInfo()

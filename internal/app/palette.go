@@ -9,6 +9,15 @@ import (
 	"frthink/internal/kit"
 )
 
+// paletteState holds the command palette's open state, query and highlight.
+type paletteState struct {
+	paletteOpen     *ui.Signal[bool]
+	paletteQuery    string
+	paletteQuerySig *ui.Signal[string]
+	paletteIndex    int
+	paletteIndexSig *ui.Signal[int]
+}
+
 // paletteCommand is one row of the command palette. Shortcut is shown only for
 // commands that really have a window binding, so the palette teaches the keys
 // instead of claiming them.
