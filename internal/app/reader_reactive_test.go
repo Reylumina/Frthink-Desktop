@@ -107,8 +107,8 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 	bodyRev = s.readerBodySignal().Peek()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if s.ReaderQuery != "" || len(s.ReaderMatches) != 0 || tt.HasText("第 1 / 2 处") {
-		t.Fatalf("cleared reader search kept query %q, matches %v, texts %q", s.ReaderQuery, s.ReaderMatches, tt.Texts())
+	if query := s.readerQuerySignal().Peek(); query != "" || len(s.ReaderMatches) != 0 || tt.HasText("第 1 / 2 处") {
+		t.Fatalf("cleared reader search kept query %q, matches %v, texts %q", query, s.ReaderMatches, tt.Texts())
 	}
 	assertBodyOnlyRefresh("clear reader search", bodyRev)
 	tt.Key(0, ui.KeyEscape)

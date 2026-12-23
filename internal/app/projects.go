@@ -101,9 +101,8 @@ func (a *App) CreateBranch(project models.Project) {
 	}
 	branch.BranchRootID = root
 	branch.BranchOrder = order
-	zero := 0
-	branch.BodyCharacterCount = &zero
-	branch.BodyUTF16Length = &zero
+	branch.BodyCharacterCount = new(0)
+	branch.BodyUTF16Length = new(0)
 
 	payload.Manuscript = ""
 	payload.Chapters = []models.Chapter{}

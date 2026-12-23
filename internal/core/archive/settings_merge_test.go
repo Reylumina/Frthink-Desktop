@@ -733,6 +733,47 @@ func TestMergeBackupCorpusMergesIntoExistingLibrary(t *testing.T) {
 	}
 }
 
+func TestMergeBackupCorpusDeduplicatesArchiveEntryIDs(t *testing.T) {
+	dst := models.NewSettings()
+	dst.CorpusLibraries = []models.CorpusLibrary{{
+		ID: "c1", Name: "本地", Enabled: true,
+		Entries: []models.CorpusEntry{{ID: "e0", Title: "旧条目", Text: "旧正文"}},
+	}}
+	raw := mustMergeJSON(t, map[string]any{
+		"id": "root", "name": "归档", "enabled": true,
+		"collections": []any{
+			map[string]any{
+				"id": "c1", "name": "归档库", "enabled": true,
+				"entries": []any{
+					map[string]any{"id": "e0", "title": "重复旧条目", "text": "跳过"},
+					map[string]any{"id": "e1", "title": "新条目一", "text": "正文一"},
+					map[string]any{"id": "e1", "title": "重复新条目一", "text": "正文一"},
+					map[string]any{"id": "e2", "title": "新条目二", "text": "正文二"},
+					map[string]any{"id": "e2", "title": "重复新条目二", "text": "正文二"},
+				},
+			},
+		},
+	})
+
+	changed, err := MergeBackupCorpus(&dst, raw)
+	if err != nil {
+		t.Fatalf("MergeBackupCorpus: %v", err)
+	}
+	if !changed {
+		t.Fatal("MergeBackupCorpus reported no change")
+	}
+	entries := dst.CorpusLibraries[0].Entries
+	if len(entries) != 3 {
+		t.Fatalf("merged entries = %+v, want e0, e1, e2 without duplicate archive ids", entries)
+	}
+	if entries[0].ID != "e0" || entries[1].ID != "e1" || entries[2].ID != "e2" {
+		t.Fatalf("merged entry ids = %q, %q, %q; want e0, e1, e2", entries[0].ID, entries[1].ID, entries[2].ID)
+	}
+	if entries[1].Title != "新条目一" || entries[2].Title != "新条目二" {
+		t.Fatalf("merged entry titles = %q, %q; want first archived occurrence kept", entries[1].Title, entries[2].Title)
+	}
+}
+
 func TestMergeBackupCorpusNoopsAndErrors(t *testing.T) {
 	dst := models.NewSettings()
 	dst.CorpusLibraries = nil

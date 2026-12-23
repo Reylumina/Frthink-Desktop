@@ -10,7 +10,7 @@ import (
 // fieldSurfaceStyle gives a form field the shared recessed rest state and the
 // lifted focus state with an accent ring.
 func fieldSurfaceStyle(c *ui.Context, radius float32) s.Attr {
-	return paletteStyle(c, func(p design.Palette) s.Attr {
+	return DeskStyle(c, func(p design.Palette) s.Attr {
 		return s.Of(
 			s.Radius(radius),
 			s.Background(p.Field),
@@ -31,7 +31,7 @@ func fieldSurfaceStyle(c *ui.Context, radius float32) s.Attr {
 
 // fieldTextStyle colors a form field's text and placeholder from the palette.
 func fieldTextStyle(c *ui.Context) s.Attr {
-	return paletteStyle(c, func(p design.Palette) s.Attr {
+	return DeskStyle(c, func(p design.Palette) s.Attr {
 		return s.Of(
 			s.TextColor(p.Ink),
 			s.PlaceholderColor(p.InkTertiary),

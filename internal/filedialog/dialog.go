@@ -77,6 +77,7 @@ type preview struct {
 // Begin opens the picker at dir with name as the initial file name and loads
 // the list.
 func (d *Dialog) Begin(dir, name string) {
+	d.Exts = NormalizeExtensions(d.Exts)
 	d.Dir = existingDirOrHome(dir)
 	d.Name = name
 	d.Err = ""
@@ -183,8 +184,9 @@ func (d *Dialog) Confirm() (string, bool) {
 		path = filepath.Join(d.Dir, path)
 	}
 	if d.Mode == ModeSave {
-		if len(d.Exts) > 0 && !HasAnyExtension(path, d.Exts) {
-			path += "." + d.Exts[0]
+		exts := NormalizeExtensions(d.Exts)
+		if len(exts) > 0 && !HasAnyExtension(path, exts) {
+			path += "." + exts[0]
 		}
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
 			if d.pending != path {
@@ -259,11 +261,28 @@ func (d *Dialog) RenameEntry(oldName, newName string) error {
 func HasAnyExtension(name string, exts []string) bool {
 	lower := strings.ToLower(name)
 	for _, ext := range exts {
-		if strings.HasSuffix(lower, "."+strings.ToLower(ext)) {
+		ext = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), ".")
+		if ext != "" && strings.HasSuffix(lower, "."+ext) {
 			return true
 		}
 	}
 	return false
+}
+
+// NormalizeExtensions trims each extension and removes the optional leading
+// dot, so callers can pass either "json" or ".json" consistently.
+func NormalizeExtensions(exts []string) []string {
+	if len(exts) == 0 {
+		return exts
+	}
+	out := make([]string, 0, len(exts))
+	for _, ext := range exts {
+		ext = strings.TrimPrefix(strings.TrimSpace(ext), ".")
+		if ext != "" {
+			out = append(out, ext)
+		}
+	}
+	return out
 }
 
 func homeDir() string {

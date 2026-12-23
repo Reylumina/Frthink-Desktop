@@ -13,18 +13,18 @@ import (
 func (a *App) worldEvents(s *Session) {
 	c := ui.Current()
 	world := &s.Payload.World
-	a.clampIndex(&a.worldEvent, len(world.Events))
 	selSig := a.worldEventSignal()
+	a.clampSignalIndex(selSig, len(world.Events))
 	narrow := isNarrow() || a.pageWidth() < 760
 	pane := worldSplitPane(narrow)
 	pane.Children(func() {
 		a.renderWorldEntityIndex(s, worldEntityPaneSpec{
-			kind:  "events",
+			kind:  worldEntityEvents,
 			title: "事件卡", hint: "事件会按顺序接进大纲。", searchHint: "搜索事件或人物",
 			createPlaceholder: "新事件标题", createAction: "新建事件", createFallback: "新事件",
-			query: &a.worldEventQuery, draft: &a.newEventTitle,
-			querySig: a.worldEventQuerySignal(),
-			selected: &a.worldEvent, selectedSig: selSig, setSelected: a.setWorldEvent,
+			draft:       &a.newEventTitle,
+			querySig:    a.worldEventQuerySignal(),
+			selectedSig: selSig, setSelected: a.setWorldEvent,
 			count: len(world.Events),
 			item: func(i int) (string, string, string) {
 				ev := world.Events[i]
@@ -34,7 +34,7 @@ func (a *App) worldEvents(s *Session) {
 				world.Events = append(world.Events, models.NewEventCard(name))
 				a.setWorldEvent(len(world.Events) - 1)
 			},
-		}, nil)
+		})
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
 			ui.Dynamic(func() {
 				index := selSig.Get()
@@ -86,19 +86,19 @@ func (a *App) worldEvents(s *Session) {
 func (a *App) worldEntries(s *Session) {
 	c := ui.Current()
 	world := &s.Payload.World
-	a.clampIndex(&a.worldWorldbook, len(world.WorldbookEntries))
 	selSig := a.worldWorldbookSignal()
+	a.clampSignalIndex(selSig, len(world.WorldbookEntries))
 	narrow := isNarrow() || a.pageWidth() < 760
 	pane := worldSplitPane(narrow)
 	pane.Children(func() {
 		a.renderWorldEntityIndex(s, worldEntityPaneSpec{
-			kind:  "worldbook",
+			kind:  worldEntityWorldbook,
 			title: "世界书", hint: "常驻条目每轮带上，关键词条目在正文出现时触发。",
 			searchHint:        "搜索世界书",
 			createPlaceholder: "新条目标题", createAction: "新建条目", createFallback: "新条目",
-			query: &a.worldBookQuery, draft: &a.newWorldbookTitle,
-			querySig: a.worldBookQuerySignal(),
-			selected: &a.worldWorldbook, selectedSig: selSig, setSelected: a.setWorldWorldbook,
+			draft:       &a.newWorldbookTitle,
+			querySig:    a.worldBookQuerySignal(),
+			selectedSig: selSig, setSelected: a.setWorldWorldbook,
 			count: len(world.WorldbookEntries),
 			item: func(i int) (string, string, string) {
 				entry := world.WorldbookEntries[i]
@@ -109,14 +109,14 @@ func (a *App) worldEntries(s *Session) {
 					ID: models.NewID(), Title: title, Enabled: true, UpdatedAt: models.Now(),
 				})
 				a.setWorldWorldbook(len(world.WorldbookEntries) - 1)
-				a.syncWorldKeys(world.WorldbookEntries[a.worldWorldbook])
+				a.syncWorldKeys(world.WorldbookEntries[a.worldWorldbookSignal().Peek()])
 			},
 			onSelect: func(index int) {
 				if index >= 0 && index < len(world.WorldbookEntries) {
 					a.syncWorldKeys(world.WorldbookEntries[index])
 				}
 			},
-		}, nil)
+		})
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
 			ui.Dynamic(func() {
 				index := selSig.Get()

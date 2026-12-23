@@ -2,27 +2,9 @@ package kit
 
 import (
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
 )
-
-// paletteStyle builds attributes from the active palette and rebuilds them
-// when the window's theme changes.
-func paletteStyle(c *ui.Context, build func(design.Palette) s.Attr) s.Attr {
-	return s.Dynamic(func() s.Attr {
-		return build(design.For(c.Theme()))
-	})
-}
-
-// themeStyle builds attributes from the active theme and palette, for the
-// few controls whose shadow differs between light and dark appearance.
-func themeStyle(c *ui.Context, build func(*ui.Theme, design.Palette) s.Attr) s.Attr {
-	return s.Dynamic(func() s.Attr {
-		t := c.Theme()
-		return build(t, design.For(t))
-	})
-}
 
 // bevelAttrs outlines a raised surface with the palette's hairline rule.
 func bevelAttrs(p design.Palette) s.Attr {

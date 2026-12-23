@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -24,7 +25,10 @@ type TitleBarOptions struct {
 	Mark     string
 	Title    string
 	Subtitle string
-	Font     string
+	// SubtitleFunc, when set, provides the subtitle reactively and takes
+	// precedence over Subtitle.
+	SubtitleFunc func() string
+	Font         string
 
 	IsMaximized      func() bool
 	OnMinimize       func()
@@ -37,9 +41,6 @@ type TitleBarOptions struct {
 func WindowTitleBar(opt TitleBarOptions) {
 	c := ui.Current()
 	font := opt.Font
-	if font == "" {
-		font = design.FontFamily
-	}
 	ui.Row().Style(
 		s.Width(s.Fill),
 		s.Height(WindowTitleBarHeight),
@@ -48,35 +49,54 @@ func WindowTitleBar(opt TitleBarOptions) {
 		s.Gap(design.Space2),
 	).DragWindow().Children(func() {
 		titleBarMark(c, opt.Icon, opt.Mark)
-		ui.Text(opt.Title).Style(
-			s.Font(font),
+		titleStyle := []s.Attr{
 			s.FontSize(design.TypeSmallSize),
 			s.FontWeight(600),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.TextColor(p.Ink)
 			}),
-		)
-		if opt.Subtitle != "" {
-			ui.Text("·").Style(
-				s.FontSize(design.TypeCaptionSize),
-				paletteStyle(c, func(p design.Palette) s.Attr {
-					return s.TextColor(p.InkTertiary)
-				}),
-			)
-			ui.Text(opt.Subtitle).Style(
-				s.Font(font),
-				s.FontSize(design.TypeCaptionSize),
-				s.MaxLines(1),
-				paletteStyle(c, func(p design.Palette) s.Attr {
-					return s.TextColor(p.InkMuted)
-				}),
-			)
+		}
+		if font != "" {
+			titleStyle = append([]s.Attr{s.Font(font)}, titleStyle...)
+		}
+		ui.Text(opt.Title).Style(titleStyle...)
+		if opt.SubtitleFunc != nil {
+			ui.Show(func() bool { return opt.SubtitleFunc() != "" }, func() {
+				titleBarSubtitleSeparator(c)
+				titleBarSubtitle(c, font, opt.SubtitleFunc)
+			})
+		} else if opt.Subtitle != "" {
+			titleBarSubtitleSeparator(c)
+			titleBarSubtitle(c, font, opt.Subtitle)
 		}
 		ui.Spacer().Style(s.Grow(1))
 		if opt.OnMinimize != nil || opt.OnToggleMaximize != nil || opt.OnClose != nil {
 			titleBarControls(c, opt)
 		}
 	})
+}
+
+func titleBarSubtitleSeparator(c *ui.Context) {
+	ui.Text("·").Style(
+		s.FontSize(design.TypeCaptionSize),
+		DeskStyle(c, func(p design.Palette) s.Attr {
+			return s.TextColor(p.InkTertiary)
+		}),
+	)
+}
+
+func titleBarSubtitle[V ui.StringValue](c *ui.Context, font string, subtitle V) {
+	attrs := []s.Attr{
+		s.FontSize(design.TypeCaptionSize),
+		s.MaxLines(1),
+		DeskStyle(c, func(p design.Palette) s.Attr {
+			return s.TextColor(p.InkMuted)
+		}),
+	}
+	if font != "" {
+		attrs = append([]s.Attr{s.Font(font)}, attrs...)
+	}
+	ui.Text(subtitle).Style(attrs...)
 }
 
 func titleBarMark(c *ui.Context, icon ui.ImageSource, mark string) {
@@ -87,7 +107,7 @@ func titleBarMark(c *ui.Context, icon ui.ImageSource, mark string) {
 			s.Radius(design.RadiusMark),
 			s.BorderWidth(1),
 			s.Padding(1, 1),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.BorderColor(p.Rule.Alpha(0.75))
 			}),
 		).Children(func() {
@@ -108,14 +128,14 @@ func titleBarMark(c *ui.Context, icon ui.ImageSource, mark string) {
 		s.Radius(design.RadiusMark),
 		s.Align(s.Center),
 		s.Justify(s.Center),
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Background(p.Accent)
 		}),
 	).Children(func() {
 		ui.Text(mark).Style(
 			s.FontSize(design.TypeCaptionSize),
 			s.FontWeight(700),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.TextColor(p.OnAccent)
 			}),
 		)
@@ -134,32 +154,71 @@ const (
 func titleBarControls(c *ui.Context, opt TitleBarOptions) {
 	ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(titleButtonGap)).Children(func() {
 		if opt.OnMinimize != nil {
-			titleControlButton(c, "最小化", titleControlMinimize, false, opt.OnMinimize)
+			titleControlButton(c, "最小化", fixedTitleShape(titleControlMinimize), false, opt.OnMinimize)
 		}
 		if opt.OnToggleMaximize != nil {
-			shape := titleControlMaximize
-			label := "最大化"
-			if opt.IsMaximized != nil && opt.IsMaximized() {
-				shape = titleControlRestore
-				label = "还原"
+			maximized := ui.NewSignal(opt.IsMaximized != nil && opt.IsMaximized())
+			if win := mygo.CurrentWindow(); win != nil {
+				offMaximize := win.OnMaximize(func() {
+					c.Post(func() { maximized.Set(true) })
+				})
+				offUnmaximize := win.OnUnmaximize(func() {
+					c.Post(func() { maximized.Set(false) })
+				})
+				ui.OnCleanup(func() {
+					offMaximize()
+					offUnmaximize()
+				})
 			}
-			titleControlButton(c, label, shape, true, opt.OnToggleMaximize)
+			if opt.IsMaximized != nil {
+				ui.Watch(func() bool {
+					_ = c.Size().Get()
+					return opt.IsMaximized()
+				}, func(v, _ bool) {
+					maximized.Set(v)
+				})
+			}
+			label := func() string {
+				if maximized.Get() {
+					return "还原"
+				}
+				return "最大化"
+			}
+			shape := func() titleControlShape {
+				if maximized.Peek() {
+					return titleControlRestore
+				}
+				return titleControlMaximize
+			}
+			button := titleControlButton(c, label, shape, true, func() {
+				opt.OnToggleMaximize()
+				if opt.IsMaximized != nil {
+					maximized.Set(opt.IsMaximized())
+				}
+			})
+			ui.Watch(maximized.Get, func(_, _ bool) {
+				button.Repaint()
+			})
 		}
 		if opt.OnClose != nil {
-			titleControlButton(c, "关闭", titleControlClose, false, opt.OnClose)
+			titleControlButton(c, "关闭", fixedTitleShape(titleControlClose), false, opt.OnClose)
 		}
 	})
 }
 
-func titleControlButton(
+func fixedTitleShape(shape titleControlShape) func() titleControlShape {
+	return func() titleControlShape { return shape }
+}
+
+func titleControlButton[V ui.StringValue](
 	c *ui.Context,
-	label string,
-	shape titleControlShape,
+	label V,
+	shape func() titleControlShape,
 	snap bool,
 	onActivate func(),
-) {
-	hovered := ui.NewSignal(false)
-	button := ui.Box().Label(label).Role(ui.RoleButton).Style(
+) ui.Element {
+	isClose := shape() == titleControlClose
+	button := ui.ButtonBase().TabStop(false).FocusRing(false).Label(label).Tooltip(label).Style(
 		s.Width(titleButtonWidth),
 		s.Height(titleButtonHeight),
 		s.Align(s.Center),
@@ -167,10 +226,10 @@ func titleControlButton(
 		s.Cursor(s.CursorPointer),
 		s.Radius(design.RadiusTight),
 		s.Background(s.Transparent),
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			hoverBackground := p.Hover
 			pressedBackground := p.Pressed
-			if shape == titleControlClose {
+			if isClose {
 				hoverBackground = p.Danger
 				pressedBackground = p.Danger.MixOklab(p.Ink, 0.12)
 			}
@@ -183,26 +242,20 @@ func titleControlButton(
 			)
 		}),
 		MotionPress,
-	).Tooltip(label)
+	)
 	if snap {
 		button = button.MaximizeButton()
 	}
-	button.OnHover(func(in bool) {
-		hovered.Set(in)
-	})
 	button.OnClick(func() {
 		onActivate()
 	})
 	button.DrawOver(func(painter *ui.Painter, box ui.Rect) {
 		p := design.For(painter.Theme())
-		color := titleGlyphColor(p, shape, hovered.Peek())
+		shape := shape()
+		color := titleGlyphColor(p, shape, painter.Hovered())
 		paintTitleControl(painter, box, shape, color)
 	})
-	ui.Effect(func() {
-		c.Theme()
-		hovered.Get()
-		button.Repaint()
-	})
+	return button
 }
 
 func titleGlyphColor(p design.Palette, shape titleControlShape, hovered bool) s.Color {

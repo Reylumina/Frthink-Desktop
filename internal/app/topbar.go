@@ -17,18 +17,6 @@ func workbenchTopBar(body func()) {
 	kit.WorkbenchTopBar(body)
 }
 
-// pageWorkbenchHeader draws the shared compact header used by the shelf, world
-// and universe pages: a 44 DIP bar with a title, inline meta and trailing
-// capsule actions on one hairline, starting at the same Space6 edge as Writer.
-func (a *App) pageWorkbenchHeader(title, meta string, actions func()) {
-	workbenchTopBar(func() {
-		a.workbenchHeading(title, meta)
-		if actions != nil {
-			workbenchActions(actions)
-		}
-	})
-}
-
 // workbenchHeading is the one title/meta cluster shared by every workbench
 // header: 16 pt semibold title with a 12 pt quiet meta line, aligned on one
 // baseline and left edge.

@@ -505,8 +505,7 @@ func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cover := "data:image/png;base64,AAAA"
-	project.CoverImagePayload = &cover
+	project.CoverImagePayload = new("data:image/png;base64,AAAA")
 	if err := st.SaveProject(project); err != nil {
 		t.Fatal(err)
 	}
@@ -528,14 +527,14 @@ func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
 	if loaded[0].CoverImagePayload != nil || !loaded[0].CoverImageExternal {
 		t.Fatalf("loaded project cover state = %+v", loaded[0])
 	}
-	if got, err := st.LoadProjectCover(project.ID); err != nil || got != cover {
+	if got, err := st.LoadProjectCover(project.ID); err != nil || got != *project.CoverImagePayload {
 		t.Fatalf("loaded cover = %q err=%v", got, err)
 	}
 	// A metadata-only save keeps the external file.
 	if err := st.SaveProject(loaded[0]); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := st.LoadProjectCover(project.ID); err != nil || got != cover {
+	if got, err := st.LoadProjectCover(project.ID); err != nil || got != *project.CoverImagePayload {
 		t.Fatalf("cover lost after metadata save: %q err=%v", got, err)
 	}
 	if err := st.DeleteProjectCover(project.ID); err != nil {
@@ -547,8 +546,7 @@ func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
 
 	// Simulate an old project.json with the cover inline; loading migrates it.
 	legacy := models.NewProject("旧封面")
-	legacyCover := "data:image/png;base64,BBBB"
-	legacy.CoverImagePayload = &legacyCover
+	legacy.CoverImagePayload = new("data:image/png;base64,BBBB")
 	legacyDir := filepath.Join(root, "projects", legacy.ID)
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -573,7 +571,7 @@ func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
 	if !migrated.CoverImageExternal || migrated.CoverImagePayload != nil {
 		t.Fatalf("legacy cover not migrated in memory: %+v", migrated)
 	}
-	if got, err := st.LoadProjectCover(legacy.ID); err != nil || got != legacyCover {
+	if got, err := st.LoadProjectCover(legacy.ID); err != nil || got != *legacy.CoverImagePayload {
 		t.Fatalf("migrated cover = %q err=%v", got, err)
 	}
 	rewritten, err := os.ReadFile(filepath.Join(legacyDir, "project.json"))

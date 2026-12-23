@@ -30,7 +30,7 @@ func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 		payload.RequestSnapshots = append(payload.RequestSnapshots, snapshotWithTokens(10))
 	}
 	trimRequestSnapshots(&payload)
-	if len(payload.RequestSnapshots) != requestSnapshotLimit {
+	if len(payload.RequestSnapshots) != snapshotLimit {
 		t.Fatalf("the count cap kept %d records", len(payload.RequestSnapshots))
 	}
 
@@ -44,7 +44,7 @@ func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 	for _, snapshot := range payload.RequestSnapshots {
 		total += snapshot.EstimatedInputTokens
 	}
-	if total > requestSnapshotTokenBudget {
+	if total > snapshotTokenBudget {
 		t.Fatalf("the budget kept %d tokens in %d records", total, len(payload.RequestSnapshots))
 	}
 	if len(payload.RequestSnapshots) != 3 {
@@ -88,7 +88,7 @@ func TestOpeningOversizedSnapshotLogTrimsIt(t *testing.T) {
 	for _, snapshot := range opened.Payload.RequestSnapshots {
 		total += snapshot.EstimatedInputTokens
 	}
-	if len(opened.Payload.RequestSnapshots) != 3 || total > requestSnapshotTokenBudget {
+	if len(opened.Payload.RequestSnapshots) != 3 || total > snapshotTokenBudget {
 		t.Fatalf("open kept %d records with %d tokens", len(opened.Payload.RequestSnapshots), total)
 	}
 	if opened.Payload.RequestSnapshots[len(opened.Payload.RequestSnapshots)-1].ID != newest {

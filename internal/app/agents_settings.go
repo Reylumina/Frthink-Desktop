@@ -62,7 +62,7 @@ func (a *App) agentProfileSelector(agentSig *ui.Signal[string]) {
 			})
 			if len(a.settings.Agents) > 1 {
 				textAction("删除").OnClick(func() {
-					a.deleteAgentProfile(a.activeAgentID)
+					a.deleteAgentProfile(a.activeAgent())
 				})
 			}
 		})

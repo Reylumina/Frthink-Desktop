@@ -302,8 +302,8 @@ func TestSettingsOpensSkillsAsASecondaryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/settings" || a.settingsTabState != settingsTabWriting {
-		t.Fatalf("writing section = %q tab %d", a.router.Path(), a.settingsTabState)
+	if a.router.Path() != "/settings" || a.settingsTabSignal().Peek() != settingsTabWriting {
+		t.Fatalf("writing section = %q tab %d", a.router.Path(), a.settingsTabSignal().Peek())
 	}
 	if !tt.HasText("提示词集成") || tt.HasText("全局预设与技能") {
 		t.Fatalf("writing overview texts = %q", tt.Texts())
@@ -342,7 +342,7 @@ func TestUniverseAndSkillsPages(t *testing.T) {
 		ID: "universe-test", Title: "某城约定", Kind: models.UniversePreset,
 		Body: "第三人称限知。", Enabled: true, UpdatedAt: models.Now(),
 	}}
-	a.universeSelected = "universe-test"
+	a.setUniverseSelected("universe-test")
 	a.router.Replace("/universe")
 	tt.Frame()
 	if !tt.HasText("宇宙") || !tt.HasText("新建资料") || !tt.HasText("全局预设") {
@@ -357,21 +357,21 @@ func TestUniverseAndSkillsPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.settings.UniverseEntries) != before+1 || a.universeSelected == "" {
-		t.Fatalf("entries=%d selected=%q", len(a.settings.UniverseEntries), a.universeSelected)
+	if len(a.settings.UniverseEntries) != before+1 || a.universeSelectedSignal().Peek() == "" {
+		t.Fatalf("entries=%d selected=%q", len(a.settings.UniverseEntries), a.universeSelectedSignal().Peek())
 	}
-	entry := a.universeEntry(a.universeSelected)
+	entry := a.universeEntry(a.universeSelectedSignal().Peek())
 	if entry == nil {
 		t.Fatal("new universe entry missing")
 	}
 	entry.Title = "雨夜约定"
 	a.saveUniverseEntry(entry)
 	a.toggleUniverseEntry(*entry, true)
-	if !slices.Contains(a.session.Payload.EnabledUniverseEntryIDs, a.universeSelected) {
+	if !slices.Contains(a.session.Payload.EnabledUniverseEntryIDs, a.universeSelectedSignal().Peek()) {
 		t.Fatal("universe entry was not enabled for the open project")
 	}
 
-	a.skillsSelected = ""
+	a.setSkillsSelected("")
 	a.router.Replace("/materials/skills")
 	tt.Frame()
 	if !tt.HasText("全局预设与技能") || !tt.HasText("全局预设") || !tt.HasText("去 AI 味规则") {
@@ -393,7 +393,7 @@ func TestUniverseCreateMenuFitsANarrowCard(t *testing.T) {
 		ID: "universe-narrow", Title: "禁止", Kind: models.UniversePreset,
 		Body: "禁止出现转折性段落。", Enabled: true, UpdatedAt: models.Now(),
 	}}
-	a.universeSelected = "universe-narrow"
+	a.setUniverseSelected("universe-narrow")
 	tt := ui.NewTester(a.View, 700, 900)
 	a.router.Replace("/universe")
 	tt.Frame()
@@ -825,19 +825,19 @@ func TestWorldPageBuilds(t *testing.T) {
 	if !tt.HasText("世界") || !tt.HasText("概览") || !tt.HasText("从正文提取设定") {
 		t.Fatalf("world texts = %q", tt.Texts())
 	}
-	a.worldSection = "人物卡"
+	a.setWorldSection("人物卡")
 	a.Invalidate()
 	tt.Frame()
 	if !tt.HasText("人物卡") {
 		t.Fatalf("character section texts = %q", tt.Texts())
 	}
-	a.worldSection = "世界书"
+	a.setWorldSection("世界书")
 	a.Invalidate()
 	tt.Frame()
 	if !tt.HasText("世界书") {
 		t.Fatalf("worldbook section texts = %q", tt.Texts())
 	}
-	a.worldSection = "模板与规则"
+	a.setWorldSection("模板与规则")
 	a.Invalidate()
 	tt.Frame()
 	if !tt.HasText("长期规则") || !tt.HasText("仿写模板") {

@@ -100,19 +100,15 @@ type Server struct {
 	running        bool
 	stopping       bool
 
-	sources     map[string]storedSource
-	sourceOrder []string
-	sourceBytes int
 	// sourceByteBudget bounds retained source text in memory. It defaults to
 	// maxStoredSourceBytes and is a field so tests can exercise eviction with
 	// small payloads.
+	sources          boundedCache[storedSource]
 	sourceByteBudget int
 	jobs             map[string]models.DistillationJob
 	idempotency      map[string]string
 	jobOrder         []string
-	patches          map[string]models.VerifiedPatch
-	patchOrder       []string
-	patchBytes       int
+	patches          boundedCache[models.VerifiedPatch]
 	patchByteBudget  int
 	conflicts        map[string]map[string]models.ConflictCase
 	cancels          map[string]context.CancelFunc
@@ -133,11 +129,11 @@ func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, d
 		diagnostics:      diag,
 		appVersion:       appVersion,
 		distillFn:        distillFn,
-		sources:          make(map[string]storedSource),
+		sources:          newBoundedCache(maxStoredSources, func(src storedSource) int { return len(src.text) }),
 		sourceByteBudget: maxStoredSourceBytes,
 		jobs:             make(map[string]models.DistillationJob),
 		idempotency:      make(map[string]string),
-		patches:          make(map[string]models.VerifiedPatch),
+		patches:          newBoundedCache(maxStoredPatches, patchStorageSize),
 		patchByteBudget:  maxStoredPatchBytes,
 		conflicts:        make(map[string]map[string]models.ConflictCase),
 		cancels:          make(map[string]context.CancelFunc),
@@ -259,12 +255,8 @@ func (s *Server) Stop() {
 	s.mu.Unlock()
 	s.jobWG.Wait()
 	s.mu.Lock()
-	s.sources = make(map[string]storedSource)
-	s.sourceOrder = nil
-	s.sourceBytes = 0
-	s.patches = make(map[string]models.VerifiedPatch)
-	s.patchOrder = nil
-	s.patchBytes = 0
+	s.sources.clear()
+	s.patches.clear()
 	s.conflicts = make(map[string]map[string]models.ConflictCase)
 	s.stopping = false
 	s.mu.Unlock()
@@ -280,20 +272,27 @@ func (s *Server) Status() (running bool, addr string) {
 // Handler returns the http.Handler for direct testing or serving.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/health", s.withAuth(s.handleHealth))
-	mux.HandleFunc("/v1/launcher/health", s.withAuth(s.handleLauncherHealth))
-	mux.HandleFunc("/v1/events", s.withAuth(s.handleEvents))
-	mux.HandleFunc("/v1/events/replay", s.withAuth(s.handleEventsReplay))
-	mux.HandleFunc("/v1/distillation/capabilities", s.withAuth(s.handleCapabilities))
-	mux.HandleFunc("/v1/distillation/sources", s.withAuth(s.handleSources))
-	mux.HandleFunc("/v1/distillation/sources/", s.withAuth(s.handleSourceByID))
-	mux.HandleFunc("/v1/distillation/jobs", s.withAuth(s.handleJobs))
-	mux.HandleFunc("/v1/distillation/jobs/", s.withAuth(s.handleJobByID))
-	mux.HandleFunc("/v1/distillation/conflicts/", s.withAuth(s.handleResolveConflict))
-	mux.HandleFunc("/v1/body-sync/session", s.withAuth(s.handleBodySyncSession))
-	mux.HandleFunc("/v1/body-sync/locks", s.withAuth(s.handleBodySyncLocks))
-	mux.HandleFunc("/v1/body-sync/operations", s.withAuth(s.handleBodySyncOperations))
-	mux.HandleFunc("/v1/tombstones", s.withAuth(s.handleTombstones))
+	mux.HandleFunc("GET /v1/health", s.withAuth(s.handleHealth))
+	mux.HandleFunc("GET /v1/launcher/health", s.withAuth(s.handleLauncherHealth))
+	mux.HandleFunc("GET /v1/events", s.withAuth(s.handleEventsReplay))
+	mux.HandleFunc("GET /v1/events/replay", s.withAuth(s.handleEventsReplay))
+	mux.HandleFunc("GET /v1/distillation/capabilities", s.withAuth(s.handleCapabilities))
+	mux.HandleFunc("GET /v1/distillation/sources", s.withAuth(s.handleListSources))
+	mux.HandleFunc("POST /v1/distillation/sources", s.withAuth(s.handleCreateSource))
+	mux.HandleFunc("GET /v1/distillation/sources/{id}", s.withAuth(s.handleSourceByID))
+	mux.HandleFunc("GET /v1/distillation/jobs", s.withAuth(s.handleListJobs))
+	mux.HandleFunc("POST /v1/distillation/jobs", s.withAuth(s.handleCreateJob))
+	mux.HandleFunc("GET /v1/distillation/jobs/{id}", s.withAuth(s.handleJob))
+	mux.HandleFunc("GET /v1/distillation/jobs/{id}/metrics", s.withAuth(s.handleJobMetrics))
+	mux.HandleFunc("GET /v1/distillation/jobs/{id}/patch", s.withAuth(s.handleJobPatch))
+	mux.HandleFunc("POST /v1/distillation/jobs/{id}/cancel", s.withAuth(s.handleCancelJob))
+	mux.HandleFunc("POST /v1/distillation/conflicts/{id}/resolve", s.withAuth(s.handleResolveConflict))
+	mux.HandleFunc("GET /v1/body-sync/session", s.withAuth(s.handleBodySyncSession))
+	mux.HandleFunc("GET /v1/body-sync/locks", s.withAuth(s.handleBodySyncLocksGet))
+	mux.HandleFunc("POST /v1/body-sync/locks", s.withAuth(s.handleBodySyncLocksPost))
+	mux.HandleFunc("POST /v1/body-sync/operations", s.withAuth(s.handleBodySyncOperations))
+	mux.HandleFunc("GET /v1/tombstones", s.withAuth(s.handleTombstonesGet))
+	mux.HandleFunc("POST /v1/tombstones", s.withAuth(s.handleTombstonesPost))
 	return mux
 }
 
@@ -343,11 +342,7 @@ func (s *Server) emitEventLocked(typ, jobID, sourceID, stage, msg string) {
 	}
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
-		return
-	}
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":   "ok",
 		"service":  "frthink-pc-core",
@@ -356,11 +351,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleLauncherHealth(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
-		return
-	}
+func (s *Server) handleLauncherHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":            "ok",
 		"ready":             true,
@@ -368,15 +359,7 @@ func (s *Server) handleLauncherHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	s.handleEventsReplay(w, r)
-}
-
 func (s *Server) handleEventsReplay(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
-		return
-	}
 	afterSeq, _ := strconv.ParseInt(r.URL.Query().Get("after_seq"), 10, 64)
 	s.mu.RLock()
 	var out []models.DistillationEvent
@@ -396,11 +379,7 @@ func (s *Server) handleEventsReplay(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
-		return
-	}
+func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
 	modelName := s.modelName
 	s.mu.RUnlock()

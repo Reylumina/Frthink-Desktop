@@ -9,7 +9,7 @@ and keeps prompt text byte identical to the prompt library it was ported from.
 ```mermaid
 flowchart TB
   main["main.go: window, menu, keyring, deferred PC Core start"] --> app["internal/app: shell, router, session & subpackages"]
-  app --> subviews["internal/app/{usagechart,promptsview,translationview,skillsview,paletteview}"]
+  app --> subviews["internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,skillsview,translationview,universeview,usagechart}"]
   app --> updater["internal/updater: GitHub release & mirror engine"]
   app --> design["internal/design"]
   app --> kit["internal/kit: controls, icons, desk styles, menu, topbar"]
@@ -28,59 +28,61 @@ flowchart TB
 
 Dependencies point inward. `internal/core/*` and `internal/updater` never import
 `internal/app` or MyGo. Standalone UI subpackages under `internal/app/*`
-(`usagechart`, `promptsview`, `translationview`, `skillsview`, `paletteview`)
+(`bookinfoview`, `branchesview`, `corpusview`, `libraryview`, `paletteview`, `promptsview`, `readerview`, `skillsview`, `translationview`, `universeview`, `usagechart`)
 render from plain `Props` structs and import only `mygo`, `internal/design`,
 `internal/kit`, and `internal/core/models` with zero dependency on `package app`.
 
 ## UI state, threading, and lifecycle
 
 `App.View` runs on the UI thread using MyGo `v1.0.0-beta.14` retained UI.
-Domain UI state is decomposed out of `App` into 14 embedded sub-state structs
-co-located with the feature files that own them (`worldState`, `rulesState`,
-`rewriteState`, `corpusState`, `bookInfoState`, `sharedSourceState`,
-`paletteState`, `confirmState`, `themeCacheState`, `shelfState`,
-`providerUIState`, `writerUIState`, `pcCoreUIState`, `storageArchiveState`),
-keeping `App` focused on shell chrome, routing, persistence, and lifecycle
-coordination; `Session` is likewise decomposed into 4 embedded sub-states
-(`sessionStreamState`, `sessionReaderState`, `sessionTranslationState`,
-`sessionSaveState`), the auto-updater engine lives in `internal/updater` (with
-`updater_ui.go` as the UI controller), and three async coalesced disk writers
-share generic `coalescedWriter[T]`.
+Domain UI state is decomposed out of `App` into domain-owned embedded
+sub-state structs co-located with their feature files (each exposing `reset()`
+for project switch/close cleanup), keeping `App` focused on shell chrome,
+routing, persistence, and lifecycle coordination; `Session` is likewise
+decomposed into 4 embedded sub-states (`sessionStreamState`,
+`sessionReaderState`, `sessionTranslationState`, `sessionSaveState`), the
+auto-updater engine lives in `internal/updater` (with `updater_ui.go` as the UI
+controller), and three async coalesced disk writers share generic
+`coalescedWriter[T]`.
 
 Shell and page regions are isolated into independent reactive signal domains:
-- **Shell & overlays**: `windowBarRev`, `sidebarRev`, `rev`, `toastRev`,
-  `dialogRev`, `themeMode`/`themeFamily`, `shellLayout`, modal boolean signals
-  (`kit.Dialog` / `kit.ModalShell`), `confirmSpecSig` (reactive confirm dialog),
-  persistent `*ui.Signal[bool]` popover signals (`kit.PopoverBase`), and the
-  shared `overflowMenuKey` (`*ui.Signal[string]`) for three-dot overflow menus
+- **Shell & overlays**: `sidebarRev`, `rev`, `dialogRev`,
+  `themeMode`/`themeFamily`, `shellLayout` + `ui.DynamicOn` breakpoint gating
+  (so pixel resizing never remounts active pages), reactive `kit.WindowTitleBar`
+  (`SubtitleFunc` + window maximize events), native `ui.ToastViewportBase`
+  toasts, modal boolean signals (`kit.Dialog` / `kit.ModalShell`),
+  `confirmSpecSig` (reactive confirm dialog), persistent `*ui.Signal[bool]`
+  popover signals (`kit.PopoverBase` / `kit.PopoverIconButton`), and the shared
+  `overflowMenuKey` (`*ui.Signal[string]`) for three-dot overflow menus
   (`kit.MoreMenuButton`).
 - **Localized feature domains**: `providerRev` (settings provider editor and
   rail summary), `composerPillRev` (model/thinking pill),
   `appearancePreviewRev` (appearance typography preview), `updateRev` (About
   updater card), `rewriteRev`/`rewritePromptRev` (inline rewrite popover),
   `agentsRev` (writing agents editor), `rulesRev` (long-term rules card),
-  `corpusRev` and `corpusLibraryNameSig` (corpus libraries/entries/shortcuts),
-  `universeRev` and `sharedSourcesRev` (shared universe and reference dialog),
-  `worldRev` and `worldIndexRev` (world characters/events/worldbook without
-  tearing down focused `TextInput`s), `ui.Set[string]` for writer chat
-  multi-select, and `Session.readerBodyRev`/`readerFontRev` (reader display,
-  bookmarks, and search highlights).
-- **O(1) tab & master-detail selection**: Settings tabs, World sections,
-  Skills, Shared Universe, Corpus, World entities (characters, events,
-  worldbook entries), Prompt Review snapshots, Writing Agents, and Archive
-  target project selection all bind persistent selection signals with
-  `ui.NewSelector` and localized `ui.Dynamic` detail panes so switching tabs or
-  rows never rebuilds the page shell or list.
-- **Sliders & inputs**: All sliders use `kit.SliderSignal` (`notchSliderSignal`)
-  with reactive numeric readouts (legacy `*float64` pointer bridges have been
-  removed), and `kit.SearchField` binds persistent `*ui.Signal[string]` values.
+  `chatShortcutsRev` (chat shortcuts), `corpusRev` and `corpusLibraryNameSig`
+  (corpus libraries/entries), `universeRev` and `sharedSourcesRev` (shared
+  universe and reference dialog), `worldRev` and `worldIndexRev` (world
+  characters/events/worldbook without tearing down focused `TextInput`s),
+  `ui.Set[string]` for writer chat multi-select, and
+  `Session.readerBodyRev`/`readerFontRev` (reader display, bookmarks, and
+  search highlights).
+- **Single-source signals & O(1) selection**: Pure UI selection, tab, draft,
+  and search states live directly in persistent `*ui.Signal[T]` instances
+  (with zero mirror fields), bound via `ui.NewSelector` and localized
+  `ui.Dynamic` detail panes so switching tabs or rows never rebuilds the page
+  shell or list.
+- **Native controls**: Sliders use `kit.SliderSignal` (`notchSliderSignal`)
+  with reactive numeric readouts, search boxes use `kit.SearchField`, switches
+  use `ui.SwitchBase` / `kit.SwitchSignal`, and thinking disclosures use
+  `ui.CollapsibleBase` with `style.GroupHover`.
 - **Streaming & reply toggles**: When windowed, LLM streaming deltas
   (`EventDelta` / `EventReasoning`) coalesce per frame (~31 ms, immediate when
-  headless), route to separate `Session.streamRev` (content) and
-  `Session.reasoningStreamRev` (thinking) signals, and update live token counts
-  in O(1) incrementally during streaming. Individual reply and thinking
-  disclosures use per-row local `*ui.Signal[bool]` toggles without full-page
-  invalidation.
+  headless) through a single `consumeGenerationStream` path, route to separate
+  `Session.streamRev` (content) and `Session.reasoningStreamRev` (thinking)
+  signals, and update live token counts in O(1) incrementally. Individual reply
+  and thinking disclosures use per-row local `*ui.Signal[bool]` toggles without
+  full-page invalidation.
 
 Background goroutines (LLM streaming, world refresh, long-term rules, character
 ingest, corpus extract, rewrite, autosave, archive I/O, cover decode, reader
@@ -260,18 +262,20 @@ guards cancellation.
 - **World refresh** (`world_refresh.go`): chunks the manuscript via
   `llm.MakeBudget` and `SummaryModel`, tracks incremental progress via
   `AnalysisSourceHash` / `RefreshedUpTo`, merges via normalized lookup maps,
-  and gates writes with `requestAgentApproval("world", ...)`.
+  and gates writes with `requestAgentApproval(agentApprovalWorld, ...)`.
 - **Long-term rules** (`long_term_rules.go`): manual and threshold-triggered
   `maybeAutoSummarize` record evaluated turn keys (including `NO_ADDITIONS`) so
   covered turns are never resent.
 - **PC Core** (`internal/core/pccore`, `pccore_runtime.go`,
   `pccore_distill.go`): optional HTTP server (`lan`/`tailscale`, ≥32-char
-  token, 60 s `IdleTimeout`) exposing `/v1/health`, `/v1/launcher/health`,
-  `/v1/events*`, `/v1/distillation/*`, `/v1/body-sync/*`, and `/v1/tombstones`.
-  The UI thread publishes open-project and provider snapshots via
-  `atomic.Pointer[coreRuntimeState]` and runs start/stop off the UI thread,
-  eliminating UI ↔ HTTP deadlocks. `Server.Stop` sets `stopping`, runs
-  `Shutdown` (with `Close` fallback), then cancels jobs and waits.
+  token, 60 s `IdleTimeout`) using Go 1.22+ `http.ServeMux` method/path routing
+  and generic `boundedCache[V]` for source/patch memory budgets, exposing
+  `/v1/health`, `/v1/launcher/health`, `/v1/events*`, `/v1/distillation/*`,
+  `/v1/body-sync/*`, and `/v1/tombstones`. The UI thread publishes
+  open-project and provider snapshots via `atomic.Pointer[coreRuntimeState]`
+  and runs start/stop off the UI thread, eliminating UI ↔ HTTP deadlocks.
+  `Server.Stop` sets `stopping`, runs `Shutdown` (with `Close` fallback), then
+  cancels jobs and waits.
 
 ## Manuscript paging, reader, and translation
 
@@ -282,10 +286,12 @@ guards cancellation.
   auto-page on save/import and open only the trailing 2-page window
   (`Session.BodyWindow`); expanding earlier pages loads off the UI thread
   without triggering a save.
-- **Reader** (`reader.go`, `session_reader.go`): virtualized `ui.List` over
-  UTF-16-indexed paragraphs for both original and translated text. Paged books
-  build prefix indexes and debounced search matches asynchronously off the UI
-  thread and cache boundary paragraphs with a 6-page LRU.
+- **Reader** (`reader.go`, `readerview/page.go`, `session_reader.go`,
+  `body_page_cache.go`): virtualized `ui.List` over UTF-16-indexed paragraphs
+  for both original and translated text. Paged books build prefix indexes and
+  debounced search matches asynchronously off the UI thread and share
+  `bodyPageCache` (6-page UI LRU / 4-page search LRU) for cross-page paragraph
+  resolution.
 - **Translation** (`models/translation.go`, `session_translation.go`,
   `translation.go`): splits text on blank lines and punctuation (40–600 runes),
   decodes UTF-8/UTF-16/GB18030, indexes segments by `SourceHash` in O(1), and

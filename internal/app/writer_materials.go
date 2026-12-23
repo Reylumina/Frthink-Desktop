@@ -61,7 +61,7 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 			}
 			materialLink("提示词回看", snapLabel, func() {
 				writeSignal(a, a.writerMaterialsOpen, false)
-				a.pushPage("/prompts/" + session.Project.ID)
+				a.pushPage(routePrompts(session.Project.ID))
 			})
 		})
 	})

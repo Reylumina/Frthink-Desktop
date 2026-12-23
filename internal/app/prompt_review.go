@@ -9,6 +9,14 @@ import (
 	"frthink/internal/kit"
 )
 
+type promptReviewState struct {
+	selectedPromptSig *ui.Signal[int]
+}
+
+func (s *promptReviewState) reset(a *App) {
+	a.setSelectedPrompt(0)
+}
+
 // promptReviewPage shows the exact messages stored before each request.
 func (a *App) promptReviewPage(id string) {
 	s := a.session
@@ -47,29 +55,24 @@ func (a *App) promptReviewPage(id string) {
 		ContentWidth: a.contentWidth(),
 		UIFont:       a.uiFontFamily(),
 		Narrow:       isNarrow(),
-		OnBack:       func() { a.goBack("/write/" + id) },
+		OnBack:       func() { a.goBack(routeWrite(id)) },
 		OnCopy:       func(text, _ string) { a.copyMessageText(text) },
 	})
 }
 
 func (a *App) clampPromptIndex(length int) {
-	if a.selectedPrompt < 0 || a.selectedPrompt >= length {
+	if selected := a.selectedPromptSignal().Peek(); selected < 0 || selected >= length {
 		a.setSelectedPrompt(0)
 	}
 }
 
 func (a *App) selectedPromptSignal() *ui.Signal[int] {
-	if a.selectedPromptSig == nil || a.selectedPromptSig.Peek() != a.selectedPrompt {
-		a.selectedPromptSig = ui.NewSignal(a.selectedPrompt)
+	if a.selectedPromptSig == nil {
+		a.selectedPromptSig = ui.NewSignal(0)
 	}
 	return a.selectedPromptSig
 }
 
 func (a *App) setSelectedPrompt(index int) {
-	a.selectedPrompt = index
-	if a.selectedPromptSig == nil {
-		a.selectedPromptSig = ui.NewSignal(index)
-	} else if a.selectedPromptSig.Peek() != index {
-		a.selectedPromptSig.Set(index)
-	}
+	writeSignal(a, a.selectedPromptSignal(), index)
 }

@@ -45,6 +45,24 @@ type rewriteState struct {
 	rewriteStreamSched bool
 }
 
+func (s *rewriteState) reset(a *App) {
+	writeSignal(a, s.rewriteOpen, false)
+	s.rewriteInstruction = ""
+	s.rewriteResult = ""
+	s.rewriteSelected = ""
+	s.rewriteBefore = ""
+	s.rewriteAfter = ""
+	s.rewriteStartByte = 0
+	s.rewriteEndByte = 0
+	s.rewriteVersion = 0
+	s.rewriteVersionSet = false
+	s.rewriteError = ""
+	s.rewriteStreamMu.Lock()
+	s.rewriteStreamBuf = nil
+	s.rewriteStreamSched = false
+	s.rewriteStreamMu.Unlock()
+}
+
 // rewriteRevSignal is the revision shared by the rewrite popover's dynamic body.
 func (a *App) rewriteRevSignal() *ui.Signal[uint64] {
 	if a.rewriteRev == nil {
@@ -393,52 +411,76 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				})
 			})
 
-			ui.Dynamic(func() {
+			ui.Show(func() bool {
 				a.rewriteRevSignal().Get()
-				if a.rewriteError != "" {
-					ui.Text(a.rewriteError).Style(
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
-						style.FontSize(TypeCaptionSize),
-					)
-				}
-				if a.rewriteTask.active() {
-					ui.Text("正在改写…").Style(
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						style.FontSize(TypeCaptionSize),
-					)
-				}
-				if a.rewriteResult != "" {
-					ui.Text("改写结果").Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					)
+				return a.rewriteError != ""
+			}, func() {
+				ui.Text(func() string {
+					a.rewriteRevSignal().Get()
+					return a.rewriteError
+				}).Style(
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
+					style.FontSize(TypeCaptionSize),
+				)
+			})
+			ui.Show(func() bool {
+				a.rewriteRevSignal().Get()
+				return a.rewriteTask.active()
+			}, func() {
+				ui.Text("正在改写…").Style(
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.FontSize(TypeCaptionSize),
+				)
+			})
+			ui.Show(func() bool {
+				a.rewriteRevSignal().Get()
+				return a.rewriteResult != ""
+			}, func() {
+				ui.Text("改写结果").Style(
+					style.FontSize(TypeCaptionSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
+				ui.DynamicOn(func() string {
+					a.rewriteRevSignal().Get()
+					return a.rewriteResult
+				}, func(string) {
 					kit.TextArea(&a.rewriteResult).Style(style.Height(130))
-				}
+				})
+			})
 
-				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-					switch {
-					case a.rewriteTask.active():
-						textAction("停止").OnClick(func() {
-							a.stopRewrite()
-							a.invalidateRewrite()
-						})
-					case a.rewriteResult == "":
-						primaryButton("开始改写").OnClick(func() {
-							a.startRewrite(s)
-						})
-					default:
-						primaryButton("替换选区").OnClick(func() {
-							a.applyRewrite(s)
-						})
-						textAction("重新生成").OnClick(func() {
-							a.startRewrite(s)
-						})
-					}
-					ui.Spacer().Style(style.Grow(1))
-					textAction("取消").OnClick(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+				ui.Show(func() bool {
+					a.rewriteRevSignal().Get()
+					return a.rewriteTask.active()
+				}, func() {
+					textAction("停止").OnClick(func() {
 						a.stopRewrite()
-						writeSignal(a, a.rewriteOpen, false)
+						a.invalidateRewrite()
 					})
+				})
+				ui.Show(func() bool {
+					a.rewriteRevSignal().Get()
+					return !a.rewriteTask.active() && a.rewriteResult == ""
+				}, func() {
+					primaryButton("开始改写").OnClick(func() {
+						a.startRewrite(s)
+					})
+				})
+				ui.Show(func() bool {
+					a.rewriteRevSignal().Get()
+					return !a.rewriteTask.active() && a.rewriteResult != ""
+				}, func() {
+					primaryButton("替换选区").OnClick(func() {
+						a.applyRewrite(s)
+					})
+					textAction("重新生成").OnClick(func() {
+						a.startRewrite(s)
+					})
+				})
+				ui.Spacer().Style(style.Grow(1))
+				textAction("取消").OnClick(func() {
+					a.stopRewrite()
+					writeSignal(a, a.rewriteOpen, false)
 				})
 			})
 		})

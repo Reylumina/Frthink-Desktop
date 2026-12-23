@@ -107,8 +107,8 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	if entry.Title != "雨线" || entry.Category != "环境" || entry.Text != "雨线把路灯拉成细碎的针。" {
 		t.Fatalf("added corpus entry = %+v", entry)
 	}
-	if a.corpusSelected != entry.ID {
-		t.Fatalf("corpus selection after add = %q, want %q", a.corpusSelected, entry.ID)
+	if selected := a.corpusSelectedSignal().Peek(); selected != entry.ID {
+		t.Fatalf("corpus selection after add = %q, want %q", selected, entry.ID)
 	}
 	if _, ok := findField("雨线"); !ok {
 		t.Fatalf("added corpus entry title did not render: %q", tt.Texts())
@@ -126,8 +126,8 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	if len(library.Entries) != 0 {
 		t.Fatalf("corpus entries after delete = %d, want 0", len(library.Entries))
 	}
-	if a.corpusSelected != "" {
-		t.Fatalf("corpus selection after delete = %q, want empty", a.corpusSelected)
+	if selected := a.corpusSelectedSignal().Peek(); selected != "" {
+		t.Fatalf("corpus selection after delete = %q, want empty", selected)
 	}
 	if len(library.DeletedTextKeys) != 1 || library.DeletedTextKeys[0] != models.CorpusTextKey("雨线把路灯拉成细碎的针。") {
 		t.Fatalf("deleted corpus text keys = %q", library.DeletedTextKeys)

@@ -42,7 +42,10 @@ func TestCopyingAReplyWritesTheClipboard(t *testing.T) {
 	if copied != "雨停了，铁皮屋顶开始反光。" {
 		t.Fatalf("the clipboard received %q", copied)
 	}
-	waitFor(t, "the copy toast", func() bool { return a.toastShown("已复制") })
+	waitFor(t, "the copy toast", func() bool {
+		tt.Frame()
+		return tt.HasText("已复制")
+	})
 }
 
 // clickRowMenu clicks the n-th button with this label. A chat page carries one row menu

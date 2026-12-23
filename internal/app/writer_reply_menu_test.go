@@ -131,10 +131,12 @@ func TestReplyMenuClosesOnOutsidePress(t *testing.T) {
 // Leaving a book drops the reply menu with the rest of the book's transient
 // state, so returning to it does not show a menu nobody opened.
 func TestResetProjectTransientClearsReplyMenu(t *testing.T) {
-	a := newTestApp(t)
-	a.overflowMenuKey.Set(replyMenuKey("message-1"))
-	a.resetProjectTransient(models.Project{ID: "another-book"})
-	if got := a.overflowMenuKey.Peek(); got != "" {
-		t.Fatalf("overflowMenuKey = %q", got)
+	for _, key := range []string{replyMenuKey("message-1"), "msg:message-1"} {
+		a := newTestApp(t)
+		a.overflowMenuKey.Set(key)
+		a.resetProjectTransient(models.Project{ID: "another-book"})
+		if got := a.overflowMenuKey.Peek(); got != "" {
+			t.Fatalf("overflowMenuKey after %q = %q", key, got)
+		}
 	}
 }

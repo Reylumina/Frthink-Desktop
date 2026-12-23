@@ -48,10 +48,8 @@ func WorkbenchHeadingDynamic(font, title string, meta func() string) {
 	c := ui.Current()
 	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(design.Space3), s.Align(s.Baseline)).Children(func() {
 		WorkbenchTitle(font, title)
-		ui.Dynamic(func() {
-			if text := meta(); text != "" {
-				WorkbenchMeta(c, text)
-			}
+		ui.Show(func() bool { return meta() != "" }, func() {
+			WorkbenchMeta(c, meta)
 		})
 	})
 }
@@ -68,7 +66,7 @@ func WorkbenchTitle(font, title string) {
 }
 
 // WorkbenchMeta draws the quiet 12 pt metadata line beside a workbench title.
-func WorkbenchMeta(c *ui.Context, meta string) {
+func WorkbenchMeta[V ui.StringValue](c *ui.Context, meta V) {
 	ui.Text(meta).Style(
 		s.FontSize(design.TypeCaptionSize),
 		s.TextColor(DeskColor(c, func(p design.Palette) s.Color { return p.InkTertiary })),

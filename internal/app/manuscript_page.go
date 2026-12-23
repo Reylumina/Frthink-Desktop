@@ -77,12 +77,12 @@ func (a *App) manuscriptHeader(s *Session, narrow bool) {
 			)
 		})
 		back.OnClick(func() {
-			a.goBack("/write/" + s.Project.ID)
+			a.goBack(routeWrite(s.Project.ID))
 		})
 		actionRule()
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			ui.Text(s.Project.Title).Style(style.FontSize(TypeUISize), style.FontWeight(600), style.MaxLines(1))
-			ui.Dynamic(func() {
+			ui.Text(func() string {
 				meta := make([]string, 0, 4)
 				if chapter, ok := chapterAtCursor(s); ok {
 					meta = append(meta, chapter.Title)
@@ -91,13 +91,13 @@ func (a *App) manuscriptHeader(s *Session, narrow bool) {
 				if !narrow {
 					meta = append(meta, saveLabel(s))
 				}
-				ui.Text(strings.Join(meta, " · ")).Style(
-					style.FontSize(TypeCaptionSize),
-					style.MaxLines(1),
-					style.FontFeatures("tnum"),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-				)
-			})
+				return strings.Join(meta, " · ")
+			}).Style(
+				style.FontSize(TypeCaptionSize),
+				style.MaxLines(1),
+				style.FontFeatures("tnum"),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
 		})
 		if editorHasLineIndent(s) {
 			quietButton("去首行缩进").OnClick(func() {

@@ -173,17 +173,3 @@ func (a *App) findCorpusLibraryPtr(id string) *models.CorpusLibrary {
 	}
 	return nil
 }
-
-// Thin forwarding helpers keep the existing app tests that exercise the pure
-// corpus extraction helpers on the models implementation.
-func collectSessionCorpusFragments(messages []models.ChatMessage, processedKeys []string) ([]string, []string) {
-	return models.CollectSessionCorpusFragments(messages, processedKeys)
-}
-
-func parseCorpusExtractionResponse(raw string, library models.CorpusLibrary, sourceLabel string) ([]models.CorpusEntry, error) {
-	return models.ParseCorpusExtractionResponse(raw, library, sourceLabel)
-}
-
-func corpusTextKey(text string) string {
-	return models.CorpusTextKey(text)
-}

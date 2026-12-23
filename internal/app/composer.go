@@ -89,7 +89,6 @@ func (a *App) composerModelPill() {
 		a.closeWriterPopovers()
 		writeSignal(a, a.modelMenuOpen, next)
 		if next {
-			a.modelSearch = ""
 			a.modelSearchSignal().Set("")
 			a.ensureChatModels()
 		}
@@ -309,12 +308,9 @@ func (a *App) configuredModelList() {
 		return
 	}
 	searchSig := a.modelSearchSignal()
-	kit.SearchField(searchSig, "搜索模型").Style(style.Width(style.Fill), style.Height(32)).OnChange(func() {
-		a.modelSearch = searchSig.Peek()
-	})
+	kit.SearchField(searchSig, "搜索模型").Style(style.Width(style.Fill), style.Height(32))
 	ui.Dynamic(func() {
 		text := searchSig.Get()
-		a.modelSearch = text
 		query := strings.ToLower(strings.TrimSpace(text))
 		matched := a.chatModelMatches(provider, query)
 		if len(matched) == 0 {
@@ -356,8 +352,8 @@ func (a *App) configuredModelList() {
 }
 
 func (a *App) modelSearchSignal() *ui.Signal[string] {
-	if a.modelSearchSig == nil || a.modelSearchSig.Peek() != a.modelSearch {
-		a.modelSearchSig = ui.NewSignal(a.modelSearch)
+	if a.modelSearchSig == nil {
+		a.modelSearchSig = ui.NewSignal("")
 	}
 	return a.modelSearchSig
 }

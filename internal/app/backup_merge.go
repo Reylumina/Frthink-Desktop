@@ -42,7 +42,7 @@ func (a *App) applyBackupSettings(dst *models.AppSettings, raw json.RawMessage) 
 func (a *App) commitImportedSettings(previous, next models.AppSettings, reconcile bool) error {
 	a.settings = next
 	if reconcile {
-		a.reconcileCredentialProfiles()
+		a.reconcileCredentials()
 	}
 	if err := a.saveSettingsNow(); err != nil {
 		a.settings = previous

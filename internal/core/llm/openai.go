@@ -116,26 +116,8 @@ func (c *OpenAI) runStream(ctx context.Context, request Request, events chan<- E
 		_ = resp.Body.Close()
 		text := string(body)
 		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			if req.SendStreamOptions && isUnsupportedStreamOptions(resp.StatusCode, text) {
-				req.SendStreamOptions = false
-				continue
-			}
-			if len(req.Tools) > 0 && isUnsupportedTools(resp.StatusCode, text) {
-				req.Tools = nil
-				req.ToolChoiceName = ""
-				req.ParallelToolCalls = nil
-				continue
-			}
-			if stripped, ok := stripTrailingPrefill(req.Messages); ok && isUnsupportedPrefill(resp.StatusCode, text) {
-				req.Messages = stripped
-				continue
-			}
-			if !req.OmitThinking && !req.ForceThinkingDisabledLiteral &&
-				rejectsReasoning(resp.StatusCode, text) {
-				req.OmitThinking = true
-				continue
-			}
+		if retryOpenAIRequest(&req, resp.StatusCode, text) {
+			continue
 		}
 		break
 	}

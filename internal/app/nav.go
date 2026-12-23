@@ -41,14 +41,14 @@ func navGlyph(label string) *ui.SVG {
 
 func (a *App) navActive(path string) bool {
 	current := ui.Untrack(a.router.Path)
-	if strings.HasPrefix(path, "/write/") {
-		return strings.HasPrefix(current, "/write/")
+	if isWriteRoute(path) {
+		return isWriteRoute(current)
 	}
-	if strings.HasPrefix(path, "/read/") {
-		return strings.HasPrefix(current, "/read/") || strings.HasPrefix(current, "/translate/")
+	if isReadRoute(path) {
+		return isReadRoute(current) || isTranslateRoute(current)
 	}
-	if strings.HasPrefix(path, "/world/") {
-		return strings.HasPrefix(current, "/world/")
+	if isWorldRoute(path) {
+		return isWorldRoute(current)
 	}
 	if path == "/settings" {
 		return current == "/settings" || current == "/materials" || current == "/appearance" ||

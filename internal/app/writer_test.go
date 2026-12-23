@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -59,7 +60,7 @@ func TestRewriteSelectionSnapsToUTF8Boundaries(t *testing.T) {
 	a.beginRewrite(s)
 
 	if !a.rewriteOpen.Peek() {
-		t.Fatalf("rewrite did not open: %#v", a.toasts)
+		t.Fatalf("rewrite did not open: %q", a.pendingToasts)
 	}
 	if a.rewriteSelected != "🙂" {
 		t.Fatalf("rewriteSelected = %q, want the complete emoji", a.rewriteSelected)
@@ -272,19 +273,9 @@ func TestLibraryContextMenuFromKeyboard(t *testing.T) {
 	if got := len(a.visibleProjects(false)); got != 0 {
 		t.Fatalf("Enter did not trash the book: %d projects left", got)
 	}
-	if !a.toastShown("已移入回收站") {
+	if !tt.HasText("已移入回收站") {
 		t.Fatalf("no toast after the menu item ran: %q", tt.Texts())
 	}
-}
-
-// toastShown reports whether any active toast currently carries want.
-func (a *App) toastShown(want string) bool {
-	for _, item := range a.toasts {
-		if item.text == want {
-			return true
-		}
-	}
-	return false
 }
 
 func TestToastStackingAndDismiss(t *testing.T) {
@@ -296,11 +287,14 @@ func TestToastStackingAndDismiss(t *testing.T) {
 	a.Toast("第四条")
 	tt.Frame()
 
-	if len(a.toasts) != toastStackLimit {
-		t.Fatalf("len(a.toasts) = %d, want %d", len(a.toasts), toastStackLimit)
+	closeButtons := func() int {
+		return len(accessWithRoleAndName(tt, ui.RoleButton, "关闭提示"))
 	}
-	if a.toastShown("第一条") {
-		t.Fatalf("oldest toast should have been evicted: %+v", a.toasts)
+	if got := closeButtons(); got != toastStackLimit {
+		t.Fatalf("visible toasts = %d, want %d", got, toastStackLimit)
+	}
+	if tt.HasText("第一条") {
+		t.Fatalf("oldest toast should have been evicted: %q", tt.Texts())
 	}
 	for _, want := range []string{"第二条", "第三条", "第四条"} {
 		if !tt.HasText(want) {
@@ -311,8 +305,22 @@ func TestToastStackingAndDismiss(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.toasts) != toastStackLimit-1 {
-		t.Fatalf("len(a.toasts) after dismiss = %d, want %d", len(a.toasts), toastStackLimit-1)
+	// MyGo keeps hidden older toasts waiting: dismissing a newer one reveals
+	// the older toast while the stack stays capped at three.
+	if got := closeButtons(); got != toastStackLimit {
+		t.Fatalf("visible toasts after dismiss = %d, want %d", got, toastStackLimit)
+	}
+	if tt.HasText("第二条") {
+		t.Fatalf("the dismissed toast stayed visible: %q", tt.Texts())
+	}
+	if !tt.HasText("第一条") || !tt.HasText("第三条") || !tt.HasText("第四条") {
+		t.Fatalf("remaining toasts = %q", tt.Texts())
+	}
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
+	tt.Frame()
+	tt.Advance(4 * time.Second)
+	if got := closeButtons(); got != 0 {
+		t.Fatalf("toasts stayed visible after their timeout: %d", got)
 	}
 }
 

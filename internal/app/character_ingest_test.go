@@ -57,8 +57,8 @@ func TestMergeCharacterCardUpdatesByName(t *testing.T) {
 	existing := models.NewCharacterCard("林渊")
 	existing.Identity = "旧身份"
 	existing.GroupID = "group-1"
-	disabled := false
-	existing.Enabled = &disabled
+	disabled := new(false)
+	existing.Enabled = disabled
 	existing.Memories = []models.CharacterMemory{{ID: "m1", Content: "旧记忆"}}
 	world.Characters = []models.CharacterCard{existing}
 
@@ -73,7 +73,7 @@ func TestMergeCharacterCardUpdatesByName(t *testing.T) {
 	}
 	got := world.Characters[0]
 	if got.ID != existing.ID || got.Identity != "新身份" ||
-		got.GroupID != "group-1" || got.Enabled != &disabled ||
+		got.GroupID != "group-1" || got.Enabled != disabled ||
 		len(got.Memories) != 1 || got.Memories[0].Content != "旧记忆" {
 		t.Fatalf("merged card = %+v", got)
 	}

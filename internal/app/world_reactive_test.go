@@ -21,8 +21,8 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 	older.Identity = "身份乙"
 	older.UpdatedAt = models.Date{Time: time.Now().Add(-time.Hour)}
 	s.Payload.World.Characters = []models.CharacterCard{newer, older}
-	a.worldSection = "人物卡"
-	a.worldCharacter = 0
+	a.setWorldSection("人物卡")
+	a.setWorldCharacter(0)
 	a.router.Replace("/world/" + s.Project.ID)
 
 	builds := 0
@@ -85,12 +85,12 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 		t.Fatalf("select character: %v", err)
 	}
 	tt.Frame()
-	if a.worldCharacter != 1 {
-		t.Fatalf("selected character = %d, want 1", a.worldCharacter)
+	if selected := a.worldCharacterSignal().Peek(); selected != 1 {
+		t.Fatalf("selected character = %d, want 1", selected)
 	}
 
 	// Aliases update both the selected detail and the index summary.
-	card := &s.Payload.World.Characters[a.worldCharacter]
+	card := &s.Payload.World.Characters[a.worldCharacterSignal().Peek()]
 	card.Aliases = append(card.Aliases, "阿言")
 	a.invalidateWorld()
 	tt.Frame()
@@ -112,8 +112,8 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 	s.scheduleSave(a)
 	a.invalidateWorld()
 	tt.Frame()
-	if len(s.Payload.World.Characters) != 3 || a.worldCharacter != 2 {
-		t.Fatalf("characters = %d, selected = %d; want 3 and 2", len(s.Payload.World.Characters), a.worldCharacter)
+	if selected := a.worldCharacterSignal().Peek(); len(s.Payload.World.Characters) != 3 || selected != 2 {
+		t.Fatalf("characters = %d, selected = %d; want 3 and 2", len(s.Payload.World.Characters), selected)
 	}
 	if got := rowOrder(); !slices.Contains(got, "顾言") {
 		t.Fatalf("created character row is missing: %v", got)

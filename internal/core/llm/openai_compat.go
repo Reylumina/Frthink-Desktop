@@ -77,6 +77,34 @@ func isUnsupportedTemperature(status int, body string) bool {
 	return rejectedField(status, body, "temperature")
 }
 
+// retryOpenAIRequest strips the feature a 4xx rejected and reports whether the
+// request should be retried. Streamed requests may also drop stream_options;
+// non-streaming bodies never carry it.
+func retryOpenAIRequest(req *Request, status int, body string) bool {
+	if status < 400 || status >= 500 {
+		return false
+	}
+	if req.Stream && req.SendStreamOptions && isUnsupportedStreamOptions(status, body) {
+		req.SendStreamOptions = false
+		return true
+	}
+	if len(req.Tools) > 0 && isUnsupportedTools(status, body) {
+		req.Tools = nil
+		req.ToolChoiceName = ""
+		req.ParallelToolCalls = nil
+		return true
+	}
+	if stripped, ok := stripTrailingPrefill(req.Messages); ok && isUnsupportedPrefill(status, body) {
+		req.Messages = stripped
+		return true
+	}
+	if !req.OmitThinking && !req.ForceThinkingDisabledLiteral && rejectsReasoning(status, body) {
+		req.OmitThinking = true
+		return true
+	}
+	return false
+}
+
 // rejectedField matches a 4xx body that names one of the fields as unknown or
 // unsupported. Both the English and the Chinese wording are recognized, because
 // compatible servers translate the message.

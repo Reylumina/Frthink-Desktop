@@ -212,25 +212,17 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 			protected[r.At] = true
 		}
 	}
-	recordProtected("window bar", a.invalidateWindowBar)
 	recordProtected("sidebar", a.invalidateSidebar)
 	recordProtected("main content", a.Invalidate)
 	assertReactiveClean(t, tt)
 
-	// A toast wakes only its own stack.
+	// A toast lives in the native toast layer: showing and dismissing it must
+	// not remake any shell or page region.
 	from := len(tt.Remakes())
 	a.Toast("隔离提示")
 	tt.Frame()
-	show := remakesSince(tt, from)
-	if len(show) != 1 {
-		t.Fatalf("showing a toast remade %d regions (%v), want 1", len(show), remakeLocations(show))
-	}
-	toastAt := show[0].At
-	if protected[toastAt] {
-		t.Fatalf("toast shares the remade region %s with shell or page", toastAt)
-	}
-	if show[0].Made == 0 {
-		t.Fatal("showing a toast made no elements")
+	if show := remakesSince(tt, from); len(show) != 0 {
+		t.Fatalf("showing a toast remade %v", remakeLocations(show))
 	}
 	if !tt.HasText("隔离提示") {
 		t.Fatalf("toast text is missing: %q", tt.Texts())
@@ -242,12 +234,8 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 		t.Fatalf("dismiss toast: %v", err)
 	}
 	tt.Frame()
-	hide := remakesSince(tt, from)
-	if len(hide) != 1 || hide[0].At != toastAt {
-		t.Fatalf("dismissing a toast remade %v, want only %s", remakeLocations(hide), toastAt)
-	}
-	if hide[0].Retired == 0 {
-		t.Fatal("dismissing a toast retired no elements")
+	if hide := remakesSince(tt, from); len(hide) != 0 {
+		t.Fatalf("dismissing a toast remade %v", remakeLocations(hide))
 	}
 	if tt.HasText("隔离提示") {
 		t.Fatalf("toast stayed visible: %q", tt.Texts())
@@ -259,9 +247,6 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 		for _, r := range remakes {
 			if protected[r.At] {
 				t.Fatalf("%s rebuilt the shell or page region %s", name, r.At)
-			}
-			if r.At == toastAt {
-				t.Fatalf("%s rebuilt the toast region %s", name, r.At)
 			}
 		}
 	}
@@ -490,8 +475,8 @@ func TestTypingWorldCharacterNameKeepsEditorMounted(t *testing.T) {
 	tt.Frame()
 
 	a.session.Payload.World.Characters = []models.CharacterCard{models.NewCharacterCard("旧名")}
-	a.worldSection = "人物卡"
-	a.worldCharacter = 0
+	a.setWorldSection("人物卡")
+	a.setWorldCharacter(0)
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 	if !tt.HasText("旧名") {
@@ -641,7 +626,6 @@ func TestPopoversDoNotRebuildMainContent(t *testing.T) {
 			protected[r.At] = true
 		}
 	}
-	recordProtected("window bar", a.invalidateWindowBar)
 	recordProtected("sidebar", a.invalidateSidebar)
 	recordProtected("main content", a.Invalidate)
 	assertReactiveClean(t, tt)
@@ -699,7 +683,6 @@ func TestPopoversDoNotRebuildMainContent(t *testing.T) {
 
 	a.pushPage("/read/" + s.Project.ID)
 	settlePage(tt)
-	recordProtected("window bar", a.invalidateWindowBar)
 	recordProtected("sidebar", a.invalidateSidebar)
 	recordProtected("main content", a.Invalidate)
 	assertReactiveClean(t, tt)
@@ -830,7 +813,6 @@ func TestOverflowMenuDoesNotRebuildShell(t *testing.T) {
 			protected[r.At] = true
 		}
 	}
-	recordProtected("window bar", a.invalidateWindowBar)
 	recordProtected("sidebar", a.invalidateSidebar)
 	recordProtected("main content", a.Invalidate)
 	assertReactiveClean(t, tt)
@@ -1367,8 +1349,8 @@ func TestSettingsTabsUpdateBodyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click appearance tab: %v", err)
 	}
 	tt.Frame()
-	if a.settingsTabState != settingsTabAppearance || a.settingsTabSignal().Peek() != settingsTabAppearance {
-		t.Fatalf("appearance tab state = %d / %d", a.settingsTabState, a.settingsTabSignal().Peek())
+	if a.settingsTabSignal().Peek() != settingsTabAppearance {
+		t.Fatalf("appearance tab state = %d", a.settingsTabSignal().Peek())
 	}
 	if !tt.HasText("明暗外观") || tt.HasText("上下文预算") {
 		t.Fatalf("appearance body did not replace the provider body: %q", tt.Texts())
@@ -1381,8 +1363,8 @@ func TestSettingsTabsUpdateBodyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click about tab: %v", err)
 	}
 	tt.Frame()
-	if a.settingsTabState != settingsTabAbout || !tt.HasText("Power by Fr33") {
-		t.Fatalf("about body missing: state=%d texts=%q", a.settingsTabState, tt.Texts())
+	if a.settingsTabSignal().Peek() != settingsTabAbout || !tt.HasText("Power by Fr33") {
+		t.Fatalf("about body missing: state=%d texts=%q", a.settingsTabSignal().Peek(), tt.Texts())
 	}
 	if a.rev.Peek() != revBefore {
 		t.Fatalf("switching settings tabs bumped page rev %d -> %d", revBefore, a.rev.Peek())
@@ -1406,8 +1388,8 @@ func TestWorldTabsUpdateSectionWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click character tab: %v", err)
 	}
 	tt.Frame()
-	if a.worldSection != "人物卡" || a.worldSectionSignal().Peek() != "人物卡" {
-		t.Fatalf("character section = %q / %q", a.worldSection, a.worldSectionSignal().Peek())
+	if a.worldSectionSignal().Peek() != "人物卡" {
+		t.Fatalf("character section = %q", a.worldSectionSignal().Peek())
 	}
 	if !tt.HasText("只带上勾选的人物。") {
 		t.Fatalf("character section body missing: %q", tt.Texts())
@@ -1420,8 +1402,8 @@ func TestWorldTabsUpdateSectionWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click worldbook tab: %v", err)
 	}
 	tt.Frame()
-	if a.worldSection != "世界书" || !tt.HasText("常驻条目每轮带上，关键词条目在正文出现时触发。") {
-		t.Fatalf("worldbook section missing: state=%q texts=%q", a.worldSection, tt.Texts())
+	if a.worldSectionSignal().Peek() != "世界书" || !tt.HasText("常驻条目每轮带上，关键词条目在正文出现时触发。") {
+		t.Fatalf("worldbook section missing: state=%q texts=%q", a.worldSectionSignal().Peek(), tt.Texts())
 	}
 	if a.rev.Peek() != revBefore {
 		t.Fatalf("switching world tabs bumped page rev %d -> %d", revBefore, a.rev.Peek())
@@ -1435,7 +1417,7 @@ func TestSkillSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		{ID: "skill-a", Name: "技能甲", Content: "甲内容", Enabled: true},
 		{ID: "skill-b", Name: "技能乙", Content: "乙内容", Enabled: true},
 	}
-	a.skillsSelected = "skill-a"
+	a.setSkillsSelected("skill-a")
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	a.router.Replace("/materials/skills")
@@ -1450,8 +1432,8 @@ func TestSkillSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click skill row: %v", err)
 	}
 	tt.Frame()
-	if a.skillsSelected != "skill-b" || a.skillsSelectedSignal().Peek() != "skill-b" {
-		t.Fatalf("skillsSelected = %q / %q", a.skillsSelected, a.skillsSelectedSignal().Peek())
+	if a.skillsSelectedSignal().Peek() != "skill-b" {
+		t.Fatalf("skillsSelected = %q", a.skillsSelectedSignal().Peek())
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "技能名")
 	if !ok || field.Value != "技能乙" {
@@ -1469,7 +1451,7 @@ func TestUniverseSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		{ID: "universe-a", Title: "资料甲", Body: "甲内容", Kind: models.UniversePreset, Enabled: true, UpdatedAt: models.Now()},
 		{ID: "universe-b", Title: "资料乙", Body: "乙内容", Kind: models.UniverseWorldbook, Enabled: true, UpdatedAt: models.Now()},
 	}
-	a.universeSelected = "universe-a"
+	a.setUniverseSelected("universe-a")
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	a.router.Replace("/universe")
@@ -1484,8 +1466,8 @@ func TestUniverseSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click universe row: %v", err)
 	}
 	tt.Frame()
-	if a.universeSelected != "universe-b" || a.universeSelectedSignal().Peek() != "universe-b" {
-		t.Fatalf("universeSelected = %q / %q", a.universeSelected, a.universeSelectedSignal().Peek())
+	if a.universeSelectedSignal().Peek() != "universe-b" {
+		t.Fatalf("universeSelected = %q", a.universeSelectedSignal().Peek())
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "标题")
 	if !ok || field.Value != "资料乙" {
@@ -1508,7 +1490,7 @@ func TestCorpusSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 			{ID: "corpus-b", Title: "语料乙", Category: "动作", Text: "乙句", Tags: []string{}},
 		},
 	}}
-	a.corpusSelected = "corpus-a"
+	a.setCorpusSelected("corpus-a")
 	tt := ui.NewTester(a.View, 1280, 1400)
 	t.Cleanup(tt.Close)
 	a.router.Push("/materials/corpus")
@@ -1530,8 +1512,8 @@ func TestCorpusSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click corpus row: %v", err)
 	}
 	tt.Frame()
-	if a.corpusSelected != "corpus-b" || a.corpusSelectedSignal().Peek() != "corpus-b" {
-		t.Fatalf("corpusSelected = %q / %q", a.corpusSelected, a.corpusSelectedSignal().Peek())
+	if a.corpusSelectedSignal().Peek() != "corpus-b" {
+		t.Fatalf("corpusSelected = %q", a.corpusSelectedSignal().Peek())
 	}
 	if _, ok := findField("语料乙"); !ok {
 		t.Fatalf("corpus editor did not follow selection: %q", tt.Texts())
@@ -1558,8 +1540,8 @@ func TestWorldCharacterSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 		models.NewCharacterCard("人物甲"),
 		models.NewCharacterCard("人物乙"),
 	}
-	a.worldSection = "人物卡"
-	a.worldCharacter = 0
+	a.setWorldSection("人物卡")
+	a.setWorldCharacter(0)
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	a.router.Replace("/world/" + a.session.Project.ID)
@@ -1575,8 +1557,8 @@ func TestWorldCharacterSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click character row: %v", err)
 	}
 	tt.Frame()
-	if a.worldCharacter != 1 || a.worldCharacterSignal().Peek() != 1 {
-		t.Fatalf("worldCharacter = %d / %d", a.worldCharacter, a.worldCharacterSignal().Peek())
+	if a.worldCharacterSignal().Peek() != 1 {
+		t.Fatalf("worldCharacter = %d", a.worldCharacterSignal().Peek())
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "姓名")
 	if !ok || field.Value != "人物乙" {
@@ -1602,8 +1584,8 @@ func TestWorldEventSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 		models.NewEventCard("事件甲"),
 		models.NewEventCard("事件乙"),
 	}
-	a.worldSection = "事件卡"
-	a.worldEvent = 0
+	a.setWorldSection("事件卡")
+	a.setWorldEvent(0)
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	a.router.Replace("/world/" + a.session.Project.ID)
@@ -1619,8 +1601,8 @@ func TestWorldEventSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click event row: %v", err)
 	}
 	tt.Frame()
-	if a.worldEvent != 1 || a.worldEventSignal().Peek() != 1 {
-		t.Fatalf("worldEvent = %d / %d", a.worldEvent, a.worldEventSignal().Peek())
+	if a.worldEventSignal().Peek() != 1 {
+		t.Fatalf("worldEvent = %d", a.worldEventSignal().Peek())
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "标题")
 	if !ok || field.Value != "事件乙" {
@@ -1646,8 +1628,8 @@ func TestWorldBookSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 		{ID: "worldbook-a", Title: "条目甲", Body: "甲内容", Enabled: true, UpdatedAt: models.Now()},
 		{ID: "worldbook-b", Title: "条目乙", Body: "乙内容", Enabled: true, UpdatedAt: models.Now()},
 	}
-	a.worldSection = "世界书"
-	a.worldWorldbook = 0
+	a.setWorldSection("世界书")
+	a.setWorldWorldbook(0)
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	a.router.Replace("/world/" + a.session.Project.ID)
@@ -1663,8 +1645,8 @@ func TestWorldBookSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click worldbook row: %v", err)
 	}
 	tt.Frame()
-	if a.worldWorldbook != 1 || a.worldWorldbookSignal().Peek() != 1 {
-		t.Fatalf("worldWorldbook = %d / %d", a.worldWorldbook, a.worldWorldbookSignal().Peek())
+	if a.worldWorldbookSignal().Peek() != 1 {
+		t.Fatalf("worldWorldbook = %d", a.worldWorldbookSignal().Peek())
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "标题")
 	if !ok || field.Value != "条目乙" {
@@ -1713,8 +1695,8 @@ func TestPromptReviewSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click snapshot row: %v", err)
 	}
 	tt.Frame()
-	if a.selectedPrompt != 1 || a.selectedPromptSignal().Peek() != 1 {
-		t.Fatalf("selectedPrompt = %d / %d", a.selectedPrompt, a.selectedPromptSignal().Peek())
+	if a.selectedPromptSignal().Peek() != 1 {
+		t.Fatalf("selectedPrompt = %d", a.selectedPromptSignal().Peek())
 	}
 	if !tt.HasText("第二条提示") || tt.HasText("第一条提示") {
 		t.Fatalf("prompt detail did not follow selection: %q", tt.Texts())
@@ -1740,8 +1722,8 @@ func TestAgentSelectionUpdatesEditorAndBindingsWithoutPageRebuild(t *testing.T) 
 	a.settings.SkillProfiles = []models.SkillProfile{{
 		ID: "skill-a", Name: "共享技能", Prompt: "共享提示", Enabled: true, BoundAgentIDs: []string{"agent-a"},
 	}}
-	a.activeAgentID = "agent-a"
-	a.settingsTabState = settingsTabWriting
+	a.setActiveAgent("agent-a")
+	a.applySettingsTab(settingsTabWriting)
 	a.router.Replace("/settings")
 	tt := ui.NewTester(a.View, 1280, 2200)
 	t.Cleanup(tt.Close)
@@ -1759,8 +1741,8 @@ func TestAgentSelectionUpdatesEditorAndBindingsWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("click agent tab: %v", err)
 	}
 	tt.Frame()
-	if a.activeAgentID != "agent-b" || a.activeAgentSignal().Peek() != "agent-b" {
-		t.Fatalf("activeAgentID = %q / %q", a.activeAgentID, a.activeAgentSignal().Peek())
+	if a.activeAgentSignal().Peek() != "agent-b" {
+		t.Fatalf("activeAgentID = %q", a.activeAgentSignal().Peek())
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "Agent 名称")
 	if !ok || field.Value != "Agent 乙" {
@@ -1791,7 +1773,7 @@ func TestArchiveProjectSelectionUpdatesTargetWithoutPageRebuild(t *testing.T) {
 	firstID := a.session.Project.ID
 	a.NewProject("归档书")
 	secondID := a.session.Project.ID
-	a.settingsTabState = settingsTabArchive
+	a.applySettingsTab(settingsTabArchive)
 	a.router.Replace("/settings")
 	tt := ui.NewTester(a.View, 1280, 900)
 	t.Cleanup(tt.Close)
@@ -1805,7 +1787,7 @@ func TestArchiveProjectSelectionUpdatesTargetWithoutPageRebuild(t *testing.T) {
 	for i, project := range projects {
 		labels[project.ID] = fmt.Sprintf("归档书（%d）", i+1)
 	}
-	initialID := a.archiveProjectID
+	initialID := a.archiveProjectSignal().Peek()
 	initialTitle, targetTitle, targetID := "", "", ""
 	for _, project := range projects {
 		if project.ID == initialID {
@@ -1835,8 +1817,8 @@ func TestArchiveProjectSelectionUpdatesTargetWithoutPageRebuild(t *testing.T) {
 	if !ok || got.ID != targetID {
 		t.Fatalf("active archive target = %+v, %v; want %q", got, ok, targetID)
 	}
-	if a.archiveProjectID != targetID || a.archiveProjectSignal().Peek() != targetID {
-		t.Fatalf("archiveProjectID = %q / %q, want %q", a.archiveProjectID, a.archiveProjectSignal().Peek(), targetID)
+	if a.archiveProjectSignal().Peek() != targetID {
+		t.Fatalf("archiveProjectID = %q, want %q", a.archiveProjectSignal().Peek(), targetID)
 	}
 	if !tt.HasText(targetTitle) {
 		t.Fatalf("archive selector did not update: %q", tt.Texts())

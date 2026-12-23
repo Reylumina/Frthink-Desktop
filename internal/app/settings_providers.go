@@ -33,9 +33,6 @@ type providerUIState struct {
 	chatModelMatchSet bool
 	reasoningCaps     map[string]map[string]models.ReasoningCapability
 	reasoningBusy     map[string]bool
-	modelSearch       string
-	modelSearchSig    *ui.Signal[string]
-	modelMenuOpen     *ui.Signal[bool]
 }
 
 func isLoopbackBaseURL(raw string) bool {

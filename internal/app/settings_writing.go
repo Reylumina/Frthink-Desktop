@@ -2,11 +2,13 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
 	"frthink/internal/kit"
 )
@@ -27,15 +29,15 @@ func (a *App) settingsWritingBody() {
 	case strings.HasPrefix(path, "/materials/worldbuild"):
 		a.settingsWorldBuildPage()
 	case strings.HasPrefix(path, "/materials/prompts"):
-		a.settingsPromptIntegrationPage()
+		a.settingsPromptPage()
 	default:
 		a.settingsWritingOverview()
 	}
 }
 
-// settingsPromptIntegrationPage is the unified 提示词集成 manager aggregating
+// settingsPromptPage is the unified 提示词集成 manager aggregating
 // global preset, skills, AI flavor rules, corpus, long-term rules and prompt review.
-func (a *App) settingsPromptIntegrationPage() {
+func (a *App) settingsPromptPage() {
 	c := ui.Current()
 	settingsScroll(func() {
 		moduleCard(moduleHead{Title: "提示词集成"}, func() {
@@ -76,7 +78,7 @@ func (a *App) settingsPromptIntegrationPage() {
 					style.Grow(1),
 				)
 				secondaryButton("打开提示词回看").OnClick(func() {
-					a.pushPage("/prompts/" + a.session.Project.ID)
+					a.pushPage(routePrompts(a.session.Project.ID))
 				})
 			})
 		})
@@ -272,6 +274,68 @@ func (a *App) settingsCorpusPage() {
 			).Children(func() {
 				a.corpusSettings()
 			})
+		})
+	})
+}
+
+func (a *App) chatShortcutsRevSignal() *ui.Signal[uint64] {
+	if a.chatShortcutsRev == nil {
+		a.chatShortcutsRev = ui.NewSignal[uint64](0)
+	}
+	return a.chatShortcutsRev
+}
+
+func (a *App) invalidateChatShortcuts() {
+	sig := a.chatShortcutsRevSignal()
+	writeSignal(a, sig, sig.Peek()+1)
+}
+
+func (a *App) chatShortcutsCard() {
+	c := ui.Current()
+	moduleCard(moduleHead{Title: "聊天快捷指令", Hint: "在创作输入框上方一键填入常用写作指令。"}, func() {
+		ui.Dynamic(func() {
+			a.chatShortcutsRevSignal().Get()
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				kit.CompactTextInput(&a.newShortcutName).Placeholder("名称（如：续写冲突）").Style(style.Width(150))
+				kit.CompactTextInput(&a.newShortcutText).Placeholder("点击后填入的指令内容").Style(style.Grow(1))
+				quietButton("添加").OnClick(func() {
+					name := strings.TrimSpace(a.newShortcutName)
+					text := strings.TrimSpace(a.newShortcutText)
+					if text == "" {
+						return
+					}
+					if name == "" {
+						name = preview(text, 10)
+					}
+					a.settings.ChatShortcuts = append(a.settings.ChatShortcuts, models.ChatShortcut{
+						ID: models.NewID(), Name: name, Text: text, Enabled: true,
+					})
+					a.newShortcutName = ""
+					a.newShortcutText = ""
+					a.settings.Normalize()
+					a.scheduleSettingsSave()
+					a.invalidateChatShortcuts()
+				})
+			})
+			for i := range a.settings.ChatShortcuts {
+				sc := &a.settings.ChatShortcuts[i]
+				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+					checkBox(&sc.Enabled, sc.Name).OnChange(func() {
+						a.scheduleSettingsSave()
+					})
+					ui.Text(preview(sc.Text, 36)).Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.MaxLines(1),
+						style.Grow(1),
+					)
+					dangerAction("删除").OnClick(func() {
+						a.settings.ChatShortcuts = slices.Delete(a.settings.ChatShortcuts, i, i+1)
+						a.scheduleSettingsSave()
+						a.invalidateChatShortcuts()
+					})
+				})
+			}
 		})
 	})
 }

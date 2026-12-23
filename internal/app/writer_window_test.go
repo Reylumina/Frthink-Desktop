@@ -79,7 +79,7 @@ func composerField(t *testing.T, tt *ui.Tester) ui.AccessInfo {
 // window, so the list scrolls and the composer is what the flex layout has to
 // reserve room for.
 func seedWriterTranscript(a *App) {
-	a.session.Draft = "让配角甲不要直接说出盒子的来历。"
+	a.session.setDraft("让配角甲不要直接说出盒子的来历。")
 	a.session.Payload.Messages = []models.ChatMessage{
 		models.NewChatMessage(models.RoleUser, "这段雨夜有点吵，压住声音，只留灯和钥匙。"),
 		models.NewChatMessage(models.RoleAssistant, "雨声退到屋檐外。\n\n某人把灯芯压低，门外的脚步停了一息，又远了。"),

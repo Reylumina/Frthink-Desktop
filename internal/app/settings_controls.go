@@ -13,39 +13,45 @@ import (
 // The settings form controls keep one shape across every tab: the same label, the
 // same control height and the same switch, so a row from one tab reads like a row
 // from another.
+type typographySliderProps struct {
+	sizeLabel, lineLabel, gapLabel string
+	size, lineHeight, gap          *float64
+	onChange                       func()
+}
+
 // typographySliders draws the shared font-size, line-height and paragraph-gap
 // controls used by both the appearance settings and the reader display popover.
-func typographySliders(sizeLabel, lineLabel, gapLabel string, size, lineHeight, gap *float64, onChange func()) {
-	sizeSig := ui.NewSignal(*size)
-	settingSliderDynamic(sizeLabel, func() string {
+func typographySliders(props typographySliderProps) {
+	sizeSig := ui.NewSignal(*props.size)
+	settingSliderDynamic(props.sizeLabel, func() string {
 		return fmt.Sprintf("%.0f pt", sizeSig.Get())
 	}, func() {
 		notchSliderSignal(sizeSig, models.MinBodyFontSize, models.MaxBodyFontSize, 1, func() {
-			if value := sizeSig.Peek(); value != *size {
-				*size = value
-				onChange()
+			if value := sizeSig.Peek(); value != *props.size {
+				*props.size = value
+				props.onChange()
 			}
 		})
 	}).Style(style.Width(style.Fill))
-	lineSig := ui.NewSignal(*lineHeight)
-	settingSliderDynamic(lineLabel, func() string {
+	lineSig := ui.NewSignal(*props.lineHeight)
+	settingSliderDynamic(props.lineLabel, func() string {
 		return fmt.Sprintf("%.1f 倍", lineSig.Get())
 	}, func() {
 		notchSliderSignal(lineSig, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1, func() {
-			if value := lineSig.Peek(); value != *lineHeight {
-				*lineHeight = value
-				onChange()
+			if value := lineSig.Peek(); value != *props.lineHeight {
+				*props.lineHeight = value
+				props.onChange()
 			}
 		})
 	}).Style(style.Width(style.Fill))
-	gapSig := ui.NewSignal(*gap)
-	settingSliderDynamic(gapLabel, func() string {
+	gapSig := ui.NewSignal(*props.gap)
+	settingSliderDynamic(props.gapLabel, func() string {
 		return fmt.Sprintf("%.0f pt", gapSig.Get())
 	}, func() {
 		notchSliderSignal(gapSig, 0, 24, 2, func() {
-			if value := gapSig.Peek(); value != *gap {
-				*gap = value
-				onChange()
+			if value := gapSig.Peek(); value != *props.gap {
+				*props.gap = value
+				props.onChange()
 			}
 		})
 	}).Style(style.Width(style.Fill))
@@ -112,7 +118,7 @@ func notchSliderSignal(sig *ui.Signal[float64], lo, hi, step float64, onChange .
 func settingSwitch(on *bool, label string, onChange ...func()) ui.Element {
 	c := ui.Current()
 	sig := ui.NewSignal(*on)
-	row := clickableBase().Label(label).Role(ui.RoleSwitch).Group().Checked(func() bool { return sig.Get() }).Style(
+	row := ui.SwitchBase(sig).Label(label).Group().Style(
 		style.Width(style.Fill),
 		style.Height(ControlHeightComfort),
 		style.Padding(0, Space2),
@@ -126,8 +132,7 @@ func settingSwitch(on *bool, label string, onChange ...func()) ui.Element {
 		}),
 		motionSwitch,
 	)
-	row.OnClick(func() {
-		sig.Set(!sig.Peek())
+	row.OnChange(func() {
 		*on = sig.Peek()
 		if len(onChange) > 0 && onChange[0] != nil {
 			onChange[0]()

@@ -9,6 +9,10 @@ import (
 	"frthink/internal/core/models"
 )
 
+type skillsState struct {
+	skillsSelectedSig *ui.Signal[string]
+}
+
 func (a *App) skillsWorkspace() {
 	skillsview.Render(skillsview.Props{
 		Skills:          a.settings.Skills,
@@ -33,8 +37,9 @@ func (a *App) skillsWorkspace() {
 }
 
 func (a *App) ensureSkillSelection() {
-	if a.skillsSelected == "" ||
-		(a.skillsSelected != skillsview.PresetID && a.skillsSelected != skillsview.FlavorID && a.selectedSkill() == nil) {
+	selected := a.skillsSelectedSignal().Peek()
+	if selected == "" ||
+		(selected != skillsview.PresetID && selected != skillsview.FlavorID && a.selectedSkill() == nil) {
 		if len(a.settings.Skills) > 0 {
 			a.setSkillsSelected(a.settings.Skills[0].ID)
 		} else {
@@ -45,18 +50,13 @@ func (a *App) ensureSkillSelection() {
 
 func (a *App) skillsSelectedSignal() *ui.Signal[string] {
 	if a.skillsSelectedSig == nil {
-		a.skillsSelectedSig = ui.NewSignal(a.skillsSelected)
+		a.skillsSelectedSig = ui.NewSignal("")
 	}
 	return a.skillsSelectedSig
 }
 
 func (a *App) setSkillsSelected(id string) {
-	a.skillsSelected = id
-	if a.skillsSelectedSig == nil {
-		a.skillsSelectedSig = ui.NewSignal(id)
-	} else if a.skillsSelectedSig.Peek() != id {
-		a.skillsSelectedSig.Set(id)
-	}
+	writeSignal(a, a.skillsSelectedSignal(), id)
 }
 
 func (a *App) newSkill() {
@@ -67,7 +67,7 @@ func (a *App) newSkill() {
 }
 
 func (a *App) selectedSkill() *models.Skill {
-	return a.skillByID(a.skillsSelected)
+	return a.skillByID(a.skillsSelectedSignal().Peek())
 }
 
 func (a *App) skillByID(id string) *models.Skill {
@@ -83,7 +83,7 @@ func (a *App) deleteSkill(id string) {
 	if i := slices.IndexFunc(a.settings.Skills, func(skill models.Skill) bool { return skill.ID == id }); i >= 0 {
 		a.settings.Skills = slices.Delete(a.settings.Skills, i, i+1)
 	}
-	if a.skillsSelected == id {
+	if a.skillsSelectedSignal().Peek() == id {
 		next := skillsview.PresetID
 		if len(a.settings.Skills) > 0 {
 			next = a.settings.Skills[0].ID

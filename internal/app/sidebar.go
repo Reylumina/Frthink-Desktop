@@ -152,9 +152,9 @@ func (a *App) sidebarWorkbench() {
 			)
 		})
 		a.navRow(nil, "书架", "/library")
-		a.navRow(nil, "创作", "/write/"+a.session.Project.ID)
-		a.navRow(nil, "阅读", "/read/"+a.session.Project.ID)
-		a.navRow(nil, "世界", "/world/"+a.session.Project.ID)
+		a.navRow(nil, "创作", routeWrite(a.session.Project.ID))
+		a.navRow(nil, "阅读", routeRead(a.session.Project.ID))
+		a.navRow(nil, "世界", routeWorld(a.session.Project.ID))
 		a.navRow(nil, "宇宙", "/universe")
 	})
 }
@@ -212,9 +212,9 @@ func (a *App) sidebarRail() {
 		ui.Spacer().Style(style.Grow(1))
 		a.navIcon(nil, "书架", "/library")
 		if a.session != nil {
-			a.navIcon(nil, "创作", "/write/"+a.session.Project.ID)
-			a.navIcon(nil, "阅读", "/read/"+a.session.Project.ID)
-			a.navIcon(nil, "世界", "/world/"+a.session.Project.ID)
+			a.navIcon(nil, "创作", routeWrite(a.session.Project.ID))
+			a.navIcon(nil, "阅读", routeRead(a.session.Project.ID))
+			a.navIcon(nil, "世界", routeWorld(a.session.Project.ID))
 			a.navIcon(nil, "宇宙", "/universe")
 		}
 		a.appearanceCycleButton()
@@ -310,7 +310,7 @@ func (a *App) sidebarShowsChapters() bool {
 	if a.session == nil {
 		return false
 	}
-	return strings.HasPrefix(ui.Untrack(a.router.Path), "/read/")
+	return isReadRoute(ui.Untrack(a.router.Path))
 }
 
 func (a *App) sidebarBook() {
@@ -349,14 +349,11 @@ func (a *App) sidebarBook() {
 		return
 	}
 	querySig := s.chapterQuerySignal()
-	if len(chapters) > 6 || s.ChapterQuery != "" {
-		kit.SearchField(querySig, "搜索章节").Style(style.Width(style.Fill)).OnChange(func() {
-			s.ChapterQuery = querySig.Peek()
-		})
+	if len(chapters) > 6 || querySig.Peek() != "" {
+		kit.SearchField(querySig, "搜索章节").Style(style.Width(style.Fill))
 	}
 	ui.Dynamic(func() {
 		queryText := querySig.Get()
-		s.ChapterQuery = queryText
 		var activeID string
 		if current := s.ReaderChapterAt(s.readerTopOffset()); current != nil {
 			activeID = current.ID
@@ -449,11 +446,11 @@ func (a *App) sidebarBook() {
 				path := a.router.Path()
 				if index < len(offsets) && offsets[index] >= 0 {
 					s.EditorState.Select(offsets[index], offsets[index])
-				} else if strings.HasPrefix(path, "/manuscript/") {
+				} else if isManuscriptRoute(path) {
 					a.Toast("先载入更早的正文页")
 				}
-				if strings.HasPrefix(path, "/write/") {
-					a.switchPage("/read/" + s.Project.ID)
+				if isWriteRoute(path) {
+					a.switchPage(routeRead(s.Project.ID))
 				}
 				a.Invalidate()
 			})

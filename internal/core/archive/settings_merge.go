@@ -9,6 +9,18 @@ import (
 	"frthink/internal/core/models"
 )
 
+// machineLocalSettingsKeys lists the per-device PC Core keys that a portable
+// backup must not carry and an import must never overwrite.
+var machineLocalSettingsKeys = []string{
+	"coreDeviceToken", "coreServerEnabled", "coreServerPort", "coreBindMode",
+}
+
+// IsMachineLocalSettingsKey reports whether key names per-device state that
+// backups never export and imports never apply.
+func IsMachineLocalSettingsKey(key string) bool {
+	return slices.Contains(machineLocalSettingsKeys, key)
+}
+
 // An archive written by an older client carries field names this build no longer
 // uses: the Android output budget, a skill body called prompt, a worldbook list, a
 // flat provider block. These helpers fold those names into the current shape before
@@ -98,11 +110,13 @@ func mergeFlatWorldbooks(archived, local map[string]any) {
 // corpus library or provider list only lands when it carries something.
 func MergeArchivedKeys(archived, local map[string]any) {
 	for key, value := range archived {
+		if IsMachineLocalSettingsKey(key) {
+			continue
+		}
 		switch key {
 		case "ownerID", "owner", "theme", "bodyFontSize", "readingFontSize",
 			"limitAnimationFrameRate", "hapticsEnabled", "outputBudgetTokens",
-			"worldbooks", "corpusLibrary", "activeProjectId",
-			"coreDeviceToken", "coreServerEnabled", "coreServerPort", "coreBindMode":
+			"worldbooks", "corpusLibrary", "activeProjectId":
 			continue
 		case "requireApproval":
 			if _, hasDesktopKey := archived["requireAgentApproval"]; !hasDesktopKey {
@@ -411,6 +425,7 @@ func MergeBackupCorpus(dst *models.AppSettings, raw json.RawMessage) (bool, erro
 					continue
 				}
 				dst.CorpusLibraries[index].Entries = append(dst.CorpusLibraries[index].Entries, entry)
+				seen[entry.ID] = true
 				changed = true
 			}
 			continue

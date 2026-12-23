@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +43,7 @@ func TestOpenAIListModelsAndProbe(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	client := NewClient(server.URL+"/v1", "sk-test", models.ProviderSetting{Kind: models.ProviderOpenAICompatible, Model: "a-model"}, nil)
-	modelsList, err := client.ListModels(context.Background())
+	modelsList, err := client.ListModels(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +54,7 @@ func TestOpenAIListModelsAndProbe(t *testing.T) {
 		t.Fatalf("models = %v, want sorted and deduplicated", modelsList)
 	}
 
-	if err := probeConnection(context.Background(), client, "a-model"); err != nil {
+	if err := probeConnection(t.Context(), client, "a-model"); err != nil {
 		t.Fatalf("probe failed: %v", err)
 	}
 
@@ -65,7 +64,7 @@ func TestOpenAIListModelsAndProbe(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":{"message":"model not found"}}`))
 	})
-	err = probeConnection(context.Background(), client, "missing-model")
+	err = probeConnection(t.Context(), client, "missing-model")
 	if err == nil || !strings.Contains(err.Error(), "model not found") {
 		t.Fatalf("probe error = %v", err)
 	}
@@ -90,7 +89,7 @@ func TestAnthropicProbeReadsItsOwnEnvelope(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	client := NewClient(server.URL, "key-test", models.ProviderSetting{Kind: models.ProviderAnthropic, Model: "claude-test"}, nil)
-	if err := probeConnection(context.Background(), client, "claude-test"); err != nil {
+	if err := probeConnection(t.Context(), client, "claude-test"); err != nil {
 		t.Fatalf("probe failed: %v", err)
 	}
 }

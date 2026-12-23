@@ -3,9 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -89,14 +87,10 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 			if callID == "" {
 				callID = models.NewID()
 			}
-			args := item.Arguments
-			if args == "" {
-				args = "{}"
-			}
 			toolCalls = append(toolCalls, models.LLMToolCall{
 				ID:           callID,
 				FunctionName: name,
-				Arguments:    args,
+				Arguments:    normalizeToolArgs(item.Arguments),
 			})
 		}
 	}
@@ -124,17 +118,7 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 
 // Complete sends a non-streaming request and returns the prose.
 func (c *OpenAIResponses) Complete(ctx context.Context, req Request) (string, error) {
-	turn, err := c.CompleteTurn(ctx, req)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(turn.Text) == "" {
-		if all := strings.TrimSpace(turn.Reasoning); all != "" {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
-		}
-		return "", &Error{Kind: ErrEmptyResponse, Detail: "Responses API 返回空内容"}
-	}
-	return turn.Text, nil
+	return completeFromTurn(ctx, c, req, "", "Responses API 返回空内容")
 }
 
 // CompleteTurn sends a non-streaming request that may return both prose and tool calls.

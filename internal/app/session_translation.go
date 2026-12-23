@@ -276,9 +276,10 @@ func (s *Session) StartTranslation(a *App, indexes []int, force bool) {
 	owner := a.settings.OwnerID
 	a.Invalidate()
 
+	batch := translationBatch{ctx: ctx, app: a, run: run, owner: owner, sourceVersion: sourceVersion}
 	go func() {
 		defer cancel()
-		if s.runTranslationBatch(ctx, a, run, targets, client, requestBase, owner, sourceVersion) {
+		if s.runTranslationBatch(batch, targets, client, requestBase) {
 			s.finishTranslationRun(a, run)
 		}
 	}()
@@ -351,37 +352,45 @@ func (s *Session) translationTargets(indexes []int, force bool) ([]models.Planne
 	return pending, ""
 }
 
+type translationBatch struct {
+	ctx           context.Context
+	app           *App
+	run           int
+	owner         string
+	sourceVersion uint64
+}
+
 // runTranslationBatch translates one segment at a time on a goroutine and applies
 // each result on the UI thread. It reports whether the run reached its end, which
 // includes a cancel, because the caller still has to clear the running state for
 // those; a failure or a displaced session has already been reported.
-func (s *Session) runTranslationBatch(ctx context.Context, a *App, run int, targets []models.PlannedTranslation, client llm.Client, requestBase llm.Request, owner string, sourceVersion uint64) bool {
+func (s *Session) runTranslationBatch(batch translationBatch, targets []models.PlannedTranslation, client llm.Client, requestBase llm.Request) bool {
 	for _, item := range targets {
-		if ctx.Err() != nil {
+		if batch.ctx.Err() != nil {
 			return true
 		}
 		request := requestBase
 		request.Messages = prompts.TranslationMessages(item.Text)
-		text, err := client.Complete(ctx, request)
+		text, err := client.Complete(batch.ctx, request)
 		if err != nil {
 			if llm.IsCancelled(err) {
 				return true
 			}
-			a.runOnUI(func() {
-				if run != s.translationRun || a.session != s {
+			batch.app.runOnUI(func() {
+				if batch.run != s.translationRun || batch.app.session != s {
 					return
 				}
 				if s.translationDirty > 0 {
-					s.saveTranslations(a)
+					s.saveTranslations(batch.app)
 				}
 				s.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段翻译失败：" + err.Error()
 				s.TranslationRunning = false
 				s.translationStop = nil
-				a.Invalidate()
+				batch.app.Invalidate()
 			})
 			return false
 		}
-		if !s.applyTranslatedItem(a, run, item, strings.TrimSpace(text), owner, sourceVersion) {
+		if !s.applyTranslatedItem(batch, item, strings.TrimSpace(text)) {
 			return false
 		}
 	}
@@ -391,35 +400,35 @@ func (s *Session) runTranslationBatch(ctx context.Context, a *App, run int, targ
 // applyTranslatedItem stores one finished segment. It reports false when the run
 // must stop: either the source changed under the batch, or this session replaced
 // the one being translated.
-func (s *Session) applyTranslatedItem(a *App, run int, item models.PlannedTranslation, text, owner string, sourceVersion uint64) bool {
+func (s *Session) applyTranslatedItem(batch translationBatch, item models.PlannedTranslation, text string) bool {
 	stopped := true
-	a.runOnUI(func() {
-		if run != s.translationRun || a.session != s {
+	batch.app.runOnUI(func() {
+		if batch.run != s.translationRun || batch.app.session != s {
 			return
 		}
-		if s.SourceEditor.Version() != sourceVersion {
+		if s.SourceEditor.Version() != batch.sourceVersion {
 			if s.translationDirty > 0 {
-				s.saveTranslations(a)
+				s.saveTranslations(batch.app)
 			}
 			s.TranslationError = "原文已修改，请重新分段后再翻译。"
 			s.TranslationRunning = false
 			s.translationStop = nil
-			a.Invalidate()
+			batch.app.Invalidate()
 			return
 		}
 		if text == "" {
 			s.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段返回了空译文。"
 			stopped = false
-			a.Invalidate()
+			batch.app.Invalidate()
 			return
 		}
 		stopped = false
-		s.applyTranslation(item, text, owner)
+		s.applyTranslation(item, text, batch.owner)
 		s.translationDirty++
 		if s.translationDirty >= translationSaveBatch {
-			s.saveTranslations(a)
+			s.saveTranslations(batch.app)
 		}
-		a.Invalidate()
+		batch.app.Invalidate()
 	})
 	return !stopped
 }

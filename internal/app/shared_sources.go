@@ -157,13 +157,13 @@ func (a *App) sharedDocumentsFor(s *Session) []models.LocalSourceDocument {
 }
 
 func (a *App) saveSharedSources() bool {
-	return a.saveSharedSourcesCandidate(a.sharedSources)
+	return a.commitSharedSources(a.sharedSources)
 }
 
-// saveSharedSourcesCandidate writes the library first, then publishes the
+// commitSharedSources writes the library first, then publishes the
 // in-memory value. A failed write leaves the current library and book links
 // exactly as they were.
-func (a *App) saveSharedSourcesCandidate(next []models.LocalSourceDocument) bool {
+func (a *App) commitSharedSources(next []models.LocalSourceDocument) bool {
 	if a.fullImportBusy {
 		a.Toast("正在恢复全量存档，请稍候")
 		return false
@@ -255,7 +255,7 @@ func (a *App) importSharedSource(s *Session) {
 			ImportedAt:           models.Now().UnixMilli(),
 		}
 		next := append(slices.Clone(a.sharedSources), doc)
-		if !a.saveSharedSourcesCandidate(next) {
+		if !a.commitSharedSources(next) {
 			return
 		}
 		if s != nil {
@@ -265,9 +265,9 @@ func (a *App) importSharedSource(s *Session) {
 	})
 }
 
-// promoteLocalSourceToShared copies a book-local document into the shared
+// promoteLocalSource copies a book-local document into the shared
 // library, replaces the local copy with a reference, and keeps its slice rules.
-func (a *App) promoteLocalSourceToShared(s *Session, index int) {
+func (a *App) promoteLocalSource(s *Session, index int) {
 	if s == nil || index < 0 || index >= len(s.Payload.LocalSourceDocuments) {
 		return
 	}
@@ -279,7 +279,7 @@ func (a *App) promoteLocalSourceToShared(s *Session, index int) {
 	local.ID = models.NewID()
 	local.EnabledForPrompt = true
 	next := append(slices.Clone(a.sharedSources), local)
-	if !a.saveSharedSourcesCandidate(next) {
+	if !a.commitSharedSources(next) {
 		return
 	}
 	s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
@@ -455,7 +455,7 @@ func (a *App) saveSharedSourceDraft() {
 			candidate = append(candidate, *draft)
 		}
 	}
-	if !a.saveSharedSourcesCandidate(candidate) {
+	if !a.commitSharedSources(candidate) {
 		return
 	}
 	a.sharedSourceIsNew = false
@@ -475,7 +475,7 @@ func (a *App) deleteSharedSource(id string) {
 	next := slices.DeleteFunc(slices.Clone(a.sharedSources), func(doc models.LocalSourceDocument) bool {
 		return doc.ID == id
 	})
-	if !a.saveSharedSourcesCandidate(next) {
+	if !a.commitSharedSources(next) {
 		return
 	}
 	if s := a.session; s != nil {

@@ -24,7 +24,7 @@ type shelfSidebarKey struct {
 }
 
 type worldIndexCacheKey struct {
-	kind        string
+	kind        worldEntityKind
 	query       string
 	sortByNew   bool
 	count       int
@@ -86,7 +86,8 @@ func (a *App) cachedVisibleProjects(trash bool) []models.Project {
 }
 
 func (a *App) cachedFilteredProjects(projects []models.Project, trash bool) []models.Project {
-	query := strings.ToLower(strings.TrimSpace(a.librarySearch))
+	search := a.librarySearchSignal().Peek()
+	query := strings.ToLower(strings.TrimSpace(search))
 	key := shelfFilterKey{rev: a.projectsRev, trash: trash, query: query}
 	if a.shelfFilterOK && a.shelfFilterKey == key {
 		return a.shelfFiltered
@@ -94,11 +95,26 @@ func (a *App) cachedFilteredProjects(projects []models.Project, trash bool) []mo
 	if trash || query == "" {
 		a.shelfFiltered = projects
 	} else {
-		a.shelfFiltered = filterShelfProjects(projects, a.librarySearch)
+		a.shelfFiltered = filterShelfProjects(projects, search)
 	}
 	a.shelfFilterKey = key
 	a.shelfFilterOK = true
 	return a.shelfFiltered
+}
+
+func filterShelfProjects(projects []models.Project, query string) []models.Project {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return projects
+	}
+	out := make([]models.Project, 0, len(projects))
+	for _, p := range projects {
+		if strings.Contains(strings.ToLower(p.Title), q) ||
+			strings.Contains(strings.ToLower(p.Synopsis), q) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (a *App) cachedSidebarProjects(trash bool) []models.Project {

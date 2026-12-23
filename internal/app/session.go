@@ -32,8 +32,7 @@ type Session struct {
 	// glides it with ScrollTo; ChatList.ScrollTo remains the exact jump for
 	// scrubbing and for the final alignment.
 	ChatScroll *ui.ScrollState
-	Draft      string
-	DraftSig   *ui.Signal[string]
+	Draft      *ui.Signal[string]
 	WordCount  int
 
 	sessionStreamState
@@ -99,8 +98,7 @@ type sessionReaderState struct {
 	readerWindowShifted    bool
 	readerMergedText       string
 	readerMergedValid      bool
-	readerPageCache        map[int]readerPageEntry
-	readerPageOrder        []int
+	readerPages            bodyPageCache
 	readerBoundaryText     map[readerParagraphRef]string
 	readerPrefixLoading    bool
 	readerPrefixLoadingFor int
@@ -115,7 +113,6 @@ type sessionReaderState struct {
 	ReaderPrepared         bool
 	readerJumpPending      bool
 	readerJumpRow          int // row+1 to restore on the next reader mount; 0 none
-	ReaderQuery            string
 	ReaderMatches          []int
 	ReaderMatch            int
 	ReaderShowChapters     bool
@@ -124,7 +121,6 @@ type sessionReaderState struct {
 	ReaderShowDisplay      *ui.Signal[bool]
 	ReaderShowMore         *ui.Signal[bool]
 	ReaderShowSearch       *ui.Signal[bool]
-	ChapterQuery           string
 	chapterQuerySig        *ui.Signal[string]
 	chapterFilterQuery     string
 	chapterFilterCount     int
@@ -198,14 +194,14 @@ type sessionSaveState struct {
 
 func (s *Session) chapterQuerySignal() *ui.Signal[string] {
 	if s.chapterQuerySig == nil {
-		s.chapterQuerySig = ui.NewSignal(s.ChapterQuery)
+		s.chapterQuerySig = ui.NewSignal("")
 	}
 	return s.chapterQuerySig
 }
 
 func (s *Session) readerQuerySignal() *ui.Signal[string] {
-	if s.readerQuerySig == nil || s.readerQuerySig.Peek() != s.ReaderQuery {
-		s.readerQuerySig = ui.NewSignal(s.ReaderQuery)
+	if s.readerQuerySig == nil {
+		s.readerQuerySig = ui.NewSignal("")
 	}
 	return s.readerQuerySig
 }
@@ -279,8 +275,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  utf8.RuneCountInString(payload.Manuscript),
 		// The composer comes back the way the author left it.
-		Draft:    payload.ComposerDraft,
-		DraftSig: ui.NewSignal(payload.ComposerDraft),
+		Draft: ui.NewSignal(payload.ComposerDraft),
 	}
 	s.chapterQuerySig = ui.NewSignal("")
 	s.readerQuerySig = ui.NewSignal("")
@@ -314,16 +309,19 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 	return s
 }
 
-// setDraft updates the composer's plain state and its editing signal together.
+func (s *Session) draftSignal() *ui.Signal[string] {
+	if s.Draft == nil {
+		s.Draft = ui.NewSignal("")
+	}
+	return s.Draft
+}
+
+func (s *Session) draftText() string {
+	return s.draftSignal().Peek()
+}
+
 func (s *Session) setDraft(text string) {
-	s.Draft = text
-	if s.DraftSig == nil {
-		s.DraftSig = ui.NewSignal(text)
-		return
-	}
-	if s.DraftSig.Peek() != text {
-		s.DraftSig.Set(text)
-	}
+	s.draftSignal().Set(text)
 }
 
 func (s *Session) streamSignal() *ui.Signal[uint64] {
@@ -364,8 +362,8 @@ func (s *Session) Sync(a *App) {
 	// The draft is part of the payload, so a half-typed instruction survives closing
 	// the book or the app. iOS writes composerDraft on every change and restores it
 	// when the pane appears.
-	if s.Draft != s.Payload.ComposerDraft {
-		s.Payload.ComposerDraft = s.Draft
+	if draft := s.draftText(); draft != s.Payload.ComposerDraft {
+		s.Payload.ComposerDraft = draft
 		s.scheduleSave(a)
 	}
 	editorDirty := s.Editor.Modified() && s.Editor.Version() != s.scheduledEditorVersion

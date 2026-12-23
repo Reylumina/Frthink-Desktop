@@ -85,8 +85,8 @@ func TestConfirmDeleteCharacterByIDSurvivesMutatedSlice(t *testing.T) {
 	charA := models.NewCharacterCard("沈默")
 	charB := models.NewCharacterCard("林晚")
 	s.Payload.World.Characters = []models.CharacterCard{charA, charB}
-	a.worldSection = "人物卡"
-	a.worldCharacter = 0
+	a.setWorldSection("人物卡")
+	a.setWorldCharacter(0)
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/world/" + s.Project.ID)

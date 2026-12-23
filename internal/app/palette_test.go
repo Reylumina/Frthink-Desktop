@@ -20,16 +20,17 @@ func TestPaletteKeyboardRun(t *testing.T) {
 	if !tt.HasText("切换侧栏") {
 		t.Fatalf("the palette did not open: %q", tt.Texts())
 	}
-	start := a.paletteIndex
+	indexSig := a.paletteIndexSignal()
+	start := indexSig.Peek()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if a.paletteIndex != start+1 {
-		t.Fatalf("the arrow moved to %d, want %d", a.paletteIndex, start+1)
+	if got := indexSig.Peek(); got != start+1 {
+		t.Fatalf("the arrow moved to %d, want %d", got, start+1)
 	}
 	tt.Key(0, ui.KeyUp)
 	tt.Frame()
-	if a.paletteIndex != start {
-		t.Fatalf("the arrow came back to %d, want %d", a.paletteIndex, start)
+	if got := indexSig.Peek(); got != start {
+		t.Fatalf("the arrow came back to %d, want %d", got, start)
 	}
 
 	commands := a.paletteMatches()
@@ -43,7 +44,7 @@ func TestPaletteKeyboardRun(t *testing.T) {
 	if want < 0 {
 		t.Fatalf("no shelf command in %d commands", len(commands))
 	}
-	for a.paletteIndex != want {
+	for a.paletteIndexSignal().Peek() != want {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
 	}
@@ -62,20 +63,20 @@ func TestPaletteKeyboardRun(t *testing.T) {
 func TestPaletteSelectionBounds(t *testing.T) {
 	a := newTestApp(t)
 	a.paletteOpen.Set(true)
-	a.paletteQuery = "打开书架"
-	a.paletteIndex = 5
+	a.setPaletteQuery("打开书架")
+	a.setPaletteIndex(5)
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
-	if a.paletteIndex >= len(a.paletteMatches()) {
-		t.Fatalf("selection %d points past %d results", a.paletteIndex, len(a.paletteMatches()))
+	if index := a.paletteIndexSignal().Peek(); index >= len(a.paletteMatches()) {
+		t.Fatalf("selection %d points past %d results", index, len(a.paletteMatches()))
 	}
 
-	a.paletteQuery = "没有这条命令"
-	a.paletteIndex = 3
+	a.setPaletteQuery("没有这条命令")
+	a.setPaletteIndex(3)
 	a.invalidateDialogs()
 	tt.Frame()
-	if a.paletteIndex != 0 {
-		t.Fatalf("empty results kept the selection at %d", a.paletteIndex)
+	if index := a.paletteIndexSignal().Peek(); index != 0 {
+		t.Fatalf("empty results kept the selection at %d", index)
 	}
 	path := a.router.Path()
 	tt.Key(0, ui.KeyEnter)

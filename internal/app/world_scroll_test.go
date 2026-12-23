@@ -18,8 +18,8 @@ func TestWorldCharacterDetailScrollsInViewport(t *testing.T) {
 	card.Identity = "港城码头调度员"
 	card.Personality = "沉着、克制"
 	a.session.Payload.World.Characters = []models.CharacterCard{card}
-	a.worldSection = "人物卡"
-	a.worldCharacter = 0
+	a.setWorldSection("人物卡")
+	a.setWorldCharacter(0)
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 

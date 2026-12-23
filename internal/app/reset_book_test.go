@@ -84,13 +84,16 @@ func TestTheShelfCardResetsThroughAConfirmation(t *testing.T) {
 		return a.confirmOpen.Peek()
 	})
 	tt.Frame()
-	if !strings.Contains(a.confirmMessage, "保留正文与章节") {
-		t.Fatalf("the confirmation says %q", a.confirmMessage)
+	if spec := a.confirmSpecSignal().Peek(); !strings.Contains(spec.message, "保留正文与章节") {
+		t.Fatalf("the confirmation says %q", spec.message)
 	}
 	if err := tt.Click("删除"); err != nil {
 		t.Fatalf("the confirmation has no accept action: %v", err)
 	}
-	waitFor(t, "the reset to finish", func() bool { return a.toastShown("已重置「重置的架」") })
+	waitFor(t, "the reset to finish", func() bool {
+		tt.Frame()
+		return tt.HasText("已重置「重置的架」")
+	})
 
 	if a.session == nil || a.session.Project.ID != project.ID {
 		t.Fatalf("the book was not reopened: %+v", a.session)

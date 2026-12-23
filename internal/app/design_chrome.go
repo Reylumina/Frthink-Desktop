@@ -47,18 +47,12 @@ type designThemeKey struct {
 // syncThemeSignals mirrors the appearance settings into the signals the theme
 // controls follow, so switching light and dark restyles in place.
 func (a *App) syncThemeSignals() {
-	if a.themeMode != nil {
-		if mode := a.settings.Theme; a.themeMode.Peek() != mode {
-			writeSignal(a, a.themeMode, mode)
-		}
-	}
+	syncSignal(a, &a.themeMode, a.settings.Theme)
 	family := design.ThemeName(a.settings.ThemeName)
 	if !design.KnownTheme(string(family)) {
 		family = design.ThemeEditorial
 	}
-	if a.themeFamily != nil && a.themeFamily.Peek() != family {
-		writeSignal(a, a.themeFamily, family)
-	}
+	syncSignal(a, &a.themeFamily, family)
 }
 
 // applyDesign installs the desk tokens into the MyGo theme, so stock controls
@@ -234,23 +228,6 @@ func fluidSize(width, minWidth, maxWidth, minSize, maxSize float32) float32 {
 	t := (width - minWidth) / (maxWidth - minWidth)
 	size := minSize + (maxSize-minSize)*t
 	return float32(math.Round(float64(size)*2)) / 2
-}
-
-// pageTitleTracking tightens the fluid page title slightly; large CJK display
-// type reads too loose at the font's default spacing.
-const pageTitleTracking float32 = -0.5
-
-// pageTitle draws the one heading every page shares. The size steps down with the window
-// in pageTitleSize, while the weight and the leading stay put, which is what makes the
-// pages read as one product.
-func pageTitle(text string) {
-	c := ui.Current()
-	ui.Text(text).Style(
-		pageTitleSizeStyle(c),
-		style.FontWeight(600),
-		style.LineHeight(TypeTitleLine),
-		style.LetterSpacing(pageTitleTracking),
-	)
 }
 
 func pageTitleSizeStyle(c *ui.Context) style.Attr {

@@ -9,9 +9,7 @@ import (
 // paletteState holds the command palette's open state, query and highlight.
 type paletteState struct {
 	paletteOpen     *ui.Signal[bool]
-	paletteQuery    string
 	paletteQuerySig *ui.Signal[string]
-	paletteIndex    int
 	paletteIndexSig *ui.Signal[int]
 }
 
@@ -40,13 +38,13 @@ func (a *App) paletteCommands() []paletteCommand {
 				a.Toast("已保存")
 			}},
 			paletteCommand{Label: "打开当前创作", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 1", Run: func() {
-				a.switchPage("/write/" + id)
+				a.switchPage(routeWrite(id))
 			}},
 			paletteCommand{Label: "打开当前阅读", Detail: a.session.Project.Title, Shortcut: "Cmd/Ctrl + 2", Run: func() {
-				a.switchPage("/read/" + id)
+				a.switchPage(routeRead(id))
 			}},
-			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { a.switchPage("/world/" + id) }},
-			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { a.pushPage("/prompts/" + id) }},
+			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { a.switchPage(routeWorld(id)) }},
+			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { a.pushPage(routePrompts(id)) }},
 			paletteCommand{Label: "导出当前书项目", Detail: "可读 JSON", Run: func() { a.ExportCurrentProject() }},
 		)
 	}
@@ -56,7 +54,7 @@ func (a *App) paletteCommands() []paletteCommand {
 // paletteMatches filters the commands by the typed query, keeping the order of
 // paletteCommands so the arrow keys move through a stable list.
 func (a *App) paletteMatches() []paletteCommand {
-	return a.paletteMatchesQuery(a.paletteQuery)
+	return a.paletteMatchesQuery(a.paletteQuerySignal().Peek())
 }
 
 func (a *App) paletteMatchesQuery(raw string) []paletteCommand {
@@ -65,26 +63,24 @@ func (a *App) paletteMatchesQuery(raw string) []paletteCommand {
 
 func (a *App) paletteQuerySignal() *ui.Signal[string] {
 	if a.paletteQuerySig == nil {
-		a.paletteQuerySig = ui.NewSignal(a.paletteQuery)
+		a.paletteQuerySig = ui.NewSignal("")
 	}
 	return a.paletteQuerySig
 }
 
 func (a *App) paletteIndexSignal() *ui.Signal[int] {
 	if a.paletteIndexSig == nil {
-		a.paletteIndexSig = ui.NewSignal(a.paletteIndex)
+		a.paletteIndexSig = ui.NewSignal(0)
 	}
 	return a.paletteIndexSig
 }
 
 func (a *App) setPaletteQuery(query string) {
-	a.paletteQuery = query
-	a.paletteQuerySignal().Set(query)
+	writeSignal(a, a.paletteQuerySignal(), query)
 }
 
 func (a *App) setPaletteIndex(index int) {
-	a.paletteIndex = index
-	a.paletteIndexSignal().Set(index)
+	writeSignal(a, a.paletteIndexSignal(), index)
 }
 
 func (a *App) palette() {
@@ -95,24 +91,18 @@ func (a *App) paletteView() {
 	querySig := a.paletteQuerySignal()
 	indexSig := a.paletteIndexSignal()
 	commands := a.paletteMatches()
-	switch {
+	switch index := indexSig.Peek(); {
 	case len(commands) == 0:
-		a.paletteIndex = 0
-	case a.paletteIndex >= len(commands):
-		a.paletteIndex = len(commands) - 1
-	case a.paletteIndex < 0:
-		a.paletteIndex = 0
+		a.setPaletteIndex(0)
+	case index >= len(commands):
+		a.setPaletteIndex(len(commands) - 1)
+	case index < 0:
+		a.setPaletteIndex(0)
 	}
 	paletteview.Render(paletteview.Props{
 		Commands: commands,
 		Query:    querySig,
 		Selected: indexSig,
-		OnQueryChange: func(query string) {
-			a.paletteQuery = query
-		},
-		OnSelectionChange: func(index int) {
-			a.paletteIndex = index
-		},
 		OnRun: func(command paletteview.Command) {
 			writeSignal(a, a.paletteOpen, false)
 			if command.Run != nil {

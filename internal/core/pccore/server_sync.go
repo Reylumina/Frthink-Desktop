@@ -49,55 +49,60 @@ func (s *Server) hasDeletionTombstone(projectID string) bool {
 // handleTombstones exchanges permanent-delete tombstones with a paired
 // client. The merge keeps the newer markedAt per project, so replaying an
 // older list is harmless and a later delete still wins.
-func (s *Server) handleTombstones(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleTombstonesGet(w http.ResponseWriter, _ *http.Request) {
 	if s.store == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "no_store", "store unavailable")
 		return
 	}
-	switch r.Method {
-	case http.MethodGet:
-		items, err := s.store.LoadDeletionTombstones()
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "tombstones_error", err.Error())
-			return
-		}
-		if items == nil {
-			items = []models.ProjectDeletionTombstone{}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"tombstones": items})
-	case http.MethodPost:
-		var body struct {
-			Tombstones []models.ProjectDeletionTombstone `json:"tombstones"`
-		}
-		if !decodeJSONBody(w, r, &body) {
-			return
-		}
-		merged, err := s.store.MergeDeletionTombstones(body.Tombstones)
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "tombstones_save_error", err.Error())
-			return
-		}
-		if merged == nil {
-			merged = []models.ProjectDeletionTombstone{}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"tombstones": merged})
-	default:
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
+	items, err := s.store.LoadDeletionTombstones()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "tombstones_error", err.Error())
+		return
 	}
+	if items == nil {
+		items = []models.ProjectDeletionTombstone{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tombstones": items})
 }
 
-func (s *Server) handleBodySyncSession(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
-		return
-	}
+func (s *Server) handleTombstonesPost(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "no_store", "store unavailable")
 		return
+	}
+	var body struct {
+		Tombstones []models.ProjectDeletionTombstone `json:"tombstones"`
+	}
+	if !decodeJSONBody(w, r, &body) {
+		return
+	}
+	merged, err := s.store.MergeDeletionTombstones(body.Tombstones)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "tombstones_save_error", err.Error())
+		return
+	}
+	if merged == nil {
+		merged = []models.ProjectDeletionTombstone{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tombstones": merged})
+}
+
+func (s *Server) bodySyncProjectID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if s.store == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "no_store", "store unavailable")
+		return "", false
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
 	if err := store.ValidProjectID(projectID); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_project_id", err.Error())
+		return "", false
+	}
+	return projectID, true
+}
+
+func (s *Server) handleBodySyncSession(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := s.bodySyncProjectID(w, r)
+	if !ok {
 		return
 	}
 	s.bodySyncMu.Lock()
@@ -142,89 +147,76 @@ func (s *Server) handleBodySyncSession(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleBodySyncLocks(w http.ResponseWriter, r *http.Request) {
-	if s.store == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "no_store", "store unavailable")
+func (s *Server) handleBodySyncLocksGet(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := s.bodySyncProjectID(w, r)
+	if !ok {
 		return
 	}
-	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
-	if err := store.ValidProjectID(projectID); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid_project_id", err.Error())
+	s.bodySyncMu.Lock()
+	locks, err := s.store.LoadBodyLocks(projectID)
+	s.bodySyncMu.Unlock()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "locks_error", err.Error())
 		return
 	}
-	switch r.Method {
-	case http.MethodGet:
-		s.bodySyncMu.Lock()
-		locks, err := s.store.LoadBodyLocks(projectID)
-		s.bodySyncMu.Unlock()
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "locks_error", err.Error())
+	if locks == nil {
+		locks = []models.BodyLockSnapshot{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"locks": locks})
+}
+
+func (s *Server) handleBodySyncLocksPost(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := s.bodySyncProjectID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Locks []models.BodyLockSnapshot `json:"locks"`
+	}
+	if !decodeJSONBody(w, r, &body) {
+		return
+	}
+	for _, lk := range body.Locks {
+		if lk.Start < 0 || lk.Start >= lk.End {
+			writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid lock range: start must be >= 0 and < end")
 			return
 		}
-		if locks == nil {
-			locks = []models.BodyLockSnapshot{}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"locks": locks})
-	case http.MethodPost:
-		var body struct {
-			Locks []models.BodyLockSnapshot `json:"locks"`
-		}
-		if !decodeJSONBody(w, r, &body) {
-			return
-		}
-		for _, lk := range body.Locks {
-			if lk.Start < 0 || lk.Start >= lk.End {
-				writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid lock range: start must be >= 0 and < end")
-				return
-			}
-		}
-		s.mu.RLock()
-		openCheck := s.isProjectOpen
-		s.mu.RUnlock()
-		if openCheck != nil && openCheck(projectID) {
-			writeJSONError(w, http.StatusConflict, "project_open_in_desktop", "桌面端正在编辑该项目，请先关闭或保存后再更新正文锁")
-			return
-		}
-		s.bodySyncMu.Lock()
-		defer s.bodySyncMu.Unlock()
-		proj, err := s.findProject(projectID)
-		if err != nil {
-			if s.hasDeletionTombstone(projectID) {
-				writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止更新正文锁")
-				return
-			}
-			writeJSONError(w, http.StatusNotFound, "project_not_found", err.Error())
-			return
-		}
-		if proj.IsTrashed() {
+	}
+	s.mu.RLock()
+	openCheck := s.isProjectOpen
+	s.mu.RUnlock()
+	if openCheck != nil && openCheck(projectID) {
+		writeJSONError(w, http.StatusConflict, "project_open_in_desktop", "桌面端正在编辑该项目，请先关闭或保存后再更新正文锁")
+		return
+	}
+	s.bodySyncMu.Lock()
+	defer s.bodySyncMu.Unlock()
+	proj, err := s.findProject(projectID)
+	if err != nil {
+		if s.hasDeletionTombstone(projectID) {
 			writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止更新正文锁")
 			return
 		}
-		if body.Locks == nil {
-			body.Locks = []models.BodyLockSnapshot{}
-		}
-		if err := s.store.SaveBodyLocks(projectID, body.Locks); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, "locks_save_error", err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"locks": body.Locks})
-	default:
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
+		writeJSONError(w, http.StatusNotFound, "project_not_found", err.Error())
+		return
 	}
+	if proj.IsTrashed() {
+		writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止更新正文锁")
+		return
+	}
+	if body.Locks == nil {
+		body.Locks = []models.BodyLockSnapshot{}
+	}
+	if err := s.store.SaveBodyLocks(projectID, body.Locks); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "locks_save_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"locks": body.Locks})
 }
 
 func (s *Server) handleBodySyncOperations(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
-		return
-	}
-	if s.store == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "no_store", "store unavailable")
-		return
-	}
-	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
-	if err := store.ValidProjectID(projectID); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid_project_id", err.Error())
+	projectID, ok := s.bodySyncProjectID(w, r)
+	if !ok {
 		return
 	}
 	var op models.BodySyncOperation

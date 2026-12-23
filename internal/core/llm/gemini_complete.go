@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"strings"
-	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -38,44 +36,17 @@ func (c *Gemini) sendOnce(ctx context.Context, req Request, cacheName string) (*
 	if err != nil {
 		return nil, "", err
 	}
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		return nil, "", normalizeError(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := readCompletionBody(resp.Body)
-	if err != nil {
-		return nil, "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, string(data), &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
-	}
-	var decoded geminiResponse
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return nil, string(data), &Error{Kind: ErrDecoding, Detail: err.Error()}
-	}
-	if decoded.Error != nil {
-		return nil, string(data), &Error{Kind: ErrStream, Detail: decoded.Error.detail()}
-	}
-	return &decoded, string(data), nil
+	return doCompletionJSON(c.httpClient, httpReq, func(decoded *geminiResponse) error {
+		if decoded.Error == nil {
+			return nil
+		}
+		return &Error{Kind: ErrStream, Detail: decoded.Error.detail()}
+	})
 }
 
 // Complete returns one non-streaming reply with think tags removed.
 func (c *Gemini) Complete(ctx context.Context, request Request) (string, error) {
-	turn, err := c.CompleteTurn(ctx, request)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(turn.Text) == "" {
-		if all := strings.TrimSpace(turn.Reasoning); all != "" {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
-		}
-		if len(turn.Calls) > 0 {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: "Gemini 只返回了函数调用，没有正文。"}
-		}
-		return "", &Error{Kind: ErrEmptyResponse, Detail: clip(turn.raw)}
-	}
-	return turn.Text, nil
+	return completeFromTurn(ctx, c, request, "Gemini 只返回了函数调用，没有正文。", "")
 }
 
 // CompleteTurn returns prose, thought text and function calls from one
@@ -86,7 +57,7 @@ func (c *Gemini) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 		return TurnResult{}, err
 	}
 	if len(response.Candidates) == 0 {
-		return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
+		return TurnResult{raw: raw}, nil
 	}
 	candidate := response.Candidates[0]
 	if request.FailOnLength && candidate.FinishReason == "MAX_TOKENS" {
@@ -102,11 +73,7 @@ func (c *Gemini) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 				text.WriteString(part.Text)
 			}
 			if part.FunctionCall != nil {
-				args := strings.TrimSpace(string(part.FunctionCall.Args))
-				if args == "" || args == "null" {
-					args = "{}"
-				}
-				calls = append(calls, models.LLMToolCall{ID: models.NewID(), FunctionName: part.FunctionCall.Name, Arguments: args})
+				calls = append(calls, models.LLMToolCall{ID: models.NewID(), FunctionName: part.FunctionCall.Name, Arguments: normalizeToolArgs(string(part.FunctionCall.Args))})
 			}
 		}
 	}
@@ -123,53 +90,19 @@ func (c *Gemini) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 	if splitReasoning != "" {
 		thought.WriteString(splitReasoning)
 	}
-	if strings.TrimSpace(prose) == "" && len(calls) == 0 {
-		if all := thought.String(); strings.TrimSpace(all) != "" {
-			return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
-		}
-		return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
-	}
 	return TurnResult{Text: prose, Reasoning: thought.String(), Calls: calls, raw: raw}, nil
 }
 
 // CompleteToolCall returns functionCall parts from one non-streaming reply.
 func (c *Gemini) CompleteToolCall(ctx context.Context, request Request) ([]models.LLMToolCall, error) {
-	response, raw, err := c.send(ctx, request)
+	turn, err := c.CompleteTurn(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	if request.FailOnLength && len(response.Candidates) > 0 && response.Candidates[0].FinishReason == "MAX_TOKENS" {
-		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=MAX_TOKENS"}
+	if len(turn.Calls) == 0 {
+		return nil, &Error{Kind: ErrEmptyResponse, Detail: "Gemini 未返回 functionCall 块：" + clip(turn.raw)}
 	}
-	calls := make([]models.LLMToolCall, 0)
-	if len(response.Candidates) > 0 && response.Candidates[0].Content != nil {
-		for _, part := range response.Candidates[0].Content.Parts {
-			if part.FunctionCall == nil {
-				continue
-			}
-			args := strings.TrimSpace(string(part.FunctionCall.Args))
-			if args == "" || args == "null" {
-				args = "{}"
-			}
-			calls = append(calls, models.LLMToolCall{ID: models.NewID(), FunctionName: part.FunctionCall.Name, Arguments: args})
-		}
-	}
-	if c.onUsage != nil {
-		var promptTokens, completionTokens, totalTokens *int
-		if usage := response.UsageMetadata; usage != nil {
-			promptTokens = intPtrIfPositive(usage.PromptTokenCount)
-			completionTokens = intPtrIfPositive(usage.completion())
-			totalTokens = intPtrIfPositive(usage.TotalTokenCount)
-		}
-		total := ResolveUsage(promptTokens, completionTokens, totalTokens, request, "", "", calls, true)
-		if total > 0 {
-			c.onUsage(total)
-		}
-	}
-	if len(calls) == 0 {
-		return nil, &Error{Kind: ErrEmptyResponse, Detail: "Gemini 未返回 functionCall 块：" + clip(raw)}
-	}
-	return calls, nil
+	return turn.Calls, nil
 }
 
 // ListModels reads GET /v1beta/models.

@@ -5,6 +5,7 @@
 package updater
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -383,11 +384,8 @@ func CompareVersions(a, b string) int {
 		if i < len(bv) {
 			y = bv[i]
 		}
-		if x != y {
-			if x < y {
-				return -1
-			}
-			return 1
+		if c := cmp.Compare(x, y); c != 0 {
+			return c
 		}
 	}
 	return 0
@@ -496,33 +494,11 @@ func openFastestSetupResponse(ctx context.Context, client *http.Client, candidat
 	for i, item := range candidates {
 		reqCtx, reqCancel := context.WithCancel(ctx)
 		cancels[i] = reqCancel
-		go func(idx int, targetURL string, c context.Context, cancel context.CancelFunc) {
-			headerTimer := time.AfterFunc(updateHeaderTimeout, cancel)
-			req, err := http.NewRequestWithContext(c, http.MethodGet, targetURL, nil)
+		go func(idx int, targetURL string, c context.Context, outerCancel context.CancelFunc) {
+			resp, cancel, err := openSetupRequest(c, client, targetURL)
 			if err != nil {
-				headerTimer.Stop()
-				cancel()
+				outerCancel()
 				results <- opened{index: idx, err: err}
-				return
-			}
-			req.Header.Set("User-Agent", "frthink-updater")
-			resp, err := client.Do(req)
-			headerTimer.Stop()
-			if err != nil {
-				cancel()
-				results <- opened{index: idx, err: err}
-				return
-			}
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				_ = resp.Body.Close()
-				cancel()
-				results <- opened{index: idx, err: &httpStatusError{code: resp.StatusCode}}
-				return
-			}
-			if resp.ContentLength > updateMaxSetupBytes {
-				_ = resp.Body.Close()
-				cancel()
-				results <- opened{index: idx, err: fmt.Errorf("更新安装程序超过大小上限")}
 				return
 			}
 			results <- opened{index: idx, resp: resp, cancel: cancel}
@@ -567,32 +543,43 @@ func downloadSetupFile(ctx context.Context, client *http.Client, url string, kno
 	if knownSize > updateMaxSetupBytes {
 		return "", fmt.Errorf("更新安装程序超过大小上限")
 	}
+	resp, cancel, err := openSetupRequest(ctx, client, url)
+	if err != nil {
+		return "", err
+	}
+	return streamSetupResponse(ctx, resp, cancel, knownSize, progress)
+}
+
+// openSetupRequest starts one setup download attempt with the shared header
+// timeout, user agent, 2xx status check and size limit. The returned cancel
+// must be called to release the request context once the response is done.
+func openSetupRequest(ctx context.Context, client *http.Client, url string) (*http.Response, context.CancelFunc, error) {
 	reqCtx, cancel := context.WithCancel(ctx)
 	headerTimer := time.AfterFunc(updateHeaderTimeout, cancel)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
 		headerTimer.Stop()
 		cancel()
-		return "", err
+		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", "frthink-updater")
 	resp, err := client.Do(req)
 	headerTimer.Stop()
 	if err != nil {
 		cancel()
-		return "", err
+		return nil, nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_ = resp.Body.Close()
 		cancel()
-		return "", &httpStatusError{code: resp.StatusCode}
+		return nil, nil, &httpStatusError{code: resp.StatusCode}
 	}
 	if resp.ContentLength > updateMaxSetupBytes {
 		_ = resp.Body.Close()
 		cancel()
-		return "", fmt.Errorf("更新安装程序超过大小上限")
+		return nil, nil, fmt.Errorf("更新安装程序超过大小上限")
 	}
-	return streamSetupResponse(ctx, resp, cancel, knownSize, progress)
+	return resp, cancel, nil
 }
 
 func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress Progress) (string, error) {

@@ -25,7 +25,7 @@ func (a *App) writerMorePanel(s *Session, panel ui.Element) {
 				})
 			}
 			item("提示词回看", func() {
-				a.pushPage("/prompts/" + s.Project.ID)
+				a.pushPage(routePrompts(s.Project.ID))
 			})
 			agentLabel := "写作 Agent：关闭"
 			if a.agentMode {

@@ -26,91 +26,70 @@ const (
 	maxStoredPatchBytes  = 16 << 20
 )
 
-func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		s.mu.RLock()
-		out := make([]models.DistillationSource, 0, len(s.sources))
-		for _, src := range s.sources {
-			out = append(out, src.meta)
-		}
-		s.mu.RUnlock()
-		if limit > 0 && len(out) > limit {
-			out = out[:limit]
-		}
-		writeJSON(w, http.StatusOK, models.DistillationSourceListResponse{Sources: out})
-	case http.MethodPost:
-		var req models.CreateSourceRequest
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		if strings.TrimSpace(req.Text) == "" {
-			writeJSONError(w, http.StatusBadRequest, "empty_source", "text is required")
-			return
-		}
-		digest := sha256.New()
-		_, _ = io.WriteString(digest, req.Text)
-		var sum [sha256.Size]byte
-		digest.Sum(sum[:0])
-		sha := hex.EncodeToString(sum[:])
-
-		s.mu.Lock()
-		for _, existing := range s.sources {
-			if existing.sha == sha {
-				dup := existing.meta
-				dup.Duplicate = true
-				s.mu.Unlock()
-				writeJSON(w, http.StatusOK, dup)
-				return
-			}
-		}
-		id := models.NewID()
-		meta := models.DistillationSource{
-			ID:        id,
-			Title:     req.Title,
-			CharCount: utf8.RuneCountInString(req.Text),
-			State:     "ready",
-			CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		}
-		s.addSourceLocked(storedSource{meta: meta, text: req.Text, sha: sha})
-		s.mu.Unlock()
-		writeJSON(w, http.StatusCreated, meta)
-	default:
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
+func (s *Server) handleListSources(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	s.mu.RLock()
+	out := make([]models.DistillationSource, 0, len(s.sources.items))
+	for _, src := range s.sources.items {
+		out = append(out, src.meta)
 	}
+	s.mu.RUnlock()
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	writeJSON(w, http.StatusOK, models.DistillationSourceListResponse{Sources: out})
+}
+
+func (s *Server) handleCreateSource(w http.ResponseWriter, r *http.Request) {
+	var req models.CreateSourceRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		writeJSONError(w, http.StatusBadRequest, "empty_source", "text is required")
+		return
+	}
+	digest := sha256.New()
+	_, _ = io.WriteString(digest, req.Text)
+	var sum [sha256.Size]byte
+	digest.Sum(sum[:0])
+	sha := hex.EncodeToString(sum[:])
+
+	s.mu.Lock()
+	for _, existing := range s.sources.items {
+		if existing.sha == sha {
+			dup := existing.meta
+			dup.Duplicate = true
+			s.mu.Unlock()
+			writeJSON(w, http.StatusOK, dup)
+			return
+		}
+	}
+	id := models.NewID()
+	meta := models.DistillationSource{
+		ID:        id,
+		Title:     req.Title,
+		CharCount: utf8.RuneCountInString(req.Text),
+		State:     "ready",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	s.addSourceLocked(storedSource{meta: meta, text: req.Text, sha: sha})
+	s.mu.Unlock()
+	writeJSON(w, http.StatusCreated, meta)
 }
 
 func (s *Server) addSourceLocked(src storedSource) {
-	s.sources[src.meta.ID] = src
-	s.sourceOrder = append(s.sourceOrder, src.meta.ID)
-	s.sourceBytes += len(src.text)
 	budget := s.sourceByteBudget
 	if budget <= 0 {
 		budget = maxStoredSourceBytes
 	}
-	for len(s.sources) > maxStoredSources ||
-		(s.sourceBytes > budget && len(s.sources) > 1) {
-		if len(s.sourceOrder) == 0 {
-			break
-		}
-		oldest := s.sourceOrder[0]
-		s.sourceOrder = slices.Delete(s.sourceOrder, 0, 1)
-		if existing, ok := s.sources[oldest]; ok {
-			s.sourceBytes -= len(existing.text)
-			delete(s.sources, oldest)
-		}
-	}
+	s.sources.put(src.meta.ID, src, budget)
 }
 
 func (s *Server) handleSourceByID(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
-		return
-	}
-	id := strings.TrimPrefix(r.URL.Path, "/v1/distillation/sources/")
+	id := r.PathValue("id")
 	s.mu.RLock()
-	src, ok := s.sources[id]
+	src, ok := s.sources.items[id]
 	s.mu.RUnlock()
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "not_found", "source not found")
@@ -119,77 +98,74 @@ func (s *Server) handleSourceByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, src.meta)
 }
 
-func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		s.mu.RLock()
-		out := make([]models.DistillationJob, 0, len(s.jobOrder))
-		for _, id := range slices.Backward(s.jobOrder) {
-			if job, ok := s.jobs[id]; ok {
-				out = append(out, job)
-			}
+func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	s.mu.RLock()
+	out := make([]models.DistillationJob, 0, len(s.jobOrder))
+	for _, id := range slices.Backward(s.jobOrder) {
+		if job, ok := s.jobs[id]; ok {
+			out = append(out, job)
 		}
-		s.mu.RUnlock()
-		if limit > 0 && len(out) > limit {
-			out = out[:limit]
-		}
-		writeJSON(w, http.StatusOK, models.DistillationJobListResponse{Jobs: out})
-	case http.MethodPost:
-		var req models.CreateJobRequest
-		if !decodeJSONBody(w, r, &req) {
-			return
-		}
-		key := strings.TrimSpace(req.IdempotencyKey)
-		s.mu.Lock()
-		if s.stopping {
-			s.mu.Unlock()
-			writeJSONError(w, http.StatusServiceUnavailable, "stopping", "PC Core 正在停止")
-			return
-		}
-		if key != "" {
-			if prevID, found := s.idempotency[key]; found {
-				if prevJob, jobOK := s.jobs[prevID]; jobOK {
-					s.mu.Unlock()
-					writeJSON(w, http.StatusOK, prevJob)
-					return
-				}
-			}
-		}
-		src, ok := s.sources[req.SourceID]
-		if !ok {
-			s.mu.Unlock()
-			writeJSONError(w, http.StatusNotFound, "source_not_found", "unknown sourceId")
-			return
-		}
-		jobID := models.NewID()
-		now := time.Now().UTC().Format(time.RFC3339)
-		job := models.DistillationJob{
-			ID:        jobID,
-			SourceID:  req.SourceID,
-			State:     "queued",
-			Stage:     0,
-			CreatedAt: now,
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		s.jobs[jobID] = job
-		s.jobOrder = append(s.jobOrder, jobID)
-		s.cancels[jobID] = cancel
-		if key != "" {
-			s.idempotency[key] = jobID
-		}
-		s.pruneJobsLocked()
-		s.emitEventLocked("distillation.job.queued", jobID, req.SourceID, "queued", "已加入蒸馏队列")
-		s.jobWG.Go(func() {
-			defer cancel()
-			s.runDistillationJob(ctx, jobID, src, req.Baseline)
-		})
-		s.mu.Unlock()
-
-		writeJSON(w, http.StatusCreated, job)
-	default:
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET or POST required")
 	}
+	s.mu.RUnlock()
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	writeJSON(w, http.StatusOK, models.DistillationJobListResponse{Jobs: out})
+}
+
+func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
+	var req models.CreateJobRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	key := strings.TrimSpace(req.IdempotencyKey)
+	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusServiceUnavailable, "stopping", "PC Core 正在停止")
+		return
+	}
+	if key != "" {
+		if prevID, found := s.idempotency[key]; found {
+			if prevJob, jobOK := s.jobs[prevID]; jobOK {
+				s.mu.Unlock()
+				writeJSON(w, http.StatusOK, prevJob)
+				return
+			}
+		}
+	}
+	src, ok := s.sources.items[req.SourceID]
+	if !ok {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusNotFound, "source_not_found", "unknown sourceId")
+		return
+	}
+	jobID := models.NewID()
+	now := time.Now().UTC().Format(time.RFC3339)
+	job := models.DistillationJob{
+		ID:        jobID,
+		SourceID:  req.SourceID,
+		State:     "queued",
+		Stage:     0,
+		CreatedAt: now,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.jobs[jobID] = job
+	s.jobOrder = append(s.jobOrder, jobID)
+	s.cancels[jobID] = cancel
+	if key != "" {
+		s.idempotency[key] = jobID
+	}
+	s.pruneJobsLocked()
+	s.emitEventLocked("distillation.job.queued", jobID, req.SourceID, "queued", "已加入蒸馏队列")
+	s.jobWG.Go(func() {
+		defer cancel()
+		s.runDistillationJob(ctx, jobID, src, req.Baseline)
+	})
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusCreated, job)
 }
 
 func (s *Server) pruneJobsLocked() {
@@ -346,34 +322,11 @@ func (s *Server) storePatchLocked(jobID string, patch models.VerifiedPatch) {
 	if size > budget {
 		return
 	}
-	s.patches[jobID] = patch
-	s.patchBytes += size
-	s.patchOrder = append(s.patchOrder, jobID)
-	for len(s.patches) > maxStoredPatches || s.patchBytes > budget {
-		evict := ""
-		for _, id := range s.patchOrder {
-			if _, ok := s.patches[id]; ok && id != jobID {
-				evict = id
-				break
-			}
-		}
-		if evict == "" {
-			break
-		}
-		s.removePatchLocked(evict)
-	}
+	s.patches.put(jobID, patch, budget)
 }
 
 func (s *Server) removePatchLocked(jobID string) {
-	patch, ok := s.patches[jobID]
-	if !ok {
-		return
-	}
-	s.patchBytes = max(0, s.patchBytes-patchStorageSize(patch))
-	delete(s.patches, jobID)
-	s.patchOrder = slices.DeleteFunc(s.patchOrder, func(id string) bool {
-		return id == jobID
-	})
+	s.patches.remove(jobID)
 }
 
 func stringSliceBytes(values []string) int {
@@ -426,59 +379,10 @@ func (s *Server) updateJob(jobID string, fn func(*models.DistillationJob)) {
 	}
 }
 
-func (s *Server) handleJobByID(w http.ResponseWriter, r *http.Request) {
-	rest := strings.TrimPrefix(r.URL.Path, "/v1/distillation/jobs/")
-	if strings.HasSuffix(rest, "/cancel") && r.Method == http.MethodPost {
-		id := strings.TrimSuffix(rest, "/cancel")
-		s.mu.RLock()
-		cancel, ok := s.cancels[id]
-		s.mu.RUnlock()
-		if !ok {
-			writeJSONError(w, http.StatusNotFound, "not_found", "active job not found")
-			return
-		}
-		cancel()
-		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true, "id": id})
-		return
-	}
-	if strings.HasSuffix(rest, "/metrics") && r.Method == http.MethodGet {
-		id := strings.TrimSuffix(rest, "/metrics")
-		s.mu.RLock()
-		job, ok := s.jobs[id]
-		s.mu.RUnlock()
-		if !ok {
-			writeJSONError(w, http.StatusNotFound, "not_found", "job not found")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"metrics": []map[string]any{
-				{"metric": "chunks_done", "value": strconv.Itoa(job.ChunksDone)},
-				{"metric": "chunks_total", "value": strconv.Itoa(job.ChunksTotal)},
-				{"metric": "rounds", "value": strconv.Itoa(job.Rounds)},
-				{"metric": "high_open_conflicts", "value": strconv.Itoa(job.HighConflicts)},
-				{"metric": "evidence_coverage", "value": fmt.Sprintf("%.4f", job.Coverage)},
-			},
-		})
-		return
-	}
-	if strings.HasSuffix(rest, "/patch") && r.Method == http.MethodGet {
-		id := strings.TrimSuffix(rest, "/patch")
-		s.mu.RLock()
-		patch, ok := s.patches[id]
-		s.mu.RUnlock()
-		if !ok {
-			writeJSONError(w, http.StatusNotFound, "not_found", "patch not ready")
-			return
-		}
-		writeJSON(w, http.StatusOK, patch)
-		return
-	}
-	if r.Method != http.MethodGet {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required")
-		return
-	}
+func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
 	s.mu.RLock()
-	job, ok := s.jobs[rest]
+	job, ok := s.jobs[id]
 	s.mu.RUnlock()
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "not_found", "job not found")
@@ -487,17 +391,53 @@ func (s *Server) handleJobByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, job)
 }
 
+func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	cancel, ok := s.cancels[id]
+	s.mu.RUnlock()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "not_found", "active job not found")
+		return
+	}
+	cancel()
+	writeJSON(w, http.StatusOK, map[string]any{"cancelled": true, "id": id})
+}
+
+func (s *Server) handleJobMetrics(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	job, ok := s.jobs[id]
+	s.mu.RUnlock()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "not_found", "job not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"metrics": []map[string]any{
+			{"metric": "chunks_done", "value": strconv.Itoa(job.ChunksDone)},
+			{"metric": "chunks_total", "value": strconv.Itoa(job.ChunksTotal)},
+			{"metric": "rounds", "value": strconv.Itoa(job.Rounds)},
+			{"metric": "high_open_conflicts", "value": strconv.Itoa(job.HighConflicts)},
+			{"metric": "evidence_coverage", "value": fmt.Sprintf("%.4f", job.Coverage)},
+		},
+	})
+}
+
+func (s *Server) handleJobPatch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	patch, ok := s.patches.items[id]
+	s.mu.RUnlock()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "not_found", "patch not ready")
+		return
+	}
+	writeJSON(w, http.StatusOK, patch)
+}
+
 func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
-		return
-	}
-	rest := strings.TrimPrefix(r.URL.Path, "/v1/distillation/conflicts/")
-	if !strings.HasSuffix(rest, "/resolve") {
-		writeJSONError(w, http.StatusNotFound, "not_found", "conflict resolve path required")
-		return
-	}
-	id := strings.TrimSuffix(rest, "/resolve")
+	id := r.PathValue("id")
 	if id == "" || strings.Contains(id, "/") {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid conflict id")
 		return

@@ -49,8 +49,7 @@ func TestApplyManuscriptResetsTheOffsets(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("导入正文")
 	s := a.session
-	anchor := 12
-	s.Payload.ContinuationAnchor = &anchor
+	s.Payload.ContinuationAnchor = new(12)
 	s.BodyWindow = nil
 
 	body := "第一章 灯与钥匙\n\n雨落在某城的铁皮屋顶上。\n"

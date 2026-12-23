@@ -29,7 +29,7 @@ func PrimaryButtonHeight(label string, height float32) ui.Element {
 		s.FontSize(design.TypeUISize),
 		s.FontWeight(600),
 		MotionPress,
-		themeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
+		ThemeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
 			attrs := s.Of(
 				s.Background(p.Accent),
 				s.TextColor(p.OnAccent),
@@ -83,7 +83,7 @@ func tonalCapsuleButton(label string, height, padX, fontSize float32, shrink boo
 		s.FontWeight(500),
 		s.When(shrink, s.NoShrink(true)),
 		MotionPress,
-		themeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
+		ThemeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
 			attrs := s.Of(
 				s.Background(p.Sheet),
 				s.BorderWidth(1),
@@ -120,7 +120,7 @@ func DangerButton(label string) ui.Element {
 		s.FontSize(design.TypeUISize),
 		s.FontWeight(600),
 		MotionPress,
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			hover := p.Danger.MixOklab(p.Ink, 0.10)
 			pressed := p.Danger.MixOklab(p.Ink, 0.20)
 			return s.Of(
@@ -151,7 +151,7 @@ func TextAction(label string) ui.Element {
 		s.FontWeight(500),
 		s.Justify(s.Start),
 		MotionPress,
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Of(
 				s.TextColor(p.InkMuted),
 				s.Hover(
@@ -181,7 +181,7 @@ func DangerAction(label string) ui.Element {
 		s.FontSize(design.TypeCaptionSize),
 		s.Justify(s.Start),
 		MotionPress,
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Of(
 				s.TextColor(p.InkMuted),
 				s.Hover(
@@ -204,6 +204,54 @@ func HeaderIconButton(glyph *ui.SVG, label string) ui.Element {
 	return GhostIconButton(glyph, label, design.ControlHeight, design.RadiusControl, 16)
 }
 
+// PopoverIconButtonConfig customizes the active state or click handling of a
+// header icon that owns a popover. The zero value toggles open and highlights
+// while the popover is showing.
+type PopoverIconButtonConfig struct {
+	Active  func() bool
+	OnClick func()
+}
+
+// PopoverIconButton renders a header ghost icon whose selected face follows
+// open and whose click toggles the anchored popover.
+func PopoverIconButton(
+	glyph *ui.SVG,
+	label string,
+	open *ui.Signal[bool],
+	panel func(ui.Element),
+	config ...PopoverIconButtonConfig,
+) ui.Element {
+	c := ui.Current()
+	var cfg PopoverIconButtonConfig
+	if len(config) > 0 {
+		cfg = config[0]
+	}
+	active := cfg.Active
+	if active == nil {
+		active = func() bool { return open != nil && open.Get() }
+	}
+	button := HeaderIconButton(glyph, label)
+	button.Style(DeskStyle(c, func(p design.Palette) s.Attr {
+		if active() {
+			return s.Background(p.Selected)
+		}
+		return s.Attr{}
+	}))
+	button.OnClick(func() {
+		if cfg.OnClick != nil {
+			cfg.OnClick()
+			return
+		}
+		if open != nil {
+			open.Set(!open.Peek())
+		}
+	})
+	if open != nil && panel != nil {
+		PopoverBase(button, open, panel)
+	}
+	return button
+}
+
 // GhostIconButton renders a transparent square icon target that takes a quiet
 // neutral fill on hover and a small press scale. Every icon-only action shares
 // this face so row, header and transcript controls stay on one geometry.
@@ -217,7 +265,7 @@ func GhostIconButton(glyph *ui.SVG, label string, size, radius, iconSize float32
 		s.Radius(radius),
 		s.Background(s.Transparent),
 		MotionPress,
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Of(
 				s.Hover(s.Background(p.Hover)),
 				s.Pressed(s.Background(p.Pressed)),
@@ -228,7 +276,7 @@ func GhostIconButton(glyph *ui.SVG, label string, size, radius, iconSize float32
 		ui.Icon(glyph).Style(
 			s.Width(iconSize),
 			s.Height(iconSize),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.Of(
 					s.TextColor(p.InkMuted),
 					s.GroupHover(s.TextColor(p.Ink)),

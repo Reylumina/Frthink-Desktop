@@ -264,7 +264,6 @@ func (a *App) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui
 	if reasoning == "" {
 		return
 	}
-	hovered := ui.NewSignal(false)
 	triggerStyle := []style.Attr{
 		style.Height(ControlHeightSmall),
 		style.Padding(0, Space2),
@@ -283,29 +282,28 @@ func (a *App) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui
 			)
 		}),
 	}
-	trigger := clickableBase().Label("思考过程").Style(triggerStyle...).OnHover(func(in bool) {
-		hovered.Set(in)
+	co := ui.CollapsibleBase(open)
+	trigger := co.Trigger.Label("思考过程").Group().Style(triggerStyle...)
+	trigger.OnChange(func() {
+		if a.chatThinkingOpen == nil {
+			a.chatThinkingOpen = map[string]bool{}
+		}
+		a.chatThinkingOpen[message.ID] = open.Peek()
 	})
 	trigger.Children(func() {
 		ui.Text("思考过程").Style(
 			style.FontSize(TypeCaptionSize),
 			style.LineHeight(TypeCaptionLine),
-			style.TextColor(func() style.Color {
-				p := deskPalette(c.Theme())
-				if open.Get() || hovered.Get() {
-					return p.InkMuted
+			deskStyle(c, func(p palette) style.Attr {
+				if open.Get() {
+					return style.TextColor(p.InkMuted)
 				}
-				return p.InkTertiary
+				return style.Of(
+					style.TextColor(p.InkTertiary),
+					style.GroupHover(style.TextColor(p.InkMuted)),
+				)
 			}),
 		)
-	})
-	trigger.OnClick(func() {
-		if a.chatThinkingOpen == nil {
-			a.chatThinkingOpen = map[string]bool{}
-		}
-		next := !open.Peek()
-		a.chatThinkingOpen[message.ID] = next
-		open.Set(next)
 	})
 }
 

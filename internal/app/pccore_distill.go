@@ -13,6 +13,20 @@ import (
 	"frthink/internal/core/prompts"
 )
 
+type distillBackend string
+
+const (
+	distillBackendOnline distillBackend = "online"
+	distillBackendPCCore distillBackend = "pc_core"
+)
+
+func configuredDistillBackend(settings models.AppSettings) distillBackend {
+	if distillBackend(settings.HeavyDistillationBackend) == distillBackendPCCore {
+		return distillBackendPCCore
+	}
+	return distillBackendOnline
+}
+
 // distillationRunner is the signature shared by the in-process online path
 // and the local PC Core HTTP path.
 type distillationRunner func(
@@ -22,12 +36,12 @@ type distillationRunner func(
 	onProgress func(done, total int, stage string),
 ) (models.VerifiedPatch, error)
 
-// distillationRunnerForBackend selects the configured backend. When pc_core
+// distillRunner selects the configured backend. When pc_core
 // is selected but its server is not listening, the online in-process path is
 // used, so a stopped server never blocks a distillation.
-func (a *App) distillationRunnerForBackend() distillationRunner {
+func (a *App) distillRunner() distillationRunner {
 	online := a.runPCCoreDistillation
-	if a.settings.HeavyDistillationBackend != "pc_core" {
+	if configuredDistillBackend(a.settings) != distillBackendPCCore {
 		return online
 	}
 	running, addr := false, ""
@@ -97,9 +111,14 @@ func (a *App) runPCCoreDistillation(
 		InputBudgetTokens:    state.inputBudgetTokens,
 		ReservedOutputTokens: state.reservedOutputTokens,
 	}
-	chunkRunes, overlapRunes, winErr := worldRefreshWindowFor(
-		budgetSettings, state.contextWindowTokens, model, baseChars, baseStyle, worldBuildInstruction,
-	)
+	chunkRunes, overlapRunes, winErr := worldRefreshWindowFor(worldRefreshWindowParams{
+		settings:      budgetSettings,
+		contextWindow: state.contextWindowTokens,
+		model:         model,
+		characters:    baseChars,
+		styleTemplate: baseStyle,
+		instruction:   worldBuildInstruction,
+	})
 	if winErr != nil {
 		return models.VerifiedPatch{}, winErr
 	}
@@ -225,7 +244,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 	a.worldTaskLabel = label
 	a.Invalidate()
 
-	runner := a.distillationRunnerForBackend()
+	runner := a.distillRunner()
 
 	go func() {
 		defer stop()
@@ -241,7 +260,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 				a.Toast(message)
 			})
 		}
-		manuscript, err := manuscriptFromEditorSnapshot(st, projectID, editorSnapshot, window)
+		manuscript, err := snapshotManuscript(st, projectID, editorSnapshot, window)
 		if err != nil {
 			finishEarly("正文读取失败：" + err.Error())
 			return
@@ -317,7 +336,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 				return
 			}
 			summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
-			a.requestAgentApproval("world", summary, func() {
+			a.requestAgentApproval(agentApprovalWorld, summary, func() {
 				if a.session != s {
 					return
 				}

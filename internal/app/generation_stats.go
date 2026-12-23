@@ -321,27 +321,33 @@ func statLine(label, value string) {
 	})
 }
 
-func (a *App) cacheBar(stats generationStats) {
-	c := ui.Current()
-	rate, ok := stats.CacheRate()
-	if !ok {
-		statLine("缓存命中", "—")
-		return
+type metricBarSpec struct {
+	title   string
+	value   string
+	detail  string
+	percent int
+	fill    func(palette) style.Color
+	readout func(palette) style.Color
+}
+
+func metricBar(c *ui.Context, spec metricBarSpec) {
+	readout := spec.readout
+	if readout == nil {
+		readout = func(p palette) style.Color { return p.Ink }
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
-			ui.Text("缓存命中").Style(
+			ui.Text(spec.title).Style(
 				style.FontSize(TypeMicroSize),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
 			)
-			ui.Textf("%d%%", int(rate*100+0.5)).Style(
+			ui.Text(spec.value).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.TextColor(deskColor(c, readout)),
 				style.FontFeatures("tnum"),
 			)
 		})
-		hit := float32(rate * 100)
 		ui.Row().Style(
 			style.Width(style.Fill),
 			style.Height(4),
@@ -349,23 +355,40 @@ func (a *App) cacheBar(stats generationStats) {
 			style.Background(deskColor(c, func(p palette) style.Color { return p.Rule })),
 			style.Overflow(style.Clip),
 		).Children(func() {
-			if hit > 0 {
+			if spec.percent > 0 {
 				ui.Box().Style(
-					style.Grow(hit),
+					style.Grow(float32(spec.percent)),
 					style.Height(style.Fill),
-					style.Background(deskColor(c, cacheHitColor)),
+					style.Background(deskColor(c, spec.fill)),
 				)
 			}
-			if hit < 100 {
-				ui.Box().Style(style.Grow(100-hit), style.Height(style.Fill))
+			if spec.percent < 100 {
+				ui.Box().Style(style.Grow(float32(100-spec.percent)), style.Height(style.Fill))
 			}
 		})
-		ui.Textf("命中 %s · 未命中 %s",
-			tokenLabel(stats.CacheReadTokens), tokenLabel(stats.PromptTokens-stats.CacheReadTokens)).Style(
+		ui.Text(spec.detail).Style(
 			style.FontSize(TypeMicroSize),
 			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 			style.FontFeatures("tnum"),
 		)
+	})
+}
+
+func (a *App) cacheBar(stats generationStats) {
+	c := ui.Current()
+	rate, ok := stats.CacheRate()
+	if !ok {
+		statLine("缓存命中", "—")
+		return
+	}
+	percent := int(rate*100 + 0.5)
+	metricBar(c, metricBarSpec{
+		title:   "缓存命中",
+		value:   fmt.Sprintf("%d%%", percent),
+		detail:  fmt.Sprintf("命中 %s · 未命中 %s", tokenLabel(stats.CacheReadTokens), tokenLabel(stats.PromptTokens-stats.CacheReadTokens)),
+		percent: percent,
+		fill:    cacheHitColor,
+		readout: func(p palette) style.Color { return p.Ink },
 	})
 }
 
@@ -380,50 +403,25 @@ func (a *App) contextBar(stats generationStats) {
 		ratio = 1
 	}
 	percent := int(ratio*100 + 0.5)
-	fill := deskColor(c, func(p palette) style.Color {
+	fill := func(p palette) style.Color {
 		if ratio >= 0.9 {
 			return p.Warning
 		}
 		return p.ChartContext
-	})
-	readout := deskColor(c, func(p palette) style.Color {
+	}
+	readout := func(p palette) style.Color {
 		if ratio >= 0.9 {
 			return p.Warning
 		}
 		return p.Ink
-	})
-	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
-			ui.Text("上下文占用").Style(
-				style.FontSize(TypeMicroSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-				style.Grow(1),
-			)
-			ui.Textf("%d%%", percent).Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(readout),
-				style.FontFeatures("tnum"),
-			)
-		})
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Height(4),
-			style.Radius(RadiusPill),
-			style.Background(deskColor(c, func(p palette) style.Color { return p.Rule })),
-			style.Overflow(style.Clip),
-		).Children(func() {
-			if percent > 0 {
-				ui.Box().Style(style.Grow(float32(percent)), style.Height(style.Fill), style.Background(fill))
-			}
-			if percent < 100 {
-				ui.Box().Style(style.Grow(float32(100-percent)), style.Height(style.Fill))
-			}
-		})
-		ui.Textf("%s / %s token", formatTokens(stats.ContextTokens), formatTokens(stats.ContextBudget)).Style(
-			style.FontSize(TypeMicroSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-			style.FontFeatures("tnum"),
-		)
+	}
+	metricBar(c, metricBarSpec{
+		title:   "上下文占用",
+		value:   fmt.Sprintf("%d%%", percent),
+		detail:  fmt.Sprintf("%s / %s token", formatTokens(stats.ContextTokens), formatTokens(stats.ContextBudget)),
+		percent: percent,
+		fill:    fill,
+		readout: readout,
 	})
 }
 

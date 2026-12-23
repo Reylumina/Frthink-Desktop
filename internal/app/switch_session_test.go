@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // Switching books has to cancel the reply and the translation of the book being left,
 // the way iOS cancels its pane tasks on disappear. Without it both keep pulling from
@@ -34,7 +37,7 @@ func TestOpeningAnotherBookStopsThePreviousRun(t *testing.T) {
 		t.Fatalf("the translation run counter is %d, want it advanced once", ran)
 	}
 	// Leaving the book was the author's own action, so it raises no stop message.
-	if a.toastShown("已停止翻译") {
+	if slices.Contains(a.pendingToasts, "已停止翻译") {
 		t.Fatalf("switching books announced a translation stop")
 	}
 }
@@ -54,7 +57,7 @@ func TestStoppingATranslationAnnouncesIt(t *testing.T) {
 	if !stopped || s.TranslationRunning {
 		t.Fatalf("the translation was not stopped: stopped=%v running=%v", stopped, s.TranslationRunning)
 	}
-	if !a.toastShown("已停止翻译") {
+	if !slices.Contains(a.pendingToasts, "已停止翻译") {
 		t.Fatalf("no stop message was shown")
 	}
 }

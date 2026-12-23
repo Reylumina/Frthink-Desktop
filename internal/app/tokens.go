@@ -114,7 +114,6 @@ var (
 	motionPress    = kit.MotionPress
 	motionSurface  = kit.MotionSurface
 	motionSwitch   = kit.MotionSwitch
-	motionOverlay  = kit.MotionOverlay
 	motionTabSwap  = kit.MotionTabSwap
 	motionCollapse = kit.MotionCollapse
 )

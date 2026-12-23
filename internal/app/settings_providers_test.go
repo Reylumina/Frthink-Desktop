@@ -312,7 +312,7 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 	wantSecond := projects[1].ID
 
 	tt := ui.NewTester(a.View, 1280, 820)
-	a.settingsTabState = settingsTabArchive
+	a.applySettingsTab(settingsTabArchive)
 	a.router.Replace("/settings")
 	settlePage(tt)
 
@@ -330,7 +330,7 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	settlePage(tt)
-	if a.archiveProjectID != wantSecond || a.archiveProjectID == wantFirst {
-		t.Fatalf("archiveProjectID = %q, want %q (first=%q)", a.archiveProjectID, wantSecond, wantFirst)
+	if selected := a.archiveProjectSignal().Peek(); selected != wantSecond || selected == wantFirst {
+		t.Fatalf("archiveProjectID = %q, want %q (first=%q)", selected, wantSecond, wantFirst)
 	}
 }

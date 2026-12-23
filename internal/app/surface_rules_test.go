@@ -148,7 +148,7 @@ func TestLibraryRowsExposeTheirTrailingSwitch(t *testing.T) {
 		{ID: "switch-b", Title: "第二条", Kind: models.UniversePreset, Enabled: true},
 	}
 	a.session.Payload.EnabledUniverseEntryIDs = []string{"switch-a", "switch-b"}
-	a.universeSelected = "switch-b"
+	a.setUniverseSelected("switch-b")
 	a.router.Replace("/universe")
 	tt.Frame()
 	settlePage(tt)
@@ -166,8 +166,8 @@ func TestLibraryRowsExposeTheirTrailingSwitch(t *testing.T) {
 			t.Fatalf("the switch did not turn the entry off: %v", a.session.Payload.EnabledUniverseEntryIDs)
 		}
 	}
-	if a.universeSelected != "switch-b" {
-		t.Fatalf("turning a switch selected its row: %q", a.universeSelected)
+	if selected := a.universeSelectedSignal().Peek(); selected != "switch-b" {
+		t.Fatalf("turning a switch selected its row: %q", selected)
 	}
 }
 
@@ -220,8 +220,8 @@ func TestWorldIndexRowsAreFocusableButtons(t *testing.T) {
 	first := models.NewCharacterCard("某人")
 	second := models.NewCharacterCard("配角甲")
 	a.session.Payload.World.Characters = []models.CharacterCard{first, second}
-	a.worldSection = "人物卡"
-	a.worldCharacter = 1
+	a.setWorldSection("人物卡")
+	a.setWorldCharacter(1)
 	a.router.Replace("/world/" + a.session.Project.ID)
 	a.worldOverviewExpanded = true
 	tt.Frame()
@@ -235,8 +235,8 @@ func TestWorldIndexRowsAreFocusableButtons(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.worldCharacter != 0 {
-		t.Fatalf("the row click left the detail on %d", a.worldCharacter)
+	if selected := a.worldCharacterSignal().Peek(); selected != 0 {
+		t.Fatalf("the row click left the detail on %d", selected)
 	}
 }
 

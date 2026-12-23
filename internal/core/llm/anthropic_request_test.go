@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -33,7 +32,7 @@ func TestAnthropicSendsAdaptiveThinking(t *testing.T) {
 		t.Fatalf("output_config = %+v", fields["output_config"])
 	}
 
-	req, err := client.makeRequest(context.Background(), "/messages", body, "application/json")
+	req, err := client.makeRequest(t.Context(), "/messages", body, "application/json")
 	if err != nil {
 		t.Fatal(err)
 	}

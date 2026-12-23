@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -113,7 +112,7 @@ func TestModelReasoningReadsOpenRouterMetadata(t *testing.T) {
 	defer server.Close()
 	provider := models.NewProviderSetting(models.ProviderOpenRouter)
 	client := NewOpenAI(server.URL, "k", provider, nil)
-	caps, err := client.ModelReasoning(context.Background())
+	caps, err := client.ModelReasoning(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

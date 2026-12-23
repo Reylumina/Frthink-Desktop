@@ -38,7 +38,7 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 		projectID: s.Project.ID,
 		index:     at,
 		messages:  removed,
-		draft:     s.Draft,
+		draft:     s.draftText(),
 		text:      draft,
 	}
 	if restored {
@@ -104,7 +104,7 @@ func (a *App) withdrawMessage(s *Session, messageID string) {
 		return
 	}
 	text := s.Payload.Messages[index].Content()
-	previousDraft := s.Draft
+	previousDraft := s.draftText()
 	removed, at := s.WithdrawFrom(messageID)
 	if len(removed) == 0 {
 		return
@@ -131,7 +131,7 @@ func (a *App) undoWithdraw(s *Session) {
 		return
 	}
 	s.RestoreMessages(pending.messages, pending.index)
-	if s.Draft == pending.text {
+	if s.draftText() == pending.text {
 		s.setDraft(pending.draft)
 		s.Payload.ComposerDraft = pending.draft
 	}

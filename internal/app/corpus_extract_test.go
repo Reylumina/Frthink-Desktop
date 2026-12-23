@@ -14,7 +14,7 @@ func TestParseCorpusExtractionResponse(t *testing.T) {
 		Entries: []models.CorpusEntry{
 			{ID: "e-existing", Title: "旧句", Text: "雨落在铁皮屋顶上。"},
 		},
-		DeletedTextKeys: []string{corpusTextKey("他推开木门。")},
+		DeletedTextKeys: []string{models.CorpusTextKey("他推开木门。")},
 	}
 
 	raw := "```json\n" + `{
@@ -26,7 +26,7 @@ func TestParseCorpusExtractionResponse(t *testing.T) {
 		]
 	}` + "\n```"
 
-	entries, err := parseCorpusExtractionResponse(raw, library, "book-1")
+	entries, err := models.ParseCorpusExtractionResponse(raw, library, "book-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestCorpusSkipsProcessed(t *testing.T) {
 		{ID: "m2", Role: models.RoleAssistant, Variants: []string{"第一段已处理。"}},
 		{ID: "m3", Role: models.RoleAssistant, Variants: []string{"第二段未处理。"}},
 	}
-	fragments, keys := collectSessionCorpusFragments(messages, []string{"msg:m2"})
+	fragments, keys := models.CollectSessionCorpusFragments(messages, []string{"msg:m2"})
 	if len(fragments) != 1 || fragments[0] != "第二段未处理。" {
 		t.Fatalf("fragments = %+v", fragments)
 	}
@@ -87,7 +87,7 @@ func TestCorpusSettingsExtractAndSearchUI(t *testing.T) {
 		t.Fatalf("expected 2 rendered corpus entries before filtering, got %d (%q)", countDeleteButtons(), tt.Texts())
 	}
 
-	a.corpusSearch = "雨线"
+	a.corpusSearchSignal().Set("雨线")
 	a.Invalidate()
 	tt.Frame()
 	if countDeleteButtons() != 1 || !tt.HasText("清除筛选") {
@@ -98,7 +98,7 @@ func TestCorpusSettingsExtractAndSearchUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.corpusSearch != "" || countDeleteButtons() != 2 {
-		t.Fatalf("clear filter failed: search=%q count=%d", a.corpusSearch, countDeleteButtons())
+	if search := a.corpusSearchSignal().Peek(); search != "" || countDeleteButtons() != 2 {
+		t.Fatalf("clear filter failed: search=%q count=%d", search, countDeleteButtons())
 	}
 }

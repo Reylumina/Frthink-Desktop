@@ -184,8 +184,7 @@ func characterIngestRequest(model, content string, providerMaxTokens int) llm.Re
 	request.Tools = []models.LLMToolDefinition{prompts.CreateCharacterCardTool}
 	request.ToolChoiceName = prompts.CreateCharacterCardTool.Name
 	request.MaxTokens = max(providerMaxTokens, minCharacterIngestTokens)
-	thinking := false
-	request.Thinking = &thinking
+	request.Thinking = new(false)
 	request.FailOnLength = true
 	return request
 }
@@ -251,7 +250,7 @@ func (a *App) ingestCharacterCard(s *Session, message models.ChatMessage) {
 				return
 			}
 			summary := fmt.Sprintf("将从回复提取的人物卡「%s」写入世界书，是否批准？", card.Name)
-			a.requestAgentApproval("world", summary, func() {
+			a.requestAgentApproval(agentApprovalWorld, summary, func() {
 				if a.session != s {
 					return
 				}

@@ -41,6 +41,8 @@ type writerUIState struct {
 	bodyMenuOpen        *ui.Signal[bool]
 	writerMaterialsOpen *ui.Signal[bool]
 	writerMoreOpen      *ui.Signal[bool]
+	modelSearchSig      *ui.Signal[string]
+	modelMenuOpen       *ui.Signal[bool]
 	focusMode           bool
 	// previewWidth is the manuscript column beside the conversation.
 	previewWidth      *ui.Signal[float32]
@@ -51,16 +53,31 @@ type writerUIState struct {
 	chatReplyOpen     map[string]bool
 	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
 	// composer until the author takes it or moves on.
-	withdrawn     *withdrawnTurns
-	rangeDrafts   map[string]rangeDraft
-	agentMode     bool
-	activeAgentID string
+	withdrawn   *withdrawnTurns
+	rangeDrafts map[string]rangeDraft
+	agentMode   bool
 	// activeAgentSig lets the agent settings strip and editor switch
 	// without rebuilding the settings page.
 	activeAgentSig *ui.Signal[string]
 	// agentsRev wakes the agent profile selector and skill editor after
 	// profile changes without rebuilding the settings page.
 	agentsRev *ui.Signal[uint64]
+}
+
+func (s *writerUIState) reset(a *App) {
+	s.chatThinkingOpen = nil
+	s.chatReplyOpen = nil
+	s.chatSelection = false
+	s.chatSelected = nil
+	s.rail = chatRailState{}
+	writeSignal(a, s.writerMaterialsOpen, false)
+	writeSignal(a, s.writerMoreOpen, false)
+	writeSignal(a, s.bodyMenuOpen, false)
+	writeSignal(a, s.modelMenuOpen, false)
+	writeSignal(a, a.modelSearchSignal(), "")
+	writeSignal(a, s.chatStatsOpen, false)
+	writeSignal(a, a.overflowMenuKey, "")
+	s.rangeDrafts = nil
 }
 
 // writer is the 码字机: the conversation is the page, the composer is fixed at
@@ -224,19 +241,18 @@ func (a *App) writerHeader(s *Session, narrow bool) {
 						)
 					}),
 				).Children(func() {
-					ui.Dynamic(func() {
-						title := "正文"
+					ui.Text(func() string {
 						if chapter, ok := chapterAtCursor(s); ok {
-							title = chapter.Title
+							return chapter.Title
 						}
-						ui.Text(title).Style(
-							style.FontSize(TypeSmallSize),
-							style.FontWeight(600),
-							style.MaxLines(1),
-							style.Grow(1),
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-						)
-					})
+						return "正文"
+					}).Style(
+						style.FontSize(TypeSmallSize),
+						style.FontWeight(600),
+						style.MaxLines(1),
+						style.Grow(1),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+					)
 					iconButton(iconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
 						a.previewHidden = true
 						a.previewOpenForced = false
@@ -299,19 +315,20 @@ func (a *App) writerHeaderBody(s *Session, narrow bool) {
 					a.previewOpenForced = true
 				}
 			} else {
-				a.pushPage("/manuscript/" + s.Project.ID)
+				a.pushPage(routeManuscript(s.Project.ID))
 			}
 			a.Invalidate()
 		})
-		rangeAnchor := headerIconButton(iconSliders, "范围").Tooltip("正文发送范围与续写锚点")
-		rangeAnchor.OnClick(func() {
-			next := !a.bodyMenuOpen.Peek()
-			a.closeWriterPopovers()
-			writeSignal(a, a.bodyMenuOpen, next)
-		})
-		kit.PopoverBase(rangeAnchor, a.bodyMenuOpen, func(panel ui.Element) {
-			a.bodyMenuPanel(s, panel)
-		})
+		rangeAnchor := kit.PopoverIconButton(
+			iconSliders, "范围", a.bodyMenuOpen,
+			func(panel ui.Element) { a.bodyMenuPanel(s, panel) },
+			kit.PopoverIconButtonConfig{OnClick: func() {
+				next := !a.bodyMenuOpen.Peek()
+				a.closeWriterPopovers()
+				writeSignal(a, a.bodyMenuOpen, next)
+			}},
+		)
+		rangeAnchor.Tooltip("正文发送范围与续写锚点")
 		hasSelection := func() bool {
 			selection := s.EditorState.Selection()
 			return selection.Anchor != selection.Head
@@ -323,38 +340,41 @@ func (a *App) writerHeaderBody(s *Session, narrow bool) {
 			}
 		})
 		ui.Show(hasSelection, func() {
-			rewriteAnchor := headerIconButton(iconPen, "改写").Tooltip("改写选中的正文片段")
-			rewriteAnchor.OnClick(func() {
-				if a.rewriteOpen.Peek() {
-					a.stopRewrite()
-					writeSignal(a, a.rewriteOpen, false)
-				} else {
-					a.closeWriterPopovers()
-					a.beginRewrite(s)
-				}
-			})
-			kit.PopoverBase(rewriteAnchor, a.rewriteOpen, func(panel ui.Element) {
-				a.rewritePanel(s, panel)
-			})
+			rewriteAnchor := kit.PopoverIconButton(
+				iconPen, "改写", a.rewriteOpen,
+				func(panel ui.Element) { a.rewritePanel(s, panel) },
+				kit.PopoverIconButtonConfig{OnClick: func() {
+					if a.rewriteOpen.Peek() {
+						a.stopRewrite()
+						writeSignal(a, a.rewriteOpen, false)
+					} else {
+						a.closeWriterPopovers()
+						a.beginRewrite(s)
+					}
+				}},
+			)
+			rewriteAnchor.Tooltip("改写选中的正文片段")
 		})
-		materialsAnchor := headerIconButton(iconFolder, "资料").Tooltip("查看当前生效的写作资料与规则")
-		materialsAnchor.OnClick(func() {
-			next := !a.writerMaterialsOpen.Peek()
-			a.closeWriterPopovers()
-			writeSignal(a, a.writerMaterialsOpen, next)
-		})
-		kit.PopoverBase(materialsAnchor, a.writerMaterialsOpen, func(panel ui.Element) {
-			a.writerMaterialsPanel(s, panel)
-		})
-		moreAnchor := headerIconButton(iconMore, "更多").Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
-		moreAnchor.OnClick(func() {
-			next := !a.writerMoreOpen.Peek()
-			a.closeWriterPopovers()
-			writeSignal(a, a.writerMoreOpen, next)
-		})
-		kit.PopoverBase(moreAnchor, a.writerMoreOpen, func(panel ui.Element) {
-			a.writerMorePanel(s, panel)
-		})
+		materialsAnchor := kit.PopoverIconButton(
+			iconFolder, "资料", a.writerMaterialsOpen,
+			func(panel ui.Element) { a.writerMaterialsPanel(s, panel) },
+			kit.PopoverIconButtonConfig{OnClick: func() {
+				next := !a.writerMaterialsOpen.Peek()
+				a.closeWriterPopovers()
+				writeSignal(a, a.writerMaterialsOpen, next)
+			}},
+		)
+		materialsAnchor.Tooltip("查看当前生效的写作资料与规则")
+		moreAnchor := kit.PopoverIconButton(
+			iconMore, "更多", a.writerMoreOpen,
+			func(panel ui.Element) { a.writerMorePanel(s, panel) },
+			kit.PopoverIconButtonConfig{OnClick: func() {
+				next := !a.writerMoreOpen.Peek()
+				a.closeWriterPopovers()
+				writeSignal(a, a.writerMoreOpen, next)
+			}},
+		)
+		moreAnchor.Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
 	})
 }
 

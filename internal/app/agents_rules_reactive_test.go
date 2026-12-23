@@ -16,11 +16,11 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	}
 	a.settings.SkillProfiles = nil
 	a.settings.ChatShortcuts = nil
-	a.activeAgentID = "agent-a"
+	a.setActiveAgent("agent-a")
 	a.agentMode = false
 	a.settings.RequireAgentApproval = false
 	a.settings.RequireWorldApproval = false
-	a.settingsTabState = settingsTabWriting
+	a.applySettingsTab(settingsTabWriting)
 	a.router.Replace("/settings")
 
 	builds := 0
@@ -93,8 +93,8 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("agent count after add = %d, want 3", len(a.settings.Agents))
 	}
 	added := a.settings.Agents[2]
-	if a.activeAgentID != added.ID {
-		t.Fatalf("active agent after add = %q, want %q", a.activeAgentID, added.ID)
+	if active := a.activeAgent(); active != added.ID {
+		t.Fatalf("active agent after add = %q, want %q", active, added.ID)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTab, added.Name); !ok {
 		t.Fatalf("added agent tab %q is missing: %q", added.Name, tt.Texts())
@@ -108,8 +108,8 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	if err := tt.Click("Agent 乙"); err != nil {
 		t.Fatalf("switch agent profile: %v", err)
 	}
-	if a.activeAgentID != "agent-b" {
-		t.Fatalf("active agent after switch = %q, want agent-b", a.activeAgentID)
+	if active := a.activeAgent(); active != "agent-b" {
+		t.Fatalf("active agent after switch = %q, want agent-b", active)
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "Agent 名称")
 	if !ok || field.Value != "Agent 乙" {
@@ -126,8 +126,8 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	if len(a.settings.Agents) != 2 {
 		t.Fatalf("agent count after delete = %d, want 2", len(a.settings.Agents))
 	}
-	if a.activeAgentID != "agent-a" {
-		t.Fatalf("active agent after delete = %q, want agent-a", a.activeAgentID)
+	if active := a.activeAgent(); active != "agent-a" {
+		t.Fatalf("active agent after delete = %q, want agent-a", active)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTab, "Agent 乙"); ok {
 		t.Fatalf("deleted agent tab stayed visible: %q", tt.Texts())

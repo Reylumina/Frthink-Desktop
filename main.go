@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -97,7 +98,10 @@ func (s windowStateFile) SaveWindowStates(states map[string]mygo.WindowState) er
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, data, 0o644)
+	return store.WriteFileAtomic(s.path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 }
 
 func main() {
@@ -226,48 +230,39 @@ func loadCipher(root string) *store.Cipher {
 		return cipherFrom(fileKey)
 	}
 	key, err := mygo.Secrets.Get("frthink.payload-key")
-	if err == nil && len(key) == 32 {
+	switch {
+	case err == nil && len(key) == 32:
 		if writeErr := writeKeyFile(root, key); writeErr != nil {
 			slog.Warn("write payload key file", "err", writeErr)
 		}
 		return cipherFrom(key)
-	}
-	if errors.Is(err, mygo.ErrSecretNotFound) {
-		if fileKey, ok := readKeyFile(root); ok {
-			return cipherFrom(fileKey)
-		}
-		key = make([]byte, 32)
-		if _, readErr := rand.Read(key); readErr != nil {
-			slog.Warn("generate payload key", "err", readErr)
-			return nil
-		}
-		if setErr := mygo.Secrets.Set("frthink.payload-key", key); setErr != nil {
-			slog.Warn("store payload key in credential store", "err", setErr)
-		}
-		// Keep a recovery copy: a keyring that is temporarily unavailable
-		// must not cause a new key to be generated over existing books.
-		if writeErr := writeKeyFile(root, key); writeErr != nil {
-			slog.Warn("write payload key file", "err", writeErr)
-			return nil
-		}
-		return cipherFrom(key)
-	}
-	if err != nil {
+	case errors.Is(err, mygo.ErrSecretNotFound):
+		return generatePayloadCipher(root, true)
+	case err != nil:
 		slog.Warn("read payload key from credential store", "err", err)
-		if fileKey, ok := readKeyFile(root); ok {
-			return cipherFrom(fileKey)
-		}
 		// Never generate a new key over an unreadable keyring: a transient
 		// keyring failure would write a replacement .payload-key that shadows
 		// the real key on future launches.
 		return nil
+	default:
+		// Keyring succeeded without error but returned a non-32-byte value.
+		return generatePayloadCipher(root, false)
 	}
-	// Keyring succeeded without error but returned a non-32-byte value.
-	key = make([]byte, 32)
+}
+
+func generatePayloadCipher(root string, storeInCredential bool) *store.Cipher {
+	key := make([]byte, 32)
 	if _, readErr := rand.Read(key); readErr != nil {
 		slog.Warn("generate payload key", "err", readErr)
 		return nil
 	}
+	if storeInCredential {
+		if setErr := mygo.Secrets.Set("frthink.payload-key", key); setErr != nil {
+			slog.Warn("store payload key in credential store", "err", setErr)
+		}
+	}
+	// Keep a recovery copy: a keyring that is temporarily unavailable
+	// must not cause a new key to be generated over existing books.
 	if writeErr := writeKeyFile(root, key); writeErr != nil {
 		slog.Warn("write payload key file", "err", writeErr)
 		return nil

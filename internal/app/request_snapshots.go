@@ -4,12 +4,12 @@ import (
 	"frthink/internal/core/models"
 )
 
-// requestSnapshotLimit is the count cap iOS uses, and requestSnapshotTokenBudget the
+// snapshotLimit is the count cap iOS uses, and snapshotTokenBudget the
 // size cap it added after observing that thirty large prompts alone made the payload
 // expensive to encrypt on every save.
 const (
-	requestSnapshotLimit       = 30
-	requestSnapshotTokenBudget = 200_000
+	snapshotLimit       = 30
+	snapshotTokenBudget = 200_000
 )
 
 // trimRequestSnapshots keeps the newest snapshots within both caps and always keeps one,
@@ -20,8 +20,8 @@ func trimRequestSnapshots(payload *models.ProjectPayload) {
 		total += snapshot.EstimatedInputTokens
 	}
 	drop := 0
-	for len(payload.RequestSnapshots)-drop > requestSnapshotLimit ||
-		(total > requestSnapshotTokenBudget && len(payload.RequestSnapshots)-drop > 1) {
+	for len(payload.RequestSnapshots)-drop > snapshotLimit ||
+		(total > snapshotTokenBudget && len(payload.RequestSnapshots)-drop > 1) {
 		total -= payload.RequestSnapshots[drop].EstimatedInputTokens
 		drop++
 	}

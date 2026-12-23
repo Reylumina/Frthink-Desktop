@@ -1,7 +1,6 @@
 package updater
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +62,7 @@ func TestFetchReleaseFromAPIPicksSetupAsset(t *testing.T) {
 	defer srv.Close()
 	githubAPIReleaseLatest = srv.URL
 
-	rel, err := fetchReleaseFromAPI(context.Background(), srv.Client())
+	rel, err := fetchReleaseFromAPI(t.Context(), srv.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,15 +89,15 @@ func TestUpdateAPINotFoundMeansNoReleasePublished(t *testing.T) {
 	dead.Close()
 
 	githubAPIReleaseLatest = notFound.URL
-	if _, err := fetchReleaseFromAPI(context.Background(), notFound.Client()); !errors.Is(err, ErrNoUpdatePublished) {
+	if _, err := fetchReleaseFromAPI(t.Context(), notFound.Client()); !errors.Is(err, ErrNoUpdatePublished) {
 		t.Fatalf("404 API error = %v, want ErrNoUpdatePublished", err)
 	}
 	githubAPIReleaseLatest = deadURL
-	if _, err := fetchReleaseFromAPI(context.Background(), http.DefaultClient); err == nil || errors.Is(err, ErrNoUpdatePublished) {
+	if _, err := fetchReleaseFromAPI(t.Context(), http.DefaultClient); err == nil || errors.Is(err, ErrNoUpdatePublished) {
 		t.Fatalf("network error = %v, want real failure", err)
 	}
 	githubAPIReleaseLatest = html.URL
-	if _, err := fetchReleaseFromAPI(context.Background(), html.Client()); err == nil || errors.Is(err, ErrNoUpdatePublished) {
+	if _, err := fetchReleaseFromAPI(t.Context(), html.Client()); err == nil || errors.Is(err, ErrNoUpdatePublished) {
 		t.Fatalf("invalid JSON = %v, want real failure", err)
 	}
 }
@@ -117,7 +116,7 @@ func TestDownloadSetupInstallFallsBackToNextMirror(t *testing.T) {
 	defer good.Close()
 	defaultGitHubMirrors = []string{bad.URL + "/?u={url}", good.URL + "/?u={url}"}
 
-	path, err := downloadSetupInstall(context.Background(), good.Client(), "", "https://github.com/x/y/FrthinkSetup.exe", 4, func(int64, int64) {})
+	path, err := downloadSetupInstall(t.Context(), good.Client(), "", "https://github.com/x/y/FrthinkSetup.exe", 4, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +146,7 @@ func TestDownloadSetupInstallRacesMirrorsAndSkipsHangingMirror(t *testing.T) {
 	defaultGitHubMirrors = []string{hanging.URL + "/?u={url}", fast.URL + "/?u={url}"}
 
 	start := time.Now()
-	path, err := downloadSetupInstall(context.Background(), fast.Client(), "", fast.URL+"/direct", 4, func(int64, int64) {})
+	path, err := downloadSetupInstall(t.Context(), fast.Client(), "", fast.URL+"/direct", 4, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +187,7 @@ func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
 	backend.client = release.Client()
 	backend.SetMirror(release.URL + "/?u={url}")
 
-	candidate, err := backend.Check(context.Background())
+	candidate, err := backend.Check(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +197,7 @@ func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
 
 	backend.SetMirror(installer.URL + "/?u={url}")
 	var reported [][2]int64
-	if err := candidate.Install(context.Background(), func(downloaded, total int64) {
+	if err := candidate.Install(t.Context(), func(downloaded, total int64) {
 		reported = append(reported, [2]int64{downloaded, total})
 	}); err != nil {
 		t.Fatal(err)
@@ -212,7 +211,7 @@ func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
 	if first == "" {
 		t.Fatal("installer path was not recorded")
 	}
-	if err := candidate.Install(context.Background(), nil); err != nil {
+	if err := candidate.Install(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	backend.mu.RLock()

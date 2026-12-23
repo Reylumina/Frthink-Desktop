@@ -119,7 +119,7 @@ func (a *App) importFullBackupFile(path string) {
 		a.showTrash = false
 		a.invalidateSidebar()
 		affected := append(slices.Clone(job.DeletedIDs), plan.ProjectIDs()...)
-		a.refreshImportedOpenProjectIDs(affected)
+		a.refreshImportedProjects(affected)
 		settingsErr, corpusErr := a.mergeImportedSettings(plan.Header.Settings, plan.Header.CorpusLibrary, sharedEntries)
 		switch {
 		case settingsErr != nil && corpusErr != nil:

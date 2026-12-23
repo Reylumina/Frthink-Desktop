@@ -27,15 +27,21 @@ const (
 var settingsTabLabels = []string{"连接与模型", "提示词与资料", "存档与备份", "存储与用量", "外观与交互", "关于"}
 
 // settingsTabNames are the stable names used in notes and tests. The six
-// sections share the /settings page; the active one lives in settingsTabState
+// sections share the /settings page; the active one lives in settingsTabSig
 // so a click swaps the body in place, keeps the rail mounted and does not run
 // a router transition.
 var settingsTabNames = []string{"providers", "writing", "archive", "storage", "appearance", "about"}
 
+type settingsUIState struct {
+	settingsRev      uint64
+	settingsTabSig   *ui.Signal[settingsTab]
+	newShortcutName  string
+	newShortcutText  string
+	chatShortcutsRev *ui.Signal[uint64]
+}
+
 func (a *App) currentSettingsTab() settingsTab {
-	tab := settingsTabForPath(ui.Untrack(a.router.Path), a.settingsTabState)
-	a.settingsTabState = tab
-	return tab
+	return settingsTabForPath(ui.Untrack(a.router.Path), a.settingsTabSignal().Peek())
 }
 
 func settingsTabForPath(path string, fallback settingsTab) settingsTab {
@@ -58,7 +64,7 @@ func settingsTabForPath(path string, fallback settingsTab) settingsTab {
 
 func (a *App) settingsTabSignal() *ui.Signal[settingsTab] {
 	if a.settingsTabSig == nil {
-		a.settingsTabSig = ui.NewSignal(a.settingsTabState)
+		a.settingsTabSig = ui.NewSignal(settingsTabProviders)
 	}
 	return a.settingsTabSig
 }
@@ -67,16 +73,10 @@ func (a *App) applySettingsTab(tab settingsTab) {
 	if int(tab) < 0 || int(tab) >= len(settingsTabNames) {
 		return
 	}
-	a.settingsTabState = tab
-	if a.settingsTabSig == nil {
-		a.settingsTabSig = ui.NewSignal(tab)
-	} else if a.settingsTabSig.Peek() != tab {
-		a.settingsTabSig.Set(tab)
-	}
+	writeSignal(a, a.settingsTabSignal(), tab)
 }
 
 func (a *App) settingsPage() {
-	a.currentSettingsTab()
 	tabSig := a.settingsTabSignal()
 	narrow := isNarrow() || a.pageWidth() < 900
 	if narrow {
@@ -198,24 +198,20 @@ func (a *App) settingsRail() {
 				), label)
 				switch index {
 				case settingsTabAppearance:
-					ui.Dynamic(func() {
-						detail := design.ThemeLabel(a.themeFamily.Get())
-						ui.Text(detail).Style(
-							style.FontSize(TypeCaptionSize),
-							style.MaxLines(1),
-							style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-						)
-					})
+					ui.Text(func() string { return design.ThemeLabel(a.themeFamily.Get()) }).Style(
+						style.FontSize(TypeCaptionSize),
+						style.MaxLines(1),
+						style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+					)
 				case settingsTabProviders:
-					ui.Dynamic(func() {
+					ui.Text(func() string {
 						a.providerRev.Get()
-						detail := a.settingsTabDetail(settingsTabProviders)
-						ui.Text(detail).Style(
-							style.FontSize(TypeCaptionSize),
-							style.MaxLines(1),
-							style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-						)
-					})
+						return a.settingsTabDetail(settingsTabProviders)
+					}).Style(
+						style.FontSize(TypeCaptionSize),
+						style.MaxLines(1),
+						style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+					)
 				default:
 					if detail := a.settingsTabDetail(index); detail != "" {
 						ui.Text(detail).Style(
@@ -274,7 +270,8 @@ func (a *App) settingsTabDetail(tab settingsTab) string {
 // the rail and the narrow category row cannot drift apart. The section is app
 // state, not a route: the page stays mounted, the rail keeps the focus and the
 // body swaps without a page transition. Deep links such as /materials/skills
-// and /archive still select their section through currentSettingsTab.
+// and /archive still select their section through settingsTabForPath when the
+// router navigates.
 func (a *App) setSettingsTab(tab settingsTab) {
 	if int(tab) < 0 || int(tab) >= len(settingsTabNames) {
 		return
@@ -423,12 +420,14 @@ func (a *App) settingsFooter() {
 		primaryButton("保存设置").OnClick(func() {
 			a.SaveSettings()
 		})
-		ui.Dynamic(func() {
+		ui.Show(func() bool {
 			a.providerRev.Get()
-			if a.settingsStatus == "" {
-				return
-			}
-			ui.Text(a.settingsStatus).Style(
+			return a.settingsStatus != ""
+		}, func() {
+			ui.Text(func() string {
+				a.providerRev.Get()
+				return a.settingsStatus
+			}).Style(
 				style.FontSize(TypeCaptionSize),
 				style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 			)

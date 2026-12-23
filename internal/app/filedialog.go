@@ -3,6 +3,9 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/filedialog"
 )
@@ -12,6 +15,22 @@ import (
 type fileDialogState struct {
 	dialog filedialog.Dialog
 	accept func(string)
+}
+
+type fileDialogUIState struct {
+	fileDialogOpen *ui.Signal[bool]
+	fileDialog     fileDialogState
+	lastFileDir    string
+}
+
+// openFileSaveDialog opens the native file-save dialog and runs onSave on the
+// chosen path.
+func (a *App) openFileSaveDialog(title, defaultName string, onSave func(path string)) {
+	a.showSaveFile(title, defaultName, []string{"json"}, func(path string) {
+		if strings.TrimSpace(path) != "" {
+			onSave(path)
+		}
+	})
 }
 
 func (a *App) showOpenFile(title string, exts []string, accept func(string)) {
@@ -29,6 +48,7 @@ func (a *App) showOpenFolder(title string, accept func(string)) {
 }
 
 func (a *App) showFileDialog(title, mode, defaultName string, exts []string, accept func(string)) {
+	exts = filedialog.NormalizeExtensions(exts)
 	dir := a.lastFileDir
 	if a.window != nil {
 		go func() {

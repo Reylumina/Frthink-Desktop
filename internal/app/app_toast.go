@@ -3,13 +3,9 @@ package app
 import (
 	"slices"
 	"time"
-)
 
-type toastEntry struct {
-	id   uint64
-	text string
-	at   time.Time
-}
+	"github.com/egoist/mygo/ui"
+)
 
 const (
 	toastStackLimit = 3
@@ -17,53 +13,48 @@ const (
 )
 
 // Toast shows a short message for three seconds, stacking up to three items.
+// Before the view mounts, toasts wait in a small queue that flushes on the
+// first frame; after mount MyGo's toast layer owns their timers and lifecycle.
 func (a *App) Toast(text string) {
 	if text == "" {
 		return
 	}
-	a.nextToast++
-	id := a.nextToast
-	now := time.Now()
-	// Refresh an identical active toast in place instead of duplicating it.
-	// Its id and key stay, so the row does not replay its entrance.
-	for i := range a.toasts {
-		if a.toasts[i].text == text {
-			a.toasts[i].at = now
-			a.invalidateToasts()
-			a.scheduleToastExpire(a.toasts[i].id)
+	a.Update(func() {
+		if a.uiCtx == nil {
+			a.queueToast(text)
 			return
 		}
-	}
-	a.toasts = append(a.toasts, toastEntry{id: id, text: text, at: now})
-	if len(a.toasts) > toastStackLimit {
-		a.toasts = a.toasts[len(a.toasts)-toastStackLimit:]
-	}
-	a.invalidateToasts()
-	a.scheduleToastExpire(id)
-}
-
-func (a *App) scheduleToastExpire(id uint64) {
-	time.AfterFunc(toastDuration, func() {
-		a.Update(func() {
-			before := len(a.toasts)
-			a.toasts = slices.DeleteFunc(a.toasts, func(entry toastEntry) bool {
-				return entry.id == id && time.Since(entry.at) >= toastDuration
-			})
-			if len(a.toasts) != before {
-				a.invalidateToasts()
-			}
-		})
+		a.uiCtx.AddToast(ui.Toast{ID: text, Title: text, Timeout: toastDuration})
 	})
 }
 
-func (a *App) dismissToast(id uint64) {
-	before := len(a.toasts)
-	a.toasts = slices.DeleteFunc(a.toasts, func(entry toastEntry) bool {
-		return entry.id == id
-	})
-	if len(a.toasts) != before {
-		a.invalidateToasts()
+// queueToast keeps a toast raised before the first frame until the view mounts.
+func (a *App) queueToast(text string) {
+	if slices.Contains(a.pendingToasts, text) {
+		return
 	}
+	a.pendingToasts = append(a.pendingToasts, text)
+	if len(a.pendingToasts) > toastStackLimit {
+		a.pendingToasts = a.pendingToasts[len(a.pendingToasts)-toastStackLimit:]
+	}
+}
+
+// flushPendingToasts moves pre-mount toasts into the native toast layer. It
+// posts them so the frame that installs the viewport runs first.
+func (a *App) flushPendingToasts(c *ui.Context) {
+	if len(a.pendingToasts) == 0 {
+		return
+	}
+	pending := a.pendingToasts
+	a.pendingToasts = nil
+	c.Post(func() {
+		if a.uiCtx == nil {
+			return
+		}
+		for _, text := range pending {
+			a.uiCtx.AddToast(ui.Toast{ID: text, Title: text, Timeout: toastDuration})
+		}
+	})
 }
 
 // Error records an error for the banner.

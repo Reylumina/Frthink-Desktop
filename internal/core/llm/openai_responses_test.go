@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -67,7 +66,7 @@ func TestOpenAIResponsesRequestBodyAndStream(t *testing.T) {
 	var reasoning, prose strings.Builder
 	var calls []models.LLMToolCall
 	var detail UsageDetail
-	for ev := range client.Stream(context.Background(), req) {
+	for ev := range client.Stream(t.Context(), req) {
 		switch ev.Type {
 		case EventReasoning:
 			reasoning.WriteString(ev.Text)
@@ -131,18 +130,18 @@ func TestOpenAIResponsesCompleteTurnAndDispatch(t *testing.T) {
 	if !ok {
 		t.Fatalf("OpenAIResponses must implement TurnClient")
 	}
-	turn, err := turnClient.CompleteTurn(context.Background(), NewRequest("gpt-5", []models.LLMMessage{{Role: "user", Content: "hi"}}))
+	turn, err := turnClient.CompleteTurn(t.Context(), NewRequest("gpt-5", []models.LLMMessage{{Role: "user", Content: "hi"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if turn.Text != "完成段落" || len(turn.Calls) != 1 || turn.Calls[0].FunctionName != "read_entity_page" {
 		t.Fatalf("turn = %+v", turn)
 	}
-	list, err := client.ListModels(context.Background())
+	list, err := client.ListModels(t.Context())
 	if err != nil || len(list) != 1 || list[0] != "gpt-5" {
 		t.Fatalf("list = %v, err = %v", list, err)
 	}
-	if err := client.TestConnection(context.Background()); err != nil {
+	if err := client.TestConnection(t.Context()); err != nil {
 		t.Fatalf("TestConnection: %v", err)
 	}
 
@@ -184,7 +183,7 @@ func TestResponsesFallback(t *testing.T) {
 	client := NewClient(server.URL, "sk-grok", provider, nil)
 	req := NewRequest("grok-4", []models.LLMMessage{{Role: "user", Content: "hi"}})
 	var out strings.Builder
-	for ev := range client.Stream(context.Background(), req) {
+	for ev := range client.Stream(t.Context(), req) {
 		switch ev.Type {
 		case EventDelta:
 			out.WriteString(ev.Text)
@@ -229,10 +228,10 @@ func TestResponsesCompleteDiagnosticsAndEmptyToolCalls(t *testing.T) {
 	client := NewClient(server.URL, "k", provider, nil).(*OpenAIResponses)
 	req := NewRequest("gpt-5", []models.LLMMessage{models.UserMessage("hi")})
 
-	if _, err := client.Complete(context.Background(), req); err == nil || !strings.Contains(err.Error(), "仅返回思考内容") {
+	if _, err := client.Complete(t.Context(), req); err == nil || !strings.Contains(err.Error(), "仅返回思考内容") {
 		t.Fatalf("Complete err = %v, want thinking-only diagnostic", err)
 	}
-	if _, err := client.CompleteToolCall(context.Background(), req); err == nil {
+	if _, err := client.CompleteToolCall(t.Context(), req); err == nil {
 		t.Fatal("CompleteToolCall expected ErrEmptyResponse when zero tool calls returned")
 	} else if apiErr, ok := err.(*Error); !ok || apiErr.Kind != ErrEmptyResponse {
 		t.Fatalf("CompleteToolCall err = %v, want ErrEmptyResponse", err)

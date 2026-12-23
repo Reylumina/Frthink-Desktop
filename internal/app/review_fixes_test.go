@@ -29,8 +29,8 @@ func TestPaletteSubmit(t *testing.T) {
 
 	tt.Type("设置")
 	tt.Frame()
-	if a.paletteQuery != "设置" {
-		t.Fatalf("paletteQuery = %q, want %q", a.paletteQuery, "设置")
+	if query := a.paletteQuerySignal().Peek(); query != "设置" {
+		t.Fatalf("paletteQuery = %q, want %q", query, "设置")
 	}
 
 	tt.Key(0, ui.KeyEnter)
@@ -77,7 +77,7 @@ func TestWorldEventsAndEntries(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	a.worldSection = "事件卡"
+	a.setWorldSection("事件卡")
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 
@@ -208,7 +208,7 @@ func TestWorldDialogsAndBuildPage(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	a.worldSection = "人物卡"
+	a.setWorldSection("人物卡")
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 

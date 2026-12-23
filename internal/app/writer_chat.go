@@ -206,11 +206,7 @@ func (a *App) chatComposer(s *Session, narrow bool) {
 				}
 				// The composer well is borderless by design; kit.TextArea would
 				// paint a field surface inside it.
-				draftSig := s.DraftSig
-				if draftSig == nil {
-					draftSig = ui.NewSignal(s.Draft)
-					s.DraftSig = draftSig
-				}
+				draftSig := s.draftSignal()
 				composer := ui.TextArea(draftSig).Placeholder(placeholder).Style(
 					style.Height(height),
 					style.MinHeight(height),
@@ -221,8 +217,7 @@ func (a *App) chatComposer(s *Session, narrow bool) {
 					style.FontSize(TypeUISize),
 				)
 				composer.OnChange(func() {
-					s.Draft = draftSig.Peek()
-					s.Payload.ComposerDraft = s.Draft
+					s.Payload.ComposerDraft = draftSig.Peek()
 					s.scheduleSave(a)
 				})
 				composer.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
@@ -296,10 +291,11 @@ func (a *App) composerShortcutStrip(s *Session) {
 			})
 			chip.OnClick(func() {
 				next := ""
-				if strings.TrimSpace(s.Draft) == "" {
+				draft := s.draftText()
+				if strings.TrimSpace(draft) == "" {
 					next = sc.Text
 				} else {
-					next = strings.TrimRight(s.Draft, "\n") + "\n" + sc.Text
+					next = strings.TrimRight(draft, "\n") + "\n" + sc.Text
 				}
 				s.setDraft(next)
 				s.Payload.ComposerDraft = next
@@ -411,9 +407,8 @@ func (a *App) userMessageRow(s *Session, message *models.ChatMessage) ui.Element
 // splitUserBubbleParagraphs splits user instructions on newlines so single-Return
 // paragraphs still receive paragraph spacing inside the bubble.
 func splitUserBubbleParagraphs(text string) []string {
-	raw := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	out := make([]string, 0, len(raw))
-	for _, line := range raw {
+	out := make([]string, 0, 4)
+	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			out = append(out, trimmed)
 		}
@@ -427,9 +422,8 @@ func splitUserBubbleParagraphs(text string) []string {
 // splitProseParagraphs cuts prose at blank lines and drops the edges, so the
 // column gap is the paragraph gap rather than a run of empty text rows.
 func splitProseParagraphs(text string) []string {
-	raw := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n")
-	out := make([]string, 0, len(raw))
-	for _, paragraph := range raw {
+	out := make([]string, 0, 4)
+	for paragraph := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
 		if trimmed := strings.TrimSpace(paragraph); trimmed != "" {
 			out = append(out, trimmed)
 		}

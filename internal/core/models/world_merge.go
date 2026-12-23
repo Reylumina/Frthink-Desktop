@@ -96,84 +96,76 @@ func (c WorldRefreshCharacter) relationshipAttitudes() WorldProse {
 	return c.RelationshipAttitudes2
 }
 
+// characterIndex maps normalized names and aliases to the first card that
+// claims them.
+type characterIndex map[string]int
+
+func newCharacterIndex(cards []CharacterCard) characterIndex {
+	index := make(characterIndex, len(cards)*2)
+	for i := range cards {
+		index.register(i, cards[i].Name, cards[i].Aliases)
+	}
+	return index
+}
+
+func (idx characterIndex) register(cardIndex int, name string, aliases []string) {
+	if key := NormalizeEntityName(name); key != "" {
+		if _, exists := idx[key]; !exists {
+			idx[key] = cardIndex
+		}
+	}
+	for _, alias := range aliases {
+		if key := NormalizeEntityName(alias); key != "" {
+			if _, exists := idx[key]; !exists {
+				idx[key] = cardIndex
+			}
+		}
+	}
+}
+
+func (idx characterIndex) lookup(name string, aliases []string) int {
+	if key := NormalizeEntityName(name); key != "" {
+		if cardIndex, ok := idx[key]; ok {
+			return cardIndex
+		}
+	}
+	for _, alias := range aliases {
+		if key := NormalizeEntityName(alias); key != "" {
+			if cardIndex, ok := idx[key]; ok {
+				return cardIndex
+			}
+		}
+	}
+	return -1
+}
+
 // MergeWorldRefresh matches a card by its canonical name or any alias, appends
 // only unseen lines to prose fields and never deletes an existing field.
 func MergeWorldRefresh(world *WorldBook, payload WorldRefreshPayload) (added, updated int) {
 	now := Now()
-	index := make(map[string]int, len(world.Characters)*2)
-	register := func(cardIndex int) {
-		card := &world.Characters[cardIndex]
-		if key := NormalizeEntityName(card.Name); key != "" {
-			if _, exists := index[key]; !exists {
-				index[key] = cardIndex
-			}
-		}
-		for _, alias := range card.Aliases {
-			if key := NormalizeEntityName(alias); key != "" {
-				if _, exists := index[key]; !exists {
-					index[key] = cardIndex
-				}
-			}
-		}
-	}
-	for i := range world.Characters {
-		register(i)
-	}
-	find := func(name string, aliases []string) int {
-		if key := NormalizeEntityName(name); key != "" {
-			if cardIndex, ok := index[key]; ok {
-				return cardIndex
-			}
-		}
-		for _, alias := range aliases {
-			if key := NormalizeEntityName(alias); key != "" {
-				if cardIndex, ok := index[key]; ok {
-					return cardIndex
-				}
-			}
-		}
-		return -1
-	}
+	index := newCharacterIndex(world.Characters)
 	for _, incoming := range payload.Characters {
 		name := strings.TrimSpace(incoming.Name)
 		if name == "" {
 			continue
 		}
 		aliases := CleanAliases(incoming.Aliases)
-		cardIndex := find(name, aliases)
+		cardIndex := index.lookup(name, aliases)
 		if cardIndex < 0 {
 			card := NewCharacterCard(name)
 			card.Aliases = AliasesExceptName(aliases, name)
-			card.Identity = strings.TrimSpace(string(incoming.Identity))
-			card.Personality = strings.TrimSpace(string(incoming.Personality))
-			card.Voice = strings.TrimSpace(string(incoming.Voice))
-			card.Goals = strings.TrimSpace(string(incoming.Goals))
-			card.Boundaries = strings.TrimSpace(string(incoming.Boundaries))
-			card.PersonalMemory = strings.TrimSpace(string(incoming.personalMemory()))
-			card.RelationshipAttitudes = strings.TrimSpace(string(incoming.relationshipAttitudes()))
+			refreshProse(incoming).each(&card, setTrimmedProse)
 			card.UpdatedAt = now
 			world.Characters = append(world.Characters, card)
-			register(len(world.Characters) - 1)
+			index.register(len(world.Characters)-1, card.Name, card.Aliases)
 			added++
 			continue
 		}
 		card := &world.Characters[cardIndex]
-		card.Identity = AppendWorldText(card.Identity, string(incoming.Identity))
-		card.Personality = AppendWorldText(card.Personality, string(incoming.Personality))
-		card.Voice = AppendWorldText(card.Voice, string(incoming.Voice))
-		card.Goals = AppendWorldText(card.Goals, string(incoming.Goals))
-		card.Boundaries = AppendWorldText(card.Boundaries, string(incoming.Boundaries))
-		card.PersonalMemory = AppendWorldText(card.PersonalMemory, string(incoming.personalMemory()))
-		card.RelationshipAttitudes = AppendWorldText(card.RelationshipAttitudes, string(incoming.relationshipAttitudes()))
+		refreshProse(incoming).each(card, appendWorldTextField)
 		card.Aliases = MergeAliases(card.Aliases, AliasesExceptName(aliases, card.Name))
 		card.UpdatedAt = now
-		for _, alias := range card.Aliases {
-			if key := NormalizeEntityName(alias); key != "" {
-				if _, exists := index[key]; !exists {
-					index[key] = cardIndex
-				}
-			}
-		}
+		index.register(cardIndex, card.Name, card.Aliases)
 		updated++
 	}
 	if notes := strings.TrimSpace(string(payload.StyleNotes)); notes != "" {
@@ -191,34 +183,7 @@ func WorldCharacterIndex(cards []CharacterCard, name string, aliases []string) i
 	if len(cards) == 0 {
 		return -1
 	}
-	index := make(map[string]int, len(cards)*2)
-	for i := range cards {
-		if key := NormalizeEntityName(cards[i].Name); key != "" {
-			if _, exists := index[key]; !exists {
-				index[key] = i
-			}
-		}
-		for _, alias := range cards[i].Aliases {
-			if key := NormalizeEntityName(alias); key != "" {
-				if _, exists := index[key]; !exists {
-					index[key] = i
-				}
-			}
-		}
-	}
-	if key := NormalizeEntityName(name); key != "" {
-		if cardIndex, ok := index[key]; ok {
-			return cardIndex
-		}
-	}
-	for _, alias := range aliases {
-		if key := NormalizeEntityName(alias); key != "" {
-			if cardIndex, ok := index[key]; ok {
-				return cardIndex
-			}
-		}
-	}
-	return -1
+	return newCharacterIndex(cards).lookup(name, aliases)
 }
 
 // NormalizeEntityName lowercases a name and removes whitespace so spellings of
@@ -286,28 +251,97 @@ func AppendWorldText(existing, incoming string) string {
 	if strings.TrimSpace(existing) == "" && !strings.Contains(incoming, "\n") {
 		return incoming
 	}
-	seen := map[string]bool{}
-	for line := range strings.SplitSeq(existing, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			seen[line] = true
-		}
-	}
-	lines := make([]string, 0)
-	for line := range strings.SplitSeq(incoming, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || seen[line] {
-			continue
-		}
-		seen[line] = true
-		lines = append(lines, line)
-	}
-	if len(lines) == 0 {
+	delta := RefreshLineDelta(existing, incoming)
+	if delta == "" {
 		return existing
 	}
 	if strings.TrimSpace(existing) == "" {
-		return strings.Join(lines, "\n")
+		return delta
 	}
-	return strings.TrimRight(existing, "\n") + "\n" + strings.Join(lines, "\n")
+	return strings.TrimRight(existing, "\n") + "\n" + delta
+}
+
+// characterProse holds the seven prose fields shared by refresh payloads,
+// character cards and refresh snapshots so each merge strategy is written
+// once instead of once per field.
+type characterProse struct {
+	identity              string
+	personality           string
+	voice                 string
+	goals                 string
+	boundaries            string
+	personalMemory        string
+	relationshipAttitudes string
+}
+
+func refreshProse(c WorldRefreshCharacter) characterProse {
+	return characterProse{
+		identity:              string(c.Identity),
+		personality:           string(c.Personality),
+		voice:                 string(c.Voice),
+		goals:                 string(c.Goals),
+		boundaries:            string(c.Boundaries),
+		personalMemory:        string(c.personalMemory()),
+		relationshipAttitudes: string(c.relationshipAttitudes()),
+	}
+}
+
+func cardProse(c CharacterCard) characterProse {
+	return characterProse{
+		identity:              c.Identity,
+		personality:           c.Personality,
+		voice:                 c.Voice,
+		goals:                 c.Goals,
+		boundaries:            c.Boundaries,
+		personalMemory:        c.PersonalMemory,
+		relationshipAttitudes: c.RelationshipAttitudes,
+	}
+}
+
+type proseField struct {
+	dst   *string
+	value string
+}
+
+func (p characterProse) fields(card *CharacterCard) [7]proseField {
+	return [7]proseField{
+		{&card.Identity, p.identity},
+		{&card.Personality, p.personality},
+		{&card.Voice, p.voice},
+		{&card.Goals, p.goals},
+		{&card.Boundaries, p.boundaries},
+		{&card.PersonalMemory, p.personalMemory},
+		{&card.RelationshipAttitudes, p.relationshipAttitudes},
+	}
+}
+
+// each applies merge to every prose field and reports whether any changed.
+func (p characterProse) each(card *CharacterCard, merge func(*string, string) bool) bool {
+	changed := false
+	for _, field := range p.fields(card) {
+		if merge(field.dst, field.value) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// eachDelta applies merge with the baseline and refreshed values and reports
+// whether any field changed.
+func (p characterProse) eachDelta(base characterProse, card *CharacterCard, merge func(*string, string, string) bool) bool {
+	changed := false
+	before := base.fields(card)
+	for i, field := range p.fields(card) {
+		if merge(field.dst, before[i].value, field.value) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func setTrimmedProse(dst *string, incoming string) bool {
+	*dst = strings.TrimSpace(incoming)
+	return true
 }
 
 // WorldRefreshBaseline records the world as it was when a refresh started.
@@ -446,23 +480,11 @@ func MergeWorldRefreshSnapshot(dst *WorldBook, src WorldBook, baseline WorldRefr
 		if baseIdx < 0 {
 			// A card created by an earlier refresh chunk; merge every line so
 			// a same-named card added by the author keeps both sets of facts.
-			changed = appendWorldTextField(&live.Identity, card.Identity) || changed
-			changed = appendWorldTextField(&live.Personality, card.Personality) || changed
-			changed = appendWorldTextField(&live.Voice, card.Voice) || changed
-			changed = appendWorldTextField(&live.Goals, card.Goals) || changed
-			changed = appendWorldTextField(&live.Boundaries, card.Boundaries) || changed
-			changed = appendWorldTextField(&live.PersonalMemory, card.PersonalMemory) || changed
-			changed = appendWorldTextField(&live.RelationshipAttitudes, card.RelationshipAttitudes) || changed
+			changed = cardProse(card).each(live, appendWorldTextField) || changed
 			live.Aliases = MergeAliases(live.Aliases, AliasesExceptName(CleanAliases(card.Aliases), live.Name))
 		} else {
 			base := baseline.characters[baseIdx]
-			changed = MergeRefreshProse(&live.Identity, base.Identity, card.Identity) || changed
-			changed = MergeRefreshProse(&live.Personality, base.Personality, card.Personality) || changed
-			changed = MergeRefreshProse(&live.Voice, base.Voice, card.Voice) || changed
-			changed = MergeRefreshProse(&live.Goals, base.Goals, card.Goals) || changed
-			changed = MergeRefreshProse(&live.Boundaries, base.Boundaries, card.Boundaries) || changed
-			changed = MergeRefreshProse(&live.PersonalMemory, base.PersonalMemory, card.PersonalMemory) || changed
-			changed = MergeRefreshProse(&live.RelationshipAttitudes, base.RelationshipAttitudes, card.RelationshipAttitudes) || changed
+			changed = cardProse(card).eachDelta(cardProse(base), live, MergeRefreshProse) || changed
 			if extra := AliasDelta(base.Aliases, card.Aliases); len(extra) > 0 {
 				live.Aliases = MergeAliases(live.Aliases, AliasesExceptName(extra, live.Name))
 			}

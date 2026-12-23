@@ -61,7 +61,7 @@ func SwitchFace(on *ui.Signal[bool]) ui.Element {
 				}
 				return 0
 			}),
-			paletteStyle(c, switchKnobStyle),
+			DeskStyle(c, switchKnobStyle),
 			MotionSwitch,
 		)
 	})
@@ -79,11 +79,11 @@ func switchKnobStyle(p design.Palette) s.Attr {
 	)
 }
 
-// Switch renders the shared standalone switch control for list rows and
-// toolbars. It toggles value on click or keyboard activation.
-func Switch(value *bool, label string) ui.Element {
+// SwitchSignal renders the shared standalone switch control around an
+// existing signal. It toggles the signal on click or keyboard activation and
+// reports each user change to onChange when it is non-nil.
+func SwitchSignal(sig *ui.Signal[bool], label string, onChange func(bool)) ui.Element {
 	c := ui.Current()
-	sig := ui.NewSignal(*value)
 	button := ui.SwitchBase(sig).Label(label).Group().Style(
 		s.Width(SwitchWidth),
 		s.Height(SwitchHitHeight),
@@ -91,24 +91,32 @@ func Switch(value *bool, label string) ui.Element {
 		s.Justify(s.Center),
 		s.Radius(design.RadiusTight),
 		s.Background(s.Transparent),
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Hover(s.Background(p.Hover))
 		}),
 		MotionSwitch,
 	)
-	button.OnChange(func() { *value = sig.Peek() })
+	if onChange != nil {
+		button.OnChange(func() { onChange(sig.Peek()) })
+	}
 	button.Children(func() {
 		SwitchFace(sig)
 	})
 	return button
 }
 
-// Checkbox renders the shared check box face with the platform check-box role
-// and keyboard toggle behavior. Use this for multi-select and independent
-// booleans; settings that switch a mode immediately use Switch.
-func Checkbox(value *bool, label string) ui.Element {
-	c := ui.Current()
+// Switch renders the shared standalone switch control for list rows and
+// toolbars. It toggles value on click or keyboard activation.
+func Switch(value *bool, label string) ui.Element {
 	sig := ui.NewSignal(*value)
+	return SwitchSignal(sig, label, func(v bool) { *value = v })
+}
+
+// CheckboxSignal renders the shared check box face around an existing signal.
+// It keeps the platform check-box role and keyboard toggle behavior, and
+// reports each user change to onChange when it is non-nil.
+func CheckboxSignal(sig *ui.Signal[bool], label string, onChange func(bool)) ui.Element {
+	c := ui.Current()
 	wrapper := ui.CheckboxBase(sig).Label(label).FocusRing(false).Group().Style(
 		s.Gap(design.Space2),
 		s.Align(s.Center),
@@ -116,7 +124,9 @@ func Checkbox(value *bool, label string) ui.Element {
 		s.Cursor(s.CursorPointer),
 		MotionSwitch,
 	)
-	wrapper.OnChange(func() { *value = sig.Peek() })
+	if onChange != nil {
+		wrapper.OnChange(func() { onChange(sig.Peek()) })
+	}
 	wrapper.Children(func() {
 		var boxRef ui.Element
 		face := ui.Box().Style(
@@ -166,11 +176,19 @@ func Checkbox(value *bool, label string) ui.Element {
 			ui.Text(label).Style(
 				s.FontSize(design.TypeUISize),
 				s.LineHeight(design.TypeUILine),
-				paletteStyle(c, func(p design.Palette) s.Attr {
+				DeskStyle(c, func(p design.Palette) s.Attr {
 					return s.TextColor(p.Ink)
 				}),
 			)
 		}
 	})
 	return wrapper
+}
+
+// Checkbox renders the shared check box face with the platform check-box role
+// and keyboard toggle behavior. Use this for multi-select and independent
+// booleans; settings that switch a mode immediately use Switch.
+func Checkbox(value *bool, label string) ui.Element {
+	sig := ui.NewSignal(*value)
+	return CheckboxSignal(sig, label, func(v bool) { *value = v })
 }

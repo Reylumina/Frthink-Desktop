@@ -15,14 +15,6 @@ import (
 // hundred models.
 const popupListMaxHeight float32 = 300
 
-// quietUntilHover dims a row's secondary control until the pointer reaches the
-// row, as a list does with its per-row actions. The control keeps its place in
-// the tab order and stays legible; it simply stops competing with the row's own
-// content for the eye.
-func quietUntilHover(control ui.Element) ui.Element {
-	return kit.QuietUntilHover(control)
-}
-
 // selectField is the app's dropdown. MyGo's Select paints the row under the
 // pointer with the theme accent, and this product's accent is near black, so a
 // menu opened from a form showed a black band that no other surface shows. The
@@ -38,10 +30,15 @@ func selectField[T comparable](selected *T, options []T, label func(T) string, w
 // an arrow key or a click takes one. The settings page uses it for a model
 // name, where the text must stay writable (a provider may serve a model the
 // list does not name) and the list is the convenience.
-func comboField(text *string, placeholder string, options []string, height float32, onChange ...func()) ui.Element {
+func comboField(text *string, placeholder string, options []string, height float32, onChange func()) ui.Element {
 	c := ui.Current()
 	base := strings.ToLower(strings.TrimSpace(*text))
 	sig := ui.NewSignal(*text)
+	notify := func() {
+		if onChange != nil {
+			onChange()
+		}
+	}
 	cb := ui.ComboboxBase(sig)
 	input := cb.Input.Placeholder(placeholder).Style(
 		style.Height(height),
@@ -54,15 +51,11 @@ func comboField(text *string, placeholder string, options []string, height float
 	input = kit.ApplyFieldSurface(input, RadiusControl)
 	input.OnChange(func() {
 		*text = sig.Peek()
-		if len(onChange) > 0 && onChange[0] != nil {
-			onChange[0]()
-		}
+		notify()
 	})
 	apply := func(option string) {
 		*text = option
-		if len(onChange) > 0 && onChange[0] != nil {
-			onChange[0]()
-		}
+		notify()
 	}
 	cb.Popup(func(panel ui.Element) {
 		panel.Style(style.Padding(Space1))

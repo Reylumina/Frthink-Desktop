@@ -1,8 +1,6 @@
 package kit
 
 import (
-	"slices"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -133,8 +131,14 @@ func LargeSelectField[T comparable](selected *T, options []T, label func(T) stri
 			s.TextColor(DeskColor(c, func(p design.Palette) s.Color { return p.InkTertiary })),
 		)
 	})
+	indexByValue := make(map[T]int, len(options))
+	for i, option := range options {
+		if _, exists := indexByValue[option]; !exists {
+			indexByValue[option] = i
+		}
+	}
 	selectedIndex := func() int {
-		if index := slices.Index(options, sig.Peek()); index >= 0 {
+		if index, ok := indexByValue[sig.Peek()]; ok {
 			return index
 		}
 		return 0
@@ -236,30 +240,44 @@ func LargeSelectField[T comparable](selected *T, options []T, label func(T) stri
 			panel.Style(s.MinWidth(220))
 		}
 		panel.Role(ui.RoleListBox)
-		list = ui.List(options, func(v T) int { return slices.Index(options, v) }, func(option T, r ui.ListRow) {
-			index := r.Index()
+		list = ui.List(options, func(v T) int { return indexByValue[v] }, func(option T, r ui.ListRow) {
+			index := indexByValue[option]
 			row := r.Element().Style(
 				s.Width(s.Fill),
 				s.Height(design.ControlHeight),
 				s.Padding(0, design.Space2),
 				s.Radius(design.RadiusTight),
 				s.Align(s.Center),
+				MotionHover,
 				DeskStyle(c, func(p design.Palette) s.Attr {
-					return s.Hover(s.Background(p.Hover))
+					attrs := s.Of(
+						s.Hover(s.Background(p.Hover)),
+						s.Checked(s.Background(p.Selected)),
+					)
+					if sig.Get() == option {
+						return s.Of(attrs, s.Background(p.Selected))
+					}
+					if highlight.Get() == index {
+						return s.Of(attrs, s.Background(p.Hover))
+					}
+					return attrs
 				}),
 			)
+			row.Selected(func() bool { return sig.Get() == option })
 			row.OnClick(func() { choose(index) })
-			weight := 400
-			if option == sig.Peek() {
-				weight = 600
-			}
 			ui.Text(label(option)).Style(
 				s.FontSize(design.TypeUISize),
-				s.FontWeight(s.Weight(weight)),
 				s.TextColor(DeskColor(c, func(p design.Palette) s.Color { return p.Ink })),
 				s.MaxLines(1),
+				s.Dynamic(func() s.Attr {
+					weight := 400
+					if sig.Get() == option {
+						weight = 600
+					}
+					return s.FontWeight(s.Weight(weight))
+				}),
 			)
-		})
+		}).RowLabel(label)
 		list.Style(s.Height(min(float32(len(options))*design.ControlHeight, popupListMaxHeight))).Scrollbars(false)
 		list.ScrollTo(max(highlight.Peek(), 0), s.Center)
 	})
@@ -296,15 +314,17 @@ func optionRow[T comparable](c *ui.Context, item ui.Element, label string, selec
 	}
 	item.Style(rowStyle...)
 	item.Children(func() {
-		weight := 400
-		if selected.Peek() == value {
-			weight = 600
-		}
 		ui.Text(label).Style(
 			s.FontSize(design.TypeUISize),
-			s.FontWeight(s.Weight(weight)),
 			s.TextColor(DeskColor(c, func(p design.Palette) s.Color { return p.Ink })),
 			s.MaxLines(1),
+			s.Dynamic(func() s.Attr {
+				weight := 400
+				if selected.Get() == value {
+					weight = 600
+				}
+				return s.FontWeight(s.Weight(weight))
+			}),
 		)
 	})
 }

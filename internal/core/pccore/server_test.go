@@ -280,29 +280,29 @@ func TestPCCoreSourceByteBudgetAndStopClearsMemory(t *testing.T) {
 	first := post("12345")
 	second := post("67890")
 	third := post("abcde")
-	if srv.sourceBytes != 10 {
-		t.Fatalf("retained source bytes = %d, want 10", srv.sourceBytes)
+	if srv.sources.bytes != 10 {
+		t.Fatalf("retained source bytes = %d, want 10", srv.sources.bytes)
 	}
-	if _, ok := srv.sources[first.ID]; ok {
+	if _, ok := srv.sources.items[first.ID]; ok {
 		t.Fatal("oldest source survived the byte budget")
 	}
-	if _, ok := srv.sources[second.ID]; !ok {
+	if _, ok := srv.sources.items[second.ID]; !ok {
 		t.Fatal("second source was evicted before the oldest")
 	}
-	if _, ok := srv.sources[third.ID]; !ok {
+	if _, ok := srv.sources.items[third.ID]; !ok {
 		t.Fatal("newest source was not retained")
 	}
 
 	srv.mu.Lock()
-	srv.patches[third.ID] = models.VerifiedPatch{SourceID: third.ID}
+	srv.patches.items[third.ID] = models.VerifiedPatch{SourceID: third.ID}
 	srv.conflicts[third.ID] = map[string]models.ConflictCase{"c": {ConflictID: "c"}}
 	srv.mu.Unlock()
 	srv.Stop()
 	srv.mu.RLock()
 	defer srv.mu.RUnlock()
-	if len(srv.sources) != 0 || srv.sourceBytes != 0 || len(srv.patches) != 0 || len(srv.conflicts) != 0 {
+	if len(srv.sources.items) != 0 || srv.sources.bytes != 0 || len(srv.patches.items) != 0 || len(srv.conflicts) != 0 {
 		t.Fatalf("Stop retained sources=%d bytes=%d patches=%d conflicts=%d",
-			len(srv.sources), srv.sourceBytes, len(srv.patches), len(srv.conflicts))
+			len(srv.sources.items), srv.sources.bytes, len(srv.patches.items), len(srv.conflicts))
 	}
 }
 
@@ -362,7 +362,7 @@ func TestStoppingServerRejectsNewJobs(t *testing.T) {
 	_ = json.Unmarshal(srcRec.Body.Bytes(), &src)
 	wantHash := sha256.Sum256([]byte("文本"))
 	srv.mu.RLock()
-	gotSHA := srv.sources[src.ID].sha
+	gotSHA := srv.sources.items[src.ID].sha
 	srv.mu.RUnlock()
 	if gotSHA != hex.EncodeToString(wantHash[:]) {
 		t.Fatalf("source sha = %q, want %q", gotSHA, hex.EncodeToString(wantHash[:]))
@@ -391,7 +391,7 @@ func TestStoredPatchesRespectByteBudget(t *testing.T) {
 	srv.storePatchLocked("big", models.VerifiedPatch{
 		Characters: []models.CharacterPatch{{ID: "c", Name: strings.Repeat("长", 2000)}},
 	})
-	if _, ok := srv.patches["big"]; ok {
+	if _, ok := srv.patches.items["big"]; ok {
 		srv.mu.Unlock()
 		t.Fatal("oversized single patch was retained")
 	}
@@ -401,7 +401,7 @@ func TestStoredPatchesRespectByteBudget(t *testing.T) {
 			Characters: []models.CharacterPatch{{ID: id, Name: strings.Repeat("角", 100)}},
 		})
 	}
-	retained, bytesUsed := len(srv.patches), srv.patchBytes
+	retained, bytesUsed := len(srv.patches.items), srv.patches.bytes
 	srv.mu.Unlock()
 	if bytesUsed > srv.patchByteBudget || retained == 0 || retained >= 4 {
 		t.Fatalf("retained patches=%d bytes=%d budget=%d", retained, bytesUsed, srv.patchByteBudget)

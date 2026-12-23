@@ -48,7 +48,10 @@ func TestTheShelfMenuExportsABookItDoesNotOpen(t *testing.T) {
 	if err := tt.Click("保存"); err != nil {
 		t.Fatalf("the save dialog has no confirm action: %v", err)
 	}
-	waitFor(t, "the exported text", func() bool { return a.toastShown("已导出正文") })
+	waitFor(t, "the exported text", func() bool {
+		tt.Frame()
+		return tt.HasText("已导出正文")
+	})
 
 	if a.session.Project.ID != openID || openID == closedID {
 		t.Fatalf("the export opened another book: %q", a.session.Project.ID)

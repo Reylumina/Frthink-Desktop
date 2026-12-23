@@ -54,10 +54,10 @@ func (a *App) translationPage(id string) {
 		ReaderLineHeight:  float32(a.settings.EffectiveReaderLineHeight()),
 		MenuKey:           a.overflowMenuKey,
 		OnRead: func() {
-			a.switchPage("/read/" + s.Project.ID)
+			a.switchPage(routeRead(s.Project.ID))
 		},
 		OnBack: func() {
-			a.goBack("/write/" + s.Project.ID)
+			a.goBack(routeWrite(s.Project.ID))
 		},
 		OnImport: func() {
 			a.importTranslationSource(s)

@@ -18,8 +18,8 @@ func TestSettingsTabsKeepTheRailMounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/settings" || a.settingsTabState != settingsTabAppearance {
-		t.Fatalf("appearance section = %q tab %d", a.router.Path(), a.settingsTabState)
+	if a.router.Path() != "/settings" || a.settingsTabSignal().Peek() != settingsTabAppearance {
+		t.Fatalf("appearance section = %q tab %d", a.router.Path(), a.settingsTabSignal().Peek())
 	}
 	if !tt.HasText("明暗外观") {
 		t.Fatalf("appearance body is missing: %v", tt.Texts())

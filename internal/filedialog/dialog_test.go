@@ -18,6 +18,16 @@ func writeFile(t *testing.T, dir, name, body string) string {
 	return path
 }
 
+func TestSaveDialogNormalizesLeadingExtensionDot(t *testing.T) {
+	dir := t.TempDir()
+	dialog := Dialog{Mode: ModeSave, Exts: []string{".json"}}
+	dialog.Begin(dir, "backup")
+	path, ok := dialog.Confirm()
+	if !ok || path != filepath.Join(dir, "backup.json") {
+		t.Fatalf("Confirm() = %q, %v; want %q", path, ok, filepath.Join(dir, "backup.json"))
+	}
+}
+
 func assertReactiveClean(t *testing.T, tt *ui.Tester) {
 	t.Helper()
 	if u := tt.Untracked(); len(u) > 0 {

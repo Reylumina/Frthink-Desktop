@@ -179,14 +179,10 @@ func (s *responsesStreamState) collectedCalls() []models.LLMToolCall {
 		if id == "" {
 			id = key
 		}
-		args := entry.arguments.String()
-		if strings.TrimSpace(args) == "" {
-			args = "{}"
-		}
 		calls = append(calls, models.LLMToolCall{
 			ID:           id,
 			FunctionName: entry.name,
-			Arguments:    args,
+			Arguments:    normalizeToolArgs(entry.arguments.String()),
 		})
 	}
 	return calls

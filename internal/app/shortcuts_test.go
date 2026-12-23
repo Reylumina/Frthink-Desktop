@@ -20,7 +20,10 @@ func TestTheWindowShortcutsReachTheirPages(t *testing.T) {
 	tt.Frame()
 
 	tt.Key(ui.Cmd, ui.KeyS)
-	waitFor(t, "the save toast", func() bool { return a.toastShown("已保存") })
+	waitFor(t, "the save toast", func() bool {
+		tt.Frame()
+		return tt.HasText("已保存")
+	})
 	payload, err := a.store.LoadPayload(id)
 	if err != nil {
 		t.Fatal(err)

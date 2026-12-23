@@ -47,10 +47,10 @@ func (s *Session) FullManuscript(a *App) (string, error) {
 	return prefix + s.Editor.String(), nil
 }
 
-// manuscriptFromEditorSnapshot joins the unchanged prefix pages with an
+// snapshotManuscript joins the unchanged prefix pages with an
 // immutable editor snapshot. Callers can run it off the UI thread without
 // racing edits or copying the editor window on the UI thread.
-func manuscriptFromEditorSnapshot(st *store.Store, projectID string, snapshot editor.Snapshot, window *BodyWindow) (string, error) {
+func snapshotManuscript(st *store.Store, projectID string, snapshot editor.Snapshot, window *BodyWindow) (string, error) {
 	tail := snapshot.String()
 	if window == nil {
 		return tail, nil
@@ -107,8 +107,12 @@ func (s *Session) LoadEarlierPage(a *App) {
 			a.Toast("正文页字符数与元信息不一致")
 			return
 		}
-		s.applyBodyExpansion(a, page+s.Editor.String(), window.StartPage-1,
-			window.StartUTF16-units, window.PrefixCharacterCount-prefixCharacters)
+		s.applyBodyExpansion(a, bodyExpansion{
+			text:        page + s.Editor.String(),
+			startPage:   window.StartPage - 1,
+			startUTF16:  window.StartUTF16 - units,
+			prefixChars: window.PrefixCharacterCount - prefixCharacters,
+		})
 		return
 	}
 	windowCopy := *window
@@ -141,7 +145,7 @@ func (s *Session) LoadEarlierPage(a *App) {
 				s.Editor.Version() != editorVersion {
 				return
 			}
-			s.applyBodyExpansion(a, result.text, result.startPage, result.startUTF16, result.prefixChars)
+			s.applyBodyExpansion(a, result.bodyExpansion)
 		})
 	}()
 }
@@ -165,21 +169,27 @@ func readEarlierPageExpansion(st *store.Store, projectID string, window BodyWind
 			result.toast = "正文页字符数与元信息不一致"
 			break
 		}
-		result.text = page + tail.String()
-		result.startPage = window.StartPage - 1
-		result.startUTF16 = window.StartUTF16 - units
-		result.prefixChars = window.PrefixCharacterCount - prefixCharacters
+		result.bodyExpansion = bodyExpansion{
+			text:        page + tail.String(),
+			startPage:   window.StartPage - 1,
+			startUTF16:  window.StartUTF16 - units,
+			prefixChars: window.PrefixCharacterCount - prefixCharacters,
+		}
 	}
 	return result
 }
 
-type bodyExpansionResult struct {
+type bodyExpansion struct {
 	text        string
 	startPage   int
 	startUTF16  int
 	prefixChars int
-	errMsg      string
-	toast       string
+}
+
+type bodyExpansionResult struct {
+	bodyExpansion
+	errMsg string
+	toast  string
 }
 
 // applyBodyExpansion installs the widened window on the UI thread. Reset is a
@@ -187,11 +197,11 @@ type bodyExpansionResult struct {
 // the buffer while the window metadata still claims the earlier pages are
 // loaded. The next save persists the wider window; expanding pages alone does
 // not need to rewrite the manuscript to disk.
-func (s *Session) applyBodyExpansion(a *App, text string, startPage, startUTF16, prefixChars int) {
-	s.BodyWindow.StartPage = startPage
-	s.BodyWindow.StartUTF16 = startUTF16
-	s.BodyWindow.PrefixCharacterCount = prefixChars
-	s.Editor.Reset(text)
+func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
+	s.BodyWindow.StartPage = expansion.startPage
+	s.BodyWindow.StartUTF16 = expansion.startUTF16
+	s.BodyWindow.PrefixCharacterCount = expansion.prefixChars
+	s.Editor.Reset(expansion.text)
 	s.bodyDirty = true
 	s.lineStylesSet = false
 	a.Invalidate()
@@ -237,7 +247,7 @@ func (s *Session) LoadAllEarlierPages(a *App) {
 			a.Toast("正文页字符数与元信息不一致")
 			return
 		}
-		s.applyBodyExpansion(a, prefix.String()+s.Editor.String(), 0, 0, 0)
+		s.applyBodyExpansion(a, bodyExpansion{text: prefix.String() + s.Editor.String()})
 		return
 	}
 	windowCopy := *window
@@ -251,7 +261,7 @@ func (s *Session) LoadAllEarlierPages(a *App) {
 	run := s.bodyExpandRun
 	a.Invalidate()
 	go func() {
-		result := readAllEarlierPagesExpansion(st, projectID, windowCopy, tail)
+		result := loadEarlierPages(st, projectID, windowCopy, tail)
 		a.runOnUI(func() {
 			if run != s.bodyExpandRun || a.session != s {
 				return
@@ -270,14 +280,14 @@ func (s *Session) LoadAllEarlierPages(a *App) {
 				s.Editor.Version() != editorVersion {
 				return
 			}
-			s.applyBodyExpansion(a, result.text, 0, 0, 0)
+			s.applyBodyExpansion(a, bodyExpansion{text: result.text})
 		})
 	}()
 }
 
-// readAllEarlierPagesExpansion reads every page before the window, validates
+// loadEarlierPages reads every page before the window, validates
 // the totals against the window metadata and joins them with the tail snapshot.
-func readAllEarlierPagesExpansion(st *store.Store, projectID string, window BodyWindow, tail editor.Snapshot) bodyExpansionResult {
+func loadEarlierPages(st *store.Store, projectID string, window BodyWindow, tail editor.Snapshot) bodyExpansionResult {
 	var result bodyExpansionResult
 	var prefix strings.Builder
 	prefixCharacters, prefixUnits := 0, 0
@@ -304,7 +314,7 @@ func readAllEarlierPagesExpansion(st *store.Store, projectID string, window Body
 		result.toast = "正文页字符数与元信息不一致"
 		return result
 	}
-	result.text = prefix.String() + tail.String()
+	result.bodyExpansion = bodyExpansion{text: prefix.String() + tail.String()}
 	return result
 }
 

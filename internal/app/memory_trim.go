@@ -2,7 +2,6 @@ package app
 
 import (
 	"runtime/debug"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -131,7 +130,7 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 		s.chapterFiltered = nil
 		s.chapterFilterQuery = ""
 		s.chapterFilterCount = 0
-		if aggressive && !strings.HasPrefix(path, "/read/") {
+		if aggressive && !isReadRoute(path) {
 			s.ReaderParagraphs = nil
 			s.ReaderPrepared = false
 			s.translatedCache = nil

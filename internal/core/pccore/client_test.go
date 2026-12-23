@@ -40,7 +40,7 @@ func TestPCCoreDistillClientRunsJobAndReturnsPatch(t *testing.T) {
 	defer srv.Stop()
 
 	client := NewDistillClient(fmt.Sprintf("127.0.0.1:%d", port), token)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
 	var progress []string

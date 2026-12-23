@@ -12,18 +12,24 @@ import (
 	"frthink/internal/design"
 )
 
+type projectOpenState struct {
+	// openRun counts project opens. A load runs its store reads on a goroutine, and
+	// its result is dropped when another open started in between.
+	openRun int
+	// openingProjectID names the book whose store reads are in flight, so the
+	// per-frame route guard does not restart the same open on every frame.
+	openingProjectID string
+	// pendingRoute is pushed once the book that was asked for is installed, so the
+	// writer never appears before its session exists; pendingRouteSwitch says the
+	// request replaces the book already open rather than opening the first one.
+	pendingRoute       string
+	pendingRouteSwitch bool
+}
+
 func (a *App) ensureSessionForRoute() {
 	path := ui.Untrack(a.router.Path)
-	id := ""
-	matched := false
-	for _, prefix := range []string{"/write/", "/read/", "/world/", "/prompts/", "/translate/", "/manuscript/"} {
-		if trimmed, ok := strings.CutPrefix(path, prefix); ok {
-			id = trimmed
-			matched = true
-			break
-		}
-	}
-	if !matched {
+	id := projectIDFromPath(path)
+	if id == "" {
 		return
 	}
 	// A project route owns the window. The session can still name an older
@@ -214,7 +220,7 @@ func damagedTail(message string) string {
 // route is pushed by the load once the session exists, so a book whose payload is
 // missing reports on the shelf instead of opening an empty writer.
 func (a *App) OpenProject(project models.Project) {
-	a.openProjectTo(project, "/write/"+project.ID)
+	a.openProjectTo(project, routeWrite(project.ID))
 }
 
 func (a *App) openProjectTo(project models.Project, route string) {
@@ -261,7 +267,7 @@ func (a *App) loadProject(project models.Project) {
 	}()
 }
 
-func (a *App) cancelProjectBackgroundWork() {
+func (a *App) cancelProjectWork() {
 	a.stopRewrite()
 	a.rulesTask.stop()
 	a.ingestTask.stop()
@@ -281,13 +287,11 @@ func (a *App) clearConfirmDialog() {
 func (a *App) resetProjectTransient(project models.Project) {
 	a.openRun++
 	a.withdrawn = nil
-	if strings.HasPrefix(a.overflowMenuKey.Peek(), "reply:") {
-		writeSignal(a, a.overflowMenuKey, "")
-	}
+	a.clearMessageOverflowMenu()
 	a.exitChatSelection()
 	writeSignal(a, a.rewriteOpen, false)
 	a.clearConfirmDialog()
-	a.cancelProjectBackgroundWork()
+	a.cancelProjectWork()
 	if a.session == nil || a.session.Project.ID != project.ID {
 		a.clearProjectViewCaches()
 	}
@@ -299,80 +303,23 @@ func (a *App) resetProjectTransient(project models.Project) {
 	}
 }
 
+func (a *App) clearMessageOverflowMenu() {
+	key := a.overflowMenuKey.Peek()
+	if strings.HasPrefix(key, "msg:") || strings.HasPrefix(key, "reply:") {
+		writeSignal(a, a.overflowMenuKey, "")
+	}
+}
+
 // clearProjectViewCaches releases per-book UI state that would otherwise keep
 // prompt disclosures, a rules snapshot and draft strings alive after the book
 // is switched or closed.
 func (a *App) clearProjectViewCaches() {
-	a.chatThinkingOpen = nil
-	a.chatReplyOpen = nil
-	a.chatSelection = false
-	a.chatSelected = nil
-	a.rail = chatRailState{}
-	writeSignal(a, a.writerMaterialsOpen, false)
-	writeSignal(a, a.writerMoreOpen, false)
-	writeSignal(a, a.bodyMenuOpen, false)
-	writeSignal(a, a.modelMenuOpen, false)
-	a.modelSearch = ""
-	writeSignal(a, a.modelSearchSignal(), "")
-	writeSignal(a, a.chatStatsOpen, false)
-	writeSignal(a, a.overflowMenuKey, "")
-	a.setSelectedPrompt(0)
-	a.setCorpusSelected("")
-	a.corpusList = nil
-	a.corpusFilterValid = false
-	a.corpusFiltered = nil
-	a.tagDrafts = nil
-	a.rangeDrafts = nil
-	a.setWorldSection(worldSections[0])
-	a.setWorldCharacter(0)
-	a.setWorldEvent(0)
-	a.setWorldWorldbook(0)
-	a.newCharacterName = ""
-	a.newEventTitle = ""
-	a.newWorldbookTitle = ""
-	a.worldCharQuery = ""
-	writeSignal(a, a.worldCharQuerySignal(), "")
-	a.worldCharSortByNew = false
-	writeSignal(a, a.worldGroupOpen, false)
-	writeSignal(a, a.charLibraryOpen, false)
-	a.worldEventQuery = ""
-	writeSignal(a, a.worldEventQuerySignal(), "")
-	a.worldBookQuery = ""
-	writeSignal(a, a.worldBookQuerySignal(), "")
-	a.worldKeysFor = ""
-	a.worldKeysDraft = ""
-	a.worldFilterValid = false
-	a.worldFiltered = nil
-	a.worldRefresh = ""
-	a.worldTaskLabel = ""
-	a.worldOverviewExpanded = false
-	a.rulesCacheLoaded = false
-	a.rulesCacheFailed = false
-	a.rulesCacheFailedID = ""
-	a.rulesCacheLoading = false
-	a.rulesCacheRun++
-	a.rulesCacheID = ""
-	a.rulesCacheWorld = models.WorldBook{}
-	a.rulesLoadedFor = ""
-	a.rulesProjectID = ""
-	a.rulesEditing = false
-	a.rulesDraft = ""
-	a.rulesNotice = ""
-	writeSignal(a, a.rewriteOpen, false)
-	a.rewriteInstruction = ""
-	a.rewriteResult = ""
-	a.rewriteSelected = ""
-	a.rewriteBefore = ""
-	a.rewriteAfter = ""
-	a.rewriteStartByte = 0
-	a.rewriteEndByte = 0
-	a.rewriteVersion = 0
-	a.rewriteVersionSet = false
-	a.rewriteError = ""
-	a.rewriteStreamMu.Lock()
-	a.rewriteStreamBuf = nil
-	a.rewriteStreamSched = false
-	a.rewriteStreamMu.Unlock()
+	a.writerUIState.reset(a)
+	a.promptReviewState.reset(a)
+	a.corpusState.reset(a)
+	a.worldState.reset(a)
+	a.rulesState.reset()
+	a.rewriteState.reset(a)
 	a.closeBookInfo()
 }
 
@@ -498,7 +445,7 @@ func (a *App) CloseProject() {
 	a.openRun++
 	a.openingProjectID = ""
 	a.clearConfirmDialog()
-	a.cancelProjectBackgroundWork()
+	a.cancelProjectWork()
 	if a.session != nil {
 		a.session.Stop(a)
 		a.session.StopTranslation(a)

@@ -15,58 +15,12 @@ import (
 	"frthink/internal/core/store"
 )
 
-const readerPageCacheEntries = 6
-
-type readerParagraphRef struct {
-	utf16     int
-	startPage int
-	endPage   int
-}
-
-type readerPageEntry struct {
-	text       string
-	paragraphs []models.Paragraph
-}
-
 func (s *Session) resetReaderPageCache() {
-	s.readerPageCache = nil
-	s.readerPageOrder = nil
+	s.readerPages.reset()
 }
 
-func (s *Session) touchReaderPageOrder(page int) {
-	for i, existing := range s.readerPageOrder {
-		if existing == page {
-			copy(s.readerPageOrder[i:], s.readerPageOrder[i+1:])
-			s.readerPageOrder[len(s.readerPageOrder)-1] = page
-			return
-		}
-	}
-}
-
-func (s *Session) readerPageLoad(page int) (readerPageEntry, bool) {
-	if entry, ok := s.readerPageCache[page]; ok {
-		s.touchReaderPageOrder(page)
-		return entry, true
-	}
-	if s.readerStore == nil || s.BodyWindow == nil || page < 0 || page >= s.BodyWindow.StartPage {
-		return readerPageEntry{}, false
-	}
-	text, exists, err := s.readerStore.LoadBodyPage(s.Project.ID, page)
-	if err != nil || !exists {
-		return readerPageEntry{}, false
-	}
-	entry := readerPageEntry{text: text, paragraphs: models.SplitParagraphs(text)}
-	if s.readerPageCache == nil {
-		s.readerPageCache = map[int]readerPageEntry{}
-	}
-	for len(s.readerPageOrder) >= readerPageCacheEntries {
-		oldest := s.readerPageOrder[0]
-		s.readerPageOrder = s.readerPageOrder[1:]
-		delete(s.readerPageCache, oldest)
-	}
-	s.readerPageCache[page] = entry
-	s.readerPageOrder = append(s.readerPageOrder, page)
-	return entry, true
+func (s *Session) readerPageCache() *bodyPageCache {
+	return s.readerPages.configure(s.readerStore, s.Project.ID, pageCacheEntries)
 }
 
 type readerPrefixIndex struct {
@@ -255,32 +209,19 @@ func (s *Session) readerParagraphTextForRef(ref readerParagraphRef) (string, boo
 		ref.endPage >= len(s.readerPrefixPages) {
 		return "", false
 	}
-	if ref.startPage == ref.endPage {
-		entry, ok := s.readerPageLoad(ref.startPage)
-		if !ok {
-			return "", false
+	if ref.startPage != ref.endPage {
+		if text, ok := s.readerBoundaryText[ref]; ok {
+			return text, true
 		}
-		local := ref.utf16 - s.readerPrefixPages[ref.startPage]
-		return readerParagraphTextAt(entry.paragraphs, local)
 	}
-	if text, ok := s.readerBoundaryText[ref]; ok {
-		return text, true
-	}
-	var builder strings.Builder
-	for page := ref.startPage; page <= ref.endPage; page++ {
-		entry, ok := s.readerPageLoad(page)
-		if !ok {
-			return "", false
-		}
-		builder.WriteString(entry.text)
-	}
-	local := ref.utf16 - s.readerPrefixPages[ref.startPage]
-	text, ok := readerParagraphTextAt(models.SplitParagraphs(builder.String()), local)
+	text, ok := s.readerPageCache().refText(ref, s.readerPrefixPages)
 	if ok {
-		if s.readerBoundaryText == nil {
-			s.readerBoundaryText = map[readerParagraphRef]string{}
+		if ref.startPage != ref.endPage {
+			if s.readerBoundaryText == nil {
+				s.readerBoundaryText = map[readerParagraphRef]string{}
+			}
+			s.readerBoundaryText[ref] = text
 		}
-		s.readerBoundaryText[ref] = text
 	}
 	return text, ok
 }
@@ -376,7 +317,7 @@ func (s *Session) readerParagraphAt(index int) (models.Paragraph, bool) {
 // releaseReaderCache drops parsed paragraph slices when the user leaves the
 // reader so long paged manuscripts do not stay duplicated in memory.
 func (s *Session) releaseReaderCache() {
-	if s == nil || (!s.ReaderPrepared && s.ReaderParagraphs == nil && s.readerPrefixRefs == nil && s.readerPageCache == nil) {
+	if s == nil || (!s.ReaderPrepared && s.ReaderParagraphs == nil && s.readerPrefixRefs == nil && s.readerPages.entries == nil) {
 		return
 	}
 	s.stopReaderBackgroundWork()
@@ -504,7 +445,7 @@ func (s *Session) requestReaderSearch(a *App, delay time.Duration) {
 		s.readerSearchCancel()
 		s.readerSearchCancel = nil
 	}
-	query := strings.ToLower(strings.TrimSpace(s.ReaderQuery))
+	query := strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek()))
 	if query == "" {
 		if len(s.ReaderMatches) > 0 || s.ReaderMatch != 0 {
 			s.ReaderMatches = nil
@@ -547,12 +488,21 @@ func (s *Session) startReaderSearch(a *App, run int, query string) {
 	boundaryMerged := s.readerBoundaryMerged
 	version := s.ReaderVersion
 	go func() {
-		matches := searchReaderParagraphs(ctx, st, projectID, refs, prefixPages, winParagraphs, boundaryMerged, query)
+		matches := searchReaderParagraphs(readerSearch{
+			ctx:            ctx,
+			store:          st,
+			projectID:      projectID,
+			refs:           refs,
+			prefixPages:    prefixPages,
+			window:         winParagraphs,
+			boundaryMerged: boundaryMerged,
+			query:          query,
+		})
 		a.runOnUI(func() {
 			if run != s.readerSearchRun || a.session != s || s.ReaderVersion != version {
 				return
 			}
-			if ctx.Err() != nil || strings.ToLower(strings.TrimSpace(s.ReaderQuery)) != query {
+			if ctx.Err() != nil || strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek())) != query {
 				return
 			}
 			s.readerSearchCancel = nil
@@ -578,90 +528,48 @@ func (s *Session) startReaderSearch(a *App, run int, query string) {
 	}()
 }
 
-type readerSearchPages struct {
-	st        *store.Store
-	projectID string
-	cache     map[int]readerPageEntry
-	order     []int
+type readerSearch struct {
+	ctx            context.Context
+	store          *store.Store
+	projectID      string
+	refs           []readerParagraphRef
+	prefixPages    []int
+	window         []models.Paragraph
+	boundaryMerged bool
+	query          string
 }
 
-func (p *readerSearchPages) load(page int) (readerPageEntry, bool) {
-	if p.st == nil || page < 0 {
-		return readerPageEntry{}, false
-	}
-	if entry, ok := p.cache[page]; ok {
-		return entry, true
-	}
-	text, exists, err := p.st.LoadBodyPage(p.projectID, page)
-	if err != nil || !exists {
-		return readerPageEntry{}, false
-	}
-	entry := readerPageEntry{text: text, paragraphs: models.SplitParagraphs(text)}
-	if p.cache == nil {
-		p.cache = map[int]readerPageEntry{}
-	}
-	const limit = 4
-	for len(p.order) >= limit {
-		oldest := p.order[0]
-		p.order = p.order[1:]
-		delete(p.cache, oldest)
-	}
-	p.cache[page] = entry
-	p.order = append(p.order, page)
-	return entry, true
-}
-
-func (p *readerSearchPages) refText(ref readerParagraphRef, prefixPages []int) (string, bool) {
-	if ref.startPage < 0 || ref.endPage < ref.startPage || ref.endPage >= len(prefixPages) {
-		return "", false
-	}
-	if ref.startPage == ref.endPage {
-		entry, ok := p.load(ref.startPage)
-		if !ok {
-			return "", false
-		}
-		local := ref.utf16 - prefixPages[ref.startPage]
-		return readerParagraphTextAt(entry.paragraphs, local)
-	}
-	var builder strings.Builder
-	for page := ref.startPage; page <= ref.endPage; page++ {
-		entry, ok := p.load(page)
-		if !ok {
-			return "", false
-		}
-		builder.WriteString(entry.text)
-	}
-	local := ref.utf16 - prefixPages[ref.startPage]
-	return readerParagraphTextAt(models.SplitParagraphs(builder.String()), local)
-}
-
-func searchReaderParagraphs(ctx context.Context, st *store.Store, projectID string, refs []readerParagraphRef, prefixPages []int, winParagraphs []models.Paragraph, boundaryMerged bool, query string) []int {
+func searchReaderParagraphs(search readerSearch) []int {
 	matches := make([]int, 0, 8)
-	n := len(refs)
-	merged := boundaryMerged && n > 0 && len(winParagraphs) > 0
-	total := n + len(winParagraphs)
+	n := len(search.refs)
+	merged := search.boundaryMerged && n > 0 && len(search.window) > 0
+	total := n + len(search.window)
 	if merged {
 		total--
 	}
-	pages := readerSearchPages{st: st, projectID: projectID}
+	pages := bodyPageCache{
+		store:     search.store,
+		projectID: search.projectID,
+		limit:     searchPageCacheEntries,
+	}
 	hasMatch := func(index int, text string) bool {
-		if !strings.Contains(strings.ToLower(text), query) {
+		if !strings.Contains(strings.ToLower(text), search.query) {
 			return false
 		}
 		matches = append(matches, index)
 		return len(matches) >= 200
 	}
 	for i := range total {
-		if i&31 == 0 && ctx.Err() != nil {
+		if i&31 == 0 && search.ctx.Err() != nil {
 			return nil
 		}
 		if i < n {
-			text, ok := pages.refText(refs[i], prefixPages)
+			text, ok := pages.refText(search.refs[i], search.prefixPages)
 			if !ok {
 				continue
 			}
 			if merged && i == n-1 {
-				text += winParagraphs[0].Text
+				text += search.window[0].Text
 			}
 			if hasMatch(i, text) {
 				break
@@ -669,10 +577,10 @@ func searchReaderParagraphs(ctx context.Context, st *store.Store, projectID stri
 			continue
 		}
 		winIndex := i - n
-		if boundaryMerged {
+		if search.boundaryMerged {
 			winIndex++
 		}
-		if winIndex >= 0 && winIndex < len(winParagraphs) && hasMatch(i, winParagraphs[winIndex].Text) {
+		if winIndex >= 0 && winIndex < len(search.window) && hasMatch(i, search.window[winIndex].Text) {
 			break
 		}
 	}
@@ -681,7 +589,7 @@ func searchReaderParagraphs(ctx context.Context, st *store.Store, projectID stri
 
 func (s *Session) refreshReaderMatches() {
 	s.ReaderMatches = s.ReaderMatches[:0]
-	query := strings.ToLower(strings.TrimSpace(s.ReaderQuery))
+	query := strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek()))
 	if query == "" {
 		s.ReaderMatch = 0
 		return
@@ -704,11 +612,11 @@ func (s *Session) refreshReaderMatches() {
 // SetReaderQuery filters the reader to the paragraphs containing query and
 // jumps to the first match.
 func (s *Session) SetReaderQuery(query string) {
-	if query == s.ReaderQuery {
+	sig := s.readerQuerySignal()
+	if query == sig.Peek() {
 		return
 	}
-	s.ReaderQuery = query
-	s.readerQuerySignal().Set(query)
+	sig.Set(query)
 	s.refreshReaderMatches()
 	if len(s.ReaderMatches) > 0 {
 		s.scrollReaderTo(s.ReaderMatches[0], style.Center)

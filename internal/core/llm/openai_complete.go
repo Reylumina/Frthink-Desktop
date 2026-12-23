@@ -56,22 +56,7 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 		}
 		text := string(data)
 		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
-		if resp.StatusCode >= 500 {
-			return nil, lastErr
-		}
-		if len(req.Tools) > 0 && isUnsupportedTools(resp.StatusCode, text) {
-			req.Tools = nil
-			req.ToolChoiceName = ""
-			req.ParallelToolCalls = nil
-			continue
-		}
-		if stripped, ok := stripTrailingPrefill(req.Messages); ok && isUnsupportedPrefill(resp.StatusCode, text) {
-			req.Messages = stripped
-			continue
-		}
-		if !req.OmitThinking && !req.ForceThinkingDisabledLiteral &&
-			rejectsReasoning(resp.StatusCode, text) {
-			req.OmitThinking = true
+		if retryOpenAIRequest(&req, resp.StatusCode, text) {
 			continue
 		}
 		return nil, lastErr
@@ -130,10 +115,7 @@ func turnOf(response *completionResponse, request Request) (prose, reasoning str
 	if choice.Message != nil {
 		text.WriteString(choice.Message.text())
 		for _, call := range choice.Message.ToolCalls {
-			args := strings.TrimSpace(call.Function.Arguments)
-			if args == "" {
-				args = "{}"
-			}
+			args := normalizeToolArgs(call.Function.Arguments)
 			calls = append(calls, models.LLMToolCall{ID: call.ID, FunctionName: call.Function.Name, Arguments: args})
 		}
 	}
@@ -159,17 +141,7 @@ func finishReasonOf(response *completionResponse) string {
 
 // Complete returns one non-streaming reply with the think tags removed.
 func (c *OpenAI) Complete(ctx context.Context, request Request) (string, error) {
-	turn, err := c.CompleteTurn(ctx, request)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(turn.Text) == "" {
-		if all := strings.TrimSpace(turn.Reasoning); all != "" {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
-		}
-		return "", &Error{Kind: ErrEmptyResponse, Detail: clip(turn.raw)}
-	}
-	return turn.Text, nil
+	return completeFromTurn(ctx, c, request, "", "")
 }
 
 // CompleteTurn returns prose, reasoning and tool calls from one reply. A reply

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -109,7 +108,7 @@ func (a *App) settleReaderCache() {
 	if s == nil || !s.ReaderPrepared {
 		return
 	}
-	if strings.HasPrefix(a.router.Path(), "/read/") {
+	if isReadRoute(ui.Untrack(a.router.Path)) {
 		a.readerLeftAt = time.Time{}
 		a.stopReaderCacheTimer()
 		return
@@ -141,7 +140,7 @@ func (a *App) stopReaderCacheTimer() {
 func (a *App) releaseReaderCache() {
 	s := a.session
 	if s == nil || !s.ReaderPrepared || a.readerLeftAt.IsZero() ||
-		strings.HasPrefix(a.router.Path(), "/read/") ||
+		isReadRoute(ui.Untrack(a.router.Path)) ||
 		time.Since(a.readerLeftAt) < readerCacheDelay {
 		return
 	}
@@ -238,19 +237,19 @@ func (a *App) routePage(r *ui.Route) {
 	switch {
 	case r.Match("/library"):
 		a.library()
-	case r.Match("/write/{id}"):
+	case r.Match(routeWritePattern):
 		a.writer(r.Param("id"))
-	case r.Match("/manuscript/{id}"):
+	case r.Match(routeManuscriptPattern):
 		a.manuscriptPage(r.Param("id"))
-	case r.Match("/read/{id}"):
+	case r.Match(routeReadPattern):
 		a.readerPage(r.Param("id"))
-	case r.Match("/branches/{id}"):
+	case r.Match(routeBranchesPattern):
 		a.branchesPage(r.Param("id"))
-	case r.Match("/world/{id}"):
+	case r.Match(routeWorldPattern):
 		a.worldPage(r.Param("id"))
-	case r.Match("/prompts/{id}"):
+	case r.Match(routePromptsPattern):
 		a.promptReviewPage(r.Param("id"))
-	case r.Match("/translate/{id}"):
+	case r.Match(routeTranslatePattern):
 		a.translationPage(r.Param("id"))
 	case r.Match("/universe"):
 		a.universePage()

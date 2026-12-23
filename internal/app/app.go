@@ -24,11 +24,6 @@ import (
 	"frthink/internal/version"
 )
 
-type tagDraft struct {
-	draft  string
-	synced string
-}
-
 type rangeDraft struct {
 	start       string
 	end         string
@@ -54,6 +49,13 @@ type App struct {
 	writerUIState
 	pcCoreUIState
 	storageArchiveState
+	appearanceState
+	settingsUIState
+	universeState
+	fileDialogUIState
+	projectOpenState
+	promptReviewState
+	skillsState
 
 	store  *store.Store
 	window *mygo.Window
@@ -61,19 +63,10 @@ type App struct {
 	router *ui.Router
 	// rev wakes the routed page after page state changes on the UI thread.
 	rev *ui.Signal[uint64]
-	// appearancePreviewRev wakes a small dynamic region whose state also lives
-	// in plain settings fields.
-	appearancePreviewRev *ui.Signal[uint64]
-	// windowBarRev and sidebarRev wake the shell chrome, while toastRev and
-	// dialogRev isolate transient surfaces from the page and from each other.
-	windowBarRev *ui.Signal[uint64]
-	sidebarRev   *ui.Signal[uint64]
-	toastRev     *ui.Signal[uint64]
-	dialogRev    *ui.Signal[uint64]
-	// themeMode and themeFamily mirror the appearance settings so theme
-	// controls restyle in place instead of rebuilding their region.
-	themeMode   *ui.Signal[models.AppTheme]
-	themeFamily *ui.Signal[design.ThemeName]
+	// sidebarRev wakes the shell rail, while dialogRev isolates transient
+	// surfaces from the page and each other.
+	sidebarRev *ui.Signal[uint64]
+	dialogRev  *ui.Signal[uint64]
 
 	// pendingMove is the navigation the next path change performs; pageMove is
 	// the one the page shown entered with, kept only for the slide's duration.
@@ -93,9 +86,8 @@ type App struct {
 	md      markdown.Options
 	icon    ui.ImageSource
 
-	toasts    []toastEntry
-	nextToast uint64
-	lastError string
+	pendingToasts []string
+	lastError     string
 
 	closed atomic.Bool
 	// offUI counts background callbacks running inline for a headless test.
@@ -108,47 +100,10 @@ type App struct {
 	settingsWriter coalescedWriter[[]byte]
 	settingsMu     sync.Mutex
 
-	selectedPrompt int
-	// selectedPromptSig lets the prompt review page switch detail panes
-	// without rebuilding the snapshot index.
-	selectedPromptSig *ui.Signal[int]
-
 	// overflowMenuKey names the one three-dot popover that is open, shared by
 	// every moreMenuButton so two menus never show at once.
-	overflowMenuKey  *ui.Signal[string]
-	settingsTabState settingsTab
-	settingsTabSig   *ui.Signal[settingsTab]
-	railHidden       *ui.Signal[bool]
-	fileDialogOpen   *ui.Signal[bool]
-	fileDialog       fileDialogState
-	lastFileDir      string
-	newShortcutName  string
-	newShortcutText  string
-
-	settingsRev        uint64
-	universeCacheKey   universeCacheKey
-	universeCache      []models.UniverseEntry
-	universeCacheValid bool
-
-	universeSelected    string
-	universeSelectedSig *ui.Signal[string]
-	// universeRev wakes the universe index and editor after entry mutations.
-	universeRev        *ui.Signal[uint64]
-	universeCreateOpen *ui.Signal[bool]
-	skillsSelected     string
-	skillsSelectedSig  *ui.Signal[string]
-
-	// openRun counts project opens. A load runs its store reads on a goroutine, and
-	// its result is dropped when another open started in between.
-	openRun int
-	// openingProjectID names the book whose store reads are in flight, so the
-	// per-frame route guard does not restart the same open on every frame.
-	openingProjectID string
-	// pendingRoute is pushed once the book that was asked for is installed, so the
-	// writer never appears before its session exists; pendingRouteSwitch says the
-	// request replaces the book already open rather than opening the first one.
-	pendingRoute       string
-	pendingRouteSwitch bool
+	overflowMenuKey *ui.Signal[string]
+	railHidden      *ui.Signal[bool]
 
 	diagnostics      *diagnostics.Recorder
 	update           updateUIState
@@ -172,13 +127,13 @@ func New(st *store.Store) *App {
 		rev:                  ui.NewSignal[uint64](0),
 		providerRev:          ui.NewSignal[uint64](0),
 		composerPillRev:      ui.NewSignal[uint64](0),
-		appearancePreviewRev: ui.NewSignal[uint64](0),
-		windowBarRev:         ui.NewSignal[uint64](0),
 		sidebarRev:           ui.NewSignal[uint64](0),
-		toastRev:             ui.NewSignal[uint64](0),
 		dialogRev:            ui.NewSignal[uint64](0),
+		appearancePreviewRev: ui.NewSignal[uint64](0),
 		themeMode:            ui.NewSignal(models.ThemeSystem),
 		themeFamily:          ui.NewSignal(design.ThemeEditorial),
+		universeCreateOpen:   ui.NewSignal(false),
+		fileDialogOpen:       ui.NewSignal(false),
 		bodyMenuOpen:         ui.NewSignal(false),
 		overflowMenuKey:      ui.NewSignal(""),
 		writerMaterialsOpen:  ui.NewSignal(false),
@@ -186,25 +141,18 @@ func New(st *store.Store) *App {
 		chatStatsOpen:        ui.NewSignal(false),
 		modelMenuOpen:        ui.NewSignal(false),
 		rewriteOpen:          ui.NewSignal(false),
-		universeCreateOpen:   ui.NewSignal(false),
 		paletteOpen:          ui.NewSignal(false),
-		paletteQuerySig:      ui.NewSignal(""),
-		paletteIndexSig:      ui.NewSignal(0),
-		fileDialogOpen:       ui.NewSignal(false),
 		confirmOpen:          ui.NewSignal(false),
 		sharedSourceOpen:     ui.NewSignal(false),
 		bookInfoOpen:         ui.NewSignal(false),
 		railHidden:           ui.NewSignal(false),
-		librarySearchSig:     ui.NewSignal(""),
 		shelfScroll:          ui.NewScrollState(),
 		lastRoutePath:        router.Path(),
 		lifeCtx:              lifeCtx,
 		lifeCancel:           lifeCancel,
 		apiKeys:              map[string]string{},
 		coverCache:           map[string]coverCacheEntry{},
-		tagDrafts:            map[string]tagDraft{},
 		rangeDrafts:          map[string]rangeDraft{},
-		worldSection:         worldSections[0],
 		worldGroupOpen:       ui.NewSignal(false),
 		charLibraryOpen:      ui.NewSignal(false),
 		worldIndexRev:        ui.NewSignal[uint64](0),
@@ -214,6 +162,9 @@ func New(st *store.Store) *App {
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
 	// pendingMove explicitly and keep their chosen policy.
 	router.BeforeNavigate = func(ev ui.NavigationEvent) bool {
+		if tab := settingsTabForPath(ev.To, a.settingsTabSignal().Peek()); tab != a.settingsTabSignal().Peek() {
+			a.applySettingsTab(tab)
+		}
 		if a.pendingMoveExplicit {
 			return true
 		}
@@ -365,12 +316,18 @@ func (a *App) watchReactiveState() {
 }
 
 func (a *App) syncSelectionState(path string) {
-	a.applySettingsTab(settingsTabForPath(path, a.settingsTabState))
-	if !validWorldSection(a.worldSection) {
-		a.worldSection = worldSections[0]
+	a.applySettingsTab(settingsTabForPath(path, a.settingsTabSignal().Peek()))
+	if !validWorldSection(a.worldSectionSignal().Peek()) {
+		a.setWorldSection(worldSections[0])
 	}
 	a.ensureSkillSelection()
-	if a.corpusLibrary >= 0 && a.corpusLibrary < len(a.settings.CorpusLibraries) {
+	if len(a.settings.CorpusLibraries) == 0 {
+		a.corpusLibrary = 0
+	} else {
+		if a.corpusLibrary < 0 || a.corpusLibrary >= len(a.settings.CorpusLibraries) {
+			a.corpusLibrary = 0
+		}
+		a.setCorpusLibraryName(a.settings.CorpusLibraries[a.corpusLibrary].Name)
 		a.ensureCorpusSelection(&a.settings.CorpusLibraries[a.corpusLibrary])
 	}
 	if a.selectedUniverseEntry() == nil {
@@ -379,25 +336,6 @@ func (a *App) syncSelectionState(path string) {
 			selected = entries[0].ID
 		}
 		a.setUniverseSelected(selected)
-	}
-	a.syncSelectionSignals()
-}
-
-func (a *App) syncSelectionSignals() {
-	if a.settingsTabSig != nil && a.settingsTabSig.Peek() != a.settingsTabState {
-		a.settingsTabSig.Set(a.settingsTabState)
-	}
-	if a.worldSectionSig != nil && a.worldSectionSig.Peek() != a.worldSection {
-		a.worldSectionSig.Set(a.worldSection)
-	}
-	if a.skillsSelectedSig != nil && a.skillsSelectedSig.Peek() != a.skillsSelected {
-		a.skillsSelectedSig.Set(a.skillsSelected)
-	}
-	if a.universeSelectedSig != nil && a.universeSelectedSig.Peek() != a.universeSelected {
-		a.universeSelectedSig.Set(a.universeSelected)
-	}
-	if a.corpusSelectedSig != nil && a.corpusSelectedSig.Peek() != a.corpusSelected {
-		a.corpusSelectedSig.Set(a.corpusSelected)
 	}
 }
 
@@ -416,18 +354,6 @@ func (a *App) bumpProviderRev() {
 	})
 }
 
-// invalidateWindowBar wakes only the app-drawn window bar.
-func (a *App) invalidateWindowBar() {
-	if a.closed.Load() {
-		return
-	}
-	a.Update(func() {
-		if rev := a.windowBarRev; rev != nil {
-			rev.Set(rev.Peek() + 1)
-		}
-	})
-}
-
 // invalidateSidebar wakes only the workspace rail beside the page.
 func (a *App) invalidateSidebar() {
 	if a.closed.Load() {
@@ -435,33 +361,6 @@ func (a *App) invalidateSidebar() {
 	}
 	a.Update(func() {
 		if rev := a.sidebarRev; rev != nil {
-			rev.Set(rev.Peek() + 1)
-		}
-	})
-}
-
-// invalidateChrome wakes the window bar and sidebar after shell state changes.
-func (a *App) invalidateChrome() {
-	if a.closed.Load() {
-		return
-	}
-	a.Update(func() {
-		if rev := a.windowBarRev; rev != nil {
-			rev.Set(rev.Peek() + 1)
-		}
-		if rev := a.sidebarRev; rev != nil {
-			rev.Set(rev.Peek() + 1)
-		}
-	})
-}
-
-// invalidateToasts wakes only the toast stack.
-func (a *App) invalidateToasts() {
-	if a.closed.Load() {
-		return
-	}
-	a.Update(func() {
-		if rev := a.toastRev; rev != nil {
 			rev.Set(rev.Peek() + 1)
 		}
 	})
@@ -498,7 +397,6 @@ func (a *App) ApplyTheme() {
 // SetIcon sets the mark shown in the app-drawn title bar and the sidebar.
 func (a *App) SetIcon(icon ui.ImageSource) {
 	a.icon = icon
-	a.invalidateWindowBar()
 }
 
 // prepareView runs the one-time per-mount cleanups and installs the theme and
@@ -517,6 +415,7 @@ func (a *App) prepareView(c *ui.Context) {
 	a.applyDesign()
 	c.SetMenuPresentation(ui.PopoverMenus)
 	a.ensureSessionForRoute()
+	a.flushPendingToasts(c)
 	c.Root().Style(style.Dynamic(func() style.Attr {
 		if c.Vibrancy().Get() {
 			return style.Background(style.Transparent)
@@ -539,6 +438,7 @@ type shellLayoutKey struct {
 func (a *App) View() {
 	a.uiCtx = ui.Current()
 	a.prepareView(a.uiCtx)
+	a.toastViewport()
 	a.bindShortcuts()
 	a.watchReactiveState()
 	ui.Column().Style(
@@ -546,11 +446,7 @@ func (a *App) View() {
 		style.Height(style.Fill),
 		style.Dynamic(func() style.Attr { return style.Background(shellBackground()) }),
 	).Children(func() {
-		ui.Dynamic(func() {
-			a.windowBarRev.Get()
-			_ = a.router.Path()
-			a.windowBar()
-		})
+		a.windowBar()
 		ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 			ui.DynamicOn(a.shellLayout, func(layout shellLayoutKey) {
 				switch {
@@ -575,10 +471,6 @@ func (a *App) View() {
 					a.mainContentRegion()
 				}
 			})
-			ui.Dynamic(func() {
-				a.toastRev.Get()
-				a.toastView()
-			})
 		})
 		a.dialogsView()
 	})
@@ -596,8 +488,7 @@ func (a *App) shellLayout() shellLayoutKey {
 
 // mainContentRegion is the routed page's own reactive scope.
 func (a *App) mainContentRegion() {
-	ui.Dynamic(func() {
-		ui.Current().Size().Get()
+	ui.DynamicOn(a.shellLayout, func(shellLayoutKey) {
 		a.mainContent()
 	})
 }
@@ -684,7 +575,7 @@ func (a *App) showWriterPage() {
 		a.switchPage("/library")
 		return
 	}
-	a.switchPage("/write/" + a.session.Project.ID)
+	a.switchPage(routeWrite(a.session.Project.ID))
 }
 
 // showReaderPage routes to the open book's reader, the target of Cmd+2.
@@ -693,7 +584,7 @@ func (a *App) showReaderPage() {
 		a.switchPage("/library")
 		return
 	}
-	a.switchPage("/read/" + a.session.Project.ID)
+	a.switchPage(routeRead(a.session.Project.ID))
 }
 
 // ShowSettings routes to the settings page and loads the selected key once.
@@ -719,7 +610,7 @@ func (a *App) Close() {
 		a.session.stopReaderBackgroundWork()
 		a.session.stopSaveTimer()
 	}
-	a.cancelProjectBackgroundWork()
+	a.cancelProjectWork()
 	a.corpusTask.stop()
 	if a.apiKeyTimer != nil {
 		active := a.apiKeyTimer.Stop()

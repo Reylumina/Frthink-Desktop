@@ -17,12 +17,7 @@ type confirmSpec struct {
 type confirmState struct {
 	confirmOpen    *ui.Signal[bool]
 	confirmSpecSig *ui.Signal[confirmSpec]
-	// confirmTitle, confirmMessage and confirmDestructive mirror the active
-	// spec for callers outside the dialog body.
-	confirmTitle       string
-	confirmMessage     string
-	confirmDestructive bool
-	confirmAccept      func()
+	confirmAccept  func()
 }
 
 func (a *App) confirmSpecSignal() *ui.Signal[confirmSpec] {
@@ -35,9 +30,6 @@ func (a *App) confirmSpecSignal() *ui.Signal[confirmSpec] {
 // askConfirm opens an in-window confirmation instead of the platform message
 // box, so destructive actions keep the app's type and spacing.
 func (a *App) askConfirm(title, message string, destructive bool, accept func()) {
-	a.confirmTitle = title
-	a.confirmMessage = message
-	a.confirmDestructive = destructive
 	a.confirmAccept = accept
 	a.confirmSpecSignal().Set(confirmSpec{
 		title:       title,
@@ -79,4 +71,8 @@ func (a *App) confirmView() {
 			kit.PrimaryButton("确定").OnClick(accept)
 		})
 	})
+}
+
+func (a *App) confirmDelete(message string, accept func()) {
+	a.askConfirm("确认删除", message, true, accept)
 }

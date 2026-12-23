@@ -8,6 +8,12 @@ import (
 	"frthink/internal/design"
 )
 
+type appearanceState struct {
+	appearancePreviewRev *ui.Signal[uint64]
+	themeMode            *ui.Signal[models.AppTheme]
+	themeFamily          *ui.Signal[design.ThemeName]
+}
+
 func (a *App) appearancePreview() {
 	ui.Dynamic(func() {
 		a.appearancePreviewSignal().Get()
@@ -95,12 +101,14 @@ func (a *App) globalSettings() {
 			a.readerFontRow()
 		})
 		ui.Column().Style(style.Gap(Space4)).Children(func() {
-			typographySliders("正文字号", "行间距", "段落间距",
-				&a.settings.BodyFontSize, &a.settings.ReaderLineHeight, &a.settings.ParagraphGap,
-				func() {
+			typographySliders(typographySliderProps{
+				sizeLabel: "正文字号", lineLabel: "行间距", gapLabel: "段落间距",
+				size: &a.settings.BodyFontSize, lineHeight: &a.settings.ReaderLineHeight, gap: &a.settings.ParagraphGap,
+				onChange: func() {
 					a.scheduleSettingsSave()
 					a.bumpAppearancePreview()
-				})
+				},
+			})
 		})
 	})
 }
@@ -170,7 +178,7 @@ func (a *App) fontChoiceRow(title string, target *models.ReaderFontChoice) {
 						a.scheduleSettingsSave()
 						if target == &a.settings.UIFont {
 							a.ApplyTheme()
-							a.invalidateChrome()
+							a.invalidateSidebar()
 						}
 						a.Invalidate()
 						break

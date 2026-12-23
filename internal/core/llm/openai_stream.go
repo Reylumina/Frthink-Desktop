@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -188,14 +189,10 @@ func (s *streamReader) applyWholeMessage(message *completionMessage) {
 	}
 	for _, call := range message.ToolCalls {
 		s.emitted = true
-		args := strings.TrimSpace(call.Function.Arguments)
-		if args == "" {
-			args = "{}"
-		}
 		s.send(Event{Type: EventToolCalls, Calls: []models.LLMToolCall{{
 			ID:           call.ID,
 			FunctionName: call.Function.Name,
-			Arguments:    args,
+			Arguments:    normalizeToolArgs(call.Function.Arguments),
 		}}})
 	}
 }
@@ -313,11 +310,7 @@ func (s *streamReader) emitToolCalls() {
 	if len(s.pending) == 0 {
 		return
 	}
-	indices := make([]int, 0, len(s.pending))
-	for index := range s.pending {
-		indices = append(indices, index)
-	}
-	sort.Ints(indices)
+	indices := slices.Sorted(maps.Keys(s.pending))
 	calls := make([]models.LLMToolCall, 0, len(indices))
 	for _, index := range indices {
 		call := *s.pending[index]
@@ -327,9 +320,7 @@ func (s *streamReader) emitToolCalls() {
 		if strings.TrimSpace(call.FunctionName) == "" {
 			continue
 		}
-		if call.Arguments == "" {
-			call.Arguments = "{}"
-		}
+		call.Arguments = normalizeToolArgs(call.Arguments)
 		calls = append(calls, call)
 	}
 	if len(calls) > 0 {

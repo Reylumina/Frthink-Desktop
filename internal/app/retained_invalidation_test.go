@@ -17,7 +17,7 @@ func TestRetainedNewSkillUpdatesMountedEditor(t *testing.T) {
 		Content: "现有内容",
 		Enabled: true,
 	}}
-	a.skillsSelected = "existing-skill"
+	a.setSkillsSelected("existing-skill")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/materials/skills")
@@ -37,8 +37,8 @@ func TestRetainedNewSkillUpdatesMountedEditor(t *testing.T) {
 		t.Fatalf("skills = %d, want %d", len(a.settings.Skills), before+1)
 	}
 	createdID := a.settings.Skills[before].ID
-	if a.skillsSelected != createdID {
-		t.Fatalf("skillsSelected = %q, want %q", a.skillsSelected, createdID)
+	if selected := a.skillsSelectedSignal().Peek(); selected != createdID {
+		t.Fatalf("skillsSelected = %q, want %q", selected, createdID)
 	}
 	if !tt.HasText("未命名技能") {
 		t.Fatalf("new skill row missing from mounted UI: %q", tt.Texts())
@@ -55,7 +55,7 @@ func TestRetainedDeleteSkillUpdatesMountedPage(t *testing.T) {
 		{ID: "keep-skill", Name: "保留技能", Content: "保留内容", Enabled: true},
 		{ID: "drop-skill", Name: "待删除的写作规范", Content: "待删除内容", Enabled: true},
 	}
-	a.skillsSelected = "drop-skill"
+	a.setSkillsSelected("drop-skill")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/materials/skills")
@@ -86,7 +86,7 @@ func TestRetainedSaveUniverseEntryUpdatesMountedPage(t *testing.T) {
 		Enabled:   true,
 		UpdatedAt: models.Now(),
 	}}
-	a.universeSelected = "universe-edit"
+	a.setUniverseSelected("universe-edit")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/universe")
@@ -130,7 +130,7 @@ func TestRetainedDeleteUniverseEntryUpdatesMountedPage(t *testing.T) {
 			UpdatedAt: models.Now(),
 		},
 	}
-	a.universeSelected = "universe-drop"
+	a.setUniverseSelected("universe-drop")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/universe")

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -180,7 +179,7 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 	if err := a.store.SaveBody(projectID, "原有正文内容", nil); err != nil {
 		t.Fatal(err)
 	}
-	// Close the project so promptBodyConflictResolution takes the offline/store path.
+	// Close the project so confirmBodyConflict takes the offline/store path.
 	a.CloseProject()
 
 	// Corrupt body.meta.json so HasBodyPages is true but LoadBody returns an error.
@@ -194,7 +193,7 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 		LocalText:   "原有正文内容",
 		Remote:      &models.BodyConflictBranch{Version: 2, Text: "远端片段"},
 	}
-	a.promptBodyConflictResolution(projectID, recovery)
+	a.confirmBodyConflict(projectID, recovery)
 	if !a.confirmOpen.Peek() || a.confirmAccept == nil {
 		t.Fatal("expected confirmation dialog to open")
 	}
@@ -214,14 +213,14 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 		t.Fatal("expected corrupt paged body meta not to be overwritten on LoadBody error")
 	}
 
-	// Also verify promptBodyConflictResolution does not clobber an already-open confirm dialog.
+	// Also verify confirmBodyConflict does not clobber an already-open confirm dialog.
 	existingCalled := false
 	a.confirmOpen.Set(true)
-	a.confirmTitle = "已有弹窗"
+	a.confirmSpecSignal().Set(confirmSpec{title: "已有弹窗"})
 	a.confirmAccept = func() { existingCalled = true }
-	a.promptBodyConflictResolution(projectID, recovery)
-	if a.confirmTitle != "已有弹窗" {
-		t.Fatalf("existing confirm dialog was clobbered: %q", a.confirmTitle)
+	a.confirmBodyConflict(projectID, recovery)
+	if got := a.confirmSpecSignal().Peek().title; got != "已有弹窗" {
+		t.Fatalf("existing confirm dialog was clobbered: %q", got)
 	}
 	a.confirmAccept()
 	if !existingCalled {
@@ -239,7 +238,7 @@ func TestWindowShortcutsIgnoredWhenModalOpen(t *testing.T) {
 	tt.Frame()
 
 	a.confirmOpen.Set(true)
-	a.confirmTitle = "确认"
+	a.confirmSpecSignal().Set(confirmSpec{title: "确认"})
 	tt.Frame()
 
 	tt.Key(ui.Cmd, ui.Key2)
@@ -286,7 +285,7 @@ func TestPCCoreDistillDoesNotFallbackOnCancelledAndRetriesTransientPollErrors(t 
 	defer srv.Close()
 
 	client := pccore.NewDistillClient(strings.TrimPrefix(srv.URL, "http://"), "token")
-	patch, err := client.Run(context.Background(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
+	patch, err := client.Run(t.Context(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
 	if err != nil {
 		t.Fatalf("expected transient poll errors to recover, got %v", err)
 	}
@@ -304,7 +303,7 @@ func TestPCCoreDistillDoesNotFallbackOnCancelledAndRetriesTransientPollErrors(t 
 	}))
 	defer cancelSrv.Close()
 	cancelClient := pccore.NewDistillClient(strings.TrimPrefix(cancelSrv.URL, "http://"), "token")
-	_, err = cancelClient.Run(context.Background(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
+	_, err = cancelClient.Run(t.Context(), "正文", &models.DistillationBaseline{SourceID: "b1"}, nil)
 	if !errors.Is(err, pccore.ErrJobCancelled) {
 		t.Fatalf("expected pccore.ErrJobCancelled, got %v", err)
 	}

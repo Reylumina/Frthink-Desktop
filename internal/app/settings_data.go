@@ -106,14 +106,19 @@ func (a *App) trashRetentionRow() {
 				style.MaxLines(1),
 			)
 		})
-		ui.Column().Style(style.Width(140)).Children(func() { settingSelect(&choice, labels) })
+		ui.Column().Style(style.Width(140)).Children(func() {
+			settingSelect(&choice, labels, func() {
+				for _, option := range trashRetentionChoices {
+					if option.label != choice || option.days == a.settings.TrashRetentionDays {
+						continue
+					}
+					a.settings.TrashRetentionDays = option.days
+					a.scheduleSettingsSave()
+					return
+				}
+			})
+		})
 	})
-	for _, option := range trashRetentionChoices {
-		if option.label == choice && option.days != a.settings.TrashRetentionDays {
-			a.settings.TrashRetentionDays = option.days
-			a.scheduleSettingsSave()
-		}
-	}
 }
 
 // archiveProjectRow selects the book a per-book archive acts on. The choice
@@ -144,6 +149,7 @@ func (a *App) archiveProjectRow(projects []models.Project) {
 		labels := make(map[string]string, len(projects))
 		dupIndex := make(map[string]int)
 		hasSelected := false
+		current := a.archiveProjectSignal().Peek()
 		for i, project := range projects {
 			ids = append(ids, project.ID)
 			label := titles[i]
@@ -152,38 +158,35 @@ func (a *App) archiveProjectRow(projects []models.Project) {
 				label = fmt.Sprintf("%s（%d）", label, dupIndex[label])
 			}
 			labels[project.ID] = label
-			if project.ID == a.archiveProjectID {
+			if project.ID == current {
 				hasSelected = true
 			}
 		}
 		if !hasSelected {
 			a.setArchiveProject(projects[0].ID)
 		}
-		selectField(&a.archiveProjectID, ids, func(id string) string { return labels[id] }, 0, ControlHeightComfort, func() {
-			a.setArchiveProject(a.archiveProjectID)
+		selected := a.archiveProjectSignal().Peek()
+		selectField(&selected, ids, func(id string) string { return labels[id] }, 0, ControlHeightComfort, func() {
+			a.setArchiveProject(selected)
 		})
 	})
 }
 
 func (a *App) archiveProjectSignal() *ui.Signal[string] {
-	if a.archiveProjectSig == nil || a.archiveProjectSig.Peek() != a.archiveProjectID {
-		a.archiveProjectSig = ui.NewSignal(a.archiveProjectID)
+	if a.archiveProjectSig == nil {
+		a.archiveProjectSig = ui.NewSignal("")
 	}
 	return a.archiveProjectSig
 }
 
 func (a *App) setArchiveProject(id string) {
-	a.archiveProjectID = id
-	if a.archiveProjectSig == nil {
-		a.archiveProjectSig = ui.NewSignal(id)
-	} else if a.archiveProjectSig.Peek() != id {
-		a.archiveProjectSig.Set(id)
-	}
+	writeSignal(a, a.archiveProjectSignal(), id)
 }
 
 func (a *App) archiveProject(projects []models.Project) (models.Project, bool) {
+	selected := a.archiveProjectSignal().Peek()
 	for _, project := range projects {
-		if project.ID == a.archiveProjectID {
+		if project.ID == selected {
 			return project, true
 		}
 	}

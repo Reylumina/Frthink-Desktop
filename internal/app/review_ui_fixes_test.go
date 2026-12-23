@@ -110,6 +110,30 @@ func TestBooleanControlsShareUnifiedGeometryAndSemantics(t *testing.T) {
 	}
 }
 
+// The settings switch uses the native switch base, so Space toggles it while
+// focused without a pointer.
+func TestSettingSwitchTogglesWithKeyboard(t *testing.T) {
+	on := false
+	changes := 0
+	tt := ui.NewTester(func() {
+		settingSwitch(&on, "键盘开关", func() { changes++ })
+	}, 420, 120)
+	tt.Frame()
+	if err := tt.Focus("键盘开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if !on || changes != 1 {
+		t.Fatalf("Space did not toggle: on=%v changes=%d", on, changes)
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if on || changes != 2 {
+		t.Fatalf("second Space did not toggle back: on=%v changes=%d", on, changes)
+	}
+}
+
 func TestChapterTitleTokensStayOnSharedScale(t *testing.T) {
 	if ChapterTitleSize != 20 {
 		t.Fatalf("ChapterTitleSize = %.1f, want 20", ChapterTitleSize)

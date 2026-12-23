@@ -61,7 +61,7 @@ func TestOpenAIComplete(t *testing.T) {
 	client := NewOpenAI(server.URL, "k", provider, nil)
 	request := NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")})
 	request.Stream = false
-	text, err := client.Complete(context.Background(), request)
+	text, err := client.Complete(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestOpenAIToolCalls(t *testing.T) {
 	client := NewOpenAI(server.URL, "k", provider, nil)
 	request := NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")})
 	request.Stream = false
-	calls, err := client.CompleteToolCall(context.Background(), request)
+	calls, err := client.CompleteToolCall(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestOpenAICompleteRetriesWhenReasoningIsMandatory(t *testing.T) {
 	client := NewOpenAI(server.URL, "k", provider, nil)
 	request := NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")})
 	request.Stream = false
-	text, err := client.Complete(context.Background(), request)
+	text, err := client.Complete(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestOpenAICompleteTurnKeepsCallsWithProse(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewOpenAI(server.URL, "k", models.NewProviderSetting(models.ProviderOpenAICompatible), nil)
-	turn, err := client.CompleteTurn(context.Background(), NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")}))
+	turn, err := client.CompleteTurn(t.Context(), NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,9 +212,8 @@ func TestOpenAICompleteRejectsATruncatedReply(t *testing.T) {
 	request := NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")})
 	request.Stream = false
 	request.FailOnLength = true
-	_, err := client.Complete(context.Background(), request)
-	var apiErr *Error
-	if !errors.As(err, &apiErr) || apiErr.Kind != ErrTruncated {
+	_, err := client.Complete(t.Context(), request)
+	if apiErr, ok := errors.AsType[*Error](err); !ok || apiErr.Kind != ErrTruncated {
 		t.Fatalf("err = %v, want ErrTruncated", err)
 	}
 }
@@ -239,7 +238,7 @@ func TestOpenAICompleteRetriesWithoutTools(t *testing.T) {
 	request := NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")})
 	request.Stream = false
 	request.Tools = []models.LLMToolDefinition{{Name: "grep_manuscript", ParametersJSON: `{"type":"object"}`}}
-	text, err := client.Complete(context.Background(), request)
+	text, err := client.Complete(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,9 +256,8 @@ func TestOpenAICompleteRejectsATruncatedReplyAndAnEmptyChoice(t *testing.T) {
 	client := NewOpenAI(server.URL, "k", models.NewProviderSetting(models.ProviderOpenAICompatible), nil)
 	request := NewRequest("test-model", []models.LLMMessage{models.UserMessage("hi")})
 	request.Stream = false
-	_, err := client.Complete(context.Background(), request)
-	var apiErr *Error
-	if !errors.As(err, &apiErr) || apiErr.Kind != ErrEmptyResponse {
+	_, err := client.Complete(t.Context(), request)
+	if apiErr, ok := errors.AsType[*Error](err); !ok || apiErr.Kind != ErrEmptyResponse {
 		t.Fatalf("err = %v, want ErrEmptyResponse", err)
 	}
 }
@@ -274,7 +272,7 @@ func TestOpenAIListModelsSortsAndDeduplicates(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewOpenAI(server.URL, "k", models.NewProviderSetting(models.ProviderOpenAICompatible), nil)
-	modelsList, err := client.ListModels(context.Background())
+	modelsList, err := client.ListModels(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

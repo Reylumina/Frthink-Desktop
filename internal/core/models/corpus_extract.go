@@ -53,7 +53,7 @@ func SplitCorpusFragments(text string, maxRunes int) []string {
 	if maxRunes <= 0 {
 		maxRunes = CorpusFragmentMaxRunes
 	}
-	paragraphs := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n")
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	var out []string
 	var buf strings.Builder
 	bufRunes := 0
@@ -64,7 +64,7 @@ func SplitCorpusFragments(text string, maxRunes int) []string {
 		buf.Reset()
 		bufRunes = 0
 	}
-	for _, para := range paragraphs {
+	for para := range strings.SplitSeq(normalized, "\n\n") {
 		para = strings.TrimSpace(para)
 		if para == "" {
 			continue

@@ -100,10 +100,10 @@ func (a *App) selectedChatMessages(s *Session) []string {
 	return ids
 }
 
-// confirmDeleteSelectedMessages asks before removing the marked turns. The body
+// confirmDeleteSelected asks before removing the marked turns. The body
 // says the manuscript is untouched, the way the iOS confirmation does: deleting
 // a conversation turn must never read as deleting prose.
-func (a *App) confirmDeleteSelectedMessages(s *Session) {
+func (a *App) confirmDeleteSelected(s *Session) {
 	ids := a.selectedChatMessages(s)
 	if len(ids) == 0 {
 		return
@@ -277,6 +277,6 @@ func (a *App) chatSelectionDeleteButton(s *Session) {
 		if disabled() {
 			return
 		}
-		a.confirmDeleteSelectedMessages(s)
+		a.confirmDeleteSelected(s)
 	})
 }

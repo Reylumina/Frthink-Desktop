@@ -169,7 +169,7 @@ func (c *Anthropic) requestBody(request Request) ([]byte, error) {
 		}
 	}
 	if len(chat) >= 2 {
-		applyAnthropicHistoryBreakpoint(chat)
+		markHistoryBreakpoint(chat)
 	}
 	forcesTool := applyAnthropicTools(body, request, systemTokens)
 	applyAnthropicThinking(body, request, c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), forcesTool)
@@ -222,7 +222,7 @@ func applyAnthropicThinking(body map[string]any, request Request, providerLevel 
 	body["output_config"] = map[string]any{"effort": string(level)}
 }
 
-func applyAnthropicHistoryBreakpoint(chat []anthropicMessage) {
+func markHistoryBreakpoint(chat []anthropicMessage) {
 	stableIdx := -1
 	for i := len(chat) - 2; i >= 0; i-- {
 		if chat[i].Role == "assistant" && len(chat[i].Content) > 0 {

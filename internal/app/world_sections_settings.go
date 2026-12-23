@@ -82,7 +82,7 @@ func (a *App) worldSettingSourcesCard(s *Session) {
 		Hint:  "挂载外部 .txt / .md，随世界书注入。",
 		Actions: func() {
 			textAction("导入本地资料").OnClick(func() {
-				a.importLocalSourceDocument(s)
+				a.importLocalSource(s)
 			})
 			textAction("导入共享资料").OnClick(func() {
 				a.importSharedSource(s)
@@ -133,7 +133,7 @@ func (a *App) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocu
 				style.FontFeatures("tnum"),
 			)
 			textAction("转为共享").OnClick(func() {
-				a.promoteLocalSourceToShared(s, index)
+				a.promoteLocalSource(s, index)
 				a.Invalidate()
 			})
 			dangerAction("移除").OnClick(func() {

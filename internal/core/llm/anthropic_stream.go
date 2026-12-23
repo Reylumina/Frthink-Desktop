@@ -3,7 +3,8 @@ package llm
 import (
 	"context"
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -180,20 +181,11 @@ func (s *anthropicStreamReader) collectToolCalls() {
 	if len(s.pending) == 0 {
 		return
 	}
-	keys := make([]int, 0, len(s.pending))
-	for index := range s.pending {
-		keys = append(keys, index)
-	}
-	sort.Ints(keys)
-	for _, index := range keys {
+	for _, index := range slices.Sorted(maps.Keys(s.pending)) {
 		call := s.pending[index]
 		if call.Name == "" {
 			continue
 		}
-		args := strings.TrimSpace(call.Arguments.String())
-		if args == "" {
-			args = "{}"
-		}
-		s.calls = append(s.calls, models.LLMToolCall{ID: call.ID, FunctionName: call.Name, Arguments: args})
+		s.calls = append(s.calls, models.LLMToolCall{ID: call.ID, FunctionName: call.Name, Arguments: normalizeToolArgs(call.Arguments.String())})
 	}
 }

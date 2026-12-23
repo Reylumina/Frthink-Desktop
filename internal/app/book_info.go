@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/bookinfoview"
 	"frthink/internal/core/models"
-	"frthink/internal/kit"
 )
 
 // bookInfoState holds the book-info editor dialog's draft fields and cover
@@ -205,70 +204,22 @@ func readCoverImageBitmap(path string) (string, ui.ImageSource, int, error) {
 }
 
 func (a *App) bookInfoDialog() {
-	c := ui.Current()
-	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-		ui.Text("书项目信息").Style(style.FontSize(TypeHeadingSize), style.FontWeight(600), style.Grow(1))
-		textAction("关闭").OnClick(func() {
-			a.closeBookInfo()
-		})
-	})
-	ui.Text("书名与简介会显示在书架和工作台。").Style(
-		style.FontSize(TypeCaptionSize),
-		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-	)
-	kit.TextInput(&a.bookTitleDraft).Label("书名").Placeholder("未命名书项目")
-	ui.Text("简介").Style(
-		style.FontSize(TypeCaptionSize),
-		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-	)
-	kit.TextArea(&a.bookSynopsisDraft).Style(style.Height(92)).Placeholder("一句话介绍这本书")
-	ui.Text("封面").Style(
-		style.FontSize(TypeCaptionSize),
-		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-	)
-	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-		if source := a.bookInfoCoverSource(); source != nil {
-			ui.Image(func() ui.ImageSource { return source }).Fit(ui.Cover).Style(
-				style.Width(48),
-				style.Height(64),
-				style.Radius(RadiusMark),
-			)
-		} else {
-			ui.Box().Style(
-				style.Width(48),
-				style.Height(64),
-				style.Radius(RadiusMark),
-				deskStyle(c, func(p palette) style.Attr {
-					return style.Of(
-						style.Background(p.Field),
-						style.BorderWidth(1),
-						style.BorderColor(p.Rule),
-					)
-				}),
-			)
-		}
-		textAction("选择图片…").OnClick(func() {
-			a.pickBookCover()
-		})
-		if a.bookCoverPayload != "" {
-			textAction("移除封面").OnClick(func() {
-				a.bookCoverPayload = ""
-				a.bookCoverDirty = true
-				a.bookCoverLoading = false
-				a.bookCoverLoadSeq++
-				a.invalidateCover("bookinfo:" + a.bookInfoID)
-				a.invalidateDialogs()
-			})
-		}
-	})
-	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-		ui.Spacer().Style(style.Grow(1))
-		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
-			a.closeBookInfo()
-		})
-		primaryButton("保存").OnClick(func() {
-			a.saveBookInfo()
-		})
+	bookinfoview.Render(bookinfoview.Props{
+		TitleDraft:    &a.bookTitleDraft,
+		SynopsisDraft: &a.bookSynopsisDraft,
+		Cover:         a.bookInfoCoverSource(),
+		HasCover:      a.bookCoverPayload != "",
+		OnClose:       a.closeBookInfo,
+		OnPickCover:   a.pickBookCover,
+		OnRemoveCover: func() {
+			a.bookCoverPayload = ""
+			a.bookCoverDirty = true
+			a.bookCoverLoading = false
+			a.bookCoverLoadSeq++
+			a.invalidateCover("bookinfo:" + a.bookInfoID)
+			a.invalidateDialogs()
+		},
+		OnSave: a.saveBookInfo,
 	})
 }
 
@@ -295,15 +246,19 @@ func (a *App) bookInfoCoverSource() ui.ImageSource {
 // closeBookInfo closes the sheet, drops its transient drafts and invalidates
 // the dialog-only cover cache entry.
 func (a *App) closeBookInfo() {
-	if a.bookInfoID != "" {
-		a.invalidateCover("bookinfo:" + a.bookInfoID)
+	a.bookInfoState.reset(a)
+}
+
+func (s *bookInfoState) reset(a *App) {
+	if s.bookInfoID != "" {
+		a.invalidateCover("bookinfo:" + s.bookInfoID)
 	}
-	a.bookCoverLoadSeq++
-	writeSignal(a, a.bookInfoOpen, false)
-	a.bookInfoID = ""
-	a.bookTitleDraft = ""
-	a.bookSynopsisDraft = ""
-	a.bookCoverPayload = ""
-	a.bookCoverDirty = false
-	a.bookCoverLoading = false
+	s.bookCoverLoadSeq++
+	writeSignal(a, s.bookInfoOpen, false)
+	s.bookInfoID = ""
+	s.bookTitleDraft = ""
+	s.bookSynopsisDraft = ""
+	s.bookCoverPayload = ""
+	s.bookCoverDirty = false
+	s.bookCoverLoading = false
 }

@@ -38,8 +38,8 @@ func TestComposerShortcutStripInsertsDraft(t *testing.T) {
 		t.Fatalf("click enabled shortcut: %v", err)
 	}
 	tt.Frame()
-	if app.session.Draft != "请润色以下内容" {
-		t.Fatalf("expected Draft to contain shortcut text, got %q", app.session.Draft)
+	if draft := app.session.draftText(); draft != "请润色以下内容" {
+		t.Fatalf("expected Draft to contain shortcut text, got %q", draft)
 	}
 	if err := tt.Click("停用项"); err == nil {
 		t.Fatal("disabled shortcut should not be rendered")

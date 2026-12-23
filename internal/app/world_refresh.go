@@ -30,6 +30,12 @@ type worldChunk struct {
 	byteStart, byteEnd int
 }
 
+type worldRefreshChunkResult struct {
+	added, updated, processed int
+	failure                   error
+	canceled                  bool
+}
+
 // textFrom slices the source by byte offsets, so a planned chunk shares the
 // manuscript's storage instead of copying every chunk up front.
 func (c worldChunk) textFrom(source string) string {
@@ -105,7 +111,7 @@ func (a *App) startWorldRefresh(s *Session) {
 				}
 			})
 		}
-		manuscript, err := manuscriptFromEditorSnapshot(st, projectID, editorSnapshot, window)
+		manuscript, err := snapshotManuscript(st, projectID, editorSnapshot, window)
 		if err != nil {
 			finishEarly("正文读取失败：" + err.Error())
 			return
@@ -138,69 +144,34 @@ func (a *App) startWorldRefresh(s *Session) {
 			finishEarly("当前正文已完成世界刷新。")
 			return
 		}
-		added, updated := 0, 0
-		processed := 0
-		var failure error
-		canceled := false
-		for i, chunk := range chunks {
-			if refreshCtx.Err() != nil {
-				canceled = true
-				break
-			}
-			a.Update(func() {
-				if a.session != s || !a.worldTask.current(run) {
-					return
-				}
-				a.worldRefresh = fmt.Sprintf("正在刷新世界 %d/%d…", i+1, len(chunks))
-				a.Invalidate()
-			})
-			segment := &prompts.Segment{Index: i + 1, Total: len(chunks), Start: chunk.start + 1, End: chunk.end}
-			request.Messages = prompts.WorldRefreshMessages(
-				world.Characters, world.StyleTemplate, chunk.textFrom(manuscript),
-				len(world.Characters) > 0, false, segment, "",
-				worldBuildInstruction,
-			)
-			ctx, cancel := context.WithTimeout(refreshCtx, 180*time.Second)
-			raw, err := client.Complete(ctx, request)
-			cancel()
-			if err != nil {
-				if refreshCtx.Err() != nil {
-					canceled = true
-				} else {
-					failure = fmt.Errorf("世界刷新请求失败：%w", err)
-				}
-				break
-			}
-			payload, parseErr := parseWorldRefresh(raw)
-			if parseErr != nil {
-				failure = fmt.Errorf("世界刷新解析失败：%w", parseErr)
-				break
-			}
-			chunkAdded, chunkUpdated := models.MergeWorldRefresh(&world, payload)
-			added += chunkAdded
-			updated += chunkUpdated
-			processed++
-			segmentIndex := len(world.AnalysisSegments)
-			world.AnalysisSegments = append(world.AnalysisSegments, models.CharacterAnalysisSegment{
-				Index: segmentIndex, StartCodePoint: chunk.start, EndCodePoint: chunk.end,
-			})
-			world.CompletedAnalysisSegments = appendUnique(world.CompletedAnalysisSegments, segmentIndex)
-			world.AnalysisSegmentCount = len(world.AnalysisSegments)
-			world.AnalysisSourceCodePointCount = totalRunes
-			world.AnalysisWorldRefreshComplete = chunk.end >= totalRunes
-			world.RefreshedUpTo = chunk.end
-			world.AnalysisSourceHash = sourceHash
-			now := models.Now()
-			world.LastRefreshedAt = &now
-		}
+		result := runWorldRefreshChunks(worldRefreshJob{
+			ctx:                   refreshCtx,
+			client:                client,
+			request:               &request,
+			world:                 &world,
+			manuscript:            manuscript,
+			chunks:                chunks,
+			totalRunes:            totalRunes,
+			sourceHash:            sourceHash,
+			worldBuildInstruction: worldBuildInstruction,
+			onProgress: func(done, total int) {
+				a.Update(func() {
+					if a.session != s || !a.worldTask.current(run) {
+						return
+					}
+					a.worldRefresh = fmt.Sprintf("正在刷新世界 %d/%d…", done, total)
+					a.Invalidate()
+				})
+			},
+		})
 		a.runOnUI(func() {
 			if a.session != s || !a.worldTask.current(run) {
 				return
 			}
-			if processed > 0 {
+			if result.processed > 0 {
 				nextWorld := world
-				summary := fmt.Sprintf("将从正文提取的设定写入世界书（新增 %d 项、更新 %d 项），是否批准？", added, updated)
-				a.requestAgentApproval("world", summary, func() {
+				summary := fmt.Sprintf("将从正文提取的设定写入世界书（新增 %d 项、更新 %d 项），是否批准？", result.added, result.updated)
+				a.requestAgentApproval(agentApprovalWorld, summary, func() {
 					if a.session != s {
 						return
 					}
@@ -212,24 +183,24 @@ func (a *App) startWorldRefresh(s *Session) {
 			a.worldRefresh = ""
 			a.worldTaskLabel = ""
 			a.Invalidate()
-			if canceled {
+			if result.canceled {
 				a.Toast("已停止刷新")
 				return
 			}
-			if failure != nil {
+			if result.failure != nil {
 				a.recordDiagnostic(models.DiagnosticEvent{
 					Operation: "world_refresh",
 					Stage:     "extract",
 					Result:    "error",
-					Failure:   failure.Error(),
-					Completed: processed,
+					Failure:   result.failure.Error(),
+					Completed: result.processed,
 					Total:     len(chunks),
 					ElapsedMs: time.Since(started).Milliseconds(),
 				})
-				a.Toast(failure.Error())
+				a.Toast(result.failure.Error())
 				return
 			}
-			if processed == 0 {
+			if result.processed == 0 {
 				a.Toast("当前正文已完成世界刷新。")
 				return
 			}
@@ -237,13 +208,81 @@ func (a *App) startWorldRefresh(s *Session) {
 				Operation: "world_refresh",
 				Stage:     "complete",
 				Result:    "ok",
-				Completed: processed,
+				Completed: result.processed,
 				Total:     len(chunks),
 				ElapsedMs: time.Since(started).Milliseconds(),
 			})
-			a.Toast(worldRefreshSummary(added, updated))
+			a.Toast(worldRefreshSummary(result.added, result.updated))
 		})
 	}()
+}
+
+type worldRefreshJob struct {
+	ctx                   context.Context
+	client                llm.Client
+	request               *llm.Request
+	world                 *models.WorldBook
+	manuscript            string
+	chunks                []worldChunk
+	totalRunes            int
+	sourceHash            string
+	worldBuildInstruction string
+	onProgress            func(done, total int)
+}
+
+// runWorldRefreshChunks runs the planned chunks against the provider without
+// touching UI state; progress is reported through onProgress so the caller
+// owns every update and approval step.
+func runWorldRefreshChunks(job worldRefreshJob) worldRefreshChunkResult {
+	var result worldRefreshChunkResult
+	for i, chunk := range job.chunks {
+		if job.ctx.Err() != nil {
+			result.canceled = true
+			break
+		}
+		if job.onProgress != nil {
+			job.onProgress(i+1, len(job.chunks))
+		}
+		segment := &prompts.Segment{Index: i + 1, Total: len(job.chunks), Start: chunk.start + 1, End: chunk.end}
+		job.request.Messages = prompts.WorldRefreshMessages(
+			job.world.Characters, job.world.StyleTemplate, chunk.textFrom(job.manuscript),
+			len(job.world.Characters) > 0, false, segment, "",
+			job.worldBuildInstruction,
+		)
+		chunkCtx, cancel := context.WithTimeout(job.ctx, 180*time.Second)
+		raw, err := job.client.Complete(chunkCtx, *job.request)
+		cancel()
+		if err != nil {
+			if job.ctx.Err() != nil {
+				result.canceled = true
+			} else {
+				result.failure = fmt.Errorf("世界刷新请求失败：%w", err)
+			}
+			break
+		}
+		payload, parseErr := parseWorldRefresh(raw)
+		if parseErr != nil {
+			result.failure = fmt.Errorf("世界刷新解析失败：%w", parseErr)
+			break
+		}
+		chunkAdded, chunkUpdated := models.MergeWorldRefresh(job.world, payload)
+		result.added += chunkAdded
+		result.updated += chunkUpdated
+		result.processed++
+		segmentIndex := len(job.world.AnalysisSegments)
+		job.world.AnalysisSegments = append(job.world.AnalysisSegments, models.CharacterAnalysisSegment{
+			Index: segmentIndex, StartCodePoint: chunk.start, EndCodePoint: chunk.end,
+		})
+		job.world.CompletedAnalysisSegments = appendUnique(job.world.CompletedAnalysisSegments, segmentIndex)
+		job.world.AnalysisSegmentCount = len(job.world.AnalysisSegments)
+		job.world.AnalysisSourceCodePointCount = job.totalRunes
+		job.world.AnalysisWorldRefreshComplete = chunk.end >= job.totalRunes
+		job.world.RefreshedUpTo = chunk.end
+		job.world.AnalysisSourceHash = job.sourceHash
+		now := models.Now()
+		job.world.LastRefreshedAt = &now
+	}
+	return result
 }
 
 func worldRefreshSummary(added, updated int) string {
@@ -279,17 +318,27 @@ func (a *App) cancelWorldRefresh() {
 // not from a fixed character count. The prompt overhead is measured with the
 // current character baseline, so a large world book also shrinks the chunks.
 func (a *App) worldRefreshWindow(model string, characters []models.CharacterCard, styleTemplate, instruction string) (int, int, error) {
-	return worldRefreshWindowFor(a.settings, a.settings.ContextWindowTokens, model, characters, styleTemplate, instruction)
+	return worldRefreshWindowFor(worldRefreshWindowParams{
+		settings:      a.settings,
+		contextWindow: a.settings.ContextWindowTokens,
+		model:         model,
+		characters:    characters,
+		styleTemplate: styleTemplate,
+		instruction:   instruction,
+	})
 }
 
-func worldRefreshWindowFor(
-	budgetSettings models.AppSettings,
-	contextWindow int,
-	model string,
-	characters []models.CharacterCard,
-	styleTemplate, instruction string,
-) (int, int, error) {
-	budget, err := llm.MakeBudget(budgetSettings, model, contextWindow)
+type worldRefreshWindowParams struct {
+	settings      models.AppSettings
+	contextWindow int
+	model         string
+	characters    []models.CharacterCard
+	styleTemplate string
+	instruction   string
+}
+
+func worldRefreshWindowFor(params worldRefreshWindowParams) (int, int, error) {
+	budget, err := llm.MakeBudget(params.settings, params.model, params.contextWindow)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -302,7 +351,7 @@ func worldRefreshWindowFor(
 		return 0, 0, fmt.Errorf("可用输入预算不足")
 	}
 	overhead := llm.EstimateMessages(prompts.WorldRefreshMessages(
-		characters, styleTemplate, "", len(characters) > 0, false, nil, "", instruction,
+		params.characters, params.styleTemplate, "", len(params.characters) > 0, false, nil, "", params.instruction,
 	))
 	chunkTokens := target - overhead
 	if chunkTokens < 512 {

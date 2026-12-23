@@ -117,7 +117,7 @@ func (s *Session) Send(a *App) {
 	if s.Streaming {
 		return
 	}
-	text := strings.TrimSpace(s.Draft)
+	text := strings.TrimSpace(s.draftText())
 	if text == "" {
 		return
 	}
@@ -202,13 +202,23 @@ func (s *Session) startGeneration(
 	providerCopy := *provider
 	apiKey := a.providerAPIKey(provider)
 	streamByDefault := a.settings.StreamByDefault
+	launch := generationLaunch{
+		app:             a,
+		assistantID:     assistantID,
+		model:           model,
+		provider:        providerCopy,
+		apiKey:          apiKey,
+		streamByDefault: streamByDefault,
+		budget:          budget,
+		run:             run,
+	}
 
 	if a.window == nil {
-		assembled := assemblePrompt(s.capturePromptInputs(a, history, budget, false))
+		launch.assembled = assemblePrompt(s.capturePromptInputs(a, history, budget, false))
 		if s.streamRun != run || !s.Streaming {
 			return
 		}
-		s.launchGeneration(a, assistantID, model, providerCopy, apiKey, streamByDefault, budget, run, assembled)
+		s.launchGeneration(launch)
 		return
 	}
 
@@ -219,23 +229,29 @@ func (s *Session) startGeneration(
 			if s.streamRun != run || !s.Streaming {
 				return
 			}
-			s.launchGeneration(a, assistantID, model, providerCopy, apiKey, streamByDefault, budget, run, assembled)
+			launch.assembled = assembled
+			s.launchGeneration(launch)
 		})
 	}()
 }
 
+type generationLaunch struct {
+	app             *App
+	assistantID     string
+	model           string
+	provider        models.ProviderSetting
+	apiKey          string
+	streamByDefault bool
+	budget          llm.Budget
+	run             int
+	assembled       promptAssembly
+}
+
 // launchGeneration installs the assembled prompt on the UI thread and starts
 // the provider request.
-func (s *Session) launchGeneration(
-	a *App,
-	assistantID, model string,
-	provider models.ProviderSetting,
-	apiKey string,
-	streamByDefault bool,
-	budget llm.Budget,
-	run int,
-	assembled promptAssembly,
-) {
+func (s *Session) launchGeneration(launch generationLaunch) {
+	a := launch.app
+	assembled := launch.assembled
 	s.applyPromptAssembly(assembled)
 	if assembled.bodyLoadErr != nil {
 		a.Toast("正文分页读取失败，本次只发送编辑窗口：" + assembled.bodyLoadErr.Error())
@@ -243,33 +259,33 @@ func (s *Session) launchGeneration(
 	snapshot := models.RequestSnapshot{
 		ID:                       models.NewID(),
 		CreatedAt:                models.Now(),
-		ModelID:                  model,
+		ModelID:                  launch.model,
 		SourceIDs:                assembled.sourceIDs,
 		Messages:                 assembled.messages,
 		EstimatedInputTokens:     assembled.estimatedTokens,
 		OmittedHistoryMessages:   assembled.omittedHistory,
-		InputBudgetTokens:        budget.InputBudget,
-		ModelContextWindowTokens: budget.ContextWindow,
-		OutputReserveTokens:      budget.OutputBudget,
+		InputBudgetTokens:        launch.budget.InputBudget,
+		ModelContextWindowTokens: launch.budget.ContextWindow,
+		OutputReserveTokens:      launch.budget.OutputBudget,
 	}
 	s.Payload.RequestSnapshots = append(s.Payload.RequestSnapshots, snapshot)
 	trimRequestSnapshots(&s.Payload)
 	s.scheduleSave(a)
 
-	request := llm.NewRequest(model, assembled.messages)
-	request.Stream = provider.Stream && streamByDefault
-	request.Temperature = provider.Temperature
-	request.MaxTokens = provider.MaxTokens
+	request := llm.NewRequest(launch.model, assembled.messages)
+	request.Stream = launch.provider.Stream && launch.streamByDefault
+	request.Temperature = launch.provider.Temperature
+	request.MaxTokens = launch.provider.MaxTokens
 	if request.MaxTokens <= 0 {
 		request.MaxTokens = 4096
 	}
 	request.SendStreamOptions = true
 
-	client := a.newProviderClient(&provider, apiKey)
+	client := a.newProviderClient(&launch.provider, launch.apiKey)
 
 	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	s.StreamCancel = cancel
-	s.beginGeneration(model)
+	s.beginGeneration(launch.model)
 	if a.agentMode {
 		ag := a.activeAgentProfile()
 		s.AgentTask = models.AgentTaskUI{
@@ -278,7 +294,7 @@ func (s *Session) launchGeneration(
 			Visible:  true,
 			CanPause: true,
 			Phase:    "准备上下文",
-			Summary:  ag.Name + " · " + model,
+			Summary:  ag.Name + " · " + launch.model,
 		}
 		s.recordAgentTaskEvent("running", "准备上下文")
 	}
@@ -288,14 +304,14 @@ func (s *Session) launchGeneration(
 			defer cancel()
 			text, err := client.Complete(ctx, request)
 			a.Update(func() {
-				if s.streamRun != run {
+				if s.streamRun != launch.run {
 					return
 				}
 				if err != nil {
-					s.failStream(a, assistantID, err)
+					s.failStream(a, launch.assistantID, err)
 				} else {
-					s.appendContent(assistantID, text)
-					s.finishStream(a, assistantID, model)
+					s.appendContent(launch.assistantID, text)
+					s.finishStream(a, launch.assistantID, launch.model)
 				}
 				a.Invalidate()
 			})
@@ -303,141 +319,102 @@ func (s *Session) launchGeneration(
 		return
 	}
 
-	batchStream := a.window != nil
 	go func() {
 		defer cancel()
-		stream := client.Stream(ctx, request)
-		if !batchStream {
-			finished := false
-			for event := range stream {
-				switch event.Type {
-				case llm.EventDelta:
-					delta := event.Text
-					a.Update(func() {
-						if s.streamRun != run {
-							return
-						}
-						s.generation.VisibleChunks++
-						phaseChanged := s.applyStreamPart(a, assistantID, streamDeltaContent, delta)
-						s.checkpointDuringGeneration(a)
-						s.bumpStreamRev(a)
-						if phaseChanged {
-							a.Invalidate()
-						}
-					})
-				case llm.EventReasoning:
-					reasoning := event.Text
-					a.Update(func() {
-						if s.streamRun != run {
-							return
-						}
-						s.generation.ReasoningChunks++
-						phaseChanged := s.applyStreamPart(a, assistantID, streamDeltaReasoning, reasoning)
-						s.checkpointDuringGeneration(a)
-						s.bumpReasoningStreamRev(a)
-						if phaseChanged {
-							a.Invalidate()
-						}
-					})
-				case llm.EventFinished:
-					finished = true
-					detail := event.Detail
-					reason := event.Reason
-					a.Update(func() {
-						if s.streamRun != run {
-							return
-						}
-						s.finishGenerationStats(detail)
-						s.finishStream(a, assistantID, model)
-						if truncatedFinish(reason) {
-							a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
-						}
-						a.Invalidate()
-					})
-				case llm.EventError:
-					finished = true
-					streamErr := event.Err
-					a.Update(func() {
-						if s.streamRun != run {
-							return
-						}
-						s.failStream(a, assistantID, streamErr)
-						a.Invalidate()
-					})
-				}
+		events := client.Stream(ctx, request)
+		s.consumeGenerationStream(generationStream{
+			app:         a,
+			assistantID: launch.assistantID,
+			model:       launch.model,
+			run:         launch.run,
+			events:      events,
+			batchMode:   a.window != nil,
+		})
+	}()
+}
+
+type generationStream struct {
+	app         *App
+	assistantID string
+	model       string
+	run         int
+	events      <-chan llm.Event
+	batchMode   bool
+}
+
+// consumeGenerationStream is the one event dispatch for headless and windowed
+// streams. Headless sessions flush immediately; a window coalesces deltas
+// between frame ticks while sharing the same terminal handling.
+func (s *Session) consumeGenerationStream(gen generationStream) {
+	a, assistantID, model, run := gen.app, gen.assistantID, gen.model, gen.run
+	events := gen.events
+	batchMode := gen.batchMode
+	var ticker *time.Ticker
+	var tick <-chan time.Time
+	if batchMode {
+		ticker = time.NewTicker(streamBatchWindow)
+		defer ticker.Stop()
+		tick = ticker.C
+	}
+	batch := streamDeltaBatch{}
+	flush := func(then func()) {
+		if batch.empty() && then == nil {
+			return
+		}
+		pending := batch
+		batch = streamDeltaBatch{}
+		a.Update(func() {
+			if s.streamRun != run {
+				return
 			}
-			if !finished {
-				a.Update(func() {
-					if s.streamRun != run {
-						return
-					}
+			pending.apply(s, a, assistantID)
+			if then != nil {
+				then()
+			}
+		})
+	}
+	for {
+		select {
+		case <-tick:
+			flush(nil)
+		case event, ok := <-events:
+			if !ok {
+				flush(func() {
 					s.finishStream(a, assistantID, model)
 					a.Invalidate()
 				})
-			}
-			return
-		}
-
-		// Coalesce chunks received within one frame window into a single UI
-		// update, flushing on the ticker and immediately before finish, error
-		// or channel close.
-		batch := streamDeltaBatch{}
-		ticker := time.NewTicker(streamBatchWindow)
-		defer ticker.Stop()
-		flush := func(then func()) {
-			if batch.empty() && then == nil {
 				return
 			}
-			pending := batch
-			batch = streamDeltaBatch{}
-			a.Update(func() {
-				if s.streamRun != run {
-					return
+			switch event.Type {
+			case llm.EventDelta:
+				batch.add(streamDeltaContent, event.Text)
+				if !batchMode {
+					flush(nil)
 				}
-				pending.apply(s, a, assistantID)
-				if then != nil {
-					then()
+			case llm.EventReasoning:
+				batch.add(streamDeltaReasoning, event.Text)
+				if !batchMode {
+					flush(nil)
 				}
-			})
-		}
-		for {
-			select {
-			case event, ok := <-stream:
-				if !ok {
-					flush(func() {
-						s.finishStream(a, assistantID, model)
-						a.Invalidate()
-					})
-					return
-				}
-				switch event.Type {
-				case llm.EventDelta:
-					batch.add(streamDeltaContent, event.Text)
-				case llm.EventReasoning:
-					batch.add(streamDeltaReasoning, event.Text)
-				case llm.EventFinished:
-					detail := event.Detail
-					reason := event.Reason
-					flush(func() {
-						s.finishGenerationStats(detail)
-						s.finishStream(a, assistantID, model)
-						if truncatedFinish(reason) {
-							a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
-						}
-						a.Invalidate()
-					})
-					return
-				case llm.EventError:
-					streamErr := event.Err
-					flush(func() {
-						s.failStream(a, assistantID, streamErr)
-						a.Invalidate()
-					})
-					return
-				}
-			case <-ticker.C:
-				flush(nil)
+			case llm.EventFinished:
+				detail, reason := event.Detail, event.Reason
+				flush(func() {
+					s.finishGenerationStats(detail)
+					s.finishStream(a, assistantID, model)
+					if truncatedFinish(reason) {
+						a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
+					}
+					a.Invalidate()
+				})
+				return
+			case llm.EventError:
+				streamErr := event.Err
+				flush(func() {
+					s.failStream(a, assistantID, streamErr)
+					a.Invalidate()
+				})
+				return
 			}
 		}
-	}()
+	}
 }

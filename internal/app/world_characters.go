@@ -12,25 +12,33 @@ import (
 	"frthink/internal/kit"
 )
 
+type worldEntityKind string
+
+const (
+	worldEntityCharacters worldEntityKind = "characters"
+	worldEntityEvents     worldEntityKind = "events"
+	worldEntityWorldbook  worldEntityKind = "worldbook"
+)
+
 type worldEntityPaneSpec struct {
-	kind                                  string
-	title, hint, refreshLabel, searchHint string
-	createPlaceholder, createAction       string
-	createFallback                        string
-	query, draft                          *string
-	querySig                              *ui.Signal[string]
-	selected                              *int
-	selectedSig                           *ui.Signal[int]
-	setSelected                           func(int)
-	count                                 int
-	item                                  func(index int) (id, name, detail string)
-	onCreate                              func(name string)
-	onSelect                              func(index int)
+	kind                            worldEntityKind
+	title, hint, searchHint         string
+	createPlaceholder, createAction string
+	createFallback                  string
+	draft                           *string
+	querySig                        *ui.Signal[string]
+	selectedSig                     *ui.Signal[int]
+	setSelected                     func(int)
+	count                           int
+	item                            func(index int) (id, name, detail string)
+	onCreate                        func(name string)
+	onSelect                        func(index int)
+	extraAction                     func()
 }
 
-func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extraAction func()) {
+func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec) {
 	c := ui.Current()
-	sortByNew := a.worldCharSortByNew && spec.kind == "characters"
+	sortByNew := a.worldCharSortByNew && spec.kind == worldEntityCharacters
 	filterItems := func(queryText string) []int {
 		q := strings.ToLower(strings.TrimSpace(queryText))
 		key := worldIndexCacheKey{
@@ -55,7 +63,7 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extra
 				}
 			}
 		}
-		if spec.kind == "characters" {
+		if spec.kind == worldEntityCharacters {
 			if sortByNew {
 				slices.SortStableFunc(filtered, func(i, j int) int {
 					return s.Payload.World.Characters[j].UpdatedAt.Compare(s.Payload.World.Characters[i].UpdatedAt.Time)
@@ -72,55 +80,66 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec, extra
 		return filtered
 	}
 	sel := ui.NewSelector(spec.selectedSig)
-	a.worldIndexPane(moduleHead{Title: spec.title, Hint: spec.hint, Actions: func() {
-		if extraAction != nil {
-			extraAction()
-		}
-		if spec.refreshLabel != "" && !a.worldTask.active() {
-			textAction(spec.refreshLabel).OnClick(func() {
-				a.startWorldRefresh(s)
+	a.worldIndexPane(worldIndexPaneProps{
+		title:             spec.title,
+		hint:              spec.hint,
+		actions:           spec.extraAction,
+		querySig:          spec.querySig,
+		searchPlaceholder: spec.searchHint,
+		items:             filterItems,
+		key: func(i int) string {
+			id, _, _ := spec.item(i)
+			return id
+		},
+		label: func(i int) string {
+			_, name, _ := spec.item(i)
+			return name
+		},
+		row: func(idx int) {
+			_, name, detail := spec.item(idx)
+			row := worldIndexRow(worldIndexRowProps{
+				ctx:    c,
+				name:   name,
+				detail: preview(detail, 28),
+				selected: func() bool {
+					return sel.Is(idx)
+				},
 			})
-		}
-	}}, spec.query, spec.querySig, spec.searchHint, filterItems, func(i int) string {
-		id, _, _ := spec.item(i)
-		return id
-	}, func(i int) string {
-		_, name, _ := spec.item(i)
-		return name
-	}, func(idx int) {
-		_, name, detail := spec.item(idx)
-		row := worldIndexRow(c, name, preview(detail, 28), func() bool {
-			return sel.Is(idx)
-		})
-		row.OnClick(func() {
-			if spec.setSelected != nil {
-				spec.setSelected(idx)
-			} else if spec.selected != nil {
-				*spec.selected = idx
-			}
-			if spec.onSelect != nil {
-				spec.onSelect(idx)
-			}
-		})
-	}, func() {
-		a.worldCreateRow(spec.draft, spec.createPlaceholder, spec.createAction, spec.createFallback, func(name string) {
-			spec.onCreate(name)
-			s.scheduleSave(a)
-			a.invalidateWorld()
-		})
+			row.OnClick(func() {
+				if spec.setSelected != nil {
+					spec.setSelected(idx)
+				}
+				if spec.onSelect != nil {
+					spec.onSelect(idx)
+				}
+			})
+		},
+		create: func() {
+			a.worldCreateRow(worldCreateRowProps{
+				draft:       spec.draft,
+				placeholder: spec.createPlaceholder,
+				action:      spec.createAction,
+				fallback:    spec.createFallback,
+				onCreate: func(name string) {
+					spec.onCreate(name)
+					s.scheduleSave(a)
+					a.invalidateWorld()
+				},
+			})
+		},
 	})
 }
 
 func (a *App) worldCharQuerySignal() *ui.Signal[string] {
-	if a.worldCharQuerySig == nil || a.worldCharQuerySig.Peek() != a.worldCharQuery {
-		a.worldCharQuerySig = ui.NewSignal(a.worldCharQuery)
+	if a.worldCharQuerySig == nil {
+		a.worldCharQuerySig = ui.NewSignal("")
 	}
 	return a.worldCharQuerySig
 }
 
 func (a *App) worldEventQuerySignal() *ui.Signal[string] {
-	if a.worldEventQuerySig == nil || a.worldEventQuerySig.Peek() != a.worldEventQuery {
-		a.worldEventQuerySig = ui.NewSignal(a.worldEventQuery)
+	if a.worldEventQuerySig == nil {
+		a.worldEventQuerySig = ui.NewSignal("")
 	}
 	return a.worldEventQuerySig
 }
@@ -150,21 +169,21 @@ func (a *App) worldIndexTitle(value func() string) func() string {
 }
 
 func (a *App) worldBookQuerySignal() *ui.Signal[string] {
-	if a.worldBookQuerySig == nil || a.worldBookQuerySig.Peek() != a.worldBookQuery {
-		a.worldBookQuerySig = ui.NewSignal(a.worldBookQuery)
+	if a.worldBookQuerySig == nil {
+		a.worldBookQuerySig = ui.NewSignal("")
 	}
 	return a.worldBookQuerySig
 }
 
-func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
-	h := hashAddString(uint64(fnvOffset64), kind)
+func worldIndexFingerprint(kind worldEntityKind, s *Session, count int) uint64 {
+	h := hashAddString(uint64(fnvOffset64), string(kind))
 	h = hashAddInt(h, count)
 	if s == nil {
 		return h
 	}
 	world := &s.Payload.World
 	switch kind {
-	case "characters":
+	case worldEntityCharacters:
 		for i := range min(count, len(world.Characters)) {
 			card := &world.Characters[i]
 			h = hashAddString(h, card.ID)
@@ -176,14 +195,14 @@ func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
 			}
 			h = hashAddInt(h, int(card.UpdatedAt.UnixNano()))
 		}
-	case "events":
+	case worldEntityEvents:
 		for i := range min(count, len(world.Events)) {
 			ev := &world.Events[i]
 			h = hashAddString(h, ev.ID)
 			h = hashAddString(h, ev.Title)
 			h = hashAddString(h, ev.Scene)
 		}
-	case "worldbook":
+	case worldEntityWorldbook:
 		for i := range min(count, len(world.WorldbookEntries)) {
 			entry := &world.WorldbookEntries[i]
 			h = hashAddString(h, entry.ID)
@@ -201,18 +220,18 @@ func worldIndexFingerprint(kind string, s *Session, count int) uint64 {
 func (a *App) worldCharacters(s *Session) {
 	c := ui.Current()
 	world := &s.Payload.World
-	a.clampIndex(&a.worldCharacter, len(world.Characters))
 	selSig := a.worldCharacterSignal()
+	a.clampSignalIndex(selSig, len(world.Characters))
 	narrow := isNarrow() || a.pageWidth() < 760
 	pane := worldSplitPane(narrow)
 	pane.Children(func() {
 		a.renderWorldEntityIndex(s, worldEntityPaneSpec{
-			kind:  "characters",
+			kind:  worldEntityCharacters,
 			title: "人物卡", hint: "只带上勾选的人物。", searchHint: "搜索姓名或别称",
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
-			query: &a.worldCharQuery, draft: &a.newCharacterName,
-			querySig: a.worldCharQuerySignal(),
-			selected: &a.worldCharacter, selectedSig: selSig, setSelected: a.setWorldCharacter,
+			draft:       &a.newCharacterName,
+			querySig:    a.worldCharQuerySignal(),
+			selectedSig: selSig, setSelected: a.setWorldCharacter,
 			count: len(world.Characters),
 			item: func(i int) (string, string, string) {
 				card := world.Characters[i]
@@ -221,21 +240,22 @@ func (a *App) worldCharacters(s *Session) {
 			onCreate: func(name string) {
 				a.createWorldCharacter(s, name)
 			},
-		}, func() {
-			sortLabel := "按姓名"
-			if a.worldCharSortByNew {
-				sortLabel = "最近更新"
-			}
-			textAction(sortLabel).OnClick(func() {
-				a.worldCharSortByNew = !a.worldCharSortByNew
-				a.invalidateWorld()
-			})
-			textAction("分组").OnClick(func() {
-				writeSignal(a, a.worldGroupOpen, true)
-			})
-			textAction("人物卡库").OnClick(func() {
-				writeSignal(a, a.charLibraryOpen, true)
-			})
+			extraAction: func() {
+				sortLabel := "按姓名"
+				if a.worldCharSortByNew {
+					sortLabel = "最近更新"
+				}
+				textAction(sortLabel).OnClick(func() {
+					a.worldCharSortByNew = !a.worldCharSortByNew
+					a.invalidateWorld()
+				})
+				textAction("分组").OnClick(func() {
+					writeSignal(a, a.worldGroupOpen, true)
+				})
+				textAction("人物卡库").OnClick(func() {
+					writeSignal(a, a.charLibraryOpen, true)
+				})
+			},
 		})
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
 			ui.Dynamic(func() {
@@ -352,16 +372,6 @@ func (a *App) deleteWorldCharacter(s *Session, id string) bool {
 	}
 	a.invalidateWorld()
 	return removed
-}
-
-// removeByID deletes the first element whose id matches target, returning the
-// updated slice and whether an element was removed.
-func removeByID[T any](items []T, target string, idOf func(T) string) ([]T, bool) {
-	i := slices.IndexFunc(items, func(item T) bool { return idOf(item) == target })
-	if i < 0 {
-		return items, false
-	}
-	return slices.Delete(items, i, i+1), true
 }
 
 func (a *App) saveCharacterToLibrary(card models.CharacterCard) {

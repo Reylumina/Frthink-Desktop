@@ -3,7 +3,6 @@ package app
 import (
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -18,25 +17,18 @@ var worldSections = []worldSection{"概览", "世界书", "人物卡", "事件�
 // worldState holds the world book page's section selection, entity drafts,
 // cached filters and background refresh tasks.
 type worldState struct {
-	worldSection       worldSection
 	worldSectionSig    *ui.Signal[worldSection]
-	worldCharacter     int
 	worldCharacterSig  *ui.Signal[int]
-	worldEvent         int
 	worldEventSig      *ui.Signal[int]
-	worldWorldbook     int
 	worldWorldbookSig  *ui.Signal[int]
 	newCharacterName   string
 	newEventTitle      string
 	newWorldbookTitle  string
-	worldCharQuery     string
 	worldCharQuerySig  *ui.Signal[string]
 	worldCharSortByNew bool
 	worldGroupOpen     *ui.Signal[bool]
 	charLibraryOpen    *ui.Signal[bool]
-	worldEventQuery    string
 	worldEventQuerySig *ui.Signal[string]
-	worldBookQuery     string
 	worldBookQuerySig  *ui.Signal[string]
 	worldKeysFor       string
 	worldKeysDraft     string
@@ -54,6 +46,30 @@ type worldState struct {
 	worldTaskLabel        string
 	ingestTask            bgTask
 	worldOverviewExpanded bool
+}
+
+func (s *worldState) reset(a *App) {
+	a.setWorldSection(worldSections[0])
+	a.setWorldCharacter(0)
+	a.setWorldEvent(0)
+	a.setWorldWorldbook(0)
+	s.newCharacterName = ""
+	s.newEventTitle = ""
+	s.newWorldbookTitle = ""
+	writeSignal(a, a.worldCharQuerySignal(), "")
+	s.worldCharSortByNew = false
+	writeSignal(a, s.worldGroupOpen, false)
+	writeSignal(a, s.charLibraryOpen, false)
+	writeSignal(a, a.worldEventQuerySignal(), "")
+	writeSignal(a, a.worldBookQuerySignal(), "")
+	s.worldKeysFor = ""
+	s.worldKeysDraft = ""
+	s.worldFilterKey = worldIndexCacheKey{}
+	s.worldFiltered = nil
+	s.worldFilterValid = false
+	s.worldRefresh = ""
+	s.worldTaskLabel = ""
+	s.worldOverviewExpanded = false
 }
 
 // worldPage edits the book's world book: setting, characters, events,
@@ -104,7 +120,7 @@ func validWorldSection(section worldSection) bool {
 
 func (a *App) worldSectionSignal() *ui.Signal[worldSection] {
 	if a.worldSectionSig == nil {
-		a.worldSectionSig = ui.NewSignal(a.worldSection)
+		a.worldSectionSig = ui.NewSignal(worldSections[0])
 	}
 	return a.worldSectionSig
 }
@@ -135,60 +151,40 @@ func (a *App) setWorldSection(section worldSection) {
 	if !validWorldSection(section) {
 		return
 	}
-	a.worldSection = section
-	if a.worldSectionSig == nil {
-		a.worldSectionSig = ui.NewSignal(section)
-	} else if a.worldSectionSig.Peek() != section {
-		a.worldSectionSig.Set(section)
-	}
+	writeSignal(a, a.worldSectionSignal(), section)
 }
 
 func (a *App) worldCharacterSignal() *ui.Signal[int] {
-	if a.worldCharacterSig == nil || a.worldCharacterSig.Peek() != a.worldCharacter {
-		a.worldCharacterSig = ui.NewSignal(a.worldCharacter)
+	if a.worldCharacterSig == nil {
+		a.worldCharacterSig = ui.NewSignal(0)
 	}
 	return a.worldCharacterSig
 }
 
 func (a *App) setWorldCharacter(index int) {
-	a.worldCharacter = index
-	if a.worldCharacterSig == nil {
-		a.worldCharacterSig = ui.NewSignal(index)
-	} else if a.worldCharacterSig.Peek() != index {
-		a.worldCharacterSig.Set(index)
-	}
+	writeSignal(a, a.worldCharacterSignal(), index)
 }
 
 func (a *App) worldEventSignal() *ui.Signal[int] {
-	if a.worldEventSig == nil || a.worldEventSig.Peek() != a.worldEvent {
-		a.worldEventSig = ui.NewSignal(a.worldEvent)
+	if a.worldEventSig == nil {
+		a.worldEventSig = ui.NewSignal(0)
 	}
 	return a.worldEventSig
 }
 
 func (a *App) setWorldEvent(index int) {
-	a.worldEvent = index
-	if a.worldEventSig == nil {
-		a.worldEventSig = ui.NewSignal(index)
-	} else if a.worldEventSig.Peek() != index {
-		a.worldEventSig.Set(index)
-	}
+	writeSignal(a, a.worldEventSignal(), index)
 }
 
 func (a *App) worldWorldbookSignal() *ui.Signal[int] {
-	if a.worldWorldbookSig == nil || a.worldWorldbookSig.Peek() != a.worldWorldbook {
-		a.worldWorldbookSig = ui.NewSignal(a.worldWorldbook)
+	if a.worldWorldbookSig == nil {
+		a.worldWorldbookSig = ui.NewSignal(0)
 	}
 	return a.worldWorldbookSig
 }
 
 func (a *App) setWorldWorldbook(index int) {
-	a.worldWorldbook = index
-	if a.worldWorldbookSig == nil {
-		a.worldWorldbookSig = ui.NewSignal(index)
-	} else if a.worldWorldbookSig.Peek() != index {
-		a.worldWorldbookSig.Set(index)
-	}
+	writeSignal(a, a.worldWorldbookSignal(), index)
 }
 
 // worldSectionBody renders the section the tabs chose with a keyed spring swap.
@@ -263,7 +259,7 @@ func (a *App) worldHeader(s *Session, narrow bool, id string) {
 			}
 			quietButton("返回创作").OnClick(func() {
 				s.SaveNow(a)
-				a.goBack("/write/" + id)
+				a.goBack(routeWrite(id))
 			})
 			primaryButtonHeight("保存", ControlHeight).Disabled(a.worldTask.active()).OnClick(func() {
 				s.SaveNow(a)
@@ -326,140 +322,20 @@ func (a *App) worldTabs(narrow bool) {
 	})
 }
 
-func (a *App) clampIndex(index *int, length int) {
-	if *index < 0 || *index >= length {
-		*index = 0
+func clampIndex(index, length int) int {
+	if index < 0 || index >= length {
+		return 0
+	}
+	return index
+}
+
+func (a *App) clampSignalIndex(sig *ui.Signal[int], length int) {
+	if index := clampIndex(sig.Peek(), length); index != sig.Peek() {
+		writeSignal(a, sig, index)
 	}
 }
 
 func (a *App) syncWorldKeys(entry models.WorldbookEntry) {
 	a.worldKeysFor = entry.ID
 	a.worldKeysDraft = strings.Join(entry.Keys, "，")
-}
-
-func splitKeys(text string) []string {
-	parts := strings.FieldsFunc(text, func(r rune) bool {
-		return r == ',' || r == '，' || r == ';' || r == '；' || r == '\n'
-	})
-	if parts == nil {
-		return []string{}
-	}
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return slices.DeleteFunc(parts, func(part string) bool { return part == "" })
-}
-
-func preview(text string, limit int) string {
-	if limit < 0 {
-		limit = 0
-	}
-	if !strings.ContainsAny(text, "\r\n") {
-		count := 0
-		for offset := 0; offset < len(text); {
-			if count == limit {
-				return text[:offset] + "…"
-			}
-			_, size := utf8.DecodeRuneInString(text[offset:])
-			if size == 0 {
-				break
-			}
-			offset += size
-			count++
-		}
-		return text
-	}
-	var b strings.Builder
-	b.Grow(min(len(text), limit*3+3))
-	runes := 0
-	truncated := false
-	writePart := func(part string) bool {
-		for offset := 0; offset < len(part); {
-			if runes >= limit {
-				truncated = true
-				return false
-			}
-			r, size := utf8.DecodeRuneInString(part[offset:])
-			if size == 0 {
-				break
-			}
-			b.WriteRune(r)
-			offset += size
-			runes++
-		}
-		return true
-	}
-	first := true
-	start := 0
-	for i := 0; i <= len(text); i++ {
-		if i < len(text) && text[i] != '\r' && text[i] != '\n' {
-			continue
-		}
-		part := strings.TrimSpace(text[start:i])
-		start = i + 1
-		if part == "" {
-			continue
-		}
-		if !first && !writePart("；") {
-			break
-		}
-		first = false
-		if !writePart(part) {
-			break
-		}
-	}
-	if truncated {
-		b.WriteString("…")
-	}
-	return b.String()
-}
-
-func (a *App) indexWidth() float32 {
-	if isNarrow() {
-		return 160
-	}
-	return 270
-}
-
-// detailWidth is the room the detail pane gets beside the index. It is measured
-// from the content band the world page draws in, not from the window: the band is
-// capped, so a wider window must not widen the fields past it.
-func (a *App) detailWidth() float32 {
-	value := a.contentWidth() - a.indexWidth() - Space5
-	if value < 220 {
-		value = 220
-	}
-	if value > 820 {
-		value = 820
-	}
-	return value
-}
-
-func (a *App) contentWidth() float32 {
-	value := a.pageWidth() - 48
-	if value > 1120 {
-		value = 1120
-	}
-	if value < 240 {
-		value = 240
-	}
-	return value
-}
-
-// pageWidth is the room a routed page gets beside the rail. The rail has one
-// fixed width; with it hidden the page owns the whole window.
-func (a *App) pageWidth() float32 {
-	c := ui.Current()
-	width := c.Size().Peek().Width
-	if isNarrow() {
-		return width - SidebarWidthNarrow
-	}
-	if a.railHidden.Peek() {
-		return width
-	}
-	return width - SidebarWidthWide
-}
-
-func (a *App) confirmDelete(message string, accept func()) {
-	a.askConfirm("确认删除", message, true, accept)
 }

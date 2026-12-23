@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +34,7 @@ func collect(t *testing.T, client Client, request Request) (string, string, int)
 	var text, reasoning strings.Builder
 	usage := 0
 	finished := false
-	for event := range client.Stream(context.Background(), request) {
+	for event := range client.Stream(t.Context(), request) {
 		switch event.Type {
 		case EventDelta:
 			text.WriteString(event.Text)
@@ -93,7 +92,7 @@ func TestAnthropicComplete(t *testing.T) {
 	defer server.Close()
 	provider := models.NewProviderSetting(models.ProviderAnthropic)
 	client := NewAnthropic(server.URL, "k", provider, nil)
-	text, err := client.Complete(context.Background(), NewRequest("claude-test", []models.LLMMessage{models.UserMessage("hi")}))
+	text, err := client.Complete(t.Context(), NewRequest("claude-test", []models.LLMMessage{models.UserMessage("hi")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +133,7 @@ func TestTurnClientsReturnTextWithCalls(t *testing.T) {
 	}))
 	defer anthropicServer.Close()
 	anthropic := NewAnthropic(anthropicServer.URL, "k", models.NewProviderSetting(models.ProviderAnthropic), nil)
-	turn, err := anthropic.CompleteTurn(context.Background(), NewRequest("claude-test", []models.LLMMessage{models.UserMessage("hi")}))
+	turn, err := anthropic.CompleteTurn(t.Context(), NewRequest("claude-test", []models.LLMMessage{models.UserMessage("hi")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +147,7 @@ func TestTurnClientsReturnTextWithCalls(t *testing.T) {
 	}))
 	defer geminiServer.Close()
 	gemini := NewGemini(geminiServer.URL, "k", models.NewProviderSetting(models.ProviderGemini), nil)
-	turn, err = gemini.CompleteTurn(context.Background(), NewRequest("gemini-test", []models.LLMMessage{models.UserMessage("hi")}))
+	turn, err = gemini.CompleteTurn(t.Context(), NewRequest("gemini-test", []models.LLMMessage{models.UserMessage("hi")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +164,7 @@ func TestGeminiComplete(t *testing.T) {
 	defer server.Close()
 	provider := models.NewProviderSetting(models.ProviderGemini)
 	client := NewGemini(server.URL, "k", provider, nil)
-	text, err := client.Complete(context.Background(), NewRequest("gemini-test", []models.LLMMessage{models.UserMessage("hi")}))
+	text, err := client.Complete(t.Context(), NewRequest("gemini-test", []models.LLMMessage{models.UserMessage("hi")}))
 	if err != nil {
 		t.Fatal(err)
 	}

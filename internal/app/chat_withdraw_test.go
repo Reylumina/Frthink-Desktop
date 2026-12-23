@@ -16,7 +16,7 @@ func TestTheComposerDraftSurvivesClosingTheBook(t *testing.T) {
 	a.NewProject("草稿的书")
 	project := a.session.Project
 	draft := "让沈默说出他真正在找的东西。"
-	a.session.Draft = draft
+	a.session.setDraft(draft)
 	a.session.Sync(a)
 	a.SaveSession()
 	a.CloseProject()
@@ -33,8 +33,8 @@ func TestTheComposerDraftSurvivesClosingTheBook(t *testing.T) {
 	if a.session == nil {
 		t.Fatalf("the book did not open: %q", a.lastError)
 	}
-	if a.session.Draft != draft {
-		t.Fatalf("the composer came back as %q", a.session.Draft)
+	if got := a.session.draftText(); got != draft {
+		t.Fatalf("the composer came back as %q", got)
 	}
 }
 
@@ -43,9 +43,9 @@ func TestSendingClearsTheStoredDraft(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("发出去的书")
 	project := a.session.Project
-	a.session.Draft = "先写一句"
+	a.session.setDraft("先写一句")
 	a.session.Sync(a)
-	a.session.Draft = ""
+	a.session.setDraft("")
 	a.session.Sync(a)
 	a.SaveSession()
 
@@ -70,15 +70,15 @@ func TestWithdrawingAUserMessageRefillsTheComposer(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, "再让某人开口"),
 		models.NewChatMessage(models.RoleAssistant, "某人说：灯该换了。"),
 	}
-	s.Draft = "我本来写了一半的话"
+	s.setDraft("我本来写了一半的话")
 	s.Sync(a)
 
 	a.withdrawMessage(s, s.Payload.Messages[0].ID)
 	if len(s.Payload.Messages) != 0 {
 		t.Fatalf("the withdrawal left %d messages", len(s.Payload.Messages))
 	}
-	if s.Draft != "先让雨停下来" {
-		t.Fatalf("the composer holds %q", s.Draft)
+	if got := s.draftText(); got != "先让雨停下来" {
+		t.Fatalf("the composer holds %q", got)
 	}
 
 	a.undoWithdraw(s)
@@ -88,8 +88,8 @@ func TestWithdrawingAUserMessageRefillsTheComposer(t *testing.T) {
 	if s.Payload.Messages[0].Content() != "先让雨停下来" || s.Payload.Messages[3].Content() != "某人说：灯该换了。" {
 		t.Fatalf("the messages came back as %+v", s.Payload.Messages)
 	}
-	if s.Draft != "我本来写了一半的话" {
-		t.Fatalf("the composer came back as %q", s.Draft)
+	if got := s.draftText(); got != "我本来写了一半的话" {
+		t.Fatalf("the composer came back as %q", got)
 	}
 }
 

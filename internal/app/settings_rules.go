@@ -33,6 +33,21 @@ type rulesState struct {
 	rulesCacheRun      int
 }
 
+func (s *rulesState) reset() {
+	s.rulesCacheLoaded = false
+	s.rulesCacheFailed = false
+	s.rulesCacheFailedID = ""
+	s.rulesCacheLoading = false
+	s.rulesCacheRun++
+	s.rulesCacheID = ""
+	s.rulesCacheWorld = models.WorldBook{}
+	s.rulesLoadedFor = ""
+	s.rulesProjectID = ""
+	s.rulesEditing = false
+	s.rulesDraft = ""
+	s.rulesNotice = ""
+}
+
 func (a *App) rulesRevSignal() *ui.Signal[uint64] {
 	if a.rulesRev == nil {
 		a.rulesRev = ui.NewSignal[uint64](0)
@@ -320,7 +335,7 @@ func (a *App) releaseRulesCache() {
 }
 
 func (a *App) settleRulesCache() {
-	if a.router == nil || strings.HasPrefix(a.router.Path(), "/materials/rules") {
+	if a.router == nil || strings.HasPrefix(ui.Untrack(a.router.Path), "/materials/rules") {
 		return
 	}
 	if a.rulesCacheLoaded || a.rulesCacheFailed || a.rulesCacheLoading || a.rulesCacheID != "" {

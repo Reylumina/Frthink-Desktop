@@ -23,3 +23,38 @@ func TestAppTitleBarUsesCenteredCustomControls(t *testing.T) {
 		}
 	}
 }
+
+// The title bar subtitle follows the route through its subtitle function, so
+// navigating updates the crumb without rebuilding the view.
+func TestTitleBarSubtitleFollowsTheRoute(t *testing.T) {
+	a := newTestApp(t)
+	builds := 0
+	tt := ui.NewTester(func() {
+		builds++
+		a.View()
+	}, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	titleBarHas := func(text string) bool {
+		for _, info := range tt.AccessAll() {
+			if info.Name == text && info.Bounds.Y < kit.WindowTitleBarHeight {
+				return true
+			}
+		}
+		return false
+	}
+	if !titleBarHas("书架") {
+		t.Fatalf("initial title bar subtitle missing: %q", tt.Texts())
+	}
+
+	a.router.Replace("/settings")
+	settlePage(tt)
+	if !titleBarHas("设置") {
+		t.Fatalf("title bar subtitle did not follow the route: %q", tt.Texts())
+	}
+	if builds != 1 {
+		t.Fatalf("route change rebuilt the view %d times", builds)
+	}
+	assertReactiveClean(t, tt)
+}

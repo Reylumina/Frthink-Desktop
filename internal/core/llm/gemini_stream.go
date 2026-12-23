@@ -97,14 +97,10 @@ func (s *geminiStreamReader) applyCandidate(candidate geminiCandidate) {
 
 func (s *geminiStreamReader) applyPart(part geminiPart) {
 	if part.FunctionCall != nil {
-		args := strings.TrimSpace(string(part.FunctionCall.Args))
-		if args == "" || args == "null" {
-			args = "{}"
-		}
 		s.calls = append(s.calls, models.LLMToolCall{
 			ID:           models.NewID(),
 			FunctionName: part.FunctionCall.Name,
-			Arguments:    args,
+			Arguments:    normalizeToolArgs(string(part.FunctionCall.Args)),
 		})
 		s.emitted = true
 	}

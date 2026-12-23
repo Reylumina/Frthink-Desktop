@@ -105,12 +105,20 @@ func (a *App) worldAreaCard(s *Session, head moduleHead, value *string, height f
 	})
 }
 
+type worldIndexRowProps struct {
+	ctx      *ui.Context
+	name     string
+	detail   string
+	selected func() bool
+}
+
 // worldIndexRow is one line of a world index: a bold name, one muted summary, and the
 // selected or hovered fill that marks where the detail pane is pointing. It is a button
 // rather than a clickable Column, so the row takes keyboard focus and Enter selects it
 // as the pointer does; inside MyGo's List a plain Row is only a list item and the arrow
 // keys have no selection to move.
-func worldIndexRow(c *ui.Context, name, detail string, selected func() bool) ui.Element {
+func worldIndexRow(props worldIndexRowProps) ui.Element {
+	c, name, detail, selected := props.ctx, props.name, props.detail, props.selected
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
 		style.Padding(Space2, Space3),
@@ -184,44 +192,47 @@ func worldIndexRow(c *ui.Context, name, detail string, selected func() bool) ui.
 	return row
 }
 
+type worldIndexPaneProps struct {
+	title             string
+	hint              string
+	actions           func()
+	querySig          *ui.Signal[string]
+	searchPlaceholder string
+	items             func(string) []int
+	key               func(int) string
+	label             func(int) string
+	row               func(int)
+	create            func()
+}
+
 // worldIndexPane is the index column every world page shares: one card, one virtualized
 // list, and the create control pinned under it.
-func (a *App) worldIndexPane(head moduleHead, query *string, querySig *ui.Signal[string], searchPlaceholder string, items func(string) []int, key func(int) string, label func(int) string, row func(i int), create func()) {
-	// The actions move to their own row under the hint: beside the title they
-	// squeeze it into a vertical stack of single characters.
-	actions := head.Actions
-	head.Actions = nil
-	pane := modulePane(head, func() {
-		if actions != nil {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(actions)
+func (a *App) worldIndexPane(props worldIndexPaneProps) {
+	pane := modulePane(moduleHead{Title: props.title, Hint: props.hint}, func() {
+		// Actions sit on their own row under the hint: beside the title they
+		// squeeze it into a vertical stack of single characters.
+		if props.actions != nil {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(props.actions)
 		}
-		if querySig != nil {
-			kit.SearchField(querySig, searchPlaceholder).Style(style.Width(style.Fill)).OnChange(func() {
-				if query != nil {
-					*query = querySig.Peek()
-				}
-			})
+		if props.querySig != nil {
+			kit.SearchField(props.querySig, props.searchPlaceholder).Style(style.Width(style.Fill))
 		}
-		create()
+		props.create()
 		divider()
 		list := func(queryText string) {
 			ui.Dynamic(func() {
 				a.worldIndexSignal().Get()
-				ui.List(items(queryText), key, func(item int, _ ui.ListRow) {
-					row(item)
-				}).RowLabel(func(item int) string { return label(item) }).Scrollbars(false).Style(style.Padding(Space1, 0, Space2, 0), style.Grow(1), style.MinHeight(0))
+				ui.List(props.items(queryText), props.key, func(item int, _ ui.ListRow) {
+					props.row(item)
+				}).RowLabel(func(item int) string { return props.label(item) }).Scrollbars(false).Style(style.Padding(Space1, 0, Space2, 0), style.Grow(1), style.MinHeight(0))
 			})
 		}
-		if querySig == nil {
+		if props.querySig == nil {
 			list("")
 			return
 		}
 		ui.Dynamic(func() {
-			queryText := querySig.Get()
-			if query != nil {
-				*query = queryText
-			}
-			list(queryText)
+			list(props.querySig.Get())
 		})
 	})
 	if isNarrow() || a.pageWidth() < 760 {
@@ -231,17 +242,25 @@ func (a *App) worldIndexPane(head moduleHead, query *string, querySig *ui.Signal
 	}
 }
 
+type worldCreateRowProps struct {
+	draft       *string
+	placeholder string
+	action      string
+	fallback    string
+	onCreate    func(name string)
+}
+
 // worldCreateRow ends an index pane with a name input and create button.
-func (a *App) worldCreateRow(draft *string, placeholder, action, fallback string, create func(name string)) {
+func (a *App) worldCreateRow(props worldCreateRowProps) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-		kit.CompactTextInput(draft).Placeholder(placeholder).Style(style.Grow(1))
-		quietButton(action).OnClick(func() {
-			name := strings.TrimSpace(*draft)
+		kit.CompactTextInput(props.draft).Placeholder(props.placeholder).Style(style.Grow(1))
+		quietButton(props.action).OnClick(func() {
+			name := strings.TrimSpace(*props.draft)
 			if name == "" {
-				name = fallback
+				name = props.fallback
 			}
-			create(name)
-			*draft = ""
+			props.onCreate(name)
+			*props.draft = ""
 			a.Invalidate()
 		})
 	})
@@ -272,7 +291,7 @@ func (a *App) worldAreaField(s *Session, label string, value *string, height flo
 	})
 }
 
-func (a *App) importLocalSourceDocument(s *Session) {
+func (a *App) importLocalSource(s *Session) {
 	a.showOpenFile("导入本地参考资料", []string{"txt", "md", "markdown"}, func(path string) {
 		data, err := readFileWithin(path, maxImportTextBytes, "本地资料")
 		if err != nil {

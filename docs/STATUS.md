@@ -5,15 +5,18 @@ Snapshot: 2026-12-23, `v0.5.57` (`main`). Release history lives in
 
 ## Tree and verification
 
-- **Codebase**: 24 Go packages, 229 production files and 166
-  test files with 718 `Test*` functions.
-- **`task quick`**: `gofumpt`, `go vet`, `mygo vet` (0 warnings), `go build`,
-  `golangci-lint` (0 findings), and `go test ./...` all passed.
+- **Codebase**: 30 Go packages, 246 production files and 179
+  test files with 757 `Test*` functions.
+- **`task check`**: `gofumpt`, `go vet`, `mygo vet` (0 warnings), `go build`,
+  `golangci-lint` (0 findings), `go test ./...`, and Linux/amd64 +
+  darwin/arm64 cross builds all passed.
 - **Modularization & reactive hygiene** (`internal/app/reactive_hygiene_test.go`,
   `internal/app/retained_invalidation_test.go`, plus dedicated reactive suites
   for `chat_selection`, `confirm`, `rewrite`, `reader`, `agents_rules`,
-  `corpus`, `universe_shared`, `world`, and standalone subpackages `usagechart`,
-  `promptsview`, `translationview`, `skillsview`, `paletteview`):
+  `corpus`, `universe_shared`, `world`, and standalone subpackages
+  `bookinfoview`, `branchesview`, `corpusview`, `libraryview`, `paletteview`,
+  `promptsview`, `readerview`, `skillsview`, `translationview`, `universeview`,
+  `usagechart`):
   `Untracked()` and `StaticEffects()` empty across shell navigation, theme
   switching, toasts, modals, popovers, overflow menus, sliders, tabs/master-detail
   selections, chat multi-select (`ui.Set[string]`), streaming replies, inline

@@ -13,12 +13,14 @@ Read the relevant MyGo source in the Go module cache
 control or helper. Prefer native MyGo 1.0 primitives (`ui.Signal`,
 `ui.Set`, `ui.NewSelector`, `ui.Show`, `ui.Dynamic`, `ui.DynamicOn`, `ui.List`,
 `ui.GridView`, `ui/editor.Buffer.Snapshot`, `ui.SelectBase`, `ui.ComboboxBase`,
-`ui.PopoverBase`, `ui.DialogBase`, `ui.SearchField`, `kit.SliderSignal`,
-`kit.SelectField`, `kit.MoreMenuButton`, `kit.WorkbenchTopBar`,
-`style.Of`/`style.Hover`/`style.Pressed`, `mygo.Secrets`) and Go 1.27 stdlib
-utilities (`log/slog`, `slices`, `maps`, `strings.SplitSeq`, `sync.Pool`,
-`sync.WaitGroup.Go`, `sync/atomic`, `errors.AsType`, `new(expr)`,
-`for b.Loop()`, `t.Context()`) over hand-rolled implementations.
+`ui.PopoverBase`, `ui.DialogBase`, `ui.ToastViewportBase`, `ui.SwitchBase`,
+`ui.CollapsibleBase`, `ui.SearchField`, `kit.SliderSignal`, `kit.SwitchSignal`,
+`kit.SelectField`, `kit.PopoverIconButton`, `kit.MoreMenuButton`,
+`kit.WorkbenchTopBar`, `style.Of`/`style.Hover`/`style.Pressed`,
+`mygo.Secrets`) and Go 1.27 stdlib utilities (`log/slog`, `slices`, `maps`,
+`cmp`, `strings.SplitSeq`, `sync.Pool`, `sync.WaitGroup.Go`, `sync/atomic`,
+`errors.AsType`, `new(expr)`, `for b.Loop()`, `t.Context()`) over hand-rolled
+implementations.
 
 ## Commands
 
@@ -77,7 +79,7 @@ headless tests remain deterministic.
   through `PlanFullImport` / `EachProject` / `EachSharedSource`
   (`full_stream.go`, `envelope.go`).
 - Remember `Session.Editor` may hold only the trailing 2-page window on paged
-  books: use `Session.FullManuscript(a)` / `manuscriptFromEditorSnapshot` /
+  books: use `Session.FullManuscript(a)` / `snapshotManuscript` /
   `ensurePayloadBodyIn` for whole-book operations, and `Editor.Snapshot()` for
   zero-copy background reads.
 - Local data lives in `os.UserConfigDir()/Frthink` (see
@@ -109,11 +111,12 @@ headless tests remain deterministic.
   domain-owned embedded sub-state struct beside the feature file (on `App` or
   `Session`) rather than adding flat fields to `App` in `internal/app/app.go`.
   Build self-contained views as `Props`-driven subpackages under
-  `internal/app/*` (following `usagechart`, `promptsview`, `translationview`,
-  `skillsview`, `paletteview`) importing only `mygo`, `internal/design`,
-  `internal/kit`, and `internal/core/models` with zero dependency on
-  `package app`. Reuse `coalescedWriter[T]` for single-flight async disk
-  persistence.
+  `internal/app/*` (following `bookinfoview`, `branchesview`, `corpusview`,
+  `libraryview`, `paletteview`, `promptsview`, `readerview`, `skillsview`,
+  `translationview`, `universeview`, `usagechart`) importing only `mygo`,
+  `internal/design`, `internal/kit`, and `internal/core/models` with zero
+  dependency on `package app`. Reuse `coalescedWriter[T]` for single-flight
+  async disk persistence.
 
 ## Documentation language
 

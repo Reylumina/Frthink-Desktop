@@ -75,10 +75,6 @@ var fillAreaStyle = kit.FillAreaStyle
 // shrink below its content so the inner list owns the overflow.
 var fillScrollStyle = kit.FillScrollStyle
 
-// absoluteFillStyle pins a surface to all four edges of its positioned
-// parent, for rounding over a chart or under a gradient veil.
-var absoluteFillStyle = kit.AbsoluteFillStyle
-
 // formRowStyle lays out one row of a settings form: full width, tall enough
 // for a control, with the shared row gap and centered alignment.
 var formRowStyle = kit.FormRowStyle
@@ -87,16 +83,12 @@ var formRowStyle = kit.FormRowStyle
 // tabs carry a 2 px accent bottom border and semibold ink; inactive tabs stay
 // muted and brighten on hover.
 func underlineTab(label string, active bool, fontSize, height, padX float32) ui.Element {
-	return underlineTabWith(label, func() bool { return active }, fontSize, height, padX)
+	return underlineTabReactive(label, func() bool { return active }, fontSize, height, padX)
 }
 
 // underlineTabReactive is underlineTab with a selection owned by a reactive
 // caller, so only the tab whose active state changes updates its appearance.
 func underlineTabReactive(label string, active func() bool, fontSize, height, padX float32) ui.Element {
-	return underlineTabWith(label, active, fontSize, height, padX)
-}
-
-func underlineTabWith(label string, active func() bool, fontSize, height, padX float32) ui.Element {
 	c := ui.Current()
 	attrs := []style.Attr{
 		style.Height(height),
@@ -204,13 +196,6 @@ func errorCallout(message, detail, retryLabel string, onRetry func()) {
 	kit.ErrorCallout(message, detail, retryLabel, onRetry)
 }
 
-// headerIconButton is a 32 DIP ghost control for the page header: a 16 DIP
-// line icon on a quiet surface, with its label as tooltip and accessible name,
-// keeping utility actions from competing with the book title.
-func headerIconButton(glyph *ui.SVG, label string) ui.Element {
-	return kit.HeaderIconButton(glyph, label)
-}
-
 func dangerAction(label string) ui.Element {
 	return kit.DangerAction(label)
 }
@@ -269,84 +254,4 @@ func actionRule() {
 		style.Height(16),
 		style.Background(deskColor(c, func(p design.Palette) style.Color { return p.Rule })),
 	)
-}
-
-// libraryEntry describes one row in a library index. Title and Detail are the
-// two lines; Trailing adds a control at the end, usually the row's switch.
-type libraryEntry struct {
-	Label        string
-	Title        string
-	Detail       string
-	Warning      bool
-	Selected     bool
-	SelectedFunc func() bool
-	Trailing     func()
-}
-
-// libraryRow draws one selectable row of a library index. Selection is a
-// neutral fill instead of an accent edge, so the accent in a library view stays
-// with the primary action. The universe, skill and prompt indexes all use it, so
-// a row looks the same wherever it appears.
-//
-// The row is a plain Row around a label button, not one button wrapping the
-// trailing control: a switch nested inside a button disappears from the
-// accessibility tree and cannot take focus, which left the enable switch on the
-// universe and skill rows reachable only by pointer.
-func libraryRow(entry libraryEntry) ui.Element {
-	c := ui.Current()
-	selected := func() bool { return entry.Selected }
-	if entry.SelectedFunc != nil {
-		selected = entry.SelectedFunc
-	}
-	rowStyle := []style.Attr{
-		style.Width(style.Fill),
-		style.Padding(Space2, Space2),
-		style.Gap(Space2),
-		style.Align(style.Center),
-		style.Radius(RadiusControl),
-		motionHover,
-	}
-	rowStyle = append(rowStyle, style.Dynamic(func() style.Attr {
-		p := design.For(c.Theme())
-		if selected() {
-			return style.Background(p.Selected)
-		}
-		return style.Hover(style.Background(p.Hover))
-	}))
-	outer := ui.Row().Style(rowStyle...)
-	var button ui.Element
-	outer.Children(func() {
-		button = clickableBase().Label(entry.Label).Style(
-			style.Grow(1),
-			style.MinWidth(0),
-			style.Padding(0),
-			style.Align(style.Center),
-			style.Radius(RadiusTight),
-			style.Pressed(style.Scale(0.99)),
-			motionSurface,
-		).AccessSelected(selected)
-		button.Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(Space1)).Children(func() {
-				ui.Text(entry.Title).Style(style.FontSize(TypeUISize), style.FontWeight(600), style.MaxLines(1))
-				if entry.Detail != "" {
-					ui.Text(entry.Detail).Style(
-						style.FontSize(TypeCaptionSize),
-						style.MaxLines(1),
-						style.FontFeatures("tnum"),
-						deskStyle(c, func(p design.Palette) style.Attr {
-							color := p.InkMuted
-							if entry.Warning {
-								color = p.Warning
-							}
-							return style.TextColor(color)
-						}),
-					)
-				}
-			})
-		})
-		if entry.Trailing != nil {
-			entry.Trailing()
-		}
-	})
-	return button
 }

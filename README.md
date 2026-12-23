@@ -10,7 +10,7 @@
 ```mermaid
 flowchart TB
   main["main.go：窗口、菜单、密钥环、PC Core 启动"] --> app["internal/app：主壳、路由和会话协调"]
-  app --> subviews["internal/app/{usagechart,promptsview,translationview,skillsview,paletteview}"]
+  app --> subviews["internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,skillsview,translationview,universeview,usagechart}"]
   app --> updater["internal/updater：GitHub Release 竞速更新引擎"]
   app --> design["internal/design：主题、排版和封面"]
   app --> kit["internal/kit：原生控件、图标、样式、菜单和顶栏"]
@@ -97,10 +97,16 @@ sequenceDiagram
 main.go                      窗口、菜单、密钥环和 PC Core 启动
 cmd/installer/               Windows 安装程序入口
 internal/app/                主壳、路由、会话、内存回收和页面编排
+  bookinfoview/              书项目信息弹窗独立 UI 子包
+  branchesview/              平行分支页独立 UI 子包
+  corpusview/                语料收集库独立 UI 子包
+  libraryview/               书架与回收站独立 UI 子包
   paletteview/               命令面板独立 UI 子包
   promptsview/               提示词回看独立 UI 子包
+  readerview/                阅读器独立 UI 子包
   skillsview/                技能工作台独立 UI 子包
   translationview/           双语翻译工作台独立 UI 子包
+  universeview/              共享宇宙工作台独立 UI 子包
   usagechart/                用量图表独立 UI 子包
 internal/core/               无 UI 依赖核心层
   archive/                   流式 JSON 存档和设置合并

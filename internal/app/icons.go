@@ -13,7 +13,6 @@ import (
 var (
 	iconBook         = kit.IconBook
 	iconBookPages    = kit.IconBookPages
-	iconCoverBook    = kit.IconCoverBook
 	iconBookShelf    = kit.IconBookShelf
 	iconPen          = kit.IconPen
 	iconRead         = kit.IconRead
@@ -41,7 +40,6 @@ var (
 	iconMore         = kit.IconMore
 	iconCopy         = kit.IconCopy
 	iconRefresh      = kit.IconRefresh
-	iconSearch       = kit.IconSearch
 	iconX            = kit.IconX
 	iconThemeSystem  = kit.IconThemeSystem
 	iconThemeLight   = kit.IconThemeLight

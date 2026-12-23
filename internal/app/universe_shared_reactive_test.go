@@ -50,8 +50,8 @@ func TestUniverseMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("universe entries = %d, want 1", len(a.settings.UniverseEntries))
 	}
 	id := a.settings.UniverseEntries[0].ID
-	if a.universeSelected != id {
-		t.Fatalf("universeSelected = %q, want %q", a.universeSelected, id)
+	if selected := a.universeSelectedSignal().Peek(); selected != id {
+		t.Fatalf("universeSelected = %q, want %q", selected, id)
 	}
 	if !tt.HasText("新建资料") || !tt.HasText("未命名资料") {
 		t.Fatalf("mounted universe layout did not appear: %q", tt.Texts())
@@ -123,7 +123,7 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		Enabled:   true,
 		UpdatedAt: models.Now(),
 	}}
-	a.universeSelected = "universe-shared"
+	a.setUniverseSelected("universe-shared")
 	s := a.session
 	s.Payload.SharedSourceIDs = []string{"shared-a"}
 	a.sharedSources = []models.LocalSourceDocument{{

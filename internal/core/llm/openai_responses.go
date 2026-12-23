@@ -135,15 +135,11 @@ func (r Request) ResponsesJSONBody(providerLevel models.ThinkingLevel, offStyle 
 				})
 			}
 			for _, call := range msg.ToolCalls {
-				args := call.Arguments
-				if strings.TrimSpace(args) == "" {
-					args = "{}"
-				}
 				inputItems = append(inputItems, map[string]any{
 					"type":      "function_call",
 					"call_id":   call.ID,
 					"name":      call.FunctionName,
-					"arguments": args,
+					"arguments": normalizeToolArgs(call.Arguments),
 				})
 			}
 			continue

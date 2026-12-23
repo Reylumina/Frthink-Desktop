@@ -177,9 +177,8 @@ func CharacterBlock(card models.CharacterCard) string {
 		body = strings.ReplaceAll(body, customLine, strings.Join(rendered, "\n"))
 	}
 
-	lines := strings.Split(body, "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
+	kept := make([]string, 0, strings.Count(body, "\n")+1)
+	for line := range strings.SplitSeq(body, "\n") {
 		idx := strings.Index(line, "：")
 		if idx < 0 || idx+len("：") < len(line) {
 			kept = append(kept, line)

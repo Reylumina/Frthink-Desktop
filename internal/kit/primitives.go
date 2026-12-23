@@ -13,7 +13,7 @@ func HairlineRule() {
 	ui.Box().Style(
 		s.Width(s.Fill),
 		s.Height(1),
-		paletteStyle(c, ruleSubtleFill),
+		DeskStyle(c, ruleSubtleFill),
 	)
 }
 
@@ -23,7 +23,7 @@ func VerticalRule() {
 	ui.Box().Style(
 		s.Width(1),
 		s.Height(s.Fill),
-		paletteStyle(c, ruleSubtleFill),
+		DeskStyle(c, ruleSubtleFill),
 	)
 }
 
@@ -37,7 +37,7 @@ func KbdChip(key string) {
 	ui.Box().Style(
 		s.Padding(2, 6),
 		s.Radius(design.RadiusMark),
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Of(
 				s.Background(p.Field),
 				bevelAttrs(p),
@@ -48,7 +48,7 @@ func KbdChip(key string) {
 			s.FontSize(design.TypeCaptionSize),
 			s.FontWeight(500),
 			s.FontFeatures("tnum"),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.TextColor(p.InkMuted)
 			}),
 		)
@@ -66,7 +66,7 @@ func StatusPill[V s.ColorValue](label string, color V) {
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		MotionSurface,
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Of(
 				s.Background(p.Field),
 				bevelAttrs(p),
@@ -101,7 +101,7 @@ func EmptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func())
 				s.Radius(design.RadiusPill),
 				s.Align(s.Center),
 				s.Justify(s.Center),
-				paletteStyle(c, func(p design.Palette) s.Attr {
+				DeskStyle(c, func(p design.Palette) s.Attr {
 					return s.Of(
 						s.Background(p.Field),
 						bevelAttrs(p),
@@ -111,7 +111,7 @@ func EmptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func())
 				ui.Icon(glyph).Style(
 					s.Width(16),
 					s.Height(16),
-					paletteStyle(c, func(p design.Palette) s.Attr {
+					DeskStyle(c, func(p design.Palette) s.Attr {
 						return s.TextColor(p.InkMuted)
 					}),
 				)
@@ -123,7 +123,7 @@ func EmptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func())
 			s.FontWeight(600),
 			s.TextAlign(s.Center),
 			s.MaxLines(2),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.TextColor(p.Ink)
 			}),
 		)
@@ -134,7 +134,7 @@ func EmptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func())
 				s.LineHeight(design.TypeCaptionLine),
 				s.TextAlign(s.Center),
 				s.MaxLines(3),
-				paletteStyle(c, func(p design.Palette) s.Attr {
+				DeskStyle(c, func(p design.Palette) s.Attr {
 					return s.TextColor(p.InkMuted)
 				}),
 			)
@@ -156,7 +156,7 @@ func SkeletonBar() ui.Element {
 	return ui.Box().Style(
 		s.Height(10),
 		s.Radius(design.RadiusPill),
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Of(
 				s.Background(p.Field),
 				s.BorderWidth(1),
@@ -175,7 +175,7 @@ func ErrorCallout(message, detail, retryLabel string, onRetry func()) {
 		s.Padding(design.Space2, design.Space3),
 		s.Gap(design.Space1),
 		s.Radius(design.RadiusControl),
-		paletteStyle(c, func(p design.Palette) s.Attr {
+		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Of(
 				s.Background(p.DangerSurface),
 				s.BorderWidth(1),
@@ -187,7 +187,7 @@ func ErrorCallout(message, detail, retryLabel string, onRetry func()) {
 			s.FontSize(design.TypeSmallSize),
 			s.FontWeight(500),
 			s.MaxLines(2),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.TextColor(p.Danger)
 			}),
 		)
@@ -196,7 +196,7 @@ func ErrorCallout(message, detail, retryLabel string, onRetry func()) {
 				s.FontSize(design.TypeCaptionSize),
 				s.LineHeight(design.TypeCaptionLine),
 				s.MaxLines(2),
-				paletteStyle(c, func(p design.Palette) s.Attr {
+				DeskStyle(c, func(p design.Palette) s.Attr {
 					return s.TextColor(p.InkMuted)
 				}),
 			)
@@ -255,16 +255,7 @@ func CardMaterial() ui.Element {
 	c := ui.Current()
 	return ui.Column().Style(
 		s.Radius(design.RadiusSheet),
-		themeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
-			attrs := s.Of(
-				s.Background(p.Sheet),
-				bevelAttrs(p),
-			)
-			if t.Dark {
-				return attrs
-			}
-			return s.Of(attrs, cardShadow(p))
-		}),
+		DeskCardStyle(c),
 	)
 }
 
@@ -281,7 +272,7 @@ func Dialog(open *ui.Signal[bool], body func()) {
 	c := ui.Current()
 	size := c.Size()
 	ui.DialogBase(open, func(back, panel ui.Element) {
-		back.Style(paletteStyle(c, func(p design.Palette) s.Attr {
+		back.Style(DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Background(p.Scrim)
 		}))
 		panel.Style(
@@ -294,7 +285,7 @@ func Dialog(open *ui.Signal[bool], body func()) {
 			s.MaxHeight(func() float32 {
 				return size.Get().Height - design.Space10
 			}),
-			paletteStyle(c, func(p design.Palette) s.Attr {
+			DeskStyle(c, func(p design.Palette) s.Attr {
 				return s.Of(
 					s.Background(p.Sheet),
 					bevelAttrs(p),

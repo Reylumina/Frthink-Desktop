@@ -221,7 +221,7 @@ func TestOpenAICompleteToolCallSkipsForceLiteralWhenOmitOrThinkingRejected(t *te
 	client := NewOpenAI(server.URL, "k", models.NewProviderSetting(models.ProviderDeepSeek), nil)
 	req := NewRequest("deepseek-chat", []models.LLMMessage{models.UserMessage("hi")})
 	req.OmitThinking = true
-	if _, err := client.CompleteToolCall(context.Background(), req); err == nil {
+	if _, err := client.CompleteToolCall(t.Context(), req); err == nil {
 		t.Fatal("expected error")
 	}
 	if calls != 1 {
@@ -248,7 +248,7 @@ func TestAnthropicCompleteTurnRetriesWithoutThinking(t *testing.T) {
 	provider := models.NewProviderSetting(models.ProviderAnthropic)
 	provider.Thinking = new(true)
 	client := NewAnthropic(server.URL, "k", provider, nil)
-	turn, err := client.CompleteTurn(context.Background(), NewRequest("claude", []models.LLMMessage{models.UserMessage("hi")}))
+	turn, err := client.CompleteTurn(t.Context(), NewRequest("claude", []models.LLMMessage{models.UserMessage("hi")}))
 	if err != nil {
 		t.Fatalf("CompleteTurn err = %v", err)
 	}
@@ -325,7 +325,7 @@ func TestOpenAICompleteToolCallRetriesWithoutThinkingOnReasoningOnly(t *testing.
 	req.ToolChoiceName = "create_character_card"
 	req.FailOnLength = true
 
-	calls, err := client.CompleteToolCall(context.Background(), req)
+	calls, err := client.CompleteToolCall(t.Context(), req)
 	if err != nil {
 		t.Fatalf("CompleteToolCall error = %v", err)
 	}
@@ -369,7 +369,7 @@ func TestOpenAICompleteToolCallReportsReasoningOnlyAndLengthErrors(t *testing.T)
 			req := NewRequest("deepseek-flash", []models.LLMMessage{models.UserMessage("hi")})
 			req.Thinking = new(false)
 
-			_, err := client.CompleteToolCall(context.Background(), req)
+			_, err := client.CompleteToolCall(t.Context(), req)
 			apiErr, ok := errors.AsType[*Error](err)
 			if !ok {
 				t.Fatalf("err = %v, want *Error", err)

@@ -85,7 +85,7 @@ func drain(t *testing.T, ch <-chan Progress) []Progress {
 func TestInstallWritesProgramShortcutAndEntry(t *testing.T) {
 	host := newRecorder()
 	opt := testOptions()
-	got := drain(t, Install(context.Background(), opt, host))
+	got := drain(t, Install(t.Context(), opt, host))
 
 	if err := lastError(got); err != nil {
 		t.Fatalf("install failed: %v", err)
@@ -127,7 +127,7 @@ func TestInstallWritesProgramShortcutAndEntry(t *testing.T) {
 }
 
 func TestInstallProgressIsMonotonicAndEndsAtOne(t *testing.T) {
-	got := drain(t, Install(context.Background(), testOptions(), newRecorder()))
+	got := drain(t, Install(t.Context(), testOptions(), newRecorder()))
 	if len(got) == 0 {
 		t.Fatal("no progress reported")
 	}
@@ -150,7 +150,7 @@ func TestInstallRejectsIncomplete(t *testing.T) {
 	host := newRecorder()
 	opt := testOptions()
 	opt.Payload = nil
-	got := drain(t, Install(context.Background(), opt, host))
+	got := drain(t, Install(t.Context(), opt, host))
 
 	if err := lastError(got); err == nil || !strings.Contains(err.Error(), "安装包不完整") {
 		t.Fatalf("err = %v", err)
@@ -163,7 +163,7 @@ func TestInstallRejectsIncomplete(t *testing.T) {
 func TestInstallRejectsRelativeTarget(t *testing.T) {
 	opt := testOptions()
 	opt.TargetDir = "Programs/Frthink"
-	got := drain(t, Install(context.Background(), opt, newRecorder()))
+	got := drain(t, Install(t.Context(), opt, newRecorder()))
 	if err := lastError(got); err == nil || !strings.Contains(err.Error(), "绝对路径") {
 		t.Fatalf("err = %v", err)
 	}
@@ -172,7 +172,7 @@ func TestInstallRejectsRelativeTarget(t *testing.T) {
 func TestInstallStopsAtTheFailingPhase(t *testing.T) {
 	host := newRecorder()
 	host.failOn = "shortcut"
-	got := drain(t, Install(context.Background(), testOptions(), host))
+	got := drain(t, Install(t.Context(), testOptions(), host))
 	err := lastError(got)
 	if err == nil || !strings.Contains(err.Error(), "快捷方式") {
 		t.Fatalf("err = %v", err)
@@ -217,7 +217,7 @@ func TestInstallRejectsShortcutWithoutDirectories(t *testing.T) {
 	opt := testOptions()
 	opt.StartMenuDir = ""
 	opt.DesktopDir = ""
-	got := drain(t, Install(context.Background(), opt, newRecorder()))
+	got := drain(t, Install(t.Context(), opt, newRecorder()))
 	if err := lastError(got); err == nil || !strings.Contains(err.Error(), "快捷方式目录") {
 		t.Fatalf("err = %v", err)
 	}

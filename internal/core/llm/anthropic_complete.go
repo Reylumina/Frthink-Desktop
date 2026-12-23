@@ -2,10 +2,7 @@ package llm
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -21,26 +18,12 @@ func (c *Anthropic) send(ctx context.Context, request Request) (*anthropicRespon
 	if err != nil {
 		return nil, "", err
 	}
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		return nil, "", normalizeError(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := readCompletionBody(resp.Body)
-	if err != nil {
-		return nil, "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, string(data), &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
-	}
-	var decoded anthropicResponse
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return nil, string(data), &Error{Kind: ErrDecoding, Detail: err.Error()}
-	}
-	if decoded.Error != nil {
-		return nil, string(data), &Error{Kind: ErrStream, Detail: decoded.Error.detail()}
-	}
-	return &decoded, string(data), nil
+	return doCompletionJSON(c.httpClient, httpReq, func(decoded *anthropicResponse) error {
+		if decoded.Error == nil {
+			return nil
+		}
+		return &Error{Kind: ErrStream, Detail: decoded.Error.detail()}
+	})
 }
 
 func (c *Anthropic) sendWithThinkingRetry(ctx context.Context, request Request) (*anthropicResponse, string, error) {
@@ -56,20 +39,7 @@ func (c *Anthropic) sendWithThinkingRetry(ctx context.Context, request Request) 
 
 // Complete returns one non-streaming reply with think tags removed.
 func (c *Anthropic) Complete(ctx context.Context, request Request) (string, error) {
-	turn, err := c.CompleteTurn(ctx, request)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(turn.Text) == "" {
-		if all := strings.TrimSpace(turn.Reasoning); all != "" {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
-		}
-		if len(turn.Calls) > 0 {
-			return "", &Error{Kind: ErrEmptyResponse, Detail: "Anthropic 只返回了工具调用，没有正文。"}
-		}
-		return "", &Error{Kind: ErrEmptyResponse, Detail: clip(turn.raw)}
-	}
-	return turn.Text, nil
+	return completeFromTurn(ctx, c, request, "Anthropic 只返回了工具调用，没有正文。", "")
 }
 
 // CompleteTurn returns prose, reasoning and tool calls from one non-streaming reply.
@@ -90,11 +60,7 @@ func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResu
 		case "thinking":
 			reasoning.WriteString(block.Thinking)
 		case "tool_use":
-			args := strings.TrimSpace(string(block.Input))
-			if args == "" || args == "null" {
-				args = "{}"
-			}
-			calls = append(calls, models.LLMToolCall{ID: block.ID, FunctionName: block.Name, Arguments: args})
+			calls = append(calls, models.LLMToolCall{ID: block.ID, FunctionName: block.Name, Arguments: normalizeToolArgs(string(block.Input))})
 		}
 	}
 	if response.Usage != nil && c.onUsage != nil {
@@ -110,50 +76,19 @@ func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResu
 	if splitReasoning != "" {
 		reasoning.WriteString(splitReasoning)
 	}
-	if strings.TrimSpace(prose) == "" && len(calls) == 0 {
-		if all := reasoning.String(); strings.TrimSpace(all) != "" {
-			return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: fmt.Sprintf("仅返回思考内容（%d 字），正文为空。", utf8.RuneCountInString(all))}
-		}
-		return TurnResult{}, &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
-	}
 	return TurnResult{Text: prose, Reasoning: reasoning.String(), Calls: calls, raw: raw}, nil
 }
 
 // CompleteToolCall returns tool_use blocks from one non-streaming reply.
 func (c *Anthropic) CompleteToolCall(ctx context.Context, request Request) ([]models.LLMToolCall, error) {
-	response, raw, err := c.sendWithThinkingRetry(ctx, request)
+	turn, err := c.CompleteTurn(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	if request.FailOnLength && response.StopReason == "max_tokens" {
-		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=max_tokens"}
+	if len(turn.Calls) == 0 {
+		return nil, &Error{Kind: ErrEmptyResponse, Detail: "Anthropic 未返回 tool_use 块：" + clip(turn.raw)}
 	}
-	calls := make([]models.LLMToolCall, 0)
-	for _, block := range response.Content {
-		if block.Type != "tool_use" {
-			continue
-		}
-		args := strings.TrimSpace(string(block.Input))
-		if args == "" || args == "null" {
-			args = "{}"
-		}
-		calls = append(calls, models.LLMToolCall{ID: block.ID, FunctionName: block.Name, Arguments: args})
-	}
-	if c.onUsage != nil {
-		var promptTokens, completionTokens *int
-		if response.Usage != nil {
-			promptTokens = intPtrIfPositive(response.Usage.prompt())
-			completionTokens = intPtrIfPositive(response.Usage.completion())
-		}
-		total := ResolveUsage(promptTokens, completionTokens, nil, request, "", "", calls, true)
-		if total > 0 {
-			c.onUsage(total)
-		}
-	}
-	if len(calls) == 0 {
-		return nil, &Error{Kind: ErrEmptyResponse, Detail: "Anthropic 未返回 tool_use 块：" + clip(raw)}
-	}
-	return calls, nil
+	return turn.Calls, nil
 }
 
 // ListModels reads GET /v1/models.

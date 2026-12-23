@@ -230,6 +230,107 @@ func TestWindowTitleBarFollowsThemeWithoutRebuildingTheView(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
+func TestWindowTitleBarSubtitleFuncUpdatesReactively(t *testing.T) {
+	subtitle := ui.NewSignal("书架")
+	builds := 0
+	tt := ui.NewTester(func() {
+		builds++
+		WindowTitleBar(TitleBarOptions{
+			Mark:         "F",
+			Title:        "Frthink",
+			Subtitle:     "静态",
+			SubtitleFunc: func() string { return subtitle.Get() },
+		})
+	}, 720, WindowTitleBarHeight)
+	tt.Frame()
+	if !tt.HasExactText("书架") || tt.HasExactText("静态") {
+		t.Fatalf("initial subtitle texts = %q", tt.Texts())
+	}
+
+	remakes := len(tt.Remakes())
+	subtitle.Set("设置")
+	tt.Frame()
+	if !tt.HasExactText("设置") || tt.HasExactText("书架") {
+		t.Fatalf("updated subtitle texts = %q", tt.Texts())
+	}
+	if builds != 1 || len(tt.Remakes()) != remakes {
+		t.Fatalf("subtitle change rebuilt %d times, remade %d times", builds, len(tt.Remakes())-remakes)
+	}
+
+	subtitle.Set("")
+	tt.Frame()
+	if tt.HasExactText("·") {
+		t.Fatal("empty subtitle kept its separator")
+	}
+	subtitle.Set("正文")
+	tt.Frame()
+	if !tt.HasExactText("正文") || !tt.HasExactText("·") {
+		t.Fatalf("restored subtitle texts = %q", tt.Texts())
+	}
+	if builds != 1 {
+		t.Fatalf("subtitle changes rebuilt the view %d times", builds)
+	}
+	assertReactiveClean(t, tt)
+}
+
+func TestWindowTitleBarMaximizeStateUpdatesReactively(t *testing.T) {
+	maximized := false
+	builds := 0
+	tt := ui.NewTester(func() {
+		builds++
+		WindowTitleBar(TitleBarOptions{
+			Mark:             "F",
+			Title:            "Frthink",
+			IsMaximized:      func() bool { return maximized },
+			OnToggleMaximize: func() { maximized = !maximized },
+		})
+	}, 720, WindowTitleBarHeight)
+	tt.Frame()
+	before := tt.Image()
+	if _, ok := tt.AccessNamed("最大化"); !ok {
+		t.Fatalf("maximize control missing; texts = %q", tt.Texts())
+	}
+
+	if err := tt.Click("最大化"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	after := tt.Image()
+	if _, ok := tt.AccessNamed("还原"); !ok {
+		t.Fatalf("restore control missing after maximizing; texts = %q", tt.Texts())
+	}
+	if _, ok := tt.AccessNamed("最大化"); ok {
+		t.Fatal("maximize control stayed after maximizing")
+	}
+	if builds != 1 || len(tt.Remakes()) != 0 {
+		t.Fatalf("maximize changed rebuilt %d times, remade %d trees", builds, len(tt.Remakes()))
+	}
+	if diff := differentPixels(before, after); diff == 0 {
+		t.Fatal("maximize glyph did not change to restore")
+	}
+
+	if err := tt.Click("还原"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessNamed("最大化"); !ok {
+		t.Fatalf("maximize control did not return; texts = %q", tt.Texts())
+	}
+	if builds != 1 || len(tt.Remakes()) != 0 {
+		t.Fatalf("restore changed rebuilt %d times, remade %d trees", builds, len(tt.Remakes()))
+	}
+
+	maximized = true
+	tt.Resize(1000, 700)
+	if _, ok := tt.AccessNamed("还原"); !ok {
+		t.Fatalf("window maximize state change did not update the control; texts = %q", tt.Texts())
+	}
+	if builds != 1 || len(tt.Remakes()) != 0 {
+		t.Fatalf("window state change rebuilt %d times, remade %d trees", builds, len(tt.Remakes()))
+	}
+	assertReactiveClean(t, tt)
+}
+
 func absInt(v int) int {
 	if v < 0 {
 		return -v

@@ -43,11 +43,7 @@ func DeskColor(c *ui.Context, pick func(design.Palette) s.Color) func() s.Color 
 // shadow and dark-mode tonal separation as CardMaterial.
 func DeskCardStyle(c *ui.Context) s.Attr {
 	return ThemeStyle(c, func(t *ui.Theme, p design.Palette) s.Attr {
-		attrs := s.Of(
-			s.Background(p.Sheet),
-			s.BorderWidth(1),
-			s.BorderColor(p.Rule),
-		)
+		attrs := s.Of(s.Background(p.Sheet), bevelAttrs(p))
 		if t.Dark {
 			return attrs
 		}
@@ -59,12 +55,10 @@ func DeskCardStyle(c *ui.Context) s.Attr {
 // rim and shared elevation step.
 func DeskFloatingStyle(c *ui.Context, level int) s.Attr {
 	return DeskStyle(c, func(p design.Palette) s.Attr {
-		dy, blur, color := design.Elevation(p, level)
 		return s.Of(
 			s.Background(p.Sheet),
-			s.BorderWidth(1),
-			s.BorderColor(p.Rule),
-			s.Shadow(s.BoxShadow{X: 0, Y: dy, Blur: blur, Color: color}),
+			bevelAttrs(p),
+			overlayShadow(p, level),
 		)
 	})
 }

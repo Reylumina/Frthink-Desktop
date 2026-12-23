@@ -169,7 +169,7 @@ func (a *App) ImportArchive() {
 				a.RefreshProjects()
 				a.showTrash = false
 				a.invalidateSidebar()
-				a.refreshImportedOpenProject(backups)
+				a.reopenImportedProject(backups)
 				if applyErr != nil {
 					a.Error("导入时写入失败：" + applyErr.Error())
 					a.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(backups)-imported))
@@ -190,19 +190,19 @@ func (a *App) applyArchive(backups []frarchive.Backup) (int, error) {
 	a.RefreshProjects()
 	a.showTrash = false
 	a.invalidateSidebar()
-	a.refreshImportedOpenProject(backups)
+	a.reopenImportedProject(backups)
 	return imported, err
 }
 
-func (a *App) refreshImportedOpenProject(backups []frarchive.Backup) {
+func (a *App) reopenImportedProject(backups []frarchive.Backup) {
 	ids := make([]string, 0, len(backups))
 	for _, backup := range backups {
 		ids = append(ids, backup.Project.ID)
 	}
-	a.refreshImportedOpenProjectIDs(ids)
+	a.refreshImportedProjects(ids)
 }
 
-func (a *App) refreshImportedOpenProjectIDs(ids []string) {
+func (a *App) refreshImportedProjects(ids []string) {
 	if a.session == nil || len(ids) == 0 {
 		return
 	}
@@ -224,7 +224,7 @@ func (a *App) refreshImportedOpenProjectIDs(ids []string) {
 	a.session = nil
 	a.refreshCoreRuntime()
 	a.OpenProject(target)
-	if route != "" && route != "/write/"+openID {
+	if route != "" && route != routeWrite(openID) {
 		a.pendingRoute = route
 	}
 }
