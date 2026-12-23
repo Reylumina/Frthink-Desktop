@@ -127,7 +127,7 @@ scripts/                     构建和发布脚本
 环境要求：Go 1.27+、Task、`mygo` CLI、`golangci-lint` 2.x、`gofumpt`、PowerShell 7（`pwsh`）；提交前检查可通过 `lefthook` 启用。
 
 ```sh
-task quick                                          # gofumpt、go vet、mygo vet、go build、golangci-lint、go test
+task quick                                          # gofumpt, go vet, mygo vet, go build, golangci-lint, go test
 task check                                          # quick + Linux / macOS 交叉编译
 pwsh -NoProfile -File scripts/build-installer.ps1   # 构建 Windows 便携版和安装包（dist/windows-amd64/）
 ```

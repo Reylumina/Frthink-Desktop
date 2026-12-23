@@ -1,6 +1,6 @@
 # Status
 
-Snapshot: 2026 年 12 月 23 日, `v0.5.57` (`main`). Release history lives in
+Snapshot: 2026-12-23, `v0.5.57` (`main`). Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification

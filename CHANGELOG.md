@@ -17,7 +17,7 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Fine-Grained MyGo Reactivity & Session Decomposition**: Decomposed `Session` into 4 embedded domain sub-states (`sessionStreamState`, `sessionReaderState`, `sessionTranslationState`, `sessionSaveState`) and unified three duplicated async coalescing writers onto generic `coalescedWriter[T]`; upgraded writer chat multi-select to `ui.Set[string]` and localized `updateRev`, `confirmSpecSig`, `rewriteRev`, `readerBodyRev`/`readerFontRev`, `agentsRev`, `rulesRev`, `corpusRev`, `universeRev`, `sharedSourcesRev`, and `worldRev` (cutting `App.Invalidate()` calls in `internal/app` from 231 to 153 with headless `ui.NewTester` reactive hygiene tests).
 - **Go 1.27 Modernization**: Adopted `sync.WaitGroup.Go`, `for b.Loop()` across all 14 benchmarks, `new(expr)` / generic `clonePtr[T]`, `slices.Delete`/`DeleteFunc`/`IndexFunc`/`ContainsFunc`, `for i := range n`, and `t.Context()` across `internal/core`, `internal/kit`, `internal/updater`, and `internal/app`.
 
-## [0.5.57] 2026 年 12 月 23 日
+## [0.5.57] 2026-12-23
 
 ### Changed
 
@@ -31,7 +31,7 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Search Box Icon Overlap, Duplicate Icon & Live Filtering**: Restored `kit.SearchField` horizontal padding (`Padding(0, 26, 0, 28)`) so MyGo's built-in magnifying glass and clear button no longer overlap placeholder/input text; removed the duplicate search icon in the command palette; wired live reactive filtering across library, sidebar chapter, worldbook, model picker, corpus, and reader search boxes without tearing down the input or interrupting IME composition.
 - **Chat Rail & Folded Reply Tests**: Restored `list.RowLabel` on the writer transcript list and switched `chat_rail` scroll syncing to `ui.OnFrame` + `List.ScrollTo`.
 
-## [0.5.56] 2026 年 12 月 20 日
+## [0.5.56] 2026-12-20
 
 ### Added
 
@@ -55,13 +55,13 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Lifecycle, Concurrency & UI Bugs**: Fixed per-frame autosave timer starvation, zombie autosave timers on project close/switch, PC Core `Stop()` shutdown race and paged body sync, `updater.go` mirror/setup races and temp installer cleanup, `exportCurrentProject` live manuscript mutation, `SaveSharedSources` error suppression, sidebar chapter highlight, shared-source display when local sources are empty, translation source editor theme sync, chapter cache version validation, and per-book UI state leakage across book switches.
 - **Shared Title Bar & Installer Reliability**: Title-bar glyphs draw centered in a 10×10 DIP optical box (1.35 DIP stroke); shortcut folders resolve through Windows Known Folders and launch runs before setup exits.
 
-## [0.5.55] 2026 年 12 月 19 日
+## [0.5.55] 2026-12-19
 
 ### Added
 
 - **Body Split Editor & Paged Manuscript Window**: Wide windows open the real manuscript editor beside the conversation, sharing the draft buffer, chapter styling, selection, and autosave; its title and close action sit in the unified top bar. Large books load only the tail page window, with a banner showing the total character count and actions to load the previous page or the whole manuscript.
 - **Continuation Anchor Marker**: A saved continuation anchor is marked in the manuscript editor by an 18 DIP `Accent` four-point spark in the right page inset, level with the anchored row and clear of prose glyphs.
-- **Built-in Updater**: Launch performs a silent GitHub Release check through configurable mirrors with direct fallback (can be disabled in Settings); a newer release raises a sidebar notice that opens the full release notes with 「立即更新」/「稍后」. Updating downloads `FrthinkSetup.exe` directly, installs it silently (`/S`), and relaunches the new version. No separate update manifest or archive is published.
+- **Built-in Updater**: Launch performs a silent GitHub Release check through configurable mirrors with direct fallback (can be disabled in Settings); a newer release raises a sidebar notice that opens the full release notes with "立即更新"/"稍后". Updating downloads `FrthinkSetup.exe` directly, installs it silently (`/S`), and relaunches the new version. No separate update manifest or archive is published.
 - **Usage & Generation Dashboard**: The storage and usage settings page now renders per-model token charts, cache hit rates, and generation timings with shared palette tokens; agent profiles, skill bindings, and world settings expose their full editable fields.
 
 ### Changed
@@ -80,9 +80,9 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Startup & Shared Sources**: The keyring cipher is installed before `app.New`, so encrypted settings and shared sources load instead of appearing empty and being overwritten by the next save.
 - **Paged Body Undo Safety**: Loading earlier pages resets the buffer structurally instead of pushing an undoable edit, and saves validate body-window invariants so Ctrl+Z cannot drop earlier pages.
 - **World, Rewrite & Reader Logic**: `[NO_ADDITIONS]` sentinels are scoped to their own world field; rewrite rejects selections whose manuscript version changed; reader progress counts UTF-16 units; missing `payload.json` returns an error instead of a blank project; loopback providers no longer require an API key.
-- **Updater & Settings**: 404 update manifests mean 「没有发布新版本」 rather than a network failure, mirrors fall back in order, and settings, corpus, and shared-source saves roll back on write failure.
+- **Updater & Settings**: 404 update manifests mean "没有发布新版本" rather than a network failure, mirrors fall back in order, and settings, corpus, and shared-source saves roll back on write failure.
 
-## [0.5.54] 2026 年 12 月 13 日
+## [0.5.54] 2026-12-13
 
 ### Added
 
@@ -106,7 +106,7 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Models, LLM & Prompts**: Fixed `ClampThinkingLevel` for mandatory-thinking models, mapped all `ThinkingLevel` values in Responses API, expanded `rejectsReasoning` to `thinking`/`enable_thinking`, added `Anthropic.CompleteTurn` thinking retry, checked stream read/cancel errors, bounded `geminiCacheRegistry`, aligned `PromptBlock.Key` with `SourceIDs()`, and made `prompts.Render` single-pass.
 - **App Lifecycle, Concurrency & UI**: Prevented `loadCipher` from overwriting an unreadable keyring, started PC Core after `SetWindow`, fixed `filedialog` relative subpaths, deep-copied `takeSnapshot()`, serialized `writeSave`/`SaveDraftJournal`, stopped timers and background tasks cleanly on close/switch, aborted paged conflict overwrite on `LoadBody` error, called `ensureCredentialProfiles()` on `addProviderKind`, fixed single-level thinking row rendering, keyed archive project selector by ID, removed delete-confirmation index races, and added `scheduleSettingsSave()` to missing controls.
 
-## [0.5.53] 2026 年 12 月 12 日
+## [0.5.53] 2026-12-12
 
 ### Added
 
@@ -140,7 +140,7 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Dead Control**: The desktop appearance page no longer shows 界面动画帧率; MyGo has no global frame-rate cap, and the backup fields remain for cross-client parity.
 - **Docs**: `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/DESIGN.md`, `docs/STATUS.md`, `PLAN.md` and the Artideck quickstart were refreshed; the motion table, palette examples, rail width and the stale `TestDesignPreview` reference were corrected. A final pass removed stale claims and prose connectors from every local Markdown file.
 
-## [0.5.52] 2026 年 12 月 6 日
+## [0.5.52] 2026-12-06
 
 ### Added
 
@@ -156,21 +156,21 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Navigation, Popovers & Form Drafts**: Fixed async `OpenProject` overwriting `/read/{id}` routes (`openProjectTo`), cleared `chatSelection` and `rewriteOpen`/`rewriteRun` when switching books or losing selection, added `/manuscript/` to `windowCrumb`, added `a.Invalidate()` on async cover decode, keyed virtualized `shelfGrid` cards and `palette` rows, added `.AutoFocus()` on command palette search, fixed `universeRow` status text parity, fixed `filedialog` image preview truncation past 8 KiB, added `Rim` to fallback `Light()`/`Dark()` palettes, preserved live typing drafts for corpus tags (`tagDrafts`) and local source ranges (`rangeDrafts`), keyed `rulesProjectRow` by project ID, and fixed narrow-mode scrolling and index heights in `skillsWorkspace` / `worldIndexPane`.
 - **Installer, MyGo & Layout Polish**: Upgraded `github.com/egoist/mygo` to `v0.11.2-0.20261204000232-e577a4d76f94`; replaced `reg.exe` subprocesses with in-process Win32 `advapi32` registry APIs and added `InstallLocation` memory; added async native Windows folder browsing (`SHBrowseForFolderW`), `StatusRunning` frame invalidation, and clean `win.Close()` / `mygo.App.Quit()` exit; enlarged installer window to `720×560`; narrowed wide sidebar to `216 DIP` with balanced `16 DIP` outer padding; matched manuscript width to Reader and added `去首行缩进` action; compacted `readerMorePanel` and `replyMenuButton`; moved `重型蒸馏` to World Overview; kept build outputs in `dist/windows-amd64/`.
 
-## [0.5.51] 2026 年 12 月 6 日
+## [0.5.51] 2026-12-06
 
 ### Fixed & Changed
 
 - **Android `v0.8.236` PC Core Parity & Concurrency Fixes**: Aligned `/v1/distillation/*` and `/v1/body-sync/*` wire formats (`OnlineDistillationCheckpoint`, `BodyConflictBranch`, deletion tombstones), fixed `Stop()`/`Send()` `streamRun` generation race, `failStream` `AgentTask.Status`, `trimHistoryToBudget`, `applySave` version guards, and deferred PC Core start until `st.Cipher` is ready.
 - **Studio-Desk Motion & Hygiene**: Replaced `route_motion.go` with native `ui.Router` `TransitionMatch` with the critically damped `springRoute`, fixed active sidebar highlight pill `ZIndex`, and removed version/device phrasing from symbol and test names.
 
-## [0.5.50] 2026 年 12 月 6 日
+## [0.5.50] 2026-12-06
 
 ### Added & Changed
 
 - **Multi-Protocol AI Providers**: Locked the 5 built-in providers against deletion while allowing custom providers to be removed; enabled OpenAI Responses (`/responses`) and Anthropic Messages (`/anthropic/v1/messages`) across DeepSeek, Command Code, and OpenDesign with unified HTTP request construction.
-- **Fluid Spring Motion & Navigation**: Tuned app-wide spring motion (`260 至 460 ms`), unified `goBack` navigation across all pages, clamped body/reader font bounds to `12 至 20 pt`, unified Writer typography, and upgraded installer payload compression to gzip level 9.
+- **Fluid Spring Motion & Navigation**: Tuned app-wide spring motion (`260 to 460 ms`), unified `goBack` navigation across all pages, clamped body/reader font bounds to `12 to 20 pt`, unified Writer typography, and upgraded installer payload compression to gzip level 9.
 
-## [0.5.49] 2026 年 12 月 6 日
+## [0.5.49] 2026-12-06
 
 ### Added & Changed
 
@@ -178,28 +178,28 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 - **Studio-Desk Shell & Six Themes**: Unified `shellBackground`, redesigned 6 light/dark theme families (`editorial` default with System/Light/Dark 3-in-1 cycling), redrew 28 SVG icons at `1.4 pt`, and added World Markdown preview/edit toggle.
 - **Memory & Conversation Summary**: Replaced whole-text `[]rune` allocations in `CodePointTail` and UTF-16 helpers with zero-alloc slicing, gated `IncrementalDraftJournal` by editor version, added `对话总结` (80%/90%/95% auto-summary), `长期规则摘要`, and `autoSceneContextPruning`.
 
-## [0.5.48] 2026 年 12 月 3 日
+## [0.5.48] 2026-12-03
 
 - Added cross-book `CharacterLibrary` management, 14-segment prompt integration inspector, 4-choice Reader font picker (`系统默认`, `霞鹜文楷`, `宋体`, `黑体`), simplified Reader/Translation toolbars, and hid transient Windows console windows in the installer.
 
-## [0.5.47] 2026 年 12 月 3 日
+## [0.5.47] 2026-12-03
 
 - Added PC Core HTTP server (`internal/core/pccore`) for LAN/Tailscale heavy distillation and body sync, `AgentProfile` / `SkillProfile` management with approval gates, `internal/core/diagnostics` ring-buffered event export, `IncrementalDraftJournal` recovery, and KV Cache hit-rate telemetry.
 
-## [0.5.46] 2026 年 12 月 1 日
+## [0.5.46] 2026-12-01
 
 - Redesigned Writer into a flat writing conversation with compact 20 pt header, `Field` user bubbles, unboxed left-aligned assistant prose, reserved hover/focus action footer, and streamlined token diagnostics.
 
-## [0.5.1] 至 [0.5.45] 2026 年 11 月 30 日至 2026 年 12 月 1 日
+## [0.5.1] to [0.5.45] 2026-11-30 to 2026-12-01
 
 - **Writer, Reader & World Polish**: Built `chatRail` anchor jumping, multi-select & withdraw/rollback, inline selection rewrite, prompt review (`/prompts/{id}`), translation workspace (`/translate/{id}`), corpus library & AI extraction, chat shortcuts, and local reference documents (`.txt`/`.md` with encoding detection and range slicing).
 - **Theming & Native Controls**: Built the in-window `ui.Modal` file picker (`internal/filedialog`) with Win32 native dialog priority, `SelectField[T]`, `Confirm` modal, `PopoverMenus`, and fluid title sizing.
 
-## [0.4.0] 至 [0.5.0] 2026 年 11 月 29 日至 2026 年 11 月 30 日
+## [0.4.0] to [0.5.0] 2026-11-29 to 2026-11-30
 
-- Established the Studio Desk design system (`internal/design`), single-row shelf/writer/reader layout, 64 DIP narrow icon rail, `12 至 28 pt` type scale, and `ui.NewTester` headless UI regression suite.
+- Established the Studio Desk design system (`internal/design`), single-row shelf/writer/reader layout, 64 DIP narrow icon rail, `12 to 28 pt` type scale, and `ui.NewTester` headless UI regression suite.
 
-## [0.1.0] 至 [0.3.0] 2026 年 11 月 29 日至 2026 年 11 月 30 日
+## [0.1.0] to [0.3.0] 2026-11-29 to 2026-11-30
 
 - Initial Go and MyGo desktop port: AES-256-GCM encrypted `payload.json` & paged manuscript storage (`internal/core/store`), `.frthink` archive import/export (`internal/core/archive`), verbatim 14-slot prompt library (`internal/core/prompts`), OpenAI/Anthropic/Gemini LLM clients (`internal/core/llm`), Shelf, Writer, Reader, World, Universe, Settings, and Windows per-user setup wizard (`cmd/installer`).
 
