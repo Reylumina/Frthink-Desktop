@@ -415,34 +415,7 @@ func (s *Session) applySave(a *App, result saveResult) {
 	}
 	s.BodyError = ""
 	s.BodyWriteError = ""
-	if s.Editor.Version() == result.editorVersion {
-		if result.bodySaved {
-			s.Editor.MarkSaved()
-			s.savedEditorVersion = result.editorVersion
-			s.bodyDirty = false
-			s.Payload.Chapters = result.chapters
-			if result.paged {
-				s.Payload.Manuscript = ""
-				if s.BodyWindow == nil {
-					s.BodyWindow = &BodyWindow{
-						TotalUTF16:          result.utf16,
-						TotalCharacterCount: result.characters,
-						PageStarts:          slices.Clone(result.pageStarts),
-						PageSize:            result.pageSize,
-					}
-				} else {
-					s.BodyWindow.TotalUTF16 = result.utf16
-					s.BodyWindow.TotalCharacterCount = result.characters
-					s.BodyWindow.PageStarts = slices.Clone(result.pageStarts)
-					s.BodyWindow.PageSize = result.pageSize
-				}
-			} else {
-				s.Payload.Manuscript = result.inline
-				s.BodyWindow = nil
-			}
-		}
-		s.WordCount = result.characters
-	}
+	s.applyEditorSave(result)
 	s.lastSaved = time.Now()
 	if result.touched {
 		s.Project.Revision = result.project.Revision
@@ -459,6 +432,42 @@ func (s *Session) applySave(a *App, result saveResult) {
 	}
 	a.invalidateSidebar()
 	a.Invalidate()
+}
+
+func (s *Session) applyEditorSave(result saveResult) {
+	if s.Editor.Version() != result.editorVersion {
+		return
+	}
+	if result.bodySaved {
+		s.applySavedBody(result)
+	}
+	s.WordCount = result.characters
+}
+
+func (s *Session) applySavedBody(result saveResult) {
+	s.Editor.MarkSaved()
+	s.savedEditorVersion = result.editorVersion
+	s.bodyDirty = false
+	s.Payload.Chapters = result.chapters
+	if !result.paged {
+		s.Payload.Manuscript = result.inline
+		s.BodyWindow = nil
+		return
+	}
+	s.Payload.Manuscript = ""
+	if s.BodyWindow == nil {
+		s.BodyWindow = &BodyWindow{
+			TotalUTF16:          result.utf16,
+			TotalCharacterCount: result.characters,
+			PageStarts:          slices.Clone(result.pageStarts),
+			PageSize:            result.pageSize,
+		}
+		return
+	}
+	s.BodyWindow.TotalUTF16 = result.utf16
+	s.BodyWindow.TotalCharacterCount = result.characters
+	s.BodyWindow.PageStarts = slices.Clone(result.pageStarts)
+	s.BodyWindow.PageSize = result.pageSize
 }
 
 func (a *App) replaceProject(project models.Project) {

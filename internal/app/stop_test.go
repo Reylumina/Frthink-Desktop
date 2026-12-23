@@ -8,8 +8,8 @@ import (
 )
 
 // Stopping a reply must leave the partial text in place and mark the message
-// interrupted, the way iOS does through markInterrupted. A stream that ends without
-// the marker is indistinguishable from a finished one.
+// interrupted. A stream that ends without the marker is indistinguishable from a
+// finished one.
 func TestStopMarksThePartialReplyInterrupted(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("停笔")

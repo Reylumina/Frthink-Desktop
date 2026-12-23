@@ -117,7 +117,7 @@ type App struct {
 // MyGo has one.
 func New(st *store.Store) *App {
 	router := ui.NewRouter("/library")
-	// The router swaps entries at once; routedPage applies the iOS push and pop
+	// The router swaps entries at once; routedPage applies the push and pop
 	// motion to only the arriving page, so two layouts never cross-fade.
 	router.Transition = ui.PageNone
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())

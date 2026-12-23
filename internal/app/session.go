@@ -360,8 +360,8 @@ func (s *Session) Sync(a *App) {
 		}
 	}
 	// The draft is part of the payload, so a half-typed instruction survives closing
-	// the book or the app. iOS writes composerDraft on every change and restores it
-	// when the pane appears.
+	// the book or the app. ComposerDraft is updated on every change and restored when
+	// the session opens.
 	if draft := s.draftText(); draft != s.Payload.ComposerDraft {
 		s.Payload.ComposerDraft = draft
 		s.scheduleSave(a)
@@ -422,9 +422,8 @@ func (s *Session) clearPendingDraftJournal() {
 	s.draftJournalWriter.invalidate()
 }
 
-// autosaveDelay is how long an edit waits before the autosave runs. iOS uses the same
-// two seconds (`ProjectSession.debounceInterval`). It is a variable so a test can
-// observe the debounce without sleeping through it.
+// autosaveDelay is how long an edit waits before the autosave runs. It is a variable
+// so a test can observe the two-second debounce without sleeping through it.
 var autosaveDelay = 2 * time.Second
 
 // stopSaveTimer cancels a queued autosave. A test that ends while its two-second

@@ -38,7 +38,7 @@ type ProviderSetting struct {
 	ReasoningCaps *ReasoningCapability `json:"-"`
 }
 
-// NewProviderSetting creates a provider with the iOS defaults.
+// NewProviderSetting creates a provider with the desktop defaults.
 func NewProviderSetting(kind ProviderKind) ProviderSetting {
 	return ProviderSetting{
 		ID:          NewID(),

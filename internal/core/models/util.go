@@ -1,7 +1,8 @@
 // Package models holds the value types shared by the desktop port.
 //
-// Field names and JSON tags mirror the Swift models in Frthink-iOS so that a
-// project directory or a JSON archive can move between the two apps.
+// Field names and JSON tags follow the Android v0.8.236 wire format and the
+// desktop local storage format so project directories and JSON archives stay
+// portable between the two apps.
 package models
 
 import (
@@ -14,10 +15,10 @@ import (
 	"time"
 )
 
-// Date is a JSON date in the format Swift's ISO8601 encoder writes:
-// 2006-01-02T15:04:05Z, without fractional seconds. Keeping the exact shape
-// matters because iOS decodes local project files with
-// JSONDecoder.DateDecodingStrategy.iso8601, which rejects a fraction.
+// Date is a JSON date in the shared wire format 2006-01-02T15:04:05Z, without
+// fractional seconds. Keeping the exact shape keeps desktop local files and
+// Android backups compatible; the reader still accepts a fractional timestamp
+// written by an older build.
 type Date struct {
 	time.Time
 }

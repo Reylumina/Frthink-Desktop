@@ -6,8 +6,8 @@ import (
 )
 
 // Switching books has to cancel the reply and the translation of the book being left,
-// the way iOS cancels its pane tasks on disappear. Without it both keep pulling from
-// the network while every delta is dropped by the session guards.
+// Without it both keep pulling from the network while every delta is dropped by the
+// session guards.
 func TestOpeningAnotherBookStopsThePreviousRun(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("甲")

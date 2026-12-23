@@ -165,100 +165,112 @@ func sourceCard(p Props, compact bool) {
 }
 
 func controlCard(p Props) {
-	c := ui.Current()
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Gap(design.Space2),
-			style.Align(style.Center),
-			style.Wrap(true),
-		).Children(func() {
-			canTranslate := !p.Running && p.Done < p.Total
-			translateAll := kit.PrimaryButton("翻译全部").Disabled(!canTranslate)
-			if canTranslate && p.OnTranslateAll != nil {
-				translateAll.OnClick(p.OnTranslateAll)
+		translationActionRow(p)
+		translationProgressBar(p)
+		translationStatusCallouts(p)
+	})
+}
+
+func translationActionRow(p Props) {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Gap(design.Space2),
+		style.Align(style.Center),
+		style.Wrap(true),
+	).Children(func() {
+		canTranslate := !p.Running && p.Done < p.Total
+		translateAll := kit.PrimaryButton("翻译全部").Disabled(!canTranslate)
+		if canTranslate && p.OnTranslateAll != nil {
+			translateAll.OnClick(p.OnTranslateAll)
+		}
+		segment := kit.SecondaryButton("分段").Disabled(p.Running)
+		if p.OnSegment != nil {
+			segment.OnClick(p.OnSegment)
+		}
+		if p.Running {
+			stop := kit.SecondaryButton("停止")
+			if p.OnStop != nil {
+				stop.OnClick(p.OnStop)
 			}
-			segment := kit.SecondaryButton("分段").Disabled(p.Running)
-			if p.OnSegment != nil {
-				segment.OnClick(p.OnSegment)
+		} else {
+			retranslateAll := kit.SecondaryButton("重译全部").Disabled(len(p.Plan) == 0)
+			if p.OnRetranslateAll != nil {
+				retranslateAll.OnClick(p.OnRetranslateAll)
 			}
-			if p.Running {
-				stop := kit.SecondaryButton("停止")
-				if p.OnStop != nil {
-					stop.OnClick(p.OnStop)
-				}
-			} else {
-				retranslateAll := kit.SecondaryButton("重译全部").Disabled(len(p.Plan) == 0)
-				if p.OnRetranslateAll != nil {
-					retranslateAll.OnClick(p.OnRetranslateAll)
-				}
-			}
-		})
-		if len(p.Plan) > 0 {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-					ui.Textf("进度 %d/%d 段", p.Done, p.Total).Style(
-						style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
-						style.FontSize(design.TypeCaptionSize),
-						style.FontFeatures("tnum"),
-						style.Grow(1),
-					)
-					if p.Total > 0 {
-						pct := (p.Done * 100) / p.Total
-						ui.Textf("%d%%", pct).Style(
-							style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary })),
-							style.FontSize(design.TypeCaptionSize),
-							style.FontFeatures("tnum"),
-						)
-					}
-				})
-				ratio := float32(0)
-				if p.Total > 0 {
-					ratio = float32(p.Done) / float32(p.Total)
-				}
-				ui.Row().Style(
-					style.Width(style.Fill),
-					style.Height(4),
-					style.Radius(design.RadiusPill),
-					style.Background(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Field })),
-					style.Overflow(style.Clip),
-				).Children(func() {
-					if ratio > 0 {
-						ui.Box().Style(
-							style.Height(style.Fill),
-							style.Grow(ratio),
-							style.Background(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent })),
-							style.Radius(design.RadiusPill),
-						)
-					}
-					if ratio < 1 {
-						ui.Spacer().Style(style.Grow(1 - ratio))
-					}
-				})
-			})
-		}
-		if p.Stale {
-			ui.Text("原文已修改，点击「分段」刷新列表。").Style(
-				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Warning })),
-				style.FontSize(design.TypeCaptionSize),
-			)
-		}
-		if p.SourceLoadFailed {
-			kit.ErrorCallout("原文文件无法读取", "已停止写回，修复 source.txt 后重新打开。", "", nil)
-		}
-		if p.TranslationFailed {
-			kit.ErrorCallout("译文读取失败", "已停止写回，修复 translations.json 后重新打开。", "", nil)
-		}
-		if p.TranslationError != "" {
-			kit.ErrorCallout("翻译失败", p.TranslationError, "", nil)
 		}
 	})
 }
 
+func translationProgressBar(p Props) {
+	if len(p.Plan) == 0 {
+		return
+	}
+	c := ui.Current()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			ui.Textf("进度 %d/%d 段", p.Done, p.Total).Style(
+				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
+				style.FontSize(design.TypeCaptionSize),
+				style.FontFeatures("tnum"),
+				style.Grow(1),
+			)
+			if p.Total > 0 {
+				pct := (p.Done * 100) / p.Total
+				ui.Textf("%d%%", pct).Style(
+					style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+					style.FontSize(design.TypeCaptionSize),
+					style.FontFeatures("tnum"),
+				)
+			}
+		})
+		ratio := float32(0)
+		if p.Total > 0 {
+			ratio = float32(p.Done) / float32(p.Total)
+		}
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Height(4),
+			style.Radius(design.RadiusPill),
+			style.Background(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Field })),
+			style.Overflow(style.Clip),
+		).Children(func() {
+			if ratio > 0 {
+				ui.Box().Style(
+					style.Height(style.Fill),
+					style.Grow(ratio),
+					style.Background(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent })),
+					style.Radius(design.RadiusPill),
+				)
+			}
+			if ratio < 1 {
+				ui.Spacer().Style(style.Grow(1 - ratio))
+			}
+		})
+	})
+}
+
+func translationStatusCallouts(p Props) {
+	c := ui.Current()
+	if p.Stale {
+		ui.Text("原文已修改，点击「分段」刷新列表。").Style(
+			style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Warning })),
+			style.FontSize(design.TypeCaptionSize),
+		)
+	}
+	if p.SourceLoadFailed {
+		kit.ErrorCallout("原文文件无法读取", "已停止写回，修复 source.txt 后重新打开。", "", nil)
+	}
+	if p.TranslationFailed {
+		kit.ErrorCallout("译文读取失败", "已停止写回，修复 translations.json 后重新打开。", "", nil)
+	}
+	if p.TranslationError != "" {
+		kit.ErrorCallout("翻译失败", p.TranslationError, "", nil)
+	}
+}
+
 func segmentPane(p Props) {
 	c := ui.Current()
-	items := p.Plan
-
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text("分段对照").Style(
@@ -279,61 +291,72 @@ func segmentPane(p Props) {
 			})
 			return
 		}
-		ui.List(items, func(item models.PlannedTranslation) string {
+		ui.List(p.Plan, func(item models.PlannedTranslation) string {
 			return fmt.Sprintf("%d-%s", item.Index, item.Hash)
 		}, func(item models.PlannedTranslation, _ ui.ListRow) {
-			translated, hasTranslation := translationText(p.TranslationCache, item.Hash)
-			ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, design.Space3, 0)).Children(func() {
-				seg := kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3))
-				seg.Children(func() {
-					head := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2))
-					head.Children(func() {
-						ui.Textf("第 %d 段", item.Index+1).Style(
-							style.FontSize(design.TypeCaptionSize),
-							style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary })),
-							style.FontFeatures("tnum"),
-						)
-						if hasTranslation {
-							kit.StatusPill("已翻译", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Success }))
-						} else {
-							kit.StatusPill("待翻译", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary }))
-						}
-						ui.Spacer().Style(style.Grow(1))
-						menu := kit.MoreMenuButton(p.MenuKey, fmt.Sprintf("seg:%d", item.Index), "更多操作", func(m *kit.PopMenu) {
-							m.DisabledItem("重译这一段", p.Running, func() {
-								if p.OnRetranslateSegment != nil {
-									p.OnRetranslateSegment(item.Index)
-								}
-							})
-							if hasTranslation {
-								m.Item("复制译文", func() {
-									if p.OnCopyTranslation != nil {
-										p.OnCopyTranslation(translated)
-									}
-								})
-							}
-						})
-						kit.QuietUntilHover(menu)
-					})
-					ui.Text(item.Text).Style(
-						style.FontSize(design.TypeSmallSize),
-						style.LineHeight(design.TypeBodyLine),
-						style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
-						style.Width(style.Fill),
-					)
-					if hasTranslation {
-						kit.HairlineRule()
-						ui.Text(indentTranslation(translated)).Style(
-							style.Font(p.ReaderFont),
-							style.FontSize(p.ReaderFontSize),
-							style.LineHeight(p.ReaderLineHeight),
-							style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink })),
-							style.Width(style.Fill),
-						)
-					}
-				})
-			})
+			translationSegmentCard(p, item)
 		}).RowLabel(func(item models.PlannedTranslation) string { return models.SingleLine(item.Text) }).Scrollbars(false).Style(style.Grow(1))
+	})
+}
+
+func translationSegmentCard(p Props, item models.PlannedTranslation) {
+	c := ui.Current()
+	translated, hasTranslation := translationText(p.TranslationCache, item.Hash)
+	ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, design.Space3, 0)).Children(func() {
+		seg := kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3))
+		seg.Children(func() {
+			segmentCardHeader(p, item, translated, hasTranslation)
+			ui.Text(item.Text).Style(
+				style.FontSize(design.TypeSmallSize),
+				style.LineHeight(design.TypeBodyLine),
+				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
+				style.Width(style.Fill),
+			)
+			if hasTranslation {
+				kit.HairlineRule()
+				ui.Text(indentTranslation(translated)).Style(
+					style.Font(p.ReaderFont),
+					style.FontSize(p.ReaderFontSize),
+					style.LineHeight(p.ReaderLineHeight),
+					style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink })),
+					style.Width(style.Fill),
+				)
+			}
+		})
+	})
+}
+
+func segmentCardHeader(p Props, item models.PlannedTranslation, translated string, hasTranslation bool) {
+	c := ui.Current()
+	retranslate := func() {
+		if p.OnRetranslateSegment != nil {
+			p.OnRetranslateSegment(item.Index)
+		}
+	}
+	copyTranslation := func() {
+		if p.OnCopyTranslation != nil {
+			p.OnCopyTranslation(translated)
+		}
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+		ui.Textf("第 %d 段", item.Index+1).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+			style.FontFeatures("tnum"),
+		)
+		if hasTranslation {
+			kit.StatusPill("已翻译", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Success }))
+		} else {
+			kit.StatusPill("待翻译", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary }))
+		}
+		ui.Spacer().Style(style.Grow(1))
+		menu := kit.MoreMenuButton(p.MenuKey, fmt.Sprintf("seg:%d", item.Index), "更多操作", func(m *kit.PopMenu) {
+			m.DisabledItem("重译这一段", p.Running, retranslate)
+			if hasTranslation {
+				m.Item("复制译文", copyTranslation)
+			}
+		})
+		kit.QuietUntilHover(menu)
 	})
 }
 

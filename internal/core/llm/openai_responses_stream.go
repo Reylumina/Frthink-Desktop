@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -290,13 +291,7 @@ func (s *responsesStreamState) handleToolEvent(env *responsesSSEEnvelope) {
 		if env.Item == nil || env.Item.Type != "function_call" {
 			return
 		}
-		key := env.Item.ID
-		if key == "" {
-			key = env.Item.CallID
-		}
-		if key == "" {
-			key = models.NewID()
-		}
+		key := cmp.Or(env.Item.ID, env.Item.CallID, models.NewID())
 		entry := s.ensureTool(key)
 		if env.Item.CallID != "" {
 			entry.callID = env.Item.CallID
@@ -329,62 +324,77 @@ func (s *responsesStreamState) handleCompletionEvent(reply *responsesReply, even
 		return
 	}
 	if !s.emitted && len(s.pending) == 0 {
-		for _, item := range reply.Output {
-			switch item.Type {
-			case "message":
-				for _, part := range item.Content {
-					if (part.Type == "output_text" || part.Type == "text") && part.Text != "" {
-						s.emitted = true
-						for _, ev := range s.splitter.Push(part.Text) {
-							s.emitSplit(ev, events)
-						}
-					}
-				}
-			case "function_call":
-				if strings.TrimSpace(item.Name) == "" {
-					continue
-				}
-				key := item.ID
-				if key == "" {
-					key = item.CallID
-				}
-				if key == "" {
-					key = models.NewID()
-				}
-				entry := s.ensureTool(key)
-				if item.CallID != "" {
-					entry.callID = item.CallID
-				}
-				entry.name = item.Name
-				if item.Arguments != "" {
-					entry.arguments.Reset()
-					entry.arguments.WriteString(item.Arguments)
-				}
-				s.emitted = true
-			}
+		s.emitFallbackOutput(reply, events)
+	}
+	s.applyCompletionStatus(reply)
+	s.applyCompletionUsage(reply)
+}
+
+func (s *responsesStreamState) emitFallbackOutput(reply *responsesReply, events chan<- Event) {
+	for _, item := range reply.Output {
+		switch item.Type {
+		case "message":
+			s.emitMessageOutput(item, events)
+		case "function_call":
+			s.recordFunctionCallOutput(item)
 		}
-		if !s.emitted && reply.OutputText != "" {
+	}
+	if s.emitted || reply.OutputText == "" {
+		return
+	}
+	s.emitted = true
+	for _, ev := range s.splitter.Push(reply.OutputText) {
+		s.emitSplit(ev, events)
+	}
+}
+
+func (s *responsesStreamState) emitMessageOutput(item responsesItem, events chan<- Event) {
+	for _, part := range item.Content {
+		if (part.Type == "output_text" || part.Type == "text") && part.Text != "" {
 			s.emitted = true
-			for _, ev := range s.splitter.Push(reply.OutputText) {
+			for _, ev := range s.splitter.Push(part.Text) {
 				s.emitSplit(ev, events)
 			}
 		}
 	}
-	if reply.IncompleteDetails != nil && reply.IncompleteDetails.Reason != "" {
-		s.finish = reply.IncompleteDetails.Reason
-	} else if reply.Status != "" {
-		if reply.Status == "completed" {
-			s.finish = "stop"
-		} else {
-			s.finish = reply.Status
-		}
+}
+
+func (s *responsesStreamState) recordFunctionCallOutput(item responsesItem) {
+	if strings.TrimSpace(item.Name) == "" {
+		return
 	}
-	if reply.Usage != nil {
-		s.inTokens = reply.Usage.InputTokens
-		s.outTokens = reply.Usage.OutputTokens
-		s.totalTokens = reply.Usage.TotalTokens
-		if reply.Usage.InputTokensDetails != nil {
-			s.cached = reply.Usage.InputTokensDetails.CachedTokens
-		}
+	key := cmp.Or(item.ID, item.CallID, models.NewID())
+	entry := s.ensureTool(key)
+	if item.CallID != "" {
+		entry.callID = item.CallID
+	}
+	entry.name = item.Name
+	if item.Arguments != "" {
+		entry.arguments.Reset()
+		entry.arguments.WriteString(item.Arguments)
+	}
+	s.emitted = true
+}
+
+func (s *responsesStreamState) applyCompletionStatus(reply *responsesReply) {
+	switch {
+	case reply.IncompleteDetails != nil && reply.IncompleteDetails.Reason != "":
+		s.finish = reply.IncompleteDetails.Reason
+	case reply.Status == "completed":
+		s.finish = "stop"
+	case reply.Status != "":
+		s.finish = reply.Status
+	}
+}
+
+func (s *responsesStreamState) applyCompletionUsage(reply *responsesReply) {
+	if reply.Usage == nil {
+		return
+	}
+	s.inTokens = reply.Usage.InputTokens
+	s.outTokens = reply.Usage.OutputTokens
+	s.totalTokens = reply.Usage.TotalTokens
+	if reply.Usage.InputTokensDetails != nil {
+		s.cached = reply.Usage.InputTokensDetails.CachedTokens
 	}
 }

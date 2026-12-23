@@ -17,7 +17,6 @@ import (
 // transcript, the composer and the user turns stay in writer_chat.go.
 
 func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Element {
-	c := ui.Current()
 	streaming := s.Streaming && s.StreamingMessageID == message.ID
 	replyOpen := ui.NewSignal(a.chatReplyOpen[message.ID] || streaming)
 	thinkingOpen := ui.NewSignal(a.chatThinkingOpen[message.ID])
@@ -39,126 +38,141 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 			// Identity line + optional thinking disclosure sit above the prose so the
 			// reply has a clear visual anchor and reasoning leads into the answer.
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
-					toggle := clickableBase().Label(func() string {
-						if replyOpen.Get() {
-							return "收起回复"
-						}
-						return "展开回复"
-					}).Style(
-						style.Height(ControlHeightSmall),
-						style.Padding(0, Space1),
-						style.Gap(Space2),
-						style.Align(style.Center),
-						style.Radius(RadiusTight),
-						style.Background(style.Transparent),
-						style.Pressed(style.Scale(0.97)),
-						motionPress,
-						deskStyle(c, func(p palette) style.Attr {
-							return style.Hover(style.Background(p.Hover))
-						}),
-					)
-					toggle.Children(func() {
-						ui.Text("码字机").Style(
-							style.FontSize(TypeCaptionSize),
-							style.FontWeight(600),
-							style.MaxLines(1),
-							style.NoShrink(true),
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						)
-						ui.Icon(iconChevronRight).Style(
-							style.Width(11),
-							style.Height(11),
-							style.Rotate(func() float32 {
-								if replyOpen.Get() {
-									return 90
-								}
-								return 0
-							}),
-							motionSwitch,
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-						)
-					})
-					toggle.OnClick(func() {
-						if streaming {
-							return
-						}
-						if a.chatReplyOpen == nil {
-							a.chatReplyOpen = map[string]bool{}
-						}
-						next := !replyOpen.Peek()
-						a.chatReplyOpen[message.ID] = next
-						replyOpen.Set(next)
-					})
-					streamSensitive(func() { a.reasoningTrigger(s, message, thinkingOpen) })
-				})
-				ui.Show(replyOpen, func() {
-					ui.Column().Key("reply-body:"+message.ID).Style(style.Width(style.Fill), style.NoShrink(true), motionCollapse).Children(func() {
-						ui.Column().Key(fmt.Sprintf("reply-var:%s:%d", message.ID, message.SelectedVariant)).Style(
-							style.Width(style.Fill),
-							style.NoShrink(true),
-							motionTabSwap,
-						).Children(func() {
-							streamSensitive(func() { a.chatBody(s, message) })
-						})
-					})
-				}, func() {
-					snippet := strings.TrimSpace(message.Content())
-					if snippet == "" {
-						snippet = "（空回复）"
-					} else {
-						snippet = preview(snippet, 48)
-					}
-					ui.Text(snippet).Key("reply-snippet:"+message.ID).Style(
-						style.Font(a.uiFontFamily()),
-						style.FontSize(a.writerBodyFontSize()),
-						style.LineHeight(a.writerProseLineHeight()),
-						style.Width(style.Fill),
-						style.MaxLines(1),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					)
-				})
+				a.replyHeaderRow(s, message, streaming, replyOpen, thinkingOpen, streamSensitive)
+				a.replyBodySection(s, message, replyOpen, streamSensitive)
 				streamSensitive(func() { a.reasoningPanel(s, message, thinkingOpen) })
 			})
-			footer := ui.Row().Style(style.Height(24), style.Align(style.Center), style.Gap(Space2))
-			footer.Children(func() {
-				if message.ContextModeValue() == models.MessageContextSummaryOnly {
-					ui.Text("仅发摘要").Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-					)
-				} else if message.ContextModeValue() == models.MessageContextExcluded {
-					ui.Text("不发送").Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-					)
-				}
-				if s.isInterrupted(message.ID) {
-					ui.Text("已中断").Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
-					)
-				}
-				streamSensitive(func() { a.messageTokenLine(s, message) })
-				if message.HasBranches() && !s.Streaming {
-					a.variantPicker(s, message)
-				}
-				ui.Spacer().Style(style.Grow(1))
-				ui.Show(func() bool {
-					return !s.Streaming && !a.chatSelection &&
-						(hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID))
-				}, func() {
-					if strings.TrimSpace(message.Content()) != "" {
-						a.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
-						a.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
-						a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
-					}
-					a.replyMenuButton(s, message)
-				})
-			})
+			a.replyFooterRow(s, message, row, hovered, streamSensitive)
 		})
 	})
 	return row
+}
+
+func (a *App) replyHeaderRow(s *Session, message *models.ChatMessage, streaming bool, replyOpen, thinkingOpen *ui.Signal[bool], streamSensitive func(func())) {
+	c := ui.Current()
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+		toggle := clickableBase().Label(func() string {
+			if replyOpen.Get() {
+				return "收起回复"
+			}
+			return "展开回复"
+		}).Style(
+			style.Height(ControlHeightSmall),
+			style.Padding(0, Space1),
+			style.Gap(Space2),
+			style.Align(style.Center),
+			style.Radius(RadiusTight),
+			style.Background(style.Transparent),
+			style.Pressed(style.Scale(0.97)),
+			motionPress,
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Hover(style.Background(p.Hover))
+			}),
+		)
+		toggle.Children(func() {
+			ui.Text("码字机").Style(
+				style.FontSize(TypeCaptionSize),
+				style.FontWeight(600),
+				style.MaxLines(1),
+				style.NoShrink(true),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Icon(iconChevronRight).Style(
+				style.Width(11),
+				style.Height(11),
+				style.Rotate(func() float32 {
+					if replyOpen.Get() {
+						return 90
+					}
+					return 0
+				}),
+				motionSwitch,
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			)
+		})
+		toggle.OnClick(func() {
+			if streaming {
+				return
+			}
+			if a.chatReplyOpen == nil {
+				a.chatReplyOpen = map[string]bool{}
+			}
+			next := !replyOpen.Peek()
+			a.chatReplyOpen[message.ID] = next
+			replyOpen.Set(next)
+		})
+		streamSensitive(func() { a.reasoningTrigger(s, message, thinkingOpen) })
+	})
+}
+
+func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpen *ui.Signal[bool], streamSensitive func(func())) {
+	c := ui.Current()
+	ui.Show(replyOpen, func() {
+		ui.Column().Key("reply-body:"+message.ID).Style(style.Width(style.Fill), style.NoShrink(true), motionCollapse).Children(func() {
+			ui.Column().Key(fmt.Sprintf("reply-var:%s:%d", message.ID, message.SelectedVariant)).Style(
+				style.Width(style.Fill),
+				style.NoShrink(true),
+				motionTabSwap,
+			).Children(func() {
+				streamSensitive(func() { a.chatBody(s, message) })
+			})
+		})
+	}, func() {
+		snippet := strings.TrimSpace(message.Content())
+		if snippet == "" {
+			snippet = "（空回复）"
+		} else {
+			snippet = preview(snippet, 48)
+		}
+		ui.Text(snippet).Key("reply-snippet:"+message.ID).Style(
+			style.Font(a.uiFontFamily()),
+			style.FontSize(a.writerBodyFontSize()),
+			style.LineHeight(a.writerProseLineHeight()),
+			style.Width(style.Fill),
+			style.MaxLines(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+	})
+}
+
+func (a *App) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Element, hovered *ui.Signal[bool], streamSensitive func(func())) {
+	c := ui.Current()
+	footer := ui.Row().Style(style.Height(24), style.Align(style.Center), style.Gap(Space2))
+	footer.Children(func() {
+		if message.ContextModeValue() == models.MessageContextSummaryOnly {
+			ui.Text("仅发摘要").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			)
+		} else if message.ContextModeValue() == models.MessageContextExcluded {
+			ui.Text("不发送").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			)
+		}
+		if s.isInterrupted(message.ID) {
+			ui.Text("已中断").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
+			)
+		}
+		streamSensitive(func() { a.messageTokenLine(s, message) })
+		if message.HasBranches() && !s.Streaming {
+			a.variantPicker(s, message)
+		}
+		ui.Spacer().Style(style.Grow(1))
+		ui.Show(func() bool {
+			return !s.Streaming && !a.chatSelection &&
+				(hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID))
+		}, func() {
+			if strings.TrimSpace(message.Content()) != "" {
+				a.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
+				a.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
+				a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+			}
+			a.replyMenuButton(s, message)
+		})
+	})
 }
 
 type cachedMessageTokens struct {

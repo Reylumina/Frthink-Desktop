@@ -233,31 +233,7 @@ func trimHistoryWithCost(messages []models.LLMMessage, budget int) ([]models.LLM
 func promptBodyFrom(in promptInputs) (string, prompts.BodyRange, string, bool, error) {
 	manuscript := in.editorSnapshot.String()
 	var bodyErr error
-	if in.window != nil {
-		needFull := in.bodyPromptSendWhole || in.continuationAnchor != nil
-		if !needFull {
-			tail := in.bodyPromptTailCodePoints
-			if tail <= 0 {
-				tail = models.DefaultBodyPromptTailCodePoints
-			}
-			needFull = tail > utf8.RuneCountInString(manuscript)
-		}
-		if needFull {
-			if in.sourceStore == nil {
-				bodyErr = fmt.Errorf("正文分页读取失败")
-			} else {
-				prefix, err := in.sourceStore.LoadBodyRange(in.projectID, 0, in.window.StartPage)
-				if err == nil && utf16Length(prefix) != in.window.StartUTF16 {
-					err = fmt.Errorf("正文分页与窗口元信息不一致")
-				}
-				if err != nil {
-					bodyErr = err
-				} else {
-					manuscript = prefix + manuscript
-				}
-			}
-		}
-	}
+	manuscript, bodyErr = promptManuscriptWithWindow(in, manuscript)
 	body := manuscript
 	bodyRange := prompts.FullBodyRange()
 	if !in.bodyPromptSendWhole {
@@ -282,6 +258,34 @@ func promptBodyFrom(in promptInputs) (string, prompts.BodyRange, string, bool, e
 		anchorSet = true
 	}
 	return body, bodyRange, anchorHash, anchorSet, bodyErr
+}
+
+func promptManuscriptWithWindow(in promptInputs, manuscript string) (string, error) {
+	if in.window == nil || !promptNeedsFullBody(in, manuscript) {
+		return manuscript, nil
+	}
+	if in.sourceStore == nil {
+		return manuscript, fmt.Errorf("正文分页读取失败")
+	}
+	prefix, err := in.sourceStore.LoadBodyRange(in.projectID, 0, in.window.StartPage)
+	if err == nil && utf16Length(prefix) != in.window.StartUTF16 {
+		err = fmt.Errorf("正文分页与窗口元信息不一致")
+	}
+	if err != nil {
+		return manuscript, err
+	}
+	return prefix + manuscript, nil
+}
+
+func promptNeedsFullBody(in promptInputs, manuscript string) bool {
+	if in.bodyPromptSendWhole || in.continuationAnchor != nil {
+		return true
+	}
+	tail := in.bodyPromptTailCodePoints
+	if tail <= 0 {
+		tail = models.DefaultBodyPromptTailCodePoints
+	}
+	return tail > utf8.RuneCountInString(manuscript)
 }
 
 // sharedPromptSnapshots copies linked shared-source metadata without reading

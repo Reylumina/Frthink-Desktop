@@ -96,7 +96,7 @@ func (s *Store) LoadTranslations(projectID string) ([]models.TranslationSegment,
 }
 
 // SaveTranslations writes the segment cache encrypted. The JSON array keeps
-// the same shape as the iOS translations.json file.
+// the desktop translations.json shape with segment and payload rows.
 func (s *Store) SaveTranslations(projectID string, segments []models.TranslationSegment) error {
 	dir, err := s.projectDir(projectID)
 	if err != nil {

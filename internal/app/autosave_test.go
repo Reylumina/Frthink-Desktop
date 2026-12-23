@@ -76,8 +76,8 @@ func TestAutosaveDebounce(t *testing.T) {
 	}
 }
 
-// The default has to stay at the two seconds iOS uses, because the debounce is part of
-// the behavior and not an implementation detail.
+// The default has to stay at two seconds because the debounce is part of the
+// behavior and not an implementation detail.
 func TestAutosaveDebounceWindow(t *testing.T) {
 	if autosaveDelay != 2*time.Second {
 		t.Fatalf("autosaveDelay is %v, want 2s", autosaveDelay)

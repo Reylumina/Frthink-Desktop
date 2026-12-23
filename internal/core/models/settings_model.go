@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"encoding/json"
 )
 
@@ -175,9 +176,9 @@ type AppSettings struct {
 	HeavyDistillationBackend string `json:"heavyDistillationBackend,omitempty"`
 }
 
-// UnmarshalJSON supplies the iOS default for settings documents written
-// before autoSceneContextPruning existed. An absent field means on, which a
-// plain bool would decode as off and silently stop scene pruning.
+// UnmarshalJSON supplies the default for settings documents written before
+// autoSceneContextPruning existed. An absent field means on, which a plain
+// bool would decode as off and silently stop scene pruning.
 func (s *AppSettings) UnmarshalJSON(data []byte) error {
 	type plain AppSettings
 	next := plain{AutoSceneContextPruning: true, ParagraphGap: 12}
@@ -200,9 +201,9 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// The body line height follows the iOS reader, which offers 1.2 to 2.0 and
-// starts at 1.3. The writer, its bubbles, the editor and the reader share the
-// one setting, so a paragraph keeps its rhythm across the three pages.
+// The body line height offers 1.2 to 2.0 and starts at 1.5. The writer, its
+// bubbles, the editor and the reader share the one setting, so a paragraph
+// keeps its rhythm across the three pages.
 const (
 	// MinReaderLineHeight is the tightest line spacing the reader offers.
 	MinReaderLineHeight = 1.2
@@ -222,8 +223,7 @@ const (
 	MaxBodyFontSize = 20.0
 )
 
-// MaxTrashRetentionDays caps the automatic trash purge. The range mirrors the
-// iOS trash page, which offers one to thirty days.
+// MaxTrashRetentionDays caps the automatic trash purge at thirty days.
 const MaxTrashRetentionDays = 30
 
 // NewSettings returns the factory settings, including one provider per
@@ -265,156 +265,116 @@ func NewSettings() AppSettings {
 	}
 }
 
+func ensureSlice[T any](s *[]T) {
+	if *s == nil {
+		*s = []T{}
+	}
+}
+
+func clamp[T cmp.Ordered](v, lo, hi T) T {
+	return min(max(v, lo), hi)
+}
+
 // Normalize fills nil collections and fixes empty ids.
 func (s *AppSettings) Normalize() {
-	if s.Providers == nil {
-		s.Providers = []ProviderSetting{}
+	s.normalizeProviders()
+	ensureSlice(&s.UniverseEntries)
+	ensureSlice(&s.EnabledUniverseEntryIDs)
+	ensureSlice(&s.Skills)
+	s.normalizeCorpusLibraries()
+	s.normalizeCharacterLibrary()
+	ensureSlice(&s.ChatShortcuts)
+	if s.Agents == nil {
+		s.Agents = DefaultAgentProfiles()
 	}
+	ensureSlice(&s.SkillProfiles)
+	if s.OwnerID == "" {
+		s.OwnerID = NewID()
+	}
+	s.ReasoningContextPolicy = cmp.Or(s.ReasoningContextPolicy, ReasoningContextRecentTwo)
+	s.normalizeCoreServerDefaults()
+	s.normalizeDisplayDefaults()
+	s.normalizeBudgetDefaults()
+	s.TrashRetentionDays = clamp(s.TrashRetentionDays, 0, MaxTrashRetentionDays)
+}
+
+func (s *AppSettings) normalizeProviders() {
+	ensureSlice(&s.Providers)
 	for i := range s.Providers {
 		if s.Providers[i].ID == "" {
 			s.Providers[i].ID = NewID()
 		}
 		s.Providers[i].normalizePresetURL()
 	}
-	if s.UniverseEntries == nil {
-		s.UniverseEntries = []UniverseEntry{}
-	}
-	if s.EnabledUniverseEntryIDs == nil {
-		s.EnabledUniverseEntryIDs = []string{}
-	}
-	if s.Skills == nil {
-		s.Skills = []Skill{}
-	}
-	if s.CorpusLibraries == nil {
-		s.CorpusLibraries = []CorpusLibrary{}
-	}
-	for i := range s.CorpusLibraries {
-		if s.CorpusLibraries[i].Entries == nil {
-			s.CorpusLibraries[i].Entries = []CorpusEntry{}
-		}
-		for j := range s.CorpusLibraries[i].Entries {
-			if s.CorpusLibraries[i].Entries[j].Tags == nil {
-				s.CorpusLibraries[i].Entries[j].Tags = []string{}
-			}
-		}
-		if s.CorpusLibraries[i].ProcessedKeys == nil {
-			s.CorpusLibraries[i].ProcessedKeys = []string{}
-		}
-		if s.CorpusLibraries[i].DeletedTextKeys == nil {
-			s.CorpusLibraries[i].DeletedTextKeys = []string{}
-		}
-		if s.CorpusLibraries[i].ClassifiedKeys == nil {
-			s.CorpusLibraries[i].ClassifiedKeys = []string{}
-		}
-	}
-	if s.CharacterLibrary == nil {
-		s.CharacterLibrary = []CharacterCard{}
-	}
-	for i := range s.CharacterLibrary {
-		if s.CharacterLibrary[i].Aliases == nil {
-			s.CharacterLibrary[i].Aliases = []string{}
-		}
-		if s.CharacterLibrary[i].CustomEntries == nil {
-			s.CharacterLibrary[i].CustomEntries = []CharacterCardCustomEntry{}
-		}
-		if s.CharacterLibrary[i].Memories == nil {
-			s.CharacterLibrary[i].Memories = []CharacterMemory{}
-		}
-		if s.CharacterLibrary[i].SnapshotConflicts == nil {
-			s.CharacterLibrary[i].SnapshotConflicts = []string{}
-		}
-	}
-	if s.ChatShortcuts == nil {
-		s.ChatShortcuts = []ChatShortcut{}
-	}
-	if s.Agents == nil {
-		s.Agents = DefaultAgentProfiles()
-	}
-	if s.SkillProfiles == nil {
-		s.SkillProfiles = []SkillProfile{}
-	}
-	if s.ReaderFont == "" {
-		s.ReaderFont = ReaderFontSystemDefault
-	}
-	if s.UIFont == "" {
-		s.UIFont = ReaderFontSystemDefault
-	}
-	if s.MotionFrameRate == "" {
-		if s.LimitAnimationFrameRate {
-			s.MotionFrameRate = MotionFPS60
-		} else {
-			s.MotionFrameRate = MotionFPS120
-		}
-	}
-	if s.CoreServerPort <= 0 {
-		s.CoreServerPort = DefaultCoreServerPort
-	}
-	if s.CoreBindMode == "" {
-		s.CoreBindMode = CoreBindLAN
-	}
-	if s.OwnerID == "" {
-		s.OwnerID = NewID()
-	}
 	if s.ActiveProviderID == "" && len(s.Providers) > 0 {
 		s.ActiveProviderID = s.Providers[0].ID
 	}
-	if s.ReasoningContextPolicy == "" {
-		s.ReasoningContextPolicy = ReasoningContextRecentTwo
+}
+
+func (s *AppSettings) normalizeCorpusLibraries() {
+	ensureSlice(&s.CorpusLibraries)
+	for i := range s.CorpusLibraries {
+		library := &s.CorpusLibraries[i]
+		ensureSlice(&library.Entries)
+		for j := range library.Entries {
+			ensureSlice(&library.Entries[j].Tags)
+		}
+		ensureSlice(&library.ProcessedKeys)
+		ensureSlice(&library.DeletedTextKeys)
+		ensureSlice(&library.ClassifiedKeys)
+	}
+}
+
+func (s *AppSettings) normalizeCharacterLibrary() {
+	ensureSlice(&s.CharacterLibrary)
+	for i := range s.CharacterLibrary {
+		card := &s.CharacterLibrary[i]
+		ensureSlice(&card.Aliases)
+		ensureSlice(&card.CustomEntries)
+		ensureSlice(&card.Memories)
+		ensureSlice(&card.SnapshotConflicts)
+	}
+}
+
+func (s *AppSettings) normalizeCoreServerDefaults() {
+	if s.CoreServerPort <= 0 {
+		s.CoreServerPort = DefaultCoreServerPort
+	}
+	s.CoreBindMode = cmp.Or(s.CoreBindMode, CoreBindLAN)
+}
+
+func (s *AppSettings) normalizeDisplayDefaults() {
+	s.ReaderFont = cmp.Or(s.ReaderFont, ReaderFontSystemDefault)
+	s.UIFont = cmp.Or(s.UIFont, ReaderFontSystemDefault)
+	if s.LimitAnimationFrameRate {
+		s.MotionFrameRate = cmp.Or(s.MotionFrameRate, MotionFPS60)
+	} else {
+		s.MotionFrameRate = cmp.Or(s.MotionFrameRate, MotionFPS120)
 	}
 	if s.BodyFontSize <= 0 {
 		s.BodyFontSize = 15
 	}
-	if s.BodyFontSize < MinBodyFontSize {
-		s.BodyFontSize = MinBodyFontSize
-	}
-	if s.BodyFontSize > MaxBodyFontSize {
-		s.BodyFontSize = MaxBodyFontSize
-	}
+	s.BodyFontSize = clamp(s.BodyFontSize, MinBodyFontSize, MaxBodyFontSize)
 	if s.ReaderLineHeight <= 0 {
 		s.ReaderLineHeight = DefaultReaderLineHeight
 	}
-	if s.ReaderLineHeight < MinReaderLineHeight {
-		s.ReaderLineHeight = MinReaderLineHeight
+	s.ReaderLineHeight = clamp(s.ReaderLineHeight, MinReaderLineHeight, MaxReaderLineHeight)
+	s.ParagraphGap = max(s.ParagraphGap, 0)
+	if s.ReaderDisplayFontSize > 0 {
+		s.ReaderDisplayFontSize = clamp(s.ReaderDisplayFontSize, MinBodyFontSize, MaxBodyFontSize)
 	}
-	if s.ReaderLineHeight > MaxReaderLineHeight {
-		s.ReaderLineHeight = MaxReaderLineHeight
+	if s.ReaderDisplayLineHeight > 0 {
+		s.ReaderDisplayLineHeight = clamp(s.ReaderDisplayLineHeight, MinReaderLineHeight, MaxReaderLineHeight)
 	}
-	if s.ParagraphGap < 0 {
-		s.ParagraphGap = 0
-	}
-	if s.TrashRetentionDays < 0 {
-		s.TrashRetentionDays = 0
-	}
-	if s.TrashRetentionDays > MaxTrashRetentionDays {
-		s.TrashRetentionDays = MaxTrashRetentionDays
-	}
+	s.ReaderDisplayParagraphGap = clamp(s.ReaderDisplayParagraphGap, 0, 32)
+}
+
+func (s *AppSettings) normalizeBudgetDefaults() {
 	if s.InputBudgetTokens <= 0 {
 		s.InputBudgetTokens = 131072
 	}
 	if s.ReservedOutputTokens <= 0 {
 		s.ReservedOutputTokens = 32768
-	}
-	if s.ReaderDisplayFontSize > 0 {
-		if s.ReaderDisplayFontSize < MinBodyFontSize {
-			s.ReaderDisplayFontSize = MinBodyFontSize
-		}
-		if s.ReaderDisplayFontSize > MaxBodyFontSize {
-			s.ReaderDisplayFontSize = MaxBodyFontSize
-		}
-	}
-	if s.ReaderDisplayLineHeight > 0 {
-		if s.ReaderDisplayLineHeight < MinReaderLineHeight {
-			s.ReaderDisplayLineHeight = MinReaderLineHeight
-		}
-		if s.ReaderDisplayLineHeight > MaxReaderLineHeight {
-			s.ReaderDisplayLineHeight = MaxReaderLineHeight
-		}
-	}
-	if s.ReaderDisplayParagraphGap < 0 {
-		s.ReaderDisplayParagraphGap = 0
-	}
-	if s.ReaderDisplayParagraphGap > 32 {
-		s.ReaderDisplayParagraphGap = 32
 	}
 }
 

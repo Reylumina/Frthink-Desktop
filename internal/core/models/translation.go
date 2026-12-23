@@ -22,8 +22,8 @@ const (
 	translationMinSegmentRunes = 40
 	// translationMaxBreakSlack is how far past the cap a unit may run before it is
 	// cut at a character that is not a clause boundary. It only applies to text
-	// with no punctuation or spaces for that distance, which iOS would turn into a
-	// single enormous unit.
+	// with no punctuation or spaces for that distance, which would otherwise
+	// become a single enormous unit.
 	translationMaxBreakSlack = 120
 )
 
@@ -38,7 +38,7 @@ var translationTrailingClosers = map[rune]bool{
 }
 
 // ContentHash is the lowercase SHA-256 of the UTF-8 bytes, matching the
-// ContentHash helper used by the iOS and Android clients.
+// ContentHash helper used by the Android client.
 func ContentHash(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
@@ -180,11 +180,11 @@ func joinTranslation(first, second string) string {
 }
 
 // capTranslationLength splits an over-long unit at the first break character at or
-// after the cap, so a segment never ends mid-sentence. The iOS client cuts the
-// same way, and the segment text feeds the cache hash, so a blind chop at the cap
-// would also lose translations another client already stored. Text with no break
-// character for `translationMaxBreakSlack` runes past the cap is cut anyway, so a
-// run-on paragraph cannot become one enormous request.
+// after the cap, so a segment never ends mid-sentence. The segment text feeds
+// the cache hash, so a blind chop at the cap would lose translations another
+// client already stored. Text with no break character for
+// `translationMaxBreakSlack` runes past the cap is cut anyway, so a run-on
+// paragraph cannot become one enormous request.
 func capTranslationLength(text string) []string {
 	if utf8.RuneCountInString(text) <= translationMaxSegmentRunes {
 		return []string{text}

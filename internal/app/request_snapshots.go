@@ -4,16 +4,16 @@ import (
 	"frthink/internal/core/models"
 )
 
-// snapshotLimit is the count cap iOS uses, and snapshotTokenBudget the
-// size cap it added after observing that thirty large prompts alone made the payload
-// expensive to encrypt on every save.
+// snapshotLimit is the request-snapshot count cap, and snapshotTokenBudget is the
+// size cap that keeps thirty large prompts from making the payload expensive to
+// encrypt on every save.
 const (
 	snapshotLimit       = 30
 	snapshotTokenBudget = 200_000
 )
 
-// trimRequestSnapshots keeps the newest snapshots within both caps and always keeps one,
-// which is the rule iOS applies in trimRequestSnapshots.
+// trimRequestSnapshots keeps the newest snapshots within both caps and always keeps
+// one.
 func trimRequestSnapshots(payload *models.ProjectPayload) {
 	total := 0
 	for _, snapshot := range payload.RequestSnapshots {
@@ -58,7 +58,7 @@ func (s *Session) deleteRequestSnapshots(a *App, ids []string) {
 	s.scheduleSave(a)
 }
 
-// clearRequestSnapshots drops the whole audit log, which iOS offers as 清空记录.
+// clearRequestSnapshots drops the whole audit log, exposed as 清空记录 in the UI.
 func (s *Session) clearRequestSnapshots(a *App) {
 	if len(s.Payload.RequestSnapshots) == 0 {
 		return

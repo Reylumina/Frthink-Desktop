@@ -40,8 +40,10 @@ pwsh -NoProfile -File scripts/build-installer.ps1
 ```
 
 `.golangci.yml` enables Go's default linters plus `revive`, `misspell`,
-`modernize`, and `gocritic`'s diagnostic tag. Keep `gofumpt` as the formatter
-of record through `task fmt` / `tools/quick.ps1`.
+`modernize`, `gocritic`'s diagnostic tag, `funlen` (`lines: 150`, `statements: 95`),
+and `nestif` (`min-complexity: 8`) on production code. `tools/quick.ps1` also
+prints a non-blocking warning for any Go file over 650 lines. Keep `gofumpt` as
+the formatter of record through `task fmt` / `tools/quick.ps1`.
 
 Run targeted tests and MyGo reactive checks:
 
@@ -73,8 +75,9 @@ headless tests remain deterministic.
 ## Archive & storage rules
 
 - JSON wire tags in `internal/core/models` and keys in `internal/core/archive`
-  mirror Android `v0.8.236` and iOS. Add round-trip tests for every new field;
-  real iOS/Android device round-trips must be marked unverified until run.
+  mirror Android `v0.8.236` backups and the desktop local storage format. Add
+  round-trip tests for every new field; real Android device round-trips must be
+  marked unverified until run.
 - Full JSON backups (including `gzip+base64` compressed JSON backups) stream
   through `PlanFullImport` / `EachProject` / `EachSharedSource`
   (`full_stream.go`, `envelope.go`).

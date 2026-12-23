@@ -63,8 +63,8 @@ func TestPromptBlockRenderedRespectsItsOwnHeading(t *testing.T) {
 	}
 }
 
-// The body range label tells the model which part of the manuscript it is reading,
-// and iOS relies on the same three labels, so the wording has to stay.
+// The body range label tells the model which part of the manuscript it is
+// reading; the wording is part of the prompt parity contract, so it has to stay.
 func TestBodyRangeLabels(t *testing.T) {
 	if got := FullBodyRange().Label(); strings.TrimSpace(got) == "" {
 		t.Fatalf("full range has no label")

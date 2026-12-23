@@ -10,7 +10,7 @@ import (
 const UntitledTitle = "未命名书项目"
 
 // Project is one book on the shelf. Fields match the Android projects table
-// and the iOS Project type.
+// and the desktop project.json file.
 type Project struct {
 	ID                 string  `json:"id"`
 	Title              string  `json:"title"`
@@ -26,7 +26,7 @@ type Project struct {
 	BodyUTF16Length    *int    `json:"bodyUTF16Length,omitempty"`
 }
 
-// NewProject creates a project with the same defaults as the iOS initializer.
+// NewProject creates a project with the desktop defaults.
 func NewProject(title string) Project {
 	id := NewID()
 	if strings.TrimSpace(title) == "" {
@@ -159,7 +159,7 @@ type ProjectPayload struct {
 	OnlineDistillationCheckpoint *OnlineDistillationCheckpoint `json:"onlineDistillationCheckpoint,omitempty"`
 }
 
-// NewProjectPayload returns a payload with the same defaults as iOS.
+// NewProjectPayload returns a payload with the desktop defaults.
 func NewProjectPayload() ProjectPayload {
 	return ProjectPayload{
 		SchemaVersion:            1,
@@ -168,8 +168,8 @@ func NewProjectPayload() ProjectPayload {
 	}
 }
 
-// Normalize fills nil collections so JSON matches the Swift encoder, which
-// writes empty arrays rather than null.
+// Normalize fills nil collections so JSON writes empty arrays rather than null,
+// matching Android backups and desktop local files.
 func (p *ProjectPayload) Normalize() {
 	if p.Chapters == nil {
 		p.Chapters = []Chapter{}

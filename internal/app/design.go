@@ -174,7 +174,7 @@ func statusPill(label string) {
 }
 
 // statusPillIn is the same pill in a chosen color: an event still in motion reads as
-// accent while a settled one reads as done, which is how iOS tints them.
+// accent while a settled one reads as done.
 func statusPillIn[V style.ColorValue](label string, color V) {
 	kit.StatusPill(label, color)
 }

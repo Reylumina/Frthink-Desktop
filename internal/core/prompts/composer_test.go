@@ -125,9 +125,8 @@ func TestWritingMessagesPutBodyBeforeImitation(t *testing.T) {
 }
 
 // The recentTwo policy keeps the reasoning of the last two assistant turns, and
-// with a single turn that means that one. iOS asks for the same thing
-// (`assistantIndices.suffix(2)`), so a short conversation replays its reasoning on
-// both clients instead of only on iOS.
+// with a single turn that means that one, so a short conversation replays its
+// reasoning instead of dropping it.
 func TestRecentTwoReasoningKeepsTheOnlyAssistantTurn(t *testing.T) {
 	single := []models.ChatMessage{
 		models.NewChatMessage(models.RoleUser, "问题"),

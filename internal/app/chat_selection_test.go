@@ -33,9 +33,9 @@ func chatSelectionLen(a *App) int {
 	return a.chatSelected.PeekLen()
 }
 
-// iOS lets the author mark several turns and delete them in one step through
-// WriterSelectionBar. Desktop had single-message deletion only, so clearing a
-// long mis-sent branch meant one confirmation per turn.
+// Multi-select lets the author mark several turns and delete them in one step.
+// Single-message deletion alone meant clearing a long mis-sent branch required one
+// confirmation per turn.
 func TestMultiSelectDeletesOnlyTheMarkedTurns(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("多选的书")

@@ -78,8 +78,8 @@ func TestTranslationSegmentsEmpty(t *testing.T) {
 }
 
 // An over-long unit must break at a clause boundary, not at a fixed character
-// count. The iOS client cuts the same way, and the cut position feeds the hash
-// that finds a translation already stored by another client.
+// count. The cut position feeds the cache key hash, so a different cut would
+// miss a translation already stored by another client.
 func TestOverlongSegmentsBreakOnPunctuation(t *testing.T) {
 	source := strings.Repeat("雨", 605) + "，后半段继续写下去。"
 	segments := TranslationSegments(source)

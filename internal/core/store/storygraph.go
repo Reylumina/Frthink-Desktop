@@ -21,7 +21,7 @@ func (s *Store) LoadStoryGraph(projectID string) ([]byte, error) {
 }
 
 // SaveStoryGraph writes the graph without its checkpoint cache. The caller
-// strips checkpoints before persisting, as the iOS build does.
+// strips checkpoints before persisting so stored graphs stay compact.
 func (s *Store) SaveStoryGraph(projectID string, data []byte) error {
 	dir, err := s.projectDir(projectID)
 	if err != nil {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -71,33 +72,11 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 		a.setRulesStatus(message, auto)
 		return
 	}
-	model := strings.TrimSpace(a.settings.SummaryModel)
-	if model == "" {
-		model = provider.ResolvedModel()
-	}
-	contextWindow := a.settings.ContextWindowTokens
-	budget, err := llm.MakeBudget(a.settings, model, contextWindow)
-	if err != nil {
-		a.setRulesStatus(err.Error(), auto)
+	request, status := a.buildLongTermRulesRequest(s, provider, turns)
+	if status != "" {
+		a.setRulesStatus(status, auto)
 		return
 	}
-	messages := []models.LLMMessage{
-		models.SystemMessage(prompts.ConversationRulesSystem),
-		models.UserMessage(prompts.LongTermRulesUserMessage(s.Payload.World.LongTermRules, turns)),
-	}
-	if estimated := llm.EstimateMessages(messages); budget.EffectiveInputBudget > 0 && estimated > budget.EffectiveInputBudget {
-		a.setRulesStatus(fmt.Sprintf("摘要请求超过预算：估算 %d token，上限 %d token，没有发送请求。",
-			estimated, budget.EffectiveInputBudget), auto)
-		return
-	}
-	request := llm.NewRequest(model, messages)
-	request.Stream = false
-	request.Temperature = provider.Temperature
-	request.MaxTokens = min(provider.MaxTokens, 4096)
-	if request.MaxTokens <= 0 {
-		request.MaxTokens = minCompletionTokens
-	}
-	request.FailOnLength = true
 
 	ctx, cancel := context.WithTimeout(a.lifecycleContext(), 120*time.Second)
 	run := a.rulesTask.begin(cancel)
@@ -112,68 +91,109 @@ func (a *App) startLongTermRulesUpdate(s *Session, selected []models.ChatMessage
 		defer cancel()
 		started := time.Now()
 		raw, err := client.Complete(ctx, request)
-		a.Update(func() {
-			current := a.rulesTask.current(run)
-			if current {
-				a.rulesTask.finish(run)
-			}
-			if !current || a.session != s {
-				a.Invalidate()
-				return
-			}
-			if err != nil {
-				if ctx.Err() == context.Canceled {
-					a.rulesStatus = "已停止归纳"
-				} else {
-					a.rulesStatus = "归纳失败：" + err.Error()
-					a.recordDiagnostic(models.DiagnosticEvent{
-						Operation: "long_term_rules",
-						Stage:     "complete",
-						Result:    "error",
-						Failure:   err.Error(),
-						ElapsedMs: time.Since(started).Milliseconds(),
-					})
-					if auto {
-						a.Toast("归纳长期规则失败：" + err.Error())
-					}
-				}
-				a.Invalidate()
-				return
-			}
-			a.recordDiagnostic(models.DiagnosticEvent{
-				Operation: "long_term_rules",
-				Stage:     "complete",
-				Result:    "ok",
-				ElapsedMs: time.Since(started).Milliseconds(),
-			})
-			text := strings.TrimSpace(raw)
-			switch {
-			case text == "":
-				a.rulesStatus = "长期规则更新返回了空响应。"
-			case isNoAdditions(text):
-				markEvaluatedSummaryKeys(&s.Payload.World, keys)
-				s.scheduleSave(a)
-				a.rulesStatus = "长期规则没有变化。"
-			default:
-				if text == prompts.MarkerNoLongTermRules {
-					text = ""
-				}
-				if !s.Payload.World.ApplySummaryUpdate(text, keys, models.Now().Millis()) {
-					markEvaluatedSummaryKeys(&s.Payload.World, keys)
-					s.scheduleSave(a)
-					a.rulesStatus = "长期规则没有变化。"
-					break
-				}
-				s.scheduleSave(a)
-				s.SaveNow(a)
-				a.rulesStatus = "长期规则已更新。"
-				if !auto {
-					a.Toast("长期规则已更新。")
+		a.applyLongTermRulesResult(ctx, s, run, raw, err, keys, auto, started)
+	}()
+}
+
+// buildLongTermRulesRequest returns the prepared request, or a user-facing
+// status message when the request cannot be sent.
+func (a *App) buildLongTermRulesRequest(s *Session, provider *models.ProviderSetting, turns []string) (llm.Request, string) {
+	model := cmp.Or(strings.TrimSpace(a.settings.SummaryModel), provider.ResolvedModel())
+	contextWindow := a.settings.ContextWindowTokens
+	budget, err := llm.MakeBudget(a.settings, model, contextWindow)
+	if err != nil {
+		return llm.Request{}, err.Error()
+	}
+	messages := []models.LLMMessage{
+		models.SystemMessage(prompts.ConversationRulesSystem),
+		models.UserMessage(prompts.LongTermRulesUserMessage(s.Payload.World.LongTermRules, turns)),
+	}
+	if estimated := llm.EstimateMessages(messages); budget.EffectiveInputBudget > 0 && estimated > budget.EffectiveInputBudget {
+		return llm.Request{}, fmt.Sprintf("摘要请求超过预算：估算 %d token，上限 %d token，没有发送请求。",
+			estimated, budget.EffectiveInputBudget)
+	}
+	request := llm.NewRequest(model, messages)
+	request.Stream = false
+	request.Temperature = provider.Temperature
+	request.MaxTokens = min(provider.MaxTokens, 4096)
+	if request.MaxTokens <= 0 {
+		request.MaxTokens = minCompletionTokens
+	}
+	request.FailOnLength = true
+	return request, ""
+}
+
+func (a *App) applyLongTermRulesResult(
+	ctx context.Context,
+	s *Session,
+	run uint64,
+	raw string,
+	err error,
+	keys []string,
+	auto bool,
+	started time.Time,
+) {
+	a.Update(func() {
+		current := a.rulesTask.current(run)
+		if current {
+			a.rulesTask.finish(run)
+		}
+		if !current || a.session != s {
+			a.Invalidate()
+			return
+		}
+		if err != nil {
+			if ctx.Err() == context.Canceled {
+				a.rulesStatus = "已停止归纳"
+			} else {
+				a.rulesStatus = "归纳失败：" + err.Error()
+				a.recordDiagnostic(models.DiagnosticEvent{
+					Operation: "long_term_rules",
+					Stage:     "complete",
+					Result:    "error",
+					Failure:   err.Error(),
+					ElapsedMs: time.Since(started).Milliseconds(),
+				})
+				if auto {
+					a.Toast("归纳长期规则失败：" + err.Error())
 				}
 			}
 			a.Invalidate()
+			return
+		}
+		a.recordDiagnostic(models.DiagnosticEvent{
+			Operation: "long_term_rules",
+			Stage:     "complete",
+			Result:    "ok",
+			ElapsedMs: time.Since(started).Milliseconds(),
 		})
-	}()
+		text := strings.TrimSpace(raw)
+		switch {
+		case text == "":
+			a.rulesStatus = "长期规则更新返回了空响应。"
+		case isNoAdditions(text):
+			markEvaluatedSummaryKeys(&s.Payload.World, keys)
+			s.scheduleSave(a)
+			a.rulesStatus = "长期规则没有变化。"
+		default:
+			if text == prompts.MarkerNoLongTermRules {
+				text = ""
+			}
+			if !s.Payload.World.ApplySummaryUpdate(text, keys, models.Now().Millis()) {
+				markEvaluatedSummaryKeys(&s.Payload.World, keys)
+				s.scheduleSave(a)
+				a.rulesStatus = "长期规则没有变化。"
+				break
+			}
+			s.scheduleSave(a)
+			s.SaveNow(a)
+			a.rulesStatus = "长期规则已更新。"
+			if !auto {
+				a.Toast("长期规则已更新。")
+			}
+		}
+		a.Invalidate()
+	})
 }
 
 func (a *App) setRulesStatus(message string, auto bool) {

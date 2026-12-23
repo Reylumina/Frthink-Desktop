@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,6 +16,7 @@ func TestCustomProviderPickers(t *testing.T) {
 	a.settingsProvider = len(a.settings.Providers) - 1
 
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 
@@ -34,6 +36,7 @@ func TestProviderPlaceholdersMatchSelectedProvider(t *testing.T) {
 	a.settingsProvider = 0
 
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 
@@ -77,6 +80,7 @@ func TestAddAndDeleteProvider(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 
@@ -99,6 +103,7 @@ func TestProviderTabClickUpdatesMountedEditor(t *testing.T) {
 	a.settingsProvider = 0
 
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 	if !tt.HasText("接口协议") {
@@ -140,6 +145,7 @@ func TestProviderTabClickUpdatesMountedEditor(t *testing.T) {
 func TestAddProviderKindUpdatesMountedSettingsPage(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 	if !tt.HasText("5 个") {
@@ -165,6 +171,7 @@ func TestAddProviderKindUpdatesMountedSettingsPage(t *testing.T) {
 func TestCredentialActionsUpdateMountedSettingsPage(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 	if tt.HasText("删除凭据") {
@@ -250,6 +257,7 @@ func TestInitialFiveProvidersAreLocked(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 
@@ -281,6 +289,7 @@ func TestAddProviderKindCreatesCredentialAndShowsAPIKeyField(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.router.Replace("/settings")
 	settlePage(tt)
 
@@ -302,16 +311,36 @@ func TestAddProviderKindCreatesCredentialAndShowsAPIKeyField(t *testing.T) {
 func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("同名书")
+	otherID := a.session.Project.ID
 	a.NewProject("同名书")
+	sessionID := a.session.Project.ID
 
-	projects, err := a.store.LoadProjects()
-	if err != nil || len(projects) < 2 {
-		t.Fatalf("LoadProjects = (%d, %v), want >= 2", len(projects), err)
+	// Project update times persist at whole-second precision, so two books
+	// created in the same second would otherwise tie in the store sort and make
+	// the dropdown label order depend on directory iteration.
+	projects := a.visibleProjects(false)
+	if len(projects) != 2 {
+		t.Fatalf("visibleProjects = %d, want 2", len(projects))
 	}
-	wantFirst := projects[0].ID
-	wantSecond := projects[1].ID
+	for i := range projects {
+		if projects[i].ID == sessionID {
+			projects[i].UpdatedAt = models.Now()
+		} else {
+			projects[i].UpdatedAt = models.Date{Time: time.Now().Add(-time.Hour)}
+		}
+		if err := a.store.SaveProject(projects[i]); err != nil {
+			t.Fatalf("SaveProject %q: %v", projects[i].ID, err)
+		}
+	}
+	a.RefreshProjects()
+
+	projects = a.visibleProjects(false)
+	if len(projects) != 2 || projects[0].ID != sessionID || projects[1].ID != otherID {
+		t.Fatalf("visibleProjects after refresh = %+v, want newest %q then %q", projects, sessionID, otherID)
+	}
 
 	tt := ui.NewTester(a.View, 1280, 820)
+	t.Cleanup(tt.Close)
 	a.applySettingsTab(settingsTabArchive)
 	a.router.Replace("/settings")
 	settlePage(tt)
@@ -330,7 +359,7 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	settlePage(tt)
-	if selected := a.archiveProjectSignal().Peek(); selected != wantSecond || selected == wantFirst {
-		t.Fatalf("archiveProjectID = %q, want %q (first=%q)", selected, wantSecond, wantFirst)
+	if selected := a.archiveProjectSignal().Peek(); selected != otherID || selected == sessionID {
+		t.Fatalf("archiveProjectID = %q, want %q (first=%q)", selected, otherID, sessionID)
 	}
 }

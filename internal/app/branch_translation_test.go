@@ -6,7 +6,7 @@ import (
 	"frthink/internal/core/models"
 )
 
-// iOS duplicate() copies the translation source and re-keys the segments onto the
+// Creating a branch copies the translation source and re-keys the segments onto the
 // branch, because two books must not share a translation primary key. A branch that
 // dropped the translation work would look complete on the shelf and lose it the
 // moment the author opened the translation page.
@@ -63,8 +63,8 @@ func TestABranchInheritsItsTranslationWork(t *testing.T) {
 	}
 }
 
-// An unsaved edit in the open book travels with the copy, which is what iOS does by
-// duplicating the open session rather than the stored files.
+// An unsaved edit in the open book travels with the copy because branching reads the
+// open session rather than only the stored files.
 func TestABranchTakesTheUnsavedSourceOfTheOpenBook(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("开着的母本")

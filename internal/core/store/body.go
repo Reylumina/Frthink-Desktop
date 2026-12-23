@@ -18,8 +18,8 @@ import (
 	"frthink/internal/core/models"
 )
 
-// BodyPageSize is the UTF-16 units held by one manuscript page, matching the
-// iOS client's 32,000-unit boundary.
+// BodyPageSize is the UTF-16 units held by one manuscript page: the
+// 32,000-unit boundary used when a long book is paged for local storage.
 const BodyPageSize = 32_000
 
 // BodyMeta is the small header loaded before any page ciphertext.

@@ -282,8 +282,8 @@ func (a *App) clearConfirmDialog() {
 }
 
 // resetProjectTransient drops what belonged to the book being left and stops its
-// streaming work. iOS cancels both when its pane goes away; a reply that keeps
-// running here would only produce deltas the session guards throw away.
+// streaming work. A reply that keeps running after the pane goes away would only
+// produce deltas the session guards throw away.
 func (a *App) resetProjectTransient(project models.Project) {
 	a.openRun++
 	a.withdrawn = nil
@@ -345,8 +345,8 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 	snapshot := projectSnapshot{project: project}
 	// A project is created together with its payload, so a missing file means the
 	// directory lost it. Opening it as an empty book would let the next save
-	// overwrite what is left, so the open stops here the way iOS reports
-	// payloadUnavailable.
+	// overwrite what is left, so the open stops here and reports that payload.json
+	// is missing.
 	if err := checkPayloadPresent(st, project); err != nil {
 		snapshot.failed = err
 		return snapshot

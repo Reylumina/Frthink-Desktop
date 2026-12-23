@@ -106,9 +106,9 @@ type palette = design.Palette
 // without threading the struct through every call.
 func deskPalette(t *ui.Theme) palette { return design.For(t) }
 
-// Motion tokens. Following iOS spring physics: fast initial attack, smooth
-// critically-damped deceleration, zero layout-box trailing on ordinary
-// buttons/cards, and no overlapping ghost exits or blur smearing.
+// Motion tokens. Spring physics with a fast initial attack, smooth critically-damped
+// deceleration, zero layout-box trailing on ordinary buttons/cards, and no
+// overlapping ghost exits or blur smearing.
 var (
 	motionHover    = kit.MotionHover
 	motionPress    = kit.MotionPress
@@ -122,8 +122,8 @@ var (
 	// springSheet drives the chat rail's active capsule (matched geometry);
 	// dialogs fade in through kit.Dialog's own SpringSheet.
 	springSheet = kit.SpringSheet
-	// springPage is the iOS navigation push and pop: 350 ms, critically
-	// damped, so the page arrives at once without overshoot.
+	// springPage drives navigation push and pop: 350 ms, critically damped, so
+	// the page arrives at once without overshoot.
 	springPage = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0}}
 )
 
@@ -133,8 +133,8 @@ var (
 // the entrance.
 var pageEnterFor = springPage.Spring.SettleTime() + 16*time.Millisecond
 
-// pageSlide is how far a pushed or popped page travels. iOS moves the whole
-// width on a phone; a desktop keeps the direction readable with a short slide.
+// pageSlide is how far a pushed or popped page travels. The desktop keeps the
+// direction readable with a short slide instead of moving the full window width.
 const pageSlide float32 = 40
 
 // motionScroll glides the transcript between anchor turns with zero overshoot.

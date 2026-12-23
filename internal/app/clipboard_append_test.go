@@ -82,7 +82,7 @@ func TestCopyingReportsAClipboardFailure(t *testing.T) {
 }
 
 // 追加到末尾 puts the reply after the last character and keeps the receipt that makes
-// the append undoable, which is what iOS appendToManuscript does.
+// the append undoable.
 func TestAppendingAReplyGoesToTheEnd(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("追加的书")

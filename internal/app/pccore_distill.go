@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -76,9 +77,8 @@ func (a *App) runPCCoreDistillation(
 	if state == nil {
 		return models.VerifiedPatch{}, errors.New("未配置可用的 AI 服务商")
 	}
-	var providerCopy models.ProviderSetting
+	providerCopy := state.provider
 	hasProvider := state.hasProvider
-	providerCopy = state.provider
 	apiKey := state.apiKey
 	worldBuildInstruction := state.worldBuildInstruction
 	summaryModel := state.summaryModel
@@ -103,10 +103,7 @@ func (a *App) runPCCoreDistillation(
 	if strings.TrimSpace(apiKey) == "" && !isLoopbackBaseURL(providerCopy.BaseURLForDisplay()) {
 		return models.VerifiedPatch{}, fmt.Errorf("未配置 %s 的 API Key", providerCopy.DisplayTitle())
 	}
-	model := summaryModel
-	if model == "" {
-		model = providerCopy.ResolvedModel()
-	}
+	model := cmp.Or(strings.TrimSpace(summaryModel), providerCopy.ResolvedModel())
 	budgetSettings := models.AppSettings{
 		InputBudgetTokens:    state.inputBudgetTokens,
 		ReservedOutputTokens: state.reservedOutputTokens,
@@ -139,56 +136,87 @@ func (a *App) runPCCoreDistillation(
 	request.MaxTokens = max(providerCopy.MaxTokens, minCompletionTokens)
 	request.FailOnLength = true
 
-	var results []worldRefreshPayload
-	processed := startRune
-	for i, chunk := range chunks {
-		if ctx.Err() != nil {
-			return models.VerifiedPatch{}, ctx.Err()
+	results, processed, err := a.distillChunks(distillChunkJob{
+		ctx:                   ctx,
+		client:                client,
+		request:               request,
+		sourceText:            sourceText,
+		chunks:                chunks,
+		baseline:              baselineCopy,
+		worldBuildInstruction: worldBuildInstruction,
+		startRune:             startRune,
+		started:               started,
+		onProgress:            onProgress,
+	})
+	if err != nil {
+		return models.VerifiedPatch{}, err
+	}
+
+	patch := finalizeDistillationPatch(sourceText, results, baselineCopy, processed)
+	a.recordDistillDiagnostic("complete", "ok", "", len(chunks), len(chunks), started)
+	return patch, nil
+}
+
+type distillChunkJob struct {
+	ctx                   context.Context
+	client                llm.Client
+	request               llm.Request
+	sourceText            string
+	chunks                []worldChunk
+	baseline              *models.DistillationBaseline
+	worldBuildInstruction string
+	startRune             int
+	started               time.Time
+	onProgress            func(done, total int, stage string)
+}
+
+func (a *App) distillChunks(job distillChunkJob) ([]worldRefreshPayload, int, error) {
+	var baseChars []models.CharacterCard
+	baseStyle := ""
+	if job.baseline != nil {
+		baseChars = job.baseline.Characters
+		baseStyle = job.baseline.ImitationTemplate
+	}
+	results := make([]worldRefreshPayload, 0, len(job.chunks))
+	processed := job.startRune
+	for i, chunk := range job.chunks {
+		if job.ctx.Err() != nil {
+			return nil, 0, job.ctx.Err()
 		}
-		if onProgress != nil {
-			onProgress(i+1, len(chunks), "extracting")
+		if job.onProgress != nil {
+			job.onProgress(i+1, len(job.chunks), "extracting")
 		}
-		segment := &prompts.Segment{Index: i + 1, Total: len(chunks), Start: chunk.start + 1, End: chunk.end}
-		request.Messages = prompts.WorldRefreshMessages(
-			baseChars, baseStyle, chunk.textFrom(sourceText),
+		segment := &prompts.Segment{Index: i + 1, Total: len(job.chunks), Start: chunk.start + 1, End: chunk.end}
+		job.request.Messages = prompts.WorldRefreshMessages(
+			baseChars, baseStyle, chunk.textFrom(job.sourceText),
 			len(baseChars) > 0, false, segment, "",
-			worldBuildInstruction,
+			job.worldBuildInstruction,
 		)
-		chunkCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
-		resp, err := client.Complete(chunkCtx, request)
+		chunkCtx, cancel := context.WithTimeout(job.ctx, 180*time.Second)
+		resp, err := job.client.Complete(chunkCtx, job.request)
 		cancel()
 		if err != nil {
-			a.recordDiagnostic(models.DiagnosticEvent{
-				Operation: "distillation",
-				Stage:     "extract",
-				Result:    "error",
-				Failure:   err.Error(),
-				Completed: i,
-				Total:     len(chunks),
-				ElapsedMs: time.Since(started).Milliseconds(),
-			})
-			return models.VerifiedPatch{}, err
+			a.recordDistillDiagnostic("extract", "error", err.Error(), i, len(job.chunks), job.started)
+			return nil, 0, err
 		}
 		parsed, err := parseWorldRefresh(resp)
 		if err != nil {
-			a.recordDiagnostic(models.DiagnosticEvent{
-				Operation: "distillation",
-				Stage:     "parse",
-				Result:    "error",
-				Failure:   err.Error(),
-				Completed: i,
-				Total:     len(chunks),
-				ElapsedMs: time.Since(started).Milliseconds(),
-			})
-			return models.VerifiedPatch{}, err
+			a.recordDistillDiagnostic("parse", "error", err.Error(), i, len(job.chunks), job.started)
+			return nil, 0, err
 		}
 		results = append(results, parsed)
-		if chunk.end > processed {
-			processed = chunk.end
-		}
+		processed = max(processed, chunk.end)
 	}
+	return results, processed, nil
+}
 
-	patch := pccore.BuildVerifiedPatch(results, baselineCopy, pccore.UTF16OffsetForRuneIndex(sourceText, processed))
+func finalizeDistillationPatch(
+	sourceText string,
+	results []worldRefreshPayload,
+	baseline *models.DistillationBaseline,
+	processed int,
+) models.VerifiedPatch {
+	patch := pccore.BuildVerifiedPatch(results, baseline, pccore.UTF16OffsetForRuneIndex(sourceText, processed))
 	if quoteRatio := pccore.ComputeLocalQuoteRatio(sourceText); quoteRatio > 0 {
 		if patch.Imitation == nil {
 			patch.Imitation = &models.ImitationPatch{}
@@ -198,15 +226,19 @@ func (a *App) runPCCoreDistillation(
 	if len(patch.Evidences) == 0 {
 		patch.Evidences = pccore.ExtractChapterEvidences(sourceText)
 	}
+	return patch
+}
+
+func (a *App) recordDistillDiagnostic(stage, result, failure string, completed, total int, started time.Time) {
 	a.recordDiagnostic(models.DiagnosticEvent{
 		Operation: "distillation",
-		Stage:     "complete",
-		Result:    "ok",
-		Completed: len(chunks),
-		Total:     len(chunks),
+		Stage:     stage,
+		Result:    result,
+		Failure:   failure,
+		Completed: completed,
+		Total:     total,
 		ElapsedMs: time.Since(started).Milliseconds(),
 	})
-	return patch, nil
 }
 
 func (a *App) startHeavyDistillation(s *Session) {
@@ -287,69 +319,83 @@ func (a *App) startHeavyDistillation(s *Session) {
 				a.Invalidate()
 			})
 		})
-		a.runOnUI(func() {
-			if a.session != s || !a.worldTask.current(run) {
-				return
-			}
-			a.worldTask.finish(run)
-			a.worldRefresh = ""
-			a.worldTaskLabel = ""
-			a.Invalidate()
-
-			if ctx.Err() == context.Canceled {
-				a.Toast("已停止" + label)
-				return
-			}
-			if err != nil {
-				a.Toast(label + "失败：" + err.Error())
-				return
-			}
-			updateCheckpoint := func() {
-				s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
-					SourceHash: sourceHash,
-					Start:      patch.Cursor.ProcessedUTF16,
-					Stage:      3,
-				}
-			}
-			if len(patch.Characters) == 0 && len(patch.PlotEvents) == 0 && patch.Imitation == nil {
-				updateCheckpoint()
-				s.SaveNow(a)
-				a.Toast(label + "已完成，正文无新增变更")
-				return
-			}
-			if len(patch.Conflicts) > 0 {
-				a.askConfirm(
-					label+"发现设定冲突",
-					fmt.Sprintf("检测到 %d 处人物设定差异（例如「%s」）。\n确定 = 合并全部新设定（含冲突项），取消 = 暂不合入本次蒸馏结果。", len(patch.Conflicts), patch.Conflicts[0].Subject),
-					false,
-					func() {
-						if a.session != s {
-							return
-						}
-						ac, ae := pccore.ApplyVerifiedPatch(&s.Payload.World, patch, true)
-						updateCheckpoint()
-						s.SaveNow(a)
-						a.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, ac, ae))
-						a.Invalidate()
-					},
-				)
-				return
-			}
-			summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
-			a.requestAgentApproval(agentApprovalWorld, summary, func() {
-				if a.session != s {
-					return
-				}
-				ac, ae := pccore.ApplyVerifiedPatch(&s.Payload.World, patch, true)
-				updateCheckpoint()
-				s.SaveNow(a)
-				quotePct := 0.0
-				if patch.Imitation != nil {
-					quotePct = patch.Imitation.QuoteRatio * 100
-				}
-				a.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", label, ac, ae, quotePct))
-				a.Invalidate()
-			})
-		})
+		a.finishHeavyDistillation(ctx, s, run, label, sourceHash, patch, err)
 	}()
+}
+
+func (a *App) finishHeavyDistillation(
+	ctx context.Context,
+	s *Session,
+	run uint64,
+	label string,
+	sourceHash string,
+	patch models.VerifiedPatch,
+	err error,
+) {
+	a.runOnUI(func() {
+		if a.session != s || !a.worldTask.current(run) {
+			return
+		}
+		a.worldTask.finish(run)
+		a.worldRefresh = ""
+		a.worldTaskLabel = ""
+		a.Invalidate()
+
+		if ctx.Err() == context.Canceled {
+			a.Toast("已停止" + label)
+			return
+		}
+		if err != nil {
+			a.Toast(label + "失败：" + err.Error())
+			return
+		}
+		updateCheckpoint := func() {
+			s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
+				SourceHash: sourceHash,
+				Start:      patch.Cursor.ProcessedUTF16,
+				Stage:      3,
+			}
+		}
+		applyPatch := func() (int, int) {
+			ac, ae := pccore.ApplyVerifiedPatch(&s.Payload.World, patch, true)
+			updateCheckpoint()
+			s.SaveNow(a)
+			return ac, ae
+		}
+		if len(patch.Characters) == 0 && len(patch.PlotEvents) == 0 && patch.Imitation == nil {
+			updateCheckpoint()
+			s.SaveNow(a)
+			a.Toast(label + "已完成，正文无新增变更")
+			return
+		}
+		if len(patch.Conflicts) > 0 {
+			a.askConfirm(
+				label+"发现设定冲突",
+				fmt.Sprintf("检测到 %d 处人物设定差异（例如「%s」）。\n确定 = 合并全部新设定（含冲突项），取消 = 暂不合入本次蒸馏结果。", len(patch.Conflicts), patch.Conflicts[0].Subject),
+				false,
+				func() {
+					if a.session != s {
+						return
+					}
+					ac, ae := applyPatch()
+					a.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, ac, ae))
+					a.Invalidate()
+				},
+			)
+			return
+		}
+		summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
+		a.requestAgentApproval(agentApprovalWorld, summary, func() {
+			if a.session != s {
+				return
+			}
+			ac, ae := applyPatch()
+			quotePct := 0.0
+			if patch.Imitation != nil {
+				quotePct = patch.Imitation.QuoteRatio * 100
+			}
+			a.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", label, ac, ae, quotePct))
+			a.Invalidate()
+		})
+	})
 }

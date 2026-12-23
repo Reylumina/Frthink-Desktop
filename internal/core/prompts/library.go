@@ -1,6 +1,6 @@
 // Package prompts is the verbatim port of the 64 prompt templates in
 // docs/spec/04-prompts.md. Text must not be reworded: the model's behavior
-// and the iOS/Android parity checks depend on exact strings.
+// and the prompt parity checks depend on exact strings.
 package prompts
 
 import (

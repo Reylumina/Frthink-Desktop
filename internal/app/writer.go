@@ -32,7 +32,7 @@ type writerUIState struct {
 	composerPillRev *ui.Signal[uint64]
 	// chatSelection is the transcript's multi-select mode. While it is on the
 	// composer gives its place to the selection bar and every turn takes a check
-	// box, the way iOS replaces the input with WriterSelectionBar.
+	// box.
 	chatSelection bool
 	chatSelected  *ui.Set[string]
 	// rail holds the anchor rail's drag and click-jump state. It lives in
@@ -126,8 +126,8 @@ func (a *App) writer(id string) {
 				a.manuscript(s, narrow)
 				return
 			}
-			// A wide window keeps the manuscript beside the conversation. On iOS the
-			// body sits behind a button because a phone shows one column at a time;
+			// A wide window keeps the manuscript beside the conversation. A narrow
+			// layout puts the body behind a button because only one column fits;
 			// here both fit, and reading what came before while writing what comes
 			// next is the whole task.
 			if a.manuscriptPreviewVisible() {

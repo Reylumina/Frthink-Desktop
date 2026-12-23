@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -227,10 +228,10 @@ func (s *Session) readerParagraphTextForRef(ref readerParagraphRef) (string, boo
 }
 
 func readerParagraphTextAt(paragraphs []models.Paragraph, utf16 int) (string, bool) {
-	index := sort.Search(len(paragraphs), func(i int) bool {
-		return paragraphs[i].UTF16 >= utf16
+	index, found := slices.BinarySearchFunc(paragraphs, utf16, func(p models.Paragraph, target int) int {
+		return cmp.Compare(p.UTF16, target)
 	})
-	if index < len(paragraphs) && paragraphs[index].UTF16 == utf16 {
+	if found {
 		return paragraphs[index].Text, true
 	}
 	return "", false
@@ -252,51 +253,41 @@ func (s *Session) readerParagraphUTF16(index int) int {
 	if index < 0 {
 		return 0
 	}
-	n := len(s.readerPrefixRefs)
-	if n == 0 {
-		if index < len(s.ReaderParagraphs) {
-			return s.ReaderParagraphs[index].UTF16
-		}
-		return 0
-	}
-	if index < n {
+	if n := len(s.readerPrefixRefs); index < n {
 		return s.readerPrefixRefs[index].utf16
 	}
-	winIndex := index - n
-	if s.readerBoundaryMerged {
-		winIndex++
-	}
-	if winIndex >= 0 && winIndex < len(s.ReaderParagraphs) {
+	if winIndex, ok := s.resolveReaderWindowIndex(index); ok {
 		return s.ReaderParagraphs[winIndex].UTF16
 	}
 	return 0
+}
+
+// resolveReaderWindowIndex maps a logical paragraph index onto the editor
+// window, skipping the prefix. A merged boundary paragraph consumes the
+// window's first paragraph, so window indices shift by one.
+func (s *Session) resolveReaderWindowIndex(index int) (int, bool) {
+	prefixCount := len(s.readerPrefixRefs)
+	if prefixCount == 0 {
+		return index, index >= 0 && index < len(s.ReaderParagraphs)
+	}
+	if index < prefixCount {
+		return 0, false
+	}
+	winIndex := index - prefixCount
+	if s.readerBoundaryMerged {
+		winIndex++
+	}
+	return winIndex, winIndex >= 0 && winIndex < len(s.ReaderParagraphs)
 }
 
 func (s *Session) readerParagraphAt(index int) (models.Paragraph, bool) {
 	if index < 0 {
 		return models.Paragraph{}, false
 	}
-	n := len(s.readerPrefixRefs)
-	if n == 0 {
-		if index < len(s.ReaderParagraphs) {
-			return s.ReaderParagraphs[index], true
-		}
-		return models.Paragraph{}, false
-	}
-	if index < n {
+	if n := len(s.readerPrefixRefs); index < n {
 		ref := s.readerPrefixRefs[index]
 		if index == n-1 && s.readerBoundaryMerged && len(s.ReaderParagraphs) > 0 {
-			if s.readerMergedValid {
-				return models.Paragraph{Text: s.readerMergedText, UTF16: ref.utf16}, true
-			}
-			text, ok := s.readerParagraphTextForRef(ref)
-			if !ok {
-				return models.Paragraph{}, false
-			}
-			merged := text + s.ReaderParagraphs[0].Text
-			s.readerMergedText = merged
-			s.readerMergedValid = true
-			return models.Paragraph{Text: merged, UTF16: ref.utf16}, true
+			return s.mergedBoundaryParagraph(ref)
 		}
 		text, ok := s.readerParagraphTextForRef(ref)
 		if !ok {
@@ -304,14 +295,24 @@ func (s *Session) readerParagraphAt(index int) (models.Paragraph, bool) {
 		}
 		return models.Paragraph{Text: text, UTF16: ref.utf16}, true
 	}
-	winIndex := index - n
-	if s.readerBoundaryMerged {
-		winIndex++
-	}
-	if winIndex >= 0 && winIndex < len(s.ReaderParagraphs) {
+	if winIndex, ok := s.resolveReaderWindowIndex(index); ok {
 		return s.ReaderParagraphs[winIndex], true
 	}
 	return models.Paragraph{}, false
+}
+
+func (s *Session) mergedBoundaryParagraph(ref readerParagraphRef) (models.Paragraph, bool) {
+	if s.readerMergedValid {
+		return models.Paragraph{Text: s.readerMergedText, UTF16: ref.utf16}, true
+	}
+	text, ok := s.readerParagraphTextForRef(ref)
+	if !ok {
+		return models.Paragraph{}, false
+	}
+	merged := text + s.ReaderParagraphs[0].Text
+	s.readerMergedText = merged
+	s.readerMergedValid = true
+	return models.Paragraph{Text: merged, UTF16: ref.utf16}, true
 }
 
 // releaseReaderCache drops parsed paragraph slices when the user leaves the
@@ -359,27 +360,7 @@ func (s *Session) SyncReader(a *App) {
 		s.readerWindowShifted = false
 		s.readerMergedText = ""
 		s.readerMergedValid = false
-		if s.BodyWindow != nil && s.BodyWindow.StartPage > 0 {
-			if s.readerPrefixReady && s.readerPrefixStartPage != s.BodyWindow.StartPage {
-				s.clearReaderPrefix()
-				s.resetReaderPageCache()
-			}
-			if !s.readerPrefixReady || s.readerPrefixStartPage != s.BodyWindow.StartPage {
-				if a != nil && a.window != nil && s.readerStore != nil {
-					s.startReaderPrefixLoad(a)
-				} else {
-					if err := s.buildReaderPrefixIndex(); err != nil {
-						if a != nil {
-							a.Toast("正文分页读取失败：" + err.Error())
-						}
-						s.clearReaderPrefix()
-						s.resetReaderPageCache()
-					}
-				}
-			}
-		} else {
-			s.clearReaderPrefix()
-		}
+		s.syncReaderPrefix(a)
 		s.ReaderParagraphs = winParagraphs
 		if s.readerPrefixReady {
 			s.shiftReaderWindowParagraphs()
@@ -409,6 +390,32 @@ func (s *Session) SyncReader(a *App) {
 				s.Payload.ReaderOffset = s.readerParagraphUTF16(first)
 			}
 		}
+	}
+}
+
+func (s *Session) syncReaderPrefix(a *App) {
+	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
+		s.clearReaderPrefix()
+		return
+	}
+	startPage := s.BodyWindow.StartPage
+	if s.readerPrefixReady && s.readerPrefixStartPage != startPage {
+		s.clearReaderPrefix()
+		s.resetReaderPageCache()
+	}
+	if s.readerPrefixReady && s.readerPrefixStartPage == startPage {
+		return
+	}
+	if a != nil && a.window != nil && s.readerStore != nil {
+		s.startReaderPrefixLoad(a)
+		return
+	}
+	if err := s.buildReaderPrefixIndex(); err != nil {
+		if a != nil {
+			a.Toast("正文分页读取失败：" + err.Error())
+		}
+		s.clearReaderPrefix()
+		s.resetReaderPageCache()
 	}
 }
 

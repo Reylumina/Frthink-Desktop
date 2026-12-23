@@ -43,9 +43,8 @@ func (s *Session) SelectVariant(a *App, messageID string, delta int) {
 	a.Invalidate()
 }
 
-// WithdrawFrom removes a message and every message after it, the way iOS
-// withdraw(from:) does, and returns what it removed with the index it started at, so
-// the caller can put it back.
+// WithdrawFrom removes a message and every message after it and returns what it
+// removed with the index it started at, so the caller can put it back.
 func (s *Session) WithdrawFrom(messageID string) ([]models.ChatMessage, int) {
 	index := s.messageIndex(messageID)
 	if index < 0 {
@@ -73,7 +72,7 @@ func (s *Session) RestoreMessages(messages []models.ChatMessage, index int) {
 }
 
 // KeepOnlySelectedVariant keeps the reply the author is looking at and drops the
-// regenerations, which iOS offers as 清理历史版本.
+// regenerations, exposed as 清理历史版本 in the writer menu.
 func (s *Session) KeepOnlySelectedVariant(messageID string) {
 	index := s.messageIndex(messageID)
 	if index < 0 {
@@ -101,7 +100,7 @@ func (s *Session) KeepOnlySelectedVariant(messageID string) {
 }
 
 // DeleteSelectedVariant removes the reply on screen and keeps the other regenerations.
-// iOS drops the whole bubble only when it is the last variant left, which is what the
+// The whole bubble is dropped only when it is the last variant left, which is what the
 // writer's 删除当前版本 asks for.
 func (s *Session) DeleteSelectedVariant(a *App, messageID string) {
 	index := s.messageIndex(messageID)
@@ -132,8 +131,8 @@ func (s *Session) DeleteSelectedVariant(a *App, messageID string) {
 	a.Invalidate()
 }
 
-// ClearConversation drops every turn, the way iOS clearConversation does. The
-// manuscript and the narrative state are left alone.
+// ClearConversation drops every turn. The manuscript and the narrative state are
+// left alone.
 func (s *Session) ClearConversation(a *App) {
 	if s.Streaming {
 		s.Stop(a)

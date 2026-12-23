@@ -12,7 +12,7 @@ import (
 	"frthink/internal/core/store"
 )
 
-// bodyRangeValues mirrors the iOS body-range slider. Zero means the whole
+// bodyRangeValues defines the body-range slider choices. Zero means the whole
 // manuscript; other entries are tail sizes in code points.
 var bodyRangeValues = []int{
 	0, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 500_000, 1_000_000,

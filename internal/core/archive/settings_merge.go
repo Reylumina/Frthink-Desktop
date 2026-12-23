@@ -201,7 +201,7 @@ func SettingsFromMergedMap(local map[string]any, machine models.AppSettings) (mo
 }
 
 // BackupCorpusNode renders the desktop corpus libraries in the shared Android
-// and iOS node shape. It returns nil when there is nothing to export.
+// backup node shape. It returns nil when there is nothing to export.
 func BackupCorpusNode(settings models.AppSettings) any {
 	if len(settings.CorpusLibraries) == 0 {
 		return nil
@@ -215,7 +215,7 @@ func BackupCorpusNode(settings models.AppSettings) any {
 				tags = []string{}
 			}
 			// Android CorpusOrigin is an object {projectId, messageId, versionId},
-			// never a bare string. Keep source for Desktop/iOS and emit an empty
+			// never a bare string. Keep source for Desktop and emit an empty
 			// origins list so kotlinx.serialization decodes cleanly.
 			entries = append(entries, map[string]any{
 				"id": entry.ID, "source": entry.Source, "origins": []any{},
@@ -352,9 +352,9 @@ func ApplyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
 	mergeFlatWorldbooks(archived, local)
 	MergeArchivedKeys(archived, local)
 
-	// Android provider aliases only fill what a provider record is missing, so an iOS
-	// export keeps its richer records and an Android archive still arrives with a
-	// provider that can be called.
+	// Structured provider records keep their own fields; flat Android aliases
+	// only fill what a provider record is missing, so an archive that only
+	// carries flat aliases still arrives with a provider that can be called.
 	mergeFlatProviderFields(local, archived)
 	reconcileActiveProvider(local, dst.ActiveProviderID)
 	merged, err := SettingsFromMergedMap(local, *dst)

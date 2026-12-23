@@ -325,13 +325,13 @@ func TestPreservedFieldsAndIDRemapping(t *testing.T) {
 	}
 }
 
-// TestRealFixture reads an export produced by the iOS client when the path
+// TestRealFixture reads an export produced by the Android client when the path
 // is provided. It stays skipped in normal runs because the fixture is too
 // large to check in.
 func TestRealFixture(t *testing.T) {
 	path := os.Getenv("FRTHINK_ARCHIVE_FIXTURE")
 	if path == "" {
-		t.Skip("set FRTHINK_ARCHIVE_FIXTURE to an iOS JSON export")
+		t.Skip("set FRTHINK_ARCHIVE_FIXTURE to an Android JSON export")
 	}
 	backups, err := ReadFile(path)
 	if err != nil {

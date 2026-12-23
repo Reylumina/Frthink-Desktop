@@ -94,9 +94,8 @@ func TestHoverAnimatesWithoutResizingTheControl(t *testing.T) {
 	tt.Frame()
 }
 
-// iOS navigation has one rule for direction: a pushed page arrives from the
-// right, a popped page from the left, and a section switch, as a tab change,
-// arrives in place.
+// Navigation has one rule for direction: a pushed page arrives from the right, a
+// popped page from the left, and a section switch arrives in place.
 func TestPageMotionsFollowNavigationDirection(t *testing.T) {
 	for _, tc := range []struct {
 		name string

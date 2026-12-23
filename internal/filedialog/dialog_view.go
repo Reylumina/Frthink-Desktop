@@ -179,66 +179,25 @@ func (d *Dialog) placeColumn(p design.Palette, narrow bool) {
 
 func (d *Dialog) listColumn(p design.Palette, onAccept func(string)) {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(design.Space2)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space1), s.Align(s.Center)).Children(func() {
-			up := kit.IconButton(iconUp, "上一级")
-			if filepath.Dir(d.Dir) == d.Dir {
-				up.Disabled(true)
-			} else {
-				up.OnClick(func() {
-					parent := filepath.Dir(d.Dir)
-					d.Navigate(parent)
-					d.changed()
-				})
-			}
-			ui.Text(d.Dir).Style(
-				s.FontSize(design.TypeCaptionSize),
-				s.TextColor(p.InkTertiary),
-				s.MaxLines(1),
-				s.Grow(1),
-			)
-			kit.QuietButton("新建文件夹").OnClick(func() {
-				d.newFolderOpen = !d.newFolderOpen
-				d.renameTarget = ""
-				if d.newFolderOpen && d.newFolderName == "" {
-					d.newFolderName = "新建文件夹"
-				}
-				d.changed()
-			})
-			if d.Name != "" && !strings.ContainsAny(d.Name, `/\`) {
-				kit.QuietButton("重命名").OnClick(func() {
-					d.renameTarget = d.Name
-					d.renameDraft = d.Name
-					d.newFolderOpen = false
-					d.changed()
-				})
-			}
-		})
+		d.listToolbar(p)
 		if d.newFolderOpen {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Align(s.Center)).Children(func() {
-				create := func() {
-					_ = d.CreateFolder(d.newFolderName)
-					d.changed()
-				}
-				kit.CompactTextInput(&d.newFolderName, create).Placeholder("新文件夹名称").Style(s.Grow(1))
-				kit.PrimaryButtonHeight("创建", design.ControlHeight).OnClick(create)
-				kit.QuietButton("取消").OnClick(func() {
-					d.newFolderOpen = false
-					d.changed()
-				})
+			create := func() {
+				_ = d.CreateFolder(d.newFolderName)
+				d.changed()
+			}
+			inlineInputBar(&d.newFolderName, "新文件夹名称", "创建", create, func() {
+				d.newFolderOpen = false
+				d.changed()
 			})
 		}
 		if d.renameTarget != "" {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Align(s.Center)).Children(func() {
-				rename := func() {
-					_ = d.RenameEntry(d.renameTarget, d.renameDraft)
-					d.changed()
-				}
-				kit.CompactTextInput(&d.renameDraft, rename).Placeholder("新名称").Style(s.Grow(1))
-				kit.PrimaryButtonHeight("确定", design.ControlHeight).OnClick(rename)
-				kit.QuietButton("取消").OnClick(func() {
-					d.renameTarget = ""
-					d.changed()
-				})
+			rename := func() {
+				_ = d.RenameEntry(d.renameTarget, d.renameDraft)
+				d.changed()
+			}
+			inlineInputBar(&d.renameDraft, "新名称", "确定", rename, func() {
+				d.renameTarget = ""
+				d.changed()
 			})
 		}
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).KeepScrollbars(true).Children(func() {
@@ -251,53 +210,102 @@ func (d *Dialog) listColumn(p design.Palette, onAccept func(string)) {
 					)
 				}
 				ui.For(d.entries, func(item entry) string { return item.name }, func(item entry) {
-					selected := d.Name == item.name
-					rowStyle := s.Of(
-						s.Width(s.Fill),
-						s.Height(design.ControlHeight),
-						s.Padding(0, design.Space2),
-						s.Gap(design.Space2),
-						s.Radius(design.RadiusTight),
-						s.Justify(s.Start),
-						s.Hover(s.Background(p.Hover)),
-						kit.MotionHover,
-					)
-					if selected {
-						rowStyle = s.Of(rowStyle, s.Background(p.Hover))
-					}
-					row := ui.ButtonBase().Label(item.name).Style(rowStyle)
-					row.Children(func() {
-						if item.dir {
-							ui.Icon(iconFolder).Style(s.Width(15), s.Height(15), s.TextColor(p.Accent))
-						} else {
-							ui.Icon(iconFile).Style(s.Width(15), s.Height(15), s.TextColor(p.InkTertiary))
-						}
-						ui.Text(item.name).Style(s.FontSize(design.TypeCaptionSize), s.TextColor(p.Ink), s.MaxLines(1))
-					})
-					row.OnClick(func() {
-						d.Select(item)
-						d.changed()
-					})
-					row.OnPointer(func(ev ui.PointerEvent) {
-						if ev.Kind != ui.PointerPress || ev.Clicks != 2 {
-							return
-						}
-						d.Select(item)
-						if !item.dir {
-							// A double click on a file confirms it, as the
-							// platform dialogs do.
-							if path, ok := d.Confirm(); ok {
-								if onAccept != nil {
-									onAccept(path)
-								}
-								return
-							}
-						}
-						d.changed()
-					})
+					d.fileEntryRow(p, item, onAccept)
 				})
 			})
 		})
+	})
+}
+
+func (d *Dialog) listToolbar(p design.Palette) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space1), s.Align(s.Center)).Children(func() {
+		up := kit.IconButton(iconUp, "上一级")
+		if filepath.Dir(d.Dir) == d.Dir {
+			up.Disabled(true)
+		} else {
+			up.OnClick(func() {
+				parent := filepath.Dir(d.Dir)
+				d.Navigate(parent)
+				d.changed()
+			})
+		}
+		ui.Text(d.Dir).Style(
+			s.FontSize(design.TypeCaptionSize),
+			s.TextColor(p.InkTertiary),
+			s.MaxLines(1),
+			s.Grow(1),
+		)
+		kit.QuietButton("新建文件夹").OnClick(func() {
+			d.newFolderOpen = !d.newFolderOpen
+			d.renameTarget = ""
+			if d.newFolderOpen && d.newFolderName == "" {
+				d.newFolderName = "新建文件夹"
+			}
+			d.changed()
+		})
+		if d.Name != "" && !strings.ContainsAny(d.Name, `/\`) {
+			kit.QuietButton("重命名").OnClick(func() {
+				d.renameTarget = d.Name
+				d.renameDraft = d.Name
+				d.newFolderOpen = false
+				d.changed()
+			})
+		}
+	})
+}
+
+func inlineInputBar(draft *string, placeholder, confirmLabel string, onConfirm, onCancel func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Align(s.Center)).Children(func() {
+		kit.CompactTextInput(draft, onConfirm).Placeholder(placeholder).Style(s.Grow(1))
+		kit.PrimaryButtonHeight(confirmLabel, design.ControlHeight).OnClick(onConfirm)
+		kit.QuietButton("取消").OnClick(onCancel)
+	})
+}
+
+func (d *Dialog) fileEntryRow(p design.Palette, item entry, onAccept func(string)) {
+	selected := d.Name == item.name
+	rowStyle := s.Of(
+		s.Width(s.Fill),
+		s.Height(design.ControlHeight),
+		s.Padding(0, design.Space2),
+		s.Gap(design.Space2),
+		s.Radius(design.RadiusTight),
+		s.Justify(s.Start),
+		s.Hover(s.Background(p.Hover)),
+		kit.MotionHover,
+	)
+	if selected {
+		rowStyle = s.Of(rowStyle, s.Background(p.Hover))
+	}
+	row := ui.ButtonBase().Label(item.name).Style(rowStyle)
+	row.Children(func() {
+		if item.dir {
+			ui.Icon(iconFolder).Style(s.Width(15), s.Height(15), s.TextColor(p.Accent))
+		} else {
+			ui.Icon(iconFile).Style(s.Width(15), s.Height(15), s.TextColor(p.InkTertiary))
+		}
+		ui.Text(item.name).Style(s.FontSize(design.TypeCaptionSize), s.TextColor(p.Ink), s.MaxLines(1))
+	})
+	row.OnClick(func() {
+		d.Select(item)
+		d.changed()
+	})
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerPress || ev.Clicks != 2 {
+			return
+		}
+		d.Select(item)
+		if !item.dir {
+			// A double click on a file confirms it, as the
+			// platform dialogs do.
+			if path, ok := d.Confirm(); ok {
+				if onAccept != nil {
+					onAccept(path)
+				}
+				return
+			}
+		}
+		d.changed()
 	})
 }
 

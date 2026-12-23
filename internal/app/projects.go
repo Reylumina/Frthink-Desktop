@@ -57,7 +57,7 @@ func (a *App) Branches(project models.Project) []models.Project {
 }
 
 // CreateBranch copies the world book and chat history into a new book with
-// an empty manuscript, as the iOS and Android clients do.
+// an empty manuscript, matching the Android client.
 func (a *App) CreateBranch(project models.Project) {
 	// Flush any unsaved edits in the active session first so the branch copies
 	// the latest world book, chat history, and translation work.
@@ -149,8 +149,8 @@ func (a *App) branchSourceText(project models.Project) (string, error) {
 	return source, nil
 }
 
-// branchTranslations returns the parent's segments re-keyed to the branch, the way
-// iOS rewrites the project field before saving the copy.
+// branchTranslations returns the parent's segments so copying the branch can re-key
+// their project field before saving.
 func (a *App) branchTranslations(project models.Project) ([]models.TranslationSegment, error) {
 	if a.session != nil && a.session.Project.ID == project.ID {
 		segments := make([]models.TranslationSegment, 0, len(a.session.Translations))

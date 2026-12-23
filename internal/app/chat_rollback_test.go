@@ -9,7 +9,7 @@ import (
 )
 
 // 回退到此 cuts the conversation back to the instruction that produced a reply and puts
-// that instruction back in the composer, which is what iOS performRollback does.
+// that instruction back in the composer.
 func TestRollingBackPutsTheInstructionBack(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("回退的书")

@@ -22,8 +22,9 @@ func snapshotWithTokens(tokens int) models.RequestSnapshot {
 	}
 }
 
-// Thirty prompts alone can make the payload expensive to encrypt, so iOS trims by
-// total tokens as well as by count. Both caps are asserted here.
+// Thirty prompts alone can make the payload expensive to encrypt, so request
+// snapshots are trimmed by total tokens as well as by count. Both caps are asserted
+// here.
 func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 	payload := models.NewProjectPayload()
 	for range 40 {
@@ -97,7 +98,7 @@ func TestOpeningOversizedSnapshotLogTrimsIt(t *testing.T) {
 }
 
 // One oversized prompt is still kept: an author who sends a huge request must be able
-// to open it afterwards, which is the exception iOS makes.
+// to open it afterwards.
 func TestAnOversizedSnapshotSurvivesAlone(t *testing.T) {
 	payload := models.NewProjectPayload()
 	payload.RequestSnapshots = []models.RequestSnapshot{

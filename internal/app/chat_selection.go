@@ -8,9 +8,8 @@ import (
 )
 
 // Multi-select on the transcript: the author marks several turns and deletes
-// them in one step, which iOS offers through WriterSelectionBar. While the mode
-// is on the composer gives its place to a selection bar and each turn shows a
-// check box in place of its footer actions.
+// them in one step. While the mode is on the composer gives its place to a
+// selection bar and each turn shows a check box in place of its footer actions.
 //
 // The mode is a view state, not payload state: it is not saved, and it ends when
 // the author finishes, sends, or deletes what was selected.
@@ -100,9 +99,9 @@ func (a *App) selectedChatMessages(s *Session) []string {
 	return ids
 }
 
-// confirmDeleteSelected asks before removing the marked turns. The body
-// says the manuscript is untouched, the way the iOS confirmation does: deleting
-// a conversation turn must never read as deleting prose.
+// confirmDeleteSelected asks before removing the marked turns. The body says the
+// manuscript is untouched: deleting a conversation turn must never read as deleting
+// prose.
 func (a *App) confirmDeleteSelected(s *Session) {
 	ids := a.selectedChatMessages(s)
 	if len(ids) == 0 {

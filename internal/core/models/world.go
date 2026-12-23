@@ -113,9 +113,9 @@ type CharacterDynamicSnapshot struct {
 	UpdatedAt   Date     `json:"updatedAt"`
 }
 
-// RenderedSummary is the one-line state a consistency pass reads: where the character is,
-// how they are, and what they carry. It returns "" when the snapshot says nothing, which is
-// what `CharacterDynamicSnapshot.renderedSummary(characterName:)` does on iOS.
+// RenderedSummary is the one-line state a consistency pass reads: where the
+// character is, how they are, and what they carry. It returns "" when the
+// snapshot says nothing.
 func (s CharacterDynamicSnapshot) RenderedSummary(characterName string) string {
 	clauses := make([]string, 0, 3)
 	if location := strings.TrimSpace(s.Location); location != "" {
@@ -154,8 +154,8 @@ type PlotThread struct {
 }
 
 // RenderedLine is how a plot thread reads in a prompt or a check: its title, the
-// characters it involves and what it obliges. A thread with no obligation ends in a full
-// stop, as `PlotThread.renderedLine` does on iOS.
+// characters it involves and what it obliges. A thread with no obligation ends
+// in a full stop.
 func (p PlotThread) RenderedLine() string {
 	head := strings.TrimSpace(p.Title)
 	body := strings.TrimSpace(p.Obligation)
@@ -304,7 +304,7 @@ type WorldBook struct {
 	SummaryPreviousRevisions        []SummaryRevision                 `json:"summaryPreviousRevisions"`
 }
 
-// NewWorldBook returns a world book with the iOS defaults.
+// NewWorldBook returns a world book with the desktop defaults.
 func NewWorldBook() WorldBook {
 	return WorldBook{
 		SummarizedMessageIDs:      []string{},
@@ -395,8 +395,8 @@ func (w *WorldBook) Normalize() {
 	}
 }
 
-// ApplySummaryUpdate persists one summary update, keeping up to ten old
-// revisions, exactly as the iOS implementation does.
+// ApplySummaryUpdate persists one summary update and keeps up to ten older
+// revisions in the summary history.
 func (w *WorldBook) ApplySummaryUpdate(content string, newKeys []string, now int64) bool {
 	if content == w.LongTermRules {
 		return false

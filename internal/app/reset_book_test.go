@@ -9,9 +9,9 @@ import (
 	"frthink/internal/core/models"
 )
 
-// iOS keeps the manuscript and the translation work while clearing the archives,
-// the plot, the rules and the chat. A reset that took the manuscript with it would
-// destroy the author's only copy, so each side of the line is asserted.
+// Resetting a book keeps the manuscript and the translation work while clearing the
+// archives, the plot, the rules and the chat. A reset that took the manuscript with
+// it would destroy the author's only copy, so each side of the line is asserted.
 func TestResetBookState(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("重置的门")

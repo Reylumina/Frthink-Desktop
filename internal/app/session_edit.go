@@ -45,8 +45,8 @@ func (s *Session) applyInsert(a *App, text string) {
 	a.Toast("已插入正文")
 }
 
-// AppendToManuscript puts a reply after the last character of the manuscript, which is
-// what iOS appendToManuscript does. It shares the receipt and undo path with Insert.
+// AppendToManuscript puts a reply after the last character of the manuscript. It
+// shares the receipt and undo path with Insert.
 func (s *Session) AppendToManuscript(a *App, message models.ChatMessage) {
 	text := message.Content()
 	if strings.TrimSpace(text) == "" {

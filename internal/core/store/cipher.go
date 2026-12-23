@@ -9,8 +9,7 @@ import (
 	"sync"
 )
 
-// cipherMagic is the file header of an encrypted payload, matching the iOS
-// PayloadCipher magic.
+// cipherMagic is the file header of an encrypted desktop payload file.
 var cipherMagic = []byte("FRTHENC1")
 
 // ErrNotEncrypted is returned by Open when the data has no magic header.

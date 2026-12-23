@@ -129,7 +129,7 @@ func (s *Session) ensureStreamEstimate(message *models.ChatMessage, messageID st
 // generationCheckpointInterval is how often a running generation is written to
 // disk. The autosave cannot cover it: it is scheduled by edits to the manuscript,
 // and a reply being streamed edits nothing, so a crash mid-reply would lose the
-// whole answer. iOS checkpoints every three seconds for the same reason.
+// whole answer. Checkpointing every three seconds bounds that loss.
 const generationCheckpointInterval = 3 * time.Second
 
 // checkpointDuringGeneration saves the partial reply at most once per interval.
@@ -365,10 +365,9 @@ func (s *Session) dropEmptyAssistantVariant(messageID string) {
 
 // interruptStream ends a generation the author stopped. The partial reply stays in
 // the message and carries the interrupted marker, which the transcript shows as
-// 已中断 and the next regenerate clears. iOS does the same through
-// markInterrupted; without it a stopped reply looked like a finished one. An empty
-// reply is dropped rather than reported as an empty-response error, because the
-// author asked to stop.
+// 已中断 and the next regenerate clears. Without the marker a stopped reply looks
+// like a finished one. An empty reply is dropped rather than reported as an
+// empty-response error, because the author asked to stop.
 func (s *Session) interruptStream(a *App, messageID string) {
 	s.flushStreamBuffers()
 	s.Streaming = false

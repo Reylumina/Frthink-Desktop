@@ -315,40 +315,12 @@ func (s *Store) SaveSharedSourcesWithStats(documents []models.LocalSourceDocumen
 			PromptEndCodePoint:   doc.PromptEndCodePoint,
 			ImportedAt:           doc.ImportedAt,
 		}
-		content := doc.Content
 		existing, hadPrevious := previousByID[doc.ID]
-		if content != "" {
-			if err := s.writeEncryptedFile(s.sharedSourceContentPath(doc.ID), []byte(content)); err != nil {
-				return err
-			}
-		} else if hadPrevious && existing.Content != "" {
-			if _, supplied := contentRunes[doc.ID]; !supplied {
-				// A legacy index carried inline text that the caller did not load;
-				// preserve it in its external content file.
-				if _, err := os.Stat(s.sharedSourceContentPath(doc.ID)); errors.Is(err, os.ErrNotExist) {
-					if err := s.writeEncryptedFile(s.sharedSourceContentPath(doc.ID), []byte(existing.Content)); err != nil {
-						return err
-					}
-				}
-				content = existing.Content
-			}
+		content, writeErr := s.sharedSourceContentForSave(doc.ID, doc.Content, existing, hadPrevious, contentRunes)
+		if writeErr != nil {
+			return writeErr
 		}
-		switch {
-		case content != "":
-			runes, previewText := sharedSourceStats(content)
-			entry.ContentRunes = runes
-			entry.Preview = previewText
-		default:
-			if runes, ok := contentRunes[doc.ID]; ok {
-				entry.ContentRunes = runes
-				if previews != nil {
-					entry.Preview = previews[doc.ID]
-				}
-			} else if hadPrevious {
-				entry.ContentRunes = existing.ContentRunes
-				entry.Preview = existing.Preview
-			}
-		}
+		applySharedSourceMetadata(&entry, doc.ID, content, existing, hadPrevious, contentRunes, previews)
 		file.Documents = append(file.Documents, entry)
 	}
 	if err := s.writeSharedSourcesFile(file); err != nil {
@@ -356,6 +328,53 @@ func (s *Store) SaveSharedSourcesWithStats(documents []models.LocalSourceDocumen
 	}
 	s.cleanupSharedSourceFiles(keepFiles)
 	return nil
+}
+
+func (s *Store) sharedSourceContentForSave(id, content string, existing sharedSourceEntry, hadPrevious bool, contentRunes map[string]int) (string, error) {
+	if content != "" {
+		if err := s.writeEncryptedFile(s.sharedSourceContentPath(id), []byte(content)); err != nil {
+			return "", err
+		}
+		return content, nil
+	}
+	if !hadPrevious || existing.Content == "" {
+		return "", nil
+	}
+	if _, supplied := contentRunes[id]; supplied {
+		return "", nil
+	}
+	// A legacy index carried inline text that the caller did not load;
+	// preserve it in its external content file.
+	if err := s.preserveLegacySharedSourceContent(id, existing.Content); err != nil {
+		return "", err
+	}
+	return existing.Content, nil
+}
+
+func (s *Store) preserveLegacySharedSourceContent(id, content string) error {
+	path := s.sharedSourceContentPath(id)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return s.writeEncryptedFile(path, []byte(content))
+}
+
+func applySharedSourceMetadata(entry *sharedSourceEntry, id, content string, existing sharedSourceEntry, hadPrevious bool, contentRunes map[string]int, previews map[string]string) {
+	if content != "" {
+		entry.ContentRunes, entry.Preview = sharedSourceStats(content)
+		return
+	}
+	if runes, ok := contentRunes[id]; ok {
+		entry.ContentRunes = runes
+		if previews != nil {
+			entry.Preview = previews[id]
+		}
+		return
+	}
+	if hadPrevious {
+		entry.ContentRunes = existing.ContentRunes
+		entry.Preview = existing.Preview
+	}
 }
 
 // SaveSharedSourceContent writes one document's encrypted content file and

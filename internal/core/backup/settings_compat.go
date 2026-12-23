@@ -8,8 +8,8 @@ import (
 	"frthink/internal/core/models"
 )
 
-// SettingsObject starts from the iOS settings JSON and adds the keys Android
-// reads. Extra keys are ignored by iOS and by desktop.
+// SettingsObject starts from the desktop settings JSON and adds the keys
+// Android reads. Extra keys are ignored by both the desktop and Android clients.
 func SettingsObject(settings models.AppSettings) map[string]any {
 	dict, err := settingsObject(settings)
 	if err != nil {

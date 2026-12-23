@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// iOS reports payloadUnavailable when a project has no payload.json. The desktop
-// must stop the same way: a blank book on the shelf would be saved over the remains
-// of the original on the first keystroke.
+// A project with no payload.json must fail to open and report it missing: a blank
+// book on the shelf would be saved over the remains of the original on the first
+// keystroke.
 func TestOpenBookMissingPayload(t *testing.T) {
 	a := newTestApp(t)
 	project, err := a.store.CreateProject("断简")

@@ -14,8 +14,8 @@ import (
 )
 
 // Source is the UI-thread snapshot a full export reads on its goroutine.
-// Settings stays as the archive-shaped map because iOS, Android and the
-// desktop write different key sets.
+// Settings stays as the archive-shaped map because Android backups and
+// desktop local files write different key sets.
 type Source struct {
 	Projects      []models.Project
 	Settings      models.AppSettings

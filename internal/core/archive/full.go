@@ -24,7 +24,7 @@ type ExportProject struct {
 }
 
 // FullBackup is a decoded full backup. Settings is the raw settings object,
-// because iOS, Android and the desktop write different key sets in it.
+// because Android backups and desktop local files write different key sets in it.
 type FullBackup struct {
 	Settings           json.RawMessage
 	CorpusLibrary      json.RawMessage

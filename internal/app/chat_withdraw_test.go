@@ -8,9 +8,9 @@ import (
 	"frthink/internal/core/models"
 )
 
-// iOS keeps the composer draft inside the payload and puts it back when the pane
-// appears, so a half-typed instruction survives closing the book. Desktop kept it in
-// memory only, which lost the text on the next open.
+// The composer draft lives inside the payload and is restored when the book opens,
+// so a half-typed instruction survives closing the book. Keeping it in memory only
+// would lose the text on the next open.
 func TestTheComposerDraftSurvivesClosingTheBook(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("草稿的书")
@@ -115,8 +115,8 @@ func TestWithdrawingKeepsTheEarlierTurns(t *testing.T) {
 	}
 }
 
-// A withdraw is offered back above the composer, which is the desktop form of the iOS
-// undo prompt. The row's 撤回 sits in the message's ⋯ menu rather than on the bubble.
+// A withdraw is offered back above the composer as a desktop undo row. The row's 撤回
+// sits in the message's ⋯ menu rather than on the bubble.
 func TestTheChatOffersTheWithdrawalBack(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("撤回的界面")
@@ -150,8 +150,8 @@ func TestTheChatOffersTheWithdrawalBack(t *testing.T) {
 	}
 }
 
-// Keeping only the shown variant is what iOS calls 清理历史版本: the regenerations of a
-// reply are otherwise carried forever.
+// 清理历史版本 keeps only the shown variant; the regenerations of a reply are
+// otherwise carried forever.
 func TestKeepingOnlyTheShownVariant(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("多版本")

@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// The archive reader has to accept a segment written by the Android client, which
-// stores the ordinal as index and the text as text, and by the iOS client, which
-// writes segment and payload with a zh-CN target. A row that fails here costs the
-// reader a cached translation.
+// The archive reader has to accept a segment written by the Android backup,
+// which stores the ordinal as index and the text as text, and a desktop local
+// row, which stores segment and payload with a zh-CN target. A row that fails
+// here costs the reader a cached translation.
 func TestTranslationSegmentAcceptsBothRowShapes(t *testing.T) {
 	var android TranslationSegment
 	if err := json.Unmarshal([]byte(`{"project":"p1","index":3,"text":"雨停了","sourceHash":"h1"}`), &android); err != nil {
@@ -26,15 +26,15 @@ func TestTranslationSegmentAcceptsBothRowShapes(t *testing.T) {
 		t.Fatalf("a row without a timestamp was left unset")
 	}
 
-	var ios TranslationSegment
-	if err := json.Unmarshal([]byte(`{"id":"s1","segment":4,"payload":"风停了","target":"zh-CN","updatedAt":"2026-11-29T05:04:05Z"}`), &ios); err != nil {
+	var desktop TranslationSegment
+	if err := json.Unmarshal([]byte(`{"id":"s1","segment":4,"payload":"风停了","target":"zh-CN","updatedAt":"2026-11-29T05:04:05Z"}`), &desktop); err != nil {
 		t.Fatal(err)
 	}
-	if ios.Segment != 4 || ios.Payload != "风停了" || ios.Target != DefaultTranslationTarget {
-		t.Fatalf("ios row decoded as %+v", ios)
+	if desktop.Segment != 4 || desktop.Payload != "风停了" || desktop.Target != DefaultTranslationTarget {
+		t.Fatalf("desktop row decoded as %+v", desktop)
 	}
-	if ios.UpdatedAt.IsZero() || ios.UpdatedAt.Year() != 2026 {
-		t.Fatalf("updatedAt = %v", ios.UpdatedAt)
+	if desktop.UpdatedAt.IsZero() || desktop.UpdatedAt.Year() != 2026 {
+		t.Fatalf("updatedAt = %v", desktop.UpdatedAt)
 	}
 }
 
@@ -50,8 +50,8 @@ func TestTranslationSegmentKeepsARowWithoutSourceHash(t *testing.T) {
 	}
 }
 
-// Summary source keys are compared against the hash iOS stored, so the key format
-// and the order-insensitive hash have to stay exactly as written.
+// Summary source keys are compared against the hash stored on Android, so the
+// key format and the order-insensitive hash have to stay exactly as written.
 func TestSummaryKeyFormatAndOrderInsensitiveHash(t *testing.T) {
 	key := SummaryKey{}
 	content := "让某人出海"
@@ -79,8 +79,9 @@ func TestSummaryKeyFormatAndOrderInsensitiveHash(t *testing.T) {
 	}
 }
 
-// iOS writes ISO 8601 without fractional seconds and rejects a fraction when it
-// reads back. The desktop must not introduce one.
+// Dates on the wire use ISO 8601 without fractional seconds; the reader still
+// accepts a fraction written by an older build, but the desktop must not
+// introduce one.
 func TestDateRoundTripsWithoutFractionalSeconds(t *testing.T) {
 	original := Date{Time: time.Date(2026, 11, 29, 5, 4, 5, 123456789, time.UTC)}
 	encoded, err := json.Marshal(original)
@@ -124,9 +125,9 @@ func TestSingleLineCollapsesLineBreaks(t *testing.T) {
 	}
 }
 
-// A payload written by an older build carries nulls where the Swift encoder writes
-// empty arrays, so normalising it must fill every collection and repair the two
-// offsets that outlived their scene.
+// A payload written by an older build carries nulls where the current encoder
+// writes empty arrays, so normalising it must fill every collection and repair
+// the two offsets that outlived their scene.
 func TestProjectPayloadNormalizeFillsCollectionsAndRepairsOffsets(t *testing.T) {
 	var payload ProjectPayload
 	payload.SceneBoundaryOffset = new(-12)

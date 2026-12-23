@@ -1,9 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,7 +32,7 @@ type worldChunk struct {
 	byteStart, byteEnd int
 }
 
-type worldRefreshChunkResult struct {
+type worldRefreshResult struct {
 	added, updated, processed int
 	failure                   error
 	canceled                  bool
@@ -58,16 +60,8 @@ func (a *App) startWorldRefresh(s *Session) {
 	}
 	world := s.Payload.World
 	baseline := models.SnapshotWorldRefreshBaseline(world)
-	world.Characters = append([]models.CharacterCard(nil), world.Characters...)
-	world.AnalysisSegments = append([]models.CharacterAnalysisSegment(nil), world.AnalysisSegments...)
-	world.CompletedAnalysisSegments = append([]int(nil), world.CompletedAnalysisSegments...)
-	for i := range world.Characters {
-		world.Characters[i].Aliases = append([]string(nil), world.Characters[i].Aliases...)
-	}
-	model := strings.TrimSpace(a.settings.SummaryModel)
-	if model == "" {
-		model = provider.ResolvedModel()
-	}
+	world = cloneWorldForRefresh(world)
+	model := cmp.Or(strings.TrimSpace(a.settings.SummaryModel), provider.ResolvedModel())
 	worldBuildInstruction := a.settings.WorldBuildInstruction
 	chunkRunes, overlapRunes, err := a.worldRefreshWindow(model, world.Characters, world.StyleTemplate, worldBuildInstruction)
 	if err != nil {
@@ -123,13 +117,7 @@ func (a *App) startWorldRefresh(s *Session) {
 		totalRunes := utf8.RuneCountInString(manuscript)
 		sourceHash := sha256Hex(manuscript)
 		if world.AnalysisSourceHash != sourceHash {
-			world.AnalysisSegments = []models.CharacterAnalysisSegment{}
-			world.CompletedAnalysisSegments = []int{}
-			world.AnalysisSegmentCount = 0
-			world.AnalysisMergedCards = []models.CharacterCard{}
-			world.AnalysisMergedDraft = nil
-			world.AnalysisWorldRefreshComplete = false
-			world.RefreshedUpTo = 0
+			resetWorldAnalysisState(&world)
 		}
 		start := 0
 		if world.AnalysisSourceHash == sourceHash && world.RefreshedUpTo > 0 && world.RefreshedUpTo <= totalRunes {
@@ -164,57 +152,88 @@ func (a *App) startWorldRefresh(s *Session) {
 				})
 			},
 		})
-		a.runOnUI(func() {
-			if a.session != s || !a.worldTask.current(run) {
-				return
-			}
-			if result.processed > 0 {
-				nextWorld := world
-				summary := fmt.Sprintf("将从正文提取的设定写入世界书（新增 %d 项、更新 %d 项），是否批准？", result.added, result.updated)
-				a.requestAgentApproval(agentApprovalWorld, summary, func() {
-					if a.session != s {
-						return
-					}
-					models.MergeWorldRefreshSnapshot(&s.Payload.World, nextWorld, baseline)
-					s.SaveNow(a)
-				})
-			}
-			a.worldTask.finish(run)
-			a.worldRefresh = ""
-			a.worldTaskLabel = ""
-			a.Invalidate()
-			if result.canceled {
-				a.Toast("已停止刷新")
-				return
-			}
-			if result.failure != nil {
-				a.recordDiagnostic(models.DiagnosticEvent{
-					Operation: "world_refresh",
-					Stage:     "extract",
-					Result:    "error",
-					Failure:   result.failure.Error(),
-					Completed: result.processed,
-					Total:     len(chunks),
-					ElapsedMs: time.Since(started).Milliseconds(),
-				})
-				a.Toast(result.failure.Error())
-				return
-			}
-			if result.processed == 0 {
-				a.Toast("当前正文已完成世界刷新。")
-				return
-			}
+		a.finishWorldRefresh(s, run, baseline, world, result, len(chunks), started)
+	}()
+}
+
+func cloneWorldForRefresh(world models.WorldBook) models.WorldBook {
+	world.Characters = slices.Clone(world.Characters)
+	world.AnalysisSegments = slices.Clone(world.AnalysisSegments)
+	world.CompletedAnalysisSegments = slices.Clone(world.CompletedAnalysisSegments)
+	for i := range world.Characters {
+		world.Characters[i].Aliases = slices.Clone(world.Characters[i].Aliases)
+	}
+	return world
+}
+
+func resetWorldAnalysisState(world *models.WorldBook) {
+	world.AnalysisSegments = []models.CharacterAnalysisSegment{}
+	world.CompletedAnalysisSegments = []int{}
+	world.AnalysisSegmentCount = 0
+	world.AnalysisMergedCards = []models.CharacterCard{}
+	world.AnalysisMergedDraft = nil
+	world.AnalysisWorldRefreshComplete = false
+	world.RefreshedUpTo = 0
+}
+
+func (a *App) finishWorldRefresh(
+	s *Session,
+	run uint64,
+	baseline models.WorldRefreshBaseline,
+	nextWorld models.WorldBook,
+	result worldRefreshResult,
+	chunkCount int,
+	started time.Time,
+) {
+	a.runOnUI(func() {
+		if a.session != s || !a.worldTask.current(run) {
+			return
+		}
+		if result.processed > 0 {
+			summary := fmt.Sprintf("将从正文提取的设定写入世界书（新增 %d 项、更新 %d 项），是否批准？", result.added, result.updated)
+			a.requestAgentApproval(agentApprovalWorld, summary, func() {
+				if a.session != s {
+					return
+				}
+				models.MergeWorldRefreshSnapshot(&s.Payload.World, nextWorld, baseline)
+				s.SaveNow(a)
+			})
+		}
+		a.worldTask.finish(run)
+		a.worldRefresh = ""
+		a.worldTaskLabel = ""
+		a.Invalidate()
+		if result.canceled {
+			a.Toast("已停止刷新")
+			return
+		}
+		if result.failure != nil {
 			a.recordDiagnostic(models.DiagnosticEvent{
 				Operation: "world_refresh",
-				Stage:     "complete",
-				Result:    "ok",
+				Stage:     "extract",
+				Result:    "error",
+				Failure:   result.failure.Error(),
 				Completed: result.processed,
-				Total:     len(chunks),
+				Total:     chunkCount,
 				ElapsedMs: time.Since(started).Milliseconds(),
 			})
-			a.Toast(worldRefreshSummary(result.added, result.updated))
+			a.Toast(result.failure.Error())
+			return
+		}
+		if result.processed == 0 {
+			a.Toast("当前正文已完成世界刷新。")
+			return
+		}
+		a.recordDiagnostic(models.DiagnosticEvent{
+			Operation: "world_refresh",
+			Stage:     "complete",
+			Result:    "ok",
+			Completed: result.processed,
+			Total:     chunkCount,
+			ElapsedMs: time.Since(started).Milliseconds(),
 		})
-	}()
+		a.Toast(worldRefreshSummary(result.added, result.updated))
+	})
 }
 
 type worldRefreshJob struct {
@@ -233,8 +252,8 @@ type worldRefreshJob struct {
 // runWorldRefreshChunks runs the planned chunks against the provider without
 // touching UI state; progress is reported through onProgress so the caller
 // owns every update and approval step.
-func runWorldRefreshChunks(job worldRefreshJob) worldRefreshChunkResult {
-	var result worldRefreshChunkResult
+func runWorldRefreshChunks(job worldRefreshJob) worldRefreshResult {
+	var result worldRefreshResult
 	for i, chunk := range job.chunks {
 		if job.ctx.Err() != nil {
 			result.canceled = true

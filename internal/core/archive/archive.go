@@ -1,9 +1,9 @@
 // Package archive reads and writes Frthink backups as readable JSON, the same
-// document the phone clients write. There is one archive form only.
+// document the Android client writes. There is one archive form only.
 //
-// The snapshot keys follow the Android backup shape that iOS already reads,
-// so a desktop export opens on both clients. The importer also accepts the
-// iOS-native keys written by older builds.
+// The snapshot keys follow the Android v0.8.236 backup shape, so a desktop
+// export opens on Android. The importer also accepts the desktop-local keys
+// written by older builds.
 package archive
 
 import (
@@ -82,9 +82,9 @@ type Backup struct {
 	StoryGraph      json.RawMessage
 }
 
-// archivedTranslation keeps both the iOS keys and the Android index/text
-// aliases. The desktop cache stores one shape; the archive carries both so
-// either client can read a desktop export.
+// archivedTranslation keeps both the desktop segment/payload keys and the
+// Android index/text aliases. The desktop cache stores one shape; the archive
+// carries both so the desktop and Android clients can read a desktop export.
 
 func buildProjectPayload(item ExportProject, now int64) Payload {
 	return Payload{

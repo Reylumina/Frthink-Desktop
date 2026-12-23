@@ -9,9 +9,9 @@ import (
 	"frthink/internal/design"
 )
 
-// pageMove is how a route change arrives. iOS navigation slides a pushed page
-// in from the right and a popped page from the left; switching a top-level
-// section, as a tab bar does, replaces the page at once.
+// pageMove is how a route change arrives. Navigation slides a pushed page in from
+// the right and a popped page from the left; switching a top-level section replaces
+// the page at once.
 type pageMove uint8
 
 const (

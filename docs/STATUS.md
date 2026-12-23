@@ -59,5 +59,6 @@ pwsh -NoProfile -File scripts/build-installer.ps1
   close on Windows, macOS, and Linux.
 - Android `v0.8.227` / `v0.8.236` pairing, body sync, and a full-backup round
   trip on a device.
-- An iOS export and an iOS import of a desktop export.
+- An Android import of a desktop project export and a desktop import of an
+  Android project export.
 - Live provider streaming and character-card ingest with real credentials.

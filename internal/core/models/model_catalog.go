@@ -4,7 +4,7 @@ import (
 	"strings"
 )
 
-// ModelCatalog holds the default model names as of the iOS catalog date.
+// ModelCatalog holds the default model names as of the catalog date.
 type ModelCatalog struct{}
 
 // ModelCatalogAsOf is the date the catalog was last checked.

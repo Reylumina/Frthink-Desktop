@@ -100,10 +100,109 @@ func SelectField[T comparable](selected *T, options []T, label func(T) string, w
 // popup builds only the visible rows with ui.List; keyboard navigation stays on
 // the trigger so focus does not move into the scrolling list.
 func LargeSelectField[T comparable](selected *T, options []T, label func(T) string, width, height float32, onChange ...func()) ui.Element {
-	c := ui.Current()
-	sig := ui.NewSignal(*selected)
-	open := ui.NewSignal(false)
-	highlight := ui.NewSignal(-1)
+	state := newLargeSelectState(selected, options, label, width, onChange)
+	trigger := largeSelectTrigger(state, height)
+	trigger.OnClick(func() {
+		if state.open.Peek() {
+			state.open.Set(false)
+		} else {
+			state.openAtSelection()
+		}
+	})
+	trigger = bindLargeSelectShortcuts(trigger, state)
+	ui.PopoverBase(trigger, state.open, func(panel ui.Element) {
+		renderLargeSelectPopup(panel, state)
+	})
+	ui.Watch(state.sig.Get, func(v, _ T) {
+		*selected = v
+		if state.onChange != nil {
+			state.onChange()
+		}
+	})
+	return trigger
+}
+
+type largeSelectState[T comparable] struct {
+	c            *ui.Context
+	options      []T
+	label        func(T) string
+	width        float32
+	sig          *ui.Signal[T]
+	open         *ui.Signal[bool]
+	highlight    *ui.Signal[int]
+	indexByValue map[T]int
+	list         *ui.ListElement[T, int]
+	onChange     func()
+}
+
+func newLargeSelectState[T comparable](selected *T, options []T, label func(T) string, width float32, onChange []func()) *largeSelectState[T] {
+	indexByValue := make(map[T]int, len(options))
+	for i, option := range options {
+		if _, exists := indexByValue[option]; !exists {
+			indexByValue[option] = i
+		}
+	}
+	var change func()
+	if len(onChange) > 0 {
+		change = onChange[0]
+	}
+	return &largeSelectState[T]{
+		c:            ui.Current(),
+		options:      options,
+		label:        label,
+		width:        width,
+		sig:          ui.NewSignal(*selected),
+		open:         ui.NewSignal(false),
+		highlight:    ui.NewSignal(-1),
+		indexByValue: indexByValue,
+		onChange:     change,
+	}
+}
+
+func (st *largeSelectState[T]) selectedIndex() int {
+	if index, ok := st.indexByValue[st.sig.Peek()]; ok {
+		return index
+	}
+	return 0
+}
+
+func (st *largeSelectState[T]) openAtSelection() {
+	st.highlight.Set(st.selectedIndex())
+	st.open.Set(true)
+	if st.list != nil {
+		st.list.ScrollTo(st.highlight.Peek(), s.Center)
+	}
+}
+
+func (st *largeSelectState[T]) choose(index int) {
+	if index < 0 || index >= len(st.options) {
+		return
+	}
+	st.sig.Set(st.options[index])
+	st.highlight.Set(index)
+	st.open.Set(false)
+}
+
+func (st *largeSelectState[T]) move(delta int) {
+	if len(st.options) == 0 {
+		return
+	}
+	next := st.highlight.Peek()
+	if next < 0 || next >= len(st.options) {
+		next = st.selectedIndex()
+	} else {
+		next += delta
+	}
+	next = min(max(next, 0), len(st.options)-1)
+	if next != st.highlight.Peek() {
+		st.highlight.Set(next)
+		if st.list != nil {
+			st.list.ScrollTo(next, s.Center)
+		}
+	}
+}
+
+func largeSelectTrigger[T comparable](st *largeSelectState[T], height float32) ui.Element {
 	triggerStyle := []s.Attr{
 		s.Height(height),
 		s.Padding(0, design.Space3),
@@ -111,183 +210,133 @@ func LargeSelectField[T comparable](selected *T, options []T, label func(T) stri
 		s.Align(s.Center),
 		s.Cursor(s.CursorPointer),
 	}
-	if width > 0 {
-		triggerStyle = append(triggerStyle, s.Width(width))
+	if st.width > 0 {
+		triggerStyle = append(triggerStyle, s.Width(st.width))
 	} else {
 		triggerStyle = append(triggerStyle, s.Width(s.Fill))
 	}
 	trigger := Clickable().Style(triggerStyle...)
 	trigger = ApplyFieldSurface(trigger, design.RadiusControl)
 	trigger.Children(func() {
-		ui.Text(func() string { return label(sig.Get()) }).Style(
+		ui.Text(func() string { return st.label(st.sig.Get()) }).Style(
 			s.FontSize(design.TypeUISize),
-			s.TextColor(DeskColor(c, func(p design.Palette) s.Color { return p.Ink })),
+			s.TextColor(DeskColor(st.c, func(p design.Palette) s.Color { return p.Ink })),
 			s.MaxLines(1),
 			s.Grow(1),
 		)
 		ui.Icon(IconChevron).Style(
 			s.Width(12),
 			s.Height(12),
-			s.TextColor(DeskColor(c, func(p design.Palette) s.Color { return p.InkTertiary })),
+			s.TextColor(DeskColor(st.c, func(p design.Palette) s.Color { return p.InkTertiary })),
 		)
 	})
-	indexByValue := make(map[T]int, len(options))
-	for i, option := range options {
-		if _, exists := indexByValue[option]; !exists {
-			indexByValue[option] = i
-		}
-	}
-	selectedIndex := func() int {
-		if index, ok := indexByValue[sig.Peek()]; ok {
-			return index
-		}
-		return 0
-	}
-	var list *ui.ListElement[T, int]
-	openAtSelection := func() {
-		highlight.Set(selectedIndex())
-		open.Set(true)
-		if list != nil {
-			list.ScrollTo(highlight.Peek(), s.Center)
-		}
-	}
-	choose := func(index int) {
-		if index < 0 || index >= len(options) {
-			return
-		}
-		sig.Set(options[index])
-		highlight.Set(index)
-		open.Set(false)
-	}
-	move := func(delta int) {
-		if len(options) == 0 {
-			return
-		}
-		next := highlight.Peek()
-		if next < 0 || next >= len(options) {
-			next = selectedIndex()
-		} else {
-			next += delta
-		}
-		next = min(max(next, 0), len(options)-1)
-		if next != highlight.Peek() {
-			highlight.Set(next)
-			if list != nil {
-				list.ScrollTo(next, s.Center)
-			}
-		}
-	}
-	trigger.OnClick(func() {
-		if open.Peek() {
-			open.Set(false)
-		} else {
-			openAtSelection()
-		}
-	})
+	return trigger
+}
+
+func bindLargeSelectShortcuts[T comparable](trigger ui.Element, st *largeSelectState[T]) ui.Element {
 	trigger = trigger.
 		OnShortcut(0, ui.KeyDown, func() {
-			if open.Peek() {
-				move(1)
+			if st.open.Peek() {
+				st.move(1)
 			} else {
-				openAtSelection()
+				st.openAtSelection()
 			}
 		}).
 		OnShortcut(0, ui.KeyUp, func() {
-			if open.Peek() {
-				move(-1)
+			if st.open.Peek() {
+				st.move(-1)
 			} else {
-				openAtSelection()
+				st.openAtSelection()
 			}
 		}).
 		OnShortcut(0, ui.KeyHome, func() {
-			if open.Peek() && len(options) > 0 {
-				highlight.Set(0)
-				if list != nil {
-					list.ScrollTo(0, s.Start)
+			if st.open.Peek() && len(st.options) > 0 {
+				st.highlight.Set(0)
+				if st.list != nil {
+					st.list.ScrollTo(0, s.Start)
 				}
 			}
 		}).
 		OnShortcut(0, ui.KeyEnd, func() {
-			if open.Peek() && len(options) > 0 {
-				highlight.Set(len(options) - 1)
-				if list != nil {
-					list.ScrollTo(highlight.Peek(), s.End)
+			if st.open.Peek() && len(st.options) > 0 {
+				st.highlight.Set(len(st.options) - 1)
+				if st.list != nil {
+					st.list.ScrollTo(st.highlight.Peek(), s.End)
 				}
 			}
 		}).
 		OnShortcut(0, ui.KeyEnter, func() {
-			if open.Peek() {
-				choose(highlight.Peek())
+			if st.open.Peek() {
+				st.choose(st.highlight.Peek())
 			} else {
-				openAtSelection()
+				st.openAtSelection()
 			}
 		}).
 		OnShortcut(0, ui.KeyEscape, func() {
-			if open.Peek() {
-				open.Set(false)
+			if st.open.Peek() {
+				st.open.Set(false)
 			}
 		})
-	ui.PopoverBase(trigger, open, func(panel ui.Element) {
-		panel = panel.Style(
-			s.Padding(design.Space1),
-			s.Radius(design.RadiusSheet),
-			MotionOverlay,
-			DeskFloatingStyle(c, 2),
-		)
-		if width > 0 {
-			panel.Style(s.Width(width))
-		} else {
-			panel.Style(s.MinWidth(220))
-		}
-		panel.Role(ui.RoleListBox)
-		list = ui.List(options, func(v T) int { return indexByValue[v] }, func(option T, r ui.ListRow) {
-			index := indexByValue[option]
-			row := r.Element().Style(
-				s.Width(s.Fill),
-				s.Height(design.ControlHeight),
-				s.Padding(0, design.Space2),
-				s.Radius(design.RadiusTight),
-				s.Align(s.Center),
-				MotionHover,
-				DeskStyle(c, func(p design.Palette) s.Attr {
-					attrs := s.Of(
-						s.Hover(s.Background(p.Hover)),
-						s.Checked(s.Background(p.Selected)),
-					)
-					if sig.Get() == option {
-						return s.Of(attrs, s.Background(p.Selected))
-					}
-					if highlight.Get() == index {
-						return s.Of(attrs, s.Background(p.Hover))
-					}
-					return attrs
-				}),
-			)
-			row.Selected(func() bool { return sig.Get() == option })
-			row.OnClick(func() { choose(index) })
-			ui.Text(label(option)).Style(
-				s.FontSize(design.TypeUISize),
-				s.TextColor(DeskColor(c, func(p design.Palette) s.Color { return p.Ink })),
-				s.MaxLines(1),
-				s.Dynamic(func() s.Attr {
-					weight := 400
-					if sig.Get() == option {
-						weight = 600
-					}
-					return s.FontWeight(s.Weight(weight))
-				}),
-			)
-		}).RowLabel(label)
-		list.Style(s.Height(min(float32(len(options))*design.ControlHeight, popupListMaxHeight))).Scrollbars(false)
-		list.ScrollTo(max(highlight.Peek(), 0), s.Center)
-	})
-	ui.Watch(sig.Get, func(v, _ T) {
-		*selected = v
-		if len(onChange) > 0 && onChange[0] != nil {
-			onChange[0]()
-		}
-	})
 	return trigger
+}
+
+func renderLargeSelectPopup[T comparable](panel ui.Element, st *largeSelectState[T]) {
+	panel = panel.Style(
+		s.Padding(design.Space1),
+		s.Radius(design.RadiusSheet),
+		MotionOverlay,
+		DeskFloatingStyle(st.c, 2),
+	)
+	if st.width > 0 {
+		panel.Style(s.Width(st.width))
+	} else {
+		panel.Style(s.MinWidth(220))
+	}
+	panel.Role(ui.RoleListBox)
+	st.list = ui.List(st.options, func(v T) int { return st.indexByValue[v] }, func(option T, r ui.ListRow) {
+		largeSelectOptionRow(st, option, r)
+	}).RowLabel(st.label)
+	st.list.Style(s.Height(min(float32(len(st.options))*design.ControlHeight, popupListMaxHeight))).Scrollbars(false)
+	st.list.ScrollTo(max(st.highlight.Peek(), 0), s.Center)
+}
+
+func largeSelectOptionRow[T comparable](st *largeSelectState[T], option T, r ui.ListRow) {
+	index := st.indexByValue[option]
+	row := r.Element().Style(
+		s.Width(s.Fill),
+		s.Height(design.ControlHeight),
+		s.Padding(0, design.Space2),
+		s.Radius(design.RadiusTight),
+		s.Align(s.Center),
+		MotionHover,
+		DeskStyle(st.c, func(p design.Palette) s.Attr {
+			attrs := s.Of(
+				s.Hover(s.Background(p.Hover)),
+				s.Checked(s.Background(p.Selected)),
+			)
+			if st.sig.Get() == option {
+				return s.Of(attrs, s.Background(p.Selected))
+			}
+			if st.highlight.Get() == index {
+				return s.Of(attrs, s.Background(p.Hover))
+			}
+			return attrs
+		}),
+	)
+	row.Selected(func() bool { return st.sig.Get() == option })
+	row.OnClick(func() { st.choose(index) })
+	ui.Text(st.label(option)).Style(
+		s.FontSize(design.TypeUISize),
+		s.TextColor(DeskColor(st.c, func(p design.Palette) s.Color { return p.Ink })),
+		s.MaxLines(1),
+		s.Dynamic(func() s.Attr {
+			weight := 400
+			if st.sig.Get() == option {
+				weight = 600
+			}
+			return s.FontWeight(s.Weight(weight))
+		}),
+	)
 }
 
 func optionRow[T comparable](c *ui.Context, item ui.Element, label string, selected *ui.Signal[T], value T, width float32) {

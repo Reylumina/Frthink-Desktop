@@ -10,10 +10,9 @@ import (
 	"frthink/internal/core/models"
 )
 
-// manuscriptPage is the full-screen manuscript, the desktop counterpart of the
-// iOS 正文 page. The conversation owns the writer route; the paper gets its own
-// page so both surfaces keep a readable measure and the chat never becomes a
-// reading pane.
+// manuscriptPage is the full-screen manuscript page. The conversation owns the
+// writer route; the paper gets its own page so both surfaces keep a readable
+// measure and the chat never becomes a reading pane.
 func (a *App) manuscriptPage(id string) {
 	c := ui.Current()
 	s := a.session

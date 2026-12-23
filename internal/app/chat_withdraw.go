@@ -8,8 +8,8 @@ import (
 )
 
 // rollbackTo cuts the conversation back to the instruction that produced a reply: the
-// instruction goes back into the composer and everything from it on is removed. iOS
-// offers this as 回退到此 and answers with 「已回退指令，指令已放回输入框」.
+// instruction goes back into the composer and everything from it on is removed. The
+// writer offers this as 回退到此 and answers with 「已回退指令，指令已放回输入框」.
 func (a *App) rollbackTo(s *Session, messageID string) {
 	if s == nil || s.Streaming {
 		return
@@ -54,8 +54,8 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 	a.Toast("已删除此气泡及后续对话")
 }
 
-// withdrawUndoRow offers the withdrawn dialog back above the composer, the way iOS
-// shows an undo prompt after 撤回. It draws nothing when there is nothing to restore.
+// withdrawUndoRow offers the withdrawn dialog back above the composer as a desktop
+// undo prompt after 撤回. It draws nothing when there is nothing to restore.
 func (a *App) withdrawUndoRow(s *Session) {
 	c := ui.Current()
 	pending := a.withdrawn
@@ -82,9 +82,9 @@ func (a *App) withdrawUndoRow(s *Session) {
 }
 
 // withdrawnTurns is the stretch of dialog a withdrawal removed, kept so the author
-// can take it back. iOS shows an undo prompt after 撤回; the desktop keeps the same
-// offer as a row above the composer. The story graph travels with it, because
-// withdrawing a turn also drops the beats it produced.
+// can take it back. The desktop shows an undo prompt after 撤回 as a row above the
+// composer. The story graph travels with it, because withdrawing a turn also drops
+// the beats it produced.
 type withdrawnTurns struct {
 	projectID string
 	index     int

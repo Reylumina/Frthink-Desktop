@@ -6,8 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-// chapterPattern is the Android/iOS chapter-title regex, kept byte-for-byte
-// from the Swift ChapterScanner so both clients index the same headings.
+// chapterPattern is the Android chapter-title regex, kept byte-for-byte so the
+// desktop and Android clients index the same headings.
 var chapterPattern = regexp.MustCompile(`^(?:第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇](?:[：:]?[^，,。！？!?；;：:]{0,48})?|[一二三四五六七八九十百]+[、．.]\s*[^，,。！？!?；;：:]{1,48}|序章|楔子|尾声|后记|番外(?:篇)?(?:第?[零〇一二三四五六七八九十百千万两0-9]+)?|Chapter\s+\d+(?:\b.*)?)$`)
 
 // IsChapterHeading reports whether line is a chapter-title line. Both the
@@ -21,7 +21,7 @@ func IsChapterHeading(line string) bool {
 // ScanChapters returns the headings of a manuscript with UTF-16 offsets.
 // A heading is a non-empty line of at most 60 characters that matches the
 // original pattern. The offset points at the start of the line, including
-// indentation, as the iOS reader expects.
+// indentation, so stored chapter offsets stay compatible with Android.
 func ScanChapters(text string) []Chapter {
 	if text == "" {
 		return []Chapter{}
@@ -96,7 +96,7 @@ func SplitParagraphs(text string) []Paragraph {
 }
 
 // UTF16Length counts UTF-16 code units, matching the offsets stored by the
-// iOS and Android clients. It counts in place rather than encoding: the paragraph
+// Android client. It counts in place rather than encoding: the paragraph
 // index calls it per line and the writer calls it per save, so an allocation of two
 // slices the size of the manuscript is not affordable.
 func UTF16Length(text string) int {

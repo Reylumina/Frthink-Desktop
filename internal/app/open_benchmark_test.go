@@ -41,8 +41,9 @@ func BenchmarkOpenProject(b *testing.B) {
 }
 
 // BenchmarkRequestMessages measures the prompt assembly that runs on the UI thread
-// when the author presses send. iOS runs this in a "preparing" phase with its own
-// cancel button, so the number decides whether the desktop needs the same.
+// when the author presses send. A "preparing" phase with a cancel button could move
+// this work off the send path, so the benchmark decides whether the desktop needs
+// one.
 func BenchmarkRequestMessages(b *testing.B) {
 	st, err := store.New(b.TempDir(), nil)
 	if err != nil {

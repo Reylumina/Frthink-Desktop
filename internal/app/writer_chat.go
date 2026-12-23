@@ -19,7 +19,6 @@ import (
 // column keeps the prose at a readable measure; the list follows the end while
 // a turn streams.
 func (a *App) chatTranscript(s *Session) {
-	c := ui.Current()
 	ui.Box().Style(
 		style.Grow(1),
 		style.Shrink(1),
@@ -36,123 +35,141 @@ func (a *App) chatTranscript(s *Session) {
 				style.Height(style.Fill),
 				style.MinHeight(0),
 			).Children(func() {
-				switch {
-				case len(s.Payload.Messages) == 0:
-					ui.Column().Style(
-						style.Grow(1),
-						style.Padding(Space6, Space3),
-						style.Align(style.Center),
-						style.Justify(style.Center),
-					).Children(func() {
-						cardMaterial().Style(
-							style.MaxWidth(460),
-							style.Padding(Space6),
-							style.Gap(Space3),
-							style.Align(style.Center),
-						).Children(func() {
-							ui.Icon(iconSpark).Style(
-								style.Width(20),
-								style.Height(20),
-								style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
-							)
-							ui.Text("从这里开始写").Style(style.Font(a.uiFontFamily()), style.FontSize(TypeTitleSize), style.FontWeight(600))
-							ui.Text("结合世界观与正文续写。").Style(
-								style.FontSize(TypeSmallSize),
-								style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-							)
-							ui.Row().Style(
-								style.Gap(Space2),
-								style.Wrap(true),
-								style.Justify(style.Center),
-								style.Padding(Space1, 0, 0, 0),
-							).Children(func() {
-								for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
-									chip := clickableBase().Label(prompt).Style(
-										style.Padding(Space1, Space3),
-										style.Radius(RadiusPill),
-										motionPress,
-										deskStyle(c, func(p palette) style.Attr {
-											return style.Of(
-												style.Background(p.Sheet),
-												style.BorderWidth(1),
-												style.BorderColor(p.Rule),
-												style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
-												style.Pressed(style.Background(p.Pressed), style.Scale(0.97)),
-											)
-										}),
-									)
-									chip.Children(func() {
-										ui.Text(prompt).Style(
-											style.FontSize(TypeCaptionSize),
-											style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-										)
-									})
-									chip.OnClick(func() {
-										s.setDraft(prompt)
-										s.Payload.ComposerDraft = prompt
-										s.scheduleSave(a)
-									})
-								}
-							})
-						})
-					})
-				default:
-					indexes := make([]int, len(s.Payload.Messages))
-					for i := range indexes {
-						indexes[i] = i
-					}
-					justify := style.Start
-					if transcriptFillsPane(s) {
-						justify = style.End
-					}
-					list := ui.List(indexes, func(i int) string {
-						return s.Payload.Messages[i].ID
-					}, func(i int, _ ui.ListRow) {
-						// A row action can remove messages while the list still walks the count it
-						// read at the start of the frame, so a vanished index draws nothing.
-						if i < 0 || i >= len(s.Payload.Messages) {
-							return
-						}
-						a.messageRow(s, i)
-					})
-					list.RowLabel(func(i int) string {
-						if i < 0 || i >= len(s.Payload.Messages) {
-							return ""
-						}
-						return models.SingleLine(s.Payload.Messages[i].Content())
-					})
-					list.Scrollbars(false)
-					list.Style(
-						style.Grow(1),
-						style.Padding(chatTranscriptTopInset, 0, Space2, 0),
-						style.Justify(justify),
-					)
-					s.ChatList = list
-					list.TrackScroll(s.ChatScroll)
-					kit.ApplyTopScrollFade(list.Element, 0.03)
+				if len(s.Payload.Messages) == 0 {
+					a.chatEmptyState(s)
+				} else {
+					a.chatMessageList(s)
 				}
 				if s.StreamError != "" {
-					ui.Row().Style(
-						style.Width(style.Fill),
-						style.Padding(Space2, Space5),
-						style.Gap(Space6),
-					).Children(func() {
-						ui.Text(s.StreamError).Style(
-							style.FontSize(TypeCaptionSize),
-							style.Grow(1),
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
-						)
-						textAction("关闭").OnClick(func() {
-							s.StreamError = ""
-							a.Invalidate()
-						})
-					})
+					a.chatStreamErrorBanner(s)
 				}
 				a.withdrawUndoRow(s)
 				a.agentTaskStrip(s)
 			})
 		})
 		a.chatRail(s)
+	})
+}
+
+func (a *App) chatEmptyState(s *Session) {
+	c := ui.Current()
+	ui.Column().Style(
+		style.Grow(1),
+		style.Padding(Space6, Space3),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+	).Children(func() {
+		cardMaterial().Style(
+			style.MaxWidth(460),
+			style.Padding(Space6),
+			style.Gap(Space3),
+			style.Align(style.Center),
+		).Children(func() {
+			ui.Icon(iconSpark).Style(
+				style.Width(20),
+				style.Height(20),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+			)
+			ui.Text("从这里开始写").Style(style.Font(a.uiFontFamily()), style.FontSize(TypeTitleSize), style.FontWeight(600))
+			ui.Text("结合世界观与正文续写。").Style(
+				style.FontSize(TypeSmallSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Row().Style(
+				style.Gap(Space2),
+				style.Wrap(true),
+				style.Justify(style.Center),
+				style.Padding(Space1, 0, 0, 0),
+			).Children(func() {
+				for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
+					a.starterPromptChip(s, prompt)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) starterPromptChip(s *Session, prompt string) {
+	c := ui.Current()
+	chip := clickableBase().Label(prompt).Style(
+		style.Padding(Space1, Space3),
+		style.Radius(RadiusPill),
+		motionPress,
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderWidth(1),
+				style.BorderColor(p.Rule),
+				style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
+				style.Pressed(style.Background(p.Pressed), style.Scale(0.97)),
+			)
+		}),
+	)
+	chip.Children(func() {
+		ui.Text(prompt).Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+	})
+	chip.OnClick(func() {
+		s.setDraft(prompt)
+		s.Payload.ComposerDraft = prompt
+		s.scheduleSave(a)
+	})
+}
+
+func (a *App) chatMessageList(s *Session) {
+	indexes := make([]int, len(s.Payload.Messages))
+	for i := range indexes {
+		indexes[i] = i
+	}
+	justify := style.Start
+	if transcriptFillsPane(s) {
+		justify = style.End
+	}
+	list := ui.List(indexes, func(i int) string {
+		return s.Payload.Messages[i].ID
+	}, func(i int, _ ui.ListRow) {
+		// A row action can remove messages while the list still walks the count it
+		// read at the start of the frame, so a vanished index draws nothing.
+		if i < 0 || i >= len(s.Payload.Messages) {
+			return
+		}
+		a.messageRow(s, i)
+	})
+	list.RowLabel(func(i int) string {
+		if i < 0 || i >= len(s.Payload.Messages) {
+			return ""
+		}
+		return models.SingleLine(s.Payload.Messages[i].Content())
+	})
+	list.Scrollbars(false)
+	list.Style(
+		style.Grow(1),
+		style.Padding(chatTranscriptTopInset, 0, Space2, 0),
+		style.Justify(justify),
+	)
+	s.ChatList = list
+	list.TrackScroll(s.ChatScroll)
+	kit.ApplyTopScrollFade(list.Element, 0.03)
+}
+
+func (a *App) chatStreamErrorBanner(s *Session) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Padding(Space2, Space5),
+		style.Gap(Space6),
+	).Children(func() {
+		ui.Text(s.StreamError).Style(
+			style.FontSize(TypeCaptionSize),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
+		)
+		textAction("关闭").OnClick(func() {
+			s.StreamError = ""
+			a.Invalidate()
+		})
 	})
 }
 

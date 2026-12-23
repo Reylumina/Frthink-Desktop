@@ -53,71 +53,88 @@ func (s *ThinkSplitter) Push(chunk string) []Event {
 
 	for s.buffer != "" {
 		if s.trimLeadingAfterClose {
-			if s.buffer == "\r" {
-				break
-			}
-			if strings.HasPrefix(s.buffer, "\r\n") {
-				s.buffer = s.buffer[2:]
-			} else if strings.HasPrefix(s.buffer, "\n") {
-				s.buffer = s.buffer[1:]
-			}
-			s.trimLeadingAfterClose = false
-			if s.buffer == "" {
+			if !s.consumeLeadingAfterClose() {
 				break
 			}
 		}
 
+		var stop bool
 		if s.insideThink {
-			if s.checkDuplicateOpenTag {
-				if len(s.buffer) < len(openThinkTag) && strings.HasPrefix(openThinkTag, s.buffer) {
-					break
-				}
-				if strings.HasPrefix(s.buffer, openThinkTag) {
-					s.buffer = s.buffer[len(openThinkTag):]
-					if strings.HasPrefix(s.buffer, "\r\n") {
-						s.buffer = s.buffer[2:]
-					} else if strings.HasPrefix(s.buffer, "\n") {
-						s.buffer = s.buffer[1:]
-					}
-				}
-				s.checkDuplicateOpenTag = false
-				if s.buffer == "" {
-					break
-				}
-			}
-			if idx := strings.Index(s.buffer, closeThinkTag); idx >= 0 {
-				if thought := s.buffer[:idx]; thought != "" {
-					events = append(events, Event{Type: EventReasoning, Text: thought})
-				}
-				s.buffer = s.buffer[idx+len(closeThinkTag):]
-				s.insideThink = false
-				s.trimLeadingAfterClose = true
-			} else {
-				keep := trailingPartialPrefixLength(closeThinkTag, s.buffer)
-				if emit := len(s.buffer) - keep; emit > 0 {
-					events = append(events, Event{Type: EventReasoning, Text: s.buffer[:emit]})
-					s.buffer = s.buffer[emit:]
-				}
-				break
-			}
+			events, stop = s.consumeThink(events)
 		} else {
-			if idx := strings.Index(s.buffer, openThinkTag); idx >= 0 {
-				if prose := s.buffer[:idx]; prose != "" {
-					events = append(events, Event{Type: EventDelta, Text: prose})
-				}
-				s.buffer = s.buffer[idx+len(openThinkTag):]
-				s.insideThink = true
-			} else {
-				keep := trailingPartialPrefixLength(openThinkTag, s.buffer)
-				if emit := len(s.buffer) - keep; emit > 0 {
-					events = append(events, Event{Type: EventDelta, Text: s.buffer[:emit]})
-					s.buffer = s.buffer[emit:]
-				}
-				break
-			}
+			events, stop = s.consumeProse(events)
+		}
+		if stop {
+			break
 		}
 	}
 	return events
+}
+
+func (s *ThinkSplitter) consumeLeadingAfterClose() bool {
+	if s.buffer == "\r" {
+		return false
+	}
+	s.buffer = trimLeadingLineBreak(s.buffer)
+	s.trimLeadingAfterClose = false
+	return s.buffer != ""
+}
+
+func (s *ThinkSplitter) consumeThink(events []Event) ([]Event, bool) {
+	if s.checkDuplicateOpenTag {
+		if len(s.buffer) < len(openThinkTag) && strings.HasPrefix(openThinkTag, s.buffer) {
+			return events, true
+		}
+		if strings.HasPrefix(s.buffer, openThinkTag) {
+			s.buffer = trimLeadingLineBreak(s.buffer[len(openThinkTag):])
+		}
+		s.checkDuplicateOpenTag = false
+		if s.buffer == "" {
+			return events, true
+		}
+	}
+	if idx := strings.Index(s.buffer, closeThinkTag); idx >= 0 {
+		if thought := s.buffer[:idx]; thought != "" {
+			events = append(events, Event{Type: EventReasoning, Text: thought})
+		}
+		s.buffer = s.buffer[idx+len(closeThinkTag):]
+		s.insideThink = false
+		s.trimLeadingAfterClose = true
+		return events, false
+	}
+	keep := trailingPartialPrefixLength(closeThinkTag, s.buffer)
+	if emit := len(s.buffer) - keep; emit > 0 {
+		events = append(events, Event{Type: EventReasoning, Text: s.buffer[:emit]})
+		s.buffer = s.buffer[emit:]
+	}
+	return events, true
+}
+
+func (s *ThinkSplitter) consumeProse(events []Event) ([]Event, bool) {
+	if idx := strings.Index(s.buffer, openThinkTag); idx >= 0 {
+		if prose := s.buffer[:idx]; prose != "" {
+			events = append(events, Event{Type: EventDelta, Text: prose})
+		}
+		s.buffer = s.buffer[idx+len(openThinkTag):]
+		s.insideThink = true
+		return events, false
+	}
+	keep := trailingPartialPrefixLength(openThinkTag, s.buffer)
+	if emit := len(s.buffer) - keep; emit > 0 {
+		events = append(events, Event{Type: EventDelta, Text: s.buffer[:emit]})
+		s.buffer = s.buffer[emit:]
+	}
+	return events, true
+}
+
+func trimLeadingLineBreak(text string) string {
+	if strings.HasPrefix(text, "\r\n") {
+		return text[2:]
+	}
+	if strings.HasPrefix(text, "\n") {
+		return text[1:]
+	}
+	return text
 }
 
 // Finish flushes the remaining buffer.

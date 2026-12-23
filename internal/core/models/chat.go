@@ -147,7 +147,8 @@ func NewTranslationSegment(owner, project, sourceHash string, segment int, paylo
 	}
 }
 
-// UnmarshalJSON accepts both the iOS keys and the Android index/text keys.
+// UnmarshalJSON accepts both the desktop segment/payload keys and the Android
+// index/text keys.
 func (t *TranslationSegment) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		ID         string `json:"id"`
