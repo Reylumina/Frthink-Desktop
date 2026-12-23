@@ -11,13 +11,14 @@
 Read the relevant MyGo source in the Go module cache
 (`go list -m -f '{{.Dir}}' github.com/egoist/mygo`) before building a custom
 control or helper. Prefer native MyGo 1.0 primitives (`ui.Signal`,
-`ui.NewSelector`, `ui.Show`, `ui.Dynamic`, `ui.List`, `ui.GridView`,
-`ui/editor.Buffer.Snapshot`, `ui.SelectBase`, `ui.ComboboxBase`,
+`ui.Set`, `ui.NewSelector`, `ui.Show`, `ui.Dynamic`, `ui.DynamicOn`, `ui.List`,
+`ui.GridView`, `ui/editor.Buffer.Snapshot`, `ui.SelectBase`, `ui.ComboboxBase`,
 `ui.PopoverBase`, `ui.DialogBase`, `ui.SearchField`, `kit.SliderSignal`,
+`kit.SelectField`, `kit.MoreMenuButton`, `kit.WorkbenchTopBar`,
 `style.Of`/`style.Hover`/`style.Pressed`, `mygo.Secrets`) and Go 1.27 stdlib
 utilities (`log/slog`, `slices`, `maps`, `strings.SplitSeq`, `sync.Pool`,
-`sync.WaitGroup.Go`, `sync/atomic`, `errors.AsType`) over hand-rolled
-implementations.
+`sync.WaitGroup.Go`, `sync/atomic`, `errors.AsType`, `new(expr)`,
+`for b.Loop()`, `t.Context()`) over hand-rolled implementations.
 
 ## Commands
 
@@ -104,9 +105,15 @@ headless tests remain deterministic.
   `universeSelectedSig`, `corpusSelectedSig`, `selectedPromptSig`,
   `activeAgentSig`, `archiveProjectSig`); keep `railSelectionPill` marked
   `IgnoreInput(true)` so it never swallows presses.
-- **State ownership**: Put new feature UI fields in a domain-owned embedded
-  sub-state struct beside the feature file rather than adding flat fields to
-  `App` in `internal/app/app.go`.
+- **State ownership & UI subpackages**: Put new feature UI fields in a
+  domain-owned embedded sub-state struct beside the feature file (on `App` or
+  `Session`) rather than adding flat fields to `App` in `internal/app/app.go`.
+  Build self-contained views as `Props`-driven subpackages under
+  `internal/app/*` (following `usagechart`, `promptsview`, `translationview`,
+  `skillsview`, `paletteview`) importing only `mygo`, `internal/design`,
+  `internal/kit`, and `internal/core/models` with zero dependency on
+  `package app`. Reuse `coalescedWriter[T]` for single-flight async disk
+  persistence.
 
 ## Documentation language
 

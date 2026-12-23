@@ -8,24 +8,29 @@ and keeps prompt text byte identical to the prompt library it was ported from.
 
 ```mermaid
 flowchart TB
-  main["main.go: window, menu, keyring, deferred PC Core start"] --> app["internal/app"]
+  main["main.go: window, menu, keyring, deferred PC Core start"] --> app["internal/app: shell, router, session & subpackages"]
+  app --> subviews["internal/app/{usagechart,promptsview,translationview,skillsview,paletteview}"]
+  app --> updater["internal/updater: GitHub release & mirror engine"]
   app --> design["internal/design"]
-  app --> kit["internal/kit"]
+  app --> kit["internal/kit: controls, icons, desk styles, menu, topbar"]
   app --> filedialog["internal/filedialog"]
   app --> install["internal/install and internal/installer"]
   app --> core["internal/core"]
-  core --> models["models"]
+  core --> models["models (+ world_merge, corpus_extract)"]
   core --> prompts["prompts"]
   core --> llm["llm"]
   core --> store["store"]
-  core --> archive["archive"]
-  core --> pccore["pccore"]
+  core --> archive["archive (+ settings_merge)"]
+  core --> backup["backup: full store export/import & rollback"]
+  core --> pccore["pccore: HTTP server, client & patch engine"]
   core --> diagnostics["diagnostics"]
 ```
 
-Dependencies point inward. `internal/core/*` never imports `internal/app` or
-MyGo. `internal/app` is the only layer that touches MyGo widgets, dialogs,
-menus, and the OS credential store.
+Dependencies point inward. `internal/core/*` and `internal/updater` never import
+`internal/app` or MyGo. Standalone UI subpackages under `internal/app/*`
+(`usagechart`, `promptsview`, `translationview`, `skillsview`, `paletteview`)
+render from plain `Props` structs and import only `mygo`, `internal/design`,
+`internal/kit`, and `internal/core/models` with zero dependency on `package app`.
 
 ## UI state, threading, and lifecycle
 
@@ -36,21 +41,30 @@ co-located with the feature files that own them (`worldState`, `rulesState`,
 `paletteState`, `confirmState`, `themeCacheState`, `shelfState`,
 `providerUIState`, `writerUIState`, `pcCoreUIState`, `storageArchiveState`),
 keeping `App` focused on shell chrome, routing, persistence, and lifecycle
-coordination; the auto-updater is likewise split between pure engine logic
-(`updater.go`) and UI/controller flow (`updater_ui.go`).
+coordination; `Session` is likewise decomposed into 4 embedded sub-states
+(`sessionStreamState`, `sessionReaderState`, `sessionTranslationState`,
+`sessionSaveState`), the auto-updater engine lives in `internal/updater` (with
+`updater_ui.go` as the UI controller), and three async coalesced disk writers
+share generic `coalescedWriter[T]`.
 
 Shell and page regions are isolated into independent reactive signal domains:
 - **Shell & overlays**: `windowBarRev`, `sidebarRev`, `rev`, `toastRev`,
   `dialogRev`, `themeMode`/`themeFamily`, `shellLayout`, modal boolean signals
-  (`kit.Dialog` / `kit.ModalShell`), persistent `*ui.Signal[bool]` popover
-  signals (`kit.PopoverBase`), and the shared `overflowMenuKey`
-  (`*ui.Signal[string]`) for three-dot overflow menus (`moreMenuButton`).
+  (`kit.Dialog` / `kit.ModalShell`), `confirmSpecSig` (reactive confirm dialog),
+  persistent `*ui.Signal[bool]` popover signals (`kit.PopoverBase`), and the
+  shared `overflowMenuKey` (`*ui.Signal[string]`) for three-dot overflow menus
+  (`kit.MoreMenuButton`).
 - **Localized feature domains**: `providerRev` (settings provider editor and
   rail summary), `composerPillRev` (model/thinking pill),
-  `appearancePreviewRev` (appearance typography preview), `worldIndexRev` and
-  `corpusLibraryNameSig` (live title/list labels without tearing down focused
-  `TextInput`s), and `Session.readerBodyRev` (reader display and search
-  highlights).
+  `appearancePreviewRev` (appearance typography preview), `updateRev` (About
+  updater card), `rewriteRev`/`rewritePromptRev` (inline rewrite popover),
+  `agentsRev` (writing agents editor), `rulesRev` (long-term rules card),
+  `corpusRev` and `corpusLibraryNameSig` (corpus libraries/entries/shortcuts),
+  `universeRev` and `sharedSourcesRev` (shared universe and reference dialog),
+  `worldRev` and `worldIndexRev` (world characters/events/worldbook without
+  tearing down focused `TextInput`s), `ui.Set[string]` for writer chat
+  multi-select, and `Session.readerBodyRev`/`readerFontRev` (reader display,
+  bookmarks, and search highlights).
 - **O(1) tab & master-detail selection**: Settings tabs, World sections,
   Skills, Shared Universe, Corpus, World entities (characters, events,
   worldbook entries), Prompt Review snapshots, Writing Agents, and Archive

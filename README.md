@@ -9,18 +9,21 @@
 
 ```mermaid
 flowchart TB
-  main["main.go：原生窗口、菜单、密钥环、PC Core 启动"] --> app["internal/app：页面、状态、会话和后台任务"]
+  main["main.go：原生窗口、菜单、密钥环、PC Core 启动"] --> app["internal/app：主壳、路由、会话及独立 UI 子包"]
+  app --> subviews["internal/app/{usagechart,promptsview,translationview,skillsview,paletteview}"]
+  app --> updater["internal/updater：GitHub Release 竞速更新引擎"]
   app --> design["internal/design：主题、排版和封面"]
-  app --> kit["internal/kit：原生控件、标题栏和动效"]
+  app --> kit["internal/kit：原生控件、图标、样式、菜单与顶栏"]
   app --> filedialog["internal/filedialog：文件选择器"]
   app --> install["internal/install、internal/installer：安装和卸载"]
   app --> core["internal/core：不依赖 UI 的核心层"]
-  core --> models["models：数据模型和设置"]
+  core --> models["models：数据模型、设置、世界合并与语料提取"]
   core --> prompts["prompts：提示词库和 14 段前缀编排"]
   core --> llm["llm：OpenAI、Responses、Anthropic、Gemini 客户端"]
   core --> store["store：AES-256-GCM 加密存储和分页正文"]
-  core --> archive["archive：流式 JSON 存档导入导出"]
-  core --> pccore["pccore：局域网和 Tailscale HTTP 服务"]
+  core --> archive["archive：流式 JSON 存档与设置合并"]
+  core --> backup["backup：全量存档落盘与事务回滚"]
+  core --> pccore["pccore：局域网/Tailscale HTTP 服务、客户端与补丁引擎"]
   core --> diagnostics["diagnostics：异步落盘任务诊断环形缓冲"]
 ```
 

@@ -11,6 +11,12 @@ Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git
 
 ## [Unreleased]
 
+### Changed
+
+- **Core Engine & Subpackage Modularization**: Extracted pure non-UI engines out of `internal/app` into `internal/updater` (GitHub release/mirror/download engine), `internal/core/backup` (store-level full backup export/import and transactional rollback), `internal/core/archive/settings_merge.go`, `internal/core/pccore/{client,patch}.go`, and `internal/core/models/{world_merge,corpus_extract}.go`; lifted shared icons, reactive desk styles, virtualized select, overflow menus, and workbench top bar into `internal/kit`; carved out 5 standalone zero-cycle UI subpackages (`internal/app/usagechart`, `internal/app/promptsview`, `internal/app/translationview`, `internal/app/skillsview`, `internal/app/paletteview`), reducing `internal/app` by ~4,490 lines.
+- **Fine-Grained MyGo Reactivity & Session Decomposition**: Decomposed `Session` into 4 embedded domain sub-states (`sessionStreamState`, `sessionReaderState`, `sessionTranslationState`, `sessionSaveState`) and unified three duplicated async coalescing writers onto generic `coalescedWriter[T]`; upgraded writer chat multi-select to `ui.Set[string]` and localized `updateRev`, `confirmSpecSig`, `rewriteRev`, `readerBodyRev`/`readerFontRev`, `agentsRev`, `rulesRev`, `corpusRev`, `universeRev`, `sharedSourcesRev`, and `worldRev` (cutting `App.Invalidate()` calls in `internal/app` from 231 to 153 with headless `ui.NewTester` reactive hygiene tests).
+- **Go 1.27 Modernization**: Adopted `sync.WaitGroup.Go`, `for b.Loop()` across all 14 benchmarks, `new(expr)` / generic `clonePtr[T]`, `slices.Delete`/`DeleteFunc`/`IndexFunc`/`ContainsFunc`, `for i := range n`, and `t.Context()` across `internal/core`, `internal/kit`, `internal/updater`, and `internal/app`.
+
 ## [0.5.57] 2026 年 12 月 23 日
 
 ### Changed

@@ -259,15 +259,6 @@ func pageTitleSizeStyle(c *ui.Context) style.Attr {
 	})
 }
 
-func sectionLabel(text string) {
-	c := ui.Current()
-	ui.Text(text).Style(
-		style.FontSize(TypeCaptionSize),
-		style.FontWeight(400),
-		style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-	)
-}
-
 // ruledSectionHead draws a quiet editorial section header: semibold title,
 // an optional tabular count pill, optional trailing actions, and a 1 px
 // hairline rule spanning the column.
