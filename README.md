@@ -96,18 +96,18 @@ sequenceDiagram
 ```text
 main.go                      窗口、菜单、密钥环和 PC Core 启动
 cmd/installer/               Windows 安装程序入口
-internal/app/                主壳、路由、会话、内存回收和页面编排
-  bookinfoview/              书项目信息弹窗独立 UI 子包
-  branchesview/              平行分支页独立 UI 子包
-  corpusview/                语料收集库独立 UI 子包
-  libraryview/               书架与回收站独立 UI 子包
-  paletteview/               命令面板独立 UI 子包
-  promptsview/               提示词回看独立 UI 子包
-  readerview/                阅读器独立 UI 子包
-  skillsview/                技能工作台独立 UI 子包
-  translationview/           双语翻译工作台独立 UI 子包
-  universeview/              共享宇宙工作台独立 UI 子包
-  usagechart/                用量图表独立 UI 子包
+internal/app/                主壳、路由、会话、内存回收和页面编排（子目录为独立视图子包）
+  bookinfoview/              书籍信息弹窗
+  branchesview/              平行分支页
+  corpusview/                语料收集库
+  libraryview/               书架和回收站
+  paletteview/               命令面板
+  promptsview/               提示词回看
+  readerview/                阅读器
+  skillsview/                技能工作台
+  translationview/           双语翻译工作台
+  universeview/              共享宇宙工作台
+  usagechart/                用量图表
 internal/core/               无 UI 依赖核心层
   archive/                   流式 JSON 存档和设置合并
   backup/                    全量存档编排和事务回滚
