@@ -83,23 +83,38 @@ func settingSelect(selected *string, options []string, onChange ...func()) {
 	selectField(selected, options, func(option string) string { return option }, 0, ControlHeightComfort, onChange...)
 }
 
+// settingTwoColumns lays out two equal-width 1fr tracks via MyGo's native CSS
+// Grid (`minmax(0, 1fr)`), so dynamic readouts in either column never shift
+// the split or jitter adjacent sliders.
+func settingTwoColumns(build func()) {
+	ui.Box().Style(
+		style.Width(style.Fill),
+		style.Columns(style.Repeat(2, style.Fr(1))),
+		style.Gap(PanelGutter),
+	).Children(build)
+}
+
 // settingSliderDynamic binds the trailing readout to a reactive value so a
 // slider drag updates its label without rebuilding the control.
 func settingSliderDynamic(label string, value func() string, control func()) ui.Element {
 	c := ui.Current()
-	return ui.Column().Style(style.Gap(Space1)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+	return ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(Space1)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
 			ui.Text(label).Style(
 				style.FontSize(TypeSmallSize),
 				style.FontWeight(500),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
+				style.MinWidth(0),
+				style.MaxLines(1),
 			)
 			ui.Text(value).Style(
 				style.FontSize(TypeCaptionSize),
 				style.FontWeight(400),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 				style.FontFeatures("tnum"),
+				style.NoShrink(true),
+				style.MaxLines(1),
 			)
 		})
 		control()

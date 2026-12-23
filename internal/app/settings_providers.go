@@ -171,7 +171,7 @@ func (a *App) providerBudgets() {
 		return stops[index]
 	}
 	moduleCard(moduleHead{Title: "长上下文预算"}, func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
+		settingTwoColumns(func() {
 			settingSliderDynamic("输入预算", func() string {
 				return budgetReadout(selectedStop(inputBudgetStops, inputIdxSig))
 			}, func() {
@@ -182,7 +182,7 @@ func (a *App) providerBudgets() {
 						a.scheduleSettingsSave()
 					}
 				})
-			}).Style(style.Grow(1))
+			})
 			settingSliderDynamic("单轮输出上限", func() string {
 				return budgetReadout(selectedStop(outputBudgetStops, outputIdxSig))
 			}, func() {
@@ -193,7 +193,7 @@ func (a *App) providerBudgets() {
 						a.scheduleSettingsSave()
 					}
 				})
-			}).Style(style.Grow(1))
+			})
 		})
 		settingsValueRowDynamic("提示词预算", func() string {
 			input := selectedStop(inputBudgetStops, inputIdxSig)
@@ -346,7 +346,7 @@ func (a *App) providerGeneration(provider *models.ProviderSetting) {
 	moduleCard(moduleHead{Title: "生成参数"}, func() {
 		tempSig := ui.NewSignal(provider.Temperature)
 		maxTokensSig := ui.NewSignal(float64(provider.MaxTokens))
-		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
+		settingTwoColumns(func() {
 			settingSliderDynamic("温度", func() string {
 				return fmt.Sprintf("%.2f", tempSig.Get())
 			}, func() {
@@ -357,7 +357,7 @@ func (a *App) providerGeneration(provider *models.ProviderSetting) {
 						a.scheduleSettingsSave()
 					}
 				})
-			}).Style(style.Grow(1))
+			})
 			settingSliderDynamic("最大输出", func() string {
 				return fmt.Sprintf("%d", int(maxTokensSig.Get()+0.5))
 			}, func() {
@@ -368,7 +368,7 @@ func (a *App) providerGeneration(provider *models.ProviderSetting) {
 						a.scheduleSettingsSave()
 					}
 				})
-			}).Style(style.Grow(1))
+			})
 		})
 		settingSwitch(&provider.Enabled, "启用此AI服务商", func() {
 			a.scheduleSettingsSave()

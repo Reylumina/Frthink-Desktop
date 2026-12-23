@@ -292,6 +292,17 @@ func TestProviderSlidersUpdateWithoutProviderRebuild(t *testing.T) {
 			t.Fatalf("provider slider %d rebuilt a region (rev %d -> %d, providerRev %d -> %d, builds %d -> %d)",
 				i, revBefore, a.rev.Peek(), providerRevBefore, a.providerRev.Peek(), buildsBefore, builds)
 		}
+		after := visibleSliders(tt)
+		if len(after) != len(sliders) {
+			t.Fatalf("provider sliders after drag %d = %d, want %d", i, len(after), len(sliders))
+		}
+		for j := range sliders {
+			if math.Abs(float64(after[j].Bounds.X-sliders[j].Bounds.X)) > 0.5 ||
+				math.Abs(float64(after[j].Bounds.W-sliders[j].Bounds.W)) > 0.5 {
+				t.Fatalf("provider slider %d shifted slider %d bounds from %+v to %+v",
+					i, j, sliders[j].Bounds, after[j].Bounds)
+			}
+		}
 	}
 	provider := a.settings.ActiveProvider()
 	if provider == nil {
