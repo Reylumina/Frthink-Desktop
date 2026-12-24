@@ -24,30 +24,27 @@ func manuscriptScrollPercent(s *Session) (float64, bool) {
 	return min(max(float64(first)/float64(denom)*100, 0), 100), true
 }
 
-// positionManuscriptInitially aligns a freshly opened manuscript once per
-// session: ContinuationAnchor when pinned, otherwise the end of the latest chapter.
+// positionManuscriptInitially queues a single post-layout scroll once per
+// session: ContinuationAnchor when pinned, otherwise the end of the manuscript.
 func positionManuscriptInitially(s *Session, state *findState) {
-	if state.initialPositioned || s.EditorState == nil || s.Editor == nil {
+	if !state.initialPositioned && s.EditorState != nil && s.Editor != nil {
+		state.initialPositioned = true
+		if state.pendingLocation < 0 && s.EditorState.Selection().Head == 0 {
+			if text := s.Editor.String(); text != "" {
+				state.pendingScrollByte = resolveInitialManuscriptByte(s, text)
+			}
+		}
+	}
+	if state.pendingScrollByte < 0 {
 		return
 	}
-	state.initialPositioned = true
-	if state.pendingLocation >= 0 || s.EditorState.Selection().Head != 0 {
-		return
-	}
-	text := s.Editor.String()
-	if text == "" {
-		return
-	}
-	targetByte := resolveInitialManuscriptByte(s, text)
-	scrollEditorToByte(s, targetByte)
-	// Re-apply once after first layout so soft-wrapped lines settle to the true bottom.
 	ui.AfterFrame(func() {
-		if state.pendingLocation >= 0 || s.EditorState == nil || s.Editor == nil {
+		if state.pendingScrollByte < 0 || s.EditorState == nil || s.Editor == nil {
 			return
 		}
-		if s.EditorState.Selection().Head == targetByte {
-			s.EditorState.ScrollTo(s.Editor.Pos(targetByte).Line)
-		}
+		target := state.pendingScrollByte
+		state.pendingScrollByte = -1
+		scrollEditorToByte(s, target)
 	})
 }
 
@@ -79,6 +76,8 @@ func (a *App) jumpToEditorChapter(s *Session, index int) {
 	if s == nil || index < 0 || index >= len(chapters) {
 		return
 	}
+	state := findStateFor(s)
+	state.pendingScrollByte = -1
 	offsets := s.chapterByteOffsets()
 	if index < len(offsets) && offsets[index] >= 0 {
 		scrollEditorToByte(s, offsets[index])
@@ -86,7 +85,7 @@ func (a *App) jumpToEditorChapter(s *Session, index int) {
 		a.Invalidate()
 		return
 	}
-	findStateFor(s).pendingLocation = chapters[index].Location
+	state.pendingLocation = chapters[index].Location
 	s.LoadAllEarlierPages(a)
 }
 

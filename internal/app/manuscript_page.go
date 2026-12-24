@@ -253,6 +253,7 @@ func applyPendingJump(s *Session, state *findState) {
 		}
 		return
 	}
+	state.pendingScrollByte = -1
 	scrollEditorToByte(s, offset)
 	state.pendingLocation = -1
 }
