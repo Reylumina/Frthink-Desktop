@@ -59,7 +59,7 @@ func testProps(paragraphs []models.Paragraph) Props {
 		Chapters:         chapters,
 		CurrentChapterID: "ch-1",
 		ChapterLabel:     "第一章 启航",
-		ProgressPercent:  42,
+		Progress:          42,
 		WordCount:        1200,
 		ShowTOCButton:    true,
 		ReaderBandWidth:  720,

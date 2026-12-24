@@ -34,7 +34,6 @@ type Props struct {
 	CurrentChapterID   string
 	ChapterLabel       string
 	Progress           float64
-	ProgressPercent    int
 	WordCount          int
 	TranslationMode    bool
 	ReaderShowChapters bool
@@ -290,11 +289,7 @@ func footer(props Props) {
 			ui.Spacer().Style(style.Grow(1))
 			return
 		}
-		progress := props.Progress
-		if progress == 0 && props.ProgressPercent > 0 {
-			progress = float64(props.ProgressPercent)
-		}
-		ui.ProgressBar(progress / 100).Label("阅读进度").Style(
+		ui.ProgressBar(props.Progress / 100).Label("阅读进度").Style(
 			style.Grow(1),
 			style.Height(4),
 			style.Radius(design.RadiusPill),
@@ -305,7 +300,7 @@ func footer(props Props) {
 				)
 			}),
 		)
-		ui.Textf("%.1f%%", progress).Style(
+		ui.Textf("%.1f%%", props.Progress).Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.FontFeatures("tnum"),
 			style.NoShrink(true),
