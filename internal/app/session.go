@@ -27,7 +27,6 @@ type Session struct {
 	BodyWriteError    string
 	bodyExpandRunning bool
 	bodyExpandRun     int
-	bodyExpandNotice  string
 	bodyExpandError   string
 	ChatList          *ui.ListElement[int, string]
 	// ChatScroll tracks the transcript's offset in DIPs. The anchor rail

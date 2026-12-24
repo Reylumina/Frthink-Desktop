@@ -111,7 +111,6 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 		return
 	}
 	s.bodyExpandError = ""
-	s.bodyExpandNotice = ""
 	window := s.BodyWindow
 	if a.window == nil {
 		result := loadPrefixPages(a.store, s.Project.ID, *window, targetStartPage, s.Editor.Snapshot())
@@ -152,7 +151,6 @@ func (s *Session) reportBodyExpansionProblem(a *App, result bodyExpansionResult)
 		a.Invalidate()
 		return true
 	case result.toast != "":
-		s.bodyExpandNotice = result.toast
 		a.Toast(result.toast)
 		a.Invalidate()
 		return true
@@ -172,8 +170,7 @@ func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, editorVer
 	}
 	if s.BodyWindow == nil || s.BodyWindow.StartPage != startPage ||
 		s.Editor.Version() != editorVersion {
-		s.bodyExpandNotice = "正文已变更，已取消本次载入"
-		a.Toast(s.bodyExpandNotice)
+		a.Toast("正文已变更，已取消本次载入")
 		return
 	}
 	s.applyBodyExpansion(a, result.bodyExpansion)
@@ -246,7 +243,6 @@ func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targe
 // every cache derived from StartPage, and preserves the author's position in
 // the text (shifted by the prepended bytes) unless a chapter jump is pending.
 func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
-	loadedPages := s.BodyWindow.StartPage - expansion.startPage
 	var sel editor.Selection
 	hasState := s.EditorState != nil
 	if hasState {
@@ -267,24 +263,17 @@ func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
 	s.bodyExpandError = ""
 
 	s.Editor.Reset(expansion.text)
+	state := findStateFor(s)
 	if hasState {
-		newAnchor := min(max(sel.Anchor+expansion.prefixBytes, 0), len(expansion.text))
-		newHead := min(max(sel.Head+expansion.prefixBytes, 0), len(expansion.text))
-		s.EditorState.Select(newAnchor, newHead)
+		if state.pendingLocation >= 0 {
+			applyPendingJump(s, state)
+		} else {
+			newAnchor := min(max(sel.Anchor+expansion.prefixBytes, 0), len(expansion.text))
+			newHead := min(max(sel.Head+expansion.prefixBytes, 0), len(expansion.text))
+			s.EditorState.Select(newAnchor, newHead)
+		}
 	}
 	s.Sync(a)
-
-	switch {
-	case expansion.startPage == 0:
-		s.bodyExpandNotice = "已载入全部正文"
-	case loadedPages > 0:
-		s.bodyExpandNotice = fmt.Sprintf("已载入更早 %d 页", loadedPages)
-	default:
-		s.bodyExpandNotice = ""
-	}
-	if s.bodyExpandNotice != "" {
-		a.Toast(s.bodyExpandNotice)
-	}
 	a.Invalidate()
 }
 
