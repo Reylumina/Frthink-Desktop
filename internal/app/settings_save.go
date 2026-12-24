@@ -21,7 +21,6 @@ func (a *App) scheduleSettingsSave() {
 	a.settingsTimer = time.AfterFunc(settingsSaveDelay, func() {
 		a.Update(func() {
 			a.writeSettingsAsync()
-			a.Invalidate()
 		})
 	})
 }

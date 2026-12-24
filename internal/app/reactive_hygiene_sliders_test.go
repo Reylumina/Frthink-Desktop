@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -262,6 +263,7 @@ func TestProviderSlidersUpdateWithoutProviderRebuild(t *testing.T) {
 		}
 		for j := range sliders {
 			if math.Abs(float64(after[j].Bounds.X-sliders[j].Bounds.X)) > 0.5 ||
+				math.Abs(float64(after[j].Bounds.Y-sliders[j].Bounds.Y)) > 0.5 ||
 				math.Abs(float64(after[j].Bounds.W-sliders[j].Bounds.W)) > 0.5 {
 				t.Fatalf("provider slider %d shifted slider %d bounds from %+v to %+v",
 					i, j, sliders[j].Bounds, after[j].Bounds)
@@ -293,6 +295,53 @@ func TestProviderSlidersUpdateWithoutProviderRebuild(t *testing.T) {
 	} {
 		if !tt.HasExactText(want) {
 			t.Fatalf("provider readout %q missing: %q", want, tt.Texts())
+		}
+	}
+	assertReactiveClean(t, tt)
+}
+
+func TestProviderSliderSaveKeepsScrollPosition(t *testing.T) {
+	previous := settingsSaveDelay
+	settingsSaveDelay = time.Millisecond
+	t.Cleanup(func() { settingsSaveDelay = previous })
+
+	a := newTestApp(t)
+	a.router.Replace("/settings")
+
+	tt, builds := mountTrackedView(t, a, 1280, 720)
+	settlePage(tt)
+
+	tt.Wheel(ui.Point{X: 800, Y: 400}, 0, 700, false, 0)
+	settlePage(tt)
+
+	before := visibleSliders(tt)
+	if len(before) == 0 {
+		t.Fatalf("expected visible sliders after scrolling")
+	}
+	revBefore := a.rev.Peek()
+	buildsBefore := builds()
+	targetInput := 524288
+	dragSliderToEnd(tt, before[0])
+
+	waitFor(t, "the provider slider change to persist", func() bool {
+		tt.Frame()
+		settings, err := a.store.LoadSettings()
+		return err == nil && settings.InputBudgetTokens == targetInput
+	})
+	settlePage(tt)
+
+	if a.rev.Peek() != revBefore || builds() != buildsBefore {
+		t.Fatalf("debounced settings save rebuilt the settings page (rev %d -> %d, builds %d -> %d)",
+			revBefore, a.rev.Peek(), buildsBefore, builds())
+	}
+	after := visibleSliders(tt)
+	if len(after) != len(before) {
+		t.Fatalf("visible sliders after save = %d, want %d", len(after), len(before))
+	}
+	for i := range before {
+		if math.Abs(float64(after[i].Bounds.Y-before[i].Bounds.Y)) > 0.5 {
+			t.Fatalf("slider %d jumped vertically after settings save: Y %.2f -> %.2f",
+				i, before[i].Bounds.Y, after[i].Bounds.Y)
 		}
 	}
 	assertReactiveClean(t, tt)

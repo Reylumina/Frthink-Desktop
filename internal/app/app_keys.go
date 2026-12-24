@@ -120,7 +120,6 @@ func (a *App) autosaveAPIKey(provider *models.ProviderSetting) {
 			if err := a.SetAPIKey(account, key); err != nil {
 				a.Toast("API Key 保存失败：" + err.Error())
 			}
-			a.Invalidate()
 		})
 	})
 }
