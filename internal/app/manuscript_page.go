@@ -128,7 +128,7 @@ func positionManuscriptInitially(s *Session, state *findState) {
 	}
 	start := s.manuscriptOffset()
 	endUTF16 := start + utf16Length(text)
-	targetByte := -1
+	targetByte := len(text)
 	switch {
 	case s.Payload.ContinuationAnchor != nil:
 		anchor := *s.Payload.ContinuationAnchor
@@ -139,9 +139,6 @@ func positionManuscriptInitially(s *Session, state *findState) {
 		if s.Payload.ReaderOffset >= start && s.Payload.ReaderOffset <= endUTF16 {
 			targetByte = byteOffsetForUTF16(text, s.Payload.ReaderOffset-start)
 		}
-	}
-	if targetByte < 0 {
-		return
 	}
 	s.EditorState.Select(targetByte, targetByte)
 	s.EditorState.ScrollTo(s.Editor.Pos(targetByte).Line)

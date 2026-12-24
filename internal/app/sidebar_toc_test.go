@@ -72,8 +72,16 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	if !tt.HasText("目录") || !tt.HasText("2 章") {
 		t.Fatalf("manuscript route should display sidebar chapter TOC: %q", tt.Texts())
 	}
-	if current, ok := tt.AccessByRole(ui.RoleButton, "第一章 初遇"); !ok || !current.Selected {
-		t.Fatalf("manuscript starting chapter is not highlighted: %+v, %v", current, ok)
+	if current, ok := tt.AccessByRole(ui.RoleButton, "第二章 离别"); !ok || !current.Selected {
+		t.Fatalf("manuscript starting chapter is not highlighted at latest chapter: %+v, %v", current, ok)
+	}
+	if err := tt.Click("第一章 初遇"); err != nil {
+		t.Fatalf("select earlier chapter: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if got, want := a.session.EditorState.Cursor(), strings.Index(body, "第一章 初遇"); got != want {
+		t.Fatalf("editor cursor = %d, want chapter offset %d", got, want)
 	}
 	if err := tt.Click("第二章 离别"); err != nil {
 		t.Fatalf("select manuscript chapter: %v", err)
