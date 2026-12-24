@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
@@ -23,8 +24,8 @@ func manuscriptScrollPercent(s *Session) (float64, bool) {
 	return min(max(float64(first)/float64(denom)*100, 0), 100), true
 }
 
-// positionManuscriptInitially runs once per session: ContinuationAnchor, then
-// saved ReaderOffset, otherwise the end of the latest chapter.
+// positionManuscriptInitially aligns a freshly opened manuscript once per
+// session: ContinuationAnchor when pinned, otherwise the end of the latest chapter.
 func positionManuscriptInitially(s *Session, state *findState) {
 	if state.initialPositioned || s.EditorState == nil || s.Editor == nil {
 		return
@@ -33,20 +34,26 @@ func positionManuscriptInitially(s *Session, state *findState) {
 	if state.pendingLocation >= 0 || s.EditorState.Selection().Head != 0 {
 		return
 	}
-	if text := s.Editor.String(); text != "" {
-		scrollEditorToByte(s, resolveInitialManuscriptByte(s, text))
+	text := s.Editor.String()
+	if text == "" {
+		return
 	}
+	targetByte := resolveInitialManuscriptByte(s, text)
+	scrollEditorToByte(s, targetByte)
+	// Re-apply once after first layout so soft-wrapped lines settle to the true bottom.
+	ui.AfterFrame(func() {
+		if state.pendingLocation >= 0 || s.EditorState == nil || s.Editor == nil {
+			return
+		}
+		if s.EditorState.Selection().Head == targetByte {
+			s.EditorState.ScrollTo(s.Editor.Pos(targetByte).Line)
+		}
+	})
 }
 
 func resolveInitialManuscriptByte(s *Session, text string) int {
-	windowStart := s.manuscriptOffset()
-	switch {
-	case s.Payload.ContinuationAnchor != nil:
-		if b, ok := utf16InWindowByteOffset(text, windowStart, *s.Payload.ContinuationAnchor); ok {
-			return b
-		}
-	case s.Payload.ReaderOffset > 0:
-		if b, ok := utf16InWindowByteOffset(text, windowStart, s.Payload.ReaderOffset); ok {
+	if s.Payload.ContinuationAnchor != nil {
+		if b, ok := utf16InWindowByteOffset(text, s.manuscriptOffset(), *s.Payload.ContinuationAnchor); ok {
 			return b
 		}
 	}
