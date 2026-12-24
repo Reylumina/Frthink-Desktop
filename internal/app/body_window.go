@@ -11,9 +11,7 @@ import (
 	"frthink/internal/core/store"
 )
 
-// BodyWindow is the tail slice of a large manuscript held by the editor.
-// Pages before StartPage stay on disk and are joined only when a caller needs
-// the whole text.
+// BodyWindow describes the tail slice of a paged manuscript held by the editor.
 type BodyWindow struct {
 	StartPage            int
 	StartUTF16           int
@@ -53,8 +51,7 @@ func (s *Session) FullManuscript(a *App) (string, error) {
 	return joinManuscriptPrefix(a.store, s.Project.ID, s.BodyWindow, s.Editor.String())
 }
 
-// snapshotManuscript joins the unchanged prefix pages with an immutable editor
-// snapshot. Callers can run it off the UI thread without racing edits.
+// snapshotManuscript joins prefix pages with an immutable editor snapshot off-UI.
 func snapshotManuscript(st *store.Store, projectID string, snapshot editor.Snapshot, window *BodyWindow) (string, error) {
 	return joinManuscriptPrefix(st, projectID, window, snapshot.String())
 }
@@ -90,8 +87,7 @@ func (s *Session) LoadEarlierPage(a *App) {
 	s.expandBodyTo(a, s.BodyWindow.StartPage-1)
 }
 
-// LoadAllEarlierPages prepends every remaining page before the editor window
-// so the author can view and edit the entire manuscript at once.
+// LoadAllEarlierPages prepends all remaining disk pages before the editor window.
 func (s *Session) LoadAllEarlierPages(a *App) {
 	s.expandBodyTo(a, 0)
 }

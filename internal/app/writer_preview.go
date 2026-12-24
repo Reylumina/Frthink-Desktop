@@ -9,9 +9,7 @@ import (
 	"frthink/internal/kit"
 )
 
-// manuscriptPreviewVisible reports whether the manuscript fits beside the
-// conversation. It opens automatically on wide windows (>= 1080 DIP) unless
-// explicitly closed, and can be toggled manually down to 900 DIP.
+// manuscriptPreviewVisible reports whether the split manuscript fits beside chat.
 func (a *App) manuscriptPreviewVisible() bool {
 	if isNarrow() || a.focusMode || a.previewHidden {
 		return false
@@ -26,7 +24,6 @@ func (a *App) manuscriptPreviewVisible() bool {
 type manuscriptBarState struct {
 	chapterIndex  int
 	totalChapters int
-	percent       float64
 	fraction      float64
 	loading       bool
 	errTitle      string
@@ -47,13 +44,10 @@ func manuscriptBarStateFor(s *Session) manuscriptBarState {
 		errMsg:        errMsg,
 	}
 	if pct, ok := manuscriptScrollPercent(s); ok {
-		state.percent = pct
 		state.fraction = pct / 100
 		state.visible = true
 	}
-	if state.totalChapters > 0 || state.loading {
-		state.visible = true
-	}
+	state.visible = state.visible || state.totalChapters > 0 || state.loading
 	return state
 }
 
@@ -157,7 +151,7 @@ func manuscriptScrollTrack(c *ui.Context, cur manuscriptBarState) {
 				)
 			}),
 		)
-		ui.Textf("%.1f%%", cur.percent).Style(
+		ui.Textf("%.1f%%", cur.fraction*100).Style(
 			style.FontSize(TypeCaptionSize),
 			style.FontFeatures("tnum"),
 			style.NoShrink(true),
