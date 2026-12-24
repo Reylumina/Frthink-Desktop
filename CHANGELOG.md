@@ -9,7 +9,7 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
-## [Unreleased]
+## [0.5.59] 2026-12-24
 
 ### Added
 

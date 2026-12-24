@@ -1,6 +1,6 @@
 # Status
 
-Snapshot: 2026-12-24, `v0.5.58+` (`main`, `mygo v1.0.0-beta.15`). Release history lives in
+Snapshot: 2026-12-24, `v0.5.59` (`main`, `mygo v1.0.0-beta.15`). Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification
@@ -28,9 +28,9 @@ Snapshot: 2026-12-24, `v0.5.58+` (`main`, `mygo v1.0.0-beta.15`). Release histor
   rewrite, reader search/bookmarks/font, updater, agents, rules, corpus,
   universe, shared sources, world entities, and search boxes.
 - **Windows release build** (`powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `26,989,568` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `24,261,120` bytes (SHA-256
-    `20ffeb62f398c461201b53647f01f0236fb6845fff3dbe318675eddeb68e881a`)
+  - `dist/windows-amd64/Frthink.exe`: `26,989,056` bytes
+  - `dist/windows-amd64/FrthinkSetup.exe`: `24,262,144` bytes (SHA-256
+    `c6df0e3aa900e9339407cb26690d80f4f6b52b661f1df5b7b47e076bf6c32175`)
 - **Key benchmarks** (`go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)
