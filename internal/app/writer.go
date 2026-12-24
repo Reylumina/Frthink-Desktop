@@ -422,7 +422,7 @@ func (a *App) manuscript(s *Session, narrow bool) {
 			style.Height(style.Fill),
 			style.AlignSelf(style.Center),
 		).Children(func() {
-			a.manuscriptProgressBar(s)
+			a.manuscriptProgressBar(s, false)
 			a.manuscriptEditor(s).Style(style.Grow(1), style.Width(style.Fill))
 		})
 	})

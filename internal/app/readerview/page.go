@@ -271,51 +271,9 @@ func sourceToggle(props Props) {
 
 func footer(props Props) {
 	c := ui.Current()
-	ui.Column().Style(
+	ui.Row().Style(
 		style.Width(props.ReaderBandWidth),
 		style.AlignSelf(style.Center),
-		style.Padding(design.Space2, 0, 0, 0),
-	).Children(func() {
-		if !props.TranslationMode {
-			readingProgressTrack(props.ReaderBandWidth, props.ProgressPercent)
-		}
-		footerRow(c, props)
-	})
-}
-
-func readingProgressTrack(bandWidth float32, progressPercent int) {
-	trackWidth := max(bandWidth-design.Space5*2, 80)
-	progress := float32(progressPercent) / 100
-	ui.Box().Style(
-		style.Width(trackWidth),
-		style.Height(10),
-		style.AlignSelf(style.Center),
-	).Draw(func(painter *ui.Painter, rect ui.Rect) {
-		palette := design.For(painter.Theme())
-		const ticks = 48
-		step := (rect.W - 2) / float32(ticks-1)
-		caretX := rect.X + (rect.W-2)*progress
-		for i := range ticks {
-			x := rect.X + float32(i)*step
-			height := float32(4)
-			if i%8 == 0 || i == ticks-1 {
-				height = 7
-			}
-			color := palette.RuleStrong
-			if x <= caretX && progressPercent > 0 {
-				color = palette.Accent.Alpha(0.7)
-			}
-			painter.Fill(ui.Rect{X: x, Y: rect.Y + (rect.H-height)/2, W: 1, H: height}, color, 0.5)
-		}
-		if progressPercent > 0 {
-			painter.Fill(ui.Rect{X: caretX, Y: rect.Y, W: 2, H: rect.H}, palette.Accent, 1)
-		}
-	})
-}
-
-func footerRow(c *ui.Context, props Props) {
-	ui.Row().Style(
-		style.Width(style.Fill),
 		style.Height(design.ControlHeight),
 		style.Padding(0, design.Space5),
 		style.Gap(design.Space3),
@@ -324,26 +282,29 @@ func footerRow(c *ui.Context, props Props) {
 		ui.Text(props.ChapterLabel).Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.MaxLines(1),
+			style.NoShrink(true),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+		)
+		if props.TranslationMode {
+			ui.Spacer().Style(style.Grow(1))
+			return
+		}
+		ui.ProgressBar(float64(props.ProgressPercent) / 100).Label("阅读进度").Style(
 			style.Grow(1),
-			style.MinWidth(0),
+			style.Height(4),
+			style.Radius(design.RadiusPill),
+			kit.DeskStyle(c, func(p design.Palette) style.Attr {
+				return style.Of(
+					style.Background(p.Rule),
+					style.TextColor(p.Accent),
+				)
+			}),
+		)
+		ui.Textf("%d%%", props.ProgressPercent).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.FontFeatures("tnum"),
+			style.NoShrink(true),
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 		)
-		if !props.TranslationMode {
-			ui.Textf("%d%%", props.ProgressPercent).Style(
-				style.FontSize(design.TypeCaptionSize),
-				style.FontFeatures("tnum"),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-			)
-		}
-		if len(props.Chapters) > 0 && !props.TranslationMode {
-			previous := kit.TextAction("上一章")
-			if props.OnPreviousChapter != nil {
-				previous.OnClick(props.OnPreviousChapter)
-			}
-			next := kit.TextAction("下一章")
-			if props.OnNextChapter != nil {
-				next.OnClick(props.OnNextChapter)
-			}
-		}
 	})
 }

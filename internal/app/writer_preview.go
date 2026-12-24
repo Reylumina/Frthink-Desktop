@@ -1,8 +1,6 @@
 package app
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -51,8 +49,10 @@ func manuscriptBarStateFor(s *Session) manuscriptBarState {
 	return state
 }
 
-// manuscriptProgressBar renders the live manuscript progress and chapter-jump bar.
-func (a *App) manuscriptProgressBar(s *Session) {
+// manuscriptProgressBar renders the live manuscript scroll progress bar.
+// Split preview enables 上一章/下一章 controls; the full-screen manuscript page
+// uses the sidebar TOC instead.
+func (a *App) manuscriptProgressBar(s *Session, showChapterNav bool) {
 	c := ui.Current()
 	if s == nil {
 		return
@@ -91,7 +91,7 @@ func (a *App) manuscriptProgressBar(s *Session) {
 				)
 			}),
 		).Children(func() {
-			a.manuscriptChapterNav(c, s, bar, cur)
+			a.manuscriptChapterNav(c, s, bar, cur, showChapterNav)
 			manuscriptScrollTrack(c, cur)
 			if cur.loading {
 				kit.Spinner(kit.SpinnerRing, 14).Label("正在载入章节")
@@ -100,21 +100,22 @@ func (a *App) manuscriptProgressBar(s *Session) {
 	})
 }
 
-func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, bar *ui.Signal[manuscriptBarState], cur manuscriptBarState) {
+func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, bar *ui.Signal[manuscriptBarState], cur manuscriptBarState, showButtons bool) {
 	if cur.totalChapters <= 0 {
 		return
 	}
 	idx := max(cur.chapterIndex, 0)
-	textAction("上一章").Style(
-		style.FontSize(TypeCaptionSize),
-		style.Height(24),
-		style.NoShrink(true),
-	).Disabled(idx <= 0).OnClick(func() {
-		target := max(bar.Peek().chapterIndex-1, 0)
-		a.jumpToEditorChapter(s, target)
-	})
-	label := fmt.Sprintf("第 %d/%d 章", idx+1, cur.totalChapters)
-	ui.Text(label).Style(
+	if showButtons {
+		textAction("上一章").Style(
+			style.FontSize(TypeCaptionSize),
+			style.Height(24),
+			style.NoShrink(true),
+		).Disabled(idx <= 0).OnClick(func() {
+			target := max(bar.Peek().chapterIndex-1, 0)
+			a.jumpToEditorChapter(s, target)
+		})
+	}
+	ui.Textf("第 %d/%d 章", idx+1, cur.totalChapters).Style(
 		style.FontSize(TypeCaptionSize),
 		style.FontWeight(500),
 		style.FontFeatures("tnum"),
@@ -122,15 +123,17 @@ func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, bar *ui.Signal[man
 		style.NoShrink(true),
 		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 	)
-	textAction("下一章").Style(
-		style.FontSize(TypeCaptionSize),
-		style.Height(24),
-		style.NoShrink(true),
-	).Disabled(idx >= cur.totalChapters-1).OnClick(func() {
-		latest := bar.Peek()
-		target := min(max(latest.chapterIndex, 0)+1, latest.totalChapters-1)
-		a.jumpToEditorChapter(s, target)
-	})
+	if showButtons {
+		textAction("下一章").Style(
+			style.FontSize(TypeCaptionSize),
+			style.Height(24),
+			style.NoShrink(true),
+		).Disabled(idx >= cur.totalChapters-1).OnClick(func() {
+			latest := bar.Peek()
+			target := min(max(latest.chapterIndex, 0)+1, latest.totalChapters-1)
+			a.jumpToEditorChapter(s, target)
+		})
+	}
 }
 
 func manuscriptScrollTrack(c *ui.Context, cur manuscriptBarState) {
@@ -176,7 +179,7 @@ func (a *App) manuscriptPreview(s *Session) {
 			)
 		}),
 	).Children(func() {
-		a.manuscriptProgressBar(s)
+		a.manuscriptProgressBar(s, true)
 		ui.Column().Style(
 			style.Grow(1),
 			style.MinHeight(0),
