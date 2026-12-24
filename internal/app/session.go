@@ -244,6 +244,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 	// The composer comes back the way the author left it.
 	s.draftSignal().Set(payload.ComposerDraft)
 	s.savedEditorVersion = buffer.Version()
+	s.initEditorCursor()
 	s.SourceEditor = editor.NewBuffer(source)
 	s.SourceState = &editor.State{
 		Buffer:         s.SourceEditor,

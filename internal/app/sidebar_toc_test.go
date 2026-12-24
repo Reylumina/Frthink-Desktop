@@ -58,7 +58,6 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	if len(a.session.Payload.Chapters) != 2 {
 		t.Fatalf("chapters = %+v", a.session.Payload.Chapters)
 	}
-	a.session.EditorState.Select(0, 0)
 	tt.Frame()
 	if tt.HasText("目录") {
 		t.Fatalf("writer route should not display sidebar chapter TOC")

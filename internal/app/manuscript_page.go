@@ -32,7 +32,6 @@ func (a *App) manuscriptPage(id string) {
 	a.syncManuscriptStyles(s)
 	state := findStateFor(s)
 	applyPendingJump(s, state)
-	positionManuscriptInitially(s, state)
 	a.installFindInput(s, state)
 	ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
 		if et := a.editorTheme(theme); s.EditorState.Theme != et {
@@ -253,7 +252,6 @@ func applyPendingJump(s *Session, state *findState) {
 		}
 		return
 	}
-	state.pendingScrollByte = -1
 	scrollEditorToByte(s, offset)
 	state.pendingLocation = -1
 }

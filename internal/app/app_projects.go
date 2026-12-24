@@ -424,6 +424,7 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 		a.session.BodyWindow = snapshot.window
 		a.session.Payload.Manuscript = ""
 		a.session.WordCount = snapshot.window.TotalCharacterCount
+		a.session.initEditorCursor()
 	}
 	a.invalidateSidebar()
 	a.session.SourceLoadFailed = snapshot.sourceErr != nil
