@@ -10,7 +10,7 @@ Snapshot: 2026-12-24, `v0.5.59` (`main`, `mygo v1.0.0-beta.15`). Release history
   `go test -count=1 ./...` (29/29 packages) all passed.
 - **Recent completed work** (Batches 1–9):
   - Installer atomic temp-file replace with backoff retry + `WaitForProcessExit` `bool` + updater `Relaunch() error`, `MZ` header check, mirror cleanup, HTTP 403 message, and stale temp installer pruning.
-  - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts, native scrollbars, decoupled `manuscript_position.go` + live `manuscriptProgressBar` (`上一章` / `第 X/Y 章` / `下一章` + `%.1f%%` scroll % + `ScrollTo` jump + `ContinuationAnchor` → `ReaderOffset` → latest-chapter-end initial positioning), and unified wide/narrow chapter TOC.
+  - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts, single-row reader footer (`%.1f%%` on shared full-book scale via `Progress float64`), native scrollbars, decoupled `manuscript_position.go` + live `manuscriptProgressBar` (prev/next chapter buttons kept in split preview only), and unified wide/narrow chapter TOC.
   - Rewrote chapter heading matching (`internal/core/models/chapters.go`) to allow half-width/full-width spaces with shared `forEachLine`; unified `body_window.go` onto `expandBodyTo` + `loadPrefixPages`, removed manual `加载更早` / `显示全部` UI buttons, cleaned all `·` separators from production code, and kept sidebar navigation entries visible without an open book.
   - Upgraded `github.com/egoist/mygo` to `v1.0.0-beta.15`, migrated all 43 lazy signals in `internal/app` to zero-value `ui.Signal[T]`, and ported 5 Onevra MIT components (`Spinner`, `Collapsible`, `HoldToConfirm`, `SplitPane`, `SegmentedTabs`/`UnderlineTabs`).
   - Fixed `MoreMenuButton` bidirectional `ui.Watch` race (`moreMenuHub`), `closeWriterPopovers()` clearing `overflowMenuKey`, and symmetric `StylePopover` flip spacing.
@@ -28,9 +28,9 @@ Snapshot: 2026-12-24, `v0.5.59` (`main`, `mygo v1.0.0-beta.15`). Release history
   rewrite, reader search/bookmarks/font, updater, agents, rules, corpus,
   universe, shared sources, world entities, and search boxes.
 - **Windows release build** (`powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `26,988,032` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `24,261,120` bytes (SHA-256
-    `a4516de60be8126519d48f0bea2fe27cddb43ddccf73f4f3d4edbf9debcf3c43`)
+  - `dist/windows-amd64/Frthink.exe`: `26,985,984` bytes
+  - `dist/windows-amd64/FrthinkSetup.exe`: `24,260,096` bytes (SHA-256
+    `94ec01df19d9d74d5b9d61d0c73eacb5880329fad95fab6db53b972a67707177`)
 - **Key benchmarks** (`go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)
