@@ -94,124 +94,6 @@ func manuscriptMetaFor(s *Session) manuscriptMeta {
 	}
 }
 
-func manuscriptScrollPercent(s *Session) (float64, bool) {
-	if s == nil || s.EditorState == nil || s.Editor == nil {
-		return 0, false
-	}
-	totalLines := s.Editor.LineCount()
-	if totalLines <= 1 {
-		return 0, false
-	}
-	first, last := s.EditorState.VisibleLines()
-	if last >= totalLines-1 {
-		return 100, true
-	}
-	denom := max(totalLines-max(last-first, 1), 1)
-	pct := float64(first) / float64(denom) * 100
-	return min(max(pct, 0), 100), true
-}
-
-// positionManuscriptInitially aligns a freshly opened manuscript to the
-// continuation anchor, the saved ReaderOffset, or the end of the text rather
-// than always dropping the author at chapter 1.
-func positionManuscriptInitially(s *Session, state *findState) {
-	if state.initialPositioned || s.EditorState == nil || s.Editor == nil {
-		return
-	}
-	state.initialPositioned = true
-	if state.pendingLocation >= 0 || s.EditorState.Selection().Head != 0 {
-		return
-	}
-	text := s.Editor.String()
-	if text == "" {
-		return
-	}
-	start := s.manuscriptOffset()
-	endUTF16 := start + utf16Length(text)
-	targetByte := len(text)
-	switch {
-	case s.Payload.ContinuationAnchor != nil:
-		anchor := *s.Payload.ContinuationAnchor
-		if anchor >= start && anchor <= endUTF16 {
-			targetByte = byteOffsetForUTF16(text, anchor-start)
-		}
-	case s.Payload.ReaderOffset > 0:
-		if s.Payload.ReaderOffset >= start && s.Payload.ReaderOffset <= endUTF16 {
-			targetByte = byteOffsetForUTF16(text, s.Payload.ReaderOffset-start)
-		}
-	}
-	s.EditorState.Select(targetByte, targetByte)
-	s.EditorState.ScrollTo(s.Editor.Pos(targetByte).Line)
-}
-
-func (a *App) jumpToEditorChapter(s *Session, index int) {
-	chapters := s.Payload.Chapters
-	if s == nil || index < 0 || index >= len(chapters) {
-		return
-	}
-	offsets := s.chapterByteOffsets()
-	if index < len(offsets) && offsets[index] >= 0 {
-		offset := offsets[index]
-		s.EditorState.Select(offset, offset)
-		s.EditorState.ScrollTo(s.Editor.Pos(offset).Line)
-		s.Payload.ReaderOffset = chapters[index].Location
-		a.Invalidate()
-		return
-	}
-	state := findStateFor(s)
-	state.pendingLocation = chapters[index].Location
-	s.LoadAllEarlierPages(a)
-}
-
-func currentChapterIndexForScroll(s *Session) int {
-	if s == nil || len(s.Payload.Chapters) == 0 {
-		return -1
-	}
-	if s.EditorState != nil && s.Editor != nil {
-		offsets := s.chapterByteOffsets()
-		if len(offsets) > 0 {
-			first, last := s.EditorState.VisibleLines()
-			lineStart := s.Editor.Offset(editor.Pos{Line: first})
-			// Prefer the caret's chapter when it is inside the viewport near the
-			// end of the book, where a short final chapter cannot scroll to top.
-			if last >= s.Editor.LineCount()-1 {
-				cursor := s.EditorState.Selection().Head
-				if idx := chapterAtByteOffset(offsets, cursor); idx >= 0 {
-					return idx
-				}
-			}
-			if idx := chapterAtByteOffset(offsets, lineStart); idx >= 0 {
-				return idx
-			}
-			// On a paged book, lines before the first loaded heading belong to
-			// the chapter right before the window rather than chapter 1.
-			if idx := firstLoadedChapterIndex(offsets); idx > 0 {
-				return idx - 1
-			}
-		}
-	}
-	return currentChapterIndex(s)
-}
-
-func firstLoadedChapterIndex(offsets []int) int {
-	for i, off := range offsets {
-		if off >= 0 {
-			return i
-		}
-	}
-	return -1
-}
-
-func chapterAtByteOffset(offsets []int, byteOffset int) int {
-	active := -1
-	for i, off := range offsets {
-		if off >= 0 && off <= byteOffset {
-			active = i
-		}
-	}
-	return active
-}
-
 func manuscriptWordCount(s *Session) int {
 	count := editorRuneCount(s)
 	if s.BodyWindow != nil {
@@ -363,17 +245,15 @@ func applyPendingJump(s *Session, state *findState) {
 	if state.pendingLocation < 0 {
 		return
 	}
-	start := s.manuscriptOffset()
 	text := s.Editor.String()
-	if state.pendingLocation < start || state.pendingLocation > start+utf16Length(text) {
+	offset, ok := utf16InWindowByteOffset(text, s.manuscriptOffset(), state.pendingLocation)
+	if !ok {
 		if !s.bodyExpandRunning {
 			state.pendingLocation = -1
 		}
 		return
 	}
-	offset := byteOffsetForUTF16(text, state.pendingLocation-start)
-	s.EditorState.Select(offset, offset)
-	s.EditorState.ScrollTo(s.Editor.Pos(offset).Line)
+	scrollEditorToByte(s, offset)
 	state.pendingLocation = -1
 }
 
