@@ -186,9 +186,23 @@ func currentChapterIndexForScroll(s *Session) int {
 			if idx := chapterAtByteOffset(offsets, lineStart); idx >= 0 {
 				return idx
 			}
+			// On a paged book, lines before the first loaded heading belong to
+			// the chapter right before the window rather than chapter 1.
+			if idx := firstLoadedChapterIndex(offsets); idx > 0 {
+				return idx - 1
+			}
 		}
 	}
 	return currentChapterIndex(s)
+}
+
+func firstLoadedChapterIndex(offsets []int) int {
+	for i, off := range offsets {
+		if off >= 0 {
+			return i
+		}
+	}
+	return -1
 }
 
 func chapterAtByteOffset(offsets []int, byteOffset int) int {
