@@ -32,6 +32,7 @@ func (a *App) manuscriptPage(id string) {
 	a.syncManuscriptStyles(s)
 	state := findStateFor(s)
 	applyPendingJump(s, state)
+	positionManuscriptInitially(s, state)
 	a.installFindInput(s, state)
 	ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
 		if et := a.editorTheme(theme); s.EditorState.Theme != et {
@@ -93,7 +94,7 @@ func manuscriptMetaFor(s *Session) manuscriptMeta {
 	}
 }
 
-func manuscriptScrollPercent(s *Session) (int, bool) {
+func manuscriptScrollPercent(s *Session) (float64, bool) {
 	if s == nil || s.EditorState == nil || s.Editor == nil {
 		return 0, false
 	}
@@ -106,8 +107,44 @@ func manuscriptScrollPercent(s *Session) (int, bool) {
 		return 100, true
 	}
 	denom := max(totalLines-max(last-first, 1), 1)
-	pct := int(float64(first) / float64(denom) * 100)
+	pct := float64(first) / float64(denom) * 100
 	return min(max(pct, 0), 100), true
+}
+
+// positionManuscriptInitially aligns a freshly opened manuscript to the
+// continuation anchor, the saved ReaderOffset, or the end of the text rather
+// than always dropping the author at chapter 1.
+func positionManuscriptInitially(s *Session, state *findState) {
+	if state.initialPositioned || s.EditorState == nil || s.Editor == nil {
+		return
+	}
+	state.initialPositioned = true
+	if state.pendingLocation >= 0 || s.EditorState.Selection().Head != 0 {
+		return
+	}
+	text := s.Editor.String()
+	if text == "" {
+		return
+	}
+	start := s.manuscriptOffset()
+	endUTF16 := start + utf16Length(text)
+	targetByte := -1
+	switch {
+	case s.Payload.ContinuationAnchor != nil:
+		anchor := *s.Payload.ContinuationAnchor
+		if anchor >= start && anchor <= endUTF16 {
+			targetByte = byteOffsetForUTF16(text, anchor-start)
+		}
+	case s.Payload.ReaderOffset > 0:
+		if s.Payload.ReaderOffset >= start && s.Payload.ReaderOffset <= endUTF16 {
+			targetByte = byteOffsetForUTF16(text, s.Payload.ReaderOffset-start)
+		}
+	}
+	if targetByte < 0 {
+		return
+	}
+	s.EditorState.Select(targetByte, targetByte)
+	s.EditorState.ScrollTo(s.Editor.Pos(targetByte).Line)
 }
 
 func (a *App) jumpToEditorChapter(s *Session, index int) {

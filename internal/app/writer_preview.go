@@ -26,7 +26,7 @@ func (a *App) manuscriptPreviewVisible() bool {
 type manuscriptBarState struct {
 	chapterIndex  int
 	totalChapters int
-	percent       int
+	percent       float64
 	fraction      float64
 	loading       bool
 	errTitle      string
@@ -48,7 +48,7 @@ func manuscriptBarStateFor(s *Session) manuscriptBarState {
 	}
 	if pct, ok := manuscriptScrollPercent(s); ok {
 		state.percent = pct
-		state.fraction = float64(pct) / 100
+		state.fraction = pct / 100
 		state.visible = true
 	}
 	if state.totalChapters > 0 || state.loading {
@@ -157,7 +157,7 @@ func manuscriptScrollTrack(c *ui.Context, cur manuscriptBarState) {
 				)
 			}),
 		)
-		ui.Textf("%d%%", cur.percent).Style(
+		ui.Textf("%.1f%%", cur.percent).Style(
 			style.FontSize(TypeCaptionSize),
 			style.FontFeatures("tnum"),
 			style.NoShrink(true),

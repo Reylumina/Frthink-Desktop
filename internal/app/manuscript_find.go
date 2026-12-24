@@ -19,6 +19,7 @@ type findState struct {
 	focusQuery          bool
 	// pendingLocation and pendingReaderOffset bridge remounts; -1 means no jump.
 	pendingLocation, pendingReaderOffset int
+	initialPositioned                    bool
 }
 
 // The registry keeps find state across route remounts, bounded to the active Session.
