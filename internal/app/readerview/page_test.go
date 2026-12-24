@@ -104,7 +104,7 @@ func TestRenderParagraphsAndBodyUpdates(t *testing.T) {
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	for _, want := range []string{"雾港", "第一章 启航", "第一段正文。", "42%", "2 章 · 1200 字"} {
+	for _, want := range []string{"雾港", "第一章 启航", "第一段正文。", "42.0%", "2 章 · 1200 字"} {
 		if !tt.HasText(want) {
 			t.Fatalf("reader is missing %q: %q", want, tt.Texts())
 		}

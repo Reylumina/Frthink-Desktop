@@ -97,6 +97,7 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 		Chapters:             s.Payload.Chapters,
 		CurrentChapterID:     chapterID,
 		ChapterLabel:         chapterLabel,
+		Progress:             s.ReaderProgress(top),
 		ProgressPercent:      s.ReaderProgressPercent(top),
 		WordCount:            s.WordCount,
 		TranslationMode:      s.ReaderTranslationMode,

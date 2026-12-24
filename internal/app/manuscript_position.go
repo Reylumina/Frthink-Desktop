@@ -27,7 +27,8 @@ func (s *Session) initEditorCursor() {
 	s.EditorState.Select(target, target)
 }
 
-// manuscriptScrollPercent returns the editor's vertical scroll position in [0, 100].
+// manuscriptScrollPercent returns the editor's position across the full
+// manuscript in [0, 100], matching the reader's progress scale on paged books.
 func manuscriptScrollPercent(s *Session) (float64, bool) {
 	if s == nil || s.EditorState == nil || s.Editor == nil {
 		return 0, false
@@ -37,11 +38,18 @@ func manuscriptScrollPercent(s *Session) (float64, bool) {
 		return 0, false
 	}
 	first, last := s.EditorState.VisibleLines()
-	if last >= totalLines-1 {
-		return 100, true
+	localFrac := 1.0
+	if last < totalLines-1 {
+		denom := max(totalLines-max(last-first, 1), 1)
+		localFrac = min(max(float64(first)/float64(denom), 0), 1)
 	}
-	denom := max(totalLines-max(last-first, 1), 1)
-	return min(max(float64(first)/float64(denom)*100, 0), 100), true
+	if s.BodyWindow != nil && s.BodyWindow.TotalUTF16 > 0 {
+		start := float64(s.BodyWindow.StartUTF16)
+		total := float64(s.BodyWindow.TotalUTF16)
+		span := max(total-start, 0)
+		return min(max((start+localFrac*span)/total*100, 0), 100), true
+	}
+	return localFrac * 100, true
 }
 
 func utf16InWindowByteOffset(text string, windowStart, targetUTF16 int) (int, bool) {

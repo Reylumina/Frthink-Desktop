@@ -525,6 +525,21 @@ func (s *Session) TranslatedParagraphs() []models.Paragraph {
 }
 
 // ReaderProgressPercent reports how far offset sits through the book, 0 to 100.
+// ReaderProgress returns the reading position across the full manuscript in [0, 100].
+func (s *Session) ReaderProgress(top int) float64 {
+	total := 0
+	if s.BodyWindow != nil && s.BodyWindow.TotalUTF16 > 0 {
+		total = s.BodyWindow.TotalUTF16
+	} else if n := len(s.ReaderParagraphs); n > 0 {
+		last := s.ReaderParagraphs[n-1]
+		total = last.UTF16 + utf16Length(last.Text)
+	}
+	if total <= 0 {
+		return 0
+	}
+	return min(max(float64(top)*100/float64(total), 0), 100)
+}
+
 func (s *Session) ReaderProgressPercent(top int) int {
 	total := 0
 	if s.BodyWindow != nil && s.BodyWindow.TotalUTF16 > 0 {
