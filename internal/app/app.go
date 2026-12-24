@@ -236,7 +236,7 @@ func (a *App) updateWindowTitle() {
 	}
 	title := version.AppName
 	if a.session != nil && a.session.Project.Title != "" {
-		title = a.session.Project.Title + " · " + version.AppName
+		title = a.session.Project.Title + " - " + version.AppName
 	}
 	a.window.SetTitle(title)
 }
@@ -638,7 +638,7 @@ func (a *App) Close() {
 func DefaultSkills() []models.Skill {
 	return []models.Skill{{
 		ID:      "builtin-free-writing-agent",
-		Name:    "自由写作 Agent 基础规范",
+		Name:    "Agent写作基础规范",
 		Content: prompts.FreeWritingAgentBase,
 		Enabled: true,
 	}}

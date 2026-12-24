@@ -275,7 +275,7 @@ func (a *App) writerMetaLine(s *Session, narrow bool) string {
 		meta = append(meta, saveLabel(s))
 	}
 	meta = append(meta, fmt.Sprintf("对话 %d 轮", len(chatTurns(s))))
-	return strings.Join(meta, " · ")
+	return strings.Join(meta, "  ")
 }
 
 // closeWriterPopovers dismisses every writer-surface popover so switching
@@ -422,7 +422,7 @@ func (a *App) manuscript(s *Session, narrow bool) {
 			style.Height(style.Fill),
 			style.AlignSelf(style.Center),
 		).Children(func() {
-			a.bodyWindowBanner(s)
+			a.manuscriptProgressBar(s)
 			a.manuscriptEditor(s).Style(style.Grow(1), style.Width(style.Fill))
 		})
 	})

@@ -353,54 +353,6 @@ func TestChapterDrawerSearchAndLongTitle(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
-func TestRemainingReadingTime(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		words    int
-		progress int
-		want     int
-	}{
-		{name: "empty", words: 0, progress: 0, want: 0},
-		{name: "rounded up", words: 1200, progress: 42, want: 2},
-		{name: "exact", words: 400, progress: 0, want: 1},
-		{name: "finished", words: 1200, progress: 100, want: 0},
-		{name: "clamped", words: 1200, progress: 140, want: 0},
-	} {
-		if got := remainingReadingMinutes(tc.words, tc.progress); got != tc.want {
-			t.Errorf("%s: remainingReadingMinutes(%d, %d) = %d, want %d", tc.name, tc.words, tc.progress, got, tc.want)
-		}
-	}
-
-	paragraphs := []models.Paragraph{{Text: "正文。", UTF16: 0}}
-	props := testProps(paragraphs)
-	props.WordCount = 1200
-	props.ProgressPercent = 42
-	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
-	t.Cleanup(tt.Close)
-	tt.Frame()
-	if !tt.HasExactText("约 2 分钟") {
-		t.Fatalf("remaining reading time missing: %q", tt.Texts())
-	}
-
-	props.TranslationMode = true
-	translated := ui.NewTester(func() { Render(props) }, 1280, 820)
-	t.Cleanup(translated.Close)
-	translated.Frame()
-	if translated.HasText("约 2 分钟") {
-		t.Fatalf("translation mode showed reading time: %q", translated.Texts())
-	}
-
-	props.TranslationMode = false
-	props.WordCount = 0
-	empty := ui.NewTester(func() { Render(props) }, 1280, 820)
-	t.Cleanup(empty.Close)
-	empty.Frame()
-	if empty.HasText(" 分钟") {
-		t.Fatalf("empty book showed reading time: %q", empty.Texts())
-	}
-	assertReactiveClean(t, tt)
-}
-
 func TestKeyboardShortcutsAndEditAction(t *testing.T) {
 	props := testProps([]models.Paragraph{{Text: "正文。", UTF16: 0}})
 	edits, previous, next, back := 0, 0, 0, 0

@@ -266,7 +266,7 @@ func (a *App) readerMetaLine(s *Session, top int) string {
 		meta = append(meta, chapter.Title)
 	}
 	meta = append(meta, formatCount(s.WordCount)+" 字")
-	return strings.Join(meta, " · ")
+	return strings.Join(meta, "  ")
 }
 
 func (a *App) ensureReaderDarkTheme(t *ui.Theme) *ui.Theme {

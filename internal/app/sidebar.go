@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -26,9 +27,7 @@ func (a *App) sidebar(narrow bool) {
 	// once — the title in the head row, the counts in the list that owns them.
 	ui.Column().Style(style.Height(style.Fill)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(Space4, Space3, Space2, Space4)).Children(func() {
-			if a.session != nil {
-				a.bookSwitcher()
-			}
+			a.bookSwitcher()
 			a.sidebarWorkbench()
 		})
 		showsChapters := a.sidebarShowsChapters()
@@ -135,10 +134,14 @@ func (a *App) bookSwitcher() {
 // sidebarWorkbench is the destination group under the book head. The book's
 // three surfaces come first; 宇宙 is shared by every book and sits with them
 // because it is read beside the text, not configured like a setting.
-func (a *App) sidebarWorkbench() {
+func (a *App) bookNavPath(route func(string) string) string {
 	if a.session == nil {
-		return
+		return ""
 	}
+	return route(a.session.Project.ID)
+}
+
+func (a *App) sidebarWorkbench() {
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Padding(Space3, 0, Space2, 0),
@@ -153,9 +156,9 @@ func (a *App) sidebarWorkbench() {
 			)
 		})
 		a.navRow(nil, "书架", "/library")
-		a.navRow(nil, "创作", routeWrite(a.session.Project.ID))
-		a.navRow(nil, "阅读", routeRead(a.session.Project.ID))
-		a.navRow(nil, "世界", routeWorld(a.session.Project.ID))
+		a.navRow(nil, "创作", a.bookNavPath(routeWrite))
+		a.navRow(nil, "阅读", a.bookNavPath(routeRead))
+		a.navRow(nil, "世界", a.bookNavPath(routeWorld))
 		a.navRow(nil, "宇宙", "/universe")
 	})
 }
@@ -209,12 +212,10 @@ func (a *App) sidebarRail() {
 		})
 		ui.Spacer().Style(style.Grow(1))
 		a.navIcon(nil, "书架", "/library")
-		if a.session != nil {
-			a.navIcon(nil, "创作", routeWrite(a.session.Project.ID))
-			a.navIcon(nil, "阅读", routeRead(a.session.Project.ID))
-			a.navIcon(nil, "世界", routeWorld(a.session.Project.ID))
-			a.navIcon(nil, "宇宙", "/universe")
-		}
+		a.navIcon(nil, "创作", a.bookNavPath(routeWrite))
+		a.navIcon(nil, "阅读", a.bookNavPath(routeRead))
+		a.navIcon(nil, "世界", a.bookNavPath(routeWorld))
+		a.navIcon(nil, "宇宙", "/universe")
 		a.appearanceCycleButton()
 		a.sidebarRailUpdateNotice()
 		a.navIcon(nil, "设置", "/settings")
@@ -351,12 +352,13 @@ func (a *App) sidebarBook() {
 		style.Gap(Space2),
 	).Children(func() {
 		sidebarBookHeader(len(chapters))
-		if s.BodyWindow != nil {
-			ui.Textf("正文从第 %d 页载入", s.BodyWindow.StartPage+1).Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
-				style.Padding(0, Space2),
-			)
+		if s.BodyWindow != nil && s.BodyWindow.StartPage > 0 {
+			ui.Box().Style(style.Padding(0, Space2)).Children(func() {
+				kit.StatusBadge(
+					fmt.Sprintf("正文自第 %d 页", s.BodyWindow.StartPage+1),
+					kit.StatusWarning,
+				)
+			})
 		}
 		if len(chapters) == 0 {
 			return
@@ -528,12 +530,7 @@ func (a *App) sidebarChapterRow(c *ui.Context, s *Session, chapters []models.Cha
 		s.Payload.ReaderOffset = chapter.Location
 		switch current := a.router.Path(); {
 		case isManuscriptRoute(current):
-			offsets := s.chapterByteOffsets()
-			if index < len(offsets) && offsets[index] >= 0 {
-				s.EditorState.Select(offsets[index], offsets[index])
-			} else {
-				a.Toast("先载入更早的正文页")
-			}
+			a.jumpToEditorChapter(s, index)
 		case isWriteRoute(current):
 			s.JumpReaderChapter(chapter)
 			a.switchPage(routeRead(s.Project.ID))

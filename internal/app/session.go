@@ -27,6 +27,8 @@ type Session struct {
 	BodyWriteError    string
 	bodyExpandRunning bool
 	bodyExpandRun     int
+	bodyExpandNotice  string
+	bodyExpandError   string
 	ChatList          *ui.ListElement[int, string]
 	// ChatScroll tracks the transcript's offset in DIPs. The anchor rail
 	// glides it with ScrollTo; ChatList.ScrollTo remains the exact jump for
@@ -231,7 +233,6 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 			NoIndentGuides: true,
 			NoActiveLine:   true,
 			NoAutoClose:    true,
-			NoScrollbars:   true,
 			Placeholder:    "从这里开始写正文…",
 			Label:          "正文",
 			Font:           editor.Font{Family: designSans, Size: TypeBodySize},

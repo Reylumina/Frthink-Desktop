@@ -19,7 +19,7 @@ func (a *App) appearancePreview() {
 		a.appearancePreviewSignal().Get()
 		c := ui.Current()
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
-			ui.Text("第一章 · 夜航船").Style(
+			ui.Text("第一章 夜航船").Style(
 				style.Font(a.readerFontFamily()),
 				style.FontSize(TypeSubtitleSize),
 				style.LineHeight(TypeSubtitleLine),

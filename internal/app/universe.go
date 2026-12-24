@@ -133,7 +133,7 @@ func (a *App) universeSharedSources() []universeview.SharedSource {
 		if a.session != nil {
 			linked = slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID)
 			if !linked {
-				detail = "本书未引用 · " + formatCount(a.sharedSourceRuneCount(doc)) + " 字"
+				detail = "本书未引用，" + formatCount(a.sharedSourceRuneCount(doc)) + " 字"
 			}
 		}
 		sources = append(sources, universeview.SharedSource{

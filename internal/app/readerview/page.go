@@ -334,14 +334,6 @@ func footerRow(c *ui.Context, props Props) {
 				style.FontFeatures("tnum"),
 				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 			)
-			if minutes := remainingReadingMinutes(props.WordCount, props.ProgressPercent); minutes > 0 {
-				ui.Textf("约 %d 分钟", minutes).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.FontFeatures("tnum"),
-					style.NoShrink(true),
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-				)
-			}
 		}
 		if len(props.Chapters) > 0 && !props.TranslationMode {
 			previous := kit.TextAction("上一章")
@@ -354,18 +346,4 @@ func footerRow(c *ui.Context, props Props) {
 			}
 		}
 	})
-}
-
-const charactersPerMinute = 400
-
-func remainingReadingMinutes(wordCount, progressPercent int) int {
-	if wordCount <= 0 {
-		return 0
-	}
-	progress := min(max(progressPercent, 0), 100)
-	remaining := wordCount * (100 - progress) / 100
-	if remaining <= 0 {
-		return 0
-	}
-	return (remaining + charactersPerMinute - 1) / charactersPerMinute
 }

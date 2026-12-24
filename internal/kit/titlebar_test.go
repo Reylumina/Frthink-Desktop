@@ -259,12 +259,12 @@ func TestWindowTitleBarSubtitleFuncUpdatesReactively(t *testing.T) {
 
 	subtitle.Set("")
 	tt.Frame()
-	if tt.HasExactText("·") {
+	if tt.HasExactText("/") {
 		t.Fatal("empty subtitle kept its separator")
 	}
 	subtitle.Set("正文")
 	tt.Frame()
-	if !tt.HasExactText("正文") || !tt.HasExactText("·") {
+	if !tt.HasExactText("正文") || !tt.HasExactText("/") {
 		t.Fatalf("restored subtitle texts = %q", tt.Texts())
 	}
 	if builds != 1 {

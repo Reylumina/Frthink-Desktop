@@ -5,6 +5,8 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/kit"
 )
 
 // manuscriptPreviewVisible reports whether the manuscript fits beside the
@@ -21,48 +23,146 @@ func (a *App) manuscriptPreviewVisible() bool {
 	return w >= 1080
 }
 
-// bodyWindowBanner notifies the author when only the tail of a long manuscript
-// is loaded in the editor and offers lightweight expansion controls.
-func (a *App) bodyWindowBanner(s *Session) {
+type manuscriptBarState struct {
+	chapterIndex  int
+	totalChapters int
+	percent       int
+	fraction      float64
+	loading       bool
+	errTitle      string
+	errMsg        string
+	visible       bool
+}
+
+func manuscriptBarStateFor(s *Session) manuscriptBarState {
+	if s == nil {
+		return manuscriptBarState{}
+	}
+	errTitle, errMsg := s.bodyError()
+	state := manuscriptBarState{
+		totalChapters: len(s.Payload.Chapters),
+		chapterIndex:  currentChapterIndexForScroll(s),
+		loading:       s.bodyExpandRunning,
+		errTitle:      errTitle,
+		errMsg:        errMsg,
+	}
+	if pct, ok := manuscriptScrollPercent(s); ok {
+		state.percent = pct
+		state.fraction = float64(pct) / 100
+		state.visible = true
+	}
+	if state.totalChapters > 0 || state.loading {
+		state.visible = true
+	}
+	return state
+}
+
+// manuscriptProgressBar renders the live manuscript progress and chapter-jump bar.
+func (a *App) manuscriptProgressBar(s *Session) {
 	c := ui.Current()
-	if s == nil || s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
+	if s == nil {
 		return
 	}
+	bar := ui.NewSignal(manuscriptBarStateFor(s))
+	ui.AfterFrame(func() {
+		next := manuscriptBarStateFor(s)
+		if next != bar.Peek() {
+			bar.Set(next)
+		}
+	})
+	ui.Dynamic(func() {
+		cur := bar.Get()
+		if cur.errMsg != "" {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.Padding(Space2, Space6),
+			).Children(func() {
+				kit.ErrorCallout(cur.errTitle, cur.errMsg, "", nil)
+			})
+		}
+		if !cur.visible {
+			return
+		}
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.MinHeight(38),
+			style.Padding(Space1, Space6),
+			style.Gap(Space3),
+			style.Align(style.Center),
+			style.BorderWidth(0, 0, 1, 0),
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Of(
+					style.Background(p.Field.Alpha(0.42)),
+					style.BorderColor(p.RuleFaint),
+				)
+			}),
+		).Children(func() {
+			a.manuscriptChapterNav(c, s, bar, cur)
+			manuscriptScrollTrack(c, cur)
+			if cur.loading {
+				kit.Spinner(kit.SpinnerRing, 14).Label("正在载入章节")
+			}
+		})
+	})
+}
+
+func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, bar *ui.Signal[manuscriptBarState], cur manuscriptBarState) {
+	if cur.totalChapters <= 0 {
+		return
+	}
+	idx := max(cur.chapterIndex, 0)
+	textAction("上一章").Style(
+		style.FontSize(TypeCaptionSize),
+		style.Height(24),
+		style.NoShrink(true),
+	).Disabled(idx <= 0).OnClick(func() {
+		target := max(bar.Peek().chapterIndex-1, 0)
+		a.jumpToEditorChapter(s, target)
+	})
+	label := fmt.Sprintf("第 %d/%d 章", idx+1, cur.totalChapters)
+	ui.Text(label).Style(
+		style.FontSize(TypeCaptionSize),
+		style.FontWeight(500),
+		style.FontFeatures("tnum"),
+		style.MaxLines(1),
+		style.NoShrink(true),
+		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+	)
+	textAction("下一章").Style(
+		style.FontSize(TypeCaptionSize),
+		style.Height(24),
+		style.NoShrink(true),
+	).Disabled(idx >= cur.totalChapters-1).OnClick(func() {
+		latest := bar.Peek()
+		target := min(max(latest.chapterIndex, 0)+1, latest.totalChapters-1)
+		a.jumpToEditorChapter(s, target)
+	})
+}
+
+func manuscriptScrollTrack(c *ui.Context, cur manuscriptBarState) {
 	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Height(32),
-		style.Padding(0, Space6),
+		style.Grow(1),
+		style.MinWidth(60),
 		style.Gap(Space2),
 		style.Align(style.Center),
-		style.BorderWidth(0, 0, 1, 0),
-		deskStyle(c, func(p palette) style.Attr {
-			return style.Of(
-				style.Background(p.Field.Alpha(0.42)),
-				style.BorderColor(p.RuleFaint),
-			)
-		}),
 	).Children(func() {
-		label := fmt.Sprintf("仅显示末尾 · 共 %s 字", formatCount(s.BodyWindow.TotalCharacterCount))
-		ui.Text(label).Style(
+		ui.ProgressBar(cur.fraction).Label("当前滚动进度").Style(
+			style.Grow(1),
+			style.Height(4),
+			style.Radius(RadiusPill),
+			deskStyle(c, func(p palette) style.Attr {
+				return style.Of(
+					style.Background(p.Rule),
+					style.TextColor(p.Accent),
+				)
+			}),
+		)
+		ui.Textf("%d%%", cur.percent).Style(
 			style.FontSize(TypeCaptionSize),
 			style.FontFeatures("tnum"),
-			style.MaxLines(1),
-			style.Grow(1),
+			style.NoShrink(true),
 			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 		)
-		textAction("加载更早").Style(
-			style.FontSize(TypeCaptionSize),
-			style.Height(24),
-		).Disabled(s.bodyExpandRunning).OnClick(func() {
-			s.LoadEarlierPage(a)
-		})
-		textAction("显示全部").Style(
-			style.FontSize(TypeCaptionSize),
-			style.Height(24),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
-		).Disabled(s.bodyExpandRunning).OnClick(func() {
-			s.LoadAllEarlierPages(a)
-		})
 	})
 }
 
@@ -82,7 +182,7 @@ func (a *App) manuscriptPreview(s *Session) {
 			)
 		}),
 	).Children(func() {
-		a.bodyWindowBanner(s)
+		a.manuscriptProgressBar(s)
 		ui.Column().Style(
 			style.Grow(1),
 			style.MinHeight(0),

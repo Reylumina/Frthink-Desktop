@@ -294,7 +294,7 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 			Visible:  true,
 			CanPause: true,
 			Phase:    "准备上下文",
-			Summary:  ag.Name + " · " + launch.model,
+			Summary:  ag.Name + "（" + launch.model + "）",
 		}
 		s.recordAgentTaskEvent("running", "准备上下文")
 	}

@@ -340,7 +340,7 @@ func (a *App) pcCoreCard() {
 	}
 	statusText := "未启动"
 	if running {
-		statusText = "运行中 · " + addr
+		statusText = "运行中（" + addr + "）"
 	}
 
 	moduleCard(moduleHead{

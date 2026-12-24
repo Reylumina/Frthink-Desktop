@@ -417,13 +417,13 @@ func TestBranchAndTrashLifecycle(t *testing.T) {
 			branch = project
 		}
 	}
-	if branch.Title != original.Title+" · 分支 1" {
+	if branch.Title != original.Title+"（分支 1）" {
 		t.Fatalf("branch title = %q", branch.Title)
 	}
 	if len(a.Branches(original)) != 2 {
 		t.Fatalf("branches = %d", len(a.Branches(original)))
 	}
-	if label := branchLabel(branch, a.branchCounts); label != " · 2 条分支" {
+	if label := branchLabel(branch, a.branchCounts); label != "（2 条分支）" {
 		t.Fatalf("branch label = %q counts = %+v", label, a.branchCounts)
 	}
 	branchPayload, err := a.store.LoadPayload(branch.ID)

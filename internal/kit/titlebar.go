@@ -77,7 +77,7 @@ func WindowTitleBar(options TitleBarOptions) {
 }
 
 func titleBarSubtitleSeparator(c *ui.Context) {
-	ui.Text("·").Style(
+	ui.Text("/").Style(
 		s.FontSize(design.TypeCaptionSize),
 		DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.TextColor(p.InkTertiary)

@@ -93,6 +93,77 @@ func manuscriptMetaFor(s *Session) manuscriptMeta {
 	}
 }
 
+func manuscriptScrollPercent(s *Session) (int, bool) {
+	if s == nil || s.EditorState == nil || s.Editor == nil {
+		return 0, false
+	}
+	totalLines := s.Editor.LineCount()
+	if totalLines <= 1 {
+		return 0, false
+	}
+	first, last := s.EditorState.VisibleLines()
+	if last >= totalLines-1 {
+		return 100, true
+	}
+	denom := max(totalLines-max(last-first, 1), 1)
+	pct := int(float64(first) / float64(denom) * 100)
+	return min(max(pct, 0), 100), true
+}
+
+func (a *App) jumpToEditorChapter(s *Session, index int) {
+	chapters := s.Payload.Chapters
+	if s == nil || index < 0 || index >= len(chapters) {
+		return
+	}
+	offsets := s.chapterByteOffsets()
+	if index < len(offsets) && offsets[index] >= 0 {
+		offset := offsets[index]
+		s.EditorState.Select(offset, offset)
+		s.EditorState.ScrollTo(s.Editor.Pos(offset).Line)
+		s.Payload.ReaderOffset = chapters[index].Location
+		a.Invalidate()
+		return
+	}
+	state := findStateFor(s)
+	state.pendingLocation = chapters[index].Location
+	s.LoadAllEarlierPages(a)
+}
+
+func currentChapterIndexForScroll(s *Session) int {
+	if s == nil || len(s.Payload.Chapters) == 0 {
+		return -1
+	}
+	if s.EditorState != nil && s.Editor != nil {
+		offsets := s.chapterByteOffsets()
+		if len(offsets) > 0 {
+			first, last := s.EditorState.VisibleLines()
+			lineStart := s.Editor.Offset(editor.Pos{Line: first})
+			// Prefer the caret's chapter when it is inside the viewport near the
+			// end of the book, where a short final chapter cannot scroll to top.
+			if last >= s.Editor.LineCount()-1 {
+				cursor := s.EditorState.Selection().Head
+				if idx := chapterAtByteOffset(offsets, cursor); idx >= 0 {
+					return idx
+				}
+			}
+			if idx := chapterAtByteOffset(offsets, lineStart); idx >= 0 {
+				return idx
+			}
+		}
+	}
+	return currentChapterIndex(s)
+}
+
+func chapterAtByteOffset(offsets []int, byteOffset int) int {
+	active := -1
+	for i, off := range offsets {
+		if off >= 0 && off <= byteOffset {
+			active = i
+		}
+	}
+	return active
+}
+
 func manuscriptWordCount(s *Session) int {
 	count := editorRuneCount(s)
 	if s.BodyWindow != nil {
@@ -254,6 +325,7 @@ func applyPendingJump(s *Session, state *findState) {
 	}
 	offset := byteOffsetForUTF16(text, state.pendingLocation-start)
 	s.EditorState.Select(offset, offset)
+	s.EditorState.ScrollTo(s.Editor.Pos(offset).Line)
 	state.pendingLocation = -1
 }
 
@@ -284,7 +356,23 @@ func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...editor.
 	s.lineStylesSet = false
 	s.Sync(a)
 	text := s.Editor.String()
-	s.Payload.Chapters = models.ScanChapters(text)
+	tailChapters := models.ScanChapters(text)
+	if s.BodyWindow != nil {
+		offset := s.BodyWindow.StartUTF16
+		merged := make([]models.Chapter, 0, len(s.Payload.Chapters)+len(tailChapters))
+		for _, ch := range s.Payload.Chapters {
+			if ch.Location < offset {
+				merged = append(merged, ch)
+			}
+		}
+		for _, ch := range tailChapters {
+			ch.Location += offset
+			merged = append(merged, ch)
+		}
+		s.Payload.Chapters = merged
+	} else {
+		s.Payload.Chapters = tailChapters
+	}
 	s.WordCount = utf8.RuneCountInString(text)
 	if s.BodyWindow != nil {
 		s.WordCount += s.BodyWindow.PrefixCharacterCount

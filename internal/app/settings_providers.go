@@ -89,7 +89,7 @@ func (a *App) taskModelsCard() {
 		}); i >= 0 {
 			item := &a.settings.Providers[i]
 			if model := item.ResolvedModel(); model != "" {
-				return item.DisplayTitle() + " · " + model
+				return item.DisplayTitle() + "（" + model + "）"
 			}
 			return item.DisplayTitle()
 		}

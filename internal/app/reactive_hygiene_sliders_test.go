@@ -202,7 +202,7 @@ func TestAppearanceSlidersUpdatePreviewWithoutFullRebuild(t *testing.T) {
 		t.Fatalf("open appearance tab: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("明暗外观") || !tt.HasText("第一章 · 夜航船") {
+	if !tt.HasText("明暗外观") || !tt.HasText("第一章 夜航船") {
 		t.Fatalf("appearance page did not render: %q", tt.Texts())
 	}
 	sliders := requireSliders(t, tt, 3)

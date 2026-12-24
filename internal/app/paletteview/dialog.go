@@ -106,7 +106,7 @@ func Render(p Props) {
 			paletteCommandList(c, commands, selection, selectIndex, p.OnRun)
 		})
 		kit.HairlineRule()
-		ui.Text("↑↓ 选择 · ↵ 执行 · Esc 关闭 · Cmd/Ctrl+K 再次打开").Style(
+		ui.Text("↑↓ 选择   ↵ 执行   Esc 关闭   Cmd/Ctrl+K 再次打开").Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 		)

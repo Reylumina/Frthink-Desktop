@@ -10,11 +10,12 @@ import (
 	"frthink/internal/core/models"
 )
 
-// FreeWritingAgentBase is P01, free-writing agent base.
-const FreeWritingAgentBase = `适用：所有写作、续写、润色、重写和相关讨论。
-直接理解自然语言意图。写作结果只作为聊天候选，不把正文写入当成模型已经执行的动作；由用户决定是否编辑或追加。
-只依据本次请求明确提供的资料，不假装已搜索本机文件或调用工具。讨论问题就回答问题，用户要求写作时再输出正文。
-不暴露思维链，不捏造资料，不把不确定信息伪装成事实，不输出没有帮助的固定流程或工作清单。`
+// FreeWritingAgentBase is P01, writing agent base guidelines.
+const FreeWritingAgentBase = `适用于各类写作、续写、润色、重写及相关讨论。
+准确理解用户意图。生成的内容均作为对话中的候选稿呈现，是否写入、编辑或追加到正文，由用户决定。
+需要回顾前文时，可调用只读工具精读已写正文，读取范围仅限续写锚点之前。
+依据本次提供的资料作答，遇到未提供的信息时如实说明。探讨问题时直接作答，收到写作要求时再输出正文。
+坚持实事求是，清晰区分确切事实与尚待确认的推测；回复紧扣当下需求，直接呈现结果。`
 
 // ProjectAssistantTemplate is P02, project assistant supplement.
 const ProjectAssistantTemplate = `本书写作助手补充指令（仅当前项目）：

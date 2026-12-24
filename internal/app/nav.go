@@ -40,6 +40,9 @@ func navGlyph(label string) *ui.SVG {
 }
 
 func (a *App) navActive(path string) bool {
+	if path == "" {
+		return false
+	}
 	current := ui.Untrack(a.router.Path)
 	if isWriteRoute(path) {
 		return isWriteRoute(current)
@@ -99,10 +102,25 @@ func (a *App) navIcon(glyph *ui.SVG, label, path string) {
 		)
 	})
 	item.OnClick(func() {
-		if a.router.Path() != path {
-			a.switchPage(path)
-		}
+		a.activateNav(label, path)
 	})
+}
+
+func (a *App) activateNav(label, path string) {
+	if path == "" {
+		if label == "创作" {
+			a.NewProject("")
+			return
+		}
+		a.Toast("尚未打开书项目")
+		if a.router.Path() != "/library" {
+			a.switchPage("/library")
+		}
+		return
+	}
+	if a.router.Path() != path {
+		a.switchPage(path)
+	}
 }
 
 // navRow is the desktop rail's destination: one 34 DIP row with a 16 DIP
@@ -180,8 +198,6 @@ func (a *App) navRow(glyph *ui.SVG, label, path string) {
 		})
 	})
 	item.OnClick(func() {
-		if a.router.Path() != path {
-			a.switchPage(path)
-		}
+		a.activateNav(label, path)
 	})
 }

@@ -87,7 +87,7 @@ func (a *App) settingsPromptPage() {
 func (a *App) settingsWritingOverview() {
 	settingsScroll(func() {
 		moduleCard(moduleHead{Title: "提示词与资料"}, func() {
-			a.drillRow("提示词集成", fmt.Sprintf("%d 个技能 · %d 个语料库", len(a.settings.Skills), len(a.settings.CorpusLibraries)), "/materials/prompts")
+			a.drillRow("提示词集成", fmt.Sprintf("%d 个技能，%d 个语料库", len(a.settings.Skills), len(a.settings.CorpusLibraries)), "/materials/prompts")
 		})
 		moduleCard(moduleHead{Title: "写作行为"}, func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {

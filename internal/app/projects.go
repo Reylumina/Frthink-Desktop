@@ -90,7 +90,7 @@ func (a *App) CreateBranch(project models.Project) {
 		}
 	}
 	order := maxOrder + 1
-	branch := models.NewProject(project.Title + " · 分支 " + strconv.Itoa(order))
+	branch := models.NewProject(project.Title + "（分支 " + strconv.Itoa(order) + "）")
 	branch.Synopsis = project.Synopsis
 	if project.CoverImagePayload != nil {
 		branch.CoverImagePayload = project.CoverImagePayload
@@ -263,5 +263,5 @@ func branchLabel(project models.Project, counts map[string]int) string {
 	if count <= 1 {
 		return ""
 	}
-	return " · " + strconv.Itoa(count) + " 条分支"
+	return "（" + strconv.Itoa(count) + " 条分支）"
 }

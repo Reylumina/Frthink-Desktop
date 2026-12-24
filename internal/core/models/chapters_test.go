@@ -6,13 +6,22 @@ import (
 )
 
 func TestScanChapters(t *testing.T) {
-	text := "序章\n正文。\n第一章 开始\n第二段。\n一、开端\nChapter 12 The End\n普通句子。\n"
+	text := "序章\n正文。\n第一章 开始\n第 2 章　夜航船\n第 三 回 ： 风起\n第二段。\n一、开端\n二 、 转折\n番 外 1 旧梦\nChapter 12 The End\n普通句子。\n"
 	chapters := ScanChapters(text)
 	titles := make([]string, 0, len(chapters))
 	for _, chapter := range chapters {
 		titles = append(titles, chapter.Title)
 	}
-	want := []string{"序章", "第一章 开始", "一、开端", "Chapter 12 The End"}
+	want := []string{
+		"序章",
+		"第一章 开始",
+		"第 2 章　夜航船",
+		"第 三 回 ： 风起",
+		"一、开端",
+		"二 、 转折",
+		"番 外 1 旧梦",
+		"Chapter 12 The End",
+	}
 	if strings.Join(titles, "|") != strings.Join(want, "|") {
 		t.Fatalf("titles = %v, want %v", titles, want)
 	}

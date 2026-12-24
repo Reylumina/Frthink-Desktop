@@ -85,7 +85,7 @@ func (a *App) TestProvider(provider *models.ProviderSetting) {
 			if err != nil {
 				a.Toast(snapshot.DisplayTitle() + " 连接失败：" + err.Error())
 			} else {
-				a.Toast(fmt.Sprintf("%s 连接成功 · %d ms", snapshot.DisplayTitle(), elapsed))
+				a.Toast(fmt.Sprintf("%s 连接成功（%d ms）", snapshot.DisplayTitle(), elapsed))
 			}
 		})
 	}()

@@ -198,7 +198,7 @@ func (a *App) composerStatusBody(s *Session, narrow bool) {
 	}
 	label := generationCapsuleLabel(stats, live)
 	if live && a.agentMode {
-		label = "Agent · " + label
+		label = "Agent " + label
 	}
 	anchor := generationChip(label, live).Key("composer-stats-chip").Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
 	anchor.OnClick(func() {
@@ -226,9 +226,9 @@ func generationCapsuleLabel(stats generationStats, live bool) string {
 		return "上一轮已结束"
 	}
 	if live {
-		return "生成中 · " + strings.Join(parts, " · ")
+		return "生成中，" + strings.Join(parts, "，")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, "，")
 }
 
 // generationChip is a quiet readout, not a second button: no border and no
@@ -383,7 +383,7 @@ func (a *App) cacheBar(stats generationStats) {
 	metricBar(c, metricBarSpec{
 		title:   "缓存命中",
 		value:   fmt.Sprintf("%d%%", percent),
-		detail:  fmt.Sprintf("命中 %s · 未命中 %s", tokenLabel(stats.CacheReadTokens), tokenLabel(stats.PromptTokens-stats.CacheReadTokens)),
+		detail:  fmt.Sprintf("命中 %s，未命中 %s", tokenLabel(stats.CacheReadTokens), tokenLabel(stats.PromptTokens-stats.CacheReadTokens)),
 		percent: percent,
 		fill:    cacheHitColor,
 		readout: func(p palette) style.Color { return p.Ink },

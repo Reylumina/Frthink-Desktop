@@ -73,7 +73,7 @@ func DefaultAgentProfiles() []AgentProfile {
 		{
 			ID:           "writing-agent-default",
 			Name:         "写作 Agent",
-			Role:         "自由写作 Agent 基础规范",
+			Role:         "Agent写作基础规范",
 			SystemPrompt: "你是一个专注于长篇小说创作、润色与结构推演的写作 Agent。严格遵守本书世界观、人物设定与已有正文事实；执行修改或世界观变更前清晰说明依据与影响范围。",
 			ModelRole:    "writing",
 			Enabled:      true,

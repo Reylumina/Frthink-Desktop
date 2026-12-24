@@ -31,7 +31,7 @@ func (a *App) translationPage(id string) {
 	provider := a.translationProvider()
 	providerLabel := "尚未选择 AI 服务商"
 	if provider != nil {
-		providerLabel = provider.DisplayTitle() + " · " + provider.ResolvedModel()
+		providerLabel = provider.DisplayTitle() + "（" + provider.ResolvedModel() + "）"
 	}
 	width := a.pageWidth()
 	stale := s.TranslationVersion != s.SourceEditor.Version() && sourceNonEmpty(s)

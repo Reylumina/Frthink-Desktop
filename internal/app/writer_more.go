@@ -37,16 +37,6 @@ func (a *App) writerMorePanel(s *Session, panel ui.Element) {
 				a.Invalidate()
 			})
 			divider()
-			if s.BodyWindow != nil {
-				textAction("加载更早").Style(
-					style.Width(style.Fill),
-					style.Height(ControlHeight),
-					style.FontSize(TypeSmallSize),
-				).Disabled(s.BodyWindow.StartPage == 0 || s.bodyExpandRunning).OnClick(func() {
-					writeSignal(a, a.writerMoreOpen, false)
-					s.LoadEarlierPage(a)
-				})
-			}
 			if s.Payload.LastBodyAppendUndo != nil {
 				item("撤销插入", func() {
 					s.UndoInsert(a)

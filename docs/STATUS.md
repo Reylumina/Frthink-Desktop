@@ -10,7 +10,8 @@ Snapshot: 2026-12-24, `v0.5.58+` (`main`, `mygo v1.0.0-beta.15`). Release histor
   `go test -count=1 ./...` (29/29 packages) all passed.
 - **Recent completed work** (Batches 1–9):
   - Installer atomic temp-file replace with backoff retry + `WaitForProcessExit` `bool` + updater `Relaunch() error`, `MZ` header check, mirror cleanup, HTTP 403 message, and stale temp installer pruning.
-  - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts/remaining time, and unified wide/narrow chapter TOC.
+  - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts, native scrollbars, live `manuscriptProgressBar` (`上一章` / `第 X/Y 章` / `下一章` + scroll % + `ScrollTo` jump), and unified wide/narrow chapter TOC.
+  - Rewrote chapter heading matching (`internal/core/models/chapters.go`) to allow half-width/full-width spaces with shared `forEachLine`; unified `body_window.go` onto `expandBodyTo` + `loadPrefixPages`, removed manual `加载更早` / `显示全部` UI buttons, cleaned all `·` separators from production code, and kept sidebar navigation entries visible without an open book.
   - Upgraded `github.com/egoist/mygo` to `v1.0.0-beta.15`, migrated all 43 lazy signals in `internal/app` to zero-value `ui.Signal[T]`, and ported 5 Onevra MIT components (`Spinner`, `Collapsible`, `HoldToConfirm`, `SplitPane`, `SegmentedTabs`/`UnderlineTabs`).
   - Fixed `MoreMenuButton` bidirectional `ui.Watch` race (`moreMenuHub`), `closeWriterPopovers()` clearing `overflowMenuKey`, and symmetric `StylePopover` flip spacing.
   - Structural splits and naming/comment cleanup (`updater/download.go`, `session_reader_prefix.go`, `writer_chat_text.go`, `universeview`, `libraryview`, `corpusview`, `installer/view.go`, `kit/desk_styles.go`, and `docs/ARCHITECTURE.md`).
@@ -26,10 +27,10 @@ Snapshot: 2026-12-24, `v0.5.58+` (`main`, `mygo v1.0.0-beta.15`). Release histor
   selections, chat multi-select (`ui.Set[string]`), streaming replies, inline
   rewrite, reader search/bookmarks/font, updater, agents, rules, corpus,
   universe, shared sources, world entities, and search boxes.
-- **Windows release build** (`pwsh -NoProfile -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `25,555,456` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `24,884,224` bytes (SHA-256
-    `061b1f32ae9d1d26368eeb62e8221abe2525c7fdbd86fac226b34d03d61e8fb8`)
+- **Windows release build** (`powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1`):
+  - `dist/windows-amd64/Frthink.exe`: `26,988,032` bytes
+  - `dist/windows-amd64/FrthinkSetup.exe`: `24,260,096` bytes (SHA-256
+    `189b503dc9a3cc370121b7df0379814778c6757b01ea263c611c5fe7ee9a846c`)
 - **Key benchmarks** (`go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)

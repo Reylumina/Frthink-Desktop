@@ -203,7 +203,7 @@ func TestSidebarManuscriptEarlierChapterShowsToast(t *testing.T) {
 	a.router.Push("/manuscript/" + s.Project.ID)
 	settlePage(tt)
 
-	if !tt.HasText("正文从第 2 页载入") {
+	if !tt.HasText("正文自第 2 页") {
 		t.Fatalf("paged manuscript hint missing: %q", tt.Texts())
 	}
 	if current, ok := tt.AccessByRole(ui.RoleButton, "第二章 当前页"); !ok || !current.Selected {
@@ -217,7 +217,7 @@ func TestSidebarManuscriptEarlierChapterShowsToast(t *testing.T) {
 		t.Fatalf("click earlier chapter: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("先载入更早的正文页") {
+	if !tt.HasText("更早的正文页不存在") {
 		t.Fatalf("earlier page toast missing: %q", tt.Texts())
 	}
 	if got := s.EditorState.Cursor(); got != end {
