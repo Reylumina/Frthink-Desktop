@@ -4,6 +4,7 @@ package branchesview
 import (
 	"fmt"
 	"math"
+	"strconv"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -100,7 +101,7 @@ func branchRow(p Props, branch models.Project, current bool) {
 	row.Children(func() {
 		orderLabel := "主"
 		if branch.BranchOrder > 0 {
-			orderLabel = fmt.Sprintf("%d", branch.BranchOrder)
+			orderLabel = strconv.Itoa(branch.BranchOrder)
 		}
 		ui.Box().Style(
 			style.Width(40),
@@ -157,7 +158,7 @@ func branchRow(p Props, branch models.Project, current bool) {
 func branchMeta(project models.Project) string {
 	order := "主线"
 	if project.BranchOrder > 0 {
-		order = fmt.Sprintf("分支 %d", project.BranchOrder)
+		order = "分支 " + strconv.Itoa(project.BranchOrder)
 	}
 	count := 0
 	if project.BodyCharacterCount != nil {
@@ -170,7 +171,7 @@ func formatCount(n int) string {
 	if n >= 10000 {
 		return fmt.Sprintf("%.1f 万", float64(n)/10000)
 	}
-	return fmt.Sprintf("%d", n)
+	return strconv.Itoa(n)
 }
 
 const (

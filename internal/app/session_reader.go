@@ -3,12 +3,10 @@ package app
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo/style"
 
@@ -22,209 +20,6 @@ func (s *Session) resetReaderPageCache() {
 
 func (s *Session) readerPageCache() *bodyPageCache {
 	return s.readerPages.configure(s.readerStore, s.Project.ID, pageCacheEntries)
-}
-
-type readerPrefixIndex struct {
-	refs       []readerParagraphRef
-	pageStarts []int
-	endsNL     bool
-}
-
-// scanReaderPrefix reads the pages before the editor window once and records
-// only paragraph offsets and page spans. The work touches only the store and
-// its captures, so it can run off the UI thread.
-func scanReaderPrefix(st *store.Store, projectID string, startPage int) (readerPrefixIndex, error) {
-	refs := make([]readerParagraphRef, 0)
-	pageStarts := make([]int, startPage)
-	pageStart := 0
-	lineStart := 0
-	lineStartPage := 0
-	lineEndPage := 0
-	lineHasContent := false
-	endsNL := false
-	for pageIndex := range startPage {
-		page, exists, err := st.LoadBodyPage(projectID, pageIndex)
-		if err != nil {
-			return readerPrefixIndex{}, err
-		}
-		if !exists {
-			return readerPrefixIndex{}, fmt.Errorf("正文第 %d 页缺失", pageIndex)
-		}
-		pageStarts[pageIndex] = pageStart
-		units := 0
-		for _, r := range page {
-			width := 1
-			if r > 0xFFFF {
-				width = 2
-			}
-			if r == '\n' {
-				if lineHasContent {
-					refs = append(refs, readerParagraphRef{
-						utf16: lineStart, startPage: lineStartPage, endPage: lineEndPage,
-					})
-				}
-				units += width
-				lineStart = pageStart + units
-				lineStartPage = pageIndex
-				lineEndPage = pageIndex
-				lineHasContent = false
-				continue
-			}
-			if !unicode.IsSpace(r) {
-				if !lineHasContent {
-					lineHasContent = true
-					if lineStart == pageStart {
-						lineStartPage = pageIndex
-					}
-				}
-				lineEndPage = pageIndex
-			}
-			units += width
-		}
-		pageStart += units
-		endsNL = strings.HasSuffix(page, "\n")
-	}
-	if lineHasContent {
-		refs = append(refs, readerParagraphRef{
-			utf16: lineStart, startPage: lineStartPage, endPage: lineEndPage,
-		})
-	}
-	return readerPrefixIndex{refs: refs, pageStarts: pageStarts, endsNL: endsNL}, nil
-}
-
-func (s *Session) clearReaderPrefix() {
-	s.readerPrefixRefs = nil
-	s.readerPrefixPages = nil
-	s.readerPrefixEndsNL = false
-	s.readerBoundaryMerged = false
-	s.readerPrefixStartPage = 0
-	s.readerPrefixReady = false
-	s.readerBoundaryText = nil
-	s.readerMergedText = ""
-	s.readerMergedValid = false
-}
-
-func (s *Session) applyReaderPrefix(index readerPrefixIndex, startPage int) {
-	s.readerPrefixRefs = index.refs
-	s.readerPrefixPages = index.pageStarts
-	s.readerPrefixEndsNL = index.endsNL
-	s.readerPrefixStartPage = startPage
-	s.readerPrefixReady = true
-	s.readerBoundaryMerged = false
-	s.readerBoundaryText = nil
-	s.readerMergedText = ""
-	s.readerMergedValid = false
-	s.resetReaderPageCache()
-}
-
-// buildReaderPrefixIndex is the synchronous fallback for headless sessions.
-// Windowed sessions use startReaderPrefixLoad instead.
-func (s *Session) buildReaderPrefixIndex() error {
-	window := s.BodyWindow
-	if window == nil || window.StartPage <= 0 {
-		s.clearReaderPrefix()
-		return nil
-	}
-	if s.readerStore == nil {
-		return fmt.Errorf("读取正文分页失败：存储未初始化")
-	}
-	index, err := scanReaderPrefix(s.readerStore, s.Project.ID, window.StartPage)
-	if err != nil {
-		return err
-	}
-	s.applyReaderPrefix(index, window.StartPage)
-	return nil
-}
-
-func (s *Session) startReaderPrefixLoad(a *App) {
-	window := s.BodyWindow
-	if window == nil || window.StartPage <= 0 || s.readerStore == nil {
-		return
-	}
-	if s.readerPrefixLoading && s.readerPrefixLoadingFor == window.StartPage {
-		return
-	}
-	startPage := window.StartPage
-	projectID := s.Project.ID
-	st := s.readerStore
-	s.readerPrefixRun++
-	run := s.readerPrefixRun
-	s.readerPrefixLoading = true
-	s.readerPrefixLoadingFor = startPage
-	go func() {
-		index, err := scanReaderPrefix(st, projectID, startPage)
-		a.runOnUI(func() {
-			if run != s.readerPrefixRun || a.session != s {
-				return
-			}
-			s.readerPrefixLoading = false
-			s.readerPrefixLoadingFor = 0
-			if err != nil {
-				a.Toast("正文分页读取失败：" + err.Error())
-				s.clearReaderPrefix()
-				s.resetReaderPageCache()
-				a.Invalidate()
-				return
-			}
-			s.applyReaderPrefix(index, startPage)
-			if s.BodyWindow != nil && s.BodyWindow.StartPage == startPage && s.ReaderPrepared {
-				s.shiftReaderWindowParagraphs()
-				s.applyReaderBoundary()
-				if idx := s.readerIndexForOffset(s.Payload.ReaderOffset); idx >= 0 {
-					s.scrollReaderTo(idx, style.Start)
-					s.readerJumpRow = idx + 1
-					s.readerJumpPending = true
-				}
-				s.requestReaderSearch(a, 0)
-			}
-			a.Invalidate()
-		})
-	}()
-}
-
-func (s *Session) shiftReaderWindowParagraphs() {
-	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 || !s.readerPrefixReady || s.readerWindowShifted {
-		return
-	}
-	offset := s.BodyWindow.StartUTF16
-	for i := range s.ReaderParagraphs {
-		s.ReaderParagraphs[i].UTF16 += offset
-	}
-	s.readerWindowShifted = true
-}
-
-func (s *Session) applyReaderBoundary() {
-	s.readerMergedText = ""
-	s.readerMergedValid = false
-	if s.BodyWindow != nil && s.BodyWindow.StartPage > 0 && s.readerPrefixReady {
-		s.readerBoundaryMerged = len(s.readerPrefixRefs) > 0 && len(s.ReaderParagraphs) > 0 &&
-			!s.readerPrefixEndsNL && !s.readerWindowStartsNL
-	} else {
-		s.readerBoundaryMerged = false
-	}
-}
-
-func (s *Session) readerParagraphTextForRef(ref readerParagraphRef) (string, bool) {
-	if !s.readerPrefixReady || s.BodyWindow == nil ||
-		ref.startPage < 0 || ref.endPage < ref.startPage ||
-		ref.endPage >= len(s.readerPrefixPages) {
-		return "", false
-	}
-	if ref.startPage != ref.endPage {
-		if text, ok := s.readerBoundaryText[ref]; ok {
-			return text, true
-		}
-	}
-	text, ok := s.readerPageCache().refText(ref, s.readerPrefixPages)
-	if ok {
-		if ref.startPage != ref.endPage {
-			if s.readerBoundaryText == nil {
-				s.readerBoundaryText = map[readerParagraphRef]string{}
-			}
-			s.readerBoundaryText[ref] = text
-		}
-	}
-	return text, ok
 }
 
 func readerParagraphTextAt(paragraphs []models.Paragraph, utf16 int) (string, bool) {
@@ -323,8 +118,7 @@ func (s *Session) releaseReaderCache() {
 	}
 	s.stopReaderBackgroundWork()
 	s.ReaderParagraphs = nil
-	s.clearReaderPrefix()
-	s.resetReaderPageCache()
+	s.discardReaderPrefix()
 	s.readerWindowShifted = false
 	s.readerWindowStartsNL = false
 	s.translatedCache = nil
@@ -369,11 +163,7 @@ func (s *Session) SyncReader(a *App) {
 		s.ReaderVersion = version
 		if !s.ReaderPrepared {
 			s.ReaderPrepared = true
-			if index := s.readerIndexForOffset(s.Payload.ReaderOffset); index >= 0 {
-				s.scrollReaderTo(index, style.Start)
-				s.readerJumpRow = index + 1
-				s.readerJumpPending = true
-			}
+			s.scrollReaderToReaderOffset(s.Payload.ReaderOffset)
 		}
 		if s.readerPrefixLoading {
 			s.ReaderMatches = s.ReaderMatches[:0]
@@ -384,38 +174,10 @@ func (s *Session) SyncReader(a *App) {
 	}
 	if s.readerJumpPending {
 		s.readerJumpPending = false
-	} else if !s.readerPrefixLoading {
-		if s.ReaderList != nil {
-			if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
-				s.Payload.ReaderOffset = s.readerParagraphUTF16(first)
-			}
+	} else if !s.readerPrefixLoading && s.ReaderList != nil {
+		if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
+			s.Payload.ReaderOffset = s.readerParagraphUTF16(first)
 		}
-	}
-}
-
-func (s *Session) syncReaderPrefix(a *App) {
-	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
-		s.clearReaderPrefix()
-		return
-	}
-	startPage := s.BodyWindow.StartPage
-	if s.readerPrefixReady && s.readerPrefixStartPage != startPage {
-		s.clearReaderPrefix()
-		s.resetReaderPageCache()
-	}
-	if s.readerPrefixReady && s.readerPrefixStartPage == startPage {
-		return
-	}
-	if a != nil && a.window != nil && s.readerStore != nil {
-		s.startReaderPrefixLoad(a)
-		return
-	}
-	if err := s.buildReaderPrefixIndex(); err != nil {
-		if a != nil {
-			a.Toast("正文分页读取失败：" + err.Error())
-		}
-		s.clearReaderPrefix()
-		s.resetReaderPageCache()
 	}
 }
 
@@ -442,16 +204,8 @@ func (s *Session) requestReaderSearch(a *App, delay time.Duration) {
 		s.refreshReaderMatches()
 		return
 	}
-	s.readerSearchRun++
+	s.cancelReaderSearch()
 	run := s.readerSearchRun
-	if s.readerSearchTimer != nil {
-		s.readerSearchTimer.Stop()
-		s.readerSearchTimer = nil
-	}
-	if s.readerSearchCancel != nil {
-		s.readerSearchCancel()
-		s.readerSearchCancel = nil
-	}
 	query := strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek()))
 	if query == "" {
 		if len(s.ReaderMatches) > 0 || s.ReaderMatch != 0 {
@@ -506,33 +260,37 @@ func (s *Session) startReaderSearch(a *App, run int, query string) {
 			query:          query,
 		})
 		a.runOnUI(func() {
-			if run != s.readerSearchRun || a.session != s || s.ReaderVersion != version {
-				return
-			}
-			if ctx.Err() != nil || strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek())) != query {
-				return
-			}
-			s.readerSearchCancel = nil
-			if len(matches) == 0 {
-				s.ReaderMatches = nil
-				s.ReaderMatch = 0
-			} else {
-				s.ReaderMatches = append(s.ReaderMatches[:0], matches...)
-				if s.ReaderMatch >= len(s.ReaderMatches) {
-					s.ReaderMatch = 0
-				}
-			}
-			if len(s.ReaderMatches) > 0 {
-				s.readerJumpRow = s.ReaderMatches[0] + 1
-			} else if top := s.readerIndexForOffset(s.readerTopOffset()); top >= 0 {
-				s.readerJumpRow = top + 1
-			}
-			s.bumpReaderBody()
-			if len(s.ReaderMatches) > 0 {
-				s.scrollReaderTo(s.ReaderMatches[0], style.Center)
-			}
+			s.finishReaderSearch(ctx, a, run, version, query, matches)
 		})
 	}()
+}
+
+func (s *Session) finishReaderSearch(ctx context.Context, a *App, run int, version uint64, query string, matches []int) {
+	if run != s.readerSearchRun || a.session != s || s.ReaderVersion != version {
+		return
+	}
+	if ctx.Err() != nil || strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek())) != query {
+		return
+	}
+	s.readerSearchCancel = nil
+	if len(matches) == 0 {
+		s.ReaderMatches = nil
+		s.ReaderMatch = 0
+	} else {
+		s.ReaderMatches = append(s.ReaderMatches[:0], matches...)
+		if s.ReaderMatch >= len(s.ReaderMatches) {
+			s.ReaderMatch = 0
+		}
+	}
+	if len(s.ReaderMatches) > 0 {
+		s.readerJumpRow = s.ReaderMatches[0] + 1
+	} else if top := s.readerIndexForOffset(s.readerTopOffset()); top >= 0 {
+		s.readerJumpRow = top + 1
+	}
+	s.bumpReaderBody()
+	if len(s.ReaderMatches) > 0 {
+		s.scrollReaderTo(s.ReaderMatches[0], style.Center)
+	}
 }
 
 type readerSearch struct {
@@ -559,7 +317,27 @@ func searchReaderParagraphs(search readerSearch) []int {
 		projectID: search.projectID,
 		limit:     searchPageCacheEntries,
 	}
-	hasMatch := func(index int, text string) bool {
+	matchAt := func(index int) bool {
+		var text string
+		if index < n {
+			resolved, ok := pages.refText(search.refs[index], search.prefixPages)
+			if !ok {
+				return false
+			}
+			text = resolved
+			if merged && index == n-1 {
+				text += search.window[0].Text
+			}
+		} else {
+			winIndex := index - n
+			if search.boundaryMerged {
+				winIndex++
+			}
+			if winIndex < 0 || winIndex >= len(search.window) {
+				return false
+			}
+			text = search.window[winIndex].Text
+		}
 		if !strings.Contains(strings.ToLower(text), search.query) {
 			return false
 		}
@@ -570,24 +348,7 @@ func searchReaderParagraphs(search readerSearch) []int {
 		if i&31 == 0 && search.ctx.Err() != nil {
 			return nil
 		}
-		if i < n {
-			text, ok := pages.refText(search.refs[i], search.prefixPages)
-			if !ok {
-				continue
-			}
-			if merged && i == n-1 {
-				text += search.window[0].Text
-			}
-			if hasMatch(i, text) {
-				break
-			}
-			continue
-		}
-		winIndex := i - n
-		if search.boundaryMerged {
-			winIndex++
-		}
-		if winIndex >= 0 && winIndex < len(search.window) && hasMatch(i, search.window[winIndex].Text) {
+		if matchAt(i) {
 			break
 		}
 	}
@@ -654,6 +415,16 @@ func (s *Session) scrollReaderTo(index int, align style.Alignment) {
 	if s.ReaderList != nil {
 		s.ReaderList.ScrollTo(index, align)
 	}
+}
+
+func (s *Session) scrollReaderToReaderOffset(offset int) {
+	index := s.readerIndexForOffset(offset)
+	if index < 0 {
+		return
+	}
+	s.scrollReaderTo(index, style.Start)
+	s.readerJumpRow = index + 1
+	s.readerJumpPending = true
 }
 
 // JumpReaderToOffset scrolls the reader so the paragraph at offset sits at the

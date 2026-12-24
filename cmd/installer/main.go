@@ -69,7 +69,9 @@ func main() {
 		installer.DefaultInstallDir(appName))
 	if silentRequested(args) {
 		if pid := waitPID(args); pid > 0 {
-			install.WaitForProcessExit(pid, 30*time.Second)
+			if !install.WaitForProcessExit(pid, 30*time.Second) {
+				slog.Warn("previous process did not exit before timeout", "pid", pid)
+			}
 		}
 		wizard.RunSilent()
 		if wizard.Status == installer.StatusDone {

@@ -11,12 +11,7 @@ import (
 	"frthink/internal/kit"
 )
 
-func (a *App) agentsRevSignal() *ui.Signal[uint64] {
-	if a.agentsRev == nil {
-		a.agentsRev = ui.NewSignal[uint64](0)
-	}
-	return a.agentsRev
-}
+func (a *App) agentsRevSignal() *ui.Signal[uint64] { return &a.agentsRev }
 
 func (a *App) invalidateAgents() {
 	sig := a.agentsRevSignal()

@@ -25,7 +25,7 @@ const (
 	keyRead         = 0x20019
 	keySetValue     = 0x0002
 	regSZ           = 1
-	regDWord        = 4
+	regDWORD        = 4
 )
 
 func splitHKCU(key string) (string, error) {
@@ -77,7 +77,7 @@ func (OSHost) WriteRegistry(key string, values []Value) error {
 				hKey,
 				uintptr(unsafe.Pointer(namePtr)),
 				0,
-				regDWord,
+				regDWORD,
 				uintptr(unsafe.Pointer(&dw)),
 				4,
 			)

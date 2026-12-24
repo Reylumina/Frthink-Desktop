@@ -81,22 +81,22 @@ func textInput(
 ) ui.Element {
 	c := ui.Current()
 	sig := ui.NewSignal(*value)
-	field := ui.TextInput(sig)
+	input := ui.TextInput(sig)
 	if password {
-		field = field.Password(true)
+		input = input.Password(true)
 	}
 	if len(onSubmit) > 0 && onSubmit[0] != nil {
-		field.OnSubmit(onSubmit[0])
+		input.OnSubmit(onSubmit[0])
 	}
-	el := field.Style(
+	styled := input.Style(
 		s.Height(height),
 		s.Padding(0, design.Space3),
 		s.FontSize(design.TypeSmallSize),
 		fieldTextStyle(c),
 		fieldSurfaceStyle(c, radius),
 	)
-	el.OnChange(func() { *value = sig.Peek() })
-	return el
+	styled.OnChange(func() { *value = sig.Peek() })
+	return styled
 }
 
 // TextArea renders a desk-styled multi-line text area with consistent focus lift.
@@ -107,15 +107,15 @@ func TextArea(value *string, onSubmit ...func()) ui.Element {
 	if len(onSubmit) > 0 && onSubmit[0] != nil {
 		area.OnSubmit(onSubmit[0])
 	}
-	el := area.Style(
+	styled := area.Style(
 		s.Padding(design.Space2, design.Space3),
 		s.FontSize(design.TypeSmallSize),
 		s.LineHeight(design.TypeBodyLine),
 		fieldTextStyle(c),
 		fieldSurfaceStyle(c, design.RadiusControl),
 	)
-	el.OnChange(func() { *value = sig.Peek() })
-	return el
+	styled.OnChange(func() { *value = sig.Peek() })
+	return styled
 }
 
 // SearchField renders a unified desk search input with recessed rest well and
@@ -129,14 +129,14 @@ func SearchField(query *ui.Signal[string], placeholder string, onSubmit ...func(
 	if len(onSubmit) > 0 && onSubmit[0] != nil {
 		field.OnSubmit(onSubmit[0])
 	}
-	el := field.Style(
+	styled := field.Style(
 		s.Height(design.ControlHeight),
 		s.Padding(0, 26, 0, 28),
 		s.FontSize(design.TypeSmallSize),
 		fieldTextStyle(c),
 		fieldSurfaceStyle(c, design.RadiusControl),
 	)
-	return el
+	return styled
 }
 
 // ApplyFieldSurface gives any form field the shared recessed rest state and

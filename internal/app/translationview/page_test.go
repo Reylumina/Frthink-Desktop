@@ -49,7 +49,7 @@ func baseProps() Props {
 	}
 }
 
-func TestTranslationViewEmptyState(t *testing.T) {
+func TestEmptyState(t *testing.T) {
 	props := baseProps()
 	var read, back, importSource, segment int
 	props.OnRead = func() { read++ }
@@ -108,7 +108,7 @@ func TestTranslationViewEmptyState(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
-func TestTranslationViewSegmentsAndActions(t *testing.T) {
+func TestSegmentsAndActions(t *testing.T) {
 	props := baseProps()
 	props.Source = sourceEditor("第一段原文。第二段原文。")
 	props.Plan = []models.PlannedTranslation{
@@ -210,7 +210,7 @@ func TestTranslationViewSegmentsAndActions(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
-func TestTranslationViewRunningState(t *testing.T) {
+func TestRunningState(t *testing.T) {
 	props := baseProps()
 	props.Source = sourceEditor("正在翻译的原文。")
 	props.Plan = []models.PlannedTranslation{{Index: 0, Text: "正在翻译的原文。", Hash: "hash-a"}}
@@ -232,6 +232,12 @@ func TestTranslationViewRunningState(t *testing.T) {
 	}
 	if !tt.HasText("停止") || tt.HasText("重译全部") {
 		t.Fatalf("running controls = %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "正在翻译"); !ok {
+		t.Fatalf("running spinner missing: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "进度 0/1 段"); !ok {
+		t.Fatalf("progress readout missing: %q", tt.Texts())
 	}
 	if err := tt.Click("停止"); err != nil {
 		t.Fatalf("stop translation: %v", err)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -30,8 +31,9 @@ func (a *App) sidebar(narrow bool) {
 			}
 			a.sidebarWorkbench()
 		})
+		showsChapters := a.sidebarShowsChapters()
 		ctxKey := "shelf"
-		if a.sidebarShowsChapters() {
+		if showsChapters {
 			ctxKey = "chapters:" + a.session.Project.ID
 		}
 		ui.Column().Key("sidebar-ctx:"+ctxKey).Style(
@@ -40,7 +42,7 @@ func (a *App) sidebar(narrow bool) {
 			style.Padding(Space2, Space3, 0, Space4),
 			motionTabSwap,
 		).Children(func() {
-			if a.sidebarShowsChapters() {
+			if showsChapters {
 				a.sidebarBook()
 			} else {
 				a.sidebarShelf()
@@ -97,14 +99,14 @@ func (a *App) bookSwitcher() {
 		if meta != "" {
 			ui.Text(meta).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.MaxLines(1),
 			)
 		}
 		ui.Icon(iconChevron).Style(
 			style.Width(15),
 			style.Height(15),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			kit.TextMuted(),
 		)
 	})
 	button.Menu(func(m *ui.Menu) {
@@ -134,7 +136,6 @@ func (a *App) bookSwitcher() {
 // three surfaces come first; 宇宙 is shared by every book and sits with them
 // because it is read beside the text, not configured like a setting.
 func (a *App) sidebarWorkbench() {
-	c := ui.Current()
 	if a.session == nil {
 		return
 	}
@@ -147,7 +148,7 @@ func (a *App) sidebarWorkbench() {
 			ui.Text("工作台").Style(
 				style.FontSize(TypeCaptionSize),
 				style.FontWeight(500),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.MaxLines(1),
 			)
 		})
@@ -179,7 +180,6 @@ func (a *App) sidebarFooter() {
 }
 
 func (a *App) sidebarRail() {
-	c := ui.Current()
 	ui.Column().Style(
 		style.Width(SidebarWidthNarrow),
 		style.Height(style.Fill),
@@ -193,9 +193,7 @@ func (a *App) sidebarRail() {
 			style.Justify(style.Center),
 			style.Radius(RadiusControl),
 			style.Background(style.Transparent),
-			deskStyle(c, func(p palette) style.Attr {
-				return style.Hover(style.Background(p.Hover))
-			}),
+			kit.HoverBg(),
 			style.Pressed(style.Scale(0.97)),
 			motionPress,
 		).Tooltip("新建书项目")
@@ -203,7 +201,7 @@ func (a *App) sidebarRail() {
 			ui.Icon(iconPlus).Style(
 				style.Width(18),
 				style.Height(18),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+				kit.TextAccent(),
 			)
 		})
 		newBook.OnClick(func() {
@@ -223,15 +221,22 @@ func (a *App) sidebarRail() {
 	})
 }
 
+func (a *App) updateNoticeLabel() string {
+	version := a.availableUpdateNotice()
+	if version == "" {
+		return ""
+	}
+	return "发现新版本 v" + version
+}
+
 // sidebarUpdateNotice advertises a newer release in the footer without
 // interrupting the current page; clicking opens the update log in Settings.
 func (a *App) sidebarUpdateNotice() {
 	c := ui.Current()
-	version := a.availableUpdateNotice()
-	if version == "" {
+	label := a.updateNoticeLabel()
+	if label == "" {
 		return
 	}
-	label := "发现新版本 v" + version
 	item := clickableBase().Label(label).Style(
 		style.Width(style.Fill),
 		style.Height(34),
@@ -257,13 +262,13 @@ func (a *App) sidebarUpdateNotice() {
 				ui.Icon(iconSpark).Style(
 					style.Width(16),
 					style.Height(16),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+					kit.TextAccent(),
 				)
 			})
 			ui.Text(label).Style(
 				style.FontSize(TypeUISize),
 				style.FontWeight(600),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+				kit.TextAccent(),
 				style.MaxLines(1),
 				style.Grow(1),
 			)
@@ -277,11 +282,10 @@ func (a *App) sidebarUpdateNotice() {
 // sidebarRailUpdateNotice is the narrow rail's version of the update notice.
 func (a *App) sidebarRailUpdateNotice() {
 	c := ui.Current()
-	version := a.availableUpdateNotice()
-	if version == "" {
+	label := a.updateNoticeLabel()
+	if label == "" {
 		return
 	}
-	label := "发现新版本 v" + version
 	item := clickableBase().Label(label).Style(
 		style.Width(44),
 		style.Height(36),
@@ -296,7 +300,7 @@ func (a *App) sidebarRailUpdateNotice() {
 		ui.Icon(iconSpark).Style(
 			style.Width(18),
 			style.Height(18),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+			kit.TextAccent(),
 		)
 	})
 	item.OnClick(func() {
@@ -305,156 +309,238 @@ func (a *App) sidebarRailUpdateNotice() {
 }
 
 // sidebarShowsChapters reports whether the sidebar shows the open book's
-// chapter directory. Only the Reader page displays the chapter TOC in the rail.
+// chapter directory. The Reader and full-screen Manuscript pages both show it.
 func (a *App) sidebarShowsChapters() bool {
 	if a.session == nil {
 		return false
 	}
-	return isReadRoute(ui.Untrack(a.router.Path))
+	path := ui.Untrack(a.router.Path)
+	return isReadRoute(path) || isManuscriptRoute(path)
+}
+
+// sidebarActiveChapterID resolves the chapter highlighted in the rail for the
+// current page: the reader viewport on the Reader page and the editor cursor on
+// the full-screen Manuscript page.
+func sidebarActiveChapterID(s *Session, path string) string {
+	if s == nil {
+		return ""
+	}
+	switch {
+	case isReadRoute(path):
+		if current := s.ReaderChapterAt(s.readerTopOffset()); current != nil {
+			return current.ID
+		}
+	case isManuscriptRoute(path):
+		if current, ok := chapterAtCursor(s); ok {
+			return current.ID
+		}
+	}
+	return ""
 }
 
 func (a *App) sidebarBook() {
 	c := ui.Current()
 	s := a.session
+	path := ui.Untrack(a.router.Path)
+	chapters := s.Payload.Chapters
+	activeSig := ui.NewSignal(sidebarActiveChapterID(s, path))
 	ui.Column().Style(
 		style.Width(style.Fill),
+		style.Height(style.Fill),
 		style.Padding(Space2, Space1, Space1, Space1),
-		style.Gap(Space1),
+		style.Gap(Space2),
 	).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text("目录").Style(
+		sidebarBookHeader(len(chapters))
+		if s.BodyWindow != nil {
+			ui.Textf("正文从第 %d 页载入", s.BodyWindow.StartPage+1).Style(
 				style.FontSize(TypeCaptionSize),
-				style.FontWeight(500),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-				style.MaxLines(1),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
+				style.Padding(0, Space2),
 			)
-			ui.Spacer().Style(style.Grow(1))
-			ui.Textf("%d 章", len(s.Payload.Chapters)).Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-				style.FontFeatures("tnum"),
-			)
-		})
-		divider()
-	})
-	if s.BodyWindow != nil {
-		ui.Textf("正文从第 %d 页载入", s.BodyWindow.StartPage+1).Style(
-			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
-			style.Padding(Space1, Space1),
-		)
-	}
-	chapters := s.Payload.Chapters
-	if len(chapters) == 0 {
-		return
-	}
-	querySig := s.chapterQuerySignal()
-	if len(chapters) > 6 || querySig.Peek() != "" {
-		kit.SearchField(querySig, "搜索章节").Style(style.Width(style.Fill))
-	}
-	ui.Dynamic(func() {
-		queryText := querySig.Get()
-		var activeID string
-		if current := s.ReaderChapterAt(s.readerTopOffset()); current != nil {
-			activeID = current.ID
 		}
-		query := strings.ToLower(strings.TrimSpace(queryText))
-		var filtered []int
-		if s.chapterFiltered != nil && s.chapterFilterQuery == query && s.chapterFilterCount == len(chapters) {
-			filtered = s.chapterFiltered
-		} else {
-			filtered = make([]int, 0, len(chapters))
-			for i, chapter := range chapters {
-				if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
-					filtered = append(filtered, i)
-				}
-			}
-			s.chapterFilterQuery = query
-			s.chapterFilterCount = len(chapters)
-			s.chapterFiltered = filtered
-		}
-		if len(filtered) == 0 {
-			ui.Text("没有匹配的章节").Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-				style.Padding(Space2, Space1),
-			)
+		if len(chapters) == 0 {
 			return
 		}
-		total := s.manuscriptOffset() + s.windowUTF16()
-		items := append([]int(nil), filtered...)
-		ui.List(items, func(index int) string { return chapters[index].ID }, func(index int, _ ui.ListRow) {
-			chapter := chapters[index]
-			count := total - chapter.Location
-			if index+1 < len(chapters) {
-				count = chapters[index+1].Location - chapter.Location
+		querySig := s.chapterQuerySignal()
+		if len(chapters) > 6 || querySig.Peek() != "" {
+			kit.SearchField(querySig, "搜索章节").Style(style.Width(style.Fill))
+		}
+		ui.Dynamic(func() {
+			queryText := querySig.Get()
+			query := strings.ToLower(strings.TrimSpace(queryText))
+			filtered := s.sidebarFilteredChapters(chapters, query)
+			if len(filtered) == 0 {
+				sidebarBookNoMatch()
+				return
 			}
-			if count < 0 {
-				count = 0
+			a.sidebarChapterList(c, s, chapters, filtered, activeSig, path)
+		})
+	})
+}
+
+func sidebarBookHeader(count int) {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Padding(0, Space2),
+		style.Align(style.Center),
+		style.Gap(Space1),
+	).Children(func() {
+		ui.Text("目录").Style(
+			style.FontSize(TypeCaptionSize),
+			style.FontWeight(500),
+			kit.TextTertiary(),
+			style.MaxLines(1),
+		)
+		ui.Spacer().Style(style.Grow(1))
+		ui.Textf("%d 章", count).Style(
+			style.FontSize(TypeCaptionSize),
+			kit.TextTertiary(),
+			style.FontFeatures("tnum"),
+			style.NoShrink(true),
+		)
+	})
+}
+
+func sidebarBookNoMatch() {
+	ui.Text("没有匹配的章节").Style(
+		style.FontSize(TypeCaptionSize),
+		kit.TextMuted(),
+		style.Padding(Space2, Space1),
+	)
+}
+
+func (s *Session) sidebarFilteredChapters(chapters []models.Chapter, query string) []int {
+	if s.chapterFiltered != nil && s.chapterFilterQuery == query && s.chapterFilterCount == len(chapters) {
+		return s.chapterFiltered
+	}
+	filtered := make([]int, 0, len(chapters))
+	for i, chapter := range chapters {
+		if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
+			filtered = append(filtered, i)
+		}
+	}
+	s.chapterFilterQuery = query
+	s.chapterFilterCount = len(chapters)
+	s.chapterFiltered = filtered
+	return filtered
+}
+
+func (a *App) sidebarChapterList(c *ui.Context, s *Session, chapters []models.Chapter, filtered []int, activeSig *ui.Signal[string], path string) {
+	total := s.manuscriptOffset() + s.windowUTF16()
+	items := slices.Clone(filtered)
+	list := ui.List(items, func(index int) string { return chapters[index].ID }, func(index int, _ ui.ListRow) {
+		a.sidebarChapterRow(c, s, chapters, index, total, activeSig)
+	})
+	list.RowLabel(func(index int) string { return chapters[index].Title }).Scrollbars(false).Style(
+		style.Grow(1),
+		style.MinHeight(0),
+	)
+	scrollToActive := func(activeID string) {
+		if activeID == "" {
+			return
+		}
+		row := slices.IndexFunc(items, func(index int) bool { return chapters[index].ID == activeID })
+		if row < 0 {
+			return
+		}
+		if first, last := list.Visible(); row >= first && row < last {
+			return
+		}
+		list.ScrollTo(row, style.Center)
+	}
+	scrollToActive(activeSig.Peek())
+	ui.AfterFrame(func() {
+		next := sidebarActiveChapterID(s, path)
+		if next == activeSig.Peek() {
+			return
+		}
+		activeSig.Set(next)
+		scrollToActive(next)
+	})
+}
+
+func (a *App) sidebarChapterRow(c *ui.Context, s *Session, chapters []models.Chapter, index, total int, activeSig *ui.Signal[string]) {
+	chapter := chapters[index]
+	count := total - chapter.Location
+	if index+1 < len(chapters) {
+		count = chapters[index+1].Location - chapter.Location
+	}
+	count = max(count, 0)
+	active := func() bool {
+		id := activeSig.Get()
+		return id != "" && chapter.ID == id
+	}
+	rowStyle := []style.Attr{
+		style.Width(style.Fill),
+		style.Height(36),
+		style.Padding(0, Space2, 0, Space1),
+		style.Gap(Space2),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		style.Radius(RadiusTight),
+		motionPress,
+		deskStyle(c, func(p palette) style.Attr {
+			if active() {
+				return style.Background(p.Selected)
 			}
-			active := activeID != "" && chapter.ID == activeID
-			rowStyle := []style.Attr{
-				style.Width(style.Fill),
-				style.Height(34),
-				style.Padding(0, Space2),
-				style.Gap(Space2),
-				style.Justify(style.Start),
-				style.Align(style.Center),
-				style.Radius(RadiusTight),
-				motionPress,
-				deskStyle(c, func(p palette) style.Attr {
-					if active {
-						return style.Background(p.Selected)
-					}
-					return style.Hover(style.Background(p.Hover))
-				}),
+			return style.Hover(style.Background(p.Hover))
+		}),
+	}
+	row := clickableBase().Label(chapter.Title).Style(rowStyle...).FocusRing(false).AccessSelected(active)
+	row.Children(func() {
+		ui.Box().Style(
+			style.Width(2),
+			style.Height(16),
+			style.Radius(1),
+			style.Background(deskColor(c, func(p palette) style.Color {
+				if active() {
+					return p.Accent
+				}
+				return style.Transparent
+			})),
+		)
+		ui.Text(chapter.Title).Style(
+			style.FontSize(TypeSmallSize),
+			style.FontWeight(func() style.Weight {
+				if active() {
+					return 600
+				}
+				return 400
+			}),
+			style.TextColor(deskColor(c, func(p palette) style.Color {
+				if active() {
+					return p.Ink
+				}
+				return p.InkMuted
+			})),
+			style.MaxLines(1),
+			style.Grow(1),
+			style.MinWidth(0),
+		)
+		ui.Text(formatCount(count)).Style(
+			style.FontSize(TypeCaptionSize),
+			kit.TextTertiary(),
+			style.FontFeatures("tnum"),
+			style.NoShrink(true),
+		)
+	})
+	row.OnClick(func() {
+		s.Payload.ReaderOffset = chapter.Location
+		switch current := a.router.Path(); {
+		case isManuscriptRoute(current):
+			offsets := s.chapterByteOffsets()
+			if index < len(offsets) && offsets[index] >= 0 {
+				s.EditorState.Select(offsets[index], offsets[index])
+			} else {
+				a.Toast("先载入更早的正文页")
 			}
-			row := clickableBase().Label(chapter.Title).Style(rowStyle...).FocusRing(false).AccessSelected(active)
-			row.Children(func() {
-				weight := 400
-				if active {
-					weight = 600
-					ui.Box().Style(
-						style.Width(2),
-						style.Height(16),
-						style.Radius(1),
-						style.Background(deskColor(c, func(p palette) style.Color { return p.Accent })),
-					)
-				}
-				ui.Text(chapter.Title).Style(
-					style.FontSize(TypeCaptionSize),
-					style.FontWeight(style.Weight(weight)),
-					style.TextColor(deskColor(c, func(p palette) style.Color {
-						if active {
-							return p.Ink
-						}
-						return p.InkMuted
-					})),
-					style.MaxLines(1),
-					style.Grow(1),
-				)
-				ui.Text(formatCount(count)).Style(
-					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-					style.FontFeatures("tnum"),
-				)
-			})
-			row.OnClick(func() {
-				s.Payload.ReaderOffset = chapter.Location
-				s.JumpReaderChapter(chapter)
-				offsets := s.chapterByteOffsets()
-				path := a.router.Path()
-				if index < len(offsets) && offsets[index] >= 0 {
-					s.EditorState.Select(offsets[index], offsets[index])
-				} else if isManuscriptRoute(path) {
-					a.Toast("先载入更早的正文页")
-				}
-				if isWriteRoute(path) {
-					a.switchPage(routeRead(s.Project.ID))
-				}
-				a.Invalidate()
-			})
-		}).RowLabel(func(index int) string { return chapters[index].Title }).Scrollbars(false).Style(style.Grow(1))
+		case isWriteRoute(current):
+			s.JumpReaderChapter(chapter)
+			a.switchPage(routeRead(s.Project.ID))
+		default:
+			s.JumpReaderChapter(chapter)
+		}
+		a.Invalidate()
 	})
 }
 
@@ -478,7 +564,7 @@ func (a *App) sidebarShelf() {
 			ui.Text(shelfLabel).Style(
 				style.FontSize(TypeCaptionSize),
 				style.FontWeight(500),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.MaxLines(1),
 			)
 			ui.Spacer().Style(style.Grow(1))
@@ -498,7 +584,7 @@ func (a *App) sidebarShelf() {
 	if len(projects) == 0 {
 		ui.Text("回收站是空的。").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			kit.TextMuted(),
 			style.Padding(Space2, Space1),
 		)
 		ui.Spacer().Style(style.Grow(1))
@@ -508,46 +594,49 @@ func (a *App) sidebarShelf() {
 		projects,
 		func(project models.Project) string { return project.ID },
 		func(project models.Project, _ ui.ListRow) {
-			active := a.session != nil && a.session.Project.ID == project.ID
-			rowStyle := []style.Attr{
-				style.Width(style.Fill),
-				style.Height(40),
-				style.Padding(0, Space2),
-				style.Gap(Space3),
-				style.Align(style.Center),
-				style.Radius(RadiusControl),
-				motionPress,
-				deskStyle(c, func(p palette) style.Attr {
-					if active {
-						return style.Background(p.Selected)
-					}
-					return style.Hover(style.Background(p.Hover))
-				}),
-			}
-			row := clickableBase().Label(project.Title).Style(rowStyle...)
-			row.Children(func() {
-				a.bookCover(project, 26, 34)
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-					weight := 400
-					if active {
-						weight = 600
-					}
-					ui.Text(project.Title).Style(style.FontSize(TypeUISize), style.FontWeight(style.Weight(weight)), style.MaxLines(1))
-					ui.Text(sidebarMeta(project, a.branchCounts)).Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						style.MaxLines(1),
-						style.FontFeatures("tnum"),
-					)
-				},
-				)
-			})
-			row.OnClick(func() {
-				if project.IsTrashed() {
-					a.switchPage("/library")
-				} else {
-					a.OpenProject(project)
-				}
-			})
+			a.sidebarShelfRow(c, project)
 		}).RowLabel(func(project models.Project) string { return project.Title }).Scrollbars(false).Style(style.Grow(1))
+}
+
+func (a *App) sidebarShelfRow(c *ui.Context, project models.Project) {
+	active := a.session != nil && a.session.Project.ID == project.ID
+	rowStyle := []style.Attr{
+		style.Width(style.Fill),
+		style.Height(40),
+		style.Padding(0, Space2),
+		style.Gap(Space3),
+		style.Align(style.Center),
+		style.Radius(RadiusControl),
+		motionPress,
+		deskStyle(c, func(p palette) style.Attr {
+			if active {
+				return style.Background(p.Selected)
+			}
+			return style.Hover(style.Background(p.Hover))
+		}),
+	}
+	row := clickableBase().Label(project.Title).Style(rowStyle...)
+	row.Children(func() {
+		a.bookCover(project, 26, 34)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			weight := style.Weight(400)
+			if active {
+				weight = 600
+			}
+			ui.Text(project.Title).Style(style.FontSize(TypeUISize), style.FontWeight(weight), style.MaxLines(1))
+			ui.Text(sidebarMeta(project, a.branchCounts)).Style(
+				style.FontSize(TypeCaptionSize),
+				kit.TextMuted(),
+				style.MaxLines(1),
+				style.FontFeatures("tnum"),
+			)
+		})
+	})
+	row.OnClick(func() {
+		if project.IsTrashed() {
+			a.switchPage("/library")
+		} else {
+			a.OpenProject(project)
+		}
+	})
 }

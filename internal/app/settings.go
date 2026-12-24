@@ -34,10 +34,10 @@ var settingsTabNames = []string{"providers", "writing", "archive", "storage", "a
 
 type settingsUIState struct {
 	settingsRev      uint64
-	settingsTabSig   *ui.Signal[settingsTab]
+	settingsTabSig   ui.Signal[settingsTab]
 	newShortcutName  string
 	newShortcutText  string
-	chatShortcutsRev *ui.Signal[uint64]
+	chatShortcutsRev ui.Signal[uint64]
 }
 
 func (a *App) currentSettingsTab() settingsTab {
@@ -62,18 +62,13 @@ func settingsTabForPath(path string, fallback settingsTab) settingsTab {
 	return fallback
 }
 
-func (a *App) settingsTabSignal() *ui.Signal[settingsTab] {
-	if a.settingsTabSig == nil {
-		a.settingsTabSig = ui.NewSignal(settingsTabProviders)
-	}
-	return a.settingsTabSig
-}
+func (a *App) settingsTabSignal() *ui.Signal[settingsTab] { return &a.settingsTabSig }
 
 func (a *App) applySettingsTab(tab settingsTab) {
-	if int(tab) < 0 || int(tab) >= len(settingsTabNames) {
+	if int(tab) < 0 || int(tab) >= len(settingsTabNames) || a.settingsTabSig.Peek() == tab {
 		return
 	}
-	writeSignal(a, a.settingsTabSignal(), tab)
+	writeSignal(a, &a.settingsTabSig, tab)
 }
 
 func (a *App) settingsPage() {
@@ -88,7 +83,7 @@ func (a *App) settingsPage() {
 			a.settingsPageHeader()
 			a.settingsTabs()
 			ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-				ui.Dynamic(func() { a.settingsBody(tabSig.Get(), true) })
+				ui.Dynamic(func() { a.settingsBody(tabSig.Get()) })
 			})
 			divider()
 			a.settingsFooter()
@@ -119,7 +114,7 @@ func (a *App) settingsPage() {
 					style.Gap(Space1),
 				).Children(func() { a.settingsRail() })
 				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					ui.Dynamic(func() { a.settingsBody(tabSig.Get(), false) })
+					ui.Dynamic(func() { a.settingsBody(tabSig.Get()) })
 				})
 			})
 			divider()
@@ -292,17 +287,17 @@ func settingsScroll(body func()) {
 
 // settingsBody renders the active tab. Sections switch at once, as tab bar
 // sections do; the rail highlight changes with them.
-func (a *App) settingsBody(tab settingsTab, narrow bool) {
+func (a *App) settingsBody(tab settingsTab) {
 	ui.Column().Key(fmt.Sprintf("settings-tab:%d", tab)).Style(
 		style.Grow(1),
 		style.Width(style.Fill),
 		style.MinHeight(0),
 	).Children(func() {
-		a.settingsBodyContent(tab, narrow)
+		a.settingsBodyContent(tab)
 	})
 }
 
-func (a *App) settingsBodyContent(tab settingsTab, _ bool) {
+func (a *App) settingsBodyContent(tab settingsTab) {
 	switch tab {
 	case settingsTabWriting:
 		a.settingsWritingBody()

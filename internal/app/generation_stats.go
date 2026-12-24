@@ -263,7 +263,6 @@ func generationChip(label string, live bool) ui.Element {
 }
 
 func (a *App) generationStatsPanel(stats generationStats, live bool, panel ui.Element) {
-	c := ui.Current()
 	panel = stylePopover(panel, 252, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
@@ -272,12 +271,12 @@ func (a *App) generationStatsPanel(stats generationStats, live bool, panel ui.El
 				if live {
 					ui.Text("进行中").Style(
 						style.FontSize(TypeMicroSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+						kit.TextAccent(),
 					)
 				} else if stats.Estimated {
 					ui.Text("含估算").Style(
 						style.FontSize(TypeMicroSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+						kit.TextTertiary(),
 					)
 				}
 				iconButton(iconX, "收起").OnClick(func() {
@@ -302,11 +301,10 @@ func (a *App) generationStatsPanel(stats generationStats, live bool, panel ui.El
 }
 
 func statLine(label, value string) {
-	c := ui.Current()
 	ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
 		ui.Text(label).Style(
 			style.FontSize(TypeMicroSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			kit.TextMuted(),
 			style.Grow(1),
 		)
 		if value == "" {
@@ -314,7 +312,7 @@ func statLine(label, value string) {
 		}
 		ui.Text(value).Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			kit.TextInk(),
 			style.FontFeatures("tnum"),
 			style.MaxLines(1),
 		)
@@ -339,7 +337,7 @@ func metricBar(c *ui.Context, spec metricBarSpec) {
 		ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
 			ui.Text(spec.title).Style(
 				style.FontSize(TypeMicroSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 				style.Grow(1),
 			)
 			ui.Text(spec.value).Style(
@@ -368,7 +366,7 @@ func metricBar(c *ui.Context, spec metricBarSpec) {
 		})
 		ui.Text(spec.detail).Style(
 			style.FontSize(TypeMicroSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			kit.TextTertiary(),
 			style.FontFeatures("tnum"),
 		)
 	})

@@ -295,13 +295,12 @@ func (p OpenAIWireProtocol) Title() string {
 	}
 }
 
-// ThinkingLevel is the reasoning effort. The values above off are the effort
-// names the OpenAI and OpenRouter APIs accept, so a level travels unchanged
-// wherever that vocabulary is spoken.
+// ThinkingLevel is the reasoning effort. Values above off are the OpenAI and
+// OpenRouter effort names, so a level travels unchanged wherever they are
+// spoken.
 type ThinkingLevel string
 
-// The reasoning strength ladder, from off to max. The values above off are the
-// effort names the OpenAI and OpenRouter APIs accept.
+// Reasoning strength ladder, from off to max.
 const (
 	ThinkingOff     ThinkingLevel = "off"
 	ThinkingMinimal ThinkingLevel = "minimal"

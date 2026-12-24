@@ -71,41 +71,45 @@ func searchPopover(props Props, panel ui.Element) {
 				return
 			}
 			_ = props.BodyRev.Get()
-			ui.Row().Style(
-				style.Width(style.Fill),
-				style.Align(style.Center),
-				style.Gap(design.Space2),
-			).Children(func() {
-				total := 0
-				if props.MatchCount != nil {
-					total = props.MatchCount()
-				}
-				status := "无匹配"
-				if total > 0 {
-					position := 0
-					if props.MatchPosition != nil {
-						position = props.MatchPosition()
-					}
-					status = fmt.Sprintf("第 %d / %d 处", position+1, total)
-				}
-				ui.Text(status).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.FontFeatures("tnum"),
-					style.Grow(1),
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-				)
-				if total > 0 {
-					previous := kit.QuietButton("上一处")
-					if props.OnPreviousMatch != nil {
-						previous.OnClick(props.OnPreviousMatch)
-					}
-					next := kit.QuietButton("下一处")
-					if props.OnNextMatch != nil {
-						next.OnClick(props.OnNextMatch)
-					}
-				}
-			})
+			searchStatusRow(c, props)
 		})
+	})
+}
+
+func searchStatusRow(c *ui.Context, props Props) {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(design.Space2),
+	).Children(func() {
+		total := 0
+		if props.MatchCount != nil {
+			total = props.MatchCount()
+		}
+		status := "无匹配"
+		if total > 0 {
+			position := 0
+			if props.MatchPosition != nil {
+				position = props.MatchPosition()
+			}
+			status = fmt.Sprintf("第 %d / %d 处", position+1, total)
+		}
+		ui.Text(status).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.FontFeatures("tnum"),
+			style.Grow(1),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+		)
+		if total > 0 {
+			previous := kit.QuietButton("上一处")
+			if props.OnPreviousMatch != nil {
+				previous.OnClick(props.OnPreviousMatch)
+			}
+			next := kit.QuietButton("下一处")
+			if props.OnNextMatch != nil {
+				next.OnClick(props.OnNextMatch)
+			}
+		}
 	})
 }
 
@@ -127,7 +131,7 @@ func displayPopover(props Props, panel ui.Element) {
 				props.FontRev.Get()
 				current := currentTypography(props)
 				for pair := range slices.Chunk(models.AllReaderFontChoices(), 2) {
-					readerFontChoiceRow(props, current, pair)
+					fontChoiceRow(props, current, pair)
 				}
 			})
 		})
@@ -137,17 +141,17 @@ func displayPopover(props Props, panel ui.Element) {
 	})
 }
 
-func readerFontChoiceRow(props Props, current Typography, choices []models.ReaderFontChoice) {
+func fontChoiceRow(props Props, current Typography, choices []models.ReaderFontChoice) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 		for _, choice := range choices {
 			active := current.Font == choice ||
 				(current.Font == "" && choice == models.ReaderFontSystemDefault)
-			readerFontChoiceButton(props, choice, active)
+			fontChoiceButton(props, choice, active)
 		}
 	})
 }
 
-func readerFontChoiceButton(props Props, choice models.ReaderFontChoice, active bool) ui.Element {
+func fontChoiceButton(props Props, choice models.ReaderFontChoice, active bool) ui.Element {
 	c := ui.Current()
 	buttonStyle := []style.Attr{
 		style.Grow(1),
@@ -218,50 +222,50 @@ func darkPageToggleRow(props Props) {
 }
 
 func typographySliders(props Props, typography Typography) {
-	sizeSig := ui.NewSignal(typography.FontSize)
-	lineSig := ui.NewSignal(typography.LineHeight)
-	gapSig := ui.NewSignal(typography.ParagraphGap)
-	lastSize, lastLine, lastGap := typography.FontSize, typography.LineHeight, typography.ParagraphGap
+	size := ui.NewSignal(typography.FontSize)
+	lineHeight := ui.NewSignal(typography.LineHeight)
+	gap := ui.NewSignal(typography.ParagraphGap)
+	lastSize, lastLineHeight, lastGap := typography.FontSize, typography.LineHeight, typography.ParagraphGap
 	changed := func() {
-		size, line, gap := sizeSig.Peek(), lineSig.Peek(), gapSig.Peek()
-		if size == lastSize && line == lastLine && gap == lastGap {
+		sizeValue, lineValue, gapValue := size.Peek(), lineHeight.Peek(), gap.Peek()
+		if sizeValue == lastSize && lineValue == lastLineHeight && gapValue == lastGap {
 			return
 		}
-		lastSize, lastLine, lastGap = size, line, gap
+		lastSize, lastLineHeight, lastGap = sizeValue, lineValue, gapValue
 		if props.OnDisplayTypography != nil {
-			props.OnDisplayTypography(size, line, gap)
+			props.OnDisplayTypography(sizeValue, lineValue, gapValue)
 		}
 	}
-	sliderBlock(sliderBlockProps{
-		sig: sizeSig, label: "阅读字号",
-		format: func(value float64) string { return fmt.Sprintf("%.0f pt", value) },
-		lo:     models.MinBodyFontSize, hi: models.MaxBodyFontSize, step: 1,
+	sliderBlock(sliderSpec{
+		signal: size, label: "阅读字号",
+		format:   func(value float64) string { return fmt.Sprintf("%.0f pt", value) },
+		minValue: models.MinBodyFontSize, maxValue: models.MaxBodyFontSize, step: 1,
 		onChange: changed,
 	})
-	sliderBlock(sliderBlockProps{
-		sig: lineSig, label: "阅读行距",
-		format: func(value float64) string { return fmt.Sprintf("%.1f 倍", value) },
-		lo:     models.MinReaderLineHeight, hi: models.MaxReaderLineHeight, step: 0.1,
+	sliderBlock(sliderSpec{
+		signal: lineHeight, label: "阅读行距",
+		format:   func(value float64) string { return fmt.Sprintf("%.1f 倍", value) },
+		minValue: models.MinReaderLineHeight, maxValue: models.MaxReaderLineHeight, step: 0.1,
 		onChange: changed,
 	})
-	sliderBlock(sliderBlockProps{
-		sig: gapSig, label: "阅读段距",
-		format: func(value float64) string { return fmt.Sprintf("%.0f pt", value) },
-		lo:     0, hi: 24, step: 2,
+	sliderBlock(sliderSpec{
+		signal: gap, label: "阅读段距",
+		format:   func(value float64) string { return fmt.Sprintf("%.0f pt", value) },
+		minValue: 0, maxValue: 24, step: 2,
 		onChange: changed,
 	})
 }
 
-type sliderBlockProps struct {
-	sig      *ui.Signal[float64]
-	label    string
-	format   func(float64) string
-	lo, hi   float64
-	step     float64
-	onChange func()
+type sliderSpec struct {
+	signal             *ui.Signal[float64]
+	label              string
+	format             func(float64) string
+	minValue, maxValue float64
+	step               float64
+	onChange           func()
 }
 
-func sliderBlock(props sliderBlockProps) {
+func sliderBlock(props sliderSpec) {
 	c := ui.Current()
 	ui.Column().Style(style.Gap(design.Space1)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
@@ -271,15 +275,15 @@ func sliderBlock(props sliderBlockProps) {
 				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
 			)
-			ui.Text(func() string { return props.format(props.sig.Get()) }).Style(
+			ui.Text(func() string { return props.format(props.signal.Get()) }).Style(
 				style.FontSize(design.TypeCaptionSize),
 				style.FontWeight(400),
 				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 				style.FontFeatures("tnum"),
 			)
 		})
-		kit.SliderSignal(props.sig, kit.SliderOptions{
-			Lo: props.lo, Hi: props.hi, Step: props.step, Height: 36, TrackHeight: 2, Ticks: true,
+		kit.SliderSignal(props.signal, kit.SliderOptions{
+			Lo: props.minValue, Hi: props.maxValue, Step: props.step, Height: 36, TrackHeight: 2, Ticks: true,
 		}, props.onChange)
 	})
 }

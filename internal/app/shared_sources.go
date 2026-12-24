@@ -25,19 +25,14 @@ type sharedSourceState struct {
 	sharedSourcePrev  map[string]string
 	sharedSourceOpen  *ui.Signal[bool]
 	// sharedSourcesRev wakes the shared-source index and dialog in place.
-	sharedSourcesRev  *ui.Signal[uint64]
+	sharedSourcesRev  ui.Signal[uint64]
 	sharedSourceDraft models.LocalSourceDocument
 	sharedSourceStart string
 	sharedSourceEnd   string
 	sharedSourceIsNew bool
 }
 
-func (a *App) sharedSourcesRevSignal() *ui.Signal[uint64] {
-	if a.sharedSourcesRev == nil {
-		a.sharedSourcesRev = ui.NewSignal[uint64](0)
-	}
-	return a.sharedSourcesRev
-}
+func (a *App) sharedSourcesRevSignal() *ui.Signal[uint64] { return &a.sharedSourcesRev }
 
 func (a *App) invalidateSharedSources() {
 	sig := a.sharedSourcesRevSignal()

@@ -87,15 +87,15 @@ func (a *App) refreshCoreRuntime() {
 	if a.session != nil {
 		state.openProjectID = a.session.Project.ID
 	}
+	modelName := ""
 	if prov := a.settings.ActiveProvider(); prov != nil {
 		state.provider = *prov
 		state.hasProvider = true
 		state.apiKey = a.providerAPIKey(prov)
-		if a.pcCore != nil {
-			a.pcCore.SetModelName(prov.Model)
-		}
-	} else if a.pcCore != nil {
-		a.pcCore.SetModelName("")
+		modelName = prov.Model
+	}
+	if a.pcCore != nil {
+		a.pcCore.SetModelName(modelName)
 	}
 	a.coreState.Store(state)
 }
@@ -154,18 +154,22 @@ func (a *App) applyCoreSync(core *pccore.Server, req coreSyncRequest) {
 		return
 	}
 	if err := core.Start(req.port, req.token, req.bindMode); err != nil {
-		a.Update(func() {
-			if a.coreClosing.Load() || req.seq != a.pcSyncSeq.Load() {
-				return
-			}
-			a.Toast("PC Core 启动失败：" + err.Error())
-			a.settings.CoreServerEnabled = false
-			a.refreshCoreRuntime()
-			a.Invalidate()
-		})
+		a.reportPCCoreStartFailure(req.seq, err)
 		return
 	}
 	a.Invalidate()
+}
+
+func (a *App) reportPCCoreStartFailure(seq uint64, err error) {
+	a.Update(func() {
+		if a.coreClosing.Load() || seq != a.pcSyncSeq.Load() {
+			return
+		}
+		a.Toast("PC Core 启动失败：" + err.Error())
+		a.settings.CoreServerEnabled = false
+		a.refreshCoreRuntime()
+		a.Invalidate()
+	})
 }
 
 // stopPCCore waits for a server stop up to timeout.
@@ -216,29 +220,16 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 		a.Error("当前有待处理的确认弹窗，请先处理后再合并远端同步冲突")
 		return
 	}
+	remote := recovery.Remote
+	marker := fmt.Sprintf("\n\n--- 远端同步冲突片段 (v%d) ---\n%s", remote.Version, remote.Text)
 	msg := fmt.Sprintf(
 		"本地版本 v%d（%d 字）与远端变更 v%d（%d 字）发生冲突。\n点击「确定」将远端冲突片段附加到正文末尾以便手动合并，点击「取消」保留本机正文。",
 		recovery.BaseVersion, utf8.RuneCountInString(recovery.LocalText),
-		recovery.Remote.Version, utf8.RuneCountInString(recovery.Remote.Text),
+		remote.Version, utf8.RuneCountInString(remote.Text),
 	)
-	marker := fmt.Sprintf("\n\n--- 远端同步冲突片段 (v%d) ---\n%s", recovery.Remote.Version, recovery.Remote.Text)
-	mergeConflict := func(current string) string {
-		if strings.TrimSpace(current) == "" {
-			return recovery.Remote.Text
-		}
-		return current + marker
-	}
 	a.askConfirm("正文同步冲突", msg, false, func() {
 		if a.session != nil && a.session.Project.ID == projectID {
-			if strings.TrimSpace(a.session.Editor.String()) == "" && a.session.BodyWindow == nil {
-				a.session.Editor.Edit(editor.Edit{Start: 0, End: a.session.Editor.Len(), Text: recovery.Remote.Text})
-			} else {
-				end := a.session.Editor.Len()
-				a.session.Editor.Edit(editor.Edit{Start: end, End: end, Text: marker})
-			}
-			if a.session.BodyWindow == nil {
-				a.session.Payload.Manuscript = a.session.Editor.String()
-			}
+			mergeSessionBodyConflict(a.session, remote.Text, marker)
 			a.session.SaveNow(a)
 			a.Toast("已合入远端冲突内容")
 			return
@@ -246,49 +237,67 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 		if a.store == nil {
 			return
 		}
-		payload, err := a.store.LoadPayload(projectID)
-		if err != nil {
+		if err := a.mergeStoredBodyConflict(projectID, remote.Text, marker); err != nil {
 			a.Error("写入远端冲突片段失败：" + err.Error())
 			return
-		}
-		paged := a.store.HasBodyPages(projectID)
-		current := payload.Manuscript
-		if paged {
-			body, exists, err := a.store.LoadBody(projectID)
-			if err != nil {
-				a.Error("写入远端冲突片段失败：" + err.Error())
-				return
-			}
-			if exists {
-				current = body
-			}
-		}
-		merged := mergeConflict(current)
-		chapters := models.ScanChapters(merged)
-		if err := a.store.SaveBody(projectID, merged, chapters); err != nil {
-			a.Error("写入远端冲突片段失败：" + err.Error())
-			return
-		}
-		if paged {
-			payload.Manuscript = ""
-		} else {
-			payload.Manuscript = merged
-		}
-		payload.Chapters = chapters
-		if err := a.store.SavePayload(projectID, payload); err != nil {
-			a.Error("写入远端冲突片段失败：" + err.Error())
-			return
-		}
-		if i := slices.IndexFunc(a.projects, func(project models.Project) bool {
-			return project.ID == projectID
-		}); i >= 0 {
-			if updated, err := a.store.TouchProject(a.projects[i]); err == nil {
-				a.projects[i] = updated
-				a.projectsRev++
-			}
 		}
 		a.Toast("已合入远端冲突内容")
 	})
+}
+
+func mergeSessionBodyConflict(s *Session, remoteText, marker string) {
+	if strings.TrimSpace(s.Editor.String()) == "" && s.BodyWindow == nil {
+		s.Editor.Edit(editor.Edit{Start: 0, End: s.Editor.Len(), Text: remoteText})
+	} else {
+		end := s.Editor.Len()
+		s.Editor.Edit(editor.Edit{Start: end, End: end, Text: marker})
+	}
+	if s.BodyWindow == nil {
+		s.Payload.Manuscript = s.Editor.String()
+	}
+}
+
+func (a *App) mergeStoredBodyConflict(projectID, remoteText, marker string) error {
+	payload, err := a.store.LoadPayload(projectID)
+	if err != nil {
+		return err
+	}
+	paged := a.store.HasBodyPages(projectID)
+	current := payload.Manuscript
+	if paged {
+		body, exists, err := a.store.LoadBody(projectID)
+		if err != nil {
+			return err
+		}
+		if exists {
+			current = body
+		}
+	}
+	merged := remoteText
+	if strings.TrimSpace(current) != "" {
+		merged = current + marker
+	}
+	chapters := models.ScanChapters(merged)
+	if err := a.store.SaveBody(projectID, merged, chapters); err != nil {
+		return err
+	}
+	payload.Manuscript = ""
+	if !paged {
+		payload.Manuscript = merged
+	}
+	payload.Chapters = chapters
+	if err := a.store.SavePayload(projectID, payload); err != nil {
+		return err
+	}
+	if i := slices.IndexFunc(a.projects, func(project models.Project) bool {
+		return project.ID == projectID
+	}); i >= 0 {
+		if updated, err := a.store.TouchProject(a.projects[i]); err == nil {
+			a.projects[i] = updated
+			a.projectsRev++
+		}
+	}
+	return nil
 }
 
 func (a *App) exportDiagnosticsReport() {
@@ -313,7 +322,12 @@ func (a *App) exportDiagnosticsReport() {
 	})
 }
 
-var pcCoreBindOptions = []struct{ key, label string }{
+type pcCoreBindOption struct {
+	key   string
+	label string
+}
+
+var pcCoreBindOptions = []pcCoreBindOption{
 	{models.CoreBindLAN, "局域网 (0.0.0.0)"},
 	{models.CoreBindTailscale, "Tailscale 直连 (100.64.0.0/10)"},
 	{models.CoreBindLoopback, "仅本机回环 (127.0.0.1)"},
@@ -353,11 +367,10 @@ func (a *App) pcCoreCard() {
 
 func (a *App) pcCoreBackendRow(running bool) {
 	c := ui.Current()
-	backendLabels := []string{"在线蒸馏（当前模型）", "本地 PC Core 服务"}
-	backendChoice := backendLabels[0]
-	if configuredDistillBackend(a.settings) == distillBackendPCCore {
-		backendChoice = backendLabels[1]
-	}
+	backendValues := [...]distillBackend{distillBackendOnline, distillBackendPCCore}
+	backendLabels := [...]string{"在线蒸馏（当前模型）", "本地 PC Core 服务"}
+	currentIdx := slices.Index(backendValues[:], configuredDistillBackend(a.settings))
+	backendChoice := backendLabels[max(currentIdx, 0)]
 	ui.Row().Style(formRowStyle).Children(func() {
 		ui.Text("重型蒸馏后端").Style(
 			style.FontSize(TypeUISize),
@@ -365,11 +378,8 @@ func (a *App) pcCoreBackendRow(running bool) {
 			style.Grow(1),
 		)
 		ui.Column().Style(style.Width(200)).Children(func() {
-			settingSelect(&backendChoice, backendLabels, func() {
-				nextBackend := distillBackendOnline
-				if backendChoice == backendLabels[1] {
-					nextBackend = distillBackendPCCore
-				}
+			settingSelect(&backendChoice, backendLabels[:], func() {
+				nextBackend := backendValues[max(slices.Index(backendLabels[:], backendChoice), 0)]
 				if string(nextBackend) == a.settings.HeavyDistillationBackend {
 					return
 				}
@@ -390,14 +400,13 @@ func (a *App) pcCoreBackendRow(running bool) {
 
 func (a *App) pcCoreBindPortRow() {
 	labels := make([]string, len(pcCoreBindOptions))
-	currentLabel := pcCoreBindOptions[0].label
-	for i, m := range pcCoreBindOptions {
-		labels[i] = m.label
-		if m.key == a.settings.CoreBindMode {
-			currentLabel = m.label
-		}
+	for i, option := range pcCoreBindOptions {
+		labels[i] = option.label
 	}
-	choice := currentLabel
+	currentIdx := slices.IndexFunc(pcCoreBindOptions, func(option pcCoreBindOption) bool {
+		return option.key == a.settings.CoreBindMode
+	})
+	choice := pcCoreBindOptions[max(currentIdx, 0)].label
 	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter), style.Align(style.Start)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
 			settingLabel("监听模式")
@@ -421,14 +430,16 @@ func (a *App) pcCoreBindPortRow() {
 }
 
 func (a *App) applyPCCoreBindMode(choice string) {
-	for _, m := range pcCoreBindOptions {
-		if m.label == choice && m.key != a.settings.CoreBindMode {
-			a.settings.CoreBindMode = m.key
-			a.syncPCCoreServer()
-			a.scheduleSettingsSave()
-			a.Invalidate()
-		}
+	idx := slices.IndexFunc(pcCoreBindOptions, func(option pcCoreBindOption) bool {
+		return option.label == choice
+	})
+	if idx < 0 || pcCoreBindOptions[idx].key == a.settings.CoreBindMode {
+		return
 	}
+	a.settings.CoreBindMode = pcCoreBindOptions[idx].key
+	a.syncPCCoreServer()
+	a.scheduleSettingsSave()
+	a.Invalidate()
 }
 
 func (a *App) pcCoreTokenSection() {
@@ -440,13 +451,15 @@ func (a *App) pcCoreTokenSection() {
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			secondaryButton("生成新令牌").OnClick(func() {
-				if tok, err := pccore.GenerateDeviceToken(); err == nil {
-					a.settings.CoreDeviceToken = tok
-					a.syncPCCoreServer()
-					a.scheduleSettingsSave()
-					a.Toast("已生成 48 位设备令牌")
-					a.Invalidate()
+				tok, err := pccore.GenerateDeviceToken()
+				if err != nil {
+					return
 				}
+				a.settings.CoreDeviceToken = tok
+				a.syncPCCoreServer()
+				a.scheduleSettingsSave()
+				a.Toast("已生成 48 位设备令牌")
+				a.Invalidate()
 			})
 			secondaryButton("复制令牌").OnClick(func() {
 				a.copyMessageText(strings.TrimSpace(a.settings.CoreDeviceToken))

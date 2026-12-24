@@ -31,19 +31,20 @@ func (a *App) activeAgent() string {
 }
 
 func (a *App) activeAgentSignal() *ui.Signal[string] {
-	if a.activeAgentSig == nil {
-		a.activeAgentSig = ui.NewSignal("")
-	}
 	id := a.activeAgentSig.Peek()
 	if a.agentProfileByID(id) == nil && len(a.settings.Agents) > 0 {
-		id = a.settings.Agents[0].ID
-		writeSignal(a, a.activeAgentSig, id)
+		if next := a.settings.Agents[0].ID; next != id {
+			writeSignal(a, &a.activeAgentSig, next)
+		}
 	}
-	return a.activeAgentSig
+	return &a.activeAgentSig
 }
 
 func (a *App) setActiveAgent(id string) {
-	writeSignal(a, a.activeAgentSignal(), id)
+	sig := a.activeAgentSignal()
+	if sig.Peek() != id {
+		writeSignal(a, sig, id)
+	}
 }
 
 func (a *App) agentSettingsCard() {

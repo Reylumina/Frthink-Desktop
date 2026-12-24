@@ -26,7 +26,7 @@ func assertReactiveClean(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func shelfProjects() []models.Project {
+func testProjects() []models.Project {
 	updated := time.Date(2026, 12, 23, 9, 30, 0, 0, time.UTC)
 	firstCount, secondCount := 1200, 800
 	return []models.Project{
@@ -61,8 +61,8 @@ func rightClickCard(t *testing.T, tt *ui.Tester, title string) {
 	tt.Frame()
 }
 
-func TestShelfRendersHeroGridAndActions(t *testing.T) {
-	projects := shelfProjects()
+func TestRenderHeroGridAndActions(t *testing.T) {
+	projects := testProjects()
 	counts := map[string]int{}
 	var read, opened models.Project
 	tt := ui.NewTester(func() {
@@ -116,8 +116,33 @@ func TestShelfRendersHeroGridAndActions(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
+func TestPreviewTruncatesSingleAndMultiLine(t *testing.T) {
+	cases := []struct {
+		name  string
+		text  string
+		limit int
+		want  string
+	}{
+		{"empty", "", 4, ""},
+		{"single fits", "雨夜", 4, "雨夜"},
+		{"single clips", "雨夜石阶", 2, "雨夜…"},
+		{"single zero", "雨夜", 0, "…"},
+		{"lines joined", " 第一行 \n\n 第二行 ", 12, "第一行；第二行"},
+		{"lines clip exact", "第一行\n第二行", 3, "第一行…"},
+		{"lines clip separator", "第一行\n第二行", 4, "第一行；…"},
+		{"lines clip part", "第一行\n第二行", 6, "第一行；第二…"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := preview(tc.text, tc.limit); got != tc.want {
+				t.Fatalf("preview(%q, %d) = %q, want %q", tc.text, tc.limit, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSearchFiltersAndClears(t *testing.T) {
-	projects := shelfProjects()
+	projects := testProjects()
 	projects = append(projects, models.Project{ID: "book-c", Title: "旧站台"})
 	search := ui.NewSignal("")
 	tt := ui.NewTester(func() {
@@ -178,7 +203,7 @@ func TestSearchFiltersAndClears(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
-func TestEmptyShelfAndTrashGrid(t *testing.T) {
+func TestEmptyStateAndTrashGrid(t *testing.T) {
 	counts := map[string]int{}
 	tt := ui.NewTester(func() {
 		Render(Props{
@@ -261,7 +286,7 @@ func TestEmptyShelfAndTrashGrid(t *testing.T) {
 	assertReactiveClean(t, trashTester)
 }
 
-func TestShelfGridVirtualizesRows(t *testing.T) {
+func TestGridVirtualizesRows(t *testing.T) {
 	projects := make([]models.Project, 0, 30)
 	for i := range 30 {
 		projects = append(projects, models.Project{ID: fmt.Sprintf("book-%02d", i), Title: fmt.Sprintf("书 %02d", i)})
@@ -311,7 +336,7 @@ func TestShelfGridVirtualizesRows(t *testing.T) {
 }
 
 func TestCardContextMenuActions(t *testing.T) {
-	projects := shelfProjects()[:1]
+	projects := testProjects()[:1]
 	counts := map[string]int{}
 	var branched, exported, trashed models.Project
 	tt := ui.NewTester(func() {

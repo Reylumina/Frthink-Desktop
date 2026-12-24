@@ -34,21 +34,20 @@ const chatRailMinBand float32 = 220
 // chatRailMaxBand keeps a long conversation's rail inside a short pane.
 const chatRailMaxBand float32 = 420
 
-// chatRailState is the rail's interaction state. It sits beside the code that
-// draws and drives the rail instead of adding six fields to App.
+// chatRailState is the rail's drag and click-jump state, kept beside the rail code.
 type chatRailState struct {
 	// scrub is the row the pointer last dragged to, stored as row+1 so the
 	// zero value means no drag is in flight.
 	scrub int
 	// glide is the click jump's phase: 0 idle, 1 gliding toward the estimate,
-	// 2 aligning the exact row, 3 alignment asked. target names the row and
+	// 2 aligning the exact row, 3 settling on it. target names the row and
 	// glideTo the estimate the glide should reach.
 	glide        int
 	target       int
 	glideTo      float32
 	glideFrom    float32
 	awaitRebuild bool
-	// loop advances the jump frame by frame while it runs; MyGo 1.0 does not
+	// loop advances the jump frame by frame while it runs; MyGo does not
 	// re-run the view on its own while a scroll animates.
 	loop *ui.FrameLoop
 	// stillY and stillAt detect when the exact alignment has settled, so the

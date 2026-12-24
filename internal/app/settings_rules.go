@@ -18,7 +18,7 @@ type rulesState struct {
 	rulesStatus        string
 	rulesTask          bgTask
 	rulesAuto          bool
-	rulesRev           *ui.Signal[uint64]
+	rulesRev           ui.Signal[uint64]
 	rulesProjectID     string
 	rulesEditing       bool
 	rulesDraft         string
@@ -48,12 +48,7 @@ func (s *rulesState) reset() {
 	s.rulesNotice = ""
 }
 
-func (a *App) rulesRevSignal() *ui.Signal[uint64] {
-	if a.rulesRev == nil {
-		a.rulesRev = ui.NewSignal[uint64](0)
-	}
-	return a.rulesRev
-}
+func (a *App) rulesRevSignal() *ui.Signal[uint64] { return &a.rulesRev }
 
 func (a *App) invalidateRules() {
 	sig := a.rulesRevSignal()

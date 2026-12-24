@@ -15,15 +15,15 @@ import (
 // TestSetupPreview writes the wizard's steps for design review. It is skipped
 // unless FRTHINK_PREVIEW is set, so a normal run never touches the tree.
 func TestWizardOpensTheFolderPicker(t *testing.T) {
-	in := newTestWizard(newFakeHost())
-	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
+	wizard := newWizard(newRecordingHost())
+	tt := ui.NewTester(wizard.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	assertReactiveClean(t, tt)
 	if err := tt.Click("浏览…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !in.pickerOpen {
+	if !wizard.pickerOpen {
 		fatalTexts(t, tt, "the folder picker did not open")
 	}
 	if !tt.HasText("选择安装位置") {
@@ -33,7 +33,7 @@ func TestWizardOpensTheFolderPicker(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if in.pickerOpen {
+	if wizard.pickerOpen {
 		fatalTexts(t, tt, "cancel left the picker open")
 	}
 }
@@ -47,12 +47,12 @@ func TestSetupPreview(t *testing.T) {
 	if os.Getenv("FRTHINK_PREVIEW") == "" {
 		t.Skip("set FRTHINK_PREVIEW=1 to write the setup previews")
 	}
-	host := newFakeHost()
-	in := newTestWizard(host)
+	host := newRecordingHost()
+	wizard := newWizard(host)
 	if icon, err := ui.DecodeImage(assets.IconPNG); err == nil {
-		in.Icon = icon
+		wizard.Icon = icon
 	}
-	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
+	tt := ui.NewTester(wizard.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	assertReactiveClean(t, tt)
 	tt.Advance(400 * time.Millisecond)
@@ -62,18 +62,18 @@ func TestSetupPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One frame shows the wizard's own progress before the fake host finishes.
-	in.Status = StatusRunning
-	in.Progress = 0.35
-	in.Phase = 1
-	in.bump()
+	wizard.Status = StatusRunning
+	wizard.Progress = 0.35
+	wizard.Phase = 1
+	wizard.bump()
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-running.png")
 
-	in.Status = StatusDone
-	in.Progress = 1
-	in.Phase = 4
-	in.bump()
+	wizard.Status = StatusDone
+	wizard.Progress = 1
+	wizard.Phase = 4
+	wizard.bump()
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	writeSetupPreview(t, tt, "setup-done.png")

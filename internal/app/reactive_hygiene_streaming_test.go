@@ -19,15 +19,7 @@ func TestStreamingReplyUpdatesWithoutMainContentRemake(t *testing.T) {
 	settlePage(tt)
 
 	mainContent := map[string]bool{}
-	from := len(tt.Remakes())
-	a.Invalidate()
-	tt.Frame()
-	for _, r := range remakesSince(tt, from) {
-		mainContent[r.At] = true
-	}
-	if len(mainContent) == 0 {
-		t.Fatal("invalidation did not remake main content")
-	}
+	recordRemakeSites(t, tt, mainContent, "page invalidation", a.Invalidate)
 	settlePage(tt)
 	assertReactiveClean(t, tt)
 
@@ -45,15 +37,11 @@ func TestStreamingReplyUpdatesWithoutMainContentRemake(t *testing.T) {
 	}
 	assertReactiveClean(t, tt)
 
-	from = len(tt.Remakes())
+	from := len(tt.Remakes())
 	s.appendContent(reply.ID, "第二句。")
 	s.bumpStreamRev(a)
 	tt.Frame()
-	for _, r := range remakesSince(tt, from) {
-		if mainContent[r.At] {
-			t.Fatalf("streaming revision remade main content at %s", r.At)
-		}
-	}
+	assertNoProtectedRemakes(t, remakesSince(tt, from), mainContent, "streaming revision")
 	if !tt.HasText("第一句。第二句。") {
 		t.Fatalf("streaming reply did not update: %q", tt.Texts())
 	}
@@ -61,28 +49,12 @@ func TestStreamingReplyUpdatesWithoutMainContentRemake(t *testing.T) {
 }
 
 func TestPopoversDoNotRebuildMainContent(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	t.Cleanup(tt.Close)
-	newBook(t, tt)
+	a, tt := newBookTester(t, 1280, 820)
 	settlePage(tt)
 
 	protected := map[string]bool{}
-	recordProtected := func(name string, trigger func()) {
-		t.Helper()
-		from := len(tt.Remakes())
-		trigger()
-		tt.Frame()
-		remakes := remakesSince(tt, from)
-		if len(remakes) == 0 {
-			t.Fatalf("%s invalidation remade no regions", name)
-		}
-		for _, r := range remakes {
-			protected[r.At] = true
-		}
-	}
-	recordProtected("sidebar", a.invalidateSidebar)
-	recordProtected("main content", a.Invalidate)
+	recordRemakeSites(t, tt, protected, "sidebar invalidation", a.invalidateSidebar)
+	recordRemakeSites(t, tt, protected, "main-content invalidation", a.Invalidate)
 	assertReactiveClean(t, tt)
 
 	click := func(label string) func() {
@@ -103,11 +75,7 @@ func TestPopoversDoNotRebuildMainContent(t *testing.T) {
 		if !tt.HasText(content) {
 			t.Fatalf("%s did not show %q: %q", name, content, tt.Texts())
 		}
-		for _, r := range remakesSince(tt, from) {
-			if protected[r.At] {
-				t.Fatalf("opening %s remade shell/main content at %s", name, r.At)
-			}
-		}
+		assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "opening "+name)
 		assertReactiveClean(t, tt)
 
 		from = len(tt.Remakes())
@@ -116,11 +84,7 @@ func TestPopoversDoNotRebuildMainContent(t *testing.T) {
 		if tt.HasText(content) {
 			t.Fatalf("%s stayed open after closing: %q", name, tt.Texts())
 		}
-		for _, r := range remakesSince(tt, from) {
-			if protected[r.At] {
-				t.Fatalf("closing %s remade shell/main content at %s", name, r.At)
-			}
-		}
+		assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing "+name)
 		assertReactiveClean(t, tt)
 	}
 
@@ -138,8 +102,8 @@ func TestPopoversDoNotRebuildMainContent(t *testing.T) {
 
 	a.pushPage("/read/" + s.Project.ID)
 	settlePage(tt)
-	recordProtected("sidebar", a.invalidateSidebar)
-	recordProtected("main content", a.Invalidate)
+	recordRemakeSites(t, tt, protected, "sidebar invalidation", a.invalidateSidebar)
+	recordRemakeSites(t, tt, protected, "main-content invalidation", a.Invalidate)
 	assertReactiveClean(t, tt)
 
 	check("reader display", "阅读显示", "护眼深色纸张", click("阅读显示"))
@@ -156,8 +120,7 @@ func TestProviderActionsUpdateWithoutRemakingSettingsShell(t *testing.T) {
 	a.settingsProvider = 0
 	a.router.Replace("/settings")
 
-	tt := ui.NewTester(a.View, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt := newAppTester(t, a, 1280, 820)
 	settlePage(tt)
 
 	countText := func(want string) int {
@@ -250,26 +213,12 @@ func TestOverflowMenuDoesNotRebuildShell(t *testing.T) {
 	}
 	a.router.Replace("/write/" + s.Project.ID)
 
-	tt := ui.NewTester(a.View, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt := newAppTester(t, a, 1280, 820)
 	tt.Frame()
 
 	protected := map[string]bool{}
-	recordProtected := func(name string, trigger func()) {
-		t.Helper()
-		from := len(tt.Remakes())
-		trigger()
-		tt.Frame()
-		remakes := remakesSince(tt, from)
-		if len(remakes) == 0 {
-			t.Fatalf("%s invalidation remade no regions", name)
-		}
-		for _, r := range remakes {
-			protected[r.At] = true
-		}
-	}
-	recordProtected("sidebar", a.invalidateSidebar)
-	recordProtected("main content", a.Invalidate)
+	recordRemakeSites(t, tt, protected, "sidebar invalidation", a.invalidateSidebar)
+	recordRemakeSites(t, tt, protected, "main-content invalidation", a.Invalidate)
 	assertReactiveClean(t, tt)
 
 	hoverText(t, tt, "雨停了，铁皮屋顶开始反光。")
@@ -286,11 +235,7 @@ func TestOverflowMenuDoesNotRebuildShell(t *testing.T) {
 	if got := a.overflowMenuKey.Peek(); got != replyKey {
 		t.Fatalf("overflowMenuKey = %q, want %q", got, replyKey)
 	}
-	for _, r := range remakesSince(tt, from) {
-		if protected[r.At] {
-			t.Fatalf("opening the overflow menu remade shell/main content at %s", r.At)
-		}
-	}
+	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "opening the overflow menu")
 	assertReactiveClean(t, tt)
 
 	from = len(tt.Remakes())
@@ -302,11 +247,7 @@ func TestOverflowMenuDoesNotRebuildShell(t *testing.T) {
 	if got := a.overflowMenuKey.Peek(); got != "" {
 		t.Fatalf("overflowMenuKey = %q after closing, want empty", got)
 	}
-	for _, r := range remakesSince(tt, from) {
-		if protected[r.At] {
-			t.Fatalf("closing the overflow menu remade shell/main content at %s", r.At)
-		}
-	}
+	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing the overflow menu")
 	assertReactiveClean(t, tt)
 }
 
@@ -322,15 +263,10 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 	}
 	a.router.Replace("/write/" + s.Project.ID)
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	settlePage(tt)
-	if builds != 1 {
-		t.Fatalf("initial mount built the view %d times", builds)
+	if builds() != 1 {
+		t.Fatalf("initial mount built the view %d times", builds())
 	}
 	countMarker := func() int {
 		n := 0
@@ -353,9 +289,7 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 	if !a.chatReplyOpen[reply.ID] || !tt.HasText("收起回复") || countMarker() < 2 {
 		t.Fatalf("expanded reply = map %v, texts %q", a.chatReplyOpen, tt.Texts())
 	}
-	if a.rev.Peek() != revBefore || builds != 1 {
-		t.Fatalf("expanding a reply rebuilt the page (rev %d -> %d, builds %d)", revBefore, a.rev.Peek(), builds)
-	}
+	assertNoPageRebuild(t, a, builds, revBefore, 1, "expanding a reply")
 	if err := tt.Click("收起回复"); err != nil {
 		t.Fatalf("click 收起回复: %v", err)
 	}
@@ -363,9 +297,7 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 	if a.chatReplyOpen[reply.ID] || !tt.HasText("展开回复") || countMarker() != 1 {
 		t.Fatalf("recollapsed reply = map %v, texts %q", a.chatReplyOpen, tt.Texts())
 	}
-	if a.rev.Peek() != revBefore || builds != 1 {
-		t.Fatalf("collapsing a reply rebuilt the page (rev %d -> %d, builds %d)", revBefore, a.rev.Peek(), builds)
-	}
+	assertNoPageRebuild(t, a, builds, revBefore, 1, "collapsing a reply")
 
 	if tt.HasText("先确认这一段的节奏。") {
 		t.Fatalf("reasoning shows while collapsed: %q", tt.Texts())
@@ -377,9 +309,7 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 	if !a.chatThinkingOpen[reply.ID] || !tt.HasText("先确认这一段的节奏。") {
 		t.Fatalf("opened thinking = map %v, texts %q", a.chatThinkingOpen, tt.Texts())
 	}
-	if a.rev.Peek() != revBefore || builds != 1 {
-		t.Fatalf("opening thinking rebuilt the page (rev %d -> %d, builds %d)", revBefore, a.rev.Peek(), builds)
-	}
+	assertNoPageRebuild(t, a, builds, revBefore, 1, "opening thinking")
 	if err := tt.Click("思考过程"); err != nil {
 		t.Fatalf("click 思考过程 to close: %v", err)
 	}
@@ -387,9 +317,7 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 	if a.chatThinkingOpen[reply.ID] || tt.HasText("先确认这一段的节奏。") {
 		t.Fatalf("closed thinking = map %v, texts %q", a.chatThinkingOpen, tt.Texts())
 	}
-	if a.rev.Peek() != revBefore || builds != 1 {
-		t.Fatalf("closing thinking rebuilt the page (rev %d -> %d, builds %d)", revBefore, a.rev.Peek(), builds)
-	}
+	assertNoPageRebuild(t, a, builds, revBefore, 1, "closing thinking")
 	assertReactiveClean(t, tt)
 }
 

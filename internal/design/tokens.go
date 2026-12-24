@@ -1,8 +1,7 @@
 // Package design holds the product's design tokens: the semantic palette, the
 // spacing and radius scales, the elevation ladder and the type scale. It has no
-// dependency on the application package, so the installer, the app and any
-// future window (an update prompt, a crash reporter) draw from one source and
-// cannot drift apart.
+// dependency on the application package, so the installer and app draw from one
+// source and cannot drift apart.
 //
 // The package exposes values only. It does not style widgets: each surface
 // decides which token to use, and the rules for that live in docs/DESIGN.md.
@@ -48,10 +47,9 @@ const (
 	ControlHeightRow     float32 = 44
 )
 
-// Type scale. Every step has one line height, chosen inside 1.4 to 1.6 for
-// running text; only display sizes above 20 pt tighten below 1.4. Six sizes
-// cover the whole product: 12, 13, 14, 16, 20 and 28. Two names may share a
-// size where a caption and a compact label are the same step.
+// Type scale. Running text uses 1.4 to 1.6 leading; display and compact steps
+// tighten it. Six sizes cover the product: 12, 13, 14, 16, 20 and 28. Two names
+// may share a size where a caption and a compact label are the same step.
 const (
 	TypeTitleSize float32 = 28
 	TypeTitleLine float32 = 1.15
@@ -73,10 +71,9 @@ const (
 	TypeCaptionLine  float32 = 1.4
 	TypeMicroSize    float32 = 12
 	TypeTightLine    float32 = 1.0
-	// TextOpticalRise is how far a line of caption type sits below the center
-	// of the box the text system gives it, measured in the running app at 12 pt.
-	// A row that puts an icon beside a word lifts the word by this much, through
-	// bottom padding of twice the rise, so both read on one line.
+	// TextOpticalRise is how far 12 pt caption text sits below its box center.
+	// Icon rows lift the word by this amount through bottom padding of twice the
+	// rise, so icon and label read on one line.
 	TextOpticalRise float32 = 1
 )
 
@@ -94,7 +91,7 @@ type Palette struct {
 	Sheet s.Color
 	// Field is the well of an input or a stepper, a step darker than the page.
 	Field s.Color
-	// Hover and Pressed are the neutral state fills for any interactive row.
+	// Hover, Pressed and Selected are neutral state fills for interactive rows.
 	Hover    s.Color
 	Pressed  s.Color
 	Selected s.Color
@@ -106,9 +103,9 @@ type Palette struct {
 	RuleFaint  s.Color
 	RuleSubtle s.Color
 	RuleMid    s.Color
-	// Edge is the 1 px rim of a raised surface: a step darker than the shadow
-	// and a step lighter than RuleStrong, so a card keeps a crisp outline under a
-	// soft shadow instead of dissolving into a blurry halo.
+	// Edge is the 1 DIP rim of a raised surface: darker than the shadow and
+	// lighter than RuleStrong, so a card keeps a crisp outline under a soft
+	// shadow.
 	Edge s.Color
 
 	// Ink is primary text, InkMuted secondary text, InkTertiary timestamps and
@@ -127,8 +124,8 @@ type Palette struct {
 	DangerBorder       s.Color
 	DangerHover        s.Color
 
-	// Accent is the single signal color: selection, focus, the primary action
-	// and the one rule that marks the margin.
+	// Accent is the single signal color: selection, focus, primary actions and
+	// active indicators.
 	Accent        s.Color
 	AccentHover   s.Color
 	AccentPressed s.Color
@@ -157,8 +154,8 @@ type Palette struct {
 	ShadowFaint   s.Color
 	ShadowRaised  s.Color
 	ShadowOverlay s.Color
-	// ShadowControl lifts a small control off its track, which reads as a shadow of its
-	// own rather than as a raised sheet.
+	// ShadowControl gives a small control its own lift instead of reading as a
+	// raised sheet.
 	ShadowControl s.Color
 	Scrim         s.Color
 }

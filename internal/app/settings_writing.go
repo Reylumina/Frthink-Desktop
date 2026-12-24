@@ -38,7 +38,6 @@ func (a *App) settingsWritingBody() {
 // settingsPromptPage is the unified 提示词集成 manager aggregating
 // global preset, skills, AI flavor rules, corpus, long-term rules and prompt review.
 func (a *App) settingsPromptPage() {
-	c := ui.Current()
 	settingsScroll(func() {
 		moduleCard(moduleHead{Title: "提示词集成"}, func() {
 			presetState := "未填写"
@@ -67,14 +66,14 @@ func (a *App) settingsPromptPage() {
 			if a.session == nil {
 				ui.Text("打开书项目后查看最近一次请求提示词。").Style(
 					style.FontSize(TypeSmallSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					kit.TextMuted(),
 				)
 				return
 			}
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
 				ui.Text("当前书："+a.session.Project.Title).Style(
 					style.FontSize(TypeSmallSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+					kit.TextInk(),
 					style.Grow(1),
 				)
 				secondaryButton("打开提示词回看").OnClick(func() {
@@ -110,7 +109,6 @@ func (a *App) settingsWritingOverview() {
 
 // conversationSummaryCard configures automatic conversation summarization.
 func (a *App) conversationSummaryCard() {
-	c := ui.Current()
 	moduleCard(moduleHead{Title: "对话总结", Hint: "上下文接近上限时，把最近的写作要求并入长期规则。"}, func() {
 		settingSwitch(&a.settings.AutoConversationSummary, "自动总结", func() {
 			a.scheduleSettingsSave()
@@ -141,11 +139,11 @@ func (a *App) conversationSummaryCard() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 				ui.Text("触发阈值").Style(
 					style.FontSize(TypeUISize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+					kit.TextInk(),
 				)
 				ui.Text("达到输入预算比例时自动归纳。").Style(
 					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					kit.TextMuted(),
 					style.MaxLines(1),
 				)
 			})
@@ -200,7 +198,6 @@ func (a *App) settingsWorldBuildPage() {
 
 // drillRow is a navigation row with a title, trailing detail, and chevron.
 func (a *App) drillRow(title, detail, path string) {
-	c := ui.Current()
 	row := clickableBase().Label(title).Style(
 		style.Width(style.Fill),
 		style.Height(ControlHeightRow),
@@ -211,27 +208,25 @@ func (a *App) drillRow(title, detail, path string) {
 		style.Radius(RadiusTight),
 		style.Pressed(style.Scale(0.985)),
 		motionPress,
-		deskStyle(c, func(p palette) style.Attr {
-			return style.Hover(style.Background(p.Hover))
-		}),
+		kit.HoverBg(),
 	)
 	row.Children(func() {
 		ui.Text(title).Style(
 			style.FontSize(TypeUISize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			kit.TextInk(),
 			style.Grow(1),
 		)
 		if detail != "" {
 			ui.Text(detail).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 				style.FontFeatures("tnum"),
 			)
 		}
 		ui.Icon(iconChevronRight).Style(
 			style.Width(14),
 			style.Height(14),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			kit.TextTertiary(),
 		)
 	})
 	row.OnClick(func() {
@@ -278,12 +273,7 @@ func (a *App) settingsCorpusPage() {
 	})
 }
 
-func (a *App) chatShortcutsRevSignal() *ui.Signal[uint64] {
-	if a.chatShortcutsRev == nil {
-		a.chatShortcutsRev = ui.NewSignal[uint64](0)
-	}
-	return a.chatShortcutsRev
-}
+func (a *App) chatShortcutsRevSignal() *ui.Signal[uint64] { return &a.chatShortcutsRev }
 
 func (a *App) invalidateChatShortcuts() {
 	sig := a.chatShortcutsRevSignal()
@@ -291,7 +281,6 @@ func (a *App) invalidateChatShortcuts() {
 }
 
 func (a *App) chatShortcutsCard() {
-	c := ui.Current()
 	moduleCard(moduleHead{Title: "聊天快捷指令", Hint: "在创作输入框上方一键填入常用写作指令。"}, func() {
 		ui.Dynamic(func() {
 			a.chatShortcutsRevSignal().Get()
@@ -325,7 +314,7 @@ func (a *App) chatShortcutsCard() {
 					})
 					ui.Text(preview(sc.Text, 36)).Style(
 						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						kit.TextMuted(),
 						style.MaxLines(1),
 						style.Grow(1),
 					)
@@ -344,7 +333,6 @@ func (a *App) chatShortcutsCard() {
 // title already names the page, so this row only carries the way back and the
 // page's own action.
 func (a *App) settingsSubHeader(action string, run func()) {
-	c := ui.Current()
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Height(ControlHeightRow),
@@ -359,20 +347,18 @@ func (a *App) settingsSubHeader(action string, run func()) {
 			style.Background(style.Transparent),
 			style.BorderWidth(0),
 			style.BorderColor(style.Transparent),
-			deskStyle(c, func(p palette) style.Attr {
-				return style.Hover(style.Background(p.Hover))
-			}),
+			kit.HoverBg(),
 			motionHover,
 		)
 		back.Children(func() {
 			ui.Icon(iconArrow).Style(
 				style.Width(14),
 				style.Height(14),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 			)
 			ui.Text("提示词与资料").Style(
 				style.FontSize(TypeSmallSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 			)
 		})
 		back.OnClick(func() {

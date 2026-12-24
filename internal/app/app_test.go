@@ -49,9 +49,25 @@ func newTestApp(t *testing.T) *App {
 	return a
 }
 
+func newAppTester(t *testing.T, a *App, width, height float32) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTester(a.View, width, height)
+	t.Cleanup(tt.Close)
+	return tt
+}
+
+func newBookTester(t *testing.T, width, height float32) (*App, *ui.Tester) {
+	t.Helper()
+	a := newTestApp(t)
+	tt := newAppTester(t, a, width, height)
+	newBook(t, tt)
+	tt.Frame()
+	return a, tt
+}
+
 func TestShelfAndWriterBuild(t *testing.T) {
 	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
+	tt := newAppTester(t, a, 1280, 820)
 	if !tt.HasText(version.AppName) || !tt.HasText("书架") {
 		t.Fatalf("shelf texts = %q", tt.Texts())
 	}
@@ -70,7 +86,7 @@ func TestShelfAndWriterBuild(t *testing.T) {
 
 func TestToastAppears(t *testing.T) {
 	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
+	tt := newAppTester(t, a, 1280, 820)
 	tt.Frame()
 	a.Toast("已保存")
 	tt.Frame()
@@ -80,10 +96,7 @@ func TestToastAppears(t *testing.T) {
 }
 
 func TestBodyWindowSaveAndReopen(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	s := a.session
 	text := strings.Repeat("甲", store.BodyPageSize*2) + "旧尾部"
 	s.Editor.Set(text)
@@ -130,10 +143,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 }
 
 func TestBodyWindowBlocksSaveWhenPagesCorrupt(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	s := a.session
 	s.Editor.Set(strings.Repeat("甲", store.BodyPageSize*3))
 	s.SaveNow(a)
@@ -154,10 +164,7 @@ func TestBodyWindowBlocksSaveWhenPagesCorrupt(t *testing.T) {
 }
 
 func TestThinkingLevelSitsInComposer(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	if !tt.HasText("思考") || !tt.HasText("模型与思考") {
 		t.Fatalf("composer texts = %q", tt.Texts())
 	}
@@ -243,7 +250,7 @@ func TestModelPanelListsOnlyTheActiveProvider(t *testing.T) {
 		other.ID:  {"openrouter-only"},
 	}
 
-	tt := ui.NewTester(a.View, 1280, 820)
+	tt := newAppTester(t, a, 1280, 820)
 	newBook(t, tt)
 	tt.Frame()
 	if err := tt.Click("模型与思考"); err != nil {
@@ -260,7 +267,7 @@ func TestModelPanelListsOnlyTheActiveProvider(t *testing.T) {
 
 func TestStreamingHasOneSwitch(t *testing.T) {
 	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
+	tt := newAppTester(t, a, 1280, 820)
 	a.ShowSettings()
 	settlePage(tt)
 	provider := a.settings.ActiveProvider()
@@ -312,10 +319,7 @@ func TestBodyRangeIndex(t *testing.T) {
 }
 
 func TestBranchesPageListsRootAndBranch(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	original := a.session.Project
 	a.CreateBranch(original)
 	branch := a.Branches(original)[0]
@@ -351,10 +355,7 @@ func TestBranchesPageListsRootAndBranch(t *testing.T) {
 }
 
 func TestBookInfoUpdatesProjectAndSession(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	project := a.session.Project
 	a.beginBookInfo(project)
 	a.bookTitleDraft = "新书名"
@@ -378,10 +379,7 @@ func TestBookInfoUpdatesProjectAndSession(t *testing.T) {
 }
 
 func TestSidebarShowsPausedSave(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	a.session.BodyError = "正文页损坏"
 	a.invalidateSidebar()
 	tt.Frame()
@@ -391,10 +389,7 @@ func TestSidebarShowsPausedSave(t *testing.T) {
 }
 
 func TestShelfTrashActionRoutesFromWriter(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	if !openBookSwitcher(t, tt) {
 		t.Fatal("the wide writer lost its book switcher")
 	}
@@ -408,10 +403,7 @@ func TestShelfTrashActionRoutesFromWriter(t *testing.T) {
 }
 
 func TestBranchAndTrashLifecycle(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	a.session.Editor.Set("原书正文")
 	a.session.SaveNow(a)
 	original := a.session.Project
@@ -456,10 +448,7 @@ func TestBranchAndTrashLifecycle(t *testing.T) {
 }
 
 func TestChatVariantsAndDelete(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	user := models.NewChatMessage(models.RoleUser, "写一段")
 	assistant := models.NewChatMessage(models.RoleAssistant, "第一版")
 	assistant.AddVariant("第二版")
@@ -479,10 +468,7 @@ func TestChatVariantsAndDelete(t *testing.T) {
 }
 
 func TestPromptReviewBuilds(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	a.session.Payload.RequestSnapshots = []models.RequestSnapshot{{
 		ID: "snap-1", CreatedAt: models.Now(), ModelID: "test-model",
 		SourceIDs:            []string{"body:authoritative"},
@@ -498,7 +484,7 @@ func TestPromptReviewBuilds(t *testing.T) {
 
 func TestNarrowLayoutBuilds(t *testing.T) {
 	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 640, 430)
+	tt := newAppTester(t, a, 640, 430)
 	tt.Frame()
 	if !tt.HasText("书架") {
 		t.Fatalf("shelf texts = %q", tt.Texts())

@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -21,6 +22,34 @@ func IsMachineLocalSettingsKey(key string) bool {
 	return slices.Contains(machineLocalSettingsKeys, key)
 }
 
+func asMap(value any) (map[string]any, bool) {
+	item, ok := value.(map[string]any)
+	return item, ok
+}
+
+func asSlice(value any) ([]any, bool) {
+	items, ok := value.([]any)
+	return items, ok
+}
+
+func stringAt(m map[string]any, key string) (string, bool) {
+	value, ok := m[key].(string)
+	return value, ok
+}
+
+func boolAt(m map[string]any, key string) (bool, bool) {
+	value, ok := m[key].(bool)
+	return value, ok
+}
+
+func entryID(value any) (string, bool) {
+	entry, ok := asMap(value)
+	if !ok {
+		return "", false
+	}
+	return stringAt(entry, "id")
+}
+
 // An archive written by an older client carries field names this build no longer
 // uses: the Android output budget, a skill body called prompt, a worldbook list, a
 // flat provider block. These helpers fold those names into the current shape before
@@ -36,24 +65,22 @@ func normalizeOutputBudget(archived, local map[string]any) {
 
 // normalizeSkillEntries keeps both prompt and content spellings populated.
 func normalizeSkillEntries(archived map[string]any) {
-	items, ok := archived["skills"].([]any)
+	items, ok := asSlice(archived["skills"])
 	if !ok {
 		return
 	}
 	for _, item := range items {
-		skill, ok := item.(map[string]any)
+		skill, ok := asMap(item)
 		if !ok {
 			continue
 		}
-		if _, exists := skill["content"]; !exists {
-			if prompt, ok := skill["prompt"]; ok {
-				skill["content"] = prompt
-			}
+		content, hasContent := skill["content"]
+		prompt, hasPrompt := skill["prompt"]
+		if !hasContent && hasPrompt {
+			skill["content"] = prompt
 		}
-		if _, exists := skill["prompt"]; !exists {
-			if content, ok := skill["content"]; ok {
-				skill["prompt"] = content
-			}
+		if !hasPrompt && hasContent {
+			skill["prompt"] = content
 		}
 	}
 }
@@ -61,37 +88,35 @@ func normalizeSkillEntries(archived map[string]any) {
 // mergeFlatWorldbooks folds flat worldbook entries into universeEntries without
 // duplicating existing IDs.
 func mergeFlatWorldbooks(archived, local map[string]any) {
-	items, ok := archived["worldbooks"].([]any)
+	items, ok := asSlice(archived["worldbooks"])
 	if !ok {
 		return
 	}
-	entries, _ := local["universeEntries"].([]any)
-	seen := map[string]bool{}
+	entries, _ := asSlice(local["universeEntries"])
+	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
-		if item, ok := entry.(map[string]any); ok {
-			if id, ok := item["id"].(string); ok {
-				seen[id] = true
-			}
+		if id, ok := entryID(entry); ok {
+			seen[id] = true
 		}
 	}
 	for _, item := range items {
-		source, ok := item.(map[string]any)
+		source, ok := asMap(item)
 		if !ok {
 			continue
 		}
-		title, _ := source["title"].(string)
-		content, _ := source["content"].(string)
+		title, _ := stringAt(source, "title")
+		content, _ := stringAt(source, "content")
 		if strings.TrimSpace(title) == "" || strings.TrimSpace(content) == "" {
 			continue
 		}
-		id, _ := source["id"].(string)
+		id, _ := stringAt(source, "id")
 		if id == "" {
 			id = models.NewID()
 		}
 		if seen[id] {
 			continue
 		}
-		enabled, ok := source["enabled"].(bool)
+		enabled, ok := boolAt(source, "enabled")
 		if !ok {
 			enabled = true
 		}
@@ -104,54 +129,64 @@ func mergeFlatWorldbooks(archived, local map[string]any) {
 	local["universeEntries"] = entries
 }
 
+var ignoredArchiveKeys = []string{
+	"ownerID", "owner", "theme", "bodyFontSize", "readingFontSize",
+	"limitAnimationFrameRate", "hapticsEnabled", "outputBudgetTokens",
+	"worldbooks", "corpusLibrary", "activeProjectId",
+}
+
+var legacyArchiveAliases = map[string]string{
+	"requireApproval":       "requireAgentApproval",
+	"promptCacheHitTokens":  "globalPromptCacheHitTokens",
+	"promptCacheMissTokens": "globalPromptCacheMissTokens",
+	"cacheMetricsRequests":  "globalCacheMetricsRequests",
+}
+
+var nonEmptySliceKeys = []string{
+	"skills", "agents", "skillProfiles", "chatShortcuts", "providers",
+}
+
+// replaceArchivedSlice keeps the local list unless the archive carries entries.
+// Providers only land from a non-empty list; other list keys still pass through
+// unexpected scalar values.
+func replaceArchivedSlice(local map[string]any, key string, value any) {
+	items, ok := asSlice(value)
+	if key == "providers" && !ok {
+		return
+	}
+	if ok && len(items) == 0 {
+		return
+	}
+	local[key] = value
+}
+
 // MergeArchivedKeys copies the archive's settings onto the local map, key by key.
 // This is where a backup's data can or cannot win: local-only appearance settings
 // are kept, universe entries and skills are merged rather than replaced, and a
 // corpus library or provider list only lands when it carries something.
 func MergeArchivedKeys(archived, local map[string]any) {
 	for key, value := range archived {
-		if IsMachineLocalSettingsKey(key) {
+		if IsMachineLocalSettingsKey(key) || slices.Contains(ignoredArchiveKeys, key) {
 			continue
 		}
-		switch key {
-		case "ownerID", "owner", "theme", "bodyFontSize", "readingFontSize",
-			"limitAnimationFrameRate", "hapticsEnabled", "outputBudgetTokens",
-			"worldbooks", "corpusLibrary", "activeProjectId":
+		if target, ok := legacyArchiveAliases[key]; ok {
+			if _, exists := archived[target]; !exists {
+				local[target] = value
+			}
 			continue
-		case "requireApproval":
-			if _, hasDesktopKey := archived["requireAgentApproval"]; !hasDesktopKey {
-				local["requireAgentApproval"] = value
-			}
-		case "promptCacheHitTokens":
-			if _, ok := archived["globalPromptCacheHitTokens"]; !ok {
-				local["globalPromptCacheHitTokens"] = value
-			}
-		case "promptCacheMissTokens":
-			if _, ok := archived["globalPromptCacheMissTokens"]; !ok {
-				local["globalPromptCacheMissTokens"] = value
-			}
-		case "cacheMetricsRequests":
-			if _, ok := archived["globalCacheMetricsRequests"]; !ok {
-				local["globalCacheMetricsRequests"] = value
-			}
-		case "universeEntries":
+		}
+		switch {
+		case key == "universeEntries":
 			local[key] = mergeUniverseJSON(local[key], value)
-		case "skills", "agents", "skillProfiles", "chatShortcuts":
-			if items, ok := value.([]any); ok && len(items) == 0 {
+		case key == "corpusLibraries":
+			if items, ok := asSlice(value); ok && !corpusHasEntries(items) {
 				continue
 			}
 			local[key] = value
-		case "corpusLibraries":
-			if items, ok := value.([]any); ok && !corpusHasEntries(items) {
-				continue
-			}
-			local[key] = value
-		case "providers":
-			if items, ok := value.([]any); ok && len(items) > 0 {
-				local[key] = value
-			}
-		case "activeProviderID":
-			if id, ok := value.(string); ok && id != "" {
+		case slices.Contains(nonEmptySliceKeys, key):
+			replaceArchivedSlice(local, key, value)
+		case key == "activeProviderID":
+			if id, ok := stringAt(archived, key); ok && id != "" {
 				local[key] = id
 			}
 		default:
@@ -164,7 +199,7 @@ func MergeArchivedKeys(archived, local map[string]any) {
 // exists: the archive's choice first, the local one second, the first available
 // last, so a merge cannot leave the app with no model to call.
 func reconcileActiveProvider(local map[string]any, localProviderID string) {
-	id, ok := local["activeProviderID"].(string)
+	id, ok := stringAt(local, "activeProviderID")
 	if ok && containsProviderID(local["providers"], id) {
 		return
 	}
@@ -278,14 +313,6 @@ type backupCorpusNodeJSON struct {
 func (n backupCorpusNodeJSON) toLibraries() []models.CorpusLibrary {
 	var out []models.CorpusLibrary
 	if len(n.Entries) > 0 || (len(n.Collections) == 0 && (n.ID != "" || n.Name != "")) {
-		id := strings.TrimSpace(n.ID)
-		if id == "" {
-			id = "imported-corpus"
-		}
-		name := strings.TrimSpace(n.Name)
-		if name == "" {
-			name = "导入语料库"
-		}
 		entries := make([]models.CorpusEntry, 0, len(n.Entries))
 		for _, raw := range n.Entries {
 			source := raw.Source
@@ -302,8 +329,8 @@ func (n backupCorpusNodeJSON) toLibraries() []models.CorpusLibrary {
 			})
 		}
 		out = append(out, models.CorpusLibrary{
-			ID:              id,
-			Name:            name,
+			ID:              cmp.Or(strings.TrimSpace(n.ID), "imported-corpus"),
+			Name:            cmp.Or(strings.TrimSpace(n.Name), "导入语料库"),
 			Entries:         entries,
 			Enabled:         n.Enabled,
 			Rules:           n.Rules,
@@ -446,26 +473,22 @@ func MergeBackupCorpus(dst *models.AppSettings, raw json.RawMessage) (bool, erro
 }
 
 func mergeUniverseJSON(localValue, archivedValue any) any {
-	local, _ := localValue.([]any)
-	archived, _ := archivedValue.([]any)
-	seen := map[string]bool{}
+	local, _ := asSlice(localValue)
+	archived, _ := asSlice(archivedValue)
 	out := make([]any, 0, len(local)+len(archived))
+	seen := make(map[string]bool, len(local))
 	for _, item := range local {
 		out = append(out, item)
-		if entry, ok := item.(map[string]any); ok {
-			if id, ok := entry["id"].(string); ok {
-				seen[id] = true
-			}
+		if id, ok := entryID(item); ok {
+			seen[id] = true
 		}
 	}
 	for _, item := range archived {
-		if entry, ok := item.(map[string]any); ok {
-			if id, ok := entry["id"].(string); ok && id != "" && seen[id] {
+		if id, ok := entryID(item); ok && id != "" {
+			if seen[id] {
 				continue
 			}
-			if id, ok := entry["id"].(string); ok && id != "" {
-				seen[id] = true
-			}
+			seen[id] = true
 		}
 		out = append(out, item)
 	}
@@ -474,34 +497,40 @@ func mergeUniverseJSON(localValue, archivedValue any) any {
 
 func corpusHasEntries(items []any) bool {
 	for _, item := range items {
-		if library, ok := item.(map[string]any); ok {
-			if entries, ok := library["entries"].([]any); ok && len(entries) > 0 {
-				return true
-			}
+		library, ok := asMap(item)
+		if !ok {
+			continue
+		}
+		if entries, ok := asSlice(library["entries"]); ok && len(entries) > 0 {
+			return true
 		}
 	}
 	return false
 }
 
 func containsProviderID(value any, id string) bool {
-	items, _ := value.([]any)
+	items, _ := asSlice(value)
 	for _, item := range items {
-		if provider, ok := item.(map[string]any); ok {
-			if provider["id"] == id {
-				return true
-			}
+		provider, ok := asMap(item)
+		if !ok {
+			continue
+		}
+		if providerID, ok := stringAt(provider, "id"); ok && providerID == id {
+			return true
 		}
 	}
 	return false
 }
 
 func firstProviderID(value any) string {
-	items, _ := value.([]any)
+	items, _ := asSlice(value)
 	for _, item := range items {
-		if provider, ok := item.(map[string]any); ok {
-			if id, ok := provider["id"].(string); ok {
-				return id
-			}
+		provider, ok := asMap(item)
+		if !ok {
+			continue
+		}
+		if id, ok := stringAt(provider, "id"); ok {
+			return id
 		}
 	}
 	return ""
@@ -510,11 +539,11 @@ func firstProviderID(value any) string {
 // mergeFlatProviderFields applies flat baseUrl/model/temperature fields onto
 // the active provider when those fields are missing.
 func mergeFlatProviderFields(local, archived map[string]any) {
-	providers, _ := local["providers"].([]any)
-	baseURL, _ := archived["baseUrl"].(string)
-	primaryModel, _ := archived["primaryModel"].(string)
+	providers, _ := asSlice(local["providers"])
+	baseURL, _ := stringAt(archived, "baseUrl")
+	primaryModel, _ := stringAt(archived, "primaryModel")
 	if primaryModel == "" {
-		primaryModel, _ = archived["writingModel"].(string)
+		primaryModel, _ = stringAt(archived, "writingModel")
 	}
 	if len(providers) == 0 {
 		if strings.TrimSpace(baseURL) == "" && strings.TrimSpace(primaryModel) == "" {
@@ -529,10 +558,13 @@ func mergeFlatProviderFields(local, archived map[string]any) {
 		local["providers"] = providers
 		local["activeProviderID"] = id
 	}
-	activeID, _ := local["activeProviderID"].(string)
-	for i, item := range providers {
-		provider, ok := item.(map[string]any)
-		if !ok || provider["id"] != activeID {
+	activeID, _ := stringAt(local, "activeProviderID")
+	for _, item := range providers {
+		provider, ok := asMap(item)
+		if !ok {
+			continue
+		}
+		if id, ok := stringAt(provider, "id"); !ok || id != activeID {
 			continue
 		}
 		if baseURL != "" && emptyString(provider["baseURL"]) {
@@ -547,12 +579,11 @@ func mergeFlatProviderFields(local, archived map[string]any) {
 		if value, ok := archived["maxTokens"].(float64); ok && missingOrZero(provider["maxTokens"]) {
 			provider["maxTokens"] = int(value)
 		}
-		if value, ok := archived["useStream"].(bool); ok {
+		if value, ok := boolAt(archived, "useStream"); ok {
 			if _, exists := provider["stream"]; !exists {
 				provider["stream"] = value
 			}
 		}
-		providers[i] = provider
 	}
 	local["providers"] = providers
 }

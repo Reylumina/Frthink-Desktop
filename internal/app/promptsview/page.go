@@ -31,7 +31,6 @@ type Props struct {
 
 // Render draws the prompt review page.
 func Render(p Props) {
-	c := ui.Current()
 	snapshots := p.Snapshots
 	selected := p.Selected
 	if selected == nil {
@@ -51,26 +50,23 @@ func Render(p Props) {
 	}
 
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
-		// The masthead sits on the paper and in the content band, like every other desk
-		// page; the old full-width white band made this the only page whose header had a
-		// different material from its body.
-		ui.Column().Style(style.Width(style.Fill)).Children(func() {
-			ui.Column().Style(
-				style.Width(p.ContentWidth),
-				style.AlignSelf(style.Center),
-				style.Padding(design.Space6, 0, design.Space4, 0),
-			).Children(func() {
-				masthead(p.UIFont, "提示词回看", fmt.Sprintf("%d 次请求", len(snapshots)), func() {
-					back := kit.SecondaryButton("返回创作")
-					if p.OnBack != nil {
-						back.OnClick(p.OnBack)
-					}
-				})
+		// The masthead shares the paper surface and content band with the body
+		// instead of sitting in a separate full-width header strip.
+		ui.Column().Style(
+			style.Width(p.ContentWidth),
+			style.AlignSelf(style.Center),
+			style.Padding(design.Space6, 0, design.Space4, 0),
+		).Children(func() {
+			masthead(p.UIFont, "提示词回看", fmt.Sprintf("%d 次请求", len(snapshots)), func() {
+				back := kit.SecondaryButton("返回创作")
+				if p.OnBack != nil {
+					back.OnClick(p.OnBack)
+				}
 			})
 		})
 		kit.HairlineRule()
 		if len(snapshots) == 0 {
-			emptyState(c)
+			kit.EmptyState(kit.IconBook, "还没有请求记录", "发送对话后保存完整提示词。", "", nil)
 			return
 		}
 		band := ui.Column().Style(
@@ -92,41 +88,6 @@ func Render(p Props) {
 				detail(false)
 			})
 		})
-	})
-}
-
-func emptyState(c *ui.Context) {
-	ui.Column().Style(
-		style.Grow(1),
-		style.Align(style.Center),
-		style.Justify(style.Center),
-		style.Gap(design.Space3),
-	).Children(func() {
-		ui.Box().Style(
-			style.Width(48),
-			style.Height(48),
-			style.Radius(design.RadiusPill),
-			style.Align(style.Center),
-			style.Justify(style.Center),
-			kit.DeskStyle(c, func(p design.Palette) style.Attr {
-				return style.Of(
-					style.Background(p.Sheet),
-					style.BorderWidth(1),
-					style.BorderColor(p.Rule),
-				)
-			}),
-		).Children(func() {
-			ui.Icon(kit.IconBook).Style(
-				style.Width(20),
-				style.Height(20),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Accent })),
-			)
-		})
-		ui.Text("还没有请求记录").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600))
-		ui.Text("发送对话后保存完整提示词。").Style(
-			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-			style.FontSize(design.TypeCaptionSize),
-		)
 	})
 }
 
@@ -256,12 +217,7 @@ func promptDetail(p Props, snap models.RequestSnapshot, narrow bool) {
 		// the band and stops at a readable measure.
 		width -= 280 + design.Space4
 	}
-	if width < 260 {
-		width = 260
-	}
-	if width > 820 {
-		width = 820
-	}
+	width = min(max(width, 260), 820)
 	ui.Column().Style(
 		style.Width(width),
 		style.Grow(1),
@@ -395,8 +351,6 @@ type libraryEntry struct {
 	Label        string
 	Title        string
 	Detail       string
-	Warning      bool
-	Selected     bool
 	SelectedFunc func() bool
 }
 
@@ -404,9 +358,9 @@ type libraryEntry struct {
 // neutral fill instead of an accent edge, so the accent stays with actions.
 func libraryRow(entry libraryEntry) ui.Element {
 	c := ui.Current()
-	selected := func() bool { return entry.Selected }
-	if entry.SelectedFunc != nil {
-		selected = entry.SelectedFunc
+	selected := entry.SelectedFunc
+	if selected == nil {
+		selected = func() bool { return false }
 	}
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
@@ -444,11 +398,7 @@ func libraryRow(entry libraryEntry) ui.Element {
 						style.MaxLines(1),
 						style.FontFeatures("tnum"),
 						kit.DeskStyle(c, func(p design.Palette) style.Attr {
-							color := p.InkMuted
-							if entry.Warning {
-								color = p.Warning
-							}
-							return style.TextColor(color)
+							return style.TextColor(p.InkMuted)
 						}),
 					)
 				}

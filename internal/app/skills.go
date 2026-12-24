@@ -10,7 +10,7 @@ import (
 )
 
 type skillsState struct {
-	skillsSelectedSig *ui.Signal[string]
+	skillsSelectedSig ui.Signal[string]
 }
 
 func (a *App) skillsWorkspace() {
@@ -38,25 +38,23 @@ func (a *App) skillsWorkspace() {
 
 func (a *App) ensureSkillSelection() {
 	selected := a.skillsSelectedSignal().Peek()
-	if selected == "" ||
-		(selected != skillsview.PresetID && selected != skillsview.FlavorID && a.selectedSkill() == nil) {
-		if len(a.settings.Skills) > 0 {
-			a.setSkillsSelected(a.settings.Skills[0].ID)
-		} else {
-			a.setSkillsSelected(skillsview.PresetID)
-		}
+	valid := selected == skillsview.PresetID || selected == skillsview.FlavorID || a.skillByID(selected) != nil
+	if valid {
+		return
 	}
+	next := skillsview.PresetID
+	if len(a.settings.Skills) > 0 {
+		next = a.settings.Skills[0].ID
+	}
+	a.setSkillsSelected(next)
 }
 
-func (a *App) skillsSelectedSignal() *ui.Signal[string] {
-	if a.skillsSelectedSig == nil {
-		a.skillsSelectedSig = ui.NewSignal("")
-	}
-	return a.skillsSelectedSig
-}
+func (a *App) skillsSelectedSignal() *ui.Signal[string] { return &a.skillsSelectedSig }
 
 func (a *App) setSkillsSelected(id string) {
-	writeSignal(a, a.skillsSelectedSignal(), id)
+	if a.skillsSelectedSig.Peek() != id {
+		writeSignal(a, &a.skillsSelectedSig, id)
+	}
 }
 
 func (a *App) newSkill() {
@@ -64,10 +62,6 @@ func (a *App) newSkill() {
 	a.settings.Skills = append(a.settings.Skills, skill)
 	a.setSkillsSelected(skill.ID)
 	a.Invalidate()
-}
-
-func (a *App) selectedSkill() *models.Skill {
-	return a.skillByID(a.skillsSelectedSignal().Peek())
 }
 
 func (a *App) skillByID(id string) *models.Skill {

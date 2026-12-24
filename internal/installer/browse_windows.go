@@ -13,16 +13,16 @@ var (
 	procSHBrowseForFolderW  = modShell32.NewProc("SHBrowseForFolderW")
 	procSHGetPathFromIDList = modShell32.NewProc("SHGetPathFromIDListW")
 
-	modOle32         = syscall.NewLazyDLL("ole32.dll")
-	procCoInitialize = modOle32.NewProc("CoInitializeEx")
-	procCoUninit     = modOle32.NewProc("CoUninitialize")
-	procCoTaskMemFre = modOle32.NewProc("CoTaskMemFree")
+	modOle32          = syscall.NewLazyDLL("ole32.dll")
+	procCoInitialize  = modOle32.NewProc("CoInitializeEx")
+	procCoUninit      = modOle32.NewProc("CoUninitialize")
+	procCoTaskMemFree = modOle32.NewProc("CoTaskMemFree")
 )
 
 const (
-	coinitAPartment    = 0x2
-	bifReturnOnlyFSDir = 0x0001
-	bifNewDialogStyle  = 0x0040
+	coinitApartmentThreaded = 0x2
+	bifReturnOnlyFSDirs     = 0x0001
+	bifNewDialogStyle       = 0x0040
 )
 
 type browseInfoW struct {
@@ -41,7 +41,7 @@ func pickFolderNative(title string) (path string, ok bool, fallback bool) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	hr, _, _ := procCoInitialize.Call(0, coinitAPartment)
+	hr, _, _ := procCoInitialize.Call(0, coinitApartmentThreaded)
 	if hr == 0 || hr == 1 {
 		defer func() { _, _, _ = procCoUninit.Call() }()
 	}
@@ -50,19 +50,19 @@ func pickFolderNative(title string) (path string, ok bool, fallback bool) {
 		return "", false, true
 	}
 	display := make([]uint16, 260)
-	bi := browseInfoW{
+	info := browseInfoW{
 		pszDisplayName: &display[0],
 		lpszTitle:      titlePtr,
-		ulFlags:        bifReturnOnlyFSDir | bifNewDialogStyle,
+		ulFlags:        bifReturnOnlyFSDirs | bifNewDialogStyle,
 	}
-	pidl, _, _ := procSHBrowseForFolderW.Call(uintptr(unsafe.Pointer(&bi)))
-	if pidl == 0 {
+	itemList, _, _ := procSHBrowseForFolderW.Call(uintptr(unsafe.Pointer(&info)))
+	if itemList == 0 {
 		return "", false, false
 	}
-	defer func() { _, _, _ = procCoTaskMemFre.Call(pidl) }()
+	defer func() { _, _, _ = procCoTaskMemFree.Call(itemList) }()
 
 	buf := make([]uint16, 32768)
-	ret, _, _ := procSHGetPathFromIDList.Call(pidl, uintptr(unsafe.Pointer(&buf[0])))
+	ret, _, _ := procSHGetPathFromIDList.Call(itemList, uintptr(unsafe.Pointer(&buf[0])))
 	if ret == 0 {
 		return "", false, true
 	}

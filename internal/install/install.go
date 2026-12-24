@@ -133,7 +133,7 @@ func Install(ctx context.Context, opt Options, host Host) <-chan Progress {
 			}
 		}
 
-		if err := validate(opt); err != nil {
+		if err := validateOptions(opt); err != nil {
 			fail(PhasePrepare, err)
 			return
 		}
@@ -183,8 +183,8 @@ func Install(ctx context.Context, opt Options, host Host) <-chan Progress {
 	return out
 }
 
-// validate rejects a run that cannot succeed before anything touches the disk.
-func validate(opt Options) error {
+// validateOptions rejects a run that cannot succeed before anything touches the disk.
+func validateOptions(opt Options) error {
 	switch {
 	case strings.TrimSpace(opt.TargetDir) == "":
 		return fmt.Errorf("没有选择安装位置")

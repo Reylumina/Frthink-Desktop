@@ -16,11 +16,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -29,31 +27,17 @@ import (
 )
 
 const (
-	githubRepo              = "Reylumina/Frthink-Desktop"
-	githubWebReleasesLatest = "https://github.com/" + githubRepo + "/releases/latest"
-	githubReleaseDownload   = "https://github.com/" + githubRepo + "/releases/download/"
-	setupAssetName          = "FrthinkSetup.exe"
-	updateProbeTimeout      = 6 * time.Second
-	updateDownloadTimeout   = 10 * time.Minute
-	updateHeaderTimeout     = 6 * time.Second
-	updateStallTimeout      = 12 * time.Second
-	updateProgressInterval  = time.Second / 10
-	updateMaxReleaseBytes   = 1 << 20
-	updateMaxSetupBytes     = 512 << 20
+	githubRepo      = "Reylumina/Frthink-Desktop"
+	releasePageURL  = "https://github.com/" + githubRepo + "/releases/latest"
+	downloadBaseURL = "https://github.com/" + githubRepo + "/releases/download/"
+	setupAssetName  = "FrthinkSetup.exe"
+	probeTimeout    = 6 * time.Second
+	maxReleaseBytes = 1 << 20
 )
 
-var githubAPIReleaseLatest = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
-
-var defaultGitHubMirrors = []string{
-	"https://ghfast.top/",
-	"https://gh-proxy.com/",
-	"https://ghproxy.net/",
-}
-
 var (
-	updateSlowGrace               = 5 * time.Second
-	updateMinBytesPerSec    int64 = 64 << 10
-	errUpdateChannelTooSlow       = errors.New("下载通道速度过慢")
+	releaseAPIURL  = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
+	errRateLimited = errors.New("GitHub API 触发频率限制 (HTTP 403)，请稍后重试或配置镜像/代理")
 )
 
 // ErrNoUpdatePublished reports that the release API has no published release.
@@ -76,7 +60,7 @@ type Backend interface {
 	Enabled() bool
 	SetMirror(mirror string)
 	Check(ctx context.Context) (*Candidate, error)
-	Relaunch()
+	Relaunch() error
 }
 
 type httpStatusError struct {
@@ -150,7 +134,7 @@ func (b *ReleaseBackend) Check(ctx context.Context) (*Candidate, error) {
 	}
 	assetURL, assetSize := release.setupAsset()
 	if assetURL == "" {
-		assetURL = githubReleaseDownload + strings.TrimSpace(release.TagName) + "/" + setupAssetName
+		assetURL = downloadBaseURL + strings.TrimSpace(release.TagName) + "/" + setupAssetName
 	}
 	candidate := &Candidate{Version: latest, Notes: release.Body}
 	candidate.Install = func(runCtx context.Context, progress Progress) error {
@@ -159,7 +143,8 @@ func (b *ReleaseBackend) Check(ctx context.Context) (*Candidate, error) {
 		if previous := b.takeSetupPath(); previous != "" {
 			_ = os.Remove(previous)
 		}
-		path, err := downloadSetupInstall(runCtx, b.client, b.currentMirror(), assetURL, assetSize, progress)
+		cleanupStaleSetupFiles(os.TempDir(), time.Now())
+		path, err := downloadSetup(runCtx, b.client, b.currentMirror(), assetURL, assetSize, progress)
 		if err != nil {
 			return err
 		}
@@ -171,19 +156,20 @@ func (b *ReleaseBackend) Check(ctx context.Context) (*Candidate, error) {
 
 // Relaunch starts the downloaded setup program silently and quits this app so
 // the installer can replace it.
-func (b *ReleaseBackend) Relaunch() {
+func (b *ReleaseBackend) Relaunch() error {
 	b.mu.RLock()
 	setupPath := b.setupPath
 	b.mu.RUnlock()
 	if setupPath == "" {
-		return
+		return errors.New("尚未下载更新安装程序，请重新下载")
 	}
 	cmd := exec.Command(setupPath, "/S", "--wait-pid="+strconv.Itoa(os.Getpid()))
 	cmd.Dir = filepath.Dir(setupPath)
 	if err := cmd.Start(); err != nil {
-		return
+		return fmt.Errorf("启动更新安装程序失败：%w", err)
 	}
 	mygo.App.Quit()
+	return nil
 }
 
 func newHTTPClient() *http.Client {
@@ -195,25 +181,25 @@ func newHTTPClient() *http.Client {
 		}).DialContext,
 		ForceAttemptHTTP2:     true,
 		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: updateHeaderTimeout,
+		ResponseHeaderTimeout: headerTimeout,
 		IdleConnTimeout:       30 * time.Second,
 	}
 	return &http.Client{Transport: transport}
 }
 
-type githubRelease struct {
-	TagName string               `json:"tag_name"`
-	Body    string               `json:"body"`
-	Assets  []githubReleaseAsset `json:"assets"`
+type releaseInfo struct {
+	TagName string         `json:"tag_name"`
+	Body    string         `json:"body"`
+	Assets  []releaseAsset `json:"assets"`
 }
 
-type githubReleaseAsset struct {
+type releaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Size               int64  `json:"size"`
 }
 
-func (r *githubRelease) setupAsset() (string, int64) {
+func (r *releaseInfo) setupAsset() (string, int64) {
 	for _, asset := range r.Assets {
 		if strings.EqualFold(asset.Name, setupAssetName) {
 			return asset.BrowserDownloadURL, asset.Size
@@ -222,7 +208,7 @@ func (r *githubRelease) setupAsset() (string, int64) {
 	return "", 0
 }
 
-func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string) (*githubRelease, error) {
+func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string) (*releaseInfo, error) {
 	// Run the GitHub API probe and the parallel tag redirect race together so
 	// a rate-limited or blocked API never delays fallback by a full timeout.
 	raceCtx, cancelRace := context.WithCancel(ctx)
@@ -245,15 +231,15 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string)
 	}
 	res := <-tagCh
 	if res.err == nil && res.tag != "" {
-		return &githubRelease{TagName: res.tag}, nil
+		return &releaseInfo{TagName: res.tag}, nil
 	}
 	return nil, apiErr
 }
 
-func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*githubRelease, error) {
-	attemptCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
+func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*releaseInfo, error) {
+	attemptCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, githubAPIReleaseLatest, nil)
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, releaseAPIURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -267,11 +253,14 @@ func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*githubRelea
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNoUpdatePublished
 	}
+	if resp.StatusCode == http.StatusForbidden {
+		return nil, errRateLimited
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &httpStatusError{code: resp.StatusCode}
 	}
-	var release githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, updateMaxReleaseBytes)).Decode(&release); err != nil {
+	var release releaseInfo
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReleaseBytes)).Decode(&release); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(release.TagName) == "" {
@@ -281,7 +270,7 @@ func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*githubRelea
 }
 
 func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror string) (string, error) {
-	candidates := orderedCandidates(mirror, githubWebReleasesLatest)
+	candidates := orderedMirrors(mirror, releasePageURL)
 	if len(candidates) == 0 {
 		return "", errors.New("没有可用的更新通道")
 	}
@@ -296,49 +285,27 @@ func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror stri
 		}
 	}
 
-	raceCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	type outcome struct {
-		tag string
-		err error
-	}
-	results := make(chan outcome, len(candidates))
-	var wg sync.WaitGroup
-	for _, item := range candidates {
-		wg.Go(func() {
-			tag, err := fetchReleaseTagOnce(raceCtx, client, item.url)
+	attempts := make([]func(context.Context) (string, error), len(candidates))
+	for i, item := range candidates {
+		attempts[i] = func(ctx context.Context) (string, error) {
+			tag, err := fetchReleaseTagOnce(ctx, client, item.url)
 			if err == nil && tag == "" {
-				err = errors.New("更新地址未返回版本信息")
+				return "", errors.New("更新地址未返回版本信息")
 			}
-			results <- outcome{tag: tag, err: err}
-		})
-	}
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	var lastErr error
-	for res := range results {
-		if res.err == nil && res.tag != "" {
-			cancel()
-			return res.tag, nil
-		}
-		if res.err != nil {
-			lastErr = res.err
+			return tag, err
 		}
 	}
-	if lastErr == nil {
-		lastErr = errors.New("没有可用的更新通道")
+	_, tag, release, err := raceFirst(ctx, attempts, nil)
+	if release != nil {
+		defer release()
 	}
-	return "", lastErr
+	return tag, err
 }
 
 func fetchReleaseTagOnce(ctx context.Context, client *http.Client, url string) (string, error) {
 	noRedirect := *client
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	attemptCtx, cancel := context.WithTimeout(ctx, updateProbeTimeout)
+	attemptCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, url, nil)
 	if err != nil {
@@ -398,312 +365,64 @@ func CompareVersions(a, b string) int {
 	return 0
 }
 
-type mirrorCandidate struct {
-	prefix string
-	url    string
-}
-
-func orderedCandidates(custom string, rawURL string) []mirrorCandidate {
-	prefixes := updateMirrorPrefixes(custom)
-	candidates := make([]mirrorCandidate, 0, len(prefixes)+1)
-	for _, prefix := range prefixes {
-		candidates = append(candidates, mirrorCandidate{
-			prefix: prefix,
-			url:    applyMirrorPrefix(prefix, rawURL),
-		})
-	}
-	// Keep direct GitHub last so mainland users do not block on a timed-out
-	// direct socket before trying mirrors.
-	candidates = append(candidates, mirrorCandidate{prefix: "", url: rawURL})
-	return candidates
-}
-
-func updateMirrorPrefixes(custom string) []string {
-	trimmed := strings.TrimSpace(custom)
-	out := make([]string, 0, len(defaultGitHubMirrors)+1)
-	if trimmed != "" {
-		out = append(out, trimmed)
-	}
-	for _, m := range defaultGitHubMirrors {
-		if m != trimmed {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-func applyMirrorPrefix(prefix, rawURL string) string {
-	if prefix == "" {
-		return rawURL
-	}
-	if strings.Contains(prefix, "{url}") {
-		return strings.ReplaceAll(prefix, "{url}", rawURL)
-	}
-	return strings.TrimRight(prefix, "/") + "/" + rawURL
-}
-
-func downloadSetupInstall(ctx context.Context, client *http.Client, mirror, rawURL string, knownSize int64, progress Progress) (string, error) {
-	if knownSize > updateMaxSetupBytes {
-		return "", fmt.Errorf("更新安装程序超过大小上限")
-	}
-	dlCtx, cancelDL := context.WithTimeout(ctx, updateDownloadTimeout)
-	defer cancelDL()
-
-	candidates := orderedCandidates(mirror, rawURL)
-	var lastErr error
-
-	// Honor an explicit custom mirror first; fall through to parallel racing if it fails.
-	if strings.TrimSpace(mirror) != "" && len(candidates) > 0 {
-		path, err := downloadSetupFile(dlCtx, client, candidates[0].url, knownSize, progress, len(candidates) > 1)
-		if err == nil {
-			return path, nil
-		}
-		lastErr = err
-		if dlCtx.Err() != nil {
-			return "", lastErr
-		}
-		candidates = candidates[1:]
+// raceFirst runs attempts concurrently and returns the first successful value.
+// Each attempt receives its own context. Losing contexts are canceled, every
+// late outcome is drained, and cleanup runs for any unchosen successful value
+// before this function returns. The returned cancel releases the winning
+// attempt's context and must be called once its value is no longer needed.
+func raceFirst[T any](
+	ctx context.Context,
+	attempts []func(context.Context) (T, error),
+	cleanup func(T),
+) (int, T, context.CancelFunc, error) {
+	var zero T
+	if len(attempts) == 0 {
+		return -1, zero, nil, errors.New("没有可用的更新通道")
 	}
 
-	// With a system proxy active, direct GitHub usually beats public mirrors.
-	// Try it once while mirrors remain as fallback before racing them.
-	if len(candidates) > 1 && hasActiveProxy(client, rawURL) {
-		path, err := downloadSetupFile(dlCtx, client, rawURL, knownSize, progress, true)
-		if err == nil {
-			return path, nil
-		}
-		lastErr = err
-		if dlCtx.Err() != nil {
-			return "", lastErr
-		}
-		candidates = slices.DeleteFunc(candidates, func(c mirrorCandidate) bool {
-			return c.prefix == ""
+	type outcome struct {
+		index int
+		value T
+		err   error
+	}
+	results := make(chan outcome, len(attempts))
+	cancels := make([]context.CancelFunc, len(attempts))
+	var wg sync.WaitGroup
+	for i, attempt := range attempts {
+		attemptCtx, cancel := context.WithCancel(ctx)
+		cancels[i] = cancel
+		wg.Go(func() {
+			value, err := attempt(attemptCtx)
+			results <- outcome{index: i, value: value, err: err}
 		})
 	}
 
-	remaining := candidates
-	for len(remaining) > 0 && dlCtx.Err() == nil {
-		winnerIdx, resp, cancelWinner, err := openFastestSetupResponse(dlCtx, client, remaining)
-		if err != nil {
-			lastErr = err
-			break
-		}
-		path, err := streamSetupResponse(dlCtx, resp, cancelWinner, knownSize, progress, len(remaining) > 1)
-		if err == nil {
-			return path, nil
-		}
-		lastErr = err
-		// Drop the failed/stalled channel and race the remaining channels.
-		remaining = slices.Delete(remaining, winnerIdx, winnerIdx+1)
-	}
-	if lastErr == nil {
-		lastErr = errors.New("没有可用的更新通道")
-	}
-	return "", lastErr
-}
-
-// openFastestSetupResponse races direct GitHub and mirror candidates until the
-// first healthy 2xx response arrives, then cancels all slower attempts.
-func openFastestSetupResponse(ctx context.Context, client *http.Client, candidates []mirrorCandidate) (int, *http.Response, context.CancelFunc, error) {
-	type opened struct {
-		index  int
-		resp   *http.Response
-		cancel context.CancelFunc
-		err    error
-	}
-
-	results := make(chan opened, len(candidates))
-	cancels := make([]context.CancelFunc, len(candidates))
-	for i, item := range candidates {
-		reqCtx, reqCancel := context.WithCancel(ctx)
-		cancels[i] = reqCancel
-		go func(idx int, targetURL string, c context.Context, outerCancel context.CancelFunc) {
-			resp, cancel, err := openSetupRequest(c, client, targetURL)
-			if err != nil {
-				outerCancel()
-				results <- opened{index: idx, err: err}
-				return
-			}
-			results <- opened{index: idx, resp: resp, cancel: cancel}
-		}(i, item.url, reqCtx, reqCancel)
-	}
-
 	var lastErr error
-	pending := len(candidates)
-	for pending > 0 {
+	for pending := len(attempts); pending > 0; pending-- {
 		res := <-results
-		pending--
-		if res.err == nil && res.resp != nil {
+		if res.err == nil {
 			for i, cancel := range cancels {
 				if i != res.index {
 					cancel()
 				}
 			}
-			go func(left int) {
-				for range left {
-					extra := <-results
-					if extra.resp != nil {
-						_ = extra.resp.Body.Close()
-					}
-					if extra.cancel != nil {
-						extra.cancel()
-					}
+			for range pending - 1 {
+				discarded := <-results
+				if discarded.err == nil && cleanup != nil {
+					cleanup(discarded.value)
 				}
-			}(pending)
-			return res.index, res.resp, res.cancel, nil
+			}
+			wg.Wait()
+			return res.index, res.value, cancels[res.index], nil
 		}
-		if res.err != nil {
-			lastErr = res.err
-		}
+		lastErr = res.err
 	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	wg.Wait()
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的更新通道")
 	}
-	return -1, nil, nil, lastErr
-}
-
-func downloadSetupFile(ctx context.Context, client *http.Client, url string, knownSize int64, progress Progress, abortOnSlow bool) (string, error) {
-	if knownSize > updateMaxSetupBytes {
-		return "", fmt.Errorf("更新安装程序超过大小上限")
-	}
-	resp, cancel, err := openSetupRequest(ctx, client, url)
-	if err != nil {
-		return "", err
-	}
-	return streamSetupResponse(ctx, resp, cancel, knownSize, progress, abortOnSlow)
-}
-
-// openSetupRequest starts one setup download attempt with the shared header
-// timeout, user agent, 2xx status check and size limit. The returned cancel
-// must be called to release the request context once the response is done.
-func openSetupRequest(ctx context.Context, client *http.Client, url string) (*http.Response, context.CancelFunc, error) {
-	reqCtx, cancel := context.WithCancel(ctx)
-	headerTimer := time.AfterFunc(updateHeaderTimeout, cancel)
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
-	if err != nil {
-		headerTimer.Stop()
-		cancel()
-		return nil, nil, err
-	}
-	req.Header.Set("User-Agent", "frthink-updater")
-	resp, err := client.Do(req)
-	headerTimer.Stop()
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_ = resp.Body.Close()
-		cancel()
-		return nil, nil, &httpStatusError{code: resp.StatusCode}
-	}
-	if resp.ContentLength > updateMaxSetupBytes {
-		_ = resp.Body.Close()
-		cancel()
-		return nil, nil, fmt.Errorf("更新安装程序超过大小上限")
-	}
-	return resp, cancel, nil
-}
-
-func streamSetupResponse(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress Progress, abortOnSlow bool) (string, error) {
-	defer func() {
-		_ = resp.Body.Close()
-		if cancel != nil {
-			cancel()
-		}
-	}()
-	file, err := os.CreateTemp("", "FrthinkSetup-*.exe")
-	if err != nil {
-		return "", err
-	}
-	path := file.Name()
-	keep := false
-	defer func() {
-		if !keep {
-			_ = file.Close()
-			_ = os.Remove(path)
-		}
-	}()
-	total := resp.ContentLength
-	if total <= 0 {
-		total = knownSize
-	}
-	if progress != nil {
-		progress(0, total)
-	}
-	stallTimer := time.AfterFunc(updateStallTimeout, func() {
-		if cancel != nil {
-			cancel()
-		}
-	})
-	defer stallTimer.Stop()
-
-	started := time.Now()
-	var downloaded atomic.Int64
-	var slowAborted atomic.Bool
-	if abortOnSlow {
-		slowTimer := time.AfterFunc(updateSlowGrace, func() {
-			if channelTooSlow(updateSlowGrace, downloaded.Load()) {
-				slowAborted.Store(true)
-				if cancel != nil {
-					cancel()
-				}
-			}
-		})
-		defer slowTimer.Stop()
-	}
-
-	limited := io.LimitReader(resp.Body, updateMaxSetupBytes+1)
-	buf := make([]byte, 32<<10)
-	lastReport := time.Now()
-	for {
-		n, readErr := limited.Read(buf)
-		if n > 0 {
-			stallTimer.Reset(updateStallTimeout)
-			downloaded.Add(int64(n))
-			current := downloaded.Load()
-			if current > updateMaxSetupBytes {
-				return "", fmt.Errorf("更新安装程序超过大小上限")
-			}
-			if abortOnSlow && channelTooSlow(time.Since(started), current) {
-				slowAborted.Store(true)
-				if cancel != nil {
-					cancel()
-				}
-				return "", errUpdateChannelTooSlow
-			}
-			if _, err := file.Write(buf[:n]); err != nil {
-				return "", err
-			}
-			now := time.Now()
-			if progress != nil && (now.Sub(lastReport) >= updateProgressInterval || (total > 0 && current == total)) {
-				progress(current, total)
-				lastReport = now
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			if slowAborted.Load() {
-				return "", errUpdateChannelTooSlow
-			}
-			if parentCtx.Err() == nil && errors.Is(readErr, context.Canceled) {
-				return "", errors.New("下载通道长时间无响应")
-			}
-			return "", readErr
-		}
-	}
-	if err := file.Close(); err != nil {
-		return "", err
-	}
-	keep = true
-	if progress != nil {
-		progress(downloaded.Load(), total)
-	}
-	return path, nil
-}
-
-func channelTooSlow(elapsed time.Duration, downloaded int64) bool {
-	return elapsed >= updateSlowGrace && downloaded*int64(time.Second) < updateMinBytesPerSec*int64(elapsed)
+	return -1, zero, nil, lastErr
 }

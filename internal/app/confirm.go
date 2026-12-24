@@ -16,16 +16,11 @@ type confirmSpec struct {
 
 type confirmState struct {
 	confirmOpen    *ui.Signal[bool]
-	confirmSpecSig *ui.Signal[confirmSpec]
+	confirmSpecSig ui.Signal[confirmSpec]
 	confirmAccept  func()
 }
 
-func (a *App) confirmSpecSignal() *ui.Signal[confirmSpec] {
-	if a.confirmSpecSig == nil {
-		a.confirmSpecSig = ui.NewSignal(confirmSpec{})
-	}
-	return a.confirmSpecSig
-}
+func (a *App) confirmSpecSignal() *ui.Signal[confirmSpec] { return &a.confirmSpecSig }
 
 // askConfirm opens an in-window confirmation instead of the platform message
 // box, so destructive actions keep the app's type and spacing.
@@ -57,11 +52,11 @@ func (a *App) confirmView() {
 			writeSignal(a, a.confirmOpen, false)
 		})
 		accept := func() {
-			accept := a.confirmAccept
+			run := a.confirmAccept
 			writeSignal(a, a.confirmOpen, false)
 			a.confirmAccept = nil
-			if accept != nil {
-				accept()
+			if run != nil {
+				run()
 			}
 			a.Invalidate()
 		}

@@ -72,12 +72,12 @@ func QuietButton(label string) ui.Element {
 	)
 }
 
-func tonalCapsuleButton(label string, height, padX, fontSize float32, shrink bool) ui.Element {
+func tonalCapsuleButton(label string, height, paddingX, fontSize float32, shrink bool) ui.Element {
 	c := ui.Current()
 	return ui.Button(label).Style(
 		s.Cursor(s.CursorPointer),
 		s.Height(height),
-		s.Padding(0, padX),
+		s.Padding(0, paddingX),
 		s.Radius(design.RadiusPill),
 		s.FontSize(fontSize),
 		s.FontWeight(500),
@@ -219,14 +219,14 @@ func PopoverIconButton(
 	label string,
 	open *ui.Signal[bool],
 	panel func(ui.Element),
-	config ...PopoverIconButtonConfig,
+	configs ...PopoverIconButtonConfig,
 ) ui.Element {
 	c := ui.Current()
-	var cfg PopoverIconButtonConfig
-	if len(config) > 0 {
-		cfg = config[0]
+	var config PopoverIconButtonConfig
+	if len(configs) > 0 {
+		config = configs[0]
 	}
-	active := cfg.Active
+	active := config.Active
 	if active == nil {
 		active = func() bool { return open != nil && open.Get() }
 	}
@@ -238,8 +238,8 @@ func PopoverIconButton(
 		return s.Attr{}
 	}))
 	button.OnClick(func() {
-		if cfg.OnClick != nil {
-			cfg.OnClick()
+		if config.OnClick != nil {
+			config.OnClick()
 			return
 		}
 		if open != nil {

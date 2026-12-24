@@ -12,11 +12,7 @@ import (
 )
 
 func TestTypingWorldCharacterNameKeepsEditorMounted(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	t.Cleanup(tt.Close)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 
 	a.session.Payload.World.Characters = []models.CharacterCard{models.NewCharacterCard("旧名")}
 	a.setWorldSection("人物卡")
@@ -63,8 +59,7 @@ func TestTypingCorpusLibraryNameUpdatesSelectorWithoutMainRemake(t *testing.T) {
 		}},
 	}}
 	a.corpusLibrary = 0
-	tt := ui.NewTester(a.View, 1280, 1400)
-	t.Cleanup(tt.Close)
+	tt := newAppTester(t, a, 1280, 1400)
 	tt.Frame()
 	a.router.Push("/materials/corpus")
 	settlePage(tt)
@@ -108,8 +103,7 @@ func TestTypingCorpusEntryTitleKeepsEditorMounted(t *testing.T) {
 		}},
 	}}
 	a.corpusLibrary = 0
-	tt := ui.NewTester(a.View, 1280, 1400)
-	t.Cleanup(tt.Close)
+	tt := newAppTester(t, a, 1280, 1400)
 	tt.Frame()
 	a.router.Push("/materials/corpus")
 	settlePage(tt)
@@ -158,12 +152,7 @@ func TestReaderDisplaySlidersUpdateBodyWithoutMainRemake(t *testing.T) {
 	a.SaveAll()
 	a.router.Replace("/read/" + s.Project.ID)
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	settlePage(tt)
 	if !tt.HasText("雨落在铁皮屋顶上。") {
 		t.Fatalf("reader body did not render: %q", tt.Texts())
@@ -175,12 +164,9 @@ func TestReaderDisplaySlidersUpdateBodyWithoutMainRemake(t *testing.T) {
 	if !tt.HasText("护眼深色纸张") {
 		t.Fatalf("reader display popover did not open: %q", tt.Texts())
 	}
-	sliders := visibleSliders(tt)
-	if len(sliders) != 3 {
-		t.Fatalf("reader display sliders = %d, want 3: %+v", len(sliders), sliders)
-	}
+	sliders := requireSliders(t, tt, 3)
 	revBefore := a.rev.Peek()
-	buildsBefore := builds
+	buildsBefore := builds()
 	for _, slider := range sliders {
 		bodyRev := s.readerBodySignal().Peek()
 		dragSliderToEnd(tt, slider)
@@ -191,10 +177,7 @@ func TestReaderDisplaySlidersUpdateBodyWithoutMainRemake(t *testing.T) {
 			t.Fatalf("reader display popover closed during slider drag: %q", tt.Texts())
 		}
 	}
-	if a.rev.Peek() != revBefore || builds != buildsBefore {
-		t.Fatalf("reader typography drag invalidated the page (rev %d -> %d, builds %d -> %d)",
-			revBefore, a.rev.Peek(), buildsBefore, builds)
-	}
+	assertNoPageRebuild(t, a, builds, revBefore, buildsBefore, "reader typography drag")
 	if a.settings.ReaderDisplayFontSize != 20 ||
 		math.Abs(a.settings.ReaderDisplayLineHeight-2) > 0.001 ||
 		a.settings.ReaderDisplayParagraphGap != 24 {
@@ -213,12 +196,7 @@ func TestAppearanceSlidersUpdatePreviewWithoutFullRebuild(t *testing.T) {
 	a := newTestApp(t)
 	a.router.Replace("/settings")
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	settlePage(tt)
 	if err := tt.Click("外观与交互"); err != nil {
 		t.Fatalf("open appearance tab: %v", err)
@@ -227,19 +205,13 @@ func TestAppearanceSlidersUpdatePreviewWithoutFullRebuild(t *testing.T) {
 	if !tt.HasText("明暗外观") || !tt.HasText("第一章 · 夜航船") {
 		t.Fatalf("appearance page did not render: %q", tt.Texts())
 	}
-	sliders := visibleSliders(tt)
-	if len(sliders) != 3 {
-		t.Fatalf("appearance sliders = %d, want 3: %+v", len(sliders), sliders)
-	}
+	sliders := requireSliders(t, tt, 3)
 	revBefore := a.rev.Peek()
-	buildsBefore := builds
+	buildsBefore := builds()
 	for i, slider := range sliders {
 		from := len(tt.Remakes())
 		dragSliderToEnd(tt, slider)
-		if a.rev.Peek() != revBefore || builds != buildsBefore {
-			t.Fatalf("appearance slider %d invalidated the page (rev %d -> %d, builds %d -> %d)",
-				i, revBefore, a.rev.Peek(), buildsBefore, builds)
-		}
+		assertNoPageRebuild(t, a, builds, revBefore, buildsBefore, fmt.Sprintf("appearance slider %d", i))
 		remadePreview := false
 		for _, r := range remakesSince(tt, from) {
 			if strings.Contains(r.At, "settings_appearance.go:") {
@@ -269,28 +241,20 @@ func TestProviderSlidersUpdateWithoutProviderRebuild(t *testing.T) {
 	a := newTestApp(t)
 	a.router.Replace("/settings")
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 1600)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 1600)
 	settlePage(tt)
 	if !tt.HasText("长上下文预算") || !tt.HasText("生成参数") {
 		t.Fatalf("provider settings did not render: %q", tt.Texts())
 	}
-	sliders := visibleSliders(tt)
-	if len(sliders) != 4 {
-		t.Fatalf("provider sliders = %d, want 4: %+v", len(sliders), sliders)
-	}
+	sliders := requireSliders(t, tt, 4)
 	revBefore := a.rev.Peek()
 	providerRevBefore := a.providerRev.Peek()
-	buildsBefore := builds
+	buildsBefore := builds()
 	for i, slider := range sliders {
 		dragSliderToEnd(tt, slider)
-		if a.rev.Peek() != revBefore || a.providerRev.Peek() != providerRevBefore || builds != buildsBefore {
+		if a.rev.Peek() != revBefore || a.providerRev.Peek() != providerRevBefore || builds() != buildsBefore {
 			t.Fatalf("provider slider %d rebuilt a region (rev %d -> %d, providerRev %d -> %d, builds %d -> %d)",
-				i, revBefore, a.rev.Peek(), providerRevBefore, a.providerRev.Peek(), buildsBefore, builds)
+				i, revBefore, a.rev.Peek(), providerRevBefore, a.providerRev.Peek(), buildsBefore, builds())
 		}
 		after := visibleSliders(tt)
 		if len(after) != len(sliders) {
@@ -343,12 +307,7 @@ func TestBodyRangeSliderUpdatesReadoutWithoutFullRebuild(t *testing.T) {
 	a.SaveAll()
 	a.router.Replace("/write/" + s.Project.ID)
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	settlePage(tt)
 	if err := tt.Click("范围"); err != nil {
 		t.Fatalf("open body range popover: %v", err)
@@ -357,17 +316,11 @@ func TestBodyRangeSliderUpdatesReadoutWithoutFullRebuild(t *testing.T) {
 	if !tt.HasText("发送范围") {
 		t.Fatalf("body range popover did not open: %q", tt.Texts())
 	}
-	sliders := visibleSliders(tt)
-	if len(sliders) != 1 {
-		t.Fatalf("body range sliders = %d, want 1: %+v", len(sliders), sliders)
-	}
+	sliders := requireSliders(t, tt, 1)
 	revBefore := a.rev.Peek()
-	buildsBefore := builds
+	buildsBefore := builds()
 	dragSliderToEnd(tt, sliders[0])
-	if a.rev.Peek() != revBefore || builds != buildsBefore {
-		t.Fatalf("body range drag invalidated the page (rev %d -> %d, builds %d -> %d)",
-			revBefore, a.rev.Peek(), buildsBefore, builds)
-	}
+	assertNoPageRebuild(t, a, builds, revBefore, buildsBefore, "body range drag")
 	if s.Payload.BodyPromptSendWhole || s.Payload.BodyPromptTailCodePoints != 1_000_000 {
 		t.Fatalf("body range payload = whole %v, tail %d", s.Payload.BodyPromptSendWhole, s.Payload.BodyPromptTailCodePoints)
 	}
@@ -403,12 +356,7 @@ func TestThinkingSliderUpdatesComposerPillWithoutFullRebuild(t *testing.T) {
 	}
 	a.router.Replace("/write/" + a.session.Project.ID)
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	tt.Frame()
 	pill, ok := tt.AccessByRole(ui.RoleButton, "模型与思考")
 	if !ok {
@@ -427,12 +375,12 @@ func TestThinkingSliderUpdatesComposerPillWithoutFullRebuild(t *testing.T) {
 	}
 	revBefore := a.rev.Peek()
 	providerRevBefore := a.providerRev.Peek()
-	buildsBefore := builds
+	buildsBefore := builds()
 	pillRevBefore := a.composerPillRev.Peek()
 	dragSliderToEnd(tt, slider)
-	if a.rev.Peek() != revBefore || a.providerRev.Peek() != providerRevBefore || builds != buildsBefore {
+	if a.rev.Peek() != revBefore || a.providerRev.Peek() != providerRevBefore || builds() != buildsBefore {
 		t.Fatalf("thinking slider rebuilt a region (rev %d -> %d, providerRev %d -> %d, builds %d -> %d)",
-			revBefore, a.rev.Peek(), providerRevBefore, a.providerRev.Peek(), buildsBefore, builds)
+			revBefore, a.rev.Peek(), providerRevBefore, a.providerRev.Peek(), buildsBefore, builds())
 	}
 	if a.composerPillRev.Peek() <= pillRevBefore {
 		t.Fatalf("composer pill revision = %d, want > %d", a.composerPillRev.Peek(), pillRevBefore)

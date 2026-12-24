@@ -48,38 +48,26 @@ func KbdChip(key string) {
 			s.FontSize(design.TypeCaptionSize),
 			s.FontWeight(500),
 			s.FontFeatures("tnum"),
-			DeskStyle(c, func(p design.Palette) s.Attr {
-				return s.TextColor(p.InkMuted)
-			}),
+			TextMuted(),
 		)
 	})
 }
 
-// StatusPill renders a non-interactive 24 DIP capsule badge with tabular numerals.
+// StatusPill renders a non-interactive 24 DIP capsule badge with an explicit
+// label color. It shares StatusBadge's capsule geometry and typography for
+// callers whose color comes from the palette rather than a StatusTone.
 func StatusPill[V s.ColorValue](label string, color V) {
-	c := ui.Current()
-	ui.Box().Style(
-		s.Height(24),
-		s.Padding(0, design.Space2),
-		s.Radius(design.RadiusPill),
-		s.NoShrink(true),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		MotionSurface,
-		DeskStyle(c, func(p design.Palette) s.Attr {
+	statusBadgeFrame(
+		label,
+		func(p design.Palette) s.Attr {
 			return s.Of(
 				s.Background(p.Field),
 				bevelAttrs(p),
 			)
-		}),
-	).Children(func() {
-		ui.Text(label).Style(
-			s.FontSize(design.TypeCaptionSize),
-			s.TextColor(color),
-			s.FontFeatures("tnum"),
-			s.MaxLines(1),
-		)
-	})
+		},
+		s.TextColor(color),
+		nil,
+	)
 }
 
 // EmptyState renders the shared quiet empty state: a recessed circular icon
@@ -111,9 +99,7 @@ func EmptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func())
 				ui.Icon(glyph).Style(
 					s.Width(16),
 					s.Height(16),
-					DeskStyle(c, func(p design.Palette) s.Attr {
-						return s.TextColor(p.InkMuted)
-					}),
+					TextMuted(),
 				)
 			})
 		}
@@ -123,9 +109,7 @@ func EmptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func())
 			s.FontWeight(600),
 			s.TextAlign(s.Center),
 			s.MaxLines(2),
-			DeskStyle(c, func(p design.Palette) s.Attr {
-				return s.TextColor(p.Ink)
-			}),
+			TextInk(),
 		)
 		if hint != "" {
 			ui.Text(hint).Style(
@@ -134,9 +118,7 @@ func EmptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func())
 				s.LineHeight(design.TypeCaptionLine),
 				s.TextAlign(s.Center),
 				s.MaxLines(3),
-				DeskStyle(c, func(p design.Palette) s.Attr {
-					return s.TextColor(p.InkMuted)
-				}),
+				TextMuted(),
 			)
 		}
 		if actionLabel != "" && onAction != nil {
@@ -166,48 +148,61 @@ func SkeletonBar() ui.Element {
 	)
 }
 
-// ErrorCallout renders an inline error on a soft danger-bordered surface with
-// a concise message, optional detail and an optional retry action.
+// ErrorCallout renders a calm inline failure: a semantic accent bar beside a
+// crisp title, a muted explanation and an optional retry action.
 func ErrorCallout(message, detail, retryLabel string, onRetry func()) {
 	c := ui.Current()
-	ui.Column().Style(
+	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Padding(design.Space2, design.Space3),
-		s.Gap(design.Space1),
+		s.Gap(design.Space3),
+		s.Padding(design.Space3, design.Space4),
 		s.Radius(design.RadiusControl),
 		DeskStyle(c, func(p design.Palette) s.Attr {
+			tokens := resolveTone(p, StatusDanger)
 			return s.Of(
-				s.Background(p.DangerSurface),
+				s.Background(tokens.surface),
 				s.BorderWidth(1),
-				s.BorderColor(p.DangerBorder),
+				s.BorderColor(tokens.border),
 			)
 		}),
 	).Children(func() {
-		ui.Text(message).Style(
-			s.FontSize(design.TypeSmallSize),
-			s.FontWeight(500),
-			s.MaxLines(2),
+		ui.Box().Style(
+			s.Width(3),
+			s.AlignSelf(s.Stretch),
+			s.Radius(design.RadiusPill),
+			s.NoShrink(true),
 			DeskStyle(c, func(p design.Palette) s.Attr {
-				return s.TextColor(p.Danger)
+				return s.Background(resolveTone(p, StatusDanger).dot)
 			}),
 		)
-		if detail != "" {
-			ui.Text(detail).Style(
-				s.FontSize(design.TypeCaptionSize),
-				s.LineHeight(design.TypeCaptionLine),
+		ui.Column().Style(
+			s.Grow(1),
+			s.MinWidth(0),
+			s.Gap(design.Space1),
+		).Children(func() {
+			ui.Text(message).Style(
+				s.FontSize(design.TypeSmallSize),
+				s.LineHeight(design.TypeSmallLine),
+				s.FontWeight(600),
 				s.MaxLines(2),
-				DeskStyle(c, func(p design.Palette) s.Attr {
-					return s.TextColor(p.InkMuted)
-				}),
+				TextInk(),
 			)
-		}
-		if retryLabel != "" && onRetry != nil {
-			ui.Row().Style(s.Padding(design.Space1, 0, 0, 0)).Children(func() {
-				QuietButton(retryLabel).OnClick(func() {
-					onRetry()
+			if detail != "" {
+				ui.Text(detail).Style(
+					s.FontSize(design.TypeCaptionSize),
+					s.LineHeight(design.TypeCaptionLine),
+					s.MaxLines(3),
+					TextMuted(),
+				)
+			}
+			if retryLabel != "" && onRetry != nil {
+				ui.Row().Style(s.Padding(design.Space1, 0, 0, 0)).Children(func() {
+					QuietButton(retryLabel).OnClick(func() {
+						onRetry()
+					})
 				})
-			})
-		}
+			}
+		})
 	})
 }
 

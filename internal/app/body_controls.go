@@ -80,86 +80,99 @@ func continuationAnchorLabel(s *Session) string {
 }
 
 func (a *App) bodyMenuPanel(s *Session, panel ui.Element) {
-	c := ui.Current()
 	panel = stylePopover(panel, 252, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-				ui.Text("正文").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
-				textAction("收起").OnClick(func() {
-					writeSignal(a, a.bodyMenuOpen, false)
-				})
-			})
-
-			ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-				bodyIdxSig := ui.NewSignal(float64(bodyRangeIndex(s.Payload)))
-				ui.Row().Style(style.Width(style.Fill)).Children(func() {
-					ui.Text("发送范围").Style(
-						style.FontSize(TypeMicroSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						style.Grow(1),
-					)
-					ui.Text(func() string {
-						bodyIdxSig.Get()
-						return bodyRangeLabel(s)
-					}).Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					)
-				})
-				notchSliderSignal(bodyIdxSig, 0, float64(len(bodyRangeValues)-1), 1, func() {
-					a.applyBodyRange(s, int(bodyIdxSig.Peek()+0.5))
-				})
-				ui.Row().Style(style.Width(style.Fill)).Children(func() {
-					ui.Text("发全文").Style(
-						style.FontSize(TypeMicroSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						style.Grow(1),
-					)
-					ui.Text("末尾 1M 字").Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					)
-				})
-			})
-
+			bodyMenuHeader(a)
+			a.bodyRangeControls(s)
 			divider()
+			a.continuationAnchorControls(s)
+			bodyFileActions(a, s)
+		})
+	})
+}
 
-			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill)).Children(func() {
-					ui.Text("续写锚点").Style(
-						style.FontSize(TypeMicroSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						style.Grow(1),
-					)
-					ui.Text(continuationAnchorLabel(s)).Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-					)
-				})
-				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-					textAction("设为光标处").OnClick(func() {
-						a.setContinuationAnchor(s)
-					})
-					textAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
-						s.Payload.ContinuationAnchor = nil
-						s.scheduleSave(a)
-						a.Invalidate()
-						a.Toast("已取消续写锚点")
-					})
-				})
-			})
+func bodyMenuHeader(a *App) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+		ui.Text("正文").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
+		textAction("收起").OnClick(func() {
+			writeSignal(a, a.bodyMenuOpen, false)
+		})
+	})
+}
 
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				textAction("导入正文…").OnClick(func() {
-					writeSignal(a, a.bodyMenuOpen, false)
-					a.importManuscript(s)
-				})
-				textAction("导出正文…").OnClick(func() {
-					writeSignal(a, a.bodyMenuOpen, false)
-					a.exportManuscript(s)
-				})
+func (a *App) bodyRangeControls(s *Session) {
+	c := ui.Current()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+		bodyIdxSig := ui.NewSignal(float64(bodyRangeIndex(s.Payload)))
+		ui.Row().Style(style.Width(style.Fill)).Children(func() {
+			ui.Text("发送范围").Style(
+				style.FontSize(TypeMicroSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.Grow(1),
+			)
+			ui.Text(func() string {
+				bodyIdxSig.Get()
+				return bodyRangeLabel(s)
+			}).Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+		})
+		notchSliderSignal(bodyIdxSig, 0, float64(len(bodyRangeValues)-1), 1, func() {
+			a.applyBodyRange(s, int(bodyIdxSig.Peek()+0.5))
+		})
+		ui.Row().Style(style.Width(style.Fill)).Children(func() {
+			ui.Text("发全文").Style(
+				style.FontSize(TypeMicroSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.Grow(1),
+			)
+			ui.Text("末尾 1M 字").Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+		})
+	})
+}
+
+func (a *App) continuationAnchorControls(s *Session) {
+	c := ui.Current()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill)).Children(func() {
+			ui.Text("续写锚点").Style(
+				style.FontSize(TypeMicroSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.Grow(1),
+			)
+			ui.Text(continuationAnchorLabel(s)).Style(
+				style.FontSize(TypeCaptionSize),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+			textAction("设为光标处").OnClick(func() {
+				a.setContinuationAnchor(s)
 			})
+			textAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
+				s.Payload.ContinuationAnchor = nil
+				s.scheduleSave(a)
+				a.Invalidate()
+				a.Toast("已取消续写锚点")
+			})
+		})
+	})
+}
+
+func bodyFileActions(a *App, s *Session) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		textAction("导入正文…").OnClick(func() {
+			writeSignal(a, a.bodyMenuOpen, false)
+			a.importManuscript(s)
+		})
+		textAction("导出正文…").OnClick(func() {
+			writeSignal(a, a.bodyMenuOpen, false)
+			a.exportManuscript(s)
 		})
 	})
 }
@@ -292,20 +305,24 @@ func (a *App) exportManuscript(s *Session) {
 				return
 			}
 			a.showSaveFile("导出正文", projectExportName(s.Project.Title, "txt"), []string{"txt"}, func(path string) {
-				go func() {
-					err := store.WriteFileAtomic(path, func(w io.Writer) error {
-						_, err := io.WriteString(w, text)
-						return err
-					})
-					a.runOnUI(func() {
-						if err != nil {
-							a.Error("写入正文失败：" + err.Error())
-							return
-						}
-						a.Toast("已导出正文")
-					})
-				}()
+				a.writeManuscriptExport(path, text)
 			})
+		})
+	}()
+}
+
+func (a *App) writeManuscriptExport(path, text string) {
+	go func() {
+		err := store.WriteFileAtomic(path, func(w io.Writer) error {
+			_, err := io.WriteString(w, text)
+			return err
+		})
+		a.runOnUI(func() {
+			if err != nil {
+				a.Error("写入正文失败：" + err.Error())
+				return
+			}
+			a.Toast("已导出正文")
 		})
 	}()
 }

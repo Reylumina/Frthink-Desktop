@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 // The reply half of the dock: how one answer is drawn, its reasoning section,
@@ -49,7 +49,6 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 }
 
 func (a *App) replyHeaderRow(s *Session, message *models.ChatMessage, streaming bool, replyOpen, thinkingOpen *ui.Signal[bool], streamSensitive func(func())) {
-	c := ui.Current()
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
 		toggle := clickableBase().Label(func() string {
 			if replyOpen.Get() {
@@ -65,9 +64,7 @@ func (a *App) replyHeaderRow(s *Session, message *models.ChatMessage, streaming 
 			style.Background(style.Transparent),
 			style.Pressed(style.Scale(0.97)),
 			motionPress,
-			deskStyle(c, func(p palette) style.Attr {
-				return style.Hover(style.Background(p.Hover))
-			}),
+			kit.HoverBg(),
 		)
 		toggle.Children(func() {
 			ui.Text("码字机").Style(
@@ -75,19 +72,15 @@ func (a *App) replyHeaderRow(s *Session, message *models.ChatMessage, streaming 
 				style.FontWeight(600),
 				style.MaxLines(1),
 				style.NoShrink(true),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 			)
 			ui.Icon(iconChevronRight).Style(
 				style.Width(11),
 				style.Height(11),
-				style.Rotate(func() float32 {
-					if replyOpen.Get() {
-						return 90
-					}
-					return 0
-				}),
+				style.Rotate(0),
+				style.When(replyOpen, style.Rotate(90)),
 				motionSwitch,
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 			)
 		})
 		toggle.OnClick(func() {
@@ -106,7 +99,6 @@ func (a *App) replyHeaderRow(s *Session, message *models.ChatMessage, streaming 
 }
 
 func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpen *ui.Signal[bool], streamSensitive func(func())) {
-	c := ui.Current()
 	ui.Show(replyOpen, func() {
 		ui.Column().Key("reply-body:"+message.ID).Style(style.Width(style.Fill), style.NoShrink(true), motionCollapse).Children(func() {
 			ui.Column().Key(fmt.Sprintf("reply-var:%s:%d", message.ID, message.SelectedVariant)).Style(
@@ -130,7 +122,7 @@ func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpe
 			style.LineHeight(a.writerProseLineHeight()),
 			style.Width(style.Fill),
 			style.MaxLines(1),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			kit.TextMuted(),
 		)
 	})
 }
@@ -139,15 +131,17 @@ func (a *App) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Ele
 	c := ui.Current()
 	footer := ui.Row().Style(style.Height(24), style.Align(style.Center), style.Gap(Space2))
 	footer.Children(func() {
-		if message.ContextModeValue() == models.MessageContextSummaryOnly {
-			ui.Text("仅发摘要").Style(
+		status := ""
+		switch message.ContextModeValue() {
+		case models.MessageContextSummaryOnly:
+			status = "仅发摘要"
+		case models.MessageContextExcluded:
+			status = "不发送"
+		}
+		if status != "" {
+			ui.Text(status).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-			)
-		} else if message.ContextModeValue() == models.MessageContextExcluded {
-			ui.Text("不发送").Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 			)
 		}
 		if s.isInterrupted(message.ID) {
@@ -157,13 +151,15 @@ func (a *App) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Ele
 			)
 		}
 		streamSensitive(func() { a.messageTokenLine(s, message) })
-		if message.HasBranches() && !s.Streaming {
+		if !s.Streaming && message.HasBranches() {
 			a.variantPicker(s, message)
 		}
 		ui.Spacer().Style(style.Grow(1))
+		if s.Streaming || a.chatSelection {
+			return
+		}
 		ui.Show(func() bool {
-			return !s.Streaming && !a.chatSelection &&
-				(hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID))
+			return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID)
 		}, func() {
 			if strings.TrimSpace(message.Content()) != "" {
 				a.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
@@ -175,71 +171,9 @@ func (a *App) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Ele
 	})
 }
 
-type cachedMessageTokens struct {
-	variant         int
-	contentLen      int
-	reasoningLen    int
-	tokens          int
-	bodyTokens      int
-	reasoningTokens int
-	valid           bool
-}
-
-func estimateMessageTokens(variant int, content, reasoning string) cachedMessageTokens {
-	body := llm.Estimate(content)
-	reasoningTokens := 0
-	if reasoning != "" {
-		reasoningTokens = llm.Estimate(reasoning)
-	}
-	return cachedMessageTokens{
-		variant:         variant,
-		contentLen:      len(content),
-		reasoningLen:    len(reasoning),
-		tokens:          body + reasoningTokens,
-		bodyTokens:      body,
-		reasoningTokens: reasoningTokens,
-		valid:           true,
-	}
-}
-
-func bufferedMessageTokens(s *Session, message *models.ChatMessage, streaming bool) cachedMessageTokens {
-	content := message.Content()
-	reasoning := message.Reasoning()
-	if streaming && s != nil && s.streamEstMsgID == message.ID && s.streamEstVar == message.SelectedVariant {
-		body := s.streamEstBodyTokens
-		reasoningTokens := s.streamEstReasonTokens
-		return cachedMessageTokens{
-			variant:         message.SelectedVariant,
-			contentLen:      len(content),
-			reasoningLen:    len(reasoning),
-			tokens:          body + reasoningTokens,
-			bodyTokens:      body,
-			reasoningTokens: reasoningTokens,
-			valid:           true,
-		}
-	}
-	if s != nil && !streaming {
-		if cached, ok := s.tokenCache[message.ID]; ok && cached.valid &&
-			cached.variant == message.SelectedVariant &&
-			cached.contentLen == len(content) &&
-			cached.reasoningLen == len(reasoning) {
-			return cached
-		}
-	}
-	entry := estimateMessageTokens(message.SelectedVariant, content, reasoning)
-	if s != nil && !streaming {
-		if s.tokenCache == nil {
-			s.tokenCache = make(map[string]cachedMessageTokens, 16)
-		}
-		s.tokenCache[message.ID] = entry
-	}
-	return entry
-}
-
 // messageTokenLine reports the turn's size in the footer, where the eye finds
 // it after reading the reply: a plain count, not an approximation mark.
 func (a *App) messageTokenLine(s *Session, message *models.ChatMessage) {
-	c := ui.Current()
 	streaming := s != nil && s.Streaming && s.StreamingMessageID == message.ID
 	if streaming {
 		s.streamSignal().Get()
@@ -260,7 +194,7 @@ func (a *App) messageTokenLine(s *Session, message *models.ChatMessage) {
 			style.LineHeight(TypeTightLine),
 			style.FontFeatures("tnum"),
 			style.Padding(0, 0, 2*TextOpticalRise, 0),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			kit.TextTertiary(),
 		)
 	})
 }
@@ -287,12 +221,9 @@ func (a *App) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui
 		style.BorderColor(style.Transparent),
 		motionHover,
 		deskStyle(c, func(p palette) style.Attr {
-			if open.Get() {
-				return style.Background(p.Hover)
-			}
 			return style.Of(
-				style.Background(style.Transparent),
 				style.Hover(style.Background(p.Hover)),
+				style.When(open, style.Background(p.Hover)),
 			)
 		}),
 	}
@@ -309,12 +240,10 @@ func (a *App) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui
 			style.FontSize(TypeCaptionSize),
 			style.LineHeight(TypeCaptionLine),
 			deskStyle(c, func(p palette) style.Attr {
-				if open.Get() {
-					return style.TextColor(p.InkMuted)
-				}
 				return style.Of(
 					style.TextColor(p.InkTertiary),
 					style.GroupHover(style.TextColor(p.InkMuted)),
+					style.When(open, style.TextColor(p.InkMuted)),
 				)
 			}),
 		)
@@ -341,7 +270,7 @@ func (a *App) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.S
 			style.Radius(RadiusControl),
 			style.Align(style.Stretch),
 			motionSurface,
-			style.Background(deskColor(c, func(p palette) style.Color { return p.Field })),
+			kit.BgField(),
 		).Children(func() {
 			ui.Box().Style(
 				style.Width(2),
@@ -357,17 +286,13 @@ func (a *App) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.S
 }
 
 func (a *App) reasoningParagraphs(reasoning string) {
-	c := ui.Current()
-	gap := float32(a.settings.ParagraphGap)
-	if gap < 0 {
-		gap = 0
-	}
+	gap := max(float32(a.settings.ParagraphGap), 0)
 	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
 		for _, paragraph := range splitProseParagraphs(reasoning) {
 			ui.Text(paragraph).Style(
 				style.FontSize(TypeSmallSize),
 				style.LineHeight(TypeSmallLine),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 			)
 		}
 	})
@@ -377,20 +302,12 @@ func (a *App) reasoningParagraphs(reasoning string) {
 // shared by expanded replies, collapsed previews, and user bubbles on the
 // writing page so nothing shifts when toggling or comparing turns.
 func (a *App) writerBodyFontSize() float32 {
-	size := float32(a.settings.BodyFontSize)
-	if size < float32(models.MinBodyFontSize) {
-		return float32(models.MinBodyFontSize)
-	}
-	if size > float32(models.MaxBodyFontSize) {
-		return float32(models.MaxBodyFontSize)
-	}
-	return size
+	return min(max(float32(a.settings.BodyFontSize), float32(models.MinBodyFontSize)), float32(models.MaxBodyFontSize))
 }
 
 // chatBody draws one reply. Plain prose takes the body's size and line height
 // with natural left alignment; structured replies keep the Markdown renderer.
 func (a *App) chatBody(s *Session, message *models.ChatMessage) {
-	c := ui.Current()
 	streaming := message.ID == s.StreamingMessageID
 	if streaming {
 		s.streamSignal().Get()
@@ -407,7 +324,7 @@ func (a *App) chatBody(s *Session, message *models.ChatMessage) {
 				style.FontSize(ChapterTitleSize),
 				style.FontWeight(600),
 				style.LineHeight(ChapterTitleLine),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				kit.TextInk(),
 			)
 			writerSheetRule()
 		})
@@ -424,10 +341,7 @@ func (a *App) chatBody(s *Session, message *models.ChatMessage) {
 	if text == "" {
 		return
 	}
-	gap := float32(a.settings.ParagraphGap)
-	if gap < 0 {
-		gap = 0
-	}
+	gap := max(float32(a.settings.ParagraphGap), 0)
 	bodySize := a.writerBodyFontSize()
 	bodyLine := a.writerProseLineHeight()
 	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
@@ -436,29 +350,10 @@ func (a *App) chatBody(s *Session, message *models.ChatMessage) {
 				style.Font(a.uiFontFamily()),
 				style.FontSize(bodySize),
 				style.LineHeight(bodyLine),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				kit.TextInk(),
 			)
 		}
 	})
-}
-
-// splitChatChapterTitle pulls a leading bold-only line out of a reply. A bold
-// line in the middle is emphasis and stays in the body; only the first line
-// earns the chapter head.
-func splitChatChapterTitle(text string) (string, string) {
-	before, after, ok := strings.Cut(text, "\n")
-	if !ok {
-		return "", text
-	}
-	first := strings.TrimSpace(strings.TrimSuffix(before, "\r"))
-	if len(first) < 4 || !strings.HasPrefix(first, "**") || !strings.HasSuffix(first, "**") {
-		return "", text
-	}
-	title := strings.TrimSpace(first[2 : len(first)-2])
-	if title == "" || strings.Contains(title, "**") {
-		return "", text
-	}
-	return title, after
 }
 
 func replyMenuKey(messageID string) string { return "reply:" + messageID }
@@ -513,12 +408,11 @@ func (a *App) replyMenuButton(s *Session, message *models.ChatMessage) {
 }
 
 func (a *App) variantPicker(s *Session, message *models.ChatMessage) {
-	c := ui.Current()
 	a.variantStep(iconChevronRight, 180, "上一版本", func() { s.SelectVariant(a, message.ID, -1) })
 	ui.Textf("%d/%d", message.SelectedVariant+1, len(message.Variants)).Style(
 		style.FontSize(TypeCaptionSize),
 		style.FontFeatures("tnum"),
-		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		kit.TextTertiary(),
 	)
 	a.variantStep(iconChevronRight, 0, "下一版本", func() { s.SelectVariant(a, message.ID, 1) })
 }
@@ -538,9 +432,7 @@ func (a *App) variantStep(glyph *ui.SVG, rotation float32, label string, onClick
 		style.BorderWidth(0),
 		style.BorderColor(style.Transparent),
 		motionHover,
-		deskStyle(c, func(p palette) style.Attr {
-			return style.Hover(style.Background(p.Hover))
-		}),
+		kit.HoverBg(),
 	)
 	button.Children(func() {
 		ui.Icon(glyph).Style(

@@ -82,42 +82,41 @@ func (a *App) exportCurrentProject() {
 		}
 		return data, nil
 	}
-	deliver := func(data []byte) {
-		a.showSaveFile("导出书项目", projectExportName(title, "json"), []string{"json"}, func(path string) {
-			go func() {
-				err := store.WriteFileAtomic(path, func(w io.Writer) error {
-					_, err := w.Write(data)
-					return err
-				})
-				a.runOnUI(func() {
-					if err != nil {
-						a.Error("写入存档失败：" + err.Error())
-						return
-					}
-					a.Toast("书项目 JSON 已导出：" + filepath.Base(path))
-				})
-			}()
-		})
-	}
 	if !offload {
 		data, err := build()
-		if err != nil {
-			a.Error(err.Error())
-			return
-		}
-		deliver(data)
+		a.deliverProjectExport(data, err, title)
 		return
 	}
 	go func() {
 		data, err := build()
 		a.runOnUI(func() {
-			if err != nil {
-				a.Error(err.Error())
-				return
-			}
-			deliver(data)
+			a.deliverProjectExport(data, err, title)
 		})
 	}()
+}
+
+func (a *App) deliverProjectExport(data []byte, err error, title string) {
+	if err != nil {
+		a.Error(err.Error())
+		return
+	}
+	a.showSaveFile("导出书项目", projectExportName(title, "json"), []string{"json"}, func(path string) {
+		go a.writeProjectExport(path, data)
+	})
+}
+
+func (a *App) writeProjectExport(path string, data []byte) {
+	err := store.WriteFileAtomic(path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
+	a.runOnUI(func() {
+		if err != nil {
+			a.Error("写入存档失败：" + err.Error())
+			return
+		}
+		a.Toast("书项目 JSON 已导出：" + filepath.Base(path))
+	})
 }
 
 // ensurePayloadBody fills a paged body back into a payload before an export.
@@ -149,48 +148,54 @@ func (a *App) ImportArchive() {
 	a.showOpenFile("导入书项目存档", []string{"json"}, func(path string) {
 		a.Toast("正在导入书项目存档…")
 		ownerID := a.settings.OwnerID
-		go func() {
-			backups, err := frarchive.ReadFile(path)
-			shared := []models.UniverseEntry(nil)
-			imported := 0
-			var applyErr error
-			if err == nil {
-				// The write half also runs here: a multi-book backup encrypts every
-				// payload and every page, which is not work for the UI thread.
-				shared, imported, applyErr = writeArchive(a.store, ownerID, backups)
-			}
-			a.Update(func() {
-				if err != nil {
-					a.Error("导入失败：" + err.Error())
-					a.Invalidate()
-					return
-				}
-				a.mergeUniverse(shared)
-				a.RefreshProjects()
-				a.showTrash = false
-				a.invalidateSidebar()
-				a.reopenImportedProject(backups)
-				if applyErr != nil {
-					a.Error("导入时写入失败：" + applyErr.Error())
-					a.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(backups)-imported))
-				} else {
-					a.Toast(fmt.Sprintf("存档已导入，共 %d 本书", imported))
-				}
-				a.Invalidate()
-			})
-		}()
+		go a.importArchiveFile(path, ownerID)
 	})
+}
+
+func (a *App) importArchiveFile(path, ownerID string) {
+	backups, readErr := frarchive.ReadFile(path)
+	shared := []models.UniverseEntry(nil)
+	imported := 0
+	var writeErr error
+	if readErr == nil {
+		// The write half also runs here: a multi-book backup encrypts every
+		// payload and every page, which is not work for the UI thread.
+		shared, imported, writeErr = writeArchive(a.store, ownerID, backups)
+	}
+	a.Update(func() {
+		a.finishArchiveImport(backups, shared, imported, readErr, writeErr)
+	})
+}
+
+func (a *App) finishArchiveImport(backups []frarchive.Backup, shared []models.UniverseEntry, imported int, readErr, writeErr error) {
+	if readErr != nil {
+		a.Error("导入失败：" + readErr.Error())
+		a.Invalidate()
+		return
+	}
+	a.applyImportedArchive(backups, shared)
+	if writeErr != nil {
+		a.Error("导入时写入失败：" + writeErr.Error())
+		a.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(backups)-imported))
+	} else {
+		a.Toast(fmt.Sprintf("存档已导入，共 %d 本书", imported))
+	}
+	a.Invalidate()
+}
+
+func (a *App) applyImportedArchive(backups []frarchive.Backup, shared []models.UniverseEntry) {
+	a.mergeUniverse(shared)
+	a.RefreshProjects()
+	a.showTrash = false
+	a.invalidateSidebar()
+	a.reopenImportedProject(backups)
 }
 
 // applyArchive is the UI half of an import: it writes the books through
 // writeArchive and then shows the result on the shelf. Tests drive this one.
 func (a *App) applyArchive(backups []frarchive.Backup) (int, error) {
 	shared, imported, err := writeArchive(a.store, a.settings.OwnerID, backups)
-	a.mergeUniverse(shared)
-	a.RefreshProjects()
-	a.showTrash = false
-	a.invalidateSidebar()
-	a.reopenImportedProject(backups)
+	a.applyImportedArchive(backups, shared)
 	return imported, err
 }
 
@@ -282,44 +287,19 @@ type archiveFileSnapshot struct {
 // (or removes files that did not exist before), so an existing project is not
 // destroyed and a new one is never left half-created.
 func writeArchiveProject(st *store.Store, ownerID string, backup frarchive.Backup) (err error) {
-	project := backup.Project
-	dir := st.ProjectDir(project.ID)
-	var snapshots []archiveFileSnapshot
-	var snapshotDir string
-	dirExisted := false
-	if dir != "" {
-		_, statErr := os.Stat(dir)
-		if statErr == nil {
-			dirExisted = true
-		} else if !os.IsNotExist(statErr) {
-			return statErr
-		}
-		snapshots, snapshotDir, err = snapshotArchiveFiles(dir)
-		if err != nil {
-			return fmt.Errorf("准备导入项目失败：%w", err)
-		}
+	dir := st.ProjectDir(backup.Project.ID)
+	snapshots, snapshotDir, dirExisted, err := prepareArchiveTarget(dir)
+	if err != nil {
+		return err
 	}
 
 	committed := false
 	defer func() {
 		if committed {
-			if snapshotDir != "" {
-				_ = os.RemoveAll(snapshotDir)
-			}
+			removeSnapshotDir(snapshotDir)
 			return
 		}
-		if dir != "" {
-			if restoreErr := restoreArchiveFiles(dir, snapshots, dirExisted); restoreErr != nil {
-				if err == nil {
-					err = fmt.Errorf("恢复原项目失败：%w", restoreErr)
-				} else {
-					err = fmt.Errorf("%w；恢复原项目失败：%v", err, restoreErr)
-				}
-			}
-		}
-		if snapshotDir != "" {
-			_ = os.RemoveAll(snapshotDir)
-		}
+		err = rollbackArchiveImport(err, dir, snapshots, snapshotDir, dirExisted)
 	}()
 
 	if err := writeImportedBook(st, ownerID, backup); err != nil {
@@ -327,6 +307,44 @@ func writeArchiveProject(st *store.Store, ownerID string, backup frarchive.Backu
 	}
 	committed = true
 	return nil
+}
+
+func prepareArchiveTarget(dir string) (snapshots []archiveFileSnapshot, snapshotDir string, dirExisted bool, err error) {
+	if dir == "" {
+		return nil, "", false, nil
+	}
+	_, statErr := os.Stat(dir)
+	switch {
+	case statErr == nil:
+		dirExisted = true
+	case !os.IsNotExist(statErr):
+		return nil, "", false, statErr
+	}
+	snapshots, snapshotDir, err = snapshotArchiveFiles(dir)
+	if err != nil {
+		return nil, "", false, fmt.Errorf("准备导入项目失败：%w", err)
+	}
+	return snapshots, snapshotDir, dirExisted, nil
+}
+
+func rollbackArchiveImport(cause error, dir string, snapshots []archiveFileSnapshot, snapshotDir string, dirExisted bool) error {
+	if dir != "" {
+		if restoreErr := restoreArchiveFiles(dir, snapshots, dirExisted); restoreErr != nil {
+			if cause == nil {
+				cause = fmt.Errorf("恢复原项目失败：%w", restoreErr)
+			} else {
+				cause = fmt.Errorf("%w；恢复原项目失败：%v", cause, restoreErr)
+			}
+		}
+	}
+	removeSnapshotDir(snapshotDir)
+	return cause
+}
+
+func removeSnapshotDir(dir string) {
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
 }
 
 // writeImportedBook persists one imported book. Books larger than two pages
@@ -391,11 +409,12 @@ func writeImportedBook(st *store.Store, ownerID string, backup frarchive.Backup)
 func snapshotArchiveFiles(dir string) ([]archiveFileSnapshot, string, error) {
 	snapshots := make([]archiveFileSnapshot, 0, len(archiveImportPaths))
 	var snapshotDir string
-	cleanup := func() {
-		if snapshotDir != "" {
-			_ = os.RemoveAll(snapshotDir)
+	complete := false
+	defer func() {
+		if !complete {
+			removeSnapshotDir(snapshotDir)
 		}
-	}
+	}()
 	for _, name := range archiveImportPaths {
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
@@ -405,7 +424,6 @@ func snapshotArchiveFiles(dir string) ([]archiveFileSnapshot, string, error) {
 			snapshots = append(snapshots, snapshot)
 			continue
 		case err != nil:
-			cleanup()
 			return nil, "", err
 		case info.IsDir():
 			snapshot.state = archivePathDir
@@ -430,11 +448,11 @@ func snapshotArchiveFiles(dir string) ([]archiveFileSnapshot, string, error) {
 			err = copyArchiveFile(path, snapshot.saved, snapshot.mode)
 		}
 		if err != nil {
-			cleanup()
 			return nil, "", err
 		}
 		snapshots = append(snapshots, snapshot)
 	}
+	complete = true
 	return snapshots, snapshotDir, nil
 }
 
@@ -448,24 +466,26 @@ func restoreArchiveFiles(dir string, snapshots []archiveFileSnapshot, dirExisted
 	for _, snapshot := range snapshots {
 		switch snapshot.state {
 		case archivePathMissing:
-			if err := os.RemoveAll(snapshot.path); err != nil && !os.IsNotExist(err) {
-				record(err)
-			}
+			record(removeArchivePath(snapshot.path))
 		case archivePathRegular:
 			record(copyArchiveFile(snapshot.saved, snapshot.path, snapshot.mode))
 		case archivePathDir:
-			record(os.RemoveAll(snapshot.path))
+			record(removeArchivePath(snapshot.path))
 			record(copyDirTree(snapshot.saved, snapshot.path))
 		case archivePathOther:
-			continue
 		}
 	}
 	if !dirExisted {
-		if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
-			record(err)
-		}
+		record(removeArchivePath(dir))
 	}
 	return firstErr
+}
+
+func removeArchivePath(path string) error {
+	if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func copyArchiveFile(src, dst string, mode os.FileMode) error {

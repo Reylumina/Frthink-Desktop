@@ -13,11 +13,9 @@ import (
 	"frthink/internal/kit"
 )
 
-// chatMeasure is the reading width of the conversation and the composer. The
-// agent harnesses converge on one centered column: the transcript, the input and
-// the status share a measure, so the eye does not jump between them. The desk
-// runs wider than a phone because a desktop window has the room, and the
-// bubbles below cap a single turn inside it.
+// chatMeasure caps the reading width of the conversation and composer. The
+// transcript, input and status share one centered measure so the eye does not
+// jump between them; chatBubbleMax caps a single turn inside it.
 const chatMeasure float32 = 780
 
 // chatBubbleMax caps one message bubble: wide enough for a paragraph of prose,
@@ -27,21 +25,20 @@ const chatBubbleMax float32 = 640
 // writerUIState holds the writing desk's composer, chat selection, anchor
 // rail, preview and agent controls.
 type writerUIState struct {
-	// composerPillRev and appearancePreviewRev wake two small dynamic regions
-	// whose state also lives in plain settings fields.
-	composerPillRev *ui.Signal[uint64]
+	// composerPillRev wakes the model pill after its inline model or thinking
+	// controls change settings.
+	composerPillRev ui.Signal[uint64]
 	// chatSelection is the transcript's multi-select mode. While it is on the
 	// composer gives its place to the selection bar and every turn takes a check
 	// box.
 	chatSelection bool
 	chatSelected  *ui.Set[string]
-	// rail holds the anchor rail's drag and click-jump state. It lives in
-	// chat_rail.go beside the code that drives it.
+	// rail holds the anchor rail's drag and click-jump state.
 	rail                chatRailState
 	bodyMenuOpen        *ui.Signal[bool]
 	writerMaterialsOpen *ui.Signal[bool]
 	writerMoreOpen      *ui.Signal[bool]
-	modelSearchSig      *ui.Signal[string]
+	modelSearchSig      ui.Signal[string]
 	modelMenuOpen       *ui.Signal[bool]
 	focusMode           bool
 	// previewWidth is the manuscript column beside the conversation.
@@ -56,12 +53,12 @@ type writerUIState struct {
 	withdrawn   *withdrawnTurns
 	rangeDrafts map[string]rangeDraft
 	agentMode   bool
-	// activeAgentSig lets the agent settings strip and editor switch
-	// without rebuilding the settings page.
-	activeAgentSig *ui.Signal[string]
+	// activeAgentSig wakes the agent profile selector and editor when the
+	// active profile changes.
+	activeAgentSig ui.Signal[string]
 	// agentsRev wakes the agent profile selector and skill editor after
 	// profile changes without rebuilding the settings page.
-	agentsRev *ui.Signal[uint64]
+	agentsRev ui.Signal[uint64]
 }
 
 func (s *writerUIState) reset(a *App) {
@@ -74,7 +71,9 @@ func (s *writerUIState) reset(a *App) {
 	writeSignal(a, s.writerMoreOpen, false)
 	writeSignal(a, s.bodyMenuOpen, false)
 	writeSignal(a, s.modelMenuOpen, false)
-	writeSignal(a, a.modelSearchSignal(), "")
+	if s.modelSearchSig.Peek() != "" {
+		writeSignal(a, &s.modelSearchSig, "")
+	}
 	writeSignal(a, s.chatStatsOpen, false)
 	writeSignal(a, a.overflowMenuKey, "")
 	s.rangeDrafts = nil
@@ -111,9 +110,10 @@ func (a *App) writer(id string) {
 	ui.Column().Style(fillAreaStyle).Children(func() {
 		a.writerHeader(s, narrow)
 		modeKey := "chat"
-		if a.focusMode {
+		switch {
+		case a.focusMode:
 			modeKey = "focus"
-		} else if a.manuscriptPreviewVisible() {
+		case a.manuscriptPreviewVisible():
 			modeKey = "split"
 		}
 		ui.Column().Key("writer-mode:"+modeKey).Style(
@@ -169,14 +169,7 @@ func (a *App) chatColumn(s *Session, narrow bool) {
 // plane owns the outer bounds: the measure is what remains after its margins
 // and the anchor gutter, so dragging the inspector cannot overflow the prose.
 func (a *App) chatMeasureFor() float32 {
-	width := a.writerPaperWidth() - writerPaperInset*2 - writerPaperGutter
-	if width > chatMeasure {
-		width = chatMeasure
-	}
-	if width < 260 {
-		width = 260
-	}
-	return width
+	return min(max(a.writerPaperWidth()-writerPaperInset*2-writerPaperGutter, 260), chatMeasure)
 }
 
 func (a *App) writerPaneWidth() float32 {
@@ -204,7 +197,6 @@ func (a *App) syncBodyTypography(s *Session) {
 }
 
 func (a *App) writerHeader(s *Session, narrow bool) {
-	c := ui.Current()
 	splitOpen := a.manuscriptPreviewVisible()
 	// Single integrated 44 DIP top bar: when the manuscript split pane is open,
 	// its chapter title and close button share the same row directly above the
@@ -226,42 +218,49 @@ func (a *App) writerHeader(s *Session, narrow bool) {
 				a.writerHeaderBody(s, narrow)
 			})
 			if splitOpen {
-				ui.Row().Style(
-					style.Width(func() float32 { return a.previewWidth.Get() }),
-					style.NoShrink(true),
-					style.Height(style.Fill),
-					style.Padding(0, Space4, 0, Space5),
-					style.Gap(Space2),
-					style.Align(style.Center),
-					style.BorderWidth(0, 0, 0, 1),
-					deskStyle(c, func(p palette) style.Attr {
-						return style.Of(
-							style.Background(p.Sheet),
-							style.BorderColor(p.RuleSubtle),
-						)
-					}),
-				).Children(func() {
-					ui.Text(func() string {
-						if chapter, ok := chapterAtCursor(s); ok {
-							return chapter.Title
-						}
-						return "正文"
-					}).Style(
-						style.FontSize(TypeSmallSize),
-						style.FontWeight(600),
-						style.MaxLines(1),
-						style.Grow(1),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-					)
-					iconButton(iconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
-						a.previewHidden = true
-						a.previewOpenForced = false
-						a.Invalidate()
-					})
-				})
+				a.writerPreviewHeader(s)
 			}
 		})
 		divider()
+	})
+}
+
+// writerPreviewHeader carries the split pane's chapter title and close action
+// on the integrated workbench row.
+func (a *App) writerPreviewHeader(s *Session) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(func() float32 { return a.previewWidth.Get() }),
+		style.NoShrink(true),
+		style.Height(style.Fill),
+		style.Padding(0, Space4, 0, Space5),
+		style.Gap(Space2),
+		style.Align(style.Center),
+		style.BorderWidth(0, 0, 0, 1),
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderColor(p.RuleSubtle),
+			)
+		}),
+	).Children(func() {
+		ui.Text(func() string {
+			if chapter, ok := chapterAtCursor(s); ok {
+				return chapter.Title
+			}
+			return "正文"
+		}).Style(
+			style.FontSize(TypeSmallSize),
+			style.FontWeight(600),
+			style.MaxLines(1),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
+		iconButton(iconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
+			a.previewHidden = true
+			a.previewOpenForced = false
+			a.Invalidate()
+		})
 	})
 }
 
@@ -282,6 +281,7 @@ func (a *App) writerMetaLine(s *Session, narrow bool) string {
 // closeWriterPopovers dismisses every writer-surface popover so switching
 // between secondary menus happens cleanly in a single frame.
 func (a *App) closeWriterPopovers() {
+	writeSignal(a, a.overflowMenuKey, "")
 	writeSignal(a, a.modelMenuOpen, false)
 	writeSignal(a, a.chatStatsOpen, false)
 	writeSignal(a, a.bodyMenuOpen, false)
@@ -293,8 +293,22 @@ func (a *App) closeWriterPopovers() {
 	}
 }
 
-// writerHeaderBody lays out the left-aligned serif book title, inline metadata,
-// and the right-aligned action cluster on one calm horizontal line.
+// toggleWriterPopover opens or closes one writer popover exclusively,
+// dismissing every sibling first so only one transient surface is visible.
+func (a *App) toggleWriterPopover(open *ui.Signal[bool]) bool {
+	if open == nil {
+		return false
+	}
+	next := !open.Peek()
+	a.closeWriterPopovers()
+	if next {
+		writeSignal(a, open, true)
+	}
+	return next
+}
+
+// writerHeaderBody fills the workbench row with the book heading, running
+// metadata and writer header actions.
 func (a *App) writerHeaderBody(s *Session, narrow bool) {
 	if narrow {
 		a.workbenchHeading(s.Project.Title, "")
@@ -303,79 +317,74 @@ func (a *App) writerHeaderBody(s *Session, narrow bool) {
 			return a.writerMetaLine(s, narrow)
 		})
 	}
-	workbenchActions(func() {
-		canSplit := !isNarrow() && !a.focusMode && a.pageWidth() >= 900
-		quietButton("正文").Tooltip("显示或收起右侧正文预览分栏").OnClick(func() {
-			if canSplit {
-				if a.manuscriptPreviewVisible() {
-					a.previewHidden = true
-					a.previewOpenForced = false
-				} else {
-					a.previewHidden = false
-					a.previewOpenForced = true
-				}
-			} else {
-				a.pushPage(routeManuscript(s.Project.ID))
-			}
-			a.Invalidate()
-		})
-		rangeAnchor := kit.PopoverIconButton(
-			iconSliders, "范围", a.bodyMenuOpen,
-			func(panel ui.Element) { a.bodyMenuPanel(s, panel) },
-			kit.PopoverIconButtonConfig{OnClick: func() {
-				next := !a.bodyMenuOpen.Peek()
-				a.closeWriterPopovers()
-				writeSignal(a, a.bodyMenuOpen, next)
-			}},
-		)
-		rangeAnchor.Tooltip("正文发送范围与续写锚点")
-		hasSelection := func() bool {
-			selection := s.EditorState.Selection()
-			return selection.Anchor != selection.Head
+	workbenchActions(func() { a.writerHeaderActions(s) })
+}
+
+func (a *App) writerHeaderActions(s *Session) {
+	canSplit := !isNarrow() && !a.focusMode && a.pageWidth() >= 900
+	quietButton("正文").Tooltip("显示或收起右侧正文预览分栏").OnClick(func() {
+		switch {
+		case !canSplit:
+			a.pushPage(routeManuscript(s.Project.ID))
+		case a.manuscriptPreviewVisible():
+			a.previewHidden = true
+			a.previewOpenForced = false
+		default:
+			a.previewHidden = false
+			a.previewOpenForced = true
 		}
-		ui.Watch(hasSelection, func(selected, _ bool) {
-			if !selected && a.rewriteOpen != nil && a.rewriteOpen.Peek() {
-				a.stopRewrite()
-				writeSignal(a, a.rewriteOpen, false)
-			}
-		})
-		ui.Show(hasSelection, func() {
-			rewriteAnchor := kit.PopoverIconButton(
-				iconPen, "改写", a.rewriteOpen,
-				func(panel ui.Element) { a.rewritePanel(s, panel) },
-				kit.PopoverIconButtonConfig{OnClick: func() {
-					if a.rewriteOpen.Peek() {
-						a.stopRewrite()
-						writeSignal(a, a.rewriteOpen, false)
-					} else {
-						a.closeWriterPopovers()
-						a.beginRewrite(s)
-					}
-				}},
-			)
-			rewriteAnchor.Tooltip("改写选中的正文片段")
-		})
-		materialsAnchor := kit.PopoverIconButton(
-			iconFolder, "资料", a.writerMaterialsOpen,
-			func(panel ui.Element) { a.writerMaterialsPanel(s, panel) },
-			kit.PopoverIconButtonConfig{OnClick: func() {
-				next := !a.writerMaterialsOpen.Peek()
-				a.closeWriterPopovers()
-				writeSignal(a, a.writerMaterialsOpen, next)
-			}},
-		)
-		materialsAnchor.Tooltip("查看当前生效的写作资料与规则")
-		moreAnchor := kit.PopoverIconButton(
-			iconMore, "更多", a.writerMoreOpen,
-			func(panel ui.Element) { a.writerMorePanel(s, panel) },
-			kit.PopoverIconButtonConfig{OnClick: func() {
-				next := !a.writerMoreOpen.Peek()
-				a.closeWriterPopovers()
-				writeSignal(a, a.writerMoreOpen, next)
-			}},
-		)
-		moreAnchor.Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
+		a.Invalidate()
 	})
+	rangeAnchor := kit.PopoverIconButton(
+		iconSliders, "范围", a.bodyMenuOpen,
+		func(panel ui.Element) { a.bodyMenuPanel(s, panel) },
+		kit.PopoverIconButtonConfig{OnClick: func() {
+			a.toggleWriterPopover(a.bodyMenuOpen)
+		}},
+	)
+	rangeAnchor.Tooltip("正文发送范围与续写锚点")
+	hasSelection := func() bool {
+		selection := s.EditorState.Selection()
+		return selection.Anchor != selection.Head
+	}
+	ui.Watch(hasSelection, func(selected, _ bool) {
+		if !selected && a.rewriteOpen != nil && a.rewriteOpen.Peek() {
+			a.stopRewrite()
+			writeSignal(a, a.rewriteOpen, false)
+		}
+	})
+	ui.Show(hasSelection, func() {
+		rewriteAnchor := kit.PopoverIconButton(
+			iconPen, "改写", a.rewriteOpen,
+			func(panel ui.Element) { a.rewritePanel(s, panel) },
+			kit.PopoverIconButtonConfig{OnClick: func() {
+				if a.rewriteOpen.Peek() {
+					a.stopRewrite()
+					writeSignal(a, a.rewriteOpen, false)
+					return
+				}
+				a.closeWriterPopovers()
+				a.beginRewrite(s)
+			}},
+		)
+		rewriteAnchor.Tooltip("改写选中的正文片段")
+	})
+	materialsAnchor := kit.PopoverIconButton(
+		iconFolder, "资料", a.writerMaterialsOpen,
+		func(panel ui.Element) { a.writerMaterialsPanel(s, panel) },
+		kit.PopoverIconButtonConfig{OnClick: func() {
+			a.toggleWriterPopover(a.writerMaterialsOpen)
+		}},
+	)
+	materialsAnchor.Tooltip("查看当前生效的写作资料与规则")
+	moreAnchor := kit.PopoverIconButton(
+		iconMore, "更多", a.writerMoreOpen,
+		func(panel ui.Element) { a.writerMorePanel(s, panel) },
+		kit.PopoverIconButtonConfig{OnClick: func() {
+			a.toggleWriterPopover(a.writerMoreOpen)
+		}},
+	)
+	moreAnchor.Tooltip("写作 Agent、导出正文、提示词回看与更多操作")
 }
 
 func (a *App) manuscriptTextWidth(narrow bool) float32 {
@@ -420,8 +429,8 @@ func (a *App) manuscript(s *Session, narrow bool) {
 }
 
 // syncManuscriptStyles keeps the page from reading like a text editor: blank
-// separator lines take a third of a line, and chapter titles get the scale a
-// reader expects. The buffer itself is untouched.
+// separator lines derive their height from the paragraph gap, and chapter
+// titles take the heading scale. The buffer itself is untouched.
 func (a *App) syncManuscriptStyles(s *Session) {
 	version := s.Editor.Version()
 	if s.lineStylesSet && s.lineStyleVersion == version {
@@ -436,20 +445,9 @@ func (a *App) syncManuscriptStyles(s *Session) {
 	}
 	styles := make([]editor.LineStyle, 0, 8)
 	line := 0
-	for start := 0; ; {
-		end := strings.IndexByte(text[start:], '\n')
-		if end < 0 {
-			end = len(text)
-		} else {
-			end += start
-		}
-		lineText := text[start:end]
+	for lineText := range strings.SplitSeq(text, "\n") {
 		switch {
 		case strings.TrimSpace(lineText) == "":
-			gap := float32(a.settings.ParagraphGap)
-			if gap < 0 {
-				gap = 0
-			}
 			size := float32(a.settings.BodyFontSize)
 			if size <= 0 {
 				size = TypeBodySize
@@ -457,15 +455,10 @@ func (a *App) syncManuscriptStyles(s *Session) {
 			// A zero gap still leaves the separator line in the buffer, so the
 			// style asks for the thinnest row the editor accepts rather than a
 			// default paragraph break it would otherwise apply.
-			if gap < 0.5 {
-				gap = 0.5
-			}
-			lh := gap / size
+			gap := max(float32(a.settings.ParagraphGap), 0.5)
 			// Keep empty separator lines tall enough that the caret does not
 			// collapse into a stubby bar when clicked.
-			if lh < 0.9 {
-				lh = 0.9
-			}
+			lh := max(gap/size, 0.9)
 			styles = append(styles, editor.LineStyle{Line: line, LineHeight: lh})
 		case models.IsChapterHeading(lineText):
 			styles = append(styles, editor.LineStyle{
@@ -474,11 +467,7 @@ func (a *App) syncManuscriptStyles(s *Session) {
 				LineHeight: ChapterTitleLine,
 			})
 		}
-		if end >= len(text) {
-			break
-		}
 		line++
-		start = end + 1
 	}
 	s.EditorState.SetLineStyles(styles)
 }
@@ -540,8 +529,8 @@ func (s *Session) chapterCacheMatches() bool {
 	return true
 }
 
-// chapterByteOffsets returns the cached offsets without copying the buffer
-// when the chapter list has not changed.
+// chapterByteOffsets returns the cached offsets while the buffer version and
+// chapter list still match.
 func (s *Session) chapterByteOffsets() []int {
 	if s.chapterCacheMatches() {
 		return s.chapterOffsets
@@ -579,10 +568,7 @@ func (a *App) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
 	if line < 1.4 {
 		line = 1.5
 	}
-	gap := float32(a.settings.ParagraphGap)
-	if gap < 0 {
-		gap = 0
-	}
+	gap := max(float32(a.settings.ParagraphGap), 0)
 	theme.Font = a.uiFontFamily()
 	theme.FontSize = size
 	theme.LineHeight = line

@@ -21,6 +21,14 @@ type resilienceBackend struct {
 	deltaEvent func(text string) string
 }
 
+type streamFailureScenario struct {
+	name          string
+	timeout       bool
+	wantClass     StreamFailureClass
+	wantReason    string
+	wantErrorKind ErrorKind
+}
+
 func resilienceBackends() []resilienceBackend {
 	return []resilienceBackend{
 		{
@@ -65,7 +73,7 @@ func resilienceBackends() []resilienceBackend {
 	}
 }
 
-func collectStreamResult(t *testing.T, client Client, ctx context.Context, req Request) (string, *Event) {
+func collectStreamResult(ctx context.Context, t *testing.T, client Client, req Request) (string, *Event) {
 	t.Helper()
 	var text strings.Builder
 	var failure *Event
@@ -81,15 +89,35 @@ func collectStreamResult(t *testing.T, client Client, ctx context.Context, req R
 	return text.String(), failure
 }
 
+func assertStreamFailure(t *testing.T, text string, failure *Event, partial string, scenario streamFailureScenario) {
+	t.Helper()
+	if !strings.Contains(text, partial) {
+		t.Fatalf("delta text = %q, want partial %q", text, partial)
+	}
+	if failure == nil {
+		t.Fatal("stream ended without an error event")
+	}
+	if !strings.Contains(failure.Text, partial) {
+		t.Fatalf("error event lost partial output: %q", failure.Text)
+	}
+	if failure.FailureClass != scenario.wantClass {
+		t.Fatalf("failure class = %q, want %q (err=%v)", failure.FailureClass, scenario.wantClass, failure.Err)
+	}
+	if failure.Reason != scenario.wantReason {
+		t.Fatalf("failure reason = %q, want %q", failure.Reason, scenario.wantReason)
+	}
+	var apiErr *Error
+	if !errors.As(failure.Err, &apiErr) {
+		t.Fatalf("error = %T %v, want *Error", failure.Err, failure.Err)
+	}
+	if apiErr.Kind != scenario.wantErrorKind {
+		t.Fatalf("error kind = %q, want %q (err=%v)", apiErr.Kind, scenario.wantErrorKind, apiErr)
+	}
+}
+
 func TestStreamPartialOutputRetentionOnInterruptionAndTimeout(t *testing.T) {
 	const partial = "前半段已经生成"
-	scenarios := []struct {
-		name          string
-		timeout       bool
-		wantClass     StreamFailureClass
-		wantReason    string
-		wantErrorKind ErrorKind
-	}{
+	scenarios := []streamFailureScenario{
 		{
 			name:          "interrupted",
 			wantClass:     StreamFailureTransient,
@@ -111,8 +139,7 @@ func TestStreamPartialOutputRetentionOnInterruptionAndTimeout(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "text/event-stream")
 					if !scenario.timeout {
-						// Declare more bytes than we send so returning closes the
-						// connection mid-stream with an unexpected EOF.
+						// Advertise more bytes than sent so closing mid-stream yields an unexpected EOF.
 						w.Header().Set("Content-Length", "100000")
 					}
 					w.WriteHeader(http.StatusOK)
@@ -130,29 +157,8 @@ func TestStreamPartialOutputRetentionOnInterruptionAndTimeout(t *testing.T) {
 					defer cancel()
 				}
 				request := NewRequest(backend.model, []models.LLMMessage{models.UserMessage("hi")})
-				text, failure := collectStreamResult(t, backend.newClient(server.URL), ctx, request)
-				if !strings.Contains(text, partial) {
-					t.Fatalf("delta text = %q, want partial %q", text, partial)
-				}
-				if failure == nil {
-					t.Fatal("stream ended without an error event")
-				}
-				if !strings.Contains(failure.Text, partial) {
-					t.Fatalf("error event lost partial output: %q", failure.Text)
-				}
-				if failure.FailureClass != scenario.wantClass {
-					t.Fatalf("failure class = %q, want %q (err=%v)", failure.FailureClass, scenario.wantClass, failure.Err)
-				}
-				if failure.Reason != scenario.wantReason {
-					t.Fatalf("failure reason = %q, want %q", failure.Reason, scenario.wantReason)
-				}
-				var apiErr *Error
-				if !errors.As(failure.Err, &apiErr) {
-					t.Fatalf("error = %T %v, want *Error", failure.Err, failure.Err)
-				}
-				if apiErr.Kind != scenario.wantErrorKind {
-					t.Fatalf("error kind = %q, want %q (err=%v)", apiErr.Kind, scenario.wantErrorKind, apiErr)
-				}
+				text, failure := collectStreamResult(ctx, t, backend.newClient(server.URL), request)
+				assertStreamFailure(t, text, failure, partial, scenario)
 			})
 		}
 	}

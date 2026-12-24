@@ -17,19 +17,19 @@ var worldSections = []worldSection{"概览", "世界书", "人物卡", "事件�
 // worldState holds the world book page's section selection, entity drafts,
 // cached filters and background refresh tasks.
 type worldState struct {
-	worldSectionSig    *ui.Signal[worldSection]
-	worldCharacterSig  *ui.Signal[int]
-	worldEventSig      *ui.Signal[int]
-	worldWorldbookSig  *ui.Signal[int]
+	worldSectionSig    ui.Signal[worldSection]
+	worldCharacterSig  ui.Signal[int]
+	worldEventSig      ui.Signal[int]
+	worldWorldbookSig  ui.Signal[int]
 	newCharacterName   string
 	newEventTitle      string
 	newWorldbookTitle  string
-	worldCharQuerySig  *ui.Signal[string]
+	worldCharQuerySig  ui.Signal[string]
 	worldCharSortByNew bool
 	worldGroupOpen     *ui.Signal[bool]
 	charLibraryOpen    *ui.Signal[bool]
-	worldEventQuerySig *ui.Signal[string]
-	worldBookQuerySig  *ui.Signal[string]
+	worldEventQuerySig ui.Signal[string]
+	worldBookQuerySig  ui.Signal[string]
 	worldKeysFor       string
 	worldKeysDraft     string
 	worldFilterKey     worldIndexCacheKey
@@ -37,10 +37,10 @@ type worldState struct {
 	worldFilterValid   bool
 	// worldIndexRev wakes only the left entity index list and heading while an
 	// entity name is typed in the detail column.
-	worldIndexRev *ui.Signal[uint64]
+	worldIndexRev ui.Signal[uint64]
 	// worldRev wakes the world page panes after an entity or group edit that
 	// changes what they show.
-	worldRev              *ui.Signal[uint64]
+	worldRev              ui.Signal[uint64]
 	worldTask             bgTask
 	worldRefresh          string
 	worldTaskLabel        string
@@ -56,12 +56,18 @@ func (s *worldState) reset(a *App) {
 	s.newCharacterName = ""
 	s.newEventTitle = ""
 	s.newWorldbookTitle = ""
-	writeSignal(a, a.worldCharQuerySignal(), "")
+	if s.worldCharQuerySig.Peek() != "" {
+		writeSignal(a, &s.worldCharQuerySig, "")
+	}
 	s.worldCharSortByNew = false
 	writeSignal(a, s.worldGroupOpen, false)
 	writeSignal(a, s.charLibraryOpen, false)
-	writeSignal(a, a.worldEventQuerySignal(), "")
-	writeSignal(a, a.worldBookQuerySignal(), "")
+	if s.worldEventQuerySig.Peek() != "" {
+		writeSignal(a, &s.worldEventQuerySig, "")
+	}
+	if s.worldBookQuerySig.Peek() != "" {
+		writeSignal(a, &s.worldBookQuerySig, "")
+	}
 	s.worldKeysFor = ""
 	s.worldKeysDraft = ""
 	s.worldFilterKey = worldIndexCacheKey{}
@@ -118,21 +124,15 @@ func validWorldSection(section worldSection) bool {
 	return slices.Contains(worldSections, section)
 }
 
-func (a *App) worldSectionSignal() *ui.Signal[worldSection] {
-	if a.worldSectionSig == nil {
-		a.worldSectionSig = ui.NewSignal(worldSections[0])
-	}
-	return a.worldSectionSig
+// worldSectionSignal tracks the selected world tab; route sync normalises the
+// zero value to worldSections[0].
+func (s *worldState) worldSectionSignal() *ui.Signal[worldSection] {
+	return &s.worldSectionSig
 }
 
 // worldRevSignal is the revision shared by the world page panes after an edit
 // that changes the entity list or the selected entity's detail.
-func (a *App) worldRevSignal() *ui.Signal[uint64] {
-	if a.worldRev == nil {
-		a.worldRev = ui.NewSignal[uint64](0)
-	}
-	return a.worldRev
-}
+func (s *worldState) worldRevSignal() *ui.Signal[uint64] { return &s.worldRev }
 
 // invalidateWorld wakes the world page panes and the entity index without
 // rebuilding the routed page or shell. Typing stays on bumpWorldIndexRev so a
@@ -148,43 +148,35 @@ func (a *App) invalidateWorld() {
 }
 
 func (a *App) setWorldSection(section worldSection) {
-	if !validWorldSection(section) {
+	sig := a.worldSectionSignal()
+	if !validWorldSection(section) || sig.Peek() == section {
 		return
 	}
-	writeSignal(a, a.worldSectionSignal(), section)
+	writeSignal(a, sig, section)
 }
 
-func (a *App) worldCharacterSignal() *ui.Signal[int] {
-	if a.worldCharacterSig == nil {
-		a.worldCharacterSig = ui.NewSignal(0)
-	}
-	return a.worldCharacterSig
-}
+func (s *worldState) worldCharacterSignal() *ui.Signal[int] { return &s.worldCharacterSig }
 
 func (a *App) setWorldCharacter(index int) {
-	writeSignal(a, a.worldCharacterSignal(), index)
+	if a.worldCharacterSig.Peek() != index {
+		writeSignal(a, &a.worldCharacterSig, index)
+	}
 }
 
-func (a *App) worldEventSignal() *ui.Signal[int] {
-	if a.worldEventSig == nil {
-		a.worldEventSig = ui.NewSignal(0)
-	}
-	return a.worldEventSig
-}
+func (s *worldState) worldEventSignal() *ui.Signal[int] { return &s.worldEventSig }
 
 func (a *App) setWorldEvent(index int) {
-	writeSignal(a, a.worldEventSignal(), index)
+	if a.worldEventSig.Peek() != index {
+		writeSignal(a, &a.worldEventSig, index)
+	}
 }
 
-func (a *App) worldWorldbookSignal() *ui.Signal[int] {
-	if a.worldWorldbookSig == nil {
-		a.worldWorldbookSig = ui.NewSignal(0)
-	}
-	return a.worldWorldbookSig
-}
+func (s *worldState) worldWorldbookSignal() *ui.Signal[int] { return &s.worldWorldbookSig }
 
 func (a *App) setWorldWorldbook(index int) {
-	writeSignal(a, a.worldWorldbookSignal(), index)
+	if a.worldWorldbookSig.Peek() != index {
+		writeSignal(a, &a.worldWorldbookSig, index)
+	}
 }
 
 // worldSectionBody renders the section the tabs chose with a keyed spring swap.

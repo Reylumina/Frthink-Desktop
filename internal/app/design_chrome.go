@@ -128,9 +128,8 @@ func moduleCard(head moduleHead, body func()) {
 	modulePane(head, body).Style(style.Width(style.Fill))
 }
 
-// modulePane builds the same card but leaves its size to the caller, for a pane that sits
-// beside another one and takes a fixed width or a share of the row. The padding is 16 DIP,
-// the title sits 4 DIP above its hint, and the body starts 12 DIP below the header.
+// modulePane builds the same card but leaves its size to the caller, for a pane
+// that sits beside another one and takes a fixed width or a share of the row.
 func modulePane(head moduleHead, body func()) ui.Element {
 	return cardMaterial().Style(style.MinHeight(0), style.Padding(Space5)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(Space4)).Children(func() {
@@ -146,11 +145,9 @@ func cardHead(head moduleHead) {
 	c := ui.Current()
 	if head.Title != "" || head.TitleValue != nil {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3)).Children(func() {
-			var title ui.Element
+			title := ui.Text(head.Title)
 			if head.TitleValue != nil {
 				title = ui.Text(head.TitleValue)
-			} else {
-				title = ui.Text(head.Title)
 			}
 			title.Style(
 				style.FontSize(TypeHeadingSize),

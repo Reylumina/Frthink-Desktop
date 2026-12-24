@@ -1,10 +1,15 @@
 package updater
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,9 +22,52 @@ func stubHasActiveProxy(t *testing.T, active bool) {
 	t.Cleanup(func() { hasActiveProxy = old })
 }
 
+func stubReleaseAPI(t *testing.T, endpoint string) {
+	t.Helper()
+	old := releaseAPIURL
+	releaseAPIURL = endpoint
+	t.Cleanup(func() { releaseAPIURL = old })
+}
+
+func stubDefaultMirrors(t *testing.T, mirrors ...string) {
+	t.Helper()
+	old := defaultGitHubMirrors
+	defaultGitHubMirrors = mirrors
+	t.Cleanup(func() { defaultGitHubMirrors = old })
+}
+
+func stubSlowThresholds(t *testing.T, grace time.Duration, minBytesPerSec int64) {
+	t.Helper()
+	oldGrace, oldRate := slowGrace, minDownloadRate
+	slowGrace, minDownloadRate = grace, minBytesPerSec
+	t.Cleanup(func() { slowGrace, minDownloadRate = oldGrace, oldRate })
+}
+
+func newSetupServer(t *testing.T, body string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func assertDownloadedSetup(t *testing.T, path, want string) {
+	t.Helper()
+	t.Cleanup(func() { _ = os.Remove(path) })
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != want {
+		t.Fatalf("downloaded %q, want %q", data, want)
+	}
+}
+
 func TestApplyMirrorPrefix(t *testing.T) {
 	raw := "https://github.com/Reylumina/Frthink-Desktop/releases/download/v0.5.56/FrthinkSetup.exe"
-	if got := applyMirrorPrefix("https://ghfast.top/", raw); got != "https://ghfast.top/"+raw {
+	if got := applyMirrorPrefix("https://ghproxy.net/", raw); got != "https://ghproxy.net/"+raw {
 		t.Fatalf("got %q", got)
 	}
 	if got := applyMirrorPrefix("https://mirror.example.com", raw); got != "https://mirror.example.com/"+raw {
@@ -27,6 +75,16 @@ func TestApplyMirrorPrefix(t *testing.T) {
 	}
 	if got := applyMirrorPrefix("https://proxy.example/?target={url}", raw); got != "https://proxy.example/?target="+raw {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestDefaultGitHubMirrorsKeepOnlyWorkingProxy(t *testing.T) {
+	if len(defaultGitHubMirrors) != 1 || defaultGitHubMirrors[0] != "https://ghproxy.net/" {
+		t.Fatalf("default mirrors = %v, want only ghproxy.net", defaultGitHubMirrors)
+	}
+	candidates := orderedMirrors("", "https://example.com/FrthinkSetup.exe")
+	if len(candidates) != 2 || candidates[0].prefix != "https://ghproxy.net/" || candidates[1].prefix != "" {
+		t.Fatalf("ordered candidates = %+v, want mirror then direct GitHub", candidates)
 	}
 }
 
@@ -49,10 +107,10 @@ func TestCompareVersions(t *testing.T) {
 
 func TestReleaseTagFromLocation(t *testing.T) {
 	cases := map[string]string{
-		"https://github.com/Reylumina/Frthink-Desktop/releases/tag/v0.5.56":  "v0.5.56",
-		"https://ghfast.top/https://github.com/x/y/releases/tag/v0.5.57?x=1": "v0.5.57",
-		"/Reylumina/Frthink-Desktop/releases/tag/v0.5.58":                    "v0.5.58",
-		"https://github.com/Reylumina/Frthink-Desktop/releases/latest":       "",
+		"https://github.com/Reylumina/Frthink-Desktop/releases/tag/v0.5.56":   "v0.5.56",
+		"https://ghproxy.net/https://github.com/x/y/releases/tag/v0.5.57?x=1": "v0.5.57",
+		"/Reylumina/Frthink-Desktop/releases/tag/v0.5.58":                     "v0.5.58",
+		"https://github.com/Reylumina/Frthink-Desktop/releases/latest":        "",
 	}
 	for loc, want := range cases {
 		if got := releaseTagFromLocation(loc); got != want {
@@ -62,13 +120,11 @@ func TestReleaseTagFromLocation(t *testing.T) {
 }
 
 func TestFetchReleaseFromAPIPicksSetupAsset(t *testing.T) {
-	oldAPI := githubAPIReleaseLatest
-	t.Cleanup(func() { githubAPIReleaseLatest = oldAPI })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"tag_name":"v0.5.56","body":"更新说明","assets":[{"name":"Frthink.exe","browser_download_url":"https://example.com/Frthink.exe","size":10},{"name":"FrthinkSetup.exe","browser_download_url":"https://example.com/FrthinkSetup.exe","size":20}]}`))
 	}))
 	defer srv.Close()
-	githubAPIReleaseLatest = srv.URL
+	stubReleaseAPI(t, srv.URL)
 
 	rel, err := fetchReleaseFromAPI(t.Context(), srv.Client())
 	if err != nil {
@@ -84,8 +140,6 @@ func TestFetchReleaseFromAPIPicksSetupAsset(t *testing.T) {
 }
 
 func TestUpdateAPINotFoundMeansNoReleasePublished(t *testing.T) {
-	oldAPI := githubAPIReleaseLatest
-	t.Cleanup(func() { githubAPIReleaseLatest = oldAPI })
 	notFound := httptest.NewServer(http.NotFoundHandler())
 	defer notFound.Close()
 	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -96,93 +150,87 @@ func TestUpdateAPINotFoundMeansNoReleasePublished(t *testing.T) {
 	deadURL := dead.URL
 	dead.Close()
 
-	githubAPIReleaseLatest = notFound.URL
+	stubReleaseAPI(t, notFound.URL)
 	if _, err := fetchReleaseFromAPI(t.Context(), notFound.Client()); !errors.Is(err, ErrNoUpdatePublished) {
 		t.Fatalf("404 API error = %v, want ErrNoUpdatePublished", err)
 	}
-	githubAPIReleaseLatest = deadURL
+	releaseAPIURL = deadURL
 	if _, err := fetchReleaseFromAPI(t.Context(), http.DefaultClient); err == nil || errors.Is(err, ErrNoUpdatePublished) {
 		t.Fatalf("network error = %v, want real failure", err)
 	}
-	githubAPIReleaseLatest = html.URL
+	releaseAPIURL = html.URL
 	if _, err := fetchReleaseFromAPI(t.Context(), html.Client()); err == nil || errors.Is(err, ErrNoUpdatePublished) {
 		t.Fatalf("invalid JSON = %v, want real failure", err)
 	}
 }
 
+func TestFetchReleaseFromAPIRateLimitError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	stubReleaseAPI(t, srv.URL)
+
+	_, err := fetchReleaseFromAPI(t.Context(), srv.Client())
+	if err == nil || !strings.Contains(err.Error(), "频率限制") || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("403 error = %v, want Chinese rate-limit message", err)
+	}
+}
+
 func TestDownloadSetupInstallFallsBackToNextMirror(t *testing.T) {
-	oldMirrors := defaultGitHubMirrors
-	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
 	stubHasActiveProxy(t, false)
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer bad.Close()
-	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "4")
-		_, _ = w.Write([]byte("exe!"))
-	}))
-	defer good.Close()
-	defaultGitHubMirrors = []string{bad.URL + "/?u={url}", good.URL + "/?u={url}"}
+	good := newSetupServer(t, "MZ!!")
+	stubDefaultMirrors(t, bad.URL+"/?u={url}", good.URL+"/?u={url}")
 
-	path, err := downloadSetupInstall(t.Context(), good.Client(), "", "https://github.com/x/y/FrthinkSetup.exe", 4, func(int64, int64) {})
+	path, err := downloadSetup(t.Context(), good.Client(), "", "https://github.com/x/y/FrthinkSetup.exe", 4, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(path) }()
-	data, err := os.ReadFile(path)
+	assertDownloadedSetup(t, path, "MZ!!")
+}
+
+func TestDownloadSetupInstallRejectsHTMLErrorPageAndFallsBack(t *testing.T) {
+	stubHasActiveProxy(t, false)
+	bad := newSetupServer(t, "<html>mirror error</html>")
+	good := newSetupServer(t, "MZ!!")
+	stubDefaultMirrors(t, bad.URL+"/?u={url}", good.URL+"/?u={url}")
+
+	path, err := downloadSetup(t.Context(), good.Client(), "", "https://github.com/x/y/FrthinkSetup.exe", 4, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "exe!" {
-		t.Fatalf("downloaded %q, want exe!", data)
-	}
+	assertDownloadedSetup(t, path, "MZ!!")
 }
 
 func TestDownloadSetupInstallRacesMirrorsAndSkipsHangingMirror(t *testing.T) {
-	oldMirrors := defaultGitHubMirrors
-	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
 	stubHasActiveProxy(t, false)
 
 	hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	}))
 	defer hanging.Close()
-	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "4")
-		_, _ = w.Write([]byte("fast"))
-	}))
-	defer fast.Close()
-	defaultGitHubMirrors = []string{hanging.URL + "/?u={url}", fast.URL + "/?u={url}"}
+	fast := newSetupServer(t, "MZfast")
+	stubDefaultMirrors(t, hanging.URL+"/?u={url}", fast.URL+"/?u={url}")
 
 	start := time.Now()
-	path, err := downloadSetupInstall(t.Context(), fast.Client(), "", fast.URL+"/direct", 4, func(int64, int64) {})
+	path, err := downloadSetup(t.Context(), fast.Client(), "", fast.URL+"/direct", 6, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(path) }()
+	assertDownloadedSetup(t, path, "MZfast")
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("parallel race took %v, expected immediate fast mirror", elapsed)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "fast" {
-		t.Fatalf("downloaded %q, want fast", data)
 	}
 }
 
 func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
-	oldAPI := githubAPIReleaseLatest
-	t.Cleanup(func() { githubAPIReleaseLatest = oldAPI })
 	stubHasActiveProxy(t, false)
 
-	installer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "4")
-		_, _ = w.Write([]byte("exe!"))
-	}))
-	defer installer.Close()
+	installer := newSetupServer(t, "MZ!!")
 	downloadURL := installer.URL + "/FrthinkSetup.exe"
 	release := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Has("u") {
@@ -192,7 +240,7 @@ func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tag_name":"v999.0.0","body":"更新说明","assets":[{"name":"FrthinkSetup.exe","browser_download_url":"` + downloadURL + `","size":4}]}`))
 	}))
 	defer release.Close()
-	githubAPIReleaseLatest = release.URL
+	stubReleaseAPI(t, release.URL)
 
 	backend := NewReleaseBackend()
 	backend.client = release.Client()
@@ -239,14 +287,12 @@ func TestReleaseBackendCheckInstallsAndReplacesPreviousSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "exe!" {
-		t.Fatalf("downloaded %q, want exe!", data)
+	if string(data) != "MZ!!" {
+		t.Fatalf("downloaded %q, want MZ!!", data)
 	}
 }
 
 func TestDownloadSetupInstallTriesDirectFirstWithProxy(t *testing.T) {
-	oldMirrors := defaultGitHubMirrors
-	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
 	stubHasActiveProxy(t, true)
 
 	var mirrorHits atomic.Int64
@@ -255,69 +301,38 @@ func TestDownloadSetupInstallTriesDirectFirstWithProxy(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer mirror.Close()
-	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "6")
-		_, _ = w.Write([]byte("direct"))
-	}))
-	defer direct.Close()
-	defaultGitHubMirrors = []string{mirror.URL + "/?u={url}"}
+	direct := newSetupServer(t, "MZdir!")
+	stubDefaultMirrors(t, mirror.URL+"/?u={url}")
 
-	path, err := downloadSetupInstall(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 6, func(int64, int64) {})
+	path, err := downloadSetup(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 6, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(path) }()
 	if hits := mirrorHits.Load(); hits != 0 {
 		t.Fatalf("mirror hits = %d, want 0 when direct succeeds first", hits)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "direct" {
-		t.Fatalf("downloaded %q, want direct", data)
-	}
+	assertDownloadedSetup(t, path, "MZdir!")
 }
 
 func TestDownloadSetupInstallDirectFirstFallsBackToMirror(t *testing.T) {
-	oldMirrors := defaultGitHubMirrors
-	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
 	stubHasActiveProxy(t, true)
 
 	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer direct.Close()
-	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "6")
-		_, _ = w.Write([]byte("mirror"))
-	}))
-	defer mirror.Close()
-	defaultGitHubMirrors = []string{mirror.URL + "/?u={url}"}
+	mirror := newSetupServer(t, "MZmirr")
+	stubDefaultMirrors(t, mirror.URL+"/?u={url}")
 
-	path, err := downloadSetupInstall(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 6, func(int64, int64) {})
+	path, err := downloadSetup(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 6, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(path) }()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "mirror" {
-		t.Fatalf("downloaded %q, want mirror", data)
-	}
+	assertDownloadedSetup(t, path, "MZmirr")
 }
 
 func TestDownloadSetupInstallSlowChannelAbortsAndFallsBack(t *testing.T) {
-	oldMirrors := defaultGitHubMirrors
-	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
-	oldGrace, oldMin := updateSlowGrace, updateMinBytesPerSec
-	t.Cleanup(func() {
-		updateSlowGrace, updateMinBytesPerSec = oldGrace, oldMin
-	})
-	updateSlowGrace = 50 * time.Millisecond
-	updateMinBytesPerSec = 1 << 20
+	stubSlowThresholds(t, 50*time.Millisecond, 1<<20)
 	stubHasActiveProxy(t, false)
 
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -342,48 +357,34 @@ func TestDownloadSetupInstallSlowChannelAbortsAndFallsBack(t *testing.T) {
 	defer slow.Close()
 	slowClient := slow.Client()
 
-	if _, err := downloadSetupFile(t.Context(), slowClient, slow.URL, 1048576, nil, true); err == nil || err.Error() != "下载通道速度过慢" {
+	if _, err := downloadSetupFromURL(t.Context(), slowClient, slow.URL, 1048576, nil, true); err == nil || err.Error() != "下载通道速度过慢" {
 		t.Fatalf("abortOnSlow error = %v, want 下载通道速度过慢", err)
 	}
 
 	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(120 * time.Millisecond)
-		w.Header().Set("Content-Length", "4")
-		_, _ = w.Write([]byte("fast"))
+		w.Header().Set("Content-Length", "6")
+		_, _ = w.Write([]byte("MZfast"))
 	}))
 	defer direct.Close()
-	defaultGitHubMirrors = []string{slow.URL + "/?u={url}"}
+	stubDefaultMirrors(t, slow.URL+"/?u={url}")
 
-	path, err := downloadSetupInstall(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 4, func(int64, int64) {})
+	path, err := downloadSetup(t.Context(), direct.Client(), "", direct.URL+"/FrthinkSetup.exe", 6, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(path) }()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "fast" {
-		t.Fatalf("downloaded %q, want fast", data)
-	}
+	assertDownloadedSetup(t, path, "MZfast")
 }
 
 func TestDownloadSetupInstallLastChannelSlowCompletes(t *testing.T) {
-	oldMirrors := defaultGitHubMirrors
-	t.Cleanup(func() { defaultGitHubMirrors = oldMirrors })
-	oldGrace, oldMin := updateSlowGrace, updateMinBytesPerSec
-	t.Cleanup(func() {
-		updateSlowGrace, updateMinBytesPerSec = oldGrace, oldMin
-	})
-	updateSlowGrace = 20 * time.Millisecond
-	updateMinBytesPerSec = 1 << 20
+	stubSlowThresholds(t, 20*time.Millisecond, 1<<20)
 	stubHasActiveProxy(t, false)
 
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "4")
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
-		_, _ = w.Write([]byte("sl"))
+		_, _ = w.Write([]byte("MZ"))
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -391,18 +392,258 @@ func TestDownloadSetupInstallLastChannelSlowCompletes(t *testing.T) {
 		_, _ = w.Write([]byte("ow"))
 	}))
 	defer slow.Close()
-	defaultGitHubMirrors = nil
+	stubDefaultMirrors(t)
 
-	path, err := downloadSetupInstall(t.Context(), slow.Client(), "", slow.URL+"/FrthinkSetup.exe", 4, func(int64, int64) {})
+	path, err := downloadSetup(t.Context(), slow.Client(), "", slow.URL+"/FrthinkSetup.exe", 4, func(int64, int64) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(path) }()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	assertDownloadedSetup(t, path, "MZow")
+}
+
+func TestCleanupStaleSetupFiles(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	files := map[string]time.Time{
+		"FrthinkSetup-old.exe":   now.Add(-2 * time.Hour),
+		"FrthinkSetup-fresh.exe": now.Add(-5 * time.Minute),
+		"OtherSetup-old.exe":     now.Add(-2 * time.Hour),
+		"FrthinkSetup-old.tmp":   now.Add(-2 * time.Hour),
 	}
-	if string(data) != "slow" {
-		t.Fatalf("downloaded %q, want slow", data)
+	for name, modTime := range files {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("MZ"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cleanupStaleSetupFiles(dir, now)
+
+	if _, err := os.Stat(filepath.Join(dir, "FrthinkSetup-old.exe")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale setup still exists: err=%v", err)
+	}
+	for _, name := range []string{"FrthinkSetup-fresh.exe", "OtherSetup-old.exe", "FrthinkSetup-old.tmp"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("%s was removed: %v", name, err)
+		}
+	}
+	cleanupStaleSetupFiles(filepath.Join(dir, "missing"), now)
+}
+
+func TestReleaseBackendRelaunchErrors(t *testing.T) {
+	backend := &ReleaseBackend{}
+	if err := backend.Relaunch(); err == nil || !strings.Contains(err.Error(), "安装程序") {
+		t.Fatalf("empty setup relaunch error = %v, want missing installer error", err)
+	}
+	backend.setSetupPath(filepath.Join(t.TempDir(), "missing", "FrthinkSetup.exe"))
+	if err := backend.Relaunch(); err == nil || !strings.Contains(err.Error(), "启动更新安装程序失败") {
+		t.Fatalf("missing executable relaunch error = %v, want start failure", err)
+	}
+}
+
+func TestRaceFirstCancelsLosersAndCleansUp(t *testing.T) {
+	parentCtx, cancelParent := context.WithCancel(t.Context())
+	defer cancelParent()
+
+	winnerCtxCh := make(chan context.Context, 1)
+	loserCanceled := make(chan struct{})
+	releaseLate := make(chan struct{})
+	cleanupCh := make(chan string, 1)
+
+	attempts := []func(context.Context) (string, error){
+		func(ctx context.Context) (string, error) {
+			winnerCtxCh <- ctx
+			return "winner", nil
+		},
+		func(ctx context.Context) (string, error) {
+			<-ctx.Done()
+			close(loserCanceled)
+			return "", ctx.Err()
+		},
+		func(context.Context) (string, error) {
+			<-releaseLate
+			return "late-success", nil
+		},
+	}
+	type outcome struct {
+		index   int
+		value   string
+		release context.CancelFunc
+		err     error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		index, value, release, err := raceFirst(parentCtx, attempts, func(value string) {
+			cleanupCh <- value
+		})
+		done <- outcome{index: index, value: value, release: release, err: err}
+	}()
+
+	select {
+	case <-loserCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("losing attempt was not canceled")
+	}
+	close(releaseLate)
+
+	var got outcome
+	select {
+	case got = <-done:
+	case <-time.After(time.Second):
+		t.Fatal("raceFirst did not drain late outcomes")
+	}
+	if got.err != nil || got.index != 0 || got.value != "winner" || got.release == nil {
+		t.Fatalf("raceFirst = index %d value %q release=%v err=%v", got.index, got.value, got.release != nil, got.err)
+	}
+	select {
+	case cleaned := <-cleanupCh:
+		if cleaned != "late-success" {
+			t.Fatalf("cleanup value = %q, want late-success", cleaned)
+		}
+	default:
+		t.Fatal("late successful loser was not cleaned up")
+	}
+
+	winnerCtx := <-winnerCtxCh
+	select {
+	case <-winnerCtx.Done():
+		t.Fatal("winner context canceled before release")
+	default:
+	}
+	got.release()
+	select {
+	case <-winnerCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("winner context not canceled by release")
+	}
+}
+
+func TestRaceFirstCancelsAllAttemptsWhenEveryCandidateFails(t *testing.T) {
+	parentCtx, cancelParent := context.WithCancel(t.Context())
+	defer cancelParent()
+
+	contexts := make(chan context.Context, 2)
+	attempts := []func(context.Context) (string, error){
+		func(ctx context.Context) (string, error) {
+			contexts <- ctx
+			return "", errors.New("first")
+		},
+		func(ctx context.Context) (string, error) {
+			contexts <- ctx
+			return "", errors.New("second")
+		},
+	}
+	index, value, release, err := raceFirst(parentCtx, attempts, nil)
+	if index != -1 || value != "" || release != nil || err == nil {
+		t.Fatalf("raceFirst failure = index %d value %q release=%v err=%v", index, value, release, err)
+	}
+	for range len(attempts) {
+		attemptCtx := <-contexts
+		select {
+		case <-attemptCtx.Done():
+		default:
+			t.Fatal("failed attempt context was not canceled")
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type trackingBody struct {
+	io.Reader
+	closed atomic.Bool
+}
+
+func (b *trackingBody) Close() error {
+	b.closed.Store(true)
+	return nil
+}
+
+func TestOpenFastestSetupResponseCancelsAndClosesLosingResponse(t *testing.T) {
+	fastCtxCh := make(chan context.Context, 1)
+	lateCanceled := make(chan struct{})
+	releaseLate := make(chan struct{})
+	lateBody := &trackingBody{Reader: strings.NewReader("late")}
+
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Host {
+		case "fast.example":
+			fastCtxCh <- req.Context()
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				Header:        make(http.Header),
+				Body:          io.NopCloser(strings.NewReader("MZ!!")),
+				ContentLength: 4,
+			}, nil
+		case "late.example":
+			<-req.Context().Done()
+			close(lateCanceled)
+			<-releaseLate
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				Header:        make(http.Header),
+				Body:          lateBody,
+				ContentLength: 4,
+			}, nil
+		default:
+			return nil, errors.New("unexpected URL")
+		}
+	})}
+
+	type result struct {
+		index  int
+		resp   *http.Response
+		cancel context.CancelFunc
+		err    error
+	}
+	done := make(chan result, 1)
+	candidates := []mirrorCandidate{
+		{url: "https://fast.example/FrthinkSetup.exe"},
+		{url: "https://late.example/FrthinkSetup.exe"},
+	}
+	go func() {
+		index, resp, cancel, err := openFastestSetup(t.Context(), client, candidates)
+		done <- result{index: index, resp: resp, cancel: cancel, err: err}
+	}()
+
+	select {
+	case <-lateCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("losing request was not canceled")
+	}
+	close(releaseLate)
+
+	var got result
+	select {
+	case got = <-done:
+	case <-time.After(time.Second):
+		t.Fatal("openFastestSetup did not drain the late response")
+	}
+	if got.err != nil || got.index != 0 || got.resp == nil || got.cancel == nil {
+		t.Fatalf("openFastestSetup = index %d resp=%v cancel=%v err=%v",
+			got.index, got.resp != nil, got.cancel != nil, got.err)
+	}
+	if !lateBody.closed.Load() {
+		t.Fatal("losing response body was not closed")
+	}
+
+	fastCtx := <-fastCtxCh
+	select {
+	case <-fastCtx.Done():
+		t.Fatal("winner request context canceled before release")
+	default:
+	}
+	_ = got.resp.Body.Close()
+	got.cancel()
+	select {
+	case <-fastCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("winner request context not canceled by returned cancel")
 	}
 }

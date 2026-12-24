@@ -38,9 +38,9 @@ type TitleBarOptions struct {
 
 // WindowTitleBar renders the shared title bar: a draggable brand row with a
 // product mark on the left and evenly centered window controls on the right.
-func WindowTitleBar(opt TitleBarOptions) {
+func WindowTitleBar(options TitleBarOptions) {
 	c := ui.Current()
-	font := opt.Font
+	font := options.Font
 	ui.Row().Style(
 		s.Width(s.Fill),
 		s.Height(WindowTitleBarHeight),
@@ -48,7 +48,7 @@ func WindowTitleBar(opt TitleBarOptions) {
 		s.Align(s.Center),
 		s.Gap(design.Space2),
 	).DragWindow().Children(func() {
-		titleBarMark(c, opt.Icon, opt.Mark)
+		titleBarMark(c, options.Icon, options.Mark)
 		titleStyle := []s.Attr{
 			s.FontSize(design.TypeSmallSize),
 			s.FontWeight(600),
@@ -59,19 +59,19 @@ func WindowTitleBar(opt TitleBarOptions) {
 		if font != "" {
 			titleStyle = append([]s.Attr{s.Font(font)}, titleStyle...)
 		}
-		ui.Text(opt.Title).Style(titleStyle...)
-		if opt.SubtitleFunc != nil {
-			ui.Show(func() bool { return opt.SubtitleFunc() != "" }, func() {
+		ui.Text(options.Title).Style(titleStyle...)
+		if options.SubtitleFunc != nil {
+			ui.Show(func() bool { return options.SubtitleFunc() != "" }, func() {
 				titleBarSubtitleSeparator(c)
-				titleBarSubtitle(c, font, opt.SubtitleFunc)
+				titleBarSubtitle(c, font, options.SubtitleFunc)
 			})
-		} else if opt.Subtitle != "" {
+		} else if options.Subtitle != "" {
 			titleBarSubtitleSeparator(c)
-			titleBarSubtitle(c, font, opt.Subtitle)
+			titleBarSubtitle(c, font, options.Subtitle)
 		}
 		ui.Spacer().Style(s.Grow(1))
-		if opt.OnMinimize != nil || opt.OnToggleMaximize != nil || opt.OnClose != nil {
-			titleBarControls(c, opt)
+		if options.OnMinimize != nil || options.OnToggleMaximize != nil || options.OnClose != nil {
+			titleBarControls(c, options)
 		}
 	})
 }
@@ -151,13 +151,13 @@ const (
 	titleControlClose
 )
 
-func titleBarControls(c *ui.Context, opt TitleBarOptions) {
+func titleBarControls(c *ui.Context, options TitleBarOptions) {
 	ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(titleButtonGap)).Children(func() {
-		if opt.OnMinimize != nil {
-			titleControlButton(c, "最小化", fixedTitleShape(titleControlMinimize), false, opt.OnMinimize)
+		if options.OnMinimize != nil {
+			titleControlButton(c, "最小化", fixedTitleShape(titleControlMinimize), false, options.OnMinimize)
 		}
-		if opt.OnToggleMaximize != nil {
-			maximized := ui.NewSignal(opt.IsMaximized != nil && opt.IsMaximized())
+		if options.OnToggleMaximize != nil {
+			maximized := ui.NewSignal(options.IsMaximized != nil && options.IsMaximized())
 			if win := mygo.CurrentWindow(); win != nil {
 				offMaximize := win.OnMaximize(func() {
 					c.Post(func() { maximized.Set(true) })
@@ -170,10 +170,10 @@ func titleBarControls(c *ui.Context, opt TitleBarOptions) {
 					offUnmaximize()
 				})
 			}
-			if opt.IsMaximized != nil {
+			if options.IsMaximized != nil {
 				ui.Watch(func() bool {
 					_ = c.Size().Get()
-					return opt.IsMaximized()
+					return options.IsMaximized()
 				}, func(v, _ bool) {
 					maximized.Set(v)
 				})
@@ -191,17 +191,17 @@ func titleBarControls(c *ui.Context, opt TitleBarOptions) {
 				return titleControlMaximize
 			}
 			button := titleControlButton(c, label, shape, true, func() {
-				opt.OnToggleMaximize()
-				if opt.IsMaximized != nil {
-					maximized.Set(opt.IsMaximized())
+				options.OnToggleMaximize()
+				if options.IsMaximized != nil {
+					maximized.Set(options.IsMaximized())
 				}
 			})
 			ui.Watch(maximized.Get, func(_, _ bool) {
 				button.Repaint()
 			})
 		}
-		if opt.OnClose != nil {
-			titleControlButton(c, "关闭", fixedTitleShape(titleControlClose), false, opt.OnClose)
+		if options.OnClose != nil {
+			titleControlButton(c, "关闭", fixedTitleShape(titleControlClose), false, options.OnClose)
 		}
 	})
 }
@@ -249,11 +249,11 @@ func titleControlButton[V ui.StringValue](
 	button.OnClick(func() {
 		onActivate()
 	})
-	button.DrawOver(func(painter *ui.Painter, box ui.Rect) {
+	button.DrawOver(func(painter *ui.Painter, bounds ui.Rect) {
 		p := design.For(painter.Theme())
 		shape := shape()
 		color := titleGlyphColor(p, shape, painter.Hovered())
-		paintTitleControl(painter, box, shape, color)
+		paintTitleControl(painter, bounds, shape, color)
 	})
 	return button
 }
@@ -268,8 +268,8 @@ func titleGlyphColor(p design.Palette, shape titleControlShape, hovered bool) s.
 	return p.Ink
 }
 
-func paintTitleControl(painter *ui.Painter, box ui.Rect, shape titleControlShape, color s.Color) {
-	cx, cy := box.X+box.W/2, box.Y+box.H/2
+func paintTitleControl(painter *ui.Painter, bounds ui.Rect, shape titleControlShape, color s.Color) {
+	cx, cy := bounds.X+bounds.W/2, bounds.Y+bounds.H/2
 	half := titleGlyphSize / 2
 	capRadius := titleGlyphStroke / 2
 	switch shape {

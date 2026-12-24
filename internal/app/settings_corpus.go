@@ -14,22 +14,24 @@ import (
 // corpusState holds the corpus library editor's selection, search, drafts and
 // extraction task.
 type corpusState struct {
-	corpusLibrary        int
-	newCorpusName        string
-	newCorpusTitle       string
-	newCorpusCategory    string
-	newCorpusText        string
-	corpusSearchSig      *ui.Signal[string]
+	corpusLibrary     int
+	newCorpusName     string
+	newCorpusTitle    string
+	newCorpusCategory string
+	newCorpusText     string
+	corpusSearchSig   ui.Signal[string]
+	// corpusLibraryNameSig keeps a pointer because its first value is the
+	// selected library's name rather than the string zero value.
 	corpusLibraryNameSig *ui.Signal[string]
 	corpusExtractDraft   string
 	corpusTask           bgTask
 	tagDrafts            map[string]*corpusview.TagDraft
 	corpusList           *ui.ListElement[int, string]
-	corpusSelectedSig    *ui.Signal[string]
+	corpusSelectedSig    ui.Signal[string]
 	corpusFilterKey      corpusFilterKey
 	corpusFiltered       []int
 	corpusFilterValid    bool
-	corpusRev            *ui.Signal[uint64]
+	corpusRev            ui.Signal[uint64]
 }
 
 func (s *corpusState) reset(a *App) {
@@ -43,12 +45,7 @@ func (s *corpusState) reset(a *App) {
 
 // corpusRevSignal is the revision shared by the corpus dynamic regions so
 // library, entry, shortcut and extraction changes update in place.
-func (a *App) corpusRevSignal() *ui.Signal[uint64] {
-	if a.corpusRev == nil {
-		a.corpusRev = ui.NewSignal[uint64](0)
-	}
-	return a.corpusRev
-}
+func (a *App) corpusRevSignal() *ui.Signal[uint64] { return &a.corpusRev }
 
 // invalidateCorpus wakes the corpus regions without rebuilding the page.
 func (a *App) invalidateCorpus() {
@@ -187,22 +184,14 @@ func (a *App) addCorpusEntry() {
 	a.invalidateCorpus()
 }
 
-func (a *App) corpusSearchSignal() *ui.Signal[string] {
-	if a.corpusSearchSig == nil {
-		a.corpusSearchSig = ui.NewSignal("")
-	}
-	return a.corpusSearchSig
-}
+func (a *App) corpusSearchSignal() *ui.Signal[string] { return &a.corpusSearchSig }
 
-func (a *App) corpusSelectedSignal() *ui.Signal[string] {
-	if a.corpusSelectedSig == nil {
-		a.corpusSelectedSig = ui.NewSignal("")
-	}
-	return a.corpusSelectedSig
-}
+func (a *App) corpusSelectedSignal() *ui.Signal[string] { return &a.corpusSelectedSig }
 
 func (a *App) setCorpusSelected(id string) {
-	writeSignal(a, a.corpusSelectedSignal(), id)
+	if a.corpusSelectedSig.Peek() != id {
+		writeSignal(a, &a.corpusSelectedSig, id)
+	}
 }
 
 func (a *App) ensureCorpusSelection(library *models.CorpusLibrary) {

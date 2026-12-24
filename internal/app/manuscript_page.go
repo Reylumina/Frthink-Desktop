@@ -3,11 +3,14 @@ package app
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 // manuscriptPage is the full-screen manuscript page. The conversation owns the
@@ -27,6 +30,9 @@ func (a *App) manuscriptPage(id string) {
 	s.Sync(a)
 	a.syncBodyTypography(s)
 	a.syncManuscriptStyles(s)
+	state := findStateFor(s)
+	applyPendingJump(s, state)
+	a.installFindInput(s, state)
 	ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
 		if et := a.editorTheme(theme); s.EditorState.Theme != et {
 			s.EditorState.Theme = et
@@ -34,95 +40,288 @@ func (a *App) manuscriptPage(id string) {
 		}
 	})
 	narrow := isNarrow()
-	// The manuscript is a white page edge to edge; the rail is the only chrome around it.
-	ui.Column().Style(
+	page := ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
 		style.Background(deskColor(c, func(p palette) style.Color { return p.Sheet })),
-	).Children(func() {
-		a.manuscriptHeader(s, narrow)
-		divider()
+	).TabStop(false).FocusRing(false)
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		state.toggle(s)
+	})
+	page.OnShortcut(ui.Cmd, ui.KeyF, func() {
+		state.toggle(s)
+	})
+	page.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 || k.Key != ui.KeyEscape || !state.open.Peek() {
+			return false
+		}
+		state.close()
+		return true
+	})
+	page.Children(func() {
+		a.manuscriptHeader(s, state, narrow)
+		ui.Show(state.open, func() {
+			ui.Shortcut(0, ui.KeyEscape, func() {
+				state.close()
+			})
+			a.findBar(s, state, narrow)
+		})
 		a.manuscript(s, narrow)
 	})
 }
 
-func (a *App) manuscriptHeader(s *Session, narrow bool) {
+type manuscriptMeta struct {
+	Chapter   string
+	Words     string
+	SaveLabel string
+	SaveTone  kit.StatusTone
+	Indented  bool
+}
+
+func manuscriptMetaFor(s *Session) manuscriptMeta {
+	chapter := ""
+	if current, ok := chapterAtCursor(s); ok {
+		chapter = current.Title
+	}
+	saveLabel, saveTone := manuscriptSaveStatus(s)
+	return manuscriptMeta{
+		Chapter:   chapter,
+		Words:     fmt.Sprintf("%s 字", formatCount(manuscriptWordCount(s))),
+		SaveLabel: saveLabel,
+		SaveTone:  saveTone,
+		Indented:  editorHasLineIndent(s),
+	}
+}
+
+func manuscriptWordCount(s *Session) int {
+	count := editorRuneCount(s)
+	if s.BodyWindow != nil {
+		count += s.BodyWindow.PrefixCharacterCount
+	}
+	return count
+}
+
+func manuscriptSaveStatus(s *Session) (string, kit.StatusTone) {
+	switch {
+	case s.BodyError != "" || s.BodyWriteError != "":
+		return "保存已暂停", kit.StatusDanger
+	case s.saving:
+		return "保存中", kit.StatusActive
+	case s.Editor.Modified():
+		return "未保存", kit.StatusWarning
+	default:
+		return "已保存", kit.StatusSuccess
+	}
+}
+
+func (a *App) manuscriptHeader(s *Session, state *findState, narrow bool) {
 	c := ui.Current()
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Padding(Space3, Space4),
-		style.Gap(Space3),
-		style.Align(style.Center),
-	).Children(func() {
-		back := clickableBase().Label("返回码字机").Style(
-			style.Height(ControlHeightSmall),
-			style.Padding(0, Space2),
-			style.Gap(Space1),
-			style.Radius(RadiusControl),
-			motionHover,
-			deskStyle(c, func(p palette) style.Attr {
-				return style.Hover(style.Background(p.Hover))
-			}),
-		)
-		back.Children(func() {
-			ui.Icon(iconArrow).Style(
-				style.Width(15),
-				style.Height(15),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-			)
-			ui.Text("码字机").Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-			)
-		})
-		back.OnClick(func() {
-			a.goBack(routeWrite(s.Project.ID))
-		})
-		actionRule()
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			ui.Text(s.Project.Title).Style(style.FontSize(TypeUISize), style.FontWeight(600), style.MaxLines(1))
-			ui.Text(func() string {
-				meta := make([]string, 0, 4)
-				if chapter, ok := chapterAtCursor(s); ok {
-					meta = append(meta, chapter.Title)
-				}
-				meta = append(meta, fmt.Sprintf("%s 字", formatCount(s.WordCount)))
-				if !narrow {
-					meta = append(meta, saveLabel(s))
-				}
-				return strings.Join(meta, " · ")
-			}).Style(
-				style.FontSize(TypeCaptionSize),
-				style.MaxLines(1),
-				style.FontFeatures("tnum"),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-			)
-		})
-		if editorHasLineIndent(s) {
-			quietButton("去首行缩进").OnClick(func() {
-				trimLineIndent(s, a)
-			})
+	meta := ui.NewSignal(manuscriptMetaFor(s))
+	ui.AfterFrame(func() {
+		next := manuscriptMetaFor(s)
+		if next != meta.Peek() {
+			meta.Set(next)
 		}
+	})
+	paddingX := Space4
+	if narrow {
+		paddingX = Space2 + Space1
+	}
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.MinHeight(56),
+			style.Padding(Space2, paddingX),
+			style.Gap(Space3),
+			style.Align(style.Center),
+		).Children(func() {
+			a.manuscriptBackButton(c, s)
+			actionRule()
+			manuscriptSummary(c, a, s, meta)
+			a.manuscriptActions(c, s, state, meta)
+		})
+		divider()
 	})
 }
 
-func trimLineIndent(s *Session, a *App) {
-	lines := strings.Split(s.Editor.String(), "\n")
-	changed := false
-	for i, line := range lines {
-		trimmed := strings.TrimLeft(line, " \t\u3000")
-		if trimmed != line {
-			lines[i] = trimmed
-			changed = true
-		}
-	}
-	if !changed {
+func (a *App) manuscriptBackButton(c *ui.Context, s *Session) {
+	back := clickableBase().Label("返回码字机").Tooltip("返回码字机").Style(
+		style.Height(ControlHeightSmall),
+		style.Padding(0, Space2),
+		style.Gap(Space1),
+		style.Radius(RadiusControl),
+		style.NoShrink(true),
+		motionHover,
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}),
+	)
+	back.Children(func() {
+		ui.Icon(iconArrow).Style(
+			style.Width(15),
+			style.Height(15),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+		ui.Text("码字机").Style(
+			style.FontSize(TypeCaptionSize),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+	})
+	back.OnClick(func() {
+		a.goBack(routeWrite(s.Project.ID))
+	})
+}
+
+func manuscriptSummary(c *ui.Context, a *App, s *Session, meta *ui.Signal[manuscriptMeta]) {
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+		ui.Text(s.Project.Title).Style(
+			style.Font(a.uiFontFamily()),
+			style.FontSize(TypeHeadingSize),
+			style.FontWeight(600),
+			style.MaxLines(1),
+		)
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.MinWidth(0),
+			style.Gap(Space3),
+			style.Align(style.Center),
+		).Children(func() {
+			ui.Text(func() string {
+				return meta.Get().Chapter
+			}).Style(
+				style.FontSize(TypeCaptionSize),
+				style.MaxLines(1),
+				style.MinWidth(0),
+				style.Grow(1),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Text(func() string {
+				return meta.Get().Words
+			}).Style(
+				style.FontSize(TypeCaptionSize),
+				style.FontFeatures("tnum"),
+				style.MaxLines(1),
+				style.NoShrink(true),
+				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			)
+			ui.Dynamic(func() {
+				current := meta.Get()
+				kit.StatusBadge(current.SaveLabel, current.SaveTone)
+			})
+		})
+	})
+}
+
+func (a *App) manuscriptActions(c *ui.Context, s *Session, state *findState, meta *ui.Signal[manuscriptMeta]) {
+	ui.Row().Style(style.Gap(Space2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		findButton := quietButton("查找").Tooltip("查找与替换（Ctrl+F）")
+		findButton.AccessSelected(func() bool { return state.open.Get() })
+		findButton.Style(deskStyle(c, func(p palette) style.Attr {
+			if state.open.Get() {
+				return style.Of(
+					style.Background(p.Selected),
+					style.BorderColor(p.Accent.Alpha(0.35)),
+				)
+			}
+			return style.Attr{}
+		}))
+		findButton.OnClick(func() {
+			state.toggle(s)
+		})
+		ui.Show(func() bool { return meta.Get().Indented }, func() {
+			quietButton("去首行缩进").OnClick(func() {
+				trimLineIndent(s, a)
+			})
+		})
+		enterButton := quietButton("进入阅读").Tooltip("从当前章节进入阅读")
+		enterButton.OnClick(func() {
+			a.enterReaderAtCurrentChapter(s, s.Project.ID)
+		})
+	})
+}
+
+func applyPendingJump(s *Session, state *findState) {
+	if state.pendingLocation < 0 {
 		return
 	}
-	s.Editor.Set(strings.Join(lines, "\n"))
+	start := s.manuscriptOffset()
+	text := s.Editor.String()
+	if state.pendingLocation < start || state.pendingLocation > start+utf16Length(text) {
+		if !s.bodyExpandRunning {
+			state.pendingLocation = -1
+		}
+		return
+	}
+	offset := byteOffsetForUTF16(text, state.pendingLocation-start)
+	s.EditorState.Select(offset, offset)
+	state.pendingLocation = -1
+}
+
+func (a *App) enterReaderAtCurrentChapter(s *Session, id string) {
+	text := s.Editor.String()
+	cursor := utf8Boundary(text, s.EditorState.Cursor())
+	target := s.manuscriptOffset() + utf16Length(text[:cursor])
+	if chapter, ok := chapterAtCursor(s); ok {
+		target = chapter.Location
+	}
+	s.Payload.ReaderOffset = target
+	s.JumpReaderToOffset(target)
+	s.Payload.ReaderOffset = target
+	state := findStateFor(s)
+	state.pendingReaderOffset = target
+	s.SaveNow(a)
+	a.pushPage(routeRead(id))
+}
+
+func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...editor.Edit) {
+	if len(edits) == 0 {
+		return
+	}
+	s.Editor.Transact(func() {
+		s.Editor.NameStep(stepName)
+		s.Editor.Edit(edits...)
+	})
 	s.lineStylesSet = false
 	s.Sync(a)
-	s.Payload.Chapters = models.ScanChapters(s.Editor.String())
+	text := s.Editor.String()
+	s.Payload.Chapters = models.ScanChapters(text)
+	s.WordCount = utf8.RuneCountInString(text)
+	if s.BodyWindow != nil {
+		s.WordCount += s.BodyWindow.PrefixCharacterCount
+	}
 	s.scheduleSave(a)
+}
+
+func trimLineIndent(s *Session, a *App) {
+	edits := lineIndentEdits(s.Editor.String())
+	if len(edits) == 0 {
+		return
+	}
+	a.applyManuscriptEdits(s, "去首行缩进", edits...)
 	a.Toast("已去除首行缩进")
+}
+
+func lineIndentEdits(text string) []editor.Edit {
+	var edits []editor.Edit
+	for lineStart := 0; lineStart <= len(text); {
+		lineEnd := strings.IndexByte(text[lineStart:], '\n')
+		if lineEnd < 0 {
+			lineEnd = len(text)
+		} else {
+			lineEnd += lineStart
+		}
+		line := text[lineStart:lineEnd]
+		trimmed := strings.TrimLeft(line, " \t\u3000")
+		if len(trimmed) < len(line) {
+			edits = append(edits, editor.Edit{
+				Start: lineStart,
+				End:   lineStart + len(line) - len(trimmed),
+			})
+		}
+		if lineEnd == len(text) {
+			break
+		}
+		lineStart = lineEnd + 1
+	}
+	return edits
 }

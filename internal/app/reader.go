@@ -27,10 +27,11 @@ func (a *App) readerPage(id string) {
 		return
 	}
 	s.SyncReader(a)
-	props := a.readerPageProps(s, id)
+	a.applyPendingReaderOffset(s)
+	props := a.readerProps(s, id)
 	if s.ReaderDarkPage {
 		sheet := ui.Themed(func() *ui.Theme {
-			return a.readerDarkTheme(c.Theme())
+			return a.ensureReaderDarkTheme(c.Theme())
 		}).Style(kit.FillAreaStyle, style.Background(design.ReaderDarkPaper))
 		if !a.railHidden.Peek() && !isNarrow() {
 			sheet.Style(style.Radius(RadiusSheet), style.Overflow(style.Clip))
@@ -41,7 +42,35 @@ func (a *App) readerPage(id string) {
 	readerview.Render(props)
 }
 
-func (a *App) readerPageProps(s *Session, id string) readerview.Props {
+func (a *App) applyPendingReaderOffset(s *Session) {
+	state := findStateFor(s)
+	target := state.pendingReaderOffset
+	if target < 0 {
+		return
+	}
+	if readerListStartsAtOffset(s, target) {
+		state.pendingReaderOffset = -1
+		s.readerJumpPending = false
+		return
+	}
+	s.Payload.ReaderOffset = target
+	if index := s.readerIndexForOffset(target); index >= 0 {
+		s.readerJumpRow = index + 1
+		s.readerJumpPending = true
+		s.scrollReaderTo(index, style.Start)
+	}
+}
+
+func readerListStartsAtOffset(s *Session, offset int) bool {
+	if s.ReaderList == nil || !s.ReaderList.Valid() || !s.ReaderPrepared {
+		return false
+	}
+	first, _ := s.ReaderList.Visible()
+	return first >= 0 && first < s.readerParagraphCount() &&
+		s.readerParagraphUTF16(first) == offset
+}
+
+func (a *App) readerProps(s *Session, id string) readerview.Props {
 	top := s.readerTopOffset()
 	narrow := isNarrow() || a.pageWidth() < 760
 	toolbarNarrow := isNarrow()
@@ -97,10 +126,20 @@ func (a *App) readerPageProps(s *Session, id string) readerview.Props {
 		},
 		HasBookmark:    func() bool { return s.Payload.ReaderBookmarkOffset > 0 },
 		PendingJumpRow: s.readerJumpRow,
-		OnListReady:    func(list *ui.ListElement[int, int]) { s.ReaderList = list },
+		OnListReady: func(list *ui.ListElement[int, int]) {
+			s.ReaderList = list
+			a.scrollReaderToPendingOffset(s, list)
+		},
 		OnJumpConsumed: func() { s.readerJumpRow = 0 },
-		OnTranslate:    func() { a.leaveReader(s, id, top, routeTranslate(id)) },
-		OnBack:         func() { a.leaveReader(s, id, top, routeWrite(id)) },
+		OnTranslate: func() {
+			a.leaveReader(s, id, s.readerTopOffset(), routeTranslate(id))
+		},
+		OnBack: func() {
+			a.leaveReader(s, id, s.readerTopOffset(), routeWrite(id))
+		},
+		OnEdit: func() {
+			a.editReaderChapter(s, id)
+		},
 		OnToggleChapters: func() {
 			s.ReaderShowChapters = !s.ReaderShowChapters
 			a.Invalidate()
@@ -120,11 +159,11 @@ func (a *App) readerPageProps(s *Session, id string) readerview.Props {
 		OnPreviousMatch: func() { s.NextReaderMatch(-1) },
 		OnNextMatch:     func() { s.NextReaderMatch(1) },
 		OnPreviousChapter: func() {
-			s.StepReaderChapter(-1, top)
+			s.StepReaderChapter(-1, s.readerTopOffset())
 			a.Invalidate()
 		},
 		OnNextChapter: func() {
-			s.StepReaderChapter(1, top)
+			s.StepReaderChapter(1, s.readerTopOffset())
 			a.Invalidate()
 		},
 		OnSelectChapter: func(chapter models.Chapter) {
@@ -156,7 +195,35 @@ func (a *App) readerPageProps(s *Session, id string) readerview.Props {
 	}
 }
 
+func (a *App) scrollReaderToPendingOffset(s *Session, list *ui.ListElement[int, int]) {
+	state := findStateFor(s)
+	target := state.pendingReaderOffset
+	if target < 0 {
+		return
+	}
+	index := s.readerIndexForOffset(target)
+	if index < 0 {
+		return
+	}
+	list.ScrollTo(index, style.Start)
+	// A virtualized list may settle its row metrics one frame later, so
+	// reapply the jump before clearing the pending target.
+	ui.AfterFrame(func() {
+		if state.pendingReaderOffset != target || !list.Valid() {
+			return
+		}
+		list.ScrollTo(index, style.Start)
+		ui.AfterFrame(func() {
+			if state.pendingReaderOffset == target && list.Valid() {
+				state.pendingReaderOffset = -1
+				s.readerJumpPending = false
+			}
+		})
+	})
+}
+
 func (a *App) leaveReader(s *Session, id string, top int, route string) {
+	findStateFor(s).pendingReaderOffset = -1
 	s.Payload.ReaderOffset = top
 	s.SaveNow(a)
 	if route == routeWrite(id) {
@@ -164,6 +231,23 @@ func (a *App) leaveReader(s *Session, id string, top int, route string) {
 		return
 	}
 	a.pushPage(route)
+}
+
+func (a *App) editReaderChapter(s *Session, id string) {
+	findStateFor(s).pendingReaderOffset = -1
+	top := s.readerTopOffset()
+	s.Payload.ReaderOffset = top
+	target := top
+	if chapter := s.ReaderChapterAt(top); chapter != nil {
+		target = chapter.Location
+	}
+	s.SaveNow(a)
+	state := findStateFor(s)
+	state.pendingLocation = target
+	if target < s.manuscriptOffset() {
+		s.LoadAllEarlierPages(a)
+	}
+	a.pushPage(routeManuscript(id))
 }
 
 func (a *App) readerTypography() readerview.Typography {
@@ -185,7 +269,7 @@ func (a *App) readerMetaLine(s *Session, top int) string {
 	return strings.Join(meta, " · ")
 }
 
-func (a *App) readerDarkTheme(t *ui.Theme) *ui.Theme {
+func (a *App) ensureReaderDarkTheme(t *ui.Theme) *ui.Theme {
 	key := readerDarkThemeKey{dark: t.Dark, themeName: a.settings.ThemeName, uiFont: a.settings.UIFont}
 	if a.cachedReaderDarkTheme != nil && a.cachedReaderDarkKey == key {
 		return a.cachedReaderDarkTheme

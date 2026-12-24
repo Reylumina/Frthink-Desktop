@@ -276,3 +276,28 @@ func TestEmptyStateAndUnselectedEditor(t *testing.T) {
 	}
 	assertReactiveClean(t, tt2)
 }
+
+func TestPreviewTruncatesSingleAndMultiLine(t *testing.T) {
+	cases := []struct {
+		name  string
+		text  string
+		limit int
+		want  string
+	}{
+		{"empty", "", 4, ""},
+		{"single fits", "雨夜", 4, "雨夜"},
+		{"single clips", "雨夜石阶", 2, "雨夜…"},
+		{"single zero", "雨夜", 0, "…"},
+		{"lines joined", " 第一行 \n\n 第二行 ", 12, "第一行；第二行"},
+		{"lines clip exact", "第一行\n第二行", 3, "第一行…"},
+		{"lines clip separator", "第一行\n第二行", 4, "第一行；…"},
+		{"lines clip part", "第一行\n第二行", 6, "第一行；第二…"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := preview(tc.text, tc.limit); got != tc.want {
+				t.Fatalf("preview(%q, %d) = %q, want %q", tc.text, tc.limit, got, tc.want)
+			}
+		})
+	}
+}

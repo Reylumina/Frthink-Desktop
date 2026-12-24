@@ -14,8 +14,8 @@ type universeState struct {
 	universeCacheKey    universeCacheKey
 	universeCache       []models.UniverseEntry
 	universeCacheValid  bool
-	universeSelectedSig *ui.Signal[string]
-	universeRev         *ui.Signal[uint64]
+	universeSelectedSig ui.Signal[string]
+	universeRev         ui.Signal[uint64]
 	universeCreateOpen  *ui.Signal[bool]
 }
 
@@ -71,23 +71,15 @@ func (a *App) selectedUniverseEntry() *models.UniverseEntry {
 	return a.universeEntry(selected)
 }
 
-func (a *App) universeSelectedSignal() *ui.Signal[string] {
-	if a.universeSelectedSig == nil {
-		a.universeSelectedSig = ui.NewSignal("")
-	}
-	return a.universeSelectedSig
-}
+func (a *App) universeSelectedSignal() *ui.Signal[string] { return &a.universeSelectedSig }
 
 func (a *App) setUniverseSelected(id string) {
-	writeSignal(a, a.universeSelectedSignal(), id)
+	if a.universeSelectedSig.Peek() != id {
+		writeSignal(a, &a.universeSelectedSig, id)
+	}
 }
 
-func (a *App) universeRevSignal() *ui.Signal[uint64] {
-	if a.universeRev == nil {
-		a.universeRev = ui.NewSignal[uint64](0)
-	}
-	return a.universeRev
-}
+func (a *App) universeRevSignal() *ui.Signal[uint64] { return &a.universeRev }
 
 func (a *App) invalidateUniverse() {
 	sig := a.universeRevSignal()

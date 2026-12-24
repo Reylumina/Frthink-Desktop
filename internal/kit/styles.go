@@ -6,6 +6,10 @@ import (
 	"frthink/internal/design"
 )
 
+func clamp01(v float32) float32 {
+	return min(max(v, 0), 1)
+}
+
 // bevelAttrs outlines a raised surface with the palette's hairline rule.
 func bevelAttrs(p design.Palette) s.Attr {
 	return s.Of(

@@ -1,6 +1,8 @@
 package readerview
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -17,6 +19,15 @@ func assertReactiveClean(t *testing.T, tester *ui.Tester) {
 	if effects := tester.StaticEffects(); len(effects) > 0 {
 		t.Fatalf("static effects: %v", effects)
 	}
+}
+
+func chapterDrawerSearchField(tt *ui.Tester) (ui.AccessInfo, bool) {
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleTextField && info.Search && info.Bounds.W > 0 && info.Bounds.H > 0 {
+			return info, true
+		}
+	}
+	return ui.AccessInfo{}, false
 }
 
 func testTypography() Typography {
@@ -78,7 +89,7 @@ func testProps(paragraphs []models.Paragraph) Props {
 	}
 }
 
-func TestRenderReaderParagraphsAndBodyUpdates(t *testing.T) {
+func TestRenderParagraphsAndBodyUpdates(t *testing.T) {
 	paragraphs := []models.Paragraph{
 		{Text: "第一章 启航", UTF16: 0},
 		{Text: "第一段正文。", UTF16: 7},
@@ -111,7 +122,7 @@ func TestRenderReaderParagraphsAndBodyUpdates(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
-func TestReaderSearchPopover(t *testing.T) {
+func TestSearchPopover(t *testing.T) {
 	paragraphs := []models.Paragraph{
 		{Text: "雨落在走廊上。", UTF16: 0},
 		{Text: "另有一处线索。", UTF16: 10},
@@ -187,7 +198,7 @@ func TestReaderSearchPopover(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
-func TestReaderDisplayPopover(t *testing.T) {
+func TestDisplayPopover(t *testing.T) {
 	props := testProps([]models.Paragraph{{Text: "正文。", UTF16: 0}})
 	typography := testTypography()
 	fontRev := props.FontRev
@@ -236,7 +247,7 @@ func TestReaderDisplayPopover(t *testing.T) {
 	assertReactiveClean(t, tt)
 }
 
-func TestReaderChapterDrawer(t *testing.T) {
+func TestChapterDrawer(t *testing.T) {
 	props := testProps([]models.Paragraph{{Text: "正文。", UTF16: 0}})
 	props.InlineChapters = true
 	props.CurrentChapterID = "ch-2"
@@ -255,12 +266,214 @@ func TestReaderChapterDrawer(t *testing.T) {
 	if current, ok := tt.AccessByRole(ui.RoleButton, "第二章 回响"); !ok || !current.Selected {
 		t.Fatalf("current chapter is not highlighted: %+v, %v", current, ok)
 	}
+	if _, ok := chapterDrawerSearchField(tt); ok {
+		t.Fatal("two chapters should not display the chapter search field")
+	}
 	if err := tt.Click("第一章 启航"); err != nil {
 		t.Fatalf("select chapter: %v", err)
 	}
 	tt.Frame()
 	if selected.ID != "ch-1" {
 		t.Fatalf("selected chapter = %+v, want ch-1", selected)
+	}
+	assertReactiveClean(t, tt)
+}
+
+func TestChapterDrawerSearchAndLongTitle(t *testing.T) {
+	chapters := make([]models.Chapter, 8)
+	for i := range chapters {
+		chapters[i] = models.Chapter{
+			ID:       fmt.Sprintf("ch-%d", i+1),
+			Title:    fmt.Sprintf("第%d章 章节", i+1),
+			Location: i * 100,
+		}
+	}
+	longTitle := "第八章 " + strings.Repeat("很长的章节标题", 8)
+	chapters[7].Title = longTitle
+	props := testProps([]models.Paragraph{{Text: "正文。", UTF16: 0}})
+	props.Chapters = chapters
+	props.InlineChapters = true
+	props.CurrentChapterID = "ch-8"
+	var selected models.Chapter
+	props.OnSelectChapter = func(chapter models.Chapter) { selected = chapter }
+
+	tt := ui.NewTester(func() { Render(props) }, 800, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("8 章") {
+		t.Fatalf("chapter count missing: %q", tt.Texts())
+	}
+	field, ok := chapterDrawerSearchField(tt)
+	if !ok {
+		t.Fatalf("more than six chapters should display the chapter search field: %q", tt.Texts())
+	}
+	if current, ok := tt.AccessByRole(ui.RoleButton, longTitle); !ok || !current.Selected {
+		t.Fatalf("current chapter is not highlighted: %+v, %v", current, ok)
+	}
+	titleRect, ok := tt.Find(longTitle)
+	if !ok {
+		t.Fatalf("long chapter title is missing: %q", tt.Texts())
+	}
+	if titleRect.H > 40 {
+		t.Fatalf("long chapter title wrapped to height %.1f", titleRect.H)
+	}
+
+	tt.ClickAt(field.Bounds.Center())
+	tt.Frame()
+	tt.Type("第八章")
+	tt.Frame()
+	if current, ok := tt.AccessByRole(ui.RoleButton, longTitle); !ok || !current.Selected {
+		t.Fatalf("filtered current chapter is missing or not highlighted: %+v, %v", current, ok)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "第一章 章节"); ok {
+		t.Fatal("a non-matching chapter remained visible after filtering")
+	}
+	if err := tt.Click(longTitle); err != nil {
+		t.Fatalf("select filtered chapter: %v", err)
+	}
+	tt.Frame()
+	if selected.ID != "ch-8" {
+		t.Fatalf("selected chapter = %+v, want ch-8", selected)
+	}
+
+	field, ok = chapterDrawerSearchField(tt)
+	if !ok {
+		t.Fatal("chapter search field disappeared after selecting a chapter")
+	}
+	tt.ClickAt(field.Bounds.Center())
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Type("不存在")
+	tt.Frame()
+	if !tt.HasText("没有匹配的章节") {
+		t.Fatalf("empty chapter search state missing: %q", tt.Texts())
+	}
+	assertReactiveClean(t, tt)
+}
+
+func TestRemainingReadingTime(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		words    int
+		progress int
+		want     int
+	}{
+		{name: "empty", words: 0, progress: 0, want: 0},
+		{name: "rounded up", words: 1200, progress: 42, want: 2},
+		{name: "exact", words: 400, progress: 0, want: 1},
+		{name: "finished", words: 1200, progress: 100, want: 0},
+		{name: "clamped", words: 1200, progress: 140, want: 0},
+	} {
+		if got := remainingReadingMinutes(tc.words, tc.progress); got != tc.want {
+			t.Errorf("%s: remainingReadingMinutes(%d, %d) = %d, want %d", tc.name, tc.words, tc.progress, got, tc.want)
+		}
+	}
+
+	paragraphs := []models.Paragraph{{Text: "正文。", UTF16: 0}}
+	props := testProps(paragraphs)
+	props.WordCount = 1200
+	props.ProgressPercent = 42
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if !tt.HasExactText("约 2 分钟") {
+		t.Fatalf("remaining reading time missing: %q", tt.Texts())
+	}
+
+	props.TranslationMode = true
+	translated := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(translated.Close)
+	translated.Frame()
+	if translated.HasText("约 2 分钟") {
+		t.Fatalf("translation mode showed reading time: %q", translated.Texts())
+	}
+
+	props.TranslationMode = false
+	props.WordCount = 0
+	empty := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(empty.Close)
+	empty.Frame()
+	if empty.HasText(" 分钟") {
+		t.Fatalf("empty book showed reading time: %q", empty.Texts())
+	}
+	assertReactiveClean(t, tt)
+}
+
+func TestKeyboardShortcutsAndEditAction(t *testing.T) {
+	props := testProps([]models.Paragraph{{Text: "正文。", UTF16: 0}})
+	edits, previous, next, back := 0, 0, 0, 0
+	props.OnEdit = func() { edits++ }
+	props.OnPreviousChapter = func() { previous++ }
+	props.OnNextChapter = func() { next++ }
+	props.OnBack = func() { back++ }
+
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if err := tt.Click("编辑本章"); err != nil {
+		t.Fatalf("click edit chapter: %v", err)
+	}
+	tt.Frame()
+	if edits != 1 {
+		t.Fatalf("edit action ran %d times, want 1", edits)
+	}
+
+	tt.Key(0, ui.KeyBracketRight)
+	tt.Frame()
+	if next != 1 {
+		t.Fatalf("] moved %d chapters forward, want 1", next)
+	}
+	tt.Key(0, ui.KeyBracketLeft)
+	tt.Frame()
+	if previous != 1 {
+		t.Fatalf("[ moved %d chapters backward, want 1", previous)
+	}
+
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if !props.SearchOpen.Peek() {
+		t.Fatal("Ctrl+F did not open the reader search popover")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if props.SearchOpen.Peek() || back != 0 {
+		t.Fatalf("Escape with search open left open=%v back=%d", props.SearchOpen.Peek(), back)
+	}
+
+	props.DisplayOpen.Set(true)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if props.DisplayOpen.Peek() || back != 0 {
+		t.Fatalf("Escape with display open left open=%v back=%d", props.DisplayOpen.Peek(), back)
+	}
+
+	props.MoreOpen.Set(true)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if props.MoreOpen.Peek() || back != 0 {
+		t.Fatalf("Escape with more open left open=%v back=%d", props.MoreOpen.Peek(), back)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if back != 1 {
+		t.Fatalf("Escape with no popover called back %d times, want 1", back)
+	}
+
+	translated := testProps([]models.Paragraph{{Text: "Body.", UTF16: 0}})
+	translated.TranslationMode = true
+	translatedTT := ui.NewTester(func() { Render(translated) }, 1280, 820)
+	t.Cleanup(translatedTT.Close)
+	translatedTT.Frame()
+	translatedTT.Key(ui.Cmd, ui.KeyF)
+	translatedTT.Frame()
+	if translated.SearchOpen.Peek() {
+		t.Fatal("Ctrl+F opened search in translation mode")
 	}
 	assertReactiveClean(t, tt)
 }

@@ -83,16 +83,13 @@ var trashRetentionChoices = []struct {
 // be opened, so this row never deletes anything while the author is looking.
 func (a *App) trashRetentionRow() {
 	c := ui.Current()
-	labels := make([]string, 0, len(trashRetentionChoices))
-	choice := ""
-	for _, option := range trashRetentionChoices {
-		labels = append(labels, option.label)
+	labels := make([]string, len(trashRetentionChoices))
+	choice := trashRetentionChoices[0].label
+	for i, option := range trashRetentionChoices {
+		labels[i] = option.label
 		if option.days == a.settings.TrashRetentionDays {
 			choice = option.label
 		}
-	}
-	if choice == "" {
-		choice = labels[0]
 	}
 	ui.Row().Style(formRowStyle).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
@@ -109,12 +106,13 @@ func (a *App) trashRetentionRow() {
 		ui.Column().Style(style.Width(140)).Children(func() {
 			settingSelect(&choice, labels, func() {
 				for _, option := range trashRetentionChoices {
-					if option.label != choice || option.days == a.settings.TrashRetentionDays {
-						continue
+					if option.label == choice {
+						if option.days != a.settings.TrashRetentionDays {
+							a.settings.TrashRetentionDays = option.days
+							a.scheduleSettingsSave()
+						}
+						return
 					}
-					a.settings.TrashRetentionDays = option.days
-					a.scheduleSettingsSave()
-					return
 				}
 			})
 		})
@@ -172,28 +170,12 @@ func (a *App) archiveProjectRow(projects []models.Project) {
 	})
 }
 
-func (a *App) archiveProjectSignal() *ui.Signal[string] {
-	if a.archiveProjectSig == nil {
-		a.archiveProjectSig = ui.NewSignal("")
-	}
-	return a.archiveProjectSig
-}
-
 func (a *App) setArchiveProject(id string) {
-	writeSignal(a, a.archiveProjectSignal(), id)
-}
-
-func (a *App) archiveProject(projects []models.Project) (models.Project, bool) {
-	selected := a.archiveProjectSignal().Peek()
-	for _, project := range projects {
-		if project.ID == selected {
-			return project, true
-		}
+	sig := a.archiveProjectSignal()
+	if sig.Peek() == id {
+		return
 	}
-	if len(projects) == 0 {
-		return models.Project{}, false
-	}
-	return projects[0], true
+	writeSignal(a, sig, id)
 }
 
 // settingsStorageBody reports directory usage, token consumption, and diagnostics.

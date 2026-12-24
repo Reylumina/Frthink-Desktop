@@ -119,11 +119,8 @@ func remakeLocations(remakes []ui.Remake) []string {
 
 func mainContentRemakeSites(t *testing.T, tt *ui.Tester, invalidate func()) map[string]bool {
 	t.Helper()
-	from := len(tt.Remakes())
-	invalidate()
-	tt.Frame()
 	sites := map[string]bool{}
-	for _, r := range remakesSince(tt, from) {
+	for _, r := range remakesAfter(t, tt, "main-content invalidation", invalidate) {
 		// Nested boundaries are recreated by the main-content rebuild; only
 		// top-level boundaries are the regions main content itself remade.
 		if r.Inside != "" {
@@ -132,7 +129,7 @@ func mainContentRemakeSites(t *testing.T, tt *ui.Tester, invalidate func()) map[
 		sites[r.At] = true
 	}
 	if len(sites) == 0 {
-		t.Fatal("invalidation remade no main-content regions")
+		t.Fatal("main-content invalidation remade no main-content regions")
 	}
 	return sites
 }
@@ -146,6 +143,69 @@ func assertNoMainContentRemakes(t *testing.T, tt *ui.Tester, from int, sites map
 	}
 }
 
+func mountTrackedView(t *testing.T, a *App, width, height float32) (*ui.Tester, func() int) {
+	t.Helper()
+	builds := 0
+	tt := ui.NewTester(func() {
+		builds++
+		a.View()
+	}, width, height)
+	t.Cleanup(tt.Close)
+	return tt, func() int { return builds }
+}
+
+func remakesAfter(t *testing.T, tt *ui.Tester, what string, trigger func()) []ui.Remake {
+	t.Helper()
+	from := len(tt.Remakes())
+	trigger()
+	tt.Frame()
+	remakes := remakesSince(tt, from)
+	if len(remakes) == 0 {
+		t.Fatalf("%s remade no regions", what)
+	}
+	return remakes
+}
+
+func recordRemakeSites(t *testing.T, tt *ui.Tester, sites map[string]bool, what string, trigger func()) {
+	t.Helper()
+	for _, r := range remakesAfter(t, tt, what, trigger) {
+		sites[r.At] = true
+	}
+}
+
+func assertNoProtectedRemakes(t *testing.T, remakes []ui.Remake, protected map[string]bool, what string) {
+	t.Helper()
+	for _, r := range remakes {
+		if protected[r.At] {
+			t.Fatalf("%s remade shell/main content at %s", what, r.At)
+		}
+	}
+}
+
+func assertNoRemakesSince(t *testing.T, tt *ui.Tester, from int, what string) {
+	t.Helper()
+	if remakes := remakesSince(tt, from); len(remakes) != 0 {
+		t.Fatalf("%s remade %v", what, remakeLocations(remakes))
+	}
+}
+
+func requireSliders(t *testing.T, tt *ui.Tester, want int) []ui.AccessInfo {
+	t.Helper()
+	sliders := visibleSliders(tt)
+	if len(sliders) != want {
+		t.Fatalf("visible sliders = %d, want %d: %+v", len(sliders), want, sliders)
+	}
+	return sliders
+}
+
+func assertNoPageRebuild(t *testing.T, a *App, builds func() int, revBefore uint64, buildsBefore int, what string) {
+	t.Helper()
+	if a.rev.Peek() != revBefore || builds() != buildsBefore {
+		t.Fatalf("%s rebuilt the page (rev %d -> %d, builds %d -> %d)",
+			what, revBefore, a.rev.Peek(), buildsBefore, builds())
+	}
+}
+
 func TestViewScreensAreReactivelyClean(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("反应式书稿")
@@ -155,12 +215,7 @@ func TestViewScreensAreReactivelyClean(t *testing.T) {
 	a.SaveAll()
 	a.router.Replace("/library")
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	tt.Frame()
 
 	if !tt.HasText("反应式书稿") || !tt.HasText("书架") {
@@ -188,8 +243,8 @@ func TestViewScreensAreReactivelyClean(t *testing.T) {
 		if !tt.HasText(step.hasText) {
 			t.Fatalf("%s page is missing %q: %q", step.path, step.hasText, tt.Texts())
 		}
-		if builds != 1 {
-			t.Fatalf("navigating to %s rebuilt the view %d times", step.label, builds)
+		if builds() != 1 {
+			t.Fatalf("navigating to %s rebuilt the view %d times", step.label, builds())
 		}
 		assertReactiveClean(t, tt)
 	}
@@ -201,8 +256,8 @@ func TestViewScreensAreReactivelyClean(t *testing.T) {
 	if !tt.HasText("明暗外观") {
 		t.Fatalf("appearance tab is missing: %q", tt.Texts())
 	}
-	if builds != 1 {
-		t.Fatalf("switching settings tab rebuilt the view %d times", builds)
+	if builds() != 1 {
+		t.Fatalf("switching settings tab rebuilt the view %d times", builds())
 	}
 	assertReactiveClean(t, tt)
 }
@@ -215,33 +270,15 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	a.SaveAll()
 	a.router.Replace("/settings")
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	tt.Frame()
 
 	// Learn the remake call sites of the shell and page regions so transient
 	// updates can be checked against them without depending on source line
 	// numbers.
 	protected := map[string]bool{}
-	recordProtected := func(name string, trigger func()) {
-		t.Helper()
-		from := len(tt.Remakes())
-		trigger()
-		tt.Frame()
-		remakes := remakesSince(tt, from)
-		if len(remakes) == 0 {
-			t.Fatalf("%s invalidation did not remake any region", name)
-		}
-		for _, r := range remakes {
-			protected[r.At] = true
-		}
-	}
-	recordProtected("sidebar", a.invalidateSidebar)
-	recordProtected("main content", a.Invalidate)
+	recordRemakeSites(t, tt, protected, "sidebar invalidation", a.invalidateSidebar)
+	recordRemakeSites(t, tt, protected, "main-content invalidation", a.Invalidate)
 	assertReactiveClean(t, tt)
 
 	// A toast lives in the native toast layer: showing and dismissing it must
@@ -249,9 +286,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	from := len(tt.Remakes())
 	a.Toast("隔离提示")
 	tt.Frame()
-	if show := remakesSince(tt, from); len(show) != 0 {
-		t.Fatalf("showing a toast remade %v", remakeLocations(show))
-	}
+	assertNoRemakesSince(t, tt, from, "showing a toast")
 	if !tt.HasText("隔离提示") {
 		t.Fatalf("toast text is missing: %q", tt.Texts())
 	}
@@ -262,22 +297,11 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 		t.Fatalf("dismiss toast: %v", err)
 	}
 	tt.Frame()
-	if hide := remakesSince(tt, from); len(hide) != 0 {
-		t.Fatalf("dismissing a toast remade %v", remakeLocations(hide))
-	}
+	assertNoRemakesSince(t, tt, from, "dismissing a toast")
 	if tt.HasText("隔离提示") {
 		t.Fatalf("toast stayed visible: %q", tt.Texts())
 	}
 	assertReactiveClean(t, tt)
-
-	checkIsolated := func(name string, remakes []ui.Remake) {
-		t.Helper()
-		for _, r := range remakes {
-			if protected[r.At] {
-				t.Fatalf("%s rebuilt the shell or page region %s", name, r.At)
-			}
-		}
-	}
 
 	// Command palette: the layer opens and closes without touching the page,
 	// sidebar, window bar or toast stack.
@@ -291,7 +315,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	if len(opened) == 0 {
 		t.Fatal("opening the command palette made no elements")
 	}
-	checkIsolated("opening the command palette", opened)
+	assertNoProtectedRemakes(t, opened, protected, "opening the command palette")
 	assertReactiveClean(t, tt)
 
 	from = len(tt.Remakes())
@@ -300,7 +324,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	if a.paletteOpen.Peek() {
 		t.Fatal("command palette stayed open after Escape")
 	}
-	checkIsolated("closing the command palette", remakesSince(tt, from))
+	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing the command palette")
 	assertReactiveClean(t, tt)
 
 	// A modal confirmation opened from background work also stays in its own
@@ -311,7 +335,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	if !a.confirmOpen.Peek() || !tt.HasText("隔离确认") {
 		t.Fatalf("confirmation did not open: %q", tt.Texts())
 	}
-	checkIsolated("opening the confirmation", remakesSince(tt, from))
+	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "opening the confirmation")
 	assertReactiveClean(t, tt)
 
 	from = len(tt.Remakes())
@@ -320,7 +344,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	if a.confirmOpen.Peek() {
 		t.Fatal("confirmation stayed open after Escape")
 	}
-	checkIsolated("closing the confirmation", remakesSince(tt, from))
+	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing the confirmation")
 	assertReactiveClean(t, tt)
 
 	// The in-window file picker owns its own dynamic view.
@@ -330,7 +354,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	if !a.fileDialogOpen.Peek() || !tt.HasText("隔离文件") {
 		t.Fatalf("file picker did not open: %q", tt.Texts())
 	}
-	checkIsolated("opening the file picker", remakesSince(tt, from))
+	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "opening the file picker")
 	assertReactiveClean(t, tt)
 
 	from = len(tt.Remakes())
@@ -339,11 +363,11 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	if a.fileDialogOpen.Peek() {
 		t.Fatal("file picker stayed open after Escape")
 	}
-	checkIsolated("closing the file picker", remakesSince(tt, from))
+	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing the file picker")
 	assertReactiveClean(t, tt)
 
-	if builds != 1 {
-		t.Fatalf("transient updates rebuilt the view %d times", builds)
+	if builds() != 1 {
+		t.Fatalf("transient updates rebuilt the view %d times", builds())
 	}
 }
 
@@ -353,12 +377,7 @@ func TestThemeSwitchRestylesInPlace(t *testing.T) {
 	a.SaveAll()
 	a.router.Replace("/settings")
 
-	builds := 0
-	tt := ui.NewTester(func() {
-		builds++
-		a.View()
-	}, 1280, 820)
-	t.Cleanup(tt.Close)
+	tt, builds := mountTrackedView(t, a, 1280, 820)
 	tt.Frame()
 	settlePage(tt)
 
@@ -384,9 +403,7 @@ func TestThemeSwitchRestylesInPlace(t *testing.T) {
 	if !tt.HasExactText("浅色") {
 		t.Fatalf("light mode label is missing: %q", tt.Texts())
 	}
-	if got := len(tt.Remakes()) - before; got != 0 {
-		t.Fatalf("switching to light remade %d regions (%v)", got, remakeLocations(remakesSince(tt, before)))
-	}
+	assertNoRemakesSince(t, tt, before, "switching to light")
 	lightImage := tt.Image()
 
 	if err := tt.Click("切换外观"); err != nil {
@@ -399,9 +416,7 @@ func TestThemeSwitchRestylesInPlace(t *testing.T) {
 	if !tt.HasExactText("深色") {
 		t.Fatalf("dark mode label is missing: %q", tt.Texts())
 	}
-	if got := len(tt.Remakes()) - before; got != 0 {
-		t.Fatalf("switching to dark remade %d regions (%v)", got, remakeLocations(remakesSince(tt, before)))
-	}
+	assertNoRemakesSince(t, tt, before, "switching to dark")
 	darkImage := tt.Image()
 	if diff := differingPixels(lightImage, darkImage); diff < 100_000 {
 		t.Fatalf("switching light to dark changed only %d pixels", diff)
@@ -417,11 +432,9 @@ func TestThemeSwitchRestylesInPlace(t *testing.T) {
 	if !tt.HasExactText("跟随系统") {
 		t.Fatalf("system mode label is missing: %q", tt.Texts())
 	}
-	if got := len(tt.Remakes()) - before; got != 0 {
-		t.Fatalf("switching back to system remade %d regions (%v)", got, remakeLocations(remakesSince(tt, before)))
-	}
-	if builds != 1 {
-		t.Fatalf("theme switch rebuilt the view %d times", builds)
+	assertNoRemakesSince(t, tt, before, "switching back to system")
+	if builds() != 1 {
+		t.Fatalf("theme switch rebuilt the view %d times", builds())
 	}
 	assertReactiveClean(t, tt)
 
@@ -435,8 +448,8 @@ func TestThemeSwitchRestylesInPlace(t *testing.T) {
 	if got := a.ThemeName(); got != design.ThemeBotanical {
 		t.Fatalf("theme family = %q, want botanical", got)
 	}
-	if builds != 1 {
-		t.Fatalf("switching theme family rebuilt the view %d times", builds)
+	if builds() != 1 {
+		t.Fatalf("switching theme family rebuilt the view %d times", builds())
 	}
 	for _, r := range remakesSince(tt, from) {
 		if !strings.Contains(r.At, "settings.go:") {

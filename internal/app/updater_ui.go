@@ -38,18 +38,24 @@ type updateUIState struct {
 	downloaded int64
 	total      int64
 	errText    string
+	failure    updateFailure
 	cancel     context.CancelFunc
 	backend    updater.Backend
-	updateRev  *ui.Signal[uint64]
+	updateRev  ui.Signal[uint64]
 }
 
-// revSignal lazily creates the revision signal that wakes the update card.
-func (u *updateUIState) revSignal() *ui.Signal[uint64] {
-	if u.updateRev == nil {
-		u.updateRev = ui.NewSignal[uint64](0)
-	}
-	return u.updateRev
-}
+// updateFailure remembers which action last failed, so the error callout can
+// name it accurately and its retry button repeats that action.
+type updateFailure int
+
+const (
+	updateFailureCheck updateFailure = iota
+	updateFailureInstall
+	updateFailureRelaunch
+)
+
+// revSignal returns the revision signal that wakes the update card.
+func (u *updateUIState) revSignal() *ui.Signal[uint64] { return &u.updateRev }
 
 func (a *App) updater() updater.Backend {
 	if a.update.backend != nil {
@@ -165,6 +171,7 @@ func (a *App) runUpdateCheck(silent bool) {
 					return
 				}
 				a.update.stage = updateStageError
+				a.update.failure = updateFailureCheck
 				a.update.errText = err.Error()
 				a.syncUpdateUI(previous)
 				return
@@ -213,6 +220,7 @@ func (a *App) startUpdateInstall() {
 			previous := a.availableUpdateNotice()
 			if err != nil {
 				a.update.stage = updateStageError
+				a.update.failure = updateFailureInstall
 				a.update.errText = err.Error()
 				a.syncUpdateUI(previous)
 				return
@@ -221,6 +229,18 @@ func (a *App) startUpdateInstall() {
 			a.syncUpdateUI(previous)
 		})
 	}()
+}
+
+// relaunchUpdate starts the downloaded installer. A launch failure keeps the
+// card open and reports why, as a download failure does.
+func (a *App) relaunchUpdate() {
+	if err := a.updater().Relaunch(); err != nil {
+		previous := a.availableUpdateNotice()
+		a.update.stage = updateStageError
+		a.update.failure = updateFailureRelaunch
+		a.update.errText = err.Error()
+		a.syncUpdateUI(previous)
+	}
 }
 
 func (a *App) settingsUpdateCard() {
@@ -256,25 +276,7 @@ func (a *App) settingsUpdateCard() {
 // updateCardStatus renders the update status, release notes and actions inside
 // the card's local revision boundary.
 func (a *App) updateCardStatus(c *ui.Context) {
-	if status := a.updateStatusText(); status != "" {
-		if a.update.stage == updateStageError {
-			kit.ErrorCallout("无法检查更新", a.update.errText, "重试", func() {
-				a.startUpdateCheck()
-			})
-		} else {
-			color := deskColor(c, func(p palette) style.Color {
-				if a.update.stage == updateStageReady || a.update.stage == updateStageAvailable {
-					return p.Accent
-				}
-				return p.InkMuted
-			})
-			ui.Text(status).Style(
-				style.FontSize(TypeSmallSize),
-				style.TextColor(color),
-				style.LineHeight(TypeCaptionLine),
-			)
-		}
-	}
+	a.updateCardStatusView()
 	if a.update.available != nil && strings.TrimSpace(a.update.available.Notes) != "" {
 		ui.Text("更新日志").Style(
 			style.FontSize(TypeCaptionSize),
@@ -285,6 +287,124 @@ func (a *App) updateCardStatus(c *ui.Context) {
 			a.md.Theme = a.chatMarkdownTheme(theme)
 		})
 		markdown.View(strings.TrimSpace(a.update.available.Notes), &a.md)
+	}
+	a.updateCardActions()
+}
+
+// updateCardStatusView maps the updater stage onto the shared status
+// primitives: semantic badges for states, a progress readout for downloads and
+// an error callout for failures.
+func (a *App) updateCardStatusView() {
+	if a.update.stage == updateStageError {
+		title, retry := a.updateErrorPresentation()
+		kit.ErrorCallout(title, a.update.errText, "重试", retry)
+		return
+	}
+	spec, ok := a.updateStatusSpec()
+	if !ok {
+		return
+	}
+	if a.update.stage == updateStageDownloading {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+			updateStatusRow(spec)
+			detail, fraction := a.updateDownloadReadout()
+			kit.ProgressReadout("下载进度", detail, fraction)
+		})
+		return
+	}
+	updateStatusRow(spec)
+}
+
+type updateStatusSpec struct {
+	badge string
+	tone  kit.StatusTone
+	hint  string
+}
+
+func (a *App) updateStatusSpec() (updateStatusSpec, bool) {
+	switch a.update.stage {
+	case updateStageChecking:
+		return updateStatusSpec{badge: "检查中", tone: kit.StatusActive}, true
+	case updateStageUpToDate:
+		return updateStatusSpec{badge: "已是最新", tone: kit.StatusSuccess, hint: "当前已是最新版本"}, true
+	case updateStageUnsupported:
+		return updateStatusSpec{
+			badge: "手动更新",
+			tone:  kit.StatusWarning,
+			hint:  "当前为便携版或开发版，请前往 Releases 页面手动更新。",
+		}, true
+	case updateStageAvailable:
+		if a.update.available == nil {
+			return updateStatusSpec{}, false
+		}
+		return updateStatusSpec{
+			badge: "v" + a.update.available.Version + " 可用",
+			tone:  kit.StatusActive,
+		}, true
+	case updateStageDownloading:
+		return updateStatusSpec{badge: "下载中", tone: kit.StatusActive}, true
+	case updateStageReady:
+		return updateStatusSpec{
+			badge: "已就绪",
+			tone:  kit.StatusSuccess,
+			hint:  "更新已下载，点击“立即重启更新”完成安装。",
+		}, true
+	default:
+		return updateStatusSpec{}, false
+	}
+}
+
+func updateStatusRow(spec updateStatusSpec) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Gap(Space3),
+		style.Align(style.Center),
+	).Children(func() {
+		kit.StatusBadge(spec.badge, spec.tone)
+		if spec.hint == "" {
+			return
+		}
+		ui.Text(spec.hint).Style(
+			style.FontSize(TypeCaptionSize),
+			style.LineHeight(TypeCaptionLine),
+			style.MaxLines(2),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		)
+	})
+}
+
+// updateDownloadReadout formats the downloaded bytes and returns the fraction
+// for the progress bar, or -1 while the total is still unknown.
+func (a *App) updateDownloadReadout() (string, float64) {
+	const mb = float64(1 << 20)
+	if a.update.total <= 0 {
+		if a.update.downloaded > 0 {
+			return fmt.Sprintf("%.1f MB", float64(a.update.downloaded)/mb), -1
+		}
+		return "", -1
+	}
+	return fmt.Sprintf("%.1f / %.1f MB",
+		float64(a.update.downloaded)/mb,
+		float64(a.update.total)/mb,
+	), float64(a.update.downloaded) / float64(a.update.total)
+}
+
+func (a *App) updateErrorPresentation() (string, func()) {
+	switch a.update.failure {
+	case updateFailureInstall:
+		return "更新失败", a.startUpdateInstall
+	case updateFailureRelaunch:
+		return "启动安装程序失败", a.relaunchUpdate
+	default:
+		return "无法检查更新", a.startUpdateCheck
+	}
+}
+
+func (a *App) updateCardActions() {
+	if a.update.stage == updateStageError {
+		return
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		switch a.update.stage {
@@ -309,7 +429,7 @@ func (a *App) updateCardStatus(c *ui.Context) {
 			quietButton("正在下载…").Disabled(true)
 		case updateStageReady:
 			primaryButton("立即重启更新").OnClick(func() {
-				a.updater().Relaunch()
+				a.relaunchUpdate()
 			})
 		default:
 			primaryButton("检查更新").OnClick(func() {
@@ -317,36 +437,4 @@ func (a *App) updateCardStatus(c *ui.Context) {
 			})
 		}
 	})
-}
-
-func (a *App) updateStatusText() string {
-	switch a.update.stage {
-	case updateStageChecking:
-		return "正在检查更新…"
-	case updateStageUpToDate:
-		return "当前已是最新版本"
-	case updateStageUnsupported:
-		return "当前为便携版或开发版，请前往 Releases 页面手动更新。"
-	case updateStageAvailable:
-		if a.update.available != nil {
-			return fmt.Sprintf("发现新版本 v%s", a.update.available.Version)
-		}
-		return ""
-	case updateStageDownloading:
-		if a.update.total > 0 {
-			pct := int(a.update.downloaded * 100 / a.update.total)
-			return fmt.Sprintf("正在下载更新（%d%% · %.1f / %.1f MB）…",
-				pct, float64(a.update.downloaded)/(1<<20), float64(a.update.total)/(1<<20))
-		}
-		if a.update.downloaded > 0 {
-			return fmt.Sprintf("正在下载更新（%.1f MB）…", float64(a.update.downloaded)/(1<<20))
-		}
-		return "正在下载更新…"
-	case updateStageReady:
-		return "更新已下载，点击安装并重启"
-	case updateStageError:
-		return a.update.errText
-	default:
-		return ""
-	}
 }

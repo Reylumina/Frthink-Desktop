@@ -95,10 +95,10 @@ func TestInstallWritesProgramShortcutAndEntry(t *testing.T) {
 	}
 	exePath := filepath.Join(opt.TargetDir, opt.Executable)
 	if host.files[exePath] != "MZ-program" {
-		t.Fatalf("program not written: %v", keys(host.files))
+		t.Fatalf("program not written: %v", mapKeys(host.files))
 	}
 	if _, ok := host.files[filepath.Join(opt.TargetDir, "uninstall.cmd")]; !ok {
-		t.Fatalf("uninstaller missing: %v", keys(host.files))
+		t.Fatalf("uninstaller missing: %v", mapKeys(host.files))
 	}
 	if len(host.links) != 2 {
 		t.Fatalf("links = %+v", host.links)
@@ -156,7 +156,7 @@ func TestInstallRejectsIncomplete(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	if len(host.dirs) != 0 || len(host.files) != 0 {
-		t.Fatalf("wrote before validating: %v %v", host.dirs, keys(host.files))
+		t.Fatalf("wrote before validating: %v %v", host.dirs, mapKeys(host.files))
 	}
 }
 
@@ -188,7 +188,7 @@ func TestInstallHonoursCancellation(t *testing.T) {
 	host := newRecorder()
 	got := drain(t, Install(ctx, testOptions(), host))
 	if len(host.files) != 0 {
-		t.Fatalf("wrote after cancel: %v", keys(host.files))
+		t.Fatalf("wrote after cancel: %v", mapKeys(host.files))
 	}
 	if err := lastError(got); err != nil {
 		t.Fatalf("canceled run reported an error: %v", err)
@@ -241,7 +241,7 @@ func valueOf(values []Value, name string) string {
 	return ""
 }
 
-func keys(m map[string]string) []string {
+func mapKeys(m map[string]string) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)

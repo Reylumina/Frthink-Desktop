@@ -14,9 +14,9 @@ import (
 	"frthink/internal/core/store"
 )
 
-// Session is one open book: its payload, the editor buffer and the chat
-// state. Domain state is embedded so field access stays unchanged across the
-// package; background streams reach it through App.Update.
+// Session is one open book: its payload, the editor buffer and the chat state.
+// Domain state is embedded so UI code keeps flat field access; background
+// streams reach it through App.Update.
 type Session struct {
 	Project           models.Project
 	Payload           models.ProjectPayload
@@ -32,7 +32,7 @@ type Session struct {
 	// glides it with ScrollTo; ChatList.ScrollTo remains the exact jump for
 	// scrubbing and for the final alignment.
 	ChatScroll *ui.ScrollState
-	Draft      *ui.Signal[string]
+	Draft      ui.Signal[string]
 	WordCount  int
 
 	sessionStreamState
@@ -44,8 +44,8 @@ type Session struct {
 type sessionStreamState struct {
 	Streaming          bool
 	StreamingMessageID string
-	streamRev          *ui.Signal[uint64]
-	reasoningStreamRev *ui.Signal[uint64]
+	streamRev          ui.Signal[uint64]
+	reasoningStreamRev ui.Signal[uint64]
 	StreamCancel       context.CancelFunc
 	StreamError        string
 	StreamStopped      bool
@@ -118,16 +118,16 @@ type sessionReaderState struct {
 	ReaderShowChapters     bool
 	ReaderTranslationMode  bool
 	ReaderDarkPage         bool
-	ReaderShowDisplay      *ui.Signal[bool]
-	ReaderShowMore         *ui.Signal[bool]
-	ReaderShowSearch       *ui.Signal[bool]
-	chapterQuerySig        *ui.Signal[string]
+	ReaderShowDisplay      ui.Signal[bool]
+	ReaderShowMore         ui.Signal[bool]
+	ReaderShowSearch       ui.Signal[bool]
+	chapterQuerySig        ui.Signal[string]
 	chapterFilterQuery     string
 	chapterFilterCount     int
 	chapterFiltered        []int
-	readerQuerySig         *ui.Signal[string]
-	readerBodyRev          *ui.Signal[uint64]
-	readerFontRev          *ui.Signal[uint64]
+	readerQuerySig         ui.Signal[string]
+	readerBodyRev          ui.Signal[uint64]
+	readerFontRev          ui.Signal[uint64]
 
 	// Derived manuscript layout and presentation caches shared by the editor,
 	// chapter list, reader and continuation anchor.
@@ -192,54 +192,19 @@ type sessionSaveState struct {
 	savePending bool
 }
 
-func (s *Session) chapterQuerySignal() *ui.Signal[string] {
-	if s.chapterQuerySig == nil {
-		s.chapterQuerySig = ui.NewSignal("")
-	}
-	return s.chapterQuerySig
-}
+func (s *Session) chapterQuerySignal() *ui.Signal[string] { return &s.chapterQuerySig }
 
-func (s *Session) readerQuerySignal() *ui.Signal[string] {
-	if s.readerQuerySig == nil {
-		s.readerQuerySig = ui.NewSignal("")
-	}
-	return s.readerQuerySig
-}
+func (s *Session) readerQuerySignal() *ui.Signal[string] { return &s.readerQuerySig }
 
-func (s *Session) readerBodySignal() *ui.Signal[uint64] {
-	if s.readerBodyRev == nil {
-		s.readerBodyRev = ui.NewSignal[uint64](0)
-	}
-	return s.readerBodyRev
-}
+func (s *Session) readerBodySignal() *ui.Signal[uint64] { return &s.readerBodyRev }
 
-func (s *Session) readerFontSignal() *ui.Signal[uint64] {
-	if s.readerFontRev == nil {
-		s.readerFontRev = ui.NewSignal[uint64](0)
-	}
-	return s.readerFontRev
-}
+func (s *Session) readerFontSignal() *ui.Signal[uint64] { return &s.readerFontRev }
 
-func (s *Session) readerShowDisplaySignal() *ui.Signal[bool] {
-	if s.ReaderShowDisplay == nil {
-		s.ReaderShowDisplay = ui.NewSignal(false)
-	}
-	return s.ReaderShowDisplay
-}
+func (s *Session) readerShowDisplaySignal() *ui.Signal[bool] { return &s.ReaderShowDisplay }
 
-func (s *Session) readerShowMoreSignal() *ui.Signal[bool] {
-	if s.ReaderShowMore == nil {
-		s.ReaderShowMore = ui.NewSignal(false)
-	}
-	return s.ReaderShowMore
-}
+func (s *Session) readerShowMoreSignal() *ui.Signal[bool] { return &s.ReaderShowMore }
 
-func (s *Session) readerShowSearchSignal() *ui.Signal[bool] {
-	if s.ReaderShowSearch == nil {
-		s.ReaderShowSearch = ui.NewSignal(false)
-	}
-	return s.ReaderShowSearch
-}
+func (s *Session) readerShowSearchSignal() *ui.Signal[bool] { return &s.ReaderShowSearch }
 
 func (s *Session) bumpReaderBody() {
 	sig := s.readerBodySignal()
@@ -274,19 +239,10 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		},
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  utf8.RuneCountInString(payload.Manuscript),
-		// The composer comes back the way the author left it.
-		Draft: ui.NewSignal(payload.ComposerDraft),
 	}
-	s.chapterQuerySig = ui.NewSignal("")
-	s.readerQuerySig = ui.NewSignal("")
-	s.readerBodyRev = ui.NewSignal[uint64](0)
-	s.readerFontRev = ui.NewSignal[uint64](0)
-	s.ReaderShowDisplay = ui.NewSignal(false)
-	s.ReaderShowMore = ui.NewSignal(false)
-	s.ReaderShowSearch = ui.NewSignal(false)
+	// The composer comes back the way the author left it.
+	s.draftSignal().Set(payload.ComposerDraft)
 	s.savedEditorVersion = buffer.Version()
-	s.streamRev = ui.NewSignal[uint64](0)
-	s.reasoningStreamRev = ui.NewSignal[uint64](0)
 	s.SourceEditor = editor.NewBuffer(source)
 	s.SourceState = &editor.State{
 		Buffer:         s.SourceEditor,
@@ -309,12 +265,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 	return s
 }
 
-func (s *Session) draftSignal() *ui.Signal[string] {
-	if s.Draft == nil {
-		s.Draft = ui.NewSignal("")
-	}
-	return s.Draft
-}
+func (s *Session) draftSignal() *ui.Signal[string] { return &s.Draft }
 
 func (s *Session) draftText() string {
 	return s.draftSignal().Peek()
@@ -324,24 +275,14 @@ func (s *Session) setDraft(text string) {
 	s.draftSignal().Set(text)
 }
 
-func (s *Session) streamSignal() *ui.Signal[uint64] {
-	if s.streamRev == nil {
-		s.streamRev = ui.NewSignal[uint64](0)
-	}
-	return s.streamRev
-}
+func (s *Session) streamSignal() *ui.Signal[uint64] { return &s.streamRev }
 
 func (s *Session) bumpStreamRev(a *App) {
 	sig := s.streamSignal()
 	writeSignal(a, sig, sig.Peek()+1)
 }
 
-func (s *Session) reasoningStreamSignal() *ui.Signal[uint64] {
-	if s.reasoningStreamRev == nil {
-		s.reasoningStreamRev = ui.NewSignal[uint64](0)
-	}
-	return s.reasoningStreamRev
-}
+func (s *Session) reasoningStreamSignal() *ui.Signal[uint64] { return &s.reasoningStreamRev }
 
 func (s *Session) bumpReasoningStreamRev(a *App) {
 	sig := s.reasoningStreamSignal()
@@ -557,8 +498,8 @@ func utf16Length(text string) int {
 	return models.UTF16Length(text)
 }
 
-// utf8Boundary floors a byte offset to the start of its rune, so slices taken
-// from editor offsets never split a multi-byte character or a surrogate pair.
+// utf8Boundary floors a byte offset to the start of its rune so slices taken
+// from editor offsets never split a multi-byte character.
 func utf8Boundary(text string, at int) int {
 	if at <= 0 {
 		return 0
@@ -572,9 +513,9 @@ func utf8Boundary(text string, at int) int {
 	return at
 }
 
-// windowUTF16 is the UTF-16 length of the editor window. The writer header, the chapter
-// list and the continuation anchor ask for it on every frame, so it is recomputed only
-// when the text version changes rather than counted each time.
+// windowUTF16 is the UTF-16 length of the editor window. The chapter list and
+// continuation anchor read it while rendering, so it is cached per buffer
+// version rather than recounted each time.
 func (s *Session) windowUTF16() int {
 	return s.editorBufferStats().units
 }

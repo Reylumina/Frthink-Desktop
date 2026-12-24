@@ -7,6 +7,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
+)
+
+const (
+	atomicWriteAttempts  = 10
+	atomicWriteBaseDelay = 50 * time.Millisecond
+	atomicWriteMaxDelay  = time.Second
 )
 
 // OSHost is the real machine. Shortcuts are written through WScript.Shell from
@@ -19,9 +26,59 @@ type OSHost struct{}
 func (OSHost) MkdirAll(path string) error { return os.MkdirAll(path, 0o755) }
 
 // WriteFile writes a program file with the permissions a per-user install
-// needs: the user can replace it, nobody else depends on it.
+// needs. The replacement is staged beside the target and renamed into place so
+// a failed update never truncates a working executable.
 func (OSHost) WriteFile(path string, data []byte) error {
-	return os.WriteFile(path, data, 0o755)
+	return writeFileAtomic(path, data, os.Rename, time.Sleep)
+}
+
+// writeFileAtomic writes data to a sibling temporary file and renames it over
+// path. Windows may briefly return a sharing or access-denied error while the
+// previous executable exits or an antivirus scanner reads it, so rename is
+// retried with bounded backoff while the original file stays untouched.
+func writeFileAtomic(path string, data []byte, renameFn func(oldpath, newpath string) error, sleepFn func(time.Duration)) error {
+	if renameFn == nil {
+		renameFn = os.Rename
+	}
+	if sleepFn == nil {
+		sleepFn = time.Sleep
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".frthink-tmp-*")
+	if err != nil {
+		return fmt.Errorf("创建临时文件失败：%w", err)
+	}
+	tmpPath := tmp.Name()
+	renamed := false
+	defer func() {
+		_ = tmp.Close()
+		if !renamed {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("写入临时文件失败：%w", err)
+	}
+	if err := tmp.Chmod(0o755); err != nil {
+		return fmt.Errorf("设置临时文件权限失败：%w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("同步临时文件失败：%w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("关闭临时文件失败：%w", err)
+	}
+	for attempt := range atomicWriteAttempts {
+		renameErr := renameFn(tmpPath, path)
+		if renameErr == nil {
+			renamed = true
+			return nil
+		}
+		if attempt == atomicWriteAttempts-1 {
+			return fmt.Errorf("替换 %s 失败：%w", filepath.Base(path), renameErr)
+		}
+		sleepFn(min(atomicWriteBaseDelay<<attempt, atomicWriteMaxDelay))
+	}
+	return nil
 }
 
 // Exists reports whether a path is already there.
@@ -37,12 +94,12 @@ func (OSHost) CreateShortcut(spec Shortcut) error {
 	}
 	script := strings.Join([]string{
 		"$shell = New-Object -ComObject WScript.Shell",
-		"$link = $shell.CreateShortcut(" + psQuote(spec.Path) + ")",
-		"$link.TargetPath = " + psQuote(spec.Target),
-		"$link.Arguments = " + psQuote(spec.Arguments),
-		"$link.WorkingDirectory = " + psQuote(spec.WorkingDir),
-		"$link.Description = " + psQuote(spec.Description),
-		"$link.IconLocation = " + psQuote(spec.Icon),
+		"$link = $shell.CreateShortcut(" + powershellQuote(spec.Path) + ")",
+		"$link.TargetPath = " + powershellQuote(spec.Target),
+		"$link.Arguments = " + powershellQuote(spec.Arguments),
+		"$link.WorkingDirectory = " + powershellQuote(spec.WorkingDir),
+		"$link.Description = " + powershellQuote(spec.Description),
+		"$link.IconLocation = " + powershellQuote(spec.Icon),
 		"$link.Save()",
 	}, "; ")
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
@@ -54,8 +111,8 @@ func (OSHost) CreateShortcut(spec Shortcut) error {
 	return nil
 }
 
-// psQuote renders a Go string as a PowerShell single-quoted literal.
-func psQuote(s string) string {
+// powershellQuote renders a Go string as a PowerShell single-quoted literal.
+func powershellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 

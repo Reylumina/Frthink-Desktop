@@ -31,8 +31,8 @@ func TestTheSetupProgramShowsTheShippingVersion(t *testing.T) {
 		t.Fatalf("cmd/installer/main.go does not read the version from internal/version")
 	}
 
-	in := newTestWizard(newFakeHost())
-	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
+	wizard := newWizard(newRecordingHost())
+	tt := ui.NewTester(wizard.View, WindowWidth, WindowHeight)
 	tt.Frame()
 	if !tt.HasText(version.AppName + " " + version.Version) {
 		t.Fatalf("the wizard shows %q, not version %s", tt.Texts(), version.Version)

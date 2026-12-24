@@ -9,8 +9,8 @@ import (
 // paletteState holds the command palette's open state, query and highlight.
 type paletteState struct {
 	paletteOpen     *ui.Signal[bool]
-	paletteQuerySig *ui.Signal[string]
-	paletteIndexSig *ui.Signal[int]
+	paletteQuerySig ui.Signal[string]
+	paletteIndexSig ui.Signal[int]
 }
 
 // paletteCommand is one row of the command palette.
@@ -61,26 +61,20 @@ func (a *App) paletteMatchesQuery(raw string) []paletteCommand {
 	return paletteview.FilterCommands(a.paletteCommands(), raw)
 }
 
-func (a *App) paletteQuerySignal() *ui.Signal[string] {
-	if a.paletteQuerySig == nil {
-		a.paletteQuerySig = ui.NewSignal("")
-	}
-	return a.paletteQuerySig
-}
+func (a *App) paletteQuerySignal() *ui.Signal[string] { return &a.paletteQuerySig }
 
-func (a *App) paletteIndexSignal() *ui.Signal[int] {
-	if a.paletteIndexSig == nil {
-		a.paletteIndexSig = ui.NewSignal(0)
-	}
-	return a.paletteIndexSig
-}
+func (a *App) paletteIndexSignal() *ui.Signal[int] { return &a.paletteIndexSig }
 
 func (a *App) setPaletteQuery(query string) {
-	writeSignal(a, a.paletteQuerySignal(), query)
+	if a.paletteQuerySig.Peek() != query {
+		writeSignal(a, &a.paletteQuerySig, query)
+	}
 }
 
 func (a *App) setPaletteIndex(index int) {
-	writeSignal(a, a.paletteIndexSignal(), index)
+	if a.paletteIndexSig.Peek() != index {
+		writeSignal(a, &a.paletteIndexSig, index)
+	}
 }
 
 func (a *App) palette() {
@@ -91,13 +85,12 @@ func (a *App) paletteView() {
 	querySig := a.paletteQuerySignal()
 	indexSig := a.paletteIndexSignal()
 	commands := a.paletteMatches()
-	switch index := indexSig.Peek(); {
-	case len(commands) == 0:
+	index := indexSig.Peek()
+	switch {
+	case len(commands) == 0 || index < 0:
 		a.setPaletteIndex(0)
 	case index >= len(commands):
 		a.setPaletteIndex(len(commands) - 1)
-	case index < 0:
-		a.setPaletteIndex(0)
 	}
 	paletteview.Render(paletteview.Props{
 		Commands: commands,

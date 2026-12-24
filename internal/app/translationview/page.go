@@ -48,7 +48,6 @@ type Props struct {
 // it splits into a full-height source and controls pane on the left and a
 // carded segment stream on the right; narrow windows stack cleanly.
 func Render(p Props) {
-	c := ui.Current()
 	if p.MenuKey == nil {
 		p.MenuKey = ui.NewSignal("")
 	}
@@ -56,32 +55,30 @@ func Render(p Props) {
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		ui.Column().Style(
 			style.Width(style.Fill),
-			kit.DeskStyle(c, func(pal design.Palette) style.Attr {
-				return style.Background(pal.Sheet)
-			}),
+			kit.BgSheet(),
 		).Children(func() {
 			kit.WorkbenchTopBar(func() {
 				ui.Text("翻译工作台").Style(
 					style.FontSize(design.TypeHeadingSize),
 					style.FontWeight(600),
-					style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink })),
+					kit.TextInk(),
 				)
 				if !p.Narrow {
 					keepOneLine(ui.Text(p.ProviderLabel).Style(
-						style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+						kit.TextTertiary(),
 						style.FontSize(design.TypeCaptionSize),
 						style.Grow(1),
 					), p.ProviderLabel)
 				} else {
 					ui.Spacer().Style(style.Grow(1))
 				}
-				read := kit.QuietButton("阅读")
+				readButton := kit.QuietButton("阅读")
 				if p.OnRead != nil {
-					read.OnClick(p.OnRead)
+					readButton.OnClick(p.OnRead)
 				}
-				back := kit.QuietButton("返回创作")
+				backButton := kit.QuietButton("返回创作")
 				if p.OnBack != nil {
-					back.OnClick(p.OnBack)
+					backButton.OnClick(p.OnBack)
 				}
 			})
 		})
@@ -100,10 +97,7 @@ func Render(p Props) {
 			return
 		}
 
-		band := p.PageWidth - design.Space8
-		if band > 1240 {
-			band = 1240
-		}
+		band := min(p.PageWidth-design.Space8, 1240)
 		ui.Row().Style(
 			style.Grow(1),
 			style.Width(band),
@@ -136,7 +130,7 @@ func sourceCard(p Props, compact bool) {
 			ui.Text("原文").Style(
 				style.FontSize(design.TypeHeadingSize),
 				style.FontWeight(600),
-				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink })),
+				kit.TextInk(),
 				style.Grow(1),
 			)
 			importButton := kit.TextAction("导入文件").Disabled(p.Running)
@@ -166,13 +160,13 @@ func sourceCard(p Props, compact bool) {
 
 func controlCard(p Props) {
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
-		translationActionRow(p)
-		translationProgressBar(p)
-		translationStatusCallouts(p)
+		actionRow(p)
+		progressBar(p)
+		statusCallouts(p)
 	})
 }
 
-func translationActionRow(p Props) {
+func actionRow(p Props) {
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Gap(design.Space2),
@@ -189,6 +183,7 @@ func translationActionRow(p Props) {
 			segment.OnClick(p.OnSegment)
 		}
 		if p.Running {
+			kit.Spinner(kit.SpinnerRing, 16).Label("正在翻译")
 			stop := kit.SecondaryButton("停止")
 			if p.OnStop != nil {
 				stop.OnClick(p.OnStop)
@@ -202,55 +197,18 @@ func translationActionRow(p Props) {
 	})
 }
 
-func translationProgressBar(p Props) {
+func progressBar(p Props) {
 	if len(p.Plan) == 0 {
 		return
 	}
-	c := ui.Current()
-	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Textf("进度 %d/%d 段", p.Done, p.Total).Style(
-				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
-				style.FontSize(design.TypeCaptionSize),
-				style.FontFeatures("tnum"),
-				style.Grow(1),
-			)
-			if p.Total > 0 {
-				pct := (p.Done * 100) / p.Total
-				ui.Textf("%d%%", pct).Style(
-					style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary })),
-					style.FontSize(design.TypeCaptionSize),
-					style.FontFeatures("tnum"),
-				)
-			}
-		})
-		ratio := float32(0)
-		if p.Total > 0 {
-			ratio = float32(p.Done) / float32(p.Total)
-		}
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Height(4),
-			style.Radius(design.RadiusPill),
-			style.Background(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Field })),
-			style.Overflow(style.Clip),
-		).Children(func() {
-			if ratio > 0 {
-				ui.Box().Style(
-					style.Height(style.Fill),
-					style.Grow(ratio),
-					style.Background(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent })),
-					style.Radius(design.RadiusPill),
-				)
-			}
-			if ratio < 1 {
-				ui.Spacer().Style(style.Grow(1 - ratio))
-			}
-		})
-	})
+	ratio := 0.0
+	if p.Total > 0 {
+		ratio = float64(p.Done) / float64(p.Total)
+	}
+	kit.ProgressReadout(fmt.Sprintf("进度 %d/%d 段", p.Done, p.Total), "", ratio)
 }
 
-func translationStatusCallouts(p Props) {
+func statusCallouts(p Props) {
 	c := ui.Current()
 	if p.Stale {
 		ui.Text("原文已修改，点击「分段」刷新列表。").Style(
@@ -270,17 +228,16 @@ func translationStatusCallouts(p Props) {
 }
 
 func segmentPane(p Props) {
-	c := ui.Current()
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text("分段对照").Style(
 				style.FontSize(design.TypeHeadingSize),
 				style.FontWeight(600),
-				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink })),
+				kit.TextInk(),
 				style.Grow(1),
 			)
 			ui.Textf("%d 段", len(p.Plan)).Style(
-				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
+				kit.TextMuted(),
 				style.FontSize(design.TypeCaptionSize),
 				style.FontFeatures("tnum"),
 			)
@@ -294,31 +251,30 @@ func segmentPane(p Props) {
 		ui.List(p.Plan, func(item models.PlannedTranslation) string {
 			return fmt.Sprintf("%d-%s", item.Index, item.Hash)
 		}, func(item models.PlannedTranslation, _ ui.ListRow) {
-			translationSegmentCard(p, item)
+			segmentCard(p, item)
 		}).RowLabel(func(item models.PlannedTranslation) string { return models.SingleLine(item.Text) }).Scrollbars(false).Style(style.Grow(1))
 	})
 }
 
-func translationSegmentCard(p Props, item models.PlannedTranslation) {
-	c := ui.Current()
-	translated, hasTranslation := translationText(p.TranslationCache, item.Hash)
+func segmentCard(p Props, item models.PlannedTranslation) {
+	translated, hasTranslation := cachedTranslation(p.TranslationCache, item.Hash)
 	ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, design.Space3, 0)).Children(func() {
-		seg := kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3))
-		seg.Children(func() {
+		card := kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3))
+		card.Children(func() {
 			segmentCardHeader(p, item, translated, hasTranslation)
 			ui.Text(item.Text).Style(
 				style.FontSize(design.TypeSmallSize),
 				style.LineHeight(design.TypeBodyLine),
-				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
+				kit.TextMuted(),
 				style.Width(style.Fill),
 			)
 			if hasTranslation {
 				kit.HairlineRule()
-				ui.Text(indentTranslation(translated)).Style(
+				ui.Text(indentText(translated)).Style(
 					style.Font(p.ReaderFont),
 					style.FontSize(p.ReaderFontSize),
 					style.LineHeight(p.ReaderLineHeight),
-					style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink })),
+					kit.TextInk(),
 					style.Width(style.Fill),
 				)
 			}
@@ -341,7 +297,7 @@ func segmentCardHeader(p Props, item models.PlannedTranslation, translated strin
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 		ui.Textf("第 %d 段", item.Index+1).Style(
 			style.FontSize(design.TypeCaptionSize),
-			style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+			kit.TextTertiary(),
 			style.FontFeatures("tnum"),
 		)
 		if hasTranslation {
@@ -350,10 +306,10 @@ func segmentCardHeader(p Props, item models.PlannedTranslation, translated strin
 			kit.StatusPill("待翻译", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary }))
 		}
 		ui.Spacer().Style(style.Grow(1))
-		menu := kit.MoreMenuButton(p.MenuKey, fmt.Sprintf("seg:%d", item.Index), "更多操作", func(m *kit.PopMenu) {
-			m.DisabledItem("重译这一段", p.Running, retranslate)
+		menu := kit.MoreMenuButton(p.MenuKey, fmt.Sprintf("seg:%d", item.Index), "更多操作", func(menu *kit.PopMenu) {
+			menu.DisabledItem("重译这一段", p.Running, retranslate)
 			if hasTranslation {
-				m.Item("复制译文", copyTranslation)
+				menu.Item("复制译文", copyTranslation)
 			}
 		})
 		kit.QuietUntilHover(menu)
@@ -368,68 +324,36 @@ func keepOneLine(label ui.Element, text string) {
 	label.TooltipTruncated()
 }
 
-func translationText(cache map[string]string, hash string) (string, bool) {
+func cachedTranslation(cache map[string]string, hash string) (string, bool) {
 	text, ok := cache[hash]
 	return text, ok && strings.TrimSpace(text) != ""
 }
 
-// indentTranslation adds classic Chinese two-em first-line indentation
+// indentText adds classic Chinese two-em first-line indentation
 // ("\u3000\u3000") to every body paragraph line, normalizing existing leading
 // spaces/tabs and skipping empty lines and Markdown structural lines.
-func indentTranslation(text string) string {
+func indentText(text string) string {
 	if text == "" {
 		return text
 	}
-	unchanged := true
-	for start := 0; ; {
-		end := strings.IndexByte(text[start:], '\n')
-		line := text[start:]
-		if end >= 0 {
-			line = text[start : start+end]
-		}
+	lines := strings.Split(text, "\n")
+	indented := make([]string, len(lines))
+	changed := false
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" && !isMarkdownBlockLine(trimmed) {
-			if len(line) != len(trimmed)+6 || !strings.HasPrefix(line, "\u3000\u3000") || line[6:] != trimmed {
-				unchanged = false
-				break
-			}
-		} else if line != trimmed {
-			unchanged = false
-			break
+			indented[i] = "\u3000\u3000" + trimmed
+		} else {
+			indented[i] = trimmed
 		}
-		if end < 0 {
-			break
+		if indented[i] != line {
+			changed = true
 		}
-		start += end + 1
 	}
-	if unchanged {
+	if !changed {
 		return text
 	}
-	var builder strings.Builder
-	builder.Grow(len(text) + 6)
-	start := 0
-	first := true
-	for {
-		if !first {
-			builder.WriteByte('\n')
-		}
-		first = false
-		end := strings.IndexByte(text[start:], '\n')
-		line := text[start:]
-		if end >= 0 {
-			line = text[start : start+end]
-		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !isMarkdownBlockLine(trimmed) {
-			builder.WriteString("\u3000\u3000")
-		}
-		builder.WriteString(trimmed)
-		if end < 0 {
-			break
-		}
-		start += end + 1
-	}
-	return builder.String()
+	return strings.Join(indented, "\n")
 }
 
 func isMarkdownBlockLine(trimmed string) bool {

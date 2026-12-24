@@ -18,6 +18,13 @@ func mustMergeJSON(t *testing.T, value any) json.RawMessage {
 	return data
 }
 
+func mustApplyBackupSettings(t *testing.T, dst *models.AppSettings, raw json.RawMessage) {
+	t.Helper()
+	if err := ApplyBackupSettings(dst, raw); err != nil {
+		t.Fatalf("ApplyBackupSettings: %v", err)
+	}
+}
+
 func TestApplyBackupSettingsNormalizesLegacyAliases(t *testing.T) {
 	dst := models.NewSettings()
 	dst.OwnerID = "local-owner"
@@ -70,9 +77,7 @@ func TestApplyBackupSettingsNormalizesLegacyAliases(t *testing.T) {
 		"activeProjectId":       "remote-project",
 	})
 
-	if err := ApplyBackupSettings(&dst, raw); err != nil {
-		t.Fatalf("ApplyBackupSettings: %v", err)
-	}
+	mustApplyBackupSettings(t, &dst, raw)
 
 	if dst.GlobalPreset != "存档预设" {
 		t.Fatalf("GlobalPreset = %q, want 存档预设", dst.GlobalPreset)
@@ -120,11 +125,18 @@ func TestApplyBackupSettingsEmptyAndInvalidRaw(t *testing.T) {
 		}
 	}
 
-	if err := ApplyBackupSettings(&dst, json.RawMessage("{")); err == nil || !strings.Contains(err.Error(), "settings:") {
-		t.Fatalf("malformed JSON error = %v, want settings: prefix", err)
-	}
-	if err := ApplyBackupSettings(&dst, json.RawMessage("[]")); err == nil || !strings.Contains(err.Error(), "settings:") {
-		t.Fatalf("non-object JSON error = %v, want settings: prefix", err)
+	for _, tc := range []struct {
+		name string
+		raw  json.RawMessage
+	}{
+		{"malformed JSON", json.RawMessage("{")},
+		{"non-object JSON", json.RawMessage("[]")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ApplyBackupSettings(&dst, tc.raw); err == nil || !strings.Contains(err.Error(), "settings:") {
+				t.Fatalf("%s error = %v, want settings: prefix", tc.name, err)
+			}
+		})
 	}
 	if dst.GlobalPreset != "保持" {
 		t.Fatalf("failed apply mutated dst: %q", dst.GlobalPreset)
@@ -480,9 +492,7 @@ func TestApplyBackupSettingsMergesUniverseAndWorldbooks(t *testing.T) {
 		},
 	})
 
-	if err := ApplyBackupSettings(&dst, raw); err != nil {
-		t.Fatalf("ApplyBackupSettings: %v", err)
-	}
+	mustApplyBackupSettings(t, &dst, raw)
 
 	if len(dst.UniverseEntries) != 3 {
 		t.Fatalf("UniverseEntries = %+v, want 3 entries", dst.UniverseEntries)

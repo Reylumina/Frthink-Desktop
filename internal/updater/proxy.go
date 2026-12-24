@@ -8,7 +8,7 @@ import (
 
 // hasActiveProxy reports whether requests to rawURL are routed through a
 // proxy. Tests replace it to simulate a system proxy.
-var hasActiveProxy = defaultHasActiveProxy
+var hasActiveProxy = requestUsesProxy
 
 // proxyFunc prefers the standard proxy environment variables and falls back
 // to the operating system proxy configuration, which Windows exposes through
@@ -20,7 +20,7 @@ func proxyFunc(req *http.Request) (*url.URL, error) {
 	return systemProxyForRequest(req)
 }
 
-func defaultHasActiveProxy(client *http.Client, rawURL string) bool {
+func requestUsesProxy(client *http.Client, rawURL string) bool {
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return false
@@ -43,21 +43,21 @@ func parseWindowsProxy(reqURL *url.URL, proxyServer, proxyOverride string) (*url
 	if proxyServer == "" || reqURL == nil {
 		return nil, nil
 	}
-	if bypassWindowsProxy(reqURL.Hostname(), proxyOverride) {
+	if proxyBypassMatches(reqURL.Hostname(), proxyOverride) {
 		return nil, nil
 	}
 	scheme := strings.ToLower(reqURL.Scheme)
 	if scheme == "" {
 		scheme = "http"
 	}
-	address, key := selectWindowsProxy(proxyServer, scheme)
+	address, key := windowsProxyForScheme(proxyServer, scheme)
 	if address == "" {
 		return nil, nil
 	}
-	return url.Parse(normalizeWindowsProxyAddress(address, key))
+	return url.Parse(normalizeProxyAddress(address, key))
 }
 
-func bypassWindowsProxy(hostname, proxyOverride string) bool {
+func proxyBypassMatches(hostname, proxyOverride string) bool {
 	hostname = strings.ToLower(strings.TrimSpace(hostname))
 	if hostname == "" {
 		return false
@@ -73,16 +73,16 @@ func bypassWindowsProxy(hostname, proxyOverride string) bool {
 			}
 			continue
 		}
-		if wildcardMatchProxyHost(rule, hostname) {
+		if wildcardMatchHost(rule, hostname) {
 			return true
 		}
 	}
 	return false
 }
 
-// wildcardMatchProxyHost matches host against a Windows ProxyOverride entry,
+// wildcardMatchHost matches host against a Windows ProxyOverride entry,
 // where "*" matches any sequence of characters.
-func wildcardMatchProxyHost(pattern, host string) bool {
+func wildcardMatchHost(pattern, host string) bool {
 	parts := strings.Split(pattern, "*")
 	if len(parts) == 1 {
 		return pattern == host
@@ -101,9 +101,9 @@ func wildcardMatchProxyHost(pattern, host string) bool {
 	return strings.HasSuffix(host, parts[len(parts)-1])
 }
 
-// selectWindowsProxy picks the proxy address for scheme from either a single
+// windowsProxyForScheme picks the proxy address for scheme from either a single
 // proxy server or a "http=...;https=...;socks=..." list.
-func selectWindowsProxy(proxyServer, scheme string) (address, key string) {
+func windowsProxyForScheme(proxyServer, scheme string) (address, key string) {
 	if !strings.Contains(proxyServer, "=") {
 		return proxyServer, ""
 	}
@@ -136,7 +136,7 @@ func selectWindowsProxy(proxyServer, scheme string) (address, key string) {
 	return "", ""
 }
 
-func normalizeWindowsProxyAddress(address, key string) string {
+func normalizeProxyAddress(address, key string) string {
 	address = strings.TrimSpace(address)
 	lower := strings.ToLower(address)
 	if strings.HasPrefix(lower, "socks://") {

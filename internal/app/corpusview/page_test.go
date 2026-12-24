@@ -19,7 +19,7 @@ func assertReactiveClean(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func fieldWithValue(tt *ui.Tester, value string) (ui.AccessInfo, bool) {
+func findFieldByValue(tt *ui.Tester, value string) (ui.AccessInfo, bool) {
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleTextField && info.Value == value && info.Bounds.W > 0 && info.Bounds.H > 0 {
 			return info, true
@@ -28,7 +28,7 @@ func fieldWithValue(tt *ui.Tester, value string) (ui.AccessInfo, bool) {
 	return ui.AccessInfo{}, false
 }
 
-func fieldWithPlaceholder(tt *ui.Tester, part string) (ui.AccessInfo, bool) {
+func findFieldByPlaceholder(tt *ui.Tester, part string) (ui.AccessInfo, bool) {
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleTextField && strings.Contains(info.Placeholder, part) &&
 			info.Bounds.W > 0 && info.Bounds.H > 0 {
@@ -39,13 +39,13 @@ func fieldWithPlaceholder(tt *ui.Tester, part string) (ui.AccessInfo, bool) {
 }
 
 func deleteButtonCount(tt *ui.Tester) int {
-	n := 0
+	count := 0
 	for _, text := range tt.Texts() {
 		if text == "删除" {
-			n++
+			count++
 		}
 	}
-	return n
+	return count
 }
 
 func TestLibraryPickerSelectionEditorAndExtraction(t *testing.T) {
@@ -134,7 +134,7 @@ func TestLibraryPickerSelectionEditorAndExtraction(t *testing.T) {
 	if !ok || nameField.Value != "描写库" {
 		t.Fatalf("library name field = %+v, %v", nameField, ok)
 	}
-	if _, ok := fieldWithValue(tt, "只收环境描写"); !ok {
+	if _, ok := findFieldByValue(tt, "只收环境描写"); !ok {
 		t.Fatalf("library rules field is missing: %q", tt.Texts())
 	}
 	if box, ok := tt.AccessByRole(ui.RoleCheckBox, "启用"); !ok || !box.Checked {
@@ -149,7 +149,7 @@ func TestLibraryPickerSelectionEditorAndExtraction(t *testing.T) {
 	if !ok || nameField.Value != "对白库" {
 		t.Fatalf("selected library name = %+v, %v", nameField, ok)
 	}
-	if _, ok := fieldWithValue(tt, "只收对白"); !ok {
+	if _, ok := findFieldByValue(tt, "只收对白"); !ok {
 		t.Fatalf("selected library rules are missing: %q", tt.Texts())
 	}
 	if box, ok := tt.AccessByRole(ui.RoleCheckBox, "启用"); !ok || box.Checked {
@@ -190,7 +190,7 @@ func TestLibraryPickerSelectionEditorAndExtraction(t *testing.T) {
 		t.Fatalf("deleted library = %q, want lib-b", deletedID)
 	}
 
-	if field, ok := fieldWithPlaceholder(tt, "新语料库名称"); ok {
+	if field, ok := findFieldByPlaceholder(tt, "新语料库名称"); ok {
 		tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W - 6, Y: field.Bounds.Y + field.Bounds.H/2})
 		tt.Type("新库")
 		tt.Frame()
@@ -204,7 +204,7 @@ func TestLibraryPickerSelectionEditorAndExtraction(t *testing.T) {
 		t.Fatalf("created library name = %q, want 新库", createdName)
 	}
 
-	field, ok := fieldWithPlaceholder(tt, "粘贴小说片段")
+	field, ok := findFieldByPlaceholder(tt, "粘贴小说片段")
 	if !ok {
 		t.Fatalf("corpus extract draft field is missing: %q", tt.Texts())
 	}
@@ -225,6 +225,9 @@ func TestLibraryPickerSelectionEditorAndExtraction(t *testing.T) {
 	}
 	if start, ok := tt.AccessByRole(ui.RoleButton, "提取中…"); !ok || !start.Disabled {
 		t.Fatalf("running extract button = %+v, %v", start, ok)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleProgress, "AI 提取中"); !ok {
+		t.Fatalf("running extraction spinner missing: %q", tt.Texts())
 	}
 	if session, ok := tt.AccessByRole(ui.RoleButton, "从当前书对话提取"); !ok || !session.Disabled {
 		t.Fatalf("session extract button = %+v, %v", session, ok)
@@ -314,27 +317,27 @@ func TestEntriesFilterEditAndDelete(t *testing.T) {
 	if got := deleteButtonCount(tt); got != 2 {
 		t.Fatalf("delete buttons before filtering = %d, want 2 (%q)", got, tt.Texts())
 	}
-	if field, ok := fieldWithValue(tt, "雨夜"); !ok || field.Value != "雨夜" {
+	if field, ok := findFieldByValue(tt, "雨夜"); !ok || field.Value != "雨夜" {
 		t.Fatalf("active entry title field = %+v, %v", field, ok)
 	}
-	if _, ok := fieldWithValue(tt, "雨线把路灯拉成细碎的针。"); !ok {
+	if _, ok := findFieldByValue(tt, "雨线把路灯拉成细碎的针。"); !ok {
 		t.Fatalf("active entry text field is missing: %q", tt.Texts())
 	}
-	if _, ok := fieldWithValue(tt, "夜景"); !ok {
+	if _, ok := findFieldByValue(tt, "夜景"); !ok {
 		t.Fatalf("active entry tags field is missing: %q", tt.Texts())
 	}
 	if !tt.HasText("对白") {
 		t.Fatalf("compact entry row is missing: %q", tt.Texts())
 	}
 
-	titleField, _ := fieldWithValue(tt, "雨夜")
+	titleField, _ := findFieldByValue(tt, "雨夜")
 	tt.ClickAt(ui.Point{X: titleField.Bounds.X + titleField.Bounds.W - 6, Y: titleField.Bounds.Y + titleField.Bounds.H/2})
 	tt.Type("改")
 	tt.Frame()
 	if libraries[0].Entries[0].Title != "雨夜改" || saves == 0 {
 		t.Fatalf("edited title = %q saves=%d", libraries[0].Entries[0].Title, saves)
 	}
-	tagsField, ok := fieldWithPlaceholder(tt, "标签（逗号分隔")
+	tagsField, ok := findFieldByPlaceholder(tt, "标签（逗号分隔")
 	if !ok {
 		t.Fatalf("tags field is missing: %q", tt.Texts())
 	}
@@ -356,7 +359,7 @@ func TestEntriesFilterEditAndDelete(t *testing.T) {
 	if entrySelected.Peek() != "e2" {
 		t.Fatalf("selected entry = %q, want e2", entrySelected.Peek())
 	}
-	if field, ok := fieldWithValue(tt, "对白"); !ok || field.Value != "对白" {
+	if field, ok := findFieldByValue(tt, "对白"); !ok || field.Value != "对白" {
 		t.Fatalf("second entry editor = %+v, %v", field, ok)
 	}
 	if err := tt.Click("雨夜改"); err != nil {
@@ -435,4 +438,29 @@ func TestEmptyLibrariesStillOfferCreation(t *testing.T) {
 		t.Fatal("new library did not call the creator")
 	}
 	assertReactiveClean(t, tt)
+}
+
+func TestPreviewTruncatesSingleAndMultiLine(t *testing.T) {
+	cases := []struct {
+		name  string
+		text  string
+		limit int
+		want  string
+	}{
+		{"empty", "", 4, ""},
+		{"single fits", "雨夜", 4, "雨夜"},
+		{"single clips", "雨夜石阶", 2, "雨夜…"},
+		{"single zero", "雨夜", 0, "…"},
+		{"lines joined", " 第一行 \n\n 第二行 ", 12, "第一行；第二行"},
+		{"lines clip exact", "第一行\n第二行", 3, "第一行…"},
+		{"lines clip separator", "第一行\n第二行", 4, "第一行；…"},
+		{"lines clip part", "第一行\n第二行", 6, "第一行；第二…"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := preview(tc.text, tc.limit); got != tc.want {
+				t.Fatalf("preview(%q, %d) = %q, want %q", tc.text, tc.limit, got, tc.want)
+			}
+		})
+	}
 }

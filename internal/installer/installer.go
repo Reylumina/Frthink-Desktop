@@ -98,7 +98,7 @@ type Installer struct {
 	Progress float64
 	Phase    install.Phase
 	Err      string
-	// LaunchErr reports why starting the installed program failed, if it did.
+	// LaunchErr records why starting the installed program failed.
 	LaunchErr string
 
 	cancel context.CancelFunc
@@ -109,41 +109,41 @@ type Installer struct {
 	pickerOpen       bool
 	pickerOpenSignal *ui.Signal[bool]
 	browsing         bool
-	createdTempDir   string
+	createdDir       string
 
 	rev *ui.Signal[uint64]
 }
 
 // pickerSignal returns the folder picker's open signal, creating it on first
 // use so zero-value test installers still have a persistent signal.
-func (in *Installer) pickerSignal() *ui.Signal[bool] {
-	if in.pickerOpenSignal == nil {
-		in.pickerOpenSignal = ui.NewSignal(in.pickerOpen)
+func (wizard *Installer) pickerSignal() *ui.Signal[bool] {
+	if wizard.pickerOpenSignal == nil {
+		wizard.pickerOpenSignal = ui.NewSignal(wizard.pickerOpen)
 	}
-	return in.pickerOpenSignal
+	return wizard.pickerOpenSignal
 }
 
-// setPickerOpen keeps legacy pickerOpen readers and the dialog signal in sync.
-func (in *Installer) setPickerOpen(open bool) {
-	in.pickerOpen = open
-	in.pickerSignal().Set(open)
+// setPickerOpen keeps pickerOpen and the retained dialog signal in sync.
+func (wizard *Installer) setPickerOpen(open bool) {
+	wizard.pickerOpen = open
+	wizard.pickerSignal().Set(open)
 }
 
 // ensureRev returns the signal that wakes the retained wizard after a state
 // change, creating it on first use.
-func (in *Installer) ensureRev() *ui.Signal[uint64] {
-	if in.rev == nil {
-		in.rev = ui.NewSignal[uint64](0)
+func (wizard *Installer) ensureRev() *ui.Signal[uint64] {
+	if wizard.rev == nil {
+		wizard.rev = ui.NewSignal[uint64](0)
 	}
-	return in.rev
+	return wizard.rev
 }
 
 // bump asks the retained view to rebuild after a state change.
-func (in *Installer) bump() {
-	if in.rev == nil {
+func (wizard *Installer) bump() {
+	if wizard.rev == nil {
 		return
 	}
-	in.rev.Set(in.rev.Peek() + 1)
+	wizard.rev.Set(wizard.rev.Peek() + 1)
 }
 
 // New returns a wizard that has not started.
@@ -177,145 +177,145 @@ func launch(path string) error {
 
 // cleanupCreatedDir removes an empty app-name directory that was pre-created
 // when previewing a new install location, if installation did not complete.
-func (in *Installer) cleanupCreatedDir() {
-	if in.createdTempDir == "" {
+func (wizard *Installer) cleanupCreatedDir() {
+	if wizard.createdDir == "" {
 		return
 	}
-	_ = os.Remove(in.createdTempDir)
-	in.createdTempDir = ""
+	_ = os.Remove(wizard.createdDir)
+	wizard.createdDir = ""
 }
 
 // applyChosenLocation appends AppName when the chosen folder is not already
 // named AppName, pre-creates the empty folder at the new location, and cleans
 // up any previously pre-created empty folder.
-func (in *Installer) applyChosenLocation(chosen string) {
+func (wizard *Installer) applyChosenLocation(chosen string) {
 	chosen = strings.TrimSpace(chosen)
 	if chosen == "" {
 		return
 	}
-	if in.AppName != "" && !strings.EqualFold(filepath.Base(chosen), in.AppName) {
-		chosen = filepath.Join(chosen, in.AppName)
+	if wizard.AppName != "" && !strings.EqualFold(filepath.Base(chosen), wizard.AppName) {
+		chosen = filepath.Join(chosen, wizard.AppName)
 	}
-	if in.createdTempDir != chosen {
-		in.cleanupCreatedDir()
+	if wizard.createdDir != chosen {
+		wizard.cleanupCreatedDir()
 	}
 	if _, err := os.Stat(chosen); os.IsNotExist(err) {
 		if os.MkdirAll(chosen, 0o755) == nil {
-			in.createdTempDir = chosen
+			wizard.createdDir = chosen
 		}
 	}
-	in.TargetDir = chosen
-	in.bump()
+	wizard.TargetDir = chosen
+	wizard.bump()
 }
 
-func (in *Installer) openFallbackPicker() {
-	in.picker = filedialog.Dialog{
+func (wizard *Installer) openFallbackPicker() {
+	wizard.picker = filedialog.Dialog{
 		Mode:   filedialog.ModeDir,
 		Title:  "选择安装位置",
-		Places: installerPlaces(in.DefaultDir),
+		Places: folderPlaces(wizard.DefaultDir),
 	}
-	in.picker.Begin(in.TargetDir, "")
-	in.setPickerOpen(true)
-	in.bump()
+	wizard.picker.Begin(wizard.TargetDir, "")
+	wizard.setPickerOpen(true)
+	wizard.bump()
 }
 
 // requestClose ends the wizard, through the window hook when there is one.
-func (in *Installer) requestClose() {
-	if in.Status != StatusDone {
-		in.cleanupCreatedDir()
+func (wizard *Installer) requestClose() {
+	if wizard.Status != StatusDone {
+		wizard.cleanupCreatedDir()
 	}
-	if in.Close != nil {
-		in.Close()
+	if wizard.Close != nil {
+		wizard.Close()
 		return
 	}
-	in.Closed = true
+	wizard.Closed = true
 }
 
 // Start begins the installation with the current choices.
-func (in *Installer) Start() {
-	if in.Status == StatusRunning {
+func (wizard *Installer) Start() {
+	if wizard.Status == StatusRunning {
 		return
 	}
-	host := in.Host
+	host := wizard.Host
 	if host == nil {
 		host = install.OSHost{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	in.cancel = cancel
-	in.Status = StatusRunning
-	in.Progress = 0
-	in.Phase = install.PhasePrepare
-	in.Err = ""
-	in.LaunchErr = ""
-	opt := install.Options{
-		AppName:        in.AppName,
-		Version:        in.Version,
-		Publisher:      in.Publisher,
-		TargetDir:      in.TargetDir,
-		Executable:     in.Executable,
-		Payload:        in.Payload,
-		StartMenuDir:   in.StartMenuDir,
-		DesktopDir:     in.DesktopDir,
-		CreateShortcut: in.CreateShortcut && (in.StartMenuDir != "" || in.DesktopDir != ""),
+	wizard.cancel = cancel
+	wizard.Status = StatusRunning
+	wizard.Progress = 0
+	wizard.Phase = install.PhasePrepare
+	wizard.Err = ""
+	wizard.LaunchErr = ""
+	options := install.Options{
+		AppName:        wizard.AppName,
+		Version:        wizard.Version,
+		Publisher:      wizard.Publisher,
+		TargetDir:      wizard.TargetDir,
+		Executable:     wizard.Executable,
+		Payload:        wizard.Payload,
+		StartMenuDir:   wizard.StartMenuDir,
+		DesktopDir:     wizard.DesktopDir,
+		CreateShortcut: wizard.CreateShortcut && (wizard.StartMenuDir != "" || wizard.DesktopDir != ""),
 	}
-	in.events = install.Install(ctx, opt, host)
-	in.bump()
+	wizard.events = install.Install(ctx, options, host)
+	wizard.bump()
 }
 
 // Quit stops the running installation.
-func (in *Installer) Quit() {
-	if in.cancel != nil {
-		in.cancel()
-		in.cancel = nil
+func (wizard *Installer) Quit() {
+	if wizard.cancel != nil {
+		wizard.cancel()
+		wizard.cancel = nil
 	}
 }
 
 // RunSilent runs the installation without a window and waits for it to end.
 // Completion leaves StatusDone; a failure leaves StatusFailed and Err set so
 // the caller can fall back to the wizard.
-func (in *Installer) RunSilent() {
-	in.Start()
-	for in.Status == StatusRunning {
-		in.Pump()
-		if in.Status == StatusRunning {
-			if in.events == nil {
-				in.Status = StatusFailed
-				if in.Err == "" {
-					in.Err = "安装未完成"
+func (wizard *Installer) RunSilent() {
+	wizard.Start()
+	for wizard.Status == StatusRunning {
+		wizard.Pump()
+		if wizard.Status == StatusRunning {
+			if wizard.events == nil {
+				wizard.Status = StatusFailed
+				if wizard.Err == "" {
+					wizard.Err = "安装未完成"
 				}
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	in.Pump()
+	wizard.Pump()
 }
 
 // Pump drains the reports that arrived since the last frame. The window calls
 // it once per frame, which keeps every state change on the UI thread.
-func (in *Installer) Pump() {
-	if in.events == nil {
+func (wizard *Installer) Pump() {
+	if wizard.events == nil {
 		return
 	}
 	for {
 		select {
-		case p, ok := <-in.events:
+		case p, ok := <-wizard.events:
 			if !ok {
-				in.events = nil
+				wizard.events = nil
 				return
 			}
-			in.Progress = p.Fraction
+			wizard.Progress = p.Fraction
 			if p.Err != nil {
-				in.Err = p.Err.Error()
-				in.Status = StatusFailed
-				in.events = nil
+				wizard.Err = p.Err.Error()
+				wizard.Status = StatusFailed
+				wizard.events = nil
 				return
 			}
-			in.Phase = p.Phase
+			wizard.Phase = p.Phase
 			if p.Phase == install.PhaseDone {
-				in.Status = StatusDone
-				in.Progress = 1
-				in.createdTempDir = ""
+				wizard.Status = StatusDone
+				wizard.Progress = 1
+				wizard.createdDir = ""
 			}
 		default:
 			return
@@ -324,22 +324,20 @@ func (in *Installer) Pump() {
 }
 
 // InstalledPath is the program's path once installed.
-func (in *Installer) InstalledPath() string {
-	return filepath.Join(in.TargetDir, in.Executable)
+func (wizard *Installer) InstalledPath() string {
+	return filepath.Join(wizard.TargetDir, wizard.Executable)
 }
 
 // finish starts the installed program before closing the setup process. The
 // launch must stay synchronous: closing first can end the process before the
 // child is created.
-func (in *Installer) finish() {
-	if in.StartWhenDone && in.Launch != nil {
-		if err := in.Launch(in.InstalledPath()); err != nil {
-			in.LaunchErr = "启动失败：" + err.Error()
-			in.bump()
+func (wizard *Installer) finish() {
+	if wizard.StartWhenDone && wizard.Launch != nil {
+		if err := wizard.Launch(wizard.InstalledPath()); err != nil {
+			wizard.LaunchErr = "启动失败：" + err.Error()
+			wizard.bump()
 			return
 		}
 	}
-	in.requestClose()
+	wizard.requestClose()
 }
-
-// View renders the current step.

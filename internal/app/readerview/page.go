@@ -65,6 +65,7 @@ type Props struct {
 
 	OnTranslate         func()
 	OnBack              func()
+	OnEdit              func()
 	OnToggleChapters    func()
 	OnSelectSource      func(bool)
 	OnSearchQueryChange func(string)
@@ -85,29 +86,32 @@ type Props struct {
 
 // Render draws the reading desk.
 func Render(props Props) {
-	if props.UIFont == "" {
-		props.UIFont = design.FontFamily
-	}
-	if props.Query == nil {
-		props.Query = ui.NewSignal("")
-	}
-	if props.SearchOpen == nil {
-		props.SearchOpen = ui.NewSignal(false)
-	}
-	if props.DisplayOpen == nil {
-		props.DisplayOpen = ui.NewSignal(false)
-	}
-	if props.MoreOpen == nil {
-		props.MoreOpen = ui.NewSignal(false)
-	}
-	if props.BodyRev == nil {
-		props.BodyRev = ui.NewSignal[uint64](0)
-	}
-	if props.FontRev == nil {
-		props.FontRev = ui.NewSignal[uint64](0)
-	}
+	props = withDefaults(props)
 
-	root := ui.Column().Style(kit.FillAreaStyle)
+	root := ui.Column().Style(kit.FillAreaStyle).TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{NoRing: true})
+	root.OnShortcut(0, ui.KeyBracketLeft, func() {
+		if props.TranslationMode || props.OnPreviousChapter == nil {
+			return
+		}
+		props.OnPreviousChapter()
+	})
+	root.OnShortcut(0, ui.KeyBracketRight, func() {
+		if props.TranslationMode || props.OnNextChapter == nil {
+			return
+		}
+		props.OnNextChapter()
+	})
+	root.OnShortcut(ui.Cmd, ui.KeyF, func() {
+		toggleSearch(props)
+	})
+	root.OnShortcut(0, ui.KeyEscape, func() {
+		if closePopovers(props) {
+			return
+		}
+		if props.OnBack != nil {
+			props.OnBack()
+		}
+	})
 	root.Children(func() {
 		toolbar(props)
 		if props.InlineChapters {
@@ -135,6 +139,58 @@ func Render(props Props) {
 		})
 		footer(props)
 	})
+}
+
+func withDefaults(props Props) Props {
+	if props.UIFont == "" {
+		props.UIFont = design.FontFamily
+	}
+	if props.Query == nil {
+		props.Query = ui.NewSignal("")
+	}
+	if props.SearchOpen == nil {
+		props.SearchOpen = ui.NewSignal(false)
+	}
+	if props.DisplayOpen == nil {
+		props.DisplayOpen = ui.NewSignal(false)
+	}
+	if props.MoreOpen == nil {
+		props.MoreOpen = ui.NewSignal(false)
+	}
+	if props.BodyRev == nil {
+		props.BodyRev = ui.NewSignal[uint64](0)
+	}
+	if props.FontRev == nil {
+		props.FontRev = ui.NewSignal[uint64](0)
+	}
+	return props
+}
+
+func toggleSearch(props Props) {
+	if props.TranslationMode || props.SearchOpen == nil {
+		return
+	}
+	open := !props.SearchOpen.Peek()
+	if open {
+		if props.DisplayOpen != nil {
+			props.DisplayOpen.Set(false)
+		}
+		if props.MoreOpen != nil {
+			props.MoreOpen.Set(false)
+		}
+	}
+	props.SearchOpen.Set(open)
+}
+
+func closePopovers(props Props) bool {
+	closed := false
+	for _, sig := range []*ui.Signal[bool]{props.SearchOpen, props.DisplayOpen, props.MoreOpen} {
+		if sig != nil && sig.Peek() {
+			sig.Set(false)
+			closed = true
+		}
+	}
+	return closed
 }
 
 func toolbar(props Props) {
@@ -180,6 +236,10 @@ func toolbar(props Props) {
 			if props.OnTranslate != nil {
 				translate.OnClick(props.OnTranslate)
 			}
+			edit := kit.QuietButton("编辑本章").Tooltip("在此编辑当前章节")
+			if props.OnEdit != nil {
+				edit.OnClick(props.OnEdit)
+			}
 			back := kit.QuietButton("返回创作")
 			if props.OnBack != nil {
 				back.OnClick(props.OnBack)
@@ -191,19 +251,19 @@ func toolbar(props Props) {
 func sourceToggle(props Props) {
 	ui.Row().Style(style.Gap(design.Space3), style.Align(style.Center)).Children(func() {
 		for _, item := range []struct {
-			label string
-			trans bool
+			label      string
+			translated bool
 		}{
-			{label: "原文", trans: false},
-			{label: "译文", trans: true},
+			{label: "原文", translated: false},
+			{label: "译文", translated: true},
 		} {
-			active := props.TranslationMode == item.trans
+			active := props.TranslationMode == item.translated
 			button := underlineTab(item.label, active)
 			button.OnClick(func() {
 				if active || props.OnSelectSource == nil {
 					return
 				}
-				props.OnSelectSource(item.trans)
+				props.OnSelectSource(item.translated)
 			})
 		}
 	})
@@ -211,74 +271,101 @@ func sourceToggle(props Props) {
 
 func footer(props Props) {
 	c := ui.Current()
-	bandWidth := props.ReaderBandWidth
 	ui.Column().Style(
-		style.Width(bandWidth),
+		style.Width(props.ReaderBandWidth),
 		style.AlignSelf(style.Center),
 		style.Padding(design.Space2, 0, 0, 0),
 	).Children(func() {
 		if !props.TranslationMode {
-			trackWidth := bandWidth - design.Space5*2
-			if trackWidth < 80 {
-				trackWidth = 80
-			}
-			progress := float32(props.ProgressPercent) / 100
-			ui.Box().Style(
-				style.Width(trackWidth),
-				style.Height(10),
-				style.AlignSelf(style.Center),
-			).Draw(func(painter *ui.Painter, rect ui.Rect) {
-				palette := design.For(painter.Theme())
-				const ticks = 48
-				step := (rect.W - 2) / float32(ticks-1)
-				caretX := rect.X + (rect.W-2)*progress
-				for i := range ticks {
-					x := rect.X + float32(i)*step
-					height := float32(4)
-					if i%8 == 0 || i == ticks-1 {
-						height = 7
-					}
-					color := palette.RuleStrong
-					if x <= caretX && props.ProgressPercent > 0 {
-						color = palette.Accent.Alpha(0.7)
-					}
-					painter.Fill(ui.Rect{X: x, Y: rect.Y + (rect.H-height)/2, W: 1, H: height}, color, 0.5)
-				}
-				if props.ProgressPercent > 0 {
-					painter.Fill(ui.Rect{X: caretX, Y: rect.Y, W: 2, H: rect.H}, palette.Accent, 1)
-				}
-			})
+			readingProgressTrack(props.ReaderBandWidth, props.ProgressPercent)
 		}
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Height(design.ControlHeight),
-			style.Padding(0, design.Space5),
-			style.Gap(design.Space3),
-			style.Align(style.Center),
-		).Children(func() {
-			ui.Text(props.ChapterLabel).Style(
+		footerRow(c, props)
+	})
+}
+
+func readingProgressTrack(bandWidth float32, progressPercent int) {
+	trackWidth := max(bandWidth-design.Space5*2, 80)
+	progress := float32(progressPercent) / 100
+	ui.Box().Style(
+		style.Width(trackWidth),
+		style.Height(10),
+		style.AlignSelf(style.Center),
+	).Draw(func(painter *ui.Painter, rect ui.Rect) {
+		palette := design.For(painter.Theme())
+		const ticks = 48
+		step := (rect.W - 2) / float32(ticks-1)
+		caretX := rect.X + (rect.W-2)*progress
+		for i := range ticks {
+			x := rect.X + float32(i)*step
+			height := float32(4)
+			if i%8 == 0 || i == ticks-1 {
+				height = 7
+			}
+			color := palette.RuleStrong
+			if x <= caretX && progressPercent > 0 {
+				color = palette.Accent.Alpha(0.7)
+			}
+			painter.Fill(ui.Rect{X: x, Y: rect.Y + (rect.H-height)/2, W: 1, H: height}, color, 0.5)
+		}
+		if progressPercent > 0 {
+			painter.Fill(ui.Rect{X: caretX, Y: rect.Y, W: 2, H: rect.H}, palette.Accent, 1)
+		}
+	})
+}
+
+func footerRow(c *ui.Context, props Props) {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Height(design.ControlHeight),
+		style.Padding(0, design.Space5),
+		style.Gap(design.Space3),
+		style.Align(style.Center),
+	).Children(func() {
+		ui.Text(props.ChapterLabel).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.MaxLines(1),
+			style.Grow(1),
+			style.MinWidth(0),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+		)
+		if !props.TranslationMode {
+			ui.Textf("%d%%", props.ProgressPercent).Style(
 				style.FontSize(design.TypeCaptionSize),
-				style.MaxLines(1),
-				style.Grow(1),
+				style.FontFeatures("tnum"),
 				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 			)
-			if !props.TranslationMode {
-				ui.Textf("%d%%", props.ProgressPercent).Style(
+			if minutes := remainingReadingMinutes(props.WordCount, props.ProgressPercent); minutes > 0 {
+				ui.Textf("约 %d 分钟", minutes).Style(
 					style.FontSize(design.TypeCaptionSize),
 					style.FontFeatures("tnum"),
+					style.NoShrink(true),
 					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 				)
 			}
-			if len(props.Chapters) > 0 && !props.TranslationMode {
-				previous := kit.TextAction("上一章")
-				if props.OnPreviousChapter != nil {
-					previous.OnClick(props.OnPreviousChapter)
-				}
-				next := kit.TextAction("下一章")
-				if props.OnNextChapter != nil {
-					next.OnClick(props.OnNextChapter)
-				}
+		}
+		if len(props.Chapters) > 0 && !props.TranslationMode {
+			previous := kit.TextAction("上一章")
+			if props.OnPreviousChapter != nil {
+				previous.OnClick(props.OnPreviousChapter)
 			}
-		})
+			next := kit.TextAction("下一章")
+			if props.OnNextChapter != nil {
+				next.OnClick(props.OnNextChapter)
+			}
+		}
 	})
+}
+
+const charactersPerMinute = 400
+
+func remainingReadingMinutes(wordCount, progressPercent int) int {
+	if wordCount <= 0 {
+		return 0
+	}
+	progress := min(max(progressPercent, 0), 100)
+	remaining := wordCount * (100 - progress) / 100
+	if remaining <= 0 {
+		return 0
+	}
+	return (remaining + charactersPerMinute - 1) / charactersPerMinute
 }

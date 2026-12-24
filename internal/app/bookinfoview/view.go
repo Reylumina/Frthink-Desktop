@@ -37,24 +37,21 @@ func Render(p Props) {
 			p.OnClose()
 		}
 	}
+	label := func(text string) {
+		ui.Text(text).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+		)
+	}
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("书项目信息").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1))
 		kit.TextAction("关闭").OnClick(closeDialog)
 	})
-	ui.Text("书名与简介会显示在书架和工作台。").Style(
-		style.FontSize(design.TypeCaptionSize),
-		style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-	)
+	label("书名与简介会显示在书架和工作台。")
 	kit.TextInput(title).Label("书名").Placeholder("未命名书项目")
-	ui.Text("简介").Style(
-		style.FontSize(design.TypeCaptionSize),
-		style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-	)
+	label("简介")
 	kit.TextArea(synopsis).Style(style.Height(92)).Placeholder("一句话介绍这本书")
-	ui.Text("封面").Style(
-		style.FontSize(design.TypeCaptionSize),
-		style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-	)
+	label("封面")
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 		if p.Cover != nil {
 			ui.Image(func() ui.ImageSource { return p.Cover }).Fit(ui.Cover).Style(

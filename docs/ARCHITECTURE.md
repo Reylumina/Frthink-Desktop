@@ -10,9 +10,9 @@ and keeps prompt text byte identical to the prompt library it was ported from.
 flowchart TB
   main["main.go: window, menu, keyring, deferred PC Core start"] --> app["internal/app: shell, router, session & subpackages"]
   app --> subviews["internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,skillsview,translationview,universeview,usagechart}"]
-  app --> updater["internal/updater: GitHub release & mirror engine"]
+  app --> updater["internal/updater: release discovery, download racing, system proxy (updater.go, download.go, proxy*.go)"]
   app --> design["internal/design"]
-  app --> kit["internal/kit: controls, icons, desk styles, menu, topbar"]
+  app --> kit["internal/kit: controls, status, spinner, disclosure, hold-confirm, split, tabs, menu, topbar"]
   app --> filedialog["internal/filedialog"]
   app --> install["internal/install and internal/installer"]
   app --> core["internal/core"]
@@ -32,9 +32,36 @@ Dependencies point inward. `internal/core/*` and `internal/updater` never import
 render from plain `Props` structs and import only `mygo`, `internal/design`,
 `internal/kit`, and `internal/core/models` with zero dependency on `package app`.
 
+## Layout conventions
+
+- `internal/kit` keeps small shared primitives (`primitives.go`, `styles.go`,
+  `desk_styles.go`, `motion.go`, `icons.go`) separate from one cohesive file per
+  component family: `status.go`, `spinner.go`, `collapsible.go`,
+  `hold_confirm.go`, `split.go`, `tabs.go`, `boolean.go`, `select.go`,
+  `input.go`, `slider.go`, `button.go`, `menu.go`, `titlebar.go`, and
+  `topbar.go`.
+- `internal/updater` splits release discovery (`updater.go`), installer
+  download racing and stale-file cleanup (`download.go`), and proxy resolution
+  (`proxy.go`, `proxy_windows.go`, `proxy_other.go`). `internal/installer` keeps
+  wizard state (`installer.go`) separate from rendering (`view.go`) and native
+  folder browsing (`browse_windows.go`, `browse_other.go`).
+- For `internal/app`, keep `package app` as the composition shell and route
+  coordinator, and place new logic in focused domain files beside the feature
+  that owns it: `manuscript_find_engine.go` for pure search/replace indexing,
+  `session_reader_prefix.go` for off-thread reader prefix scanning, and
+  `writer_chat_text.go` for pure chat text and token-estimate helpers.
+  Standalone rendering stays in `internal/app/<view>` subpackages built from
+  `Props`, split by role (`page.go`, `list.go`, `detail.go`, `card.go`,
+  `editor.go`); these subpackages must not import `package app`.
+- Platform-specific helpers in these packages use `*_windows.go` /
+  `*_other.go` suffixes. Further extraction of `internal/app` domain clusters
+  (world, reader, manuscript, settings, writer) is a later-batch candidate once
+  their state no longer depends on `App`; no `internal/app` files move in this
+  batch.
+
 ## UI state, threading, and lifecycle
 
-`App.View` runs on the UI thread using MyGo `v1.0.0-beta.14` retained UI.
+`App.View` runs on the UI thread using MyGo `v1.0.0-beta.15` retained UI.
 Domain UI state is decomposed out of `App` into domain-owned embedded
 sub-state structs co-located with their feature files (each exposing `reset()`
 for project switch/close cleanup), keeping `App` focused on shell chrome,
@@ -51,37 +78,38 @@ Shell and page regions are isolated into independent reactive signal domains:
   (so pixel resizing never remounts active pages), reactive `kit.WindowTitleBar`
   (`SubtitleFunc` + window maximize events), native `ui.ToastViewportBase`
   toasts, modal boolean signals (`kit.Dialog` / `kit.ModalShell`),
-  `confirmSpecSig` (reactive confirm dialog), persistent `*ui.Signal[bool]`
+  `confirmSpecSig` (reactive confirm dialog), persistent `ui.Signal[bool]`
   popover signals (`kit.PopoverBase` / `kit.PopoverIconButton`), and the shared
   `overflowMenuKey` (`*ui.Signal[string]`) for three-dot overflow menus
   (`kit.MoreMenuButton`).
-- **Localized feature domains**: `providerRev` (settings provider editor and
-  rail summary), `composerPillRev` (model/thinking pill),
-  `appearancePreviewRev` (appearance typography preview), `updateRev` (About
-  updater card), `rewriteRev`/`rewritePromptRev` (inline rewrite popover),
-  `agentsRev` (writing agents editor), `rulesRev` (long-term rules card),
-  `chatShortcutsRev` (chat shortcuts), `corpusRev` and `corpusLibraryNameSig`
-  (corpus libraries/entries), `universeRev` and `sharedSourcesRev` (shared
-  universe and reference dialog), `worldRev` and `worldIndexRev` (world
-  characters/events/worldbook without tearing down focused `TextInput`s),
-  `ui.Set[string]` for writer chat multi-select, and
-  `Session.readerBodyRev`/`readerFontRev` (reader display, bookmarks, and
-  search highlights).
+- **Localized feature domains**: embedded feature sub-states own their own local
+  revision and selection signals—provider settings and rail summary, composer
+  model/thinking pill, appearance typography preview, About updater card,
+  inline rewrite popover, writing agents editor, long-term rules card, chat
+  shortcuts, corpus libraries/entries, shared universe and reference dialog,
+  world characters/events/worldbook, and reader display/bookmarks/search
+  highlights (`Session.readerBodyRev`/`readerFontRev`). Refreshing a domain
+  preserves focused `TextInput`s and leaves surrounding pages mounted; writer
+  chat multi-select uses `ui.Set[string]`.
 - **Single-source signals & O(1) selection**: Pure UI selection, tab, draft,
-  and search states live directly in persistent `*ui.Signal[T]` instances
-  (with zero mirror fields), bound via `ui.NewSelector` and localized
-  `ui.Dynamic` detail panes so switching tabs or rows never rebuilds the page
-  shell or list.
+  and search states live directly in persistent `ui.Signal[T]` instances
+  (owned by value in embedded state, or by pointer when shared; zero mirror
+  fields), bound via `ui.NewSelector` and localized `ui.Dynamic` detail panes so
+  switching tabs or rows never rebuilds the page shell or list.
 - **Native controls**: Sliders use `kit.SliderSignal` (`notchSliderSignal`)
   with reactive numeric readouts, search boxes use `kit.SearchField`, switches
   use `ui.SwitchBase` / `kit.SwitchSignal`, and thinking disclosures use
-  `ui.CollapsibleBase` with `style.GroupHover`.
+  `kit.Collapsible` (wrapping `ui.CollapsibleBase` with `style.GroupHover`).
+  Shared component files `internal/kit/{status,spinner,collapsible,hold_confirm,split,tabs}.go`
+  provide `StatusBadge`/`StatusPill`/`ProgressReadout`, `Spinner`,
+  `Collapsible`, `HoldToConfirm`, `SplitPane`, and
+  `SegmentedTabs`/`UnderlineTabs`.
 - **Streaming & reply toggles**: When windowed, LLM streaming deltas
   (`EventDelta` / `EventReasoning`) coalesce per frame (~31 ms, immediate when
   headless) through a single `consumeGenerationStream` path, route to separate
   `Session.streamRev` (content) and `Session.reasoningStreamRev` (thinking)
   signals, and update live token counts in O(1) incrementally. Individual reply
-  and thinking disclosures use per-row local `*ui.Signal[bool]` toggles without
+  and thinking disclosures use per-row local `ui.Signal[bool]` toggles without
   full-page invalidation.
 
 Background goroutines (LLM streaming, world refresh, long-term rules, character
@@ -117,9 +145,10 @@ indexing/search, translation) marshal UI updates through `App.Update`
   `HideWindowButtons`. Router swaps entries with `TransitionNone`; pushed/popped
   pages slide 40 DIP over `springPage` (350 ms), while top-level section
   switches replace in place. `kit.PopoverBase` takes a persistent
-  `*ui.Signal[bool]` directly, and `moreMenuButton` syncs its per-row
-  `ui.MenuBase` signal with `App.overflowMenuKey` via `ui.Watch` so opening or
-  closing any popover or overflow menu never rebuilds main content. Writer
+  `ui.Signal[bool]` directly. `kit.MoreMenuButton` (`internal/kit/menu.go`)
+  keeps per-key `ui.MenuBase` signals in a `moreMenuHub` and reconciles them
+  with the shared `overflowMenuKey` via `ui.Watch`, so opening or closing any
+  popover or overflow menu never rebuilds main content. Writer
   popover triggers carry stable `c.Key(...)` identities and avoid shrinking
   outer hit boxes on press.
 
@@ -240,7 +269,11 @@ on failure.
   chat history, translation source, and re-keyed segments under `BranchRootID`
   with an empty manuscript.
 - `UniverseEntries` and `CorpusLibraries` live in `AppSettings`. Corpus entries
-  render in a virtualized master-detail `ui.List`.
+  render in a virtualized master-detail `ui.List` from `corpusview/{page,list,editor}.go`;
+  shared universe rendering lives in `universeview/{page,list,detail}.go`, and
+  the shelf/card layout lives in `libraryview/{page,card}.go`. Each view
+  subpackage keeps `page.go` for the page shell and Props contract, and one
+  cohesive file per list, detail, card, or editor concern.
 - Shared references keep metadata in `shared-sources.json` and per-document
   encrypted text in `shared-sources/*.bin` (legacy inline libraries migrate on
   first read).
@@ -256,6 +289,14 @@ The reply menu calls `create_character_card` through `CompleteToolCall` via
 into a `CharacterCard`, `mergeCharacterCard` updates matching characters in
 place, unknown fields become custom entries, and `a.ingestTask` (`bgTask`)
 guards cancellation.
+
+## Writer chat text helpers
+
+`writer_chat_text.go` isolates the writer chat's pure helpers from rendering and
+interaction code in `writer_chat.go` / `writer_chat_reply.go`: cached
+per-message token estimates (`estimateMessageTokens`, `bufferedMessageTokens`)
+for live stats, chapter-title splitting, user-bubble and prose paragraph
+splitting, plain-prose detection, and pane-fill checks.
 
 ## World refresh, long-term rules, and PC Core
 
@@ -286,12 +327,18 @@ guards cancellation.
   auto-page on save/import and open only the trailing 2-page window
   (`Session.BodyWindow`); expanding earlier pages loads off the UI thread
   without triggering a save.
-- **Reader** (`reader.go`, `readerview/page.go`, `session_reader.go`,
-  `body_page_cache.go`): virtualized `ui.List` over UTF-16-indexed paragraphs
-  for both original and translated text. Paged books build prefix indexes and
-  debounced search matches asynchronously off the UI thread and share
-  `bodyPageCache` (6-page UI LRU / 4-page search LRU) for cross-page paragraph
-  resolution.
+- **Manuscript find/replace** (`manuscript_find.go`,
+  `manuscript_find_engine.go`): `findState` owns find-bar UI state and match
+  stepping, while `manuscript_find_engine.go` holds the pure match/replace
+  helpers (`findTextMatches`, `findFoldedMatches`, `matchCursor`,
+  `replacementEdits`, `replaceAllText`).
+- **Reader** (`reader.go`, `readerview/{page,body,popovers,typography}.go`,
+  `session_reader.go`, `session_reader_prefix.go`, `body_page_cache.go`):
+  virtualized `ui.List` over UTF-16-indexed paragraphs for both original and
+  translated text. Paged books build prefix indexes asynchronously off the UI
+  thread via `scanReaderPrefix`/`lineSpanScanner` (`session_reader_prefix.go`)
+  and debounced search matches, sharing `bodyPageCache` (6-page UI LRU /
+  4-page search LRU) for cross-page paragraph resolution.
 - **Translation** (`models/translation.go`, `session_translation.go`,
   `translation.go`): splits text on blank lines and punctuation (40–600 runes),
   decodes UTF-8/UTF-16/GB18030, indexes segments by `SourceHash` in O(1), and

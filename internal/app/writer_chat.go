@@ -2,7 +2,6 @@ package app
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -52,7 +51,6 @@ func (a *App) chatTranscript(s *Session) {
 }
 
 func (a *App) chatEmptyState(s *Session) {
-	c := ui.Current()
 	ui.Column().Style(
 		style.Grow(1),
 		style.Padding(Space6, Space3),
@@ -68,12 +66,12 @@ func (a *App) chatEmptyState(s *Session) {
 			ui.Icon(iconSpark).Style(
 				style.Width(20),
 				style.Height(20),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Accent })),
+				kit.TextAccent(),
 			)
 			ui.Text("从这里开始写").Style(style.Font(a.uiFontFamily()), style.FontSize(TypeTitleSize), style.FontWeight(600))
 			ui.Text("结合世界观与正文续写。").Style(
 				style.FontSize(TypeSmallSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 			)
 			ui.Row().Style(
 				style.Gap(Space2),
@@ -108,7 +106,7 @@ func (a *App) starterPromptChip(s *Session, prompt string) {
 	chip.Children(func() {
 		ui.Text(prompt).Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			kit.TextMuted(),
 		)
 	})
 	chip.OnClick(func() {
@@ -155,7 +153,6 @@ func (a *App) chatMessageList(s *Session) {
 }
 
 func (a *App) chatStreamErrorBanner(s *Session) {
-	c := ui.Current()
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Padding(Space2, Space5),
@@ -164,7 +161,7 @@ func (a *App) chatStreamErrorBanner(s *Session) {
 		ui.Text(s.StreamError).Style(
 			style.FontSize(TypeCaptionSize),
 			style.Grow(1),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
+			kit.TextDanger(),
 		)
 		textAction("关闭").OnClick(func() {
 			s.StreamError = ""
@@ -178,7 +175,6 @@ func (a *App) chatStreamErrorBanner(s *Session) {
 // shape ChatGPT, Codex and the other harnesses converged on: deterministic
 // choices stay in the composer, rare ones move into its menus.
 func (a *App) chatComposer(s *Session, narrow bool) {
-	c := ui.Current()
 	if a.chatSelection {
 		a.chatSelectionBar(s)
 		return
@@ -189,90 +185,102 @@ func (a *App) chatComposer(s *Session, narrow bool) {
 		style.Justify(style.Center),
 		style.Padding(Space2, 0, Space5, 0),
 	).Children(func() {
-		// Expand the composer shell by its horizontal padding (Space5 on each side)
-		// and center it without a one-sided gutter so the input text aligns flush
-		// with the transcript prose above.
-		wellWidth := min(a.chatMeasureFor()+Space5*2, a.writerPaperWidth()-Space4*2)
-		wellStyle := []style.Attr{
-			style.Width(wellWidth),
-			style.Radius(RadiusWindow),
-			motionSurface,
-			deskCardStyle(c),
-		}
+		a.composerWell(s, narrow)
+	})
+}
+
+// composerWell renders the input surface: shortcut strip, ingest row, text
+// area and its action bar inside one raised capsule.
+func (a *App) composerWell(s *Session, narrow bool) {
+	c := ui.Current()
+	// Expand the composer shell by its horizontal padding (Space5 on each side)
+	// and center it without a one-sided gutter so the input text aligns flush
+	// with the transcript prose above.
+	well := ui.Column().Style(
+		style.Width(min(a.chatMeasureFor()+Space5*2, a.writerPaperWidth()-Space4*2)),
+		style.Radius(RadiusWindow),
+		motionSurface,
+		deskCardStyle(c),
+		deskStyle(c, func(p palette) style.Attr {
+			return style.When(s.Streaming, style.BorderColor(p.Focus))
+		}),
+	)
+	well.Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(Space3, Space5, Space3, Space5),
+			style.Gap(Space2),
+		).Children(func() {
+			a.composerShortcutStrip(s)
+			a.characterIngestRow()
+			a.composerInput(s, narrow)
+			divider()
+			a.composerActions(s, narrow)
+		})
+	})
+}
+
+func (a *App) composerInput(s *Session, narrow bool) {
+	height := float32(48)
+	if narrow {
+		height = 44
+	}
+	placeholder := "告诉码字机你的创作想法…"
+	if a.settings.ActiveProvider() == nil {
+		placeholder = "先在设置里添加 AI 服务商"
+	}
+	// The composer well is borderless by design; kit.TextArea would paint a
+	// field surface inside it.
+	draftSig := s.draftSignal()
+	composer := ui.TextArea(draftSig).Placeholder(placeholder).Style(
+		style.Height(height),
+		style.MinHeight(height),
+		style.Radius(0),
+		style.Background(style.Transparent),
+		style.BorderWidth(0),
+		style.BorderColor(style.Transparent),
+		style.FontSize(TypeUISize),
+	)
+	composer.OnChange(func() {
+		s.Payload.ComposerDraft = draftSig.Peek()
+		s.scheduleSave(a)
+	})
+	composer.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
 		if s.Streaming {
-			wellStyle = append(wellStyle, deskStyle(c, func(p palette) style.Attr {
-				return style.BorderColor(p.Focus)
-			}))
+			return
 		}
-		well := ui.Column().Style(wellStyle...)
-		well.Children(func() {
-			ui.Column().Style(
-				style.Width(style.Fill),
-				style.Padding(Space3, Space5, Space3, Space5),
-				style.Gap(Space2),
-			).Children(func() {
-				a.composerShortcutStrip(s)
-				a.characterIngestRow()
-				height := float32(48)
-				if narrow {
-					height = 44
-				}
-				placeholder := "告诉码字机你的创作想法…"
-				if a.settings.ActiveProvider() == nil {
-					placeholder = "先在设置里添加 AI 服务商"
-				}
-				// The composer well is borderless by design; kit.TextArea would
-				// paint a field surface inside it.
-				draftSig := s.draftSignal()
-				composer := ui.TextArea(draftSig).Placeholder(placeholder).Style(
-					style.Height(height),
-					style.MinHeight(height),
-					style.Radius(0),
-					style.Background(style.Transparent),
-					style.BorderWidth(0),
-					style.BorderColor(style.Transparent),
-					style.FontSize(TypeUISize),
-				)
-				composer.OnChange(func() {
-					s.Payload.ComposerDraft = draftSig.Peek()
-					s.scheduleSave(a)
-				})
-				composer.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
-					if !s.Streaming {
-						s.Send(a)
-					}
-				})
-				divider()
-				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-					a.composerModelPill()
-					ui.Spacer().Style(style.Grow(1))
-					a.composerStatus(s, narrow)
-					if s.Streaming {
-						quietButton("停止").Tooltip("停止当前生成").OnClick(func() {
-							s.Stop(a)
-							a.Invalidate()
-						})
-					} else {
-						writerSendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
-							s.Send(a)
-						})
-					}
-				})
+		s.Send(a)
+	})
+}
+
+func (a *App) composerActions(s *Session, narrow bool) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		a.composerModelPill()
+		ui.Spacer().Style(style.Grow(1))
+		a.composerStatus(s, narrow)
+		if s.Streaming {
+			quietButton("停止").Tooltip("停止当前生成").OnClick(func() {
+				s.Stop(a)
+				a.Invalidate()
 			})
+			return
+		}
+		writerSendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
+			s.Send(a)
 		})
 	})
 }
 
 func (a *App) composerShortcutStrip(s *Session) {
 	c := ui.Current()
-	hasEnabled := false
+	enabled := false
 	for _, sc := range a.settings.ChatShortcuts {
 		if sc.Enabled && strings.TrimSpace(sc.Text) != "" {
-			hasEnabled = true
+			enabled = true
 			break
 		}
 	}
-	if !hasEnabled {
+	if !enabled {
 		return
 	}
 	ui.Row().Style(
@@ -303,15 +311,13 @@ func (a *App) composerShortcutStrip(s *Session) {
 				ui.Text(sc.Name).Style(
 					style.FontSize(TypeCaptionSize),
 					style.MaxLines(1),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					kit.TextMuted(),
 				)
 			})
 			chip.OnClick(func() {
-				next := ""
 				draft := s.draftText()
-				if strings.TrimSpace(draft) == "" {
-					next = sc.Text
-				} else {
+				next := sc.Text
+				if strings.TrimSpace(draft) != "" {
 					next = strings.TrimRight(draft, "\n") + "\n" + sc.Text
 				}
 				s.setDraft(next)
@@ -352,152 +358,72 @@ func (a *App) messageBody(s *Session, message *models.ChatMessage) ui.Element {
 // the instruction stays narrower and to the right, which is the direction cue
 // a chat reader uses to find their own turn.
 func (a *App) chatBubbleWidth() float32 {
-	width := a.chatMeasureFor() - Space4*2
-	if width > chatBubbleMax {
-		width = chatBubbleMax
-	}
-	if width < 240 {
-		width = 240
-	}
-	return width
+	return min(max(a.chatMeasureFor()-Space4*2, 240), chatBubbleMax)
 }
 
 func (a *App) userMessageRow(s *Session, message *models.ChatMessage) ui.Element {
-	c := ui.Current()
 	row := ui.Column().Style(style.Padding(Space5, 0, Space1, 0), style.Gap(Space1))
 	hovered := ui.NewSignal(false)
 	row.OnHover(func(in bool) { hovered.Set(in) })
 	row.Children(func() {
-		// Neutral stone slab (Option C): Paper mixed slightly toward Ink with no
-		// border, so user turns stay clearly legible with zero accent tint cast
-		// across all light and dark desks.
-		bubble := ui.Column().Style(
-			style.MaxWidth(a.chatBubbleWidth()),
-			style.AlignSelf(style.End),
-			style.Background(deskColor(c, func(p palette) style.Color {
-				return p.Paper.Mix(p.Ink, 0.065)
-			})),
-			style.Radius(RadiusSheet),
-			style.Padding(Space2, Space3),
-		)
-		bubble.Children(func() {
-			bodySize := a.writerBodyFontSize()
-			bodyLine := a.writerProseLineHeight()
-			gap := max(float32(Space1), float32(a.settings.ParagraphGap))
-			ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
-				for _, paragraph := range splitUserBubbleParagraphs(message.Content()) {
-					ui.Text(paragraph).Style(
-						style.Font(a.uiFontFamily()),
-						style.FontSize(bodySize),
-						style.LineHeight(bodyLine),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-					)
-				}
-			})
-		})
-		// Reserve the diagnostics line at rest so hover never reflows the
-		// conversation. Its actions appear on hover or keyboard focus.
-		footer := ui.Row().Style(
-			style.Height(24),
-			style.Align(style.Center),
-			style.Gap(Space1),
-			style.AlignSelf(style.End),
-		)
-		footer.Children(func() {
-			a.messageTokenLine(s, message)
-			if s.Streaming || a.chatSelection {
-				return
-			}
-			ui.Show(func() bool {
-				return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == "msg:"+message.ID
-			}, func() {
-				a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
-			})
-			// Keep the compact overflow trigger mounted so keyboard Tab navigation
-			// can reach user message actions without cluttering the resting layout.
-			a.userActionsMenu(s, message)
-		})
+		a.userMessageBubble(message)
+		a.userMessageFooter(s, message, row, hovered)
 	})
 	return row
 }
 
-// splitUserBubbleParagraphs splits user instructions on newlines so single-Return
-// paragraphs still receive paragraph spacing inside the bubble.
-func splitUserBubbleParagraphs(text string) []string {
-	out := make([]string, 0, 4)
-	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	if len(out) == 0 && strings.TrimSpace(text) != "" {
-		out = append(out, strings.TrimSpace(text))
-	}
-	return out
+// userMessageBubble draws the author's turn as a neutral stone slab: Paper
+// mixed slightly toward Ink with no border, legible without accent tint cast.
+func (a *App) userMessageBubble(message *models.ChatMessage) {
+	c := ui.Current()
+	bodySize := a.writerBodyFontSize()
+	bodyLine := a.writerProseLineHeight()
+	gap := max(float32(Space1), float32(a.settings.ParagraphGap))
+	ui.Column().Style(
+		style.MaxWidth(a.chatBubbleWidth()),
+		style.AlignSelf(style.End),
+		style.Background(deskColor(c, func(p palette) style.Color {
+			return p.Paper.Mix(p.Ink, 0.065)
+		})),
+		style.Radius(RadiusSheet),
+		style.Padding(Space2, Space3),
+	).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
+			for _, paragraph := range splitUserBubbleParagraphs(message.Content()) {
+				ui.Text(paragraph).Style(
+					style.Font(a.uiFontFamily()),
+					style.FontSize(bodySize),
+					style.LineHeight(bodyLine),
+					kit.TextInk(),
+				)
+			}
+		})
+	})
 }
 
-// splitProseParagraphs cuts prose at blank lines and drops the edges, so the
-// column gap is the paragraph gap rather than a run of empty text rows.
-func splitProseParagraphs(text string) []string {
-	out := make([]string, 0, 4)
-	for paragraph := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
-		if trimmed := strings.TrimSpace(paragraph); trimmed != "" {
-			out = append(out, trimmed)
+// userMessageFooter reserves the diagnostics line at rest so hover never
+// reflows the conversation. Its actions appear on hover or keyboard focus.
+func (a *App) userMessageFooter(s *Session, message *models.ChatMessage, row ui.Element, hovered *ui.Signal[bool]) {
+	footer := ui.Row().Style(
+		style.Height(24),
+		style.Align(style.Center),
+		style.Gap(Space1),
+		style.AlignSelf(style.End),
+	)
+	footer.Children(func() {
+		a.messageTokenLine(s, message)
+		if s.Streaming || a.chatSelection {
+			return
 		}
-	}
-	if len(out) == 0 && strings.TrimSpace(text) != "" {
-		out = append(out, strings.TrimSpace(text))
-	}
-	return out
-}
-
-// isPlainProse reports whether a reply is prose the body renderer can draw
-// itself. A heading, list, quote, table, fence or inline emphasis would lose
-// its meaning as plain text, so those keep the Markdown renderer.
-func isPlainProse(text string) bool {
-	if strings.Contains(text, "**") || strings.Contains(text, "`") ||
-		strings.Contains(text, "](") || strings.Contains(text, "~~") {
-		return false
-	}
-	for line := range strings.SplitSeq(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(trimmed, "#"),
-			strings.HasPrefix(trimmed, ">"),
-			strings.HasPrefix(trimmed, "```"),
-			strings.HasPrefix(trimmed, "|"),
-			strings.HasPrefix(trimmed, "- "),
-			strings.HasPrefix(trimmed, "* "),
-			strings.HasPrefix(trimmed, "+ "),
-			strings.HasPrefix(trimmed, "---"):
-			return false
-		}
-		if len(trimmed) > 2 && trimmed[0] >= '0' && trimmed[0] <= '9' &&
-			strings.Contains(trimmed[:3], ".") {
-			return false
-		}
-	}
-	return true
-}
-
-// transcriptFillsPane estimates whether the conversation is long enough to fill
-// the pane. A list that is shorter than the viewport starts at the top; one that
-// overflows keeps the end anchored, which is what a reader expects while a reply
-// streams. The estimate is deliberately coarse: it only has to tell "a couple of
-// turns" from "a session".
-func transcriptFillsPane(s *Session) bool {
-	const fillsAt = 900
-	runes := 0
-	for _, message := range s.Payload.Messages {
-		runes += utf8.RuneCountInString(message.Content())
-		if runes >= fillsAt {
-			return true
-		}
-	}
-	return false
+		ui.Show(func() bool {
+			return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == userMenuKey(message.ID)
+		}, func() {
+			a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+		})
+		// Keep the compact overflow trigger mounted so keyboard Tab navigation
+		// can reach user message actions without cluttering the resting layout.
+		a.userActionsMenu(s, message)
+	})
 }
 
 // messageIconButton is one icon in a turn's footer: a quiet 24 pt target that
@@ -509,10 +435,12 @@ func (a *App) messageIconButton(ic *ui.SVG, label string, onClick func()) {
 	})
 }
 
+func userMenuKey(messageID string) string { return "msg:" + messageID }
+
 // userActionsMenu is the message menu under a user turn: the ⋯ that carries the
 // actions an author reaches for occasionally, drawn like the icons beside it.
 func (a *App) userActionsMenu(s *Session, message *models.ChatMessage) {
-	a.moreMenuButton("msg:"+message.ID, "消息操作", func(m *popMenu) {
+	a.moreMenuButton(userMenuKey(message.ID), "消息操作", func(m *popMenu) {
 		m.Item("撤回", func() {
 			a.withdrawMessage(s, message.ID)
 		})

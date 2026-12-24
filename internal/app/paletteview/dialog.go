@@ -28,7 +28,7 @@ func FilterCommands(commands []Command, rawQuery string) []Command {
 	if query == "" {
 		return commands
 	}
-	matches := make([]Command, 0)
+	matches := make([]Command, 0, len(commands))
 	for _, command := range commands {
 		if strings.Contains(strings.ToLower(command.Label), query) ||
 			strings.Contains(strings.ToLower(command.Detail), query) {
@@ -79,12 +79,7 @@ func Render(p Props) {
 			return
 		}
 		next := clampPaletteIndex(indexSig.Peek(), len(commands)) + delta
-		if next < 0 {
-			next = len(commands) - 1
-		}
-		if next >= len(commands) {
-			next = 0
-		}
+		next = (next + len(commands)) % len(commands)
 		selectIndex(next)
 	}
 	run := func(index int) {

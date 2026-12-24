@@ -57,9 +57,7 @@ func Render(p Props) {
 					skillsList(p, selSig, selectID)
 				})
 				kit.CardMaterial().Style(style.Padding(design.Space4)).Children(func() {
-					ui.Dynamic(func() {
-						skillEditor(p, selSig.Get())
-					})
+					skillsEditor(p, selSig)
 				})
 			})
 		})
@@ -75,11 +73,15 @@ func Render(p Props) {
 			})
 			editor := kit.CardMaterial().Style(style.Grow(1), style.Padding(design.Space5), style.Gap(design.Space4), style.Overflow(style.Clip))
 			editor.Children(func() {
-				ui.Dynamic(func() {
-					skillEditor(p, selSig.Get())
-				})
+				skillsEditor(p, selSig)
 			})
 		})
+	})
+}
+
+func skillsEditor(p Props, selSig *ui.Signal[string]) {
+	ui.Dynamic(func() {
+		skillEditor(p, selSig.Get())
 	})
 }
 
@@ -253,67 +255,51 @@ func stringValue(value *string) string {
 }
 
 func preview(text string, limit int) string {
-	if limit < 0 {
-		limit = 0
-	}
+	limit = max(limit, 0)
 	if !strings.ContainsAny(text, "\r\n") {
-		count := 0
-		for offset := 0; offset < len(text); {
-			if count == limit {
-				return text[:offset] + "…"
-			}
-			_, size := utf8.DecodeRuneInString(text[offset:])
-			if size == 0 {
-				break
-			}
-			offset += size
-			count++
+		clipped, truncated := clipRunes(text, limit)
+		if truncated {
+			return clipped + "…"
 		}
-		return text
+		return clipped
 	}
 	var b strings.Builder
-	b.Grow(min(len(text), limit*3+3))
 	runes := 0
-	truncated := false
-	writePart := func(part string) bool {
-		for offset := 0; offset < len(part); {
-			if runes >= limit {
-				truncated = true
-				return false
-			}
-			r, size := utf8.DecodeRuneInString(part[offset:])
-			if size == 0 {
-				break
-			}
-			b.WriteRune(r)
-			offset += size
-			runes++
-		}
-		return true
-	}
-	first := true
-	start := 0
-	for i := 0; i <= len(text); i++ {
-		if i < len(text) && text[i] != '\r' && text[i] != '\n' {
-			continue
-		}
-		part := strings.TrimSpace(text[start:i])
-		start = i + 1
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		if !first && !writePart("；") {
-			break
+		if b.Len() > 0 {
+			if runes >= limit {
+				b.WriteString("…")
+				return b.String()
+			}
+			b.WriteString("；")
+			runes++
 		}
-		first = false
-		if !writePart(part) {
-			break
+		clipped, truncated := clipRunes(part, limit-runes)
+		b.WriteString(clipped)
+		runes += utf8.RuneCountInString(clipped)
+		if truncated {
+			b.WriteString("…")
+			return b.String()
 		}
-	}
-	if truncated {
-		b.WriteString("…")
 	}
 	return b.String()
+}
+
+// clipRunes returns at most limit runes from the start of text and reports
+// whether text had more runes than fit.
+func clipRunes(text string, limit int) (string, bool) {
+	runes := 0
+	for offset := range text {
+		if runes == limit {
+			return text[:offset], true
+		}
+		runes++
+	}
+	return text, false
 }
 
 func sectionLabel(text string) {
@@ -339,8 +325,6 @@ type libraryEntry struct {
 	Label        string
 	Title        string
 	Detail       string
-	Warning      bool
-	Selected     bool
 	SelectedFunc func() bool
 	Trailing     func()
 }
@@ -351,9 +335,9 @@ type libraryEntry struct {
 // cannot take focus.
 func libraryRow(entry libraryEntry) ui.Element {
 	c := ui.Current()
-	selected := func() bool { return entry.Selected }
-	if entry.SelectedFunc != nil {
-		selected = entry.SelectedFunc
+	selected := entry.SelectedFunc
+	if selected == nil {
+		selected = func() bool { return false }
 	}
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
@@ -391,11 +375,7 @@ func libraryRow(entry libraryEntry) ui.Element {
 						style.MaxLines(1),
 						style.FontFeatures("tnum"),
 						kit.DeskStyle(c, func(p design.Palette) style.Attr {
-							color := p.InkMuted
-							if entry.Warning {
-								color = p.Warning
-							}
-							return style.TextColor(color)
+							return style.TextColor(p.InkMuted)
 						}),
 					)
 				}

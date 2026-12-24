@@ -32,7 +32,7 @@ func TestOSHostCreatesAReadableShortcut(t *testing.T) {
 		t.Fatalf("shortcut missing: %v", err)
 	}
 
-	script := "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + psQuote(link) + "); $s.TargetPath"
+	script := "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + powershellQuote(link) + "); $s.TargetPath"
 	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("reading the shortcut back failed: %v: %s", err, out)
@@ -41,7 +41,7 @@ func TestOSHostCreatesAReadableShortcut(t *testing.T) {
 	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(target)) {
 		t.Fatalf("target = %q, want %q", got, target)
 	}
-	script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + psQuote(link) + "); $s.WorkingDirectory"
+	script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + powershellQuote(link) + "); $s.WorkingDirectory"
 	out, err = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
 	if err != nil {
 		t.Fatalf("reading the shortcut working directory failed: %v: %s", err, out)

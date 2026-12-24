@@ -130,50 +130,31 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec) {
 	})
 }
 
-func (a *App) worldCharQuerySignal() *ui.Signal[string] {
-	if a.worldCharQuerySig == nil {
-		a.worldCharQuerySig = ui.NewSignal("")
-	}
-	return a.worldCharQuerySig
-}
+func (s *worldState) worldCharQuerySignal() *ui.Signal[string] { return &s.worldCharQuerySig }
 
-func (a *App) worldEventQuerySignal() *ui.Signal[string] {
-	if a.worldEventQuerySig == nil {
-		a.worldEventQuerySig = ui.NewSignal("")
-	}
-	return a.worldEventQuerySig
-}
+func (s *worldState) worldEventQuerySignal() *ui.Signal[string] { return &s.worldEventQuerySig }
 
 // worldIndexSignal is the revision shared by the world entity index and the
 // matching detail headings.
-func (a *App) worldIndexSignal() *ui.Signal[uint64] {
-	if a.worldIndexRev == nil {
-		a.worldIndexRev = ui.NewSignal[uint64](0)
-	}
-	return a.worldIndexRev
+func (s *worldState) worldIndexSignal() *ui.Signal[uint64] {
+	return &s.worldIndexRev
 }
 
 // bumpWorldIndexRev refreshes the index and headings after an entity rename
 // without rebuilding the editor column that holds the text input.
-func (a *App) bumpWorldIndexRev() {
-	rev := a.worldIndexSignal()
-	rev.Set(rev.Peek() + 1)
+func (s *worldState) bumpWorldIndexRev() {
+	s.worldIndexRev.Set(s.worldIndexRev.Peek() + 1)
 }
 
 // worldIndexTitle binds a card heading to live entity changes.
-func (a *App) worldIndexTitle(value func() string) func() string {
+func (s *worldState) worldIndexTitle(value func() string) func() string {
 	return func() string {
-		a.worldIndexSignal().Get()
+		s.worldIndexRev.Get()
 		return value()
 	}
 }
 
-func (a *App) worldBookQuerySignal() *ui.Signal[string] {
-	if a.worldBookQuerySig == nil {
-		a.worldBookQuerySig = ui.NewSignal("")
-	}
-	return a.worldBookQuerySig
-}
+func (s *worldState) worldBookQuerySignal() *ui.Signal[string] { return &s.worldBookQuerySig }
 
 func worldIndexFingerprint(kind worldEntityKind, s *Session, count int) uint64 {
 	h := hashAddString(uint64(fnvOffset64), string(kind))

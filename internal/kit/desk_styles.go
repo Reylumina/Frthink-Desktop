@@ -63,6 +63,68 @@ func DeskFloatingStyle(c *ui.Context, level int) s.Attr {
 	})
 }
 
+// Reactive semantic style helpers for the most common palette lookups. They
+// read the active theme from ui.Current so call sites avoid repeating inline
+// DeskStyle/DeskColor closures for ink, surface, border and interaction states.
+func paletteAttr(build func(design.Palette) s.Attr) s.Attr {
+	return DeskStyle(ui.Current(), build)
+}
+
+// TextInk sets text color to the active palette's primary ink.
+func TextInk() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.TextColor(p.Ink) })
+}
+
+// TextMuted sets text color to the active palette's secondary muted ink.
+func TextMuted() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.TextColor(p.InkMuted) })
+}
+
+// TextTertiary sets text color to the active palette's tertiary ink.
+func TextTertiary() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.TextColor(p.InkTertiary) })
+}
+
+// TextAccent sets text color to the active palette's accent color.
+func TextAccent() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.TextColor(p.Accent) })
+}
+
+// TextDanger sets text color to the active palette's danger color.
+func TextDanger() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.TextColor(p.Danger) })
+}
+
+// BgField sets background color to the active palette's input field surface.
+func BgField() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.Background(p.Field) })
+}
+
+// BgSheet sets background color to the active palette's raised sheet surface.
+func BgSheet() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.Background(p.Sheet) })
+}
+
+// BgPaper sets background color to the active palette's paper surface.
+func BgPaper() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.Background(p.Paper) })
+}
+
+// HoverBg applies the active palette's hover background tint.
+func HoverBg() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.Hover(s.Background(p.Hover)) })
+}
+
+// SelectedBg sets background color to the active palette's selected fill.
+func SelectedBg() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.Background(p.Selected) })
+}
+
+// BorderRule sets border color to the active palette's hairline rule.
+func BorderRule() s.Attr {
+	return paletteAttr(func(p design.Palette) s.Attr { return s.BorderColor(p.Rule) })
+}
+
 // Shared layout styles used by pages across the app.
 var (
 	// CenterFillStyle centers content in the full parent box; empty, loading

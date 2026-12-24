@@ -25,7 +25,7 @@ const (
 // background task.
 type rewriteState struct {
 	rewriteOpen *ui.Signal[bool]
-	rewriteRev  *ui.Signal[uint64]
+	rewriteRev  ui.Signal[uint64]
 	// rewritePromptRev counts programmatic instruction edits from prompt chips,
 	// so the stable instruction field refreshes without remaking on stream ticks.
 	rewritePromptRev   uint64
@@ -64,12 +64,7 @@ func (s *rewriteState) reset(a *App) {
 }
 
 // rewriteRevSignal is the revision shared by the rewrite popover's dynamic body.
-func (a *App) rewriteRevSignal() *ui.Signal[uint64] {
-	if a.rewriteRev == nil {
-		a.rewriteRev = ui.NewSignal[uint64](0)
-	}
-	return a.rewriteRev
-}
+func (a *App) rewriteRevSignal() *ui.Signal[uint64] { return &a.rewriteRev }
 
 // invalidateRewrite wakes the rewrite popover without rebuilding the writer page.
 func (a *App) invalidateRewrite() {
@@ -369,6 +364,7 @@ func (a *App) applyRewrite(s *Session) {
 
 func (a *App) rewritePanel(s *Session, panel ui.Element) {
 	c := ui.Current()
+	rev := a.rewriteRevSignal()
 	panel = stylePopover(panel, 430, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
@@ -394,7 +390,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
 			ui.DynamicOn(func() uint64 {
-				a.rewriteRevSignal().Get()
+				rev.Get()
 				return a.rewritePromptRev
 			}, func(uint64) {
 				kit.TextArea(&a.rewriteInstruction).Style(style.Height(70)).Placeholder("例如：更克制、更具体")
@@ -412,11 +408,11 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 			})
 
 			ui.Show(func() bool {
-				a.rewriteRevSignal().Get()
+				rev.Get()
 				return a.rewriteError != ""
 			}, func() {
 				ui.Text(func() string {
-					a.rewriteRevSignal().Get()
+					rev.Get()
 					return a.rewriteError
 				}).Style(
 					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
@@ -424,7 +420,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				)
 			})
 			ui.Show(func() bool {
-				a.rewriteRevSignal().Get()
+				rev.Get()
 				return a.rewriteTask.active()
 			}, func() {
 				ui.Text("正在改写…").Style(
@@ -433,7 +429,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 				)
 			})
 			ui.Show(func() bool {
-				a.rewriteRevSignal().Get()
+				rev.Get()
 				return a.rewriteResult != ""
 			}, func() {
 				ui.Text("改写结果").Style(
@@ -441,7 +437,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 				)
 				ui.DynamicOn(func() string {
-					a.rewriteRevSignal().Get()
+					rev.Get()
 					return a.rewriteResult
 				}, func(string) {
 					kit.TextArea(&a.rewriteResult).Style(style.Height(130))
@@ -450,7 +446,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 				ui.Show(func() bool {
-					a.rewriteRevSignal().Get()
+					rev.Get()
 					return a.rewriteTask.active()
 				}, func() {
 					textAction("停止").OnClick(func() {
@@ -459,7 +455,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 					})
 				})
 				ui.Show(func() bool {
-					a.rewriteRevSignal().Get()
+					rev.Get()
 					return !a.rewriteTask.active() && a.rewriteResult == ""
 				}, func() {
 					primaryButton("开始改写").OnClick(func() {
@@ -467,7 +463,7 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 					})
 				})
 				ui.Show(func() bool {
-					a.rewriteRevSignal().Get()
+					rev.Get()
 					return !a.rewriteTask.active() && a.rewriteResult != ""
 				}, func() {
 					primaryButton("替换选区").OnClick(func() {

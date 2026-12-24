@@ -25,6 +25,33 @@ func testCipher(t *testing.T) *Cipher {
 	return cipher
 }
 
+func newTestStore(t *testing.T, cipher *Cipher) *Store {
+	t.Helper()
+	st, err := New(t.TempDir(), cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func createTestProject(t *testing.T, st *Store, title string) models.Project {
+	t.Helper()
+	project, err := st.CreateProject(title)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return project
+}
+
+func readTestFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func TestCipherRoundTrip(t *testing.T) {
 	cipher := testCipher(t)
 	sealed, err := cipher.Seal([]byte("书稿"))
@@ -76,15 +103,8 @@ func TestCipherSealInPlaceHandlesTightAndSpareCapacity(t *testing.T) {
 }
 
 func TestStoreProjectRoundTrip(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("测试书")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
+	project := createTestProject(t, st, "测试书")
 	payload, err := st.LoadPayload(project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -94,10 +114,7 @@ func TestStoreProjectRoundTrip(t *testing.T) {
 	if err := st.SavePayload(project.ID, payload); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(root, "projects", project.ID, "payload.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readTestFile(t, filepath.Join(st.Root, "projects", project.ID, "payload.json"))
 	if !IsEncrypted(raw) {
 		t.Fatal("payload.json is not encrypted")
 	}
@@ -118,15 +135,8 @@ func TestStoreProjectRoundTrip(t *testing.T) {
 }
 
 func TestLoadPayloadRejectsWrongKey(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("测试书")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
+	project := createTestProject(t, st, "测试书")
 	payload, _ := st.LoadPayload(project.ID)
 	payload.Manuscript = "正文"
 	if err := st.SavePayload(project.ID, payload); err != nil {
@@ -143,15 +153,8 @@ func TestLoadPayloadRejectsWrongKey(t *testing.T) {
 }
 
 func TestTranslationFilesRoundTrip(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("翻译测试")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
+	project := createTestProject(t, st, "翻译测试")
 	if err := st.SaveSource(project.ID, "Hello. World."); err != nil {
 		t.Fatal(err)
 	}
@@ -169,25 +172,15 @@ func TestTranslationFilesRoundTrip(t *testing.T) {
 	if err != nil || len(loaded) != 1 || loaded[0].Payload != "你好。" {
 		t.Fatalf("translations = %+v, err = %v", loaded, err)
 	}
-	raw, err := os.ReadFile(filepath.Join(root, "projects", project.ID, "translations.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readTestFile(t, filepath.Join(st.Root, "projects", project.ID, "translations.json"))
 	if !IsEncrypted(raw) {
 		t.Fatal("translations.json is not encrypted")
 	}
 }
 
 func TestNarrativeFileRoundTrip(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("叙事测试")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
+	project := createTestProject(t, st, "叙事测试")
 	if data, err := st.LoadNarrative(project.ID); err != nil || data != nil {
 		t.Fatalf("missing narrative = %s, %v", data, err)
 	}
@@ -198,25 +191,15 @@ func TestNarrativeFileRoundTrip(t *testing.T) {
 	if err != nil || string(data) != `{"atNodeID":"n1"}` {
 		t.Fatalf("narrative = %s, err = %v", data, err)
 	}
-	raw, err := os.ReadFile(filepath.Join(root, "projects", project.ID, "narrative.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readTestFile(t, filepath.Join(st.Root, "projects", project.ID, "narrative.json"))
 	if !IsEncrypted(raw) {
 		t.Fatal("narrative.json is not encrypted")
 	}
 }
 
 func TestStoryGraphFileRoundTrip(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("剧情图测试")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
+	project := createTestProject(t, st, "剧情图测试")
 	if data, err := st.LoadStoryGraph(project.ID); err != nil || data != nil {
 		t.Fatalf("missing graph = %s, %v", data, err)
 	}
@@ -230,11 +213,7 @@ func TestStoryGraphFileRoundTrip(t *testing.T) {
 }
 
 func TestSettingsDefaults(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
 	settings, err := st.LoadSettings()
 	if err != nil {
 		t.Fatal(err)
@@ -256,10 +235,7 @@ func TestSettingsDefaults(t *testing.T) {
 }
 
 func TestMergeDeletionTombstonesKeepsNewest(t *testing.T) {
-	st, err := New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
 	if _, err := st.MergeDeletionTombstones([]models.ProjectDeletionTombstone{
 		{ProjectID: "book-1", MarkedAt: 100},
 		{ProjectID: "book-2", MarkedAt: 200},
@@ -287,10 +263,7 @@ func TestMergeDeletionTombstonesKeepsNewest(t *testing.T) {
 }
 
 func TestSharedSourcesRoundTrip(t *testing.T) {
-	st, err := New(t.TempDir(), testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
 	docs := []models.LocalSourceDocument{{
 		ID:               "shared-1",
 		Name:             "共享设定",
@@ -303,10 +276,7 @@ func TestSharedSourcesRoundTrip(t *testing.T) {
 	if err := st.SaveSharedSources(docs); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(st.Root, "shared-sources.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := readTestFile(t, filepath.Join(st.Root, "shared-sources.json"))
 	if !IsEncrypted(raw) {
 		t.Fatal("shared-sources.json is stored in plaintext")
 	}
@@ -321,10 +291,7 @@ func TestSharedSourcesRoundTrip(t *testing.T) {
 }
 
 func TestSharedSourcesMissingFileIsEmpty(t *testing.T) {
-	st, err := New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
 	got, err := st.LoadSharedSources()
 	if err != nil {
 		t.Fatal(err)
@@ -335,11 +302,7 @@ func TestSharedSourcesMissingFileIsEmpty(t *testing.T) {
 }
 
 func TestSharedSourcesIndexSeparatesContentFiles(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
 	docs := []models.LocalSourceDocument{
 		{
 			ID: "shared-a", Name: "资料甲", Content: "甲的内容。",
@@ -355,10 +318,7 @@ func TestSharedSourcesIndexSeparatesContentFiles(t *testing.T) {
 	if err := st.SaveSharedSources(docs); err != nil {
 		t.Fatal(err)
 	}
-	indexRaw, err := os.ReadFile(filepath.Join(root, "shared-sources.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	indexRaw := readTestFile(t, filepath.Join(st.Root, "shared-sources.json"))
 	if !IsEncrypted(indexRaw) || bytes.Contains(indexRaw, []byte("甲的内容")) {
 		t.Fatal("shared source index is not encrypted or still carries inline content")
 	}
@@ -367,10 +327,7 @@ func TestSharedSourcesIndexSeparatesContentFiles(t *testing.T) {
 		t.Fatalf("content files = %d, err = %v", len(entries), err)
 	}
 	for _, entry := range entries {
-		raw, err := os.ReadFile(filepath.Join(st.sharedSourcesDir(), entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
+		raw := readTestFile(t, filepath.Join(st.sharedSourcesDir(), entry.Name()))
 		if !IsEncrypted(raw) || bytes.Contains(raw, []byte("的内容")) || bytes.Contains(raw, []byte("的正文")) {
 			t.Fatalf("content file %s is not encrypted properly", entry.Name())
 		}
@@ -413,11 +370,7 @@ func TestSharedSourcesIndexSeparatesContentFiles(t *testing.T) {
 }
 
 func TestSaveSharedSourcesPropagatesIndexReadErrors(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
 	wrongKey, err := NewCipher(bytes.Repeat([]byte{9}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -434,22 +387,15 @@ func TestSaveSharedSourcesPropagatesIndexReadErrors(t *testing.T) {
 	if !errors.Is(err, ErrCorrupted) {
 		t.Fatalf("SaveSharedSources error = %v, want ErrCorrupted", err)
 	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	after := readTestFile(t, path)
 	if !bytes.Equal(original, after) {
 		t.Fatal("corrupted shared-sources index was overwritten")
 	}
 }
 
 func TestLegacyInlineSharedSourcesMigrateToContentFiles(t *testing.T) {
-	root := t.TempDir()
 	cipher := testCipher(t)
-	st, err := New(root, cipher)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, cipher)
 	legacyContent := strings.Repeat("旧资料正文。", 20) + "末尾标记"
 	legacy := SharedSources{Version: 1, Documents: []models.LocalSourceDocument{{
 		ID: "legacy", Name: "旧资料", Content: legacyContent,
@@ -482,10 +428,7 @@ func TestLegacyInlineSharedSourcesMigrateToContentFiles(t *testing.T) {
 	if err != nil || content != legacyContent {
 		t.Fatalf("migrated content = %q err=%v", content, err)
 	}
-	indexRaw, err := os.ReadFile(st.sharedSourcesPath())
-	if err != nil {
-		t.Fatal(err)
-	}
+	indexRaw := readTestFile(t, st.sharedSourcesPath())
 	plain, err := cipher.Open(indexRaw)
 	if err != nil {
 		t.Fatal(err)
@@ -496,29 +439,19 @@ func TestLegacyInlineSharedSourcesMigrateToContentFiles(t *testing.T) {
 }
 
 func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
-	root := t.TempDir()
-	st, err := New(root, testCipher(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("封面书")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, testCipher(t))
+	project := createTestProject(t, st, "封面书")
 	project.CoverImagePayload = new("data:image/png;base64,AAAA")
 	if err := st.SaveProject(project); err != nil {
 		t.Fatal(err)
 	}
-	projectJSON, err := os.ReadFile(filepath.Join(st.ProjectDir(project.ID), "project.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectJSON := readTestFile(t, filepath.Join(st.ProjectDir(project.ID), "project.json"))
 	if bytes.Contains(projectJSON, []byte("AAAA")) || bytes.Contains(projectJSON, []byte("coverImagePayload")) {
 		t.Fatalf("project.json still carries the inline cover: %s", projectJSON)
 	}
-	coverRaw, err := os.ReadFile(filepath.Join(st.ProjectDir(project.ID), "cover.b64"))
-	if err != nil || !IsEncrypted(coverRaw) {
-		t.Fatalf("cover file is missing or not encrypted: err=%v", err)
+	coverRaw := readTestFile(t, filepath.Join(st.ProjectDir(project.ID), "cover.b64"))
+	if !IsEncrypted(coverRaw) {
+		t.Fatal("cover file is not encrypted")
 	}
 	loaded, err := st.LoadProjects()
 	if err != nil || len(loaded) != 1 {
@@ -547,7 +480,7 @@ func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
 	// Simulate an old project.json with the cover inline; loading migrates it.
 	legacy := models.NewProject("旧封面")
 	legacy.CoverImagePayload = new("data:image/png;base64,BBBB")
-	legacyDir := filepath.Join(root, "projects", legacy.ID)
+	legacyDir := filepath.Join(st.Root, "projects", legacy.ID)
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -574,20 +507,14 @@ func TestProjectCoverStoredExternallyAndMigrated(t *testing.T) {
 	if got, err := st.LoadProjectCover(legacy.ID); err != nil || got != *legacy.CoverImagePayload {
 		t.Fatalf("migrated cover = %q err=%v", got, err)
 	}
-	rewritten, err := os.ReadFile(filepath.Join(legacyDir, "project.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rewritten := readTestFile(t, filepath.Join(legacyDir, "project.json"))
 	if bytes.Contains(rewritten, []byte("BBBB")) {
 		t.Fatalf("migrated project.json still carries inline cover: %s", rewritten)
 	}
 }
 
 func TestDeletionTombstonesRoundTrip(t *testing.T) {
-	st, err := New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
 	if err := st.RecordDeletionTombstone("book-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -611,10 +538,7 @@ func TestDeletionTombstonesRoundTrip(t *testing.T) {
 }
 
 func TestInvalidProjectIDRejected(t *testing.T) {
-	st, err := New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
 	for _, badID := range []string{"", ".", "..", "../escape", `a\b`} {
 		if err := st.SaveProject(models.Project{ID: badID}); err == nil {
 			t.Fatalf("SaveProject(%q) should fail", badID)
@@ -638,10 +562,7 @@ func TestInvalidProjectIDRejected(t *testing.T) {
 }
 
 func TestConcurrentDeletionTombstones(t *testing.T) {
-	st, err := New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
 	var wg sync.WaitGroup
 	for i := range 16 {
 		wg.Go(func() {
@@ -662,14 +583,8 @@ func TestConcurrentDeletionTombstones(t *testing.T) {
 }
 
 func TestDeleteProjectClearsDraftClearedClock(t *testing.T) {
-	st, err := New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("清理时钟")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
+	project := createTestProject(t, st, "清理时钟")
 	if err := st.ClearDraftJournal(project.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -696,14 +611,8 @@ func TestClearDraftJournalUsesStoreClock(t *testing.T) {
 	Now = func() time.Time { return fixed }
 	t.Cleanup(func() { Now = original })
 
-	st, err := New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject("时钟")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := newTestStore(t, nil)
+	project := createTestProject(t, st, "时钟")
 	if err := st.ClearDraftJournal(project.ID); err != nil {
 		t.Fatal(err)
 	}

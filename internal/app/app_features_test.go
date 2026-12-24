@@ -26,6 +26,7 @@ func TestReaderTextWidthFitsThePage(t *testing.T) {
 		page = a.pageWidth()
 		width = a.readerTextWidth(false)
 	}, 1000, 800)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	if width > page-56 || width > 680 || width < 260 {
 		t.Fatalf("reader width = %.1f page = %.1f", width, page)
@@ -45,10 +46,7 @@ func TestTranslationBatchUsesProvider(t *testing.T) {
 	}))
 	defer server.Close()
 
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	provider := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	provider.BaseURL = server.URL
 	provider.Model = "test-model"
@@ -65,10 +63,9 @@ func TestTranslationBatchUsesProvider(t *testing.T) {
 		t.Fatal("empty plan")
 	}
 	a.session.StartTranslation(a, []int{0}, false)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && (a.session.TranslationRunning || len(a.session.Translations) == 0) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(t, "translation to finish", func() bool {
+		return !a.session.TranslationRunning && len(a.session.Translations) > 0
+	})
 	if requests.Load() == 0 {
 		t.Fatal("no translation request")
 	}
@@ -82,10 +79,7 @@ func TestTranslationBatchUsesProvider(t *testing.T) {
 }
 
 func TestTranslationReplanKeepsHashes(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	s := a.session
 	hashA := models.ContentHash("A")
 	hashB := models.ContentHash("B")
@@ -187,10 +181,7 @@ func TestWorldRefreshUsesProvider(t *testing.T) {
 	}))
 	defer server.Close()
 
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, _ := newBookTester(t, 1280, 820)
 	provider := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	provider.BaseURL = server.URL
 	provider.Model = "test-model"
@@ -202,10 +193,9 @@ func TestWorldRefreshUsesProvider(t *testing.T) {
 	a.session.Editor.Set(text)
 
 	a.startWorldRefresh(a.session)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && a.worldTask.active() {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(t, "world refresh to finish", func() bool {
+		return !a.worldTask.active()
+	})
 	if requests.Load() == 0 || a.worldTask.active() {
 		t.Fatalf("requests=%d refreshing=%v", requests.Load(), a.worldTask.active())
 	}
@@ -233,10 +223,7 @@ func TestWorldRefreshCanBeCancelled(t *testing.T) {
 	}))
 	defer server.Close()
 
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	provider := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	provider.BaseURL = server.URL
 	provider.Model = "test-model"
@@ -253,22 +240,12 @@ func TestWorldRefreshCanBeCancelled(t *testing.T) {
 	if !tt.HasText("停止") {
 		t.Fatalf("stop action missing; texts = %q", tt.Texts())
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !a.worldTask.active() {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !a.worldTask.active() {
-		t.Fatal("refresh did not start")
-	}
+	waitFor(t, "refresh to start", a.worldTask.active)
 	started := time.Now()
 	a.cancelWorldRefresh()
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && a.worldTask.active() {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if a.worldTask.active() {
-		t.Fatal("refresh did not stop")
-	}
+	waitFor(t, "refresh to stop", func() bool {
+		return !a.worldTask.active()
+	})
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("cancel took %s", elapsed)
 	}
@@ -330,10 +307,7 @@ func TestWorldRefreshChunksResumeAndOverlap(t *testing.T) {
 }
 
 func TestWorldPageBuilds(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	if a.session == nil {
 		t.Fatal("session was not created")
 	}
@@ -342,23 +316,22 @@ func TestWorldPageBuilds(t *testing.T) {
 	if !tt.HasText("世界") || !tt.HasText("概览") || !tt.HasText("从正文提取设定") {
 		t.Fatalf("world texts = %q", tt.Texts())
 	}
-	a.setWorldSection("人物卡")
-	a.Invalidate()
-	tt.Frame()
-	if !tt.HasText("人物卡") {
-		t.Fatalf("character section texts = %q", tt.Texts())
-	}
-	a.setWorldSection("世界书")
-	a.Invalidate()
-	tt.Frame()
-	if !tt.HasText("世界书") {
-		t.Fatalf("worldbook section texts = %q", tt.Texts())
-	}
-	a.setWorldSection("模板与规则")
-	a.Invalidate()
-	tt.Frame()
-	if !tt.HasText("长期规则") || !tt.HasText("仿写模板") {
-		t.Fatalf("style section texts = %q", tt.Texts())
+	for _, tc := range []struct {
+		section string
+		want    []string
+	}{
+		{"人物卡", []string{"人物卡"}},
+		{"世界书", []string{"世界书"}},
+		{"模板与规则", []string{"长期规则", "仿写模板"}},
+	} {
+		a.setWorldSection(worldSection(tc.section))
+		a.Invalidate()
+		tt.Frame()
+		for _, want := range tc.want {
+			if !tt.HasText(want) {
+				t.Fatalf("%s section texts = %q", tc.section, tt.Texts())
+			}
+		}
 	}
 }
 
@@ -435,10 +408,7 @@ func TestArchiveImportAddsBook(t *testing.T) {
 }
 
 func TestTranslationPageBuilds(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	a.session.SourceEditor.Set("第一句。第二句。这是一个足够长的句子，用来测试翻译分段列表。")
 	a.session.RebuildTranslationPlan()
 	a.router.Push("/translate/" + a.session.Project.ID)
@@ -452,7 +422,7 @@ func TestTranslationPageBuilds(t *testing.T) {
 	if !tt.HasText("第 1 段") {
 		t.Fatalf("segment row missing; texts = %q", tt.Texts())
 	}
-	mid := ui.NewTester(a.View, 900, 700)
+	mid := newAppTester(t, a, 900, 700)
 	mid.Frame()
 	if !mid.HasText("翻译全部") || !mid.HasText("返回创作") {
 		t.Fatalf("mid-width translation texts = %q", mid.Texts())
@@ -460,10 +430,7 @@ func TestTranslationPageBuilds(t *testing.T) {
 }
 
 func TestReaderAndTranslationShareTabs(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	a.session.Editor.Set("序章\n正文。\n")
 	a.session.SaveNow(a)
 	a.router.Push("/read/" + a.session.Project.ID)
@@ -478,10 +445,7 @@ func TestReaderAndTranslationShareTabs(t *testing.T) {
 }
 
 func TestReaderPageBuilds(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	a.session.Editor.Set("序章\n正文。\n第一章 开始\n内容。\n")
 	a.session.SaveNow(a)
 	a.router.Push("/read/" + a.session.Project.ID)
@@ -494,7 +458,7 @@ func TestReaderPageBuilds(t *testing.T) {
 	if len(a.session.ReaderMatches) != 1 {
 		t.Fatalf("matches = %v", a.session.ReaderMatches)
 	}
-	mid := ui.NewTester(a.View, 900, 700)
+	mid := newAppTester(t, a, 900, 700)
 	mid.Frame()
 	if !mid.HasText("目录") || !mid.HasText("阅读") {
 		t.Fatalf("mid-width reader texts = %q", mid.Texts())
@@ -502,10 +466,7 @@ func TestReaderPageBuilds(t *testing.T) {
 }
 
 func TestReaderDisplayPopoverFontAndSwitch(t *testing.T) {
-	a := newTestApp(t)
-	tt := ui.NewTester(a.View, 1280, 820)
-	newBook(t, tt)
-	tt.Frame()
+	a, tt := newBookTester(t, 1280, 820)
 	a.session.Editor.Set("序章\n正文。\n")
 	a.session.SaveNow(a)
 	a.router.Push("/read/" + a.session.Project.ID)

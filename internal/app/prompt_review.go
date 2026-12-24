@@ -10,7 +10,7 @@ import (
 )
 
 type promptReviewState struct {
-	selectedPromptSig *ui.Signal[int]
+	selectedPromptSig ui.Signal[int]
 }
 
 func (s *promptReviewState) reset(a *App) {
@@ -66,13 +66,10 @@ func (a *App) clampPromptIndex(length int) {
 	}
 }
 
-func (a *App) selectedPromptSignal() *ui.Signal[int] {
-	if a.selectedPromptSig == nil {
-		a.selectedPromptSig = ui.NewSignal(0)
-	}
-	return a.selectedPromptSig
-}
+func (a *App) selectedPromptSignal() *ui.Signal[int] { return &a.selectedPromptSig }
 
 func (a *App) setSelectedPrompt(index int) {
-	writeSignal(a, a.selectedPromptSignal(), index)
+	if a.selectedPromptSig.Peek() != index {
+		writeSignal(a, &a.selectedPromptSig, index)
+	}
 }

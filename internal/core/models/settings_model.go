@@ -14,7 +14,7 @@ const (
 	CoreBindLoopback      = "loopback"
 )
 
-// Skill is a reusable prompt fragment (P04).
+// Skill is a reusable prompt fragment.
 type Skill struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -42,7 +42,7 @@ type UniverseEntry struct {
 	UpdatedAt Date              `json:"updatedAt"`
 }
 
-// UnmarshalJSON defaults Enabled to true for old archives.
+// UnmarshalJSON fills defaults for fields missing from older archives.
 func (u *UniverseEntry) UnmarshalJSON(data []byte) error {
 	type plain UniverseEntry
 	var raw struct {
@@ -83,8 +83,8 @@ type CorpusLibrary struct {
 	ProjectID       *string       `json:"projectID,omitempty"`
 }
 
-// ChatShortcut mirrors Android v0.8.213's ChatShortcut: a reusable quick-insert
-// prompt snippet shown in the writer composer.
+// ChatShortcut is a reusable quick-insert prompt snippet shown in the writer
+// composer.
 type ChatShortcut struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -162,7 +162,7 @@ type AppSettings struct {
 	ReaderFont                          ReaderFontChoice `json:"readerFont,omitempty"`
 	UIFont                              ReaderFontChoice `json:"uiFont,omitempty"`
 
-	// Writing Agent & Skill Profiles (v0.8.227 parity).
+	// Writing agents and skill profiles kept for Android v0.8.227 parity.
 	Agents               []AgentProfile `json:"agents,omitempty"`
 	SkillProfiles        []SkillProfile `json:"skillProfiles,omitempty"`
 	RequireAgentApproval bool           `json:"requireAgentApproval,omitempty"`
@@ -201,9 +201,8 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// The body line height offers 1.2 to 2.0 and starts at 1.5. The writer, its
-// bubbles, the editor and the reader share the one setting, so a paragraph
-// keeps its rhythm across the three pages.
+// The writer, editor and reader share one line height so paragraphs keep their
+// rhythm across surfaces.
 const (
 	// MinReaderLineHeight is the tightest line spacing the reader offers.
 	MinReaderLineHeight = 1.2
@@ -213,13 +212,12 @@ const (
 	DefaultReaderLineHeight = 1.5
 )
 
-// The body size offers 12 to 20 points and starts at 14. The slider and the
-// stored setting share the range so a value written by an older build cannot
-// sit outside what the slider shows.
+// Body text spans 12 to 20 points and defaults to 15. The slider and stored
+// setting share the range so older values cannot sit outside it.
 const (
 	// MinBodyFontSize is the smallest body size the reader and the editor offer.
 	MinBodyFontSize = 12.0
-	// MaxBodyFontSize is the largest body size they offer.
+	// MaxBodyFontSize is the largest body size the reader and editor offer.
 	MaxBodyFontSize = 20.0
 )
 
@@ -251,7 +249,7 @@ func NewSettings() AppSettings {
 		DynamicContextActivation: true,
 		Skills:                   []Skill{},
 		CorpusLibraries:          []CorpusLibrary{},
-		// Default to system light/dark appearance paired with the 暖陶纸感 desk.
+		// Default to system appearance on the editorial desk.
 		Theme:                               ThemeSystem,
 		ThemeName:                           "editorial",
 		BodyFontSize:                        15,
@@ -275,7 +273,7 @@ func clamp[T cmp.Ordered](v, lo, hi T) T {
 	return min(max(v, lo), hi)
 }
 
-// Normalize fills nil collections and fixes empty ids.
+// Normalize fills nil collections, repairs IDs and clamps defaults.
 func (s *AppSettings) Normalize() {
 	s.normalizeProviders()
 	ensureSlice(&s.UniverseEntries)

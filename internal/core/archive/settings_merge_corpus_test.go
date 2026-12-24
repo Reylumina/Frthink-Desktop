@@ -9,10 +9,24 @@ import (
 	"frthink/internal/core/models"
 )
 
-func TestMergeBackupCorpusRootAndOrigins(t *testing.T) {
+func newCorpusMergeTarget() models.AppSettings {
 	dst := models.NewSettings()
 	dst.CorpusEnabled = false
 	dst.CorpusLibraries = nil
+	return dst
+}
+
+func mustMergeBackupCorpus(t *testing.T, dst *models.AppSettings, raw json.RawMessage) bool {
+	t.Helper()
+	changed, err := MergeBackupCorpus(dst, raw)
+	if err != nil {
+		t.Fatalf("MergeBackupCorpus: %v", err)
+	}
+	return changed
+}
+
+func TestMergeBackupCorpusRootAndOrigins(t *testing.T) {
+	dst := newCorpusMergeTarget()
 	raw := mustMergeJSON(t, map[string]any{
 		"id":              "root-lib",
 		"name":            "根语料",
@@ -35,10 +49,7 @@ func TestMergeBackupCorpusRootAndOrigins(t *testing.T) {
 		"collections": []any{},
 	})
 
-	changed, err := MergeBackupCorpus(&dst, raw)
-	if err != nil {
-		t.Fatalf("MergeBackupCorpus: %v", err)
-	}
+	changed := mustMergeBackupCorpus(t, &dst, raw)
 	if !changed {
 		t.Fatal("MergeBackupCorpus reported no change")
 	}
@@ -68,10 +79,7 @@ func TestMergeBackupCorpusRootAndOrigins(t *testing.T) {
 		t.Fatalf("second entry = %+v, want explicit source kept and empty tags normalized", second)
 	}
 
-	changed, err = MergeBackupCorpus(&dst, raw)
-	if err != nil {
-		t.Fatalf("second MergeBackupCorpus: %v", err)
-	}
+	changed = mustMergeBackupCorpus(t, &dst, raw)
 	if changed {
 		t.Fatal("re-importing the same corpus reported a change")
 	}
@@ -82,9 +90,7 @@ func TestMergeBackupCorpusRootAndOrigins(t *testing.T) {
 
 func TestMergeBackupCorpusCollectionsAndDefaults(t *testing.T) {
 	t.Run("flattens nested collections and applies default id and name", func(t *testing.T) {
-		dst := models.NewSettings()
-		dst.CorpusEnabled = false
-		dst.CorpusLibraries = nil
+		dst := newCorpusMergeTarget()
 		raw := mustMergeJSON(t, map[string]any{
 			"id":      "wrapper",
 			"name":    "包装节点",
@@ -109,10 +115,7 @@ func TestMergeBackupCorpusCollectionsAndDefaults(t *testing.T) {
 			},
 		})
 
-		changed, err := MergeBackupCorpus(&dst, raw)
-		if err != nil {
-			t.Fatalf("MergeBackupCorpus: %v", err)
-		}
+		changed := mustMergeBackupCorpus(t, &dst, raw)
 		if !changed {
 			t.Fatal("nested collections reported no change")
 		}
@@ -136,17 +139,12 @@ func TestMergeBackupCorpusCollectionsAndDefaults(t *testing.T) {
 	})
 
 	t.Run("root entry without id or name gets defaults", func(t *testing.T) {
-		dst := models.NewSettings()
-		dst.CorpusEnabled = false
-		dst.CorpusLibraries = nil
+		dst := newCorpusMergeTarget()
 		raw := mustMergeJSON(t, map[string]any{
 			"enabled": true,
 			"entries": []any{map[string]any{"id": "e1", "title": "短句", "text": "原句"}},
 		})
-		changed, err := MergeBackupCorpus(&dst, raw)
-		if err != nil {
-			t.Fatalf("MergeBackupCorpus: %v", err)
-		}
+		changed := mustMergeBackupCorpus(t, &dst, raw)
 		if !changed || len(dst.CorpusLibraries) != 1 {
 			t.Fatalf("changed=%v libraries=%+v", changed, dst.CorpusLibraries)
 		}
@@ -157,9 +155,7 @@ func TestMergeBackupCorpusCollectionsAndDefaults(t *testing.T) {
 	})
 
 	t.Run("root with only enabled and no identity is ignored", func(t *testing.T) {
-		dst := models.NewSettings()
-		dst.CorpusEnabled = false
-		dst.CorpusLibraries = nil
+		dst := newCorpusMergeTarget()
 		changed, err := MergeBackupCorpus(&dst, json.RawMessage(`{"enabled":true}`))
 		if err != nil {
 			t.Fatalf("MergeBackupCorpus: %v", err)
@@ -171,9 +167,7 @@ func TestMergeBackupCorpusCollectionsAndDefaults(t *testing.T) {
 	})
 
 	t.Run("root with identity and enabled but no entries only enables corpus", func(t *testing.T) {
-		dst := models.NewSettings()
-		dst.CorpusEnabled = false
-		dst.CorpusLibraries = nil
+		dst := newCorpusMergeTarget()
 		changed, err := MergeBackupCorpus(&dst, json.RawMessage(`{"id":"only","name":"仅启用","enabled":true}`))
 		if err != nil {
 			t.Fatalf("MergeBackupCorpus: %v", err)
@@ -185,8 +179,7 @@ func TestMergeBackupCorpusCollectionsAndDefaults(t *testing.T) {
 }
 
 func TestMergeBackupCorpusMergesIntoExistingLibrary(t *testing.T) {
-	dst := models.NewSettings()
-	dst.CorpusEnabled = false
+	dst := newCorpusMergeTarget()
 	dst.CorpusLibraries = []models.CorpusLibrary{{
 		ID: "c1", Name: "本地", Enabled: false, Rules: "本地规则",
 		Entries: []models.CorpusEntry{{ID: "e0", Title: "旧条目", Text: "旧正文"}},
@@ -210,10 +203,7 @@ func TestMergeBackupCorpusMergesIntoExistingLibrary(t *testing.T) {
 		},
 	})
 
-	changed, err := MergeBackupCorpus(&dst, raw)
-	if err != nil {
-		t.Fatalf("MergeBackupCorpus: %v", err)
-	}
+	changed := mustMergeBackupCorpus(t, &dst, raw)
 	if !changed {
 		t.Fatal("MergeBackupCorpus reported no change")
 	}
@@ -234,17 +224,14 @@ func TestMergeBackupCorpusMergesIntoExistingLibrary(t *testing.T) {
 		t.Fatalf("new library = %+v", dst.CorpusLibraries[1])
 	}
 
-	changed, err = MergeBackupCorpus(&dst, raw)
-	if err != nil {
-		t.Fatalf("second MergeBackupCorpus: %v", err)
-	}
+	changed = mustMergeBackupCorpus(t, &dst, raw)
 	if changed {
 		t.Fatal("second import of same library reported a change")
 	}
 }
 
 func TestMergeBackupCorpusDeduplicatesArchiveEntryIDs(t *testing.T) {
-	dst := models.NewSettings()
+	dst := newCorpusMergeTarget()
 	dst.CorpusLibraries = []models.CorpusLibrary{{
 		ID: "c1", Name: "本地", Enabled: true,
 		Entries: []models.CorpusEntry{{ID: "e0", Title: "旧条目", Text: "旧正文"}},
@@ -265,10 +252,7 @@ func TestMergeBackupCorpusDeduplicatesArchiveEntryIDs(t *testing.T) {
 		},
 	})
 
-	changed, err := MergeBackupCorpus(&dst, raw)
-	if err != nil {
-		t.Fatalf("MergeBackupCorpus: %v", err)
-	}
+	changed := mustMergeBackupCorpus(t, &dst, raw)
 	if !changed {
 		t.Fatal("MergeBackupCorpus reported no change")
 	}
@@ -285,8 +269,7 @@ func TestMergeBackupCorpusDeduplicatesArchiveEntryIDs(t *testing.T) {
 }
 
 func TestMergeBackupCorpusNoopsAndErrors(t *testing.T) {
-	dst := models.NewSettings()
-	dst.CorpusLibraries = nil
+	dst := newCorpusMergeTarget()
 	before := dst
 
 	for _, raw := range []json.RawMessage{nil, json.RawMessage("null")} {
@@ -299,11 +282,18 @@ func TestMergeBackupCorpusNoopsAndErrors(t *testing.T) {
 		t.Fatalf("noop corpus merge changed dst: %+v", dst)
 	}
 
-	if _, err := MergeBackupCorpus(&dst, json.RawMessage(`{"entries":`)); err == nil || !strings.Contains(err.Error(), "corpus:") {
-		t.Fatalf("malformed JSON error = %v, want corpus: prefix", err)
-	}
-	if _, err := MergeBackupCorpus(&dst, json.RawMessage(`{"enabled":"yes"}`)); err == nil || !strings.Contains(err.Error(), "corpus:") {
-		t.Fatalf("wrong field type error = %v, want corpus: prefix", err)
+	for _, tc := range []struct {
+		name string
+		raw  json.RawMessage
+	}{
+		{"malformed JSON", json.RawMessage(`{"entries":`)},
+		{"wrong field type", json.RawMessage(`{"enabled":"yes"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := MergeBackupCorpus(&dst, tc.raw); err == nil || !strings.Contains(err.Error(), "corpus:") {
+				t.Fatalf("%s error = %v, want corpus: prefix", tc.name, err)
+			}
+		})
 	}
 	changed, err := MergeBackupCorpus(&dst, json.RawMessage(`{"entries":[]}`))
 	if err != nil || changed {
@@ -390,7 +380,7 @@ func TestBackupCorpusNode(t *testing.T) {
 		t.Fatalf("second tags = %#v, want non-nil empty []string", entries[1]["tags"])
 	}
 
-	// A node written by BackupCorpusNode must merge back into another settings.
+	// Exported corpus nodes must round-trip through MergeBackupCorpus.
 	raw, err := json.Marshal(node)
 	if err != nil {
 		t.Fatal(err)
@@ -410,13 +400,8 @@ func TestBackupCorpusNode(t *testing.T) {
 		t.Fatalf("exported origins did not decode as object arrays: %s", raw)
 	}
 
-	dst := models.NewSettings()
-	dst.CorpusEnabled = false
-	dst.CorpusLibraries = nil
-	changed, err := MergeBackupCorpus(&dst, raw)
-	if err != nil {
-		t.Fatalf("round-trip MergeBackupCorpus: %v", err)
-	}
+	dst := newCorpusMergeTarget()
+	changed := mustMergeBackupCorpus(t, &dst, raw)
 	if !changed || !dst.CorpusEnabled || len(dst.CorpusLibraries) != 1 {
 		t.Fatalf("round-trip changed=%v enabled=%v libraries=%+v", changed, dst.CorpusEnabled, dst.CorpusLibraries)
 	}
@@ -436,7 +421,7 @@ func TestBackupCorpusNode(t *testing.T) {
 		t.Fatalf("round-trip first entry = %+v", roundTrip.Entries[0])
 	}
 
-	// The node must clone slices so an export cannot alias live settings.
+	// Clone slices so exports cannot alias live settings.
 	firstTags := first["tags"].([]string)
 	firstTags[0] = "已修改"
 	if settings.CorpusLibraries[0].Entries[0].Tags[0] != "天气" {

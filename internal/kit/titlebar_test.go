@@ -18,7 +18,7 @@ func assertReactiveClean(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func differentPixels(a, b *image.RGBA) int {
+func changedPixels(a, b *image.RGBA) int {
 	bounds := a.Bounds()
 	count := 0
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
@@ -224,7 +224,7 @@ func TestWindowTitleBarFollowsThemeWithoutRebuildingTheView(t *testing.T) {
 	if remakes := tt.Remakes(); len(remakes) != 0 {
 		t.Fatalf("theme switch remade %d subtrees", len(remakes))
 	}
-	if diff := differentPixels(light, dark); diff == 0 {
+	if diff := changedPixels(light, dark); diff == 0 {
 		t.Fatal("the title bar styles did not follow the theme switch")
 	}
 	assertReactiveClean(t, tt)
@@ -305,7 +305,7 @@ func TestWindowTitleBarMaximizeStateUpdatesReactively(t *testing.T) {
 	if builds != 1 || len(tt.Remakes()) != 0 {
 		t.Fatalf("maximize changed rebuilt %d times, remade %d trees", builds, len(tt.Remakes()))
 	}
-	if diff := differentPixels(before, after); diff == 0 {
+	if diff := changedPixels(before, after); diff == 0 {
 		t.Fatal("maximize glyph did not change to restore")
 	}
 

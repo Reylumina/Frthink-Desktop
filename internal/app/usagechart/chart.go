@@ -82,12 +82,12 @@ func DrawCacheRing(painter *ui.Painter, r ui.Rect, p design.Palette, hitShare fl
 // share reads from the top like a clock face.
 func ringPath(path *ui.Path, cx, cy, r float32) {
 	const kappa = 0.5522847498
-	k := r * kappa
+	handle := r * kappa
 	path.MoveTo(cx, cy-r).
-		CubeTo(cx+k, cy-r, cx+r, cy-k, cx+r, cy).
-		CubeTo(cx+r, cy+k, cx+k, cy+r, cx, cy+r).
-		CubeTo(cx-k, cy+r, cx-r, cy+k, cx-r, cy).
-		CubeTo(cx-r, cy-k, cx-k, cy-r, cx, cy-r).
+		CubeTo(cx+handle, cy-r, cx+r, cy-handle, cx+r, cy).
+		CubeTo(cx+r, cy+handle, cx+handle, cy+r, cx, cy+r).
+		CubeTo(cx-handle, cy+r, cx-r, cy+handle, cx-r, cy).
+		CubeTo(cx-r, cy-handle, cx-handle, cy-r, cx, cy-r).
 		Close()
 }
 
@@ -117,22 +117,22 @@ func TurnUsageSum(bars []TurnBar, reasoning bool) int {
 // TurnUsageCeiling rounds the tallest turn up to a readable scale with an even
 // midpoint, so the three horizontal rules carry clean values.
 func TurnUsageCeiling(bars []TurnBar) int {
-	most := 0
+	peak := 0
 	for _, bar := range bars {
-		if v := bar.Body + bar.Reasoning; v > most {
-			most = v
+		if total := bar.Body + bar.Reasoning; total > peak {
+			peak = total
 		}
 	}
-	if most <= 0 {
+	if peak <= 0 {
 		return 2
 	}
 	scale := 1
-	for scale*10 <= most {
+	for scale*10 <= peak {
 		scale *= 10
 	}
 	ceiling := scale * 10
 	for _, step := range []int{1, 2, 4, 5, 10} {
-		if candidate := step * scale; candidate >= most {
+		if candidate := step * scale; candidate >= peak {
 			ceiling = candidate
 			break
 		}
@@ -186,10 +186,7 @@ func TurnBarLayout(width float32, count int) (gap, barWidth float32) {
 		gap = 1
 		barWidth = (width - gap*float32(count-1)) / float32(count)
 	}
-	if barWidth < 1 {
-		barWidth = 1
-	}
-	return gap, barWidth
+	return gap, max(barWidth, 1)
 }
 
 // TurnBarAt maps a horizontal pointer position in the plot to a bar index, or
@@ -272,14 +269,14 @@ func CacheBreakdown(hit, miss, requests, total int) {
 	).Children(func() {
 		ui.Text("KV Cache 命中 / 未命中").Style(
 			style.FontSize(design.TypeCaptionSize),
-			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+			kit.TextMuted(),
 			style.Grow(1),
 			style.MaxLines(1),
 		)
 		if requests > 0 {
 			ui.Textf("%d 次请求", requests).Style(
 				style.FontSize(design.TypeMicroSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.FontFeatures("tnum"),
 			)
 		}
@@ -311,27 +308,27 @@ func CacheBreakdown(hit, miss, requests, total int) {
 				)
 				ui.Text("缓存命中").Style(
 					style.FontSize(design.TypeMicroSize),
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+					kit.TextMuted(),
 					style.MaxLines(1),
 				)
 			})
 		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(design.Space2)).Children(func() {
-			cacheLegendRow(c, kit.DeskColor(c, CacheHitColor), "命中", hit, total)
-			cacheLegendRow(c, kit.DeskColor(c, func(p design.Palette) style.Color { return p.ChartInput }), "未命中", miss, total)
+			cacheLegendRow(kit.DeskColor(c, CacheHitColor), "命中", hit, total)
+			cacheLegendRow(kit.DeskColor(c, func(p design.Palette) style.Color { return p.ChartInput }), "未命中", miss, total)
 		})
 	})
 }
 
 // cacheLegendRow is one share of the cache ring: a dot, a label and a
 // right-aligned tabular count over its percentage.
-func cacheLegendRow(c *ui.Context, color func() style.Color, label string, count, total int) {
+func cacheLegendRow(color func() style.Color, label string, count, total int) {
 	share := float64(count) * 100 / float64(total)
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 		LegendDot(color, 8)
 		ui.Text(label).Style(
 			style.FontSize(design.TypeCaptionSize),
-			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+			kit.TextMuted(),
 			style.Grow(1),
 			style.MaxLines(1),
 		)
@@ -339,13 +336,13 @@ func cacheLegendRow(c *ui.Context, color func() style.Color, label string, count
 			ui.Text(formatCount(count)).Style(
 				style.FontSize(design.TypeSmallSize),
 				style.FontWeight(600),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
+				kit.TextInk(),
 				style.FontFeatures("tnum"),
 				style.MaxLines(1),
 			)
 			ui.Textf("%.0f%%", share).Style(
 				style.FontSize(design.TypeMicroSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.FontFeatures("tnum"),
 				style.MaxLines(1),
 			)
@@ -363,9 +360,9 @@ func TurnUsageChart(bars []TurnBar, total int) {
 		return
 	}
 	c := ui.Current()
-	head := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2))
 	ceiling := TurnUsageCeiling(bars)
 	hovered := ui.NewSignal(-1)
+	turnChartHeader(bars, hovered)
 
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(design.Space2)).Children(func() {
 		ui.Column().Style(
@@ -376,17 +373,17 @@ func TurnUsageChart(bars []TurnBar, total int) {
 		).Children(func() {
 			ui.Text(TurnAxisCount(ceiling)).Style(
 				style.FontSize(design.TypeMicroSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.FontFeatures("tnum"),
 			)
 			ui.Text(TurnAxisCount(ceiling/2)).Style(
 				style.FontSize(design.TypeMicroSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.FontFeatures("tnum"),
 			)
 			ui.Text("0").Style(
 				style.FontSize(design.TypeMicroSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+				kit.TextTertiary(),
 				style.FontFeatures("tnum"),
 			)
 		})
@@ -418,7 +415,7 @@ func TurnUsageChart(bars []TurnBar, total int) {
 				for _, tick := range TurnAxisTicks(len(bars)) {
 					ui.Text(tick).Style(
 						style.FontSize(design.TypeMicroSize),
-						style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+						kit.TextTertiary(),
 						style.FontFeatures("tnum"),
 					)
 				}
@@ -426,7 +423,16 @@ func TurnUsageChart(bars []TurnBar, total int) {
 		})
 	})
 
-	head.Children(func() {
+	body, thinking := TurnUsageSum(bars, false), TurnUsageSum(bars, true)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		tokenLegend(kit.DeskColor(c, func(p design.Palette) style.Color { return p.ChartOutput }), "正文", body, total)
+		tokenLegend(kit.DeskColor(c, func(p design.Palette) style.Color { return p.ChartInput }), "思考", thinking, total)
+	})
+}
+
+func turnChartHeader(bars []TurnBar, hovered *ui.Signal[int]) {
+	c := ui.Current()
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 		ui.Text(func() string {
 			index := hovered.Get()
 			if index >= 0 && index < len(bars) {
@@ -450,15 +456,9 @@ func TurnUsageChart(bars []TurnBar, total int) {
 		)
 		ui.Textf("%d 轮", len(bars)).Style(
 			style.FontSize(design.TypeMicroSize),
-			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+			kit.TextTertiary(),
 			style.FontFeatures("tnum"),
 		)
-	})
-
-	body, thinking := TurnUsageSum(bars, false), TurnUsageSum(bars, true)
-	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-		tokenLegend(kit.DeskColor(c, func(p design.Palette) style.Color { return p.ChartOutput }), "正文", body, total)
-		tokenLegend(kit.DeskColor(c, func(p design.Palette) style.Color { return p.ChartInput }), "思考", thinking, total)
 	})
 }
 
@@ -478,7 +478,7 @@ func tokenLegend(color func() style.Color, label string, value, total int) {
 		style.Align(style.Center),
 		style.Padding(design.Space2, design.Space3),
 		style.Radius(design.RadiusControl),
-		style.Background(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Field })),
+		kit.BgField(),
 		style.BorderWidth(1),
 		style.BorderColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.RuleFaint })),
 	).Children(func() {
@@ -486,20 +486,20 @@ func tokenLegend(color func() style.Color, label string, value, total int) {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 			ui.Text(label).Style(
 				style.FontSize(design.TypeCaptionSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 				style.MaxLines(1),
 			)
 			ui.Text(formatCount(value)).Style(
 				style.FontSize(design.TypeUISize),
 				style.FontWeight(600),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
+				kit.TextInk(),
 				style.FontFeatures("tnum"),
 				style.MaxLines(1),
 			)
 		})
 		ui.Textf("%d%%", share).Style(
 			style.FontSize(design.TypeCaptionSize),
-			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+			kit.TextTertiary(),
 			style.FontFeatures("tnum"),
 		)
 	})
@@ -524,13 +524,13 @@ func ContextMeter(used, budget int) {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text("上下文占用").Style(
 				style.FontSize(design.TypeCaptionSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 				style.Grow(1),
 				style.MaxLines(1),
 			)
 			ui.Textf("%s / %s", formatCount(used), formatCount(budget)).Style(
 				style.FontSize(design.TypeCaptionSize),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+				kit.TextMuted(),
 				style.FontFeatures("tnum"),
 				style.MaxLines(1),
 			)

@@ -9,7 +9,7 @@ import (
 )
 
 type appearanceState struct {
-	appearancePreviewRev *ui.Signal[uint64]
+	appearancePreviewRev ui.Signal[uint64]
 	themeMode            *ui.Signal[models.AppTheme]
 	themeFamily          *ui.Signal[design.ThemeName]
 }
@@ -40,16 +40,12 @@ func (a *App) appearancePreview() {
 	})
 }
 
-func (a *App) appearancePreviewSignal() *ui.Signal[uint64] {
-	if a.appearancePreviewRev == nil {
-		a.appearancePreviewRev = ui.NewSignal[uint64](0)
-	}
-	return a.appearancePreviewRev
+func (s *appearanceState) appearancePreviewSignal() *ui.Signal[uint64] {
+	return &s.appearancePreviewRev
 }
 
-func (a *App) bumpAppearancePreview() {
-	sig := a.appearancePreviewSignal()
-	sig.Set(sig.Peek() + 1)
+func (s *appearanceState) bumpAppearancePreview() {
+	s.appearancePreviewRev.Set(s.appearancePreviewRev.Peek() + 1)
 }
 
 // shortcutsCard lists the window's key bindings. Every row is a binding the app

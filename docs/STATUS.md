@@ -1,15 +1,19 @@
 # Status
 
-Snapshot: 2026-12-23, `v0.5.57` (`main`). Release history lives in
+Snapshot: 2026-12-24, `v0.5.58+` (`main`, `mygo v1.0.0-beta.15`). Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification
 
-- **Codebase**: 30 Go packages, 246 production files and 179
-  test files with 757 `Test*` functions.
-- **`task check`**: `gofumpt`, `go vet`, `mygo vet` (0 warnings), `go build`,
-  `golangci-lint` (0 findings), `go test ./...`, and Linux/amd64 +
-  darwin/arm64 cross builds all passed.
+- **Verification gate** (2026-12-24):
+  `go build ./...`, `go vet ./...`, `golangci-lint run ./...` (`0 issues.`), and
+  `go test -count=1 ./...` (29/29 packages) all passed.
+- **Recent completed work** (Batches 1–9):
+  - Installer atomic temp-file replace with backoff retry + `WaitForProcessExit` `bool` + updater `Relaunch() error`, `MZ` header check, mirror cleanup, HTTP 403 message, and stale temp installer pruning.
+  - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts/remaining time, and unified wide/narrow chapter TOC.
+  - Upgraded `github.com/egoist/mygo` to `v1.0.0-beta.15`, migrated all 43 lazy signals in `internal/app` to zero-value `ui.Signal[T]`, and ported 5 Onevra MIT components (`Spinner`, `Collapsible`, `HoldToConfirm`, `SplitPane`, `SegmentedTabs`/`UnderlineTabs`).
+  - Fixed `MoreMenuButton` bidirectional `ui.Watch` race (`moreMenuHub`), `closeWriterPopovers()` clearing `overflowMenuKey`, and symmetric `StylePopover` flip spacing.
+  - Structural splits and naming/comment cleanup (`updater/download.go`, `session_reader_prefix.go`, `writer_chat_text.go`, `universeview`, `libraryview`, `corpusview`, `installer/view.go`, `kit/desk_styles.go`, and `docs/ARCHITECTURE.md`).
 - **Modularization & reactive hygiene** (`internal/app/reactive_hygiene_test.go`,
   `internal/app/retained_invalidation_test.go`, plus dedicated reactive suites
   for `chat_selection`, `confirm`, `rewrite`, `reader`, `agents_rules`,

@@ -12,7 +12,7 @@ func TestOptionRowWeightFollowsSelection(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		ui.Column().Style(s.Padding(8)).Children(func() {
-			optionRow(c, ui.Box(), "Alpha", selected, "a", 0)
+			selectOptionRow(c, ui.Box(), "Alpha", selected, "a", 0)
 		})
 	}, 160, 48)
 	t.Cleanup(tt.Close)

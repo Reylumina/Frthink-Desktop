@@ -52,8 +52,8 @@ func asRGBA(c s.Color) color.RGBA {
 // The setup program shares the application's palette, so it has to follow the appearance
 // of the machine while it is open rather than only at launch.
 func TestTheSetupProgramFollowsALiveThemeSwitch(t *testing.T) {
-	in := newTestWizard(newFakeHost())
-	tt := ui.NewTester(in.View, WindowWidth, WindowHeight)
+	wizard := newWizard(newRecordingHost())
+	tt := ui.NewTester(wizard.View, WindowWidth, WindowHeight)
 
 	tt.SetDark(false)
 	tt.Frame()

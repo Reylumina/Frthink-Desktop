@@ -37,22 +37,27 @@ func (s *Session) continuationAnchorMarker() (byteOffset int, visible bool) {
 	}
 	start := s.manuscriptOffset()
 	version := s.Editor.Version()
-	if !s.anchorMarkComputed || s.anchorMarkVersion != version ||
-		s.anchorMarkAnchor != *anchor || s.anchorMarkStart != start {
-		text := s.Editor.String()
-		relative := *anchor - start
-		if relative < 0 || relative > utf16Length(text) {
-			s.anchorMarkVisible = false
-		} else {
-			s.anchorMarkByte = byteOffsetForUTF16(text, relative)
-			s.anchorMarkVisible = true
-		}
-		s.anchorMarkVersion = version
-		s.anchorMarkAnchor = *anchor
-		s.anchorMarkStart = start
-		s.anchorMarkComputed = true
+	if s.anchorMarkComputed && s.anchorMarkVersion == version &&
+		s.anchorMarkAnchor == *anchor && s.anchorMarkStart == start {
+		return s.anchorMarkByte, s.anchorMarkVisible
 	}
+	s.recomputeContinuationAnchor(*anchor, start, version)
 	return s.anchorMarkByte, s.anchorMarkVisible
+}
+
+func (s *Session) recomputeContinuationAnchor(anchor, start int, version uint64) {
+	text := s.Editor.String()
+	relative := anchor - start
+	s.anchorMarkByte = 0
+	s.anchorMarkVisible = false
+	if relative >= 0 && relative <= utf16Length(text) {
+		s.anchorMarkByte = byteOffsetForUTF16(text, relative)
+		s.anchorMarkVisible = true
+	}
+	s.anchorMarkVersion = version
+	s.anchorMarkAnchor = anchor
+	s.anchorMarkStart = start
+	s.anchorMarkComputed = true
 }
 
 const continuationAnchorSize float32 = 18
@@ -61,8 +66,8 @@ func paintContinuationAnchor(painter *ui.Painter, box, caret ui.Rect, p palette)
 	if caret.H <= 0 || caret.Y+caret.H < 0 || caret.Y > box.H {
 		return
 	}
-	// Sit in the page inset to the right of the column, level with the
-	// anchored row, so a larger marker never covers prose glyphs.
+	// editor.GutterMarks draw on the left and only offer status icons, so the
+	// continuation anchor stays in the right page inset, level with its row.
 	x := box.X + box.W + Space3
 	y := box.Y + caret.Y + caret.H/2
 	painter.Icon(iconAnchorSpark, ui.Rect{

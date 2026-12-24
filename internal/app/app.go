@@ -1,7 +1,6 @@
-// Package app is the native MyGo desktop interface: the shelf, the
-// writing desk and settings. It keeps UI state in plain structs and builds
-// the interface with ui.Column, ui.List, ui/editor and ui/markdown, as
-// MyGo's own examples do.
+// Package app is the native MyGo desktop interface: the shelf, the writing
+// desk and settings. It keeps UI state in domain-owned structs and signals and
+// builds retained views with ui.Column, ui.List, ui/editor and ui/markdown.
 package app
 
 import (
@@ -33,8 +32,8 @@ type rangeDraft struct {
 
 // App is the whole application state. MyGo calls View on the UI thread.
 type App struct {
-	// Domain-owned UI state lives beside the feature file that owns it and is
-	// embedded so field access stays unchanged across the package.
+	// Domain-owned UI state lives beside its feature file and is embedded so
+	// UI code keeps flat field access.
 	worldState
 	rulesState
 	rewriteState
@@ -122,41 +121,38 @@ func New(st *store.Store) *App {
 	router.Transition = ui.PageNone
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	a := &App{
-		store:                st,
-		router:               router,
-		rev:                  ui.NewSignal[uint64](0),
-		providerRev:          ui.NewSignal[uint64](0),
-		composerPillRev:      ui.NewSignal[uint64](0),
-		sidebarRev:           ui.NewSignal[uint64](0),
-		dialogRev:            ui.NewSignal[uint64](0),
-		appearancePreviewRev: ui.NewSignal[uint64](0),
-		themeMode:            ui.NewSignal(models.ThemeSystem),
-		themeFamily:          ui.NewSignal(design.ThemeEditorial),
-		universeCreateOpen:   ui.NewSignal(false),
-		fileDialogOpen:       ui.NewSignal(false),
-		bodyMenuOpen:         ui.NewSignal(false),
-		overflowMenuKey:      ui.NewSignal(""),
-		writerMaterialsOpen:  ui.NewSignal(false),
-		writerMoreOpen:       ui.NewSignal(false),
-		chatStatsOpen:        ui.NewSignal(false),
-		modelMenuOpen:        ui.NewSignal(false),
-		rewriteOpen:          ui.NewSignal(false),
-		paletteOpen:          ui.NewSignal(false),
-		confirmOpen:          ui.NewSignal(false),
-		sharedSourceOpen:     ui.NewSignal(false),
-		bookInfoOpen:         ui.NewSignal(false),
-		railHidden:           ui.NewSignal(false),
-		shelfScroll:          ui.NewScrollState(),
-		lastRoutePath:        router.Path(),
-		lifeCtx:              lifeCtx,
-		lifeCancel:           lifeCancel,
-		apiKeys:              map[string]string{},
-		coverCache:           map[string]coverCacheEntry{},
-		rangeDrafts:          map[string]rangeDraft{},
-		worldGroupOpen:       ui.NewSignal(false),
-		charLibraryOpen:      ui.NewSignal(false),
-		worldIndexRev:        ui.NewSignal[uint64](0),
-		previewWidth:         ui.NewSignal[float32](PreviewWidth),
+		store:               st,
+		router:              router,
+		rev:                 ui.NewSignal[uint64](0),
+		providerRev:         ui.NewSignal[uint64](0),
+		sidebarRev:          ui.NewSignal[uint64](0),
+		dialogRev:           ui.NewSignal[uint64](0),
+		themeMode:           ui.NewSignal(models.ThemeSystem),
+		themeFamily:         ui.NewSignal(design.ThemeEditorial),
+		universeCreateOpen:  ui.NewSignal(false),
+		fileDialogOpen:      ui.NewSignal(false),
+		bodyMenuOpen:        ui.NewSignal(false),
+		overflowMenuKey:     ui.NewSignal(""),
+		writerMaterialsOpen: ui.NewSignal(false),
+		writerMoreOpen:      ui.NewSignal(false),
+		chatStatsOpen:       ui.NewSignal(false),
+		modelMenuOpen:       ui.NewSignal(false),
+		rewriteOpen:         ui.NewSignal(false),
+		paletteOpen:         ui.NewSignal(false),
+		confirmOpen:         ui.NewSignal(false),
+		sharedSourceOpen:    ui.NewSignal(false),
+		bookInfoOpen:        ui.NewSignal(false),
+		railHidden:          ui.NewSignal(false),
+		shelfScroll:         ui.NewScrollState(),
+		lastRoutePath:       router.Path(),
+		lifeCtx:             lifeCtx,
+		lifeCancel:          lifeCancel,
+		apiKeys:             map[string]string{},
+		coverCache:          map[string]coverCacheEntry{},
+		rangeDrafts:         map[string]rangeDraft{},
+		worldGroupOpen:      ui.NewSignal(false),
+		charLibraryOpen:     ui.NewSignal(false),
+		previewWidth:        ui.NewSignal[float32](PreviewWidth),
 	}
 	// Record the direction of navigations the Router starts itself, such as
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
@@ -321,22 +317,22 @@ func (a *App) syncSelectionState(path string) {
 		a.setWorldSection(worldSections[0])
 	}
 	a.ensureSkillSelection()
-	if len(a.settings.CorpusLibraries) == 0 {
+	libs := a.settings.CorpusLibraries
+	if len(libs) == 0 || a.corpusLibrary < 0 || a.corpusLibrary >= len(libs) {
 		a.corpusLibrary = 0
-	} else {
-		if a.corpusLibrary < 0 || a.corpusLibrary >= len(a.settings.CorpusLibraries) {
-			a.corpusLibrary = 0
-		}
-		a.setCorpusLibraryName(a.settings.CorpusLibraries[a.corpusLibrary].Name)
-		a.ensureCorpusSelection(&a.settings.CorpusLibraries[a.corpusLibrary])
 	}
-	if a.selectedUniverseEntry() == nil {
-		selected := ""
-		if entries := a.sortedUniverseEntries(); len(entries) > 0 {
-			selected = entries[0].ID
-		}
-		a.setUniverseSelected(selected)
+	if len(libs) > 0 {
+		a.setCorpusLibraryName(libs[a.corpusLibrary].Name)
+		a.ensureCorpusSelection(&libs[a.corpusLibrary])
 	}
+	if a.selectedUniverseEntry() != nil {
+		return
+	}
+	selected := ""
+	if entries := a.sortedUniverseEntries(); len(entries) > 0 {
+		selected = entries[0].ID
+	}
+	a.setUniverseSelected(selected)
 }
 
 // bumpProviderRev wakes the settings provider section and its rail summary
@@ -399,7 +395,7 @@ func (a *App) SetIcon(icon ui.ImageSource) {
 	a.icon = icon
 }
 
-// prepareView runs the one-time per-mount cleanups and installs the theme and
+// prepareView runs the one-time per-mount cleanups and applies the design and
 // menu presentation before the retained regions are built.
 func (a *App) prepareView(c *ui.Context) {
 	if !a.sharedSourceOpen.Peek() && a.sharedSourceDraft.Content != "" {
@@ -449,30 +445,30 @@ func (a *App) View() {
 		a.windowBar()
 		ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 			ui.DynamicOn(a.shellLayout, func(layout shellLayoutKey) {
-				switch {
-				case layout.railHidden:
-					a.mainContentRegion()
-				case layout.narrow:
-					ui.Dynamic(func() {
-						a.sidebarRev.Get()
-						_ = a.router.Path()
-						a.sidebar(true)
-					})
-					kit.VerticalRule()
-					a.mainContentRegion()
-				default:
-					ui.Box().Style(style.Width(SidebarWidthWide), style.Height(style.Fill)).Children(func() {
-						ui.Dynamic(func() {
-							a.sidebarRev.Get()
-							_ = a.router.Path()
-							a.sidebar(false)
-						})
-					})
-					a.mainContentRegion()
+				if !layout.railHidden {
+					a.sidebarRegion(layout.narrow)
 				}
+				a.mainContentRegion()
 			})
 		})
 		a.dialogsView()
+	})
+}
+
+// sidebarRegion draws the workspace rail in its narrow or wide shell slot.
+func (a *App) sidebarRegion(narrow bool) {
+	draw := func() {
+		a.sidebarRev.Get()
+		_ = a.router.Path()
+		a.sidebar(narrow)
+	}
+	if narrow {
+		ui.Dynamic(draw)
+		kit.VerticalRule()
+		return
+	}
+	ui.Box().Style(style.Width(SidebarWidthWide), style.Height(style.Fill)).Children(func() {
+		ui.Dynamic(draw)
 	})
 }
 
@@ -536,20 +532,21 @@ func (a *App) dialogsView() {
 // dialogBody binds one modal body to dialogRev while its layer is open.
 func (a *App) dialogBody(open *ui.Signal[bool], body func()) {
 	kit.Dialog(open, func() {
-		ui.Dynamic(func() {
-			a.dialogRev.Get()
-			body()
-		})
+		a.dialogReactive(body)
 	})
 }
 
 // modalDialog binds a fixed-width modal body to dialogRev while it is open.
 func (a *App) modalDialog(open *ui.Signal[bool], width float32, body func()) {
 	kit.ModalShell(open, width, func() {
-		ui.Dynamic(func() {
-			a.dialogRev.Get()
-			body()
-		})
+		a.dialogReactive(body)
+	})
+}
+
+func (a *App) dialogReactive(body func()) {
+	ui.Dynamic(func() {
+		a.dialogRev.Get()
+		body()
 	})
 }
 

@@ -29,7 +29,7 @@ type shelfState struct {
 	coverOrder       []string
 	coverBytes       int
 	coverSeq         uint64
-	librarySearchSig *ui.Signal[string]
+	librarySearchSig ui.Signal[string]
 	shelfScroll      *ui.ScrollState
 }
 
@@ -79,12 +79,7 @@ func (a *App) library() {
 	})
 }
 
-func (a *App) librarySearchSignal() *ui.Signal[string] {
-	if a.librarySearchSig == nil {
-		a.librarySearchSig = ui.NewSignal("")
-	}
-	return a.librarySearchSig
-}
+func (a *App) librarySearchSignal() *ui.Signal[string] { return &a.librarySearchSig }
 
 // shelfRow is how many cards fit side by side in the shelf: never one in a wide
 // window, never more than six.

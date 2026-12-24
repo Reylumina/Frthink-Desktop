@@ -4,15 +4,19 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/ui/editor"
+
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
+	"frthink/internal/core/store"
 )
 
 // Compatibility aliases keep existing app call sites on the models payload
@@ -91,45 +95,9 @@ func (a *App) startWorldRefresh(s *Session) {
 	go func() {
 		defer stop()
 		started := time.Now()
-		finishEarly := func(message string) {
-			a.runOnUI(func() {
-				if a.session != s || !a.worldTask.current(run) {
-					return
-				}
-				a.worldTask.finish(run)
-				a.worldRefresh = ""
-				a.worldTaskLabel = ""
-				a.Invalidate()
-				if message != "" {
-					a.Toast(message)
-				}
-			})
-		}
-		manuscript, err := snapshotManuscript(st, projectID, editorSnapshot, window)
-		if err != nil {
-			finishEarly("正文读取失败：" + err.Error())
-			return
-		}
-		if strings.TrimSpace(manuscript) == "" {
-			finishEarly("当前正文为空，无法刷新人物卡。")
-			return
-		}
-		totalRunes := utf8.RuneCountInString(manuscript)
-		sourceHash := sha256Hex(manuscript)
-		if world.AnalysisSourceHash != sourceHash {
-			resetWorldAnalysisState(&world)
-		}
-		start := 0
-		if world.AnalysisSourceHash == sourceHash && world.RefreshedUpTo > 0 && world.RefreshedUpTo <= totalRunes {
-			start = world.RefreshedUpTo
-		}
-		if start >= totalRunes {
-			finishEarly("当前正文已完成世界刷新。")
-			return
-		}
-		chunks := worldRefreshChunks(manuscript, start, chunkRunes, overlapRunes)
-		if len(chunks) == 0 {
-			finishEarly("当前正文已完成世界刷新。")
+		plan, earlyMessage := planWorldRefresh(st, projectID, editorSnapshot, window, &world, chunkRunes, overlapRunes)
+		if earlyMessage != "" {
+			a.finishWorldRefreshEarly(s, run, earlyMessage)
 			return
 		}
 		result := runWorldRefreshChunks(worldRefreshJob{
@@ -137,10 +105,10 @@ func (a *App) startWorldRefresh(s *Session) {
 			client:                client,
 			request:               &request,
 			world:                 &world,
-			manuscript:            manuscript,
-			chunks:                chunks,
-			totalRunes:            totalRunes,
-			sourceHash:            sourceHash,
+			manuscript:            plan.manuscript,
+			chunks:                plan.chunks,
+			totalRunes:            plan.totalRunes,
+			sourceHash:            plan.sourceHash,
 			worldBuildInstruction: worldBuildInstruction,
 			onProgress: func(done, total int) {
 				a.Update(func() {
@@ -152,8 +120,73 @@ func (a *App) startWorldRefresh(s *Session) {
 				})
 			},
 		})
-		a.finishWorldRefresh(s, run, baseline, world, result, len(chunks), started)
+		a.finishWorldRefresh(s, run, baseline, world, result, len(plan.chunks), started)
 	}()
+}
+
+type worldRefreshPlan struct {
+	manuscript string
+	totalRunes int
+	sourceHash string
+	chunks     []worldChunk
+}
+
+func planWorldRefresh(
+	st *store.Store,
+	projectID string,
+	editorSnapshot editor.Snapshot,
+	window *BodyWindow,
+	world *models.WorldBook,
+	chunkRunes, overlapRunes int,
+) (worldRefreshPlan, string) {
+	manuscript, err := snapshotManuscript(st, projectID, editorSnapshot, window)
+	if err != nil {
+		return worldRefreshPlan{}, "正文读取失败：" + err.Error()
+	}
+	if strings.TrimSpace(manuscript) == "" {
+		return worldRefreshPlan{}, "当前正文为空，无法刷新人物卡。"
+	}
+	totalRunes := utf8.RuneCountInString(manuscript)
+	sourceHash := sha256Hex(manuscript)
+	if world.AnalysisSourceHash != sourceHash {
+		resetWorldAnalysisState(world)
+	}
+	start := 0
+	if world.AnalysisSourceHash == sourceHash && world.RefreshedUpTo > 0 && world.RefreshedUpTo <= totalRunes {
+		start = world.RefreshedUpTo
+	}
+	if start >= totalRunes {
+		return worldRefreshPlan{}, "当前正文已完成世界刷新。"
+	}
+	chunks := worldRefreshChunks(manuscript, start, chunkRunes, overlapRunes)
+	if len(chunks) == 0 {
+		return worldRefreshPlan{}, "当前正文已完成世界刷新。"
+	}
+	return worldRefreshPlan{
+		manuscript: manuscript,
+		totalRunes: totalRunes,
+		sourceHash: sourceHash,
+		chunks:     chunks,
+	}, ""
+}
+
+func (a *App) finishWorldRefreshEarly(s *Session, run uint64, message string) {
+	a.runOnUI(func() {
+		if a.session != s || !a.finishWorldTask(run) {
+			return
+		}
+		a.Toast(message)
+	})
+}
+
+func (a *App) finishWorldTask(run uint64) bool {
+	if !a.worldTask.finish(run) {
+		return false
+	}
+	a.worldRefresh = ""
+	a.worldTaskLabel = ""
+	a.Invalidate()
+	return true
 }
 
 func cloneWorldForRefresh(world models.WorldBook) models.WorldBook {
@@ -199,10 +232,9 @@ func (a *App) finishWorldRefresh(
 				s.SaveNow(a)
 			})
 		}
-		a.worldTask.finish(run)
-		a.worldRefresh = ""
-		a.worldTaskLabel = ""
-		a.Invalidate()
+		if !a.finishWorldTask(run) {
+			return
+		}
 		if result.canceled {
 			a.Toast("已停止刷新")
 			return
@@ -262,15 +294,7 @@ func runWorldRefreshChunks(job worldRefreshJob) worldRefreshResult {
 		if job.onProgress != nil {
 			job.onProgress(i+1, len(job.chunks))
 		}
-		segment := &prompts.Segment{Index: i + 1, Total: len(job.chunks), Start: chunk.start + 1, End: chunk.end}
-		job.request.Messages = prompts.WorldRefreshMessages(
-			job.world.Characters, job.world.StyleTemplate, chunk.textFrom(job.manuscript),
-			len(job.world.Characters) > 0, false, segment, "",
-			job.worldBuildInstruction,
-		)
-		chunkCtx, cancel := context.WithTimeout(job.ctx, 180*time.Second)
-		raw, err := job.client.Complete(chunkCtx, *job.request)
-		cancel()
+		raw, err := completeWorldRefreshChunk(job, i, chunk)
 		if err != nil {
 			if job.ctx.Err() != nil {
 				result.canceled = true
@@ -288,20 +312,36 @@ func runWorldRefreshChunks(job worldRefreshJob) worldRefreshResult {
 		result.added += chunkAdded
 		result.updated += chunkUpdated
 		result.processed++
-		segmentIndex := len(job.world.AnalysisSegments)
-		job.world.AnalysisSegments = append(job.world.AnalysisSegments, models.CharacterAnalysisSegment{
-			Index: segmentIndex, StartCodePoint: chunk.start, EndCodePoint: chunk.end,
-		})
-		job.world.CompletedAnalysisSegments = appendUnique(job.world.CompletedAnalysisSegments, segmentIndex)
-		job.world.AnalysisSegmentCount = len(job.world.AnalysisSegments)
-		job.world.AnalysisSourceCodePointCount = job.totalRunes
-		job.world.AnalysisWorldRefreshComplete = chunk.end >= job.totalRunes
-		job.world.RefreshedUpTo = chunk.end
-		job.world.AnalysisSourceHash = job.sourceHash
-		now := models.Now()
-		job.world.LastRefreshedAt = &now
+		recordWorldRefreshSegment(job.world, chunk, job.totalRunes, job.sourceHash)
 	}
 	return result
+}
+
+func completeWorldRefreshChunk(job worldRefreshJob, index int, chunk worldChunk) (string, error) {
+	segment := &prompts.Segment{Index: index + 1, Total: len(job.chunks), Start: chunk.start + 1, End: chunk.end}
+	job.request.Messages = prompts.WorldRefreshMessages(
+		job.world.Characters, job.world.StyleTemplate, chunk.textFrom(job.manuscript),
+		len(job.world.Characters) > 0, false, segment, "",
+		job.worldBuildInstruction,
+	)
+	chunkCtx, cancel := context.WithTimeout(job.ctx, 180*time.Second)
+	defer cancel()
+	return job.client.Complete(chunkCtx, *job.request)
+}
+
+func recordWorldRefreshSegment(world *models.WorldBook, chunk worldChunk, totalRunes int, sourceHash string) {
+	segmentIndex := len(world.AnalysisSegments)
+	world.AnalysisSegments = append(world.AnalysisSegments, models.CharacterAnalysisSegment{
+		Index: segmentIndex, StartCodePoint: chunk.start, EndCodePoint: chunk.end,
+	})
+	world.CompletedAnalysisSegments = appendUnique(world.CompletedAnalysisSegments, segmentIndex)
+	world.AnalysisSegmentCount = len(world.AnalysisSegments)
+	world.AnalysisSourceCodePointCount = totalRunes
+	world.AnalysisWorldRefreshComplete = chunk.end >= totalRunes
+	world.RefreshedUpTo = chunk.end
+	world.AnalysisSourceHash = sourceHash
+	now := models.Now()
+	world.LastRefreshedAt = &now
 }
 
 func worldRefreshSummary(added, updated int) string {
@@ -389,15 +429,9 @@ func worldRefreshWindowFor(params worldRefreshWindowParams) (int, int, error) {
 // quarter of a chunk when possible, and overlap keeps a name or sentence on a
 // boundary intact for the next request.
 func worldRefreshChunks(text string, start, size, overlap int) []worldChunk {
-	if start < 0 {
-		start = 0
-	}
-	if size < 1000 {
-		size = 1000
-	}
-	if overlap < 0 {
-		overlap = 0
-	}
+	start = max(start, 0)
+	size = max(size, 1000)
+	overlap = max(overlap, 0)
 	if overlap >= size/2 {
 		overlap = size / 4
 	}
@@ -408,24 +442,7 @@ func worldRefreshChunks(text string, start, size, overlap int) []worldChunk {
 	posByte := byteOffsetForRuneIndex(text, start)
 	var chunks []worldChunk
 	for pos := start; pos < totalRunes; {
-		limit := min(pos+size, totalRunes)
-		scanByte := posByte
-		cp := pos
-		quarter := pos + size*3/4
-		lastNewlineByte, lastNewlineCP := -1, -1
-		for cp < limit {
-			r, width := utf8.DecodeRuneInString(text[scanByte:])
-			if r == '\n' && cp >= quarter {
-				lastNewlineByte, lastNewlineCP = scanByte, cp
-			}
-			scanByte += width
-			cp++
-		}
-		end, endByte := cp, scanByte
-		if limit < totalRunes && lastNewlineByte >= 0 {
-			end = lastNewlineCP + 1
-			endByte = lastNewlineByte + 1
-		}
+		end, endByte := worldChunkEnd(text, pos, posByte, size, totalRunes)
 		chunks = append(chunks, worldChunk{
 			start: pos, end: end, byteStart: posByte, byteEnd: endByte,
 		})
@@ -440,6 +457,24 @@ func worldRefreshChunks(text string, start, size, overlap int) []worldChunk {
 		pos = next
 	}
 	return chunks
+}
+
+func worldChunkEnd(text string, start, startByte, size, totalRunes int) (int, int) {
+	limit := min(start+size, totalRunes)
+	quarter := start + size*3/4
+	bytePos := startByte
+	lastNewlineByte, lastNewlineCP := -1, -1
+	for cp := start; cp < limit; cp++ {
+		r, width := utf8.DecodeRuneInString(text[bytePos:])
+		if r == '\n' && cp >= quarter {
+			lastNewlineByte, lastNewlineCP = bytePos, cp
+		}
+		bytePos += width
+	}
+	if limit < totalRunes && lastNewlineByte >= 0 {
+		return lastNewlineCP + 1, lastNewlineByte + 1
+	}
+	return limit, bytePos
 }
 
 // byteOffsetForRuneIndex converts a code point offset into a byte offset.
@@ -488,21 +523,10 @@ func parseWorldRefresh(raw string) (models.WorldRefreshPayload, error) {
 	}
 	object, ok := extractFirstJSONObject(raw)
 	if !ok {
-		return models.WorldRefreshPayload{}, fmt.Errorf("响应里没有 JSON 对象")
+		return models.WorldRefreshPayload{}, errors.New("响应里没有 JSON 对象")
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(object), &fields); err != nil {
+	if err := validateWorldRefreshObject(object); err != nil {
 		return models.WorldRefreshPayload{}, err
-	}
-	known := false
-	for _, key := range []string{"characters", "characters_list", "style_notes", "styleNotes", "plot_events", "plotEvents"} {
-		if _, ok := fields[key]; ok {
-			known = true
-			break
-		}
-	}
-	if !known {
-		return models.WorldRefreshPayload{}, fmt.Errorf("响应里没有 characters / style_notes / plot_events")
 	}
 	var payload models.WorldRefreshPayload
 	if err := json.Unmarshal([]byte(object), &payload); err != nil {
@@ -511,12 +535,8 @@ func parseWorldRefresh(raw string) (models.WorldRefreshPayload, error) {
 	if len(payload.Characters) == 0 {
 		payload.Characters = payload.Characters2
 	}
-	if payload.StyleNotes == "" {
-		payload.StyleNotes = payload.StyleNotes2
-	}
-	if payload.PlotEvents == "" {
-		payload.PlotEvents = payload.PlotEvents2
-	}
+	payload.StyleNotes = cmp.Or(payload.StyleNotes, payload.StyleNotes2)
+	payload.PlotEvents = cmp.Or(payload.PlotEvents, payload.PlotEvents2)
 	if isNoAdditions(string(payload.StyleNotes)) {
 		payload.StyleNotes = ""
 	}
@@ -524,6 +544,19 @@ func parseWorldRefresh(raw string) (models.WorldRefreshPayload, error) {
 		payload.PlotEvents = ""
 	}
 	return payload, nil
+}
+
+func validateWorldRefreshObject(object string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(object), &fields); err != nil {
+		return err
+	}
+	for _, key := range []string{"characters", "characters_list", "style_notes", "styleNotes", "plot_events", "plotEvents"} {
+		if _, ok := fields[key]; ok {
+			return nil
+		}
+	}
+	return errors.New("响应里没有 characters / style_notes / plot_events")
 }
 
 func isNoAdditions(text string) bool {
