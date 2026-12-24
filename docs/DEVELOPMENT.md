@@ -2,9 +2,9 @@
 
 ## Toolchain
 
-- Go 1.27.3 and MyGo `v1.0.0-beta.14` (`github.com/egoist/mygo`, retained UI)
+- Go 1.27.3 and MyGo `v1.0.0-beta.15` (`github.com/egoist/mygo`, retained UI)
   via `go.mod` (no Node, no frontend build, no cgo for release builds).
-- Task, `mygo` CLI (`v1.0.0-beta.14`), `golangci-lint` 2.x, `gofumpt`,
+- Task, `mygo` CLI (`v1.0.0-beta.15`), `golangci-lint` 2.x, `gofumpt`,
   PowerShell 7 (`pwsh`), and `lefthook`. The session Stop hook runs
   `task quick`; commits run `task check`.
 
