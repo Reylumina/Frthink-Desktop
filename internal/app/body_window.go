@@ -237,8 +237,6 @@ func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targe
 // applyBodyExpansion widens the loaded window and resolves a queued chapter
 // destination or restores the current paragraph anchor.
 func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
-	anchor, hasAnchor := s.manuscript.restorePoint()
-
 	s.BodyWindow.StartPage = expansion.startPage
 	s.BodyWindow.StartUTF16 = expansion.startUTF16
 	s.BodyWindow.PrefixCharacterCount = expansion.prefixChars
@@ -251,11 +249,7 @@ func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
 	s.bodyDirty = true
 	s.bodyExpandError = ""
 
-	s.Body.Load(expansion.text)
-	if !s.resolveManuscriptLocation() && hasAnchor {
-		target := anchor.offset + expansion.prefixRunes
-		s.revealManuscript(manuscriptPoint{offset: min(target, s.Body.Len()), align: anchor.align})
-	}
+	s.applyManuscriptExpansion(expansion.text, expansion.prefixRunes)
 	s.Sync(a)
 }
 

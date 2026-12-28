@@ -40,6 +40,12 @@ func (p manuscriptPosition) restorePoint() (manuscriptPoint, bool) {
 	return manuscriptPoint{}, false
 }
 
+func (p manuscriptPosition) shifted(delta int) (manuscriptPoint, bool) {
+	point, ok := p.restorePoint()
+	point.offset += delta
+	return point, ok
+}
+
 func (p *manuscriptPosition) settle(point manuscriptPoint, visible manuscriptRange) {
 	p.target = nil
 	p.anchor = &point
@@ -156,13 +162,23 @@ func (s *Session) revealManuscriptLocation(location int) bool {
 	return true
 }
 
-func (s *Session) resolveManuscriptLocation() bool {
+func (s *Session) applyPendingLocation() bool {
 	pending := s.manuscript.pendingLocation
 	if pending == nil {
 		return false
 	}
 	s.manuscript.pendingLocation = nil
 	return s.revealManuscriptLocation(*pending)
+}
+
+func (s *Session) applyManuscriptExpansion(text string, prefixRunes int) {
+	s.Body.Load(text)
+	if s.applyPendingLocation() {
+		return
+	}
+	if point, ok := s.manuscript.shifted(prefixRunes); ok {
+		s.revealManuscript(point)
+	}
 }
 
 func (s *Session) navigateManuscriptToLocation(a *App, location int) {
