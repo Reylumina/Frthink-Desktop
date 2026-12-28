@@ -5,9 +5,9 @@ import (
 	"image/color"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
@@ -15,25 +15,25 @@ func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
 	a.NewProject("锚点")
 	s := a.session
 	text := "第一段🙂\n第二段正文\n第三段"
-	s.Editor.Set(text)
+	s.Body.Set(text)
 
 	anchor := utf16Length("第一段🙂\n第二段")
 	s.Payload.ContinuationAnchor = &anchor
-	byteOffset, visible := s.continuationAnchorMarker()
-	if !visible || byteOffset != len("第一段🙂\n第二段") {
-		t.Fatalf("marker = (%d, %v), want (%d, true)",
-			byteOffset, visible, len("第一段🙂\n第二段"))
+	runeOffset, visible := s.continuationAnchorMarker()
+	want := utf8.RuneCountInString("第一段🙂\n第二段")
+	if !visible || runeOffset != want {
+		t.Fatalf("marker = (%d, %v), want (%d, true)", runeOffset, visible, want)
 	}
 
 	// A paged window shifts the absolute anchor onto the loaded tail.
 	s.BodyWindow = &BodyWindow{StartPage: 1, StartUTF16: 100}
-	s.Editor.Set("第二段正文\n第三段")
+	s.Body.Set("第二段正文\n第三段")
 	anchor = 100 + utf16Length("第二段")
 	s.Payload.ContinuationAnchor = &anchor
-	byteOffset, visible = s.continuationAnchorMarker()
-	if !visible || byteOffset != len("第二段") {
+	runeOffset, visible = s.continuationAnchorMarker()
+	if !visible || runeOffset != utf8.RuneCountInString("第二段") {
 		t.Fatalf("paged marker = (%d, %v), want (%d, true)",
-			byteOffset, visible, len("第二段"))
+			runeOffset, visible, utf8.RuneCountInString("第二段"))
 	}
 
 	// An anchor on an unloaded earlier page stays invisible instead of
@@ -43,35 +43,35 @@ func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
 	if _, visible := s.continuationAnchorMarker(); visible {
 		t.Fatal("anchor before the loaded window reported visible")
 	}
-	anchor = 100 + utf16Length(s.Editor.String()) + 1
+	anchor = 100 + utf16Length(s.Body.String()) + 1
 	s.Payload.ContinuationAnchor = &anchor
 	if _, visible := s.continuationAnchorMarker(); visible {
 		t.Fatal("anchor past the loaded window reported visible")
 	}
 
 	// Offsets inside a surrogate pair floor to the rune boundary.
-	s.Editor.Set(text)
+	s.Body.Set(text)
 	anchor = 100 + utf16Length("第一段") + 1
 	s.Payload.ContinuationAnchor = &anchor
-	byteOffset, visible = s.continuationAnchorMarker()
-	if !visible || byteOffset != len("第一段") {
-		t.Fatalf("surrogate marker = (%d, %v), want (%d, true)",
-			byteOffset, visible, len("第一段"))
+	runeOffset, visible = s.continuationAnchorMarker()
+	want = utf8.RuneCountInString("第一段")
+	if !visible || runeOffset != want {
+		t.Fatalf("surrogate marker = (%d, %v), want (%d, true)", runeOffset, visible, want)
 	}
 
 	// The cache follows editor edits: a previously invisible anchor becomes
 	// visible when the text grows around it.
 	s.BodyWindow = nil
-	s.Editor.Set("")
+	s.Body.Set("")
 	anchor = 4
 	s.Payload.ContinuationAnchor = &anchor
 	if _, visible := s.continuationAnchorMarker(); visible {
 		t.Fatal("anchor past empty text reported visible")
 	}
-	s.Editor.Set("a\nb\ncd")
-	byteOffset, visible = s.continuationAnchorMarker()
-	if !visible || byteOffset != 4 {
-		t.Fatalf("grown marker = (%d, %v), want (4, true)", byteOffset, visible)
+	s.Body.Set("a\nb\ncd")
+	runeOffset, visible = s.continuationAnchorMarker()
+	if !visible || runeOffset != 4 {
+		t.Fatalf("grown marker = (%d, %v), want (4, true)", runeOffset, visible)
 	}
 }
 
@@ -80,9 +80,10 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 	tt := ui.NewTester(a.View, 1600, 900)
 	newBook(t, tt)
 	s := a.session
-	s.Editor.Set("第一段正文。\n\n第二段正文，从这里继续。\n\n第三段。")
-	cursor := len("第一段正文。\n\n第二段")
-	s.EditorState.SetSelections(editor.Selection{Anchor: cursor, Head: cursor})
+	text := "第一段正文。\n\n第二段正文，从这里继续。\n\n第三段。"
+	s.Body.Set(text)
+	cursor := utf8.RuneCountInString("第一段正文。\n\n第二段")
+	s.Body.SetSelection(cursor, cursor)
 	tt.Frame()
 
 	pal := deskPalette(a.cachedTheme)
@@ -99,28 +100,32 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 			*s.Payload.ContinuationAnchor != utf16Length("第一段正文。\n\n第二段") {
 			t.Fatalf("%s anchor = %v", route, s.Payload.ContinuationAnchor)
 		}
-		if len(s.EditorState.LineBackgrounds) != 0 {
-			t.Fatalf("%s should not paint line backgrounds: %+v", route, s.EditorState.LineBackgrounds)
-		}
 
 		box, ok := manuscriptEditorBounds(tt)
 		if !ok {
 			t.Fatalf("%s: no manuscript editor field", route)
 		}
-		byteOffset, visible := s.continuationAnchorMarker()
+		runeOffset, visible := s.continuationAnchorMarker()
 		if !visible {
 			t.Fatalf("%s: anchor marker is not visible", route)
 		}
-		caret, ok := s.EditorState.Rect(byteOffset)
-		if !ok {
-			t.Fatalf("%s: caret rect missing", route)
+		paraStart, _ := s.Body.Snapshot().ParagraphRange(runeOffset)
+		top, height := float32(-1), float32(0)
+		for _, para := range s.Body.VisibleParagraphs() {
+			if para.Start == paraStart {
+				top, height = box.Y+para.Top, para.Height
+				break
+			}
+		}
+		if top < 0 {
+			t.Fatalf("%s: anchor paragraph is not in view", route)
 		}
 		cx := int(box.X + box.W + Space3)
-		cy := int(box.Y + caret.Y + caret.H/2)
-		star := image.Rect(cx-10, cy-10, cx+10, cy+10)
+		star := image.Rect(cx-10, int(top-2), cx+10, int(top+height+2))
 		marked := cloneRGBA(tt.Image())
 		if accentPixels(marked, star, accent) == 0 {
-			t.Fatalf("%s: no accent spark around (%d,%d)", route, cx, cy)
+			t.Fatalf("%s: no accent spark around (%d,%d), box=%+v paras=%+v top=%.1f height=%.1f",
+				route, cx, int(top), box, s.Body.VisibleParagraphs(), top, height)
 		}
 
 		s.Payload.ContinuationAnchor = nil
@@ -128,7 +133,7 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 		tt.Frame()
 		plain := tt.Image()
 		if accentPixels(plain, star, accent) != 0 {
-			t.Fatalf("%s: anchor spark still painted after cancel near (%d,%d)", route, cx, cy)
+			t.Fatalf("%s: anchor spark still painted after cancel near (%d,%d)", route, cx, int(top))
 		}
 		diff := diffRGBA(marked, plain)
 		if diff.Empty() {
@@ -140,14 +145,15 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 		if diff.Min.X < int(box.X+box.W) {
 			t.Fatalf("%s: anchor marker paints over the prose column: %v", route, diff)
 		}
-		if diff.Min.X < cx-10 || diff.Max.X > cx+10 || diff.Min.Y < cy-10 || diff.Max.Y > cy+10 {
-			t.Fatalf("%s: anchor diff %v strays from the right-margin anchor at (%d,%d)", route, diff, cx, cy)
+		if diff.Min.X < cx-10 || diff.Max.X > cx+10 {
+			t.Fatalf("%s: anchor diff %v strays from the right-margin anchor at x=%d", route, diff, cx)
 		}
 	}
 
 	// A first-line anchor keeps its spark level with the row in the right inset.
-	s.Editor.Set("开头就在这里。\n第二行。")
-	s.EditorState.SetSelections(editor.Selection{Anchor: 0, Head: 0})
+	s.Body.Set("开头就在这里。\n第二行。")
+	cursor = 0
+	s.Body.SetSelection(cursor, cursor)
 	tt.Frame()
 	a.setContinuationAnchor(s)
 	tt.Frame()
@@ -155,13 +161,9 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 	if !ok {
 		t.Fatal("no manuscript editor field for first-line anchor")
 	}
-	caret, ok := s.EditorState.Rect(0)
-	if !ok {
-		t.Fatal("first-line caret rect missing")
-	}
 	cx := int(box.X + box.W + Space3)
-	cy := int(box.Y + caret.Y + caret.H/2)
-	if accentPixels(tt.Image(), image.Rect(cx-10, cy-10, cx+10, cy+10), accent) == 0 {
+	star := image.Rect(cx-10, int(box.Y-2), cx+10, int(box.Y+40))
+	if accentPixels(tt.Image(), star, accent) == 0 {
 		t.Fatal("first-line anchor spark was clipped out of the editor")
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
@@ -15,46 +15,45 @@ import (
 
 // saveSnapshot is one save's input, captured on the UI thread. Everything after
 // the capture is a pure write over the store, so it can run anywhere without
-// racing the frame state or the editor buffers.
+// racing the frame state or the live documents.
 type saveSnapshot struct {
 	Project   models.Project
 	ProjectID string
 	Payload   models.ProjectPayload
-	Editor    editor.Snapshot
+	Body      richtext.Text
 	Window    *BodyWindow
 
-	Source        editor.Snapshot
+	Source        richtext.Text
 	hasSource     bool
 	bodyDirty     bool
-	editorVersion uint64
+	bodyVersion   uint64
 	sourceVersion uint64
 }
 
 // takeSnapshot captures one save's inputs on the UI thread. Background saves
 // pass clone=true so the payload can be mutated and encoded without racing the
 // frame; a synchronous save on the UI thread uses clone=false and only copies
-// the struct and the O(1) editor snapshots.
+// the struct and the O(1) document snapshots.
 func (s *Session) takeSnapshot(clone bool) saveSnapshot {
 	s.flushStreamBuffers()
 	payload := s.Payload
 	if clone {
 		payload = cloneProjectPayload(s.Payload)
 	}
-	editorSnapshot := s.Editor.Snapshot()
-	editorVersion := editorSnapshot.Version()
+	bodySnapshot := s.Body.Snapshot()
+	bodyVersion := s.Body.Version()
 	snap := saveSnapshot{
-		Project:       s.Project,
-		ProjectID:     s.Project.ID,
-		Payload:       payload,
-		Editor:        editorSnapshot,
-		editorVersion: editorVersion,
-		bodyDirty:     s.bodyDirty || editorVersion != s.savedEditorVersion,
+		Project:     s.Project,
+		ProjectID:   s.Project.ID,
+		Payload:     payload,
+		Body:        bodySnapshot,
+		bodyVersion: bodyVersion,
+		bodyDirty:   s.bodyDirty || !bodySnapshot.Same(s.Body.saved),
 	}
-	if s.SourceEditor != nil && s.SourceEditor.Modified() && !s.SourceLoadFailed {
-		sourceSnapshot := s.SourceEditor.Snapshot()
-		snap.Source = sourceSnapshot
+	if s.Source != nil && s.Source.Modified() && !s.SourceLoadFailed {
+		snap.Source = s.Source.Snapshot()
 		snap.hasSource = true
-		snap.sourceVersion = sourceSnapshot.Version()
+		snap.sourceVersion = s.Source.Version()
 	}
 	if s.BodyWindow != nil {
 		window := *s.BodyWindow
@@ -259,7 +258,7 @@ type saveResult struct {
 	// metadata-only save leaves the body files untouched.
 	bodySaved     bool
 	wroteSource   bool
-	editorVersion uint64
+	bodyVersion   uint64
 	sourceVersion uint64
 
 	sourceErr  error
@@ -272,7 +271,7 @@ type saveResult struct {
 // session or app state, which is what lets an autosave run off the UI thread.
 func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 	saved := saveResult{
-		editorVersion: snap.editorVersion,
+		bodyVersion:   snap.bodyVersion,
 		sourceVersion: snap.sourceVersion,
 	}
 
@@ -288,7 +287,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 	case snap.Window != nil:
 		window := snap.Window
 		if snap.bodyDirty {
-			text := snap.Editor.String()
+			text := snap.Body.String()
 			meta, err := st.SaveBodyWindow(
 				snap.ProjectID, text, window.StartPage, window.StartUTF16,
 				window.PrefixCharacterCount, models.ScanChapters(text),
@@ -328,7 +327,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 			return saved
 		}
 	case snap.bodyDirty:
-		text := snap.Editor.String()
+		text := snap.Body.String()
 		meta, err := st.SaveBodyWindow(snap.ProjectID, text, 0, 0, 0, models.ScanChapters(text))
 		if err != nil {
 			saved.bodyErr = err
@@ -405,8 +404,8 @@ func (s *Session) applySave(a *App, result saveResult) {
 	if result.touchErr != nil {
 		a.Error("更新书项目信息失败：" + result.touchErr.Error())
 	}
-	if result.wroteSource && s.SourceEditor != nil && s.SourceEditor.Version() == result.sourceVersion {
-		s.SourceEditor.MarkSaved()
+	if result.wroteSource && s.Source != nil && s.Source.Version() == result.sourceVersion {
+		s.Source.MarkSaved()
 	}
 	if result.bodyErr != nil || result.payloadErr != nil {
 		a.invalidateSidebar()
@@ -415,7 +414,7 @@ func (s *Session) applySave(a *App, result saveResult) {
 	}
 	s.BodyError = ""
 	s.BodyWriteError = ""
-	s.applyEditorSave(result)
+	s.commitBodySave(result)
 	s.lastSaved = time.Now()
 	if result.touched {
 		s.Project.Revision = result.project.Revision
@@ -434,8 +433,8 @@ func (s *Session) applySave(a *App, result saveResult) {
 	a.Invalidate()
 }
 
-func (s *Session) applyEditorSave(result saveResult) {
-	if s.Editor.Version() != result.editorVersion {
+func (s *Session) commitBodySave(result saveResult) {
+	if s.Body.Version() != result.bodyVersion {
 		return
 	}
 	if result.bodySaved {
@@ -445,8 +444,7 @@ func (s *Session) applyEditorSave(result saveResult) {
 }
 
 func (s *Session) applySavedBody(result saveResult) {
-	s.Editor.MarkSaved()
-	s.savedEditorVersion = result.editorVersion
+	s.Body.MarkSaved()
 	s.bodyDirty = false
 	s.Payload.Chapters = result.chapters
 	if !result.paged {

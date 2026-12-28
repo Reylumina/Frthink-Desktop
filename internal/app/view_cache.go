@@ -48,7 +48,7 @@ type chatModelMatchKey struct {
 	optionsLast  string
 }
 
-type editorThemeKey struct {
+type richtextThemeKey struct {
 	dark bool
 	name string
 }

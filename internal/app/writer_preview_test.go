@@ -13,7 +13,7 @@ func TestWidePreviewBesideChat(t *testing.T) {
 	a := newTestApp(t)
 	wide := ui.NewTester(a.View, 1600, 900)
 	newBook(t, wide)
-	a.session.Editor.Set("三阳交泰产群生，仙石胞含日月精。\n\n借卵化猴完大道，假他名姓配丹成。")
+	a.session.Body.Set("三阳交泰产群生，仙石胞含日月精。\n\n借卵化猴完大道，假他名姓配丹成。")
 	wide.Frame()
 
 	if !wide.HasText("收起") {
@@ -36,7 +36,7 @@ func TestWidePreviewHeaderStaysInTopBar(t *testing.T) {
 	a := newTestApp(t)
 	wide := ui.NewTester(a.View, 1600, 900)
 	newBook(t, wide)
-	a.session.Editor.Set("正文内容")
+	a.session.Body.Set("正文内容")
 	wide.Frame()
 
 	collapse := accessWithRoleAndName(wide, ui.RoleButton, "收起")

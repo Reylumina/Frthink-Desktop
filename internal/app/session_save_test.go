@@ -25,7 +25,7 @@ func TestSaveAsyncWritesInTheBackground(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.Editor.Set("第一章 灯\n\n雨落在铁皮屋顶上。")
+	s.Body.Set("第一章 灯\n\n雨落在铁皮屋顶上。")
 	s.Sync(a)
 
 	s.SaveAsync(a)
@@ -49,7 +49,7 @@ func TestSaveAsyncCoalescesOneWriteAtATime(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.Editor.Set("第一章 灯")
+	s.Body.Set("第一章 灯")
 	s.Sync(a)
 
 	// Pretend a write is already running: the next request must be remembered,
@@ -68,7 +68,7 @@ func TestSaveNowStillWritesSynchronously(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.Editor.Set("第二章 门\n\n门外有人停下。")
+	s.Body.Set("第二章 门\n\n门外有人停下。")
 	s.SaveNow(a)
 
 	payload, err := a.store.LoadPayload(s.Project.ID)
@@ -78,7 +78,7 @@ func TestSaveNowStillWritesSynchronously(t *testing.T) {
 	if payload.Manuscript != "第二章 门\n\n门外有人停下。" {
 		t.Fatalf("payload manuscript = %q", payload.Manuscript)
 	}
-	if s.Editor.Modified() {
+	if s.Body.Modified() {
 		t.Fatal("the buffer still counts as modified after a synchronous save")
 	}
 }
@@ -87,8 +87,8 @@ func TestSaveAsyncWritesTheDirtySource(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.Editor.Set("第一章 灯")
-	s.SourceEditor.Set("原文开头")
+	s.Body.Set("第一章 灯")
+	s.Source.Set("原文开头")
 
 	s.SaveAsync(a)
 	waitFor(t, "the source to land", func() bool {
@@ -97,7 +97,7 @@ func TestSaveAsyncWritesTheDirtySource(t *testing.T) {
 	})
 	waitFor(t, "the modified flag to clear", func() bool {
 		a.Update(func() {})
-		return !s.SourceEditor.Modified()
+		return !s.Source.Modified()
 	})
 }
 
@@ -106,7 +106,7 @@ func TestSaveAsyncSkipsTheWriteWhenTheBodyFailed(t *testing.T) {
 	a.NewProject("雨夜手记")
 	s := a.session
 	s.BodyError = "正文页损坏"
-	s.Editor.Set("不该写进去的正文")
+	s.Body.Set("不该写进去的正文")
 	s.SaveAsync(a)
 
 	if s.saving {
@@ -129,7 +129,7 @@ func TestEditingTheSourceSchedulesTheOneAutosave(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.SourceEditor.Set("原文改动")
+	s.Source.Set("原文改动")
 	s.Sync(a)
 	if s.saveTimer == nil {
 		t.Fatal("a source edit did not schedule the autosave")

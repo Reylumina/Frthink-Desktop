@@ -53,7 +53,7 @@ func BenchmarkRequestMessages(b *testing.B) {
 	a.NewProject("大书")
 	s := a.session
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见门外有人停下。\n", 16000)
-	s.Editor.Set(body)
+	s.Body.Set(body)
 	for i := range 60 {
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleUser, fmt.Sprintf("第 %d 个问题，接着写。", i)))
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleAssistant, strings.Repeat("回答内容。", 40)))
@@ -78,7 +78,7 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 	a := New(st)
 	a.NewProject("大书")
 	s := a.session
-	s.Editor.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见门外有人停下。\n", 16000))
+	s.Body.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见门外有人停下。\n", 16000))
 	for i := range 60 {
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleUser, fmt.Sprintf("第 %d 个问题，接着写。", i)))
 		s.Payload.Messages = append(s.Payload.Messages, models.NewChatMessage(models.RoleAssistant, strings.Repeat("回答内容。", 40)))

@@ -48,8 +48,8 @@ func TestLongAuthorTextStaysInsideItsRow(t *testing.T) {
 
 	// The reader sidebar lists chapter headings on one line each, so a long heading has to
 	// occupy the same row height as a short one instead of wrapping into a paragraph.
-	s.Editor.Set("第一章 雨夜\n正文一段。\n第二章 " + strings.Repeat("雨夜某城", 8) + "\n又一段。\n")
-	s.Payload.Chapters = models.ScanChapters(s.Editor.String())
+	s.Body.Set("第一章 雨夜\n正文一段。\n第二章 " + strings.Repeat("雨夜某城", 8) + "\n又一段。\n")
+	s.Payload.Chapters = models.ScanChapters(s.Body.String())
 	a.router.Replace("/read/" + s.Project.ID)
 	tt.Frame()
 	if len(s.Payload.Chapters) != 2 {

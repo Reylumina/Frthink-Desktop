@@ -117,8 +117,8 @@ func TestWriterRailUsesChapters(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	newBook(t, tt)
 	a.session.Project.Title = "夜航西飞"
-	a.session.Editor.Set("第一章 雨夜\n\n灯亮着。")
-	a.session.Payload.Chapters = models.ScanChapters(a.session.Editor.String())
+	a.session.Body.Set("第一章 雨夜\n\n灯亮着。")
+	a.session.Payload.Chapters = models.ScanChapters(a.session.Body.String())
 	tt.Frame()
 
 	if got := accessWithRoleAndName(tt, ui.RoleButton, "夜航西飞"); len(got) != 0 {

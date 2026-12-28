@@ -14,7 +14,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
@@ -246,14 +245,14 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 }
 
 func mergeSessionBodyConflict(s *Session, remoteText, marker string) {
-	if strings.TrimSpace(s.Editor.String()) == "" && s.BodyWindow == nil {
-		s.Editor.Edit(editor.Edit{Start: 0, End: s.Editor.Len(), Text: remoteText})
+	if strings.TrimSpace(s.Body.String()) == "" && s.BodyWindow == nil {
+		s.Body.ReplaceRange("合并远端冲突", 0, s.Body.Len(), remoteText, true)
 	} else {
-		end := s.Editor.Len()
-		s.Editor.Edit(editor.Edit{Start: end, End: end, Text: marker})
+		end := s.Body.Len()
+		s.Body.Insert("合并远端冲突", end, marker)
 	}
 	if s.BodyWindow == nil {
-		s.Payload.Manuscript = s.Editor.String()
+		s.Payload.Manuscript = s.Body.String()
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
@@ -34,8 +33,8 @@ type rewriteState struct {
 	rewriteSelected    string
 	rewriteBefore      string
 	rewriteAfter       string
-	rewriteStartByte   int
-	rewriteEndByte     int
+	rewriteStart       int
+	rewriteEnd         int
 	rewriteVersion     uint64
 	rewriteVersionSet  bool
 	rewriteError       string
@@ -52,8 +51,8 @@ func (s *rewriteState) reset(a *App) {
 	s.rewriteSelected = ""
 	s.rewriteBefore = ""
 	s.rewriteAfter = ""
-	s.rewriteStartByte = 0
-	s.rewriteEndByte = 0
+	s.rewriteStart = 0
+	s.rewriteEnd = 0
 	s.rewriteVersion = 0
 	s.rewriteVersionSet = false
 	s.rewriteError = ""
@@ -72,70 +71,29 @@ func (a *App) invalidateRewrite() {
 	writeSignal(a, sig, sig.Peek()+1)
 }
 
-func headRunes(text string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(text) <= limit {
-		return text
-	}
-	count := 0
-	for offset := range text {
-		if count == limit {
-			return text[:offset]
-		}
-		count++
-	}
-	return text
-}
-
 func (a *App) beginRewrite(s *Session) {
 	a.stopRewrite()
-	sel := s.EditorState.Selection()
-	start, end := sel.Anchor, sel.Head
+	start, end := s.Body.Selection()
 	if start > end {
 		start, end = end, start
 	}
-	body := s.Editor.String()
-	version := s.Editor.Version()
-	start = utf8Boundary(body, start)
-	end = utf8Boundary(body, end)
 	if start >= end {
 		a.Toast("先在正文中选中要改写的片段")
 		return
 	}
-	a.rewriteStartByte = start
-	a.rewriteEndByte = end
-	a.rewriteSelected = body[start:end]
-	a.rewriteBefore = tailRunes(body[:start], rewriteBefore)
-	a.rewriteAfter = headRunes(body[end:], rewriteAfter)
+	text := s.Body.Snapshot()
+	version := s.Body.Version()
+	a.rewriteStart = start
+	a.rewriteEnd = end
+	a.rewriteSelected = text.Slice(start, end).String()
+	a.rewriteBefore = text.Slice(max(0, start-rewriteBefore), start).String()
+	a.rewriteAfter = text.Slice(end, min(end+rewriteAfter, text.Len())).String()
 	a.rewriteInstruction = ""
 	a.rewriteResult = ""
 	a.rewriteError = ""
 	writeSignal(a, a.rewriteOpen, true)
 	a.rewriteVersion = version
 	a.rewriteVersionSet = true
-}
-
-func tailRunes(text string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(text) <= limit {
-		return text
-	}
-	end := len(text)
-	for range limit {
-		if end == 0 {
-			return text
-		}
-		_, size := utf8.DecodeLastRuneInString(text[:end])
-		if size == 0 {
-			return text
-		}
-		end -= size
-	}
-	return text[end:]
 }
 
 func (a *App) rewriteMessages(s *Session) []models.LLMMessage {
@@ -336,23 +294,21 @@ func (a *App) applyRewrite(s *Session) {
 		a.invalidateRewrite()
 		return
 	}
-	body := s.Editor.String()
-	if !a.rewriteVersionSet || a.rewriteVersion != s.Editor.Version() {
+	if !a.rewriteVersionSet || a.rewriteVersion != s.Body.Version() {
 		a.rewriteVersionSet = false
 		a.rewriteError = "正文已修改，选区已失效，请重新选择后再改写"
 		a.invalidateRewrite()
 		return
 	}
-	start, end := a.rewriteStartByte, a.rewriteEndByte
-	if start < 0 || end > len(body) || start >= end ||
-		!utf8.ValidString(body[start:end]) || body[start:end] != a.rewriteSelected {
+	start, end := a.rewriteStart, a.rewriteEnd
+	text := s.Body.Snapshot()
+	if start < 0 || end > text.Len() || start >= end ||
+		text.Slice(start, end).String() != a.rewriteSelected {
 		a.rewriteError = "选区已变化，请重新选择后再改写"
 		a.invalidateRewrite()
 		return
 	}
-	s.Editor.Edit(editorEdit(start, end, result))
-	after := start + len(result)
-	s.EditorState.SetSelections(editorSelection(after))
+	s.Body.ReplaceRange("改写", start, end, result, true)
 	s.scheduleSave(a)
 	writeSignal(a, a.rewriteOpen, false)
 	a.rewriteResult = ""
@@ -481,12 +437,4 @@ func (a *App) rewritePanel(s *Session, panel ui.Element) {
 			})
 		})
 	})
-}
-
-func editorEdit(start, end int, text string) editor.Edit {
-	return editor.Edit{Start: start, End: end, Text: text}
-}
-
-func editorSelection(at int) editor.Selection {
-	return editor.Selection{Anchor: at, Head: at}
 }

@@ -220,8 +220,8 @@ func (a *App) banner() {
 }
 
 func currentChapterIndex(s *Session) int {
-	offsets := s.chapterByteOffsets()
-	cursor := s.EditorState.Cursor()
+	offsets := s.chapterRuneOffsets()
+	cursor := s.Body.Cursor()
 	index := -1
 	for i, offset := range offsets {
 		if offset < 0 {

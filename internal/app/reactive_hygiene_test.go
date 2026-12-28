@@ -210,7 +210,7 @@ func TestViewScreensAreReactivelyClean(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("反应式书稿")
 	s := a.session
-	s.Editor.Set("第一章 夜航\n\n雨落在铁皮屋顶上。")
+	s.Body.Set("第一章 夜航\n\n雨落在铁皮屋顶上。")
 	s.Sync(a)
 	a.SaveAll()
 	a.router.Replace("/library")
@@ -265,7 +265,7 @@ func TestViewScreensAreReactivelyClean(t *testing.T) {
 func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("隔离测试")
-	a.session.Editor.Set("第一章\n\n正文。")
+	a.session.Body.Set("第一章\n\n正文。")
 	a.session.Sync(a)
 	a.SaveAll()
 	a.router.Replace("/settings")

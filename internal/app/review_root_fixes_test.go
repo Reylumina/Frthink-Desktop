@@ -21,7 +21,7 @@ func TestLoadEarlierPageClearsUndoHistory(t *testing.T) {
 	tt.Frame()
 	s := a.session
 	text := strings.Repeat("甲", store.BodyPageSize*2) + "尾部"
-	s.Editor.Set(text)
+	s.Body.Set(text)
 	s.SaveNow(a)
 	project := s.Project
 	a.CloseProject()
@@ -34,10 +34,10 @@ func TestLoadEarlierPageClearsUndoHistory(t *testing.T) {
 	if s.BodyWindow.StartPage != 0 {
 		t.Fatalf("start page = %d, want 0", s.BodyWindow.StartPage)
 	}
-	if s.Editor.CanUndo() {
+	if s.Body.CanUndo() {
 		t.Fatal("loading an earlier page left the undo stack populated")
 	}
-	if s.Editor.Undo() {
+	if s.Body.Undo() {
 		t.Fatal("undo shrank the editor after loading an earlier page")
 	}
 	full, err := s.FullManuscript(a)
@@ -52,7 +52,7 @@ func TestLoadEarlierPageRejectsTruncatedPage(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	s := a.session
-	s.Editor.Set(strings.Repeat("甲", store.BodyPageSize*3))
+	s.Body.Set(strings.Repeat("甲", store.BodyPageSize*3))
 	s.SaveNow(a)
 	project := s.Project
 	a.CloseProject()
@@ -92,7 +92,7 @@ func TestImportTranslationSourceClearsLoadFailure(t *testing.T) {
 	for len(s.TranslationPlan) == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	for s.SourceEditor.Modified() && time.Now().Before(deadline) {
+	for s.Source.Modified() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if s.SourceLoadFailed {
@@ -101,7 +101,7 @@ func TestImportTranslationSourceClearsLoadFailure(t *testing.T) {
 	if len(s.TranslationPlan) == 0 {
 		t.Fatal("translation plan was not rebuilt")
 	}
-	if s.SourceEditor.Modified() {
+	if s.Source.Modified() {
 		t.Fatal("imported source was not saved")
 	}
 	saved, err := a.store.LoadSource(s.Project.ID)

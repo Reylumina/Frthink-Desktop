@@ -7,11 +7,12 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/plaintext"
 )
 
 // Props describes everything the translation workbench needs from its owner.
@@ -19,7 +20,10 @@ type Props struct {
 	ProviderLabel        string
 	PageWidth            float32
 	Narrow               bool
-	Source               *editor.State
+	Source               *richtext.Document
+	SourceScroll         *ui.ScrollState
+	SourceTheme          *richtext.Theme
+	OnSourceEdited       func()
 	Plan                 []models.PlannedTranslation
 	TranslationCache     map[string]string
 	Running              bool
@@ -152,7 +156,21 @@ func sourceCard(p Props, compact bool) {
 			}),
 		).Children(func() {
 			if p.Source != nil {
-				editor.View(p.Source).Style(style.Grow(1), style.Width(style.Fill))
+				plaintext.Editor(plaintext.Options{
+					Document:    p.Source,
+					Label:       "原文",
+					Placeholder: "粘贴或导入原文，然后分段翻译…",
+					Font:        design.FontFamily,
+					FontSize:    design.TypeBodySize,
+					LineHeight:  design.TypeBodyLine,
+					Theme:       p.SourceTheme,
+					Scroll:      p.SourceScroll,
+					OnChange: func() {
+						if p.OnSourceEdited != nil {
+							p.OnSourceEdited()
+						}
+					},
+				}).Style(style.Grow(1), style.Width(style.Fill))
 			}
 		})
 	})

@@ -15,15 +15,15 @@ func TestWindowUnitsFollowTheEditorVersion(t *testing.T) {
 	a.NewProject("字数")
 	s := a.session
 
-	s.Editor.Set("雨落在铁皮屋顶上。")
+	s.Body.Set("雨落在铁皮屋顶上。")
 	if got := s.windowUTF16(); got != 9 {
 		t.Fatalf("first length = %d", got)
 	}
-	s.Editor.Set("雨停")
+	s.Body.Set("雨停")
 	if got := s.windowUTF16(); got != 2 {
 		t.Fatalf("after shrinking the text = %d, want 2", got)
 	}
-	s.Editor.Set("雨停了，风也停了。😀")
+	s.Body.Set("雨停了，风也停了。😀")
 	if got := s.windowUTF16(); got != 11 {
 		t.Fatalf("after a surrogate pair = %d, want 11", got)
 	}
@@ -46,7 +46,7 @@ func BenchmarkWindowUnits(b *testing.B) {
 	}
 	a.loadProject(project)
 	s := a.session
-	s.Editor.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 8000))
+	s.Body.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 8000))
 
 	b.Run("cached", func(b *testing.B) {
 		for b.Loop() {
@@ -57,7 +57,7 @@ func BenchmarkWindowUnits(b *testing.B) {
 	})
 	b.Run("counted", func(b *testing.B) {
 		for b.Loop() {
-			if utf16Length(s.Editor.String()) == 0 {
+			if utf16Length(s.Body.String()) == 0 {
 				b.Fatal("empty")
 			}
 		}

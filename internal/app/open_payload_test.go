@@ -51,7 +51,7 @@ func TestOpeningABookKeepsWorkingWithItsPayload(t *testing.T) {
 	if a.session == nil {
 		t.Fatalf("a book with a payload did not open: %q", a.lastError)
 	}
-	if got := a.session.Editor.String(); got != "灯亮着。" {
+	if got := a.session.Body.String(); got != "灯亮着。" {
 		t.Fatalf("body = %q", got)
 	}
 }

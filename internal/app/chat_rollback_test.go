@@ -90,7 +90,7 @@ func TestClearingTheConversationKeepsTheBook(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("清空对话")
 	s := a.session
-	s.Editor.Set("正文还在。")
+	s.Body.Set("正文还在。")
 	s.Payload.Messages = []models.ChatMessage{
 		models.NewChatMessage(models.RoleUser, "第一句"),
 		models.NewChatMessage(models.RoleAssistant, "第一段的回复"),

@@ -22,7 +22,7 @@ type pendingTranslationSave struct {
 // RebuildTranslationPlan re-segments the current source and rebuilds the
 // hash cache. It is called on open and when the user presses 分段.
 func (s *Session) RebuildTranslationPlan() {
-	source := s.SourceEditor.String()
+	source := s.Source.String()
 	s.TranslationPlan = models.TranslationPlan(source)
 	s.TranslationCache = models.TranslationCache(s.Translations, s.Project.ID)
 	s.translationIndex = make(map[string]int, len(s.Translations))
@@ -39,7 +39,7 @@ func (s *Session) RebuildTranslationPlan() {
 	s.translationCacheVersion++
 	s.translatedCache = nil
 	s.translatedCacheValid = false
-	s.TranslationVersion = s.SourceEditor.Version()
+	s.TranslationVersion = s.Source.Version()
 	s.TranslationError = ""
 	s.TranslationDone = 0
 	for _, item := range s.TranslationPlan {
@@ -272,7 +272,7 @@ func (s *Session) StartTranslation(a *App, indexes []int, force bool) {
 	s.translationStop = cancel
 	s.TranslationRunning = true
 	s.TranslationError = ""
-	sourceVersion := s.SourceEditor.Version()
+	sourceVersion := s.Source.Version()
 	owner := a.settings.OwnerID
 	a.Invalidate()
 
@@ -292,7 +292,7 @@ func (s *Session) translationGuards(a *App) bool {
 	if s.TranslationRunning {
 		return false
 	}
-	if s.TranslationVersion != s.SourceEditor.Version() {
+	if s.TranslationVersion != s.Source.Version() {
 		a.Toast("原文已修改，请先重新分段")
 		return false
 	}
@@ -406,7 +406,7 @@ func (s *Session) applyTranslatedItem(batch translationBatch, item models.Planne
 		if batch.run != s.translationRun || batch.app.session != s {
 			return
 		}
-		if s.SourceEditor.Version() != batch.sourceVersion {
+		if s.Source.Version() != batch.sourceVersion {
 			if s.translationDirty > 0 {
 				s.saveTranslations(batch.app)
 			}

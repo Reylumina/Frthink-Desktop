@@ -57,7 +57,7 @@ func TestTranslationBatchUsesProvider(t *testing.T) {
 	a.settings.OwnerID = "test-owner"
 	a.apiKeys[provider.ID] = "test-key"
 
-	a.session.SourceEditor.Set("Hello world. This sentence is long enough to stand alone in the translation plan.")
+	a.session.Source.Set("Hello world. This sentence is long enough to stand alone in the translation plan.")
 	a.session.RebuildTranslationPlan()
 	if len(a.session.TranslationPlan) == 0 {
 		t.Fatal("empty plan")
@@ -190,7 +190,7 @@ func TestWorldRefreshUsesProvider(t *testing.T) {
 	a.settings.ActiveProviderID = provider.ID
 	a.apiKeys[provider.ID] = "test-key"
 	text := "某人在某城守夜。门外有人停下。"
-	a.session.Editor.Set(text)
+	a.session.Body.Set(text)
 
 	a.startWorldRefresh(a.session)
 	waitFor(t, "world refresh to finish", func() bool {
@@ -231,7 +231,7 @@ func TestWorldRefreshCanBeCancelled(t *testing.T) {
 	a.settings.Providers = []models.ProviderSetting{provider}
 	a.settings.ActiveProviderID = provider.ID
 	a.apiKeys[provider.ID] = "test-key"
-	a.session.Editor.Set("某人在某城守夜。")
+	a.session.Body.Set("某人在某城守夜。")
 	a.router.Push("/world/" + a.session.Project.ID)
 	tt.Frame()
 
@@ -409,7 +409,7 @@ func TestArchiveImportAddsBook(t *testing.T) {
 
 func TestTranslationPageBuilds(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
-	a.session.SourceEditor.Set("第一句。第二句。这是一个足够长的句子，用来测试翻译分段列表。")
+	a.session.Source.Set("第一句。第二句。这是一个足够长的句子，用来测试翻译分段列表。")
 	a.session.RebuildTranslationPlan()
 	a.router.Push("/translate/" + a.session.Project.ID)
 	tt.Frame()
@@ -431,7 +431,7 @@ func TestTranslationPageBuilds(t *testing.T) {
 
 func TestReaderAndTranslationShareTabs(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
-	a.session.Editor.Set("序章\n正文。\n")
+	a.session.Body.Set("序章\n正文。\n")
 	a.session.SaveNow(a)
 	a.router.Push("/read/" + a.session.Project.ID)
 	tt.Frame()
@@ -446,7 +446,7 @@ func TestReaderAndTranslationShareTabs(t *testing.T) {
 
 func TestReaderPageBuilds(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
-	a.session.Editor.Set("序章\n正文。\n第一章 开始\n内容。\n")
+	a.session.Body.Set("序章\n正文。\n第一章 开始\n内容。\n")
 	a.session.SaveNow(a)
 	a.router.Push("/read/" + a.session.Project.ID)
 	tt.Frame()
@@ -467,7 +467,7 @@ func TestReaderPageBuilds(t *testing.T) {
 
 func TestReaderDisplayPopoverFontAndSwitch(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
-	a.session.Editor.Set("序章\n正文。\n")
+	a.session.Body.Set("序章\n正文。\n")
 	a.session.SaveNow(a)
 	a.router.Push("/read/" + a.session.Project.ID)
 	tt.Frame()

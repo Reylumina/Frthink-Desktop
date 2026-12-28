@@ -197,7 +197,9 @@ func (a *App) composerWell(s *Session, narrow bool) {
 	// and center it without a one-sided gutter so the input text aligns flush
 	// with the transcript prose above.
 	well := ui.Column().Style(
-		style.Width(min(a.chatMeasureFor()+Space5*2, a.writerPaperWidth()-Space4*2)),
+		style.Width(func() float32 {
+			return min(a.chatMeasureFor()+Space5*2, a.writerPaperWidth()-Space4*2)
+		}),
 		style.Radius(RadiusWindow),
 		motionSurface,
 		deskCardStyle(c),
@@ -380,7 +382,7 @@ func (a *App) userMessageBubble(message *models.ChatMessage) {
 	bodyLine := a.writerProseLineHeight()
 	gap := max(float32(Space1), float32(a.settings.ParagraphGap))
 	ui.Column().Style(
-		style.MaxWidth(a.chatBubbleWidth()),
+		style.MaxWidth(func() float32 { return a.chatBubbleWidth() }),
 		style.AlignSelf(style.End),
 		style.Background(deskColor(c, func(p palette) style.Color {
 			return p.Paper.Mix(p.Ink, 0.065)

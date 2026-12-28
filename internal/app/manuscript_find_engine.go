@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 type textMatch struct {
@@ -12,66 +11,37 @@ type textMatch struct {
 	End   int
 }
 
-type textEdit struct {
-	Start int
-	End   int
-	Text  string
-}
-
-// findTextMatches returns non-overlapping byte ranges for query in text.
+// findTextMatches returns non-overlapping rune ranges for query in text.
 func findTextMatches(text, query string, caseSensitive bool) []textMatch {
 	if text == "" || query == "" {
 		return nil
 	}
-	if !caseSensitive {
-		return findFoldedMatches(text, query)
-	}
-	if len(query) > len(text) {
+	runes := []rune(text)
+	needle := []rune(query)
+	if len(needle) > len(runes) {
 		return nil
 	}
 	matches := make([]textMatch, 0, 4)
-	for from := 0; from < len(text); {
-		at := strings.Index(text[from:], query)
-		if at < 0 {
-			return matches
-		}
-		start := from + at
-		end := start + len(query)
-		matches = append(matches, textMatch{Start: start, End: end})
-		from = end
-	}
-	return matches
-}
-
-func findFoldedMatches(text, query string) []textMatch {
-	if query == "" {
-		return nil
-	}
-	queryRunes := []rune(query)
-	first := queryRunes[0]
-	count := utf8.RuneCountInString(text)
-	runes := make([]rune, 0, count)
-	starts := make([]int, 0, count)
-	for at, r := range text {
-		starts = append(starts, at)
-		runes = append(runes, r)
-	}
-	if len(runes) < len(queryRunes) {
-		return nil
-	}
-	matches := make([]textMatch, 0, 4)
-	for i := 0; i <= len(runes)-len(queryRunes); {
-		matched := equalFold(runes[i], first)
-		for j := 1; matched && j < len(queryRunes); j++ {
-			matched = equalFold(runes[i+j], queryRunes[j])
+	for i := 0; i <= len(runes)-len(needle); {
+		matched := true
+		if caseSensitive {
+			for j := range needle {
+				if runes[i+j] != needle[j] {
+					matched = false
+					break
+				}
+			}
+		} else {
+			for j := range needle {
+				if !equalFold(runes[i+j], needle[j]) {
+					matched = false
+					break
+				}
+			}
 		}
 		if matched {
-			end := len(text)
-			if i+len(queryRunes) < len(starts) {
-				end = starts[i+len(queryRunes)]
-			}
-			matches = append(matches, textMatch{Start: starts[i], End: end})
-			i += len(queryRunes)
+			matches = append(matches, textMatch{Start: i, End: i + len(needle)})
+			i += len(needle)
 			continue
 		}
 		i++
@@ -133,9 +103,9 @@ func (m *matchCursor) currentMatch() (textMatch, bool) {
 	return m.matches[m.current], true
 }
 
-func (m *matchCursor) currentEdit(text, replacement string) (textEdit, bool) {
+func (m *matchCursor) currentEdit(totalRunes int, replacement string) (textEdit, bool) {
 	match, ok := m.currentMatch()
-	if !ok || match.Start < 0 || match.End > len(text) || match.Start > match.End {
+	if !ok || match.Start < 0 || match.End > totalRunes || match.Start > match.End {
 		return textEdit{}, false
 	}
 	return textEdit{Start: match.Start, End: match.End, Text: replacement}, true
@@ -181,14 +151,15 @@ func replaceAllText(text, query, replacement string, caseSensitive bool) (string
 	if len(matches) == 0 {
 		return text, 0
 	}
+	runes := []rune(text)
 	var out strings.Builder
 	out.Grow(len(text))
 	last := 0
 	for _, edit := range replacementEdits(matches, replacement) {
-		out.WriteString(text[last:edit.Start])
+		out.WriteString(string(runes[last:edit.Start]))
 		out.WriteString(edit.Text)
 		last = edit.End
 	}
-	out.WriteString(text[last:])
+	out.WriteString(string(runes[last:]))
 	return out.String(), len(matches)
 }

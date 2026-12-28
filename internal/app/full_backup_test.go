@@ -16,10 +16,10 @@ import (
 func TestFullBackupCarriesEveryBookAndSharedSource(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("第一本")
-	a.session.Editor.Set("第一本的正文。")
+	a.session.Body.Set("第一本的正文。")
 	a.session.SaveNow(a)
 	a.NewProject("第二本")
-	a.session.Editor.Set("第二本的正文。")
+	a.session.Body.Set("第二本的正文。")
 	a.session.SaveNow(a)
 
 	a.settings.GlobalPreset = "全量预设"

@@ -25,7 +25,7 @@ func bodyCharacterCount(s *Session) int {
 	if s.BodyWindow != nil {
 		return s.BodyWindow.TotalCharacterCount
 	}
-	return editorRuneCount(s)
+	return s.Body.Len()
 }
 
 func bodyRangeIndex(p models.ProjectPayload) int {
@@ -200,10 +200,8 @@ func (a *App) applyBodyRange(s *Session, index int) {
 }
 
 func (a *App) setContinuationAnchor(s *Session) {
-	text := s.Editor.String()
-	cursor := utf8Boundary(text, s.EditorState.Cursor())
-	offset := s.manuscriptOffset() + utf16Length(text[:cursor])
-	total := s.manuscriptOffset() + utf16Length(text)
+	offset := s.manuscriptOffset() + s.Body.UTF16Prefix(s.Body.Cursor())
+	total := s.manuscriptOffset() + s.Body.UTF16Len()
 	offset = min(offset, total)
 	s.Payload.ContinuationAnchor = &offset
 	s.scheduleSave(a)
@@ -246,7 +244,7 @@ func (a *App) applyManuscriptFile(s *Session, path string) {
 // offsets that pointed into the old text and saves.
 func (a *App) applyManuscript(s *Session, text string, chapters []models.Chapter) {
 	s.BodyWindow = nil
-	s.Editor.Set(text)
+	s.Body.Set(text)
 	s.Payload.ContinuationAnchor = nil
 	s.Payload.SceneBoundaryOffset = nil
 	s.Payload.NarrativeSyncOffset = 0
@@ -278,7 +276,7 @@ func readManuscriptFile(path string) (string, []models.Chapter, error) {
 
 // exportManuscript writes the joined body, including unchanged prefix pages,
 // as a UTF-8 plain-text file. The prefix comes from disk, so it is read on a
-// goroutine; the editor's window is captured first, on the UI thread that owns it.
+// goroutine; the manuscript window is captured first, on the UI thread that owns it.
 func (a *App) exportManuscript(s *Session) {
 	s.SaveNow(a)
 	if s.BodyError != "" || s.BodyWriteError != "" {
@@ -287,7 +285,7 @@ func (a *App) exportManuscript(s *Session) {
 	}
 	st := a.store
 	projectID := s.Project.ID
-	editorText := s.Editor.String()
+	editorText := s.Body.String()
 	startPage := 0
 	if s.BodyWindow != nil {
 		startPage = s.BodyWindow.StartPage
@@ -327,8 +325,8 @@ func (a *App) writeManuscriptExport(path, text string) {
 	}()
 }
 
-// readManuscriptText joins the pages before the editor's window with the text the
-// editor holds. It reads the store only, so an export can run it off the UI thread.
+// readManuscriptText joins the pages before the loaded window with the text the
+// document holds. It reads the store only, so an export can run it off the UI thread.
 func readManuscriptText(st *store.Store, projectID string, startPage int, editorText string) (string, error) {
 	if startPage <= 0 {
 		return editorText, nil

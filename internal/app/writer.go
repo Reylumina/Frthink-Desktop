@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/core/models"
@@ -41,13 +40,12 @@ type writerUIState struct {
 	modelSearchSig      ui.Signal[string]
 	modelMenuOpen       *ui.Signal[bool]
 	focusMode           bool
-	// previewWidth is the manuscript column beside the conversation.
-	previewWidth      *ui.Signal[float32]
-	previewHidden     bool
-	previewOpenForced bool
-	chatStatsOpen     *ui.Signal[bool]
-	chatThinkingOpen  map[string]bool
-	chatReplyOpen     map[string]bool
+	writerLayout        writerLayoutState
+	previewHidden       bool
+	previewOpenForced   bool
+	chatStatsOpen       *ui.Signal[bool]
+	chatThinkingOpen    map[string]bool
+	chatReplyOpen       map[string]bool
 	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
 	// composer until the author takes it or moves on.
 	withdrawn   *withdrawnTurns
@@ -94,13 +92,7 @@ func (a *App) writer(id string) {
 		return
 	}
 	s.Sync(a)
-	a.syncBodyTypography(s)
-	a.syncManuscriptStyles(s)
 	ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
-		if et := a.editorTheme(theme); s.EditorState.Theme != et {
-			s.EditorState.Theme = et
-			s.EditorState.Refresh()
-		}
 		a.md.Theme = a.chatMarkdownTheme(theme)
 	})
 	narrow := isNarrow() || a.pageWidth() < 900
@@ -131,13 +123,10 @@ func (a *App) writer(id string) {
 			// here both fit, and reading what came before while writing what comes
 			// next is the whole task.
 			if a.manuscriptPreviewVisible() {
-				ui.Split(a.previewWidth, func() {
-					a.chatColumn(s, narrow)
-				}, func() {
-					a.manuscriptPreview(s)
-				}).Limits(ui.SplitLimits{
-					FirstMin: 520, SecondMin: PreviewMinWidth, SecondMax: PreviewMaxWidth,
-				}).Reset(PreviewWidth).Second().Gap(0).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+				a.writerSplit(
+					func() { a.chatColumn(s, narrow) },
+					func() { a.manuscriptPreview(s) },
+				)
 				return
 			}
 			a.chatColumn(s, narrow)
@@ -148,52 +137,39 @@ func (a *App) writer(id string) {
 // chatColumn centers the transcript's measure on one edge-to-edge plane. The
 // width limit is typography, not a card: there is no outer rim, radius or shadow.
 func (a *App) chatColumn(s *Session, narrow bool) {
-	ui.Row().Style(
+	root := ui.Box().Style(
 		style.Grow(1),
-		style.MinWidth(0),
+		style.Width(style.Fill),
 		style.Height(style.Fill),
-		style.Justify(style.Center),
-	).Children(func() {
-		writerPaper().Style(
-			style.Width(func() float32 { return a.writerPaperWidth() }),
+		style.MinWidth(0),
+		style.MinHeight(0),
+	)
+	var row ui.Element
+	root.Children(func() {
+		row = ui.Row().Style(
+			style.Width(style.Fill),
 			style.Height(style.Fill),
-			style.MinHeight(0),
+			style.Justify(style.Center),
 		).Children(func() {
-			a.chatTranscript(s)
-			a.chatComposer(s, narrow)
+			writerPaper().Style(
+				style.Width(func() float32 { return a.writerPaperWidth() }),
+				style.Height(style.Fill),
+				style.MinHeight(0),
+			).Children(func() {
+				a.chatTranscript(s)
+				a.chatComposer(s, narrow)
+			})
 		})
 	})
+	root.Placer(&paneWidthLayout{width: a.writerLayout.chatPaneWidth, child: row})
 }
 
 // chatMeasureFor is the width of the centered conversation column. The flat
 // plane owns the outer bounds: the measure is what remains after its margins
-// and the anchor gutter, so dragging the inspector cannot overflow the prose.
+// and the anchor gutter, so resizing the manuscript pane cannot overflow the
+// prose.
 func (a *App) chatMeasureFor() float32 {
 	return min(max(a.writerPaperWidth()-writerPaperInset*2-writerPaperGutter, 260), chatMeasure)
-}
-
-func (a *App) writerPaneWidth() float32 {
-	width := a.pageWidth()
-	if a.manuscriptPreviewVisible() {
-		width -= a.previewWidth.Peek() + 1
-	}
-	return width
-}
-
-// syncBodyTypography applies the global body font size, line height and
-// paragraph gap to the manuscript editor without pulling reader display overrides.
-func (a *App) syncBodyTypography(s *Session) {
-	size := float32(a.settings.BodyFontSize)
-	lineHeight := float32(a.settings.ReaderLineHeight)
-	paragraphGap := float32(a.settings.ParagraphGap)
-	if s.EditorState.Font.Size == size && s.EditorState.LineHeight == lineHeight && s.styleParagraphGap == paragraphGap {
-		return
-	}
-	s.EditorState.Font.Size = size
-	s.EditorState.LineHeight = lineHeight
-	s.EditorState.Refresh()
-	s.styleParagraphGap = paragraphGap
-	s.lineStylesSet = false
 }
 
 func (a *App) writerHeader(s *Session, narrow bool) {
@@ -230,7 +206,7 @@ func (a *App) writerHeader(s *Session, narrow bool) {
 func (a *App) writerPreviewHeader(s *Session) {
 	c := ui.Current()
 	ui.Row().Style(
-		style.Width(func() float32 { return a.previewWidth.Get() }),
+		style.Width(func() float32 { return a.writerLayout.previewPaneWidth.Get() }),
 		style.NoShrink(true),
 		style.Height(style.Fill),
 		style.Padding(0, Space4, 0, Space5),
@@ -344,8 +320,8 @@ func (a *App) writerHeaderActions(s *Session) {
 	)
 	rangeAnchor.Tooltip("正文发送范围与续写锚点")
 	hasSelection := func() bool {
-		selection := s.EditorState.Selection()
-		return selection.Anchor != selection.Head
+		anchor, caret := s.Body.Selection()
+		return anchor != caret
 	}
 	ui.Watch(hasSelection, func(selected, _ bool) {
 		if !selected && a.rewriteOpen != nil && a.rewriteOpen.Peek() {
@@ -423,74 +399,30 @@ func (a *App) manuscript(s *Session, narrow bool) {
 			style.AlignSelf(style.Center),
 		).Children(func() {
 			a.manuscriptProgressBar(s, false)
-			a.manuscriptEditor(s).Style(style.Grow(1), style.Width(style.Fill))
+			a.manuscriptEditor(s)
 		})
 	})
 }
 
-// syncManuscriptStyles keeps the page from reading like a text editor: blank
-// separator lines derive their height from the paragraph gap, and chapter
-// titles take the heading scale. The buffer itself is untouched.
-func (a *App) syncManuscriptStyles(s *Session) {
-	version := s.Editor.Version()
-	if s.lineStylesSet && s.lineStyleVersion == version {
-		return
-	}
-	s.lineStyleVersion = version
-	s.lineStylesSet = true
-	text := s.Editor.String()
-	if text == "" {
-		s.EditorState.SetLineStyles(nil)
-		return
-	}
-	styles := make([]editor.LineStyle, 0, 8)
-	line := 0
-	for lineText := range strings.SplitSeq(text, "\n") {
-		switch {
-		case strings.TrimSpace(lineText) == "":
-			size := float32(a.settings.BodyFontSize)
-			if size <= 0 {
-				size = TypeBodySize
-			}
-			// A zero gap still leaves the separator line in the buffer, so the
-			// style asks for the thinnest row the editor accepts rather than a
-			// default paragraph break it would otherwise apply.
-			gap := max(float32(a.settings.ParagraphGap), 0.5)
-			// Keep empty separator lines tall enough that the caret does not
-			// collapse into a stubby bar when clicked.
-			lh := max(gap/size, 0.9)
-			styles = append(styles, editor.LineStyle{Line: line, LineHeight: lh})
-		case models.IsChapterHeading(lineText):
-			styles = append(styles, editor.LineStyle{
-				Line:       line,
-				Font:       editor.Font{Family: a.uiFontFamily(), Size: ChapterTitleSize, Weight: 600},
-				LineHeight: ChapterTitleLine,
-			})
-		}
-		line++
-	}
-	s.EditorState.SetLineStyles(styles)
-}
-
-// chapterByteOffsetsFor converts the UTF-16 chapter locations used by the
-// archive format into the byte offsets the editor selects. The conversion is
-// cached until the chapter list changes, so a large book does not scan its
-// manuscript on every frame.
-func (s *Session) chapterByteOffsetsFor(text string) []int {
+// chapterRuneOffsetsFor converts the UTF-16 chapter locations used by the
+// archive format into the rune offsets the manuscript document selects. The
+// conversion is cached until the chapter list changes, so a large book does not
+// scan its manuscript on every frame.
+func (s *Session) chapterRuneOffsetsFor(text string) []int {
 	if s.chapterCacheMatches() {
 		return s.chapterOffsets
 	}
 	chapters := s.Payload.Chapters
 	offsets := make([]int, len(chapters))
 	base := s.manuscriptOffset()
-	utf16Pos, next := 0, 0
+	utf16Pos, runePos, next := 0, 0, 0
 	for next < len(chapters) && chapters[next].Location < base {
 		offsets[next] = -1
 		next++
 	}
-	for bytePos, r := range text {
+	for _, r := range text {
 		for next < len(chapters) && chapters[next].Location-base <= utf16Pos {
-			offsets[next] = bytePos
+			offsets[next] = runePos
 			next++
 		}
 		if next == len(chapters) {
@@ -501,23 +433,24 @@ func (s *Session) chapterByteOffsetsFor(text string) []int {
 		} else {
 			utf16Pos++
 		}
+		runePos++
 	}
 	for ; next < len(chapters); next++ {
-		offsets[next] = len(text)
+		offsets[next] = runePos
 	}
 	s.chapterLocations = make([]int, len(chapters))
 	for i := range chapters {
 		s.chapterLocations[i] = chapters[i].Location
 	}
 	s.chapterBase = base
-	s.chapterVersion = s.Editor.Version()
+	s.chapterVersion = s.Body.Version()
 	s.chapterOffsets = offsets
 	return offsets
 }
 
 func (s *Session) chapterCacheMatches() bool {
 	chapters := s.Payload.Chapters
-	if s.chapterVersion != s.Editor.Version() ||
+	if s.chapterVersion != s.Body.Version() ||
 		s.chapterBase != s.manuscriptOffset() || len(s.chapterLocations) != len(chapters) {
 		return false
 	}
@@ -529,13 +462,13 @@ func (s *Session) chapterCacheMatches() bool {
 	return true
 }
 
-// chapterByteOffsets returns the cached offsets while the buffer version and
+// chapterRuneOffsets returns the cached offsets while the document version and
 // chapter list still match.
-func (s *Session) chapterByteOffsets() []int {
+func (s *Session) chapterRuneOffsets() []int {
 	if s.chapterCacheMatches() {
 		return s.chapterOffsets
 	}
-	return s.chapterByteOffsetsFor(s.Editor.String())
+	return s.chapterRuneOffsetsFor(s.Body.String())
 }
 
 func chapterAtCursor(s *Session) (models.Chapter, bool) {
@@ -602,7 +535,7 @@ func saveLabel(s *Session) string {
 	if s.BodyError != "" || s.BodyWriteError != "" {
 		return "保存已暂停"
 	}
-	if s.Editor.Modified() {
+	if s.Body.Modified() {
 		return "未保存"
 	}
 	if s.lastSaved.IsZero() {

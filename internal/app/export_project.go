@@ -32,7 +32,7 @@ func cloneProjectForExport(project models.Project) models.Project {
 
 // exportProject writes a book without opening it. The shelf can hand over a
 // copy while another book is open, which is what its card menu offers; an open
-// book goes through ExportCurrentProject so the editor's buffer is what gets
+// book goes through ExportCurrentProject so the live document is what gets
 // saved.
 func (a *App) exportProject(project models.Project) {
 	if a.session != nil && a.session.Project.ID == project.ID {

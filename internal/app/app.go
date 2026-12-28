@@ -1,6 +1,6 @@
 // Package app is the native MyGo desktop interface: the shelf, the writing
 // desk and settings. It keeps UI state in domain-owned structs and signals and
-// builds retained views with ui.Column, ui.List, ui/editor and ui/markdown.
+// builds retained views with ui.Column, ui.List, ui/richtext and ui/markdown.
 package app
 
 import (
@@ -152,7 +152,7 @@ func New(st *store.Store) *App {
 		rangeDrafts:         map[string]rangeDraft{},
 		worldGroupOpen:      ui.NewSignal(false),
 		charLibraryOpen:     ui.NewSignal(false),
-		previewWidth:        ui.NewSignal[float32](PreviewWidth),
+		writerLayout:        newWriterLayoutState(),
 	}
 	// Record the direction of navigations the Router starts itself, such as
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set

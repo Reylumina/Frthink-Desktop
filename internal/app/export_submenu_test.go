@@ -17,12 +17,12 @@ func TestTheShelfMenuExportsABookItDoesNotOpen(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("另一本")
 	closedID := a.session.Project.ID
-	a.session.Editor.Set("这一行属于没被打开的那本书。")
+	a.session.Body.Set("这一行属于没被打开的那本书。")
 	a.SaveAll()
 
 	a.NewProject("留在书架")
 	openID := a.session.Project.ID
-	a.session.Editor.Set("这是当前打开的书的正文。")
+	a.session.Body.Set("这是当前打开的书的正文。")
 	a.SaveAll()
 	a.router.Replace("/library")
 	dir := t.TempDir()

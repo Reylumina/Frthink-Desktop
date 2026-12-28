@@ -5,7 +5,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
@@ -44,7 +44,7 @@ type promptInputs struct {
 	agent               models.AgentProfile
 	history             []models.ChatMessage
 
-	editorSnapshot           editor.Snapshot
+	bodySnapshot             richtext.Text
 	window                   *BodyWindow
 	bodyPromptSendWhole      bool
 	bodyPromptTailCodePoints int
@@ -67,7 +67,7 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 	in := promptInputs{
 		projectID:                s.Project.ID,
 		assistantSupplement:      s.Payload.AssistantSupplement,
-		editorSnapshot:           s.Editor.Snapshot(),
+		bodySnapshot:             s.Body.Snapshot(),
 		bodyPromptSendWhole:      s.Payload.BodyPromptSendWhole,
 		bodyPromptTailCodePoints: s.Payload.BodyPromptTailCodePoints,
 		existingAnchorHash:       s.Payload.ContinuationAnchorPrefixHash,
@@ -231,7 +231,7 @@ func trimHistoryWithCost(messages []models.LLMMessage, budget int) ([]models.LLM
 // promptBodyFrom computes the manuscript slice sent with the request without
 // touching Session state, so it can run off the UI thread.
 func promptBodyFrom(in promptInputs) (string, prompts.BodyRange, string, bool, error) {
-	manuscript := in.editorSnapshot.String()
+	manuscript := in.bodySnapshot.String()
 	var bodyErr error
 	manuscript, bodyErr = promptManuscriptWithWindow(in, manuscript)
 	body := manuscript

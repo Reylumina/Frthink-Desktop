@@ -99,7 +99,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 	a, _ := newBookTester(t, 1280, 820)
 	s := a.session
 	text := strings.Repeat("甲", store.BodyPageSize*2) + "旧尾部"
-	s.Editor.Set(text)
+	s.Body.Set(text)
 	s.SaveNow(a)
 	project := s.Project
 	a.CloseProject()
@@ -111,17 +111,17 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 	if s.WordCount != len([]rune(text)) {
 		t.Fatalf("word count = %d", s.WordCount)
 	}
-	if len(s.Editor.String()) >= len(text) {
-		t.Fatalf("editor loaded the whole book: %d", len(s.Editor.String()))
+	if len(s.Body.String()) >= len(text) {
+		t.Fatalf("editor loaded the whole book: %d", len(s.Body.String()))
 	}
 	full, err := s.FullManuscript(a)
 	if err != nil || full != text {
 		t.Fatalf("full len=%d err=%v", len(full), err)
 	}
 	if s.BodyWindow.StartPage > 0 {
-		before := len([]rune(s.Editor.String()))
+		before := len([]rune(s.Body.String()))
 		s.LoadEarlierPage(a)
-		if s.BodyWindow.StartPage != 0 || len([]rune(s.Editor.String())) <= before {
+		if s.BodyWindow.StartPage != 0 || len([]rune(s.Body.String())) <= before {
 			t.Fatalf("earlier page was not loaded: start=%d", s.BodyWindow.StartPage)
 		}
 		if full, err := s.FullManuscript(a); err != nil || full != text {
@@ -132,7 +132,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 		t.Fatalf("export body len=%d err=%v", len(s.Payload.Manuscript), err)
 	}
 	s.Payload.Manuscript = ""
-	s.Editor.Set(s.Editor.String() + "新结尾")
+	s.Body.Set(s.Body.String() + "新结尾")
 	s.SaveNow(a)
 	a.CloseProject()
 	a.loadProject(project)
@@ -145,7 +145,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 func TestBodyWindowBlocksSaveWhenPagesCorrupt(t *testing.T) {
 	a, _ := newBookTester(t, 1280, 820)
 	s := a.session
-	s.Editor.Set(strings.Repeat("甲", store.BodyPageSize*3))
+	s.Body.Set(strings.Repeat("甲", store.BodyPageSize*3))
 	s.SaveNow(a)
 	project := s.Project
 	a.CloseProject()
@@ -404,7 +404,7 @@ func TestShelfTrashActionRoutesFromWriter(t *testing.T) {
 
 func TestBranchAndTrashLifecycle(t *testing.T) {
 	a, _ := newBookTester(t, 1280, 820)
-	a.session.Editor.Set("原书正文")
+	a.session.Body.Set("原书正文")
 	a.session.SaveNow(a)
 	original := a.session.Project
 	a.CreateBranch(original)

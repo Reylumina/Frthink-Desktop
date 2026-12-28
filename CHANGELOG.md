@@ -9,6 +9,18 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
+## [Unreleased]
+
+### Changed
+
+- **Manuscript & Translation Source on `ui/richtext`**: Replaced the `ui/editor` `Buffer`/`State` path for the manuscript and translation source with a shared `textDocument` over MyGo's virtual-paragraph `ui/richtext` document (`internal/app/text_document.go`). Editing uses rune offsets internally and converts UTF-16 only at storage, anchor, receipt and chapter boundaries. Added `internal/plaintext` as the shared plain-text editing layer that blocks rich formatting and handles plain-text clipboard and context menus, and cached the `richtext.Theme` per window theme for both editors.
+- **Live Writer Split**: `writer_split.go` now drives MyGo `ui.Split` with a persistent desired-width signal and publishes each pane's actual laid-out width; dragging the divider lays out the panes live while the editor reflows only visible paragraphs.
+- **Removed Legacy Editor Layer**: Deleted `internal/app/buffer_stats.go` and the remaining `ui/editor` theme, state and snapshot plumbing; migrated manuscript find/replace, continuation anchors, paging expansion, rewrite, autosave, archive export, PC Core and translation source to the shared document model. Updated tests and `docs/ARCHITECTURE.md` / `docs/DESIGN.md`.
+
+### Fixed
+
+- **Writer Split Drag Jank**: Dragging the manuscript pane divider no longer triggers a full-book soft-wrap rebuild; only the paragraphs in view re-layout per pointer sample, and the divider stops at the same limits and reset width.
+
 ## [0.5.59] 2026-12-24
 
 ### Added

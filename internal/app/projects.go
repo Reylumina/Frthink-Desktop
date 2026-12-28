@@ -140,7 +140,7 @@ func (a *App) CreateBranch(project models.Project) {
 // open session so unsaved edits travel with the copy.
 func (a *App) branchSourceText(project models.Project) (string, error) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		return a.session.SourceEditor.String(), nil
+		return a.session.Source.String(), nil
 	}
 	source, err := a.store.LoadSource(project.ID)
 	if err != nil {

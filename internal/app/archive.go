@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/richtext"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
@@ -35,9 +35,9 @@ func (a *App) exportCurrentProject() {
 	payload := s.Payload
 	translations := slices.Clone(s.Translations)
 	settings := a.settings
-	var sourceSnapshot editor.Snapshot
-	if s.SourceEditor != nil {
-		sourceSnapshot = s.SourceEditor.Snapshot()
+	var sourceSnapshot richtext.Text
+	if s.Source != nil {
+		sourceSnapshot = s.Source.Snapshot()
 	}
 	title := project.Title
 	offload := a.window != nil

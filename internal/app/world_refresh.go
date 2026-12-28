@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
@@ -72,7 +72,7 @@ func (a *App) startWorldRefresh(s *Session) {
 		a.Toast("世界刷新无法开始：" + err.Error())
 		return
 	}
-	editorSnapshot := s.Editor.Snapshot()
+	bodySnapshot := s.Body.Snapshot()
 	var window *BodyWindow
 	if s.BodyWindow != nil {
 		copied := *s.BodyWindow
@@ -95,7 +95,7 @@ func (a *App) startWorldRefresh(s *Session) {
 	go func() {
 		defer stop()
 		started := time.Now()
-		plan, earlyMessage := planWorldRefresh(st, projectID, editorSnapshot, window, &world, chunkRunes, overlapRunes)
+		plan, earlyMessage := planWorldRefresh(st, projectID, bodySnapshot, window, &world, chunkRunes, overlapRunes)
 		if earlyMessage != "" {
 			a.finishWorldRefreshEarly(s, run, earlyMessage)
 			return
@@ -134,12 +134,12 @@ type worldRefreshPlan struct {
 func planWorldRefresh(
 	st *store.Store,
 	projectID string,
-	editorSnapshot editor.Snapshot,
+	bodySnapshot richtext.Text,
 	window *BodyWindow,
 	world *models.WorldBook,
 	chunkRunes, overlapRunes int,
 ) (worldRefreshPlan, string) {
-	manuscript, err := snapshotManuscript(st, projectID, editorSnapshot, window)
+	manuscript, err := snapshotManuscript(st, projectID, bodySnapshot, window)
 	if err != nil {
 		return worldRefreshPlan{}, "正文读取失败：" + err.Error()
 	}

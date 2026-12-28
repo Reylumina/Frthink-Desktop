@@ -6,7 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/store"
 )
@@ -48,11 +49,11 @@ func (s *Session) FullManuscript(a *App) (string, error) {
 	if s == nil {
 		return "", nil
 	}
-	return joinManuscriptPrefix(a.store, s.Project.ID, s.BodyWindow, s.Editor.String())
+	return joinManuscriptPrefix(a.store, s.Project.ID, s.BodyWindow, s.Body.String())
 }
 
-// snapshotManuscript joins prefix pages with an immutable editor snapshot off-UI.
-func snapshotManuscript(st *store.Store, projectID string, snapshot editor.Snapshot, window *BodyWindow) (string, error) {
+// snapshotManuscript joins prefix pages with an immutable document snapshot off-UI.
+func snapshotManuscript(st *store.Store, projectID string, snapshot richtext.Text, window *BodyWindow) (string, error) {
 	return joinManuscriptPrefix(st, projectID, window, snapshot.String())
 }
 
@@ -113,7 +114,7 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	s.bodyExpandError = ""
 	window := s.BodyWindow
 	if a.window == nil {
-		result := loadPrefixPages(a.store, s.Project.ID, *window, targetStartPage, s.Editor.Snapshot())
+		result := loadPrefixPages(a.store, s.Project.ID, *window, targetStartPage, s.Body.Snapshot())
 		if s.reportBodyExpansionProblem(a, result) {
 			return
 		}
@@ -122,8 +123,8 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	}
 	windowCopy := cloneBodyWindow(window)
 	projectID := s.Project.ID
-	editorVersion := s.Editor.Version()
-	tail := s.Editor.Snapshot()
+	bodyVersion := s.Body.Version()
+	tail := s.Body.Snapshot()
 	st := a.store
 	s.bodyExpandRunning = true
 	s.bodyExpandRun++
@@ -132,7 +133,7 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	go func() {
 		result := loadPrefixPages(st, projectID, windowCopy, targetStartPage, tail)
 		a.runOnUI(func() {
-			s.finishAsyncBodyExpansion(a, run, windowCopy.StartPage, editorVersion, result)
+			s.finishAsyncBodyExpansion(a, run, windowCopy.StartPage, bodyVersion, result)
 		})
 	}()
 }
@@ -159,7 +160,7 @@ func (s *Session) reportBodyExpansionProblem(a *App, result bodyExpansionResult)
 	}
 }
 
-func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, editorVersion uint64, result bodyExpansionResult) {
+func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, bodyVersion uint64, result bodyExpansionResult) {
 	if run != s.bodyExpandRun || a.session != s {
 		return
 	}
@@ -169,7 +170,7 @@ func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, editorVer
 		return
 	}
 	if s.BodyWindow == nil || s.BodyWindow.StartPage != startPage ||
-		s.Editor.Version() != editorVersion {
+		s.Body.Version() != bodyVersion {
 		a.Toast("正文已变更，已取消本次载入")
 		return
 	}
@@ -181,7 +182,7 @@ type bodyExpansion struct {
 	startPage   int
 	startUTF16  int
 	prefixChars int
-	prefixBytes int
+	prefixRunes int
 }
 
 type bodyExpansionResult struct {
@@ -193,7 +194,7 @@ type bodyExpansionResult struct {
 // loadPrefixPages reads pages [targetStartPage, window.StartPage), validates
 // every page against the saved page directory, and joins them with the tail
 // snapshot. Shared by single-page and full-book expansion.
-func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targetStartPage int, tail editor.Snapshot) bodyExpansionResult {
+func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targetStartPage int, tail richtext.Text) bodyExpansionResult {
 	var result bodyExpansionResult
 	var prefix strings.Builder
 	prefixChars, prefixUnits := 0, 0
@@ -234,7 +235,7 @@ func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targe
 		startPage:   targetStartPage,
 		startUTF16:  window.StartUTF16 - prefixUnits,
 		prefixChars: window.PrefixCharacterCount - prefixChars,
-		prefixBytes: len(prefixText),
+		prefixRunes: utf8.RuneCountInString(prefixText),
 	}
 	return result
 }
@@ -243,11 +244,7 @@ func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targe
 // every cache derived from StartPage, and preserves the author's position in
 // the text (shifted by the prepended bytes) unless a chapter jump is pending.
 func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
-	var sel editor.Selection
-	hasState := s.EditorState != nil
-	if hasState {
-		sel = s.EditorState.Selection()
-	}
+	anchor, caret := s.Body.Selection()
 
 	s.BodyWindow.StartPage = expansion.startPage
 	s.BodyWindow.StartUTF16 = expansion.startUTF16
@@ -258,20 +255,19 @@ func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
 	s.readerWindowShifted = true
 	s.anchorMarkComputed = false
 	s.chapterVersion = 0
-	s.lineStylesSet = false
 	s.bodyDirty = true
 	s.bodyExpandError = ""
 
-	s.Editor.Reset(expansion.text)
+	s.Body.Load(expansion.text)
 	state := findStateFor(s)
-	if hasState {
-		if state.pendingLocation >= 0 {
-			applyPendingJump(s, state)
-		} else {
-			newAnchor := min(max(sel.Anchor+expansion.prefixBytes, 0), len(expansion.text))
-			newHead := min(max(sel.Head+expansion.prefixBytes, 0), len(expansion.text))
-			s.EditorState.Select(newAnchor, newHead)
-		}
+	if state.pendingLocation >= 0 {
+		applyPendingJump(s, state)
+	} else {
+		total := s.Body.Len()
+		newAnchor := min(max(anchor+expansion.prefixRunes, 0), total)
+		newCaret := min(max(caret+expansion.prefixRunes, 0), total)
+		s.Body.SetSelection(newAnchor, newCaret)
+		s.Body.RequestReveal(newCaret, style.Center)
 	}
 	s.Sync(a)
 	a.Invalidate()

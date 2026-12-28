@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -12,12 +13,13 @@ import (
 
 func TestFindTextMatchesCaseSensitiveAndInsensitive(t *testing.T) {
 	text := "Alpha alpha ALPHA 中文alpha"
+	runes := []rune(text)
 	caseInsensitive := findTextMatches(text, "alpha", false)
 	if len(caseInsensitive) != 4 {
 		t.Fatalf("case-insensitive matches = %v, want 4", caseInsensitive)
 	}
 	for _, match := range caseInsensitive {
-		if got := text[match.Start:match.End]; !strings.EqualFold(got, "alpha") {
+		if got := string(runes[match.Start:match.End]); !strings.EqualFold(got, "alpha") {
 			t.Fatalf("match [%d:%d] = %q, want alpha ignoring case", match.Start, match.End, got)
 		}
 	}
@@ -26,7 +28,7 @@ func TestFindTextMatchesCaseSensitiveAndInsensitive(t *testing.T) {
 		t.Fatalf("case-sensitive matches = %v, want 2", caseSensitive)
 	}
 	for _, match := range caseSensitive {
-		if got := text[match.Start:match.End]; got != "alpha" {
+		if got := string(runes[match.Start:match.End]); got != "alpha" {
 			t.Fatalf("case-sensitive match = %q, want alpha", got)
 		}
 	}
@@ -117,7 +119,7 @@ func setupManuscriptPage(t *testing.T, text string) (*App, *ui.Tester, string) {
 	newBook(t, tt)
 	tt.Frame()
 	s := a.session
-	s.Editor.Set(text)
+	s.Body.Set(text)
 	s.SaveNow(a)
 	id := s.Project.ID
 	a.pushPage(routeManuscript(id))
@@ -155,7 +157,7 @@ func TestManuscriptHeaderAndSaveStatus(t *testing.T) {
 		t.Fatalf("saved capsule is missing: %q", tt.Texts())
 	}
 
-	s.Editor.Set(text + "新写的一段。")
+	s.Body.Set(text + "新写的一段。")
 	if _, tone := manuscriptSaveStatus(s); tone != kit.StatusWarning {
 		t.Fatalf("unsaved status tone = %v, want warning", tone)
 	}
@@ -175,7 +177,7 @@ func TestManuscriptHeaderAndSaveStatus(t *testing.T) {
 		t.Fatalf("active save capsule is missing: %q", tt.Texts())
 	}
 	s.saving = false
-	s.Editor.MarkSaved()
+	s.Body.MarkSaved()
 	s.BodyError = ""
 	s.BodyWriteError = ""
 	if _, tone := manuscriptSaveStatus(s); tone != kit.StatusSuccess {
@@ -227,8 +229,8 @@ func TestManuscriptFindNavigationReplaceAndEsc(t *testing.T) {
 		t.Fatalf("find state = %d matches, %q status", len(state.matches), tt.Texts())
 	}
 	want := findTextMatches(text, "线索", false)[0]
-	if selection := s.EditorState.Selection(); selection.Anchor != want.Start || selection.Head != want.End {
-		t.Fatalf("selection = %+v, want [%d:%d]", selection, want.Start, want.End)
+	if anchor, caret := s.Body.Selection(); anchor != want.Start || caret != want.End {
+		t.Fatalf("selection = [%d:%d], want [%d:%d]", anchor, caret, want.Start, want.End)
 	}
 
 	if err := tt.Click("下一处"); err != nil {
@@ -239,8 +241,8 @@ func TestManuscriptFindNavigationReplaceAndEsc(t *testing.T) {
 	if !tt.HasText("第 2 / 4 处") {
 		t.Fatalf("next match status missing: %q", tt.Texts())
 	}
-	if selection := s.EditorState.Selection(); selection.Anchor != want.Start || selection.Head != want.End {
-		t.Fatalf("next selection = %+v, want [%d:%d]", selection, want.Start, want.End)
+	if anchor, caret := s.Body.Selection(); anchor != want.Start || caret != want.End {
+		t.Fatalf("next selection = [%d:%d], want [%d:%d]", anchor, caret, want.Start, want.End)
 	}
 	if err := tt.Click("上一处"); err != nil {
 		t.Fatalf("previous match: %v", err)
@@ -278,7 +280,7 @@ func TestManuscriptFindNavigationReplaceAndEsc(t *testing.T) {
 		t.Fatalf("replace current match: %v", err)
 	}
 	tt.Frame()
-	updated := s.Editor.String()
+	updated := s.Body.String()
 	if strings.Count(updated, "谜团") != 1 || strings.Count(updated, "线索") != 3 {
 		t.Fatalf("replace current produced %q", updated)
 	}
@@ -286,8 +288,8 @@ func TestManuscriptFindNavigationReplaceAndEsc(t *testing.T) {
 		t.Fatalf("post-replace matches = %d, texts = %q", len(state.matches), tt.Texts())
 	}
 	next := findTextMatches(updated, "线索", false)[0]
-	if selection := s.EditorState.Selection(); selection.Anchor != next.Start || selection.Head != next.End {
-		t.Fatalf("post-replace selection = %+v, want [%d:%d]", selection, next.Start, next.End)
+	if anchor, caret := s.Body.Selection(); anchor != next.Start || caret != next.End {
+		t.Fatalf("post-replace selection = [%d:%d], want [%d:%d]", anchor, caret, next.Start, next.End)
 	}
 
 	replaceFieldText(t, tt, "查找…", "Alpha")
@@ -296,7 +298,7 @@ func TestManuscriptFindNavigationReplaceAndEsc(t *testing.T) {
 		t.Fatalf("replace all: %v", err)
 	}
 	tt.Frame()
-	finalText := s.Editor.String()
+	finalText := s.Body.String()
 	if strings.Contains(finalText, "Alpha") || strings.Contains(finalText, "alpha") || strings.Contains(finalText, "ALPHA") {
 		t.Fatalf("replace all left alpha variants: %q", finalText)
 	}
@@ -306,8 +308,8 @@ func TestManuscriptFindNavigationReplaceAndEsc(t *testing.T) {
 	if len(s.Payload.Chapters) != 2 || s.Payload.Chapters[1].Title != "第二章 新章 新章 新章" {
 		t.Fatalf("chapter scan after replace = %+v", s.Payload.Chapters)
 	}
-	if !s.Editor.Modified() || s.saveTimer == nil {
-		t.Fatalf("replace all did not schedule a save: modified=%v timer=%v", s.Editor.Modified(), s.saveTimer)
+	if !s.Body.Modified() || s.saveTimer == nil {
+		t.Fatalf("replace all did not schedule a save: modified=%v timer=%v", s.Body.Modified(), s.saveTimer)
 	}
 	if len(state.matches) != 0 || !tt.HasText("无匹配") {
 		t.Fatalf("post-replace-all matches = %d, texts = %q", len(state.matches), tt.Texts())
@@ -358,12 +360,12 @@ func TestManuscriptEnterReadingAtCurrentChapter(t *testing.T) {
 		t.Fatalf("chapters = %+v", s.Payload.Chapters)
 	}
 	chapter := s.Payload.Chapters[1]
-	offset := strings.Index(text, chapter.Title)
-	s.EditorState.Select(offset, offset)
+	offset := utf8.RuneCountInString(text[:strings.Index(text, chapter.Title)])
+	s.Body.SetSelection(offset, offset)
 	tt.Frame()
 	tt.Frame()
 	if current, ok := chapterAtCursor(s); !ok || current.ID != chapter.ID {
-		t.Fatalf("cursor chapter before entering reader = %+v (%v), want %q at byte %d", current, ok, chapter.Title, offset)
+		t.Fatalf("cursor chapter before entering reader = %+v (%v), want %q at rune %d", current, ok, chapter.Title, offset)
 	}
 
 	if err := tt.Click("进入阅读"); err != nil {
@@ -401,7 +403,7 @@ func TestReaderEditOpensManuscriptAtCurrentChapter(t *testing.T) {
 	tt.Frame()
 	s := a.session
 	id := s.Project.ID
-	s.Editor.Set(text)
+	s.Body.Set(text)
 	s.SaveNow(a)
 	if len(s.Payload.Chapters) != 2 {
 		t.Fatalf("chapters = %+v", s.Payload.Chapters)
@@ -432,10 +434,9 @@ func TestReaderEditOpensManuscriptAtCurrentChapter(t *testing.T) {
 	if got := a.router.Path(); got != routeManuscript(id) {
 		t.Fatalf("path = %q, want %q", got, routeManuscript(id))
 	}
-	want := strings.Index(text, chapter.Title)
-	selection := s.EditorState.Selection()
-	if selection.Anchor != want || selection.Head != want {
-		t.Fatalf("manuscript cursor = %+v, want chapter start at byte %d", selection, want)
+	want := utf8.RuneCountInString(text[:strings.Index(text, chapter.Title)])
+	if anchor, caret := s.Body.Selection(); anchor != want || caret != want {
+		t.Fatalf("manuscript cursor = [%d:%d], want chapter start at rune %d", anchor, caret, want)
 	}
 	tt.Frame()
 	tt.Frame()
@@ -457,19 +458,19 @@ func TestManuscriptBatchEditsUseNamedUndoSteps(t *testing.T) {
 		t.Fatalf("trim indent: %v", err)
 	}
 	tt.Frame()
-	if got := s.Editor.String(); got != trimmed {
+	if got := s.Body.String(); got != trimmed {
 		t.Fatalf("trimmed manuscript = %q, want %q", got, trimmed)
 	}
-	if got := s.Editor.UndoName(); got != "去首行缩进" {
+	if got := s.Body.UndoName(); got != "去首行缩进" {
 		t.Fatalf("trim undo name = %q, want 去首行缩进", got)
 	}
-	if !s.Editor.Undo() || s.Editor.String() != original {
+	if !s.Body.Undo() || s.Body.String() != original {
 		t.Fatal("one undo did not restore the original indentation")
 	}
-	if got := s.Editor.RedoName(); got != "去首行缩进" {
+	if got := s.Body.RedoName(); got != "去首行缩进" {
 		t.Fatalf("trim redo name = %q, want 去首行缩进", got)
 	}
-	if !s.Editor.Redo() || s.Editor.String() != trimmed {
+	if !s.Body.Redo() || s.Body.String() != trimmed {
 		t.Fatal("redo did not restore the trimmed manuscript")
 	}
 	tt.Frame()
@@ -483,19 +484,19 @@ func TestManuscriptBatchEditsUseNamedUndoSteps(t *testing.T) {
 		t.Fatalf("replace current: %v", err)
 	}
 	tt.Frame()
-	if got := s.Editor.String(); got != afterOne {
+	if got := s.Body.String(); got != afterOne {
 		t.Fatalf("single replacement = %q, want %q", got, afterOne)
 	}
-	if got := s.Editor.UndoName(); got != "替换" {
+	if got := s.Body.UndoName(); got != "替换" {
 		t.Fatalf("replace undo name = %q, want 替换", got)
 	}
-	if !s.Editor.Undo() || s.Editor.String() != trimmed {
+	if !s.Body.Undo() || s.Body.String() != trimmed {
 		t.Fatal("one undo did not restore the pre-replace manuscript")
 	}
-	if got := s.Editor.RedoName(); got != "替换" {
+	if got := s.Body.RedoName(); got != "替换" {
 		t.Fatalf("replace redo name = %q, want 替换", got)
 	}
-	if !s.Editor.Redo() || s.Editor.String() != afterOne {
+	if !s.Body.Redo() || s.Body.String() != afterOne {
 		t.Fatal("redo did not restore the single replacement")
 	}
 	tt.Frame()
@@ -504,19 +505,19 @@ func TestManuscriptBatchEditsUseNamedUndoSteps(t *testing.T) {
 		t.Fatalf("replace all: %v", err)
 	}
 	tt.Frame()
-	if got := s.Editor.String(); got != replaced {
+	if got := s.Body.String(); got != replaced {
 		t.Fatalf("replace all = %q, want %q", got, replaced)
 	}
-	if got := s.Editor.UndoName(); got != "全部替换" {
+	if got := s.Body.UndoName(); got != "全部替换" {
 		t.Fatalf("replace-all undo name = %q, want 全部替换", got)
 	}
-	if !s.Editor.Undo() || s.Editor.String() != afterOne {
+	if !s.Body.Undo() || s.Body.String() != afterOne {
 		t.Fatal("one undo did not take the whole replace-all batch back")
 	}
-	if got := s.Editor.RedoName(); got != "全部替换" {
+	if got := s.Body.RedoName(); got != "全部替换" {
 		t.Fatalf("replace-all redo name = %q, want 全部替换", got)
 	}
-	if !s.Editor.Redo() || s.Editor.String() != replaced {
+	if !s.Body.Redo() || s.Body.String() != replaced {
 		t.Fatal("redo did not restore the whole replace-all batch")
 	}
 }

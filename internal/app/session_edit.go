@@ -3,10 +3,10 @@ package app
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
-
-	"github.com/egoist/mygo/ui/editor"
+	"frthink/internal/plaintext"
 )
 
 // Insert puts an assistant reply into the manuscript at the caret and
@@ -23,19 +23,17 @@ func (s *Session) Insert(a *App, message models.ChatMessage) {
 }
 
 func (s *Session) applyInsert(a *App, text string) {
-	body := s.Editor.String()
-	cursor := utf8Boundary(body, s.EditorState.Cursor())
-	location := s.manuscriptOffset() + utf16Length(body[:cursor])
+	body := s.Body.String()
+	cursor := s.Body.Cursor()
+	location := s.manuscriptOffset() + utf16PrefixLength(body, cursor)
 	if s.Payload.SceneBoundaryOffset != nil && location < *s.Payload.SceneBoundaryOffset {
 		*s.Payload.SceneBoundaryOffset += utf16Length(text)
 	}
-	s.Editor.Edit(editor.Edit{Start: cursor, End: cursor, Text: text})
-	after := cursor + len(text)
-	s.EditorState.SetSelections(editor.Selection{Anchor: after, Head: after})
+	s.Body.Insert("插入正文", cursor, text)
 	receipt := models.BodyAppendReceipt{
 		ID:        models.NewID(),
 		Location:  location,
-		Text:      text,
+		Text:      plaintext.Normalize(text),
 		CreatedAt: models.Now(),
 	}
 	s.Payload.BodyAppendReceipts = append(s.Payload.BodyAppendReceipts, receipt)
@@ -58,7 +56,7 @@ func (s *Session) AppendToManuscript(a *App, message models.ChatMessage) {
 }
 
 func (s *Session) applyAppendToManuscript(a *App, text string) {
-	body := s.Editor.String()
+	body := s.Body.String()
 	if !strings.HasSuffix(body, "\n\n") {
 		if strings.HasSuffix(body, "\n") {
 			text = "\n" + text
@@ -66,14 +64,13 @@ func (s *Session) applyAppendToManuscript(a *App, text string) {
 			text = "\n\n" + text
 		}
 	}
-	end := len(body)
+	text = plaintext.Normalize(text)
+	end := s.Body.Len()
 	location := s.manuscriptOffset() + utf16Length(body)
 	if s.Payload.SceneBoundaryOffset != nil && location < *s.Payload.SceneBoundaryOffset {
 		*s.Payload.SceneBoundaryOffset += utf16Length(text)
 	}
-	s.Editor.Edit(editor.Edit{Start: end, End: end, Text: text})
-	after := end + len(text)
-	s.EditorState.SetSelections(editor.Selection{Anchor: after, Head: after})
+	s.Body.Insert("追加正文", end, text)
 	receipt := models.BodyAppendReceipt{
 		ID:        models.NewID(),
 		Location:  location,
@@ -93,19 +90,19 @@ func (s *Session) UndoInsert(a *App) {
 	if receipt == nil {
 		return
 	}
-	text := s.Editor.String()
+	body := s.Body.String()
 	localLocation := receipt.Location - s.manuscriptOffset()
-	if localLocation < 0 || localLocation > utf16Length(text) {
+	if localLocation < 0 || localLocation > utf16Length(body) {
 		a.Toast("这次插入位于当前编辑窗口之前，无法撤销")
 		return
 	}
-	start := byteOffsetForUTF16(text, localLocation)
-	end := start + len(receipt.Text)
-	if start < 0 || end > len(text) || text[start:end] != receipt.Text {
+	start := runeOffsetForUTF16(body, localLocation)
+	end := start + utf8.RuneCountInString(receipt.Text)
+	if start < 0 || end > s.Body.Len() || s.Body.Snapshot().Slice(start, end).String() != receipt.Text {
 		a.Toast("正文已变化，无法撤销这次插入")
 		return
 	}
-	s.Editor.Edit(editor.Edit{Start: start, End: end})
+	s.Body.Delete("撤销插入", start, end)
 	if s.Payload.SceneBoundaryOffset != nil && receipt.Location < *s.Payload.SceneBoundaryOffset {
 		next := max(*s.Payload.SceneBoundaryOffset-utf16Length(receipt.Text), 0)
 		s.Payload.SceneBoundaryOffset = &next
@@ -129,24 +126,24 @@ func (s *Session) RedoInsert(a *App) {
 	if receipt == nil {
 		return
 	}
-	text := s.Editor.String()
+	body := s.Body.String()
 	localLocation := receipt.Location - s.manuscriptOffset()
-	if localLocation < 0 || localLocation > utf16Length(text) {
+	if localLocation < 0 || localLocation > utf16Length(body) {
 		a.Toast("这次插入位于当前编辑窗口之前，无法重做")
 		return
 	}
-	start := byteOffsetForUTF16(text, localLocation)
-	if start < 0 || start > len(text) {
+	start := runeOffsetForUTF16(body, localLocation)
+	if start < 0 || start > s.Body.Len() {
 		a.Toast("无法定位这次插入")
 		return
 	}
-	if strings.HasPrefix(text[start:], receipt.Text) {
+	receiptRunes := utf8.RuneCountInString(receipt.Text)
+	if start+receiptRunes <= s.Body.Len() &&
+		s.Body.Snapshot().Slice(start, start+receiptRunes).String() == receipt.Text {
 		a.Toast("正文里已经有这段插入")
 		return
 	}
-	s.Editor.Edit(editor.Edit{Start: start, End: start, Text: receipt.Text})
-	after := start + len(receipt.Text)
-	s.EditorState.SetSelections(editor.Selection{Anchor: after, Head: after})
+	s.Body.ReplaceRange("重做插入", start, start, receipt.Text, true)
 	if s.Payload.SceneBoundaryOffset != nil && receipt.Location < *s.Payload.SceneBoundaryOffset {
 		*s.Payload.SceneBoundaryOffset += utf16Length(receipt.Text)
 	}

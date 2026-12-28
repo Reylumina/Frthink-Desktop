@@ -55,7 +55,7 @@ func TestApplyManuscriptResetsTheOffsets(t *testing.T) {
 	body := "第一章 灯与钥匙\n\n雨落在某城的铁皮屋顶上。\n"
 	a.applyManuscript(s, body, models.ScanChapters(body))
 
-	if got := s.Editor.String(); got != body {
+	if got := s.Body.String(); got != body {
 		t.Fatalf("editor = %q", got)
 	}
 	if s.Payload.Manuscript != body || len(s.Payload.Chapters) != 1 {

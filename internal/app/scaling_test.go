@@ -18,7 +18,7 @@ func TestScalingDoesNotChangeTheLayout(t *testing.T) {
 	a.router.Replace("/write/" + a.session.Project.ID)
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
-	a.session.Editor.Set("雨落在铁皮屋顶上。")
+	a.session.Body.Set("雨落在铁皮屋顶上。")
 	tt.Frame()
 
 	measure := func(scale float32) ui.Rect {

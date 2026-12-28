@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -53,7 +54,7 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	for range 30 {
 		body += "风从港口吹来，灯塔在雾里闪烁。\n\n"
 	}
-	a.session.Editor.Set(body)
+	a.session.Body.Set(body)
 	a.session.Payload.Chapters = models.ScanChapters(body)
 	if len(a.session.Payload.Chapters) != 2 {
 		t.Fatalf("chapters = %+v", a.session.Payload.Chapters)
@@ -79,7 +80,7 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if got, want := a.session.EditorState.Cursor(), strings.Index(body, "第一章 初遇"); got != want {
+	if got, want := a.session.Body.Cursor(), utf8.RuneCountInString(body[:strings.Index(body, "第一章 初遇")]); got != want {
 		t.Fatalf("editor cursor = %d, want chapter offset %d", got, want)
 	}
 	if err := tt.Click("第二章 离别"); err != nil {
@@ -87,7 +88,7 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if got, want := a.session.EditorState.Cursor(), strings.Index(body, "第二章 离别"); got != want {
+	if got, want := a.session.Body.Cursor(), utf8.RuneCountInString(body[:strings.Index(body, "第二章 离别")]); got != want {
 		t.Fatalf("editor cursor = %d, want chapter offset %d", got, want)
 	}
 	if a.router.Path() != "/manuscript/"+a.session.Project.ID {
@@ -133,7 +134,7 @@ func TestSidebarChapterListAutoScrollsAndFilters(t *testing.T) {
 
 	body := sidebarChapterBody(30, 40)
 	s := a.session
-	s.Editor.Set(body)
+	s.Body.Set(body)
 	s.Payload.Chapters = models.ScanChapters(body)
 	if len(s.Payload.Chapters) != 30 {
 		t.Fatalf("chapters = %d, want 30", len(s.Payload.Chapters))
@@ -201,7 +202,7 @@ func TestSidebarManuscriptEarlierChapterShowsToast(t *testing.T) {
 
 	s := a.session
 	body := "第二章 当前页\n\n当前页正文。\n"
-	s.Editor.Set(body)
+	s.Body.Set(body)
 	s.Payload.Chapters = []models.Chapter{
 		{ID: "early", Title: "第一章 早页", Location: 0},
 		{ID: "loaded", Title: "第二章 当前页", Location: 100},
@@ -216,8 +217,8 @@ func TestSidebarManuscriptEarlierChapterShowsToast(t *testing.T) {
 	if current, ok := tt.AccessByRole(ui.RoleButton, "第二章 当前页"); !ok || !current.Selected {
 		t.Fatalf("loaded chapter is not active: %+v, %v", current, ok)
 	}
-	end := len(body)
-	s.EditorState.Select(end, end)
+	end := s.Body.Len()
+	s.Body.SetSelection(end, end)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click("第一章 早页"); err != nil {
@@ -227,7 +228,7 @@ func TestSidebarManuscriptEarlierChapterShowsToast(t *testing.T) {
 	if !tt.HasText("更早的正文页不存在") {
 		t.Fatalf("earlier page toast missing: %q", tt.Texts())
 	}
-	if got := s.EditorState.Cursor(); got != end {
+	if got := s.Body.Cursor(); got != end {
 		t.Fatalf("cursor moved to %d for unloaded chapter, want %d", got, end)
 	}
 }
@@ -239,7 +240,7 @@ func TestSidebarChapterLongTitleStaysClearOfCount(t *testing.T) {
 	tt.Frame()
 
 	s := a.session
-	s.Editor.Set("正文内容\n")
+	s.Body.Set("正文内容\n")
 	title := "第一章 " + strings.Repeat("很长的章节标题", 8)
 	s.Payload.Chapters = []models.Chapter{
 		{ID: "long", Title: title, Location: 0},

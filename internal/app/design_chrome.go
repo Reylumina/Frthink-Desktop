@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
 	"frthink/internal/design"
@@ -88,8 +87,8 @@ func (a *App) applyDesign() {
 		a.cachedThemePair = key
 		a.cachedThemeName = name
 		a.cachedUIFont = key.font
-		a.cachedEditorTheme = nil
 		a.cachedReaderDarkTheme = nil
+		a.cachedRichtextTheme = nil
 	}
 	switch a.settings.Theme {
 	case models.ThemeDark:
@@ -172,33 +171,6 @@ func cardHead(head moduleHead) {
 			style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 		)
 	}
-}
-
-// manuscriptEditorTheme removes the code editor's active-line strip and code
-// palette, leaving a plain page with an ink caret. Cached per theme on App.
-func (a *App) editorTheme(t *ui.Theme) *editor.Theme {
-	key := editorThemeKey{dark: t.Dark, name: a.settings.ThemeName}
-	if a.cachedEditorTheme != nil && a.cachedEditorThemeKey == key {
-		return a.cachedEditorTheme
-	}
-	a.cachedEditorThemeKey = key
-	a.cachedEditorTheme = manuscriptEditorTheme(t)
-	return a.cachedEditorTheme
-}
-
-func manuscriptEditorTheme(t *ui.Theme) *editor.Theme {
-	p := deskPalette(t)
-	et := editor.DefaultTheme(t)
-	// The manuscript is a white sheet; the page around it is the same white,
-	// so the text sits on paper rather than on a tinted band.
-	et.Background = p.Sheet
-	et.Text = p.Ink
-	et.ActiveLine = style.Transparent
-	et.LineNumber = p.InkMuted.Alpha(0.55)
-	et.Selection = p.Selection
-	et.InactiveSelection = p.Selection.Alpha(0.45)
-	et.Cursor = p.Accent
-	return et
 }
 
 // Page titles follow the Windows Fluent ramp at wide widths: 24 to 28 pt. A

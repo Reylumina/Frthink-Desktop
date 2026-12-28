@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui/editor"
-
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
@@ -19,15 +17,15 @@ func TestRewriteRejectsChangedEditorVersionEvenWhenTextMatches(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("改写版本")
 	s := a.session
-	s.Editor.Set("hello world")
-	s.EditorState.SetSelections(editor.Selection{Anchor: 0, Head: 5})
+	s.Body.Set("hello world")
+	s.Body.SetSelection(0, 5)
 
 	a.beginRewrite(s)
-	s.Editor.Edit(editor.Edit{Start: 0, End: 0, Text: "hello "})
+	s.Body.ReplaceRange("", 0, 0, "hello ", false)
 	a.rewriteResult = "hi"
 	a.applyRewrite(s)
 
-	if got := s.Editor.String(); got != "hello hello world" {
+	if got := s.Body.String(); got != "hello hello world" {
 		t.Fatalf("manuscript changed after stale version: %q", got)
 	}
 	if !strings.Contains(a.rewriteError, "选区已失效") {

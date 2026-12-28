@@ -32,7 +32,7 @@ func newLineSpanScanner(pageCount int) *lineSpanScanner {
 	}
 }
 
-// scanReaderPrefix reads the pages before the editor window once and records
+// scanReaderPrefix reads the pages before the manuscript window once and records
 // only paragraph offsets and page spans. The work touches only the store and
 // its captures, so it can run off the UI thread.
 func scanReaderPrefix(st *store.Store, projectID string, startPage int) (readerPrefixIndex, error) {

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
 	"frthink/internal/design"
@@ -20,21 +20,8 @@ func assertReactiveClean(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func sourceEditor(text string) *editor.State {
-	return &editor.State{
-		Buffer:         editor.NewBuffer(text),
-		SoftWrap:       true,
-		LineNumbers:    editor.LineNumbersOff,
-		NoFolding:      true,
-		NoIndentGuides: true,
-		NoActiveLine:   true,
-		NoAutoClose:    true,
-		NoScrollbars:   true,
-		Placeholder:    "粘贴或导入原文，然后分段翻译…",
-		Label:          "原文",
-		Font:           editor.Font{Family: design.FontFamily, Size: design.TypeBodySize},
-		LineHeight:     design.TypeBodyLine,
-	}
+func sourceEditor(text string) *richtext.Document {
+	return richtext.NewDocument(richtext.NewText(text))
 }
 
 func baseProps() Props {
@@ -42,6 +29,7 @@ func baseProps() Props {
 		ProviderLabel:    "测试服务商 · test-model",
 		PageWidth:        1064,
 		Source:           sourceEditor(""),
+		SourceTheme:      richtext.DefaultTheme(),
 		MenuKey:          ui.NewSignal(""),
 		ReaderFont:       design.FontFamily,
 		ReaderFontSize:   float32(design.TypeBodySize),

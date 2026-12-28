@@ -108,6 +108,7 @@ internal/app/                主壳、路由、会话、内存回收和页面编
   translationview/           双语翻译工作台
   universeview/              共享宇宙工作台
   usagechart/                用量图表
+internal/plaintext/          共享纯文本编辑层（格式拦截、纯文本剪贴板和右键菜单）
 internal/core/               无 UI 依赖核心层
   archive/                   流式 JSON 存档和设置合并
   backup/                    全量存档编排和事务回滚

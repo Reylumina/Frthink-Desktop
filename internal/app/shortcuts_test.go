@@ -13,7 +13,7 @@ func TestTheWindowShortcutsReachTheirPages(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("快捷键的书")
 	id := a.session.Project.ID
-	a.session.Editor.Set("第一章 雨\n\n灯亮着。")
+	a.session.Body.Set("第一章 雨\n\n灯亮着。")
 	a.router.Replace("/write/" + id)
 
 	tt := ui.NewTester(a.View, 1280, 820)

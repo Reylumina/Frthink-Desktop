@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
@@ -94,8 +93,8 @@ func TestPopoversDoNotRebuildMainContent(t *testing.T) {
 	check("writer more", "更多", "清空聊天记录", click("更多"))
 
 	s := a.session
-	s.Editor.Set("hello world")
-	s.EditorState.SetSelections(editor.Selection{Anchor: 0, Head: 5})
+	s.Body.Set("hello world")
+	s.Body.SetSelection(0, 5)
 	a.Invalidate()
 	tt.Frame()
 	check("rewrite", "改写", "改写选中正文", click("收起"))

@@ -197,12 +197,12 @@ func chatSelectionTextAction[V ui.StringValue](label V) ui.Element {
 func (a *App) chatSelectionBar(s *Session) {
 	c := ui.Current()
 	ui.Row().Style(
-		style.Width(a.writerPaneWidth()),
+		style.Width(style.Fill),
 		style.NoShrink(true),
 		style.Justify(style.Center),
 	).Children(func() {
 		ui.Column().Style(
-			style.Width(a.chatMeasureFor()),
+			style.Width(func() float32 { return a.chatMeasureFor() }),
 			style.Padding(Space2, Space3, Space2, Space3),
 		).Children(func() {
 			bar := ui.Row().Style(

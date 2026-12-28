@@ -111,6 +111,20 @@ Shell and page regions are isolated into independent reactive signal domains:
   signals, and update live token counts in O(1) incrementally. Individual reply
   and thinking disclosures use per-row local `ui.Signal[bool]` toggles without
   full-page invalidation.
+- **Writer split geometry**: `writer_split.go` uses MyGo `ui.Split` with a
+  persistent desired-width signal, so a drag lays out the panes on every
+  pointer sample. The manuscript editor is a `ui/richtext` virtual paragraph
+  list, so only the paragraphs in view reflow while dragging. Each pane
+  publishes its actual laid-out width to the paper/measure bindings, and
+  neither side recomputes shell geometry or rewraps the whole book.
+- **Manuscript & source text model**: `internal/app/text_document.go` wraps a
+  `ui/richtext` `Document` with its saved snapshot, cached text stats, selection
+  and scroll state; `Session.Body` and `Session.Source` share it. Editing uses
+  rune offsets internally while storage, anchors, receipts and chapter lists
+  convert UTF-16 at the boundary. `internal/plaintext` turns any richtext
+  document into a plain-text editor: formatting shortcuts and commands are
+  swallowed, and clipboard and context-menu operations transfer plain text
+  only. The `richtext.Theme` is cached per window theme for both editors.
 
 Background goroutines (LLM streaming, world refresh, long-term rules, character
 ingest, corpus extract, rewrite, autosave, archive I/O, cover decode, reader
@@ -118,16 +132,16 @@ indexing/search, translation) marshal UI updates through `App.Update`
 (`Window.Update`) and `writeSignal`.
 
 - **Sessions & Save Pipeline** (`session.go`, `session_save.go`): `Session`
-  owns one open book (`Editor *editor.Buffer`, `Payload`, chat list, active
-  stream, reader/translation state). `Session.Sync` tracks buffer versions
-  (`scheduledEditorVersion` / `scheduledSourceVersion`) so 2 s debounced
-  autosave only schedules when edits advance. `takeSnapshot(clone)` captures
-  O(1) immutable MyGo `editor.Buffer.Snapshot()` values (skipping full payload
+  owns one open book (`Body` and `Source` `textDocument` values, `Payload`,
+  chat list, active stream, reader/translation state). `Session.Sync` tracks
+  document versions (`scheduledBodyVersion` / `scheduledSourceVersion`) so 2 s
+  debounced autosave only schedules when edits advance. `takeSnapshot(clone)`
+  captures O(1) immutable `richtext.Text` snapshots (skipping full payload
   deep-cloning on synchronous `SaveNow`); string flattening, `ScanChapters`,
   and `TouchProject` run inside `writeSave` off the UI thread. `saveSeq`
   (`atomic.Uint64`) is checked inside `writeMu` so an older `SaveAsync` cannot
-  overwrite a newer `SaveNow`. `Session.applySave` checks buffer versions
-  before `MarkSaved()` and uses structured error fields rather than string
+  overwrite a newer `SaveNow`. `commitBodySave` checks the document version
+  before `MarkSaved()`, and saves use structured error fields rather than string
   matching.
 - **Background Tasks** (`background_task.go`): `bgTask` owns cancellation and
   monotonic run IDs across world refresh, long-term rules, character ingest,

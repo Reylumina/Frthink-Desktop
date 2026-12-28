@@ -3,8 +3,8 @@ package app
 import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
 	"frthink/internal/design"
@@ -14,19 +14,19 @@ import (
 // themeCacheState caches the theme pairs and per-surface themes built for the
 // current appearance settings.
 type themeCacheState struct {
-	cachedThemeDark       bool
-	cachedThemeName       string
-	cachedUIFont          models.ReaderFontChoice
-	cachedTheme           *ui.Theme
-	cachedLightTheme      *ui.Theme
-	cachedDarkTheme       *ui.Theme
-	cachedThemePair       designThemeKey
-	cachedReaderDarkKey   readerDarkThemeKey
-	cachedReaderDarkTheme *ui.Theme
-	cachedEditorThemeKey  editorThemeKey
-	cachedEditorTheme     *editor.Theme
-	cachedMDKey           markdownThemeKey
-	cachedMDTheme         *markdown.Theme
+	cachedThemeDark        bool
+	cachedThemeName        string
+	cachedUIFont           models.ReaderFontChoice
+	cachedTheme            *ui.Theme
+	cachedLightTheme       *ui.Theme
+	cachedDarkTheme        *ui.Theme
+	cachedThemePair        designThemeKey
+	cachedReaderDarkKey    readerDarkThemeKey
+	cachedReaderDarkTheme  *ui.Theme
+	cachedRichtextThemeKey richtextThemeKey
+	cachedRichtextTheme    *richtext.Theme
+	cachedMDKey            markdownThemeKey
+	cachedMDTheme          *markdown.Theme
 }
 
 // deskStyle builds attributes from the active palette and rebuilds them when

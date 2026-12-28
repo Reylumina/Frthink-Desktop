@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
@@ -15,8 +14,8 @@ func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
 	tt.Frame()
 
 	s := a.session
-	s.Editor.Set("hello world")
-	s.EditorState.SetSelections(editor.Selection{Anchor: 0, Head: 5})
+	s.Body.Set("hello world")
+	s.Body.SetSelection(0, 5)
 	a.Invalidate()
 	tt.Frame()
 

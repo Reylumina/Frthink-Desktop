@@ -35,8 +35,8 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 			materialRow("世界书", fmt.Sprintf("%d 条", len(session.Payload.World.WorldbookEntries)))
 			materialRow("本地资料", fmt.Sprintf("%d 份", len(session.Payload.LocalSourceDocuments)))
 			sourceValue := "未导入"
-			if sourceNonEmpty(session) {
-				sourceValue = fmt.Sprintf("%s 字", formatCount(sourceRuneCount(session)))
+			if session.Source.NonEmpty() {
+				sourceValue = fmt.Sprintf("%s 字", formatCount(session.Source.Len()))
 			}
 			materialRow("原文", sourceValue)
 

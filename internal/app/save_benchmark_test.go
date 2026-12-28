@@ -36,11 +36,11 @@ func BenchmarkSaveNow(b *testing.B) {
 	a.loadProject(project)
 	s := a.session
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 4000)
-	s.Editor.Set(body)
+	s.Body.Set(body)
 	b.ResetTimer()
 	i := 0
 	for b.Loop() {
-		s.Editor.Set(fmt.Sprintf("%s第 %d 次修改。", body, i))
+		s.Body.Set(fmt.Sprintf("%s第 %d 次修改。", body, i))
 		s.SaveNow(a)
 		i++
 	}

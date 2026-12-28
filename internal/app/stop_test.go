@@ -14,7 +14,7 @@ func TestStopMarksThePartialReplyInterrupted(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("停笔")
 	s := a.session
-	s.Editor.Set("雨声停在窗外。")
+	s.Body.Set("雨声停在窗外。")
 	reply := models.NewChatMessage(models.RoleAssistant, "雨声停在窗")
 	s.Payload.Messages = []models.ChatMessage{
 		models.NewChatMessage(models.RoleUser, "接着写"),

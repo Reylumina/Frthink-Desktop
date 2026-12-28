@@ -5,23 +5,21 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
 
-// Session is one open book: its payload, the editor buffer and the chat state.
+// Session is one open book: its payload, manuscript and source documents, and
+// the chat state.
 // Domain state is embedded so UI code keeps flat field access; background
 // streams reach it through App.Update.
 type Session struct {
 	Project           models.Project
 	Payload           models.ProjectPayload
-	Editor            *editor.Buffer
-	EditorState       *editor.State
+	Body              *textDocument
 	BodyWindow        *BodyWindow
 	BodyError         string
 	BodyWriteError    string
@@ -130,19 +128,15 @@ type sessionReaderState struct {
 	readerBodyRev          ui.Signal[uint64]
 	readerFontRev          ui.Signal[uint64]
 
-	// Derived manuscript layout and presentation caches shared by the editor,
-	// chapter list, reader and continuation anchor.
-	editorStats        bufferStats
+	// Derived manuscript caches shared by the manuscript editor, chapter list,
+	// reader and continuation anchor.
 	chapterVersion     uint64
 	anchorMarkVersion  uint64
 	anchorMarkAnchor   int
 	anchorMarkStart    int
-	anchorMarkByte     int
+	anchorMarkRune     int
 	anchorMarkComputed bool
 	anchorMarkVisible  bool
-	lineStyleVersion   uint64
-	lineStylesSet      bool
-	styleParagraphGap  float32
 
 	chapterOffsets   []int
 	chapterLocations []int
@@ -150,8 +144,7 @@ type sessionReaderState struct {
 }
 
 type sessionTranslationState struct {
-	SourceEditor            *editor.Buffer
-	SourceState             *editor.State
+	Source                  *textDocument
 	Translations            []models.TranslationSegment
 	TranslationPlan         []models.PlannedTranslation
 	TranslationCache        map[string]string
@@ -169,14 +162,12 @@ type sessionTranslationState struct {
 	TranslationFailed       bool
 	translationStop         context.CancelFunc
 	translationRun          int
-	sourceStats             bufferStats
 }
 
 type sessionSaveState struct {
 	saveTimer              *time.Timer
-	scheduledEditorVersion uint64
+	scheduledBodyVersion   uint64
 	scheduledSourceVersion uint64
-	savedEditorVersion     uint64
 	bodyDirty              bool
 	writeMu                sync.Mutex
 	saveSeq                atomic.Uint64
@@ -219,45 +210,18 @@ func (s *Session) bumpReaderFont() {
 
 // NewSession prepares a book for the writer page.
 func NewSession(project models.Project, payload models.ProjectPayload, source string, translations []models.TranslationSegment) *Session {
-	buffer := editor.NewBuffer(payload.Manuscript)
+	body := newTextDocument(payload.Manuscript)
 	s := &Session{
-		Project: project,
-		Payload: payload,
-		Editor:  buffer,
-		EditorState: &editor.State{
-			Buffer:         buffer,
-			SoftWrap:       true,
-			LineNumbers:    editor.LineNumbersOff,
-			NoFolding:      true,
-			NoIndentGuides: true,
-			NoActiveLine:   true,
-			NoAutoClose:    true,
-			Placeholder:    "从这里开始写正文…",
-			Label:          "正文",
-			Font:           editor.Font{Family: designSans, Size: TypeBodySize},
-			LineHeight:     TypeBodyLine,
-		},
+		Project:    project,
+		Payload:    payload,
+		Body:       body,
 		ChatScroll: ui.NewScrollState(),
-		WordCount:  utf8.RuneCountInString(payload.Manuscript),
+		WordCount:  body.Len(),
 	}
 	// The composer comes back the way the author left it.
 	s.draftSignal().Set(payload.ComposerDraft)
-	s.savedEditorVersion = buffer.Version()
 	s.initEditorCursor()
-	s.SourceEditor = editor.NewBuffer(source)
-	s.SourceState = &editor.State{
-		Buffer:         s.SourceEditor,
-		SoftWrap:       true,
-		LineNumbers:    editor.LineNumbersOff,
-		NoFolding:      true,
-		NoIndentGuides: true,
-		NoActiveLine:   true,
-		NoAutoClose:    true,
-		NoScrollbars:   true,
-		Placeholder:    "粘贴或导入原文，然后分段翻译…",
-		Font:           editor.Font{Family: designSans, Size: TypeBodySize},
-		LineHeight:     TypeBodyLine,
-	}
+	s.Source = newTextDocument(source)
 	s.Translations = translations
 	s.RebuildTranslationPlan()
 	if len(s.Payload.Chapters) == 0 && s.Payload.Manuscript != "" {
@@ -294,13 +258,6 @@ func (s *Session) bumpReasoningStreamRev(a *App) {
 // schedules the one autosave that writes both.
 func (s *Session) Sync(a *App) {
 	s.flushStreamBuffers()
-	if s.EditorState != nil {
-		if want := a.uiFontFamily(); s.EditorState.Font.Family != want {
-			s.EditorState.Font.Family = want
-			s.lineStylesSet = false
-			s.EditorState.Refresh()
-		}
-	}
 	// The draft is part of the payload, so a half-typed instruction survives closing
 	// the book or the app. ComposerDraft is updated on every change and restored when
 	// the session opens.
@@ -308,14 +265,14 @@ func (s *Session) Sync(a *App) {
 		s.Payload.ComposerDraft = draft
 		s.scheduleSave(a)
 	}
-	editorDirty := s.Editor.Modified() && s.Editor.Version() != s.scheduledEditorVersion
-	sourceDirty := s.SourceEditor != nil && s.SourceEditor.Modified() &&
-		s.SourceEditor.Version() != s.scheduledSourceVersion
-	if editorDirty || sourceDirty {
+	bodyDirty := s.Body != nil && s.Body.Modified() && s.Body.Version() != s.scheduledBodyVersion
+	sourceDirty := s.Source != nil && s.Source.Modified() &&
+		s.Source.Version() != s.scheduledSourceVersion
+	if bodyDirty || sourceDirty {
 		s.scheduleSave(a)
 	}
-	if s.Editor.Modified() && a.store != nil {
-		version := s.Editor.Version()
+	if s.Body != nil && s.Body.Modified() && a.store != nil {
+		version := s.Body.Version()
 		if version != s.draftJournalVersion && time.Since(s.draftJournalAt) >= time.Second/2 {
 			s.draftJournalAt = time.Now()
 			s.draftJournalVersion = version
@@ -330,7 +287,7 @@ func (s *Session) Sync(a *App) {
 					ID:        models.NewID(),
 					Seq:       s.draftJournalAt.UnixMilli(),
 					Start:     startOffset,
-					Text:      s.Editor.String(),
+					Text:      s.Body.String(),
 					Timestamp: s.draftJournalAt.UnixMilli(),
 				}},
 				UpdatedAt: s.draftJournalAt.UnixMilli(),
@@ -342,7 +299,7 @@ func (s *Session) Sync(a *App) {
 
 // queueDraftJournal keeps at most one waiting snapshot. A slow save or
 // encryption can otherwise leave a row of goroutines each holding a full
-// editor window while waiting for writeMu.
+// manuscript window while waiting for writeMu.
 func (s *Session) queueDraftJournal(st *store.Store, journal models.IncrementalDraftJournal) {
 	s.draftJournalWriter.enqueue(
 		journal,
@@ -382,11 +339,11 @@ func (s *Session) scheduleSave(a *App) {
 	if s.saveTimer != nil {
 		s.saveTimer.Stop()
 	}
-	if s.Editor != nil {
-		s.scheduledEditorVersion = s.Editor.Version()
+	if s.Body != nil {
+		s.scheduledBodyVersion = s.Body.Version()
 	}
-	if s.SourceEditor != nil {
-		s.scheduledSourceVersion = s.SourceEditor.Version()
+	if s.Source != nil {
+		s.scheduledSourceVersion = s.Source.Version()
 	}
 	s.saveTimer = time.AfterFunc(autosaveDelay, func() {
 		a.Update(func() {
@@ -436,7 +393,7 @@ func (s *Session) drainWrites() uint64 {
 }
 
 // SaveAsync writes the same files as SaveNow without holding the UI thread:
-// the buffer and the payload are captured here, the encryption and the disk
+// the document snapshots and the payload are captured here, the encryption and the disk
 // writes run in a goroutine, and the result is applied back on the UI thread.
 // A save that arrives while one is running is remembered and runs after it, so
 // no edit is lost.
@@ -499,26 +456,14 @@ func utf16Length(text string) int {
 	return models.UTF16Length(text)
 }
 
-// utf8Boundary floors a byte offset to the start of its rune so slices taken
-// from editor offsets never split a multi-byte character.
-func utf8Boundary(text string, at int) int {
-	if at <= 0 {
-		return 0
-	}
-	if at >= len(text) {
-		return len(text)
-	}
-	for at > 0 && !utf8.RuneStart(text[at]) {
-		at--
-	}
-	return at
-}
-
-// windowUTF16 is the UTF-16 length of the editor window. The chapter list and
-// continuation anchor read it while rendering, so it is cached per buffer
+// windowUTF16 is the UTF-16 length of the loaded manuscript window. The chapter
+// list and continuation anchor read it while rendering, so it is cached per document
 // version rather than recounted each time.
 func (s *Session) windowUTF16() int {
-	return s.editorBufferStats().units
+	if s == nil || s.Body == nil {
+		return 0
+	}
+	return s.Body.UTF16Len()
 }
 
 func byteOffsetForUTF16(text string, units int) int {
@@ -540,4 +485,48 @@ func byteOffsetForUTF16(text string, units int) int {
 		used += width
 	}
 	return len(text)
+}
+
+// utf16PrefixLength is the UTF-16 length of the first runes of text.
+func utf16PrefixLength(text string, runes int) int {
+	if runes <= 0 || text == "" {
+		return 0
+	}
+	used, count := 0, 0
+	for _, r := range text {
+		if count >= runes {
+			break
+		}
+		if r > 0xFFFF {
+			used += 2
+		} else {
+			used++
+		}
+		count++
+	}
+	return used
+}
+
+// runeOffsetForUTF16 converts a UTF-16 offset to a rune offset, flooring
+// inside a surrogate pair.
+func runeOffsetForUTF16(text string, units int) int {
+	if units <= 0 {
+		return 0
+	}
+	used, runes := 0, 0
+	for _, r := range text {
+		if used >= units {
+			return runes
+		}
+		width := 1
+		if r > 0xFFFF {
+			width = 2
+		}
+		if used+width > units {
+			return runes
+		}
+		used += width
+		runes++
+	}
+	return runes
 }

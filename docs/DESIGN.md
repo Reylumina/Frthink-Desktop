@@ -105,6 +105,7 @@ Tokens live in `internal/design/themes.go` as the single source of truth across 
 
 - **Unified Workbench Header**: Writer, Reader, Translation, Shelf, World and Universe share a `44 DIP` (`ControlHeightRow`) single-line header (`workbenchBarRow` / `workbenchTopBar`) with `Space6` (`24 DIP`) horizontal inset, 16 pt semibold title, 12 pt quiet meta line, trailing actions, and one full-width hairline. Writer integrates its split-pane title and close action into the same row; World keeps one hairline under its title+tabs header; Settings keeps a larger page title with `Space6` top padding. Content stays centered in `contentWidth` (`max 1120 DIP`).
 - **Navigation Rail**: Wide (`216 DIP`, fixed-width without `ui.Split` hover seams) or narrow (`64 DIP` icon rail). Chapter TOC renders only on `/read/{id}`.
+- **Writer Split Resize**: The right manuscript pane and conversation pane use MyGo `ui.Split`. Dragging the divider resizes the panes live on every pointer sample; the manuscript uses `ui/richtext` virtual paragraphs, so only visible paragraphs reflow and a long loaded book does not rewrap as a whole. Keyboard arrows and double-click reset (`460 DIP`) move the divider immediately.
 
 ## Window Chrome & Installer
 
@@ -137,5 +138,5 @@ UI copy is concise, direct Simplified Chinese: single-line baseline page headers
 
 ## Do's and Don'ts
 
-- **Do**: Keep all sizing in DIPs, preserve JSON wire tags and verbatim prompt bytes, reuse shared `internal/kit` controls and MyGo native virtualized widgets (`ui.List`, `ui.GridView`, `ui/editor.Snapshot`), and test new pages with `ui.NewTester`.
+- **Do**: Keep all sizing in DIPs, preserve JSON wire tags and verbatim prompt bytes, reuse shared `internal/kit` controls and MyGo native virtualized widgets (`ui.List`, `ui.GridView`, `ui/richtext` `Document`/`Text`), and test new pages with `ui.NewTester`.
 - **Don't**: Add bilingual ALL-CAPS eyebrows, decorative card gradients, tinted icon-box badges, dark-mode murky shadows, nested `ui.Scroll` containers inside scrollable pages, or redundant dividers between every form row.

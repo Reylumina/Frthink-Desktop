@@ -3,44 +3,50 @@ package app
 import (
 	"slices"
 
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/style"
 )
 
 // initEditorCursor places the shared editor caret at the continuation anchor
 // when pinned within the loaded window, otherwise at the end of the manuscript.
-// Setting it on the Session lets both split preview and full-screen manuscript
-// views open at the exact same place from frame 1.
+// The reveal request is consumed by whichever body editor mounts first, so the
+// split preview and the full-screen page open at the same place.
 func (s *Session) initEditorCursor() {
-	if s == nil || s.EditorState == nil || s.Editor == nil {
+	if s == nil || s.Body == nil {
 		return
 	}
-	text := s.Editor.String()
+	text := s.Body.String()
 	if text == "" {
 		return
 	}
-	target := len(text)
+	target := s.Body.Len()
+	align := style.End
 	if s.Payload.ContinuationAnchor != nil {
-		if b, ok := utf16InWindowByteOffset(text, s.manuscriptOffset(), *s.Payload.ContinuationAnchor); ok {
-			target = b
+		if offset, ok := utf16InWindowRuneOffset(text, s.manuscriptOffset(), *s.Payload.ContinuationAnchor); ok {
+			target = offset
+			if target < s.Body.Len() {
+				align = style.Center
+			}
 		}
 	}
-	s.EditorState.Select(target, target)
+	s.Body.SetSelection(target, target)
+	s.Body.RequestReveal(target, align)
 }
 
-// manuscriptScrollPercent returns the editor's position across the full
+// manuscriptScrollPercent returns the manuscript's position across the full
 // manuscript in [0, 100], matching the reader's progress scale on paged books.
 func manuscriptScrollPercent(s *Session) (float64, bool) {
-	if s == nil || s.EditorState == nil || s.Editor == nil {
+	if s == nil || s.Body == nil {
 		return 0, false
 	}
-	totalLines := s.Editor.LineCount()
-	if totalLines <= 1 {
+	boxes := s.Body.VisibleParagraphs()
+	total := s.Body.ParagraphCount()
+	if len(boxes) == 0 || total <= 1 {
 		return 0, false
 	}
-	first, last := s.EditorState.VisibleLines()
+	first, last := boxes[0].Index, boxes[len(boxes)-1].Index
 	localFrac := 1.0
-	if last < totalLines-1 {
-		denom := max(totalLines-max(last-first, 1), 1)
+	if last < total-1 {
+		denom := max(total-max(last-first, 1), 1)
 		localFrac = min(max(float64(first)/float64(denom), 0), 1)
 	}
 	if s.BodyWindow != nil && s.BodyWindow.TotalUTF16 > 0 {
@@ -52,16 +58,18 @@ func manuscriptScrollPercent(s *Session) (float64, bool) {
 	return localFrac * 100, true
 }
 
-func utf16InWindowByteOffset(text string, windowStart, targetUTF16 int) (int, bool) {
+func utf16InWindowRuneOffset(text string, windowStart, targetUTF16 int) (int, bool) {
 	if targetUTF16 < windowStart || targetUTF16 > windowStart+utf16Length(text) {
 		return 0, false
 	}
-	return byteOffsetForUTF16(text, targetUTF16-windowStart), true
+	return runeOffsetForUTF16(text, targetUTF16-windowStart), true
 }
 
-func scrollEditorToByte(s *Session, byteOffset int) {
-	s.EditorState.Select(byteOffset, byteOffset)
-	s.EditorState.ScrollTo(s.Editor.Pos(byteOffset).Line)
+func scrollEditorToRune(s *Session, offset int, align style.Alignment) {
+	if s == nil || s.Body == nil {
+		return
+	}
+	s.Body.ScrollTo(offset, align)
 }
 
 // jumpToEditorChapter scrolls to the chapter heading, expanding unloaded
@@ -71,9 +79,9 @@ func (a *App) jumpToEditorChapter(s *Session, index int) {
 	if s == nil || index < 0 || index >= len(chapters) {
 		return
 	}
-	offsets := s.chapterByteOffsets()
+	offsets := s.chapterRuneOffsets()
 	if index < len(offsets) && offsets[index] >= 0 {
-		scrollEditorToByte(s, offsets[index])
+		scrollEditorToRune(s, offsets[index], style.Start)
 		s.Payload.ReaderOffset = chapters[index].Location
 		a.Invalidate()
 		return
@@ -89,8 +97,8 @@ func currentChapterIndexForScroll(s *Session) int {
 	if s == nil || len(s.Payload.Chapters) == 0 {
 		return -1
 	}
-	if s.EditorState != nil && s.Editor != nil {
-		if offsets := s.chapterByteOffsets(); len(offsets) > 0 {
+	if s.Body != nil {
+		if offsets := s.chapterRuneOffsets(); len(offsets) > 0 {
 			if idx := chapterIndexForViewport(s, offsets); idx >= 0 {
 				return idx
 			}
@@ -100,14 +108,18 @@ func currentChapterIndexForScroll(s *Session) int {
 }
 
 func chapterIndexForViewport(s *Session, offsets []int) int {
-	first, last := s.EditorState.VisibleLines()
-	if last >= s.Editor.LineCount()-1 {
-		if idx := chapterAtByteOffset(offsets, s.EditorState.Selection().Head); idx >= 0 {
+	boxes := s.Body.VisibleParagraphs()
+	if len(boxes) == 0 {
+		return -1
+	}
+	total := s.Body.ParagraphCount()
+	if boxes[len(boxes)-1].Index >= total-1 {
+		_, caret := s.Body.Selection()
+		if idx := chapterAtRuneOffset(offsets, caret); idx >= 0 {
 			return idx
 		}
 	}
-	lineStart := s.Editor.Offset(editor.Pos{Line: first})
-	if idx := chapterAtByteOffset(offsets, lineStart); idx >= 0 {
+	if idx := chapterAtRuneOffset(offsets, boxes[0].Start); idx >= 0 {
 		return idx
 	}
 	if idx := slices.IndexFunc(offsets, func(off int) bool { return off >= 0 }); idx > 0 {
@@ -116,10 +128,10 @@ func chapterIndexForViewport(s *Session, offsets []int) int {
 	return -1
 }
 
-func chapterAtByteOffset(offsets []int, byteOffset int) int {
+func chapterAtRuneOffset(offsets []int, runeOffset int) int {
 	active := -1
 	for i, off := range offsets {
-		if off >= 0 && off <= byteOffset {
+		if off >= 0 && off <= runeOffset {
 			active = i
 		}
 	}

@@ -77,13 +77,6 @@ const (
 	SidebarWidthWide   float32 = 216
 	SidebarWidthNarrow float32 = 64
 
-	// PreviewWidth is the manuscript column beside the conversation on a wide
-	// window. It is wider than the inspector because it holds prose at the
-	// body's own measure rather than a list of rows.
-	PreviewWidth    float32 = 460
-	PreviewMinWidth float32 = 320
-	PreviewMaxWidth float32 = 720
-
 	PanelGutter float32 = 24
 
 	// readerSearchDebounce is the quiet period before a reader search scans the

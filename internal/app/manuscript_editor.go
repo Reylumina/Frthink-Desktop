@@ -1,0 +1,169 @@
+package app
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
+
+	"frthink/internal/core/models"
+	"frthink/internal/plaintext"
+)
+
+// bodyEditorLook is the editor configuration that needs a remount when it
+// changes: theme, font family, size and line height are fixed when a richtext
+// editor is built, while text, selection and scroll live on the document.
+type bodyEditorLook struct {
+	theme      *ui.Theme
+	font       string
+	size       float32
+	lineHeight float32
+}
+
+func (a *App) bodyEditorLook(c *ui.Context) bodyEditorLook {
+	size := float32(a.settings.BodyFontSize)
+	if size <= 0 {
+		size = TypeBodySize
+	}
+	line := float32(a.settings.ReaderLineHeight)
+	if line <= 0 {
+		line = TypeBodyLine
+	}
+	return bodyEditorLook{
+		theme:      c.Theme(),
+		font:       a.uiFontFamily(),
+		size:       size,
+		lineHeight: line,
+	}
+}
+
+// bodyEditorTheme maps the window palette to a cached richtext theme so both
+// the manuscript and the translation source share one stable theme pointer.
+func (a *App) bodyEditorTheme(t *ui.Theme) *richtext.Theme {
+	key := richtextThemeKey{dark: t.Dark, name: a.settings.ThemeName}
+	if a.cachedRichtextTheme != nil && a.cachedRichtextThemeKey == key {
+		return a.cachedRichtextTheme
+	}
+	p := deskPalette(t)
+	th := richtext.DefaultTheme()
+	th.Text = p.Ink
+	th.Muted = p.InkTertiary
+	th.Link = p.Accent
+	th.Caret = p.Accent
+	th.Selection = p.Selection
+	th.Code = p.Ink
+	th.CodeBackground = p.Field
+	th.CodeBlockBackground = p.Field
+	th.QuoteBar = p.RuleStrong
+	th.QuoteText = p.InkMuted
+	th.Marker = p.InkMuted
+	th.TableBorder = p.Rule
+	th.TableHeaderBackground = p.Field
+	a.cachedRichtextThemeKey = key
+	a.cachedRichtextTheme = th
+	return th
+}
+
+// manuscriptEditor renders the shared virtual-paragraph manuscript editor.
+// Only the paragraphs in view are laid out, so a split drag reflows the visible
+// page instead of rewrapping the whole book.
+func (a *App) manuscriptEditor(s *Session) ui.Element {
+	c := ui.Current()
+	root := ui.Box().Style(
+		style.Grow(1),
+		style.Width(style.Fill),
+		style.MinWidth(0),
+		style.MinHeight(0),
+	)
+	root.Children(func() {
+		ui.DynamicOn(func() bodyEditorLook { return a.bodyEditorLook(c) }, func(look bodyEditorLook) {
+			a.mountedManuscriptEditor(s, look)
+		})
+	})
+	return root
+}
+
+func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Element {
+	if s.Body.pendingReveal {
+		// A pending jump replaces the remembered scroll row for this mount.
+		s.Body.scroll.ScrollTo(0, 0)
+	}
+	el := plaintext.Editor(plaintext.Options{
+		Document:    s.Body.doc,
+		Label:       "正文",
+		Placeholder: "从这里开始写正文…",
+		Font:        look.font,
+		FontSize:    look.size,
+		LineHeight:  look.lineHeight,
+		Theme:       a.bodyEditorTheme(look.theme),
+		Scroll:      s.Body.scroll,
+		Spans:       manuscriptHeadingSpans,
+		OnChange:    func() { s.bodyEdited(a) },
+		OnKey:       func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
+	})
+	lineHeight := look.size * look.lineHeight
+	if s.Payload.ContinuationAnchor != nil {
+		el.DrawOver(func(painter *ui.Painter, box ui.Rect) {
+			s.drawContinuationAnchor(painter, box, lineHeight)
+		})
+	}
+	gen := s.Body.AttachEditor()
+	ui.OnCleanup(func() { s.Body.DetachEditor(gen) })
+	s.Body.applyPendingReveal()
+	el.Style(style.Width(style.Fill), style.Height(style.Fill))
+	return el
+}
+
+// bodyEdited runs after each edit made in the mounted editor.
+func (s *Session) bodyEdited(a *App) {
+	if s == nil || a == nil {
+		return
+	}
+	s.WordCount = manuscriptWordCount(s)
+	s.Sync(a)
+}
+
+func (a *App) manuscriptKey(s *Session, ev ui.KeyEvent) bool {
+	if ev.Mods == ui.Cmd && ev.Key == ui.KeyF {
+		if !ev.Repeat && isManuscriptRoute(ui.Untrack(a.router.Path)) {
+			findStateFor(s).toggle(s)
+		}
+		return true
+	}
+	if ev.Mods == 0 && ev.Key == ui.KeyEscape {
+		state := findStateFor(s)
+		if state.open.Peek() {
+			state.close()
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// manuscriptHeadingSpans gives chapter-title lines the heading scale without
+// storing rich formatting in the manuscript.
+func manuscriptHeadingSpans(_ int, _ richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
+	if len(spans) == 0 {
+		return spans
+	}
+	line := spans[0].Text
+	if len(spans) > 1 {
+		var b strings.Builder
+		for _, span := range spans {
+			b.WriteString(span.Text)
+		}
+		line = b.String()
+	}
+	if !models.IsChapterHeading(line) {
+		return spans
+	}
+	for i := range spans {
+		spans[i].Style = style.Of(spans[i].Style,
+			style.FontSize(ChapterTitleSize),
+			style.FontWeight(600),
+		)
+	}
+	return spans
+}

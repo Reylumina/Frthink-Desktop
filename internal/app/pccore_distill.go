@@ -262,7 +262,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 		checkpoint.Events = cloneEventCards(saved.Events)
 		hasCheckpoint = true
 	}
-	editorSnapshot := s.Editor.Snapshot()
+	bodySnapshot := s.Body.Snapshot()
 	var window *BodyWindow
 	if s.BodyWindow != nil {
 		copied := *s.BodyWindow
@@ -292,7 +292,7 @@ func (a *App) startHeavyDistillation(s *Session) {
 				a.Toast(message)
 			})
 		}
-		manuscript, err := snapshotManuscript(st, projectID, editorSnapshot, window)
+		manuscript, err := snapshotManuscript(st, projectID, bodySnapshot, window)
 		if err != nil {
 			finishEarly("正文读取失败：" + err.Error())
 			return

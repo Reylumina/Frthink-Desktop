@@ -13,10 +13,10 @@ import (
 func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 	source := newTestApp(t)
 	source.NewProject("第一本")
-	source.session.Editor.Set("第一本的正文。")
+	source.session.Body.Set("第一本的正文。")
 	source.session.SaveNow(source)
 	source.NewProject("第二本")
-	source.session.Editor.Set("第二本的正文。")
+	source.session.Body.Set("第二本的正文。")
 	source.session.SaveNow(source)
 	source.settings.GlobalPreset = "流式预设"
 	source.sharedSources = []models.LocalSourceDocument{{
@@ -87,7 +87,7 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 	source := newTestApp(t)
 	source.NewProject("导入书")
-	source.session.Editor.Set("正文。")
+	source.session.Body.Set("正文。")
 	source.session.SaveNow(source)
 	source.sharedSources = []models.LocalSourceDocument{{
 		ID: "shared-rollback", Name: "存档", Content: "存档内容", ImportedAt: 2,
@@ -131,7 +131,7 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 	source := newTestApp(t)
 	source.NewProject("新书")
-	source.session.Editor.Set("新正文。")
+	source.session.Body.Set("新正文。")
 	source.session.SaveNow(source)
 	snapshot, err := source.snapshotFullBackup()
 	if err != nil {

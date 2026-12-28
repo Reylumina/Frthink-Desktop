@@ -87,11 +87,11 @@ func TestAppendingAReplyGoesToTheEnd(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("追加的书")
 	s := a.session
-	s.Editor.Set("第一段。")
+	s.Body.Set("第一段。")
 	message := models.NewChatMessage(models.RoleAssistant, "第二段。")
 
 	s.AppendToManuscript(a, message)
-	if got := s.Editor.String(); got != "第一段。\n\n第二段。" {
+	if got := s.Body.String(); got != "第一段。\n\n第二段。" {
 		t.Fatalf("the manuscript became %q", got)
 	}
 	if s.Payload.LastBodyAppendUndo == nil || s.Payload.LastBodyAppendUndo.Text != "\n\n第二段。" {
@@ -99,7 +99,7 @@ func TestAppendingAReplyGoesToTheEnd(t *testing.T) {
 	}
 
 	s.UndoInsert(a)
-	if got := s.Editor.String(); got != "第一段。" {
+	if got := s.Body.String(); got != "第一段。" {
 		t.Fatalf("the undo left %q", got)
 	}
 }
@@ -109,9 +109,9 @@ func TestAppendingAnEmptyReplyDoesNothing(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("空的追加")
 	s := a.session
-	s.Editor.Set("第一段。")
+	s.Body.Set("第一段。")
 	s.AppendToManuscript(a, models.NewChatMessage(models.RoleAssistant, "   "))
-	if got := s.Editor.String(); got != "第一段。" {
+	if got := s.Body.String(); got != "第一段。" {
 		t.Fatalf("the manuscript became %q", got)
 	}
 	if s.Payload.LastBodyAppendUndo != nil {

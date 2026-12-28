@@ -32,7 +32,7 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 		lines = append(lines, fmt.Sprintf("第 %02d 段，风穿过走廊。", i+1))
 	}
 	lines = append(lines, "第二章 回响", "第二处线索落在窗边。")
-	s.Editor.Set(strings.Join(lines, "\n") + "\n")
+	s.Body.Set(strings.Join(lines, "\n") + "\n")
 	s.Sync(a)
 	a.SaveAll()
 	a.router.Replace("/read/" + s.Project.ID)

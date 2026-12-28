@@ -281,7 +281,7 @@ func TestManuscriptTrimIndent(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	a.session.Editor.Set("第一章\n\n\u3000\u3000第一段。\n\n  第二段。")
+	a.session.Body.Set("第一章\n\n\u3000\u3000第一段。\n\n  第二段。")
 	a.router.Push("/manuscript/" + a.session.Project.ID)
 	settlePage(tt)
 
@@ -292,7 +292,7 @@ func TestManuscriptTrimIndent(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got := a.session.Editor.String(); got != "第一章\n\n第一段。\n\n第二段。" {
+	if got := a.session.Body.String(); got != "第一章\n\n第一段。\n\n第二段。" {
 		t.Fatalf("trimmed manuscript = %q", got)
 	}
 }

@@ -170,6 +170,7 @@ func manuscriptScrollTrack(c *ui.Context, cur manuscriptBarState) {
 func (a *App) manuscriptPreview(s *Session) {
 	c := ui.Current()
 	ui.Column().Style(
+		style.Width(style.Fill),
 		style.Height(style.Fill),
 		style.BorderWidth(0, 0, 0, 1),
 		deskStyle(c, func(p palette) style.Attr {
@@ -186,7 +187,7 @@ func (a *App) manuscriptPreview(s *Session) {
 			style.Width(style.Fill),
 			style.Padding(Space4, Space6),
 		).Children(func() {
-			a.manuscriptEditor(s).Style(style.Grow(1), style.Width(style.Fill))
+			a.manuscriptEditor(s)
 		})
 	})
 }

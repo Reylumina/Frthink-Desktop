@@ -146,9 +146,9 @@ func (s *Session) SyncReader(a *App) {
 	if a != nil && a.store != nil {
 		s.readerStore = a.store
 	}
-	version := s.Editor.Version()
+	version := s.Body.Version()
 	if !s.ReaderPrepared || version != s.ReaderVersion {
-		winText := s.Editor.String()
+		winText := s.Body.String()
 		winParagraphs := models.SplitParagraphs(winText)
 		s.readerWindowStartsNL = strings.HasPrefix(winText, "\n")
 		s.readerWindowShifted = false

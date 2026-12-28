@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
 )
@@ -17,13 +17,13 @@ func TestInsertAtCursor(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	s := a.session
-	s.Editor.Set("Hello world")
-	s.EditorState.SetSelections(editor.Selection{Anchor: 5, Head: 5})
+	s.Body.Set("Hello world")
+	s.Body.SetSelection(5, 5)
 	s.Insert(a, models.NewChatMessage(models.RoleAssistant, " there"))
-	if got := s.Editor.String(); got != "Hello there world" {
+	if got := s.Body.String(); got != "Hello there world" {
 		t.Fatalf("manuscript = %q", got)
 	}
-	if got := s.EditorState.Cursor(); got != len("Hello there") {
+	if got := s.Body.Cursor(); got != len("Hello there") {
 		t.Fatalf("cursor = %d", got)
 	}
 	if len(s.Payload.BodyAppendReceipts) != 1 || s.Payload.BodyAppendReceipts[0].Location != 5 {
@@ -33,29 +33,29 @@ func TestInsertAtCursor(t *testing.T) {
 		t.Fatal("undo receipt missing")
 	}
 	s.UndoInsert(a)
-	if got := s.Editor.String(); got != "Hello world" {
+	if got := s.Body.String(); got != "Hello world" {
 		t.Fatalf("after undo = %q", got)
 	}
 	if s.Payload.LastBodyAppendRedo == nil {
 		t.Fatal("redo receipt missing")
 	}
 	s.RedoInsert(a)
-	if got := s.Editor.String(); got != "Hello there world" {
+	if got := s.Body.String(); got != "Hello there world" {
 		t.Fatalf("after redo = %q", got)
 	}
-	if got := s.EditorState.Cursor(); got != len("Hello there") {
+	if got := s.Body.Cursor(); got != len("Hello there") {
 		t.Fatalf("redo cursor = %d", got)
 	}
 }
 
-func TestRewriteSelectionSnapsToUTF8Boundaries(t *testing.T) {
+func TestRewriteSelectionUsesRuneOffsets(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("边界")
 	s := a.session
 	text := "a🙂b"
-	s.Editor.Set(text)
-	// Byte 2 falls inside the four-byte emoji, byte 5 starts the trailing b.
-	s.EditorState.SetSelections(editor.Selection{Anchor: 2, Head: 5})
+	s.Body.Set(text)
+	// The second rune is the complete emoji, including its surrogate pair.
+	s.Body.SetSelection(1, 2)
 
 	a.beginRewrite(s)
 
@@ -67,22 +67,22 @@ func TestRewriteSelectionSnapsToUTF8Boundaries(t *testing.T) {
 	}
 }
 
-func TestUTF8BoundaryFloorsOffsets(t *testing.T) {
+func TestUTF16ConversionFloorsInsideSurrogate(t *testing.T) {
 	text := "a🙂b"
-	if got := utf8Boundary(text, -3); got != 0 {
+	if got := runeOffsetForUTF16(text, -3); got != 0 {
 		t.Fatalf("negative offset = %d, want 0", got)
 	}
-	if got := utf8Boundary(text, 2); got != 1 {
-		t.Fatalf("mid-rune offset = %d, want 1", got)
+	if got := runeOffsetForUTF16(text, 2); got != 1 {
+		t.Fatalf("mid-surrogate offset = %d, want 1", got)
 	}
-	if got := utf8Boundary(text, 4); got != 1 {
-		t.Fatalf("last emoji byte = %d, want 1", got)
+	if got := runeOffsetForUTF16(text, 3); got != 2 {
+		t.Fatalf("after surrogate offset = %d, want 2", got)
 	}
-	if got := utf8Boundary(text, 5); got != 5 {
-		t.Fatalf("rune-start offset = %d, want 5", got)
+	if got := runeOffsetForUTF16(text, 99); got != 3 {
+		t.Fatalf("past-end offset = %d, want 3", got)
 	}
-	if got := utf8Boundary(text, 99); got != len(text) {
-		t.Fatalf("past-end offset = %d, want %d", got, len(text))
+	if got := utf16PrefixLength(text, 2); got != 3 {
+		t.Fatalf("prefix units = %d, want 3", got)
 	}
 }
 
@@ -115,8 +115,8 @@ func TestRewriteAppliesToSelection(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	s := a.session
-	s.Editor.Set("hello world")
-	s.EditorState.SetSelections(editor.Selection{Anchor: 0, Head: 5})
+	s.Body.Set("hello world")
+	s.Body.SetSelection(0, 5)
 	a.beginRewrite(s)
 	if a.rewriteSelected != "hello" {
 		t.Fatalf("selected = %q", a.rewriteSelected)
@@ -128,10 +128,10 @@ func TestRewriteAppliesToSelection(t *testing.T) {
 	}
 	a.rewriteResult = "hi"
 	a.applyRewrite(s)
-	if got := s.Editor.String(); got != "hi world" {
+	if got := s.Body.String(); got != "hi world" {
 		t.Fatalf("manuscript = %q", got)
 	}
-	if got := s.EditorState.Cursor(); got != 2 {
+	if got := s.Body.Cursor(); got != 2 {
 		t.Fatalf("cursor = %d", got)
 	}
 }
@@ -324,7 +324,7 @@ func TestToastStackingAndDismiss(t *testing.T) {
 	}
 }
 
-func TestChapterByteOffsetsRespectBodyWindow(t *testing.T) {
+func TestChapterRuneOffsetsRespectBodyWindow(t *testing.T) {
 	prefix := "第一章 开始\n\n雨落。\n\n"
 	text := "第二章 之后\n\n🙂 继续"
 	s := &Session{Payload: models.NewProjectPayload()}
@@ -334,26 +334,27 @@ func TestChapterByteOffsetsRespectBodyWindow(t *testing.T) {
 	}
 	s.BodyWindow = &BodyWindow{StartUTF16: models.UTF16Length(prefix)}
 
-	offsets := s.chapterByteOffsetsFor(text)
+	offsets := s.chapterRuneOffsetsFor(text)
 	if len(offsets) != 2 || offsets[0] != -1 || offsets[1] != 0 {
 		t.Fatalf("offsets = %v, want [-1 0]", offsets)
 	}
 }
 
-func TestChapterByteOffsetsUseUTF16Locations(t *testing.T) {
+func TestChapterRuneOffsetsUseUTF16Locations(t *testing.T) {
 	text := "第一章 开始\n\n雨落。\n\n第二章 之后\n\n🙂 继续"
 	start := strings.Index(text, "第二章")
+	want := utf8.RuneCountInString(text[:start])
 	s := &Session{Payload: models.NewProjectPayload()}
 	s.Payload.Chapters = []models.Chapter{
 		{Location: 0},
 		{Location: models.UTF16Length(text[:start])},
 	}
 
-	offsets := s.chapterByteOffsetsFor(text)
-	if len(offsets) != 2 || offsets[0] != 0 || offsets[1] != start {
-		t.Fatalf("offsets = %v, want [0 %d]", offsets, start)
+	offsets := s.chapterRuneOffsetsFor(text)
+	if len(offsets) != 2 || offsets[0] != 0 || offsets[1] != want {
+		t.Fatalf("offsets = %v, want [0 %d]", offsets, want)
 	}
-	if again := s.chapterByteOffsetsFor(text); len(again) != 2 || again[1] != start {
+	if again := s.chapterRuneOffsetsFor(text); len(again) != 2 || again[1] != want {
 		t.Fatalf("cached offsets = %v", again)
 	}
 }

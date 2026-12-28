@@ -9,7 +9,7 @@ import (
 
 // The writing conversation's geometry. The manuscript and reader use paper;
 // this plane stays flat and derives its measure from the available pane so the
-// inspector cannot squeeze prose past its boundary.
+// manuscript divider cannot squeeze prose past its boundary.
 
 // writerPaperInset reserves horizontal room around the text measure. It is a
 // typographic margin on the flat plane, not the inset of a raised sheet.
@@ -36,7 +36,7 @@ const (
 // 16 DIP margin on each side and stops at the width a full 780 DIP measure
 // needs, so a maximized window gets a readable column rather than a banner.
 func (a *App) writerPaperWidth() float32 {
-	width := a.writerPaneWidth() - Space4*2
+	width := max(a.writerLayout.chatPaneWidth.Get()-Space4*2, 0)
 	if limit := chatMeasure + writerPaperGutter + writerPaperInset*2; width > limit {
 		width = limit
 	}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
@@ -28,17 +27,8 @@ func (a *App) manuscriptPage(id string) {
 		return
 	}
 	s.Sync(a)
-	a.syncBodyTypography(s)
-	a.syncManuscriptStyles(s)
 	state := findStateFor(s)
 	applyPendingJump(s, state)
-	a.installFindInput(s, state)
-	ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
-		if et := a.editorTheme(theme); s.EditorState.Theme != et {
-			s.EditorState.Theme = et
-			s.EditorState.Refresh()
-		}
-	})
 	narrow := isNarrow()
 	page := ui.Column().Style(
 		style.Width(style.Fill),
@@ -89,12 +79,12 @@ func manuscriptMetaFor(s *Session) manuscriptMeta {
 		Words:     fmt.Sprintf("%s 字", formatCount(manuscriptWordCount(s))),
 		SaveLabel: saveLabel,
 		SaveTone:  saveTone,
-		Indented:  editorHasLineIndent(s),
+		Indented:  s.Body.HasLineIndent(),
 	}
 }
 
 func manuscriptWordCount(s *Session) int {
-	count := editorRuneCount(s)
+	count := s.Body.Len()
 	if s.BodyWindow != nil {
 		count += s.BodyWindow.PrefixCharacterCount
 	}
@@ -107,7 +97,7 @@ func manuscriptSaveStatus(s *Session) (string, kit.StatusTone) {
 		return "保存已暂停", kit.StatusDanger
 	case s.saving:
 		return "保存中", kit.StatusActive
-	case s.Editor.Modified():
+	case s.Body.Modified():
 		return "未保存", kit.StatusWarning
 	default:
 		return "已保存", kit.StatusSuccess
@@ -244,22 +234,20 @@ func applyPendingJump(s *Session, state *findState) {
 	if state.pendingLocation < 0 {
 		return
 	}
-	text := s.Editor.String()
-	offset, ok := utf16InWindowByteOffset(text, s.manuscriptOffset(), state.pendingLocation)
+	text := s.Body.String()
+	offset, ok := utf16InWindowRuneOffset(text, s.manuscriptOffset(), state.pendingLocation)
 	if !ok {
 		if !s.bodyExpandRunning {
 			state.pendingLocation = -1
 		}
 		return
 	}
-	scrollEditorToByte(s, offset)
+	scrollEditorToRune(s, offset, style.Start)
 	state.pendingLocation = -1
 }
 
 func (a *App) enterReaderAtCurrentChapter(s *Session, id string) {
-	text := s.Editor.String()
-	cursor := utf8Boundary(text, s.EditorState.Cursor())
-	target := s.manuscriptOffset() + utf16Length(text[:cursor])
+	target := s.manuscriptOffset() + s.Body.UTF16Prefix(s.Body.Cursor())
 	if chapter, ok := chapterAtCursor(s); ok {
 		target = chapter.Location
 	}
@@ -272,17 +260,13 @@ func (a *App) enterReaderAtCurrentChapter(s *Session, id string) {
 	a.pushPage(routeRead(id))
 }
 
-func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...editor.Edit) {
+func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...textEdit) {
 	if len(edits) == 0 {
 		return
 	}
-	s.Editor.Transact(func() {
-		s.Editor.NameStep(stepName)
-		s.Editor.Edit(edits...)
-	})
-	s.lineStylesSet = false
+	s.Body.ApplyEdits(stepName, edits...)
 	s.Sync(a)
-	text := s.Editor.String()
+	text := s.Body.String()
 	tailChapters := models.ScanChapters(text)
 	if s.BodyWindow != nil {
 		offset := s.BodyWindow.StartUTF16
@@ -300,7 +284,7 @@ func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...editor.
 	} else {
 		s.Payload.Chapters = tailChapters
 	}
-	s.WordCount = utf8.RuneCountInString(text)
+	s.WordCount = s.Body.Len()
 	if s.BodyWindow != nil {
 		s.WordCount += s.BodyWindow.PrefixCharacterCount
 	}
@@ -308,7 +292,7 @@ func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...editor.
 }
 
 func trimLineIndent(s *Session, a *App) {
-	edits := lineIndentEdits(s.Editor.String())
+	edits := lineIndentEdits(s.Body.String())
 	if len(edits) == 0 {
 		return
 	}
@@ -316,27 +300,19 @@ func trimLineIndent(s *Session, a *App) {
 	a.Toast("已去除首行缩进")
 }
 
-func lineIndentEdits(text string) []editor.Edit {
-	var edits []editor.Edit
-	for lineStart := 0; lineStart <= len(text); {
-		lineEnd := strings.IndexByte(text[lineStart:], '\n')
-		if lineEnd < 0 {
-			lineEnd = len(text)
-		} else {
-			lineEnd += lineStart
-		}
-		line := text[lineStart:lineEnd]
+func lineIndentEdits(text string) []textEdit {
+	var edits []textEdit
+	lineStart := 0
+	for line := range strings.SplitSeq(text, "\n") {
 		trimmed := strings.TrimLeft(line, " \t\u3000")
 		if len(trimmed) < len(line) {
-			edits = append(edits, editor.Edit{
+			leading := line[:len(line)-len(trimmed)]
+			edits = append(edits, textEdit{
 				Start: lineStart,
-				End:   lineStart + len(line) - len(trimmed),
+				End:   lineStart + utf8.RuneCountInString(leading),
 			})
 		}
-		if lineEnd == len(text) {
-			break
-		}
-		lineStart = lineEnd + 1
+		lineStart += utf8.RuneCountInString(line) + 1
 	}
 	return edits
 }

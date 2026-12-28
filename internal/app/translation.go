@@ -23,23 +23,21 @@ func (a *App) translationPage(id string) {
 		return
 	}
 	s.Sync(a)
-	if s.SourceState != nil {
-		ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
-			s.SourceState.Theme = a.editorTheme(theme)
-		})
-	}
 	provider := a.translationProvider()
 	providerLabel := "尚未选择 AI 服务商"
 	if provider != nil {
 		providerLabel = provider.DisplayTitle() + "（" + provider.ResolvedModel() + "）"
 	}
 	width := a.pageWidth()
-	stale := s.TranslationVersion != s.SourceEditor.Version() && sourceNonEmpty(s)
+	stale := s.TranslationVersion != s.Source.Version() && s.Source.NonEmpty()
 	translationview.Render(translationview.Props{
 		ProviderLabel:     providerLabel,
 		PageWidth:         width,
 		Narrow:            isNarrow() || width < 860,
-		Source:            s.SourceState,
+		Source:            s.Source.Document(),
+		SourceScroll:      s.Source.Scroll(),
+		SourceTheme:       a.bodyEditorTheme(c.Theme()),
+		OnSourceEdited:    func() { s.Sync(a) },
 		Plan:              s.TranslationPlan,
 		TranslationCache:  s.TranslationCache,
 		Running:           s.TranslationRunning,
@@ -102,10 +100,10 @@ func (a *App) applyTranslationSource(s *Session, path string) {
 				return
 			}
 			s.SourceLoadFailed = false
-			s.SourceEditor.Set(text)
+			s.Source.Set(text)
 			s.RebuildTranslationPlan()
 			s.SaveNow(a)
-			if s.SourceEditor.Modified() {
+			if s.Source.Modified() {
 				s.SourceLoadFailed = true
 				a.Error("原文保存失败，已停止写回；修复 source.txt 后重新打开。")
 				return

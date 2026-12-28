@@ -3,10 +3,10 @@ package app
 import (
 	"fmt"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"frthink/internal/kit"
 )
@@ -52,8 +52,8 @@ func (state *findState) toggle(s *Session) {
 		state.close()
 		return
 	}
-	selection := s.EditorState.Selection()
-	state.anchor = min(selection.Anchor, selection.Head)
+	anchor, caret := s.Body.Selection()
+	state.anchor = min(anchor, caret)
 	state.recompute(s, state.anchor, false)
 	state.selectCurrent(s)
 	state.focusQuery = true
@@ -62,16 +62,14 @@ func (state *findState) toggle(s *Session) {
 }
 
 func (state *findState) recompute(s *Session, anchor int, selectMatch bool) {
-	snapshot := s.Editor.Snapshot()
-	state.scan(snapshot.String(), snapshot.Version(), state.query.Peek(), state.caseSensitive.Peek(), anchor)
+	state.scan(s.Body.String(), s.Body.Version(), state.query.Peek(), state.caseSensitive.Peek(), anchor)
 	if selectMatch {
 		state.selectCurrent(s)
 	}
 }
 
 func (state *findState) ensure(s *Session) bool {
-	snapshot := s.Editor.Snapshot()
-	if state.scanned && state.version == snapshot.Version() &&
+	if state.scanned && state.version == s.Body.Version() &&
 		state.matchedQuery == state.query.Peek() && state.matchedCase == state.caseSensitive.Peek() {
 		return false
 	}
@@ -89,7 +87,7 @@ func (state *findState) step(s *Session, delta int) {
 func (state *findState) selectCurrent(s *Session) bool {
 	match, ok := state.currentMatch()
 	if ok {
-		s.EditorState.Select(match.Start, match.End)
+		s.Body.SetSelection(match.Start, match.End)
 	}
 	return ok
 }
@@ -97,25 +95,6 @@ func (state *findState) selectCurrent(s *Session) bool {
 func (state *findState) noMatches() bool {
 	state.rev.Get()
 	return len(state.matches) == 0
-}
-
-func (a *App) installFindInput(s *Session, state *findState) {
-	s.EditorState.OnInput = func(ev editor.InputEvent) bool {
-		if ev.Kind != editor.InputKeyDown || !isManuscriptRoute(ui.Untrack(a.router.Path)) {
-			return false
-		}
-		switch {
-		case ev.Mods == ui.Cmd && ev.Key == ui.KeyF:
-			if !ev.Repeat {
-				state.toggle(s)
-			}
-			return true
-		case ev.Mods == 0 && ev.Key == ui.KeyEscape && state.open.Peek():
-			state.close()
-			return true
-		}
-		return false
-	}
 }
 
 func (a *App) findBar(s *Session, state *findState, narrow bool) {
@@ -243,21 +222,21 @@ func findCaseToggle(c *ui.Context, s *Session, state *findState) {
 
 func (a *App) replaceCurrent(s *Session, state *findState) {
 	state.ensure(s)
-	text := s.Editor.String()
-	edit, ok := state.currentEdit(text, state.replace.Peek())
+	edit, ok := state.currentEdit(s.Body.Len(), state.replace.Peek())
 	switch {
 	case !ok:
 		state.bump()
 		return
-	case text[edit.Start:edit.End] == edit.Text:
+	case s.Body.Snapshot().Slice(edit.Start, edit.End).String() == edit.Text:
 		state.step(s, 1)
 		return
 	}
-	a.applyManuscriptEdits(s, "替换", editor.Edit{Start: edit.Start, End: edit.End, Text: edit.Text})
-	state.recompute(s, edit.Start+len(edit.Text), false)
+	a.applyManuscriptEdits(s, "替换", textEdit{Start: edit.Start, End: edit.End, Text: edit.Text})
+	after := edit.Start + utf8.RuneCountInString(edit.Text)
+	state.recompute(s, after, false)
 	if !state.selectCurrent(s) {
-		caret := min(edit.Start+len(edit.Text), len(s.Editor.String()))
-		s.EditorState.Select(caret, caret)
+		caret := min(after, s.Body.Len())
+		s.Body.SetSelection(caret, caret)
 	}
 	state.bump()
 }
@@ -269,11 +248,11 @@ func (a *App) replaceAll(s *Session, state *findState) {
 		return
 	}
 	edits := replacementEdits(state.matches, state.replace.Peek())
-	editorEdits := make([]editor.Edit, len(edits))
+	bodyEdits := make([]textEdit, len(edits))
 	for i, edit := range edits {
-		editorEdits[i] = editor.Edit{Start: edit.Start, End: edit.End, Text: edit.Text}
+		bodyEdits[i] = textEdit{Start: edit.Start, End: edit.End, Text: edit.Text}
 	}
-	a.applyManuscriptEdits(s, "全部替换", editorEdits...)
+	a.applyManuscriptEdits(s, "全部替换", bodyEdits...)
 	a.Toast(fmt.Sprintf("已替换 %d 处", len(edits)))
 	state.recompute(s, 0, true)
 	state.bump()

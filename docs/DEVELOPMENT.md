@@ -12,7 +12,7 @@ Read the relevant MyGo source in the Go module cache
 (`go list -m -f '{{.Dir}}' github.com/egoist/mygo`) before building a custom
 control or helper. Prefer native MyGo 1.0 primitives (`ui.Signal`,
 `ui.Set`, `ui.NewSelector`, `ui.Show`, `ui.Dynamic`, `ui.DynamicOn`, `ui.List`,
-`ui.GridView`, `ui/editor.Buffer.Snapshot`, `ui.SelectBase`, `ui.ComboboxBase`,
+`ui.GridView`, `ui.Split`, `ui/richtext` `Document`/`Text`, `ui.SelectBase`, `ui.ComboboxBase`,
 `ui.PopoverBase`, `ui.DialogBase`, `ui.ToastViewportBase`, `ui.SwitchBase`,
 `ui.CollapsibleBase`, `ui.SearchField`, `kit.SliderSignal`, `kit.SwitchSignal`,
 `kit.SelectField`, `kit.PopoverIconButton`, `kit.MoreMenuButton`,
@@ -81,10 +81,10 @@ headless tests remain deterministic.
 - Full JSON backups (including `gzip+base64` compressed JSON backups) stream
   through `PlanFullImport` / `EachProject` / `EachSharedSource`
   (`full_stream.go`, `envelope.go`).
-- Remember `Session.Editor` may hold only the trailing 2-page window on paged
+- Remember `Session.Body` may hold only the trailing 2-page window on paged
   books: use `Session.FullManuscript(a)` / `snapshotManuscript` /
-  `ensurePayloadBodyIn` for whole-book operations, and `Editor.Snapshot()` for
-  zero-copy background reads.
+  `ensurePayloadBodyIn` for whole-book operations, and `Body.Snapshot()` for
+  immutable background reads.
 - Local data lives in `os.UserConfigDir()/Frthink` (see
   `docs/ARCHITECTURE.md` for directory layout). Never delete a user's real
   `payload.json` while debugging encryption; always use a temp directory.

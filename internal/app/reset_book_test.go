@@ -16,13 +16,13 @@ func TestResetBookState(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("重置的门")
 	s := a.session
-	s.Editor.Set("第一章 海雾\n\n灯亮着，风从窗缝里进来。")
+	s.Body.Set("第一章 海雾\n\n灯亮着，风从窗缝里进来。")
 	s.Payload.World = models.NewWorldBook()
 	s.Payload.World.Setting = "雨夜与铁皮屋顶"
 	s.Payload.ComposerDraft = "写了一半的话"
 	s.Payload.ReaderOffset = 120
 	s.Payload.ReaderBookmarkOffset = 80
-	s.SourceEditor.Set("The lamp was on.")
+	s.Source.Set("The lamp was on.")
 	a.SaveAll()
 	project := s.Project
 	segments := []models.TranslationSegment{
@@ -67,7 +67,7 @@ func TestResetBookState(t *testing.T) {
 func TestTheShelfCardResetsThroughAConfirmation(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("重置的架")
-	a.session.Editor.Set("正文留着。")
+	a.session.Body.Set("正文留着。")
 	a.session.Payload.ComposerDraft = "草稿要清掉"
 	a.SaveAll()
 	project := a.session.Project
@@ -98,7 +98,7 @@ func TestTheShelfCardResetsThroughAConfirmation(t *testing.T) {
 	if a.session == nil || a.session.Project.ID != project.ID {
 		t.Fatalf("the book was not reopened: %+v", a.session)
 	}
-	if got := a.session.Editor.String(); got != "正文留着。" {
+	if got := a.session.Body.String(); got != "正文留着。" {
 		t.Fatalf("the manuscript became %q", got)
 	}
 	if a.session.Payload.ComposerDraft != "" {
