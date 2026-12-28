@@ -220,19 +220,11 @@ func (a *App) banner() {
 }
 
 func currentChapterIndex(s *Session) int {
-	offsets := s.chapterRuneOffsets()
-	cursor := s.Body.Cursor()
-	index := -1
-	for i, offset := range offsets {
-		if offset < 0 {
-			continue
-		}
-		if offset > cursor {
-			break
-		}
-		index = i
+	if s == nil || s.Body == nil {
+		return -1
 	}
-	return index
+	location := s.manuscriptOffset() + s.Body.UTF16Prefix(s.Body.Cursor())
+	return s.chapterIndexAtLocation(location)
 }
 
 // sidebarMeta is the narrow line under a book in the rail: the two numbers that

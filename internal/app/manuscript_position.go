@@ -1,35 +1,114 @@
 package app
 
 import (
-	"slices"
+	"sort"
 
 	"github.com/egoist/mygo/style"
 )
 
+type manuscriptPoint struct {
+	offset int
+	align  style.Alignment
+}
+
+type manuscriptRange struct {
+	first int
+	last  int
+}
+
+// manuscriptPosition is the single source of truth for manuscript navigation.
+// Optional positions use nil, so there is no parallel active/pending state.
+type manuscriptPosition struct {
+	target          *manuscriptPoint
+	anchor          *manuscriptPoint
+	settled         manuscriptRange
+	pendingLocation *int
+
+	chapterVersion   uint64
+	chapterOffsets   []int
+	chapterLocations []int
+	chapterBase      int
+}
+
+func (p manuscriptPosition) restorePoint() (manuscriptPoint, bool) {
+	if p.target != nil {
+		return *p.target, true
+	}
+	if p.anchor != nil {
+		return *p.anchor, true
+	}
+	return manuscriptPoint{}, false
+}
+
+func (p *manuscriptPosition) settle(point manuscriptPoint, visible manuscriptRange) {
+	p.target = nil
+	p.anchor = &point
+	p.settled = visible
+}
+
 // initEditorCursor places the shared editor caret at the continuation anchor
 // when pinned within the loaded window, otherwise at the end of the manuscript.
-// The reveal request is consumed by whichever body editor mounts first, so the
-// split preview and the full-screen page open at the same place.
 func (s *Session) initEditorCursor() {
-	if s == nil || s.Body == nil {
+	if s == nil || s.Body == nil || s.Body.Len() == 0 {
 		return
 	}
-	text := s.Body.String()
-	if text == "" {
-		return
-	}
-	target := s.Body.Len()
-	align := style.End
-	if s.Payload.ContinuationAnchor != nil {
-		if offset, ok := utf16InWindowRuneOffset(text, s.manuscriptOffset(), *s.Payload.ContinuationAnchor); ok {
-			target = offset
-			if target < s.Body.Len() {
-				align = style.Center
+	point := manuscriptPoint{offset: s.Body.Len(), align: style.End}
+	if anchor := s.Payload.ContinuationAnchor; anchor != nil {
+		if offset, ok := utf16InWindowRuneOffset(s.Body.String(), s.manuscriptOffset(), *anchor); ok {
+			point = manuscriptPoint{offset: offset, align: style.Center}
+			if offset == s.Body.Len() {
+				point.align = style.End
 			}
 		}
 	}
-	s.Body.SetSelection(target, target)
-	s.Body.RequestReveal(target, align)
+	s.revealManuscript(point)
+}
+
+func (s *Session) revealManuscript(point manuscriptPoint) {
+	if s == nil || s.Body == nil {
+		return
+	}
+	point.offset = max(0, min(point.offset, s.Body.Len()))
+	s.Body.SetSelection(point.offset, point.offset)
+	s.manuscript.target = &point
+	s.scrollManuscriptTo(point)
+}
+
+func (s *Session) restoreManuscriptPosition() {
+	if s == nil || s.Body == nil {
+		return
+	}
+	if point, ok := s.manuscript.restorePoint(); ok {
+		s.scrollManuscriptTo(point)
+	}
+}
+
+func (s *Session) scrollManuscriptTo(point manuscriptPoint) {
+	s.Body.doc.ScrollToParagraph(s.Body.paragraphAtRune(point.offset), point.align)
+}
+
+// observeManuscriptPosition keeps one settled paragraph anchor for remounts.
+func (s *Session) observeManuscriptPosition() {
+	if s == nil || s.Body == nil {
+		return
+	}
+	boxes := s.Body.VisibleParagraphs()
+	if len(boxes) == 0 {
+		return
+	}
+	visible := manuscriptRange{first: boxes[0].Start, last: boxes[len(boxes)-1].Start}
+	pos := &s.manuscript
+	if target := pos.target; target != nil {
+		index := s.Body.paragraphAtRune(target.offset)
+		if index >= boxes[0].Index && index <= boxes[len(boxes)-1].Index {
+			pos.settle(*target, visible)
+		}
+		return
+	}
+	if pos.anchor != nil && pos.settled == visible {
+		return
+	}
+	pos.settle(manuscriptPoint{offset: boxes[0].Start, align: style.Start}, visible)
 }
 
 // manuscriptScrollPercent returns the manuscript's position across the full
@@ -65,10 +144,41 @@ func utf16InWindowRuneOffset(text string, windowStart, targetUTF16 int) (int, bo
 	return runeOffsetForUTF16(text, targetUTF16-windowStart), true
 }
 
-// goToChapter navigates to a chapter heading, expanding unloaded earlier pages
-// automatically when needed. The live view stays mounted: the editor reveals
-// the paragraph on the next layout instead of rebuilding the page and letting
-// TrackScroll restore the old row.
+func (s *Session) revealManuscriptLocation(location int) bool {
+	if s == nil || s.Body == nil {
+		return false
+	}
+	offset, ok := utf16InWindowRuneOffset(s.Body.String(), s.manuscriptOffset(), location)
+	if !ok {
+		return false
+	}
+	s.revealManuscript(manuscriptPoint{offset: offset, align: style.Start})
+	return true
+}
+
+func (s *Session) resolveManuscriptLocation() bool {
+	pending := s.manuscript.pendingLocation
+	if pending == nil {
+		return false
+	}
+	s.manuscript.pendingLocation = nil
+	return s.revealManuscriptLocation(*pending)
+}
+
+func (s *Session) navigateManuscriptToLocation(a *App, location int) {
+	if s == nil {
+		return
+	}
+	if s.revealManuscriptLocation(location) {
+		return
+	}
+	s.manuscript.pendingLocation = &location
+	if location < s.manuscriptOffset() {
+		s.LoadAllEarlierPages(a)
+	}
+}
+
+// goToChapter expands unloaded pages when the chapter heading is not loaded.
 func (a *App) goToChapter(s *Session, index int) {
 	if s == nil {
 		return
@@ -79,16 +189,16 @@ func (a *App) goToChapter(s *Session, index int) {
 	}
 	offsets := s.chapterRuneOffsets()
 	if index < len(offsets) && offsets[index] >= 0 {
-		s.Body.NavigateTo(offsets[index], style.Start)
+		s.revealManuscript(manuscriptPoint{offset: offsets[index], align: style.Start})
 		s.Payload.ReaderOffset = chapters[index].Location
 		return
 	}
-	findStateFor(s).pendingLocation = chapters[index].Location
+	location := chapters[index].Location
+	s.Payload.ReaderOffset = location
+	s.manuscript.pendingLocation = &location
 	s.LoadAllEarlierPages(a)
 }
 
-// stepChapter moves one chapter from the chapter currently at the viewport,
-// resolving the source at click time rather than trusting a cached view label.
 func (a *App) stepChapter(s *Session, delta int) {
 	if s == nil || len(s.Payload.Chapters) == 0 {
 		return
@@ -100,50 +210,32 @@ func (a *App) stepChapter(s *Session, delta int) {
 	a.goToChapter(s, current+delta)
 }
 
-// currentChapterIndexForScroll resolves the active chapter for the viewport,
-// preferring the caret near EOF and the preceding chapter before the first
-// loaded heading on a paged tail.
+// currentChapterIndexForScroll resolves the chapter from the full-book
+// position, so headings in unloaded pages still count.
 func currentChapterIndexForScroll(s *Session) int {
-	if s == nil || len(s.Payload.Chapters) == 0 {
+	if s == nil || s.Body == nil || len(s.Payload.Chapters) == 0 {
 		return -1
 	}
-	if s.Body != nil {
-		if offsets := s.chapterRuneOffsets(); len(offsets) > 0 {
-			if idx := chapterIndexForViewport(s, offsets); idx >= 0 {
-				return idx
-			}
-		}
+	boxes := s.Body.VisibleParagraphs()
+	if len(boxes) == 0 {
+		return currentChapterIndex(s)
+	}
+	runeOffset := boxes[0].Start
+	if boxes[len(boxes)-1].Index >= s.Body.ParagraphCount()-1 {
+		_, runeOffset = s.Body.Selection()
+	}
+	location := s.manuscriptOffset() + s.Body.UTF16Prefix(runeOffset)
+	if index := s.chapterIndexAtLocation(location); index >= 0 {
+		return index
 	}
 	return currentChapterIndex(s)
 }
 
-func chapterIndexForViewport(s *Session, offsets []int) int {
-	boxes := s.Body.VisibleParagraphs()
-	if len(boxes) == 0 {
+func (s *Session) chapterIndexAtLocation(location int) int {
+	if s == nil || len(s.Payload.Chapters) == 0 {
 		return -1
 	}
-	total := s.Body.ParagraphCount()
-	if boxes[len(boxes)-1].Index >= total-1 {
-		_, caret := s.Body.Selection()
-		if idx := chapterAtRuneOffset(offsets, caret); idx >= 0 {
-			return idx
-		}
-	}
-	if idx := chapterAtRuneOffset(offsets, boxes[0].Start); idx >= 0 {
-		return idx
-	}
-	if idx := slices.IndexFunc(offsets, func(off int) bool { return off >= 0 }); idx > 0 {
-		return idx - 1
-	}
-	return -1
-}
-
-func chapterAtRuneOffset(offsets []int, runeOffset int) int {
-	active := -1
-	for i, off := range offsets {
-		if off >= 0 && off <= runeOffset {
-			active = i
-		}
-	}
-	return active
+	return sort.Search(len(s.Payload.Chapters), func(i int) bool {
+		return s.Payload.Chapters[i].Location > location
+	}) - 1
 }

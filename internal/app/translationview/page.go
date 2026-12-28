@@ -164,13 +164,12 @@ func sourceCard(p Props, compact bool) {
 					FontSize:    design.TypeBodySize,
 					LineHeight:  design.TypeBodyLine,
 					Theme:       p.SourceTheme,
-					Scroll:      p.SourceScroll,
 					OnChange: func() {
 						if p.OnSourceEdited != nil {
 							p.OnSourceEdited()
 						}
 					},
-				}).Style(style.Grow(1), style.Width(style.Fill))
+				}).TrackScroll(p.SourceScroll).Style(style.Grow(1), style.Width(style.Fill))
 			}
 		})
 	})

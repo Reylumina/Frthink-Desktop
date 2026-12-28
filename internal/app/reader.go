@@ -242,11 +242,7 @@ func (a *App) editReaderChapter(s *Session, id string) {
 		target = chapter.Location
 	}
 	s.SaveNow(a)
-	state := findStateFor(s)
-	state.pendingLocation = target
-	if target < s.manuscriptOffset() {
-		s.LoadAllEarlierPages(a)
-	}
+	s.navigateManuscriptToLocation(a, target)
 	a.pushPage(routeManuscript(id))
 }
 

@@ -28,7 +28,6 @@ func (a *App) manuscriptPage(id string) {
 	}
 	s.Sync(a)
 	state := findStateFor(s)
-	applyPendingJump(s, state)
 	narrow := isNarrow()
 	page := ui.Column().Style(
 		style.Width(style.Fill),
@@ -228,25 +227,6 @@ func (a *App) manuscriptActions(c *ui.Context, s *Session, state *findState, met
 			a.enterReaderAtCurrentChapter(s, s.Project.ID)
 		})
 	})
-}
-
-func applyPendingJump(s *Session, state *findState) {
-	if state.pendingLocation < 0 {
-		return
-	}
-	text := s.Body.String()
-	offset, ok := utf16InWindowRuneOffset(text, s.manuscriptOffset(), state.pendingLocation)
-	if !ok {
-		if !s.bodyExpandRunning {
-			state.pendingLocation = -1
-		}
-		return
-	}
-	// The caller rebuilds or mounts the page next; queue the reveal so the new
-	// editor consumes it instead of TrackScroll restoring the old row.
-	s.Body.SetSelection(offset, offset)
-	s.Body.RequestReveal(offset, style.Start)
-	state.pendingLocation = -1
 }
 
 func (a *App) enterReaderAtCurrentChapter(s *Session, id string) {

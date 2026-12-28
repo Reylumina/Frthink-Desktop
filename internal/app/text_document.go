@@ -5,7 +5,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -50,32 +49,24 @@ func computeTextStats(text string, version uint64) textStats {
 	return stats
 }
 
-// textDocument is a live plain-text richtext document with its saved
-// snapshot, cached text facts and scroll state. The manuscript body and the
-// translation source share it; each surface adds only its own policy.
+// textDocument is a live plain-text richtext document with its saved snapshot
+// and cached text facts. Editing state lives here; each surface owns its own
+// viewport and navigation policy.
 type textDocument struct {
-	doc    *richtext.Document
-	saved  richtext.Text
-	scroll *ui.ScrollState
+	doc   *richtext.Document
+	saved richtext.Text
 
 	plain      string
 	plainVer   uint64
 	plainValid bool
 	stats      textStats
-
-	mounted       bool
-	mountGen      int
-	pendingReveal bool
-	pendingOffset int
-	pendingAlign  style.Alignment
 }
 
 func newTextDocument(text string) *textDocument {
 	rich := richtext.NewText(plaintext.Normalize(text))
 	return &textDocument{
-		doc:    richtext.NewDocument(rich),
-		saved:  rich,
-		scroll: ui.NewScrollState(),
+		doc:   richtext.NewDocument(rich),
+		saved: rich,
 	}
 }
 
@@ -85,13 +76,6 @@ func (d *textDocument) Document() *richtext.Document {
 		return nil
 	}
 	return d.doc
-}
-
-func (d *textDocument) Scroll() *ui.ScrollState {
-	if d == nil {
-		return nil
-	}
-	return d.scroll
 }
 
 // Snapshot returns an immutable version of the text that any goroutine may
@@ -213,7 +197,6 @@ func (d *textDocument) Load(text string) {
 	rich := richtext.NewText(plaintext.Normalize(text))
 	d.doc.SetText(rich)
 	d.saved = rich
-	d.pendingReveal = false
 }
 
 func (d *textDocument) ReplaceRange(step string, start, end int, text string, selectAfter bool) {
@@ -296,55 +279,6 @@ func (d *textDocument) RedoName() string {
 		return ""
 	}
 	return ui.Untrack(d.doc.RedoName)
-}
-
-// AttachEditor records that a richtext editor is mounted for this document.
-func (d *textDocument) AttachEditor() int {
-	d.mountGen++
-	d.mounted = true
-	return d.mountGen
-}
-
-// DetachEditor clears the mounted flag only for the editor that is still
-// current, so an exiting view does not clear its replacement.
-func (d *textDocument) DetachEditor(gen int) {
-	if d != nil && d.mountGen == gen {
-		d.mounted = false
-	}
-}
-
-// RequestReveal asks the next editor mount to scroll offset into view and
-// apply align. A view being rebuilt consumes the request before it is shown.
-func (d *textDocument) RequestReveal(offset int, align style.Alignment) {
-	if d == nil {
-		return
-	}
-	d.pendingReveal = true
-	d.pendingOffset = max(0, min(offset, d.Len()))
-	d.pendingAlign = align
-}
-
-// NavigateTo selects offset and reveals it in the live editor, or queues the
-// reveal for the next mount when no editor is showing the document.
-func (d *textDocument) NavigateTo(offset int, align style.Alignment) {
-	if d == nil {
-		return
-	}
-	offset = max(0, min(offset, d.Len()))
-	d.SetSelection(offset, offset)
-	if d.mounted {
-		d.doc.ScrollToParagraph(d.paragraphAtRune(offset), align)
-		return
-	}
-	d.RequestReveal(offset, align)
-}
-
-func (d *textDocument) applyPendingReveal() {
-	if d == nil || !d.pendingReveal || !d.mounted {
-		return
-	}
-	d.pendingReveal = false
-	d.doc.ScrollToParagraph(d.paragraphAtRune(d.pendingOffset), d.pendingAlign)
 }
 
 func (d *textDocument) paragraphAtRune(offset int) int {

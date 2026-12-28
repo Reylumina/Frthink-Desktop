@@ -17,8 +17,8 @@ type findState struct {
 	query, replace      *ui.Signal[string]
 	rev                 *ui.Signal[uint64]
 	focusQuery          bool
-	// pendingLocation and pendingReaderOffset bridge remounts; -1 means no jump.
-	pendingLocation, pendingReaderOffset int
+	// pendingReaderOffset bridges reader remounts; -1 means no jump.
+	pendingReaderOffset int
 }
 
 // The registry keeps find state across route remounts, bounded to the active Session.
@@ -38,7 +38,7 @@ func findStateFor(s *Session) *findState {
 	state := &findState{
 		current: -1, open: ui.NewSignal(false), caseSensitive: ui.NewSignal(false),
 		query: ui.NewSignal(""), replace: ui.NewSignal(""),
-		rev: ui.NewSignal[uint64](0), pendingLocation: -1, pendingReaderOffset: -1,
+		rev: ui.NewSignal[uint64](0), pendingReaderOffset: -1,
 	}
 	states[s] = state
 	return state

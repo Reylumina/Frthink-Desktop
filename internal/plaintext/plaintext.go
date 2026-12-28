@@ -20,7 +20,6 @@ type Options struct {
 	FontSize    float32
 	LineHeight  float32
 	Theme       *richtext.Theme
-	Scroll      *ui.ScrollState
 	Spans       func(p int, style richtext.ParagraphStyle, spans []ui.Span) []ui.Span
 	OnChange    func()
 	// OnKey sees keys the plain-text layer does not consume, such as an app's
@@ -48,9 +47,6 @@ func Editor(opts Options) ui.Element {
 	})
 	if opts.OnKey != nil {
 		el.OnKey(opts.OnKey)
-	}
-	if opts.Scroll != nil {
-		el.TrackScroll(opts.Scroll)
 	}
 	return el
 }

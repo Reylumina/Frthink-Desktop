@@ -35,7 +35,7 @@ func (a *App) translationPage(id string) {
 		PageWidth:         width,
 		Narrow:            isNarrow() || width < 860,
 		Source:            s.Source.Document(),
-		SourceScroll:      s.Source.Scroll(),
+		SourceScroll:      s.SourceScroll,
 		SourceTheme:       a.bodyEditorTheme(c.Theme()),
 		OnSourceEdited:    func() { s.Sync(a) },
 		Plan:              s.TranslationPlan,

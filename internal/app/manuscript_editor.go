@@ -13,7 +13,7 @@ import (
 
 // bodyEditorLook is the editor configuration that needs a remount when it
 // changes: theme, font family, size and line height are fixed when a richtext
-// editor is built, while text, selection and scroll live on the document.
+// editor is built, while text and selection live on the document.
 type bodyEditorLook struct {
 	theme      *ui.Theme
 	font       string
@@ -85,10 +85,6 @@ func (a *App) manuscriptEditor(s *Session) ui.Element {
 }
 
 func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Element {
-	if s.Body.pendingReveal {
-		// A pending jump replaces the remembered scroll row for this mount.
-		s.Body.scroll.ScrollTo(0, 0)
-	}
 	el := plaintext.Editor(plaintext.Options{
 		Document:    s.Body.doc,
 		Label:       "正文",
@@ -97,7 +93,6 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 		FontSize:    look.size,
 		LineHeight:  look.lineHeight,
 		Theme:       a.bodyEditorTheme(look.theme),
-		Scroll:      s.Body.scroll,
 		Spans:       manuscriptHeadingSpans,
 		OnChange:    func() { s.bodyEdited(a) },
 		OnKey:       func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
@@ -108,9 +103,7 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 			s.drawContinuationAnchor(painter, box, lineHeight)
 		})
 	}
-	gen := s.Body.AttachEditor()
-	ui.OnCleanup(func() { s.Body.DetachEditor(gen) })
-	s.Body.applyPendingReveal()
+	s.restoreManuscriptPosition()
 	el.Style(style.Width(style.Fill), style.Height(style.Fill))
 	return el
 }

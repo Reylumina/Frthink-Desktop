@@ -410,7 +410,7 @@ func (a *App) manuscript(s *Session, narrow bool) {
 // scan its manuscript on every frame.
 func (s *Session) chapterRuneOffsetsFor(text string) []int {
 	if s.chapterCacheMatches() {
-		return s.chapterOffsets
+		return s.manuscript.chapterOffsets
 	}
 	chapters := s.Payload.Chapters
 	offsets := make([]int, len(chapters))
@@ -438,24 +438,26 @@ func (s *Session) chapterRuneOffsetsFor(text string) []int {
 	for ; next < len(chapters); next++ {
 		offsets[next] = runePos
 	}
-	s.chapterLocations = make([]int, len(chapters))
+	pos := &s.manuscript
+	pos.chapterLocations = make([]int, len(chapters))
 	for i := range chapters {
-		s.chapterLocations[i] = chapters[i].Location
+		pos.chapterLocations[i] = chapters[i].Location
 	}
-	s.chapterBase = base
-	s.chapterVersion = s.Body.Version()
-	s.chapterOffsets = offsets
+	pos.chapterBase = base
+	pos.chapterVersion = s.Body.Version()
+	pos.chapterOffsets = offsets
 	return offsets
 }
 
 func (s *Session) chapterCacheMatches() bool {
 	chapters := s.Payload.Chapters
-	if s.chapterVersion != s.Body.Version() ||
-		s.chapterBase != s.manuscriptOffset() || len(s.chapterLocations) != len(chapters) {
+	pos := &s.manuscript
+	if pos.chapterVersion != s.Body.Version() ||
+		pos.chapterBase != s.manuscriptOffset() || len(pos.chapterLocations) != len(chapters) {
 		return false
 	}
 	for i := range chapters {
-		if s.chapterLocations[i] != chapters[i].Location {
+		if pos.chapterLocations[i] != chapters[i].Location {
 			return false
 		}
 	}
@@ -466,7 +468,7 @@ func (s *Session) chapterCacheMatches() bool {
 // chapter list still match.
 func (s *Session) chapterRuneOffsets() []int {
 	if s.chapterCacheMatches() {
-		return s.chapterOffsets
+		return s.manuscript.chapterOffsets
 	}
 	return s.chapterRuneOffsetsFor(s.Body.String())
 }

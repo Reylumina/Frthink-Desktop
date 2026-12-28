@@ -6,7 +6,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/store"
@@ -105,7 +104,6 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 		msg := "正文分页读取失败，已停止展开以免覆盖原稿：" + s.BodyError
 		s.bodyExpandError = msg
 		a.Error(msg)
-		a.Invalidate()
 		return
 	}
 	if s.bodyExpandRunning {
@@ -129,7 +127,6 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	s.bodyExpandRunning = true
 	s.bodyExpandRun++
 	run := s.bodyExpandRun
-	a.Invalidate()
 	go func() {
 		result := loadPrefixPages(st, projectID, windowCopy, targetStartPage, tail)
 		a.runOnUI(func() {
@@ -149,11 +146,9 @@ func (s *Session) reportBodyExpansionProblem(a *App, result bodyExpansionResult)
 	case result.errMsg != "":
 		s.bodyExpandError = result.errMsg
 		a.Error(result.errMsg)
-		a.Invalidate()
 		return true
 	case result.toast != "":
 		a.Toast(result.toast)
-		a.Invalidate()
 		return true
 	default:
 		return false
@@ -165,7 +160,6 @@ func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, bodyVersi
 		return
 	}
 	s.bodyExpandRunning = false
-	a.Invalidate()
 	if s.reportBodyExpansionProblem(a, result) {
 		return
 	}
@@ -240,11 +234,10 @@ func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targe
 	return result
 }
 
-// applyBodyExpansion installs the widened window on the UI thread, invalidates
-// every cache derived from StartPage, and preserves the author's position in
-// the text (shifted by the prepended bytes) unless a chapter jump is pending.
+// applyBodyExpansion widens the loaded window and resolves a queued chapter
+// destination or restores the current paragraph anchor.
 func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
-	anchor, caret := s.Body.Selection()
+	anchor, hasAnchor := s.manuscript.restorePoint()
 
 	s.BodyWindow.StartPage = expansion.startPage
 	s.BodyWindow.StartUTF16 = expansion.startUTF16
@@ -254,23 +247,16 @@ func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
 	s.readerPrefixReady = false
 	s.readerWindowShifted = true
 	s.anchorMarkComputed = false
-	s.chapterVersion = 0
+	s.manuscript.chapterVersion = 0
 	s.bodyDirty = true
 	s.bodyExpandError = ""
 
 	s.Body.Load(expansion.text)
-	state := findStateFor(s)
-	if state.pendingLocation >= 0 {
-		applyPendingJump(s, state)
-	} else {
-		total := s.Body.Len()
-		newAnchor := min(max(anchor+expansion.prefixRunes, 0), total)
-		newCaret := min(max(caret+expansion.prefixRunes, 0), total)
-		s.Body.SetSelection(newAnchor, newCaret)
-		s.Body.RequestReveal(newCaret, style.Center)
+	if !s.resolveManuscriptLocation() && hasAnchor {
+		target := anchor.offset + expansion.prefixRunes
+		s.revealManuscript(manuscriptPoint{offset: min(target, s.Body.Len()), align: anchor.align})
 	}
 	s.Sync(a)
-	a.Invalidate()
 }
 
 // pageLengthMatches verifies an earlier page against the saved page directory.

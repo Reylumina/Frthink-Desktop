@@ -20,6 +20,7 @@ type Session struct {
 	Project           models.Project
 	Payload           models.ProjectPayload
 	Body              *textDocument
+	manuscript        manuscriptPosition
 	BodyWindow        *BodyWindow
 	BodyError         string
 	BodyWriteError    string
@@ -128,23 +129,18 @@ type sessionReaderState struct {
 	readerBodyRev          ui.Signal[uint64]
 	readerFontRev          ui.Signal[uint64]
 
-	// Derived manuscript caches shared by the manuscript editor, chapter list,
-	// reader and continuation anchor.
-	chapterVersion     uint64
+	// Derived continuation-anchor cache.
 	anchorMarkVersion  uint64
 	anchorMarkAnchor   int
 	anchorMarkStart    int
 	anchorMarkRune     int
 	anchorMarkComputed bool
 	anchorMarkVisible  bool
-
-	chapterOffsets   []int
-	chapterLocations []int
-	chapterBase      int
 }
 
 type sessionTranslationState struct {
 	Source                  *textDocument
+	SourceScroll            *ui.ScrollState
 	Translations            []models.TranslationSegment
 	TranslationPlan         []models.PlannedTranslation
 	TranslationCache        map[string]string
@@ -218,6 +214,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  body.Len(),
 	}
+	s.SourceScroll = ui.NewScrollState()
 	// The composer comes back the way the author left it.
 	s.draftSignal().Set(payload.ComposerDraft)
 	s.initEditorCursor()

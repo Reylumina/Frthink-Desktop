@@ -245,6 +245,8 @@ func (a *App) applyManuscriptFile(s *Session, path string) {
 func (a *App) applyManuscript(s *Session, text string, chapters []models.Chapter) {
 	s.BodyWindow = nil
 	s.Body.Set(text)
+	s.manuscript = manuscriptPosition{}
+	s.revealManuscript(manuscriptPoint{offset: s.Body.Len(), align: style.End})
 	s.Payload.ContinuationAnchor = nil
 	s.Payload.SceneBoundaryOffset = nil
 	s.Payload.NarrativeSyncOffset = 0
@@ -253,7 +255,6 @@ func (a *App) applyManuscript(s *Session, text string, chapters []models.Chapter
 	s.Payload.Manuscript = text
 	s.Payload.Chapters = chapters
 	s.SaveNow(a)
-	a.Invalidate()
 	a.Toast(fmt.Sprintf("已导入正文，共 %s 字", formatCount(bodyCharacterCount(s))))
 }
 
