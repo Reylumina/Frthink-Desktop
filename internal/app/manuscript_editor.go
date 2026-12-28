@@ -104,6 +104,7 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 		})
 	}
 	s.restoreManuscriptPosition()
+	ui.AfterFrame(s.observeManuscriptPosition)
 	el.Style(style.Width(style.Fill), style.Height(style.Fill))
 	return el
 }

@@ -59,7 +59,6 @@ func (a *App) manuscriptProgressBar(s *Session, showChapterNav bool) {
 	}
 	bar := ui.NewSignal(manuscriptBarStateFor(s))
 	ui.AfterFrame(func() {
-		s.observeManuscriptPosition()
 		next := manuscriptBarStateFor(s)
 		if next != bar.Peek() {
 			bar.Set(next)

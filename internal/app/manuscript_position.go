@@ -182,12 +182,13 @@ func (s *Session) applyManuscriptExpansion(text string, prefixRunes int) {
 }
 
 func (s *Session) navigateManuscriptToLocation(a *App, location int) {
-	if s == nil {
+	if s == nil || s.revealManuscriptLocation(location) {
 		return
 	}
-	if s.revealManuscriptLocation(location) {
-		return
-	}
+	s.waitForManuscriptLocation(a, location)
+}
+
+func (s *Session) waitForManuscriptLocation(a *App, location int) {
 	s.manuscript.pendingLocation = &location
 	if location < s.manuscriptOffset() {
 		s.LoadAllEarlierPages(a)
@@ -203,16 +204,13 @@ func (a *App) goToChapter(s *Session, index int) {
 	if index < 0 || index >= len(chapters) {
 		return
 	}
+	s.Payload.ReaderOffset = chapters[index].Location
 	offsets := s.chapterRuneOffsets()
 	if index < len(offsets) && offsets[index] >= 0 {
 		s.revealManuscript(manuscriptPoint{offset: offsets[index], align: style.Start})
-		s.Payload.ReaderOffset = chapters[index].Location
 		return
 	}
-	location := chapters[index].Location
-	s.Payload.ReaderOffset = location
-	s.manuscript.pendingLocation = &location
-	s.LoadAllEarlierPages(a)
+	s.waitForManuscriptLocation(a, chapters[index].Location)
 }
 
 func (a *App) stepChapter(s *Session, delta int) {
@@ -240,11 +238,14 @@ func currentChapterIndexForScroll(s *Session) int {
 	if boxes[len(boxes)-1].Index >= s.Body.ParagraphCount()-1 {
 		_, runeOffset = s.Body.Selection()
 	}
-	location := s.manuscriptOffset() + s.Body.UTF16Prefix(runeOffset)
-	if index := s.chapterIndexAtLocation(location); index >= 0 {
+	if index := s.chapterIndexAtRuneOffset(runeOffset); index >= 0 {
 		return index
 	}
 	return currentChapterIndex(s)
+}
+
+func (s *Session) chapterIndexAtRuneOffset(runeOffset int) int {
+	return s.chapterIndexAtLocation(s.manuscriptOffset() + s.Body.UTF16Prefix(runeOffset))
 }
 
 func (s *Session) chapterIndexAtLocation(location int) int {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"sort"
 	"unicode"
 	"unicode/utf8"
 
@@ -282,20 +283,15 @@ func (d *textDocument) RedoName() string {
 }
 
 func (d *textDocument) paragraphAtRune(offset int) int {
-	if offset <= 0 {
+	if d == nil {
 		return 0
 	}
-	paragraph, used := 0, 0
-	for _, r := range d.String() {
-		if used >= offset {
-			break
-		}
-		if r == '\n' {
-			paragraph++
-		}
-		used++
-	}
-	return paragraph
+	text := d.Snapshot()
+	offset = max(0, min(offset, text.Len()))
+	return sort.Search(text.ParagraphCount(), func(i int) bool {
+		_, end := text.ParagraphRange(i)
+		return end >= offset
+	})
 }
 
 func (d *textDocument) VisibleParagraphs() []richtext.ParagraphBox {

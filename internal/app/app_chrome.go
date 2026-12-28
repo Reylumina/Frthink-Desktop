@@ -223,8 +223,7 @@ func currentChapterIndex(s *Session) int {
 	if s == nil || s.Body == nil {
 		return -1
 	}
-	location := s.manuscriptOffset() + s.Body.UTF16Prefix(s.Body.Cursor())
-	return s.chapterIndexAtLocation(location)
+	return s.chapterIndexAtRuneOffset(s.Body.Cursor())
 }
 
 // sidebarMeta is the narrow line under a book in the rail: the two numbers that
