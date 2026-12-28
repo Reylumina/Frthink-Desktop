@@ -242,7 +242,10 @@ func applyPendingJump(s *Session, state *findState) {
 		}
 		return
 	}
-	scrollEditorToRune(s, offset, style.Start)
+	// The caller rebuilds or mounts the page next; queue the reveal so the new
+	// editor consumes it instead of TrackScroll restoring the old row.
+	s.Body.SetSelection(offset, offset)
+	s.Body.RequestReveal(offset, style.Start)
 	state.pendingLocation = -1
 }
 

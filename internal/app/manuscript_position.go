@@ -65,29 +65,39 @@ func utf16InWindowRuneOffset(text string, windowStart, targetUTF16 int) (int, bo
 	return runeOffsetForUTF16(text, targetUTF16-windowStart), true
 }
 
-func scrollEditorToRune(s *Session, offset int, align style.Alignment) {
-	if s == nil || s.Body == nil {
+// goToChapter navigates to a chapter heading, expanding unloaded earlier pages
+// automatically when needed. The live view stays mounted: the editor reveals
+// the paragraph on the next layout instead of rebuilding the page and letting
+// TrackScroll restore the old row.
+func (a *App) goToChapter(s *Session, index int) {
+	if s == nil {
 		return
 	}
-	s.Body.ScrollTo(offset, align)
-}
-
-// jumpToEditorChapter scrolls to the chapter heading, expanding unloaded
-// earlier pages automatically when needed.
-func (a *App) jumpToEditorChapter(s *Session, index int) {
 	chapters := s.Payload.Chapters
-	if s == nil || index < 0 || index >= len(chapters) {
+	if index < 0 || index >= len(chapters) {
 		return
 	}
 	offsets := s.chapterRuneOffsets()
 	if index < len(offsets) && offsets[index] >= 0 {
-		scrollEditorToRune(s, offsets[index], style.Start)
+		s.Body.NavigateTo(offsets[index], style.Start)
 		s.Payload.ReaderOffset = chapters[index].Location
-		a.Invalidate()
 		return
 	}
 	findStateFor(s).pendingLocation = chapters[index].Location
 	s.LoadAllEarlierPages(a)
+}
+
+// stepChapter moves one chapter from the chapter currently at the viewport,
+// resolving the source at click time rather than trusting a cached view label.
+func (a *App) stepChapter(s *Session, delta int) {
+	if s == nil || len(s.Payload.Chapters) == 0 {
+		return
+	}
+	current := currentChapterIndexForScroll(s)
+	if current < 0 {
+		current = 0
+	}
+	a.goToChapter(s, current+delta)
 }
 
 // currentChapterIndexForScroll resolves the active chapter for the viewport,

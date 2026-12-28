@@ -324,8 +324,9 @@ func (d *textDocument) RequestReveal(offset int, align style.Alignment) {
 	d.pendingAlign = align
 }
 
-// ScrollTo selects offset and scrolls the live editor to it.
-func (d *textDocument) ScrollTo(offset int, align style.Alignment) {
+// NavigateTo selects offset and reveals it in the live editor, or queues the
+// reveal for the next mount when no editor is showing the document.
+func (d *textDocument) NavigateTo(offset int, align style.Alignment) {
 	if d == nil {
 		return
 	}

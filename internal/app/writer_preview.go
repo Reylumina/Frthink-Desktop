@@ -91,7 +91,7 @@ func (a *App) manuscriptProgressBar(s *Session, showChapterNav bool) {
 				)
 			}),
 		).Children(func() {
-			a.manuscriptChapterNav(c, s, bar, cur, showChapterNav)
+			a.manuscriptChapterNav(c, s, cur, showChapterNav)
 			manuscriptScrollTrack(c, cur)
 			if cur.loading {
 				kit.Spinner(kit.SpinnerRing, 14).Label("正在载入章节")
@@ -100,7 +100,7 @@ func (a *App) manuscriptProgressBar(s *Session, showChapterNav bool) {
 	})
 }
 
-func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, bar *ui.Signal[manuscriptBarState], cur manuscriptBarState, showButtons bool) {
+func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, cur manuscriptBarState, showButtons bool) {
 	if cur.totalChapters <= 0 {
 		return
 	}
@@ -111,8 +111,7 @@ func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, bar *ui.Signal[man
 			style.Height(24),
 			style.NoShrink(true),
 		).Disabled(idx <= 0).OnClick(func() {
-			target := max(bar.Peek().chapterIndex-1, 0)
-			a.jumpToEditorChapter(s, target)
+			a.stepChapter(s, -1)
 		})
 	}
 	ui.Textf("第 %d/%d 章", idx+1, cur.totalChapters).Style(
@@ -129,9 +128,7 @@ func (a *App) manuscriptChapterNav(c *ui.Context, s *Session, bar *ui.Signal[man
 			style.Height(24),
 			style.NoShrink(true),
 		).Disabled(idx >= cur.totalChapters-1).OnClick(func() {
-			latest := bar.Peek()
-			target := min(max(latest.chapterIndex, 0)+1, latest.totalChapters-1)
-			a.jumpToEditorChapter(s, target)
+			a.stepChapter(s, 1)
 		})
 	}
 }

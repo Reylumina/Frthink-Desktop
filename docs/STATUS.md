@@ -29,9 +29,9 @@ Snapshot: 2026-12-28, `v0.5.60` (`main`, `mygo v1.0.0-beta.15`). Release history
   rewrite, reader search/bookmarks/font, updater, agents, rules, corpus,
   universe, shared sources, world entities, and search boxes.
 - **Windows release build** (`powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `26,779,136` bytes
+  - `dist/windows-amd64/Frthink.exe`: `26,778,112` bytes
   - `dist/windows-amd64/FrthinkSetup.exe`: `24,125,952` bytes (SHA-256
-    `9a3ad542614381a50e52184e79dba3e1791462e987964623524b1fbba1b60178`)
+    `de3fa51c0996c2d7e121430453a9e47299021da2dcc1fa49bcd019f8387fbbef`)
 - **Key benchmarks** (measured on `v0.5.59`; `go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)

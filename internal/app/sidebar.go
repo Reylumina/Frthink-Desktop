@@ -530,7 +530,8 @@ func (a *App) sidebarChapterRow(c *ui.Context, s *Session, chapters []models.Cha
 		s.Payload.ReaderOffset = chapter.Location
 		switch current := a.router.Path(); {
 		case isManuscriptRoute(current):
-			a.jumpToEditorChapter(s, index)
+			a.goToChapter(s, index)
+			return
 		case isWriteRoute(current):
 			s.JumpReaderChapter(chapter)
 			a.switchPage(routeRead(s.Project.ID))
