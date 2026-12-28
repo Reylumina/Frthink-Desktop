@@ -1,14 +1,15 @@
 # Status
 
-Snapshot: 2026-12-24, `v0.5.59` (`main`, `mygo v1.0.0-beta.15`). Release history lives in
+Snapshot: 2026-12-28, `v0.5.60` (`main`, `mygo v1.0.0-beta.15`). Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification
 
-- **Verification gate** (2026-12-24):
-  `go build ./...`, `go vet ./...`, `golangci-lint run ./...` (`0 issues.`), and
-  `go test -count=1 ./...` (29/29 packages) all passed.
+- **Build verification** (2026-12-28): `go build ./...` passed on Go 1.27.3;
+  Windows release artifacts were built with `scripts/build-installer.ps1`.
+  Automated test/lint suites were not re-run for this release.
 - **Recent completed work** (Batches 1–9):
+  - Rewrote manuscript and translation source editing on `ui/richtext` virtual paragraphs with a shared `textDocument` (`internal/app/text_document.go`), extracted plain-text rules into `internal/plaintext`, switched the writer split to MyGo `ui.Split` with live pane layout, deleted `buffer_stats.go` and the legacy `ui/editor` `Buffer`/`State` path, and synced tests/docs.
   - Installer atomic temp-file replace with backoff retry + `WaitForProcessExit` `bool` + updater `Relaunch() error`, `MZ` header check, mirror cleanup, HTTP 403 message, and stale temp installer pruning.
   - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts, single-row reader footer (`%.1f%%` on shared full-book scale via `Progress float64`), native scrollbars, decoupled `manuscript_position.go` + live `manuscriptProgressBar` (prev/next chapter buttons kept in split preview only), and unified wide/narrow chapter TOC.
   - Rewrote chapter heading matching (`internal/core/models/chapters.go`) to allow half-width/full-width spaces with shared `forEachLine`; unified `body_window.go` onto `expandBodyTo` + `loadPrefixPages`, removed manual `加载更早` / `显示全部` UI buttons, cleaned all `·` separators from production code, and kept sidebar navigation entries visible without an open book.
@@ -28,10 +29,10 @@ Snapshot: 2026-12-24, `v0.5.59` (`main`, `mygo v1.0.0-beta.15`). Release history
   rewrite, reader search/bookmarks/font, updater, agents, rules, corpus,
   universe, shared sources, world entities, and search boxes.
 - **Windows release build** (`powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `26,985,984` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `24,260,096` bytes (SHA-256
-    `d875830fd868cba2d3131b7b6dd21986d7bed50767dbb3ad15681b46f82ae5c8`)
-- **Key benchmarks** (`go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
+  - `dist/windows-amd64/Frthink.exe`: `26,779,136` bytes
+  - `dist/windows-amd64/FrthinkSetup.exe`: `24,125,952` bytes (SHA-256
+    `9a3ad542614381a50e52184e79dba3e1791462e987964623524b1fbba1b60178`)
+- **Key benchmarks** (measured on `v0.5.59`; `go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)
   - `BenchmarkOpenProject`: `726,304 B/op`, `1,832 allocs/op` (down from
