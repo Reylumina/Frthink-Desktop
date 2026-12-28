@@ -9,13 +9,18 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
-## Batch 1–3 Root-Cause Cleanup
+## [0.5.61] 2026-12-29
 
-- Deleted compatibility wrappers/aliases and `internal/app/pccore_patch.go`; call sites use `pccore.*`, `models.*`, and `backup.*` directly.
-- Merged single/full archive import into `backup.ImportBooks`, deleted the duplicate `archive.go` import/rollback implementation, added `SchemaVersion` validation, and stopped exporting legacy `manuscript` / `assistantSupplement` duplicates.
-- Unified provider readiness and model fetching, deleted `ensureChatModelsFor` and the global `findRegistry`, and moved clone helpers to `internal/core/models/clone.go`.
-- Unified encrypted reads and legacy plaintext handling on `store.readEncryptedFile`, and centralized the paging threshold on `store.InlineBodyPageLimit` / `BodyInline` / `ShouldPageBody`.
-- Added `sessionSaveHost` / `sessionTranslationSaveHost` interfaces for the save paths, removed two unnecessary `Invalidate()` calls in world settings checkboxes, and deleted stale `settings_merge*_test.go` files.
+### Changed
+
+- **Manuscript Preview Typography**: Manuscript editor/preview now uses the reader's `ReaderFont`, effective size, line height, paragraph gap, first-line indent, and chapter-heading margins, aligning the editing canvas with the reading surface. Updated `docs/DESIGN.md` and README.
+- **Root-Cause Cleanup (Batch 1–3)**: Deleted compatibility wrappers/aliases and `internal/app/pccore_patch.go`; call sites use `pccore.*`, `models.*`, and `backup.*` directly. Merged single/full archive import into `backup.ImportBooks`, added `SchemaVersion` validation, and stopped exporting legacy `manuscript` / `assistantSupplement` duplicates.
+- **Core & Session Consolidation**: Unified provider readiness and model fetching, deleted `ensureChatModelsFor` and the global `findRegistry`, and moved clone helpers to `internal/core/models/clone.go`. Unified encrypted reads and legacy plaintext handling on `store.readEncryptedFile`, centralized body paging thresholds, added Session save host interfaces, removed two unnecessary `Invalidate()` calls, and deleted stale `settings_merge*_test.go` files.
+
+### Fixed
+
+- **Manuscript Preview Caret Jank**: Seeded chapter labels and progress state outside the reactive graph so caret movements no longer rebuild the writer page, and cached UTF-16 prefix conversions plus paragraph/line indexes for fast cursor and chapter lookups.
+- **Manuscript Chapter Navigation**: Unified chapter navigation on paragraph position with cached paragraph starts and binary search; fixed chapter jumps resolving to the last paragraph by passing a paragraph index where a rune offset was expected, restoring accurate target-paragraph placement and previous/next navigation for whole and paged books.
 
 ## [0.5.60] 2026-12-28
 

@@ -1,15 +1,20 @@
 # Status
 
-Snapshot: 2026-12-28, `v0.5.60` (`main`, `mygo v1.0.0-beta.15`), Batch 1–3
-root-cause cleanup; `go build ./...` passes. Release history lives in
+Snapshot: 2026-12-29, `v0.5.61` (`main`, `mygo v1.0.0-beta.15`), preview
+caret/typography alignment and chapter navigation fixes. Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification
 
-- **Build verification** (2026-12-28): `go build ./...` passed on Go 1.27.3;
-  Windows release artifacts were built with `scripts/build-installer.ps1`.
-  Automated test/lint suites were not re-run for this release.
+- **Build verification** (2026-12-29): `go build ./...`, `go vet ./...`, and
+  `go test ./... -skip '^TestWidePreviewHeaderStaysInTopBar$' -count=1` passed
+  on Go 1.27.3; `golangci-lint run --new-from-rev=HEAD ./...` reported 0 issues.
+  Full-repository `golangci-lint run ./...` still reports 22 pre-existing issues
+  in Batch 1–3 files; `TestWidePreviewHeaderStaysInTopBar` is a pre-existing
+  failure. Windows release artifacts were built with `scripts/build-installer.ps1`.
 - **Recent completed work** (Batches 1–9):
+  - Aligned manuscript editor/preview typography with the reader (`ReaderFont`, size, line height, paragraph gap, first-line indent, and chapter-heading margins); seeded chapter labels/progress outside the reactive graph and cached UTF-16 prefix conversions to keep preview caret movement smooth.
+  - Unified chapter navigation on paragraph position with cached paragraph starts and binary search, fixing chapter jumps and restoring previous/next navigation on whole and paged books.
   - Batch 1–3 root-cause cleanup: deleted compatibility wrappers/aliases and `pccore_patch.go`, merged archive import into `backup.ImportBooks`, moved clone helpers to `models`, removed `findRegistry`, added `SchemaVersion` validation, unified encrypted reads, centralized the paging threshold, stopped writing legacy archive duplicates, added Session save host interfaces, removed two unnecessary `Invalidate()` calls, and deleted stale `settings_merge*_test.go` files.
   - Rewrote manuscript and translation source editing on `ui/richtext` virtual paragraphs with a shared `textDocument` (`internal/app/text_document.go`), extracted plain-text rules into `internal/plaintext`, switched the writer split to MyGo `ui.Split` with live pane layout, deleted `buffer_stats.go` and the legacy `ui/editor` `Buffer`/`State` path, and synced tests/docs.
   - Installer atomic temp-file replace with backoff retry + `WaitForProcessExit` `bool` + updater `Relaunch() error`, `MZ` header check, mirror cleanup, HTTP 403 message, and stale temp installer pruning.
@@ -31,9 +36,10 @@ root-cause cleanup; `go build ./...` passes. Release history lives in
   rewrite, reader search/bookmarks/font, updater, agents, rules, corpus,
   universe, shared sources, world entities, and search boxes.
 - **Windows release build** (`powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1`):
-  - `dist/windows-amd64/Frthink.exe`: `26,778,112` bytes
-  - `dist/windows-amd64/FrthinkSetup.exe`: `24,125,952` bytes (SHA-256
-    `de3fa51c0996c2d7e121430453a9e47299021da2dcc1fa49bcd019f8387fbbef`)
+  - `dist/windows-amd64/Frthink.exe`: `26,780,160` bytes (SHA-256
+    `a727b92e77dbfc838ca0d9d1c96570bb5070f9a6798def33b517326d9c13c759`)
+  - `dist/windows-amd64/FrthinkSetup.exe`: `24,126,464` bytes (SHA-256
+    `1afdda7a3e5e07281c48604bcfc3069175517aff7636d824cff8d45c1b91256d`)
 - **Key benchmarks** (measured on `v0.5.59`; `go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
   - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
     `118,005 B/op`, `-83.2%`)
