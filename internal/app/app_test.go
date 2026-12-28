@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 	"frthink/internal/design"
@@ -128,7 +129,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 			t.Fatalf("full after loading earlier page len=%d err=%v", len(full), err)
 		}
 	}
-	if err := a.ensurePayloadBody(&s.Payload, project.ID); err != nil || s.Payload.Manuscript != text {
+	if err := backup.EnsurePayloadBody(a.store, &s.Payload, project.ID); err != nil || s.Payload.Manuscript != text {
 		t.Fatalf("export body len=%d err=%v", len(s.Payload.Manuscript), err)
 	}
 	s.Payload.Manuscript = ""

@@ -10,15 +10,15 @@ import (
 	"frthink/internal/core/models"
 )
 
-// FetchProviderModels queries the provider's /models endpoint off the UI thread
-// and populates the model picker for this provider.
-func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
+func (a *App) fetchProviderModels(provider *models.ProviderSetting, announce bool) {
 	if provider == nil {
 		return
 	}
 	key := a.providerAPIKey(provider)
-	if key == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
-		a.Toast("先填写 API Key")
+	if strings.TrimSpace(key) == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
+		if announce {
+			a.Toast("先填写 API Key")
+		}
 		return
 	}
 	if a.chatModelBusy == nil {
@@ -30,39 +30,63 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 	if a.chatModelErr == nil {
 		a.chatModelErr = map[string]string{}
 	}
+	if !announce {
+		if _, ok := a.chatModelOptions[provider.ID]; ok {
+			return
+		}
+		if a.chatModelBusy[provider.ID] {
+			return
+		}
+		if a.chatModelErr[provider.ID] != "" {
+			return
+		}
+	}
 	a.chatModelBusy[provider.ID] = true
 	a.chatModelErr[provider.ID] = ""
 	a.bumpProviderRev()
 	snapshot := *provider
+	client := a.newProviderClient(&snapshot, key)
 	go func() {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
-		client := llm.NewClient(snapshot.BaseURLForDisplay(), key, snapshot, nil)
 		names, err := client.ListModels(ctx)
 		a.Update(func() {
 			a.chatModelBusy[snapshot.ID] = false
 			switch {
 			case err != nil:
 				a.chatModelErr[snapshot.ID] = err.Error()
-				a.Toast("获取模型失败：" + err.Error())
+				if announce {
+					a.Toast("获取模型失败：" + err.Error())
+				}
 			case len(names) == 0:
 				a.chatModelErr[snapshot.ID] = "服务商未返回任何模型"
-				a.Toast("服务商未返回任何模型")
+				if announce {
+					a.Toast("服务商未返回任何模型")
+				}
 			default:
 				a.chatModelOptions[snapshot.ID] = names
 				a.chatModelErr[snapshot.ID] = ""
-				if i := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
-					return provider.ID == snapshot.ID && strings.TrimSpace(provider.Model) == ""
-				}); i >= 0 {
-					a.settings.Providers[i].Model = names[0]
-					a.scheduleSettingsSave()
+				if announce {
+					if i := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
+						return provider.ID == snapshot.ID && strings.TrimSpace(provider.Model) == ""
+					}); i >= 0 {
+						a.settings.Providers[i].Model = names[0]
+						a.scheduleSettingsSave()
+					}
+					a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
 				}
-				a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
 				a.ensureReasoningCaps(&snapshot)
 			}
 			a.bumpProviderRev()
+			a.Invalidate()
 		})
 	}()
+}
+
+// FetchProviderModels queries the provider's /models endpoint off the UI thread
+// and populates the model picker for this provider.
+func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
+	a.fetchProviderModels(provider, true)
 }
 
 // TestProvider sends one short request off the UI thread.

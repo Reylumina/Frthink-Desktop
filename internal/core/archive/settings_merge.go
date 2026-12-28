@@ -22,32 +22,49 @@ func IsMachineLocalSettingsKey(key string) bool {
 	return slices.Contains(machineLocalSettingsKeys, key)
 }
 
-func asMap(value any) (map[string]any, bool) {
-	item, ok := value.(map[string]any)
-	return item, ok
+func decodeString(raw json.RawMessage) (string, bool) {
+	var value *string
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
+		return "", false
+	}
+	return *value, true
 }
 
-func asSlice(value any) ([]any, bool) {
-	items, ok := value.([]any)
-	return items, ok
+func decodeBool(raw json.RawMessage) (bool, bool) {
+	var value *bool
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
+		return false, false
+	}
+	return *value, true
 }
 
-func stringAt(m map[string]any, key string) (string, bool) {
-	value, ok := m[key].(string)
-	return value, ok
+func decodeSlice(raw json.RawMessage) ([]json.RawMessage, bool) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
+		return nil, false
+	}
+	return items, true
 }
 
-func boolAt(m map[string]any, key string) (bool, bool) {
-	value, ok := m[key].(bool)
-	return value, ok
+func decodeMap(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	var item map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &item); err != nil || item == nil {
+		return nil, false
+	}
+	return item, true
 }
 
-func entryID(value any) (string, bool) {
-	entry, ok := asMap(value)
+func decodeEntryID(raw json.RawMessage) (string, bool) {
+	entry, ok := decodeMap(raw)
 	if !ok {
 		return "", false
 	}
-	return stringAt(entry, "id")
+	return decodeString(entry["id"])
+}
+
+func marshalRaw(v any) json.RawMessage {
+	data, _ := json.Marshal(v)
+	return data
 }
 
 // An archive written by an older client carries field names this build no longer
@@ -57,76 +74,83 @@ func entryID(value any) (string, bool) {
 // drop the author's configuration.
 
 // normalizeOutputBudget maps the outputBudgetTokens alias onto reservedOutputTokens.
-func normalizeOutputBudget(archived, local map[string]any) {
+func normalizeOutputBudget(archived, local map[string]json.RawMessage) {
 	if value, ok := archived["outputBudgetTokens"]; ok {
 		local["reservedOutputTokens"] = value
 	}
 }
 
 // normalizeSkillEntries keeps both prompt and content spellings populated.
-func normalizeSkillEntries(archived map[string]any) {
-	items, ok := asSlice(archived["skills"])
+func normalizeSkillEntries(archived map[string]json.RawMessage) {
+	items, ok := decodeSlice(archived["skills"])
 	if !ok {
 		return
 	}
-	for _, item := range items {
-		skill, ok := asMap(item)
+	for i, item := range items {
+		skill, ok := decodeMap(item)
 		if !ok {
 			continue
 		}
 		content, hasContent := skill["content"]
 		prompt, hasPrompt := skill["prompt"]
+		changed := false
 		if !hasContent && hasPrompt {
 			skill["content"] = prompt
+			changed = true
 		}
 		if !hasPrompt && hasContent {
 			skill["prompt"] = content
+			changed = true
+		}
+		if changed {
+			items[i] = marshalRaw(skill)
 		}
 	}
+	archived["skills"] = marshalRaw(items)
 }
 
 // mergeFlatWorldbooks folds flat worldbook entries into universeEntries without
 // duplicating existing IDs.
-func mergeFlatWorldbooks(archived, local map[string]any) {
-	items, ok := asSlice(archived["worldbooks"])
+func mergeFlatWorldbooks(archived, local map[string]json.RawMessage) {
+	items, ok := decodeSlice(archived["worldbooks"])
 	if !ok {
 		return
 	}
-	entries, _ := asSlice(local["universeEntries"])
+	entries, _ := decodeSlice(local["universeEntries"])
 	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
-		if id, ok := entryID(entry); ok {
+		if id, ok := decodeEntryID(entry); ok {
 			seen[id] = true
 		}
 	}
 	for _, item := range items {
-		source, ok := asMap(item)
+		source, ok := decodeMap(item)
 		if !ok {
 			continue
 		}
-		title, _ := stringAt(source, "title")
-		content, _ := stringAt(source, "content")
+		title, _ := decodeString(source["title"])
+		content, _ := decodeString(source["content"])
 		if strings.TrimSpace(title) == "" || strings.TrimSpace(content) == "" {
 			continue
 		}
-		id, _ := stringAt(source, "id")
+		id, _ := decodeString(source["id"])
 		if id == "" {
 			id = models.NewID()
 		}
 		if seen[id] {
 			continue
 		}
-		enabled, ok := boolAt(source, "enabled")
+		enabled, ok := decodeBool(source["enabled"])
 		if !ok {
 			enabled = true
 		}
-		entries = append(entries, map[string]any{
+		entries = append(entries, marshalRaw(map[string]any{
 			"id": id, "title": title, "body": content, "kind": string(models.UniverseWorldbook),
 			"enabled": enabled, "updatedAt": models.Now(),
-		})
+		}))
 		seen[id] = true
 	}
-	local["universeEntries"] = entries
+	local["universeEntries"] = marshalRaw(entries)
 }
 
 var ignoredArchiveKeys = []string{
@@ -149,8 +173,8 @@ var nonEmptySliceKeys = []string{
 // replaceArchivedSlice keeps the local list unless the archive carries entries.
 // Providers only land from a non-empty list; other list keys still pass through
 // unexpected scalar values.
-func replaceArchivedSlice(local map[string]any, key string, value any) {
-	items, ok := asSlice(value)
+func replaceArchivedSlice(local map[string]json.RawMessage, key string, value json.RawMessage) {
+	items, ok := decodeSlice(value)
 	if key == "providers" && !ok {
 		return
 	}
@@ -160,11 +184,12 @@ func replaceArchivedSlice(local map[string]any, key string, value any) {
 	local[key] = value
 }
 
-// MergeArchivedKeys copies the archive's settings onto the local map, key by key.
-// This is where a backup's data can or cannot win: local-only appearance settings
-// are kept, universe entries and skills are merged rather than replaced, and a
-// corpus library or provider list only lands when it carries something.
-func MergeArchivedKeys(archived, local map[string]any) {
+// MergeArchivedKeys copies the archive's settings onto the local
+// map[string]json.RawMessage, key by key. This is where a backup's data can or
+// cannot win: local-only appearance settings are kept, universe entries and
+// skills are merged rather than replaced, and a corpus library or provider list
+// only lands when it carries something.
+func MergeArchivedKeys(archived, local map[string]json.RawMessage) {
 	for key, value := range archived {
 		if IsMachineLocalSettingsKey(key) || slices.Contains(ignoredArchiveKeys, key) {
 			continue
@@ -179,15 +204,15 @@ func MergeArchivedKeys(archived, local map[string]any) {
 		case key == "universeEntries":
 			local[key] = mergeUniverseJSON(local[key], value)
 		case key == "corpusLibraries":
-			if items, ok := asSlice(value); ok && !corpusHasEntries(items) {
+			if items, ok := decodeSlice(value); ok && !corpusHasEntries(items) {
 				continue
 			}
 			local[key] = value
 		case slices.Contains(nonEmptySliceKeys, key):
 			replaceArchivedSlice(local, key, value)
 		case key == "activeProviderID":
-			if id, ok := stringAt(archived, key); ok && id != "" {
-				local[key] = id
+			if id, ok := decodeString(value); ok && id != "" {
+				local[key] = value
 			}
 		default:
 			local[key] = value
@@ -198,22 +223,22 @@ func MergeArchivedKeys(archived, local map[string]any) {
 // reconcileActiveProvider keeps the active provider pointing at a provider that
 // exists: the archive's choice first, the local one second, the first available
 // last, so a merge cannot leave the app with no model to call.
-func reconcileActiveProvider(local map[string]any, localProviderID string) {
-	id, ok := stringAt(local, "activeProviderID")
+func reconcileActiveProvider(local map[string]json.RawMessage, localProviderID string) {
+	id, ok := decodeString(local["activeProviderID"])
 	if ok && containsProviderID(local["providers"], id) {
 		return
 	}
 	if containsProviderID(local["providers"], localProviderID) {
-		local["activeProviderID"] = localProviderID
+		local["activeProviderID"] = marshalRaw(localProviderID)
 		return
 	}
-	local["activeProviderID"] = firstProviderID(local["providers"])
+	local["activeProviderID"] = marshalRaw(firstProviderID(local["providers"]))
 }
 
-// SettingsFromMergedMap decodes a merged settings map into AppSettings and
-// restores the local values that describe this machine rather than the one that
-// made the backup.
-func SettingsFromMergedMap(local map[string]any, machine models.AppSettings) (models.AppSettings, error) {
+// SettingsFromMergedMap decodes a merged map[string]json.RawMessage into
+// AppSettings and restores the local values that describe this machine rather
+// than the one that made the backup.
+func SettingsFromMergedMap(local map[string]json.RawMessage, machine models.AppSettings) (models.AppSettings, error) {
 	mergedData, err := json.Marshal(local)
 	if err != nil {
 		return models.AppSettings{}, err
@@ -353,7 +378,7 @@ func ApplyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	archived := map[string]any{}
+	archived := map[string]json.RawMessage{}
 	if err := json.Unmarshal(raw, &archived); err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
@@ -361,7 +386,7 @@ func ApplyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	local := map[string]any{}
+	local := map[string]json.RawMessage{}
 	if err := json.Unmarshal(localData, &local); err != nil {
 		return err
 	}
@@ -472,19 +497,19 @@ func MergeBackupCorpus(dst *models.AppSettings, raw json.RawMessage) (bool, erro
 	return true, nil
 }
 
-func mergeUniverseJSON(localValue, archivedValue any) any {
-	local, _ := asSlice(localValue)
-	archived, _ := asSlice(archivedValue)
-	out := make([]any, 0, len(local)+len(archived))
+func mergeUniverseJSON(localRaw, archivedRaw json.RawMessage) json.RawMessage {
+	local, _ := decodeSlice(localRaw)
+	archived, _ := decodeSlice(archivedRaw)
+	out := make([]json.RawMessage, 0, len(local)+len(archived))
 	seen := make(map[string]bool, len(local))
 	for _, item := range local {
 		out = append(out, item)
-		if id, ok := entryID(item); ok {
+		if id, ok := decodeEntryID(item); ok {
 			seen[id] = true
 		}
 	}
 	for _, item := range archived {
-		if id, ok := entryID(item); ok && id != "" {
+		if id, ok := decodeEntryID(item); ok && id != "" {
 			if seen[id] {
 				continue
 			}
@@ -492,44 +517,44 @@ func mergeUniverseJSON(localValue, archivedValue any) any {
 		}
 		out = append(out, item)
 	}
-	return out
+	return marshalRaw(out)
 }
 
-func corpusHasEntries(items []any) bool {
+func corpusHasEntries(items []json.RawMessage) bool {
 	for _, item := range items {
-		library, ok := asMap(item)
+		library, ok := decodeMap(item)
 		if !ok {
 			continue
 		}
-		if entries, ok := asSlice(library["entries"]); ok && len(entries) > 0 {
+		if entries, ok := decodeSlice(library["entries"]); ok && len(entries) > 0 {
 			return true
 		}
 	}
 	return false
 }
 
-func containsProviderID(value any, id string) bool {
-	items, _ := asSlice(value)
+func containsProviderID(raw json.RawMessage, id string) bool {
+	items, _ := decodeSlice(raw)
 	for _, item := range items {
-		provider, ok := asMap(item)
+		provider, ok := decodeMap(item)
 		if !ok {
 			continue
 		}
-		if providerID, ok := stringAt(provider, "id"); ok && providerID == id {
+		if providerID, ok := decodeString(provider["id"]); ok && providerID == id {
 			return true
 		}
 	}
 	return false
 }
 
-func firstProviderID(value any) string {
-	items, _ := asSlice(value)
+func firstProviderID(raw json.RawMessage) string {
+	items, _ := decodeSlice(raw)
 	for _, item := range items {
-		provider, ok := asMap(item)
+		provider, ok := decodeMap(item)
 		if !ok {
 			continue
 		}
-		if id, ok := stringAt(provider, "id"); ok {
+		if id, ok := decodeString(provider["id"]); ok {
 			return id
 		}
 	}
@@ -538,64 +563,80 @@ func firstProviderID(value any) string {
 
 // mergeFlatProviderFields applies flat baseUrl/model/temperature fields onto
 // the active provider when those fields are missing.
-func mergeFlatProviderFields(local, archived map[string]any) {
-	providers, _ := asSlice(local["providers"])
-	baseURL, _ := stringAt(archived, "baseUrl")
-	primaryModel, _ := stringAt(archived, "primaryModel")
+func mergeFlatProviderFields(local, archived map[string]json.RawMessage) {
+	providers, _ := decodeSlice(local["providers"])
+	baseURL, _ := decodeString(archived["baseUrl"])
+	primaryModel, _ := decodeString(archived["primaryModel"])
 	if primaryModel == "" {
-		primaryModel, _ = stringAt(archived, "writingModel")
+		primaryModel, _ = decodeString(archived["writingModel"])
 	}
 	if len(providers) == 0 {
 		if strings.TrimSpace(baseURL) == "" && strings.TrimSpace(primaryModel) == "" {
 			return
 		}
 		id := "android-default"
-		providers = []any{map[string]any{
+		providers = []json.RawMessage{marshalRaw(map[string]any{
 			"id":          id,
 			"displayName": "导入配置",
 			"kind":        "OPENAI_COMPATIBLE",
-		}}
-		local["providers"] = providers
-		local["activeProviderID"] = id
+		})}
+		local["providers"] = marshalRaw(providers)
+		local["activeProviderID"] = marshalRaw(id)
 	}
-	activeID, _ := stringAt(local, "activeProviderID")
-	for _, item := range providers {
-		provider, ok := asMap(item)
+	activeID, _ := decodeString(local["activeProviderID"])
+	for i, item := range providers {
+		provider, ok := decodeMap(item)
 		if !ok {
 			continue
 		}
-		if id, ok := stringAt(provider, "id"); !ok || id != activeID {
+		if id, ok := decodeString(provider["id"]); !ok || id != activeID {
 			continue
 		}
+		changed := false
 		if baseURL != "" && emptyString(provider["baseURL"]) {
-			provider["baseURL"] = baseURL
+			provider["baseURL"] = marshalRaw(baseURL)
+			changed = true
 		}
 		if primaryModel != "" && emptyString(provider["model"]) {
-			provider["model"] = primaryModel
+			provider["model"] = marshalRaw(primaryModel)
+			changed = true
 		}
-		if value, ok := archived["temperature"].(float64); ok && missingOrZero(provider["temperature"]) {
-			provider["temperature"] = value
+		var temperature *float64
+		if err := json.Unmarshal(archived["temperature"], &temperature); err == nil && temperature != nil &&
+			missingOrZero(provider["temperature"]) {
+			provider["temperature"] = marshalRaw(*temperature)
+			changed = true
 		}
-		if value, ok := archived["maxTokens"].(float64); ok && missingOrZero(provider["maxTokens"]) {
-			provider["maxTokens"] = int(value)
+		var maxTokens *float64
+		if err := json.Unmarshal(archived["maxTokens"], &maxTokens); err == nil && maxTokens != nil &&
+			missingOrZero(provider["maxTokens"]) {
+			provider["maxTokens"] = marshalRaw(int(*maxTokens))
+			changed = true
 		}
-		if value, ok := boolAt(archived, "useStream"); ok {
+		if value, ok := decodeBool(archived["useStream"]); ok {
 			if _, exists := provider["stream"]; !exists {
-				provider["stream"] = value
+				provider["stream"] = marshalRaw(value)
+				changed = true
 			}
 		}
+		if changed {
+			providers[i] = marshalRaw(provider)
+		}
 	}
-	local["providers"] = providers
+	local["providers"] = marshalRaw(providers)
 }
 
 // emptyString reports a missing or blank string field.
-func emptyString(value any) bool {
-	text, ok := value.(string)
+func emptyString(raw json.RawMessage) bool {
+	text, ok := decodeString(raw)
 	return !ok || strings.TrimSpace(text) == ""
 }
 
 // missingOrZero reports a missing number, or a zero that means unset.
-func missingOrZero(value any) bool {
-	number, ok := value.(float64)
-	return !ok || number == 0
+func missingOrZero(raw json.RawMessage) bool {
+	var number *float64
+	if err := json.Unmarshal(raw, &number); err != nil || number == nil {
+		return true
+	}
+	return *number == 0
 }

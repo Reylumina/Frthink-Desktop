@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 )
 
@@ -190,7 +191,7 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(a.store.ProjectDir(project.ID), "cover.b64")); err != nil {
 		t.Fatalf("external cover file missing: %v", err)
 	}
-	entry, err := readExportProject(a.store, a.settings, updated)
+	entry, err := backup.ReadExportProject(a.store, a.settings, updated)
 	if err != nil {
 		t.Fatal(err)
 	}

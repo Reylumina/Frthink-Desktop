@@ -13,6 +13,14 @@ const (
 	writerSplitHandleWidth  float32 = 9
 )
 
+type writerSidebarMode int
+
+const (
+	writerSidebarAuto writerSidebarMode = iota
+	writerSidebarOpen
+	writerSidebarClosed
+)
+
 // writerLayoutState keeps the split's desired width, the widths layout
 // actually gave each pane, and the conversation's measure input. MyGo's Split
 // clamps the shown width to the available room while keeping the desired width
@@ -21,6 +29,7 @@ type writerLayoutState struct {
 	previewWidth     *ui.Signal[float32]
 	previewPaneWidth *ui.Signal[float32]
 	chatPaneWidth    *ui.Signal[float32]
+	sidebarMode      *ui.Signal[writerSidebarMode]
 }
 
 func newWriterLayoutState() writerLayoutState {
@@ -28,6 +37,7 @@ func newWriterLayoutState() writerLayoutState {
 		previewWidth:     ui.NewSignal(writerSplitDefaultWidth),
 		previewPaneWidth: ui.NewSignal(writerSplitDefaultWidth),
 		chatPaneWidth:    ui.NewSignal(float32(0)),
+		sidebarMode:      ui.NewSignal(writerSidebarAuto),
 	}
 }
 

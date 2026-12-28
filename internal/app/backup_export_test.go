@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -32,7 +33,7 @@ func TestReadExportProject(t *testing.T) {
 	}
 
 	settings := models.NewSettings()
-	entry, err := readExportProject(st, settings, project)
+	entry, err := backup.ReadExportProject(st, settings, project)
 	if err != nil {
 		t.Fatalf("readExportProject: %v", err)
 	}
@@ -44,7 +45,7 @@ func TestReadExportProject(t *testing.T) {
 	}
 
 	payload.Manuscript = "已经带在载荷里的正文"
-	kept, err := readExportProject(st, settings, project)
+	kept, err := backup.ReadExportProject(st, settings, project)
 	if err != nil {
 		t.Fatalf("readExportProject: %v", err)
 	}
@@ -59,7 +60,7 @@ func TestReadExportProject(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(st.Root, "projects", missing.ID, "payload.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readExportProject(st, settings, missing); err == nil ||
+	if _, err := backup.ReadExportProject(st, settings, missing); err == nil ||
 		!strings.Contains(err.Error(), "「坏掉的书」") {
 		t.Fatalf("the failure does not name the book: %v", err)
 	}

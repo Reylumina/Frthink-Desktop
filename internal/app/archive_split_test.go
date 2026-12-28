@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
 
-// writeArchive is the half of an import that runs on the goroutine: it writes the
-// books and hands the shared entries back, so the caller merges them on the UI
-// thread with the rest of the state.
+// ImportBooks is the half of an import that runs on the goroutine: it writes
+// the books and hands the shared entries back, so the caller merges them on the
+// UI thread with the rest of the state.
 func TestWriteArchiveSharedEntries(t *testing.T) {
 	st, err := store.New(t.TempDir(), nil)
 	if err != nil {
@@ -34,9 +35,9 @@ func TestWriteArchiveSharedEntries(t *testing.T) {
 		},
 	}
 
-	shared, imported, err := writeArchive(st, "owner-1", backups)
+	shared, imported, err := backup.ImportBooks(st, "owner-1", backups)
 	if err != nil {
-		t.Fatalf("writeArchive: %v", err)
+		t.Fatalf("ImportBooks: %v", err)
 	}
 	if imported != 2 || len(shared) != 2 {
 		t.Fatalf("imported %d books with %d shared entries", imported, len(shared))

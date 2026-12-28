@@ -5,30 +5,10 @@ import (
 	"strings"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
-
-func cloneProjectForExport(project models.Project) models.Project {
-	out := project
-	if project.CoverImagePayload != nil {
-		value := *project.CoverImagePayload
-		out.CoverImagePayload = &value
-	}
-	if project.TrashedAt != nil {
-		value := *project.TrashedAt
-		out.TrashedAt = &value
-	}
-	if project.BodyCharacterCount != nil {
-		value := *project.BodyCharacterCount
-		out.BodyCharacterCount = &value
-	}
-	if project.BodyUTF16Length != nil {
-		value := *project.BodyUTF16Length
-		out.BodyUTF16Length = &value
-	}
-	return out
-}
 
 // exportProject writes a book without opening it. The shelf can hand over a
 // copy while another book is open, which is what its card menu offers; an open
@@ -40,11 +20,11 @@ func (a *App) exportProject(project models.Project) {
 		return
 	}
 	st := a.store
-	project = cloneProjectForExport(project)
-	settings := cloneAppSettings(a.settings)
+	project = models.CloneProject(project)
+	settings := models.CloneAppSettings(a.settings)
 	a.Toast("正在导出书项目…")
 	go func() {
-		item, err := readExportProject(st, settings, project)
+		item, err := backup.ReadExportProject(st, settings, project)
 		var data []byte
 		if err == nil {
 			data, err = frarchive.ExportProjectJSON(

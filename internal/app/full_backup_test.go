@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 )
 
@@ -34,7 +35,7 @@ func TestFullBackupCarriesEveryBookAndSharedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, count, err := a.fullBackupDocument(source)
+	data, count, err := backup.Document(a.store, source)
 	if err != nil {
 		t.Fatal(err)
 	}

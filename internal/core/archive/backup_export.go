@@ -7,6 +7,8 @@ import (
 	"frthink/internal/core/models"
 )
 
+const SnapshotSchemaVersion = 20
+
 func snapshotFrom(project models.Project, payload models.ProjectPayload) snapshot {
 	world := payload.World
 	summaryKeys := world.SummarySourceMessageKeys
@@ -30,14 +32,12 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		localSources = []models.LocalSourceDocument{}
 	}
 	snapshot := snapshot{
-		SchemaVersion:                20,
+		SchemaVersion:                SnapshotSchemaVersion,
 		AuthoritativeBody:            payload.Manuscript,
-		Manuscript:                   payload.Manuscript,
 		Chapters:                     payload.Chapters,
 		Messages:                     archiveMessages(payload.Messages),
 		World:                        archiveWorldFrom(world),
 		ProjectAssistantPrompt:       payload.AssistantSupplement,
-		AssistantSupplement:          payload.AssistantSupplement,
 		CharacterCards:               archiveCharacters(world.Characters),
 		Worldbooks:                   archiveWorldbooks(world.WorldbookEntries),
 		ConversationSummary:          archiveSummaryFrom(world, summaryKeys, summaryHash),
@@ -68,7 +68,7 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 type snapshot struct {
 	SchemaVersion                int                                  `json:"schemaVersion"`
 	AuthoritativeBody            string                               `json:"authoritativeBody"`
-	Manuscript                   string                               `json:"manuscript"`
+	Manuscript                   string                               `json:"manuscript,omitempty"`
 	Chapters                     []models.Chapter                     `json:"chapters"`
 	Messages                     []archiveMessage                     `json:"messages"`
 	World                        archiveWorld                         `json:"world"`

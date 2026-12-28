@@ -1,12 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 )
@@ -150,7 +152,7 @@ func TestTrimHistoryToBudgetZeroReturnsLastMessage(t *testing.T) {
 		models.AssistantMessage("第二条"),
 		models.UserMessage("最后一条"),
 	}
-	trimmed := trimHistoryToBudget(msgs, 0)
+	trimmed, _, _ := trimHistoryWithCost(msgs, 0)
 	if len(trimmed) != 1 || trimmed[0].Content != "最后一条" {
 		t.Fatalf("trimHistoryToBudget(budget=0) = %+v, want only last message", trimmed)
 	}
@@ -164,38 +166,39 @@ func TestFullBackupStripsPCCoreTokenAndPreservesLocalBind(t *testing.T) {
 	a.settings.CoreBindMode = "lan"
 	a.settings.CoreDeviceToken = "super-secret-device-token-1234"
 
-	exported := a.backupSettingsObject()
+	exported := backup.SettingsObject(models.CloneAppSettings(a.settings))
 	for _, key := range []string{"coreDeviceToken", "coreServerEnabled", "coreServerPort", "coreBindMode"} {
 		if _, exists := exported[key]; exists {
 			t.Fatalf("backupSettingsObject leaked %q", key)
 		}
 	}
 
-	local := map[string]any{
-		"coreDeviceToken":      "local-token-keep-me",
-		"coreServerEnabled":    true,
-		"coreServerPort":       9099,
-		"coreBindMode":         "lan",
-		"requireAgentApproval": false,
-		"skills":               []any{map[string]any{"id": "s1"}},
+	local := map[string]json.RawMessage{
+		"coreDeviceToken":      json.RawMessage(`"local-token-keep-me"`),
+		"coreServerEnabled":    json.RawMessage(`true`),
+		"coreServerPort":       json.RawMessage(`9099`),
+		"coreBindMode":         json.RawMessage(`"lan"`),
+		"requireAgentApproval": json.RawMessage(`false`),
+		"skills":               json.RawMessage(`[{"id":"s1"}]`),
 	}
-	archived := map[string]any{
-		"coreDeviceToken":   "remote-token-overwrite",
-		"coreServerEnabled": false,
-		"coreServerPort":    7000,
-		"coreBindMode":      "loopback",
-		"requireApproval":   true,
-		"skills":            []any{},
+	archived := map[string]json.RawMessage{
+		"coreDeviceToken":   json.RawMessage(`"remote-token-overwrite"`),
+		"coreServerEnabled": json.RawMessage(`false`),
+		"coreServerPort":    json.RawMessage(`7000`),
+		"coreBindMode":      json.RawMessage(`"loopback"`),
+		"requireApproval":   json.RawMessage(`true`),
+		"skills":            json.RawMessage(`[]`),
 	}
 	frarchive.MergeArchivedKeys(archived, local)
 
-	if local["coreDeviceToken"] != "local-token-keep-me" || local["coreBindMode"] != "lan" {
+	if string(local["coreDeviceToken"]) != `"local-token-keep-me"` || string(local["coreBindMode"]) != `"lan"` {
 		t.Fatalf("local PC Core config overwritten: %+v", local)
 	}
-	if local["requireAgentApproval"] != true {
-		t.Fatalf("requireApproval not migrated to requireAgentApproval: %+v", local["requireAgentApproval"])
+	if string(local["requireAgentApproval"]) != `true` {
+		t.Fatalf("requireApproval not migrated to requireAgentApproval: %s", local["requireAgentApproval"])
 	}
-	if skills, ok := local["skills"].([]any); !ok || len(skills) != 1 {
-		t.Fatalf("empty archived skills overwrote local skills: %+v", local["skills"])
+	var skills []map[string]any
+	if err := json.Unmarshal(local["skills"], &skills); err != nil || len(skills) != 1 {
+		t.Fatalf("empty archived skills overwrote local skills: %s", local["skills"])
 	}
 }

@@ -169,6 +169,13 @@ func TestParseRejectsBrokenJSON(t *testing.T) {
 	}
 }
 
+func TestParseRejectsUnsupportedSnapshotSchemaVersion(t *testing.T) {
+	data := []byte(`{"formatVersion":1,"projects":[{"projectId":"future","title":"未来版本","snapshot":{"schemaVersion":21}}]}`)
+	if _, err := Parse(data); err == nil {
+		t.Fatal("snapshot schemaVersion 21 was accepted")
+	}
+}
+
 func TestFrthinkEnvelopeRoundTripAndErrors(t *testing.T) {
 	project, payload, universe := sampleProject(t)
 	translation := models.NewTranslationSegment("owner", project.ID, models.ContentHash("Hello."), 0, "你好。")

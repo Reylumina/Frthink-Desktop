@@ -15,7 +15,7 @@ import (
 
 // replaceSettings decodes the merged map and saves it, keeping the local values
 // that describe this machine rather than the one that made the backup.
-func (a *App) replaceSettings(local map[string]any) error {
+func (a *App) replaceSettings(local map[string]json.RawMessage) error {
 	merged, err := frarchive.SettingsFromMergedMap(local, a.settings)
 	if err != nil {
 		return err
@@ -57,7 +57,7 @@ func (a *App) mergeImportedSettings(
 	universe []models.UniverseEntry,
 ) (settingsErr, corpusErr error) {
 	previous := a.settings
-	next := cloneAppSettings(a.settings)
+	next := models.CloneAppSettings(a.settings)
 	changed := frarchive.MergeUniverseEntries(&next, universe)
 	if len(settingsRaw) > 0 && string(settingsRaw) != "null" {
 		if err := frarchive.ApplyBackupSettings(&next, settingsRaw); err != nil {
@@ -90,7 +90,7 @@ func (a *App) mergeImportedSettings(
 // the result once.
 func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 	previous := a.settings
-	next := cloneAppSettings(a.settings)
+	next := models.CloneAppSettings(a.settings)
 	changed, err := frarchive.MergeBackupCorpus(&next, raw)
 	if err != nil || !changed {
 		return err

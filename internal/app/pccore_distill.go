@@ -88,8 +88,8 @@ func (a *App) runPCCoreDistillation(
 	startUTF16 := 0
 	if baseline != nil {
 		copied := *baseline
-		copied.Characters = cloneCharacterCards(baseline.Characters)
-		copied.PlotEvents = cloneEventCards(baseline.PlotEvents)
+		copied.Characters = models.CloneCharacterCards(baseline.Characters)
+		copied.PlotEvents = models.CloneEventCards(baseline.PlotEvents)
 		baselineCopy = &copied
 		baseChars = copied.Characters
 		baseStyle = copied.ImitationTemplate
@@ -170,14 +170,14 @@ type distillChunkJob struct {
 	onProgress            func(done, total int, stage string)
 }
 
-func (a *App) distillChunks(job distillChunkJob) ([]worldRefreshPayload, int, error) {
+func (a *App) distillChunks(job distillChunkJob) ([]models.WorldRefreshPayload, int, error) {
 	var baseChars []models.CharacterCard
 	baseStyle := ""
 	if job.baseline != nil {
 		baseChars = job.baseline.Characters
 		baseStyle = job.baseline.ImitationTemplate
 	}
-	results := make([]worldRefreshPayload, 0, len(job.chunks))
+	results := make([]models.WorldRefreshPayload, 0, len(job.chunks))
 	processed := job.startRune
 	for i, chunk := range job.chunks {
 		if job.ctx.Err() != nil {
@@ -212,7 +212,7 @@ func (a *App) distillChunks(job distillChunkJob) ([]worldRefreshPayload, int, er
 
 func finalizeDistillationPatch(
 	sourceText string,
-	results []worldRefreshPayload,
+	results []models.WorldRefreshPayload,
 	baseline *models.DistillationBaseline,
 	processed int,
 ) models.VerifiedPatch {
@@ -250,16 +250,16 @@ func (a *App) startHeavyDistillation(s *Session) {
 	baseline := &models.DistillationBaseline{
 		SourceID:          s.Project.ID,
 		BaselineRevision:  s.Project.Revision,
-		Characters:        cloneCharacterCards(world.Characters),
-		PlotEvents:        cloneEventCards(world.Events),
+		Characters:        models.CloneCharacterCards(world.Characters),
+		PlotEvents:        models.CloneEventCards(world.Events),
 		ImitationTemplate: world.StyleTemplate,
 	}
 	var checkpoint models.OnlineDistillationCheckpoint
 	hasCheckpoint := false
 	if saved := s.Payload.OnlineDistillationCheckpoint; saved != nil {
 		checkpoint = *saved
-		checkpoint.Characters = cloneCharacterCards(saved.Characters)
-		checkpoint.Events = cloneEventCards(saved.Events)
+		checkpoint.Characters = models.CloneCharacterCards(saved.Characters)
+		checkpoint.Events = models.CloneEventCards(saved.Events)
 		hasCheckpoint = true
 	}
 	bodySnapshot := s.Body.Snapshot()

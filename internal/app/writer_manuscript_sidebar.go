@@ -9,14 +9,18 @@ import (
 
 // manuscriptPreviewVisible reports whether the split manuscript fits beside chat.
 func (a *App) manuscriptPreviewVisible() bool {
-	if isNarrow() || a.focusMode || a.previewHidden {
+	if isNarrow() || a.focusMode {
 		return false
 	}
 	w := a.pageWidth()
-	if a.previewOpenForced {
+	switch a.writerLayout.sidebarMode.Get() {
+	case writerSidebarOpen:
 		return w >= 900
+	case writerSidebarClosed:
+		return false
+	default:
+		return w >= 1080
 	}
-	return w >= 1080
 }
 
 type manuscriptBarState struct {
@@ -34,9 +38,13 @@ func manuscriptBarStateFor(s *Session) manuscriptBarState {
 		return manuscriptBarState{}
 	}
 	errTitle, errMsg := s.bodyError()
+	chapterIndex := currentChapterIndex(s)
+	if chapterIndex < 0 {
+		chapterIndex = currentChapterIndexForScroll(s)
+	}
 	state := manuscriptBarState{
 		totalChapters: len(s.Payload.Chapters),
-		chapterIndex:  currentChapterIndexForScroll(s),
+		chapterIndex:  chapterIndex,
 		loading:       s.bodyExpandRunning,
 		errTitle:      errTitle,
 		errMsg:        errMsg,
@@ -160,15 +168,13 @@ func manuscriptScrollTrack(c *ui.Context, cur manuscriptBarState) {
 	})
 }
 
-// manuscriptPreview embeds the real manuscript editor beside the conversation
-// so the author has full editing, selection, rewrite, chapter styling, and
-// auto-save in split view. Its title and close button live in the unified
-// writer header directly above.
-func (a *App) manuscriptPreview(s *Session) {
+func (a *App) writerManuscriptSidebar(s *Session) {
 	c := ui.Current()
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
+		style.MinWidth(0),
+		style.MinHeight(0),
 		style.BorderWidth(0, 0, 0, 1),
 		deskStyle(c, func(p palette) style.Attr {
 			return style.Of(
@@ -177,6 +183,7 @@ func (a *App) manuscriptPreview(s *Session) {
 			)
 		}),
 	).Children(func() {
+		a.writerManuscriptSidebarHeader(s)
 		a.manuscriptProgressBar(s, true)
 		ui.Column().Style(
 			style.Grow(1),
@@ -185,6 +192,40 @@ func (a *App) manuscriptPreview(s *Session) {
 			style.Padding(Space4, Space6),
 		).Children(func() {
 			a.manuscriptEditor(s)
+		})
+	})
+}
+
+func (a *App) writerManuscriptSidebarHeader(s *Session) {
+	c := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Height(ControlHeightRow),
+		style.Padding(0, Space4, 0, Space5),
+		style.Gap(Space2),
+		style.Align(style.Center),
+		style.BorderWidth(0, 0, 1, 0),
+		deskStyle(c, func(p palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderColor(p.RuleSubtle),
+			)
+		}),
+	).Children(func() {
+		ui.Text(func() string {
+			if chapter, ok := chapterAtCursor(s); ok {
+				return chapter.Title
+			}
+			return "正文"
+		}).Style(
+			style.FontSize(TypeSmallSize),
+			style.FontWeight(600),
+			style.MaxLines(1),
+			style.Grow(1),
+			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+		)
+		iconButton(iconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
+			a.writerLayout.sidebarMode.Set(writerSidebarClosed)
 		})
 	})
 }

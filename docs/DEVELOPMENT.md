@@ -83,8 +83,11 @@ headless tests remain deterministic.
   (`full_stream.go`, `envelope.go`).
 - Remember `Session.Body` may hold only the trailing 2-page window on paged
   books: use `Session.FullManuscript(a)` / `snapshotManuscript` /
-  `ensurePayloadBodyIn` for whole-book operations, and `Body.Snapshot()` for
-  immutable background reads.
+  `backup.EnsurePayloadBody` for whole-book operations, and `Body.Snapshot()`
+  for immutable background reads.
+- Snapshot `schemaVersion` must be `<= archive.SnapshotSchemaVersion` (20);
+  payload `schemaVersion` must be `<= models.CurrentProjectSchemaVersion` (1).
+  Legacy plaintext reads go through `store.readEncryptedFile` only.
 - Local data lives in `os.UserConfigDir()/Frthink` (see
   `docs/ARCHITECTURE.md` for directory layout). Never delete a user's real
   `payload.json` while debugging encryption; always use a temp directory.

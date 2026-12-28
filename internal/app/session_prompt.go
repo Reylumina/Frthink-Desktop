@@ -13,12 +13,6 @@ import (
 	"frthink/internal/core/store"
 )
 
-// requestMessagesFor assembles the writer prompt with the current manuscript
-// and the history that precedes the assistant message being generated.
-func (s *Session) requestMessagesFor(a *App, history []models.ChatMessage) []models.LLMMessage {
-	return s.requestMessagesWithBudget(a, history, llm.Budget{})
-}
-
 func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage, budget llm.Budget) []models.LLMMessage {
 	assembled := assemblePrompt(s.capturePromptInputs(a, history, budget, false))
 	s.applyPromptAssembly(assembled)
@@ -86,12 +80,12 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.agent = a.activeAgentProfile()
 	}
 	if clone {
-		in.world = cloneWorldBook(s.Payload.World)
+		in.world = models.CloneWorldBook(s.Payload.World)
 		in.enabledUniverseIDs = slices.Clone(s.Payload.EnabledUniverseEntryIDs)
 		in.localSources = slices.Clone(s.Payload.LocalSourceDocuments)
 		in.sharedSources = a.sharedPromptSnapshots(s)
-		in.settings = cloneAppSettings(a.settings)
-		in.history = cloneChatMessages(history)
+		in.settings = models.CloneAppSettings(a.settings)
+		in.history = models.CloneChatMessages(history)
 	} else {
 		in.world = s.Payload.World
 		in.enabledUniverseIDs = s.Payload.EnabledUniverseEntryIDs
@@ -195,11 +189,6 @@ func assemblePrompt(in promptInputs) promptAssembly {
 	out.messages = append(out.messages, historyMessages...)
 	out.estimatedTokens = llm.EstimateMessages(out.messages)
 	return out
-}
-
-func trimHistoryToBudget(messages []models.LLMMessage, budget int) []models.LLMMessage {
-	trimmed, _, _ := trimHistoryWithCost(messages, budget)
-	return trimmed
 }
 
 // trimHistoryWithCost keeps the newest suffix that fits and returns the slice,

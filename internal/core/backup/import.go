@@ -13,13 +13,14 @@ import (
 	"frthink/internal/core/store"
 )
 
-// WriteImportedBook persists one imported book. Books larger than two pages
-// are paged out of payload.json so the archive's whole manuscript is never
-// stored twice on disk.
+// WriteImportedBook persists one imported book. When store.ShouldPageBody
+// reports that a manuscript exceeds store.InlineBodyPageLimit pages, it is
+// paged out of payload.json so the archive's whole manuscript is never stored
+// twice on disk.
 func WriteImportedBook(st *store.Store, ownerID string, backup frarchive.Backup) error {
 	project := backup.Project
 	payload := backup.Payload
-	if text := payload.Manuscript; text != "" && models.UTF16Length(text) > 2*store.BodyPageSize {
+	if text := payload.Manuscript; text != "" && store.ShouldPageBody(text) {
 		chapters := payload.Chapters
 		if len(chapters) == 0 {
 			chapters = models.ScanChapters(text)
@@ -70,6 +71,36 @@ func WriteImportedBook(st *store.Store, ownerID string, backup frarchive.Backup)
 		}
 	}
 	return nil
+}
+
+// ImportBooks persists each backup in its own transaction. A failed book is
+// rolled back and skipped so neither half-written books nor their shared
+// entries reach the shelf.
+func ImportBooks(st *store.Store, ownerID string, backups []frarchive.Backup) ([]models.UniverseEntry, int, error) {
+	shared := make([]models.UniverseEntry, 0)
+	imported := 0
+	var firstErr error
+	for _, backup := range backups {
+		txn, err := BeginTransaction(st, []string{backup.Project.ID})
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if err := WriteImportedBook(st, ownerID, backup); err != nil {
+			err = txn.RollbackResult(err)
+			txn.Close()
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		txn.Close()
+		shared = append(shared, backup.UniverseEntries...)
+		imported++
+	}
+	return shared, imported, firstErr
 }
 
 // LocalState is the caller's library state that a streaming import needs to

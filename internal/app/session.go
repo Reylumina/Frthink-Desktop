@@ -34,6 +34,7 @@ type Session struct {
 	ChatScroll *ui.ScrollState
 	Draft      ui.Signal[string]
 	WordCount  int
+	find       *findState
 
 	sessionStreamState
 	sessionReaderState

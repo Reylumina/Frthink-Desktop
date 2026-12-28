@@ -139,8 +139,8 @@ func (s *Session) applyTranslation(item models.PlannedTranslation, text, owner s
 	s.translatedCacheValid = false
 }
 
-func (s *Session) saveTranslations(a *App) {
-	if a.window == nil {
+func (s *Session) saveTranslations(a sessionTranslationSaveHost) {
+	if a.Window() == nil {
 		s.saveTranslationsNow(a)
 		return
 	}
@@ -149,17 +149,17 @@ func (s *Session) saveTranslations(a *App) {
 
 // saveTranslationsNow writes the translation file on the calling thread. It is
 // the headless fallback and the final flush path for closing a book.
-func (s *Session) saveTranslationsNow(a *App) {
+func (s *Session) saveTranslationsNow(a sessionTranslationSaveHost) {
 	if s.TranslationFailed {
 		a.Toast("译文读取失败，已停止写回，请先修复 translations.json")
 		return
 	}
-	if a.store == nil {
+	if a.Store() == nil {
 		return
 	}
 	s.translationWriter.invalidate()
 	s.writeMu.Lock()
-	err := a.store.SaveTranslations(s.Project.ID, s.Translations)
+	err := a.Store().SaveTranslations(s.Project.ID, s.Translations)
 	s.writeMu.Unlock()
 	if err != nil {
 		a.Error("保存译文失败：" + err.Error())
@@ -170,12 +170,12 @@ func (s *Session) saveTranslationsNow(a *App) {
 
 // queueTranslationSave coalesces translation writes onto one background goroutine
 // that serializes through writeMu with the rest of the project saves.
-func (s *Session) queueTranslationSave(a *App) {
+func (s *Session) queueTranslationSave(a sessionTranslationSaveHost) {
 	if s.TranslationFailed {
 		a.Toast("译文读取失败，已停止写回，请先修复 translations.json")
 		return
 	}
-	st := a.store
+	st := a.Store()
 	if st == nil {
 		return
 	}
@@ -202,7 +202,7 @@ func (s *Session) queueTranslationSave(a *App) {
 				return
 			}
 			a.runOnUI(func() {
-				if a.session == s {
+				if a.Session() == s {
 					s.restoreTranslationDirty(seq, pending.dirty)
 				}
 				a.Error("保存译文失败：" + err.Error())
@@ -226,8 +226,8 @@ func (s *Session) restoreTranslationDirty(seq uint64, dirty int) {
 
 // flushTranslations writes any queued translation updates synchronously. It is
 // called before a save or close so no background write can outlive the session.
-func (s *Session) flushTranslations(a *App) {
-	if s == nil || a == nil || a.store == nil {
+func (s *Session) flushTranslations(a sessionTranslationSaveHost) {
+	if s == nil || a == nil || a.Store() == nil {
 		return
 	}
 	needWrite := s.translationDirty > 0 || !s.translationWriter.idle()
@@ -240,7 +240,7 @@ func (s *Session) flushTranslations(a *App) {
 		return
 	}
 	s.writeMu.Lock()
-	err := a.store.SaveTranslations(s.Project.ID, s.Translations)
+	err := a.Store().SaveTranslations(s.Project.ID, s.Translations)
 	s.writeMu.Unlock()
 	if err != nil {
 		a.Error("保存译文失败：" + err.Error())
@@ -487,16 +487,5 @@ func (s *Session) StopTranslation(a *App) {
 }
 
 func (a *App) translationProvider() *models.ProviderSetting {
-	return translationProviderFor(a.settings)
-}
-
-func translationProviderFor(settings models.AppSettings) *models.ProviderSetting {
-	if settings.TranslationProviderID != "" {
-		for i := range settings.Providers {
-			if settings.Providers[i].ID == settings.TranslationProviderID {
-				return &settings.Providers[i]
-			}
-		}
-	}
-	return settings.ActiveProvider()
+	return a.settings.TranslationProvider()
 }

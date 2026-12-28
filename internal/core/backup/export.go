@@ -102,7 +102,7 @@ func ReadExportProject(st *store.Store, settings models.AppSettings, project mod
 	if err != nil {
 		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」失败，未生成不完整的备份：%w", project.Title, err)
 	}
-	if err := ensurePayloadBody(st, &payload, project.ID); err != nil {
+	if err := EnsurePayloadBody(st, &payload, project.ID); err != nil {
 		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」正文失败，未生成不完整的备份：%w", project.Title, err)
 	}
 	source, err := st.LoadSource(project.ID)
@@ -143,8 +143,8 @@ func checkPayloadPresent(st *store.Store, project models.Project) error {
 	return nil
 }
 
-// ensurePayloadBody fills a paged body back into a payload before an export.
-func ensurePayloadBody(st *store.Store, payload *models.ProjectPayload, projectID string) error {
+// EnsurePayloadBody fills a paged body back into a payload before an export.
+func EnsurePayloadBody(st *store.Store, payload *models.ProjectPayload, projectID string) error {
 	if payload.Manuscript != "" {
 		return nil
 	}

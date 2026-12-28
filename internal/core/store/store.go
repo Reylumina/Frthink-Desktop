@@ -223,26 +223,19 @@ func (s *Store) LoadPayload(projectID string) (models.ProjectPayload, error) {
 		return models.ProjectPayload{}, err
 	}
 	path := filepath.Join(dir, "payload.json")
-	data, err := readFileRetry(path)
-	if errors.Is(err, os.ErrNotExist) {
+	data, exists, err := s.readEncryptedFile(path)
+	if !exists {
 		return models.ProjectPayload{}, ErrPayloadMissing
 	}
 	if err != nil {
 		return models.ProjectPayload{}, err
 	}
-	plain := data
-	if IsEncrypted(data) {
-		if s.Cipher == nil {
-			return models.ProjectPayload{}, ErrCorrupted
-		}
-		plain, err = s.Cipher.OpenInPlace(data)
-		if err != nil {
-			return models.ProjectPayload{}, ErrCorrupted
-		}
-	}
 	var payload models.ProjectPayload
-	if err := json.Unmarshal(plain, &payload); err != nil {
+	if err := json.Unmarshal(data, &payload); err != nil {
 		return models.ProjectPayload{}, ErrCorrupted
+	}
+	if payload.SchemaVersion < 0 || payload.SchemaVersion > models.CurrentProjectSchemaVersion {
+		return models.ProjectPayload{}, fmt.Errorf("%w: 项目数据版本不受支持: %d", ErrCorrupted, payload.SchemaVersion)
 	}
 	payload.Normalize()
 	return payload, nil

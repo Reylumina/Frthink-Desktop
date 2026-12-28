@@ -70,21 +70,12 @@ func (s *Store) sharedSourceContentPath(id string) string {
 }
 
 func (s *Store) readSharedSourcesFile() (sharedSourcesFile, bool, error) {
-	data, err := readFileRetry(s.sharedSourcesPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return sharedSourcesFile{Version: sharedSourcesVersion, Documents: []sharedSourceEntry{}}, false, nil
-	}
+	data, exists, err := s.readEncryptedFile(s.sharedSourcesPath())
 	if err != nil {
-		return sharedSourcesFile{}, false, err
+		return sharedSourcesFile{}, exists, err
 	}
-	if IsEncrypted(data) {
-		if s.Cipher == nil {
-			return sharedSourcesFile{}, true, ErrCorrupted
-		}
-		data, err = s.Cipher.OpenInPlace(data)
-		if err != nil {
-			return sharedSourcesFile{}, true, ErrCorrupted
-		}
+	if !exists {
+		return sharedSourcesFile{Version: sharedSourcesVersion, Documents: []sharedSourceEntry{}}, false, nil
 	}
 	var file sharedSourcesFile
 	if err := json.Unmarshal(data, &file); err != nil {

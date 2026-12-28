@@ -166,6 +166,9 @@ func parseProjectPlain(plain []byte) ([]Backup, error) {
 	}
 	backups := make([]Backup, 0, len(payload.Projects))
 	for _, item := range payload.Projects {
+		if err := validateSnapshotSchemaVersion(item.Snapshot.SchemaVersion); err != nil {
+			return nil, err
+		}
 		backups = append(backups, importProject(item))
 	}
 	if len(backups) == 0 {

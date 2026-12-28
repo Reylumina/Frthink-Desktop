@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/pccore"
 )
 
 func TestBuildVerifiedPatch(t *testing.T) {
@@ -16,9 +17,9 @@ func TestBuildVerifiedPatch(t *testing.T) {
 			{ID: "card-lin", Name: "林渊", Identity: "北境守夜人"},
 		},
 	}
-	results := []worldRefreshPayload{
+	results := []models.WorldRefreshPayload{
 		{
-			Characters: []worldRefreshCharacter{
+			Characters: []models.WorldRefreshCharacter{
 				{Name: "林渊", Identity: "南境流亡者", Goals: "寻找真相"},
 				{Name: "苏清", Identity: "剑修", Aliases: []string{"阿清"}},
 			},
@@ -27,7 +28,7 @@ func TestBuildVerifiedPatch(t *testing.T) {
 		},
 	}
 
-	patch := buildVerifiedPatch(results, baseline, 120)
+	patch := pccore.BuildVerifiedPatch(results, baseline, 120)
 	if patch.SchemaVersion != models.DistillationPatchSchemaVersion {
 		t.Fatalf("unexpected schemaVersion %q", patch.SchemaVersion)
 	}
@@ -43,7 +44,7 @@ func TestBuildVerifiedPatch(t *testing.T) {
 
 	// Verify applyVerifiedPatch merges characters, events, and style template.
 	world := models.NewWorldBook()
-	ac, ae := applyVerifiedPatch(&world, patch, true)
+	ac, ae := pccore.ApplyVerifiedPatch(&world, patch, true)
 	if ac != 2 || ae != 1 || len(world.Characters) != 2 || len(world.Events) != 1 || world.StyleTemplate == "" {
 		t.Fatalf("unexpected applyVerifiedPatch result: ac=%d ae=%d chars=%d events=%d style=%q",
 			ac, ae, len(world.Characters), len(world.Events), world.StyleTemplate)
@@ -62,7 +63,7 @@ func TestApplyVerifiedPatchMatchesAliasesAndDedupesLines(t *testing.T) {
 		Aliases:  []string{"阿渊", "守夜人"},
 		Identity: "北境守夜人\n南境流亡者",
 	}}}
-	added, _ := applyVerifiedPatch(&world, patch, true)
+	added, _ := pccore.ApplyVerifiedPatch(&world, patch, true)
 	if added != 0 || len(world.Characters) != 1 {
 		t.Fatalf("alias match added a duplicate: added=%d chars=%d", added, len(world.Characters))
 	}
@@ -77,11 +78,11 @@ func TestApplyVerifiedPatchMatchesAliasesAndDedupesLines(t *testing.T) {
 
 func TestLocalQuoteRatioEvidencesAndLoopback(t *testing.T) {
 	sample := "第一章 初遇\n林渊说道：「你好。」\n苏清点头。"
-	ratio := computeLocalQuoteRatio(sample)
+	ratio := pccore.ComputeLocalQuoteRatio(sample)
 	if ratio <= 0 || ratio >= 1 {
 		t.Fatalf("expected 0 < quoteRatio < 1, got %v", ratio)
 	}
-	refs := extractChapterEvidences(sample)
+	refs := pccore.ExtractChapterEvidences(sample)
 	if len(refs) == 0 || refs[0].Quote == "" {
 		t.Fatalf("expected non-empty chapter evidences, got %+v", refs)
 	}

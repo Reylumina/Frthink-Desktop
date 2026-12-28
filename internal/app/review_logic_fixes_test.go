@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	backupcore "frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
@@ -41,7 +42,7 @@ func TestWorldRefreshNoAdditionsIsFieldScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	world := models.WorldBook{StyleNotes: "旧文风", PlotOutline: "旧主线"}
-	mergeWorldRefresh(&world, payload)
+	models.MergeWorldRefresh(&world, payload)
 	if world.StyleNotes != "旧文风" {
 		t.Fatalf("style notes changed by plot response: %q", world.StyleNotes)
 	}
@@ -55,7 +56,7 @@ func TestWorldRefreshNoAdditionsIsFieldScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mergeWorldRefresh(&world, payload)
+	models.MergeWorldRefresh(&world, payload)
 	if world.StyleNotes != "旧文风\n短句" {
 		t.Fatalf("style notes = %q", world.StyleNotes)
 	}
@@ -65,7 +66,7 @@ func TestWorldRefreshNoAdditionsIsFieldScoped(t *testing.T) {
 
 	// Legacy callers may still set NoAdditions; it must not suppress a
 	// sibling field that carries real text.
-	mergeWorldRefresh(&world, worldRefreshPayload{NoAdditions: true, PlotEvents: "后置线索"})
+	models.MergeWorldRefresh(&world, models.WorldRefreshPayload{NoAdditions: true, PlotEvents: "后置线索"})
 	if !strings.Contains(world.PlotOutline, "后置线索") {
 		t.Fatalf("legacy NoAdditions suppressed plot events: %q", world.PlotOutline)
 	}
@@ -105,7 +106,7 @@ func TestWriteArchiveRollsBackExistingProjectOnFailure(t *testing.T) {
 	backup.Project.Title = "覆盖稿"
 	backup.Payload.Manuscript = "覆盖正文"
 
-	shared, imported, err := writeArchive(st, "owner-1", []frarchive.Backup{backup})
+	shared, imported, err := backupcore.ImportBooks(st, "owner-1", []frarchive.Backup{backup})
 	if err == nil {
 		t.Fatal("expected source write to fail")
 	}
@@ -154,7 +155,7 @@ func TestWriteArchiveSkipsFailedProjectAndItsSharedEntries(t *testing.T) {
 		},
 	}
 
-	shared, imported, err := writeArchive(st, "owner-1", backups)
+	shared, imported, err := backupcore.ImportBooks(st, "owner-1", backups)
 	if err == nil {
 		t.Fatal("expected second project to fail")
 	}

@@ -100,10 +100,7 @@ func (a *App) bumpComposerPill() {
 // not to the model list.
 func (a *App) chatProvider() *models.ProviderSetting {
 	provider := a.settings.ActiveProvider()
-	if provider == nil || !provider.Enabled {
-		return nil
-	}
-	if strings.TrimSpace(a.providerAPIKey(provider)) == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
+	if !a.providerUsable(provider) {
 		return nil
 	}
 	return provider
@@ -116,50 +113,7 @@ func (a *App) ensureChatModels() {
 	if provider == nil {
 		return
 	}
-	delete(a.chatModelErr, provider.ID)
-	a.ensureChatModelsFor(provider)
-}
-
-func (a *App) ensureChatModelsFor(provider *models.ProviderSetting) {
-	if provider == nil {
-		return
-	}
-	if a.chatModelOptions == nil {
-		a.chatModelOptions = map[string][]string{}
-	}
-	if a.chatModelBusy == nil {
-		a.chatModelBusy = map[string]bool{}
-	}
-	if a.chatModelErr == nil {
-		a.chatModelErr = map[string]string{}
-	}
-	if _, ok := a.chatModelOptions[provider.ID]; ok {
-		return
-	}
-	if a.chatModelBusy[provider.ID] {
-		return
-	}
-	if a.chatModelErr[provider.ID] != "" {
-		return
-	}
-	a.chatModelBusy[provider.ID] = true
-	client := a.newProviderClient(provider, a.providerAPIKey(provider))
-	go func(id string) {
-		ctx, cancel := a.networkContext(30 * time.Second)
-		defer cancel()
-		names, err := client.ListModels(ctx)
-		a.Update(func() {
-			a.chatModelBusy[id] = false
-			if err != nil {
-				a.chatModelErr[id] = err.Error()
-			} else {
-				delete(a.chatModelErr, id)
-				a.chatModelOptions[id] = names
-			}
-			a.Invalidate()
-		})
-	}(provider.ID)
-	a.ensureReasoningCaps(provider)
+	a.fetchProviderModels(provider, false)
 }
 
 // reasoningLister is the client method that reads per-model reasoning metadata.
@@ -343,7 +297,7 @@ func (a *App) modelListStatus(provider *models.ProviderSetting) {
 	ui.Column().Style(style.Width(style.Fill), style.Padding(Space1, 0)).Children(func() {
 		errorCallout("模型列表获取失败", errText, "重试", func() {
 			delete(a.chatModelErr, provider.ID)
-			a.ensureChatModelsFor(provider)
+			a.fetchProviderModels(provider, false)
 		})
 	})
 }

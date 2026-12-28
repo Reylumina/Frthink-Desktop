@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -61,7 +62,7 @@ func BenchmarkRequestMessages(b *testing.B) {
 	history := s.Payload.Messages
 	b.ResetTimer()
 	for b.Loop() {
-		if messages := s.requestMessagesFor(a, history); len(messages) == 0 {
+		if messages := s.requestMessagesWithBudget(a, history, llm.Budget{}); len(messages) == 0 {
 			b.Fatal("empty prompt")
 		}
 	}
@@ -91,7 +92,7 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 		a.loadProject(project)
 		history := a.session.Payload.Messages
 		b.StartTimer()
-		if messages := a.session.requestMessagesFor(a, history); len(messages) == 0 {
+		if messages := a.session.requestMessagesWithBudget(a, history, llm.Budget{}); len(messages) == 0 {
 			b.Fatal("empty prompt")
 		}
 	}

@@ -41,8 +41,6 @@ type writerUIState struct {
 	modelMenuOpen       *ui.Signal[bool]
 	focusMode           bool
 	writerLayout        writerLayoutState
-	previewHidden       bool
-	previewOpenForced   bool
 	chatStatsOpen       *ui.Signal[bool]
 	chatThinkingOpen    map[string]bool
 	chatReplyOpen       map[string]bool
@@ -125,7 +123,7 @@ func (a *App) writer(id string) {
 			if a.manuscriptPreviewVisible() {
 				a.writerSplit(
 					func() { a.chatColumn(s, narrow) },
-					func() { a.manuscriptPreview(s) },
+					func() { a.writerManuscriptSidebar(s) },
 				)
 				return
 			}
@@ -173,10 +171,7 @@ func (a *App) chatMeasureFor() float32 {
 }
 
 func (a *App) writerHeader(s *Session, narrow bool) {
-	splitOpen := a.manuscriptPreviewVisible()
-	// Single integrated 44 DIP top bar: when the manuscript split pane is open,
-	// its chapter title and close button share the same row directly above the
-	// pane border so there is no stacked double header or corner gap.
+	// Single integrated 44 DIP top bar.
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		ui.Row().Style(
 			style.Width(style.Fill),
@@ -193,50 +188,8 @@ func (a *App) writerHeader(s *Session, narrow bool) {
 			).Children(func() {
 				a.writerHeaderBody(s, narrow)
 			})
-			if splitOpen {
-				a.writerPreviewHeader(s)
-			}
 		})
 		divider()
-	})
-}
-
-// writerPreviewHeader carries the split pane's chapter title and close action
-// on the integrated workbench row.
-func (a *App) writerPreviewHeader(s *Session) {
-	c := ui.Current()
-	ui.Row().Style(
-		style.Width(func() float32 { return a.writerLayout.previewPaneWidth.Get() }),
-		style.NoShrink(true),
-		style.Height(style.Fill),
-		style.Padding(0, Space4, 0, Space5),
-		style.Gap(Space2),
-		style.Align(style.Center),
-		style.BorderWidth(0, 0, 0, 1),
-		deskStyle(c, func(p palette) style.Attr {
-			return style.Of(
-				style.Background(p.Sheet),
-				style.BorderColor(p.RuleSubtle),
-			)
-		}),
-	).Children(func() {
-		ui.Text(func() string {
-			if chapter, ok := chapterAtCursor(s); ok {
-				return chapter.Title
-			}
-			return "正文"
-		}).Style(
-			style.FontSize(TypeSmallSize),
-			style.FontWeight(600),
-			style.MaxLines(1),
-			style.Grow(1),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-		)
-		iconButton(iconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
-			a.previewHidden = true
-			a.previewOpenForced = false
-			a.Invalidate()
-		})
 	})
 }
 
@@ -303,13 +256,10 @@ func (a *App) writerHeaderActions(s *Session) {
 		case !canSplit:
 			a.pushPage(routeManuscript(s.Project.ID))
 		case a.manuscriptPreviewVisible():
-			a.previewHidden = true
-			a.previewOpenForced = false
+			a.writerLayout.sidebarMode.Set(writerSidebarClosed)
 		default:
-			a.previewHidden = false
-			a.previewOpenForced = true
+			a.writerLayout.sidebarMode.Set(writerSidebarOpen)
 		}
-		a.Invalidate()
 	})
 	rangeAnchor := kit.PopoverIconButton(
 		iconSliders, "范围", a.bodyMenuOpen,

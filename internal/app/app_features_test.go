@@ -260,7 +260,7 @@ func TestWorldRefreshParseAndMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	world := models.WorldBook{Characters: []models.CharacterCard{models.NewCharacterCard("阿昭")}}
-	added, updated := mergeWorldRefresh(&world, payload)
+	added, updated := models.MergeWorldRefresh(&world, payload)
 	if added != 0 || updated != 1 {
 		t.Fatalf("added=%d updated=%d", added, updated)
 	}

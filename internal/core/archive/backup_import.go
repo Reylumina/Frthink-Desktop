@@ -1,10 +1,18 @@
 package archive
 
 import (
+	"fmt"
 	"strings"
 
 	"frthink/internal/core/models"
 )
+
+func validateSnapshotSchemaVersion(version int) error {
+	if version < 0 || version > SnapshotSchemaVersion {
+		return fmt.Errorf("项目数据版本不受支持：%d", version)
+	}
+	return nil
+}
 
 func importProject(item ProjectBackup) Backup {
 	project := models.NewProject(item.Title)

@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -42,13 +42,13 @@ func (a *App) exportCurrentProject() {
 	title := project.Title
 	offload := a.window != nil
 	if offload {
-		project = cloneProjectForExport(project)
-		payload = cloneProjectPayload(s.Payload)
-		settings = cloneAppSettings(a.settings)
+		project = models.CloneProject(project)
+		payload = models.CloneProjectPayload(s.Payload)
+		settings = models.CloneAppSettings(a.settings)
 	}
 
 	build := func() ([]byte, error) {
-		if err := ensurePayloadBodyIn(st, &payload, project.ID); err != nil {
+		if err := backup.EnsurePayloadBody(st, &payload, project.ID); err != nil {
 			return nil, fmt.Errorf("读取正文分页失败：%w", err)
 		}
 		if project.CoverImagePayload == nil && project.CoverImageExternal {
@@ -119,30 +119,6 @@ func (a *App) writeProjectExport(path string, data []byte) {
 	})
 }
 
-// ensurePayloadBody fills a paged body back into a payload before an export.
-func (a *App) ensurePayloadBody(payload *models.ProjectPayload, projectID string) error {
-	return ensurePayloadBodyIn(a.store, payload, projectID)
-}
-
-// ensurePayloadBodyIn is the store half, so an export can run it off the UI thread.
-func ensurePayloadBodyIn(st *store.Store, payload *models.ProjectPayload, projectID string) error {
-	if payload.Manuscript != "" {
-		return nil
-	}
-	body, exists, err := st.LoadBody(projectID)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return nil
-	}
-	payload.Manuscript = body
-	if meta, metaErr := st.LoadBodyMeta(projectID); metaErr == nil && meta != nil && len(payload.Chapters) == 0 {
-		payload.Chapters = meta.Chapters
-	}
-	return nil
-}
-
 // ImportArchive asks for a JSON file and adds every book it contains.
 func (a *App) ImportArchive() {
 	a.showOpenFile("导入书项目存档", []string{"json"}, func(path string) {
@@ -160,7 +136,7 @@ func (a *App) importArchiveFile(path, ownerID string) {
 	if readErr == nil {
 		// The write half also runs here: a multi-book backup encrypts every
 		// payload and every page, which is not work for the UI thread.
-		shared, imported, writeErr = writeArchive(a.store, ownerID, backups)
+		shared, imported, writeErr = backup.ImportBooks(a.store, ownerID, backups)
 	}
 	a.Update(func() {
 		a.finishArchiveImport(backups, shared, imported, readErr, writeErr)
@@ -192,9 +168,9 @@ func (a *App) applyImportedArchive(backups []frarchive.Backup, shared []models.U
 }
 
 // applyArchive is the UI half of an import: it writes the books through
-// writeArchive and then shows the result on the shelf. Tests drive this one.
+// backup.ImportBooks and then shows the result on the shelf. Tests drive this one.
 func (a *App) applyArchive(backups []frarchive.Backup) (int, error) {
-	shared, imported, err := writeArchive(a.store, a.settings.OwnerID, backups)
+	shared, imported, err := backup.ImportBooks(a.store, a.settings.OwnerID, backups)
 	a.applyImportedArchive(backups, shared)
 	return imported, err
 }
@@ -234,270 +210,6 @@ func (a *App) refreshImportedProjects(ids []string) {
 	}
 }
 
-// writeArchive saves every book and returns the shared entries to merge, how many it
-// wrote and the first failure. It reads and writes the store only, so the import
-// runs it on a goroutine. Each book is transactional: a failure restores an
-// existing project and removes a new one, so neither half-written books nor their
-// shared entries reach the shelf.
-func writeArchive(st *store.Store, ownerID string, backups []frarchive.Backup) ([]models.UniverseEntry, int, error) {
-	imported := 0
-	var firstErr error
-	shared := make([]models.UniverseEntry, 0)
-	for _, backup := range backups {
-		if err := writeArchiveProject(st, ownerID, backup); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		shared = append(shared, backup.UniverseEntries...)
-		imported++
-	}
-	return shared, imported, firstErr
-}
-
-var archiveImportPaths = []string{
-	"project.json",
-	"payload.json",
-	"cover.b64",
-	"body.meta.json",
-	"body.pages",
-	"source.txt",
-	"translations.json",
-	"narrative.json",
-	"story_graph.json",
-}
-
-const (
-	archivePathMissing = iota
-	archivePathRegular
-	archivePathDir
-	archivePathOther
-)
-
-type archiveFileSnapshot struct {
-	path  string
-	saved string
-	mode  os.FileMode
-	state int
-}
-
-// writeArchiveProject commits one imported book. The files the import can
-// overwrite are snapshotted first; any later failure restores them in place
-// (or removes files that did not exist before), so an existing project is not
-// destroyed and a new one is never left half-created.
-func writeArchiveProject(st *store.Store, ownerID string, backup frarchive.Backup) (err error) {
-	dir := st.ProjectDir(backup.Project.ID)
-	snapshots, snapshotDir, dirExisted, err := prepareArchiveTarget(dir)
-	if err != nil {
-		return err
-	}
-
-	committed := false
-	defer func() {
-		if committed {
-			removeSnapshotDir(snapshotDir)
-			return
-		}
-		err = rollbackArchiveImport(err, dir, snapshots, snapshotDir, dirExisted)
-	}()
-
-	if err := writeImportedBook(st, ownerID, backup); err != nil {
-		return err
-	}
-	committed = true
-	return nil
-}
-
-func prepareArchiveTarget(dir string) (snapshots []archiveFileSnapshot, snapshotDir string, dirExisted bool, err error) {
-	if dir == "" {
-		return nil, "", false, nil
-	}
-	_, statErr := os.Stat(dir)
-	switch {
-	case statErr == nil:
-		dirExisted = true
-	case !os.IsNotExist(statErr):
-		return nil, "", false, statErr
-	}
-	snapshots, snapshotDir, err = snapshotArchiveFiles(dir)
-	if err != nil {
-		return nil, "", false, fmt.Errorf("准备导入项目失败：%w", err)
-	}
-	return snapshots, snapshotDir, dirExisted, nil
-}
-
-func rollbackArchiveImport(cause error, dir string, snapshots []archiveFileSnapshot, snapshotDir string, dirExisted bool) error {
-	if dir != "" {
-		if restoreErr := restoreArchiveFiles(dir, snapshots, dirExisted); restoreErr != nil {
-			if cause == nil {
-				cause = fmt.Errorf("恢复原项目失败：%w", restoreErr)
-			} else {
-				cause = fmt.Errorf("%w；恢复原项目失败：%v", cause, restoreErr)
-			}
-		}
-	}
-	removeSnapshotDir(snapshotDir)
-	return cause
-}
-
-func removeSnapshotDir(dir string) {
-	if dir != "" {
-		_ = os.RemoveAll(dir)
-	}
-}
-
-// writeImportedBook persists one imported book. Books larger than two pages
-// are paged out of payload.json so the archive's whole manuscript is never
-// stored twice on disk.
-func writeImportedBook(st *store.Store, ownerID string, backup frarchive.Backup) error {
-	project := backup.Project
-	payload := backup.Payload
-	if text := payload.Manuscript; text != "" && utf16Length(text) > 2*store.BodyPageSize {
-		chapters := payload.Chapters
-		if len(chapters) == 0 {
-			chapters = models.ScanChapters(text)
-		}
-		meta, err := st.SaveBodyWindow(project.ID, text, 0, 0, 0, chapters)
-		if err != nil {
-			return fmt.Errorf("保存书项目「%s」正文分页失败：%w", project.Title, err)
-		}
-		payload.Manuscript = ""
-		payload.Chapters = meta.Chapters
-		count, units := meta.CharacterCount, meta.UTF16Length
-		project.BodyCharacterCount = &count
-		project.BodyUTF16Length = &units
-	}
-	if err := st.SaveProject(project); err != nil {
-		return fmt.Errorf("保存书项目「%s」失败：%w", project.Title, err)
-	}
-	if err := st.SavePayload(project.ID, payload); err != nil {
-		return fmt.Errorf("保存书项目「%s」载荷失败：%w", project.Title, err)
-	}
-	if backup.SourceText != "" {
-		if err := st.SaveSource(project.ID, backup.SourceText); err != nil {
-			return fmt.Errorf("保存书项目「%s」翻译原文失败：%w", project.Title, err)
-		}
-	}
-	if len(backup.Translations) > 0 {
-		translations := make([]models.TranslationSegment, 0, len(backup.Translations))
-		for _, segment := range backup.Translations {
-			segment.Project = project.ID
-			segment.Owner = ownerID
-			if segment.ID == "" {
-				segment.ID = models.NewID()
-			}
-			translations = append(translations, segment)
-		}
-		if err := st.SaveTranslations(project.ID, translations); err != nil {
-			return fmt.Errorf("保存书项目「%s」译文失败：%w", project.Title, err)
-		}
-	}
-	if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
-		if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil {
-			return fmt.Errorf("保存书项目「%s」剧情线失败：%w", project.Title, err)
-		}
-	}
-	if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
-		if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil {
-			return fmt.Errorf("保存书项目「%s」故事图失败：%w", project.Title, err)
-		}
-	}
-	return nil
-}
-
-func snapshotArchiveFiles(dir string) ([]archiveFileSnapshot, string, error) {
-	snapshots := make([]archiveFileSnapshot, 0, len(archiveImportPaths))
-	var snapshotDir string
-	complete := false
-	defer func() {
-		if !complete {
-			removeSnapshotDir(snapshotDir)
-		}
-	}()
-	for _, name := range archiveImportPaths {
-		path := filepath.Join(dir, name)
-		info, err := os.Lstat(path)
-		snapshot := archiveFileSnapshot{path: path, state: archivePathMissing}
-		switch {
-		case os.IsNotExist(err):
-			snapshots = append(snapshots, snapshot)
-			continue
-		case err != nil:
-			return nil, "", err
-		case info.IsDir():
-			snapshot.state = archivePathDir
-		case !info.Mode().IsRegular():
-			snapshot.state = archivePathOther
-			snapshots = append(snapshots, snapshot)
-			continue
-		default:
-			snapshot.state = archivePathRegular
-		}
-		if snapshotDir == "" {
-			snapshotDir, err = os.MkdirTemp("", "frthink-import-backup-*")
-			if err != nil {
-				return nil, "", err
-			}
-		}
-		snapshot.mode = info.Mode().Perm()
-		snapshot.saved = filepath.Join(snapshotDir, fmt.Sprintf("%02d-%s", len(snapshots), name))
-		if snapshot.state == archivePathDir {
-			err = copyDirTree(path, snapshot.saved)
-		} else {
-			err = copyArchiveFile(path, snapshot.saved, snapshot.mode)
-		}
-		if err != nil {
-			return nil, "", err
-		}
-		snapshots = append(snapshots, snapshot)
-	}
-	complete = true
-	return snapshots, snapshotDir, nil
-}
-
-func restoreArchiveFiles(dir string, snapshots []archiveFileSnapshot, dirExisted bool) error {
-	var firstErr error
-	record := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	for _, snapshot := range snapshots {
-		switch snapshot.state {
-		case archivePathMissing:
-			record(removeArchivePath(snapshot.path))
-		case archivePathRegular:
-			record(copyArchiveFile(snapshot.saved, snapshot.path, snapshot.mode))
-		case archivePathDir:
-			record(removeArchivePath(snapshot.path))
-			record(copyDirTree(snapshot.saved, snapshot.path))
-		case archivePathOther:
-		}
-	}
-	if !dirExisted {
-		record(removeArchivePath(dir))
-	}
-	return firstErr
-}
-
-func removeArchivePath(path string) error {
-	if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
-}
-
-func copyArchiveFile(src, dst string, mode os.FileMode) error {
-	if err := copyFileStreaming(src, dst); err != nil {
-		return err
-	}
-	if mode != 0 {
-		_ = os.Chmod(dst, mode)
-	}
-	return nil
-}
-
 // mergeUniverse adds shared entries without duplicating ids and enables them
 // for the imported book.
 func (a *App) mergeUniverse(entries []models.UniverseEntry) {
@@ -505,7 +217,7 @@ func (a *App) mergeUniverse(entries []models.UniverseEntry) {
 		return
 	}
 	previous := a.settings
-	next := cloneAppSettings(a.settings)
+	next := models.CloneAppSettings(a.settings)
 	if !frarchive.MergeUniverseEntries(&next, entries) {
 		return
 	}

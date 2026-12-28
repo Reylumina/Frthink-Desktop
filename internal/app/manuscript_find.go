@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
@@ -21,27 +20,15 @@ type findState struct {
 	pendingReaderOffset int
 }
 
-// The registry keeps find state across route remounts, bounded to the active Session.
-var findRegistry = struct {
-	sync.Mutex
-	states map[*Session]*findState
-}{states: make(map[*Session]*findState)}
-
 func findStateFor(s *Session) *findState {
-	findRegistry.Lock()
-	defer findRegistry.Unlock()
-	states := findRegistry.states
-	if state := states[s]; state != nil {
-		return state
+	if s.find == nil {
+		s.find = &findState{
+			current: -1, open: ui.NewSignal(false), caseSensitive: ui.NewSignal(false),
+			query: ui.NewSignal(""), replace: ui.NewSignal(""),
+			rev: ui.NewSignal[uint64](0), pendingReaderOffset: -1,
+		}
 	}
-	clear(states)
-	state := &findState{
-		current: -1, open: ui.NewSignal(false), caseSensitive: ui.NewSignal(false),
-		query: ui.NewSignal(""), replace: ui.NewSignal(""),
-		rev: ui.NewSignal[uint64](0), pendingReaderOffset: -1,
-	}
-	states[s] = state
-	return state
+	return s.find
 }
 
 func (state *findState) bump()  { state.rev.Set(state.rev.Peek() + 1) }

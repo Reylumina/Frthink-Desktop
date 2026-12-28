@@ -9,6 +9,14 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
+## Batch 1–3 Root-Cause Cleanup
+
+- Deleted compatibility wrappers/aliases and `internal/app/pccore_patch.go`; call sites use `pccore.*`, `models.*`, and `backup.*` directly.
+- Merged single/full archive import into `backup.ImportBooks`, deleted the duplicate `archive.go` import/rollback implementation, added `SchemaVersion` validation, and stopped exporting legacy `manuscript` / `assistantSupplement` duplicates.
+- Unified provider readiness and model fetching, deleted `ensureChatModelsFor` and the global `findRegistry`, and moved clone helpers to `internal/core/models/clone.go`.
+- Unified encrypted reads and legacy plaintext handling on `store.readEncryptedFile`, and centralized the paging threshold on `store.InlineBodyPageLimit` / `BodyInline` / `ShouldPageBody`.
+- Added `sessionSaveHost` / `sessionTranslationSaveHost` interfaces for the save paths, removed two unnecessary `Invalidate()` calls in world settings checkboxes, and deleted stale `settings_merge*_test.go` files.
+
 ## [0.5.60] 2026-12-28
 
 ### Changed

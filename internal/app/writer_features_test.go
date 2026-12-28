@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -98,7 +99,7 @@ func TestExcludeAssistantHistory(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, "用户指令二"),
 	}
 	app.settings.ExcludeAssistantChatHistory = true
-	msgs := s.requestMessagesFor(app, history)
+	msgs := s.requestMessagesWithBudget(app, history, llm.Budget{})
 	for _, m := range msgs {
 		if m.Role == string(models.RoleAssistant) && m.Content == "历史助手回复" {
 			t.Fatal("expected assistant history to be excluded when ExcludeAssistantChatHistory is true")

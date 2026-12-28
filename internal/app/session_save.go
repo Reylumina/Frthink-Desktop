@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -38,7 +37,7 @@ func (s *Session) takeSnapshot(clone bool) saveSnapshot {
 	s.flushStreamBuffers()
 	payload := s.Payload
 	if clone {
-		payload = cloneProjectPayload(s.Payload)
+		payload = models.CloneProjectPayload(s.Payload)
 	}
 	bodySnapshot := s.Body.Snapshot()
 	bodyVersion := s.Body.Version()
@@ -60,186 +59,6 @@ func (s *Session) takeSnapshot(clone bool) saveSnapshot {
 		snap.Window = &window
 	}
 	return snap
-}
-
-func cloneProjectPayload(src models.ProjectPayload) models.ProjectPayload {
-	out := src
-	out.Chapters = slices.Clone(src.Chapters)
-	out.Messages = cloneChatMessages(src.Messages)
-	out.World = cloneWorldBook(src.World)
-	out.EnabledUniverseEntryIDs = slices.Clone(src.EnabledUniverseEntryIDs)
-	out.SharedSourceIDs = slices.Clone(src.SharedSourceIDs)
-	out.LocalSourceDocuments = slices.Clone(src.LocalSourceDocuments)
-	out.DeletedChatMessageIDs = slices.Clone(src.DeletedChatMessageIDs)
-	out.RequestSnapshots = cloneRequestSnapshots(src.RequestSnapshots)
-	out.BodyAppendReceipts = slices.Clone(src.BodyAppendReceipts)
-	out.InterruptedMessageIDs = slices.Clone(src.InterruptedMessageIDs)
-	out.ContinuationAnchor = clonePtr(src.ContinuationAnchor)
-	out.SceneBoundaryOffset = clonePtr(src.SceneBoundaryOffset)
-	out.LastBodyAppendUndo = clonePtr(src.LastBodyAppendUndo)
-	out.LastBodyAppendRedo = clonePtr(src.LastBodyAppendRedo)
-	out.GeneratingMessageID = clonePtr(src.GeneratingMessageID)
-	out.OnlineDistillationCheckpoint = clonePtr(src.OnlineDistillationCheckpoint)
-	if src.OnlineDistillationCheckpoint != nil {
-		out.OnlineDistillationCheckpoint.Characters = cloneCharacterCards(src.OnlineDistillationCheckpoint.Characters)
-		out.OnlineDistillationCheckpoint.Events = cloneEventCards(src.OnlineDistillationCheckpoint.Events)
-	}
-	return out
-}
-
-func clonePtr[T any](p *T) *T {
-	if p == nil {
-		return nil
-	}
-	return new(*p)
-}
-
-func cloneChatMessages(src []models.ChatMessage) []models.ChatMessage {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Variants = slices.Clone(out[i].Variants)
-		out[i].VariantReasonings = slices.Clone(out[i].VariantReasonings)
-	}
-	return out
-}
-
-func cloneRequestSnapshots(src []models.RequestSnapshot) []models.RequestSnapshot {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].SourceIDs = slices.Clone(out[i].SourceIDs)
-		out[i].Messages = slices.Clone(out[i].Messages)
-		for j := range out[i].Messages {
-			out[i].Messages[j].ToolCalls = slices.Clone(out[i].Messages[j].ToolCalls)
-		}
-	}
-	return out
-}
-
-func cloneWorldBook(src models.WorldBook) models.WorldBook {
-	out := src
-	out.SummarizedMessageIDs = slices.Clone(src.SummarizedMessageIDs)
-	out.Characters = cloneCharacterCards(src.Characters)
-	out.CharacterGroups = slices.Clone(src.CharacterGroups)
-	out.Events = cloneEventCards(src.Events)
-	out.OpenThreads = clonePlotThreads(src.OpenThreads)
-	out.ActiveEpistemicGaps = slices.Clone(src.ActiveEpistemicGaps)
-	out.Corpus = cloneCorpusEntries(src.Corpus)
-	out.WorldbookEntries = cloneWorldbookEntries(src.WorldbookEntries)
-	out.Relationships = slices.Clone(src.Relationships)
-	out.CharacterSummaries = slices.Clone(src.CharacterSummaries)
-	out.MaterialChunkHashes = maps.Clone(src.MaterialChunkHashes)
-	out.MaterialSourceProgress = maps.Clone(src.MaterialSourceProgress)
-	out.CompletedAnalysisSegments = slices.Clone(src.CompletedAnalysisSegments)
-	out.AnalysisSegments = slices.Clone(src.AnalysisSegments)
-	if src.AnalysisMergedDraft != nil {
-		draft := *src.AnalysisMergedDraft
-		draft.Aliases = slices.Clone(draft.Aliases)
-		out.AnalysisMergedDraft = &draft
-	}
-	out.AnalysisMergedCards = cloneCharacterCards(src.AnalysisMergedCards)
-	out.SummarySourceMessageKeys = slices.Clone(src.SummarySourceMessageKeys)
-	out.SummaryPreviousRevisions = cloneSummaryRevisions(src.SummaryPreviousRevisions)
-	if src.LastStateSyncOffset != nil {
-		value := *src.LastStateSyncOffset
-		out.LastStateSyncOffset = &value
-	}
-	if src.LastRefreshedAt != nil {
-		value := *src.LastRefreshedAt
-		out.LastRefreshedAt = &value
-	}
-	return out
-}
-
-func cloneCharacterCards(src []models.CharacterCard) []models.CharacterCard {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Aliases = slices.Clone(out[i].Aliases)
-		out[i].CustomEntries = slices.Clone(out[i].CustomEntries)
-		out[i].Memories = slices.Clone(out[i].Memories)
-		out[i].SnapshotConflicts = slices.Clone(out[i].SnapshotConflicts)
-		if out[i].Enabled != nil {
-			value := *out[i].Enabled
-			out[i].Enabled = &value
-		}
-		if out[i].DynamicSnapshot != nil {
-			ds := *out[i].DynamicSnapshot
-			ds.Possessions = slices.Clone(ds.Possessions)
-			out[i].DynamicSnapshot = &ds
-		}
-	}
-	return out
-}
-
-func cloneEventCards(src []models.EventCard) []models.EventCard {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Characters = slices.Clone(out[i].Characters)
-	}
-	return out
-}
-
-func clonePlotThreads(src []models.PlotThread) []models.PlotThread {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].RelatedCharacters = slices.Clone(out[i].RelatedCharacters)
-	}
-	return out
-}
-
-func cloneCorpusEntries(src []models.CorpusEntry) []models.CorpusEntry {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Tags = slices.Clone(out[i].Tags)
-	}
-	return out
-}
-
-func cloneWorldbookEntries(src []models.WorldbookEntry) []models.WorldbookEntry {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Keys = slices.Clone(out[i].Keys)
-		if out[i].ActivationMode != nil {
-			value := *out[i].ActivationMode
-			out[i].ActivationMode = &value
-		}
-		if out[i].Order != nil {
-			value := *out[i].Order
-			out[i].Order = &value
-		}
-	}
-	return out
-}
-
-func cloneSummaryRevisions(src []models.SummaryRevision) []models.SummaryRevision {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].SourceMessageKeys = slices.Clone(out[i].SourceMessageKeys)
-	}
-	return out
 }
 
 // saveResult is what the UI thread applies once the files are written.
@@ -307,7 +126,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 			saved.pageStarts = meta.PageStarts
 			saved.pageSize = meta.PageSize
 			snap.Payload.Chapters = meta.Chapters
-			if meta.PageCount > 2 || window.StartPage > 0 {
+			if !store.BodyInline(meta.PageCount) || window.StartPage > 0 {
 				snap.Payload.Manuscript = ""
 				saved.paged = true
 			} else {
@@ -344,7 +163,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 		saved.pageStarts = meta.PageStarts
 		saved.pageSize = meta.PageSize
 		snap.Payload.Chapters = meta.Chapters
-		if meta.PageCount > 2 {
+		if !store.BodyInline(meta.PageCount) {
 			snap.Payload.Manuscript = ""
 			saved.paged = true
 		} else {
@@ -389,7 +208,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 // applySave updates the session and the shelf from a finished write. Each
 // failure is reported; only a failure of the manuscript itself stops the
 // success bookkeeping, because the other files are written independently.
-func (s *Session) applySave(a *App, result saveResult) {
+func (s *Session) applySave(a sessionSaveHost, result saveResult) {
 	if result.sourceErr != nil {
 		a.Error("保存翻译原文失败：" + result.sourceErr.Error())
 	}

@@ -192,7 +192,6 @@ func (a *App) worldEntryDetail(s *Session, world *models.WorldBook, entry *model
 		}
 		checkBox(&entry.Enabled, "启用这条世界书").OnChange(func() {
 			s.scheduleSave(a)
-			a.Invalidate()
 		})
 	})
 }

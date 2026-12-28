@@ -6,6 +6,8 @@ import (
 	"unicode/utf8"
 )
 
+const CurrentProjectSchemaVersion = 1
+
 // UntitledTitle is shown when a project has no title.
 const UntitledTitle = "未命名书项目"
 
@@ -162,7 +164,7 @@ type ProjectPayload struct {
 // NewProjectPayload returns a payload with the desktop defaults.
 func NewProjectPayload() ProjectPayload {
 	return ProjectPayload{
-		SchemaVersion:            1,
+		SchemaVersion:            CurrentProjectSchemaVersion,
 		BodyPromptTailCodePoints: DefaultBodyPromptTailCodePoints,
 		World:                    NewWorldBook(),
 	}
@@ -171,6 +173,9 @@ func NewProjectPayload() ProjectPayload {
 // Normalize fills nil collections so JSON writes empty arrays rather than null,
 // matching Android backups and desktop local files.
 func (p *ProjectPayload) Normalize() {
+	if p.SchemaVersion == 0 {
+		p.SchemaVersion = CurrentProjectSchemaVersion
+	}
 	if p.Chapters == nil {
 		p.Chapters = []Chapter{}
 	}

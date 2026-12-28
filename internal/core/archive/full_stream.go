@@ -322,6 +322,9 @@ func (p *FullBackupPlan) decodeProjects(decoder *json.Decoder, fn func(Backup) e
 		if err := decoder.Decode(&item); err != nil {
 			return fmt.Errorf("存档内容无法解析：%w", err)
 		}
+		if err := validateSnapshotSchemaVersion(item.Snapshot.SchemaVersion); err != nil {
+			return err
+		}
 		backup := importProjectWithID(item, newID)
 		if root := p.probes[index].BranchRootID; root != "" {
 			if mapped, ok := p.idMap[root]; ok {

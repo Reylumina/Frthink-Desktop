@@ -142,7 +142,8 @@ indexing/search, translation) marshal UI updates through `App.Update`
   (`atomic.Uint64`) is checked inside `writeMu` so an older `SaveAsync` cannot
   overwrite a newer `SaveNow`. `commitBodySave` checks the document version
   before `MarkSaved()`, and saves use structured error fields rather than string
-  matching.
+  matching. `applySave` takes `sessionSaveHost` and the translation save methods
+  take `sessionTranslationSaveHost`; `*App` implements both.
 - **Background Tasks** (`background_task.go`): `bgTask` owns cancellation and
   monotonic run IDs across world refresh, long-term rules, character ingest,
   corpus extract, rewrite, and PC Core distillation so stale callbacks are
@@ -192,7 +193,10 @@ All durable writes route through `store.WriteFileAtomic` (temp file, `fsync`,
 atomic rename). `LoadPayload` and `LoadBodyMeta` distinguish missing files from
 wrong keys or corruption (`ErrCorrupted`) and never replace unreadable data
 with empty state. Encryption uses a `sync.Pool` pre-headed buffer (`withSealed`)
-and `Cipher.OpenInPlace` to avoid redundant full-buffer copies.
+and `Cipher.OpenInPlace` to avoid redundant full-buffer copies. `LoadPayload`
+and `readSharedSourcesFile` both go through `readEncryptedFile`; legacy plaintext
+is accepted only there. `LoadPayload` rejects negative or future `schemaVersion`
+(`CurrentProjectSchemaVersion = 1`).
 
 The 32-byte payload key lives in the OS keyring and mirrors to
 `<root>/.payload-key` (mode `0600`) for recovery across keyring outages.
@@ -269,10 +273,14 @@ On import (`ReadFile`, `Parse`, `PlanFullImport`, `FullBackupPlan.EachProject`,
 including `chapleap-full-backup`) are detected key-order-independently and
 unwrapped via streaming `base64.NewDecoder` → `gzip.NewReader` → temporary
 file, while uncompressed JSON backups remain readable. Imports merge deletion
-tombstones and timestamps transactionally, page large imported manuscripts
-(`> 2 * BodyPageSize`), and roll back touched files (`body.pages/`,
-`shared-sources/*.bin`, settings) via streaming `io.Copy` and `WriteFileAtomic`
-on failure.
+tombstones and timestamps transactionally, page large imported manuscripts via
+`store.ShouldPageBody` (`store.InlineBodyPageLimit`), and roll back touched
+files (`body.pages/`, `shared-sources/*.bin`, settings) via streaming `io.Copy`
+and `WriteFileAtomic` on failure.
+
+Export writes Android `authoritativeBody` / `projectAssistantPrompt` only;
+import still accepts legacy `manuscript` / `assistantSupplement` as fallback.
+Snapshot `schemaVersion` is validated against `SnapshotSchemaVersion` (20).
 
 ## Shelf, branches, corpus, and shared universe
 
@@ -337,15 +345,16 @@ splitting, plain-prose detection, and pane-fill checks.
 - **Manuscript paging** (`internal/core/store/body.go`): splits manuscripts
   into encrypted pages of ≤32,000 UTF-16 units under `body.pages/`, with
   `body.meta.json` storing counts, chapter headings, page offsets, and
-  `PageHashes` so unchanged pages skip disk rewrites. Books exceeding 2 pages
-  auto-page on save/import and open only the trailing 2-page window
+  `PageHashes` so unchanged pages skip disk rewrites. Books exceeding
+  `store.InlineBodyPageLimit` pages auto-page (`store.BodyInline` /
+  `ShouldPageBody`) on save/import and open only the trailing 2-page window
   (`Session.BodyWindow`); expanding earlier pages loads off the UI thread
   without triggering a save.
 - **Manuscript find/replace** (`manuscript_find.go`,
-  `manuscript_find_engine.go`): `findState` owns find-bar UI state and match
-  stepping, while `manuscript_find_engine.go` holds the pure match/replace
-  helpers (`findTextMatches`, `findFoldedMatches`, `matchCursor`,
-  `replacementEdits`, `replaceAllText`).
+  `manuscript_find_engine.go`): `Session.find` owns find-bar UI state and match
+  stepping (no global registry), while `manuscript_find_engine.go` holds the
+  pure match/replace helpers (`findTextMatches`, `findFoldedMatches`,
+  `matchCursor`, `replacementEdits`, `replaceAllText`).
 - **Reader** (`reader.go`, `readerview/{page,body,popovers,typography}.go`,
   `session_reader.go`, `session_reader_prefix.go`, `body_page_cache.go`):
   virtualized `ui.List` over UTF-16-indexed paragraphs for both original and

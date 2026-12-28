@@ -115,7 +115,6 @@ func (a *App) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocu
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 			checkBox(&doc.EnabledForPrompt, doc.Name).OnChange(func() {
 				s.scheduleSave(a)
-				a.Invalidate()
 			})
 			checkBox(&doc.SendWholeSource, "整篇").OnChange(func() {
 				if !doc.SendWholeSource && doc.PromptEndCodePoint <= doc.PromptStartCodePoint {

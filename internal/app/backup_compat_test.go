@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 )
 
@@ -197,7 +198,7 @@ func TestBackupExportIncludesRequiredFields(t *testing.T) {
 		Entries: []models.CorpusEntry{{ID: "e-1", Title: "风", Text: "风从门缝钻进来。", Source: "书A"}},
 	}}
 
-	settingsObj := a.backupSettingsObject()
+	settingsObj := backup.SettingsObject(models.CloneAppSettings(a.settings))
 	required := []string{
 		"requireApproval", "baseUrl", "primaryModel", "writingModel", "supportModel",
 		"availableModels", "modelCapabilities", "composerDraft", "apiConfigured",

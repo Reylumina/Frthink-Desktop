@@ -29,7 +29,7 @@ func (a *App) ExportFullBackup() {
 	a.showSaveFile("导出全量存档", exportName("FullBackup", exportStamp(), "json"), []string{"json"}, func(path string) {
 		a.Toast("正在写出全量存档…")
 		go func() {
-			count, err := a.writeFullBackupFile(path, source)
+			count, err := backup.WriteFile(path, a.store, source)
 			a.runOnUI(func() {
 				if err != nil {
 					a.Error("写入全量存档失败：" + err.Error())
@@ -45,10 +45,10 @@ func (a *App) ExportFullBackup() {
 // thread. A tombstone read failure aborts the export rather than writing a
 // backup that could resurrect a deleted book.
 func (a *App) snapshotFullBackup() (backup.Source, error) {
-	settings := cloneAppSettings(a.settings)
+	settings := models.CloneAppSettings(a.settings)
 	projects := append([]models.Project(nil), a.projects...)
 	for i := range projects {
-		projects[i] = cloneProjectForExport(projects[i])
+		projects[i] = models.CloneProject(projects[i])
 	}
 	source := backup.Source{
 		Projects:      projects,
@@ -68,18 +68,6 @@ func (a *App) snapshotFullBackup() (backup.Source, error) {
 	return source, nil
 }
 
-// fullBackupDocument and writeFullBackupFile stay on App as thin adapters so
-// the export flow and existing app tests share the core encoder.
-func (a *App) fullBackupDocument(source backup.Source) ([]byte, int, error) {
-	return backup.Document(a.store, source)
-}
-
-// writeFullBackupFile streams every book straight to a temporary file beside
-// the destination and renames it on success.
-func (a *App) writeFullBackupFile(path string, source backup.Source) (int, error) {
-	return backup.WriteFile(path, a.store, source)
-}
-
 func (a *App) exportAllProjects() {
 	a.SaveSession()
 	if a.session != nil && (a.session.BodyError != "" || a.session.BodyWriteError != "") {
@@ -91,16 +79,16 @@ func (a *App) exportAllProjects() {
 	// window while it runs.
 	projects := append([]models.Project(nil), a.projects...)
 	for i := range projects {
-		projects[i] = cloneProjectForExport(projects[i])
+		projects[i] = models.CloneProject(projects[i])
 	}
-	settings := cloneAppSettings(a.settings)
+	settings := models.CloneAppSettings(a.settings)
 	a.showOpenFolder("选择批量导出文件夹", func(dir string) {
 		a.Toast("正在批量导出…")
 		go func() {
 			stamp := exportStamp()
 			written := 0
 			for _, project := range projects {
-				entry, err := readExportProject(a.store, settings, project)
+				entry, err := backup.ReadExportProject(a.store, settings, project)
 				if err != nil {
 					a.runOnUI(func() { a.Error(err.Error()) })
 					return
@@ -133,12 +121,6 @@ func (a *App) exportAllProjects() {
 	})
 }
 
-// readExportProject keeps the package-level signature the single-book export
-// and existing app tests call; the store reads live in core.
-func readExportProject(st *store.Store, settings models.AppSettings, project models.Project) (frarchive.ExportProject, error) {
-	return backup.ReadExportProject(st, settings, project)
-}
-
 // ImportFullBackup reads a full backup, adds its books and merges settings
 // that the archive actually contains. Missing keys keep the local value.
 func (a *App) ImportFullBackup() {
@@ -154,22 +136,6 @@ func (a *App) ImportFullBackup() {
 	})
 }
 
-// copyDirTree and copyFileStreaming keep the package-local helpers archive.go
-// still calls; the implementation lives beside the full-backup rollback.
-func copyDirTree(src, dst string) error {
-	return backup.CopyDirTree(src, dst)
-}
-
-func copyFileStreaming(src, dst string) error {
-	return backup.CopyFileStreaming(src, dst)
-}
-
-// backupSettingsObject builds the portable settings object from a private
-// snapshot of the live settings.
-func (a *App) backupSettingsObject() map[string]any {
-	return backup.SettingsObject(cloneAppSettings(a.settings))
-}
-
 // mergeBackupSettings overlays only keys present in the archive. It starts
 // from the local settings map, which avoids resetting fields an Android
 // backup never writes.
@@ -178,7 +144,7 @@ func (a *App) mergeBackupSettings(raw json.RawMessage) error {
 		return nil
 	}
 	previous := a.settings
-	next := cloneAppSettings(a.settings)
+	next := models.CloneAppSettings(a.settings)
 	if err := a.applyBackupSettings(&next, raw); err != nil {
 		return err
 	}

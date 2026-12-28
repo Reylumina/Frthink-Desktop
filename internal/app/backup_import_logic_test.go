@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 )
 
@@ -90,7 +91,7 @@ func TestReplaceSettingsRollsBackWhenSaveFails(t *testing.T) {
 	a.settings.GlobalPreset = "本地预设"
 	breakAppStoreWrites(t, a)
 
-	err := a.replaceSettings(map[string]any{"globalPreset": "存档预设"})
+	err := a.replaceSettings(map[string]json.RawMessage{"globalPreset": json.RawMessage(`"存档预设"`)})
 	if err == nil {
 		t.Fatal("replaceSettings succeeded despite blocked settings writes")
 	}
@@ -309,7 +310,7 @@ func TestBackupSettingsObjectTakesNestedSnapshots(t *testing.T) {
 		}},
 	}}
 
-	settingsObject := a.backupSettingsObject()
+	settingsObject := backup.SettingsObject(models.CloneAppSettings(a.settings))
 	a.settings.Agents[0].Name = "改后代理"
 	a.settings.SkillProfiles[0].BoundAgentIDs[0] = "改后绑定"
 	a.settings.CorpusLibraries[0].Entries[0].Tags[0] = "改后标签"

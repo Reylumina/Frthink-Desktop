@@ -182,7 +182,7 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 // manuscript in its payload reports a damaged tail, because that payload is the only
 // copy of the text the writer would otherwise present.
 func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMeta) (*BodyWindow, string, string) {
-	if meta.PageCount <= 2 {
+	if store.BodyInline(meta.PageCount) {
 		return nil, "", ""
 	}
 	startPage := meta.PageCount - 2

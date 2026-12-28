@@ -152,6 +152,18 @@ func TestLoadPayloadRejectsWrongKey(t *testing.T) {
 	}
 }
 
+func TestLoadPayloadRejectsUnsupportedSchemaVersion(t *testing.T) {
+	st := newTestStore(t, nil)
+	project := createTestProject(t, st, "未来版本")
+	path := filepath.Join(st.ProjectDir(project.ID), "payload.json")
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.LoadPayload(project.ID); !errors.Is(err, ErrCorrupted) {
+		t.Fatalf("err = %v, want ErrCorrupted", err)
+	}
+}
+
 func TestTranslationFilesRoundTrip(t *testing.T) {
 	st := newTestStore(t, testCipher(t))
 	project := createTestProject(t, st, "翻译测试")

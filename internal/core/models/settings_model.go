@@ -389,6 +389,19 @@ func (s AppSettings) ActiveProvider() *ProviderSetting {
 	return nil
 }
 
+// TranslationProvider returns the provider selected for translation, falling
+// back to the active provider.
+func (s AppSettings) TranslationProvider() *ProviderSetting {
+	if s.TranslationProviderID != "" {
+		for i := range s.Providers {
+			if s.Providers[i].ID == s.TranslationProviderID {
+				return &s.Providers[i]
+			}
+		}
+	}
+	return s.ActiveProvider()
+}
+
 // EnabledUniverseEntries returns the shared entries enabled both globally
 // and for the given project.
 func (s AppSettings) EnabledUniverseEntries(projectEntryIDs []string) []UniverseEntry {

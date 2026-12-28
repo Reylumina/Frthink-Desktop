@@ -315,6 +315,9 @@ func parseFullPlain(plain []byte) (FullBackup, error) {
 			continue
 		}
 		keptItems = append(keptItems, item)
+		if err := validateSnapshotSchemaVersion(item.Snapshot.SchemaVersion); err != nil {
+			return FullBackup{}, err
+		}
 		projects = append(projects, importProject(item))
 	}
 	idMap := remapProjectRelations(keptItems, projects)

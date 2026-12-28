@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -31,7 +32,7 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "full.json")
-	count, err := source.writeFullBackupFile(path, snapshot)
+	count, err := backup.WriteFile(path, source.store, snapshot)
 	if err != nil || count != 2 {
 		t.Fatalf("writeFullBackupFile count=%d err=%v", count, err)
 	}
@@ -97,7 +98,7 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "full.json")
-	if _, err := source.writeFullBackupFile(path, snapshot); err != nil {
+	if _, err := backup.WriteFile(path, source.store, snapshot); err != nil {
 		t.Fatal(err)
 	}
 
@@ -153,7 +154,7 @@ func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 	now := models.Now().UnixMilli() + 1000
 	snapshot.Tombstones = []models.ProjectDeletionTombstone{{ProjectID: old.ID, MarkedAt: now}}
 	path := filepath.Join(t.TempDir(), "full.json")
-	if _, err := source.writeFullBackupFile(path, snapshot); err != nil {
+	if _, err := backup.WriteFile(path, source.store, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	target.importFullBackupFile(path)

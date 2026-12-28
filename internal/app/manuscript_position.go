@@ -217,7 +217,10 @@ func (a *App) stepChapter(s *Session, delta int) {
 	if s == nil || len(s.Payload.Chapters) == 0 {
 		return
 	}
-	current := currentChapterIndexForScroll(s)
+	current := currentChapterIndex(s)
+	if current < 0 {
+		current = currentChapterIndexForScroll(s)
+	}
 	if current < 0 {
 		current = 0
 	}
@@ -235,6 +238,12 @@ func currentChapterIndexForScroll(s *Session) int {
 		return currentChapterIndex(s)
 	}
 	runeOffset := boxes[0].Start
+	for _, box := range boxes {
+		if box.Top >= 0 {
+			runeOffset = box.Start
+			break
+		}
+	}
 	if boxes[len(boxes)-1].Index >= s.Body.ParagraphCount()-1 {
 		_, runeOffset = s.Body.Selection()
 	}

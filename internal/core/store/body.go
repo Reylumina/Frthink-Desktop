@@ -22,6 +22,17 @@ import (
 // 32,000-unit boundary used when a long book is paged for local storage.
 const BodyPageSize = 32_000
 
+// InlineBodyPageLimit is the largest page count kept inline in payload.json.
+const InlineBodyPageLimit = 2
+
+// BodyInline reports whether pageCount stays within InlineBodyPageLimit and
+// therefore remains inline in payload.json.
+func BodyInline(pageCount int) bool { return pageCount <= InlineBodyPageLimit }
+
+// ShouldPageBody reports whether text spans more than InlineBodyPageLimit pages
+// and must be paged out of payload.json.
+func ShouldPageBody(text string) bool { return len(bodyPageRanges(text)) > InlineBodyPageLimit }
+
 // BodyMeta is the small header loaded before any page ciphertext.
 type BodyMeta struct {
 	CharacterCount int              `json:"characterCount"`

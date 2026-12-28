@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,18 +17,6 @@ import (
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
 )
-
-// Compatibility aliases keep existing app call sites on the models payload
-// types; the merge engine lives in internal/core/models.
-type (
-	worldRefreshPayload   = models.WorldRefreshPayload
-	worldRefreshCharacter = models.WorldRefreshCharacter
-)
-
-// mergeWorldRefresh keeps existing app tests on the models merge engine.
-func mergeWorldRefresh(world *models.WorldBook, payload models.WorldRefreshPayload) (added, updated int) {
-	return models.MergeWorldRefresh(world, payload)
-}
 
 type worldChunk struct {
 	start, end         int
@@ -64,7 +51,7 @@ func (a *App) startWorldRefresh(s *Session) {
 	}
 	world := s.Payload.World
 	baseline := models.SnapshotWorldRefreshBaseline(world)
-	world = cloneWorldForRefresh(world)
+	world = models.CloneWorldBook(world)
 	model := cmp.Or(strings.TrimSpace(a.settings.SummaryModel), provider.ResolvedModel())
 	worldBuildInstruction := a.settings.WorldBuildInstruction
 	chunkRunes, overlapRunes, err := a.worldRefreshWindow(model, world.Characters, world.StyleTemplate, worldBuildInstruction)
@@ -187,16 +174,6 @@ func (a *App) finishWorldTask(run uint64) bool {
 	a.worldTaskLabel = ""
 	a.Invalidate()
 	return true
-}
-
-func cloneWorldForRefresh(world models.WorldBook) models.WorldBook {
-	world.Characters = slices.Clone(world.Characters)
-	world.AnalysisSegments = slices.Clone(world.AnalysisSegments)
-	world.CompletedAnalysisSegments = slices.Clone(world.CompletedAnalysisSegments)
-	for i := range world.Characters {
-		world.Characters[i].Aliases = slices.Clone(world.Characters[i].Aliases)
-	}
-	return world
 }
 
 func resetWorldAnalysisState(world *models.WorldBook) {

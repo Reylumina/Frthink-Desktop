@@ -1,6 +1,7 @@
 # Status
 
-Snapshot: 2026-12-28, `v0.5.60` (`main`, `mygo v1.0.0-beta.15`). Release history lives in
+Snapshot: 2026-12-28, `v0.5.60` (`main`, `mygo v1.0.0-beta.15`), Batch 1–3
+root-cause cleanup; `go build ./...` passes. Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification
@@ -9,6 +10,7 @@ Snapshot: 2026-12-28, `v0.5.60` (`main`, `mygo v1.0.0-beta.15`). Release history
   Windows release artifacts were built with `scripts/build-installer.ps1`.
   Automated test/lint suites were not re-run for this release.
 - **Recent completed work** (Batches 1–9):
+  - Batch 1–3 root-cause cleanup: deleted compatibility wrappers/aliases and `pccore_patch.go`, merged archive import into `backup.ImportBooks`, moved clone helpers to `models`, removed `findRegistry`, added `SchemaVersion` validation, unified encrypted reads, centralized the paging threshold, stopped writing legacy archive duplicates, added Session save host interfaces, removed two unnecessary `Invalidate()` calls, and deleted stale `settings_merge*_test.go` files.
   - Rewrote manuscript and translation source editing on `ui/richtext` virtual paragraphs with a shared `textDocument` (`internal/app/text_document.go`), extracted plain-text rules into `internal/plaintext`, switched the writer split to MyGo `ui.Split` with live pane layout, deleted `buffer_stats.go` and the legacy `ui/editor` `Buffer`/`State` path, and synced tests/docs.
   - Installer atomic temp-file replace with backoff retry + `WaitForProcessExit` `bool` + updater `Relaunch() error`, `MZ` header check, mirror cleanup, HTTP 403 message, and stale temp installer pruning.
   - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts, single-row reader footer (`%.1f%%` on shared full-book scale via `Progress float64`), native scrollbars, decoupled `manuscript_position.go` + live `manuscriptProgressBar` (prev/next chapter buttons kept in split preview only), and unified wide/narrow chapter TOC.

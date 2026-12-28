@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	frarchive "frthink/internal/core/archive"
+	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -72,7 +73,7 @@ func TestReadProjectArchivePacksAClosedBook(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	item, err := readExportProject(st, models.NewSettings(), project)
+	item, err := backup.ReadExportProject(st, models.NewSettings(), project)
 	if err != nil {
 		t.Fatalf("readExportProject: %v", err)
 	}
@@ -117,7 +118,7 @@ func TestReadProjectArchiveReportsAMissingPayload(t *testing.T) {
 	if err := os.Remove(filepath.Join(st.ProjectDir(project.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readExportProject(st, models.NewSettings(), project); err == nil ||
+	if _, err := backup.ReadExportProject(st, models.NewSettings(), project); err == nil ||
 		!strings.Contains(err.Error(), "读取「断简」失败") {
 		t.Fatalf("a book with no payload produced an export: %v", err)
 	}

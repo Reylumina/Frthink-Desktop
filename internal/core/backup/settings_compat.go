@@ -38,7 +38,7 @@ func settingsObject(settings models.AppSettings) (map[string]any, error) {
 		}
 	}
 	provider := settings.ActiveProvider()
-	translationProvider := translationProviderFor(settings)
+	translationProvider := settings.TranslationProvider()
 	dict["globalPreset"] = settings.GlobalPreset
 	dict["aiFlavorRules"] = settings.AIFlavorRules
 	dict["worldBuildInstruction"] = settings.WorldBuildInstruction
@@ -127,15 +127,4 @@ func settingsObject(settings models.AppSettings) (map[string]any, error) {
 	}
 	dict["worldbooks"] = worldbooks
 	return dict, nil
-}
-
-func translationProviderFor(settings models.AppSettings) *models.ProviderSetting {
-	if settings.TranslationProviderID != "" {
-		for i := range settings.Providers {
-			if settings.Providers[i].ID == settings.TranslationProviderID {
-				return &settings.Providers[i]
-			}
-		}
-	}
-	return settings.ActiveProvider()
 }
