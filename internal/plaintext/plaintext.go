@@ -21,6 +21,7 @@ type Options struct {
 	LineHeight  float32
 	Theme       *richtext.Theme
 	Spans       func(p int, style richtext.ParagraphStyle, spans []ui.Span) []ui.Span
+	Space       func(p int) float32
 	OnChange    func()
 	// OnKey sees keys the plain-text layer does not consume, such as an app's
 	// find shortcut. It runs after the plain-text clipboard and format guards.
@@ -40,6 +41,7 @@ func Editor(opts Options) ui.Element {
 		NoMarkdown:  true,
 		Theme:       opts.Theme,
 		Spans:       opts.Spans,
+		Space:       opts.Space,
 		OnChange:    opts.OnChange,
 		OnKey:       func(key ui.Key, mods ui.Modifiers) bool { return handleKey(c, opts, key, mods) },
 		OnCommand:   func(name string) bool { return runCommand(c, opts, name) },

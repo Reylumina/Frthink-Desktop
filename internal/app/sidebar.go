@@ -344,7 +344,8 @@ func (a *App) sidebarBook() {
 	s := a.session
 	path := ui.Untrack(a.router.Path)
 	chapters := s.Payload.Chapters
-	activeSig := ui.NewSignal(sidebarActiveChapterID(s, path))
+	// Reading the caret's chapter must not subscribe the rail to selection.
+	activeSig := ui.NewSignal(ui.Untrack(func() string { return sidebarActiveChapterID(s, path) }))
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),

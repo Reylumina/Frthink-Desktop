@@ -212,6 +212,12 @@ func Ink(theme *ui.Theme) style.Color {
 	return design.For(nil).Ink
 }
 
+// ShouldIndent reports whether a line takes the reader's body indentation.
+func ShouldIndent(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return trimmed != "" && !isMarkdownBlockLine(trimmed)
+}
+
 // Indent adds classic Chinese two-em first-line indentation ("\u3000\u3000")
 // to every body paragraph line, normalizing existing leading spaces/tabs and
 // skipping empty lines and Markdown structural lines.
@@ -227,7 +233,7 @@ func Indent(text string) string {
 			line = text[start : start+end]
 		}
 		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !isMarkdownBlockLine(trimmed) {
+		if ShouldIndent(line) {
 			if len(line) != len(trimmed)+6 || !strings.HasPrefix(line, "\u3000\u3000") || line[6:] != trimmed {
 				unchanged = false
 				break

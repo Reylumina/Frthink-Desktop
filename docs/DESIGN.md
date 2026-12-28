@@ -98,7 +98,7 @@ Tokens live in `internal/design/themes.go` as the single source of truth across 
 ## Typography
 
 - **Type Scale**: Six DIP steps (`12, 13, 14, 16, 20, 28` pt) enforced by `TestFontSizesStayOnTheTypeScale`. Configurable body/reader font size spans `12–20 pt` (`MinBodyFontSize = 12`, `MaxBodyFontSize = 20`).
-- **UI/Manuscript vs. Reader Separation**: `UIFont` (`界面字体`) and `BodyFontSize` govern chrome, headings, menus, Writer conversation text (`writerBodyFontSize()`, `writerProseLineHeight()`), and the Manuscript editor (`manuscriptTextWidth`). `ReaderFont` (`阅读字体`) and `ReaderDisplay*` overrides govern only the Reader surface, so tuning reading display never alters the editing canvas. Chapter headings share `ChapterTitleSize` (20 pt) and `ChapterTitleLine` (1.25) while keeping each surface's font family.
+- **Manuscript/Reader Typography**: `ReaderFont` (`阅读字体`) and `ReaderDisplay*` overrides govern both the Reader and the Manuscript editor/preview, so the preview's font family, size, line height, paragraph gap and first-line indent match the reading surface. `UIFont` (`界面字体`) and `BodyFontSize` still govern chrome, menus, and Writer conversation text (`writerBodyFontSize()`, `writerProseLineHeight()`). Chapter headings share `ChapterTitleSize` (20 pt) and `ChapterTitleLine` (1.25).
 - **Measure & Figures**: Prose columns stay bounded (`bodyMeasure`), while counters, token counts, and timestamps use `FontFeatures("tnum")`.
 
 ## Layout

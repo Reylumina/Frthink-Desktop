@@ -1,10 +1,48 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// Moving the caret must not subscribe the writer page to the document
+// selection: that re-made the whole page and its editor on every key.
+func TestWidePreviewCaretMoveDoesNotRemakePage(t *testing.T) {
+	a, tt := newBookTester(t, 1600, 900)
+	a.session.Body.Set(strings.Repeat("正文内容。", 200))
+	tt.Frame()
+	tt.Frame()
+	box := writerEditorBounds(t, tt)
+	tt.ClickAt(ui.Point{X: box.X + box.W*0.5, Y: box.Y + 40})
+	tt.Frame()
+	tt.Frame()
+
+	from := len(tt.Remakes())
+	for range 10 {
+		tt.Key(0, ui.KeyLeft)
+	}
+	assertNoRemakesSince(t, tt, from, "moving the caret in the split preview")
+}
+
+func TestManuscriptCaretMoveDoesNotRemakePage(t *testing.T) {
+	a, tt := newBookTester(t, 1600, 900)
+	a.session.Body.Set(strings.Repeat("正文内容。", 200))
+	a.pushPage(routeManuscript(a.session.Project.ID))
+	tt.Frame()
+	tt.Frame()
+	box := writerEditorBounds(t, tt)
+	tt.ClickAt(ui.Point{X: box.X + box.W*0.5, Y: box.Y + 40})
+	tt.Frame()
+	tt.Frame()
+
+	from := len(tt.Remakes())
+	for range 10 {
+		tt.Key(0, ui.KeyLeft)
+	}
+	assertNoRemakesSince(t, tt, from, "moving the caret in the manuscript page")
+}
 
 // On a wide window the manuscript sits beside the conversation, because reading
 // what came before while writing what comes next is the task. On a narrow one

@@ -65,7 +65,8 @@ func (a *App) manuscriptProgressBar(s *Session, showChapterNav bool) {
 	if s == nil {
 		return
 	}
-	bar := ui.NewSignal(manuscriptBarStateFor(s))
+	// Seeding from the caret must not subscribe the writer page to selection.
+	bar := ui.NewSignal(ui.Untrack(func() manuscriptBarState { return manuscriptBarStateFor(s) }))
 	ui.AfterFrame(func() {
 		next := manuscriptBarStateFor(s)
 		if next != bar.Peek() {

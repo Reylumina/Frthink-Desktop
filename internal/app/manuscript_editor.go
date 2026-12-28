@@ -2,39 +2,53 @@ package app
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
+	"frthink/internal/app/readerview"
 	"frthink/internal/core/models"
 	"frthink/internal/plaintext"
 )
 
 // bodyEditorLook is the editor configuration that needs a remount when it
-// changes: theme, font family, size and line height are fixed when a richtext
-// editor is built, while text and selection live on the document.
+// changes: theme, font family, size, line height and paragraph gap are fixed
+// when a richtext editor is built, while text and selection live on the
+// document.
 type bodyEditorLook struct {
-	theme      *ui.Theme
-	font       string
-	size       float32
-	lineHeight float32
+	theme        *ui.Theme
+	font         string
+	size         float32
+	lineHeight   float32
+	paragraphGap float32
 }
 
 func (a *App) bodyEditorLook(c *ui.Context) bodyEditorLook {
-	size := float32(a.settings.BodyFontSize)
+	return bodyEditorLookFor(a.readerTypography(), c.Theme())
+}
+
+func bodyEditorLookFor(typography readerview.Typography, theme *ui.Theme) bodyEditorLook {
+	size := float32(typography.FontSize)
 	if size <= 0 {
 		size = TypeBodySize
 	}
-	line := float32(a.settings.ReaderLineHeight)
+	line := float32(typography.LineHeight)
 	if line <= 0 {
 		line = TypeBodyLine
 	}
+	gap := float32(typography.ParagraphGap)
+	if gap < 0 {
+		gap = 0
+	}
 	return bodyEditorLook{
-		theme:      c.Theme(),
-		font:       a.uiFontFamily(),
-		size:       size,
-		lineHeight: line,
+		theme:        theme,
+		font:         typography.FontFamily,
+		size:         size,
+		lineHeight:   line,
+		paragraphGap: gap,
 	}
 }
 
@@ -93,9 +107,12 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 		FontSize:    look.size,
 		LineHeight:  look.lineHeight,
 		Theme:       a.bodyEditorTheme(look.theme),
-		Spans:       manuscriptHeadingSpans,
-		OnChange:    func() { s.bodyEdited(a) },
-		OnKey:       func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
+		Spans:       manuscriptSpans(look.size * 2),
+		Space: func(p int) float32 {
+			return s.manuscriptParagraphSpace(p, look.paragraphGap, look.size*look.lineHeight)
+		},
+		OnChange: func() { s.bodyEdited(a) },
+		OnKey:    func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
 	})
 	lineHeight := look.size * look.lineHeight
 	if s.Payload.ContinuationAnchor != nil {
@@ -136,9 +153,15 @@ func (a *App) manuscriptKey(s *Session, ev ui.KeyEvent) bool {
 	return false
 }
 
-// manuscriptHeadingSpans gives chapter-title lines the heading scale without
-// storing rich formatting in the manuscript.
-func manuscriptHeadingSpans(_ int, _ richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
+// manuscriptSpans gives chapter-title lines the heading scale and indents body
+// paragraphs' first line without storing rich formatting in the manuscript.
+func manuscriptSpans(indent float32) func(int, richtext.ParagraphStyle, []ui.Span) []ui.Span {
+	return func(_ int, _ richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
+		return styleManuscriptSpans(spans, indent)
+	}
+}
+
+func styleManuscriptSpans(spans []ui.Span, indent float32) []ui.Span {
 	if len(spans) == 0 {
 		return spans
 	}
@@ -150,14 +173,70 @@ func manuscriptHeadingSpans(_ int, _ richtext.ParagraphStyle, spans []ui.Span) [
 		}
 		line = b.String()
 	}
-	if !models.IsChapterHeading(line) {
+	if models.IsChapterHeading(line) {
+		for i := range spans {
+			spans[i].Style = style.Of(spans[i].Style,
+				style.FontSize(ChapterTitleSize),
+				style.FontWeight(600),
+			)
+		}
 		return spans
 	}
-	for i := range spans {
-		spans[i].Style = style.Of(spans[i].Style,
-			style.FontSize(ChapterTitleSize),
-			style.FontWeight(600),
-		)
+	if indent <= 0 || !readerview.ShouldIndent(line) {
+		return spans
 	}
-	return spans
+	if strings.TrimLeftFunc(line, unicode.IsSpace) != line {
+		return spans
+	}
+	first := spans[0]
+	_, size := utf8.DecodeRuneInString(first.Text)
+	if size == 0 {
+		return spans
+	}
+	out := make([]ui.Span, 0, len(spans)+1)
+	out = append(out, ui.Span{
+		Text:  first.Text[:size],
+		Style: style.Of(first.Style, style.PaddingLeft(indent)),
+	})
+	if rest := first.Text[size:]; rest != "" {
+		out = append(out, ui.Span{Text: rest, Style: first.Style})
+	}
+	return append(out, spans[1:]...)
+}
+
+// manuscriptParagraphSpace mirrors the reader's row gap and chapter-heading
+// margins above paragraph p. Blank lines already take a full row, so their
+// height is credited against the wanted space rather than doubled.
+func (s *Session) manuscriptParagraphSpace(p int, gap, lineHeight float32) float32 {
+	if s == nil || s.Body == nil || p <= 0 {
+		return 0
+	}
+	current, ok := s.Body.paragraphText(p)
+	if !ok || strings.TrimSpace(current) == "" {
+		return 0
+	}
+	var previous string
+	blanks := 0
+	for index := p - 1; index >= 0; index-- {
+		candidate, ok := s.Body.paragraphText(index)
+		if !ok {
+			break
+		}
+		if strings.TrimSpace(candidate) != "" {
+			previous = candidate
+			break
+		}
+		blanks++
+	}
+	if previous == "" {
+		return 0
+	}
+	wanted := gap
+	if models.IsChapterHeading(current) {
+		wanted += Space8
+	}
+	if models.IsChapterHeading(previous) {
+		wanted += Space4
+	}
+	return max(wanted-float32(blanks)*lineHeight, 0)
 }

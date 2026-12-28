@@ -105,7 +105,8 @@ func manuscriptSaveStatus(s *Session) (string, kit.StatusTone) {
 
 func (a *App) manuscriptHeader(s *Session, state *findState, narrow bool) {
 	c := ui.Current()
-	meta := ui.NewSignal(manuscriptMetaFor(s))
+	// Seeding from the caret must not subscribe the page to selection.
+	meta := ui.NewSignal(ui.Untrack(func() manuscriptMeta { return manuscriptMetaFor(s) }))
 	ui.AfterFrame(func() {
 		next := manuscriptMetaFor(s)
 		if next != meta.Peek() {

@@ -66,6 +66,22 @@ type textDocument struct {
 	paraStarts      []int
 	paraStartsVer   uint64
 	paraStartsValid bool
+
+	lineStarts      []int
+	lineStartsVer   uint64
+	lineStartsValid bool
+
+	// utf16Prefix reuses the last caret conversion so chapter lookups
+	// do not rewalk the whole prefix on each cursor move.
+	utf16Prefix utf16PrefixCache
+}
+
+type utf16PrefixCache struct {
+	version    uint64
+	runes      int
+	byteOffset int
+	units      int
+	valid      bool
 }
 
 func newTextDocument(text string) *textDocument {
@@ -310,6 +326,36 @@ func (d *textDocument) paragraphStarts() []int {
 	return d.paraStarts
 }
 
+// paragraphText returns paragraph index without its newline. Line byte
+// offsets are cached per version so layout lookups stay O(1) after the
+// initial newline scan.
+func (d *textDocument) paragraphText(index int) (string, bool) {
+	if d == nil || index < 0 {
+		return "", false
+	}
+	text := d.String()
+	version := d.Version()
+	if !d.lineStartsValid || d.lineStartsVer != version {
+		d.lineStarts = d.lineStarts[:0]
+		d.lineStarts = append(d.lineStarts, 0)
+		for i := 0; i < len(text); i++ {
+			if text[i] == '\n' {
+				d.lineStarts = append(d.lineStarts, i+1)
+			}
+		}
+		d.lineStartsVer = version
+		d.lineStartsValid = true
+	}
+	if index >= len(d.lineStarts) {
+		return "", false
+	}
+	start, end := d.lineStarts[index], len(text)
+	if index+1 < len(d.lineStarts) {
+		end = d.lineStarts[index+1] - 1
+	}
+	return text[start:end], true
+}
+
 // paragraphStarts yields the rune offset of each paragraph start, matching
 // richtext's rule that a newline ends the paragraph it belongs to.
 func paragraphStarts(text string) iter.Seq[int] {
@@ -346,5 +392,32 @@ func (d *textDocument) UTF16Prefix(runes int) int {
 	if d == nil || runes <= 0 {
 		return 0
 	}
-	return utf16PrefixLength(d.String(), runes)
+	version := d.Version()
+	text := d.String()
+	c := d.utf16Prefix
+	if !c.valid || c.version != version {
+		c = utf16PrefixCache{version: version, valid: true}
+	}
+	for c.runes < runes && c.byteOffset < len(text) {
+		r, size := utf8.DecodeRuneInString(text[c.byteOffset:])
+		c.byteOffset += size
+		c.runes++
+		if r > 0xFFFF {
+			c.units += 2
+		} else {
+			c.units++
+		}
+	}
+	for c.runes > runes && c.byteOffset > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:c.byteOffset])
+		c.byteOffset -= size
+		c.runes--
+		if r > 0xFFFF {
+			c.units -= 2
+		} else {
+			c.units--
+		}
+	}
+	d.utf16Prefix = c
+	return c.units
 }
