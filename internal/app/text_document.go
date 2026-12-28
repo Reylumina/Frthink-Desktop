@@ -1,8 +1,9 @@
 package app
 
 import (
+	"iter"
 	"slices"
-	"sort"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -61,6 +62,10 @@ type textDocument struct {
 	plainVer   uint64
 	plainValid bool
 	stats      textStats
+
+	paraStarts      []int
+	paraStartsVer   uint64
+	paraStartsValid bool
 }
 
 func newTextDocument(text string) *textDocument {
@@ -283,15 +288,43 @@ func (d *textDocument) RedoName() string {
 }
 
 func (d *textDocument) paragraphAtRune(offset int) int {
-	if d == nil {
+	if d == nil || offset <= 0 {
 		return 0
 	}
-	text := d.Snapshot()
-	offset = max(0, min(offset, text.Len()))
-	return sort.Search(text.ParagraphCount(), func(i int) bool {
-		_, end := text.ParagraphRange(i)
-		return end >= offset
-	})
+	starts := d.paragraphStarts()
+	index, found := slices.BinarySearch(starts, min(offset, d.Len()))
+	if found {
+		return index
+	}
+	return max(index-1, 0)
+}
+
+func (d *textDocument) paragraphStarts() []int {
+	version := d.Version()
+	if d.paraStartsValid && d.paraStartsVer == version {
+		return d.paraStarts
+	}
+	d.paraStarts = slices.Collect(paragraphStarts(d.String()))
+	d.paraStartsVer = version
+	d.paraStartsValid = true
+	return d.paraStarts
+}
+
+// paragraphStarts yields the rune offset of each paragraph start, matching
+// richtext's rule that a newline ends the paragraph it belongs to.
+func paragraphStarts(text string) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		offset := 0
+		if !yield(offset) {
+			return
+		}
+		for line := range strings.Lines(text) {
+			offset += utf8.RuneCountInString(line)
+			if strings.HasSuffix(line, "\n") && !yield(offset) {
+				return
+			}
+		}
+	}
 }
 
 func (d *textDocument) VisibleParagraphs() []richtext.ParagraphBox {
