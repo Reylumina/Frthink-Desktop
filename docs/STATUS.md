@@ -1,28 +1,15 @@
 # Status
 
-Snapshot: 2026-12-29, `v0.5.61` (`main`, `mygo v1.0.0-beta.15`), preview
-caret/typography alignment and chapter navigation fixes. Release history lives in
+Snapshot: 2026-12-29, `v0.5.62` (`main`, `mygo v1.0.0-beta.15`), unified prose
+typography and single-newline manuscript storage. Release history lives in
 `CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
 
 ## Tree and verification
 
-- **Build verification** (2026-12-29): `go build ./...`, `go vet ./...`, and
-  `go test ./... -skip '^TestWidePreviewHeaderStaysInTopBar$' -count=1` passed
-  on Go 1.27.3; `golangci-lint run --new-from-rev=HEAD ./...` reported 0 issues.
-  Full-repository `golangci-lint run ./...` still reports 22 pre-existing issues
-  in Batch 1–3 files; `TestWidePreviewHeaderStaysInTopBar` is a pre-existing
-  failure. Windows release artifacts were built with `scripts/build-installer.ps1`.
-- **Recent completed work** (Batches 1–9):
-  - Aligned manuscript editor/preview typography with the reader (`ReaderFont`, size, line height, paragraph gap, first-line indent, and chapter-heading margins); seeded chapter labels/progress outside the reactive graph and cached UTF-16 prefix conversions to keep preview caret movement smooth.
-  - Unified chapter navigation on paragraph position with cached paragraph starts and binary search, fixing chapter jumps and restoring previous/next navigation on whole and paged books.
-  - Batch 1–3 root-cause cleanup: deleted compatibility wrappers/aliases and `pccore_patch.go`, merged archive import into `backup.ImportBooks`, moved clone helpers to `models`, removed `findRegistry`, added `SchemaVersion` validation, unified encrypted reads, centralized the paging threshold, stopped writing legacy archive duplicates, added Session save host interfaces, removed two unnecessary `Invalidate()` calls, and deleted stale `settings_merge*_test.go` files.
-  - Rewrote manuscript and translation source editing on `ui/richtext` virtual paragraphs with a shared `textDocument` (`internal/app/text_document.go`), extracted plain-text rules into `internal/plaintext`, switched the writer split to MyGo `ui.Split` with live pane layout, deleted `buffer_stats.go` and the legacy `ui/editor` `Buffer`/`State` path, and synced tests/docs.
-  - Installer atomic temp-file replace with backoff retry + `WaitForProcessExit` `bool` + updater `Relaunch() error`, `MZ` header check, mirror cleanup, HTTP 403 message, and stale temp installer pruning.
-  - Unified `internal/kit/status.go` primitives, vertical installer stepper, updater progress card, manuscript find/replace (pure `manuscript_find_engine.go` + named undo steps), reader shortcuts, single-row reader footer (`%.1f%%` on shared full-book scale via `Progress float64`), native scrollbars, decoupled `manuscript_position.go` + live `manuscriptProgressBar` (prev/next chapter buttons kept in split preview only), and unified wide/narrow chapter TOC.
-  - Rewrote chapter heading matching (`internal/core/models/chapters.go`) to allow half-width/full-width spaces with shared `forEachLine`; unified `body_window.go` onto `expandBodyTo` + `loadPrefixPages`, removed manual `加载更早` / `显示全部` UI buttons, cleaned all `·` separators from production code, and kept sidebar navigation entries visible without an open book.
-  - Upgraded `github.com/egoist/mygo` to `v1.0.0-beta.15`, migrated all 43 lazy signals in `internal/app` to zero-value `ui.Signal[T]`, and ported 5 Onevra MIT components (`Spinner`, `Collapsible`, `HoldToConfirm`, `SplitPane`, `SegmentedTabs`/`UnderlineTabs`).
-  - Fixed `MoreMenuButton` bidirectional `ui.Watch` race (`moreMenuHub`), `closeWriterPopovers()` clearing `overflowMenuKey`, and symmetric `StylePopover` flip spacing.
-  - Structural splits and naming/comment cleanup (`updater/download.go`, `session_reader_prefix.go`, `writer_chat_text.go`, `universeview`, `libraryview`, `corpusview`, `installer/view.go`, `kit/desk_styles.go`, and `docs/ARCHITECTURE.md`).
+- **Build verification** (2026-12-29): `gofumpt -l internal main.go cmd`,
+  `go vet ./...`, `mygo vet .`, `go build ./...`, `go test ./... -count=1`, and
+  `golangci-lint run ./...` pass on Go 1.27.3; Windows release artifacts were
+  built with `scripts/build-installer.ps1`.
 - **Modularization & reactive hygiene** (`internal/app/reactive_hygiene_test.go`,
   `internal/app/retained_invalidation_test.go`, plus dedicated reactive suites
   for `chat_selection`, `confirm`, `rewrite`, `reader`, `agents_rules`,

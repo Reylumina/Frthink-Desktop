@@ -9,6 +9,19 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
+## [0.5.62] 2026-12-29
+
+### Changed
+
+- **Unified Prose Typography**: Added one `bodyTypography()` source for the reader, manuscript editor/preview, user bubbles, assistant replies, and appearance preview. Defaults are now 15 pt body text, 1.7 line height, and 8 DIP paragraph gap; only the reader and manuscript editor/preview keep the two-character first-line indent.
+- **Single-Newline Body Storage**: Normalized stored manuscripts to one LF between paragraphs instead of blank-line separators. Paged books written before this format are migrated once on open with UTF-16 offsets remapped for anchors, chapters, bookmarks, reader positions, sync conflicts and append receipts; body paste and Enter input no longer create empty paragraphs.
+- **Cleanup**: Removed legacy typography helpers, forwarding wrappers and the accumulated status history section; all UTF-16 length call sites use `models.UTF16Length`.
+
+### Fixed
+
+- **Extra Blank Lines Between Paragraphs**: Paragraph gaps are now owned only by typography, eliminating the extra blank row produced when blank-line separators were combined with paragraph spacing.
+- **Markdown Reply Spacing**: Assistant Markdown replies use MyGo `richtext.Theme.BlockSpacing` from the shared typography settings.
+
 ## [0.5.61] 2026-12-29
 
 ### Changed
