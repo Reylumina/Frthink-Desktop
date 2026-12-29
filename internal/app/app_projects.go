@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -144,9 +145,8 @@ func checkPayloadPresent(st *store.Store, project models.Project) error {
 }
 
 // openBodyWindow loads the paged tail of a book and returns the window the writer
-// scrolls through, plus a message when the pages and their metadata disagree. A book
-// whose payload still carries the whole manuscript opens without pages, and a damaged
-// page set falls back to the body file so the author can still read the text.
+// scrolls through. Inline books open without pages; missing metadata over existing
+// pages or a tail that disagrees with its metadata returns an error and blocks saves.
 func openBodyWindow(st *store.Store, project models.Project, payload *models.ProjectPayload) (*BodyWindow, string) {
 	meta, err := st.LoadBodyMeta(project.ID)
 	if err != nil {
@@ -161,8 +161,15 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 	if meta.PageCount <= 0 {
 		return nil, ""
 	}
+	if !store.BodyInline(meta.PageCount) && meta.ParagraphFormat < models.BodyParagraphFormat {
+		var migrateErr string
+		meta, migrateErr = migrateLegacyPagedBody(st, project.ID, payload, meta)
+		if migrateErr != "" {
+			return nil, migrateErr
+		}
+	}
 	if len(payload.Chapters) == 0 {
-		payload.Chapters = meta.Chapters
+		payload.Chapters = slices.Clone(meta.Chapters)
 	}
 	window, tail, message := loadTailWindow(st, project, meta)
 	if tail != "" {
@@ -178,9 +185,37 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 	return window, message
 }
 
-// loadTailWindow reads the last two pages a book opens on. Only a book with no
-// manuscript in its payload reports a damaged tail, because that payload is the only
-// copy of the text the writer would otherwise present.
+// migrateLegacyPagedBody rewrites a paged book whose pages still use blank-line
+// paragraphs, so the tail window, prefix pages and stored offsets all describe
+// the same text before the editor opens.
+func migrateLegacyPagedBody(st *store.Store, projectID string, payload *models.ProjectPayload, meta *store.BodyMeta) (*store.BodyMeta, string) {
+	full, exists, err := st.LoadBody(projectID)
+	if err != nil {
+		return nil, "正文分页读取失败：" + err.Error()
+	}
+	if !exists {
+		return nil, "正文分页文件缺失"
+	}
+	if len(payload.Chapters) == 0 {
+		payload.Chapters = slices.Clone(meta.Chapters)
+	}
+	payload.Manuscript = full
+	payload.NormalizeBodyText(0)
+
+	chapters := payload.Chapters
+	if len(chapters) == 0 {
+		chapters = models.ScanChapters(payload.Manuscript)
+	}
+	updated, err := st.SaveBodyWindow(projectID, payload.Manuscript, 0, 0, 0, chapters)
+	if err != nil {
+		return nil, "正文分页规范化失败：" + err.Error()
+	}
+	payload.Manuscript = ""
+	payload.Chapters = updated.Chapters
+	return updated, ""
+}
+
+// loadTailWindow reads and validates the last two pages a paged book opens on.
 func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMeta) (*BodyWindow, string, string) {
 	if store.BodyInline(meta.PageCount) {
 		return nil, "", ""
@@ -193,13 +228,13 @@ func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMet
 	tail, err := st.LoadBodyRange(project.ID, startPage, meta.PageCount)
 	switch {
 	case err != nil:
-		return nil, "", damagedTail("正文尾页读取失败：" + err.Error())
-	case start+utf16Length(tail) != meta.UTF16Length:
-		return nil, "", damagedTail("正文尾页长度与元信息不一致")
+		return nil, "", "正文尾页读取失败：" + err.Error()
+	case start+models.UTF16Length(tail) != meta.UTF16Length:
+		return nil, "", "正文尾页长度与元信息不一致"
 	}
 	prefix := meta.CharacterCount - utf8.RuneCountInString(tail)
 	if prefix < 0 {
-		return nil, "", damagedTail("正文页字符数与元信息不一致")
+		return nil, "", "正文页字符数与元信息不一致"
 	}
 	window := &BodyWindow{
 		StartPage: startPage, StartUTF16: start, PrefixCharacterCount: prefix,
@@ -207,13 +242,6 @@ func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMet
 		PageStarts: append([]int(nil), meta.PageStarts...), PageSize: meta.PageSize,
 	}
 	return window, tail, ""
-}
-
-// damagedTail always reports a page fault: even when an older payload text
-// exists as a readable fallback, saving must stay blocked so it cannot
-// overwrite newer page files with that stale copy.
-func damagedTail(message string) string {
-	return message
 }
 
 // OpenProject saves the current book, loads the chosen one and routes to it. The
@@ -323,8 +351,8 @@ func (a *App) clearProjectViewCaches() {
 	a.closeBookInfo()
 }
 
-// projectSnapshot is everything one open reads from the store, kept together so the
-// reads can happen off the UI thread and land in one step.
+// projectSnapshot is everything one open prepares from the store, kept together
+// so reads and one-time body migration run off the UI thread and land in one step.
 type projectSnapshot struct {
 	project        models.Project
 	payload        models.ProjectPayload
@@ -339,8 +367,9 @@ type projectSnapshot struct {
 	failed         error
 }
 
-// readProjectSnapshot is the blocking half of an open: store reads only, no App
-// state, so it is safe to run on a goroutine.
+// readProjectSnapshot is the blocking half of an open: store reads and the
+// one-time legacy paged-body rewrite, with no App state, so it is safe to run on
+// a goroutine.
 func readProjectSnapshot(st *store.Store, project models.Project) projectSnapshot {
 	snapshot := projectSnapshot{project: project}
 	// A project is created together with its payload, so a missing file means the
@@ -370,7 +399,7 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 			snapshot.payload.Manuscript = last.Text
 			snapshot.draftRecovered = true
 		case last.Start >= 0 && last.Start < snapshot.window.StartUTF16 &&
-			utf16Length(last.Text) == snapshot.window.TotalUTF16-last.Start:
+			models.UTF16Length(last.Text) == snapshot.window.TotalUTF16-last.Start:
 			// The draft was written after the author expanded earlier pages;
 			// trim its extra prefix back to the default tail window.
 			snapshot.payload.Manuscript = utf16Suffix(last.Text, snapshot.window.StartUTF16-last.Start)
@@ -381,7 +410,24 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 	}
 	snapshot.source, snapshot.sourceErr = st.LoadSource(project.ID)
 	snapshot.translations, snapshot.translationErr = st.LoadTranslations(project.ID)
+	if snapshot.bodyError == "" {
+		normalizeLoadedProjectBody(&snapshot.payload, snapshot.window)
+	}
 	return snapshot
+}
+
+// normalizeLoadedProjectBody applies the single-newline convention to the
+// loaded body and keeps the paged window totals aligned with it.
+func normalizeLoadedProjectBody(payload *models.ProjectPayload, window *BodyWindow) {
+	base := 0
+	if window != nil {
+		base = window.StartUTF16
+	}
+	body := payload.NormalizeBodyText(base)
+	if window != nil {
+		window.TotalUTF16 = base + body.UTF16Len()
+		window.TotalCharacterCount = window.PrefixCharacterCount + body.RuneLen()
+	}
 }
 
 // applyProjectSnapshot installs a loaded book on the UI thread.

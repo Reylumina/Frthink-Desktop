@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
-	"frthink/internal/plaintext"
 )
 
 // Insert puts an assistant reply into the manuscript at the caret and
@@ -23,17 +22,18 @@ func (s *Session) Insert(a *App, message models.ChatMessage) {
 }
 
 func (s *Session) applyInsert(a *App, text string) {
+	text = models.NormalizeBody(text).Text
 	body := s.Body.String()
 	cursor := s.Body.Cursor()
 	location := s.manuscriptOffset() + utf16PrefixLength(body, cursor)
 	if s.Payload.SceneBoundaryOffset != nil && location < *s.Payload.SceneBoundaryOffset {
-		*s.Payload.SceneBoundaryOffset += utf16Length(text)
+		*s.Payload.SceneBoundaryOffset += models.UTF16Length(text)
 	}
 	s.Body.Insert("插入正文", cursor, text)
 	receipt := models.BodyAppendReceipt{
 		ID:        models.NewID(),
 		Location:  location,
-		Text:      plaintext.Normalize(text),
+		Text:      text,
 		CreatedAt: models.Now(),
 	}
 	s.Payload.BodyAppendReceipts = append(s.Payload.BodyAppendReceipts, receipt)
@@ -57,18 +57,14 @@ func (s *Session) AppendToManuscript(a *App, message models.ChatMessage) {
 
 func (s *Session) applyAppendToManuscript(a *App, text string) {
 	body := s.Body.String()
-	if !strings.HasSuffix(body, "\n\n") {
-		if strings.HasSuffix(body, "\n") {
-			text = "\n" + text
-		} else if body != "" {
-			text = "\n\n" + text
-		}
+	text = models.NormalizeBody(text).Text
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		text = "\n" + text
 	}
-	text = plaintext.Normalize(text)
 	end := s.Body.Len()
-	location := s.manuscriptOffset() + utf16Length(body)
+	location := s.manuscriptOffset() + models.UTF16Length(body)
 	if s.Payload.SceneBoundaryOffset != nil && location < *s.Payload.SceneBoundaryOffset {
-		*s.Payload.SceneBoundaryOffset += utf16Length(text)
+		*s.Payload.SceneBoundaryOffset += models.UTF16Length(text)
 	}
 	s.Body.Insert("追加正文", end, text)
 	receipt := models.BodyAppendReceipt{
@@ -92,7 +88,7 @@ func (s *Session) UndoInsert(a *App) {
 	}
 	body := s.Body.String()
 	localLocation := receipt.Location - s.manuscriptOffset()
-	if localLocation < 0 || localLocation > utf16Length(body) {
+	if localLocation < 0 || localLocation > models.UTF16Length(body) {
 		a.Toast("这次插入位于当前编辑窗口之前，无法撤销")
 		return
 	}
@@ -104,7 +100,7 @@ func (s *Session) UndoInsert(a *App) {
 	}
 	s.Body.Delete("撤销插入", start, end)
 	if s.Payload.SceneBoundaryOffset != nil && receipt.Location < *s.Payload.SceneBoundaryOffset {
-		next := max(*s.Payload.SceneBoundaryOffset-utf16Length(receipt.Text), 0)
+		next := max(*s.Payload.SceneBoundaryOffset-models.UTF16Length(receipt.Text), 0)
 		s.Payload.SceneBoundaryOffset = &next
 	}
 	s.Payload.LastBodyAppendUndo = nil
@@ -128,7 +124,7 @@ func (s *Session) RedoInsert(a *App) {
 	}
 	body := s.Body.String()
 	localLocation := receipt.Location - s.manuscriptOffset()
-	if localLocation < 0 || localLocation > utf16Length(body) {
+	if localLocation < 0 || localLocation > models.UTF16Length(body) {
 		a.Toast("这次插入位于当前编辑窗口之前，无法重做")
 		return
 	}
@@ -145,7 +141,7 @@ func (s *Session) RedoInsert(a *App) {
 	}
 	s.Body.ReplaceRange("重做插入", start, start, receipt.Text, true)
 	if s.Payload.SceneBoundaryOffset != nil && receipt.Location < *s.Payload.SceneBoundaryOffset {
-		*s.Payload.SceneBoundaryOffset += utf16Length(receipt.Text)
+		*s.Payload.SceneBoundaryOffset += models.UTF16Length(receipt.Text)
 	}
 	found := false
 	for _, item := range s.Payload.BodyAppendReceipts {

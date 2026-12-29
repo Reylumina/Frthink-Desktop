@@ -177,7 +177,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 	default:
 		saved.inline = snap.Payload.Manuscript
 		saved.characters = utf8.RuneCountInString(snap.Payload.Manuscript)
-		saved.utf16 = utf16Length(snap.Payload.Manuscript)
+		saved.utf16 = models.UTF16Length(snap.Payload.Manuscript)
 		if snap.Payload.Manuscript == "" && snap.Project.BodyCharacterCount != nil {
 			saved.characters = *snap.Project.BodyCharacterCount
 			if snap.Project.BodyUTF16Length != nil {

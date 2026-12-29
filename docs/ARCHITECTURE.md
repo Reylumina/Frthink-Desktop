@@ -121,10 +121,14 @@ Shell and page regions are isolated into independent reactive signal domains:
   `ui/richtext` `Document` with its saved snapshot, cached text stats, selection
   and scroll state; `Session.Body` and `Session.Source` share it. Editing uses
   rune offsets internally while storage, anchors, receipts and chapter lists
-  convert UTF-16 at the boundary. `internal/plaintext` turns any richtext
-  document into a plain-text editor: formatting shortcuts and commands are
-  swallowed, and clipboard and context-menu operations transfer plain text
-  only. The `richtext.Theme` is cached per window theme for both editors.
+  convert UTF-16 at the boundary. `models.NormalizeBody` owns the manuscript
+  convention—one LF between non-empty paragraphs—and maps legacy UTF-16
+  offsets during migration. `internal/plaintext` turns any richtext document
+  into a plain-text editor: formatting shortcuts and commands are swallowed,
+  and clipboard and context-menu operations transfer plain text only; body
+  editors also collapse pasted blank lines and reject Enter input that would
+  create an empty paragraph. The `richtext.Theme` is cached per window theme
+  for both editors.
 
 Background goroutines (LLM streaming, world refresh, long-term rules, character
 ingest, corpus extract, rewrite, autosave, archive I/O, cover decode, reader
@@ -345,11 +349,13 @@ splitting, plain-prose detection, and pane-fill checks.
 - **Manuscript paging** (`internal/core/store/body.go`): splits manuscripts
   into encrypted pages of ≤32,000 UTF-16 units under `body.pages/`, with
   `body.meta.json` storing counts, chapter headings, page offsets, and
-  `PageHashes` so unchanged pages skip disk rewrites. Books exceeding
-  `store.InlineBodyPageLimit` pages auto-page (`store.BodyInline` /
-  `ShouldPageBody`) on save/import and open only the trailing 2-page window
-  (`Session.BodyWindow`); expanding earlier pages loads off the UI thread
-  without triggering a save.
+  `PageHashes` so unchanged pages skip disk rewrites. `ParagraphFormat`
+  records the single-newline body format; paged books written before it was
+  present are rewritten once on open with all stored UTF-16 offsets remapped.
+  Books exceeding `store.InlineBodyPageLimit` pages auto-page
+  (`store.BodyInline` / `ShouldPageBody`) on save/import and open only the
+  trailing 2-page window (`Session.BodyWindow`); expanding earlier pages loads
+  off the UI thread without triggering a save.
 - **Manuscript find/replace** (`manuscript_find.go`,
   `manuscript_find_engine.go`): `Session.find` owns find-bar UI state and match
   stepping (no global registry), while `manuscript_find_engine.go` holds the

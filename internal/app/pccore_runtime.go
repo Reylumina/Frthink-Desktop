@@ -220,7 +220,6 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 		return
 	}
 	remote := recovery.Remote
-	marker := fmt.Sprintf("\n\n--- 远端同步冲突片段 (v%d) ---\n%s", remote.Version, remote.Text)
 	msg := fmt.Sprintf(
 		"本地版本 v%d（%d 字）与远端变更 v%d（%d 字）发生冲突。\n点击「确定」将远端冲突片段附加到正文末尾以便手动合并，点击「取消」保留本机正文。",
 		recovery.BaseVersion, utf8.RuneCountInString(recovery.LocalText),
@@ -228,7 +227,7 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 	)
 	a.askConfirm("正文同步冲突", msg, false, func() {
 		if a.session != nil && a.session.Project.ID == projectID {
-			mergeSessionBodyConflict(a.session, remote.Text, marker)
+			mergeSessionBodyConflict(a.session, remote.Text, remote.Version)
 			a.session.SaveNow(a)
 			a.Toast("已合入远端冲突内容")
 			return
@@ -236,7 +235,7 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 		if a.store == nil {
 			return
 		}
-		if err := a.mergeStoredBodyConflict(projectID, remote.Text, marker); err != nil {
+		if err := a.mergeStoredBodyConflict(projectID, remote.Text, remote.Version); err != nil {
 			a.Error("写入远端冲突片段失败：" + err.Error())
 			return
 		}
@@ -244,19 +243,35 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 	})
 }
 
-func mergeSessionBodyConflict(s *Session, remoteText, marker string) {
-	if strings.TrimSpace(s.Body.String()) == "" && s.BodyWindow == nil {
-		s.Body.ReplaceRange("合并远端冲突", 0, s.Body.Len(), remoteText, true)
+// appendBodyConflict puts a normalized remote fragment at the end of a
+// canonical body with one paragraph break in front of the marker.
+func appendBodyConflict(current, remoteText string, version int) string {
+	remoteText = models.NormalizeBody(remoteText).Text
+	if strings.TrimSpace(current) == "" {
+		return remoteText
+	}
+	separator := "\n"
+	if strings.HasSuffix(current, "\n") {
+		separator = ""
+	}
+	return fmt.Sprintf("%s%s--- 远端同步冲突片段 (v%d) ---\n%s", current, separator, version, remoteText)
+}
+
+func mergeSessionBodyConflict(s *Session, remoteText string, version int) {
+	body := s.Body.String()
+	merged := appendBodyConflict(body, remoteText, version)
+	if strings.TrimSpace(body) == "" && s.BodyWindow == nil {
+		s.Body.ReplaceRange("合并远端冲突", 0, s.Body.Len(), merged, true)
 	} else {
 		end := s.Body.Len()
-		s.Body.Insert("合并远端冲突", end, marker)
+		s.Body.Insert("合并远端冲突", end, strings.TrimPrefix(merged, body))
 	}
 	if s.BodyWindow == nil {
 		s.Payload.Manuscript = s.Body.String()
 	}
 }
 
-func (a *App) mergeStoredBodyConflict(projectID, remoteText, marker string) error {
+func (a *App) mergeStoredBodyConflict(projectID, remoteText string, version int) error {
 	payload, err := a.store.LoadPayload(projectID)
 	if err != nil {
 		return err
@@ -272,10 +287,7 @@ func (a *App) mergeStoredBodyConflict(projectID, remoteText, marker string) erro
 			current = body
 		}
 	}
-	merged := remoteText
-	if strings.TrimSpace(current) != "" {
-		merged = current + marker
-	}
+	merged := models.NormalizeBody(appendBodyConflict(current, remoteText, version)).Text
 	chapters := models.ScanChapters(merged)
 	if err := a.store.SaveBody(projectID, merged, chapters); err != nil {
 		return err

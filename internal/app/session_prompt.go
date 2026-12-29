@@ -257,7 +257,7 @@ func promptManuscriptWithWindow(in promptInputs, manuscript string) (string, err
 		return manuscript, fmt.Errorf("正文分页读取失败")
 	}
 	prefix, err := in.sourceStore.LoadBodyRange(in.projectID, 0, in.window.StartPage)
-	if err == nil && utf16Length(prefix) != in.window.StartUTF16 {
+	if err == nil && models.UTF16Length(prefix) != in.window.StartUTF16 {
 		err = fmt.Errorf("正文分页与窗口元信息不一致")
 	}
 	if err != nil {

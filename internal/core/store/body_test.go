@@ -32,7 +32,7 @@ func TestBodyPagesRoundTrip(t *testing.T) {
 	if err != nil || !IsEncrypted(raw) || bytes.Contains(raw, []byte("夜风")) {
 		t.Fatalf("page is not encrypted: err=%v", err)
 	}
-	if meta.PageCount < 2 || meta.UTF16Length != utf16Length(text) || meta.CharacterCount != len([]rune(text)) {
+	if meta.PageCount < 2 || meta.UTF16Length != models.UTF16Length(text) || meta.CharacterCount != len([]rune(text)) {
 		t.Fatalf("meta = %+v", meta)
 	}
 	for index := range meta.PageCount {
@@ -40,8 +40,8 @@ func TestBodyPagesRoundTrip(t *testing.T) {
 		if err != nil || !exists || page == "" {
 			t.Fatalf("page %d exists=%v err=%v", index, exists, err)
 		}
-		if utf16Length(page) > BodyPageSize {
-			t.Fatalf("page %d length = %d", index, utf16Length(page))
+		if models.UTF16Length(page) > BodyPageSize {
+			t.Fatalf("page %d length = %d", index, models.UTF16Length(page))
 		}
 	}
 	loaded, exists, err := st.LoadBody(project.ID)

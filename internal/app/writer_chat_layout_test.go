@@ -28,8 +28,8 @@ func TestPlainProseDetection(t *testing.T) {
 	}
 }
 
-// Thinking rests closed, then opens under its own disclosure with one size
-// down and the body's line height.
+// Thinking rests closed, then opens under its own disclosure at one size down
+// with compact leading.
 func TestThinkingStartsCollapsed(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 820)
@@ -117,7 +117,7 @@ func TestWriterRailUsesChapters(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	newBook(t, tt)
 	a.session.Project.Title = "夜航西飞"
-	a.session.Body.Set("第一章 雨夜\n\n灯亮着。")
+	a.session.Body.Set("第一章 雨夜\n灯亮着。")
 	a.session.Payload.Chapters = models.ScanChapters(a.session.Body.String())
 	tt.Frame()
 
@@ -260,7 +260,7 @@ func TestUserBubbleLinesHaveLeadingAndParagraphGap(t *testing.T) {
 		t.Fatalf("bubble paragraphs missing: p1=%+v p2=%+v texts=%q", p1, p2, tt.Texts())
 	}
 	if p1.H < 20 {
-		t.Fatalf("bubble line height %.1f is too tight for 14 pt * 1.8 leading", p1.H)
+		t.Fatalf("bubble line height %.1f is too tight for 15 pt * 1.5 leading", p1.H)
 	}
 	gap := p2.Y - (p1.Y + p1.H)
 	if gap < 10 || gap > 14 {

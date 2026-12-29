@@ -5,12 +5,13 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
-	"frthink/internal/plaintext"
+	"frthink/internal/core/models"
 )
 
 // textEdit replaces the runes [Start, End) of a text with Text.
@@ -35,11 +36,7 @@ func computeTextStats(text string, version uint64) textStats {
 	atLineStart := true
 	for _, r := range text {
 		stats.runes++
-		if r > 0xFFFF {
-			stats.units += 2
-		} else {
-			stats.units++
-		}
+		stats.units += utf16.RuneLen(r)
 		if !stats.nonEmpty && !unicode.IsSpace(r) {
 			stats.nonEmpty = true
 		}
@@ -58,6 +55,8 @@ type textDocument struct {
 	doc   *richtext.Document
 	saved richtext.Text
 
+	paragraphRule paragraphRule
+
 	plain      string
 	plainVer   uint64
 	plainValid bool
@@ -67,14 +66,17 @@ type textDocument struct {
 	paraStartsVer   uint64
 	paraStartsValid bool
 
-	lineStarts      []int
-	lineStartsVer   uint64
-	lineStartsValid bool
-
 	// utf16Prefix reuses the last caret conversion so chapter lookups
 	// do not rewalk the whole prefix on each cursor move.
 	utf16Prefix utf16PrefixCache
 }
+
+type paragraphRule uint8
+
+const (
+	paragraphRuleSource paragraphRule = iota
+	paragraphRuleBody
+)
 
 type utf16PrefixCache struct {
 	version    uint64
@@ -85,11 +87,33 @@ type utf16PrefixCache struct {
 }
 
 func newTextDocument(text string) *textDocument {
-	rich := richtext.NewText(plaintext.Normalize(text))
-	return &textDocument{
-		doc:   richtext.NewDocument(rich),
-		saved: rich,
+	return newTextDocumentWith(text, paragraphRuleSource)
+}
+
+func newBodyDocument(text string) *textDocument {
+	return newTextDocumentWith(text, paragraphRuleBody)
+}
+
+func newTextDocumentWith(text string, rule paragraphRule) *textDocument {
+	document := &textDocument{paragraphRule: rule}
+	rich := richtext.NewText(document.normalizeWholeText(text))
+	document.doc = richtext.NewDocument(rich)
+	document.saved = rich
+	return document
+}
+
+func (d *textDocument) normalizeWholeText(text string) string {
+	if d != nil && d.paragraphRule == paragraphRuleBody {
+		return models.NormalizeBody(text).Text
 	}
+	return models.NormalizeNewlines(text)
+}
+
+func (d *textDocument) normalizeEditText(text string) string {
+	if d != nil && d.paragraphRule == paragraphRuleBody {
+		return models.NormalizeBodyFragment(text)
+	}
+	return models.NormalizeNewlines(text)
 }
 
 // Document exposes the shared richtext document to the plain-text editor.
@@ -185,6 +209,54 @@ func (d *textDocument) SetSelection(anchor, caret int) {
 	d.doc.SetSelection(anchor, caret)
 }
 
+func (d *textDocument) selectedRange() (start, end int) {
+	anchor, caret := d.Selection()
+	if anchor > caret {
+		return caret, anchor
+	}
+	return anchor, caret
+}
+
+// normalizePasted prepares clipboard text for this document. Body pastes trim
+// a boundary newline that would touch an existing paragraph break.
+func (d *textDocument) normalizePasted(text string) string {
+	if d == nil || d.paragraphRule != paragraphRuleBody {
+		return models.NormalizeNewlines(text)
+	}
+	normalized := models.NormalizeBodyFragment(text)
+	if normalized == "" {
+		return ""
+	}
+	start, end := d.selectedRange()
+	snapshot := d.Snapshot()
+	if strings.HasPrefix(normalized, "\n") &&
+		(start == 0 || snapshot.Slice(start-1, start).String() == "\n") {
+		normalized = strings.TrimPrefix(normalized, "\n")
+	}
+	if strings.HasSuffix(normalized, "\n") &&
+		end < snapshot.Len() && snapshot.Slice(end, end+1).String() == "\n" {
+		normalized = strings.TrimSuffix(normalized, "\n")
+	}
+	return normalized
+}
+
+// InsertParagraphBreak lets Enter split a body paragraph without ever creating
+// a blank one. It reports true when it consumed the key.
+func (d *textDocument) InsertParagraphBreak() bool {
+	if d == nil || d.paragraphRule != paragraphRuleBody {
+		return false
+	}
+	start, end := d.selectedRange()
+	snapshot := d.Snapshot()
+	if start == 0 ||
+		snapshot.Slice(start-1, start).String() == "\n" ||
+		end < snapshot.Len() && snapshot.Slice(end, end+1).String() == "\n" {
+		return true
+	}
+	d.ReplaceRange("换行", start, end, "\n", true)
+	return true
+}
+
 // Modified reports whether the current text differs from the saved one. Undo
 // back to the saved version restores the shared snapshot, so the comparison is
 // O(1) on the common path.
@@ -216,7 +288,7 @@ func (d *textDocument) Load(text string) {
 	if d == nil {
 		return
 	}
-	rich := richtext.NewText(plaintext.Normalize(text))
+	rich := richtext.NewText(d.normalizeWholeText(text))
 	d.doc.SetText(rich)
 	d.saved = rich
 }
@@ -225,7 +297,11 @@ func (d *textDocument) ReplaceRange(step string, start, end int, text string, se
 	if d == nil {
 		return
 	}
-	text = plaintext.Normalize(text)
+	if start == 0 && end == d.Len() {
+		text = d.normalizeWholeText(text)
+	} else {
+		text = d.normalizeEditText(text)
+	}
 	d.doc.Edit(func(e *richtext.Edit) {
 		if step != "" {
 			e.Name(step)
@@ -264,7 +340,7 @@ func (d *textDocument) ApplyEdits(step string, edits ...textEdit) {
 			e.Name(step)
 		}
 		for _, edit := range ordered {
-			e.ReplaceString(edit.Start, edit.End, plaintext.Normalize(edit.Text), richtext.Attributes{})
+			e.ReplaceString(edit.Start, edit.End, d.normalizeEditText(edit.Text), richtext.Attributes{})
 		}
 	})
 }
@@ -326,36 +402,6 @@ func (d *textDocument) paragraphStarts() []int {
 	return d.paraStarts
 }
 
-// paragraphText returns paragraph index without its newline. Line byte
-// offsets are cached per version so layout lookups stay O(1) after the
-// initial newline scan.
-func (d *textDocument) paragraphText(index int) (string, bool) {
-	if d == nil || index < 0 {
-		return "", false
-	}
-	text := d.String()
-	version := d.Version()
-	if !d.lineStartsValid || d.lineStartsVer != version {
-		d.lineStarts = d.lineStarts[:0]
-		d.lineStarts = append(d.lineStarts, 0)
-		for i := 0; i < len(text); i++ {
-			if text[i] == '\n' {
-				d.lineStarts = append(d.lineStarts, i+1)
-			}
-		}
-		d.lineStartsVer = version
-		d.lineStartsValid = true
-	}
-	if index >= len(d.lineStarts) {
-		return "", false
-	}
-	start, end := d.lineStarts[index], len(text)
-	if index+1 < len(d.lineStarts) {
-		end = d.lineStarts[index+1] - 1
-	}
-	return text[start:end], true
-}
-
 // paragraphStarts yields the rune offset of each paragraph start, matching
 // richtext's rule that a newline ends the paragraph it belongs to.
 func paragraphStarts(text string) iter.Seq[int] {
@@ -402,21 +448,13 @@ func (d *textDocument) UTF16Prefix(runes int) int {
 		r, size := utf8.DecodeRuneInString(text[c.byteOffset:])
 		c.byteOffset += size
 		c.runes++
-		if r > 0xFFFF {
-			c.units += 2
-		} else {
-			c.units++
-		}
+		c.units += utf16.RuneLen(r)
 	}
 	for c.runes > runes && c.byteOffset > 0 {
 		r, size := utf8.DecodeLastRuneInString(text[:c.byteOffset])
 		c.byteOffset -= size
 		c.runes--
-		if r > 0xFFFF {
-			c.units -= 2
-		} else {
-			c.units--
-		}
+		c.units -= utf16.RuneLen(r)
 	}
 	d.utf16Prefix = c
 	return c.units

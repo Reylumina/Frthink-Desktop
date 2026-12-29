@@ -42,6 +42,9 @@ type BodyMeta struct {
 	PageCount      int              `json:"pageCount"`
 	PageStarts     []int            `json:"pageStarts,omitempty"`
 	PageHashes     []string         `json:"pageHashes,omitempty"`
+	// ParagraphFormat is zero on pages written before single-newline
+	// paragraphs; the app migrates those pages once when opening them.
+	ParagraphFormat int `json:"paragraphFormat,omitempty"`
 }
 
 type bodyRange struct {
@@ -294,13 +297,14 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 		return cmp.Compare(a.Location, b.Location)
 	})
 	meta := &BodyMeta{
-		CharacterCount: prefixCharacterCount + utf8.RuneCountInString(text),
-		UTF16Length:    windowStart + utf16Length(text),
-		Chapters:       mergedChapters,
-		PageSize:       BodyPageSize,
-		PageCount:      pageCount,
-		PageStarts:     pageStarts,
-		PageHashes:     pageHashes,
+		CharacterCount:  prefixCharacterCount + utf8.RuneCountInString(text),
+		UTF16Length:     windowStart + models.UTF16Length(text),
+		Chapters:        mergedChapters,
+		PageSize:        BodyPageSize,
+		PageCount:       pageCount,
+		PageStarts:      pageStarts,
+		PageHashes:      pageHashes,
+		ParagraphFormat: models.BodyParagraphFormat,
 	}
 	data, err := json.Marshal(meta)
 	if err != nil {
@@ -390,8 +394,4 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 		}
 	}
 	return nil
-}
-
-func utf16Length(text string) int {
-	return models.UTF16Length(text)
 }

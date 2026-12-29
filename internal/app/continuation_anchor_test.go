@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
 )
 
 func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
@@ -17,7 +19,7 @@ func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
 	text := "第一段🙂\n第二段正文\n第三段"
 	s.Body.Set(text)
 
-	anchor := utf16Length("第一段🙂\n第二段")
+	anchor := models.UTF16Length("第一段🙂\n第二段")
 	s.Payload.ContinuationAnchor = &anchor
 	runeOffset, visible := s.continuationAnchorMarker()
 	want := utf8.RuneCountInString("第一段🙂\n第二段")
@@ -28,7 +30,7 @@ func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
 	// A paged window shifts the absolute anchor onto the loaded tail.
 	s.BodyWindow = &BodyWindow{StartPage: 1, StartUTF16: 100}
 	s.Body.Set("第二段正文\n第三段")
-	anchor = 100 + utf16Length("第二段")
+	anchor = 100 + models.UTF16Length("第二段")
 	s.Payload.ContinuationAnchor = &anchor
 	runeOffset, visible = s.continuationAnchorMarker()
 	if !visible || runeOffset != utf8.RuneCountInString("第二段") {
@@ -43,7 +45,7 @@ func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
 	if _, visible := s.continuationAnchorMarker(); visible {
 		t.Fatal("anchor before the loaded window reported visible")
 	}
-	anchor = 100 + utf16Length(s.Body.String()) + 1
+	anchor = 100 + models.UTF16Length(s.Body.String()) + 1
 	s.Payload.ContinuationAnchor = &anchor
 	if _, visible := s.continuationAnchorMarker(); visible {
 		t.Fatal("anchor past the loaded window reported visible")
@@ -51,7 +53,7 @@ func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
 
 	// Offsets inside a surrogate pair floor to the rune boundary.
 	s.Body.Set(text)
-	anchor = 100 + utf16Length("第一段") + 1
+	anchor = 100 + models.UTF16Length("第一段") + 1
 	s.Payload.ContinuationAnchor = &anchor
 	runeOffset, visible = s.continuationAnchorMarker()
 	want = utf8.RuneCountInString("第一段")
@@ -80,9 +82,9 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 	tt := ui.NewTester(a.View, 1600, 900)
 	newBook(t, tt)
 	s := a.session
-	text := "第一段正文。\n\n第二段正文，从这里继续。\n\n第三段。"
+	text := "第一段正文。\n第二段正文，从这里继续。\n第三段。"
 	s.Body.Set(text)
-	cursor := utf8.RuneCountInString("第一段正文。\n\n第二段")
+	cursor := utf8.RuneCountInString("第一段正文。\n第二段")
 	s.Body.SetSelection(cursor, cursor)
 	tt.Frame()
 
@@ -97,7 +99,7 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 		tt.Frame()
 
 		if s.Payload.ContinuationAnchor == nil ||
-			*s.Payload.ContinuationAnchor != utf16Length("第一段正文。\n\n第二段") {
+			*s.Payload.ContinuationAnchor != models.UTF16Length("第一段正文。\n第二段") {
 			t.Fatalf("%s anchor = %v", route, s.Payload.ContinuationAnchor)
 		}
 

@@ -10,8 +10,8 @@ const (
 	ThemeDark   AppTheme = "dark"
 )
 
-// ReaderFontChoice selects the typography family used in the reader and editor,
-// mirroring Android v0.8.227's ReaderFontChoice.
+// ReaderFontChoice selects the prose font family across reading, editing and
+// conversation surfaces, mirroring Android v0.8.227's ReaderFontChoice.
 type ReaderFontChoice string
 
 // The bundled reader typefaces beside the system default.
@@ -65,8 +65,8 @@ func (m MotionFrameRate) Title() string {
 	}
 }
 
-// EffectiveReaderFontSize returns the Reader page's independent font size,
-// falling back to BodyFontSize when unset.
+// EffectiveReaderFontSize returns the configured prose font size, preferring
+// the reader display override when set.
 func (s AppSettings) EffectiveReaderFontSize() float64 {
 	if s.ReaderDisplayFontSize >= MinBodyFontSize {
 		return s.ReaderDisplayFontSize
@@ -74,8 +74,8 @@ func (s AppSettings) EffectiveReaderFontSize() float64 {
 	return s.BodyFontSize
 }
 
-// EffectiveReaderLineHeight returns the Reader page's independent line height,
-// falling back to ReaderLineHeight when unset.
+// EffectiveReaderLineHeight returns the configured prose line height, preferring
+// the reader display override when set.
 func (s AppSettings) EffectiveReaderLineHeight() float64 {
 	if s.ReaderDisplayLineHeight >= MinReaderLineHeight {
 		return s.ReaderDisplayLineHeight
@@ -83,8 +83,8 @@ func (s AppSettings) EffectiveReaderLineHeight() float64 {
 	return s.ReaderLineHeight
 }
 
-// EffectiveReaderParagraphGap returns the Reader page's independent paragraph gap,
-// falling back to ParagraphGap when unset.
+// EffectiveReaderParagraphGap returns the configured prose paragraph gap,
+// preferring the reader display override when set.
 func (s AppSettings) EffectiveReaderParagraphGap() float64 {
 	if s.ReaderDisplayParagraphGap > 0 {
 		return s.ReaderDisplayParagraphGap

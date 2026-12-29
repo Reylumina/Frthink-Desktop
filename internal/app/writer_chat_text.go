@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -98,32 +99,16 @@ func splitChatChapterTitle(text string) (string, string) {
 	return title, after
 }
 
-// splitUserBubbleParagraphs splits user instructions on newlines so single-Return
-// paragraphs still receive paragraph spacing inside the bubble.
-func splitUserBubbleParagraphs(text string) []string {
-	return splitTextBlocks(text, "\n")
-}
-
-// splitProseParagraphs cuts prose at blank lines and drops the edges, so the
-// column gap is the paragraph gap rather than a run of empty text rows.
+// splitProseParagraphs cuts replies and user instructions at line boundaries
+// and drops blank rows, so replies and user bubbles share the same rhythm.
 func splitProseParagraphs(text string) []string {
-	return splitTextBlocks(text, "\n\n")
-}
-
-func splitTextBlocks(text, separator string) []string {
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	blocks := make([]string, 0, 4)
-	for block := range strings.SplitSeq(normalized, separator) {
-		if trimmed := strings.TrimSpace(block); trimmed != "" {
-			blocks = append(blocks, trimmed)
-		}
+	lines := strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\r' || r == '\n'
+	})
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
 	}
-	if len(blocks) == 0 {
-		if trimmed := strings.TrimSpace(text); trimmed != "" {
-			return []string{trimmed}
-		}
-	}
-	return blocks
+	return slices.DeleteFunc(lines, func(line string) bool { return line == "" })
 }
 
 // isPlainProse reports whether a reply is prose the body renderer can draw

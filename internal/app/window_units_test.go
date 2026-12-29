@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
 
@@ -57,7 +58,7 @@ func BenchmarkWindowUnits(b *testing.B) {
 	})
 	b.Run("counted", func(b *testing.B) {
 		for b.Loop() {
-			if utf16Length(s.Body.String()) == 0 {
+			if models.UTF16Length(s.Body.String()) == 0 {
 				b.Fatal("empty")
 			}
 		}

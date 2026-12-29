@@ -12,7 +12,7 @@ import (
 	"frthink/internal/kit"
 )
 
-// Typography is the reader's effective display typography for the active book.
+// Typography is the shared prose typography for the active book.
 type Typography struct {
 	Font         models.ReaderFontChoice
 	FontFamily   string
@@ -289,7 +289,7 @@ func footer(props Props) {
 			ui.Spacer().Style(style.Grow(1))
 			return
 		}
-		ui.ProgressBar(props.Progress / 100).Label("阅读进度").Style(
+		ui.ProgressBar(props.Progress/100).Label("阅读进度").Style(
 			style.Grow(1),
 			style.Height(4),
 			style.Radius(design.RadiusPill),

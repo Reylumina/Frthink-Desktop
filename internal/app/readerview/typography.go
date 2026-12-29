@@ -16,9 +16,9 @@ import (
 func currentTypography(props Props) Typography {
 	typography := Typography{
 		FontFamily:   design.FontFamily,
-		FontSize:     float64(design.TypeBodySize),
-		LineHeight:   float64(design.TypeBodyLine),
-		ParagraphGap: float64(design.Space2),
+		FontSize:     models.DefaultBodyFontSize,
+		LineHeight:   models.DefaultReaderLineHeight,
+		ParagraphGap: models.DefaultParagraphGap,
 	}
 	if props.Typography != nil {
 		typography = props.Typography()

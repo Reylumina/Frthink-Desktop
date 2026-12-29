@@ -9,6 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
+
+	"frthink/internal/core/models"
 )
 
 // Options configures a plain-text editor.
@@ -21,8 +23,13 @@ type Options struct {
 	LineHeight  float32
 	Theme       *richtext.Theme
 	Spans       func(p int, style richtext.ParagraphStyle, spans []ui.Span) []ui.Span
-	Space       func(p int) float32
-	OnChange    func()
+	// NormalizePasted adjusts clipboard text before it enters the document.
+	// Nil keeps only line-ending normalization.
+	NormalizePasted func(string) string
+	// OnEnter runs before the editor inserts a paragraph break. Returning true
+	// consumes the key.
+	OnEnter  func() bool
+	OnChange func()
 	// OnKey sees keys the plain-text layer does not consume, such as an app's
 	// find shortcut. It runs after the plain-text clipboard and format guards.
 	OnKey func(ev ui.KeyEvent) bool
@@ -41,7 +48,6 @@ func Editor(opts Options) ui.Element {
 		NoMarkdown:  true,
 		Theme:       opts.Theme,
 		Spans:       opts.Spans,
-		Space:       opts.Space,
 		OnChange:    opts.OnChange,
 		OnKey:       func(key ui.Key, mods ui.Modifiers) bool { return handleKey(c, opts, key, mods) },
 		OnCommand:   func(name string) bool { return runCommand(c, opts, name) },
@@ -70,7 +76,7 @@ func runCommand(c *ui.Context, opts Options, name string) bool {
 		}
 		return true
 	case "paste", "pasteAndMatchStyle":
-		if pasteText(c, opts.Document) {
+		if pasteText(c, opts) {
 			notifyEdited(opts)
 		}
 		return true
@@ -83,6 +89,9 @@ func handleKey(c *ui.Context, opts Options, key ui.Key, mods ui.Modifiers) bool 
 	if isFormatShortcut(key, mods) {
 		return true
 	}
+	if key == ui.KeyEnter && mods&^ui.Shift == 0 && opts.OnEnter != nil && opts.OnEnter() {
+		return true
+	}
 	switch {
 	case mods == ui.Cmd && key == ui.KeyC:
 		copyText(c, opts.Document)
@@ -93,7 +102,7 @@ func handleKey(c *ui.Context, opts Options, key ui.Key, mods ui.Modifiers) bool 
 		}
 		return true
 	case (mods == ui.Cmd || mods == ui.Cmd|ui.Shift || mods == ui.Cmd|ui.Alt|ui.Shift) && key == ui.KeyV:
-		if pasteText(c, opts.Document) {
+		if pasteText(c, opts) {
 			notifyEdited(opts)
 		}
 		return true
@@ -113,7 +122,7 @@ func buildMenu(c *ui.Context, opts Options, m *ui.Menu) {
 		copyText(c, opts.Document)
 	})
 	m.Item("粘贴").Shortcut(ui.Cmd, ui.KeyV).OnClick(func() {
-		if pasteText(c, opts.Document) {
+		if pasteText(c, opts) {
 			notifyEdited(opts)
 		}
 	})
@@ -160,23 +169,16 @@ func cutText(c *ui.Context, doc *richtext.Document) bool {
 	return true
 }
 
-var newlines = strings.NewReplacer(
-	"\r\n", "\n",
-	"\r", "\n",
-	"\u2028", "\n",
-	"\u2029", "\n",
-)
-
-// Normalize keeps stored plain text LF-only.
-func Normalize(text string) string {
-	return newlines.Replace(text)
-}
-
-func pasteText(c *ui.Context, doc *richtext.Document) bool {
-	text := Normalize(c.Clipboard().Text())
+func pasteText(c *ui.Context, opts Options) bool {
+	raw := c.Clipboard().Text()
+	text := models.NormalizeNewlines(raw)
+	if opts.NormalizePasted != nil {
+		text = opts.NormalizePasted(raw)
+	}
 	if text == "" {
 		return false
 	}
+	doc := opts.Document
 	start, end := selection(doc)
 	doc.Edit(func(e *richtext.Edit) {
 		e.Name("粘贴")

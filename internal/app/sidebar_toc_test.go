@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -28,13 +27,13 @@ func sidebarChapterTitle(index int) string {
 func sidebarChapterBody(count, tailLines int) string {
 	var body strings.Builder
 	for i := 1; i <= count; i++ {
-		fmt.Fprintf(&body, "%s\n\n", sidebarChapterTitle(i))
+		fmt.Fprintf(&body, "%s\n", sidebarChapterTitle(i))
 		lines := 2
 		if i == count {
 			lines += tailLines
 		}
 		for j := range lines {
-			fmt.Fprintf(&body, "雨落在第 %d 章的第 %d 段石阶上，夜色慢慢沉下来。\n\n", i, j+1)
+			fmt.Fprintf(&body, "雨落在第 %d 章的第 %d 段石阶上，夜色慢慢沉下来。\n", i, j+1)
 		}
 	}
 	return body.String()
@@ -46,13 +45,13 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	body := "第一章 初遇\n\n"
+	body := "第一章 初遇\n"
 	for range 45 {
-		body += "雨落在石阶上，夜色慢慢沉下来。\n\n"
+		body += "雨落在石阶上，夜色慢慢沉下来。\n"
 	}
-	body += "第二章 离别\n\n"
+	body += "第二章 离别\n"
 	for range 30 {
-		body += "风从港口吹来，灯塔在雾里闪烁。\n\n"
+		body += "风从港口吹来，灯塔在雾里闪烁。\n"
 	}
 	a.session.Body.Set(body)
 	a.session.Payload.Chapters = models.ScanChapters(body)
@@ -80,7 +79,7 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if got, want := a.session.Body.Cursor(), utf8.RuneCountInString(body[:strings.Index(body, "第一章 初遇")]); got != want {
+	if got, want := a.session.Body.Cursor(), runeOffsetOf(t, body, "第一章 初遇"); got != want {
 		t.Fatalf("editor cursor = %d, want chapter offset %d", got, want)
 	}
 	if err := tt.Click("第二章 离别"); err != nil {
@@ -88,7 +87,7 @@ func TestSidebarChapterJumpSyncsReaderOffset(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if got, want := a.session.Body.Cursor(), utf8.RuneCountInString(body[:strings.Index(body, "第二章 离别")]); got != want {
+	if got, want := a.session.Body.Cursor(), runeOffsetOf(t, body, "第二章 离别"); got != want {
 		t.Fatalf("editor cursor = %d, want chapter offset %d", got, want)
 	}
 	if a.router.Path() != "/manuscript/"+a.session.Project.ID {
@@ -160,7 +159,7 @@ func TestSidebarChapterListAutoScrollsAndFilters(t *testing.T) {
 		t.Fatal("reader paragraph list is not mounted")
 	}
 
-	paragraphs := models.SplitParagraphs(body)
+	paragraphs := models.SplitParagraphs(s.Body.String())
 	target := -1
 	for i, paragraph := range paragraphs {
 		if paragraph.UTF16 >= s.Payload.Chapters[29].Location {
@@ -201,7 +200,7 @@ func TestSidebarManuscriptEarlierChapterShowsToast(t *testing.T) {
 	tt.Frame()
 
 	s := a.session
-	body := "第二章 当前页\n\n当前页正文。\n"
+	body := "第二章 当前页\n当前页正文。\n"
 	s.Body.Set(body)
 	s.Payload.Chapters = []models.Chapter{
 		{ID: "early", Title: "第一章 早页", Location: 0},

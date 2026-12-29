@@ -29,9 +29,9 @@ func TestReaderLineHeightStaysInTheBodyBand(t *testing.T) {
 	}
 }
 
-// A paragraph gap of zero is a real choice: the blank line between paragraphs
+// A paragraph gap of zero is a real choice: the gap between paragraphs
 // contributes nothing. A settings file written before the field existed still
-// starts at 12, and a negative value is pulled to zero rather than kept.
+// starts at the default, and a negative value is pulled to zero rather than kept.
 func TestParagraphGapKeepsAnExplicitZero(t *testing.T) {
 	var settings AppSettings
 	if err := json.Unmarshal([]byte(`{"paragraphGap":0}`), &settings); err != nil {
@@ -44,7 +44,7 @@ func TestParagraphGapKeepsAnExplicitZero(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"theme":"light"}`), &legacy); err != nil {
 		t.Fatal(err)
 	}
-	if legacy.ParagraphGap != 12 {
+	if legacy.ParagraphGap != DefaultParagraphGap {
 		t.Fatalf("a settings file without the field decoded as %v", legacy.ParagraphGap)
 	}
 	settings.Normalize()

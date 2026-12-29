@@ -109,7 +109,7 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 		SearchOpen:           s.readerShowSearchSignal(),
 		DisplayOpen:          s.readerShowDisplaySignal(),
 		MoreOpen:             s.readerShowMoreSignal(),
-		Typography:           a.readerTypography,
+		Typography:           a.bodyTypography,
 		TextWidth:            func() float32 { return a.readerTextWidth(narrow) },
 		ParagraphCount:       s.readerParagraphCount,
 		ParagraphAt:          s.readerParagraphAt,
@@ -246,16 +246,6 @@ func (a *App) editReaderChapter(s *Session, id string) {
 	a.pushPage(routeManuscript(id))
 }
 
-func (a *App) readerTypography() readerview.Typography {
-	return readerview.Typography{
-		Font:         a.settings.ReaderFont,
-		FontFamily:   a.readerFontFamily(),
-		FontSize:     a.settings.EffectiveReaderFontSize(),
-		LineHeight:   a.settings.EffectiveReaderLineHeight(),
-		ParagraphGap: a.settings.EffectiveReaderParagraphGap(),
-	}
-}
-
 func (a *App) readerMetaLine(s *Session, top int) string {
 	meta := make([]string, 0, 2)
 	if chapter := s.ReaderChapterAt(top); chapter != nil {
@@ -276,11 +266,11 @@ func (a *App) ensureReaderDarkTheme(t *ui.Theme) *ui.Theme {
 }
 
 func (a *App) readerTextWidth(narrow bool) float32 {
-	return readerview.TextWidth(a.pageWidth(), narrow, a.settings.EffectiveReaderFontSize())
+	return readerview.TextWidth(a.pageWidth(), narrow, a.bodyTypography().FontSize)
 }
 
 func (a *App) readerBandWidth(narrow bool) float32 {
-	return readerview.BandWidth(a.pageWidth(), narrow, a.settings.EffectiveReaderFontSize())
+	return readerview.BandWidth(a.pageWidth(), narrow, a.bodyTypography().FontSize)
 }
 
 func (a *App) readerInk() style.Color {
@@ -289,8 +279,4 @@ func (a *App) readerInk() style.Color {
 
 func readerDarkTheme(t *ui.Theme) *ui.Theme {
 	return readerview.DarkTheme(t)
-}
-
-func readerIndent(text string) string {
-	return readerview.Indent(text)
 }

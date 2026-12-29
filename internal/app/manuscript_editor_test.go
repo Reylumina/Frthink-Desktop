@@ -21,7 +21,7 @@ func TestPreviewUsesReaderTypography(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	look := bodyEditorLookFor(a.readerTypography(), nil)
+	look := bodyEditorLookFor(a.bodyTypography(), nil)
 	if look.font != a.readerFontFamily() {
 		t.Fatalf("preview font = %q, want reader font %q", look.font, a.readerFontFamily())
 	}
@@ -47,11 +47,14 @@ func TestPreviewUsesReaderTypography(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	boxes = a.session.Body.VisibleParagraphs()
-	if len(boxes) < 3 {
-		t.Fatalf("blank-line visible paragraphs = %d, want 3", len(boxes))
+	if len(boxes) < 2 {
+		t.Fatalf("blank-line visible paragraphs = %d, want 2", len(boxes))
 	}
-	if got := boxes[2].Top - (boxes[0].Top + boxes[0].Height); math.Abs(float64(got-18*1.7)) > 0.5 {
-		t.Fatalf("blank-line gap = %.2f, want only the blank row 30.6", got)
+	if got := boxes[1].Top - (boxes[0].Top + boxes[0].Height); math.Abs(float64(got-20)) > 0.5 {
+		t.Fatalf("blank-line gap = %.2f, want reader gap 20 without an empty row", got)
+	}
+	if got := a.session.Body.String(); got != "第一段。\n第二段。" {
+		t.Fatalf("body paragraphs = %q, want single-newline paragraphs", got)
 	}
 }
 
@@ -79,5 +82,34 @@ func TestManuscriptSpansIndentAndHeadings(t *testing.T) {
 	if resolved.FontSize() != ChapterTitleSize || resolved.FontWeight() != 600 {
 		t.Fatalf("chapter heading = %.1f / %d, want %.1f / 600",
 			resolved.FontSize(), resolved.FontWeight(), ChapterTitleSize)
+	}
+}
+
+func TestManuscriptEnterNeverCreatesBlankParagraph(t *testing.T) {
+	a, tt := newBookTester(t, 1280, 820)
+	s := a.session
+	s.Body.Set("第一段。")
+	s.Body.SetSelection(s.Body.Len(), s.Body.Len())
+	a.pushPage(routeManuscript(s.Project.ID))
+	tt.Frame()
+	tt.Frame()
+	box, ok := manuscriptEditorBounds(tt)
+	if !ok {
+		t.Fatal("manuscript editor field is missing")
+	}
+	tt.ClickAt(ui.Point{X: box.X + 30, Y: box.Y + 20})
+	tt.Frame()
+	s.Body.SetSelection(s.Body.Len(), s.Body.Len())
+	tt.Frame()
+
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := s.Body.String(); got != "第一段。\n" {
+		t.Fatalf("Enter did not open the next paragraph: %q", got)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := s.Body.String(); got != "第一段。\n" {
+		t.Fatalf("repeated Enter created a blank paragraph: %q", got)
 	}
 }

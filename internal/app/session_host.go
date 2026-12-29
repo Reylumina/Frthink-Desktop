@@ -23,6 +23,11 @@ type sessionTranslationSaveHost interface {
 	runOnUI(func())
 }
 
+// Window returns the app window, or nil in a headless test.
 func (a *App) Window() *mygo.Window { return a.window }
-func (a *App) Store() *store.Store  { return a.store }
-func (a *App) Session() *Session    { return a.session }
+
+// Store returns the active data store.
+func (a *App) Store() *store.Store { return a.store }
+
+// Session returns the open book session, or nil when no book is open.
+func (a *App) Session() *Session { return a.session }

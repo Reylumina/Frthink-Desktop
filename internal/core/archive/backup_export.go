@@ -7,6 +7,7 @@ import (
 	"frthink/internal/core/models"
 )
 
+// SnapshotSchemaVersion is the archive snapshot schema written by this build.
 const SnapshotSchemaVersion = 20
 
 func snapshotFrom(project models.Project, payload models.ProjectPayload) snapshot {

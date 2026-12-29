@@ -116,10 +116,11 @@ func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpe
 		} else {
 			snippet = preview(snippet, 48)
 		}
+		typography := a.bodyTypography()
 		ui.Text(snippet).Key("reply-snippet:"+message.ID).Style(
-			style.Font(a.uiFontFamily()),
-			style.FontSize(a.writerBodyFontSize()),
-			style.LineHeight(a.writerProseLineHeight()),
+			style.Font(typography.FontFamily),
+			style.FontSize(float32(typography.FontSize)),
+			style.LineHeight(float32(typography.LineHeight)),
 			style.Width(style.Fill),
 			style.MaxLines(1),
 			kit.TextMuted(),
@@ -286,7 +287,8 @@ func (a *App) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.S
 }
 
 func (a *App) reasoningParagraphs(reasoning string) {
-	gap := max(float32(a.settings.ParagraphGap), 0)
+	typography := a.bodyTypography()
+	gap := float32(typography.ParagraphGap)
 	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
 		for _, paragraph := range splitProseParagraphs(reasoning) {
 			ui.Text(paragraph).Style(
@@ -296,13 +298,6 @@ func (a *App) reasoningParagraphs(reasoning string) {
 			)
 		}
 	})
-}
-
-// writerBodyFontSize returns the active prose size (clamped to 12..20 pt)
-// shared by expanded replies, collapsed previews, and user bubbles on the
-// writing page so nothing shifts when toggling or comparing turns.
-func (a *App) writerBodyFontSize() float32 {
-	return min(max(float32(a.settings.BodyFontSize), float32(models.MinBodyFontSize)), float32(models.MaxBodyFontSize))
 }
 
 // chatBody draws one reply. Plain prose takes the body's size and line height
@@ -341,13 +336,14 @@ func (a *App) chatBody(s *Session, message *models.ChatMessage) {
 	if text == "" {
 		return
 	}
-	gap := max(float32(a.settings.ParagraphGap), 0)
-	bodySize := a.writerBodyFontSize()
-	bodyLine := a.writerProseLineHeight()
+	typography := a.bodyTypography()
+	gap := float32(typography.ParagraphGap)
+	bodySize := float32(typography.FontSize)
+	bodyLine := float32(typography.LineHeight)
 	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
 		for _, paragraph := range splitProseParagraphs(text) {
 			ui.Text(paragraph).Style(
-				style.Font(a.uiFontFamily()),
+				style.Font(typography.FontFamily),
 				style.FontSize(bodySize),
 				style.LineHeight(bodyLine),
 				kit.TextInk(),

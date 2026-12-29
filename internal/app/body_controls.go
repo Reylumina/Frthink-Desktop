@@ -221,12 +221,12 @@ func (a *App) importManuscript(s *Session) {
 	})
 }
 
-// applyManuscriptFile reads the chosen file off the UI thread: a 12 MB text file, its
-// decode and the chapter scan cost far more than a frame, and the picker closes right
-// before this runs, so doing the work here froze the window the author just used.
+// applyManuscriptFile reads, decodes and normalizes the chosen file off the UI
+// thread: a 12 MB text file costs far more than a frame, and the picker closes
+// right before this runs.
 func (a *App) applyManuscriptFile(s *Session, path string) {
 	go func() {
-		text, chapters, err := readManuscriptFile(path)
+		text, err := readManuscriptFile(path)
 		a.runOnUI(func() {
 			if a.session != s {
 				return
@@ -235,14 +235,15 @@ func (a *App) applyManuscriptFile(s *Session, path string) {
 				a.Error(err.Error())
 				return
 			}
-			a.applyManuscript(s, text, chapters)
+			a.applyManuscript(s, text)
 		})
 	}()
 }
 
 // applyManuscript is the UI-thread half of the import: it replaces the body, clears the
 // offsets that pointed into the old text and saves.
-func (a *App) applyManuscript(s *Session, text string, chapters []models.Chapter) {
+func (a *App) applyManuscript(s *Session, text string) {
+	text = models.NormalizeBody(text).Text
 	s.BodyWindow = nil
 	s.Body.Set(text)
 	s.manuscript = manuscriptPosition{}
@@ -252,27 +253,27 @@ func (a *App) applyManuscript(s *Session, text string, chapters []models.Chapter
 	s.Payload.NarrativeSyncOffset = 0
 	s.Payload.LastBodyAppendUndo = nil
 	s.Payload.LastBodyAppendRedo = nil
-	s.Payload.Manuscript = text
-	s.Payload.Chapters = chapters
+	s.Payload.Manuscript = s.Body.String()
+	s.Payload.Chapters = models.ScanChapters(s.Payload.Manuscript)
 	s.SaveNow(a)
 	a.Toast(fmt.Sprintf("已导入正文，共 %s 字", formatCount(bodyCharacterCount(s))))
 }
 
-// readManuscriptFile is the blocking half of the import: stat, size guard, read,
-// decode and the chapter scan, so the UI thread only receives the result.
-func readManuscriptFile(path string) (string, []models.Chapter, error) {
+// readManuscriptFile is the blocking half of the import: stat, size guard, read
+// and decode, so the UI thread only receives the normalized text.
+func readManuscriptFile(path string) (string, error) {
 	data, err := readFileWithin(path, maxManuscriptBytes, "正文文件")
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	text, err := models.DecodeTextFile(data)
 	if err != nil {
-		return "", nil, fmt.Errorf("读取文件失败：%w", err)
+		return "", fmt.Errorf("读取文件失败：%w", err)
 	}
 	if strings.TrimSpace(text) == "" {
-		return "", nil, fmt.Errorf("这个文件没有正文内容。")
+		return "", fmt.Errorf("这个文件没有正文内容。")
 	}
-	return text, models.ScanChapters(text), nil
+	return models.NormalizeBody(text).Text, nil
 }
 
 // exportManuscript writes the joined body, including unchanged prefix pages,
@@ -336,5 +337,5 @@ func readManuscriptText(st *store.Store, projectID string, startPage int, editor
 	if err != nil {
 		return "", err
 	}
-	return prefix + editorText, nil
+	return models.NormalizeBody(prefix + editorText).Text, nil
 }

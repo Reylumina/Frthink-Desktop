@@ -16,7 +16,7 @@ func TestResetBookState(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("重置的门")
 	s := a.session
-	s.Body.Set("第一章 海雾\n\n灯亮着，风从窗缝里进来。")
+	s.Body.Set("第一章 海雾\n灯亮着，风从窗缝里进来。")
 	s.Payload.World = models.NewWorldBook()
 	s.Payload.World.Setting = "雨夜与铁皮屋顶"
 	s.Payload.ComposerDraft = "写了一半的话"
@@ -38,7 +38,7 @@ func TestResetBookState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if payload.Manuscript != "第一章 海雾\n\n灯亮着，风从窗缝里进来。" {
+	if payload.Manuscript != "第一章 海雾\n灯亮着，风从窗缝里进来。" {
 		t.Fatalf("the manuscript became %q", payload.Manuscript)
 	}
 	if len(payload.Chapters) != 1 {

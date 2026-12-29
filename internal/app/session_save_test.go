@@ -25,13 +25,13 @@ func TestSaveAsyncWritesInTheBackground(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.Body.Set("第一章 灯\n\n雨落在铁皮屋顶上。")
+	s.Body.Set("第一章 灯\n雨落在铁皮屋顶上。")
 	s.Sync(a)
 
 	s.SaveAsync(a)
 	waitFor(t, "the payload to carry the edit", func() bool {
 		payload, err := a.store.LoadPayload(s.Project.ID)
-		return err == nil && payload.Manuscript == "第一章 灯\n\n雨落在铁皮屋顶上。"
+		return err == nil && payload.Manuscript == "第一章 灯\n雨落在铁皮屋顶上。"
 	})
 	waitFor(t, "the saving flag to clear", func() bool {
 		a.Update(func() {})
@@ -68,14 +68,14 @@ func TestSaveNowStillWritesSynchronously(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.Body.Set("第二章 门\n\n门外有人停下。")
+	s.Body.Set("第二章 门\n门外有人停下。")
 	s.SaveNow(a)
 
 	payload, err := a.store.LoadPayload(s.Project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if payload.Manuscript != "第二章 门\n\n门外有人停下。" {
+	if payload.Manuscript != "第二章 门\n门外有人停下。" {
 		t.Fatalf("payload manuscript = %q", payload.Manuscript)
 	}
 	if s.Body.Modified() {

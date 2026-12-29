@@ -325,8 +325,8 @@ func TestToastStackingAndDismiss(t *testing.T) {
 }
 
 func TestChapterRuneOffsetsRespectBodyWindow(t *testing.T) {
-	prefix := "第一章 开始\n\n雨落。\n\n"
-	text := "第二章 之后\n\n🙂 继续"
+	prefix := "第一章 开始\n雨落。\n"
+	text := "第二章 之后\n🙂 继续"
 	s := &Session{Payload: models.NewProjectPayload()}
 	s.Payload.Chapters = []models.Chapter{
 		{Location: 0},
@@ -341,13 +341,16 @@ func TestChapterRuneOffsetsRespectBodyWindow(t *testing.T) {
 }
 
 func TestChapterRuneOffsetsUseUTF16Locations(t *testing.T) {
-	text := "第一章 开始\n\n雨落。\n\n第二章 之后\n\n🙂 继续"
-	start := strings.Index(text, "第二章")
-	want := utf8.RuneCountInString(text[:start])
+	text := "第一章 开始\n雨落。\n第二章 之后\n🙂 继续"
+	before, _, ok := strings.Cut(text, "第二章")
+	if !ok {
+		t.Fatal("chapter heading not found")
+	}
+	want := utf8.RuneCountInString(before)
 	s := &Session{Payload: models.NewProjectPayload()}
 	s.Payload.Chapters = []models.Chapter{
 		{Location: 0},
-		{Location: models.UTF16Length(text[:start])},
+		{Location: models.UTF16Length(before)},
 	}
 
 	offsets := s.chapterRuneOffsetsFor(text)

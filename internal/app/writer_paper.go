@@ -24,14 +24,6 @@ const writerPaperGutter = chatRailWidth + Space1 + chatRailHitWidth + Space1
 // target row up with the container edge.
 const chatTranscriptTopInset = Space6
 
-// writerProseLeadBonus opens up the leading of conversation prose above the
-// manuscript's band. Reading a finished reply wants more air than editing a
-// long draft, and the reader keeps its own 1.4 to 1.6 band.
-const (
-	writerProseLeadBonus = 0.3
-	writerProseLeadMax   = 1.85
-)
-
 // writerPaperWidth is the flat plane's width for the current pane. It leaves a
 // 16 DIP margin on each side and stops at the width a full 780 DIP measure
 // needs, so a maximized window gets a readable column rather than a banner.
@@ -41,20 +33,6 @@ func (a *App) writerPaperWidth() float32 {
 		width = limit
 	}
 	return width
-}
-
-// writerProseLineHeight keeps the reading setting live but adds the extra
-// leading a finished paragraph needs. Stored line heights outside the body
-// band are normalized by the settings loader, so this never leaves the scale.
-func (a *App) writerProseLineHeight() float32 {
-	line := float32(a.settings.ReaderLineHeight) + writerProseLeadBonus
-	if line < TypeBodyLine {
-		line = TypeBodyLine
-	}
-	if line > writerProseLeadMax {
-		line = writerProseLeadMax
-	}
-	return line
 }
 
 // writerPaper is the conversation's flat work plane. Paper language belongs to

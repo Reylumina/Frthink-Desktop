@@ -419,19 +419,19 @@ func TestRetainedApplyManuscriptUpdatesMountedHeader(t *testing.T) {
 		t.Fatalf("initial header did not show the empty manuscript: %q", tt.Texts())
 	}
 
-	imported := "第一章 雨夜\n\n雨落在铁皮屋顶上，声音很轻。"
-	a.applyManuscript(s, imported, models.ScanChapters(imported))
+	imported := "第一章 雨夜\n雨落在铁皮屋顶上，声音很轻。"
+	a.applyManuscript(s, imported)
 	tt.Frame()
 
 	if !tt.HasText("第一章 雨夜") {
 		t.Fatalf("chapter title did not refresh in the header: %q", tt.Texts())
 	}
-	wantCount := formatCount(len([]rune(imported))) + " 字"
+	wantCount := formatCount(len([]rune("第一章 雨夜\n雨落在铁皮屋顶上，声音很轻。"))) + " 字"
 	if !tt.HasText(wantCount) {
 		t.Fatalf("word count %q did not refresh in the header: %q", wantCount, tt.Texts())
 	}
-	if got := s.Body.Len(); got != len([]rune(imported)) {
-		t.Fatalf("body count = %d, want %d", got, len([]rune(imported)))
+	if got, want := s.Body.Len(), len([]rune("第一章 雨夜\n雨落在铁皮屋顶上，声音很轻。")); got != want {
+		t.Fatalf("body count = %d, want %d", got, want)
 	}
 	if got := s.Payload.ContinuationAnchor; got != nil {
 		t.Fatalf("continuation anchor = %v, want nil after import", *got)

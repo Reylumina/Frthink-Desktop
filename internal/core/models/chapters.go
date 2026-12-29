@@ -3,6 +3,7 @@ package models
 import (
 	"regexp"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -39,21 +40,12 @@ func IsChapterHeading(line string) bool {
 // UTF-16 offset of the raw line start (including indentation).
 func forEachLine(text string, fn func(line string, utf16Offset int)) {
 	offset := 0
-	for start := 0; start < len(text); {
-		lineEnd := strings.IndexByte(text[start:], '\n')
-		if lineEnd < 0 {
-			lineEnd = len(text)
-		} else {
-			lineEnd += start
+	for line := range strings.Lines(text) {
+		content, _ := strings.CutSuffix(line, "\n")
+		if trimmed := strings.TrimSpace(content); trimmed != "" {
+			fn(trimmed, offset)
 		}
-		if line := strings.TrimSpace(text[start:lineEnd]); line != "" {
-			fn(line, offset)
-		}
-		if lineEnd >= len(text) {
-			break
-		}
-		offset += UTF16Length(text[start : lineEnd+1])
-		start = lineEnd + 1
+		offset += UTF16Length(line)
 	}
 }
 
@@ -82,9 +74,9 @@ type Paragraph struct {
 	UTF16 int
 }
 
-// SplitParagraphs turns a manuscript into reader rows. Blank lines are
-// dropped; each remaining line keeps its own row so a 500k-character book
-// can be virtualized by ui.List.
+// SplitParagraphs turns stored or legacy manuscript text into reader rows. Blank
+// lines are ignored; each remaining line keeps its own row so a 500k-character
+// book can be virtualized by ui.List.
 func SplitParagraphs(text string) []Paragraph {
 	if text == "" {
 		return []Paragraph{}
@@ -104,11 +96,7 @@ func SplitParagraphs(text string) []Paragraph {
 func UTF16Length(text string) int {
 	units := 0
 	for _, r := range text {
-		if r >= 0x10000 {
-			units += 2
-			continue
-		}
-		units++
+		units += utf16.RuneLen(r)
 	}
 	return units
 }

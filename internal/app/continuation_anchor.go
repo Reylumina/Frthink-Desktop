@@ -2,6 +2,8 @@ package app
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
 )
 
 // iconAnchorSpark marks the continuation anchor with the same four-point
@@ -34,7 +36,7 @@ func (s *Session) recomputeContinuationAnchor(anchor, start int, version uint64)
 	relative := anchor - start
 	s.anchorMarkRune = 0
 	s.anchorMarkVisible = false
-	if relative >= 0 && relative <= utf16Length(text) {
+	if relative >= 0 && relative <= models.UTF16Length(text) {
 		s.anchorMarkRune = runeOffsetForUTF16(text, relative)
 		s.anchorMarkVisible = true
 	}

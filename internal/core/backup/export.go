@@ -143,9 +143,11 @@ func checkPayloadPresent(st *store.Store, project models.Project) error {
 	return nil
 }
 
-// EnsurePayloadBody fills a paged body back into a payload before an export.
+// EnsurePayloadBody fills a paged body into payload and applies the canonical
+// body convention before an export.
 func EnsurePayloadBody(st *store.Store, payload *models.ProjectPayload, projectID string) error {
 	if payload.Manuscript != "" {
+		payload.NormalizeBodyText(0)
 		return nil
 	}
 	body, exists, err := st.LoadBody(projectID)
@@ -159,5 +161,6 @@ func EnsurePayloadBody(st *store.Store, payload *models.ProjectPayload, projectI
 	if meta, metaErr := st.LoadBodyMeta(projectID); metaErr == nil && meta != nil && len(payload.Chapters) == 0 {
 		payload.Chapters = meta.Chapters
 	}
+	payload.NormalizeBodyText(0)
 	return nil
 }

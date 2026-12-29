@@ -207,7 +207,7 @@ func (s *Session) bumpReaderFont() {
 
 // NewSession prepares a book for the writer page.
 func NewSession(project models.Project, payload models.ProjectPayload, source string, translations []models.TranslationSegment) *Session {
-	body := newTextDocument(payload.Manuscript)
+	body := newBodyDocument(payload.Manuscript)
 	s := &Session{
 		Project:    project,
 		Payload:    payload,
@@ -223,7 +223,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 	s.Translations = translations
 	s.RebuildTranslationPlan()
 	if len(s.Payload.Chapters) == 0 && s.Payload.Manuscript != "" {
-		s.Payload.Chapters = models.ScanChapters(s.Payload.Manuscript)
+		s.Payload.Chapters = models.ScanChapters(body.String())
 	}
 	return s
 }
@@ -448,10 +448,6 @@ func utf16Suffix(text string, offset int) string {
 		return ""
 	}
 	return text[cut:]
-}
-
-func utf16Length(text string) int {
-	return models.UTF16Length(text)
 }
 
 // windowUTF16 is the UTF-16 length of the loaded manuscript window. The chapter

@@ -4,6 +4,8 @@ import (
 	"sort"
 
 	"github.com/egoist/mygo/style"
+
+	"frthink/internal/core/models"
 )
 
 type manuscriptPoint struct {
@@ -144,7 +146,7 @@ func manuscriptScrollPercent(s *Session) (float64, bool) {
 }
 
 func utf16InWindowRuneOffset(text string, windowStart, targetUTF16 int) (int, bool) {
-	if targetUTF16 < windowStart || targetUTF16 > windowStart+utf16Length(text) {
+	if targetUTF16 < windowStart || targetUTF16 > windowStart+models.UTF16Length(text) {
 		return 0, false
 	}
 	return runeOffsetForUTF16(text, targetUTF16-windowStart), true

@@ -148,7 +148,7 @@ func TestReaderDisplaySlidersUpdateBodyWithoutMainRemake(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("阅读滑块")
 	s := a.session
-	s.Body.Set("第一章 夜航\n\n雨落在铁皮屋顶上。\n\n风从窗缝里钻进来。")
+	s.Body.Set("第一章 夜航\n雨落在铁皮屋顶上。\n风从窗缝里钻进来。")
 	s.Sync(a)
 	a.SaveAll()
 	a.router.Replace("/read/" + s.Project.ID)

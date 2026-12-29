@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/readerview"
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 )
@@ -18,20 +19,21 @@ func (a *App) appearancePreview() {
 	ui.Dynamic(func() {
 		a.appearancePreviewSignal().Get()
 		c := ui.Current()
+		typography := a.bodyTypography()
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 			ui.Text("第一章 夜航船").Style(
-				style.Font(a.readerFontFamily()),
+				style.Font(typography.FontFamily),
 				style.FontSize(TypeSubtitleSize),
 				style.LineHeight(TypeSubtitleLine),
 				style.FontWeight(600),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
 			)
-			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(a.settings.ParagraphGap))).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(typography.ParagraphGap))).Children(func() {
 				for _, paragraph := range appearanceSampleProse {
-					ui.Text(paragraph).Style(
-						style.Font(a.readerFontFamily()),
-						style.FontSize(float32(a.settings.BodyFontSize)),
-						style.LineHeight(float32(a.settings.ReaderLineHeight)),
+					ui.Text(readerview.Indent(paragraph)).Style(
+						style.Font(typography.FontFamily),
+						style.FontSize(float32(typography.FontSize)),
+						style.LineHeight(float32(typography.LineHeight)),
 						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
 					)
 				}

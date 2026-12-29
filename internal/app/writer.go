@@ -318,7 +318,7 @@ func (a *App) manuscriptTextWidth(narrow bool) float32 {
 	if !narrow {
 		width = a.pageWidth() - 120
 	}
-	if limit := bodyMeasure(a.settings.BodyFontSize) * 46 / 36; width > limit {
+	if limit := bodyMeasure(a.bodyTypography().FontSize) * 46 / 36; width > limit {
 		width = limit
 	}
 	if width < 260 {
@@ -435,26 +435,24 @@ func chapterAtCursor(s *Session) (models.Chapter, bool) {
 // the reader: one size, one line height, and a block gap that follows the
 // paragraph setting, so a reply reads like the prose around it.
 func (a *App) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
+	typography := a.bodyTypography()
 	key := markdownThemeKey{
 		dark:         t.Dark,
 		themeName:    a.settings.ThemeName,
-		uiFont:       a.settings.UIFont,
-		bodySize:     a.settings.BodyFontSize,
-		lineHeight:   a.settings.ReaderLineHeight,
-		paragraphGap: a.settings.ParagraphGap,
+		readerFont:   typography.Font,
+		bodySize:     typography.FontSize,
+		lineHeight:   typography.LineHeight,
+		paragraphGap: typography.ParagraphGap,
 	}
 	if a.cachedMDTheme != nil && a.cachedMDKey == key {
 		return a.cachedMDTheme
 	}
 	p := deskPalette(t)
 	theme := markdown.DefaultTheme(t)
-	size := a.writerBodyFontSize()
-	line := a.writerProseLineHeight()
-	if line < 1.4 {
-		line = 1.5
-	}
-	gap := max(float32(a.settings.ParagraphGap), 0)
-	theme.Font = a.uiFontFamily()
+	size := float32(typography.FontSize)
+	line := float32(typography.LineHeight)
+	gap := float32(typography.ParagraphGap)
+	theme.Font = typography.FontFamily
 	theme.FontSize = size
 	theme.LineHeight = line
 	theme.BlockSpacing = gap / size

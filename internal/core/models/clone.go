@@ -65,6 +65,7 @@ func CloneAppSettings(src AppSettings) AppSettings {
 	return out
 }
 
+// CloneProject deep-copies the project fields that own pointers.
 func CloneProject(project Project) Project {
 	out := project
 	if project.CoverImagePayload != nil {
@@ -86,6 +87,7 @@ func CloneProject(project Project) Project {
 	return out
 }
 
+// CloneProjectPayload deep-copies the payload's slices, maps and nested world.
 func CloneProjectPayload(src ProjectPayload) ProjectPayload {
 	out := src
 	out.Chapters = slices.Clone(src.Chapters)
@@ -118,6 +120,7 @@ func clonePtr[T any](p *T) *T {
 	return new(*p)
 }
 
+// CloneChatMessages deep-copies message variants and reasoning slices.
 func CloneChatMessages(src []ChatMessage) []ChatMessage {
 	if src == nil {
 		return nil
@@ -130,6 +133,7 @@ func CloneChatMessages(src []ChatMessage) []ChatMessage {
 	return out
 }
 
+// CloneRequestSnapshots deep-copies request messages and tool calls.
 func CloneRequestSnapshots(src []RequestSnapshot) []RequestSnapshot {
 	if src == nil {
 		return nil
@@ -145,6 +149,7 @@ func CloneRequestSnapshots(src []RequestSnapshot) []RequestSnapshot {
 	return out
 }
 
+// CloneWorldBook deep-copies every mutable collection in the world book.
 func CloneWorldBook(src WorldBook) WorldBook {
 	out := src
 	out.SummarizedMessageIDs = slices.Clone(src.SummarizedMessageIDs)
@@ -180,6 +185,7 @@ func CloneWorldBook(src WorldBook) WorldBook {
 	return out
 }
 
+// CloneCharacterCards deep-copies character aliases, memories and snapshots.
 func CloneCharacterCards(src []CharacterCard) []CharacterCard {
 	if src == nil {
 		return nil
@@ -203,6 +209,7 @@ func CloneCharacterCards(src []CharacterCard) []CharacterCard {
 	return out
 }
 
+// CloneEventCards deep-copies each event's character references.
 func CloneEventCards(src []EventCard) []EventCard {
 	if src == nil {
 		return nil
@@ -214,6 +221,7 @@ func CloneEventCards(src []EventCard) []EventCard {
 	return out
 }
 
+// ClonePlotThreads deep-copies each thread's related character references.
 func ClonePlotThreads(src []PlotThread) []PlotThread {
 	if src == nil {
 		return nil
@@ -225,6 +233,7 @@ func ClonePlotThreads(src []PlotThread) []PlotThread {
 	return out
 }
 
+// CloneCorpusEntries deep-copies each entry's tag slice.
 func CloneCorpusEntries(src []CorpusEntry) []CorpusEntry {
 	if src == nil {
 		return nil
@@ -236,6 +245,7 @@ func CloneCorpusEntries(src []CorpusEntry) []CorpusEntry {
 	return out
 }
 
+// CloneWorldbookEntries deep-copies entry keys and optional activation fields.
 func CloneWorldbookEntries(src []WorldbookEntry) []WorldbookEntry {
 	if src == nil {
 		return nil
@@ -255,6 +265,7 @@ func CloneWorldbookEntries(src []WorldbookEntry) []WorldbookEntry {
 	return out
 }
 
+// CloneSummaryRevisions deep-copies each revision's source message keys.
 func CloneSummaryRevisions(src []SummaryRevision) []SummaryRevision {
 	if src == nil {
 		return nil

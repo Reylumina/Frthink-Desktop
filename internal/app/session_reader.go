@@ -518,7 +518,7 @@ func (s *Session) TranslatedParagraphs() []models.Paragraph {
 		s.translatedCacheVersion = s.translationCacheVersion
 		return nil
 	}
-	s.translatedCache = models.SplitParagraphs(strings.Join(parts, "\n\n"))
+	s.translatedCache = models.SplitParagraphs(strings.Join(parts, "\n"))
 	s.translatedCacheValid = true
 	s.translatedCacheVersion = s.translationCacheVersion
 	return s.translatedCache
@@ -531,7 +531,7 @@ func (s *Session) ReaderProgress(top int) float64 {
 		total = s.BodyWindow.TotalUTF16
 	} else if n := len(s.ReaderParagraphs); n > 0 {
 		last := s.ReaderParagraphs[n-1]
-		total = last.UTF16 + utf16Length(last.Text)
+		total = last.UTF16 + models.UTF16Length(last.Text)
 	}
 	if total <= 0 {
 		return 0

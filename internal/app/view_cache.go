@@ -62,7 +62,7 @@ type readerDarkThemeKey struct {
 type markdownThemeKey struct {
 	dark         bool
 	themeName    string
-	uiFont       models.ReaderFontChoice
+	readerFont   models.ReaderFontChoice
 	bodySize     float64
 	lineHeight   float64
 	paragraphGap float64

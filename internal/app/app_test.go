@@ -303,7 +303,9 @@ func TestStreamingHasOneSwitch(t *testing.T) {
 
 func TestBodyTypographyDefaults(t *testing.T) {
 	settings := models.NewSettings()
-	if settings.BodyFontSize != 15 || settings.ReaderLineHeight != 1.5 || settings.ParagraphGap != 12 {
+	if settings.BodyFontSize != models.DefaultBodyFontSize ||
+		settings.ReaderLineHeight != models.DefaultReaderLineHeight ||
+		settings.ParagraphGap != models.DefaultParagraphGap {
 		t.Fatalf("typography = %.0f / %.1f / %.0f", settings.BodyFontSize, settings.ReaderLineHeight, settings.ParagraphGap)
 	}
 }

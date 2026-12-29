@@ -91,10 +91,10 @@ func TestAppendingAReplyGoesToTheEnd(t *testing.T) {
 	message := models.NewChatMessage(models.RoleAssistant, "第二段。")
 
 	s.AppendToManuscript(a, message)
-	if got := s.Body.String(); got != "第一段。\n\n第二段。" {
+	if got := s.Body.String(); got != "第一段。\n第二段。" {
 		t.Fatalf("the manuscript became %q", got)
 	}
-	if s.Payload.LastBodyAppendUndo == nil || s.Payload.LastBodyAppendUndo.Text != "\n\n第二段。" {
+	if s.Payload.LastBodyAppendUndo == nil || s.Payload.LastBodyAppendUndo.Text != "\n第二段。" {
 		t.Fatalf("the receipt is %+v", s.Payload.LastBodyAppendUndo)
 	}
 

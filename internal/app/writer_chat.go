@@ -378,9 +378,10 @@ func (a *App) userMessageRow(s *Session, message *models.ChatMessage) ui.Element
 // mixed slightly toward Ink with no border, legible without accent tint cast.
 func (a *App) userMessageBubble(message *models.ChatMessage) {
 	c := ui.Current()
-	bodySize := a.writerBodyFontSize()
-	bodyLine := a.writerProseLineHeight()
-	gap := max(float32(Space1), float32(a.settings.ParagraphGap))
+	typography := a.bodyTypography()
+	bodySize := float32(typography.FontSize)
+	bodyLine := float32(typography.LineHeight)
+	gap := float32(typography.ParagraphGap)
 	ui.Column().Style(
 		style.MaxWidth(func() float32 { return a.chatBubbleWidth() }),
 		style.AlignSelf(style.End),
@@ -391,9 +392,9 @@ func (a *App) userMessageBubble(message *models.ChatMessage) {
 		style.Padding(Space2, Space3),
 	).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
-			for _, paragraph := range splitUserBubbleParagraphs(message.Content()) {
+			for _, paragraph := range splitProseParagraphs(message.Content()) {
 				ui.Text(paragraph).Style(
-					style.Font(a.uiFontFamily()),
+					style.Font(typography.FontFamily),
 					style.FontSize(bodySize),
 					style.LineHeight(bodyLine),
 					kit.TextInk(),

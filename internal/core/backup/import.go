@@ -20,6 +20,7 @@ import (
 func WriteImportedBook(st *store.Store, ownerID string, backup frarchive.Backup) error {
 	project := backup.Project
 	payload := backup.Payload
+	payload.NormalizeBodyText(0)
 	if text := payload.Manuscript; text != "" && store.ShouldPageBody(text) {
 		chapters := payload.Chapters
 		if len(chapters) == 0 {

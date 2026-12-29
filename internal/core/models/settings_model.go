@@ -181,13 +181,13 @@ type AppSettings struct {
 // bool would decode as off and silently stop scene pruning.
 func (s *AppSettings) UnmarshalJSON(data []byte) error {
 	type plain AppSettings
-	next := plain{AutoSceneContextPruning: true, ParagraphGap: 12}
+	next := plain{AutoSceneContextPruning: true, ParagraphGap: DefaultParagraphGap}
 	if err := json.Unmarshal(data, &next); err != nil {
 		return err
 	}
 	// ParagraphGap 0 is a valid choice, so an explicit zero must survive the
 	// decode while a settings file written before the field existed still
-	// starts at the old default.
+	// starts at DefaultParagraphGap.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err == nil {
 		if raw, ok := keys["paragraphGap"]; ok {
@@ -201,24 +201,28 @@ func (s *AppSettings) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// The writer, editor and reader share one line height so paragraphs keep their
-// rhythm across surfaces.
+// All prose surfaces share one line height so paragraphs keep their rhythm
+// across the reader, editor and conversation.
 const (
-	// MinReaderLineHeight is the tightest line spacing the reader offers.
+	// MinReaderLineHeight is the tightest prose line spacing.
 	MinReaderLineHeight = 1.2
-	// MaxReaderLineHeight is the loosest line spacing the reader offers.
+	// MaxReaderLineHeight is the loosest prose line spacing.
 	MaxReaderLineHeight = 2.0
-	// DefaultReaderLineHeight is the spacing a new setting starts with.
-	DefaultReaderLineHeight = 1.5
+	// DefaultReaderLineHeight is the default prose line spacing.
+	DefaultReaderLineHeight = 1.7
+	// DefaultParagraphGap is the space between body paragraphs in DIPs.
+	DefaultParagraphGap = 8
 )
 
 // Body text spans 12 to 20 points and defaults to 15. The slider and stored
 // setting share the range so older values cannot sit outside it.
 const (
-	// MinBodyFontSize is the smallest body size the reader and the editor offer.
+	// MinBodyFontSize is the smallest prose size.
 	MinBodyFontSize = 12.0
-	// MaxBodyFontSize is the largest body size the reader and editor offer.
+	// MaxBodyFontSize is the largest prose size.
 	MaxBodyFontSize = 20.0
+	// DefaultBodyFontSize is the default prose size.
+	DefaultBodyFontSize = 15.0
 )
 
 // MaxTrashRetentionDays caps the automatic trash purge at thirty days.
@@ -252,9 +256,9 @@ func NewSettings() AppSettings {
 		// Default to system appearance on the editorial desk.
 		Theme:                               ThemeSystem,
 		ThemeName:                           "editorial",
-		BodyFontSize:                        15,
+		BodyFontSize:                        DefaultBodyFontSize,
 		ReaderLineHeight:                    DefaultReaderLineHeight,
-		ParagraphGap:                        12,
+		ParagraphGap:                        DefaultParagraphGap,
 		InputBudgetTokens:                   131072,
 		ReservedOutputTokens:                32768,
 		HapticsEnabled:                      true,
@@ -350,7 +354,7 @@ func (s *AppSettings) normalizeDisplayDefaults() {
 		s.MotionFrameRate = cmp.Or(s.MotionFrameRate, MotionFPS120)
 	}
 	if s.BodyFontSize <= 0 {
-		s.BodyFontSize = 15
+		s.BodyFontSize = DefaultBodyFontSize
 	}
 	s.BodyFontSize = clamp(s.BodyFontSize, MinBodyFontSize, MaxBodyFontSize)
 	if s.ReaderLineHeight <= 0 {

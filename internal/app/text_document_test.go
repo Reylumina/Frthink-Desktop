@@ -24,19 +24,43 @@ func TestUTF16PrefixTracksRunesAndEdits(t *testing.T) {
 	}
 }
 
-func TestParagraphTextTracksLinesAndEdits(t *testing.T) {
-	d := newTextDocument("一\n\n二\n")
-	for index, want := range []string{"一", "", "二", ""} {
-		got, ok := d.paragraphText(index)
-		if !ok || got != want {
-			t.Fatalf("paragraphText(%d) = %q, %v; want %q", index, got, ok, want)
-		}
+func TestBodyDocumentParagraphBreakAndPaste(t *testing.T) {
+	d := newBodyDocument("第一段。\n第二段。")
+	if got := d.String(); got != "第一段。\n第二段。" {
+		t.Fatalf("initial body = %q", got)
 	}
-	if _, ok := d.paragraphText(4); ok {
-		t.Fatal("paragraphText past the end returned a paragraph")
+
+	end := d.Len()
+	d.SetSelection(end, end)
+	if !d.InsertParagraphBreak() {
+		t.Fatal("end-of-body paragraph break was not handled")
 	}
-	d.Load("单独")
-	if got, ok := d.paragraphText(0); !ok || got != "单独" {
-		t.Fatalf("paragraphText after Load = %q, %v", got, ok)
+	if got := d.String(); got != "第一段。\n第二段。\n" {
+		t.Fatalf("body after paragraph break = %q", got)
+	}
+	if !d.InsertParagraphBreak() {
+		t.Fatal("repeated paragraph break was not consumed")
+	}
+	if got := d.String(); got != "第一段。\n第二段。\n" {
+		t.Fatalf("repeated Enter created a blank paragraph: %q", got)
+	}
+
+	d.SetSelection(0, 0)
+	d.InsertParagraphBreak()
+	if got := d.String(); got != "第一段。\n第二段。\n" {
+		t.Fatalf("Enter at document start changed the body: %q", got)
+	}
+
+	d.Set("第一段第二段。")
+	d.SetSelection(3, 3)
+	d.InsertParagraphBreak()
+	if got := d.String(); got != "第一段\n第二段。" {
+		t.Fatalf("mid-paragraph Enter = %q", got)
+	}
+
+	d.Set("第一段。\n")
+	d.SetSelection(d.Len(), d.Len())
+	if got := d.normalizePasted("\n\n第二段。\r\n\r\n第三段。\n"); got != "第二段。\n第三段。\n" {
+		t.Fatalf("normalized paste = %q", got)
 	}
 }

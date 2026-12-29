@@ -129,19 +129,19 @@ func setupManuscriptPage(t *testing.T, text string) (*App, *ui.Tester, string) {
 
 func longTwoChapterManuscript() string {
 	var text strings.Builder
-	text.WriteString("第一章 雨\n\n")
+	text.WriteString("第一章 雨\n")
 	for i := range 32 {
-		fmt.Fprintf(&text, "第一段第 %02d 行，雨落在长街上。\n\n", i+1)
+		fmt.Fprintf(&text, "第一段第 %02d 行，雨落在长街上。\n", i+1)
 	}
-	text.WriteString("第二章 风\n\n")
+	text.WriteString("第二章 风\n")
 	for i := range 32 {
-		fmt.Fprintf(&text, "第二段第 %02d 行，风从港口吹来。\n\n", i+1)
+		fmt.Fprintf(&text, "第二段第 %02d 行，风从港口吹来。\n", i+1)
 	}
 	return text.String()
 }
 
 func TestManuscriptHeaderAndSaveStatus(t *testing.T) {
-	text := "第一章 雨\n\n雨落在走廊上。"
+	text := "第一章 雨\n雨落在走廊上。"
 	a, tt, id := setupManuscriptPage(t, text)
 	s := a.session
 
@@ -199,7 +199,7 @@ func TestManuscriptHeaderAndSaveStatus(t *testing.T) {
 }
 
 func TestManuscriptFindNavigationReplaceAndEsc(t *testing.T) {
-	text := "第一章 起点\n\n线索一，线索二，线索三。\n\n第二章 Alpha alpha ALPHA\n\n线索四。"
+	text := "第一章 起点\n线索一，线索二，线索三。\n第二章 Alpha alpha ALPHA\n线索四。"
 	a, tt, _ := setupManuscriptPage(t, text)
 	s := a.session
 	state := findStateFor(s)
@@ -360,7 +360,7 @@ func TestManuscriptEnterReadingAtCurrentChapter(t *testing.T) {
 		t.Fatalf("chapters = %+v", s.Payload.Chapters)
 	}
 	chapter := s.Payload.Chapters[1]
-	offset := utf8.RuneCountInString(text[:strings.Index(text, chapter.Title)])
+	offset := runeOffsetOf(t, text, chapter.Title)
 	s.Body.SetSelection(offset, offset)
 	tt.Frame()
 	tt.Frame()
@@ -434,7 +434,7 @@ func TestReaderEditOpensManuscriptAtCurrentChapter(t *testing.T) {
 	if got := a.router.Path(); got != routeManuscript(id) {
 		t.Fatalf("path = %q, want %q", got, routeManuscript(id))
 	}
-	want := utf8.RuneCountInString(text[:strings.Index(text, chapter.Title)])
+	want := runeOffsetOf(t, text, chapter.Title)
 	if anchor, caret := s.Body.Selection(); anchor != want || caret != want {
 		t.Fatalf("manuscript cursor = [%d:%d], want chapter start at rune %d", anchor, caret, want)
 	}
@@ -445,9 +445,18 @@ func TestReaderEditOpensManuscriptAtCurrentChapter(t *testing.T) {
 	}
 }
 
+func runeOffsetOf(t *testing.T, text, part string) int {
+	t.Helper()
+	before, _, ok := strings.Cut(text, part)
+	if !ok {
+		t.Fatalf("%q not found in %q", part, text)
+	}
+	return utf8.RuneCountInString(before)
+}
+
 func TestManuscriptBatchEditsUseNamedUndoSteps(t *testing.T) {
-	original := "\u3000\u3000第一章 雨\n\n  线索一。\n\t线索二。\n    线索三。"
-	trimmed := "第一章 雨\n\n线索一。\n线索二。\n线索三。"
+	original := "\u3000\u3000第一章 雨\n  线索一。\n\t线索二。\n    线索三。"
+	trimmed := "第一章 雨\n线索一。\n线索二。\n线索三。"
 	afterOne := strings.Replace(trimmed, "线索", "谜团", 1)
 	replaced := strings.ReplaceAll(trimmed, "线索", "谜团")
 

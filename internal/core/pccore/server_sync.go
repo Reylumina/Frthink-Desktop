@@ -292,6 +292,8 @@ func (s *Server) handleBodySyncOperations(w http.ResponseWriter, r *http.Request
 		return
 	}
 	payload.Manuscript = newBody
+	payload.NormalizeBodyText(0)
+	newBody = payload.Manuscript
 	payload.Chapters = models.ScanChapters(newBody)
 	proj.Revision = newVer
 	if s.store.HasBodyPages(projectID) {

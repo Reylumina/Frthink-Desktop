@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 )
 
+// CurrentProjectSchemaVersion is the project payload schema written by this build.
 const CurrentProjectSchemaVersion = 1
 
 // UntitledTitle is shown when a project has no title.

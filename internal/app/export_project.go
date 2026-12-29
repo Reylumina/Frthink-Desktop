@@ -71,6 +71,7 @@ func (a *App) exportProjectBody(project models.Project) {
 				a.Error("读取正文失败：" + err.Error())
 				return
 			}
+			text = models.NormalizeBody(text).Text
 			if strings.TrimSpace(text) == "" {
 				a.Error("这本作品暂无可导出的正文。")
 				return

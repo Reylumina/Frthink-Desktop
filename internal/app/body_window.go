@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui/richtext"
 
+	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
 
@@ -64,7 +65,7 @@ func joinManuscriptPrefix(st *store.Store, projectID string, window *BodyWindow,
 	if err != nil {
 		return "", err
 	}
-	if utf16Length(prefix) != window.StartUTF16 {
+	if models.UTF16Length(prefix) != window.StartUTF16 {
 		return "", fmt.Errorf("正文分页与窗口元信息不一致")
 	}
 	return prefix + tail, nil
@@ -206,7 +207,7 @@ func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targe
 			result.toast = "更早的正文页不存在"
 			return result
 		}
-		pageUnits := utf16Length(page)
+		pageUnits := models.UTF16Length(page)
 		if !window.pageLengthMatches(index, pageUnits) {
 			result.toast = "正文页字符数与元信息不一致"
 			return result

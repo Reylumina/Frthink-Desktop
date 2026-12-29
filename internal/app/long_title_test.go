@@ -23,8 +23,9 @@ func TestLongTitlesStayInsideTheirRow(t *testing.T) {
 	if !ok {
 		t.Fatalf("the title is not rendered: %q", tt.Texts())
 	}
-	// Two lines at 16 DIP with the 1.5 body line height is 48 DIP. The raw string
-	// would need about eight lines, so anything above 72 means the cap is gone.
+	// Two capped lines at 16 DIP with normal body leading are roughly 50 DIP. The
+	// raw string would need about eight lines, so anything above 72 means the cap
+	// is gone.
 	if rect.H > 72 {
 		t.Fatalf("a long title occupies %0.1f DIP of height", rect.H)
 	}

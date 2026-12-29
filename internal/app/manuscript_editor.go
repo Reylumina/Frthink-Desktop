@@ -27,17 +27,17 @@ type bodyEditorLook struct {
 }
 
 func (a *App) bodyEditorLook(c *ui.Context) bodyEditorLook {
-	return bodyEditorLookFor(a.readerTypography(), c.Theme())
+	return bodyEditorLookFor(a.bodyTypography(), c.Theme())
 }
 
 func bodyEditorLookFor(typography readerview.Typography, theme *ui.Theme) bodyEditorLook {
 	size := float32(typography.FontSize)
 	if size <= 0 {
-		size = TypeBodySize
+		size = models.DefaultBodyFontSize
 	}
 	line := float32(typography.LineHeight)
 	if line <= 0 {
-		line = TypeBodyLine
+		line = models.DefaultReaderLineHeight
 	}
 	gap := float32(typography.ParagraphGap)
 	if gap < 0 {
@@ -99,20 +99,23 @@ func (a *App) manuscriptEditor(s *Session) ui.Element {
 }
 
 func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Element {
+	theme := *a.bodyEditorTheme(look.theme)
+	if look.size > 0 && look.paragraphGap > 0 {
+		theme.ParagraphSpacing = look.paragraphGap / look.size
+	}
 	el := plaintext.Editor(plaintext.Options{
-		Document:    s.Body.doc,
-		Label:       "正文",
-		Placeholder: "从这里开始写正文…",
-		Font:        look.font,
-		FontSize:    look.size,
-		LineHeight:  look.lineHeight,
-		Theme:       a.bodyEditorTheme(look.theme),
-		Spans:       manuscriptSpans(look.size * 2),
-		Space: func(p int) float32 {
-			return s.manuscriptParagraphSpace(p, look.paragraphGap, look.size*look.lineHeight)
-		},
-		OnChange: func() { s.bodyEdited(a) },
-		OnKey:    func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
+		Document:        s.Body.doc,
+		Label:           "正文",
+		Placeholder:     "从这里开始写正文…",
+		Font:            look.font,
+		FontSize:        look.size,
+		LineHeight:      look.lineHeight,
+		Theme:           &theme,
+		Spans:           manuscriptSpans(look.size * 2),
+		NormalizePasted: s.Body.normalizePasted,
+		OnEnter:         s.Body.InsertParagraphBreak,
+		OnChange:        func() { s.bodyEdited(a) },
+		OnKey:           func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
 	})
 	lineHeight := look.size * look.lineHeight
 	if s.Payload.ContinuationAnchor != nil {
@@ -155,6 +158,9 @@ func (a *App) manuscriptKey(s *Session, ev ui.KeyEvent) bool {
 
 // manuscriptSpans gives chapter-title lines the heading scale and indents body
 // paragraphs' first line without storing rich formatting in the manuscript.
+// MyGo's Theme.FirstLineIndent skips the first paragraph and the paragraph
+// after a heading, while the reader indents every non-heading paragraph; spans
+// keep the two surfaces identical.
 func manuscriptSpans(indent float32) func(int, richtext.ParagraphStyle, []ui.Span) []ui.Span {
 	return func(_ int, _ richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
 		return styleManuscriptSpans(spans, indent)
@@ -202,41 +208,4 @@ func styleManuscriptSpans(spans []ui.Span, indent float32) []ui.Span {
 		out = append(out, ui.Span{Text: rest, Style: first.Style})
 	}
 	return append(out, spans[1:]...)
-}
-
-// manuscriptParagraphSpace mirrors the reader's row gap and chapter-heading
-// margins above paragraph p. Blank lines already take a full row, so their
-// height is credited against the wanted space rather than doubled.
-func (s *Session) manuscriptParagraphSpace(p int, gap, lineHeight float32) float32 {
-	if s == nil || s.Body == nil || p <= 0 {
-		return 0
-	}
-	current, ok := s.Body.paragraphText(p)
-	if !ok || strings.TrimSpace(current) == "" {
-		return 0
-	}
-	var previous string
-	blanks := 0
-	for index := p - 1; index >= 0; index-- {
-		candidate, ok := s.Body.paragraphText(index)
-		if !ok {
-			break
-		}
-		if strings.TrimSpace(candidate) != "" {
-			previous = candidate
-			break
-		}
-		blanks++
-	}
-	if previous == "" {
-		return 0
-	}
-	wanted := gap
-	if models.IsChapterHeading(current) {
-		wanted += Space8
-	}
-	if models.IsChapterHeading(previous) {
-		wanted += Space4
-	}
-	return max(wanted-float32(blanks)*lineHeight, 0)
 }

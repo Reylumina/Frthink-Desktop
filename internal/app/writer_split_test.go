@@ -28,7 +28,7 @@ func writerEditorBounds(t *testing.T, tt *ui.Tester) ui.Rect {
 
 func TestWriterSplitDragsLive(t *testing.T) {
 	a, tt := newBookTester(t, 1600, 900)
-	a.session.Body.Set("三阳交泰产群生，仙石胞含日月精。\n\n借卵化猴完大道，假他名姓配丹成。")
+	a.session.Body.Set("三阳交泰产群生，仙石胞含日月精。\n借卵化猴完大道，假他名姓配丹成。")
 	tt.Frame()
 	tt.Frame()
 
