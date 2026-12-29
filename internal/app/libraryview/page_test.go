@@ -14,6 +14,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/design"
+	"frthink/internal/textutil"
 )
 
 func assertReactiveClean(t *testing.T, tt *ui.Tester) {
@@ -134,7 +135,7 @@ func TestPreviewTruncatesSingleAndMultiLine(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := preview(tc.text, tc.limit); got != tc.want {
+			if got := textutil.Preview(tc.text, tc.limit); got != tc.want {
 				t.Fatalf("preview(%q, %d) = %q, want %q", tc.text, tc.limit, got, tc.want)
 			}
 		})

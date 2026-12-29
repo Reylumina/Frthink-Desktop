@@ -33,7 +33,7 @@ func TestReaderTextWidthFitsThePage(t *testing.T) {
 	}
 }
 
-func TestTranslationBatchUsesProvider(t *testing.T) {
+func TestTranslationBatch(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -78,7 +78,7 @@ func TestTranslationBatchUsesProvider(t *testing.T) {
 	}
 }
 
-func TestTranslationReplanKeepsHashes(t *testing.T) {
+func TestTranslationReplan(t *testing.T) {
 	a, _ := newBookTester(t, 1280, 820)
 	s := a.session
 	hashA := models.ContentHash("A")
@@ -101,7 +101,7 @@ func TestTranslationReplanKeepsHashes(t *testing.T) {
 	}
 }
 
-func TestMergeFullBackupSettings(t *testing.T) {
+func TestMergeBackupSettings(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.GlobalPreset = "本地预设"
 	a.settings.Theme = models.ThemeDark
@@ -146,7 +146,7 @@ func TestMergeFullBackupSettings(t *testing.T) {
 	}
 }
 
-func TestWorldRefreshWindowUsesInputBudget(t *testing.T) {
+func TestWorldRefreshWindow(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.InputBudgetTokens = 32768
 	a.settings.ReservedOutputTokens = 32768
@@ -167,7 +167,7 @@ func TestWorldRefreshWindowUsesInputBudget(t *testing.T) {
 	}
 }
 
-func TestWorldRefreshUsesProvider(t *testing.T) {
+func TestWorldRefreshProvider(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -217,7 +217,7 @@ func TestWorldRefreshUsesProvider(t *testing.T) {
 	}
 }
 
-func TestWorldRefreshCanBeCancelled(t *testing.T) {
+func TestWorldRefreshCancel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(2 * time.Second)
 	}))
@@ -254,7 +254,7 @@ func TestWorldRefreshCanBeCancelled(t *testing.T) {
 	}
 }
 
-func TestWorldRefreshParseAndMerge(t *testing.T) {
+func TestWorldRefreshMerge(t *testing.T) {
 	payload, err := parseWorldRefresh("```json\n{\"characters_list\":[{\"name\":\"某人\",\"aliases\":[\"阿昭\"]}],\"styleNotes\":\"短句。\"}\n```")
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func TestWorldRefreshParseAndMerge(t *testing.T) {
 	}
 }
 
-func TestWorldRefreshChunksResumeAndOverlap(t *testing.T) {
+func TestWorldRefreshChunks(t *testing.T) {
 	text := strings.Repeat("雨", 45000)
 	chunks := worldRefreshChunks(text, 0, 20000, 1200)
 	if len(chunks) != 3 {
@@ -306,7 +306,7 @@ func TestWorldRefreshChunksResumeAndOverlap(t *testing.T) {
 	}
 }
 
-func TestWorldPageBuilds(t *testing.T) {
+func TestWorldPage(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 	if a.session == nil {
 		t.Fatal("session was not created")
@@ -335,7 +335,7 @@ func TestWorldPageBuilds(t *testing.T) {
 	}
 }
 
-func TestArchiveImportAddsBook(t *testing.T) {
+func TestArchiveImport(t *testing.T) {
 	a := newTestApp(t)
 	project, err := a.store.CreateProject("原书")
 	if err != nil {
@@ -407,7 +407,7 @@ func TestArchiveImportAddsBook(t *testing.T) {
 	}
 }
 
-func TestTranslationPageBuilds(t *testing.T) {
+func TestTranslationPage(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 	a.session.Source.Set("第一句。第二句。这是一个足够长的句子，用来测试翻译分段列表。")
 	a.session.RebuildTranslationPlan()
@@ -429,7 +429,7 @@ func TestTranslationPageBuilds(t *testing.T) {
 	}
 }
 
-func TestReaderAndTranslationShareTabs(t *testing.T) {
+func TestReaderTranslationTabs(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 	a.session.Body.Set("序章\n正文。\n")
 	a.session.SaveNow(a)
@@ -444,7 +444,7 @@ func TestReaderAndTranslationShareTabs(t *testing.T) {
 	}
 }
 
-func TestReaderPageBuilds(t *testing.T) {
+func TestReaderPage(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 	a.session.Body.Set("序章\n正文。\n第一章 开始\n内容。\n")
 	a.session.SaveNow(a)
@@ -465,7 +465,7 @@ func TestReaderPageBuilds(t *testing.T) {
 	}
 }
 
-func TestReaderDisplayPopoverFontAndSwitch(t *testing.T) {
+func TestReaderDisplay(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 	a.session.Body.Set("序章\n正文。\n")
 	a.session.SaveNow(a)

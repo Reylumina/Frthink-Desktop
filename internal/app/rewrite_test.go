@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -135,5 +136,25 @@ func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
 	}
 	if got := tt.StaticEffects(); len(got) > 0 {
 		t.Fatalf("rewrite popover updates left static effects: %v", got)
+	}
+}
+
+func TestRewriteStaleVersion(t *testing.T) {
+	a := newTestApp(t)
+	a.NewProject("改写版本")
+	s := a.session
+	s.Body.Set("hello world")
+	s.Body.SetSelection(0, 5)
+
+	a.beginRewrite(s)
+	s.Body.ReplaceRange("", 0, 0, "hello ", false)
+	a.rewriteResult = "hi"
+	a.applyRewrite(s)
+
+	if got := s.Body.String(); got != "hello hello world" {
+		t.Fatalf("manuscript changed after stale version: %q", got)
+	}
+	if !strings.Contains(a.rewriteError, "选区已失效") {
+		t.Fatalf("rewriteError = %q, want stale-selection error", a.rewriteError)
 	}
 }

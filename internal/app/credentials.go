@@ -2,18 +2,20 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
 )
 
 func (a *App) credentialByID(id string) *models.APICredentialProfile {
-	for i := range a.settings.Credentials {
-		if a.settings.Credentials[i].ID == id {
-			return &a.settings.Credentials[i]
-		}
+	index := slices.IndexFunc(a.settings.Credentials, func(profile models.APICredentialProfile) bool {
+		return profile.ID == id
+	})
+	if index < 0 {
+		return nil
 	}
-	return nil
+	return &a.settings.Credentials[index]
 }
 
 // credentialsFor lists one provider's own profiles in creation order. A
@@ -34,7 +36,7 @@ func (a *App) credentialsFor(providerID string) []*models.APICredentialProfile {
 // import, so a provider never points at a credential that is not in the list.
 func (a *App) ensureCredentialProfiles() {
 	if a.reconcileCredentials() {
-		_ = a.saveSettingsNow()
+		_ = a.saveNow()
 	}
 }
 
@@ -175,17 +177,13 @@ func (a *App) pruneCredential(id string) {
 	if id == "" {
 		return
 	}
-	for _, provider := range a.settings.Providers {
-		if provider.CredentialID == id {
-			return
-		}
+	if slices.ContainsFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
+		return provider.CredentialID == id
+	}) {
+		return
 	}
-	filtered := a.settings.Credentials[:0]
-	for _, profile := range a.settings.Credentials {
-		if profile.ID != id {
-			filtered = append(filtered, profile)
-		}
-	}
-	a.settings.Credentials = filtered
+	a.settings.Credentials = slices.DeleteFunc(a.settings.Credentials, func(profile models.APICredentialProfile) bool {
+		return profile.ID == id
+	})
 	_ = a.SetAPIKey(credentialAccount(id), "")
 }

@@ -341,8 +341,7 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
-	a.applySettingsTab(settingsTabArchive)
-	a.router.Replace("/settings")
+	a.router.Replace(settingsRoute(settingsTabArchive))
 	settlePage(tt)
 
 	if !tt.HasText("同名书（1）") {
@@ -361,5 +360,26 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 	settlePage(tt)
 	if selected := a.archiveProjectSignal().Peek(); selected != otherID || selected == sessionID {
 		t.Fatalf("archiveProjectID = %q, want %q (first=%q)", selected, otherID, sessionID)
+	}
+}
+
+func TestLoopbackProvider(t *testing.T) {
+	a := newTestApp(t)
+	remote := models.NewProviderSetting(models.ProviderOpenAICompatible)
+	remote.BaseURL = "https://api.example.com/v1"
+	a.apiKeys[providerKeyAccount(&remote)] = ""
+	a.settings.Providers = []models.ProviderSetting{remote}
+	a.settings.ActiveProviderID = remote.ID
+	if got := a.chatProvider(); got != nil {
+		t.Fatalf("remote provider without key was accepted: %+v", got)
+	}
+
+	loopback := models.NewProviderSetting(models.ProviderOpenAICompatible)
+	loopback.BaseURL = "http://127.0.0.1:11434/v1"
+	a.apiKeys[providerKeyAccount(&loopback)] = ""
+	a.settings.Providers = []models.ProviderSetting{loopback}
+	a.settings.ActiveProviderID = loopback.ID
+	if got := a.chatProvider(); got == nil || got.ID != loopback.ID {
+		t.Fatalf("loopback provider without key was rejected: %+v", got)
 	}
 }

@@ -5,10 +5,10 @@ import "strings"
 // stripJSONFence removes the Markdown code fence models put around JSON.
 func stripJSONFence(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if !strings.HasPrefix(raw, "```") {
+	raw, ok := strings.CutPrefix(raw, "```")
+	if !ok {
 		return raw
 	}
-	raw = strings.TrimPrefix(raw, "```")
 	if newline := strings.IndexByte(raw, '\n'); newline >= 0 {
 		raw = raw[newline+1:]
 	} else {

@@ -31,37 +31,6 @@ func TestSwitchingBooksClearsViewCaches(t *testing.T) {
 	}
 }
 
-func TestWorldRefreshChunksMatchRuneRanges(t *testing.T) {
-	text := strings.Repeat("雨😀a\n", 800)
-	runes := []rune(text)
-	chunks := worldRefreshChunks(text, 0, 1500, 200)
-	for _, chunk := range chunks {
-		want := string(runes[chunk.start:chunk.end])
-		if got := chunk.textFrom(text); got != want {
-			t.Fatalf("chunk [%d,%d) = %q, want %q", chunk.start, chunk.end, got, want)
-		}
-	}
-	wantStarts, wantEnds := legacyRefreshChunkRanges(runes, 0, 1500, 200)
-	if len(chunks) != len(wantStarts) {
-		t.Fatalf("plan has %d chunks, legacy plan has %d", len(chunks), len(wantStarts))
-	}
-	for i, chunk := range chunks {
-		if chunk.start != wantStarts[i] || chunk.end != wantEnds[i] {
-			t.Fatalf("chunk %d = [%d,%d), want [%d,%d)", i, chunk.start, chunk.end, wantStarts[i], wantEnds[i])
-		}
-	}
-	resumed := worldRefreshChunks(text, 300, 1500, 200)
-	wantStarts, wantEnds = legacyRefreshChunkRanges(runes, 300, 1500, 200)
-	if len(resumed) != len(wantStarts) {
-		t.Fatalf("resumed plan has %d chunks, legacy plan has %d", len(resumed), len(wantStarts))
-	}
-	for i, chunk := range resumed {
-		if chunk.start != wantStarts[i] || chunk.end != wantEnds[i] {
-			t.Fatalf("resumed chunk %d = [%d,%d), want [%d,%d)", i, chunk.start, chunk.end, wantStarts[i], wantEnds[i])
-		}
-	}
-}
-
 func TestStreamingBuffersCoalesceAndRelease(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("流式缓冲")
@@ -100,41 +69,4 @@ func TestStreamingBuffersCoalesceAndRelease(t *testing.T) {
 	if s.streamContentBuf != nil || s.streamReasonBuf != nil {
 		t.Fatal("drop kept stream buffer capacity")
 	}
-}
-
-func legacyRefreshChunkRanges(runes []rune, start, size, overlap int) (starts, ends []int) {
-	if start < 0 {
-		start = 0
-	}
-	if size < 1000 {
-		size = 1000
-	}
-	if overlap < 0 {
-		overlap = 0
-	}
-	if overlap >= size/2 {
-		overlap = size / 4
-	}
-	for pos := start; pos < len(runes); {
-		end := min(pos+size, len(runes))
-		if end < len(runes) {
-			for cut := end; cut > pos+size*3/4; cut-- {
-				if runes[cut-1] == '\n' {
-					end = cut
-					break
-				}
-			}
-		}
-		starts = append(starts, pos)
-		ends = append(ends, end)
-		if end >= len(runes) {
-			break
-		}
-		next := end - overlap
-		if next <= pos {
-			next = end
-		}
-		pos = next
-	}
-	return starts, ends
 }

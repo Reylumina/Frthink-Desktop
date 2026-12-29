@@ -303,26 +303,24 @@ func (a *App) worldTabs(narrow bool) {
 		style.Align(style.Center),
 		style.Wrap(true),
 	).Children(func() {
-		for _, section := range worldSections {
+		ui.For(worldSections, func(section worldSection) string { return string(section) }, func(section worldSection) {
 			tab := underlineTabReactive(string(section), func() bool {
 				return sel.Is(section)
 			}, size, ControlHeight, Space1)
 			tab.OnClick(func() {
 				a.setWorldSection(section)
 			})
-		}
+		})
 	})
 }
 
-func clampIndex(index, length int) int {
-	if index < 0 || index >= length {
-		return 0
-	}
-	return index
-}
-
 func (a *App) clampSignalIndex(sig *ui.Signal[int], length int) {
-	if index := clampIndex(sig.Peek(), length); index != sig.Peek() {
+	current := sig.Peek()
+	index := current
+	if index < 0 || index >= length {
+		index = 0
+	}
+	if index != current {
 		writeSignal(a, sig, index)
 	}
 }

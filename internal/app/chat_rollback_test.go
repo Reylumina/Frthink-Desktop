@@ -58,8 +58,8 @@ func TestRollingBackWithoutAnEarlierInstruction(t *testing.T) {
 	}
 }
 
-// 删除当前版本 removes the variant on screen and keeps the others; the old code removed
-// the whole bubble, which lost the regenerations the author wanted to compare.
+// 删除当前版本 removes the variant on screen and keeps the others, so the
+// author can still compare the regenerations.
 func TestDeletingTheShownVariantKeepsTheOthers(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("多版本删除")

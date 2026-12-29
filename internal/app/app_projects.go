@@ -239,7 +239,7 @@ func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMet
 	window := &BodyWindow{
 		StartPage: startPage, StartUTF16: start, PrefixCharacterCount: prefix,
 		TotalUTF16: meta.UTF16Length, TotalCharacterCount: meta.CharacterCount,
-		PageStarts: append([]int(nil), meta.PageStarts...), PageSize: meta.PageSize,
+		PageStarts: slices.Clone(meta.PageStarts), PageSize: meta.PageSize,
 	}
 	return window, tail, ""
 }

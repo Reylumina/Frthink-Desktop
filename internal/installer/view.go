@@ -354,9 +354,9 @@ func phaseCounter(phase install.Phase) string {
 
 func phaseStepper(p design.Palette, current install.Phase) {
 	ui.Column().Style(s.Width(s.Fill)).Children(func() {
-		for i, phase := range installPhases {
-			phaseRow(p, phase, stepStateFor(phase, current), i == len(installPhases)-1)
-		}
+		ui.For(installPhases[:], func(phase install.Phase) install.Phase { return phase }, func(phase install.Phase) {
+			phaseRow(p, phase, stepStateFor(phase, current), phase == installPhases[len(installPhases)-1])
+		})
 	})
 }
 

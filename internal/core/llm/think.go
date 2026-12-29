@@ -85,8 +85,8 @@ func (s *ThinkSplitter) consumeThink(events []Event) ([]Event, bool) {
 		if len(s.buffer) < len(openThinkTag) && strings.HasPrefix(openThinkTag, s.buffer) {
 			return events, true
 		}
-		if strings.HasPrefix(s.buffer, openThinkTag) {
-			s.buffer = trimLeadingLineBreak(s.buffer[len(openThinkTag):])
+		if rest, ok := strings.CutPrefix(s.buffer, openThinkTag); ok {
+			s.buffer = trimLeadingLineBreak(rest)
 		}
 		s.checkDuplicateOpenTag = false
 		if s.buffer == "" {
@@ -128,13 +128,11 @@ func (s *ThinkSplitter) consumeProse(events []Event) ([]Event, bool) {
 }
 
 func trimLeadingLineBreak(text string) string {
-	if strings.HasPrefix(text, "\r\n") {
-		return text[2:]
+	if rest, ok := strings.CutPrefix(text, "\r\n"); ok {
+		return rest
 	}
-	if strings.HasPrefix(text, "\n") {
-		return text[1:]
-	}
-	return text
+	rest, _ := strings.CutPrefix(text, "\n")
+	return rest
 }
 
 // Finish flushes the remaining buffer.

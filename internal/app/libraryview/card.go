@@ -3,7 +3,6 @@ package libraryview
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,6 +10,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // Cover holds the artwork for one book card: a decoded image when the owner
@@ -110,7 +110,7 @@ func heroCard(p Props, project models.Project) {
 				kit.TextInk(),
 			)
 			if synopsis := strings.TrimSpace(project.Synopsis); synopsis != "" {
-				ui.Text(preview(synopsis, 90)).Style(
+				ui.Text(textutil.Preview(synopsis, 90)).Style(
 					style.FontSize(design.TypeSmallSize),
 					style.MaxLines(2),
 					kit.TextMuted(),
@@ -286,60 +286,5 @@ func bookSubtitle(project models.Project) string {
 	if project.BodyCharacterCount != nil {
 		count = *project.BodyCharacterCount
 	}
-	return fmt.Sprintf("%s 字 · %s", formatCount(count), project.UpdatedAt.Format("01-02 15:04"))
-}
-
-func formatCount(n int) string {
-	if n >= 10000 {
-		return fmt.Sprintf("%.1f 万", float64(n)/10000)
-	}
-	return fmt.Sprintf("%d", n)
-}
-
-func preview(text string, limit int) string {
-	limit = max(limit, 0)
-	if !strings.ContainsAny(text, "\r\n") {
-		clipped, truncated := clipRunes(text, limit)
-		if truncated {
-			return clipped + "…"
-		}
-		return clipped
-	}
-	var b strings.Builder
-	runes := 0
-	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			if runes >= limit {
-				b.WriteString("…")
-				return b.String()
-			}
-			b.WriteString("；")
-			runes++
-		}
-		clipped, truncated := clipRunes(part, limit-runes)
-		b.WriteString(clipped)
-		runes += utf8.RuneCountInString(clipped)
-		if truncated {
-			b.WriteString("…")
-			return b.String()
-		}
-	}
-	return b.String()
-}
-
-// clipRunes returns at most limit runes from the start of text and reports
-// whether text had more runes than fit.
-func clipRunes(text string, limit int) (string, bool) {
-	runes := 0
-	for offset := range text {
-		if runes == limit {
-			return text[:offset], true
-		}
-		runes++
-	}
-	return text, false
+	return fmt.Sprintf("%s 字 · %s", textutil.FormatCount(count), project.UpdatedAt.Format("01-02 15:04"))
 }

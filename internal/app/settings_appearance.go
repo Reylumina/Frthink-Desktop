@@ -1,12 +1,14 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/app/readerview"
 	"frthink/internal/core/models"
 	"frthink/internal/design"
+	"frthink/internal/textutil"
 )
 
 type appearanceState struct {
@@ -29,14 +31,14 @@ func (a *App) appearancePreview() {
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
 			)
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(typography.ParagraphGap))).Children(func() {
-				for _, paragraph := range appearanceSampleProse {
-					ui.Text(readerview.Indent(paragraph)).Style(
+				ui.For(appearanceSampleProse, func(paragraph string) string { return paragraph }, func(paragraph string) {
+					ui.Text(textutil.Indent(paragraph)).Style(
 						style.Font(typography.FontFamily),
 						style.FontSize(float32(typography.FontSize)),
 						style.LineHeight(float32(typography.LineHeight)),
 						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
 					)
-				}
+				})
 			})
 		})
 	})
@@ -56,7 +58,7 @@ func (a *App) shortcutsCard() {
 	c := ui.Current()
 	moduleCard(moduleHead{Title: "快捷键"}, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-			for _, row := range appShortcuts {
+			ui.For(appShortcuts, func(row appShortcut) string { return row.keys }, func(row appShortcut) {
 				ui.Row().Style(
 					style.Width(style.Fill),
 					style.MinHeight(ControlHeight),
@@ -71,14 +73,16 @@ func (a *App) shortcutsCard() {
 					)
 					kbdChip(row.keys)
 				})
-			}
+			})
 		})
 	})
 }
 
 // appShortcuts mirrors the bindings registered in App.View. A new shortcut
 // belongs here in the same change, or the card starts lying.
-var appShortcuts = []struct{ keys, action string }{
+type appShortcut struct{ keys, action string }
+
+var appShortcuts = []appShortcut{
 	{"Ctrl + B", "收起或展开侧边栏"},
 	{"Ctrl + Shift + F", "专注模式"},
 	{"Ctrl + K", "命令面板"},
@@ -167,21 +171,19 @@ func (a *App) fontChoiceRow(title string, target *models.ReaderFontChoice) {
 		ui.Text(title).Style(style.FontSize(TypeSmallSize), style.Grow(1), style.MinWidth(0))
 		ui.Column().Style(style.Width(200)).Children(func() {
 			selectField(&selected, labels, func(label string) string { return label }, 0, ControlHeightComfort, func() {
-				for _, ch := range choices {
-					if ch.Title() == selected {
-						if ch == *target {
-							return
-						}
-						*target = ch
-						a.scheduleSettingsSave()
-						if target == &a.settings.UIFont {
-							a.ApplyTheme()
-							a.invalidateSidebar()
-						}
-						a.Invalidate()
-						break
-					}
+				index := slices.IndexFunc(choices, func(ch models.ReaderFontChoice) bool {
+					return ch.Title() == selected
+				})
+				if index < 0 || choices[index] == *target {
+					return
 				}
+				*target = choices[index]
+				a.scheduleSettingsSave()
+				if target == &a.settings.UIFont {
+					a.ApplyTheme()
+					a.invalidateSidebar()
+				}
+				a.Invalidate()
 			})
 		})
 	})
@@ -190,7 +192,7 @@ func (a *App) fontChoiceRow(title string, target *models.ReaderFontChoice) {
 func (a *App) themeSwatchStrip() {
 	c := ui.Current()
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Wrap(true)).Children(func() {
-		for _, name := range design.ThemeNames() {
+		ui.For(design.ThemeNames(), func(name design.ThemeName) string { return string(name) }, func(name design.ThemeName) {
 			selected := func() bool { return a.themeFamily.Get() == name }
 			pillStyle := []style.Attr{
 				style.Height(ControlHeight),
@@ -266,6 +268,6 @@ func (a *App) themeSwatchStrip() {
 					a.selectThemeName(name)
 				}
 			})
-		}
+		})
 	})
 }

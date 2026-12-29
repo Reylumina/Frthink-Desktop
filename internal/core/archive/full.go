@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 
 	"frthink/internal/core/models"
@@ -360,13 +361,10 @@ func buildProjectBackup(item ExportProject, now int64) ProjectBackup {
 		for _, entry := range backup.UniverseEntries {
 			included[entry.ID] = true
 		}
-		filtered := make([]string, 0, len(backup.Snapshot.EnabledUniverseEntryIDs))
-		for _, id := range backup.Snapshot.EnabledUniverseEntryIDs {
-			if included[id] {
-				filtered = append(filtered, id)
-			}
-		}
-		backup.Snapshot.EnabledUniverseEntryIDs = filtered
+		backup.Snapshot.EnabledUniverseEntryIDs = slices.DeleteFunc(
+			slices.Clone(backup.Snapshot.EnabledUniverseEntryIDs),
+			func(id string) bool { return !included[id] },
+		)
 	}
 	if project.CoverImagePayload != nil {
 		backup.CoverImageBase64 = *project.CoverImagePayload

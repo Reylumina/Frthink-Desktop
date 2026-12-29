@@ -88,14 +88,10 @@ func (s *Session) applyTranslation(item models.PlannedTranslation, text, owner s
 		}
 	}
 	if found < 0 {
-		for i := range s.Translations {
-			segment := &s.Translations[i]
-			if segment.Owner == owner && segment.Project == s.Project.ID &&
-				segment.Target == target && segment.SourceHash == item.Hash {
-				found = i
-				break
-			}
-		}
+		found = slices.IndexFunc(s.Translations, func(segment models.TranslationSegment) bool {
+			return segment.Owner == owner && segment.Project == s.Project.ID &&
+				segment.Target == target && segment.SourceHash == item.Hash
+		})
 	}
 	if s.translationIndex == nil {
 		s.translationIndex = make(map[string]int, len(s.Translations)+1)
@@ -327,7 +323,7 @@ func (s *Session) translationClient(a *App) (llm.Client, llm.Request, bool) {
 // reason it returns explains an empty result at the point it becomes empty, since
 // "nothing selected" and "everything cached" call for different advice.
 func (s *Session) translationTargets(indexes []int, force bool) ([]models.PlannedTranslation, string) {
-	plan := append([]models.PlannedTranslation(nil), s.TranslationPlan...)
+	plan := slices.Clone(s.TranslationPlan)
 	targets := make([]models.PlannedTranslation, 0, len(indexes))
 	for _, index := range indexes {
 		if index >= 0 && index < len(plan) {

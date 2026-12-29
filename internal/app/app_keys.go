@@ -126,8 +126,8 @@ func (a *App) autosaveAPIKey(provider *models.ProviderSetting) {
 
 // SaveSettings persists the settings document and the API key draft.
 func (a *App) SaveSettings() {
-	a.settings.Normalize()
-	if err := a.saveSettingsNow(); err != nil {
+	a.replace(a.snapshot())
+	if err := a.saveNow(); err != nil {
 		a.settingsStatus = "保存失败：" + err.Error()
 		a.Invalidate()
 		return
@@ -156,7 +156,7 @@ func (a *App) selectedProvider() *models.ProviderSetting {
 }
 
 func (a *App) refreshTokenUsage() {
-	_ = a.saveSettingsNow()
+	_ = a.saveNow()
 }
 
 // DefaultSkills is the P01 base skill used when a settings file has none.

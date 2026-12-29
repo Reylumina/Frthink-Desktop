@@ -5,7 +5,6 @@ package app
 
 import (
 	"context"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,6 +54,8 @@ type App struct {
 	projectOpenState
 	promptReviewState
 	skillsState
+	*settingsService
+	saver *settingsSaver
 
 	store  *store.Store
 	window *mygo.Window
@@ -79,8 +80,6 @@ type App struct {
 	readerLeftAt     time.Time
 	readerCacheTimer *time.Timer
 
-	settings models.AppSettings
-
 	session *Session
 	md      markdown.Options
 	icon    ui.ImageSource
@@ -92,12 +91,9 @@ type App struct {
 	// offUI counts background callbacks running inline for a headless test.
 	// Signal writes from them are posted to the next UI frame instead of
 	// touching the reactive graph on the worker goroutine.
-	offUI          atomic.Int32
-	lifeCtx        context.Context
-	lifeCancel     context.CancelFunc
-	settingsTimer  *time.Timer
-	settingsWriter coalescedWriter[[]byte]
-	settingsMu     sync.Mutex
+	offUI      atomic.Int32
+	lifeCtx    context.Context
+	lifeCancel context.CancelFunc
 
 	// overflowMenuKey names the one three-dot popover that is open, shared by
 	// every moreMenuButton so two menus never show at once.
@@ -158,9 +154,6 @@ func New(st *store.Store) *App {
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
 	// pendingMove explicitly and keep their chosen policy.
 	router.BeforeNavigate = func(ev ui.NavigationEvent) bool {
-		if tab := settingsTabForPath(ev.To, a.settingsTabSignal().Peek()); tab != a.settingsTabSignal().Peek() {
-			a.applySettingsTab(tab)
-		}
 		if a.pendingMoveExplicit {
 			return true
 		}
@@ -181,7 +174,8 @@ func New(st *store.Store) *App {
 		a.lastError = err.Error()
 		settings = models.NewSettings()
 	}
-	a.settings = settings
+	a.settingsService = newSettings(settings)
+	a.saver = newSaver(st, a.Update, a.reportSaveError)
 	a.applyDefaultTheme()
 	a.syncThemeSignals()
 	a.ensureCredentialProfiles()
@@ -297,7 +291,7 @@ func (a *App) Invalidate() {
 }
 
 func (a *App) bumpRev() {
-	a.syncSelectionState(ui.Untrack(a.router.Path))
+	a.syncSelectionState()
 	rev := a.rev
 	if rev == nil {
 		return
@@ -306,13 +300,12 @@ func (a *App) bumpRev() {
 }
 
 func (a *App) watchReactiveState() {
-	ui.Watch(a.router.Path, func(path, _ string) {
-		a.syncSelectionState(path)
+	ui.Watch(a.router.Path, func(_, _ string) {
+		a.syncSelectionState()
 	})
 }
 
-func (a *App) syncSelectionState(path string) {
-	a.applySettingsTab(settingsTabForPath(path, a.settingsTabSignal().Peek()))
+func (a *App) syncSelectionState() {
 	if !validWorldSection(a.worldSectionSignal().Peek()) {
 		a.setWorldSection(worldSections[0])
 	}
@@ -562,7 +555,7 @@ func (a *App) SaveSession() {
 // before the process ends, since the debounce cannot promise that on its own.
 func (a *App) SaveAll() {
 	a.SaveSession()
-	a.flushSettingsSave()
+	a.flush()
 }
 
 // showWriterPage routes to the open book's writer, which is what Cmd+1 does. A book
@@ -584,10 +577,10 @@ func (a *App) showReaderPage() {
 	a.switchPage(routeRead(a.session.Project.ID))
 }
 
-// ShowSettings routes to the settings page and loads the selected key once.
+// ShowSettings routes to provider configuration and loads the selected key once.
 func (a *App) ShowSettings() {
 	a.ensureAPIKeyDraft()
-	a.switchPage("/settings")
+	a.switchPage(settingsRoute(settingsTabProviders))
 }
 
 // Close stops background work and saves before the window goes.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -68,14 +69,16 @@ func (a *App) settingsArchiveBody() {
 // trashRetentionChoices are the retention windows the trash offers. Zero means
 // the trash keeps everything until the author empties it, which is what an
 // archive written before this setting existed keeps doing.
-var trashRetentionChoices = []struct {
+type trashRetentionChoice struct {
 	label string
 	days  int
-}{
-	{"不自动清理", 0},
-	{"保留 7 天", 7},
-	{"保留 14 天", 14},
-	{"保留 30 天", 30},
+}
+
+var trashRetentionChoices = []trashRetentionChoice{
+	{label: "不自动清理", days: 0},
+	{label: "保留 7 天", days: 7},
+	{label: "保留 14 天", days: 14},
+	{label: "保留 30 天", days: 30},
 }
 
 // trashRetentionRow is the one control of the trash card: how long a deleted
@@ -105,14 +108,12 @@ func (a *App) trashRetentionRow() {
 		})
 		ui.Column().Style(style.Width(140)).Children(func() {
 			settingSelect(&choice, labels, func() {
-				for _, option := range trashRetentionChoices {
-					if option.label == choice {
-						if option.days != a.settings.TrashRetentionDays {
-							a.settings.TrashRetentionDays = option.days
-							a.scheduleSettingsSave()
-						}
-						return
-					}
+				index := slices.IndexFunc(trashRetentionChoices, func(option trashRetentionChoice) bool {
+					return option.label == choice
+				})
+				if index >= 0 && trashRetentionChoices[index].days != a.settings.TrashRetentionDays {
+					a.settings.TrashRetentionDays = trashRetentionChoices[index].days
+					a.scheduleSettingsSave()
 				}
 			})
 		})

@@ -12,8 +12,8 @@ import (
 func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.CorpusLibraries = []models.CorpusLibrary{}
-	a.settings.ChatShortcuts = nil
-	a.settings.SkillProfiles = nil
+	a.chatShortcuts.Set(nil)
+	a.skillProfiles.Set(nil)
 	a.settings.Agents = models.DefaultAgentProfiles()
 	a.router.Replace("/materials/corpus")
 
@@ -34,7 +34,7 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	assertReactiveClean(t, tt)
 
 	pageRev := func() uint64 {
-		a.stopSettingsTimer()
+		a.stopSave()
 		return a.rev.Peek()
 	}
 	rev := pageRev()
@@ -183,10 +183,10 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("add chat shortcut: %v", err)
 	}
 	tt.Frame()
-	if len(a.settings.ChatShortcuts) != 1 {
-		t.Fatalf("chat shortcuts after add = %d, want 1", len(a.settings.ChatShortcuts))
+	if len(a.chatShortcuts.Peek()) != 1 {
+		t.Fatalf("chat shortcuts after add = %d, want 1", len(a.chatShortcuts.Peek()))
 	}
-	shortcut := a.settings.ChatShortcuts[0]
+	shortcut := a.chatShortcuts.Peek()[0]
 	if shortcut.Name != "冲突升级" || shortcut.Text != "让冲突立刻升级" || !shortcut.Enabled {
 		t.Fatalf("added chat shortcut = %+v", shortcut)
 	}
@@ -203,8 +203,8 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("delete chat shortcut: %v", err)
 	}
 	tt.Frame()
-	if len(a.settings.ChatShortcuts) != 0 {
-		t.Fatalf("chat shortcuts after delete = %d, want 0", len(a.settings.ChatShortcuts))
+	if len(a.chatShortcuts.Peek()) != 0 {
+		t.Fatalf("chat shortcuts after delete = %d, want 0", len(a.chatShortcuts.Peek()))
 	}
 	if tt.HasText("冲突升级") || tt.HasText("让冲突立刻升级") {
 		t.Fatalf("deleted chat shortcut stayed rendered: %q", tt.Texts())

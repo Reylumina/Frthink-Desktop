@@ -3,7 +3,6 @@ package universeview
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,6 +10,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 var kinds = []models.UniverseEntryKind{
@@ -82,14 +82,13 @@ func list(p Props, entries []models.UniverseEntry, selection *ui.Signal[string])
 		sharedSources(p)
 		return
 	}
+	byKind := make(map[models.UniverseEntryKind][]models.UniverseEntry, len(kinds))
+	for _, entry := range entries {
+		byKind[entry.Kind] = append(byKind[entry.Kind], entry)
+	}
 	for _, kind := range kinds {
-		count := 0
-		for _, entry := range entries {
-			if entry.Kind == kind {
-				count++
-			}
-		}
-		if count == 0 {
+		visible := byKind[kind]
+		if len(visible) == 0 {
 			continue
 		}
 		ui.Column().Style(
@@ -104,7 +103,7 @@ func list(p Props, entries []models.UniverseEntry, selection *ui.Signal[string])
 					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 				)
 				ui.Spacer().Style(style.Grow(1))
-				ui.Textf("%d", count).Style(
+				ui.Textf("%d", len(visible)).Style(
 					style.FontSize(design.TypeCaptionSize),
 					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 					style.FontFeatures("tnum"),
@@ -113,11 +112,9 @@ func list(p Props, entries []models.UniverseEntry, selection *ui.Signal[string])
 			kit.HairlineRule()
 		})
 		ui.Column().Style(style.Gap(1)).Children(func() {
-			for i := range entries {
-				if entries[i].Kind == kind {
-					entryRow(p, entries[i], selector)
-				}
-			}
+			ui.For(visible, func(entry models.UniverseEntry) string { return entry.ID }, func(entry models.UniverseEntry) {
+				entryRow(p, entry, selector)
+			})
 		})
 	}
 	sharedSources(p)
@@ -160,9 +157,9 @@ func sharedSourceRows(p Props) {
 		kit.HairlineRule()
 	})
 	ui.Column().Style(style.Gap(1)).Children(func() {
-		for _, source := range sources {
+		ui.For(sources, func(source SharedSource) string { return source.ID }, func(source SharedSource) {
 			sharedSourceRow(p, source)
-		}
+		})
 	})
 }
 
@@ -202,7 +199,7 @@ func entryRow(p Props, entry models.UniverseEntry, selector *ui.Selector[string]
 	if !enabled {
 		detail, warning = "已停用", true
 	} else {
-		detail = preview(entry.Body, 70)
+		detail = textutil.Preview(entry.Body, 70)
 	}
 	row := listRow(rowSpec{
 		Label:   title,
@@ -297,52 +294,4 @@ func listRow(entry rowSpec) ui.Element {
 		}
 	})
 	return button
-}
-
-func preview(text string, limit int) string {
-	limit = max(limit, 0)
-	if !strings.ContainsAny(text, "\r\n") {
-		clipped, truncated := clipRunes(text, limit)
-		if truncated {
-			return clipped + "…"
-		}
-		return clipped
-	}
-	var b strings.Builder
-	runes := 0
-	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			if runes >= limit {
-				b.WriteString("…")
-				return b.String()
-			}
-			b.WriteString("；")
-			runes++
-		}
-		clipped, truncated := clipRunes(part, limit-runes)
-		b.WriteString(clipped)
-		runes += utf8.RuneCountInString(clipped)
-		if truncated {
-			b.WriteString("…")
-			return b.String()
-		}
-	}
-	return b.String()
-}
-
-// clipRunes returns at most limit runes from the start of text and reports
-// whether text had more runes than fit.
-func clipRunes(text string, limit int) (string, bool) {
-	runes := 0
-	for offset := range text {
-		if runes == limit {
-			return text[:offset], true
-		}
-		runes++
-	}
-	return text, false
 }

@@ -189,6 +189,24 @@ func TestCommandPaletteOpensAndNavigates(t *testing.T) {
 	}
 }
 
+func TestWriterProviderSetupOpensProviderSettings(t *testing.T) {
+	a, tt := newBookTester(t, 1280, 820)
+	a.router.Replace(settingsRoute(settingsTabAppearance))
+	a.showWriterPage()
+	tt.Frame()
+	if err := tt.Click("模型与思考"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("打开设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.router.Path() != "/settings" || a.currentSettingsTab() != settingsTabProviders || !tt.HasText("服务地址") {
+		t.Fatalf("settings destination = %q / tab %d / texts %q", a.router.Path(), a.currentSettingsTab(), tt.Texts())
+	}
+}
+
 func TestLibraryCardContextMenu(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
@@ -288,7 +306,7 @@ func TestToastStackingAndDismiss(t *testing.T) {
 	tt.Frame()
 
 	closeButtons := func() int {
-		return len(accessWithRoleAndName(tt, ui.RoleButton, "关闭提示"))
+		return len(byRole(tt, ui.RoleButton, "关闭提示"))
 	}
 	if got := closeButtons(); got != toastStackLimit {
 		t.Fatalf("visible toasts = %d, want %d", got, toastStackLimit)

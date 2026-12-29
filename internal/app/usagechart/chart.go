@@ -12,6 +12,7 @@ import (
 
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 const (
@@ -149,7 +150,7 @@ func TurnAxisCount(count int) string {
 	case count <= 0:
 		return "0"
 	case count >= 10000:
-		return formatCount(count)
+		return textutil.FormatCount(count)
 	case count >= 1000:
 		if count%1000 == 0 {
 			return fmt.Sprintf("%dk", count/1000)
@@ -333,7 +334,7 @@ func cacheLegendRow(color func() style.Color, label string, count, total int) {
 			style.MaxLines(1),
 		)
 		ui.Column().Style(style.Gap(1), style.Align(style.End)).Children(func() {
-			ui.Text(formatCount(count)).Style(
+			ui.Text(textutil.FormatCount(count)).Style(
 				style.FontSize(design.TypeSmallSize),
 				style.FontWeight(600),
 				kit.TextInk(),
@@ -412,13 +413,13 @@ func TurnUsageChart(bars []TurnBar, total int) {
 				style.Align(style.Center),
 				style.Justify(style.SpaceBetween),
 			).Children(func() {
-				for _, tick := range TurnAxisTicks(len(bars)) {
+				ui.For(TurnAxisTicks(len(bars)), func(tick string) string { return tick }, func(tick string) {
 					ui.Text(tick).Style(
 						style.FontSize(design.TypeMicroSize),
 						kit.TextTertiary(),
 						style.FontFeatures("tnum"),
 					)
-				}
+				})
 			})
 		})
 	})
@@ -438,7 +439,7 @@ func turnChartHeader(bars []TurnBar, hovered *ui.Signal[int]) {
 			if index >= 0 && index < len(bars) {
 				bar := bars[index]
 				return fmt.Sprintf("第 %d 轮 · 正文 %s · 思考 %s",
-					index+1, formatCount(bar.Body), formatCount(bar.Reasoning))
+					index+1, textutil.FormatCount(bar.Body), textutil.FormatCount(bar.Reasoning))
 			}
 			return "本对话各轮输出（估算）"
 		}).Style(
@@ -489,7 +490,7 @@ func tokenLegend(color func() style.Color, label string, value, total int) {
 				kit.TextMuted(),
 				style.MaxLines(1),
 			)
-			ui.Text(formatCount(value)).Style(
+			ui.Text(textutil.FormatCount(value)).Style(
 				style.FontSize(design.TypeUISize),
 				style.FontWeight(600),
 				kit.TextInk(),
@@ -528,7 +529,7 @@ func ContextMeter(used, budget int) {
 				style.Grow(1),
 				style.MaxLines(1),
 			)
-			ui.Textf("%s / %s", formatCount(used), formatCount(budget)).Style(
+			ui.Textf("%s / %s", textutil.FormatCount(used), textutil.FormatCount(budget)).Style(
 				style.FontSize(design.TypeCaptionSize),
 				kit.TextMuted(),
 				style.FontFeatures("tnum"),
@@ -570,13 +571,4 @@ func LegendDot(color func() style.Color, size float32) ui.Element {
 		style.Background(color),
 		style.NoShrink(true),
 	)
-}
-
-// formatCount abbreviates large token totals with the product's 万 unit so
-// axis and legend labels stay one line.
-func formatCount(n int) string {
-	if n >= 10000 {
-		return fmt.Sprintf("%.1f 万", float64(n)/10000)
-	}
-	return fmt.Sprintf("%d", n)
 }

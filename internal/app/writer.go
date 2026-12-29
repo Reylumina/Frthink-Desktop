@@ -2,7 +2,9 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -10,6 +12,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // chatMeasure caps the reading width of the conversation and composer. The
@@ -199,7 +202,7 @@ func (a *App) writerMetaLine(s *Session, narrow bool) string {
 	if chapter, ok := chapterAtCursor(s); ok {
 		meta = append(meta, chapter.Title)
 	}
-	meta = append(meta, fmt.Sprintf("%s 字", formatCount(s.WordCount)))
+	meta = append(meta, fmt.Sprintf("%s 字", textutil.FormatCount(s.WordCount)))
 	if !narrow {
 		meta = append(meta, saveLabel(s))
 	}
@@ -378,11 +381,7 @@ func (s *Session) chapterRuneOffsetsFor(text string) []int {
 		if next == len(chapters) {
 			break
 		}
-		if r > 0xFFFF {
-			utf16Pos += 2
-		} else {
-			utf16Pos++
-		}
+		utf16Pos += utf16.RuneLen(r)
 		runePos++
 	}
 	for ; next < len(chapters); next++ {
@@ -406,12 +405,9 @@ func (s *Session) chapterCacheMatches() bool {
 		pos.chapterBase != s.manuscriptOffset() || len(pos.chapterLocations) != len(chapters) {
 		return false
 	}
-	for i := range chapters {
-		if pos.chapterLocations[i] != chapters[i].Location {
-			return false
-		}
-	}
-	return true
+	return slices.EqualFunc(pos.chapterLocations, chapters, func(location int, chapter models.Chapter) bool {
+		return location == chapter.Location
+	})
 }
 
 // chapterRuneOffsets returns the cached offsets while the document version and

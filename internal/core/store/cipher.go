@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -47,15 +48,7 @@ func NewCipher(key []byte) (*Cipher, error) {
 
 // IsEncrypted reports whether data starts with the magic header.
 func IsEncrypted(data []byte) bool {
-	if len(data) < len(cipherMagic) {
-		return false
-	}
-	for i := range cipherMagic {
-		if data[i] != cipherMagic[i] {
-			return false
-		}
-	}
-	return true
+	return bytes.HasPrefix(data, cipherMagic)
 }
 
 // Seal returns magic + nonce + ciphertext + tag.
@@ -63,13 +56,6 @@ func (c *Cipher) Seal(plain []byte) ([]byte, error) {
 	total := len(cipherMagic) + c.aead.NonceSize() + len(plain) + c.aead.Overhead()
 	out := make([]byte, 0, total)
 	return c.sealInto(&out, plain)
-}
-
-// SealInPlace encrypts and returns magic + nonce + ciphertext + tag while
-// reserving the header and nonce prefix before sealing, so plaintext never has
-// to be shifted right and copied inside the output buffer.
-func (c *Cipher) SealInPlace(plain []byte) ([]byte, error) {
-	return c.Seal(plain)
 }
 
 func (c *Cipher) sealInto(buffer *[]byte, plain []byte) ([]byte, error) {

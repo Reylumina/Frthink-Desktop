@@ -50,8 +50,8 @@ func (s *Session) WithdrawFrom(messageID string) ([]models.ChatMessage, int) {
 	if index < 0 {
 		return nil, 0
 	}
-	removed := append([]models.ChatMessage(nil), s.Payload.Messages[index:]...)
-	s.Payload.Messages = append([]models.ChatMessage(nil), s.Payload.Messages[:index]...)
+	removed := slices.Clone(s.Payload.Messages[index:])
+	s.Payload.Messages = slices.Clone(s.Payload.Messages[:index])
 	return removed, index
 }
 

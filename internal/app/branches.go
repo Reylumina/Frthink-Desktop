@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+
 	"frthink/internal/app/branchesview"
 	"frthink/internal/core/models"
 )
@@ -11,11 +13,10 @@ import (
 func (a *App) branchesPage(id string) {
 	var project models.Project
 	found := false
-	for _, candidate := range a.projects {
-		if candidate.ID == id {
-			project, found = candidate, true
-			break
-		}
+	if index := slices.IndexFunc(a.projects, func(candidate models.Project) bool {
+		return candidate.ID == id
+	}); index >= 0 {
+		project, found = a.projects[index], true
 	}
 	props := branchesview.Props{
 		Found:   found,

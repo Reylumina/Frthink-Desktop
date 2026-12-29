@@ -126,14 +126,9 @@ func (p OpenAICompatiblePreset) SupportsWireProtocol(proto OpenAIWireProtocol) b
 
 // OpenAICompatiblePresetsFor lists the presets that support proto, in settings order.
 func OpenAICompatiblePresetsFor(proto OpenAIWireProtocol) []OpenAICompatiblePreset {
-	all := AllOpenAICompatiblePresets()
-	out := make([]OpenAICompatiblePreset, 0, len(all))
-	for _, p := range all {
-		if p.SupportsWireProtocol(proto) {
-			out = append(out, p)
-		}
-	}
-	return out
+	return slices.DeleteFunc(AllOpenAICompatiblePresets(), func(p OpenAICompatiblePreset) bool {
+		return !p.SupportsWireProtocol(proto)
+	})
 }
 
 // Title is the preset's display name.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"frthink/internal/core/store"
 )
@@ -54,10 +55,7 @@ func (sc *lineSpanScanner) feed(pageIndex int, page string) {
 	sc.pageStarts[pageIndex] = sc.pageStart
 	offset := sc.pageStart
 	for _, r := range page {
-		width := 1
-		if r > 0xFFFF {
-			width = 2
-		}
+		width := utf16.RuneLen(r)
 		if r == '\n' {
 			sc.finishLine()
 			offset += width

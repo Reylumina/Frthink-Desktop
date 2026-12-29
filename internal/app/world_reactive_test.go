@@ -2,12 +2,14 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/prompts"
 )
 
 func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
@@ -167,4 +169,214 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 		t.Fatalf("renamed character row did not update: %v", got)
 	}
 	assertSamePage("typing a character name")
+}
+
+func TestWorldEventsAndEntries(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	a.setWorldSection("事件卡")
+	a.router.Replace("/world/" + a.session.Project.ID)
+	settlePage(tt)
+
+	if !tt.HasText("尚未选择事件卡") {
+		t.Fatalf("expected empty event state, got %q", tt.Texts())
+	}
+	focusCreate(t, tt, "新建事件")
+	tt.Type("码头交火")
+	tt.Frame()
+	if err := tt.Click("新建事件"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if len(a.session.Payload.World.Events) != 1 {
+		t.Fatalf("events count = %d, want 1", len(a.session.Payload.World.Events))
+	}
+	if got := a.session.Payload.World.Events[0].Title; got != "码头交火" {
+		t.Fatalf("event title = %q, want %q", got, "码头交火")
+	}
+	if !tt.HasText("码头交火") || !tt.HasText("前因后果") {
+		t.Fatalf("event detail missing after create: %q", tt.Texts())
+	}
+
+	if err := tt.Click("世界书"); err != nil {
+		t.Fatal(err)
+	}
+	settlePage(tt)
+
+	if !tt.HasText("尚未选择世界书条目") {
+		t.Fatalf("expected empty worldbook state, got %q", tt.Texts())
+	}
+	focusCreate(t, tt, "新建条目")
+	tt.Type("潮汐规律")
+	tt.Frame()
+	if err := tt.Click("新建条目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if len(a.session.Payload.World.WorldbookEntries) != 1 {
+		t.Fatalf("worldbook entries count = %d, want 1", len(a.session.Payload.World.WorldbookEntries))
+	}
+	entry := &a.session.Payload.World.WorldbookEntries[0]
+	if entry.Title != "潮汐规律" {
+		t.Fatalf("entry title = %q, want %q", entry.Title, "潮汐规律")
+	}
+	if got := entry.ResolvedActivationMode(); got != models.WorldbookConstant {
+		t.Fatalf("default activation mode = %q, want %q", got, models.WorldbookConstant)
+	}
+	if !tt.HasText("常量") {
+		t.Fatalf("expected 常量 mode label, got %q", tt.Texts())
+	}
+
+	if err := tt.Click("常量"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("关键词"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if got := entry.ResolvedActivationMode(); got != models.WorldbookKeyword {
+		t.Fatalf("switched activation mode = %q, want %q", got, models.WorldbookKeyword)
+	}
+	if !tt.HasText("关键词（逗号分隔）") {
+		t.Fatalf("expected keyword input after switching to 关键词: %q", tt.Texts())
+	}
+
+	if err := tt.Click("关键词"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("常量"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if got := entry.ResolvedActivationMode(); got != models.WorldbookConstant {
+		t.Fatalf("reverted activation mode = %q, want %q", got, models.WorldbookConstant)
+	}
+	if tt.HasText("关键词（逗号分隔）") {
+		t.Fatalf("keyword input still shown after switching back to 常量: %q", tt.Texts())
+	}
+}
+
+func TestWorldDialogsAndBuildPage(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	a.setWorldSection("人物卡")
+	a.router.Replace("/world/" + a.session.Project.ID)
+	settlePage(tt)
+
+	if err := tt.Click("分组"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.worldGroupOpen.Peek() || !tt.HasText("人物分组") {
+		t.Fatalf("worldGroupDialog did not open: %q", tt.Texts())
+	}
+	if err := tt.Click("新建分组"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.session.Payload.World.CharacterGroups) != 1 {
+		t.Fatalf("groups = %d, want 1", len(a.session.Payload.World.CharacterGroups))
+	}
+	if err := tt.Click("完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if err := tt.Click("人物卡库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.charLibraryOpen.Peek() || !tt.HasText("人物卡库为空") {
+		t.Fatalf("charLibraryDialog did not open: %q", tt.Texts())
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	a.router.Push("/materials/worldbuild")
+	settlePage(tt)
+	if !tt.HasText("世界建立要求") || !tt.HasText("恢复出厂值") {
+		t.Fatalf("settingsWorldBuildPage missing expected texts: %q", tt.Texts())
+	}
+}
+
+func TestWorldRefreshNoAdditions(t *testing.T) {
+	payload, err := parseWorldRefresh(
+		`{"style_notes":"` + prompts.NoAdditionsMarker + `","plot_events":"新线索"}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := models.WorldBook{StyleNotes: "旧文风", PlotOutline: "旧主线"}
+	models.MergeWorldRefresh(&world, payload)
+	if world.StyleNotes != "旧文风" {
+		t.Fatalf("style notes changed by plot response: %q", world.StyleNotes)
+	}
+	if world.PlotOutline != "旧主线\n新线索" {
+		t.Fatalf("plot outline = %q", world.PlotOutline)
+	}
+
+	payload, err = parseWorldRefresh(
+		`{"style_notes":"短句","plot_events":"` + prompts.NoAdditionsMarker + `"}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	models.MergeWorldRefresh(&world, payload)
+	if world.StyleNotes != "旧文风\n短句" {
+		t.Fatalf("style notes = %q", world.StyleNotes)
+	}
+	if world.PlotOutline != "旧主线\n新线索" {
+		t.Fatalf("plot outline changed by style marker: %q", world.PlotOutline)
+	}
+
+	// Legacy callers may still set NoAdditions; it must not suppress a
+	// sibling field that carries real text.
+	models.MergeWorldRefresh(&world, models.WorldRefreshPayload{NoAdditions: true, PlotEvents: "后置线索"})
+	if !strings.Contains(world.PlotOutline, "后置线索") {
+		t.Fatalf("legacy NoAdditions suppressed plot events: %q", world.PlotOutline)
+	}
+
+	whole, err := parseWorldRefresh(prompts.NoAdditionsMarker)
+	if err != nil || !whole.NoAdditions {
+		t.Fatalf("whole-response marker = %+v, err=%v", whole, err)
+	}
+}
+
+func TestWorldRefreshRanges(t *testing.T) {
+	text := strings.Repeat("雨😀a\n", 800)
+	runes := []rune(text)
+	chunks := worldRefreshChunks(text, 0, 1500, 200)
+	if len(chunks) == 0 {
+		t.Fatal("no chunks planned")
+	}
+	for i, chunk := range chunks {
+		if chunk.start < 0 || chunk.end > len(runes) || chunk.start >= chunk.end {
+			t.Fatalf("chunk %d has invalid range [%d,%d)", i, chunk.start, chunk.end)
+		}
+		want := string(runes[chunk.start:chunk.end])
+		if got := chunk.textFrom(text); got != want {
+			t.Fatalf("chunk [%d,%d) = %q, want %q", chunk.start, chunk.end, got, want)
+		}
+		if i > 0 && chunk.start >= chunks[i-1].end {
+			t.Fatalf("chunk %d does not overlap its predecessor: %+v", i, chunks)
+		}
+	}
+	resumed := worldRefreshChunks(text, 300, 1500, 200)
+	if len(resumed) == 0 || resumed[0].start != 300 || resumed[len(resumed)-1].end != len(runes) {
+		t.Fatalf("resumed chunks = %+v", resumed)
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // libraryPicker renders the new-library row, the empty hint and the
@@ -42,25 +43,34 @@ func libraryPicker(p Props, libraries []models.CorpusLibrary, selected int, c *u
 	// A short library picker is a column, not a virtualized list: the settings
 	// router may build the outgoing and incoming pages in one pass, and one
 	// ListState cannot serve both.
+	type pickerLibrary struct {
+		index    int
+		library  models.CorpusLibrary
+		selected bool
+	}
+	items := make([]pickerLibrary, len(libraries))
+	for i, library := range libraries {
+		items[i] = pickerLibrary{index: i, library: library, selected: i == selected}
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
-		for i := range libraries {
-			library := libraries[i]
+		ui.For(items, func(item pickerLibrary) string { return item.library.ID }, func(item pickerLibrary) {
+			library := item.library
 			scope := "全局"
 			if library.ProjectID != nil {
 				scope = "本书"
 			}
-			index := i
+			index := item.index
 			onSelect := func() {
 				if p.OnSelectLibrary != nil {
 					p.OnSelectLibrary(index)
 				}
 			}
 			name := func() string { return library.Name }
-			if i == selected {
+			if item.selected {
 				name = p.LibraryName.Get
 			}
-			libraryRow(c, name, scope, len(library.Entries), i == selected, onSelect)
-		}
+			libraryRow(c, name, scope, len(library.Entries), item.selected, onSelect)
+		})
 	})
 }
 
@@ -250,7 +260,7 @@ func activeEntryRow(p Props, library *models.CorpusLibrary, entry *models.Corpus
 			state = &TagDraft{Draft: joined, Synced: joined}
 		}
 		kit.CompactTextInput(&state.Draft).Placeholder("标签（逗号分隔，如：夜景，动作）").Style(style.Width(style.Fill)).OnChange(func() {
-			entry.Tags = splitTags(state.Draft)
+			entry.Tags = textutil.SplitList(state.Draft)
 			if p.OnSave != nil {
 				p.OnSave()
 			}
@@ -296,7 +306,7 @@ func compactEntryRow(p Props, library *models.CorpusLibrary, entry *models.Corpu
 							style.MaxLines(1),
 						)
 					}
-					ui.Text(preview(entry.Text, 56)).Style(
+					ui.Text(textutil.Preview(entry.Text, 56)).Style(
 						style.FontSize(design.TypeCaptionSize),
 						style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 						style.MaxLines(1),

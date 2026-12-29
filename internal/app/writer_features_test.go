@@ -17,10 +17,10 @@ func TestComposerShortcutStripInsertsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := New(st)
-	app.settings.ChatShortcuts = []models.ChatShortcut{
+	app.chatShortcuts.Set([]models.ChatShortcut{
 		{ID: "s1", Name: "润色", Text: "请润色以下内容", Enabled: true},
 		{ID: "s2", Name: "停用项", Text: "不应出现", Enabled: false},
-	}
+	})
 
 	tt := ui.NewTester(app.View, 1280, 820)
 	tt.Frame()

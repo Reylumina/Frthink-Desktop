@@ -67,8 +67,7 @@ func TestTrashRetentionSelectUpdatesSetting(t *testing.T) {
 	t.Cleanup(func() { settingsSaveDelay = previous })
 
 	a := newTestApp(t)
-	a.applySettingsTab(settingsTabArchive)
-	a.router.Replace("/settings")
+	a.router.Replace(settingsRoute(settingsTabArchive))
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	settlePage(tt)

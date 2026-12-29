@@ -34,7 +34,7 @@ func (a *App) exportCurrentProject() {
 	project := s.Project
 	payload := s.Payload
 	translations := slices.Clone(s.Translations)
-	settings := a.settings
+	settings := a.snapshot()
 	var sourceSnapshot richtext.Text
 	if s.Source != nil {
 		sourceSnapshot = s.Source.Snapshot()
@@ -44,7 +44,6 @@ func (a *App) exportCurrentProject() {
 	if offload {
 		project = models.CloneProject(project)
 		payload = models.CloneProjectPayload(s.Payload)
-		settings = models.CloneAppSettings(a.settings)
 	}
 
 	build := func() ([]byte, error) {
@@ -192,11 +191,10 @@ func (a *App) refreshImportedProjects(ids []string) {
 		return
 	}
 	target := a.session.Project
-	for _, project := range a.projects {
-		if project.ID == openID {
-			target = project
-			break
-		}
+	if index := slices.IndexFunc(a.projects, func(project models.Project) bool {
+		return project.ID == openID
+	}); index >= 0 {
+		target = a.projects[index]
 	}
 	route := a.router.Path()
 	a.session.Stop(a)
@@ -216,12 +214,12 @@ func (a *App) mergeUniverse(entries []models.UniverseEntry) {
 	if len(entries) == 0 {
 		return
 	}
-	previous := a.settings
-	next := models.CloneAppSettings(a.settings)
+	previous := a.snapshot()
+	next := models.CloneAppSettings(previous)
 	if !frarchive.MergeUniverseEntries(&next, entries) {
 		return
 	}
-	if err := a.commitImportedSettings(previous, next, false); err != nil {
+	if err := a.commit(previous, next, false); err != nil {
 		a.Error("保存共享世界书失败：" + err.Error())
 	}
 }

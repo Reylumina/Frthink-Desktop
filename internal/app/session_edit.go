@@ -143,14 +143,9 @@ func (s *Session) RedoInsert(a *App) {
 	if s.Payload.SceneBoundaryOffset != nil && receipt.Location < *s.Payload.SceneBoundaryOffset {
 		*s.Payload.SceneBoundaryOffset += models.UTF16Length(receipt.Text)
 	}
-	found := false
-	for _, item := range s.Payload.BodyAppendReceipts {
-		if item.ID == receipt.ID {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !slices.ContainsFunc(s.Payload.BodyAppendReceipts, func(item models.BodyAppendReceipt) bool {
+		return item.ID == receipt.ID
+	}) {
 		s.Payload.BodyAppendReceipts = append(s.Payload.BodyAppendReceipts, *receipt)
 	}
 	s.Payload.LastBodyAppendUndo = receipt

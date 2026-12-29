@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -111,5 +113,65 @@ func writeLegacyBodyMeta(t *testing.T, st *store.Store, projectID string) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoadEarlierPageClearsUndoHistory(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+	s := a.session
+	text := strings.Repeat("甲", store.BodyPageSize*2) + "尾部"
+	s.Body.Set(text)
+	s.SaveNow(a)
+	project := s.Project
+	a.CloseProject()
+	a.loadProject(project)
+	s = a.session
+	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
+		t.Fatalf("expected a paged window, got %+v", s.BodyWindow)
+	}
+	s.LoadEarlierPage(a)
+	if s.BodyWindow.StartPage != 0 {
+		t.Fatalf("start page = %d, want 0", s.BodyWindow.StartPage)
+	}
+	if s.Body.CanUndo() {
+		t.Fatal("loading an earlier page left the undo stack populated")
+	}
+	if s.Body.Undo() {
+		t.Fatal("undo shrank the editor after loading an earlier page")
+	}
+	full, err := s.FullManuscript(a)
+	if err != nil || full != text {
+		t.Fatalf("full manuscript len=%d err=%v", len(full), err)
+	}
+}
+
+func TestLoadEarlierPageRejectsTruncatedPage(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+	s := a.session
+	s.Body.Set(strings.Repeat("甲", store.BodyPageSize*3))
+	s.SaveNow(a)
+	project := s.Project
+	a.CloseProject()
+
+	pagePath := filepath.Join(a.store.ProjectDir(project.ID), "body.pages", "0000.bin")
+	if err := os.WriteFile(pagePath, []byte("短页"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a.loadProject(project)
+	s = a.session
+	if s.BodyWindow == nil {
+		t.Fatal("large book did not open as a window")
+	}
+	before := s.BodyWindow.StartPage
+	s.LoadEarlierPage(a)
+	if s.BodyWindow.StartPage != before {
+		t.Fatalf("start page moved from %d to %d after a truncated page", before, s.BodyWindow.StartPage)
 	}
 }

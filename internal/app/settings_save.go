@@ -2,7 +2,10 @@ package app
 
 import (
 	"encoding/json"
+	"sync"
 	"time"
+
+	"frthink/internal/core/store"
 )
 
 // settingsSaveDelay is how long an edit waits before the settings document is
@@ -11,97 +14,103 @@ import (
 // would block the UI thread on the disk for no gain.
 var settingsSaveDelay = 400 * time.Millisecond
 
-// scheduleSettingsSave queues a settings write and returns immediately. Repeated
-// calls within the delay collapse into one write.
-func (a *App) scheduleSettingsSave() {
-	a.refreshCoreRuntime()
-	if a.settingsTimer != nil {
-		a.settingsTimer.Stop()
-	}
-	a.settingsTimer = time.AfterFunc(settingsSaveDelay, func() {
-		a.Update(func() {
-			a.writeSettingsAsync()
+// settingsSaver owns the debounce, single-flight writer and disk serialization.
+// It does not know App: the composition root supplies dispatch and error hooks.
+type settingsSaver struct {
+	store    *store.Store
+	timer    *time.Timer
+	writer   coalescedWriter[[]byte]
+	mu       sync.Mutex
+	dispatch func(func())
+	report   func(error)
+}
+
+func newSaver(st *store.Store, dispatch func(func()), report func(error)) *settingsSaver {
+	return &settingsSaver{store: st, dispatch: dispatch, report: report}
+}
+
+func (s *settingsSaver) schedule(encode func() ([]byte, error)) {
+	s.stop()
+	s.timer = time.AfterFunc(settingsSaveDelay, func() {
+		s.dispatch(func() {
+			s.write(encode)
 		})
 	})
 }
 
-// stopSettingsTimer cancels a queued settings write, so a test that ends does not leave
-// one running against its temporary directory.
-func (a *App) stopSettingsTimer() {
-	if a.settingsTimer != nil {
-		a.settingsTimer.Stop()
-		a.settingsTimer = nil
+func (s *settingsSaver) stop() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
 	}
 }
 
-// flushSettingsSave writes the settings now and waits for the disk. Saving on
-// close or from a button has to be durable before it returns, which the debounce
-// cannot promise. Taking the write lock makes this the last writer even when a
-// background write is still running, so a stale copy cannot overwrite it.
-func (a *App) flushSettingsSave() {
-	if a.settingsTimer != nil {
-		a.settingsTimer.Stop()
-		a.settingsTimer = nil
-	}
-	if err := a.saveSettingsNow(); err != nil {
-		a.Error("保存设置失败：" + err.Error())
-	}
-}
-
-// saveSettingsNow is the single synchronous settings writer. It invalidates
-// any in-flight async snapshot and serializes with the background queue, so a
-// stale snapshot can never land after a newer direct save.
-func (a *App) saveSettingsNow() error {
-	if a.settingsTimer != nil {
-		a.settingsTimer.Stop()
-		a.settingsTimer = nil
-	}
-	a.refreshCoreRuntime()
-	data, err := a.settingsJSON()
+func (s *settingsSaver) save(encode func() ([]byte, error)) error {
+	s.stop()
+	data, err := encode()
 	if err != nil {
 		return err
 	}
-	a.settingsWriter.invalidate()
-	a.settingsMu.Lock()
-	err = a.store.SaveSettingsJSON(data)
-	a.settingsMu.Unlock()
+	s.writer.invalidate()
+	s.mu.Lock()
+	err = s.store.SaveSettingsJSON(data)
+	s.mu.Unlock()
 	return err
 }
 
-// writeSettingsAsync encodes on the UI thread, where the settings value lives, and
-// leaves the write to a goroutine. One writer runs at a time and a request that
-// arrives mid-write coalesces into a single follow-up.
-func (a *App) writeSettingsAsync() {
-	data, err := a.settingsJSON()
+func (s *settingsSaver) write(encode func() ([]byte, error)) {
+	data, err := encode()
 	if err != nil {
-		a.Error("保存设置失败：" + err.Error())
+		s.report(err)
 		return
 	}
-	st := a.store
-	a.settingsWriter.enqueue(
+	s.writer.enqueue(
 		data,
 		func(_, next []byte) []byte { return next },
 		func(seq uint64, data []byte) {
-			a.settingsMu.Lock()
+			s.mu.Lock()
 			var writeErr error
-			if a.settingsWriter.isCurrent(seq) {
-				writeErr = st.SaveSettingsJSON(data)
+			if s.writer.isCurrent(seq) {
+				writeErr = s.store.SaveSettingsJSON(data)
 			}
-			a.settingsMu.Unlock()
+			s.mu.Unlock()
 			if writeErr != nil {
-				a.runOnUI(func() {
-					a.Error("保存设置失败：" + writeErr.Error())
-					a.Invalidate()
+				s.dispatch(func() {
+					s.report(writeErr)
 				})
 			}
 		},
 	)
 }
 
-// settingsJSON normalizes the current settings and encodes them for the writer.
-// Normalize runs on the live value, so the in-memory document and the file agree
-// on what is empty and what is default.
-func (a *App) settingsJSON() ([]byte, error) {
-	a.settings.Normalize()
-	return json.MarshalIndent(a.settings, "", "  ")
+func (a *App) scheduleSettingsSave() {
+	a.refreshCoreRuntime()
+	a.saver.schedule(a.encodeSettings)
+}
+
+func (a *App) stopSave() {
+	a.saver.stop()
+}
+
+func (a *App) flush() {
+	a.saver.stop()
+	if err := a.saveNow(); err != nil {
+		a.Error("保存设置失败：" + err.Error())
+	}
+}
+
+func (a *App) saveNow() error {
+	a.refreshCoreRuntime()
+	return a.saver.save(a.encodeSettings)
+}
+
+func (a *App) encodeSettings() ([]byte, error) {
+	settings := a.snapshot()
+	settings.Normalize()
+	return json.MarshalIndent(settings, "", "  ")
+}
+
+func (a *App) reportSaveError(err error) {
+	a.Error("保存设置失败：" + err.Error())
+	a.Invalidate()
 }

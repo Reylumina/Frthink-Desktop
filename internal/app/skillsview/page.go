@@ -3,8 +3,8 @@
 package skillsview
 
 import (
+	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +12,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // PresetID selects the global preset document in the index.
@@ -97,9 +98,9 @@ func skillsList(p Props, selSig *ui.Signal[string], selectID func(string)) {
 		)
 	} else {
 		ui.Column().Style(style.Gap(1)).Children(func() {
-			for i := range p.Skills {
-				skillRow(p, &p.Skills[i], sel, selectID)
-			}
+			ui.For(p.Skills, func(skill models.Skill) string { return skill.ID }, func(skill models.Skill) {
+				skillRow(p, skill, sel, selectID)
+			})
 		})
 	}
 	sectionLabel("预设与规则")
@@ -109,12 +110,12 @@ func skillsList(p Props, selSig *ui.Signal[string], selectID func(string)) {
 	})
 }
 
-func skillRow(p Props, skill *models.Skill, sel *ui.Selector[string], selectID func(string)) {
+func skillRow(p Props, skill models.Skill, sel *ui.Selector[string], selectID func(string)) {
 	name := skill.Name
 	if strings.TrimSpace(name) == "" {
 		name = "未命名技能"
 	}
-	detail := preview(skill.Content, 60)
+	detail := textutil.Preview(skill.Content, 60)
 	if detail == "" {
 		detail = "未填写"
 	}
@@ -140,7 +141,7 @@ func skillRow(p Props, skill *models.Skill, sel *ui.Selector[string], selectID f
 }
 
 func fixedSkillRow(id, title, body string, sel *ui.Selector[string], selectID func(string)) {
-	detail := preview(body, 60)
+	detail := textutil.Preview(body, 60)
 	if detail == "" {
 		detail = "未填写"
 	}
@@ -231,12 +232,11 @@ func skillTextEditor(p Props, title string, text *string, placeholder string) {
 }
 
 func skillByID(skills []models.Skill, id string) *models.Skill {
-	for i := range skills {
-		if skills[i].ID == id {
-			return &skills[i]
-		}
+	index := slices.IndexFunc(skills, func(skill models.Skill) bool { return skill.ID == id })
+	if index < 0 {
+		return nil
 	}
-	return nil
+	return &skills[index]
 }
 
 func skillDeletePrompt(name string) string {
@@ -252,54 +252,6 @@ func stringValue(value *string) string {
 		return ""
 	}
 	return *value
-}
-
-func preview(text string, limit int) string {
-	limit = max(limit, 0)
-	if !strings.ContainsAny(text, "\r\n") {
-		clipped, truncated := clipRunes(text, limit)
-		if truncated {
-			return clipped + "…"
-		}
-		return clipped
-	}
-	var b strings.Builder
-	runes := 0
-	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			if runes >= limit {
-				b.WriteString("…")
-				return b.String()
-			}
-			b.WriteString("；")
-			runes++
-		}
-		clipped, truncated := clipRunes(part, limit-runes)
-		b.WriteString(clipped)
-		runes += utf8.RuneCountInString(clipped)
-		if truncated {
-			b.WriteString("…")
-			return b.String()
-		}
-	}
-	return b.String()
-}
-
-// clipRunes returns at most limit runes from the start of text and reports
-// whether text had more runes than fit.
-func clipRunes(text string, limit int) (string, bool) {
-	runes := 0
-	for offset := range text {
-		if runes == limit {
-			return text[:offset], true
-		}
-		runes++
-	}
-	return text, false
 }
 
 func sectionLabel(text string) {

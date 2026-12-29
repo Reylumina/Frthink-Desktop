@@ -87,7 +87,7 @@ func TranslationSegments(text string) []string {
 // intentionally ignored so a settings reset does not throw away reusable
 // translations; writes still bind to the current owner.
 func TranslationCache(segments []TranslationSegment, project string) map[string]string {
-	ordered := append([]TranslationSegment(nil), segments...)
+	ordered := slices.Clone(segments)
 	slices.SortStableFunc(ordered, func(a, b TranslationSegment) int {
 		return a.UpdatedAt.Compare(b.UpdatedAt.Time)
 	})

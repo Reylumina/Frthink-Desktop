@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -120,7 +121,7 @@ func preferText(incoming, existing string) string {
 // mergeCardEntries keeps the author's entry ids and updates an entry whose
 // title matches, so a repeated ingest does not duplicate a custom field.
 func mergeCardEntries(existing, incoming []models.CharacterCardCustomEntry) []models.CharacterCardCustomEntry {
-	out := append([]models.CharacterCardCustomEntry(nil), existing...)
+	out := slices.Clone(existing)
 	index := make(map[string]int, len(out))
 	for i := range out {
 		index[models.NormalizeEntityName(out[i].Title)] = i

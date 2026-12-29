@@ -84,7 +84,7 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.enabledUniverseIDs = slices.Clone(s.Payload.EnabledUniverseEntryIDs)
 		in.localSources = slices.Clone(s.Payload.LocalSourceDocuments)
 		in.sharedSources = a.sharedPromptSnapshots(s)
-		in.settings = models.CloneAppSettings(a.settings)
+		in.settings = a.snapshot()
 		in.history = models.CloneChatMessages(history)
 	} else {
 		in.world = s.Payload.World
@@ -92,6 +92,8 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.localSources = s.Payload.LocalSourceDocuments
 		in.sharedSources = a.sharedDocumentsFor(s)
 		in.settings = a.settings
+		in.settings.SkillProfiles = a.skillProfiles.Peek()
+		in.settings.ChatShortcuts = a.chatShortcuts.Peek()
 		in.history = history
 	}
 	in.sourceStore = a.store

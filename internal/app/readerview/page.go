@@ -249,23 +249,26 @@ func toolbar(props Props) {
 }
 
 func sourceToggle(props Props) {
+	type sourceChoice struct {
+		key        string
+		label      string
+		translated bool
+		active     bool
+	}
+	choices := []sourceChoice{
+		{key: "original", label: "原文", translated: false, active: !props.TranslationMode},
+		{key: "translated", label: "译文", translated: true, active: props.TranslationMode},
+	}
 	ui.Row().Style(style.Gap(design.Space3), style.Align(style.Center)).Children(func() {
-		for _, item := range []struct {
-			label      string
-			translated bool
-		}{
-			{label: "原文", translated: false},
-			{label: "译文", translated: true},
-		} {
-			active := props.TranslationMode == item.translated
-			button := underlineTab(item.label, active)
+		ui.For(choices, func(item sourceChoice) string { return item.key }, func(item sourceChoice) {
+			button := underlineTab(item.label, item.active)
 			button.OnClick(func() {
-				if active || props.OnSelectSource == nil {
+				if item.active || props.OnSelectSource == nil {
 					return
 				}
 				props.OnSelectSource(item.translated)
 			})
-		}
+		})
 	})
 }
 

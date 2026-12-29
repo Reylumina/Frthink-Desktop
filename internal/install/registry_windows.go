@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"unicode/utf16"
 	"unsafe"
 )
 
@@ -86,7 +85,10 @@ func (OSHost) WriteRegistry(key string, values []Value) error {
 			}
 			continue
 		}
-		u16 := utf16.Encode([]rune(v.Data + "\x00"))
+		u16, err := syscall.UTF16FromString(v.Data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", v.Name, err)
+		}
 		r, _, _ := procRegSetValueExW.Call(
 			hKey,
 			uintptr(unsafe.Pointer(namePtr)),

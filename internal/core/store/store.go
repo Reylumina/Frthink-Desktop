@@ -400,12 +400,9 @@ func (s *Store) ClearDeletionTombstone(projectID string) error {
 	if err != nil || len(items) == 0 {
 		return err
 	}
-	filtered := items[:0]
-	for _, item := range items {
-		if item.ProjectID != projectID {
-			filtered = append(filtered, item)
-		}
-	}
+	filtered := slices.DeleteFunc(items, func(item models.ProjectDeletionTombstone) bool {
+		return item.ProjectID == projectID
+	})
 	if len(filtered) == len(items) {
 		return nil
 	}

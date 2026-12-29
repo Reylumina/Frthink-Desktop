@@ -35,7 +35,7 @@ func TestScheduledSettingsSaveWaitsForItsDelay(t *testing.T) {
 
 	a := newTestApp(t)
 	a.settings.CorpusLibraries = []models.CorpusLibrary{{ID: "c1", Name: "语料", Enabled: true}}
-	a.flushSettingsSave()
+	a.flush()
 
 	a.settings.CorpusLibraries[0].Rules = "第一版"
 	a.scheduleSettingsSave()
@@ -43,7 +43,7 @@ func TestScheduledSettingsSaveWaitsForItsDelay(t *testing.T) {
 		t.Fatalf("a scheduled save reached the disk before its delay: %q", got)
 	}
 
-	a.flushSettingsSave()
+	a.flush()
 	if got := settingsFile(t, a); !strings.Contains(got, "第一版") {
 		t.Fatalf("flush did not write the pending change: %q", got)
 	}
@@ -58,13 +58,13 @@ func TestSettingsSaveCoalescesTyping(t *testing.T) {
 
 	a := newTestApp(t)
 	a.settings.CorpusLibraries = []models.CorpusLibrary{{ID: "c1", Name: "语料", Enabled: true}}
-	a.flushSettingsSave()
+	a.flush()
 
 	for _, value := range []string{"第", "第一", "第一版"} {
 		a.settings.CorpusLibraries[0].Rules = value
 		a.scheduleSettingsSave()
 	}
-	a.flushSettingsSave()
+	a.flush()
 
 	got := settingsFile(t, a)
 	if !strings.Contains(got, "第一版") || strings.Contains(got, "第一\n") {

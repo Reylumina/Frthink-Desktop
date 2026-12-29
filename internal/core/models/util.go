@@ -52,17 +52,12 @@ func (d *Date) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	for _, layout := range []string{
-		"2006-01-02T15:04:05Z07:00",
-		"2006-01-02T15:04:05.999999999Z07:00",
-		"2006-01-02T15:04:05Z",
-	} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			d.Time = t
-			return nil
-		}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return fmt.Errorf("invalid date %q", raw)
 	}
-	return fmt.Errorf("invalid date %q", raw)
+	d.Time = parsed
+	return nil
 }
 
 // NewID returns a random UUID v4 string.

@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 type worldEntityKind string
@@ -100,7 +101,7 @@ func (a *App) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec) {
 			row := worldIndexRow(worldIndexRowProps{
 				ctx:    c,
 				name:   name,
-				detail: preview(detail, 28),
+				detail: textutil.Preview(detail, 28),
 				selected: func() bool {
 					return sel.Is(idx)
 				},
@@ -359,17 +360,18 @@ func (a *App) deleteWorldCharacter(s *Session, id string) bool {
 
 func (a *App) saveCharacterToLibrary(card models.CharacterCard) {
 	copyCard := card
-	copyCard.Aliases = append([]string(nil), card.Aliases...)
+	copyCard.Aliases = slices.Clone(card.Aliases)
 	copyCard.GroupID = ""
-	for i := range a.settings.CharacterLibrary {
+	if i := slices.IndexFunc(a.settings.CharacterLibrary, func(existing models.CharacterCard) bool {
+		return existing.ID == card.ID ||
+			strings.EqualFold(strings.TrimSpace(existing.Name), strings.TrimSpace(card.Name))
+	}); i >= 0 {
 		existing := &a.settings.CharacterLibrary[i]
-		if existing.ID == card.ID || strings.EqualFold(strings.TrimSpace(existing.Name), strings.TrimSpace(card.Name)) {
-			copyCard.ID = existing.ID
-			*existing = copyCard
-			a.scheduleSettingsSave()
-			a.Toast("已更新人物卡库：" + copyCard.Name)
-			return
-		}
+		copyCard.ID = existing.ID
+		*existing = copyCard
+		a.scheduleSettingsSave()
+		a.Toast("已更新人物卡库：" + copyCard.Name)
+		return
 	}
 	copyCard.ID = models.NewID()
 	a.settings.CharacterLibrary = append(a.settings.CharacterLibrary, copyCard)
@@ -424,14 +426,14 @@ func (a *App) charLibraryList(s *Session, world *models.WorldBook) {
 		style.MaxHeight(340),
 	).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-			for i := range a.settings.CharacterLibrary {
-				a.charLibraryEntryRow(s, world, a.settings.CharacterLibrary[i], i)
-			}
+			ui.For(a.settings.CharacterLibrary, func(entry models.CharacterCard) string { return entry.ID }, func(entry models.CharacterCard) {
+				a.charLibraryEntryRow(s, world, entry)
+			})
 		})
 	})
 }
 
-func (a *App) charLibraryEntryRow(s *Session, world *models.WorldBook, entry models.CharacterCard, index int) {
+func (a *App) charLibraryEntryRow(s *Session, world *models.WorldBook, entry models.CharacterCard) {
 	c := ui.Current()
 	ui.Row().Style(
 		style.Width(style.Fill),
@@ -451,7 +453,7 @@ func (a *App) charLibraryEntryRow(s *Session, world *models.WorldBook, entry mod
 		textAction("导入本书").OnClick(func() {
 			imported := entry
 			imported.ID = models.NewID()
-			imported.Aliases = append([]string(nil), entry.Aliases...)
+			imported.Aliases = slices.Clone(entry.Aliases)
 			imported.Enabled = new(true)
 			world.Characters = append(world.Characters, imported)
 			a.setWorldCharacter(len(world.Characters) - 1)
@@ -461,7 +463,11 @@ func (a *App) charLibraryEntryRow(s *Session, world *models.WorldBook, entry mod
 			a.invalidateWorld()
 		})
 		dangerAction("移除").OnClick(func() {
-			a.settings.CharacterLibrary = slices.Delete(a.settings.CharacterLibrary, index, index+1)
+			if index := slices.IndexFunc(a.settings.CharacterLibrary, func(item models.CharacterCard) bool {
+				return item.ID == entry.ID
+			}); index >= 0 {
+				a.settings.CharacterLibrary = slices.Delete(a.settings.CharacterLibrary, index, index+1)
+			}
 			a.scheduleSettingsSave()
 			a.invalidateDialogs()
 			a.invalidateWorld()
@@ -531,10 +537,14 @@ func (a *App) worldGroupDialogEmptyState() {
 
 func (a *App) worldGroupDialogList(s *Session, world *models.WorldBook) {
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Height(220)).Children(func() {
+		groups := make([]*models.CharacterGroup, len(world.CharacterGroups))
+		for i := range world.CharacterGroups {
+			groups[i] = &world.CharacterGroups[i]
+		}
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-			for i := range world.CharacterGroups {
-				a.worldGroupRow(s, world, &world.CharacterGroups[i])
-			}
+			ui.For(groups, func(group *models.CharacterGroup) string { return group.ID }, func(group *models.CharacterGroup) {
+				a.worldGroupRow(s, world, group)
+			})
 		})
 	})
 }

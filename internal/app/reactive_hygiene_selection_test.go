@@ -18,16 +18,16 @@ func TestSettingsTabsUpdateBodyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("initial settings body missing: %q", tt.Texts())
 	}
 	clickWithoutPageRebuild(t, tt, a, "外观与交互")
-	if a.settingsTabSignal().Peek() != settingsTabAppearance {
-		t.Fatalf("appearance tab state = %d", a.settingsTabSignal().Peek())
+	if a.currentSettingsTab() != settingsTabAppearance {
+		t.Fatalf("appearance tab state = %d", a.currentSettingsTab())
 	}
 	if !tt.HasText("明暗外观") || tt.HasText("上下文预算") {
 		t.Fatalf("appearance body did not replace the provider body: %q", tt.Texts())
 	}
 
 	clickWithoutPageRebuild(t, tt, a, "关于")
-	if a.settingsTabSignal().Peek() != settingsTabAbout || !tt.HasText("Power by Fr33") {
-		t.Fatalf("about body missing: state=%d texts=%q", a.settingsTabSignal().Peek(), tt.Texts())
+	if a.currentSettingsTab() != settingsTabAbout || !tt.HasText("Power by Fr33") {
+		t.Fatalf("about body missing: state=%d texts=%q", a.currentSettingsTab(), tt.Texts())
 	}
 	assertReactiveClean(t, tt)
 }
@@ -279,12 +279,11 @@ func TestAgentSelectionUpdatesEditorAndBindingsWithoutPageRebuild(t *testing.T) 
 		{ID: "agent-a", Name: "Agent 甲", Role: "甲角色", SystemPrompt: "甲提示", ModelRole: "writing", Enabled: true},
 		{ID: "agent-b", Name: "Agent 乙", Role: "乙角色", SystemPrompt: "乙提示", ModelRole: "writing", Enabled: true},
 	}
-	a.settings.SkillProfiles = []models.SkillProfile{{
+	a.skillProfiles.Set([]models.SkillProfile{{
 		ID: "skill-a", Name: "共享技能", Prompt: "共享提示", Enabled: true, BoundAgentIDs: []string{"agent-a"},
-	}}
+	}})
 	a.setActiveAgent("agent-a")
-	a.applySettingsTab(settingsTabWriting)
-	a.router.Replace("/settings")
+	a.router.Replace(settingsRoute(settingsTabWriting))
 	tt := ui.NewTester(a.View, 1280, 2200)
 	t.Cleanup(tt.Close)
 	settlePage(tt)
@@ -317,8 +316,7 @@ func TestArchiveProjectSelectionUpdatesTargetWithoutPageRebuild(t *testing.T) {
 	firstID := a.session.Project.ID
 	a.NewProject("归档书")
 	secondID := a.session.Project.ID
-	a.applySettingsTab(settingsTabArchive)
-	a.router.Replace("/settings")
+	a.router.Replace(settingsRoute(settingsTabArchive))
 	tt := ui.NewTester(a.View, 1280, 900)
 	t.Cleanup(tt.Close)
 	settlePage(tt)

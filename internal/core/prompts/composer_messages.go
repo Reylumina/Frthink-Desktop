@@ -2,6 +2,8 @@ package prompts
 
 import (
 	"fmt"
+	"hash/fnv"
+	"io"
 	"math/bits"
 	"strings"
 	"unicode/utf8"
@@ -33,11 +35,9 @@ func CodePointTail(text string, limit int) string {
 
 // ShortHash is the 12-hex block-key hash (FNV-1a 64).
 func ShortHash(text string) string {
-	var hash uint64 = 0xcbf29ce484222325
-	for index := range len(text) {
-		hash ^= uint64(text[index])
-		hash *= 0x100000001b3
-	}
+	digest := fnv.New64a()
+	_, _ = io.WriteString(digest, text)
+	hash := digest.Sum64()
 	if digits := (bits.Len64(hash) + 3) / 4; digits > 12 {
 		hash >>= uint((digits - 12) * 4)
 	}

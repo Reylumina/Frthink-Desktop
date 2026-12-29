@@ -5,7 +5,7 @@
 - Go 1.27.3 and MyGo `v1.0.0-beta.15` (`github.com/egoist/mygo`, retained UI)
   via `go.mod` (no Node, no frontend build, no cgo for release builds).
 - Task, `mygo` CLI (`v1.0.0-beta.15`), `golangci-lint` 2.x, `gofumpt`,
-  PowerShell 7 (`pwsh`), and `lefthook`. The session Stop hook runs
+  Python 3.12+ via `uv`, and `lefthook`. The session Stop hook runs
   `task quick`; commits run `task check`.
 
 Read the relevant MyGo source in the Go module cache
@@ -29,21 +29,22 @@ task quick      # gofumpt, go vet, mygo vet, go build, golangci-lint, go test
 task check      # quick plus Linux/amd64 and darwin/arm64 cross builds
 task fmt        # gofumpt -w internal main.go cmd
 task lint       # golangci-lint run
+task test       # go test ./... -count=1 (optional flags after --)
 task hooks      # install the lefthook pre-commit hook
 ```
 
 Build the Windows app and installer locally (writes to `dist/windows-amd64/`,
 does not tag or publish):
 
-```powershell
-pwsh -NoProfile -File scripts/build-installer.ps1
+```sh
+uv run python -m scripts.frthink installer
 ```
 
 `.golangci.yml` enables Go's default linters plus `revive`, `misspell`,
 `modernize`, `gocritic`'s diagnostic tag, `funlen` (`lines: 150`, `statements: 95`),
-and `nestif` (`min-complexity: 8`) on production code. `tools/quick.ps1` also
+and `nestif` (`min-complexity: 8`) on production code. `scripts/frthink/checks.py` also
 prints a non-blocking warning for any Go file over 650 lines. Keep `gofumpt` as
-the formatter of record through `task fmt` / `tools/quick.ps1`.
+the formatter of record through `task fmt` / `scripts.frthink`.
 
 Run targeted tests and MyGo reactive checks:
 
@@ -109,7 +110,7 @@ headless tests remain deterministic.
   `appearancePreviewRev`, `Session.readerBodyRev`) for linked labels/previews.
 - **Tabs & Master-Detail Lists**: Drive section tabs and list selections with
   persistent signals + `ui.NewSelector` + localized `ui.Dynamic` detail panes
-  (e.g. `settingsTabSig`, `worldSectionSig`, `skillsSelectedSig`,
+  (e.g. `worldSectionSig`, `skillsSelectedSig`,
   `universeSelectedSig`, `corpusSelectedSig`, `selectedPromptSig`,
   `activeAgentSig`, `archiveProjectSig`); keep `railSelectionPill` marked
   `IgnoreInput(true)` so it never swallows presses.

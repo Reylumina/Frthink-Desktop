@@ -2,6 +2,7 @@ package archive
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -58,8 +59,8 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	payload.ReaderBookmarkOffset = item.Snapshot.ReaderBookmarkOffset
 	payload.NarrativeSyncOffset = item.Snapshot.NarrativeSyncOffset
 	payload.EnabledUniverseEntryIDs = item.Snapshot.EnabledUniverseEntryIDs
-	payload.SharedSourceIDs = append([]string(nil), item.Snapshot.SharedSourceIDs...)
-	payload.LocalSourceDocuments = append([]models.LocalSourceDocument(nil), item.Snapshot.LocalSourceDocuments...)
+	payload.SharedSourceIDs = slices.Clone(item.Snapshot.SharedSourceIDs)
+	payload.LocalSourceDocuments = slices.Clone(item.Snapshot.LocalSourceDocuments)
 	payload.ComposerDraft = item.Snapshot.ComposerDraft
 	payload.DeletedChatMessageIDs = item.Snapshot.DeletedChatMessageIDs
 	payload.RequestSnapshots = importRequestSnapshots(item.Snapshot.RequestSnapshots)

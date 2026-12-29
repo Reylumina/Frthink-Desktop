@@ -2,24 +2,9 @@ package app
 
 import (
 	"testing"
-	"time"
 
 	"frthink/internal/core/models"
 )
-
-// waitFor polls until cond holds, so a test can observe an asynchronous save
-// without sleeping for a fixed period.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("%s did not happen within 3s", what)
-}
 
 func TestSaveAsyncWritesInTheBackground(t *testing.T) {
 	a := newTestApp(t)

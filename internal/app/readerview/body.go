@@ -9,6 +9,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 func chapters(props Props, compact bool) {
@@ -240,7 +241,7 @@ func translatedTextBody(props Props, typography Typography, width float32) {
 	ui.List(translated, func(paragraph models.Paragraph) int { return paragraph.UTF16 }, func(paragraph models.Paragraph, _ ui.ListRow) {
 		translatedParagraphRow(paragraph, typography, width)
 	}).RowLabel(func(paragraph models.Paragraph) string {
-		return previewText(paragraph.Text, 40)
+		return textutil.Preview(paragraph.Text, 40)
 	}).Scrollbars(false).Style(style.Padding(design.Space6, 0, design.Space6, 0), style.Grow(1))
 }
 
@@ -250,7 +251,7 @@ func translatedParagraphRow(paragraph models.Paragraph, typography Typography, w
 		style.Padding(0, 0, float32(typography.ParagraphGap), 0),
 	).Children(func() {
 		ui.Column().Style(style.Width(width)).Children(func() {
-			ui.Text(Indent(paragraph.Text)).Style(
+			ui.Text(textutil.Indent(paragraph.Text)).Style(
 				style.Font(typography.FontFamily),
 				style.FontSize(float32(typography.FontSize)),
 				style.LineHeight(float32(typography.LineHeight)),
@@ -324,7 +325,7 @@ func paragraphRow(c *ui.Context, props Props, index int, typography Typography, 
 			if chapterHeading(props, paragraph, typography) {
 				return
 			}
-			ui.Text(Indent(paragraph.Text)).Style(paragraphStyle(typography, currentMatch)...)
+			ui.Text(textutil.Indent(paragraph.Text)).Style(paragraphStyle(typography, currentMatch)...)
 		})
 	})
 }
@@ -342,7 +343,7 @@ func titleBlock(c *ui.Context, props Props, typography Typography) {
 			style.LineHeight(design.TypeTitleLine),
 			style.TextColor(style.Palette.Text),
 		)
-		ui.Textf("%d 章 · %s 字", len(props.Chapters), formatCount(props.WordCount)).Style(
+		ui.Textf("%d 章 · %s 字", len(props.Chapters), textutil.FormatCount(props.WordCount)).Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.FontFeatures("tnum"),
 			kit.TextTertiary(),
@@ -393,7 +394,7 @@ func paragraphLabel(props Props, index int) string {
 		return ""
 	}
 	paragraph, _ := props.ParagraphAt(index)
-	return previewText(paragraph.Text, 40)
+	return textutil.Preview(paragraph.Text, 40)
 }
 
 func isCurrentMatch(props Props, index int) bool {

@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -338,7 +339,7 @@ func (s *Server) emitEventLocked(typ, jobID, sourceID, stage, msg string) {
 	}
 	s.events = append(s.events, ev)
 	if len(s.events) > 1000 {
-		s.events = append([]models.DistillationEvent(nil), s.events[len(s.events)-1000:]...)
+		s.events = slices.Clone(s.events[len(s.events)-1000:])
 	}
 }
 
@@ -362,12 +363,9 @@ func (s *Server) handleLauncherHealth(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleEventsReplay(w http.ResponseWriter, r *http.Request) {
 	afterSeq, _ := strconv.ParseInt(r.URL.Query().Get("after_seq"), 10, 64)
 	s.mu.RLock()
-	var out []models.DistillationEvent
-	for _, ev := range s.events {
-		if ev.Seq > afterSeq {
-			out = append(out, ev)
-		}
-	}
+	out := slices.DeleteFunc(slices.Clone(s.events), func(ev models.DistillationEvent) bool {
+		return ev.Seq <= afterSeq
+	})
 	lastSeq := s.nextSeq
 	s.mu.RUnlock()
 	if out == nil {

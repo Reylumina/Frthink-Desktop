@@ -12,6 +12,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // sharedSourceState holds the app-wide reference index and the shared source
@@ -68,7 +69,7 @@ func (a *App) sharedSourcePreviewText(doc *models.LocalSourceDocument) string {
 		return ""
 	}
 	if doc.Content != "" {
-		return preview(doc.Content, 70)
+		return textutil.Preview(doc.Content, 70)
 	}
 	if a.sharedSourcePrev != nil {
 		if text, ok := a.sharedSourcePrev[doc.ID]; ok {
@@ -108,7 +109,7 @@ func (a *App) publishSharedSources(next []models.LocalSourceDocument) {
 		alive[doc.ID] = true
 		if doc.Content != "" {
 			a.sharedSourceRunes[doc.ID] = utf8.RuneCountInString(doc.Content)
-			a.sharedSourcePrev[doc.ID] = preview(doc.Content, 70)
+			a.sharedSourcePrev[doc.ID] = textutil.Preview(doc.Content, 70)
 			doc.Content = ""
 		}
 	}
@@ -178,7 +179,7 @@ func (a *App) commitSharedSources(next []models.LocalSourceDocument) bool {
 // mergeSharedSources folds an archive's library into the local one. A document
 // with the same id keeps the newer ImportedAt; new ids are appended.
 func mergeSharedSources(local, incoming []models.LocalSourceDocument) []models.LocalSourceDocument {
-	out := append([]models.LocalSourceDocument(nil), local...)
+	out := slices.Clone(local)
 	index := make(map[string]int, len(out))
 	for i := range out {
 		index[out[i].ID] = i
@@ -355,7 +356,7 @@ func (a *App) sharedSourceDialogBody() {
 			a.invalidateDialogs()
 		})
 		ui.Spacer().Style(style.Grow(1))
-		ui.Text(formatCount(totalRunes)+" 字").Style(
+		ui.Text(textutil.FormatCount(totalRunes)+" 字").Style(
 			style.FontSize(TypeCaptionSize),
 			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 			style.FontFeatures("tnum"),

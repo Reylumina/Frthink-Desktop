@@ -1,10 +1,6 @@
 package readerview
 
 import (
-	"fmt"
-	"strings"
-	"unicode/utf8"
-
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -95,77 +91,6 @@ func underlineTab(label string, active bool) ui.Element {
 	return tab
 }
 
-func previewText(text string, limit int) string {
-	if limit < 0 {
-		limit = 0
-	}
-	if !strings.ContainsAny(text, "\r\n") {
-		count := 0
-		for offset := 0; offset < len(text); {
-			if count == limit {
-				return text[:offset] + "…"
-			}
-			_, size := utf8.DecodeRuneInString(text[offset:])
-			if size == 0 {
-				break
-			}
-			offset += size
-			count++
-		}
-		return text
-	}
-	var builder strings.Builder
-	builder.Grow(min(len(text), limit*3+3))
-	runes := 0
-	truncated := false
-	writePart := func(part string) bool {
-		for offset := 0; offset < len(part); {
-			if runes >= limit {
-				truncated = true
-				return false
-			}
-			r, size := utf8.DecodeRuneInString(part[offset:])
-			if size == 0 {
-				break
-			}
-			builder.WriteRune(r)
-			offset += size
-			runes++
-		}
-		return true
-	}
-	first := true
-	start := 0
-	for i := 0; i <= len(text); i++ {
-		if i < len(text) && text[i] != '\r' && text[i] != '\n' {
-			continue
-		}
-		part := strings.TrimSpace(text[start:i])
-		start = i + 1
-		if part == "" {
-			continue
-		}
-		if !first && !writePart("；") {
-			break
-		}
-		first = false
-		if !writePart(part) {
-			break
-		}
-	}
-	if truncated {
-		builder.WriteString("…")
-	}
-	return builder.String()
-}
-
-func formatCount(count int) string {
-	if count >= 10000 {
-		return fmt.Sprintf("%.1f 万", float64(count)/10000)
-	}
-	return fmt.Sprintf("%d", count)
-}
-
 // TextWidth returns the reader's prose measure for a page width and font size.
 func TextWidth(pageWidth float32, narrow bool, fontSize float64) float32 {
 	width := pageWidth - 56
@@ -210,88 +135,4 @@ func Ink(theme *ui.Theme) style.Color {
 		return theme.Text
 	}
 	return design.For(nil).Ink
-}
-
-// ShouldIndent reports whether a line takes the reader's body indentation.
-func ShouldIndent(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	return trimmed != "" && !isMarkdownBlockLine(trimmed)
-}
-
-// Indent adds classic Chinese two-em first-line indentation ("\u3000\u3000")
-// to every body paragraph line, normalizing existing leading spaces/tabs and
-// skipping empty lines and Markdown structural lines.
-func Indent(text string) string {
-	if text == "" {
-		return text
-	}
-	unchanged := true
-	for start := 0; ; {
-		end := strings.IndexByte(text[start:], '\n')
-		line := text[start:]
-		if end >= 0 {
-			line = text[start : start+end]
-		}
-		trimmed := strings.TrimSpace(line)
-		if ShouldIndent(line) {
-			if len(line) != len(trimmed)+6 || !strings.HasPrefix(line, "\u3000\u3000") || line[6:] != trimmed {
-				unchanged = false
-				break
-			}
-		} else if line != trimmed {
-			unchanged = false
-			break
-		}
-		if end < 0 {
-			break
-		}
-		start += end + 1
-	}
-	if unchanged {
-		return text
-	}
-	var builder strings.Builder
-	builder.Grow(len(text) + 6)
-	start := 0
-	first := true
-	for {
-		if !first {
-			builder.WriteByte('\n')
-		}
-		first = false
-		end := strings.IndexByte(text[start:], '\n')
-		line := text[start:]
-		if end >= 0 {
-			line = text[start : start+end]
-		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !isMarkdownBlockLine(trimmed) {
-			builder.WriteString("\u3000\u3000")
-		}
-		builder.WriteString(trimmed)
-		if end < 0 {
-			break
-		}
-		start += end + 1
-	}
-	return builder.String()
-}
-
-func isMarkdownBlockLine(trimmed string) bool {
-	if strings.HasPrefix(trimmed, "#") ||
-		strings.HasPrefix(trimmed, ">") ||
-		strings.HasPrefix(trimmed, "```") ||
-		strings.HasPrefix(trimmed, "- ") ||
-		strings.HasPrefix(trimmed, "* ") ||
-		strings.HasPrefix(trimmed, "+ ") ||
-		strings.HasPrefix(trimmed, "---") ||
-		strings.HasPrefix(trimmed, "***") ||
-		strings.HasPrefix(trimmed, "___") {
-		return true
-	}
-	i := 0
-	for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
-		i++
-	}
-	return i > 0 && i+1 < len(trimmed) && (trimmed[i] == '.' || trimmed[i] == ')') && trimmed[i+1] == ' '
 }

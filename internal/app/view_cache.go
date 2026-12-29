@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -126,13 +127,9 @@ func (a *App) cachedSidebarProjects(trash bool) []models.Project {
 	if a.sidebarListOK && a.sidebarListKey == key {
 		return a.sidebarList
 	}
-	out := make([]models.Project, 0, len(a.projects))
-	for _, project := range a.projects {
-		if project.IsTrashed() != trash || project.ID == openID {
-			continue
-		}
-		out = append(out, project)
-	}
+	out := slices.DeleteFunc(slices.Clone(a.projects), func(project models.Project) bool {
+		return project.IsTrashed() != trash || project.ID == openID
+	})
 	a.sidebarList = out
 	a.sidebarListKey = key
 	a.sidebarListOK = true

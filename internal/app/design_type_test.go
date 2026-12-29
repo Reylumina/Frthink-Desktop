@@ -45,3 +45,18 @@ func TestFluidTitleSizesCarryNoSeam(t *testing.T) {
 		}
 	}
 }
+
+func TestChapterTitleScale(t *testing.T) {
+	if ChapterTitleSize != 20 {
+		t.Fatalf("ChapterTitleSize = %.1f, want 20", ChapterTitleSize)
+	}
+	if TypeSubtitleSize != 20 {
+		t.Fatalf("TypeSubtitleSize = %.1f, want 20", TypeSubtitleSize)
+	}
+	if ChapterTitleLine != 1.25 {
+		t.Fatalf("ChapterTitleLine = %.2f, want 1.25", ChapterTitleLine)
+	}
+	if TypeSubtitleLine != 1.25 {
+		t.Fatalf("TypeSubtitleLine = %.2f, want 1.25", TypeSubtitleLine)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 func TestRetainedNewSkillUpdatesMountedEditor(t *testing.T) {
@@ -426,7 +427,7 @@ func TestRetainedApplyManuscriptUpdatesMountedHeader(t *testing.T) {
 	if !tt.HasText("第一章 雨夜") {
 		t.Fatalf("chapter title did not refresh in the header: %q", tt.Texts())
 	}
-	wantCount := formatCount(len([]rune("第一章 雨夜\n雨落在铁皮屋顶上，声音很轻。"))) + " 字"
+	wantCount := textutil.FormatCount(len([]rune("第一章 雨夜\n雨落在铁皮屋顶上，声音很轻。"))) + " 字"
 	if !tt.HasText(wantCount) {
 		t.Fatalf("word count %q did not refresh in the header: %q", wantCount, tt.Texts())
 	}

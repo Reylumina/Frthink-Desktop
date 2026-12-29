@@ -11,6 +11,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // Writing settings tab: prompt integration, global writing behavior, conversation
@@ -149,12 +150,11 @@ func (a *App) conversationSummaryCard() {
 			})
 			ui.Column().Style(style.Width(120)).Children(func() {
 				settingSelect(&choice, labels, func() {
-					for i, label := range labels {
-						if label == choice && summaryThresholds[i] != a.settings.ConversationSummaryThresholdPercent {
-							a.settings.ConversationSummaryThresholdPercent = summaryThresholds[i]
-							a.scheduleSettingsSave()
-							a.Invalidate()
-						}
+					i := slices.Index(labels, choice)
+					if i >= 0 && summaryThresholds[i] != a.settings.ConversationSummaryThresholdPercent {
+						a.settings.ConversationSummaryThresholdPercent = summaryThresholds[i]
+						a.scheduleSettingsSave()
+						a.Invalidate()
 					}
 				})
 			})
@@ -273,58 +273,50 @@ func (a *App) settingsCorpusPage() {
 	})
 }
 
-func (a *App) chatShortcutsRevSignal() *ui.Signal[uint64] { return &a.chatShortcutsRev }
-
-func (a *App) invalidateChatShortcuts() {
-	sig := a.chatShortcutsRevSignal()
-	writeSignal(a, sig, sig.Peek()+1)
-}
-
 func (a *App) chatShortcutsCard() {
 	moduleCard(moduleHead{Title: "聊天快捷指令", Hint: "在创作输入框上方一键填入常用写作指令。"}, func() {
-		ui.Dynamic(func() {
-			a.chatShortcutsRevSignal().Get()
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				kit.CompactTextInput(&a.newShortcutName).Placeholder("名称（如：续写冲突）").Style(style.Width(150))
-				kit.CompactTextInput(&a.newShortcutText).Placeholder("点击后填入的指令内容").Style(style.Grow(1))
-				quietButton("添加").OnClick(func() {
-					name := strings.TrimSpace(a.newShortcutName)
-					text := strings.TrimSpace(a.newShortcutText)
-					if text == "" {
-						return
-					}
-					if name == "" {
-						name = preview(text, 10)
-					}
-					a.settings.ChatShortcuts = append(a.settings.ChatShortcuts, models.ChatShortcut{
-						ID: models.NewID(), Name: name, Text: text, Enabled: true,
-					})
-					a.newShortcutName = ""
-					a.newShortcutText = ""
-					a.settings.Normalize()
-					a.scheduleSettingsSave()
-					a.invalidateChatShortcuts()
-				})
-			})
-			for i := range a.settings.ChatShortcuts {
-				sc := &a.settings.ChatShortcuts[i]
-				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-					checkBox(&sc.Enabled, sc.Name).OnChange(func() {
-						a.scheduleSettingsSave()
-					})
-					ui.Text(preview(sc.Text, 36)).Style(
-						style.FontSize(TypeCaptionSize),
-						kit.TextMuted(),
-						style.MaxLines(1),
-						style.Grow(1),
-					)
-					dangerAction("删除").OnClick(func() {
-						a.settings.ChatShortcuts = slices.Delete(a.settings.ChatShortcuts, i, i+1)
-						a.scheduleSettingsSave()
-						a.invalidateChatShortcuts()
-					})
-				})
+		a.chatShortcutAdder()
+		ui.ForStore(a.chatShortcuts, func(sc models.ChatShortcut) string { return sc.ID }, func(sc *ui.Store[models.ChatShortcut]) {
+			a.chatShortcutRow(sc)
+		})
+	})
+}
+
+func (a *App) chatShortcutAdder() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+		kit.CompactTextInput(&a.newShortcutName).Placeholder("名称（如：续写冲突）").Style(style.Width(150))
+		kit.CompactTextInput(&a.newShortcutText).Placeholder("点击后填入的指令内容").Style(style.Grow(1))
+		quietButton("添加").OnClick(func() {
+			name := strings.TrimSpace(a.newShortcutName)
+			text := strings.TrimSpace(a.newShortcutText)
+			if text == "" {
+				return
 			}
+			if name == "" {
+				name = textutil.Preview(text, 10)
+			}
+			a.addShortcut(name, text)
+			a.newShortcutName = ""
+			a.newShortcutText = ""
+		})
+	})
+}
+
+func (a *App) chatShortcutRow(sc *ui.Store[models.ChatShortcut]) {
+	current := sc.Peek()
+	enabled := sc.Field(func(s *models.ChatShortcut) *bool { return &s.Enabled })
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		kit.Checkbox(enabled, current.Name).OnChange(func() {
+			a.scheduleSettingsSave()
+		})
+		ui.Text(sc.Select(func(s *models.ChatShortcut) string { return textutil.Preview(s.Text, 36) })).Style(
+			style.FontSize(TypeCaptionSize),
+			kit.TextMuted(),
+			style.MaxLines(1),
+			style.Grow(1),
+		)
+		dangerAction("删除").OnClick(func() {
+			a.removeShortcut(current.ID)
 		})
 	})
 }

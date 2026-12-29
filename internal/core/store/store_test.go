@@ -73,17 +73,17 @@ func TestCipherRoundTrip(t *testing.T) {
 	}
 }
 
-func TestCipherSealInPlaceHandlesTightAndSpareCapacity(t *testing.T) {
+func TestCipherSealHandlesTightAndSpareCapacity(t *testing.T) {
 	cipher := testCipher(t)
 	for _, text := range []string{"", "书稿", strings.Repeat("长正文。", 500)} {
 		plain := []byte(text)
 		tight := slices.Clip(plain)
-		sealed, err := cipher.SealInPlace(tight)
+		sealed, err := cipher.Seal(tight)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !IsEncrypted(sealed) {
-			t.Fatal("sealed in place is not encrypted")
+			t.Fatal("sealed data is not encrypted")
 		}
 		opened, err := cipher.Open(sealed)
 		if err != nil || string(opened) != text {
@@ -91,7 +91,7 @@ func TestCipherSealInPlaceHandlesTightAndSpareCapacity(t *testing.T) {
 		}
 		loose := make([]byte, 0, len(plain)+64)
 		loose = append(loose, plain...)
-		sealed, err = cipher.SealInPlace(loose)
+		sealed, err = cipher.Seal(loose)
 		if err != nil {
 			t.Fatal(err)
 		}

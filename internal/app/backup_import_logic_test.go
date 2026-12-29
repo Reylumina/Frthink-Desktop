@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
+	"frthink/internal/core/store"
 )
 
 func writeFullBackupForTest(t *testing.T, full frarchive.FullBackup) string {
@@ -300,9 +302,9 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 func TestBackupSettingsObjectTakesNestedSnapshots(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.Agents = []models.AgentProfile{{ID: "a1", Name: "原代理"}}
-	a.settings.SkillProfiles = []models.SkillProfile{{
+	a.skillProfiles.Set([]models.SkillProfile{{
 		ID: "sp1", Name: "技能", BoundAgentIDs: []string{"a1"},
-	}}
+	}})
 	a.settings.CorpusLibraries = []models.CorpusLibrary{{
 		ID: "lib1",
 		Entries: []models.CorpusEntry{{
@@ -310,9 +312,11 @@ func TestBackupSettingsObjectTakesNestedSnapshots(t *testing.T) {
 		}},
 	}}
 
-	settingsObject := backup.SettingsObject(models.CloneAppSettings(a.settings))
+	settingsObject := backup.SettingsObject(a.snapshot())
 	a.settings.Agents[0].Name = "改后代理"
-	a.settings.SkillProfiles[0].BoundAgentIDs[0] = "改后绑定"
+	a.skillProfiles.Update(func(list *[]models.SkillProfile) {
+		(*list)[0].BoundAgentIDs[0] = "改后绑定"
+	})
 	a.settings.CorpusLibraries[0].Entries[0].Tags[0] = "改后标签"
 
 	raw, err := json.Marshal(settingsObject)
@@ -338,5 +342,105 @@ func TestBackupSettingsObjectTakesNestedSnapshots(t *testing.T) {
 		len(snapshot.CorpusLibraries[0].Entries[0].Tags) != 1 ||
 		snapshot.CorpusLibraries[0].Entries[0].Tags[0] != "原标签" {
 		t.Fatalf("corpus snapshot aliased live settings: %+v", snapshot.CorpusLibraries)
+	}
+}
+
+func TestArchiveRollback(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject("原稿")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := models.NewProjectPayload()
+	original.Manuscript = "原稿正文"
+	if err := st.SavePayload(project.ID, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(st.ProjectDir(project.ID), "source.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	archive := frarchive.Backup{
+		Project:    project,
+		Payload:    models.NewProjectPayload(),
+		SourceText: "新原文",
+		UniverseEntries: []models.UniverseEntry{
+			{ID: "failed-entry", Kind: models.UniversePreset, Title: "失败项"},
+		},
+	}
+	archive.Project.Title = "覆盖稿"
+	archive.Payload.Manuscript = "覆盖正文"
+
+	shared, imported, err := backup.ImportBooks(st, "owner-1", []frarchive.Backup{archive})
+	if err == nil {
+		t.Fatal("expected source write to fail")
+	}
+	if imported != 0 || len(shared) != 0 {
+		t.Fatalf("failed import counted: imported=%d shared=%+v", imported, shared)
+	}
+
+	loaded, err := st.LoadPayload(project.ID)
+	if err != nil {
+		t.Fatalf("original payload was not restored: %v", err)
+	}
+	if loaded.Manuscript != "原稿正文" {
+		t.Fatalf("manuscript = %q, want original", loaded.Manuscript)
+	}
+	projects, err := st.LoadProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 || projects[0].Title != "原稿" {
+		t.Fatalf("project metadata was not restored: %+v", projects)
+	}
+}
+
+func TestArchiveSkipsFailed(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := models.NewProject("好书")
+	bad := models.NewProject("坏书")
+	if err := os.MkdirAll(filepath.Join(st.ProjectDir(bad.ID), "source.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	backups := []frarchive.Backup{
+		{
+			Project:         good,
+			Payload:         models.NewProjectPayload(),
+			UniverseEntries: []models.UniverseEntry{{ID: "good-entry"}},
+		},
+		{
+			Project:         bad,
+			Payload:         models.NewProjectPayload(),
+			SourceText:      "无法写入",
+			UniverseEntries: []models.UniverseEntry{{ID: "bad-entry"}},
+		},
+	}
+
+	shared, imported, err := backup.ImportBooks(st, "owner-1", backups)
+	if err == nil {
+		t.Fatal("expected second project to fail")
+	}
+	if imported != 1 || len(shared) != 1 || shared[0].ID != "good-entry" {
+		t.Fatalf("imported=%d shared=%+v", imported, shared)
+	}
+	if exists, err := st.HasPayload(bad.ID); err != nil || exists {
+		t.Fatalf("failed new project left a payload: exists=%v err=%v", exists, err)
+	}
+	if _, err := st.LoadPayload(bad.ID); !errors.Is(err, store.ErrPayloadMissing) {
+		t.Fatalf("failed new project LoadPayload err = %v, want ErrPayloadMissing", err)
+	}
+	projects, err := st.LoadProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 || projects[0].ID != good.ID {
+		t.Fatalf("projects = %+v, want only the successful book", projects)
 	}
 }

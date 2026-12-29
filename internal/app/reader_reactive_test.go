@@ -8,7 +8,9 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/readerview"
 	"frthink/internal/core/models"
+	"frthink/internal/design"
 )
 
 func focusReaderSearchField(t *testing.T, tt *ui.Tester) {
@@ -203,4 +205,72 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 	}
 	assertBodyOnlyRefresh("reader font selection", bodyRev)
 	assertReactiveClean(t, tt)
+}
+
+func TestReaderDarkChrome(t *testing.T) {
+	light := design.PaletteFor(design.ThemeEditorial, false)
+	dark := readerview.DarkTheme(&ui.Theme{Text: light.Ink, Background: light.Shell})
+	if !dark.Dark {
+		t.Fatal("reader dark theme is not dark")
+	}
+	if dark.Background != design.ReaderDarkPaper {
+		t.Fatalf("background = %v, want the reader dark paper", dark.Background)
+	}
+	if p := design.For(dark); p.InkMuted == light.InkMuted {
+		t.Fatalf("chrome palette did not switch to a dark family: %v", p.InkMuted)
+	}
+}
+
+func TestReaderMorePanelCompact(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	a.router.Push("/read/" + a.session.Project.ID)
+	settlePage(tt)
+
+	if err := tt.Click("更多阅读操作"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.session.readerShowMoreSignal().Peek() || !tt.HasText("在此处加书签") || !tt.HasText("导出正文") {
+		t.Fatalf("readerMorePanel did not open: %q", tt.Texts())
+	}
+	if err := tt.Click("在此处加书签"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.session.readerShowMoreSignal().Peek() {
+		t.Fatal("readerMorePanel stayed open after clicking action")
+	}
+}
+
+func TestReaderProgress(t *testing.T) {
+	s := &Session{ReaderParagraphs: []models.Paragraph{{Text: "🙂"}}}
+	if got := s.ReaderProgressPercent(2); got != 100 {
+		t.Fatalf("full progress = %d, want 100", got)
+	}
+	if got := s.ReaderProgressPercent(1); got != 50 {
+		t.Fatalf("half progress = %d, want 50", got)
+	}
+}
+
+func TestReaderDarkInk(t *testing.T) {
+	light := design.PaletteFor(design.ThemeEditorial, false)
+	dark := readerview.DarkTheme(&ui.Theme{Text: light.Ink, Background: light.Shell})
+	if dark.Text != design.ReaderDarkInk {
+		t.Fatalf("reader dark Text = %v, want ReaderDarkInk %v", dark.Text, design.ReaderDarkInk)
+	}
+
+	var got style.Color
+	tt := ui.NewTester(func() {
+		ui.Themed(dark).Children(func() {
+			got = readerview.Ink(ui.Current().Theme())
+		})
+	}, 200, 100)
+	tt.Frame()
+	if got != design.ReaderDarkInk {
+		t.Fatalf("reader ink inside dark theme = %v, want %v", got, design.ReaderDarkInk)
+	}
 }

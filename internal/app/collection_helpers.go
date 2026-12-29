@@ -1,6 +1,8 @@
 package app
 
-import "slices"
+import (
+	"slices"
+)
 
 // removeByID deletes the first element whose id matches target, returning the
 // updated slice and whether an element was removed.
@@ -14,4 +16,17 @@ func removeByID[T any](items []T, target string, idOf func(T) string) ([]T, bool
 
 func removeString(values []string, target string) []string {
 	return slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == target })
+}
+
+type indexedText struct {
+	index int
+	text  string
+}
+
+func indexTexts(values []string) []indexedText {
+	out := make([]indexedText, len(values))
+	for i, text := range values {
+		out[i] = indexedText{index: i, text: text}
+	}
+	return out
 }

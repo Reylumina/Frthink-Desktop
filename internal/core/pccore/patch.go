@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
@@ -147,11 +148,7 @@ func RuneIndexForUTF16Offset(text string, utf16Offset int) int {
 		if units >= utf16Offset {
 			return index
 		}
-		if r >= 0x10000 {
-			units += 2
-		} else {
-			units++
-		}
+		units += utf16.RuneLen(r)
 		index++
 	}
 	return index
@@ -169,11 +166,7 @@ func UTF16OffsetForRuneIndex(text string, runeIdx int) int {
 		if index >= runeIdx {
 			break
 		}
-		if r >= 0x10000 {
-			units += 2
-		} else {
-			units++
-		}
+		units += utf16.RuneLen(r)
 		index++
 	}
 	return units
@@ -253,11 +246,7 @@ func ExtractChapterEvidences(text string) []models.EvidenceRef {
 		for bytePos < len(text) && utf16Pos < ch.Location {
 			r, width := utf8.DecodeRuneInString(text[bytePos:])
 			bytePos += width
-			if r > 0xFFFF {
-				utf16Pos += 2
-			} else {
-				utf16Pos++
-			}
+			utf16Pos += utf16.RuneLen(r)
 		}
 		if utf16Pos != ch.Location || bytePos >= len(text) {
 			continue
@@ -283,11 +272,7 @@ func scanRuneWindow(text string, bytePos, limit int) (int, int) {
 		}
 		r, width := utf8.DecodeRuneInString(text[bytePos:])
 		bytePos += width
-		if r > 0xFFFF {
-			units += 2
-		} else {
-			units++
-		}
+		units += utf16.RuneLen(r)
 	}
 	return bytePos, units
 }

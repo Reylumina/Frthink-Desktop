@@ -73,7 +73,10 @@ func showNativeFileDialog(title, mode, initialDir, defaultName string, exts []st
 
 	buf := make([]uint16, 4096)
 	if mode == "save" && defaultName != "" {
-		encoded := utf16.Encode([]rune(defaultName))
+		encoded, err := syscall.UTF16FromString(defaultName)
+		if err != nil {
+			return "", false, true
+		}
 		copy(buf, encoded)
 	}
 

@@ -7,6 +7,7 @@ import (
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 // Pure chat text, prose and token-estimate helpers shared by the writer UI.
@@ -89,10 +90,15 @@ func splitChatChapterTitle(text string) (string, string) {
 		return "", text
 	}
 	first := strings.TrimSpace(strings.TrimSuffix(before, "\r"))
-	if len(first) < 4 || !strings.HasPrefix(first, "**") || !strings.HasSuffix(first, "**") {
+	title, ok := strings.CutPrefix(first, "**")
+	if !ok {
 		return "", text
 	}
-	title := strings.TrimSpace(first[2 : len(first)-2])
+	title, ok = strings.CutSuffix(title, "**")
+	if !ok {
+		return "", text
+	}
+	title = strings.TrimSpace(title)
 	if title == "" || strings.Contains(title, "**") {
 		return "", text
 	}
@@ -120,23 +126,7 @@ func isPlainProse(text string) bool {
 		return false
 	}
 	for line := range strings.SplitSeq(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(trimmed, "#"),
-			strings.HasPrefix(trimmed, ">"),
-			strings.HasPrefix(trimmed, "```"),
-			strings.HasPrefix(trimmed, "|"),
-			strings.HasPrefix(trimmed, "- "),
-			strings.HasPrefix(trimmed, "* "),
-			strings.HasPrefix(trimmed, "+ "),
-			strings.HasPrefix(trimmed, "---"):
-			return false
-		}
-		if len(trimmed) > 2 && trimmed[0] >= '0' && trimmed[0] <= '9' &&
-			strings.Contains(trimmed[:3], ".") {
+		if textutil.IsMarkdownBlockLine(strings.TrimSpace(line)) {
 			return false
 		}
 	}

@@ -134,11 +134,9 @@ func (p ProviderSetting) SupportedThinkingLevels() []ThinkingLevel {
 		if !caps.Mandatory {
 			efforts = append(efforts, ThinkingOff)
 		}
-		for _, level := range caps.Supported {
-			if level != ThinkingOff {
-				efforts = append(efforts, level)
-			}
-		}
+		efforts = append(efforts, slices.DeleteFunc(slices.Clone(caps.Supported), func(level ThinkingLevel) bool {
+			return level == ThinkingOff
+		})...)
 		// A model that publishes no on-level accepts the gateway efforts; a
 		// mandatory one cannot be switched off, an optional one keeps off.
 		// Returning a single stop would leave the slider dead and invisible.

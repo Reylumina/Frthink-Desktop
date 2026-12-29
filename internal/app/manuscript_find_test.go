@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 func TestFindTextMatchesCaseSensitiveAndInsensitive(t *testing.T) {
@@ -149,7 +150,7 @@ func TestManuscriptHeaderAndSaveStatus(t *testing.T) {
 		!tt.HasText("第一章 雨") || !tt.HasText("查找") || !tt.HasText("进入阅读") {
 		t.Fatalf("manuscript header is incomplete: %q", tt.Texts())
 	}
-	if !tt.HasText(formatCount(manuscriptWordCount(s)) + " 字") {
+	if !tt.HasText(textutil.FormatCount(manuscriptWordCount(s)) + " 字") {
 		t.Fatalf("word count metadata is missing: %q", tt.Texts())
 	}
 	tt.Frame()

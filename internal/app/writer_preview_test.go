@@ -78,7 +78,7 @@ func TestWidePreviewPaneHeaderCollapsesAndReopens(t *testing.T) {
 	a.session.SaveNow(a)
 	wide.Frame()
 
-	collapse := accessWithRoleAndName(wide, ui.RoleButton, "收起")
+	collapse := byRole(wide, ui.RoleButton, "收起")
 	if len(collapse) != 1 {
 		t.Fatalf("collapse buttons = %d, want 1", len(collapse))
 	}
@@ -92,13 +92,13 @@ func TestWidePreviewPaneHeaderCollapsesAndReopens(t *testing.T) {
 		t.Fatal("preview column stayed open after collapse")
 	}
 
-	open := accessWithRoleAndName(wide, ui.RoleButton, "正文")
+	open := byRole(wide, ui.RoleButton, "正文")
 	if len(open) != 1 {
 		t.Fatalf("top-bar 正文 buttons = %d, want 1", len(open))
 	}
 	wide.ClickAt(open[0].Bounds.Center())
 	wide.Frame()
-	if len(accessWithRoleAndName(wide, ui.RoleButton, "收起")) != 1 {
+	if len(byRole(wide, ui.RoleButton, "收起")) != 1 {
 		t.Fatal("top-bar 正文 button did not reopen the preview column")
 	}
 }

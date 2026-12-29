@@ -46,6 +46,15 @@ func isLoopbackBaseURL(raw string) bool {
 
 // providerStrip is the horizontal list of configured providers with an add menu.
 func (a *App) providerStrip() {
+	type providerItem struct {
+		index    int
+		provider models.ProviderSetting
+		active   bool
+	}
+	items := make([]providerItem, len(a.settings.Providers))
+	for i, provider := range a.settings.Providers {
+		items[i] = providerItem{index: i, provider: provider, active: i == a.settingsProvider}
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 		ruledSectionHead("AI 服务商", fmt.Sprintf("%d 个", len(a.settings.Providers)), func() {
 			add := textAction("添加服务商")
@@ -64,14 +73,12 @@ func (a *App) providerStrip() {
 			style.Align(style.Center),
 			style.Padding(Space1, 0),
 		).Children(func() {
-			for i := range a.settings.Providers {
-				provider := a.settings.Providers[i]
-				active := i == a.settingsProvider
-				tab := underlineTab(provider.DisplayTitle(), active, TypeUISize, ControlHeightSmall, Space1)
+			ui.For(items, func(item providerItem) string { return item.provider.ID }, func(item providerItem) {
+				tab := underlineTab(item.provider.DisplayTitle(), item.active, TypeUISize, ControlHeightSmall, Space1)
 				tab.OnClick(func() {
-					a.selectProvider(i)
+					a.selectProvider(item.index)
 				})
-			}
+			})
 		})
 	})
 }
@@ -167,7 +174,7 @@ func (a *App) providerBudgets() {
 		return fmt.Sprintf("%dK（%d token）", value/1024, value)
 	}
 	selectedStop := func(stops []int, sig *ui.Signal[float64]) int {
-		index := clampStopIndex(int(sig.Get()+0.5), len(stops))
+		index := max(0, min(int(sig.Get()+0.5), len(stops)-1))
 		return stops[index]
 	}
 	moduleCard(moduleHead{Title: "长上下文预算"}, func() {
@@ -176,7 +183,7 @@ func (a *App) providerBudgets() {
 				return budgetReadout(selectedStop(inputBudgetStops, inputIdxSig))
 			}, func() {
 				notchSliderSignal(inputIdxSig, 0, float64(len(inputBudgetStops)-1), 1, func() {
-					chosen := inputBudgetStops[clampStopIndex(int(inputIdxSig.Peek()+0.5), len(inputBudgetStops))]
+					chosen := inputBudgetStops[max(0, min(int(inputIdxSig.Peek()+0.5), len(inputBudgetStops)-1))]
 					if chosen != a.settings.InputBudgetTokens {
 						a.settings.InputBudgetTokens = chosen
 						a.scheduleSettingsSave()
@@ -187,7 +194,7 @@ func (a *App) providerBudgets() {
 				return budgetReadout(selectedStop(outputBudgetStops, outputIdxSig))
 			}, func() {
 				notchSliderSignal(outputIdxSig, 0, float64(len(outputBudgetStops)-1), 1, func() {
-					chosen := outputBudgetStops[clampStopIndex(int(outputIdxSig.Peek()+0.5), len(outputBudgetStops))]
+					chosen := outputBudgetStops[max(0, min(int(outputIdxSig.Peek()+0.5), len(outputBudgetStops)-1))]
 					if chosen != a.settings.ReservedOutputTokens {
 						a.settings.ReservedOutputTokens = chosen
 						a.scheduleSettingsSave()
@@ -201,16 +208,6 @@ func (a *App) providerBudgets() {
 			return budgetReadout(max(input-output, 0))
 		})
 	})
-}
-
-func clampStopIndex(index, count int) int {
-	if index < 0 {
-		return 0
-	}
-	if index >= count {
-		return count - 1
-	}
-	return index
 }
 
 // providerConnection holds what it takes to reach the service, and the checks that belong to

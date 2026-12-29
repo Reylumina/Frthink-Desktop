@@ -131,12 +131,12 @@ scripts/                     构建和发布脚本
 
 ## 构建和测试
 
-环境要求：Go 1.27+、PowerShell 7（`pwsh`，构建 Windows 安装包时需要）。
+环境要求：Go 1.27+、Python 3.12+（推荐通过 `uv` 运行工作流脚本）。
 
 ```sh
-go build ./...                                      # 编译应用
-go test ./...                                       # 运行测试
-pwsh -NoProfile -File scripts/build-installer.ps1   # 构建 Windows 便携版和安装包（dist/windows-amd64/）
+go build ./...                                  # 编译应用
+go test ./...                                   # 运行测试
+uv run python -m scripts.frthink installer      # 构建 Windows 便携版和安装包（dist/windows-amd64/）
 ```
 
 ## 致谢和许可证

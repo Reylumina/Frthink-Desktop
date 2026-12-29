@@ -130,9 +130,11 @@ func displayPopover(props Props, panel ui.Element) {
 			ui.Dynamic(func() {
 				props.FontRev.Get()
 				current := currentTypography(props)
-				for pair := range slices.Chunk(models.AllReaderFontChoices(), 2) {
+				ui.For(fontChoicePairs, func(pair []models.ReaderFontChoice) string {
+					return string(pair[0])
+				}, func(pair []models.ReaderFontChoice) {
 					fontChoiceRow(props, current, pair)
-				}
+				})
 			})
 		})
 		typographySliders(props, typography)
@@ -142,14 +144,24 @@ func displayPopover(props Props, panel ui.Element) {
 }
 
 func fontChoiceRow(props Props, current Typography, choices []models.ReaderFontChoice) {
+	type fontItem struct {
+		choice models.ReaderFontChoice
+		active bool
+	}
+	items := make([]fontItem, len(choices))
+	for i, choice := range choices {
+		active := current.Font == choice ||
+			(current.Font == "" && choice == models.ReaderFontSystemDefault)
+		items[i] = fontItem{choice: choice, active: active}
+	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-		for _, choice := range choices {
-			active := current.Font == choice ||
-				(current.Font == "" && choice == models.ReaderFontSystemDefault)
-			fontChoiceButton(props, choice, active)
-		}
+		ui.For(items, func(item fontItem) string { return string(item.choice) }, func(item fontItem) {
+			fontChoiceButton(props, item.choice, item.active)
+		})
 	})
 }
+
+var fontChoicePairs = slices.Collect(slices.Chunk(models.AllReaderFontChoices(), 2))
 
 func fontChoiceButton(props Props, choice models.ReaderFontChoice, active bool) ui.Element {
 	c := ui.Current()

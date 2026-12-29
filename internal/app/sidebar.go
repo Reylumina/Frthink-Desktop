@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // bookSwitcherName is the switcher's accessible name. The visible text is the open book,
@@ -520,7 +521,7 @@ func (a *App) sidebarChapterRow(c *ui.Context, s *Session, chapters []models.Cha
 			style.Grow(1),
 			style.MinWidth(0),
 		)
-		ui.Text(formatCount(count)).Style(
+		ui.Text(textutil.FormatCount(count)).Style(
 			style.FontSize(TypeCaptionSize),
 			kit.TextTertiary(),
 			style.FontFeatures("tnum"),

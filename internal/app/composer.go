@@ -514,7 +514,7 @@ func (a *App) outputRow(provider *models.ProviderSetting) {
 			kit.SliderSignal(sig, kit.SliderOptions{
 				Lo: 0, Hi: float64(len(outputTokenStops) - 1), Step: 1, Height: 36, TrackHeight: 2, Ticks: true,
 			}, func() {
-				next := clampOutputStop(int(sig.Peek() + 0.5))
+				next := max(0, min(int(sig.Peek()+0.5), len(outputTokenStops)-1))
 				if next != index {
 					provider.MaxTokens = outputTokenStops[next]
 					a.scheduleSettingsSave()
@@ -522,7 +522,7 @@ func (a *App) outputRow(provider *models.ProviderSetting) {
 			})
 		})
 		ui.Text(func() string {
-			return formatOutputTokens(outputTokenStops[clampOutputStop(int(sig.Get()+0.5))])
+			return formatOutputTokens(outputTokenStops[max(0, min(int(sig.Get()+0.5), len(outputTokenStops)-1))])
 		}).Style(
 			style.FontSize(TypeMicroSize),
 			style.Width(52),
@@ -550,17 +550,6 @@ func nearestOutputTokenStop(tokens int) int {
 		}
 	}
 	return best
-}
-
-// clampOutputStop keeps a rounded slider position inside the stop list.
-func clampOutputStop(index int) int {
-	if index < 0 {
-		return 0
-	}
-	if index >= len(outputTokenStops) {
-		return len(outputTokenStops) - 1
-	}
-	return index
 }
 
 // formatOutputTokens reads the cap in binary K, matching the slider stops.

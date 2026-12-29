@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/backup"
@@ -45,8 +46,8 @@ func (a *App) ExportFullBackup() {
 // thread. A tombstone read failure aborts the export rather than writing a
 // backup that could resurrect a deleted book.
 func (a *App) snapshotFullBackup() (backup.Source, error) {
-	settings := models.CloneAppSettings(a.settings)
-	projects := append([]models.Project(nil), a.projects...)
+	settings := a.snapshot()
+	projects := slices.Clone(a.projects)
 	for i := range projects {
 		projects[i] = models.CloneProject(projects[i])
 	}
@@ -55,7 +56,7 @@ func (a *App) snapshotFullBackup() (backup.Source, error) {
 		Settings:      settings,
 		SettingsValue: backup.SettingsObject(settings),
 		CorpusValue:   backupCorpusNodeFrom(settings),
-		SharedSources: append([]models.LocalSourceDocument(nil), a.sharedSources...),
+		SharedSources: slices.Clone(a.sharedSources),
 	}
 	if a.session != nil {
 		source.ActiveID = a.session.Project.ID
@@ -77,11 +78,11 @@ func (a *App) exportAllProjects() {
 	// Every book is read on a goroutine: the loop touches the store and the
 	// already-snapshotted settings, so a shelf of a hundred books does not stop the
 	// window while it runs.
-	projects := append([]models.Project(nil), a.projects...)
+	projects := slices.Clone(a.projects)
 	for i := range projects {
 		projects[i] = models.CloneProject(projects[i])
 	}
-	settings := models.CloneAppSettings(a.settings)
+	settings := a.snapshot()
 	a.showOpenFolder("选择批量导出文件夹", func(dir string) {
 		a.Toast("正在批量导出…")
 		go func() {
@@ -143,10 +144,10 @@ func (a *App) mergeBackupSettings(raw json.RawMessage) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	previous := a.settings
-	next := models.CloneAppSettings(a.settings)
+	previous := a.snapshot()
+	next := models.CloneAppSettings(previous)
 	if err := a.applyBackupSettings(&next, raw); err != nil {
 		return err
 	}
-	return a.commitImportedSettings(previous, next, true)
+	return a.commit(previous, next, true)
 }

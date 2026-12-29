@@ -3,10 +3,6 @@
 package corpusview
 
 import (
-	"slices"
-	"strings"
-	"unicode/utf8"
-
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -180,65 +176,4 @@ func filterEntries(library *models.CorpusLibrary, search string) []int {
 		}
 	}
 	return filtered
-}
-
-func splitTags(text string) []string {
-	parts := strings.FieldsFunc(text, func(r rune) bool {
-		return r == ',' || r == '，' || r == ';' || r == '；' || r == '\n'
-	})
-	if parts == nil {
-		return []string{}
-	}
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return slices.DeleteFunc(parts, func(part string) bool { return part == "" })
-}
-
-func preview(text string, limit int) string {
-	limit = max(limit, 0)
-	if !strings.ContainsAny(text, "\r\n") {
-		clipped, truncated := clipRunes(text, limit)
-		if truncated {
-			return clipped + "…"
-		}
-		return clipped
-	}
-	var b strings.Builder
-	runes := 0
-	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == '\r' || r == '\n' }) {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			if runes >= limit {
-				b.WriteString("…")
-				return b.String()
-			}
-			b.WriteString("；")
-			runes++
-		}
-		clipped, truncated := clipRunes(part, limit-runes)
-		b.WriteString(clipped)
-		runes += utf8.RuneCountInString(clipped)
-		if truncated {
-			b.WriteString("…")
-			return b.String()
-		}
-	}
-	return b.String()
-}
-
-// clipRunes returns at most limit runes from the start of text and reports
-// whether text had more runes than fit.
-func clipRunes(text string, limit int) (string, bool) {
-	runes := 0
-	for offset := range text {
-		if runes == limit {
-			return text[:offset], true
-		}
-		runes++
-	}
-	return text, false
 }

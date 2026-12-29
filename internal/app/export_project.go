@@ -21,7 +21,7 @@ func (a *App) exportProject(project models.Project) {
 	}
 	st := a.store
 	project = models.CloneProject(project)
-	settings := models.CloneAppSettings(a.settings)
+	settings := a.snapshot()
 	a.Toast("正在导出书项目…")
 	go func() {
 		item, err := backup.ReadExportProject(st, settings, project)

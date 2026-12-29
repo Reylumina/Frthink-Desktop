@@ -2,6 +2,7 @@
 package paletteview
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -28,14 +29,10 @@ func FilterCommands(commands []Command, rawQuery string) []Command {
 	if query == "" {
 		return commands
 	}
-	matches := make([]Command, 0, len(commands))
-	for _, command := range commands {
-		if strings.Contains(strings.ToLower(command.Label), query) ||
-			strings.Contains(strings.ToLower(command.Detail), query) {
-			matches = append(matches, command)
-		}
-	}
-	return matches
+	return slices.DeleteFunc(slices.Clone(commands), func(command Command) bool {
+		return !strings.Contains(strings.ToLower(command.Label), query) &&
+			!strings.Contains(strings.ToLower(command.Detail), query)
+	})
 }
 
 // Props describes everything the command palette needs from its owner.
@@ -69,7 +66,7 @@ func Render(p Props) {
 	}
 	selectedIndex := ui.NewMemo(func() int {
 		commands := FilterCommands(p.Commands, querySig.Get())
-		return clampPaletteIndex(indexSig.Get(), len(commands))
+		return max(0, min(indexSig.Get(), len(commands)-1))
 	})
 	selection := ui.NewSelector(selectedIndex)
 	move := func(delta int) {
@@ -78,7 +75,7 @@ func Render(p Props) {
 			selectIndex(0)
 			return
 		}
-		next := clampPaletteIndex(indexSig.Peek(), len(commands)) + delta
+		next := max(0, min(indexSig.Peek(), len(commands)-1)) + delta
 		next = (next + len(commands)) % len(commands)
 		selectIndex(next)
 	}
@@ -87,7 +84,7 @@ func Render(p Props) {
 		if len(commands) == 0 {
 			return
 		}
-		index = clampPaletteIndex(index, len(commands))
+		index = max(0, min(index, len(commands)-1))
 		selectIndex(index)
 		if p.OnRun != nil {
 			p.OnRun(commands[index])
@@ -114,13 +111,6 @@ func Render(p Props) {
 	if p.OnClose != nil {
 		palette.OnShortcut(0, ui.KeyEscape, p.OnClose)
 	}
-}
-
-func clampPaletteIndex(index, count int) int {
-	if count <= 0 {
-		return 0
-	}
-	return max(0, min(index, count-1))
 }
 
 func paletteSearchBar(p Props, querySig *ui.Signal[string], indexSig *ui.Signal[int], selectIndex func(int), move func(int), run func(int)) {
@@ -166,11 +156,19 @@ func paletteEmptyState(c *ui.Context) {
 }
 
 func paletteCommandList(c *ui.Context, commands []Command, selection *ui.Selector[int], selectIndex func(int), onRun func(Command)) {
+	type commandItem struct {
+		index   int
+		command Command
+	}
+	items := make([]commandItem, len(commands))
+	for i, command := range commands {
+		items[i] = commandItem{index: i, command: command}
+	}
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Height(340)).Children(func() {
 		ui.Column().Style(style.Gap(1)).Children(func() {
-			for i, command := range commands {
-				paletteCommandRow(c, i, command, selection, selectIndex, onRun)
-			}
+			ui.For(items, func(item commandItem) int { return item.index }, func(item commandItem) {
+				paletteCommandRow(c, item.index, item.command, selection, selectIndex, onRun)
+			})
 		})
 	})
 }

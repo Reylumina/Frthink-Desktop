@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/app/universeview"
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 type universeState struct {
@@ -28,7 +29,7 @@ func (a *App) sortedUniverseEntries() []models.UniverseEntry {
 	if a.universeCacheValid && a.universeCacheKey == key {
 		return a.universeCache
 	}
-	entries := append([]models.UniverseEntry(nil), a.settings.UniverseEntries...)
+	entries := slices.Clone(a.settings.UniverseEntries)
 	slices.SortStableFunc(entries, func(a, b models.UniverseEntry) int {
 		return b.UpdatedAt.Compare(a.UpdatedAt.Time)
 	})
@@ -133,7 +134,7 @@ func (a *App) universeSharedSources() []universeview.SharedSource {
 		if a.session != nil {
 			linked = slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID)
 			if !linked {
-				detail = "本书未引用，" + formatCount(a.sharedSourceRuneCount(doc)) + " 字"
+				detail = "本书未引用，" + textutil.FormatCount(a.sharedSourceRuneCount(doc)) + " 字"
 			}
 		}
 		sources = append(sources, universeview.SharedSource{
@@ -233,7 +234,7 @@ func (a *App) saveUniverseSettings() bool {
 		a.settings.Skills[i].Name = strings.TrimSpace(a.settings.Skills[i].Name)
 	}
 	a.settings.Normalize()
-	if err := a.saveSettingsNow(); err != nil {
+	if err := a.saveNow(); err != nil {
 		a.Error("保存失败：" + err.Error())
 		return false
 	}

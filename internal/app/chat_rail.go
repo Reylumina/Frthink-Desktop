@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -165,10 +166,10 @@ var railAnchorMotion = style.Of(ui.Animate(&ui.Transition{
 // capsule glides straight to the target instead of flickering across midway turns.
 func (a *App) chatRailActive(s *Session, turns []chatTurn) int {
 	if a.rail.glide > 0 {
-		for i, turn := range turns {
-			if turn.row == a.rail.target {
-				return i
-			}
+		if index := slices.IndexFunc(turns, func(turn chatTurn) bool {
+			return turn.row == a.rail.target
+		}); index >= 0 {
+			return index
 		}
 	}
 	if s.ChatList == nil {
@@ -339,6 +340,15 @@ func (a *App) chatRail(s *Session) {
 		return
 	}
 	active := a.chatRailActive(s, turns)
+	activeRow := turns[active].row
+	type railItem struct {
+		chatTurn
+		active bool
+	}
+	items := make([]railItem, len(turns))
+	for i, turn := range turns {
+		items[i] = railItem{chatTurn: turn, active: turn.row == activeRow}
+	}
 
 	rail := ui.Column().Style(
 		style.Position(style.Absolute),
@@ -355,9 +365,9 @@ func (a *App) chatRail(s *Session) {
 				return style.Height(chatRailBand(len(turns), size.Height))
 			}),
 		).Children(func() {
-			for i := range turns {
-				a.chatRailNode(s, turns, i, active)
-			}
+			ui.For(items, func(item railItem) int { return item.row }, func(item railItem) {
+				a.chatRailNode(s, item.chatTurn, item.active)
+			})
 		})
 	})
 }
@@ -367,9 +377,8 @@ func (a *App) chatRail(s *Session) {
 // once the press ends. MyGo delivers a held pointer's moves to the element the
 // press started on, wherever the pointer goes, which is what makes scrubbing
 // across sibling nodes possible.
-func (a *App) chatRailNode(s *Session, turns []chatTurn, i, active int) {
+func (a *App) chatRailNode(s *Session, turn chatTurn, active bool) {
 	c := ui.Current()
-	turn := turns[i]
 	cell := clickableBase().Key("rail-node:"+strconv.Itoa(turn.row)).Label(turn.preview).Style(
 		style.Width(style.Fill),
 		style.Grow(1),
@@ -382,7 +391,7 @@ func (a *App) chatRailNode(s *Session, turns []chatTurn, i, active int) {
 		style.BorderColor(style.Transparent),
 	)
 
-	isActive := i == active
+	isActive := active
 	cell.Children(func() {
 		if isActive {
 			ui.Box().Key("rail-active-pill").Style(
@@ -423,6 +432,13 @@ func (a *App) chatRailNode(s *Session, turns []chatTurn, i, active int) {
 		switch ev.Kind {
 		case ui.PointerMove:
 			if ev.Button != 0 {
+				return
+			}
+			turns := chatTurns(s)
+			i := slices.IndexFunc(turns, func(candidate chatTurn) bool {
+				return candidate.row == turn.row
+			})
+			if i < 0 || len(turns) == 0 {
 				return
 			}
 			node := chatRailBand(len(turns), c.Size().Peek().Height) / float32(len(turns))

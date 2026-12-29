@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -79,9 +80,9 @@ func (a *App) chatEmptyState(s *Session) {
 				style.Justify(style.Center),
 				style.Padding(Space1, 0, 0, 0),
 			).Children(func() {
-				for _, prompt := range []string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"} {
+				ui.For([]string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"}, func(prompt string) string { return prompt }, func(prompt string) {
 					a.starterPromptChip(s, prompt)
-				}
+				})
 			})
 		})
 	})
@@ -275,58 +276,57 @@ func (a *App) composerActions(s *Session, narrow bool) {
 
 func (a *App) composerShortcutStrip(s *Session) {
 	c := ui.Current()
-	enabled := false
-	for _, sc := range a.settings.ChatShortcuts {
-		if sc.Enabled && strings.TrimSpace(sc.Text) != "" {
-			enabled = true
-			break
-		}
-	}
-	if !enabled {
-		return
-	}
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Gap(Space1),
-		style.Wrap(true),
-		style.Align(style.Center),
-	).Children(func() {
-		for _, sc := range a.settings.ChatShortcuts {
-			if !sc.Enabled || strings.TrimSpace(sc.Text) == "" {
-				continue
-			}
-			chip := clickableBase().Label(sc.Name).Style(
-				style.Padding(2, Space2),
-				style.Radius(RadiusPill),
-				motionPress,
-				deskStyle(c, func(p palette) style.Attr {
-					return style.Of(
-						style.Background(p.Sheet),
-						style.BorderWidth(1),
-						style.BorderColor(p.Rule),
-						style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
-						style.Pressed(style.Background(p.Pressed), style.Scale(0.95)),
-					)
-				}),
-			)
-			chip.Children(func() {
-				ui.Text(sc.Name).Style(
-					style.FontSize(TypeCaptionSize),
-					style.MaxLines(1),
-					kit.TextMuted(),
-				)
-			})
-			chip.OnClick(func() {
-				draft := s.draftText()
-				next := sc.Text
-				if strings.TrimSpace(draft) != "" {
-					next = strings.TrimRight(draft, "\n") + "\n" + sc.Text
+	hasEnabled := a.chatShortcuts.Select(func(list *[]models.ChatShortcut) bool {
+		return slices.ContainsFunc(*list, func(sc models.ChatShortcut) bool {
+			return sc.Enabled && strings.TrimSpace(sc.Text) != ""
+		})
+	})
+	ui.Show(hasEnabled, func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Gap(Space1),
+			style.Wrap(true),
+			style.Align(style.Center),
+		).Children(func() {
+			ui.ForStore(a.chatShortcuts, func(sc models.ChatShortcut) string { return sc.ID }, func(sc *ui.Store[models.ChatShortcut]) {
+				current := sc.Peek()
+				if !current.Enabled || strings.TrimSpace(current.Text) == "" {
+					return
 				}
-				s.setDraft(next)
-				s.Payload.ComposerDraft = next
-				s.scheduleSave(a)
+				chip := clickableBase().Label(current.Name).Style(
+					style.Padding(2, Space2),
+					style.Radius(RadiusPill),
+					motionPress,
+					deskStyle(c, func(p palette) style.Attr {
+						return style.Of(
+							style.Background(p.Sheet),
+							style.BorderWidth(1),
+							style.BorderColor(p.Rule),
+							style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
+							style.Pressed(style.Background(p.Pressed), style.Scale(0.95)),
+						)
+					}),
+				)
+				chip.Children(func() {
+					ui.Text(sc.Select(func(s *models.ChatShortcut) string { return s.Name })).Style(
+						style.FontSize(TypeCaptionSize),
+						style.MaxLines(1),
+						kit.TextMuted(),
+					)
+				})
+				chip.OnClick(func() {
+					text := sc.Peek().Text
+					draft := s.draftText()
+					next := text
+					if strings.TrimSpace(draft) != "" {
+						next = strings.TrimRight(draft, "\n") + "\n" + text
+					}
+					s.setDraft(next)
+					s.Payload.ComposerDraft = next
+					s.scheduleSave(a)
+				})
 			})
-		}
+		})
 	})
 }
 
@@ -392,14 +392,14 @@ func (a *App) userMessageBubble(message *models.ChatMessage) {
 		style.Padding(Space2, Space3),
 	).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
-			for _, paragraph := range splitProseParagraphs(message.Content()) {
-				ui.Text(paragraph).Style(
+			ui.For(indexTexts(splitProseParagraphs(message.Content())), func(item indexedText) int { return item.index }, func(item indexedText) {
+				ui.Text(item.text).Style(
 					style.Font(typography.FontFamily),
 					style.FontSize(bodySize),
 					style.LineHeight(bodyLine),
 					kit.TextInk(),
 				)
-			}
+			})
 		})
 	})
 }

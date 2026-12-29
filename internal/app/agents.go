@@ -232,7 +232,7 @@ func agentTaskTimeline(s *Session) {
 		style.Gap(Space1),
 		motionCollapse,
 	).Children(func() {
-		for _, event := range events[start:] {
+		ui.For(events[start:], func(event models.AgentTaskEvent) int { return event.Seq }, func(event models.AgentTaskEvent) {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 				ui.Text("•").Style(
 					style.FontSize(TypeCaptionSize),
@@ -246,6 +246,6 @@ func agentTaskTimeline(s *Session) {
 					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 				)
 			})
-		}
+		})
 	})
 }

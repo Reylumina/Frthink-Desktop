@@ -257,12 +257,11 @@ func (a *App) pruneCoverCache(oldProjects, newProjects []models.Project) {
 	}
 	for key := range a.coverCache {
 		id := ""
-		switch {
-		case strings.HasPrefix(key, "project:"):
-			id = strings.TrimPrefix(key, "project:")
-		case strings.HasPrefix(key, "bookinfo:"):
-			id = strings.TrimPrefix(key, "bookinfo:")
-		default:
+		if rest, ok := strings.CutPrefix(key, "project:"); ok {
+			id = rest
+		} else if rest, ok := strings.CutPrefix(key, "bookinfo:"); ok {
+			id = rest
+		} else {
 			continue
 		}
 		old, hadOld := oldByID[id]

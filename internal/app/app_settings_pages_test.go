@@ -18,8 +18,8 @@ func TestSettingsOpensSkillsAsASecondaryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/settings" || a.settingsTabSignal().Peek() != settingsTabWriting {
-		t.Fatalf("writing section = %q tab %d", a.router.Path(), a.settingsTabSignal().Peek())
+	if a.router.Path() != "/settings" || a.currentSettingsTab() != settingsTabWriting {
+		t.Fatalf("writing section = %q tab %d", a.router.Path(), a.currentSettingsTab())
 	}
 	if !tt.HasText("提示词集成") || tt.HasText("全局预设与技能") {
 		t.Fatalf("writing overview texts = %q", tt.Texts())

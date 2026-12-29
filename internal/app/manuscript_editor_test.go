@@ -85,7 +85,7 @@ func TestManuscriptSpansIndentAndHeadings(t *testing.T) {
 	}
 }
 
-func TestManuscriptEnterNeverCreatesBlankParagraph(t *testing.T) {
+func TestManuscriptEnter(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 	s := a.session
 	s.Body.Set("第一段。")
@@ -111,5 +111,41 @@ func TestManuscriptEnterNeverCreatesBlankParagraph(t *testing.T) {
 	tt.Frame()
 	if got := s.Body.String(); got != "第一段。\n" {
 		t.Fatalf("repeated Enter created a blank paragraph: %q", got)
+	}
+}
+
+func TestManuscriptCrumb(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	a.router.Push("/manuscript/" + a.session.Project.ID)
+	settlePage(tt)
+
+	if got := a.windowCrumb(); got != "正文" {
+		t.Fatalf("windowCrumb() = %q, want %q", got, "正文")
+	}
+}
+
+func TestManuscriptTrimIndent(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	a.session.Body.Set("第一章\n\u3000\u3000第一段。\n  第二段。")
+	a.router.Push("/manuscript/" + a.session.Project.ID)
+	settlePage(tt)
+
+	if !tt.HasText("去首行缩进") {
+		t.Fatalf("expected 去首行缩进 button when text has leading indent: %q", tt.Texts())
+	}
+	if err := tt.Click("去首行缩进"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.session.Body.String(); got != "第一章\n第一段。\n第二段。" {
+		t.Fatalf("trimmed manuscript = %q", got)
 	}
 }

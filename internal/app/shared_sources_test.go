@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"testing"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/store"
 )
 
 func TestMergeSharedSourcesKeepsNewest(t *testing.T) {
@@ -112,5 +114,41 @@ func TestSharedSourceContentLoadsOnDemandAfterRestart(t *testing.T) {
 	restarted.openSharedSourceModal(doc)
 	if !restarted.sharedSourceOpen.Peek() || restarted.sharedSourceDraft.Content != "海雾常年不散。" {
 		t.Fatalf("editor draft = %+v open=%v", restarted.sharedSourceDraft, restarted.sharedSourceOpen.Peek())
+	}
+}
+
+func TestSharedSourceBlocksOverwrite(t *testing.T) {
+	root := t.TempDir()
+	cipherA, err := store.NewCipher(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedA, err := store.New(root, cipherA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := models.LocalSourceDocument{ID: "doc-1", Name: "资料", Content: "原文"}
+	if err := sealedA.SaveSharedSources([]models.LocalSourceDocument{doc}); err != nil {
+		t.Fatal(err)
+	}
+
+	cipherB, err := store.NewCipher(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongKey, err := store.New(root, cipherB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(wrongKey)
+	if a.sharedSourcesErr == "" {
+		t.Fatal("expected the unreadable shared library to be recorded")
+	}
+	if a.saveSharedSources() {
+		t.Fatal("saving over an unreadable shared library must be refused")
+	}
+	loaded, err := sealedA.LoadSharedSources()
+	if err != nil || len(loaded.Documents) != 1 || loaded.Documents[0].ID != "doc-1" {
+		t.Fatalf("original shared library was overwritten: %+v err=%v", loaded, err)
 	}
 }

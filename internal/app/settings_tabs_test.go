@@ -18,8 +18,8 @@ func TestSettingsTabsKeepTheRailMounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/settings" || a.settingsTabSignal().Peek() != settingsTabAppearance {
-		t.Fatalf("appearance section = %q tab %d", a.router.Path(), a.settingsTabSignal().Peek())
+	if a.router.Path() != "/settings" || a.currentSettingsTab() != settingsTabAppearance {
+		t.Fatalf("appearance section = %q tab %d", a.router.Path(), a.currentSettingsTab())
 	}
 	if !tt.HasText("明暗外观") {
 		t.Fatalf("appearance body is missing: %v", tt.Texts())
@@ -40,5 +40,19 @@ func TestSettingsDeepLinksStillSelectTheirSection(t *testing.T) {
 	}
 	if !tt.HasText("累计消耗") {
 		t.Fatalf("storage body is missing: %v", tt.Texts())
+	}
+}
+
+func TestSettingsNav(t *testing.T) {
+	a := newTestApp(t)
+	for _, path := range []string{
+		"/settings", "/appearance", "/materials", "/materials/skills", "/materials/corpus",
+		"/materials/rules", "/materials/worldbuild", "/materials/prompts", "/archive",
+		"/storage", "/about", "/skills",
+	} {
+		a.router.Replace(path)
+		if !a.navActive("/settings") {
+			t.Errorf("navActive(/settings) is false on %s", path)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // The reply half of the dock: how one answer is drawn, its reasoning section,
@@ -114,7 +115,7 @@ func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpe
 		if snippet == "" {
 			snippet = "（空回复）"
 		} else {
-			snippet = preview(snippet, 48)
+			snippet = textutil.Preview(snippet, 48)
 		}
 		typography := a.bodyTypography()
 		ui.Text(snippet).Key("reply-snippet:"+message.ID).Style(
@@ -290,13 +291,13 @@ func (a *App) reasoningParagraphs(reasoning string) {
 	typography := a.bodyTypography()
 	gap := float32(typography.ParagraphGap)
 	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
-		for _, paragraph := range splitProseParagraphs(reasoning) {
-			ui.Text(paragraph).Style(
+		ui.For(indexTexts(splitProseParagraphs(reasoning)), func(item indexedText) int { return item.index }, func(item indexedText) {
+			ui.Text(item.text).Style(
 				style.FontSize(TypeSmallSize),
 				style.LineHeight(TypeSmallLine),
 				kit.TextMuted(),
 			)
-		}
+		})
 	})
 }
 
@@ -341,14 +342,14 @@ func (a *App) chatBody(s *Session, message *models.ChatMessage) {
 	bodySize := float32(typography.FontSize)
 	bodyLine := float32(typography.LineHeight)
 	ui.Column().Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
-		for _, paragraph := range splitProseParagraphs(text) {
-			ui.Text(paragraph).Style(
+		ui.For(indexTexts(splitProseParagraphs(text)), func(item indexedText) int { return item.index }, func(item indexedText) {
+			ui.Text(item.text).Style(
 				style.Font(typography.FontFamily),
 				style.FontSize(bodySize),
 				style.LineHeight(bodyLine),
 				kit.TextInk(),
 			)
-		}
+		})
 	})
 }
 

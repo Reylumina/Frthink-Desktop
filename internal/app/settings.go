@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -24,55 +25,67 @@ const (
 	settingsTabAbout
 )
 
-var settingsTabLabels = []string{"连接与模型", "提示词与资料", "存档与备份", "存储与用量", "外观与交互", "关于"}
+type settingsTabItem struct {
+	tab   settingsTab
+	label string
+	name  string
+}
 
-// settingsTabNames are the stable names used in notes and tests. The six
-// sections share the /settings page; the active one lives in settingsTabSig
-// so a click swaps the body in place, keeps the rail mounted and does not run
-// a router transition.
-var settingsTabNames = []string{"providers", "writing", "archive", "storage", "appearance", "about"}
+// settingsTabItems is the single ordered source for the rail, the narrow tab
+// row and the /settings query names. MyGo keeps the same page mounted when
+// only its query changes, so switching sections swaps the body in place.
+var settingsTabItems = []settingsTabItem{
+	{tab: settingsTabProviders, label: "连接与模型", name: "providers"},
+	{tab: settingsTabWriting, label: "提示词与资料", name: "writing"},
+	{tab: settingsTabArchive, label: "存档与备份", name: "archive"},
+	{tab: settingsTabStorage, label: "存储与用量", name: "storage"},
+	{tab: settingsTabAppearance, label: "外观与交互", name: "appearance"},
+	{tab: settingsTabAbout, label: "关于", name: "about"},
+}
 
 type settingsUIState struct {
-	settingsRev      uint64
-	settingsTabSig   ui.Signal[settingsTab]
-	newShortcutName  string
-	newShortcutText  string
-	chatShortcutsRev ui.Signal[uint64]
+	settingsRev     uint64
+	newShortcutName string
+	newShortcutText string
 }
 
 func (a *App) currentSettingsTab() settingsTab {
-	return settingsTabForPath(ui.Untrack(a.router.Path), a.settingsTabSignal().Peek())
+	path := a.router.Path()
+	if path == "/settings" {
+		return settingsTabForName(a.router.Query("tab"))
+	}
+	return settingsTabForLegacyPath(path)
 }
 
-func settingsTabForPath(path string, fallback settingsTab) settingsTab {
-	switch {
-	case strings.HasPrefix(path, "/skills"):
-		return settingsTabWriting
-	case strings.HasPrefix(path, "/materials"):
-		return settingsTabWriting
-	case strings.HasPrefix(path, "/archive"):
-		return settingsTabArchive
-	case strings.HasPrefix(path, "/storage"):
-		return settingsTabStorage
-	case strings.HasPrefix(path, "/appearance"):
-		return settingsTabAppearance
-	case strings.HasPrefix(path, "/about"):
-		return settingsTabAbout
+func settingsTabForName(name string) settingsTab {
+	index := slices.IndexFunc(settingsTabItems, func(item settingsTabItem) bool {
+		return item.name == name
+	})
+	if index < 0 {
+		return settingsTabProviders
 	}
-	return fallback
+	return settingsTabItems[index].tab
 }
 
-func (a *App) settingsTabSignal() *ui.Signal[settingsTab] { return &a.settingsTabSig }
+var legacySettingsTabs = map[string]settingsTab{
+	"skills":     settingsTabWriting,
+	"materials":  settingsTabWriting,
+	"archive":    settingsTabArchive,
+	"storage":    settingsTabStorage,
+	"appearance": settingsTabAppearance,
+	"about":      settingsTabAbout,
+}
 
-func (a *App) applySettingsTab(tab settingsTab) {
-	if int(tab) < 0 || int(tab) >= len(settingsTabNames) || a.settingsTabSig.Peek() == tab {
-		return
-	}
-	writeSignal(a, &a.settingsTabSig, tab)
+func settingsTabForLegacyPath(path string) settingsTab {
+	section, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	return legacySettingsTabs[section]
+}
+
+func settingsRoute(tab settingsTab) string {
+	return "/settings?tab=" + settingsTabItems[tab].name
 }
 
 func (a *App) settingsPage() {
-	tabSig := a.settingsTabSignal()
 	narrow := isNarrow() || a.pageWidth() < 900
 	if narrow {
 		ui.Column().Style(
@@ -83,7 +96,7 @@ func (a *App) settingsPage() {
 			a.settingsPageHeader()
 			a.settingsTabs()
 			ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-				ui.Dynamic(func() { a.settingsBody(tabSig.Get()) })
+				ui.Dynamic(func() { a.settingsBody(a.currentSettingsTab()) })
 			})
 			divider()
 			a.settingsFooter()
@@ -114,7 +127,7 @@ func (a *App) settingsPage() {
 					style.Gap(Space1),
 				).Children(func() { a.settingsRail() })
 				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					ui.Dynamic(func() { a.settingsBody(tabSig.Get()) })
+					ui.Dynamic(func() { a.settingsBody(a.currentSettingsTab()) })
 				})
 			})
 			divider()
@@ -128,10 +141,11 @@ func (a *App) settingsPage() {
 // does; a pill gliding between rows would cover the labels it passes.
 func (a *App) settingsRail() {
 	c := ui.Current()
-	tabSig := a.settingsTabSignal()
-	sel := ui.NewSelector(tabSig)
-	for i, label := range settingsTabLabels {
-		index := settingsTab(i)
+	active := ui.NewMemo(func() settingsTab { return a.currentSettingsTab() })
+	sel := ui.NewSelector(active)
+	ui.For(settingsTabItems, func(item settingsTabItem) string { return item.name }, func(tabItem settingsTabItem) {
+		index := tabItem.tab
+		label := tabItem.label
 		itemStyle := []style.Attr{
 			style.Width(style.Fill),
 			style.Height(ControlHeightLarge),
@@ -144,14 +158,14 @@ func (a *App) settingsRail() {
 			style.BorderColor(style.Transparent),
 			style.Pressed(style.Scale(0.985)),
 			motionPress,
+			style.Dynamic(func() style.Attr {
+				p := design.For(c.Theme())
+				if sel.Is(index) {
+					return style.Attr{}
+				}
+				return style.Hover(style.Background(p.Hover))
+			}),
 		}
-		itemStyle = append(itemStyle, style.Dynamic(func() style.Attr {
-			p := design.For(c.Theme())
-			if sel.Is(index) {
-				return style.Attr{}
-			}
-			return style.Hover(style.Background(p.Hover))
-		}))
 		item := clickableBase().Label(label).Style(itemStyle...).FocusRing(false)
 		item.AccessSelected(func() bool { return sel.Is(index) })
 		item.Children(func() {
@@ -219,9 +233,9 @@ func (a *App) settingsRail() {
 			})
 		})
 		item.OnClick(func() {
-			a.setSettingsTab(index)
+			a.replacePage(settingsRoute(index))
 		})
-	}
+	})
 }
 
 // settingsTabGlyph is the icon each section keeps everywhere in the product.
@@ -259,22 +273,6 @@ func (a *App) settingsTabDetail(tab settingsTab) string {
 		return "v" + version.Version
 	}
 	return ""
-}
-
-// setSettingsTab is the one place the six settings sections are named, so
-// the rail and the narrow category row cannot drift apart. The section is app
-// state, not a route: the page stays mounted, the rail keeps the focus and the
-// body swaps without a page transition. Deep links such as /materials/skills
-// and /archive still select their section through settingsTabForPath when the
-// router navigates.
-func (a *App) setSettingsTab(tab settingsTab) {
-	if int(tab) < 0 || int(tab) >= len(settingsTabNames) {
-		return
-	}
-	a.applySettingsTab(tab)
-	if a.router.Path() != "/settings" {
-		a.replacePage("/settings")
-	}
 }
 
 // settingsScroll wraps a tab body in the shared scroll column so every
@@ -386,19 +384,19 @@ func (a *App) settingsShellTitle() string {
 }
 
 func (a *App) settingsTabs() {
-	tabSig := a.settingsTabSignal()
-	sel := ui.NewSelector(tabSig)
+	active := ui.NewMemo(func() settingsTab { return a.currentSettingsTab() })
+	sel := ui.NewSelector(active)
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Wrap(true)).Children(func() {
-			for i, label := range settingsTabLabels {
-				index := i
-				tab := underlineTabReactive(label, func() bool {
-					return sel.Is(settingsTab(index))
+			ui.For(settingsTabItems, func(item settingsTabItem) string { return item.name }, func(item settingsTabItem) {
+				index := item.tab
+				tab := underlineTabReactive(item.label, func() bool {
+					return sel.Is(index)
 				}, TypeSmallSize, ControlHeightSmall, Space1)
 				tab.OnClick(func() {
-					a.setSettingsTab(settingsTab(index))
+					a.replacePage(settingsRoute(index))
 				})
-			}
+			})
 		})
 		divider()
 	})

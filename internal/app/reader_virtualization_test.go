@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/textutil"
 )
 
 func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T) {
@@ -56,7 +57,7 @@ func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T)
 		}
 		if got.UTF16 != want[i].UTF16 || got.Text != want[i].Text {
 			t.Fatalf("paragraph %d = (%d, %q...), want (%d, %q...)", i,
-				got.UTF16, preview(got.Text, 24), want[i].UTF16, preview(want[i].Text, 24))
+				got.UTF16, textutil.Preview(got.Text, 24), want[i].UTF16, textutil.Preview(want[i].Text, 24))
 		}
 	}
 	if len(s.readerPages.entries) > pageCacheEntries {

@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/textutil"
 )
 
 // bodyRangeValues defines the body-range slider choices. Zero means the whole
@@ -54,17 +55,17 @@ func compactChars(count int) string {
 	case count >= 1_000 && count%1_000 == 0:
 		return fmt.Sprintf("%dK 字", count/1_000)
 	default:
-		return fmt.Sprintf("%s 字", formatCount(count))
+		return fmt.Sprintf("%s 字", textutil.FormatCount(count))
 	}
 }
 
 func bodyRangeLabel(s *Session) string {
 	size := bodyCharacterCount(s)
 	if s.Payload.BodyPromptSendWhole {
-		return fmt.Sprintf("全文（%s 字）", formatCount(size))
+		return fmt.Sprintf("全文（%s 字）", textutil.FormatCount(size))
 	}
 	return fmt.Sprintf("末尾 %s / 正文 %s 字",
-		compactChars(s.Payload.BodyPromptTailCodePoints), formatCount(size))
+		compactChars(s.Payload.BodyPromptTailCodePoints), textutil.FormatCount(size))
 }
 
 func continuationAnchorLabel(s *Session) string {
@@ -76,7 +77,7 @@ func continuationAnchorLabel(s *Session) string {
 	if *anchor >= total {
 		return "正文末尾"
 	}
-	return fmt.Sprintf("第 %s 字处", formatCount(*anchor))
+	return fmt.Sprintf("第 %s 字处", textutil.FormatCount(*anchor))
 }
 
 func (a *App) bodyMenuPanel(s *Session, panel ui.Element) {
@@ -210,7 +211,7 @@ func (a *App) setContinuationAnchor(s *Session) {
 		a.Toast("续写锚点已设在正文末尾")
 		return
 	}
-	a.Toast(fmt.Sprintf("续写锚点已设在第 %s 字处", formatCount(offset)))
+	a.Toast(fmt.Sprintf("续写锚点已设在第 %s 字处", textutil.FormatCount(offset)))
 }
 
 // importManuscript replaces the whole book body with a plain-text file. It
@@ -256,7 +257,7 @@ func (a *App) applyManuscript(s *Session, text string) {
 	s.Payload.Manuscript = s.Body.String()
 	s.Payload.Chapters = models.ScanChapters(s.Payload.Manuscript)
 	s.SaveNow(a)
-	a.Toast(fmt.Sprintf("已导入正文，共 %s 字", formatCount(bodyCharacterCount(s))))
+	a.Toast(fmt.Sprintf("已导入正文，共 %s 字", textutil.FormatCount(bodyCharacterCount(s))))
 }
 
 // readManuscriptFile is the blocking half of the import: stat, size guard, read

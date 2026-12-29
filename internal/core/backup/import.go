@@ -5,12 +5,12 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/textutil"
 )
 
 // WriteImportedBook persists one imported book. When store.ShouldPageBody
@@ -178,7 +178,7 @@ func PrepareImport(plan *frarchive.FullBackupPlan, existingTombstones []models.P
 }
 
 func previewMergedTombstones(existing, incoming []models.ProjectDeletionTombstone) []models.ProjectDeletionTombstone {
-	items := append([]models.ProjectDeletionTombstone(nil), existing...)
+	items := slices.Clone(existing)
 	indexByID := make(map[string]int, len(items))
 	for i := range items {
 		indexByID[items[i].ProjectID] = i
@@ -307,7 +307,7 @@ func importSharedSources(st *store.Store, plan *frarchive.FullBackupPlan, job *I
 		doc := &candidate[i]
 		if doc.Content != "" {
 			runes[doc.ID] = utf8.RuneCountInString(doc.Content)
-			previews[doc.ID] = preview(doc.Content, 70)
+			previews[doc.ID] = textutil.Preview(doc.Content, 70)
 			continue
 		}
 		if _, ok := runes[doc.ID]; !ok {
@@ -357,69 +357,4 @@ func storeSharedSourceContent(st *store.Store, id, content string, runes map[str
 	runes[id] = count
 	previews[id] = previewText
 	return nil
-}
-
-// preview collapses newlines into a short preview for the shared-source index.
-func preview(text string, limit int) string {
-	if limit < 0 {
-		limit = 0
-	}
-	if !strings.ContainsAny(text, "\r\n") {
-		count := 0
-		for offset := 0; offset < len(text); {
-			if count == limit {
-				return text[:offset] + "…"
-			}
-			_, size := utf8.DecodeRuneInString(text[offset:])
-			if size == 0 {
-				break
-			}
-			offset += size
-			count++
-		}
-		return text
-	}
-	var b strings.Builder
-	b.Grow(min(len(text), limit*3+3))
-	runes := 0
-	truncated := false
-	writePart := func(part string) bool {
-		for offset := 0; offset < len(part); {
-			if runes >= limit {
-				truncated = true
-				return false
-			}
-			r, size := utf8.DecodeRuneInString(part[offset:])
-			if size == 0 {
-				break
-			}
-			b.WriteRune(r)
-			offset += size
-			runes++
-		}
-		return true
-	}
-	first := true
-	start := 0
-	for i := 0; i <= len(text); i++ {
-		if i < len(text) && text[i] != '\r' && text[i] != '\n' {
-			continue
-		}
-		part := strings.TrimSpace(text[start:i])
-		start = i + 1
-		if part == "" {
-			continue
-		}
-		if !first && !writePart("；") {
-			break
-		}
-		first = false
-		if !writePart(part) {
-			break
-		}
-	}
-	if truncated {
-		b.WriteString("…")
-	}
-	return b.String()
 }

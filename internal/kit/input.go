@@ -39,9 +39,16 @@ func fieldTextStyle(c *ui.Context) s.Attr {
 	})
 }
 
+// StringInput is a string field a text control can edit: a plain pointer or a
+// store field.
+type StringInput interface {
+	*string | *ui.Store[string]
+}
+
 // TextInput renders the standard desk single-line input: recessed p.Field at rest,
-// lifting to p.Sheet with an accent ring when focused.
-func TextInput(value *string, onSubmit ...func()) ui.Element {
+// lifting to p.Sheet with an accent ring when focused. It accepts a *string or
+// a *ui.Store[string] field.
+func TextInput[T StringInput](value T, onSubmit ...func()) ui.Element {
 	return textInput(
 		value,
 		design.ControlHeightComfort,
@@ -52,7 +59,7 @@ func TextInput(value *string, onSubmit ...func()) ui.Element {
 }
 
 // PasswordInput renders TextInput with the characters masked.
-func PasswordInput(value *string, onSubmit ...func()) ui.Element {
+func PasswordInput[T StringInput](value T, onSubmit ...func()) ui.Element {
 	return textInput(
 		value,
 		design.ControlHeightComfort,
@@ -63,7 +70,7 @@ func PasswordInput(value *string, onSubmit ...func()) ui.Element {
 }
 
 // CompactTextInput renders a 32 DIP single-line input for toolbars and dialogs.
-func CompactTextInput(value *string, onSubmit ...func()) ui.Element {
+func CompactTextInput[T StringInput](value T, onSubmit ...func()) ui.Element {
 	return textInput(
 		value,
 		design.ControlHeight,
@@ -73,14 +80,24 @@ func CompactTextInput(value *string, onSubmit ...func()) ui.Element {
 	)
 }
 
-func textInput(
-	value *string,
+func textInput[T StringInput](
+	value T,
 	height, radius float32,
 	password bool,
 	onSubmit ...func(),
 ) ui.Element {
+	sig, commit := bindString(value)
+	return textInputSignal(sig, height, radius, password, commit, onSubmit...)
+}
+
+func textInputSignal(
+	sig *ui.Signal[string],
+	height, radius float32,
+	password bool,
+	commit func(),
+	onSubmit ...func(),
+) ui.Element {
 	c := ui.Current()
-	sig := ui.NewSignal(*value)
 	input := ui.TextInput(sig)
 	if password {
 		input = input.Password(true)
@@ -95,14 +112,44 @@ func textInput(
 		fieldTextStyle(c),
 		fieldSurfaceStyle(c, radius),
 	)
-	styled.OnChange(func() { *value = sig.Peek() })
+	styled.OnChange(commit)
 	return styled
 }
 
 // TextArea renders a desk-styled multi-line text area with consistent focus lift.
-func TextArea(value *string, onSubmit ...func()) ui.Element {
+// It accepts a *string or a *ui.Store[string] field.
+func TextArea[T StringInput](value T, onSubmit ...func()) ui.Element {
+	sig, commit := bindString(value)
+	return textAreaSignal(sig, commit, onSubmit...)
+}
+
+// storeSignal mirrors a store value into a signal so MyGo's signal-bound
+// inputs can edit it and follow external updates.
+func storeSignal[T comparable](store *ui.Store[T]) *ui.Signal[T] {
+	sig := ui.NewSignal(store.Peek())
+	ui.Watch(store.Get, func(v, _ T) {
+		if sig.Peek() != v {
+			sig.Set(v)
+		}
+	})
+	return sig
+}
+
+func bindString[T StringInput](value T) (*ui.Signal[string], func()) {
+	switch v := any(value).(type) {
+	case *string:
+		sig := ui.NewSignal(*v)
+		return sig, func() { *v = sig.Peek() }
+	case *ui.Store[string]:
+		sig := storeSignal(v)
+		return sig, func() { v.Set(sig.Peek()) }
+	default:
+		panic("kit: unsupported string input")
+	}
+}
+
+func textAreaSignal(sig *ui.Signal[string], commit func(), onSubmit ...func()) ui.Element {
 	c := ui.Current()
-	sig := ui.NewSignal(*value)
 	area := ui.TextArea(sig)
 	if len(onSubmit) > 0 && onSubmit[0] != nil {
 		area.OnSubmit(onSubmit[0])
@@ -114,7 +161,7 @@ func TextArea(value *string, onSubmit ...func()) ui.Element {
 		fieldTextStyle(c),
 		fieldSurfaceStyle(c, design.RadiusControl),
 	)
-	styled.OnChange(func() { *value = sig.Peek() })
+	styled.OnChange(commit)
 	return styled
 }
 

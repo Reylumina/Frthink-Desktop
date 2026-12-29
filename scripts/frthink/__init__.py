@@ -1,0 +1,1 @@
+"""Frthink Desktop workflow commands."""

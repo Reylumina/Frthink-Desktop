@@ -209,10 +209,10 @@ func (SummaryKey) MessageKey(id, content string) string {
 
 // MessageID extracts the message id from a user: key.
 func (SummaryKey) MessageID(key string) string {
-	if !strings.HasPrefix(key, "user:") {
+	rest, ok := strings.CutPrefix(key, "user:")
+	if !ok {
 		return ""
 	}
-	rest := strings.TrimPrefix(key, "user:")
 	before, _, ok := strings.CutLast(rest, ":")
 	if !ok {
 		return ""

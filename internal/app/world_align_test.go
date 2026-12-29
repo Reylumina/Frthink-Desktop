@@ -81,7 +81,7 @@ func TestWorkbenchPagesShareTopBar(t *testing.T) {
 		if !found {
 			t.Fatalf("%s has no header title %q", probe.route, probe.title)
 		}
-		actions := accessWithRoleAndName(tt, ui.RoleButton, probe.action)
+		actions := byRole(tt, ui.RoleButton, probe.action)
 		if len(actions) == 0 {
 			t.Fatalf("%s has no header action %q", probe.route, probe.action)
 		}

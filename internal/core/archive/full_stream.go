@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"frthink/internal/core/models"
 )
@@ -198,13 +199,7 @@ func (p *FullBackupPlan) ProjectIDs() []string {
 	if p == nil {
 		return nil
 	}
-	ids := make([]string, 0, len(p.newIDs))
-	for _, id := range p.newIDs {
-		if id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return slices.DeleteFunc(slices.Clone(p.newIDs), func(id string) bool { return id == "" })
 }
 
 // KeptProjects reports how many books the plan will import after tombstones.

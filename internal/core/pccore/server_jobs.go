@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
@@ -239,7 +238,7 @@ func (s *Server) runDistillationJob(ctx context.Context, jobID string, src store
 			SourceID:       src.meta.ID,
 			BaselineSHA256: src.sha,
 			Cursor: models.DistillationCursor{
-				ProcessedUTF16: len(utf16.Encode([]rune(src.text))),
+				ProcessedUTF16: models.UTF16Length(src.text),
 				PrefixHash:     src.sha,
 			},
 		}

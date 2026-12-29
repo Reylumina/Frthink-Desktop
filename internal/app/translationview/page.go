@@ -13,6 +13,7 @@ import (
 	"frthink/internal/design"
 	"frthink/internal/kit"
 	"frthink/internal/plaintext"
+	"frthink/internal/textutil"
 )
 
 // Props describes everything the translation workbench needs from its owner.
@@ -287,7 +288,7 @@ func segmentCard(p Props, item models.PlannedTranslation) {
 			)
 			if hasTranslation {
 				kit.HairlineRule()
-				ui.Text(indentText(translated)).Style(
+				ui.Text(textutil.Indent(translated)).Style(
 					style.Font(p.ReaderFont),
 					style.FontSize(p.ReaderFontSize),
 					style.LineHeight(p.ReaderLineHeight),
@@ -344,54 +345,4 @@ func keepOneLine(label ui.Element, text string) {
 func cachedTranslation(cache map[string]string, hash string) (string, bool) {
 	text, ok := cache[hash]
 	return text, ok && strings.TrimSpace(text) != ""
-}
-
-// indentText adds classic Chinese two-em first-line indentation
-// ("\u3000\u3000") to every body paragraph line, normalizing existing leading
-// spaces/tabs and skipping empty lines and Markdown structural lines.
-func indentText(text string) string {
-	if text == "" {
-		return text
-	}
-	lines := strings.Split(text, "\n")
-	indented := make([]string, len(lines))
-	changed := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !isMarkdownBlockLine(trimmed) {
-			indented[i] = "\u3000\u3000" + trimmed
-		} else {
-			indented[i] = trimmed
-		}
-		if indented[i] != line {
-			changed = true
-		}
-	}
-	if !changed {
-		return text
-	}
-	return strings.Join(indented, "\n")
-}
-
-func isMarkdownBlockLine(trimmed string) bool {
-	if strings.HasPrefix(trimmed, "#") ||
-		strings.HasPrefix(trimmed, ">") ||
-		strings.HasPrefix(trimmed, "```") ||
-		strings.HasPrefix(trimmed, "- ") ||
-		strings.HasPrefix(trimmed, "* ") ||
-		strings.HasPrefix(trimmed, "+ ") ||
-		strings.HasPrefix(trimmed, "---") ||
-		strings.HasPrefix(trimmed, "***") ||
-		strings.HasPrefix(trimmed, "___") {
-		return true
-	}
-	// Ordered list item, e.g. "1. foo" or "12) bar"
-	i := 0
-	for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
-		i++
-	}
-	if i > 0 && i+1 < len(trimmed) && (trimmed[i] == '.' || trimmed[i] == ')') && trimmed[i+1] == ' ' {
-		return true
-	}
-	return false
 }

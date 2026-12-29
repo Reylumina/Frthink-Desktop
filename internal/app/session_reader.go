@@ -479,11 +479,10 @@ func (s *Session) StepReaderChapter(delta, top int) {
 	current := s.ReaderChapterAt(top)
 	index := 0
 	if current != nil {
-		for i, ch := range s.Payload.Chapters {
-			if ch.ID == current.ID {
-				index = i
-				break
-			}
+		if i := slices.IndexFunc(s.Payload.Chapters, func(ch models.Chapter) bool {
+			return ch.ID == current.ID
+		}); i >= 0 {
+			index = i
 		}
 	} else if delta > 0 {
 		index = -1

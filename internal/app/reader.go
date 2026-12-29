@@ -10,6 +10,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // readerPage is the calm, distraction-free reading surface: a 44 DIP workbench
@@ -251,7 +252,7 @@ func (a *App) readerMetaLine(s *Session, top int) string {
 	if chapter := s.ReaderChapterAt(top); chapter != nil {
 		meta = append(meta, chapter.Title)
 	}
-	meta = append(meta, formatCount(s.WordCount)+" 字")
+	meta = append(meta, textutil.FormatCount(s.WordCount)+" 字")
 	return strings.Join(meta, "  ")
 }
 
@@ -271,12 +272,4 @@ func (a *App) readerTextWidth(narrow bool) float32 {
 
 func (a *App) readerBandWidth(narrow bool) float32 {
 	return readerview.BandWidth(a.pageWidth(), narrow, a.bodyTypography().FontSize)
-}
-
-func (a *App) readerInk() style.Color {
-	return readerview.Ink(ui.Current().Theme())
-}
-
-func readerDarkTheme(t *ui.Theme) *ui.Theme {
-	return readerview.DarkTheme(t)
 }

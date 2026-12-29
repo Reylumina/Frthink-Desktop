@@ -13,6 +13,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // Props describes everything the shelf page needs from its owner.
@@ -70,7 +71,7 @@ func Render(p Props) {
 			total += *project.BodyCharacterCount
 		}
 	}
-	colophon := fmt.Sprintf("%d 本书 · %s 字", len(p.Projects), formatCount(total))
+	colophon := fmt.Sprintf("%d 本书 · %s 字", len(p.Projects), textutil.FormatCount(total))
 	if len(p.Projects) > 0 {
 		colophon += " · 最近 " + p.Projects[0].UpdatedAt.Format("01-02 15:04")
 	}
@@ -218,9 +219,9 @@ func grid(p Props, projects []models.Project) {
 						style.Gap(design.Space5),
 						style.Align(style.Start),
 					).Children(func() {
-						for _, project := range projects[start:end] {
+						ui.For(projects[start:end], func(project models.Project) string { return project.ID }, func(project models.Project) {
 							bookCard(p, project)
-						}
+						})
 					})
 				}
 				if window.lastRow < rowCount {

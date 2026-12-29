@@ -12,6 +12,7 @@ import (
 	"frthink/internal/app/readerview"
 	"frthink/internal/core/models"
 	"frthink/internal/plaintext"
+	"frthink/internal/textutil"
 )
 
 // bodyEditorLook is the editor configuration that needs a remount when it
@@ -188,7 +189,7 @@ func styleManuscriptSpans(spans []ui.Span, indent float32) []ui.Span {
 		}
 		return spans
 	}
-	if indent <= 0 || !readerview.ShouldIndent(line) {
+	if indent <= 0 || !textutil.ShouldIndent(line) {
 		return spans
 	}
 	if strings.TrimLeftFunc(line, unicode.IsSpace) != line {

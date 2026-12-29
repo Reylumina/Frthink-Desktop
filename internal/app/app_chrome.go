@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -10,6 +9,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 	"frthink/internal/version"
 )
 
@@ -234,14 +234,7 @@ func sidebarMeta(project models.Project, counts map[string]int) string {
 	if project.BodyCharacterCount != nil {
 		count = *project.BodyCharacterCount
 	}
-	return formatCount(count) + " 字" + branchLabel(project, counts)
-}
-
-func formatCount(n int) string {
-	if n >= 10000 {
-		return fmt.Sprintf("%.1f 万", float64(n)/10000)
-	}
-	return fmt.Sprintf("%d", n)
+	return textutil.FormatCount(count) + " 字" + branchLabel(project, counts)
 }
 
 // markLetter is the letter drawn in the window's brand mark when the icon has not

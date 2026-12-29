@@ -139,3 +139,37 @@ func TestPaletteCommandsResolveToRegisteredRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestPaletteSubmit(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	// Focus the manuscript editor first so Cmd+K tests autofocusing SearchField from another widget.
+	if info, ok := tt.AccessNamed("正文"); ok {
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
+		tt.Frame()
+	}
+
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	if !a.paletteOpen.Peek() {
+		t.Fatal("Cmd+K did not open command palette")
+	}
+
+	tt.Type("设置")
+	tt.Frame()
+	if query := a.paletteQuerySignal().Peek(); query != "设置" {
+		t.Fatalf("paletteQuery = %q, want %q", query, "设置")
+	}
+
+	tt.Key(0, ui.KeyEnter)
+	settlePage(tt)
+	if a.paletteOpen.Peek() {
+		t.Fatal("Enter left command palette open")
+	}
+	if got := a.router.Path(); got != "/settings" {
+		t.Fatalf("path = %q, want /settings", got)
+	}
+}

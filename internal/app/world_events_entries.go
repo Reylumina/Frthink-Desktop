@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 func (a *App) renderWorldDetailPane(selSig *ui.Signal[int], revSig *ui.Signal[uint64], render func(index int)) {
@@ -186,7 +187,7 @@ func (a *App) worldEntryDetail(s *Session, world *models.WorldBook, entry *model
 		})
 		if entry.ResolvedActivationMode() == models.WorldbookKeyword {
 			kit.TextInput(&a.worldKeysDraft).Label("关键词（逗号分隔）").OnChange(func() {
-				entry.Keys = splitKeys(a.worldKeysDraft)
+				entry.Keys = textutil.SplitList(a.worldKeysDraft)
 				s.scheduleSave(a)
 			})
 		}

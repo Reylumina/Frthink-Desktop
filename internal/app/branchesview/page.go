@@ -12,6 +12,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // Props describes everything the branches page needs from its owner.
@@ -68,9 +69,17 @@ func Render(p Props) {
 			})
 
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-				for _, branch := range p.Branches {
-					branchRow(p, branch, branch.ID == p.Project.ID)
+				type branchItem struct {
+					branch  models.Project
+					current bool
 				}
+				items := make([]branchItem, len(p.Branches))
+				for i, branch := range p.Branches {
+					items[i] = branchItem{branch: branch, current: branch.ID == p.Project.ID}
+				}
+				ui.For(items, func(item branchItem) string { return item.branch.ID }, func(item branchItem) {
+					branchRow(p, item.branch, item.current)
+				})
 			})
 		})
 	})
@@ -164,14 +173,7 @@ func branchMeta(project models.Project) string {
 	if project.BodyCharacterCount != nil {
 		count = *project.BodyCharacterCount
 	}
-	return fmt.Sprintf("%s · %s 字 · %s", order, formatCount(count), project.UpdatedAt.Format("01-02 15:04"))
-}
-
-func formatCount(n int) string {
-	if n >= 10000 {
-		return fmt.Sprintf("%.1f 万", float64(n)/10000)
-	}
-	return strconv.Itoa(n)
+	return fmt.Sprintf("%s · %s 字 · %s", order, textutil.FormatCount(count), project.UpdatedAt.Format("01-02 15:04"))
 }
 
 const (

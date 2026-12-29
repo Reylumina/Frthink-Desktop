@@ -134,7 +134,7 @@ UI copy is concise, direct Simplified Chinese: single-line baseline page headers
 - **Continuation Anchor (`continuation_anchor.go`)**: Marked by an 18 DIP `Accent` four-point spark in the right editor inset, level with its row, with no row wash or margin bar; anchors outside the loaded page window stay hidden until loaded.
 - **Shared Native Controls (`internal/kit`)**: Buttons, ghost icon buttons, tonal capsules, inputs, text areas, search fields, sliders, `Switch`, `Checkbox`, hairlines, `kbdChip`, `statusPill`, surface bevel/elevation helpers, `WindowTitleBar`, `Dialog`, `ModalShell`, and `railSelectionPill`.
 - **Tactile Feedback**: Dismissible stack of up to 3 toast pills (`356 DIP` max width) in a stable container; `chatRail` anchors on the right edge independently of the centered transcript/composer column.
-- **World & Settings**: World uses five underline tabs (`概览`, `世界书`, `人物卡`, `事件卡`, `模板与规则`) and SHA-256 checkpoint distillation; Settings uses six categories swapped in place via `settingsTabState` with the five initial built-in providers locked against deletion.
+- **World & Settings**: World uses five underline tabs (`概览`, `世界书`, `人物卡`, `事件卡`, `模板与规则`) and SHA-256 checkpoint distillation; Settings uses six categories driven by `/settings?tab=...` so MyGo swaps the body in place while keeping the rail mounted, with the five initial built-in providers locked against deletion.
 
 ## Do's and Don'ts
 

@@ -1,4 +1,4 @@
-package readerview
+package textutil
 
 import "testing"
 
@@ -23,5 +23,31 @@ func TestIndentNormalizesLinesAndSkipsMarkdown(t *testing.T) {
 				t.Fatalf("Indent(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestIsMarkdownBlockLine(t *testing.T) {
+	cases := []struct {
+		line string
+		want bool
+	}{
+		{"# 标题", true},
+		{"> 引用", true},
+		{"```go", true},
+		{"| 列 | 列 |", true},
+		{"- 列表", true},
+		{"1. 列表", true},
+		{"12) 列表", true},
+		{"1.2 正文", false},
+		{"12.正文", false},
+		{"正文", false},
+		{"", false},
+		{"123", false},
+		{"1.", false},
+	}
+	for _, tc := range cases {
+		if got := IsMarkdownBlockLine(tc.line); got != tc.want {
+			t.Errorf("IsMarkdownBlockLine(%q) = %v, want %v", tc.line, got, tc.want)
+		}
 	}
 }

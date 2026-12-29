@@ -15,8 +15,8 @@ func TestAppearanceTabShowsManuscriptPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/settings" || a.settingsTabSignal().Peek() != settingsTabAppearance {
-		t.Fatalf("appearance tab = %q tab %d", a.router.Path(), a.settingsTabSignal().Peek())
+	if a.router.Path() != "/settings" || a.currentSettingsTab() != settingsTabAppearance {
+		t.Fatalf("appearance tab = %q tab %d", a.router.Path(), a.currentSettingsTab())
 	}
 	for _, want := range []string{"外观与交互", "正文预览", "段落间距"} {
 		if !tt.HasText(want) {
@@ -40,7 +40,7 @@ func TestAppearanceTabShowsManuscriptPreview(t *testing.T) {
 	}
 }
 
-func TestReaderTextWidthUsesReaderFontSize(t *testing.T) {
+func TestReaderTextWidth(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("字号宽度测试")
 

@@ -11,6 +11,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 func (a *App) worldSettingSyncCard(s *Session, wide bool) {
@@ -49,7 +50,7 @@ func (a *App) worldSettingStatsRow(s *Session, enabledChars, enabledEntries int)
 	c := ui.Current()
 	ui.Row().Style(style.Gap(Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
 		muted := deskColor(c, func(p palette) style.Color { return p.InkMuted })
-		statusPillIn("正文 "+formatCount(s.WordCount)+" 字", muted)
+		statusPillIn("正文 "+textutil.FormatCount(s.WordCount)+" 字", muted)
 		statusPillIn("已启用人物 "+strconv.Itoa(enabledChars)+" 张", muted)
 		statusPillIn("已启用世界书 "+strconv.Itoa(enabledEntries)+" 条", muted)
 	})
@@ -126,7 +127,7 @@ func (a *App) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocu
 				a.Invalidate()
 			})
 			ui.Spacer().Style(style.Grow(1))
-			ui.Text(formatCount(totalRunes)+" 字").Style(
+			ui.Text(textutil.FormatCount(totalRunes)+" 字").Style(
 				style.FontSize(TypeCaptionSize),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 				style.FontFeatures("tnum"),
@@ -225,10 +226,9 @@ func (a *App) worldSettingSharedSources(s *Session) {
 			a.Invalidate()
 		})
 	})
-	for i := range a.sharedSources {
-		doc := a.sharedSources[i]
+	ui.For(a.sharedSources, func(doc models.LocalSourceDocument) string { return doc.ID }, func(doc models.LocalSourceDocument) {
 		a.worldSettingSharedSourceRow(s, doc)
-	}
+	})
 }
 
 func (a *App) worldSettingSharedSourceRow(s *Session, doc models.LocalSourceDocument) {
@@ -241,7 +241,7 @@ func (a *App) worldSettingSharedSourceRow(s *Session, doc models.LocalSourceDocu
 			a.Invalidate()
 		})
 		ui.Spacer().Style(style.Grow(1))
-		ui.Text(formatCount(total)+" 字").Style(
+		ui.Text(textutil.FormatCount(total)+" 字").Style(
 			style.FontSize(TypeCaptionSize),
 			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 			style.FontFeatures("tnum"),

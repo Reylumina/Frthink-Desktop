@@ -42,10 +42,4 @@ func TestSelectionSignalsKeepStableIdentity(t *testing.T) {
 	if got := a.worldEventSignal(); got != event || event.Peek() != 2 {
 		t.Fatalf("worldEvent signal = %p (%d), want the existing pointer with 2", got, event.Peek())
 	}
-
-	tab := a.settingsTabSignal()
-	a.applySettingsTab(settingsTabArchive)
-	if got := a.settingsTabSignal(); got != tab || tab.Peek() != settingsTabArchive {
-		t.Fatalf("settings tab signal = %p (%d), want the existing pointer", got, tab.Peek())
-	}
 }

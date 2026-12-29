@@ -34,12 +34,9 @@ func (a *App) prepareStreamingImport(
 	}
 	job := &streamingImportJob{ImportJob: coreJob}
 	if a.session != nil {
-		for _, project := range coreJob.DeleteProjects {
-			if project.ID == a.session.Project.ID {
-				job.openDeleted = true
-				break
-			}
-		}
+		job.openDeleted = slices.ContainsFunc(coreJob.DeleteProjects, func(project models.Project) bool {
+			return project.ID == a.session.Project.ID
+		})
 	}
 	return job, nil
 }

@@ -87,7 +87,7 @@ func contrastRatio(a, b s.Color) float64 {
 // 40 until it is clear. Up to nine books therefore never share a color, and a book only
 // moves when a neighbour collides with it, so adding a book rarely recolors the shelf.
 func CoverHue(seed string, all []string) float64 {
-	ids := append([]string(nil), all...)
+	ids := slices.Clone(all)
 	if !slices.Contains(ids, seed) {
 		ids = append(ids, seed)
 	}

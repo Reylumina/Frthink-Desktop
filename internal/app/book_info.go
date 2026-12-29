@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -110,49 +111,49 @@ func (a *App) saveBookInfo() {
 		title = models.UntitledTitle
 	}
 	synopsis := strings.TrimSpace(a.bookSynopsisDraft)
-	for i := range a.projects {
-		if a.projects[i].ID != a.bookInfoID {
-			continue
-		}
-		project := a.projects[i]
-		project.Title = title
-		project.Synopsis = synopsis
-		if !a.bookCoverLoading {
-			switch {
-			case a.bookCoverPayload != "":
-				payload := a.bookCoverPayload
-				project.CoverImagePayload = &payload
-				project.CoverImageExternal = true
-			case a.bookCoverDirty || !project.CoverImageExternal:
-				project.CoverImagePayload = nil
-				project.CoverImageExternal = false
-				if err := a.store.DeleteProjectCover(project.ID); err != nil {
-					a.Error("移除封面失败：" + err.Error())
-					return
-				}
-			}
-		}
-		project.UpdatedAt = models.Now()
-		if err := a.store.SaveProject(project); err != nil {
-			a.Error("保存书项目信息失败：" + err.Error())
-			return
-		}
-		project.CoverImagePayload = nil
-		a.projects[i] = project
-		a.projectsRev++
-		if a.session != nil && a.session.Project.ID == project.ID {
-			a.session.Project = project
-		}
-		a.invalidateCover("project:" + project.ID)
-		a.invalidateCover("bookinfo:" + project.ID)
-		a.rebuildBranchCounts()
+	i := slices.IndexFunc(a.projects, func(project models.Project) bool {
+		return project.ID == a.bookInfoID
+	})
+	if i < 0 {
 		a.closeBookInfo()
-		a.Toast("书项目信息已更新")
-		a.invalidateSidebar()
-		a.Invalidate()
 		return
 	}
+	project := a.projects[i]
+	project.Title = title
+	project.Synopsis = synopsis
+	if !a.bookCoverLoading {
+		switch {
+		case a.bookCoverPayload != "":
+			payload := a.bookCoverPayload
+			project.CoverImagePayload = &payload
+			project.CoverImageExternal = true
+		case a.bookCoverDirty || !project.CoverImageExternal:
+			project.CoverImagePayload = nil
+			project.CoverImageExternal = false
+			if err := a.store.DeleteProjectCover(project.ID); err != nil {
+				a.Error("移除封面失败：" + err.Error())
+				return
+			}
+		}
+	}
+	project.UpdatedAt = models.Now()
+	if err := a.store.SaveProject(project); err != nil {
+		a.Error("保存书项目信息失败：" + err.Error())
+		return
+	}
+	project.CoverImagePayload = nil
+	a.projects[i] = project
+	a.projectsRev++
+	if a.session != nil && a.session.Project.ID == project.ID {
+		a.session.Project = project
+	}
+	a.invalidateCover("project:" + project.ID)
+	a.invalidateCover("bookinfo:" + project.ID)
+	a.rebuildBranchCounts()
 	a.closeBookInfo()
+	a.Toast("书项目信息已更新")
+	a.invalidateSidebar()
+	a.Invalidate()
 }
 
 func (a *App) pickBookCover() {

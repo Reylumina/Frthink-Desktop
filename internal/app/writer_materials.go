@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/textutil"
 )
 
 func styleTemplatePreview(session *Session) string {
@@ -13,7 +15,7 @@ func styleTemplatePreview(session *Session) string {
 	if style == "" {
 		return "未填写"
 	}
-	return preview(style, 28)
+	return textutil.Preview(style, 28)
 }
 
 func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
@@ -28,7 +30,7 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 			})
 
 			materialSection("当前书稿")
-			materialRow("正文", fmt.Sprintf("%s 字", formatCount(bodyCharacterCount(session))))
+			materialRow("正文", fmt.Sprintf("%s 字", textutil.FormatCount(bodyCharacterCount(session))))
 			materialRow("章节", fmt.Sprintf("%d 章", len(session.Payload.Chapters)))
 			materialRow("人物卡", fmt.Sprintf("%d 张", len(session.Payload.World.Characters)))
 			materialRow("事件卡", fmt.Sprintf("%d 张", len(session.Payload.World.Events)))
@@ -36,7 +38,7 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 			materialRow("本地资料", fmt.Sprintf("%d 份", len(session.Payload.LocalSourceDocuments)))
 			sourceValue := "未导入"
 			if session.Source.NonEmpty() {
-				sourceValue = fmt.Sprintf("%s 字", formatCount(session.Source.Len()))
+				sourceValue = fmt.Sprintf("%s 字", textutil.FormatCount(session.Source.Len()))
 			}
 			materialRow("原文", sourceValue)
 

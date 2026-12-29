@@ -105,11 +105,18 @@ func SwitchSignal(sig *ui.Signal[bool], label string, onChange func(bool)) ui.El
 	return button
 }
 
+// BoolInput is a boolean field a toggle can edit: a plain pointer or a store
+// field.
+type BoolInput interface {
+	*bool | *ui.Store[bool]
+}
+
 // Switch renders the shared standalone switch control for list rows and
-// toolbars. It toggles value on click or keyboard activation.
-func Switch(value *bool, label string) ui.Element {
-	sig := ui.NewSignal(*value)
-	return SwitchSignal(sig, label, func(v bool) { *value = v })
+// toolbars. It toggles value on click or keyboard activation and accepts a
+// *bool or a *ui.Store[bool] field.
+func Switch[T BoolInput](value T, label string) ui.Element {
+	sig, commit := bindBool(value)
+	return SwitchSignal(sig, label, commit)
 }
 
 // CheckboxSignal renders the shared check box face around an existing signal.
@@ -187,8 +194,22 @@ func CheckboxSignal(sig *ui.Signal[bool], label string, onChange func(bool)) ui.
 
 // Checkbox renders the shared check box face with the platform check-box role
 // and keyboard toggle behavior. Use this for multi-select and independent
-// booleans; settings that switch a mode immediately use Switch.
-func Checkbox(value *bool, label string) ui.Element {
-	sig := ui.NewSignal(*value)
-	return CheckboxSignal(sig, label, func(v bool) { *value = v })
+// booleans; settings that switch a mode immediately use Switch. It accepts a
+// *bool or a *ui.Store[bool] field.
+func Checkbox[T BoolInput](value T, label string) ui.Element {
+	sig, commit := bindBool(value)
+	return CheckboxSignal(sig, label, commit)
+}
+
+func bindBool[T BoolInput](value T) (*ui.Signal[bool], func(bool)) {
+	switch v := any(value).(type) {
+	case *bool:
+		sig := ui.NewSignal(*v)
+		return sig, func(on bool) { *v = on }
+	case *ui.Store[bool]:
+		sig := storeSignal(v)
+		return sig, func(on bool) { v.Set(on) }
+	default:
+		panic("kit: unsupported bool input")
+	}
 }

@@ -14,14 +14,13 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 		{ID: "agent-a", Name: "Agent 甲", Role: "甲角色", SystemPrompt: "甲提示", ModelRole: "writing", Enabled: true},
 		{ID: "agent-b", Name: "Agent 乙", Role: "乙角色", SystemPrompt: "乙提示", ModelRole: "writing", Enabled: true},
 	}
-	a.settings.SkillProfiles = nil
-	a.settings.ChatShortcuts = nil
+	a.skillProfiles.Set(nil)
+	a.chatShortcuts.Set(nil)
 	a.setActiveAgent("agent-a")
 	a.agentMode = false
 	a.settings.RequireAgentApproval = false
 	a.settings.RequireWorldApproval = false
-	a.applySettingsTab(settingsTabWriting)
-	a.router.Replace("/settings")
+	a.router.Replace(settingsRoute(settingsTabWriting))
 
 	builds := 0
 	tt := ui.NewTester(func() {

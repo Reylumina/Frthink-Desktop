@@ -2,32 +2,13 @@ package app
 
 import (
 	"testing"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
-
-// settlePage lets a routed page finish its panel transition before the test reads a
-// frame. The transition is a spring of about a third of a second; a single Frame after
-// Replace captures the first frame, where the page is still invisible.
-func settlePage(tt *ui.Tester) {
-	tt.Advance(500 * time.Millisecond)
-	tt.Frame()
-}
-
-// accessWithRoleAndName returns the accessibility entries with one role and name, so a
-// test can tell the card's heading from the text field it names.
-func accessWithRoleAndName(tt *ui.Tester, role ui.AccessRole, name string) []ui.AccessInfo {
-	matches := make([]ui.AccessInfo, 0, 1)
-	for _, info := range tt.AccessAll() {
-		if info.Role == role && info.Name == name {
-			matches = append(matches, info)
-		}
-	}
-	return matches
-}
 
 // A page header puts its actions on one compact workbench-control height so the
 // primary and secondary capsules share a baseline inside the 44 DIP bar.
@@ -42,11 +23,11 @@ func TestPageHeaderActionsShareOneHeight(t *testing.T) {
 	tt.Frame()
 	settlePage(tt)
 
-	save := accessWithRoleAndName(tt, ui.RoleButton, "保存")
+	save := byRole(tt, ui.RoleButton, "保存")
 	if len(save) == 0 {
 		t.Fatalf("the save action is missing: %q", tt.Texts())
 	}
-	back := accessWithRoleAndName(tt, ui.RoleButton, "返回创作")
+	back := byRole(tt, ui.RoleButton, "返回创作")
 	if len(back) == 0 {
 		t.Fatalf("the back action is missing: %q", tt.Texts())
 	}
@@ -72,11 +53,11 @@ func TestWorldAreaCardsNameTheirFieldOnce(t *testing.T) {
 	settlePage(tt)
 
 	for _, heading := range []string{"世界设定", "当前局势", "剧情大纲", "本书补充指令"} {
-		labels := accessWithRoleAndName(tt, ui.RoleText, heading)
+		labels := byRole(tt, ui.RoleText, heading)
 		if len(labels) != 1 {
 			t.Fatalf("%q is drawn %d times as visible text; want once", heading, len(labels))
 		}
-		fields := accessWithRoleAndName(tt, ui.RoleTextField, heading)
+		fields := byRole(tt, ui.RoleTextField, heading)
 		if len(fields) != 1 {
 			t.Fatalf("%q names %d fields; want one", heading, len(fields))
 		}
@@ -99,10 +80,10 @@ func TestSettingsProviderModulesShareTheStripEdge(t *testing.T) {
 	tt.Frame()
 	settlePage(tt)
 
-	strip := accessWithRoleAndName(tt, ui.RoleText, "AI 服务商")
+	strip := byRole(tt, ui.RoleText, "AI 服务商")
 	// DeepSeek names both the provider tab and the module heading; the module is the
 	// lower one.
-	titles := accessWithRoleAndName(tt, ui.RoleText, "DeepSeek")
+	titles := byRole(tt, ui.RoleText, "DeepSeek")
 	title := ui.AccessInfo{}
 	for _, candidate := range titles {
 		if candidate.Bounds.Y > title.Bounds.Y {
@@ -154,7 +135,7 @@ func TestLibraryRowsExposeTheirTrailingSwitch(t *testing.T) {
 	settlePage(tt)
 
 	label := "本书启用「第一条」"
-	if len(accessWithRoleAndName(tt, ui.RoleSwitch, label)) != 1 {
+	if len(byRole(tt, ui.RoleSwitch, label)) != 1 {
 		t.Fatalf("the row switch is not one switch control: %q", tt.Texts())
 	}
 	if err := tt.Click(label); err != nil {
@@ -198,7 +179,7 @@ func TestRailWorkbenchRowGeometry(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	settlePage(tt)
-	rows := accessWithRoleAndName(tt, ui.RoleButton, "创作")
+	rows := byRole(tt, ui.RoleButton, "创作")
 	if len(rows) == 0 {
 		t.Fatalf("the workbench row is missing: %q", tt.Texts())
 	}
@@ -227,7 +208,7 @@ func TestWorldIndexRowsAreFocusableButtons(t *testing.T) {
 	tt.Frame()
 	settlePage(tt)
 
-	rows := accessWithRoleAndName(tt, ui.RoleButton, "某人")
+	rows := byRole(tt, ui.RoleButton, "某人")
 	if len(rows) == 0 {
 		t.Fatalf("the world index row is not a button: %q", tt.Texts())
 	}
@@ -294,5 +275,147 @@ func TestCorpusEntryColumnsMatchTheAddRow(t *testing.T) {
 			t.Fatalf("%s column: add row at x=%.1f w=%.1f, entry at x=%.1f w=%.1f",
 				pair.name, pair.add.X, pair.add.W, pair.row.X, pair.row.W)
 		}
+	}
+}
+
+func TestWorkbenchBar(t *testing.T) {
+	tt := ui.NewTester(func() {
+		workbenchTopBar(func() {
+			ui.Button("顶栏探针").Style(style.Height(style.Fill))
+		})
+	}, 640, 120)
+	tt.Frame()
+
+	probes := byRole(tt, ui.RoleButton, "顶栏探针")
+	if len(probes) != 1 {
+		t.Fatalf("top bar probe count = %d, want 1", len(probes))
+	}
+	if probes[0].Bounds.H != ControlHeightRow {
+		t.Fatalf("top bar content height = %.1f, want %.1f", probes[0].Bounds.H, ControlHeightRow)
+	}
+	if probes[0].Bounds.X != Space6 {
+		t.Fatalf("top bar inset = %.1f, want %.1f", probes[0].Bounds.X, Space6)
+	}
+}
+
+func TestBooleanControls(t *testing.T) {
+	inlineOn, settingOn, boxOn := false, true, false
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Padding(Space3), style.Gap(Space3)).Children(func() {
+			compactSwitch(&inlineOn, "行内开关")
+			settingSwitch(&settingOn, "设置开关")
+			checkBox(&boxOn, "复选框")
+		})
+	}, 420, 260)
+	tt.Frame()
+
+	inline := byRole(tt, ui.RoleSwitch, "行内开关")
+	if len(inline) != 1 {
+		t.Fatalf("inline switch count = %d, want 1", len(inline))
+	}
+	if inline[0].Bounds.W != kit.SwitchWidth || inline[0].Bounds.H != kit.SwitchHitHeight {
+		t.Fatalf("inline switch = %.0fx%.0f, want %.0fx%.0f",
+			inline[0].Bounds.W, inline[0].Bounds.H, kit.SwitchWidth, kit.SwitchHitHeight)
+	}
+	if inline[0].Checked {
+		t.Fatal("inline switch starts checked")
+	}
+
+	setting := byRole(tt, ui.RoleSwitch, "设置开关")
+	if len(setting) != 1 {
+		t.Fatalf("setting switch count = %d, want 1", len(setting))
+	}
+	if setting[0].Bounds.H != ControlHeightComfort {
+		t.Fatalf("setting switch row height = %.1f, want %.1f", setting[0].Bounds.H, ControlHeightComfort)
+	}
+	if !setting[0].Checked {
+		t.Fatal("setting switch does not expose its checked state")
+	}
+
+	box := byRole(tt, ui.RoleCheckBox, "复选框")
+	if len(box) != 1 {
+		t.Fatalf("checkbox count = %d, want 1", len(box))
+	}
+	if box[0].Bounds.H < kit.CheckboxHitHeight {
+		t.Fatalf("checkbox row height = %.1f, want at least %.1f", box[0].Bounds.H, kit.CheckboxHitHeight)
+	}
+	if box[0].Checked {
+		t.Fatal("checkbox starts checked")
+	}
+
+	if err := tt.Click("行内开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !inlineOn {
+		t.Fatal("inline switch did not toggle")
+	}
+	if err := tt.Click("复选框"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !boxOn {
+		t.Fatal("checkbox did not toggle")
+	}
+}
+
+// The settings switch uses the native switch base, so Space toggles it while
+// focused without a pointer.
+func TestSettingSwitchTogglesWithKeyboard(t *testing.T) {
+	on := false
+	changes := 0
+	tt := ui.NewTester(func() {
+		settingSwitch(&on, "键盘开关", func() { changes++ })
+	}, 420, 120)
+	tt.Frame()
+	if err := tt.Focus("键盘开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if !on || changes != 1 {
+		t.Fatalf("Space did not toggle: on=%v changes=%d", on, changes)
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if on || changes != 2 {
+		t.Fatalf("second Space did not toggle back: on=%v changes=%d", on, changes)
+	}
+}
+
+func TestTranslationBar(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1280, 820)
+	newBook(t, tt)
+	tt.Frame()
+	a.router.Replace("/translate/" + a.session.Project.ID)
+	tt.Frame()
+
+	translationTitleX := func(tester *ui.Tester) (float32, bool) {
+		for _, info := range tester.AccessAll() {
+			if info.Name == "翻译工作台" && info.Bounds.W > 0 {
+				return info.Bounds.X, true
+			}
+		}
+		return 0, false
+	}
+	title, ok := translationTitleX(tt)
+	if !ok {
+		t.Fatalf("wide translation top bar has no title: %v", tt.Texts())
+	}
+	wantWide := SidebarWidthWide + Space1 + Space6
+	if title < wantWide-1 || title > wantWide+1 {
+		t.Fatalf("wide translation title x = %.1f, want %.1f", title, wantWide)
+	}
+
+	narrow := ui.NewTester(a.View, 800, 700)
+	narrow.Frame()
+	title, ok = translationTitleX(narrow)
+	if !ok {
+		t.Fatalf("narrow translation top bar has no title: %v", narrow.Texts())
+	}
+	wantNarrow := SidebarWidthNarrow + 1 + Space6
+	if title < wantNarrow-1 || title > wantNarrow+1 {
+		t.Fatalf("narrow translation title x = %.1f, want %.1f", title, wantNarrow)
 	}
 }

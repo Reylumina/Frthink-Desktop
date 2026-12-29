@@ -121,18 +121,18 @@ func TestWriterRailUsesChapters(t *testing.T) {
 	a.session.Payload.Chapters = models.ScanChapters(a.session.Body.String())
 	tt.Frame()
 
-	if got := accessWithRoleAndName(tt, ui.RoleButton, "夜航西飞"); len(got) != 0 {
+	if got := byRole(tt, ui.RoleButton, "夜航西飞"); len(got) != 0 {
 		t.Fatalf("the shelf repeats the active book in %d rows", len(got))
 	}
 	if _, ok := tt.AccessByRole(ui.RoleMenuButton, bookSwitcherName); !ok {
 		t.Fatal("the single book switcher is missing")
 	}
-	if got := accessWithRoleAndName(tt, ui.RoleButton, "第一章 雨夜"); len(got) != 0 {
+	if got := byRole(tt, ui.RoleButton, "第一章 雨夜"); len(got) != 0 {
 		t.Fatalf("writer rail should not show chapter rows, got %d", len(got))
 	}
 	a.router.Push("/read/" + a.session.Project.ID)
 	tt.Frame()
-	chapter := accessWithRoleAndName(tt, ui.RoleButton, "第一章 雨夜")
+	chapter := byRole(tt, ui.RoleButton, "第一章 雨夜")
 	if len(chapter) != 1 {
 		t.Fatalf("reader chapter rows = %d: %q", len(chapter), tt.Texts())
 	}
@@ -208,7 +208,7 @@ func TestThinkingRowSingleLevelDoesNotRenderBlankSlider(t *testing.T) {
 	if !tt.HasText("思考") || !tt.HasText(models.ThinkingMedium.DisplayName()) {
 		t.Fatalf("single-level thinking row missing label: %q", tt.Texts())
 	}
-	if got := accessWithRoleAndName(tt, ui.RoleSlider, "思考"); len(got) != 0 {
+	if got := byRole(tt, ui.RoleSlider, "思考"); len(got) != 0 {
 		t.Fatalf("single-level thinking row should not render a blank slider, got %d", len(got))
 	}
 }

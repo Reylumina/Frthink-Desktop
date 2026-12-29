@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // manuscriptPage is the full-screen manuscript page. The conversation owns the
@@ -75,7 +76,7 @@ func manuscriptMetaFor(s *Session) manuscriptMeta {
 	saveLabel, saveTone := manuscriptSaveStatus(s)
 	return manuscriptMeta{
 		Chapter:   chapter,
-		Words:     fmt.Sprintf("%s 字", formatCount(manuscriptWordCount(s))),
+		Words:     fmt.Sprintf("%s 字", textutil.FormatCount(manuscriptWordCount(s))),
 		SaveLabel: saveLabel,
 		SaveTone:  saveTone,
 		Indented:  s.Body.HasLineIndent(),

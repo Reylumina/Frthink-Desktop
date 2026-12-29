@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/usagechart"
+	"frthink/internal/textutil"
 )
 
 // The usage card is the settings page's one visualization. It shows the
@@ -24,7 +25,7 @@ func (a *App) tokenUsageCard() {
 			style.Gap(Space4),
 		).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-				ui.Text(formatCount(a.settings.TokenUsageTotal)).Style(
+				ui.Text(textutil.FormatCount(a.settings.TokenUsageTotal)).Style(
 					style.FontSize(TypeTitleSize),
 					style.FontWeight(600),
 					style.LineHeight(TypeFigureLine),
@@ -94,31 +95,30 @@ func (a *App) tokenUsageCard() {
 // lastRequestUsage is the current book's last request: input, output, their
 // ratio and the context window it occupied.
 func (a *App) lastRequestUsage(stats generationStats) {
-	c := ui.Current()
 	metrics := make([]usageMetric, 0, 4)
 	metrics = append(metrics,
 		usageMetric{
-			label: "输入", value: formatCount(stats.PromptTokens),
-			caption: "上一次请求", color: deskColor(c, func(p palette) style.Color { return p.ChartInput }),
+			label: "输入", value: textutil.FormatCount(stats.PromptTokens),
+			caption: "上一次请求", color: usageMetricInput,
 		},
 		usageMetric{
-			label: "输出", value: formatCount(stats.CompletionTokens),
-			caption: "上一次请求", color: deskColor(c, func(p palette) style.Color { return p.ChartOutput }),
+			label: "输出", value: textutil.FormatCount(stats.CompletionTokens),
+			caption: "上一次请求", color: usageMetricOutput,
 		},
 	)
 	if stats.CompletionTokens > 0 {
 		ratio := float64(stats.PromptTokens) / float64(stats.CompletionTokens)
 		metrics = append(metrics, usageMetric{
 			label: "输入 / 输出比", value: fmt.Sprintf("%.1f : 1", ratio),
-			caption: "上一次请求", color: deskColor(c, func(p palette) style.Color { return p.ChartOutput }),
+			caption: "上一次请求", color: usageMetricOutput,
 		})
 	}
 	if stats.ContextBudget > 0 {
 		metrics = append(metrics, usageMetric{
 			label: "上下文",
 			value: fmt.Sprintf("%s / %s",
-				formatCount(stats.ContextTokens), formatCount(stats.ContextBudget)),
-			caption: "占用模型窗口", color: deskColor(c, func(p palette) style.Color { return p.ChartContext }),
+				textutil.FormatCount(stats.ContextTokens), textutil.FormatCount(stats.ContextBudget)),
+			caption: "占用模型窗口", color: usageMetricContext,
 		})
 	}
 	a.usageMetricGrid(metrics)
@@ -130,11 +130,19 @@ func (a *App) lastRequestUsage(stats generationStats) {
 
 // usageMetric is one figure of the last request. The metrics sit in a grid
 // divided by hairlines, matching the card's editorial rhythm.
+type usageMetricColor uint8
+
+const (
+	usageMetricInput usageMetricColor = iota
+	usageMetricOutput
+	usageMetricContext
+)
+
 type usageMetric struct {
 	label   string
 	value   string
 	caption string
-	color   func() style.Color
+	color   usageMetricColor
 }
 
 func (a *App) usageMetricGrid(metrics []usageMetric) {
@@ -159,9 +167,17 @@ func (a *App) usageMetricGrid(metrics []usageMetric) {
 
 func (a *App) usageMetricRow(metrics []usageMetric) {
 	c := ui.Current()
+	type metricSlot struct {
+		index  int
+		metric usageMetric
+	}
+	slots := make([]metricSlot, len(metrics))
+	for i, metric := range metrics {
+		slots[i] = metricSlot{index: i, metric: metric}
+	}
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch), style.Gap(Space4)).Children(func() {
-		for i, metric := range metrics {
-			if i > 0 {
+		ui.For(slots, func(slot metricSlot) int { return slot.index }, func(slot metricSlot) {
+			if slot.index > 0 {
 				ui.Box().Style(
 					style.Width(1),
 					style.Height(style.Fill),
@@ -169,31 +185,40 @@ func (a *App) usageMetricRow(metrics []usageMetric) {
 					style.NoShrink(true),
 				)
 			}
-			a.usageTile(metric.color, metric.label, metric.value, metric.caption)
-		}
+			a.usageTile(slot.metric)
+		})
 	})
 }
 
 // usageTile is one series of the last request: a colored dot, a muted label,
 // a prominent tabular figure and the scope it was measured over.
-func (a *App) usageTile(color func() style.Color, label, value, caption string) {
+func (a *App) usageTile(metric usageMetric) {
 	c := ui.Current()
+	var color func() style.Color
+	switch metric.color {
+	case usageMetricOutput:
+		color = deskColor(c, func(p palette) style.Color { return p.ChartOutput })
+	case usageMetricContext:
+		color = deskColor(c, func(p palette) style.Color { return p.ChartContext })
+	default:
+		color = deskColor(c, func(p palette) style.Color { return p.ChartInput })
+	}
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space1)).Children(func() {
 		ui.Row().Style(style.Gap(Space1), style.Align(style.Center)).Children(func() {
 			usagechart.LegendDot(color, 7)
-			ui.Text(label).Style(
+			ui.Text(metric.label).Style(
 				style.FontSize(TypeCaptionSize),
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 				style.MaxLines(1),
 			)
 		})
-		ui.Text(value).Style(
+		ui.Text(metric.value).Style(
 			style.FontSize(TypeHeadingSize),
 			style.FontWeight(600),
 			style.FontFeatures("tnum"),
 			style.MaxLines(1),
 		)
-		ui.Text(caption).Style(
+		ui.Text(metric.caption).Style(
 			style.FontSize(TypeMicroSize),
 			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 			style.MaxLines(1),

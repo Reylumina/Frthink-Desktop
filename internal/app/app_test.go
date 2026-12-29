@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -16,55 +15,6 @@ import (
 	"frthink/internal/design"
 	"frthink/internal/version"
 )
-
-func newTestApp(t *testing.T) *App {
-	t.Helper()
-	root := t.TempDir()
-	st, err := store.New(root, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := New(st)
-	// A pending autosave would write into the temporary directory while the test ends,
-	// which makes TempDir cleanup report "directory is not empty".
-	t.Cleanup(func() {
-		a.stopReaderCacheTimer()
-		if a.updateCheckTimer != nil {
-			a.updateCheckTimer.Stop()
-			a.updateCheckTimer = nil
-		}
-		if a.session != nil {
-			a.session.stopSaveTimer()
-			// An in-flight autosave can land after the test ends and make the
-			// temporary directory fail to remove; let it finish first.
-			deadline := time.Now().Add(2 * time.Second)
-			for a.session.saving && time.Now().Before(deadline) {
-				time.Sleep(5 * time.Millisecond)
-			}
-		}
-		a.stopSettingsTimer()
-		if a.diagnostics != nil {
-			a.diagnostics.Close()
-		}
-	})
-	return a
-}
-
-func newAppTester(t *testing.T, a *App, width, height float32) *ui.Tester {
-	t.Helper()
-	tt := ui.NewTester(a.View, width, height)
-	t.Cleanup(tt.Close)
-	return tt
-}
-
-func newBookTester(t *testing.T, width, height float32) (*App, *ui.Tester) {
-	t.Helper()
-	a := newTestApp(t)
-	tt := newAppTester(t, a, width, height)
-	newBook(t, tt)
-	tt.Frame()
-	return a, tt
-}
 
 func TestShelfAndWriterBuild(t *testing.T) {
 	a := newTestApp(t)
@@ -276,14 +226,14 @@ func TestStreamingHasOneSwitch(t *testing.T) {
 		t.Fatal("no active provider")
 	}
 	// The provider page must not carry a second streaming control.
-	if switches := accessWithRoleAndName(tt, ui.RoleSwitch, "流式输出"); len(switches) != 0 {
+	if switches := byRole(tt, ui.RoleSwitch, "流式输出"); len(switches) != 0 {
 		t.Fatalf("provider page still has a stream switch: %+v", switches)
 	}
 	provider.Stream = true
 	a.settings.StreamByDefault = false
 	a.router.Replace("/materials")
 	settlePage(tt)
-	switches := accessWithRoleAndName(tt, ui.RoleSwitch, "默认流式输出")
+	switches := byRole(tt, ui.RoleSwitch, "默认流式输出")
 	if len(switches) != 1 || switches[0].Checked {
 		t.Fatalf("stream switch = %+v", switches)
 	}
@@ -344,7 +294,7 @@ func TestBranchesPageListsRootAndBranch(t *testing.T) {
 	if !tt.HasText("当前") {
 		t.Fatalf("no current marker: %q", tt.Texts())
 	}
-	if len(accessWithRoleAndName(tt, ui.RoleButton, branch.Title)) == 0 {
+	if len(byRole(tt, ui.RoleButton, branch.Title)) == 0 {
 		t.Fatalf("the branch row is not one focusable control: %q", tt.Texts())
 	}
 

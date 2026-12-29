@@ -53,13 +53,13 @@ func TestSettingsPanelsRenderHeadless(t *testing.T) {
 	if len(app.settings.Agents) != beforeAgents+1 {
 		t.Fatalf("expected Agents count %d -> %d, got %d", beforeAgents, beforeAgents+1, len(app.settings.Agents))
 	}
-	beforeSkills := len(app.settings.SkillProfiles)
+	beforeSkills := len(app.skillProfiles.Peek())
 	if err := tester.Click("新增 Skill"); err != nil {
 		t.Fatalf("expected 新增 Skill action on /materials: %v", err)
 	}
 	tester.Frame()
-	if len(app.settings.SkillProfiles) != beforeSkills+1 {
-		t.Fatalf("expected SkillProfiles count %d -> %d, got %d", beforeSkills, beforeSkills+1, len(app.settings.SkillProfiles))
+	if len(app.skillProfiles.Peek()) != beforeSkills+1 {
+		t.Fatalf("expected SkillProfiles count %d -> %d, got %d", beforeSkills, beforeSkills+1, len(app.skillProfiles.Peek()))
 	}
 
 	// 3. Task Diagnostics & KV Cache usage on /storage
@@ -163,5 +163,28 @@ func TestWorldApprovalAndBodyConflictPrompt(t *testing.T) {
 	settlePage(tester)
 	if !tester.HasText("提示词集成") || !tester.HasText("去 AI 味规则") || !tester.HasText("打开提示词回看") {
 		t.Fatalf("expected unified prompt integration manager on /materials/prompts, got %q", tester.Texts())
+	}
+}
+
+func TestNarrowSkillsAndRules(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 760, 820)
+	newBook(t, tt)
+	tt.Frame()
+
+	a.router.Push("/skills")
+	settlePage(tt)
+	for _, want := range []string{"全局预设与技能", "全局预设", "去 AI 味规则"} {
+		if !tt.HasText(want) {
+			t.Fatalf("/skills at 760x820 missing %q: %q", want, tt.Texts())
+		}
+	}
+
+	a.router.Push("/materials/rules")
+	settlePage(tt)
+	for _, want := range []string{"长期规则摘要", "当前摘要", "编辑摘要"} {
+		if !tt.HasText(want) {
+			t.Fatalf("/materials/rules at 760x820 missing %q: %q", want, tt.Texts())
+		}
 	}
 }

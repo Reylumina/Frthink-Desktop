@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo/ui"
 
@@ -469,10 +470,7 @@ func byteOffsetForUTF16(text string, units int) int {
 		if used >= units {
 			return offset
 		}
-		width := 1
-		if r > 0xFFFF {
-			width = 2
-		}
+		width := utf16.RuneLen(r)
 		if used+width > units {
 			return offset
 		}
@@ -491,11 +489,7 @@ func utf16PrefixLength(text string, runes int) int {
 		if count >= runes {
 			break
 		}
-		if r > 0xFFFF {
-			used += 2
-		} else {
-			used++
-		}
+		used += utf16.RuneLen(r)
 		count++
 	}
 	return used
@@ -512,10 +506,7 @@ func runeOffsetForUTF16(text string, units int) int {
 		if used >= units {
 			return runes
 		}
-		width := 1
-		if r > 0xFFFF {
-			width = 2
-		}
+		width := utf16.RuneLen(r)
 		if used+width > units {
 			return runes
 		}

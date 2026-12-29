@@ -37,7 +37,7 @@ func TestAnchorRailNodesHaveFullHitAreas(t *testing.T) {
 	tt.Frame()
 
 	for _, name := range []string{"第一章，慢一点。", "再写一章。"} {
-		nodes := accessWithRoleAndName(tt, ui.RoleButton, name)
+		nodes := byRole(tt, ui.RoleButton, name)
 		if len(nodes) != 1 {
 			t.Fatalf("anchor %q drawn %d times: %q", name, len(nodes), tt.Texts())
 		}
@@ -126,7 +126,7 @@ func TestAnchorRailPreviewWaitsThenSwitchesAtOnce(t *testing.T) {
 	baseFirst, baseSecond := countTip(firstTip), countTip(secondTip)
 
 	rest := func(name string) {
-		nodes := accessWithRoleAndName(tt, ui.RoleButton, name)
+		nodes := byRole(tt, ui.RoleButton, name)
 		if len(nodes) != 1 {
 			t.Fatalf("anchor %q drawn %d times", name, len(nodes))
 		}
@@ -179,7 +179,7 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 
 	const target = 14 // eighth author turn
 	preview := "第8回合，慢一点写。"
-	nodes := accessWithRoleAndName(tt, ui.RoleButton, preview)
+	nodes := byRole(tt, ui.RoleButton, preview)
 	if len(nodes) != 1 {
 		t.Fatalf("anchor %q drawn %d times", preview, len(nodes))
 	}
