@@ -1,5 +1,9 @@
 # Frthink Desktop
 
+<p align="center">
+  <img src="assets/icon-1024.png" alt="Frthink Desktop 图标" width="128" height="128">
+</p>
+
 ![Platform](https://img.shields.io/badge/Platform-Windows_10%2F11%20%7C%20macOS%20%7C%20Linux-black?style=flat-square)
 [![Go](https://img.shields.io/badge/Go-1.27.3-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev)
 
@@ -11,27 +15,45 @@
 
 ```mermaid
 flowchart TB
-  main["main.go：窗口、菜单、密钥环、PC Core 启动"] --> app["Layer 3 · internal/app：薄 App 壳、域控制器与 MyGo 响应式图"]
+  main["main.go：窗口、菜单、密钥环、PC Core 启动"] --> app["Layer 3 · internal/app：薄 App 壳、域控制器、命令面板与 MyGo 响应式图"]
   app --> subviews["Layer 4 · internal/app/*view（16 个纯 Props 视图子包）+ internal/kit + internal/design"]
-  app --> engine["Layer 2 · internal/engine/{runtime,workspace}：无 UI 编排、流式恢复、事务与分页/分片存储"]
+  app --> engine["Layer 2 · internal/engine/{runtime,workspace}：405 生成管线、断点续跑、流式恢复与事务存储"]
   engine --> core["Layer 1 · internal/core/*（13 个零 UI 领域包）"]
   core --> corelist["models / store / llm / prompts / archive / backup / pccore / workflow / taskrun / diagnostics / revision / enhance / distill"]
-  app --> support["internal/updater / filedialog / install / installer / plaintext / textutil / version"]
+  app --> support["internal/updater / filedialog / install / installer / plaintext / textutil / version / assets"]
 ```
 
-发起创作请求时，程序通过 `prompts` 编译器按 Android `v0.8.405` 规范解析视角（POV）与块顺序、组装上下文并经 Token 预算裁剪后发送给模型；流式响应支持断线自动恢复，结果实时渲染到界面并防抖加密落盘：
+发起创作请求时，程序先注入当前写作计划与上下文，再通过 `prompts` 编译器按 Android `v0.8.405` 规范解析视角（POV）与块顺序、经 Token 预算裁剪后发送给模型；流式响应支持断线自动恢复与故障诊断，结果实时渲染到界面并防抖加密落盘：
 
 ```mermaid
 flowchart LR
-  input["创作指令"] --> compiler["405 提示词编译器与 POV 解析"]
-  compiler --> budget["Token 预算裁剪"]
-  budget --> runtime["engine/runtime：角色路由与流式恢复"]
+  input["创作指令"] --> context["写作计划与上下文装配"]
+  context --> compiler["405 提示词编译器与 POV 解析"]
+  compiler --> budget["Token 预算裁剪与术语表"]
+  budget --> runtime["engine/runtime：7 角色路由与流式恢复"]
   runtime --> client["多协议 LLM 客户端"]
-  client --> stream["流式事件与故障诊断"]
+  client --> stream["流式事件、故障诊断与 X-Scene-Draft"]
   stream --> writer["创作页渲染与气泡自修改"]
+  stream --> enhance["增强创作 5 阶段管线"]
   writer --> save["engine/workspace：防抖事务保存"]
   save --> store["加密分页正文与分片对话存储"]
   compiler --> snapshot["请求快照与提示词回看"]
+```
+
+增强创作在普通生成之外再经过事前检索、场景提纲、满血初稿、两轮修订与双向盲评；发散模式下会并发推演最多 4 名出场 NPC，结果随对话一并归档：
+
+```mermaid
+flowchart TB
+  cmd["增强创作指令"] --> lookup["1 · 事前检索资料与原文"]
+  lookup --> plan["2 · 构思场景提纲"]
+  plan --> npc["发散模式 · ≤4 名出场 NPC 独立推演"]
+  npc --> draft["3 · 满血文风生成初稿"]
+  plan --> draft
+  draft --> revise["4 · 事实校对 + 文风修订（2 轮）"]
+  revise --> vote["5 · 双向盲评定稿"]
+  vote --> out["落稿到正文 / 候选版本"]
+  out --> revision["气泡自修改：分句装箱、引号与数字保护、60% 删改红线"]
+  revision --> diff["差异预览与版本守卫"]
 ```
 
 Android 端连接 PC Core 后，可将重型蒸馏、增强创作、翻译任务与本地模型代理交由桌面端执行。两端同时修改正文并发生冲突时，由作者确认保留哪一侧：
@@ -43,7 +65,7 @@ sequenceDiagram
   participant 手机 as Android 端 (v0.8.405)
   作者->>桌面端: 开启服务并生成 32 位以上设备令牌
   作者->>手机: 填写地址和令牌完成配对
-  手机->>桌面端: 提交蒸馏 / 增强创作 / 翻译任务
+  手机->>桌面端: 提交蒸馏 / 增强创作 / 翻译任务 / 本地模型代理
   桌面端-->>手机: 推送进度、指标与断线重放事件
   手机->>桌面端: 回传正文修订
   桌面端->>作者: 冲突时确认保留本机或采用远端
@@ -91,7 +113,9 @@ sequenceDiagram
 
 ```text
 main.go                      窗口、菜单、密钥环和 PC Core 启动
+assets/                      内嵌产品图标（icon-1024.png）
 cmd/installer/               Windows 安装程序入口
+docs/                        架构、设计、开发与状态文档
 internal/core/               Layer 1：零 UI 依赖核心领域层（13 个包）
   archive/                   流式 JSON 存档和声明式设置合并
   backup/                    全量存档编排和事务回滚
@@ -126,6 +150,7 @@ internal/app/                Layer 3：薄 App 壳、域控制器与 MyGo 响应
   usagechart/
   worldview/
   writerview/
+  testdata/                  视图测试样例数据
 internal/design/             主题、调色板、排版令牌与封面
 internal/kit/                共享原生控件、图标、样式、菜单和顶栏
 internal/plaintext/          共享纯文本编辑层
@@ -135,7 +160,11 @@ internal/install/            安装路径、快捷方式、注册表和卸载
 internal/installer/          Windows 安装向导界面
 internal/updater/            GitHub Release 竞速更新引擎
 internal/version/            版本和产品信息
-scripts/frthink/             架构守卫（arch.py）、校验、打包与发布工具
+scripts/frthink/             Python 工作流工具
+  arch.py / arch_budget.json 4 层架构边界与耦合棘轮守卫
+  checks.py                  格式、构建、vet、lint 与测试门禁
+  installer.py / release.py  安装包构建与 GitHub Release 发布
+  tests/                     工作流脚本自身的单元测试
 ```
 
 ## 构建和测试
