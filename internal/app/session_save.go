@@ -288,17 +288,17 @@ func (s *Session) applySavedBody(result saveResult) {
 }
 
 func (a *App) replaceProject(project models.Project) {
-	for i := range a.projects {
-		if a.projects[i].ID == project.ID {
-			a.projects[i] = project
-			slices.SortStableFunc(a.projects, func(left, right models.Project) int {
+	for i := range a.shelf.projects {
+		if a.shelf.projects[i].ID == project.ID {
+			a.shelf.projects[i] = project
+			slices.SortStableFunc(a.shelf.projects, func(left, right models.Project) int {
 				// Project dates persist at whole-second precision; compare at
 				// that precision so the cached order matches a store reload.
 				lt := left.UpdatedAt.Truncate(time.Second)
 				rt := right.UpdatedAt.Truncate(time.Second)
 				return rt.Compare(lt)
 			})
-			a.bumpProjectsRev()
+			a.shelf.syncProjectsStore()
 			a.invalidateSidebar()
 			return
 		}

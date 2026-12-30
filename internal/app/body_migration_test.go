@@ -49,7 +49,7 @@ func TestLegacyPagedBodyMigratesToSingleNewlines(t *testing.T) {
 	}
 	writeLegacyBodyMeta(t, a.ws.Store(), project.ID)
 
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s := a.session
 	if s == nil || s.BodyWindow == nil {
 		t.Fatalf("legacy paged book did not open as a window: %+v", s)
@@ -127,7 +127,7 @@ func TestLoadEarlierPageClearsUndoHistory(t *testing.T) {
 	s.SaveNow(a)
 	project := s.Project
 	a.CloseProject()
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s = a.session
 	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
 		t.Fatalf("expected a paged window, got %+v", s.BodyWindow)
@@ -164,7 +164,7 @@ func TestLoadEarlierPageRejectsTruncatedPage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s = a.session
 	if s.BodyWindow == nil {
 		t.Fatal("large book did not open as a window")

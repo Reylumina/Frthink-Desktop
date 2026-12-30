@@ -58,10 +58,10 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 	if target.lastError != "" {
 		t.Fatalf("import reported %q", target.lastError)
 	}
-	if len(target.projects) != 2 {
-		t.Fatalf("imported %d projects, want 2", len(target.projects))
+	if len(target.shelf.projects) != 2 {
+		t.Fatalf("imported %d projects, want 2", len(target.shelf.projects))
 	}
-	for _, project := range target.projects {
+	for _, project := range target.shelf.projects {
 		payload, err := st.LoadPayload(project.ID)
 		if err != nil {
 			t.Fatalf("load %q: %v", project.Title, err)
@@ -115,8 +115,8 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	target.archive.importFullBackupFile(path)
-	if len(target.projects) != 0 {
-		t.Fatalf("failed import left %d projects behind", len(target.projects))
+	if len(target.shelf.projects) != 0 {
+		t.Fatalf("failed import left %d projects behind", len(target.shelf.projects))
 	}
 	projects, err := st.LoadProjects()
 	if err != nil {
@@ -151,7 +151,7 @@ func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 	if err := st.SavePayload(old.ID, models.NewProjectPayload()); err != nil {
 		t.Fatal(err)
 	}
-	target.RefreshProjects()
+	target.shelf.RefreshProjects()
 	now := models.Now().UnixMilli() + 1000
 	snapshot.Tombstones = []models.ProjectDeletionTombstone{{ProjectID: old.ID, MarkedAt: now}}
 	path := filepath.Join(t.TempDir(), "full.json")
@@ -159,8 +159,8 @@ func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 		t.Fatal(err)
 	}
 	target.archive.importFullBackupFile(path)
-	if len(target.projects) != 1 || target.projects[0].Title != "新书" {
-		t.Fatalf("projects after tombstoned import = %+v", target.projects)
+	if len(target.shelf.projects) != 1 || target.shelf.projects[0].Title != "新书" {
+		t.Fatalf("projects after tombstoned import = %+v", target.shelf.projects)
 	}
 	if _, err := os.Stat(st.ProjectDir(old.ID)); !os.IsNotExist(err) {
 		t.Fatalf("tombstoned project directory still exists: %v", err)

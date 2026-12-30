@@ -34,7 +34,7 @@ func BenchmarkSaveNow(b *testing.B) {
 	if err := st.SavePayload(project.ID, payload); err != nil {
 		b.Fatal(err)
 	}
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s := a.session
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 4000)
 	s.Body.Set(body)

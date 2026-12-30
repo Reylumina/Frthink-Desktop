@@ -31,7 +31,7 @@ func TestBodyTypographySharedAcrossProseSurfaces(t *testing.T) {
 		t.Fatalf("manuscript look = %+v", look)
 	}
 
-	theme := a.chatMarkdownTheme(ui.LightTheme())
+	theme := a.writer.chatMarkdownTheme(ui.LightTheme())
 	if theme.Font != typography.FontFamily || theme.FontSize != 16 ||
 		math.Abs(float64(theme.LineHeight-1.8)) > 0.001 ||
 		math.Abs(float64(theme.BlockSpacing-10.0/16.0)) > 0.001 {

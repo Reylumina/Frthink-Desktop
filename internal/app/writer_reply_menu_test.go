@@ -134,7 +134,7 @@ func TestResetProjectTransientClearsReplyMenu(t *testing.T) {
 	for _, key := range []string{replyMenuKey("message-1"), "msg:message-1"} {
 		a := newTestApp(t)
 		a.overflowMenuKey.Set(key)
-		a.resetProjectTransient(models.Project{ID: "another-book"})
+		a.shelf.resetProjectTransient(models.Project{ID: "another-book"})
 		if got := a.overflowMenuKey.Peek(); got != "" {
 			t.Fatalf("overflowMenuKey after %q = %q", key, got)
 		}

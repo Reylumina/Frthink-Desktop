@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -32,14 +33,8 @@ type rangeDraft struct {
 
 // App is the whole application state. MyGo calls View on the UI thread.
 type App struct {
-	// Domain-owned UI state lives beside its feature file and is embedded so
-	// UI code keeps flat field access.
-	themeCacheState
-	shelfState
-	providerUIState
-	writerUIState
-	settingsUIState
-	projectOpenState
+	// Domain-owned UI state lives on named controllers so App stays a thin shell.
+	themes themeCacheState
 	*settingsService
 	saver *settingsSaver
 
@@ -87,6 +82,10 @@ type App struct {
 	diagnostics   *diagnostics.Recorder
 	ai            *runtime.ProviderRuntime
 	tasks         *taskrun.Registry
+	settingsCtrl  *settingsController
+	writer        *writerController
+	providerCtrl  *providersController
+	shelf         *shelfController
 	world         *worldController
 	pcCoreCtrl    *pcCoreController
 	sharedSources *sharedSourcesController
@@ -117,28 +116,21 @@ func New(ws *workspace.Service) *App {
 	router.Transition = ui.PageNone
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	a := &App{
-		ws:                  ws,
-		router:              router,
-		rev:                 ui.NewSignal[uint64](0),
-		providerRev:         ui.NewSignal[uint64](0),
-		sidebarRev:          ui.NewSignal[uint64](0),
-		bodyMenuOpen:        ui.NewSignal(false),
-		overflowMenuKey:     ui.NewSignal(""),
-		writerMaterialsOpen: ui.NewSignal(false),
-		writerMoreOpen:      ui.NewSignal(false),
-		chatStatsOpen:       ui.NewSignal(false),
-		modelMenuOpen:       ui.NewSignal(false),
-		railHidden:          ui.NewSignal(false),
-		shelfScroll:         ui.NewScrollState(),
-		lastRoutePath:       router.Path(),
-		lifeCtx:             lifeCtx,
-		lifeCancel:          lifeCancel,
-		apiKeys:             map[string]string{},
-		coverCache:          map[string]coverCacheEntry{},
-		rangeDrafts:         map[string]rangeDraft{},
-		writerLayout:        newWriterLayoutState(),
-		tasks:               taskrun.NewRegistry(nil),
+		ws:              ws,
+		router:          router,
+		rev:             ui.NewSignal[uint64](0),
+		sidebarRev:      ui.NewSignal[uint64](0),
+		overflowMenuKey: ui.NewSignal(""),
+		railHidden:      ui.NewSignal(false),
+		lastRoutePath:   router.Path(),
+		lifeCtx:         lifeCtx,
+		lifeCancel:      lifeCancel,
+		tasks:           taskrun.NewRegistry(nil),
 	}
+	a.settingsCtrl = newSettingsController(a)
+	a.writer = newWriterController(a)
+	a.providerCtrl = newProvidersController(a)
+	a.shelf = newShelfController(a)
 	// Record the direction of navigations the Router starts itself, such as
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
 	// pendingMove explicitly and keep their chosen policy.
@@ -167,14 +159,14 @@ func New(ws *workspace.Service) *App {
 	a.ai = runtime.NewProviderRuntime(func(tokens int) {
 		a.Update(func() {
 			a.settings.TokenUsageTotal += tokens
-			writeSignal(a, &a.usageRev, a.usageRev.Peek()+1)
+			writeSignal(a, &a.settingsCtrl.usageRev, a.settingsCtrl.usageRev.Peek()+1)
 		})
 	})
 	a.saver = newSaver(ws, a.Update, a.reportSaveError)
 	a.appearance = newAppearanceController(a)
 	a.applyDefaultTheme()
 	a.syncThemeSignals()
-	a.ensureCredentialProfiles()
+	a.providerCtrl.ensureCredentialProfiles()
 	if len(a.settings.Skills) == 0 {
 		a.settings.Skills = DefaultSkills()
 	}
@@ -182,10 +174,10 @@ func New(ws *workspace.Service) *App {
 	if err != nil {
 		a.lastError = err.Error()
 	}
-	a.projects = projects
-	a.initShelfMemos()
-	a.rebuildBranchCounts()
-	a.purgeExpiredTrash()
+	a.shelf.projects = projects
+	a.shelf.initShelfMemos()
+	a.shelf.rebuildBranchCounts()
+	a.shelf.purgeExpiredTrash()
 	a.world = newWorldController(a)
 	a.sharedSources = newSharedSourcesController(a)
 	a.promptReview = newPromptReviewController(a)
@@ -253,22 +245,6 @@ func (a *App) runOnUI(fn func()) {
 	mygo.RunOnMain(fn)
 }
 
-// writeSignal sets a UI signal from application code. A background callback
-// running inline for a headless test queues the write for the next UI frame,
-// so the reactive graph always runs on the UI goroutine.
-func writeSignal[T comparable](a *App, sig *ui.Signal[T], v T) {
-	if sig == nil {
-		return
-	}
-	if a.window == nil && a.uiCtx != nil && a.offUI.Load() > 0 {
-		a.Update(func() {
-			sig.Set(v)
-		})
-		return
-	}
-	sig.Set(v)
-}
-
 // Update runs fn on the UI thread without waiting.
 func (a *App) Update(fn func()) {
 	if a.closed.Load() {
@@ -303,12 +279,15 @@ func (a *App) bumpRev() {
 
 // bumpProviderRev wakes the settings provider section and its rail summary
 // after provider state changes, leaving the rest of the page mounted.
-func (a *App) bumpProviderRev() {
-	if a.closed.Load() {
+func (c *providersController) bumpProviderRev() {
+	if c.app.closed.Load() {
 		return
 	}
-	a.Update(func() {
-		rev := a.providerRev
+	c.app.Update(func() {
+		if c.app.providers != nil {
+			c.app.providers.Set(slices.Clone(c.app.settings.Providers))
+		}
+		rev := c.providerRev
 		if rev == nil {
 			return
 		}
@@ -363,7 +342,7 @@ func (a *App) prepareView(c *ui.Context) {
 	}
 	a.applyDesign()
 	c.SetMenuPresentation(ui.PopoverMenus)
-	a.ensureSessionForRoute()
+	a.shelf.ensureSessionForRoute()
 	a.flushPendingToasts(c)
 	c.Root().Style(style.Dynamic(func() style.Attr {
 		if c.Vibrancy().Get() {
@@ -522,7 +501,7 @@ func (a *App) showReaderPage() {
 
 // ShowSettings routes to provider configuration and loads the selected key once.
 func (a *App) ShowSettings() {
-	a.ensureAPIKeyDraft()
+	a.providerCtrl.ensureAPIKeyDraft()
 	a.switchPage(settingsRoute(settingsTabProviders))
 }
 
@@ -542,15 +521,15 @@ func (a *App) Close() {
 		a.session.reader.stopReaderBackgroundWork()
 		a.session.stopSaveTimer()
 	}
-	a.cancelProjectWork()
+	a.shelf.cancelProjectWork()
 	if a.corpus != nil {
 		a.corpus.stopExtraction()
 	}
-	if a.apiKeyTimer != nil {
-		active := a.apiKeyTimer.Stop()
-		a.apiKeyTimer = nil
+	if a.providerCtrl.apiKeyTimer != nil {
+		active := a.providerCtrl.apiKeyTimer.Stop()
+		a.providerCtrl.apiKeyTimer = nil
 		if active {
-			a.SaveSettings()
+			a.providerCtrl.SaveSettings()
 		}
 	}
 	a.SaveAll()

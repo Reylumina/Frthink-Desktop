@@ -16,8 +16,8 @@ var trashRetentionChoices = []settingsview.TrashRetentionChoice{
 
 // settingsArchiveBody holds the per-book archive actions and the full backup.
 func (c *archiveController) settingsArchiveBody() {
-	projects := c.app.visibleProjects(false)
-	trashed := c.app.visibleProjects(true)
+	projects := c.app.shelf.visibleProjects(false)
+	trashed := c.app.shelf.visibleProjects(true)
 	settingsview.ArchiveSection(settingsview.ArchiveProps{
 		Rev:               &c.rev,
 		ProjectRev:        c.archiveProjectSignal(),
@@ -54,8 +54,8 @@ func (c *archiveController) setArchiveProject(id string) {
 
 // settingsStorageBody reports directory usage, token consumption, and diagnostics.
 func (c *archiveController) settingsStorageBody() {
-	projects := c.app.visibleProjects(false)
-	trashed := c.app.visibleProjects(true)
+	projects := c.app.shelf.visibleProjects(false)
+	trashed := c.app.shelf.visibleProjects(true)
 	if !c.storageMeasured && !c.storageBusy {
 		c.measureStorage()
 	}
@@ -70,7 +70,7 @@ func (c *archiveController) settingsStorageBody() {
 			c.measureStorage()
 			c.bumpRev()
 		},
-		UsageCard:   c.app.tokenUsageCard,
+		UsageCard:   c.app.settingsCtrl.tokenUsageCard,
 		Diagnostics: c.app.pcCoreCtrl.diagnosticsCard,
 	})
 }

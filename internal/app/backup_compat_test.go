@@ -125,7 +125,7 @@ func TestFullBackupImportsEndToEnd(t *testing.T) {
 	// The imported book is readable from the store, which is what the shelf opens. The
 	// body may be paged out of payload.json, so it is read the way the app reads it.
 	// The import gives the book a new id, so it is looked up the way the shelf finds it.
-	projects := a.visibleProjects(false)
+	projects := a.shelf.visibleProjects(false)
 	if len(projects) != 1 || projects[0].Title != "安卓旧稿" {
 		t.Fatalf("projects = %+v", projects)
 	}

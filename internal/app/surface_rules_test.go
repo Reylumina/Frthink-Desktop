@@ -159,7 +159,7 @@ func TestLibraryRowsExposeTheirTrailingSwitch(t *testing.T) {
 func TestProviderAddKindSelectsTheNewService(t *testing.T) {
 	a := newTestApp(t)
 	before := len(a.settings.Providers)
-	a.addProviderKind("Claude")
+	a.providerCtrl.addProviderKind("Claude")
 	if len(a.settings.Providers) != before+1 {
 		t.Fatalf("providers = %d, want %d", len(a.settings.Providers), before+1)
 	}
@@ -167,7 +167,7 @@ func TestProviderAddKindSelectsTheNewService(t *testing.T) {
 	if added.Kind != models.ProviderAnthropic {
 		t.Fatalf("kind = %q, want %q", added.Kind, models.ProviderAnthropic)
 	}
-	if a.settingsProvider != len(a.settings.Providers)-1 {
+	if a.providerCtrl.settingsProvider != len(a.settings.Providers)-1 {
 		t.Fatalf("the new provider is not selected")
 	}
 }

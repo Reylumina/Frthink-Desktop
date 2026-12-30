@@ -421,7 +421,7 @@ func TestRetainedApplyManuscriptUpdatesMountedHeader(t *testing.T) {
 	}
 
 	imported := "第一章 雨夜\n雨落在铁皮屋顶上，声音很轻。"
-	a.applyManuscript(s, imported)
+	a.writer.applyManuscript(s, imported)
 	tt.Frame()
 
 	if !tt.HasText("第一章 雨夜") {

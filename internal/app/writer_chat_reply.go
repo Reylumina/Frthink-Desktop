@@ -18,10 +18,10 @@ import (
 // its token line, and the per-message menu with the variant stepper. The
 // transcript, the composer and the user turns stay in writer_chat.go.
 
-func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Element {
+func (c *writerController) replyMessageRow(s *Session, message *models.ChatMessage) ui.Element {
 	streaming := s.Streaming && s.StreamingMessageID == message.ID
-	replyOpen := ui.NewSignal(a.chatReplyOpen[message.ID] || streaming)
-	thinkingOpen := ui.NewSignal(a.chatThinkingOpen[message.ID])
+	replyOpen := ui.NewSignal(c.chatReplyOpen[message.ID] || streaming)
+	thinkingOpen := ui.NewSignal(c.chatThinkingOpen[message.ID])
 	row := ui.Column().Style(style.Padding(Space2, 0, Space2, 0))
 	hovered := ui.NewSignal(false)
 	row.OnHover(func(in bool) { hovered.Set(in) })
@@ -40,37 +40,38 @@ func (a *App) replyMessageRow(s *Session, message *models.ChatMessage) ui.Elemen
 			// Identity line + optional thinking disclosure sit above the prose so the
 			// reply has a clear visual anchor and reasoning leads into the answer.
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				a.replyHeaderRow(s, message, streaming, replyOpen, thinkingOpen, streamSensitive)
-				a.replyBodySection(s, message, replyOpen, streamSensitive)
-				streamSensitive(func() { a.reasoningPanel(s, message, thinkingOpen) })
+				c.replyHeaderRow(s, message, streaming, replyOpen, thinkingOpen, streamSensitive)
+				c.replyBodySection(s, message, replyOpen, streamSensitive)
+				streamSensitive(func() { c.reasoningPanel(s, message, thinkingOpen) })
 			})
-			a.replyFooterRow(s, message, row, hovered, streamSensitive)
+			c.replyFooterRow(s, message, row, hovered, streamSensitive)
 		})
 	})
 	return row
 }
 
-func (a *App) replyHeaderRow(s *Session, message *models.ChatMessage, streaming bool, replyOpen, thinkingOpen *ui.Signal[bool], streamSensitive func(func())) {
+func (c *writerController) replyHeaderRow(s *Session, message *models.ChatMessage, streaming bool, replyOpen, thinkingOpen *ui.Signal[bool], streamSensitive func(func())) {
 	writerview.ReplyHeaderRow(writerview.ReplyHeaderProps{
 		Open: replyOpen,
 		OnToggle: func() {
 			if streaming {
 				return
 			}
-			if a.chatReplyOpen == nil {
-				a.chatReplyOpen = map[string]bool{}
+			if c.chatReplyOpen == nil {
+				c.chatReplyOpen = map[string]bool{}
 			}
 			next := !replyOpen.Peek()
-			a.chatReplyOpen[message.ID] = next
+			c.chatReplyOpen[message.ID] = next
 			replyOpen.Set(next)
 		},
 		RenderReasoning: func() {
-			streamSensitive(func() { a.reasoningTrigger(s, message, thinkingOpen) })
+			streamSensitive(func() { c.reasoningTrigger(s, message, thinkingOpen) })
 		},
 	})
 }
 
-func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpen *ui.Signal[bool], streamSensitive func(func())) {
+func (c *writerController) replyBodySection(s *Session, message *models.ChatMessage, replyOpen *ui.Signal[bool], streamSensitive func(func())) {
+	a := c.app
 	ui.Show(replyOpen, func() {
 		ui.Column().Key("reply-body:"+message.ID).Style(style.Width(style.Fill), style.NoShrink(true), motionCollapse).Children(func() {
 			ui.Column().Key(fmt.Sprintf("reply-var:%s:%d", message.ID, message.SelectedVariant)).Style(
@@ -78,7 +79,7 @@ func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpe
 				style.NoShrink(true),
 				motionTabSwap,
 			).Children(func() {
-				streamSensitive(func() { a.chatBody(s, message) })
+				streamSensitive(func() { c.chatBody(s, message) })
 			})
 		})
 	}, func() {
@@ -99,8 +100,9 @@ func (a *App) replyBodySection(s *Session, message *models.ChatMessage, replyOpe
 	})
 }
 
-func (a *App) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Element, hovered *ui.Signal[bool], streamSensitive func(func())) {
-	c := ui.Current()
+func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Element, hovered *ui.Signal[bool], streamSensitive func(func())) {
+	a := c.app
+	ctx := ui.Current()
 	footer := ui.Row().Style(style.Height(24), style.Align(style.Center), style.Gap(Space2))
 	footer.Children(func() {
 		status := ""
@@ -119,10 +121,10 @@ func (a *App) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Ele
 		if s.isInterrupted(message.ID) {
 			ui.Text("已中断").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Warning })),
 			)
 		}
-		streamSensitive(func() { a.messageTokenLine(s, message) })
+		streamSensitive(func() { c.messageTokenLine(s, message) })
 		if !s.Streaming && message.HasBranches() {
 			writerview.VariantPicker(writerview.VariantPickerProps{
 				Selected: message.SelectedVariant,
@@ -132,25 +134,25 @@ func (a *App) replyFooterRow(s *Session, message *models.ChatMessage, row ui.Ele
 			})
 		}
 		ui.Spacer().Style(style.Grow(1))
-		if s.Streaming || a.chatSelection {
+		if s.Streaming || c.chatSelection {
 			return
 		}
 		ui.Show(func() bool {
 			return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID)
 		}, func() {
 			if strings.TrimSpace(message.Content()) != "" {
-				a.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
-				a.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
-				a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+				c.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
+				c.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
+				c.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
 			}
-			a.replyMenuButton(s, message)
+			c.replyMenuButton(s, message)
 		})
 	})
 }
 
 // messageTokenLine reports the turn's size in the footer, where the eye finds
 // it after reading the reply: a plain count, not an approximation mark.
-func (a *App) messageTokenLine(s *Session, message *models.ChatMessage) {
+func (c *writerController) messageTokenLine(s *Session, message *models.ChatMessage) {
 	streaming := s != nil && s.Streaming && s.StreamingMessageID == message.ID
 	if streaming {
 		s.streamSignal().Get()
@@ -163,7 +165,7 @@ func (a *App) messageTokenLine(s *Session, message *models.ChatMessage) {
 // reasoningTrigger opens a reply's thinking from the diagnostic line below the
 // answer. The disclosure remains visible at rest; the secondary prose stays
 // collapsed until the author asks for it.
-func (a *App) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
+func (c *writerController) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
 	if s.Streaming && s.StreamingMessageID == message.ID {
 		s.reasoningStreamSignal().Get()
 		s.flushStreamBuffers()
@@ -174,17 +176,18 @@ func (a *App) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui
 	writerview.ReasoningTrigger(writerview.ReasoningTriggerProps{
 		Open: open,
 		OnChange: func(isOpen bool) {
-			if a.chatThinkingOpen == nil {
-				a.chatThinkingOpen = map[string]bool{}
+			if c.chatThinkingOpen == nil {
+				c.chatThinkingOpen = map[string]bool{}
 			}
-			a.chatThinkingOpen[message.ID] = isOpen
+			c.chatThinkingOpen[message.ID] = isOpen
 		},
 	})
 }
 
 // reasoningPanel is the opened thinking, drawn below the reply in a quiet
 // left-accented card with a smooth spring enter/exit transition.
-func (a *App) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
+func (c *writerController) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
+	a := c.app
 	if s.Streaming && s.StreamingMessageID == message.ID {
 		s.reasoningStreamSignal().Get()
 		s.flushStreamBuffers()
@@ -204,7 +207,8 @@ func (a *App) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.S
 
 // chatBody draws one reply. Plain prose takes the body's size and line height
 // with natural left alignment; structured replies keep the Markdown renderer.
-func (a *App) chatBody(s *Session, message *models.ChatMessage) {
+func (c *writerController) chatBody(s *Session, message *models.ChatMessage) {
+	a := c.app
 	streaming := message.ID == s.StreamingMessageID
 	if streaming {
 		s.streamSignal().Get()
@@ -243,7 +247,8 @@ func replyMenuKey(messageID string) string { return "reply:" + messageID }
 
 // replyMenuButton renders the assistant turn overflow menu through the shared
 // moreMenuButton so only one overflow menu can be open across the writer.
-func (a *App) replyMenuButton(s *Session, message *models.ChatMessage) {
+func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessage) {
+	a := c.app
 	a.moreMenuButton(replyMenuKey(message.ID), "回复操作", func(m *popMenu) {
 		if strings.TrimSpace(message.Content()) != "" {
 			m.Item("复制", func() {
@@ -259,20 +264,20 @@ func (a *App) replyMenuButton(s *Session, message *models.ChatMessage) {
 			}
 		}
 		m.Item("回退到此", func() {
-			a.rollbackTo(s, message.ID)
+			c.rollbackTo(s, message.ID)
 		})
 		if message.HasBranches() {
 			m.Separator()
 			m.Item("清理历史版本", func() {
 				s.KeepOnlySelectedVariant(message.ID)
 				s.scheduleSave(a)
-				bumpRevSignal(a, &a.writerChatRev)
+				bumpRevSignal(a, &c.writerChatRev)
 				a.Toast("已清理历史版本")
 			})
 		}
 		m.Separator()
 		m.Item("多选消息", func() {
-			a.beginChatSelection(s, message.ID)
+			c.beginChatSelection(s, message.ID)
 		})
 		label := "删除气泡"
 		if message.HasBranches() {

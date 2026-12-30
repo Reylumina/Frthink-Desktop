@@ -260,7 +260,7 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 	if err := a.ws.Store().SavePayload(old.ID, models.NewProjectPayload()); err != nil {
 		t.Fatal(err)
 	}
-	a.RefreshProjects()
+	a.shelf.RefreshProjects()
 
 	fresh := models.NewProject("存档新书")
 	full := frarchive.FullBackup{
@@ -284,8 +284,8 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 	if _, err := os.Stat(filepath.Join(a.ws.Store().Root, "projects", old.ID)); !os.IsNotExist(err) {
 		t.Fatalf("tombstoned project still exists: %v", err)
 	}
-	if len(a.projects) != 1 || a.projects[0].Title != fresh.Title {
-		t.Fatalf("projects after import = %+v", a.projects)
+	if len(a.shelf.projects) != 1 || a.shelf.projects[0].Title != fresh.Title {
+		t.Fatalf("projects after import = %+v", a.shelf.projects)
 	}
 	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].ID != "s1" {
 		t.Fatalf("shared sources after import = %+v", a.sharedSources.docs)

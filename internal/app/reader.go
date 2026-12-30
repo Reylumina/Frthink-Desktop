@@ -265,12 +265,12 @@ func (a *App) readerMetaLine(s *Session, top int) string {
 
 func (a *App) ensureReaderDarkTheme(t *ui.Theme) *ui.Theme {
 	key := readerDarkThemeKey{dark: t.Dark, themeName: a.settings.ThemeName, uiFont: a.settings.UIFont}
-	if a.cachedReaderDarkTheme != nil && a.cachedReaderDarkKey == key {
-		return a.cachedReaderDarkTheme
+	if a.themes.cachedReaderDarkTheme != nil && a.themes.cachedReaderDarkKey == key {
+		return a.themes.cachedReaderDarkTheme
 	}
-	a.cachedReaderDarkKey = key
-	a.cachedReaderDarkTheme = readerview.DarkTheme(t)
-	return a.cachedReaderDarkTheme
+	a.themes.cachedReaderDarkKey = key
+	a.themes.cachedReaderDarkTheme = readerview.DarkTheme(t)
+	return a.themes.cachedReaderDarkTheme
 }
 
 func (a *App) readerTextWidth(narrow bool) float32 {

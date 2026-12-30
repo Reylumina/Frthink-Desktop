@@ -24,11 +24,11 @@ func openModelField(t *testing.T, tt *ui.Tester) {
 // "available models" row underneath.
 func TestModelFieldOffersFetchedModels(t *testing.T) {
 	a := newTestApp(t)
-	provider := &a.settings.Providers[a.settingsProvider]
+	provider := &a.settings.Providers[a.providerCtrl.settingsProvider]
 	provider.Model = "model-one"
-	a.chatModelOptions = map[string][]string{provider.ID: {"model-one", "model-two", "other-three"}}
-	a.chatModelBusy = map[string]bool{}
-	a.chatModelErr = map[string]string{}
+	a.providerCtrl.chatModelOptions = map[string][]string{provider.ID: {"model-one", "model-two", "other-three"}}
+	a.providerCtrl.chatModelBusy = map[string]bool{}
+	a.providerCtrl.chatModelErr = map[string]string{}
 
 	tt := ui.NewTester(a.View, 1280, 900)
 	a.router.Replace("/settings")
@@ -45,7 +45,7 @@ func TestModelFieldOffersFetchedModels(t *testing.T) {
 		t.Fatalf("choose a model: %v", err)
 	}
 	tt.Frame()
-	if got := a.settings.Providers[a.settingsProvider].Model; got != "model-two" {
+	if got := a.settings.Providers[a.providerCtrl.settingsProvider].Model; got != "model-two" {
 		t.Fatalf("model = %q, want model-two", got)
 	}
 }
@@ -54,16 +54,16 @@ func TestModelFieldOffersFetchedModels(t *testing.T) {
 // provider's hundred fetched names narrow to the one the author is after.
 func TestModelFieldFiltersItsOptions(t *testing.T) {
 	a := newTestApp(t)
-	provider := &a.settings.Providers[a.settingsProvider]
+	provider := &a.settings.Providers[a.providerCtrl.settingsProvider]
 	provider.Model = "model-one"
 	list := make([]string, 0, 41)
 	for i := range 40 {
 		list = append(list, fmt.Sprintf("gemini-%02d", i))
 	}
 	list = append(list, "deepseek-chat")
-	a.chatModelOptions = map[string][]string{provider.ID: list}
-	a.chatModelBusy = map[string]bool{}
-	a.chatModelErr = map[string]string{}
+	a.providerCtrl.chatModelOptions = map[string][]string{provider.ID: list}
+	a.providerCtrl.chatModelBusy = map[string]bool{}
+	a.providerCtrl.chatModelErr = map[string]string{}
 
 	tt := ui.NewTester(a.View, 1280, 900)
 	a.router.Replace("/settings")
@@ -79,7 +79,7 @@ func TestModelFieldFiltersItsOptions(t *testing.T) {
 		t.Fatalf("choose the filtered model: %v", err)
 	}
 	tt.Frame()
-	if got := a.settings.Providers[a.settingsProvider].Model; got != "deepseek-chat" {
+	if got := a.settings.Providers[a.providerCtrl.settingsProvider].Model; got != "deepseek-chat" {
 		t.Fatalf("model = %q, want deepseek-chat", got)
 	}
 }

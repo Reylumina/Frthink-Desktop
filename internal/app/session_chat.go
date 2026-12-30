@@ -19,11 +19,11 @@ func (s *Session) DeleteMessage(a *App, messageID string) {
 		return
 	}
 	delete(s.tokenCache, messageID)
-	delete(a.chatReplyOpen, messageID)
-	delete(a.chatThinkingOpen, messageID)
-	a.withdrawn = nil
+	delete(a.writer.chatReplyOpen, messageID)
+	delete(a.writer.chatThinkingOpen, messageID)
+	a.writer.withdrawn = nil
 	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &a.writer.writerChatRev)
 }
 
 // SelectVariant moves one message between its regenerated variants.
@@ -32,7 +32,7 @@ func (s *Session) SelectVariant(a *App, messageID string, delta int) {
 		return
 	}
 	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &a.writer.writerChatRev)
 }
 
 // WithdrawFrom removes a message and every message after it and returns what it
@@ -66,9 +66,9 @@ func (s *Session) DeleteSelectedVariant(a *App, messageID string) {
 	if _, changed := runtime.DeleteSelectedVariant(&s.Payload, messageID); !changed {
 		return
 	}
-	a.withdrawn = nil
+	a.writer.withdrawn = nil
 	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &a.writer.writerChatRev)
 }
 
 // ClearConversation drops every turn. The manuscript and the narrative state
@@ -77,14 +77,14 @@ func (s *Session) ClearConversation(a *App) {
 	if s.Streaming {
 		s.Stop(a)
 	}
-	a.withdrawn = nil
+	a.writer.withdrawn = nil
 	s.tokenCache = nil
-	a.chatReplyOpen = nil
-	a.chatThinkingOpen = nil
+	a.writer.chatReplyOpen = nil
+	a.writer.chatThinkingOpen = nil
 	if runtime.ClearConversation(&s.Payload) {
 		s.scheduleSave(a)
 	}
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &a.writer.writerChatRev)
 }
 
 // appendUnique appends each item not already present in base.
@@ -99,7 +99,7 @@ func (s *Session) Insert(a *App, message models.ChatMessage) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	a.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复插入正文光标处，是否批准？", func() {
+	a.settingsCtrl.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复插入正文光标处，是否批准？", func() {
 		s.applyInsert(a, text)
 	})
 }
@@ -121,7 +121,7 @@ func (s *Session) AppendToManuscript(a *App, message models.ChatMessage) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	a.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复追加到正文末尾，是否批准？", func() {
+	a.settingsCtrl.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复追加到正文末尾，是否批准？", func() {
 		s.applyAppendToManuscript(a, text)
 	})
 }
@@ -353,7 +353,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 		a.scheduleSettingsSave()
 	}
 	s.scheduleSave(a)
-	a.refreshTokenUsage()
+	a.providerCtrl.refreshTokenUsage()
 	a.rules.maybeAutoSummarize(s)
 	a.recordDiagnostic(runtime.BuildChatCompleteDiagnostic(messageID, a.settings.ReservedOutputTokens, runtime.ChatDiagnosticStats{
 		ElapsedMs:       stats.Duration.Milliseconds(),

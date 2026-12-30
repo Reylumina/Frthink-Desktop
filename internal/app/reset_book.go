@@ -20,9 +20,9 @@ func (a *App) resetBookState(project models.Project) {
 		a.Error("重置失败：" + err.Error())
 		return
 	}
-	a.RefreshProjects()
+	a.shelf.RefreshProjects()
 	if wasOpen {
-		a.OpenProject(project)
+		a.shelf.OpenProject(project)
 	}
 	a.Toast("已重置「" + project.Title + "」")
 }

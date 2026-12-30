@@ -45,7 +45,7 @@ func (a *App) exportProject(project models.Project) {
 // exportProjectBody writes a book's manuscript as plain text without opening it.
 func (a *App) exportProjectBody(project models.Project) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		a.exportManuscript(a.session)
+		a.writer.exportManuscript(a.session)
 		return
 	}
 	ws := a.ws

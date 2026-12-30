@@ -132,7 +132,7 @@ func TestClearConversationStopsStreamAndClearsWithdrawn(t *testing.T) {
 	s.StreamingMessageID = "m1"
 	s.StreamCancel = func() { streamCancelled.Store(true) }
 	s.Payload.Messages = []models.ChatMessage{models.NewChatMessage(models.RoleUser, "hi")}
-	a.withdrawn = &withdrawnTurns{projectID: s.Project.ID, index: 0}
+	a.writer.withdrawn = &withdrawnTurns{projectID: s.Project.ID, index: 0}
 
 	s.ClearConversation(a)
 
@@ -142,7 +142,7 @@ func TestClearConversationStopsStreamAndClearsWithdrawn(t *testing.T) {
 	if !streamCancelled.Load() {
 		t.Fatal("expected StreamCancel to be called")
 	}
-	if a.withdrawn != nil {
+	if a.writer.withdrawn != nil {
 		t.Fatal("expected withdrawn to be cleared")
 	}
 	if len(s.Payload.Messages) != 0 {
@@ -157,10 +157,10 @@ func TestDeleteMessageClearsStaleWithdrawn(t *testing.T) {
 	m1 := models.NewChatMessage(models.RoleUser, "第一句")
 	m2 := models.NewChatMessage(models.RoleAssistant, "回复")
 	s.Payload.Messages = []models.ChatMessage{m1, m2}
-	a.withdrawn = &withdrawnTurns{projectID: s.Project.ID, index: 1}
+	a.writer.withdrawn = &withdrawnTurns{projectID: s.Project.ID, index: 1}
 
 	s.DeleteMessage(a, m2.ID)
-	if a.withdrawn != nil {
+	if a.writer.withdrawn != nil {
 		t.Fatal("expected DeleteMessage to clear withdrawn")
 	}
 }

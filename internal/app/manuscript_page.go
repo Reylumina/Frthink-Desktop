@@ -57,7 +57,7 @@ func (a *App) manuscriptPage(id string) {
 			})
 			a.findBar(s, state, narrow)
 		})
-		a.manuscript(s, narrow)
+		a.writer.manuscript(s, narrow)
 	})
 }
 

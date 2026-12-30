@@ -41,6 +41,19 @@ func newWriterLayoutState() writerLayoutState {
 	}
 }
 
+func newWriterController(a *App) *writerController {
+	return &writerController{
+		app:                 a,
+		bodyMenuOpen:        ui.NewSignal(false),
+		writerMaterialsOpen: ui.NewSignal(false),
+		writerMoreOpen:      ui.NewSignal(false),
+		chatStatsOpen:       ui.NewSignal(false),
+		modelMenuOpen:       ui.NewSignal(false),
+		rangeDrafts:         map[string]rangeDraft{},
+		writerLayout:        newWriterLayoutState(),
+	}
+}
+
 // paneWidthLayout publishes the width a pane was actually laid out at and
 // stretches its child to fill that box. The header and the paper measure bind
 // to the published width instead of recomputing shell geometry.
@@ -60,7 +73,7 @@ func (l *paneWidthLayout) Place(w, h float32) {
 // Split. Dragging the divider resizes the visible pane on every pointer
 // sample; the richtext editor only relayouts the paragraphs in view.
 func (a *App) writerSplit(first, second func()) ui.Element {
-	split := ui.Split(a.writerLayout.previewWidth, first, func() {
+	split := ui.Split(a.writer.writerLayout.previewWidth, first, func() {
 		a.writerPreviewPane(second)
 	}).Second().
 		Reset(writerSplitDefaultWidth).
@@ -94,5 +107,5 @@ func (a *App) writerPreviewPane(second func()) {
 		)
 		content.Children(second)
 	})
-	root.Placer(&paneWidthLayout{width: a.writerLayout.previewPaneWidth, child: content})
+	root.Placer(&paneWidthLayout{width: a.writer.writerLayout.previewPaneWidth, child: content})
 }

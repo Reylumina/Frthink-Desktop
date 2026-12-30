@@ -27,7 +27,7 @@ func (c *archiveController) prepareStreamingImport(
 		SharedSources:    shared.docs,
 		SharedRunes:      shared.runes,
 		SharedPreviews:   shared.previews,
-		Projects:         c.app.projects,
+		Projects:         c.app.shelf.projects,
 	})
 	if err != nil {
 		return nil, err
@@ -115,8 +115,8 @@ func (c *archiveController) importFullBackupFile(path string) {
 			shared.previews = maps.Clone(job.SharedPreviews)
 			shared.publish(job.SharedCandidate)
 		}
-		c.app.RefreshProjects()
-		c.app.setShowTrash(false)
+		c.app.shelf.RefreshProjects()
+		c.app.shelf.setShowTrash(false)
 		c.app.invalidateSidebar()
 		affected := append(slices.Clone(job.DeletedIDs), plan.ProjectIDs()...)
 		c.refreshImportedProjects(affected)

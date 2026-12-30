@@ -15,8 +15,8 @@ func TestRouteToAnotherBookReplacesMismatchedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.RefreshProjects()
-	a.OpenProject(second)
+	a.shelf.RefreshProjects()
+	a.shelf.OpenProject(second)
 	if a.session == nil || a.session.Project.ID != second.ID {
 		t.Fatalf("second book did not open: %+v", a.session)
 	}

@@ -57,7 +57,7 @@ func TestLongTermRulesUpdateAppliesTheModelAnswer(t *testing.T) {
 	provider := rulesTestProvider(server)
 	a.settings.Providers = []models.ProviderSetting{provider}
 	a.settings.ActiveProviderID = provider.ID
-	a.apiKeys[provider.ID] = "test-key"
+	a.providerCtrl.apiKeys[provider.ID] = "test-key"
 	user := models.NewChatMessage(models.RoleUser, "以后每章开头不要写天气。")
 	s.Payload.Messages = append(s.Payload.Messages, user, models.NewChatMessage(models.RoleAssistant, "记下了。"))
 
@@ -97,7 +97,7 @@ func TestAutoSummaryWaitsForTheConfiguredShare(t *testing.T) {
 	provider := rulesTestProvider(server)
 	a.settings.Providers = []models.ProviderSetting{provider}
 	a.settings.ActiveProviderID = provider.ID
-	a.apiKeys[provider.ID] = "test-key"
+	a.providerCtrl.apiKeys[provider.ID] = "test-key"
 	a.settings.InputBudgetTokens = 12000
 	a.settings.ConversationSummaryThresholdPercent = 80
 	s.Payload.Messages = []models.ChatMessage{

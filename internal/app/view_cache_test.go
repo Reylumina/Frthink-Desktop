@@ -10,8 +10,8 @@ import (
 func TestSwitchingBooksClearsViewCaches(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("第一本")
-	a.chatThinkingOpen = map[string]bool{"m1": true}
-	a.chatReplyOpen = map[string]bool{"m2": false}
+	a.writer.chatThinkingOpen = map[string]bool{"m1": true}
+	a.writer.chatReplyOpen = map[string]bool{"m2": false}
 	a.rules.cacheLoaded = true
 	a.rules.cacheID = a.session.Project.ID
 	a.rules.cacheWorld = models.NewWorldBook()
@@ -21,9 +21,9 @@ func TestSwitchingBooksClearsViewCaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.RefreshProjects()
-	a.loadProject(other)
-	if a.chatThinkingOpen != nil || a.chatReplyOpen != nil {
+	a.shelf.RefreshProjects()
+	a.shelf.loadProject(other)
+	if a.writer.chatThinkingOpen != nil || a.writer.chatReplyOpen != nil {
 		t.Fatalf("chat disclosure maps survived the book switch")
 	}
 	if a.rules.cacheLoaded || a.rules.cacheID != "" || len(a.rules.cacheWorld.LongTermRules) != 0 || a.rules.draft != "" {

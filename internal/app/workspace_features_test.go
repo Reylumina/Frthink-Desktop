@@ -91,10 +91,10 @@ func TestWorldApprovalAndBodyConflictPrompt(t *testing.T) {
 	tester.Frame()
 
 	// 1. RequireWorldApproval gates world mutations behind confirm modal when agentMode is on.
-	app.agentMode = true
+	app.settingsCtrl.agentMode = true
 	app.settings.RequireWorldApproval = true
 	approved := false
-	app.requestAgentApproval("world", "测试世界观变更审批", func() {
+	app.settingsCtrl.requestAgentApproval("world", "测试世界观变更审批", func() {
 		approved = true
 	})
 	tester.Frame()

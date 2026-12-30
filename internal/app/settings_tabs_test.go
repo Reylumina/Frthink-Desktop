@@ -18,8 +18,8 @@ func TestSettingsTabsKeepTheRailMounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/settings" || a.currentSettingsTab() != settingsTabAppearance {
-		t.Fatalf("appearance section = %q tab %d", a.router.Path(), a.currentSettingsTab())
+	if a.router.Path() != "/settings" || a.settingsCtrl.currentSettingsTab() != settingsTabAppearance {
+		t.Fatalf("appearance section = %q tab %d", a.router.Path(), a.settingsCtrl.currentSettingsTab())
 	}
 	if !tt.HasText("明暗外观") {
 		t.Fatalf("appearance body is missing: %v", tt.Texts())
@@ -35,8 +35,8 @@ func TestSettingsDeepLinksStillSelectTheirSection(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/storage")
 	settlePage(tt)
-	if a.currentSettingsTab() != settingsTabStorage {
-		t.Fatalf("storage deep link selected tab %d", a.currentSettingsTab())
+	if a.settingsCtrl.currentSettingsTab() != settingsTabStorage {
+		t.Fatalf("storage deep link selected tab %d", a.settingsCtrl.currentSettingsTab())
 	}
 	if !tt.HasText("累计消耗") {
 		t.Fatalf("storage body is missing: %v", tt.Texts())

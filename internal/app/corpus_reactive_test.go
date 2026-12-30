@@ -177,8 +177,8 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	}
 	assertLocal("opening writing overview")
 
-	a.newShortcutName = "冲突升级"
-	a.newShortcutText = "让冲突立刻升级"
+	a.settingsCtrl.newShortcutName = "冲突升级"
+	a.settingsCtrl.newShortcutText = "让冲突立刻升级"
 	if err := tt.Click("添加"); err != nil {
 		t.Fatalf("add chat shortcut: %v", err)
 	}

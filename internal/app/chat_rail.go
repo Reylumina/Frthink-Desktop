@@ -3,7 +3,6 @@ package app
 import (
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -12,6 +11,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
 )
 
@@ -164,10 +164,10 @@ var railAnchorMotion = style.Of(ui.Animate(&ui.Transition{
 // chatRailActive reports the node whose turn the viewport is reading. While an
 // anchor jump is in flight, it locks onto the destination turn so the active
 // capsule glides straight to the target instead of flickering across midway turns.
-func (a *App) chatRailActive(s *Session, turns []chatTurn) int {
-	if a.rail.glide > 0 {
+func (c *writerController) chatRailActive(s *Session, turns []chatTurn) int {
+	if c.rail.glide > 0 {
 		if index := slices.IndexFunc(turns, func(turn chatTurn) bool {
-			return turn.row == a.rail.target
+			return turn.row == c.rail.target
 		}); index >= 0 {
 			return index
 		}
@@ -190,7 +190,7 @@ func (a *App) chatRailActive(s *Session, turns []chatTurn) int {
 // the rows are on screen; the estimate accounts for collapsed assistant replies
 // (fixed compact height) vs expanded prose so the glide lands in the right
 // neighborhood before the exact alignment asks reveal() for the row's top.
-func (a *App) chatRailEstimateY(s *Session, row int, maxY, viewH float32) float32 {
+func (c *writerController) chatRailEstimateY(s *Session, row int, maxY, viewH float32) float32 {
 	if maxY <= 0 || len(s.Payload.Messages) == 0 {
 		return 0
 	}
@@ -202,7 +202,7 @@ func (a *App) chatRailEstimateY(s *Session, row int, maxY, viewH float32) float3
 		switch {
 		case msg.Role == models.RoleUser:
 			h = 64.0 + math.Ceil(runes/28.0)*22.0
-		case !a.chatReplyOpen[msg.ID] && (!s.Streaming || s.StreamingMessageID != msg.ID):
+		case !c.chatReplyOpen[msg.ID] && (!s.Streaming || s.StreamingMessageID != msg.ID):
 			// Collapsed assistant cards have a compact, bounded height.
 			h = 108.0
 		default:
@@ -227,49 +227,51 @@ func (a *App) chatRailEstimateY(s *Session, row int, maxY, viewH float32) float3
 // the virtualized list, it aligns directly without an estimate glide; otherwise
 // it glides toward the estimate and hands off to exact alignment the instant
 // the target enters the viewport, preventing overshoot and bounce-back.
-func (a *App) chatRailJumpTo(s *Session, row int) {
-	c := ui.Current()
+func (c *writerController) chatRailJumpTo(s *Session, row int) {
+	a := c.app
+	ctx := ui.Current()
 	if s.ChatList == nil {
 		return
 	}
 	first, last := s.ChatList.Visible()
-	a.rail.target = row
-	a.rail.awaitRebuild = true
-	a.startRailLoop(s)
+	c.rail.target = row
+	c.rail.awaitRebuild = true
+	c.startRailLoop(s)
 	if last >= first && row >= first && row <= last {
-		a.rail.glide = 2
-		bumpRevSignal(a, &a.writerRailRev)
+		c.rail.glide = 2
+		bumpRevSignal(a, &c.writerRailRev)
 		return
 	}
-	height := c.Size().Get().Height
-	to := a.chatRailEstimateY(s, row, s.ChatScroll.MaxY(), height)
-	a.rail.glideTo = to
-	a.rail.glideFrom = s.ChatScroll.Y()
-	a.rail.glide = 1
+	height := ctx.Size().Get().Height
+	to := c.chatRailEstimateY(s, row, s.ChatScroll.MaxY(), height)
+	c.rail.glideTo = to
+	c.rail.glideFrom = s.ChatScroll.Y()
+	c.rail.glide = 1
 	s.ChatScroll.ScrollTo(0, to, motionScroll)
-	bumpRevSignal(a, &a.writerRailRev)
+	bumpRevSignal(a, &c.writerRailRev)
 }
 
 // startRailLoop runs chatRailAdvance on each frame while a click jump is in
 // flight. The loop keeps the window asking for frames, so the jump advances
 // even when no other state is changing.
-func (a *App) startRailLoop(s *Session) {
-	if a.rail.loop != nil {
-		a.rail.loop.Start()
+func (c *writerController) startRailLoop(s *Session) {
+	a := c.app
+	if c.rail.loop != nil {
+		c.rail.loop.Start()
 		return
 	}
-	a.rail.loop = ui.OnFrame(func(ui.Frame) bool {
-		if a.session != s || s.ChatList == nil || a.rail.glide == 0 {
+	c.rail.loop = ui.OnFrame(func(ui.Frame) bool {
+		if a.session != s || s.ChatList == nil || c.rail.glide == 0 {
 			return false
 		}
-		if a.rail.awaitRebuild {
-			a.rail.awaitRebuild = false
+		if c.rail.awaitRebuild {
+			c.rail.awaitRebuild = false
 			return true
 		}
-		if a.chatRailAdvance(s) {
-			bumpRevSignal(a, &a.writerRailRev)
+		if c.chatRailAdvance(s) {
+			bumpRevSignal(a, &c.writerRailRev)
 		}
-		return a.rail.glide != 0
+		return c.rail.glide != 0
 	})
 }
 
@@ -278,50 +280,50 @@ func (a *App) startRailLoop(s *Session) {
 // reader where they put the page instead of pulling it back. Once the target
 // row enters the visible window, it hands off immediately so the running spring
 // retargets straight to the row without overshooting into the next turn.
-func (a *App) chatRailAdvance(s *Session) bool {
-	c := ui.Current()
+func (c *writerController) chatRailAdvance(s *Session) bool {
+	ctx := ui.Current()
 	if s.ChatList == nil {
 		return false
 	}
-	switch a.rail.glide {
+	switch c.rail.glide {
 	case 1:
 		first, last := s.ChatList.Visible()
-		if last >= first && a.rail.target >= first && a.rail.target <= last {
-			a.rail.glide = 2
+		if last >= first && c.rail.target >= first && c.rail.target <= last {
+			c.rail.glide = 2
 			return false
 		}
 		if s.ChatScroll.Scrolling() {
 			return false
 		}
 		y := s.ChatScroll.Y()
-		if math.Abs(float64(y-a.rail.glideTo)) <= 48 {
-			a.rail.glide = 2
+		if math.Abs(float64(y-c.rail.glideTo)) <= 48 {
+			c.rail.glide = 2
 			return false
 		}
-		if y != a.rail.glideFrom {
+		if y != c.rail.glideFrom {
 			// The offset moved away from the estimate: the user took over.
-			a.rail.glide = 0
+			c.rail.glide = 0
 			return true
 		}
 	case 2:
 		// MyGo's List.ScrollTo glides from where the estimate left off and
 		// lands the exact row at the content start, measurements included.
-		s.ChatList.ScrollTo(a.rail.target, style.Start, motionScroll)
-		a.rail.stillY = s.ChatScroll.Y()
-		a.rail.stillAt = c.Now()
-		a.rail.glide = 3
+		s.ChatList.ScrollTo(c.rail.target, style.Start, motionScroll)
+		c.rail.stillY = s.ChatScroll.Y()
+		c.rail.stillAt = ctx.Now()
+		c.rail.glide = 3
 		return false
 	case 3:
-		now := c.Now()
-		if s.ChatScroll.Scrolling() || math.Abs(float64(s.ChatScroll.Y()-a.rail.stillY)) >= 0.5 {
-			a.rail.stillY = s.ChatScroll.Y()
-			a.rail.stillAt = now
+		now := ctx.Now()
+		if s.ChatScroll.Scrolling() || math.Abs(float64(s.ChatScroll.Y()-c.rail.stillY)) >= 0.5 {
+			c.rail.stillY = s.ChatScroll.Y()
+			c.rail.stillAt = now
 			return false
 		}
-		if now.Sub(a.rail.stillAt) < railSettle {
+		if now.Sub(c.rail.stillAt) < railSettle {
 			return false
 		}
-		a.rail.glide = 0
+		c.rail.glide = 0
 		return false
 	}
 	return false
@@ -331,146 +333,76 @@ func (a *App) chatRailAdvance(s *Session) bool {
 // packed into a short band at the pane's middle. The turn being read takes the
 // accent, a hovered node grows and names its instruction, and a click or a
 // held drag scrolls the transcript to that turn.
-func (a *App) chatRail(s *Session) {
-	c := ui.Current()
+func (c *writerController) chatRail(s *Session) {
 	turns := chatTurns(s)
 	if len(turns) < 2 {
-		a.rail.scrub = 0
-		a.rail.glide = 0
+		c.rail.scrub = 0
+		c.rail.glide = 0
 		return
 	}
-	active := a.chatRailActive(s, turns)
+	active := c.chatRailActive(s, turns)
 	activeRow := turns[active].row
-	type railItem struct {
-		chatTurn
-		active bool
-	}
-	items := make([]railItem, len(turns))
+	items := make([]writerview.RailItem, len(turns))
 	for i, turn := range turns {
-		items[i] = railItem{chatTurn: turn, active: turn.row == activeRow}
+		items[i] = writerview.RailItem{
+			Row:     turn.row,
+			Preview: turn.preview,
+			Active:  turn.row == activeRow,
+		}
 	}
-
-	rail := ui.Column().Style(
-		style.Position(style.Absolute),
-		style.Top(0),
-		style.Bottom(0),
-		style.Right(Space1),
-		style.Width(chatRailHitWidth),
-		style.Justify(style.Center),
-	)
-	rail.Children(func() {
-		ui.Column().Style(
-			style.Width(chatRailHitWidth),
-			sizeStyle(c, func(size ui.Size) style.Attr {
-				return style.Height(chatRailBand(len(turns), size.Height))
-			}),
-		).Children(func() {
-			ui.For(items, func(item railItem) int { return item.row }, func(item railItem) {
-				a.chatRailNode(s, item.chatTurn, item.active)
-			})
-		})
+	writerview.Rail(writerview.RailProps{
+		Items: items,
+		BandHeight: func(paneHeight float32) float32 {
+			return chatRailBand(len(turns), paneHeight)
+		},
+		ActiveMotion: railAnchorMotion,
+		PressMotion:  motionPress,
+		OnPointer: func(row int, ev ui.PointerEvent, nodeHeight float32) {
+			c.handleRailPointer(s, row, ev, nodeHeight)
+		},
+		OnClick: func(row int) {
+			// A drag may have carried the pointer off this node. The last row the
+			// scrub reached is where the author was looking when they let go.
+			if c.rail.scrub != 0 {
+				row = c.rail.scrub - 1
+			}
+			c.chatRailJumpTo(s, row)
+			c.rail.scrub = 0
+		},
 	})
 }
 
-// chatRailNode draws one anchor and owns its interaction. It reports whether
-// the pointer is dragging this node, so the rail can clear the scrub state
-// once the press ends. MyGo delivers a held pointer's moves to the element the
-// press started on, wherever the pointer goes, which is what makes scrubbing
-// across sibling nodes possible.
-func (a *App) chatRailNode(s *Session, turn chatTurn, active bool) {
-	c := ui.Current()
-	cell := clickableBase().Key("rail-node:"+strconv.Itoa(turn.row)).Label(turn.preview).Style(
-		style.Width(style.Fill),
-		style.Grow(1),
-		style.MinWidth(chatRailHitWidth),
-		style.Justify(style.Center),
-		style.Align(style.End),
-		style.Padding(0, Space1),
-		style.Background(style.Transparent),
-		style.BorderWidth(0),
-		style.BorderColor(style.Transparent),
-	)
-
-	isActive := active
-	cell.Children(func() {
-		if isActive {
-			ui.Box().Key("rail-active-pill").Style(
-				style.Width(4),
-				style.Height(16),
-				style.Radius(2),
-				railAnchorMotion,
-				deskStyle(c, func(p palette) style.Attr {
-					return style.Of(
-						style.Background(p.Accent),
-						style.GroupHover(style.Background(p.AccentHover)),
-						style.GroupPressed(style.Scale(0.88)),
-					)
-				}),
-			)
+func (c *writerController) handleRailPointer(s *Session, row int, ev ui.PointerEvent, nodeHeight float32) {
+	switch ev.Kind {
+	case ui.PointerMove:
+		if ev.Button != 0 {
 			return
 		}
-		ui.Box().Style(
-			style.Width(4),
-			style.Height(4),
-			style.Radius(2),
-			motionPress,
-			deskStyle(c, func(p palette) style.Attr {
-				return style.Of(
-					style.Background(p.InkTertiary.Alpha(0.38)),
-					style.GroupHover(style.Background(p.Ink), style.Scale(1.45)),
-					style.GroupPressed(style.Scale(0.85)),
-				)
-			}),
-		)
-	})
-
-	// The theme's 300 ms delay applies to the first preview; MyGo then shows
-	// the next tip at once while the pointer moves along the rail.
-	cell.Tooltip(turn.preview)
-
-	cell.OnPointer(func(ev ui.PointerEvent) {
-		switch ev.Kind {
-		case ui.PointerMove:
-			if ev.Button != 0 {
-				return
-			}
-			turns := chatTurns(s)
-			i := slices.IndexFunc(turns, func(candidate chatTurn) bool {
-				return candidate.row == turn.row
-			})
-			if i < 0 || len(turns) == 0 {
-				return
-			}
-			node := chatRailBand(len(turns), c.Size().Peek().Height) / float32(len(turns))
-			index := max(int((float32(i)*node+ev.Y)/node), 0)
-			if index >= len(turns) {
-				index = len(turns) - 1
-			}
-			a.chatRailScrubTo(s, turns[index].row)
-		case ui.PointerRelease, ui.PointerCancel:
-			if a.rail.scrub != 0 && ev.Kind == ui.PointerCancel {
-				a.rail.scrub = 0
-			}
+		turns := chatTurns(s)
+		i := slices.IndexFunc(turns, func(candidate chatTurn) bool {
+			return candidate.row == row
+		})
+		if i < 0 || len(turns) == 0 || nodeHeight <= 0 {
+			return
 		}
-	})
-	cell.OnClick(func() {
-		row := turn.row
-		// A drag may have carried the pointer off this node. The last row the
-		// scrub reached is where the author was looking when they let go.
-		if a.rail.scrub != 0 {
-			row = a.rail.scrub - 1
+		index := max(int((float32(i)*nodeHeight+ev.Y)/nodeHeight), 0)
+		if index >= len(turns) {
+			index = len(turns) - 1
 		}
-		a.chatRailJumpTo(s, row)
-		a.rail.scrub = 0
-	})
+		c.chatRailScrubTo(s, turns[index].row)
+	case ui.PointerRelease, ui.PointerCancel:
+		if c.rail.scrub != 0 && ev.Kind == ui.PointerCancel {
+			c.rail.scrub = 0
+		}
+	}
 }
 
 // chatRailScrubTo scrolls once per node while the pointer is held. The row is
 // stored as row+1 so the zero value means no scrub is in flight.
-func (a *App) chatRailScrubTo(s *Session, row int) {
-	if a.rail.scrub == row+1 {
+func (c *writerController) chatRailScrubTo(s *Session, row int) {
+	if c.rail.scrub == row+1 {
 		return
 	}
-	a.rail.scrub = row + 1
+	c.rail.scrub = row + 1
 	s.ChatList.ScrollTo(row, style.Start)
 }

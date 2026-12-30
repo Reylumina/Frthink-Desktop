@@ -81,14 +81,15 @@ func continuationAnchorLabel(s *Session) string {
 	return fmt.Sprintf("第 %s 字处", textutil.FormatCount(*anchor))
 }
 
-func (a *App) bodyMenuPanel(s *Session, panel ui.Element) {
+func (c *writerController) bodyMenuPanel(s *Session, panel ui.Element) {
+	a := c.app
 	panel = stylePopover(panel, 252, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 			bodyMenuHeader(a)
-			a.bodyRangeControls(s)
+			c.bodyRangeControls(s)
 			divider()
-			a.continuationAnchorControls(s)
+			c.continuationAnchorControls(s)
 			bodyFileActions(a, s)
 		})
 	})
@@ -98,71 +99,72 @@ func bodyMenuHeader(a *App) {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("正文").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
 		textAction("收起").OnClick(func() {
-			writeSignal(a, a.bodyMenuOpen, false)
+			writeSignal(a, a.writer.bodyMenuOpen, false)
 		})
 	})
 }
 
-func (a *App) bodyRangeControls(s *Session) {
-	c := ui.Current()
+func (c *writerController) bodyRangeControls(s *Session) {
+	ctx := ui.Current()
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
 		bodyIdxSig := ui.NewSignal(float64(bodyRangeIndex(s.Payload)))
 		ui.Row().Style(style.Width(style.Fill)).Children(func() {
 			ui.Text("发送范围").Style(
 				style.FontSize(TypeMicroSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
 			)
 			ui.Text(func() string {
-				a.writerControlsRev.Get()
+				c.writerControlsRev.Get()
 				bodyIdxSig.Get()
 				return bodyRangeLabel(s)
 			}).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 		settingsview.NotchSliderSignal(bodyIdxSig, 0, float64(len(bodyRangeValues)-1), 1, func() {
-			a.applyBodyRange(s, int(bodyIdxSig.Peek()+0.5))
+			c.applyBodyRange(s, int(bodyIdxSig.Peek()+0.5))
 		})
 		ui.Row().Style(style.Width(style.Fill)).Children(func() {
 			ui.Text("发全文").Style(
 				style.FontSize(TypeMicroSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
 			)
 			ui.Text("末尾 1M 字").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 	})
 }
 
-func (a *App) continuationAnchorControls(s *Session) {
+func (c *writerController) continuationAnchorControls(s *Session) {
+	a := c.app
 	ui.Dynamic(func() {
-		a.writerControlsRev.Get()
-		c := ui.Current()
+		c.writerControlsRev.Get()
+		ctx := ui.Current()
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill)).Children(func() {
 				ui.Text("续写锚点").Style(
 					style.FontSize(TypeMicroSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 					style.Grow(1),
 				)
 				ui.Text(continuationAnchorLabel(s)).Style(
 					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				)
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				textAction("设为光标处").OnClick(func() {
-					a.setContinuationAnchor(s)
+					c.setContinuationAnchor(s)
 				})
 				textAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
 					s.Payload.ContinuationAnchor = nil
 					s.scheduleSave(a)
-					bumpRevSignal(a, &a.writerControlsRev)
+					bumpRevSignal(a, &c.writerControlsRev)
 					a.Toast("已取消续写锚点")
 				})
 			})
@@ -173,24 +175,26 @@ func (a *App) continuationAnchorControls(s *Session) {
 func bodyFileActions(a *App, s *Session) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 		textAction("导入正文…").OnClick(func() {
-			writeSignal(a, a.bodyMenuOpen, false)
-			a.importManuscript(s)
+			writeSignal(a, a.writer.bodyMenuOpen, false)
+			a.writer.importManuscript(s)
 		})
 		textAction("导出正文…").OnClick(func() {
-			writeSignal(a, a.bodyMenuOpen, false)
-			a.exportManuscript(s)
+			writeSignal(a, a.writer.bodyMenuOpen, false)
+			a.writer.exportManuscript(s)
 		})
 	})
 }
 
-func (a *App) setBodyRange(s *Session, index int) {
-	a.applyBodyRange(s, index)
+func (c *writerController) setBodyRange(s *Session, index int) {
+	a := c.app
+	c.applyBodyRange(s, index)
 	a.Invalidate()
 }
 
 // applyBodyRange updates the payload and queues a save without rebuilding the
 // page, so a slider drag never tears down the control under the pointer.
-func (a *App) applyBodyRange(s *Session, index int) {
+func (c *writerController) applyBodyRange(s *Session, index int) {
+	a := c.app
 	if index < 0 {
 		index = 0
 	}
@@ -205,13 +209,14 @@ func (a *App) applyBodyRange(s *Session, index int) {
 	s.scheduleSave(a)
 }
 
-func (a *App) setContinuationAnchor(s *Session) {
+func (c *writerController) setContinuationAnchor(s *Session) {
+	a := c.app
 	offset := s.manuscriptOffset() + s.Body.UTF16Prefix(s.Body.Cursor())
 	total := s.manuscriptOffset() + s.Body.UTF16Len()
 	offset = min(offset, total)
 	s.Payload.ContinuationAnchor = &offset
 	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writerControlsRev)
+	bumpRevSignal(a, &c.writerControlsRev)
 	if offset >= total {
 		a.Toast("续写锚点已设在正文末尾")
 		return
@@ -221,16 +226,18 @@ func (a *App) setContinuationAnchor(s *Session) {
 
 // importManuscript replaces the whole book body with a plain-text file. It
 // resets the paged body window so every old page is rewritten or removed.
-func (a *App) importManuscript(s *Session) {
+func (c *writerController) importManuscript(s *Session) {
+	a := c.app
 	a.fileDialog.showOpenFile("导入正文", []string{"txt", "md", "markdown"}, func(path string) {
-		a.applyManuscriptFile(s, path)
+		c.applyManuscriptFile(s, path)
 	})
 }
 
 // applyManuscriptFile reads, decodes and normalizes the chosen file off the UI
 // thread: a 12 MB text file costs far more than a frame, and the picker closes
 // right before this runs.
-func (a *App) applyManuscriptFile(s *Session, path string) {
+func (c *writerController) applyManuscriptFile(s *Session, path string) {
+	a := c.app
 	go func() {
 		text, err := readManuscriptFile(path)
 		a.runOnUI(func() {
@@ -241,14 +248,15 @@ func (a *App) applyManuscriptFile(s *Session, path string) {
 				a.Error(err.Error())
 				return
 			}
-			a.applyManuscript(s, text)
+			c.applyManuscript(s, text)
 		})
 	}()
 }
 
 // applyManuscript is the UI-thread half of the import: it replaces the body, clears the
 // offsets that pointed into the old text and saves.
-func (a *App) applyManuscript(s *Session, text string) {
+func (c *writerController) applyManuscript(s *Session, text string) {
+	a := c.app
 	text = models.NormalizeBody(text).Text
 	s.BodyWindow = nil
 	s.Body.Set(text)
@@ -285,7 +293,8 @@ func readManuscriptFile(path string) (string, error) {
 // exportManuscript writes the joined body, including unchanged prefix pages,
 // as a UTF-8 plain-text file. The prefix comes from disk, so it is read on a
 // goroutine; the manuscript window is captured first, on the UI thread that owns it.
-func (a *App) exportManuscript(s *Session) {
+func (c *writerController) exportManuscript(s *Session) {
+	a := c.app
 	s.SaveNow(a)
 	if s.BodyError != "" || s.BodyWriteError != "" {
 		a.Error("正文读取异常，未导出")
@@ -311,13 +320,14 @@ func (a *App) exportManuscript(s *Session) {
 				return
 			}
 			a.fileDialog.showSaveFile("导出正文", projectExportName(s.Project.Title, "txt"), []string{"txt"}, func(path string) {
-				a.writeManuscriptExport(path, text)
+				c.writeManuscriptExport(path, text)
 			})
 		})
 	}()
 }
 
-func (a *App) writeManuscriptExport(path, text string) {
+func (c *writerController) writeManuscriptExport(path, text string) {
+	a := c.app
 	ws := a.ws
 	go func() {
 		err := ws.WriteFileAtomic(path, func(w io.Writer) error {

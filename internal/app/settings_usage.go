@@ -64,10 +64,11 @@ func chartBars(bars []turnBar) []usagechart.TurnBar {
 	return out
 }
 
-func (a *App) tokenUsageCard() {
+func (c *settingsController) tokenUsageCard() {
+	a := c.app
 	var bars []usagechart.TurnBar
 	settingsview.UsageCard(settingsview.UsageProps{
-		Rev: &a.usageRev,
+		Rev: &c.usageRev,
 		Snapshot: func() settingsview.UsageSnapshot {
 			bars = nil
 			snap := settingsview.UsageSnapshot{
@@ -107,8 +108,8 @@ func (a *App) tokenUsageCard() {
 					a.settings.UsageResetFloors[s.Project.ID] = len(s.Payload.Messages)
 					s.usageFloor = len(s.Payload.Messages)
 				}
-				a.SaveSettings()
-				writeSignal(a, &a.usageRev, a.usageRev.Peek()+1)
+				a.providerCtrl.SaveSettings()
+				writeSignal(a, &c.usageRev, c.usageRev.Peek()+1)
 				a.Toast("累计用量已清零")
 			})
 		},

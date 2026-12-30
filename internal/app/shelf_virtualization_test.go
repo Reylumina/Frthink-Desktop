@@ -51,7 +51,7 @@ func TestShelfScrollOnlyRemakesWhenTheRowWindowChanges(t *testing.T) {
 	from := len(tt.Remakes())
 	tt.Scroll(point, 0, 30)
 	tt.Frame()
-	if y := a.shelfScroll.Y(); y <= 0 || y >= shelfRowHeight {
+	if y := a.shelf.shelfScroll.Y(); y <= 0 || y >= shelfRowHeight {
 		t.Fatalf("small scroll offset = %.1f, want within (0, %.1f)", y, shelfRowHeight)
 	}
 	if got := remakesSince(tt, from); len(got) != 0 {
@@ -61,7 +61,7 @@ func TestShelfScrollOnlyRemakesWhenTheRowWindowChanges(t *testing.T) {
 	from = len(tt.Remakes())
 	tt.Scroll(point, 0, 700)
 	tt.Frame()
-	if y := a.shelfScroll.Y(); y <= shelfRowHeight {
+	if y := a.shelf.shelfScroll.Y(); y <= shelfRowHeight {
 		t.Fatalf("large scroll offset = %.1f, want past one row", y)
 	}
 	remakes := remakesSince(tt, from)

@@ -37,45 +37,46 @@ type coverCacheEntry struct {
 // coverImage decodes and caches a base64 PNG/JPEG payload. Covers are scaled to
 // the largest shelf/dialog footprint and kept in a byte-bounded LRU instead of
 // retaining full-resolution images.
-func (a *App) coverImage(raw string) ui.ImageSource {
+func (c *shelfController) coverImage(raw string) ui.ImageSource {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil
 	}
 	sum := sha256.Sum256([]byte(raw))
 	key := string(sum[:])
-	return a.coverImageFor(key, raw)
+	return c.coverImageFor(key, raw)
 }
 
 // projectCoverSource returns a shelf project's decoded cover, loading the
 // encrypted external cover file only when the decoded bitmap is not cached.
 // Headless tests decode inline; a real window loads and decodes in the
 // background and caches misses so a missing cover is not re-read every frame.
-func (a *App) projectCoverSource(project models.Project) ui.ImageSource {
+func (c *shelfController) projectCoverSource(project models.Project) ui.ImageSource {
+	a := c.app
 	key := "project:" + project.ID
 	if project.CoverImagePayload != nil {
-		return a.coverImageFor(key, *project.CoverImagePayload)
+		return c.coverImageFor(key, *project.CoverImagePayload)
 	}
 	if !project.CoverImageExternal {
 		return nil
 	}
-	if entry, ok := a.coverCache[key]; ok {
+	if entry, ok := c.coverCache[key]; ok {
 		if entry.state == coverReady {
-			a.touchCoverOrder(key)
+			c.touchCoverOrder(key)
 		}
 		return entry.source
 	}
 	if a.ws == nil {
-		a.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+		c.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 		return nil
 	}
 	if a.window == nil {
 		entry := loadExternalCoverEntry(a.ws, project.ID)
-		a.putCoverEntry(key, entry)
+		c.putCoverEntry(key, entry)
 		return entry.source
 	}
-	seq := a.nextCoverSeq()
-	a.putCoverEntry(key, coverCacheEntry{state: coverLoading, seq: seq})
+	seq := c.nextCoverSeq()
+	c.putCoverEntry(key, coverCacheEntry{state: coverLoading, seq: seq})
 	ws := a.ws
 	id := project.ID
 	go func() {
@@ -84,12 +85,12 @@ func (a *App) projectCoverSource(project models.Project) ui.ImageSource {
 			if a.closed.Load() {
 				return
 			}
-			current, ok := a.coverCache[key]
+			current, ok := c.coverCache[key]
 			if !ok || current.state != coverLoading || current.seq != seq {
 				return
 			}
-			a.replaceCoverEntry(key, entry)
-			a.bumpCoverRev()
+			c.replaceCoverEntry(key, entry)
+			c.bumpCoverRev()
 		})
 	}()
 	return nil
@@ -134,29 +135,30 @@ func decodeCoverPayload(raw string) (ui.ImageSource, int) {
 
 // coverImageFor caches one cover under a stable UI key such as
 // "project:<id>". Callers invalidate that key when the stored cover changes.
-func (a *App) coverImageFor(key, raw string) ui.ImageSource {
+func (c *shelfController) coverImageFor(key, raw string) ui.ImageSource {
+	a := c.app
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		a.invalidateCover(key)
+		c.invalidateCover(key)
 		return nil
 	}
-	if entry, ok := a.coverCache[key]; ok {
+	if entry, ok := c.coverCache[key]; ok {
 		if entry.state == coverReady {
-			a.touchCoverOrder(key)
+			c.touchCoverOrder(key)
 		}
 		return entry.source
 	}
 	if a.window == nil {
 		source, bytes := decodeCoverPayload(raw)
 		if source == nil {
-			a.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+			c.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 			return nil
 		}
-		a.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
+		c.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
 		return source
 	}
-	seq := a.nextCoverSeq()
-	a.putCoverEntry(key, coverCacheEntry{state: coverLoading, seq: seq})
+	seq := c.nextCoverSeq()
+	c.putCoverEntry(key, coverCacheEntry{state: coverLoading, seq: seq})
 	go func() {
 		source, bytes := decodeCoverPayload(raw)
 		entry := coverCacheEntry{state: coverFailed}
@@ -167,78 +169,78 @@ func (a *App) coverImageFor(key, raw string) ui.ImageSource {
 			if a.closed.Load() {
 				return
 			}
-			current, ok := a.coverCache[key]
+			current, ok := c.coverCache[key]
 			if !ok || current.state != coverLoading || current.seq != seq {
 				return
 			}
-			a.replaceCoverEntry(key, entry)
-			a.bumpCoverRev()
+			c.replaceCoverEntry(key, entry)
+			c.bumpCoverRev()
 		})
 	}()
 	return nil
 }
 
-func (a *App) nextCoverSeq() uint64 {
-	a.coverSeq++
-	return a.coverSeq
+func (c *shelfController) nextCoverSeq() uint64 {
+	c.coverSeq++
+	return c.coverSeq
 }
 
-func (a *App) putCoverEntry(key string, entry coverCacheEntry) {
-	if a.coverCache == nil {
-		a.coverCache = map[string]coverCacheEntry{}
+func (c *shelfController) putCoverEntry(key string, entry coverCacheEntry) {
+	if c.coverCache == nil {
+		c.coverCache = map[string]coverCacheEntry{}
 	}
-	if old, ok := a.coverCache[key]; ok {
-		a.coverBytes -= old.bytes
-		delete(a.coverCache, key)
-		a.removeCoverOrder(key)
+	if old, ok := c.coverCache[key]; ok {
+		c.coverBytes -= old.bytes
+		delete(c.coverCache, key)
+		c.removeCoverOrder(key)
 	}
-	for len(a.coverCache) >= maxCoverCacheEntries ||
-		(a.coverBytes > 0 && a.coverBytes+entry.bytes > maxCoverCacheBytes) {
-		if len(a.coverOrder) == 0 {
+	for len(c.coverCache) >= maxCoverCacheEntries ||
+		(c.coverBytes > 0 && c.coverBytes+entry.bytes > maxCoverCacheBytes) {
+		if len(c.coverOrder) == 0 {
 			break
 		}
-		oldest := a.coverOrder[0]
-		a.coverOrder = a.coverOrder[1:]
-		if old, ok := a.coverCache[oldest]; ok {
-			a.coverBytes -= old.bytes
-			delete(a.coverCache, oldest)
+		oldest := c.coverOrder[0]
+		c.coverOrder = c.coverOrder[1:]
+		if old, ok := c.coverCache[oldest]; ok {
+			c.coverBytes -= old.bytes
+			delete(c.coverCache, oldest)
 		}
 	}
-	a.coverCache[key] = entry
-	a.coverOrder = append(a.coverOrder, key)
-	a.coverBytes += entry.bytes
+	c.coverCache[key] = entry
+	c.coverOrder = append(c.coverOrder, key)
+	c.coverBytes += entry.bytes
 }
 
-func (a *App) replaceCoverEntry(key string, entry coverCacheEntry) {
-	a.putCoverEntry(key, entry)
+func (c *shelfController) replaceCoverEntry(key string, entry coverCacheEntry) {
+	c.putCoverEntry(key, entry)
 }
 
-func (a *App) removeCoverOrder(key string) {
-	for i, existing := range a.coverOrder {
+func (c *shelfController) removeCoverOrder(key string) {
+	for i, existing := range c.coverOrder {
 		if existing == key {
-			copy(a.coverOrder[i:], a.coverOrder[i+1:])
-			a.coverOrder = a.coverOrder[:len(a.coverOrder)-1]
+			copy(c.coverOrder[i:], c.coverOrder[i+1:])
+			c.coverOrder = c.coverOrder[:len(c.coverOrder)-1]
 			return
 		}
 	}
 }
 
-func (a *App) invalidateCover(key string) {
+func (c *shelfController) invalidateCover(key string) {
 	if key == "" {
 		return
 	}
-	if entry, ok := a.coverCache[key]; ok {
-		a.coverBytes -= entry.bytes
-		delete(a.coverCache, key)
+	if entry, ok := c.coverCache[key]; ok {
+		c.coverBytes -= entry.bytes
+		delete(c.coverCache, key)
 	}
-	a.removeCoverOrder(key)
+	c.removeCoverOrder(key)
 }
 
-func (a *App) touchCoverOrder(key string) {
-	for i, existing := range a.coverOrder {
+func (c *shelfController) touchCoverOrder(key string) {
+	for i, existing := range c.coverOrder {
 		if existing == key {
-			copy(a.coverOrder[i:], a.coverOrder[i+1:])
-			a.coverOrder[len(a.coverOrder)-1] = key
+			copy(c.coverOrder[i:], c.coverOrder[i+1:])
+			c.coverOrder[len(c.coverOrder)-1] = key
 			return
 		}
 	}
@@ -246,7 +248,7 @@ func (a *App) touchCoverOrder(key string) {
 
 // pruneCoverCache drops cached covers for books removed from the shelf or
 // whose cover identity changed, keeping every unchanged bitmap warm.
-func (a *App) pruneCoverCache(oldProjects, newProjects []models.Project) {
+func (c *shelfController) pruneCoverCache(oldProjects, newProjects []models.Project) {
 	oldByID := make(map[string]models.Project, len(oldProjects))
 	for _, project := range oldProjects {
 		oldByID[project.ID] = project
@@ -255,7 +257,7 @@ func (a *App) pruneCoverCache(oldProjects, newProjects []models.Project) {
 	for _, project := range newProjects {
 		newByID[project.ID] = project
 	}
-	for key := range a.coverCache {
+	for key := range c.coverCache {
 		id := ""
 		if rest, ok := strings.CutPrefix(key, "project:"); ok {
 			id = rest
@@ -267,7 +269,7 @@ func (a *App) pruneCoverCache(oldProjects, newProjects []models.Project) {
 		old, hadOld := oldByID[id]
 		next, ok := newByID[id]
 		if !ok || (hadOld && coverProjectChanged(old, next)) {
-			a.invalidateCover(key)
+			c.invalidateCover(key)
 		}
 	}
 }

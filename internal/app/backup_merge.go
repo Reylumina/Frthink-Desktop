@@ -21,7 +21,7 @@ func (a *App) replaceSettings(local map[string]json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	return a.commit(previous, merged, true)
+	return a.settingsCtrl.commit(previous, merged, true)
 }
 
 func (a *App) backupCorpusNode() any {
@@ -61,7 +61,7 @@ func (a *App) mergeImportedSettings(
 	if !changed {
 		return settingsErr, corpusErr
 	}
-	if err := a.commit(previous, next, true); err != nil {
+	if err := a.settingsCtrl.commit(previous, next, true); err != nil {
 		saveErr := fmt.Errorf("保存设置失败：%w", err)
 		if settingsErr != nil {
 			settingsErr = errors.Join(settingsErr, saveErr)
@@ -81,5 +81,5 @@ func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 	if err != nil || !changed {
 		return err
 	}
-	return a.commit(previous, next, false)
+	return a.settingsCtrl.commit(previous, next, false)
 }

@@ -98,7 +98,7 @@ func (c *pcCoreController) refreshRuntime() {
 	if prov := settings.ActiveProvider(); prov != nil {
 		state.provider = *prov
 		state.hasProvider = true
-		state.apiKey = c.app.providerAPIKey(prov)
+		state.apiKey = c.app.providerCtrl.providerAPIKey(prov)
 		modelName = prov.Model
 	}
 	if c.pcCore != nil {
@@ -276,12 +276,12 @@ func (c *pcCoreController) mergeStoredBodyConflict(projectID, remoteText string,
 	if err := c.app.ws.MergeStoredBodyConflict(projectID, remoteText, version); err != nil {
 		return err
 	}
-	if i := slices.IndexFunc(c.app.projects, func(project models.Project) bool {
+	if i := slices.IndexFunc(c.app.shelf.projects, func(project models.Project) bool {
 		return project.ID == projectID
 	}); i >= 0 {
-		if updated, err := c.app.ws.TouchProject(c.app.projects[i]); err == nil {
-			c.app.projects[i] = updated
-			c.app.bumpProjectsRev()
+		if updated, err := c.app.ws.TouchProject(c.app.shelf.projects[i]); err == nil {
+			c.app.shelf.projects[i] = updated
+			c.app.shelf.syncProjectsStore()
 		}
 	}
 	return nil

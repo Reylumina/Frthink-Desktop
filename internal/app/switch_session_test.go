@@ -22,7 +22,7 @@ func TestOpeningAnotherBookStopsThePreviousRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.OpenProject(second)
+	a.shelf.OpenProject(second)
 	if a.session == nil || a.session.Project.ID != second.ID {
 		t.Fatalf("the second book did not open: %+v", a.session)
 	}

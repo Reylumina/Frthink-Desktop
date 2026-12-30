@@ -13,20 +13,20 @@ import (
 func (a *App) branchesPage(id string) {
 	var project models.Project
 	found := false
-	if index := slices.IndexFunc(a.projects, func(candidate models.Project) bool {
+	if index := slices.IndexFunc(a.shelf.projects, func(candidate models.Project) bool {
 		return candidate.ID == id
 	}); index >= 0 {
-		project, found = a.projects[index], true
+		project, found = a.shelf.projects[index], true
 	}
 	props := branchesview.Props{
 		Found:   found,
 		Project: project,
 		OnBack:  func() { a.goBack("/library") },
-		OnOpen:  a.OpenProject,
+		OnOpen:  a.shelf.OpenProject,
 	}
 	if found {
-		props.Branches = a.Branches(project)
-		props.OnCreate = func() { a.CreateBranch(project) }
+		props.Branches = a.shelf.Branches(project)
+		props.OnCreate = func() { a.shelf.CreateBranch(project) }
 	}
 	branchesview.Render(props)
 }

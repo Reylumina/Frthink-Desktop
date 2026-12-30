@@ -311,7 +311,7 @@ func (u *updateController) cardStatus(c *ui.Context) {
 		)
 		md := &u.app.md
 		ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
-			md.Theme = u.app.chatMarkdownTheme(theme)
+			md.Theme = u.app.writer.chatMarkdownTheme(theme)
 		})
 		markdown.View(strings.TrimSpace(u.available.Notes), md)
 	}

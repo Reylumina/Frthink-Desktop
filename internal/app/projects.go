@@ -10,9 +10,9 @@ import (
 )
 
 // visibleProjects splits the shelf into active books and the trash.
-func (a *App) visibleProjects(trash bool) []models.Project {
-	out := make([]models.Project, 0, len(a.projects))
-	for _, project := range a.projects {
+func (c *shelfController) visibleProjects(trash bool) []models.Project {
+	out := make([]models.Project, 0, len(c.projects))
+	for _, project := range c.projects {
 		if project.IsTrashed() == trash {
 			out = append(out, project)
 		}
@@ -21,9 +21,9 @@ func (a *App) visibleProjects(trash bool) []models.Project {
 }
 
 // countProjects counts active or trashed books without allocating a slice.
-func (a *App) countProjects(trash bool) int {
+func (c *shelfController) countProjects(trash bool) int {
 	n := 0
-	for _, project := range a.projects {
+	for _, project := range c.projects {
 		if project.IsTrashed() == trash {
 			n++
 		}
@@ -32,13 +32,13 @@ func (a *App) countProjects(trash bool) int {
 }
 
 // Branches returns the siblings of a book, ordered by branch number.
-func (a *App) Branches(project models.Project) []models.Project {
+func (c *shelfController) Branches(project models.Project) []models.Project {
 	root := project.BranchRootID
 	if root == "" {
 		root = project.ID
 	}
 	out := make([]models.Project, 0)
-	for _, candidate := range a.projects {
+	for _, candidate := range c.projects {
 		candidateRoot := candidate.BranchRootID
 		if candidateRoot == "" {
 			candidateRoot = candidate.ID
@@ -48,8 +48,8 @@ func (a *App) Branches(project models.Project) []models.Project {
 		}
 	}
 	slices.SortFunc(out, func(left, right models.Project) int {
-		if c := cmp.Compare(left.BranchOrder, right.BranchOrder); c != 0 {
-			return c
+		if cmpVal := cmp.Compare(left.BranchOrder, right.BranchOrder); cmpVal != 0 {
+			return cmpVal
 		}
 		return left.UpdatedAt.Compare(right.UpdatedAt.Time)
 	})
@@ -58,7 +58,8 @@ func (a *App) Branches(project models.Project) []models.Project {
 
 // CreateBranch copies the world book and chat history into a new book with
 // an empty manuscript, matching the Android client.
-func (a *App) CreateBranch(project models.Project) {
+func (c *shelfController) CreateBranch(project models.Project) {
+	a := c.app
 	// Flush any unsaved edits in the active session first so the branch copies
 	// the latest world book, chat history, and translation work.
 	if a.session != nil && a.session.Project.ID == project.ID {
@@ -69,12 +70,12 @@ func (a *App) CreateBranch(project models.Project) {
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
-	source, err := a.branchSourceText(project)
+	source, err := c.branchSourceText(project)
 	if err != nil {
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
-	translations, err := a.branchTranslations(project)
+	translations, err := c.branchTranslations(project)
 	if err != nil {
 		a.Error("创建分支失败：" + err.Error())
 		return
@@ -84,7 +85,7 @@ func (a *App) CreateBranch(project models.Project) {
 		root = project.ID
 	}
 	maxOrder := 0
-	for _, candidate := range a.projects {
+	for _, candidate := range c.projects {
 		if candidate.BranchRootID == root && candidate.BranchOrder > maxOrder {
 			maxOrder = candidate.BranchOrder
 		}
@@ -127,18 +128,19 @@ func (a *App) CreateBranch(project models.Project) {
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
-	if err := a.copyBranchTranslation(branch.ID, source, translations); err != nil {
+	if err := c.copyBranchTranslation(branch.ID, source, translations); err != nil {
 		_ = a.ws.DeleteProject(branch.ID)
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
-	a.RefreshProjects()
+	c.RefreshProjects()
 	a.Toast("已创建分支「" + branch.Title + "」")
 }
 
 // branchSourceText reads the translation source the branch inherits, preferring the
 // open session so unsaved edits travel with the copy.
-func (a *App) branchSourceText(project models.Project) (string, error) {
+func (c *shelfController) branchSourceText(project models.Project) (string, error) {
+	a := c.app
 	if a.session != nil && a.session.Project.ID == project.ID {
 		return a.session.translator.Source.String(), nil
 	}
@@ -151,7 +153,8 @@ func (a *App) branchSourceText(project models.Project) (string, error) {
 
 // branchTranslations returns the parent's segments so copying the branch can re-key
 // their project field before saving.
-func (a *App) branchTranslations(project models.Project) ([]models.TranslationSegment, error) {
+func (c *shelfController) branchTranslations(project models.Project) ([]models.TranslationSegment, error) {
+	a := c.app
 	if a.session != nil && a.session.Project.ID == project.ID {
 		segments := make([]models.TranslationSegment, 0, len(a.session.translator.Translations))
 		for _, segment := range a.session.translator.Translations {
@@ -168,7 +171,8 @@ func (a *App) branchTranslations(project models.Project) ([]models.TranslationSe
 }
 
 // copyBranchTranslation writes the inherited translation work onto the branch.
-func (a *App) copyBranchTranslation(branchID, source string, translations []models.TranslationSegment) error {
+func (c *shelfController) copyBranchTranslation(branchID, source string, translations []models.TranslationSegment) error {
+	a := c.app
 	if source != "" {
 		if err := a.ws.SaveSource(branchID, source); err != nil {
 			return fmt.Errorf("写入翻译原文失败：%w", err)
@@ -191,14 +195,15 @@ func (a *App) copyBranchTranslation(branchID, source string, translations []mode
 // purgeExpiredTrash deletes books that have sat in the trash past the retention
 // window. It runs once at startup, before a book can be opened, so the shelf and
 // the trash page agree from the first frame.
-func (a *App) purgeExpiredTrash() {
+func (c *shelfController) purgeExpiredTrash() {
+	a := c.app
 	days := a.settings.TrashRetentionDays
-	if days <= 0 || len(a.projects) == 0 {
+	if days <= 0 || len(c.projects) == 0 {
 		return
 	}
 	cutoff := models.Now().AddDate(0, 0, -days)
-	kept := make([]models.Project, 0, len(a.projects))
-	for _, project := range a.projects {
+	kept := make([]models.Project, 0, len(c.projects))
+	for _, project := range c.projects {
 		if project.TrashedAt != nil && !project.TrashedAt.IsZero() && project.TrashedAt.Before(cutoff) {
 			if err := a.ws.DeleteProject(project.ID); err != nil {
 				kept = append(kept, project)
@@ -209,14 +214,15 @@ func (a *App) purgeExpiredTrash() {
 		}
 		kept = append(kept, project)
 	}
-	a.projects = kept
-	a.bumpProjectsRev()
+	c.projects = kept
+	c.syncProjectsStore()
 }
 
 // TrashProject moves a book out of the active shelf.
-func (a *App) TrashProject(project models.Project) {
+func (c *shelfController) TrashProject(project models.Project) {
+	a := c.app
 	if a.session != nil && a.session.Project.ID == project.ID {
-		a.CloseProject()
+		c.CloseProject()
 	}
 	now := models.Now()
 	project.TrashedAt = &now
@@ -224,33 +230,35 @@ func (a *App) TrashProject(project models.Project) {
 		a.Error("移入回收站失败：" + err.Error())
 		return
 	}
-	a.RefreshProjects()
+	c.RefreshProjects()
 	a.Toast("已移入回收站")
 }
 
 // RestoreProject returns a book to the active shelf.
-func (a *App) RestoreProject(project models.Project) {
+func (c *shelfController) RestoreProject(project models.Project) {
+	a := c.app
 	project.TrashedAt = nil
 	if err := a.ws.SaveProject(project); err != nil {
 		a.Error("恢复失败：" + err.Error())
 		return
 	}
-	a.RefreshProjects()
+	c.RefreshProjects()
 	a.Toast("已恢复「" + project.Title + "」")
 }
 
 // DeleteProjectForever removes a project directory. The caller confirms
 // first; this method itself is intentionally irreversible.
-func (a *App) DeleteProjectForever(project models.Project) {
+func (c *shelfController) DeleteProjectForever(project models.Project) {
+	a := c.app
 	if a.session != nil && a.session.Project.ID == project.ID {
-		a.CloseProject()
+		c.CloseProject()
 	}
 	if err := a.ws.DeleteProject(project.ID); err != nil {
 		a.Error("彻底删除失败：" + err.Error())
 		return
 	}
 	_ = a.ws.RecordDeletionTombstone(project.ID)
-	a.RefreshProjects()
+	c.RefreshProjects()
 	a.Toast("已彻底删除")
 }
 

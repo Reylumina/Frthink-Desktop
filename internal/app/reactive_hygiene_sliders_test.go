@@ -249,13 +249,13 @@ func TestProviderSlidersUpdateWithoutProviderRebuild(t *testing.T) {
 	}
 	sliders := requireSliders(t, tt, 4)
 	revBefore := a.rev.Peek()
-	providerRevBefore := a.providerRev.Peek()
+	providerRevBefore := a.providerCtrl.providerRev.Peek()
 	buildsBefore := builds()
 	for i, slider := range sliders {
 		dragSliderToEnd(tt, slider)
-		if a.rev.Peek() != revBefore || a.providerRev.Peek() != providerRevBefore || builds() != buildsBefore {
+		if a.rev.Peek() != revBefore || a.providerCtrl.providerRev.Peek() != providerRevBefore || builds() != buildsBefore {
 			t.Fatalf("provider slider %d rebuilt a region (rev %d -> %d, providerRev %d -> %d, builds %d -> %d)",
-				i, revBefore, a.rev.Peek(), providerRevBefore, a.providerRev.Peek(), buildsBefore, builds())
+				i, revBefore, a.rev.Peek(), providerRevBefore, a.providerCtrl.providerRev.Peek(), buildsBefore, builds())
 		}
 		after := visibleSliders(tt)
 		if len(after) != len(sliders) {
@@ -381,7 +381,7 @@ func TestBodyRangeSliderUpdatesReadoutWithoutFullRebuild(t *testing.T) {
 	}
 	assertReactiveClean(t, tt)
 
-	a.setBodyRange(s, 0)
+	a.writer.setBodyRange(s, 0)
 	tt.Frame()
 	if !s.Payload.BodyPromptSendWhole {
 		t.Fatal("setBodyRange did not restore the whole-manuscript range")
@@ -423,16 +423,16 @@ func TestThinkingSliderUpdatesComposerPillWithoutFullRebuild(t *testing.T) {
 		t.Fatalf("thinking slider missing: %q", tt.Texts())
 	}
 	revBefore := a.rev.Peek()
-	providerRevBefore := a.providerRev.Peek()
+	providerRevBefore := a.providerCtrl.providerRev.Peek()
 	buildsBefore := builds()
-	pillRevBefore := a.composerPillRev.Peek()
+	pillRevBefore := a.writer.composerPillRev.Peek()
 	dragSliderToEnd(tt, slider)
-	if a.rev.Peek() != revBefore || a.providerRev.Peek() != providerRevBefore || builds() != buildsBefore {
+	if a.rev.Peek() != revBefore || a.providerCtrl.providerRev.Peek() != providerRevBefore || builds() != buildsBefore {
 		t.Fatalf("thinking slider rebuilt a region (rev %d -> %d, providerRev %d -> %d, builds %d -> %d)",
-			revBefore, a.rev.Peek(), providerRevBefore, a.providerRev.Peek(), buildsBefore, builds())
+			revBefore, a.rev.Peek(), providerRevBefore, a.providerCtrl.providerRev.Peek(), buildsBefore, builds())
 	}
-	if a.composerPillRev.Peek() <= pillRevBefore {
-		t.Fatalf("composer pill revision = %d, want > %d", a.composerPillRev.Peek(), pillRevBefore)
+	if a.writer.composerPillRev.Peek() <= pillRevBefore {
+		t.Fatalf("composer pill revision = %d, want > %d", a.writer.composerPillRev.Peek(), pillRevBefore)
 	}
 	if got := provider.EffectiveThinkingLevel(); got == models.ThinkingOff {
 		t.Fatalf("thinking level stayed off after slider drag")

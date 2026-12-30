@@ -10,61 +10,62 @@ import (
 	"frthink/internal/core/workflow"
 )
 
-func (a *App) fetchProviderModels(provider *models.ProviderSetting, announce bool) {
+func (c *providersController) fetchProviderModels(provider *models.ProviderSetting, announce bool) {
 	if provider == nil {
 		return
 	}
-	key := a.providerAPIKey(provider)
+	a := c.app
+	key := c.providerAPIKey(provider)
 	if strings.TrimSpace(key) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		if announce {
 			a.Toast("先填写 API Key")
 		}
 		return
 	}
-	if a.chatModelBusy == nil {
-		a.chatModelBusy = map[string]bool{}
+	if c.chatModelBusy == nil {
+		c.chatModelBusy = map[string]bool{}
 	}
-	if a.chatModelOptions == nil {
-		a.chatModelOptions = map[string][]string{}
+	if c.chatModelOptions == nil {
+		c.chatModelOptions = map[string][]string{}
 	}
-	if a.chatModelErr == nil {
-		a.chatModelErr = map[string]string{}
+	if c.chatModelErr == nil {
+		c.chatModelErr = map[string]string{}
 	}
 	if !announce {
-		if _, ok := a.chatModelOptions[provider.ID]; ok {
+		if _, ok := c.chatModelOptions[provider.ID]; ok {
 			return
 		}
-		if a.chatModelBusy[provider.ID] {
+		if c.chatModelBusy[provider.ID] {
 			return
 		}
-		if a.chatModelErr[provider.ID] != "" {
+		if c.chatModelErr[provider.ID] != "" {
 			return
 		}
 	}
-	a.chatModelBusy[provider.ID] = true
-	a.chatModelErr[provider.ID] = ""
-	a.bumpProviderRev()
+	c.chatModelBusy[provider.ID] = true
+	c.chatModelErr[provider.ID] = ""
+	c.bumpProviderRev()
 	snapshot := *provider
 	go func() {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
 		names, err := a.ai.ListModels(ctx, snapshot, key)
 		a.Update(func() {
-			a.chatModelBusy[snapshot.ID] = false
+			c.chatModelBusy[snapshot.ID] = false
 			switch {
 			case err != nil:
-				a.chatModelErr[snapshot.ID] = err.Error()
+				c.chatModelErr[snapshot.ID] = err.Error()
 				if announce {
 					a.Toast("获取模型失败：" + err.Error())
 				}
 			case len(names) == 0:
-				a.chatModelErr[snapshot.ID] = "服务商未返回任何模型"
+				c.chatModelErr[snapshot.ID] = "服务商未返回任何模型"
 				if announce {
 					a.Toast("服务商未返回任何模型")
 				}
 			default:
-				a.chatModelOptions[snapshot.ID] = names
-				a.chatModelErr[snapshot.ID] = ""
+				c.chatModelOptions[snapshot.ID] = names
+				c.chatModelErr[snapshot.ID] = ""
 				if announce {
 					if i := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
 						return provider.ID == snapshot.ID && strings.TrimSpace(provider.Model) == ""
@@ -72,27 +73,28 @@ func (a *App) fetchProviderModels(provider *models.ProviderSetting, announce boo
 						a.settings.Providers[i].Model = names[0]
 						a.scheduleSettingsSave()
 						if a.settings.ActiveProviderID == snapshot.ID {
-							writeSignal(a, &a.composerPillRev, a.composerPillRev.Peek()+1)
+							writeSignal(a, &a.writer.composerPillRev, a.writer.composerPillRev.Peek()+1)
 						}
 					}
 					a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
 				}
-				a.ensureReasoningCaps(&snapshot)
+				a.writer.ensureReasoningCaps(&snapshot)
 			}
-			a.bumpProviderRev()
+			c.bumpProviderRev()
 		})
 	}()
 }
 
 // FetchProviderModels queries the provider's /models endpoint off the UI thread
 // and populates the model picker for this provider.
-func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
-	a.fetchProviderModels(provider, true)
+func (c *providersController) FetchProviderModels(provider *models.ProviderSetting) {
+	c.fetchProviderModels(provider, true)
 }
 
 // TestProvider sends one short request off the UI thread.
-func (a *App) TestProvider(provider *models.ProviderSetting) {
-	key := a.providerAPIKey(provider)
+func (c *providersController) TestProvider(provider *models.ProviderSetting) {
+	a := c.app
+	key := c.providerAPIKey(provider)
 	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		a.Toast("先填写 API Key")
 		return
@@ -114,23 +116,25 @@ func (a *App) TestProvider(provider *models.ProviderSetting) {
 	}()
 }
 
-func (a *App) selectProvider(index int) {
+func (c *providersController) selectProvider(index int) {
+	a := c.app
 	if index < 0 || index >= len(a.settings.Providers) {
 		return
 	}
-	a.settingsProvider = index
-	a.apiKeyDraft = a.providerAPIKey(&a.settings.Providers[index])
-	a.settingsStatus = ""
-	a.bumpProviderRev()
+	c.settingsProvider = index
+	c.apiKeyDraft = c.providerAPIKey(&a.settings.Providers[index])
+	c.settingsStatus = ""
+	c.bumpProviderRev()
 }
 
 // isLockedProvider reports whether id is one of the initial five built-in
 // providers (the first entry of each SelectableProviderKinds). Built-in
 // providers stay locked so the author cannot accidentally delete them.
-func (a *App) isLockedProvider(id string) bool {
+func (c *providersController) isLockedProvider(id string) bool {
 	if id == "" {
 		return false
 	}
+	a := c.app
 	return slices.ContainsFunc(models.SelectableProviderKinds(), func(kind models.ProviderKind) bool {
 		i := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
 			return provider.Kind == kind
@@ -139,10 +143,11 @@ func (a *App) isLockedProvider(id string) bool {
 	})
 }
 
-func (a *App) deleteProvider(id string) {
-	if a.isLockedProvider(id) {
+func (c *providersController) deleteProvider(id string) {
+	if c.isLockedProvider(id) {
 		return
 	}
+	a := c.app
 	idx := slices.IndexFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
 		return provider.ID == id
 	})
@@ -151,17 +156,17 @@ func (a *App) deleteProvider(id string) {
 	}
 	removed := a.settings.Providers[idx]
 	legacyAccounts := []string{removed.ID, legacyProviderKeyAccount(&removed)}
-	delete(a.chatModelOptions, removed.ID)
-	delete(a.chatModelBusy, removed.ID)
-	delete(a.chatModelErr, removed.ID)
+	delete(c.chatModelOptions, removed.ID)
+	delete(c.chatModelBusy, removed.ID)
+	delete(c.chatModelErr, removed.ID)
 
 	a.settings.Providers = slices.Delete(a.settings.Providers, idx, idx+1)
 	// The credential profile, and its secret, go only after the provider list
 	// no longer references them; another provider may share the profile.
-	a.pruneCredential(removed.CredentialID)
+	c.pruneCredential(removed.CredentialID)
 	for _, account := range legacyAccounts {
 		if account != "" {
-			_ = a.SetAPIKey(account, "")
+			_ = c.SetAPIKey(account, "")
 		}
 	}
 	if a.settings.ActiveProviderID == removed.ID {
@@ -174,18 +179,19 @@ func (a *App) deleteProvider(id string) {
 	if a.settings.TranslationProviderID == removed.ID {
 		a.settings.TranslationProviderID = ""
 	}
-	if a.settingsProvider >= len(a.settings.Providers) {
-		a.settingsProvider = max(0, len(a.settings.Providers)-1)
+	if c.settingsProvider >= len(a.settings.Providers) {
+		c.settingsProvider = max(0, len(a.settings.Providers)-1)
 	}
-	a.ensureAPIKeyDraft()
-	a.settingsStatus = "已删除服务商"
+	c.ensureAPIKeyDraft()
+	c.settingsStatus = "已删除服务商"
 	a.scheduleSettingsSave()
-	a.bumpProviderRev()
+	c.bumpProviderRev()
 }
 
 // addProviderKind appends a service of the chosen kind and selects it, so the author lands
 // on the fields the new service needs.
-func (a *App) addProviderKind(label string) {
+func (c *providersController) addProviderKind(label string) {
+	a := c.app
 	kind := models.ProviderDeepSeek
 	switch label {
 	case "OpenRouter":
@@ -199,25 +205,25 @@ func (a *App) addProviderKind(label string) {
 	}
 	provider := models.NewProviderSetting(kind)
 	a.settings.Providers = append(a.settings.Providers, provider)
-	a.ensureCredentialProfiles()
-	a.settingsProvider = len(a.settings.Providers) - 1
-	a.apiKeyDraft = ""
-	a.settingsStatus = ""
+	c.ensureCredentialProfiles()
+	c.settingsProvider = len(a.settings.Providers) - 1
+	c.apiKeyDraft = ""
+	c.settingsStatus = ""
 	a.scheduleSettingsSave()
-	a.bumpProviderRev()
+	c.bumpProviderRev()
 }
 
 // invalidateProviderModels clears cached model lists and fetch errors for a
 // provider so the composer refetches models after configuration changes.
-func (a *App) invalidateProviderModels(providerID string) {
+func (c *providersController) invalidateProviderModels(providerID string) {
 	if providerID == "" {
 		return
 	}
-	if a.chatModelErr != nil {
-		delete(a.chatModelErr, providerID)
+	if c.chatModelErr != nil {
+		delete(c.chatModelErr, providerID)
 	}
-	if a.chatModelOptions != nil {
-		delete(a.chatModelOptions, providerID)
+	if c.chatModelOptions != nil {
+		delete(c.chatModelOptions, providerID)
 	}
 }
 
@@ -228,7 +234,7 @@ func kindChoices() []string {
 // swapProtocolBaseURL moves a provider's base URL between its OpenAI-compatible
 // and Anthropic addresses when the protocol changes. An address the author typed
 // is kept: only known vendor addresses, or an empty field, are replaced.
-func (a *App) swapProtocolBaseURL(provider *models.ProviderSetting, from, to models.OpenAIWireProtocol) {
+func (c *providersController) swapProtocolBaseURL(provider *models.ProviderSetting, from, to models.OpenAIWireProtocol) {
 	current := strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/")
 	if provider.Kind == models.ProviderDeepSeek {
 		def := strings.TrimRight(models.ProviderDeepSeek.DefaultBaseURL(), "/")

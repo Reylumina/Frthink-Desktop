@@ -56,7 +56,7 @@ func TestTranslationBatch(t *testing.T) {
 	a.settings.ActiveProviderID = provider.ID
 	a.settings.TranslationProviderID = provider.ID
 	a.settings.OwnerID = "test-owner"
-	a.apiKeys[provider.ID] = "test-key"
+	a.providerCtrl.apiKeys[provider.ID] = "test-key"
 
 	a.session.translator.Source.Set("Hello world. This sentence is long enough to stand alone in the translation plan.")
 	a.session.translator.RebuildTranslationPlan()
@@ -189,7 +189,7 @@ func TestWorldRefreshProvider(t *testing.T) {
 	provider.MaxTokens = 512
 	a.settings.Providers = []models.ProviderSetting{provider}
 	a.settings.ActiveProviderID = provider.ID
-	a.apiKeys[provider.ID] = "test-key"
+	a.providerCtrl.apiKeys[provider.ID] = "test-key"
 	text := "某人在某城守夜。门外有人停下。"
 	a.session.Body.Set(text)
 
@@ -231,7 +231,7 @@ func TestWorldRefreshCancel(t *testing.T) {
 	provider.MaxTokens = 256
 	a.settings.Providers = []models.ProviderSetting{provider}
 	a.settings.ActiveProviderID = provider.ID
-	a.apiKeys[provider.ID] = "test-key"
+	a.providerCtrl.apiKeys[provider.ID] = "test-key"
 	a.session.Body.Set("某人在某城守夜。")
 	a.router.Push("/world/" + a.session.Project.ID)
 	tt.Frame()

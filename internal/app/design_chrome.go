@@ -73,7 +73,7 @@ func (a *App) applyDesign() {
 	}
 	design.SetActiveTheme(design.ThemeName(name))
 	key := designThemeKey{name: name, font: a.settings.UIFont}
-	if a.cachedThemePair != key || a.cachedLightTheme == nil || a.cachedDarkTheme == nil {
+	if a.themes.cachedThemePair != key || a.themes.cachedLightTheme == nil || a.themes.cachedDarkTheme == nil {
 		light := *cur
 		light.Dark = false
 		design.ApplyTheme(&light, deskPalette(&light))
@@ -82,27 +82,27 @@ func (a *App) applyDesign() {
 		dark.Dark = true
 		design.ApplyTheme(&dark, deskPalette(&dark))
 		dark.Font = light.Font
-		a.cachedLightTheme = &light
-		a.cachedDarkTheme = &dark
-		a.cachedThemePair = key
-		a.cachedThemeName = name
-		a.cachedUIFont = key.font
-		a.cachedReaderDarkTheme = nil
-		a.cachedRichtextTheme = nil
+		a.themes.cachedLightTheme = &light
+		a.themes.cachedDarkTheme = &dark
+		a.themes.cachedThemePair = key
+		a.themes.cachedThemeName = name
+		a.themes.cachedUIFont = key.font
+		a.themes.cachedReaderDarkTheme = nil
+		a.themes.cachedRichtextTheme = nil
 	}
 	switch a.settings.Theme {
 	case models.ThemeDark:
-		a.cachedTheme, a.cachedThemeDark = a.cachedDarkTheme, true
-		c.SetTheme(a.cachedDarkTheme)
+		a.themes.cachedTheme, a.themes.cachedThemeDark = a.themes.cachedDarkTheme, true
+		c.SetTheme(a.themes.cachedDarkTheme)
 	case models.ThemeLight:
-		a.cachedTheme, a.cachedThemeDark = a.cachedLightTheme, false
-		c.SetTheme(a.cachedLightTheme)
+		a.themes.cachedTheme, a.themes.cachedThemeDark = a.themes.cachedLightTheme, false
+		c.SetTheme(a.themes.cachedLightTheme)
 	default:
-		c.SetThemes(a.cachedLightTheme, a.cachedDarkTheme)
+		c.SetThemes(a.themes.cachedLightTheme, a.themes.cachedDarkTheme)
 		if t := ui.Untrack(c.Theme); t != nil && t.Dark {
-			a.cachedTheme, a.cachedThemeDark = a.cachedDarkTheme, true
+			a.themes.cachedTheme, a.themes.cachedThemeDark = a.themes.cachedDarkTheme, true
 		} else {
-			a.cachedTheme, a.cachedThemeDark = a.cachedLightTheme, false
+			a.themes.cachedTheme, a.themes.cachedThemeDark = a.themes.cachedLightTheme, false
 		}
 	}
 }

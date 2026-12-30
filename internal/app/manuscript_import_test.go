@@ -53,7 +53,7 @@ func TestApplyManuscriptResetsTheOffsets(t *testing.T) {
 	s.BodyWindow = nil
 
 	body := "第一章 灯与钥匙\n\n雨落在某城的铁皮屋顶上。\n"
-	a.applyManuscript(s, body)
+	a.writer.applyManuscript(s, body)
 
 	want := "第一章 灯与钥匙\n雨落在某城的铁皮屋顶上。\n"
 	if got := s.Body.String(); got != want {

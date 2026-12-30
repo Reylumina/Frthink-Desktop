@@ -27,10 +27,10 @@ func seedChat(s *Session, contents ...string) []string {
 }
 
 func chatSelectionLen(a *App) int {
-	if a.chatSelected == nil {
+	if a.writer.chatSelected == nil {
 		return 0
 	}
-	return a.chatSelected.PeekLen()
+	return a.writer.chatSelected.PeekLen()
 }
 
 // Multi-select lets the author mark several turns and delete them in one step.
@@ -42,16 +42,16 @@ func TestMultiSelectDeletesOnlyTheMarkedTurns(t *testing.T) {
 	s := a.session
 	ids := seedChat(s, "第一条指令", "第一条回复", "第二条指令", "第二条回复")
 
-	a.beginChatSelection(s, ids[0])
-	a.toggleChatMessage(ids[1])
-	if !a.chatSelection {
+	a.writer.beginChatSelection(s, ids[0])
+	a.writer.toggleChatMessage(ids[1])
+	if !a.writer.chatSelection {
 		t.Fatal("the menu entry did not open the mode")
 	}
-	if got := a.selectedChatMessages(s); len(got) != 2 || got[0] != ids[0] || got[1] != ids[1] {
+	if got := a.writer.selectedChatMessages(s); len(got) != 2 || got[0] != ids[0] || got[1] != ids[1] {
 		t.Fatalf("selected = %v", got)
 	}
 
-	a.confirmDeleteSelected(s)
+	a.writer.confirmDeleteSelected(s)
 	if !a.confirm.open.Peek() {
 		t.Fatal("deletion ran without asking")
 	}
@@ -71,7 +71,7 @@ func TestMultiSelectDeletesOnlyTheMarkedTurns(t *testing.T) {
 			t.Fatalf("%s was not recorded as deleted", id)
 		}
 	}
-	if a.chatSelection || chatSelectionLen(a) != 0 {
+	if a.writer.chatSelection || chatSelectionLen(a) != 0 {
 		t.Fatal("the mode stayed open after deleting")
 	}
 }
@@ -84,12 +84,12 @@ func TestSelectAllTogglesTheWholeTranscript(t *testing.T) {
 	s := a.session
 	ids := seedChat(s, "一", "二", "三", "四")
 
-	a.toggleAllChatMessages(s)
-	if chatSelectionLen(a) != len(ids) || !a.allChatMessagesSelected(s) {
+	a.writer.toggleAllChatMessages(s)
+	if chatSelectionLen(a) != len(ids) || !a.writer.allChatMessagesSelected(s) {
 		t.Fatalf("select all left %d marked", chatSelectionLen(a))
 	}
-	a.toggleAllChatMessages(s)
-	if chatSelectionLen(a) != 0 || a.allChatMessagesSelected(s) {
+	a.writer.toggleAllChatMessages(s)
+	if chatSelectionLen(a) != 0 || a.writer.allChatMessagesSelected(s) {
 		t.Fatalf("the second press left %d marked", chatSelectionLen(a))
 	}
 }
@@ -102,14 +102,14 @@ func TestLeavingMultiSelectClearsTheMarks(t *testing.T) {
 	s := a.session
 	ids := seedChat(s, "指令", "回复")
 
-	a.beginChatSelection(s, ids[0])
-	a.exitChatSelection()
-	if a.chatSelection || chatSelectionLen(a) != 0 {
+	a.writer.beginChatSelection(s, ids[0])
+	a.writer.exitChatSelection()
+	if a.writer.chatSelection || chatSelectionLen(a) != 0 {
 		t.Fatal("leaving kept the marks")
 	}
-	a.beginChatSelection(s, ids[1])
-	if chatSelectionLen(a) != 1 || !a.chatSelected.PeekHas(ids[1]) {
-		t.Fatalf("selection = %v", a.chatSelected.PeekKeys())
+	a.writer.beginChatSelection(s, ids[1])
+	if chatSelectionLen(a) != 1 || !a.writer.chatSelected.PeekHas(ids[1]) {
+		t.Fatalf("selection = %v", a.writer.chatSelected.PeekKeys())
 	}
 }
 
@@ -128,7 +128,7 @@ func TestSelectionBarReplacesTheComposer(t *testing.T) {
 		t.Fatalf("the composer is missing before selecting: %v", err)
 	}
 
-	a.beginChatSelection(s, ids[0])
+	a.writer.beginChatSelection(s, ids[0])
 	tt.Frame()
 	if err := tt.Click("全选"); err != nil {
 		t.Fatalf("the selection bar is missing: %v", err)
@@ -137,7 +137,7 @@ func TestSelectionBarReplacesTheComposer(t *testing.T) {
 		t.Fatal("the composer stayed while selecting")
 	}
 
-	a.exitChatSelection()
+	a.writer.exitChatSelection()
 	tt.Frame()
 	if err := tt.Click("发送"); err != nil {
 		t.Fatalf("the composer did not come back: %v", err)
@@ -177,7 +177,7 @@ func TestChatSelectionTogglesReactivelyWithoutPageRebuild(t *testing.T) {
 	s := a.session
 	ids := seedChat(s, "第一条指令", "第一条回复", "第二条指令")
 
-	a.beginChatSelection(s, ids[0])
+	a.writer.beginChatSelection(s, ids[0])
 	tt.Frame()
 	if !tt.HasExactText("已选 1 条") || !tt.HasExactText("全选") {
 		t.Fatalf("initial selection bar = %q", tt.Texts())
@@ -199,8 +199,8 @@ func TestChatSelectionTogglesReactivelyWithoutPageRebuild(t *testing.T) {
 	}
 
 	clickCheckbox(1)
-	if !a.chatSelected.PeekHas(ids[1]) || a.chatSelected.PeekLen() != 2 {
-		t.Fatalf("selection after checking the second turn = %v", a.chatSelected.PeekKeys())
+	if !a.writer.chatSelected.PeekHas(ids[1]) || a.writer.chatSelected.PeekLen() != 2 {
+		t.Fatalf("selection after checking the second turn = %v", a.writer.chatSelected.PeekKeys())
 	}
 	if !tt.HasExactText("已选 2 条") {
 		t.Fatalf("count did not update in place: %q", tt.Texts())
@@ -217,7 +217,7 @@ func TestChatSelectionTogglesReactivelyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("select all: %v", err)
 	}
 	tt.Frame()
-	if a.chatSelected.PeekLen() != len(ids) || !tt.HasExactText("已选 3 条") || !tt.HasExactText("取消全选") {
+	if a.writer.chatSelected.PeekLen() != len(ids) || !tt.HasExactText("已选 3 条") || !tt.HasExactText("取消全选") {
 		t.Fatalf("select all did not update in place: %q", tt.Texts())
 	}
 	if a.rev.Peek() != rev {
@@ -232,7 +232,7 @@ func TestChatSelectionTogglesReactivelyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("clear all: %v", err)
 	}
 	tt.Frame()
-	if a.chatSelected.PeekLen() != 0 || !tt.HasExactText("已选 0 条") || !tt.HasExactText("全选") {
+	if a.writer.chatSelected.PeekLen() != 0 || !tt.HasExactText("已选 0 条") || !tt.HasExactText("全选") {
 		t.Fatalf("clear all did not update in place: %q", tt.Texts())
 	}
 	if a.rev.Peek() != rev {

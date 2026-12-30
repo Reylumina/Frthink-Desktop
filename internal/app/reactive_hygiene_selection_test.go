@@ -18,16 +18,16 @@ func TestSettingsTabsUpdateBodyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("initial settings body missing: %q", tt.Texts())
 	}
 	clickWithoutPageRebuild(t, tt, a, "外观与交互")
-	if a.currentSettingsTab() != settingsTabAppearance {
-		t.Fatalf("appearance tab state = %d", a.currentSettingsTab())
+	if a.settingsCtrl.currentSettingsTab() != settingsTabAppearance {
+		t.Fatalf("appearance tab state = %d", a.settingsCtrl.currentSettingsTab())
 	}
 	if !tt.HasText("明暗外观") || tt.HasText("上下文预算") {
 		t.Fatalf("appearance body did not replace the provider body: %q", tt.Texts())
 	}
 
 	clickWithoutPageRebuild(t, tt, a, "关于")
-	if a.currentSettingsTab() != settingsTabAbout || !tt.HasText("Power by Fr33") {
-		t.Fatalf("about body missing: state=%d texts=%q", a.currentSettingsTab(), tt.Texts())
+	if a.settingsCtrl.currentSettingsTab() != settingsTabAbout || !tt.HasText("Power by Fr33") {
+		t.Fatalf("about body missing: state=%d texts=%q", a.settingsCtrl.currentSettingsTab(), tt.Texts())
 	}
 	assertReactiveClean(t, tt)
 }
@@ -282,7 +282,7 @@ func TestAgentSelectionUpdatesEditorAndBindingsWithoutPageRebuild(t *testing.T) 
 	a.skillProfiles.Set([]models.SkillProfile{{
 		ID: "skill-a", Name: "共享技能", Prompt: "共享提示", Enabled: true, BoundAgentIDs: []string{"agent-a"},
 	}})
-	a.setActiveAgent("agent-a")
+	a.settingsCtrl.setActiveAgent("agent-a")
 	a.router.Replace(settingsRoute(settingsTabWriting))
 	tt := ui.NewTester(a.View, 1280, 2200)
 	t.Cleanup(tt.Close)
@@ -293,8 +293,8 @@ func TestAgentSelectionUpdatesEditorAndBindingsWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("initial skill binding state missing: %q", tt.Texts())
 	}
 	clickWithoutPageRebuild(t, tt, a, "Agent 乙")
-	if a.activeAgentSignal().Peek() != "agent-b" {
-		t.Fatalf("activeAgentID = %q", a.activeAgentSignal().Peek())
+	if a.settingsCtrl.activeAgentSignal().Peek() != "agent-b" {
+		t.Fatalf("activeAgentID = %q", a.settingsCtrl.activeAgentSignal().Peek())
 	}
 	assertTextFieldValue(t, tt, "Agent 名称", "Agent 乙")
 	assertTextFieldValue(t, tt, "角色定位", "乙角色")
@@ -321,7 +321,7 @@ func TestArchiveProjectSelectionUpdatesTargetWithoutPageRebuild(t *testing.T) {
 	t.Cleanup(tt.Close)
 	settlePage(tt)
 
-	projects := a.visibleProjects(false)
+	projects := a.shelf.visibleProjects(false)
 	if len(projects) != 2 {
 		t.Fatalf("archive projects = %d, want 2", len(projects))
 	}

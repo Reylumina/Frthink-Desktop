@@ -20,7 +20,7 @@ func TestRollingBackPutsTheInstructionBack(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, "第二句"),
 		models.NewChatMessage(models.RoleAssistant, "第二段的回复"),
 	}
-	a.rollbackTo(s, s.Payload.Messages[3].ID)
+	a.writer.rollbackTo(s, s.Payload.Messages[3].ID)
 
 	if len(s.Payload.Messages) != 2 {
 		t.Fatalf("the rollback left %d messages", len(s.Payload.Messages))
@@ -31,7 +31,7 @@ func TestRollingBackPutsTheInstructionBack(t *testing.T) {
 	if s.Payload.ComposerDraft != "第二句" {
 		t.Fatalf("the payload holds %q", s.Payload.ComposerDraft)
 	}
-	a.undoWithdraw(s)
+	a.writer.undoWithdraw(s)
 	if len(s.Payload.Messages) != 4 {
 		t.Fatalf("the undo left %d messages", len(s.Payload.Messages))
 	}
@@ -48,7 +48,7 @@ func TestRollingBackWithoutAnEarlierInstruction(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, "再来一句"),
 	}
 	s.setDraft("我写了一半")
-	a.rollbackTo(s, s.Payload.Messages[0].ID)
+	a.writer.rollbackTo(s, s.Payload.Messages[0].ID)
 
 	if len(s.Payload.Messages) != 0 {
 		t.Fatalf("the rollback left %d messages", len(s.Payload.Messages))

@@ -12,11 +12,12 @@ import (
 	"frthink/internal/kit"
 )
 
-func (a *App) agentsRevSignal() *ui.Signal[uint64] { return &a.agentsRev }
+func (c *settingsController) agentsRevSignal() *ui.Signal[uint64] { return &c.agentsRev }
 
-func (a *App) agentModeSettings() {
-	settingsview.Switch(&a.agentMode, "启用写作 Agent 模式", func() {
-		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
+func (c *settingsController) agentModeSettings() {
+	a := c.app
+	settingsview.Switch(&c.agentMode, "启用写作 Agent 模式", func() {
+		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[c.agentMode])
 	})
 	divider()
 	settingsview.Switch(&a.settings.RequireAgentApproval, "正文修改需人工确认", func() {
@@ -28,7 +29,8 @@ func (a *App) agentModeSettings() {
 	})
 }
 
-func (a *App) agentProfileSelector(agentSig *ui.Signal[string]) {
+func (c *settingsController) agentProfileSelector(agentSig *ui.Signal[string]) {
+	a := c.app
 	sel := ui.NewSelector(agentSig)
 	ui.Row().Style(
 		style.Width(style.Fill),
@@ -44,25 +46,26 @@ func (a *App) agentProfileSelector(agentSig *ui.Signal[string]) {
 					return sel.Is(id.Peek())
 				}, TypeUISize, ControlHeightSmall, Space1)
 				tab.OnClick(func() {
-					a.setActiveAgent(id.Peek())
+					c.setActiveAgent(id.Peek())
 				})
 			})
 		})
 		ui.Spacer().Style(style.Grow(1))
 		textAction("新增 Agent").OnClick(func() {
-			a.addAgentProfile()
+			c.addAgentProfile()
 		})
 		ui.Show(func() bool {
 			return a.agents.Select(func(list *[]models.AgentProfile) int { return len(*list) }).Get() > 1
 		}, func() {
 			textAction("删除").OnClick(func() {
-				a.deleteAgentProfile(a.activeAgent())
+				c.deleteAgentProfile(c.activeAgent())
 			})
 		})
 	})
 }
 
-func (a *App) addAgentProfile() {
+func (c *settingsController) addAgentProfile() {
+	a := c.app
 	var newAg models.AgentProfile
 	a.agents.Update(func(list *[]models.AgentProfile) {
 		newAg = models.AgentProfile{
@@ -75,11 +78,12 @@ func (a *App) addAgentProfile() {
 		}
 		*list = append(*list, newAg)
 	})
-	a.setActiveAgent(newAg.ID)
+	c.setActiveAgent(newAg.ID)
 	a.scheduleSettingsSave()
 }
 
-func (a *App) deleteAgentProfile(agentID string) {
+func (c *settingsController) deleteAgentProfile(agentID string) {
+	a := c.app
 	removed := false
 	nextID := ""
 	a.agents.Update(func(list *[]models.AgentProfile) {
@@ -93,13 +97,14 @@ func (a *App) deleteAgentProfile(agentID string) {
 	})
 	if removed {
 		if nextID != "" {
-			a.setActiveAgent(nextID)
+			c.setActiveAgent(nextID)
 		}
 		a.scheduleSettingsSave()
 	}
 }
 
-func (a *App) agentProfileFields(agentID string) {
+func (c *settingsController) agentProfileFields(agentID string) {
+	a := c.app
 	i := slices.IndexFunc(a.agents.Peek(), func(agent models.AgentProfile) bool {
 		return agent.ID == agentID
 	})
@@ -133,29 +138,31 @@ func (a *App) agentProfileFields(agentID string) {
 	})
 }
 
-func (a *App) skillProfilesEditor(activeAgentID string) {
+func (c *settingsController) skillProfilesEditor(activeAgentID string) {
+	a := c.app
 	ui.Dynamic(func() {
-		a.agentsRevSignal().Get()
-		c := ui.Current()
+		c.agentsRevSignal().Get()
+		ctx := ui.Current()
 		count := a.skillProfiles.Select(func(list *[]models.SkillProfile) int { return len(*list) })
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
 			ui.Textf("SkillProfile（%d 个）", count).Style(
 				style.FontSize(TypeSmallSize),
 				style.FontWeight(600),
 				style.Grow(1),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			)
 			textAction("新增 Skill").OnClick(func() {
-				a.addSkill(activeAgentID)
+				c.addSkill(activeAgentID)
 			})
 		})
 		ui.ForStore(a.skillProfiles, func(sk models.SkillProfile) string { return sk.ID }, func(sk *ui.Store[models.SkillProfile]) {
-			a.skillProfileRow(sk, activeAgentID)
+			c.skillProfileRow(sk, activeAgentID)
 		})
 	})
 }
 
-func (a *App) skillProfileRow(sk *ui.Store[models.SkillProfile], activeAgentID string) {
+func (c *settingsController) skillProfileRow(sk *ui.Store[models.SkillProfile], activeAgentID string) {
+	a := c.app
 	name := sk.Field(func(s *models.SkillProfile) *string { return &s.Name })
 	prompt := sk.Field(func(s *models.SkillProfile) *string { return &s.Prompt })
 	enabled := sk.Field(func(s *models.SkillProfile) *bool { return &s.Enabled })
@@ -170,18 +177,18 @@ func (a *App) skillProfileRow(sk *ui.Store[models.SkillProfile], activeAgentID s
 			})
 			ui.Show(bound, func() {
 				textAction("已绑定当前").OnClick(func() {
-					a.toggleBinding(sk, activeAgentID)
+					c.toggleBinding(sk, activeAgentID)
 				})
 			}, func() {
 				textAction("绑定当前").OnClick(func() {
-					a.toggleBinding(sk, activeAgentID)
+					c.toggleBinding(sk, activeAgentID)
 				})
 			})
 			kit.Switch(enabled, "启用技能").OnChange(func() {
 				a.scheduleSettingsSave()
 			})
 			textAction("删除").OnClick(func() {
-				a.removeSkill(id.Peek())
+				c.removeSkill(id.Peek())
 			})
 		})
 		kit.TextArea(prompt).Style(style.Height(64)).Placeholder(

@@ -31,7 +31,7 @@ func BenchmarkReaderRebuildOnAPagedBook(b *testing.B) {
 	if err := st.SaveBody(project.ID, body, nil); err != nil {
 		b.Fatal(err)
 	}
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s := a.session
 	if s.BodyWindow == nil {
 		b.Fatal("the benchmark book did not open as a window")

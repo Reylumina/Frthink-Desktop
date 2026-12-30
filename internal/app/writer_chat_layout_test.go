@@ -55,7 +55,7 @@ func TestThinkingStartsCollapsed(t *testing.T) {
 	if !tt.HasText("先确认这一段的节奏。") {
 		t.Fatalf("the disclosure did not open: %q", tt.Texts())
 	}
-	if !a.chatThinkingOpen[message.ID] {
+	if !a.writer.chatThinkingOpen[message.ID] {
 		t.Fatal("the open state did not reach the app")
 	}
 	var thinkingY, answerY float32 = -1, -1
@@ -155,10 +155,10 @@ func TestModelPanelListsConfiguredProvidersOnly(t *testing.T) {
 	hidden.Model = "hidden-model"
 	a.settings.Providers = append(a.settings.Providers, hidden)
 	active := a.settings.ActiveProvider()
-	a.apiKeys[active.ID] = "test-key"
-	a.chatModelOptions = map[string][]string{active.ID: {"model-a", "model-b"}}
-	a.chatModelBusy = map[string]bool{}
-	a.chatModelErr = map[string]string{}
+	a.providerCtrl.apiKeys[active.ID] = "test-key"
+	a.providerCtrl.chatModelOptions = map[string][]string{active.ID: {"model-a", "model-b"}}
+	a.providerCtrl.chatModelBusy = map[string]bool{}
+	a.providerCtrl.chatModelErr = map[string]string{}
 	if err := tt.Click("模型与思考"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,11 +188,11 @@ func TestThinkingRowSingleLevelDoesNotRenderBlankSlider(t *testing.T) {
 	or.Model = "test/single-effort"
 	a.settings.Providers = []models.ProviderSetting{or}
 	a.settings.ActiveProviderID = or.ID
-	a.apiKeys[or.ID] = "test-key"
-	a.chatModelOptions = map[string][]string{or.ID: {"test/single-effort"}}
-	a.chatModelBusy = map[string]bool{}
-	a.chatModelErr = map[string]string{}
-	a.reasoningCaps = map[string]map[string]models.ReasoningCapability{
+	a.providerCtrl.apiKeys[or.ID] = "test-key"
+	a.providerCtrl.chatModelOptions = map[string][]string{or.ID: {"test/single-effort"}}
+	a.providerCtrl.chatModelBusy = map[string]bool{}
+	a.providerCtrl.chatModelErr = map[string]string{}
+	a.providerCtrl.reasoningCaps = map[string]map[string]models.ReasoningCapability{
 		or.ID: {
 			"test/single-effort": {
 				Mandatory: true,

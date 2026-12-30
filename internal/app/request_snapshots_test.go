@@ -81,7 +81,7 @@ func TestOpeningOversizedSnapshotLogTrimsIt(t *testing.T) {
 	newest := s.Payload.RequestSnapshots[len(s.Payload.RequestSnapshots)-1].ID
 	a.SaveSession()
 
-	a.loadProject(s.Project)
+	a.shelf.loadProject(s.Project)
 	opened := a.session
 	if opened == nil {
 		t.Fatalf("project failed to open: %q", a.lastError)

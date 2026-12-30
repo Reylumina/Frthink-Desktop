@@ -54,7 +54,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 	s.SaveNow(a)
 	project := s.Project
 	a.CloseProject()
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s = a.session
 	if s.BodyWindow == nil {
 		t.Fatal("large book did not open as a window")
@@ -86,7 +86,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 	s.Body.Set(s.Body.String() + "新结尾")
 	s.SaveNow(a)
 	a.CloseProject()
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	full, err = a.session.FullManuscript(a)
 	if err != nil || full != text+"新结尾" {
 		t.Fatalf("after reopen len=%d err=%v tail=%q", len(full), err, full[len(full)-20:])
@@ -103,7 +103,7 @@ func TestBodyWindowBlocksSaveWhenPagesCorrupt(t *testing.T) {
 	if err := os.Remove(filepath.Join(a.ws.Store().ProjectDir(project.ID), "body.meta.json")); err != nil {
 		t.Fatal(err)
 	}
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	if a.session.BodyError == "" {
 		t.Fatal("missing meta was not reported")
 	}
@@ -195,8 +195,8 @@ func TestModelPanelListsOnlyTheActiveProvider(t *testing.T) {
 	active.Model = "deepseek-flash"
 	other.Model = "openrouter-flagship"
 	a.settings.ActiveProviderID = active.ID
-	a.apiKeys = map[string]string{active.ID: "k", other.ID: "k"}
-	a.chatModelOptions = map[string][]string{
+	a.providerCtrl.apiKeys = map[string]string{active.ID: "k", other.ID: "k"}
+	a.providerCtrl.chatModelOptions = map[string][]string{
 		active.ID: {"deepseek-chat"},
 		other.ID:  {"openrouter-only"},
 	}
@@ -274,10 +274,10 @@ func TestBodyRangeIndex(t *testing.T) {
 func TestBranchesPageListsRootAndBranch(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 	original := a.session.Project
-	a.CreateBranch(original)
-	branch := a.Branches(original)[0]
+	a.shelf.CreateBranch(original)
+	branch := a.shelf.Branches(original)[0]
 	if branch.ID == original.ID {
-		branch = a.Branches(original)[1]
+		branch = a.shelf.Branches(original)[1]
 	}
 	a.router.Push("/branches/" + original.ID)
 	tt.Frame()
@@ -321,13 +321,13 @@ func TestBookInfoUpdatesProjectAndSession(t *testing.T) {
 		t.Fatalf("session = %+v", a.session.Project)
 	}
 	var found bool
-	for _, item := range a.projects {
+	for _, item := range a.shelf.projects {
 		if item.ID == project.ID {
 			found = item.Title == "新书名" && item.Synopsis == "新的简介"
 		}
 	}
 	if !found {
-		t.Fatalf("project not updated: %+v", a.projects)
+		t.Fatalf("project not updated: %+v", a.shelf.projects)
 	}
 }
 
@@ -350,8 +350,8 @@ func TestShelfTrashActionRoutesFromWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/library" || !a.showTrash {
-		t.Fatalf("path = %q trash = %v", a.router.Path(), a.showTrash)
+	if a.router.Path() != "/library" || !a.shelf.showTrash {
+		t.Fatalf("path = %q trash = %v", a.router.Path(), a.shelf.showTrash)
 	}
 }
 
@@ -360,12 +360,12 @@ func TestBranchAndTrashLifecycle(t *testing.T) {
 	a.session.Body.Set("原书正文")
 	a.session.SaveNow(a)
 	original := a.session.Project
-	a.CreateBranch(original)
-	if len(a.visibleProjects(false)) != 2 {
-		t.Fatalf("active = %d", len(a.visibleProjects(false)))
+	a.shelf.CreateBranch(original)
+	if len(a.shelf.visibleProjects(false)) != 2 {
+		t.Fatalf("active = %d", len(a.shelf.visibleProjects(false)))
 	}
 	var branch models.Project
-	for _, project := range a.projects {
+	for _, project := range a.shelf.projects {
 		if project.ID != original.ID {
 			branch = project
 		}
@@ -373,11 +373,11 @@ func TestBranchAndTrashLifecycle(t *testing.T) {
 	if branch.Title != original.Title+"（分支 1）" {
 		t.Fatalf("branch title = %q", branch.Title)
 	}
-	if len(a.Branches(original)) != 2 {
-		t.Fatalf("branches = %d", len(a.Branches(original)))
+	if len(a.shelf.Branches(original)) != 2 {
+		t.Fatalf("branches = %d", len(a.shelf.Branches(original)))
 	}
-	if label := branchLabel(branch, a.branchCounts); label != "（2 条分支）" {
-		t.Fatalf("branch label = %q counts = %+v", label, a.branchCounts)
+	if label := branchLabel(branch, a.shelf.branchCounts); label != "（2 条分支）" {
+		t.Fatalf("branch label = %q counts = %+v", label, a.shelf.branchCounts)
 	}
 	branchPayload, err := a.ws.Store().LoadPayload(branch.ID)
 	if err != nil {
@@ -386,17 +386,17 @@ func TestBranchAndTrashLifecycle(t *testing.T) {
 	if branchPayload.Manuscript != "" {
 		t.Fatalf("branch manuscript = %q", branchPayload.Manuscript)
 	}
-	a.TrashProject(original)
-	if len(a.visibleProjects(false)) != 1 || len(a.visibleProjects(true)) != 1 {
-		t.Fatalf("active=%d trash=%d", len(a.visibleProjects(false)), len(a.visibleProjects(true)))
+	a.shelf.TrashProject(original)
+	if len(a.shelf.visibleProjects(false)) != 1 || len(a.shelf.visibleProjects(true)) != 1 {
+		t.Fatalf("active=%d trash=%d", len(a.shelf.visibleProjects(false)), len(a.shelf.visibleProjects(true)))
 	}
-	a.RestoreProject(original)
-	if len(a.visibleProjects(false)) != 2 || len(a.visibleProjects(true)) != 0 {
-		t.Fatalf("restore active=%d trash=%d", len(a.visibleProjects(false)), len(a.visibleProjects(true)))
+	a.shelf.RestoreProject(original)
+	if len(a.shelf.visibleProjects(false)) != 2 || len(a.shelf.visibleProjects(true)) != 0 {
+		t.Fatalf("restore active=%d trash=%d", len(a.shelf.visibleProjects(false)), len(a.shelf.visibleProjects(true)))
 	}
-	a.DeleteProjectForever(branch)
-	if len(a.visibleProjects(false)) != 1 {
-		t.Fatalf("delete active=%d", len(a.visibleProjects(false)))
+	a.shelf.DeleteProjectForever(branch)
+	if len(a.shelf.visibleProjects(false)) != 1 {
+		t.Fatalf("delete active=%d", len(a.shelf.visibleProjects(false)))
 	}
 }
 

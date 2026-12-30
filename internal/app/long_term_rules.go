@@ -25,7 +25,7 @@ func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage,
 		c.setStatus("先在设置里添加 AI 服务商", auto)
 		return
 	}
-	key := c.app.providerAPIKey(provider)
+	key := c.app.providerCtrl.providerAPIKey(provider)
 	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		c.setStatus("先在设置里填写 "+provider.DisplayTitle()+" 的 API Key", auto)
 		return
@@ -157,7 +157,7 @@ func (c *rulesController) maybeAutoSummarize(s *Session) {
 		return
 	}
 	provider := settings.ActiveProvider()
-	if provider == nil || (c.app.providerAPIKey(provider) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay())) {
+	if provider == nil || (c.app.providerCtrl.providerAPIKey(provider) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay())) {
 		return
 	}
 	if !workflow.ShouldAutoSummarize(settings, *provider, s.Payload.Messages) {

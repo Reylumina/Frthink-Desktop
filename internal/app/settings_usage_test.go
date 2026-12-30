@@ -75,7 +75,7 @@ func TestStoragePageVisualizesTokenUseCacheBreakdown(t *testing.T) {
 	outer := cacheRingSize/2 - cacheRingInset
 	middle := (outer + outer*cacheRingInner) / 2
 	img := tt.Image()
-	pal := deskPalette(a.cachedTheme)
+	pal := deskPalette(a.themes.cachedTheme)
 	for _, sample := range []struct {
 		name  string
 		angle float64

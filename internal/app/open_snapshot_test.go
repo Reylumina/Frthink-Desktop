@@ -74,13 +74,13 @@ func TestTheRouteWaitsForTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.pendingRoute = "/write/" + project.ID
-	a.applyProjectSnapshot(readProjectSnapshot(a.ws, project))
+	a.shelf.pendingRoute = "/write/" + project.ID
+	a.shelf.applyProjectSnapshot(readProjectSnapshot(a.ws, project))
 	if a.session == nil {
 		t.Fatalf("the book did not open: %q", a.lastError)
 	}
-	if a.pendingRoute != "" {
-		t.Fatalf("the route was not consumed: %q", a.pendingRoute)
+	if a.shelf.pendingRoute != "" {
+		t.Fatalf("the route was not consumed: %q", a.shelf.pendingRoute)
 	}
 	if got := a.router.Path(); got != "/write/"+project.ID {
 		t.Fatalf("path = %q", got)
@@ -94,13 +94,13 @@ func TestTheRouteWaitsForTheSession(t *testing.T) {
 	if err := os.Remove(filepath.Join(b.ws.Store().ProjectDir(missing.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
-	b.pendingRoute = "/write/" + missing.ID
-	b.applyProjectSnapshot(readProjectSnapshot(b.ws, missing))
+	b.shelf.pendingRoute = "/write/" + missing.ID
+	b.shelf.applyProjectSnapshot(readProjectSnapshot(b.ws, missing))
 	if b.session != nil {
 		t.Fatalf("a book with no payload opened")
 	}
-	if b.pendingRoute != "" {
-		t.Fatalf("a failed open kept its route: %q", b.pendingRoute)
+	if b.shelf.pendingRoute != "" {
+		t.Fatalf("a failed open kept its route: %q", b.shelf.pendingRoute)
 	}
 	if !strings.Contains(b.lastError, "payload.json 不存在") {
 		t.Fatalf("lastError = %q", b.lastError)
@@ -124,7 +124,7 @@ func TestOpeningABookCompletesBeforeItReturns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.OpenProject(project)
+	a.shelf.OpenProject(project)
 	if a.session == nil {
 		t.Fatalf("the book was not installed on return: %q", a.lastError)
 	}
@@ -141,13 +141,16 @@ func TestOpeningABookCompletesBeforeItReturns(t *testing.T) {
 // another open that cancels the one before it.
 func TestEnsureSessionForRouteSkipsAnInFlightOpen(t *testing.T) {
 	a := &App{
-		router:           ui.NewRouter("/write/book-1"),
+		router: ui.NewRouter("/write/book-1"),
+	}
+	a.shelf = &shelfController{
+		app:              a,
 		projects:         []models.Project{{ID: "book-1"}},
 		openingProjectID: "book-1",
 	}
-	a.ensureSessionForRoute()
-	if a.openRun != 0 {
-		t.Fatalf("the route guard restarted the in-flight open: openRun = %d", a.openRun)
+	a.shelf.ensureSessionForRoute()
+	if a.shelf.openRun != 0 {
+		t.Fatalf("the route guard restarted the in-flight open: openRun = %d", a.shelf.openRun)
 	}
 	if a.session != nil {
 		t.Fatal("the route guard installed a session without a store read")
@@ -166,14 +169,14 @@ func TestFailedOpenReturnsToTheShelf(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.router.Replace("/write/" + missing.ID)
-	a.pendingRoute = "/write/" + missing.ID
+	a.shelf.pendingRoute = "/write/" + missing.ID
 
-	a.applyProjectSnapshot(readProjectSnapshot(a.ws, missing))
+	a.shelf.applyProjectSnapshot(readProjectSnapshot(a.ws, missing))
 
 	if got := a.router.Path(); got != "/library" {
 		t.Fatalf("path after a failed open = %q, want /library", got)
 	}
-	if a.openingProjectID != "" {
-		t.Fatalf("openingProjectID = %q after a failed open", a.openingProjectID)
+	if a.shelf.openingProjectID != "" {
+		t.Fatalf("openingProjectID = %q after a failed open", a.shelf.openingProjectID)
 	}
 }

@@ -186,8 +186,8 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 	b := nodes[0].Bounds
 	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	tt.Frame()
-	if a.rail.glide == 0 {
-		t.Fatalf("the click did not start a glide: phase %d", a.rail.glide)
+	if a.writer.rail.glide == 0 {
+		t.Fatalf("the click did not start a glide: phase %d", a.writer.rail.glide)
 	}
 	from := a.session.ChatScroll.Y()
 
@@ -198,7 +198,7 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 		if a.session.ChatScroll.Y() == from {
 			t.Fatal("the transcript did not start moving on the click frame")
 		}
-		if a.rail.glide == 0 {
+		if a.writer.rail.glide == 0 {
 			t.Fatal("the glide was canceled before it settled")
 		}
 	}
@@ -208,7 +208,7 @@ func TestAnchorRailClickGlidesToExactTurn(t *testing.T) {
 	for range 70 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if a.rail.glide == 3 {
+		if a.writer.rail.glide == 3 {
 			sawAlignment = true
 		}
 	}

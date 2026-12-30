@@ -128,8 +128,8 @@ func (c *archiveController) finishArchiveImport(backups []workspace.BookArchive,
 
 func (c *archiveController) applyImportedArchive(backups []workspace.BookArchive, shared []models.UniverseEntry) {
 	c.mergeUniverse(shared)
-	c.app.RefreshProjects()
-	c.app.setShowTrash(false)
+	c.app.shelf.RefreshProjects()
+	c.app.shelf.setShowTrash(false)
 	c.app.invalidateSidebar()
 	c.reopenImportedProject(backups)
 }
@@ -160,7 +160,7 @@ func (c *archiveController) refreshImportedProjects(ids []string) {
 		return
 	}
 	target := s.Project
-	projects := c.app.projects
+	projects := c.app.shelf.projects
 	if index := slices.IndexFunc(projects, func(project models.Project) bool {
 		return project.ID == openID
 	}); index >= 0 {
@@ -172,9 +172,9 @@ func (c *archiveController) refreshImportedProjects(ids []string) {
 	s.stopSaveTimer()
 	c.app.session = nil
 	c.app.pcCoreCtrl.refreshRuntime()
-	c.app.OpenProject(target)
+	c.app.shelf.OpenProject(target)
 	if route != "" && route != routeWrite(openID) {
-		c.app.pendingRoute = route
+		c.app.shelf.pendingRoute = route
 	}
 }
 
@@ -189,7 +189,7 @@ func (c *archiveController) mergeUniverse(entries []models.UniverseEntry) {
 	if !workspace.MergeUniverseEntries(&next, entries) {
 		return
 	}
-	if err := c.app.commit(previous, next, false); err != nil {
+	if err := c.app.settingsCtrl.commit(previous, next, false); err != nil {
 		c.app.Error("保存共享世界书失败：" + err.Error())
 	}
 }

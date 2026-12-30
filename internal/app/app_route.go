@@ -236,9 +236,9 @@ func (a *App) goBack(fallback string) {
 func (a *App) routePage(r *ui.Route) {
 	switch {
 	case r.Match("/library"):
-		a.library()
+		a.shelf.library()
 	case r.Match(routeWritePattern):
-		a.writer(r.Param("id"))
+		a.writer.writer(r.Param("id"))
 	case r.Match(routeManuscriptPattern):
 		a.manuscriptPage(r.Param("id"))
 	case r.Match(routeReadPattern):
@@ -265,7 +265,7 @@ func (a *App) routePage(r *ui.Route) {
 		r.Match("/about"),
 		r.Match("/appearance"),
 		r.Match("/settings"):
-		a.settingsPage()
+		a.settingsCtrl.settingsPage()
 	default:
 		ui.Text("未找到页面").Style(style.Padding(Space4))
 	}

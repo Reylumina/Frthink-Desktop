@@ -16,8 +16,8 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	})
 	a.skillProfiles.Set(nil)
 	a.chatShortcuts.Set(nil)
-	a.setActiveAgent("agent-a")
-	a.agentMode = false
+	a.settingsCtrl.setActiveAgent("agent-a")
+	a.settingsCtrl.agentMode = false
 	a.settings.RequireAgentApproval = false
 	a.settings.RequireWorldApproval = false
 	a.router.Replace(settingsRoute(settingsTabWriting))
@@ -55,7 +55,7 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	if err := tt.Click("启用写作 Agent 模式"); err != nil {
 		t.Fatalf("toggle agent mode: %v", err)
 	}
-	if !a.agentMode {
+	if !a.settingsCtrl.agentMode {
 		t.Fatal("agent mode switch did not update state")
 	}
 	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "启用写作 Agent 模式"); !ok || !sw.Checked {
@@ -92,7 +92,7 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("agent count after add = %d, want 3", len(a.agents.Peek()))
 	}
 	added := a.agents.Peek()[2]
-	if active := a.activeAgent(); active != added.ID {
+	if active := a.settingsCtrl.activeAgent(); active != added.ID {
 		t.Fatalf("active agent after add = %q, want %q", active, added.ID)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTab, added.Name); !ok {
@@ -107,7 +107,7 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	if err := tt.Click("Agent 乙"); err != nil {
 		t.Fatalf("switch agent profile: %v", err)
 	}
-	if active := a.activeAgent(); active != "agent-b" {
+	if active := a.settingsCtrl.activeAgent(); active != "agent-b" {
 		t.Fatalf("active agent after switch = %q, want agent-b", active)
 	}
 	field, ok = tt.AccessByRole(ui.RoleTextField, "Agent 名称")
@@ -125,7 +125,7 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	if len(a.agents.Peek()) != 2 {
 		t.Fatalf("agent count after delete = %d, want 2", len(a.agents.Peek()))
 	}
-	if active := a.activeAgent(); active != "agent-a" {
+	if active := a.settingsCtrl.activeAgent(); active != "agent-a" {
 		t.Fatalf("active agent after delete = %q, want agent-a", active)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTab, "Agent 乙"); ok {

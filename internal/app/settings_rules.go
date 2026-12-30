@@ -83,7 +83,7 @@ func (c *rulesController) syncSelection(projects []models.Project) string {
 // settingsPage edits a book's long-term rules summary and restores its
 // previous revision from the prompt integration sub-page.
 func (c *rulesController) settingsPage() {
-	projects := c.app.visibleProjects(false)
+	projects := c.app.shelf.visibleProjects(false)
 	if len(projects) > 0 {
 		if s := c.app.session; s != nil {
 			found := slices.ContainsFunc(projects, func(project models.Project) bool {

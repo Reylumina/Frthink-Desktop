@@ -12,6 +12,7 @@ import (
 // has no App reference: persistence and UI side effects live outside it.
 type settingsService struct {
 	settings      models.AppSettings
+	providers     *ui.Store[[]models.ProviderSetting]
 	agents        *ui.Store[[]models.AgentProfile]
 	skillProfiles *ui.Store[[]models.SkillProfile]
 	chatShortcuts *ui.Store[[]models.ChatShortcut]
@@ -21,6 +22,7 @@ func newSettings(settings models.AppSettings) *settingsService {
 	settings.Normalize()
 	s := &settingsService{}
 	s.settings = models.CloneAppSettings(settings)
+	s.providers = ui.NewStore(slices.Clone(s.settings.Providers))
 	s.agents = ui.NewStore(slices.Clone(s.settings.Agents))
 	s.skillProfiles = ui.NewStore(cloneSkills(s.settings.SkillProfiles))
 	s.chatShortcuts = ui.NewStore(slices.Clone(s.settings.ChatShortcuts))
@@ -38,6 +40,7 @@ func (s *settingsService) snapshot() models.AppSettings {
 func (s *settingsService) replace(next models.AppSettings) {
 	next.Normalize()
 	s.settings = models.CloneAppSettings(next)
+	s.providers.Set(slices.Clone(next.Providers))
 	s.agents.Set(slices.Clone(next.Agents))
 	s.skillProfiles.Set(cloneSkills(next.SkillProfiles))
 	s.chatShortcuts.Set(slices.Clone(next.ChatShortcuts))

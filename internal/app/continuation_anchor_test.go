@@ -89,13 +89,13 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 	s.Body.SetSelection(cursor, cursor)
 	tt.Frame()
 
-	pal := deskPalette(a.cachedTheme)
+	pal := deskPalette(a.themes.cachedTheme)
 	accent := color.RGBA{R: pal.Accent.R, G: pal.Accent.G, B: pal.Accent.B, A: pal.Accent.A}
 	routes := []string{"/write/" + s.Project.ID, "/manuscript/" + s.Project.ID}
 	for _, route := range routes {
 		a.router.Replace(route)
 		settlePage(tt)
-		a.setContinuationAnchor(s)
+		a.writer.setContinuationAnchor(s)
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
 
@@ -158,7 +158,7 @@ func TestContinuationAnchorRendersSparkAndClearsOnCancel(t *testing.T) {
 	cursor = 0
 	s.Body.SetSelection(cursor, cursor)
 	tt.Frame()
-	a.setContinuationAnchor(s)
+	a.writer.setContinuationAnchor(s)
 	tt.Frame()
 	box, ok := manuscriptEditorBounds(tt)
 	if !ok {

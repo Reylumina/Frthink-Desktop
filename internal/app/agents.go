@@ -7,20 +7,21 @@ import (
 	"frthink/internal/core/models"
 )
 
-func (a *App) activeAgentProfile() models.AgentProfile {
+func (c *settingsController) activeAgentProfile() models.AgentProfile {
+	a := c.app
 	agents := a.agents.Peek()
 	if len(agents) == 0 {
 		agents = models.DefaultAgentProfiles()
 		a.agents.Set(agents)
 	}
-	if ag := a.agentProfileByID(a.activeAgent()); ag != nil {
+	if ag := c.agentProfileByID(c.activeAgent()); ag != nil {
 		return *ag
 	}
 	return agents[0]
 }
 
-func (a *App) agentProfileByID(id string) *models.AgentProfile {
-	agents := a.agents.Peek()
+func (c *settingsController) agentProfileByID(id string) *models.AgentProfile {
+	agents := c.app.agents.Peek()
 	for i := range agents {
 		if agents[i].ID == id {
 			agent := agents[i]
@@ -30,48 +31,50 @@ func (a *App) agentProfileByID(id string) *models.AgentProfile {
 	return nil
 }
 
-func (a *App) activeAgent() string {
-	return a.activeAgentSignal().Peek()
+func (c *settingsController) activeAgent() string {
+	return c.activeAgentSignal().Peek()
 }
 
-func (a *App) activeAgentSignal() *ui.Signal[string] {
-	id := a.activeAgentSig.Peek()
-	if agents := a.agents.Peek(); a.agentProfileByID(id) == nil && len(agents) > 0 {
+func (c *settingsController) activeAgentSignal() *ui.Signal[string] {
+	a := c.app
+	id := c.activeAgentSig.Peek()
+	if agents := a.agents.Peek(); c.agentProfileByID(id) == nil && len(agents) > 0 {
 		if next := agents[0].ID; next != id {
-			writeSignal(a, &a.activeAgentSig, next)
+			writeSignal(a, &c.activeAgentSig, next)
 		}
 	}
-	return &a.activeAgentSig
+	return &c.activeAgentSig
 }
 
-func (a *App) setActiveAgent(id string) {
-	sig := a.activeAgentSignal()
+func (c *settingsController) setActiveAgent(id string) {
+	sig := c.activeAgentSignal()
 	if sig.Peek() != id {
-		writeSignal(a, sig, id)
+		writeSignal(c.app, sig, id)
 	}
 }
 
-func (a *App) agentSettingsCard() {
+func (c *settingsController) agentSettingsCard() {
+	a := c.app
 	if len(a.agents.Peek()) == 0 {
 		a.agents.Set(models.DefaultAgentProfiles())
 	}
-	agentSig := a.activeAgentSignal()
+	agentSig := c.activeAgentSignal()
 
 	moduleCard(moduleHead{
 		Title: "写作 Agent 与技能",
 	}, func() {
-		a.agentModeSettings()
+		c.agentModeSettings()
 		divider()
-		a.agentProfileSelector(agentSig)
+		c.agentProfileSelector(agentSig)
 		ui.Dynamic(func() {
 			agentID := agentSig.Get()
 			agents := a.agents.Peek()
-			if a.agentProfileByID(agentID) == nil && len(agents) > 0 {
+			if c.agentProfileByID(agentID) == nil && len(agents) > 0 {
 				agentID = agents[0].ID
 			}
-			a.agentProfileFields(agentID)
+			c.agentProfileFields(agentID)
 			divider()
-			a.skillProfilesEditor(agentID)
+			c.skillProfilesEditor(agentID)
 		})
 	})
 }
@@ -86,9 +89,10 @@ const (
 // requestAgentApproval gates body or world mutations behind an in-window
 // confirmation dialog when Agent mode and the corresponding approval setting
 // are enabled.
-func (a *App) requestAgentApproval(kind agentApprovalKind, summary string, onApprove func()) {
+func (c *settingsController) requestAgentApproval(kind agentApprovalKind, summary string, onApprove func()) {
+	a := c.app
 	need := false
-	if a.agentMode {
+	if c.agentMode {
 		switch kind {
 		case agentApprovalBody:
 			need = a.settings.RequireAgentApproval
@@ -139,11 +143,12 @@ func (s *Session) recordAgentTaskEvent(status, summary string) {
 
 // agentTaskStrip renders the live agent task status row above the composer
 // when Writing Agent mode is active.
-func (a *App) agentTaskStrip(s *Session) {
+func (c *settingsController) agentTaskStrip(s *Session) {
+	a := c.app
 	ui.Dynamic(func() {
-		a.agentTaskRev.Get()
-		c := ui.Current()
-		if !a.agentMode || !s.AgentTask.Visible {
+		c.agentTaskRev.Get()
+		ctx := ui.Current()
+		if !c.agentMode || !s.AgentTask.Visible {
 			return
 		}
 		ui.Column().Key("agent-task").Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
@@ -154,7 +159,7 @@ func (a *App) agentTaskStrip(s *Session) {
 				style.Radius(RadiusControl),
 				style.Align(style.Center),
 				motionCollapse,
-				deskStyle(c, func(p palette) style.Attr {
+				deskStyle(ctx, func(p palette) style.Attr {
 					return style.Of(
 						style.Background(p.Sheet),
 						style.BorderWidth(1),
@@ -165,12 +170,12 @@ func (a *App) agentTaskStrip(s *Session) {
 				ui.Icon(iconSpark).Style(
 					style.Width(14),
 					style.Height(14),
-					style.TextColor(deskColor(c, func(p palette) style.Color {
+					style.TextColor(deskColor(ctx, func(p palette) style.Color {
 						return agentPhaseColor(p, s.AgentTask.Status)
 					})),
 				)
 				if s.AgentTask.Phase != "" {
-					statusPillIn(s.AgentTask.Phase, deskColor(c, func(p palette) style.Color {
+					statusPillIn(s.AgentTask.Phase, deskColor(ctx, func(p palette) style.Color {
 						return agentPhaseColor(p, s.AgentTask.Status)
 					}))
 				}
@@ -179,7 +184,7 @@ func (a *App) agentTaskStrip(s *Session) {
 						style.FontSize(TypeCaptionSize),
 						style.MaxLines(1),
 						style.Grow(1),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 					)
 				} else {
 					ui.Spacer().Style(style.Grow(1))
@@ -193,14 +198,14 @@ func (a *App) agentTaskStrip(s *Session) {
 					}
 					iconButton(glyph, label).OnClick(func() {
 						s.AgentTask.Expanded = !s.AgentTask.Expanded
-						writeSignal(a, &a.agentTaskRev, a.agentTaskRev.Peek()+1)
+						writeSignal(a, &c.agentTaskRev, c.agentTaskRev.Peek()+1)
 					})
 				}
 				if !s.Streaming {
 					iconButton(iconX, "收起任务状态").OnClick(func() {
 						s.AgentTask.Visible = false
 						s.AgentTask.Expanded = false
-						writeSignal(a, &a.agentTaskRev, a.agentTaskRev.Peek()+1)
+						writeSignal(a, &c.agentTaskRev, c.agentTaskRev.Peek()+1)
 					})
 				}
 			})

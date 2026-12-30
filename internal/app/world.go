@@ -328,12 +328,12 @@ func (c *worldController) worldSetting(s *Session) {
 		SharedSources:       sharedRows,
 		DefaultRangeRunes:   defaultSourceRangeRunes,
 		LoadRangeDraft: func(doc *models.LocalSourceDocument) worldview.RangeDraft {
-			if c.app.rangeDrafts == nil {
-				c.app.rangeDrafts = map[string]rangeDraft{}
+			if c.app.writer.rangeDrafts == nil {
+				c.app.writer.rangeDrafts = map[string]rangeDraft{}
 			}
 			curStart := max(0, doc.PromptStartCodePoint)
 			curEnd := max(0, doc.PromptEndCodePoint)
-			draft, ok := c.app.rangeDrafts[doc.ID]
+			draft, ok := c.app.writer.rangeDrafts[doc.ID]
 			if !ok {
 				draft = rangeDraft{
 					start:       strconv.Itoa(curStart),
@@ -357,10 +357,10 @@ func (c *worldController) worldSetting(s *Session) {
 			}
 		},
 		SaveRangeDraft: func(docID string, draft worldview.RangeDraft) {
-			if c.app.rangeDrafts == nil {
-				c.app.rangeDrafts = map[string]rangeDraft{}
+			if c.app.writer.rangeDrafts == nil {
+				c.app.writer.rangeDrafts = map[string]rangeDraft{}
 			}
-			c.app.rangeDrafts[docID] = rangeDraft{
+			c.app.writer.rangeDrafts[docID] = rangeDraft{
 				start: draft.Start, end: draft.End,
 				syncedStart: draft.SyncedStart, syncedEnd: draft.SyncedEnd,
 			}
@@ -379,7 +379,7 @@ func (c *worldController) worldSetting(s *Session) {
 			c.invalidateWorld()
 		},
 		OnRemoveLocal: func(index int, docID string) {
-			delete(c.app.rangeDrafts, docID)
+			delete(c.app.writer.rangeDrafts, docID)
 			s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
 			s.scheduleSave(c.app)
 			c.invalidateWorld()

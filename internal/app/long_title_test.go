@@ -35,7 +35,7 @@ func TestLongTitlesStayInsideTheirRow(t *testing.T) {
 
 	// The writing desk header keeps it to one line so the header actions stay in
 	// place; a second line would push them below the fold on a narrow window.
-	a.OpenProject(a.session.Project)
+	a.shelf.OpenProject(a.session.Project)
 	tt.Frame()
 	if header, ok := tt.Find(long); ok && header.H > 32 {
 		t.Fatalf("the header title wraps to %0.1f DIP", header.H)

@@ -14,7 +14,7 @@ func TestAgentTaskTimelineExpands(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1440, 900)
 	newBook(t, tt)
-	a.agentMode = true
+	a.settingsCtrl.agentMode = true
 	a.session.AgentTask = models.AgentTaskUI{
 		ID:       "task-1",
 		Status:   "running",

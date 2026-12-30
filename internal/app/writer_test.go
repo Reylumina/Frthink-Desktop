@@ -203,8 +203,8 @@ func TestWriterProviderSetupOpensProviderSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/settings" || a.currentSettingsTab() != settingsTabProviders || !tt.HasText("服务地址") {
-		t.Fatalf("settings destination = %q / tab %d / texts %q", a.router.Path(), a.currentSettingsTab(), tt.Texts())
+	if a.router.Path() != "/settings" || a.settingsCtrl.currentSettingsTab() != settingsTabProviders || !tt.HasText("服务地址") {
+		t.Fatalf("settings destination = %q / tab %d / texts %q", a.router.Path(), a.settingsCtrl.currentSettingsTab(), tt.Texts())
 	}
 }
 
@@ -279,8 +279,8 @@ func TestLibraryContextMenuFromKeyboard(t *testing.T) {
 	if tt.HasText("移到回收站") {
 		t.Fatalf("Escape left the menu open: %q", tt.Texts())
 	}
-	if len(a.visibleProjects(false)) != 1 {
-		t.Fatalf("Escape ran an item: %d projects left", len(a.visibleProjects(false)))
+	if len(a.shelf.visibleProjects(false)) != 1 {
+		t.Fatalf("Escape ran an item: %d projects left", len(a.shelf.visibleProjects(false)))
 	}
 
 	rightClickShelfCard(t, tt, "雨夜手记")
@@ -289,7 +289,7 @@ func TestLibraryContextMenuFromKeyboard(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if got := len(a.visibleProjects(false)); got != 0 {
+	if got := len(a.shelf.visibleProjects(false)); got != 0 {
 		t.Fatalf("Enter did not trash the book: %d projects left", got)
 	}
 	if !tt.HasText("已移入回收站") {

@@ -62,7 +62,7 @@ func (c *worldController) ingestCharacterCard(s *Session, message models.ChatMes
 		c.app.Toast("先在设置里添加 AI 服务商")
 		return
 	}
-	key := c.app.providerAPIKey(provider)
+	key := c.app.providerCtrl.providerAPIKey(provider)
 	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		c.app.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return
@@ -98,7 +98,7 @@ func (c *worldController) ingestCharacterCard(s *Session, message models.ChatMes
 			}
 			c.app.tasks.Complete(taskrun.KindCharacterIngest, run, "已提取人物卡："+card.Name)
 			summary := fmt.Sprintf("将从回复提取的人物卡「%s」写入世界书，是否批准？", card.Name)
-			c.app.requestAgentApproval(agentApprovalWorld, summary, func() {
+			c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
 				if c.app.session != s {
 					return
 				}

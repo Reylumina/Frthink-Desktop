@@ -49,16 +49,16 @@ func BenchmarkShelfFrameManyBooks(b *testing.B) {
 	}
 	app := New(workspace.New(st))
 	rootID := models.NewID()
-	app.projects = make([]models.Project, 0, 300)
+	app.shelf.projects = make([]models.Project, 0, 300)
 	for i := range 300 {
 		project := models.NewProject(fmt.Sprintf("Book %d", i))
 		if i%7 == 0 {
 			project.BranchRootID = rootID
 			project.BranchOrder = i
 		}
-		app.projects = append(app.projects, project)
+		app.shelf.projects = append(app.shelf.projects, project)
 	}
-	app.rebuildBranchCounts()
+	app.shelf.rebuildBranchCounts()
 	tester := ui.NewTester(app.View, 1280, 820)
 	tester.Frame()
 	b.ResetTimer()

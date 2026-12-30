@@ -32,7 +32,7 @@ func (c *paletteController) commands() []paletteCommand {
 		{Label: "打开宇宙", Detail: "共享设定库", Run: func() { c.app.switchPage("/universe") }},
 		{Label: "打开全局预设与技能", Detail: "共享技能库", Run: func() { c.app.pushPage("/materials/skills") }},
 		{Label: "切换专注模式", Detail: "隐藏侧栏与码字机", Shortcut: "Cmd/Ctrl + Shift + F", Run: func() {
-			c.app.focusMode = !c.app.focusMode
+			c.app.writer.focusMode = !c.app.writer.focusMode
 		}},
 		{Label: "切换侧栏", Detail: "显示或隐藏工作台", Shortcut: "Cmd/Ctrl + B", Run: func() {
 			writeSignal(c.app, c.app.railHidden, !c.app.railHidden.Peek())

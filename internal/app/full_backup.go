@@ -49,7 +49,7 @@ func (c *archiveController) ExportFullBackup() {
 // backup that could resurrect a deleted book.
 func (c *archiveController) snapshotFullBackup() (workspace.FullBackupSource, error) {
 	settings := c.app.snapshot()
-	projects := slices.Clone(c.app.projects)
+	projects := slices.Clone(c.app.shelf.projects)
 	for i := range projects {
 		projects[i] = models.CloneProject(projects[i])
 	}
@@ -80,7 +80,7 @@ func (c *archiveController) exportAllProjects() {
 	// Every book is read on a goroutine: the loop touches the store and the
 	// already-snapshotted settings, so a shelf of a hundred books does not stop the
 	// window while it runs.
-	projects := slices.Clone(c.app.projects)
+	projects := slices.Clone(c.app.shelf.projects)
 	for i := range projects {
 		projects[i] = models.CloneProject(projects[i])
 	}
@@ -144,5 +144,5 @@ func (c *archiveController) mergeBackupSettings(raw json.RawMessage) error {
 	if err := c.app.applyBackupSettings(&next, raw); err != nil {
 		return err
 	}
-	return c.app.commit(previous, next, true)
+	return c.app.settingsCtrl.commit(previous, next, true)
 }

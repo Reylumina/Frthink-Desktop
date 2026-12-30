@@ -15,21 +15,8 @@ import (
 	"frthink/internal/engine/workspace"
 )
 
-type projectOpenState struct {
-	// openRun counts project opens. A load runs its store reads on a goroutine, and
-	// its result is dropped when another open started in between.
-	openRun int
-	// openingProjectID names the book whose store reads are in flight, so the
-	// per-frame route guard does not restart the same open on every frame.
-	openingProjectID string
-	// pendingRoute is pushed once the book that was asked for is installed, so the
-	// writer never appears before its session exists; pendingRouteSwitch says the
-	// request replaces the book already open rather than opening the first one.
-	pendingRoute       string
-	pendingRouteSwitch bool
-}
-
-func (a *App) ensureSessionForRoute() {
+func (c *shelfController) ensureSessionForRoute() {
+	a := c.app
 	path := ui.Untrack(a.router.Path)
 	id := projectIDFromPath(path)
 	if id == "" {
@@ -40,10 +27,10 @@ func (a *App) ensureSessionForRoute() {
 	if a.session != nil && a.session.Project.ID == id {
 		return
 	}
-	if a.openingProjectID == id {
+	if c.openingProjectID == id {
 		return
 	}
-	for _, project := range a.projects {
+	for _, project := range c.projects {
 		if project.ID == id {
 			if a.session != nil {
 				a.session.Stop(a)
@@ -51,9 +38,9 @@ func (a *App) ensureSessionForRoute() {
 				a.session.reader.stopReaderBackgroundWork()
 				a.SaveSession()
 			}
-			a.pendingRoute = ""
-			a.pendingRouteSwitch = false
-			a.loadProject(project)
+			c.pendingRoute = ""
+			c.pendingRouteSwitch = false
+			c.loadProject(project)
 			return
 		}
 	}
@@ -61,26 +48,27 @@ func (a *App) ensureSessionForRoute() {
 }
 
 // RefreshProjects rereads the shelf.
-func (a *App) RefreshProjects() {
+func (c *shelfController) RefreshProjects() {
+	a := c.app
 	projects, err := a.ws.LoadProjects()
 	if err != nil {
 		a.Error(err.Error())
 		return
 	}
-	old := a.projects
-	a.projects = projects
-	a.bumpProjectsRev()
-	a.rebuildBranchCounts()
-	a.pruneCoverCache(old, projects)
+	old := c.projects
+	c.projects = projects
+	c.syncProjectsStore()
+	c.rebuildBranchCounts()
+	c.pruneCoverCache(old, projects)
 	a.invalidateSidebar()
 	a.Invalidate()
 }
 
 // rebuildBranchCounts indexes non-trashed books by branch root, so shelf rows
 // and cards do not rescan the whole shelf for every visible item.
-func (a *App) rebuildBranchCounts() {
-	counts := make(map[string]int, len(a.projects))
-	for _, project := range a.projects {
+func (c *shelfController) rebuildBranchCounts() {
+	counts := make(map[string]int, len(c.projects))
+	for _, project := range c.projects {
 		if project.IsTrashed() {
 			continue
 		}
@@ -90,33 +78,34 @@ func (a *App) rebuildBranchCounts() {
 		}
 		counts[root]++
 	}
-	a.branchCounts = counts
-	a.rebuildProjectHues()
+	c.branchCounts = counts
+	c.rebuildProjectHues()
 }
 
 // rebuildProjectHues settles every cover hue once per shelf change instead of
 // sorting the project list again for each card on every frame.
-func (a *App) rebuildProjectHues() {
-	ids := make([]string, 0, len(a.projects))
-	for _, project := range a.projects {
+func (c *shelfController) rebuildProjectHues() {
+	ids := make([]string, 0, len(c.projects))
+	for _, project := range c.projects {
 		ids = append(ids, project.ID)
 	}
-	a.projectHues = design.CoverHues(ids)
+	c.projectHues = design.CoverHues(ids)
 }
 
-func (a *App) projectHue(id string) float64 {
-	if hue, ok := a.projectHues[id]; ok {
+func (c *shelfController) projectHue(id string) float64 {
+	if hue, ok := c.projectHues[id]; ok {
 		return hue
 	}
-	a.rebuildProjectHues()
-	if hue, ok := a.projectHues[id]; ok {
+	c.rebuildProjectHues()
+	if hue, ok := c.projectHues[id]; ok {
 		return hue
 	}
 	return design.CoverHue(id, nil)
 }
 
 // NewProject creates a book and opens it.
-func (a *App) NewProject(title string) {
+func (c *shelfController) NewProject(title string) {
+	a := c.app
 	title = strings.TrimSpace(title)
 	if title == "" {
 		title = models.UntitledTitle
@@ -126,11 +115,14 @@ func (a *App) NewProject(title string) {
 		a.Error(err.Error())
 		return
 	}
-	a.newTitle = ""
-	a.setShowTrash(false)
-	a.RefreshProjects()
-	a.OpenProject(project)
+	c.newTitle = ""
+	c.setShowTrash(false)
+	c.RefreshProjects()
+	c.OpenProject(project)
 }
+
+// NewProject forwards to the shelf controller for external callers (main menu).
+func (a *App) NewProject(title string) { a.shelf.NewProject(title) }
 
 // checkPayloadPresent fails when a project directory has no payload.json. The
 // message matches the open path's wording so the toast reads the same wherever the
@@ -249,11 +241,12 @@ func loadTailWindow(ws *workspace.Service, project models.Project, meta *workspa
 // OpenProject saves the current book, loads the chosen one and routes to it. The
 // route is pushed by the load once the session exists, so a book whose payload is
 // missing reports on the shelf instead of opening an empty writer.
-func (a *App) OpenProject(project models.Project) {
-	a.openProjectTo(project, routeWrite(project.ID))
+func (c *shelfController) OpenProject(project models.Project) {
+	c.openProjectTo(project, routeWrite(project.ID))
 }
 
-func (a *App) openProjectTo(project models.Project, route string) {
+func (c *shelfController) openProjectTo(project models.Project, route string) {
+	a := c.app
 	if a.session != nil && a.session.Project.ID == project.ID {
 		a.pushPage(route)
 		return
@@ -264,11 +257,11 @@ func (a *App) openProjectTo(project models.Project, route string) {
 		a.session.reader.stopReaderBackgroundWork()
 	}
 	a.SaveSession()
-	a.pendingRoute = route
+	c.pendingRoute = route
 	// A switch replaces the book already open in place; the first open from
 	// the shelf is a push into a deeper page.
-	a.pendingRouteSwitch = a.session != nil
-	a.loadProject(project)
+	c.pendingRouteSwitch = a.session != nil
+	c.loadProject(project)
 }
 
 // loadProject installs a book. Every store read runs on a goroutine, because a long
@@ -276,51 +269,54 @@ func (a *App) openProjectTo(project models.Project, route string) {
 // narrative graph. The result is applied on the UI thread and dropped when a newer
 // open began in between. A headless test has no window, the same condition that makes
 // runOnUI inline, so it takes the read directly and sees the session on return.
-func (a *App) loadProject(project models.Project) {
-	a.resetProjectTransient(project)
-	run := a.openRun
-	a.openingProjectID = project.ID
+func (c *shelfController) loadProject(project models.Project) {
+	a := c.app
+	c.resetProjectTransient(project)
+	run := c.openRun
+	c.openingProjectID = project.ID
 	ws := a.ws
 	if a.window == nil {
-		a.applyProjectSnapshot(readProjectSnapshot(ws, project))
+		c.applyProjectSnapshot(readProjectSnapshot(ws, project))
 		return
 	}
 	a.Toast("正在打开「" + project.Title + "」…")
 	go func() {
 		snapshot := readProjectSnapshot(ws, project)
 		a.runOnUI(func() {
-			if a.openRun != run {
+			if c.openRun != run {
 				return
 			}
-			a.applyProjectSnapshot(snapshot)
+			c.applyProjectSnapshot(snapshot)
 		})
 	}()
 }
 
-func (a *App) cancelProjectWork() {
+func (c *shelfController) cancelProjectWork() {
+	a := c.app
 	a.rewrite.stop()
 	a.rules.task.Stop()
 	a.tasks.Cancel(taskrun.KindLongTermRules, 0)
 	a.world.stopTasks()
 }
 
-func (a *App) clearConfirmDialog() {
-	a.confirm.clear()
+func (c *shelfController) clearConfirmDialog() {
+	c.app.confirm.clear()
 }
 
 // resetProjectTransient drops what belonged to the book being left and stops its
 // streaming work. A reply that keeps running after the pane goes away would only
 // produce deltas the session guards throw away.
-func (a *App) resetProjectTransient(project models.Project) {
-	a.openRun++
-	a.withdrawn = nil
-	a.clearMessageOverflowMenu()
-	a.exitChatSelection()
+func (c *shelfController) resetProjectTransient(project models.Project) {
+	a := c.app
+	c.openRun++
+	a.writer.withdrawn = nil
+	c.clearMessageOverflowMenu()
+	a.writer.exitChatSelection()
 	a.rewrite.setOpen(false)
-	a.clearConfirmDialog()
-	a.cancelProjectWork()
+	c.clearConfirmDialog()
+	c.cancelProjectWork()
 	if a.session == nil || a.session.Project.ID != project.ID {
-		a.clearProjectViewCaches()
+		c.clearProjectViewCaches()
 	}
 	if a.session != nil && a.session.Project.ID != project.ID {
 		a.session.Stop(a)
@@ -330,7 +326,8 @@ func (a *App) resetProjectTransient(project models.Project) {
 	}
 }
 
-func (a *App) clearMessageOverflowMenu() {
+func (c *shelfController) clearMessageOverflowMenu() {
+	a := c.app
 	key := a.overflowMenuKey.Peek()
 	if strings.HasPrefix(key, "msg:") || strings.HasPrefix(key, "reply:") {
 		writeSignal(a, a.overflowMenuKey, "")
@@ -340,8 +337,9 @@ func (a *App) clearMessageOverflowMenu() {
 // clearProjectViewCaches releases per-book UI state that would otherwise keep
 // prompt disclosures, a rules snapshot and draft strings alive after the book
 // is switched or closed.
-func (a *App) clearProjectViewCaches() {
-	a.reset(a)
+func (c *shelfController) clearProjectViewCaches() {
+	a := c.app
+	a.writer.reset()
 	a.promptReview.reset()
 	if a.corpus != nil {
 		a.corpus.reset()
@@ -432,11 +430,12 @@ func normalizeLoadedProjectBody(payload *models.ProjectPayload, window *workspac
 }
 
 // applyProjectSnapshot installs a loaded book on the UI thread.
-func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
-	a.openingProjectID = ""
+func (c *shelfController) applyProjectSnapshot(snapshot projectSnapshot) {
+	a := c.app
+	c.openingProjectID = ""
 	if snapshot.failed != nil {
-		a.pendingRoute = ""
-		a.pendingRouteSwitch = false
+		c.pendingRoute = ""
+		c.pendingRouteSwitch = false
 		a.Error(snapshot.failed.Error())
 		if a.router.Path() != "/library" {
 			a.replacePage("/library")
@@ -460,7 +459,7 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 		a.Toast("检测到未保存草稿，但与当前正文窗口不一致，已跳过恢复")
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
-	a.setOpenProjectID(snapshot.project.ID)
+	c.setOpenProjectID(snapshot.project.ID)
 	a.session.reader.readerWS = a.ws
 	a.pcCoreCtrl.refreshRuntime()
 	a.updateWindowTitle()
@@ -477,10 +476,10 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	a.invalidateSidebar()
 	a.session.translator.SourceLoadFailed = snapshot.sourceErr != nil
 	a.session.translator.TranslationFailed = snapshot.translationErr != nil
-	if route := a.pendingRoute; route != "" {
-		a.pendingRoute = ""
-		if a.pendingRouteSwitch {
-			a.pendingRouteSwitch = false
+	if route := c.pendingRoute; route != "" {
+		c.pendingRoute = ""
+		if c.pendingRouteSwitch {
+			c.pendingRouteSwitch = false
 			a.switchPage(route)
 		} else {
 			a.pushPage(route)
@@ -489,12 +488,13 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 }
 
 // CloseProject saves and returns to the shelf.
-func (a *App) CloseProject() {
+func (c *shelfController) CloseProject() {
+	a := c.app
 	// A load still running must not install a session after the book was closed.
-	a.openRun++
-	a.openingProjectID = ""
-	a.clearConfirmDialog()
-	a.cancelProjectWork()
+	c.openRun++
+	c.openingProjectID = ""
+	c.clearConfirmDialog()
+	c.cancelProjectWork()
 	if a.session != nil {
 		a.session.Stop(a)
 		a.session.translator.StopTranslation(a)
@@ -503,17 +503,20 @@ func (a *App) CloseProject() {
 	}
 	a.SaveSession()
 	a.session = nil
-	a.setOpenProjectID("")
+	c.setOpenProjectID("")
 	a.pcCoreCtrl.refreshRuntime()
-	a.exitChatSelection()
-	a.clearProjectViewCaches()
+	a.writer.exitChatSelection()
+	c.clearProjectViewCaches()
 	a.switchPage("/library")
 	a.updateWindowTitle()
 	a.invalidateSidebar()
 	a.Invalidate()
 }
 
-// SaveSession persists the open book.
+// CloseProject forwards to the shelf controller for external callers (main menu).
+func (a *App) CloseProject() { a.shelf.CloseProject() }
+
+// bindShortcuts binds the app-wide keyboard shortcuts.
 func (a *App) bindShortcuts() {
 	nav := func(mod ui.Modifiers, key ui.Key, fn func()) {
 		ui.Shortcut(mod, key, func() {
@@ -526,7 +529,7 @@ func (a *App) bindShortcuts() {
 		writeSignal(a, a.railHidden, !a.railHidden.Peek())
 	})
 	nav(ui.Cmd|ui.Shift, ui.KeyF, func() {
-		a.focusMode = !a.focusMode
+		a.writer.focusMode = !a.writer.focusMode
 		a.Invalidate()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyK, func() {

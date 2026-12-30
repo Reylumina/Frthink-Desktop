@@ -116,7 +116,8 @@ func TestProviderActionsUpdateWithoutRemakingSettingsShell(t *testing.T) {
 		models.NewProviderSetting(models.ProviderAnthropic),
 	}
 	a.settings.ActiveProviderID = a.settings.Providers[0].ID
-	a.settingsProvider = 0
+	a.providerCtrl.settingsProvider = 0
+	a.providerCtrl.bumpProviderRev()
 	a.router.Replace("/settings")
 
 	tt := newAppTester(t, a, 1280, 820)
@@ -148,7 +149,7 @@ func TestProviderActionsUpdateWithoutRemakingSettingsShell(t *testing.T) {
 			t.Fatalf("%s remade no provider regions", what)
 		}
 		for _, r := range remakes {
-			if !strings.Contains(r.At, "settings.go:") {
+			if !strings.Contains(r.At, "settings.go:") && !strings.Contains(r.At, "settings_providers.go:") {
 				t.Fatalf("%s remade the shell or an unrelated region at %s", what, r.At)
 			}
 		}
@@ -161,8 +162,8 @@ func TestProviderActionsUpdateWithoutRemakingSettingsShell(t *testing.T) {
 		t.Fatalf("click Claude provider tab: %v; texts = %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.settingsProvider != 1 {
-		t.Fatalf("settingsProvider = %d, want 1", a.settingsProvider)
+	if a.providerCtrl.settingsProvider != 1 {
+		t.Fatalf("settingsProvider = %d, want 1", a.providerCtrl.settingsProvider)
 	}
 	if tt.HasText("接口协议") || !tt.HasText("设为当前") || tt.HasExactText("当前") {
 		t.Fatalf("editor did not switch to Claude: %q", tt.Texts())
@@ -285,16 +286,16 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click 展开回复: %v", err)
 	}
 	tt.Frame()
-	if !a.chatReplyOpen[reply.ID] || !tt.HasText("收起回复") || countMarker() < 2 {
-		t.Fatalf("expanded reply = map %v, texts %q", a.chatReplyOpen, tt.Texts())
+	if !a.writer.chatReplyOpen[reply.ID] || !tt.HasText("收起回复") || countMarker() < 2 {
+		t.Fatalf("expanded reply = map %v, texts %q", a.writer.chatReplyOpen, tt.Texts())
 	}
 	assertNoPageRebuild(t, a, builds, revBefore, 1, "expanding a reply")
 	if err := tt.Click("收起回复"); err != nil {
 		t.Fatalf("click 收起回复: %v", err)
 	}
 	tt.Frame()
-	if a.chatReplyOpen[reply.ID] || !tt.HasText("展开回复") || countMarker() != 1 {
-		t.Fatalf("recollapsed reply = map %v, texts %q", a.chatReplyOpen, tt.Texts())
+	if a.writer.chatReplyOpen[reply.ID] || !tt.HasText("展开回复") || countMarker() != 1 {
+		t.Fatalf("recollapsed reply = map %v, texts %q", a.writer.chatReplyOpen, tt.Texts())
 	}
 	assertNoPageRebuild(t, a, builds, revBefore, 1, "collapsing a reply")
 
@@ -305,16 +306,16 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("click 思考过程: %v", err)
 	}
 	tt.Frame()
-	if !a.chatThinkingOpen[reply.ID] || !tt.HasText("先确认这一段的节奏。") {
-		t.Fatalf("opened thinking = map %v, texts %q", a.chatThinkingOpen, tt.Texts())
+	if !a.writer.chatThinkingOpen[reply.ID] || !tt.HasText("先确认这一段的节奏。") {
+		t.Fatalf("opened thinking = map %v, texts %q", a.writer.chatThinkingOpen, tt.Texts())
 	}
 	assertNoPageRebuild(t, a, builds, revBefore, 1, "opening thinking")
 	if err := tt.Click("思考过程"); err != nil {
 		t.Fatalf("click 思考过程 to close: %v", err)
 	}
 	tt.Frame()
-	if a.chatThinkingOpen[reply.ID] || tt.HasText("先确认这一段的节奏。") {
-		t.Fatalf("closed thinking = map %v, texts %q", a.chatThinkingOpen, tt.Texts())
+	if a.writer.chatThinkingOpen[reply.ID] || tt.HasText("先确认这一段的节奏。") {
+		t.Fatalf("closed thinking = map %v, texts %q", a.writer.chatThinkingOpen, tt.Texts())
 	}
 	assertNoPageRebuild(t, a, builds, revBefore, 1, "closing thinking")
 	assertReactiveClean(t, tt)
@@ -323,7 +324,7 @@ func TestReplyAndThinkingTogglesUpdateLocallyWithoutPageRebuild(t *testing.T) {
 func TestStreamingSplitsContentAndReasoningRevisionsWithIncrementalTokens(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("流式增量")
-	a.agentMode = true
+	a.settingsCtrl.agentMode = true
 	s := a.session
 	reply := models.NewChatMessage(models.RoleAssistant, "")
 	s.Payload.Messages = []models.ChatMessage{reply}

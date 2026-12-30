@@ -29,7 +29,7 @@ func TestLongAuthorTextStaysInsideItsRow(t *testing.T) {
 	if err := a.ws.Store().SavePayload(s.Project.ID, s.Payload); err != nil {
 		t.Fatal(err)
 	}
-	a.RefreshProjects()
+	a.shelf.RefreshProjects()
 	a.router.Replace("/library")
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()

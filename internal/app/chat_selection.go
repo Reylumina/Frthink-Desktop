@@ -16,48 +16,50 @@ import (
 
 // beginChatSelection opens the mode with the turn whose menu was used already
 // marked, so the first click after the menu does not land on an empty set.
-func (a *App) beginChatSelection(s *Session, messageID string) {
-	set := a.chatSelectionSet()
-	a.chatSelection = true
+func (c *writerController) beginChatSelection(s *Session, messageID string) {
+	a := c.app
+	set := c.chatSelectionSet()
+	c.chatSelection = true
 	if s.messageIndex(messageID) >= 0 {
 		set.Add(messageID)
 	}
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &c.writerChatRev)
 }
 
 // exitChatSelection leaves the mode and drops the selection with it.
-func (a *App) exitChatSelection() {
-	set := a.chatSelected
-	if !a.chatSelection && (set == nil || set.PeekLen() == 0) {
+func (c *writerController) exitChatSelection() {
+	a := c.app
+	set := c.chatSelected
+	if !c.chatSelection && (set == nil || set.PeekLen() == 0) {
 		return
 	}
-	a.chatSelection = false
+	c.chatSelection = false
 	if set != nil {
 		set.Clear()
 	}
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &c.writerChatRev)
 }
 
 // chatSelectionSet lazily creates the reactive set shared by the transcript
 // check boxes and the selection bar.
-func (a *App) chatSelectionSet() *ui.Set[string] {
-	if a.chatSelected == nil {
-		a.chatSelected = ui.NewSet[string]()
+func (c *writerController) chatSelectionSet() *ui.Set[string] {
+	if c.chatSelected == nil {
+		c.chatSelected = ui.NewSet[string]()
 	}
-	return a.chatSelected
+	return c.chatSelected
 }
 
-func (a *App) toggleChatMessage(id string) {
-	a.chatSelectionSet().Toggle(id)
+func (c *writerController) toggleChatMessage(id string) {
+	c.chatSelectionSet().Toggle(id)
 }
 
 // allChatMessagesSelected reports whether every message in the book is marked,
 // which is what turns the 全选 label into 取消全选.
-func (a *App) allChatMessagesSelected(s *Session) bool {
+func (c *writerController) allChatMessagesSelected(s *Session) bool {
 	if len(s.Payload.Messages) == 0 {
 		return false
 	}
-	set := a.chatSelected
+	set := c.chatSelected
 	if set == nil {
 		return false
 	}
@@ -69,9 +71,9 @@ func (a *App) allChatMessagesSelected(s *Session) bool {
 	return true
 }
 
-func (a *App) toggleAllChatMessages(s *Session) {
-	set := a.chatSelectionSet()
-	if a.allChatMessagesSelected(s) {
+func (c *writerController) toggleAllChatMessages(s *Session) {
+	set := c.chatSelectionSet()
+	if c.allChatMessagesSelected(s) {
 		set.Clear()
 		return
 	}
@@ -84,8 +86,8 @@ func (a *App) toggleAllChatMessages(s *Session) {
 
 // selectedChatMessages lists the marked ids in conversation order, so deletion
 // removes them from the top down and the indices the list is walking stay valid.
-func (a *App) selectedChatMessages(s *Session) []string {
-	set := a.chatSelected
+func (c *writerController) selectedChatMessages(s *Session) []string {
+	set := c.chatSelected
 	ids := make([]string, 0)
 	if set == nil {
 		return ids
@@ -102,8 +104,9 @@ func (a *App) selectedChatMessages(s *Session) []string {
 // confirmDeleteSelected asks before removing the marked turns. The body says the
 // manuscript is untouched: deleting a conversation turn must never read as deleting
 // prose.
-func (a *App) confirmDeleteSelected(s *Session) {
-	ids := a.selectedChatMessages(s)
+func (c *writerController) confirmDeleteSelected(s *Session) {
+	a := c.app
+	ids := c.selectedChatMessages(s)
 	if len(ids) == 0 {
 		return
 	}
@@ -115,14 +118,14 @@ func (a *App) confirmDeleteSelected(s *Session) {
 		for _, id := range ids {
 			s.DeleteMessage(a, id)
 		}
-		a.exitChatSelection()
+		c.exitChatSelection()
 		a.Toast(fmt.Sprintf("已删除 %d 条消息", len(ids)))
 	})
 }
 
 // chatSelectionBox is one turn's check box, drawn at the row's leading edge.
-func (a *App) chatSelectionBox(id string) {
-	c := ui.Current()
+func (c *writerController) chatSelectionBox(id string) {
+	ctx := ui.Current()
 	box := clickableBase().Label("选择这条消息").Style(
 		style.Width(24),
 		style.Height(24),
@@ -136,16 +139,16 @@ func (a *App) chatSelectionBox(id string) {
 	)
 	box.Children(func() {
 		ui.Icon(func() *ui.SVG {
-			if a.chatSelectionSet().Has(id) {
+			if c.chatSelectionSet().Has(id) {
 				return iconCheck
 			}
 			return iconCircle
 		}).Style(
 			style.Width(17),
 			style.Height(17),
-			deskStyle(c, func(p palette) style.Attr {
+			deskStyle(ctx, func(p palette) style.Attr {
 				color := p.InkTertiary
-				if a.chatSelectionSet().Has(id) {
+				if c.chatSelectionSet().Has(id) {
 					color = p.Accent
 				}
 				return style.Of(
@@ -156,7 +159,7 @@ func (a *App) chatSelectionBox(id string) {
 		)
 	})
 	box.OnClick(func() {
-		a.toggleChatMessage(id)
+		c.toggleChatMessage(id)
 	})
 }
 
@@ -194,15 +197,15 @@ func chatSelectionTextAction[V ui.StringValue](label V) ui.Element {
 
 // chatSelectionBar replaces the composer while the mode is on. It keeps the
 // composer's width and its raised sheet so the bar does not move the page.
-func (a *App) chatSelectionBar(s *Session) {
-	c := ui.Current()
+func (c *writerController) chatSelectionBar(s *Session) {
+	ctx := ui.Current()
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.NoShrink(true),
 		style.Justify(style.Center),
 	).Children(func() {
 		ui.Column().Style(
-			style.Width(func() float32 { return a.chatMeasureFor() }),
+			style.Width(func() float32 { return c.chatMeasureFor() }),
 			style.Padding(Space2, Space3, Space2, Space3),
 		).Children(func() {
 			bar := ui.Row().Style(
@@ -212,29 +215,29 @@ func (a *App) chatSelectionBar(s *Session) {
 				style.Gap(Space2),
 				style.Radius(RadiusSheet),
 				style.Padding(Space1, Space3),
-				deskCardStyle(c),
+				deskCardStyle(ctx),
 			)
 			bar.Children(func() {
 				selectAll := chatSelectionTextAction(func() string {
-					if a.allChatMessagesSelected(s) {
+					if c.allChatMessagesSelected(s) {
 						return "取消全选"
 					}
 					return "全选"
 				})
 				selectAll.OnClick(func() {
-					a.toggleAllChatMessages(s)
+					c.toggleAllChatMessages(s)
 				})
 				ui.Text(func() string {
-					return fmt.Sprintf("已选 %d 条", a.chatSelectionSet().Len())
+					return fmt.Sprintf("已选 %d 条", c.chatSelectionSet().Len())
 				}).Style(
 					style.FontSize(TypeSmallSize),
 					style.FontFeatures("tnum"),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				)
 				ui.Spacer().Style(style.Grow(1))
-				a.chatSelectionDeleteButton(s)
+				c.chatSelectionDeleteButton(s)
 				textAction("完成").OnClick(func() {
-					a.exitChatSelection()
+					c.exitChatSelection()
 				})
 			})
 		})
@@ -244,10 +247,10 @@ func (a *App) chatSelectionBar(s *Session) {
 // chatSelectionDeleteButton is the bar's one destructive action. It stays flat
 // while nothing is marked or a turn is streaming, so the bar cannot offer a
 // deletion the session would refuse.
-func (a *App) chatSelectionDeleteButton(s *Session) {
-	c := ui.Current()
+func (c *writerController) chatSelectionDeleteButton(s *Session) {
+	ctx := ui.Current()
 	disabled := func() bool {
-		return a.chatSelectionSet().Len() == 0 || s.Streaming
+		return c.chatSelectionSet().Len() == 0 || s.Streaming
 	}
 	buttonStyle := []style.Attr{
 		style.Cursor(style.CursorPointer),
@@ -258,7 +261,7 @@ func (a *App) chatSelectionDeleteButton(s *Session) {
 		style.FontWeight(600),
 		motionPress,
 	}
-	buttonStyle = append(buttonStyle, deskStyle(c, func(p palette) style.Attr {
+	buttonStyle = append(buttonStyle, deskStyle(ctx, func(p palette) style.Attr {
 		if disabled() {
 			return style.Of(
 				style.Background(p.Hover),
@@ -276,6 +279,6 @@ func (a *App) chatSelectionDeleteButton(s *Session) {
 		if disabled() {
 			return
 		}
-		a.confirmDeleteSelected(s)
+		c.confirmDeleteSelected(s)
 	})
 }

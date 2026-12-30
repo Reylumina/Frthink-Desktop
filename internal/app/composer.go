@@ -21,8 +21,9 @@ import (
 // level. It shows only the model name: the provider and the level live in the
 // panel, so the composer footer keeps one short line instead of a capsule of
 // labels. A spark marks that thinking is on, without spelling out the level.
-func (a *App) composerModelPill() {
-	c := ui.Current()
+func (c *writerController) composerModelPill() {
+	a := c.app
+	ctx := ui.Current()
 	button := clickableBase().Key("composer-model-pill").Label("模型与思考").Style(
 		style.Height(ControlHeightSmall),
 		style.Padding(0, Space3),
@@ -30,20 +31,20 @@ func (a *App) composerModelPill() {
 		style.Align(style.Center),
 		style.Radius(RadiusPill),
 		motionPress,
-		deskStyle(c, func(p palette) style.Attr {
+		deskStyle(ctx, func(p palette) style.Attr {
 			return style.Of(
 				style.Background(p.Sheet),
 				style.BorderWidth(1),
 				style.BorderColor(p.Rule),
 				style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
 				style.Pressed(style.Background(p.Pressed), style.BorderColor(p.Edge)),
-				style.When(a.modelMenuOpen, style.Background(p.Hover), style.BorderColor(p.Edge)),
+				style.When(c.modelMenuOpen, style.Background(p.Hover), style.BorderColor(p.Edge)),
 			)
 		}),
 	).Tooltip("模型与思考")
 	button.Children(func() {
 		ui.Show(func() bool {
-			a.composerPillRev.Get()
+			c.composerPillRev.Get()
 			provider := a.settings.ActiveProvider()
 			return provider != nil && provider.EffectiveThinkingLevel() != models.ThinkingOff
 		}, func() {
@@ -54,7 +55,7 @@ func (a *App) composerModelPill() {
 			)
 		})
 		ui.Text(func() string {
-			a.composerPillRev.Get()
+			c.composerPillRev.Get()
 			provider := a.settings.ActiveProvider()
 			if provider == nil {
 				return "选择模型"
@@ -66,9 +67,9 @@ func (a *App) composerModelPill() {
 			style.MaxLines(1),
 			style.MaxWidth(200),
 			style.Padding(0, 0, 2*TextOpticalRise, 0),
-			deskStyle(c, func(p palette) style.Attr {
+			deskStyle(ctx, func(p palette) style.Attr {
 				labelColor := p.InkMuted
-				if a.modelMenuOpen.Get() {
+				if c.modelMenuOpen.Get() {
 					labelColor = p.Ink
 				}
 				return style.Of(
@@ -79,25 +80,26 @@ func (a *App) composerModelPill() {
 		)
 	})
 	button.OnClick(func() {
-		if !a.toggleWriterPopover(a.modelMenuOpen) {
+		if !c.toggleWriterPopover(c.modelMenuOpen) {
 			return
 		}
-		a.modelSearchSig.Set("")
-		a.ensureChatModels()
+		c.modelSearchSig.Set("")
+		c.ensureChatModels()
 	})
-	kit.PopoverBase(button, a.modelMenuOpen, func(panel ui.Element) {
-		a.composerModelPanel(panel)
+	kit.PopoverBase(button, c.modelMenuOpen, func(panel ui.Element) {
+		c.composerModelPanel(panel)
 	})
 }
 
-func (a *App) bumpComposerPill() {
-	a.composerPillRev.Set(a.composerPillRev.Peek() + 1)
+func (c *writerController) bumpComposerPill() {
+	c.composerPillRev.Set(c.composerPillRev.Peek() + 1)
 }
 
 // chatProvider is the service the writer uses, when it can be called. The
 // composer lists this one only: picking another service belongs to settings,
 // not to the model list.
-func (a *App) chatProvider() *models.ProviderSetting {
+func (c *writerController) chatProvider() *models.ProviderSetting {
+	a := c.app
 	provider := a.settings.ActiveProvider()
 	if !a.providerUsable(provider) {
 		return nil
@@ -107,55 +109,58 @@ func (a *App) chatProvider() *models.ProviderSetting {
 
 // ensureChatModels asks the active service for its model list once. The panel
 // opens instantly with what is known and fills in as the answer arrives.
-func (a *App) ensureChatModels() {
-	provider := a.chatProvider()
+func (c *writerController) ensureChatModels() {
+	a := c.app
+	provider := c.chatProvider()
 	if provider == nil {
 		return
 	}
-	a.fetchProviderModels(provider, false)
+	a.providerCtrl.fetchProviderModels(provider, false)
 }
 
 // reasoningLister is the client method that reads per-model reasoning metadata.
 // ensureReasoningCaps asks an OpenRouter provider once for the reasoning
 // metadata of every model it serves, so the thinking slider offers exactly the
 // efforts the selected model accepts.
-func (a *App) ensureReasoningCaps(provider *models.ProviderSetting) {
+func (c *writerController) ensureReasoningCaps(provider *models.ProviderSetting) {
+	a := c.app
 	if provider == nil || provider.Kind != models.ProviderOpenRouter {
 		return
 	}
-	if a.reasoningCaps == nil {
-		a.reasoningCaps = map[string]map[string]models.ReasoningCapability{}
+	if a.providerCtrl.reasoningCaps == nil {
+		a.providerCtrl.reasoningCaps = map[string]map[string]models.ReasoningCapability{}
 	}
-	if a.reasoningBusy == nil {
-		a.reasoningBusy = map[string]bool{}
+	if a.providerCtrl.reasoningBusy == nil {
+		a.providerCtrl.reasoningBusy = map[string]bool{}
 	}
-	if _, ok := a.reasoningCaps[provider.ID]; ok || a.reasoningBusy[provider.ID] {
+	if _, ok := a.providerCtrl.reasoningCaps[provider.ID]; ok || a.providerCtrl.reasoningBusy[provider.ID] {
 		return
 	}
 	snapshot := *provider
-	apiKey := a.providerAPIKey(provider)
-	a.reasoningBusy[provider.ID] = true
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+	a.providerCtrl.reasoningBusy[provider.ID] = true
 	go func(id string) {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
 		caps, supported, err := a.ai.ProbeReasoning(ctx, snapshot, apiKey)
 		a.Update(func() {
-			a.reasoningBusy[id] = false
+			a.providerCtrl.reasoningBusy[id] = false
 			if supported && err == nil && len(caps) > 0 {
-				a.reasoningCaps[id] = caps
+				a.providerCtrl.reasoningCaps[id] = caps
 			}
-			bumpRevSignal(a, &a.writerControlsRev)
+			bumpRevSignal(a, &c.writerControlsRev)
 		})
 	}(provider.ID)
 }
 
 // attachReasoningCapability copies the fetched metadata onto the provider the
 // panel and the request builders read. It is transient and never saved.
-func (a *App) attachReasoningCapability(provider *models.ProviderSetting) {
+func (c *writerController) attachReasoningCapability(provider *models.ProviderSetting) {
+	a := c.app
 	if provider == nil || provider.Kind != models.ProviderOpenRouter {
 		return
 	}
-	capability, ok := a.reasoningCaps[provider.ID][provider.ResolvedModel()]
+	capability, ok := a.providerCtrl.reasoningCaps[provider.ID][provider.ResolvedModel()]
 	if !ok {
 		provider.ReasoningCaps = nil
 		return
@@ -163,11 +168,12 @@ func (a *App) attachReasoningCapability(provider *models.ProviderSetting) {
 	provider.ReasoningCaps = &capability
 }
 
-func (a *App) composerModelPanel(panel ui.Element) {
+func (c *writerController) composerModelPanel(panel ui.Element) {
+	a := c.app
 	// Read the active provider again: picking a model from another group in
 	// the open panel changes it, and the reasoning rows must follow.
 	provider := a.settings.ActiveProvider()
-	a.attachReasoningCapability(provider)
+	c.attachReasoningCapability(provider)
 	panel = stylePopover(panel, 320, Space4).Style(style.Overflow(style.Clip))
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
@@ -179,14 +185,14 @@ func (a *App) composerModelPanel(panel ui.Element) {
 					kit.TextInk(),
 				)
 				iconButton(iconX, "收起").OnClick(func() {
-					writeSignal(a, a.modelMenuOpen, false)
+					writeSignal(a, c.modelMenuOpen, false)
 				})
 			})
-			a.configuredModelList()
+			c.configuredModelList()
 			ui.Dynamic(func() {
-				a.writerControlsRev.Get()
+				c.writerControlsRev.Get()
 				provider := a.settings.ActiveProvider()
-				a.attachReasoningCapability(provider)
+				c.attachReasoningCapability(provider)
 				if provider == nil {
 					return
 				}
@@ -197,9 +203,9 @@ func (a *App) composerModelPanel(panel ui.Element) {
 						style.FontWeight(500),
 						kit.TextMuted(),
 					)
-					a.thinkingRow(provider)
-					a.temperatureRow(provider)
-					a.outputRow(provider)
+					c.thinkingRow(provider)
+					c.temperatureRow(provider)
+					c.outputRow(provider)
 				})
 			})
 		})
@@ -209,16 +215,17 @@ func (a *App) composerModelPanel(panel ui.Element) {
 // configuredModelList is the active service's models: the vendor name is a
 // quiet label above the list, and the current model carries the selected
 // state. Other services are chosen in settings.
-func (a *App) configuredModelList() {
-	c := ui.Current()
-	provider := a.chatProvider()
+func (c *writerController) configuredModelList() {
+	a := c.app
+	ctx := ui.Current()
+	provider := c.chatProvider()
 	if provider == nil {
 		ui.Column().Style(
 			style.Width(style.Fill),
 			style.Padding(Space3, Space4),
 			style.Gap(Space2),
 			style.Radius(RadiusControl),
-			deskStyle(c, func(p palette) style.Attr {
+			deskStyle(ctx, func(p palette) style.Attr {
 				return style.Of(
 					style.Background(p.Field),
 					style.BorderWidth(1),
@@ -237,20 +244,20 @@ func (a *App) configuredModelList() {
 			)
 			ui.Row().Style(style.Padding(Space1, 0, 0, 0)).Children(func() {
 				primaryButtonHeight("打开设置", ControlHeight).OnClick(func() {
-					writeSignal(a, a.modelMenuOpen, false)
+					writeSignal(a, c.modelMenuOpen, false)
 					a.ShowSettings()
 				})
 			})
 		})
 		return
 	}
-	searchSig := &a.modelSearchSig
+	searchSig := &c.modelSearchSig
 	kit.SearchField(searchSig, "搜索模型").Style(style.Width(style.Fill), style.Height(32))
 	ui.Dynamic(func() {
-		a.writerControlsRev.Get()
+		c.writerControlsRev.Get()
 		text := searchSig.Get()
 		query := strings.ToLower(strings.TrimSpace(text))
-		matched := a.chatModelMatches(provider, query)
+		matched := c.chatModelMatches(provider, query)
 		if len(matched) == 0 {
 			ui.Text("没有匹配的模型").Style(
 				style.FontSize(TypeCaptionSize),
@@ -258,11 +265,11 @@ func (a *App) configuredModelList() {
 			)
 			return
 		}
-		a.modelMatchesList(provider, matched)
+		c.modelMatchesList(provider, matched)
 	})
 }
 
-func (a *App) modelMatchesList(provider *models.ProviderSetting, matched []string) {
+func (c *writerController) modelMatchesList(provider *models.ProviderSetting, matched []string) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
 		ui.Text(provider.DisplayTitle()).Style(
 			style.FontSize(TypeMicroSize),
@@ -271,14 +278,15 @@ func (a *App) modelMatchesList(provider *models.ProviderSetting, matched []strin
 		)
 		listHeight := min(float32(len(matched))*28, 276)
 		ui.List(matched, func(name string) string { return name }, func(name string, _ ui.ListRow) {
-			a.modelRow(provider, name)
+			c.modelRow(provider, name)
 		}).Scrollbars(false).Style(style.Height(listHeight))
-		a.modelListStatus(provider)
+		c.modelListStatus(provider)
 	})
 }
 
-func (a *App) modelListStatus(provider *models.ProviderSetting) {
-	if a.chatModelBusy[provider.ID] {
+func (c *writerController) modelListStatus(provider *models.ProviderSetting) {
+	a := c.app
+	if a.providerCtrl.chatModelBusy[provider.ID] {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(Space2), style.Gap(Space2)).Children(func() {
 			ui.Text("正在获取模型列表…").Style(
 				style.FontSize(TypeCaptionSize),
@@ -289,23 +297,24 @@ func (a *App) modelListStatus(provider *models.ProviderSetting) {
 		})
 		return
 	}
-	errText := a.chatModelErr[provider.ID]
+	errText := a.providerCtrl.chatModelErr[provider.ID]
 	if errText == "" {
 		return
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Padding(Space1, 0)).Children(func() {
 		errorCallout("模型列表获取失败", errText, "重试", func() {
-			delete(a.chatModelErr, provider.ID)
-			a.fetchProviderModels(provider, false)
+			delete(a.providerCtrl.chatModelErr, provider.ID)
+			a.providerCtrl.fetchProviderModels(provider, false)
 		})
 	})
 }
 
 // chatModelMatches merges the active model with the fetched options and caches
 // the filtered names, so opening the panel does not rebuild the list each frame.
-func (a *App) chatModelMatches(provider *models.ProviderSetting, query string) []string {
+func (c *writerController) chatModelMatches(provider *models.ProviderSetting, query string) []string {
+	a := c.app
 	current := provider.ResolvedModel()
-	options := a.chatModelOptions[provider.ID]
+	options := a.providerCtrl.chatModelOptions[provider.ID]
 	key := chatModelMatchKey{
 		providerID: provider.ID, query: query, current: current, optionsLen: len(options),
 	}
@@ -313,8 +322,8 @@ func (a *App) chatModelMatches(provider *models.ProviderSetting, query string) [
 		key.optionsFirst = options[0]
 		key.optionsLast = options[len(options)-1]
 	}
-	if a.chatModelMatchSet && a.chatModelMatchKey == key {
-		return a.chatModelMatched
+	if a.providerCtrl.chatModelMatchSet && a.providerCtrl.chatModelMatchKey == key {
+		return a.providerCtrl.chatModelMatched
 	}
 	matched := make([]string, 0, len(options)+1)
 	seen := make(map[string]bool, len(options)+1)
@@ -331,13 +340,14 @@ func (a *App) chatModelMatches(provider *models.ProviderSetting, query string) [
 	for _, name := range options {
 		add(name)
 	}
-	a.chatModelMatched = matched
-	a.chatModelMatchKey = key
-	a.chatModelMatchSet = true
+	a.providerCtrl.chatModelMatched = matched
+	a.providerCtrl.chatModelMatchKey = key
+	a.providerCtrl.chatModelMatchSet = true
 	return matched
 }
 
-func (a *App) modelRow(provider *models.ProviderSetting, name string) {
+func (c *writerController) modelRow(provider *models.ProviderSetting, name string) {
+	a := c.app
 	active := provider.ID == a.settings.ActiveProviderID && name == provider.ResolvedModel()
 	row := clickableBase().Label(name).Style(
 		style.Width(style.Fill),
@@ -367,8 +377,8 @@ func (a *App) modelRow(provider *models.ProviderSetting, name string) {
 		// Keep the panel open: the reasoning rows below belong to the model
 		// that was just picked, and closing would hide the change.
 		a.scheduleSettingsSave()
-		a.bumpComposerPill()
-		bumpRevSignal(a, &a.writerControlsRev)
+		c.bumpComposerPill()
+		bumpRevSignal(a, &c.writerControlsRev)
 	})
 }
 
@@ -376,11 +386,12 @@ func (a *App) modelRow(provider *models.ProviderSetting, name string) {
 // provider accepts, from off through max. The name at the right is the exact
 // effort being sent, so a level this model does not know is never shown as
 // selected.
-func (a *App) thinkingRow(provider *models.ProviderSetting) {
+func (c *writerController) thinkingRow(provider *models.ProviderSetting) {
+	a := c.app
 	if provider == nil {
 		return
 	}
-	c := ui.Current()
+	ctx := ui.Current()
 	levels := provider.SupportedThinkingLevels()
 	if len(levels) == 0 {
 		return
@@ -405,7 +416,7 @@ func (a *App) thinkingRow(provider *models.ProviderSetting) {
 				style.FontSize(TypeMicroSize),
 				style.FontWeight(style.Weight(weight)),
 				style.TextAlign(style.End),
-				deskStyle(c, func(p palette) style.Attr {
+				deskStyle(ctx, func(p palette) style.Attr {
 					color := p.InkMuted
 					if thinking {
 						color = p.Ink
@@ -439,7 +450,7 @@ func (a *App) thinkingRow(provider *models.ProviderSetting) {
 			chosen := levels[next]
 			provider.ThinkingLevel = &chosen
 			a.scheduleSettingsSave()
-			a.bumpComposerPill()
+			c.bumpComposerPill()
 		}).Style(style.Grow(1)).Label("思考")
 		ui.Text(func() string {
 			return levels[levelAt()].DisplayName()
@@ -452,7 +463,7 @@ func (a *App) thinkingRow(provider *models.ProviderSetting) {
 				return style.Weight(400)
 			}),
 			style.TextColor(func() style.Color {
-				p := deskPalette(c.Theme())
+				p := deskPalette(ctx.Theme())
 				if levelAt() != offIndex {
 					return p.Ink
 				}
@@ -464,7 +475,8 @@ func (a *App) thinkingRow(provider *models.ProviderSetting) {
 	})
 }
 
-func (a *App) temperatureRow(provider *models.ProviderSetting) {
+func (c *writerController) temperatureRow(provider *models.ProviderSetting) {
+	a := c.app
 	sig := ui.NewSignal(provider.Temperature)
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
 		ui.Text("温度").Style(
@@ -495,7 +507,8 @@ func (a *App) temperatureRow(provider *models.ProviderSetting) {
 // stop reads as a whole K (2K, 4K, 8K … 128K).
 var outputTokenStops = []int{2048, 4096, 8192, 16384, 32768, 65536, 131072}
 
-func (a *App) outputRow(provider *models.ProviderSetting) {
+func (c *writerController) outputRow(provider *models.ProviderSetting) {
+	a := c.app
 	index := slices.Index(outputTokenStops, provider.MaxTokens)
 	if index < 0 {
 		index = nearestOutputTokenStop(provider.MaxTokens)

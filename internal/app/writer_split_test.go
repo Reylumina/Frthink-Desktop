@@ -34,7 +34,7 @@ func TestWriterSplitDragsLive(t *testing.T) {
 
 	before := writerSplitter(t, tt)
 	beforeEditor := writerEditorBounds(t, tt)
-	beforeChat := a.writerLayout.chatPaneWidth.Peek()
+	beforeChat := a.writer.writerLayout.chatPaneWidth.Peek()
 	start := before.Bounds.Center()
 
 	tt.PressButton(start, 0, 1)
@@ -51,19 +51,19 @@ func TestWriterSplitDragsLive(t *testing.T) {
 	if got := writerEditorBounds(t, tt); math.Abs(float64(got.X-(beforeEditor.X-distance))) > 1 || math.Abs(float64(got.W-(beforeEditor.W+distance))) > 1 {
 		t.Fatalf("editor did not reflow during drag: %+v -> %+v", beforeEditor, got)
 	}
-	if got := a.writerLayout.previewWidth.Peek(); math.Abs(float64(got-520)) > 0.5 {
+	if got := a.writer.writerLayout.previewWidth.Peek(); math.Abs(float64(got-520)) > 0.5 {
 		t.Fatalf("desired preview width during drag = %.1f, want 520", got)
 	}
-	if got := a.writerLayout.previewPaneWidth.Peek(); math.Abs(float64(got-520)) > 0.5 {
+	if got := a.writer.writerLayout.previewPaneWidth.Peek(); math.Abs(float64(got-520)) > 0.5 {
 		t.Fatalf("laid-out preview width during drag = %.1f, want 520", got)
 	}
-	if got, want := a.writerLayout.chatPaneWidth.Peek(), beforeChat-distance; math.Abs(float64(got-want)) > 0.5 {
+	if got, want := a.writer.writerLayout.chatPaneWidth.Peek(), beforeChat-distance; math.Abs(float64(got-want)) > 0.5 {
 		t.Fatalf("chat pane width during drag = %.1f, want %.1f", got, want)
 	}
 
 	tt.ReleaseButton(ui.Point{X: start.X - distance, Y: start.Y}, 0)
 	tt.Frame()
-	if got := a.writerLayout.previewWidth.Peek(); math.Abs(float64(got-520)) > 0.5 {
+	if got := a.writer.writerLayout.previewWidth.Peek(); math.Abs(float64(got-520)) > 0.5 {
 		t.Fatalf("preview width after release = %.1f, want 520", got)
 	}
 	assertReactiveClean(t, tt)
@@ -113,7 +113,7 @@ func TestWriterSplitKeyboardBoundsAndReset(t *testing.T) {
 	}
 	tt.Frame()
 
-	width := func() float64 { return float64(a.writerLayout.previewPaneWidth.Peek()) }
+	width := func() float64 { return float64(a.writer.writerLayout.previewPaneWidth.Peek()) }
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
 	if got := width(); got != 470 {
@@ -171,22 +171,22 @@ func TestWriterSplitWindowResizeClampsWithoutLosingDesiredWidth(t *testing.T) {
 		tt.Key(0, ui.KeyLeft)
 		tt.Frame()
 	}
-	if got := a.writerLayout.previewWidth.Peek(); got != 720 {
+	if got := a.writer.writerLayout.previewWidth.Peek(); got != 720 {
 		t.Fatalf("desired preview width before resize = %.1f, want 720", got)
 	}
-	beforeChat := a.writerLayout.chatPaneWidth.Peek()
+	beforeChat := a.writer.writerLayout.chatPaneWidth.Peek()
 
 	tt.Resize(1200, 900)
 	tt.Frame()
 	room := float32(1200) - SidebarWidthWide - Space3 - Space1
 	wantPreview := min(writerSplitMaxWidth, room-1-writerSplitChatMinWidth)
-	if got := a.writerLayout.previewPaneWidth.Peek(); got != wantPreview {
+	if got := a.writer.writerLayout.previewPaneWidth.Peek(); got != wantPreview {
 		t.Fatalf("clamped preview width = %.1f, want %.1f", got, wantPreview)
 	}
-	if got := a.writerLayout.previewWidth.Peek(); got != 720 {
+	if got := a.writer.writerLayout.previewWidth.Peek(); got != 720 {
 		t.Fatalf("desired preview width was lost on narrow resize: %.1f", got)
 	}
-	if got := a.writerLayout.chatPaneWidth.Peek(); got != 520 {
+	if got := a.writer.writerLayout.chatPaneWidth.Peek(); got != 520 {
 		t.Fatalf("clamped chat width = %.1f, want 520", got)
 	}
 	if got := writerSplitter(t, tt).Now; got != 520 {
@@ -195,10 +195,10 @@ func TestWriterSplitWindowResizeClampsWithoutLosingDesiredWidth(t *testing.T) {
 
 	tt.Resize(1600, 900)
 	tt.Frame()
-	if got := a.writerLayout.previewPaneWidth.Peek(); got != 720 {
+	if got := a.writer.writerLayout.previewPaneWidth.Peek(); got != 720 {
 		t.Fatalf("preview width after widening = %.1f, want 720", got)
 	}
-	if got := a.writerLayout.chatPaneWidth.Peek(); got != beforeChat {
+	if got := a.writer.writerLayout.chatPaneWidth.Peek(); got != beforeChat {
 		t.Fatalf("chat width after widening = %.1f, want %.1f", got, beforeChat)
 	}
 	assertReactiveClean(t, tt)

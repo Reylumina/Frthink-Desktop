@@ -156,7 +156,7 @@ func (s *Session) lastRequestBudget() (used, budget int) {
 // liveGenerationStats returns the numbers to show and whether they describe a
 // running turn. A live turn has no provider split yet, so its cache rate is
 // unknown; the TPS is measured over the stream so far.
-func (a *App) liveGenerationStats(s *Session) (generationStats, bool, bool) {
+func (c *writerController) liveGenerationStats(s *Session) (generationStats, bool, bool) {
 	if s.Streaming {
 		stats := s.generation
 		if stats.Started.IsZero() {
@@ -180,38 +180,39 @@ func (a *App) liveGenerationStats(s *Session) (generationStats, bool, bool) {
 // composerStatus is the capsule beside the send button. It reports the live
 // turn while one runs and the previous turn after it ends. With no numbers to
 // show it renders nothing, as the harness status lines do: quiet when healthy.
-func (a *App) composerStatus(s *Session, narrow bool) {
+func (c *writerController) composerStatus(s *Session, narrow bool) {
 	if s.Streaming {
 		ui.Dynamic(func() {
 			s.streamSignal().Get()
-			a.composerStatusBody(s, narrow)
+			c.composerStatusBody(s, narrow)
 		})
 		return
 	}
-	a.composerStatusBody(s, narrow)
+	c.composerStatusBody(s, narrow)
 }
 
-func (a *App) composerStatusBody(s *Session, narrow bool) {
-	stats, hasStats, live := a.liveGenerationStats(s)
+func (c *writerController) composerStatusBody(s *Session, narrow bool) {
+	a := c.app
+	stats, hasStats, live := c.liveGenerationStats(s)
 	if !hasStats {
 		return
 	}
 	if narrow && live {
 		stats.CacheReadTokens = 0
 	}
-	snap := stats.snapshot(live, a.agentMode)
+	snap := stats.snapshot(live, a.settingsCtrl.agentMode)
 	label := writerview.CapsuleLabel(snap)
 	anchor := writerview.Chip(label, live).Key("composer-stats-chip").Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
 	anchor.OnClick(func() {
-		next := !a.chatStatsOpen.Peek()
-		a.closeWriterPopovers()
-		writeSignal(a, a.chatStatsOpen, next)
+		next := !c.chatStatsOpen.Peek()
+		c.closeWriterPopovers()
+		writeSignal(a, c.chatStatsOpen, next)
 	})
-	kit.PopoverBase(anchor, a.chatStatsOpen, func(panel ui.Element) {
+	kit.PopoverBase(anchor, c.chatStatsOpen, func(panel ui.Element) {
 		writerview.StatsPanel(panel, writerview.StatsPanelProps{
 			Stats: snap,
 			OnClose: func() {
-				writeSignal(a, a.chatStatsOpen, false)
+				writeSignal(a, c.chatStatsOpen, false)
 			},
 		})
 	})

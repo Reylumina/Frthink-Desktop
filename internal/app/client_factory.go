@@ -11,7 +11,7 @@ func (a *App) providerUsable(provider *models.ProviderSetting) bool {
 	if provider == nil || !provider.Enabled {
 		return false
 	}
-	if strings.TrimSpace(a.providerAPIKey(provider)) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
+	if strings.TrimSpace(a.providerCtrl.providerAPIKey(provider)) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		return false
 	}
 	return true
@@ -30,6 +30,6 @@ func (a *App) readyProvider(provider *models.ProviderSetting) (*models.ProviderS
 		a.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return nil, "", false
 	}
-	key := a.providerAPIKey(provider)
+	key := a.providerCtrl.providerAPIKey(provider)
 	return provider, key, true
 }

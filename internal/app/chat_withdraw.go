@@ -10,7 +10,8 @@ import (
 // rollbackTo cuts the conversation back to the instruction that produced a reply: the
 // instruction goes back into the composer and everything from it on is removed. The
 // writer offers this as 回退到此 and answers with 「已回退指令，指令已放回输入框」.
-func (a *App) rollbackTo(s *Session, messageID string) {
+func (c *writerController) rollbackTo(s *Session, messageID string) {
+	a := c.app
 	if s == nil || s.Streaming {
 		return
 	}
@@ -34,7 +35,7 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 	if len(removed) == 0 {
 		return
 	}
-	a.withdrawn = &withdrawnTurns{
+	c.withdrawn = &withdrawnTurns{
 		projectID: s.Project.ID,
 		index:     at,
 		messages:  removed,
@@ -46,7 +47,7 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 		s.Payload.ComposerDraft = draft
 	}
 	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &c.writerChatRev)
 	if restored {
 		a.Toast("已回退指令，指令已放回输入框")
 		return
@@ -56,9 +57,9 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 
 // withdrawUndoRow offers the withdrawn dialog back above the composer as a desktop
 // undo prompt after 撤回. It draws nothing when there is nothing to restore.
-func (a *App) withdrawUndoRow(s *Session) {
-	c := ui.Current()
-	pending := a.withdrawn
+func (c *writerController) withdrawUndoRow(s *Session) {
+	ctx := ui.Current()
+	pending := c.withdrawn
 	if pending == nil || pending.projectID != s.Project.ID {
 		return
 	}
@@ -67,16 +68,16 @@ func (a *App) withdrawUndoRow(s *Session) {
 		style.Padding(Space2, Space3),
 		style.Gap(Space2),
 		style.Align(style.Center),
-		style.Background(deskColor(c, func(p palette) style.Color { return p.Field })),
+		style.Background(deskColor(ctx, func(p palette) style.Color { return p.Field })),
 	).Children(func() {
 		ui.Text("已撤回一段对话").Style(
 			style.FontSize(TypeCaptionSize),
 			style.LineHeight(TypeCaptionLine),
 			style.Grow(1),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		)
 		textAction("撤销").OnClick(func() {
-			a.undoWithdraw(s)
+			c.undoWithdraw(s)
 		})
 	})
 }
@@ -95,7 +96,8 @@ type withdrawnTurns struct {
 
 // withdrawMessage removes a turn and every turn after it, refills the composer with
 // the instruction that was withdrawn, and remembers what it removed.
-func (a *App) withdrawMessage(s *Session, messageID string) {
+func (c *writerController) withdrawMessage(s *Session, messageID string) {
+	a := c.app
 	if s == nil || s.Streaming {
 		return
 	}
@@ -111,7 +113,7 @@ func (a *App) withdrawMessage(s *Session, messageID string) {
 	}
 	s.setDraft(text)
 	s.Payload.ComposerDraft = text
-	a.withdrawn = &withdrawnTurns{
+	c.withdrawn = &withdrawnTurns{
 		projectID: s.Project.ID,
 		index:     at,
 		messages:  removed,
@@ -119,14 +121,15 @@ func (a *App) withdrawMessage(s *Session, messageID string) {
 		text:      text,
 	}
 	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &c.writerChatRev)
 	a.Toast("已撤回指令")
 }
 
 // undoWithdraw puts the withdrawn stretch back, and restores the draft the composer
 // held before, unless the author has already typed over the withdrawn text.
-func (a *App) undoWithdraw(s *Session) {
-	pending := a.withdrawn
+func (c *writerController) undoWithdraw(s *Session) {
+	a := c.app
+	pending := c.withdrawn
 	if s == nil || pending == nil || pending.projectID != s.Project.ID {
 		return
 	}
@@ -135,8 +138,8 @@ func (a *App) undoWithdraw(s *Session) {
 		s.setDraft(pending.draft)
 		s.Payload.ComposerDraft = pending.draft
 	}
-	a.withdrawn = nil
+	c.withdrawn = nil
 	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &c.writerChatRev)
 	a.Toast("已恢复对话")
 }

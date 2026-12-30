@@ -29,7 +29,7 @@ func TestTheComposerDraftSurvivesClosingTheBook(t *testing.T) {
 		t.Fatalf("the payload holds %q", payload.ComposerDraft)
 	}
 
-	a.OpenProject(project)
+	a.shelf.OpenProject(project)
 	if a.session == nil {
 		t.Fatalf("the book did not open: %q", a.lastError)
 	}
@@ -73,7 +73,7 @@ func TestWithdrawingAUserMessageRefillsTheComposer(t *testing.T) {
 	s.setDraft("我本来写了一半的话")
 	s.Sync(a)
 
-	a.withdrawMessage(s, s.Payload.Messages[0].ID)
+	a.writer.withdrawMessage(s, s.Payload.Messages[0].ID)
 	if len(s.Payload.Messages) != 0 {
 		t.Fatalf("the withdrawal left %d messages", len(s.Payload.Messages))
 	}
@@ -81,7 +81,7 @@ func TestWithdrawingAUserMessageRefillsTheComposer(t *testing.T) {
 		t.Fatalf("the composer holds %q", got)
 	}
 
-	a.undoWithdraw(s)
+	a.writer.undoWithdraw(s)
 	if len(s.Payload.Messages) != 4 {
 		t.Fatalf("the undo left %d messages", len(s.Payload.Messages))
 	}
@@ -105,11 +105,11 @@ func TestWithdrawingKeepsTheEarlierTurns(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, "第二句"),
 		models.NewChatMessage(models.RoleAssistant, "第二段的回复"),
 	}
-	a.withdrawMessage(s, s.Payload.Messages[2].ID)
+	a.writer.withdrawMessage(s, s.Payload.Messages[2].ID)
 	if len(s.Payload.Messages) != 2 {
 		t.Fatalf("the withdrawal left %d messages", len(s.Payload.Messages))
 	}
-	a.undoWithdraw(s)
+	a.writer.undoWithdraw(s)
 	if len(s.Payload.Messages) != 4 || s.Payload.Messages[2].Content() != "第二句" {
 		t.Fatalf("the undo produced %+v", s.Payload.Messages)
 	}

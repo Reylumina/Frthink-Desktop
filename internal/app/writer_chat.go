@@ -19,7 +19,8 @@ import (
 // chatTranscript is the conversation, which is the page itself. One centered
 // column keeps the prose at a readable measure; the list follows the end while
 // a turn streams.
-func (a *App) chatTranscript(s *Session) {
+func (c *writerController) chatTranscript(s *Session) {
+	a := c.app
 	ui.Box().Style(
 		style.Grow(1),
 		style.Shrink(1),
@@ -32,34 +33,35 @@ func (a *App) chatTranscript(s *Session) {
 			style.Justify(style.Center),
 		).Children(func() {
 			ui.Column().Style(
-				style.Width(func() float32 { return a.chatMeasureFor() }),
+				style.Width(func() float32 { return c.chatMeasureFor() }),
 				style.Height(style.Fill),
 				style.MinHeight(0),
 			).Children(func() {
 				ui.Dynamic(func() {
-					a.writerChatRev.Get()
+					c.writerChatRev.Get()
 					if len(s.Payload.Messages) == 0 {
-						a.chatEmptyState(s)
+						c.chatEmptyState(s)
 					} else {
-						a.chatMessageList(s)
+						c.chatMessageList(s)
 					}
 					if s.StreamError != "" {
-						a.chatStreamErrorBanner(s)
+						c.chatStreamErrorBanner(s)
 					}
-					a.withdrawUndoRow(s)
+					c.withdrawUndoRow(s)
 				})
-				a.agentTaskStrip(s)
+				a.settingsCtrl.agentTaskStrip(s)
 			})
 		})
 		ui.Dynamic(func() {
-			a.writerChatRev.Get()
-			a.writerRailRev.Get()
-			a.chatRail(s)
+			c.writerChatRev.Get()
+			c.writerRailRev.Get()
+			c.chatRail(s)
 		})
 	})
 }
 
-func (a *App) chatEmptyState(s *Session) {
+func (c *writerController) chatEmptyState(s *Session) {
+	a := c.app
 	ui.Column().Style(
 		style.Grow(1),
 		style.Padding(Space6, Space3),
@@ -89,20 +91,21 @@ func (a *App) chatEmptyState(s *Session) {
 				style.Padding(Space1, 0, 0, 0),
 			).Children(func() {
 				ui.For([]string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"}, func(prompt string) string { return prompt }, func(prompt string) {
-					a.starterPromptChip(s, prompt)
+					c.starterPromptChip(s, prompt)
 				})
 			})
 		})
 	})
 }
 
-func (a *App) starterPromptChip(s *Session, prompt string) {
-	c := ui.Current()
+func (c *writerController) starterPromptChip(s *Session, prompt string) {
+	a := c.app
+	ctx := ui.Current()
 	chip := clickableBase().Label(prompt).Style(
 		style.Padding(Space1, Space3),
 		style.Radius(RadiusPill),
 		motionPress,
-		deskStyle(c, func(p palette) style.Attr {
+		deskStyle(ctx, func(p palette) style.Attr {
 			return style.Of(
 				style.Background(p.Sheet),
 				style.BorderWidth(1),
@@ -125,7 +128,7 @@ func (a *App) starterPromptChip(s *Session, prompt string) {
 	})
 }
 
-func (a *App) chatMessageList(s *Session) {
+func (c *writerController) chatMessageList(s *Session) {
 	indexes := make([]int, len(s.Payload.Messages))
 	for i := range indexes {
 		indexes[i] = i
@@ -142,7 +145,7 @@ func (a *App) chatMessageList(s *Session) {
 		if i < 0 || i >= len(s.Payload.Messages) {
 			return
 		}
-		a.messageRow(s, i)
+		c.messageRow(s, i)
 	})
 	list.RowLabel(func(i int) string {
 		if i < 0 || i >= len(s.Payload.Messages) {
@@ -161,7 +164,8 @@ func (a *App) chatMessageList(s *Session) {
 	kit.ApplyTopScrollFade(list.Element, 0.03)
 }
 
-func (a *App) chatStreamErrorBanner(s *Session) {
+func (c *writerController) chatStreamErrorBanner(s *Session) {
+	a := c.app
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Padding(Space2, Space5),
@@ -174,7 +178,7 @@ func (a *App) chatStreamErrorBanner(s *Session) {
 		)
 		textAction("关闭").OnClick(func() {
 			s.StreamError = ""
-			bumpRevSignal(a, &a.writerChatRev)
+			bumpRevSignal(a, &c.writerChatRev)
 		})
 	})
 }
@@ -183,13 +187,13 @@ func (a *App) chatStreamErrorBanner(s *Session) {
 // thinking pill, the tools, the run status and the send control, which is the
 // shape ChatGPT, Codex and the other harnesses converged on: deterministic
 // choices stay in the composer, rare ones move into its menus.
-func (a *App) chatComposer(s *Session, narrow bool) {
+func (c *writerController) chatComposer(s *Session, narrow bool) {
 	ui.DynamicOn(func() bool {
-		a.writerChatRev.Get()
-		return a.chatSelection
+		c.writerChatRev.Get()
+		return c.chatSelection
 	}, func(selecting bool) {
 		if selecting {
-			a.chatSelectionBar(s)
+			c.chatSelectionBar(s)
 			return
 		}
 		ui.Row().Style(
@@ -198,27 +202,28 @@ func (a *App) chatComposer(s *Session, narrow bool) {
 			style.Justify(style.Center),
 			style.Padding(Space2, 0, Space5, 0),
 		).Children(func() {
-			a.composerWell(s, narrow)
+			c.composerWell(s, narrow)
 		})
 	})
 }
 
 // composerWell renders the input surface: shortcut strip, ingest row, text
 // area and its action bar inside one raised capsule.
-func (a *App) composerWell(s *Session, narrow bool) {
-	c := ui.Current()
+func (c *writerController) composerWell(s *Session, narrow bool) {
+	a := c.app
+	ctx := ui.Current()
 	// Expand the composer shell by its horizontal padding (Space5 on each side)
 	// and center it without a one-sided gutter so the input text aligns flush
 	// with the transcript prose above.
 	well := ui.Column().Style(
 		style.Width(func() float32 {
-			return min(a.chatMeasureFor()+Space5*2, a.writerPaperWidth()-Space4*2)
+			return min(c.chatMeasureFor()+Space5*2, c.writerPaperWidth()-Space4*2)
 		}),
 		style.Radius(RadiusWindow),
 		motionSurface,
-		deskCardStyle(c),
-		deskStyle(c, func(p palette) style.Attr {
-			a.writerChatRev.Get()
+		deskCardStyle(ctx),
+		deskStyle(ctx, func(p palette) style.Attr {
+			c.writerChatRev.Get()
 			return style.When(s.Streaming, style.BorderColor(p.Focus))
 		}),
 	)
@@ -228,16 +233,17 @@ func (a *App) composerWell(s *Session, narrow bool) {
 			style.Padding(Space3, Space5, Space3, Space5),
 			style.Gap(Space2),
 		).Children(func() {
-			a.composerShortcutStrip(s)
+			c.composerShortcutStrip(s)
 			a.world.characterIngestRow()
-			a.composerInput(s, narrow)
+			c.composerInput(s, narrow)
 			divider()
-			a.composerActions(s, narrow)
+			c.composerActions(s, narrow)
 		})
 	})
 }
 
-func (a *App) composerInput(s *Session, narrow bool) {
+func (c *writerController) composerInput(s *Session, narrow bool) {
+	a := c.app
 	height := float32(48)
 	if narrow {
 		height = 44
@@ -270,17 +276,18 @@ func (a *App) composerInput(s *Session, narrow bool) {
 	})
 }
 
-func (a *App) composerActions(s *Session, narrow bool) {
+func (c *writerController) composerActions(s *Session, narrow bool) {
+	a := c.app
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-		a.composerModelPill()
+		c.composerModelPill()
 		ui.Spacer().Style(style.Grow(1))
 		ui.Dynamic(func() {
-			a.writerChatRev.Get()
-			a.composerStatus(s, narrow)
+			c.writerChatRev.Get()
+			c.composerStatus(s, narrow)
 			if s.Streaming {
 				quietButton("停止").Tooltip("停止当前生成").OnClick(func() {
 					s.Stop(a)
-					bumpRevSignal(a, &a.writerChatRev)
+					bumpRevSignal(a, &c.writerChatRev)
 				})
 				return
 			}
@@ -291,8 +298,9 @@ func (a *App) composerActions(s *Session, narrow bool) {
 	})
 }
 
-func (a *App) composerShortcutStrip(s *Session) {
-	c := ui.Current()
+func (c *writerController) composerShortcutStrip(s *Session) {
+	a := c.app
+	ctx := ui.Current()
 	hasEnabled := a.chatShortcuts.Select(func(list *[]models.ChatShortcut) bool {
 		return slices.ContainsFunc(*list, func(sc models.ChatShortcut) bool {
 			return sc.Enabled && strings.TrimSpace(sc.Text) != ""
@@ -314,7 +322,7 @@ func (a *App) composerShortcutStrip(s *Session) {
 					style.Padding(2, Space2),
 					style.Radius(RadiusPill),
 					motionPress,
-					deskStyle(c, func(p palette) style.Attr {
+					deskStyle(ctx, func(p palette) style.Attr {
 						return style.Of(
 							style.Background(p.Sheet),
 							style.BorderWidth(1),
@@ -347,62 +355,63 @@ func (a *App) composerShortcutStrip(s *Session) {
 	})
 }
 
-func (a *App) messageRow(s *Session, i int) ui.Element {
+func (c *writerController) messageRow(s *Session, i int) ui.Element {
 	message := &s.Payload.Messages[i]
-	if a.chatSelection {
+	if c.chatSelection {
 		// Selection mode puts a check box at the row's leading edge and keeps the
 		// turn itself unchanged, so nothing reflows when the mode opens.
 		row := ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Start))
 		row.Children(func() {
-			a.chatSelectionBox(message.ID)
+			c.chatSelectionBox(message.ID)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				a.messageBody(s, message)
+				c.messageBody(s, message)
 			})
 		})
 		return row
 	}
-	return a.messageBody(s, message)
+	return c.messageBody(s, message)
 }
 
 // messageBody draws the turn itself: the shared half of both display modes.
 // It returns the row's root so the anchor rail can align that exact element.
-func (a *App) messageBody(s *Session, message *models.ChatMessage) ui.Element {
+func (c *writerController) messageBody(s *Session, message *models.ChatMessage) ui.Element {
 	if message.Role == models.RoleUser {
-		return a.userMessageRow(s, message)
+		return c.userMessageRow(s, message)
 	}
-	return a.replyMessageRow(s, message)
+	return c.replyMessageRow(s, message)
 }
 
 // chatBubbleWidth caps the author's bubble. Replies take the full measure;
 // the instruction stays narrower and to the right, which is the direction cue
 // a chat reader uses to find their own turn.
-func (a *App) chatBubbleWidth() float32 {
-	return min(max(a.chatMeasureFor()-Space4*2, 240), chatBubbleMax)
+func (c *writerController) chatBubbleWidth() float32 {
+	return min(max(c.chatMeasureFor()-Space4*2, 240), chatBubbleMax)
 }
 
-func (a *App) userMessageRow(s *Session, message *models.ChatMessage) ui.Element {
+func (c *writerController) userMessageRow(s *Session, message *models.ChatMessage) ui.Element {
 	row := ui.Column().Style(style.Padding(Space5, 0, Space1, 0), style.Gap(Space1))
 	hovered := ui.NewSignal(false)
 	row.OnHover(func(in bool) { hovered.Set(in) })
 	row.Children(func() {
-		a.userMessageBubble(message)
-		a.userMessageFooter(s, message, row, hovered)
+		c.userMessageBubble(message)
+		c.userMessageFooter(s, message, row, hovered)
 	})
 	return row
 }
 
 // userMessageBubble draws the author's turn as a neutral stone slab: Paper
 // mixed slightly toward Ink with no border, legible without accent tint cast.
-func (a *App) userMessageBubble(message *models.ChatMessage) {
-	c := ui.Current()
+func (c *writerController) userMessageBubble(message *models.ChatMessage) {
+	a := c.app
+	ctx := ui.Current()
 	typography := a.bodyTypography()
 	bodySize := float32(typography.FontSize)
 	bodyLine := float32(typography.LineHeight)
 	gap := float32(typography.ParagraphGap)
 	ui.Column().Style(
-		style.MaxWidth(func() float32 { return a.chatBubbleWidth() }),
+		style.MaxWidth(func() float32 { return c.chatBubbleWidth() }),
 		style.AlignSelf(style.End),
-		style.Background(deskColor(c, func(p palette) style.Color {
+		style.Background(deskColor(ctx, func(p palette) style.Color {
 			return p.Paper.Mix(p.Ink, 0.065)
 		})),
 		style.Radius(RadiusSheet),
@@ -423,7 +432,8 @@ func (a *App) userMessageBubble(message *models.ChatMessage) {
 
 // userMessageFooter reserves the diagnostics line at rest so hover never
 // reflows the conversation. Its actions appear on hover or keyboard focus.
-func (a *App) userMessageFooter(s *Session, message *models.ChatMessage, row ui.Element, hovered *ui.Signal[bool]) {
+func (c *writerController) userMessageFooter(s *Session, message *models.ChatMessage, row ui.Element, hovered *ui.Signal[bool]) {
+	a := c.app
 	footer := ui.Row().Style(
 		style.Height(24),
 		style.Align(style.Center),
@@ -431,24 +441,24 @@ func (a *App) userMessageFooter(s *Session, message *models.ChatMessage, row ui.
 		style.AlignSelf(style.End),
 	)
 	footer.Children(func() {
-		a.messageTokenLine(s, message)
-		if s.Streaming || a.chatSelection {
+		c.messageTokenLine(s, message)
+		if s.Streaming || c.chatSelection {
 			return
 		}
 		ui.Show(func() bool {
 			return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == userMenuKey(message.ID)
 		}, func() {
-			a.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
+			c.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
 		})
 		// Keep the compact overflow trigger mounted so keyboard Tab navigation
 		// can reach user message actions without cluttering the resting layout.
-		a.userActionsMenu(s, message)
+		c.userActionsMenu(s, message)
 	})
 }
 
 // messageIconButton is one icon in a turn's footer: a quiet 24 pt target that
 // only takes the row's ink when the pointer reaches it.
-func (a *App) messageIconButton(ic *ui.SVG, label string, onClick func()) {
+func (c *writerController) messageIconButton(ic *ui.SVG, label string, onClick func()) {
 	button := kit.GhostIconButton(ic, label, 24, RadiusTight, 14)
 	button.OnClick(func() {
 		onClick()
@@ -459,14 +469,15 @@ func userMenuKey(messageID string) string { return "msg:" + messageID }
 
 // userActionsMenu is the message menu under a user turn: the ⋯ that carries the
 // actions an author reaches for occasionally, drawn like the icons beside it.
-func (a *App) userActionsMenu(s *Session, message *models.ChatMessage) {
+func (c *writerController) userActionsMenu(s *Session, message *models.ChatMessage) {
+	a := c.app
 	a.moreMenuButton(userMenuKey(message.ID), "消息操作", func(m *popMenu) {
 		m.Item("撤回", func() {
-			a.withdrawMessage(s, message.ID)
+			c.withdrawMessage(s, message.ID)
 		})
 		m.Separator()
 		m.Item("多选消息", func() {
-			a.beginChatSelection(s, message.ID)
+			c.beginChatSelection(s, message.ID)
 		})
 		m.DangerItem("删除消息", func() {
 			s.DeleteMessage(a, message.ID)

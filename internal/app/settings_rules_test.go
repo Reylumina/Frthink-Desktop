@@ -81,7 +81,7 @@ func TestRulesSummarySavesForAClosedBook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.RefreshProjects()
+	a.shelf.RefreshProjects()
 	if !a.rules.saveText(other.ID, "只写短句，不用长段。") {
 		t.Fatal("a closed book rejected the summary")
 	}

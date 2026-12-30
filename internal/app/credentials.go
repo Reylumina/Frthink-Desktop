@@ -8,7 +8,8 @@ import (
 	"frthink/internal/core/models"
 )
 
-func (a *App) credentialByID(id string) *models.APICredentialProfile {
+func (c *providersController) credentialByID(id string) *models.APICredentialProfile {
+	a := c.app
 	index := slices.IndexFunc(a.settings.Credentials, func(profile models.APICredentialProfile) bool {
 		return profile.ID == id
 	})
@@ -21,7 +22,8 @@ func (a *App) credentialByID(id string) *models.APICredentialProfile {
 // credentialsFor lists one provider's own profiles in creation order. A
 // profile only ever serves the provider that owns it: switching to another
 // provider's key would send the wrong secret to this provider's endpoint.
-func (a *App) credentialsFor(providerID string) []*models.APICredentialProfile {
+func (c *providersController) credentialsFor(providerID string) []*models.APICredentialProfile {
+	a := c.app
 	var own []*models.APICredentialProfile
 	for i := range a.settings.Credentials {
 		if a.settings.Credentials[i].ProviderID == providerID {
@@ -34,15 +36,16 @@ func (a *App) credentialsFor(providerID string) []*models.APICredentialProfile {
 // ensureCredentialProfiles gives every provider a credential record and copies
 // a legacy provider key into it. It runs after settings load and after an
 // import, so a provider never points at a credential that is not in the list.
-func (a *App) ensureCredentialProfiles() {
-	if a.reconcileCredentials() {
-		_ = a.saveNow()
+func (c *providersController) ensureCredentialProfiles() {
+	if c.reconcileCredentials() {
+		_ = c.app.saveNow()
 	}
 }
 
 // reconcileCredentials applies the same repair without writing
 // settings, so an import can batch it with its single settings save.
-func (a *App) reconcileCredentials() bool {
+func (c *providersController) reconcileCredentials() bool {
+	a := c.app
 	changed := false
 	seen := make(map[string]bool, len(a.settings.Credentials))
 	cleaned := a.settings.Credentials[:0]
@@ -63,14 +66,14 @@ func (a *App) reconcileCredentials() bool {
 	// profiles nobody points at stay unowned and never appear in a picker.
 	for i := range a.settings.Providers {
 		p := &a.settings.Providers[i]
-		if profile := a.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == "" {
+		if profile := c.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == "" {
 			profile.ProviderID = p.ID
 			changed = true
 		}
 	}
 	for i := range a.settings.Providers {
 		p := &a.settings.Providers[i]
-		if profile := a.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == p.ID {
+		if profile := c.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == p.ID {
 			continue
 		}
 		previous := p.CredentialID
@@ -81,12 +84,12 @@ func (a *App) reconcileCredentials() bool {
 		if previous != "" {
 			legacyAccount = credentialAccount(previous)
 		}
-		if key := a.APIKey(legacyAccount); key != "" {
-			_ = a.SetAPIKey(credentialAccount(profile.ID), key)
+		if key := c.APIKey(legacyAccount); key != "" {
+			_ = c.SetAPIKey(credentialAccount(profile.ID), key)
 		}
 		changed = true
 	}
-	if a.dedupeCredentialNames() {
+	if c.dedupeCredentialNames() {
 		changed = true
 	}
 	return changed
@@ -96,7 +99,8 @@ func (a *App) reconcileCredentials() bool {
 // with, keeping the one it points at. A picker that lists three rows all named
 // 默认 cannot say which key each holds, and older builds created one more
 // default each time they failed to find the provider's profile.
-func (a *App) dedupeCredentialNames() bool {
+func (c *providersController) dedupeCredentialNames() bool {
+	a := c.app
 	owner := make(map[string]string, len(a.settings.Providers))
 	for _, p := range a.settings.Providers {
 		if p.CredentialID != "" {
@@ -121,7 +125,7 @@ func (a *App) dedupeCredentialNames() bool {
 	for _, profile := range a.settings.Credentials {
 		key := profile.ProviderID + "\x00" + profile.Name
 		if keeper[key] != profile.ID {
-			_ = a.SetAPIKey(credentialAccount(profile.ID), "")
+			_ = c.SetAPIKey(credentialAccount(profile.ID), "")
 			changed = true
 			continue
 		}
@@ -134,9 +138,10 @@ func (a *App) dedupeCredentialNames() bool {
 // newCredential creates and selects a credential for one provider. The key
 // field then edits that credential's secret. Its name skips the ones already
 // in use, so deleting a middle profile and adding one does not collide.
-func (a *App) newCredential(provider *models.ProviderSetting) {
+func (c *providersController) newCredential(provider *models.ProviderSetting) {
+	a := c.app
 	used := make(map[string]bool, len(a.settings.Credentials))
-	for _, p := range a.credentialsFor(provider.ID) {
+	for _, p := range c.credentialsFor(provider.ID) {
 		used[p.Name] = true
 	}
 	n := 1
@@ -150,33 +155,34 @@ func (a *App) newCredential(provider *models.ProviderSetting) {
 	}
 	a.settings.Credentials = append(a.settings.Credentials, profile)
 	provider.CredentialID = profile.ID
-	a.apiKeyDraft = ""
+	c.apiKeyDraft = ""
 	a.scheduleSettingsSave()
-	a.bumpProviderRev()
+	c.bumpProviderRev()
 }
 
 // deleteCredential removes the provider's own credential and its stored
 // secret. The provider immediately gets a fresh empty profile, so it never
 // points at a missing record.
-func (a *App) deleteCredential(provider *models.ProviderSetting) {
+func (c *providersController) deleteCredential(provider *models.ProviderSetting) {
 	id := provider.CredentialID
 	if id == "" {
 		return
 	}
 	provider.CredentialID = ""
-	a.pruneCredential(id)
-	a.ensureCredentialProfiles()
-	a.apiKeyDraft = a.providerAPIKey(provider)
-	a.scheduleSettingsSave()
-	a.bumpProviderRev()
+	c.pruneCredential(id)
+	c.ensureCredentialProfiles()
+	c.apiKeyDraft = c.providerAPIKey(provider)
+	c.app.scheduleSettingsSave()
+	c.bumpProviderRev()
 }
 
 // pruneCredential drops a credential no provider references any more, along
 // with its secret.
-func (a *App) pruneCredential(id string) {
+func (c *providersController) pruneCredential(id string) {
 	if id == "" {
 		return
 	}
+	a := c.app
 	if slices.ContainsFunc(a.settings.Providers, func(provider models.ProviderSetting) bool {
 		return provider.CredentialID == id
 	}) {
@@ -185,5 +191,5 @@ func (a *App) pruneCredential(id string) {
 	a.settings.Credentials = slices.DeleteFunc(a.settings.Credentials, func(profile models.APICredentialProfile) bool {
 		return profile.ID == id
 	})
-	_ = a.SetAPIKey(credentialAccount(id), "")
+	_ = c.SetAPIKey(credentialAccount(id), "")
 }

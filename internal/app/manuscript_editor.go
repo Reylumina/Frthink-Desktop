@@ -58,8 +58,8 @@ func bodyEditorLookFor(typography readerview.Typography, theme *ui.Theme) bodyEd
 // the manuscript and the translation source share one stable theme pointer.
 func (a *App) bodyEditorTheme(t *ui.Theme) *richtext.Theme {
 	key := richtextThemeKey{dark: t.Dark, name: a.settings.ThemeName}
-	if a.cachedRichtextTheme != nil && a.cachedRichtextThemeKey == key {
-		return a.cachedRichtextTheme
+	if a.themes.cachedRichtextTheme != nil && a.themes.cachedRichtextThemeKey == key {
+		return a.themes.cachedRichtextTheme
 	}
 	p := deskPalette(t)
 	th := richtext.DefaultTheme()
@@ -76,8 +76,8 @@ func (a *App) bodyEditorTheme(t *ui.Theme) *richtext.Theme {
 	th.Marker = p.InkMuted
 	th.TableBorder = p.Rule
 	th.TableHeaderBackground = p.Field
-	a.cachedRichtextThemeKey = key
-	a.cachedRichtextTheme = th
+	a.themes.cachedRichtextThemeKey = key
+	a.themes.cachedRichtextTheme = th
 	return th
 }
 
@@ -121,7 +121,7 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 	})
 	lineHeight := look.size * look.lineHeight
 	ui.Show(func() bool {
-		a.writerControlsRev.Get()
+		a.writer.writerControlsRev.Get()
 		return s.Payload.ContinuationAnchor != nil
 	}, func() {
 		overlay := ui.Box().Style(

@@ -97,7 +97,7 @@ func encodedCover(t *testing.T, width, height int) string {
 func TestCoverImageDecodesAtDisplayScaleAndReusesCache(t *testing.T) {
 	a := newTestApp(t)
 	raw := encodedCover(t, 1200, 800)
-	source := a.coverImage(raw)
+	source := a.shelf.coverImage(raw)
 	if source == nil {
 		t.Fatal("large cover did not decode")
 	}
@@ -105,61 +105,61 @@ func TestCoverImageDecodesAtDisplayScaleAndReusesCache(t *testing.T) {
 	if width > maxCoverDisplaySide || height > maxCoverDisplaySide || width <= 0 || height <= 0 {
 		t.Fatalf("cover decoded at %.0fx%.0f, want side <= %d", width, height, maxCoverDisplaySide)
 	}
-	if again := a.coverImage(raw); again != source {
+	if again := a.shelf.coverImage(raw); again != source {
 		t.Fatal("cover cache missed on the same payload")
 	}
-	if len(a.coverCache) != 1 {
-		t.Fatalf("cache has %d entries after one cover", len(a.coverCache))
+	if len(a.shelf.coverCache) != 1 {
+		t.Fatalf("cache has %d entries after one cover", len(a.shelf.coverCache))
 	}
 }
 
 func TestCoverCacheRespectsByteAndEntryBudgets(t *testing.T) {
 	a := newTestApp(t)
 	for _, key := range []string{"old-1", "old-2"} {
-		a.coverCache[key] = coverCacheEntry{bytes: maxCoverCacheBytes / 2}
-		a.coverOrder = append(a.coverOrder, key)
-		a.coverBytes += maxCoverCacheBytes / 2
+		a.shelf.coverCache[key] = coverCacheEntry{bytes: maxCoverCacheBytes / 2}
+		a.shelf.coverOrder = append(a.shelf.coverOrder, key)
+		a.shelf.coverBytes += maxCoverCacheBytes / 2
 	}
 	raw := encodedCover(t, 8, 8)
-	if a.coverImage(raw) == nil {
+	if a.shelf.coverImage(raw) == nil {
 		t.Fatal("cover did not decode")
 	}
-	if a.coverBytes > maxCoverCacheBytes {
-		t.Fatalf("cache bytes = %d, budget = %d", a.coverBytes, maxCoverCacheBytes)
+	if a.shelf.coverBytes > maxCoverCacheBytes {
+		t.Fatalf("cache bytes = %d, budget = %d", a.shelf.coverBytes, maxCoverCacheBytes)
 	}
-	if len(a.coverCache) != 2 {
-		t.Fatalf("byte budget should evict one entry, left %d", len(a.coverCache))
+	if len(a.shelf.coverCache) != 2 {
+		t.Fatalf("byte budget should evict one entry, left %d", len(a.shelf.coverCache))
 	}
-	if _, ok := a.coverCache["old-1"]; ok {
+	if _, ok := a.shelf.coverCache["old-1"]; ok {
 		t.Fatal("oldest entry was not evicted for the byte budget")
 	}
 
-	a.coverCache = map[string]coverCacheEntry{}
-	a.coverOrder = nil
-	a.coverBytes = 0
+	a.shelf.coverCache = map[string]coverCacheEntry{}
+	a.shelf.coverOrder = nil
+	a.shelf.coverBytes = 0
 	for i := range maxCoverCacheEntries {
 		key := "limit-" + string(rune('a'+i))
-		a.coverCache[key] = coverCacheEntry{bytes: 1}
-		a.coverOrder = append(a.coverOrder, key)
-		a.coverBytes++
+		a.shelf.coverCache[key] = coverCacheEntry{bytes: 1}
+		a.shelf.coverOrder = append(a.shelf.coverOrder, key)
+		a.shelf.coverBytes++
 	}
-	if a.coverImage(encodedCover(t, 8, 8)) == nil {
+	if a.shelf.coverImage(encodedCover(t, 8, 8)) == nil {
 		t.Fatal("cover did not decode at the entry limit")
 	}
-	if len(a.coverCache) != maxCoverCacheEntries {
-		t.Fatalf("entry budget kept %d covers", len(a.coverCache))
+	if len(a.shelf.coverCache) != maxCoverCacheEntries {
+		t.Fatalf("entry budget kept %d covers", len(a.shelf.coverCache))
 	}
 }
 
 func TestCoverCacheInvalidationDropsKey(t *testing.T) {
 	a := newTestApp(t)
 	raw := encodedCover(t, 32, 32)
-	if a.coverImageFor("project:book", raw) == nil {
+	if a.shelf.coverImageFor("project:book", raw) == nil {
 		t.Fatal("cover did not decode")
 	}
-	a.invalidateCover("project:book")
-	if len(a.coverCache) != 0 || a.coverBytes != 0 || len(a.coverOrder) != 0 {
-		t.Fatalf("invalidation left cache=%d bytes=%d order=%d", len(a.coverCache), a.coverBytes, len(a.coverOrder))
+	a.shelf.invalidateCover("project:book")
+	if len(a.shelf.coverCache) != 0 || a.shelf.coverBytes != 0 || len(a.shelf.coverOrder) != 0 {
+		t.Fatalf("invalidation left cache=%d bytes=%d order=%d", len(a.shelf.coverCache), a.shelf.coverBytes, len(a.shelf.coverOrder))
 	}
 }
 
@@ -174,7 +174,7 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 		t.Fatalf("dialog left state behind: open=%v payload=%d", a.bookInfo.isOpen(), len(a.bookInfo.coverPayload))
 	}
 	var updated models.Project
-	for _, item := range a.projects {
+	for _, item := range a.shelf.projects {
 		if item.ID == project.ID {
 			updated = item
 		}
@@ -185,7 +185,7 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 	if a.session.Project.CoverImagePayload != nil || !a.session.Project.CoverImageExternal {
 		t.Fatalf("session kept inline cover: %+v", a.session.Project)
 	}
-	if a.projectCoverSource(updated) == nil {
+	if a.shelf.projectCoverSource(updated) == nil {
 		t.Fatal("external cover did not decode from disk")
 	}
 	if _, err := os.Stat(filepath.Join(a.ws.Store().ProjectDir(project.ID), "cover.b64")); err != nil {
@@ -198,9 +198,9 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 	if entry.Project.CoverImagePayload == nil || *entry.Project.CoverImagePayload == "" {
 		t.Fatal("archive export lost the external cover")
 	}
-	a.CreateBranch(updated)
+	a.shelf.CreateBranch(updated)
 	var branch models.Project
-	for _, item := range a.projects {
+	for _, item := range a.shelf.projects {
 		if item.ID != project.ID {
 			branch = item
 		}

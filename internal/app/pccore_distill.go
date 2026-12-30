@@ -223,7 +223,7 @@ func (c *pcCoreController) finishHeavyDistillation(
 			return
 		}
 		summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
-		c.app.requestAgentApproval(agentApprovalWorld, summary, func() {
+		c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
 			if c.app.session != s {
 				return
 			}

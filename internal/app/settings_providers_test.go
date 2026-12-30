@@ -13,7 +13,8 @@ func TestCustomProviderPickers(t *testing.T) {
 	a := newTestApp(t)
 	custom := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	a.settings.Providers = append(a.settings.Providers, custom)
-	a.settingsProvider = len(a.settings.Providers) - 1
+	a.providerCtrl.settingsProvider = len(a.settings.Providers) - 1
+	a.providerCtrl.bumpProviderRev()
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
@@ -33,7 +34,8 @@ func TestProviderPlaceholdersMatchSelectedProvider(t *testing.T) {
 	anthropic.BaseURL = ""
 	anthropic.Model = ""
 	a.settings.Providers = []models.ProviderSetting{anthropic}
-	a.settingsProvider = 0
+	a.providerCtrl.settingsProvider = 0
+	a.providerCtrl.bumpProviderRev()
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
@@ -74,7 +76,7 @@ func TestPresetsByProtocol(t *testing.T) {
 func TestAddAndDeleteProvider(t *testing.T) {
 	a := newTestApp(t)
 	initial := len(a.settings.Providers)
-	a.addProviderKind("Gemini")
+	a.providerCtrl.addProviderKind("Gemini")
 	if len(a.settings.Providers) != initial+1 {
 		t.Fatalf("providers after add = %d, want %d", len(a.settings.Providers), initial+1)
 	}
@@ -100,7 +102,8 @@ func TestProviderTabClickUpdatesMountedEditor(t *testing.T) {
 		models.NewProviderSetting(models.ProviderAnthropic),
 	}
 	a.settings.ActiveProviderID = a.settings.Providers[0].ID
-	a.settingsProvider = 0
+	a.providerCtrl.settingsProvider = 0
+	a.providerCtrl.bumpProviderRev()
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
@@ -114,8 +117,8 @@ func TestProviderTabClickUpdatesMountedEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.settingsProvider != 1 {
-		t.Fatalf("settingsProvider = %d, want 1", a.settingsProvider)
+	if a.providerCtrl.settingsProvider != 1 {
+		t.Fatalf("settingsProvider = %d, want 1", a.providerCtrl.settingsProvider)
 	}
 	if tt.HasText("接口协议") {
 		t.Fatalf("editor stayed on DeepSeek after switching tabs: %q", tt.Texts())
@@ -152,13 +155,13 @@ func TestAddProviderKindUpdatesMountedSettingsPage(t *testing.T) {
 		t.Fatalf("provider count did not start at 5: %q", tt.Texts())
 	}
 
-	a.addProviderKind("Gemini")
+	a.providerCtrl.addProviderKind("Gemini")
 	tt.Frame()
 	if !tt.HasText("6 个") {
 		t.Fatalf("provider count did not update after adding: %q", tt.Texts())
 	}
-	if a.settingsProvider != len(a.settings.Providers)-1 {
-		t.Fatalf("settingsProvider = %d, want %d", a.settingsProvider, len(a.settings.Providers)-1)
+	if a.providerCtrl.settingsProvider != len(a.settings.Providers)-1 {
+		t.Fatalf("settingsProvider = %d, want %d", a.providerCtrl.settingsProvider, len(a.settings.Providers)-1)
 	}
 	if tt.HasText("接口协议") {
 		t.Fatalf("editor stayed on the previous provider: %q", tt.Texts())
@@ -182,12 +185,12 @@ func TestCredentialActionsUpdateMountedSettingsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	provider := a.selectedProvider()
-	own := a.credentialsFor(provider.ID)
+	provider := a.providerCtrl.selectedProvider()
+	own := a.providerCtrl.credentialsFor(provider.ID)
 	if len(own) != 2 {
 		t.Fatalf("credentials after 新建凭据 = %d, want 2", len(own))
 	}
-	created := a.credentialByID(provider.CredentialID)
+	created := a.providerCtrl.credentialByID(provider.CredentialID)
 	if created == nil {
 		t.Fatalf("new credential %q is not selected", provider.CredentialID)
 	}
@@ -203,11 +206,11 @@ func TestCredentialActionsUpdateMountedSettingsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	provider = a.selectedProvider()
-	if own := a.credentialsFor(provider.ID); len(own) != 1 {
+	provider = a.providerCtrl.selectedProvider()
+	if own := a.providerCtrl.credentialsFor(provider.ID); len(own) != 1 {
 		t.Fatalf("credentials after 删除凭据 = %d, want 1", len(own))
 	}
-	if a.credentialByID(createdID) != nil {
+	if a.providerCtrl.credentialByID(createdID) != nil {
 		t.Fatalf("deleted credential %q is still listed", createdID)
 	}
 	if tt.HasText(createdName) {
@@ -226,12 +229,12 @@ func TestSelectingAProviderIsEditorialOnly(t *testing.T) {
 	}
 	a.settings.ActiveProviderID = a.settings.Providers[0].ID
 
-	a.selectProvider(1)
+	a.providerCtrl.selectProvider(1)
 	if a.settings.ActiveProviderID != a.settings.Providers[0].ID {
 		t.Fatalf("editing a service changed the active one: %q", a.settings.ActiveProviderID)
 	}
-	if a.settingsProvider != 1 {
-		t.Fatalf("settingsProvider = %d, want 1", a.settingsProvider)
+	if a.providerCtrl.settingsProvider != 1 {
+		t.Fatalf("settingsProvider = %d, want 1", a.providerCtrl.settingsProvider)
 	}
 }
 
@@ -262,15 +265,15 @@ func TestInitialFiveProvidersAreLocked(t *testing.T) {
 	settlePage(tt)
 
 	for i, provider := range a.settings.Providers {
-		a.selectProvider(i)
+		a.providerCtrl.selectProvider(i)
 		tt.Frame()
-		if !a.isLockedProvider(provider.ID) {
+		if !a.providerCtrl.isLockedProvider(provider.ID) {
 			t.Fatalf("initial provider %d (%s) should be locked", i, provider.DisplayTitle())
 		}
 		if tt.HasText("删除") {
 			t.Fatalf("locked provider %d (%s) should not expose delete button", i, provider.DisplayTitle())
 		}
-		a.deleteProvider(provider.ID)
+		a.providerCtrl.deleteProvider(provider.ID)
 		if len(a.settings.Providers) != 5 {
 			t.Fatalf("locked provider %d (%s) was deleted", i, provider.DisplayTitle())
 		}
@@ -279,12 +282,12 @@ func TestInitialFiveProvidersAreLocked(t *testing.T) {
 
 func TestAddProviderKindCreatesCredentialAndShowsAPIKeyField(t *testing.T) {
 	a := newTestApp(t)
-	a.addProviderKind("DeepSeek")
-	added := a.selectedProvider()
+	a.providerCtrl.addProviderKind("DeepSeek")
+	added := a.providerCtrl.selectedProvider()
 	if added == nil || added.CredentialID == "" {
 		t.Fatalf("added provider missing credential profile: %+v", added)
 	}
-	if a.credentialByID(added.CredentialID) == nil {
+	if a.providerCtrl.credentialByID(added.CredentialID) == nil {
 		t.Fatalf("credential profile %q not created", added.CredentialID)
 	}
 
@@ -297,14 +300,14 @@ func TestAddProviderKindCreatesCredentialAndShowsAPIKeyField(t *testing.T) {
 		t.Fatalf("API Key field did not render immediately after addProviderKind: %q", tt.Texts())
 	}
 
-	a.chatModelErr = map[string]string{added.ID: "old error"}
-	a.chatModelOptions = map[string][]string{added.ID: {"old-model"}}
-	a.invalidateProviderModels(added.ID)
-	if _, ok := a.chatModelErr[added.ID]; ok {
-		t.Fatalf("chatModelErr not cleared: %v", a.chatModelErr)
+	a.providerCtrl.chatModelErr = map[string]string{added.ID: "old error"}
+	a.providerCtrl.chatModelOptions = map[string][]string{added.ID: {"old-model"}}
+	a.providerCtrl.invalidateProviderModels(added.ID)
+	if _, ok := a.providerCtrl.chatModelErr[added.ID]; ok {
+		t.Fatalf("chatModelErr not cleared: %v", a.providerCtrl.chatModelErr)
 	}
-	if _, ok := a.chatModelOptions[added.ID]; ok {
-		t.Fatalf("chatModelOptions not cleared: %v", a.chatModelOptions)
+	if _, ok := a.providerCtrl.chatModelOptions[added.ID]; ok {
+		t.Fatalf("chatModelOptions not cleared: %v", a.providerCtrl.chatModelOptions)
 	}
 }
 
@@ -318,7 +321,7 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 	// Project update times persist at whole-second precision, so two books
 	// created in the same second would otherwise tie in the store sort and make
 	// the dropdown label order depend on directory iteration.
-	projects := a.visibleProjects(false)
+	projects := a.shelf.visibleProjects(false)
 	if len(projects) != 2 {
 		t.Fatalf("visibleProjects = %d, want 2", len(projects))
 	}
@@ -332,9 +335,9 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 			t.Fatalf("SaveProject %q: %v", projects[i].ID, err)
 		}
 	}
-	a.RefreshProjects()
+	a.shelf.RefreshProjects()
 
-	projects = a.visibleProjects(false)
+	projects = a.shelf.visibleProjects(false)
 	if len(projects) != 2 || projects[0].ID != sessionID || projects[1].ID != otherID {
 		t.Fatalf("visibleProjects after refresh = %+v, want newest %q then %q", projects, sessionID, otherID)
 	}
@@ -367,19 +370,19 @@ func TestLoopbackProvider(t *testing.T) {
 	a := newTestApp(t)
 	remote := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	remote.BaseURL = "https://api.example.com/v1"
-	a.apiKeys[providerKeyAccount(&remote)] = ""
+	a.providerCtrl.apiKeys[providerKeyAccount(&remote)] = ""
 	a.settings.Providers = []models.ProviderSetting{remote}
 	a.settings.ActiveProviderID = remote.ID
-	if got := a.chatProvider(); got != nil {
+	if got := a.writer.chatProvider(); got != nil {
 		t.Fatalf("remote provider without key was accepted: %+v", got)
 	}
 
 	loopback := models.NewProviderSetting(models.ProviderOpenAICompatible)
 	loopback.BaseURL = "http://127.0.0.1:11434/v1"
-	a.apiKeys[providerKeyAccount(&loopback)] = ""
+	a.providerCtrl.apiKeys[providerKeyAccount(&loopback)] = ""
 	a.settings.Providers = []models.ProviderSetting{loopback}
 	a.settings.ActiveProviderID = loopback.ID
-	if got := a.chatProvider(); got == nil || got.ID != loopback.ID {
+	if got := a.writer.chatProvider(); got == nil || got.ID != loopback.ID {
 		t.Fatalf("loopback provider without key was rejected: %+v", got)
 	}
 }

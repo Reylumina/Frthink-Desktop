@@ -20,24 +20,24 @@ func TestCloseWriterPopoversClearsOverflowMenuKey(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			a := newTestApp(t)
 			a.overflowMenuKey.Set(target)
-			a.modelMenuOpen.Set(true)
-			a.chatStatsOpen.Set(true)
-			a.bodyMenuOpen.Set(true)
-			a.writerMaterialsOpen.Set(true)
-			a.writerMoreOpen.Set(true)
+			a.writer.modelMenuOpen.Set(true)
+			a.writer.chatStatsOpen.Set(true)
+			a.writer.bodyMenuOpen.Set(true)
+			a.writer.writerMaterialsOpen.Set(true)
+			a.writer.writerMoreOpen.Set(true)
 			a.rewrite.open.Set(true)
 
-			a.closeWriterPopovers()
+			a.writer.closeWriterPopovers()
 
 			if got := a.overflowMenuKey.Peek(); got != "" {
 				t.Errorf("overflowMenuKey = %q, want empty", got)
 			}
 			for name, open := range map[string]*ui.Signal[bool]{
-				"modelMenuOpen":       a.modelMenuOpen,
-				"chatStatsOpen":       a.chatStatsOpen,
-				"bodyMenuOpen":        a.bodyMenuOpen,
-				"writerMaterialsOpen": a.writerMaterialsOpen,
-				"writerMoreOpen":      a.writerMoreOpen,
+				"modelMenuOpen":       a.writer.modelMenuOpen,
+				"chatStatsOpen":       a.writer.chatStatsOpen,
+				"bodyMenuOpen":        a.writer.bodyMenuOpen,
+				"writerMaterialsOpen": a.writer.writerMaterialsOpen,
+				"writerMoreOpen":      a.writer.writerMoreOpen,
 				"rewriteOpen":         a.rewrite.open,
 			} {
 				if open.Peek() {

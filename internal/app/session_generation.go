@@ -79,14 +79,14 @@ func (b streamDeltaBatch) apply(s *Session, a *App, assistantID string) {
 		s.bumpReasoningStreamRev(a)
 	}
 	if phaseChanged {
-		bumpRevSignal(a, &a.agentTaskRev)
+		bumpRevSignal(a, &a.settingsCtrl.agentTaskRev)
 	}
 }
 
 func (s *Session) applyStreamPart(a *App, assistantID string, kind streamDeltaKind, text string) bool {
 	s.noteGenerationDelta(text)
 	phaseChanged := false
-	if a.agentMode && s.AgentTask.Visible {
+	if a.settingsCtrl.agentMode && s.AgentTask.Visible {
 		previousPhase := s.AgentTask.Phase
 		if kind == streamDeltaContent {
 			s.AgentTask.Phase = "正文撰写"
@@ -118,8 +118,8 @@ func (s *Session) Send(a *App) {
 	if !ok {
 		return
 	}
-	a.exitChatSelection()
-	a.withdrawn = nil
+	a.writer.exitChatSelection()
+	a.writer.withdrawn = nil
 	assistantID, historyLen := runtime.PrepareSend(&s.Payload, text)
 	s.setDraft("")
 	s.startGeneration(a, assistantID, s.Payload.Messages[:historyLen], provider, budget)
@@ -139,7 +139,7 @@ func (s *Session) Regenerate(a *App, messageID string) {
 	if !ok {
 		return
 	}
-	a.withdrawn = nil
+	a.writer.withdrawn = nil
 	s.startGeneration(a, messageID, s.Payload.Messages[:index], provider, budget)
 }
 
@@ -172,11 +172,11 @@ func (s *Session) startGeneration(
 	run := s.streamRun
 	generatingID := assistantID
 	s.Payload.GeneratingMessageID = &generatingID
-	bumpRevSignal(a, &a.writerChatRev)
+	bumpRevSignal(a, &a.writer.writerChatRev)
 
 	model := provider.ResolvedModel()
-	if a.agentMode {
-		if override := strings.TrimSpace(a.activeAgentProfile().ModelOverride); override != "" && override != model {
+	if a.settingsCtrl.agentMode {
+		if override := strings.TrimSpace(a.settingsCtrl.activeAgentProfile().ModelOverride); override != "" && override != model {
 			model = override
 			if overrideBudget, err := runtime.MakeBudget(a.settings, model, a.settings.ContextWindowTokens); err == nil {
 				budget = overrideBudget
@@ -188,7 +188,7 @@ func (s *Session) startGeneration(
 		assistantID:     assistantID,
 		model:           model,
 		provider:        *provider,
-		apiKey:          a.providerAPIKey(provider),
+		apiKey:          a.providerCtrl.providerAPIKey(provider),
 		streamByDefault: a.settings.StreamByDefault,
 		budget:          budget,
 		run:             run,
@@ -276,8 +276,8 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	s.StreamCancel = cancel
 	s.beginGeneration(launch.model)
-	if a.agentMode {
-		ag := a.activeAgentProfile()
+	if a.settingsCtrl.agentMode {
+		ag := a.settingsCtrl.activeAgentProfile()
 		s.AgentTask = models.AgentTaskUI{
 			ID:       models.NewID(),
 			Status:   "running",
@@ -320,7 +320,7 @@ func (s *Session) runGenerationAdapter(
 						s.appendContent(assistantID, finalText)
 					}
 					s.finishStream(a, assistantID, model)
-					bumpRevSignal(a, &a.writerChatRev)
+					bumpRevSignal(a, &a.writer.writerChatRev)
 				})
 			},
 			OnError: func(err error) {
@@ -329,7 +329,7 @@ func (s *Session) runGenerationAdapter(
 						return
 					}
 					s.failStream(a, assistantID, err)
-					bumpRevSignal(a, &a.writerChatRev)
+					bumpRevSignal(a, &a.writer.writerChatRev)
 				})
 			},
 		})
@@ -400,13 +400,13 @@ func (s *Session) runGenerationAdapter(
 				if runtime.TruncatedFinish(reason) {
 					a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
 				}
-				bumpRevSignal(a, &a.writerChatRev)
+				bumpRevSignal(a, &a.writer.writerChatRev)
 			})
 		},
 		OnError: func(err error) {
 			flush(func() {
 				s.failStream(a, assistantID, err)
-				bumpRevSignal(a, &a.writerChatRev)
+				bumpRevSignal(a, &a.writer.writerChatRev)
 			})
 		},
 	})
@@ -443,9 +443,9 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		window := s.BodyWindow.Clone()
 		in.Window = &window
 	}
-	if a.agentMode {
+	if a.settingsCtrl.agentMode {
 		in.AgentMode = true
-		in.Agent = a.activeAgentProfile()
+		in.Agent = a.settingsCtrl.activeAgentProfile()
 	}
 	if clone {
 		in.World = models.CloneWorldBook(s.Payload.World)

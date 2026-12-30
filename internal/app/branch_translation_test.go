@@ -16,7 +16,7 @@ func TestABranchInheritsItsTranslationWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.RefreshProjects()
+	a.shelf.RefreshProjects()
 	if err := a.ws.Store().SaveSource(parent.ID, "The lamp was on, and the wind came through the window."); err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +25,10 @@ func TestABranchInheritsItsTranslationWork(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.CreateBranch(parent)
+	a.shelf.CreateBranch(parent)
 
 	var branch models.Project
-	for _, project := range a.projects {
+	for _, project := range a.shelf.projects {
 		if project.ID != parent.ID && project.BranchRootID == parent.ID {
 			branch = project
 		}
@@ -70,9 +70,9 @@ func TestABranchTakesTheUnsavedSourceOfTheOpenBook(t *testing.T) {
 	a.NewProject("开着的母本")
 	parent := a.session.Project
 	a.session.translator.Source.Set("Unsaved source line.")
-	a.CreateBranch(parent)
+	a.shelf.CreateBranch(parent)
 
-	for _, project := range a.projects {
+	for _, project := range a.shelf.projects {
 		if project.ID == parent.ID || project.BranchRootID != parent.ID {
 			continue
 		}

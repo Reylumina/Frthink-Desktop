@@ -75,7 +75,7 @@ func (b *bookInfoController) begin(project models.Project) {
 func (b *bookInfoController) beginCover(project models.Project) {
 	if project.CoverImagePayload != nil {
 		b.coverPayload = *project.CoverImagePayload
-		_ = b.app.coverImageFor("bookinfo:"+project.ID, b.coverPayload)
+		_ = b.app.shelf.coverImageFor("bookinfo:"+project.ID, b.coverPayload)
 		return
 	}
 	if !project.CoverImageExternal {
@@ -96,7 +96,7 @@ func (b *bookInfoController) loadCoverSync(project models.Project) {
 	}
 	b.coverPayload = cover
 	if cover != "" {
-		_ = b.app.coverImageFor("bookinfo:"+project.ID, cover)
+		_ = b.app.shelf.coverImageFor("bookinfo:"+project.ID, cover)
 	}
 }
 
@@ -123,13 +123,13 @@ func (b *bookInfoController) loadCoverAsync(id string) {
 			}
 			b.coverPayload = raw
 			key := "bookinfo:" + id
-			b.app.invalidateCover(key)
+			b.app.shelf.invalidateCover(key)
 			switch {
 			case strings.TrimSpace(raw) == "":
 			case source != nil:
-				b.app.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
+				b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
 			default:
-				b.app.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+				b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 			}
 			b.bumpRev()
 		})
@@ -142,7 +142,7 @@ func (b *bookInfoController) save() {
 		title = models.UntitledTitle
 	}
 	synopsis := strings.TrimSpace(b.synopsisDraft)
-	projects := &b.app.projects
+	projects := &b.app.shelf.projects
 	i := slices.IndexFunc(*projects, func(project models.Project) bool {
 		return project.ID == b.id
 	})
@@ -176,14 +176,14 @@ func (b *bookInfoController) save() {
 	}
 	project.CoverImagePayload = nil
 	(*projects)[i] = project
-	b.app.bumpProjectsRev()
+	b.app.shelf.syncProjectsStore()
 	if s := b.app.session; s != nil && s.Project.ID == project.ID {
 		s.Project = project
 	}
-	b.app.invalidateCover("project:" + project.ID)
-	b.app.invalidateCover("bookinfo:" + project.ID)
-	b.app.bumpCoverRev()
-	b.app.rebuildBranchCounts()
+	b.app.shelf.invalidateCover("project:" + project.ID)
+	b.app.shelf.invalidateCover("bookinfo:" + project.ID)
+	b.app.shelf.bumpCoverRev()
+	b.app.shelf.rebuildBranchCounts()
 	b.close()
 	b.app.Toast("书项目信息已更新")
 	b.app.invalidateSidebar()
@@ -219,11 +219,11 @@ func (b *bookInfoController) applyCover(path string) {
 			b.coverLoading = false
 			if targetID != "" {
 				key := "bookinfo:" + targetID
-				b.app.invalidateCover(key)
+				b.app.shelf.invalidateCover(key)
 				if source != nil {
-					b.app.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
+					b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
 				} else {
-					b.app.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+					b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 				}
 			}
 			b.bumpRev()
@@ -266,7 +266,7 @@ func (b *bookInfoController) dialog() {
 				b.coverDirty = true
 				b.coverLoading = false
 				b.coverLoadSeq++
-				b.app.invalidateCover("bookinfo:" + b.id)
+				b.app.shelf.invalidateCover("bookinfo:" + b.id)
 				b.bumpRev()
 			},
 			OnSave: b.save,
@@ -284,14 +284,14 @@ func (b *bookInfoController) coverSource() ui.ImageSource {
 		return nil
 	}
 	key := "bookinfo:" + b.id
-	if entry, ok := b.app.coverCache[key]; ok {
+	if entry, ok := b.app.shelf.coverCache[key]; ok {
 		if entry.state == coverReady {
-			b.app.touchCoverOrder(key)
+			b.app.shelf.touchCoverOrder(key)
 			return entry.source
 		}
 		return nil
 	}
-	return b.app.coverImageFor(key, b.coverPayload)
+	return b.app.shelf.coverImageFor(key, b.coverPayload)
 }
 
 func (b *bookInfoController) hasStaleState() bool {
@@ -302,7 +302,7 @@ func (b *bookInfoController) hasStaleState() bool {
 // the dialog-only cover cache entry.
 func (b *bookInfoController) close() {
 	if b.id != "" {
-		b.app.invalidateCover("bookinfo:" + b.id)
+		b.app.shelf.invalidateCover("bookinfo:" + b.id)
 	}
 	b.coverLoadSeq++
 	b.setOpenID("")

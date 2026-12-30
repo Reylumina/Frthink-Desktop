@@ -72,14 +72,6 @@ func (c *universeController) sharedSources() []universeview.SharedSource {
 	return sources
 }
 
-func postSignal(a *App, fn func()) {
-	if a.window == nil && a.uiCtx != nil && a.offUI.Load() > 0 {
-		a.Update(fn)
-		return
-	}
-	fn()
-}
-
 func (c *universeController) clearCache() {
 	c.invalidate()
 }

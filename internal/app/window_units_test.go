@@ -46,7 +46,7 @@ func BenchmarkWindowUnits(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s := a.session
 	s.Body.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 8000))
 

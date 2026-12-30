@@ -34,7 +34,7 @@ func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T)
 	if err := st.SaveBody(project.ID, body, models.ScanChapters(body)); err != nil {
 		t.Fatal(err)
 	}
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 	s := a.session
 	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
 		t.Fatalf("book did not open as a paged window: %+v", s.BodyWindow)

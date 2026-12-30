@@ -38,7 +38,7 @@ func BenchmarkOpenProject(b *testing.B) {
 	}
 	b.ResetTimer()
 	for b.Loop() {
-		a.loadProject(project)
+		a.shelf.loadProject(project)
 	}
 }
 
@@ -90,7 +90,7 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		b.StopTimer()
-		a.loadProject(project)
+		a.shelf.loadProject(project)
 		history := a.session.Payload.Messages
 		b.StartTimer()
 		if messages := a.session.requestMessagesWithBudget(a, history, runtime.Budget{}); len(messages) == 0 {

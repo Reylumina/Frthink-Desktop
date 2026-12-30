@@ -94,13 +94,13 @@ func (a *App) scheduleBackgroundTrim() {
 // releaseInactiveMemory drops reloadable UI caches on the UI thread and asks
 // the Go runtime and OS to reclaim unused heap pages in the background.
 func (a *App) releaseInactiveMemory(aggressive bool) {
-	clear(a.coverCache)
-	a.coverOrder = nil
-	a.coverBytes = 0
-	a.coverSeq++
-	a.chatModelMatched = nil
-	a.chatModelMatchSet = false
-	a.clearProjectCaches()
+	clear(a.shelf.coverCache)
+	a.shelf.coverOrder = nil
+	a.shelf.coverBytes = 0
+	a.shelf.coverSeq++
+	a.providerCtrl.chatModelMatched = nil
+	a.providerCtrl.chatModelMatchSet = false
+	a.shelf.clearProjectCaches()
 	if a.corpus != nil {
 		a.corpus.clearFilterCache()
 	}
@@ -110,7 +110,7 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	if a.universe != nil {
 		a.universe.clearCache()
 	}
-	a.cachedReaderDarkTheme = nil
+	a.themes.cachedReaderDarkTheme = nil
 	if !a.fileDialog.open.Peek() {
 		a.fileDialog.state = fileDialogState{}
 	}

@@ -10,15 +10,18 @@ import (
 	"frthink/internal/core/models"
 )
 
-// shelfState holds the shelf's project list, reactive memos, cover cache and
-// scroll position.
-type shelfState struct {
+// shelfController owns the shelf's project list, reactive memos, cover cache,
+// scroll position and in-flight project open state.
+type shelfController struct {
+	app *App
+
 	projects         []models.Project
+	projectsStore    *ui.Store[[]models.Project]
+	projectsRev      uint64
 	branchCounts     map[string]int
 	projectHues      map[string]float64
 	newTitle         string
 	showTrash        bool
-	projectsRevSig   ui.Signal[uint64]
 	showTrashSig     ui.Signal[bool]
 	openProjectSig   ui.Signal[string]
 	visibleMemo      *ui.Memo[[]models.Project]
@@ -31,94 +34,123 @@ type shelfState struct {
 	coverRev         ui.Signal[uint64]
 	librarySearchSig ui.Signal[string]
 	shelfScroll      *ui.ScrollState
+
+	// openRun counts project opens. A load runs its store reads on a goroutine, and
+	// its result is dropped when another open started in between.
+	openRun int
+	// openingProjectID names the book whose store reads are in flight, so the
+	// per-frame route guard does not restart the same open on every frame.
+	openingProjectID string
+	// pendingRoute is pushed once the book that was asked for is installed, so the
+	// writer never appears before its session exists; pendingRouteSwitch says the
+	// request replaces the book already open rather than opening the first one.
+	pendingRoute       string
+	pendingRouteSwitch bool
 }
 
-func (s *shelfState) initShelfMemos() {
-	if s.visibleMemo != nil {
+func newShelfController(a *App) *shelfController {
+	return &shelfController{
+		app:         a,
+		coverCache:  map[string]coverCacheEntry{},
+		shelfScroll: ui.NewScrollState(),
+	}
+}
+
+func (c *shelfController) initShelfMemos() {
+	if c.projectsStore == nil {
+		c.projectsStore = ui.NewStore(slices.Clone(c.projects))
+	}
+	if c.visibleMemo != nil {
 		return
 	}
-	s.visibleMemo = ui.NewMemoFunc(func() []models.Project {
-		_ = s.projectsRevSig.Get()
-		trash := s.showTrashSig.Get()
-		out := make([]models.Project, 0, len(s.projects))
-		for _, project := range s.projects {
+	c.visibleMemo = ui.NewMemoFunc(func() []models.Project {
+		projects := c.projectsStore.Get()
+		trash := c.showTrashSig.Get()
+		out := make([]models.Project, 0, len(projects))
+		for _, project := range projects {
 			if project.IsTrashed() == trash {
 				out = append(out, project)
 			}
 		}
 		return out
 	}, nil)
-	s.filteredMemo = ui.NewMemoFunc(func() []models.Project {
-		visible := s.visibleMemo.Get()
-		trash := s.showTrashSig.Get()
-		search := s.librarySearchSig.Get()
+	c.filteredMemo = ui.NewMemoFunc(func() []models.Project {
+		visible := c.visibleMemo.Get()
+		trash := c.showTrashSig.Get()
+		search := c.librarySearchSig.Get()
 		if trash || strings.TrimSpace(search) == "" {
 			return visible
 		}
 		return filterShelfProjects(visible, search)
 	}, nil)
-	s.sidebarMemo = ui.NewMemoFunc(func() []models.Project {
-		_ = s.projectsRevSig.Get()
-		trash := s.showTrashSig.Get()
-		openID := s.openProjectSig.Get()
-		return slices.DeleteFunc(slices.Clone(s.projects), func(project models.Project) bool {
+	c.sidebarMemo = ui.NewMemoFunc(func() []models.Project {
+		projects := c.projectsStore.Get()
+		trash := c.showTrashSig.Get()
+		openID := c.openProjectSig.Get()
+		return slices.DeleteFunc(slices.Clone(projects), func(project models.Project) bool {
 			return project.IsTrashed() != trash || project.ID == openID
 		})
 	}, nil)
 }
 
-func (s *shelfState) bumpProjectsRev() {
-	s.projectsRevSig.Set(s.projectsRevSig.Peek() + 1)
+func (c *shelfController) syncProjectsStore() {
+	c.projectsRev++
+	if c.projectsStore == nil {
+		c.projectsStore = ui.NewStore(slices.Clone(c.projects))
+		return
+	}
+	c.projectsStore.Set(slices.Clone(c.projects))
 }
 
-func (s *shelfState) bumpCoverRev() {
-	s.coverRev.Set(s.coverRev.Peek() + 1)
+func (c *shelfController) bumpCoverRev() {
+	c.coverRev.Set(c.coverRev.Peek() + 1)
 }
 
-func (s *shelfState) setShowTrash(trash bool) {
-	s.showTrash = trash
-	if s.showTrashSig.Peek() != trash {
-		s.showTrashSig.Set(trash)
+func (c *shelfController) setShowTrash(trash bool) {
+	c.showTrash = trash
+	if c.showTrashSig.Peek() != trash {
+		c.showTrashSig.Set(trash)
 	}
 }
 
-func (s *shelfState) setOpenProjectID(id string) {
-	if s.openProjectSig.Peek() != id {
-		s.openProjectSig.Set(id)
+func (c *shelfController) setOpenProjectID(id string) {
+	if c.openProjectSig.Peek() != id {
+		c.openProjectSig.Set(id)
 	}
 }
 
-func (s *shelfState) clearProjectCaches() {
-	s.visibleMemo = nil
-	s.filteredMemo = nil
-	s.sidebarMemo = nil
-	s.initShelfMemos()
+func (c *shelfController) clearProjectCaches() {
+	c.visibleMemo = nil
+	c.filteredMemo = nil
+	c.sidebarMemo = nil
+	c.initShelfMemos()
 }
 
-func (s *shelfState) visibleProjectsMemo() *ui.Memo[[]models.Project] {
-	s.initShelfMemos()
-	return s.visibleMemo
+func (c *shelfController) visibleProjectsMemo() *ui.Memo[[]models.Project] {
+	c.initShelfMemos()
+	return c.visibleMemo
 }
 
-func (s *shelfState) filteredProjectsMemo() *ui.Memo[[]models.Project] {
-	s.initShelfMemos()
-	return s.filteredMemo
+func (c *shelfController) filteredProjectsMemo() *ui.Memo[[]models.Project] {
+	c.initShelfMemos()
+	return c.filteredMemo
 }
 
-func (s *shelfState) sidebarProjectsMemo() *ui.Memo[[]models.Project] {
-	s.initShelfMemos()
-	return s.sidebarMemo
+func (c *shelfController) sidebarProjectsMemo() *ui.Memo[[]models.Project] {
+	c.initShelfMemos()
+	return c.sidebarMemo
 }
 
 // library is the shelf dashboard: the page title, one quiet summary line and a
 // grid of covers. The same grid switches to the trash.
-func (a *App) library() {
+func (c *shelfController) library() {
+	a := c.app
 	ui.Dynamic(func() {
-		trash := a.showTrashSig.Get()
-		projects := a.visibleProjectsMemo().Peek()
+		trash := c.showTrashSig.Get()
+		projects := c.visibleProjectsMemo().Get()
 		trashCount := len(projects)
 		if !trash {
-			trashCount = a.countProjects(true)
+			trashCount = c.countProjects(true)
 		}
 		libraryview.Render(libraryview.Props{
 			UIFont:       a.uiFontFamily(),
@@ -126,23 +158,23 @@ func (a *App) library() {
 			ShowTrash:    trash,
 			TrashCount:   trashCount,
 			Projects:     projects,
-			ProjectsRev:  a.projectsRevSig.Peek(),
-			CoverRev:     &a.coverRev,
-			Search:       a.librarySearchSignal(),
-			Scroll:       a.shelfScroll,
-			Columns:      a.shelfRow,
-			Filtered:     func() []models.Project { return a.filteredProjectsMemo().Get() },
+			ProjectsRev:  c.projectsRev,
+			CoverRev:     &c.coverRev,
+			Search:       c.librarySearchSignal(),
+			Scroll:       c.shelfScroll,
+			Columns:      c.shelfRow,
+			Filtered:     func() []models.Project { return c.filteredProjectsMemo().Get() },
 			Cover: func(project models.Project) libraryview.Cover {
-				return libraryview.Cover{Source: a.projectCoverSource(project), Hue: a.projectHue(project.ID)}
+				return libraryview.Cover{Source: c.projectCoverSource(project), Hue: c.projectHue(project.ID)}
 			},
 			OnToggleTrash: func() {
-				a.setShowTrash(!a.showTrash)
+				c.setShowTrash(!c.showTrash)
 				a.invalidateSidebar()
 			},
 			OnImport:         func() { a.archive.ImportArchive() },
-			OnNewProject:     func() { a.NewProject("") },
-			OnOpen:           a.OpenProject,
-			OnRead:           func(project models.Project) { a.openProjectTo(project, routeRead(project.ID)) },
+			OnNewProject:     func() { c.NewProject("") },
+			OnOpen:           c.OpenProject,
+			OnRead:           func(project models.Project) { c.openProjectTo(project, routeRead(project.ID)) },
 			OnBranches:       func(project models.Project) { a.pushPage(routeBranches(project.ID)) },
 			OnEditInfo:       a.bookInfo.begin,
 			OnExportJSON:     a.exportProject,
@@ -152,19 +184,19 @@ func (a *App) library() {
 					a.resetBookState(project)
 				})
 			},
-			OnTrash:         a.TrashProject,
-			OnRestore:       a.RestoreProject,
-			OnDeleteForever: a.confirmDeleteProject,
+			OnTrash:         c.TrashProject,
+			OnRestore:       c.RestoreProject,
+			OnDeleteForever: c.confirmDeleteProject,
 		})
 	})
 }
 
-func (a *App) librarySearchSignal() *ui.Signal[string] { return &a.librarySearchSig }
+func (c *shelfController) librarySearchSignal() *ui.Signal[string] { return &c.librarySearchSig }
 
 // shelfRow is how many cards fit side by side in the shelf: never one in a wide
 // window, never more than six.
-func (a *App) shelfRow() int {
-	available := a.contentWidth() - Space6*2
+func (c *shelfController) shelfRow() int {
+	available := c.app.contentWidth() - Space6*2
 	columns := min(max(int((available+Space5)/(shelfCardWidth+Space5)), 2), 6)
 	return columns
 }
@@ -177,20 +209,20 @@ const (
 	shelfRowHeight   = libraryview.RowHeight
 )
 
-func (a *App) confirmDeleteProject(project models.Project) {
-	a.confirm.confirmDelete("彻底删除「"+project.Title+"」？", func() {
-		a.DeleteProjectForever(project)
+func (c *shelfController) confirmDeleteProject(project models.Project) {
+	c.app.confirm.confirmDelete("彻底删除「"+project.Title+"」？", func() {
+		c.DeleteProjectForever(project)
 	})
 }
 
 // bookCover draws the sidebar covers through the shared library renderer,
-// using this app's cover cache and hue assignment.
-func (a *App) bookCover(project models.Project, width, height float32) {
+// using this controller's cover cache and hue assignment.
+func (c *shelfController) bookCover(project models.Project, width, height float32) {
 	ui.Dynamic(func() {
-		a.coverRev.Get()
+		c.coverRev.Get()
 		libraryview.BookCover(project, libraryview.Cover{
-			Source: a.projectCoverSource(project),
-			Hue:    a.projectHue(project.ID),
+			Source: c.projectCoverSource(project),
+			Hue:    c.projectHue(project.ID),
 		}, width, height)
 	})
 }

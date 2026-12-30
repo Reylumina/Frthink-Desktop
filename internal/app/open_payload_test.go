@@ -23,7 +23,7 @@ func TestOpenBookMissingPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 
 	if a.session != nil {
 		t.Fatalf("opened a book with no payload: %+v", a.session.Project)
@@ -49,7 +49,7 @@ func TestOpeningABookKeepsWorkingWithItsPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.loadProject(project)
+	a.shelf.loadProject(project)
 
 	if a.session == nil {
 		t.Fatalf("a book with a payload did not open: %q", a.lastError)
@@ -85,7 +85,7 @@ func TestBranchMissingPayload(t *testing.T) {
 	if err := os.Remove(filepath.Join(a.ws.Store().ProjectDir(project.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
-	a.CreateBranch(project)
+	a.shelf.CreateBranch(project)
 	if !strings.Contains(a.lastError, "payload.json 不存在") {
 		t.Fatalf("lastError = %q, want missing-payload error", a.lastError)
 	}

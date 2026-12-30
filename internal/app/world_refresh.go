@@ -45,7 +45,7 @@ func (c *worldController) startWorldRefresh(s *Session) {
 	}
 	projectID := s.Project.ID
 	providerCopy := *provider
-	apiKey := c.app.providerAPIKey(provider)
+	apiKey := c.app.providerCtrl.providerAPIKey(provider)
 
 	refreshCtx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
 	c.setWorldTaskState("正在刷新世界…", taskrun.KindWorldRefresh, "刷新")
@@ -164,7 +164,7 @@ func (c *worldController) finishWorldRefresh(
 		}
 		if result.Processed > 0 {
 			summary := fmt.Sprintf("将从正文提取的设定写入世界书（新增 %d 项、更新 %d 项），是否批准？", result.Added, result.Updated)
-			c.app.requestAgentApproval(agentApprovalWorld, summary, func() {
+			c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
 				if c.app.session != s {
 					return
 				}
