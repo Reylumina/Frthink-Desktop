@@ -138,6 +138,7 @@ type ProjectPayload struct {
 	Manuscript                   string                        `json:"manuscript"`
 	Chapters                     []Chapter                     `json:"chapters"`
 	Messages                     []ChatMessage                 `json:"messages"`
+	ChatRef                      *ProjectChatRef               `json:"chatRef,omitempty"`
 	World                        WorldBook                     `json:"world"`
 	ContinuationAnchor           *int                          `json:"continuationAnchor,omitempty"`
 	ContinuationAnchorPrefixHash string                        `json:"continuationAnchorPrefixHash,omitempty"`

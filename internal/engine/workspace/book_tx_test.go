@@ -2,12 +2,14 @@ package workspace
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"frthink/internal/core/archive"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -260,5 +262,155 @@ func TestSaveBookInlinePagedSourceAndTouch(t *testing.T) {
 	wantChars := opened.Window.PrefixCharacterCount + utf8.RuneCountInString(editedTail)
 	if windowRes.Characters != wantChars {
 		t.Fatalf("windowRes.Characters = %d, want %d", windowRes.Characters, wantChars)
+	}
+}
+
+func TestSaveOpenAndExportShardedChat(t *testing.T) {
+	ws, st := newTestService(t)
+	project, err := st.CreateProject("ShardedChat")
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+
+	makeMessages := func(n int) []models.ChatMessage {
+		msgs := make([]models.ChatMessage, n)
+		for i := range n {
+			role := models.RoleUser
+			if i%2 == 1 {
+				role = models.RoleAssistant
+			}
+			msgs[i] = models.ChatMessage{
+				ID:              fmt.Sprintf("m-%04d", i),
+				Role:            role,
+				Variants:        []string{fmt.Sprintf("正文对话-%04d", i)},
+				SelectedVariant: 0,
+				CreatedAt:       models.Now(),
+				ContextMode:     models.MessageContextNormal,
+			}
+		}
+		return msgs
+	}
+
+	// 1. Inline book (<= ChatInlineThreshold) stays inline with zero shard files.
+	inlinePayload := models.NewProjectPayload()
+	inlinePayload.Messages = makeMessages(models.ChatInlineThreshold)
+	res := ws.SaveBook(BookSaveInput{
+		Project:   project,
+		ProjectID: project.ID,
+		Payload:   inlinePayload,
+	})
+	if res.PayloadErr != nil || res.TouchErr != nil {
+		t.Fatalf("inline SaveBook errors: payload=%v touch=%v", res.PayloadErr, res.TouchErr)
+	}
+	if st.HasChatShards(project.ID) {
+		t.Fatal("inline book must not create chat shards")
+	}
+	rawInline, err := st.LoadPayload(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rawInline.ChatRef != nil || len(rawInline.Messages) != models.ChatInlineThreshold {
+		t.Fatalf("inline payload chatRef=%v messages=%d", rawInline.ChatRef, len(rawInline.Messages))
+	}
+
+	// 2. Sharded book (> ChatInlineThreshold) writes shards and strips inline messages.
+	shardedMsgs := makeMessages(models.ChatInlineThreshold + 5)
+	shardedPayload := models.NewProjectPayload()
+	shardedPayload.Messages = shardedMsgs
+	shardedPayload.ComposerDraft = "草稿内容"
+	shardedRes := ws.SaveBook(BookSaveInput{
+		Project:   res.Project,
+		ProjectID: project.ID,
+		Payload:   shardedPayload,
+	})
+	if shardedRes.PayloadErr != nil || shardedRes.TouchErr != nil {
+		t.Fatalf("sharded SaveBook errors: payload=%v touch=%v", shardedRes.PayloadErr, shardedRes.TouchErr)
+	}
+	// Caller's in-memory slice must not be mutated.
+	if len(shardedPayload.Messages) != models.ChatInlineThreshold+5 {
+		t.Fatalf("caller Messages mutated: len=%d", len(shardedPayload.Messages))
+	}
+	if !st.HasChatShards(project.ID) {
+		t.Fatal("expected chat shards to exist for sharded book")
+	}
+	diskPayload, err := st.LoadPayload(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diskPayload.ChatRef == nil || !diskPayload.ChatRef.Migrated {
+		t.Fatalf("expected ChatRef on disk payload, got %+v", diskPayload.ChatRef)
+	}
+	if diskPayload.ChatRef.TotalMessages != len(shardedMsgs) || diskPayload.ChatRef.ShardCount != 2 {
+		t.Fatalf("unexpected ChatRef: %+v", diskPayload.ChatRef)
+	}
+	if diskPayload.ChatRef.DraftHash == "" {
+		t.Fatal("expected DraftHash to be set when ComposerDraft is non-empty")
+	}
+	if len(diskPayload.Messages) != 0 {
+		t.Fatalf("expected empty inline messages in payload.json, got %d", len(diskPayload.Messages))
+	}
+
+	// 3. OpenBook transparently hydrates sharded messages.
+	opened := ws.OpenBook(shardedRes.Project)
+	if opened.Failed != nil {
+		t.Fatalf("OpenBook failed: %v", opened.Failed)
+	}
+	if len(opened.Payload.Messages) != len(shardedMsgs) {
+		t.Fatalf("OpenBook hydrated %d messages, want %d", len(opened.Payload.Messages), len(shardedMsgs))
+	}
+	if opened.Payload.Messages[len(shardedMsgs)-1].Content() != shardedMsgs[len(shardedMsgs)-1].Content() {
+		t.Fatalf("last hydrated message mismatch")
+	}
+
+	// 4. Archive export hydrates sharded messages (both closed and open unhydrated).
+	settings := models.NewSettings()
+	storedExport, err := ws.ExportStoredBook(settings, shardedRes.Project)
+	if err != nil {
+		t.Fatalf("ExportStoredBook: %v", err)
+	}
+	storedBackups, err := archive.Parse(storedExport)
+	if err != nil || len(storedBackups) != 1 {
+		t.Fatalf("Parse storedExport: len=%d err=%v", len(storedBackups), err)
+	}
+	if len(storedBackups[0].Payload.Messages) != len(shardedMsgs) || storedBackups[0].Payload.ChatRef != nil {
+		t.Fatalf("stored export messages=%d chatRef=%v", len(storedBackups[0].Payload.Messages), storedBackups[0].Payload.ChatRef)
+	}
+
+	openExport, err := ws.ExportBook(ExportBookInput{
+		Project:  shardedRes.Project,
+		Payload:  diskPayload,
+		Settings: settings,
+	})
+	if err != nil {
+		t.Fatalf("ExportBook: %v", err)
+	}
+	openBackups, err := archive.Parse(openExport)
+	if err != nil || len(openBackups) != 1 {
+		t.Fatalf("Parse openExport: len=%d err=%v", len(openBackups), err)
+	}
+	if len(openBackups[0].Payload.Messages) != len(shardedMsgs) || openBackups[0].Payload.ChatRef != nil {
+		t.Fatalf("open export messages=%d chatRef=%v", len(openBackups[0].Payload.Messages), openBackups[0].Payload.ChatRef)
+	}
+
+	// 5. Shrinking back to inline clears shards and ChatRef.
+	shrunkPayload := opened.Payload
+	shrunkPayload.Messages = shrunkPayload.Messages[:50]
+	shrunkRes := ws.SaveBook(BookSaveInput{
+		Project:   shardedRes.Project,
+		ProjectID: project.ID,
+		Payload:   shrunkPayload,
+	})
+	if shrunkRes.PayloadErr != nil || shrunkRes.TouchErr != nil {
+		t.Fatalf("shrunk SaveBook errors: payload=%v touch=%v", shrunkRes.PayloadErr, shrunkRes.TouchErr)
+	}
+	if st.HasChatShards(project.ID) {
+		t.Fatal("expected shards to be cleared after shrinking back to inline")
+	}
+	afterShrink, err := st.LoadPayload(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterShrink.ChatRef != nil || len(afterShrink.Messages) != 50 {
+		t.Fatalf("after shrink chatRef=%v messages=%d", afterShrink.ChatRef, len(afterShrink.Messages))
 	}
 }

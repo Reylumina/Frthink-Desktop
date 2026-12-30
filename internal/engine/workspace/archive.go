@@ -41,6 +41,9 @@ func (s *Service) ExportBook(in ExportBookInput) ([]byte, error) {
 	if err := backup.EnsurePayloadBody(st, &payload, project.ID); err != nil {
 		return nil, fmt.Errorf("读取正文分页失败：%w", err)
 	}
+	if err := backup.EnsurePayloadChat(st, &payload, project.ID); err != nil {
+		return nil, fmt.Errorf("读取聊天记录分片失败：%w", err)
+	}
 	if project.CoverImagePayload == nil && project.CoverImageExternal {
 		cover, err := st.LoadProjectCover(project.ID)
 		if err != nil {

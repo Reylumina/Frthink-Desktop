@@ -105,6 +105,9 @@ func ReadExportProject(st *store.Store, settings models.AppSettings, project mod
 	if err := EnsurePayloadBody(st, &payload, project.ID); err != nil {
 		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」正文失败，未生成不完整的备份：%w", project.Title, err)
 	}
+	if err := EnsurePayloadChat(st, &payload, project.ID); err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」聊天记录失败，未生成不完整的备份：%w", project.Title, err)
+	}
 	source, err := st.LoadSource(project.ID)
 	if err != nil {
 		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」的翻译原文失败：%w", project.Title, err)
@@ -162,5 +165,20 @@ func EnsurePayloadBody(st *store.Store, payload *models.ProjectPayload, projectI
 		payload.Chapters = meta.Chapters
 	}
 	payload.NormalizeBodyText(0)
+	return nil
+}
+
+// EnsurePayloadChat hydrates sharded chat messages into payload before an
+// export so archives always contain the complete inline chat history.
+func EnsurePayloadChat(st *store.Store, payload *models.ProjectPayload, projectID string) error {
+	if payload.ChatRef == nil || !payload.ChatRef.Migrated || len(payload.Messages) > 0 {
+		return nil
+	}
+	messages, err := st.LoadChatShards(projectID, *payload.ChatRef)
+	if err != nil {
+		return err
+	}
+	payload.Messages = messages
+	payload.ChatRef = nil
 	return nil
 }

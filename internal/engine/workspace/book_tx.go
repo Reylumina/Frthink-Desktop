@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"unicode/utf8"
@@ -53,6 +55,14 @@ func (s *Service) OpenBook(project models.Project) BookOpenResult {
 	if err != nil {
 		result.Failed = fmt.Errorf("打开书项目失败：%w", err)
 		return result
+	}
+	if payload.ChatRef != nil && payload.ChatRef.Migrated && len(payload.Messages) == 0 {
+		messages, chatErr := s.store.LoadChatShards(project.ID, *payload.ChatRef)
+		if chatErr != nil {
+			result.Failed = fmt.Errorf("打开书项目失败：%w", chatErr)
+			return result
+		}
+		payload.Messages = messages
 	}
 	result.Payload = payload
 	result.Window, result.BodyError = openBodyWindow(s, project, &result.Payload)
@@ -254,6 +264,10 @@ func (s *Service) SaveBook(in BookSaveInput) BookSaveResult {
 	if !saveBookBody(s, &in, &saved) {
 		return saved
 	}
+	if err := saveBookChat(s, &in); err != nil {
+		saved.PayloadErr = err
+		return saved
+	}
 	if err := s.SavePayload(in.ProjectID, in.Payload); err != nil {
 		saved.PayloadErr = err
 		return saved
@@ -341,4 +355,32 @@ func UTF16Suffix(text string, offset int) string {
 		return ""
 	}
 	return text[cut:]
+}
+
+func saveBookChat(s *Service, in *BookSaveInput) error {
+	if len(in.Payload.Messages) > models.ChatInlineThreshold {
+		ref, err := s.store.SaveChatShards(in.ProjectID, in.Payload.Messages, models.DefaultChatShardSize)
+		if err != nil {
+			return err
+		}
+		ref.DeletedMessages = len(in.Payload.DeletedChatMessageIDs)
+		if in.Payload.ComposerDraft != "" {
+			sum := sha256.Sum256([]byte(in.Payload.ComposerDraft))
+			ref.DraftHash = hex.EncodeToString(sum[:])
+		}
+		in.Payload.ChatRef = &ref
+		// Clear only our copy's slice header so the caller's in-memory slice is untouched.
+		in.Payload.Messages = nil
+		return nil
+	}
+	// Preserve existing shards when saving an unhydrated sharded payload.
+	if in.Payload.ChatRef != nil && in.Payload.ChatRef.Migrated && len(in.Payload.Messages) == 0 {
+		return nil
+	}
+	hadChatRef := in.Payload.ChatRef != nil
+	in.Payload.ChatRef = nil
+	if hadChatRef || s.store.HasChatShards(in.ProjectID) {
+		return s.store.ClearChatShards(in.ProjectID)
+	}
+	return nil
 }

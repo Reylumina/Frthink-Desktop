@@ -96,6 +96,7 @@ func CloneProjectPayload(src ProjectPayload) ProjectPayload {
 	out := src
 	out.Chapters = slices.Clone(src.Chapters)
 	out.Messages = CloneChatMessages(src.Messages)
+	out.ChatRef = clonePtr(src.ChatRef)
 	out.World = CloneWorldBook(src.World)
 	out.EnabledUniverseEntryIDs = slices.Clone(src.EnabledUniverseEntryIDs)
 	out.SharedSourceIDs = slices.Clone(src.SharedSourceIDs)

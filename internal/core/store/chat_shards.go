@@ -1,0 +1,292 @@
+package store
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"frthink/internal/core/models"
+)
+
+const (
+	chatShardsDirName  = "chat"
+	chatManifestName   = "manifest.json"
+	chatShardPrefix    = "page-"
+	chatShardSuffix    = ".json"
+	chatMismatchErrMsg = "聊天记录引用与消息分片不一致"
+)
+
+// chatShardManifest records per-shard content hashes so incremental appends
+// only re-encrypt and rewrite the modified tail shard.
+type chatShardManifest struct {
+	PageSize    int      `json:"pageSize"`
+	ShardCount  int      `json:"shardCount"`
+	ShardHashes []string `json:"shardHashes,omitzero"`
+}
+
+func (s *Store) chatShardsDir(projectID string) (string, error) {
+	dir, err := s.projectDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, chatShardsDirName), nil
+}
+
+func (s *Store) chatShardPath(projectID string, index int) (string, error) {
+	dir, err := s.chatShardsDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, fmt.Sprintf("%s%04d%s", chatShardPrefix, index, chatShardSuffix)), nil
+}
+
+func (s *Store) chatManifestPath(projectID string) (string, error) {
+	dir, err := s.chatShardsDir(projectID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, chatManifestName), nil
+}
+
+// HasChatShards reports whether any chat shard file exists for projectID.
+func (s *Store) HasChatShards(projectID string) bool {
+	dir, err := s.chatShardsDir(projectID)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), chatShardPrefix) && strings.HasSuffix(entry.Name(), chatShardSuffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) loadChatManifest(projectID string) *chatShardManifest {
+	path, err := s.chatManifestPath(projectID)
+	if err != nil {
+		return nil
+	}
+	data, exists, err := s.readEncryptedFile(path)
+	if err != nil || !exists {
+		return nil
+	}
+	var manifest chatShardManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil
+	}
+	return &manifest
+}
+
+// SaveChatShards splits messages into encrypted page-NNNN.json shards under
+// <projectDir>/chat/. Unchanged shards (matched by content hash and pageSize
+// in manifest.json) are skipped so appending a message only rewrites the tail
+// shard. Stale trailing shards left from a larger previous save are removed.
+func (s *Store) SaveChatShards(projectID string, messages []models.ChatMessage, pageSize int) (models.ProjectChatRef, error) {
+	dir, err := s.chatShardsDir(projectID)
+	if err != nil {
+		return models.ProjectChatRef{}, err
+	}
+	pageSize = cmp.Or(pageSize, models.DefaultChatShardSize)
+	if pageSize <= 0 {
+		pageSize = models.DefaultChatShardSize
+	}
+
+	if len(messages) == 0 {
+		if err := s.ClearChatShards(projectID); err != nil {
+			return models.ProjectChatRef{}, err
+		}
+		return models.ProjectChatRef{
+			SchemaVersion: models.CurrentChatRefSchemaVersion,
+			Migrated:      true,
+			PageSize:      pageSize,
+		}, nil
+	}
+
+	oldManifest := s.loadChatManifest(projectID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return models.ProjectChatRef{}, err
+	}
+
+	shardHashes := make([]string, 0, (len(messages)+pageSize-1)/pageSize)
+	totalVersions := 0
+	for chunk := range slices.Chunk(messages, pageSize) {
+		index := len(shardHashes)
+		for i := range chunk {
+			totalVersions += len(chunk[i].Variants)
+		}
+		data, err := json.Marshal(chunk)
+		if err != nil {
+			return models.ProjectChatRef{}, err
+		}
+		hash := chatChunkHash(data)
+		shardHashes = append(shardHashes, hash)
+
+		shardPath, err := s.chatShardPath(projectID, index)
+		if err != nil {
+			return models.ProjectChatRef{}, err
+		}
+		unchanged := oldManifest != nil &&
+			oldManifest.PageSize == pageSize &&
+			index < len(oldManifest.ShardHashes) &&
+			oldManifest.ShardHashes[index] == hash
+		if unchanged {
+			if _, statErr := os.Stat(shardPath); statErr == nil {
+				continue
+			}
+		}
+		if err := s.writeEncryptedFile(shardPath, data); err != nil {
+			return models.ProjectChatRef{}, err
+		}
+	}
+
+	shardCount := len(shardHashes)
+	manifest := chatShardManifest{
+		PageSize:    pageSize,
+		ShardCount:  shardCount,
+		ShardHashes: shardHashes,
+	}
+	manifestData, err := json.Marshal(manifest)
+	if err != nil {
+		return models.ProjectChatRef{}, err
+	}
+	manifestPath, err := s.chatManifestPath(projectID)
+	if err != nil {
+		return models.ProjectChatRef{}, err
+	}
+	if err := s.writeEncryptedFile(manifestPath, manifestData); err != nil {
+		return models.ProjectChatRef{}, err
+	}
+
+	if err := removeStaleChatShards(dir, shardCount); err != nil {
+		return models.ProjectChatRef{}, err
+	}
+
+	last := messages[len(messages)-1]
+	return models.ProjectChatRef{
+		SchemaVersion:   models.CurrentChatRefSchemaVersion,
+		Migrated:        true,
+		PageSize:        pageSize,
+		TotalMessages:   len(messages),
+		VisibleMessages: len(messages),
+		TotalVersions:   totalVersions,
+		ShardCount:      shardCount,
+		LatestMessageID: last.ID,
+		LatestVersionID: chatLatestVersionID(last),
+	}, nil
+}
+
+// LoadChatShards reads and decrypts all chat shards referenced by ref in order.
+// Any missing, corrupted, or inconsistent shard returns a wrapped ErrCorrupted
+// without modifying or deleting the original files on disk.
+func (s *Store) LoadChatShards(projectID string, ref models.ProjectChatRef) ([]models.ChatMessage, error) {
+	ref.Normalize()
+	if ref.ShardCount < 0 || ref.TotalMessages < 0 {
+		return nil, fmt.Errorf("%w: %s", ErrCorrupted, chatMismatchErrMsg)
+	}
+	if ref.TotalMessages > 0 && ref.ShardCount == 0 {
+		return nil, fmt.Errorf("%w: %s: 缺少分片", ErrCorrupted, chatMismatchErrMsg)
+	}
+
+	messages := make([]models.ChatMessage, 0, ref.TotalMessages)
+	for index := range ref.ShardCount {
+		shardPath, err := s.chatShardPath(projectID, index)
+		if err != nil {
+			return nil, err
+		}
+		data, exists, err := s.readEncryptedFile(shardPath)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: 分片 %d 读取失败: %v", ErrCorrupted, chatMismatchErrMsg, index, err)
+		}
+		if !exists {
+			return nil, fmt.Errorf("%w: %s: 分片 %d 缺失", ErrCorrupted, chatMismatchErrMsg, index)
+		}
+		var chunk []models.ChatMessage
+		if err := json.Unmarshal(data, &chunk); err != nil {
+			return nil, fmt.Errorf("%w: %s: 分片 %d 格式损坏: %v", ErrCorrupted, chatMismatchErrMsg, index, err)
+		}
+		for i := range chunk {
+			if chunk[i].ContextMode == "" {
+				chunk[i].ContextMode = models.MessageContextNormal
+			}
+		}
+		messages = append(messages, chunk...)
+	}
+
+	if len(messages) != ref.TotalMessages {
+		return nil, fmt.Errorf("%w: %s: 期望 %d 条，实际 %d 条", ErrCorrupted, chatMismatchErrMsg, ref.TotalMessages, len(messages))
+	}
+	if ref.LatestMessageID != "" {
+		if len(messages) == 0 || messages[len(messages)-1].ID != ref.LatestMessageID {
+			return nil, fmt.Errorf("%w: %s: 最新消息 ID 不匹配", ErrCorrupted, chatMismatchErrMsg)
+		}
+	}
+	if ref.LatestVersionID != "" {
+		if len(messages) == 0 || chatLatestVersionID(messages[len(messages)-1]) != ref.LatestVersionID {
+			return nil, fmt.Errorf("%w: %s: 最新版本 ID 不匹配", ErrCorrupted, chatMismatchErrMsg)
+		}
+	}
+	return messages, nil
+}
+
+// ClearChatShards removes all chat shard files and the shard manifest for
+// projectID. A missing chat directory is not an error.
+func (s *Store) ClearChatShards(projectID string) error {
+	dir, err := s.chatShardsDir(projectID)
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func removeStaleChatShards(dir string, keepCount int) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, chatShardPrefix) || !strings.HasSuffix(name, chatShardSuffix) {
+			continue
+		}
+		num := strings.TrimSuffix(strings.TrimPrefix(name, chatShardPrefix), chatShardSuffix)
+		idx, err := strconv.Atoi(num)
+		if err != nil || idx < keepCount {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func chatChunkHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func chatLatestVersionID(last models.ChatMessage) string {
+	if len(last.Variants) == 0 {
+		return last.ID
+	}
+	return fmt.Sprintf("%s:%d", last.ID, last.SelectedVariant)
+}
