@@ -17,43 +17,41 @@
 flowchart LR
   subgraph Entry ["入口"]
     direction TB
-    main(["main.go<br/>窗口 · 菜单 · 密钥环<br/>PC Core 启动"])
+    main(["主程序启动<br/>窗口、菜单、密钥环与 PC Core"])
   end
 
-  subgraph AppLayer ["Layer 3 · internal/app"]
+  subgraph AppLayer ["第三层 应用外壳"]
     direction TB
-    app["薄 App 壳<br/>域控制器 · 命令面板<br/>MyGo 响应式图"]
+    app["应用外壳<br/>域控制器、命令面板与响应式状态"]
   end
 
-  subgraph ViewLayer ["Layer 4 · 纯视图与设计"]
+  subgraph ViewLayer ["第四层 纯视图与设计"]
     direction TB
-    views["16 个 *view 子包<br/>纯 Props · ui.NewTester 覆盖"]
-    kit["internal/kit<br/>原生控件 · 菜单 · 顶栏"]
-    design["internal/design<br/>6 套主题 · 排版 · 封面"]
+    views["十六个纯视图子包<br/>只接收属性，独立可测"]
+    kit["共享原生控件<br/>菜单、顶栏与样式"]
+    design["设计系统<br/>六套主题、排版与封面"]
   end
 
-  subgraph EngineLayer ["Layer 2 · internal/engine"]
+  subgraph EngineLayer ["第二层 编排引擎"]
     direction TB
-    runtime["runtime<br/>405 生成管线 · 断点续跑<br/>流式恢复 · 角色路由"]
-    workspace["workspace<br/>开书/保存事务 · 备份<br/>分页缓存 · 崩溃转储"]
+    runtime["运行时<br/>生成管线、断点续跑<br/>流式恢复与角色路由"]
+    workspace["工作区<br/>开书与保存事务、备份<br/>分页缓存与崩溃转储"]
   end
 
-  subgraph CoreLayer ["Layer 1 · internal/core · 13 个零 UI 领域包"]
+  subgraph CoreLayer ["第一层 核心领域（十三个零界面包）"]
     direction TB
-    coreData["models · store<br/>llm · prompts"]
-    coreOps["archive · backup · pccore<br/>workflow · taskrun"]
-    coreAI["diagnostics · revision<br/>enhance · distill"]
+    coreData["数据与模型<br/>数据模型、加密存储<br/>模型客户端、提示词编译"]
+    coreOps["存档与协作<br/>存档、备份、PC Core<br/>工作流与后台任务"]
+    coreAI["写作与蒸馏<br/>诊断、气泡修订<br/>增强创作与循证蒸馏"]
   end
 
   subgraph InfraLayer ["基础设施"]
     direction TB
-    support["updater · filedialog · install<br/>installer · plaintext · textutil<br/>version · assets"]
+    support["更新、文件选择、安装与卸载<br/>纯文本编辑、文本工具<br/>版本信息与内嵌图标"]
   end
 
   main --> app
   app --> views
-  app --> kit
-  app --> design
   app --> runtime
   app --> workspace
   app --> support
@@ -86,24 +84,24 @@ flowchart LR
   linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
-发起创作请求时，程序先注入当前写作计划与上下文，再通过 `prompts` 编译器按 Android `v0.8.405` 规范解析视角（POV）与块顺序、经 Token 预算裁剪后发送给模型；流式响应支持断线自动恢复与故障诊断，结果实时渲染到界面并防抖加密落盘：
+发起创作请求时，程序先注入当前写作计划与上下文，再按 Android `v0.8.405` 规范解析视角与提示词块顺序，经预算裁剪后发送给模型；流式响应支持断线自动恢复与故障诊断，结果实时渲染到界面并防抖加密落盘：
 
 ```mermaid
 flowchart LR
   input(["创作指令"]) --> mode{"创作模式"}
-  mode -->|普通续写| context["写作计划与上下文装配"]
-  mode -->|增强创作| enhance["增强创作 5 阶段<br/>检索 · 提纲 · NPC 推演 · 初稿 · 盲评"]
-  mode -->|定向修订| revision["气泡自修改<br/>分句装箱 · 60% 删改红线"]
+  mode -->|普通续写| context["装配写作计划与上下文"]
+  mode -->|增强创作| enhance["增强创作五阶段<br/>检索、提纲、角色推演、初稿与盲评"]
+  mode -->|定向修订| revision["气泡自修改<br/>分句装箱，删改不超过六成"]
 
-  context --> compiler["405 提示词编译器<br/>POV 与块顺序"]
-  compiler --> budget["Token 预算裁剪<br/>术语表 · 上下文总结"]
-  budget --> runtime["7 角色路由<br/>流式恢复 · 故障诊断"]
-  runtime --> client["多协议 LLM 客户端<br/>OpenAI · Responses · Anthropic · Gemini"]
-  client --> stream["流式事件<br/>X-Scene-Draft · 故障诊断"]
+  context --> compiler["提示词编译器<br/>解析视角与块顺序"]
+  compiler --> budget["裁剪上下文<br/>注入术语表与摘要"]
+  budget --> runtime["角色路由<br/>流式恢复与故障诊断"]
+  runtime --> client["多协议模型客户端<br/>OpenAI、Responses、Anthropic、Gemini"]
+  client --> stream["流式事件<br/>场景草稿标记与故障诊断"]
   stream --> writer["创作页渲染"]
 
   enhance --> writer
-  revision --> diff["差异预览 · 版本守卫"]
+  revision --> diff["差异预览与版本守卫"]
   diff -.-> writer
   writer --> save["防抖事务保存"]
   save --> store[("加密分页正文<br/>分片对话存储")]
@@ -129,35 +127,35 @@ flowchart LR
   linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
-增强创作在普通生成之外再经过事前检索、场景提纲、满血初稿、两轮修订与双向盲评；发散模式下会并发推演最多 4 名出场 NPC，结果随对话一并归档：
+增强创作在普通生成之外再经过事前检索、场景提纲、初稿、两轮修订与双向盲评；发散模式下会并发推演最多四名出场角色，结果随对话一并归档：
 
 ```mermaid
 flowchart LR
   subgraph Before ["事前"]
     direction TB
-    lookup["1 · 检索资料与原文"]
-    plan["2 · 构思场景提纲"]
+    lookup["检索资料与原文"]
+    plan["构思场景提纲"]
   end
 
   subgraph During ["事中"]
     direction TB
-    branch{"发散模式？"}
-    npc["≤4 名出场 NPC<br/>并发独立推演"]
-    draft["3 · 满血文风生成初稿"]
+    branch{"是否发散模式"}
+    npc["最多四名出场角色<br/>并发独立推演"]
+    draft["生成初稿"]
   end
 
   subgraph After ["事后"]
     direction TB
-    fact["4a · 事实校对"]
-    polish["4b · 文风修订<br/>禁用词预扫描"]
-    vote{"5 · 双向盲评"}
-    out(["落稿 / 候选版本"])
+    fact["事实校对"]
+    polish["文风修订<br/>禁用词预扫描"]
+    vote{"双向盲评"}
+    out(["落稿或存为候选版本"])
   end
 
   subgraph Fix ["气泡自修改"]
     direction TB
-    revision["分句装箱 · 引号与数字保护<br/>60% 删改红线"]
-    diff["差异预览 · 版本守卫"]
+    revision["分句装箱<br/>保护引号与数字<br/>删改不超过六成"]
+    diff["差异预览与版本守卫"]
   end
 
   lookup --> plan --> branch
@@ -165,7 +163,6 @@ flowchart LR
   branch -->|否| draft
   draft --> fact --> polish --> vote
   vote -->|胜出| out
-  vote -.->|重试| polish
   out --> revision --> diff
 
   classDef beforeN fill:#EEF2FC,stroke:#94AEE8,stroke-width:1.5px,color:#1B3F9E;
@@ -189,24 +186,24 @@ flowchart LR
   linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
-循证蒸馏 v2 把「逐字引文」作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
+循证蒸馏把逐字引文作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
 
 ```mermaid
 flowchart TB
   subgraph Sources ["证据来源"]
     direction LR
-    source[("正文 / 参考资料")] --> evidence["逐字引文校验<br/>≤80 字 · 唯一匹配 · bodyHash"]
+    source[("正文与参考资料")] --> evidence["逐字引文校验<br/>不超过 80 字、唯一匹配、正文哈希"]
   end
 
   subgraph Run ["双路蒸馏"]
     direction LR
-    quick["快速蒸馏<br/>28 字段断点 · 3 次请求配额"]
-    heavy["重型蒸馏<br/>多产物工作区 · binding 校验"]
+    quick["快速蒸馏<br/>28 个字段的断点，最多三次请求"]
+    heavy["重型蒸馏<br/>多产物工作区与绑定校验"]
   end
 
   subgraph Verify ["校验与落库"]
     direction LR
-    patch["VerifiedPatch<br/>补丁与统计"] --> review["证据核验与人工复核"] --> world[("世界书 · 人物卡 · 事件卡")]
+    patch["已校验补丁与统计"] --> review["证据核验与人工复核"] --> world[("世界书、人物卡与事件卡")]
   end
 
   evidence --> quick
@@ -240,14 +237,14 @@ Android 端连接 PC Core 后，可将重型蒸馏、增强创作、翻译任务
 sequenceDiagram
   autonumber
   actor Author as 作者
-  participant Desktop as 桌面端 · PC Core
-  participant Phone as Android 端 · v0.8.405
-  Author->>Desktop: 开启服务 · 生成 ≥32 位设备令牌
+  participant Desktop as 桌面端 PC Core
+  participant Phone as Android 端（v0.8.405）
+  Author->>Desktop: 开启服务并生成至少 32 位设备令牌
   Author->>Phone: 填写地址与令牌完成配对
   rect rgb(238, 242, 252)
     Note over Phone,Desktop: 远程任务
-    Phone->>Desktop: 提交蒸馏 / 增强创作 / 翻译 / 本地模型代理
-    Desktop-->>Phone: 进度 · 指标 · 断线重放事件
+    Phone->>Desktop: 提交蒸馏、增强创作、翻译或本地模型代理
+    Desktop-->>Phone: 推送进度、指标与断线重放事件
   end
   rect rgb(250, 243, 228)
     Note over Phone,Desktop: 正文同步
