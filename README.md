@@ -63,12 +63,12 @@ flowchart LR
   workspace --> coreData
   workspace --> coreOps
 
-  classDef entry fill:#1e293b,stroke:#0f172a,color:#f8fafc;
-  classDef appN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
-  classDef viewN fill:#f0fdf4,stroke:#4ade80,color:#166534;
-  classDef engN fill:#fef3c7,stroke:#f59e0b,color:#92400e;
-  classDef coreN fill:#ede9fe,stroke:#8b5cf6,color:#5b21b6;
-  classDef supN fill:#f1f5f9,stroke:#94a3b8,color:#334155;
+  classDef entry fill:#f4f6f9,stroke:#a3b0c2,stroke-width:1.5px,color:#334155;
+  classDef appN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
+  classDef viewN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
+  classDef engN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
+  classDef coreN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
+  classDef supN fill:#f4f6f9,stroke:#a8b3c4,stroke-width:1.5px,color:#334155;
 
   class main entry;
   class app appN;
@@ -76,6 +76,14 @@ flowchart LR
   class runtime,workspace engN;
   class coreData,coreOps,coreAI coreN;
   class support supN;
+
+  style Entry fill:#f8fafc,stroke:#e2e8f0,stroke-width:1px,color:#334155
+  style AppLayer fill:#f5fbff,stroke:#d6ecfb,stroke-width:1px,color:#0b4a6f
+  style ViewLayer fill:#f5fdf8,stroke:#d5f0e0,stroke-width:1px,color:#14532d
+  style EngineLayer fill:#fffbf2,stroke:#f8e5c2,stroke-width:1px,color:#7c4a03
+  style CoreLayer fill:#faf8ff,stroke:#e6dffb,stroke-width:1px,color:#4c1d95
+  style InfraLayer fill:#f8fafc,stroke:#e2e8f0,stroke-width:1px,color:#334155
+  linkStyle default stroke:#94a3b8,stroke-width:1.4px
 ```
 
 发起创作请求时，程序先注入当前写作计划与上下文，再通过 `prompts` 编译器按 Android `v0.8.405` 规范解析视角（POV）与块顺序、经 Token 预算裁剪后发送给模型；流式响应支持断线自动恢复与故障诊断，结果实时渲染到界面并防抖加密落盘：
@@ -101,14 +109,14 @@ flowchart LR
   save --> store[("加密分页正文<br/>分片对话存储")]
   compiler -.-> snapshot["请求快照与提示词回看"]
 
-  classDef startN fill:#1e293b,stroke:#0f172a,color:#f8fafc;
-  classDef gateN fill:#fff7ed,stroke:#fb923c,color:#9a3412;
-  classDef reqN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
-  classDef orchN fill:#fef3c7,stroke:#f59e0b,color:#92400e;
-  classDef modelN fill:#ede9fe,stroke:#8b5cf6,color:#5b21b6;
-  classDef resN fill:#f0fdf4,stroke:#4ade80,color:#166534;
-  classDef storeN fill:#fce7f3,stroke:#f472b6,color:#9d174d;
-  classDef fixN fill:#f5f3ff,stroke:#a78bfa,color:#5b21b6;
+  classDef startN fill:#f4f6f9,stroke:#a3b0c2,stroke-width:1.5px,color:#334155;
+  classDef gateN fill:#fff4ea,stroke:#f6a56b,stroke-width:1.5px,color:#9a3412;
+  classDef reqN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
+  classDef orchN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
+  classDef modelN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
+  classDef resN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
+  classDef storeN fill:#fff1f5,stroke:#f4a3b8,stroke-width:1.5px,color:#881337;
+  classDef fixN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
 
   class input startN;
   class mode gateN;
@@ -117,6 +125,7 @@ flowchart LR
   class writer,enhance,save,snapshot resN;
   class store storeN;
   class revision,diff fixN;
+  linkStyle default stroke:#94a3b8,stroke-width:1.4px
 ```
 
 增强创作在普通生成之外再经过事前检索、场景提纲、满血初稿、两轮修订与双向盲评；发散模式下会并发推演最多 4 名出场 NPC，结果随对话一并归档：
@@ -158,12 +167,12 @@ flowchart LR
   vote -.->|重试| polish
   out --> revision --> diff
 
-  classDef beforeN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
-  classDef duringN fill:#fef3c7,stroke:#f59e0b,color:#92400e;
-  classDef afterN fill:#f0fdf4,stroke:#4ade80,color:#166534;
-  classDef fixN fill:#ede9fe,stroke:#8b5cf6,color:#5b21b6;
-  classDef gateN fill:#fff7ed,stroke:#fb923c,color:#9a3412;
-  classDef endN fill:#1e293b,stroke:#0f172a,color:#f8fafc;
+  classDef beforeN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
+  classDef duringN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
+  classDef afterN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
+  classDef fixN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
+  classDef gateN fill:#fff4ea,stroke:#f6a56b,stroke-width:1.5px,color:#9a3412;
+  classDef endN fill:#e9fbf8,stroke:#6fd3cf,stroke-width:1.5px,color:#115e59;
 
   class lookup,plan beforeN;
   class branch,npc,draft duringN;
@@ -171,6 +180,12 @@ flowchart LR
   class out endN;
   class revision,diff fixN;
   class branch,vote gateN;
+
+  style Before fill:#f5fbff,stroke:#d6ecfb,stroke-width:1px,color:#0b4a6f
+  style During fill:#fffbf2,stroke:#f8e5c2,stroke-width:1px,color:#7c4a03
+  style After fill:#f5fdf8,stroke:#d5f0e0,stroke-width:1px,color:#14532d
+  style Fix fill:#faf8ff,stroke:#e6dffb,stroke-width:1px,color:#4c1d95
+  linkStyle default stroke:#94a3b8,stroke-width:1.4px
 ```
 
 循证蒸馏 v2 把「逐字引文」作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
@@ -186,17 +201,18 @@ flowchart LR
   review --> world[("世界书 · 人物卡 · 事件卡")]
   review -.->|退回重蒸| evidence
 
-  classDef srcN fill:#f1f5f9,stroke:#94a3b8,color:#334155;
-  classDef evN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
-  classDef runN fill:#fef3c7,stroke:#f59e0b,color:#92400e;
-  classDef outN fill:#f0fdf4,stroke:#4ade80,color:#166534;
-  classDef dbN fill:#fce7f3,stroke:#f472b6,color:#9d174d;
+  classDef srcN fill:#f4f6f9,stroke:#a3b0c2,stroke-width:1.5px,color:#334155;
+  classDef evN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
+  classDef runN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
+  classDef outN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
+  classDef dbN fill:#fff1f5,stroke:#f4a3b8,stroke-width:1.5px,color:#881337;
 
   class source srcN;
   class evidence evN;
   class quick,heavy runN;
   class patch,review outN;
   class world dbN;
+  linkStyle default stroke:#94a3b8,stroke-width:1.4px
 ```
 
 Android 端连接 PC Core 后，可将重型蒸馏、增强创作、翻译任务与本地模型代理交由桌面端执行。两端同时修改正文并发生冲突时，由作者确认保留哪一侧：
@@ -209,12 +225,12 @@ sequenceDiagram
   participant Phone as Android 端 · v0.8.405
   Author->>Desktop: 开启服务 · 生成 ≥32 位设备令牌
   Author->>Phone: 填写地址与令牌完成配对
-  rect rgb(224, 242, 254)
+  rect rgb(238, 247, 255)
     Note over Phone,Desktop: 远程任务
     Phone->>Desktop: 提交蒸馏 / 增强创作 / 翻译 / 本地模型代理
     Desktop-->>Phone: 进度 · 指标 · 断线重放事件
   end
-  rect rgb(254, 243, 199)
+  rect rgb(255, 247, 232)
     Note over Phone,Desktop: 正文同步
     Phone->>Desktop: 回传正文修订
     alt 版本冲突
