@@ -14,54 +14,54 @@
 项目采用由 `.golangci.yml`（`depguard`）和 `scripts/frthink/arch.py` 强制约束的 **4 层单向架构**：
 
 ```mermaid
-flowchart TB
-  subgraph Entry ["入口 · main.go"]
-    direction LR
-    main["窗口 · 菜单 · 密钥环 · PC Core 启动"]
+flowchart LR
+  subgraph Entry ["入口"]
+    direction TB
+    main(["main.go<br/>窗口 · 菜单 · 密钥环<br/>PC Core 启动"])
   end
 
-  subgraph L3 ["Layer 3 · internal/app"]
-    direction LR
-    app["薄 App 壳<br/>域控制器 · 命令面板 · MyGo 响应式图"]
+  subgraph AppLayer ["Layer 3 · internal/app"]
+    direction TB
+    app["薄 App 壳<br/>域控制器 · 命令面板<br/>MyGo 响应式图"]
   end
 
-  subgraph L4 ["Layer 4 · 纯视图与设计"]
-    direction LR
+  subgraph ViewLayer ["Layer 4 · 纯视图与设计"]
+    direction TB
     views["16 个 *view 子包<br/>纯 Props · ui.NewTester 覆盖"]
-    ui["internal/kit<br/>原生控件 · 菜单 · 顶栏"]
+    kit["internal/kit<br/>原生控件 · 菜单 · 顶栏"]
     design["internal/design<br/>6 套主题 · 排版 · 封面"]
   end
 
-  subgraph L2 ["Layer 2 · internal/engine"]
-    direction LR
+  subgraph EngineLayer ["Layer 2 · internal/engine"]
+    direction TB
     runtime["runtime<br/>405 生成管线 · 断点续跑<br/>流式恢复 · 角色路由"]
     workspace["workspace<br/>开书/保存事务 · 备份<br/>分页缓存 · 崩溃转储"]
   end
 
-  subgraph L1 ["Layer 1 · internal/core（13 个零 UI 领域包）"]
-    direction LR
-    coreA["models · store · llm · prompts"]
-    coreB["archive · backup · pccore · workflow"]
-    coreC["taskrun · diagnostics<br/>revision · enhance · distill"]
+  subgraph CoreLayer ["Layer 1 · internal/core · 13 个零 UI 领域包"]
+    direction TB
+    coreData["models · store<br/>llm · prompts"]
+    coreOps["archive · backup · pccore<br/>workflow · taskrun"]
+    coreAI["diagnostics · revision<br/>enhance · distill"]
   end
 
-  subgraph Support ["基础设施"]
-    direction LR
+  subgraph InfraLayer ["基础设施"]
+    direction TB
     support["updater · filedialog · install<br/>installer · plaintext · textutil<br/>version · assets"]
   end
 
   main --> app
   app --> views
-  app --> ui
+  app --> kit
   app --> design
   app --> runtime
   app --> workspace
   app --> support
-  runtime --> coreA
-  runtime --> coreB
-  runtime --> coreC
-  workspace --> coreA
-  workspace --> coreB
+  runtime --> coreData
+  runtime --> coreOps
+  runtime --> coreAI
+  workspace --> coreData
+  workspace --> coreOps
 
   classDef entry fill:#1e293b,stroke:#0f172a,color:#f8fafc;
   classDef appN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
@@ -72,9 +72,9 @@ flowchart TB
 
   class main entry;
   class app appN;
-  class views,ui,design viewN;
+  class views,kit,design viewN;
   class runtime,workspace engN;
-  class coreA,coreB,coreC coreN;
+  class coreData,coreOps,coreAI coreN;
   class support supN;
 ```
 
@@ -82,94 +82,121 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  subgraph Request ["请求"]
-    direction TB
-    input["创作指令"]
-    context["写作计划与上下文装配"]
-  end
+  input(["创作指令"]) --> mode{"创作模式"}
+  mode -->|普通续写| context["写作计划与上下文装配"]
+  mode -->|增强创作| enhance["增强创作 5 阶段<br/>检索 · 提纲 · NPC 推演 · 初稿 · 盲评"]
+  mode -->|定向修订| revision["气泡自修改<br/>分句装箱 · 60% 删改红线"]
 
-  subgraph Orchestrate ["编排 · engine/runtime"]
-    direction TB
-    compiler["405 提示词编译器<br/>POV 与块顺序"]
-    budget["Token 预算裁剪<br/>术语表 · 上下文总结"]
-    runtime["7 角色路由<br/>流式恢复 · 故障诊断"]
-  end
+  context --> compiler["405 提示词编译器<br/>POV 与块顺序"]
+  compiler --> budget["Token 预算裁剪<br/>术语表 · 上下文总结"]
+  budget --> runtime["7 角色路由<br/>流式恢复 · 故障诊断"]
+  runtime --> client["多协议 LLM 客户端<br/>OpenAI · Responses · Anthropic · Gemini"]
+  client --> stream["流式事件<br/>X-Scene-Draft · 故障诊断"]
+  stream --> writer["创作页渲染"]
 
-  subgraph Models ["模型"]
-    direction TB
-    client["多协议 LLM 客户端<br/>OpenAI · Responses · Anthropic · Gemini"]
-  end
+  enhance --> writer
+  revision --> diff["差异预览 · 版本守卫"]
+  diff -.-> writer
+  writer --> save["防抖事务保存"]
+  save --> store[("加密分页正文<br/>分片对话存储")]
+  compiler -.-> snapshot["请求快照与提示词回看"]
 
-  subgraph Results ["结果与落盘"]
-    direction TB
-    writer["创作页渲染<br/>气泡自修改"]
-    enhance["增强创作 5 阶段管线"]
-    save["防抖事务保存"]
-    store["加密分页正文<br/>分片对话存储"]
-    snapshot["请求快照与提示词回看"]
-  end
-
-  input --> context --> compiler --> budget --> runtime --> client
-  client --> writer
-  client --> enhance
-  writer --> save --> store
-  compiler -.-> snapshot
-
+  classDef startN fill:#1e293b,stroke:#0f172a,color:#f8fafc;
+  classDef gateN fill:#fff7ed,stroke:#fb923c,color:#9a3412;
   classDef reqN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
   classDef orchN fill:#fef3c7,stroke:#f59e0b,color:#92400e;
   classDef modelN fill:#ede9fe,stroke:#8b5cf6,color:#5b21b6;
   classDef resN fill:#f0fdf4,stroke:#4ade80,color:#166534;
   classDef storeN fill:#fce7f3,stroke:#f472b6,color:#9d174d;
+  classDef fixN fill:#f5f3ff,stroke:#a78bfa,color:#5b21b6;
 
-  class input,context reqN;
-  class compiler,budget,runtime orchN;
-  class client modelN;
-  class writer,enhance,snapshot resN;
-  class save,store storeN;
+  class input startN;
+  class mode gateN;
+  class context,compiler,budget,runtime orchN;
+  class client,stream modelN;
+  class writer,enhance,save,snapshot resN;
+  class store storeN;
+  class revision,diff fixN;
 ```
 
 增强创作在普通生成之外再经过事前检索、场景提纲、满血初稿、两轮修订与双向盲评；发散模式下会并发推演最多 4 名出场 NPC，结果随对话一并归档：
 
 ```mermaid
-flowchart TB
+flowchart LR
   subgraph Before ["事前"]
-    direction LR
+    direction TB
     lookup["1 · 检索资料与原文"]
     plan["2 · 构思场景提纲"]
   end
 
   subgraph During ["事中"]
-    direction LR
-    npc["发散模式<br/>≤4 名出场 NPC 并发推演"]
+    direction TB
+    branch{"发散模式？"}
+    npc["≤4 名出场 NPC<br/>并发独立推演"]
     draft["3 · 满血文风生成初稿"]
   end
 
   subgraph After ["事后"]
-    direction LR
-    revise["4 · 事实校对 + 文风修订<br/>2 轮 · 禁用词预扫描"]
-    vote["5 · 双向盲评定稿"]
-    out["落稿 / 候选版本"]
+    direction TB
+    fact["4a · 事实校对"]
+    polish["4b · 文风修订<br/>禁用词预扫描"]
+    vote{"5 · 双向盲评"}
+    out(["落稿 / 候选版本"])
   end
 
   subgraph Fix ["气泡自修改"]
-    direction LR
+    direction TB
     revision["分句装箱 · 引号与数字保护<br/>60% 删改红线"]
     diff["差异预览 · 版本守卫"]
   end
 
-  lookup --> plan --> npc --> draft
-  plan --> draft
-  draft --> revise --> vote --> out --> revision --> diff
+  lookup --> plan --> branch
+  branch -->|是| npc --> draft
+  branch -->|否| draft
+  draft --> fact --> polish --> vote
+  vote -->|胜出| out
+  vote -.->|重试| polish
+  out --> revision --> diff
 
   classDef beforeN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
   classDef duringN fill:#fef3c7,stroke:#f59e0b,color:#92400e;
   classDef afterN fill:#f0fdf4,stroke:#4ade80,color:#166534;
   classDef fixN fill:#ede9fe,stroke:#8b5cf6,color:#5b21b6;
+  classDef gateN fill:#fff7ed,stroke:#fb923c,color:#9a3412;
+  classDef endN fill:#1e293b,stroke:#0f172a,color:#f8fafc;
 
   class lookup,plan beforeN;
-  class npc,draft duringN;
-  class revise,vote,out afterN;
+  class branch,npc,draft duringN;
+  class fact,polish,vote afterN;
+  class out endN;
   class revision,diff fixN;
+  class branch,vote gateN;
+```
+
+循证蒸馏 v2 把「逐字引文」作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
+
+```mermaid
+flowchart LR
+  source[("正文 / 参考资料")] --> evidence["逐字引文校验<br/>≤80 字 · 唯一匹配 · bodyHash"]
+  evidence --> quick["快速蒸馏<br/>28 字段断点 · 3 次请求配额"]
+  evidence --> heavy["重型蒸馏<br/>多产物工作区 · binding 校验"]
+  quick --> patch["VerifiedPatch<br/>补丁与统计"]
+  heavy --> patch
+  patch --> review["证据核验与人工复核"]
+  review --> world[("世界书 · 人物卡 · 事件卡")]
+  review -.->|退回重蒸| evidence
+
+  classDef srcN fill:#f1f5f9,stroke:#94a3b8,color:#334155;
+  classDef evN fill:#e0f2fe,stroke:#38bdf8,color:#075985;
+  classDef runN fill:#fef3c7,stroke:#f59e0b,color:#92400e;
+  classDef outN fill:#f0fdf4,stroke:#4ade80,color:#166534;
+  classDef dbN fill:#fce7f3,stroke:#f472b6,color:#9d174d;
+
+  class source srcN;
+  class evidence evN;
+  class quick,heavy runN;
+  class patch,review outN;
+  class world dbN;
 ```
 
 Android 端连接 PC Core 后，可将重型蒸馏、增强创作、翻译任务与本地模型代理交由桌面端执行。两端同时修改正文并发生冲突时，由作者确认保留哪一侧：
@@ -180,20 +207,23 @@ sequenceDiagram
   actor Author as 作者
   participant Desktop as 桌面端 · PC Core
   participant Phone as Android 端 · v0.8.405
-  Author->>Desktop: 开启服务并生成 32 位以上设备令牌
+  Author->>Desktop: 开启服务 · 生成 ≥32 位设备令牌
   Author->>Phone: 填写地址与令牌完成配对
   rect rgb(224, 242, 254)
     Note over Phone,Desktop: 远程任务
     Phone->>Desktop: 提交蒸馏 / 增强创作 / 翻译 / 本地模型代理
-    Desktop-->>Phone: 推送进度、指标与断线重放事件
+    Desktop-->>Phone: 进度 · 指标 · 断线重放事件
   end
   rect rgb(254, 243, 199)
     Note over Phone,Desktop: 正文同步
     Phone->>Desktop: 回传正文修订
-    Desktop->>Author: 冲突时确认保留本机或采用远端
+    alt 版本冲突
+      Desktop->>Author: 确认保留本机或采用远端
+    else 无冲突
+      Desktop-->>Phone: 静默合并
+    end
   end
 ```
-
 ## 核心功能
 
 ### 1. 创作、增强写作与阅读
