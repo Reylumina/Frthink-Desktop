@@ -192,14 +192,27 @@ flowchart LR
 循证蒸馏 v2 把「逐字引文」作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
 
 ```mermaid
-flowchart LR
-  source[("正文 / 参考资料")] --> evidence["逐字引文校验<br/>≤80 字 · 唯一匹配 · bodyHash"]
-  evidence --> quick["快速蒸馏<br/>28 字段断点 · 3 次请求配额"]
-  evidence --> heavy["重型蒸馏<br/>多产物工作区 · binding 校验"]
-  quick --> patch["VerifiedPatch<br/>补丁与统计"]
+flowchart TB
+  subgraph Sources ["证据来源"]
+    direction LR
+    source[("正文 / 参考资料")] --> evidence["逐字引文校验<br/>≤80 字 · 唯一匹配 · bodyHash"]
+  end
+
+  subgraph Run ["双路蒸馏"]
+    direction LR
+    quick["快速蒸馏<br/>28 字段断点 · 3 次请求配额"]
+    heavy["重型蒸馏<br/>多产物工作区 · binding 校验"]
+  end
+
+  subgraph Verify ["校验与落库"]
+    direction LR
+    patch["VerifiedPatch<br/>补丁与统计"] --> review["证据核验与人工复核"] --> world[("世界书 · 人物卡 · 事件卡")]
+  end
+
+  evidence --> quick
+  evidence --> heavy
+  quick --> patch
   heavy --> patch
-  patch --> review["证据核验与人工复核"]
-  review --> world[("世界书 · 人物卡 · 事件卡")]
   review -.->|退回重蒸| evidence
 
   classDef srcN fill:#F4EFE6,stroke:#C9BDA9,stroke-width:1.5px,color:#4B4237;
@@ -213,12 +226,17 @@ flowchart LR
   class quick,heavy runN;
   class patch,review outN;
   class world dbN;
+
+  style Sources fill:#F8F5EE,stroke:#E1D8C9,stroke-width:1px,color:#4B4237
+  style Run fill:#FBF6EC,stroke:#EDDFC4,stroke-width:1px,color:#7A5010
+  style Verify fill:#F2F8F4,stroke:#CFE5D7,stroke-width:1px,color:#1D5A3C
   linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
 Android 端连接 PC Core 后，可将重型蒸馏、增强创作、翻译任务与本地模型代理交由桌面端执行。两端同时修改正文并发生冲突时，由作者确认保留哪一侧：
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#F6F1E8", "primaryTextColor": "#29231E", "primaryBorderColor": "#C9BDA9", "lineColor": "#8C7F6B", "actorBkg": "#F6F1E8", "actorBorder": "#8C7F6B", "actorTextColor": "#29231E", "actorLineColor": "#C9BDA9", "signalColor": "#5C5349", "signalTextColor": "#29231E", "labelBoxBkgColor": "#EEF2FC", "labelBoxBorderColor": "#94AEE8", "labelTextColor": "#1B3F9E", "noteBkgColor": "#FAF3E4", "noteBorderColor": "#D9B87A", "noteTextColor": "#7A5010", "activationBkgColor": "#FAEEE8", "activationBorderColor": "#D99A82", "sequenceNumberColor": "#FFFDF9"}}}%%
 sequenceDiagram
   autonumber
   actor Author as 作者
