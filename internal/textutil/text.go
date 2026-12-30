@@ -119,6 +119,30 @@ func Indent(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+// HeadRunes returns at most the first maxRunes runes of s.
+func HeadRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes])
+}
+
+// TailRunes returns at most the last maxRunes runes of s.
+func TailRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[len(r)-maxRunes:])
+}
+
 func clipRunes(text string, limit int) (string, bool) {
 	runes := 0
 	for offset := range text {

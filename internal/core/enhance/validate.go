@@ -83,9 +83,9 @@ func stripCodeFence(raw string) string {
 	}
 	start := 1
 	end := len(lines)
-	for i := len(lines) - 1; i >= start; i-- {
-		if strings.TrimSpace(lines[i]) == "```" {
-			end = i
+	for i := range slices.Backward(lines[start:]) {
+		if strings.TrimSpace(lines[start+i]) == "```" {
+			end = start + i
 			break
 		}
 	}

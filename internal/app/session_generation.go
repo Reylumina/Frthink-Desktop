@@ -488,7 +488,7 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.SharedSources = a.sharedPromptSnapshots(s)
 		in.Settings = a.snapshot()
 		in.History = models.CloneChatMessages(history)
-		in.WritingPlan = models.CloneWritingPlan(s.Payload.ActiveWritingPlan())
+		in.WritingPlan = models.ClonePlan(s.Payload.ActiveWritingPlan())
 	} else {
 		in.World = s.Payload.World
 		in.EnabledUniverseIDs = s.Payload.EnabledUniverseEntryIDs

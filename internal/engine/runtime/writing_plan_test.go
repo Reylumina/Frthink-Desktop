@@ -50,7 +50,7 @@ func TestAssembleChatPromptWritingPlanInjection(t *testing.T) {
 	}
 
 	// Disabled plan must not be injected.
-	disabled := models.CloneWritingPlan(plan)
+	disabled := models.ClonePlan(plan)
 	disabled.Enabled = false
 	outDisabled := AssembleChatPrompt(PromptInputs{
 		BodyText:    "雨越下越大。",
@@ -62,7 +62,7 @@ func TestAssembleChatPromptWritingPlanInjection(t *testing.T) {
 	}
 
 	// Completed plan must not be injected.
-	completed := models.CloneWritingPlan(plan)
+	completed := models.ClonePlan(plan)
 	completed.SetActiveStage(len(completed.Stages))
 	outCompleted := AssembleChatPrompt(PromptInputs{
 		BodyText:    "雨越下越大。",

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 const (
@@ -55,7 +56,7 @@ func Run(ctx context.Context, caller Caller, in Input, onStep func([]Step)) (Res
 	emit("lookup", StepRunning, "正在建立全库索引", "")
 	lookupNotes := runLookup(ctx, caller, in)
 	knowledgeCount := countKnowledgeItems(in)
-	emit("lookup", StepDone, fmt.Sprintf("事前 · 检索完成（知识库 %d 条）", knowledgeCount), truncateRunesHead(lookupNotes, 120))
+	emit("lookup", StepDone, fmt.Sprintf("事前 · 检索完成（知识库 %d 条）", knowledgeCount), textutil.HeadRunes(lookupNotes, 120))
 
 	if err := ctx.Err(); err != nil {
 		return res, err
@@ -67,7 +68,7 @@ func Run(ctx context.Context, caller Caller, in Input, onStep func([]Step)) (Res
 	if err != nil {
 		return res, fmt.Errorf("增强模式异常：%w", err)
 	}
-	emit("plan", StepDone, "事前 · 构思场景提纲", truncateRunesHead(outline, 120))
+	emit("plan", StepDone, "事前 · 构思场景提纲", textutil.HeadRunes(outline, 120))
 
 	if err := ctx.Err(); err != nil {
 		return res, err
@@ -159,16 +160,16 @@ func runLookup(ctx context.Context, caller Caller, in Input) string {
 		return ""
 	}
 	prompt := "基于写作需求筛选与本场最相关的设定、事实与原文线索，简明列出要点；无相关内容返回空。\n写作需求：" +
-		strings.TrimSpace(in.UserPrompt) + "\n\n资料：\n" + truncateRunesHead(base, factExtractMaxRunes)
+		strings.TrimSpace(in.UserPrompt) + "\n\n资料：\n" + textutil.HeadRunes(base, factExtractMaxRunes)
 	raw, err := caller.Call(ctx, models.ModelRoleStructureEdit, []models.LLMMessage{
 		{Role: string(models.RoleUser), Content: prompt},
 	}, "")
 	if err != nil {
-		return truncateRunesHead(base, 2400)
+		return textutil.HeadRunes(base, 2400)
 	}
 	cleaned := strings.TrimSpace(stripThinking(raw))
 	if cleaned == "" {
-		return truncateRunesHead(base, 2400)
+		return textutil.HeadRunes(base, 2400)
 	}
 	return cleaned
 }
@@ -189,7 +190,7 @@ func runPlan(ctx context.Context, caller Caller, mode Mode, in Input, lookupNote
 	}
 	if v := strings.TrimSpace(in.RecentContext); v != "" {
 		b.WriteString("\n近期上文：\n")
-		b.WriteString(truncateRunesTail(v, 1200))
+		b.WriteString(textutil.TailRunes(v, 1200))
 		b.WriteString("\n")
 	}
 	if v := strings.TrimSpace(in.PlotSummary); v != "" {
@@ -214,7 +215,7 @@ func runPlan(ctx context.Context, caller Caller, mode Mode, in Input, lookupNote
 	if err != nil {
 		return "", err
 	}
-	return truncateRunesHead(strings.TrimSpace(stripThinking(raw)), planMaxRunes), nil
+	return textutil.HeadRunes(strings.TrimSpace(stripThinking(raw)), planMaxRunes), nil
 }
 
 func runNPCReasoning(
@@ -265,7 +266,7 @@ func runNPCReasoning(
 				return
 			}
 			results[i] = note
-			preview := truncateRunesHead(strings.ReplaceAll(note, "\n", " "), npcStepDetailRunes)
+			preview := textutil.HeadRunes(strings.ReplaceAll(note, "\n", " "), npcStepDetailRunes)
 			emit(id, StepDone, baseLabels[i]+" · "+preview, note)
 		})
 	}
@@ -305,7 +306,7 @@ func buildDraftMessages(mode Mode, in Input, npcBriefing, lookupNotes, outline s
 	writeSection(&b, "本轮资料简报", lookupNotes)
 	if v := strings.TrimSpace(in.RecentContext); v != "" {
 		b.WriteString("【紧邻正文（保持文风与语感连贯）】\n")
-		b.WriteString(truncateRunesTail(v, recentContextLimit))
+		b.WriteString(textutil.TailRunes(v, recentContextLimit))
 		b.WriteString("\n\n")
 	}
 	writeSection(&b, "本场提纲", outline)

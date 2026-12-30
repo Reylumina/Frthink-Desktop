@@ -1,7 +1,7 @@
 package models
 
 // AgentProfile defines a configurable writing agent persona and model binding,
-// mirroring Android v0.8.227's AgentProfile.
+// mirroring Android v0.8.405's AgentProfile.
 type AgentProfile struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -13,7 +13,7 @@ type AgentProfile struct {
 }
 
 // SkillProfile defines a reusable global or agent-bound skill, mirroring
-// Android v0.8.227's SkillProfile.
+// Android v0.8.405's SkillProfile.
 type SkillProfile struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
@@ -24,7 +24,7 @@ type SkillProfile struct {
 }
 
 // AgentTaskEvent is one ordered step in a writing agent task. The field set
-// follows Android v0.8.236's AgentTaskEvents so a paired client can show the
+// follows Android v0.8.405's AgentTaskEvents so a paired client can show the
 // same timeline.
 type AgentTaskEvent struct {
 	Seq       int    `json:"seq"`

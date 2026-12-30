@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 const (
@@ -100,7 +101,7 @@ func extractVoiceSamples(card models.CharacterCard) []string {
 				if trimmed == "" {
 					continue
 				}
-				samples = append(samples, truncateRunesHead(trimmed, npcVoiceSampleLimit))
+				samples = append(samples, textutil.HeadRunes(trimmed, npcVoiceSampleLimit))
 				if len(samples) >= npcVoiceSampleCount {
 					return samples
 				}
@@ -116,20 +117,20 @@ func BuildNPCPrompt(card models.CharacterCard, recentSituation, turnContext stri
 	name := strings.TrimSpace(card.Name)
 	profile := npcProfilePayload{
 		Name:          name,
-		Identity:      truncateRunesHead(strings.TrimSpace(card.Identity), npcIdentityLimit),
-		Personality:   truncateRunesHead(strings.TrimSpace(card.Personality), npcPersonalityLimit),
-		Goals:         truncateRunesHead(strings.TrimSpace(card.Goals), npcGoalsLimit),
-		Boundaries:    truncateRunesHead(strings.TrimSpace(card.Boundaries), npcBoundariesLimit),
-		Relationships: truncateRunesHead(strings.TrimSpace(card.RelationshipAttitudes), npcRelationshipsLimit),
-		Voice:         truncateRunesHead(strings.TrimSpace(card.Voice), npcVoiceLimit),
+		Identity:      textutil.HeadRunes(strings.TrimSpace(card.Identity), npcIdentityLimit),
+		Personality:   textutil.HeadRunes(strings.TrimSpace(card.Personality), npcPersonalityLimit),
+		Goals:         textutil.HeadRunes(strings.TrimSpace(card.Goals), npcGoalsLimit),
+		Boundaries:    textutil.HeadRunes(strings.TrimSpace(card.Boundaries), npcBoundariesLimit),
+		Relationships: textutil.HeadRunes(strings.TrimSpace(card.RelationshipAttitudes), npcRelationshipsLimit),
+		Voice:         textutil.HeadRunes(strings.TrimSpace(card.Voice), npcVoiceLimit),
 		VoiceSamples:  extractVoiceSamples(card),
 	}
 	profileJSON, err := json.Marshal(profile)
 	if err != nil {
 		profileJSON = []byte("{}")
 	}
-	situation := truncateRunesTail(strings.TrimSpace(recentSituation), npcSituationTailLimit)
-	turn := truncateRunesHead(strings.TrimSpace(turnContext), npcTurnContextLimit)
+	situation := textutil.TailRunes(strings.TrimSpace(recentSituation), npcSituationTailLimit)
+	turn := textutil.HeadRunes(strings.TrimSpace(turnContext), npcTurnContextLimit)
 
 	var b strings.Builder
 	b.WriteString("完全代入")

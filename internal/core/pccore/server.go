@@ -1,5 +1,5 @@
 // Package pccore implements the local PC Core HTTP server that pairs with
-// Android v0.8.227 and v0.8.236 over LAN or Tailscale, exposing health, event
+// Android v0.8.405 over LAN or Tailscale, exposing health, event
 // replay, heavy distillation jobs, conflict resolution, and body sync
 // endpoints.
 package pccore

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -223,8 +224,11 @@ func applyAnthropicThinking(body map[string]any, request Request, providerLevel 
 }
 
 func markHistoryBreakpoint(chat []anthropicMessage) {
+	if len(chat) < 2 {
+		return
+	}
 	stableIdx := -1
-	for i := len(chat) - 2; i >= 0; i-- {
+	for i := range slices.Backward(chat[:len(chat)-1]) {
 		if chat[i].Role == "assistant" && len(chat[i].Content) > 0 {
 			if t, _ := chat[i].Content[len(chat[i].Content)-1]["type"].(string); t == "text" {
 				stableIdx = i
@@ -236,7 +240,7 @@ func markHistoryBreakpoint(chat []anthropicMessage) {
 		return
 	}
 	prefixTokens := 0
-	for i := 0; i <= stableIdx; i++ {
+	for i := range stableIdx + 1 {
 		for _, block := range chat[i].Content {
 			if text, ok := block["text"].(string); ok {
 				prefixTokens += Estimate(text)

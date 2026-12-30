@@ -60,10 +60,9 @@ func MigrateLegacyGlobalPreset(raw string) []GlobalPresetItem {
 // MigrateLegacyAIFlavorRules converts legacy newline-delimited AI flavor rules
 // into structured items, deduplicating non-empty lines while preserving order.
 func MigrateLegacyAIFlavorRules(raw string) []AIFlavorRule {
-	lines := strings.Split(raw, "\n")
-	seen := make(map[string]struct{}, len(lines))
-	out := make([]AIFlavorRule, 0, len(lines))
-	for _, line := range lines {
+	seen := make(map[string]struct{})
+	var out []AIFlavorRule
+	for line := range strings.SplitSeq(raw, "\n") {
 		text := strings.TrimSpace(line)
 		if text == "" {
 			continue

@@ -11,6 +11,7 @@ import (
 
 	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 const (
@@ -209,30 +210,8 @@ func normalizeEnhancedSteps(steps []EnhancedStep) []EnhancedStep {
 	return out
 }
 
-func truncateTailRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[len(r)-maxRunes:])
-}
-
-func truncateHeadRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes])
-}
-
 func sanitizeEnhancedRequest(req EnhancedJobRequest) EnhancedJobRequest {
-	req.RecentContext = truncateTailRunes(req.RecentContext, enhancedRecentContextMaxRunes)
+	req.RecentContext = textutil.TailRunes(req.RecentContext, enhancedRecentContextMaxRunes)
 	if req.StyleSkill != nil && len(req.StyleSkill.Examples) > enhancedStyleExamplesMax {
 		cp := *req.StyleSkill
 		cp.Examples = slices.Clone(req.StyleSkill.Examples[:enhancedStyleExamplesMax])
@@ -243,7 +222,7 @@ func sanitizeEnhancedRequest(req EnhancedJobRequest) EnhancedJobRequest {
 		for i, group := range req.CorpusReferences {
 			out := make([]string, len(group))
 			for j, item := range group {
-				out[j] = truncateHeadRunes(item, enhancedCorpusItemMaxRunes)
+				out[j] = textutil.HeadRunes(item, enhancedCorpusItemMaxRunes)
 			}
 			refs[i] = out
 		}

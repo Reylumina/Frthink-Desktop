@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 const (
@@ -33,9 +34,9 @@ type WritingPlanInput struct {
 	SourceMessageID  string
 }
 
-// BuildWritingPlanGenerateMessages builds system and user messages for creating
+// WritingPlanMessages builds system and user messages for creating
 // a new writing plan from scratch.
-func BuildWritingPlanGenerateMessages(in WritingPlanInput) []models.LLMMessage {
+func WritingPlanMessages(in WritingPlanInput) []models.LLMMessage {
 	total := in.TotalTargetWords
 	if total <= 0 {
 		total = models.WritingPlanDefaultTargetWords
@@ -43,7 +44,7 @@ func BuildWritingPlanGenerateMessages(in WritingPlanInput) []models.LLMMessage {
 	goal := strings.TrimSpace(in.Goal)
 	sys := joinPromptLines(in.SystemPrefix, writingPlanGenerateInstruction)
 	ctxBlock := buildWritingPlanContextBlock(in.Plans, "", in.Characters, goal)
-	tail := tailRunes(in.Manuscript, writingPlanTailRunes)
+	tail := textutil.TailRunes(in.Manuscript, writingPlanTailRunes)
 	user := fmt.Sprintf("目标字数：%d\n创作目标：%s\n%s正文末尾：\n%s\n", total, goal, ctxBlock, tail)
 	return []models.LLMMessage{
 		{Role: "system", Content: sys},
@@ -51,13 +52,13 @@ func BuildWritingPlanGenerateMessages(in WritingPlanInput) []models.LLMMessage {
 	}
 }
 
-// BuildWritingPlanPatchMessages builds system and user messages for patching an
+// WritingPlanPatchMessages builds system and user messages for patching an
 // existing writing plan in place according to revisionNote.
-func BuildWritingPlanPatchMessages(in WritingPlanInput, existing models.WritingPlan, revisionNote string) []models.LLMMessage {
+func WritingPlanPatchMessages(in WritingPlanInput, existing models.WritingPlan, revisionNote string) []models.LLMMessage {
 	goal := cmp.Or(strings.TrimSpace(in.Goal), strings.TrimSpace(existing.Goal))
 	sys := joinPromptLines(in.SystemPrefix, writingPlanPatchInstruction)
 	ctxBlock := buildWritingPlanContextBlock(in.Plans, existing.ID, in.Characters, revisionNote+"\n"+goal)
-	tail := tailRunes(in.Manuscript, writingPlanTailRunes)
+	tail := textutil.TailRunes(in.Manuscript, writingPlanTailRunes)
 	formatted := formatWritingPlanForPatch(existing)
 	user := fmt.Sprintf("%s\n原计划：\n%s\n用户修改意见：\n%s\n%s\n正文末尾：\n%s",
 		writingPlanPatchInstruction, formatted, strings.TrimSpace(revisionNote), ctxBlock, tail)
@@ -120,8 +121,8 @@ func formatWritingPlanForPatch(plan models.WritingPlan) string {
 
 func buildWritingPlanContextBlock(plans []models.WritingPlan, excludeID string, chars []models.CharacterCard, queryText string) string {
 	var b strings.Builder
-	if prev := models.LatestCompletedOtherPlan(plans, excludeID); prev != nil && len(prev.Stages) > 0 {
-		lastOutline := tailRunes(prev.Stages[len(prev.Stages)-1].Outline, writingPlanPrevOutlineTail)
+	if prev := models.LatestCompletedPlan(plans, excludeID); prev != nil && len(prev.Stages) > 0 {
+		lastOutline := textutil.TailRunes(prev.Stages[len(prev.Stages)-1].Outline, writingPlanPrevOutlineTail)
 		fmt.Fprintf(&b, "前序计划收尾（以正文为准）：%s · %s\n", prev.DisplayTitle(), lastOutline)
 	}
 	if len(chars) > 0 && strings.TrimSpace(queryText) != "" {
@@ -150,17 +151,6 @@ func characterMentioned(card models.CharacterCard, text string) bool {
 		}
 	}
 	return false
-}
-
-func tailRunes(text string, limit int) string {
-	if limit <= 0 || text == "" {
-		return ""
-	}
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[len(runes)-limit:])
 }
 
 func stripThinkingBlocks(raw string) string {
@@ -206,9 +196,9 @@ func parseSharePercent(v any) int {
 	return models.WritingPlanDefaultShare
 }
 
-// ParseWritingPlanResponse parses a JSON response from the LLM into a normalized
+// ParseWritingPlan parses a JSON response from the LLM into a normalized
 // WritingPlan (2..20 stages, wordSharePercent clamped to 5..80 summing to 100).
-func ParseWritingPlanResponse(raw string) (models.WritingPlan, error) {
+func ParseWritingPlan(raw string) (models.WritingPlan, error) {
 	cleaned := strings.TrimSpace(StripJSONFence(stripThinkingBlocks(raw)))
 	obj, ok := ExtractFirstJSONObject(cleaned)
 	if !ok {
@@ -250,7 +240,7 @@ func ParseWritingPlanResponse(raw string) (models.WritingPlan, error) {
 		Title:            cmp.Or(strings.TrimSpace(parsed.Title), models.WritingPlanDefaultTitle),
 		Goal:             strings.TrimSpace(parsed.Goal),
 		TotalTargetWords: models.WritingPlanDefaultTargetWords,
-		Stages:           models.NormalizeWritingPlanStages(stages),
+		Stages:           models.NormalizePlanStages(stages),
 		ActiveStageIndex: 0,
 		Enabled:          false,
 		UpdatedAt:        models.Now(),
@@ -259,9 +249,9 @@ func ParseWritingPlanResponse(raw string) (models.WritingPlan, error) {
 	return plan, nil
 }
 
-// ParseWritingPlanPatchResponse parses a patch response while validating 1-based
+// ParseWritingPlanPatch parses a patch response while validating 1-based
 // stage numbering and preserving existing identity, enabled flag, and totalTargetWords.
-func ParseWritingPlanPatchResponse(raw string, existing models.WritingPlan) (models.WritingPlan, error) {
+func ParseWritingPlanPatch(raw string, existing models.WritingPlan) (models.WritingPlan, error) {
 	cleaned := strings.TrimSpace(StripJSONFence(stripThinkingBlocks(raw)))
 	obj, ok := ExtractFirstJSONObject(cleaned)
 	if !ok {
@@ -300,7 +290,7 @@ func ParseWritingPlanPatchResponse(raw string, existing models.WritingPlan) (mod
 		Title:            cmp.Or(strings.TrimSpace(parsed.Title), existing.DisplayTitle()),
 		Goal:             cmp.Or(strings.TrimSpace(parsed.Goal), existing.Goal),
 		TotalTargetWords: max(1, existing.TotalTargetWords),
-		Stages:           models.NormalizeWritingPlanStages(stages),
+		Stages:           models.NormalizePlanStages(stages),
 		ActiveStageIndex: existing.ActiveStageIndex,
 		Enabled:          existing.Enabled,
 		SourceMessageID:  existing.SourceMessageID,

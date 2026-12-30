@@ -162,7 +162,7 @@ func TranslationMessages(segment string) []models.LLMMessage {
 // strict 2-message format (system + user) with the exact TranslationSystem
 // instruction so ValidateDedicatedMessages always passes.
 func TranslationMessagesWithGlossary(segment string, glossary []models.TranslationGlossaryEntry) []models.LLMMessage {
-	hits := models.MatchTranslationGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment)
+	hits := models.MatchGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment)
 	if len(hits) == 0 {
 		return TranslationMessages(segment)
 	}

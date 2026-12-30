@@ -42,10 +42,10 @@ func NewTranslationGlossaryEntry(source, target string) TranslationGlossaryEntry
 	}
 }
 
-// ValidateTranslationGlossaryTerm checks a single source or target term against
+// ValidateGlossaryTerm checks a single source or target term against
 // the v0.8.405 glossary rules (non-empty, <= 64 runes, no ISO control chars).
 // It returns the trimmed text and a user-facing error message when invalid.
-func ValidateTranslationGlossaryTerm(raw, emptyMsg, tooLongMsg string) (string, string) {
+func ValidateGlossaryTerm(raw, emptyMsg, tooLongMsg string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", emptyMsg
@@ -59,10 +59,10 @@ func ValidateTranslationGlossaryTerm(raw, emptyMsg, tooLongMsg string) (string, 
 	return trimmed, ""
 }
 
-// NormalizeTranslationGlossary trims whitespace, drops disabled or invalid
+// NormalizeGlossary trims whitespace, drops disabled or invalid
 // entries (empty side, > 64 runes on either side, or control characters), and
 // deduplicates by source keeping the first valid entry in original order.
-func NormalizeTranslationGlossary(entries []TranslationGlossaryEntry) []TranslationGlossaryEntry {
+func NormalizeGlossary(entries []TranslationGlossaryEntry) []TranslationGlossaryEntry {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -72,8 +72,8 @@ func NormalizeTranslationGlossary(entries []TranslationGlossaryEntry) []Translat
 		if !entry.IsEnabled() {
 			continue
 		}
-		source, srcErr := ValidateTranslationGlossaryTerm(entry.Source, "empty", "too_long")
-		target, dstErr := ValidateTranslationGlossaryTerm(entry.Target, "empty", "too_long")
+		source, srcErr := ValidateGlossaryTerm(entry.Source, "empty", "too_long")
+		target, dstErr := ValidateGlossaryTerm(entry.Target, "empty", "too_long")
 		if srcErr != "" || dstErr != "" {
 			continue
 		}
@@ -94,17 +94,17 @@ func NormalizeTranslationGlossary(entries []TranslationGlossaryEntry) []Translat
 	return out
 }
 
-// MatchTranslationGlossary returns up to limit normalized glossary entries
+// MatchGlossary returns up to limit normalized glossary entries
 // whose Source appears in segmentText, preserving glossary order. A limit <= 0
 // defaults to MaxTranslationGlossaryHitsPerSegment (16).
-func MatchTranslationGlossary(entries []TranslationGlossaryEntry, segmentText string, limit int) []TranslationGlossaryEntry {
+func MatchGlossary(entries []TranslationGlossaryEntry, segmentText string, limit int) []TranslationGlossaryEntry {
 	if segmentText == "" || len(entries) == 0 {
 		return nil
 	}
 	if limit <= 0 {
 		limit = MaxTranslationGlossaryHitsPerSegment
 	}
-	normalized := NormalizeTranslationGlossary(entries)
+	normalized := NormalizeGlossary(entries)
 	if len(normalized) == 0 {
 		return nil
 	}
@@ -124,9 +124,9 @@ func MatchTranslationGlossary(entries []TranslationGlossaryEntry, segmentText st
 	return hits
 }
 
-// ParseTranslationGlossaryText parses Android v0.8.405's newline-delimited
+// ParseGlossaryText parses Android v0.8.405's newline-delimited
 // "source=target" glossary string, splitting on the first '=' per line.
-func ParseTranslationGlossaryText(raw string) []TranslationGlossaryEntry {
+func ParseGlossaryText(raw string) []TranslationGlossaryEntry {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -145,11 +145,11 @@ func ParseTranslationGlossaryText(raw string) []TranslationGlossaryEntry {
 			Target: target,
 		})
 	}
-	return NormalizeTranslationGlossary(entries)
+	return NormalizeGlossary(entries)
 }
 
-// CloneTranslationGlossary deep-copies glossary entries and their Enabled flags.
-func CloneTranslationGlossary(src []TranslationGlossaryEntry) []TranslationGlossaryEntry {
+// CloneGlossary deep-copies glossary entries and their Enabled flags.
+func CloneGlossary(src []TranslationGlossaryEntry) []TranslationGlossaryEntry {
 	if src == nil {
 		return nil
 	}

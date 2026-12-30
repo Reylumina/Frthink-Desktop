@@ -1,18 +1,17 @@
 // Package models holds the value types shared by the desktop port.
 //
-// Field names and JSON tags follow the Android v0.8.236 wire format and the
+// Field names and JSON tags follow the Android v0.8.405 wire format and the
 // desktop local storage format so project directories and JSON archives stay
 // portable between the two apps.
 package models
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+	"uuid"
 )
 
 // Date is a JSON date in the shared wire format 2006-01-02T15:04:05Z, without
@@ -62,23 +61,7 @@ func (d *Date) UnmarshalJSON(data []byte) error {
 
 // NewID returns a random UUID v4 string.
 func NewID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	var out [36]byte
-	hex.Encode(out[0:8], b[0:4])
-	out[8] = '-'
-	hex.Encode(out[9:13], b[4:6])
-	out[13] = '-'
-	hex.Encode(out[14:18], b[6:8])
-	out[18] = '-'
-	hex.Encode(out[19:23], b[8:10])
-	out[23] = '-'
-	hex.Encode(out[24:36], b[10:16])
-	return string(out[:])
+	return uuid.NewV4().String()
 }
 
 // SingleLine collapses newlines into the Chinese semicolon, as P11 requires

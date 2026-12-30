@@ -11,7 +11,7 @@ const (
 )
 
 // ReaderFontChoice selects the prose font family across reading, editing and
-// conversation surfaces, mirroring Android v0.8.227's ReaderFontChoice.
+// conversation surfaces, mirroring Android v0.8.405's ReaderFontChoice.
 type ReaderFontChoice string
 
 // The bundled reader typefaces beside the system default.
@@ -46,7 +46,7 @@ func (f ReaderFontChoice) Title() string {
 	}
 }
 
-// MotionFrameRate mirrors Android v0.8.227's MotionFrameRate enum.
+// MotionFrameRate mirrors Android v0.8.405's MotionFrameRate enum.
 type MotionFrameRate string
 
 // The motion frame-rate values kept for archive parity.

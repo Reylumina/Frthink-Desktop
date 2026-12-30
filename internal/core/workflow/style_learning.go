@@ -199,8 +199,8 @@ func SanitizeStyleCheckpoint(cp *models.StyleCheckpoint) (models.StyleCheckpoint
 	return next, false, nil
 }
 
-// StyleLearningAnalyzeMessages builds the Stage 0 (analyze) prompt messages.
-func StyleLearningAnalyzeMessages(sourceText string) []models.LLMMessage {
+// StyleAnalyzeMessages builds the Stage 0 (analyze) prompt messages.
+func StyleAnalyzeMessages(sourceText string) []models.LLMMessage {
 	sampled, isSampled := SampleStyleSourceText(sourceText)
 	userContent := "原文：" + sampled
 	if isSampled {
@@ -212,8 +212,8 @@ func StyleLearningAnalyzeMessages(sourceText string) []models.LLMMessage {
 	}
 }
 
-// StyleLearningSkillMessages builds the Stage 1 (skill) prompt messages.
-func StyleLearningSkillMessages(cp models.StyleCheckpoint) []models.LLMMessage {
+// StyleSkillMessages builds the Stage 1 (skill) prompt messages.
+func StyleSkillMessages(cp models.StyleCheckpoint) []models.LLMMessage {
 	partsJSON, _ := json.Marshal(cp.Parts)
 	exclusions := strings.Join(cp.Exclusions, "、")
 	userContent := "文学品读结果：\n" + string(partsJSON)
@@ -227,8 +227,8 @@ func StyleLearningSkillMessages(cp models.StyleCheckpoint) []models.LLMMessage {
 	}
 }
 
-// StyleLearningExamplesMessages builds the Stage 2 (examples) prompt messages.
-func StyleLearningExamplesMessages(cp models.StyleCheckpoint, retry bool) []models.LLMMessage {
+// StyleExamplesMessages builds the Stage 2 (examples) prompt messages.
+func StyleExamplesMessages(cp models.StyleCheckpoint, retry bool) []models.LLMMessage {
 	var prompt string
 	if raw, ok := cp.Parts["skill_prompt"]; ok {
 		_ = json.Unmarshal(raw, &prompt)
@@ -342,9 +342,9 @@ func ParseStyleExamplesPart(raw string, exclusions []string) ([]models.StyleExam
 	return examples, nil
 }
 
-// AssembleStyleSkillFromCheckpoint materializes a complete StyleSkill from a
+// AssembleStyleSkill materializes a complete StyleSkill from a
 // checkpoint whose completed count has reached 3.
-func AssembleStyleSkillFromCheckpoint(cp models.StyleCheckpoint, sourceText, sourceHash string) (models.StyleSkill, error) {
+func AssembleStyleSkill(cp models.StyleCheckpoint, sourceText, sourceHash string) (models.StyleSkill, error) {
 	if cp.Completed < 3 {
 		return models.StyleSkill{}, ErrStyleJSONIncomplete
 	}
@@ -420,7 +420,7 @@ func RunStyleLearning(ctx context.Context, opts StyleLearningOptions) (models.St
 		{
 			name: StyleStageAnalyze,
 			run: func() error {
-				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleLearningAnalyzeMessages(opts.SourceText))
+				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleAnalyzeMessages(opts.SourceText))
 				if err != nil {
 					return err
 				}
@@ -436,7 +436,7 @@ func RunStyleLearning(ctx context.Context, opts StyleLearningOptions) (models.St
 		{
 			name: StyleStageSkill,
 			run: func() error {
-				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleLearningSkillMessages(cp))
+				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleSkillMessages(cp))
 				if err != nil {
 					return err
 				}
@@ -488,12 +488,12 @@ func RunStyleLearning(ctx context.Context, opts StyleLearningOptions) (models.St
 	}
 
 	hash := SHA256Hex(opts.SourceText)
-	skill, err := AssembleStyleSkillFromCheckpoint(cp, opts.SourceText, hash)
+	skill, err := AssembleStyleSkill(cp, opts.SourceText, hash)
 	return skill, cp, err
 }
 
 func runStyleExamplesStage(ctx context.Context, client llm.Client, model string, cp models.StyleCheckpoint) ([]models.StyleExample, error) {
-	raw, err := completeStyleStage(ctx, client, model, StyleLearningExamplesMessages(cp, false))
+	raw, err := completeStyleStage(ctx, client, model, StyleExamplesMessages(cp, false))
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +501,7 @@ func runStyleExamplesStage(ctx context.Context, client llm.Client, model string,
 	if err == nil {
 		return examples, nil
 	}
-	rawRetry, errRetry := completeStyleStage(ctx, client, model, StyleLearningExamplesMessages(cp, true))
+	rawRetry, errRetry := completeStyleStage(ctx, client, model, StyleExamplesMessages(cp, true))
 	if errRetry != nil {
 		return nil, errRetry
 	}

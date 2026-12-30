@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-func TestNormalizeTranslationGlossary(t *testing.T) {
+func TestNormalizeGlossary(t *testing.T) {
 	exact64 := strings.Repeat("甲", MaxTranslationGlossaryTermRunes)
 	over65 := strings.Repeat("乙", MaxTranslationGlossaryTermRunes+1)
 
@@ -23,7 +23,7 @@ func TestNormalizeTranslationGlossary(t *testing.T) {
 		{ID: "9", Source: exact64, Target: exact64},
 	}
 
-	got := NormalizeTranslationGlossary(entries)
+	got := NormalizeGlossary(entries)
 	if len(got) != 2 {
 		t.Fatalf("len = %d, want 2: %+v", len(got), got)
 	}
@@ -57,7 +57,7 @@ func TestMatchTranslationGlossaryCapAndOrder(t *testing.T) {
 		ID: "miss", Source: "NotPresent", Target: "不会出现",
 	})
 
-	hits := MatchTranslationGlossary(glossary, text.String(), 0)
+	hits := MatchGlossary(glossary, text.String(), 0)
 	if len(hits) != MaxTranslationGlossaryHitsPerSegment {
 		t.Fatalf("hits len = %d, want %d", len(hits), MaxTranslationGlossaryHitsPerSegment)
 	}
@@ -68,14 +68,14 @@ func TestMatchTranslationGlossaryCapAndOrder(t *testing.T) {
 		t.Fatalf("last hit = %+v, want Term15", hits[15])
 	}
 
-	if limited := MatchTranslationGlossary(glossary, text.String(), 3); len(limited) != 3 {
+	if limited := MatchGlossary(glossary, text.String(), 3); len(limited) != 3 {
 		t.Fatalf("limited len = %d, want 3", len(limited))
 	}
 }
 
-func TestParseTranslationGlossaryText(t *testing.T) {
+func TestParseGlossaryText(t *testing.T) {
 	raw := "\n  Foo = 福  \nFoo=弗\nBadLine\nA=B=C\n=NoSource\nNoTarget=\n"
-	got := ParseTranslationGlossaryText(raw)
+	got := ParseGlossaryText(raw)
 	if len(got) != 2 {
 		t.Fatalf("len = %d, want 2: %+v", len(got), got)
 	}

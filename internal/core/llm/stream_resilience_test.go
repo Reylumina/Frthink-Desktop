@@ -106,8 +106,8 @@ func assertStreamFailure(t *testing.T, text string, failure *Event, partial stri
 	if failure.Reason != scenario.wantReason {
 		t.Fatalf("failure reason = %q, want %q", failure.Reason, scenario.wantReason)
 	}
-	var apiErr *Error
-	if !errors.As(failure.Err, &apiErr) {
+	apiErr, ok := errors.AsType[*Error](failure.Err)
+	if !ok {
 		t.Fatalf("error = %T %v, want *Error", failure.Err, failure.Err)
 	}
 	if apiErr.Kind != scenario.wantErrorKind {

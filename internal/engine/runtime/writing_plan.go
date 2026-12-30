@@ -19,14 +19,14 @@ func (r *ProviderRuntime) GenerateWritingPlan(
 	in workflow.WritingPlanInput,
 ) (models.WritingPlan, error) {
 	model := ResolveRoleModel(settings, provider, models.ModelRolePrimary)
-	messages := workflow.BuildWritingPlanGenerateMessages(in)
+	messages := workflow.WritingPlanMessages(in)
 	req := workflow.WritingPlanRequestParams(model, messages)
 	client := r.NewClient(provider, apiKey)
 	raw, err := client.Complete(ctx, req)
 	if err != nil {
 		return models.WritingPlan{}, err
 	}
-	plan, err := workflow.ParseWritingPlanResponse(raw)
+	plan, err := workflow.ParseWritingPlan(raw)
 	if err != nil {
 		return models.WritingPlan{}, err
 	}
@@ -50,12 +50,12 @@ func (r *ProviderRuntime) PatchWritingPlan(
 	revisionNote string,
 ) (models.WritingPlan, error) {
 	model := ResolveRoleModel(settings, provider, models.ModelRolePrimary)
-	messages := workflow.BuildWritingPlanPatchMessages(in, existing, revisionNote)
+	messages := workflow.WritingPlanPatchMessages(in, existing, revisionNote)
 	req := workflow.WritingPlanRequestParams(model, messages)
 	client := r.NewClient(provider, apiKey)
 	raw, err := client.Complete(ctx, req)
 	if err != nil {
 		return models.WritingPlan{}, err
 	}
-	return workflow.ParseWritingPlanPatchResponse(raw, existing)
+	return workflow.ParseWritingPlanPatch(raw, existing)
 }

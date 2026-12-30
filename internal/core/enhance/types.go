@@ -109,25 +109,3 @@ type Result struct {
 type Caller interface {
 	Call(ctx context.Context, role models.ModelRole, messages []models.LLMMessage, attemptID string) (string, error)
 }
-
-func truncateRunesHead(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes])
-}
-
-func truncateRunesTail(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[len(r)-maxRunes:])
-}

@@ -64,7 +64,7 @@ func TestWritingPlanStripAndDialogRender(t *testing.T) {
 	tt.Close()
 
 	// Completed plan offers quick switch to next uncompleted plan.
-	done := *models.CloneWritingPlan(plan)
+	done := *models.ClonePlan(plan)
 	done.SetActiveStage(len(done.Stages))
 	next := models.WritingPlan{
 		ID:     "p2",

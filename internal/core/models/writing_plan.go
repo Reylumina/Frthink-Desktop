@@ -122,7 +122,7 @@ func (p *WritingPlan) Normalize() {
 	if p.TotalTargetWords <= 0 {
 		p.TotalTargetWords = WritingPlanDefaultTargetWords
 	}
-	p.Stages = NormalizeWritingPlanStages(p.Stages)
+	p.Stages = NormalizePlanStages(p.Stages)
 	idx := max(0, min(p.ActiveStageIndex, len(p.Stages)))
 	for i := range p.Stages {
 		if p.Stages[i].ID == "" {
@@ -146,9 +146,9 @@ func (p *WritingPlan) Normalize() {
 	}
 }
 
-// NormalizeWritingPlanStages enforces v0.8.405 stage bounds:
+// NormalizePlanStages enforces v0.8.405 stage bounds:
 // 2..20 stages, each wordSharePercent clamped to 5..80, total exactly 100.
-func NormalizeWritingPlanStages(stages []WritingPlanStage) []WritingPlanStage {
+func NormalizePlanStages(stages []WritingPlanStage) []WritingPlanStage {
 	out := slices.Clone(stages)
 	if len(out) > WritingPlanMaxStages {
 		out = out[:WritingPlanMaxStages]
@@ -257,16 +257,16 @@ func (p *ProjectPayload) ActiveWritingPlan() *WritingPlan {
 	return nil
 }
 
-// EnforceSingleEnabledWritingPlan keeps at most one plan enabled (the last one
+// SingleEnabledPlan keeps at most one plan enabled (the last one
 // marked enabled), matching v0.8.405 §2.2.2.
-func EnforceSingleEnabledWritingPlan(plans []WritingPlan, fallback *WritingPlan) []WritingPlan {
+func SingleEnabledPlan(plans []WritingPlan, fallback *WritingPlan) []WritingPlan {
 	if len(plans) == 0 {
 		if fallback == nil {
 			return nil
 		}
-		return []WritingPlan{*CloneWritingPlan(fallback)}
+		return []WritingPlan{*ClonePlan(fallback)}
 	}
-	out := CloneWritingPlans(plans)
+	out := ClonePlans(plans)
 	lastEnabled := -1
 	for i := range slices.Backward(out) {
 		if out[i].Enabled {
@@ -285,9 +285,9 @@ func EnforceSingleEnabledWritingPlan(plans []WritingPlan, fallback *WritingPlan)
 	return out
 }
 
-// LatestCompletedOtherPlan returns the most recently updated completed plan
+// LatestCompletedPlan returns the most recently updated completed plan
 // excluding excludeID, used for previous-plan handoff context (§2.4.1).
-func LatestCompletedOtherPlan(plans []WritingPlan, excludeID string) *WritingPlan {
+func LatestCompletedPlan(plans []WritingPlan, excludeID string) *WritingPlan {
 	var best *WritingPlan
 	for i := range plans {
 		cand := &plans[i]
@@ -304,10 +304,10 @@ func LatestCompletedOtherPlan(plans []WritingPlan, excludeID string) *WritingPla
 	return best
 }
 
-// AdvanceWritingPlanInList updates the plan matching planID in place: if
+// AdvancePlanInList updates the plan matching planID in place: if
 // optionalIndex != nil it jumps to that stage index; otherwise it advances by 1.
-func AdvanceWritingPlanInList(plans []WritingPlan, planID string, optionalIndex *int) ([]WritingPlan, bool) {
-	out := CloneWritingPlans(plans)
+func AdvancePlanInList(plans []WritingPlan, planID string, optionalIndex *int) ([]WritingPlan, bool) {
+	out := ClonePlans(plans)
 	for i := range out {
 		if out[i].ID != planID {
 			continue
@@ -324,8 +324,8 @@ func AdvanceWritingPlanInList(plans []WritingPlan, planID string, optionalIndex 
 	return out, false
 }
 
-// CloneWritingPlan deep-copies a single WritingPlan pointer.
-func CloneWritingPlan(src *WritingPlan) *WritingPlan {
+// ClonePlan deep-copies a single WritingPlan pointer.
+func ClonePlan(src *WritingPlan) *WritingPlan {
 	if src == nil {
 		return nil
 	}
@@ -334,8 +334,8 @@ func CloneWritingPlan(src *WritingPlan) *WritingPlan {
 	return &cp
 }
 
-// CloneWritingPlans deep-copies a slice of WritingPlan values.
-func CloneWritingPlans(src []WritingPlan) []WritingPlan {
+// ClonePlans deep-copies a slice of WritingPlan values.
+func ClonePlans(src []WritingPlan) []WritingPlan {
 	if src == nil {
 		return nil
 	}

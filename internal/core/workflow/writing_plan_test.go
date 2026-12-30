@@ -32,7 +32,7 @@ func TestBuildWritingPlanGenerateAndPatchMessages(t *testing.T) {
 		},
 	}
 
-	gen := BuildWritingPlanGenerateMessages(in)
+	gen := WritingPlanMessages(in)
 	if len(gen) != 2 {
 		t.Fatalf("len(gen) = %d, want 2", len(gen))
 	}
@@ -64,7 +64,7 @@ func TestBuildWritingPlanGenerateAndPatchMessages(t *testing.T) {
 			{ID: "s2", Title: "合", Outline: "收尾", WordSharePercent: 60},
 		},
 	}
-	patch := BuildWritingPlanPatchMessages(in, existing, "把第二阶段改为反转收尾")
+	patch := WritingPlanPatchMessages(in, existing, "把第二阶段改为反转收尾")
 	if !strings.Contains(patch[1].Content, "原计划：") || !strings.Contains(patch[1].Content, "把第二阶段改为反转收尾") {
 		t.Fatalf("unexpected patch user prompt: %s", patch[1].Content)
 	}
@@ -84,7 +84,7 @@ func TestParseWritingPlanResponseAndPatchValidation(t *testing.T) {
 		]
 	}` + "\n```"
 
-	plan, err := ParseWritingPlanResponse(raw)
+	plan, err := ParseWritingPlan(raw)
 	if err != nil {
 		t.Fatalf("ParseWritingPlanResponse: %v", err)
 	}
@@ -108,12 +108,12 @@ func TestParseWritingPlanResponseAndPatchValidation(t *testing.T) {
 	existing.TotalTargetWords = 9000
 
 	badPatch := `{"title":"雨夜追踪","stages":[{"number":1,"title":"A","outline":"B","wordSharePercent":50},{"number":3,"title":"C","outline":"D","wordSharePercent":50}]}`
-	if _, err := ParseWritingPlanPatchResponse(badPatch, existing); err == nil || !strings.Contains(err.Error(), "阶段编号不匹配") {
+	if _, err := ParseWritingPlanPatch(badPatch, existing); err == nil || !strings.Contains(err.Error(), "阶段编号不匹配") {
 		t.Fatalf("expected numbering mismatch error, got %v", err)
 	}
 
 	goodPatch := `{"title":"雨夜追踪","stages":[{"number":1,"title":"A","outline":"B","wordSharePercent":40},{"number":2,"title":"C","outline":"D","wordSharePercent":60}]}`
-	patched, err := ParseWritingPlanPatchResponse(goodPatch, existing)
+	patched, err := ParseWritingPlanPatch(goodPatch, existing)
 	if err != nil {
 		t.Fatalf("ParseWritingPlanPatchResponse: %v", err)
 	}

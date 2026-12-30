@@ -7,7 +7,7 @@ import (
 
 func TestNormalizeWritingPlanStagesBoundsAndSum(t *testing.T) {
 	// Empty pads to 2 stages summing to 100.
-	empty := NormalizeWritingPlanStages(nil)
+	empty := NormalizePlanStages(nil)
 	if len(empty) != WritingPlanMinStages {
 		t.Fatalf("empty len = %d, want %d", len(empty), WritingPlanMinStages)
 	}
@@ -16,7 +16,7 @@ func TestNormalizeWritingPlanStagesBoundsAndSum(t *testing.T) {
 	}
 
 	// Single stage pads to 2.
-	one := NormalizeWritingPlanStages([]WritingPlanStage{{Title: "开篇", Outline: "引入", WordSharePercent: 95}})
+	one := NormalizePlanStages([]WritingPlanStage{{Title: "开篇", Outline: "引入", WordSharePercent: 95}})
 	if len(one) != 2 {
 		t.Fatalf("one len = %d, want 2", len(one))
 	}
@@ -32,7 +32,7 @@ func TestNormalizeWritingPlanStagesBoundsAndSum(t *testing.T) {
 	for i := range many {
 		many[i] = WritingPlanStage{Title: "S", Outline: "O", WordSharePercent: 10}
 	}
-	norm := NormalizeWritingPlanStages(many)
+	norm := NormalizePlanStages(many)
 	if len(norm) != WritingPlanMaxStages {
 		t.Fatalf("many len = %d, want %d", len(norm), WritingPlanMaxStages)
 	}
@@ -92,23 +92,23 @@ func TestActiveWritingPlanAndSingleEnabled(t *testing.T) {
 	if active := p.ActiveWritingPlan(); active == nil || active.ID != "b" {
 		t.Fatalf("expected last enabled plan b, got %+v", active)
 	}
-	enforced := EnforceSingleEnabledWritingPlan(p.WritingPlans, nil)
+	enforced := SingleEnabledPlan(p.WritingPlans, nil)
 	if enforced[0].Enabled || !enforced[1].Enabled || enforced[2].Enabled {
 		t.Fatalf("expected only b enabled, got %+v", enforced)
 	}
 }
 
-func TestLatestCompletedOtherPlan(t *testing.T) {
+func TestLatestCompletedPlan(t *testing.T) {
 	now := time.Now()
 	plans := []WritingPlan{
 		{ID: "old", Title: "旧", Stages: []WritingPlanStage{{Title: "a"}, {Title: "b"}}, ActiveStageIndex: 2, UpdatedAt: Date{Time: now.Add(-2 * time.Hour)}},
 		{ID: "new", Title: "新", Stages: []WritingPlanStage{{Title: "a"}, {Title: "b"}}, ActiveStageIndex: 2, UpdatedAt: Date{Time: now}},
 		{ID: "open", Title: "未完", Stages: []WritingPlanStage{{Title: "a"}, {Title: "b"}}, ActiveStageIndex: 1, UpdatedAt: Date{Time: now.Add(time.Hour)}},
 	}
-	if got := LatestCompletedOtherPlan(plans, "new"); got == nil || got.ID != "old" {
+	if got := LatestCompletedPlan(plans, "new"); got == nil || got.ID != "old" {
 		t.Fatalf("exclude new -> got %+v, want old", got)
 	}
-	if got := LatestCompletedOtherPlan(plans, ""); got == nil || got.ID != "new" {
+	if got := LatestCompletedPlan(plans, ""); got == nil || got.ID != "new" {
 		t.Fatalf("no exclude -> got %+v, want new", got)
 	}
 }

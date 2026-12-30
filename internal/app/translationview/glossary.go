@@ -145,11 +145,11 @@ func glossaryEntryRow(p Props, entry models.TranslationGlossaryEntry) {
 // glossary. It returns trimmed source/target text and an empty error string on
 // success.
 func ValidateGlossaryInput(existing []models.TranslationGlossaryEntry, rawSource, rawTarget string) (string, string, string) {
-	source, errMsg := models.ValidateTranslationGlossaryTerm(rawSource, "请填写原文", "原文最多 64 个字符")
+	source, errMsg := models.ValidateGlossaryTerm(rawSource, "请填写原文", "原文最多 64 个字符")
 	if errMsg != "" {
 		return "", "", errMsg
 	}
-	target, errMsg := models.ValidateTranslationGlossaryTerm(rawTarget, "请填写译名", "译名最多 64 个字符")
+	target, errMsg := models.ValidateGlossaryTerm(rawTarget, "请填写译名", "译名最多 64 个字符")
 	if errMsg != "" {
 		return "", "", errMsg
 	}

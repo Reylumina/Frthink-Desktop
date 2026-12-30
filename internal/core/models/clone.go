@@ -115,9 +115,9 @@ func CloneProjectPayload(src ProjectPayload) ProjectPayload {
 		out.OnlineDistillationCheckpoint.Characters = CloneCharacterCards(src.OnlineDistillationCheckpoint.Characters)
 		out.OnlineDistillationCheckpoint.Events = CloneEventCards(src.OnlineDistillationCheckpoint.Events)
 	}
-	out.TranslationGlossary = CloneTranslationGlossary(src.TranslationGlossary)
-	out.WritingPlan = CloneWritingPlan(src.WritingPlan)
-	out.WritingPlans = CloneWritingPlans(src.WritingPlans)
+	out.TranslationGlossary = CloneGlossary(src.TranslationGlossary)
+	out.WritingPlan = ClonePlan(src.WritingPlan)
+	out.WritingPlans = ClonePlans(src.WritingPlans)
 	return out
 }
 
@@ -137,7 +137,7 @@ func CloneChatMessages(src []ChatMessage) []ChatMessage {
 	for i := range out {
 		out[i].Variants = slices.Clone(out[i].Variants)
 		out[i].VariantReasonings = slices.Clone(out[i].VariantReasonings)
-		out[i].WritingPlanDraft = CloneWritingPlan(src[i].WritingPlanDraft)
+		out[i].WritingPlanDraft = ClonePlan(src[i].WritingPlanDraft)
 		out[i].NPCNotes = slices.Clone(src[i].NPCNotes)
 	}
 	return out

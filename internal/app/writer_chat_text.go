@@ -199,8 +199,8 @@ func (c *writerController) syncLegacyWritingPlan(s *Session) {
 	if len(s.Payload.WritingPlans) == 0 {
 		return
 	}
-	s.Payload.WritingPlans = models.EnforceSingleEnabledWritingPlan(s.Payload.WritingPlans, s.Payload.WritingPlan)
-	s.Payload.WritingPlan = models.CloneWritingPlan(s.Payload.ActiveWritingPlan())
+	s.Payload.WritingPlans = models.SingleEnabledPlan(s.Payload.WritingPlans, s.Payload.WritingPlan)
+	s.Payload.WritingPlan = models.ClonePlan(s.Payload.ActiveWritingPlan())
 }
 
 func (c *writerController) writingPlanStrip(s *Session) {
@@ -221,7 +221,7 @@ func (c *writerController) writingPlanStrip(s *Session) {
 					return
 				}
 				advance := func() {
-					if updated, ok := models.AdvanceWritingPlanInList(s.Payload.WritingPlans, active.ID, nil); ok {
+					if updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, active.ID, nil); ok {
 						s.Payload.WritingPlans = updated
 						c.syncLegacyWritingPlan(s)
 						s.scheduleSave(a)
@@ -279,7 +279,7 @@ func (c *writerController) writingPlanDialog(s *Session) {
 					bumpRevSignal(a, &c.writerControlsRev)
 				},
 				OnSetStage: func(planID string, idx int) {
-					if updated, ok := models.AdvanceWritingPlanInList(s.Payload.WritingPlans, planID, &idx); ok {
+					if updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, planID, &idx); ok {
 						s.Payload.WritingPlans = updated
 						c.syncLegacyWritingPlan(s)
 						s.scheduleSave(a)
@@ -368,7 +368,7 @@ func (c *writerController) generateWritingPlan(s *Session, goal string, totalWor
 		Goal:             goal,
 		TotalTargetWords: totalWords,
 		Manuscript:       s.Body.String(),
-		Plans:            models.CloneWritingPlans(s.Payload.WritingPlans),
+		Plans:            models.ClonePlans(s.Payload.WritingPlans),
 		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
 	}
 	runID := uint64(models.Now().Millis())
@@ -424,12 +424,12 @@ func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
 	settings := a.snapshot()
 	provCopy := *provider
 	apiKey := a.providerCtrl.providerAPIKey(provider)
-	existing := *models.CloneWritingPlan(target)
+	existing := *models.ClonePlan(target)
 	in := workflow.WritingPlanInput{
 		Goal:             cmp.Or(strings.TrimSpace(c.planGoalSig.Peek()), existing.Goal),
 		TotalTargetWords: existing.TotalTargetWords,
 		Manuscript:       s.Body.String(),
-		Plans:            models.CloneWritingPlans(s.Payload.WritingPlans),
+		Plans:            models.ClonePlans(s.Payload.WritingPlans),
 		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
 	}
 	runID := uint64(models.Now().Millis())

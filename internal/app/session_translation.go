@@ -286,7 +286,7 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 	batch := translationBatch{ctx: ctx, app: a, run: run, owner: owner, sourceVersion: sourceVersion}
 	providerCopy := *provider
 	settingsCopy := a.settings
-	glossaryCopy := models.CloneTranslationGlossary(t.session.Payload.TranslationGlossary)
+	glossaryCopy := models.CloneGlossary(t.session.Payload.TranslationGlossary)
 	go func() {
 		defer cancel()
 		ok := a.ai.RunTranslationBatch(
@@ -454,11 +454,11 @@ func (t *sessionTranslator) AddGlossaryEntry(a *App, rawSource, rawTarget string
 	if s == nil {
 		return "当前未打开书项目"
 	}
-	source, errMsg := models.ValidateTranslationGlossaryTerm(rawSource, "请填写原文", "原文最多 64 个字符")
+	source, errMsg := models.ValidateGlossaryTerm(rawSource, "请填写原文", "原文最多 64 个字符")
 	if errMsg != "" {
 		return errMsg
 	}
-	target, errMsg := models.ValidateTranslationGlossaryTerm(rawTarget, "请填写译名", "译名最多 64 个字符")
+	target, errMsg := models.ValidateGlossaryTerm(rawTarget, "请填写译名", "译名最多 64 个字符")
 	if errMsg != "" {
 		return errMsg
 	}

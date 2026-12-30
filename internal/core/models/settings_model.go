@@ -173,7 +173,7 @@ type AppSettings struct {
 	ReaderFont                          ReaderFontChoice `json:"readerFont,omitempty"`
 	UIFont                              ReaderFontChoice `json:"uiFont,omitempty"`
 
-	// Writing agents and skill profiles kept for Android v0.8.227 parity.
+	// Writing agents and skill profiles kept for Android v0.8.405 parity.
 	Agents               []AgentProfile `json:"agents,omitempty"`
 	SkillProfiles        []SkillProfile `json:"skillProfiles,omitempty"`
 	RequireAgentApproval bool           `json:"requireAgentApproval,omitempty"`

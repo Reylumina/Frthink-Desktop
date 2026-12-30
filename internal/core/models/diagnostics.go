@@ -4,7 +4,7 @@ package models
 const DiagnosticReportFormat = "frthink-task-diagnostics-v1"
 
 // DiagnosticEvent records one structured runtime event for LLM generation,
-// world refresh, distillation, or body sync, mirroring Android v0.8.227.
+// world refresh, distillation, or body sync, mirroring Android v0.8.405.
 type DiagnosticEvent struct {
 	Timestamp          int64  `json:"timestamp"`
 	TaskRef            string `json:"taskRef"`

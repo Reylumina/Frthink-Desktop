@@ -91,7 +91,7 @@ type Chapter struct {
 // DefaultBodyPromptTailCodePoints is the default tail size sent to the model.
 const DefaultBodyPromptTailCodePoints = 5000
 
-// LocalSourceDocument mirrors Android v0.8.213's LocalSourceDocument: an attached
+// LocalSourceDocument mirrors Android v0.8.405's LocalSourceDocument: an attached
 // local .txt/.md reference file whose enabled slice enters prompt assembly.
 type LocalSourceDocument struct {
 	ID                   string `json:"id"`
