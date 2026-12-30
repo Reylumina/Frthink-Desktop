@@ -21,6 +21,7 @@ const (
 	KindTranslation     Kind = "translation"
 	KindStyleLearning   Kind = "style_learning"
 	KindWritingPlan     Kind = "writing_plan"
+	KindBubbleRevision  Kind = "bubble_revision"
 )
 
 // Status describes the lifecycle state of a task entry.

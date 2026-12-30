@@ -69,6 +69,8 @@ type writerController struct {
 	planGenerating      bool
 	planGeneratingLabel string
 	planErrorText       string
+	// rev tracks the Bubble Self-Revision dialog and async run state.
+	rev *revisionState
 }
 
 func (c *writerController) reset() {
@@ -92,6 +94,7 @@ func (c *writerController) reset() {
 	c.planGenerating = false
 	c.planGeneratingLabel = ""
 	c.planErrorText = ""
+	c.resetRevision()
 	c.rangeDrafts = nil
 }
 
@@ -151,6 +154,7 @@ func (c *writerController) writer(id string) {
 			c.chatColumn(s, narrow)
 		})
 		c.writingPlanDialog(s)
+		c.revisionDialog(s)
 	})
 }
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,9 @@ import (
 
 	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
+	"frthink/internal/core/revision"
+	"frthink/internal/core/taskrun"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
 )
@@ -258,6 +262,9 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 				s.AppendToManuscript(a, *message)
 			})
 			if message.Role == models.RoleAssistant {
+				m.Item("自修改", func() {
+					c.openRevision(s, message)
+				})
 				m.Item("提取人物卡", func() {
 					a.world.ingestCharacterCard(s, *message)
 				})
@@ -293,4 +300,273 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 			a.Toast("已删除消息")
 		})
 	})
+}
+
+type revisionState struct {
+	open           *ui.Signal[bool]
+	instructionSig *ui.Signal[string]
+	messageID      string
+	versionIndex   int
+	contentHash    string
+	mode           revision.Mode
+	running        bool
+	cancel         context.CancelFunc
+	done           int
+	total          int
+	label          string
+	result         *revision.Result
+	selectedOps    map[string]bool
+	errorText      string
+}
+
+func (c *writerController) ensureRevision() *revisionState {
+	if c.rev == nil {
+		c.rev = &revisionState{
+			open:           ui.NewSignal(false),
+			instructionSig: ui.NewSignal(""),
+			mode:           revision.ModeStyle,
+		}
+	}
+	return c.rev
+}
+
+func (c *writerController) resetRevision() {
+	if c.rev == nil {
+		return
+	}
+	if c.rev.cancel != nil {
+		c.rev.cancel()
+		c.rev.cancel = nil
+	}
+	writeSignal(c.app, c.rev.open, false)
+	c.rev.running = false
+	c.rev.result = nil
+	c.rev.selectedOps = nil
+	c.rev.errorText = ""
+	c.rev.done = 0
+	c.rev.total = 0
+	c.rev.label = ""
+}
+
+func (c *writerController) openRevision(s *Session, message *models.ChatMessage) {
+	if s == nil || message == nil {
+		return
+	}
+	st := c.ensureRevision()
+	if st.running {
+		writeSignal(c.app, st.open, true)
+		return
+	}
+	st.messageID = message.ID
+	st.versionIndex = message.SelectedVariant
+	st.contentHash = revision.ContentFingerprint(message.Content())
+	st.result = nil
+	st.selectedOps = nil
+	st.errorText = ""
+	st.done = 0
+	st.total = 0
+	st.label = ""
+	writeSignal(c.app, st.open, true)
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) revisionDialog(s *Session) {
+	a := c.app
+	st := c.ensureRevision()
+	ui.Dialog(st.open, func(panel ui.Element) {
+		ui.Dynamic(func() {
+			c.writerControlsRev.Get()
+			id := revision.TaskIdentity{
+				ProjectID:          s.Project.ID,
+				MessageID:          st.messageID,
+				VersionIndex:       st.versionIndex,
+				Mode:               st.mode,
+				ContentFingerprint: st.contentHash,
+			}
+			canResume := !st.running && st.contentHash != "" && runtime.HasRevisionCheckpoint(a.Workspace(), id.Key())
+			writerview.RenderRevisionDialog(panel, writerview.RevisionDialogProps{
+				Mode:           st.mode,
+				InstructionSig: st.instructionSig,
+				Running:        st.running,
+				CanResume:      canResume,
+				ProgressDone:   st.done,
+				ProgressTotal:  st.total,
+				ProgressLabel:  st.label,
+				Result:         st.result,
+				SelectedOps:    st.selectedOps,
+				ErrorText:      st.errorText,
+				OnSelectMode: func(mode revision.Mode) {
+					st.mode = revision.NormalizeMode(mode)
+					bumpRevSignal(a, &c.writerControlsRev)
+				},
+				OnStart: func() { c.startRevision(s) },
+				OnCancel: func() {
+					if st.cancel != nil {
+						st.cancel()
+						st.cancel = nil
+					}
+					st.running = false
+					st.label = "已取消"
+					bumpRevSignal(a, &c.writerControlsRev)
+				},
+				OnToggleOp: func(sentenceID string) {
+					if st.selectedOps == nil {
+						st.selectedOps = make(map[string]bool)
+					}
+					cur := true
+					if v, ok := st.selectedOps[sentenceID]; ok {
+						cur = v
+					}
+					st.selectedOps[sentenceID] = !cur
+					bumpRevSignal(a, &c.writerControlsRev)
+				},
+				OnApply: func() { c.applyRevision(s) },
+				OnClose: func() { writeSignal(a, st.open, false) },
+			})
+		})
+	})
+}
+
+func (c *writerController) startRevision(s *Session) {
+	a := c.app
+	st := c.ensureRevision()
+	if st.running || s == nil {
+		return
+	}
+	msg := findMessageByID(s, st.messageID)
+	if msg == nil {
+		st.errorText = "原气泡已不存在，未应用自修改"
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
+	if !ok {
+		st.errorText = "请先配置可用于自修改的模型"
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+
+	content := msg.Content()
+	st.versionIndex = msg.SelectedVariant
+	st.contentHash = revision.ContentFingerprint(content)
+	st.running = true
+	st.errorText = ""
+	st.result = nil
+	st.selectedOps = nil
+	st.done = 0
+	st.total = 0
+	st.label = "正在分句并准备只读参考…"
+	bumpRevSignal(a, &c.writerControlsRev)
+
+	ctx, cancel := context.WithCancel(a.lifecycleContext())
+	st.cancel = cancel
+	settings := a.snapshot()
+	provCopy := *provider
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+	req := runtime.BubbleRevisionRequest{
+		ProjectID:       s.Project.ID,
+		MessageID:       msg.ID,
+		VersionIndex:    msg.SelectedVariant,
+		VersionID:       fmt.Sprintf("%s#%d", msg.ID, msg.SelectedVariant),
+		Content:         content,
+		Mode:            st.mode,
+		Context:         revision.Context{Instruction: strings.TrimSpace(st.instructionSig.Peek())},
+		MaxOutputTokens: max(provCopy.MaxTokens, 4096),
+		Store:           runtime.RevisionCheckpointStore(a.Workspace()),
+	}
+	runID := uint64(models.Now().Millis())
+	a.tasks.Start(taskrun.KindBubbleRevision, runID, "气泡自修改")
+
+	go func() {
+		res, err := a.ai.RunBubbleRevision(ctx, settings, provCopy, apiKey, req, func(p runtime.BubbleRevisionProgress) {
+			a.runOnUI(func() {
+				st.done = p.Done
+				st.total = p.Total
+				st.label = p.Label
+				a.tasks.Progress(taskrun.KindBubbleRevision, runID, p.Done, p.Total, p.Label, "")
+				bumpRevSignal(a, &c.writerControlsRev)
+			})
+		})
+		a.runOnUI(func() {
+			st.running = false
+			st.cancel = nil
+			if err != nil {
+				st.errorText = res.Error
+				if st.errorText == "" {
+					st.errorText = err.Error()
+				}
+				a.tasks.Fail(taskrun.KindBubbleRevision, runID, st.errorText)
+				bumpRevSignal(a, &c.writerControlsRev)
+				return
+			}
+			st.result = &res
+			st.selectedOps = make(map[string]bool, len(res.Diff))
+			for _, d := range res.Diff {
+				st.selectedOps[d.SentenceID] = true
+			}
+			a.tasks.Complete(taskrun.KindBubbleRevision, runID, fmt.Sprintf("发现 %d 处建议", len(res.Diff)))
+			bumpRevSignal(a, &c.writerControlsRev)
+		})
+	}()
+}
+
+func (c *writerController) applyRevision(s *Session) {
+	a := c.app
+	st := c.ensureRevision()
+	if s == nil || st.result == nil {
+		return
+	}
+	msg := findMessageByID(s, st.messageID)
+	if msg == nil {
+		st.errorText = "原气泡已不存在，未应用自修改"
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+	if msg.SelectedVariant != st.result.Identity.VersionIndex {
+		st.errorText = "原气泡版本已变化，未应用自修改"
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+	if revision.ContentFingerprint(msg.Content()) != st.result.Identity.ContentFingerprint {
+		st.errorText = "原气泡正文已变化，未应用自修改"
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+
+	var chosen []revision.Op
+	for _, op := range st.result.Ops {
+		if st.selectedOps == nil || st.selectedOps[op.SentenceID] {
+			chosen = append(chosen, op)
+		}
+	}
+	if len(chosen) == 0 {
+		st.errorText = "未选择任何修改建议"
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+
+	revised, _ := revision.Apply(st.result.Sentences, chosen)
+	if strings.TrimSpace(revised) == "" {
+		st.errorText = "不能删除全部正文，至少保留一句"
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+
+	msg.AddVariant(revised)
+	s.scheduleSave(a)
+	writeSignal(a, st.open, false)
+	st.result = nil
+	st.selectedOps = nil
+	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &c.writerControlsRev)
+	a.Toast(fmt.Sprintf("已应用 %d 处自修改，生成新版本", len(chosen)))
+}
+
+func findMessageByID(s *Session, id string) *models.ChatMessage {
+	for i := range s.Payload.Messages {
+		if s.Payload.Messages[i].ID == id {
+			return &s.Payload.Messages[i]
+		}
+	}
+	return nil
 }
