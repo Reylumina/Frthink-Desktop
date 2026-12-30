@@ -346,12 +346,12 @@ func (c *settingsController) settingsBodyContent(tab settingsTab) {
 				a.providerCtrl.providerEditor()
 			})
 			ruledSectionHead("全局配置", "", nil)
+			a.providerCtrl.providerBudgets()
+			a.pcCoreCtrl.card()
 			ui.Dynamic(func() {
 				a.providerCtrl.providerRev.Get()
 				a.providerCtrl.taskModelsCard()
 			})
-			a.providerCtrl.providerBudgets()
-			a.pcCoreCtrl.card()
 		})
 	}
 }

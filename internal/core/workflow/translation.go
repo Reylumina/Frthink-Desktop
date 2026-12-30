@@ -57,6 +57,7 @@ type TranslationBatchJob struct {
 	Client       llm.Client
 	RequestBase  llm.Request
 	Targets      []models.PlannedTranslation
+	Glossary     []models.TranslationGlossaryEntry
 	OnTranslated func(item models.PlannedTranslation, text string) bool
 	OnItemError  func(item models.PlannedTranslation, err error)
 }
@@ -70,8 +71,9 @@ func RunTranslationBatch(job TranslationBatchJob) bool {
 			return true
 		}
 		request := job.RequestBase
-		request.Messages = prompts.TranslationMessages(item.Text)
-		if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, request.Messages, ""); err != nil {
+		hits := models.MatchTranslationGlossary(job.Glossary, item.Text, models.MaxTranslationGlossaryHitsPerSegment)
+		request.Messages = prompts.TranslationMessagesWithGlossary(item.Text, hits)
+		if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, request.Messages, prompts.TranslationSystem); err != nil {
 			if job.OnItemError != nil {
 				job.OnItemError(item, err)
 			}

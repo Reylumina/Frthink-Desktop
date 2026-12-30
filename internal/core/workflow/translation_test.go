@@ -3,10 +3,12 @@ package workflow
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/core/prompts"
 )
 
 func TestSelectTranslationTargets(t *testing.T) {
@@ -102,5 +104,46 @@ func TestRunTranslationBatch(t *testing.T) {
 	})
 	if !done {
 		t.Fatal("expected cancelled batch to return true")
+	}
+}
+
+func TestRunTranslationBatchInjectsGlossaryPerSegment(t *testing.T) {
+	provider := models.NewProviderSetting(models.ProviderOpenAICompatible)
+	provider.Model = "trans-model"
+	base := BuildTranslationRequest(provider)
+
+	glossary := []models.TranslationGlossaryEntry{
+		{ID: "1", Source: "Alice", Target: "爱丽丝"},
+		{ID: "2", Source: "Bob", Target: "鲍勃"},
+	}
+	targets := []models.PlannedTranslation{
+		{Index: 0, Hash: "h0", Text: "Alice walked home."},
+		{Index: 1, Hash: "h1", Text: "Bob waited."},
+	}
+	var seen []llm.Request
+	client := &stubLLMClient{
+		completeFn: func(_ context.Context, req llm.Request) (string, error) {
+			if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, req.Messages, prompts.TranslationSystem); err != nil {
+				return "", err
+			}
+			seen = append(seen, req)
+			return "ok", nil
+		},
+	}
+	done := RunTranslationBatch(TranslationBatchJob{
+		Ctx:         t.Context(),
+		Client:      client,
+		RequestBase: base,
+		Targets:     targets,
+		Glossary:    glossary,
+	})
+	if !done || len(seen) != 2 {
+		t.Fatalf("done=%v seen=%d, want (true, 2)", done, len(seen))
+	}
+	if !strings.Contains(seen[0].Messages[1].Content, "Alice → 爱丽丝") || strings.Contains(seen[0].Messages[1].Content, "Bob") {
+		t.Fatalf("segment 0 glossary mismatch: %q", seen[0].Messages[1].Content)
+	}
+	if !strings.Contains(seen[1].Messages[1].Content, "Bob → 鲍勃") || strings.Contains(seen[1].Messages[1].Content, "Alice") {
+		t.Fatalf("segment 1 glossary mismatch: %q", seen[1].Messages[1].Content)
 	}
 }

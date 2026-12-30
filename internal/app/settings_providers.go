@@ -89,9 +89,11 @@ func (c *providersController) providerStrip() {
 
 func (c *providersController) taskModelsCard() {
 	a := c.app
-	ctx := ui.Current()
 	ids := make([]string, 0, 1+len(a.settings.Providers))
 	ids = append(ids, "")
+	for _, item := range a.settings.Providers {
+		ids = append(ids, item.ID)
+	}
 	labelFor := func(id string) string {
 		if id == "" {
 			return "跟随当前"
@@ -107,38 +109,71 @@ func (c *providersController) taskModelsCard() {
 		}
 		return "跟随当前"
 	}
-	for _, item := range a.settings.Providers {
-		ids = append(ids, item.ID)
+	roleDescriptors := models.AllModelRoles()
+	rows := make([]settingsview.ModelRoleRowProps, 0, len(roleDescriptors))
+	for _, desc := range roleDescriptors {
+		field := roleModelField(&a.settings, desc.Role)
+		if field == nil {
+			continue
+		}
+		cleared := a.settings
+		if clearedField := roleModelField(&cleared, desc.Role); clearedField != nil {
+			*clearedField = ""
+		}
+		rows = append(rows, settingsview.ModelRoleRowProps{
+			Role:            desc.Role,
+			Title:           desc.Title,
+			UsageSummary:    desc.UsageSummary,
+			FallbackSummary: desc.FallbackSummary,
+			Value:           field,
+			Resolved:        cleared.ResolveModel(desc.Role),
+			OnChange: func() {
+				a.scheduleSettingsSave()
+				c.bumpProviderRev()
+			},
+			OnReset: func() {
+				*field = ""
+				a.scheduleSettingsSave()
+				c.bumpProviderRev()
+			},
+		})
 	}
-	moduleCard(moduleHead{Title: "任务模型"}, func() {
-		ui.Row().Style(formRowStyle).Children(func() {
-			ui.Text("翻译模型").Style(
-				style.FontSize(TypeUISize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
-				style.Grow(1),
-			)
-			transID := new(a.settings.TranslationProviderID)
-			selectField(transID, ids, labelFor, 240, ControlHeightComfort, func() {
-				if *transID != a.settings.TranslationProviderID {
-					a.settings.TranslationProviderID = *transID
-					a.scheduleSettingsSave()
-					c.bumpProviderRev()
-				}
-			})
-		})
-		ui.Row().Style(formRowStyle).Children(func() {
-			ui.Text("摘要模型").Style(
-				style.FontSize(TypeUISize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
-				style.Grow(1),
-			)
-			ui.Column().Style(style.Width(240)).Children(func() {
-				settingsview.TextInput(&a.settings.SummaryModel, "摘要模型", "留空则跟随当前模型", false, func() {
-					a.scheduleSettingsSave()
-				})
-			})
-		})
+	transID := a.settings.TranslationProviderID
+	settingsview.RenderModelRolesCard(settingsview.ModelRolesCardProps{
+		MissingPrimaryWarning: a.settings.ResolveModel(models.ModelRolePrimary) == "",
+		TranslationProviderID: &transID,
+		ProviderIDs:           ids,
+		ProviderLabel:         labelFor,
+		OnTranslationProviderChange: func() {
+			if transID != a.settings.TranslationProviderID {
+				a.settings.TranslationProviderID = transID
+				a.scheduleSettingsSave()
+				c.bumpProviderRev()
+			}
+		},
+		Roles: rows,
 	})
+}
+
+func roleModelField(settings *models.AppSettings, role models.ModelRole) *string {
+	switch role {
+	case models.ModelRolePrimary:
+		return &settings.PrimaryModel
+	case models.ModelRoleStructureEdit:
+		return &settings.StructureEditModel
+	case models.ModelRoleStyleEdit:
+		return &settings.StyleEditModel
+	case models.ModelRoleWorld:
+		return &settings.WorldModel
+	case models.ModelRoleSummary:
+		return &settings.SummaryModel
+	case models.ModelRoleRoleplay:
+		return &settings.RoleplayModel
+	case models.ModelRoleTranslation:
+		return &settings.TranslationModel
+	default:
+		return nil
+	}
 }
 
 func (c *providersController) providerEditor() {

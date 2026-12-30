@@ -47,6 +47,14 @@ type Props struct {
 	OnRetranslateAll     func()
 	OnRetranslateSegment func(index int)
 	OnCopyTranslation    func(text string)
+	Glossary             []models.TranslationGlossaryEntry
+	GlossaryOpen         *ui.Signal[bool]
+	GlossarySource       *ui.Signal[string]
+	GlossaryTarget       *ui.Signal[string]
+	GlossaryError        string
+	OnAddGlossary        func(source, target string) bool
+	OnToggleGlossary     func(id string, enabled bool)
+	OnRemoveGlossary     func(id string)
 }
 
 // Render draws the desktop bilingual translation workbench: on wide screens
@@ -97,6 +105,7 @@ func Render(p Props) {
 			).Children(func() {
 				sourceCard(p, true)
 				controlCard(p)
+				glossaryCard(p)
 				segmentPane(p)
 			})
 			return
@@ -114,6 +123,7 @@ func Render(p Props) {
 			ui.Column().Style(style.Width(380), style.Height(style.Fill), style.Gap(design.Space4)).Children(func() {
 				sourceCard(p, false)
 				controlCard(p)
+				glossaryCard(p)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
 				segmentPane(p)

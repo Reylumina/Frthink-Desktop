@@ -73,6 +73,13 @@ func (b streamDeltaBatch) apply(s *Session, a *App, assistantID string) {
 		}
 	}
 	s.checkpointDuringGeneration(a)
+	if b.visibleChunks > 0 || b.reasoningChunks > 0 {
+		if s.StreamRetryNotice != "" || hasStreamFault(s) {
+			s.StreamRetryNotice = ""
+			clearStreamFault(s)
+			bumpRevSignal(a, &a.writer.writerChatRev)
+		}
+	}
 	if b.visibleChunks > 0 {
 		s.bumpStreamRev(a)
 	}
@@ -164,7 +171,8 @@ func (s *Session) startGeneration(
 	provider *models.ProviderSetting,
 	budget runtime.Budget,
 ) {
-	s.StreamError = ""
+	s.StreamRetryNotice = ""
+	clearStreamFault(s)
 	s.StreamStopped = false
 	s.dropStreamBuffers()
 	s.Streaming = true
@@ -397,13 +405,19 @@ func (s *Session) runGenerationAdapter(
 				flush(nil)
 			}
 		},
-		OnRetry: func(attempt int, maxAttempts int, _ time.Duration, _ runtime.RequestFault) {
+		OnRetry: func(attempt int, maxAttempts int, delay time.Duration, _ runtime.RequestFault) {
 			phase := fmt.Sprintf("连接中断，正在恢复（%d/%d）", attempt+1, maxAttempts)
+			notice := phase
+			if label := runtime.FormatRetryDelay(delay); label != "" {
+				notice += " · 等待 " + label
+			}
 			a.Update(func() {
 				if s.streamRun != run {
 					return
 				}
 				s.generation.RetryCount = attempt + 1
+				s.StreamRetryNotice = notice
+				bumpRevSignal(a, &a.writer.writerChatRev)
 				if s.AgentTask.Visible {
 					s.AgentTask.Phase = phase
 					s.recordAgentTaskEvent("running", phase)

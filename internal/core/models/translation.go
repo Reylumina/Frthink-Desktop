@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -224,4 +225,64 @@ func isTranslationBreak(character rune) bool {
 
 func isWideRune(character rune) bool {
 	return character >= 0x2E80
+}
+
+const (
+	// ManagedTranslationMaxChunkCodePoints is the v0.8.405 hard cap per chunk.
+	ManagedTranslationMaxChunkCodePoints = 400
+	// ManagedTranslationLookbackCodePoints is the backward sentence-boundary
+	// scan window within a 400-code-point chunk.
+	ManagedTranslationLookbackCodePoints = 200
+)
+
+// ManagedTranslationChunks splits text into non-overlapping chunks of at most
+// 400 Unicode code points, matching Android v0.8.405. When more than 400 code
+// points remain, it scans backward across the last 200 code points ([200, 400])
+// for '\n', '。', '！', '？', '.', '!', or '?' and cuts right after the
+// boundary; otherwise it hard-cuts at 400 code points.
+func ManagedTranslationChunks(text string) []string {
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return nil
+	}
+	var chunks []string
+	for pos := 0; pos < len(runes); {
+		if len(runes)-pos <= ManagedTranslationMaxChunkCodePoints {
+			chunks = append(chunks, string(runes[pos:]))
+			break
+		}
+		limit := pos + ManagedTranslationMaxChunkCodePoints
+		minIdx := limit - ManagedTranslationLookbackCodePoints
+		cut := limit
+		for i := limit - 1; i >= minIdx; i-- {
+			if isManagedTranslationBoundary(runes[i]) {
+				cut = i + 1
+				break
+			}
+		}
+		chunks = append(chunks, string(runes[pos:cut]))
+		pos = cut
+	}
+	return chunks
+}
+
+func isManagedTranslationBoundary(r rune) bool {
+	switch r {
+	case '\n', '。', '！', '？', '.', '!', '?':
+		return true
+	}
+	return false
+}
+
+// ManagedTranslationProjectID computes the v0.8.405 managed translation
+// project_id as lowercase SHA-256 hex of "owner|project".
+func ManagedTranslationProjectID(owner, project string) string {
+	return ContentHash(owner + "|" + project)
+}
+
+// ManagedTranslationClientID computes the v0.8.405 managed translation
+// client_id as lowercase SHA-256 hex of
+// "owner|project|target|sourceHash|model|startIndex".
+func ManagedTranslationClientID(owner, project, target, sourceHash, model string, startIndex int) string {
+	return ContentHash(owner + "|" + project + "|" + target + "|" + sourceHash + "|" + model + "|" + strconv.Itoa(startIndex))
 }

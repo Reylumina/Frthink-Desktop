@@ -30,8 +30,13 @@ func (a *App) translationPage(id string) {
 		providerLabel = provider.DisplayTitle() + "（" + provider.ResolvedModel() + "）"
 	}
 	width := a.pageWidth()
+	glossaryOpen := ui.NewSignal(false)
+	glossarySource := ui.NewSignal("")
+	glossaryTarget := ui.NewSignal("")
+	glossaryErr := ui.NewSignal("")
 	ui.Dynamic(func() {
 		t.revSignal().Get()
+		errText := glossaryErr.Get()
 		stale := t.TranslationVersion != t.Source.Version() && t.Source.NonEmpty()
 		translationview.Render(translationview.Props{
 			ProviderLabel:     providerLabel,
@@ -54,6 +59,22 @@ func (a *App) translationPage(id string) {
 			ReaderFontSize:    float32(a.settings.EffectiveReaderFontSize()),
 			ReaderLineHeight:  float32(a.settings.EffectiveReaderLineHeight()),
 			MenuKey:           a.overflowMenuKey,
+			Glossary:          s.Payload.TranslationGlossary,
+			GlossaryOpen:      glossaryOpen,
+			GlossarySource:    glossarySource,
+			GlossaryTarget:    glossaryTarget,
+			GlossaryError:     errText,
+			OnAddGlossary: func(source, target string) bool {
+				msg := t.AddGlossaryEntry(a, source, target)
+				glossaryErr.Set(msg)
+				return msg == ""
+			},
+			OnToggleGlossary: func(entryID string, enabled bool) {
+				t.ToggleGlossaryEntry(a, entryID, enabled)
+			},
+			OnRemoveGlossary: func(entryID string) {
+				t.RemoveGlossaryEntry(a, entryID)
+			},
 			OnRead: func() {
 				a.switchPage(routeRead(s.Project.ID))
 			},

@@ -92,6 +92,17 @@ func FormatCauseChain(err error) string {
 	return llm.FormatCauseChain(err)
 }
 
+// FormatRetryDelay renders a retry backoff duration for UI recovery notices.
+func FormatRetryDelay(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	if d < time.Second {
+		return d.Round(10 * time.Millisecond).String()
+	}
+	return d.Round(100 * time.Millisecond).String()
+}
+
 // StreamPolicy configures retry behavior for streaming chat requests.
 type StreamPolicy struct {
 	MaxAttempts int

@@ -112,6 +112,7 @@ func CloneProjectPayload(src ProjectPayload) ProjectPayload {
 		out.OnlineDistillationCheckpoint.Characters = CloneCharacterCards(src.OnlineDistillationCheckpoint.Characters)
 		out.OnlineDistillationCheckpoint.Events = CloneEventCards(src.OnlineDistillationCheckpoint.Events)
 	}
+	out.TranslationGlossary = CloneTranslationGlossary(src.TranslationGlossary)
 	return out
 }
 

@@ -286,6 +286,7 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 	batch := translationBatch{ctx: ctx, app: a, run: run, owner: owner, sourceVersion: sourceVersion}
 	providerCopy := *provider
 	settingsCopy := a.settings
+	glossaryCopy := models.CloneTranslationGlossary(t.session.Payload.TranslationGlossary)
 	go func() {
 		defer cancel()
 		ok := a.ai.RunTranslationBatch(
@@ -294,6 +295,7 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 			providerCopy,
 			key,
 			targets,
+			glossaryCopy,
 			func(item models.PlannedTranslation, text string) bool {
 				return t.applyTranslatedItem(batch, item, text)
 			},
@@ -442,4 +444,65 @@ func (t *sessionTranslator) StopTranslation(a *App) {
 
 func (a *App) translationProvider() *models.ProviderSetting {
 	return a.settings.TranslationProvider()
+}
+
+// AddGlossaryEntry validates and appends a translation glossary entry to the
+// open project payload, scheduling a save and refreshing the translation view.
+// It returns a validation error message when the entry cannot be added.
+func (t *sessionTranslator) AddGlossaryEntry(a *App, rawSource, rawTarget string) string {
+	s := t.session
+	if s == nil {
+		return "当前未打开书项目"
+	}
+	source, errMsg := models.ValidateTranslationGlossaryTerm(rawSource, "请填写原文", "原文最多 64 个字符")
+	if errMsg != "" {
+		return errMsg
+	}
+	target, errMsg := models.ValidateTranslationGlossaryTerm(rawTarget, "请填写译名", "译名最多 64 个字符")
+	if errMsg != "" {
+		return errMsg
+	}
+	if slices.ContainsFunc(s.Payload.TranslationGlossary, func(e models.TranslationGlossaryEntry) bool {
+		return strings.TrimSpace(e.Source) == source
+	}) {
+		return "该原文已存在"
+	}
+	s.Payload.TranslationGlossary = append(s.Payload.TranslationGlossary, models.NewTranslationGlossaryEntry(source, target))
+	s.scheduleSave(a)
+	t.bumpRev(a)
+	return ""
+}
+
+// ToggleGlossaryEntry flips the enabled flag on a glossary entry by ID.
+func (t *sessionTranslator) ToggleGlossaryEntry(a *App, id string, enabled bool) {
+	s := t.session
+	if s == nil || id == "" {
+		return
+	}
+	idx := slices.IndexFunc(s.Payload.TranslationGlossary, func(e models.TranslationGlossaryEntry) bool {
+		return e.ID == id
+	})
+	if idx < 0 {
+		return
+	}
+	s.Payload.TranslationGlossary[idx].Enabled = new(enabled)
+	s.scheduleSave(a)
+	t.bumpRev(a)
+}
+
+// RemoveGlossaryEntry deletes a glossary entry by ID.
+func (t *sessionTranslator) RemoveGlossaryEntry(a *App, id string) {
+	s := t.session
+	if s == nil || id == "" {
+		return
+	}
+	idx := slices.IndexFunc(s.Payload.TranslationGlossary, func(e models.TranslationGlossaryEntry) bool {
+		return e.ID == id
+	})
+	if idx < 0 {
+		return
+	}
+	s.Payload.TranslationGlossary = slices.Delete(s.Payload.TranslationGlossary, idx, idx+1)
+	s.scheduleSave(a)
+	t.bumpRev(a)
 }

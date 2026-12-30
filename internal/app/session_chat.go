@@ -337,6 +337,8 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	s.Streaming = false
 	s.StreamingMessageID = ""
 	s.StreamCancel = nil
+	s.StreamRetryNotice = ""
+	clearStreamFault(s)
 	s.Payload.GeneratingMessageID = nil
 	s.dropStreamBuffers()
 	s.markAgentTask("completed", "已完成")
@@ -379,11 +381,15 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 	s.Streaming = false
 	s.StreamingMessageID = ""
 	s.StreamCancel = nil
+	s.StreamRetryNotice = ""
 	s.Payload.GeneratingMessageID = nil
 	s.dropStreamBuffers()
 	s.markAgentTask("failed", "已失败")
 	if err != nil && !runtime.IsCancelled(err) {
 		fault := runtime.ClassifyFault(err)
+		s.StreamFaultCategory = fault.Category
+		s.StreamFaultSummary = fault.Summary
+		s.StreamFaultCauseChain = runtime.FormatCauseChain(err)
 		msg := err.Error()
 		if fault.Summary != "" && !strings.Contains(msg, fault.Summary) {
 			s.StreamError = fault.Summary + "：" + msg
@@ -402,6 +408,20 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 			RetryCount:      stats.RetryCount,
 		}))
 	}
+}
+
+func hasStreamFault(s *Session) bool {
+	return s.StreamError != "" ||
+		s.StreamFaultCategory != "" ||
+		s.StreamFaultSummary != "" ||
+		s.StreamFaultCauseChain != ""
+}
+
+func clearStreamFault(s *Session) {
+	s.StreamError = ""
+	s.StreamFaultCategory = ""
+	s.StreamFaultSummary = ""
+	s.StreamFaultCauseChain = ""
 }
 
 func (s *Session) markAgentTask(status, phase string) {
@@ -454,6 +474,7 @@ func (s *Session) interruptStream(a *App, messageID string) {
 	s.Streaming = false
 	s.StreamingMessageID = ""
 	s.StreamCancel = nil
+	s.StreamRetryNotice = ""
 	s.StreamStopped = false
 	s.Payload.GeneratingMessageID = nil
 	s.dropStreamBuffers()

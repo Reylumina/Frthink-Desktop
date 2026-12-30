@@ -44,7 +44,10 @@ func (c *writerController) chatTranscript(s *Session) {
 					} else {
 						c.chatMessageList(s)
 					}
-					if s.StreamError != "" {
+					if s.StreamRetryNotice != "" {
+						writerview.RenderRecoveryBanner(s.StreamRetryNotice)
+					}
+					if s.StreamError != "" || s.StreamFaultSummary != "" {
 						c.chatStreamErrorBanner(s)
 					}
 					c.withdrawUndoRow(s)
@@ -166,21 +169,34 @@ func (c *writerController) chatMessageList(s *Session) {
 
 func (c *writerController) chatStreamErrorBanner(s *Session) {
 	a := c.app
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Padding(Space2, Space5),
-		style.Gap(Space6),
-	).Children(func() {
-		ui.Text(s.StreamError).Style(
-			style.FontSize(TypeCaptionSize),
-			style.Grow(1),
-			kit.TextDanger(),
-		)
-		textAction("关闭").OnClick(func() {
-			s.StreamError = ""
+	var onRetry func()
+	if !s.Streaming {
+		if id := lastAssistantMessageID(s); id != "" {
+			onRetry = func() {
+				s.Regenerate(a, id)
+			}
+		}
+	}
+	writerview.RenderFaultBanner(writerview.FaultBannerProps{
+		Category:   s.StreamFaultCategory,
+		Summary:    s.StreamFaultSummary,
+		Detail:     s.StreamError,
+		CauseChain: s.StreamFaultCauseChain,
+		OnRetry:    onRetry,
+		OnDismiss: func() {
+			clearStreamFault(s)
 			bumpRevSignal(a, &c.writerChatRev)
-		})
+		},
 	})
+}
+
+func lastAssistantMessageID(s *Session) string {
+	for _, msg := range slices.Backward(s.Payload.Messages) {
+		if msg.Role == models.RoleAssistant {
+			return msg.ID
+		}
+	}
+	return ""
 }
 
 // chatComposer is the fixed bottom bar. One well holds the text, the model and

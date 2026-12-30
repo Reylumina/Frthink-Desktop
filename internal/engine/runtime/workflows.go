@@ -104,6 +104,7 @@ func (r *ProviderRuntime) RunTranslationBatch(
 	provider models.ProviderSetting,
 	apiKey string,
 	targets []models.PlannedTranslation,
+	glossary []models.TranslationGlossaryEntry,
 	onTranslated func(models.PlannedTranslation, string) bool,
 	onItemError func(models.PlannedTranslation, error),
 ) bool {
@@ -115,6 +116,7 @@ func (r *ProviderRuntime) RunTranslationBatch(
 		Client:       client,
 		RequestBase:  requestBase,
 		Targets:      targets,
+		Glossary:     glossary,
 		OnTranslated: onTranslated,
 		OnItemError:  onItemError,
 	})

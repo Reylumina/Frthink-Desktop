@@ -44,22 +44,26 @@ type Session struct {
 }
 
 type sessionStreamState struct {
-	Streaming          bool
-	StreamingMessageID string
-	streamRev          ui.Signal[uint64]
-	reasoningStreamRev ui.Signal[uint64]
-	StreamCancel       context.CancelFunc
-	StreamError        string
-	StreamStopped      bool
-	streamRun          int
-	streamContentBuf   []byte
-	streamContentMsg   string
-	streamContentVar   int
-	streamContentSet   bool
-	streamReasonBuf    []byte
-	streamReasonMsg    string
-	streamReasonVar    int
-	streamReasonSet    bool
+	Streaming             bool
+	StreamingMessageID    string
+	streamRev             ui.Signal[uint64]
+	reasoningStreamRev    ui.Signal[uint64]
+	StreamCancel          context.CancelFunc
+	StreamError           string
+	StreamRetryNotice     string
+	StreamFaultCategory   string
+	StreamFaultSummary    string
+	StreamFaultCauseChain string
+	StreamStopped         bool
+	streamRun             int
+	streamContentBuf      []byte
+	streamContentMsg      string
+	streamContentVar      int
+	streamContentSet      bool
+	streamReasonBuf       []byte
+	streamReasonMsg       string
+	streamReasonVar       int
+	streamReasonSet       bool
 	// streamEst* tracks the running token estimate for the streaming reply,
 	// so a frame never rescans the whole accumulated text.
 	streamEstMsgID        string

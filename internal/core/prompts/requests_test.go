@@ -2,8 +2,11 @@ package prompts
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+
+	"frthink/internal/core/models"
 )
 
 // The dedupe request numbers its candidates from zero and only adds the existing-identity
@@ -47,6 +50,49 @@ func TestTranslationMessagesKeepTheSegmentVerbatim(t *testing.T) {
 	}
 	if messages[0].Content != TranslationSystem {
 		t.Fatal("the system message is not the translation instruction")
+	}
+}
+
+func TestTranslationMessagesWithGlossary(t *testing.T) {
+	segment := "Alice met Bob and Term00 Term01."
+	// Empty glossary behaves identically to TranslationMessages.
+	plain := TranslationMessagesWithGlossary(segment, nil)
+	base := TranslationMessages(segment)
+	if len(plain) != 2 || plain[0].Role != base[0].Role || plain[0].Content != base[0].Content ||
+		plain[1].Role != base[1].Role || plain[1].Content != base[1].Content {
+		t.Fatalf("empty glossary altered messages: %+v vs %+v", plain, base)
+	}
+
+	glossary := []models.TranslationGlossaryEntry{
+		{Source: "Alice", Target: "爱丽丝"},
+		{Source: "Bob", Target: "鲍勃"},
+		{Source: "Unused", Target: "不应出现"},
+	}
+	for i := range 20 {
+		glossary = append(glossary, models.TranslationGlossaryEntry{
+			Source: fmt.Sprintf("Term%02d", i),
+			Target: fmt.Sprintf("术语%02d", i),
+		})
+	}
+	fullSeg := segment
+	for i := range 20 {
+		fullSeg += fmt.Sprintf(" Term%02d", i)
+	}
+
+	msgs := TranslationMessagesWithGlossary(fullSeg, glossary)
+	if err := ValidateDedicatedMessages(PurposeTranslation, msgs, TranslationSystem); err != nil {
+		t.Fatalf("ValidateDedicatedMessages failed: %v", err)
+	}
+	user := msgs[1].Content
+	if !strings.Contains(user, "Alice → 爱丽丝") || !strings.Contains(user, "Bob → 鲍勃") {
+		t.Fatalf("matched glossary terms missing: %q", user)
+	}
+	if strings.Contains(user, "Unused") {
+		t.Fatalf("unmatched glossary term leaked: %q", user)
+	}
+	// Cap is 16 hits total (Alice, Bob, Term00..Term13).
+	if strings.Contains(user, "Term14 →") {
+		t.Fatalf("glossary exceeded 16-hit cap: %q", user)
 	}
 }
 
