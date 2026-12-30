@@ -23,32 +23,32 @@ flowchart TB
 
   subgraph AppLayer ["第三层 应用外壳"]
     direction LR
-    app["应用外壳<br/>域控制器、命令面板与响应式状态"]:::cobalt
+    app("应用外壳<br/>域控制器、命令面板、响应式状态"):::cobalt
   end
 
   subgraph ViewLayer ["第四层 纯视图与设计"]
     direction TB
-    views["十六个纯视图子包<br/>只接收属性，独立可测"]:::evergreen
-    kit["共享原生控件<br/>菜单、顶栏与样式"]:::evergreen
-    design["设计系统<br/>六套主题、排版与封面"]:::evergreen
+    views("十六个纯视图子包<br/>只接收属性，独立可测"):::evergreen
+    kit("共享原生控件<br/>菜单、顶栏与样式"):::evergreen
+    design("设计系统<br/>六套主题、排版与封面"):::evergreen
   end
 
   subgraph EngineLayer ["第二层 编排引擎"]
     direction TB
-    runtime["运行时<br/>生成管线、断点续跑<br/>流式恢复与角色路由"]:::ochre
-    workspace["工作区<br/>开书与保存事务、备份<br/>分页缓存与崩溃转储"]:::ochre
+    runtime("运行时<br/>生成管线、断点续跑<br/>流式恢复、角色路由"):::ochre
+    workspace("工作区<br/>开书与保存事务、备份<br/>分页缓存、崩溃转储"):::ochre
   end
 
   subgraph InfraLayer ["基础设施"]
     direction TB
-    support["更新、文件选择、安装与卸载<br/>纯文本编辑、文本工具<br/>版本信息与内嵌图标"]:::neutral
+    support("更新、文件选择、安装卸载<br/>纯文本编辑、文本工具<br/>版本信息、内嵌图标"):::neutral
   end
 
   subgraph CoreLayer ["第一层 核心领域（十三个零界面包）"]
     direction LR
-    coreData["数据与模型<br/>数据模型、加密存储<br/>模型客户端、提示词编译"]:::terracotta
-    coreOps["存档与协作<br/>存档、备份、PC Core<br/>工作流与后台任务"]:::terracotta
-    coreAI["写作与蒸馏<br/>诊断、气泡修订<br/>增强创作与循证蒸馏"]:::terracotta
+    coreData("数据与模型<br/>数据模型、加密存储<br/>模型客户端、提示词编译"):::terracotta
+    coreOps("存档与协作<br/>存档、备份、PC Core<br/>工作流、后台任务"):::terracotta
+    coreAI("写作与蒸馏<br/>诊断、气泡修订<br/>增强创作、循证蒸馏"):::terracotta
   end
 
   main --> app
@@ -84,19 +84,21 @@ flowchart TB
 flowchart TB
   subgraph Row1 ["请求、编排与模型"]
     direction LR
-    input(["创作指令"]):::ink --> mode{"创作模式"}:::ochre
-    mode -->|普通续写| context["装配上下文"]:::cobalt --> compile["提示词编译与角色路由"]:::neutral
-    compile --> model["多协议模型客户端"]:::terracotta --> stream["流式事件"]:::terracotta
+    input(["创作指令"]):::ink --> mode{{"创作模式"}}:::ochre
+    mode -->|普通续写| context("加载写作计划并装配上下文"):::cobalt
+    context --> compile("编译提示词并解析视角与块顺序"):::neutral
+    compile --> model("调用多协议模型客户端"):::terracotta
+    model --> stream("处理流式事件与故障诊断"):::terracotta
   end
 
-  subgraph Row2 ["分支与落盘"]
+  subgraph Row2 ["增强、修订与落盘"]
     direction LR
-    enhance["增强创作五阶段"]:::evergreen --> writer["创作页渲染"]:::evergreen --> save["防抖保存与加密落盘"]:::ocean
-    revision["气泡自修改"]:::terracotta --> diff["差异预览与版本守卫"]:::terracotta --> writer
-    snapshot["请求快照与提示词回看"]:::evergreen
+    enhance("增强创作五阶段<br/>检索、提纲、推演、初稿、盲评"):::evergreen --> writer("渲染创作页<br/>多候选切换与回看"):::evergreen --> save("防抖保存并加密落盘"):::ocean
+    revision("气泡自修改<br/>分句装箱、引号数字保护<br/>删改不超过六成"):::terracotta --> diff("差异预览与版本守卫"):::terracotta --> writer
+    snapshot("保留请求快照<br/>供提示词回看"):::evergreen
   end
 
-  Row1 --> Row2
+  Row1 -->|流式结果| Row2
 
   classDef ink fill:#F0EBE1,stroke:#8C7F6B,stroke-width:1.5px,color:#2A2520;
   classDef cobalt fill:#EDF3FD,stroke:#8DADE6,stroke-width:1.5px,color:#1C3F96;
@@ -117,19 +119,19 @@ flowchart TB
 flowchart TB
   subgraph Row1 ["事前与事中"]
     direction LR
-    lookup["检索并构思提纲"]:::cobalt --> branch{"是否发散模式"}:::ochre
-    branch -->|是| npc["最多四名角色推演"]:::ochre
-    branch -.->|否| draft["生成初稿"]:::ochre
+    lookup("检索资料并构思场景提纲"):::cobalt --> branch{"是否发散模式？"}:::ochre
+    branch -->|是| npc("并发推演最多四名出场角色"):::ochre
+    branch -.->|否| draft("生成初稿<br/>满血文风与续写保护"):::ochre
     npc --> draft
   end
 
   subgraph Row2 ["事后"]
     direction LR
-    revise["两轮修订与文风润色"]:::evergreen --> vote{"双向盲评"}:::ochre
-    vote -->|胜出| out(["落稿或存为候选"]):::ocean --> fix["气泡自修改与差异预览"]:::terracotta
+    revise("两轮修订<br/>事实校对与文风润色"):::evergreen --> vote{"双向盲评择优"}:::ochre
+    vote -->|胜出| out(["落稿或存为候选版本"]):::ocean --> fix("气泡自修改<br/>差异预览与版本守卫"):::terracotta
   end
 
-  Row1 --> Row2
+  Row1 -->|初稿与推演简报| Row2
 
   classDef cobalt fill:#EDF3FD,stroke:#8DADE6,stroke-width:1.5px,color:#1C3F96;
   classDef ochre fill:#FAF3E3,stroke:#D6B574,stroke-width:1.5px,color:#77500E;
@@ -145,20 +147,20 @@ flowchart TB
 循证蒸馏把逐字引文作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
 
 ```mermaid
-flowchart TB
+flowchart LR
   subgraph Row1 ["证据与蒸馏"]
-    direction LR
-    source[("正文与参考资料")]:::neutral --> evidence["逐字引文校验"]:::cobalt
-    evidence --> quick["快速蒸馏<br/>28 字段断点，最多三次请求"]:::ochre
-    evidence --> heavy["重型蒸馏<br/>多产物工作区与绑定校验"]:::ochre
+    direction TB
+    source[("正文与参考资料")]:::neutral --> evidence("逐字引文校验<br/>长度、唯一性与正文哈希"):::cobalt
+    evidence --> quick("快速蒸馏<br/>28 字段断点，最多三次请求"):::ochre
+    evidence --> heavy("重型蒸馏<br/>多产物工作区与绑定校验"):::ochre
   end
 
   subgraph Row2 ["校验与落库"]
-    direction LR
-    patch["已校验补丁与统计"]:::evergreen --> review["证据核验与人工复核"]:::evergreen --> world[("世界书、人物卡与事件卡")]:::ocean
+    direction TB
+    patch("汇总补丁与统计"):::evergreen --> review("证据核验与人工复核"):::evergreen --> world[("写入世界书、人物卡与事件卡")]:::ocean
   end
 
-  Row1 --> Row2
+  Row1 -->|候选补丁| Row2
 
   classDef neutral fill:#F3EFE6,stroke:#C4B9A8,stroke-width:1.5px,color:#4A4238;
   classDef cobalt fill:#EDF3FD,stroke:#8DADE6,stroke-width:1.5px,color:#1C3F96;
@@ -193,7 +195,7 @@ sequenceDiagram
     alt 版本冲突
       Desktop->>Author: 确认保留本机或采用远端
     else 无冲突
-      Desktop-->>Phone: 静默合并
+      Desktop-->>Phone: 自动合并并回执
     end
   end
 ```
