@@ -83,7 +83,7 @@ components:
 
 ## Overview
 
-Frthink Desktop is a distraction-free, tactile editorial writing studio built natively on MyGo (`ui` package, zero webview). Every surface is designed to feel like matte paper resting on a calm studio desk, keeping long-form reading and writing comfortable over multi-hour sessions.
+Frthink Desktop is a distraction-free, tactile editorial writing studio built natively on MyGo `v1.0.0-beta.15` (`ui` package, zero webview). Every surface is designed to feel like matte paper resting on a calm studio desk, keeping long-form reading and writing comfortable over multi-hour sessions.
 
 ## Colors
 
@@ -103,9 +103,9 @@ Tokens live in `internal/design/themes.go` as the single source of truth across 
 
 ## Layout
 
-- **Unified Workbench Header**: Writer, Reader, Translation, Shelf, World and Universe share a `44 DIP` (`ControlHeightRow`) single-line header (`workbenchBarRow` / `workbenchTopBar`) with `Space6` (`24 DIP`) horizontal inset, 16 pt semibold title, 12 pt quiet meta line, trailing actions, and one full-width hairline. Writer's right preview pane owns a matching `44 DIP` header with the chapter title and collapse action; World keeps one hairline under its title+tabs header; Settings keeps a larger page title with `Space6` top padding. Content stays centered in `contentWidth` (`max 1120 DIP`).
-- **Navigation Rail**: Wide (`216 DIP`, fixed-width without `ui.Split` hover seams) or narrow (`64 DIP` icon rail). Chapter TOC renders only on `/read/{id}`.
-- **Writer Split Resize**: The right manuscript pane and conversation pane use MyGo `ui.Split`. Dragging the divider resizes the panes live on every pointer sample; the manuscript uses `ui/richtext` virtual paragraphs, so only visible paragraphs reflow and a long loaded book does not rewrap as a whole. Keyboard arrows and double-click reset (`460 DIP`) move the divider immediately.
+- **Unified Workbench Header**: Writer, Reader, Translation, Shelf, World, Style Library, and Universe share a `44 DIP` (`ControlHeightRow`) single-line header (`kit.WorkbenchTopBar`) with `Space6` (`24 DIP`) horizontal inset, 16 pt semibold title, 12 pt quiet meta line, trailing actions, and one full-width hairline. Writer's right preview pane owns a matching `44 DIP` header with the chapter title and collapse action; World keeps one hairline under its title+tabs header; Settings keeps a larger page title with `Space6` top padding. Content stays centered in `contentWidth` (`max 1120 DIP`).
+- **Navigation Rail (`internal/app/sidebarview`)**: Wide (`216 DIP`, fixed-width without `ui.Split` hover seams) or narrow (`64 DIP` icon rail). Houses the unified background task center popover (`tasksRev`/`tasksOpen`) and chapter TOC on `/read/{id}` and `/manuscript/{id}`.
+- **Writer Split Resize (`internal/app/writerview`)**: The right manuscript pane and conversation pane use MyGo `ui.Split`. Dragging the divider resizes the panes live on every pointer sample; the manuscript uses `ui/richtext` virtual paragraphs, so only visible paragraphs reflow and a long loaded book does not rewrap as a whole. Keyboard arrows and double-click reset (`460 DIP`) move the divider immediately.
 
 ## Window Chrome & Installer
 
@@ -123,6 +123,13 @@ Corner radii follow a strict 4 pt ladder (`RadiusMark = 4`, `RadiusTight = 8`, `
 - Hover and press animate color, shadow, and transform without changing layout bounds (`TestHoverAnimatesWithoutResizingTheControl`). Popover triggers (`GhostIconButton`, `composerModelPill`) avoid shrinking their outer hit box on press so repeat clicks close reliably, and `stylePopover` keeps a `6 DIP` clearance margin from its anchor.
 - Shared spring tokens (`internal/kit/motion.go`, aliased in `internal/app/tokens.go`): `motionHover` 160 ms, `motionPress` 200 ms, `motionSurface` 220 ms, `motionSwitch` 260 ms, `motionOverlay` 120/70 ms (zero bounce), `motionTabSwap` 200 ms, `motionCollapse` 260/160 ms, `springSheet` 280 ms, `springPage` 350 ms (40 DIP push/pop slide; top-level section switches swap in place), `motionScroll` 260 ms.
 
+## Reactive Hygiene
+
+- **Collection & Row Updates**: Drive dynamic collections (providers, projects, global presets, AI flavor rules) with `ui.Store` + `ui.ForStore` + `ui.Reconcile`.
+- **Scoped Regions & Selection**: Gate breakpoint or key-scoped remounts with `ui.DynamicOn`, track tab/row selection with `ui.NewSelector`, and derive or bridge two-way state with writable `ui.NewMemo`.
+- **Modals & Overlays**: Use built-in `ui.DialogFor` / `ui.AlertDialog` and persistent `*ui.Signal[bool]` values with `ui.PopoverBase` so opening or closing overlays never rebuilds the surrounding page.
+- **Signals Over `Invalidate()`**: Keep text input and slider callbacks strictly signal-driven (never call `Invalidate()` inside `OnChange` or drag callbacks); marshal background goroutines onto the UI thread via `App.Update` / `writeSignal`.
+
 ## Voice & Content Strategy
 
 UI copy is concise, direct Simplified Chinese: single-line baseline page headers, one purpose per hint, no bilingual ALL-CAPS eyebrows or filler prose, and actionable tooltips on icon-only controls.
@@ -130,13 +137,13 @@ UI copy is concise, direct Simplified Chinese: single-line baseline page headers
 ## Components
 
 - **In-Window Menus & Popovers (`ui.PopoverMenus`, `ui.PopoverBase`)**: Context menus, dropdowns, and writer/reader popovers render inside the window using the active theme and `UIFont`. Writer popover triggers carry stable `c.Key(...)` identities and close sibling popovers in one pass.
-- **Virtualized Collections**: Shelf, trash grid (`ui.GridView`), Reader and translated Reader (`ui.List`), Prompt Review, Corpus entries, and large model dropdowns virtualize rows so steady frames scale with visible items rather than collection size.
-- **Continuation Anchor (`continuation_anchor.go`)**: Marked by an 18 DIP `Accent` four-point spark in the right editor inset, level with its row, with no row wash or margin bar; anchors outside the loaded page window stay hidden until loaded.
-- **Shared Native Controls (`internal/kit`)**: Buttons, ghost icon buttons, tonal capsules, inputs, text areas, search fields, sliders, `Switch`, `Checkbox`, hairlines, `kbdChip`, `statusPill`, surface bevel/elevation helpers, `WindowTitleBar`, `Dialog`, `ModalShell`, and `railSelectionPill`.
+- **Virtualized Collections**: Shelf, trash grid (`ui.GridView`), Reader and translated Reader (`ui.List`), Prompt Review, Corpus entries, Style Library, and large model dropdowns virtualize rows so steady frames scale with visible items rather than collection size.
+- **Continuation Anchor (`internal/engine/workspace/continuation_anchor.go`)**: Marked by an 18 DIP `Accent` four-point spark in the right editor inset, level with its row, with no row wash or margin bar; anchors outside the loaded page window stay hidden until loaded.
+- **Shared Native Controls (`internal/kit`)**: Buttons, ghost icon buttons, tonal capsules, inputs, text areas, search fields, sliders, `Switch`, `Checkbox`, hairlines, `kbdChip`, `statusPill`, `Spinner`, `Collapsible`, `HoldToConfirm`, `SplitPane`, `SegmentedTabs`/`UnderlineTabs`, surface bevel/elevation helpers, `WindowTitleBar`, `Dialog`, `ModalShell`, and `railSelectionPill`.
 - **Tactile Feedback**: Dismissible stack of up to 3 toast pills (`356 DIP` max width) in a stable container; `chatRail` anchors on the right edge independently of the centered transcript/composer column.
-- **World & Settings**: World uses five underline tabs (`概览`, `世界书`, `人物卡`, `事件卡`, `模板与规则`) and SHA-256 checkpoint distillation; Settings uses six categories driven by `/settings?tab=...` so MyGo swaps the body in place while keeping the rail mounted, with the five initial built-in providers locked against deletion.
+- **Core Workbenches (16 Props-driven view subpackages)**: `writerview` (streaming, Enhanced Writing 5-stage UI, Writing Plan, Bubble Self-Revision diff dialog), `readerview`, `translationview` (glossary + 405 chunking), `libraryview`, `worldview` (Evidence-First Distillation v2 UI), `stylelibview` (8-dim style learning & import conversion), `universeview`, `skillsview`, `corpusview`, `promptsview` (405 Prompt Review compiler UI), `settingsview` (7-role model matrix, structured global presets, AI flavor rules, PC Core card), `sidebarview` (task center popover), `branchesview`, `bookinfoview`, `paletteview`, and `usagechart`.
 
 ## Do's and Don'ts
 
-- **Do**: Keep all sizing in DIPs, preserve JSON wire tags and verbatim prompt bytes, reuse shared `internal/kit` controls and MyGo native virtualized widgets (`ui.List`, `ui.GridView`, `ui/richtext` `Document`/`Text`), and test new pages with `ui.NewTester`.
+- **Do**: Keep all sizing in DIPs, preserve JSON wire tags and verbatim prompt bytes, reuse shared `internal/kit` controls and MyGo native virtualized widgets (`ui.List`, `ui.GridView`, `ui/richtext` `Document`/`Text`), keep `internal/app/*view` subpackages pure Props-driven, and test new pages with `ui.NewTester`.
 - **Don't**: Add bilingual ALL-CAPS eyebrows, decorative card gradients, tinted icon-box badges, dark-mode murky shadows, nested `ui.Scroll` containers inside scrollable pages, or redundant dividers between every form row.

@@ -7,8 +7,8 @@ nothing.
 
 Build a complete setup program from the repository root:
 
-```powershell
-pwsh -NoProfile -File scripts/build-installer.ps1
+```sh
+uv run python -m scripts.frthink installer
 ```
 
 The script builds `Frthink.exe`, compresses it here as `app.exe.gz` (gzip level

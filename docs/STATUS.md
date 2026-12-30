@@ -1,65 +1,62 @@
 # Status
 
-Snapshot: 2026-12-29, `v0.5.62` (`main`, `mygo v1.0.0-beta.15`), unified prose
-typography and single-newline manuscript storage. Release history lives in
-`CHANGELOG.md`; architecture and storage details live in `docs/ARCHITECTURE.md`.
+Snapshot: 2026-12-30, desktop baseline `v0.5.62`+ (`main`, Go `1.27.3`, MyGo
+`v1.0.0-beta.15`), targeting Android **`v0.8.405`** parity (`com.frthink.app`).
+Release history lives in `CHANGELOG.md`; architecture and storage details live
+in `docs/ARCHITECTURE.md`.
 
-## Tree and verification
+## Architecture & Gate Metrics
 
-- **Build verification** (2026-12-29): `gofumpt -l internal main.go cmd`,
-  `go vet ./...`, `mygo vet .`, `go build ./...`, `go test ./... -count=1`, and
-  `golangci-lint run ./...` pass on Go 1.27.3; Windows release artifacts were
-  built with `scripts/frthink/installer.py`.
-- **Modularization & reactive hygiene** (`internal/app/reactive_hygiene_test.go`,
-  `internal/app/retained_invalidation_test.go`, plus dedicated reactive suites
-  for `chat_selection`, `confirm`, `rewrite`, `reader`, `agents_rules`,
-  `corpus`, `universe_shared`, `world`, and standalone subpackages
-  `bookinfoview`, `branchesview`, `corpusview`, `libraryview`, `paletteview`,
-  `promptsview`, `readerview`, `skillsview`, `translationview`, `universeview`,
-  `usagechart`):
-  `Untracked()` and `StaticEffects()` empty across shell navigation, theme
-  switching, toasts, modals, popovers, overflow menus, sliders, tabs/master-detail
-  selections, chat multi-select (`ui.Set[string]`), streaming replies, inline
-  rewrite, reader search/bookmarks/font, updater, agents, rules, corpus,
-  universe, shared sources, world entities, and search boxes.
-- **Windows release build** (`uv run python -m scripts.frthink installer`):
-  - `dist/windows-amd64/Frthink.exe`: `26,780,160` bytes (SHA-256
-    `a727b92e77dbfc838ca0d9d1c96570bb5070f9a6798def33b517326d9c13c759`)
-  - `dist/windows-amd64/FrthinkSetup.exe`: `24,126,464` bytes (SHA-256
-    `1afdda7a3e5e07281c48604bcfc3069175517aff7636d824cff8d45c1b91256d`)
-- **Key benchmarks** (measured on `v0.5.59`; `go test -run=^$ -bench=Benchmark -benchmem ./internal/app`):
-  - `BenchmarkShelfFrameManyBooks`: `19,800 B/op`, `413 allocs/op` (down from
-    `118,005 B/op`, `-83.2%`)
-  - `BenchmarkOpenProject`: `726,304 B/op`, `1,832 allocs/op` (down from
-    `947,808 B/op`, `-23.4%`)
-  - `BenchmarkRequestMessages`: `492,298 ns/op`, `30 allocs/op` (down from
-    `649,709 ns/op`, `61 allocs/op`, `-50.8%` allocs)
-  - `BenchmarkFirstSendAfterOpen`: `248,384 B/op`, `31 allocs/op` (down from
-    `268,512 B/op`, `61 allocs/op`)
-  - `BenchmarkWriterFrame`: `85,329 B/op`, `1,420 allocs/op` (down from
-    `87,601 B/op`, `1,560 allocs/op`)
-  - `BenchmarkSaveNow`: `11.11 ms/op`, `2,326,788 B/op`, `1,967 allocs/op`
-    (down from `12.85 ms/op`, `2,440,025 B/op`, `2,374 allocs/op`)
-  - `BenchmarkReaderRebuildOnAPagedBook`: `18,029 ns/op`, `588 B/op`,
-    `12 allocs/op` (down from `25,869 ns/op`)
+Measured via `uv run python -m scripts.frthink arch -v`:
 
-## Re-measuring
+| Metric | Current | Budget (`arch_budget.json`) |
+| --- | ---: | ---: |
+| `app_files` | 106 | 106 |
+| `app_methods` | 141 | 141 |
+| `session_methods` | 91 | 91 |
+| `app_invalidates` | 12 | 12 |
+| `app_llm_calls` | 0 | 0 |
+| `app_store_calls` | 0 | 0 |
+| `max_file_lines` | 658 | 700 |
+
+- **Reactive adoption**: `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=3`.
+- **Layer enforcement**: All 4 `depguard` rules (`core-no-ui`, `app-no-direct-core-io`, `subviews-pure`, `kit-design-pure`) pass with zero violations.
+- **View subpackage coverage**: All 16 pure Props-driven `internal/app/*view` subpackages have headless `ui.NewTester` test coverage.
+
+## Android `v0.8.405` Parity Matrix
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| **7-role model allocation** | Complete | `primary`, `structure_edit`, `style_edit`, `world`, `summary`, `roleplay`, `translation` with 405 fallback precedence (`internal/core/models/model_roles.go`). |
+| **Stream recovery & fault diagnostics** | Complete | Backoff recovery (`1s → 2s → 4s → 8s → 15s`), fault classification (`llm/fault.go`), and UI recovery/fault state in `writerview`. |
+| **405 Prompt Compiler & POV** | Complete | `internal/core/prompts/compiler.go`, `pov.go` (`task:writing-pov`), `PromptBlockPreference`, and Prompt Review UI (`promptsview`). |
+| **Structured Global Presets & AI Flavor Rules** | Complete | `ui.ForStore`-backed structured global presets and 9th category `AI_FLAVOR_RULES` in `settingsview`. |
+| **Translation Glossary & 405 chunking** | Complete | `translation_glossary.go`, 405 chunking rules, and `translationview`. |
+| **Style Library & import conversion** | Complete | 8-dimension resumable style learning (`workflow/style_learning.go`), Skill/Style import conversion (`workflow/import_convert.go`), and `stylelibview`. |
+| **Writing Plan** | Complete | `WritingPlan` models, generate/patch workflow, prompt injection, and `writerview` UI. |
+| **Bubble Self-Revision** | Complete | `internal/core/revision` with hard validation, resumable runtime, and `writerview` diff dialog. |
+| **Enhanced Writing** | Complete | 5-stage pipeline (`internal/core/enhance`), creative NPC reasoning (`npc.go`), and `writerview` UI. |
+| **PC Core 405 endpoints** | Complete | Managed enhanced jobs, managed translation tasks, local LLM proxy/recovery, distillation capabilities/metrics/conflicts, body sync, and tombstones. |
+| **Evidence-First Distillation v2** | Complete | `internal/core/distill` (`evidence.go`, `quick.go`, `heavy.go`), checkpointed runtime, and `worldview` UI. |
+| **Encrypted paged body & sharded chat** | Complete | AES-256-GCM paged body (`body.meta.json` + `body.pages/*.bin`) and sharded chat (`ProjectChatRef`, `store/chat_shards.go`) with incremental tail writes and archive hydration. |
+| **Unified background task center & crash dump** | Complete | `internal/core/taskrun` wired to sidebar popover (`sidebarview`) and crash dumps in `internal/engine/workspace/crash.go`. |
+| **Roleplay / World Simulation** | Deferred | Deferred to a dedicated future milestone (optional scope). |
+| **Android-only platform features** | N/A (Desktop) | APK signature checks, `LlmTransferService` foreground service, AndroidKeyStore, `EncryptedSharedPreferences`, wake locks, and battery optimization prompts do not apply on desktop (desktop uses OS keyring + `0600` key mirror). |
+
+## Verification & Re-measuring
 
 ```sh
-task check
-go test ./... -count=1 -cover
-go test -run=^$ -bench=Benchmark -benchmem ./internal/app ./internal/core/models
+task arch      # ~0.1s boundary + ratchet check
+task fast      # incremental check on changed packages
+task quick     # full gate (arch, gofumpt, go vet, mygo vet, go build, golangci-lint, go test -count=1)
+task check     # quick + Python workflow tests + Linux/macOS cross builds
 uv run python -m scripts.frthink installer
 ```
 
-## Manual checks still owed
+## Manual Checks Still Owed
 
-- Installer on a clean Windows machine or profile: both shortcuts, uninstall
-  cleanup, and the launch failure path.
-- Real display dragging, maximize/restore, minimize/background memory trim, and
-  close on Windows, macOS, and Linux.
-- Android `v0.8.227` / `v0.8.236` pairing, body sync, and a full-backup round
-  trip on a device.
-- An Android import of a desktop project export and a desktop import of an
-  Android project export.
-- Live provider streaming and character-card ingest with real credentials.
+- Clean-Windows installer run: shortcuts, uninstall cleanup, and launch failure path.
+- Real display dragging, maximize/restore, minimize/background memory trim, and close on Windows, macOS, and Linux.
+- Android `v0.8.405` device pairing with PC Core, body sync conflict resolution, enhanced/translation managed jobs, and full-backup round trip.
+- Android import of a desktop project export and desktop import of an Android project export.
+- Live provider streaming, stream recovery, and character-card ingest with real credentials.

@@ -1,188 +1,102 @@
 # Architecture
 
-Frthink Desktop is a native Go and MyGo desktop writing studio. It reads and
-writes the same JSON shapes as the Android `v0.8.236` client (`com.frthink.app`)
-and keeps prompt text byte identical to the prompt library it was ported from.
+Frthink Desktop is a native Go (`1.27.3`) and MyGo (`v1.0.0-beta.15`) desktop
+writing studio. It targets parity with the Android **`v0.8.405`** client
+(`com.frthink.app`), preserves compatible JSON wire formats and archive
+envelopes, and keeps prompt text verbatim from the Android prompt library.
 
-## Layers
+## Four-Layer Architecture
+
+Dependencies point strictly inward and are enforced by both `.golangci.yml`
+(`depguard`) and `scripts/frthink/arch.py` (`task arch` / `scripts/frthink/arch_budget.json`):
 
 ```mermaid
 flowchart TB
-  main["main.go: window, menu, keyring, deferred PC Core start"] --> app["internal/app: shell, router, session & subpackages"]
-  app --> subviews["internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,skillsview,translationview,universeview,usagechart}"]
-  app --> updater["internal/updater: release discovery, download racing, system proxy (updater.go, download.go, proxy*.go)"]
-  app --> design["internal/design"]
-  app --> kit["internal/kit: controls, status, spinner, disclosure, hold-confirm, split, tabs, menu, topbar"]
-  app --> filedialog["internal/filedialog"]
-  app --> install["internal/install and internal/installer"]
-  app --> core["internal/core"]
-  core --> models["models (+ world_merge, corpus_extract)"]
-  core --> prompts["prompts"]
-  core --> llm["llm"]
-  core --> store["store"]
-  core --> archive["archive (+ settings_merge)"]
-  core --> backup["backup: full store export/import & rollback"]
-  core --> pccore["pccore: HTTP server, client & patch engine"]
-  core --> diagnostics["diagnostics"]
+  main["main.go: window, menu, keyring, PC Core startup"] --> app["Layer 3 · internal/app: thin App shell + named domain controllers"]
+  app --> subviews["Layer 4 · internal/app/*view (16 pure Props subpackages) + internal/kit + internal/design"]
+  app --> engine["Layer 2 · internal/engine/{runtime,workspace}: zero-UI orchestration & storage transactions"]
+  engine --> core["Layer 1 · internal/core/* (13 zero-UI domain packages)"]
+  app --> support["internal/updater, filedialog, install, installer, plaintext, textutil, version"]
 ```
 
-Dependencies point inward. `internal/core/*` and `internal/updater` never import
-`internal/app` or MyGo. Standalone UI subpackages under `internal/app/*`
-(`bookinfoview`, `branchesview`, `corpusview`, `libraryview`, `paletteview`, `promptsview`, `readerview`, `skillsview`, `translationview`, `universeview`, `usagechart`)
-render from plain `Props` structs and import only `mygo`, `internal/design`,
-`internal/kit`, and `internal/core/models` with zero dependency on `package app`.
+### Enforced boundaries (`depguard` + `arch.py`)
 
-## Layout conventions
+| Rule | Scope | Denied imports |
+| --- | --- | --- |
+| `core-no-ui` | `internal/core/**`, `internal/engine/**` | `github.com/egoist/mygo`, `internal/app`, `internal/kit`, `internal/design`, `internal/filedialog` |
+| `app-no-direct-core-io` | `internal/app/*.go` | `internal/core/{llm,pccore,archive,backup,store}` (must go through `internal/engine/{runtime,workspace}`) |
+| `subviews-pure` | `internal/app/*/**` | `internal/app`, `internal/core/{llm,store,pccore,archive,backup}` |
+| `kit-design-pure` | `internal/kit/**`, `internal/design/**` | `internal/app`, `internal/core/{llm,store,pccore,archive,backup,prompts}` |
 
-- `internal/kit` keeps small shared primitives (`primitives.go`, `styles.go`,
-  `desk_styles.go`, `motion.go`, `icons.go`) separate from one cohesive file per
-  component family: `status.go`, `spinner.go`, `collapsible.go`,
-  `hold_confirm.go`, `split.go`, `tabs.go`, `boolean.go`, `select.go`,
-  `input.go`, `slider.go`, `button.go`, `menu.go`, `titlebar.go`, and
-  `topbar.go`.
-- `internal/updater` splits release discovery (`updater.go`), installer
-  download racing and stale-file cleanup (`download.go`), and proxy resolution
-  (`proxy.go`, `proxy_windows.go`, `proxy_other.go`). `internal/installer` keeps
-  wizard state (`installer.go`) separate from rendering (`view.go`) and native
-  folder browsing (`browse_windows.go`, `browse_other.go`).
-- For `internal/app`, keep `package app` as the composition shell and route
-  coordinator, and place new logic in focused domain files beside the feature
-  that owns it: `manuscript_find_engine.go` for pure search/replace indexing,
-  `session_reader_prefix.go` for off-thread reader prefix scanning, and
-  `writer_chat_text.go` for pure chat text and token-estimate helpers.
-  Standalone rendering stays in `internal/app/<view>` subpackages built from
-  `Props`, split by role (`page.go`, `list.go`, `detail.go`, `card.go`,
-  `editor.go`); these subpackages must not import `package app`.
-- Platform-specific helpers in these packages use `*_windows.go` /
-  `*_other.go` suffixes. Further extraction of `internal/app` domain clusters
-  (world, reader, manuscript, settings, writer) is a later-batch candidate once
-  their state no longer depends on `App`; no `internal/app` files move in this
-  batch.
+### Layer breakdown
 
-## UI state, threading, and lifecycle
+- **Layer 1 — `internal/core/*` (13 zero-UI domain packages)**
+  - `models`: wire-stable structs aligned with Android `v0.8.405`, 7-role model routing (`model_roles.go`), `WritingPlan`, `StyleLibrary`, `TranslationGlossary`, `ProjectChatRef`, `Distillation`, and `BodyText`/`Chapters` normalization.
+  - `store`: AES-256-GCM encrypted persistence (`WriteFileAtomic`), paged manuscript storage (`body.meta.json` + `body.pages/*.bin`), sharded chat storage (`chat_shards.go`), shared sources, covers, draft journal, deletion tombstones, and body sync locks.
+  - `llm`: multi-protocol clients (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini), cancellable SSE loop, `fault.go` classification, and `stream_recovery.go` backoff recovery.
+  - `prompts`: verbatim Android `v0.8.405` prompt library, 405 block compiler (`compiler.go`), `task:writing-pov` resolution (`pov.go`), writing plan injection (`writing_plan.go`), and agent system prompts.
+  - `archive`: streaming JSON backup export/import (`gzip+base64`, `formatVersion = 1`) and declarative settings merging.
+  - `backup`: full-store export/import orchestration with transactional rollback.
+  - `pccore`: HTTP server, client, and patch engine supporting LAN/Tailscale pairing and Android `v0.8.405` endpoints.
+  - `workflow`: pure domain workflows (`world_refresh`, `long_term_rules`, `character_ingest`, `corpus_extract`, `rewrite`, `translation`, `style_learning`, `import_convert`, `writing_plan`, `distill`).
+  - `taskrun`: unified background task registry and slot cancellation (`registry.go`, `slot.go`).
+  - `diagnostics`: bounded 500-event async coalesced ring buffer.
+  - `revision`: Bubble Self-Revision prompt assembly, split/pack, and hard validation (`validate.go`).
+  - `enhance`: Enhanced Writing 5-stage pipeline, creative NPC reasoning (`npc.go`), and output validation.
+  - `distill`: Evidence-First Distillation v2 (`evidence.go`, `quick.go`, `heavy.go`).
 
-`App.View` runs on the UI thread using MyGo `v1.0.0-beta.15` retained UI.
-Domain UI state is decomposed out of `App` into domain-owned embedded
-sub-state structs co-located with their feature files (each exposing `reset()`
-for project switch/close cleanup), keeping `App` focused on shell chrome,
-routing, persistence, and lifecycle coordination; `Session` is likewise
-decomposed into 4 embedded sub-states (`sessionStreamState`,
-`sessionReaderState`, `sessionTranslationState`, `sessionSaveState`), the
-auto-updater engine lives in `internal/updater` (with `updater_ui.go` as the UI
-controller), and three async coalesced disk writers share generic
-`coalescedWriter[T]`.
+- **Layer 2 — `internal/engine/{runtime,workspace}` (zero-UI orchestration)**
+  - `runtime`: headless chat/generation engine (`chat_engine.go`, `pipeline.go`), stream recovery, role routing (`provider.go`), prompt assembly and `RequestSnapshot` recording, PC Core runtime bridge (`pccore.go`), and checkpointed runners for `distill`, `enhance`, `revision`, `style_library`, and `writing_plan`.
+  - `workspace`: book open/save transactions (`book_tx.go`), settings persistence, archive/backup integration, paged body window and LRU cache (`body_window.go`, `body_page_cache.go`), continuation anchors, cover loading, shared sources, generic `coalescedWriter[T]`, and crash dump support (`crash.go`).
 
-Shell and page regions are isolated into independent reactive signal domains:
-- **Shell & overlays**: `sidebarRev`, `rev`, `dialogRev`,
-  `themeMode`/`themeFamily`, `shellLayout` + `ui.DynamicOn` breakpoint gating
-  (so pixel resizing never remounts active pages), reactive `kit.WindowTitleBar`
-  (`SubtitleFunc` + window maximize events), native `ui.ToastViewportBase`
-  toasts, modal boolean signals (`kit.Dialog` / `kit.ModalShell`),
-  `confirmSpecSig` (reactive confirm dialog), persistent `ui.Signal[bool]`
-  popover signals (`kit.PopoverBase` / `kit.PopoverIconButton`), and the shared
-  `overflowMenuKey` (`*ui.Signal[string]`) for three-dot overflow menus
-  (`kit.MoreMenuButton`).
-- **Localized feature domains**: embedded feature sub-states own their own local
-  revision and selection signals—provider settings and rail summary, composer
-  model/thinking pill, appearance typography preview, About updater card,
-  inline rewrite popover, writing agents editor, long-term rules card, chat
-  shortcuts, corpus libraries/entries, shared universe and reference dialog,
-  world characters/events/worldbook, and reader display/bookmarks/search
-  highlights (`Session.readerBodyRev`/`readerFontRev`). Refreshing a domain
-  preserves focused `TextInput`s and leaves surrounding pages mounted; writer
-  chat multi-select uses `ui.Set[string]`.
-- **Single-source signals & O(1) selection**: Pure UI selection, tab, draft,
-  and search states live directly in persistent `ui.Signal[T]` instances
-  (owned by value in embedded state, or by pointer when shared; zero mirror
-  fields), bound via `ui.NewSelector` and localized `ui.Dynamic` detail panes so
-  switching tabs or rows never rebuilds the page shell or list.
-- **Native controls**: Sliders use `kit.SliderSignal` (`notchSliderSignal`)
-  with reactive numeric readouts, search boxes use `kit.SearchField`, switches
-  use `ui.SwitchBase` / `kit.SwitchSignal`, and thinking disclosures use
-  `kit.Collapsible` (wrapping `ui.CollapsibleBase` with `style.GroupHover`).
-  Shared component files `internal/kit/{status,spinner,collapsible,hold_confirm,split,tabs}.go`
-  provide `StatusBadge`/`StatusPill`/`ProgressReadout`, `Spinner`,
-  `Collapsible`, `HoldToConfirm`, `SplitPane`, and
-  `SegmentedTabs`/`UnderlineTabs`.
-- **Streaming & reply toggles**: When windowed, LLM streaming deltas
-  (`EventDelta` / `EventReasoning`) coalesce per frame (~31 ms, immediate when
-  headless) through a single `consumeGenerationStream` path, route to separate
-  `Session.streamRev` (content) and `Session.reasoningStreamRev` (thinking)
-  signals, and update live token counts in O(1) incrementally. Individual reply
-  and thinking disclosures use per-row local `ui.Signal[bool]` toggles without
-  full-page invalidation.
-- **Writer split geometry**: `writer_split.go` uses MyGo `ui.Split` with a
-  persistent desired-width signal, so a drag lays out the panes on every
-  pointer sample. The manuscript editor is a `ui/richtext` virtual paragraph
-  list, so only the paragraphs in view reflow while dragging. Each pane
-  publishes its actual laid-out width to the paper/measure bindings, and
-  neither side recomputes shell geometry or rewraps the whole book.
-- **Manuscript & source text model**: `internal/app/text_document.go` wraps a
-  `ui/richtext` `Document` with its saved snapshot, cached text stats, selection
-  and scroll state; `Session.Body` and `Session.Source` share it. Editing uses
-  rune offsets internally while storage, anchors, receipts and chapter lists
-  convert UTF-16 at the boundary. `models.NormalizeBody` owns the manuscript
-  convention—one LF between non-empty paragraphs—and maps legacy UTF-16
-  offsets during migration. `internal/plaintext` turns any richtext document
-  into a plain-text editor: formatting shortcuts and commands are swallowed,
-  and clipboard and context-menu operations transfer plain text only; body
-  editors also collapse pasted blank lines and reject Enter input that would
-  create an empty paragraph. The `richtext.Theme` is cached per window theme
-  for both editors.
+- **Layer 3 — `internal/app` (thin `App` shell + named domain controllers)**
+  - `App` holds shell wiring (`ws *workspace.Service`, `window`, `router`, `session`, `*settingsService`, `*settingsSaver`, `themes themeCacheState`, and core shell signals `rev`, `sidebarRev`, `tasksRev`, `tasksOpen`, `overflowMenuKey`).
+  - Domain controllers and reactive signals own UI state without flat embedded state structs on `App`.
+  - Direct `app -> core/llm`, `app -> core/store`, `app -> core/pccore`, `app -> core/archive`, and `app -> core/backup` imports are forbidden and enforced at `0`.
 
-Background goroutines (LLM streaming, world refresh, long-term rules, character
-ingest, corpus extract, rewrite, autosave, archive I/O, cover decode, reader
-indexing/search, translation) marshal UI updates through `App.Update`
-(`Window.Update`) and `writeSignal`.
+- **Layer 4 — 16 pure Props-driven view subpackages + shared UI layers**
+  - `internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,settingsview,sidebarview,skillsview,stylelibview,translationview,universeview,usagechart,worldview,writerview}` — every subpackage has headless `ui.NewTester` tests and zero dependency on `package app`.
+  - `internal/design`: 6 light/dark theme families, typography tokens, and procedural covers.
+  - `internal/kit`: reusable native MyGo controls, title bar, workbench top bar, menus, dialogs, tabs, split panes, status badges, and motion tokens.
 
-- **Sessions & Save Pipeline** (`session.go`, `session_save.go`): `Session`
-  owns one open book (`Body` and `Source` `textDocument` values, `Payload`,
-  chat list, active stream, reader/translation state). `Session.Sync` tracks
-  document versions (`scheduledBodyVersion` / `scheduledSourceVersion`) so 2 s
-  debounced autosave only schedules when edits advance. `takeSnapshot(clone)`
-  captures O(1) immutable `richtext.Text` snapshots (skipping full payload
-  deep-cloning on synchronous `SaveNow`); string flattening, `ScanChapters`,
-  and `TouchProject` run inside `writeSave` off the UI thread. `saveSeq`
-  (`atomic.Uint64`) is checked inside `writeMu` so an older `SaveAsync` cannot
-  overwrite a newer `SaveNow`. `commitBodySave` checks the document version
-  before `MarkSaved()`, and saves use structured error fields rather than string
-  matching. `applySave` takes `sessionSaveHost` and the translation save methods
-  take `sessionTranslationSaveHost`; `*App` implements both.
-- **Background Tasks** (`background_task.go`): `bgTask` owns cancellation and
-  monotonic run IDs across world refresh, long-term rules, character ingest,
-  corpus extract, rewrite, and PC Core distillation so stale callbacks are
-  dropped on stop or book switch.
-- **Window Memory Release** (`memory_trim.go`): `SetWindow` binds MyGo's
-  `OnMinimize`, `OnHide`, `OnBlur` (15 s idle delay, cancelled on
-  `OnFocus`/`OnRestore`/`OnShow`) hooks to drop reloadable UI caches (cover
-  LRU, reader page/paragraph caches, view/world/chapter filter caches,
-  `tokenCache`, closed dialog/rules caches), call `debug.FreeOSMemory()` off
-  the UI thread, and trim the Windows process working set
-  (`SetProcessWorkingSetSizeEx`).
-- **Chrome, Motion & Menus**: `internal/kit/titlebar.go` renders the shared
-  40 DIP app-drawn title bar for both `main.go` and `cmd/installer` with
-  `HideWindowButtons`. Router swaps entries with `TransitionNone`; pushed/popped
-  pages slide 40 DIP over `springPage` (350 ms), while top-level section
-  switches replace in place. `kit.PopoverBase` takes a persistent
-  `ui.Signal[bool]` directly. `kit.MoreMenuButton` (`internal/kit/menu.go`)
-  keeps per-key `ui.MenuBase` signals in a `moreMenuHub` and reconciles them
-  with the shared `overflowMenuKey` via `ui.Watch`, so opening or closing any
-  popover or overflow menu never rebuilds main content. Writer
-  popover triggers carry stable `c.Key(...)` identities and avoid shrinking
-  outer hit boxes on press.
+## Architecture Ratchet Budget
 
-## Persistence
+`scripts/frthink/arch_budget.json` locks down coupling ceilings so refactors stay monotonic (`task arch` verifies, `task arch-tighten` lowers ceilings after improvements):
+
+| Metric | Current | Budget |
+| --- | ---: | ---: |
+| `app_files` | 106 | 106 |
+| `app_methods` | 141 | 141 |
+| `session_methods` | 91 | 91 |
+| `app_invalidates` | 12 | 12 |
+| `app_llm_calls` | 0 | 0 |
+| `app_store_calls` | 0 | 0 |
+| `max_file_lines` | 658 | 700 |
+
+## Reactive UI, Threading, and Lifecycle
+
+`App.View` runs on the UI thread using MyGo `v1.0.0-beta.15` retained UI:
+
+- **Fine-grained reactivity**: Lists use `ui.Store` + `ui.ForStore` + `ui.Reconcile` (e.g., providers, projects, global presets, AI flavor rules); key-scoped regions use `ui.DynamicOn`; selection state uses `ui.NewSelector`; derived and two-way state uses writable `ui.NewMemo`; modal overlays use `ui.DialogFor` / `ui.AlertDialog`; effects and lifecycles use `ui.Watch` / `ui.Untrack` / `ui.OnCleanup`.
+- **Current reactive counts** (`task arch`): `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=3`.
+- **Streaming & recovery**: LLM streaming deltas coalesce per frame on windowed runs and update content/reasoning signals incrementally. Stream interruptions trigger backoff recovery through `internal/core/llm/stream_recovery.go` and `internal/engine/runtime`, surfacing fault diagnostics without tearing down the active view.
+- **Sessions & save transactions**: `Session` manages the active book's documents (`Body`, `Source`), draft versions, and stream state, delegating durable book open/save transactions to `internal/engine/workspace` (`book_tx.go`). `coalescedWriter[T]` serializes async disk writes with monotonic sequence checks.
+- **Background task center & crash dumps**: `internal/core/taskrun` tracks active background jobs (world refresh, long-term rules, character ingest, corpus extract, rewrite, distillation, enhanced writing, translation, style learning) and drives the sidebar task popover (`tasksRev`/`tasksOpen`). `internal/engine/workspace/crash.go` writes crash diagnostics for unexpected failures.
+- **Window memory release**: Window minimize/hide/idle-blur hooks release reloadable caches (covers, reader pages, view filters, token caches), call `debug.FreeOSMemory()` off the UI thread, and trim the Windows working set.
+- **Background thread marshaling**: All background goroutines marshal UI updates onto the UI thread via `App.Update` (`Window.Update`) and `writeSignal`.
+
+## Persistence & Security
 
 Data lives under `<root>` (`%AppData%\Frthink` on Windows):
 
 ```text
-<root>/settings.json                          settings and provider records (keys in the OS keyring)
+<root>/settings.json                          settings, 7-role model mapping, presets, rules, providers
 <root>/shared-sources.json                    shared reference index (AES-256-GCM)
-<root>/shared-sources/<hash>.bin              shared reference text per document (AES-256-GCM)
+<root>/shared-sources/<hash>.bin              shared reference document text (AES-256-GCM)
 <root>/deletion_tombstones.json               project deletion tombstones
 <root>/task-diagnostics.json                  diagnostic event ring buffer (async coalesced)
 <root>/window-state.json                      remembered window position
-<root>/projects/<id>/project.json             project metadata
+<root>/projects/<id>/project.json             project metadata & chat shard refs
 <root>/projects/<id>/cover.b64                cover image payload (AES-256-GCM)
 <root>/projects/<id>/payload.json             payload and source documents (AES-256-GCM)
 <root>/projects/<id>/body.meta.json           manuscript metadata & page hashes (AES-256-GCM)
@@ -195,192 +109,59 @@ Data lives under `<root>` (`%AppData%\Frthink` on Windows):
 
 All durable writes route through `store.WriteFileAtomic` (temp file, `fsync`,
 atomic rename). `LoadPayload` and `LoadBodyMeta` distinguish missing files from
-wrong keys or corruption (`ErrCorrupted`) and never replace unreadable data
-with empty state. Encryption uses a `sync.Pool` pre-headed buffer (`withSealed`)
-and `Cipher.OpenInPlace` to avoid redundant full-buffer copies. `LoadPayload`
-and `readSharedSourcesFile` both go through `readEncryptedFile`; legacy plaintext
-is accepted only there. `LoadPayload` rejects negative or future `schemaVersion`
-(`CurrentProjectSchemaVersion = 1`).
+wrong keys or corruption (`ErrCorrupted`) and never overwrite unreadable data.
+Chat history supports encrypted sharding (`ProjectChatRef`, `store/chat_shards.go`)
+with incremental tail writes and archive hydration.
 
-The 32-byte payload key lives in the OS keyring and mirrors to
-`<root>/.payload-key` (mode `0600`) for recovery across keyring outages.
-`main.go` installs `store.Store.Cipher` before `app.New` and before PC Core
-starts. `diagnostics.Recorder` keeps a 500-event ring buffer with zero-alloc
-`Count()`, coalesces compact JSON writes asynchronously with monotonic
-sequencing, and flushes cleanly via `Flush()`/`Close()`.
+API keys live exclusively in the OS keyring (`mygo.Secrets`), referenced via
+`CredentialID` on provider records, and are stripped from all backups. The
+32-byte payload key lives in the OS keyring with a `0600` recovery mirror at
+`<root>/.payload-key`.
 
-## Credential profiles
+## Prompt Compiler & Token Budget
 
-`AppSettings.Credentials` holds named `ApiCredentialProfile` records, and each
-provider points at one through `CredentialID`. Secrets live only in the OS
-keyring (`mygo.Secrets`), negative-cached in memory per session (`App.APIKey`)
-so missing entries do not repeat OS keychain lookups per frame.
-`ensureCredentialProfiles` repairs missing/duplicate IDs and migrates legacy
-keys; backups strip all credential fields.
+`internal/core/prompts` implements the Android `v0.8.405` prompt compiler:
+- Assembles prompt blocks by category, `PromptBlockPreference`, scope, and budget.
+- Replaces legacy `info-boundary` character-card output with `task:writing-pov` (`pov.go`).
+- Supports structured global presets, project skills, selected style skills, and the 9th category **AI Flavor Rules** (`AI_FLAVOR_RULES`).
+- Injects structured `WritingPlan` context when present (`writing_plan.go`).
+- Records an exact `RequestSnapshot` per request for Prompt Review.
 
-## Prompt assembly and token budget
-
-`prompts.From` assembles context in a fixed 13-block prefix (`WritingBlocks`)
-followed by trimmed chat history (the 14th segment in UI copy):
-
-```text
-project supplement, global preset, skills, global review rules,
-universe entries, imitation template, plot outline, corpus,
-local source documents, worldbook entries, character cards,
-conversation summary, authoritative body
-```
-
-`session_prompt.go` builds the writing prefix once (including
-`AgentSystemPrompt` when Agent mode is on), trims history once against
-`llm.MakeBudget` (counting content and `ReasoningContent`, keeping the latest
-user turn and populating `OmittedHistoryMessages`), and runs off the UI thread
-when windowed. Each request records an exact `RequestSnapshot` for prompt
-review. Shared sources are linked by ID (`SharedSourceIDs`) and loaded on
-demand.
-
-## LLM protocols
+## LLM Protocols
 
 All clients implement `llm.Client` (`Stream`, `Complete`, `CompleteToolCall`,
-`ListModels`, `TestConnection`), apply `nonStreamingTimeout` on non-streaming
-paths, and use a shared cancellable SSE loop (`sendEvent`/`scanSSE`):
+`ListModels`, `TestConnection`) with a shared cancellable SSE loop and
+non-streaming timeout:
+- **OpenAI Chat Completions** (`/chat/completions`): reasoning dialects, optional `stream_options.include_usage`, 4xx compatibility fallback, and thinking-off retry for `CompleteToolCall`.
+- **OpenAI Responses** (`/v1/responses`): reasoning summaries, function tool calls, 4xx parameter fallback.
+- **Anthropic Messages** (`/v1/messages`): adaptive thinking, prompt cache breakpoints, thinking-shape fallback.
+- **Gemini** (`streamGenerateContent?alt=sse`): `parts[].text`/`parts[].thought`, TTL-bounded explicit cache registry.
 
-- **OpenAI Chat Completions**: `/chat/completions`, SSE `choices[].delta`,
-  `strings.Builder` tool-argument accumulation, optional
-  `stream_options.include_usage`, multi-vendor reasoning dialects, 4xx feature
-  fallback, and automatic thinking-off retry in `CompleteToolCall` when a
-  reasoning model emits only `reasoning_content` without `tool_calls`.
-- **OpenAI Responses**: `/v1/responses`, SSE `response.output_text.delta`,
-  `response.reasoning_summary_text.delta`, function tool calls, and 4xx
-  parameter fallback.
-- **Anthropic Messages**: `/v1/messages` (version `2026-10-21`), adaptive
-  thinking with `display: summarized` and `output_config.effort`, SSE
-  `content_block_delta`/`thinking_delta`/`partial_json`, prompt cache
-  breakpoints, and 400 thinking-shape fallback.
-- **Gemini**: `{base}/v1beta/models/{model}:streamGenerateContent?alt=sse`,
-  `x-goog-api-key`, `parts[].text`/`parts[].thought`, and TTL-bounded explicit
-  cache registry.
+`ResolveUsage` prefers provider-reported usage (including KV cache hit/miss counters) and falls back to local estimation.
 
-Loopback URLs require no API key. `ResolveUsage` prefers provider-reported
-usage (including KV cache hit/miss counters) and falls back to the local
-estimator.
+## PC Core HTTP API
 
-## Archive format
+`internal/core/pccore` exposes an optional LAN/Tailscale HTTP server (≥32-char device token) with `v0.8.405` endpoints:
+- **Health & Events**: `GET /v1/health`, `GET /v1/launcher/health`, `GET /v1/events`, `GET /v1/events/replay`.
+- **Body Sync & Tombstones**: `GET/POST /v1/body-sync/locks`, `GET /v1/body-sync/session`, `POST /v1/body-sync/operations`, `GET/POST /v1/tombstones`.
+- **Distillation**: `GET /v1/distillation/capabilities`, `GET/POST /v1/distillation/sources`, `GET /v1/distillation/sources/{id}`, `GET/POST /v1/distillation/jobs`, `GET /v1/distillation/jobs/{id}`, `GET /v1/distillation/jobs/{id}/metrics`, `GET /v1/distillation/jobs/{id}/patch`, `POST /v1/distillation/jobs/{id}/cancel`, `POST /v1/distillation/conflicts/{id}/resolve`.
+- **Enhanced Writing**: `POST /v1/writing/enhanced/jobs`, `GET /v1/writing/enhanced/jobs/{id}`, `POST /v1/writing/enhanced/jobs/{id}/cancel`.
+- **Managed Translations**: `GET/POST /v1/translations/tasks`, `GET /v1/translations/tasks/{id}`, `POST /v1/translations/tasks/{id}/pause`, `POST /v1/translations/tasks/{id}/resume`.
+- **Local LLM Proxy**: `GET /v1/local-llm/v1/models`, `POST /v1/local-llm/v1/chat/completions`, `GET /v1/local-llm/completions/{id}`.
 
-Single-book backups (`Frthink-<title>-YYYYMMDD-HHmm.json`) and full backups
-stream Android `v0.8.236`-compatible `gzip+base64` JSON (`writing-workspace-backup`
-/ `frthink-full-backup`, `version = 1`) via `ExportProjectJSON` and
-`WriteFullJSON`. Full backups add `settings`, `activeProjectId`,
-`corpusLibrary`, `projectDeletionTombstones`, and `sharedSources`.
+## Archive Format
 
-On import (`ReadFile`, `Parse`, `PlanFullImport`, `FullBackupPlan.EachProject`,
-`EachSharedSource`), compressed `gzip+base64` JSON backups (`*-backup` formats
-including `chapleap-full-backup`) are detected key-order-independently and
-unwrapped via streaming `base64.NewDecoder` → `gzip.NewReader` → temporary
-file, while uncompressed JSON backups remain readable. Imports merge deletion
-tombstones and timestamps transactionally, page large imported manuscripts via
-`store.ShouldPageBody` (`store.InlineBodyPageLimit`), and roll back touched
-files (`body.pages/`, `shared-sources/*.bin`, settings) via streaming `io.Copy`
-and `WriteFileAtomic` on failure.
+Single-book and full backups stream Android `v0.8.405`-compatible
+`gzip+base64` JSON (`formatVersion = 1`) via `internal/core/archive` and
+`internal/core/backup`. Imports detect compressed envelopes key-order
+independently, accept legacy uncompressed JSON as fallback, hydrate sharded chat
+history, page large manuscripts via `store.ShouldPageBody`, validate schema
+versions (`CurrentProjectSchemaVersion = 1`, `SnapshotSchemaVersion = 20`), and
+roll back touched files on failure.
 
-Export writes Android `authoritativeBody` / `projectAssistantPrompt` only;
-import still accepts legacy `manuscript` / `assistantSupplement` as fallback.
-Snapshot `schemaVersion` is validated against `SnapshotSchemaVersion` (20).
+## Testing Strategy
 
-## Shelf, branches, corpus, and shared universe
-
-- `visibleProjects` / `cachedVisibleProjects` filter `Project.TrashedAt`;
-  `purgeExpiredTrash` removes expired books and writes tombstones. Trash uses
-  MyGo's virtualized `ui.GridView`.
-- `CreateBranch` flushes the active session (`SaveNow`) and clones world book,
-  chat history, translation source, and re-keyed segments under `BranchRootID`
-  with an empty manuscript.
-- `UniverseEntries` and `CorpusLibraries` live in `AppSettings`. Corpus entries
-  render in a virtualized master-detail `ui.List` from `corpusview/{page,list,editor}.go`;
-  shared universe rendering lives in `universeview/{page,list,detail}.go`, and
-  the shelf/card layout lives in `libraryview/{page,card}.go`. Each view
-  subpackage keeps `page.go` for the page shell and Props contract, and one
-  cohesive file per list, detail, card, or editor concern.
-- Shared references keep metadata in `shared-sources.json` and per-document
-  encrypted text in `shared-sources/*.bin` (legacy inline libraries migrate on
-  first read).
-- Project covers externalize to `cover.b64` and decode asynchronously on demand
-  with negative caching (`coverLoading`/`coverReady`/`coverFailed`) into a
-  bounded 24-entry / 24 MiB LRU pruned incrementally on refresh.
-
-## Character ingest
-
-The reply menu calls `create_character_card` through `CompleteToolCall` via
-`characterIngestRequest` (thinking disabled, `max(provider.MaxTokens, 4096)`,
-`FailOnLength: true`). `characterCardFromToolCall` decodes snake_case arguments
-into a `CharacterCard`, `mergeCharacterCard` updates matching characters in
-place, unknown fields become custom entries, and `a.ingestTask` (`bgTask`)
-guards cancellation.
-
-## Writer chat text helpers
-
-`writer_chat_text.go` isolates the writer chat's pure helpers from rendering and
-interaction code in `writer_chat.go` / `writer_chat_reply.go`: cached
-per-message token estimates (`estimateMessageTokens`, `bufferedMessageTokens`)
-for live stats, chapter-title splitting, user-bubble and prose paragraph
-splitting, plain-prose detection, and pane-fill checks.
-
-## World refresh, long-term rules, and PC Core
-
-- **World refresh** (`world_refresh.go`): chunks the manuscript via
-  `llm.MakeBudget` and `SummaryModel`, tracks incremental progress via
-  `AnalysisSourceHash` / `RefreshedUpTo`, merges via normalized lookup maps,
-  and gates writes with `requestAgentApproval(agentApprovalWorld, ...)`.
-- **Long-term rules** (`long_term_rules.go`): manual and threshold-triggered
-  `maybeAutoSummarize` record evaluated turn keys (including `NO_ADDITIONS`) so
-  covered turns are never resent.
-- **PC Core** (`internal/core/pccore`, `pccore_runtime.go`,
-  `pccore_distill.go`): optional HTTP server (`lan`/`tailscale`, ≥32-char
-  token, 60 s `IdleTimeout`) using Go 1.22+ `http.ServeMux` method/path routing
-  and generic `boundedCache[V]` for source/patch memory budgets, exposing
-  `/v1/health`, `/v1/launcher/health`, `/v1/events*`, `/v1/distillation/*`,
-  `/v1/body-sync/*`, and `/v1/tombstones`. The UI thread publishes
-  open-project and provider snapshots via `atomic.Pointer[coreRuntimeState]`
-  and runs start/stop off the UI thread, eliminating UI ↔ HTTP deadlocks.
-  `Server.Stop` sets `stopping`, runs `Shutdown` (with `Close` fallback), then
-  cancels jobs and waits.
-
-## Manuscript paging, reader, and translation
-
-- **Manuscript paging** (`internal/core/store/body.go`): splits manuscripts
-  into encrypted pages of ≤32,000 UTF-16 units under `body.pages/`, with
-  `body.meta.json` storing counts, chapter headings, page offsets, and
-  `PageHashes` so unchanged pages skip disk rewrites. `ParagraphFormat`
-  records the single-newline body format; paged books written before it was
-  present are rewritten once on open with all stored UTF-16 offsets remapped.
-  Books exceeding `store.InlineBodyPageLimit` pages auto-page
-  (`store.BodyInline` / `ShouldPageBody`) on save/import and open only the
-  trailing 2-page window (`Session.BodyWindow`); expanding earlier pages loads
-  off the UI thread without triggering a save.
-- **Manuscript find/replace** (`manuscript_find.go`,
-  `manuscript_find_engine.go`): `Session.find` owns find-bar UI state and match
-  stepping (no global registry), while `manuscript_find_engine.go` holds the
-  pure match/replace helpers (`findTextMatches`, `findFoldedMatches`,
-  `matchCursor`, `replacementEdits`, `replaceAllText`).
-- **Reader** (`reader.go`, `readerview/{page,body,popovers,typography}.go`,
-  `session_reader.go`, `session_reader_prefix.go`, `body_page_cache.go`):
-  virtualized `ui.List` over UTF-16-indexed paragraphs for both original and
-  translated text. Paged books build prefix indexes asynchronously off the UI
-  thread via `scanReaderPrefix`/`lineSpanScanner` (`session_reader_prefix.go`)
-  and debounced search matches, sharing `bodyPageCache` (6-page UI LRU /
-  4-page search LRU) for cross-page paragraph resolution.
-- **Translation** (`models/translation.go`, `session_translation.go`,
-  `translation.go`): splits text on blank lines and punctuation (40–600 runes),
-  decodes UTF-8/UTF-16/GB18030, indexes segments by `SourceHash` in O(1), and
-  coalesces `SaveTranslations` asynchronously under `writeMu`.
-
-## Testing strategy
-
-- `internal/core/*` tests are pure Go with `httptest` SSE/HTTP servers and
-  isolated AES temp stores.
-- `internal/app` tests build real MyGo view trees through `ui.NewTester` to
-  verify layout, contrast, focus, popovers, virtualization, retained-UI
-  invalidation (`retained_invalidation_test.go`), reactive remake isolation
-  (`reactive_hygiene_test.go`), and user flows headlessly.
-- `task quick` runs `gofumpt`, `go vet`, `mygo vet`, `go build`,
-  `golangci-lint` (zero findings), and `go test ./...`; `task check` adds
-  Linux/amd64 and darwin/arm64 cross builds.
+- `internal/core/*` and `internal/engine/*` tests are pure Go with `httptest` servers, isolated temp stores, and `testing/synctest` for deterministic timers/backoff.
+- All 16 `internal/app/*view` subpackages include headless `ui.NewTester` tests covering rendering, interactions, and props contracts.
+- `internal/app` runs reactive hygiene tests (`Untracked()`, `StaticEffects()`, remake isolation) and end-to-end headless flow tests.
+- `task arch` validates layer boundaries and ratchet metrics in ~0.1 s; `task fast` covers changed packages; `task quick` runs the full repository gate (`arch`, `gofumpt`, `go vet`, `mygo vet`, `go build`, `golangci-lint`, `go test -count=1`).
