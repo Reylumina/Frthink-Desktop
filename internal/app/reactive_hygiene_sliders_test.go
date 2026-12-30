@@ -215,7 +215,7 @@ func TestAppearanceSlidersUpdatePreviewWithoutFullRebuild(t *testing.T) {
 		assertNoPageRebuild(t, a, builds, revBefore, buildsBefore, fmt.Sprintf("appearance slider %d", i))
 		remadePreview := false
 		for _, r := range remakesSince(tt, from) {
-			if strings.Contains(r.At, "settings_appearance.go:") {
+			if strings.Contains(r.At, "settingsview/appearance.go:") {
 				remadePreview = true
 				break
 			}

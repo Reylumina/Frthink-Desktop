@@ -194,12 +194,6 @@ func iconButton(icon *ui.SVG, label string) ui.Element {
 	return kit.IconButton(icon, label)
 }
 
-// kbdChip draws a tactile keyboard shortcut keycap matching the warm-paper
-// hairline grammar of stringers.io/styles/.
-func kbdChip(text string) {
-	kit.KbdChip(text)
-}
-
 // divider is the one line the product draws between regions. It takes the same
 // color as a panel's edge and the splitter, so a rule inside a sheet and the
 // sheet's own hairline read as the same line rather than two weights.

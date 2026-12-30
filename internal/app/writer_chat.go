@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
@@ -283,7 +284,7 @@ func (a *App) composerActions(s *Session, narrow bool) {
 				})
 				return
 			}
-			writerSendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
+			writerview.SendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
 				s.Send(a)
 			})
 		})

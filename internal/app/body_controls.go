@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
 	"frthink/internal/textutil"
@@ -121,7 +122,7 @@ func (a *App) bodyRangeControls(s *Session) {
 				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
-		notchSliderSignal(bodyIdxSig, 0, float64(len(bodyRangeValues)-1), 1, func() {
+		settingsview.NotchSliderSignal(bodyIdxSig, 0, float64(len(bodyRangeValues)-1), 1, func() {
 			a.applyBodyRange(s, int(bodyIdxSig.Peek()+0.5))
 		})
 		ui.Row().Style(style.Width(style.Fill)).Children(func() {

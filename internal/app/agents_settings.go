@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
@@ -14,15 +15,15 @@ import (
 func (a *App) agentsRevSignal() *ui.Signal[uint64] { return &a.agentsRev }
 
 func (a *App) agentModeSettings() {
-	settingSwitch(&a.agentMode, "启用写作 Agent 模式", func() {
+	settingsview.Switch(&a.agentMode, "启用写作 Agent 模式", func() {
 		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
 	})
 	divider()
-	settingSwitch(&a.settings.RequireAgentApproval, "正文修改需人工确认", func() {
+	settingsview.Switch(&a.settings.RequireAgentApproval, "正文修改需人工确认", func() {
 		a.scheduleSettingsSave()
 	})
 	divider()
-	settingSwitch(&a.settings.RequireWorldApproval, "世界观/人物变更需人工确认", func() {
+	settingsview.Switch(&a.settings.RequireWorldApproval, "世界观/人物变更需人工确认", func() {
 		a.scheduleSettingsSave()
 	})
 }
@@ -113,13 +114,13 @@ func (a *App) agentProfileFields(agentID string) {
 	sysPrompt := ag.Field(func(p *models.AgentProfile) *string { return &p.SystemPrompt })
 	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingLabel("Agent 名称")
+			settingsview.Label("Agent 名称")
 			kit.TextInput(name).Label("Agent 名称").Placeholder("Agent 名称").OnChange(func() {
 				a.scheduleSettingsSave()
 			})
 		})
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingLabel("角色定位")
+			settingsview.Label("角色定位")
 			kit.TextInput(role).Label("角色定位").Placeholder("角色定位").OnChange(func() {
 				a.scheduleSettingsSave()
 			})

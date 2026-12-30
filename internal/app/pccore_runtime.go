@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/engine/workspace"
@@ -338,7 +339,7 @@ func (c *pcCoreController) card() {
 
 			settings := &c.app.settings
 			enabled := settings.CoreServerEnabled
-			settingSwitch(&enabled, "启用局域网 / Tailscale 服务", func() {
+			settingsview.Switch(&enabled, "启用局域网 / Tailscale 服务", func() {
 				settings.CoreServerEnabled = enabled
 				c.syncServer()
 				c.app.scheduleSettingsSave()
@@ -367,7 +368,7 @@ func (c *pcCoreController) backendRow(running bool) {
 			style.Grow(1),
 		)
 		ui.Column().Style(style.Width(200)).Children(func() {
-			settingSelect(&backendChoice, backendLabels[:], func() {
+			settingsview.Select(&backendChoice, backendLabels[:], func() {
 				nextBackend := backendValues[max(slices.Index(backendLabels[:], backendChoice), 0)]
 				if string(nextBackend) == settings.HeavyDistillationBackend {
 					return
@@ -399,17 +400,17 @@ func (c *pcCoreController) bindPortRow() {
 	choice := pcCoreBindOptions[max(currentIdx, 0)].label
 	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter), style.Align(style.Start)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingLabel("监听模式")
-			settingSelect(&choice, labels, func() {
+			settingsview.Label("监听模式")
+			settingsview.Select(&choice, labels, func() {
 				c.applyBindMode(choice)
 			})
 		})
 		ui.Column().Style(style.Width(140), style.Gap(Space1)).Children(func() {
-			settingLabel("端口")
+			settingsview.Label("端口")
 			if c.corePortDraft == "" {
 				c.corePortDraft = strconv.Itoa(settings.CoreServerPort)
 			}
-			settingTextInput(&c.corePortDraft, "端口", strconv.Itoa(models.DefaultCoreServerPort), false, func() {
+			settingsview.TextInput(&c.corePortDraft, "端口", strconv.Itoa(models.DefaultCoreServerPort), false, func() {
 				if v, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft)); err == nil && v > 0 && v <= 65535 {
 					settings.CoreServerPort = v
 					c.app.scheduleSettingsSave()
@@ -437,8 +438,8 @@ func (c *pcCoreController) tokenSection() {
 	ctx := ui.Current()
 	settings := &c.app.settings
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-		settingLabel("设备令牌（至少 32 位）")
-		settingTextInput(&settings.CoreDeviceToken, "设备令牌", "至少 32 位设备令牌", false, func() {
+		settingsview.Label("设备令牌（至少 32 位）")
+		settingsview.TextInput(&settings.CoreDeviceToken, "设备令牌", "至少 32 位设备令牌", false, func() {
 			c.app.scheduleSettingsSave()
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {

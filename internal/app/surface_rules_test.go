@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
@@ -303,8 +304,8 @@ func TestBooleanControls(t *testing.T) {
 	inlineOn, settingOn, boxOn := false, true, false
 	tt := ui.NewTester(func() {
 		ui.Column().Style(style.Padding(Space3), style.Gap(Space3)).Children(func() {
-			compactSwitch(&inlineOn, "行内开关")
-			settingSwitch(&settingOn, "设置开关")
+			settingsview.CompactSwitch(&inlineOn, "行内开关")
+			settingsview.Switch(&settingOn, "设置开关")
 			checkBox(&boxOn, "复选框")
 		})
 	}, 420, 260)
@@ -366,7 +367,7 @@ func TestSettingSwitchTogglesWithKeyboard(t *testing.T) {
 	on := false
 	changes := 0
 	tt := ui.NewTester(func() {
-		settingSwitch(&on, "键盘开关", func() { changes++ })
+		settingsview.Switch(&on, "键盘开关", func() { changes++ })
 	}, 420, 120)
 	tt.Frame()
 	if err := tt.Focus("键盘开关"); err != nil {

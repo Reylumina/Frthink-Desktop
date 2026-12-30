@@ -5,12 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
-	"frthink/internal/kit"
 )
 
 // rulesController holds the long-term rules page's book selection, draft,
@@ -84,153 +83,45 @@ func (c *rulesController) syncSelection(projects []models.Project) string {
 // settingsPage edits a book's long-term rules summary and restores its
 // previous revision from the prompt integration sub-page.
 func (c *rulesController) settingsPage() {
-	ctx := ui.Current()
 	projects := c.app.visibleProjects(false)
-	c.app.settingsSubHeader("", nil)
-	if len(projects) == 0 {
-		ui.Column().Style(
-			style.Grow(1),
-			style.Align(style.Center),
-			style.Justify(style.Center),
-			style.Gap(Space2),
-		).Children(func() {
-			ui.Text("书架里还没有书项目").Style(style.FontSize(TypeUISize), style.FontWeight(600))
-			ui.Text("打开一本书后可以查看和编辑它的长期规则。").Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-			)
-		})
-		return
-	}
-	if s := c.app.session; s != nil {
-		found := slices.ContainsFunc(projects, func(project models.Project) bool {
-			return project.ID == s.Project.ID
-		})
-		if found && c.projectID == "" {
-			c.projectID = s.Project.ID
-		}
-	}
-	c.syncSelection(projects)
-	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
-		ui.Column().Style(
-			style.Width(style.Fill),
-			style.Padding(Space2, 0, Space6, 0),
-			style.Gap(Space5),
-		).Children(func() {
-			moduleCard(moduleHead{Title: "当前摘要", Hint: "会写进每一轮提示词。"}, func() {
-				c.projectRow(projects)
-				divider()
-				ui.Dynamic(func() {
-					c.revSignal().Get()
-					selected := c.syncSelection(projects)
-					world, fromSession := c.world(selected)
-					switch {
-					case !fromSession && c.cacheLoading && c.cacheID == selected:
-						ui.Text("正在读取长期规则…").Style(
-							style.FontSize(TypeCaptionSize),
-							style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-						)
-					case c.editing:
-						c.editor(selected)
-					default:
-						c.summary(world, fromSession)
-						ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-							secondaryButton("编辑摘要").OnClick(func() {
-								c.editing = true
-								c.draft = world.LongTermRules
-								c.notice = ""
-								c.invalidate()
-							})
-							textAction("恢复上一版").Disabled(len(world.SummaryPreviousRevisions) == 0).OnClick(func() {
-								c.app.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
-									c.restoreRevision(selected)
-								})
-							})
-							ui.Spacer().Style(style.Grow(1))
-							if world.SummaryUpdatedAt > 0 {
-								ui.Text("上次更新 "+formatRulesTime(world.SummaryUpdatedAt)).Style(
-									style.FontSize(TypeCaptionSize),
-									style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-								)
-							}
-						})
-					}
-					if c.notice != "" {
-						ui.Text(c.notice).Style(
-							style.FontSize(TypeCaptionSize),
-							style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-						)
-					}
-				})
+	if len(projects) > 0 {
+		if s := c.app.session; s != nil {
+			found := slices.ContainsFunc(projects, func(project models.Project) bool {
+				return project.ID == s.Project.ID
 			})
-		})
-	})
-}
-
-func (c *rulesController) projectRow(projects []models.Project) {
-	ids := make([]string, 0, len(projects))
-	titles := make(map[string]string, len(projects))
-	for _, project := range projects {
-		title := project.Title
-		if title == "" {
-			title = models.UntitledTitle
+			if found && c.projectID == "" {
+				c.projectID = s.Project.ID
+			}
 		}
-		ids = append(ids, project.ID)
-		titles[project.ID] = title
+		c.syncSelection(projects)
 	}
-	selected := new(c.projectID)
-	if _, ok := titles[*selected]; !ok {
-		*selected = ids[0]
-	}
-	settingLabel("当前书")
-	selectField(selected, ids, func(id string) string {
-		return titles[id]
-	}, 0, ControlHeightComfort, func() {
-		if *selected != c.projectID {
-			c.releaseCache()
-			c.projectID = *selected
+	settingsview.RulesPage(settingsview.RulesPageProps{
+		Projects:      projects,
+		Rev:           c.revSignal(),
+		OnBack:        func() { c.app.goBack("/materials") },
+		SyncSelection: func() string { return c.syncSelection(projects) },
+		SelectedID:    func() string { return c.projectID },
+		OnSelect: func(id string) {
+			if id != c.projectID {
+				c.releaseCache()
+				c.projectID = id
+				c.invalidate()
+			}
+		},
+		LoadWorld:    c.world,
+		IsLoading:    func(id string) bool { return c.cacheLoading && c.cacheID == id },
+		IsEditing:    func() bool { return c.editing },
+		Draft:        &c.draft,
+		Notice:       func() string { return c.notice },
+		TaskActive:   func() bool { return c.task.Active() },
+		UpdatedLabel: formatRulesTime,
+		OnStartEdit: func(world models.WorldBook) {
+			c.editing = true
+			c.draft = world.LongTermRules
+			c.notice = ""
 			c.invalidate()
-		}
-	})
-}
-
-func (c *rulesController) summary(world models.WorldBook, fromSession bool) {
-	ctx := ui.Current()
-	text := strings.TrimSpace(world.LongTermRules)
-	if text == "" {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(Space4, 0), style.Gap(Space1)).Children(func() {
-			ui.Text("还没有长期规则").Style(style.FontSize(TypeUISize), style.FontWeight(600))
-			ui.Text("可在世界「长期规则」中从对话归纳。").Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-			)
-		})
-	} else {
-		ui.Text(text).Style(
-			style.FontSize(TypeUISize),
-			style.LineHeight(TypeBodyLine),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
-		)
-	}
-	if fromSession && c.task.Active() {
-		ui.Text("正在归纳长期规则…").Style(
-			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-		)
-	}
-}
-
-func (c *rulesController) editor(projectID string) {
-	ctx := ui.Current()
-	kit.TextArea(&c.draft).Style(style.Height(240)).Placeholder("长期规则")
-	if c.task.Active() {
-		ui.Text("正在归纳长期规则…").Style(
-			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-		)
-	}
-	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-		primaryButton("保存摘要").OnClick(func() {
+		},
+		OnSaveEdit: func(projectID string) {
 			text := strings.TrimSpace(c.draft)
 			if c.applyText(projectID, text) {
 				c.editing = false
@@ -240,13 +131,18 @@ func (c *rulesController) editor(projectID string) {
 				c.notice = "摘要没有变化"
 			}
 			c.invalidate()
-		})
-		textAction("取消").OnClick(func() {
+		},
+		OnCancelEdit: func() {
 			c.editing = false
 			c.draft = ""
 			c.notice = ""
 			c.invalidate()
-		})
+		},
+		OnRestorePrev: func(projectID string) {
+			c.app.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
+				c.restoreRevision(projectID)
+			})
+		},
 	})
 }
 

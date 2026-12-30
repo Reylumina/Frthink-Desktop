@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/kit"
 	"frthink/internal/updater"
 	"frthink/internal/version"
@@ -271,9 +272,9 @@ func (u *updateController) settingsCard() {
 	c := ui.Current()
 	settings := &u.app.settings
 	moduleCard(moduleHead{Title: "软件更新"}, func() {
-		settingsValueRow("当前版本", "v"+version.Version)
+		settingsview.ValueRow("当前版本", "v"+version.Version)
 		autoCheck := !settings.DisableAutoUpdateCheck
-		settingSwitch(&autoCheck, "启动后自动检查更新", func() {
+		settingsview.Switch(&autoCheck, "启动后自动检查更新", func() {
 			settings.DisableAutoUpdateCheck = !autoCheck
 			u.app.scheduleSettingsSave()
 			u.bumpRev()
@@ -286,7 +287,7 @@ func (u *updateController) settingsCard() {
 				style.NoShrink(true),
 			)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				settingTextInput(&settings.UpdateMirror, "镜像加速", "可选，留空自动选择", false, func() {
+				settingsview.TextInput(&settings.UpdateMirror, "镜像加速", "可选，留空自动选择", false, func() {
 					u.app.scheduleSettingsSave()
 				})
 			})

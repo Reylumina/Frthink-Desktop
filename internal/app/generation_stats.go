@@ -1,14 +1,12 @@
 package app
 
 import (
-	"fmt"
 	"math"
-	"strings"
 	"time"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/writerview"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
@@ -49,18 +47,23 @@ type generationStats struct {
 	runeWeight float64
 }
 
-// CacheRate is the share of the prompt that the provider served from its
-// cache. A gateway that reports no cache breakdown returns false, which the
-// panel shows as a dash instead of a zero.
-func (g generationStats) CacheRate() (float64, bool) {
-	if !g.Reported || g.PromptTokens <= 0 || g.CacheReadTokens <= 0 {
-		return 0, false
+func (g generationStats) snapshot(live, agentMode bool) writerview.StatsSnapshot {
+	return writerview.StatsSnapshot{
+		Model:            g.Model,
+		PromptTokens:     g.PromptTokens,
+		CompletionTokens: g.CompletionTokens,
+		CacheReadTokens:  g.CacheReadTokens,
+		CacheWriteTokens: g.CacheWriteTokens,
+		Reported:         g.Reported,
+		Estimated:        g.Estimated,
+		TTFT:             g.TTFT,
+		Duration:         g.Duration,
+		TPS:              g.TPS,
+		ContextTokens:    g.ContextTokens,
+		ContextBudget:    g.ContextBudget,
+		Live:             live,
+		AgentMode:        agentMode,
 	}
-	rate := float64(g.CacheReadTokens) / float64(g.PromptTokens)
-	if rate > 1 {
-		rate = 1
-	}
-	return rate, true
 }
 
 // beginGeneration resets the live counters when a turn starts. The previous
@@ -196,260 +199,20 @@ func (a *App) composerStatusBody(s *Session, narrow bool) {
 	if narrow && live {
 		stats.CacheReadTokens = 0
 	}
-	label := generationCapsuleLabel(stats, live)
-	if live && a.agentMode {
-		label = "Agent " + label
-	}
-	anchor := generationChip(label, live).Key("composer-stats-chip").Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
+	snap := stats.snapshot(live, a.agentMode)
+	label := writerview.CapsuleLabel(snap)
+	anchor := writerview.Chip(label, live).Key("composer-stats-chip").Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
 	anchor.OnClick(func() {
 		next := !a.chatStatsOpen.Peek()
 		a.closeWriterPopovers()
 		writeSignal(a, a.chatStatsOpen, next)
 	})
 	kit.PopoverBase(anchor, a.chatStatsOpen, func(panel ui.Element) {
-		a.generationStatsPanel(stats, live, panel)
-	})
-}
-
-func generationCapsuleLabel(stats generationStats, live bool) string {
-	parts := make([]string, 0, 3)
-	if rate, ok := stats.CacheRate(); ok {
-		parts = append(parts, fmt.Sprintf("%d%%", int(rate*100+0.5)))
-	}
-	if stats.TPS > 0 {
-		parts = append(parts, fmt.Sprintf("%.0f tok/s", stats.TPS))
-	}
-	if len(parts) == 0 {
-		if live {
-			return "生成中"
-		}
-		return "上一轮已结束"
-	}
-	if live {
-		return "生成中，" + strings.Join(parts, "，")
-	}
-	return strings.Join(parts, "，")
-}
-
-// generationChip is a quiet readout, not a second button: no border and no
-// fill at rest, a field behind it on hover, and a tooltip that names the panel.
-func generationChip(label string, live bool) ui.Element {
-	c := ui.Current()
-	button := clickableBase().Label("本轮生成状态").Style(
-		style.Height(24),
-		style.Padding(0, Space2),
-		style.Radius(RadiusTight),
-		style.Background(style.Transparent),
-		style.BorderWidth(0),
-		style.BorderColor(style.Transparent),
-		deskStyle(c, func(p palette) style.Attr {
-			return style.Hover(style.Background(p.Field))
-		}),
-		motionHover,
-	).Tooltip("本轮生成")
-	button.Children(func() {
-		ui.Text(label).Style(
-			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color {
-				if live {
-					return p.InkMuted
-				}
-				return p.InkTertiary
-			})),
-			style.FontFeatures("tnum"),
-		)
-	})
-	return button
-}
-
-func (a *App) generationStatsPanel(stats generationStats, live bool, panel ui.Element) {
-	panel = stylePopover(panel, 252, Space3)
-	panel.Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-				ui.Text("本轮生成").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
-				if live {
-					ui.Text("进行中").Style(
-						style.FontSize(TypeMicroSize),
-						kit.TextAccent(),
-					)
-				} else if stats.Estimated {
-					ui.Text("含估算").Style(
-						style.FontSize(TypeMicroSize),
-						kit.TextTertiary(),
-					)
-				}
-				iconButton(iconX, "收起").OnClick(func() {
-					writeSignal(a, a.chatStatsOpen, false)
-				})
-			})
-			ui.Column().Style(style.Width(style.Fill)).Children(func() {
-				statLine("模型", stats.Model)
-				statLine("输出速度", rateLabel(stats.TPS))
-				statLine("首字延迟", durationLabel(stats.TTFT))
-				statLine("耗时", durationLabel(stats.Duration))
-			})
-			divider()
-			ui.Column().Style(style.Width(style.Fill)).Children(func() {
-				statLine("输出", tokenLabel(stats.CompletionTokens))
-				statLine("输入", tokenLabel(stats.PromptTokens))
-				a.cacheBar(stats)
-			})
-			a.contextBar(stats)
+		writerview.StatsPanel(panel, writerview.StatsPanelProps{
+			Stats: snap,
+			OnClose: func() {
+				writeSignal(a, a.chatStatsOpen, false)
+			},
 		})
 	})
-}
-
-func statLine(label, value string) {
-	ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
-		ui.Text(label).Style(
-			style.FontSize(TypeMicroSize),
-			kit.TextMuted(),
-			style.Grow(1),
-		)
-		if value == "" {
-			value = "—"
-		}
-		ui.Text(value).Style(
-			style.FontSize(TypeCaptionSize),
-			kit.TextInk(),
-			style.FontFeatures("tnum"),
-			style.MaxLines(1),
-		)
-	})
-}
-
-type metricBarSpec struct {
-	title   string
-	value   string
-	detail  string
-	percent int
-	fill    func(palette) style.Color
-	readout func(palette) style.Color
-}
-
-func metricBar(c *ui.Context, spec metricBarSpec) {
-	readout := spec.readout
-	if readout == nil {
-		readout = func(p palette) style.Color { return p.Ink }
-	}
-	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Align(style.Center)).Children(func() {
-			ui.Text(spec.title).Style(
-				style.FontSize(TypeMicroSize),
-				kit.TextMuted(),
-				style.Grow(1),
-			)
-			ui.Text(spec.value).Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, readout)),
-				style.FontFeatures("tnum"),
-			)
-		})
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Height(4),
-			style.Radius(RadiusPill),
-			style.Background(deskColor(c, func(p palette) style.Color { return p.Rule })),
-			style.Overflow(style.Clip),
-		).Children(func() {
-			if spec.percent > 0 {
-				ui.Box().Style(
-					style.Grow(float32(spec.percent)),
-					style.Height(style.Fill),
-					style.Background(deskColor(c, spec.fill)),
-				)
-			}
-			if spec.percent < 100 {
-				ui.Box().Style(style.Grow(float32(100-spec.percent)), style.Height(style.Fill))
-			}
-		})
-		ui.Text(spec.detail).Style(
-			style.FontSize(TypeMicroSize),
-			kit.TextTertiary(),
-			style.FontFeatures("tnum"),
-		)
-	})
-}
-
-func (a *App) cacheBar(stats generationStats) {
-	c := ui.Current()
-	rate, ok := stats.CacheRate()
-	if !ok {
-		statLine("缓存命中", "—")
-		return
-	}
-	percent := int(rate*100 + 0.5)
-	metricBar(c, metricBarSpec{
-		title:   "缓存命中",
-		value:   fmt.Sprintf("%d%%", percent),
-		detail:  fmt.Sprintf("命中 %s，未命中 %s", tokenLabel(stats.CacheReadTokens), tokenLabel(stats.PromptTokens-stats.CacheReadTokens)),
-		percent: percent,
-		fill:    cacheHitColor,
-		readout: func(p palette) style.Color { return p.Ink },
-	})
-}
-
-func (a *App) contextBar(stats generationStats) {
-	c := ui.Current()
-	if stats.ContextBudget <= 0 {
-		statLine("上下文", "—")
-		return
-	}
-	ratio := float64(stats.ContextTokens) / float64(stats.ContextBudget)
-	if ratio > 1 {
-		ratio = 1
-	}
-	percent := int(ratio*100 + 0.5)
-	fill := func(p palette) style.Color {
-		if ratio >= 0.9 {
-			return p.Warning
-		}
-		return p.ChartContext
-	}
-	readout := func(p palette) style.Color {
-		if ratio >= 0.9 {
-			return p.Warning
-		}
-		return p.Ink
-	}
-	metricBar(c, metricBarSpec{
-		title:   "上下文占用",
-		value:   fmt.Sprintf("%d%%", percent),
-		detail:  fmt.Sprintf("%s / %s token", formatTokens(stats.ContextTokens), formatTokens(stats.ContextBudget)),
-		percent: percent,
-		fill:    fill,
-		readout: readout,
-	})
-}
-
-func rateLabel(tps float64) string {
-	if tps <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("%.0f tok/s", tps)
-}
-
-func durationLabel(d time.Duration) string {
-	if d <= 0 {
-		return ""
-	}
-	if d < 10*time.Second {
-		return fmt.Sprintf("%.2fs", d.Seconds())
-	}
-	return fmt.Sprintf("%.1fs", d.Seconds())
-}
-
-func tokenLabel(count int) string {
-	if count <= 0 {
-		return ""
-	}
-	return formatTokens(count) + " token"
-}
-
-func formatTokens(count int) string {
-	if count < 1000 {
-		return fmt.Sprintf("%d", count)
-	}
-	return fmt.Sprintf("%.1fk", float64(count)/1000)
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
@@ -153,6 +154,143 @@ func (a *App) writer(id string) {
 	})
 }
 
+// writerPaperInset reserves horizontal room around the text measure.
+const writerPaperInset = Space6
+
+// writerPaperGutter is the width the anchor rail and its mirrored spacer take.
+const writerPaperGutter = chatRailWidth + Space1 + chatRailHitWidth + Space1
+
+// chatTranscriptTopInset is the room above the first line in the transcript.
+const chatTranscriptTopInset = Space6
+
+// writerPaperWidth is the flat plane's width for the current pane.
+func (a *App) writerPaperWidth() float32 {
+	width := max(a.writerLayout.chatPaneWidth.Get()-Space4*2, 0)
+	if limit := chatMeasure + writerPaperGutter + writerPaperInset*2; width > limit {
+		width = limit
+	}
+	return width
+}
+
+// manuscriptPreviewVisible reports whether the split manuscript fits beside chat.
+func (a *App) manuscriptPreviewVisible() bool {
+	if isNarrow() || a.focusMode {
+		return false
+	}
+	w := a.pageWidth()
+	switch a.writerLayout.sidebarMode.Get() {
+	case writerSidebarOpen:
+		return w >= 900
+	case writerSidebarClosed:
+		return false
+	default:
+		return w >= 1080
+	}
+}
+
+func manuscriptBarStateFor(s *Session) writerview.ManuscriptBarState {
+	if s == nil {
+		return writerview.ManuscriptBarState{}
+	}
+	errTitle, errMsg := s.bodyError()
+	chapterIndex := currentChapterIndex(s)
+	if chapterIndex < 0 {
+		chapterIndex = currentChapterIndexForScroll(s)
+	}
+	state := writerview.ManuscriptBarState{
+		TotalChapters: len(s.Payload.Chapters),
+		ChapterIndex:  chapterIndex,
+		Loading:       s.bodyExpandRunning,
+		ErrTitle:      errTitle,
+		ErrMsg:        errMsg,
+	}
+	if pct, ok := manuscriptScrollPercent(s); ok {
+		state.Fraction = pct / 100
+		state.Visible = true
+	}
+	state.Visible = state.Visible || state.TotalChapters > 0 || state.Loading
+	return state
+}
+
+func (a *App) manuscriptBarProps(s *Session, showChapterNav bool) writerview.ManuscriptBarProps {
+	return writerview.ManuscriptBarProps{
+		State:          func() writerview.ManuscriptBarState { return manuscriptBarStateFor(s) },
+		ShowChapterNav: showChapterNav,
+		OnStepChapter:  func(delta int) { a.stepChapter(s, delta) },
+	}
+}
+
+func (a *App) writerManuscriptSidebar(s *Session) {
+	writerview.ManuscriptSidebar(writerview.ManuscriptSidebarProps{
+		ChapterTitle: func() string {
+			if chapter, ok := chapterAtCursor(s); ok {
+				return chapter.Title
+			}
+			return "正文"
+		},
+		OnClose:      func() { a.writerLayout.sidebarMode.Set(writerSidebarClosed) },
+		Bar:          a.manuscriptBarProps(s, true),
+		RenderEditor: func() { a.manuscriptEditor(s) },
+	})
+}
+
+func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
+	writerview.MaterialsPanel(panel, writerview.MaterialsProps{
+		BodyChars:          bodyCharacterCount(session),
+		Chapters:           len(session.Payload.Chapters),
+		Characters:         len(session.Payload.World.Characters),
+		Events:             len(session.Payload.World.Events),
+		WorldbookEntries:   len(session.Payload.World.WorldbookEntries),
+		LocalDocs:          len(session.Payload.LocalSourceDocuments),
+		HasSource:          session.translator.Source.NonEmpty(),
+		SourceChars:        session.translator.Source.Len(),
+		StyleTemplate:      session.Payload.World.StyleTemplate,
+		HasLongTermRules:   strings.TrimSpace(session.Payload.World.LongTermRules) != "",
+		ControlsRev:        &a.writerControlsRev,
+		BodyRange:          func() string { return bodyRangeLabel(session) },
+		ContinuationAnchor: func() string { return continuationAnchorLabel(session) },
+		SnapshotCount:      len(session.Payload.RequestSnapshots),
+		OnClose:            func() { writeSignal(a, a.writerMaterialsOpen, false) },
+		OnOpenPrompts:      func() { a.pushPage(routePrompts(session.Project.ID)) },
+	})
+}
+
+func (a *App) writerMorePanel(s *Session, panel ui.Element) {
+	writerview.MorePanel(panel, writerview.MoreMenuProps{
+		ControlsRev: &a.writerControlsRev,
+		AgentMode:   func() bool { return a.agentMode },
+		CanUndo:     func() bool { return s.Payload.LastBodyAppendUndo != nil },
+		CanRedo:     func() bool { return s.Payload.LastBodyAppendRedo != nil },
+		Streaming:   s.Streaming,
+		OnClose:     func() { writeSignal(a, a.writerMoreOpen, false) },
+		OnPrompts:   func() { a.pushPage(routePrompts(s.Project.ID)) },
+		OnToggleAgent: func() {
+			a.agentMode = !a.agentMode
+			a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
+			bumpRevSignal(a, &a.writerControlsRev)
+			bumpRevSignal(a, &a.agentTaskRev)
+		},
+		OnUndo: func() {
+			s.UndoInsert(a)
+			bumpRevSignal(a, &a.writerControlsRev)
+			bumpRevSignal(a, &s.saveStatusRev)
+		},
+		OnRedo: func() {
+			s.RedoInsert(a)
+			bumpRevSignal(a, &a.writerControlsRev)
+			bumpRevSignal(a, &s.saveStatusRev)
+		},
+		OnClearChat: func() {
+			a.confirm.ask("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {
+				s.ClearConversation(a)
+				a.Toast("已清空聊天记录")
+			})
+		},
+		OnExport:       func() { a.archive.ExportCurrentProject() },
+		OnCloseProject: func() { a.CloseProject() },
+	})
+}
+
 // chatColumn centers the transcript's measure on one edge-to-edge plane. The
 // width limit is typography, not a card: there is no outer rim, radius or shadow.
 func (a *App) chatColumn(s *Session, narrow bool) {
@@ -170,7 +308,7 @@ func (a *App) chatColumn(s *Session, narrow bool) {
 			style.Height(style.Fill),
 			style.Justify(style.Center),
 		).Children(func() {
-			writerPaper().Style(
+			writerview.Paper().Style(
 				style.Width(func() float32 { return a.writerPaperWidth() }),
 				style.Height(style.Fill),
 				style.MinHeight(0),
@@ -371,7 +509,7 @@ func (a *App) manuscript(s *Session, narrow bool) {
 			style.Height(style.Fill),
 			style.AlignSelf(style.Center),
 		).Children(func() {
-			a.manuscriptProgressBar(s, false)
+			writerview.ManuscriptProgressBar(a.manuscriptBarProps(s, false))
 			a.manuscriptEditor(s)
 		})
 	})

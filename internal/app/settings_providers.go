@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 )
@@ -118,7 +119,7 @@ func (a *App) taskModelsCard() {
 				style.Grow(1),
 			)
 			ui.Column().Style(style.Width(240)).Children(func() {
-				settingTextInput(&a.settings.SummaryModel, "摘要模型", "留空则跟随当前模型", false, func() {
+				settingsview.TextInput(&a.settings.SummaryModel, "摘要模型", "留空则跟随当前模型", false, func() {
 					a.scheduleSettingsSave()
 				})
 			})
@@ -168,11 +169,11 @@ func (a *App) providerBudgets() {
 		return stops[index]
 	}
 	moduleCard(moduleHead{Title: "长上下文预算"}, func() {
-		settingTwoColumns(func() {
-			settingSliderDynamic("输入预算", func() string {
+		settingsview.TwoColumns(func() {
+			settingsview.SliderDynamic("输入预算", func() string {
 				return budgetReadout(selectedStop(inputBudgetStops, inputIdxSig))
 			}, func() {
-				notchSliderSignal(inputIdxSig, 0, float64(len(inputBudgetStops)-1), 1, func() {
+				settingsview.NotchSliderSignal(inputIdxSig, 0, float64(len(inputBudgetStops)-1), 1, func() {
 					chosen := inputBudgetStops[max(0, min(int(inputIdxSig.Peek()+0.5), len(inputBudgetStops)-1))]
 					if chosen != a.settings.InputBudgetTokens {
 						a.settings.InputBudgetTokens = chosen
@@ -180,10 +181,10 @@ func (a *App) providerBudgets() {
 					}
 				})
 			})
-			settingSliderDynamic("单轮输出上限", func() string {
+			settingsview.SliderDynamic("单轮输出上限", func() string {
 				return budgetReadout(selectedStop(outputBudgetStops, outputIdxSig))
 			}, func() {
-				notchSliderSignal(outputIdxSig, 0, float64(len(outputBudgetStops)-1), 1, func() {
+				settingsview.NotchSliderSignal(outputIdxSig, 0, float64(len(outputBudgetStops)-1), 1, func() {
 					chosen := outputBudgetStops[max(0, min(int(outputIdxSig.Peek()+0.5), len(outputBudgetStops)-1))]
 					if chosen != a.settings.ReservedOutputTokens {
 						a.settings.ReservedOutputTokens = chosen
@@ -192,7 +193,7 @@ func (a *App) providerBudgets() {
 				})
 			})
 		})
-		settingsValueRowDynamic("提示词预算", func() string {
+		settingsview.ValueRowDynamic("提示词预算", func() string {
 			input := selectedStop(inputBudgetStops, inputIdxSig)
 			output := selectedStop(outputBudgetStops, outputIdxSig)
 			return budgetReadout(max(input-output, 0))
@@ -223,8 +224,8 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 		modelList := a.chatModelOptions[provider.ID]
 		urlCol := func() {
 			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-				settingLabel("服务地址")
-				settingTextInput(&provider.BaseURL, "服务地址", basePlaceholder, false, func() {
+				settingsview.Label("服务地址")
+				settingsview.TextInput(&provider.BaseURL, "服务地址", basePlaceholder, false, func() {
 					a.invalidateProviderModels(provider.ID)
 					a.scheduleSettingsSave()
 				})
@@ -232,7 +233,7 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 		}
 		modelCol := func() {
 			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-				settingLabel("模型")
+				settingsview.Label("模型")
 				// A fetched list makes the field a combobox, so the name can
 				// be picked from it or still typed freehand; without one it
 				// stays a plain input.
@@ -241,7 +242,7 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 						a.scheduleSettingsSave()
 					})
 				} else {
-					settingTextInput(&provider.Model, "模型", modelPlaceholder, false, func() {
+					settingsview.TextInput(&provider.Model, "模型", modelPlaceholder, false, func() {
 						a.scheduleSettingsSave()
 					})
 				}
@@ -257,7 +258,7 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 			})
 		}
 		ui.Column().Style(style.Gap(Space1)).Children(func() {
-			settingLabel("API 凭据")
+			settingsview.Label("API 凭据")
 			ui.Text("可保存多套 API Key，按需切换。").Style(
 				style.FontSize(TypeCaptionSize),
 				style.FontWeight(400),
@@ -309,8 +310,8 @@ func (a *App) providerConnection(provider *models.ProviderSetting) {
 			})
 		})
 		ui.Column().Style(style.Gap(Space1)).Children(func() {
-			settingLabel("API Key")
-			settingTextInput(&a.apiKeyDraft, "API Key", "sk-…", true, func() {
+			settingsview.Label("API Key")
+			settingsview.TextInput(&a.apiKeyDraft, "API Key", "sk-…", true, func() {
 				a.autosaveAPIKey(provider)
 				a.invalidateProviderModels(provider.ID)
 			})
@@ -333,11 +334,11 @@ func (a *App) providerGeneration(provider *models.ProviderSetting) {
 	moduleCard(moduleHead{Title: "生成参数"}, func() {
 		tempSig := ui.NewSignal(provider.Temperature)
 		maxTokensSig := ui.NewSignal(float64(provider.MaxTokens))
-		settingTwoColumns(func() {
-			settingSliderDynamic("温度", func() string {
+		settingsview.TwoColumns(func() {
+			settingsview.SliderDynamic("温度", func() string {
 				return fmt.Sprintf("%.2f", tempSig.Get())
 			}, func() {
-				notchSliderSignal(tempSig, 0, 2, 0.1, func() {
+				settingsview.NotchSliderSignal(tempSig, 0, 2, 0.1, func() {
 					value := tempSig.Peek()
 					if value != provider.Temperature {
 						provider.Temperature = value
@@ -345,10 +346,10 @@ func (a *App) providerGeneration(provider *models.ProviderSetting) {
 					}
 				})
 			})
-			settingSliderDynamic("最大输出", func() string {
+			settingsview.SliderDynamic("最大输出", func() string {
 				return fmt.Sprintf("%d", int(maxTokensSig.Get()+0.5))
 			}, func() {
-				notchSliderSignal(maxTokensSig, 1024, 131072, 4096, func() {
+				settingsview.NotchSliderSignal(maxTokensSig, 1024, 131072, 4096, func() {
 					value := int(maxTokensSig.Peek() + 0.5)
 					if value != provider.MaxTokens {
 						provider.MaxTokens = value
@@ -357,7 +358,7 @@ func (a *App) providerGeneration(provider *models.ProviderSetting) {
 				})
 			})
 		})
-		settingSwitch(&provider.Enabled, "启用此AI服务商", func() {
+		settingsview.Switch(&provider.Enabled, "启用此AI服务商", func() {
 			a.scheduleSettingsSave()
 			a.bumpProviderRev()
 		})
@@ -370,7 +371,7 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 
 	if provider.Kind == models.ProviderDeepSeek {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-			settingLabel("接口协议")
+			settingsview.Label("接口协议")
 			selectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
 				return p.Title()
 			}, 0, ControlHeightComfort, func() {
@@ -439,13 +440,13 @@ func (a *App) providerProtocolPickers(provider *models.ProviderSetting) {
 	}
 	renderPickers := func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingLabel("接口协议")
+			settingsview.Label("接口协议")
 			selectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
 				return p.Title()
 			}, 0, ControlHeightComfort, applyProto)
 		})
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingLabel("服务端点")
+			settingsview.Label("服务端点")
 			selectField(&selectedPreset, presets, func(p models.OpenAICompatiblePreset) string {
 				return p.Title()
 			}, 0, ControlHeightComfort, applyPreset)

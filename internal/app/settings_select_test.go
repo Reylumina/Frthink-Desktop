@@ -74,8 +74,8 @@ func TestTrashRetentionSelectUpdatesSetting(t *testing.T) {
 
 	trigger := ""
 	for _, option := range trashRetentionChoices {
-		if option.days == a.settings.TrashRetentionDays {
-			trigger = option.label
+		if option.Days == a.settings.TrashRetentionDays {
+			trigger = option.Label
 		}
 	}
 	if trigger == "" {
