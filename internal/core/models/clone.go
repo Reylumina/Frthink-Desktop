@@ -137,6 +137,7 @@ func CloneChatMessages(src []ChatMessage) []ChatMessage {
 		out[i].Variants = slices.Clone(out[i].Variants)
 		out[i].VariantReasonings = slices.Clone(out[i].VariantReasonings)
 		out[i].WritingPlanDraft = CloneWritingPlan(src[i].WritingPlanDraft)
+		out[i].NPCNotes = slices.Clone(src[i].NPCNotes)
 	}
 	return out
 }

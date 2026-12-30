@@ -111,15 +111,18 @@ type archiveMessage struct {
 	VariantReasonings []string                  `json:"variantReasonings,omitempty"`
 	ContextMode       models.MessageContextMode `json:"contextMode,omitempty"`
 	PrunedSummary     string                    `json:"prunedSummary,omitempty"`
+	Enhanced          bool                      `json:"enhanced,omitempty"`
+	NPCNotes          []string                  `json:"npcNotes,omitempty"`
 }
 
 type archiveVersion struct {
-	ID        string `json:"id"`
-	Content   string `json:"content"`
-	Source    string `json:"source"`
-	RequestID string `json:"requestId"`
-	Status    string `json:"status"`
-	CreatedAt int64  `json:"createdAt"`
+	ID        string   `json:"id"`
+	Content   string   `json:"content"`
+	Source    string   `json:"source"`
+	RequestID string   `json:"requestId"`
+	Status    string   `json:"status"`
+	CreatedAt int64    `json:"createdAt"`
+	NPCNotes  []string `json:"npcNotes,omitempty"`
 }
 
 type archiveWorld struct {
@@ -264,6 +267,8 @@ func archiveMessages(messages []models.ChatMessage) []archiveMessage {
 			VariantReasonings: append([]string(nil), message.VariantReasonings...),
 			ContextMode:       message.ContextMode,
 			PrunedSummary:     message.PrunedSummary,
+			Enhanced:          message.Enhanced,
+			NPCNotes:          append([]string(nil), message.NPCNotes...),
 		})
 	}
 	return out

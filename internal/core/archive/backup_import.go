@@ -124,6 +124,10 @@ func importMessages(messages []archiveMessage, deleted []string) []models.ChatMe
 		if len(raw.Versions) > 0 && raw.Versions[0].CreatedAt > 0 {
 			created = models.DateFromMillis(raw.Versions[0].CreatedAt)
 		}
+		npcNotes := append([]string(nil), raw.NPCNotes...)
+		if selected >= 0 && selected < len(raw.Versions) && raw.Versions[selected].NPCNotes != nil {
+			npcNotes = append([]string(nil), raw.Versions[selected].NPCNotes...)
+		}
 		out = append(out, models.ChatMessage{
 			ID:                raw.ID,
 			Role:              role,
@@ -134,6 +138,8 @@ func importMessages(messages []archiveMessage, deleted []string) []models.ChatMe
 			VariantReasonings: append([]string(nil), raw.VariantReasonings...),
 			ContextMode:       raw.ContextMode,
 			PrunedSummary:     raw.PrunedSummary,
+			Enhanced:          raw.Enhanced,
+			NPCNotes:          npcNotes,
 		})
 	}
 	return out

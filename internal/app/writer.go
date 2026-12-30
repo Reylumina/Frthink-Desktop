@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/app/writerview"
+	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
@@ -71,6 +72,14 @@ type writerController struct {
 	planErrorText       string
 	// rev tracks the Bubble Self-Revision dialog and async run state.
 	rev *revisionState
+	// enhanced tracks the v0.8.405 Enhanced Writing mode, live steps, and
+	// per-message NPC briefing expansion state.
+	enhancedMode         string
+	enhancedRunning      bool
+	enhancedRunSeq       uint64
+	enhancedCancel       func()
+	enhancedSteps        []enhance.Step
+	enhancedNPCNotesOpen map[string]bool
 }
 
 func (c *writerController) reset() {
@@ -95,6 +104,13 @@ func (c *writerController) reset() {
 	c.planGeneratingLabel = ""
 	c.planErrorText = ""
 	c.resetRevision()
+	if c.enhancedCancel != nil {
+		c.enhancedCancel()
+		c.enhancedCancel = nil
+	}
+	c.enhancedRunning = false
+	c.enhancedSteps = nil
+	c.enhancedNPCNotesOpen = nil
 	c.rangeDrafts = nil
 }
 

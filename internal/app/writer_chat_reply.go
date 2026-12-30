@@ -46,6 +46,17 @@ func (c *writerController) replyMessageRow(s *Session, message *models.ChatMessa
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				c.replyHeaderRow(s, message, streaming, replyOpen, thinkingOpen, streamSensitive)
 				c.replyBodySection(s, message, replyOpen, streamSensitive)
+				if len(message.NPCNotes) > 0 {
+					notesOpen := ui.NewSignal(c.enhancedNPCNotesOpen[message.ID])
+					writerview.RenderNPCNotesCard(message.NPCNotes, notesOpen, func() {
+						if c.enhancedNPCNotesOpen == nil {
+							c.enhancedNPCNotesOpen = map[string]bool{}
+						}
+						next := !notesOpen.Peek()
+						c.enhancedNPCNotesOpen[message.ID] = next
+						notesOpen.Set(next)
+					})
+				}
 				streamSensitive(func() { c.reasoningPanel(s, message, thinkingOpen) })
 			})
 			c.replyFooterRow(s, message, row, hovered, streamSensitive)

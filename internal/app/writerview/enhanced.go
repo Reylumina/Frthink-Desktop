@@ -1,0 +1,225 @@
+package writerview
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/enhance"
+	"frthink/internal/design"
+	"frthink/internal/kit"
+)
+
+type enhancedModeOption struct {
+	value string
+	label string
+}
+
+var enhancedModeOptions = []enhancedModeOption{
+	{value: "", label: "普通"},
+	{value: string(enhance.ModeFaithful), label: "增强·遵循"},
+	{value: string(enhance.ModeCreative), label: "增强·发散"},
+}
+
+// RenderEnhancedToggle draws the composer mode selector strip for switching
+// between normal generation, faithful enhanced writing, and creative enhanced
+// writing.
+func RenderEnhancedToggle(mode string, onSelect func(mode string)) {
+	ctx := ui.Current()
+	ui.Row().Key("enhanced-mode-toggle").Style(
+		style.Height(design.ControlHeightSmall),
+		style.Padding(2),
+		style.Gap(2),
+		style.Align(style.Center),
+		style.Radius(design.RadiusPill),
+		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderWidth(1),
+				style.BorderColor(p.Rule),
+			)
+		}),
+	).Children(func() {
+		for _, opt := range enhancedModeOptions {
+			active := mode == opt.value
+			target := opt.value
+			chip := kit.Clickable().Key("enhanced-mode-"+target).Label(opt.label).Style(
+				style.Height(design.ControlHeightSmall-4),
+				style.Padding(0, design.Space2),
+				style.Align(style.Center),
+				style.Radius(design.RadiusPill),
+				kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+					if active {
+						return style.Of(
+							style.Background(p.Accent.Alpha(0.16)),
+						)
+					}
+					return style.Of(
+						style.Hover(style.Background(p.Hover)),
+					)
+				}),
+			)
+			chip.Children(func() {
+				ui.Text(opt.label).Style(
+					style.FontSize(design.TypeCaptionSize),
+					style.MaxLines(1),
+					kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+						if active {
+							return style.Of(style.TextColor(p.Accent), style.FontWeight(600))
+						}
+						return style.TextColor(p.InkMuted)
+					}),
+				)
+			})
+			chip.OnClick(func() {
+				if onSelect != nil {
+					onSelect(target)
+				}
+			})
+		}
+	})
+}
+
+// RenderEnhancedProgress renders the live stage strip for an active or recent
+// Enhanced Writing run, showing each step's status dot and label.
+func RenderEnhancedProgress(steps []enhance.Step) {
+	if len(steps) == 0 {
+		return
+	}
+	ctx := ui.Current()
+	ui.Row().Key("enhanced-progress-strip").Style(
+		style.Width(style.Fill),
+		style.Wrap(true),
+		style.Gap(design.Space1),
+		style.Align(style.Center),
+		style.Padding(design.Space1, design.Space2),
+		style.Radius(design.RadiusSheet),
+		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderWidth(1),
+				style.BorderColor(p.Rule),
+			)
+		}),
+	).Children(func() {
+		for _, step := range steps {
+			status := step.Status
+			ui.Row().Key("enhanced-step-"+step.ID).Style(
+				style.Gap(4),
+				style.Align(style.Center),
+				style.Padding(2, design.Space2),
+				style.Radius(design.RadiusPill),
+				kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+					switch status {
+					case enhance.StepRunning:
+						return style.Background(p.Accent.Alpha(0.14))
+					default:
+						return style.Of()
+					}
+				}),
+			).Children(func() {
+				ui.Box().Style(
+					style.Width(6),
+					style.Height(6),
+					style.Radius(design.RadiusPill),
+					kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+						switch status {
+						case enhance.StepDone:
+							return style.Background(p.Success)
+						case enhance.StepRunning:
+							return style.Background(p.Accent)
+						case enhance.StepSkipped:
+							return style.Background(p.InkTertiary)
+						default:
+							return style.Background(p.Rule)
+						}
+					}),
+				)
+				ui.Text(step.Label).Style(
+					style.FontSize(design.TypeCaptionSize),
+					style.MaxLines(1),
+					kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+						switch status {
+						case enhance.StepRunning:
+							return style.Of(style.TextColor(p.Accent), style.FontWeight(600))
+						case enhance.StepDone:
+							return style.TextColor(p.InkMuted)
+						case enhance.StepSkipped:
+							return style.TextColor(p.InkTertiary)
+						default:
+							return style.TextColor(p.InkTertiary)
+						}
+					}),
+				)
+			})
+		}
+	})
+}
+
+// RenderNPCNotesCard renders a collapsible drawer showing the independent NPC
+// reasoning briefings attached to an enhanced assistant message.
+func RenderNPCNotesCard(notes []string, open *ui.Signal[bool], onToggle func()) {
+	if len(notes) == 0 {
+		return
+	}
+	ctx := ui.Current()
+	title := fmt.Sprintf("角色推演简报 (%d)", len(notes))
+	ui.Column().Key("npc-notes-card").Style(
+		style.Width(style.Fill),
+		style.Radius(design.RadiusSheet),
+		style.Padding(design.Space2, design.Space3),
+		style.Gap(design.Space1),
+		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderWidth(1),
+				style.BorderColor(p.Rule),
+			)
+		}),
+	).Children(func() {
+		header := kit.Clickable().Key("npc-notes-toggle").Label(title).Style(
+			style.Width(style.Fill),
+			style.Align(style.Center),
+			style.Gap(design.Space1),
+		)
+		header.Children(func() {
+			ui.Text(func() string {
+				if open != nil && open.Get() {
+					return "▾ " + title
+				}
+				return "▸ " + title
+			}).Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.FontWeight(600),
+				kit.TextMuted(),
+			)
+			ui.Spacer().Style(style.Grow(1))
+		})
+		header.OnClick(func() {
+			if onToggle != nil {
+				onToggle()
+			}
+		})
+		ui.Show(open, func() {
+			ui.Column().Key("npc-notes-body").Style(
+				style.Width(style.Fill),
+				style.Gap(design.Space1),
+				style.Padding(design.Space1, 0, 0, 0),
+			).Children(func() {
+				for i, note := range notes {
+					trimmed := strings.TrimSpace(note)
+					if trimmed == "" {
+						continue
+					}
+					ui.Text(trimmed).Key(fmt.Sprintf("npc-note-%d", i)).Style(
+						style.FontSize(design.TypeCaptionSize),
+						style.LineHeight(1.5),
+						kit.TextMuted(),
+					)
+				}
+			})
+		})
+	})
+}

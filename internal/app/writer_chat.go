@@ -1,14 +1,20 @@
 package app
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/writerview"
+	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
 
@@ -250,6 +256,12 @@ func (c *writerController) composerWell(s *Session, narrow bool) {
 			style.Gap(Space2),
 		).Children(func() {
 			c.writingPlanStrip(s)
+			ui.Dynamic(func() {
+				c.writerChatRev.Get()
+				if len(c.enhancedSteps) > 0 {
+					writerview.RenderEnhancedProgress(c.enhancedSteps)
+				}
+			})
 			c.composerShortcutStrip(s)
 			a.world.characterIngestRow()
 			c.composerInput(s, narrow)
@@ -286,10 +298,10 @@ func (c *writerController) composerInput(s *Session, narrow bool) {
 		s.scheduleSave(a)
 	})
 	composer.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
-		if s.Streaming {
+		if s.Streaming || c.enhancedRunning {
 			return
 		}
-		s.Send(a)
+		c.sendComposer(s)
 	})
 }
 
@@ -297,22 +309,162 @@ func (c *writerController) composerActions(s *Session, narrow bool) {
 	a := c.app
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		c.composerModelPill()
+		ui.Dynamic(func() {
+			c.writerControlsRev.Get()
+			writerview.RenderEnhancedToggle(c.enhancedMode, func(mode string) {
+				c.enhancedMode = mode
+				bumpRevSignal(a, &c.writerControlsRev)
+			})
+		})
 		ui.Spacer().Style(style.Grow(1))
 		ui.Dynamic(func() {
 			c.writerChatRev.Get()
 			c.composerStatus(s, narrow)
-			if s.Streaming {
+			if s.Streaming || c.enhancedRunning {
 				quietButton("停止").Tooltip("停止当前生成").OnClick(func() {
-					s.Stop(a)
+					if c.enhancedRunning && c.enhancedCancel != nil {
+						c.enhancedCancel()
+						c.enhancedCancel = nil
+						c.enhancedRunning = false
+						a.tasks.Cancel(taskrun.KindEnhancedWriting, c.enhancedRunSeq)
+					} else {
+						s.Stop(a)
+					}
 					bumpRevSignal(a, &c.writerChatRev)
 				})
 				return
 			}
 			writerview.SendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
-				s.Send(a)
+				c.sendComposer(s)
 			})
 		})
 	})
+}
+
+func (c *writerController) sendComposer(s *Session) {
+	a := c.app
+	if c.enhancedMode == "" {
+		s.Send(a)
+		return
+	}
+	c.sendEnhanced(s)
+}
+
+func (c *writerController) sendEnhanced(s *Session) {
+	a := c.app
+	if s.Streaming || c.enhancedRunning {
+		return
+	}
+	text := strings.TrimSpace(s.draftText())
+	if text == "" {
+		return
+	}
+	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
+	if !ok {
+		return
+	}
+	c.exitChatSelection()
+	c.withdrawn = nil
+	assistantID, _ := runtime.PrepareSend(&s.Payload, text)
+	s.setDraft("")
+	s.Payload.ComposerDraft = ""
+
+	c.enhancedRunSeq++
+	runID := c.enhancedRunSeq
+	c.enhancedRunning = true
+	c.enhancedSteps = nil
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	c.enhancedCancel = cancel
+	a.tasks.Start(taskrun.KindEnhancedWriting, runID, "增强写作")
+	bumpRevSignal(a, &c.writerChatRev)
+
+	mode := enhance.NormalizeMode(enhance.Mode(c.enhancedMode))
+	var rules []string
+	for line := range strings.Lines(a.settings.EffectiveAIFlavorRules()) {
+		if t := strings.TrimSpace(line); t != "" {
+			rules = append(rules, t)
+		}
+	}
+	in := enhance.Input{
+		Mode:            mode,
+		UserPrompt:      text,
+		RecentContext:   s.Body.String(),
+		GlobalPersona:   a.settings.EffectiveGlobalPreset(),
+		WorldSummary:    s.Payload.World.Setting,
+		Relationships:   strings.Join(s.Payload.World.Relationships, "\n"),
+		CurrentState:    s.Payload.World.CurrentState,
+		Characters:      models.CloneCharacterCards(s.Payload.World.Characters),
+		MentionText:     text,
+		PlotSummary:     s.Payload.World.PlotOutline,
+		StyleTemplate:   s.Payload.World.StyleTemplate,
+		AIFlavorRules:   rules,
+		AIReviewEnabled: true,
+	}
+	settingsSnap := models.CloneAppSettings(a.settings)
+	providerSnap := *provider
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+
+	go func() {
+		defer cancel()
+		res, err := a.ai.RunEnhancedWriting(ctx, settingsSnap, providerSnap, apiKey, in, func(steps []enhance.Step) {
+			done := 0
+			for _, st := range steps {
+				if st.Status == enhance.StepDone || st.Status == enhance.StepSkipped {
+					done++
+				}
+			}
+			a.tasks.Progress(taskrun.KindEnhancedWriting, runID, done, len(steps), fmt.Sprintf("阶段 %d/%d", done, len(steps)), "")
+			a.Update(func() {
+				if c.enhancedRunSeq != runID {
+					return
+				}
+				c.enhancedSteps = steps
+				bumpRevSignal(a, &c.writerChatRev)
+			})
+		})
+		a.Update(func() {
+			if c.enhancedRunSeq != runID {
+				return
+			}
+			c.enhancedRunning = false
+			c.enhancedCancel = nil
+			if err != nil {
+				if runtime.IsCancelled(err) {
+					a.tasks.Cancel(taskrun.KindEnhancedWriting, runID)
+					a.Toast("已取消增强创作")
+				} else {
+					a.tasks.Fail(taskrun.KindEnhancedWriting, runID, err.Error())
+					a.Toast("增强模式失败：" + err.Error())
+				}
+				runtime.DropEmptyAssistantVariant(&s.Payload, assistantID)
+				s.scheduleSave(a)
+				bumpRevSignal(a, &c.writerChatRev)
+				return
+			}
+			if strings.TrimSpace(res.FinalText) == "" {
+				a.tasks.Fail(taskrun.KindEnhancedWriting, runID, "增强模式未生成有效正文")
+				a.Toast("增强模式未生成有效正文")
+				runtime.DropEmptyAssistantVariant(&s.Payload, assistantID)
+				s.scheduleSave(a)
+				bumpRevSignal(a, &c.writerChatRev)
+				return
+			}
+			if idx := runtime.MessageIndex(&s.Payload, assistantID); idx >= 0 {
+				msg := &s.Payload.Messages[idx]
+				msg.SetContent(res.FinalText)
+				msg.Enhanced = true
+				msg.NPCNotes = slices.Clone(res.NPCNotes)
+				if res.WritingModel != "" {
+					m := res.WritingModel
+					msg.Model = &m
+				}
+			}
+			c.enhancedSteps = res.Steps
+			a.tasks.Complete(taskrun.KindEnhancedWriting, runID, res.StatusNote)
+			s.scheduleSave(a)
+			bumpRevSignal(a, &c.writerChatRev)
+		})
+	}()
 }
 
 func (c *writerController) composerShortcutStrip(s *Session) {

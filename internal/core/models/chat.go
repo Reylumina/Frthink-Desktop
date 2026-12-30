@@ -42,6 +42,8 @@ type ChatMessage struct {
 	ContextMode       MessageContextMode `json:"contextMode,omitempty"`
 	PrunedSummary     string             `json:"prunedSummary,omitempty"`
 	WritingPlanDraft  *WritingPlan       `json:"writingPlanDraft,omitempty"`
+	Enhanced          bool               `json:"enhanced,omitempty"`
+	NPCNotes          []string           `json:"npcNotes,omitempty"`
 }
 
 // ContextModeValue returns the normalized context mode.

@@ -1,0 +1,68 @@
+package writerview
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/enhance"
+)
+
+func TestRenderEnhancedToggleSelection(t *testing.T) {
+	selected := ""
+	tt := ui.NewTester(func() {
+		ui.Row().Children(func() {
+			RenderEnhancedToggle("", func(mode string) {
+				selected = mode
+			})
+		})
+	}, 480, 120)
+	t.Cleanup(tt.Close)
+
+	if err := tt.Click("增强·发散"); err != nil {
+		t.Fatalf("click 增强·发散: %v", err)
+	}
+	if selected != string(enhance.ModeCreative) {
+		t.Fatalf("selected = %q, want %q", selected, enhance.ModeCreative)
+	}
+	if err := tt.Click("增强·遵循"); err != nil {
+		t.Fatalf("click 增强·遵循: %v", err)
+	}
+	if selected != string(enhance.ModeFaithful) {
+		t.Fatalf("selected = %q, want %q", selected, enhance.ModeFaithful)
+	}
+}
+
+func TestRenderEnhancedProgressAndNPCNotesCard(t *testing.T) {
+	open := ui.NewSignal(false)
+	steps := []enhance.Step{
+		{ID: "lookup", Label: "事前 · 检索完成（知识库 3 条）", Status: enhance.StepDone},
+		{ID: "plan", Label: "事前 · 构思场景提纲", Status: enhance.StepRunning},
+		{ID: "draft", Label: "事中 · 满血文风生成初稿", Status: enhance.StepPending},
+		{ID: "npc0", Label: "角色推演 · 林晚 (1/1) · 已跳过", Status: enhance.StepSkipped},
+	}
+	notes := []string{"沈青盘算：先试探对方来意。"}
+
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			RenderEnhancedProgress(steps)
+			RenderNPCNotesCard(notes, open, func() {
+				open.Set(!open.Peek())
+			})
+		})
+	}, 640, 320)
+	t.Cleanup(tt.Close)
+
+	if err := tt.Click("角色推演简报 (1)"); err != nil {
+		t.Fatalf("click NPC notes toggle: %v", err)
+	}
+	if !open.Peek() {
+		t.Fatal("expected NPC notes card to open after click")
+	}
+	if err := tt.Click("角色推演简报 (1)"); err != nil {
+		t.Fatalf("click NPC notes toggle to collapse: %v", err)
+	}
+	if open.Peek() {
+		t.Fatal("expected NPC notes card to collapse after second click")
+	}
+}
