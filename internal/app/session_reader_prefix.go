@@ -10,13 +10,13 @@ import (
 )
 
 type readerPrefixIndex struct {
-	refs       []readerParagraphRef
+	refs       []workspace.ReaderParagraphRef
 	pageStarts []int
 	endsNL     bool
 }
 
 type lineSpanScanner struct {
-	refs          []readerParagraphRef
+	refs          []workspace.ReaderParagraphRef
 	pageStarts    []int
 	pageStart     int
 	lineStart     int
@@ -28,7 +28,7 @@ type lineSpanScanner struct {
 
 func newLineSpanScanner(pageCount int) *lineSpanScanner {
 	return &lineSpanScanner{
-		refs:       make([]readerParagraphRef, 0),
+		refs:       make([]workspace.ReaderParagraphRef, 0),
 		pageStarts: make([]int, pageCount),
 	}
 }
@@ -85,8 +85,8 @@ func (sc *lineSpanScanner) markContent(pageIndex int) {
 
 func (sc *lineSpanScanner) finishLine() {
 	if sc.hasContent {
-		sc.refs = append(sc.refs, readerParagraphRef{
-			utf16: sc.lineStart, startPage: sc.lineStartPage, endPage: sc.lineEndPage,
+		sc.refs = append(sc.refs, workspace.ReaderParagraphRef{
+			UTF16: sc.lineStart, StartPage: sc.lineStartPage, EndPage: sc.lineEndPage,
 		})
 	}
 	sc.hasContent = false
@@ -213,24 +213,24 @@ func (r *sessionReader) applyReaderBoundary() {
 		!r.readerPrefixEndsNL && !r.readerWindowStartsNL
 }
 
-func (r *sessionReader) readerParagraphTextForRef(ref readerParagraphRef) (string, bool) {
+func (r *sessionReader) readerParagraphTextForRef(ref workspace.ReaderParagraphRef) (string, bool) {
 	if !r.readerPrefixReady || r.session.BodyWindow == nil ||
-		ref.startPage < 0 || ref.endPage < ref.startPage ||
-		ref.endPage >= len(r.readerPrefixPages) {
+		ref.StartPage < 0 || ref.EndPage < ref.StartPage ||
+		ref.EndPage >= len(r.readerPrefixPages) {
 		return "", false
 	}
-	if ref.startPage != ref.endPage {
+	if ref.StartPage != ref.EndPage {
 		if text, ok := r.readerBoundaryText[ref]; ok {
 			return text, true
 		}
 	}
-	text, ok := r.readerPageCache().refText(ref, r.readerPrefixPages)
+	text, ok := r.readerPageCache().RefText(ref, r.readerPrefixPages)
 	if !ok {
 		return "", false
 	}
-	if ref.startPage != ref.endPage {
+	if ref.StartPage != ref.EndPage {
 		if r.readerBoundaryText == nil {
-			r.readerBoundaryText = map[readerParagraphRef]string{}
+			r.readerBoundaryText = map[workspace.ReaderParagraphRef]string{}
 		}
 		r.readerBoundaryText[ref] = text
 	}

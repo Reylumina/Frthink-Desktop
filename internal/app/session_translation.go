@@ -160,7 +160,7 @@ func (t *sessionTranslator) saveTranslationsNow(a sessionTranslationSaveHost) {
 	if a.Workspace() == nil {
 		return
 	}
-	t.translationWriter.invalidate()
+	t.translationWriter.CancelPending()
 	s.writeMu.Lock()
 	err := a.Workspace().SaveTranslations(s.Project.ID, t.Translations)
 	s.writeMu.Unlock()
@@ -189,7 +189,7 @@ func (t *sessionTranslator) queueTranslationSave(a sessionTranslationSaveHost) {
 		dirty:     t.translationDirty,
 	}
 	t.translationDirty = 0
-	t.translationWriter.enqueue(
+	t.translationWriter.Enqueue(
 		snapshot,
 		func(prev, next pendingTranslationSave) pendingTranslationSave {
 			next.dirty += prev.dirty
@@ -198,7 +198,7 @@ func (t *sessionTranslator) queueTranslationSave(a sessionTranslationSaveHost) {
 		func(seq uint64, pending pendingTranslationSave) {
 			s.writeMu.Lock()
 			var err error
-			if t.translationWriter.isCurrent(seq) {
+			if t.translationWriter.IsCurrent(seq) {
 				err = ws.SaveTranslations(pending.projectID, pending.segments)
 			}
 			s.writeMu.Unlock()
@@ -219,11 +219,11 @@ func (t *sessionTranslator) queueTranslationSave(a sessionTranslationSaveHost) {
 // later batch or close still retries it, merging into a newer queued snapshot
 // when one already superseded the failed write.
 func (t *sessionTranslator) restoreTranslationDirty(seq uint64, dirty int) {
-	if t.translationWriter.isCurrent(seq) {
+	if t.translationWriter.IsCurrent(seq) {
 		t.translationDirty += dirty
 		return
 	}
-	t.translationWriter.updatePending(func(pending *pendingTranslationSave) {
+	t.translationWriter.UpdatePending(func(pending *pendingTranslationSave) {
 		pending.dirty += dirty
 	})
 }
@@ -235,11 +235,11 @@ func (t *sessionTranslator) flushTranslations(a sessionTranslationSaveHost) {
 		return
 	}
 	s := t.session
-	needWrite := t.translationDirty > 0 || !t.translationWriter.idle()
+	needWrite := t.translationDirty > 0 || !t.translationWriter.Idle()
 	if !needWrite {
 		return
 	}
-	t.translationWriter.invalidate()
+	t.translationWriter.CancelPending()
 	if t.TranslationFailed {
 		t.translationDirty = 0
 		return

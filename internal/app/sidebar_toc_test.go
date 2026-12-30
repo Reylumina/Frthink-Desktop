@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 )
 
 func chapterTOCSearchField(tt *ui.Tester) (ui.AccessInfo, bool) {
@@ -206,7 +207,7 @@ func TestSidebarManuscriptEarlierChapterShowsToast(t *testing.T) {
 		{ID: "early", Title: "第一章 早页", Location: 0},
 		{ID: "loaded", Title: "第二章 当前页", Location: 100},
 	}
-	s.BodyWindow = &BodyWindow{StartPage: 1, StartUTF16: 100}
+	s.BodyWindow = &workspace.BodyWindow{StartPage: 1, StartUTF16: 100}
 	a.router.Push("/manuscript/" + s.Project.ID)
 	settlePage(tt)
 

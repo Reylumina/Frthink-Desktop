@@ -19,7 +19,7 @@ var settingsSaveDelay = 400 * time.Millisecond
 type settingsSaver struct {
 	ws       *workspace.Service
 	timer    *time.Timer
-	writer   coalescedWriter[[]byte]
+	writer   workspace.CoalescedWriter[[]byte]
 	mu       sync.Mutex
 	dispatch func(func())
 	report   func(error)
@@ -51,7 +51,7 @@ func (s *settingsSaver) save(encode func() ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
-	s.writer.invalidate()
+	s.writer.CancelPending()
 	s.mu.Lock()
 	err = s.ws.SaveSettingsJSON(data)
 	s.mu.Unlock()
@@ -64,13 +64,13 @@ func (s *settingsSaver) write(encode func() ([]byte, error)) {
 		s.report(err)
 		return
 	}
-	s.writer.enqueue(
+	s.writer.Enqueue(
 		data,
 		func(_, next []byte) []byte { return next },
 		func(seq uint64, data []byte) {
 			s.mu.Lock()
 			var writeErr error
-			if s.writer.isCurrent(seq) {
+			if s.writer.IsCurrent(seq) {
 				writeErr = s.ws.SaveSettingsJSON(data)
 			}
 			s.mu.Unlock()

@@ -3,22 +3,24 @@ package app
 import (
 	"slices"
 	"testing"
+
+	"frthink/internal/engine/workspace"
 )
 
 func TestLineSpanScannerTracksParagraphSpansAcrossPages(t *testing.T) {
 	cases := []struct {
 		name   string
 		pages  []string
-		refs   []readerParagraphRef
+		refs   []workspace.ReaderParagraphRef
 		starts []int
 		endsNL bool
 	}{
 		{
 			name:  "wide rune and line starting on next page",
 			pages: []string{"甲😀\n", "乙丙\n"},
-			refs: []readerParagraphRef{
-				{utf16: 0, startPage: 0, endPage: 0},
-				{utf16: 4, startPage: 1, endPage: 1},
+			refs: []workspace.ReaderParagraphRef{
+				{UTF16: 0, StartPage: 0, EndPage: 0},
+				{UTF16: 4, StartPage: 1, EndPage: 1},
 			},
 			starts: []int{0, 4},
 			endsNL: true,
@@ -26,9 +28,9 @@ func TestLineSpanScannerTracksParagraphSpansAcrossPages(t *testing.T) {
 		{
 			name:  "paragraph spans page boundary without trailing newline",
 			pages: []string{"甲", "乙\n\n丙"},
-			refs: []readerParagraphRef{
-				{utf16: 0, startPage: 0, endPage: 1},
-				{utf16: 4, startPage: 1, endPage: 1},
+			refs: []workspace.ReaderParagraphRef{
+				{UTF16: 0, StartPage: 0, EndPage: 1},
+				{UTF16: 4, StartPage: 1, EndPage: 1},
 			},
 			starts: []int{0, 1},
 			endsNL: false,
@@ -36,8 +38,8 @@ func TestLineSpanScannerTracksParagraphSpansAcrossPages(t *testing.T) {
 		{
 			name:  "leading whitespace keeps paragraph start page",
 			pages: []string{"甲", "  乙\n"},
-			refs: []readerParagraphRef{
-				{utf16: 0, startPage: 0, endPage: 1},
+			refs: []workspace.ReaderParagraphRef{
+				{UTF16: 0, StartPage: 0, EndPage: 1},
 			},
 			starts: []int{0, 1},
 			endsNL: true,
@@ -45,8 +47,8 @@ func TestLineSpanScannerTracksParagraphSpansAcrossPages(t *testing.T) {
 		{
 			name:  "empty page resolves paragraph to its content page",
 			pages: []string{"", "甲"},
-			refs: []readerParagraphRef{
-				{utf16: 0, startPage: 1, endPage: 1},
+			refs: []workspace.ReaderParagraphRef{
+				{UTF16: 0, StartPage: 1, EndPage: 1},
 			},
 			starts: []int{0, 0},
 			endsNL: false,
@@ -54,7 +56,7 @@ func TestLineSpanScannerTracksParagraphSpansAcrossPages(t *testing.T) {
 		{
 			name:   "empty prefix",
 			pages:  nil,
-			refs:   []readerParagraphRef{},
+			refs:   []workspace.ReaderParagraphRef{},
 			starts: []int{},
 		},
 	}

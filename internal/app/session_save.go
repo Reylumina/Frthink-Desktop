@@ -20,7 +20,7 @@ type saveSnapshot struct {
 	ProjectID string
 	Payload   models.ProjectPayload
 	Body      richtext.Text
-	Window    *BodyWindow
+	Window    *workspace.BodyWindow
 
 	Source        richtext.Text
 	hasSource     bool
@@ -273,7 +273,7 @@ func (s *Session) applySavedBody(result saveResult) {
 	}
 	s.Payload.Manuscript = ""
 	if s.BodyWindow == nil {
-		s.BodyWindow = &BodyWindow{
+		s.BodyWindow = &workspace.BodyWindow{
 			TotalUTF16:          result.utf16,
 			TotalCharacterCount: result.characters,
 			PageStarts:          slices.Clone(result.pageStarts),

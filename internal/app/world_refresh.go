@@ -38,9 +38,9 @@ func (c *worldController) startWorldRefresh(s *Session) {
 		return
 	}
 	bodySnapshot := s.Body.Snapshot()
-	var window *BodyWindow
+	var window *workspace.BodyWindow
 	if s.BodyWindow != nil {
-		copied := *s.BodyWindow
+		copied := s.BodyWindow.Clone()
 		window = &copied
 	}
 	projectID := s.Project.ID
@@ -96,11 +96,11 @@ func planWorldRefresh(
 	ws *workspace.Service,
 	projectID string,
 	bodySnapshot richtext.Text,
-	window *BodyWindow,
+	window *workspace.BodyWindow,
 	world *models.WorldBook,
 	chunkRunes, overlapRunes int,
 ) (worldRefreshPlan, string) {
-	manuscript, err := snapshotManuscript(ws, projectID, bodySnapshot, window)
+	manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)
 	if err != nil {
 		return worldRefreshPlan{}, "正文读取失败：" + err.Error()
 	}

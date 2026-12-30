@@ -5,12 +5,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"frthink/internal/engine/workspace"
 )
 
-func waitCoalescedIdle[T any](t *testing.T, w *coalescedWriter[T]) {
+func waitCoalescedIdle[T any](t *testing.T, w *workspace.CoalescedWriter[T]) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
-	for !w.idle() {
+	for !w.Idle() {
 		if time.Now().After(deadline) {
 			t.Fatal("coalesced writer did not become idle")
 		}
@@ -23,7 +25,7 @@ func TestCoalescedWriterCoalescesPendingWrites(t *testing.T) {
 		name  string
 		count int
 	}
-	var w coalescedWriter[batch]
+	var w workspace.CoalescedWriter[batch]
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var mu sync.Mutex
@@ -41,10 +43,10 @@ func TestCoalescedWriterCoalescesPendingWrites(t *testing.T) {
 		return batch{name: next.name, count: prev.count + next.count}
 	}
 
-	w.enqueue(batch{name: "first", count: 1}, merge, write)
+	w.Enqueue(batch{name: "first", count: 1}, merge, write)
 	<-started
-	w.enqueue(batch{name: "second", count: 1}, merge, write)
-	w.enqueue(batch{name: "third", count: 1}, merge, write)
+	w.Enqueue(batch{name: "second", count: 1}, merge, write)
+	w.Enqueue(batch{name: "third", count: 1}, merge, write)
 	close(release)
 	waitCoalescedIdle(t, &w)
 
@@ -62,7 +64,7 @@ func TestCoalescedWriterCoalescesPendingWrites(t *testing.T) {
 }
 
 func TestCoalescedWriterInvalidateDropsPendingAndSkipsStale(t *testing.T) {
-	var w coalescedWriter[int]
+	var w workspace.CoalescedWriter[int]
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var written atomic.Int64
@@ -71,16 +73,16 @@ func TestCoalescedWriterInvalidateDropsPendingAndSkipsStale(t *testing.T) {
 			close(started)
 			<-release
 		}
-		if w.isCurrent(seq) {
+		if w.IsCurrent(seq) {
 			written.Add(int64(item))
 		}
 	}
 
-	w.enqueue(1, nil, write)
+	w.Enqueue(1, nil, write)
 	<-started
-	w.enqueue(2, nil, write)
-	seq := w.invalidate()
-	if w.isCurrent(seq) != true {
+	w.Enqueue(2, nil, write)
+	seq := w.Invalidate()
+	if w.IsCurrent(seq) != true {
 		t.Fatal("invalidate returned a stale sequence")
 	}
 	close(release)
@@ -92,7 +94,7 @@ func TestCoalescedWriterInvalidateDropsPendingAndSkipsStale(t *testing.T) {
 }
 
 func TestCoalescedWriterChecksCurrentInsideWriteLock(t *testing.T) {
-	var w coalescedWriter[int]
+	var w workspace.CoalescedWriter[int]
 	var domainMu sync.Mutex
 	started := make(chan struct{})
 	var written atomic.Int64
@@ -101,17 +103,17 @@ func TestCoalescedWriterChecksCurrentInsideWriteLock(t *testing.T) {
 			close(started)
 		}
 		domainMu.Lock()
-		if w.isCurrent(seq) {
+		if w.IsCurrent(seq) {
 			written.Add(int64(item))
 		}
 		domainMu.Unlock()
 	}
 
 	domainMu.Lock()
-	w.enqueue(1, nil, write)
+	w.Enqueue(1, nil, write)
 	<-started
-	w.invalidate()
-	w.enqueue(3, nil, write)
+	w.Invalidate()
+	w.Enqueue(3, nil, write)
 	domainMu.Unlock()
 	waitCoalescedIdle(t, &w)
 
@@ -124,7 +126,7 @@ func TestCoalescedWriterConcurrentEnqueue(t *testing.T) {
 	const workers = 64
 	const perWorker = 8
 
-	var w coalescedWriter[int]
+	var w workspace.CoalescedWriter[int]
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var startOnce sync.Once
@@ -134,20 +136,20 @@ func TestCoalescedWriterConcurrentEnqueue(t *testing.T) {
 			close(started)
 			<-release
 		})
-		if w.isCurrent(seq) {
+		if w.IsCurrent(seq) {
 			total.Add(int64(item))
 		}
 	}
 	merge := func(prev, next int) int { return prev + next }
 
-	w.enqueue(1, merge, write)
+	w.Enqueue(1, merge, write)
 	<-started
 
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
 			for range perWorker {
-				w.enqueue(1, merge, write)
+				w.Enqueue(1, merge, write)
 			}
 		})
 	}
@@ -163,10 +165,10 @@ func TestCoalescedWriterConcurrentEnqueue(t *testing.T) {
 }
 
 func TestCoalescedWriterConcurrentEnqueueAndInvalidate(t *testing.T) {
-	var w coalescedWriter[int]
+	var w workspace.CoalescedWriter[int]
 	var written atomic.Int64
 	write := func(seq uint64, item int) {
-		if w.isCurrent(seq) {
+		if w.IsCurrent(seq) {
 			written.Add(int64(item))
 		}
 	}
@@ -177,28 +179,28 @@ func TestCoalescedWriterConcurrentEnqueueAndInvalidate(t *testing.T) {
 		wg.Go(func() {
 			for i := range 100 {
 				if i%13 == 0 {
-					w.invalidate()
+					w.Invalidate()
 					continue
 				}
-				w.enqueue(1, merge, write)
+				w.Enqueue(1, merge, write)
 			}
 		})
 	}
 	wg.Wait()
 	waitCoalescedIdle(t, &w)
-	if w.idle() != true {
+	if w.Idle() != true {
 		t.Fatal("writer is not idle after concurrent enqueues")
 	}
 }
 
 func TestCoalescedWriterSequencesAdvance(t *testing.T) {
-	var w coalescedWriter[int]
-	if got := w.nextSeq(); got != 1 {
+	var w workspace.CoalescedWriter[int]
+	if got := w.NextSeq(); got != 1 {
 		t.Fatalf("first sequence = %d, want 1", got)
 	}
 	started := make(chan struct{})
 	release := make(chan struct{})
-	w.enqueue(10, nil, func(seq uint64, item int) {
+	w.Enqueue(10, nil, func(seq uint64, item int) {
 		if seq != 2 || item != 10 {
 			t.Errorf("write = (%d, %d), want (2, 10)", seq, item)
 		}
@@ -206,12 +208,12 @@ func TestCoalescedWriterSequencesAdvance(t *testing.T) {
 		<-release
 	})
 	<-started
-	if got := w.invalidate(); got != 3 {
+	if got := w.Invalidate(); got != 3 {
 		t.Fatalf("invalidate sequence = %d, want 3", got)
 	}
 	close(release)
 	waitCoalescedIdle(t, &w)
-	if got := w.nextSeq(); got != 4 {
+	if got := w.NextSeq(); got != 4 {
 		t.Fatalf("final sequence = %d, want 4", got)
 	}
 }

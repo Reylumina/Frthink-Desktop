@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
 )
@@ -300,4 +301,147 @@ func lineIndentEdits(text string) []textEdit {
 		lineStart += utf8.RuneCountInString(line) + 1
 	}
 	return edits
+}
+
+func (s *Session) bodyError() (title, msg string) {
+	if s == nil {
+		return "", ""
+	}
+	switch {
+	case s.BodyError != "":
+		return "正文分页异常", s.BodyError
+	case s.BodyWriteError != "":
+		return "正文保存异常", s.BodyWriteError
+	case s.bodyExpandError != "":
+		return "正文载入失败", s.bodyExpandError
+	default:
+		return "", ""
+	}
+}
+
+// HasBodyWindow reports whether the editor holds only the tail.
+func (s *Session) HasBodyWindow() bool {
+	return s != nil && s.BodyWindow != nil
+}
+
+// FullManuscript joins the unchanged prefix pages with the live editor tail.
+func (s *Session) FullManuscript(a *App) (string, error) {
+	if s == nil {
+		return "", nil
+	}
+	return workspace.JoinManuscriptPrefix(a.ws, s.Project.ID, s.BodyWindow, s.Body.String())
+}
+
+// manuscriptOffset is the UTF-16 position of the editor's first character in
+// the full manuscript.
+func (s *Session) manuscriptOffset() int {
+	if s == nil || s.BodyWindow == nil {
+		return 0
+	}
+	return s.BodyWindow.StartUTF16
+}
+
+// LoadEarlierPage prepends the page immediately before the editor window.
+func (s *Session) LoadEarlierPage(a *App) {
+	if s == nil || s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
+		return
+	}
+	s.expandBodyTo(a, s.BodyWindow.StartPage-1)
+}
+
+// LoadAllEarlierPages prepends all remaining disk pages before the editor window.
+func (s *Session) LoadAllEarlierPages(a *App) {
+	s.expandBodyTo(a, 0)
+}
+
+func (s *Session) expandBodyTo(a *App, targetStartPage int) {
+	if s == nil || s.BodyWindow == nil {
+		return
+	}
+	targetStartPage = max(targetStartPage, 0)
+	if s.BodyWindow.StartPage <= targetStartPage {
+		return
+	}
+	if s.BodyError != "" {
+		msg := "正文分页读取失败，已停止展开以免覆盖原稿：" + s.BodyError
+		s.bodyExpandError = msg
+		a.Error(msg)
+		return
+	}
+	if s.bodyExpandRunning {
+		return
+	}
+	s.bodyExpandError = ""
+	window := s.BodyWindow
+	if a.window == nil {
+		result := workspace.ExpandBodyWindow(a.ws, s.Project.ID, *window, targetStartPage, s.Body.String())
+		if s.reportBodyExpansionProblem(a, result) {
+			return
+		}
+		s.applyBodyExpansion(a, result.BodyExpansion)
+		return
+	}
+	windowCopy := window.Clone()
+	projectID := s.Project.ID
+	bodyVersion := s.Body.Version()
+	tail := s.Body.Snapshot()
+	ws := a.ws
+	s.bodyExpandRunning = true
+	s.bodyExpandRun++
+	run := s.bodyExpandRun
+	go func() {
+		result := workspace.ExpandBodyWindow(ws, projectID, windowCopy, targetStartPage, tail.String())
+		a.runOnUI(func() {
+			s.finishAsyncBodyExpansion(a, run, windowCopy.StartPage, bodyVersion, result)
+		})
+	}()
+}
+
+func (s *Session) reportBodyExpansionProblem(a *App, result workspace.BodyExpansionResult) bool {
+	switch {
+	case result.ErrMsg != "":
+		s.bodyExpandError = result.ErrMsg
+		a.Error(result.ErrMsg)
+		return true
+	case result.Toast != "":
+		a.Toast(result.Toast)
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, bodyVersion uint64, result workspace.BodyExpansionResult) {
+	if run != s.bodyExpandRun || a.session != s {
+		return
+	}
+	s.bodyExpandRunning = false
+	if s.reportBodyExpansionProblem(a, result) {
+		return
+	}
+	if s.BodyWindow == nil || s.BodyWindow.StartPage != startPage ||
+		s.Body.Version() != bodyVersion {
+		a.Toast("正文已变更，已取消本次载入")
+		return
+	}
+	s.applyBodyExpansion(a, result.BodyExpansion)
+}
+
+// applyBodyExpansion widens the loaded window and resolves a queued chapter
+// destination or restores the current paragraph anchor.
+func (s *Session) applyBodyExpansion(a *App, expansion workspace.BodyExpansion) {
+	s.BodyWindow.StartPage = expansion.StartPage
+	s.BodyWindow.StartUTF16 = expansion.StartUTF16
+	s.BodyWindow.PrefixCharacterCount = expansion.PrefixChars
+
+	// Any change to StartPage invalidates cached prefix indexes and anchors.
+	s.reader.readerPrefixReady = false
+	s.reader.readerWindowShifted = true
+	s.reader.anchorMarkComputed = false
+	s.manuscript.chapterVersion = 0
+	s.bodyDirty = true
+	s.bodyExpandError = ""
+
+	s.applyManuscriptExpansion(expansion.Text, expansion.PrefixRunes)
+	s.Sync(a)
 }

@@ -134,14 +134,14 @@ func TestDraftJournalQueuesOnlyLatestSnapshot(t *testing.T) {
 	s.queueDraftJournal(a.ws, first)
 	s.queueDraftJournal(a.ws, second)
 	s.queueDraftJournal(a.ws, third)
-	if s.draftJournalWriter.idle() {
+	if s.draftJournalWriter.Idle() {
 		s.writeMu.Unlock()
 		t.Fatal("draft writer completed while writeMu was held")
 	}
 	s.writeMu.Unlock()
 
 	waitFor(t, "the coalesced draft journal to write", func() bool {
-		return s.draftJournalWriter.idle()
+		return s.draftJournalWriter.Idle()
 	})
 	journal, err := a.ws.Store().LoadDraftJournal(s.Project.ID)
 	if err != nil || len(journal.Deltas) == 0 || journal.Deltas[0].Text != "第三版" {
@@ -161,7 +161,7 @@ func TestClearPendingDraftJournalSkipsStaleWrite(t *testing.T) {
 	s.clearPendingDraftJournal()
 	s.writeMu.Unlock()
 	waitFor(t, "the stale draft worker to exit", func() bool {
-		return s.draftJournalWriter.idle()
+		return s.draftJournalWriter.Idle()
 	})
 	if stored, err := a.ws.Store().LoadDraftJournal(s.Project.ID); err == nil && len(stored.Deltas) > 0 {
 		t.Fatalf("cleared draft journal still wrote: %+v", stored)

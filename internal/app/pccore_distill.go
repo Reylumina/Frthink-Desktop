@@ -12,6 +12,7 @@ import (
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
 	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 )
 
 func newPCCoreController(a *App) *pcCoreController {
@@ -79,9 +80,9 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 		hasCheckpoint = true
 	}
 	bodySnapshot := s.Body.Snapshot()
-	var window *BodyWindow
+	var window *workspace.BodyWindow
 	if s.BodyWindow != nil {
-		copied := *s.BodyWindow
+		copied := s.BodyWindow.Clone()
 		window = &copied
 	}
 	ws := c.app.ws
@@ -113,7 +114,7 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 				c.app.Toast(message)
 			})
 		}
-		manuscript, err := snapshotManuscript(ws, projectID, bodySnapshot, window)
+		manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)
 		if err != nil {
 			finishEarly("正文读取失败："+err.Error(), false, true)
 			return

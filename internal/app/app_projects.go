@@ -11,6 +11,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/design"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/engine/workspace"
 )
 
@@ -148,7 +149,7 @@ func checkPayloadPresent(ws *workspace.Service, project models.Project) error {
 // openBodyWindow loads the paged tail of a book and returns the window the writer
 // scrolls through. Inline books open without pages; missing metadata over existing
 // pages or a tail that disagrees with its metadata returns an error and blocks saves.
-func openBodyWindow(ws *workspace.Service, project models.Project, payload *models.ProjectPayload) (*BodyWindow, string) {
+func openBodyWindow(ws *workspace.Service, project models.Project, payload *models.ProjectPayload) (*workspace.BodyWindow, string) {
 	meta, err := ws.LoadBodyMeta(project.ID)
 	if err != nil {
 		return nil, "正文分页信息读取失败：" + err.Error()
@@ -217,7 +218,7 @@ func migrateLegacyPagedBody(ws *workspace.Service, projectID string, payload *mo
 }
 
 // loadTailWindow reads and validates the last two pages a paged book opens on.
-func loadTailWindow(ws *workspace.Service, project models.Project, meta *workspace.BodyMeta) (*BodyWindow, string, string) {
+func loadTailWindow(ws *workspace.Service, project models.Project, meta *workspace.BodyMeta) (*workspace.BodyWindow, string, string) {
 	if workspace.BodyInline(meta.PageCount) {
 		return nil, "", ""
 	}
@@ -237,7 +238,7 @@ func loadTailWindow(ws *workspace.Service, project models.Project, meta *workspa
 	if prefix < 0 {
 		return nil, "", "正文页字符数与元信息不一致"
 	}
-	window := &BodyWindow{
+	window := &workspace.BodyWindow{
 		StartPage: startPage, StartUTF16: start, PrefixCharacterCount: prefix,
 		TotalUTF16: meta.UTF16Length, TotalCharacterCount: meta.CharacterCount,
 		PageStarts: slices.Clone(meta.PageStarts), PageSize: meta.PageSize,
@@ -356,7 +357,7 @@ func (a *App) clearProjectViewCaches() {
 type projectSnapshot struct {
 	project        models.Project
 	payload        models.ProjectPayload
-	window         *BodyWindow
+	window         *workspace.BodyWindow
 	bodyError      string
 	source         string
 	sourceErr      error
@@ -385,7 +386,7 @@ func readProjectSnapshot(ws *workspace.Service, project models.Project) projectS
 		snapshot.failed = fmt.Errorf("打开书项目失败：%w", err)
 		return snapshot
 	}
-	trimRequestSnapshots(&payload)
+	runtime.TrimRequestSnapshots(&payload)
 	snapshot.payload = payload
 	snapshot.window, snapshot.bodyError = openBodyWindow(ws, project, &snapshot.payload)
 	if journal, jErr := ws.LoadDraftJournal(project.ID); jErr == nil &&
@@ -418,7 +419,7 @@ func readProjectSnapshot(ws *workspace.Service, project models.Project) projectS
 
 // normalizeLoadedProjectBody applies the single-newline convention to the
 // loaded body and keeps the paged window totals aligned with it.
-func normalizeLoadedProjectBody(payload *models.ProjectPayload, window *BodyWindow) {
+func normalizeLoadedProjectBody(payload *models.ProjectPayload, window *workspace.BodyWindow) {
 	base := 0
 	if window != nil {
 		base = window.StartUTF16

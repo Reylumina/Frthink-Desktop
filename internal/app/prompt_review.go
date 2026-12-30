@@ -6,6 +6,7 @@ import (
 
 	"frthink/internal/app/promptsview"
 	"frthink/internal/design"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
 
@@ -47,7 +48,9 @@ func (c *promptReviewController) page(id string) {
 			OnSelect:  c.setSelected,
 			OnDelete: func(snapshotID string) {
 				if s := c.app.session; s != nil {
-					s.deleteRequestSnapshots(c.app, []string{snapshotID})
+					if runtime.DeleteRequestSnapshots(&s.Payload, []string{snapshotID}) {
+						s.scheduleSave(c.app)
+					}
 					c.app.Toast("已删除这条记录")
 					c.bumpRev()
 				}
@@ -55,7 +58,9 @@ func (c *promptReviewController) page(id string) {
 			OnClear: func() {
 				if s := c.app.session; s != nil {
 					c.app.confirm.ask("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
-						s.clearRequestSnapshots(c.app)
+						if runtime.ClearRequestSnapshots(&s.Payload) {
+							s.scheduleSave(c.app)
+						}
 						c.setSelected(0)
 						c.app.Toast("已清空请求记录")
 						c.bumpRev()

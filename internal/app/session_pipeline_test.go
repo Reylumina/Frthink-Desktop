@@ -11,6 +11,7 @@ import (
 	"frthink/internal/core/backup"
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 )
 
 func TestFinishStreamRecordsGlobalCacheMetrics(t *testing.T) {
@@ -152,7 +153,7 @@ func TestTrimHistoryToBudgetZeroReturnsLastMessage(t *testing.T) {
 		models.AssistantMessage("第二条"),
 		models.UserMessage("最后一条"),
 	}
-	trimmed, _, _ := trimHistoryWithCost(msgs, 0)
+	trimmed, _, _ := runtime.PruneHistory(msgs, 0)
 	if len(trimmed) != 1 || trimmed[0].Content != "最后一条" {
 		t.Fatalf("trimHistoryToBudget(budget=0) = %+v, want only last message", trimmed)
 	}

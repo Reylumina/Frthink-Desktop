@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -15,21 +14,11 @@ import (
 )
 
 func (r *sessionReader) resetReaderPageCache() {
-	r.readerPages.reset()
+	r.readerPages.Reset()
 }
 
-func (r *sessionReader) readerPageCache() *bodyPageCache {
-	return r.readerPages.configure(r.readerWS, r.session.Project.ID, pageCacheEntries)
-}
-
-func readerParagraphTextAt(paragraphs []models.Paragraph, utf16 int) (string, bool) {
-	index, found := slices.BinarySearchFunc(paragraphs, utf16, func(p models.Paragraph, target int) int {
-		return cmp.Compare(p.UTF16, target)
-	})
-	if found {
-		return paragraphs[index].Text, true
-	}
-	return "", false
+func (r *sessionReader) readerPageCache() *workspace.BodyPageCache {
+	return r.readerPages.Configure(r.readerWS, r.session.Project.ID, workspace.PageCacheEntries)
 }
 
 func (r *sessionReader) readerParagraphCount() int {
@@ -49,7 +38,7 @@ func (r *sessionReader) readerParagraphUTF16(index int) int {
 		return 0
 	}
 	if n := len(r.readerPrefixRefs); index < n {
-		return r.readerPrefixRefs[index].utf16
+		return r.readerPrefixRefs[index].UTF16
 	}
 	if winIndex, ok := r.resolveReaderWindowIndex(index); ok {
 		return r.ReaderParagraphs[winIndex].UTF16
@@ -88,7 +77,7 @@ func (r *sessionReader) readerParagraphAt(index int) (models.Paragraph, bool) {
 		if !ok {
 			return models.Paragraph{}, false
 		}
-		return models.Paragraph{Text: text, UTF16: ref.utf16}, true
+		return models.Paragraph{Text: text, UTF16: ref.UTF16}, true
 	}
 	if winIndex, ok := r.resolveReaderWindowIndex(index); ok {
 		return r.ReaderParagraphs[winIndex], true
@@ -96,9 +85,9 @@ func (r *sessionReader) readerParagraphAt(index int) (models.Paragraph, bool) {
 	return models.Paragraph{}, false
 }
 
-func (r *sessionReader) mergedBoundaryParagraph(ref readerParagraphRef) (models.Paragraph, bool) {
+func (r *sessionReader) mergedBoundaryParagraph(ref workspace.ReaderParagraphRef) (models.Paragraph, bool) {
 	if r.readerMergedValid {
-		return models.Paragraph{Text: r.readerMergedText, UTF16: ref.utf16}, true
+		return models.Paragraph{Text: r.readerMergedText, UTF16: ref.UTF16}, true
 	}
 	text, ok := r.readerParagraphTextForRef(ref)
 	if !ok {
@@ -107,13 +96,13 @@ func (r *sessionReader) mergedBoundaryParagraph(ref readerParagraphRef) (models.
 	merged := text + r.ReaderParagraphs[0].Text
 	r.readerMergedText = merged
 	r.readerMergedValid = true
-	return models.Paragraph{Text: merged, UTF16: ref.utf16}, true
+	return models.Paragraph{Text: merged, UTF16: ref.UTF16}, true
 }
 
 // releaseReaderCache drops parsed paragraph slices when the user leaves the
 // reader so long paged manuscripts do not stay duplicated in memory.
 func (r *sessionReader) releaseReaderCache() {
-	if r == nil || (!r.ReaderPrepared && r.ReaderParagraphs == nil && r.readerPrefixRefs == nil && r.readerPages.entries == nil) {
+	if r == nil || (!r.ReaderPrepared && r.ReaderParagraphs == nil && r.readerPrefixRefs == nil && r.readerPages.Len() == 0) {
 		return
 	}
 	r.stopReaderBackgroundWork()
@@ -298,7 +287,7 @@ type readerSearch struct {
 	ctx            context.Context
 	ws             *workspace.Service
 	projectID      string
-	refs           []readerParagraphRef
+	refs           []workspace.ReaderParagraphRef
 	prefixPages    []int
 	window         []models.Paragraph
 	boundaryMerged bool
@@ -313,15 +302,12 @@ func searchReaderParagraphs(search readerSearch) []int {
 	if merged {
 		total--
 	}
-	pages := bodyPageCache{
-		ws:        search.ws,
-		projectID: search.projectID,
-		limit:     searchPageCacheEntries,
-	}
+	pages := workspace.BodyPageCache{}
+	pages.Configure(search.ws, search.projectID, workspace.SearchPageCacheEntries)
 	matchAt := func(index int) bool {
 		var text string
 		if index < n {
-			resolved, ok := pages.refText(search.refs[index], search.prefixPages)
+			resolved, ok := pages.RefText(search.refs[index], search.prefixPages)
 			if !ok {
 				return false
 			}

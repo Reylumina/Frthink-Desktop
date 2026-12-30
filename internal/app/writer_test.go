@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 )
 
 func TestInsertAtCursor(t *testing.T) {
@@ -350,7 +351,7 @@ func TestChapterRuneOffsetsRespectBodyWindow(t *testing.T) {
 		{Location: 0},
 		{Location: models.UTF16Length(prefix)},
 	}
-	s.BodyWindow = &BodyWindow{StartUTF16: models.UTF16Length(prefix)}
+	s.BodyWindow = &workspace.BodyWindow{StartUTF16: models.UTF16Length(prefix)}
 
 	offsets := s.chapterRuneOffsetsFor(text)
 	if len(offsets) != 2 || offsets[0] != -1 || offsets[1] != 0 {

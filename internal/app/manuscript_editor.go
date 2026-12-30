@@ -11,6 +11,7 @@ import (
 
 	"frthink/internal/app/readerview"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/plaintext"
 	"frthink/internal/textutil"
 )
@@ -219,4 +220,64 @@ func styleManuscriptSpans(spans []ui.Span, indent float32) []ui.Span {
 		out = append(out, ui.Span{Text: rest, Style: first.Style})
 	}
 	return append(out, spans[1:]...)
+}
+
+// iconAnchorSpark marks the continuation anchor with the same four-point
+// spark as the rest of the AI-facing surfaces.
+var iconAnchorSpark = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.8c.5 4.6 3.7 7.8 8.2 8.2-4.5.4-7.7 3.6-8.2 8.2-.5-4.6-3.7-7.8-8.2-8.2 4.5-.4 7.7-3.6 8.2-8.2Z"/></svg>`))
+
+const continuationAnchorSize float32 = 18
+
+func (s *Session) continuationAnchorMarker() (runeOffset int, visible bool) {
+	if s == nil || s.Body == nil {
+		return 0, false
+	}
+	anchor := s.Payload.ContinuationAnchor
+	if anchor == nil {
+		return 0, false
+	}
+	start := s.manuscriptOffset()
+	version := s.Body.Version()
+	r := s.reader
+	if r.anchorMarkComputed && r.anchorMarkVersion == version &&
+		r.anchorMarkAnchor == *anchor && r.anchorMarkStart == start {
+		return r.anchorMarkRune, r.anchorMarkVisible
+	}
+	r.anchorMarkRune, r.anchorMarkVisible = workspace.ResolveContinuationAnchor(s.Body.String(), start, *anchor)
+	r.anchorMarkVersion = version
+	r.anchorMarkAnchor = *anchor
+	r.anchorMarkStart = start
+	r.anchorMarkComputed = true
+	return r.anchorMarkRune, r.anchorMarkVisible
+}
+
+// drawContinuationAnchor paints the spark in the right page inset beside the
+// anchor's paragraph. richtext exposes paragraph boxes rather than arbitrary
+// rune rectangles, so a wrapped paragraph anchors to its first visible line.
+func (s *Session) drawContinuationAnchor(painter *ui.Painter, box ui.Rect, lineHeight float32) {
+	offset, visible := s.continuationAnchorMarker()
+	if !visible {
+		return
+	}
+	paragraphStart, _ := s.Body.Snapshot().ParagraphRange(offset)
+	for _, para := range s.Body.VisibleParagraphs() {
+		if para.Start != paragraphStart {
+			continue
+		}
+		height := min(para.Height, lineHeight)
+		if height <= 0 {
+			height = lineHeight
+		}
+		y := box.Y + para.Top + height/2
+		if y >= box.Y && y <= box.Y+box.H {
+			x := box.X + box.W + Space3
+			painter.Icon(iconAnchorSpark, ui.Rect{
+				X: x - continuationAnchorSize/2,
+				Y: y - continuationAnchorSize/2,
+				W: continuationAnchorSize,
+				H: continuationAnchorSize,
+			}, deskPalette(painter.Theme()).Accent)
+		}
+		return
+	}
 }

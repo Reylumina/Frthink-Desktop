@@ -62,8 +62,8 @@ func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T)
 				got.UTF16, textutil.Preview(got.Text, 24), want[i].UTF16, textutil.Preview(want[i].Text, 24))
 		}
 	}
-	if len(r.readerPages.entries) > pageCacheEntries {
-		t.Fatalf("page cache kept %d pages, budget %d", len(r.readerPages.entries), pageCacheEntries)
+	if r.readerPages.Len() > workspace.PageCacheEntries {
+		t.Fatalf("page cache kept %d pages, budget %d", r.readerPages.Len(), workspace.PageCacheEntries)
 	}
 
 	r.SetReaderQuery("首页唯一关键词")
@@ -76,8 +76,8 @@ func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T)
 	}
 
 	r.releaseReaderCache()
-	if len(r.ReaderParagraphs) != 0 || len(r.readerPrefixRefs) != 0 || len(r.readerPages.entries) != 0 {
+	if len(r.ReaderParagraphs) != 0 || len(r.readerPrefixRefs) != 0 || r.readerPages.Len() != 0 {
 		t.Fatalf("release left reader cache behind: window=%d refs=%d pages=%d",
-			len(r.ReaderParagraphs), len(r.readerPrefixRefs), len(r.readerPages.entries))
+			len(r.ReaderParagraphs), len(r.readerPrefixRefs), r.readerPages.Len())
 	}
 }

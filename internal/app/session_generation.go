@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"frthink/internal/core/models"
@@ -12,6 +14,9 @@ import (
 // streamBatchWindow coalesces provider chunks into one UI update per display
 // frame (~31 ms) while a reply streams into a window.
 const streamBatchWindow = time.Second / 32
+
+// generationCheckpointInterval bounds the data loss from a crash mid-reply.
+const generationCheckpointInterval = 3 * time.Second
 
 type streamDeltaKind uint8
 
@@ -25,8 +30,8 @@ type streamDeltaPart struct {
 	text []byte
 }
 
-// streamDeltaBatch accumulates the chunks a provider sent during one frame
-// window so the UI thread receives a single update.
+// streamDeltaBatch accumulates chunks received during one frame window so the
+// UI thread receives a single update.
 type streamDeltaBatch struct {
 	parts           []streamDeltaPart
 	visibleChunks   int
@@ -78,8 +83,6 @@ func (b streamDeltaBatch) apply(s *Session, a *App, assistantID string) {
 	}
 }
 
-// applyStreamPart folds one content or reasoning delta into the live session
-// and reports whether the agent phase changed.
 func (s *Session) applyStreamPart(a *App, assistantID string, kind streamDeltaKind, text string) bool {
 	s.noteGenerationDelta(text)
 	phaseChanged := false
@@ -102,16 +105,6 @@ func (s *Session) applyStreamPart(a *App, assistantID string, kind streamDeltaKi
 	return phaseChanged
 }
 
-// truncatedFinish reports the finish reasons that mean the provider stopped at
-// the output limit rather than at a natural end.
-func truncatedFinish(reason string) bool {
-	switch strings.ToLower(strings.TrimSpace(reason)) {
-	case "length", "max_tokens", "max_output_tokens", "max_tokens_reached":
-		return true
-	}
-	return false
-}
-
 // Send appends the draft and starts one assistant response.
 func (s *Session) Send(a *App) {
 	if s.Streaming {
@@ -125,15 +118,11 @@ func (s *Session) Send(a *App) {
 	if !ok {
 		return
 	}
-	// Sending is the author leaving the transcript to work again, so multi-select
-	// closes when a generation starts.
 	a.exitChatSelection()
 	a.withdrawn = nil
-	userMessage := models.NewChatMessage(models.RoleUser, text)
-	assistant := models.NewChatMessage(models.RoleAssistant, "")
-	s.Payload.Messages = append(s.Payload.Messages, userMessage, assistant)
+	assistantID, historyLen := runtime.PrepareSend(&s.Payload, text)
 	s.setDraft("")
-	s.startGeneration(a, assistant.ID, s.Payload.Messages[:len(s.Payload.Messages)-1], provider, budget)
+	s.startGeneration(a, assistantID, s.Payload.Messages[:historyLen], provider, budget)
 }
 
 // Regenerate adds a variant to an assistant message and streams it with the
@@ -142,20 +131,15 @@ func (s *Session) Regenerate(a *App, messageID string) {
 	if s.Streaming {
 		return
 	}
-	index := s.messageIndex(messageID)
-	if index <= 0 || s.Payload.Messages[index].Role != models.RoleAssistant {
-		return
-	}
 	provider, budget, ok := s.generationPreflight(a)
 	if !ok {
 		return
 	}
-	message := &s.Payload.Messages[index]
-	message.AddVariant("")
+	index, ok := runtime.PrepareRegenerate(&s.Payload, messageID)
+	if !ok {
+		return
+	}
 	a.withdrawn = nil
-	// Regeneration clears the interrupted marker, so the new reply is not shown as
-	// interrupted after a stop of an earlier attempt.
-	s.clearInterrupted(messageID)
 	s.startGeneration(a, messageID, s.Payload.Messages[:index], provider, budget)
 }
 
@@ -199,22 +183,19 @@ func (s *Session) startGeneration(
 			}
 		}
 	}
-	providerCopy := *provider
-	apiKey := a.providerAPIKey(provider)
-	streamByDefault := a.settings.StreamByDefault
 	launch := generationLaunch{
 		app:             a,
 		assistantID:     assistantID,
 		model:           model,
-		provider:        providerCopy,
-		apiKey:          apiKey,
-		streamByDefault: streamByDefault,
+		provider:        *provider,
+		apiKey:          a.providerAPIKey(provider),
+		streamByDefault: a.settings.StreamByDefault,
 		budget:          budget,
 		run:             run,
 	}
 
 	if a.window == nil {
-		launch.assembled = assemblePrompt(s.capturePromptInputs(a, history, budget, false))
+		launch.assembled = runtime.AssembleChatPrompt(s.capturePromptInputs(a, history, budget, false))
 		if s.streamRun != run || !s.Streaming {
 			return
 		}
@@ -224,7 +205,7 @@ func (s *Session) startGeneration(
 
 	inputs := s.capturePromptInputs(a, history, budget, true)
 	go func() {
-		assembled := assemblePrompt(inputs)
+		assembled := runtime.AssembleChatPrompt(inputs)
 		a.runOnUI(func() {
 			if s.streamRun != run || !s.Streaming {
 				return
@@ -244,47 +225,52 @@ type generationLaunch struct {
 	streamByDefault bool
 	budget          runtime.Budget
 	run             int
-	assembled       promptAssembly
+	assembled       runtime.PromptAssembly
 }
 
 // launchGeneration installs the assembled prompt on the UI thread and starts
-// the provider request.
+// the headless runtime runner.
 func (s *Session) launchGeneration(launch generationLaunch) {
 	a := launch.app
 	assembled := launch.assembled
-	s.applyPromptAssembly(assembled)
-	if assembled.bodyLoadErr != nil {
-		a.Toast("正文分页读取失败，本次只发送编辑窗口：" + assembled.bodyLoadErr.Error())
+	s.lastSourceIDs = assembled.SourceIDs
+	if assembled.AnchorHashSet {
+		s.Payload.ContinuationAnchorPrefixHash = assembled.AnchorHash
 	}
-	snapshot := models.RequestSnapshot{
+	if assembled.BodyLoadErr != nil {
+		a.Toast("正文分页读取失败，本次只发送编辑窗口：" + assembled.BodyLoadErr.Error())
+	}
+	runtime.RecordRequestSnapshot(&s.Payload, models.RequestSnapshot{
 		ID:                       models.NewID(),
 		CreatedAt:                models.Now(),
 		ModelID:                  launch.model,
-		SourceIDs:                assembled.sourceIDs,
-		Messages:                 assembled.messages,
-		EstimatedInputTokens:     assembled.estimatedTokens,
-		OmittedHistoryMessages:   assembled.omittedHistory,
+		SourceIDs:                assembled.SourceIDs,
+		Messages:                 assembled.Messages,
+		EstimatedInputTokens:     assembled.EstimatedTokens,
+		OmittedHistoryMessages:   assembled.OmittedHistory,
 		InputBudgetTokens:        launch.budget.InputBudget,
 		ModelContextWindowTokens: launch.budget.ContextWindow,
 		OutputReserveTokens:      launch.budget.ReservedOutput,
-	}
-	s.Payload.RequestSnapshots = append(s.Payload.RequestSnapshots, snapshot)
-	trimRequestSnapshots(&s.Payload)
+	})
 	s.scheduleSave(a)
 
 	maxTokens := launch.provider.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = 4096
 	}
-	params := runtime.ChatParams{
-		Provider:          launch.provider,
-		APIKey:            launch.apiKey,
-		Model:             launch.model,
-		Messages:          assembled.messages,
-		Stream:            launch.provider.Stream && launch.streamByDefault,
-		Temperature:       launch.provider.Temperature,
-		MaxTokens:         maxTokens,
-		SendStreamOptions: true,
+	job := runtime.GenerationJob{
+		TaskRef:      launch.assistantID,
+		OutputBudget: a.settings.ReservedOutputTokens,
+		Params: runtime.ChatParams{
+			Provider:          launch.provider,
+			APIKey:            launch.apiKey,
+			Model:             launch.model,
+			Messages:          assembled.Messages,
+			Stream:            launch.provider.Stream && launch.streamByDefault,
+			Temperature:       launch.provider.Temperature,
+			MaxTokens:         maxTokens,
+			SendStreamOptions: true,
+		},
 	}
 
 	ctx, cancel := context.WithCancel(a.lifecycleContext())
@@ -303,70 +289,64 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 		s.recordAgentTaskEvent("running", "准备上下文")
 	}
 
-	if !params.Stream {
-		go func() {
-			defer cancel()
-			text, err := a.ai.CompleteChat(ctx, params)
-			a.Update(func() {
-				if s.streamRun != launch.run {
-					return
-				}
-				if err != nil {
-					s.failStream(a, launch.assistantID, err)
-				} else {
-					s.appendContent(launch.assistantID, text)
-					s.finishStream(a, launch.assistantID, launch.model)
-				}
-				bumpRevSignal(a, &a.writerChatRev)
-			})
-		}()
-		return
-	}
-
+	batchMode := job.Params.Stream && a.window != nil
 	go func() {
 		defer cancel()
-		events := a.ai.StreamChat(ctx, params)
-		s.consumeGenerationStream(generationStream{
-			app:         a,
-			assistantID: launch.assistantID,
-			model:       launch.model,
-			run:         launch.run,
-			events:      events,
-			batchMode:   a.window != nil,
-		})
+		s.runGenerationAdapter(ctx, a, job, launch.assistantID, launch.model, launch.run, batchMode)
 	}()
 }
 
-type generationStream struct {
-	app         *App
-	assistantID string
-	model       string
-	run         int
-	events      <-chan runtime.ChatEvent
-	batchMode   bool
-}
-
-// consumeGenerationStream is the one event dispatch for headless and windowed
-// streams. Headless sessions flush immediately; a window coalesces deltas
-// between frame ticks while sharing the same terminal handling.
-func (s *Session) consumeGenerationStream(gen generationStream) {
-	a, assistantID, model, run := gen.app, gen.assistantID, gen.model, gen.run
-	events := gen.events
-	batchMode := gen.batchMode
-	var ticker *time.Ticker
-	var tick <-chan time.Time
-	if batchMode {
-		ticker = time.NewTicker(streamBatchWindow)
-		defer ticker.Stop()
-		tick = ticker.C
+// runGenerationAdapter runs runtime.RunGeneration and marshals callbacks back
+// to the UI thread, coalescing deltas into frame ticks when batchMode is set.
+func (s *Session) runGenerationAdapter(
+	ctx context.Context,
+	a *App,
+	job runtime.GenerationJob,
+	assistantID, model string,
+	run int,
+	batchMode bool,
+) {
+	if !job.Params.Stream {
+		var text strings.Builder
+		runtime.RunGeneration(ctx, a.ai, job, runtime.GenerationCallbacks{
+			OnDelta: func(chunk string) { text.WriteString(chunk) },
+			OnFinished: func(runtime.UsageDetail, string) {
+				finalText := text.String()
+				a.Update(func() {
+					if s.streamRun != run {
+						return
+					}
+					if finalText != "" {
+						s.appendContent(assistantID, finalText)
+					}
+					s.finishStream(a, assistantID, model)
+					bumpRevSignal(a, &a.writerChatRev)
+				})
+			},
+			OnError: func(err error) {
+				a.Update(func() {
+					if s.streamRun != run {
+						return
+					}
+					s.failStream(a, assistantID, err)
+					bumpRevSignal(a, &a.writerChatRev)
+				})
+			},
+		})
+		return
 	}
-	batch := streamDeltaBatch{}
+
+	var mu sync.Mutex
+	var batch streamDeltaBatch
 	flush := func(then func()) {
+		mu.Lock()
 		if batch.empty() && then == nil {
+			mu.Unlock()
 			return
 		}
 		pending := batch
 		batch = streamDeltaBatch{}
+		mu.Unlock()
 		a.Update(func() {
 			if s.streamRun != run {
 				return
@@ -377,48 +357,129 @@ func (s *Session) consumeGenerationStream(gen generationStream) {
 			}
 		})
 	}
-	for {
-		select {
-		case <-tick:
-			flush(nil)
-		case event, ok := <-events:
-			if !ok {
-				flush(func() {
-					s.finishStream(a, assistantID, model)
-					bumpRevSignal(a, &a.writerChatRev)
-				})
-				return
-			}
-			switch event.Kind {
-			case runtime.ChatEventDelta:
-				batch.add(streamDeltaContent, event.Text)
-				if !batchMode {
+
+	var stopTick chan struct{}
+	if batchMode {
+		stopTick = make(chan struct{})
+		ticker := time.NewTicker(streamBatchWindow)
+		go func() {
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
 					flush(nil)
+				case <-stopTick:
+					return
 				}
-			case runtime.ChatEventReasoning:
-				batch.add(streamDeltaReasoning, event.Text)
-				if !batchMode {
-					flush(nil)
-				}
-			case runtime.ChatEventFinished:
-				detail, reason := event.Detail, event.Reason
-				flush(func() {
-					s.finishGenerationStats(detail)
-					s.finishStream(a, assistantID, model)
-					if truncatedFinish(reason) {
-						a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
-					}
-					bumpRevSignal(a, &a.writerChatRev)
-				})
-				return
-			case runtime.ChatEventError:
-				streamErr := event.Err
-				flush(func() {
-					s.failStream(a, assistantID, streamErr)
-					bumpRevSignal(a, &a.writerChatRev)
-				})
-				return
 			}
-		}
+		}()
+		defer close(stopTick)
 	}
+
+	runtime.RunGeneration(ctx, a.ai, job, runtime.GenerationCallbacks{
+		OnDelta: func(text string) {
+			mu.Lock()
+			batch.add(streamDeltaContent, text)
+			mu.Unlock()
+			if !batchMode {
+				flush(nil)
+			}
+		},
+		OnReasoning: func(text string) {
+			mu.Lock()
+			batch.add(streamDeltaReasoning, text)
+			mu.Unlock()
+			if !batchMode {
+				flush(nil)
+			}
+		},
+		OnFinished: func(detail runtime.UsageDetail, reason string) {
+			flush(func() {
+				s.finishGenerationStats(detail)
+				s.finishStream(a, assistantID, model)
+				if runtime.TruncatedFinish(reason) {
+					a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
+				}
+				bumpRevSignal(a, &a.writerChatRev)
+			})
+		},
+		OnError: func(err error) {
+			flush(func() {
+				s.failStream(a, assistantID, err)
+				bumpRevSignal(a, &a.writerChatRev)
+			})
+		},
+	})
+}
+
+func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage, budget runtime.Budget) []models.LLMMessage {
+	assembled := runtime.AssembleChatPrompt(s.capturePromptInputs(a, history, budget, false))
+	s.lastSourceIDs = assembled.SourceIDs
+	if assembled.AnchorHashSet {
+		s.Payload.ContinuationAnchorPrefixHash = assembled.AnchorHash
+	}
+	if assembled.BodyLoadErr != nil {
+		a.Toast("正文分页读取失败，本次只发送编辑窗口：" + assembled.BodyLoadErr.Error())
+	}
+	return assembled.Messages
+}
+
+func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budget runtime.Budget, clone bool) runtime.PromptInputs {
+	in := runtime.PromptInputs{
+		ProjectID:                s.Project.ID,
+		AssistantSupplement:      s.Payload.AssistantSupplement,
+		BodyText:                 s.Body.String(),
+		BodyPromptSendWhole:      s.Payload.BodyPromptSendWhole,
+		BodyPromptTailCodePoints: s.Payload.BodyPromptTailCodePoints,
+		ExistingAnchorHash:       s.Payload.ContinuationAnchorPrefixHash,
+		Budget:                   budget,
+		SourceWS:                 a.ws,
+	}
+	if s.Payload.ContinuationAnchor != nil {
+		anchor := *s.Payload.ContinuationAnchor
+		in.ContinuationAnchor = &anchor
+	}
+	if s.BodyWindow != nil {
+		window := s.BodyWindow.Clone()
+		in.Window = &window
+	}
+	if a.agentMode {
+		in.AgentMode = true
+		in.Agent = a.activeAgentProfile()
+	}
+	if clone {
+		in.World = models.CloneWorldBook(s.Payload.World)
+		in.EnabledUniverseIDs = slices.Clone(s.Payload.EnabledUniverseEntryIDs)
+		in.LocalSources = slices.Clone(s.Payload.LocalSourceDocuments)
+		in.SharedSources = a.sharedPromptSnapshots(s)
+		in.Settings = a.snapshot()
+		in.History = models.CloneChatMessages(history)
+	} else {
+		in.World = s.Payload.World
+		in.EnabledUniverseIDs = s.Payload.EnabledUniverseEntryIDs
+		in.LocalSources = s.Payload.LocalSourceDocuments
+		in.SharedSources = a.sharedSources.documentsFor(s)
+		in.Settings = a.settings
+		in.Settings.SkillProfiles = a.skillProfiles.Peek()
+		in.Settings.ChatShortcuts = a.chatShortcuts.Peek()
+		in.History = history
+	}
+	return in
+}
+
+func (a *App) sharedPromptSnapshots(s *Session) []models.LocalSourceDocument {
+	if s == nil || len(s.Payload.SharedSourceIDs) == 0 {
+		return nil
+	}
+	docs := make([]models.LocalSourceDocument, 0, len(s.Payload.SharedSourceIDs))
+	for _, id := range s.Payload.SharedSourceIDs {
+		doc := a.sharedSources.byID(id)
+		if doc == nil {
+			continue
+		}
+		copied := *doc
+		copied.EnabledForPrompt = true
+		docs = append(docs, copied)
+	}
+	return docs
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 )
 
 func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
@@ -28,7 +29,7 @@ func TestContinuationAnchorMarkerMapsWindowAndSurrogates(t *testing.T) {
 	}
 
 	// A paged window shifts the absolute anchor onto the loaded tail.
-	s.BodyWindow = &BodyWindow{StartPage: 1, StartUTF16: 100}
+	s.BodyWindow = &workspace.BodyWindow{StartPage: 1, StartUTF16: 100}
 	s.Body.Set("第二段正文\n第三段")
 	anchor = 100 + models.UTF16Length("第二段")
 	s.Payload.ContinuationAnchor = &anchor

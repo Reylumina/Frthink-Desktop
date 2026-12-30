@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 )
 
 // snapshotWithTokens builds a record whose size is known, so the budget test can
@@ -30,8 +31,8 @@ func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 	for range 40 {
 		payload.RequestSnapshots = append(payload.RequestSnapshots, snapshotWithTokens(10))
 	}
-	trimRequestSnapshots(&payload)
-	if len(payload.RequestSnapshots) != snapshotLimit {
+	runtime.TrimRequestSnapshots(&payload)
+	if len(payload.RequestSnapshots) != runtime.SnapshotLimit {
 		t.Fatalf("the count cap kept %d records", len(payload.RequestSnapshots))
 	}
 
@@ -40,12 +41,12 @@ func TestRequestSnapshotsTrimByCountAndBudget(t *testing.T) {
 		payload.RequestSnapshots = append(payload.RequestSnapshots, snapshotWithTokens(60_000))
 	}
 	newest := payload.RequestSnapshots[len(payload.RequestSnapshots)-1].ID
-	trimRequestSnapshots(&payload)
+	runtime.TrimRequestSnapshots(&payload)
 	total := 0
 	for _, snapshot := range payload.RequestSnapshots {
 		total += snapshot.EstimatedInputTokens
 	}
-	if total > snapshotTokenBudget {
+	if total > runtime.SnapshotTokenBudget {
 		t.Fatalf("the budget kept %d tokens in %d records", total, len(payload.RequestSnapshots))
 	}
 	if len(payload.RequestSnapshots) != 3 {
@@ -61,7 +62,7 @@ func TestTrimmedSnapshotsReleaseBackingReferences(t *testing.T) {
 	for range 40 {
 		payload.RequestSnapshots = append(payload.RequestSnapshots, snapshotWithTokens(10))
 	}
-	trimRequestSnapshots(&payload)
+	runtime.TrimRequestSnapshots(&payload)
 	backing := payload.RequestSnapshots[:cap(payload.RequestSnapshots)]
 	for i := len(payload.RequestSnapshots); i < len(backing); i++ {
 		if backing[i].ID != "" || backing[i].Messages != nil {
@@ -89,7 +90,7 @@ func TestOpeningOversizedSnapshotLogTrimsIt(t *testing.T) {
 	for _, snapshot := range opened.Payload.RequestSnapshots {
 		total += snapshot.EstimatedInputTokens
 	}
-	if len(opened.Payload.RequestSnapshots) != 3 || total > snapshotTokenBudget {
+	if len(opened.Payload.RequestSnapshots) != 3 || total > runtime.SnapshotTokenBudget {
 		t.Fatalf("open kept %d records with %d tokens", len(opened.Payload.RequestSnapshots), total)
 	}
 	if opened.Payload.RequestSnapshots[len(opened.Payload.RequestSnapshots)-1].ID != newest {
@@ -105,7 +106,7 @@ func TestAnOversizedSnapshotSurvivesAlone(t *testing.T) {
 		snapshotWithTokens(190_000),
 		snapshotWithTokens(190_000),
 	}
-	trimRequestSnapshots(&payload)
+	runtime.TrimRequestSnapshots(&payload)
 	if len(payload.RequestSnapshots) != 1 {
 		t.Fatalf("kept %d records", len(payload.RequestSnapshots))
 	}
@@ -153,12 +154,12 @@ func TestDeletingAndClearingRequestSnapshots(t *testing.T) {
 	second := snapshotWithTokens(100)
 	s.Payload.RequestSnapshots = []models.RequestSnapshot{first, second}
 
-	s.deleteRequestSnapshots(a, []string{first.ID})
+	runtime.DeleteRequestSnapshots(&s.Payload, []string{first.ID})
 	if len(s.Payload.RequestSnapshots) != 1 || s.Payload.RequestSnapshots[0].ID != second.ID {
 		t.Fatalf("the delete left %+v", s.Payload.RequestSnapshots)
 	}
 
-	s.clearRequestSnapshots(a)
+	runtime.ClearRequestSnapshots(&s.Payload)
 	if len(s.Payload.RequestSnapshots) != 0 {
 		t.Fatalf("the clear left %d records", len(s.Payload.RequestSnapshots))
 	}

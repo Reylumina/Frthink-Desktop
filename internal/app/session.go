@@ -22,7 +22,7 @@ type Session struct {
 	Payload           models.ProjectPayload
 	Body              *textDocument
 	manuscript        manuscriptPosition
-	BodyWindow        *BodyWindow
+	BodyWindow        *workspace.BodyWindow
 	BodyError         string
 	BodyWriteError    string
 	bodyExpandRunning bool
@@ -91,7 +91,7 @@ type sessionReader struct {
 	ReaderList             *ui.ListElement[int, int]
 	ReaderParagraphs       []models.Paragraph
 	readerWS               *workspace.Service
-	readerPrefixRefs       []readerParagraphRef
+	readerPrefixRefs       []workspace.ReaderParagraphRef
 	readerPrefixPages      []int
 	readerPrefixStartPage  int
 	readerPrefixReady      bool
@@ -101,8 +101,8 @@ type sessionReader struct {
 	readerWindowShifted    bool
 	readerMergedText       string
 	readerMergedValid      bool
-	readerPages            bodyPageCache
-	readerBoundaryText     map[readerParagraphRef]string
+	readerPages            workspace.BodyPageCache
+	readerBoundaryText     map[workspace.ReaderParagraphRef]string
 	readerPrefixLoading    bool
 	readerPrefixLoadingFor int
 	readerPrefixRun        int
@@ -159,7 +159,7 @@ type sessionTranslator struct {
 	translationDirty        int
 	translationIndex        map[string]int
 	translationPlanCount    map[string]int
-	translationWriter       coalescedWriter[pendingTranslationSave]
+	translationWriter       workspace.CoalescedWriter[pendingTranslationSave]
 	SourceLoadFailed        bool
 	TranslationFailed       bool
 	translationStop         context.CancelFunc
@@ -173,7 +173,7 @@ type sessionSaveState struct {
 	bodyDirty              bool
 	writeMu                sync.Mutex
 	saveSeq                atomic.Uint64
-	draftJournalWriter     coalescedWriter[models.IncrementalDraftJournal]
+	draftJournalWriter     workspace.CoalescedWriter[models.IncrementalDraftJournal]
 	lastSaved              time.Time
 	lastCheckpoint         time.Time
 	draftJournalAt         time.Time
@@ -331,12 +331,12 @@ func (s *Session) Sync(a *App) {
 // encryption can otherwise leave a row of goroutines each holding a full
 // manuscript window while waiting for writeMu.
 func (s *Session) queueDraftJournal(ws *workspace.Service, journal models.IncrementalDraftJournal) {
-	s.draftJournalWriter.enqueue(
+	s.draftJournalWriter.Enqueue(
 		journal,
 		func(_, next models.IncrementalDraftJournal) models.IncrementalDraftJournal { return next },
 		func(seq uint64, journal models.IncrementalDraftJournal) {
 			s.writeMu.Lock()
-			if s.draftJournalWriter.isCurrent(seq) {
+			if s.draftJournalWriter.IsCurrent(seq) {
 				_ = ws.SaveDraftJournal(journal)
 			}
 			s.writeMu.Unlock()
@@ -348,7 +348,7 @@ func (s *Session) queueDraftJournal(ws *workspace.Service, journal models.Increm
 // save is about to clear the journal on disk, so writing this snapshot later
 // would only recreate a stale file.
 func (s *Session) clearPendingDraftJournal() {
-	s.draftJournalWriter.invalidate()
+	s.draftJournalWriter.CancelPending()
 }
 
 // autosaveDelay is how long an edit waits before the autosave runs. It is a variable
@@ -458,17 +458,6 @@ func (s *Session) SaveAsync(a *App) {
 			}
 		})
 	}()
-}
-
-func utf16Prefix(text string, offset int) string {
-	if offset <= 0 || text == "" {
-		return ""
-	}
-	cut := byteOffsetForUTF16(text, offset)
-	if cut >= len(text) {
-		return text
-	}
-	return text[:cut]
 }
 
 func utf16Suffix(text string, offset int) string {
