@@ -17,7 +17,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/store"
-	"frthink/internal/design"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/kit"
 	"frthink/internal/version"
 )
@@ -33,27 +33,12 @@ type rangeDraft struct {
 type App struct {
 	// Domain-owned UI state lives beside its feature file and is embedded so
 	// UI code keeps flat field access.
-	worldState
-	rulesState
-	rewriteState
-	corpusState
-	bookInfoState
-	sharedSourceState
-	paletteState
-	confirmState
 	themeCacheState
 	shelfState
 	providerUIState
 	writerUIState
-	pcCoreUIState
-	storageArchiveState
-	appearanceState
 	settingsUIState
-	universeState
-	fileDialogUIState
 	projectOpenState
-	promptReviewState
-	skillsState
 	*settingsService
 	saver *settingsSaver
 
@@ -100,12 +85,27 @@ type App struct {
 	overflowMenuKey *ui.Signal[string]
 	railHidden      *ui.Signal[bool]
 
-	diagnostics      *diagnostics.Recorder
-	update           updateUIState
-	updateCheckTimer *time.Timer
-	bgTrimTimer      *time.Timer
-	bgTrimRunning    atomic.Bool
-	windowHooks      []func()
+	diagnostics   *diagnostics.Recorder
+	tasks         *taskrun.Registry
+	world         *worldController
+	pcCoreCtrl    *pcCoreController
+	sharedSources *sharedSourcesController
+	promptReview  *promptReviewController
+	universe      *universeController
+	updater       *updateController
+	corpus        *corpusController
+	rewrite       *rewriteController
+	bookInfo      *bookInfoController
+	rules         *rulesController
+	skills        *skillsController
+	palette       *paletteController
+	confirm       *confirmController
+	fileDialog    *fileDialogController
+	appearance    *appearanceController
+	archive       *archiveController
+	bgTrimTimer   *time.Timer
+	bgTrimRunning atomic.Bool
+	windowHooks   []func()
 }
 
 // New loads settings and the shelf. The window is attached later, once
@@ -123,21 +123,12 @@ func New(st *store.Store) *App {
 		providerRev:         ui.NewSignal[uint64](0),
 		sidebarRev:          ui.NewSignal[uint64](0),
 		dialogRev:           ui.NewSignal[uint64](0),
-		themeMode:           ui.NewSignal(models.ThemeSystem),
-		themeFamily:         ui.NewSignal(design.ThemeEditorial),
-		universeCreateOpen:  ui.NewSignal(false),
-		fileDialogOpen:      ui.NewSignal(false),
 		bodyMenuOpen:        ui.NewSignal(false),
 		overflowMenuKey:     ui.NewSignal(""),
 		writerMaterialsOpen: ui.NewSignal(false),
 		writerMoreOpen:      ui.NewSignal(false),
 		chatStatsOpen:       ui.NewSignal(false),
 		modelMenuOpen:       ui.NewSignal(false),
-		rewriteOpen:         ui.NewSignal(false),
-		paletteOpen:         ui.NewSignal(false),
-		confirmOpen:         ui.NewSignal(false),
-		sharedSourceOpen:    ui.NewSignal(false),
-		bookInfoOpen:        ui.NewSignal(false),
 		railHidden:          ui.NewSignal(false),
 		shelfScroll:         ui.NewScrollState(),
 		lastRoutePath:       router.Path(),
@@ -146,9 +137,8 @@ func New(st *store.Store) *App {
 		apiKeys:             map[string]string{},
 		coverCache:          map[string]coverCacheEntry{},
 		rangeDrafts:         map[string]rangeDraft{},
-		worldGroupOpen:      ui.NewSignal(false),
-		charLibraryOpen:     ui.NewSignal(false),
 		writerLayout:        newWriterLayoutState(),
+		tasks:               taskrun.NewRegistry(nil),
 	}
 	// Record the direction of navigations the Router starts itself, such as
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
@@ -176,6 +166,7 @@ func New(st *store.Store) *App {
 	}
 	a.settingsService = newSettings(settings)
 	a.saver = newSaver(st, a.Update, a.reportSaveError)
+	a.appearance = newAppearanceController(a)
 	a.applyDefaultTheme()
 	a.syncThemeSignals()
 	a.ensureCredentialProfiles()
@@ -187,17 +178,24 @@ func New(st *store.Store) *App {
 		a.lastError = err.Error()
 	}
 	a.projects = projects
-	sharedSources, err := st.LoadSharedSourcesMeta()
-	if err != nil {
-		a.lastError = err.Error()
-		a.sharedSourcesErr = err.Error()
-	}
-	a.sharedSources = sharedSources.Documents
-	a.sharedSourceRunes = sharedSources.ContentRunes
-	a.sharedSourcePrev = sharedSources.Previews
+	a.initShelfMemos()
 	a.rebuildBranchCounts()
 	a.purgeExpiredTrash()
-	a.initPCCoreAndDiagnostics()
+	a.world = newWorldController(a)
+	a.sharedSources = newSharedSourcesController(a)
+	a.promptReview = newPromptReviewController(a)
+	a.pcCoreCtrl = newPCCoreController(a)
+	a.universe = newUniverseController(a)
+	a.updater = newUpdateController(a)
+	a.corpus = newCorpusController(a)
+	a.rewrite = newRewriteController(a)
+	a.bookInfo = newBookInfoController(a)
+	a.rules = newRulesController(a)
+	a.skills = newSkillsController(a)
+	a.palette = newPaletteController(a)
+	a.confirm = newConfirmController(a)
+	a.fileDialog = newFileDialogController(a)
+	a.archive = newArchiveController(a)
 	return a
 }
 
@@ -306,26 +304,12 @@ func (a *App) watchReactiveState() {
 }
 
 func (a *App) syncSelectionState() {
-	if !validWorldSection(a.worldSectionSignal().Peek()) {
-		a.setWorldSection(worldSections[0])
+	if !validWorldSection(a.world.worldSectionSignal().Peek()) {
+		a.world.setWorldSection(worldSections[0])
 	}
-	a.ensureSkillSelection()
-	libs := a.settings.CorpusLibraries
-	if len(libs) == 0 || a.corpusLibrary < 0 || a.corpusLibrary >= len(libs) {
-		a.corpusLibrary = 0
-	}
-	if len(libs) > 0 {
-		a.setCorpusLibraryName(libs[a.corpusLibrary].Name)
-		a.ensureCorpusSelection(&libs[a.corpusLibrary])
-	}
-	if a.selectedUniverseEntry() != nil {
-		return
-	}
-	selected := ""
-	if entries := a.sortedUniverseEntries(); len(entries) > 0 {
-		selected = entries[0].ID
-	}
-	a.setUniverseSelected(selected)
+	a.skills.ensureSelection()
+	a.corpus.syncSelection()
+	a.universe.ensureSelection()
 }
 
 // bumpProviderRev wakes the settings provider section and its rail summary
@@ -391,15 +375,14 @@ func (a *App) SetIcon(icon ui.ImageSource) {
 // prepareView runs the one-time per-mount cleanups and applies the design and
 // menu presentation before the retained regions are built.
 func (a *App) prepareView(c *ui.Context) {
-	if !a.sharedSourceOpen.Peek() && a.sharedSourceDraft.Content != "" {
-		a.sharedSourceDraft = models.LocalSourceDocument{}
+	if !a.sharedSources.open.Peek() && a.sharedSources.draft.Content != "" {
+		a.sharedSources.draft = models.LocalSourceDocument{}
 	}
-	if !a.fileDialogOpen.Peek() {
-		a.fileDialog = fileDialogState{}
+	if !a.fileDialog.open.Peek() {
+		a.fileDialog.state = fileDialogState{}
 	}
-	if !a.bookInfoOpen.Peek() &&
-		(a.bookInfoID != "" || a.bookCoverPayload != "" || a.bookCoverDirty || a.bookCoverLoading) {
-		a.closeBookInfo()
+	if !a.bookInfo.open.Peek() && a.bookInfo.hasStaleState() {
+		a.bookInfo.close()
 	}
 	a.applyDesign()
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -495,29 +478,29 @@ func (a *App) bannerRegion() {
 // body subscribes to dialogRev so its own state changes refresh it without
 // touching the page or chrome behind it.
 func (a *App) dialogsView() {
-	a.dialogBody(a.paletteOpen, func() {
-		a.palette()
+	a.dialogBody(a.palette.open, func() {
+		a.palette.view()
 	})
-	kit.Dialog(a.fileDialogOpen, func() {
-		a.fileDialogView()
+	kit.Dialog(a.fileDialog.open, func() {
+		a.fileDialog.view()
 	})
-	a.modalDialog(a.confirmOpen, 420, func() {
-		a.confirmView()
+	a.modalDialog(a.confirm.open, 420, func() {
+		a.confirm.view()
 	})
-	a.modalDialog(a.sharedSourceOpen, 560, func() {
-		a.sharedSourceDialog()
+	a.modalDialog(a.sharedSources.open, 560, func() {
+		a.sharedSources.dialog()
 	})
-	a.modalDialog(a.bookInfoOpen, 460, func() {
-		a.bookInfoDialog()
+	a.modalDialog(a.bookInfo.open, 460, func() {
+		a.bookInfo.dialog()
 	})
-	a.dialogBody(a.charLibraryOpen, func() {
+	a.dialogBody(a.world.charLibraryOpen, func() {
 		if s := a.session; s != nil {
-			a.charLibraryDialog(s)
+			a.world.charLibraryDialog(s)
 		}
 	})
-	a.dialogBody(a.worldGroupOpen, func() {
+	a.dialogBody(a.world.worldGroupOpen, func() {
 		if s := a.session; s != nil {
-			a.worldGroupDialog(s)
+			a.world.worldGroupDialog(s)
 		}
 	})
 }
@@ -590,18 +573,19 @@ func (a *App) Close() {
 	}
 	a.stopReaderCacheTimer()
 	a.unbindWindowMemoryHooks()
-	if a.updateCheckTimer != nil {
-		a.updateCheckTimer.Stop()
-		a.updateCheckTimer = nil
+	if a.updater != nil {
+		a.updater.stopTimer()
 	}
 	if a.session != nil {
 		a.session.Stop(a)
-		a.session.StopTranslation(a)
-		a.session.stopReaderBackgroundWork()
+		a.session.translator.StopTranslation(a)
+		a.session.reader.stopReaderBackgroundWork()
 		a.session.stopSaveTimer()
 	}
 	a.cancelProjectWork()
-	a.corpusTask.stop()
+	if a.corpus != nil {
+		a.corpus.stopExtraction()
+	}
 	if a.apiKeyTimer != nil {
 		active := a.apiKeyTimer.Stop()
 		a.apiKeyTimer = nil
@@ -615,16 +599,13 @@ func (a *App) Close() {
 		a.lifeCancel()
 		a.lifeCancel = nil
 	}
-	if a.update.cancel != nil {
-		a.update.cancel()
-		a.update.cancel = nil
+	if a.updater != nil {
+		a.updater.stop()
 	}
 	if a.diagnostics != nil {
 		a.diagnostics.Close()
 	}
-	a.coreClosing.Store(true)
-	a.pcSyncSeq.Add(1)
-	a.stopPCCore(5 * time.Second)
+	a.pcCoreCtrl.stop(5 * time.Second)
 }
 
 // DefaultSkills returns the built-in skills a new settings file starts with.

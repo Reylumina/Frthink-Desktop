@@ -103,23 +103,21 @@ func TestCloseProjectAndResetTransientClearAsyncFlagsAndModals(t *testing.T) {
 	a.NewProject("项目A")
 
 	var rulesCancelled, ingestCancelled atomic.Bool
-	a.rulesTask.running.Store(true)
-	a.rulesTask.cancel = func() { rulesCancelled.Store(true) }
-	a.ingestTask.running.Store(true)
-	a.ingestTask.cancel = func() { ingestCancelled.Store(true) }
-	a.confirmOpen.Set(true)
-	a.confirmAccept = func() {}
+	a.rules.task.Begin(func() { rulesCancelled.Store(true) })
+	a.world.ingestTask.Begin(func() { ingestCancelled.Store(true) })
+	a.confirm.open.Set(true)
+	a.confirm.accept = func() {}
 
 	a.CloseProject()
 
-	if a.rulesTask.active() || a.ingestTask.active() {
-		t.Fatalf("async flags still true after CloseProject: rules=%v ingest=%v", a.rulesTask.active(), a.ingestTask.active())
+	if a.rules.task.Active() || a.world.ingestTask.Active() {
+		t.Fatalf("async flags still true after CloseProject: rules=%v ingest=%v", a.rules.task.Active(), a.world.ingestTask.Active())
 	}
 	if !rulesCancelled.Load() || !ingestCancelled.Load() {
 		t.Fatalf("cancel funcs not called: rules=%v ingest=%v", rulesCancelled.Load(), ingestCancelled.Load())
 	}
-	if a.confirmOpen.Peek() || a.confirmAccept != nil {
-		t.Fatalf("stale confirm dialog not cleared: open=%v accept=%v", a.confirmOpen.Peek(), a.confirmAccept != nil)
+	if a.confirm.open.Peek() || a.confirm.accept != nil {
+		t.Fatalf("stale confirm dialog not cleared: open=%v accept=%v", a.confirm.open.Peek(), a.confirm.accept != nil)
 	}
 }
 
@@ -193,13 +191,13 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 		LocalText:   "原有正文内容",
 		Remote:      &models.BodyConflictBranch{Version: 2, Text: "远端片段"},
 	}
-	a.confirmBodyConflict(projectID, recovery)
-	if !a.confirmOpen.Peek() || a.confirmAccept == nil {
+	a.pcCoreCtrl.confirmBodyConflict(projectID, recovery)
+	if !a.confirm.open.Peek() || a.confirm.accept == nil {
 		t.Fatal("expected confirmation dialog to open")
 	}
-	accept := a.confirmAccept
-	a.confirmOpen.Set(false)
-	a.confirmAccept = nil
+	accept := a.confirm.accept
+	a.confirm.open.Set(false)
+	a.confirm.accept = nil
 	accept()
 
 	if !strings.Contains(a.lastError, "写入远端冲突片段失败") {
@@ -215,14 +213,14 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 
 	// Also verify confirmBodyConflict does not clobber an already-open confirm dialog.
 	existingCalled := false
-	a.confirmOpen.Set(true)
-	a.confirmSpecSignal().Set(confirmSpec{title: "已有弹窗"})
-	a.confirmAccept = func() { existingCalled = true }
-	a.confirmBodyConflict(projectID, recovery)
-	if got := a.confirmSpecSignal().Peek().title; got != "已有弹窗" {
+	a.confirm.open.Set(true)
+	a.confirm.specSignal().Set(confirmSpec{title: "已有弹窗"})
+	a.confirm.accept = func() { existingCalled = true }
+	a.pcCoreCtrl.confirmBodyConflict(projectID, recovery)
+	if got := a.confirm.specSignal().Peek().title; got != "已有弹窗" {
 		t.Fatalf("existing confirm dialog was clobbered: %q", got)
 	}
-	a.confirmAccept()
+	a.confirm.accept()
 	if !existingCalled {
 		t.Fatal("existing confirmAccept was replaced")
 	}
@@ -237,8 +235,8 @@ func TestWindowShortcutsIgnoredWhenModalOpen(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 
-	a.confirmOpen.Set(true)
-	a.confirmSpecSignal().Set(confirmSpec{title: "确认"})
+	a.confirm.open.Set(true)
+	a.confirm.specSignal().Set(confirmSpec{title: "确认"})
 	tt.Frame()
 
 	tt.Key(ui.Cmd, ui.Key2)

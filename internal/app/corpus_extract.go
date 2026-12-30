@@ -5,159 +5,150 @@ import (
 	"fmt"
 	"time"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
-	"frthink/internal/core/prompts"
+	"frthink/internal/core/taskrun"
+	"frthink/internal/core/workflow"
 )
 
-// startCorpusExtract extracts reusable sentences from pasted text into the selected
+// startExtract extracts reusable sentences from pasted text into the selected
 // corpus library using prompts.CorpusMessages (P56/P58).
-func (a *App) startCorpusExtract(libraryID, rawDraft string) {
-	if a.corpusTask.active() {
-		a.Toast("语料提取正在进行中…")
+func (c *corpusController) startExtract(libraryID, rawDraft string) {
+	if c.task.Active() {
+		c.app.Toast("语料提取正在进行中…")
 		return
 	}
 	fragments := models.SplitCorpusFragments(rawDraft, models.CorpusFragmentMaxRunes)
 	if len(fragments) == 0 {
-		a.Toast("先粘贴要提取的文本片段")
+		c.app.Toast("先粘贴要提取的文本片段")
 		return
 	}
-	a.runCorpusExtraction(libraryID, fragments, nil, "manual-extract")
+	c.runExtraction(libraryID, fragments, nil, "manual-extract")
 }
 
-// startCorpusSessionExtract mirrors Android's task:corpus flow: it scans unprocessed
+// startSessionExtract mirrors Android's task:corpus flow: it scans unprocessed
 // assistant bubbles in the active book, extracts reusable lines, and records
 // processedKeys so the same bubble is not re-sent.
-func (a *App) startCorpusSessionExtract(libraryID string) {
-	if a.corpusTask.active() {
-		a.Toast("语料提取正在进行中…")
+func (c *corpusController) startSessionExtract(libraryID string) {
+	if c.task.Active() {
+		c.app.Toast("语料提取正在进行中…")
 		return
 	}
-	s := a.session
+	s := c.app.session
 	if s == nil {
-		a.Toast("先打开一本书项目")
+		c.app.Toast("先打开一本书项目")
 		return
 	}
-	library, ok := a.findCorpusLibrary(libraryID)
+	library, ok := c.findLibrary(libraryID)
 	if !ok {
 		return
 	}
 	fragments, keys := models.CollectSessionCorpusFragments(s.Payload.Messages, library.ProcessedKeys)
 	if len(fragments) == 0 {
-		a.Toast("当前书没有未提取的 AI 对话片段")
+		c.app.Toast("当前书没有未提取的 AI 对话片段")
 		return
 	}
-	a.runCorpusExtraction(libraryID, fragments, keys, s.Project.ID)
+	c.runExtraction(libraryID, fragments, keys, s.Project.ID)
 }
 
-func (a *App) runCorpusExtraction(libraryID string, fragments, processedKeys []string, sourceLabel string) {
-	provider, key, ok := a.readyProvider(a.settings.ActiveProvider())
+func (c *corpusController) runExtraction(libraryID string, fragments, processedKeys []string, sourceLabel string) {
+	provider, key, ok := c.app.readyProvider(c.app.settings.ActiveProvider())
 	if !ok {
 		return
 	}
-	library, ok := a.findCorpusLibrary(libraryID)
+	library, ok := c.findLibrary(libraryID)
 	if !ok {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(a.lifecycleContext(), 120*time.Second)
-	run := a.corpusTask.begin(cancel)
-	a.invalidateCorpus()
-
-	client := a.newProviderClient(provider, key)
-	request := llm.NewRequest(provider.ResolvedModel(), prompts.CorpusMessages(
-		library.Rules,
-		fragments,
-		models.CorpusLibraryCategories(library),
-	))
-	request.Stream = false
-	request.Temperature = 0.2
-	request.MaxTokens = max(provider.MaxTokens, minCompletionTokens)
+	ctx, run, cancel := c.task.StartTimeout(c.app.lifecycleContext(), 120*time.Second)
+	c.app.tasks.Start(taskrun.KindCorpusExtract, run, "语料提取")
+	c.invalidate()
 
 	go func() {
 		defer cancel()
 		started := time.Now()
-		raw, err := client.Complete(ctx, request)
+		client := c.app.newProviderClient(provider, key)
+		res := workflow.RunCorpusExtract(ctx, client, *provider, library, fragments, sourceLabel)
 
-		a.Update(func() {
-			current := a.corpusTask.current(run)
+		c.app.Update(func() {
+			current := c.task.Current(run)
 			if current {
-				a.corpusTask.finish(run)
+				c.task.Finish(run)
 			}
-			if !current || (err != nil && ctx.Err() == context.Canceled) {
-				a.invalidateCorpus()
+			if !current || (res.Err != nil && ctx.Err() == context.Canceled) {
+				if current {
+					c.app.tasks.Cancel(taskrun.KindCorpusExtract, run)
+				}
+				c.invalidate()
 				return
 			}
-			if err != nil {
-				a.recordDiagnostic(models.DiagnosticEvent{
+			if res.Err != nil {
+				c.app.tasks.Fail(taskrun.KindCorpusExtract, run, res.Err.Error())
+				c.app.recordDiagnostic(models.DiagnosticEvent{
 					Operation: "corpus_extract",
-					Stage:     "complete",
+					Stage:     res.Stage,
 					Result:    "error",
-					Failure:   err.Error(),
+					Failure:   res.Err.Error(),
 					ElapsedMs: time.Since(started).Milliseconds(),
 				})
-				a.Error("语料提取失败：" + err.Error())
-				a.invalidateCorpus()
+				if res.Stage == "parse" {
+					c.app.Error("解析语料结果失败：" + res.Err.Error())
+				} else {
+					c.app.Error("语料提取失败：" + res.Err.Error())
+				}
+				c.invalidate()
 				return
 			}
-			target := a.findCorpusLibraryPtr(libraryID)
+			target := c.findLibraryPtr(libraryID)
 			if target == nil {
-				a.invalidateCorpus()
+				c.app.tasks.Fail(taskrun.KindCorpusExtract, run, "目标语料库不存在")
+				c.invalidate()
 				return
 			}
-			extracted, parseErr := models.ParseCorpusExtractionResponse(raw, *target, sourceLabel)
-			if parseErr != nil {
-				a.recordDiagnostic(models.DiagnosticEvent{
-					Operation: "corpus_extract",
-					Stage:     "parse",
-					Result:    "error",
-					Failure:   parseErr.Error(),
-					ElapsedMs: time.Since(started).Milliseconds(),
-				})
-				a.Error("解析语料结果失败：" + parseErr.Error())
-				a.invalidateCorpus()
-				return
-			}
-			a.recordDiagnostic(models.DiagnosticEvent{
+			c.app.recordDiagnostic(models.DiagnosticEvent{
 				Operation: "corpus_extract",
 				Stage:     "complete",
 				Result:    "ok",
-				Completed: len(extracted),
+				Completed: len(res.Entries),
 				ElapsedMs: time.Since(started).Milliseconds(),
 			})
-			if len(extracted) > 0 {
-				target.Entries = append(target.Entries, extracted...)
+			if len(res.Entries) > 0 {
+				target.Entries = append(target.Entries, res.Entries...)
 			}
 			if len(processedKeys) > 0 {
 				target.ProcessedKeys = appendUnique(target.ProcessedKeys, processedKeys...)
 			}
-			if len(extracted) > 0 || len(processedKeys) > 0 {
-				a.saveCorpusSettings()
+			if len(res.Entries) > 0 || len(processedKeys) > 0 {
+				c.saveSettings()
 			}
-			if len(extracted) == 0 {
-				a.Toast("未发现符合规则的新语料")
+			if len(res.Entries) == 0 {
+				c.app.tasks.Complete(taskrun.KindCorpusExtract, run, "未发现符合规则的新语料")
+				c.app.Toast("未发现符合规则的新语料")
 			} else {
-				a.corpusExtractDraft = ""
-				a.Toast(fmt.Sprintf("已提取 %d 条语料", len(extracted)))
+				c.extractDraft = ""
+				msg := fmt.Sprintf("已提取 %d 条语料", len(res.Entries))
+				c.app.tasks.Complete(taskrun.KindCorpusExtract, run, msg)
+				c.app.Toast(msg)
 			}
-			a.invalidateCorpus()
+			c.invalidate()
 		})
 	}()
 }
 
-// stopCorpusExtraction cancels an in-flight extraction without reporting its
+// stopExtraction cancels an in-flight extraction without reporting its
 // cancelled request as a failure.
-func (a *App) stopCorpusExtraction() {
-	if !a.corpusTask.active() {
+func (c *corpusController) stopExtraction() {
+	if !c.task.Active() {
 		return
 	}
-	a.corpusTask.stop()
-	a.Toast("已停止语料提取")
-	a.invalidateCorpus()
+	c.task.Stop()
+	c.app.tasks.Cancel(taskrun.KindCorpusExtract, 0)
+	c.app.Toast("已停止语料提取")
+	c.invalidate()
 }
 
-func (a *App) findCorpusLibrary(id string) (models.CorpusLibrary, bool) {
-	for _, library := range a.settings.CorpusLibraries {
+func (c *corpusController) findLibrary(id string) (models.CorpusLibrary, bool) {
+	for _, library := range c.app.settings.CorpusLibraries {
 		if library.ID == id {
 			return library, true
 		}
@@ -165,10 +156,11 @@ func (a *App) findCorpusLibrary(id string) (models.CorpusLibrary, bool) {
 	return models.CorpusLibrary{}, false
 }
 
-func (a *App) findCorpusLibraryPtr(id string) *models.CorpusLibrary {
-	for i := range a.settings.CorpusLibraries {
-		if a.settings.CorpusLibraries[i].ID == id {
-			return &a.settings.CorpusLibraries[i]
+func (c *corpusController) findLibraryPtr(id string) *models.CorpusLibrary {
+	libs := c.app.settings.CorpusLibraries
+	for i := range libs {
+		if libs[i].ID == id {
+			return &libs[i]
 		}
 	}
 	return nil

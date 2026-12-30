@@ -24,6 +24,7 @@ type Props struct {
 	TrashCount   int
 	Projects     []models.Project
 	ProjectsRev  uint64
+	CoverRev     *ui.Signal[uint64]
 	Search       *ui.Signal[string]
 	Scroll       *ui.ScrollState
 	Filtered     func() []models.Project
@@ -177,6 +178,7 @@ type gridWindow struct {
 	lastRow  int
 	perRow   int
 	revision uint64
+	coverRev uint64
 }
 
 // grid lays the books out in rows of whole cards. A grid with a fixed
@@ -203,7 +205,11 @@ func grid(p Props, projects []models.Project) {
 			if firstRow > lastRow {
 				firstRow = lastRow
 			}
-			return gridWindow{firstRow: firstRow, lastRow: lastRow, perRow: perRow, revision: revision}
+			var coverRev uint64
+			if p.CoverRev != nil {
+				coverRev = p.CoverRev.Get()
+			}
+			return gridWindow{firstRow: firstRow, lastRow: lastRow, perRow: perRow, revision: revision, coverRev: coverRev}
 		}, func(window gridWindow) {
 			rowCount := (len(projects) + window.perRow - 1) / window.perRow
 			ui.Column().Style(style.Width(style.Fill)).Children(func() {

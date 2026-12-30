@@ -14,12 +14,12 @@ import (
 	"frthink/internal/core/store"
 )
 
-func (s *Session) resetReaderPageCache() {
-	s.readerPages.reset()
+func (r *sessionReader) resetReaderPageCache() {
+	r.readerPages.reset()
 }
 
-func (s *Session) readerPageCache() *bodyPageCache {
-	return s.readerPages.configure(s.readerStore, s.Project.ID, pageCacheEntries)
+func (r *sessionReader) readerPageCache() *bodyPageCache {
+	return r.readerPages.configure(r.readerStore, r.session.Project.ID, pageCacheEntries)
 }
 
 func readerParagraphTextAt(paragraphs []models.Paragraph, utf16 int) (string, bool) {
@@ -32,27 +32,27 @@ func readerParagraphTextAt(paragraphs []models.Paragraph, utf16 int) (string, bo
 	return "", false
 }
 
-func (s *Session) readerParagraphCount() int {
-	n := len(s.readerPrefixRefs)
+func (r *sessionReader) readerParagraphCount() int {
+	n := len(r.readerPrefixRefs)
 	if n == 0 {
-		return len(s.ReaderParagraphs)
+		return len(r.ReaderParagraphs)
 	}
-	count := n + len(s.ReaderParagraphs)
-	if s.readerBoundaryMerged && len(s.ReaderParagraphs) > 0 {
+	count := n + len(r.ReaderParagraphs)
+	if r.readerBoundaryMerged && len(r.ReaderParagraphs) > 0 {
 		count--
 	}
 	return count
 }
 
-func (s *Session) readerParagraphUTF16(index int) int {
+func (r *sessionReader) readerParagraphUTF16(index int) int {
 	if index < 0 {
 		return 0
 	}
-	if n := len(s.readerPrefixRefs); index < n {
-		return s.readerPrefixRefs[index].utf16
+	if n := len(r.readerPrefixRefs); index < n {
+		return r.readerPrefixRefs[index].utf16
 	}
-	if winIndex, ok := s.resolveReaderWindowIndex(index); ok {
-		return s.ReaderParagraphs[winIndex].UTF16
+	if winIndex, ok := r.resolveReaderWindowIndex(index); ok {
+		return r.ReaderParagraphs[winIndex].UTF16
 	}
 	return 0
 }
@@ -60,194 +60,195 @@ func (s *Session) readerParagraphUTF16(index int) int {
 // resolveReaderWindowIndex maps a logical paragraph index onto the editor
 // window, skipping the prefix. A merged boundary paragraph consumes the
 // window's first paragraph, so window indices shift by one.
-func (s *Session) resolveReaderWindowIndex(index int) (int, bool) {
-	prefixCount := len(s.readerPrefixRefs)
+func (r *sessionReader) resolveReaderWindowIndex(index int) (int, bool) {
+	prefixCount := len(r.readerPrefixRefs)
 	if prefixCount == 0 {
-		return index, index >= 0 && index < len(s.ReaderParagraphs)
+		return index, index >= 0 && index < len(r.ReaderParagraphs)
 	}
 	if index < prefixCount {
 		return 0, false
 	}
 	winIndex := index - prefixCount
-	if s.readerBoundaryMerged {
+	if r.readerBoundaryMerged {
 		winIndex++
 	}
-	return winIndex, winIndex >= 0 && winIndex < len(s.ReaderParagraphs)
+	return winIndex, winIndex >= 0 && winIndex < len(r.ReaderParagraphs)
 }
 
-func (s *Session) readerParagraphAt(index int) (models.Paragraph, bool) {
+func (r *sessionReader) readerParagraphAt(index int) (models.Paragraph, bool) {
 	if index < 0 {
 		return models.Paragraph{}, false
 	}
-	if n := len(s.readerPrefixRefs); index < n {
-		ref := s.readerPrefixRefs[index]
-		if index == n-1 && s.readerBoundaryMerged && len(s.ReaderParagraphs) > 0 {
-			return s.mergedBoundaryParagraph(ref)
+	if n := len(r.readerPrefixRefs); index < n {
+		ref := r.readerPrefixRefs[index]
+		if index == n-1 && r.readerBoundaryMerged && len(r.ReaderParagraphs) > 0 {
+			return r.mergedBoundaryParagraph(ref)
 		}
-		text, ok := s.readerParagraphTextForRef(ref)
+		text, ok := r.readerParagraphTextForRef(ref)
 		if !ok {
 			return models.Paragraph{}, false
 		}
 		return models.Paragraph{Text: text, UTF16: ref.utf16}, true
 	}
-	if winIndex, ok := s.resolveReaderWindowIndex(index); ok {
-		return s.ReaderParagraphs[winIndex], true
+	if winIndex, ok := r.resolveReaderWindowIndex(index); ok {
+		return r.ReaderParagraphs[winIndex], true
 	}
 	return models.Paragraph{}, false
 }
 
-func (s *Session) mergedBoundaryParagraph(ref readerParagraphRef) (models.Paragraph, bool) {
-	if s.readerMergedValid {
-		return models.Paragraph{Text: s.readerMergedText, UTF16: ref.utf16}, true
+func (r *sessionReader) mergedBoundaryParagraph(ref readerParagraphRef) (models.Paragraph, bool) {
+	if r.readerMergedValid {
+		return models.Paragraph{Text: r.readerMergedText, UTF16: ref.utf16}, true
 	}
-	text, ok := s.readerParagraphTextForRef(ref)
+	text, ok := r.readerParagraphTextForRef(ref)
 	if !ok {
 		return models.Paragraph{}, false
 	}
-	merged := text + s.ReaderParagraphs[0].Text
-	s.readerMergedText = merged
-	s.readerMergedValid = true
+	merged := text + r.ReaderParagraphs[0].Text
+	r.readerMergedText = merged
+	r.readerMergedValid = true
 	return models.Paragraph{Text: merged, UTF16: ref.utf16}, true
 }
 
 // releaseReaderCache drops parsed paragraph slices when the user leaves the
 // reader so long paged manuscripts do not stay duplicated in memory.
-func (s *Session) releaseReaderCache() {
-	if s == nil || (!s.ReaderPrepared && s.ReaderParagraphs == nil && s.readerPrefixRefs == nil && s.readerPages.entries == nil) {
+func (r *sessionReader) releaseReaderCache() {
+	if r == nil || (!r.ReaderPrepared && r.ReaderParagraphs == nil && r.readerPrefixRefs == nil && r.readerPages.entries == nil) {
 		return
 	}
-	s.stopReaderBackgroundWork()
-	s.ReaderParagraphs = nil
-	s.discardReaderPrefix()
-	s.readerWindowShifted = false
-	s.readerWindowStartsNL = false
-	s.translatedCache = nil
-	s.translatedCacheValid = false
-	s.ReaderMatches = nil
-	s.ReaderPrepared = false
+	r.stopReaderBackgroundWork()
+	r.ReaderParagraphs = nil
+	r.discardReaderPrefix()
+	r.readerWindowShifted = false
+	r.readerWindowStartsNL = false
+	r.translatedCache = nil
+	r.translatedCacheValid = false
+	r.ReaderMatches = nil
+	r.ReaderPrepared = false
 }
 
 // stopReaderBackgroundWork cancels the debounced search and invalidates any
 // in-flight prefix index so a closed or switched book cannot touch UI state.
-func (s *Session) stopReaderBackgroundWork() {
-	if s == nil {
+func (r *sessionReader) stopReaderBackgroundWork() {
+	if r == nil {
 		return
 	}
-	s.cancelReaderSearch()
-	s.readerPrefixRun++
-	s.readerPrefixLoading = false
-	s.readerPrefixLoadingFor = 0
-	s.readerBoundaryText = nil
+	r.cancelReaderSearch()
+	r.readerPrefixRun++
+	r.readerPrefixLoading = false
+	r.readerPrefixLoadingFor = 0
+	r.readerBoundaryText = nil
 }
 
 // SyncReader keeps the reader index and the saved scroll offset in step with
 // the editor. Paragraph splitting only runs when the editor version changes.
-func (s *Session) SyncReader(a *App) {
+func (r *sessionReader) SyncReader(a *App) {
+	s := r.session
 	if a != nil && a.store != nil {
-		s.readerStore = a.store
+		r.readerStore = a.store
 	}
 	version := s.Body.Version()
-	if !s.ReaderPrepared || version != s.ReaderVersion {
+	if !r.ReaderPrepared || version != r.ReaderVersion {
 		winText := s.Body.String()
 		winParagraphs := models.SplitParagraphs(winText)
-		s.readerWindowStartsNL = strings.HasPrefix(winText, "\n")
-		s.readerWindowShifted = false
-		s.readerMergedText = ""
-		s.readerMergedValid = false
-		s.syncReaderPrefix(a)
-		s.ReaderParagraphs = winParagraphs
-		if s.readerPrefixReady {
-			s.shiftReaderWindowParagraphs()
+		r.readerWindowStartsNL = strings.HasPrefix(winText, "\n")
+		r.readerWindowShifted = false
+		r.readerMergedText = ""
+		r.readerMergedValid = false
+		r.syncReaderPrefix(a)
+		r.ReaderParagraphs = winParagraphs
+		if r.readerPrefixReady {
+			r.shiftReaderWindowParagraphs()
 		}
-		s.applyReaderBoundary()
-		s.ReaderVersion = version
-		if !s.ReaderPrepared {
-			s.ReaderPrepared = true
-			s.scrollReaderToReaderOffset(s.Payload.ReaderOffset)
+		r.applyReaderBoundary()
+		r.ReaderVersion = version
+		if !r.ReaderPrepared {
+			r.ReaderPrepared = true
+			r.scrollReaderToReaderOffset(s.Payload.ReaderOffset)
 		}
-		if s.readerPrefixLoading {
-			s.ReaderMatches = s.ReaderMatches[:0]
-			s.ReaderMatch = 0
+		if r.readerPrefixLoading {
+			r.ReaderMatches = r.ReaderMatches[:0]
+			r.ReaderMatch = 0
 		} else {
-			s.requestReaderSearch(a, 0)
+			r.requestReaderSearch(a, 0)
 		}
 	}
-	if s.readerJumpPending {
-		s.readerJumpPending = false
-	} else if !s.readerPrefixLoading && s.ReaderList != nil {
-		if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
-			s.Payload.ReaderOffset = s.readerParagraphUTF16(first)
+	if r.readerJumpPending {
+		r.readerJumpPending = false
+	} else if !r.readerPrefixLoading && r.ReaderList != nil {
+		if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.readerParagraphCount() {
+			s.Payload.ReaderOffset = r.readerParagraphUTF16(first)
 		}
 	}
 }
 
-func (s *Session) cancelReaderSearch() {
-	if s.readerSearchTimer != nil {
-		s.readerSearchTimer.Stop()
-		s.readerSearchTimer = nil
+func (r *sessionReader) cancelReaderSearch() {
+	if r.readerSearchTimer != nil {
+		r.readerSearchTimer.Stop()
+		r.readerSearchTimer = nil
 	}
-	if s.readerSearchCancel != nil {
-		s.readerSearchCancel()
-		s.readerSearchCancel = nil
+	if r.readerSearchCancel != nil {
+		r.readerSearchCancel()
+		r.readerSearchCancel = nil
 	}
-	s.readerSearchRun++
+	r.readerSearchRun++
 }
 
 // SearchReader refreshes the current query. With a window attached the scan is
 // debounced and runs off the UI thread; a headless session stays synchronous.
-func (s *Session) SearchReader(a *App) {
-	s.requestReaderSearch(a, readerSearchDebounce)
+func (r *sessionReader) SearchReader(a *App) {
+	r.requestReaderSearch(a, readerSearchDebounce)
 }
 
-func (s *Session) requestReaderSearch(a *App, delay time.Duration) {
+func (r *sessionReader) requestReaderSearch(a *App, delay time.Duration) {
 	if a == nil || a.window == nil {
-		s.refreshReaderMatches()
+		r.refreshReaderMatches()
 		return
 	}
-	s.cancelReaderSearch()
-	run := s.readerSearchRun
-	query := strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek()))
+	r.cancelReaderSearch()
+	run := r.readerSearchRun
+	query := strings.ToLower(strings.TrimSpace(r.readerQuerySignal().Peek()))
 	if query == "" {
-		if len(s.ReaderMatches) > 0 || s.ReaderMatch != 0 {
-			s.ReaderMatches = nil
-			s.ReaderMatch = 0
+		if len(r.ReaderMatches) > 0 || r.ReaderMatch != 0 {
+			r.ReaderMatches = nil
+			r.ReaderMatch = 0
 		}
 		return
 	}
-	if s.readerPrefixLoading {
-		s.ReaderMatches = s.ReaderMatches[:0]
-		s.ReaderMatch = 0
+	if r.readerPrefixLoading {
+		r.ReaderMatches = r.ReaderMatches[:0]
+		r.ReaderMatch = 0
 		return
 	}
 	if delay <= 0 {
-		s.startReaderSearch(a, run, query)
+		r.startReaderSearch(a, run, query)
 		return
 	}
-	s.readerSearchTimer = time.AfterFunc(delay, func() {
+	r.readerSearchTimer = time.AfterFunc(delay, func() {
 		a.Update(func() {
-			if run != s.readerSearchRun || a.session != s {
+			if run != r.readerSearchRun || a.session != r.session {
 				return
 			}
-			s.readerSearchTimer = nil
-			s.startReaderSearch(a, run, query)
+			r.readerSearchTimer = nil
+			r.startReaderSearch(a, run, query)
 		})
 	})
 }
 
-func (s *Session) startReaderSearch(a *App, run int, query string) {
-	if s.readerStore == nil {
-		s.refreshReaderMatches()
+func (r *sessionReader) startReaderSearch(a *App, run int, query string) {
+	if r.readerStore == nil {
+		r.refreshReaderMatches()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s.readerSearchCancel = cancel
-	projectID := s.Project.ID
-	st := s.readerStore
-	refs := slices.Clone(s.readerPrefixRefs)
-	prefixPages := slices.Clone(s.readerPrefixPages)
-	winParagraphs := slices.Clone(s.ReaderParagraphs)
-	boundaryMerged := s.readerBoundaryMerged
-	version := s.ReaderVersion
+	r.readerSearchCancel = cancel
+	projectID := r.session.Project.ID
+	st := r.readerStore
+	refs := slices.Clone(r.readerPrefixRefs)
+	prefixPages := slices.Clone(r.readerPrefixPages)
+	winParagraphs := slices.Clone(r.ReaderParagraphs)
+	boundaryMerged := r.readerBoundaryMerged
+	version := r.ReaderVersion
 	go func() {
 		matches := searchReaderParagraphs(readerSearch{
 			ctx:            ctx,
@@ -260,36 +261,36 @@ func (s *Session) startReaderSearch(a *App, run int, query string) {
 			query:          query,
 		})
 		a.runOnUI(func() {
-			s.finishReaderSearch(ctx, a, run, version, query, matches)
+			r.finishReaderSearch(ctx, a, run, version, query, matches)
 		})
 	}()
 }
 
-func (s *Session) finishReaderSearch(ctx context.Context, a *App, run int, version uint64, query string, matches []int) {
-	if run != s.readerSearchRun || a.session != s || s.ReaderVersion != version {
+func (r *sessionReader) finishReaderSearch(ctx context.Context, a *App, run int, version uint64, query string, matches []int) {
+	if run != r.readerSearchRun || a.session != r.session || r.ReaderVersion != version {
 		return
 	}
-	if ctx.Err() != nil || strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek())) != query {
+	if ctx.Err() != nil || strings.ToLower(strings.TrimSpace(r.readerQuerySignal().Peek())) != query {
 		return
 	}
-	s.readerSearchCancel = nil
+	r.readerSearchCancel = nil
 	if len(matches) == 0 {
-		s.ReaderMatches = nil
-		s.ReaderMatch = 0
+		r.ReaderMatches = nil
+		r.ReaderMatch = 0
 	} else {
-		s.ReaderMatches = append(s.ReaderMatches[:0], matches...)
-		if s.ReaderMatch >= len(s.ReaderMatches) {
-			s.ReaderMatch = 0
+		r.ReaderMatches = append(r.ReaderMatches[:0], matches...)
+		if r.ReaderMatch >= len(r.ReaderMatches) {
+			r.ReaderMatch = 0
 		}
 	}
-	if len(s.ReaderMatches) > 0 {
-		s.readerJumpRow = s.ReaderMatches[0] + 1
-	} else if top := s.readerIndexForOffset(s.readerTopOffset()); top >= 0 {
-		s.readerJumpRow = top + 1
+	if len(r.ReaderMatches) > 0 {
+		r.readerJumpRow = r.ReaderMatches[0] + 1
+	} else if top := r.readerIndexForOffset(r.readerTopOffset()); top >= 0 {
+		r.readerJumpRow = top + 1
 	}
-	s.bumpReaderBody()
-	if len(s.ReaderMatches) > 0 {
-		s.scrollReaderTo(s.ReaderMatches[0], style.Center)
+	r.bumpReaderBody()
+	if len(r.ReaderMatches) > 0 {
+		r.scrollReaderTo(r.ReaderMatches[0], style.Center)
 	}
 }
 
@@ -355,131 +356,132 @@ func searchReaderParagraphs(search readerSearch) []int {
 	return matches
 }
 
-func (s *Session) refreshReaderMatches() {
-	s.ReaderMatches = s.ReaderMatches[:0]
-	query := strings.ToLower(strings.TrimSpace(s.readerQuerySignal().Peek()))
+func (r *sessionReader) refreshReaderMatches() {
+	r.ReaderMatches = r.ReaderMatches[:0]
+	query := strings.ToLower(strings.TrimSpace(r.readerQuerySignal().Peek()))
 	if query == "" {
-		s.ReaderMatch = 0
+		r.ReaderMatch = 0
 		return
 	}
-	count := s.readerParagraphCount()
+	count := r.readerParagraphCount()
 	for i := range count {
-		paragraph, ok := s.readerParagraphAt(i)
+		paragraph, ok := r.readerParagraphAt(i)
 		if ok && strings.Contains(strings.ToLower(paragraph.Text), query) {
-			s.ReaderMatches = append(s.ReaderMatches, i)
-			if len(s.ReaderMatches) >= 200 {
+			r.ReaderMatches = append(r.ReaderMatches, i)
+			if len(r.ReaderMatches) >= 200 {
 				break
 			}
 		}
 	}
-	if s.ReaderMatch >= len(s.ReaderMatches) {
-		s.ReaderMatch = 0
+	if r.ReaderMatch >= len(r.ReaderMatches) {
+		r.ReaderMatch = 0
 	}
 }
 
 // SetReaderQuery filters the reader to the paragraphs containing query and
 // jumps to the first match.
-func (s *Session) SetReaderQuery(query string) {
-	sig := s.readerQuerySignal()
+func (r *sessionReader) SetReaderQuery(query string) {
+	sig := r.readerQuerySignal()
 	if query == sig.Peek() {
 		return
 	}
 	sig.Set(query)
-	s.refreshReaderMatches()
-	if len(s.ReaderMatches) > 0 {
-		s.scrollReaderTo(s.ReaderMatches[0], style.Center)
+	r.refreshReaderMatches()
+	if len(r.ReaderMatches) > 0 {
+		r.scrollReaderTo(r.ReaderMatches[0], style.Center)
 	}
 }
 
-func (s *Session) readerIndexForOffset(offset int) int {
-	count := s.readerParagraphCount()
+func (r *sessionReader) readerIndexForOffset(offset int) int {
+	count := r.readerParagraphCount()
 	if count == 0 {
 		return -1
 	}
 	index := max(sort.Search(count, func(i int) bool {
-		return s.readerParagraphUTF16(i) > offset
+		return r.readerParagraphUTF16(i) > offset
 	})-1, 0)
 	return index
 }
 
-func (s *Session) readerTopOffset() int {
-	if s.ReaderList != nil {
-		if first, _ := s.ReaderList.Visible(); first >= 0 && first < s.readerParagraphCount() {
-			return s.readerParagraphUTF16(first)
+func (r *sessionReader) readerTopOffset() int {
+	if r.ReaderList != nil {
+		if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.readerParagraphCount() {
+			return r.readerParagraphUTF16(first)
 		}
 	}
-	return s.Payload.ReaderOffset
+	return r.session.Payload.ReaderOffset
 }
 
-func (s *Session) scrollReaderTo(index int, align style.Alignment) {
-	if s.ReaderList != nil {
-		s.ReaderList.ScrollTo(index, align)
+func (r *sessionReader) scrollReaderTo(index int, align style.Alignment) {
+	if r.ReaderList != nil {
+		r.ReaderList.ScrollTo(index, align)
 	}
 }
 
-func (s *Session) scrollReaderToReaderOffset(offset int) {
-	index := s.readerIndexForOffset(offset)
+func (r *sessionReader) scrollReaderToReaderOffset(offset int) {
+	index := r.readerIndexForOffset(offset)
 	if index < 0 {
 		return
 	}
-	s.scrollReaderTo(index, style.Start)
-	s.readerJumpRow = index + 1
-	s.readerJumpPending = true
+	r.scrollReaderTo(index, style.Start)
+	r.readerJumpRow = index + 1
+	r.readerJumpPending = true
 }
 
 // JumpReaderToOffset scrolls the reader so the paragraph at offset sits at the
 // top.
-func (s *Session) JumpReaderToOffset(offset int) {
-	if index := s.readerIndexForOffset(offset); index >= 0 {
-		s.Payload.ReaderOffset = offset
-		s.readerJumpRow = index + 1
-		s.scrollReaderTo(index, style.Start)
-		s.readerJumpPending = true
+func (r *sessionReader) JumpReaderToOffset(offset int) {
+	if index := r.readerIndexForOffset(offset); index >= 0 {
+		r.session.Payload.ReaderOffset = offset
+		r.readerJumpRow = index + 1
+		r.scrollReaderTo(index, style.Start)
+		r.readerJumpPending = true
 	}
 }
 
 // JumpReaderChapter jumps to the first paragraph of chapter.
-func (s *Session) JumpReaderChapter(chapter models.Chapter) {
-	s.JumpReaderToOffset(chapter.Location)
+func (r *sessionReader) JumpReaderChapter(chapter models.Chapter) {
+	r.JumpReaderToOffset(chapter.Location)
 }
 
 // SetReaderBookmark records the paragraph at the top of the reader and saves.
-func (s *Session) SetReaderBookmark(a *App) {
-	s.Payload.ReaderBookmarkOffset = s.readerTopOffset()
-	s.scheduleSave(a)
+func (r *sessionReader) SetReaderBookmark(a *App) {
+	r.session.Payload.ReaderBookmarkOffset = r.readerTopOffset()
+	r.session.scheduleSave(a)
 	if a.window != nil {
 		a.Toast("已记录阅读书签")
 	}
-	s.bumpReaderBody()
+	r.bumpReaderBody()
 }
 
 // JumpReaderBookmark returns to the recorded bookmark, if there is one.
-func (s *Session) JumpReaderBookmark() {
-	if s.Payload.ReaderBookmarkOffset > 0 {
-		s.JumpReaderToOffset(s.Payload.ReaderBookmarkOffset)
-		s.bumpReaderBody()
+func (r *sessionReader) JumpReaderBookmark() {
+	if r.session.Payload.ReaderBookmarkOffset > 0 {
+		r.JumpReaderToOffset(r.session.Payload.ReaderBookmarkOffset)
+		r.bumpReaderBody()
 	}
 }
 
 // ClearReaderBookmark drops the bookmark and saves the payload.
-func (s *Session) ClearReaderBookmark(a *App) {
-	s.Payload.ReaderBookmarkOffset = 0
-	s.scheduleSave(a)
+func (r *sessionReader) ClearReaderBookmark(a *App) {
+	r.session.Payload.ReaderBookmarkOffset = 0
+	r.session.scheduleSave(a)
 	if a.window != nil {
 		a.Toast("已清除阅读书签")
 	}
-	s.bumpReaderBody()
+	r.bumpReaderBody()
 }
 
 // StepReaderChapter moves delta chapters from the one containing top.
-func (s *Session) StepReaderChapter(delta, top int) {
-	if len(s.Payload.Chapters) == 0 {
+func (r *sessionReader) StepReaderChapter(delta, top int) {
+	chapters := r.session.Payload.Chapters
+	if len(chapters) == 0 {
 		return
 	}
-	current := s.ReaderChapterAt(top)
+	current := r.ReaderChapterAt(top)
 	index := 0
 	if current != nil {
-		if i := slices.IndexFunc(s.Payload.Chapters, func(ch models.Chapter) bool {
+		if i := slices.IndexFunc(chapters, func(ch models.Chapter) bool {
 			return ch.ID == current.ID
 		}); i >= 0 {
 			index = i
@@ -488,48 +490,49 @@ func (s *Session) StepReaderChapter(delta, top int) {
 		index = -1
 	}
 	next := max(index+delta, 0)
-	if next >= len(s.Payload.Chapters) {
-		next = len(s.Payload.Chapters) - 1
+	if next >= len(chapters) {
+		next = len(chapters) - 1
 	}
-	s.JumpReaderChapter(s.Payload.Chapters[next])
+	r.JumpReaderChapter(chapters[next])
 }
 
 // TranslatedParagraphs returns the translated segments as reader paragraphs.
-func (s *Session) TranslatedParagraphs() []models.Paragraph {
-	if s.translatedCacheValid && s.translatedCacheVersion == s.translationCacheVersion {
-		return s.translatedCache
+func (r *sessionReader) TranslatedParagraphs() []models.Paragraph {
+	t := r.session.translator
+	if r.translatedCacheValid && r.translatedCacheVersion == t.translationCacheVersion {
+		return r.translatedCache
 	}
-	if len(s.TranslationPlan) == 0 {
-		s.translatedCache = nil
-		s.translatedCacheValid = true
-		s.translatedCacheVersion = s.translationCacheVersion
+	if len(t.TranslationPlan) == 0 {
+		r.translatedCache = nil
+		r.translatedCacheValid = true
+		r.translatedCacheVersion = t.translationCacheVersion
 		return nil
 	}
 	var parts []string
-	for _, item := range s.TranslationPlan {
-		if text, ok := s.translationText(item.Hash); ok && strings.TrimSpace(text) != "" {
+	for _, item := range t.TranslationPlan {
+		if text, ok := t.translationText(item.Hash); ok && strings.TrimSpace(text) != "" {
 			parts = append(parts, strings.TrimSpace(text))
 		}
 	}
 	if len(parts) == 0 {
-		s.translatedCache = nil
-		s.translatedCacheValid = true
-		s.translatedCacheVersion = s.translationCacheVersion
+		r.translatedCache = nil
+		r.translatedCacheValid = true
+		r.translatedCacheVersion = t.translationCacheVersion
 		return nil
 	}
-	s.translatedCache = models.SplitParagraphs(strings.Join(parts, "\n"))
-	s.translatedCacheValid = true
-	s.translatedCacheVersion = s.translationCacheVersion
-	return s.translatedCache
+	r.translatedCache = models.SplitParagraphs(strings.Join(parts, "\n"))
+	r.translatedCacheValid = true
+	r.translatedCacheVersion = t.translationCacheVersion
+	return r.translatedCache
 }
 
 // ReaderProgress returns the reading position across the full manuscript in [0, 100].
-func (s *Session) ReaderProgress(top int) float64 {
+func (r *sessionReader) ReaderProgress(top int) float64 {
 	total := 0
-	if s.BodyWindow != nil && s.BodyWindow.TotalUTF16 > 0 {
-		total = s.BodyWindow.TotalUTF16
-	} else if n := len(s.ReaderParagraphs); n > 0 {
-		last := s.ReaderParagraphs[n-1]
+	if r.session != nil && r.session.BodyWindow != nil && r.session.BodyWindow.TotalUTF16 > 0 {
+		total = r.session.BodyWindow.TotalUTF16
+	} else if n := len(r.ReaderParagraphs); n > 0 {
+		last := r.ReaderParagraphs[n-1]
 		total = last.UTF16 + models.UTF16Length(last.Text)
 	}
 	if total <= 0 {
@@ -539,32 +542,33 @@ func (s *Session) ReaderProgress(top int) float64 {
 }
 
 // ReaderProgressPercent returns ReaderProgress truncated to an integer percentage.
-func (s *Session) ReaderProgressPercent(top int) int {
-	return int(s.ReaderProgress(top))
+func (r *sessionReader) ReaderProgressPercent(top int) int {
+	return int(r.ReaderProgress(top))
 }
 
 // NextReaderMatch moves the selection delta matches and scrolls to it.
-func (s *Session) NextReaderMatch(delta int) {
-	if len(s.ReaderMatches) == 0 {
+func (r *sessionReader) NextReaderMatch(delta int) {
+	if len(r.ReaderMatches) == 0 {
 		return
 	}
-	s.ReaderMatch = (s.ReaderMatch + delta + len(s.ReaderMatches)) % len(s.ReaderMatches)
-	target := s.ReaderMatches[s.ReaderMatch]
-	s.readerJumpRow = target + 1
-	s.bumpReaderBody()
-	s.scrollReaderTo(target, style.Center)
+	r.ReaderMatch = (r.ReaderMatch + delta + len(r.ReaderMatches)) % len(r.ReaderMatches)
+	target := r.ReaderMatches[r.ReaderMatch]
+	r.readerJumpRow = target + 1
+	r.bumpReaderBody()
+	r.scrollReaderTo(target, style.Center)
 }
 
 // ReaderChapterAt returns the chapter containing offset, or nil.
-func (s *Session) ReaderChapterAt(offset int) *models.Chapter {
-	if len(s.Payload.Chapters) == 0 {
+func (r *sessionReader) ReaderChapterAt(offset int) *models.Chapter {
+	chapters := r.session.Payload.Chapters
+	if len(chapters) == 0 {
 		return nil
 	}
-	index := sort.Search(len(s.Payload.Chapters), func(i int) bool {
-		return s.Payload.Chapters[i].Location > offset
+	index := sort.Search(len(chapters), func(i int) bool {
+		return chapters[i].Location > offset
 	}) - 1
 	if index < 0 {
 		return nil
 	}
-	return &s.Payload.Chapters[index]
+	return &chapters[index]
 }

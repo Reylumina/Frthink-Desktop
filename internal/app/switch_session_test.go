@@ -15,8 +15,8 @@ func TestOpeningAnotherBookStopsThePreviousRun(t *testing.T) {
 	canceled := false
 	first.Streaming = true
 	first.StreamCancel = func() { canceled = true }
-	first.TranslationRunning = true
-	first.translationRun = 7
+	first.translator.TranslationRunning = true
+	first.translator.translationRun = 7
 
 	second, err := a.store.CreateProject("乙")
 	if err != nil {
@@ -30,10 +30,10 @@ func TestOpeningAnotherBookStopsThePreviousRun(t *testing.T) {
 	if !canceled || first.Streaming {
 		t.Fatalf("the previous reply was not canceled: canceled=%v streaming=%v", canceled, first.Streaming)
 	}
-	if first.TranslationRunning {
+	if first.translator.TranslationRunning {
 		t.Fatalf("the previous translation kept running")
 	}
-	if ran := first.translationRun; ran != 8 {
+	if ran := first.translator.translationRun; ran != 8 {
 		t.Fatalf("the translation run counter is %d, want it advanced once", ran)
 	}
 	// Leaving the book was the author's own action, so it raises no stop message.
@@ -49,13 +49,13 @@ func TestStoppingATranslationAnnouncesIt(t *testing.T) {
 	a.NewProject("丙")
 	s := a.session
 	stopped := false
-	s.TranslationRunning = true
-	s.translationStop = func() { stopped = true }
+	s.translator.TranslationRunning = true
+	s.translator.translationStop = func() { stopped = true }
 
-	s.StopTranslation(a)
+	s.translator.StopTranslation(a)
 
-	if !stopped || s.TranslationRunning {
-		t.Fatalf("the translation was not stopped: stopped=%v running=%v", stopped, s.TranslationRunning)
+	if !stopped || s.translator.TranslationRunning {
+		t.Fatalf("the translation was not stopped: stopped=%v running=%v", stopped, s.translator.TranslationRunning)
 	}
 	if !slices.Contains(a.pendingToasts, "已停止翻译") {
 		t.Fatalf("no stop message was shown")

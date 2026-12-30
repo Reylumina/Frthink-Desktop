@@ -52,28 +52,28 @@ func TestMergeSharedSourcesKeepsNewest(t *testing.T) {
 // Saving an edit advances the stamp used by the archive merge.
 func TestEditingASharedSourceAdvancesItsTimestamp(t *testing.T) {
 	a := newTestApp(t)
-	a.sharedSources = []models.LocalSourceDocument{{
+	a.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "s1", Name: "旧", Content: "旧内容", ImportedAt: 1,
 		SendWholeSource: true, PromptStartCodePoint: -1, PromptEndCodePoint: -1,
 	}}
-	a.sharedSourceDraft = a.sharedSources[0]
-	a.sharedSourceIsNew = false
-	a.sharedSourceDraft.Name = "新"
-	a.sharedSourceDraft.Content = "新内容"
+	a.sharedSources.draft = a.sharedSources.docs[0]
+	a.sharedSources.isNew = false
+	a.sharedSources.draft.Name = "新"
+	a.sharedSources.draft.Content = "新内容"
 
-	a.saveSharedSourceDraft()
+	a.sharedSources.saveDraft()
 
-	if len(a.sharedSources) != 1 || a.sharedSources[0].Name != "新" || a.sharedSources[0].Content != "" {
-		t.Fatalf("shared sources = %+v", a.sharedSources)
+	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].Name != "新" || a.sharedSources.docs[0].Content != "" {
+		t.Fatalf("shared sources = %+v", a.sharedSources.docs)
 	}
-	if a.sharedSources[0].ImportedAt <= 1 {
-		t.Fatalf("ImportedAt did not advance: %d", a.sharedSources[0].ImportedAt)
+	if a.sharedSources.docs[0].ImportedAt <= 1 {
+		t.Fatalf("ImportedAt did not advance: %d", a.sharedSources.docs[0].ImportedAt)
 	}
-	content, err := a.store.LoadSharedSourceContent(a.sharedSources[0].ID)
+	content, err := a.store.LoadSharedSourceContent(a.sharedSources.docs[0].ID)
 	if err != nil || content != "新内容" {
 		t.Fatalf("stored shared source = %q err=%v", content, err)
 	}
-	if got := a.sharedSourceRuneCount(&a.sharedSources[0]); got != 3 {
+	if got := a.sharedSources.runeCount(&a.sharedSources.docs[0]); got != 3 {
 		t.Fatalf("cached rune count = %d, want 3", got)
 	}
 }
@@ -81,39 +81,39 @@ func TestEditingASharedSourceAdvancesItsTimestamp(t *testing.T) {
 func TestSharedSourceContentLoadsOnDemandAfterRestart(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("资料书")
-	a.sharedSources = []models.LocalSourceDocument{{
+	a.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "s1", Name: "设定", Content: "海雾常年不散。", ImportedAt: 1,
 		SendWholeSource: true, PromptStartCodePoint: -1, PromptEndCodePoint: -1,
 	}}
-	if !a.saveSharedSources() {
+	if !a.sharedSources.save() {
 		t.Fatal("saving shared source failed")
 	}
-	if len(a.sharedSources) != 1 || a.sharedSources[0].Content != "" {
-		t.Fatalf("saving kept inline content: %+v", a.sharedSources)
+	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].Content != "" {
+		t.Fatalf("saving kept inline content: %+v", a.sharedSources.docs)
 	}
 
 	restarted := New(a.store)
-	if restarted.sharedSourcesErr != "" || len(restarted.sharedSources) != 1 {
-		t.Fatalf("restart library = %+v err=%q", restarted.sharedSources, restarted.sharedSourcesErr)
+	if restarted.sharedSources.err != "" || len(restarted.sharedSources.docs) != 1 {
+		t.Fatalf("restart library = %+v err=%q", restarted.sharedSources.docs, restarted.sharedSources.err)
 	}
-	doc := &restarted.sharedSources[0]
+	doc := &restarted.sharedSources.docs[0]
 	if doc.Content != "" {
 		t.Fatalf("startup retained shared content: %+v", doc)
 	}
-	if got := restarted.sharedSourceRuneCount(doc); got != 7 {
+	if got := restarted.sharedSources.runeCount(doc); got != 7 {
 		t.Fatalf("metadata rune count = %d, want 7", got)
 	}
-	if got := restarted.sharedSourcePreviewText(doc); got != "海雾常年不散。" {
+	if got := restarted.sharedSources.previewText(doc); got != "海雾常年不散。" {
 		t.Fatalf("metadata preview = %q", got)
 	}
 	s := &Session{Payload: models.ProjectPayload{SharedSourceIDs: []string{"s1"}}}
-	docs := restarted.sharedDocumentsFor(s)
+	docs := restarted.sharedSources.documentsFor(s)
 	if len(docs) != 1 || docs[0].Content != "海雾常年不散。" || !docs[0].EnabledForPrompt {
 		t.Fatalf("prompt documents = %+v", docs)
 	}
-	restarted.openSharedSourceModal(doc)
-	if !restarted.sharedSourceOpen.Peek() || restarted.sharedSourceDraft.Content != "海雾常年不散。" {
-		t.Fatalf("editor draft = %+v open=%v", restarted.sharedSourceDraft, restarted.sharedSourceOpen.Peek())
+	restarted.sharedSources.openModal(doc)
+	if !restarted.sharedSources.open.Peek() || restarted.sharedSources.draft.Content != "海雾常年不散。" {
+		t.Fatalf("editor draft = %+v open=%v", restarted.sharedSources.draft, restarted.sharedSources.open.Peek())
 	}
 }
 
@@ -141,10 +141,10 @@ func TestSharedSourceBlocksOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := New(wrongKey)
-	if a.sharedSourcesErr == "" {
+	if a.sharedSources.err == "" {
 		t.Fatal("expected the unreadable shared library to be recorded")
 	}
-	if a.saveSharedSources() {
+	if a.sharedSources.save() {
 		t.Fatal("saving over an unreadable shared library must be refused")
 	}
 	loaded, err := sealedA.LoadSharedSources()

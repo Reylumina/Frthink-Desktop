@@ -84,7 +84,7 @@ func (s *settingsSaver) write(encode func() ([]byte, error)) {
 }
 
 func (a *App) scheduleSettingsSave() {
-	a.refreshCoreRuntime()
+	a.pcCoreCtrl.refreshRuntime()
 	a.saver.schedule(a.encodeSettings)
 }
 
@@ -100,7 +100,7 @@ func (a *App) flush() {
 }
 
 func (a *App) saveNow() error {
-	a.refreshCoreRuntime()
+	a.pcCoreCtrl.refreshRuntime()
 	return a.saver.save(a.encodeSettings)
 }
 

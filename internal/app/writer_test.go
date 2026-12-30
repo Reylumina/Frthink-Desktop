@@ -57,13 +57,13 @@ func TestRewriteSelectionUsesRuneOffsets(t *testing.T) {
 	// The second rune is the complete emoji, including its surrogate pair.
 	s.Body.SetSelection(1, 2)
 
-	a.beginRewrite(s)
+	a.rewrite.begin(s)
 
-	if !a.rewriteOpen.Peek() {
+	if !a.rewrite.open.Peek() {
 		t.Fatalf("rewrite did not open: %q", a.pendingToasts)
 	}
-	if a.rewriteSelected != "🙂" {
-		t.Fatalf("rewriteSelected = %q, want the complete emoji", a.rewriteSelected)
+	if a.rewrite.selected != "🙂" {
+		t.Fatalf("rewriteSelected = %q, want the complete emoji", a.rewrite.selected)
 	}
 }
 
@@ -117,17 +117,17 @@ func TestRewriteAppliesToSelection(t *testing.T) {
 	s := a.session
 	s.Body.Set("hello world")
 	s.Body.SetSelection(0, 5)
-	a.beginRewrite(s)
-	if a.rewriteSelected != "hello" {
-		t.Fatalf("selected = %q", a.rewriteSelected)
+	a.rewrite.begin(s)
+	if a.rewrite.selected != "hello" {
+		t.Fatalf("selected = %q", a.rewrite.selected)
 	}
-	a.rewriteInstruction = "更简洁"
-	messages := a.rewriteMessages(s)
+	a.rewrite.instruction = "更简洁"
+	messages := a.rewrite.messages(s)
 	if len(messages) != 2 || !strings.Contains(messages[1].Content, "【待改写片段】\nhello") || !strings.Contains(messages[1].Content, "更简洁") {
 		t.Fatalf("messages = %+v", messages)
 	}
-	a.rewriteResult = "hi"
-	a.applyRewrite(s)
+	a.rewrite.result = "hi"
+	a.rewrite.apply(s)
 	if got := s.Body.String(); got != "hi world" {
 		t.Fatalf("manuscript = %q", got)
 	}
@@ -400,7 +400,7 @@ func TestWriterMoreDisablesClearConversationWhileStreaming(t *testing.T) {
 	}
 	_ = tt.Click("清空聊天记录")
 	tt.Frame()
-	if a.confirmOpen.Peek() {
+	if a.confirm.open.Peek() {
 		t.Fatal("清空聊天记录 should be disabled while streaming")
 	}
 }

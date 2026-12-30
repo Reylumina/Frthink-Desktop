@@ -46,7 +46,7 @@ func (a *App) rollbackTo(s *Session, messageID string) {
 		s.Payload.ComposerDraft = draft
 	}
 	s.scheduleSave(a)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 	if restored {
 		a.Toast("已回退指令，指令已放回输入框")
 		return
@@ -119,7 +119,7 @@ func (a *App) withdrawMessage(s *Session, messageID string) {
 		text:      text,
 	}
 	s.scheduleSave(a)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 	a.Toast("已撤回指令")
 }
 
@@ -137,6 +137,6 @@ func (a *App) undoWithdraw(s *Session) {
 	}
 	a.withdrawn = nil
 	s.scheduleSave(a)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 	a.Toast("已恢复对话")
 }

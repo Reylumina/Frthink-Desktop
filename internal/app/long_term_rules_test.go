@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/workflow"
 )
 
 func rulesTestProvider(server *httptest.Server) models.ProviderSetting {
@@ -27,11 +28,11 @@ func TestPendingUserMessagesSkipsCoveredTurns(t *testing.T) {
 	reply := models.NewChatMessage(models.RoleAssistant, "回复")
 	messages := []models.ChatMessage{first, reply, empty, second}
 
-	pending := pendingUserMessages(messages, []string{first.ID}, 12)
+	pending := workflow.PendingUserMessages(messages, []string{first.ID}, 12)
 	if len(pending) != 1 || pending[0].ID != second.ID {
 		t.Fatalf("pending = %+v", pending)
 	}
-	limited := pendingUserMessages(messages, nil, 1)
+	limited := workflow.PendingUserMessages(messages, nil, 1)
 	if len(limited) != 1 || limited[0].ID != second.ID {
 		t.Fatalf("limited = %+v", limited)
 	}
@@ -60,8 +61,8 @@ func TestLongTermRulesUpdateAppliesTheModelAnswer(t *testing.T) {
 	user := models.NewChatMessage(models.RoleUser, "以后每章开头不要写天气。")
 	s.Payload.Messages = append(s.Payload.Messages, user, models.NewChatMessage(models.RoleAssistant, "记下了。"))
 
-	a.startLongTermRulesUpdate(s, nil, false)
-	waitFor(t, "the long-term rules update", func() bool { return a.rulesStatus == "长期规则已更新。" })
+	a.rules.startUpdate(s, nil, false)
+	waitFor(t, "the long-term rules update", func() bool { return a.rules.status == "长期规则已更新。" })
 	if !strings.Contains(s.Payload.World.LongTermRules, "少用副词") {
 		t.Fatalf("rules = %q", s.Payload.World.LongTermRules)
 	}
@@ -72,12 +73,12 @@ func TestLongTermRulesUpdateAppliesTheModelAnswer(t *testing.T) {
 		t.Fatalf("requests = %d", requests.Load())
 	}
 
-	a.startLongTermRulesUpdate(s, nil, false)
+	a.rules.startUpdate(s, nil, false)
 	if requests.Load() != 1 {
 		t.Fatalf("an already covered conversation sent another request: %d", requests.Load())
 	}
-	if !strings.Contains(a.rulesStatus, "没有新的用户消息") {
-		t.Fatalf("status = %q", a.rulesStatus)
+	if !strings.Contains(a.rules.status, "没有新的用户消息") {
+		t.Fatalf("status = %q", a.rules.status)
 	}
 }
 
@@ -104,19 +105,19 @@ func TestAutoSummaryWaitsForTheConfiguredShare(t *testing.T) {
 		models.NewChatMessage(models.RoleAssistant, strings.Repeat("好", 100)),
 	}
 
-	a.maybeAutoSummarize(s)
-	if requests.Load() != 0 || a.rulesTask.active() {
+	a.rules.maybeAutoSummarize(s)
+	if requests.Load() != 0 || a.rules.task.Active() {
 		t.Fatal("a disabled summary ran")
 	}
 	a.settings.AutoConversationSummary = true
-	a.maybeAutoSummarize(s)
-	if requests.Load() != 0 || a.rulesTask.active() {
+	a.rules.maybeAutoSummarize(s)
+	if requests.Load() != 0 || a.rules.task.Active() {
 		t.Fatal("a short conversation triggered the summary")
 	}
 
 	s.Payload.Messages[1].SetContent(strings.Repeat("嗯", 10000))
-	a.maybeAutoSummarize(s)
-	waitFor(t, "the automatic summary", func() bool { return a.rulesStatus == "长期规则已更新。" })
+	a.rules.maybeAutoSummarize(s)
+	waitFor(t, "the automatic summary", func() bool { return a.rules.status == "长期规则已更新。" })
 	if requests.Load() != 1 {
 		t.Fatalf("requests = %d", requests.Load())
 	}

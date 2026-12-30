@@ -13,14 +13,14 @@ func TestPaletteKeyboardRun(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	a.router.Push("/write/" + a.session.Project.ID)
-	a.paletteOpen.Set(true)
+	a.palette.open.Set(true)
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 
 	if !tt.HasText("切换侧栏") {
 		t.Fatalf("the palette did not open: %q", tt.Texts())
 	}
-	indexSig := a.paletteIndexSignal()
+	indexSig := a.palette.indexSignal()
 	start := indexSig.Peek()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
@@ -33,7 +33,7 @@ func TestPaletteKeyboardRun(t *testing.T) {
 		t.Fatalf("the arrow came back to %d, want %d", got, start)
 	}
 
-	commands := a.paletteMatches()
+	commands := a.palette.matches()
 	// Walk to 打开书架 and run it with Enter.
 	want := -1
 	for i, command := range commands {
@@ -44,13 +44,13 @@ func TestPaletteKeyboardRun(t *testing.T) {
 	if want < 0 {
 		t.Fatalf("no shelf command in %d commands", len(commands))
 	}
-	for a.paletteIndexSignal().Peek() != want {
+	for a.palette.indexSignal().Peek() != want {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.paletteOpen.Peek() {
+	if a.palette.open.Peek() {
 		t.Fatalf("Enter left the palette open")
 	}
 	if path := a.router.Path(); path != "/library" {
@@ -62,20 +62,20 @@ func TestPaletteKeyboardRun(t *testing.T) {
 // and Enter then does nothing rather than running an unrelated command.
 func TestPaletteSelectionBounds(t *testing.T) {
 	a := newTestApp(t)
-	a.paletteOpen.Set(true)
-	a.setPaletteQuery("打开书架")
-	a.setPaletteIndex(5)
+	a.palette.open.Set(true)
+	a.palette.setQuery("打开书架")
+	a.palette.setIndex(5)
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
-	if index := a.paletteIndexSignal().Peek(); index >= len(a.paletteMatches()) {
-		t.Fatalf("selection %d points past %d results", index, len(a.paletteMatches()))
+	if index := a.palette.indexSignal().Peek(); index >= len(a.palette.matches()) {
+		t.Fatalf("selection %d points past %d results", index, len(a.palette.matches()))
 	}
 
-	a.setPaletteQuery("没有这条命令")
-	a.setPaletteIndex(3)
+	a.palette.setQuery("没有这条命令")
+	a.palette.setIndex(3)
 	a.invalidateDialogs()
 	tt.Frame()
-	if index := a.paletteIndexSignal().Peek(); index != 0 {
+	if index := a.palette.indexSignal().Peek(); index != 0 {
 		t.Fatalf("empty results kept the selection at %d", index)
 	}
 	path := a.router.Path()
@@ -100,7 +100,7 @@ func TestPaletteShortcutsMatchTheWindowBindings(t *testing.T) {
 	}
 	a := newTestApp(t)
 	shortcuts := map[string]string{}
-	for _, command := range a.paletteCommands() {
+	for _, command := range a.palette.commands() {
 		if command.Shortcut == "" {
 			continue
 		}
@@ -128,7 +128,7 @@ func TestPaletteCommandsResolveToRegisteredRoutes(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	tt := ui.NewTester(a.View, 1280, 820)
-	for _, cmd := range a.paletteCommands() {
+	for _, cmd := range a.palette.commands() {
 		if cmd.Label == "导出当前书项目" || cmd.Label == "保存当前书" {
 			continue
 		}
@@ -154,19 +154,19 @@ func TestPaletteSubmit(t *testing.T) {
 
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	if !a.paletteOpen.Peek() {
+	if !a.palette.open.Peek() {
 		t.Fatal("Cmd+K did not open command palette")
 	}
 
 	tt.Type("设置")
 	tt.Frame()
-	if query := a.paletteQuerySignal().Peek(); query != "设置" {
+	if query := a.palette.querySignal().Peek(); query != "设置" {
 		t.Fatalf("paletteQuery = %q, want %q", query, "设置")
 	}
 
 	tt.Key(0, ui.KeyEnter)
 	settlePage(tt)
-	if a.paletteOpen.Peek() {
+	if a.palette.open.Peek() {
 		t.Fatal("Enter left command palette open")
 	}
 	if got := a.router.Path(); got != "/settings" {

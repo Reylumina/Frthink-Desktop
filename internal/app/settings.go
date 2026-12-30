@@ -44,9 +44,10 @@ var settingsTabItems = []settingsTabItem{
 }
 
 type settingsUIState struct {
-	settingsRev     uint64
 	newShortcutName string
 	newShortcutText string
+	writingRev      ui.Signal[uint64]
+	usageRev        ui.Signal[uint64]
 }
 
 func (a *App) currentSettingsTab() settingsTab {
@@ -207,7 +208,7 @@ func (a *App) settingsRail() {
 				), label)
 				switch index {
 				case settingsTabAppearance:
-					ui.Text(func() string { return design.ThemeLabel(a.themeFamily.Get()) }).Style(
+					ui.Text(func() string { return design.ThemeLabel(a.appearance.themeFamily.Get()) }).Style(
 						style.FontSize(TypeCaptionSize),
 						style.MaxLines(1),
 						style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
@@ -300,20 +301,20 @@ func (a *App) settingsBodyContent(tab settingsTab) {
 	case settingsTabWriting:
 		a.settingsWritingBody()
 	case settingsTabArchive:
-		a.settingsArchiveBody()
+		a.archive.settingsArchiveBody()
 	case settingsTabStorage:
-		a.settingsStorageBody()
+		a.archive.settingsStorageBody()
 	case settingsTabAbout:
-		a.settingsAboutBody()
+		a.archive.settingsAboutBody()
 	case settingsTabAppearance:
 		settingsScroll(func() {
 			moduleCard(moduleHead{Title: "外观与排版"}, func() {
-				a.globalSettings()
+				a.appearance.globalSettings()
 			})
 			moduleCard(moduleHead{Title: "正文预览"}, func() {
-				a.appearancePreview()
+				a.appearance.preview()
 			})
-			a.shortcutsCard()
+			a.appearance.shortcutsCard()
 		})
 	default:
 		settingsScroll(func() {
@@ -328,7 +329,7 @@ func (a *App) settingsBodyContent(tab settingsTab) {
 				a.taskModelsCard()
 			})
 			a.providerBudgets()
-			a.pcCoreCard()
+			a.pcCoreCtrl.card()
 		})
 	}
 }

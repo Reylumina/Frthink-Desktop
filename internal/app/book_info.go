@@ -12,67 +12,84 @@ import (
 	"frthink/internal/core/models"
 )
 
-// bookInfoState holds the book-info editor dialog's draft fields and cover
+// bookInfoController holds the book-info editor dialog's draft fields and cover
 // loading state.
-type bookInfoState struct {
-	bookInfoOpen      *ui.Signal[bool]
-	bookInfoID        string
-	bookTitleDraft    string
-	bookSynopsisDraft string
-	bookCoverPayload  string
-	bookCoverDirty    bool
-	bookCoverLoading  bool
-	bookCoverLoadSeq  uint64
+type bookInfoController struct {
+	app           *App
+	open          *ui.Signal[bool]
+	id            string
+	titleDraft    string
+	synopsisDraft string
+	coverPayload  string
+	coverDirty    bool
+	coverLoading  bool
+	coverLoadSeq  uint64
 }
 
-func (a *App) beginBookInfo(project models.Project) {
-	wasOpen := a.bookInfoOpen.Peek()
-	a.closeBookInfo()
-	a.bookInfoID = project.ID
-	a.bookTitleDraft = project.Title
-	a.bookSynopsisDraft = project.Synopsis
-	a.bookCoverPayload = ""
-	a.bookCoverDirty = false
-	a.bookCoverLoading = false
-	a.beginBookInfoCover(project)
-	writeSignal(a, a.bookInfoOpen, true)
-	if wasOpen {
-		a.invalidateDialogs()
+func newBookInfoController(a *App) *bookInfoController {
+	return &bookInfoController{
+		app:  a,
+		open: ui.NewSignal(false),
 	}
 }
 
-func (a *App) beginBookInfoCover(project models.Project) {
+func (b *bookInfoController) setOpen(open bool) {
+	if b.open == nil {
+		return
+	}
+	postSignal(b.app, func() {
+		b.open.Set(open)
+	})
+}
+
+func (b *bookInfoController) begin(project models.Project) {
+	wasOpen := b.open.Peek()
+	b.close()
+	b.id = project.ID
+	b.titleDraft = project.Title
+	b.synopsisDraft = project.Synopsis
+	b.coverPayload = ""
+	b.coverDirty = false
+	b.coverLoading = false
+	b.beginCover(project)
+	b.setOpen(true)
+	if wasOpen {
+		b.app.invalidateDialogs()
+	}
+}
+
+func (b *bookInfoController) beginCover(project models.Project) {
 	if project.CoverImagePayload != nil {
-		a.bookCoverPayload = *project.CoverImagePayload
-		_ = a.coverImageFor("bookinfo:"+project.ID, a.bookCoverPayload)
+		b.coverPayload = *project.CoverImagePayload
+		_ = b.app.coverImageFor("bookinfo:"+project.ID, b.coverPayload)
 		return
 	}
 	if !project.CoverImageExternal {
 		return
 	}
-	if a.window != nil {
-		a.loadBookInfoCoverAsync(project.ID)
+	if b.app.window != nil {
+		b.loadCoverAsync(project.ID)
 		return
 	}
-	a.loadBookInfoCoverSync(project)
+	b.loadCoverSync(project)
 }
 
-func (a *App) loadBookInfoCoverSync(project models.Project) {
-	cover, err := a.store.LoadProjectCover(project.ID)
+func (b *bookInfoController) loadCoverSync(project models.Project) {
+	cover, err := b.app.store.LoadProjectCover(project.ID)
 	if err != nil {
-		a.Error("读取封面失败：" + err.Error())
+		b.app.Error("读取封面失败：" + err.Error())
 		return
 	}
-	a.bookCoverPayload = cover
+	b.coverPayload = cover
 	if cover != "" {
-		_ = a.coverImageFor("bookinfo:"+project.ID, cover)
+		_ = b.app.coverImageFor("bookinfo:"+project.ID, cover)
 	}
 }
 
-func (a *App) loadBookInfoCoverAsync(id string) {
-	seq := a.nextBookCoverSeq()
-	a.bookCoverLoading = true
-	st := a.store
+func (b *bookInfoController) loadCoverAsync(id string) {
+	seq := b.nextCoverSeq()
+	b.coverLoading = true
+	st := b.app.store
 	go func() {
 		raw, err := st.LoadProjectCover(id)
 		var source ui.ImageSource
@@ -80,120 +97,122 @@ func (a *App) loadBookInfoCoverAsync(id string) {
 		if err == nil && strings.TrimSpace(raw) != "" {
 			source, bytes = decodeCoverPayload(raw)
 		}
-		a.runOnUI(func() {
-			if a.closed.Load() || a.bookCoverLoadSeq != seq || a.bookInfoID != id || !a.bookInfoOpen.Peek() {
+		b.app.runOnUI(func() {
+			if b.app.closed.Load() || b.coverLoadSeq != seq || b.id != id || !b.open.Peek() {
 				return
 			}
-			a.bookCoverLoading = false
+			b.coverLoading = false
 			if err != nil {
-				a.Error("读取封面失败：" + err.Error())
-				a.invalidateDialogs()
+				b.app.Error("读取封面失败：" + err.Error())
+				b.app.invalidateDialogs()
 				return
 			}
-			a.bookCoverPayload = raw
+			b.coverPayload = raw
 			key := "bookinfo:" + id
-			a.invalidateCover(key)
+			b.app.invalidateCover(key)
 			switch {
 			case strings.TrimSpace(raw) == "":
 			case source != nil:
-				a.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
+				b.app.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
 			default:
-				a.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+				b.app.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 			}
-			a.invalidateDialogs()
+			b.app.invalidateDialogs()
 		})
 	}()
 }
 
-func (a *App) saveBookInfo() {
-	title := strings.TrimSpace(a.bookTitleDraft)
+func (b *bookInfoController) save() {
+	title := strings.TrimSpace(b.titleDraft)
 	if title == "" {
 		title = models.UntitledTitle
 	}
-	synopsis := strings.TrimSpace(a.bookSynopsisDraft)
-	i := slices.IndexFunc(a.projects, func(project models.Project) bool {
-		return project.ID == a.bookInfoID
+	synopsis := strings.TrimSpace(b.synopsisDraft)
+	projects := &b.app.projects
+	i := slices.IndexFunc(*projects, func(project models.Project) bool {
+		return project.ID == b.id
 	})
 	if i < 0 {
-		a.closeBookInfo()
+		b.close()
 		return
 	}
-	project := a.projects[i]
+	st := b.app.store
+	project := (*projects)[i]
 	project.Title = title
 	project.Synopsis = synopsis
-	if !a.bookCoverLoading {
+	if !b.coverLoading {
 		switch {
-		case a.bookCoverPayload != "":
-			payload := a.bookCoverPayload
+		case b.coverPayload != "":
+			payload := b.coverPayload
 			project.CoverImagePayload = &payload
 			project.CoverImageExternal = true
-		case a.bookCoverDirty || !project.CoverImageExternal:
+		case b.coverDirty || !project.CoverImageExternal:
 			project.CoverImagePayload = nil
 			project.CoverImageExternal = false
-			if err := a.store.DeleteProjectCover(project.ID); err != nil {
-				a.Error("移除封面失败：" + err.Error())
+			if err := st.DeleteProjectCover(project.ID); err != nil {
+				b.app.Error("移除封面失败：" + err.Error())
 				return
 			}
 		}
 	}
 	project.UpdatedAt = models.Now()
-	if err := a.store.SaveProject(project); err != nil {
-		a.Error("保存书项目信息失败：" + err.Error())
+	if err := st.SaveProject(project); err != nil {
+		b.app.Error("保存书项目信息失败：" + err.Error())
 		return
 	}
 	project.CoverImagePayload = nil
-	a.projects[i] = project
-	a.projectsRev++
-	if a.session != nil && a.session.Project.ID == project.ID {
-		a.session.Project = project
+	(*projects)[i] = project
+	b.app.bumpProjectsRev()
+	if s := b.app.session; s != nil && s.Project.ID == project.ID {
+		s.Project = project
 	}
-	a.invalidateCover("project:" + project.ID)
-	a.invalidateCover("bookinfo:" + project.ID)
-	a.rebuildBranchCounts()
-	a.closeBookInfo()
-	a.Toast("书项目信息已更新")
-	a.invalidateSidebar()
-	a.Invalidate()
+	b.app.invalidateCover("project:" + project.ID)
+	b.app.invalidateCover("bookinfo:" + project.ID)
+	b.app.bumpCoverRev()
+	b.app.rebuildBranchCounts()
+	b.close()
+	b.app.Toast("书项目信息已更新")
+	b.app.invalidateSidebar()
 }
 
-func (a *App) pickBookCover() {
-	a.showOpenFile("选择封面", []string{"png", "jpg", "jpeg", "webp"}, a.applyBookCover)
+func (b *bookInfoController) pickCover() {
+	b.app.fileDialog.showOpenFile("选择封面", []string{"png", "jpg", "jpeg", "webp"}, b.applyCover)
 }
 
-// applyBookCover reads the picture off the UI thread: an 8 MB file from a slow disk
+// applyCover reads the picture off the UI thread: an 8 MB file from a slow disk
 // plus a decode is long enough to be seen as a frozen dialog, and the rest of this
 // package already splits its imports the same way.
-func (a *App) applyBookCover(path string) {
-	targetID := a.bookInfoID
-	seq := a.nextBookCoverSeq()
+func (b *bookInfoController) applyCover(path string) {
+	targetID := b.id
+	seq := b.nextCoverSeq()
 	go func() {
 		payload, source, bytes, err := readCoverImageBitmap(path)
-		a.runOnUI(func() {
-			if a.closed.Load() {
+		b.app.runOnUI(func() {
+			if b.app.closed.Load() {
 				return
 			}
-			if targetID != "" && (a.bookInfoID != targetID || !a.bookInfoOpen.Peek() || a.bookCoverLoadSeq != seq) {
+			if targetID != "" && (b.id != targetID || !b.open.Peek() || b.coverLoadSeq != seq) {
 				return
 			}
 			if err != nil {
-				a.bookCoverLoading = false
-				a.Error(err.Error())
-				a.invalidateDialogs()
+				b.coverLoading = false
+				b.app.Error(err.Error())
+				b.app.invalidateDialogs()
 				return
 			}
-			a.bookCoverPayload = payload
-			a.bookCoverDirty = true
-			a.bookCoverLoading = false
+			b.coverPayload = payload
+			b.coverDirty = true
+			b.coverLoading = false
 			if targetID != "" {
 				key := "bookinfo:" + targetID
-				a.invalidateCover(key)
+				b.app.invalidateCover(key)
 				if source != nil {
-					a.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
+					b.app.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
 				} else {
-					a.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+					b.app.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 				}
 			}
-			a.invalidateDialogs()
+			b.app.invalidateDialogs()
 		})
 	}()
 }
@@ -218,62 +237,62 @@ func readCoverImageBitmap(path string) (string, ui.ImageSource, int, error) {
 	return base64.StdEncoding.EncodeToString(data), source, max(int(width*height)*4, 1), nil
 }
 
-func (a *App) bookInfoDialog() {
+func (b *bookInfoController) dialog() {
 	bookinfoview.Render(bookinfoview.Props{
-		TitleDraft:    &a.bookTitleDraft,
-		SynopsisDraft: &a.bookSynopsisDraft,
-		Cover:         a.bookInfoCoverSource(),
-		HasCover:      a.bookCoverPayload != "",
-		OnClose:       a.closeBookInfo,
-		OnPickCover:   a.pickBookCover,
+		TitleDraft:    &b.titleDraft,
+		SynopsisDraft: &b.synopsisDraft,
+		Cover:         b.coverSource(),
+		HasCover:      b.coverPayload != "",
+		OnClose:       b.close,
+		OnPickCover:   b.pickCover,
 		OnRemoveCover: func() {
-			a.bookCoverPayload = ""
-			a.bookCoverDirty = true
-			a.bookCoverLoading = false
-			a.bookCoverLoadSeq++
-			a.invalidateCover("bookinfo:" + a.bookInfoID)
-			a.invalidateDialogs()
+			b.coverPayload = ""
+			b.coverDirty = true
+			b.coverLoading = false
+			b.coverLoadSeq++
+			b.app.invalidateCover("bookinfo:" + b.id)
+			b.app.invalidateDialogs()
 		},
-		OnSave: a.saveBookInfo,
+		OnSave: b.save,
 	})
 }
 
-func (a *App) nextBookCoverSeq() uint64 {
-	a.bookCoverLoadSeq++
-	return a.bookCoverLoadSeq
+func (b *bookInfoController) nextCoverSeq() uint64 {
+	b.coverLoadSeq++
+	return b.coverLoadSeq
 }
 
-func (a *App) bookInfoCoverSource() ui.ImageSource {
-	if !a.bookInfoOpen.Peek() || a.bookInfoID == "" || a.bookCoverPayload == "" {
+func (b *bookInfoController) coverSource() ui.ImageSource {
+	if !b.open.Peek() || b.id == "" || b.coverPayload == "" {
 		return nil
 	}
-	key := "bookinfo:" + a.bookInfoID
-	if entry, ok := a.coverCache[key]; ok {
+	key := "bookinfo:" + b.id
+	if entry, ok := b.app.coverCache[key]; ok {
 		if entry.state == coverReady {
-			a.touchCoverOrder(key)
+			b.app.touchCoverOrder(key)
 			return entry.source
 		}
 		return nil
 	}
-	return a.coverImageFor(key, a.bookCoverPayload)
+	return b.app.coverImageFor(key, b.coverPayload)
 }
 
-// closeBookInfo closes the sheet, drops its transient drafts and invalidates
+func (b *bookInfoController) hasStaleState() bool {
+	return b.id != "" || b.coverPayload != "" || b.coverDirty || b.coverLoading
+}
+
+// close closes the sheet, drops its transient drafts and invalidates
 // the dialog-only cover cache entry.
-func (a *App) closeBookInfo() {
-	a.bookInfoState.reset(a)
-}
-
-func (s *bookInfoState) reset(a *App) {
-	if s.bookInfoID != "" {
-		a.invalidateCover("bookinfo:" + s.bookInfoID)
+func (b *bookInfoController) close() {
+	if b.id != "" {
+		b.app.invalidateCover("bookinfo:" + b.id)
 	}
-	s.bookCoverLoadSeq++
-	writeSignal(a, s.bookInfoOpen, false)
-	s.bookInfoID = ""
-	s.bookTitleDraft = ""
-	s.bookSynopsisDraft = ""
-	s.bookCoverPayload = ""
-	s.bookCoverDirty = false
-	s.bookCoverLoading = false
+	b.coverLoadSeq++
+	b.setOpen(false)
+	b.id = ""
+	b.titleDraft = ""
+	b.synopsisDraft = ""
+	b.coverPayload = ""
+	b.coverDirty = false
+	b.coverLoading = false
 }

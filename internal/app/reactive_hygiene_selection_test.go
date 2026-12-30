@@ -41,16 +41,16 @@ func TestWorldTabsUpdateSectionWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("overview section missing: %q", tt.Texts())
 	}
 	clickWithoutPageRebuild(t, tt, a, "人物卡")
-	if a.worldSectionSignal().Peek() != "人物卡" {
-		t.Fatalf("character section = %q", a.worldSectionSignal().Peek())
+	if a.world.worldSectionSignal().Peek() != "人物卡" {
+		t.Fatalf("character section = %q", a.world.worldSectionSignal().Peek())
 	}
 	if !tt.HasText("只带上勾选的人物。") {
 		t.Fatalf("character section body missing: %q", tt.Texts())
 	}
 
 	clickWithoutPageRebuild(t, tt, a, "世界书")
-	if a.worldSectionSignal().Peek() != "世界书" || !tt.HasText("常驻条目每轮带上，关键词条目在正文出现时触发。") {
-		t.Fatalf("worldbook section missing: state=%q texts=%q", a.worldSectionSignal().Peek(), tt.Texts())
+	if a.world.worldSectionSignal().Peek() != "世界书" || !tt.HasText("常驻条目每轮带上，关键词条目在正文出现时触发。") {
+		t.Fatalf("worldbook section missing: state=%q texts=%q", a.world.worldSectionSignal().Peek(), tt.Texts())
 	}
 	assertReactiveClean(t, tt)
 }
@@ -61,13 +61,13 @@ func TestSkillSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		{ID: "skill-a", Name: "技能甲", Content: "甲内容", Enabled: true},
 		{ID: "skill-b", Name: "技能乙", Content: "乙内容", Enabled: true},
 	}
-	a.setSkillsSelected("skill-a")
+	a.skills.setSelected("skill-a")
 	tt := openHygieneRoute(t, a, "/materials/skills")
 
 	assertTextFieldValue(t, tt, "技能名", "技能甲")
 	clickWithoutPageRebuild(t, tt, a, "技能乙")
-	if a.skillsSelectedSignal().Peek() != "skill-b" {
-		t.Fatalf("skillsSelected = %q", a.skillsSelectedSignal().Peek())
+	if a.skills.selectedSignal().Peek() != "skill-b" {
+		t.Fatalf("skillsSelected = %q", a.skills.selectedSignal().Peek())
 	}
 	assertTextFieldValue(t, tt, "技能名", "技能乙")
 	assertReactiveClean(t, tt)
@@ -79,13 +79,13 @@ func TestUniverseSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		{ID: "universe-a", Title: "资料甲", Body: "甲内容", Kind: models.UniversePreset, Enabled: true, UpdatedAt: models.Now()},
 		{ID: "universe-b", Title: "资料乙", Body: "乙内容", Kind: models.UniverseWorldbook, Enabled: true, UpdatedAt: models.Now()},
 	}
-	a.setUniverseSelected("universe-a")
+	a.universe.setSelected("universe-a")
 	tt := openHygieneRoute(t, a, "/universe")
 
 	assertTextFieldValue(t, tt, "标题", "资料甲")
 	clickWithoutPageRebuild(t, tt, a, "资料乙")
-	if a.universeSelectedSignal().Peek() != "universe-b" {
-		t.Fatalf("universeSelected = %q", a.universeSelectedSignal().Peek())
+	if a.universe.selectedSignal().Peek() != "universe-b" {
+		t.Fatalf("universeSelected = %q", a.universe.selectedSignal().Peek())
 	}
 	assertTextFieldValue(t, tt, "标题", "资料乙")
 	assertReactiveClean(t, tt)
@@ -102,7 +102,7 @@ func TestCorpusSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 			{ID: "corpus-b", Title: "语料乙", Category: "动作", Text: "乙句", Tags: []string{}},
 		},
 	}}
-	a.setCorpusSelected("corpus-a")
+	a.corpus.setSelected("corpus-a")
 	tt := ui.NewTester(a.View, 1280, 1400)
 	t.Cleanup(tt.Close)
 	a.router.Push("/materials/corpus")
@@ -120,8 +120,8 @@ func TestCorpusSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("initial corpus editor is missing: %q", tt.Texts())
 	}
 	clickWithoutPageRebuild(t, tt, a, "语料乙")
-	if a.corpusSelectedSignal().Peek() != "corpus-b" {
-		t.Fatalf("corpusSelected = %q", a.corpusSelectedSignal().Peek())
+	if a.corpus.selectedSignal().Peek() != "corpus-b" {
+		t.Fatalf("corpusSelected = %q", a.corpus.selectedSignal().Peek())
 	}
 	if _, ok := findField("语料乙"); !ok {
 		t.Fatalf("corpus editor did not follow selection: %q", tt.Texts())
@@ -167,8 +167,8 @@ func TestWorldEntitySelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 					models.NewCharacterCard("人物乙"),
 				}
 			},
-			selectFirst: func(a *App) { a.setWorldCharacter(0) },
-			selected:    func(a *App) int { return a.worldCharacterSignal().Peek() },
+			selectFirst: func(a *App) { a.world.setWorldCharacter(0) },
+			selected:    func(a *App) int { return a.world.worldCharacterSignal().Peek() },
 		},
 		{
 			name:         "event",
@@ -185,8 +185,8 @@ func TestWorldEntitySelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 					models.NewEventCard("事件乙"),
 				}
 			},
-			selectFirst: func(a *App) { a.setWorldEvent(0) },
-			selected:    func(a *App) int { return a.worldEventSignal().Peek() },
+			selectFirst: func(a *App) { a.world.setWorldEvent(0) },
+			selected:    func(a *App) int { return a.world.worldEventSignal().Peek() },
 		},
 		{
 			name:         "worldbook entry",
@@ -203,8 +203,8 @@ func TestWorldEntitySelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 					{ID: "worldbook-b", Title: "条目乙", Body: "乙内容", Enabled: true, UpdatedAt: models.Now()},
 				}
 			},
-			selectFirst: func(a *App) { a.setWorldWorldbook(0) },
-			selected:    func(a *App) int { return a.worldWorldbookSignal().Peek() },
+			selectFirst: func(a *App) { a.world.setWorldWorldbook(0) },
+			selected:    func(a *App) int { return a.world.worldWorldbookSignal().Peek() },
 		},
 	}
 	for _, tc := range cases {
@@ -212,7 +212,7 @@ func TestWorldEntitySelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 			a := newTestApp(t)
 			a.NewProject(tc.projectTitle)
 			tc.seed(a)
-			a.setWorldSection(tc.section)
+			a.world.setWorldSection(tc.section)
 			tc.selectFirst(a)
 			tt := openHygieneRoute(t, a, "/world/"+a.session.Project.ID)
 
@@ -258,8 +258,8 @@ func TestPromptReviewSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 	firstLabel := first.CreatedAt.Format("01-02 15:04") + " " + first.ModelID
 	secondLabel := second.CreatedAt.Format("01-02 15:04") + " " + second.ModelID
 	clickWithoutPageRebuild(t, tt, a, secondLabel)
-	if a.selectedPromptSignal().Peek() != 1 {
-		t.Fatalf("selectedPrompt = %d", a.selectedPromptSignal().Peek())
+	if a.promptReview.selectedSignal().Peek() != 1 {
+		t.Fatalf("selectedPrompt = %d", a.promptReview.selectedSignal().Peek())
 	}
 	if !tt.HasText("第二条提示") || tt.HasText("第一条提示") {
 		t.Fatalf("prompt detail did not follow selection: %q", tt.Texts())
@@ -329,7 +329,7 @@ func TestArchiveProjectSelectionUpdatesTargetWithoutPageRebuild(t *testing.T) {
 	for i, project := range projects {
 		labels[project.ID] = fmt.Sprintf("归档书（%d）", i+1)
 	}
-	initialID := a.archiveProjectSignal().Peek()
+	initialID := a.archive.archiveProjectSignal().Peek()
 	initialTitle, targetTitle, targetID := "", "", ""
 	for _, project := range projects {
 		if project.ID == initialID {
@@ -350,12 +350,12 @@ func TestArchiveProjectSelectionUpdatesTargetWithoutPageRebuild(t *testing.T) {
 	clickWithoutPageRebuild(t, tt, a, targetTitle)
 	settlePage(tt)
 
-	got, ok := a.archiveProject(projects)
+	got, ok := a.archive.archiveProject(projects)
 	if !ok || got.ID != targetID {
 		t.Fatalf("active archive target = %+v, %v; want %q", got, ok, targetID)
 	}
-	if a.archiveProjectSignal().Peek() != targetID {
-		t.Fatalf("archiveProjectID = %q, want %q", a.archiveProjectSignal().Peek(), targetID)
+	if a.archive.archiveProjectSignal().Peek() != targetID {
+		t.Fatalf("archiveProjectID = %q, want %q", a.archive.archiveProjectSignal().Peek(), targetID)
 	}
 	if !tt.HasText(targetTitle) {
 		t.Fatalf("archive selector did not update: %q", tt.Texts())

@@ -16,7 +16,7 @@ import (
 // saved.
 func (a *App) exportProject(project models.Project) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		a.exportCurrentProject()
+		a.archive.exportCurrentProject()
 		return
 	}
 	st := a.store
@@ -37,7 +37,7 @@ func (a *App) exportProject(project models.Project) {
 				a.Error(err.Error())
 				return
 			}
-			a.showSaveFile("导出书项目", projectExportName(project.Title, "json"), []string{"json"}, func(path string) {
+			a.fileDialog.showSaveFile("导出书项目", projectExportName(project.Title, "json"), []string{"json"}, func(path string) {
 				go func() {
 					err := store.WriteFileAtomic(path, func(w io.Writer) error {
 						_, err := w.Write(data)
@@ -76,7 +76,7 @@ func (a *App) exportProjectBody(project models.Project) {
 				a.Error("这本作品暂无可导出的正文。")
 				return
 			}
-			a.showSaveFile("导出正文", projectExportName(project.Title, "txt"), []string{"txt"}, func(path string) {
+			a.fileDialog.showSaveFile("导出正文", projectExportName(project.Title, "txt"), []string{"txt"}, func(path string) {
 				go func() {
 					err := store.WriteFileAtomic(path, func(w io.Writer) error {
 						_, err := io.WriteString(w, text)

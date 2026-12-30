@@ -26,7 +26,7 @@ func (a *App) settingsWritingBody() {
 	case strings.HasPrefix(path, "/materials/corpus"):
 		a.settingsCorpusPage()
 	case strings.HasPrefix(path, "/materials/rules"):
-		a.settingsRulesPage()
+		a.rules.settingsPage()
 	case strings.HasPrefix(path, "/materials/worldbuild"):
 		a.settingsWorldBuildPage()
 	case strings.HasPrefix(path, "/materials/prompts"):
@@ -91,15 +91,18 @@ func (a *App) settingsWritingOverview() {
 			a.drillRow("提示词集成", fmt.Sprintf("%d 个技能，%d 个语料库", len(a.settings.Skills), len(a.settings.CorpusLibraries)), "/materials/prompts")
 		})
 		moduleCard(moduleHead{Title: "写作行为"}, func() {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				settingSwitch(&a.settings.CorpusEnabled, "启用语料收集库", func() {
-					a.scheduleSettingsSave()
-					a.Invalidate()
+			ui.Dynamic(func() {
+				a.writingRev.Get()
+				ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+					settingSwitch(&a.settings.CorpusEnabled, "启用语料收集库", func() {
+						a.scheduleSettingsSave()
+						writeSignal(a, &a.writingRev, a.writingRev.Peek()+1)
+					})
+					settingSwitch(&a.settings.ExcludeAssistantChatHistory, "发送上下文时隐藏历史 AI 回复", func() {
+						a.scheduleSettingsSave()
+					})
+					a.streamSettingSwitch()
 				})
-				settingSwitch(&a.settings.ExcludeAssistantChatHistory, "发送上下文时隐藏历史 AI 回复", func() {
-					a.scheduleSettingsSave()
-				})
-				a.streamSettingSwitch()
 			})
 		})
 		a.conversationSummaryCard()
@@ -111,51 +114,54 @@ func (a *App) settingsWritingOverview() {
 // conversationSummaryCard configures automatic conversation summarization.
 func (a *App) conversationSummaryCard() {
 	moduleCard(moduleHead{Title: "对话总结", Hint: "上下文接近上限时，把最近的写作要求并入长期规则。"}, func() {
-		settingSwitch(&a.settings.AutoConversationSummary, "自动总结", func() {
-			a.scheduleSettingsSave()
-			a.Invalidate()
-		})
-		if !a.settings.AutoConversationSummary {
-			return
-		}
-		labels := make([]string, 0, len(summaryThresholds))
-		choice := ""
-		for _, value := range summaryThresholds {
-			label := fmt.Sprintf("%d%%", value)
-			labels = append(labels, label)
-			if value == a.settings.ConversationSummaryThresholdPercent {
-				choice = label
-			}
-		}
-		if choice == "" {
-			choice = labels[len(labels)-1]
-		}
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.MinHeight(ControlHeightRow),
-			style.Padding(0, Space2),
-			style.Gap(Space3),
-			style.Align(style.Center),
-		).Children(func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-				ui.Text("触发阈值").Style(
-					style.FontSize(TypeUISize),
-					kit.TextInk(),
-				)
-				ui.Text("达到输入预算比例时自动归纳。").Style(
-					style.FontSize(TypeCaptionSize),
-					kit.TextMuted(),
-					style.MaxLines(1),
-				)
+		ui.Dynamic(func() {
+			a.writingRev.Get()
+			settingSwitch(&a.settings.AutoConversationSummary, "自动总结", func() {
+				a.scheduleSettingsSave()
+				writeSignal(a, &a.writingRev, a.writingRev.Peek()+1)
 			})
-			ui.Column().Style(style.Width(120)).Children(func() {
-				settingSelect(&choice, labels, func() {
-					i := slices.Index(labels, choice)
-					if i >= 0 && summaryThresholds[i] != a.settings.ConversationSummaryThresholdPercent {
-						a.settings.ConversationSummaryThresholdPercent = summaryThresholds[i]
-						a.scheduleSettingsSave()
-						a.Invalidate()
-					}
+			if !a.settings.AutoConversationSummary {
+				return
+			}
+			labels := make([]string, 0, len(summaryThresholds))
+			choice := ""
+			for _, value := range summaryThresholds {
+				label := fmt.Sprintf("%d%%", value)
+				labels = append(labels, label)
+				if value == a.settings.ConversationSummaryThresholdPercent {
+					choice = label
+				}
+			}
+			if choice == "" {
+				choice = labels[len(labels)-1]
+			}
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.MinHeight(ControlHeightRow),
+				style.Padding(0, Space2),
+				style.Gap(Space3),
+				style.Align(style.Center),
+			).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+					ui.Text("触发阈值").Style(
+						style.FontSize(TypeUISize),
+						kit.TextInk(),
+					)
+					ui.Text("达到输入预算比例时自动归纳。").Style(
+						style.FontSize(TypeCaptionSize),
+						kit.TextMuted(),
+						style.MaxLines(1),
+					)
+				})
+				ui.Column().Style(style.Width(120)).Children(func() {
+					settingSelect(&choice, labels, func() {
+						i := slices.Index(labels, choice)
+						if i >= 0 && summaryThresholds[i] != a.settings.ConversationSummaryThresholdPercent {
+							a.settings.ConversationSummaryThresholdPercent = summaryThresholds[i]
+							a.scheduleSettingsSave()
+							writeSignal(a, &a.writingRev, a.writingRev.Peek()+1)
+						}
+					})
 				})
 			})
 		})
@@ -247,14 +253,14 @@ func (a *App) streamSettingSwitch() ui.Element {
 			a.settings.Providers[i].Stream = on
 		}
 		a.scheduleSettingsSave()
-		a.Invalidate()
+		writeSignal(a, &a.writingRev, a.writingRev.Peek()+1)
 	})
 }
 
 func (a *App) settingsSkillsPage() {
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-		a.settingsSubHeader("新建技能", a.newSkill)
-		a.skillsWorkspace()
+		a.settingsSubHeader("新建技能", a.skills.newSkill)
+		a.skills.workspace()
 	})
 }
 
@@ -267,7 +273,7 @@ func (a *App) settingsCorpusPage() {
 				style.Padding(Space2, 0, Space6, 0),
 				style.Gap(Space5),
 			).Children(func() {
-				a.corpusSettings()
+				a.corpus.settingsView()
 			})
 		})
 	})
@@ -366,6 +372,3 @@ func (a *App) settingsSubHeader(action string, run func()) {
 		}
 	})
 }
-
-// corpusSettings is the library manager. The global enable switch belongs to the
-// writing behavior card above, so this page does not repeat it.

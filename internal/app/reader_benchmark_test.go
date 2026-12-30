@@ -39,7 +39,7 @@ func BenchmarkReaderRebuildOnAPagedBook(b *testing.B) {
 	i := 0
 	for b.Loop() {
 		s.Body.Set(fmt.Sprintf("雨落在某城的铁皮屋顶上。%d", i))
-		s.SyncReader(a)
+		s.reader.SyncReader(a)
 		i++
 	}
 }

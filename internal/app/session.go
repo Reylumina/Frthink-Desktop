@@ -38,8 +38,8 @@ type Session struct {
 	find       *findState
 
 	sessionStreamState
-	sessionReaderState
-	sessionTranslationState
+	reader     *sessionReader
+	translator *sessionTranslator
 	sessionSaveState
 }
 
@@ -86,7 +86,8 @@ type sessionStreamState struct {
 	tokenCache        map[string]cachedMessageTokens
 }
 
-type sessionReaderState struct {
+type sessionReader struct {
+	session                *Session
 	ReaderList             *ui.ListElement[int, int]
 	ReaderParagraphs       []models.Paragraph
 	readerStore            *store.Store
@@ -130,6 +131,7 @@ type sessionReaderState struct {
 	readerQuerySig         ui.Signal[string]
 	readerBodyRev          ui.Signal[uint64]
 	readerFontRev          ui.Signal[uint64]
+	chromeRev              ui.Signal[uint64]
 
 	// Derived continuation-anchor cache.
 	anchorMarkVersion  uint64
@@ -140,7 +142,9 @@ type sessionReaderState struct {
 	anchorMarkVisible  bool
 }
 
-type sessionTranslationState struct {
+type sessionTranslator struct {
+	session                 *Session
+	rev                     ui.Signal[uint64]
 	Source                  *textDocument
 	SourceScroll            *ui.ScrollState
 	Translations            []models.TranslationSegment
@@ -178,32 +182,55 @@ type sessionSaveState struct {
 
 	// saving and savePending guard the asynchronous autosave: one write runs at
 	// a time, and an edit that arrives during it schedules another.
-	saving      bool
-	savePending bool
+	saving        bool
+	savePending   bool
+	saveStatusRev ui.Signal[uint64]
 }
 
-func (s *Session) chapterQuerySignal() *ui.Signal[string] { return &s.chapterQuerySig }
+func (r *sessionReader) chapterQuerySignal() *ui.Signal[string] { return &r.chapterQuerySig }
 
-func (s *Session) readerQuerySignal() *ui.Signal[string] { return &s.readerQuerySig }
+func (r *sessionReader) readerQuerySignal() *ui.Signal[string] { return &r.readerQuerySig }
 
-func (s *Session) readerBodySignal() *ui.Signal[uint64] { return &s.readerBodyRev }
+func (r *sessionReader) readerBodySignal() *ui.Signal[uint64] { return &r.readerBodyRev }
 
-func (s *Session) readerFontSignal() *ui.Signal[uint64] { return &s.readerFontRev }
+func (r *sessionReader) readerFontSignal() *ui.Signal[uint64] { return &r.readerFontRev }
 
-func (s *Session) readerShowDisplaySignal() *ui.Signal[bool] { return &s.ReaderShowDisplay }
+func (r *sessionReader) readerChromeSignal() *ui.Signal[uint64] { return &r.chromeRev }
 
-func (s *Session) readerShowMoreSignal() *ui.Signal[bool] { return &s.ReaderShowMore }
+func (r *sessionReader) readerShowDisplaySignal() *ui.Signal[bool] { return &r.ReaderShowDisplay }
 
-func (s *Session) readerShowSearchSignal() *ui.Signal[bool] { return &s.ReaderShowSearch }
+func (r *sessionReader) readerShowMoreSignal() *ui.Signal[bool] { return &r.ReaderShowMore }
 
-func (s *Session) bumpReaderBody() {
-	sig := s.readerBodySignal()
+func (r *sessionReader) readerShowSearchSignal() *ui.Signal[bool] { return &r.ReaderShowSearch }
+
+func (r *sessionReader) bumpReaderBody() {
+	sig := r.readerBodySignal()
 	sig.Set(sig.Peek() + 1)
 }
 
-func (s *Session) bumpReaderFont() {
-	sig := s.readerFontSignal()
+func (r *sessionReader) bumpReaderFont() {
+	sig := r.readerFontSignal()
 	sig.Set(sig.Peek() + 1)
+}
+
+func (r *sessionReader) bumpChrome(a *App) {
+	sig := r.readerChromeSignal()
+	if a != nil {
+		writeSignal(a, sig, sig.Peek()+1)
+		return
+	}
+	sig.Set(sig.Peek() + 1)
+}
+
+func (t *sessionTranslator) revSignal() *ui.Signal[uint64] { return &t.rev }
+
+func (t *sessionTranslator) bumpRev(a *App) {
+	sig := t.revSignal()
+	writeSignal(a, sig, sig.Peek()+1)
+	if t.session != nil && t.session.reader != nil && t.session.reader.ReaderTranslationMode {
+		bsig := t.session.reader.readerBodySignal()
+		writeSignal(a, bsig, bsig.Peek()+1)
+	}
 }
 
 // NewSession prepares a book for the writer page.
@@ -216,13 +243,17 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  body.Len(),
 	}
-	s.SourceScroll = ui.NewScrollState()
+	s.reader = &sessionReader{session: s}
+	s.translator = &sessionTranslator{
+		session:      s,
+		SourceScroll: ui.NewScrollState(),
+		Source:       newTextDocument(source),
+		Translations: translations,
+	}
 	// The composer comes back the way the author left it.
 	s.draftSignal().Set(payload.ComposerDraft)
 	s.initEditorCursor()
-	s.Source = newTextDocument(source)
-	s.Translations = translations
-	s.RebuildTranslationPlan()
+	s.translator.RebuildTranslationPlan()
 	if len(s.Payload.Chapters) == 0 && s.Payload.Manuscript != "" {
 		s.Payload.Chapters = models.ScanChapters(body.String())
 	}
@@ -265,8 +296,8 @@ func (s *Session) Sync(a *App) {
 		s.scheduleSave(a)
 	}
 	bodyDirty := s.Body != nil && s.Body.Modified() && s.Body.Version() != s.scheduledBodyVersion
-	sourceDirty := s.Source != nil && s.Source.Modified() &&
-		s.Source.Version() != s.scheduledSourceVersion
+	sourceDirty := s.translator.Source != nil && s.translator.Source.Modified() &&
+		s.translator.Source.Version() != s.scheduledSourceVersion
 	if bodyDirty || sourceDirty {
 		s.scheduleSave(a)
 	}
@@ -341,8 +372,8 @@ func (s *Session) scheduleSave(a *App) {
 	if s.Body != nil {
 		s.scheduledBodyVersion = s.Body.Version()
 	}
-	if s.Source != nil {
-		s.scheduledSourceVersion = s.Source.Version()
+	if s.translator.Source != nil {
+		s.scheduledSourceVersion = s.translator.Source.Version()
 	}
 	s.saveTimer = time.AfterFunc(autosaveDelay, func() {
 		a.Update(func() {
@@ -361,7 +392,7 @@ func (s *Session) SaveNow(a *App) {
 	if s == nil {
 		return
 	}
-	s.flushTranslations(a)
+	s.translator.flushTranslations(a)
 	s.stopSaveTimer()
 	s.savePending = false
 	seq := s.saveSeq.Add(1)

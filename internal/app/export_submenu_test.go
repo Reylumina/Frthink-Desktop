@@ -26,7 +26,7 @@ func TestTheShelfMenuExportsABookItDoesNotOpen(t *testing.T) {
 	a.SaveAll()
 	a.router.Replace("/library")
 	dir := t.TempDir()
-	a.lastFileDir = dir
+	a.fileDialog.lastDir = dir
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
@@ -42,7 +42,7 @@ func TestTheShelfMenuExportsABookItDoesNotOpen(t *testing.T) {
 	}
 	waitFor(t, "the save dialog", func() bool {
 		tt.Frame()
-		return a.fileDialogOpen.Peek()
+		return a.fileDialog.open.Peek()
 	})
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
@@ -89,8 +89,8 @@ func TestTheShelfSubmenuIsReachableTwice(t *testing.T) {
 		t.Fatalf("the archive item is not reachable: %v", err)
 	}
 	tt.Frame()
-	if a.fileDialogOpen.Peek() {
-		a.fileDialogOpen.Set(false)
+	if a.fileDialog.open.Peek() {
+		a.fileDialog.open.Set(false)
 		a.Invalidate()
 	}
 	tt.Frame()

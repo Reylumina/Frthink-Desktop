@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/workflow"
 )
 
 func TestCharacterCardFromToolCall(t *testing.T) {
@@ -25,7 +26,7 @@ func TestCharacterCardFromToolCall(t *testing.T) {
 			]
 		}`,
 	}
-	card, err := characterCardFromToolCall(call)
+	card, err := workflow.CharacterCardFromToolCall(call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestCharacterCardFromToolCall(t *testing.T) {
 }
 
 func TestCharacterCardRejectsMissingName(t *testing.T) {
-	_, err := characterCardFromToolCall(models.LLMToolCall{
+	_, err := workflow.CharacterCardFromToolCall(models.LLMToolCall{
 		FunctionName: "create_character_card",
 		Arguments:    `{"name":"  "}`,
 	})
@@ -64,7 +65,7 @@ func TestMergeCharacterCardUpdatesByName(t *testing.T) {
 
 	card := models.NewCharacterCard("林渊")
 	card.Identity = "新身份"
-	merged, updated := mergeCharacterCard(&world, card)
+	merged, updated := workflow.MergeCharacterCard(&world, card)
 	if !updated {
 		t.Fatal("same-name card was appended instead of updated")
 	}
@@ -84,7 +85,7 @@ func TestMergeCharacterCardUpdatesByName(t *testing.T) {
 
 func TestMergeCharacterCardAppendsNewName(t *testing.T) {
 	world := models.WorldBook{}
-	_, updated := mergeCharacterCard(&world, models.NewCharacterCard("苏晚"))
+	_, updated := workflow.MergeCharacterCard(&world, models.NewCharacterCard("苏晚"))
 	if updated || len(world.Characters) != 1 {
 		t.Fatalf("world characters = %+v", world.Characters)
 	}
@@ -100,7 +101,7 @@ func TestMergeCharacterCardMatchesAnAlias(t *testing.T) {
 
 	incoming := models.NewCharacterCard(" 阿渊 ")
 	incoming.Identity = "剑修"
-	merged, updated := mergeCharacterCard(&world, incoming)
+	merged, updated := workflow.MergeCharacterCard(&world, incoming)
 	if !updated || len(world.Characters) != 1 {
 		t.Fatalf("characters = %+v", world.Characters)
 	}
@@ -122,7 +123,7 @@ func TestMergeCharacterCardKeepsFieldsTheModelOmitted(t *testing.T) {
 
 	incoming := models.NewCharacterCard("林渊")
 	incoming.Identity = "剑修"
-	mergeCharacterCard(&world, incoming)
+	workflow.MergeCharacterCard(&world, incoming)
 	got := world.Characters[0]
 	if got.Identity != "剑修" || got.Personality != "冷静" || got.Voice != "低沉" {
 		t.Fatalf("merged card = %+v", got)
@@ -131,7 +132,7 @@ func TestMergeCharacterCardKeepsFieldsTheModelOmitted(t *testing.T) {
 
 // Aliases are trimmed, deduplicated and never repeat the canonical name.
 func TestCharacterCardAliasesDropNameAndDuplicates(t *testing.T) {
-	card, err := characterCardFromToolCall(models.LLMToolCall{
+	card, err := workflow.CharacterCardFromToolCall(models.LLMToolCall{
 		FunctionName: "create_character_card",
 		Arguments:    `{"name":"林渊","aliases":["林渊","阿渊"," 阿渊 ",""]}`,
 	})
@@ -144,7 +145,7 @@ func TestCharacterCardAliasesDropNameAndDuplicates(t *testing.T) {
 }
 
 func TestCharacterIngestRequestDisablesThinkingAndUsesProviderBudget(t *testing.T) {
-	req := characterIngestRequest("deepseek-flash", "林渊是剑修。", 8192)
+	req := workflow.CharacterIngestRequest("deepseek-flash", "林渊是剑修。", 8192)
 	if req.Stream {
 		t.Fatal("expected non-streaming request")
 	}
@@ -161,8 +162,8 @@ func TestCharacterIngestRequestDisablesThinkingAndUsesProviderBudget(t *testing.
 		t.Fatalf("tool choice = %q, tools = %d", req.ToolChoiceName, len(req.Tools))
 	}
 
-	small := characterIngestRequest("deepseek-flash", "林渊是剑修。", 512)
-	if small.MaxTokens != minCharacterIngestTokens {
-		t.Fatalf("small MaxTokens = %d, want %d", small.MaxTokens, minCharacterIngestTokens)
+	small := workflow.CharacterIngestRequest("deepseek-flash", "林渊是剑修。", 512)
+	if small.MaxTokens != workflow.MinCharacterIngestTokens {
+		t.Fatalf("small MaxTokens = %d, want %d", small.MaxTokens, workflow.MinCharacterIngestTokens)
 	}
 }

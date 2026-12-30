@@ -17,30 +17,33 @@ import (
 )
 
 // ExportCurrentProject asks for a destination and writes a JSON file.
-func (a *App) ExportCurrentProject() { a.exportCurrentProject() }
+func (a *App) ExportCurrentProject() { a.archive.ExportCurrentProject() }
 
-func (a *App) exportCurrentProject() {
-	s := a.session
+// ExportCurrentProject asks for a destination and writes a JSON file.
+func (c *archiveController) ExportCurrentProject() { c.exportCurrentProject() }
+
+func (c *archiveController) exportCurrentProject() {
+	s := c.app.session
 	if s == nil {
-		a.Toast("书架里还没有书项目")
+		c.app.Toast("书架里还没有书项目")
 		return
 	}
-	s.SaveNow(a)
+	s.SaveNow(c.app)
 	if s.BodyError != "" || s.BodyWriteError != "" {
-		a.Error("正文读取异常，未导出")
+		c.app.Error("正文读取异常，未导出")
 		return
 	}
-	st := a.store
+	st := c.app.store
 	project := s.Project
 	payload := s.Payload
-	translations := slices.Clone(s.Translations)
-	settings := a.snapshot()
+	translations := slices.Clone(s.translator.Translations)
+	settings := c.app.snapshot()
 	var sourceSnapshot richtext.Text
-	if s.Source != nil {
-		sourceSnapshot = s.Source.Snapshot()
+	if s.translator.Source != nil {
+		sourceSnapshot = s.translator.Source.Snapshot()
 	}
 	title := project.Title
-	offload := a.window != nil
+	offload := c.app.window != nil
 	if offload {
 		project = models.CloneProject(project)
 		payload = models.CloneProjectPayload(s.Payload)
@@ -83,51 +86,54 @@ func (a *App) exportCurrentProject() {
 	}
 	if !offload {
 		data, err := build()
-		a.deliverProjectExport(data, err, title)
+		c.deliverProjectExport(data, err, title)
 		return
 	}
 	go func() {
 		data, err := build()
-		a.runOnUI(func() {
-			a.deliverProjectExport(data, err, title)
+		c.app.runOnUI(func() {
+			c.deliverProjectExport(data, err, title)
 		})
 	}()
 }
 
-func (a *App) deliverProjectExport(data []byte, err error, title string) {
+func (c *archiveController) deliverProjectExport(data []byte, err error, title string) {
 	if err != nil {
-		a.Error(err.Error())
+		c.app.Error(err.Error())
 		return
 	}
-	a.showSaveFile("导出书项目", projectExportName(title, "json"), []string{"json"}, func(path string) {
-		go a.writeProjectExport(path, data)
+	c.app.fileDialog.showSaveFile("导出书项目", projectExportName(title, "json"), []string{"json"}, func(path string) {
+		go c.writeProjectExport(path, data)
 	})
 }
 
-func (a *App) writeProjectExport(path string, data []byte) {
+func (c *archiveController) writeProjectExport(path string, data []byte) {
 	err := store.WriteFileAtomic(path, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
 	})
-	a.runOnUI(func() {
+	c.app.runOnUI(func() {
 		if err != nil {
-			a.Error("写入存档失败：" + err.Error())
+			c.app.Error("写入存档失败：" + err.Error())
 			return
 		}
-		a.Toast("书项目 JSON 已导出：" + filepath.Base(path))
+		c.app.Toast("书项目 JSON 已导出：" + filepath.Base(path))
 	})
 }
 
 // ImportArchive asks for a JSON file and adds every book it contains.
-func (a *App) ImportArchive() {
-	a.showOpenFile("导入书项目存档", []string{"json"}, func(path string) {
-		a.Toast("正在导入书项目存档…")
-		ownerID := a.settings.OwnerID
-		go a.importArchiveFile(path, ownerID)
+func (a *App) ImportArchive() { a.archive.ImportArchive() }
+
+// ImportArchive asks for a JSON file and adds every book it contains.
+func (c *archiveController) ImportArchive() {
+	c.app.fileDialog.showOpenFile("导入书项目存档", []string{"json"}, func(path string) {
+		c.app.Toast("正在导入书项目存档…")
+		ownerID := c.app.settings.OwnerID
+		go c.importArchiveFile(path, ownerID)
 	})
 }
 
-func (a *App) importArchiveFile(path, ownerID string) {
+func (c *archiveController) importArchiveFile(path, ownerID string) {
 	backups, readErr := frarchive.ReadFile(path)
 	shared := []models.UniverseEntry(nil)
 	imported := 0
@@ -135,92 +141,94 @@ func (a *App) importArchiveFile(path, ownerID string) {
 	if readErr == nil {
 		// The write half also runs here: a multi-book backup encrypts every
 		// payload and every page, which is not work for the UI thread.
-		shared, imported, writeErr = backup.ImportBooks(a.store, ownerID, backups)
+		shared, imported, writeErr = backup.ImportBooks(c.app.store, ownerID, backups)
 	}
-	a.Update(func() {
-		a.finishArchiveImport(backups, shared, imported, readErr, writeErr)
+	c.app.Update(func() {
+		c.finishArchiveImport(backups, shared, imported, readErr, writeErr)
 	})
 }
 
-func (a *App) finishArchiveImport(backups []frarchive.Backup, shared []models.UniverseEntry, imported int, readErr, writeErr error) {
+func (c *archiveController) finishArchiveImport(backups []frarchive.Backup, shared []models.UniverseEntry, imported int, readErr, writeErr error) {
 	if readErr != nil {
-		a.Error("导入失败：" + readErr.Error())
-		a.Invalidate()
+		c.app.Error("导入失败：" + readErr.Error())
+		c.bumpRev()
 		return
 	}
-	a.applyImportedArchive(backups, shared)
+	c.applyImportedArchive(backups, shared)
 	if writeErr != nil {
-		a.Error("导入时写入失败：" + writeErr.Error())
-		a.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(backups)-imported))
+		c.app.Error("导入时写入失败：" + writeErr.Error())
+		c.app.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(backups)-imported))
 	} else {
-		a.Toast(fmt.Sprintf("存档已导入，共 %d 本书", imported))
+		c.app.Toast(fmt.Sprintf("存档已导入，共 %d 本书", imported))
 	}
-	a.Invalidate()
+	c.bumpRev()
 }
 
-func (a *App) applyImportedArchive(backups []frarchive.Backup, shared []models.UniverseEntry) {
-	a.mergeUniverse(shared)
-	a.RefreshProjects()
-	a.showTrash = false
-	a.invalidateSidebar()
-	a.reopenImportedProject(backups)
+func (c *archiveController) applyImportedArchive(backups []frarchive.Backup, shared []models.UniverseEntry) {
+	c.mergeUniverse(shared)
+	c.app.RefreshProjects()
+	c.app.setShowTrash(false)
+	c.app.invalidateSidebar()
+	c.reopenImportedProject(backups)
 }
 
 // applyArchive is the UI half of an import: it writes the books through
 // backup.ImportBooks and then shows the result on the shelf. Tests drive this one.
-func (a *App) applyArchive(backups []frarchive.Backup) (int, error) {
-	shared, imported, err := backup.ImportBooks(a.store, a.settings.OwnerID, backups)
-	a.applyImportedArchive(backups, shared)
+func (c *archiveController) applyArchive(backups []frarchive.Backup) (int, error) {
+	shared, imported, err := backup.ImportBooks(c.app.store, c.app.settings.OwnerID, backups)
+	c.applyImportedArchive(backups, shared)
 	return imported, err
 }
 
-func (a *App) reopenImportedProject(backups []frarchive.Backup) {
+func (c *archiveController) reopenImportedProject(backups []frarchive.Backup) {
 	ids := make([]string, 0, len(backups))
-	for _, backup := range backups {
-		ids = append(ids, backup.Project.ID)
+	for _, b := range backups {
+		ids = append(ids, b.Project.ID)
 	}
-	a.refreshImportedProjects(ids)
+	c.refreshImportedProjects(ids)
 }
 
-func (a *App) refreshImportedProjects(ids []string) {
-	if a.session == nil || len(ids) == 0 {
+func (c *archiveController) refreshImportedProjects(ids []string) {
+	s := c.app.session
+	if s == nil || len(ids) == 0 {
 		return
 	}
-	openID := a.session.Project.ID
+	openID := s.Project.ID
 	if !slices.Contains(ids, openID) {
 		return
 	}
-	target := a.session.Project
-	if index := slices.IndexFunc(a.projects, func(project models.Project) bool {
+	target := s.Project
+	projects := c.app.projects
+	if index := slices.IndexFunc(projects, func(project models.Project) bool {
 		return project.ID == openID
 	}); index >= 0 {
-		target = a.projects[index]
+		target = projects[index]
 	}
-	route := a.router.Path()
-	a.session.Stop(a)
-	a.session.StopTranslation(a)
-	a.session.stopSaveTimer()
-	a.session = nil
-	a.refreshCoreRuntime()
-	a.OpenProject(target)
+	route := c.app.router.Path()
+	s.Stop(c.app)
+	s.translator.StopTranslation(c.app)
+	s.stopSaveTimer()
+	c.app.session = nil
+	c.app.pcCoreCtrl.refreshRuntime()
+	c.app.OpenProject(target)
 	if route != "" && route != routeWrite(openID) {
-		a.pendingRoute = route
+		c.app.pendingRoute = route
 	}
 }
 
 // mergeUniverse adds shared entries without duplicating ids and enables them
 // for the imported book.
-func (a *App) mergeUniverse(entries []models.UniverseEntry) {
+func (c *archiveController) mergeUniverse(entries []models.UniverseEntry) {
 	if len(entries) == 0 {
 		return
 	}
-	previous := a.snapshot()
+	previous := c.app.snapshot()
 	next := models.CloneAppSettings(previous)
 	if !frarchive.MergeUniverseEntries(&next, entries) {
 		return
 	}
-	if err := a.commit(previous, next, false); err != nil {
-		a.Error("保存共享世界书失败：" + err.Error())
+	if err := c.app.commit(previous, next, false); err != nil {
+		c.app.Error("保存共享世界书失败：" + err.Error())
 	}
 }
 

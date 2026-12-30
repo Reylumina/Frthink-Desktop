@@ -89,7 +89,7 @@ func (a *App) projectCoverSource(project models.Project) ui.ImageSource {
 				return
 			}
 			a.replaceCoverEntry(key, entry)
-			a.Invalidate()
+			a.bumpCoverRev()
 		})
 	}()
 	return nil
@@ -172,7 +172,7 @@ func (a *App) coverImageFor(key, raw string) ui.ImageSource {
 				return
 			}
 			a.replaceCoverEntry(key, entry)
-			a.Invalidate()
+			a.bumpCoverRev()
 		})
 	}()
 	return nil

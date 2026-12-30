@@ -49,10 +49,10 @@ func (s *Session) takeSnapshot(clone bool) saveSnapshot {
 		bodyVersion: bodyVersion,
 		bodyDirty:   s.bodyDirty || !bodySnapshot.Same(s.Body.saved),
 	}
-	if s.Source != nil && s.Source.Modified() && !s.SourceLoadFailed {
-		snap.Source = s.Source.Snapshot()
+	if t := s.translator; t.Source != nil && t.Source.Modified() && !t.SourceLoadFailed {
+		snap.Source = t.Source.Snapshot()
 		snap.hasSource = true
-		snap.sourceVersion = s.Source.Version()
+		snap.sourceVersion = t.Source.Version()
 	}
 	if s.BodyWindow != nil {
 		window := *s.BodyWindow
@@ -223,12 +223,12 @@ func (s *Session) applySave(a sessionSaveHost, result saveResult) {
 	if result.touchErr != nil {
 		a.Error("更新书项目信息失败：" + result.touchErr.Error())
 	}
-	if result.wroteSource && s.Source != nil && s.Source.Version() == result.sourceVersion {
-		s.Source.MarkSaved()
+	if result.wroteSource && s.translator.Source != nil && s.translator.Source.Version() == result.sourceVersion {
+		s.translator.Source.MarkSaved()
 	}
 	if result.bodyErr != nil || result.payloadErr != nil {
+		s.saveStatusRev.Set(s.saveStatusRev.Peek() + 1)
 		a.invalidateSidebar()
-		a.Invalidate()
 		return
 	}
 	s.BodyError = ""
@@ -248,8 +248,8 @@ func (s *Session) applySave(a sessionSaveHost, result saveResult) {
 		}
 		a.replaceProject(s.Project)
 	}
+	s.saveStatusRev.Set(s.saveStatusRev.Peek() + 1)
 	a.invalidateSidebar()
-	a.Invalidate()
 }
 
 func (s *Session) commitBodySave(result saveResult) {
@@ -298,7 +298,7 @@ func (a *App) replaceProject(project models.Project) {
 				rt := right.UpdatedAt.Truncate(time.Second)
 				return rt.Compare(lt)
 			})
-			a.projectsRev++
+			a.bumpProjectsRev()
 			a.invalidateSidebar()
 			return
 		}

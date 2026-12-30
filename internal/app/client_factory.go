@@ -5,6 +5,7 @@ import (
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/core/workflow"
 )
 
 // newProviderClient builds the client every network path uses. Keeping that in one
@@ -15,7 +16,7 @@ func (a *App) newProviderClient(provider *models.ProviderSetting, key string) ll
 	return llm.NewClient(provider.BaseURLForDisplay(), key, *provider, func(tokens int) {
 		a.Update(func() {
 			a.settings.TokenUsageTotal += tokens
-			a.Invalidate()
+			writeSignal(a, &a.usageRev, a.usageRev.Peek()+1)
 		})
 	})
 }
@@ -24,7 +25,7 @@ func (a *App) providerUsable(provider *models.ProviderSetting) bool {
 	if provider == nil || !provider.Enabled {
 		return false
 	}
-	if strings.TrimSpace(a.providerAPIKey(provider)) == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
+	if strings.TrimSpace(a.providerAPIKey(provider)) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		return false
 	}
 	return true

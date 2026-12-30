@@ -14,7 +14,7 @@ import (
 	"frthink/internal/textutil"
 )
 
-func (a *App) worldSettingSyncCard(s *Session, wide bool) {
+func (c *worldController) worldSettingSyncCard(s *Session, wide bool) {
 	world := &s.Payload.World
 	moduleCard(moduleHead{
 		Title: "本书资料与同步",
@@ -35,87 +35,90 @@ func (a *App) worldSettingSyncCard(s *Session, wide bool) {
 		if wide {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space4), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					a.worldSettingStatsRow(s, enabledChars, enabledEntries)
+					c.worldSettingStatsRow(s, enabledChars, enabledEntries)
 				})
-				a.worldSettingActionsRow(s)
+				c.worldSettingActionsRow(s)
 			})
 		} else {
-			a.worldSettingStatsRow(s, enabledChars, enabledEntries)
-			a.worldSettingActionsRow(s)
+			c.worldSettingStatsRow(s, enabledChars, enabledEntries)
+			c.worldSettingActionsRow(s)
 		}
 	})
 }
 
-func (a *App) worldSettingStatsRow(s *Session, enabledChars, enabledEntries int) {
-	c := ui.Current()
+func (c *worldController) worldSettingStatsRow(s *Session, enabledChars, enabledEntries int) {
+	ctx := ui.Current()
 	ui.Row().Style(style.Gap(Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
-		muted := deskColor(c, func(p palette) style.Color { return p.InkMuted })
+		muted := deskColor(ctx, func(p palette) style.Color { return p.InkMuted })
 		statusPillIn("正文 "+textutil.FormatCount(s.WordCount)+" 字", muted)
 		statusPillIn("已启用人物 "+strconv.Itoa(enabledChars)+" 张", muted)
 		statusPillIn("已启用世界书 "+strconv.Itoa(enabledEntries)+" 条", muted)
 	})
 }
 
-func (a *App) worldSettingActionsRow(s *Session) {
+func (c *worldController) worldSettingActionsRow(s *Session) {
 	ui.Row().Style(style.Gap(Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
-		if !a.worldTask.active() {
+		ui.Show(func() bool {
+			return !c.worldTaskActiveSig.Get()
+		}, func() {
 			primaryButton("从正文提取设定").OnClick(func() {
-				a.startWorldRefresh(s)
+				c.startWorldRefresh(s)
 			})
 			secondaryButton("重型蒸馏").OnClick(func() {
-				a.startHeavyDistillation(s)
+				c.app.pcCoreCtrl.startHeavyDistillation(s)
 			})
-		}
+		})
 		toggleLabel := "展开基础设定与大纲"
-		if a.worldOverviewExpanded {
+		if c.worldOverviewExpanded {
 			toggleLabel = "收起基础设定与大纲"
 		}
 		secondaryButton(toggleLabel).OnClick(func() {
-			a.worldOverviewExpanded = !a.worldOverviewExpanded
-			a.Invalidate()
+			c.worldOverviewExpanded = !c.worldOverviewExpanded
+			c.invalidateWorld()
 		})
 	})
 }
 
-func (a *App) worldSettingSourcesCard(s *Session) {
+func (c *worldController) worldSettingSourcesCard(s *Session) {
+	shared := c.app.sharedSources
 	moduleCard(moduleHead{
 		Title: "本地参考资料",
 		Hint:  "挂载外部 .txt / .md，随世界书注入。",
 		Actions: func() {
 			textAction("导入本地资料").OnClick(func() {
-				a.importLocalSource(s)
+				c.importLocalSource(s)
 			})
 			textAction("导入共享资料").OnClick(func() {
-				a.importSharedSource(s)
+				shared.importFile(s)
 			})
 		},
 	}, func() {
-		if len(s.Payload.LocalSourceDocuments) == 0 && len(a.sharedSources) == 0 {
+		if len(s.Payload.LocalSourceDocuments) == 0 && len(shared.docs) == 0 {
 			emptyState(iconBookPages, "尚未挂载本地参考文档",
 				"导入 .txt 或 .md 大纲与设定，勾选后随世界书注入上下文。", "", nil)
 			return
 		}
 		if len(s.Payload.LocalSourceDocuments) > 0 {
-			a.worldSettingLocalSources(s)
+			c.worldSettingLocalSources(s)
 		}
-		a.worldSettingSharedSources(s)
+		c.worldSettingSharedSources(s)
 	})
 }
 
-func (a *App) worldSettingLocalSources(s *Session) {
+func (c *worldController) worldSettingLocalSources(s *Session) {
 	for i := range s.Payload.LocalSourceDocuments {
 		doc := &s.Payload.LocalSourceDocuments[i]
-		a.worldSettingLocalSourceRow(s, doc, i)
+		c.worldSettingLocalSourceRow(s, doc, i)
 	}
 }
 
-func (a *App) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocument, index int) {
-	c := ui.Current()
+func (c *worldController) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocument, index int) {
+	ctx := ui.Current()
 	totalRunes := utf8.RuneCountInString(doc.Content)
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 			checkBox(&doc.EnabledForPrompt, doc.Name).OnChange(func() {
-				s.scheduleSave(a)
+				s.scheduleSave(c.app)
 			})
 			checkBox(&doc.SendWholeSource, "整篇").OnChange(func() {
 				if !doc.SendWholeSource && doc.PromptEndCodePoint <= doc.PromptStartCodePoint {
@@ -123,33 +126,33 @@ func (a *App) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocu
 					end := min(totalRunes, defaultSourceRangeRunes)
 					doc.PromptEndCodePoint = end
 				}
-				s.scheduleSave(a)
-				a.Invalidate()
+				s.scheduleSave(c.app)
+				c.invalidateWorld()
 			})
 			ui.Spacer().Style(style.Grow(1))
 			ui.Text(textutil.FormatCount(totalRunes)+" 字").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
 				style.FontFeatures("tnum"),
 			)
 			textAction("转为共享").OnClick(func() {
-				a.promoteLocalSource(s, index)
-				a.Invalidate()
+				c.app.sharedSources.promoteLocal(s, index)
+				c.invalidateWorld()
 			})
 			dangerAction("移除").OnClick(func() {
-				delete(a.rangeDrafts, doc.ID)
+				delete(c.app.rangeDrafts, doc.ID)
 				s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
-				s.scheduleSave(a)
-				a.Invalidate()
+				s.scheduleSave(c.app)
+				c.invalidateWorld()
 			})
 		})
 		if !doc.SendWholeSource {
-			if a.rangeDrafts == nil {
-				a.rangeDrafts = map[string]rangeDraft{}
+			if c.app.rangeDrafts == nil {
+				c.app.rangeDrafts = map[string]rangeDraft{}
 			}
 			curStart := max(0, doc.PromptStartCodePoint)
 			curEnd := max(0, doc.PromptEndCodePoint)
-			draft, ok := a.rangeDrafts[doc.ID]
+			draft, ok := c.app.rangeDrafts[doc.ID]
 			if !ok {
 				draft = rangeDraft{
 					start:       strconv.Itoa(curStart),
@@ -167,14 +170,14 @@ func (a *App) worldSettingLocalSourceRow(s *Session, doc *models.LocalSourceDocu
 					draft.syncedEnd = curEnd
 				}
 			}
-			a.worldSettingLocalRangeRow(s, doc, &draft)
-			a.rangeDrafts[doc.ID] = draft
+			c.worldSettingLocalRangeRow(s, doc, &draft)
+			c.app.rangeDrafts[doc.ID] = draft
 		}
 	})
 }
 
-func (a *App) worldSettingLocalRangeRow(s *Session, doc *models.LocalSourceDocument, draft *rangeDraft) {
-	c := ui.Current()
+func (c *worldController) worldSettingLocalRangeRow(s *Session, doc *models.LocalSourceDocument, draft *rangeDraft) {
+	ctx := ui.Current()
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Padding(0, 0, Space1, Space5),
@@ -183,97 +186,104 @@ func (a *App) worldSettingLocalRangeRow(s *Session, doc *models.LocalSourceDocum
 	).Children(func() {
 		ui.Text("截取字符").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		)
 		kit.CompactTextInput(&draft.start).Style(style.Width(84)).OnChange(func() {
 			if v, err := strconv.Atoi(strings.TrimSpace(draft.start)); err == nil && v >= 0 {
 				doc.PromptStartCodePoint = v
 				draft.syncedStart = v
-				a.rangeDrafts[doc.ID] = *draft
-				s.scheduleSave(a)
+				if c.app.rangeDrafts == nil {
+					c.app.rangeDrafts = map[string]rangeDraft{}
+				}
+				c.app.rangeDrafts[doc.ID] = *draft
+				s.scheduleSave(c.app)
 			}
 		})
 		ui.Text("—").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
 		)
 		kit.CompactTextInput(&draft.end).Style(style.Width(84)).OnChange(func() {
 			if v, err := strconv.Atoi(strings.TrimSpace(draft.end)); err == nil && v >= 0 {
 				doc.PromptEndCodePoint = v
 				draft.syncedEnd = v
-				a.rangeDrafts[doc.ID] = *draft
-				s.scheduleSave(a)
+				if c.app.rangeDrafts == nil {
+					c.app.rangeDrafts = map[string]rangeDraft{}
+				}
+				c.app.rangeDrafts[doc.ID] = *draft
+				s.scheduleSave(c.app)
 			}
 		})
 	})
 }
 
-func (a *App) worldSettingSharedSources(s *Session) {
-	if len(a.sharedSources) == 0 {
+func (c *worldController) worldSettingSharedSources(s *Session) {
+	shared := c.app.sharedSources
+	if len(shared.docs) == 0 {
 		return
 	}
-	c := ui.Current()
+	ctx := ui.Current()
 	divider()
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("共享资料").Style(
 			style.FontSize(TypeSmallSize),
 			style.FontWeight(600),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 		)
 		ui.Spacer().Style(style.Grow(1))
 		textAction("管理").OnClick(func() {
-			a.switchPage("/universe")
-			a.Invalidate()
+			c.app.switchPage("/universe")
 		})
 	})
-	ui.For(a.sharedSources, func(doc models.LocalSourceDocument) string { return doc.ID }, func(doc models.LocalSourceDocument) {
-		a.worldSettingSharedSourceRow(s, doc)
+	ui.For(shared.docs, func(doc models.LocalSourceDocument) string { return doc.ID }, func(doc models.LocalSourceDocument) {
+		c.worldSettingSharedSourceRow(s, doc)
 	})
 }
 
-func (a *App) worldSettingSharedSourceRow(s *Session, doc models.LocalSourceDocument) {
-	c := ui.Current()
+func (c *worldController) worldSettingSharedSourceRow(s *Session, doc models.LocalSourceDocument) {
+	ctx := ui.Current()
+	shared := c.app.sharedSources
 	linked := slices.Contains(s.Payload.SharedSourceIDs, doc.ID)
-	total := a.sharedSourceRuneCount(&doc)
+	total := shared.runeCount(&doc)
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		checkBox(&linked, doc.Name).OnChange(func() {
-			a.linkSharedSource(s, doc.ID, linked)
-			a.Invalidate()
+			shared.link(s, doc.ID, linked)
+			c.invalidateWorld()
 		})
 		ui.Spacer().Style(style.Grow(1))
 		ui.Text(textutil.FormatCount(total)+" 字").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
 			style.FontFeatures("tnum"),
 		)
 		textAction("编辑").OnClick(func() {
-			a.openSharedSourceModal(a.sharedSourceByID(doc.ID))
+			shared.openModal(shared.byID(doc.ID))
 		})
 	})
 }
 
-func (a *App) worldSettingOverview(s *Session, world *models.WorldBook, wide bool) {
+func (c *worldController) worldSettingOverview(s *Session, world *models.WorldBook, wide bool) {
 	if wide {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space4), style.Align(style.Stretch)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				a.worldAreaCard(s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 160)
+				c.worldAreaCard(s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 160)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				a.worldAreaCard(s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 160)
+				c.worldAreaCard(s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 160)
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space4), style.Align(style.Stretch)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				a.worldAreaCard(s, moduleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 180)
+				c.worldAreaCard(s, moduleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 180)
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				a.worldAreaCard(s, moduleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, &s.Payload.AssistantSupplement, 180)
+				c.worldAreaCard(s, moduleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, &s.Payload.AssistantSupplement, 180)
 			})
 		})
 		return
 	}
-	a.worldAreaCard(s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 140)
-	a.worldAreaCard(s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 100)
-	a.worldAreaCard(s, moduleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 160)
-	a.worldAreaCard(s, moduleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, &s.Payload.AssistantSupplement, 100)
+	c.worldAreaCard(s, moduleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 140)
+	c.worldAreaCard(s, moduleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 100)
+	c.worldAreaCard(s, moduleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 160)
+	c.worldAreaCard(s, moduleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, &s.Payload.AssistantSupplement, 100)
 }

@@ -17,76 +17,84 @@ type fileDialogState struct {
 	accept func(string)
 }
 
-type fileDialogUIState struct {
-	fileDialogOpen *ui.Signal[bool]
-	fileDialog     fileDialogState
-	lastFileDir    string
+type fileDialogController struct {
+	app     *App
+	open    *ui.Signal[bool]
+	state   fileDialogState
+	lastDir string
+}
+
+func newFileDialogController(a *App) *fileDialogController {
+	return &fileDialogController{
+		app:  a,
+		open: ui.NewSignal(false),
+	}
 }
 
 // openFileSaveDialog opens the native file-save dialog and runs onSave on the
 // chosen path.
-func (a *App) openFileSaveDialog(title, defaultName string, onSave func(path string)) {
-	a.showSaveFile(title, defaultName, []string{"json"}, func(path string) {
+func (c *fileDialogController) openFileSaveDialog(title, defaultName string, onSave func(path string)) {
+	c.showSaveFile(title, defaultName, []string{"json"}, func(path string) {
 		if strings.TrimSpace(path) != "" {
 			onSave(path)
 		}
 	})
 }
 
-func (a *App) showOpenFile(title string, exts []string, accept func(string)) {
-	a.showFileDialog(title, "open", "", exts, accept)
+func (c *fileDialogController) showOpenFile(title string, exts []string, accept func(string)) {
+	c.showFileDialog(title, "open", "", exts, accept)
 }
 
-func (a *App) showSaveFile(title, defaultName string, exts []string, accept func(string)) {
-	a.showFileDialog(title, "save", defaultName, exts, accept)
+func (c *fileDialogController) showSaveFile(title, defaultName string, exts []string, accept func(string)) {
+	c.showFileDialog(title, "save", defaultName, exts, accept)
 }
 
 // showOpenFolder uses the in-window picker; the native open dialog selects
 // files, not folders.
-func (a *App) showOpenFolder(title string, accept func(string)) {
-	a.openInWindowFileDialog(title, "dir", a.lastFileDir, "", nil, accept)
+func (c *fileDialogController) showOpenFolder(title string, accept func(string)) {
+	c.openInWindowFileDialog(title, "dir", c.lastDir, "", nil, accept)
 }
 
-func (a *App) showFileDialog(title, mode, defaultName string, exts []string, accept func(string)) {
+func (c *fileDialogController) showFileDialog(title, mode, defaultName string, exts []string, accept func(string)) {
 	exts = filedialog.NormalizeExtensions(exts)
-	dir := a.lastFileDir
-	if a.window != nil {
+	dir := c.lastDir
+	if c.app.window != nil {
 		go func() {
 			path, ok, fallback := showNativeFileDialog(title, mode, dir, defaultName, exts)
 			if fallback {
-				a.Update(func() {
-					a.openInWindowFileDialog(title, mode, dir, defaultName, exts, accept)
+				c.app.Update(func() {
+					c.openInWindowFileDialog(title, mode, dir, defaultName, exts, accept)
 				})
 				return
 			}
 			if !ok {
 				return
 			}
-			a.Update(func() {
-				a.lastFileDir = filepath.Dir(path)
+			c.app.Update(func() {
+				c.lastDir = filepath.Dir(path)
 				if accept != nil {
 					accept(path)
 				}
-				a.Invalidate()
+				c.app.Invalidate()
 			})
 		}()
 		return
 	}
-	a.openInWindowFileDialog(title, mode, dir, defaultName, exts, accept)
+	c.openInWindowFileDialog(title, mode, dir, defaultName, exts, accept)
 }
 
-func (a *App) openInWindowFileDialog(title, mode, dir, defaultName string, exts []string, accept func(string)) {
-	a.fileDialog = fileDialogState{
+func (c *fileDialogController) openInWindowFileDialog(title, mode, dir, defaultName string, exts []string, accept func(string)) {
+	c.state = fileDialogState{
 		dialog: filedialog.Dialog{
 			Mode:   fileDialogMode(mode),
 			Title:  title,
 			Exts:   exts,
-			Places: a.filePlaces(),
+			Places: c.filePlaces(),
 		},
 		accept: accept,
 	}
-	a.fileDialog.dialog.Begin(dir, defaultName)
-	writeSignal(a, a.fileDialogOpen, true)
+	c.state.dialog.Begin(dir, defaultName)
+	writeSignal(c.app, c.open, true)
 }
 
 func fileDialogMode(mode string) filedialog.Mode {
@@ -101,7 +109,7 @@ func fileDialogMode(mode string) filedialog.Mode {
 
 // filePlaces pins the folders the sidebar offers: the platform's known folders
 // that exist on this machine, without duplicates.
-func (a *App) filePlaces() []filedialog.Place {
+func (c *fileDialogController) filePlaces() []filedialog.Place {
 	places := make([]filedialog.Place, 0, 4)
 	seen := map[string]bool{}
 	for _, place := range systemFilePlaces() {
@@ -117,29 +125,29 @@ func (a *App) filePlaces() []filedialog.Place {
 	return places
 }
 
-// fileDialogView draws one frame of the picker and applies its result: closing
-// hides the sheet, accepting remembers the folder and hands the path back.
-func (a *App) fileDialogView() {
-	a.fileDialog.dialog.View(func(path string) {
-		accept := a.fileDialog.accept
-		a.clearFileDialog()
+// view draws one frame of the picker and applies its result: closing hides the
+// sheet, accepting remembers the folder and hands the path back.
+func (c *fileDialogController) view() {
+	c.state.dialog.View(func(path string) {
+		accept := c.state.accept
+		c.clear()
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			a.lastFileDir = path
+			c.lastDir = path
 		} else {
-			a.lastFileDir = filepath.Dir(path)
+			c.lastDir = filepath.Dir(path)
 		}
 		if accept != nil {
 			accept(path)
 		}
-		a.Invalidate()
+		c.app.Invalidate()
 	}, func() {
-		a.clearFileDialog()
+		c.clear()
 	})
 }
 
-// clearFileDialog drops the picker and its directory listing so a large
-// listing is not retained after the sheet closes.
-func (a *App) clearFileDialog() {
-	writeSignal(a, a.fileDialogOpen, false)
-	a.fileDialog = fileDialogState{}
+// clear drops the picker and its directory listing so a large listing is not
+// retained after the sheet closes.
+func (c *fileDialogController) clear() {
+	writeSignal(c.app, c.open, false)
+	c.state = fileDialogState{}
 }

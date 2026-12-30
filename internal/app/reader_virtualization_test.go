@@ -43,15 +43,16 @@ func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T)
 	tester.Frame()
 
 	want := models.SplitParagraphs(body)
-	if got := s.readerParagraphCount(); got != len(want) {
+	r := s.reader
+	if got := r.readerParagraphCount(); got != len(want) {
 		t.Fatalf("virtual paragraph count = %d, want %d", got, len(want))
 	}
-	if len(s.readerPrefixRefs) == 0 || len(s.ReaderParagraphs) >= len(want) {
+	if len(r.readerPrefixRefs) == 0 || len(r.ReaderParagraphs) >= len(want) {
 		t.Fatalf("prefix was materialized: refs=%d window=%d whole=%d",
-			len(s.readerPrefixRefs), len(s.ReaderParagraphs), len(want))
+			len(r.readerPrefixRefs), len(r.ReaderParagraphs), len(want))
 	}
 	for i := range want {
-		got, ok := s.readerParagraphAt(i)
+		got, ok := r.readerParagraphAt(i)
 		if !ok {
 			t.Fatalf("paragraph %d was not resolved", i)
 		}
@@ -60,22 +61,22 @@ func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T)
 				got.UTF16, textutil.Preview(got.Text, 24), want[i].UTF16, textutil.Preview(want[i].Text, 24))
 		}
 	}
-	if len(s.readerPages.entries) > pageCacheEntries {
-		t.Fatalf("page cache kept %d pages, budget %d", len(s.readerPages.entries), pageCacheEntries)
+	if len(r.readerPages.entries) > pageCacheEntries {
+		t.Fatalf("page cache kept %d pages, budget %d", len(r.readerPages.entries), pageCacheEntries)
 	}
 
-	s.SetReaderQuery("首页唯一关键词")
-	if len(s.ReaderMatches) != 1 || s.ReaderMatches[0] >= len(s.readerPrefixRefs) {
-		t.Fatalf("prefix search matches = %v, prefix refs = %d", s.ReaderMatches, len(s.readerPrefixRefs))
+	r.SetReaderQuery("首页唯一关键词")
+	if len(r.ReaderMatches) != 1 || r.ReaderMatches[0] >= len(r.readerPrefixRefs) {
+		t.Fatalf("prefix search matches = %v, prefix refs = %d", r.ReaderMatches, len(r.readerPrefixRefs))
 	}
 	last := len(want) - 1
-	if got := s.readerIndexForOffset(want[last].UTF16); got != last {
+	if got := r.readerIndexForOffset(want[last].UTF16); got != last {
 		t.Fatalf("index for last offset = %d, want %d", got, last)
 	}
 
-	s.releaseReaderCache()
-	if len(s.ReaderParagraphs) != 0 || len(s.readerPrefixRefs) != 0 || len(s.readerPages.entries) != 0 {
+	r.releaseReaderCache()
+	if len(r.ReaderParagraphs) != 0 || len(r.readerPrefixRefs) != 0 || len(r.readerPages.entries) != 0 {
 		t.Fatalf("release left reader cache behind: window=%d refs=%d pages=%d",
-			len(s.ReaderParagraphs), len(s.readerPrefixRefs), len(s.readerPages.entries))
+			len(r.ReaderParagraphs), len(r.readerPrefixRefs), len(r.readerPages.entries))
 	}
 }

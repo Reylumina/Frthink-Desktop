@@ -41,8 +41,8 @@ func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
 	}
 	checkIsolated("opening the rewrite popover")
 
-	run := a.rewriteTask.begin(func() {})
-	a.invalidateRewrite()
+	run := a.rewrite.task.Begin(func() {})
+	a.rewrite.invalidate()
 	tt.Frame()
 	checkIsolated("starting a rewrite")
 	if !tt.HasText("正在改写…") {
@@ -60,8 +60,8 @@ func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
 	if !tt.Focused(instructionName) {
 		t.Fatal("rewrite instruction lost focus while typing")
 	}
-	if a.rewriteInstruction != "保持" {
-		t.Fatalf("rewriteInstruction = %q, want %q", a.rewriteInstruction, "保持")
+	if a.rewrite.instruction != "保持" {
+		t.Fatalf("rewriteInstruction = %q, want %q", a.rewrite.instruction, "保持")
 	}
 
 	findPreview := func(value string) bool {
@@ -73,7 +73,7 @@ func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
 		return false
 	}
 
-	a.appendRewriteDelta(run, "第一段。")
+	a.rewrite.appendDelta(run, "第一段。")
 	tt.Frame()
 	checkIsolated("streaming a rewrite delta")
 	if !tt.HasText("改写结果") || !findPreview("第一段。") {
@@ -87,7 +87,7 @@ func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
 		t.Fatalf("instruction after streaming = %+v, %v", field, ok)
 	}
 
-	a.appendRewriteDelta(run, "第二段。")
+	a.rewrite.appendDelta(run, "第二段。")
 	tt.Frame()
 	checkIsolated("streaming a second rewrite delta")
 	if !findPreview("第一段。第二段。") {
@@ -123,8 +123,8 @@ func TestRewritePopoverStreamsWithoutRebuildingWriterPage(t *testing.T) {
 		t.Fatalf("instruction after prompt chip = %+v, %v; want %q", field, ok, "保持\n"+prompt)
 	}
 
-	a.rewriteResult = ""
-	a.applyRewrite(s)
+	a.rewrite.result = ""
+	a.rewrite.apply(s)
 	tt.Frame()
 	checkIsolated("showing a rewrite error")
 	if !tt.HasText("改写结果为空") {
@@ -146,15 +146,15 @@ func TestRewriteStaleVersion(t *testing.T) {
 	s.Body.Set("hello world")
 	s.Body.SetSelection(0, 5)
 
-	a.beginRewrite(s)
+	a.rewrite.begin(s)
 	s.Body.ReplaceRange("", 0, 0, "hello ", false)
-	a.rewriteResult = "hi"
-	a.applyRewrite(s)
+	a.rewrite.result = "hi"
+	a.rewrite.apply(s)
 
 	if got := s.Body.String(); got != "hello hello world" {
 		t.Fatalf("manuscript changed after stale version: %q", got)
 	}
-	if !strings.Contains(a.rewriteError, "选区已失效") {
-		t.Fatalf("rewriteError = %q, want stale-selection error", a.rewriteError)
+	if !strings.Contains(a.rewrite.errText, "选区已失效") {
+		t.Fatalf("rewriteError = %q, want stale-selection error", a.rewrite.errText)
 	}
 }

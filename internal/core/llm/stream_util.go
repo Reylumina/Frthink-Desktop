@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -34,10 +35,19 @@ const (
 // MaxAttempts counts the initial attempt; zero means the default of two.
 type StreamRetryPolicy struct {
 	MaxAttempts int
+	// Backoff returns the delay before retrying after a failed 0-based attempt.
+	// When nil, StreamBackoffDelay is used.
+	Backoff func(attempt int) time.Duration
+	// OnRetry is invoked right before opening the next attempt.
+	OnRetry func(attempt int, delay time.Duration, fault RequestFault)
 }
 
 // DefaultStreamRetryPolicy allows one retry for transient and timeout errors.
 var DefaultStreamRetryPolicy = StreamRetryPolicy{MaxAttempts: 2}
+
+// RecoveryStreamRetryPolicy allows the initial attempt plus five backoff
+// retries (1s, 2s, 4s, 8s, 15s) matching Android v0.8.405.
+var RecoveryStreamRetryPolicy = StreamRetryPolicy{MaxAttempts: 6}
 
 // ShouldRetry reports whether attempt (0-based) may be retried after err.
 func (p StreamRetryPolicy) ShouldRetry(attempt int, err error) bool {

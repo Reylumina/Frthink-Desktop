@@ -16,8 +16,8 @@ func TestTypingWorldCharacterNameKeepsEditorMounted(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
 
 	a.session.Payload.World.Characters = []models.CharacterCard{models.NewCharacterCard("旧名")}
-	a.setWorldSection("人物卡")
-	a.setWorldCharacter(0)
+	a.world.setWorldSection("人物卡")
+	a.world.setWorldCharacter(0)
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 	if !tt.HasText("旧名") {
@@ -59,7 +59,7 @@ func TestTypingCorpusLibraryNameUpdatesSelectorWithoutMainRemake(t *testing.T) {
 			ID: "entry-ui", Title: "旧句", Category: "景物", Text: "雨落在铁皮屋顶上。", Tags: []string{},
 		}},
 	}}
-	a.corpusLibrary = 0
+	a.corpus.library = 0
 	tt := newAppTester(t, a, 1280, 1400)
 	tt.Frame()
 	a.router.Push("/materials/corpus")
@@ -103,7 +103,7 @@ func TestTypingCorpusEntryTitleKeepsEditorMounted(t *testing.T) {
 			ID: "entry-ui", Title: "旧句", Category: "景物", Text: "雨落在铁皮屋顶上。", Tags: []string{},
 		}},
 	}}
-	a.corpusLibrary = 0
+	a.corpus.library = 0
 	tt := newAppTester(t, a, 1280, 1400)
 	tt.Frame()
 	a.router.Push("/materials/corpus")
@@ -169,9 +169,9 @@ func TestReaderDisplaySlidersUpdateBodyWithoutMainRemake(t *testing.T) {
 	revBefore := a.rev.Peek()
 	buildsBefore := builds()
 	for _, slider := range sliders {
-		bodyRev := s.readerBodySignal().Peek()
+		bodyRev := s.reader.readerBodySignal().Peek()
 		dragSliderToEnd(tt, slider)
-		if got := s.readerBodySignal().Peek(); got <= bodyRev {
+		if got := s.reader.readerBodySignal().Peek(); got <= bodyRev {
 			t.Fatalf("reader body revision = %d, want > %d", got, bodyRev)
 		}
 		if !tt.HasText("护眼深色纸张") {

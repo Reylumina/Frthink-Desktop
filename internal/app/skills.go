@@ -9,83 +9,108 @@ import (
 	"frthink/internal/core/models"
 )
 
-type skillsState struct {
-	skillsSelectedSig ui.Signal[string]
+type skillsController struct {
+	app         *App
+	selectedSig ui.Signal[string]
+	rev         ui.Signal[uint64]
 }
 
-func (a *App) skillsWorkspace() {
-	skillsview.Render(skillsview.Props{
-		Skills:          a.settings.Skills,
-		GlobalPreset:    &a.settings.GlobalPreset,
-		AIFlavorRules:   &a.settings.AIFlavorRules,
-		Selected:        a.skillsSelectedSignal(),
-		Narrow:          isNarrow() || a.pageWidth() < 900,
-		OnSelect:        a.setSkillsSelected,
-		OnCreate:        a.newSkill,
-		OnDelete:        a.deleteSkill,
-		OnConfirmDelete: a.confirmDelete,
-		OnToggle: func(id string, enabled bool) {
-			if saved := a.skillByID(id); saved != nil {
-				saved.Enabled = enabled
-			}
-			a.saveUniverseSettings()
-			a.Invalidate()
-		},
-		OnSave:  a.saveUniverseSettings,
-		OnToast: a.Toast,
+func newSkillsController(a *App) *skillsController {
+	return &skillsController{app: a}
+}
+
+func (c *skillsController) bumpRev() {
+	if c == nil || c.app == nil || c.app.closed.Load() {
+		return
+	}
+	postSignal(c.app, func() {
+		c.rev.Set(c.rev.Peek() + 1)
 	})
 }
 
-func (a *App) ensureSkillSelection() {
-	selected := a.skillsSelectedSignal().Peek()
-	valid := selected == skillsview.PresetID || selected == skillsview.FlavorID || a.skillByID(selected) != nil
+func (c *skillsController) workspace() {
+	ui.Dynamic(func() {
+		c.rev.Get()
+		settings := &c.app.settings
+		skillsview.Render(skillsview.Props{
+			Skills:          settings.Skills,
+			GlobalPreset:    &settings.GlobalPreset,
+			AIFlavorRules:   &settings.AIFlavorRules,
+			Selected:        c.selectedSignal(),
+			Narrow:          isNarrow() || c.app.pageWidth() < 900,
+			OnSelect:        c.setSelected,
+			OnCreate:        c.newSkill,
+			OnDelete:        c.deleteSkill,
+			OnConfirmDelete: c.app.confirm.confirmDelete,
+			OnToggle: func(id string, enabled bool) {
+				if saved := c.skillByID(id); saved != nil {
+					saved.Enabled = enabled
+				}
+				c.app.universe.saveSettings()
+				c.bumpRev()
+			},
+			OnSave:  c.app.universe.saveSettings,
+			OnToast: c.app.Toast,
+		})
+	})
+}
+
+func (c *skillsController) ensureSelection() {
+	selected := c.selectedSignal().Peek()
+	valid := selected == skillsview.PresetID || selected == skillsview.FlavorID || c.skillByID(selected) != nil
 	if valid {
 		return
 	}
+	settings := &c.app.settings
 	next := skillsview.PresetID
-	if len(a.settings.Skills) > 0 {
-		next = a.settings.Skills[0].ID
+	if len(settings.Skills) > 0 {
+		next = settings.Skills[0].ID
 	}
-	a.setSkillsSelected(next)
+	c.setSelected(next)
 }
 
-func (a *App) skillsSelectedSignal() *ui.Signal[string] { return &a.skillsSelectedSig }
+func (c *skillsController) selectedSignal() *ui.Signal[string] { return &c.selectedSig }
 
-func (a *App) setSkillsSelected(id string) {
-	if a.skillsSelectedSig.Peek() != id {
-		writeSignal(a, &a.skillsSelectedSig, id)
+func (c *skillsController) setSelected(id string) {
+	if c.selectedSig.Peek() != id {
+		postSignal(c.app, func() {
+			c.selectedSig.Set(id)
+		})
 	}
 }
 
-func (a *App) newSkill() {
+func (c *skillsController) newSkill() {
+	settings := &c.app.settings
 	skill := models.Skill{ID: models.NewID(), Enabled: true}
-	a.settings.Skills = append(a.settings.Skills, skill)
-	a.setSkillsSelected(skill.ID)
-	a.Invalidate()
+	settings.Skills = append(settings.Skills, skill)
+	c.setSelected(skill.ID)
+	c.bumpRev()
 }
 
-func (a *App) skillByID(id string) *models.Skill {
-	for i := range a.settings.Skills {
-		if a.settings.Skills[i].ID == id {
-			return &a.settings.Skills[i]
+func (c *skillsController) skillByID(id string) *models.Skill {
+	settings := &c.app.settings
+	for i := range settings.Skills {
+		if settings.Skills[i].ID == id {
+			return &settings.Skills[i]
 		}
 	}
 	return nil
 }
 
-func (a *App) deleteSkill(id string) {
-	if i := slices.IndexFunc(a.settings.Skills, func(skill models.Skill) bool { return skill.ID == id }); i >= 0 {
-		a.settings.Skills = slices.Delete(a.settings.Skills, i, i+1)
+func (c *skillsController) deleteSkill(id string) {
+	settings := &c.app.settings
+	if i := slices.IndexFunc(settings.Skills, func(skill models.Skill) bool { return skill.ID == id }); i >= 0 {
+		settings.Skills = slices.Delete(settings.Skills, i, i+1)
 	}
-	if a.skillsSelectedSignal().Peek() == id {
+	if c.selectedSignal().Peek() == id {
 		next := skillsview.PresetID
-		if len(a.settings.Skills) > 0 {
-			next = a.settings.Skills[0].ID
+		if len(settings.Skills) > 0 {
+			next = settings.Skills[0].ID
 		}
-		a.setSkillsSelected(next)
+		c.setSelected(next)
 	}
-	if a.saveUniverseSettings() {
-		a.Toast("已删除技能")
+	if c.app.universe.saveSettings() {
+		c.app.Toast("已删除技能")
 	}
-	a.Invalidate()
+	c.bumpRev()
 }

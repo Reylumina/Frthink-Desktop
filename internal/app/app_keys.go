@@ -94,7 +94,7 @@ func (a *App) SetAPIKey(providerID, key string) error {
 		return nil
 	}
 	a.apiKeys[providerID] = key
-	a.refreshCoreRuntime()
+	a.pcCoreCtrl.refreshRuntime()
 	if strings.TrimSpace(key) == "" {
 		_ = mygo.Secrets.Delete("frthink.provider." + providerID)
 		return nil
@@ -129,19 +129,19 @@ func (a *App) SaveSettings() {
 	a.replace(a.snapshot())
 	if err := a.saveNow(); err != nil {
 		a.settingsStatus = "保存失败：" + err.Error()
-		a.Invalidate()
+		a.bumpProviderRev()
 		return
 	}
 	if provider := a.selectedProvider(); provider != nil {
 		if err := a.SetAPIKey(providerKeyAccount(provider), a.apiKeyDraft); err != nil {
 			a.settingsStatus = "API Key 保存失败：" + err.Error()
-			a.Invalidate()
+			a.bumpProviderRev()
 			return
 		}
 	}
 	a.ApplyTheme()
 	a.settingsStatus = "已保存"
-	a.Invalidate()
+	a.bumpProviderRev()
 	a.Toast("设置已保存")
 }
 

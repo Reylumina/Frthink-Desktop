@@ -75,9 +75,9 @@ func TestReadCoverImageRejectsWhatItCannotUse(t *testing.T) {
 // import goroutine, and the field is written on the UI thread afterwards.
 func TestCoverImportLandsOnTheUIThread(t *testing.T) {
 	a := newTestApp(t)
-	a.bookCoverPayload = ""
-	a.applyBookCover(writeTempFile(t, "cover.png", pngBytes(t)))
-	waitFor(t, "the cover", func() bool { return a.bookCoverPayload != "" })
+	a.bookInfo.coverPayload = ""
+	a.bookInfo.applyCover(writeTempFile(t, "cover.png", pngBytes(t)))
+	waitFor(t, "the cover", func() bool { return a.bookInfo.coverPayload != "" })
 }
 
 func encodedCover(t *testing.T, width, height int) string {
@@ -167,11 +167,11 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("封面书")
 	project := a.session.Project
-	a.beginBookInfo(project)
-	a.bookCoverPayload = encodedCover(t, 64, 48)
-	a.saveBookInfo()
-	if a.bookInfoOpen.Peek() || a.bookCoverPayload != "" {
-		t.Fatalf("dialog left state behind: open=%v payload=%d", a.bookInfoOpen.Peek(), len(a.bookCoverPayload))
+	a.bookInfo.begin(project)
+	a.bookInfo.coverPayload = encodedCover(t, 64, 48)
+	a.bookInfo.save()
+	if a.bookInfo.open.Peek() || a.bookInfo.coverPayload != "" {
+		t.Fatalf("dialog left state behind: open=%v payload=%d", a.bookInfo.open.Peek(), len(a.bookInfo.coverPayload))
 	}
 	var updated models.Project
 	for _, item := range a.projects {

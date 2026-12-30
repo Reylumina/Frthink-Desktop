@@ -87,7 +87,7 @@ func TestCorpusSettingsExtractAndSearchUI(t *testing.T) {
 		t.Fatalf("expected 2 rendered corpus entries before filtering, got %d (%q)", countDeleteButtons(), tt.Texts())
 	}
 
-	a.corpusSearchSignal().Set("雨线")
+	a.corpus.searchSig.Set("雨线")
 	a.Invalidate()
 	tt.Frame()
 	if countDeleteButtons() != 1 || !tt.HasText("清除筛选") {
@@ -98,7 +98,7 @@ func TestCorpusSettingsExtractAndSearchUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if search := a.corpusSearchSignal().Peek(); search != "" || countDeleteButtons() != 2 {
+	if search := a.corpus.searchSignal().Peek(); search != "" || countDeleteButtons() != 2 {
 		t.Fatalf("clear filter failed: search=%q count=%d", search, countDeleteButtons())
 	}
 }

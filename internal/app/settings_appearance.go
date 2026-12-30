@@ -11,24 +11,33 @@ import (
 	"frthink/internal/textutil"
 )
 
-type appearanceState struct {
-	appearancePreviewRev ui.Signal[uint64]
-	themeMode            *ui.Signal[models.AppTheme]
-	themeFamily          *ui.Signal[design.ThemeName]
+type appearanceController struct {
+	app         *App
+	previewRev  ui.Signal[uint64]
+	themeMode   *ui.Signal[models.AppTheme]
+	themeFamily *ui.Signal[design.ThemeName]
 }
 
-func (a *App) appearancePreview() {
+func newAppearanceController(a *App) *appearanceController {
+	return &appearanceController{
+		app:         a,
+		themeMode:   ui.NewSignal(models.ThemeSystem),
+		themeFamily: ui.NewSignal(design.ThemeEditorial),
+	}
+}
+
+func (c *appearanceController) preview() {
 	ui.Dynamic(func() {
-		a.appearancePreviewSignal().Get()
-		c := ui.Current()
-		typography := a.bodyTypography()
+		c.previewSignal().Get()
+		ctx := ui.Current()
+		typography := c.app.bodyTypography()
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 			ui.Text("第一章 夜航船").Style(
 				style.Font(typography.FontFamily),
 				style.FontSize(TypeSubtitleSize),
 				style.LineHeight(TypeSubtitleLine),
 				style.FontWeight(600),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			)
 			ui.Column().Style(style.Width(style.Fill), style.Gap(float32(typography.ParagraphGap))).Children(func() {
 				ui.For(appearanceSampleProse, func(paragraph string) string { return paragraph }, func(paragraph string) {
@@ -36,7 +45,7 @@ func (a *App) appearancePreview() {
 						style.Font(typography.FontFamily),
 						style.FontSize(float32(typography.FontSize)),
 						style.LineHeight(float32(typography.LineHeight)),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+						style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 					)
 				})
 			})
@@ -44,18 +53,18 @@ func (a *App) appearancePreview() {
 	})
 }
 
-func (s *appearanceState) appearancePreviewSignal() *ui.Signal[uint64] {
-	return &s.appearancePreviewRev
+func (c *appearanceController) previewSignal() *ui.Signal[uint64] {
+	return &c.previewRev
 }
 
-func (s *appearanceState) bumpAppearancePreview() {
-	s.appearancePreviewRev.Set(s.appearancePreviewRev.Peek() + 1)
+func (c *appearanceController) bumpPreview() {
+	c.previewRev.Set(c.previewRev.Peek() + 1)
 }
 
 // shortcutsCard lists the window's key bindings. Every row is a binding the app
 // registers in its view; nothing here is aspirational.
-func (a *App) shortcutsCard() {
-	c := ui.Current()
+func (c *appearanceController) shortcutsCard() {
+	ctx := ui.Current()
 	moduleCard(moduleHead{Title: "快捷键"}, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
 			ui.For(appShortcuts, func(row appShortcut) string { return row.keys }, func(row appShortcut) {
@@ -67,7 +76,7 @@ func (a *App) shortcutsCard() {
 				).Children(func() {
 					ui.Text(row.action).Style(
 						style.FontSize(TypeUISize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+						style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 						style.Grow(1),
 						style.MaxLines(1),
 					)
@@ -92,23 +101,24 @@ var appShortcuts = []appShortcut{
 	{"Ctrl + 2", "阅读"},
 }
 
-func (a *App) globalSettings() {
+func (c *appearanceController) globalSettings() {
+	settings := &c.app.settings
 	ui.Column().Style(style.Gap(Space4)).Children(func() {
 		// Appearance and family are one decision — what the desk looks like — so
 		// they sit closer to each other than anything else on the page.
 		ui.Column().Style(style.Gap(Space3)).Children(func() {
-			a.themeRow()
-			a.themeSwatchStrip()
-			a.uiFontRow()
-			a.readerFontRow()
+			c.themeRow()
+			c.themeSwatchStrip()
+			c.uiFontRow()
+			c.readerFontRow()
 		})
 		ui.Column().Style(style.Gap(Space4)).Children(func() {
 			typographySliders(typographySliderProps{
 				sizeLabel: "正文字号", lineLabel: "行间距", gapLabel: "段落间距",
-				size: &a.settings.BodyFontSize, lineHeight: &a.settings.ReaderLineHeight, gap: &a.settings.ParagraphGap,
+				size: &settings.BodyFontSize, lineHeight: &settings.ReaderLineHeight, gap: &settings.ParagraphGap,
 				onChange: func() {
-					a.scheduleSettingsSave()
-					a.bumpAppearancePreview()
+					c.app.scheduleSettingsSave()
+					c.bumpPreview()
 				},
 			})
 		})
@@ -118,10 +128,10 @@ func (a *App) globalSettings() {
 // themeRow switches appearance mode (System / Light / Dark 3-in-1 icon);
 // the six style families live in the swatch strip below so there is one control
 // per choice.
-func (a *App) themeRow() {
-	c := ui.Current()
+func (c *appearanceController) themeRow() {
+	ctx := ui.Current()
 	modeLabel := func() string {
-		switch a.themeMode.Get() {
+		switch c.themeMode.Get() {
 		case models.ThemeLight:
 			return "浅色"
 		case models.ThemeDark:
@@ -135,28 +145,28 @@ func (a *App) themeRow() {
 		ui.Row().Style(style.Gap(Space2), style.Align(style.Center)).Children(func() {
 			ui.Text(modeLabel).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
-			a.appearanceCycleButton()
+			c.app.appearanceCycleButton()
 		})
 	})
 }
 
-func (a *App) selectThemeName(name design.ThemeName) {
-	a.settings.ThemeName = string(name)
-	a.scheduleSettingsSave()
-	a.ApplyTheme()
+func (c *appearanceController) selectThemeName(name design.ThemeName) {
+	c.app.settings.ThemeName = string(name)
+	c.app.scheduleSettingsSave()
+	c.app.ApplyTheme()
 }
 
-func (a *App) uiFontRow() {
-	a.fontChoiceRow("界面字体", &a.settings.UIFont)
+func (c *appearanceController) uiFontRow() {
+	c.fontChoiceRow("界面字体", &c.app.settings.UIFont)
 }
 
-func (a *App) readerFontRow() {
-	a.fontChoiceRow("阅读字体", &a.settings.ReaderFont)
+func (c *appearanceController) readerFontRow() {
+	c.fontChoiceRow("阅读字体", &c.app.settings.ReaderFont)
 }
 
-func (a *App) fontChoiceRow(title string, target *models.ReaderFontChoice) {
+func (c *appearanceController) fontChoiceRow(title string, target *models.ReaderFontChoice) {
 	choices := models.AllReaderFontChoices()
 	labels := make([]string, len(choices))
 	current := target.Title()
@@ -178,22 +188,22 @@ func (a *App) fontChoiceRow(title string, target *models.ReaderFontChoice) {
 					return
 				}
 				*target = choices[index]
-				a.scheduleSettingsSave()
-				if target == &a.settings.UIFont {
-					a.ApplyTheme()
-					a.invalidateSidebar()
+				c.app.scheduleSettingsSave()
+				if target == &c.app.settings.UIFont {
+					c.app.ApplyTheme()
+					c.app.invalidateSidebar()
 				}
-				a.Invalidate()
+				c.app.Invalidate()
 			})
 		})
 	})
 }
 
-func (a *App) themeSwatchStrip() {
-	c := ui.Current()
+func (c *appearanceController) themeSwatchStrip() {
+	ctx := ui.Current()
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Wrap(true)).Children(func() {
 		ui.For(design.ThemeNames(), func(name design.ThemeName) string { return string(name) }, func(name design.ThemeName) {
-			selected := func() bool { return a.themeFamily.Get() == name }
+			selected := func() bool { return c.themeFamily.Get() == name }
 			pillStyle := []style.Attr{
 				style.Height(ControlHeight),
 				style.Padding(0, Space3),
@@ -203,7 +213,7 @@ func (a *App) themeSwatchStrip() {
 				style.BorderWidth(1),
 				style.Pressed(style.Scale(0.96)),
 				motionPress,
-				deskStyle(c, func(p palette) style.Attr {
+				deskStyle(ctx, func(p palette) style.Attr {
 					attrs := style.Of(
 						style.BorderColor(p.Rule),
 						style.Hover(style.Background(p.Hover)),
@@ -222,7 +232,7 @@ func (a *App) themeSwatchStrip() {
 					style.Height(12),
 					style.Radius(RadiusMark),
 					style.Overflow(style.Clip),
-					themeStyle(c, func(t *ui.Theme, _ design.Palette) style.Attr {
+					themeStyle(ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
 						pal := design.PaletteFor(name, t.Dark)
 						return style.Of(
 							style.Background(pal.Paper),
@@ -234,14 +244,14 @@ func (a *App) themeSwatchStrip() {
 					ui.Box().Style(
 						style.Width(4),
 						style.Height(style.Fill),
-						themeStyle(c, func(t *ui.Theme, _ design.Palette) style.Attr {
+						themeStyle(ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
 							return style.Background(design.PaletteFor(name, t.Dark).Accent)
 						}),
 					)
 					ui.Box().Style(
 						style.Grow(1),
 						style.Height(style.Fill),
-						themeStyle(c, func(t *ui.Theme, _ design.Palette) style.Attr {
+						themeStyle(ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
 							return style.Background(design.PaletteFor(name, t.Dark).Sheet)
 						}),
 					)
@@ -254,7 +264,7 @@ func (a *App) themeSwatchStrip() {
 						}
 						return style.Weight(400)
 					}),
-					deskStyle(c, func(p palette) style.Attr {
+					deskStyle(ctx, func(p palette) style.Attr {
 						color := p.InkMuted
 						if selected() {
 							color = p.Ink
@@ -265,7 +275,7 @@ func (a *App) themeSwatchStrip() {
 			})
 			pill.OnClick(func() {
 				if !selected() {
-					a.selectThemeName(name)
+					c.selectThemeName(name)
 				}
 			})
 		})

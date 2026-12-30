@@ -1,0 +1,326 @@
+package workflow
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"frthink/internal/core/llm"
+	"frthink/internal/core/models"
+	"frthink/internal/core/prompts"
+)
+
+// Chunk describes a planned slice of a manuscript in both code point offsets
+// and UTF-8 byte offsets.
+type Chunk struct {
+	Start, End         int
+	ByteStart, ByteEnd int
+}
+
+// TextFrom slices the source by byte offsets, so a planned chunk shares the
+// manuscript's storage instead of copying every chunk up front.
+func (c Chunk) TextFrom(source string) string {
+	if c.ByteStart < 0 || c.ByteEnd > len(source) || c.ByteStart > c.ByteEnd {
+		return ""
+	}
+	return source[c.ByteStart:c.ByteEnd]
+}
+
+// WindowParams carries the inputs needed to derive chunk and overlap sizes
+// from the active provider's effective input budget.
+type WindowParams struct {
+	Settings      models.AppSettings
+	ContextWindow int
+	Model         string
+	Characters    []models.CharacterCard
+	StyleTemplate string
+	Instruction   string
+}
+
+// WindowSize derives the chunk size from the effective input budget, not from
+// a fixed character count. The prompt overhead is measured with the current
+// character baseline, so a large world book also shrinks the chunks.
+func WindowSize(params WindowParams) (chunkRunes, overlapRunes int, err error) {
+	budget, err := llm.MakeBudget(params.Settings, params.Model, params.ContextWindow)
+	if err != nil {
+		return 0, 0, err
+	}
+	inputBudget := budget.EffectiveInputBudget
+	if inputBudget <= 0 {
+		inputBudget = 32768
+	}
+	target := int(float64(inputBudget) * 0.78)
+	if target < 512 {
+		return 0, 0, fmt.Errorf("可用输入预算不足")
+	}
+	overhead := llm.EstimateMessages(prompts.WorldRefreshMessages(
+		params.Characters, params.StyleTemplate, "", len(params.Characters) > 0, false, nil, "", params.Instruction,
+	))
+	chunkTokens := target - overhead
+	if chunkTokens < 512 {
+		return 0, 0, fmt.Errorf("可用输入预算不足")
+	}
+	size := min(max(chunkTokens*5/6, 1000), 100000)
+	overlap := min(max(size/16, 200), 2000)
+	if overlap >= size/2 {
+		overlap = size / 4
+	}
+	return size, overlap, nil
+}
+
+// PlanChunks plans chunks by code point offset while slicing the source lazily
+// by byte range. Cuts land on the last newline in the final quarter of a chunk
+// when possible, and overlap keeps a name or sentence on a boundary intact for
+// the next request.
+func PlanChunks(text string, start, size, overlap int) []Chunk {
+	start = max(start, 0)
+	size = max(size, 1000)
+	overlap = max(overlap, 0)
+	if overlap >= size/2 {
+		overlap = size / 4
+	}
+	totalRunes := utf8.RuneCountInString(text)
+	if start >= totalRunes {
+		return nil
+	}
+	posByte := byteOffsetForRuneIndex(text, start)
+	var chunks []Chunk
+	for pos := start; pos < totalRunes; {
+		end, endByte := chunkEnd(text, pos, posByte, size, totalRunes)
+		chunks = append(chunks, Chunk{
+			Start: pos, End: end, ByteStart: posByte, ByteEnd: endByte,
+		})
+		if end >= totalRunes {
+			break
+		}
+		next := end - overlap
+		if next <= pos {
+			next = end
+		}
+		posByte = byteOffsetBeforeRune(text, endByte, end-next)
+		pos = next
+	}
+	return chunks
+}
+
+func chunkEnd(text string, start, startByte, size, totalRunes int) (int, int) {
+	limit := min(start+size, totalRunes)
+	quarter := start + size*3/4
+	bytePos := startByte
+	lastNewlineByte, lastNewlineCP := -1, -1
+	for cp := start; cp < limit; cp++ {
+		r, width := utf8.DecodeRuneInString(text[bytePos:])
+		if r == '\n' && cp >= quarter {
+			lastNewlineByte, lastNewlineCP = bytePos, cp
+		}
+		bytePos += width
+	}
+	if limit < totalRunes && lastNewlineByte >= 0 {
+		return lastNewlineCP + 1, lastNewlineByte + 1
+	}
+	return limit, bytePos
+}
+
+// byteOffsetForRuneIndex converts a code point offset into a byte offset.
+func byteOffsetForRuneIndex(text string, index int) int {
+	if index <= 0 {
+		return 0
+	}
+	offset := 0
+	for range index {
+		if offset >= len(text) {
+			break
+		}
+		_, width := utf8.DecodeRuneInString(text[offset:])
+		offset += width
+	}
+	return offset
+}
+
+// byteOffsetBeforeRune walks back count code points from offset.
+func byteOffsetBeforeRune(text string, offset, count int) int {
+	for range count {
+		if offset <= 0 {
+			break
+		}
+		_, width := utf8.DecodeLastRuneInString(text[:offset])
+		offset -= width
+	}
+	return offset
+}
+
+// ParseWorldRefresh accepts the compact object, the characters_list alias and
+// a top-level card array. Empty character arrays are valid and mean that this
+// chunk added nobody.
+func ParseWorldRefresh(raw string) (models.WorldRefreshPayload, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.EqualFold(raw, prompts.NoAdditionsMarker) {
+		return models.WorldRefreshPayload{NoAdditions: true}, nil
+	}
+	stripped := StripJSONFence(raw)
+	if strings.HasPrefix(stripped, "[") {
+		var cards []models.WorldRefreshCharacter
+		if err := json.Unmarshal([]byte(stripped), &cards); err != nil {
+			return models.WorldRefreshPayload{}, err
+		}
+		return models.WorldRefreshPayload{Characters: cards}, nil
+	}
+	object, ok := ExtractFirstJSONObject(raw)
+	if !ok {
+		return models.WorldRefreshPayload{}, errors.New("响应里没有 JSON 对象")
+	}
+	if err := validateWorldRefreshObject(object); err != nil {
+		return models.WorldRefreshPayload{}, err
+	}
+	var payload models.WorldRefreshPayload
+	if err := json.Unmarshal([]byte(object), &payload); err != nil {
+		return models.WorldRefreshPayload{}, err
+	}
+	if len(payload.Characters) == 0 {
+		payload.Characters = payload.Characters2
+	}
+	payload.StyleNotes = cmp.Or(payload.StyleNotes, payload.StyleNotes2)
+	payload.PlotEvents = cmp.Or(payload.PlotEvents, payload.PlotEvents2)
+	if IsNoAdditions(string(payload.StyleNotes)) {
+		payload.StyleNotes = ""
+	}
+	if IsNoAdditions(string(payload.PlotEvents)) {
+		payload.PlotEvents = ""
+	}
+	return payload, nil
+}
+
+func validateWorldRefreshObject(object string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(object), &fields); err != nil {
+		return err
+	}
+	for _, key := range []string{"characters", "characters_list", "style_notes", "styleNotes", "plot_events", "plotEvents"} {
+		if _, ok := fields[key]; ok {
+			return nil
+		}
+	}
+	return errors.New("响应里没有 characters / style_notes / plot_events")
+}
+
+// ResetWorldAnalysisState clears incremental world refresh tracking fields so
+// a changed manuscript is analyzed from the beginning.
+func ResetWorldAnalysisState(world *models.WorldBook) {
+	world.AnalysisSegments = []models.CharacterAnalysisSegment{}
+	world.CompletedAnalysisSegments = []int{}
+	world.AnalysisSegmentCount = 0
+	world.AnalysisMergedCards = []models.CharacterCard{}
+	world.AnalysisMergedDraft = nil
+	world.AnalysisWorldRefreshComplete = false
+	world.RefreshedUpTo = 0
+}
+
+// WorldRefreshJob configures a single incremental world refresh run over
+// pre-planned manuscript chunks.
+type WorldRefreshJob struct {
+	Ctx                   context.Context
+	Client                llm.Client
+	Request               llm.Request
+	World                 *models.WorldBook
+	Manuscript            string
+	Chunks                []Chunk
+	TotalRunes            int
+	SourceHash            string
+	WorldBuildInstruction string
+	OnProgress            func(done, total int)
+}
+
+// WorldRefreshResult summarizes the outcome of RunWorldRefreshChunks.
+type WorldRefreshResult struct {
+	Added, Updated, Processed int
+	Failure                   error
+	Canceled                  bool
+}
+
+// RunWorldRefreshChunks runs the planned chunks against the provider without
+// touching UI state; progress is reported through OnProgress so the caller
+// owns every update and approval step.
+func RunWorldRefreshChunks(job WorldRefreshJob) WorldRefreshResult {
+	var result WorldRefreshResult
+	for i, chunk := range job.Chunks {
+		if job.Ctx.Err() != nil {
+			result.Canceled = true
+			break
+		}
+		if job.OnProgress != nil {
+			job.OnProgress(i+1, len(job.Chunks))
+		}
+		raw, err := completeWorldRefreshChunk(job, i, chunk)
+		if err != nil {
+			if job.Ctx.Err() != nil {
+				result.Canceled = true
+			} else {
+				result.Failure = fmt.Errorf("世界刷新请求失败：%w", err)
+			}
+			break
+		}
+		payload, parseErr := ParseWorldRefresh(raw)
+		if parseErr != nil {
+			result.Failure = fmt.Errorf("世界刷新解析失败：%w", parseErr)
+			break
+		}
+		chunkAdded, chunkUpdated := models.MergeWorldRefresh(job.World, payload)
+		result.Added += chunkAdded
+		result.Updated += chunkUpdated
+		result.Processed++
+		recordWorldRefreshSegment(job.World, chunk, job.TotalRunes, job.SourceHash)
+	}
+	return result
+}
+
+func completeWorldRefreshChunk(job WorldRefreshJob, index int, chunk Chunk) (string, error) {
+	segment := &prompts.Segment{Index: index + 1, Total: len(job.Chunks), Start: chunk.Start + 1, End: chunk.End}
+	req := job.Request
+	req.Messages = prompts.WorldRefreshMessages(
+		job.World.Characters, job.World.StyleTemplate, chunk.TextFrom(job.Manuscript),
+		len(job.World.Characters) > 0, false, segment, "",
+		job.WorldBuildInstruction,
+	)
+	chunkCtx, cancel := context.WithTimeout(job.Ctx, 180*time.Second)
+	defer cancel()
+	return job.Client.Complete(chunkCtx, req)
+}
+
+func recordWorldRefreshSegment(world *models.WorldBook, chunk Chunk, totalRunes int, sourceHash string) {
+	segmentIndex := len(world.AnalysisSegments)
+	world.AnalysisSegments = append(world.AnalysisSegments, models.CharacterAnalysisSegment{
+		Index: segmentIndex, StartCodePoint: chunk.Start, EndCodePoint: chunk.End,
+	})
+	if !slices.Contains(world.CompletedAnalysisSegments, segmentIndex) {
+		world.CompletedAnalysisSegments = append(world.CompletedAnalysisSegments, segmentIndex)
+	}
+	world.AnalysisSegmentCount = len(world.AnalysisSegments)
+	world.AnalysisSourceCodePointCount = totalRunes
+	world.AnalysisWorldRefreshComplete = chunk.End >= totalRunes
+	world.RefreshedUpTo = chunk.End
+	world.AnalysisSourceHash = sourceHash
+	now := models.Now()
+	world.LastRefreshedAt = &now
+}
+
+// WorldRefreshSummary formats the user-facing completion message for a world
+// refresh run.
+func WorldRefreshSummary(added, updated int) string {
+	var parts []string
+	if added > 0 {
+		parts = append(parts, fmt.Sprintf("新增 %d 张人物卡", added))
+	}
+	if updated > 0 {
+		parts = append(parts, fmt.Sprintf("补充 %d 张人物卡", updated))
+	}
+	if len(parts) == 0 {
+		return "世界刷新完成：本轮没有新增。"
+	}
+	return "世界刷新完成：" + strings.Join(parts, "，") + "。"
+}

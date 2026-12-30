@@ -97,165 +97,167 @@ func (sc *lineSpanScanner) finish() readerPrefixIndex {
 	return readerPrefixIndex{refs: sc.refs, pageStarts: sc.pageStarts, endsNL: sc.endsNL}
 }
 
-func (s *Session) clearReaderPrefix() {
-	s.readerPrefixRefs = nil
-	s.readerPrefixPages = nil
-	s.readerPrefixEndsNL = false
-	s.readerPrefixStartPage = 0
-	s.readerPrefixReady = false
-	s.clearReaderBoundary()
+func (r *sessionReader) clearReaderPrefix() {
+	r.readerPrefixRefs = nil
+	r.readerPrefixPages = nil
+	r.readerPrefixEndsNL = false
+	r.readerPrefixStartPage = 0
+	r.readerPrefixReady = false
+	r.clearReaderBoundary()
 }
 
-func (s *Session) clearReaderBoundary() {
-	s.readerBoundaryMerged = false
-	s.readerBoundaryText = nil
-	s.readerMergedText = ""
-	s.readerMergedValid = false
+func (r *sessionReader) clearReaderBoundary() {
+	r.readerBoundaryMerged = false
+	r.readerBoundaryText = nil
+	r.readerMergedText = ""
+	r.readerMergedValid = false
 }
 
-func (s *Session) discardReaderPrefix() {
-	s.clearReaderPrefix()
-	s.resetReaderPageCache()
+func (r *sessionReader) discardReaderPrefix() {
+	r.clearReaderPrefix()
+	r.resetReaderPageCache()
 }
 
-func (s *Session) applyReaderPrefix(index readerPrefixIndex, startPage int) {
-	s.readerPrefixRefs = index.refs
-	s.readerPrefixPages = index.pageStarts
-	s.readerPrefixEndsNL = index.endsNL
-	s.readerPrefixStartPage = startPage
-	s.readerPrefixReady = true
-	s.clearReaderBoundary()
-	s.resetReaderPageCache()
+func (r *sessionReader) applyReaderPrefix(index readerPrefixIndex, startPage int) {
+	r.readerPrefixRefs = index.refs
+	r.readerPrefixPages = index.pageStarts
+	r.readerPrefixEndsNL = index.endsNL
+	r.readerPrefixStartPage = startPage
+	r.readerPrefixReady = true
+	r.clearReaderBoundary()
+	r.resetReaderPageCache()
 }
 
 // buildReaderPrefixIndex is the synchronous fallback for headless sessions.
 // Windowed sessions use startReaderPrefixLoad instead.
-func (s *Session) buildReaderPrefixIndex() error {
-	window := s.BodyWindow
+func (r *sessionReader) buildReaderPrefixIndex() error {
+	window := r.session.BodyWindow
 	if window == nil || window.StartPage <= 0 {
-		s.clearReaderPrefix()
+		r.clearReaderPrefix()
 		return nil
 	}
-	if s.readerStore == nil {
+	if r.readerStore == nil {
 		return fmt.Errorf("读取正文分页失败：存储未初始化")
 	}
-	index, err := scanReaderPrefix(s.readerStore, s.Project.ID, window.StartPage)
+	index, err := scanReaderPrefix(r.readerStore, r.session.Project.ID, window.StartPage)
 	if err != nil {
 		return err
 	}
-	s.applyReaderPrefix(index, window.StartPage)
+	r.applyReaderPrefix(index, window.StartPage)
 	return nil
 }
 
-func (s *Session) startReaderPrefixLoad(a *App) {
-	window := s.BodyWindow
-	if window == nil || window.StartPage <= 0 || s.readerStore == nil {
+func (r *sessionReader) startReaderPrefixLoad(a *App) {
+	window := r.session.BodyWindow
+	if window == nil || window.StartPage <= 0 || r.readerStore == nil {
 		return
 	}
-	if s.readerPrefixLoading && s.readerPrefixLoadingFor == window.StartPage {
+	if r.readerPrefixLoading && r.readerPrefixLoadingFor == window.StartPage {
 		return
 	}
 	startPage := window.StartPage
-	projectID := s.Project.ID
-	st := s.readerStore
-	s.readerPrefixRun++
-	run := s.readerPrefixRun
-	s.readerPrefixLoading = true
-	s.readerPrefixLoadingFor = startPage
+	projectID := r.session.Project.ID
+	st := r.readerStore
+	r.readerPrefixRun++
+	run := r.readerPrefixRun
+	r.readerPrefixLoading = true
+	r.readerPrefixLoadingFor = startPage
 	go func() {
 		index, err := scanReaderPrefix(st, projectID, startPage)
 		a.runOnUI(func() {
-			if run != s.readerPrefixRun || a.session != s {
+			if run != r.readerPrefixRun || a.session != r.session {
 				return
 			}
-			s.finishReaderPrefixLoad(a, startPage, index, err)
+			r.finishReaderPrefixLoad(a, startPage, index, err)
 		})
 	}()
 }
 
-func (s *Session) finishReaderPrefixLoad(a *App, startPage int, index readerPrefixIndex, loadErr error) {
-	s.readerPrefixLoading = false
-	s.readerPrefixLoadingFor = 0
+func (r *sessionReader) finishReaderPrefixLoad(a *App, startPage int, index readerPrefixIndex, loadErr error) {
+	r.readerPrefixLoading = false
+	r.readerPrefixLoadingFor = 0
 	if loadErr != nil {
 		a.Toast("正文分页读取失败：" + loadErr.Error())
-		s.discardReaderPrefix()
-		a.Invalidate()
+		r.discardReaderPrefix()
+		writeSignal(a, r.readerBodySignal(), r.readerBodySignal().Peek()+1)
 		return
 	}
-	s.applyReaderPrefix(index, startPage)
-	if s.BodyWindow != nil && s.BodyWindow.StartPage == startPage && s.ReaderPrepared {
-		s.shiftReaderWindowParagraphs()
-		s.applyReaderBoundary()
-		s.scrollReaderToReaderOffset(s.Payload.ReaderOffset)
-		s.requestReaderSearch(a, 0)
+	r.applyReaderPrefix(index, startPage)
+	if r.session.BodyWindow != nil && r.session.BodyWindow.StartPage == startPage && r.ReaderPrepared {
+		r.shiftReaderWindowParagraphs()
+		r.applyReaderBoundary()
+		r.scrollReaderToReaderOffset(r.session.Payload.ReaderOffset)
+		r.requestReaderSearch(a, 0)
 	}
-	a.Invalidate()
+	writeSignal(a, r.readerBodySignal(), r.readerBodySignal().Peek()+1)
 }
 
-func (s *Session) shiftReaderWindowParagraphs() {
-	if s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 || !s.readerPrefixReady || s.readerWindowShifted {
+func (r *sessionReader) shiftReaderWindowParagraphs() {
+	window := r.session.BodyWindow
+	if window == nil || window.StartPage <= 0 || !r.readerPrefixReady || r.readerWindowShifted {
 		return
 	}
-	offset := s.BodyWindow.StartUTF16
-	for i := range s.ReaderParagraphs {
-		s.ReaderParagraphs[i].UTF16 += offset
+	offset := window.StartUTF16
+	for i := range r.ReaderParagraphs {
+		r.ReaderParagraphs[i].UTF16 += offset
 	}
-	s.readerWindowShifted = true
+	r.readerWindowShifted = true
 }
 
-func (s *Session) applyReaderBoundary() {
-	s.readerMergedText = ""
-	s.readerMergedValid = false
-	prefixActive := s.BodyWindow != nil && s.BodyWindow.StartPage > 0 && s.readerPrefixReady
-	s.readerBoundaryMerged = prefixActive && len(s.readerPrefixRefs) > 0 && len(s.ReaderParagraphs) > 0 &&
-		!s.readerPrefixEndsNL && !s.readerWindowStartsNL
+func (r *sessionReader) applyReaderBoundary() {
+	r.readerMergedText = ""
+	r.readerMergedValid = false
+	window := r.session.BodyWindow
+	prefixActive := window != nil && window.StartPage > 0 && r.readerPrefixReady
+	r.readerBoundaryMerged = prefixActive && len(r.readerPrefixRefs) > 0 && len(r.ReaderParagraphs) > 0 &&
+		!r.readerPrefixEndsNL && !r.readerWindowStartsNL
 }
 
-func (s *Session) readerParagraphTextForRef(ref readerParagraphRef) (string, bool) {
-	if !s.readerPrefixReady || s.BodyWindow == nil ||
+func (r *sessionReader) readerParagraphTextForRef(ref readerParagraphRef) (string, bool) {
+	if !r.readerPrefixReady || r.session.BodyWindow == nil ||
 		ref.startPage < 0 || ref.endPage < ref.startPage ||
-		ref.endPage >= len(s.readerPrefixPages) {
+		ref.endPage >= len(r.readerPrefixPages) {
 		return "", false
 	}
 	if ref.startPage != ref.endPage {
-		if text, ok := s.readerBoundaryText[ref]; ok {
+		if text, ok := r.readerBoundaryText[ref]; ok {
 			return text, true
 		}
 	}
-	text, ok := s.readerPageCache().refText(ref, s.readerPrefixPages)
+	text, ok := r.readerPageCache().refText(ref, r.readerPrefixPages)
 	if !ok {
 		return "", false
 	}
 	if ref.startPage != ref.endPage {
-		if s.readerBoundaryText == nil {
-			s.readerBoundaryText = map[readerParagraphRef]string{}
+		if r.readerBoundaryText == nil {
+			r.readerBoundaryText = map[readerParagraphRef]string{}
 		}
-		s.readerBoundaryText[ref] = text
+		r.readerBoundaryText[ref] = text
 	}
 	return text, true
 }
 
-func (s *Session) syncReaderPrefix(a *App) {
-	window := s.BodyWindow
+func (r *sessionReader) syncReaderPrefix(a *App) {
+	window := r.session.BodyWindow
 	if window == nil || window.StartPage <= 0 {
-		s.clearReaderPrefix()
+		r.clearReaderPrefix()
 		return
 	}
 	startPage := window.StartPage
-	if s.readerPrefixReady {
-		if s.readerPrefixStartPage == startPage {
+	if r.readerPrefixReady {
+		if r.readerPrefixStartPage == startPage {
 			return
 		}
-		s.discardReaderPrefix()
+		r.discardReaderPrefix()
 	}
-	if a != nil && a.window != nil && s.readerStore != nil {
-		s.startReaderPrefixLoad(a)
+	if a != nil && a.window != nil && r.readerStore != nil {
+		r.startReaderPrefixLoad(a)
 		return
 	}
-	if err := s.buildReaderPrefixIndex(); err != nil {
+	if err := r.buildReaderPrefixIndex(); err != nil {
 		if a != nil {
 			a.Toast("正文分页读取失败：" + err.Error())
 		}
-		s.discardReaderPrefix()
+		r.discardReaderPrefix()
 	}
 }

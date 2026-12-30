@@ -46,12 +46,12 @@ type designThemeKey struct {
 // syncThemeSignals mirrors the appearance settings into the signals the theme
 // controls follow, so switching light and dark restyles in place.
 func (a *App) syncThemeSignals() {
-	syncSignal(a, &a.themeMode, a.settings.Theme)
+	syncSignal(a, &a.appearance.themeMode, a.settings.Theme)
 	family := design.ThemeName(a.settings.ThemeName)
 	if !design.KnownTheme(string(family)) {
 		family = design.ThemeEditorial
 	}
-	syncSignal(a, &a.themeFamily, family)
+	syncSignal(a, &a.appearance.themeFamily, family)
 }
 
 // applyDesign installs the desk tokens into the MyGo theme, so stock controls

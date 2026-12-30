@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
+	"frthink/internal/core/workflow"
 )
 
 func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
@@ -23,8 +24,8 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 	older.Identity = "身份乙"
 	older.UpdatedAt = models.Date{Time: time.Now().Add(-time.Hour)}
 	s.Payload.World.Characters = []models.CharacterCard{newer, older}
-	a.setWorldSection("人物卡")
-	a.setWorldCharacter(0)
+	a.world.setWorldSection("人物卡")
+	a.world.setWorldCharacter(0)
 	a.router.Replace("/world/" + s.Project.ID)
 
 	builds := 0
@@ -72,7 +73,7 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 		t.Fatalf("toggle character sort: %v", err)
 	}
 	tt.Frame()
-	if !a.worldCharSortByNew {
+	if !a.world.worldCharSortByNew {
 		t.Fatal("sort toggle did not switch to recent order")
 	}
 	if got := rowOrder(); !slices.Equal(got, []string{"阿甲", "新人"}) {
@@ -87,14 +88,14 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 		t.Fatalf("select character: %v", err)
 	}
 	tt.Frame()
-	if selected := a.worldCharacterSignal().Peek(); selected != 1 {
+	if selected := a.world.worldCharacterSignal().Peek(); selected != 1 {
 		t.Fatalf("selected character = %d, want 1", selected)
 	}
 
 	// Aliases update both the selected detail and the index summary.
-	card := &s.Payload.World.Characters[a.worldCharacterSignal().Peek()]
+	card := &s.Payload.World.Characters[a.world.worldCharacterSignal().Peek()]
 	card.Aliases = append(card.Aliases, "阿言")
-	a.invalidateWorld()
+	a.world.invalidateWorld()
 	tt.Frame()
 	if !tt.HasText("别名：阿言") || !tt.HasText("身份乙；阿言") {
 		t.Fatalf("alias did not reach the mounted page: %q", tt.Texts())
@@ -102,7 +103,7 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 	assertSamePage("adding an alias")
 
 	card.Aliases = slices.Delete(card.Aliases, 0, 1)
-	a.invalidateWorld()
+	a.world.invalidateWorld()
 	tt.Frame()
 	if tt.HasText("别名：阿言") || tt.HasText("身份乙；阿言") {
 		t.Fatalf("removed alias stayed on the mounted page: %q", tt.Texts())
@@ -110,11 +111,11 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 	assertSamePage("removing an alias")
 
 	// Creating a character appends an index row and selects its detail pane.
-	a.createWorldCharacter(s, "顾言")
+	a.world.createWorldCharacter(s, "顾言")
 	s.scheduleSave(a)
-	a.invalidateWorld()
+	a.world.invalidateWorld()
 	tt.Frame()
-	if selected := a.worldCharacterSignal().Peek(); len(s.Payload.World.Characters) != 3 || selected != 2 {
+	if selected := a.world.worldCharacterSignal().Peek(); len(s.Payload.World.Characters) != 3 || selected != 2 {
 		t.Fatalf("characters = %d, selected = %d; want 3 and 2", len(s.Payload.World.Characters), selected)
 	}
 	if got := rowOrder(); !slices.Contains(got, "顾言") {
@@ -131,14 +132,14 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 		t.Fatalf("open delete confirmation: %v", err)
 	}
 	tt.Frame()
-	accept := a.confirmAccept
+	accept := a.confirm.accept
 	if accept == nil {
 		t.Fatal("delete character did not open confirmation")
 	}
 	// Accept the callback directly: the confirmation shell adds its own page
 	// invalidation that is outside the world page's localized signals.
-	writeSignal(a, a.confirmOpen, false)
-	a.confirmAccept = nil
+	writeSignal(a, a.confirm.open, false)
+	a.confirm.accept = nil
 	accept()
 	tt.Frame()
 	if len(s.Payload.World.Characters) != 2 {
@@ -177,7 +178,7 @@ func TestWorldEventsAndEntries(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	a.setWorldSection("事件卡")
+	a.world.setWorldSection("事件卡")
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 
@@ -271,7 +272,7 @@ func TestWorldDialogsAndBuildPage(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	a.setWorldSection("人物卡")
+	a.world.setWorldSection("人物卡")
 	a.router.Replace("/world/" + a.session.Project.ID)
 	settlePage(tt)
 
@@ -279,7 +280,7 @@ func TestWorldDialogsAndBuildPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.worldGroupOpen.Peek() || !tt.HasText("人物分组") {
+	if !a.world.worldGroupOpen.Peek() || !tt.HasText("人物分组") {
 		t.Fatalf("worldGroupDialog did not open: %q", tt.Texts())
 	}
 	if err := tt.Click("新建分组"); err != nil {
@@ -298,7 +299,7 @@ func TestWorldDialogsAndBuildPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.charLibraryOpen.Peek() || !tt.HasText("人物卡库为空") {
+	if !a.world.charLibraryOpen.Peek() || !tt.HasText("人物卡库为空") {
 		t.Fatalf("charLibraryDialog did not open: %q", tt.Texts())
 	}
 	if err := tt.Click("关闭"); err != nil {
@@ -314,7 +315,7 @@ func TestWorldDialogsAndBuildPage(t *testing.T) {
 }
 
 func TestWorldRefreshNoAdditions(t *testing.T) {
-	payload, err := parseWorldRefresh(
+	payload, err := workflow.ParseWorldRefresh(
 		`{"style_notes":"` + prompts.NoAdditionsMarker + `","plot_events":"新线索"}`,
 	)
 	if err != nil {
@@ -329,7 +330,7 @@ func TestWorldRefreshNoAdditions(t *testing.T) {
 		t.Fatalf("plot outline = %q", world.PlotOutline)
 	}
 
-	payload, err = parseWorldRefresh(
+	payload, err = workflow.ParseWorldRefresh(
 		`{"style_notes":"短句","plot_events":"` + prompts.NoAdditionsMarker + `"}`,
 	)
 	if err != nil {
@@ -350,7 +351,7 @@ func TestWorldRefreshNoAdditions(t *testing.T) {
 		t.Fatalf("legacy NoAdditions suppressed plot events: %q", world.PlotOutline)
 	}
 
-	whole, err := parseWorldRefresh(prompts.NoAdditionsMarker)
+	whole, err := workflow.ParseWorldRefresh(prompts.NoAdditionsMarker)
 	if err != nil || !whole.NoAdditions {
 		t.Fatalf("whole-response marker = %+v, err=%v", whole, err)
 	}
@@ -359,24 +360,24 @@ func TestWorldRefreshNoAdditions(t *testing.T) {
 func TestWorldRefreshRanges(t *testing.T) {
 	text := strings.Repeat("雨😀a\n", 800)
 	runes := []rune(text)
-	chunks := worldRefreshChunks(text, 0, 1500, 200)
+	chunks := workflow.PlanChunks(text, 0, 1500, 200)
 	if len(chunks) == 0 {
 		t.Fatal("no chunks planned")
 	}
 	for i, chunk := range chunks {
-		if chunk.start < 0 || chunk.end > len(runes) || chunk.start >= chunk.end {
-			t.Fatalf("chunk %d has invalid range [%d,%d)", i, chunk.start, chunk.end)
+		if chunk.Start < 0 || chunk.End > len(runes) || chunk.Start >= chunk.End {
+			t.Fatalf("chunk %d has invalid range [%d,%d)", i, chunk.Start, chunk.End)
 		}
-		want := string(runes[chunk.start:chunk.end])
-		if got := chunk.textFrom(text); got != want {
-			t.Fatalf("chunk [%d,%d) = %q, want %q", chunk.start, chunk.end, got, want)
+		want := string(runes[chunk.Start:chunk.End])
+		if got := chunk.TextFrom(text); got != want {
+			t.Fatalf("chunk [%d,%d) = %q, want %q", chunk.Start, chunk.End, got, want)
 		}
-		if i > 0 && chunk.start >= chunks[i-1].end {
+		if i > 0 && chunk.Start >= chunks[i-1].End {
 			t.Fatalf("chunk %d does not overlap its predecessor: %+v", i, chunks)
 		}
 	}
-	resumed := worldRefreshChunks(text, 300, 1500, 200)
-	if len(resumed) == 0 || resumed[0].start != 300 || resumed[len(resumed)-1].end != len(runes) {
+	resumed := workflow.PlanChunks(text, 300, 1500, 200)
+	if len(resumed) == 0 || resumed[0].Start != 300 || resumed[len(resumed)-1].End != len(runes) {
 		t.Fatalf("resumed chunks = %+v", resumed)
 	}
 }

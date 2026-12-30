@@ -104,7 +104,9 @@ type AppSettings struct {
 	UniverseEntries          []UniverseEntry        `json:"universeEntries"`
 	EnabledUniverseEntryIDs  []string               `json:"enabledUniverseEntryIDs"`
 	GlobalPreset             string                 `json:"globalPreset"`
+	GlobalPresetItems        []GlobalPresetItem     `json:"globalPresetItems,omitempty"`
 	AIFlavorRules            string                 `json:"aiFlavorRules"`
+	AIFlavorRuleItems        []AIFlavorRule         `json:"aiFlavorRuleItems,omitempty"`
 	ReinforceStyleAtTail     bool                   `json:"reinforceStyleAtTail"`
 	SleepTimeStateSync       bool                   `json:"sleepTimeStateSync"`
 	AutoSceneContextPruning  bool                   `json:"autoSceneContextPruning"`
@@ -151,7 +153,14 @@ type AppSettings struct {
 	GlobalCacheMetricsRequests          int64            `json:"globalCacheMetricsRequests,omitempty"`
 	TranslationProviderID               string           `json:"translationProviderID"`
 	NarrativeSyncProviderID             string           `json:"narrativeSyncProviderID,omitempty"`
+	PrimaryModel                        string           `json:"primaryModel,omitempty"`
+	WritingModel                        string           `json:"writingModel,omitempty"`
+	TranslationModel                    string           `json:"translationModel,omitempty"`
+	StructureEditModel                  string           `json:"structureEditModel,omitempty"`
+	StyleEditModel                      string           `json:"styleEditModel,omitempty"`
+	WorldModel                          string           `json:"worldModel,omitempty"`
 	SummaryModel                        string           `json:"summaryModel"`
+	RoleplayModel                       string           `json:"roleplayModel,omitempty"`
 	WorldBuildInstruction               string           `json:"worldBuildInstruction"`
 	PlotOutlineInstruction              string           `json:"plotOutlineInstruction"`
 	ImitationInstruction                string           `json:"imitationInstruction"`
@@ -282,6 +291,8 @@ func (s *AppSettings) Normalize() {
 	s.normalizeProviders()
 	ensureSlice(&s.UniverseEntries)
 	ensureSlice(&s.EnabledUniverseEntryIDs)
+	ensureSlice(&s.GlobalPresetItems)
+	ensureSlice(&s.AIFlavorRuleItems)
 	ensureSlice(&s.Skills)
 	s.normalizeCorpusLibraries()
 	s.normalizeCharacterLibrary()

@@ -9,6 +9,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/core/workflow"
 )
 
 func benchmarkFrame(b *testing.B, route func(string) string) {
@@ -76,8 +77,8 @@ func BenchmarkWorldRefreshChunksLargeBook(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		chunks := worldRefreshChunks(text, 0, 100_000, 1250)
-		if len(chunks) == 0 || len(chunks[0].textFrom(text)) == 0 {
+		chunks := workflow.PlanChunks(text, 0, 100_000, 1250)
+		if len(chunks) == 0 || len(chunks[0].TextFrom(text)) == 0 {
 			b.Fatal("empty chunk plan")
 		}
 	}

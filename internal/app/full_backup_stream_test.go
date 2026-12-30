@@ -20,14 +20,14 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 	source.session.Body.Set("第二本的正文。")
 	source.session.SaveNow(source)
 	source.settings.GlobalPreset = "流式预设"
-	source.sharedSources = []models.LocalSourceDocument{{
+	source.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "shared-stream", Name: "设定集", Content: "海雾常年不散。",
 		EnabledForPrompt: true, SendWholeSource: true,
 		PromptStartCodePoint: -1, PromptEndCodePoint: -1,
 		ImportedAt: models.Now().UnixMilli(),
 	}}
 
-	snapshot, err := source.snapshotFullBackup()
+	snapshot, err := source.archive.snapshotFullBackup()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := New(st)
-	target.importFullBackupFile(path)
+	target.archive.importFullBackupFile(path)
 	if target.lastError != "" {
 		t.Fatalf("import reported %q", target.lastError)
 	}
@@ -73,10 +73,10 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 			t.Fatalf("%q manuscript = %q, want %q", project.Title, payload.Manuscript, want)
 		}
 	}
-	if len(target.sharedSources) != 1 {
-		t.Fatalf("shared sources = %+v", target.sharedSources)
+	if len(target.sharedSources.docs) != 1 {
+		t.Fatalf("shared sources = %+v", target.sharedSources.docs)
 	}
-	content, err := st.LoadSharedSourceContent(target.sharedSources[0].ID)
+	content, err := st.LoadSharedSourceContent(target.sharedSources.docs[0].ID)
 	if err != nil || content != "海雾常年不散。" {
 		t.Fatalf("stored shared source = %q err=%v", content, err)
 	}
@@ -90,10 +90,10 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 	source.NewProject("导入书")
 	source.session.Body.Set("正文。")
 	source.session.SaveNow(source)
-	source.sharedSources = []models.LocalSourceDocument{{
+	source.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "shared-rollback", Name: "存档", Content: "存档内容", ImportedAt: 2,
 	}}
-	snapshot, err := source.snapshotFullBackup()
+	snapshot, err := source.archive.snapshotFullBackup()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,13 +107,13 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := New(st)
-	target.sharedSources = []models.LocalSourceDocument{{
+	target.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "shared-local", Name: "本地", Content: "本地内容", ImportedAt: 1,
 	}}
 	if err := os.MkdirAll(filepath.Join(st.Root, "shared-sources.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	target.importFullBackupFile(path)
+	target.archive.importFullBackupFile(path)
 	if len(target.projects) != 0 {
 		t.Fatalf("failed import left %d projects behind", len(target.projects))
 	}
@@ -124,8 +124,8 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 	if len(projects) != 0 {
 		t.Fatalf("failed import left project dirs: %+v", projects)
 	}
-	if len(target.sharedSources) != 1 || target.sharedSources[0].ID != "shared-local" {
-		t.Fatalf("shared sources changed after rollback: %+v", target.sharedSources)
+	if len(target.sharedSources.docs) != 1 || target.sharedSources.docs[0].ID != "shared-local" {
+		t.Fatalf("shared sources changed after rollback: %+v", target.sharedSources.docs)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 	source.NewProject("新书")
 	source.session.Body.Set("新正文。")
 	source.session.SaveNow(source)
-	snapshot, err := source.snapshotFullBackup()
+	snapshot, err := source.archive.snapshotFullBackup()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 	if _, err := backup.WriteFile(path, source.store, snapshot); err != nil {
 		t.Fatal(err)
 	}
-	target.importFullBackupFile(path)
+	target.archive.importFullBackupFile(path)
 	if len(target.projects) != 1 || target.projects[0].Title != "新书" {
 		t.Fatalf("projects after tombstoned import = %+v", target.projects)
 	}

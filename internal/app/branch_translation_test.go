@@ -69,7 +69,7 @@ func TestABranchTakesTheUnsavedSourceOfTheOpenBook(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("开着的母本")
 	parent := a.session.Project
-	a.session.Source.Set("Unsaved source line.")
+	a.session.translator.Source.Set("Unsaved source line.")
 	a.CreateBranch(parent)
 
 	for _, project := range a.projects {

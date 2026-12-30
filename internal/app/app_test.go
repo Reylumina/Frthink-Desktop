@@ -310,11 +310,11 @@ func TestBranchesPageListsRootAndBranch(t *testing.T) {
 func TestBookInfoUpdatesProjectAndSession(t *testing.T) {
 	a, _ := newBookTester(t, 1280, 820)
 	project := a.session.Project
-	a.beginBookInfo(project)
-	a.bookTitleDraft = "新书名"
-	a.bookSynopsisDraft = "新的简介"
-	a.saveBookInfo()
-	if a.bookInfoOpen.Peek() {
+	a.bookInfo.begin(project)
+	a.bookInfo.titleDraft = "新书名"
+	a.bookInfo.synopsisDraft = "新的简介"
+	a.bookInfo.save()
+	if a.bookInfo.open.Peek() {
 		t.Fatal("dialog stayed open")
 	}
 	if a.session.Project.Title != "新书名" || a.session.Project.Synopsis != "新的简介" {

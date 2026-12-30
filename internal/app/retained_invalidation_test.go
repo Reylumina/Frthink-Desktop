@@ -17,7 +17,7 @@ func TestRetainedNewSkillUpdatesMountedEditor(t *testing.T) {
 		Content: "现有内容",
 		Enabled: true,
 	}}
-	a.setSkillsSelected("existing-skill")
+	a.skills.setSelected("existing-skill")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/materials/skills")
@@ -37,7 +37,7 @@ func TestRetainedNewSkillUpdatesMountedEditor(t *testing.T) {
 		t.Fatalf("skills = %d, want %d", len(a.settings.Skills), before+1)
 	}
 	createdID := a.settings.Skills[before].ID
-	if selected := a.skillsSelectedSignal().Peek(); selected != createdID {
+	if selected := a.skills.selectedSignal().Peek(); selected != createdID {
 		t.Fatalf("skillsSelected = %q, want %q", selected, createdID)
 	}
 	if !tt.HasText("未命名技能") {
@@ -55,7 +55,7 @@ func TestRetainedDeleteSkillUpdatesMountedPage(t *testing.T) {
 		{ID: "keep-skill", Name: "保留技能", Content: "保留内容", Enabled: true},
 		{ID: "drop-skill", Name: "待删除的写作规范", Content: "待删除内容", Enabled: true},
 	}
-	a.setSkillsSelected("drop-skill")
+	a.skills.setSelected("drop-skill")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/materials/skills")
@@ -64,7 +64,7 @@ func TestRetainedDeleteSkillUpdatesMountedPage(t *testing.T) {
 		t.Fatalf("skill was not rendered before deletion: %q", tt.Texts())
 	}
 
-	a.deleteSkill("drop-skill")
+	a.skills.deleteSkill("drop-skill")
 	tt.Frame()
 
 	if tt.HasText("待删除的写作规范") {
@@ -86,7 +86,7 @@ func TestRetainedSaveUniverseEntryUpdatesMountedPage(t *testing.T) {
 		Enabled:   true,
 		UpdatedAt: models.Now(),
 	}}
-	a.setUniverseSelected("universe-edit")
+	a.universe.setSelected("universe-edit")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/universe")
@@ -96,9 +96,9 @@ func TestRetainedSaveUniverseEntryUpdatesMountedPage(t *testing.T) {
 		t.Fatalf("initial universe title = %+v, %v; texts = %q", field, ok, tt.Texts())
 	}
 
-	entry := a.universeEntry("universe-edit")
+	entry := a.universe.entry("universe-edit")
 	entry.Title = "雨夜约定"
-	a.saveUniverseEntry(entry)
+	a.universe.saveEntry(entry)
 	tt.Frame()
 
 	if !tt.HasText("雨夜约定") || tt.HasText("旧标题") {
@@ -130,7 +130,7 @@ func TestRetainedDeleteUniverseEntryUpdatesMountedPage(t *testing.T) {
 			UpdatedAt: models.Now(),
 		},
 	}
-	a.setUniverseSelected("universe-drop")
+	a.universe.setSelected("universe-drop")
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/universe")
@@ -139,7 +139,7 @@ func TestRetainedDeleteUniverseEntryUpdatesMountedPage(t *testing.T) {
 		t.Fatalf("universe entry was not rendered before deletion: %q", tt.Texts())
 	}
 
-	a.deleteUniverseEntry("universe-drop")
+	a.universe.deleteEntry("universe-drop")
 	tt.Frame()
 
 	if tt.HasText("待删除的宇宙资料") {
@@ -225,8 +225,8 @@ func TestRetainedRewriteEmptyResultShowsMountedError(t *testing.T) {
 	tt.Frame()
 	s := openRetainedRewritePanel(t, a, tt, "hello world", 0, 5)
 
-	a.rewriteResult = ""
-	a.applyRewrite(s)
+	a.rewrite.result = ""
+	a.rewrite.apply(s)
 	tt.Frame()
 
 	if !tt.HasText("改写结果为空") {
@@ -241,8 +241,8 @@ func TestRetainedRewriteApplyClosesMountedPanel(t *testing.T) {
 	tt.Frame()
 	s := openRetainedRewritePanel(t, a, tt, "hello world", 0, 5)
 
-	a.rewriteResult = "hi"
-	a.applyRewrite(s)
+	a.rewrite.result = "hi"
+	a.rewrite.apply(s)
 	tt.Frame()
 
 	if got := s.Body.String(); got != "hi world" {
@@ -259,8 +259,8 @@ func TestRetainedTranslationSegmentButtonUpdatesMountedPage(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	s := a.session
-	s.Source.Set("初始原文只有一段，这一句已经足够长，可以单独成为一个翻译分段用于回归测试。")
-	s.RebuildTranslationPlan()
+	s.translator.Source.Set("初始原文只有一段，这一句已经足够长，可以单独成为一个翻译分段用于回归测试。")
+	s.translator.RebuildTranslationPlan()
 	a.router.Replace("/translate/" + s.Project.ID)
 	settlePage(tt)
 	if !tt.HasText("第 1 段") || tt.HasText("第 2 段") {
@@ -270,13 +270,13 @@ func TestRetainedTranslationSegmentButtonUpdatesMountedPage(t *testing.T) {
 	first := "第一段原文同样足够长，用来确认点击分段之后，列表会立即换成新的翻译计划并显示新分段。"
 	second := "第二段原文也超过四十个汉字，这样短句合并逻辑就不会把它和相邻段落合成同一个翻译单元。"
 	third := "第三段原文继续保持足够长度，确保界面重新计算后的分段数量能够从一段变成三段。"
-	s.Source.Set(first + "\n\n" + second + "\n\n" + third)
+	s.translator.Source.Set(first + "\n\n" + second + "\n\n" + third)
 	if err := tt.Click("分段"); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(s.TranslationPlan) != 3 {
-		t.Fatalf("translation plan length = %d, want 3", len(s.TranslationPlan))
+	if len(s.translator.TranslationPlan) != 3 {
+		t.Fatalf("translation plan length = %d, want 3", len(s.translator.TranslationPlan))
 	}
 	if !tt.HasText("第 3 段") || !tt.HasText(third) || !tt.HasText("0/3 段") {
 		t.Fatalf("mounted translation page did not refresh: %q", tt.Texts())

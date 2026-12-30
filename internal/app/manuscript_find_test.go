@@ -378,8 +378,8 @@ func TestManuscriptEnterReadingAtCurrentChapter(t *testing.T) {
 	}
 	if s.Payload.ReaderOffset != chapter.Location {
 		first, last := -1, -1
-		if s.ReaderList != nil {
-			first, last = s.ReaderList.Visible()
+		if s.reader.ReaderList != nil {
+			first, last = s.reader.ReaderList.Visible()
 		}
 		t.Fatalf("ReaderOffset = %d, want chapter location %d (visible=%d,%d)", s.Payload.ReaderOffset, chapter.Location, first, last)
 	}
@@ -390,7 +390,7 @@ func TestManuscriptEnterReadingAtCurrentChapter(t *testing.T) {
 	if saved.ReaderOffset != chapter.Location {
 		t.Fatalf("saved ReaderOffset = %d, want %d", saved.ReaderOffset, chapter.Location)
 	}
-	current := s.ReaderChapterAt(s.readerTopOffset())
+	current := s.reader.ReaderChapterAt(s.reader.readerTopOffset())
 	if current == nil || current.ID != chapter.ID {
 		t.Fatalf("reader top chapter = %+v, want %q", current, chapter.Title)
 	}
@@ -419,10 +419,10 @@ func TestReaderEditOpensManuscriptAtCurrentChapter(t *testing.T) {
 	tt.ClickAt(row.Bounds.Center())
 	tt.Frame()
 	tt.Frame()
-	if current := s.ReaderChapterAt(s.readerTopOffset()); current == nil || current.ID != chapter.ID {
+	if current := s.reader.ReaderChapterAt(s.reader.readerTopOffset()); current == nil || current.ID != chapter.ID {
 		first, last := -1, -1
-		if s.ReaderList != nil {
-			first, last = s.ReaderList.Visible()
+		if s.reader.ReaderList != nil {
+			first, last = s.reader.ReaderList.Visible()
 		}
 		t.Fatalf("reader opened on %+v, want chapter %q (offset=%d visible=%d,%d)",
 			current, chapter.Title, s.Payload.ReaderOffset, first, last)

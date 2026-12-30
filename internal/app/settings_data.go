@@ -16,25 +16,25 @@ import (
 // Settings data tabs: archive & backup, storage & token usage, and about.
 
 // settingsArchiveBody holds the per-book archive actions and the full backup.
-func (a *App) settingsArchiveBody() {
-	projects := a.visibleProjects(false)
-	trashed := a.visibleProjects(true)
+func (c *archiveController) settingsArchiveBody() {
+	projects := c.app.visibleProjects(false)
+	trashed := c.app.visibleProjects(true)
 	settingsScroll(func() {
 		moduleCard(moduleHead{Title: "书项目存档"}, func() {
-			a.archiveProjectRow(projects)
+			c.archiveProjectRow(projects)
 			ui.Dynamic(func() {
-				a.archiveProjectSignal().Get()
-				project, ok := a.archiveProject(projects)
+				c.archiveProjectSignal().Get()
+				project, ok := c.archiveProject(projects)
 				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 					secondaryButton("导出书项目").OnClick(func() {
 						if ok {
-							a.exportProject(project)
+							c.app.exportProject(project)
 						} else {
-							a.Toast("书架里还没有书项目")
+							c.app.Toast("书架里还没有书项目")
 						}
 					})
 					secondaryButton("导入书项目存档").OnClick(func() {
-						a.ImportArchive()
+						c.ImportArchive()
 					})
 				})
 			})
@@ -42,25 +42,34 @@ func (a *App) settingsArchiveBody() {
 		moduleCard(moduleHead{Title: "回收站", Hint: "到期自动删除。"}, func() {
 			settingsValueRow("已保留", fmt.Sprintf("%d 本", len(trashed)))
 			divider()
-			a.trashRetentionRow()
+			c.trashRetentionRow()
 		})
 		moduleCard(moduleHead{Title: "全部项目", Hint: "每本书各导出一个 JSON。"}, func() {
 			settingsValueRow("项目", fmt.Sprintf("%d 个（回收站 %d）", len(projects), len(trashed)))
 			divider()
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				secondaryButton("批量导出书项目").OnClick(func() {
-					a.exportAllProjects()
+					c.exportAllProjects()
 				})
 			})
 		})
 		moduleCard(moduleHead{Title: "全量存档", Hint: "全部设置、资料与书项目写入一个 JSON。"}, func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				secondaryButton("导出全量存档").OnClick(func() {
-					a.ExportFullBackup()
+			ui.Dynamic(func() {
+				c.rev.Get()
+				ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+					secondaryButton("导出全量存档").OnClick(func() {
+						c.ExportFullBackup()
+					})
+					secondaryButton("导入全量存档").OnClick(func() {
+						c.ImportFullBackup()
+					})
 				})
-				secondaryButton("导入全量存档").OnClick(func() {
-					a.ImportFullBackup()
-				})
+				if c.fullImportBusy {
+					ui.Text("正在恢复全量存档…").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(ui.Current(), func(p palette) style.Color { return p.InkMuted })),
+					)
+				}
 			})
 		})
 	})
@@ -84,13 +93,14 @@ var trashRetentionChoices = []trashRetentionChoice{
 // trashRetentionRow is the one control of the trash card: how long a deleted
 // book stays restorable. The purge itself runs at startup, before a book can
 // be opened, so this row never deletes anything while the author is looking.
-func (a *App) trashRetentionRow() {
-	c := ui.Current()
+func (c *archiveController) trashRetentionRow() {
+	ctx := ui.Current()
+	settings := &c.app.settings
 	labels := make([]string, len(trashRetentionChoices))
 	choice := trashRetentionChoices[0].label
 	for i, option := range trashRetentionChoices {
 		labels[i] = option.label
-		if option.days == a.settings.TrashRetentionDays {
+		if option.days == settings.TrashRetentionDays {
 			choice = option.label
 		}
 	}
@@ -98,11 +108,11 @@ func (a *App) trashRetentionRow() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 			ui.Text("自动清理").Style(
 				style.FontSize(TypeUISize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			)
 			ui.Text("启动时清理过期项目。").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.MaxLines(1),
 			)
 		})
@@ -111,9 +121,9 @@ func (a *App) trashRetentionRow() {
 				index := slices.IndexFunc(trashRetentionChoices, func(option trashRetentionChoice) bool {
 					return option.label == choice
 				})
-				if index >= 0 && trashRetentionChoices[index].days != a.settings.TrashRetentionDays {
-					a.settings.TrashRetentionDays = trashRetentionChoices[index].days
-					a.scheduleSettingsSave()
+				if index >= 0 && trashRetentionChoices[index].days != settings.TrashRetentionDays {
+					settings.TrashRetentionDays = trashRetentionChoices[index].days
+					c.app.scheduleSettingsSave()
 				}
 			})
 		})
@@ -123,14 +133,14 @@ func (a *App) trashRetentionRow() {
 // archiveProjectRow selects the book a per-book archive acts on. The choice
 // is an id, so a renamed book keeps its selection while the label follows the
 // new title.
-func (a *App) archiveProjectRow(projects []models.Project) {
-	c := ui.Current()
+func (c *archiveController) archiveProjectRow(projects []models.Project) {
+	ctx := ui.Current()
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 		settingLabel("书项目")
 		if len(projects) == 0 {
 			ui.Text("书架里还没有书项目。").Style(
 				style.FontSize(TypeSmallSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 			return
 		}
@@ -148,7 +158,7 @@ func (a *App) archiveProjectRow(projects []models.Project) {
 		labels := make(map[string]string, len(projects))
 		dupIndex := make(map[string]int)
 		hasSelected := false
-		current := a.archiveProjectSignal().Peek()
+		current := c.archiveProjectSignal().Peek()
 		for i, project := range projects {
 			ids = append(ids, project.ID)
 			label := titles[i]
@@ -162,70 +172,74 @@ func (a *App) archiveProjectRow(projects []models.Project) {
 			}
 		}
 		if !hasSelected {
-			a.setArchiveProject(projects[0].ID)
+			c.setArchiveProject(projects[0].ID)
 		}
-		selected := a.archiveProjectSignal().Peek()
+		selected := c.archiveProjectSignal().Peek()
 		selectField(&selected, ids, func(id string) string { return labels[id] }, 0, ControlHeightComfort, func() {
-			a.setArchiveProject(selected)
+			c.setArchiveProject(selected)
 		})
 	})
 }
 
-func (a *App) setArchiveProject(id string) {
-	sig := a.archiveProjectSignal()
+func (c *archiveController) setArchiveProject(id string) {
+	sig := c.archiveProjectSignal()
 	if sig.Peek() == id {
 		return
 	}
-	writeSignal(a, sig, id)
+	writeSignal(c.app, sig, id)
 }
 
 // settingsStorageBody reports directory usage, token consumption, and diagnostics.
-func (a *App) settingsStorageBody() {
-	c := ui.Current()
-	projects := a.visibleProjects(false)
-	trashed := a.visibleProjects(true)
-	if !a.storageMeasured && !a.storageBusy {
-		a.measureStorage()
+func (c *archiveController) settingsStorageBody() {
+	ctx := ui.Current()
+	projects := c.app.visibleProjects(false)
+	trashed := c.app.visibleProjects(true)
+	if !c.storageMeasured && !c.storageBusy {
+		c.measureStorage()
 	}
 	settingsScroll(func() {
 		moduleCard(moduleHead{Title: "软件占用"}, func() {
-			value := formatBytes(a.storageBytes)
-			if a.storageBusy {
-				value = "计算中…"
-			}
-			settingsValueRow("目录占用", value)
-			divider()
-			settingsValueRow("书项目", fmt.Sprintf("%d 本（回收站 %d）", len(projects), len(trashed)))
-			divider()
-			ui.Row().Style(style.Width(style.Fill)).Children(func() {
-				if a.storageBusy {
-					ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-						ui.Text("正在扫描目录…").Style(
-							style.FontSize(TypeCaptionSize),
-							style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
-						)
-						skeletonBar().Style(style.Width(220))
-					})
-					return
+			ui.Dynamic(func() {
+				c.rev.Get()
+				value := formatBytes(c.storageBytes)
+				if c.storageBusy {
+					value = "计算中…"
 				}
-				textAction("重新计算").OnClick(func() {
-					a.storageMeasured = false
-					a.measureStorage()
+				settingsValueRow("目录占用", value)
+				divider()
+				settingsValueRow("书项目", fmt.Sprintf("%d 本（回收站 %d）", len(projects), len(trashed)))
+				divider()
+				ui.Row().Style(style.Width(style.Fill)).Children(func() {
+					if c.storageBusy {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+							ui.Text("正在扫描目录…").Style(
+								style.FontSize(TypeCaptionSize),
+								style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
+							)
+							skeletonBar().Style(style.Width(220))
+						})
+						return
+					}
+					textAction("重新计算").OnClick(func() {
+						c.storageMeasured = false
+						c.measureStorage()
+						c.bumpRev()
+					})
 				})
 			})
 		})
-		a.tokenUsageCard()
-		a.diagnosticsCard()
+		c.app.tokenUsageCard()
+		c.app.pcCoreCtrl.diagnosticsCard()
 	})
 }
 
-func (a *App) settingsAboutBody() {
-	c := ui.Current()
+func (c *archiveController) settingsAboutBody() {
+	ctx := ui.Current()
 	settingsScroll(func() {
 		moduleCard(moduleHead{Title: "关于"}, func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space4), style.Align(style.Center)).Children(func() {
-				if a.icon != nil {
-					ui.Image(func() ui.ImageSource { return a.icon }).Fit(ui.Cover).Style(style.Width(48), style.Height(48), style.Radius(RadiusSheet))
+				if icon := c.app.icon; icon != nil {
+					ui.Image(func() ui.ImageSource { return icon }).Fit(ui.Cover).Style(style.Width(48), style.Height(48), style.Radius(RadiusSheet))
 				}
 				ui.Column().Style(style.Gap(Space1)).Children(func() {
 					ui.Textf("%s v%s", version.AppName, version.Version).Style(
@@ -234,17 +248,17 @@ func (a *App) settingsAboutBody() {
 					)
 					ui.Text("Power by Fr33").Style(
 						style.FontSize(TypeUISize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 					)
 				})
 			})
 			ui.Text("本应用为 Android 版 Frthink（原作者 Fr33）的非官方桌面移植，原应用及其提示词版权归原作者所有。").Style(
 				style.FontSize(TypeSmallSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.LineHeight(TypeSmallLine),
 			)
 		})
-		a.settingsUpdateCard()
+		c.app.updater.settingsCard()
 	})
 }
 
@@ -253,16 +267,16 @@ func settingsValueRow(label, value string) {
 }
 
 func settingsValueRowDynamic(label string, value func() string) {
-	c := ui.Current()
+	ctx := ui.Current()
 	ui.Row().Style(formRowStyle).Children(func() {
 		ui.Text(label).Style(
 			style.FontSize(TypeUISize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			style.Grow(1),
 		)
 		ui.Text(value).Style(
 			style.FontSize(TypeSmallSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			style.FontFeatures("tnum"),
 		)
 	})
@@ -272,11 +286,11 @@ func settingsValueRowDynamic(label string, value func() string) {
 // total back to the UI thread. The walk reads metadata only, so a library of a
 // few hundred books costs a directory scan rather than a parse, and a stale run
 // cannot overwrite the result of a newer one.
-func (a *App) measureStorage() {
-	a.storageRun++
-	run := a.storageRun
-	a.storageBusy = true
-	root := a.store.Root
+func (c *archiveController) measureStorage() {
+	c.storageRun++
+	run := c.storageRun
+	c.storageBusy = true
+	root := c.app.store.Root
 	go func() {
 		var total int64
 		_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, walkErr error) error {
@@ -291,14 +305,14 @@ func (a *App) measureStorage() {
 			}
 			return nil
 		})
-		a.runOnUI(func() {
-			if run != a.storageRun {
+		c.app.runOnUI(func() {
+			if run != c.storageRun {
 				return
 			}
-			a.storageBytes = total
-			a.storageMeasured = true
-			a.storageBusy = false
-			a.Invalidate()
+			c.storageBytes = total
+			c.storageMeasured = true
+			c.storageBusy = false
+			c.bumpRev()
 		})
 	}()
 }

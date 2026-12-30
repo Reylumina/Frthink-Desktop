@@ -10,6 +10,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/design"
 )
 
@@ -45,8 +46,8 @@ func (a *App) ensureSessionForRoute() {
 		if project.ID == id {
 			if a.session != nil {
 				a.session.Stop(a)
-				a.session.cancelTranslation(a)
-				a.session.stopReaderBackgroundWork()
+				a.session.translator.cancelTranslation(a)
+				a.session.reader.stopReaderBackgroundWork()
 				a.SaveSession()
 			}
 			a.pendingRoute = ""
@@ -67,7 +68,7 @@ func (a *App) RefreshProjects() {
 	}
 	old := a.projects
 	a.projects = projects
-	a.projectsRev++
+	a.bumpProjectsRev()
 	a.rebuildBranchCounts()
 	a.pruneCoverCache(old, projects)
 	a.invalidateSidebar()
@@ -125,7 +126,7 @@ func (a *App) NewProject(title string) {
 		return
 	}
 	a.newTitle = ""
-	a.showTrash = false
+	a.setShowTrash(false)
 	a.RefreshProjects()
 	a.OpenProject(project)
 }
@@ -258,8 +259,8 @@ func (a *App) openProjectTo(project models.Project, route string) {
 	}
 	if a.session != nil {
 		a.session.Stop(a)
-		a.session.cancelTranslation(a)
-		a.session.stopReaderBackgroundWork()
+		a.session.translator.cancelTranslation(a)
+		a.session.reader.stopReaderBackgroundWork()
 	}
 	a.SaveSession()
 	a.pendingRoute = route
@@ -296,17 +297,14 @@ func (a *App) loadProject(project models.Project) {
 }
 
 func (a *App) cancelProjectWork() {
-	a.stopRewrite()
-	a.rulesTask.stop()
-	a.ingestTask.stop()
-	a.worldTask.stop()
-	a.worldTaskLabel = ""
-	a.worldRefresh = ""
+	a.rewrite.stop()
+	a.rules.task.Stop()
+	a.tasks.Cancel(taskrun.KindLongTermRules, 0)
+	a.world.stopTasks()
 }
 
 func (a *App) clearConfirmDialog() {
-	writeSignal(a, a.confirmOpen, false)
-	a.confirmAccept = nil
+	a.confirm.clear()
 }
 
 // resetProjectTransient drops what belonged to the book being left and stops its
@@ -317,7 +315,7 @@ func (a *App) resetProjectTransient(project models.Project) {
 	a.withdrawn = nil
 	a.clearMessageOverflowMenu()
 	a.exitChatSelection()
-	writeSignal(a, a.rewriteOpen, false)
+	a.rewrite.setOpen(false)
 	a.clearConfirmDialog()
 	a.cancelProjectWork()
 	if a.session == nil || a.session.Project.ID != project.ID {
@@ -325,8 +323,8 @@ func (a *App) resetProjectTransient(project models.Project) {
 	}
 	if a.session != nil && a.session.Project.ID != project.ID {
 		a.session.Stop(a)
-		a.session.cancelTranslation(a)
-		a.session.stopReaderBackgroundWork()
+		a.session.translator.cancelTranslation(a)
+		a.session.reader.stopReaderBackgroundWork()
 		a.session.stopSaveTimer()
 	}
 }
@@ -342,13 +340,15 @@ func (a *App) clearMessageOverflowMenu() {
 // prompt disclosures, a rules snapshot and draft strings alive after the book
 // is switched or closed.
 func (a *App) clearProjectViewCaches() {
-	a.writerUIState.reset(a)
-	a.promptReviewState.reset(a)
-	a.corpusState.reset(a)
-	a.worldState.reset(a)
-	a.rulesState.reset()
-	a.rewriteState.reset(a)
-	a.closeBookInfo()
+	a.reset(a)
+	a.promptReview.reset()
+	if a.corpus != nil {
+		a.corpus.reset()
+	}
+	a.world.reset()
+	a.rules.reset()
+	a.rewrite.reset()
+	a.bookInfo.close()
 }
 
 // projectSnapshot is everything one open prepares from the store, kept together
@@ -459,8 +459,9 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 		a.Toast("检测到未保存草稿，但与当前正文窗口不一致，已跳过恢复")
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
-	a.session.readerStore = a.store
-	a.refreshCoreRuntime()
+	a.setOpenProjectID(snapshot.project.ID)
+	a.session.reader.readerStore = a.store
+	a.pcCoreCtrl.refreshRuntime()
 	a.updateWindowTitle()
 	a.session.BodyError = snapshot.bodyError
 	if snapshot.draftRecovered {
@@ -473,8 +474,8 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 		a.session.initEditorCursor()
 	}
 	a.invalidateSidebar()
-	a.session.SourceLoadFailed = snapshot.sourceErr != nil
-	a.session.TranslationFailed = snapshot.translationErr != nil
+	a.session.translator.SourceLoadFailed = snapshot.sourceErr != nil
+	a.session.translator.TranslationFailed = snapshot.translationErr != nil
 	if route := a.pendingRoute; route != "" {
 		a.pendingRoute = ""
 		if a.pendingRouteSwitch {
@@ -495,13 +496,14 @@ func (a *App) CloseProject() {
 	a.cancelProjectWork()
 	if a.session != nil {
 		a.session.Stop(a)
-		a.session.StopTranslation(a)
-		a.session.stopReaderBackgroundWork()
+		a.session.translator.StopTranslation(a)
+		a.session.reader.stopReaderBackgroundWork()
 		a.session.stopSaveTimer()
 	}
 	a.SaveSession()
 	a.session = nil
-	a.refreshCoreRuntime()
+	a.setOpenProjectID("")
+	a.pcCoreCtrl.refreshRuntime()
 	a.exitChatSelection()
 	a.clearProjectViewCaches()
 	a.switchPage("/library")
@@ -527,15 +529,15 @@ func (a *App) bindShortcuts() {
 		a.Invalidate()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
-		if a.hasModalOpen() && !a.paletteOpen.Peek() {
+		if a.hasModalOpen() && !a.palette.open.Peek() {
 			return
 		}
-		open := !a.paletteOpen.Peek()
+		open := !a.palette.open.Peek()
 		if open {
-			a.setPaletteQuery("")
-			a.setPaletteIndex(0)
+			a.palette.setQuery("")
+			a.palette.setIndex(0)
 		}
-		writeSignal(a, a.paletteOpen, open)
+		writeSignal(a, a.palette.open, open)
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyS, func() {
 		if a.session != nil {
@@ -549,6 +551,6 @@ func (a *App) bindShortcuts() {
 }
 
 func (a *App) hasModalOpen() bool {
-	return a.confirmOpen.Peek() || a.fileDialogOpen.Peek() || a.bookInfoOpen.Peek() || a.rewriteOpen.Peek() ||
-		a.worldGroupOpen.Peek() || a.charLibraryOpen.Peek() || a.sharedSourceOpen.Peek() || a.paletteOpen.Peek()
+	return a.confirm.open.Peek() || a.fileDialog.open.Peek() || a.bookInfo.open.Peek() || a.rewrite.open.Peek() ||
+		a.world.worldGroupOpen.Peek() || a.world.charLibraryOpen.Peek() || a.sharedSources.open.Peek() || a.palette.open.Peek()
 }

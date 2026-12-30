@@ -8,15 +8,17 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
 )
 
 type worldSection string
 
 var worldSections = []worldSection{"概览", "世界书", "人物卡", "事件卡", "模板与规则"}
 
-// worldState holds the world book page's section selection, entity drafts,
+// worldController holds the world book page's section selection, entity drafts,
 // cached filters and background refresh tasks.
-type worldState struct {
+type worldController struct {
+	app                *App
 	worldSectionSig    ui.Signal[worldSection]
 	worldCharacterSig  ui.Signal[int]
 	worldEventSig      ui.Signal[int]
@@ -26,95 +28,200 @@ type worldState struct {
 	newWorldbookTitle  string
 	worldCharQuerySig  ui.Signal[string]
 	worldCharSortByNew bool
+	worldCharSortSig   ui.Signal[bool]
 	worldGroupOpen     *ui.Signal[bool]
 	charLibraryOpen    *ui.Signal[bool]
 	worldEventQuerySig ui.Signal[string]
 	worldBookQuerySig  ui.Signal[string]
 	worldKeysFor       string
 	worldKeysDraft     string
-	worldFilterKey     worldIndexCacheKey
-	worldFiltered      []int
-	worldFilterValid   bool
+	worldIndexMemo     *ui.Memo[[]int]
 	// worldIndexRev wakes only the left entity index list and heading while an
 	// entity name is typed in the detail column.
 	worldIndexRev ui.Signal[uint64]
 	// worldRev wakes the world page panes after an entity or group edit that
 	// changes what they show.
 	worldRev              ui.Signal[uint64]
-	worldTask             bgTask
+	worldTask             taskrun.Slot
+	worldTaskKind         taskrun.Kind
 	worldRefresh          string
+	worldRefreshSig       ui.Signal[string]
+	worldTaskActiveSig    ui.Signal[bool]
 	worldTaskLabel        string
-	ingestTask            bgTask
+	ingestTask            taskrun.Slot
+	ingestActiveSig       ui.Signal[bool]
 	worldOverviewExpanded bool
 }
 
-func (s *worldState) reset(a *App) {
-	a.setWorldSection(worldSections[0])
-	a.setWorldCharacter(0)
-	a.setWorldEvent(0)
-	a.setWorldWorldbook(0)
-	s.newCharacterName = ""
-	s.newEventTitle = ""
-	s.newWorldbookTitle = ""
-	if s.worldCharQuerySig.Peek() != "" {
-		writeSignal(a, &s.worldCharQuerySig, "")
+func newWorldController(a *App) *worldController {
+	c := &worldController{
+		app:             a,
+		worldGroupOpen:  ui.NewSignal(false),
+		charLibraryOpen: ui.NewSignal(false),
 	}
-	s.worldCharSortByNew = false
-	writeSignal(a, s.worldGroupOpen, false)
-	writeSignal(a, s.charLibraryOpen, false)
-	if s.worldEventQuerySig.Peek() != "" {
-		writeSignal(a, &s.worldEventQuerySig, "")
+	c.worldIndexMemo = ui.NewMemoFunc(func() []int {
+		_ = c.worldIndexRev.Get()
+		_ = c.worldRev.Get()
+		var kind worldEntityKind
+		var queryText string
+		sortByNew := false
+		switch c.worldSectionSig.Get() {
+		case "人物卡":
+			kind = worldEntityCharacters
+			queryText = c.worldCharQuerySig.Get()
+			sortByNew = c.worldCharSortSig.Get()
+		case "事件卡":
+			kind = worldEntityEvents
+			queryText = c.worldEventQuerySig.Get()
+		case "世界书":
+			kind = worldEntityWorldbook
+			queryText = c.worldBookQuerySig.Get()
+		default:
+			return nil
+		}
+		return filterWorldEntities(c.app.session, kind, queryText, sortByNew)
+	}, slices.Equal)
+	return c
+}
+
+func writeWorldSignal[T comparable](c *worldController, sig *ui.Signal[T], v T) {
+	if sig == nil {
+		return
 	}
-	if s.worldBookQuerySig.Peek() != "" {
-		writeSignal(a, &s.worldBookQuerySig, "")
+	postSignal(c.app, func() {
+		sig.Set(v)
+	})
+}
+
+func (c *worldController) worldTaskActive() bool {
+	return c.worldTask.Active()
+}
+
+func (c *worldController) worldTaskSlot() *taskrun.Slot {
+	return &c.worldTask
+}
+
+func (c *worldController) setWorldTaskState(refresh string, kind taskrun.Kind, label string) {
+	c.worldRefresh = refresh
+	c.worldTaskKind = kind
+	c.worldTaskLabel = label
+	c.syncWorldTaskSignals()
+}
+
+func (c *worldController) setWorldRefresh(refresh string) {
+	c.worldRefresh = refresh
+	if c.worldRefreshSig.Peek() != refresh {
+		writeWorldSignal(c, &c.worldRefreshSig, refresh)
 	}
-	s.worldKeysFor = ""
-	s.worldKeysDraft = ""
-	s.worldFilterKey = worldIndexCacheKey{}
-	s.worldFiltered = nil
-	s.worldFilterValid = false
-	s.worldRefresh = ""
-	s.worldTaskLabel = ""
-	s.worldOverviewExpanded = false
+}
+
+func (c *worldController) syncWorldTaskSignals() {
+	if c.worldRefreshSig.Peek() != c.worldRefresh {
+		writeWorldSignal(c, &c.worldRefreshSig, c.worldRefresh)
+	}
+	active := c.worldTask.Active()
+	if c.worldTaskActiveSig.Peek() != active {
+		writeWorldSignal(c, &c.worldTaskActiveSig, active)
+	}
+}
+
+func (c *worldController) setIngestActive(active bool) {
+	if c.ingestActiveSig.Peek() == active {
+		return
+	}
+	writeWorldSignal(c, &c.ingestActiveSig, active)
+}
+
+func (c *worldController) clearFilterCache() {
+	c.invalidateWorld()
+}
+
+func (c *worldController) stopTasks() {
+	c.ingestTask.Stop()
+	c.setIngestActive(false)
+	c.app.tasks.Cancel(taskrun.KindCharacterIngest, 0)
+	c.worldTask.Stop()
+	if c.worldTaskKind != "" {
+		c.app.tasks.Cancel(c.worldTaskKind, 0)
+	}
+	c.worldTaskKind = ""
+	c.worldTaskLabel = ""
+	c.worldRefresh = ""
+	c.syncWorldTaskSignals()
+}
+
+func (c *worldController) reset() {
+	c.setWorldSection(worldSections[0])
+	c.setWorldCharacter(0)
+	c.setWorldEvent(0)
+	c.setWorldWorldbook(0)
+	c.newCharacterName = ""
+	c.newEventTitle = ""
+	c.newWorldbookTitle = ""
+	if c.worldCharQuerySig.Peek() != "" {
+		writeWorldSignal(c, &c.worldCharQuerySig, "")
+	}
+	c.worldCharSortByNew = false
+	writeWorldSignal(c, &c.worldCharSortSig, false)
+	writeWorldSignal(c, c.worldGroupOpen, false)
+	writeWorldSignal(c, c.charLibraryOpen, false)
+	if c.worldEventQuerySig.Peek() != "" {
+		writeWorldSignal(c, &c.worldEventQuerySig, "")
+	}
+	if c.worldBookQuerySig.Peek() != "" {
+		writeWorldSignal(c, &c.worldBookQuerySig, "")
+	}
+	c.worldKeysFor = ""
+	c.worldKeysDraft = ""
+	c.clearFilterCache()
+	c.worldRefresh = ""
+	c.worldTaskKind = ""
+	c.worldTaskLabel = ""
+	c.syncWorldTaskSignals()
+	c.worldOverviewExpanded = false
 }
 
 // worldPage edits the book's world book: setting, characters, events,
 // worldbook entries and style rules.
-func (a *App) worldPage(id string) {
-	c := ui.Current()
-	s := a.session
+func (c *worldController) worldPage(id string) {
+	ctx := ui.Current()
+	s := c.app.session
 	if s == nil || s.Project.ID != id {
 		ui.Column().Style(centerFillStyle).Children(func() {
 			ui.Text("正在打开世界…").Style(
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 		return
 	}
-	secSig := a.worldSectionSignal()
-	narrow := isNarrow() || a.pageWidth() < 760
+	secSig := c.worldSectionSignal()
+	narrow := isNarrow() || c.app.pageWidth() < 760
 	// The whole page inherits paper from the folio sheet, like 创作 and 阅读, so the
 	// three desks read as one product without square corners bleeding over the sheet.
 	ui.Column().Style(fillAreaStyle).Children(func() {
-		a.worldHeader(s, narrow, id)
-		a.worldSubHeader(narrow)
+		c.worldHeader(s, narrow, id)
+		c.worldSubHeader(narrow)
 		content := ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
 			ui.Row().Style(
 				style.Grow(1),
 				style.MinHeight(0),
-				style.Width(a.contentWidth()),
+				style.Width(c.app.contentWidth()),
 				style.AlignSelf(style.Center),
 				style.Align(style.Stretch),
 			).Children(func() {
 				ui.Dynamic(func() {
-					a.worldRevSignal().Get()
-					a.worldSectionBody(s, secSig.Get())
+					c.worldRevSignal().Get()
+					c.worldSectionBody(s, secSig.Get())
 				})
 			})
 		})
-		if a.worldTask.active() {
-			content.Disabled(true).DimDisabled(false)
-		}
+		ui.Dynamic(func() {
+			if c.worldTaskActiveSig.Get() {
+				content.Disabled(true).DimDisabled(false)
+			} else {
+				content.Disabled(false)
+			}
+		})
 	})
 }
 
@@ -126,61 +233,61 @@ func validWorldSection(section worldSection) bool {
 
 // worldSectionSignal tracks the selected world tab; route sync normalises the
 // zero value to worldSections[0].
-func (s *worldState) worldSectionSignal() *ui.Signal[worldSection] {
-	return &s.worldSectionSig
+func (c *worldController) worldSectionSignal() *ui.Signal[worldSection] {
+	return &c.worldSectionSig
 }
 
 // worldRevSignal is the revision shared by the world page panes after an edit
 // that changes the entity list or the selected entity's detail.
-func (s *worldState) worldRevSignal() *ui.Signal[uint64] { return &s.worldRev }
+func (c *worldController) worldRevSignal() *ui.Signal[uint64] { return &c.worldRev }
 
 // invalidateWorld wakes the world page panes and the entity index without
 // rebuilding the routed page or shell. Typing stays on bumpWorldIndexRev so a
 // focused text field keeps its element while the list and heading follow it.
-func (a *App) invalidateWorld() {
-	if a.closed.Load() {
+func (c *worldController) invalidateWorld() {
+	if c.app.closed.Load() {
 		return
 	}
-	rev := a.worldRevSignal()
-	writeSignal(a, rev, rev.Peek()+1)
-	index := a.worldIndexSignal()
-	writeSignal(a, index, index.Peek()+1)
+	rev := c.worldRevSignal()
+	writeWorldSignal(c, rev, rev.Peek()+1)
+	index := c.worldIndexSignal()
+	writeWorldSignal(c, index, index.Peek()+1)
 }
 
-func (a *App) setWorldSection(section worldSection) {
-	sig := a.worldSectionSignal()
+func (c *worldController) setWorldSection(section worldSection) {
+	sig := c.worldSectionSignal()
 	if !validWorldSection(section) || sig.Peek() == section {
 		return
 	}
-	writeSignal(a, sig, section)
+	writeWorldSignal(c, sig, section)
 }
 
-func (s *worldState) worldCharacterSignal() *ui.Signal[int] { return &s.worldCharacterSig }
+func (c *worldController) worldCharacterSignal() *ui.Signal[int] { return &c.worldCharacterSig }
 
-func (a *App) setWorldCharacter(index int) {
-	if a.worldCharacterSig.Peek() != index {
-		writeSignal(a, &a.worldCharacterSig, index)
+func (c *worldController) setWorldCharacter(index int) {
+	if c.worldCharacterSig.Peek() != index {
+		writeWorldSignal(c, &c.worldCharacterSig, index)
 	}
 }
 
-func (s *worldState) worldEventSignal() *ui.Signal[int] { return &s.worldEventSig }
+func (c *worldController) worldEventSignal() *ui.Signal[int] { return &c.worldEventSig }
 
-func (a *App) setWorldEvent(index int) {
-	if a.worldEventSig.Peek() != index {
-		writeSignal(a, &a.worldEventSig, index)
+func (c *worldController) setWorldEvent(index int) {
+	if c.worldEventSig.Peek() != index {
+		writeWorldSignal(c, &c.worldEventSig, index)
 	}
 }
 
-func (s *worldState) worldWorldbookSignal() *ui.Signal[int] { return &s.worldWorldbookSig }
+func (c *worldController) worldWorldbookSignal() *ui.Signal[int] { return &c.worldWorldbookSig }
 
-func (a *App) setWorldWorldbook(index int) {
-	if a.worldWorldbookSig.Peek() != index {
-		writeSignal(a, &a.worldWorldbookSig, index)
+func (c *worldController) setWorldWorldbook(index int) {
+	if c.worldWorldbookSig.Peek() != index {
+		writeWorldSignal(c, &c.worldWorldbookSig, index)
 	}
 }
 
 // worldSectionBody renders the section the tabs chose with a keyed spring swap.
-func (a *App) worldSectionBody(s *Session, section worldSection) {
+func (c *worldController) worldSectionBody(s *Session, section worldSection) {
 	ui.Column().Key("world-tab:"+string(section)).Style(
 		style.Grow(1),
 		style.Height(style.Fill),
@@ -189,15 +296,15 @@ func (a *App) worldSectionBody(s *Session, section worldSection) {
 	).Children(func() {
 		switch section {
 		case "人物卡":
-			a.worldCharacters(s)
+			c.worldCharacters(s)
 		case "事件卡":
-			a.worldEvents(s)
+			c.worldEvents(s)
 		case "世界书":
-			a.worldEntries(s)
+			c.worldEntries(s)
 		case "模板与规则":
-			a.worldStyle(s)
+			c.worldStyle(s)
 		default:
-			a.worldSetting(s)
+			c.worldSetting(s)
 		}
 	})
 }
@@ -226,15 +333,15 @@ func worldSplitPane(narrow bool) ui.Element {
 
 // worldDetailStyle lays out the selected entity's detail column with the
 // shared measure and section gap.
-func (a *App) worldDetailStyle() style.Attr {
+func (c *worldController) worldDetailStyle() style.Attr {
 	return style.Of(
 		style.Padding(Space3, Space3, Space6, Space3),
 		style.Gap(Space5),
-		style.Width(a.detailWidth()),
+		style.Width(c.app.detailWidth()),
 	)
 }
 
-func (a *App) worldHeader(s *Session, narrow bool, id string) {
+func (c *worldController) worldHeader(s *Session, narrow bool, id string) {
 	meta := ""
 	if !narrow {
 		meta = s.Project.Title
@@ -242,20 +349,25 @@ func (a *App) worldHeader(s *Session, narrow bool, id string) {
 	// The title bar and the section tabs form one header group; the hairline
 	// sits under the tab strip instead of between the two rows.
 	workbenchBarRow(func() {
-		a.workbenchHeading("世界", meta)
+		c.app.workbenchHeading("世界", meta)
 		workbenchActions(func() {
-			if a.worldTask.active() {
+			ui.Show(func() bool {
+				return c.worldTaskActiveSig.Get()
+			}, func() {
 				quietButton("停止").OnClick(func() {
-					a.cancelWorldRefresh()
+					c.cancelWorldRefresh()
 				})
-			}
-			quietButton("返回创作").OnClick(func() {
-				s.SaveNow(a)
-				a.goBack(routeWrite(id))
 			})
-			primaryButtonHeight("保存", ControlHeight).Disabled(a.worldTask.active()).OnClick(func() {
-				s.SaveNow(a)
-				a.Toast("世界书已保存")
+			quietButton("返回创作").OnClick(func() {
+				s.SaveNow(c.app)
+				c.app.goBack(routeWrite(id))
+			})
+			ui.Dynamic(func() {
+				active := c.worldTaskActiveSig.Get()
+				primaryButtonHeight("保存", ControlHeight).Disabled(active).OnClick(func() {
+					s.SaveNow(c.app)
+					c.app.Toast("世界书已保存")
+				})
 			})
 		})
 	})
@@ -263,39 +375,45 @@ func (a *App) worldHeader(s *Session, narrow bool, id string) {
 
 // worldSubHeader holds the section tabs and refresh status in the same centered
 // band as the page content, below the full-width workbench header.
-func (a *App) worldSubHeader(narrow bool) {
-	c := ui.Current()
+func (c *worldController) worldSubHeader(narrow bool) {
+	ctx := ui.Current()
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(Space2, Space6, 0, Space6)).Children(func() {
-			a.worldTabs(narrow)
+			c.worldTabs(narrow)
 		})
 		divider()
-		if a.worldTask.active() {
+		ui.Show(func() bool {
+			return c.worldTaskActiveSig.Get()
+		}, func() {
 			ui.Column().Style(
 				style.Width(style.Fill),
 				style.Padding(Space2, Space6, 0, Space6),
 				style.Gap(Space1),
 			).Children(func() {
-				if a.worldRefresh != "" {
-					ui.Text(a.worldRefresh).Style(
+				ui.Show(func() bool {
+					return c.worldRefreshSig.Get() != ""
+				}, func() {
+					ui.Text(func() string {
+						return c.worldRefreshSig.Get()
+					}).Style(
 						style.FontSize(TypeCaptionSize),
 						style.LineHeight(TypeCaptionLine),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+						style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 						style.MaxLines(2),
 					)
-				}
+				})
 				skeletonBar().Style(style.Width(240))
 			})
-		}
+		})
 	})
 }
 
-func (a *App) worldTabs(narrow bool) {
+func (c *worldController) worldTabs(narrow bool) {
 	size := TypeUISize
 	if narrow {
 		size = TypeSmallSize
 	}
-	secSig := a.worldSectionSignal()
+	secSig := c.worldSectionSignal()
 	sel := ui.NewSelector(secSig)
 	ui.Row().Style(
 		style.Width(style.Fill),
@@ -308,24 +426,24 @@ func (a *App) worldTabs(narrow bool) {
 				return sel.Is(section)
 			}, size, ControlHeight, Space1)
 			tab.OnClick(func() {
-				a.setWorldSection(section)
+				c.setWorldSection(section)
 			})
 		})
 	})
 }
 
-func (a *App) clampSignalIndex(sig *ui.Signal[int], length int) {
+func (c *worldController) clampSignalIndex(sig *ui.Signal[int], length int) {
 	current := sig.Peek()
 	index := current
 	if index < 0 || index >= length {
 		index = 0
 	}
 	if index != current {
-		writeSignal(a, sig, index)
+		writeWorldSignal(c, sig, index)
 	}
 }
 
-func (a *App) syncWorldKeys(entry models.WorldbookEntry) {
-	a.worldKeysFor = entry.ID
-	a.worldKeysDraft = strings.Join(entry.Keys, "，")
+func (c *worldController) syncWorldKeys(entry models.WorldbookEntry) {
+	c.worldKeysFor = entry.ID
+	c.worldKeysDraft = strings.Join(entry.Keys, "，")
 }

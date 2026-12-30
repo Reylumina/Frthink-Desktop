@@ -41,6 +41,8 @@ func CloneAppSettings(src AppSettings) AppSettings {
 	out.Credentials = slices.Clone(src.Credentials)
 	out.UniverseEntries = slices.Clone(src.UniverseEntries)
 	out.EnabledUniverseEntryIDs = slices.Clone(src.EnabledUniverseEntryIDs)
+	out.GlobalPresetItems = slices.Clone(src.GlobalPresetItems)
+	out.AIFlavorRuleItems = slices.Clone(src.AIFlavorRuleItems)
 	out.Skills = slices.Clone(src.Skills)
 	out.CorpusLibraries = slices.Clone(src.CorpusLibraries)
 	for i := range out.CorpusLibraries {

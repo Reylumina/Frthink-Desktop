@@ -10,7 +10,6 @@ import (
 type sessionSaveHost interface {
 	Error(string)
 	invalidateSidebar()
-	Invalidate()
 	replaceProject(models.Project)
 }
 

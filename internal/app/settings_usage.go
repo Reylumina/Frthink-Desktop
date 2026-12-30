@@ -19,76 +19,80 @@ import (
 func (a *App) tokenUsageCard() {
 	c := ui.Current()
 	moduleCard(moduleHead{Title: "用量概览", Hint: "跨书累计，清零只影响统计。"}, func() {
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Align(style.Center),
-			style.Gap(Space4),
-		).Children(func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-				ui.Text(textutil.FormatCount(a.settings.TokenUsageTotal)).Style(
-					style.FontSize(TypeTitleSize),
-					style.FontWeight(600),
-					style.LineHeight(TypeFigureLine),
-					style.FontFeatures("tnum"),
-					style.MaxLines(1),
-				)
-				ui.Text("累计消耗 token").Style(
-					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-				)
-			})
-			textAction("清零累计用量").OnClick(func() {
-				a.askConfirm("清零累计 Token 用量？", "只清空统计数字，不影响任何正文。", true, func() {
-					a.settings.TokenUsageTotal = 0
-					a.settings.GlobalPromptCacheHitTokens = 0
-					a.settings.GlobalPromptCacheMissTokens = 0
-					a.settings.GlobalCacheMetricsRequests = 0
-					if s := a.session; s != nil {
-						s.lastGeneration = generationStats{}
-						if a.settings.UsageResetFloors == nil {
-							a.settings.UsageResetFloors = map[string]int{}
+		ui.Dynamic(func() {
+			a.usageRev.Get()
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Align(style.Center),
+				style.Gap(Space4),
+			).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+					ui.Text(textutil.FormatCount(a.settings.TokenUsageTotal)).Style(
+						style.FontSize(TypeTitleSize),
+						style.FontWeight(600),
+						style.LineHeight(TypeFigureLine),
+						style.FontFeatures("tnum"),
+						style.MaxLines(1),
+					)
+					ui.Text("累计消耗 token").Style(
+						style.FontSize(TypeCaptionSize),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
+				})
+				textAction("清零累计用量").OnClick(func() {
+					a.confirm.ask("清零累计 Token 用量？", "只清空统计数字，不影响任何正文。", true, func() {
+						a.settings.TokenUsageTotal = 0
+						a.settings.GlobalPromptCacheHitTokens = 0
+						a.settings.GlobalPromptCacheMissTokens = 0
+						a.settings.GlobalCacheMetricsRequests = 0
+						if s := a.session; s != nil {
+							s.lastGeneration = generationStats{}
+							if a.settings.UsageResetFloors == nil {
+								a.settings.UsageResetFloors = map[string]int{}
+							}
+							a.settings.UsageResetFloors[s.Project.ID] = len(s.Payload.Messages)
+							s.usageFloor = len(s.Payload.Messages)
 						}
-						a.settings.UsageResetFloors[s.Project.ID] = len(s.Payload.Messages)
-						s.usageFloor = len(s.Payload.Messages)
-					}
-					a.SaveSettings()
-					a.Toast("累计用量已清零")
+						a.SaveSettings()
+						writeSignal(a, &a.usageRev, a.usageRev.Peek()+1)
+						a.Toast("累计用量已清零")
+					})
 				})
 			})
+			hit := a.settings.GlobalPromptCacheHitTokens
+			miss := a.settings.GlobalPromptCacheMissTokens
+			if totalCache := hit + miss; totalCache > 0 {
+				divider()
+				usagechart.CacheBreakdown(int(hit), int(miss),
+					int(a.settings.GlobalCacheMetricsRequests), int(totalCache))
+			}
+			s := a.session
+			if s == nil {
+				divider()
+				usagechart.EmptyState("还没有打开的书",
+					"打开一本书后，这里会显示本次会话的输入、输出与上下文占用。")
+				return
+			}
+			s.usageFloor = a.settings.UsageResetFloors[s.Project.ID]
+			stats := s.lastGeneration
+			bars := chartBars(sessionTurnUsage(s))
+			total := usagechart.TurnUsageTotal(bars)
+			if stats.PromptTokens <= 0 && stats.CompletionTokens <= 0 && total <= 0 {
+				divider()
+				usagechart.EmptyState("本次会话还没有用量",
+					"在码字机里完成一次回复后，这里会显示本次会话的用量。")
+				return
+			}
+			if total > 0 {
+				divider()
+				usagechart.TurnUsageChart(bars, total)
+			}
+			if stats.PromptTokens <= 0 && stats.CompletionTokens <= 0 {
+				return
+			}
+			divider()
+			a.lastRequestUsage(stats)
 		})
-		hit := a.settings.GlobalPromptCacheHitTokens
-		miss := a.settings.GlobalPromptCacheMissTokens
-		if totalCache := hit + miss; totalCache > 0 {
-			divider()
-			usagechart.CacheBreakdown(int(hit), int(miss),
-				int(a.settings.GlobalCacheMetricsRequests), int(totalCache))
-		}
-		s := a.session
-		if s == nil {
-			divider()
-			usagechart.EmptyState("还没有打开的书",
-				"打开一本书后，这里会显示本次会话的输入、输出与上下文占用。")
-			return
-		}
-		s.usageFloor = a.settings.UsageResetFloors[s.Project.ID]
-		stats := s.lastGeneration
-		bars := chartBars(sessionTurnUsage(s))
-		total := usagechart.TurnUsageTotal(bars)
-		if stats.PromptTokens <= 0 && stats.CompletionTokens <= 0 && total <= 0 {
-			divider()
-			usagechart.EmptyState("本次会话还没有用量",
-				"在码字机里完成一次回复后，这里会显示本次会话的用量。")
-			return
-		}
-		if total > 0 {
-			divider()
-			usagechart.TurnUsageChart(bars, total)
-		}
-		if stats.PromptTokens <= 0 && stats.CompletionTokens <= 0 {
-			return
-		}
-		divider()
-		a.lastRequestUsage(stats)
 	})
 }
 

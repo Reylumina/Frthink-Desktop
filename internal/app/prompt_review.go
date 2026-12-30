@@ -9,67 +9,82 @@ import (
 	"frthink/internal/kit"
 )
 
-type promptReviewState struct {
-	selectedPromptSig ui.Signal[int]
+// promptReviewController holds the prompt review page's selected snapshot index.
+type promptReviewController struct {
+	app         *App
+	selectedSig ui.Signal[int]
+	// rev wakes the prompt review page when snapshots are deleted or cleared.
+	rev ui.Signal[uint64]
 }
 
-func (s *promptReviewState) reset(a *App) {
-	a.setSelectedPrompt(0)
+func newPromptReviewController(a *App) *promptReviewController {
+	return &promptReviewController{app: a}
 }
 
-// promptReviewPage shows the exact messages stored before each request.
-func (a *App) promptReviewPage(id string) {
-	s := a.session
+func (c *promptReviewController) reset() {
+	c.setSelected(0)
+}
+
+// page shows the exact messages stored before each request.
+func (c *promptReviewController) page(id string) {
+	s := c.app.session
 	if s == nil || s.Project.ID != id {
-		c := ui.Current()
+		ctx := ui.Current()
 		ui.Column().Style(kit.CenterFillStyle).Children(func() {
 			ui.Text("正在打开提示词…").Style(
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkMuted })),
 			)
 		})
 		return
 	}
-	snapshots := s.Payload.RequestSnapshots
-	a.clampPromptIndex(len(snapshots))
-	promptsview.Render(promptsview.Props{
-		Snapshots: snapshots,
-		Selected:  a.selectedPromptSignal(),
-		OnSelect:  a.setSelectedPrompt,
-		OnDelete: func(snapshotID string) {
-			if s := a.session; s != nil {
-				s.deleteRequestSnapshots(a, []string{snapshotID})
-				a.Toast("已删除这条记录")
-				a.Invalidate()
-			}
-		},
-		OnClear: func() {
-			if s := a.session; s != nil {
-				a.askConfirm("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
-					s.clearRequestSnapshots(a)
-					a.setSelectedPrompt(0)
-					a.Toast("已清空请求记录")
-					a.Invalidate()
-				})
-			}
-		},
-		ContentWidth: a.contentWidth(),
-		UIFont:       a.uiFontFamily(),
-		Narrow:       isNarrow(),
-		OnBack:       func() { a.goBack(routeWrite(id)) },
-		OnCopy:       func(text, _ string) { a.copyMessageText(text) },
+	ui.Dynamic(func() {
+		c.rev.Get()
+		snapshots := s.Payload.RequestSnapshots
+		c.clampIndex(len(snapshots))
+		promptsview.Render(promptsview.Props{
+			Snapshots: snapshots,
+			Selected:  c.selectedSignal(),
+			OnSelect:  c.setSelected,
+			OnDelete: func(snapshotID string) {
+				if s := c.app.session; s != nil {
+					s.deleteRequestSnapshots(c.app, []string{snapshotID})
+					c.app.Toast("已删除这条记录")
+					c.bumpRev()
+				}
+			},
+			OnClear: func() {
+				if s := c.app.session; s != nil {
+					c.app.confirm.ask("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
+						s.clearRequestSnapshots(c.app)
+						c.setSelected(0)
+						c.app.Toast("已清空请求记录")
+						c.bumpRev()
+					})
+				}
+			},
+			ContentWidth: c.app.contentWidth(),
+			UIFont:       c.app.uiFontFamily(),
+			Narrow:       isNarrow(),
+			OnBack:       func() { c.app.goBack(routeWrite(id)) },
+			OnCopy:       func(text, _ string) { c.app.copyMessageText(text) },
+		})
 	})
 }
 
-func (a *App) clampPromptIndex(length int) {
-	if selected := a.selectedPromptSignal().Peek(); selected < 0 || selected >= length {
-		a.setSelectedPrompt(0)
+func (c *promptReviewController) clampIndex(length int) {
+	if selected := c.selectedSignal().Peek(); selected < 0 || selected >= length {
+		c.setSelected(0)
 	}
 }
 
-func (a *App) selectedPromptSignal() *ui.Signal[int] { return &a.selectedPromptSig }
+func (c *promptReviewController) selectedSignal() *ui.Signal[int] { return &c.selectedSig }
 
-func (a *App) setSelectedPrompt(index int) {
-	if a.selectedPromptSig.Peek() != index {
-		writeSignal(a, &a.selectedPromptSig, index)
+func (c *promptReviewController) bumpRev() {
+	writeSignal(c.app, &c.rev, c.rev.Peek()+1)
+}
+
+func (c *promptReviewController) setSelected(index int) {
+	if c.selectedSig.Peek() != index {
+		writeSignal(c.app, &c.selectedSig, index)
 	}
 }

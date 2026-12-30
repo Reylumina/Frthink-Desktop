@@ -9,160 +9,203 @@ import (
 
 	"frthink/internal/app/corpusview"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
 )
 
-// corpusState holds the corpus library editor's selection, search, drafts and
-// extraction task.
-type corpusState struct {
-	corpusLibrary     int
-	newCorpusName     string
-	newCorpusTitle    string
-	newCorpusCategory string
-	newCorpusText     string
-	corpusSearchSig   ui.Signal[string]
-	// corpusLibraryNameSig keeps a pointer because its first value is the
-	// selected library's name rather than the string zero value.
-	corpusLibraryNameSig *ui.Signal[string]
-	corpusExtractDraft   string
-	corpusTask           bgTask
-	tagDrafts            map[string]*corpusview.TagDraft
-	corpusList           *ui.ListElement[int, string]
-	corpusSelectedSig    ui.Signal[string]
-	corpusFilterKey      corpusFilterKey
-	corpusFiltered       []int
-	corpusFilterValid    bool
-	corpusRev            ui.Signal[uint64]
+// corpusController holds the corpus library editor's selection, search, drafts
+// and extraction task.
+type corpusController struct {
+	app         *App
+	library     int
+	newName     string
+	newTitle    string
+	newCategory string
+	newText     string
+	searchSig   ui.Signal[string]
+	// libraryNameSig keeps a pointer because its first value is the selected
+	// library's name rather than the string zero value.
+	libraryNameSig   *ui.Signal[string]
+	extractDraft     string
+	task             taskrun.Slot
+	tagDrafts        map[string]*corpusview.TagDraft
+	list             *ui.ListElement[int, string]
+	selectedSig      ui.Signal[string]
+	filterMemo       *ui.Memo[[]int]
+	filterMemoLibSig ui.Signal[string]
+	rev              ui.Signal[uint64]
 }
 
-func (s *corpusState) reset(a *App) {
-	a.setCorpusSelected("")
-	s.corpusList = nil
-	s.corpusFilterKey = corpusFilterKey{}
-	s.corpusFiltered = nil
-	s.corpusFilterValid = false
-	s.tagDrafts = nil
-}
-
-// corpusRevSignal is the revision shared by the corpus dynamic regions so
-// library, entry, shortcut and extraction changes update in place.
-func (a *App) corpusRevSignal() *ui.Signal[uint64] { return &a.corpusRev }
-
-// invalidateCorpus wakes the corpus regions without rebuilding the page.
-func (a *App) invalidateCorpus() {
-	sig := a.corpusRevSignal()
-	writeSignal(a, sig, sig.Peek()+1)
-}
-
-// corpusSettings is the library manager. The global enable switch belongs to the
-// writing behavior card above, so this page does not repeat it.
-func (a *App) corpusSettings() {
-	name := ""
-	if a.corpusLibrary >= 0 && a.corpusLibrary < len(a.settings.CorpusLibraries) {
-		name = a.settings.CorpusLibraries[a.corpusLibrary].Name
-	}
-	corpusview.Render(corpusview.Props{
-		Rev:            a.corpusRevSignal(),
-		Libraries:      func() []models.CorpusLibrary { return a.settings.CorpusLibraries },
-		Selected:       func() int { return a.corpusLibrary },
-		LibraryName:    a.corpusLibraryNameSignal(name),
-		Search:         a.corpusSearchSignal(),
-		EntrySelected:  a.corpusSelectedSignal(),
-		TagDrafts:      a.corpusTagDrafts(),
-		NewLibraryName: &a.newCorpusName,
-		NewTitle:       &a.newCorpusTitle,
-		NewCategory:    &a.newCorpusCategory,
-		NewText:        &a.newCorpusText,
-		ExtractDraft:   &a.corpusExtractDraft,
-		Extracting:     a.corpusTask.active,
-		HasSession:     a.session != nil,
-		Filtered:       a.corpusFilteredEntries,
-		OnSave:         a.saveCorpusSettings,
-		OnSelectLibrary: func(index int) {
-			a.corpusLibrary = index
-			if index >= 0 && index < len(a.settings.CorpusLibraries) {
-				a.setCorpusLibraryName(a.settings.CorpusLibraries[index].Name)
+func newCorpusController(a *App) *corpusController {
+	c := &corpusController{app: a}
+	c.filterMemo = ui.NewMemoFunc(func() []int {
+		_ = c.rev.Get()
+		search := c.searchSig.Get()
+		libraryID := c.filterMemoLibSig.Get()
+		library := c.findLibraryPtr(libraryID)
+		if library == nil {
+			return nil
+		}
+		filtered := make([]int, 0, len(library.Entries))
+		for i := range library.Entries {
+			if models.CorpusEntryMatchesSearch(library.Entries[i], search) {
+				filtered = append(filtered, i)
 			}
-			a.invalidateCorpus()
-		},
-		OnCreateLibrary: a.createCorpusLibrary,
-		OnDeleteLibrary: a.deleteCorpusLibrary,
-		OnConfirmDelete: a.confirmDelete,
-		OnFilterChanged: func() {
-			if a.corpusLibrary >= 0 && a.corpusLibrary < len(a.settings.CorpusLibraries) {
-				a.ensureCorpusSelection(&a.settings.CorpusLibraries[a.corpusLibrary])
-			}
-		},
-		OnAddEntry:       a.addCorpusEntry,
-		OnDeleteEntry:    a.deleteCorpusEntry,
-		OnSelectEntry:    a.setCorpusSelected,
-		OnExtract:        a.startCorpusExtract,
-		OnStopExtract:    a.stopCorpusExtraction,
-		OnExtractSession: a.startCorpusSessionExtract,
-		OnListReady:      func(list *ui.ListElement[int, string]) { a.corpusList = list },
+		}
+		return filtered
+	}, slices.Equal)
+	return c
+}
+
+func (c *corpusController) reset() {
+	c.setSelected("")
+	c.list = nil
+	c.clearFilterCache()
+	c.tagDrafts = nil
+}
+
+func (c *corpusController) clearFilterCache() {
+	c.invalidate()
+}
+
+// revSignal is the revision shared by the corpus dynamic regions so library,
+// entry, shortcut and extraction changes update in place.
+func (c *corpusController) revSignal() *ui.Signal[uint64] { return &c.rev }
+
+// invalidate wakes the corpus regions without rebuilding the page.
+func (c *corpusController) invalidate() {
+	sig := c.revSignal()
+	postSignal(c.app, func() {
+		sig.Set(sig.Peek() + 1)
 	})
 }
 
-func (a *App) corpusTagDrafts() map[string]*corpusview.TagDraft {
-	if a.tagDrafts == nil {
-		a.tagDrafts = map[string]*corpusview.TagDraft{}
+func (c *corpusController) syncSelection() {
+	libs := c.app.settings.CorpusLibraries
+	if len(libs) == 0 || c.library < 0 || c.library >= len(libs) {
+		c.library = 0
 	}
-	return a.tagDrafts
+	if len(libs) > 0 {
+		c.setLibraryName(libs[c.library].Name)
+		c.ensureSelection(&libs[c.library])
+	}
 }
 
-func (a *App) createCorpusLibrary(rawName string) {
+// settingsView is the library manager. The global enable switch belongs to the
+// writing behavior card above, so this page does not repeat it.
+func (c *corpusController) settingsView() {
+	libs := c.app.settings.CorpusLibraries
+	name := ""
+	if c.library >= 0 && c.library < len(libs) {
+		name = libs[c.library].Name
+	}
+	corpusview.Render(corpusview.Props{
+		Rev:            c.revSignal(),
+		Libraries:      func() []models.CorpusLibrary { return c.app.settings.CorpusLibraries },
+		Selected:       func() int { return c.library },
+		LibraryName:    c.libraryNameSignal(name),
+		Search:         c.searchSignal(),
+		EntrySelected:  c.selectedSignal(),
+		TagDrafts:      c.corpusTagDrafts(),
+		NewLibraryName: &c.newName,
+		NewTitle:       &c.newTitle,
+		NewCategory:    &c.newCategory,
+		NewText:        &c.newText,
+		ExtractDraft:   &c.extractDraft,
+		Extracting:     c.task.Active,
+		HasSession:     c.app.session != nil,
+		Filtered:       c.filteredEntries,
+		OnSave:         c.saveSettings,
+		OnSelectLibrary: func(index int) {
+			c.library = index
+			libs := c.app.settings.CorpusLibraries
+			if index >= 0 && index < len(libs) {
+				c.setLibraryName(libs[index].Name)
+			}
+			c.invalidate()
+		},
+		OnCreateLibrary: c.createLibrary,
+		OnDeleteLibrary: c.deleteLibrary,
+		OnConfirmDelete: c.app.confirm.confirmDelete,
+		OnFilterChanged: func() {
+			libs := c.app.settings.CorpusLibraries
+			if c.library >= 0 && c.library < len(libs) {
+				c.ensureSelection(&libs[c.library])
+			}
+		},
+		OnAddEntry:       c.addEntry,
+		OnDeleteEntry:    c.deleteEntry,
+		OnSelectEntry:    c.setSelected,
+		OnExtract:        c.startExtract,
+		OnStopExtract:    c.stopExtraction,
+		OnExtractSession: c.startSessionExtract,
+		OnListReady:      func(list *ui.ListElement[int, string]) { c.list = list },
+	})
+}
+
+func (c *corpusController) corpusTagDrafts() map[string]*corpusview.TagDraft {
+	if c.tagDrafts == nil {
+		c.tagDrafts = map[string]*corpusview.TagDraft{}
+	}
+	return c.tagDrafts
+}
+
+func (c *corpusController) createLibrary(rawName string) {
 	name := strings.TrimSpace(rawName)
 	if name == "" {
 		name = "新语料库"
 	}
 	// When a book is open, scope the new library to that book; otherwise global.
 	var projectID *string
-	if s := a.session; s != nil {
+	if s := c.app.session; s != nil {
 		projectID = new(s.Project.ID)
 	}
-	a.settings.CorpusLibraries = append(a.settings.CorpusLibraries, models.CorpusLibrary{
+	settings := &c.app.settings
+	settings.CorpusLibraries = append(settings.CorpusLibraries, models.CorpusLibrary{
 		ID: models.NewID(), Name: name, Entries: []models.CorpusEntry{},
 		Enabled: true, CreatedAt: models.Now(), Rules: "",
 		ProcessedKeys: []string{}, DeletedTextKeys: []string{}, ClassifiedKeys: []string{},
 		ProjectID: projectID,
 	})
-	a.corpusLibrary = len(a.settings.CorpusLibraries) - 1
-	a.setCorpusLibraryName(name)
-	a.newCorpusName = ""
-	a.saveCorpusSettings()
-	a.invalidateCorpus()
+	c.library = len(settings.CorpusLibraries) - 1
+	c.setLibraryName(name)
+	c.newName = ""
+	c.saveSettings()
+	c.invalidate()
 }
 
-func (a *App) deleteCorpusLibrary(id string) {
+func (c *corpusController) deleteLibrary(id string) {
+	settings := &c.app.settings
 	var removed bool
-	a.settings.CorpusLibraries, removed = removeByID(a.settings.CorpusLibraries, id, func(l models.CorpusLibrary) string { return l.ID })
+	settings.CorpusLibraries, removed = removeByID(settings.CorpusLibraries, id, func(l models.CorpusLibrary) string { return l.ID })
 	if removed {
-		a.corpusLibrary = 0
-		if len(a.settings.CorpusLibraries) > 0 {
-			a.setCorpusLibraryName(a.settings.CorpusLibraries[0].Name)
+		c.library = 0
+		if len(settings.CorpusLibraries) > 0 {
+			c.setLibraryName(settings.CorpusLibraries[0].Name)
 		}
-		a.saveCorpusSettings()
+		c.saveSettings()
 	}
-	a.invalidateCorpus()
+	c.invalidate()
 }
 
-func (a *App) corpusLibraryNameSignal(name string) *ui.Signal[string] {
-	if a.corpusLibraryNameSig == nil {
-		a.corpusLibraryNameSig = ui.NewSignal(name)
+func (c *corpusController) libraryNameSignal(name string) *ui.Signal[string] {
+	if c.libraryNameSig == nil {
+		c.libraryNameSig = ui.NewSignal(name)
 	}
-	return a.corpusLibraryNameSig
+	return c.libraryNameSig
 }
 
-func (a *App) setCorpusLibraryName(name string) {
-	a.corpusLibraryNameSignal(name).Set(name)
+func (c *corpusController) setLibraryName(name string) {
+	c.libraryNameSignal(name).Set(name)
 }
 
-func (a *App) addCorpusEntry() {
-	if a.corpusLibrary < 0 || a.corpusLibrary >= len(a.settings.CorpusLibraries) {
+func (c *corpusController) addEntry() {
+	libs := c.app.settings.CorpusLibraries
+	if c.library < 0 || c.library >= len(libs) {
 		return
 	}
-	library := &a.settings.CorpusLibraries[a.corpusLibrary]
-	title := strings.TrimSpace(a.newCorpusTitle)
-	text := strings.TrimSpace(a.newCorpusText)
+	library := &libs[c.library]
+	title := strings.TrimSpace(c.newTitle)
+	text := strings.TrimSpace(c.newText)
 	if text == "" {
 		return
 	}
@@ -171,35 +214,37 @@ func (a *App) addCorpusEntry() {
 	}
 	library.Entries = append(library.Entries, models.CorpusEntry{
 		ID: models.NewID(), Source: "manual", Title: title, Text: text,
-		Category: strings.TrimSpace(a.newCorpusCategory), Tags: []string{}, CreatedAt: models.Now(),
+		Category: strings.TrimSpace(c.newCategory), Tags: []string{}, CreatedAt: models.Now(),
 	})
-	a.setCorpusSelected(library.Entries[len(library.Entries)-1].ID)
-	a.newCorpusTitle = ""
-	a.newCorpusCategory = ""
-	a.newCorpusText = ""
-	if a.corpusList != nil {
-		a.corpusList.ScrollTo(len(library.Entries)-1, style.End)
+	c.setSelected(library.Entries[len(library.Entries)-1].ID)
+	c.newTitle = ""
+	c.newCategory = ""
+	c.newText = ""
+	if c.list != nil {
+		c.list.ScrollTo(len(library.Entries)-1, style.End)
 	}
-	a.saveCorpusSettings()
-	a.invalidateCorpus()
+	c.saveSettings()
+	c.invalidate()
 }
 
-func (a *App) corpusSearchSignal() *ui.Signal[string] { return &a.corpusSearchSig }
+func (c *corpusController) searchSignal() *ui.Signal[string] { return &c.searchSig }
 
-func (a *App) corpusSelectedSignal() *ui.Signal[string] { return &a.corpusSelectedSig }
+func (c *corpusController) selectedSignal() *ui.Signal[string] { return &c.selectedSig }
 
-func (a *App) setCorpusSelected(id string) {
-	if a.corpusSelectedSig.Peek() != id {
-		writeSignal(a, &a.corpusSelectedSig, id)
+func (c *corpusController) setSelected(id string) {
+	if c.selectedSig.Peek() != id {
+		postSignal(c.app, func() {
+			c.selectedSig.Set(id)
+		})
 	}
 }
 
-func (a *App) ensureCorpusSelection(library *models.CorpusLibrary) {
-	filtered := a.corpusFilteredEntries(library)
-	selected := a.corpusSelectedSignal().Peek()
+func (c *corpusController) ensureSelection(library *models.CorpusLibrary) {
+	filtered := c.filteredEntries(library)
+	selected := c.selectedSignal().Peek()
 	if len(filtered) == 0 {
 		if selected != "" {
-			a.setCorpusSelected("")
+			c.setSelected("")
 		}
 		return
 	}
@@ -208,11 +253,11 @@ func (a *App) ensureCorpusSelection(library *models.CorpusLibrary) {
 	}) {
 		return
 	}
-	a.setCorpusSelected(library.Entries[filtered[0]].ID)
+	c.setSelected(library.Entries[filtered[0]].ID)
 }
 
-func (a *App) deleteCorpusEntry(libraryID, entryID string) {
-	library := a.findCorpusLibraryPtr(libraryID)
+func (c *corpusController) deleteEntry(libraryID, entryID string) {
+	library := c.findLibraryPtr(libraryID)
 	if library == nil {
 		return
 	}
@@ -223,56 +268,39 @@ func (a *App) deleteCorpusEntry(libraryID, entryID string) {
 	if key := models.CorpusTextKey(library.Entries[index].Text); key != "" {
 		library.DeletedTextKeys = appendUnique(library.DeletedTextKeys, key)
 	}
-	delete(a.tagDrafts, entryID)
+	delete(c.tagDrafts, entryID)
 	library.Entries = slices.Delete(library.Entries, index, index+1)
-	if a.corpusSelectedSignal().Peek() == entryID {
-		a.setCorpusSelected("")
+	if c.selectedSignal().Peek() == entryID {
+		c.setSelected("")
 	}
-	a.saveCorpusSettings()
-	a.invalidateCorpus()
+	c.saveSettings()
+	c.invalidate()
 }
 
-func (a *App) corpusFilteredEntries(library *models.CorpusLibrary) []int {
-	search := a.corpusSearchSignal().Peek()
-	query := strings.ToLower(strings.TrimSpace(search))
-	key := corpusFilterKey{
-		libraryID: library.ID, query: query, count: len(library.Entries),
-		rev: a.corpusRevSignal().Peek(), fingerprint: corpusEntriesFingerprint(library),
+func (c *corpusController) filteredEntries(library *models.CorpusLibrary) []int {
+	if library == nil {
+		return nil
 	}
-	if a.corpusFilterValid && a.corpusFilterKey == key {
-		return a.corpusFiltered
-	}
-	filtered := make([]int, 0, len(library.Entries))
-	for i := range library.Entries {
-		if models.CorpusEntryMatchesSearch(library.Entries[i], search) {
-			filtered = append(filtered, i)
+	if c.findLibraryPtr(library.ID) == nil {
+		search := c.searchSignal().Peek()
+		filtered := make([]int, 0, len(library.Entries))
+		for i := range library.Entries {
+			if models.CorpusEntryMatchesSearch(library.Entries[i], search) {
+				filtered = append(filtered, i)
+			}
 		}
+		return filtered
 	}
-	a.corpusFiltered = filtered
-	a.corpusFilterKey = key
-	a.corpusFilterValid = true
-	return filtered
+	if c.filterMemoLibSig.Peek() != library.ID {
+		postSignal(c.app, func() {
+			c.filterMemoLibSig.Set(library.ID)
+		})
+	}
+	return c.filterMemo.Peek()
 }
 
-func corpusEntriesFingerprint(library *models.CorpusLibrary) uint64 {
-	h := hashAddString(uint64(fnvOffset64), library.ID)
-	h = hashAddInt(h, len(library.Entries))
-	for i := range library.Entries {
-		entry := &library.Entries[i]
-		h = hashAddString(h, entry.ID)
-		h = hashAddString(h, entry.Title)
-		h = hashAddString(h, entry.Category)
-		h = hashAddString(h, entry.Text)
-		h = hashAddInt(h, len(entry.Tags))
-		for _, tag := range entry.Tags {
-			h = hashAddString(h, tag)
-		}
-	}
-	return h
-}
-
-func (a *App) saveCorpusSettings() {
-	a.settings.Normalize()
-	a.corpusFilterValid = false
-	a.scheduleSettingsSave()
+func (c *corpusController) saveSettings() {
+	c.app.settings.Normalize()
+	c.clearFilterCache()
+	c.app.scheduleSettingsSave()
 }

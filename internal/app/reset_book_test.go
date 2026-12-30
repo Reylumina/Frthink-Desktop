@@ -22,7 +22,7 @@ func TestResetBookState(t *testing.T) {
 	s.Payload.ComposerDraft = "写了一半的话"
 	s.Payload.ReaderOffset = 120
 	s.Payload.ReaderBookmarkOffset = 80
-	s.Source.Set("The lamp was on.")
+	s.translator.Source.Set("The lamp was on.")
 	a.SaveAll()
 	project := s.Project
 	segments := []models.TranslationSegment{
@@ -81,10 +81,10 @@ func TestTheShelfCardResetsThroughAConfirmation(t *testing.T) {
 	}
 	waitFor(t, "the confirmation", func() bool {
 		tt.Frame()
-		return a.confirmOpen.Peek()
+		return a.confirm.open.Peek()
 	})
 	tt.Frame()
-	if spec := a.confirmSpecSignal().Peek(); !strings.Contains(spec.message, "保留正文与章节") {
+	if spec := a.confirm.specSignal().Peek(); !strings.Contains(spec.message, "保留正文与章节") {
 		t.Fatalf("the confirmation says %q", spec.message)
 	}
 	if err := tt.Click("删除"); err != nil {

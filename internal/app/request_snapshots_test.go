@@ -136,7 +136,7 @@ func TestPromptReviewDeletesSnapshot(t *testing.T) {
 	}
 	waitFor(t, "the confirmation", func() bool {
 		tt.Frame()
-		return a.confirmOpen.Peek()
+		return a.confirm.open.Peek()
 	})
 	tt.Frame()
 	if err := tt.Click("删除"); err != nil {

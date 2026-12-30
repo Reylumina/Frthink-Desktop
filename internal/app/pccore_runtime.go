@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
 	"frthink/internal/core/pccore"
 	"frthink/internal/core/store"
@@ -39,9 +37,10 @@ type coreRuntimeState struct {
 	contextWindowTokens   int
 }
 
-// pcCoreUIState holds the PC Core server, its published runtime state and LAN
-// address discovery cache.
-type pcCoreUIState struct {
+// pcCoreController owns the PC Core server, its published runtime state, LAN
+// address discovery cache, diagnostics export, and heavy distillation flow.
+type pcCoreController struct {
+	app            *App
 	pcCore         *pccore.Server
 	coreState      atomic.Pointer[coreRuntimeState]
 	pcSyncMu       sync.Mutex
@@ -51,61 +50,74 @@ type pcCoreUIState struct {
 	lanIPs         []string
 	tailscaleIPs   []string
 	corePortDraft  string
+	rev            ui.Signal[uint64]
 }
 
-func (a *App) initPCCoreAndDiagnostics() {
-	diagPath := ""
-	if a.store != nil && a.store.Root != "" {
-		diagPath = filepath.Join(a.store.Root, "task-diagnostics.json")
+func (c *pcCoreController) bumpRev() {
+	if c == nil || c.app == nil || c.app.closed.Load() {
+		return
 	}
-	a.diagnostics = diagnostics.NewRecorder(diagPath)
-	a.corePortDraft = strconv.Itoa(a.settings.CoreServerPort)
-	a.pcCore = pccore.NewServer(a.store, a.diagnostics, version.Version, a.runPCCoreDistillation)
-	a.pcCore.SetProjectOpenCheck(func(projectID string) bool {
-		state := a.coreState.Load()
+	postSignal(c.app, func() {
+		c.rev.Set(c.rev.Peek() + 1)
+	})
+}
+
+func (c *pcCoreController) initServer() {
+	c.corePortDraft = strconv.Itoa(c.app.settings.CoreServerPort)
+	c.pcCore = pccore.NewServer(c.app.store, c.app.diagnostics, version.Version, c.coreDistillFunc())
+	c.pcCore.SetProjectOpenCheck(func(projectID string) bool {
+		state := c.coreState.Load()
 		return state != nil && state.openProjectID == projectID
 	})
-	a.pcCore.SetBodyConflictHandler(func(projectID string, recovery models.BodyRecoveryPoint) {
-		a.Update(func() {
-			a.confirmBodyConflict(projectID, recovery)
+	c.pcCore.SetBodyConflictHandler(func(projectID string, recovery models.BodyRecoveryPoint) {
+		c.app.Update(func() {
+			c.confirmBodyConflict(projectID, recovery)
 		})
 	})
-	a.refreshCoreRuntime()
+	c.refreshRuntime()
 }
 
-// refreshCoreRuntime publishes a thread-safe snapshot of the open project and
+// refreshRuntime publishes a thread-safe snapshot of the open project and
 // the settings PC Core jobs read. It runs on the UI thread.
-func (a *App) refreshCoreRuntime() {
-	state := &coreRuntimeState{
-		summaryModel:          strings.TrimSpace(a.settings.SummaryModel),
-		worldBuildInstruction: a.settings.WorldBuildInstruction,
-		inputBudgetTokens:     a.settings.InputBudgetTokens,
-		reservedOutputTokens:  a.settings.ReservedOutputTokens,
-		contextWindowTokens:   a.settings.ContextWindowTokens,
+func (c *pcCoreController) refreshRuntime() {
+	if c == nil {
+		return
 	}
-	if a.session != nil {
-		state.openProjectID = a.session.Project.ID
+	settings := &c.app.settings
+	state := &coreRuntimeState{
+		summaryModel:          strings.TrimSpace(settings.SummaryModel),
+		worldBuildInstruction: settings.WorldBuildInstruction,
+		inputBudgetTokens:     settings.InputBudgetTokens,
+		reservedOutputTokens:  settings.ReservedOutputTokens,
+		contextWindowTokens:   settings.ContextWindowTokens,
+	}
+	if s := c.app.session; s != nil {
+		state.openProjectID = s.Project.ID
 	}
 	modelName := ""
-	if prov := a.settings.ActiveProvider(); prov != nil {
+	if prov := settings.ActiveProvider(); prov != nil {
 		state.provider = *prov
 		state.hasProvider = true
-		state.apiKey = a.providerAPIKey(prov)
+		state.apiKey = c.app.providerAPIKey(prov)
 		modelName = prov.Model
 	}
-	if a.pcCore != nil {
-		a.pcCore.SetModelName(modelName)
+	if c.pcCore != nil {
+		c.pcCore.SetModelName(modelName)
 	}
-	a.coreState.Store(state)
+	c.coreState.Store(state)
 }
 
 // StartPCCoreIfEnabled starts the PC Core HTTP server once the store cipher is
 // initialized, so incoming requests never read or write plaintext payloads.
 func (a *App) StartPCCoreIfEnabled() {
-	if a.pcCore == nil || !a.settings.CoreServerEnabled {
+	a.pcCoreCtrl.startIfEnabled()
+}
+
+func (c *pcCoreController) startIfEnabled() {
+	if c.pcCore == nil || !c.app.settings.CoreServerEnabled {
 		return
 	}
-	a.syncPCCoreServer()
+	c.syncServer()
 }
 
 type coreSyncRequest struct {
@@ -117,72 +129,75 @@ type coreSyncRequest struct {
 	modelName string
 }
 
-func (a *App) syncPCCoreServer() {
-	if a.pcCore == nil {
+func (c *pcCoreController) syncServer() {
+	if c.pcCore == nil {
 		return
 	}
-	a.refreshCoreRuntime()
+	c.refreshRuntime()
+	settings := &c.app.settings
 	req := coreSyncRequest{
-		seq:      a.pcSyncSeq.Add(1),
-		enabled:  a.settings.CoreServerEnabled,
-		port:     a.settings.CoreServerPort,
-		token:    a.settings.CoreDeviceToken,
-		bindMode: a.settings.CoreBindMode,
+		seq:      c.pcSyncSeq.Add(1),
+		enabled:  settings.CoreServerEnabled,
+		port:     settings.CoreServerPort,
+		token:    settings.CoreDeviceToken,
+		bindMode: settings.CoreBindMode,
 	}
-	if prov := a.settings.ActiveProvider(); prov != nil {
+	if prov := settings.ActiveProvider(); prov != nil {
 		req.modelName = prov.Model
 	}
-	core := a.pcCore
-	if a.window == nil {
-		a.applyCoreSync(core, req)
+	core := c.pcCore
+	if c.app.window == nil {
+		c.applySync(core, req)
 		return
 	}
-	go a.applyCoreSync(core, req)
+	go c.applySync(core, req)
 }
 
-func (a *App) applyCoreSync(core *pccore.Server, req coreSyncRequest) {
-	a.pcSyncMu.Lock()
-	defer a.pcSyncMu.Unlock()
-	if core == nil || a.coreClosing.Load() || req.seq != a.pcSyncSeq.Load() {
+func (c *pcCoreController) applySync(core *pccore.Server, req coreSyncRequest) {
+	c.pcSyncMu.Lock()
+	defer c.pcSyncMu.Unlock()
+	if core == nil || c.coreClosing.Load() || req.seq != c.pcSyncSeq.Load() {
 		return
 	}
 	core.SetModelName(req.modelName)
 	if !req.enabled {
 		core.Stop()
-		a.Invalidate()
+		c.app.runOnUI(c.bumpRev)
 		return
 	}
 	if err := core.Start(req.port, req.token, req.bindMode); err != nil {
-		a.reportPCCoreStartFailure(req.seq, err)
+		c.reportStartFailure(req.seq, err)
 		return
 	}
-	a.Invalidate()
+	c.app.runOnUI(c.bumpRev)
 }
 
-func (a *App) reportPCCoreStartFailure(seq uint64, err error) {
-	a.Update(func() {
-		if a.coreClosing.Load() || seq != a.pcSyncSeq.Load() {
+func (c *pcCoreController) reportStartFailure(seq uint64, err error) {
+	c.app.Update(func() {
+		if c.coreClosing.Load() || seq != c.pcSyncSeq.Load() {
 			return
 		}
-		a.Toast("PC Core 启动失败：" + err.Error())
-		a.settings.CoreServerEnabled = false
-		a.refreshCoreRuntime()
-		a.Invalidate()
+		c.app.Toast("PC Core 启动失败：" + err.Error())
+		c.app.settings.CoreServerEnabled = false
+		c.refreshRuntime()
+		c.bumpRev()
 	})
 }
 
-// stopPCCore waits for a server stop up to timeout.
-func (a *App) stopPCCore(timeout time.Duration) {
-	core := a.pcCore
+// stop waits for a server stop up to timeout.
+func (c *pcCoreController) stop(timeout time.Duration) {
+	c.coreClosing.Store(true)
+	c.pcSyncSeq.Add(1)
+	core := c.pcCore
 	if core == nil {
 		return
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.pcSyncMu.Lock()
+		c.pcSyncMu.Lock()
 		core.Stop()
-		a.pcSyncMu.Unlock()
+		c.pcSyncMu.Unlock()
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -194,13 +209,13 @@ func (a *App) stopPCCore(timeout time.Duration) {
 
 // localInterfaceIPs caches the OS interface scan for a few seconds so settings
 // frames do not hit the network stack every paint.
-func (a *App) localInterfaceIPs() (lanIPs, tailscaleIPs []string) {
-	if !a.interfaceIPsAt.IsZero() && time.Since(a.interfaceIPsAt) < interfaceIPCacheTTL {
-		return a.lanIPs, a.tailscaleIPs
+func (c *pcCoreController) localInterfaceIPs() (lanIPs, tailscaleIPs []string) {
+	if !c.interfaceIPsAt.IsZero() && time.Since(c.interfaceIPsAt) < interfaceIPCacheTTL {
+		return c.lanIPs, c.tailscaleIPs
 	}
-	a.lanIPs, a.tailscaleIPs = pccore.LocalInterfaceIPs()
-	a.interfaceIPsAt = time.Now()
-	return a.lanIPs, a.tailscaleIPs
+	c.lanIPs, c.tailscaleIPs = pccore.LocalInterfaceIPs()
+	c.interfaceIPsAt = time.Now()
+	return c.lanIPs, c.tailscaleIPs
 }
 
 func (a *App) recordDiagnostic(ev models.DiagnosticEvent) {
@@ -209,14 +224,20 @@ func (a *App) recordDiagnostic(ev models.DiagnosticEvent) {
 	}
 }
 
+func (c *pcCoreController) recordDiagnostic(ev models.DiagnosticEvent) {
+	if diag := c.app.diagnostics; diag != nil {
+		diag.Record(ev)
+	}
+}
+
 // confirmBodyConflict opens a confirmation dialog to preserve both
 // sides when a remote BodySyncOperation conflicts with a newer local version.
-func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecoveryPoint) {
+func (c *pcCoreController) confirmBodyConflict(projectID string, recovery models.BodyRecoveryPoint) {
 	if recovery.Remote == nil {
 		return
 	}
-	if a.confirmOpen.Peek() {
-		a.Error("当前有待处理的确认弹窗，请先处理后再合并远端同步冲突")
+	if c.app.confirm.open.Peek() {
+		c.app.Error("当前有待处理的确认弹窗，请先处理后再合并远端同步冲突")
 		return
 	}
 	remote := recovery.Remote
@@ -225,21 +246,21 @@ func (a *App) confirmBodyConflict(projectID string, recovery models.BodyRecovery
 		recovery.BaseVersion, utf8.RuneCountInString(recovery.LocalText),
 		remote.Version, utf8.RuneCountInString(remote.Text),
 	)
-	a.askConfirm("正文同步冲突", msg, false, func() {
-		if a.session != nil && a.session.Project.ID == projectID {
-			mergeSessionBodyConflict(a.session, remote.Text, remote.Version)
-			a.session.SaveNow(a)
-			a.Toast("已合入远端冲突内容")
+	c.app.confirm.ask("正文同步冲突", msg, false, func() {
+		if s := c.app.session; s != nil && s.Project.ID == projectID {
+			mergeSessionBodyConflict(s, remote.Text, remote.Version)
+			s.SaveNow(c.app)
+			c.app.Toast("已合入远端冲突内容")
 			return
 		}
-		if a.store == nil {
+		if c.app.store == nil {
 			return
 		}
-		if err := a.mergeStoredBodyConflict(projectID, remote.Text, remote.Version); err != nil {
-			a.Error("写入远端冲突片段失败：" + err.Error())
+		if err := c.mergeStoredBodyConflict(projectID, remote.Text, remote.Version); err != nil {
+			c.app.Error("写入远端冲突片段失败：" + err.Error())
 			return
 		}
-		a.Toast("已合入远端冲突内容")
+		c.app.Toast("已合入远端冲突内容")
 	})
 }
 
@@ -271,15 +292,16 @@ func mergeSessionBodyConflict(s *Session, remoteText string, version int) {
 	}
 }
 
-func (a *App) mergeStoredBodyConflict(projectID, remoteText string, version int) error {
-	payload, err := a.store.LoadPayload(projectID)
+func (c *pcCoreController) mergeStoredBodyConflict(projectID, remoteText string, version int) error {
+	st := c.app.store
+	payload, err := st.LoadPayload(projectID)
 	if err != nil {
 		return err
 	}
-	paged := a.store.HasBodyPages(projectID)
+	paged := st.HasBodyPages(projectID)
 	current := payload.Manuscript
 	if paged {
-		body, exists, err := a.store.LoadBody(projectID)
+		body, exists, err := st.LoadBody(projectID)
 		if err != nil {
 			return err
 		}
@@ -289,7 +311,7 @@ func (a *App) mergeStoredBodyConflict(projectID, remoteText string, version int)
 	}
 	merged := models.NormalizeBody(appendBodyConflict(current, remoteText, version)).Text
 	chapters := models.ScanChapters(merged)
-	if err := a.store.SaveBody(projectID, merged, chapters); err != nil {
+	if err := st.SaveBody(projectID, merged, chapters); err != nil {
 		return err
 	}
 	payload.Manuscript = ""
@@ -297,39 +319,40 @@ func (a *App) mergeStoredBodyConflict(projectID, remoteText string, version int)
 		payload.Manuscript = merged
 	}
 	payload.Chapters = chapters
-	if err := a.store.SavePayload(projectID, payload); err != nil {
+	if err := st.SavePayload(projectID, payload); err != nil {
 		return err
 	}
-	if i := slices.IndexFunc(a.projects, func(project models.Project) bool {
+	if i := slices.IndexFunc(c.app.projects, func(project models.Project) bool {
 		return project.ID == projectID
 	}); i >= 0 {
-		if updated, err := a.store.TouchProject(a.projects[i]); err == nil {
-			a.projects[i] = updated
-			a.projectsRev++
+		if updated, err := st.TouchProject(c.app.projects[i]); err == nil {
+			c.app.projects[i] = updated
+			c.app.bumpProjectsRev()
 		}
 	}
 	return nil
 }
 
-func (a *App) exportDiagnosticsReport() {
-	if a.diagnostics == nil {
-		a.Toast("暂无诊断记录")
+func (c *pcCoreController) exportDiagnosticsReport() {
+	diag := c.app.diagnostics
+	if diag == nil {
+		c.app.Toast("暂无诊断记录")
 		return
 	}
-	raw, err := a.diagnostics.ExportJSON(version.Version)
+	raw, err := diag.ExportJSON(version.Version)
 	if err != nil {
-		a.Toast("诊断报告生成失败：" + err.Error())
+		c.app.Toast("诊断报告生成失败：" + err.Error())
 		return
 	}
-	a.openFileSaveDialog("导出任务诊断报告", exportName("Diagnostics", exportStamp(), "json"), func(path string) {
+	c.app.fileDialog.openFileSaveDialog("导出任务诊断报告", exportName("Diagnostics", exportStamp(), "json"), func(path string) {
 		if err := store.WriteFileAtomic(path, func(w io.Writer) error {
 			_, err := w.Write(raw)
 			return err
 		}); err != nil {
-			a.Toast("诊断报告导出失败，请检查保存位置")
+			c.app.Toast("诊断报告导出失败，请检查保存位置")
 			return
 		}
-		a.Toast("任务诊断报告已导出")
+		c.app.Toast("任务诊断报告已导出")
 	})
 }
 
@@ -344,121 +367,129 @@ var pcCoreBindOptions = []pcCoreBindOption{
 	{models.CoreBindLoopback, "仅本机回环 (127.0.0.1)"},
 }
 
-func (a *App) pcCoreCard() {
-	running, addr := false, ""
-	if a.pcCore != nil {
-		running, addr = a.pcCore.Status()
-	}
-	statusText := "未启动"
-	if running {
-		statusText = "运行中（" + addr + "）"
-	}
+func (c *pcCoreController) card() {
+	ui.Dynamic(func() {
+		c.rev.Get()
+		running, addr := false, ""
+		if c.pcCore != nil {
+			running, addr = c.pcCore.Status()
+		}
+		statusText := "未启动"
+		if running {
+			statusText = "运行中（" + addr + "）"
+		}
 
-	moduleCard(moduleHead{
-		Title: "PC Core 联动",
-		State: statusText,
-	}, func() {
-		a.pcCoreBackendRow(running)
-		divider()
+		moduleCard(moduleHead{
+			Title: "PC Core 联动",
+			State: statusText,
+		}, func() {
+			c.backendRow(running)
+			divider()
 
-		enabled := a.settings.CoreServerEnabled
-		settingSwitch(&enabled, "启用局域网 / Tailscale 服务", func() {
-			a.settings.CoreServerEnabled = enabled
-			a.syncPCCoreServer()
-			a.scheduleSettingsSave()
-			a.Invalidate()
+			settings := &c.app.settings
+			enabled := settings.CoreServerEnabled
+			settingSwitch(&enabled, "启用局域网 / Tailscale 服务", func() {
+				settings.CoreServerEnabled = enabled
+				c.syncServer()
+				c.app.scheduleSettingsSave()
+				c.bumpRev()
+			})
+			divider()
+
+			c.bindPortRow()
+			c.tokenSection()
+			c.addressRows()
 		})
-		divider()
-
-		a.pcCoreBindPortRow()
-		a.pcCoreTokenSection()
-		a.pcCoreAddressRows()
 	})
 }
 
-func (a *App) pcCoreBackendRow(running bool) {
-	c := ui.Current()
+func (c *pcCoreController) backendRow(running bool) {
+	ctx := ui.Current()
+	settings := &c.app.settings
 	backendValues := [...]distillBackend{distillBackendOnline, distillBackendPCCore}
 	backendLabels := [...]string{"在线蒸馏（当前模型）", "本地 PC Core 服务"}
-	currentIdx := slices.Index(backendValues[:], configuredDistillBackend(a.settings))
+	currentIdx := slices.Index(backendValues[:], configuredDistillBackend(*settings))
 	backendChoice := backendLabels[max(currentIdx, 0)]
 	ui.Row().Style(formRowStyle).Children(func() {
 		ui.Text("重型蒸馏后端").Style(
 			style.FontSize(TypeUISize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			style.Grow(1),
 		)
 		ui.Column().Style(style.Width(200)).Children(func() {
 			settingSelect(&backendChoice, backendLabels[:], func() {
 				nextBackend := backendValues[max(slices.Index(backendLabels[:], backendChoice), 0)]
-				if string(nextBackend) == a.settings.HeavyDistillationBackend {
+				if string(nextBackend) == settings.HeavyDistillationBackend {
 					return
 				}
-				a.settings.HeavyDistillationBackend = string(nextBackend)
-				a.scheduleSettingsSave()
-				a.Invalidate()
+				settings.HeavyDistillationBackend = string(nextBackend)
+				c.app.scheduleSettingsSave()
+				c.bumpRev()
 			})
 		})
 	})
-	if configuredDistillBackend(a.settings) == distillBackendPCCore && !running {
+	if configuredDistillBackend(*settings) == distillBackendPCCore && !running {
 		ui.Text("本地服务未运行，重型蒸馏将回退在线模式。").Key("pc-core-backend-note").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Warning })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Warning })),
 			motionCollapse,
 		)
 	}
 }
 
-func (a *App) pcCoreBindPortRow() {
+func (c *pcCoreController) bindPortRow() {
+	settings := &c.app.settings
 	labels := make([]string, len(pcCoreBindOptions))
 	for i, option := range pcCoreBindOptions {
 		labels[i] = option.label
 	}
 	currentIdx := slices.IndexFunc(pcCoreBindOptions, func(option pcCoreBindOption) bool {
-		return option.key == a.settings.CoreBindMode
+		return option.key == settings.CoreBindMode
 	})
 	choice := pcCoreBindOptions[max(currentIdx, 0)].label
 	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter), style.Align(style.Start)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
 			settingLabel("监听模式")
 			settingSelect(&choice, labels, func() {
-				a.applyPCCoreBindMode(choice)
+				c.applyBindMode(choice)
 			})
 		})
 		ui.Column().Style(style.Width(140), style.Gap(Space1)).Children(func() {
 			settingLabel("端口")
-			if a.corePortDraft == "" {
-				a.corePortDraft = strconv.Itoa(a.settings.CoreServerPort)
+			if c.corePortDraft == "" {
+				c.corePortDraft = strconv.Itoa(settings.CoreServerPort)
 			}
-			settingTextInput(&a.corePortDraft, "端口", strconv.Itoa(models.DefaultCoreServerPort), false, func() {
-				if v, err := strconv.Atoi(strings.TrimSpace(a.corePortDraft)); err == nil && v > 0 && v <= 65535 {
-					a.settings.CoreServerPort = v
-					a.scheduleSettingsSave()
+			settingTextInput(&c.corePortDraft, "端口", strconv.Itoa(models.DefaultCoreServerPort), false, func() {
+				if v, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft)); err == nil && v > 0 && v <= 65535 {
+					settings.CoreServerPort = v
+					c.app.scheduleSettingsSave()
 				}
 			})
 		})
 	})
 }
 
-func (a *App) applyPCCoreBindMode(choice string) {
+func (c *pcCoreController) applyBindMode(choice string) {
+	settings := &c.app.settings
 	idx := slices.IndexFunc(pcCoreBindOptions, func(option pcCoreBindOption) bool {
 		return option.label == choice
 	})
-	if idx < 0 || pcCoreBindOptions[idx].key == a.settings.CoreBindMode {
+	if idx < 0 || pcCoreBindOptions[idx].key == settings.CoreBindMode {
 		return
 	}
-	a.settings.CoreBindMode = pcCoreBindOptions[idx].key
-	a.syncPCCoreServer()
-	a.scheduleSettingsSave()
-	a.Invalidate()
+	settings.CoreBindMode = pcCoreBindOptions[idx].key
+	c.syncServer()
+	c.app.scheduleSettingsSave()
+	c.bumpRev()
 }
 
-func (a *App) pcCoreTokenSection() {
-	c := ui.Current()
+func (c *pcCoreController) tokenSection() {
+	ctx := ui.Current()
+	settings := &c.app.settings
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 		settingLabel("设备令牌（至少 32 位）")
-		settingTextInput(&a.settings.CoreDeviceToken, "设备令牌", "至少 32 位设备令牌", false, func() {
-			a.scheduleSettingsSave()
+		settingTextInput(&settings.CoreDeviceToken, "设备令牌", "至少 32 位设备令牌", false, func() {
+			c.app.scheduleSettingsSave()
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			secondaryButton("生成新令牌").OnClick(func() {
@@ -466,45 +497,46 @@ func (a *App) pcCoreTokenSection() {
 				if err != nil {
 					return
 				}
-				a.settings.CoreDeviceToken = tok
-				a.syncPCCoreServer()
-				a.scheduleSettingsSave()
-				a.Toast("已生成 48 位设备令牌")
-				a.Invalidate()
+				settings.CoreDeviceToken = tok
+				c.syncServer()
+				c.app.scheduleSettingsSave()
+				c.app.Toast("已生成 48 位设备令牌")
+				c.bumpRev()
 			})
 			secondaryButton("复制令牌").OnClick(func() {
-				a.copyMessageText(strings.TrimSpace(a.settings.CoreDeviceToken))
+				c.app.copyMessageText(strings.TrimSpace(settings.CoreDeviceToken))
 			})
 			secondaryButton("应用并重启服务").OnClick(func() {
-				a.syncPCCoreServer()
-				a.scheduleSettingsSave()
+				c.syncServer()
+				c.app.scheduleSettingsSave()
 			})
 		})
-		if a.settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(a.settings.CoreDeviceToken)) < pccore.MinDeviceTokenLen {
+		if settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < pccore.MinDeviceTokenLen {
 			ui.Textf("非本机回环监听需要至少 %d 位设备令牌。", pccore.MinDeviceTokenLen).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Danger })),
 			)
 		}
 	})
 }
 
-func (a *App) pcCoreAddressRows() {
-	lanIPs, tsIPs := a.localInterfaceIPs()
+func (c *pcCoreController) addressRows() {
+	lanIPs, tsIPs := c.localInterfaceIPs()
 	if len(lanIPs) == 0 && len(tsIPs) == 0 {
 		return
 	}
+	settings := &c.app.settings
 	divider()
 	if len(lanIPs) > 0 {
-		a.pcCoreAddressRow("局域网地址", fmt.Sprintf("http://%s:%d", lanIPs[0], a.settings.CoreServerPort))
+		c.addressRow("局域网地址", fmt.Sprintf("http://%s:%d", lanIPs[0], settings.CoreServerPort))
 	}
 	if len(tsIPs) > 0 {
-		a.pcCoreAddressRow("Tailscale 地址", fmt.Sprintf("http://%s:%d", tsIPs[0], a.settings.CoreServerPort))
+		c.addressRow("Tailscale 地址", fmt.Sprintf("http://%s:%d", tsIPs[0], settings.CoreServerPort))
 	}
 }
 
-func (a *App) pcCoreAddressRow(label, url string) {
-	c := ui.Current()
+func (c *pcCoreController) addressRow(label, url string) {
+	ctx := ui.Current()
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.MinHeight(ControlHeightRow),
@@ -513,39 +545,43 @@ func (a *App) pcCoreAddressRow(label, url string) {
 	).Children(func() {
 		ui.Text(label).Style(
 			style.FontSize(TypeUISize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			style.Grow(1),
 		)
 		ui.Text(url).Style(
 			style.FontSize(TypeSmallSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			style.FontFeatures("tnum"),
 		)
 		textAction("复制").OnClick(func() {
-			a.copyMessageText(url)
+			c.app.copyMessageText(url)
 		})
 	})
 }
 
-func (a *App) diagnosticsCard() {
-	count := 0
-	if a.diagnostics != nil {
-		count = a.diagnostics.Count()
-	}
-	moduleCard(moduleHead{
-		Title: "任务诊断",
-		State: fmt.Sprintf("%d 条", count),
-	}, func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-			secondaryButton("导出诊断报告").OnClick(func() {
-				a.exportDiagnosticsReport()
-			})
-			secondaryButton("清空记录").OnClick(func() {
-				if a.diagnostics != nil {
-					a.diagnostics.Clear()
-					a.Toast("已清空诊断记录")
-					a.Invalidate()
-				}
+func (c *pcCoreController) diagnosticsCard() {
+	ui.Dynamic(func() {
+		c.rev.Get()
+		diag := c.app.diagnostics
+		count := 0
+		if diag != nil {
+			count = diag.Count()
+		}
+		moduleCard(moduleHead{
+			Title: "任务诊断",
+			State: fmt.Sprintf("%d 条", count),
+		}, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				secondaryButton("导出诊断报告").OnClick(func() {
+					c.exportDiagnosticsReport()
+				})
+				secondaryButton("清空记录").OnClick(func() {
+					if d := c.app.diagnostics; d != nil {
+						d.Clear()
+						c.app.Toast("已清空诊断记录")
+						c.bumpRev()
+					}
+				})
 			})
 		})
 	})

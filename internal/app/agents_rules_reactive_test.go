@@ -193,7 +193,7 @@ func TestRulesEditAndSaveUpdateWithoutPageRebuild(t *testing.T) {
 	if err := tt.Click("编辑摘要"); err != nil {
 		t.Fatalf("enter rules edit mode: %v", err)
 	}
-	if !a.rulesEditing {
+	if !a.rules.editing {
 		t.Fatal("rules edit mode did not turn on")
 	}
 	if !tt.HasText("保存摘要") || !tt.HasText("取消") {
@@ -217,7 +217,7 @@ func TestRulesEditAndSaveUpdateWithoutPageRebuild(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("新规则：保持短句。")
-	if got := a.rulesDraft; got != "新规则：保持短句。" {
+	if got := a.rules.draft; got != "新规则：保持短句。" {
 		t.Fatalf("rules draft = %q, want 新规则：保持短句。", got)
 	}
 	assertLocal("typing rules draft")
@@ -225,7 +225,7 @@ func TestRulesEditAndSaveUpdateWithoutPageRebuild(t *testing.T) {
 	if err := tt.Click("保存摘要"); err != nil {
 		t.Fatalf("save rules: %v", err)
 	}
-	if a.rulesEditing {
+	if a.rules.editing {
 		t.Fatal("rules edit mode stayed on after save")
 	}
 	if got := a.session.Payload.World.LongTermRules; got != "新规则：保持短句。" {

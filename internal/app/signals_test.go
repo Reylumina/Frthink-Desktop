@@ -31,15 +31,15 @@ func TestSyncSignalKeepsItsPointer(t *testing.T) {
 // return the same pointer and setters update that signal in place.
 func TestSelectionSignalsKeepStableIdentity(t *testing.T) {
 	a := newTestApp(t)
-	character := a.worldCharacterSignal()
-	a.setWorldCharacter(4)
-	if got := a.worldCharacterSignal(); got != character || character.Peek() != 4 {
+	character := a.world.worldCharacterSignal()
+	a.world.setWorldCharacter(4)
+	if got := a.world.worldCharacterSignal(); got != character || character.Peek() != 4 {
 		t.Fatalf("worldCharacter signal = %p (%d), want the existing pointer with 4", got, character.Peek())
 	}
 
-	event := a.worldEventSignal()
-	a.setWorldEvent(2)
-	if got := a.worldEventSignal(); got != event || event.Peek() != 2 {
+	event := a.world.worldEventSignal()
+	a.world.setWorldEvent(2)
+	if got := a.world.worldEventSignal(); got != event || event.Peek() != 2 {
 		t.Fatalf("worldEvent signal = %p (%d), want the existing pointer with 2", got, event.Peek())
 	}
 }

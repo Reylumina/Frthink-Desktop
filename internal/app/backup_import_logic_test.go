@@ -68,14 +68,14 @@ func runStreamingImportForTest(
 	if err != nil {
 		return 0, err
 	}
-	job, err := a.prepareStreamingImport(plan, existing)
+	job, err := a.archive.prepareStreamingImport(plan, existing)
 	if err != nil {
 		return 0, err
 	}
 	if job.openDeleted {
 		a.CloseProject()
 	}
-	_, imported, err := a.executeStreamingImport(plan, job)
+	_, imported, err := a.archive.executeStreamingImport(plan, job)
 	return imported, err
 }
 
@@ -132,17 +132,17 @@ func TestSharedSourceEditRollsBackWhenSaveFails(t *testing.T) {
 		ID: "s1", Name: "旧名", Content: "旧内容",
 		SendWholeSource: true, PromptStartCodePoint: -1, PromptEndCodePoint: -1,
 	}
-	a.sharedSources = []models.LocalSourceDocument{original}
-	a.sharedSourcesErr = "共享资料文件损坏"
-	a.sharedSourceDraft = original
-	a.sharedSourceDraft.Name = "新名"
-	a.sharedSourceDraft.Content = "新内容"
-	a.sharedSourceIsNew = false
+	a.sharedSources.docs = []models.LocalSourceDocument{original}
+	a.sharedSources.err = "共享资料文件损坏"
+	a.sharedSources.draft = original
+	a.sharedSources.draft.Name = "新名"
+	a.sharedSources.draft.Content = "新内容"
+	a.sharedSources.isNew = false
 
-	a.saveSharedSourceDraft()
+	a.sharedSources.saveDraft()
 
-	if len(a.sharedSources) != 1 || a.sharedSources[0].Name != "旧名" || a.sharedSources[0].Content != "旧内容" {
-		t.Fatalf("shared sources kept the unsaved edit: %+v", a.sharedSources)
+	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].Name != "旧名" || a.sharedSources.docs[0].Content != "旧内容" {
+		t.Fatalf("shared sources kept the unsaved edit: %+v", a.sharedSources.docs)
 	}
 }
 
@@ -150,13 +150,13 @@ func TestDeleteSharedSourceRollsBackWhenSaveFails(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("引用共享资料的书")
 	a.session.Payload.SharedSourceIDs = []string{"s1"}
-	a.sharedSources = []models.LocalSourceDocument{{ID: "s1", Name: "资料", Content: "正文"}}
-	a.sharedSourcesErr = "共享资料文件损坏"
+	a.sharedSources.docs = []models.LocalSourceDocument{{ID: "s1", Name: "资料", Content: "正文"}}
+	a.sharedSources.err = "共享资料文件损坏"
 
-	a.deleteSharedSource("s1")
+	a.sharedSources.delete("s1")
 
-	if len(a.sharedSources) != 1 || a.sharedSources[0].ID != "s1" {
-		t.Fatalf("shared source disappeared after a failed save: %+v", a.sharedSources)
+	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].ID != "s1" {
+		t.Fatalf("shared source disappeared after a failed save: %+v", a.sharedSources.docs)
 	}
 	if len(a.session.Payload.SharedSourceIDs) != 1 || a.session.Payload.SharedSourceIDs[0] != "s1" {
 		t.Fatalf("book link disappeared after a failed save: %+v", a.session.Payload.SharedSourceIDs)
@@ -165,7 +165,7 @@ func TestDeleteSharedSourceRollsBackWhenSaveFails(t *testing.T) {
 
 func TestApplyFullArchiveRollsBackSharedSourcesWhenSaveFails(t *testing.T) {
 	a := newTestApp(t)
-	a.sharedSources = []models.LocalSourceDocument{{
+	a.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "s1", Name: "本地", Content: "本地内容", ImportedAt: 1,
 	}}
 	if err := os.MkdirAll(filepath.Join(a.store.Root, "shared-sources.json"), 0o755); err != nil {
@@ -180,8 +180,8 @@ func TestApplyFullArchiveRollsBackSharedSourcesWhenSaveFails(t *testing.T) {
 	if _, err := runStreamingImportForTest(t, a, path, nil); err == nil {
 		t.Fatal("streaming import succeeded despite blocked shared-source writes")
 	}
-	if len(a.sharedSources) != 1 || a.sharedSources[0].Content != "本地内容" {
-		t.Fatalf("memory kept the failed shared-source merge: %+v", a.sharedSources)
+	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].Content != "本地内容" {
+		t.Fatalf("memory kept the failed shared-source merge: %+v", a.sharedSources.docs)
 	}
 }
 
@@ -234,14 +234,14 @@ func TestApplyFullBackupStopsConfigMergeWhenArchiveRejected(t *testing.T) {
 	a.settings.GlobalPreset = "本地预设"
 	a.settings.CorpusEnabled = false
 	a.settings.CorpusLibraries = nil
-	a.sharedSourcesErr = "共享资料文件损坏"
+	a.sharedSources.err = "共享资料文件损坏"
 	full := frarchive.FullBackup{
 		SharedSources: []models.LocalSourceDocument{{ID: "s1", Content: "存档资料"}},
 		Settings:      json.RawMessage(`{"globalPreset":"存档预设"}`),
 		CorpusLibrary: json.RawMessage(`{"id":"c1","name":"存档语料","enabled":true,"entries":[{"id":"e1","title":"雨","text":"雨声。"}]}`),
 	}
 	path := writeFullBackupForTest(t, full)
-	a.importFullBackupFile(path)
+	a.archive.importFullBackupFile(path)
 	if a.lastError == "" {
 		t.Fatal("archive was not rejected")
 	}
@@ -277,7 +277,7 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 		}},
 	}
 	path := writeFullBackupForTest(t, full)
-	a.importFullBackupFile(path)
+	a.archive.importFullBackupFile(path)
 	if a.lastError != "" {
 		t.Fatalf("import reported %q", a.lastError)
 	}
@@ -287,8 +287,8 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 	if len(a.projects) != 1 || a.projects[0].Title != fresh.Title {
 		t.Fatalf("projects after import = %+v", a.projects)
 	}
-	if len(a.sharedSources) != 1 || a.sharedSources[0].ID != "s1" {
-		t.Fatalf("shared sources after import = %+v", a.sharedSources)
+	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].ID != "s1" {
+		t.Fatalf("shared sources after import = %+v", a.sharedSources.docs)
 	}
 	content, err := a.store.LoadSharedSourceContent("s1")
 	if err != nil || content != "海雾。" {

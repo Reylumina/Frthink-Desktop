@@ -17,9 +17,9 @@ func TestInWindowFileDialogFiltersAndOpens(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "book.json"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.lastFileDir = dir
+	a.fileDialog.lastDir = dir
 	var opened string
-	a.showOpenFile("导入正文", []string{"txt"}, func(path string) { opened = path })
+	a.fileDialog.showOpenFile("导入正文", []string{"txt"}, func(path string) { opened = path })
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 	if !tt.HasText("chapter.txt") || !tt.HasText("取消") {
@@ -38,7 +38,7 @@ func TestInWindowFileDialogFiltersAndOpens(t *testing.T) {
 	if opened != filepath.Join(dir, "chapter.txt") {
 		t.Fatalf("opened = %q", opened)
 	}
-	if a.fileDialogOpen.Peek() {
+	if a.fileDialog.open.Peek() {
 		t.Fatal("dialog stayed open after opening a file")
 	}
 }
@@ -50,17 +50,17 @@ func TestInWindowFileDialogConfirmsOverwriteTwice(t *testing.T) {
 	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a.lastFileDir = dir
+	a.fileDialog.lastDir = dir
 	var saved string
-	a.showSaveFile("导出全部书项目", "backup.json", []string{"json"}, func(path string) { saved = path })
-	a.fileDialog.dialog.Name = "backup"
-	if path, ok := a.fileDialog.dialog.Confirm(); ok {
+	a.fileDialog.showSaveFile("导出全部书项目", "backup.json", []string{"json"}, func(path string) { saved = path })
+	a.fileDialog.state.dialog.Name = "backup"
+	if path, ok := a.fileDialog.state.dialog.Confirm(); ok {
 		t.Fatalf("confirmed %q before the overwrite was accepted", path)
 	}
-	if a.fileDialog.dialog.Err == "" {
+	if a.fileDialog.state.dialog.Err == "" {
 		t.Fatal("no overwrite warning")
 	}
-	path, ok := a.fileDialog.dialog.Confirm()
+	path, ok := a.fileDialog.state.dialog.Confirm()
 	if !ok || path != target {
 		t.Fatalf("second confirm = %q, %v; want %q", path, ok, target)
 	}

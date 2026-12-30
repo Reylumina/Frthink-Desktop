@@ -73,7 +73,7 @@ func TestSaveAsyncWritesTheDirtySource(t *testing.T) {
 	a.NewProject("雨夜手记")
 	s := a.session
 	s.Body.Set("第一章 灯")
-	s.Source.Set("原文开头")
+	s.translator.Source.Set("原文开头")
 
 	s.SaveAsync(a)
 	waitFor(t, "the source to land", func() bool {
@@ -82,7 +82,7 @@ func TestSaveAsyncWritesTheDirtySource(t *testing.T) {
 	})
 	waitFor(t, "the modified flag to clear", func() bool {
 		a.Update(func() {})
-		return !s.Source.Modified()
+		return !s.translator.Source.Modified()
 	})
 }
 
@@ -114,7 +114,7 @@ func TestEditingTheSourceSchedulesTheOneAutosave(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("雨夜手记")
 	s := a.session
-	s.Source.Set("原文改动")
+	s.translator.Source.Set("原文改动")
 	s.Sync(a)
 	if s.saveTimer == nil {
 		t.Fatal("a source edit did not schedule the autosave")

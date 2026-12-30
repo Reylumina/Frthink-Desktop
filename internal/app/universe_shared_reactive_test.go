@@ -50,7 +50,7 @@ func TestUniverseMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("universe entries = %d, want 1", len(a.settings.UniverseEntries))
 	}
 	id := a.settings.UniverseEntries[0].ID
-	if selected := a.universeSelectedSignal().Peek(); selected != id {
+	if selected := a.universe.selectedSignal().Peek(); selected != id {
 		t.Fatalf("universeSelected = %q, want %q", selected, id)
 	}
 	if !tt.HasText("新建资料") || !tt.HasText("未命名资料") {
@@ -64,12 +64,12 @@ func TestUniverseMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) {
 	tt.ClickAt(field.Bounds.Center())
 	tt.Frame()
 	tt.Type("雨夜约定")
-	entry := a.universeEntry(id)
+	entry := a.universe.entry(id)
 	if entry == nil || entry.Title != "雨夜约定" {
 		t.Fatalf("universe entry title = %+v", entry)
 	}
 	entry.Body = "第三人称限知。"
-	a.saveUniverseEntry(entry)
+	a.universe.saveEntry(entry)
 	assertLocal("saving the universe entry")
 	field, ok = tt.AccessByRole(ui.RoleTextField, "标题")
 	if !ok || field.Value != "雨夜约定" {
@@ -83,7 +83,7 @@ func TestUniverseMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("enable universe entry: %v", err)
 	}
 	assertLocal("enabling the universe entry")
-	if on, _ := a.universeEnabled(*a.universeEntry(id)); !on {
+	if on, _ := a.universe.enabled(*a.universe.entry(id)); !on {
 		t.Fatal("universe entry did not turn on")
 	}
 	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "全局启用「雨夜约定」"); !ok || !sw.Checked {
@@ -96,14 +96,14 @@ func TestUniverseMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("disable universe entry: %v", err)
 	}
 	assertLocal("disabling the universe entry")
-	if on, _ := a.universeEnabled(*a.universeEntry(id)); on {
+	if on, _ := a.universe.enabled(*a.universe.entry(id)); on {
 		t.Fatal("universe entry did not turn off")
 	}
 	if !tt.HasText("已停用") {
 		t.Fatalf("disabled universe entry detail missing: %q", tt.Texts())
 	}
 
-	a.deleteUniverseEntry(id)
+	a.universe.deleteEntry(id)
 	assertLocal("deleting the universe entry")
 	if len(a.settings.UniverseEntries) != 0 {
 		t.Fatalf("universe entries after delete = %d, want 0", len(a.settings.UniverseEntries))
@@ -123,10 +123,11 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		Enabled:   true,
 		UpdatedAt: models.Now(),
 	}}
-	a.setUniverseSelected("universe-shared")
+	a.universe.setSelected("universe-shared")
+	a.universe.invalidate()
 	s := a.session
 	s.Payload.SharedSourceIDs = []string{"shared-a"}
-	a.sharedSources = []models.LocalSourceDocument{{
+	a.sharedSources.docs = []models.LocalSourceDocument{{
 		ID:                   "shared-a",
 		Name:                 "旧资料",
 		Content:              "旧内容",
@@ -195,8 +196,8 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("open shared source dialog: %v", err)
 	}
 	assertLocal("opening the shared source dialog")
-	if !a.sharedSourceOpen.Peek() || a.sharedSourceDraft.Name != "旧资料" {
-		t.Fatalf("shared source draft = %+v open=%v", a.sharedSourceDraft, a.sharedSourceOpen.Peek())
+	if !a.sharedSources.open.Peek() || a.sharedSources.draft.Name != "旧资料" {
+		t.Fatalf("shared source draft = %+v open=%v", a.sharedSources.draft, a.sharedSources.open.Peek())
 	}
 	name, ok := tt.AccessByRole(ui.RoleTextField, "名称")
 	if !ok || name.Value != "旧资料" {
@@ -206,14 +207,14 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("改名资料")
-	if a.sharedSourceDraft.Name != "改名资料" {
-		t.Fatalf("shared source draft name = %q, want 改名资料", a.sharedSourceDraft.Name)
+	if a.sharedSources.draft.Name != "改名资料" {
+		t.Fatalf("shared source draft name = %q, want 改名资料", a.sharedSources.draft.Name)
 	}
 	if err := tt.Click("保存"); err != nil {
 		t.Fatalf("save shared source rename: %v", err)
 	}
 	assertLocal("renaming a shared source")
-	if a.sharedSourceOpen.Peek() {
+	if a.sharedSources.open.Peek() {
 		t.Fatal("shared source dialog stayed open after save")
 	}
 	if !tt.HasText("改名资料") || tt.HasText("旧资料") {
@@ -228,8 +229,8 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("open new shared source dialog: %v", err)
 	}
 	assertLocal("opening the new shared source dialog")
-	if !a.sharedSourceOpen.Peek() || !a.sharedSourceIsNew {
-		t.Fatalf("new shared source draft = %+v open=%v", a.sharedSourceDraft, a.sharedSourceOpen.Peek())
+	if !a.sharedSources.open.Peek() || !a.sharedSources.isNew {
+		t.Fatalf("new shared source draft = %+v open=%v", a.sharedSources.draft, a.sharedSources.open.Peek())
 	}
 	name, ok = tt.AccessByRole(ui.RoleTextField, "名称")
 	if !ok || name.Value != "" {
@@ -245,24 +246,24 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 	tt.ClickAt(content.Bounds.Center())
 	tt.Frame()
 	tt.Type("新内容")
-	if a.sharedSourceDraft.Name != "新增资料" || a.sharedSourceDraft.Content != "新内容" {
-		t.Fatalf("new shared source draft = %+v", a.sharedSourceDraft)
+	if a.sharedSources.draft.Name != "新增资料" || a.sharedSources.draft.Content != "新内容" {
+		t.Fatalf("new shared source draft = %+v", a.sharedSources.draft)
 	}
 	if err := tt.Click("保存"); err != nil {
 		t.Fatalf("save new shared source: %v", err)
 	}
 	assertLocal("adding a shared source")
-	if a.sharedSourceOpen.Peek() || len(a.sharedSources) != 2 {
-		t.Fatalf("shared sources after add = %+v open=%v", a.sharedSources, a.sharedSourceOpen.Peek())
+	if a.sharedSources.open.Peek() || len(a.sharedSources.docs) != 2 {
+		t.Fatalf("shared sources after add = %+v open=%v", a.sharedSources.docs, a.sharedSources.open.Peek())
 	}
 	if !tt.HasText("新增资料") || !tt.HasText("改名资料") {
 		t.Fatalf("added shared source did not show: %q", tt.Texts())
 	}
 
-	a.deleteSharedSource("shared-a")
+	a.sharedSources.delete("shared-a")
 	assertLocal("deleting a shared source")
-	if len(a.sharedSources) != 1 || a.sharedSources[0].Name != "新增资料" {
-		t.Fatalf("shared sources after delete = %+v", a.sharedSources)
+	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].Name != "新增资料" {
+		t.Fatalf("shared sources after delete = %+v", a.sharedSources.docs)
 	}
 	if tt.HasText("改名资料") || !tt.HasText("新增资料") {
 		t.Fatalf("deleted shared source remained mounted: %q", tt.Texts())

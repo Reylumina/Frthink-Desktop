@@ -82,7 +82,7 @@ func heroCard(p Props, project models.Project) {
 		kit.DeskCardStyle(c),
 	)
 	hero.Children(func() {
-		BookCover(project, coverFor(p, project), 84, 116)
+		renderBookCover(p, project, 84, 116)
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(design.Space2)).Children(func() {
 			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 				ui.Text("最近在写").Style(
@@ -187,6 +187,17 @@ func bookCard(p Props, project models.Project) {
 		if p.OnOpen != nil {
 			p.OnOpen(project)
 		}
+	})
+}
+
+func renderBookCover(p Props, project models.Project, width, height float32) {
+	if p.CoverRev == nil {
+		BookCover(project, coverFor(p, project), width, height)
+		return
+	}
+	ui.Dynamic(func() {
+		p.CoverRev.Get()
+		BookCover(project, coverFor(p, project), width, height)
 	})
 }
 

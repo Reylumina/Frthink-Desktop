@@ -22,7 +22,7 @@ func (a *App) beginChatSelection(s *Session, messageID string) {
 	if s.messageIndex(messageID) >= 0 {
 		set.Add(messageID)
 	}
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 }
 
 // exitChatSelection leaves the mode and drops the selection with it.
@@ -35,7 +35,7 @@ func (a *App) exitChatSelection() {
 	if set != nil {
 		set.Clear()
 	}
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 }
 
 // chatSelectionSet lazily creates the reactive set shared by the transcript
@@ -111,7 +111,7 @@ func (a *App) confirmDeleteSelected(s *Session) {
 	if len(ids) == 1 {
 		message = "这条消息以及它在对话里的位置都会消失，正文不受影响，且无法恢复。"
 	}
-	a.askConfirm(fmt.Sprintf("删除 %d 条消息？", len(ids)), message, true, func() {
+	a.confirm.ask(fmt.Sprintf("删除 %d 条消息？", len(ids)), message, true, func() {
 		for _, id := range ids {
 			s.DeleteMessage(a, id)
 		}

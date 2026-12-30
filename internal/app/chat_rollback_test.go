@@ -134,7 +134,7 @@ func TestMoreMenuClearsChat(t *testing.T) {
 	}
 	waitFor(t, "the confirmation", func() bool {
 		tt.Frame()
-		return a.confirmOpen.Peek()
+		return a.confirm.open.Peek()
 	})
 	if len(s.Payload.Messages) != 1 {
 		t.Fatalf("the confirmation did not wait: %d messages", len(s.Payload.Messages))

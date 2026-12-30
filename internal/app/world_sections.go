@@ -16,81 +16,88 @@ import (
 // of fields that answers one question gets its own card, and the card carries the heading
 // worldSectionHead renders a world section header.
 
-func (a *App) worldSetting(s *Session) {
+func (c *worldController) worldSetting(s *Session) {
 	world := &s.Payload.World
-	wide := !isNarrow() && a.pageWidth() >= 820
+	wide := !isNarrow() && c.app.pageWidth() >= 820
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
 		ui.Column().Style(
 			style.Padding(Space4, 0, Space6, 0),
 			style.Gap(Space4),
-			style.Width(a.contentWidth()),
+			style.Width(c.app.contentWidth()),
 			style.AlignSelf(style.Center),
 		).Children(func() {
-			a.worldSettingSyncCard(s, wide)
-			a.worldSettingSourcesCard(s)
-			if !a.worldOverviewExpanded {
+			c.worldSettingSyncCard(s, wide)
+			c.worldSettingSourcesCard(s)
+			if !c.worldOverviewExpanded {
 				return
 			}
-			a.worldSettingOverview(s, world, wide)
+			c.worldSettingOverview(s, world, wide)
 		})
 	})
 }
 
-func (a *App) worldStyle(s *Session) {
-	c := ui.Current()
+func (c *worldController) worldStyle(s *Session) {
+	ctx := ui.Current()
 	world := &s.Payload.World
-	wide := !isNarrow() && a.pageWidth() >= 820
+	wide := !isNarrow() && c.app.pageWidth() >= 820
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(fillScrollStyle).Children(func() {
 		ui.Column().Style(
 			style.Padding(Space4, 0, Space6, 0),
 			style.Gap(Space4),
-			style.Width(a.contentWidth()),
+			style.Width(c.app.contentWidth()),
 			style.AlignSelf(style.Center),
 		).Children(func() {
-			moduleCard(moduleHead{Title: "长期规则", Hint: "可由近期对话归纳更新。", Actions: func() {
-				if a.rulesTask.active() {
-					textAction("停止").OnClick(func() {
-						a.stopLongTermRulesUpdate()
-					})
-				} else {
-					textAction("从最近对话归纳规则").OnClick(func() {
-						a.startLongTermRulesUpdate(s, nil, false)
-					})
-				}
-			}}, func() {
-				a.worldAreaField(s, "长期规则", &world.LongTermRules, 180, false)
-				if a.rulesStatus != "" {
-					ui.Text(a.rulesStatus).Style(
-						style.FontSize(TypeCaptionSize),
-						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-						style.MaxLines(2),
-					)
-				}
+			ui.Dynamic(func() {
+				c.app.rules.revSignal().Get()
+				moduleCard(moduleHead{Title: "长期规则", Hint: "可由近期对话归纳更新。", Actions: func() {
+					if c.app.rules.task.Active() {
+						textAction("停止").OnClick(func() {
+							c.app.rules.stopUpdate()
+						})
+					} else {
+						textAction("从最近对话归纳规则").OnClick(func() {
+							c.app.rules.startUpdate(s, nil, false)
+						})
+					}
+				}}, func() {
+					c.worldAreaField(s, "长期规则", &world.LongTermRules, 180, false)
+					if status := c.app.rules.status; status != "" {
+						ui.Text(status).Style(
+							style.FontSize(TypeCaptionSize),
+							style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+							style.MaxLines(2),
+						)
+					}
+				})
 			})
 			if wide {
 				ui.Row().Style(style.Width(style.Fill), style.Gap(Space4), style.Align(style.Stretch)).Children(func() {
 					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						a.worldAreaCard(s, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, &world.StyleTemplate, 180)
+						c.worldAreaCard(s, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, &world.StyleTemplate, 180)
 					})
 					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						a.worldAreaCard(s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
-							if !a.worldTask.active() {
+						c.worldAreaCard(s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
+							ui.Show(func() bool {
+								return !c.worldTaskActiveSig.Get()
+							}, func() {
 								textAction("从正文提炼").OnClick(func() {
-									a.startWorldRefresh(s)
+									c.startWorldRefresh(s)
 								})
-							}
+							})
 						}}, &world.StyleNotes, 180)
 					})
 				})
 				return
 			}
-			a.worldAreaCard(s, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, &world.StyleTemplate, 180)
-			a.worldAreaCard(s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
-				if !a.worldTask.active() {
+			c.worldAreaCard(s, moduleHead{Title: "仿写模板", Hint: "贴一段范文，让文风贴近它。"}, &world.StyleTemplate, 180)
+			c.worldAreaCard(s, moduleHead{Title: "文风笔记", Hint: "可从正文提炼更新。", Actions: func() {
+				ui.Show(func() bool {
+					return !c.worldTaskActiveSig.Get()
+				}, func() {
 					textAction("从正文提炼").OnClick(func() {
-						a.startWorldRefresh(s)
+						c.startWorldRefresh(s)
 					})
-				}
+				})
 			}}, &world.StyleNotes, 140)
 		})
 	})
@@ -99,9 +106,9 @@ func (a *App) worldStyle(s *Session) {
 // worldAreaCard renders a single text field inside its own card.
 // above the box is the card's title, so the box needs no second copy of the same words;
 // the field keeps the title as its accessible name.
-func (a *App) worldAreaCard(s *Session, head moduleHead, value *string, height float32) {
+func (c *worldController) worldAreaCard(s *Session, head moduleHead, value *string, height float32) {
 	moduleCard(head, func() {
-		a.worldAreaField(s, head.Title, value, height, false)
+		c.worldAreaField(s, head.Title, value, height, false)
 	})
 }
 
@@ -207,7 +214,7 @@ type worldIndexPaneProps struct {
 
 // worldIndexPane is the index column every world page shares: one card, one virtualized
 // list, and the create control pinned under it.
-func (a *App) worldIndexPane(props worldIndexPaneProps) {
+func (c *worldController) worldIndexPane(props worldIndexPaneProps) {
 	pane := modulePane(moduleHead{Title: props.title, Hint: props.hint}, func() {
 		// Actions sit on their own row under the hint: beside the title they
 		// squeeze it into a vertical stack of single characters.
@@ -221,7 +228,7 @@ func (a *App) worldIndexPane(props worldIndexPaneProps) {
 		divider()
 		list := func(queryText string) {
 			ui.Dynamic(func() {
-				a.worldIndexSignal().Get()
+				c.worldIndexSignal().Get()
 				ui.List(props.items(queryText), props.key, func(item int, _ ui.ListRow) {
 					props.row(item)
 				}).RowLabel(func(item int) string { return props.label(item) }).Scrollbars(false).Style(style.Padding(Space1, 0, Space2, 0), style.Grow(1), style.MinHeight(0))
@@ -235,10 +242,10 @@ func (a *App) worldIndexPane(props worldIndexPaneProps) {
 			list(props.querySig.Get())
 		})
 	})
-	if isNarrow() || a.pageWidth() < 760 {
+	if isNarrow() || c.app.pageWidth() < 760 {
 		pane.Style(style.Width(style.Fill), style.Height(260))
 	} else {
-		pane.Style(style.Width(a.indexWidth()), style.Height(style.Fill), style.MinHeight(0))
+		pane.Style(style.Width(c.app.indexWidth()), style.Height(style.Fill), style.MinHeight(0))
 	}
 }
 
@@ -251,7 +258,7 @@ type worldCreateRowProps struct {
 }
 
 // worldCreateRow ends an index pane with a name input and create button.
-func (a *App) worldCreateRow(props worldCreateRowProps) {
+func (c *worldController) worldCreateRow(props worldCreateRowProps) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		kit.CompactTextInput(props.draft).Placeholder(props.placeholder).Style(style.Grow(1))
 		quietButton(props.action).OnClick(func() {
@@ -261,51 +268,51 @@ func (a *App) worldCreateRow(props worldCreateRowProps) {
 			}
 			props.onCreate(name)
 			*props.draft = ""
-			a.Invalidate()
+			c.invalidateWorld()
 		})
 	})
 }
 
-func (a *App) worldArea(s *Session, label string, value *string, height float32) {
-	a.worldAreaField(s, label, value, height, true)
+func (c *worldController) worldArea(s *Session, label string, value *string, height float32) {
+	c.worldAreaField(s, label, value, height, true)
 }
 
 // worldAreaField is the textarea with an optional visible label. A field whose card
 // already states the same words shows only the well; the label still names the control
 // for assistive technology.
-func (a *App) worldAreaField(s *Session, label string, value *string, height float32, showLabel bool) {
-	c := ui.Current()
+func (c *worldController) worldAreaField(s *Session, label string, value *string, height float32, showLabel bool) {
+	ctx := ui.Current()
 	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
 		if showLabel {
 			ui.Text(label).Style(
 				style.FontSize(TypeSmallSize),
 				style.LineHeight(TypeSmallLine),
 				style.FontWeight(500),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		}
 		field := kit.TextArea(value).Label(label).Placeholder("输入"+label+"…").Style(style.Height(height), style.Overflow(style.Clip))
 		field.OnChange(func() {
-			s.scheduleSave(a)
+			s.scheduleSave(c.app)
 		})
 	})
 }
 
-func (a *App) importLocalSource(s *Session) {
-	a.showOpenFile("导入本地参考资料", []string{"txt", "md", "markdown"}, func(path string) {
+func (c *worldController) importLocalSource(s *Session) {
+	c.app.fileDialog.showOpenFile("导入本地参考资料", []string{"txt", "md", "markdown"}, func(path string) {
 		data, err := readFileWithin(path, maxImportTextBytes, "本地资料")
 		if err != nil {
-			a.Error(err.Error())
+			c.app.Error(err.Error())
 			return
 		}
 		decoded, err := models.DecodeTextFile(data)
 		if err != nil {
-			a.Error("解码本地资料失败：" + err.Error())
+			c.app.Error("解码本地资料失败：" + err.Error())
 			return
 		}
 		text := strings.TrimSpace(decoded)
 		if text == "" {
-			a.Toast("所选文件为空")
+			c.app.Toast("所选文件为空")
 			return
 		}
 		name := filepath.Base(path)
@@ -321,13 +328,13 @@ func (a *App) importLocalSource(s *Session) {
 			ImportedAt:           models.Now().UnixMilli(),
 		}
 		s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments, doc)
-		s.scheduleSave(a)
-		a.Toast("已挂载本地资料：" + name)
-		a.Invalidate()
+		s.scheduleSave(c.app)
+		c.app.Toast("已挂载本地资料：" + name)
+		c.invalidateWorld()
 	})
 }
 
-func (a *App) worldEmptyState(glyph *ui.SVG, title, subtitle, actionLabel string, onAction func()) {
+func (c *worldController) worldEmptyState(glyph *ui.SVG, title, subtitle, actionLabel string, onAction func()) {
 	cardMaterial().Style(style.Width(style.Fill)).Children(func() {
 		emptyState(glyph, title, subtitle, actionLabel, onAction)
 	})

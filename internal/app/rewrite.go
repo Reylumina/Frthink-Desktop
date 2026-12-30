@@ -9,430 +9,400 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
+	"frthink/internal/core/workflow"
 	"frthink/internal/kit"
 )
 
-const (
-	rewriteMaxTokens = 8192
-	rewriteBefore    = 500
-	rewriteAfter     = 300
-)
-
-// rewriteState holds the inline rewrite popover's selection, stream buffer and
-// background task.
-type rewriteState struct {
-	rewriteOpen *ui.Signal[bool]
-	rewriteRev  ui.Signal[uint64]
-	// rewritePromptRev counts programmatic instruction edits from prompt chips,
+// rewriteController holds the inline rewrite popover's selection, stream
+// buffer and background task.
+type rewriteController struct {
+	app  *App
+	open *ui.Signal[bool]
+	rev  ui.Signal[uint64]
+	// promptRev counts programmatic instruction edits from prompt chips,
 	// so the stable instruction field refreshes without remaking on stream ticks.
-	rewritePromptRev   uint64
-	rewriteInstruction string
-	rewriteResult      string
-	rewriteSelected    string
-	rewriteBefore      string
-	rewriteAfter       string
-	rewriteStart       int
-	rewriteEnd         int
-	rewriteVersion     uint64
-	rewriteVersionSet  bool
-	rewriteError       string
-	rewriteTask        bgTask
-	rewriteStreamMu    sync.Mutex
-	rewriteStreamBuf   []byte
-	rewriteStreamSched bool
+	promptRev   uint64
+	instruction string
+	result      string
+	selected    string
+	before      string
+	after       string
+	selStart    int
+	selEnd      int
+	version     uint64
+	versionSet  bool
+	errText     string
+	task        taskrun.Slot
+	streamMu    sync.Mutex
+	streamBuf   []byte
+	streamSched bool
 }
 
-func (s *rewriteState) reset(a *App) {
-	writeSignal(a, s.rewriteOpen, false)
-	s.rewriteInstruction = ""
-	s.rewriteResult = ""
-	s.rewriteSelected = ""
-	s.rewriteBefore = ""
-	s.rewriteAfter = ""
-	s.rewriteStart = 0
-	s.rewriteEnd = 0
-	s.rewriteVersion = 0
-	s.rewriteVersionSet = false
-	s.rewriteError = ""
-	s.rewriteStreamMu.Lock()
-	s.rewriteStreamBuf = nil
-	s.rewriteStreamSched = false
-	s.rewriteStreamMu.Unlock()
+func newRewriteController(a *App) *rewriteController {
+	return &rewriteController{
+		app:  a,
+		open: ui.NewSignal(false),
+	}
 }
 
-// rewriteRevSignal is the revision shared by the rewrite popover's dynamic body.
-func (a *App) rewriteRevSignal() *ui.Signal[uint64] { return &a.rewriteRev }
-
-// invalidateRewrite wakes the rewrite popover without rebuilding the writer page.
-func (a *App) invalidateRewrite() {
-	sig := a.rewriteRevSignal()
-	writeSignal(a, sig, sig.Peek()+1)
+func (c *rewriteController) setOpen(open bool) {
+	if c.open == nil {
+		return
+	}
+	postSignal(c.app, func() {
+		c.open.Set(open)
+	})
 }
 
-func (a *App) beginRewrite(s *Session) {
-	a.stopRewrite()
+func (c *rewriteController) reset() {
+	c.setOpen(false)
+	c.instruction = ""
+	c.result = ""
+	c.selected = ""
+	c.before = ""
+	c.after = ""
+	c.selStart = 0
+	c.selEnd = 0
+	c.version = 0
+	c.versionSet = false
+	c.errText = ""
+	c.clearStream()
+}
+
+// revSignal is the revision shared by the rewrite popover's dynamic body.
+func (c *rewriteController) revSignal() *ui.Signal[uint64] { return &c.rev }
+
+// invalidate wakes the rewrite popover without rebuilding the writer page.
+func (c *rewriteController) invalidate() {
+	sig := c.revSignal()
+	postSignal(c.app, func() {
+		sig.Set(sig.Peek() + 1)
+	})
+}
+
+func (c *rewriteController) begin(s *Session) {
+	c.stop()
 	start, end := s.Body.Selection()
 	if start > end {
 		start, end = end, start
 	}
 	if start >= end {
-		a.Toast("先在正文中选中要改写的片段")
+		c.app.Toast("先在正文中选中要改写的片段")
 		return
 	}
 	text := s.Body.Snapshot()
 	version := s.Body.Version()
-	a.rewriteStart = start
-	a.rewriteEnd = end
-	a.rewriteSelected = text.Slice(start, end).String()
-	a.rewriteBefore = text.Slice(max(0, start-rewriteBefore), start).String()
-	a.rewriteAfter = text.Slice(end, min(end+rewriteAfter, text.Len())).String()
-	a.rewriteInstruction = ""
-	a.rewriteResult = ""
-	a.rewriteError = ""
-	writeSignal(a, a.rewriteOpen, true)
-	a.rewriteVersion = version
-	a.rewriteVersionSet = true
+	c.selStart = start
+	c.selEnd = end
+	c.selected = text.Slice(start, end).String()
+	c.before = text.Slice(max(0, start-workflow.RewriteBeforeRunes), start).String()
+	c.after = text.Slice(end, min(end+workflow.RewriteAfterRunes, text.Len())).String()
+	c.instruction = ""
+	c.result = ""
+	c.errText = ""
+	c.setOpen(true)
+	c.version = version
+	c.versionSet = true
 }
 
-func (a *App) rewriteMessages(s *Session) []models.LLMMessage {
-	system := []string{
-		"你是中文小说编辑。只改写【待改写片段】，严格保留未要求改动的人物事实、视角、时态和上下文衔接。只输出改写后的片段本身，不要重复上下文、不要解释、不要加引号、不要 Markdown、不要复述要求。",
-	}
-	style := strings.TrimSpace(s.Payload.World.StyleTemplate)
-	if style != "" {
-		system = append(system, "【仿写模板】\n"+style)
-	}
-	flavor := strings.TrimSpace(a.settings.AIFlavorRules)
-	if flavor != "" {
-		system = append(system, "【文风与去 AI 规范】\n"+flavor)
-	}
+func (c *rewriteController) messages(s *Session) []models.LLMMessage {
+	return workflow.RewriteMessages(c.input(s))
+}
 
-	sections := make([]string, 0, 4)
-	if strings.TrimSpace(a.rewriteBefore) != "" {
-		sections = append(sections, "【上文衔接（仅供衔接，勿重复输出）】\n"+a.rewriteBefore)
-	}
-	sections = append(sections, "【待改写片段】\n"+a.rewriteSelected)
-	if strings.TrimSpace(a.rewriteAfter) != "" {
-		sections = append(sections, "【下文衔接（仅供衔接，勿重复输出）】\n"+a.rewriteAfter)
-	}
-	instruction := strings.TrimSpace(a.rewriteInstruction)
-	if instruction == "" {
-		instruction = "保留原意和人物视角，让文字更自然、更有画面感。"
-	}
-	sections = append(sections, "【改写要求】\n"+instruction)
-	return []models.LLMMessage{
-		models.SystemMessage(strings.Join(system, "\n\n")),
-		models.UserMessage(strings.Join(sections, "\n\n")),
+func (c *rewriteController) input(s *Session) workflow.RewriteInput {
+	return workflow.RewriteInput{
+		Selected:      c.selected,
+		Before:        c.before,
+		After:         c.after,
+		Instruction:   c.instruction,
+		StyleTemplate: s.Payload.World.StyleTemplate,
+		FlavorRules:   c.app.settings.AIFlavorRules,
 	}
 }
 
-func (a *App) appendRewritePrompt(text string) {
+func (c *rewriteController) appendPrompt(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
-	current := strings.TrimSpace(a.rewriteInstruction)
+	current := strings.TrimSpace(c.instruction)
 	if current == "" {
-		a.rewriteInstruction = text
-		a.rewritePromptRev++
-		a.invalidateRewrite()
+		c.instruction = text
+		c.promptRev++
+		c.invalidate()
 		return
 	}
 	if strings.Contains(current, text) {
 		return
 	}
-	a.rewriteInstruction = current + "\n" + text
-	a.rewritePromptRev++
-	a.invalidateRewrite()
+	c.instruction = current + "\n" + text
+	c.promptRev++
+	c.invalidate()
 }
 
-func (a *App) startRewrite(s *Session) {
-	if a.rewriteTask.active() {
+func (c *rewriteController) start(s *Session) {
+	if c.task.Active() {
 		return
 	}
-	provider, key, ok := a.readyProvider(a.settings.ActiveProvider())
+	settings := &c.app.settings
+	provider, key, ok := c.app.readyProvider(settings.ActiveProvider())
 	if !ok {
 		return
 	}
-	messages := a.rewriteMessages(s)
-	request := llm.NewRequest(provider.ResolvedModel(), messages)
-	request.Stream = provider.Stream && a.settings.StreamByDefault
-	request.Temperature = provider.Temperature
-	request.MaxTokens = provider.MaxTokens
-	if request.MaxTokens <= 0 || request.MaxTokens > rewriteMaxTokens {
-		request.MaxTokens = rewriteMaxTokens
-	}
-	if request.MaxTokens < 1024 {
-		request.MaxTokens = 1024
-	}
-	request.FailOnLength = true
+	in := c.input(s)
+	streamByDefault := settings.StreamByDefault
 
-	a.rewriteError = ""
-	a.rewriteResult = ""
-	a.clearRewriteStream()
-	ctx, run, cancel := a.rewriteTask.start(a.lifecycleContext())
-	a.invalidateRewrite()
+	c.errText = ""
+	c.result = ""
+	c.clearStream()
+	ctx, run, cancel := c.task.Start(c.app.lifecycleContext())
+	c.app.tasks.Start(taskrun.KindRewrite, run, "改写选中正文")
+	c.invalidate()
 
-	client := a.newProviderClient(provider, key)
-
-	finish := func(text string, errText string, cancelTask bool) {
-		a.Update(func() {
-			if a.session != s || !a.rewriteTask.current(run) {
+	finish := func(text string, errText string, canceled bool) {
+		c.app.Update(func() {
+			if c.app.session != s || !c.task.Current(run) {
 				return
 			}
-			a.rewriteStreamMu.Lock()
-			pending := a.rewriteStreamBuf
-			a.rewriteStreamBuf = nil
-			a.rewriteStreamSched = false
-			a.rewriteStreamMu.Unlock()
+			c.streamMu.Lock()
+			pending := c.streamBuf
+			c.streamBuf = nil
+			c.streamSched = false
+			c.streamMu.Unlock()
 			if len(pending) > 0 {
-				a.rewriteResult += string(pending)
+				c.result += string(pending)
 			}
 			if text != "" {
-				a.rewriteResult = text
+				c.result = text
 			}
 			if errText != "" {
-				a.rewriteError = errText
+				c.errText = errText
 			}
-			if cancelTask {
-				a.rewriteTask.finish(run)
+			c.task.Finish(run)
+			switch {
+			case canceled:
+				c.app.tasks.Cancel(taskrun.KindRewrite, run)
+			case errText != "":
+				c.app.tasks.Fail(taskrun.KindRewrite, run, errText)
+			default:
+				c.app.tasks.Complete(taskrun.KindRewrite, run, "改写完成")
 			}
-			a.invalidateRewrite()
+			c.invalidate()
 		})
 	}
 
 	go func() {
 		defer cancel()
-		if !request.Stream {
-			raw, err := client.Complete(ctx, request)
-			if err != nil {
-				if ctx.Err() == context.Canceled {
-					finish("", "", true)
-					return
-				}
-				finish("", "改写失败："+err.Error(), true)
-				return
-			}
-			finish(strings.TrimSpace(raw), "", true)
-			return
-		}
-		var result strings.Builder
-		finished := false
-		for event := range client.Stream(ctx, request) {
-			switch event.Type {
-			case llm.EventDelta:
-				result.WriteString(event.Text)
-				a.appendRewriteDelta(run, event.Text)
-			case llm.EventFinished:
-				finished = true
-				finish(strings.TrimSpace(result.String()), "", true)
-			case llm.EventError:
-				finished = true
-				finish("", "改写失败："+event.Err.Error(), true)
-			}
-		}
-		if !finished {
+		req := workflow.BuildRewriteRequest(*provider, streamByDefault, in)
+		client := c.app.newProviderClient(provider, key)
+		text, err := workflow.RunRewrite(ctx, client, req, func(delta string) {
+			c.appendDelta(run, delta)
+		})
+		if err != nil {
 			if ctx.Err() == context.Canceled {
 				finish("", "", true)
 				return
 			}
-			finish(strings.TrimSpace(result.String()), "", true)
+			finish("", "改写失败："+err.Error(), false)
+			return
 		}
+		finish(text, "", false)
 	}()
 }
 
-func (a *App) clearRewriteStream() {
-	a.rewriteStreamMu.Lock()
-	a.rewriteStreamBuf = nil
-	a.rewriteStreamSched = false
-	a.rewriteStreamMu.Unlock()
+func (c *rewriteController) clearStream() {
+	c.streamMu.Lock()
+	c.streamBuf = nil
+	c.streamSched = false
+	c.streamMu.Unlock()
 }
 
-// appendRewriteDelta coalesces streamed deltas onto at most one UI update per
+// appendDelta coalesces streamed deltas onto at most one UI update per
 // frame, so a fast model does not concatenate the whole result per delta.
-func (a *App) appendRewriteDelta(run uint64, text string) {
-	if text == "" || !a.rewriteTask.current(run) {
+func (c *rewriteController) appendDelta(run uint64, text string) {
+	if text == "" || !c.task.Current(run) {
 		return
 	}
-	a.rewriteStreamMu.Lock()
-	a.rewriteStreamBuf = append(a.rewriteStreamBuf, text...)
-	if a.rewriteStreamSched {
-		a.rewriteStreamMu.Unlock()
+	c.streamMu.Lock()
+	c.streamBuf = append(c.streamBuf, text...)
+	if c.streamSched {
+		c.streamMu.Unlock()
 		return
 	}
-	a.rewriteStreamSched = true
-	a.rewriteStreamMu.Unlock()
-	a.Update(func() {
-		if !a.rewriteTask.current(run) {
+	c.streamSched = true
+	c.streamMu.Unlock()
+	c.app.Update(func() {
+		if !c.task.Current(run) {
 			return
 		}
-		a.rewriteStreamMu.Lock()
-		pending := a.rewriteStreamBuf
-		a.rewriteStreamBuf = nil
-		a.rewriteStreamSched = false
-		a.rewriteStreamMu.Unlock()
+		c.streamMu.Lock()
+		pending := c.streamBuf
+		c.streamBuf = nil
+		c.streamSched = false
+		c.streamMu.Unlock()
 		if len(pending) == 0 {
 			return
 		}
-		a.rewriteResult += string(pending)
-		a.invalidateRewrite()
+		c.result += string(pending)
+		c.invalidate()
 	})
 }
 
-func (a *App) stopRewrite() {
-	a.rewriteVersionSet = false
-	a.rewriteTask.stop()
-	a.clearRewriteStream()
+func (c *rewriteController) stop() {
+	c.versionSet = false
+	c.task.Stop()
+	c.app.tasks.Cancel(taskrun.KindRewrite, 0)
+	c.clearStream()
 }
 
-func (a *App) applyRewrite(s *Session) {
-	result := strings.TrimSpace(a.rewriteResult)
+func (c *rewriteController) apply(s *Session) {
+	result := strings.TrimSpace(c.result)
 	if result == "" {
-		a.rewriteError = "改写结果为空"
-		a.invalidateRewrite()
+		c.errText = "改写结果为空"
+		c.invalidate()
 		return
 	}
-	if !a.rewriteVersionSet || a.rewriteVersion != s.Body.Version() {
-		a.rewriteVersionSet = false
-		a.rewriteError = "正文已修改，选区已失效，请重新选择后再改写"
-		a.invalidateRewrite()
+	if !c.versionSet || c.version != s.Body.Version() {
+		c.versionSet = false
+		c.errText = "正文已修改，选区已失效，请重新选择后再改写"
+		c.invalidate()
 		return
 	}
-	start, end := a.rewriteStart, a.rewriteEnd
+	start, end := c.selStart, c.selEnd
 	text := s.Body.Snapshot()
 	if start < 0 || end > text.Len() || start >= end ||
-		text.Slice(start, end).String() != a.rewriteSelected {
-		a.rewriteError = "选区已变化，请重新选择后再改写"
-		a.invalidateRewrite()
+		text.Slice(start, end).String() != c.selected {
+		c.errText = "选区已变化，请重新选择后再改写"
+		c.invalidate()
 		return
 	}
 	s.Body.ReplaceRange("改写", start, end, result, true)
-	s.scheduleSave(a)
-	writeSignal(a, a.rewriteOpen, false)
-	a.rewriteResult = ""
-	a.rewriteSelected = ""
-	a.rewriteVersionSet = false
-	a.Toast("已替换选区")
-	a.Invalidate()
+	s.scheduleSave(c.app)
+	c.setOpen(false)
+	c.result = ""
+	c.selected = ""
+	c.versionSet = false
+	c.app.Toast("已替换选区")
+	bumpRevSignal(c.app, &s.saveStatusRev)
 }
 
-func (a *App) rewritePanel(s *Session, panel ui.Element) {
-	c := ui.Current()
-	rev := a.rewriteRevSignal()
+func (c *rewriteController) panel(s *Session, panel ui.Element) {
+	ctx := ui.Current()
+	rev := c.revSignal()
 	panel = stylePopover(panel, 430, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 				ui.Text("改写选中正文").Style(style.FontSize(TypeUISize), style.FontWeight(600), style.Grow(1))
 				textAction("收起").OnClick(func() {
-					writeSignal(a, a.rewriteOpen, false)
+					c.setOpen(false)
 				})
 			})
-			ui.Text(a.rewriteSelected).Style(
+			ui.Text(c.selected).Style(
 				style.FontSize(TypeCaptionSize),
 				style.LineHeight(TypeBodyLine),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.MaxLines(4),
 			)
-			ui.Textf("%d 字", utf8.RuneCountInString(a.rewriteSelected)).Style(
+			ui.Textf("%d 字", utf8.RuneCountInString(c.selected)).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 
 			ui.Text("改写要求").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 			ui.DynamicOn(func() uint64 {
 				rev.Get()
-				return a.rewritePromptRev
+				return c.promptRev
 			}, func(uint64) {
-				kit.TextArea(&a.rewriteInstruction).Style(style.Height(70)).Placeholder("例如：更克制、更具体")
+				kit.TextArea(&c.instruction).Style(style.Height(70)).Placeholder("例如：更克制、更具体")
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 				textAction("更简洁").OnClick(func() {
-					a.appendRewritePrompt("在不删信息的前提下压缩句子，去掉空泛修饰。")
+					c.appendPrompt("在不删信息的前提下压缩句子，去掉空泛修饰。")
 				})
 				textAction("更有画面感").OnClick(func() {
-					a.appendRewritePrompt("把抽象概括改成可感知的动作、声音和细节，不要堆形容词。")
+					c.appendPrompt("把抽象概括改成可感知的动作、声音和细节，不要堆形容词。")
 				})
 				textAction("只修病句").OnClick(func() {
-					a.appendRewritePrompt("只修语病、错别字和指代不清，尽量保留原句。")
+					c.appendPrompt("只修语病、错别字和指代不清，尽量保留原句。")
 				})
 			})
 
 			ui.Show(func() bool {
 				rev.Get()
-				return a.rewriteError != ""
+				return c.errText != ""
 			}, func() {
 				ui.Text(func() string {
 					rev.Get()
-					return a.rewriteError
+					return c.errText
 				}).Style(
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Danger })),
+					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Danger })),
 					style.FontSize(TypeCaptionSize),
 				)
 			})
 			ui.Show(func() bool {
 				rev.Get()
-				return a.rewriteTask.active()
+				return c.task.Active()
 			}, func() {
 				ui.Text("正在改写…").Style(
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 					style.FontSize(TypeCaptionSize),
 				)
 			})
 			ui.Show(func() bool {
 				rev.Get()
-				return a.rewriteResult != ""
+				return c.result != ""
 			}, func() {
 				ui.Text("改写结果").Style(
 					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				)
 				ui.DynamicOn(func() string {
 					rev.Get()
-					return a.rewriteResult
+					return c.result
 				}, func(string) {
-					kit.TextArea(&a.rewriteResult).Style(style.Height(130))
+					kit.TextArea(&c.result).Style(style.Height(130))
 				})
 			})
 
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 				ui.Show(func() bool {
 					rev.Get()
-					return a.rewriteTask.active()
+					return c.task.Active()
 				}, func() {
 					textAction("停止").OnClick(func() {
-						a.stopRewrite()
-						a.invalidateRewrite()
+						c.stop()
+						c.invalidate()
 					})
 				})
 				ui.Show(func() bool {
 					rev.Get()
-					return !a.rewriteTask.active() && a.rewriteResult == ""
+					return !c.task.Active() && c.result == ""
 				}, func() {
 					primaryButton("开始改写").OnClick(func() {
-						a.startRewrite(s)
+						c.start(s)
 					})
 				})
 				ui.Show(func() bool {
 					rev.Get()
-					return !a.rewriteTask.active() && a.rewriteResult != ""
+					return !c.task.Active() && c.result != ""
 				}, func() {
 					primaryButton("替换选区").OnClick(func() {
-						a.applyRewrite(s)
+						c.apply(s)
 					})
 					textAction("重新生成").OnClick(func() {
-						a.startRewrite(s)
+						c.start(s)
 					})
 				})
 				ui.Spacer().Style(style.Grow(1))
 				textAction("取消").OnClick(func() {
-					a.stopRewrite()
-					writeSignal(a, a.rewriteOpen, false)
+					c.stop()
+					c.setOpen(false)
 				})
 			})
 		})

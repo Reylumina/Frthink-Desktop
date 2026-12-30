@@ -111,10 +111,9 @@ func (a *App) bookSwitcher() {
 	})
 	button.Menu(func(m *ui.Menu) {
 		m.Item("回收站").OnClick(func() {
-			a.showTrash = true
+			a.setShowTrash(true)
 			a.invalidateSidebar()
 			a.switchPage("/library")
-			a.Invalidate()
 		})
 		m.Item("新建书项目").OnClick(func() {
 			a.NewProject("")
@@ -224,7 +223,7 @@ func (a *App) sidebarRail() {
 }
 
 func (a *App) updateNoticeLabel() string {
-	version := a.availableUpdateNotice()
+	version := a.updater.availableNotice()
 	if version == "" {
 		return ""
 	}
@@ -329,7 +328,7 @@ func sidebarActiveChapterID(s *Session, path string) string {
 	}
 	switch {
 	case isReadRoute(path):
-		if current := s.ReaderChapterAt(s.readerTopOffset()); current != nil {
+		if current := s.reader.ReaderChapterAt(s.reader.readerTopOffset()); current != nil {
 			return current.ID
 		}
 	case isManuscriptRoute(path):
@@ -365,7 +364,7 @@ func (a *App) sidebarBook() {
 		if len(chapters) == 0 {
 			return
 		}
-		querySig := s.chapterQuerySignal()
+		querySig := s.reader.chapterQuerySignal()
 		if len(chapters) > 6 || querySig.Peek() != "" {
 			kit.SearchField(querySig, "搜索章节").Style(style.Width(style.Fill))
 		}
@@ -414,8 +413,9 @@ func sidebarBookNoMatch() {
 }
 
 func (s *Session) sidebarFilteredChapters(chapters []models.Chapter, query string) []int {
-	if s.chapterFiltered != nil && s.chapterFilterQuery == query && s.chapterFilterCount == len(chapters) {
-		return s.chapterFiltered
+	r := s.reader
+	if r.chapterFiltered != nil && r.chapterFilterQuery == query && r.chapterFilterCount == len(chapters) {
+		return r.chapterFiltered
 	}
 	filtered := make([]int, 0, len(chapters))
 	for i, chapter := range chapters {
@@ -423,9 +423,9 @@ func (s *Session) sidebarFilteredChapters(chapters []models.Chapter, query strin
 			filtered = append(filtered, i)
 		}
 	}
-	s.chapterFilterQuery = query
-	s.chapterFilterCount = len(chapters)
-	s.chapterFiltered = filtered
+	r.chapterFilterQuery = query
+	r.chapterFilterCount = len(chapters)
+	r.chapterFiltered = filtered
 	return filtered
 }
 
@@ -535,18 +535,18 @@ func (a *App) sidebarChapterRow(c *ui.Context, s *Session, chapters []models.Cha
 			a.goToChapter(s, index)
 			return
 		case isWriteRoute(current):
-			s.JumpReaderChapter(chapter)
+			s.reader.JumpReaderChapter(chapter)
 			a.switchPage(routeRead(s.Project.ID))
 		default:
-			s.JumpReaderChapter(chapter)
+			s.reader.JumpReaderChapter(chapter)
+			a.invalidateSidebar()
 		}
-		a.Invalidate()
 	})
 }
 
 func (a *App) sidebarShelf() {
 	c := ui.Current()
-	projects := a.cachedSidebarProjects(a.showTrash)
+	projects := a.sidebarProjectsMemo().Peek()
 	if len(projects) == 0 && !a.showTrash {
 		ui.Spacer().Style(style.Grow(1))
 		return
@@ -570,12 +570,11 @@ func (a *App) sidebarShelf() {
 			ui.Spacer().Style(style.Grow(1))
 			if a.showTrash {
 				textAction("返回书架").OnClick(func() {
-					a.showTrash = false
+					a.setShowTrash(false)
 					a.invalidateSidebar()
 					if a.router.Path() != "/library" {
 						a.switchPage("/library")
 					}
-					a.Invalidate()
 				})
 			}
 		})

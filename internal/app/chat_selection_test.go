@@ -52,12 +52,12 @@ func TestMultiSelectDeletesOnlyTheMarkedTurns(t *testing.T) {
 	}
 
 	a.confirmDeleteSelected(s)
-	if !a.confirmOpen.Peek() {
+	if !a.confirm.open.Peek() {
 		t.Fatal("deletion ran without asking")
 	}
-	accept := a.confirmAccept
-	a.confirmOpen.Set(false)
-	a.confirmAccept = nil
+	accept := a.confirm.accept
+	a.confirm.open.Set(false)
+	a.confirm.accept = nil
 	accept()
 
 	if len(s.Payload.Messages) != 2 {
@@ -249,7 +249,7 @@ func TestChatSelectionTogglesReactivelyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("disabled delete button: %v", err)
 	}
 	tt.Frame()
-	if a.confirmOpen.Peek() {
+	if a.confirm.open.Peek() {
 		t.Fatal("the delete button opened a confirmation with nothing selected")
 	}
 	if err := tt.Click("全选"); err != nil {
@@ -260,7 +260,7 @@ func TestChatSelectionTogglesReactivelyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("delete selected: %v", err)
 	}
 	tt.Frame()
-	if !a.confirmOpen.Peek() || !tt.HasText("删除 3 条消息？") {
+	if !a.confirm.open.Peek() || !tt.HasText("删除 3 条消息？") {
 		t.Fatalf("delete confirmation = %q", tt.Texts())
 	}
 	assertReactiveClean(t, tt)

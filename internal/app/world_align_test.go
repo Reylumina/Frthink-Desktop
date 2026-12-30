@@ -20,8 +20,8 @@ func TestWorldHeaderSharesWriterLeftEdge(t *testing.T) {
 		t.Fatalf("no writer header title: %v", tt.Texts())
 	}
 	a.router.Replace("/world/" + a.session.Project.ID)
-	a.setWorldSection("概览")
-	a.worldOverviewExpanded = true
+	a.world.setWorldSection("概览")
+	a.world.worldOverviewExpanded = true
 	a.Invalidate()
 	settlePage(tt)
 

@@ -119,11 +119,21 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 		OnKey:           func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
 	})
 	lineHeight := look.size * look.lineHeight
-	if s.Payload.ContinuationAnchor != nil {
-		el.DrawOver(func(painter *ui.Painter, box ui.Rect) {
+	ui.Show(func() bool {
+		a.writerControlsRev.Get()
+		return s.Payload.ContinuationAnchor != nil
+	}, func() {
+		overlay := ui.Box().Style(
+			style.Position(style.Absolute),
+			style.Top(0),
+			style.Right(0),
+			style.Bottom(0),
+			style.Left(0),
+		)
+		overlay.DrawOver(func(painter *ui.Painter, box ui.Rect) {
 			s.drawContinuationAnchor(painter, box, lineHeight)
 		})
-	}
+	})
 	s.restoreManuscriptPosition()
 	ui.AfterFrame(s.observeManuscriptPosition)
 	el.Style(style.Width(style.Fill), style.Height(style.Fill))

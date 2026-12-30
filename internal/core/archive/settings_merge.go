@@ -168,6 +168,7 @@ var legacyArchiveAliases = map[string]string{
 
 var nonEmptySliceKeys = []string{
 	"skills", "agents", "skillProfiles", "chatShortcuts", "providers",
+	"globalPresetItems", "aiFlavorRuleItems",
 }
 
 // replaceArchivedSlice keeps the local list unless the archive carries entries.

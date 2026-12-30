@@ -25,7 +25,7 @@ func TestCloseWriterPopoversClearsOverflowMenuKey(t *testing.T) {
 			a.bodyMenuOpen.Set(true)
 			a.writerMaterialsOpen.Set(true)
 			a.writerMoreOpen.Set(true)
-			a.rewriteOpen.Set(true)
+			a.rewrite.open.Set(true)
 
 			a.closeWriterPopovers()
 
@@ -38,7 +38,7 @@ func TestCloseWriterPopoversClearsOverflowMenuKey(t *testing.T) {
 				"bodyMenuOpen":        a.bodyMenuOpen,
 				"writerMaterialsOpen": a.writerMaterialsOpen,
 				"writerMoreOpen":      a.writerMoreOpen,
-				"rewriteOpen":         a.rewriteOpen,
+				"rewriteOpen":         a.rewrite.open,
 			} {
 				if open.Peek() {
 					t.Errorf("%s stayed open", name)

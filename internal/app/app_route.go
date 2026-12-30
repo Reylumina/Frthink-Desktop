@@ -105,7 +105,7 @@ func (a *App) replacePage(path string) {
 // open or its cache is already released.
 func (a *App) settleReaderCache() {
 	s := a.session
-	if s == nil || !s.ReaderPrepared {
+	if s == nil || !s.reader.ReaderPrepared {
 		return
 	}
 	if isReadRoute(ui.Untrack(a.router.Path)) {
@@ -139,12 +139,12 @@ func (a *App) stopReaderCacheTimer() {
 // also covers a reader reopened in between.
 func (a *App) releaseReaderCache() {
 	s := a.session
-	if s == nil || !s.ReaderPrepared || a.readerLeftAt.IsZero() ||
+	if s == nil || !s.reader.ReaderPrepared || a.readerLeftAt.IsZero() ||
 		isReadRoute(ui.Untrack(a.router.Path)) ||
 		time.Since(a.readerLeftAt) < readerCacheDelay {
 		return
 	}
-	s.releaseReaderCache()
+	s.reader.releaseReaderCache()
 	a.readerLeftAt = time.Time{}
 	a.stopReaderCacheTimer()
 }
@@ -155,7 +155,7 @@ func (a *App) releaseReaderCache() {
 func (a *App) mainContent() {
 	c := ui.Current()
 	a.settleReaderCache()
-	a.settleRulesCache()
+	a.rules.settleCache()
 	// On wide windows with the rail open, the active page rests as a seamless
 	// borderless rounded folio sheet on the deeper studio desk (pure tonal
 	// separation between p.Shell and p.Paper, zero seam or shadow clipping).
@@ -246,13 +246,13 @@ func (a *App) routePage(r *ui.Route) {
 	case r.Match(routeBranchesPattern):
 		a.branchesPage(r.Param("id"))
 	case r.Match(routeWorldPattern):
-		a.worldPage(r.Param("id"))
+		a.world.worldPage(r.Param("id"))
 	case r.Match(routePromptsPattern):
-		a.promptReviewPage(r.Param("id"))
+		a.promptReview.page(r.Param("id"))
 	case r.Match(routeTranslatePattern):
 		a.translationPage(r.Param("id"))
 	case r.Match("/universe"):
-		a.universePage()
+		a.universe.page()
 	case r.Match("/skills"),
 		r.Match("/materials"),
 		r.Match("/materials/skills"),

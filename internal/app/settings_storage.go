@@ -6,25 +6,36 @@ import (
 	"frthink/internal/core/models"
 )
 
-// storageArchiveState holds the backup archive selection and storage usage
+// archiveController holds the backup archive selection and storage usage
 // measurement state.
-type storageArchiveState struct {
+type archiveController struct {
+	app *App
 	// archiveProjectSig lets the archive actions follow the selected book
 	// without rebuilding the settings page.
 	archiveProjectSig ui.Signal[string]
-	storageBytes      int64
-	storageMeasured   bool
-	storageBusy       bool
-	storageRun        int
-	fullImportBusy    bool
+	// rev wakes backup progress, status, and storage cards in place.
+	rev             ui.Signal[uint64]
+	storageBytes    int64
+	storageMeasured bool
+	storageBusy     bool
+	storageRun      int
+	fullImportBusy  bool
 }
 
-func (s *storageArchiveState) archiveProjectSignal() *ui.Signal[string] {
-	return &s.archiveProjectSig
+func newArchiveController(a *App) *archiveController {
+	return &archiveController{app: a}
 }
 
-func (s *storageArchiveState) archiveProject(projects []models.Project) (models.Project, bool) {
-	selected := s.archiveProjectSig.Peek()
+func (c *archiveController) bumpRev() {
+	writeSignal(c.app, &c.rev, c.rev.Peek()+1)
+}
+
+func (c *archiveController) archiveProjectSignal() *ui.Signal[string] {
+	return &c.archiveProjectSig
+}
+
+func (c *archiveController) archiveProject(projects []models.Project) (models.Project, bool) {
+	selected := c.archiveProjectSig.Peek()
 	for _, project := range projects {
 		if project.ID == selected {
 			return project, true

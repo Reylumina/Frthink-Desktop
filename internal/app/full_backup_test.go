@@ -24,14 +24,14 @@ func TestFullBackupCarriesEveryBookAndSharedSource(t *testing.T) {
 	a.session.SaveNow(a)
 
 	a.settings.GlobalPreset = "全量预设"
-	a.sharedSources = []models.LocalSourceDocument{{
+	a.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "shared-1", Name: "设定集", Content: "海雾常年不散。",
 		EnabledForPrompt: true, SendWholeSource: true,
 		PromptStartCodePoint: -1, PromptEndCodePoint: -1,
 		ImportedAt: models.Now().UnixMilli(),
 	}}
 
-	source, err := a.snapshotFullBackup()
+	source, err := a.archive.snapshotFullBackup()
 	if err != nil {
 		t.Fatal(err)
 	}

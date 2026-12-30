@@ -48,7 +48,7 @@ func (a *App) commit(previous, next models.AppSettings, reconcile bool) error {
 	}
 	if err := a.saveNow(); err != nil {
 		a.replace(previous)
-		a.refreshCoreRuntime()
+		a.pcCoreCtrl.refreshRuntime()
 		return err
 	}
 	return nil

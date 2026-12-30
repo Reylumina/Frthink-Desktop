@@ -211,7 +211,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	}
 	s.scheduleSave(a)
 	a.refreshTokenUsage()
-	a.maybeAutoSummarize(s)
+	a.rules.maybeAutoSummarize(s)
 	a.recordDiagnostic(models.DiagnosticEvent{
 		TaskRef:         messageID,
 		Operation:       "chat_stream",

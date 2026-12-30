@@ -25,7 +25,7 @@ func (s *Session) DeleteMessage(a *App, messageID string) {
 	delete(a.chatThinkingOpen, messageID)
 	a.withdrawn = nil
 	s.scheduleSave(a)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 }
 
 // SelectVariant moves one message between its regenerated variants.
@@ -40,7 +40,7 @@ func (s *Session) SelectVariant(a *App, messageID string, delta int) {
 	}
 	message.SelectedVariant = (message.SelectedVariant + delta + len(message.Variants)) % len(message.Variants)
 	s.scheduleSave(a)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 }
 
 // WithdrawFrom removes a message and every message after it and returns what it
@@ -128,7 +128,7 @@ func (s *Session) DeleteSelectedVariant(a *App, messageID string) {
 	s.Payload.Messages[index] = message
 	a.withdrawn = nil
 	s.scheduleSave(a)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 }
 
 // ClearConversation drops every turn. The manuscript and the narrative state are
@@ -145,7 +145,7 @@ func (s *Session) ClearConversation(a *App) {
 		s.Payload.Messages = []models.ChatMessage{}
 		s.scheduleSave(a)
 	}
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 }
 
 // appendUnique appends each item not already present in base.

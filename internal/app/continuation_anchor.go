@@ -23,27 +23,29 @@ func (s *Session) continuationAnchorMarker() (runeOffset int, visible bool) {
 	}
 	start := s.manuscriptOffset()
 	version := s.Body.Version()
-	if s.anchorMarkComputed && s.anchorMarkVersion == version &&
-		s.anchorMarkAnchor == *anchor && s.anchorMarkStart == start {
-		return s.anchorMarkRune, s.anchorMarkVisible
+	r := s.reader
+	if r.anchorMarkComputed && r.anchorMarkVersion == version &&
+		r.anchorMarkAnchor == *anchor && r.anchorMarkStart == start {
+		return r.anchorMarkRune, r.anchorMarkVisible
 	}
 	s.recomputeContinuationAnchor(*anchor, start, version)
-	return s.anchorMarkRune, s.anchorMarkVisible
+	return r.anchorMarkRune, r.anchorMarkVisible
 }
 
 func (s *Session) recomputeContinuationAnchor(anchor, start int, version uint64) {
+	r := s.reader
 	text := s.Body.String()
 	relative := anchor - start
-	s.anchorMarkRune = 0
-	s.anchorMarkVisible = false
+	r.anchorMarkRune = 0
+	r.anchorMarkVisible = false
 	if relative >= 0 && relative <= models.UTF16Length(text) {
-		s.anchorMarkRune = runeOffsetForUTF16(text, relative)
-		s.anchorMarkVisible = true
+		r.anchorMarkRune = runeOffsetForUTF16(text, relative)
+		r.anchorMarkVisible = true
 	}
-	s.anchorMarkVersion = version
-	s.anchorMarkAnchor = anchor
-	s.anchorMarkStart = start
-	s.anchorMarkComputed = true
+	r.anchorMarkVersion = version
+	r.anchorMarkAnchor = anchor
+	r.anchorMarkStart = start
+	r.anchorMarkComputed = true
 }
 
 // drawContinuationAnchor paints the spark in the right page inset beside the

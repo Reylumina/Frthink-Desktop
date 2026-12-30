@@ -6,6 +6,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/pccore"
+	"frthink/internal/core/workflow"
 )
 
 func TestBuildVerifiedPatch(t *testing.T) {
@@ -86,10 +87,10 @@ func TestLocalQuoteRatioEvidencesAndLoopback(t *testing.T) {
 	if len(refs) == 0 || refs[0].Quote == "" {
 		t.Fatalf("expected non-empty chapter evidences, got %+v", refs)
 	}
-	if !isLoopbackBaseURL("http://127.0.0.1:11434/v1") || !isLoopbackBaseURL("http://localhost:1234/v1") {
+	if !workflow.IsLoopbackBaseURL("http://127.0.0.1:11434/v1") || !workflow.IsLoopbackBaseURL("http://localhost:1234/v1") {
 		t.Fatalf("expected loopback URLs to be recognized")
 	}
-	if isLoopbackBaseURL("https://api.deepseek.com") {
+	if workflow.IsLoopbackBaseURL("https://api.deepseek.com") {
 		t.Fatalf("did not expect remote URL to be loopback")
 	}
 }

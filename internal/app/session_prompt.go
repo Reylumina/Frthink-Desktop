@@ -90,7 +90,7 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.world = s.Payload.World
 		in.enabledUniverseIDs = s.Payload.EnabledUniverseEntryIDs
 		in.localSources = s.Payload.LocalSourceDocuments
-		in.sharedSources = a.sharedDocumentsFor(s)
+		in.sharedSources = a.sharedSources.documentsFor(s)
 		in.settings = a.settings
 		in.settings.SkillProfiles = a.skillProfiles.Peek()
 		in.settings.ChatShortcuts = a.chatShortcuts.Peek()
@@ -287,7 +287,7 @@ func (a *App) sharedPromptSnapshots(s *Session) []models.LocalSourceDocument {
 	}
 	docs := make([]models.LocalSourceDocument, 0, len(s.Payload.SharedSourceIDs))
 	for _, id := range s.Payload.SharedSourceIDs {
-		doc := a.sharedSourceByID(id)
+		doc := a.sharedSources.byID(id)
 		if doc == nil {
 			continue
 		}

@@ -95,11 +95,11 @@ func (a *App) requestAgentApproval(kind agentApprovalKind, summary string, onApp
 		onApprove()
 		return
 	}
-	if a.confirmOpen.Peek() {
+	if a.confirm.open.Peek() {
 		a.Toast("当前有待处理的确认弹窗，请先处理")
 		return
 	}
-	a.askConfirm("Agent 操作审批", summary, false, onApprove)
+	a.confirm.ask("Agent 操作审批", summary, false, onApprove)
 }
 
 const maxAgentTaskEvents = 24
@@ -135,71 +135,74 @@ func (s *Session) recordAgentTaskEvent(status, summary string) {
 // agentTaskStrip renders the live agent task status row above the composer
 // when Writing Agent mode is active.
 func (a *App) agentTaskStrip(s *Session) {
-	c := ui.Current()
-	if !a.agentMode || !s.AgentTask.Visible {
-		return
-	}
-	ui.Column().Key("agent-task").Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-		ui.Row().Key("agent-task-strip").Style(
-			style.Width(style.Fill),
-			style.Padding(Space2, Space3),
-			style.Gap(Space2),
-			style.Radius(RadiusControl),
-			style.Align(style.Center),
-			motionCollapse,
-			deskStyle(c, func(p palette) style.Attr {
-				return style.Of(
-					style.Background(p.Sheet),
-					style.BorderWidth(1),
-					style.BorderColor(p.Rule),
+	ui.Dynamic(func() {
+		a.agentTaskRev.Get()
+		c := ui.Current()
+		if !a.agentMode || !s.AgentTask.Visible {
+			return
+		}
+		ui.Column().Key("agent-task").Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+			ui.Row().Key("agent-task-strip").Style(
+				style.Width(style.Fill),
+				style.Padding(Space2, Space3),
+				style.Gap(Space2),
+				style.Radius(RadiusControl),
+				style.Align(style.Center),
+				motionCollapse,
+				deskStyle(c, func(p palette) style.Attr {
+					return style.Of(
+						style.Background(p.Sheet),
+						style.BorderWidth(1),
+						style.BorderColor(p.Rule),
+					)
+				}),
+			).Children(func() {
+				ui.Icon(iconSpark).Style(
+					style.Width(14),
+					style.Height(14),
+					style.TextColor(deskColor(c, func(p palette) style.Color {
+						return agentPhaseColor(p, s.AgentTask.Status)
+					})),
 				)
-			}),
-		).Children(func() {
-			ui.Icon(iconSpark).Style(
-				style.Width(14),
-				style.Height(14),
-				style.TextColor(deskColor(c, func(p palette) style.Color {
-					return agentPhaseColor(p, s.AgentTask.Status)
-				})),
-			)
-			if s.AgentTask.Phase != "" {
-				statusPillIn(s.AgentTask.Phase, deskColor(c, func(p palette) style.Color {
-					return agentPhaseColor(p, s.AgentTask.Status)
-				}))
-			}
-			if s.AgentTask.Summary != "" {
-				ui.Text(s.AgentTask.Summary).Style(
-					style.FontSize(TypeCaptionSize),
-					style.MaxLines(1),
-					style.Grow(1),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-				)
-			} else {
-				ui.Spacer().Style(style.Grow(1))
-			}
-			if len(s.AgentTask.Events) > 0 {
-				glyph := iconChevronRight
-				label := "展开任务步骤"
-				if s.AgentTask.Expanded {
-					glyph = iconChevron
-					label = "收起任务步骤"
+				if s.AgentTask.Phase != "" {
+					statusPillIn(s.AgentTask.Phase, deskColor(c, func(p palette) style.Color {
+						return agentPhaseColor(p, s.AgentTask.Status)
+					}))
 				}
-				iconButton(glyph, label).OnClick(func() {
-					s.AgentTask.Expanded = !s.AgentTask.Expanded
-					a.Invalidate()
-				})
-			}
-			if !s.Streaming {
-				iconButton(iconX, "收起任务状态").OnClick(func() {
-					s.AgentTask.Visible = false
-					s.AgentTask.Expanded = false
-					a.Invalidate()
-				})
+				if s.AgentTask.Summary != "" {
+					ui.Text(s.AgentTask.Summary).Style(
+						style.FontSize(TypeCaptionSize),
+						style.MaxLines(1),
+						style.Grow(1),
+						style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					)
+				} else {
+					ui.Spacer().Style(style.Grow(1))
+				}
+				if len(s.AgentTask.Events) > 0 {
+					glyph := iconChevronRight
+					label := "展开任务步骤"
+					if s.AgentTask.Expanded {
+						glyph = iconChevron
+						label = "收起任务步骤"
+					}
+					iconButton(glyph, label).OnClick(func() {
+						s.AgentTask.Expanded = !s.AgentTask.Expanded
+						writeSignal(a, &a.agentTaskRev, a.agentTaskRev.Peek()+1)
+					})
+				}
+				if !s.Streaming {
+					iconButton(iconX, "收起任务状态").OnClick(func() {
+						s.AgentTask.Visible = false
+						s.AgentTask.Expanded = false
+						writeSignal(a, &a.agentTaskRev, a.agentTaskRev.Peek()+1)
+					})
+				}
+			})
+			if s.AgentTask.Expanded {
+				agentTaskTimeline(s)
 			}
 		})
-		if s.AgentTask.Expanded {
-			agentTaskTimeline(s)
-		}
 	})
 }
 

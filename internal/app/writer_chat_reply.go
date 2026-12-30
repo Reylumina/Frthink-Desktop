@@ -368,7 +368,7 @@ func (a *App) replyMenuButton(s *Session, message *models.ChatMessage) {
 			})
 			if message.Role == models.RoleAssistant {
 				m.Item("提取人物卡", func() {
-					a.ingestCharacterCard(s, *message)
+					a.world.ingestCharacterCard(s, *message)
 				})
 			}
 		}
@@ -380,7 +380,7 @@ func (a *App) replyMenuButton(s *Session, message *models.ChatMessage) {
 			m.Item("清理历史版本", func() {
 				s.KeepOnlySelectedVariant(message.ID)
 				s.scheduleSave(a)
-				a.Invalidate()
+				bumpRevSignal(a, &a.writerChatRev)
 				a.Toast("已清理历史版本")
 			})
 		}

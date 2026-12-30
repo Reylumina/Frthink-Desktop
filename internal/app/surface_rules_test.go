@@ -18,7 +18,7 @@ func TestPageHeaderActionsShareOneHeight(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	a.router.Replace("/world/" + a.session.Project.ID)
-	a.worldOverviewExpanded = true
+	a.world.worldOverviewExpanded = true
 	a.Invalidate()
 	tt.Frame()
 	settlePage(tt)
@@ -47,7 +47,7 @@ func TestWorldAreaCardsNameTheirFieldOnce(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	a.router.Replace("/world/" + a.session.Project.ID)
-	a.worldOverviewExpanded = true
+	a.world.worldOverviewExpanded = true
 	a.Invalidate()
 	tt.Frame()
 	settlePage(tt)
@@ -129,7 +129,8 @@ func TestLibraryRowsExposeTheirTrailingSwitch(t *testing.T) {
 		{ID: "switch-b", Title: "第二条", Kind: models.UniversePreset, Enabled: true},
 	}
 	a.session.Payload.EnabledUniverseEntryIDs = []string{"switch-a", "switch-b"}
-	a.setUniverseSelected("switch-b")
+	a.universe.setSelected("switch-b")
+	a.universe.invalidate()
 	a.router.Replace("/universe")
 	tt.Frame()
 	settlePage(tt)
@@ -147,7 +148,7 @@ func TestLibraryRowsExposeTheirTrailingSwitch(t *testing.T) {
 			t.Fatalf("the switch did not turn the entry off: %v", a.session.Payload.EnabledUniverseEntryIDs)
 		}
 	}
-	if selected := a.universeSelectedSignal().Peek(); selected != "switch-b" {
+	if selected := a.universe.selectedSignal().Peek(); selected != "switch-b" {
 		t.Fatalf("turning a switch selected its row: %q", selected)
 	}
 }
@@ -201,10 +202,10 @@ func TestWorldIndexRowsAreFocusableButtons(t *testing.T) {
 	first := models.NewCharacterCard("某人")
 	second := models.NewCharacterCard("配角甲")
 	a.session.Payload.World.Characters = []models.CharacterCard{first, second}
-	a.setWorldSection("人物卡")
-	a.setWorldCharacter(1)
+	a.world.setWorldSection("人物卡")
+	a.world.setWorldCharacter(1)
 	a.router.Replace("/world/" + a.session.Project.ID)
-	a.worldOverviewExpanded = true
+	a.world.worldOverviewExpanded = true
 	tt.Frame()
 	settlePage(tt)
 
@@ -216,7 +217,7 @@ func TestWorldIndexRowsAreFocusableButtons(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if selected := a.worldCharacterSignal().Peek(); selected != 0 {
+	if selected := a.world.worldCharacterSignal().Peek(); selected != 0 {
 		t.Fatalf("the row click left the detail on %d", selected)
 	}
 }
@@ -235,7 +236,7 @@ func TestCorpusEntryColumnsMatchTheAddRow(t *testing.T) {
 			Text: "海上没有路，只有雾散开后留下的一道白。",
 		}},
 	}}
-	a.corpusLibrary = 0
+	a.corpus.library = 0
 	a.router.Replace("/materials/corpus")
 	tt.Frame()
 	settlePage(tt)

@@ -58,6 +58,24 @@ type writerUIState struct {
 	// agentsRev wakes the agent profile selector and skill editor after
 	// profile changes without rebuilding the settings page.
 	agentsRev ui.Signal[uint64]
+	// agentTaskRev wakes only the live agent task strip above the composer.
+	agentTaskRev ui.Signal[uint64]
+	// writerChatRev wakes the writer transcript, selection bar and send/stop
+	// button when turns, selection or generation state changes.
+	writerChatRev ui.Signal[uint64]
+	// writerRailRev wakes only the anchor rail during jump/glide updates.
+	writerRailRev ui.Signal[uint64]
+	// writerControlsRev wakes writer popovers and model controls in place.
+	writerControlsRev ui.Signal[uint64]
+}
+
+// bumpRevSignal increments a fine-grained revision signal without rebuilding
+// the routed page. Safe to call from both UI handlers and worker goroutines.
+func bumpRevSignal(a *App, sig *ui.Signal[uint64]) {
+	if a == nil || sig == nil || a.closed.Load() {
+		return
+	}
+	writeSignal(a, sig, sig.Peek()+1)
 }
 
 func (s *writerUIState) reset(a *App) {
@@ -198,6 +216,8 @@ func (a *App) writerHeader(s *Session, narrow bool) {
 
 // writerMetaLine formats the quiet single-line running metadata beside the book title.
 func (a *App) writerMetaLine(s *Session, narrow bool) string {
+	a.writerChatRev.Get()
+	s.saveStatusRev.Get()
 	meta := make([]string, 0, 4)
 	if chapter, ok := chapterAtCursor(s); ok {
 		meta = append(meta, chapter.Title)
@@ -219,9 +239,9 @@ func (a *App) closeWriterPopovers() {
 	writeSignal(a, a.bodyMenuOpen, false)
 	writeSignal(a, a.writerMaterialsOpen, false)
 	writeSignal(a, a.writerMoreOpen, false)
-	if a.rewriteOpen != nil && a.rewriteOpen.Peek() {
-		a.stopRewrite()
-		writeSignal(a, a.rewriteOpen, false)
+	if a.rewrite.open != nil && a.rewrite.open.Peek() {
+		a.rewrite.stop()
+		a.rewrite.setOpen(false)
 	}
 }
 
@@ -277,23 +297,23 @@ func (a *App) writerHeaderActions(s *Session) {
 		return anchor != caret
 	}
 	ui.Watch(hasSelection, func(selected, _ bool) {
-		if !selected && a.rewriteOpen != nil && a.rewriteOpen.Peek() {
-			a.stopRewrite()
-			writeSignal(a, a.rewriteOpen, false)
+		if !selected && a.rewrite.open != nil && a.rewrite.open.Peek() {
+			a.rewrite.stop()
+			a.rewrite.setOpen(false)
 		}
 	})
 	ui.Show(hasSelection, func() {
 		rewriteAnchor := kit.PopoverIconButton(
-			iconPen, "改写", a.rewriteOpen,
-			func(panel ui.Element) { a.rewritePanel(s, panel) },
+			iconPen, "改写", a.rewrite.open,
+			func(panel ui.Element) { a.rewrite.panel(s, panel) },
 			kit.PopoverIconButtonConfig{OnClick: func() {
-				if a.rewriteOpen.Peek() {
-					a.stopRewrite()
-					writeSignal(a, a.rewriteOpen, false)
+				if a.rewrite.open.Peek() {
+					a.rewrite.stop()
+					a.rewrite.setOpen(false)
 					return
 				}
 				a.closeWriterPopovers()
-				a.beginRewrite(s)
+				a.rewrite.begin(s)
 			}},
 		)
 		rewriteAnchor.Tooltip("改写选中的正文片段")

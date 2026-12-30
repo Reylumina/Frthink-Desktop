@@ -7,58 +7,72 @@ import (
 	"frthink/internal/kit"
 )
 
-// confirmState holds the in-window confirmation dialog's message and action.
+// confirmSpec holds the in-window confirmation dialog's message and severity.
 type confirmSpec struct {
 	title       string
 	message     string
 	destructive bool
 }
 
-type confirmState struct {
-	confirmOpen    *ui.Signal[bool]
-	confirmSpecSig ui.Signal[confirmSpec]
-	confirmAccept  func()
+// confirmController holds the in-window confirmation dialog's message and action.
+type confirmController struct {
+	app     *App
+	open    *ui.Signal[bool]
+	specSig ui.Signal[confirmSpec]
+	accept  func()
 }
 
-func (a *App) confirmSpecSignal() *ui.Signal[confirmSpec] { return &a.confirmSpecSig }
+func newConfirmController(a *App) *confirmController {
+	return &confirmController{
+		app:  a,
+		open: ui.NewSignal(false),
+	}
+}
 
-// askConfirm opens an in-window confirmation instead of the platform message
-// box, so destructive actions keep the app's type and spacing.
-func (a *App) askConfirm(title, message string, destructive bool, accept func()) {
-	a.confirmAccept = accept
-	a.confirmSpecSignal().Set(confirmSpec{
+func (c *confirmController) specSignal() *ui.Signal[confirmSpec] { return &c.specSig }
+
+func (c *confirmController) clear() {
+	writeSignal(c.app, c.open, false)
+	c.accept = nil
+}
+
+// ask opens an in-window confirmation instead of the platform message box, so
+// destructive actions keep the app's type and spacing.
+func (c *confirmController) ask(title, message string, destructive bool, accept func()) {
+	c.accept = accept
+	c.specSignal().Set(confirmSpec{
 		title:       title,
 		message:     message,
 		destructive: destructive,
 	})
-	if a.confirmOpen.Peek() {
+	if c.open.Peek() {
 		return
 	}
-	writeSignal(a, a.confirmOpen, true)
+	writeSignal(c.app, c.open, true)
 }
 
-func (a *App) confirmView() {
-	c := ui.Current()
-	spec := a.confirmSpecSignal()
+func (c *confirmController) view() {
+	ctx := ui.Current()
+	spec := c.specSignal()
 	ui.Text(func() string { return spec.Get().title }).Style(style.FontSize(TypeHeadingSize), style.FontWeight(600))
 	ui.Text(func() string { return spec.Get().message }).Style(
 		style.FontSize(TypeSmallSize),
 		style.LineHeight(TypeSmallLine),
-		style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+		style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		style.MaxLines(4),
 	)
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Justify(style.End)).Children(func() {
 		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
-			writeSignal(a, a.confirmOpen, false)
+			writeSignal(c.app, c.open, false)
 		})
 		accept := func() {
-			run := a.confirmAccept
-			writeSignal(a, a.confirmOpen, false)
-			a.confirmAccept = nil
+			run := c.accept
+			writeSignal(c.app, c.open, false)
+			c.accept = nil
 			if run != nil {
 				run()
 			}
-			a.Invalidate()
+			c.app.Invalidate()
 		}
 		ui.Show(func() bool { return spec.Get().destructive }, func() {
 			kit.DangerButton("删除").OnClick(accept)
@@ -68,6 +82,6 @@ func (a *App) confirmView() {
 	})
 }
 
-func (a *App) confirmDelete(message string, accept func()) {
-	a.askConfirm("确认删除", message, true, accept)
+func (c *confirmController) confirmDelete(message string, accept func()) {
+	c.ask("确认删除", message, true, accept)
 }

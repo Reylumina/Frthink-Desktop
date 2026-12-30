@@ -86,14 +86,14 @@ func TestFullBackupImportsEndToEnd(t *testing.T) {
 	}
 
 	a := newTestApp(t)
-	imported, err := a.applyArchive(full.Projects)
+	imported, err := a.archive.applyArchive(full.Projects)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if imported != 1 {
 		t.Fatalf("imported %d books", imported)
 	}
-	if err := a.mergeBackupSettings(full.Settings); err != nil {
+	if err := a.archive.mergeBackupSettings(full.Settings); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.mergeBackupCorpus(full.CorpusLibrary); err != nil {
@@ -151,7 +151,7 @@ func TestRootCorpusAndFlatProviderImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.mergeBackupSettings(rawSettings); err != nil {
+	if err := a.archive.mergeBackupSettings(rawSettings); err != nil {
 		t.Fatal(err)
 	}
 	provider := a.settings.ActiveProvider()

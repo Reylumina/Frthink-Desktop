@@ -237,7 +237,7 @@ func (a *App) enterReaderAtCurrentChapter(s *Session, id string) {
 		target = chapter.Location
 	}
 	s.Payload.ReaderOffset = target
-	s.JumpReaderToOffset(target)
+	s.reader.JumpReaderToOffset(target)
 	s.Payload.ReaderOffset = target
 	state := findStateFor(s)
 	state.pendingReaderOffset = target

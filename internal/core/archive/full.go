@@ -15,13 +15,14 @@ import (
 // ExportProject is one book in a full backup. Settings stays raw so the
 // archive package does not need to know the desktop settings shape.
 type ExportProject struct {
-	Project      models.Project
-	Payload      models.ProjectPayload
-	Universe     []models.UniverseEntry
-	Source       string
-	Translations []models.TranslationSegment
-	Narrative    json.RawMessage
-	StoryGraph   json.RawMessage
+	Project         models.Project
+	Payload         models.ProjectPayload
+	Universe        []models.UniverseEntry
+	Source          string
+	Translations    []models.TranslationSegment
+	Narrative       json.RawMessage
+	StoryGraph      json.RawMessage
+	RoleplayArchive json.RawMessage
 }
 
 // FullBackup is a decoded full backup. Settings is the raw settings object,
@@ -350,6 +351,7 @@ func buildProjectBackup(item ExportProject, now int64) ProjectBackup {
 		Translations:     make([]archivedTranslation, 0, len(item.Translations)),
 		Narrative:        item.Narrative,
 		StoryGraph:       item.StoryGraph,
+		RoleplayArchive:  item.RoleplayArchive,
 		UniverseEntries:  archiveUniverse(item.Universe, payload.EnabledUniverseEntryIDs),
 		CoverImageBase64: "",
 		BranchRootID:     project.BranchRootID,

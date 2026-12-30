@@ -37,8 +37,8 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 			materialRow("世界书", fmt.Sprintf("%d 条", len(session.Payload.World.WorldbookEntries)))
 			materialRow("本地资料", fmt.Sprintf("%d 份", len(session.Payload.LocalSourceDocuments)))
 			sourceValue := "未导入"
-			if session.Source.NonEmpty() {
-				sourceValue = fmt.Sprintf("%s 字", textutil.FormatCount(session.Source.Len()))
+			if session.translator.Source.NonEmpty() {
+				sourceValue = fmt.Sprintf("%s 字", textutil.FormatCount(session.translator.Source.Len()))
 			}
 			materialRow("原文", sourceValue)
 
@@ -55,8 +55,11 @@ func (a *App) writerMaterialsPanel(session *Session, panel ui.Element) {
 			divider()
 
 			materialSection("续写控制")
-			materialRow("正文发送范围", bodyRangeLabel(session))
-			materialRow("续写锚点", continuationAnchorLabel(session))
+			ui.Dynamic(func() {
+				a.writerControlsRev.Get()
+				materialRow("正文发送范围", bodyRangeLabel(session))
+				materialRow("续写锚点", continuationAnchorLabel(session))
+			})
 			snapLabel := "暂无记录"
 			if n := len(session.Payload.RequestSnapshots); n > 0 {
 				snapLabel = fmt.Sprintf("%d 条记录", n)

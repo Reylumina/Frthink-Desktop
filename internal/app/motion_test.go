@@ -142,19 +142,19 @@ func TestReaderCacheFollowsTheReaderRoute(t *testing.T) {
 		t.Fatal("the new project did not install a session")
 	}
 
-	s.ReaderPrepared = true
+	s.reader.ReaderPrepared = true
 	a.router.Replace("/library")
 	a.readerLeftAt = time.Now().Add(-readerCacheDelay - time.Millisecond)
 	a.releaseReaderCache()
-	if s.ReaderPrepared {
+	if s.reader.ReaderPrepared {
 		t.Fatal("the cache survived the full delay")
 	}
 
-	s.ReaderPrepared = true
+	s.reader.ReaderPrepared = true
 	a.router.Replace("/read/" + s.Project.ID)
 	a.readerLeftAt = time.Now().Add(-readerCacheDelay - time.Millisecond)
 	a.releaseReaderCache()
-	if !s.ReaderPrepared {
+	if !s.reader.ReaderPrepared {
 		t.Fatal("reopening the reader released its cache")
 	}
 }

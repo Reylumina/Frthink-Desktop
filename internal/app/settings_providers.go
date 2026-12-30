@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -33,15 +32,6 @@ type providerUIState struct {
 	chatModelMatchSet bool
 	reasoningCaps     map[string]map[string]models.ReasoningCapability
 	reasoningBusy     map[string]bool
-}
-
-func isLoopbackBaseURL(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
 // providerStrip is the horizontal list of configured providers with an add menu.

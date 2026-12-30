@@ -358,7 +358,7 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	settlePage(tt)
-	if selected := a.archiveProjectSignal().Peek(); selected != otherID || selected == sessionID {
+	if selected := a.archive.archiveProjectSignal().Peek(); selected != otherID || selected == sessionID {
 		t.Fatalf("archiveProjectID = %q, want %q (first=%q)", selected, otherID, sessionID)
 	}
 }

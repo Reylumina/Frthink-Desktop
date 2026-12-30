@@ -1,0 +1,9 @@
+{
+  "app_files": 123,
+  "app_methods": 388,
+  "session_methods": 95,
+  "app_invalidates": 14,
+  "app_llm_calls": 42,
+  "app_store_calls": 69,
+  "max_file_lines": 650
+}

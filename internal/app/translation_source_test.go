@@ -15,7 +15,8 @@ func TestImportTranslationSourceClearsLoadFailure(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 	s := a.session
-	s.SourceLoadFailed = true
+	tr := s.translator
+	tr.SourceLoadFailed = true
 
 	source := filepath.Join(t.TempDir(), "source.txt")
 	if err := os.WriteFile(source, []byte("第一段。\n\n第二段。"), 0o644); err != nil {
@@ -24,19 +25,19 @@ func TestImportTranslationSourceClearsLoadFailure(t *testing.T) {
 	a.applyTranslationSource(s, source)
 
 	deadline := time.Now().Add(2 * time.Second)
-	for len(s.TranslationPlan) == 0 && time.Now().Before(deadline) {
+	for len(tr.TranslationPlan) == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	for s.Source.Modified() && time.Now().Before(deadline) {
+	for tr.Source.Modified() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if s.SourceLoadFailed {
+	if tr.SourceLoadFailed {
 		t.Fatal("SourceLoadFailed was not cleared after a successful import")
 	}
-	if len(s.TranslationPlan) == 0 {
+	if len(tr.TranslationPlan) == 0 {
 		t.Fatal("translation plan was not rebuilt")
 	}
-	if s.Source.Modified() {
+	if tr.Source.Modified() {
 		t.Fatal("imported source was not saved")
 	}
 	saved, err := a.store.LoadSource(s.Project.ID)

@@ -35,19 +35,26 @@ func (a *App) chatTranscript(s *Session) {
 				style.Height(style.Fill),
 				style.MinHeight(0),
 			).Children(func() {
-				if len(s.Payload.Messages) == 0 {
-					a.chatEmptyState(s)
-				} else {
-					a.chatMessageList(s)
-				}
-				if s.StreamError != "" {
-					a.chatStreamErrorBanner(s)
-				}
-				a.withdrawUndoRow(s)
+				ui.Dynamic(func() {
+					a.writerChatRev.Get()
+					if len(s.Payload.Messages) == 0 {
+						a.chatEmptyState(s)
+					} else {
+						a.chatMessageList(s)
+					}
+					if s.StreamError != "" {
+						a.chatStreamErrorBanner(s)
+					}
+					a.withdrawUndoRow(s)
+				})
 				a.agentTaskStrip(s)
 			})
 		})
-		a.chatRail(s)
+		ui.Dynamic(func() {
+			a.writerChatRev.Get()
+			a.writerRailRev.Get()
+			a.chatRail(s)
+		})
 	})
 }
 
@@ -166,7 +173,7 @@ func (a *App) chatStreamErrorBanner(s *Session) {
 		)
 		textAction("关闭").OnClick(func() {
 			s.StreamError = ""
-			a.Invalidate()
+			bumpRevSignal(a, &a.writerChatRev)
 		})
 	})
 }
@@ -176,17 +183,22 @@ func (a *App) chatStreamErrorBanner(s *Session) {
 // shape ChatGPT, Codex and the other harnesses converged on: deterministic
 // choices stay in the composer, rare ones move into its menus.
 func (a *App) chatComposer(s *Session, narrow bool) {
-	if a.chatSelection {
-		a.chatSelectionBar(s)
-		return
-	}
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.NoShrink(true),
-		style.Justify(style.Center),
-		style.Padding(Space2, 0, Space5, 0),
-	).Children(func() {
-		a.composerWell(s, narrow)
+	ui.DynamicOn(func() bool {
+		a.writerChatRev.Get()
+		return a.chatSelection
+	}, func(selecting bool) {
+		if selecting {
+			a.chatSelectionBar(s)
+			return
+		}
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.NoShrink(true),
+			style.Justify(style.Center),
+			style.Padding(Space2, 0, Space5, 0),
+		).Children(func() {
+			a.composerWell(s, narrow)
+		})
 	})
 }
 
@@ -205,6 +217,7 @@ func (a *App) composerWell(s *Session, narrow bool) {
 		motionSurface,
 		deskCardStyle(c),
 		deskStyle(c, func(p palette) style.Attr {
+			a.writerChatRev.Get()
 			return style.When(s.Streaming, style.BorderColor(p.Focus))
 		}),
 	)
@@ -215,7 +228,7 @@ func (a *App) composerWell(s *Session, narrow bool) {
 			style.Gap(Space2),
 		).Children(func() {
 			a.composerShortcutStrip(s)
-			a.characterIngestRow()
+			a.world.characterIngestRow()
 			a.composerInput(s, narrow)
 			divider()
 			a.composerActions(s, narrow)
@@ -260,16 +273,19 @@ func (a *App) composerActions(s *Session, narrow bool) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		a.composerModelPill()
 		ui.Spacer().Style(style.Grow(1))
-		a.composerStatus(s, narrow)
-		if s.Streaming {
-			quietButton("停止").Tooltip("停止当前生成").OnClick(func() {
-				s.Stop(a)
-				a.Invalidate()
+		ui.Dynamic(func() {
+			a.writerChatRev.Get()
+			a.composerStatus(s, narrow)
+			if s.Streaming {
+				quietButton("停止").Tooltip("停止当前生成").OnClick(func() {
+					s.Stop(a)
+					bumpRevSignal(a, &a.writerChatRev)
+				})
+				return
+			}
+			writerSendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
+				s.Send(a)
 			})
-			return
-		}
-		writerSendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
-			s.Send(a)
 		})
 	})
 }

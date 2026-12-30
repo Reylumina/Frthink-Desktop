@@ -12,11 +12,11 @@ func TestSwitchingBooksClearsViewCaches(t *testing.T) {
 	a.NewProject("第一本")
 	a.chatThinkingOpen = map[string]bool{"m1": true}
 	a.chatReplyOpen = map[string]bool{"m2": false}
-	a.rulesCacheLoaded = true
-	a.rulesCacheID = a.session.Project.ID
-	a.rulesCacheWorld = models.NewWorldBook()
-	a.rulesCacheWorld.LongTermRules = strings.Repeat("规则", 1000)
-	a.rulesDraft = "draft"
+	a.rules.cacheLoaded = true
+	a.rules.cacheID = a.session.Project.ID
+	a.rules.cacheWorld = models.NewWorldBook()
+	a.rules.cacheWorld.LongTermRules = strings.Repeat("规则", 1000)
+	a.rules.draft = "draft"
 	other, err := a.store.CreateProject("第二本")
 	if err != nil {
 		t.Fatal(err)
@@ -26,8 +26,8 @@ func TestSwitchingBooksClearsViewCaches(t *testing.T) {
 	if a.chatThinkingOpen != nil || a.chatReplyOpen != nil {
 		t.Fatalf("chat disclosure maps survived the book switch")
 	}
-	if a.rulesCacheLoaded || a.rulesCacheID != "" || len(a.rulesCacheWorld.LongTermRules) != 0 || a.rulesDraft != "" {
-		t.Fatalf("rules cache survived the book switch: loaded=%v id=%q draft=%q", a.rulesCacheLoaded, a.rulesCacheID, a.rulesDraft)
+	if a.rules.cacheLoaded || a.rules.cacheID != "" || len(a.rules.cacheWorld.LongTermRules) != 0 || a.rules.draft != "" {
+		t.Fatalf("rules cache survived the book switch: loaded=%v id=%q draft=%q", a.rules.cacheLoaded, a.rules.cacheID, a.rules.draft)
 	}
 }
 

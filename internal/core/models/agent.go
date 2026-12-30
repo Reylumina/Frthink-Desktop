@@ -20,6 +20,7 @@ type SkillProfile struct {
 	Prompt        string   `json:"prompt"`
 	Enabled       bool     `json:"enabled"`
 	BoundAgentIDs []string `json:"boundAgentIds,omitempty"`
+	Category      string   `json:"category,omitempty"`
 }
 
 // AgentTaskEvent is one ordered step in a writing agent task. The field set

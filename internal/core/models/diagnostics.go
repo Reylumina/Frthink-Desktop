@@ -26,6 +26,15 @@ type DiagnosticEvent struct {
 	ReasoningChunks    int    `json:"reasoningChunks,omitempty"`
 	UnrecognizedChunks int    `json:"unrecognizedChunks,omitempty"`
 	Finish             string `json:"finish,omitempty"`
+	RetryCount         int    `json:"retryCount,omitempty"`
+	QueueMs            int64  `json:"queueMs,omitempty"`
+	TaskState          string `json:"taskState,omitempty"`
+	FailureCategory    string `json:"failureCategory,omitempty"`
+	Capabilities       string `json:"capabilities,omitempty"`
+	GatewayFailure     string `json:"gatewayFailure,omitempty"`
+	TransportDetail    string `json:"transportDetail,omitempty"`
+	RequestBytes       int    `json:"requestBytes,omitempty"`
+	WritingBudget      string `json:"writingBudget,omitempty"`
 }
 
 // DiagnosticReport is the JSON payload exported as Frthink-Diagnostics-<stamp>.json.

@@ -100,42 +100,41 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	a.coverSeq++
 	a.chatModelMatched = nil
 	a.chatModelMatchSet = false
-	a.shelfVisible = nil
-	a.shelfVisibleOK = false
-	a.shelfFiltered = nil
-	a.shelfFilterOK = false
-	a.sidebarList = nil
-	a.sidebarListOK = false
-	a.corpusFiltered = nil
-	a.corpusFilterValid = false
-	a.worldFiltered = nil
-	a.worldFilterValid = false
-	a.universeCache = nil
-	a.universeCacheValid = false
+	a.clearProjectCaches()
+	if a.corpus != nil {
+		a.corpus.clearFilterCache()
+	}
+	if a.world != nil {
+		a.world.clearFilterCache()
+	}
+	if a.universe != nil {
+		a.universe.clearCache()
+	}
 	a.cachedReaderDarkTheme = nil
-	if !a.fileDialogOpen.Peek() {
-		a.fileDialog = fileDialogState{}
+	if !a.fileDialog.open.Peek() {
+		a.fileDialog.state = fileDialogState{}
 	}
-	if !a.bookInfoOpen.Peek() {
-		a.closeBookInfo()
+	if !a.bookInfo.open.Peek() {
+		a.bookInfo.close()
 	}
-	a.settleRulesCache()
+	a.rules.settleCache()
 	path := ""
 	if a.router != nil {
 		path = a.router.Path()
 	}
 	if s := a.session; s != nil {
-		s.resetReaderPageCache()
+		r := s.reader
+		r.resetReaderPageCache()
 		s.tokenCache = nil
-		s.chapterFiltered = nil
-		s.chapterFilterQuery = ""
-		s.chapterFilterCount = 0
+		r.chapterFiltered = nil
+		r.chapterFilterQuery = ""
+		r.chapterFilterCount = 0
 		if aggressive && !isReadRoute(path) {
-			s.ReaderParagraphs = nil
-			s.ReaderPrepared = false
-			s.translatedCache = nil
-			s.translatedCacheValid = false
-			s.readerBoundaryText = nil
+			r.ReaderParagraphs = nil
+			r.ReaderPrepared = false
+			r.translatedCache = nil
+			r.translatedCacheValid = false
+			r.readerBoundaryText = nil
 		}
 	}
 	a.reclaimOSMemoryAsync()

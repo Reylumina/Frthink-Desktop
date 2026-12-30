@@ -58,7 +58,8 @@ func TestUniverseAndSkillsPages(t *testing.T) {
 		ID: "universe-test", Title: "某城约定", Kind: models.UniversePreset,
 		Body: "第三人称限知。", Enabled: true, UpdatedAt: models.Now(),
 	}}
-	a.setUniverseSelected("universe-test")
+	a.universe.setSelected("universe-test")
+	a.universe.invalidate()
 	a.router.Replace("/universe")
 	tt.Frame()
 	if !tt.HasText("宇宙") || !tt.HasText("新建资料") || !tt.HasText("全局预设") {
@@ -73,21 +74,21 @@ func TestUniverseAndSkillsPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.settings.UniverseEntries) != before+1 || a.universeSelectedSignal().Peek() == "" {
-		t.Fatalf("entries=%d selected=%q", len(a.settings.UniverseEntries), a.universeSelectedSignal().Peek())
+	if len(a.settings.UniverseEntries) != before+1 || a.universe.selectedSignal().Peek() == "" {
+		t.Fatalf("entries=%d selected=%q", len(a.settings.UniverseEntries), a.universe.selectedSignal().Peek())
 	}
-	entry := a.universeEntry(a.universeSelectedSignal().Peek())
+	entry := a.universe.entry(a.universe.selectedSignal().Peek())
 	if entry == nil {
 		t.Fatal("new universe entry missing")
 	}
 	entry.Title = "雨夜约定"
-	a.saveUniverseEntry(entry)
-	a.toggleUniverseEntry(*entry, true)
-	if !slices.Contains(a.session.Payload.EnabledUniverseEntryIDs, a.universeSelectedSignal().Peek()) {
+	a.universe.saveEntry(entry)
+	a.universe.toggleEntry(*entry, true)
+	if !slices.Contains(a.session.Payload.EnabledUniverseEntryIDs, a.universe.selectedSignal().Peek()) {
 		t.Fatal("universe entry was not enabled for the open project")
 	}
 
-	a.setSkillsSelected("")
+	a.skills.setSelected("")
 	a.router.Replace("/materials/skills")
 	tt.Frame()
 	if !tt.HasText("全局预设与技能") || !tt.HasText("全局预设") || !tt.HasText("去 AI 味规则") {
@@ -109,7 +110,7 @@ func TestUniverseCreateMenuFitsANarrowCard(t *testing.T) {
 		ID: "universe-narrow", Title: "禁止", Kind: models.UniversePreset,
 		Body: "禁止出现转折性段落。", Enabled: true, UpdatedAt: models.Now(),
 	}}
-	a.setUniverseSelected("universe-narrow")
+	a.universe.setSelected("universe-narrow")
 	tt := ui.NewTester(a.View, 700, 900)
 	a.router.Replace("/universe")
 	tt.Frame()
@@ -221,7 +222,7 @@ func TestCorpusSectionBuilds(t *testing.T) {
 	if !tt.HasText("语料收集库") || !tt.HasText("新建语料库") {
 		t.Fatalf("corpus texts = %q", tt.Texts())
 	}
-	a.newCorpusName = "测试语料"
+	a.corpus.newName = "测试语料"
 	if err := tt.Click("新建语料库"); err != nil {
 		t.Fatal(err)
 	}

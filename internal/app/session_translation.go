@@ -6,9 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
-	"frthink/internal/core/prompts"
+	"frthink/internal/core/workflow"
 )
 
 const translationSaveBatch = 4
@@ -19,155 +18,164 @@ type pendingTranslationSave struct {
 	dirty     int
 }
 
+func (t *sessionTranslator) clearReaderTranslatedCache() {
+	if t.session != nil && t.session.reader != nil {
+		t.session.reader.translatedCache = nil
+		t.session.reader.translatedCacheValid = false
+	}
+}
+
 // RebuildTranslationPlan re-segments the current source and rebuilds the
 // hash cache. It is called on open and when the user presses 分段.
-func (s *Session) RebuildTranslationPlan() {
-	source := s.Source.String()
-	s.TranslationPlan = models.TranslationPlan(source)
-	s.TranslationCache = models.TranslationCache(s.Translations, s.Project.ID)
-	s.translationIndex = make(map[string]int, len(s.Translations))
-	for i := range s.Translations {
-		segment := &s.Translations[i]
+func (t *sessionTranslator) RebuildTranslationPlan() {
+	s := t.session
+	source := t.Source.String()
+	t.TranslationPlan = models.TranslationPlan(source)
+	t.TranslationCache = models.TranslationCache(t.Translations, s.Project.ID)
+	t.translationIndex = make(map[string]int, len(t.Translations))
+	for i := range t.Translations {
+		segment := &t.Translations[i]
 		if segment.Project != s.Project.ID || segment.Target != models.DefaultTranslationTarget || segment.SourceHash == "" {
 			continue
 		}
-		if _, exists := s.translationIndex[segment.SourceHash]; !exists {
-			s.translationIndex[segment.SourceHash] = i
+		if _, exists := t.translationIndex[segment.SourceHash]; !exists {
+			t.translationIndex[segment.SourceHash] = i
 		}
 	}
-	s.translationPlanCount = make(map[string]int, len(s.TranslationPlan))
-	s.translationCacheVersion++
-	s.translatedCache = nil
-	s.translatedCacheValid = false
-	s.TranslationVersion = s.Source.Version()
-	s.TranslationError = ""
-	s.TranslationDone = 0
-	for _, item := range s.TranslationPlan {
-		s.translationPlanCount[item.Hash]++
-		if s.TranslationCache[item.Hash] != "" {
-			s.TranslationDone++
+	t.translationPlanCount = make(map[string]int, len(t.TranslationPlan))
+	t.translationCacheVersion++
+	t.clearReaderTranslatedCache()
+	t.TranslationVersion = t.Source.Version()
+	t.TranslationError = ""
+	t.TranslationDone = 0
+	for _, item := range t.TranslationPlan {
+		t.translationPlanCount[item.Hash]++
+		if t.TranslationCache[item.Hash] != "" {
+			t.TranslationDone++
 		}
 	}
-	s.TranslationTotal = len(s.TranslationPlan)
-	if s.TranslationTotal == 0 {
-		s.TranslationError = ""
+	t.TranslationTotal = len(t.TranslationPlan)
+	if t.TranslationTotal == 0 {
+		t.TranslationError = ""
 	}
 }
 
-func (s *Session) translationText(hash string) (string, bool) {
-	text, ok := s.TranslationCache[hash]
+func (t *sessionTranslator) translationText(hash string) (string, bool) {
+	text, ok := t.TranslationCache[hash]
 	return text, ok && strings.TrimSpace(text) != ""
 }
 
-func (s *Session) pendingTranslationIndexes() []int {
-	pending := make([]int, 0, len(s.TranslationPlan))
-	for _, item := range s.TranslationPlan {
-		if _, ok := s.translationText(item.Hash); !ok {
+func (t *sessionTranslator) pendingTranslationIndexes() []int {
+	pending := make([]int, 0, len(t.TranslationPlan))
+	for _, item := range t.TranslationPlan {
+		if _, ok := t.translationText(item.Hash); !ok {
 			pending = append(pending, item.Index)
 		}
 	}
 	return pending
 }
 
-func (s *Session) allTranslationIndexes() []int {
-	indexes := make([]int, len(s.TranslationPlan))
-	for i := range s.TranslationPlan {
+func (t *sessionTranslator) allTranslationIndexes() []int {
+	indexes := make([]int, len(t.TranslationPlan))
+	for i := range t.TranslationPlan {
 		indexes[i] = i
 	}
 	return indexes
 }
 
-func (s *Session) applyTranslation(item models.PlannedTranslation, text, owner string) {
+func (t *sessionTranslator) applyTranslation(item models.PlannedTranslation, text, owner string) {
+	s := t.session
 	target := models.DefaultTranslationTarget
 	found := -1
-	if index, ok := s.translationIndex[item.Hash]; ok && index >= 0 && index < len(s.Translations) {
-		segment := &s.Translations[index]
+	if index, ok := t.translationIndex[item.Hash]; ok && index >= 0 && index < len(t.Translations) {
+		segment := &t.Translations[index]
 		if segment.Owner == owner && segment.Project == s.Project.ID &&
 			segment.Target == target && segment.SourceHash == item.Hash {
 			found = index
 		}
 	}
 	if found < 0 {
-		found = slices.IndexFunc(s.Translations, func(segment models.TranslationSegment) bool {
+		found = slices.IndexFunc(t.Translations, func(segment models.TranslationSegment) bool {
 			return segment.Owner == owner && segment.Project == s.Project.ID &&
 				segment.Target == target && segment.SourceHash == item.Hash
 		})
 	}
-	if s.translationIndex == nil {
-		s.translationIndex = make(map[string]int, len(s.Translations)+1)
+	if t.translationIndex == nil {
+		t.translationIndex = make(map[string]int, len(t.Translations)+1)
 	}
 	if found >= 0 {
-		segment := &s.Translations[found]
+		segment := &t.Translations[found]
 		segment.Segment = item.Index
 		segment.Payload = text
 		segment.UpdatedAt = models.Now()
-		s.translationIndex[item.Hash] = found
+		t.translationIndex[item.Hash] = found
 	} else {
 		segment := models.NewTranslationSegment(owner, s.Project.ID, item.Hash, item.Index, text)
-		s.Translations = append(s.Translations, segment)
-		if _, exists := s.translationIndex[item.Hash]; !exists {
-			s.translationIndex[item.Hash] = len(s.Translations) - 1
+		t.Translations = append(t.Translations, segment)
+		if _, exists := t.translationIndex[item.Hash]; !exists {
+			t.translationIndex[item.Hash] = len(t.Translations) - 1
 		}
 	}
-	if s.TranslationCache == nil {
-		s.TranslationCache = map[string]string{}
+	if t.TranslationCache == nil {
+		t.TranslationCache = map[string]string{}
 	}
-	wasDone := s.TranslationCache[item.Hash] != ""
-	s.TranslationCache[item.Hash] = text
+	wasDone := t.TranslationCache[item.Hash] != ""
+	t.TranslationCache[item.Hash] = text
 	nowDone := text != ""
 	if wasDone != nowDone {
-		count := s.translationPlanCount[item.Hash]
-		if count == 0 && s.translationPlanCount == nil {
-			for _, planned := range s.TranslationPlan {
+		count := t.translationPlanCount[item.Hash]
+		if count == 0 && t.translationPlanCount == nil {
+			for _, planned := range t.TranslationPlan {
 				if planned.Hash == item.Hash {
 					count++
 				}
 			}
 		}
 		if nowDone {
-			s.TranslationDone += count
+			t.TranslationDone += count
 		} else {
-			s.TranslationDone = max(s.TranslationDone-count, 0)
+			t.TranslationDone = max(t.TranslationDone-count, 0)
 		}
 	}
-	s.translationCacheVersion++
-	s.translatedCache = nil
-	s.translatedCacheValid = false
+	t.translationCacheVersion++
+	t.clearReaderTranslatedCache()
 }
 
-func (s *Session) saveTranslations(a sessionTranslationSaveHost) {
+func (t *sessionTranslator) saveTranslations(a sessionTranslationSaveHost) {
 	if a.Window() == nil {
-		s.saveTranslationsNow(a)
+		t.saveTranslationsNow(a)
 		return
 	}
-	s.queueTranslationSave(a)
+	t.queueTranslationSave(a)
 }
 
 // saveTranslationsNow writes the translation file on the calling thread. It is
 // the headless fallback and the final flush path for closing a book.
-func (s *Session) saveTranslationsNow(a sessionTranslationSaveHost) {
-	if s.TranslationFailed {
+func (t *sessionTranslator) saveTranslationsNow(a sessionTranslationSaveHost) {
+	s := t.session
+	if t.TranslationFailed {
 		a.Toast("译文读取失败，已停止写回，请先修复 translations.json")
 		return
 	}
 	if a.Store() == nil {
 		return
 	}
-	s.translationWriter.invalidate()
+	t.translationWriter.invalidate()
 	s.writeMu.Lock()
-	err := a.Store().SaveTranslations(s.Project.ID, s.Translations)
+	err := a.Store().SaveTranslations(s.Project.ID, t.Translations)
 	s.writeMu.Unlock()
 	if err != nil {
 		a.Error("保存译文失败：" + err.Error())
 		return
 	}
-	s.translationDirty = 0
+	t.translationDirty = 0
 }
 
 // queueTranslationSave coalesces translation writes onto one background goroutine
 // that serializes through writeMu with the rest of the project saves.
-func (s *Session) queueTranslationSave(a sessionTranslationSaveHost) {
-	if s.TranslationFailed {
+func (t *sessionTranslator) queueTranslationSave(a sessionTranslationSaveHost) {
+	s := t.session
+	if t.TranslationFailed {
 		a.Toast("译文读取失败，已停止写回，请先修复 translations.json")
 		return
 	}
@@ -177,11 +185,11 @@ func (s *Session) queueTranslationSave(a sessionTranslationSaveHost) {
 	}
 	snapshot := pendingTranslationSave{
 		projectID: s.Project.ID,
-		segments:  slices.Clone(s.Translations),
-		dirty:     s.translationDirty,
+		segments:  slices.Clone(t.Translations),
+		dirty:     t.translationDirty,
 	}
-	s.translationDirty = 0
-	s.translationWriter.enqueue(
+	t.translationDirty = 0
+	t.translationWriter.enqueue(
 		snapshot,
 		func(prev, next pendingTranslationSave) pendingTranslationSave {
 			next.dirty += prev.dirty
@@ -190,7 +198,7 @@ func (s *Session) queueTranslationSave(a sessionTranslationSaveHost) {
 		func(seq uint64, pending pendingTranslationSave) {
 			s.writeMu.Lock()
 			var err error
-			if s.translationWriter.isCurrent(seq) {
+			if t.translationWriter.isCurrent(seq) {
 				err = st.SaveTranslations(pending.projectID, pending.segments)
 			}
 			s.writeMu.Unlock()
@@ -199,7 +207,7 @@ func (s *Session) queueTranslationSave(a sessionTranslationSaveHost) {
 			}
 			a.runOnUI(func() {
 				if a.Session() == s {
-					s.restoreTranslationDirty(seq, pending.dirty)
+					t.restoreTranslationDirty(seq, pending.dirty)
 				}
 				a.Error("保存译文失败：" + err.Error())
 			})
@@ -210,73 +218,99 @@ func (s *Session) queueTranslationSave(a sessionTranslationSaveHost) {
 // restoreTranslationDirty keeps a failed snapshot's pending-change count so a
 // later batch or close still retries it, merging into a newer queued snapshot
 // when one already superseded the failed write.
-func (s *Session) restoreTranslationDirty(seq uint64, dirty int) {
-	if s.translationWriter.isCurrent(seq) {
-		s.translationDirty += dirty
+func (t *sessionTranslator) restoreTranslationDirty(seq uint64, dirty int) {
+	if t.translationWriter.isCurrent(seq) {
+		t.translationDirty += dirty
 		return
 	}
-	s.translationWriter.updatePending(func(pending *pendingTranslationSave) {
+	t.translationWriter.updatePending(func(pending *pendingTranslationSave) {
 		pending.dirty += dirty
 	})
 }
 
 // flushTranslations writes any queued translation updates synchronously. It is
 // called before a save or close so no background write can outlive the session.
-func (s *Session) flushTranslations(a sessionTranslationSaveHost) {
-	if s == nil || a == nil || a.Store() == nil {
+func (t *sessionTranslator) flushTranslations(a sessionTranslationSaveHost) {
+	if t == nil || t.session == nil || a == nil || a.Store() == nil {
 		return
 	}
-	needWrite := s.translationDirty > 0 || !s.translationWriter.idle()
+	s := t.session
+	needWrite := t.translationDirty > 0 || !t.translationWriter.idle()
 	if !needWrite {
 		return
 	}
-	s.translationWriter.invalidate()
-	if s.TranslationFailed {
-		s.translationDirty = 0
+	t.translationWriter.invalidate()
+	if t.TranslationFailed {
+		t.translationDirty = 0
 		return
 	}
 	s.writeMu.Lock()
-	err := a.Store().SaveTranslations(s.Project.ID, s.Translations)
+	err := a.Store().SaveTranslations(s.Project.ID, t.Translations)
 	s.writeMu.Unlock()
 	if err != nil {
 		a.Error("保存译文失败：" + err.Error())
 		return
 	}
-	s.translationDirty = 0
+	t.translationDirty = 0
 }
 
 // StartTranslation runs one batch. indexes refer to the current plan;
 // force re-translates cached segments. It returns immediately and reports
 // progress through App.Update.
-func (s *Session) StartTranslation(a *App, indexes []int, force bool) {
-	if !s.translationGuards(a) {
+func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) {
+	if !t.translationGuards(a) {
 		return
 	}
-	client, requestBase, ok := s.translationClient(a)
+	provider, key, ok := a.readyProvider(a.translationProvider())
 	if !ok {
 		return
 	}
-	targets, reason := s.translationTargets(indexes, force)
+	targets, reason := workflow.SelectTranslationTargets(slices.Clone(t.TranslationPlan), t.TranslationCache, indexes, force)
 	if len(targets) == 0 {
 		a.Toast(reason)
 		return
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	s.translationRun++
-	run := s.translationRun
-	s.translationStop = cancel
-	s.TranslationRunning = true
-	s.TranslationError = ""
-	sourceVersion := s.Source.Version()
+	t.translationRun++
+	run := t.translationRun
+	t.translationStop = cancel
+	t.TranslationRunning = true
+	t.TranslationError = ""
+	sourceVersion := t.Source.Version()
 	owner := a.settings.OwnerID
-	a.Invalidate()
+	t.bumpRev(a)
 
 	batch := translationBatch{ctx: ctx, app: a, run: run, owner: owner, sourceVersion: sourceVersion}
+	client := a.newProviderClient(provider, key)
+	requestBase := workflow.BuildTranslationRequest(*provider)
 	go func() {
 		defer cancel()
-		if s.runTranslationBatch(batch, targets, client, requestBase) {
-			s.finishTranslationRun(a, run)
+		job := workflow.TranslationBatchJob{
+			Ctx:         ctx,
+			Client:      client,
+			RequestBase: requestBase,
+			Targets:     targets,
+			OnTranslated: func(item models.PlannedTranslation, text string) bool {
+				return t.applyTranslatedItem(batch, item, text)
+			},
+			OnItemError: func(item models.PlannedTranslation, err error) {
+				batch.app.runOnUI(func() {
+					if batch.run != t.translationRun || batch.app.session != t.session {
+						return
+					}
+					if t.translationDirty > 0 {
+						t.saveTranslations(batch.app)
+					}
+					t.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段翻译失败：" + err.Error()
+					t.TranslationRunning = false
+					t.translationStop = nil
+					t.bumpRev(batch.app)
+				})
+			},
+		}
+		if workflow.RunTranslationBatch(job) {
+			t.finishTranslationRun(a, run)
 		}
 	}()
 }
@@ -284,68 +318,19 @@ func (s *Session) StartTranslation(a *App, indexes []int, force bool) {
 // translationGuards reports whether a batch may start, telling the author what
 // stands in the way. A failed read stops translation outright: writing back into
 // a source that could not be parsed would damage the manuscript.
-func (s *Session) translationGuards(a *App) bool {
-	if s.TranslationRunning {
+func (t *sessionTranslator) translationGuards(a *App) bool {
+	if t.TranslationRunning {
 		return false
 	}
-	if s.TranslationVersion != s.Source.Version() {
+	if t.TranslationVersion != t.Source.Version() {
 		a.Toast("原文已修改，请先重新分段")
 		return false
 	}
-	if s.SourceLoadFailed || s.TranslationFailed {
+	if t.SourceLoadFailed || t.TranslationFailed {
 		a.Toast("原文或译文读取失败，已停止翻译以保护原文件")
 		return false
 	}
 	return true
-}
-
-// translationClient builds the client for the active provider, and refuses when
-// no provider or no key is configured.
-func (s *Session) translationClient(a *App) (llm.Client, llm.Request, bool) {
-	provider, key, ok := a.readyProvider(a.translationProvider())
-	if !ok {
-		return nil, llm.Request{}, false
-	}
-	client := a.newProviderClient(provider, key)
-	request := llm.NewRequest(provider.ResolvedModel(), nil)
-	request.Stream = false
-	request.Temperature = provider.Temperature
-	request.MaxTokens = provider.MaxTokens
-	if request.MaxTokens <= 0 {
-		request.MaxTokens = 4096
-	}
-	request.FailOnLength = true
-	return client, request, true
-}
-
-// translationTargets resolves the requested indexes against the plan and, unless
-// the batch is forced, drops the segments that already have a translation. The
-// reason it returns explains an empty result at the point it becomes empty, since
-// "nothing selected" and "everything cached" call for different advice.
-func (s *Session) translationTargets(indexes []int, force bool) ([]models.PlannedTranslation, string) {
-	plan := slices.Clone(s.TranslationPlan)
-	targets := make([]models.PlannedTranslation, 0, len(indexes))
-	for _, index := range indexes {
-		if index >= 0 && index < len(plan) {
-			targets = append(targets, plan[index])
-		}
-	}
-	if len(targets) == 0 {
-		return nil, "没有需要翻译的段落"
-	}
-	if force {
-		return targets, ""
-	}
-	pending := targets[:0]
-	for _, item := range targets {
-		if strings.TrimSpace(s.TranslationCache[item.Hash]) == "" {
-			pending = append(pending, item)
-		}
-	}
-	if len(pending) == 0 {
-		return nil, "没有新的段落需要翻译"
-	}
-	return pending, ""
 }
 
 type translationBatch struct {
@@ -356,129 +341,92 @@ type translationBatch struct {
 	sourceVersion uint64
 }
 
-// runTranslationBatch translates one segment at a time on a goroutine and applies
-// each result on the UI thread. It reports whether the run reached its end, which
-// includes a cancel, because the caller still has to clear the running state for
-// those; a failure or a displaced session has already been reported.
-func (s *Session) runTranslationBatch(batch translationBatch, targets []models.PlannedTranslation, client llm.Client, requestBase llm.Request) bool {
-	for _, item := range targets {
-		if batch.ctx.Err() != nil {
-			return true
-		}
-		request := requestBase
-		request.Messages = prompts.TranslationMessages(item.Text)
-		text, err := client.Complete(batch.ctx, request)
-		if err != nil {
-			if llm.IsCancelled(err) {
-				return true
-			}
-			batch.app.runOnUI(func() {
-				if batch.run != s.translationRun || batch.app.session != s {
-					return
-				}
-				if s.translationDirty > 0 {
-					s.saveTranslations(batch.app)
-				}
-				s.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段翻译失败：" + err.Error()
-				s.TranslationRunning = false
-				s.translationStop = nil
-				batch.app.Invalidate()
-			})
-			return false
-		}
-		if !s.applyTranslatedItem(batch, item, strings.TrimSpace(text)) {
-			return false
-		}
-	}
-	return true
-}
-
 // applyTranslatedItem stores one finished segment. It reports false when the run
 // must stop: either the source changed under the batch, or this session replaced
 // the one being translated.
-func (s *Session) applyTranslatedItem(batch translationBatch, item models.PlannedTranslation, text string) bool {
+func (t *sessionTranslator) applyTranslatedItem(batch translationBatch, item models.PlannedTranslation, text string) bool {
 	stopped := true
 	batch.app.runOnUI(func() {
-		if batch.run != s.translationRun || batch.app.session != s {
+		if batch.run != t.translationRun || batch.app.session != t.session {
 			return
 		}
-		if s.Source.Version() != batch.sourceVersion {
-			if s.translationDirty > 0 {
-				s.saveTranslations(batch.app)
+		if t.Source.Version() != batch.sourceVersion {
+			if t.translationDirty > 0 {
+				t.saveTranslations(batch.app)
 			}
-			s.TranslationError = "原文已修改，请重新分段后再翻译。"
-			s.TranslationRunning = false
-			s.translationStop = nil
-			batch.app.Invalidate()
+			t.TranslationError = "原文已修改，请重新分段后再翻译。"
+			t.TranslationRunning = false
+			t.translationStop = nil
+			t.bumpRev(batch.app)
 			return
 		}
 		if text == "" {
-			s.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段返回了空译文。"
+			t.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段返回了空译文。"
 			stopped = false
-			batch.app.Invalidate()
+			t.bumpRev(batch.app)
 			return
 		}
 		stopped = false
-		s.applyTranslation(item, text, batch.owner)
-		s.translationDirty++
-		if s.translationDirty >= translationSaveBatch {
-			s.saveTranslations(batch.app)
+		t.applyTranslation(item, text, batch.owner)
+		t.translationDirty++
+		if t.translationDirty >= translationSaveBatch {
+			t.saveTranslations(batch.app)
 		}
-		batch.app.Invalidate()
+		t.bumpRev(batch.app)
 	})
 	return !stopped
 }
 
 // finishTranslationRun clears the running state for whichever path ended the
 // batch, and only announces completion when every segment landed.
-func (s *Session) finishTranslationRun(a *App, run int) {
+func (t *sessionTranslator) finishTranslationRun(a *App, run int) {
 	a.runOnUI(func() {
-		if run != s.translationRun || a.session != s {
+		if run != t.translationRun || a.session != t.session {
 			return
 		}
-		if s.translationDirty > 0 {
-			s.saveTranslations(a)
+		if t.translationDirty > 0 {
+			t.saveTranslations(a)
 		}
-		s.TranslationRunning = false
-		s.translationStop = nil
-		if s.TranslationDone >= s.TranslationTotal && s.TranslationTotal > 0 {
+		t.TranslationRunning = false
+		t.translationStop = nil
+		if t.TranslationDone >= t.TranslationTotal && t.TranslationTotal > 0 {
 			a.recordDiagnostic(models.DiagnosticEvent{
 				Operation: "translation",
 				Stage:     "complete",
 				Result:    "ok",
-				Completed: s.TranslationDone,
-				Total:     s.TranslationTotal,
+				Completed: t.TranslationDone,
+				Total:     t.TranslationTotal,
 			})
 			a.Toast("翻译完成")
 		}
-		a.Invalidate()
+		t.bumpRev(a)
 	})
 }
 
 // cancelTranslation stops a running batch without announcing it, for the paths that
 // leave the page: switching books, or closing the app.
-func (s *Session) cancelTranslation(a *App) {
-	if !s.TranslationRunning {
+func (t *sessionTranslator) cancelTranslation(a *App) {
+	if t == nil || !t.TranslationRunning {
 		return
 	}
-	if s.translationDirty > 0 {
-		s.saveTranslations(a)
+	if t.translationDirty > 0 {
+		t.saveTranslations(a)
 	}
-	s.translationRun++
-	if s.translationStop != nil {
-		s.translationStop()
-		s.translationStop = nil
+	t.translationRun++
+	if t.translationStop != nil {
+		t.translationStop()
+		t.translationStop = nil
 	}
-	s.TranslationRunning = false
-	a.Invalidate()
+	t.TranslationRunning = false
+	t.bumpRev(a)
 }
 
 // StopTranslation stops a running batch and keeps completed segments.
-func (s *Session) StopTranslation(a *App) {
-	if !s.TranslationRunning {
+func (t *sessionTranslator) StopTranslation(a *App) {
+	if !t.TranslationRunning {
 		return
 	}
-	s.cancelTranslation(a)
+	t.cancelTranslation(a)
 	a.Toast("已停止翻译")
 }
 

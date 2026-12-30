@@ -308,7 +308,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	from = len(tt.Remakes())
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	if !a.paletteOpen.Peek() || !tt.HasText("打开宇宙") {
+	if !a.palette.open.Peek() || !tt.HasText("打开宇宙") {
 		t.Fatalf("command palette did not open: %q", tt.Texts())
 	}
 	opened := remakesSince(tt, from)
@@ -321,7 +321,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	from = len(tt.Remakes())
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.paletteOpen.Peek() {
+	if a.palette.open.Peek() {
 		t.Fatal("command palette stayed open after Escape")
 	}
 	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing the command palette")
@@ -330,9 +330,9 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	// A modal confirmation opened from background work also stays in its own
 	// layer.
 	from = len(tt.Remakes())
-	a.askConfirm("隔离确认", "不会重建页面。", false, nil)
+	a.confirm.ask("隔离确认", "不会重建页面。", false, nil)
 	tt.Frame()
-	if !a.confirmOpen.Peek() || !tt.HasText("隔离确认") {
+	if !a.confirm.open.Peek() || !tt.HasText("隔离确认") {
 		t.Fatalf("confirmation did not open: %q", tt.Texts())
 	}
 	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "opening the confirmation")
@@ -341,7 +341,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	from = len(tt.Remakes())
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.confirmOpen.Peek() {
+	if a.confirm.open.Peek() {
 		t.Fatal("confirmation stayed open after Escape")
 	}
 	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing the confirmation")
@@ -349,9 +349,9 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 
 	// The in-window file picker owns its own dynamic view.
 	from = len(tt.Remakes())
-	a.openInWindowFileDialog("隔离文件", "save", t.TempDir(), "note.txt", []string{"txt"}, nil)
+	a.fileDialog.openInWindowFileDialog("隔离文件", "save", t.TempDir(), "note.txt", []string{"txt"}, nil)
 	tt.Frame()
-	if !a.fileDialogOpen.Peek() || !tt.HasText("隔离文件") {
+	if !a.fileDialog.open.Peek() || !tt.HasText("隔离文件") {
 		t.Fatalf("file picker did not open: %q", tt.Texts())
 	}
 	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "opening the file picker")
@@ -360,7 +360,7 @@ func TestToastAndDialogsDoNotRebuildShell(t *testing.T) {
 	from = len(tt.Remakes())
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.fileDialogOpen.Peek() {
+	if a.fileDialog.open.Peek() {
 		t.Fatal("file picker stayed open after Escape")
 	}
 	assertNoProtectedRemakes(t, remakesSince(tt, from), protected, "closing the file picker")

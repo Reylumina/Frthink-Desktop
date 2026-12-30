@@ -155,7 +155,7 @@ func TestSidebarChapterListAutoScrollsAndFilters(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, lastTitle); ok {
 		t.Fatalf("last chapter was mounted before scrolling: %q", lastTitle)
 	}
-	if s.ReaderList == nil {
+	if s.reader.ReaderList == nil {
 		t.Fatal("reader paragraph list is not mounted")
 	}
 
@@ -170,7 +170,7 @@ func TestSidebarChapterListAutoScrollsAndFilters(t *testing.T) {
 	if target < 0 {
 		t.Fatal("could not find the last chapter paragraph")
 	}
-	s.ReaderList.ScrollTo(target, style.Start)
+	s.reader.ReaderList.ScrollTo(target, style.Start)
 	tt.Frame()
 	tt.Frame()
 	if current, ok := tt.AccessByRole(ui.RoleButton, lastTitle); !ok || !current.Selected {

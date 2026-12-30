@@ -243,9 +243,9 @@ func (s *Session) applyBodyExpansion(a *App, expansion bodyExpansion) {
 	s.BodyWindow.PrefixCharacterCount = expansion.prefixChars
 
 	// Any change to StartPage invalidates cached prefix indexes and anchors.
-	s.readerPrefixReady = false
-	s.readerWindowShifted = true
-	s.anchorMarkComputed = false
+	s.reader.readerPrefixReady = false
+	s.reader.readerWindowShifted = true
+	s.reader.anchorMarkComputed = false
 	s.manuscript.chapterVersion = 0
 	s.bodyDirty = true
 	s.bodyExpandError = ""

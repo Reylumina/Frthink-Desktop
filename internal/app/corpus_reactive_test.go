@@ -57,8 +57,8 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 		return ui.AccessInfo{}, false
 	}
 
-	corpusRev := a.corpusRevSignal().Peek()
-	a.newCorpusName = "雨夜语料"
+	corpusRev := a.corpus.revSignal().Peek()
+	a.corpus.newName = "雨夜语料"
 	if err := tt.Click("新建语料库"); err != nil {
 		t.Fatalf("create corpus library: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	if library.Name != "雨夜语料" || !library.Enabled {
 		t.Fatalf("created corpus library = %+v", *library)
 	}
-	if got := a.corpusRevSignal().Peek(); got <= corpusRev {
+	if got := a.corpus.revSignal().Peek(); got <= corpusRev {
 		t.Fatalf("creating a corpus library did not wake the corpus signal: %d -> %d", corpusRev, got)
 	}
 	if !tt.HasText("雨夜语料") || !tt.HasText("AI 语料提取") {
@@ -92,9 +92,9 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	}
 	assertLocal("toggling a corpus library")
 
-	a.newCorpusTitle = "雨线"
-	a.newCorpusCategory = "环境"
-	a.newCorpusText = "雨线把路灯拉成细碎的针。"
+	a.corpus.newTitle = "雨线"
+	a.corpus.newCategory = "环境"
+	a.corpus.newText = "雨线把路灯拉成细碎的针。"
 	if err := tt.Click("添加"); err != nil {
 		t.Fatalf("add corpus entry: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	if entry.Title != "雨线" || entry.Category != "环境" || entry.Text != "雨线把路灯拉成细碎的针。" {
 		t.Fatalf("added corpus entry = %+v", entry)
 	}
-	if selected := a.corpusSelectedSignal().Peek(); selected != entry.ID {
+	if selected := a.corpus.selectedSignal().Peek(); selected != entry.ID {
 		t.Fatalf("corpus selection after add = %q, want %q", selected, entry.ID)
 	}
 	if _, ok := findField("雨线"); !ok {
@@ -126,7 +126,7 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	if len(library.Entries) != 0 {
 		t.Fatalf("corpus entries after delete = %d, want 0", len(library.Entries))
 	}
-	if selected := a.corpusSelectedSignal().Peek(); selected != "" {
+	if selected := a.corpus.selectedSignal().Peek(); selected != "" {
 		t.Fatalf("corpus selection after delete = %q, want empty", selected)
 	}
 	if len(library.DeletedTextKeys) != 1 || library.DeletedTextKeys[0] != models.CorpusTextKey("雨线把路灯拉成细碎的针。") {
@@ -139,10 +139,10 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 
 	extractCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	run := a.corpusTask.begin(cancel)
-	a.invalidateCorpus()
+	run := a.corpus.task.Begin(cancel)
+	a.corpus.invalidate()
 	tt.Frame()
-	if !a.corpusTask.active() || !a.corpusTask.current(run) {
+	if !a.corpus.task.Active() || !a.corpus.task.Current(run) {
 		t.Fatal("simulated corpus extraction did not start")
 	}
 	if !tt.HasText("提取中…") || !tt.HasText("停止提取") {
@@ -157,7 +157,7 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("stop corpus extraction: %v", err)
 	}
 	tt.Frame()
-	if a.corpusTask.active() || a.corpusTask.current(run) {
+	if a.corpus.task.Active() || a.corpus.task.Current(run) {
 		t.Fatal("corpus extraction stayed active after stopping")
 	}
 	select {

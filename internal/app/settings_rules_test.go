@@ -52,7 +52,7 @@ func TestRulesPageEditsAndRestores(t *testing.T) {
 	if !tt.HasText("当前摘要") || !tt.HasText("编辑摘要") || !tt.HasText("恢复上一版") {
 		t.Fatalf("rules page texts = %q", tt.Texts())
 	}
-	if !a.saveRulesText(projectID, "第一条规则：少用副词。") {
+	if !a.rules.saveText(projectID, "第一条规则：少用副词。") {
 		t.Fatal("the first summary was not saved")
 	}
 	tt.Frame()
@@ -62,13 +62,13 @@ func TestRulesPageEditsAndRestores(t *testing.T) {
 	if !tt.HasText("第一条规则：少用副词。") {
 		t.Fatalf("the rules page did not show the saved text: %q", tt.Texts())
 	}
-	if !a.saveRulesText(projectID, "第二条规则：环境描写不超过两句。") {
+	if !a.rules.saveText(projectID, "第二条规则：环境描写不超过两句。") {
 		t.Fatal("the second summary was not saved")
 	}
 	if len(a.session.Payload.World.SummaryPreviousRevisions) != 1 {
 		t.Fatalf("revisions = %+v", a.session.Payload.World.SummaryPreviousRevisions)
 	}
-	a.restoreRulesRevision(projectID)
+	a.rules.restoreRevision(projectID)
 	if a.session.Payload.World.LongTermRules != "第一条规则：少用副词。" {
 		t.Fatalf("restored rules = %q", a.session.Payload.World.LongTermRules)
 	}
@@ -82,7 +82,7 @@ func TestRulesSummarySavesForAClosedBook(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.RefreshProjects()
-	if !a.saveRulesText(other.ID, "只写短句，不用长段。") {
+	if !a.rules.saveText(other.ID, "只写短句，不用长段。") {
 		t.Fatal("a closed book rejected the summary")
 	}
 	payload, err := a.store.LoadPayload(other.ID)
@@ -93,7 +93,7 @@ func TestRulesSummarySavesForAClosedBook(t *testing.T) {
 		t.Fatalf("stored rules = %q", payload.World.LongTermRules)
 	}
 	tt := ui.NewTester(a.View, 1280, 820)
-	a.rulesProjectID = other.ID
+	a.rules.projectID = other.ID
 	a.router.Push("/materials/rules")
 	settlePage(tt)
 	if !tt.HasText("只写短句，不用长段。") {

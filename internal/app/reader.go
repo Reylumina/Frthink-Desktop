@@ -27,59 +27,65 @@ func (a *App) readerPage(id string) {
 		})
 		return
 	}
-	s.SyncReader(a)
+	r := s.reader
+	r.SyncReader(a)
 	a.applyPendingReaderOffset(s)
-	props := a.readerProps(s, id)
-	if s.ReaderDarkPage {
-		sheet := ui.Themed(func() *ui.Theme {
-			return a.ensureReaderDarkTheme(c.Theme())
-		}).Style(kit.FillAreaStyle, style.Background(design.ReaderDarkPaper))
-		if !a.railHidden.Peek() && !isNarrow() {
-			sheet.Style(style.Radius(RadiusSheet), style.Overflow(style.Clip))
+	ui.Dynamic(func() {
+		r.readerChromeSignal().Get()
+		props := a.readerProps(s, id)
+		if r.ReaderDarkPage {
+			sheet := ui.Themed(func() *ui.Theme {
+				return a.ensureReaderDarkTheme(c.Theme())
+			}).Style(kit.FillAreaStyle, style.Background(design.ReaderDarkPaper))
+			if !a.railHidden.Peek() && !isNarrow() {
+				sheet.Style(style.Radius(RadiusSheet), style.Overflow(style.Clip))
+			}
+			sheet.Children(func() { readerview.Render(props) })
+			return
 		}
-		sheet.Children(func() { readerview.Render(props) })
-		return
-	}
-	readerview.Render(props)
+		readerview.Render(props)
+	})
 }
 
 func (a *App) applyPendingReaderOffset(s *Session) {
+	r := s.reader
 	state := findStateFor(s)
 	target := state.pendingReaderOffset
 	if target < 0 {
 		return
 	}
-	if readerListStartsAtOffset(s, target) {
+	if readerListStartsAtOffset(r, target) {
 		state.pendingReaderOffset = -1
-		s.readerJumpPending = false
+		r.readerJumpPending = false
 		return
 	}
 	s.Payload.ReaderOffset = target
-	if index := s.readerIndexForOffset(target); index >= 0 {
-		s.readerJumpRow = index + 1
-		s.readerJumpPending = true
-		s.scrollReaderTo(index, style.Start)
+	if index := r.readerIndexForOffset(target); index >= 0 {
+		r.readerJumpRow = index + 1
+		r.readerJumpPending = true
+		r.scrollReaderTo(index, style.Start)
 	}
 }
 
-func readerListStartsAtOffset(s *Session, offset int) bool {
-	if s.ReaderList == nil || !s.ReaderList.Valid() || !s.ReaderPrepared {
+func readerListStartsAtOffset(r *sessionReader, offset int) bool {
+	if r.ReaderList == nil || !r.ReaderList.Valid() || !r.ReaderPrepared {
 		return false
 	}
-	first, _ := s.ReaderList.Visible()
-	return first >= 0 && first < s.readerParagraphCount() &&
-		s.readerParagraphUTF16(first) == offset
+	first, _ := r.ReaderList.Visible()
+	return first >= 0 && first < r.readerParagraphCount() &&
+		r.readerParagraphUTF16(first) == offset
 }
 
 func (a *App) readerProps(s *Session, id string) readerview.Props {
-	top := s.readerTopOffset()
+	r := s.reader
+	top := r.readerTopOffset()
 	narrow := isNarrow() || a.pageWidth() < 760
 	toolbarNarrow := isNarrow()
 	meta := ""
 	if !toolbarNarrow {
 		meta = a.readerMetaLine(s, top)
 	}
-	chapter := s.ReaderChapterAt(top)
+	chapter := r.ReaderChapterAt(top)
 	chapterLabel := s.Project.Title
 	chapterID := ""
 	if chapter != nil {
@@ -94,115 +100,116 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 		UIFont:               a.uiFontFamily(),
 		Narrow:               narrow,
 		ShowTOCButton:        toolbarNarrow,
-		InlineChapters:       isNarrow() && s.ReaderShowChapters,
+		InlineChapters:       isNarrow() && r.ReaderShowChapters,
 		Chapters:             s.Payload.Chapters,
 		CurrentChapterID:     chapterID,
 		ChapterLabel:         chapterLabel,
-		Progress:             s.ReaderProgress(top),
+		Progress:             r.ReaderProgress(top),
 		WordCount:            s.WordCount,
-		TranslationMode:      s.ReaderTranslationMode,
-		ReaderShowChapters:   s.ReaderShowChapters,
-		DarkPage:             s.ReaderDarkPage,
+		TranslationMode:      r.ReaderTranslationMode,
+		ReaderShowChapters:   r.ReaderShowChapters,
+		DarkPage:             r.ReaderDarkPage,
 		ReaderBandWidth:      a.readerBandWidth(narrow),
-		BodyRev:              s.readerBodySignal(),
-		FontRev:              s.readerFontSignal(),
-		Query:                s.readerQuerySignal(),
-		SearchOpen:           s.readerShowSearchSignal(),
-		DisplayOpen:          s.readerShowDisplaySignal(),
-		MoreOpen:             s.readerShowMoreSignal(),
+		BodyRev:              r.readerBodySignal(),
+		FontRev:              r.readerFontSignal(),
+		Query:                r.readerQuerySignal(),
+		SearchOpen:           r.readerShowSearchSignal(),
+		DisplayOpen:          r.readerShowDisplaySignal(),
+		MoreOpen:             r.readerShowMoreSignal(),
 		Typography:           a.bodyTypography,
 		TextWidth:            func() float32 { return a.readerTextWidth(narrow) },
-		ParagraphCount:       s.readerParagraphCount,
-		ParagraphAt:          s.readerParagraphAt,
-		ParagraphUTF16:       s.readerParagraphUTF16,
-		TranslatedParagraphs: s.TranslatedParagraphs,
-		ChapterAt:            s.ReaderChapterAt,
-		MatchCount:           func() int { return len(s.ReaderMatches) },
-		MatchPosition:        func() int { return s.ReaderMatch },
+		ParagraphCount:       r.readerParagraphCount,
+		ParagraphAt:          r.readerParagraphAt,
+		ParagraphUTF16:       r.readerParagraphUTF16,
+		TranslatedParagraphs: r.TranslatedParagraphs,
+		ChapterAt:            r.ReaderChapterAt,
+		MatchCount:           func() int { return len(r.ReaderMatches) },
+		MatchPosition:        func() int { return r.ReaderMatch },
 		MatchAt: func(index int) int {
-			if index < 0 || index >= len(s.ReaderMatches) {
+			if index < 0 || index >= len(r.ReaderMatches) {
 				return -1
 			}
-			return s.ReaderMatches[index]
+			return r.ReaderMatches[index]
 		},
 		HasBookmark:    func() bool { return s.Payload.ReaderBookmarkOffset > 0 },
-		PendingJumpRow: s.readerJumpRow,
+		PendingJumpRow: r.readerJumpRow,
 		OnListReady: func(list *ui.ListElement[int, int]) {
-			s.ReaderList = list
+			r.ReaderList = list
 			a.scrollReaderToPendingOffset(s, list)
 		},
-		OnJumpConsumed: func() { s.readerJumpRow = 0 },
+		OnJumpConsumed: func() { r.readerJumpRow = 0 },
 		OnTranslate: func() {
-			a.leaveReader(s, id, s.readerTopOffset(), routeTranslate(id))
+			a.leaveReader(s, id, r.readerTopOffset(), routeTranslate(id))
 		},
 		OnBack: func() {
-			a.leaveReader(s, id, s.readerTopOffset(), routeWrite(id))
+			a.leaveReader(s, id, r.readerTopOffset(), routeWrite(id))
 		},
 		OnEdit: func() {
 			a.editReaderChapter(s, id)
 		},
 		OnToggleChapters: func() {
-			s.ReaderShowChapters = !s.ReaderShowChapters
-			a.Invalidate()
+			r.ReaderShowChapters = !r.ReaderShowChapters
+			r.bumpChrome(a)
 		},
 		OnSelectSource: func(translation bool) {
-			if s.ReaderTranslationMode == translation {
+			if r.ReaderTranslationMode == translation {
 				return
 			}
-			s.ReaderTranslationMode = translation
-			a.Invalidate()
+			r.ReaderTranslationMode = translation
+			r.bumpChrome(a)
 		},
 		OnSearchQueryChange: func(query string) {
-			s.readerQuerySignal().Set(query)
-			s.SearchReader(a)
-			s.bumpReaderBody()
+			r.readerQuerySignal().Set(query)
+			r.SearchReader(a)
+			r.bumpReaderBody()
 		},
-		OnPreviousMatch: func() { s.NextReaderMatch(-1) },
-		OnNextMatch:     func() { s.NextReaderMatch(1) },
+		OnPreviousMatch: func() { r.NextReaderMatch(-1) },
+		OnNextMatch:     func() { r.NextReaderMatch(1) },
 		OnPreviousChapter: func() {
-			s.StepReaderChapter(-1, s.readerTopOffset())
-			a.Invalidate()
+			r.StepReaderChapter(-1, r.readerTopOffset())
+			r.bumpChrome(a)
 		},
 		OnNextChapter: func() {
-			s.StepReaderChapter(1, s.readerTopOffset())
-			a.Invalidate()
+			r.StepReaderChapter(1, r.readerTopOffset())
+			r.bumpChrome(a)
 		},
 		OnSelectChapter: func(chapter models.Chapter) {
-			s.JumpReaderChapter(chapter)
-			a.Invalidate()
+			r.JumpReaderChapter(chapter)
+			r.bumpChrome(a)
 		},
-		OnSetBookmark:   func() { s.SetReaderBookmark(a) },
-		OnJumpBookmark:  func() { s.JumpReaderBookmark() },
-		OnClearBookmark: func() { s.ClearReaderBookmark(a) },
+		OnSetBookmark:   func() { r.SetReaderBookmark(a) },
+		OnJumpBookmark:  func() { r.JumpReaderBookmark() },
+		OnClearBookmark: func() { r.ClearReaderBookmark(a) },
 		OnExportBody:    func() { a.exportProjectBody(s.Project) },
 		OnGoTranslate:   func() { a.pushPage(routeTranslate(s.Project.ID)) },
 		OnSelectReaderFont: func(choice models.ReaderFontChoice) {
 			a.settings.ReaderFont = choice
 			a.scheduleSettingsSave()
-			s.bumpReaderBody()
-			s.bumpReaderFont()
+			r.bumpReaderBody()
+			r.bumpReaderFont()
 		},
 		OnDisplayTypography: func(size, lineHeight, gap float64) {
 			a.settings.ReaderDisplayFontSize = size
 			a.settings.ReaderDisplayLineHeight = lineHeight
 			a.settings.ReaderDisplayParagraphGap = gap
 			a.scheduleSettingsSave()
-			s.bumpReaderBody()
+			r.bumpReaderBody()
 		},
 		OnDarkPageChange: func(enabled bool) {
-			s.ReaderDarkPage = enabled
-			a.Invalidate()
+			r.ReaderDarkPage = enabled
+			r.bumpChrome(a)
 		},
 	}
 }
 
 func (a *App) scrollReaderToPendingOffset(s *Session, list *ui.ListElement[int, int]) {
+	r := s.reader
 	state := findStateFor(s)
 	target := state.pendingReaderOffset
 	if target < 0 {
 		return
 	}
-	index := s.readerIndexForOffset(target)
+	index := r.readerIndexForOffset(target)
 	if index < 0 {
 		return
 	}
@@ -217,7 +224,7 @@ func (a *App) scrollReaderToPendingOffset(s *Session, list *ui.ListElement[int, 
 		ui.AfterFrame(func() {
 			if state.pendingReaderOffset == target && list.Valid() {
 				state.pendingReaderOffset = -1
-				s.readerJumpPending = false
+				r.readerJumpPending = false
 			}
 		})
 	})
@@ -236,10 +243,10 @@ func (a *App) leaveReader(s *Session, id string, top int, route string) {
 
 func (a *App) editReaderChapter(s *Session, id string) {
 	findStateFor(s).pendingReaderOffset = -1
-	top := s.readerTopOffset()
+	top := s.reader.readerTopOffset()
 	s.Payload.ReaderOffset = top
 	target := top
-	if chapter := s.ReaderChapterAt(top); chapter != nil {
+	if chapter := s.reader.ReaderChapterAt(top); chapter != nil {
 		target = chapter.Location
 	}
 	s.SaveNow(a)
@@ -249,7 +256,7 @@ func (a *App) editReaderChapter(s *Session, id string) {
 
 func (a *App) readerMetaLine(s *Session, top int) string {
 	meta := make([]string, 0, 2)
-	if chapter := s.ReaderChapterAt(top); chapter != nil {
+	if chapter := s.reader.ReaderChapterAt(top); chapter != nil {
 		meta = append(meta, chapter.Title)
 	}
 	meta = append(meta, textutil.FormatCount(s.WordCount)+" 字")

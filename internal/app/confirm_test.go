@@ -11,7 +11,7 @@ import (
 func TestInWindowConfirmDelete(t *testing.T) {
 	a := newTestApp(t)
 	accepted := false
-	a.askConfirm("确认删除", "删除「示例书稿」？", true, func() { accepted = true })
+	a.confirm.ask("确认删除", "删除「示例书稿」？", true, func() { accepted = true })
 	tt := ui.NewTester(a.View, 1280, 820)
 	tt.Frame()
 	if !tt.HasText("确认删除") || !tt.HasText("删除「示例书稿」？") {
@@ -24,7 +24,7 @@ func TestInWindowConfirmDelete(t *testing.T) {
 	if !accepted {
 		t.Fatal("the accepted action did not run")
 	}
-	if a.confirmOpen.Peek() {
+	if a.confirm.open.Peek() {
 		t.Fatal("dialog stayed open after deleting")
 	}
 }
@@ -35,7 +35,7 @@ func TestAskConfirmUpdatesOpenDialogReactively(t *testing.T) {
 	a := newTestApp(t)
 	first := false
 	second := false
-	a.askConfirm("第一次确认", "第一条提示", false, func() { first = true })
+	a.confirm.ask("第一次确认", "第一条提示", false, func() { first = true })
 	tt := ui.NewTester(a.View, 1280, 820)
 	t.Cleanup(tt.Close)
 	tt.Frame()
@@ -46,9 +46,9 @@ func TestAskConfirmUpdatesOpenDialogReactively(t *testing.T) {
 
 	rev := a.rev.Peek()
 	from := len(tt.Remakes())
-	a.askConfirm("第二次确认", "第二条提示", true, func() { second = true })
+	a.confirm.ask("第二次确认", "第二条提示", true, func() { second = true })
 	tt.Frame()
-	if !a.confirmOpen.Peek() {
+	if !a.confirm.open.Peek() {
 		t.Fatal("updating the open confirmation closed it")
 	}
 	if !tt.HasExactText("第二次确认") || !tt.HasExactText("第二条提示") || !tt.HasExactText("删除") {
@@ -72,7 +72,7 @@ func TestAskConfirmUpdatesOpenDialogReactively(t *testing.T) {
 	if first || !second {
 		t.Fatalf("accept actions: first=%v second=%v", first, second)
 	}
-	if a.confirmOpen.Peek() {
+	if a.confirm.open.Peek() {
 		t.Fatal("dialog stayed open after accepting")
 	}
 	assertReactiveClean(t, tt)
@@ -85,8 +85,8 @@ func TestConfirmDeleteCharacterByIDSurvivesMutatedSlice(t *testing.T) {
 	charA := models.NewCharacterCard("沈默")
 	charB := models.NewCharacterCard("林晚")
 	s.Payload.World.Characters = []models.CharacterCard{charA, charB}
-	a.setWorldSection("人物卡")
-	a.setWorldCharacter(0)
+	a.world.setWorldSection("人物卡")
+	a.world.setWorldCharacter(0)
 
 	tt := ui.NewTester(a.View, 1280, 820)
 	a.router.Replace("/world/" + s.Project.ID)

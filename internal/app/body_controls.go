@@ -113,6 +113,7 @@ func (a *App) bodyRangeControls(s *Session) {
 				style.Grow(1),
 			)
 			ui.Text(func() string {
+				a.writerControlsRev.Get()
 				bodyIdxSig.Get()
 				return bodyRangeLabel(s)
 			}).Style(
@@ -138,28 +139,31 @@ func (a *App) bodyRangeControls(s *Session) {
 }
 
 func (a *App) continuationAnchorControls(s *Session) {
-	c := ui.Current()
-	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill)).Children(func() {
-			ui.Text("续写锚点").Style(
-				style.FontSize(TypeMicroSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-				style.Grow(1),
-			)
-			ui.Text(continuationAnchorLabel(s)).Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
-			)
-		})
-		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-			textAction("设为光标处").OnClick(func() {
-				a.setContinuationAnchor(s)
+	ui.Dynamic(func() {
+		a.writerControlsRev.Get()
+		c := ui.Current()
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill)).Children(func() {
+				ui.Text("续写锚点").Style(
+					style.FontSize(TypeMicroSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.Grow(1),
+				)
+				ui.Text(continuationAnchorLabel(s)).Style(
+					style.FontSize(TypeCaptionSize),
+					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				)
 			})
-			textAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
-				s.Payload.ContinuationAnchor = nil
-				s.scheduleSave(a)
-				a.Invalidate()
-				a.Toast("已取消续写锚点")
+			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+				textAction("设为光标处").OnClick(func() {
+					a.setContinuationAnchor(s)
+				})
+				textAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
+					s.Payload.ContinuationAnchor = nil
+					s.scheduleSave(a)
+					bumpRevSignal(a, &a.writerControlsRev)
+					a.Toast("已取消续写锚点")
+				})
 			})
 		})
 	})
@@ -206,7 +210,7 @@ func (a *App) setContinuationAnchor(s *Session) {
 	offset = min(offset, total)
 	s.Payload.ContinuationAnchor = &offset
 	s.scheduleSave(a)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerControlsRev)
 	if offset >= total {
 		a.Toast("续写锚点已设在正文末尾")
 		return
@@ -217,7 +221,7 @@ func (a *App) setContinuationAnchor(s *Session) {
 // importManuscript replaces the whole book body with a plain-text file. It
 // resets the paged body window so every old page is rewritten or removed.
 func (a *App) importManuscript(s *Session) {
-	a.showOpenFile("导入正文", []string{"txt", "md", "markdown"}, func(path string) {
+	a.fileDialog.showOpenFile("导入正文", []string{"txt", "md", "markdown"}, func(path string) {
 		a.applyManuscriptFile(s, path)
 	})
 }
@@ -305,7 +309,7 @@ func (a *App) exportManuscript(s *Session) {
 				a.Error("当前作品暂无可导出的正文。")
 				return
 			}
-			a.showSaveFile("导出正文", projectExportName(s.Project.Title, "txt"), []string{"txt"}, func(path string) {
+			a.fileDialog.showSaveFile("导出正文", projectExportName(s.Project.Title, "txt"), []string{"txt"}, func(path string) {
 				a.writeManuscriptExport(path, text)
 			})
 		})

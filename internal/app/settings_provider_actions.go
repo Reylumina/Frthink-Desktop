@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/core/workflow"
 )
 
 func (a *App) fetchProviderModels(provider *models.ProviderSetting, announce bool) {
@@ -15,7 +16,7 @@ func (a *App) fetchProviderModels(provider *models.ProviderSetting, announce boo
 		return
 	}
 	key := a.providerAPIKey(provider)
-	if strings.TrimSpace(key) == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
+	if strings.TrimSpace(key) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		if announce {
 			a.Toast("先填写 API Key")
 		}
@@ -72,13 +73,15 @@ func (a *App) fetchProviderModels(provider *models.ProviderSetting, announce boo
 					}); i >= 0 {
 						a.settings.Providers[i].Model = names[0]
 						a.scheduleSettingsSave()
+						if a.settings.ActiveProviderID == snapshot.ID {
+							writeSignal(a, &a.composerPillRev, a.composerPillRev.Peek()+1)
+						}
 					}
 					a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))
 				}
 				a.ensureReasoningCaps(&snapshot)
 			}
 			a.bumpProviderRev()
-			a.Invalidate()
 		})
 	}()
 }
@@ -92,7 +95,7 @@ func (a *App) FetchProviderModels(provider *models.ProviderSetting) {
 // TestProvider sends one short request off the UI thread.
 func (a *App) TestProvider(provider *models.ProviderSetting) {
 	key := a.providerAPIKey(provider)
-	if key == "" && !isLoopbackBaseURL(provider.BaseURLForDisplay()) {
+	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		a.Toast("先填写 API Key")
 		return
 	}

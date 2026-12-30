@@ -17,6 +17,7 @@ import (
 
 	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
+	"frthink/internal/core/workflow"
 )
 
 func TestReaderTextWidthFitsThePage(t *testing.T) {
@@ -57,20 +58,20 @@ func TestTranslationBatch(t *testing.T) {
 	a.settings.OwnerID = "test-owner"
 	a.apiKeys[provider.ID] = "test-key"
 
-	a.session.Source.Set("Hello world. This sentence is long enough to stand alone in the translation plan.")
-	a.session.RebuildTranslationPlan()
-	if len(a.session.TranslationPlan) == 0 {
+	a.session.translator.Source.Set("Hello world. This sentence is long enough to stand alone in the translation plan.")
+	a.session.translator.RebuildTranslationPlan()
+	if len(a.session.translator.TranslationPlan) == 0 {
 		t.Fatal("empty plan")
 	}
-	a.session.StartTranslation(a, []int{0}, false)
+	a.session.translator.StartTranslation(a, []int{0}, false)
 	waitFor(t, "translation to finish", func() bool {
-		return !a.session.TranslationRunning && len(a.session.Translations) > 0
+		return !a.session.translator.TranslationRunning && len(a.session.translator.Translations) > 0
 	})
 	if requests.Load() == 0 {
 		t.Fatal("no translation request")
 	}
-	if len(a.session.Translations) != 1 || a.session.Translations[0].Payload != "译文" {
-		t.Fatalf("translations = %+v", a.session.Translations)
+	if len(a.session.translator.Translations) != 1 || a.session.translator.Translations[0].Payload != "译文" {
+		t.Fatalf("translations = %+v", a.session.translator.Translations)
 	}
 	stored, err := a.store.LoadTranslations(a.session.Project.ID)
 	if err != nil || len(stored) != 1 || stored[0].Payload != "译文" {
@@ -83,15 +84,15 @@ func TestTranslationReplan(t *testing.T) {
 	s := a.session
 	hashA := models.ContentHash("A")
 	hashB := models.ContentHash("B")
-	s.Translations = []models.TranslationSegment{
+	s.translator.Translations = []models.TranslationSegment{
 		models.NewTranslationSegment(a.settings.OwnerID, s.Project.ID, hashA, 0, "甲"),
 		models.NewTranslationSegment(a.settings.OwnerID, s.Project.ID, hashB, 1, "乙"),
 	}
-	s.applyTranslation(models.PlannedTranslation{Index: 0, Text: "X", Hash: models.ContentHash("X")}, "新", a.settings.OwnerID)
-	if len(s.Translations) != 3 {
-		t.Fatalf("translations = %+v", s.Translations)
+	s.translator.applyTranslation(models.PlannedTranslation{Index: 0, Text: "X", Hash: models.ContentHash("X")}, "新", a.settings.OwnerID)
+	if len(s.translator.Translations) != 3 {
+		t.Fatalf("translations = %+v", s.translator.Translations)
 	}
-	for _, segment := range s.Translations {
+	for _, segment := range s.translator.Translations {
 		if segment.SourceHash == hashA && segment.Payload != "甲" {
 			t.Fatalf("A was overwritten: %+v", segment)
 		}
@@ -116,7 +117,7 @@ func TestMergeBackupSettings(t *testing.T) {
 		"worldbooks":[{"id":"w1","title":"港城","content":"浓雾常年不散","enabled":true}],
 		"corpusLibraries":[]
 	}`)
-	if err := a.mergeBackupSettings(raw); err != nil {
+	if err := a.archive.mergeBackupSettings(raw); err != nil {
 		t.Fatal(err)
 	}
 	if a.settings.GlobalPreset != "导入预设" || a.settings.ReservedOutputTokens != 2222 {
@@ -150,7 +151,7 @@ func TestWorldRefreshWindow(t *testing.T) {
 	a := newTestApp(t)
 	a.settings.InputBudgetTokens = 32768
 	a.settings.ReservedOutputTokens = 32768
-	size, overlap, err := a.worldRefreshWindow("deepseek-flash", nil, "", "")
+	size, overlap, err := a.world.worldRefreshWindow("deepseek-flash", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestWorldRefreshWindow(t *testing.T) {
 		t.Fatalf("size=%d overlap=%d", size, overlap)
 	}
 	a.settings.InputBudgetTokens = 8000
-	smaller, smallOverlap, err := a.worldRefreshWindow("deepseek-flash", nil, "", "")
+	smaller, smallOverlap, err := a.world.worldRefreshWindow("deepseek-flash", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,12 +193,12 @@ func TestWorldRefreshProvider(t *testing.T) {
 	text := "某人在某城守夜。门外有人停下。"
 	a.session.Body.Set(text)
 
-	a.startWorldRefresh(a.session)
+	a.world.startWorldRefresh(a.session)
 	waitFor(t, "world refresh to finish", func() bool {
-		return !a.worldTask.active()
+		return !a.world.worldTaskActive()
 	})
-	if requests.Load() == 0 || a.worldTask.active() {
-		t.Fatalf("requests=%d refreshing=%v", requests.Load(), a.worldTask.active())
+	if requests.Load() == 0 || a.world.worldTaskActive() {
+		t.Fatalf("requests=%d refreshing=%v", requests.Load(), a.world.worldTaskActive())
 	}
 	cards := a.session.Payload.World.Characters
 	if len(cards) != 1 || cards[0].Name != "某人" || cards[0].Identity != "守夜人" ||
@@ -235,16 +236,16 @@ func TestWorldRefreshCancel(t *testing.T) {
 	a.router.Push("/world/" + a.session.Project.ID)
 	tt.Frame()
 
-	a.startWorldRefresh(a.session)
+	a.world.startWorldRefresh(a.session)
 	tt.Frame()
 	if !tt.HasText("停止") {
 		t.Fatalf("stop action missing; texts = %q", tt.Texts())
 	}
-	waitFor(t, "refresh to start", a.worldTask.active)
+	waitFor(t, "refresh to start", a.world.worldTaskActive)
 	started := time.Now()
-	a.cancelWorldRefresh()
+	a.world.cancelWorldRefresh()
 	waitFor(t, "refresh to stop", func() bool {
-		return !a.worldTask.active()
+		return !a.world.worldTaskActive()
 	})
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("cancel took %s", elapsed)
@@ -255,7 +256,7 @@ func TestWorldRefreshCancel(t *testing.T) {
 }
 
 func TestWorldRefreshMerge(t *testing.T) {
-	payload, err := parseWorldRefresh("```json\n{\"characters_list\":[{\"name\":\"某人\",\"aliases\":[\"阿昭\"]}],\"styleNotes\":\"短句。\"}\n```")
+	payload, err := workflow.ParseWorldRefresh("```json\n{\"characters_list\":[{\"name\":\"某人\",\"aliases\":[\"阿昭\"]}],\"styleNotes\":\"短句。\"}\n```")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,10 +271,10 @@ func TestWorldRefreshMerge(t *testing.T) {
 	if world.StyleNotes != "短句。" {
 		t.Fatalf("style=%q", world.StyleNotes)
 	}
-	if _, err := parseWorldRefresh("no json here"); err == nil {
+	if _, err := workflow.ParseWorldRefresh("no json here"); err == nil {
 		t.Fatal("expected parse failure")
 	}
-	empty, err := parseWorldRefresh(`{"characters":[]}`)
+	empty, err := workflow.ParseWorldRefresh(`{"characters":[]}`)
 	if err != nil || len(empty.Characters) != 0 {
 		t.Fatalf("empty payload=%+v err=%v", empty, err)
 	}
@@ -281,27 +282,27 @@ func TestWorldRefreshMerge(t *testing.T) {
 
 func TestWorldRefreshChunks(t *testing.T) {
 	text := strings.Repeat("雨", 45000)
-	chunks := worldRefreshChunks(text, 0, 20000, 1200)
+	chunks := workflow.PlanChunks(text, 0, 20000, 1200)
 	if len(chunks) != 3 {
 		t.Fatalf("chunks=%d", len(chunks))
 	}
 	totalRunes := len([]rune(text))
-	if chunks[0].start != 0 || chunks[len(chunks)-1].end != totalRunes {
+	if chunks[0].Start != 0 || chunks[len(chunks)-1].End != totalRunes {
 		t.Fatalf("chunks=%+v", chunks)
 	}
 	for i, chunk := range chunks {
-		if chunk.end-chunk.start > 20000 {
-			t.Fatalf("chunk %d too large: %d", i, chunk.end-chunk.start)
+		if chunk.End-chunk.Start > 20000 {
+			t.Fatalf("chunk %d too large: %d", i, chunk.End-chunk.Start)
 		}
-		if got := len([]rune(chunk.textFrom(text))); got != chunk.end-chunk.start {
-			t.Fatalf("chunk %d text has %d runes, range says %d", i, got, chunk.end-chunk.start)
+		if got := len([]rune(chunk.TextFrom(text))); got != chunk.End-chunk.Start {
+			t.Fatalf("chunk %d text has %d runes, range says %d", i, got, chunk.End-chunk.Start)
 		}
-		if i > 0 && chunk.start >= chunks[i-1].end {
+		if i > 0 && chunk.Start >= chunks[i-1].End {
 			t.Fatalf("chunk %d does not overlap: %+v", i, chunks)
 		}
 	}
-	resumed := worldRefreshChunks(text, 19000, 20000, 1200)
-	if len(resumed) == 0 || resumed[0].start != 19000 || resumed[len(resumed)-1].end != totalRunes {
+	resumed := workflow.PlanChunks(text, 19000, 20000, 1200)
+	if len(resumed) == 0 || resumed[0].Start != 19000 || resumed[len(resumed)-1].End != totalRunes {
 		t.Fatalf("resumed=%+v", resumed)
 	}
 }
@@ -324,7 +325,7 @@ func TestWorldPage(t *testing.T) {
 		{"世界书", []string{"世界书"}},
 		{"模板与规则", []string{"长期规则", "仿写模板"}},
 	} {
-		a.setWorldSection(worldSection(tc.section))
+		a.world.setWorldSection(worldSection(tc.section))
 		a.Invalidate()
 		tt.Frame()
 		for _, want := range tc.want {
@@ -359,7 +360,7 @@ func TestArchiveImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	imported, err := a.applyArchive(backups)
+	imported, err := a.archive.applyArchive(backups)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,14 +410,14 @@ func TestArchiveImport(t *testing.T) {
 
 func TestTranslationPage(t *testing.T) {
 	a, tt := newBookTester(t, 1280, 820)
-	a.session.Source.Set("第一句。第二句。这是一个足够长的句子，用来测试翻译分段列表。")
-	a.session.RebuildTranslationPlan()
+	a.session.translator.Source.Set("第一句。第二句。这是一个足够长的句子，用来测试翻译分段列表。")
+	a.session.translator.RebuildTranslationPlan()
 	a.router.Push("/translate/" + a.session.Project.ID)
 	tt.Frame()
 	if !tt.HasText("翻译") || !tt.HasText("翻译全部") || !tt.HasText("原文") {
 		t.Fatalf("translation texts = %q", tt.Texts())
 	}
-	if len(a.session.TranslationPlan) == 0 {
+	if len(a.session.translator.TranslationPlan) == 0 {
 		t.Fatal("plan is empty")
 	}
 	if !tt.HasText("第 1 段") {
@@ -453,10 +454,10 @@ func TestReaderPage(t *testing.T) {
 	if !tt.HasText("阅读") || !tt.HasText("目录") || !tt.HasText("序章") {
 		t.Fatalf("reader texts = %q", tt.Texts())
 	}
-	a.session.SetReaderQuery("正文")
+	a.session.reader.SetReaderQuery("正文")
 	tt.Frame()
-	if len(a.session.ReaderMatches) != 1 {
-		t.Fatalf("matches = %v", a.session.ReaderMatches)
+	if len(a.session.reader.ReaderMatches) != 1 {
+		t.Fatalf("matches = %v", a.session.reader.ReaderMatches)
 	}
 	mid := newAppTester(t, a, 900, 700)
 	mid.Frame()

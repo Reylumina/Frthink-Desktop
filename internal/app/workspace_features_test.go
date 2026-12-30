@@ -113,7 +113,7 @@ func TestWorldApprovalAndBodyConflictPrompt(t *testing.T) {
 	}
 
 	// 2. confirmBodyConflict adopts remote text on confirmation.
-	app.confirmBodyConflict(app.session.Project.ID, models.BodyRecoveryPoint{
+	app.pcCoreCtrl.confirmBodyConflict(app.session.Project.ID, models.BodyRecoveryPoint{
 		BaseVersion: 1,
 		LocalText:   "本地正文",
 		Remote: &models.BodyConflictBranch{
@@ -135,8 +135,8 @@ func TestWorldApprovalAndBodyConflictPrompt(t *testing.T) {
 
 	// 3. CharacterLibrary: save current character to library and import into another book.
 	app.session.Payload.World.Characters = []models.CharacterCard{models.NewCharacterCard("沈清晏")}
-	app.setWorldSection("人物卡")
-	app.setWorldCharacter(0)
+	app.world.setWorldSection("人物卡")
+	app.world.setWorldCharacter(0)
 	app.router.Replace("/world/" + app.session.Project.ID)
 	settlePage(tester)
 	if err := tester.Click("存入人物卡库"); err != nil {

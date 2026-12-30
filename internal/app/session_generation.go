@@ -74,7 +74,7 @@ func (b streamDeltaBatch) apply(s *Session, a *App, assistantID string) {
 		s.bumpReasoningStreamRev(a)
 	}
 	if phaseChanged {
-		a.Invalidate()
+		bumpRevSignal(a, &a.agentTaskRev)
 	}
 }
 
@@ -188,7 +188,7 @@ func (s *Session) startGeneration(
 	run := s.streamRun
 	generatingID := assistantID
 	s.Payload.GeneratingMessageID = &generatingID
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerChatRev)
 
 	model := provider.ResolvedModel()
 	if a.agentMode {
@@ -313,7 +313,7 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 					s.appendContent(launch.assistantID, text)
 					s.finishStream(a, launch.assistantID, launch.model)
 				}
-				a.Invalidate()
+				bumpRevSignal(a, &a.writerChatRev)
 			})
 		}()
 		return
@@ -381,7 +381,7 @@ func (s *Session) consumeGenerationStream(gen generationStream) {
 			if !ok {
 				flush(func() {
 					s.finishStream(a, assistantID, model)
-					a.Invalidate()
+					bumpRevSignal(a, &a.writerChatRev)
 				})
 				return
 			}
@@ -404,14 +404,14 @@ func (s *Session) consumeGenerationStream(gen generationStream) {
 					if truncatedFinish(reason) {
 						a.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
 					}
-					a.Invalidate()
+					bumpRevSignal(a, &a.writerChatRev)
 				})
 				return
 			case llm.EventError:
 				streamErr := event.Err
 				flush(func() {
 					s.failStream(a, assistantID, streamErr)
-					a.Invalidate()
+					bumpRevSignal(a, &a.writerChatRev)
 				})
 				return
 			}

@@ -32,18 +32,6 @@ const (
 	updateStageError
 )
 
-type updateUIState struct {
-	stage      updateStage
-	available  *updater.Candidate
-	downloaded int64
-	total      int64
-	errText    string
-	failure    updateFailure
-	cancel     context.CancelFunc
-	backend    updater.Backend
-	updateRev  ui.Signal[uint64]
-}
-
 // updateFailure remembers which action last failed, so the error callout can
 // name it accurately and its retry button repeats that action.
 type updateFailure int
@@ -54,204 +42,241 @@ const (
 	updateFailureRelaunch
 )
 
-// revSignal returns the revision signal that wakes the update card.
-func (u *updateUIState) revSignal() *ui.Signal[uint64] { return &u.updateRev }
-
-func (a *App) updater() updater.Backend {
-	if a.update.backend != nil {
-		return a.update.backend
-	}
-	a.update.backend = updater.NewReleaseBackend()
-	return a.update.backend
+type updateController struct {
+	app        *App
+	stage      updateStage
+	available  *updater.Candidate
+	downloaded int64
+	total      int64
+	errText    string
+	failure    updateFailure
+	cancel     context.CancelFunc
+	backend    updater.Backend
+	updateRev  ui.Signal[uint64]
+	checkTimer *time.Timer
 }
 
-// bumpUpdateRev refreshes the local update status and actions.
-func (a *App) bumpUpdateRev() {
-	rev := a.update.revSignal()
+func newUpdateController(a *App) *updateController {
+	return &updateController{app: a}
+}
+
+// revSignal returns the revision signal that wakes the update card.
+func (u *updateController) revSignal() *ui.Signal[uint64] { return &u.updateRev }
+
+func (u *updateController) releaseBackend() updater.Backend {
+	if u.backend != nil {
+		return u.backend
+	}
+	u.backend = updater.NewReleaseBackend()
+	return u.backend
+}
+
+func (u *updateController) stopTimer() {
+	if u.checkTimer != nil {
+		u.checkTimer.Stop()
+		u.checkTimer = nil
+	}
+}
+
+func (u *updateController) stop() {
+	u.stopTimer()
+	if u.cancel != nil {
+		u.cancel()
+		u.cancel = nil
+	}
+}
+
+// bumpRev refreshes the local update status and actions.
+func (u *updateController) bumpRev() {
+	rev := u.revSignal()
 	rev.Set(rev.Peek() + 1)
 }
 
-// syncUpdateUI refreshes the update card and wakes the workspace rail only
-// when its badge changes.
-func (a *App) syncUpdateUI(previousNotice string) {
-	a.bumpUpdateRev()
-	if a.availableUpdateNotice() != previousNotice {
-		a.invalidateSidebar()
+// syncUI refreshes the update card and wakes the workspace rail only when its
+// badge changes.
+func (u *updateController) syncUI(previousNotice string) {
+	u.bumpRev()
+	if u.availableNotice() != previousNotice {
+		u.app.invalidateSidebar()
 	}
 }
 
-func (a *App) startUpdateCheck() { a.runUpdateCheck(false) }
+func (u *updateController) startCheck() { u.runCheck(false) }
 
 // StartAutoUpdateCheck runs one silent check after launch when the setting
 // allows it. Network and API failures leave no visible state; only a newer
 // release raises the sidebar notice.
-func (a *App) StartAutoUpdateCheck() {
-	if a.settings.DisableAutoUpdateCheck || a.update.stage != updateStageIdle || a.closed.Load() {
+func (u *updateController) StartAutoUpdateCheck() {
+	if u.app.settings.DisableAutoUpdateCheck || u.stage != updateStageIdle || u.app.closed.Load() {
 		return
 	}
-	if a.updateCheckTimer != nil {
-		a.updateCheckTimer.Stop()
-		a.updateCheckTimer = nil
-	}
+	u.stopTimer()
 	delay := autoUpdateCheckDelay
 	if delay <= 0 {
-		a.runUpdateCheck(true)
+		u.runCheck(true)
 		return
 	}
-	a.updateCheckTimer = time.AfterFunc(delay, func() {
-		a.Update(func() {
-			if a.closed.Load() || a.settings.DisableAutoUpdateCheck || a.update.stage != updateStageIdle {
+	u.checkTimer = time.AfterFunc(delay, func() {
+		u.app.Update(func() {
+			if u.app.closed.Load() || u.app.settings.DisableAutoUpdateCheck || u.stage != updateStageIdle {
 				return
 			}
-			a.runUpdateCheck(true)
+			u.runCheck(true)
 		})
 	})
 }
 
-// availableUpdateNotice returns the version to advertise in the sidebar, or
-// empty when there is no pending update or the author deferred that version.
-func (a *App) availableUpdateNotice() string {
-	if a.update.available == nil {
-		return ""
-	}
-	if a.update.stage != updateStageAvailable && a.update.stage != updateStageReady {
-		return ""
-	}
-	if a.update.available.Version == a.settings.UpdateSkippedVersion {
-		return ""
-	}
-	return a.update.available.Version
+// StartAutoUpdateCheck delegates the launch update check to the update
+// controller while preserving the App method used by main.go.
+func (a *App) StartAutoUpdateCheck() {
+	a.updater.StartAutoUpdateCheck()
 }
 
-func (a *App) runUpdateCheck(silent bool) {
-	if a.update.stage == updateStageChecking || a.update.stage == updateStageDownloading {
+// availableNotice returns the version to advertise in the sidebar, or empty
+// when there is no pending update or the author deferred that version.
+func (u *updateController) availableNotice() string {
+	if u.available == nil {
+		return ""
+	}
+	if u.stage != updateStageAvailable && u.stage != updateStageReady {
+		return ""
+	}
+	if u.available.Version == u.app.settings.UpdateSkippedVersion {
+		return ""
+	}
+	return u.available.Version
+}
+
+func (u *updateController) runCheck(silent bool) {
+	if u.stage == updateStageChecking || u.stage == updateStageDownloading {
 		return
 	}
-	backend := a.updater()
+	backend := u.releaseBackend()
 	if !backend.Enabled() {
 		if !silent {
-			previous := a.availableUpdateNotice()
-			a.update.stage = updateStageUnsupported
-			a.update.errText = ""
-			a.syncUpdateUI(previous)
+			previous := u.availableNotice()
+			u.stage = updateStageUnsupported
+			u.errText = ""
+			u.syncUI(previous)
 		}
 		return
 	}
-	if a.update.cancel != nil {
-		a.update.cancel()
+	if u.cancel != nil {
+		u.cancel()
 	}
-	ctx, cancel := context.WithCancel(a.lifecycleContext())
-	a.update.cancel = cancel
-	previous := a.availableUpdateNotice()
-	a.update.stage = updateStageChecking
-	a.update.errText = ""
-	a.update.available = nil
-	backend.SetMirror(a.settings.UpdateMirror)
-	a.syncUpdateUI(previous)
+	ctx, cancel := context.WithCancel(u.app.lifecycleContext())
+	u.cancel = cancel
+	previous := u.availableNotice()
+	u.stage = updateStageChecking
+	u.errText = ""
+	u.available = nil
+	backend.SetMirror(u.app.settings.UpdateMirror)
+	u.syncUI(previous)
 
 	go func() {
 		candidate, err := backend.Check(ctx)
-		a.Update(func() {
+		u.app.Update(func() {
 			if ctx.Err() != nil {
 				return
 			}
-			a.update.cancel = nil
+			u.cancel = nil
 			cancel()
-			previous := a.availableUpdateNotice()
+			previous := u.availableNotice()
 			if errors.Is(err, updater.ErrNoUpdatePublished) || (err == nil && candidate == nil) {
-				a.update.stage = updateStageUpToDate
-				a.syncUpdateUI(previous)
+				u.stage = updateStageUpToDate
+				u.syncUI(previous)
 				return
 			}
 			if err != nil {
 				if silent {
-					a.update.stage = updateStageIdle
-					a.update.errText = ""
-					a.syncUpdateUI(previous)
+					u.stage = updateStageIdle
+					u.errText = ""
+					u.syncUI(previous)
 					return
 				}
-				a.update.stage = updateStageError
-				a.update.failure = updateFailureCheck
-				a.update.errText = err.Error()
-				a.syncUpdateUI(previous)
+				u.stage = updateStageError
+				u.failure = updateFailureCheck
+				u.errText = err.Error()
+				u.syncUI(previous)
 				return
 			}
-			a.update.stage = updateStageAvailable
-			a.update.available = candidate
-			a.syncUpdateUI(previous)
+			u.stage = updateStageAvailable
+			u.available = candidate
+			u.syncUI(previous)
 		})
 	}()
 }
 
-func (a *App) startUpdateInstall() {
-	candidate := a.update.available
-	if candidate == nil || candidate.Install == nil || a.update.stage == updateStageDownloading {
+func (u *updateController) startInstall() {
+	candidate := u.available
+	if candidate == nil || candidate.Install == nil || u.stage == updateStageDownloading {
 		return
 	}
-	if a.update.cancel != nil {
-		a.update.cancel()
+	if u.cancel != nil {
+		u.cancel()
 	}
-	ctx, cancel := context.WithCancel(a.lifecycleContext())
-	previous := a.availableUpdateNotice()
-	a.update.cancel = cancel
-	a.update.stage = updateStageDownloading
-	a.update.downloaded = 0
-	a.update.total = 0
-	a.update.errText = ""
-	a.syncUpdateUI(previous)
+	ctx, cancel := context.WithCancel(u.app.lifecycleContext())
+	previous := u.availableNotice()
+	u.cancel = cancel
+	u.stage = updateStageDownloading
+	u.downloaded = 0
+	u.total = 0
+	u.errText = ""
+	u.syncUI(previous)
 
 	go func() {
 		err := candidate.Install(ctx, func(downloaded, total int64) {
-			a.Update(func() {
+			u.app.Update(func() {
 				if ctx.Err() != nil {
 					return
 				}
-				a.update.downloaded = downloaded
-				a.update.total = total
-				a.bumpUpdateRev()
+				u.downloaded = downloaded
+				u.total = total
+				u.bumpRev()
 			})
 		})
-		a.Update(func() {
+		u.app.Update(func() {
 			if ctx.Err() != nil {
 				return
 			}
-			a.update.cancel = nil
+			u.cancel = nil
 			cancel()
-			previous := a.availableUpdateNotice()
+			previous := u.availableNotice()
 			if err != nil {
-				a.update.stage = updateStageError
-				a.update.failure = updateFailureInstall
-				a.update.errText = err.Error()
-				a.syncUpdateUI(previous)
+				u.stage = updateStageError
+				u.failure = updateFailureInstall
+				u.errText = err.Error()
+				u.syncUI(previous)
 				return
 			}
-			a.update.stage = updateStageReady
-			a.syncUpdateUI(previous)
+			u.stage = updateStageReady
+			u.syncUI(previous)
 		})
 	}()
 }
 
-// relaunchUpdate starts the downloaded installer. A launch failure keeps the
-// card open and reports why, as a download failure does.
-func (a *App) relaunchUpdate() {
-	if err := a.updater().Relaunch(); err != nil {
-		previous := a.availableUpdateNotice()
-		a.update.stage = updateStageError
-		a.update.failure = updateFailureRelaunch
-		a.update.errText = err.Error()
-		a.syncUpdateUI(previous)
+// relaunch starts the downloaded installer. A launch failure keeps the card
+// open and reports why, as a download failure does.
+func (u *updateController) relaunch() {
+	if err := u.releaseBackend().Relaunch(); err != nil {
+		previous := u.availableNotice()
+		u.stage = updateStageError
+		u.failure = updateFailureRelaunch
+		u.errText = err.Error()
+		u.syncUI(previous)
 	}
 }
 
-func (a *App) settingsUpdateCard() {
+func (u *updateController) settingsCard() {
 	c := ui.Current()
+	settings := &u.app.settings
 	moduleCard(moduleHead{Title: "软件更新"}, func() {
 		settingsValueRow("当前版本", "v"+version.Version)
-		autoCheck := !a.settings.DisableAutoUpdateCheck
+		autoCheck := !settings.DisableAutoUpdateCheck
 		settingSwitch(&autoCheck, "启动后自动检查更新", func() {
-			a.settings.DisableAutoUpdateCheck = !autoCheck
-			a.scheduleSettingsSave()
-			a.Invalidate()
+			settings.DisableAutoUpdateCheck = !autoCheck
+			u.app.scheduleSettingsSave()
+			u.bumpRev()
 		})
 		ui.Row().Style(formRowStyle).Children(func() {
 			ui.Text("镜像加速").Style(
@@ -261,53 +286,54 @@ func (a *App) settingsUpdateCard() {
 				style.NoShrink(true),
 			)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				settingTextInput(&a.settings.UpdateMirror, "镜像加速", "可选，留空自动选择", false, func() {
-					a.scheduleSettingsSave()
+				settingTextInput(&settings.UpdateMirror, "镜像加速", "可选，留空自动选择", false, func() {
+					u.app.scheduleSettingsSave()
 				})
 			})
 		})
 		ui.Dynamic(func() {
-			a.update.revSignal().Get()
-			a.updateCardStatus(c)
+			u.revSignal().Get()
+			u.cardStatus(c)
 		})
 	})
 }
 
-// updateCardStatus renders the update status, release notes and actions inside
-// the card's local revision boundary.
-func (a *App) updateCardStatus(c *ui.Context) {
-	a.updateCardStatusView()
-	if a.update.available != nil && strings.TrimSpace(a.update.available.Notes) != "" {
+// cardStatus renders the update status, release notes and actions inside the
+// card's local revision boundary.
+func (u *updateController) cardStatus(c *ui.Context) {
+	u.cardStatusView()
+	if u.available != nil && strings.TrimSpace(u.available.Notes) != "" {
 		ui.Text("更新日志").Style(
 			style.FontSize(TypeCaptionSize),
 			style.FontWeight(600),
 			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
 		)
+		md := &u.app.md
 		ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
-			a.md.Theme = a.chatMarkdownTheme(theme)
+			md.Theme = u.app.chatMarkdownTheme(theme)
 		})
-		markdown.View(strings.TrimSpace(a.update.available.Notes), &a.md)
+		markdown.View(strings.TrimSpace(u.available.Notes), md)
 	}
-	a.updateCardActions()
+	u.cardActions()
 }
 
-// updateCardStatusView maps the updater stage onto the shared status
-// primitives: semantic badges for states, a progress readout for downloads and
-// an error callout for failures.
-func (a *App) updateCardStatusView() {
-	if a.update.stage == updateStageError {
-		title, retry := a.updateErrorPresentation()
-		kit.ErrorCallout(title, a.update.errText, "重试", retry)
+// cardStatusView maps the updater stage onto the shared status primitives:
+// semantic badges for states, a progress readout for downloads and an error
+// callout for failures.
+func (u *updateController) cardStatusView() {
+	if u.stage == updateStageError {
+		title, retry := u.errorPresentation()
+		kit.ErrorCallout(title, u.errText, "重试", retry)
 		return
 	}
-	spec, ok := a.updateStatusSpec()
+	spec, ok := u.statusSpec()
 	if !ok {
 		return
 	}
-	if a.update.stage == updateStageDownloading {
+	if u.stage == updateStageDownloading {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			updateStatusRow(spec)
-			detail, fraction := a.updateDownloadReadout()
+			detail, fraction := u.downloadReadout()
 			kit.ProgressReadout("下载进度", detail, fraction)
 		})
 		return
@@ -321,8 +347,8 @@ type updateStatusSpec struct {
 	hint  string
 }
 
-func (a *App) updateStatusSpec() (updateStatusSpec, bool) {
-	switch a.update.stage {
+func (u *updateController) statusSpec() (updateStatusSpec, bool) {
+	switch u.stage {
 	case updateStageChecking:
 		return updateStatusSpec{badge: "检查中", tone: kit.StatusActive}, true
 	case updateStageUpToDate:
@@ -334,11 +360,11 @@ func (a *App) updateStatusSpec() (updateStatusSpec, bool) {
 			hint:  "当前为便携版或开发版，请前往 Releases 页面手动更新。",
 		}, true
 	case updateStageAvailable:
-		if a.update.available == nil {
+		if u.available == nil {
 			return updateStatusSpec{}, false
 		}
 		return updateStatusSpec{
-			badge: "v" + a.update.available.Version + " 可用",
+			badge: "v" + u.available.Version + " 可用",
 			tone:  kit.StatusActive,
 		}, true
 	case updateStageDownloading:
@@ -375,65 +401,65 @@ func updateStatusRow(spec updateStatusSpec) {
 	})
 }
 
-// updateDownloadReadout formats the downloaded bytes and returns the fraction
-// for the progress bar, or -1 while the total is still unknown.
-func (a *App) updateDownloadReadout() (string, float64) {
+// downloadReadout formats the downloaded bytes and returns the fraction for
+// the progress bar, or -1 while the total is still unknown.
+func (u *updateController) downloadReadout() (string, float64) {
 	const mb = float64(1 << 20)
-	if a.update.total <= 0 {
-		if a.update.downloaded > 0 {
-			return fmt.Sprintf("%.1f MB", float64(a.update.downloaded)/mb), -1
+	if u.total <= 0 {
+		if u.downloaded > 0 {
+			return fmt.Sprintf("%.1f MB", float64(u.downloaded)/mb), -1
 		}
 		return "", -1
 	}
 	return fmt.Sprintf("%.1f / %.1f MB",
-		float64(a.update.downloaded)/mb,
-		float64(a.update.total)/mb,
-	), float64(a.update.downloaded) / float64(a.update.total)
+		float64(u.downloaded)/mb,
+		float64(u.total)/mb,
+	), float64(u.downloaded) / float64(u.total)
 }
 
-func (a *App) updateErrorPresentation() (string, func()) {
-	switch a.update.failure {
+func (u *updateController) errorPresentation() (string, func()) {
+	switch u.failure {
 	case updateFailureInstall:
-		return "更新失败", a.startUpdateInstall
+		return "更新失败", u.startInstall
 	case updateFailureRelaunch:
-		return "启动安装程序失败", a.relaunchUpdate
+		return "启动安装程序失败", u.relaunch
 	default:
-		return "无法检查更新", a.startUpdateCheck
+		return "无法检查更新", u.startCheck
 	}
 }
 
-func (a *App) updateCardActions() {
-	if a.update.stage == updateStageError {
+func (u *updateController) cardActions() {
+	if u.stage == updateStageError {
 		return
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-		switch a.update.stage {
+		switch u.stage {
 		case updateStageChecking:
 			quietButton("正在检查…").Disabled(true)
 		case updateStageAvailable:
 			primaryButton("立即更新").OnClick(func() {
-				a.startUpdateInstall()
+				u.startInstall()
 			})
 			secondaryButton("稍后").OnClick(func() {
-				if a.update.available != nil {
-					a.settings.UpdateSkippedVersion = a.update.available.Version
-					a.scheduleSettingsSave()
-					a.invalidateSidebar()
-					a.Toast("已暂缓提示 v" + a.update.available.Version)
+				if u.available != nil {
+					u.app.settings.UpdateSkippedVersion = u.available.Version
+					u.app.scheduleSettingsSave()
+					u.app.invalidateSidebar()
+					u.app.Toast("已暂缓提示 v" + u.available.Version)
 				}
 			})
 			secondaryButton("重新检查").OnClick(func() {
-				a.startUpdateCheck()
+				u.startCheck()
 			})
 		case updateStageDownloading:
 			quietButton("正在下载…").Disabled(true)
 		case updateStageReady:
 			primaryButton("立即重启更新").OnClick(func() {
-				a.relaunchUpdate()
+				u.relaunch()
 			})
 		default:
 			primaryButton("检查更新").OnClick(func() {
-				a.startUpdateCheck()
+				u.startCheck()
 			})
 		}
 	})

@@ -140,7 +140,7 @@ func (a *App) CreateBranch(project models.Project) {
 // open session so unsaved edits travel with the copy.
 func (a *App) branchSourceText(project models.Project) (string, error) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		return a.session.Source.String(), nil
+		return a.session.translator.Source.String(), nil
 	}
 	source, err := a.store.LoadSource(project.ID)
 	if err != nil {
@@ -153,8 +153,8 @@ func (a *App) branchSourceText(project models.Project) (string, error) {
 // their project field before saving.
 func (a *App) branchTranslations(project models.Project) ([]models.TranslationSegment, error) {
 	if a.session != nil && a.session.Project.ID == project.ID {
-		segments := make([]models.TranslationSegment, 0, len(a.session.Translations))
-		for _, segment := range a.session.Translations {
+		segments := make([]models.TranslationSegment, 0, len(a.session.translator.Translations))
+		for _, segment := range a.session.translator.Translations {
 			segment.Project = project.ID
 			segments = append(segments, segment)
 		}
@@ -210,7 +210,7 @@ func (a *App) purgeExpiredTrash() {
 		kept = append(kept, project)
 	}
 	a.projects = kept
-	a.projectsRev++
+	a.bumpProjectsRev()
 }
 
 // TrashProject moves a book out of the active shelf.

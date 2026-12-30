@@ -238,7 +238,7 @@ func (a *App) chatRailJumpTo(s *Session, row int) {
 	a.startRailLoop(s)
 	if last >= first && row >= first && row <= last {
 		a.rail.glide = 2
-		a.Invalidate()
+		bumpRevSignal(a, &a.writerRailRev)
 		return
 	}
 	height := c.Size().Get().Height
@@ -247,7 +247,7 @@ func (a *App) chatRailJumpTo(s *Session, row int) {
 	a.rail.glideFrom = s.ChatScroll.Y()
 	a.rail.glide = 1
 	s.ChatScroll.ScrollTo(0, to, motionScroll)
-	a.Invalidate()
+	bumpRevSignal(a, &a.writerRailRev)
 }
 
 // startRailLoop runs chatRailAdvance on each frame while a click jump is in
@@ -267,7 +267,7 @@ func (a *App) startRailLoop(s *Session) {
 			return true
 		}
 		if a.chatRailAdvance(s) {
-			a.Invalidate()
+			bumpRevSignal(a, &a.writerRailRev)
 		}
 		return a.rail.glide != 0
 	})

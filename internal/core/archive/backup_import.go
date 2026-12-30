@@ -84,6 +84,7 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 		Translations:    translations,
 		Narrative:       item.Narrative,
 		StoryGraph:      item.StoryGraph,
+		RoleplayArchive: item.RoleplayArchive,
 	}
 }
 

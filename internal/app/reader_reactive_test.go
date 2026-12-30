@@ -58,7 +58,7 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 
 	assertBodyOnlyRefresh := func(name string, before uint64) {
 		t.Helper()
-		if got := s.readerBodySignal().Peek(); got <= before {
+		if got := s.reader.readerBodySignal().Peek(); got <= before {
 			t.Fatalf("%s did not refresh the reader body signal: %d -> %d", name, before, got)
 		}
 		if got := a.rev.Peek(); got != pageRev {
@@ -74,61 +74,61 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 	}
 	tt.Frame()
 	focusReaderSearchField(t, tt)
-	bodyRev := s.readerBodySignal().Peek()
+	bodyRev := s.reader.readerBodySignal().Peek()
 	tt.Type("线索")
 	tt.Frame()
-	if len(s.ReaderMatches) != 2 || s.ReaderMatch != 0 {
-		t.Fatalf("reader search matches = %v, selected %d; want 2 matches at 0", s.ReaderMatches, s.ReaderMatch)
+	if len(s.reader.ReaderMatches) != 2 || s.reader.ReaderMatch != 0 {
+		t.Fatalf("reader search matches = %v, selected %d; want 2 matches at 0", s.reader.ReaderMatches, s.reader.ReaderMatch)
 	}
 	if !tt.HasText("第 1 / 2 处") {
 		t.Fatalf("reader search status is missing: %q", tt.Texts())
 	}
 	assertBodyOnlyRefresh("reader search", bodyRev)
 
-	bodyRev = s.readerBodySignal().Peek()
+	bodyRev = s.reader.readerBodySignal().Peek()
 	if err := tt.Click("下一处"); err != nil {
 		t.Fatalf("jump to next reader match: %v", err)
 	}
 	tt.Frame()
-	if s.ReaderMatch != 1 || !tt.HasText("第 2 / 2 处") {
-		t.Fatalf("next reader match = %d, texts = %q", s.ReaderMatch, tt.Texts())
+	if s.reader.ReaderMatch != 1 || !tt.HasText("第 2 / 2 处") {
+		t.Fatalf("next reader match = %d, texts = %q", s.reader.ReaderMatch, tt.Texts())
 	}
 	assertBodyOnlyRefresh("next reader match", bodyRev)
 
-	bodyRev = s.readerBodySignal().Peek()
+	bodyRev = s.reader.readerBodySignal().Peek()
 	if err := tt.Click("上一处"); err != nil {
 		t.Fatalf("jump to previous reader match: %v", err)
 	}
 	tt.Frame()
-	if s.ReaderMatch != 0 || !tt.HasText("第 1 / 2 处") {
-		t.Fatalf("previous reader match = %d, texts = %q", s.ReaderMatch, tt.Texts())
+	if s.reader.ReaderMatch != 0 || !tt.HasText("第 1 / 2 处") {
+		t.Fatalf("previous reader match = %d, texts = %q", s.reader.ReaderMatch, tt.Texts())
 	}
 	assertBodyOnlyRefresh("previous reader match", bodyRev)
 
 	focusReaderSearchField(t, tt)
-	bodyRev = s.readerBodySignal().Peek()
+	bodyRev = s.reader.readerBodySignal().Peek()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if query := s.readerQuerySignal().Peek(); query != "" || len(s.ReaderMatches) != 0 || tt.HasText("第 1 / 2 处") {
-		t.Fatalf("cleared reader search kept query %q, matches %v, texts %q", query, s.ReaderMatches, tt.Texts())
+	if query := s.reader.readerQuerySignal().Peek(); query != "" || len(s.reader.ReaderMatches) != 0 || tt.HasText("第 1 / 2 处") {
+		t.Fatalf("cleared reader search kept query %q, matches %v, texts %q", query, s.reader.ReaderMatches, tt.Texts())
 	}
 	assertBodyOnlyRefresh("clear reader search", bodyRev)
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if s.readerShowSearchSignal().Peek() {
+	if s.reader.readerShowSearchSignal().Peek() {
 		t.Fatal("reader search popover stayed open after clearing and pressing Escape")
 	}
 
-	if s.ReaderList == nil {
+	if s.reader.ReaderList == nil {
 		t.Fatal("reader paragraph list is not mounted")
 	}
-	s.ReaderList.ScrollTo(12, style.Start)
+	s.reader.ReaderList.ScrollTo(12, style.Start)
 	tt.Frame()
-	first, _ := s.ReaderList.Visible()
+	first, _ := s.reader.ReaderList.Visible()
 	if first <= 0 {
 		t.Fatalf("reader list did not scroll to a later paragraph: first = %d", first)
 	}
-	bookmarkOffset := s.readerTopOffset()
+	bookmarkOffset := s.reader.readerTopOffset()
 	if bookmarkOffset <= 0 {
 		t.Fatalf("bookmark test offset = %d, want > 0", bookmarkOffset)
 	}
@@ -137,7 +137,7 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("open reader more actions: %v", err)
 	}
 	tt.Frame()
-	bodyRev = s.readerBodySignal().Peek()
+	bodyRev = s.reader.readerBodySignal().Peek()
 	if err := tt.Click("在此处加书签"); err != nil {
 		t.Fatalf("set reader bookmark: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 	if s.Payload.ReaderBookmarkOffset != bookmarkOffset {
 		t.Fatalf("reader bookmark offset = %d, want %d", s.Payload.ReaderBookmarkOffset, bookmarkOffset)
 	}
-	if s.readerShowMoreSignal().Peek() {
+	if s.reader.readerShowMoreSignal().Peek() {
 		t.Fatal("reader more actions stayed open after setting a bookmark")
 	}
 	assertBodyOnlyRefresh("set reader bookmark", bodyRev)
@@ -157,7 +157,7 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 	if !tt.HasText("跳到书签") || !tt.HasText("清除书签") {
 		t.Fatalf("bookmark actions are missing: %q", tt.Texts())
 	}
-	bodyRev = s.readerBodySignal().Peek()
+	bodyRev = s.reader.readerBodySignal().Peek()
 	if err := tt.Click("跳到书签"); err != nil {
 		t.Fatalf("jump to reader bookmark: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 		t.Fatalf("reopen reader more actions for clear: %v", err)
 	}
 	tt.Frame()
-	bodyRev = s.readerBodySignal().Peek()
+	bodyRev = s.reader.readerBodySignal().Peek()
 	if err := tt.Click("清除书签"); err != nil {
 		t.Fatalf("clear reader bookmark: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestReaderReactiveUpdatesRefreshBodyWithoutPageRebuild(t *testing.T) {
 	if a.settings.ReaderFont == font {
 		t.Fatalf("reader font already %q before selection", font)
 	}
-	bodyRev = s.readerBodySignal().Peek()
+	bodyRev = s.reader.readerBodySignal().Peek()
 	if err := tt.Click(font.Title()); err != nil {
 		t.Fatalf("select reader font %q: %v", font.Title(), err)
 	}
@@ -234,20 +234,20 @@ func TestReaderMorePanelCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.session.readerShowMoreSignal().Peek() || !tt.HasText("在此处加书签") || !tt.HasText("导出正文") {
+	if !a.session.reader.readerShowMoreSignal().Peek() || !tt.HasText("在此处加书签") || !tt.HasText("导出正文") {
 		t.Fatalf("readerMorePanel did not open: %q", tt.Texts())
 	}
 	if err := tt.Click("在此处加书签"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.session.readerShowMoreSignal().Peek() {
+	if a.session.reader.readerShowMoreSignal().Peek() {
 		t.Fatal("readerMorePanel stayed open after clicking action")
 	}
 }
 
 func TestReaderProgress(t *testing.T) {
-	s := &Session{ReaderParagraphs: []models.Paragraph{{Text: "🙂"}}}
+	s := &sessionReader{ReaderParagraphs: []models.Paragraph{{Text: "🙂"}}}
 	if got := s.ReaderProgressPercent(2); got != 100 {
 		t.Fatalf("full progress = %d, want 100", got)
 	}

@@ -57,6 +57,7 @@ type ProjectBackup struct {
 	Translations     []archivedTranslation   `json:"translations"`
 	Narrative        json.RawMessage         `json:"narrativeWorkspace,omitempty"`
 	StoryGraph       json.RawMessage         `json:"storyGraph,omitempty"`
+	RoleplayArchive  json.RawMessage         `json:"roleplayArchive,omitempty"`
 	UniverseEntries  []archivedUniverseEntry `json:"universeEntries"`
 	CoverImageBase64 string                  `json:"coverImageBase64"`
 	BranchRootID     string                  `json:"branchRootId"`
@@ -80,6 +81,7 @@ type Backup struct {
 	Translations    []models.TranslationSegment
 	Narrative       json.RawMessage
 	StoryGraph      json.RawMessage
+	RoleplayArchive json.RawMessage
 }
 
 // archivedTranslation keeps both the desktop segment/payload keys and the

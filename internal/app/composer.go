@@ -151,7 +151,7 @@ func (a *App) ensureReasoningCaps(provider *models.ProviderSetting) {
 			if err == nil && len(caps) > 0 {
 				a.reasoningCaps[id] = caps
 			}
-			a.Invalidate()
+			bumpRevSignal(a, &a.writerControlsRev)
 		})
 	}(provider.ID)
 }
@@ -190,19 +190,24 @@ func (a *App) composerModelPanel(panel ui.Element) {
 				})
 			})
 			a.configuredModelList()
-			if provider == nil {
-				return
-			}
-			divider()
-			ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
-				ui.Text("推理参数").Style(
-					style.FontSize(TypeCaptionSize),
-					style.FontWeight(500),
-					kit.TextMuted(),
-				)
-				a.thinkingRow(provider)
-				a.temperatureRow(provider)
-				a.outputRow(provider)
+			ui.Dynamic(func() {
+				a.writerControlsRev.Get()
+				provider := a.settings.ActiveProvider()
+				a.attachReasoningCapability(provider)
+				if provider == nil {
+					return
+				}
+				divider()
+				ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
+					ui.Text("推理参数").Style(
+						style.FontSize(TypeCaptionSize),
+						style.FontWeight(500),
+						kit.TextMuted(),
+					)
+					a.thinkingRow(provider)
+					a.temperatureRow(provider)
+					a.outputRow(provider)
+				})
 			})
 		})
 	})
@@ -249,6 +254,7 @@ func (a *App) configuredModelList() {
 	searchSig := &a.modelSearchSig
 	kit.SearchField(searchSig, "搜索模型").Style(style.Width(style.Fill), style.Height(32))
 	ui.Dynamic(func() {
+		a.writerControlsRev.Get()
 		text := searchSig.Get()
 		query := strings.ToLower(strings.TrimSpace(text))
 		matched := a.chatModelMatches(provider, query)
@@ -369,7 +375,7 @@ func (a *App) modelRow(provider *models.ProviderSetting, name string) {
 		// that was just picked, and closing would hide the change.
 		a.scheduleSettingsSave()
 		a.bumpComposerPill()
-		a.Invalidate()
+		bumpRevSignal(a, &a.writerControlsRev)
 	})
 }
 

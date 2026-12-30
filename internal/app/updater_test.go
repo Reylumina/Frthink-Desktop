@@ -41,7 +41,7 @@ func (b *stubUpdateBackend) Relaunch() error {
 
 func newAboutUpdateTester(t *testing.T, a *App, backend *stubUpdateBackend) *ui.Tester {
 	t.Helper()
-	a.update.backend = backend
+	a.updater.backend = backend
 	a.router.Replace("/about")
 	tt := newAppTester(t, a, 1280, 820)
 	settlePage(tt)
@@ -55,7 +55,7 @@ func clickUpdateStage(t *testing.T, tt *ui.Tester, a *App, label, what string, s
 	}
 	waitFor(t, what, func() bool {
 		tt.Frame()
-		return a.update.stage == stage
+		return a.updater.stage == stage
 	})
 }
 
@@ -121,7 +121,7 @@ func TestAutoUpdateCheckShowsSidebarNoticeAndDeferHidesIt(t *testing.T) {
 		enabled:   true,
 		candidate: &updater.Candidate{Version: "0.5.56", Notes: "更新说明"},
 	}
-	a.update.backend = backend
+	a.updater.backend = backend
 	tt := newAppTester(t, a, 1400, 900)
 	a.router.Replace("/library")
 	settlePage(tt)
@@ -131,7 +131,7 @@ func TestAutoUpdateCheckShowsSidebarNoticeAndDeferHidesIt(t *testing.T) {
 	a.StartAutoUpdateCheck()
 	waitFor(t, "update available", func() bool {
 		tt.Frame()
-		return a.update.stage == updateStageAvailable
+		return a.updater.stage == updateStageAvailable
 	})
 	tt.Frame()
 	if !tt.HasText("发现新版本 v0.5.56") {
@@ -160,7 +160,7 @@ func TestAutoUpdateCheckStaysSilentOnErrorAndHonorsSwitch(t *testing.T) {
 		err:     errors.New("network down"),
 		checked: make(chan struct{}, 1),
 	}
-	a.update.backend = backend
+	a.updater.backend = backend
 	setAutoUpdateDelay(t, 0)
 
 	a.StartAutoUpdateCheck()
@@ -173,8 +173,8 @@ func TestAutoUpdateCheckStaysSilentOnErrorAndHonorsSwitch(t *testing.T) {
 	tt := newAppTester(t, a, 1280, 820)
 	a.router.Replace("/about")
 	settlePage(tt)
-	if a.update.stage != updateStageIdle {
-		t.Fatalf("silent failure stage = %v, want idle", a.update.stage)
+	if a.updater.stage != updateStageIdle {
+		t.Fatalf("silent failure stage = %v, want idle", a.updater.stage)
 	}
 	if tt.HasText("无法检查更新") || tt.HasText("检查更新失败") {
 		t.Fatalf("silent failure leaked into settings: %q", tt.Texts())
@@ -183,7 +183,7 @@ func TestAutoUpdateCheckStaysSilentOnErrorAndHonorsSwitch(t *testing.T) {
 	disabled := newTestApp(t)
 	disabled.settings.DisableAutoUpdateCheck = true
 	backend2 := &stubUpdateBackend{enabled: true, checked: make(chan struct{}, 1)}
-	disabled.update.backend = backend2
+	disabled.updater.backend = backend2
 	disabled.StartAutoUpdateCheck()
 	select {
 	case <-backend2.checked:
@@ -213,8 +213,8 @@ func TestUpdateRelaunchErrorIsShown(t *testing.T) {
 	if !backend.relaunched {
 		t.Fatal("expected installation launch attempt")
 	}
-	if a.update.errText != wantErr {
-		t.Fatalf("update error text = %q, want %q", a.update.errText, wantErr)
+	if a.updater.errText != wantErr {
+		t.Fatalf("update error text = %q, want %q", a.updater.errText, wantErr)
 	}
 	tt.Frame()
 	if !tt.HasText(wantErr) {
@@ -227,14 +227,14 @@ func TestSettingsAboutUpdateNoReleaseAndUnsupportedAreNotErrors(t *testing.T) {
 	tt := newAboutUpdateTester(t, a, &stubUpdateBackend{enabled: false})
 
 	clickUpdateStage(t, tt, a, "检查更新", "unsupported", updateStageUnsupported)
-	if a.update.stage != updateStageUnsupported {
-		t.Fatalf("stage = %v, want updateStageUnsupported", a.update.stage)
+	if a.updater.stage != updateStageUnsupported {
+		t.Fatalf("stage = %v, want updateStageUnsupported", a.updater.stage)
 	}
 	if tt.HasText("检查更新失败") || tt.HasText("无法检查更新") {
 		t.Fatalf("unsupported build should not show error callout: %q", tt.Texts())
 	}
 
-	a.update.backend = &stubUpdateBackend{enabled: true, err: updater.ErrNoUpdatePublished}
+	a.updater.backend = &stubUpdateBackend{enabled: true, err: updater.ErrNoUpdatePublished}
 	clickUpdateStage(t, tt, a, "检查更新", "up to date", updateStageUpToDate)
 	tt.Frame()
 	requireStatusBadge(t, tt, "已是最新")
@@ -251,22 +251,22 @@ func TestUpdateCardStatusMapping(t *testing.T) {
 	tt := newAboutUpdateTester(t, a, &stubUpdateBackend{enabled: true, candidate: candidate})
 
 	show := func() {
-		a.bumpUpdateRev()
+		a.updater.bumpRev()
 		tt.Frame()
 	}
 
-	a.update.stage = updateStageChecking
+	a.updater.stage = updateStageChecking
 	show()
 	requireStatusBadge(t, tt, "检查中")
 
-	a.update.stage = updateStageUpToDate
+	a.updater.stage = updateStageUpToDate
 	show()
 	requireStatusBadge(t, tt, "已是最新")
 	if !tt.HasText("当前已是最新版本") {
 		t.Fatalf("up-to-date hint missing: %q", tt.Texts())
 	}
 
-	a.update.stage = updateStageUnsupported
+	a.updater.stage = updateStageUnsupported
 	show()
 	requireStatusBadge(t, tt, "手动更新")
 	if !tt.HasText("Releases") {
@@ -276,17 +276,17 @@ func TestUpdateCardStatusMapping(t *testing.T) {
 		t.Fatalf("unsupported state rendered an error callout: %q", tt.Texts())
 	}
 
-	a.update.available = candidate
-	a.update.stage = updateStageAvailable
+	a.updater.available = candidate
+	a.updater.stage = updateStageAvailable
 	show()
 	requireStatusBadge(t, tt, "v0.9.1 可用")
 	if !tt.HasText("立即更新") || !tt.HasText("稍后") || !tt.HasText("重新检查") {
 		t.Fatalf("available actions missing: %q", tt.Texts())
 	}
 
-	a.update.stage = updateStageDownloading
-	a.update.downloaded = 512 << 10
-	a.update.total = 2 << 20
+	a.updater.stage = updateStageDownloading
+	a.updater.downloaded = 512 << 10
+	a.updater.total = 2 << 20
 	show()
 	requireStatusBadge(t, tt, "下载中")
 	if !tt.HasText("下载进度") || !tt.HasText("0.5 / 2.0 MB") || !tt.HasText("25%") {
@@ -297,8 +297,8 @@ func TestUpdateCardStatusMapping(t *testing.T) {
 		t.Fatalf("downloading progress = %+v (ok=%v), want 0.25", progress, ok)
 	}
 
-	a.update.downloaded = 0
-	a.update.total = 0
+	a.updater.downloaded = 0
+	a.updater.total = 0
 	show()
 	requireStatusBadge(t, tt, "下载中")
 	if _, ok := tt.AccessByRole(ui.RoleProgress, "下载进度"); !ok {
@@ -308,16 +308,16 @@ func TestUpdateCardStatusMapping(t *testing.T) {
 		t.Fatalf("indeterminate download readout = %q", tt.Texts())
 	}
 
-	a.update.stage = updateStageReady
+	a.updater.stage = updateStageReady
 	show()
 	requireStatusBadge(t, tt, "已就绪")
 	if !tt.HasText("立即重启更新") {
 		t.Fatalf("ready hint missing: %q", tt.Texts())
 	}
 
-	a.update.stage = updateStageError
-	a.update.failure = updateFailureCheck
-	a.update.errText = "请求超时"
+	a.updater.stage = updateStageError
+	a.updater.failure = updateFailureCheck
+	a.updater.errText = "请求超时"
 	show()
 	for _, want := range []string{"无法检查更新", "请求超时", "重试"} {
 		if !tt.HasText(want) {
@@ -325,15 +325,15 @@ func TestUpdateCardStatusMapping(t *testing.T) {
 		}
 	}
 
-	a.update.failure = updateFailureInstall
-	a.update.errText = "写入失败"
+	a.updater.failure = updateFailureInstall
+	a.updater.errText = "写入失败"
 	show()
 	if !tt.HasText("更新失败") || !tt.HasText("写入失败") {
 		t.Fatalf("install failure title missing: %q", tt.Texts())
 	}
 
-	a.update.failure = updateFailureRelaunch
-	a.update.errText = "进程退出"
+	a.updater.failure = updateFailureRelaunch
+	a.updater.errText = "进程退出"
 	show()
 	if !tt.HasText("启动安装程序失败") || !tt.HasText("进程退出") {
 		t.Fatalf("relaunch failure title missing: %q", tt.Texts())
@@ -382,8 +382,8 @@ func TestUpdateDownloadReportsProgressAndReady(t *testing.T) {
 	}
 	waitFor(t, "downloading progress", func() bool {
 		tt.Frame()
-		return a.update.stage == updateStageDownloading &&
-			a.update.downloaded == 512<<10 && a.update.total == 1<<20
+		return a.updater.stage == updateStageDownloading &&
+			a.updater.downloaded == 512<<10 && a.updater.total == 1<<20
 	})
 	tt.Frame()
 	requireStatusBadge(t, tt, "下载中")
@@ -399,7 +399,7 @@ func TestUpdateDownloadReportsProgressAndReady(t *testing.T) {
 	close(release)
 	waitFor(t, "update ready", func() bool {
 		tt.Frame()
-		return a.update.stage == updateStageReady
+		return a.updater.stage == updateStageReady
 	})
 	tt.Frame()
 	requireStatusBadge(t, tt, "已就绪")

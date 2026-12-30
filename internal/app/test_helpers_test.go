@@ -22,9 +22,8 @@ func newTestApp(t *testing.T) *App {
 	// which makes TempDir cleanup report "directory is not empty".
 	t.Cleanup(func() {
 		a.stopReaderCacheTimer()
-		if a.updateCheckTimer != nil {
-			a.updateCheckTimer.Stop()
-			a.updateCheckTimer = nil
+		if a.updater != nil {
+			a.updater.stopTimer()
 		}
 		if a.session != nil {
 			a.session.stopSaveTimer()
