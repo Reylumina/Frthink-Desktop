@@ -237,76 +237,18 @@ sequenceDiagram
 - **兼容 Android 的流式备份**：支持单书 JSON、批量导出、纯文本正文和全量存档。导出统一采用兼容 Android `v0.8.405` 的 `gzip+base64` JSON 格式（`formatVersion = 1`）；导入同时兼容压缩与明文 JSON，逐本流式写入，失败自动回滚。
 - **应用内更新与主题**：启动后静默检查 GitHub Release（可在设置中关闭），支持镜像回退、`MZ` 校验与原子替换安装。内置 6 套浅/深色主题并支持跟随系统切换。
 
-## 目录结构
-
-```text
-main.go                      窗口、菜单、密钥环和 PC Core 启动
-assets/                      内嵌产品图标（icon-1024.png）
-cmd/installer/               Windows 安装程序入口
-docs/                        架构、设计、开发与状态文档
-internal/core/               Layer 1：零 UI 依赖核心领域层（13 个包）
-  archive/                   流式 JSON 存档和声明式设置合并
-  backup/                    全量存档编排和事务回滚
-  diagnostics/               异步任务诊断环形缓冲
-  distill/                   循证蒸馏 v2（Evidence-First Distillation）
-  enhance/                   增强创作 5 阶段流水线与 NPC 推理
-  llm/                       多协议 LLM 客户端、故障分类与流式恢复
-  models/                    数据模型、7 角色路由、术语表、写作计划与风格库模型
-  pccore/                    PC Core HTTP 服务、客户端与补丁引擎
-  prompts/                   提示词库、405 编译器与 POV 解析
-  revision/                  气泡自修改提示、分块与硬校验
-  store/                     加密存储、分页正文、分片对话、草稿日志与墓碑
-  taskrun/                   统一后台任务注册表与槽位控制
-  workflow/                  世界刷新、长期规则、文风学习、导入转换等无 UI 工作流
-internal/engine/             Layer 2：零 UI 编排引擎层
-  runtime/                   生成管线、流式恢复、提示词装配、角色路由与任务运行时
-  workspace/                 书籍打开/保存事务、备份、分页缓存、封面与崩溃转储
-internal/app/                Layer 3：薄 App 壳、域控制器与 MyGo 响应式图
-  bookinfoview/              Layer 4：16 个纯 Props 驱动的独立视图子包
-  branchesview/
-  corpusview/
-  libraryview/
-  paletteview/
-  promptsview/
-  readerview/
-  settingsview/
-  sidebarview/
-  skillsview/
-  stylelibview/
-  translationview/
-  universeview/
-  usagechart/
-  worldview/
-  writerview/
-  testdata/                  视图测试样例数据
-internal/design/             主题、调色板、排版令牌与封面
-internal/kit/                共享原生控件、图标、样式、菜单和顶栏
-internal/plaintext/          共享纯文本编辑层
-internal/textutil/           文本处理辅助
-internal/filedialog/         内置文件选择器
-internal/install/            安装路径、快捷方式、注册表和卸载
-internal/installer/          Windows 安装向导界面
-internal/updater/            GitHub Release 竞速更新引擎
-internal/version/            版本和产品信息
-scripts/frthink/             Python 工作流工具
-  arch.py / arch_budget.json 4 层架构边界与耦合棘轮守卫
-  checks.py                  格式、构建、vet、lint 与测试门禁
-  installer.py / release.py  安装包构建与 GitHub Release 发布
-  tests/                     工作流脚本自身的单元测试
-```
-
 ## 构建和测试
 
 环境要求：**Go 1.27.3**、**MyGo `v1.0.0-beta.15`**、Python 3.12+（推荐通过 `uv` 运行工作流脚本）、`Task`、`golangci-lint` v2、`gofumpt`。
 
-```sh
-task arch                                       # 架构边界与耦合棘轮检查
-task fast                                       # 增量检查变更包（日常开发循环）
-task quick                                      # 全量格式、构建、vet、lint 与测试（无缓存）
-task check                                      # 全量门禁 + 交叉编译 Linux/macOS
-go test ./... -count=1                          # 直接运行全部测试（Windows 环境省略 -race）
-uv run python -m scripts.frthink installer      # 构建 Windows 便携版和安装包（dist/windows-amd64/）
-```
+| 命令 | 说明 |
+|---|---|
+| `task arch` | 架构边界与耦合棘轮检查 |
+| `task fast` | 增量检查变更包（日常开发循环） |
+| `task quick` | 全量格式、构建、vet、lint 与测试（无缓存） |
+| `task check` | 全量门禁 + 交叉编译 Linux/macOS |
+| `go test ./... -count=1` | 直接运行全部测试（Windows 环境省略 `-race`） |
+| `uv run python -m scripts.frthink installer` | 构建 Windows 便携版和安装包（`dist/windows-amd64/`） |
 
 ## 致谢和许可证
 
