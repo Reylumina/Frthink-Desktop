@@ -10,10 +10,10 @@ import (
 
 func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	a := newTestApp(t)
-	a.settings.Agents = []models.AgentProfile{
+	a.agents.Set([]models.AgentProfile{
 		{ID: "agent-a", Name: "Agent 甲", Role: "甲角色", SystemPrompt: "甲提示", ModelRole: "writing", Enabled: true},
 		{ID: "agent-b", Name: "Agent 乙", Role: "乙角色", SystemPrompt: "乙提示", ModelRole: "writing", Enabled: true},
-	}
+	})
 	a.skillProfiles.Set(nil)
 	a.chatShortcuts.Set(nil)
 	a.setActiveAgent("agent-a")
@@ -88,10 +88,10 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	if err := tt.Click("新增 Agent"); err != nil {
 		t.Fatalf("add agent profile: %v", err)
 	}
-	if len(a.settings.Agents) != 3 {
-		t.Fatalf("agent count after add = %d, want 3", len(a.settings.Agents))
+	if len(a.agents.Peek()) != 3 {
+		t.Fatalf("agent count after add = %d, want 3", len(a.agents.Peek()))
 	}
-	added := a.settings.Agents[2]
+	added := a.agents.Peek()[2]
 	if active := a.activeAgent(); active != added.ID {
 		t.Fatalf("active agent after add = %q, want %q", active, added.ID)
 	}
@@ -122,8 +122,8 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	if err := tt.Click("删除"); err != nil {
 		t.Fatalf("delete agent profile: %v", err)
 	}
-	if len(a.settings.Agents) != 2 {
-		t.Fatalf("agent count after delete = %d, want 2", len(a.settings.Agents))
+	if len(a.agents.Peek()) != 2 {
+		t.Fatalf("agent count after delete = %d, want 2", len(a.agents.Peek()))
 	}
 	if active := a.activeAgent(); active != "agent-a" {
 		t.Fatalf("active agent after delete = %q, want agent-a", active)
@@ -144,7 +144,7 @@ func TestAgentProfilesAndSwitchesUpdateWithoutPageRebuild(t *testing.T) {
 	tt.ClickAt(field.Bounds.Center())
 	tt.Frame()
 	tt.Type("改")
-	if got := a.settings.Agents[0].Name; got != "Agent 甲改" {
+	if got := a.agents.Peek()[0].Name; got != "Agent 甲改" {
 		t.Fatalf("agent name after typing = %q, want Agent 甲改", got)
 	}
 	if !tt.Focused("Agent 名称") {

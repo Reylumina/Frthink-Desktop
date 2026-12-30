@@ -22,6 +22,12 @@ type SharedSource struct {
 	ShowSwitch bool
 }
 
+// Selection is a reactive string selection readable and writable by the view.
+type Selection interface {
+	ui.Reader[string]
+	Set(string)
+}
+
 // Props describes everything the shared universe workspace needs from its
 // owner.
 type Props struct {
@@ -30,7 +36,7 @@ type Props struct {
 	ContentWidth float32
 
 	Rev        *ui.Signal[uint64]
-	Selected   *ui.Signal[string]
+	Selected   Selection
 	CreateOpen *ui.Signal[bool]
 
 	Entries    func() []models.UniverseEntry
@@ -115,7 +121,7 @@ func (p Props) withDefaults() Props {
 	return p
 }
 
-func emptyState(p Props, entries []models.UniverseEntry, selection *ui.Signal[string]) {
+func emptyState(p Props, entries []models.UniverseEntry, selection Selection) {
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
 		ui.Column().Style(
 			style.Width(p.ContentWidth),
@@ -128,7 +134,7 @@ func emptyState(p Props, entries []models.UniverseEntry, selection *ui.Signal[st
 	})
 }
 
-func narrowLayout(p Props, entries []models.UniverseEntry, selection *ui.Signal[string]) {
+func narrowLayout(p Props, entries []models.UniverseEntry, selection Selection) {
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
 		ui.Column().Style(
 			style.Width(p.ContentWidth),
@@ -144,7 +150,7 @@ func narrowLayout(p Props, entries []models.UniverseEntry, selection *ui.Signal[
 	})
 }
 
-func wideLayout(p Props, entries []models.UniverseEntry, selection *ui.Signal[string]) {
+func wideLayout(p Props, entries []models.UniverseEntry, selection Selection) {
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
 		ui.Row().Style(
 			style.Width(p.ContentWidth),

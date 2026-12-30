@@ -68,7 +68,7 @@ func indexHead(p Props) paneHead {
 	}}
 }
 
-func list(p Props, entries []models.UniverseEntry, selection *ui.Signal[string]) {
+func list(p Props, entries []models.UniverseEntry, selection Selection) {
 	c := ui.Current()
 	selector := ui.NewSelector(selection)
 	if len(entries) == 0 {

@@ -4,12 +4,6 @@ import (
 	"frthink/internal/kit"
 )
 
-// workbenchBarRow is the single 44 DIP row shared by every workbench header:
-// Space6 horizontal inset, Space3 gap and center alignment.
-func workbenchBarRow(body func()) {
-	kit.WorkbenchBarRow(body)
-}
-
 // workbenchTopBar frames one workbench bar above the shared hairline. The
 // children are scoped to the bar row, so callers cannot attach them to the
 // surrounding column by accident.

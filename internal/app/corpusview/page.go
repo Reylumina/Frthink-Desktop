@@ -18,6 +18,12 @@ type TagDraft struct {
 	Synced string
 }
 
+// Selection is a reactive string selection readable and writable by the view.
+type Selection interface {
+	ui.Reader[string]
+	Set(string)
+}
+
 // Props describes everything the corpus manager needs from its owner.
 type Props struct {
 	Rev           *ui.Signal[uint64]
@@ -25,7 +31,7 @@ type Props struct {
 	Selected      func() int
 	LibraryName   *ui.Signal[string]
 	Search        *ui.Signal[string]
-	EntrySelected *ui.Signal[string]
+	EntrySelected Selection
 	TagDrafts     map[string]*TagDraft
 
 	NewLibraryName *string

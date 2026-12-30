@@ -12,7 +12,6 @@ import (
 // every screen in internal/app keeps reading one icon set.
 var (
 	iconBook         = kit.IconBook
-	iconBookPages    = kit.IconBookPages
 	iconBookShelf    = kit.IconBookShelf
 	iconPen          = kit.IconPen
 	iconRead         = kit.IconRead
@@ -22,7 +21,6 @@ var (
 	iconModel        = kit.IconModel
 	iconGear         = kit.IconGear
 	iconArchive      = kit.IconArchive
-	iconUniverse     = kit.IconUniverse
 	iconPlanet       = kit.IconPlanet
 	iconPrompt       = kit.IconPrompt
 	iconStorage      = kit.IconStorage

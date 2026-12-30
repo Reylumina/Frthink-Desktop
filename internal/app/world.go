@@ -1,25 +1,28 @@
 package app
 
 import (
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/worldview"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/kit"
 )
 
-type worldSection string
+type worldSection = worldview.Section
 
-var worldSections = []worldSection{"概览", "世界书", "人物卡", "事件卡", "模板与规则"}
+var worldSections = worldview.Sections
 
 // worldController holds the world book page's section selection, entity drafts,
 // cached filters and background refresh tasks.
 type worldController struct {
 	app                *App
-	worldSectionSig    ui.Signal[worldSection]
+	worldSectionMemo   *ui.Memo[worldSection]
 	worldCharacterSig  ui.Signal[int]
 	worldEventSig      ui.Signal[int]
 	worldWorldbookSig  ui.Signal[int]
@@ -55,9 +58,10 @@ type worldController struct {
 
 func newWorldController(a *App) *worldController {
 	c := &worldController{
-		app:             a,
-		worldGroupOpen:  ui.NewSignal(false),
-		charLibraryOpen: ui.NewSignal(false),
+		app:              a,
+		worldSectionMemo: ui.NewMemo(func() worldSection { return worldSections[0] }),
+		worldGroupOpen:   ui.NewSignal(false),
+		charLibraryOpen:  ui.NewSignal(false),
 	}
 	c.worldIndexMemo = ui.NewMemoFunc(func() []int {
 		_ = c.worldIndexRev.Get()
@@ -65,7 +69,7 @@ func newWorldController(a *App) *worldController {
 		var kind worldEntityKind
 		var queryText string
 		sortByNew := false
-		switch c.worldSectionSig.Get() {
+		switch c.worldSectionMemo.Get() {
 		case "人物卡":
 			kind = worldEntityCharacters
 			queryText = c.worldCharQuerySig.Get()
@@ -184,66 +188,44 @@ func (c *worldController) reset() {
 // worldPage edits the book's world book: setting, characters, events,
 // worldbook entries and style rules.
 func (c *worldController) worldPage(id string) {
-	ctx := ui.Current()
 	s := c.app.session
 	if s == nil || s.Project.ID != id {
-		ui.Column().Style(centerFillStyle).Children(func() {
-			ui.Text("正在打开世界…").Style(
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-			)
-		})
+		worldview.LoadingState()
 		return
 	}
-	secSig := c.worldSectionSignal()
 	narrow := isNarrow() || c.app.pageWidth() < 760
-	// The whole page inherits paper from the folio sheet, like 创作 and 阅读, so the
-	// three desks read as one product without square corners bleeding over the sheet.
-	ui.Column().Style(fillAreaStyle).Children(func() {
-		c.worldHeader(s, narrow, id)
-		c.worldSubHeader(narrow)
-		content := ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
-			ui.Row().Style(
-				style.Grow(1),
-				style.MinHeight(0),
-				style.Width(c.app.contentWidth()),
-				style.AlignSelf(style.Center),
-				style.Align(style.Stretch),
-			).Children(func() {
-				ui.Dynamic(func() {
-					c.worldRevSignal().Get()
-					c.worldSectionBody(s, secSig.Get())
-				})
-			})
-		})
-		ui.Dynamic(func() {
-			if c.worldTaskActiveSig.Get() {
-				content.Disabled(true).DimDisabled(false)
-			} else {
-				content.Disabled(false)
-			}
-		})
+	worldview.Render(worldview.Props{
+		UIFont:       c.app.uiFontFamily(),
+		ProjectTitle: s.Project.Title,
+		Narrow:       narrow,
+		ContentWidth: c.app.contentWidth(),
+		Section:      c.worldSectionSignal(),
+		Sections:     worldSections,
+		Rev:          c.worldRevSignal(),
+		TaskActive:   &c.worldTaskActiveSig,
+		RefreshText:  &c.worldRefreshSig,
+		OnStop:       c.cancelWorldRefresh,
+		OnBack: func() {
+			s.SaveNow(c.app)
+			c.app.goBack(routeWrite(id))
+		},
+		OnSave: func() {
+			s.SaveNow(c.app)
+			c.app.Toast("世界书已保存")
+		},
+		OnSelectSection: c.setWorldSection,
+		Body: func(section worldSection) {
+			c.worldSectionBody(s, section)
+		},
 	})
 }
 
-// validWorldSection keeps a section name that no longer exists, as the corpus
-// tab after its move to settings, from leaving the page on an untabbed default.
-func validWorldSection(section worldSection) bool {
-	return slices.Contains(worldSections, section)
+func (c *worldController) worldSectionSignal() *ui.Memo[worldSection] {
+	return c.worldSectionMemo
 }
 
-// worldSectionSignal tracks the selected world tab; route sync normalises the
-// zero value to worldSections[0].
-func (c *worldController) worldSectionSignal() *ui.Signal[worldSection] {
-	return &c.worldSectionSig
-}
-
-// worldRevSignal is the revision shared by the world page panes after an edit
-// that changes the entity list or the selected entity's detail.
 func (c *worldController) worldRevSignal() *ui.Signal[uint64] { return &c.worldRev }
 
-// invalidateWorld wakes the world page panes and the entity index without
-// rebuilding the routed page or shell. Typing stays on bumpWorldIndexRev so a
-// focused text field keeps its element while the list and heading follow it.
 func (c *worldController) invalidateWorld() {
 	if c.app.closed.Load() {
 		return
@@ -255,11 +237,13 @@ func (c *worldController) invalidateWorld() {
 }
 
 func (c *worldController) setWorldSection(section worldSection) {
-	sig := c.worldSectionSignal()
-	if !validWorldSection(section) || sig.Peek() == section {
+	memo := c.worldSectionSignal()
+	if !worldview.ValidSection(section) || memo.Peek() == section {
 		return
 	}
-	writeWorldSignal(c, sig, section)
+	postSignal(c.app, func() {
+		memo.Set(section)
+	})
 }
 
 func (c *worldController) worldCharacterSignal() *ui.Signal[int] { return &c.worldCharacterSig }
@@ -286,149 +270,305 @@ func (c *worldController) setWorldWorldbook(index int) {
 	}
 }
 
-// worldSectionBody renders the section the tabs chose with a keyed spring swap.
+func (c *worldController) worldCharQuerySignal() *ui.Signal[string] { return &c.worldCharQuerySig }
+
+func (c *worldController) worldEventQuerySignal() *ui.Signal[string] { return &c.worldEventQuerySig }
+
+func (c *worldController) worldBookQuerySignal() *ui.Signal[string] { return &c.worldBookQuerySig }
+
+func (c *worldController) worldIndexSignal() *ui.Signal[uint64] { return &c.worldIndexRev }
+
+func (c *worldController) bumpWorldIndexRev() {
+	c.worldIndexRev.Set(c.worldIndexRev.Peek() + 1)
+}
+
+func (c *worldController) worldIndexTitle(value func() string) func() string {
+	return func() string {
+		c.worldIndexRev.Get()
+		return value()
+	}
+}
+
 func (c *worldController) worldSectionBody(s *Session, section worldSection) {
-	ui.Column().Key("world-tab:"+string(section)).Style(
-		style.Grow(1),
-		style.Height(style.Fill),
-		style.MinHeight(0),
-		motionTabSwap,
-	).Children(func() {
-		switch section {
-		case "人物卡":
-			c.worldCharacters(s)
-		case "事件卡":
-			c.worldEvents(s)
-		case "世界书":
-			c.worldEntries(s)
-		case "模板与规则":
-			c.worldStyle(s)
-		default:
-			c.worldSetting(s)
+	switch section {
+	case "人物卡":
+		c.worldCharacters(s)
+	case "事件卡":
+		c.worldEvents(s)
+	case "世界书":
+		c.worldEntries(s)
+	case "模板与规则":
+		c.worldStyle(s)
+	default:
+		c.worldSetting(s)
+	}
+}
+
+func (c *worldController) worldSetting(s *Session) {
+	shared := c.app.sharedSources
+	sharedRows := make([]worldview.SharedSourceRow, 0, len(shared.docs))
+	for i := range shared.docs {
+		doc := &shared.docs[i]
+		sharedRows = append(sharedRows, worldview.SharedSourceRow{
+			ID:        doc.ID,
+			Name:      doc.Name,
+			Linked:    slices.Contains(s.Payload.SharedSourceIDs, doc.ID),
+			RuneCount: shared.runeCount(doc),
+		})
+	}
+	worldview.SettingSection(worldview.SettingProps{
+		World:               &s.Payload.World,
+		AssistantSupplement: &s.Payload.AssistantSupplement,
+		WordCount:           s.WordCount,
+		Wide:                !isNarrow() && c.app.pageWidth() >= 820,
+		ContentWidth:        c.app.contentWidth(),
+		OverviewExpanded:    c.worldOverviewExpanded,
+		TaskActive:          &c.worldTaskActiveSig,
+		LocalSources:        s.Payload.LocalSourceDocuments,
+		SharedSources:       sharedRows,
+		DefaultRangeRunes:   defaultSourceRangeRunes,
+		LoadRangeDraft: func(doc *models.LocalSourceDocument) worldview.RangeDraft {
+			if c.app.rangeDrafts == nil {
+				c.app.rangeDrafts = map[string]rangeDraft{}
+			}
+			curStart := max(0, doc.PromptStartCodePoint)
+			curEnd := max(0, doc.PromptEndCodePoint)
+			draft, ok := c.app.rangeDrafts[doc.ID]
+			if !ok {
+				draft = rangeDraft{
+					start:       strconv.Itoa(curStart),
+					end:         strconv.Itoa(curEnd),
+					syncedStart: curStart,
+					syncedEnd:   curEnd,
+				}
+			} else {
+				if draft.syncedStart != curStart {
+					draft.start = strconv.Itoa(curStart)
+					draft.syncedStart = curStart
+				}
+				if draft.syncedEnd != curEnd {
+					draft.end = strconv.Itoa(curEnd)
+					draft.syncedEnd = curEnd
+				}
+			}
+			return worldview.RangeDraft{
+				Start: draft.start, End: draft.end,
+				SyncedStart: draft.syncedStart, SyncedEnd: draft.syncedEnd,
+			}
+		},
+		SaveRangeDraft: func(docID string, draft worldview.RangeDraft) {
+			if c.app.rangeDrafts == nil {
+				c.app.rangeDrafts = map[string]rangeDraft{}
+			}
+			c.app.rangeDrafts[docID] = rangeDraft{
+				start: draft.Start, end: draft.End,
+				syncedStart: draft.SyncedStart, syncedEnd: draft.SyncedEnd,
+			}
+		},
+		OnChange:       func() { s.scheduleSave(c.app) },
+		OnRefresh:      func() { c.startWorldRefresh(s) },
+		OnHeavyDistill: func() { c.app.pcCoreCtrl.startHeavyDistillation(s) },
+		OnToggleOverview: func() {
+			c.worldOverviewExpanded = !c.worldOverviewExpanded
+			c.invalidateWorld()
+		},
+		OnImportLocal:  func() { c.importLocalSource(s) },
+		OnImportShared: func() { shared.importFile(s) },
+		OnPromoteLocal: func(index int) {
+			shared.promoteLocal(s, index)
+			c.invalidateWorld()
+		},
+		OnRemoveLocal: func(index int, docID string) {
+			delete(c.app.rangeDrafts, docID)
+			s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
+			s.scheduleSave(c.app)
+			c.invalidateWorld()
+		},
+		OnLocalChanged: func() {
+			s.scheduleSave(c.app)
+			c.invalidateWorld()
+		},
+		OnManageShared: func() { c.app.switchPage("/universe") },
+		OnToggleSharedLink: func(id string, linked bool) {
+			shared.link(s, id, linked)
+			c.invalidateWorld()
+		},
+		OnEditShared: func(id string) { shared.openModal(shared.byID(id)) },
+	})
+}
+
+func (c *worldController) worldStyle(s *Session) {
+	worldview.StyleSection(worldview.StyleProps{
+		World:            &s.Payload.World,
+		Wide:             !isNarrow() && c.app.pageWidth() >= 820,
+		ContentWidth:     c.app.contentWidth(),
+		RulesRev:         c.app.rules.revSignal(),
+		RulesActive:      func() bool { return c.app.rules.task.Active() },
+		RulesStatus:      func() string { return c.app.rules.status },
+		TaskActive:       &c.worldTaskActiveSig,
+		OnStopRules:      func() { c.app.rules.stopUpdate() },
+		OnUpdateRules:    func() { c.app.rules.startUpdate(s, nil, false) },
+		OnRefreshFromDoc: func() { c.startWorldRefresh(s) },
+		OnChange:         func() { s.scheduleSave(c.app) },
+	})
+}
+
+func (c *worldController) worldEvents(s *Session) {
+	world := &s.Payload.World
+	selSig := c.worldEventSignal()
+	c.clampSignalIndex(selSig, len(world.Events))
+	narrow := isNarrow() || c.app.pageWidth() < 760
+	worldview.SplitPane(narrow).Children(func() {
+		c.renderWorldEntityIndex(s, worldEntityPaneSpec{
+			title: "事件卡", hint: "事件会按顺序接进大纲。", searchHint: "搜索事件或人物",
+			createPlaceholder: "新事件标题", createAction: "新建事件", createFallback: "新事件",
+			draft:       &c.newEventTitle,
+			querySig:    c.worldEventQuerySignal(),
+			selectedSig: selSig, setSelected: c.setWorldEvent,
+			item: func(i int) (string, string, string) {
+				ev := world.Events[i]
+				return ev.ID, ev.Title, ev.Scene
+			},
+			onCreate: func(name string) {
+				world.Events = append(world.Events, models.NewEventCard(name))
+				c.setWorldEvent(len(world.Events) - 1)
+			},
+		})
+		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
+			if index < 0 || index >= len(world.Events) {
+				worldview.EmptyState(kit.IconSpark, "尚未选择事件卡", "在左侧输入标题新建事件，或使用重型蒸馏从正文抽取。", "重型蒸馏", func() {
+					c.app.pcCoreCtrl.startHeavyDistillation(s)
+				})
+				return
+			}
+			ev := &world.Events[index]
+			worldview.EventDetail(worldview.EventDetailProps{
+				Event:      ev,
+				TitleValue: c.worldIndexTitle(func() string { return ev.Title }),
+				OnChange:   func() { s.scheduleSave(c.app) },
+				OnRename: func() {
+					s.scheduleSave(c.app)
+					c.bumpWorldIndexRev()
+				},
+				OnDelete: func() {
+					id := ev.ID
+					c.app.confirm.confirmDelete("删除事件「"+ev.Title+"」？", func() {
+						var removed bool
+						world.Events, removed = removeByID(world.Events, id, func(e models.EventCard) string { return e.ID })
+						if removed {
+							c.setWorldEvent(0)
+							s.scheduleSave(c.app)
+						}
+						c.invalidateWorld()
+					})
+				},
+			})
+		})
+	})
+}
+
+func (c *worldController) worldEntries(s *Session) {
+	world := &s.Payload.World
+	selSig := c.worldWorldbookSignal()
+	c.clampSignalIndex(selSig, len(world.WorldbookEntries))
+	narrow := isNarrow() || c.app.pageWidth() < 760
+	worldview.SplitPane(narrow).Children(func() {
+		c.renderWorldEntityIndex(s, worldEntityPaneSpec{
+			title: "世界书", hint: "常驻条目每轮带上，关键词条目在正文出现时触发。",
+			searchHint:        "搜索世界书",
+			createPlaceholder: "新条目标题", createAction: "新建条目", createFallback: "新条目",
+			draft:       &c.newWorldbookTitle,
+			querySig:    c.worldBookQuerySignal(),
+			selectedSig: selSig, setSelected: c.setWorldWorldbook,
+			item: func(i int) (string, string, string) {
+				entry := world.WorldbookEntries[i]
+				return entry.ID, entry.Title, entry.Body + "\n" + strings.Join(entry.Keys, " ")
+			},
+			onCreate: func(title string) {
+				world.WorldbookEntries = append(world.WorldbookEntries, models.WorldbookEntry{
+					ID: models.NewID(), Title: title, Enabled: true, UpdatedAt: models.Now(),
+				})
+				c.setWorldWorldbook(len(world.WorldbookEntries) - 1)
+				c.syncWorldKeys(world.WorldbookEntries[c.worldWorldbookSignal().Peek()])
+			},
+			onSelect: func(index int) {
+				if index >= 0 && index < len(world.WorldbookEntries) {
+					c.syncWorldKeys(world.WorldbookEntries[index])
+				}
+			},
+		})
+		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
+			if index < 0 || index >= len(world.WorldbookEntries) {
+				worldview.EmptyState(kit.IconBookPages, "尚未选择世界书条目", "在左侧输入标题新建条目，记录可跨场景复用的设定。", "", nil)
+				return
+			}
+			entry := &world.WorldbookEntries[index]
+			if c.worldKeysFor != entry.ID {
+				c.syncWorldKeys(*entry)
+			}
+			worldview.EntryDetail(worldview.EntryDetailProps{
+				Entry:      entry,
+				KeysDraft:  &c.worldKeysDraft,
+				TitleValue: c.worldIndexTitle(func() string { return entry.Title }),
+				OnChange:   func() { s.scheduleSave(c.app) },
+				OnRename: func() {
+					s.scheduleSave(c.app)
+					c.bumpWorldIndexRev()
+				},
+				OnChanged: func() {
+					s.scheduleSave(c.app)
+					c.invalidateWorld()
+				},
+				OnDelete: func() {
+					id := entry.ID
+					c.app.confirm.confirmDelete("删除条目「"+entry.Title+"」？", func() {
+						var removed bool
+						world.WorldbookEntries, removed = removeByID(world.WorldbookEntries, id, func(e models.WorldbookEntry) string { return e.ID })
+						if removed {
+							c.setWorldWorldbook(0)
+							s.scheduleSave(c.app)
+						}
+						c.invalidateWorld()
+					})
+				},
+			})
+		})
+	})
+}
+
+func (c *worldController) importLocalSource(s *Session) {
+	c.app.fileDialog.showOpenFile("导入本地参考资料", []string{"txt", "md", "markdown"}, func(path string) {
+		data, err := readFileWithin(path, maxImportTextBytes, "本地资料")
+		if err != nil {
+			c.app.Error(err.Error())
+			return
 		}
-	})
-}
-
-// worldSplitPane builds the two-column world layout: the entity index beside
-// the detail column on a wide window, stacked in narrow windows.
-func worldSplitPane(narrow bool) ui.Element {
-	if narrow {
-		return ui.Column().Style(
-			style.Width(style.Fill),
-			style.Height(style.Fill),
-			style.MinHeight(0),
-			style.Padding(Space3, 0, Space5, 0),
-			style.Gap(Space4),
-		)
-	}
-	return ui.Row().Style(
-		style.Width(style.Fill),
-		style.Height(style.Fill),
-		style.MinHeight(0),
-		style.Padding(Space3, 0, Space5, 0),
-		style.Gap(Space4),
-		style.Align(style.Stretch),
-	)
-}
-
-// worldDetailStyle lays out the selected entity's detail column with the
-// shared measure and section gap.
-func (c *worldController) worldDetailStyle() style.Attr {
-	return style.Of(
-		style.Padding(Space3, Space3, Space6, Space3),
-		style.Gap(Space5),
-		style.Width(c.app.detailWidth()),
-	)
-}
-
-func (c *worldController) worldHeader(s *Session, narrow bool, id string) {
-	meta := ""
-	if !narrow {
-		meta = s.Project.Title
-	}
-	// The title bar and the section tabs form one header group; the hairline
-	// sits under the tab strip instead of between the two rows.
-	workbenchBarRow(func() {
-		c.app.workbenchHeading("世界", meta)
-		workbenchActions(func() {
-			ui.Show(func() bool {
-				return c.worldTaskActiveSig.Get()
-			}, func() {
-				quietButton("停止").OnClick(func() {
-					c.cancelWorldRefresh()
-				})
-			})
-			quietButton("返回创作").OnClick(func() {
-				s.SaveNow(c.app)
-				c.app.goBack(routeWrite(id))
-			})
-			ui.Dynamic(func() {
-				active := c.worldTaskActiveSig.Get()
-				primaryButtonHeight("保存", ControlHeight).Disabled(active).OnClick(func() {
-					s.SaveNow(c.app)
-					c.app.Toast("世界书已保存")
-				})
-			})
-		})
-	})
-}
-
-// worldSubHeader holds the section tabs and refresh status in the same centered
-// band as the page content, below the full-width workbench header.
-func (c *worldController) worldSubHeader(narrow bool) {
-	ctx := ui.Current()
-	ui.Column().Style(style.Width(style.Fill)).Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Padding(Space2, Space6, 0, Space6)).Children(func() {
-			c.worldTabs(narrow)
-		})
-		divider()
-		ui.Show(func() bool {
-			return c.worldTaskActiveSig.Get()
-		}, func() {
-			ui.Column().Style(
-				style.Width(style.Fill),
-				style.Padding(Space2, Space6, 0, Space6),
-				style.Gap(Space1),
-			).Children(func() {
-				ui.Show(func() bool {
-					return c.worldRefreshSig.Get() != ""
-				}, func() {
-					ui.Text(func() string {
-						return c.worldRefreshSig.Get()
-					}).Style(
-						style.FontSize(TypeCaptionSize),
-						style.LineHeight(TypeCaptionLine),
-						style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-						style.MaxLines(2),
-					)
-				})
-				skeletonBar().Style(style.Width(240))
-			})
-		})
-	})
-}
-
-func (c *worldController) worldTabs(narrow bool) {
-	size := TypeUISize
-	if narrow {
-		size = TypeSmallSize
-	}
-	secSig := c.worldSectionSignal()
-	sel := ui.NewSelector(secSig)
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Gap(Space5),
-		style.Align(style.Center),
-		style.Wrap(true),
-	).Children(func() {
-		ui.For(worldSections, func(section worldSection) string { return string(section) }, func(section worldSection) {
-			tab := underlineTabReactive(string(section), func() bool {
-				return sel.Is(section)
-			}, size, ControlHeight, Space1)
-			tab.OnClick(func() {
-				c.setWorldSection(section)
-			})
-		})
+		decoded, err := models.DecodeTextFile(data)
+		if err != nil {
+			c.app.Error("解码本地资料失败：" + err.Error())
+			return
+		}
+		text := strings.TrimSpace(decoded)
+		if text == "" {
+			c.app.Toast("所选文件为空")
+			return
+		}
+		name := filepath.Base(path)
+		doc := models.LocalSourceDocument{
+			ID:                   models.NewID(),
+			Name:                 name,
+			MediaType:            "text/plain",
+			Content:              text,
+			EnabledForPrompt:     true,
+			SendWholeSource:      true,
+			PromptStartCodePoint: -1,
+			PromptEndCodePoint:   -1,
+			ImportedAt:           models.Now().UnixMilli(),
+		}
+		s.Payload.LocalSourceDocuments = append(s.Payload.LocalSourceDocuments, doc)
+		s.scheduleSave(c.app)
+		c.app.Toast("已挂载本地资料：" + name)
+		c.invalidateWorld()
 	})
 }
 

@@ -551,6 +551,6 @@ func (a *App) bindShortcuts() {
 }
 
 func (a *App) hasModalOpen() bool {
-	return a.confirm.open.Peek() || a.fileDialog.open.Peek() || a.bookInfo.open.Peek() || a.rewrite.open.Peek() ||
-		a.world.worldGroupOpen.Peek() || a.world.charLibraryOpen.Peek() || a.sharedSources.open.Peek() || a.palette.open.Peek()
+	return a.confirm.open.Peek() || a.fileDialog.open.Peek() || a.bookInfo.isOpen() || a.rewrite.open.Peek() ||
+		a.world.worldGroupOpen.Peek() || a.world.charLibraryOpen.Peek() || a.sharedSources.isOpen() || a.palette.open.Peek()
 }

@@ -12,13 +12,21 @@ func From(world models.WorldBook, manuscript, assistantSupplement string, settin
 	var assembly PromptAssembly
 	assembly.ProjectID = projectID
 	assembly.ProjectAssistantInstruction = assistantSupplement
-	assembly.GlobalPreset = settings.GlobalPreset
-	for _, skill := range settings.Skills {
-		if skill.Enabled {
-			assembly.Skills = append(assembly.Skills, struct{ ID, Name, Content string }{skill.ID, skill.Name, skill.Content})
+	assembly.GlobalPreset = settings.EffectiveGlobalPreset()
+	if len(settings.Skills) > 0 {
+		for _, skill := range settings.Skills {
+			if skill.Enabled {
+				assembly.Skills = append(assembly.Skills, struct{ ID, Name, Content string }{skill.ID, skill.Name, skill.Content})
+			}
+		}
+	} else {
+		for _, profile := range settings.EffectiveSkillProfiles() {
+			if profile.Enabled {
+				assembly.Skills = append(assembly.Skills, struct{ ID, Name, Content string }{profile.ID, profile.Name, profile.Prompt})
+			}
 		}
 	}
-	assembly.AIFlavorRules = settings.AIFlavorRules
+	assembly.AIFlavorRules = settings.EffectiveAIFlavorRules()
 	for _, entry := range settings.EnabledUniverseEntries(enabledUniverseEntryIDs) {
 		assembly.Universes = append(assembly.Universes, struct{ ID, Name, Content string }{entry.ID, entry.Title, entry.Body})
 	}
@@ -106,6 +114,7 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 		blocks = append(blocks, PromptBlock{
 			Key:      "assistant:project:" + a.ProjectID,
 			Category: CategoryAgentPrompt,
+			Scope:    ScopeProject,
 			Title:    "本书写作助手补充指令",
 			Body: Render(ProjectAssistantTemplate, map[string]string{
 				"本书写作助手补充指令正文": a.ProjectAssistantInstruction,
@@ -113,12 +122,13 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 		})
 	}
 	if a.GlobalPreset != "" {
-		blocks = append(blocks, PromptBlock{Key: "preset:global", Category: CategoryPreset, Title: "全局预设", Body: a.GlobalPreset})
+		blocks = append(blocks, PromptBlock{Key: "preset:global", Category: CategoryPreset, Scope: ScopeGlobal, Title: "全局预设", Body: a.GlobalPreset})
 	}
 	for _, skill := range a.Skills {
 		blocks = append(blocks, PromptBlock{
 			Key:      "skill:" + skill.ID,
 			Category: CategorySkill,
+			Scope:    ScopeGlobal,
 			Title:    "技能：" + skill.Name,
 			Body: Render(SkillBlockTemplate, map[string]string{
 				"技能名":  skill.Name,
@@ -127,20 +137,69 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 			HasOwnHeading: true,
 		})
 	}
+	if a.StyleSkill != nil && strings.TrimSpace(a.StyleSkill.ID) != "" {
+		blocks = append(blocks, StyleSkillBlock(*a.StyleSkill))
+	}
 	if a.AIFlavorRules != "" {
 		blocks = append(blocks, PromptBlock{
 			Key:      "rules:ai-flavor",
-			Category: CategorySkill,
+			Category: CategoryAIFlavorRules,
+			Scope:    ScopeGlobal,
 			Title:    "全局审查规则",
 			Body: Render(StylePreferenceTemplate, map[string]string{
 				"aiFlavorRules": a.AIFlavorRules,
 			}),
 		})
 	}
+	blocks = append(blocks, writingWorldBlocks(a)...)
+	for _, card := range a.Characters {
+		blocks = append(blocks, PromptBlock{
+			Key:           "character:" + card.ID,
+			Category:      CategoryCharacter,
+			Scope:         ScopeProject,
+			Title:         card.Name,
+			Body:          CharacterBlock(card),
+			HasOwnHeading: true,
+		})
+	}
+	if a.ConversationSummary != "" {
+		blocks = append(blocks, PromptBlock{
+			Key:      "summary:long-term",
+			Category: CategoryChatHistory,
+			Scope:    ScopeProject,
+			Title:    "长期规则摘要",
+			Body: Render(LongTermRulesLogBlockTemplate, map[string]string{
+				"长期规则日志正文": a.ConversationSummary,
+			}),
+			Locked: true,
+		})
+	}
+	if a.Body != "" {
+		blocks = append(blocks, PromptBlock{
+			Key:      "body:authoritative",
+			Category: CategoryAuthoritativeBody,
+			Scope:    ScopeProject,
+			Title:    "本书正文（" + a.BodyRange.Label() + "）",
+			Body: Render(AuthoritativeBodyTemplate, map[string]string{
+				"范围": a.BodyRange.Label(),
+				"正文": a.Body,
+			}),
+		})
+	}
+	if strings.TrimSpace(a.WritingPOV) != "" {
+		pov := ResolveNarrativePOV(a.WritingPOV, a.Characters)
+		blocks = append(blocks, WritingPOVBlock(pov))
+	}
+	return blocks
+}
+
+func writingWorldBlocks(a PromptAssembly) []PromptBlock {
+	var blocks []PromptBlock
 	for _, universe := range a.Universes {
 		blocks = append(blocks, PromptBlock{
 			Key:      "universe:" + universe.ID,
 			Category: CategoryWorldbook,
+			Scope:    ScopeGlobal,
 			Title:    universe.Name,
 			Body: Render(UniverseBlockTemplate, map[string]string{
 				"宇宙名": universe.Name,
@@ -153,6 +212,7 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 		blocks = append(blocks, PromptBlock{
 			Key:      "world:imitation-template",
 			Category: CategoryWorldbook,
+			Scope:    ScopeProject,
 			Title:    "本书仿写模板",
 			Body: Render(ImitationTemplateBlockTemplate, map[string]string{
 				"仿写模板正文": a.ImitationTemplate,
@@ -163,6 +223,7 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 		blocks = append(blocks, PromptBlock{
 			Key:      "world:plot-outline",
 			Category: CategoryWorldbook,
+			Scope:    ScopeProject,
 			Title:    "剧情梗概",
 			Body: Render(PlotOutlineBlockTemplate, map[string]string{
 				"剧情梗概正文": a.PlotOutline,
@@ -173,6 +234,7 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 		blocks = append(blocks, PromptBlock{
 			Key:      "corpus:" + entry.LibraryID + ":" + entry.EntryID,
 			Category: CategoryWorldbook,
+			Scope:    ScopeGlobal,
 			Title:    entry.LibraryName + " · " + entry.EntryName,
 			Body: Render(CorpusEntryBlockTemplate, map[string]string{
 				"语料库名": entry.LibraryName,
@@ -187,6 +249,7 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 		blocks = append(blocks, PromptBlock{
 			Key:      "sourceDoc:" + doc.ID,
 			Category: CategoryWorldbook,
+			Scope:    ScopeProject,
 			Title:    doc.Name,
 			Body: Render(WorldbookBlockTemplate, map[string]string{
 				"词条名":  "本地资料 / " + doc.Name,
@@ -199,43 +262,13 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 		blocks = append(blocks, PromptBlock{
 			Key:      "worldbook:" + book.ID,
 			Category: CategoryWorldbook,
+			Scope:    ScopeProject,
 			Title:    book.Name,
 			Body: Render(WorldbookBlockTemplate, map[string]string{
 				"词条名":  book.Name,
 				"词条内容": book.Content,
 			}),
 			HasOwnHeading: true,
-		})
-	}
-	for _, card := range a.Characters {
-		blocks = append(blocks, PromptBlock{
-			Key:           "character:" + card.ID,
-			Category:      CategoryCharacter,
-			Title:         card.Name,
-			Body:          CharacterBlock(card),
-			HasOwnHeading: true,
-		})
-	}
-	if a.ConversationSummary != "" {
-		blocks = append(blocks, PromptBlock{
-			Key:      "summary:long-term",
-			Category: CategoryChatHistory,
-			Title:    "长期规则摘要",
-			Body: Render(LongTermRulesLogBlockTemplate, map[string]string{
-				"长期规则日志正文": a.ConversationSummary,
-			}),
-			Locked: true,
-		})
-	}
-	if a.Body != "" {
-		blocks = append(blocks, PromptBlock{
-			Key:      "body:authoritative",
-			Category: CategoryAuthoritativeBody,
-			Title:    "本书正文（" + a.BodyRange.Label() + "）",
-			Body: Render(AuthoritativeBodyTemplate, map[string]string{
-				"范围": a.BodyRange.Label(),
-				"正文": a.Body,
-			}),
 		})
 	}
 	return blocks

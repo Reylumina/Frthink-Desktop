@@ -12,11 +12,12 @@ import (
 )
 
 type universeController struct {
-	app         *App
-	entriesMemo *ui.Memo[[]models.UniverseEntry]
-	selectedSig ui.Signal[string]
-	rev         ui.Signal[uint64]
-	createOpen  *ui.Signal[bool]
+	app          *App
+	entriesMemo  *ui.Memo[[]models.UniverseEntry]
+	defaultMemo  *ui.Memo[string]
+	selectedMemo *ui.Memo[string]
+	rev          ui.Signal[uint64]
+	createOpen   *ui.Signal[bool]
 }
 
 func newUniverseController(a *App) *universeController {
@@ -33,6 +34,15 @@ func newUniverseController(a *App) *universeController {
 		return entries
 	}, func(a, b []models.UniverseEntry) bool {
 		return universeFingerprint(a) == universeFingerprint(b)
+	})
+	c.defaultMemo = ui.NewMemo(func() string {
+		if entries := c.entriesMemo.Get(); len(entries) > 0 {
+			return entries[0].ID
+		}
+		return ""
+	})
+	c.selectedMemo = ui.NewMemo(func() string {
+		return c.defaultMemo.Get()
 	})
 	return c
 }
@@ -55,7 +65,7 @@ func (c *universeController) sharedSources() []universeview.SharedSource {
 			Name:       doc.Name,
 			Detail:     detail,
 			Linked:     linked,
-			Selected:   a.sharedSources.open.Peek() && a.sharedSources.draft.ID == doc.ID,
+			Selected:   a.sharedSources.isOpen() && a.sharedSources.draft.ID == doc.ID,
 			ShowSwitch: showSwitch,
 		})
 	}
@@ -112,12 +122,12 @@ func (c *universeController) selectedEntry() *models.UniverseEntry {
 	return c.entry(selected)
 }
 
-func (c *universeController) selectedSignal() *ui.Signal[string] { return &c.selectedSig }
+func (c *universeController) selectedSignal() *ui.Memo[string] { return c.selectedMemo }
 
 func (c *universeController) setSelected(id string) {
-	if c.selectedSig.Peek() != id {
+	if c.selectedMemo.Peek() != id {
 		postSignal(c.app, func() {
-			c.selectedSig.Set(id)
+			c.selectedMemo.Set(id)
 		})
 	}
 }
@@ -129,17 +139,6 @@ func (c *universeController) invalidate() {
 	postSignal(c.app, func() {
 		sig.Set(sig.Peek() + 1)
 	})
-}
-
-func (c *universeController) ensureSelection() {
-	if c.selectedEntry() != nil {
-		return
-	}
-	selected := ""
-	if entries := c.sortedEntries(); len(entries) > 0 {
-		selected = entries[0].ID
-	}
-	c.setSelected(selected)
 }
 
 func (c *universeController) page() {

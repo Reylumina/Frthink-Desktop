@@ -14,7 +14,7 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	a.settings.CorpusLibraries = []models.CorpusLibrary{}
 	a.chatShortcuts.Set(nil)
 	a.skillProfiles.Set(nil)
-	a.settings.Agents = models.DefaultAgentProfiles()
+	a.agents.Set(models.DefaultAgentProfiles())
 	a.router.Replace("/materials/corpus")
 
 	builds := 0

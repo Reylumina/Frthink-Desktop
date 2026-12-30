@@ -8,9 +8,9 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/worldview"
 	"frthink/internal/core/models"
 	"frthink/internal/kit"
-	"frthink/internal/textutil"
 )
 
 type worldEntityKind string
@@ -22,7 +22,6 @@ const (
 )
 
 type worldEntityPaneSpec struct {
-	kind                            worldEntityKind
 	title, hint, searchHint         string
 	createPlaceholder, createAction string
 	createFallback                  string
@@ -30,7 +29,6 @@ type worldEntityPaneSpec struct {
 	querySig                        *ui.Signal[string]
 	selectedSig                     *ui.Signal[int]
 	setSelected                     func(int)
-	count                           int
 	item                            func(index int) (id, name, detail string)
 	onCreate                        func(name string)
 	onSelect                        func(index int)
@@ -94,102 +92,51 @@ func filterWorldEntities(s *Session, kind worldEntityKind, queryText string, sor
 }
 
 func (c *worldController) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec) {
-	ctx := ui.Current()
-	filterItems := func(_ string) []int {
-		return c.worldIndexMemo.Peek()
-	}
-	sel := ui.NewSelector(spec.selectedSig)
-	c.worldIndexPane(worldIndexPaneProps{
-		title:             spec.title,
-		hint:              spec.hint,
-		actions:           spec.extraAction,
-		querySig:          spec.querySig,
-		searchPlaceholder: spec.searchHint,
-		items:             filterItems,
-		key: func(i int) string {
-			id, _, _ := spec.item(i)
-			return id
+	worldview.IndexPane(worldview.IndexPaneProps{
+		Title:             spec.title,
+		Hint:              spec.hint,
+		Actions:           spec.extraAction,
+		QuerySig:          spec.querySig,
+		SearchPlaceholder: spec.searchHint,
+		IndexRev:          c.worldIndexSignal(),
+		Selected:          spec.selectedSig,
+		Items:             func(_ string) []int { return c.worldIndexMemo.Peek() },
+		Item:              spec.item,
+		OnSelect: func(idx int) {
+			if spec.setSelected != nil {
+				spec.setSelected(idx)
+			}
+			if spec.onSelect != nil {
+				spec.onSelect(idx)
+			}
 		},
-		label: func(i int) string {
-			_, name, _ := spec.item(i)
-			return name
+		CreateDraft:       spec.draft,
+		CreatePlaceholder: spec.createPlaceholder,
+		CreateAction:      spec.createAction,
+		CreateFallback:    spec.createFallback,
+		OnCreate: func(name string) {
+			spec.onCreate(name)
+			s.scheduleSave(c.app)
+			c.invalidateWorld()
 		},
-		row: func(idx int) {
-			_, name, detail := spec.item(idx)
-			row := worldIndexRow(worldIndexRowProps{
-				ctx:    ctx,
-				name:   name,
-				detail: textutil.Preview(detail, 28),
-				selected: func() bool {
-					return sel.Is(idx)
-				},
-			})
-			row.OnClick(func() {
-				if spec.setSelected != nil {
-					spec.setSelected(idx)
-				}
-				if spec.onSelect != nil {
-					spec.onSelect(idx)
-				}
-			})
-		},
-		create: func() {
-			c.worldCreateRow(worldCreateRowProps{
-				draft:       spec.draft,
-				placeholder: spec.createPlaceholder,
-				action:      spec.createAction,
-				fallback:    spec.createFallback,
-				onCreate: func(name string) {
-					spec.onCreate(name)
-					s.scheduleSave(c.app)
-					c.invalidateWorld()
-				},
-			})
-		},
+		OnChanged:  c.invalidateWorld,
+		Narrow:     isNarrow() || c.app.pageWidth() < 760,
+		IndexWidth: c.app.indexWidth(),
 	})
 }
-
-func (c *worldController) worldCharQuerySignal() *ui.Signal[string] { return &c.worldCharQuerySig }
-
-func (c *worldController) worldEventQuerySignal() *ui.Signal[string] { return &c.worldEventQuerySig }
-
-// worldIndexSignal is the revision shared by the world entity index and the
-// matching detail headings.
-func (c *worldController) worldIndexSignal() *ui.Signal[uint64] {
-	return &c.worldIndexRev
-}
-
-// bumpWorldIndexRev refreshes the index and headings after an entity rename
-// without rebuilding the editor column that holds the text input.
-func (c *worldController) bumpWorldIndexRev() {
-	c.worldIndexRev.Set(c.worldIndexRev.Peek() + 1)
-}
-
-// worldIndexTitle binds a card heading to live entity changes.
-func (c *worldController) worldIndexTitle(value func() string) func() string {
-	return func() string {
-		c.worldIndexRev.Get()
-		return value()
-	}
-}
-
-func (c *worldController) worldBookQuerySignal() *ui.Signal[string] { return &c.worldBookQuerySig }
 
 func (c *worldController) worldCharacters(s *Session) {
 	world := &s.Payload.World
 	selSig := c.worldCharacterSignal()
 	c.clampSignalIndex(selSig, len(world.Characters))
 	narrow := isNarrow() || c.app.pageWidth() < 760
-	pane := worldSplitPane(narrow)
-	pane.Children(func() {
+	worldview.SplitPane(narrow).Children(func() {
 		c.renderWorldEntityIndex(s, worldEntityPaneSpec{
-			kind:  worldEntityCharacters,
 			title: "人物卡", hint: "只带上勾选的人物。", searchHint: "搜索姓名或别称",
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
 			draft:       &c.newCharacterName,
 			querySig:    c.worldCharQuerySignal(),
 			selectedSig: selSig, setSelected: c.setWorldCharacter,
-			count: len(world.Characters),
 			item: func(i int) (string, string, string) {
 				card := world.Characters[i]
 				return card.ID, card.Name, card.Identity + "\n" + strings.Join(card.Aliases, " ")
@@ -202,114 +149,51 @@ func (c *worldController) worldCharacters(s *Session) {
 				if c.worldCharSortByNew {
 					sortLabel = "最近更新"
 				}
-				textAction(sortLabel).OnClick(func() {
+				kit.TextAction(sortLabel).OnClick(func() {
 					c.worldCharSortByNew = !c.worldCharSortByNew
 					writeWorldSignal(c, &c.worldCharSortSig, c.worldCharSortByNew)
 					c.invalidateWorld()
 				})
-				textAction("分组").OnClick(func() {
+				kit.TextAction("分组").OnClick(func() {
 					writeWorldSignal(c, c.worldGroupOpen, true)
 				})
-				textAction("人物卡库").OnClick(func() {
+				kit.TextAction("人物卡库").OnClick(func() {
 					writeWorldSignal(c, c.charLibraryOpen, true)
 				})
 			},
 		})
-		c.renderWorldDetailPane(selSig, c.worldRevSignal(), func(index int) {
+		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
 			if index < 0 || index >= len(world.Characters) {
-				c.worldEmptyState(iconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
+				worldview.EmptyState(kit.IconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
 					c.startWorldRefresh(s)
 				})
 				return
 			}
-			c.worldCharacterDetail(s, world, &world.Characters[index])
-		})
-	})
-}
-
-func (c *worldController) worldCharacterDetail(s *Session, world *models.WorldBook, card *models.CharacterCard) {
-	ctx := ui.Current()
-	moduleCard(moduleHead{Title: card.Name, TitleValue: c.worldIndexTitle(func() string { return card.Name }), Actions: func() {
-		textAction("存入人物卡库").OnClick(func() {
-			c.saveCharacterToLibrary(*card)
-			c.invalidateWorld()
-		})
-		dangerAction("删除人物").OnClick(func() {
-			id := card.ID
-			c.app.confirm.confirmDelete("删除人物「"+card.Name+"」？", func() {
-				c.deleteWorldCharacter(s, id)
+			card := &world.Characters[index]
+			worldview.CharacterDetail(worldview.CharacterDetailProps{
+				Card:       card,
+				Groups:     world.CharacterGroups,
+				TitleValue: c.worldIndexTitle(func() string { return card.Name }),
+				OnChange:   func() { s.scheduleSave(c.app) },
+				OnRename: func() {
+					s.scheduleSave(c.app)
+					c.bumpWorldIndexRev()
+				},
+				OnChanged: func() {
+					s.scheduleSave(c.app)
+					c.invalidateWorld()
+				},
+				OnSaveToLibrary: func() {
+					c.saveCharacterToLibrary(*card)
+					c.invalidateWorld()
+				},
+				OnDelete: func() {
+					id := card.ID
+					c.app.confirm.confirmDelete("删除人物「"+card.Name+"」？", func() {
+						c.deleteWorldCharacter(s, id)
+					})
+				},
 			})
-		})
-	}}, func() {
-		kit.TextInput(&card.Name).Label("姓名").OnChange(func() {
-			s.scheduleSave(c.app)
-			c.bumpWorldIndexRev()
-		})
-		c.worldArea(s, "身份", &card.Identity, 72)
-		c.worldArea(s, "性格", &card.Personality, 80)
-		c.worldArea(s, "说话方式", &card.Voice, 72)
-	})
-	moduleCard(moduleHead{Title: "动机与边界"}, func() {
-		c.worldArea(s, "目标", &card.Goals, 72)
-		c.worldArea(s, "边界", &card.Boundaries, 72)
-	})
-	moduleCard(moduleHead{Title: "记忆与关系"}, func() {
-		c.worldArea(s, "个人记忆", &card.PersonalMemory, 90)
-		c.worldArea(s, "关系态度", &card.RelationshipAttitudes, 72)
-		if len(card.Aliases) > 0 {
-			ui.Text("别名："+strings.Join(card.Aliases, "、")).Style(
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-				style.FontSize(TypeCaptionSize),
-			)
-		}
-		if len(card.Memories) > 0 {
-			ui.Text("已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").Style(
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-				style.FontSize(TypeCaptionSize),
-			)
-		}
-		c.worldCharacterGroupRow(s, world, card)
-		enabled := new(card.IsEnabled())
-		checkBox(enabled, "启用这张人物卡").OnChange(func() {
-			card.Enabled = enabled
-			s.scheduleSave(c.app)
-			c.invalidateWorld()
-		})
-	})
-}
-
-func (c *worldController) worldCharacterGroupRow(s *Session, world *models.WorldBook, card *models.CharacterCard) {
-	ctx := ui.Current()
-	groupIDs := make([]string, 0, 1+len(world.CharacterGroups))
-	groupIDs = append(groupIDs, "")
-	groupName := func(id string) string {
-		if id == "" {
-			return "未分组"
-		}
-		if i := slices.IndexFunc(world.CharacterGroups, func(group models.CharacterGroup) bool {
-			return group.ID == id
-		}); i >= 0 {
-			return world.CharacterGroups[i].Name
-		}
-		return "未分组"
-	}
-	for _, g := range world.CharacterGroups {
-		groupIDs = append(groupIDs, g.ID)
-	}
-	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-		ui.Text("所属分组").Style(
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-			style.FontSize(TypeSmallSize),
-			style.Width(72),
-		)
-		selectedGroup := new(card.GroupID)
-		selectField(selectedGroup, groupIDs, groupName, 180, ControlHeight, func() {
-			if *selectedGroup == card.GroupID {
-				return
-			}
-			card.GroupID = *selectedGroup
-			s.scheduleSave(c.app)
-			c.invalidateWorld()
 		})
 	})
 }
@@ -358,15 +242,18 @@ func (c *worldController) saveCharacterToLibrary(card models.CharacterCard) {
 }
 
 func (c *worldController) charLibraryDialog(s *Session) {
-	world := &s.Payload.World
-	ui.Column().Style(style.Width(460), style.Gap(Space3)).Children(func() {
-		c.charLibraryHeader()
-		divider()
-		if len(c.app.settings.CharacterLibrary) == 0 {
-			c.charLibraryEmptyState()
-			return
-		}
-		c.charLibraryList(s, world)
+	ui.Dynamic(func() {
+		c.worldRevSignal().Get()
+		world := &s.Payload.World
+		ui.Column().Style(style.Width(460), style.Gap(Space3)).Children(func() {
+			c.charLibraryHeader()
+			divider()
+			if len(c.app.settings.CharacterLibrary) == 0 {
+				c.charLibraryEmptyState()
+				return
+			}
+			c.charLibraryList(s, world)
+		})
 	})
 }
 
@@ -448,7 +335,6 @@ func (c *worldController) charLibraryEntryRow(s *Session, world *models.WorldBoo
 				settings.CharacterLibrary = slices.Delete(settings.CharacterLibrary, index, index+1)
 			}
 			c.app.scheduleSettingsSave()
-			c.app.invalidateDialogs()
 			c.invalidateWorld()
 		})
 	})
@@ -478,16 +364,19 @@ func (c *worldController) charLibraryEntryInfo(entry models.CharacterCard) {
 }
 
 func (c *worldController) worldGroupDialog(s *Session) {
-	world := &s.Payload.World
-	ui.Column().Style(style.Width(420), style.Gap(Space3)).Children(func() {
-		c.worldGroupDialogHeader(s, world)
-		divider()
-		if len(world.CharacterGroups) == 0 {
-			c.worldGroupDialogEmptyState()
-		} else {
-			c.worldGroupDialogList(s, world)
-		}
-		c.worldGroupDialogFooter()
+	ui.Dynamic(func() {
+		c.worldRevSignal().Get()
+		world := &s.Payload.World
+		ui.Column().Style(style.Width(420), style.Gap(Space3)).Children(func() {
+			c.worldGroupDialogHeader(s, world)
+			divider()
+			if len(world.CharacterGroups) == 0 {
+				c.worldGroupDialogEmptyState()
+			} else {
+				c.worldGroupDialogList(s, world)
+			}
+			c.worldGroupDialogFooter()
+		})
 	})
 }
 
@@ -499,7 +388,6 @@ func (c *worldController) worldGroupDialogHeader(s *Session, world *models.World
 				ID: models.NewID(), Name: "新分组", Enabled: true,
 			})
 			s.scheduleSave(c.app)
-			c.app.invalidateDialogs()
 			c.invalidateWorld()
 		})
 	})
@@ -535,7 +423,6 @@ func (c *worldController) worldGroupRow(s *Session, world *models.WorldBook, gro
 		})
 		checkBox(&group.Enabled, "启用").OnChange(func() {
 			s.scheduleSave(c.app)
-			c.app.invalidateDialogs()
 			c.invalidateWorld()
 		})
 		groupID := group.ID
@@ -557,7 +444,6 @@ func (c *worldController) deleteWorldGroup(s *Session, world *models.WorldBook, 
 		}
 	}
 	s.scheduleSave(c.app)
-	c.app.invalidateDialogs()
 	c.invalidateWorld()
 }
 

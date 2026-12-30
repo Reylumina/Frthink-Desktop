@@ -80,6 +80,11 @@ func (c *paletteController) setQuery(query string) {
 }
 
 func (c *paletteController) setIndex(index int) {
+	if maxIndex := len(c.matches()) - 1; maxIndex <= 0 {
+		index = 0
+	} else {
+		index = max(0, min(index, maxIndex))
+	}
 	if c.indexSig.Peek() != index {
 		writeSignal(c.app, &c.indexSig, index)
 	}
@@ -97,7 +102,7 @@ func (c *paletteController) view() {
 		c.setIndex(len(commands) - 1)
 	}
 	paletteview.Render(paletteview.Props{
-		Commands: commands,
+		Commands: c.commands(),
 		Query:    querySig,
 		Selected: indexSig,
 		OnRun: func(command paletteview.Command) {

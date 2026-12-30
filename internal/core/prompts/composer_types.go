@@ -4,10 +4,10 @@ import (
 	"frthink/internal/core/models"
 )
 
-// PromptCategory is one of the eight block categories in the spec.
+// PromptCategory is one of the nine block categories in the spec.
 type PromptCategory string
 
-// The eight block categories the prompt spec defines.
+// The nine block categories the prompt spec defines.
 const (
 	CategoryPreset            PromptCategory = "全局预设"
 	CategoryAgentPrompt       PromptCategory = "智能体指令"
@@ -17,12 +17,43 @@ const (
 	CategoryCharacter         PromptCategory = "人物资料"
 	CategoryWorldbook         PromptCategory = "世界资料"
 	CategorySkill             PromptCategory = "技能"
+	CategoryAIFlavorRules     PromptCategory = "AI 味审查规则"
 )
+
+// PromptScope classifies the lifetime and visibility scope of a prompt block.
+type PromptScope string
+
+// The five prompt scopes aligned with Android v0.8.405.
+const (
+	ScopeSystem      PromptScope = "SYSTEM"
+	ScopeGlobal      PromptScope = "GLOBAL"
+	ScopeProject     PromptScope = "PROJECT"
+	ScopeCurrentTurn PromptScope = "CURRENT_TURN"
+	ScopeUnknown     PromptScope = "UNKNOWN"
+)
+
+// StyleExample is one reference excerpt attached to a style skill block.
+type StyleExample struct {
+	Title string
+	Text  string
+	Note  string
+}
+
+// StyleSkillInput carries an optional project-scoped style skill rendered into
+// a skill:style:<id> prompt block.
+type StyleSkillInput struct {
+	ID            string
+	Name          string
+	Prompt        string
+	AvoidPatterns []string
+	Examples      []StyleExample
+}
 
 // PromptBlock is one assembled prompt block.
 type PromptBlock struct {
 	Key           string
 	Category      PromptCategory
+	Scope         PromptScope
 	Title         string
 	Body          string
 	Locked        bool
@@ -57,6 +88,8 @@ type PromptAssembly struct {
 	ConversationSummary         string
 	Body                        string
 	BodyRange                   BodyRange
+	WritingPOV                  string
+	StyleSkill                  *StyleSkillInput
 	AppendedBlocks              []PromptBlock
 }
 
@@ -71,6 +104,9 @@ func (a PromptAssembly) SourceIDs() []string {
 	}
 	for _, skill := range a.Skills {
 		ids = append(ids, "skill:"+skill.ID)
+	}
+	if a.StyleSkill != nil && a.StyleSkill.ID != "" {
+		ids = append(ids, "skill:style:"+a.StyleSkill.ID)
 	}
 	if a.AIFlavorRules != "" {
 		ids = append(ids, "rules:ai-flavor")
@@ -101,6 +137,9 @@ func (a PromptAssembly) SourceIDs() []string {
 	}
 	if a.Body != "" {
 		ids = append(ids, "body:authoritative")
+	}
+	if a.WritingPOV != "" {
+		ids = append(ids, "task:writing-pov")
 	}
 	return ids
 }

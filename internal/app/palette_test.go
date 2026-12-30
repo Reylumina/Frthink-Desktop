@@ -73,7 +73,6 @@ func TestPaletteSelectionBounds(t *testing.T) {
 
 	a.palette.setQuery("没有这条命令")
 	a.palette.setIndex(3)
-	a.invalidateDialogs()
 	tt.Frame()
 	if index := a.palette.indexSignal().Peek(); index != 0 {
 		t.Fatalf("empty results kept the selection at %d", index)

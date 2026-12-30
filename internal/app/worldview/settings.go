@@ -1,0 +1,337 @@
+package worldview
+
+import (
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/models"
+	"frthink/internal/design"
+	"frthink/internal/kit"
+	"frthink/internal/textutil"
+)
+
+// RangeDraft holds the editable start/end strings for a sliced local source.
+type RangeDraft struct {
+	Start       string
+	End         string
+	SyncedStart int
+	SyncedEnd   int
+}
+
+// SharedSourceRow describes one shared reference document in the overview card.
+type SharedSourceRow struct {
+	ID        string
+	Name      string
+	Linked    bool
+	RuneCount int
+}
+
+// SettingProps configures the world overview tab.
+type SettingProps struct {
+	World               *models.WorldBook
+	AssistantSupplement *string
+	WordCount           int
+	Wide                bool
+	ContentWidth        float32
+	OverviewExpanded    bool
+	TaskActive          *ui.Signal[bool]
+
+	LocalSources       []models.LocalSourceDocument
+	SharedSources      []SharedSourceRow
+	DefaultRangeRunes  int
+	LoadRangeDraft     func(doc *models.LocalSourceDocument) RangeDraft
+	SaveRangeDraft     func(docID string, draft RangeDraft)
+	OnChange           func()
+	OnRefresh          func()
+	OnHeavyDistill     func()
+	OnToggleOverview   func()
+	OnImportLocal      func()
+	OnImportShared     func()
+	OnPromoteLocal     func(index int)
+	OnRemoveLocal      func(index int, docID string)
+	OnLocalChanged     func()
+	OnManageShared     func()
+	OnToggleSharedLink func(id string, linked bool)
+	OnEditShared       func(id string)
+}
+
+// SettingSection renders the world overview tab: sync summary, local/shared
+// reference sources, and the optional expanded overview cards.
+func SettingSection(p SettingProps) {
+	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(kit.FillScrollStyle).Children(func() {
+		ui.Column().Style(
+			style.Padding(design.Space4, 0, design.Space6, 0),
+			style.Gap(design.Space4),
+			style.Width(p.ContentWidth),
+			style.AlignSelf(style.Center),
+		).Children(func() {
+			settingSyncCard(p)
+			settingSourcesCard(p)
+			if !p.OverviewExpanded {
+				return
+			}
+			settingOverview(p)
+		})
+	})
+}
+
+func settingSyncCard(p SettingProps) {
+	world := p.World
+	ModuleCard(ModuleHead{
+		Title: "本书资料与同步",
+		Hint:  "从正文提取人物、文风与事件。",
+	}, func() {
+		enabledChars := 0
+		for _, card := range world.Characters {
+			if card.IsEnabled() {
+				enabledChars++
+			}
+		}
+		enabledEntries := 0
+		for _, entry := range world.WorldbookEntries {
+			if entry.Enabled {
+				enabledEntries++
+			}
+		}
+		if p.Wide {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space4), style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					settingStatsRow(p.WordCount, enabledChars, enabledEntries)
+				})
+				settingActionsRow(p)
+			})
+		} else {
+			settingStatsRow(p.WordCount, enabledChars, enabledEntries)
+			settingActionsRow(p)
+		}
+	})
+}
+
+func settingStatsRow(wordCount, enabledChars, enabledEntries int) {
+	ctx := ui.Current()
+	ui.Row().Style(style.Gap(design.Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		muted := kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })
+		kit.StatusPill("正文 "+textutil.FormatCount(wordCount)+" 字", muted)
+		kit.StatusPill("已启用人物 "+strconv.Itoa(enabledChars)+" 张", muted)
+		kit.StatusPill("已启用世界书 "+strconv.Itoa(enabledEntries)+" 条", muted)
+	})
+}
+
+func settingActionsRow(p SettingProps) {
+	ui.Row().Style(style.Gap(design.Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		ui.Show(func() bool {
+			return p.TaskActive == nil || !p.TaskActive.Get()
+		}, func() {
+			kit.PrimaryButton("从正文提取设定").OnClick(func() {
+				if p.OnRefresh != nil {
+					p.OnRefresh()
+				}
+			})
+			kit.SecondaryButton("重型蒸馏").OnClick(func() {
+				if p.OnHeavyDistill != nil {
+					p.OnHeavyDistill()
+				}
+			})
+		})
+		toggleLabel := "展开基础设定与大纲"
+		if p.OverviewExpanded {
+			toggleLabel = "收起基础设定与大纲"
+		}
+		kit.SecondaryButton(toggleLabel).OnClick(func() {
+			if p.OnToggleOverview != nil {
+				p.OnToggleOverview()
+			}
+		})
+	})
+}
+
+func settingSourcesCard(p SettingProps) {
+	ModuleCard(ModuleHead{
+		Title: "本地参考资料",
+		Hint:  "挂载外部 .txt / .md，随世界书注入。",
+		Actions: func() {
+			kit.TextAction("导入本地资料").OnClick(func() {
+				if p.OnImportLocal != nil {
+					p.OnImportLocal()
+				}
+			})
+			kit.TextAction("导入共享资料").OnClick(func() {
+				if p.OnImportShared != nil {
+					p.OnImportShared()
+				}
+			})
+		},
+	}, func() {
+		if len(p.LocalSources) == 0 && len(p.SharedSources) == 0 {
+			kit.EmptyState(kit.IconBookPages, "尚未挂载本地参考文档",
+				"导入 .txt 或 .md 大纲与设定，勾选后随世界书注入上下文。", "", nil)
+			return
+		}
+		for i := range p.LocalSources {
+			settingLocalSourceRow(p, &p.LocalSources[i], i)
+		}
+		settingSharedSources(p)
+	})
+}
+
+func settingLocalSourceRow(p SettingProps, doc *models.LocalSourceDocument, index int) {
+	ctx := ui.Current()
+	totalRunes := utf8.RuneCountInString(doc.Content)
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			kit.Checkbox(&doc.EnabledForPrompt, doc.Name).OnChange(func() {
+				if p.OnChange != nil {
+					p.OnChange()
+				}
+			})
+			kit.Checkbox(&doc.SendWholeSource, "整篇").OnChange(func() {
+				if !doc.SendWholeSource && doc.PromptEndCodePoint <= doc.PromptStartCodePoint {
+					doc.PromptStartCodePoint = 0
+					doc.PromptEndCodePoint = min(totalRunes, p.DefaultRangeRunes)
+				}
+				if p.OnLocalChanged != nil {
+					p.OnLocalChanged()
+				}
+			})
+			ui.Spacer().Style(style.Grow(1))
+			ui.Text(textutil.FormatCount(totalRunes)+" 字").Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+				style.FontFeatures("tnum"),
+			)
+			kit.TextAction("转为共享").OnClick(func() {
+				if p.OnPromoteLocal != nil {
+					p.OnPromoteLocal(index)
+				}
+			})
+			kit.DangerAction("移除").OnClick(func() {
+				if p.OnRemoveLocal != nil {
+					p.OnRemoveLocal(index, doc.ID)
+				}
+			})
+		})
+		if !doc.SendWholeSource && p.LoadRangeDraft != nil {
+			draft := p.LoadRangeDraft(doc)
+			settingLocalRangeRow(p, doc, &draft)
+			if p.SaveRangeDraft != nil {
+				p.SaveRangeDraft(doc.ID, draft)
+			}
+		}
+	})
+}
+
+func settingLocalRangeRow(p SettingProps, doc *models.LocalSourceDocument, draft *RangeDraft) {
+	ctx := ui.Current()
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Padding(0, 0, design.Space1, design.Space5),
+		style.Gap(design.Space2),
+		style.Align(style.Center),
+	).Children(func() {
+		ui.Text("截取字符").Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+		)
+		kit.CompactTextInput(&draft.Start).Style(style.Width(84)).OnChange(func() {
+			if v, err := strconv.Atoi(strings.TrimSpace(draft.Start)); err == nil && v >= 0 {
+				doc.PromptStartCodePoint = v
+				draft.SyncedStart = v
+				if p.SaveRangeDraft != nil {
+					p.SaveRangeDraft(doc.ID, *draft)
+				}
+				if p.OnChange != nil {
+					p.OnChange()
+				}
+			}
+		})
+		ui.Text("—").Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+		)
+		kit.CompactTextInput(&draft.End).Style(style.Width(84)).OnChange(func() {
+			if v, err := strconv.Atoi(strings.TrimSpace(draft.End)); err == nil && v >= 0 {
+				doc.PromptEndCodePoint = v
+				draft.SyncedEnd = v
+				if p.SaveRangeDraft != nil {
+					p.SaveRangeDraft(doc.ID, *draft)
+				}
+				if p.OnChange != nil {
+					p.OnChange()
+				}
+			}
+		})
+	})
+}
+
+func settingSharedSources(p SettingProps) {
+	if len(p.SharedSources) == 0 {
+		return
+	}
+	ctx := ui.Current()
+	kit.HairlineRule()
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+		ui.Text("共享资料").Style(
+			style.FontSize(design.TypeSmallSize),
+			style.FontWeight(600),
+			style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Ink })),
+		)
+		ui.Spacer().Style(style.Grow(1))
+		kit.TextAction("管理").OnClick(func() {
+			if p.OnManageShared != nil {
+				p.OnManageShared()
+			}
+		})
+	})
+	ui.For(p.SharedSources, func(row SharedSourceRow) string { return row.ID }, func(row SharedSourceRow) {
+		linked := row.Linked
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			kit.Checkbox(&linked, row.Name).OnChange(func() {
+				if p.OnToggleSharedLink != nil {
+					p.OnToggleSharedLink(row.ID, linked)
+				}
+			})
+			ui.Spacer().Style(style.Grow(1))
+			ui.Text(textutil.FormatCount(row.RuneCount)+" 字").Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+				style.FontFeatures("tnum"),
+			)
+			kit.TextAction("编辑").OnClick(func() {
+				if p.OnEditShared != nil {
+					p.OnEditShared(row.ID)
+				}
+			})
+		})
+	})
+}
+
+func settingOverview(p SettingProps) {
+	world := p.World
+	if p.Wide {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space4), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				AreaCard(ModuleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 160, p.OnChange)
+			})
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				AreaCard(ModuleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 160, p.OnChange)
+			})
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space4), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				AreaCard(ModuleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 180, p.OnChange)
+			})
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				AreaCard(ModuleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, p.AssistantSupplement, 180, p.OnChange)
+			})
+		})
+		return
+	}
+	AreaCard(ModuleHead{Title: "世界设定", Hint: "世界的规则、年代与常识。"}, &world.Setting, 140, p.OnChange)
+	AreaCard(ModuleHead{Title: "当前局势", Hint: "故事开场时，各方处在什么位置。"}, &world.CurrentState, 100, p.OnChange)
+	AreaCard(ModuleHead{Title: "剧情大纲", Hint: "整本书的主线脉络与阶段目标。"}, &world.PlotOutline, 160, p.OnChange)
+	AreaCard(ModuleHead{Title: "本书补充指令", Hint: "只对这一本书生效，优先于全局规则。"}, p.AssistantSupplement, 100, p.OnChange)
+}

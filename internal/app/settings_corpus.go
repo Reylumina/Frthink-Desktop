@@ -29,7 +29,8 @@ type corpusController struct {
 	task             taskrun.Slot
 	tagDrafts        map[string]*corpusview.TagDraft
 	list             *ui.ListElement[int, string]
-	selectedSig      ui.Signal[string]
+	defaultMemo      *ui.Memo[string]
+	selectedMemo     *ui.Memo[string]
 	filterMemo       *ui.Memo[[]int]
 	filterMemoLibSig ui.Signal[string]
 	rev              ui.Signal[uint64]
@@ -53,6 +54,21 @@ func newCorpusController(a *App) *corpusController {
 		}
 		return filtered
 	}, slices.Equal)
+	c.defaultMemo = ui.NewMemo(func() string {
+		filtered := c.filterMemo.Get()
+		library := c.findLibraryPtr(c.filterMemoLibSig.Get())
+		if library == nil || len(filtered) == 0 {
+			return ""
+		}
+		index := filtered[0]
+		if index < 0 || index >= len(library.Entries) {
+			return ""
+		}
+		return library.Entries[index].ID
+	})
+	c.selectedMemo = ui.NewMemo(func() string {
+		return c.defaultMemo.Get()
+	})
 	return c
 }
 
@@ -77,17 +93,6 @@ func (c *corpusController) invalidate() {
 	postSignal(c.app, func() {
 		sig.Set(sig.Peek() + 1)
 	})
-}
-
-func (c *corpusController) syncSelection() {
-	libs := c.app.settings.CorpusLibraries
-	if len(libs) == 0 || c.library < 0 || c.library >= len(libs) {
-		c.library = 0
-	}
-	if len(libs) > 0 {
-		c.setLibraryName(libs[c.library].Name)
-		c.ensureSelection(&libs[c.library])
-	}
 }
 
 // settingsView is the library manager. The global enable switch belongs to the
@@ -120,6 +125,12 @@ func (c *corpusController) settingsView() {
 			libs := c.app.settings.CorpusLibraries
 			if index >= 0 && index < len(libs) {
 				c.setLibraryName(libs[index].Name)
+				libID := libs[index].ID
+				if c.filterMemoLibSig.Peek() != libID {
+					postSignal(c.app, func() {
+						c.filterMemoLibSig.Set(libID)
+					})
+				}
 			}
 			c.invalidate()
 		},
@@ -129,7 +140,12 @@ func (c *corpusController) settingsView() {
 		OnFilterChanged: func() {
 			libs := c.app.settings.CorpusLibraries
 			if c.library >= 0 && c.library < len(libs) {
-				c.ensureSelection(&libs[c.library])
+				libID := libs[c.library].ID
+				if c.filterMemoLibSig.Peek() != libID {
+					postSignal(c.app, func() {
+						c.filterMemoLibSig.Set(libID)
+					})
+				}
 			}
 		},
 		OnAddEntry:       c.addEntry,
@@ -229,31 +245,14 @@ func (c *corpusController) addEntry() {
 
 func (c *corpusController) searchSignal() *ui.Signal[string] { return &c.searchSig }
 
-func (c *corpusController) selectedSignal() *ui.Signal[string] { return &c.selectedSig }
+func (c *corpusController) selectedSignal() *ui.Memo[string] { return c.selectedMemo }
 
 func (c *corpusController) setSelected(id string) {
-	if c.selectedSig.Peek() != id {
+	if c.selectedMemo.Peek() != id {
 		postSignal(c.app, func() {
-			c.selectedSig.Set(id)
+			c.selectedMemo.Set(id)
 		})
 	}
-}
-
-func (c *corpusController) ensureSelection(library *models.CorpusLibrary) {
-	filtered := c.filteredEntries(library)
-	selected := c.selectedSignal().Peek()
-	if len(filtered) == 0 {
-		if selected != "" {
-			c.setSelected("")
-		}
-		return
-	}
-	if slices.ContainsFunc(filtered, func(index int) bool {
-		return index >= 0 && index < len(library.Entries) && library.Entries[index].ID == selected
-	}) {
-		return
-	}
-	c.setSelected(library.Entries[filtered[0]].ID)
 }
 
 func (c *corpusController) deleteEntry(libraryID, entryID string) {

@@ -196,8 +196,8 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("open shared source dialog: %v", err)
 	}
 	assertLocal("opening the shared source dialog")
-	if !a.sharedSources.open.Peek() || a.sharedSources.draft.Name != "旧资料" {
-		t.Fatalf("shared source draft = %+v open=%v", a.sharedSources.draft, a.sharedSources.open.Peek())
+	if !a.sharedSources.isOpen() || a.sharedSources.draft.Name != "旧资料" {
+		t.Fatalf("shared source draft = %+v open=%v", a.sharedSources.draft, a.sharedSources.isOpen())
 	}
 	name, ok := tt.AccessByRole(ui.RoleTextField, "名称")
 	if !ok || name.Value != "旧资料" {
@@ -214,7 +214,7 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("save shared source rename: %v", err)
 	}
 	assertLocal("renaming a shared source")
-	if a.sharedSources.open.Peek() {
+	if a.sharedSources.isOpen() {
 		t.Fatal("shared source dialog stayed open after save")
 	}
 	if !tt.HasText("改名资料") || tt.HasText("旧资料") {
@@ -229,8 +229,8 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("open new shared source dialog: %v", err)
 	}
 	assertLocal("opening the new shared source dialog")
-	if !a.sharedSources.open.Peek() || !a.sharedSources.isNew {
-		t.Fatalf("new shared source draft = %+v open=%v", a.sharedSources.draft, a.sharedSources.open.Peek())
+	if !a.sharedSources.isOpen() || !a.sharedSources.isNew {
+		t.Fatalf("new shared source draft = %+v open=%v", a.sharedSources.draft, a.sharedSources.isOpen())
 	}
 	name, ok = tt.AccessByRole(ui.RoleTextField, "名称")
 	if !ok || name.Value != "" {
@@ -253,8 +253,8 @@ func TestSharedSourceMutationsUpdateMountedPageWithoutPageRebuild(t *testing.T) 
 		t.Fatalf("save new shared source: %v", err)
 	}
 	assertLocal("adding a shared source")
-	if a.sharedSources.open.Peek() || len(a.sharedSources.docs) != 2 {
-		t.Fatalf("shared sources after add = %+v open=%v", a.sharedSources.docs, a.sharedSources.open.Peek())
+	if a.sharedSources.isOpen() || len(a.sharedSources.docs) != 2 {
+		t.Fatalf("shared sources after add = %+v open=%v", a.sharedSources.docs, a.sharedSources.isOpen())
 	}
 	if !tt.HasText("新增资料") || !tt.HasText("改名资料") {
 		t.Fatalf("added shared source did not show: %q", tt.Texts())

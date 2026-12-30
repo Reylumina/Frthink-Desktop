@@ -25,7 +25,7 @@ type sharedSourcesController struct {
 	err      string
 	runes    map[string]int
 	previews map[string]string
-	open     *ui.Signal[bool]
+	modalID  *ui.Signal[string]
 	// rev wakes the shared-source index and dialog in place.
 	rev   ui.Signal[uint64]
 	draft models.LocalSourceDocument
@@ -36,8 +36,8 @@ type sharedSourcesController struct {
 
 func newSharedSourcesController(a *App) *sharedSourcesController {
 	ctrl := &sharedSourcesController{
-		app:  a,
-		open: ui.NewSignal(false),
+		app:     a,
+		modalID: ui.NewSignal(""),
 	}
 	if a.ws != nil {
 		meta, err := a.ws.LoadSharedSourcesMeta()
@@ -50,6 +50,14 @@ func newSharedSourcesController(a *App) *sharedSourcesController {
 		ctrl.previews = meta.Previews
 	}
 	return ctrl
+}
+
+func (c *sharedSourcesController) isOpen() bool {
+	return c.modalID != nil && c.modalID.Peek() != ""
+}
+
+func (c *sharedSourcesController) closeModal() {
+	writeSignal(c.app, c.modalID, "")
 }
 
 func (c *sharedSourcesController) revSignal() *ui.Signal[uint64] { return &c.rev }
@@ -336,7 +344,7 @@ func (c *sharedSourcesController) openModal(doc *models.LocalSourceDocument) {
 		c.start = strconv.Itoa(max(0, c.draft.PromptStartCodePoint))
 		c.end = strconv.Itoa(max(0, c.draft.PromptEndCodePoint))
 	}
-	writeSignal(c.app, c.open, true)
+	writeSignal(c.app, c.modalID, c.draft.ID)
 }
 
 func (c *sharedSourcesController) dialog() {
@@ -353,7 +361,7 @@ func (c *sharedSourcesController) dialogBody() {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("共享资料").Style(style.FontSize(TypeHeadingSize), style.FontWeight(600), style.Grow(1))
 		textAction("关闭").OnClick(func() {
-			writeSignal(c.app, c.open, false)
+			c.closeModal()
 		})
 	})
 	ui.Text("导入一次，多个书项目按需引用；正文只保存一份。").Style(
@@ -372,7 +380,7 @@ func (c *sharedSourcesController) dialogBody() {
 				c.start = strconv.Itoa(max(0, draft.PromptStartCodePoint))
 				c.end = strconv.Itoa(max(0, draft.PromptEndCodePoint))
 			}
-			c.app.invalidateDialogs()
+			c.invalidate()
 		})
 		ui.Spacer().Style(style.Grow(1))
 		ui.Text(textutil.FormatCount(totalRunes)+" 字").Style(
@@ -409,13 +417,13 @@ func (c *sharedSourcesController) dialogBody() {
 				id := draft.ID
 				c.app.confirm.confirmDelete("删除此共享资料？引用它的书项目将不再注入。", func() {
 					c.delete(id)
-					writeSignal(c.app, c.open, false)
+					c.closeModal()
 				})
 			})
 		}
 		ui.Spacer().Style(style.Grow(1))
 		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
-			writeSignal(c.app, c.open, false)
+			c.closeModal()
 		})
 		primaryButton("保存").OnClick(func() {
 			c.saveDraft()
@@ -477,7 +485,7 @@ func (c *sharedSourcesController) saveDraft() {
 	if s := c.app.session; s != nil && c.byID(draft.ID) != nil {
 		c.link(s, draft.ID, true)
 	}
-	writeSignal(c.app, c.open, false)
+	c.closeModal()
 	c.draft = models.LocalSourceDocument{}
 	c.app.Toast("共享资料已保存")
 }

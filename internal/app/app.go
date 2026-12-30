@@ -49,10 +49,8 @@ type App struct {
 	router *ui.Router
 	// rev wakes the routed page after page state changes on the UI thread.
 	rev *ui.Signal[uint64]
-	// sidebarRev wakes the shell rail, while dialogRev isolates transient
-	// surfaces from the page and each other.
+	// sidebarRev wakes the shell rail beside the page.
 	sidebarRev *ui.Signal[uint64]
-	dialogRev  *ui.Signal[uint64]
 
 	// pendingMove is the navigation the next path change performs; pageMove is
 	// the one the page shown entered with, kept only for the slide's duration.
@@ -124,7 +122,6 @@ func New(ws *workspace.Service) *App {
 		rev:                 ui.NewSignal[uint64](0),
 		providerRev:         ui.NewSignal[uint64](0),
 		sidebarRev:          ui.NewSignal[uint64](0),
-		dialogRev:           ui.NewSignal[uint64](0),
 		bodyMenuOpen:        ui.NewSignal(false),
 		overflowMenuKey:     ui.NewSignal(""),
 		writerMaterialsOpen: ui.NewSignal(false),
@@ -297,27 +294,11 @@ func (a *App) Invalidate() {
 }
 
 func (a *App) bumpRev() {
-	a.syncSelectionState()
 	rev := a.rev
 	if rev == nil {
 		return
 	}
 	rev.Set(rev.Peek() + 1)
-}
-
-func (a *App) watchReactiveState() {
-	ui.Watch(a.router.Path, func(_, _ string) {
-		a.syncSelectionState()
-	})
-}
-
-func (a *App) syncSelectionState() {
-	if !validWorldSection(a.world.worldSectionSignal().Peek()) {
-		a.world.setWorldSection(worldSections[0])
-	}
-	a.skills.ensureSelection()
-	a.corpus.syncSelection()
-	a.universe.ensureSelection()
 }
 
 // bumpProviderRev wakes the settings provider section and its rail summary
@@ -347,18 +328,6 @@ func (a *App) invalidateSidebar() {
 	})
 }
 
-// invalidateDialogs wakes the open modal bodies.
-func (a *App) invalidateDialogs() {
-	if a.closed.Load() {
-		return
-	}
-	a.Update(func() {
-		if rev := a.dialogRev; rev != nil {
-			rev.Set(rev.Peek() + 1)
-		}
-	})
-}
-
 // ApplyTheme pushes the saved appearance to MyGo's theme source.
 func (a *App) ApplyTheme() {
 	if a.window != nil {
@@ -383,13 +352,13 @@ func (a *App) SetIcon(icon ui.ImageSource) {
 // prepareView runs the one-time per-mount cleanups and applies the design and
 // menu presentation before the retained regions are built.
 func (a *App) prepareView(c *ui.Context) {
-	if !a.sharedSources.open.Peek() && a.sharedSources.draft.Content != "" {
+	if !a.sharedSources.isOpen() && a.sharedSources.draft.Content != "" {
 		a.sharedSources.draft = models.LocalSourceDocument{}
 	}
 	if !a.fileDialog.open.Peek() {
 		a.fileDialog.state = fileDialogState{}
 	}
-	if !a.bookInfo.open.Peek() && a.bookInfo.hasStaleState() {
+	if !a.bookInfo.isOpen() && a.bookInfo.hasStaleState() {
 		a.bookInfo.close()
 	}
 	a.applyDesign()
@@ -420,7 +389,6 @@ func (a *App) View() {
 	a.prepareView(a.uiCtx)
 	a.toastViewport()
 	a.bindShortcuts()
-	a.watchReactiveState()
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
@@ -482,55 +450,39 @@ func (a *App) bannerRegion() {
 	})
 }
 
-// dialogsView mounts the app's modal sheets from their open signals. Each
-// body subscribes to dialogRev so its own state changes refresh it without
-// touching the page or chrome behind it.
+// dialogsView mounts the app's modal sheets from their own signals or
+// ui.DialogFor item signals so each dialog refreshes only its own layer.
 func (a *App) dialogsView() {
-	a.dialogBody(a.palette.open, func() {
+	kit.Dialog(a.palette.open, func() {
 		a.palette.view()
 	})
 	kit.Dialog(a.fileDialog.open, func() {
 		a.fileDialog.view()
 	})
-	a.modalDialog(a.confirm.open, 420, func() {
+	kit.ModalShell(a.confirm.open, 420, func() {
 		a.confirm.view()
 	})
-	a.modalDialog(a.sharedSources.open, 560, func() {
-		a.sharedSources.dialog()
+	ui.DialogFor(a.sharedSources.modalID, func(_ string, panel ui.Element) {
+		kit.StyleDialogPanel(panel)
+		ui.Column().Style(style.Width(560), style.Gap(Space4)).Children(func() {
+			a.sharedSources.dialog()
+		})
 	})
-	a.modalDialog(a.bookInfo.open, 460, func() {
-		a.bookInfo.dialog()
+	ui.DialogFor(a.bookInfo.projectID, func(_ string, panel ui.Element) {
+		kit.StyleDialogPanel(panel)
+		ui.Column().Style(style.Width(460), style.Gap(Space4)).Children(func() {
+			a.bookInfo.dialog()
+		})
 	})
-	a.dialogBody(a.world.charLibraryOpen, func() {
+	kit.Dialog(a.world.charLibraryOpen, func() {
 		if s := a.session; s != nil {
 			a.world.charLibraryDialog(s)
 		}
 	})
-	a.dialogBody(a.world.worldGroupOpen, func() {
+	kit.Dialog(a.world.worldGroupOpen, func() {
 		if s := a.session; s != nil {
 			a.world.worldGroupDialog(s)
 		}
-	})
-}
-
-// dialogBody binds one modal body to dialogRev while its layer is open.
-func (a *App) dialogBody(open *ui.Signal[bool], body func()) {
-	kit.Dialog(open, func() {
-		a.dialogReactive(body)
-	})
-}
-
-// modalDialog binds a fixed-width modal body to dialogRev while it is open.
-func (a *App) modalDialog(open *ui.Signal[bool], width float32, body func()) {
-	kit.ModalShell(open, width, func() {
-		a.dialogReactive(body)
-	})
-}
-
-func (a *App) dialogReactive(body func()) {
-	ui.Dynamic(func() {
-		a.dialogRev.Get()
-		body()
 	})
 }
 

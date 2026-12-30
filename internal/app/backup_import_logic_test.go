@@ -301,7 +301,7 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 
 func TestBackupSettingsObjectTakesNestedSnapshots(t *testing.T) {
 	a := newTestApp(t)
-	a.settings.Agents = []models.AgentProfile{{ID: "a1", Name: "原代理"}}
+	a.agents.Set([]models.AgentProfile{{ID: "a1", Name: "原代理"}})
 	a.skillProfiles.Set([]models.SkillProfile{{
 		ID: "sp1", Name: "技能", BoundAgentIDs: []string{"a1"},
 	}})
@@ -313,7 +313,9 @@ func TestBackupSettingsObjectTakesNestedSnapshots(t *testing.T) {
 	}}
 
 	settingsObject := backup.SettingsObject(a.snapshot())
-	a.settings.Agents[0].Name = "改后代理"
+	a.agents.Update(func(list *[]models.AgentProfile) {
+		(*list)[0].Name = "改后代理"
+	})
 	a.skillProfiles.Update(func(list *[]models.SkillProfile) {
 		(*list)[0].BoundAgentIDs[0] = "改后绑定"
 	})

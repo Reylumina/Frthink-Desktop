@@ -11,7 +11,7 @@ import (
 	"frthink/internal/kit"
 )
 
-func editorHead(p Props, selection *ui.Signal[string]) paneHead {
+func editorHead(p Props, selection Selection) paneHead {
 	return paneHead{TitleFunc: func() string {
 		return editorTitle(p, selection.Get())
 	}}

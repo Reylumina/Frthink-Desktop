@@ -21,12 +21,18 @@ const PresetID = "__global_preset"
 // FlavorID selects the AI flavor rules document in the index.
 const FlavorID = "__ai_flavor"
 
+// Selection is a reactive string selection readable and writable by the view.
+type Selection interface {
+	ui.Reader[string]
+	Set(string)
+}
+
 // Props describes everything the skills workspace needs from its owner.
 type Props struct {
 	Skills          []models.Skill
 	GlobalPreset    *string
 	AIFlavorRules   *string
-	Selected        *ui.Signal[string]
+	Selected        Selection
 	Narrow          bool
 	OnSelect        func(id string)
 	OnCreate        func()
@@ -80,13 +86,13 @@ func Render(p Props) {
 	})
 }
 
-func skillsEditor(p Props, selSig *ui.Signal[string]) {
+func skillsEditor(p Props, selSig Selection) {
 	ui.Dynamic(func() {
 		skillEditor(p, selSig.Get())
 	})
 }
 
-func skillsList(p Props, selSig *ui.Signal[string], selectID func(string)) {
+func skillsList(p Props, selSig Selection, selectID func(string)) {
 	c := ui.Current()
 	sel := ui.NewSelector(selSig)
 	sectionLabel("技能")

@@ -170,8 +170,8 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 	a.bookInfo.begin(project)
 	a.bookInfo.coverPayload = encodedCover(t, 64, 48)
 	a.bookInfo.save()
-	if a.bookInfo.open.Peek() || a.bookInfo.coverPayload != "" {
-		t.Fatalf("dialog left state behind: open=%v payload=%d", a.bookInfo.open.Peek(), len(a.bookInfo.coverPayload))
+	if a.bookInfo.isOpen() || a.bookInfo.coverPayload != "" {
+		t.Fatalf("dialog left state behind: open=%v payload=%d", a.bookInfo.isOpen(), len(a.bookInfo.coverPayload))
 	}
 	var updated models.Project
 	for _, item := range a.projects {

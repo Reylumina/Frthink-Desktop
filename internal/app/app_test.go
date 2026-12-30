@@ -314,7 +314,7 @@ func TestBookInfoUpdatesProjectAndSession(t *testing.T) {
 	a.bookInfo.titleDraft = "新书名"
 	a.bookInfo.synopsisDraft = "新的简介"
 	a.bookInfo.save()
-	if a.bookInfo.open.Peek() {
+	if a.bookInfo.isOpen() {
 		t.Fatal("dialog stayed open")
 	}
 	if a.session.Project.Title != "新书名" || a.session.Project.Synopsis != "新的简介" {

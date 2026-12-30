@@ -132,7 +132,7 @@ func TestCorpusSelectionUpdatesEditorWithoutPageRebuild(t *testing.T) {
 func assertWorldIndexNotRemade(t *testing.T, tt *ui.Tester, from int) {
 	t.Helper()
 	for _, r := range remakesSince(tt, from) {
-		if strings.Contains(r.At, "world_sections.go:") {
+		if strings.Contains(r.At, "worldview/index.go:") {
 			t.Fatalf("entity selection remade the world index list at %s", r.At)
 		}
 	}
@@ -275,10 +275,10 @@ func TestPromptReviewSelectionUpdatesDetailWithoutPageRebuild(t *testing.T) {
 
 func TestAgentSelectionUpdatesEditorAndBindingsWithoutPageRebuild(t *testing.T) {
 	a := newTestApp(t)
-	a.settings.Agents = []models.AgentProfile{
+	a.agents.Set([]models.AgentProfile{
 		{ID: "agent-a", Name: "Agent 甲", Role: "甲角色", SystemPrompt: "甲提示", ModelRole: "writing", Enabled: true},
 		{ID: "agent-b", Name: "Agent 乙", Role: "乙角色", SystemPrompt: "乙提示", ModelRole: "writing", Enabled: true},
-	}
+	})
 	a.skillProfiles.Set([]models.SkillProfile{{
 		ID: "skill-a", Name: "共享技能", Prompt: "共享提示", Enabled: true, BoundAgentIDs: []string{"agent-a"},
 	}})

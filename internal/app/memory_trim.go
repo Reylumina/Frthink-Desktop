@@ -114,7 +114,7 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	if !a.fileDialog.open.Peek() {
 		a.fileDialog.state = fileDialogState{}
 	}
-	if !a.bookInfo.open.Peek() {
+	if !a.bookInfo.isOpen() {
 		a.bookInfo.close()
 	}
 	a.rules.settleCache()

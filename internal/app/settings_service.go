@@ -12,6 +12,7 @@ import (
 // has no App reference: persistence and UI side effects live outside it.
 type settingsService struct {
 	settings      models.AppSettings
+	agents        *ui.Store[[]models.AgentProfile]
 	skillProfiles *ui.Store[[]models.SkillProfile]
 	chatShortcuts *ui.Store[[]models.ChatShortcut]
 }
@@ -20,6 +21,7 @@ func newSettings(settings models.AppSettings) *settingsService {
 	settings.Normalize()
 	s := &settingsService{}
 	s.settings = models.CloneAppSettings(settings)
+	s.agents = ui.NewStore(slices.Clone(s.settings.Agents))
 	s.skillProfiles = ui.NewStore(cloneSkills(s.settings.SkillProfiles))
 	s.chatShortcuts = ui.NewStore(slices.Clone(s.settings.ChatShortcuts))
 	return s
@@ -27,6 +29,7 @@ func newSettings(settings models.AppSettings) *settingsService {
 
 func (s *settingsService) snapshot() models.AppSettings {
 	settings := models.CloneAppSettings(s.settings)
+	settings.Agents = slices.Clone(s.agents.Peek())
 	settings.SkillProfiles = cloneSkills(s.skillProfiles.Peek())
 	settings.ChatShortcuts = slices.Clone(s.chatShortcuts.Peek())
 	return settings
@@ -35,6 +38,7 @@ func (s *settingsService) snapshot() models.AppSettings {
 func (s *settingsService) replace(next models.AppSettings) {
 	next.Normalize()
 	s.settings = models.CloneAppSettings(next)
+	s.agents.Set(slices.Clone(next.Agents))
 	s.skillProfiles.Set(cloneSkills(next.SkillProfiles))
 	s.chatShortcuts.Set(slices.Clone(next.ChatShortcuts))
 }

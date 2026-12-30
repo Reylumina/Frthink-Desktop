@@ -33,8 +33,10 @@ _LLM_CALL_RE = re.compile(r"\bllm\.")
 _STORE_CALL_RE = re.compile(r"\bstore\.|\ba\.store\.")
 _REACTIVE_PATTERNS: dict[str, re.Pattern[str]] = {
     "ui.NewStore": re.compile(r"\bui\.NewStore\b"),
+    "ui.ForStore": re.compile(r"\bui\.ForStore\b"),
     "ui.NewMemo": re.compile(r"\bui\.NewMemo(?:Func)?\b"),
     "ui.NewSelector": re.compile(r"\bui\.NewSelector\b"),
+    "ui.DialogFor": re.compile(r"\bui\.DialogFor\b"),
     "ui.Watch": re.compile(r"\bui\.Watch\b"),
 }
 

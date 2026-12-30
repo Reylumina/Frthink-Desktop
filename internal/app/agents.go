@@ -8,19 +8,23 @@ import (
 )
 
 func (a *App) activeAgentProfile() models.AgentProfile {
-	if len(a.settings.Agents) == 0 {
-		a.settings.Agents = models.DefaultAgentProfiles()
+	agents := a.agents.Peek()
+	if len(agents) == 0 {
+		agents = models.DefaultAgentProfiles()
+		a.agents.Set(agents)
 	}
 	if ag := a.agentProfileByID(a.activeAgent()); ag != nil {
 		return *ag
 	}
-	return a.settings.Agents[0]
+	return agents[0]
 }
 
 func (a *App) agentProfileByID(id string) *models.AgentProfile {
-	for i := range a.settings.Agents {
-		if a.settings.Agents[i].ID == id {
-			return &a.settings.Agents[i]
+	agents := a.agents.Peek()
+	for i := range agents {
+		if agents[i].ID == id {
+			agent := agents[i]
+			return &agent
 		}
 	}
 	return nil
@@ -32,8 +36,8 @@ func (a *App) activeAgent() string {
 
 func (a *App) activeAgentSignal() *ui.Signal[string] {
 	id := a.activeAgentSig.Peek()
-	if a.agentProfileByID(id) == nil && len(a.settings.Agents) > 0 {
-		if next := a.settings.Agents[0].ID; next != id {
+	if agents := a.agents.Peek(); a.agentProfileByID(id) == nil && len(agents) > 0 {
+		if next := agents[0].ID; next != id {
 			writeSignal(a, &a.activeAgentSig, next)
 		}
 	}
@@ -48,8 +52,8 @@ func (a *App) setActiveAgent(id string) {
 }
 
 func (a *App) agentSettingsCard() {
-	if len(a.settings.Agents) == 0 {
-		a.settings.Agents = models.DefaultAgentProfiles()
+	if len(a.agents.Peek()) == 0 {
+		a.agents.Set(models.DefaultAgentProfiles())
 	}
 	agentSig := a.activeAgentSignal()
 
@@ -61,8 +65,9 @@ func (a *App) agentSettingsCard() {
 		a.agentProfileSelector(agentSig)
 		ui.Dynamic(func() {
 			agentID := agentSig.Get()
-			if a.agentProfileByID(agentID) == nil {
-				agentID = a.settings.Agents[0].ID
+			agents := a.agents.Peek()
+			if a.agentProfileByID(agentID) == nil && len(agents) > 0 {
+				agentID = agents[0].ID
 			}
 			a.agentProfileFields(agentID)
 			divider()

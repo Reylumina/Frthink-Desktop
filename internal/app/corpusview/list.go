@@ -148,7 +148,7 @@ func entriesSection(p Props) {
 	})
 }
 
-func entryList(p Props, library *models.CorpusLibrary, filtered []int, selection *ui.Signal[string]) {
+func entryList(p Props, library *models.CorpusLibrary, filtered []int, selection Selection) {
 	c := ui.Current()
 	if len(filtered) == 0 {
 		if len(library.Entries) > 0 {

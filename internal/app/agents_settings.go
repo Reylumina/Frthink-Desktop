@@ -28,85 +28,104 @@ func (a *App) agentModeSettings() {
 }
 
 func (a *App) agentProfileSelector(agentSig *ui.Signal[string]) {
-	ui.Dynamic(func() {
-		a.agentsRevSignal().Get()
-		sel := ui.NewSelector(agentSig)
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Align(style.Center),
-			style.Gap(Space4),
-			style.Wrap(true),
-		).Children(func() {
-			ui.For(a.settings.Agents, func(ag models.AgentProfile) string { return ag.ID }, func(agent models.AgentProfile) {
-				tab := underlineTabReactive(agent.Name, func() bool {
-					return sel.Is(agent.ID)
+	sel := ui.NewSelector(agentSig)
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(Space4),
+		style.Wrap(true),
+	).Children(func() {
+		ui.ForStore(a.agents, func(ag models.AgentProfile) string { return ag.ID }, func(ag *ui.Store[models.AgentProfile]) {
+			id := ag.Select(func(p *models.AgentProfile) string { return p.ID })
+			name := ag.Select(func(p *models.AgentProfile) string { return p.Name })
+			ui.Dynamic(func() {
+				tab := underlineTabReactive(name.Get(), func() bool {
+					return sel.Is(id.Peek())
 				}, TypeUISize, ControlHeightSmall, Space1)
 				tab.OnClick(func() {
-					a.setActiveAgent(agent.ID)
+					a.setActiveAgent(id.Peek())
 				})
 			})
-			ui.Spacer().Style(style.Grow(1))
-			textAction("新增 Agent").OnClick(func() {
-				a.addAgentProfile()
+		})
+		ui.Spacer().Style(style.Grow(1))
+		textAction("新增 Agent").OnClick(func() {
+			a.addAgentProfile()
+		})
+		ui.Show(func() bool {
+			return a.agents.Select(func(list *[]models.AgentProfile) int { return len(*list) }).Get() > 1
+		}, func() {
+			textAction("删除").OnClick(func() {
+				a.deleteAgentProfile(a.activeAgent())
 			})
-			if len(a.settings.Agents) > 1 {
-				textAction("删除").OnClick(func() {
-					a.deleteAgentProfile(a.activeAgent())
-				})
-			}
 		})
 	})
 }
 
 func (a *App) addAgentProfile() {
-	newAg := models.AgentProfile{
-		ID:           models.NewID(),
-		Name:         fmt.Sprintf("Agent %d", len(a.settings.Agents)+1),
-		Role:         "自定义写作角色",
-		SystemPrompt: "你是一个专注于长篇小说创作的写作 Agent。",
-		ModelRole:    "writing",
-		Enabled:      true,
-	}
-	a.settings.Agents = append(a.settings.Agents, newAg)
+	var newAg models.AgentProfile
+	a.agents.Update(func(list *[]models.AgentProfile) {
+		newAg = models.AgentProfile{
+			ID:           models.NewID(),
+			Name:         fmt.Sprintf("Agent %d", len(*list)+1),
+			Role:         "自定义写作角色",
+			SystemPrompt: "你是一个专注于长篇小说创作的写作 Agent。",
+			ModelRole:    "writing",
+			Enabled:      true,
+		}
+		*list = append(*list, newAg)
+	})
 	a.setActiveAgent(newAg.ID)
 	a.scheduleSettingsSave()
-	a.bumpAgents()
 }
 
 func (a *App) deleteAgentProfile(agentID string) {
-	if idx := slices.IndexFunc(a.settings.Agents, func(ag models.AgentProfile) bool { return ag.ID == agentID }); idx >= 0 {
-		a.settings.Agents = slices.Delete(a.settings.Agents, idx, idx+1)
-		if len(a.settings.Agents) > 0 {
-			a.setActiveAgent(a.settings.Agents[0].ID)
+	removed := false
+	nextID := ""
+	a.agents.Update(func(list *[]models.AgentProfile) {
+		if idx := slices.IndexFunc(*list, func(ag models.AgentProfile) bool { return ag.ID == agentID }); idx >= 0 {
+			*list = slices.Delete(*list, idx, idx+1)
+			removed = true
+			if len(*list) > 0 {
+				nextID = (*list)[0].ID
+			}
+		}
+	})
+	if removed {
+		if nextID != "" {
+			a.setActiveAgent(nextID)
 		}
 		a.scheduleSettingsSave()
-		a.bumpAgents()
 	}
 }
 
 func (a *App) agentProfileFields(agentID string) {
-	i := slices.IndexFunc(a.settings.Agents, func(agent models.AgentProfile) bool {
+	i := slices.IndexFunc(a.agents.Peek(), func(agent models.AgentProfile) bool {
 		return agent.ID == agentID
 	})
 	if i < 0 {
 		return
 	}
+	ag := a.agents.Field(func(list *[]models.AgentProfile) *models.AgentProfile {
+		return &(*list)[i]
+	})
+	name := ag.Field(func(p *models.AgentProfile) *string { return &p.Name })
+	role := ag.Field(func(p *models.AgentProfile) *string { return &p.Role })
+	sysPrompt := ag.Field(func(p *models.AgentProfile) *string { return &p.SystemPrompt })
 	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
 			settingLabel("Agent 名称")
-			settingTextInput(&a.settings.Agents[i].Name, "Agent 名称", "Agent 名称", false, func() {
+			kit.TextInput(name).Label("Agent 名称").Placeholder("Agent 名称").OnChange(func() {
 				a.scheduleSettingsSave()
-				a.bumpAgents()
 			})
 		})
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
 			settingLabel("角色定位")
-			settingTextInput(&a.settings.Agents[i].Role, "角色定位", "角色定位", false, func() {
+			kit.TextInput(role).Label("角色定位").Placeholder("角色定位").OnChange(func() {
 				a.scheduleSettingsSave()
 			})
 		})
 	})
-	kit.TextArea(&a.settings.Agents[i].SystemPrompt).Style(style.Height(84)).Placeholder(
+	kit.TextArea(sysPrompt).Style(style.Height(84)).Placeholder(
 		"输入 Agent 系统规范…",
 	).OnChange(func() {
 		a.scheduleSettingsSave()

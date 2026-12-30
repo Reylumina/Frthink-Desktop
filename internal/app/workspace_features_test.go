@@ -45,13 +45,13 @@ func TestSettingsPanelsRenderHeadless(t *testing.T) {
 	if !tester.HasText("写作 Agent 与技能") {
 		t.Fatalf("expected Writing Agent card on /materials")
 	}
-	beforeAgents := len(app.settings.Agents)
+	beforeAgents := len(app.agents.Peek())
 	if err := tester.Click("新增 Agent"); err != nil {
 		t.Fatalf("expected 新增 Agent action on /materials: %v", err)
 	}
 	tester.Frame()
-	if len(app.settings.Agents) != beforeAgents+1 {
-		t.Fatalf("expected Agents count %d -> %d, got %d", beforeAgents, beforeAgents+1, len(app.settings.Agents))
+	if len(app.agents.Peek()) != beforeAgents+1 {
+		t.Fatalf("expected Agents count %d -> %d, got %d", beforeAgents, beforeAgents+1, len(app.agents.Peek()))
 	}
 	beforeSkills := len(app.skillProfiles.Peek())
 	if err := tester.Click("新增 Skill"); err != nil {

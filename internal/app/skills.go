@@ -10,13 +10,25 @@ import (
 )
 
 type skillsController struct {
-	app         *App
-	selectedSig ui.Signal[string]
-	rev         ui.Signal[uint64]
+	app          *App
+	defaultMemo  *ui.Memo[string]
+	selectedMemo *ui.Memo[string]
+	rev          ui.Signal[uint64]
 }
 
 func newSkillsController(a *App) *skillsController {
-	return &skillsController{app: a}
+	c := &skillsController{app: a}
+	c.defaultMemo = ui.NewMemo(func() string {
+		_ = c.rev.Get()
+		if len(c.app.settings.Skills) > 0 {
+			return c.app.settings.Skills[0].ID
+		}
+		return skillsview.PresetID
+	})
+	c.selectedMemo = ui.NewMemo(func() string {
+		return c.defaultMemo.Get()
+	})
+	return c
 }
 
 func (c *skillsController) bumpRev() {
@@ -55,26 +67,12 @@ func (c *skillsController) workspace() {
 	})
 }
 
-func (c *skillsController) ensureSelection() {
-	selected := c.selectedSignal().Peek()
-	valid := selected == skillsview.PresetID || selected == skillsview.FlavorID || c.skillByID(selected) != nil
-	if valid {
-		return
-	}
-	settings := &c.app.settings
-	next := skillsview.PresetID
-	if len(settings.Skills) > 0 {
-		next = settings.Skills[0].ID
-	}
-	c.setSelected(next)
-}
-
-func (c *skillsController) selectedSignal() *ui.Signal[string] { return &c.selectedSig }
+func (c *skillsController) selectedSignal() *ui.Memo[string] { return c.selectedMemo }
 
 func (c *skillsController) setSelected(id string) {
-	if c.selectedSig.Peek() != id {
+	if c.selectedMemo.Peek() != id {
 		postSignal(c.app, func() {
-			c.selectedSig.Set(id)
+			c.selectedMemo.Set(id)
 		})
 	}
 }

@@ -259,38 +259,45 @@ func PopoverBase(anchor ui.Element, open *ui.Signal[bool], fn func(panel ui.Elem
 	ui.PopoverBase(anchor, open, fn, place...)
 }
 
+// StyleDialogPanel applies the app's standard modal sheet styling to a panel
+// created by ui.DialogFor or ui.DialogBase.
+func StyleDialogPanel(panel ui.Element) {
+	c := ui.Current()
+	size := c.Size()
+	panel.Style(
+		s.Padding(design.Space5),
+		s.Gap(design.Space3),
+		s.Radius(design.RadiusSheet),
+		s.MaxWidth(func() float32 {
+			return size.Get().Width - design.Space10
+		}),
+		s.MaxHeight(func() float32 {
+			return size.Get().Height - design.Space10
+		}),
+		DeskStyle(c, func(p design.Palette) s.Attr {
+			return s.Of(
+				s.Background(p.Sheet),
+				bevelAttrs(p),
+				overlayShadow(p, 3),
+			)
+		}),
+		motionSheet,
+		s.Enter(s.Opacity(0), s.Y(8)),
+		s.Exit(s.Opacity(0), s.Y(4)),
+	)
+}
+
 // Dialog shows body in a centered dialog over a dimmed window while open is
 // true. The signal owns visibility, so opening or closing the dialog wakes
 // only its layer and never remakes the page or shell around it. The panel
 // carries the entrance and exit so MyGo fades the backdrop with it.
 func Dialog(open *ui.Signal[bool], body func()) {
 	c := ui.Current()
-	size := c.Size()
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(DeskStyle(c, func(p design.Palette) s.Attr {
 			return s.Background(p.Scrim)
 		}))
-		panel.Style(
-			s.Padding(design.Space5),
-			s.Gap(design.Space3),
-			s.Radius(design.RadiusSheet),
-			s.MaxWidth(func() float32 {
-				return size.Get().Width - design.Space10
-			}),
-			s.MaxHeight(func() float32 {
-				return size.Get().Height - design.Space10
-			}),
-			DeskStyle(c, func(p design.Palette) s.Attr {
-				return s.Of(
-					s.Background(p.Sheet),
-					bevelAttrs(p),
-					overlayShadow(p, 3),
-				)
-			}),
-			motionSheet,
-			s.Enter(s.Opacity(0), s.Y(8)),
-			s.Exit(s.Opacity(0), s.Y(4)),
-		)
+		StyleDialogPanel(panel)
 		body()
 	})
 }

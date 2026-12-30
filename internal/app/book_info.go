@@ -16,7 +16,8 @@ import (
 // loading state.
 type bookInfoController struct {
 	app           *App
-	open          *ui.Signal[bool]
+	projectID     *ui.Signal[string]
+	rev           ui.Signal[uint64]
 	id            string
 	titleDraft    string
 	synopsisDraft string
@@ -28,22 +29,35 @@ type bookInfoController struct {
 
 func newBookInfoController(a *App) *bookInfoController {
 	return &bookInfoController{
-		app:  a,
-		open: ui.NewSignal(false),
+		app:       a,
+		projectID: ui.NewSignal(""),
 	}
 }
 
-func (b *bookInfoController) setOpen(open bool) {
-	if b.open == nil {
+func (b *bookInfoController) bumpRev() {
+	if b.app == nil || b.app.closed.Load() {
 		return
 	}
 	postSignal(b.app, func() {
-		b.open.Set(open)
+		b.rev.Set(b.rev.Peek() + 1)
+	})
+}
+
+func (b *bookInfoController) isOpen() bool {
+	return b.projectID != nil && b.projectID.Peek() != ""
+}
+
+func (b *bookInfoController) setOpenID(id string) {
+	if b.projectID == nil {
+		return
+	}
+	postSignal(b.app, func() {
+		b.projectID.Set(id)
 	})
 }
 
 func (b *bookInfoController) begin(project models.Project) {
-	wasOpen := b.open.Peek()
+	wasOpen := b.isOpen()
 	b.close()
 	b.id = project.ID
 	b.titleDraft = project.Title
@@ -52,9 +66,9 @@ func (b *bookInfoController) begin(project models.Project) {
 	b.coverDirty = false
 	b.coverLoading = false
 	b.beginCover(project)
-	b.setOpen(true)
+	b.setOpenID(project.ID)
 	if wasOpen {
-		b.app.invalidateDialogs()
+		b.bumpRev()
 	}
 }
 
@@ -98,13 +112,13 @@ func (b *bookInfoController) loadCoverAsync(id string) {
 			source, bytes = decodeCoverPayload(raw)
 		}
 		b.app.runOnUI(func() {
-			if b.app.closed.Load() || b.coverLoadSeq != seq || b.id != id || !b.open.Peek() {
+			if b.app.closed.Load() || b.coverLoadSeq != seq || b.id != id || !b.isOpen() {
 				return
 			}
 			b.coverLoading = false
 			if err != nil {
 				b.app.Error("读取封面失败：" + err.Error())
-				b.app.invalidateDialogs()
+				b.bumpRev()
 				return
 			}
 			b.coverPayload = raw
@@ -117,7 +131,7 @@ func (b *bookInfoController) loadCoverAsync(id string) {
 			default:
 				b.app.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 			}
-			b.app.invalidateDialogs()
+			b.bumpRev()
 		})
 	}()
 }
@@ -191,13 +205,13 @@ func (b *bookInfoController) applyCover(path string) {
 			if b.app.closed.Load() {
 				return
 			}
-			if targetID != "" && (b.id != targetID || !b.open.Peek() || b.coverLoadSeq != seq) {
+			if targetID != "" && (b.id != targetID || !b.isOpen() || b.coverLoadSeq != seq) {
 				return
 			}
 			if err != nil {
 				b.coverLoading = false
 				b.app.Error(err.Error())
-				b.app.invalidateDialogs()
+				b.bumpRev()
 				return
 			}
 			b.coverPayload = payload
@@ -212,7 +226,7 @@ func (b *bookInfoController) applyCover(path string) {
 					b.app.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 				}
 			}
-			b.app.invalidateDialogs()
+			b.bumpRev()
 		})
 	}()
 }
@@ -238,22 +252,25 @@ func readCoverImageBitmap(path string) (string, ui.ImageSource, int, error) {
 }
 
 func (b *bookInfoController) dialog() {
-	bookinfoview.Render(bookinfoview.Props{
-		TitleDraft:    &b.titleDraft,
-		SynopsisDraft: &b.synopsisDraft,
-		Cover:         b.coverSource(),
-		HasCover:      b.coverPayload != "",
-		OnClose:       b.close,
-		OnPickCover:   b.pickCover,
-		OnRemoveCover: func() {
-			b.coverPayload = ""
-			b.coverDirty = true
-			b.coverLoading = false
-			b.coverLoadSeq++
-			b.app.invalidateCover("bookinfo:" + b.id)
-			b.app.invalidateDialogs()
-		},
-		OnSave: b.save,
+	ui.Dynamic(func() {
+		b.rev.Get()
+		bookinfoview.Render(bookinfoview.Props{
+			TitleDraft:    &b.titleDraft,
+			SynopsisDraft: &b.synopsisDraft,
+			Cover:         b.coverSource(),
+			HasCover:      b.coverPayload != "",
+			OnClose:       b.close,
+			OnPickCover:   b.pickCover,
+			OnRemoveCover: func() {
+				b.coverPayload = ""
+				b.coverDirty = true
+				b.coverLoading = false
+				b.coverLoadSeq++
+				b.app.invalidateCover("bookinfo:" + b.id)
+				b.bumpRev()
+			},
+			OnSave: b.save,
+		})
 	})
 }
 
@@ -263,7 +280,7 @@ func (b *bookInfoController) nextCoverSeq() uint64 {
 }
 
 func (b *bookInfoController) coverSource() ui.ImageSource {
-	if !b.open.Peek() || b.id == "" || b.coverPayload == "" {
+	if !b.isOpen() || b.id == "" || b.coverPayload == "" {
 		return nil
 	}
 	key := "bookinfo:" + b.id
@@ -288,7 +305,7 @@ func (b *bookInfoController) close() {
 		b.app.invalidateCover("bookinfo:" + b.id)
 	}
 	b.coverLoadSeq++
-	b.setOpen(false)
+	b.setOpenID("")
 	b.id = ""
 	b.titleDraft = ""
 	b.synopsisDraft = ""

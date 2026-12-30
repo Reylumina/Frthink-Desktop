@@ -71,10 +71,6 @@ var centerFillStyle = kit.CenterFillStyle
 // fillAreaStyle stretches a surface to fill the parent box.
 var fillAreaStyle = kit.FillAreaStyle
 
-// fillScrollStyle fills a scrollable pane: full width and height, allowed to
-// shrink below its content so the inner list owns the overflow.
-var fillScrollStyle = kit.FillScrollStyle
-
 // formRowStyle lays out one row of a settings form: full width, tall enough
 // for a control, with the shared row gap and centered alignment.
 var formRowStyle = kit.FormRowStyle
@@ -177,12 +173,6 @@ func statusPill(label string) {
 // accent while a settled one reads as done.
 func statusPillIn[V style.ColorValue](label string, color V) {
 	kit.StatusPill(label, color)
-}
-
-// emptyState draws the shared quiet empty state: a recessed circular icon well,
-// a concise title, an optional hint and an optional primary action.
-func emptyState(glyph *ui.SVG, title, hint, actionLabel string, onAction func()) {
-	kit.EmptyState(glyph, title, hint, actionLabel, onAction)
 }
 
 // skeletonBar is one recessed pill strip for loading placeholders.
