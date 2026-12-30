@@ -10,21 +10,22 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // readProjectSnapshot is the blocking half of an open, so the fault a missing
 // payload produces must come back as data rather than as a UI call.
 func TestReadProjectSnapshotReportsAMissingPayload(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("断简")
+	project, err := a.ws.Store().CreateProject("断简")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(a.store.ProjectDir(project.ID), "payload.json")); err != nil {
+	if err := os.Remove(filepath.Join(a.ws.Store().ProjectDir(project.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
 
-	snapshot := readProjectSnapshot(a.store, project)
+	snapshot := readProjectSnapshot(a.ws, project)
 	if snapshot.failed == nil || !strings.Contains(snapshot.failed.Error(), "payload.json 不存在") {
 		t.Fatalf("failed = %v", snapshot.failed)
 	}
@@ -53,7 +54,7 @@ func TestReadProjectSnapshotCarriesTheWholeBook(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snapshot := readProjectSnapshot(st, project)
+	snapshot := readProjectSnapshot(workspace.New(st), project)
 	if snapshot.failed != nil {
 		t.Fatalf("failed = %v", snapshot.failed)
 	}
@@ -69,12 +70,12 @@ func TestReadProjectSnapshotCarriesTheWholeBook(t *testing.T) {
 // on screen and an open that cannot install clears the route it was holding.
 func TestTheRouteWaitsForTheSession(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("雾港")
+	project, err := a.ws.Store().CreateProject("雾港")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.pendingRoute = "/write/" + project.ID
-	a.applyProjectSnapshot(readProjectSnapshot(a.store, project))
+	a.applyProjectSnapshot(readProjectSnapshot(a.ws, project))
 	if a.session == nil {
 		t.Fatalf("the book did not open: %q", a.lastError)
 	}
@@ -86,15 +87,15 @@ func TestTheRouteWaitsForTheSession(t *testing.T) {
 	}
 
 	b := newTestApp(t)
-	missing, err := b.store.CreateProject("无载荷")
+	missing, err := b.ws.Store().CreateProject("无载荷")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(b.store.ProjectDir(missing.ID), "payload.json")); err != nil {
+	if err := os.Remove(filepath.Join(b.ws.Store().ProjectDir(missing.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
 	b.pendingRoute = "/write/" + missing.ID
-	b.applyProjectSnapshot(readProjectSnapshot(b.store, missing))
+	b.applyProjectSnapshot(readProjectSnapshot(b.ws, missing))
 	if b.session != nil {
 		t.Fatalf("a book with no payload opened")
 	}
@@ -110,16 +111,16 @@ func TestTheRouteWaitsForTheSession(t *testing.T) {
 // it returns. Most of the suite opens a book and reads the session on the next line.
 func TestOpeningABookCompletesBeforeItReturns(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("灯下")
+	project, err := a.ws.Store().CreateProject("灯下")
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := a.store.LoadPayload(project.ID)
+	payload, err := a.ws.Store().LoadPayload(project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	payload.Manuscript = "灯下有人在写字。"
-	if err := a.store.SavePayload(project.ID, payload); err != nil {
+	if err := a.ws.Store().SavePayload(project.ID, payload); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,17 +158,17 @@ func TestEnsureSessionForRouteSkipsAnInFlightOpen(t *testing.T) {
 // retrying the failed open on every frame.
 func TestFailedOpenReturnsToTheShelf(t *testing.T) {
 	a := newTestApp(t)
-	missing, err := a.store.CreateProject("无常")
+	missing, err := a.ws.Store().CreateProject("无常")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(a.store.ProjectDir(missing.ID), "payload.json")); err != nil {
+	if err := os.Remove(filepath.Join(a.ws.Store().ProjectDir(missing.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
 	a.router.Replace("/write/" + missing.ID)
 	a.pendingRoute = "/write/" + missing.ID
 
-	a.applyProjectSnapshot(readProjectSnapshot(a.store, missing))
+	a.applyProjectSnapshot(readProjectSnapshot(a.ws, missing))
 
 	if got := a.router.Path(); got != "/library" {
 		t.Fatalf("path after a failed open = %q, want /library", got)

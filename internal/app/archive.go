@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,10 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui/richtext"
 
-	frarchive "frthink/internal/core/archive"
-	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // ExportCurrentProject asks for a destination and writes a JSON file.
@@ -33,7 +30,7 @@ func (c *archiveController) exportCurrentProject() {
 		c.app.Error("正文读取异常，未导出")
 		return
 	}
-	st := c.app.store
+	ws := c.app.ws
 	project := s.Project
 	payload := s.Payload
 	translations := slices.Clone(s.translator.Translations)
@@ -50,39 +47,13 @@ func (c *archiveController) exportCurrentProject() {
 	}
 
 	build := func() ([]byte, error) {
-		if err := backup.EnsurePayloadBody(st, &payload, project.ID); err != nil {
-			return nil, fmt.Errorf("读取正文分页失败：%w", err)
-		}
-		if project.CoverImagePayload == nil && project.CoverImageExternal {
-			cover, err := st.LoadProjectCover(project.ID)
-			if err != nil {
-				return nil, fmt.Errorf("读取封面失败：%w", err)
-			}
-			if cover != "" {
-				project.CoverImagePayload = &cover
-			}
-		}
-		narrativeData, err := st.LoadNarrative(project.ID)
-		if err != nil {
-			return nil, fmt.Errorf("读取剧情线失败：%w", err)
-		}
-		graphData, err := st.LoadStoryGraph(project.ID)
-		if err != nil {
-			return nil, fmt.Errorf("读取剧情线失败：%w", err)
-		}
-		data, err := frarchive.ExportProjectJSON(
-			project,
-			payload,
-			settings.EnabledUniverseEntries(payload.EnabledUniverseEntryIDs),
-			sourceSnapshot.String(),
-			translations,
-			narrativeData,
-			graphData,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("导出失败：%w", err)
-		}
-		return data, nil
+		return ws.ExportBook(workspace.ExportBookInput{
+			Project:      project,
+			Payload:      payload,
+			Settings:     settings,
+			Source:       sourceSnapshot.String(),
+			Translations: translations,
+		})
 	}
 	if !offload {
 		data, err := build()
@@ -108,10 +79,7 @@ func (c *archiveController) deliverProjectExport(data []byte, err error, title s
 }
 
 func (c *archiveController) writeProjectExport(path string, data []byte) {
-	err := store.WriteFileAtomic(path, func(w io.Writer) error {
-		_, err := w.Write(data)
-		return err
-	})
+	err := c.app.ws.WriteBytesAtomic(path, data)
 	c.app.runOnUI(func() {
 		if err != nil {
 			c.app.Error("写入存档失败：" + err.Error())
@@ -134,21 +102,15 @@ func (c *archiveController) ImportArchive() {
 }
 
 func (c *archiveController) importArchiveFile(path, ownerID string) {
-	backups, readErr := frarchive.ReadFile(path)
-	shared := []models.UniverseEntry(nil)
-	imported := 0
-	var writeErr error
-	if readErr == nil {
-		// The write half also runs here: a multi-book backup encrypts every
-		// payload and every page, which is not work for the UI thread.
-		shared, imported, writeErr = backup.ImportBooks(c.app.store, ownerID, backups)
-	}
+	// The read and write halves both run here: a multi-book backup encrypts every
+	// payload and every page, which is not work for the UI thread.
+	res := c.app.ws.ImportArchive(path, ownerID)
 	c.app.Update(func() {
-		c.finishArchiveImport(backups, shared, imported, readErr, writeErr)
+		c.finishArchiveImport(res.Backups, res.SharedUniverse, res.Imported, res.ReadErr, res.WriteErr)
 	})
 }
 
-func (c *archiveController) finishArchiveImport(backups []frarchive.Backup, shared []models.UniverseEntry, imported int, readErr, writeErr error) {
+func (c *archiveController) finishArchiveImport(backups []workspace.BookArchive, shared []models.UniverseEntry, imported int, readErr, writeErr error) {
 	if readErr != nil {
 		c.app.Error("导入失败：" + readErr.Error())
 		c.bumpRev()
@@ -164,7 +126,7 @@ func (c *archiveController) finishArchiveImport(backups []frarchive.Backup, shar
 	c.bumpRev()
 }
 
-func (c *archiveController) applyImportedArchive(backups []frarchive.Backup, shared []models.UniverseEntry) {
+func (c *archiveController) applyImportedArchive(backups []workspace.BookArchive, shared []models.UniverseEntry) {
 	c.mergeUniverse(shared)
 	c.app.RefreshProjects()
 	c.app.setShowTrash(false)
@@ -173,14 +135,14 @@ func (c *archiveController) applyImportedArchive(backups []frarchive.Backup, sha
 }
 
 // applyArchive is the UI half of an import: it writes the books through
-// backup.ImportBooks and then shows the result on the shelf. Tests drive this one.
-func (c *archiveController) applyArchive(backups []frarchive.Backup) (int, error) {
-	shared, imported, err := backup.ImportBooks(c.app.store, c.app.settings.OwnerID, backups)
+// workspace.Service and then shows the result on the shelf. Tests drive this one.
+func (c *archiveController) applyArchive(backups []workspace.BookArchive) (int, error) {
+	shared, imported, err := c.app.ws.ApplyArchives(c.app.settings.OwnerID, backups)
 	c.applyImportedArchive(backups, shared)
 	return imported, err
 }
 
-func (c *archiveController) reopenImportedProject(backups []frarchive.Backup) {
+func (c *archiveController) reopenImportedProject(backups []workspace.BookArchive) {
 	ids := make([]string, 0, len(backups))
 	for _, b := range backups {
 		ids = append(ids, b.Project.ID)
@@ -224,7 +186,7 @@ func (c *archiveController) mergeUniverse(entries []models.UniverseEntry) {
 	}
 	previous := c.app.snapshot()
 	next := models.CloneAppSettings(previous)
-	if !frarchive.MergeUniverseEntries(&next, entries) {
+	if !workspace.MergeUniverseEntries(&next, entries) {
 		return
 	}
 	if err := c.app.commit(previous, next, false); err != nil {

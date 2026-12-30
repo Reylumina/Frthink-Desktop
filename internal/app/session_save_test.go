@@ -15,7 +15,7 @@ func TestSaveAsyncWritesInTheBackground(t *testing.T) {
 
 	s.SaveAsync(a)
 	waitFor(t, "the payload to carry the edit", func() bool {
-		payload, err := a.store.LoadPayload(s.Project.ID)
+		payload, err := a.ws.Store().LoadPayload(s.Project.ID)
 		return err == nil && payload.Manuscript == "第一章 灯\n雨落在铁皮屋顶上。"
 	})
 	waitFor(t, "the saving flag to clear", func() bool {
@@ -44,7 +44,7 @@ func TestSaveAsyncCoalescesOneWriteAtATime(t *testing.T) {
 	if !s.savePending {
 		t.Fatal("a save during a running write was dropped")
 	}
-	if _, err := a.store.LoadPayload(s.Project.ID); err != nil {
+	if _, err := a.ws.Store().LoadPayload(s.Project.ID); err != nil {
 		t.Fatalf("payload lost: %v", err)
 	}
 }
@@ -56,7 +56,7 @@ func TestSaveNowStillWritesSynchronously(t *testing.T) {
 	s.Body.Set("第二章 门\n门外有人停下。")
 	s.SaveNow(a)
 
-	payload, err := a.store.LoadPayload(s.Project.ID)
+	payload, err := a.ws.Store().LoadPayload(s.Project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestSaveAsyncWritesTheDirtySource(t *testing.T) {
 
 	s.SaveAsync(a)
 	waitFor(t, "the source to land", func() bool {
-		source, err := a.store.LoadSource(s.Project.ID)
+		source, err := a.ws.Store().LoadSource(s.Project.ID)
 		return err == nil && source == "原文开头"
 	})
 	waitFor(t, "the modified flag to clear", func() bool {
@@ -97,7 +97,7 @@ func TestSaveAsyncSkipsTheWriteWhenTheBodyFailed(t *testing.T) {
 	if s.saving {
 		t.Fatal("a save started even though the body failed to load")
 	}
-	payload, err := a.store.LoadPayload(s.Project.ID)
+	payload, err := a.ws.Store().LoadPayload(s.Project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestGenerationCheckpointsThePartialReply(t *testing.T) {
 
 	s.checkpointDuringGeneration(a)
 	waitFor(t, "the partial reply to reach the disk", func() bool {
-		payload, err := a.store.LoadPayload(s.Project.ID)
+		payload, err := a.ws.Store().LoadPayload(s.Project.ID)
 		if err != nil {
 			return false
 		}

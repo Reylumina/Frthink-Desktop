@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 )
 
 // BenchmarkOpenProject measures the synchronous store work needed to open a book:
@@ -18,7 +19,7 @@ func BenchmarkOpenProject(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	project := models.NewProject("大书")
 	payload := models.NewProjectPayload()
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 20000)
@@ -50,7 +51,7 @@ func BenchmarkRequestMessages(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	a.NewProject("大书")
 	s := a.session
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见门外有人停下。\n", 16000)
@@ -62,7 +63,7 @@ func BenchmarkRequestMessages(b *testing.B) {
 	history := s.Payload.Messages
 	b.ResetTimer()
 	for b.Loop() {
-		if messages := s.requestMessagesWithBudget(a, history, llm.Budget{}); len(messages) == 0 {
+		if messages := s.requestMessagesWithBudget(a, history, runtime.Budget{}); len(messages) == 0 {
 			b.Fatal("empty prompt")
 		}
 	}
@@ -76,7 +77,7 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	a.NewProject("大书")
 	s := a.session
 	s.Body.Set(strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低，听见门外有人停下。\n", 16000))
@@ -92,7 +93,7 @@ func BenchmarkFirstSendAfterOpen(b *testing.B) {
 		a.loadProject(project)
 		history := a.session.Payload.Messages
 		b.StartTimer()
-		if messages := a.session.requestMessagesWithBudget(a, history, llm.Budget{}); len(messages) == 0 {
+		if messages := a.session.requestMessagesWithBudget(a, history, runtime.Budget{}); len(messages) == 0 {
 			b.Fatal("empty prompt")
 		}
 	}

@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 const (
@@ -27,16 +27,16 @@ type readerPageEntry struct {
 // session and the reader's background search. It owns both page decoding and
 // paragraph resolution across page boundaries so callers only ask for text.
 type bodyPageCache struct {
-	store     *store.Store
+	ws        *workspace.Service
 	projectID string
 	limit     int
 	entries   map[int]readerPageEntry
 	order     []int
 }
 
-func (c *bodyPageCache) configure(st *store.Store, projectID string, limit int) *bodyPageCache {
-	if c.store != st || c.projectID != projectID || c.limit != limit {
-		c.store = st
+func (c *bodyPageCache) configure(ws *workspace.Service, projectID string, limit int) *bodyPageCache {
+	if c.ws != ws || c.projectID != projectID || c.limit != limit {
+		c.ws = ws
 		c.projectID = projectID
 		c.limit = limit
 		c.entries = nil
@@ -62,14 +62,14 @@ func (c *bodyPageCache) touch(page int) {
 }
 
 func (c *bodyPageCache) load(page int) (readerPageEntry, bool) {
-	if c == nil || c.store == nil || page < 0 {
+	if c == nil || c.ws == nil || page < 0 {
 		return readerPageEntry{}, false
 	}
 	if entry, ok := c.entries[page]; ok {
 		c.touch(page)
 		return entry, true
 	}
-	text, exists, err := c.store.LoadBodyPage(c.projectID, page)
+	text, exists, err := c.ws.LoadBodyPage(c.projectID, page)
 	if err != nil || !exists {
 		return readerPageEntry{}, false
 	}

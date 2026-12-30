@@ -72,14 +72,11 @@ func (c *worldController) ingestCharacterCard(s *Session, message models.ChatMes
 	c.setIngestActive(true)
 	c.app.tasks.Start(taskrun.KindCharacterIngest, run, "人物卡入库")
 	providerCopy := *provider
-	model := provider.ResolvedModel()
-	maxTokens := provider.MaxTokens
 	c.app.Toast("人物卡入库中…")
 
 	go func() {
 		defer cancel()
-		client := c.app.newProviderClient(&providerCopy, key)
-		card, err := workflow.ExtractCharacterCard(ctx, client, model, content, maxTokens)
+		card, err := c.app.ai.ExtractCharacterCard(ctx, providerCopy, key, content)
 
 		c.app.Update(func() {
 			current := c.ingestTask.Current(run)

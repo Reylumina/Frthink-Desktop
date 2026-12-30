@@ -125,7 +125,7 @@ func TestInterruptedMarkerReachesTheDisk(t *testing.T) {
 	s.finishStream(a, reply.ID, "test-model")
 
 	waitFor(t, "the marker is on disk", func() bool {
-		payload, err := a.store.LoadPayload(projectID)
+		payload, err := a.ws.Store().LoadPayload(projectID)
 		if err != nil {
 			return false
 		}

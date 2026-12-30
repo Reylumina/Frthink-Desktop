@@ -21,7 +21,7 @@ func TestTheComposerDraftSurvivesClosingTheBook(t *testing.T) {
 	a.SaveSession()
 	a.CloseProject()
 
-	payload, err := a.store.LoadPayload(project.ID)
+	payload, err := a.ws.Store().LoadPayload(project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestSendingClearsTheStoredDraft(t *testing.T) {
 	a.session.Sync(a)
 	a.SaveSession()
 
-	payload, err := a.store.LoadPayload(project.ID)
+	payload, err := a.ws.Store().LoadPayload(project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

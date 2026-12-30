@@ -21,6 +21,7 @@ import (
 	"frthink/internal/app"
 	"frthink/internal/core/store"
 	"frthink/internal/design"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/kit"
 	"frthink/internal/version"
 )
@@ -132,7 +133,7 @@ func main() {
 		os.Exit(1)
 	}
 	st.Cipher = cipher
-	application := app.New(st)
+	application := app.New(workspace.New(st))
 	mygo.App.SetWindowStateStore(windowStateFile{path: filepath.Join(root, "window-state.json")})
 
 	mygo.App.WhenReady(func() {

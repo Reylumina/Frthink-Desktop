@@ -77,7 +77,7 @@ func TestRulesPageEditsAndRestores(t *testing.T) {
 func TestRulesSummarySavesForAClosedBook(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("开着的书")
-	other, err := a.store.CreateProject("合上的书")
+	other, err := a.ws.Store().CreateProject("合上的书")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestRulesSummarySavesForAClosedBook(t *testing.T) {
 	if !a.rules.saveText(other.ID, "只写短句，不用长段。") {
 		t.Fatal("a closed book rejected the summary")
 	}
-	payload, err := a.store.LoadPayload(other.ID)
+	payload, err := a.ws.Store().LoadPayload(other.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

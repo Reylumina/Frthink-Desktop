@@ -11,7 +11,7 @@ func TestRouteToAnotherBookReplacesMismatchedSession(t *testing.T) {
 	a.NewProject("甲")
 	first := a.session
 
-	second, err := a.store.CreateProject("乙")
+	second, err := a.ws.Store().CreateProject("乙")
 	if err != nil {
 		t.Fatal(err)
 	}

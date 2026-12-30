@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/core/llm"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
 
@@ -84,7 +84,7 @@ func (s *Session) noteGenerationDelta(text string) {
 	}
 	stats.LastToken = now
 	for _, r := range text {
-		stats.runeWeight += llm.Weight(r)
+		stats.runeWeight += runtime.RuneWeight(r)
 	}
 	stats.CompletionTokens = int(math.Ceil(stats.runeWeight*1.2)) + 6
 	if s.generationAt.IsZero() || now.Sub(s.generationAt) >= generationSampleEvery {
@@ -100,7 +100,7 @@ func (s *Session) noteGenerationDelta(text string) {
 
 // finishGenerationStats freezes one turn. exact carries the provider's split
 // when it reported one; otherwise the estimates stay and are marked.
-func (s *Session) finishGenerationStats(exact llm.UsageDetail) {
+func (s *Session) finishGenerationStats(exact runtime.UsageDetail) {
 	stats := s.generation
 	if stats.Started.IsZero() {
 		return

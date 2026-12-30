@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 type readerPrefixIndex struct {
@@ -36,10 +36,10 @@ func newLineSpanScanner(pageCount int) *lineSpanScanner {
 // scanReaderPrefix reads the pages before the manuscript window once and records
 // only paragraph offsets and page spans. The work touches only the store and
 // its captures, so it can run off the UI thread.
-func scanReaderPrefix(st *store.Store, projectID string, startPage int) (readerPrefixIndex, error) {
+func scanReaderPrefix(ws *workspace.Service, projectID string, startPage int) (readerPrefixIndex, error) {
 	scanner := newLineSpanScanner(startPage)
 	for pageIndex := range startPage {
-		page, exists, err := st.LoadBodyPage(projectID, pageIndex)
+		page, exists, err := ws.LoadBodyPage(projectID, pageIndex)
 		if err != nil {
 			return readerPrefixIndex{}, err
 		}
@@ -136,10 +136,10 @@ func (r *sessionReader) buildReaderPrefixIndex() error {
 		r.clearReaderPrefix()
 		return nil
 	}
-	if r.readerStore == nil {
+	if r.readerWS == nil {
 		return fmt.Errorf("读取正文分页失败：存储未初始化")
 	}
-	index, err := scanReaderPrefix(r.readerStore, r.session.Project.ID, window.StartPage)
+	index, err := scanReaderPrefix(r.readerWS, r.session.Project.ID, window.StartPage)
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func (r *sessionReader) buildReaderPrefixIndex() error {
 
 func (r *sessionReader) startReaderPrefixLoad(a *App) {
 	window := r.session.BodyWindow
-	if window == nil || window.StartPage <= 0 || r.readerStore == nil {
+	if window == nil || window.StartPage <= 0 || r.readerWS == nil {
 		return
 	}
 	if r.readerPrefixLoading && r.readerPrefixLoadingFor == window.StartPage {
@@ -157,13 +157,13 @@ func (r *sessionReader) startReaderPrefixLoad(a *App) {
 	}
 	startPage := window.StartPage
 	projectID := r.session.Project.ID
-	st := r.readerStore
+	ws := r.readerWS
 	r.readerPrefixRun++
 	run := r.readerPrefixRun
 	r.readerPrefixLoading = true
 	r.readerPrefixLoadingFor = startPage
 	go func() {
-		index, err := scanReaderPrefix(st, projectID, startPage)
+		index, err := scanReaderPrefix(ws, projectID, startPage)
 		a.runOnUI(func() {
 			if run != r.readerPrefixRun || a.session != r.session {
 				return
@@ -250,7 +250,7 @@ func (r *sessionReader) syncReaderPrefix(a *App) {
 		}
 		r.discardReaderPrefix()
 	}
-	if a != nil && a.window != nil && r.readerStore != nil {
+	if a != nil && a.window != nil && r.readerWS != nil {
 		r.startReaderPrefixLoad(a)
 		return
 	}

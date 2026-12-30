@@ -1,13 +1,12 @@
 package app
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"time"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 )
 
 func (s *Session) appendContent(messageID, text string) {
@@ -32,7 +31,7 @@ func (s *Session) appendContent(messageID, text string) {
 		s.flushStreamBuffers()
 	}
 	s.ensureStreamEstimate(message, messageID, variant)
-	s.streamEstBodyTokens += llm.Estimate(text)
+	s.streamEstBodyTokens += runtime.EstimateText(text)
 	s.streamContentMsg = messageID
 	s.streamContentVar = variant
 	s.streamContentSet = true
@@ -58,7 +57,7 @@ func (s *Session) appendReasoning(messageID, text string) {
 		s.flushStreamBuffers()
 	}
 	s.ensureStreamEstimate(message, messageID, variant)
-	s.streamEstReasonTokens += llm.Estimate(text)
+	s.streamEstReasonTokens += runtime.EstimateText(text)
 	s.streamReasonMsg = messageID
 	s.streamReasonVar = variant
 	s.streamReasonSet = true
@@ -119,10 +118,10 @@ func (s *Session) ensureStreamEstimate(message *models.ChatMessage, messageID st
 	s.streamEstBodyTokens = 0
 	s.streamEstReasonTokens = 0
 	if content := message.Content(); content != "" {
-		s.streamEstBodyTokens = llm.Estimate(content)
+		s.streamEstBodyTokens = runtime.EstimateText(content)
 	}
 	if reasoning := message.Reasoning(); reasoning != "" {
-		s.streamEstReasonTokens = llm.Estimate(reasoning)
+		s.streamEstReasonTokens = runtime.EstimateText(reasoning)
 	}
 }
 
@@ -163,7 +162,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	// Freezing whatever the live counters hold keeps the status panel honest
 	// about the turn that just ended.
 	if !s.generation.Started.IsZero() {
-		s.finishGenerationStats(llm.UsageDetail{})
+		s.finishGenerationStats(runtime.UsageDetail{})
 	}
 	if s.StreamStopped {
 		if s.AgentTask.Visible {
@@ -177,7 +176,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	}
 	if i := s.messageIndex(messageID); i >= 0 {
 		if strings.TrimSpace(s.Payload.Messages[i].Content()) == "" {
-			s.failStream(a, messageID, &llm.Error{Kind: llm.ErrEmptyResponse})
+			s.failStream(a, messageID, runtime.EmptyResponseError())
 			return
 		}
 		s.Payload.Messages[i].Model = &model
@@ -232,7 +231,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 func (s *Session) failStream(a *App, messageID string, err error) {
 	s.flushStreamBuffers()
 	if !s.generation.Started.IsZero() {
-		s.finishGenerationStats(llm.UsageDetail{})
+		s.finishGenerationStats(runtime.UsageDetail{})
 	}
 	if s.StreamStopped {
 		if s.AgentTask.Visible {
@@ -255,17 +254,14 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 		s.AgentTask.CanPause = false
 		s.recordAgentTaskEvent("failed", "已失败")
 	}
-	if err != nil && !llm.IsCancelled(err) {
+	if err != nil && !runtime.IsCancelled(err) {
 		s.StreamError = err.Error()
 		s.dropEmptyAssistantVariant(messageID)
 	}
 	s.scheduleSave(a)
-	if err != nil && !llm.IsCancelled(err) {
+	if err != nil && !runtime.IsCancelled(err) {
 		stats := s.lastGeneration
-		httpStatus := 0
-		if llmErr, ok := errors.AsType[*llm.Error](err); ok {
-			httpStatus = llmErr.Status
-		}
+		httpStatus := runtime.HTTPStatus(err)
 		a.recordDiagnostic(models.DiagnosticEvent{
 			TaskRef:         messageID,
 			Operation:       "chat_stream",
@@ -322,7 +318,7 @@ func (s *Session) Stop(a *App) {
 	}
 	stoppedID := s.StreamingMessageID
 	if !s.generation.Started.IsZero() {
-		s.finishGenerationStats(llm.UsageDetail{})
+		s.finishGenerationStats(runtime.UsageDetail{})
 	}
 	if s.AgentTask.Visible {
 		s.AgentTask.Status = "interrupted"

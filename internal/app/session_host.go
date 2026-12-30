@@ -4,7 +4,7 @@ import (
 	mygo "github.com/egoist/mygo"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 type sessionSaveHost interface {
@@ -15,7 +15,7 @@ type sessionSaveHost interface {
 
 type sessionTranslationSaveHost interface {
 	Window() *mygo.Window
-	Store() *store.Store
+	Workspace() *workspace.Service
 	Session() *Session
 	Toast(string)
 	Error(string)
@@ -25,8 +25,8 @@ type sessionTranslationSaveHost interface {
 // Window returns the app window, or nil in a headless test.
 func (a *App) Window() *mygo.Window { return a.window }
 
-// Store returns the active data store.
-func (a *App) Store() *store.Store { return a.store }
+// Workspace returns the active workspace service.
+func (a *App) Workspace() *workspace.Service { return a.ws }
 
 // Session returns the open book session, or nil when no book is open.
 func (a *App) Session() *Session { return a.session }

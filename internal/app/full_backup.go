@@ -3,13 +3,10 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"slices"
 
-	frarchive "frthink/internal/core/archive"
-	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // ExportFullBackup writes settings, corpus, shared sources, tombstones and
@@ -35,7 +32,7 @@ func (c *archiveController) ExportFullBackup() {
 	c.app.fileDialog.showSaveFile("导出全量存档", exportName("FullBackup", exportStamp(), "json"), []string{"json"}, func(path string) {
 		c.app.Toast("正在写出全量存档…")
 		go func() {
-			count, err := backup.WriteFile(path, c.app.store, source)
+			count, err := c.app.ws.WriteFullBackup(path, source)
 			c.app.runOnUI(func() {
 				if err != nil {
 					c.app.Error("写入全量存档失败：" + err.Error())
@@ -50,25 +47,25 @@ func (c *archiveController) ExportFullBackup() {
 // snapshotFullBackup copies what the goroutine needs while still on the UI
 // thread. A tombstone read failure aborts the export rather than writing a
 // backup that could resurrect a deleted book.
-func (c *archiveController) snapshotFullBackup() (backup.Source, error) {
+func (c *archiveController) snapshotFullBackup() (workspace.FullBackupSource, error) {
 	settings := c.app.snapshot()
 	projects := slices.Clone(c.app.projects)
 	for i := range projects {
 		projects[i] = models.CloneProject(projects[i])
 	}
-	source := backup.Source{
+	source := workspace.FullBackupSource{
 		Projects:      projects,
 		Settings:      settings,
-		SettingsValue: backup.SettingsObject(settings),
+		SettingsValue: c.app.ws.SettingsObject(settings),
 		CorpusValue:   backupCorpusNodeFrom(settings),
 		SharedSources: slices.Clone(c.app.sharedSources.docs),
 	}
 	if s := c.app.session; s != nil {
 		source.ActiveID = s.Project.ID
 	}
-	tombstones, err := c.app.store.LoadDeletionTombstones()
+	tombstones, err := c.app.ws.LoadDeletionTombstones()
 	if err != nil {
-		return backup.Source{}, err
+		return workspace.FullBackupSource{}, err
 	}
 	source.Tombstones = tombstones
 	return source, nil
@@ -92,32 +89,21 @@ func (c *archiveController) exportAllProjects() {
 		c.app.Toast("正在批量导出…")
 		go func() {
 			stamp := exportStamp()
-			written := 0
-			for _, project := range projects {
-				entry, err := backup.ReadExportProject(c.app.store, settings, project)
-				if err != nil {
-					c.app.runOnUI(func() { c.app.Error(err.Error()) })
-					return
-				}
-				data, err := frarchive.ExportProjectJSON(
-					entry.Project, entry.Payload, entry.Universe, entry.Source,
-					entry.Translations, entry.Narrative, entry.StoryGraph,
-				)
-				if err != nil {
-					title := entry.Project.Title
-					c.app.runOnUI(func() { c.app.Error("生成「" + title + "」失败：" + err.Error()) })
-					return
-				}
-				path := uniqueExportPath(dir, exportName(entry.Project.Title, stamp, "json"))
-				if err := store.WriteFileAtomic(path, func(w io.Writer) error {
-					_, err := w.Write(data)
-					return err
-				}); err != nil {
-					title := entry.Project.Title
-					c.app.runOnUI(func() { c.app.Error("写入「" + title + "」失败：" + err.Error()) })
-					return
-				}
-				written++
+			written, failedTitle, phase, err := c.app.ws.ExportAllBooks(settings, projects, func(title string) string {
+				return uniqueExportPath(dir, exportName(title, stamp, "json"))
+			})
+			if err != nil {
+				c.app.runOnUI(func() {
+					switch phase {
+					case "encode":
+						c.app.Error("生成「" + failedTitle + "」失败：" + err.Error())
+					case "write":
+						c.app.Error("写入「" + failedTitle + "」失败：" + err.Error())
+					default:
+						c.app.Error(err.Error())
+					}
+				})
+				return
 			}
 			c.app.runOnUI(func() {
 				c.app.Toast(fmt.Sprintf("已导出 %d 本书到 %s", written, dir))

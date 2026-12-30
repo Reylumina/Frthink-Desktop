@@ -23,10 +23,10 @@ func TestLongAuthorTextStaysInsideItsRow(t *testing.T) {
 	// moved to the book-info dialog when the shelf became a grid of covers, where a
 	// paragraph under every cover made the rows unequal.
 	s.Project.Synopsis = long
-	if err := a.store.SaveProject(s.Project); err != nil {
+	if err := a.ws.Store().SaveProject(s.Project); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.store.SavePayload(s.Project.ID, s.Payload); err != nil {
+	if err := a.ws.Store().SavePayload(s.Project.ID, s.Payload); err != nil {
 		t.Fatal(err)
 	}
 	a.RefreshProjects()

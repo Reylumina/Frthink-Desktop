@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/style"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 func (r *sessionReader) resetReaderPageCache() {
@@ -19,7 +19,7 @@ func (r *sessionReader) resetReaderPageCache() {
 }
 
 func (r *sessionReader) readerPageCache() *bodyPageCache {
-	return r.readerPages.configure(r.readerStore, r.session.Project.ID, pageCacheEntries)
+	return r.readerPages.configure(r.readerWS, r.session.Project.ID, pageCacheEntries)
 }
 
 func readerParagraphTextAt(paragraphs []models.Paragraph, utf16 int) (string, bool) {
@@ -144,8 +144,8 @@ func (r *sessionReader) stopReaderBackgroundWork() {
 // the editor. Paragraph splitting only runs when the editor version changes.
 func (r *sessionReader) SyncReader(a *App) {
 	s := r.session
-	if a != nil && a.store != nil {
-		r.readerStore = a.store
+	if a != nil && a.ws != nil {
+		r.readerWS = a.ws
 	}
 	version := s.Body.Version()
 	if !r.ReaderPrepared || version != r.ReaderVersion {
@@ -236,14 +236,14 @@ func (r *sessionReader) requestReaderSearch(a *App, delay time.Duration) {
 }
 
 func (r *sessionReader) startReaderSearch(a *App, run int, query string) {
-	if r.readerStore == nil {
+	if r.readerWS == nil {
 		r.refreshReaderMatches()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.readerSearchCancel = cancel
 	projectID := r.session.Project.ID
-	st := r.readerStore
+	ws := r.readerWS
 	refs := slices.Clone(r.readerPrefixRefs)
 	prefixPages := slices.Clone(r.readerPrefixPages)
 	winParagraphs := slices.Clone(r.ReaderParagraphs)
@@ -252,7 +252,7 @@ func (r *sessionReader) startReaderSearch(a *App, run int, query string) {
 	go func() {
 		matches := searchReaderParagraphs(readerSearch{
 			ctx:            ctx,
-			store:          st,
+			ws:             ws,
 			projectID:      projectID,
 			refs:           refs,
 			prefixPages:    prefixPages,
@@ -296,7 +296,7 @@ func (r *sessionReader) finishReaderSearch(ctx context.Context, a *App, run int,
 
 type readerSearch struct {
 	ctx            context.Context
-	store          *store.Store
+	ws             *workspace.Service
 	projectID      string
 	refs           []readerParagraphRef
 	prefixPages    []int
@@ -314,7 +314,7 @@ func searchReaderParagraphs(search readerSearch) []int {
 		total--
 	}
 	pages := bodyPageCache{
-		store:     search.store,
+		ws:        search.ws,
 		projectID: search.projectID,
 		limit:     searchPageCacheEntries,
 	}

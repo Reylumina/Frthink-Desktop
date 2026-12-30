@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 const (
@@ -65,21 +65,21 @@ func (a *App) projectCoverSource(project models.Project) ui.ImageSource {
 		}
 		return entry.source
 	}
-	if a.store == nil {
+	if a.ws == nil {
 		a.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 		return nil
 	}
 	if a.window == nil {
-		entry := loadExternalCoverEntry(a.store, project.ID)
+		entry := loadExternalCoverEntry(a.ws, project.ID)
 		a.putCoverEntry(key, entry)
 		return entry.source
 	}
 	seq := a.nextCoverSeq()
 	a.putCoverEntry(key, coverCacheEntry{state: coverLoading, seq: seq})
-	st := a.store
+	ws := a.ws
 	id := project.ID
 	go func() {
-		entry := loadExternalCoverEntry(st, id)
+		entry := loadExternalCoverEntry(ws, id)
 		a.runOnUI(func() {
 			if a.closed.Load() {
 				return
@@ -97,11 +97,11 @@ func (a *App) projectCoverSource(project models.Project) ui.ImageSource {
 
 // loadExternalCoverEntry is the blocking half of an external cover load: it
 // reads the encrypted file and decodes the bitmap, touching no App state.
-func loadExternalCoverEntry(st *store.Store, projectID string) coverCacheEntry {
-	if st == nil {
+func loadExternalCoverEntry(ws *workspace.Service, projectID string) coverCacheEntry {
+	if ws == nil {
 		return coverCacheEntry{state: coverFailed}
 	}
-	raw, err := st.LoadProjectCover(projectID)
+	raw, err := ws.LoadCover(projectID)
 	if err != nil || strings.TrimSpace(raw) == "" {
 		return coverCacheEntry{state: coverFailed}
 	}

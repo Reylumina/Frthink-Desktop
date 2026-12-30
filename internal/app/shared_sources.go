@@ -39,8 +39,8 @@ func newSharedSourcesController(a *App) *sharedSourcesController {
 		app:  a,
 		open: ui.NewSignal(false),
 	}
-	if a.store != nil {
-		meta, err := a.store.LoadSharedSourcesMeta()
+	if a.ws != nil {
+		meta, err := a.ws.LoadSharedSourcesMeta()
 		if err != nil {
 			a.lastError = err.Error()
 			ctrl.err = err.Error()
@@ -105,11 +105,11 @@ func (c *sharedSourcesController) content(doc *models.LocalSourceDocument) (stri
 	if doc.Content != "" {
 		return doc.Content, nil
 	}
-	st := c.app.store
-	if st == nil {
+	ws := c.app.ws
+	if ws == nil {
 		return "", nil
 	}
-	return st.LoadSharedSourceContent(doc.ID)
+	return ws.LoadSharedSourceContent(doc.ID)
 }
 
 // publish keeps only metadata and the size/preview index in memory. Document
@@ -187,7 +187,7 @@ func (c *sharedSourcesController) commit(next []models.LocalSourceDocument) bool
 		c.app.Error("共享资料库无法读取，已阻止覆盖原文件：" + c.err)
 		return false
 	}
-	if err := c.app.store.SaveSharedSources(next); err != nil {
+	if err := c.app.ws.SaveSharedSources(next); err != nil {
 		c.app.Error("保存共享资料失败：" + err.Error())
 		return false
 	}

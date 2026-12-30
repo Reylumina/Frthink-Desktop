@@ -40,7 +40,7 @@ func TestImportTranslationSourceClearsLoadFailure(t *testing.T) {
 	if tr.Source.Modified() {
 		t.Fatal("imported source was not saved")
 	}
-	saved, err := a.store.LoadSource(s.Project.ID)
+	saved, err := a.ws.Store().LoadSource(s.Project.ID)
 	if err != nil || saved != "第一段。\n\n第二段。" {
 		t.Fatalf("saved source = %q err=%v", saved, err)
 	}

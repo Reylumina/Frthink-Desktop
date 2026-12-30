@@ -325,7 +325,7 @@ func TestProviderSliderSaveKeepsScrollPosition(t *testing.T) {
 
 	waitFor(t, "the provider slider change to persist", func() bool {
 		tt.Frame()
-		settings, err := a.store.LoadSettings()
+		settings, err := a.ws.Store().LoadSettings()
 		return err == nil && settings.InputBudgetTokens == targetInput
 	})
 	settlePage(tt)

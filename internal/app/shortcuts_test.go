@@ -24,7 +24,7 @@ func TestTheWindowShortcutsReachTheirPages(t *testing.T) {
 		tt.Frame()
 		return tt.HasText("已保存")
 	})
-	payload, err := a.store.LoadPayload(id)
+	payload, err := a.ws.Store().LoadPayload(id)
 	if err != nil {
 		t.Fatal(err)
 	}

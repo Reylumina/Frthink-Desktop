@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // BodyWindow describes the tail slice of a paged manuscript held by the editor.
@@ -49,19 +49,19 @@ func (s *Session) FullManuscript(a *App) (string, error) {
 	if s == nil {
 		return "", nil
 	}
-	return joinManuscriptPrefix(a.store, s.Project.ID, s.BodyWindow, s.Body.String())
+	return joinManuscriptPrefix(a.ws, s.Project.ID, s.BodyWindow, s.Body.String())
 }
 
 // snapshotManuscript joins prefix pages with an immutable document snapshot off-UI.
-func snapshotManuscript(st *store.Store, projectID string, snapshot richtext.Text, window *BodyWindow) (string, error) {
-	return joinManuscriptPrefix(st, projectID, window, snapshot.String())
+func snapshotManuscript(ws *workspace.Service, projectID string, snapshot richtext.Text, window *BodyWindow) (string, error) {
+	return joinManuscriptPrefix(ws, projectID, window, snapshot.String())
 }
 
-func joinManuscriptPrefix(st *store.Store, projectID string, window *BodyWindow, tail string) (string, error) {
+func joinManuscriptPrefix(ws *workspace.Service, projectID string, window *BodyWindow, tail string) (string, error) {
 	if window == nil {
 		return tail, nil
 	}
-	prefix, err := st.LoadBodyRange(projectID, 0, window.StartPage)
+	prefix, err := ws.LoadBodyRange(projectID, 0, window.StartPage)
 	if err != nil {
 		return "", err
 	}
@@ -113,7 +113,7 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	s.bodyExpandError = ""
 	window := s.BodyWindow
 	if a.window == nil {
-		result := loadPrefixPages(a.store, s.Project.ID, *window, targetStartPage, s.Body.Snapshot())
+		result := loadPrefixPages(a.ws, s.Project.ID, *window, targetStartPage, s.Body.Snapshot())
 		if s.reportBodyExpansionProblem(a, result) {
 			return
 		}
@@ -124,12 +124,12 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	projectID := s.Project.ID
 	bodyVersion := s.Body.Version()
 	tail := s.Body.Snapshot()
-	st := a.store
+	ws := a.ws
 	s.bodyExpandRunning = true
 	s.bodyExpandRun++
 	run := s.bodyExpandRun
 	go func() {
-		result := loadPrefixPages(st, projectID, windowCopy, targetStartPage, tail)
+		result := loadPrefixPages(ws, projectID, windowCopy, targetStartPage, tail)
 		a.runOnUI(func() {
 			s.finishAsyncBodyExpansion(a, run, windowCopy.StartPage, bodyVersion, result)
 		})
@@ -189,12 +189,12 @@ type bodyExpansionResult struct {
 // loadPrefixPages reads pages [targetStartPage, window.StartPage), validates
 // every page against the saved page directory, and joins them with the tail
 // snapshot. Shared by single-page and full-book expansion.
-func loadPrefixPages(st *store.Store, projectID string, window BodyWindow, targetStartPage int, tail richtext.Text) bodyExpansionResult {
+func loadPrefixPages(ws *workspace.Service, projectID string, window BodyWindow, targetStartPage int, tail richtext.Text) bodyExpansionResult {
 	var result bodyExpansionResult
 	var prefix strings.Builder
 	prefixChars, prefixUnits := 0, 0
 	for index := targetStartPage; index < window.StartPage; index++ {
-		page, exists, err := st.LoadBodyPage(projectID, index)
+		page, exists, err := ws.LoadBodyPage(projectID, index)
 		if err != nil {
 			if targetStartPage == 0 {
 				result.errMsg = "读取完整正文失败：" + err.Error()
@@ -266,7 +266,7 @@ func (w *BodyWindow) pageLengthMatches(index, units int) bool {
 	}
 	pageSize := w.PageSize
 	if pageSize <= 0 {
-		pageSize = store.BodyPageSize
+		pageSize = workspace.BodyPageSize
 	}
 	if index == w.StartPage-1 {
 		start := index * pageSize

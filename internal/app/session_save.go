@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // saveSnapshot is one save's input, captured on the UI thread. Everything after
@@ -88,14 +88,14 @@ type saveResult struct {
 
 // writeSave performs the store writes for one snapshot. It reads and writes no
 // session or app state, which is what lets an autosave run off the UI thread.
-func writeSave(st *store.Store, snap saveSnapshot) saveResult {
+func writeSave(ws *workspace.Service, snap saveSnapshot) saveResult {
 	saved := saveResult{
 		bodyVersion:   snap.bodyVersion,
 		sourceVersion: snap.sourceVersion,
 	}
 
 	if snap.hasSource {
-		if err := st.SaveSource(snap.ProjectID, snap.Source.String()); err != nil {
+		if err := ws.SaveSource(snap.ProjectID, snap.Source.String()); err != nil {
 			saved.sourceErr = err
 		} else {
 			saved.wroteSource = true
@@ -107,7 +107,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 		window := snap.Window
 		if snap.bodyDirty {
 			text := snap.Body.String()
-			meta, err := st.SaveBodyWindow(
+			meta, err := ws.SaveBodyWindow(
 				snap.ProjectID, text, window.StartPage, window.StartUTF16,
 				window.PrefixCharacterCount, models.ScanChapters(text),
 			)
@@ -126,7 +126,7 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 			saved.pageStarts = meta.PageStarts
 			saved.pageSize = meta.PageSize
 			snap.Payload.Chapters = meta.Chapters
-			if !store.BodyInline(meta.PageCount) || window.StartPage > 0 {
+			if !workspace.BodyInline(meta.PageCount) || window.StartPage > 0 {
 				snap.Payload.Manuscript = ""
 				saved.paged = true
 			} else {
@@ -141,13 +141,13 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 			saved.inline = snap.Payload.Manuscript
 			saved.paged = snap.Payload.Manuscript == ""
 		}
-		if err := st.SavePayload(snap.ProjectID, snap.Payload); err != nil {
+		if err := ws.SavePayload(snap.ProjectID, snap.Payload); err != nil {
 			saved.payloadErr = err
 			return saved
 		}
 	case snap.bodyDirty:
 		text := snap.Body.String()
-		meta, err := st.SaveBodyWindow(snap.ProjectID, text, 0, 0, 0, models.ScanChapters(text))
+		meta, err := ws.SaveBodyWindow(snap.ProjectID, text, 0, 0, 0, models.ScanChapters(text))
 		if err != nil {
 			saved.bodyErr = err
 			return saved
@@ -163,14 +163,14 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 		saved.pageStarts = meta.PageStarts
 		saved.pageSize = meta.PageSize
 		snap.Payload.Chapters = meta.Chapters
-		if !store.BodyInline(meta.PageCount) {
+		if !workspace.BodyInline(meta.PageCount) {
 			snap.Payload.Manuscript = ""
 			saved.paged = true
 		} else {
 			snap.Payload.Manuscript = text
 			saved.inline = text
 		}
-		if err := st.SavePayload(snap.ProjectID, snap.Payload); err != nil {
+		if err := ws.SavePayload(snap.ProjectID, snap.Payload); err != nil {
 			saved.payloadErr = err
 			return saved
 		}
@@ -184,18 +184,18 @@ func writeSave(st *store.Store, snap saveSnapshot) saveResult {
 				saved.utf16 = *snap.Project.BodyUTF16Length
 			}
 		}
-		if err := st.SavePayload(snap.ProjectID, snap.Payload); err != nil {
+		if err := ws.SavePayload(snap.ProjectID, snap.Payload); err != nil {
 			saved.payloadErr = err
 			return saved
 		}
 	}
 
-	_ = st.ClearDraftJournal(snap.ProjectID)
+	_ = ws.ClearDraftJournal(snap.ProjectID)
 	count, units := saved.characters, saved.utf16
 	project := snap.Project
 	project.BodyCharacterCount = &count
 	project.BodyUTF16Length = &units
-	touched, err := st.TouchProject(project)
+	touched, err := ws.TouchProject(project)
 	if err != nil {
 		saved.touchErr = err
 	} else {

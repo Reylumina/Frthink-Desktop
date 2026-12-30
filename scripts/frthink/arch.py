@@ -46,6 +46,7 @@ class BoundaryRule:
     name: str
     label: str
     roots: tuple[str, ...]
+    direct_only: bool = False
     subpackages_only: bool = False
     deny_exact: frozenset[str] = frozenset()
     deny_prefixes: tuple[str, ...] = ()
@@ -59,14 +60,27 @@ class BoundaryRule:
 BOUNDARY_RULES: tuple[BoundaryRule, ...] = (
     BoundaryRule(
         name="core-no-ui",
-        label="core package",
-        roots=("internal/core",),
+        label="core/engine package",
+        roots=("internal/core", "internal/engine"),
         deny_prefixes=(
             "github.com/egoist/mygo",
             "frthink/internal/app",
             "frthink/internal/kit",
             "frthink/internal/design",
             "frthink/internal/filedialog",
+        ),
+    ),
+    BoundaryRule(
+        name="app-no-direct-core-io",
+        label="app package",
+        roots=("internal/app",),
+        direct_only=True,
+        deny_prefixes=(
+            "frthink/internal/core/llm",
+            "frthink/internal/core/pccore",
+            "frthink/internal/core/archive",
+            "frthink/internal/core/backup",
+            "frthink/internal/core/store",
         ),
     ),
     BoundaryRule(
@@ -154,6 +168,8 @@ def _rule_target_files(project: Project, rule: BoundaryRule) -> Iterator[Path]:
         if rule.subpackages_only:
             for sub in sorted(p for p in base.iterdir() if p.is_dir()):
                 yield from iter_prod_go_files(sub)
+        elif rule.direct_only:
+            yield from iter_prod_go_files(base, recursive=False)
         else:
             yield from iter_prod_go_files(base)
 

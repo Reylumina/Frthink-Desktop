@@ -8,17 +8,16 @@ import (
 	"strings"
 
 	"frthink/internal/core/diagnostics"
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
-	"frthink/internal/core/pccore"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
+	"frthink/internal/engine/runtime"
 )
 
 func newPCCoreController(a *App) *pcCoreController {
 	diagPath := ""
-	if a.store != nil && a.store.Root != "" {
-		diagPath = filepath.Join(a.store.Root, "task-diagnostics.json")
+	if root := a.ws.Root(); root != "" {
+		diagPath = filepath.Join(root, "task-diagnostics.json")
 	}
 	a.diagnostics = diagnostics.NewRecorder(diagPath)
 	ctrl := &pcCoreController{app: a}
@@ -53,44 +52,8 @@ func (c *pcCoreController) loadCoreDistillConfig() (workflow.DistillConfig, erro
 		InputBudgetTokens:     state.inputBudgetTokens,
 		ReservedOutputTokens:  state.reservedOutputTokens,
 		ContextWindowTokens:   state.contextWindowTokens,
-		NewClient: func(provider models.ProviderSetting, apiKey string) llm.Client {
-			return c.app.newProviderClient(&provider, apiKey)
-		},
+		NewClient:             c.app.ai.NewClient,
 	}, nil
-}
-
-func (c *pcCoreController) coreDistillFunc() pccore.DistillChunkFunc {
-	return workflow.NewDistillFunc(c.loadCoreDistillConfig, c.recordDiagnostic)
-}
-
-// distillRunner selects the configured backend. When pc_core
-// is selected but its server is not listening, the online in-process path is
-// used, so a stopped server never blocks a distillation.
-func (c *pcCoreController) distillRunner() pccore.DistillChunkFunc {
-	online := c.coreDistillFunc()
-	settings := &c.app.settings
-	if configuredDistillBackend(*settings) != distillBackendPCCore {
-		return online
-	}
-	running, addr := false, ""
-	if c.pcCore != nil {
-		running, addr = c.pcCore.Status()
-	}
-	if !running || strings.TrimSpace(addr) == "" {
-		c.app.Toast("本地 PC Core 未运行，已回退在线蒸馏")
-		return online
-	}
-	client := pccore.NewDistillClient(addr, settings.CoreDeviceToken)
-	return func(ctx context.Context, sourceText string, baseline *models.DistillationBaseline, onProgress func(done, total int, stage string)) (models.VerifiedPatch, error) {
-		patch, err := client.Run(ctx, sourceText, baseline, onProgress)
-		if err == nil || ctx.Err() != nil || errors.Is(err, pccore.ErrJobCancelled) {
-			return patch, err
-		}
-		c.app.Update(func() {
-			c.app.Toast("PC Core 蒸馏失败，已回退在线蒸馏：" + err.Error())
-		})
-		return online(ctx, sourceText, baseline, onProgress)
-	}
 }
 
 func (c *pcCoreController) startHeavyDistillation(s *Session) {
@@ -121,14 +84,14 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 		copied := *s.BodyWindow
 		window = &copied
 	}
-	st := c.app.store
+	ws := c.app.ws
 	projectID := s.Project.ID
+	backend := string(configuredDistillBackend(c.app.settings))
+	deviceToken := c.app.settings.CoreDeviceToken
 
 	ctx, run, stop := worldTask.Start(c.app.lifecycleContext())
 	c.app.world.setWorldTaskState("正在执行"+label+"…", taskrun.KindDistillation, label)
 	c.app.tasks.Start(taskrun.KindDistillation, run, label)
-
-	runner := c.distillRunner()
 
 	go func() {
 		defer stop()
@@ -150,7 +113,7 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 				c.app.Toast(message)
 			})
 		}
-		manuscript, err := snapshotManuscript(st, projectID, bodySnapshot, window)
+		manuscript, err := snapshotManuscript(ws, projectID, bodySnapshot, window)
 		if err != nil {
 			finishEarly("正文读取失败："+err.Error(), false, true)
 			return
@@ -168,16 +131,28 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 		if hasCheckpoint && checkpoint.SourceHash == sourceHash && checkpoint.Start > 0 {
 			baseline.Cursor.ProcessedUTF16 = checkpoint.Start
 		}
-		patch, err := runner(ctx, manuscript, baseline, func(done, total int, stage string) {
-			c.app.Update(func() {
-				if c.app.session != s || !worldTask.Current(run) {
-					return
-				}
-				msg := fmt.Sprintf("正在%s %d/%d（%s）…", label, done, total, stage)
-				c.app.world.setWorldRefresh(msg)
-				c.app.tasks.Progress(taskrun.KindDistillation, run, done, total, stage, msg)
-			})
-		})
+		patch, err := c.pcCore.RunDistillation(
+			ctx,
+			backend,
+			deviceToken,
+			manuscript,
+			baseline,
+			func(done, total int, stage string) {
+				c.app.Update(func() {
+					if c.app.session != s || !worldTask.Current(run) {
+						return
+					}
+					msg := fmt.Sprintf("正在%s %d/%d（%s）…", label, done, total, stage)
+					c.app.world.setWorldRefresh(msg)
+					c.app.tasks.Progress(taskrun.KindDistillation, run, done, total, stage, msg)
+				})
+			},
+			func(msg string) {
+				c.app.Update(func() {
+					c.app.Toast(msg)
+				})
+			},
+		)
 		c.finishHeavyDistillation(ctx, s, run, label, sourceHash, patch, err)
 	}()
 }
@@ -217,7 +192,7 @@ func (c *pcCoreController) finishHeavyDistillation(
 			}
 		}
 		applyPatch := func() (int, int) {
-			ac, ae := pccore.ApplyVerifiedPatch(&s.Payload.World, patch, true)
+			ac, ae := runtime.ApplyVerifiedPatch(&s.Payload.World, patch, true)
 			updateCheckpoint()
 			s.SaveNow(c.app)
 			return ac, ae

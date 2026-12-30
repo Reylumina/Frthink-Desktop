@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 func newTestApp(t *testing.T) *App {
@@ -17,7 +18,7 @@ func newTestApp(t *testing.T) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	// A pending autosave would write into the temporary directory while the test ends,
 	// which makes TempDir cleanup report "directory is not empty".
 	t.Cleanup(func() {

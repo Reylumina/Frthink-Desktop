@@ -7,13 +7,13 @@ import (
 
 	"github.com/egoist/mygo/ui/richtext"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 )
 
-func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage, budget llm.Budget) []models.LLMMessage {
+func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage, budget runtime.Budget) []models.LLMMessage {
 	assembled := assemblePrompt(s.capturePromptInputs(a, history, budget, false))
 	s.applyPromptAssembly(assembled)
 	if assembled.bodyLoadErr != nil {
@@ -32,7 +32,7 @@ type promptInputs struct {
 	enabledUniverseIDs  []string
 	localSources        []models.LocalSourceDocument
 	sharedSources       []models.LocalSourceDocument
-	sourceStore         *store.Store
+	sourceWS            *workspace.Service
 	settings            models.AppSettings
 	agentMode           bool
 	agent               models.AgentProfile
@@ -44,7 +44,7 @@ type promptInputs struct {
 	bodyPromptTailCodePoints int
 	continuationAnchor       *int
 	existingAnchorHash       string
-	budget                   llm.Budget
+	budget                   runtime.Budget
 }
 
 type promptAssembly struct {
@@ -57,7 +57,7 @@ type promptAssembly struct {
 	bodyLoadErr     error
 }
 
-func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budget llm.Budget, clone bool) promptInputs {
+func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budget runtime.Budget, clone bool) promptInputs {
 	in := promptInputs{
 		projectID:                s.Project.ID,
 		assistantSupplement:      s.Payload.AssistantSupplement,
@@ -96,7 +96,7 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.settings.ChatShortcuts = a.chatShortcuts.Peek()
 		in.history = history
 	}
-	in.sourceStore = a.store
+	in.sourceWS = a.ws
 	return in
 }
 
@@ -121,8 +121,8 @@ func assemblePrompt(in promptInputs) promptAssembly {
 	sourceDocs = append(sourceDocs, in.localSources...)
 	if len(in.sharedSources) > 0 {
 		for _, doc := range in.sharedSources {
-			if doc.Content == "" && in.sourceStore != nil {
-				if content, err := in.sourceStore.LoadSharedSourceContent(doc.ID); err == nil {
+			if doc.Content == "" && in.sourceWS != nil {
+				if content, err := in.sourceWS.LoadSharedSourceContent(doc.ID); err == nil {
 					doc.Content = content
 				}
 			}
@@ -175,7 +175,7 @@ func assemblePrompt(in promptInputs) promptAssembly {
 	}
 
 	if in.budget.EffectiveInputBudget > 0 {
-		prefixCost := llm.EstimateMessages(prefix)
+		prefixCost := runtime.EstimateMessages(prefix)
 		historyBudget := max(in.budget.EffectiveInputBudget-prefixCost, 0)
 		trimmed, keptFrom, historyContentTokens := trimHistoryWithCost(historyMessages, historyBudget)
 		out.omittedHistory = keptFrom
@@ -189,26 +189,26 @@ func assemblePrompt(in promptInputs) promptAssembly {
 	out.messages = make([]models.LLMMessage, 0, len(prefix)+len(historyMessages))
 	out.messages = append(out.messages, prefix...)
 	out.messages = append(out.messages, historyMessages...)
-	out.estimatedTokens = llm.EstimateMessages(out.messages)
+	out.estimatedTokens = runtime.EstimateMessages(out.messages)
 	return out
 }
 
 // trimHistoryWithCost keeps the newest suffix that fits and returns the slice,
 // how many leading messages were dropped, and the content-only token cost of
-// the kept messages (the same measure llm.EstimateMessages uses).
+// the kept messages (the same measure runtime.EstimateMessages uses).
 func trimHistoryWithCost(messages []models.LLMMessage, budget int) ([]models.LLMMessage, int, int) {
 	if len(messages) == 0 {
 		return messages, 0, 0
 	}
 	if budget <= 0 {
 		last := messages[len(messages)-1:]
-		return last, len(messages) - 1, llm.Estimate(last[0].Content)
+		return last, len(messages) - 1, runtime.EstimateText(last[0].Content)
 	}
 	used, contentTokens := 0, 0
 	keepFrom := len(messages)
 	for i, message := range slices.Backward(messages) {
-		contentCost := llm.Estimate(message.Content)
-		cost := contentCost + llm.Estimate(message.ReasoningContent) + 4
+		contentCost := runtime.EstimateText(message.Content)
+		cost := contentCost + runtime.EstimateText(message.ReasoningContent) + 4
 		if used+cost > budget && keepFrom < len(messages) {
 			break
 		}
@@ -255,10 +255,10 @@ func promptManuscriptWithWindow(in promptInputs, manuscript string) (string, err
 	if in.window == nil || !promptNeedsFullBody(in, manuscript) {
 		return manuscript, nil
 	}
-	if in.sourceStore == nil {
+	if in.sourceWS == nil {
 		return manuscript, fmt.Errorf("正文分页读取失败")
 	}
-	prefix, err := in.sourceStore.LoadBodyRange(in.projectID, 0, in.window.StartPage)
+	prefix, err := in.sourceWS.LoadBodyRange(in.projectID, 0, in.window.StartPage)
 	if err == nil && models.UTF16Length(prefix) != in.window.StartUTF16 {
 		err = fmt.Errorf("正文分页与窗口元信息不一致")
 	}

@@ -7,7 +7,6 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
-	"frthink/internal/core/workflow"
 )
 
 // startExtract extracts reusable sentences from pasted text into the selected
@@ -67,8 +66,7 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 	go func() {
 		defer cancel()
 		started := time.Now()
-		client := c.app.newProviderClient(provider, key)
-		res := workflow.RunCorpusExtract(ctx, client, *provider, library, fragments, sourceLabel)
+		res := c.app.ai.RunCorpusExtract(ctx, *provider, key, library, fragments, sourceLabel)
 
 		c.app.Update(func() {
 			current := c.task.Current(run)

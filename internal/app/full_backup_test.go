@@ -35,7 +35,7 @@ func TestFullBackupCarriesEveryBookAndSharedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, count, err := backup.Document(a.store, source)
+	data, count, err := backup.Document(a.ws.Store(), source)
 	if err != nil {
 		t.Fatal(err)
 	}

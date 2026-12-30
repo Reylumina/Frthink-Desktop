@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/textutil"
 )
 
@@ -16,7 +17,7 @@ func TestPagedReaderVirtualizesPrefixAndMatchesWholeBookParagraphs(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	project := models.NewProject("分页阅读")
 	payload := models.NewProjectPayload()
 	body := "第一章 开篇\n" +

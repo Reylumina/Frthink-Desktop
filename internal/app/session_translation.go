@@ -157,12 +157,12 @@ func (t *sessionTranslator) saveTranslationsNow(a sessionTranslationSaveHost) {
 		a.Toast("译文读取失败，已停止写回，请先修复 translations.json")
 		return
 	}
-	if a.Store() == nil {
+	if a.Workspace() == nil {
 		return
 	}
 	t.translationWriter.invalidate()
 	s.writeMu.Lock()
-	err := a.Store().SaveTranslations(s.Project.ID, t.Translations)
+	err := a.Workspace().SaveTranslations(s.Project.ID, t.Translations)
 	s.writeMu.Unlock()
 	if err != nil {
 		a.Error("保存译文失败：" + err.Error())
@@ -179,8 +179,8 @@ func (t *sessionTranslator) queueTranslationSave(a sessionTranslationSaveHost) {
 		a.Toast("译文读取失败，已停止写回，请先修复 translations.json")
 		return
 	}
-	st := a.Store()
-	if st == nil {
+	ws := a.Workspace()
+	if ws == nil {
 		return
 	}
 	snapshot := pendingTranslationSave{
@@ -199,7 +199,7 @@ func (t *sessionTranslator) queueTranslationSave(a sessionTranslationSaveHost) {
 			s.writeMu.Lock()
 			var err error
 			if t.translationWriter.isCurrent(seq) {
-				err = st.SaveTranslations(pending.projectID, pending.segments)
+				err = ws.SaveTranslations(pending.projectID, pending.segments)
 			}
 			s.writeMu.Unlock()
 			if err == nil {
@@ -231,7 +231,7 @@ func (t *sessionTranslator) restoreTranslationDirty(seq uint64, dirty int) {
 // flushTranslations writes any queued translation updates synchronously. It is
 // called before a save or close so no background write can outlive the session.
 func (t *sessionTranslator) flushTranslations(a sessionTranslationSaveHost) {
-	if t == nil || t.session == nil || a == nil || a.Store() == nil {
+	if t == nil || t.session == nil || a == nil || a.Workspace() == nil {
 		return
 	}
 	s := t.session
@@ -245,7 +245,7 @@ func (t *sessionTranslator) flushTranslations(a sessionTranslationSaveHost) {
 		return
 	}
 	s.writeMu.Lock()
-	err := a.Store().SaveTranslations(s.Project.ID, t.Translations)
+	err := a.Workspace().SaveTranslations(s.Project.ID, t.Translations)
 	s.writeMu.Unlock()
 	if err != nil {
 		a.Error("保存译文失败：" + err.Error())
@@ -282,19 +282,18 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 	t.bumpRev(a)
 
 	batch := translationBatch{ctx: ctx, app: a, run: run, owner: owner, sourceVersion: sourceVersion}
-	client := a.newProviderClient(provider, key)
-	requestBase := workflow.BuildTranslationRequest(*provider)
+	providerCopy := *provider
 	go func() {
 		defer cancel()
-		job := workflow.TranslationBatchJob{
-			Ctx:         ctx,
-			Client:      client,
-			RequestBase: requestBase,
-			Targets:     targets,
-			OnTranslated: func(item models.PlannedTranslation, text string) bool {
+		ok := a.ai.RunTranslationBatch(
+			ctx,
+			providerCopy,
+			key,
+			targets,
+			func(item models.PlannedTranslation, text string) bool {
 				return t.applyTranslatedItem(batch, item, text)
 			},
-			OnItemError: func(item models.PlannedTranslation, err error) {
+			func(item models.PlannedTranslation, err error) {
 				batch.app.runOnUI(func() {
 					if batch.run != t.translationRun || batch.app.session != t.session {
 						return
@@ -308,8 +307,8 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 					t.bumpRev(batch.app)
 				})
 			},
-		}
-		if workflow.RunTranslationBatch(job) {
+		)
+		if ok {
 			t.finishTranslationRun(a, run)
 		}
 	}()

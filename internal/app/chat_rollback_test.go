@@ -102,7 +102,7 @@ func TestClearingTheConversationKeepsTheBook(t *testing.T) {
 		t.Fatalf("the conversation kept %d messages", len(s.Payload.Messages))
 	}
 	a.SaveAll()
-	payload, err := a.store.LoadPayload(s.Project.ID)
+	payload, err := a.ws.Store().LoadPayload(s.Project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

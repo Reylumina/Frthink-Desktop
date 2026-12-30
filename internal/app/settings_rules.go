@@ -271,8 +271,8 @@ func (c *rulesController) world(projectID string) (models.WorldBook, bool) {
 	if c.cacheID != projectID {
 		c.releaseCache()
 	}
-	st := c.app.store
-	if st == nil {
+	ws := c.app.ws
+	if ws == nil {
 		c.cacheFailed = true
 		c.cacheFailedID = projectID
 		return models.WorldBook{}, false
@@ -280,7 +280,7 @@ func (c *rulesController) world(projectID string) (models.WorldBook, bool) {
 	// Headless tests read inline so the next frame sees the stored summary;
 	// a real window loads it off the UI thread and caches a miss.
 	if c.app.window == nil {
-		payload, err := st.LoadPayload(projectID)
+		payload, err := ws.LoadPayload(projectID)
 		if err != nil {
 			c.cacheFailed = true
 			c.cacheFailedID = projectID
@@ -296,7 +296,7 @@ func (c *rulesController) world(projectID string) (models.WorldBook, bool) {
 	c.cacheRun++
 	run := c.cacheRun
 	go func() {
-		payload, err := st.LoadPayload(projectID)
+		payload, err := ws.LoadPayload(projectID)
 		c.app.runOnUI(func() {
 			if c.app.closed.Load() || run != c.cacheRun || c.cacheID != projectID {
 				return
@@ -366,8 +366,8 @@ func (c *rulesController) applyText(projectID, text string) bool {
 		s.scheduleSave(c.app)
 		return true
 	}
-	st := c.app.store
-	payload, err := st.LoadPayload(projectID)
+	ws := c.app.ws
+	payload, err := ws.LoadPayload(projectID)
 	if err != nil {
 		c.app.Error("读取长期规则失败：" + err.Error())
 		return false
@@ -375,7 +375,7 @@ func (c *rulesController) applyText(projectID, text string) bool {
 	if !payload.World.ApplySummaryUpdate(text, nil, now) {
 		return false
 	}
-	if err := st.SavePayload(projectID, payload); err != nil {
+	if err := ws.SavePayload(projectID, payload); err != nil {
 		c.app.Error("保存长期规则失败：" + err.Error())
 		return false
 	}
@@ -398,8 +398,8 @@ func (c *rulesController) restoreRevision(projectID string) {
 		c.invalidate()
 		return
 	}
-	st := c.app.store
-	payload, err := st.LoadPayload(projectID)
+	ws := c.app.ws
+	payload, err := ws.LoadPayload(projectID)
 	if err != nil {
 		c.app.Error("读取长期规则失败：" + err.Error())
 		return
@@ -408,7 +408,7 @@ func (c *rulesController) restoreRevision(projectID string) {
 		c.app.Toast("没有可恢复的历史版本")
 		return
 	}
-	if err := st.SavePayload(projectID, payload); err != nil {
+	if err := ws.SavePayload(projectID, payload); err != nil {
 		c.app.Error("保存长期规则失败：" + err.Error())
 		return
 	}

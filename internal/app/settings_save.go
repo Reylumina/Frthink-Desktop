@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // settingsSaveDelay is how long an edit waits before the settings document is
@@ -17,7 +17,7 @@ var settingsSaveDelay = 400 * time.Millisecond
 // settingsSaver owns the debounce, single-flight writer and disk serialization.
 // It does not know App: the composition root supplies dispatch and error hooks.
 type settingsSaver struct {
-	store    *store.Store
+	ws       *workspace.Service
 	timer    *time.Timer
 	writer   coalescedWriter[[]byte]
 	mu       sync.Mutex
@@ -25,8 +25,8 @@ type settingsSaver struct {
 	report   func(error)
 }
 
-func newSaver(st *store.Store, dispatch func(func()), report func(error)) *settingsSaver {
-	return &settingsSaver{store: st, dispatch: dispatch, report: report}
+func newSaver(ws *workspace.Service, dispatch func(func()), report func(error)) *settingsSaver {
+	return &settingsSaver{ws: ws, dispatch: dispatch, report: report}
 }
 
 func (s *settingsSaver) schedule(encode func() ([]byte, error)) {
@@ -53,7 +53,7 @@ func (s *settingsSaver) save(encode func() ([]byte, error)) error {
 	}
 	s.writer.invalidate()
 	s.mu.Lock()
-	err = s.store.SaveSettingsJSON(data)
+	err = s.ws.SaveSettingsJSON(data)
 	s.mu.Unlock()
 	return err
 }
@@ -71,7 +71,7 @@ func (s *settingsSaver) write(encode func() ([]byte, error)) {
 			s.mu.Lock()
 			var writeErr error
 			if s.writer.isCurrent(seq) {
-				writeErr = s.store.SaveSettingsJSON(data)
+				writeErr = s.ws.SaveSettingsJSON(data)
 			}
 			s.mu.Unlock()
 			if writeErr != nil {

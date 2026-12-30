@@ -16,6 +16,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/pccore"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 func TestTakeSnapshotDeepCopiesNestedSlices(t *testing.T) {
@@ -170,11 +171,11 @@ func TestPromptBodyConflictResolutionAbortsOnPagedLoadBodyError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	t.Cleanup(func() { a.Close() })
 	a.NewProject("分页冲突")
 	projectID := a.session.Project.ID
-	if err := a.store.SaveBody(projectID, "原有正文内容", nil); err != nil {
+	if err := a.ws.Store().SaveBody(projectID, "原有正文内容", nil); err != nil {
 		t.Fatal(err)
 	}
 	// Close the project so confirmBodyConflict takes the offline/store path.

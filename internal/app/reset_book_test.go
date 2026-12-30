@@ -28,13 +28,13 @@ func TestResetBookState(t *testing.T) {
 	segments := []models.TranslationSegment{
 		models.NewTranslationSegment(a.settings.OwnerID, project.ID, "", 0, "灯亮着。"),
 	}
-	if err := a.store.SaveTranslations(project.ID, segments); err != nil {
+	if err := a.ws.Store().SaveTranslations(project.ID, segments); err != nil {
 		t.Fatal(err)
 	}
 
 	a.resetBookState(project)
 
-	payload, err := a.store.LoadPayload(project.ID)
+	payload, err := a.ws.Store().LoadPayload(project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +51,11 @@ func TestResetBookState(t *testing.T) {
 		t.Fatalf("the draft or the reading position survived: %q %d %d",
 			payload.ComposerDraft, payload.ReaderOffset, payload.ReaderBookmarkOffset)
 	}
-	source, err := a.store.LoadSource(project.ID)
+	source, err := a.ws.Store().LoadSource(project.ID)
 	if err != nil || source != "The lamp was on." {
 		t.Fatalf("the translation source became %q (%v)", source, err)
 	}
-	kept, err := a.store.LoadTranslations(project.ID)
+	kept, err := a.ws.Store().LoadTranslations(project.ID)
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("the translations became %+v (%v)", kept, err)
 	}

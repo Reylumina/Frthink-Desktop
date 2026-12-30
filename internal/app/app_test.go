@@ -79,7 +79,7 @@ func TestBodyWindowSaveAndReopen(t *testing.T) {
 			t.Fatalf("full after loading earlier page len=%d err=%v", len(full), err)
 		}
 	}
-	if err := backup.EnsurePayloadBody(a.store, &s.Payload, project.ID); err != nil || s.Payload.Manuscript != text {
+	if err := backup.EnsurePayloadBody(a.ws.Store(), &s.Payload, project.ID); err != nil || s.Payload.Manuscript != text {
 		t.Fatalf("export body len=%d err=%v", len(s.Payload.Manuscript), err)
 	}
 	s.Payload.Manuscript = ""
@@ -100,7 +100,7 @@ func TestBodyWindowBlocksSaveWhenPagesCorrupt(t *testing.T) {
 	s.SaveNow(a)
 	project := s.Project
 	a.CloseProject()
-	if err := os.Remove(filepath.Join(a.store.ProjectDir(project.ID), "body.meta.json")); err != nil {
+	if err := os.Remove(filepath.Join(a.ws.Store().ProjectDir(project.ID), "body.meta.json")); err != nil {
 		t.Fatal(err)
 	}
 	a.loadProject(project)
@@ -108,7 +108,7 @@ func TestBodyWindowBlocksSaveWhenPagesCorrupt(t *testing.T) {
 		t.Fatal("missing meta was not reported")
 	}
 	a.session.SaveNow(a)
-	page, exists, err := a.store.LoadBodyPage(project.ID, 0)
+	page, exists, err := a.ws.Store().LoadBodyPage(project.ID, 0)
 	if err != nil || !exists || page == "" {
 		t.Fatalf("page was lost exists=%v err=%v", exists, err)
 	}
@@ -379,7 +379,7 @@ func TestBranchAndTrashLifecycle(t *testing.T) {
 	if label := branchLabel(branch, a.branchCounts); label != "（2 条分支）" {
 		t.Fatalf("branch label = %q counts = %+v", label, a.branchCounts)
 	}
-	branchPayload, err := a.store.LoadPayload(branch.ID)
+	branchPayload, err := a.ws.Store().LoadPayload(branch.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

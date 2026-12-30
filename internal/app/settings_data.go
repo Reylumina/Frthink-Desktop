@@ -2,8 +2,6 @@ package app
 
 import (
 	"fmt"
-	"io/fs"
-	"path/filepath"
 	"slices"
 
 	"github.com/egoist/mygo/style"
@@ -290,26 +288,14 @@ func (c *archiveController) measureStorage() {
 	c.storageRun++
 	run := c.storageRun
 	c.storageBusy = true
-	root := c.app.store.Root
+	ws := c.app.ws
 	go func() {
-		var total int64
-		_ = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil //nolint:nilerr // one unreadable entry must not discard the total
-			}
-			if entry.IsDir() {
-				return nil
-			}
-			if info, infoErr := entry.Info(); infoErr == nil {
-				total += info.Size()
-			}
-			return nil
-		})
+		stats, _ := ws.MeasureStorage()
 		c.app.runOnUI(func() {
 			if run != c.storageRun {
 				return
 			}
-			c.storageBytes = total
+			c.storageBytes = stats.Bytes
 			c.storageMeasured = true
 			c.storageBusy = false
 			c.bumpRev()

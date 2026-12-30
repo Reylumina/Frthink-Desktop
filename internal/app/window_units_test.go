@@ -6,6 +6,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // The writer header, the chapter list and the continuation anchor read the window
@@ -40,7 +41,7 @@ func BenchmarkWindowUnits(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	project, err := st.CreateProject("字数")
 	if err != nil {
 		b.Fatal(err)

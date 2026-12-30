@@ -10,6 +10,7 @@ import (
 	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // readManuscriptText joins the pages before the editor's window with the text the
@@ -40,7 +41,8 @@ func TestReadManuscriptText(t *testing.T) {
 		t.Fatalf("tail page %d: exists=%v err=%v", lastPage, exists, err)
 	}
 
-	joined, err := readManuscriptText(st, project.ID, lastPage, tail)
+	ws := workspace.New(st)
+	joined, err := readManuscriptText(ws, project.ID, lastPage, tail)
 	if err != nil {
 		t.Fatalf("readManuscriptText: %v", err)
 	}
@@ -48,7 +50,7 @@ func TestReadManuscriptText(t *testing.T) {
 		t.Fatalf("joined %d runes, the book holds %d", len([]rune(joined)), len([]rune(whole)))
 	}
 
-	windowOnly, err := readManuscriptText(st, project.ID, 0, "只有窗口里的字。")
+	windowOnly, err := readManuscriptText(ws, project.ID, 0, "只有窗口里的字。")
 	if err != nil {
 		t.Fatalf("readManuscriptText: %v", err)
 	}

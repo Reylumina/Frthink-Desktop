@@ -17,7 +17,7 @@ func TestSwitchingBooksClearsViewCaches(t *testing.T) {
 	a.rules.cacheWorld = models.NewWorldBook()
 	a.rules.cacheWorld.LongTermRules = strings.Repeat("规则", 1000)
 	a.rules.draft = "draft"
-	other, err := a.store.CreateProject("第二本")
+	other, err := a.ws.Store().CreateProject("第二本")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -75,7 +75,7 @@ func (b *bookInfoController) beginCover(project models.Project) {
 }
 
 func (b *bookInfoController) loadCoverSync(project models.Project) {
-	cover, err := b.app.store.LoadProjectCover(project.ID)
+	cover, err := b.app.ws.LoadCover(project.ID)
 	if err != nil {
 		b.app.Error("读取封面失败：" + err.Error())
 		return
@@ -89,9 +89,9 @@ func (b *bookInfoController) loadCoverSync(project models.Project) {
 func (b *bookInfoController) loadCoverAsync(id string) {
 	seq := b.nextCoverSeq()
 	b.coverLoading = true
-	st := b.app.store
+	ws := b.app.ws
 	go func() {
-		raw, err := st.LoadProjectCover(id)
+		raw, err := ws.LoadCover(id)
 		var source ui.ImageSource
 		bytes := 0
 		if err == nil && strings.TrimSpace(raw) != "" {
@@ -136,7 +136,7 @@ func (b *bookInfoController) save() {
 		b.close()
 		return
 	}
-	st := b.app.store
+	ws := b.app.ws
 	project := (*projects)[i]
 	project.Title = title
 	project.Synopsis = synopsis
@@ -149,14 +149,14 @@ func (b *bookInfoController) save() {
 		case b.coverDirty || !project.CoverImageExternal:
 			project.CoverImagePayload = nil
 			project.CoverImageExternal = false
-			if err := st.DeleteProjectCover(project.ID); err != nil {
+			if err := ws.DeleteCover(project.ID); err != nil {
 				b.app.Error("移除封面失败：" + err.Error())
 				return
 			}
 		}
 	}
 	project.UpdatedAt = models.Now()
-	if err := st.SaveProject(project); err != nil {
+	if err := ws.SaveProject(project); err != nil {
 		b.app.Error("保存书项目信息失败：" + err.Error())
 		return
 	}

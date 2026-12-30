@@ -5,24 +5,23 @@ import (
 	"maps"
 	"slices"
 
-	frarchive "frthink/internal/core/archive"
-	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 )
 
 // streamingImportJob wraps the core import job with the UI-only flag that the
 // open book is one of the tombstoned projects and must be closed first.
 type streamingImportJob struct {
-	*backup.ImportJob
+	*workspace.ImportJob
 	openDeleted bool
 }
 
 func (c *archiveController) prepareStreamingImport(
-	plan *frarchive.FullBackupPlan,
+	plan *workspace.FullBackupPlan,
 	existingTombstones []models.ProjectDeletionTombstone,
 ) (*streamingImportJob, error) {
 	shared := c.app.sharedSources
-	coreJob, err := backup.PrepareImport(plan, existingTombstones, backup.LocalState{
+	coreJob, err := c.app.ws.PrepareStreamingImport(plan, existingTombstones, workspace.LocalBackupState{
 		OwnerID:          c.app.settings.OwnerID,
 		SharedSourcesErr: shared.err,
 		SharedSources:    shared.docs,
@@ -43,10 +42,10 @@ func (c *archiveController) prepareStreamingImport(
 }
 
 func (c *archiveController) executeStreamingImport(
-	plan *frarchive.FullBackupPlan,
+	plan *workspace.FullBackupPlan,
 	job *streamingImportJob,
 ) ([]models.UniverseEntry, int, error) {
-	return backup.ExecuteImport(c.app.store, plan, job.ImportJob)
+	return c.app.ws.ExecuteStreamingImport(plan, job.ImportJob)
 }
 
 // importFullBackupFile runs the streaming restore off the UI thread. The disk
@@ -60,13 +59,13 @@ func (c *archiveController) importFullBackupFile(path string) {
 			c.bumpRev()
 		})
 	}
-	plan, err := frarchive.PlanFullImport(path)
+	plan, err := c.app.ws.PlanFullImport(path)
 	if err != nil {
 		reportPlanError(err)
 		return
 	}
 	defer func() { _ = plan.Close() }()
-	existingTombstones, err := c.app.store.LoadDeletionTombstones()
+	existingTombstones, err := c.app.ws.LoadDeletionTombstones()
 	if err != nil {
 		reportPlanError(err)
 		return

@@ -1,13 +1,9 @@
 package app
 
 import (
-	"io"
 	"strings"
 
-	frarchive "frthink/internal/core/archive"
-	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
 )
 
 // exportProject writes a book without opening it. The shelf can hand over a
@@ -19,19 +15,12 @@ func (a *App) exportProject(project models.Project) {
 		a.archive.exportCurrentProject()
 		return
 	}
-	st := a.store
+	ws := a.ws
 	project = models.CloneProject(project)
 	settings := a.snapshot()
 	a.Toast("正在导出书项目…")
 	go func() {
-		item, err := backup.ReadExportProject(st, settings, project)
-		var data []byte
-		if err == nil {
-			data, err = frarchive.ExportProjectJSON(
-				item.Project, item.Payload, item.Universe, item.Source,
-				item.Translations, item.Narrative, item.StoryGraph,
-			)
-		}
+		data, err := ws.ExportStoredBook(settings, project)
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error(err.Error())
@@ -39,10 +28,7 @@ func (a *App) exportProject(project models.Project) {
 			}
 			a.fileDialog.showSaveFile("导出书项目", projectExportName(project.Title, "json"), []string{"json"}, func(path string) {
 				go func() {
-					err := store.WriteFileAtomic(path, func(w io.Writer) error {
-						_, err := w.Write(data)
-						return err
-					})
+					err := ws.WriteBytesAtomic(path, data)
 					a.runOnUI(func() {
 						if err != nil {
 							a.Error("写入存档失败：" + err.Error())
@@ -62,10 +48,10 @@ func (a *App) exportProjectBody(project models.Project) {
 		a.exportManuscript(a.session)
 		return
 	}
-	st := a.store
+	ws := a.ws
 	a.Toast("正在导出正文…")
 	go func() {
-		text, _, err := st.LoadBody(project.ID)
+		text, _, err := ws.LoadBodyText(project.ID)
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error("读取正文失败：" + err.Error())
@@ -78,10 +64,7 @@ func (a *App) exportProjectBody(project models.Project) {
 			}
 			a.fileDialog.showSaveFile("导出正文", projectExportName(project.Title, "txt"), []string{"txt"}, func(path string) {
 				go func() {
-					err := store.WriteFileAtomic(path, func(w io.Writer) error {
-						_, err := io.WriteString(w, text)
-						return err
-					})
+					err := ws.WriteBytesAtomic(path, []byte(text))
 					a.runOnUI(func() {
 						if err != nil {
 							a.Error("写入正文失败：" + err.Error())

@@ -7,6 +7,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // BenchmarkSaveNow measures the synchronous save the close path and the save button use.
@@ -17,7 +18,7 @@ func BenchmarkSaveNow(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	project, err := st.CreateProject("保存")
 	if err != nil {
 		b.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 	"frthink/internal/core/workflow"
+	"frthink/internal/engine/workspace"
 )
 
 func benchmarkFrame(b *testing.B, route func(string) string) {
@@ -18,7 +19,7 @@ func benchmarkFrame(b *testing.B, route func(string) string) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	tester := ui.NewTester(app.View, 1280, 820)
 	tester.Frame()
 	if app.session == nil {
@@ -46,7 +47,7 @@ func BenchmarkShelfFrameManyBooks(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	rootID := models.NewID()
 	app.projects = make([]models.Project, 0, 300)
 	for i := range 300 {

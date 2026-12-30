@@ -6,6 +6,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 func TestMergeSharedSourcesKeepsNewest(t *testing.T) {
@@ -69,7 +70,7 @@ func TestEditingASharedSourceAdvancesItsTimestamp(t *testing.T) {
 	if a.sharedSources.docs[0].ImportedAt <= 1 {
 		t.Fatalf("ImportedAt did not advance: %d", a.sharedSources.docs[0].ImportedAt)
 	}
-	content, err := a.store.LoadSharedSourceContent(a.sharedSources.docs[0].ID)
+	content, err := a.ws.Store().LoadSharedSourceContent(a.sharedSources.docs[0].ID)
 	if err != nil || content != "新内容" {
 		t.Fatalf("stored shared source = %q err=%v", content, err)
 	}
@@ -92,7 +93,7 @@ func TestSharedSourceContentLoadsOnDemandAfterRestart(t *testing.T) {
 		t.Fatalf("saving kept inline content: %+v", a.sharedSources.docs)
 	}
 
-	restarted := New(a.store)
+	restarted := New(a.ws)
 	if restarted.sharedSources.err != "" || len(restarted.sharedSources.docs) != 1 {
 		t.Fatalf("restart library = %+v err=%q", restarted.sharedSources.docs, restarted.sharedSources.err)
 	}
@@ -140,7 +141,7 @@ func TestSharedSourceBlocksOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(wrongKey)
+	a := New(workspace.New(wrongKey))
 	if a.sharedSources.err == "" {
 		t.Fatal("expected the unreadable shared library to be recorded")
 	}

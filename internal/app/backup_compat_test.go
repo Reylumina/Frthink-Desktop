@@ -129,7 +129,7 @@ func TestFullBackupImportsEndToEnd(t *testing.T) {
 	if len(projects) != 1 || projects[0].Title != "安卓旧稿" {
 		t.Fatalf("projects = %+v", projects)
 	}
-	stored, err := a.store.LoadPayload(projects[0].ID)
+	stored, err := a.ws.Store().LoadPayload(projects[0].ID)
 	if err != nil {
 		t.Fatalf("the imported book has no payload: %v", err)
 	}

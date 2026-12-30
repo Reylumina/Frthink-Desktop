@@ -9,11 +9,10 @@ import (
 
 	"github.com/egoist/mygo/ui/richtext"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
+	"frthink/internal/engine/workspace"
 )
 
 // startWorldRefresh sends the manuscript to the active provider in overlapping
@@ -55,28 +54,23 @@ func (c *worldController) startWorldRefresh(s *Session) {
 	go func() {
 		defer stop()
 		started := time.Now()
-		plan, earlyMessage := planWorldRefresh(c.app.store, projectID, bodySnapshot, window, &world, chunkRunes, overlapRunes)
+		plan, earlyMessage := planWorldRefresh(c.app.ws, projectID, bodySnapshot, window, &world, chunkRunes, overlapRunes)
 		if earlyMessage != "" {
 			c.finishWorldRefreshEarly(s, run, earlyMessage)
 			return
 		}
-		client := c.app.newProviderClient(&providerCopy, apiKey)
-		request := llm.NewRequest(model, nil)
-		request.Stream = false
-		request.Temperature = 0.2
-		request.MaxTokens = max(providerCopy.MaxTokens, workflow.MinCompletionTokens)
-		request.FailOnLength = true
-		result := workflow.RunWorldRefreshChunks(workflow.WorldRefreshJob{
-			Ctx:                   refreshCtx,
-			Client:                client,
-			Request:               request,
-			World:                 &world,
-			Manuscript:            plan.manuscript,
-			Chunks:                plan.chunks,
-			TotalRunes:            plan.totalRunes,
-			SourceHash:            plan.sourceHash,
-			WorldBuildInstruction: worldBuildInstruction,
-			OnProgress: func(done, total int) {
+		result := c.app.ai.RunWorldRefresh(
+			refreshCtx,
+			providerCopy,
+			apiKey,
+			model,
+			&world,
+			plan.manuscript,
+			plan.chunks,
+			plan.totalRunes,
+			plan.sourceHash,
+			worldBuildInstruction,
+			func(done, total int) {
 				c.app.Update(func() {
 					if c.app.session != s || !c.worldTask.Current(run) {
 						return
@@ -86,7 +80,7 @@ func (c *worldController) startWorldRefresh(s *Session) {
 					c.app.tasks.Progress(taskrun.KindWorldRefresh, run, done, total, "extract", msg)
 				})
 			},
-		})
+		)
 		c.finishWorldRefresh(s, run, baseline, world, result, len(plan.chunks), started)
 	}()
 }
@@ -99,14 +93,14 @@ type worldRefreshPlan struct {
 }
 
 func planWorldRefresh(
-	st *store.Store,
+	ws *workspace.Service,
 	projectID string,
 	bodySnapshot richtext.Text,
 	window *BodyWindow,
 	world *models.WorldBook,
 	chunkRunes, overlapRunes int,
 ) (worldRefreshPlan, string) {
-	manuscript, err := snapshotManuscript(st, projectID, bodySnapshot, window)
+	manuscript, err := snapshotManuscript(ws, projectID, bodySnapshot, window)
 	if err != nil {
 		return worldRefreshPlan{}, "正文读取失败：" + err.Error()
 	}

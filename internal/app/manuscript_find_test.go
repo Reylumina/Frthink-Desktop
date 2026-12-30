@@ -383,7 +383,7 @@ func TestManuscriptEnterReadingAtCurrentChapter(t *testing.T) {
 		}
 		t.Fatalf("ReaderOffset = %d, want chapter location %d (visible=%d,%d)", s.Payload.ReaderOffset, chapter.Location, first, last)
 	}
-	saved, err := a.store.LoadPayload(id)
+	saved, err := a.ws.Store().LoadPayload(id)
 	if err != nil {
 		t.Fatal(err)
 	}

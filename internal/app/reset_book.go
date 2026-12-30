@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // resetBookState clears a book's archives, plot, rules and chat while keeping the
@@ -16,7 +16,7 @@ func (a *App) resetBookState(project models.Project) {
 	if wasOpen {
 		a.CloseProject()
 	}
-	if err := resetBookStateIn(a.store, project); err != nil {
+	if err := resetBookStateIn(a.ws, project); err != nil {
 		a.Error("重置失败：" + err.Error())
 		return
 	}
@@ -30,11 +30,11 @@ func (a *App) resetBookState(project models.Project) {
 // resetBookStateIn clears the chat, draft, snapshot, anchor and receipt state in the
 // payload and replaces the world book with its initial values. The manuscript, the
 // chapters, the translation source and the segments are left alone.
-func resetBookStateIn(st *store.Store, project models.Project) error {
-	if err := checkPayloadPresent(st, project); err != nil {
+func resetBookStateIn(ws *workspace.Service, project models.Project) error {
+	if err := checkPayloadPresent(ws, project); err != nil {
 		return fmt.Errorf("读取书项目失败：%w", err)
 	}
-	payload, err := st.LoadPayload(project.ID)
+	payload, err := ws.LoadPayload(project.ID)
 	if err != nil {
 		return fmt.Errorf("读取书项目失败：%w", err)
 	}
@@ -54,7 +54,7 @@ func resetBookStateIn(st *store.Store, project models.Project) error {
 	payload.ReaderOffset = 0
 	payload.ReaderBookmarkOffset = 0
 	payload.Normalize()
-	if err := st.SavePayload(project.ID, payload); err != nil {
+	if err := ws.SavePayload(project.ID, payload); err != nil {
 		return fmt.Errorf("写入书项目失败：%w", err)
 	}
 	return nil

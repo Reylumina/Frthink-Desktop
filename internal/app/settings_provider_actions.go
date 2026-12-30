@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/workflow"
 )
@@ -46,11 +45,10 @@ func (a *App) fetchProviderModels(provider *models.ProviderSetting, announce boo
 	a.chatModelErr[provider.ID] = ""
 	a.bumpProviderRev()
 	snapshot := *provider
-	client := a.newProviderClient(&snapshot, key)
 	go func() {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
-		names, err := client.ListModels(ctx)
+		names, err := a.ai.ListModels(ctx, snapshot, key)
 		a.Update(func() {
 			a.chatModelBusy[snapshot.ID] = false
 			switch {
@@ -102,12 +100,10 @@ func (a *App) TestProvider(provider *models.ProviderSetting) {
 	a.Toast("正在测试 " + provider.DisplayTitle() + "…")
 	snapshot := *provider
 	go func() {
-		started := time.Now()
 		ctx, cancel := a.networkContext(60 * time.Second)
 		defer cancel()
-		client := llm.NewClient(snapshot.BaseURLForDisplay(), key, snapshot, nil)
-		err := client.TestConnection(ctx)
-		elapsed := time.Since(started).Milliseconds()
+		elapsedDur, err := a.ai.TestConnection(ctx, snapshot, key)
+		elapsed := elapsedDur.Milliseconds()
 		a.Update(func() {
 			if err != nil {
 				a.Toast(snapshot.DisplayTitle() + " 连接失败：" + err.Error())

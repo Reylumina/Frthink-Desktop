@@ -8,6 +8,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
+	"frthink/internal/engine/runtime"
 )
 
 // startUpdate is the desktop half of WorldRulesWorkflow: it folds the
@@ -46,8 +47,8 @@ func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage,
 		c.setStatus(message, auto)
 		return
 	}
-	req, status := workflow.BuildLongTermRulesRequest(settings, *provider, s.Payload.World.LongTermRules, turns)
-	if status != "" {
+	currentRules := s.Payload.World.LongTermRules
+	if status := runtime.ValidateLongTermRules(settings, *provider, currentRules, turns); status != "" {
 		c.setStatus(status, auto)
 		return
 	}
@@ -61,11 +62,11 @@ func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage,
 	for _, message := range selected {
 		keys = append(keys, models.SummaryKey{}.MessageKey(message.ID, message.Content()))
 	}
+	providerCopy := *provider
 	go func() {
 		defer cancel()
 		started := time.Now()
-		client := c.app.newProviderClient(provider, key)
-		raw, err := client.Complete(ctx, req)
+		raw, _, err := c.app.ai.RunLongTermRules(ctx, settings, providerCopy, key, currentRules, turns)
 		c.applyResult(ctx, s, run, raw, err, keys, auto, started)
 	}()
 }

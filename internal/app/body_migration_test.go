@@ -16,7 +16,7 @@ import (
 
 func TestLegacyPagedBodyMigratesToSingleNewlines(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("旧稿")
+	project, err := a.ws.Store().CreateProject("旧稿")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,13 +41,13 @@ func TestLegacyPagedBodyMigratesToSingleNewlines(t *testing.T) {
 		Text:     "\n\n尾段。\n",
 	}}
 
-	if err := a.store.SaveBody(project.ID, legacy, chapters); err != nil {
+	if err := a.ws.Store().SaveBody(project.ID, legacy, chapters); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.store.SavePayload(project.ID, payload); err != nil {
+	if err := a.ws.Store().SavePayload(project.ID, payload); err != nil {
 		t.Fatal(err)
 	}
-	writeLegacyBodyMeta(t, a.store, project.ID)
+	writeLegacyBodyMeta(t, a.ws.Store(), project.ID)
 
 	a.loadProject(project)
 	s := a.session
@@ -62,7 +62,7 @@ func TestLegacyPagedBodyMigratesToSingleNewlines(t *testing.T) {
 	if strings.Contains(s.Body.String(), "\n\n") {
 		t.Fatalf("loaded tail still contains blank lines: %q", s.Body.String())
 	}
-	meta, err := a.store.LoadBodyMeta(project.ID)
+	meta, err := a.ws.Store().LoadBodyMeta(project.ID)
 	if err != nil || meta == nil {
 		t.Fatalf("meta = %+v, err %v", meta, err)
 	}
@@ -86,7 +86,7 @@ func TestLegacyPagedBodyMigratesToSingleNewlines(t *testing.T) {
 	if got := s.Payload.BodyAppendReceipts[0]; got.Location != body.MapUTF16(anchor) || got.Text != "\n尾段。\n" {
 		t.Fatalf("receipt = %+v", got)
 	}
-	fullOnDisk, exists, err := a.store.LoadBody(project.ID)
+	fullOnDisk, exists, err := a.ws.Store().LoadBody(project.ID)
 	if err != nil || !exists || fullOnDisk != body.Text {
 		t.Fatalf("migrated pages = %q, exists=%v, err=%v", fullOnDisk, exists, err)
 	}
@@ -159,7 +159,7 @@ func TestLoadEarlierPageRejectsTruncatedPage(t *testing.T) {
 	project := s.Project
 	a.CloseProject()
 
-	pagePath := filepath.Join(a.store.ProjectDir(project.ID), "body.pages", "0000.bin")
+	pagePath := filepath.Join(a.ws.Store().ProjectDir(project.ID), "body.pages", "0000.bin")
 	if err := os.WriteFile(pagePath, []byte("短页"), 0o644); err != nil {
 		t.Fatal(err)
 	}

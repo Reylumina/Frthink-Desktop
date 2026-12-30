@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/textutil"
 )
 
@@ -290,7 +290,7 @@ func (a *App) exportManuscript(s *Session) {
 		a.Error("正文读取异常，未导出")
 		return
 	}
-	st := a.store
+	ws := a.ws
 	projectID := s.Project.ID
 	editorText := s.Body.String()
 	startPage := 0
@@ -299,7 +299,7 @@ func (a *App) exportManuscript(s *Session) {
 	}
 	a.Toast("正在导出正文…")
 	go func() {
-		text, err := readManuscriptText(st, projectID, startPage, editorText)
+		text, err := readManuscriptText(ws, projectID, startPage, editorText)
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error("读取正文失败：" + err.Error())
@@ -317,8 +317,9 @@ func (a *App) exportManuscript(s *Session) {
 }
 
 func (a *App) writeManuscriptExport(path, text string) {
+	ws := a.ws
 	go func() {
-		err := store.WriteFileAtomic(path, func(w io.Writer) error {
+		err := ws.WriteFileAtomic(path, func(w io.Writer) error {
 			_, err := io.WriteString(w, text)
 			return err
 		})
@@ -334,11 +335,11 @@ func (a *App) writeManuscriptExport(path, text string) {
 
 // readManuscriptText joins the pages before the loaded window with the text the
 // document holds. It reads the store only, so an export can run it off the UI thread.
-func readManuscriptText(st *store.Store, projectID string, startPage int, editorText string) (string, error) {
+func readManuscriptText(ws *workspace.Service, projectID string, startPage int, editorText string) (string, error) {
 	if startPage <= 0 {
 		return editorText, nil
 	}
-	prefix, err := st.LoadBodyRange(projectID, 0, startPage)
+	prefix, err := ws.LoadBodyRange(projectID, 0, startPage)
 	if err != nil {
 		return "", err
 	}

@@ -7,6 +7,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // BenchmarkReaderRebuildOnAPagedBook measures the reader sync the UI thread runs
@@ -17,7 +18,7 @@ func BenchmarkReaderRebuildOnAPagedBook(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	a := New(st)
+	a := New(workspace.New(st))
 	project := models.NewProject("大书")
 	payload := models.NewProjectPayload()
 	body := strings.Repeat("雨落在某城的铁皮屋顶上，某人把灯芯压低。\n", 8000)

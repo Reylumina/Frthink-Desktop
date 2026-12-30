@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	frarchive "frthink/internal/core/archive"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 )
 
 // The pure merge rules live in internal/core/archive so they can be tested
@@ -17,7 +17,7 @@ import (
 // that describe this machine rather than the one that made the backup.
 func (a *App) replaceSettings(local map[string]json.RawMessage) error {
 	previous := a.snapshot()
-	merged, err := frarchive.SettingsFromMergedMap(local, previous)
+	merged, err := workspace.SettingsFromMergedMap(local, previous)
 	if err != nil {
 		return err
 	}
@@ -25,17 +25,17 @@ func (a *App) replaceSettings(local map[string]json.RawMessage) error {
 }
 
 func (a *App) backupCorpusNode() any {
-	return frarchive.BackupCorpusNode(a.snapshot())
+	return workspace.BackupCorpusNode(a.snapshot())
 }
 
 func backupCorpusNodeFrom(settings models.AppSettings) any {
-	return frarchive.BackupCorpusNode(settings)
+	return workspace.BackupCorpusNode(settings)
 }
 
 // applyBackupSettings overlays one archive settings object onto dst without
 // writing the settings file. The caller commits the result once.
 func (a *App) applyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
-	return frarchive.ApplyBackupSettings(dst, raw)
+	return workspace.ApplyBackupSettings(dst, raw)
 }
 
 func (a *App) mergeImportedSettings(
@@ -44,15 +44,15 @@ func (a *App) mergeImportedSettings(
 ) (settingsErr, corpusErr error) {
 	previous := a.snapshot()
 	next := models.CloneAppSettings(previous)
-	changed := frarchive.MergeUniverseEntries(&next, universe)
+	changed := workspace.MergeUniverseEntries(&next, universe)
 	if len(settingsRaw) > 0 && string(settingsRaw) != "null" {
-		if err := frarchive.ApplyBackupSettings(&next, settingsRaw); err != nil {
+		if err := workspace.ApplyBackupSettings(&next, settingsRaw); err != nil {
 			settingsErr = err
 		} else {
 			changed = true
 		}
 	}
-	corpusChanged, err := frarchive.MergeBackupCorpus(&next, corpusRaw)
+	corpusChanged, err := workspace.MergeBackupCorpus(&next, corpusRaw)
 	if err != nil {
 		corpusErr = err
 	} else if corpusChanged {
@@ -77,7 +77,7 @@ func (a *App) mergeImportedSettings(
 func (a *App) mergeBackupCorpus(raw json.RawMessage) error {
 	previous := a.snapshot()
 	next := models.CloneAppSettings(previous)
-	changed, err := frarchive.MergeBackupCorpus(&next, raw)
+	changed, err := workspace.MergeBackupCorpus(&next, raw)
 	if err != nil || !changed {
 		return err
 	}

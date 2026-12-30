@@ -51,7 +51,7 @@ func TestTheFactoryBuildsAClientForEachProtocol(t *testing.T) {
 	}
 	for _, kind := range kinds {
 		provider := models.NewProviderSetting(kind)
-		if client := a.newProviderClient(&provider, "test-key"); client == nil {
+		if client := a.ai.NewClient(provider, "test-key"); client == nil {
 			t.Fatalf("%s produced no client", kind)
 		}
 	}

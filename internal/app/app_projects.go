@@ -9,9 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/design"
+	"frthink/internal/engine/workspace"
 )
 
 type projectOpenState struct {
@@ -61,7 +61,7 @@ func (a *App) ensureSessionForRoute() {
 
 // RefreshProjects rereads the shelf.
 func (a *App) RefreshProjects() {
-	projects, err := a.store.LoadProjects()
+	projects, err := a.ws.LoadProjects()
 	if err != nil {
 		a.Error(err.Error())
 		return
@@ -120,7 +120,7 @@ func (a *App) NewProject(title string) {
 	if title == "" {
 		title = models.UntitledTitle
 	}
-	project, err := a.store.CreateProject(title)
+	project, err := a.ws.CreateProject(title)
 	if err != nil {
 		a.Error(err.Error())
 		return
@@ -134,8 +134,8 @@ func (a *App) NewProject(title string) {
 // checkPayloadPresent fails when a project directory has no payload.json. The
 // message matches the open path's wording so the toast reads the same wherever the
 // fault is caught.
-func checkPayloadPresent(st *store.Store, project models.Project) error {
-	exists, err := st.HasPayload(project.ID)
+func checkPayloadPresent(ws *workspace.Service, project models.Project) error {
+	exists, err := ws.HasPayload(project.ID)
 	if err != nil {
 		return fmt.Errorf("打开书项目失败：%w", err)
 	}
@@ -148,13 +148,13 @@ func checkPayloadPresent(st *store.Store, project models.Project) error {
 // openBodyWindow loads the paged tail of a book and returns the window the writer
 // scrolls through. Inline books open without pages; missing metadata over existing
 // pages or a tail that disagrees with its metadata returns an error and blocks saves.
-func openBodyWindow(st *store.Store, project models.Project, payload *models.ProjectPayload) (*BodyWindow, string) {
-	meta, err := st.LoadBodyMeta(project.ID)
+func openBodyWindow(ws *workspace.Service, project models.Project, payload *models.ProjectPayload) (*BodyWindow, string) {
+	meta, err := ws.LoadBodyMeta(project.ID)
 	if err != nil {
 		return nil, "正文分页信息读取失败：" + err.Error()
 	}
 	if meta == nil {
-		if st.HasBodyPages(project.ID) {
+		if ws.HasBodyPages(project.ID) {
 			return nil, "正文页文件存在，但分页元信息缺失"
 		}
 		return nil, ""
@@ -162,9 +162,9 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 	if meta.PageCount <= 0 {
 		return nil, ""
 	}
-	if !store.BodyInline(meta.PageCount) && meta.ParagraphFormat < models.BodyParagraphFormat {
+	if !workspace.BodyInline(meta.PageCount) && meta.ParagraphFormat < models.BodyParagraphFormat {
 		var migrateErr string
-		meta, migrateErr = migrateLegacyPagedBody(st, project.ID, payload, meta)
+		meta, migrateErr = migrateLegacyPagedBody(ws, project.ID, payload, meta)
 		if migrateErr != "" {
 			return nil, migrateErr
 		}
@@ -172,12 +172,12 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 	if len(payload.Chapters) == 0 {
 		payload.Chapters = slices.Clone(meta.Chapters)
 	}
-	window, tail, message := loadTailWindow(st, project, meta)
+	window, tail, message := loadTailWindow(ws, project, meta)
 	if tail != "" {
 		payload.Manuscript = tail
 	}
 	if window == nil && payload.Manuscript == "" {
-		if body, exists, bodyErr := st.LoadBody(project.ID); bodyErr != nil {
+		if body, exists, bodyErr := ws.LoadBody(project.ID); bodyErr != nil {
 			message = "正文分页读取失败：" + bodyErr.Error()
 		} else if exists {
 			payload.Manuscript = body
@@ -189,8 +189,8 @@ func openBodyWindow(st *store.Store, project models.Project, payload *models.Pro
 // migrateLegacyPagedBody rewrites a paged book whose pages still use blank-line
 // paragraphs, so the tail window, prefix pages and stored offsets all describe
 // the same text before the editor opens.
-func migrateLegacyPagedBody(st *store.Store, projectID string, payload *models.ProjectPayload, meta *store.BodyMeta) (*store.BodyMeta, string) {
-	full, exists, err := st.LoadBody(projectID)
+func migrateLegacyPagedBody(ws *workspace.Service, projectID string, payload *models.ProjectPayload, meta *workspace.BodyMeta) (*workspace.BodyMeta, string) {
+	full, exists, err := ws.LoadBody(projectID)
 	if err != nil {
 		return nil, "正文分页读取失败：" + err.Error()
 	}
@@ -207,7 +207,7 @@ func migrateLegacyPagedBody(st *store.Store, projectID string, payload *models.P
 	if len(chapters) == 0 {
 		chapters = models.ScanChapters(payload.Manuscript)
 	}
-	updated, err := st.SaveBodyWindow(projectID, payload.Manuscript, 0, 0, 0, chapters)
+	updated, err := ws.SaveBodyWindow(projectID, payload.Manuscript, 0, 0, 0, chapters)
 	if err != nil {
 		return nil, "正文分页规范化失败：" + err.Error()
 	}
@@ -217,8 +217,8 @@ func migrateLegacyPagedBody(st *store.Store, projectID string, payload *models.P
 }
 
 // loadTailWindow reads and validates the last two pages a paged book opens on.
-func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMeta) (*BodyWindow, string, string) {
-	if store.BodyInline(meta.PageCount) {
+func loadTailWindow(ws *workspace.Service, project models.Project, meta *workspace.BodyMeta) (*BodyWindow, string, string) {
+	if workspace.BodyInline(meta.PageCount) {
 		return nil, "", ""
 	}
 	startPage := meta.PageCount - 2
@@ -226,7 +226,7 @@ func loadTailWindow(st *store.Store, project models.Project, meta *store.BodyMet
 	if startPage < len(meta.PageStarts) {
 		start = meta.PageStarts[startPage]
 	}
-	tail, err := st.LoadBodyRange(project.ID, startPage, meta.PageCount)
+	tail, err := ws.LoadBodyRange(project.ID, startPage, meta.PageCount)
 	switch {
 	case err != nil:
 		return nil, "", "正文尾页读取失败：" + err.Error()
@@ -279,14 +279,14 @@ func (a *App) loadProject(project models.Project) {
 	a.resetProjectTransient(project)
 	run := a.openRun
 	a.openingProjectID = project.ID
-	st := a.store
+	ws := a.ws
 	if a.window == nil {
-		a.applyProjectSnapshot(readProjectSnapshot(st, project))
+		a.applyProjectSnapshot(readProjectSnapshot(ws, project))
 		return
 	}
 	a.Toast("正在打开「" + project.Title + "」…")
 	go func() {
-		snapshot := readProjectSnapshot(st, project)
+		snapshot := readProjectSnapshot(ws, project)
 		a.runOnUI(func() {
 			if a.openRun != run {
 				return
@@ -370,25 +370,25 @@ type projectSnapshot struct {
 // readProjectSnapshot is the blocking half of an open: store reads and the
 // one-time legacy paged-body rewrite, with no App state, so it is safe to run on
 // a goroutine.
-func readProjectSnapshot(st *store.Store, project models.Project) projectSnapshot {
+func readProjectSnapshot(ws *workspace.Service, project models.Project) projectSnapshot {
 	snapshot := projectSnapshot{project: project}
 	// A project is created together with its payload, so a missing file means the
 	// directory lost it. Opening it as an empty book would let the next save
 	// overwrite what is left, so the open stops here and reports that payload.json
 	// is missing.
-	if err := checkPayloadPresent(st, project); err != nil {
+	if err := checkPayloadPresent(ws, project); err != nil {
 		snapshot.failed = err
 		return snapshot
 	}
-	payload, err := st.LoadPayload(project.ID)
+	payload, err := ws.LoadPayload(project.ID)
 	if err != nil {
 		snapshot.failed = fmt.Errorf("打开书项目失败：%w", err)
 		return snapshot
 	}
 	trimRequestSnapshots(&payload)
 	snapshot.payload = payload
-	snapshot.window, snapshot.bodyError = openBodyWindow(st, project, &snapshot.payload)
-	if journal, jErr := st.LoadDraftJournal(project.ID); jErr == nil &&
+	snapshot.window, snapshot.bodyError = openBodyWindow(ws, project, &snapshot.payload)
+	if journal, jErr := ws.LoadDraftJournal(project.ID); jErr == nil &&
 		len(journal.Deltas) > 0 && journal.BaseVersion == project.Revision {
 		last := journal.Deltas[len(journal.Deltas)-1]
 		switch {
@@ -408,8 +408,8 @@ func readProjectSnapshot(st *store.Store, project models.Project) projectSnapsho
 			snapshot.draftSkipped = true
 		}
 	}
-	snapshot.source, snapshot.sourceErr = st.LoadSource(project.ID)
-	snapshot.translations, snapshot.translationErr = st.LoadTranslations(project.ID)
+	snapshot.source, snapshot.sourceErr = ws.LoadSource(project.ID)
+	snapshot.translations, snapshot.translationErr = ws.LoadTranslations(project.ID)
 	if snapshot.bodyError == "" {
 		normalizeLoadedProjectBody(&snapshot.payload, snapshot.window)
 	}
@@ -460,7 +460,7 @@ func (a *App) applyProjectSnapshot(snapshot projectSnapshot) {
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
 	a.setOpenProjectID(snapshot.project.ID)
-	a.session.reader.readerStore = a.store
+	a.session.reader.readerWS = a.ws
 	a.pcCoreCtrl.refreshRuntime()
 	a.updateWindowTitle()
 	a.session.BodyError = snapshot.bodyError

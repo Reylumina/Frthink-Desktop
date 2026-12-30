@@ -15,7 +15,7 @@ import (
 // waitFor tries again instead of failing on the lock.
 func settingsFile(t *testing.T, a *App) string {
 	t.Helper()
-	settings, err := a.store.LoadSettings()
+	settings, err := a.ws.Store().LoadSettings()
 	if err != nil {
 		return ""
 	}

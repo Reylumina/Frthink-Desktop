@@ -73,7 +73,7 @@ func TestTranslationBatch(t *testing.T) {
 	if len(a.session.translator.Translations) != 1 || a.session.translator.Translations[0].Payload != "译文" {
 		t.Fatalf("translations = %+v", a.session.translator.Translations)
 	}
-	stored, err := a.store.LoadTranslations(a.session.Project.ID)
+	stored, err := a.ws.Store().LoadTranslations(a.session.Project.ID)
 	if err != nil || len(stored) != 1 || stored[0].Payload != "译文" {
 		t.Fatalf("stored = %+v, err = %v", stored, err)
 	}
@@ -338,11 +338,11 @@ func TestWorldPage(t *testing.T) {
 
 func TestArchiveImport(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("原书")
+	project, err := a.ws.Store().CreateProject("原书")
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := a.store.LoadPayload(project.ID)
+	payload, err := a.ws.Store().LoadPayload(project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestArchiveImport(t *testing.T) {
 	if imported != 1 {
 		t.Fatalf("imported = %d", imported)
 	}
-	projects, err := a.store.LoadProjects()
+	projects, err := a.ws.Store().LoadProjects()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,26 +383,26 @@ func TestArchiveImport(t *testing.T) {
 	if importedID == "" {
 		t.Fatalf("imported book not found: %+v", projects)
 	}
-	loaded, err := a.store.LoadPayload(importedID)
+	loaded, err := a.ws.Store().LoadPayload(importedID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if loaded.Manuscript != "导入正文" {
 		t.Fatalf("manuscript = %q", loaded.Manuscript)
 	}
-	source, err := a.store.LoadSource(importedID)
+	source, err := a.ws.Store().LoadSource(importedID)
 	if err != nil || source != "Source." {
 		t.Fatalf("source = %q, err = %v", source, err)
 	}
-	translations, err := a.store.LoadTranslations(importedID)
+	translations, err := a.ws.Store().LoadTranslations(importedID)
 	if err != nil || len(translations) != 1 || translations[0].Project != importedID || translations[0].Owner != a.settings.OwnerID {
 		t.Fatalf("translations = %+v, err = %v", translations, err)
 	}
-	narrativeData, err := a.store.LoadNarrative(importedID)
+	narrativeData, err := a.ws.Store().LoadNarrative(importedID)
 	if err != nil || !strings.Contains(string(narrativeData), `"atNodeID": "n1"`) {
 		t.Fatalf("narrative = %s, err = %v", narrativeData, err)
 	}
-	graphData, err := a.store.LoadStoryGraph(importedID)
+	graphData, err := a.ws.Store().LoadStoryGraph(importedID)
 	if err != nil || !strings.Contains(string(graphData), `"rootNodeID": "root"`) {
 		t.Fatalf("story graph = %s, err = %v", graphData, err)
 	}

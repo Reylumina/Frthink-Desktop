@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,8 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/pccore"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/version"
 )
 
@@ -41,7 +40,7 @@ type coreRuntimeState struct {
 // address discovery cache, diagnostics export, and heavy distillation flow.
 type pcCoreController struct {
 	app            *App
-	pcCore         *pccore.Server
+	pcCore         *runtime.PCCoreHost
 	coreState      atomic.Pointer[coreRuntimeState]
 	pcSyncMu       sync.Mutex
 	pcSyncSeq      atomic.Uint64
@@ -64,7 +63,7 @@ func (c *pcCoreController) bumpRev() {
 
 func (c *pcCoreController) initServer() {
 	c.corePortDraft = strconv.Itoa(c.app.settings.CoreServerPort)
-	c.pcCore = pccore.NewServer(c.app.store, c.app.diagnostics, version.Version, c.coreDistillFunc())
+	c.pcCore = runtime.NewPCCoreHost(c.app.ws, c.app.diagnostics, version.Version, c.loadCoreDistillConfig)
 	c.pcCore.SetProjectOpenCheck(func(projectID string) bool {
 		state := c.coreState.Load()
 		return state != nil && state.openProjectID == projectID
@@ -153,7 +152,7 @@ func (c *pcCoreController) syncServer() {
 	go c.applySync(core, req)
 }
 
-func (c *pcCoreController) applySync(core *pccore.Server, req coreSyncRequest) {
+func (c *pcCoreController) applySync(core *runtime.PCCoreHost, req coreSyncRequest) {
 	c.pcSyncMu.Lock()
 	defer c.pcSyncMu.Unlock()
 	if core == nil || c.coreClosing.Load() || req.seq != c.pcSyncSeq.Load() {
@@ -213,7 +212,7 @@ func (c *pcCoreController) localInterfaceIPs() (lanIPs, tailscaleIPs []string) {
 	if !c.interfaceIPsAt.IsZero() && time.Since(c.interfaceIPsAt) < interfaceIPCacheTTL {
 		return c.lanIPs, c.tailscaleIPs
 	}
-	c.lanIPs, c.tailscaleIPs = pccore.LocalInterfaceIPs()
+	c.lanIPs, c.tailscaleIPs = runtime.LocalInterfaceIPs()
 	c.interfaceIPsAt = time.Now()
 	return c.lanIPs, c.tailscaleIPs
 }
@@ -221,12 +220,6 @@ func (c *pcCoreController) localInterfaceIPs() (lanIPs, tailscaleIPs []string) {
 func (a *App) recordDiagnostic(ev models.DiagnosticEvent) {
 	if a.diagnostics != nil {
 		a.diagnostics.Record(ev)
-	}
-}
-
-func (c *pcCoreController) recordDiagnostic(ev models.DiagnosticEvent) {
-	if diag := c.app.diagnostics; diag != nil {
-		diag.Record(ev)
 	}
 }
 
@@ -253,7 +246,7 @@ func (c *pcCoreController) confirmBodyConflict(projectID string, recovery models
 			c.app.Toast("已合入远端冲突内容")
 			return
 		}
-		if c.app.store == nil {
+		if c.app.ws == nil {
 			return
 		}
 		if err := c.mergeStoredBodyConflict(projectID, remote.Text, remote.Version); err != nil {
@@ -264,23 +257,9 @@ func (c *pcCoreController) confirmBodyConflict(projectID string, recovery models
 	})
 }
 
-// appendBodyConflict puts a normalized remote fragment at the end of a
-// canonical body with one paragraph break in front of the marker.
-func appendBodyConflict(current, remoteText string, version int) string {
-	remoteText = models.NormalizeBody(remoteText).Text
-	if strings.TrimSpace(current) == "" {
-		return remoteText
-	}
-	separator := "\n"
-	if strings.HasSuffix(current, "\n") {
-		separator = ""
-	}
-	return fmt.Sprintf("%s%s--- 远端同步冲突片段 (v%d) ---\n%s", current, separator, version, remoteText)
-}
-
 func mergeSessionBodyConflict(s *Session, remoteText string, version int) {
 	body := s.Body.String()
-	merged := appendBodyConflict(body, remoteText, version)
+	merged := workspace.AppendBodyConflict(body, remoteText, version)
 	if strings.TrimSpace(body) == "" && s.BodyWindow == nil {
 		s.Body.ReplaceRange("合并远端冲突", 0, s.Body.Len(), merged, true)
 	} else {
@@ -293,39 +272,13 @@ func mergeSessionBodyConflict(s *Session, remoteText string, version int) {
 }
 
 func (c *pcCoreController) mergeStoredBodyConflict(projectID, remoteText string, version int) error {
-	st := c.app.store
-	payload, err := st.LoadPayload(projectID)
-	if err != nil {
-		return err
-	}
-	paged := st.HasBodyPages(projectID)
-	current := payload.Manuscript
-	if paged {
-		body, exists, err := st.LoadBody(projectID)
-		if err != nil {
-			return err
-		}
-		if exists {
-			current = body
-		}
-	}
-	merged := models.NormalizeBody(appendBodyConflict(current, remoteText, version)).Text
-	chapters := models.ScanChapters(merged)
-	if err := st.SaveBody(projectID, merged, chapters); err != nil {
-		return err
-	}
-	payload.Manuscript = ""
-	if !paged {
-		payload.Manuscript = merged
-	}
-	payload.Chapters = chapters
-	if err := st.SavePayload(projectID, payload); err != nil {
+	if err := c.app.ws.MergeStoredBodyConflict(projectID, remoteText, version); err != nil {
 		return err
 	}
 	if i := slices.IndexFunc(c.app.projects, func(project models.Project) bool {
 		return project.ID == projectID
 	}); i >= 0 {
-		if updated, err := st.TouchProject(c.app.projects[i]); err == nil {
+		if updated, err := c.app.ws.TouchProject(c.app.projects[i]); err == nil {
 			c.app.projects[i] = updated
 			c.app.bumpProjectsRev()
 		}
@@ -345,10 +298,7 @@ func (c *pcCoreController) exportDiagnosticsReport() {
 		return
 	}
 	c.app.fileDialog.openFileSaveDialog("导出任务诊断报告", exportName("Diagnostics", exportStamp(), "json"), func(path string) {
-		if err := store.WriteFileAtomic(path, func(w io.Writer) error {
-			_, err := w.Write(raw)
-			return err
-		}); err != nil {
+		if err := c.app.ws.WriteBytesAtomic(path, raw); err != nil {
 			c.app.Toast("诊断报告导出失败，请检查保存位置")
 			return
 		}
@@ -493,7 +443,7 @@ func (c *pcCoreController) tokenSection() {
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			secondaryButton("生成新令牌").OnClick(func() {
-				tok, err := pccore.GenerateDeviceToken()
+				tok, err := runtime.GenerateDeviceToken()
 				if err != nil {
 					return
 				}
@@ -511,8 +461,8 @@ func (c *pcCoreController) tokenSection() {
 				c.app.scheduleSettingsSave()
 			})
 		})
-		if settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < pccore.MinDeviceTokenLen {
-			ui.Textf("非本机回环监听需要至少 %d 位设备令牌。", pccore.MinDeviceTokenLen).Style(
+		if settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < runtime.MinDeviceTokenLen() {
+			ui.Textf("非本机回环监听需要至少 %d 位设备令牌。", runtime.MinDeviceTokenLen()).Style(
 				style.FontSize(TypeCaptionSize),
 				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Danger })),
 			)

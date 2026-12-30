@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 )
 
 // streamBatchWindow coalesces provider chunks into one UI update per display
@@ -159,15 +159,15 @@ func (s *Session) Regenerate(a *App, messageID string) {
 	s.startGeneration(a, messageID, s.Payload.Messages[:index], provider, budget)
 }
 
-func (s *Session) generationPreflight(a *App) (*models.ProviderSetting, llm.Budget, bool) {
+func (s *Session) generationPreflight(a *App) (*models.ProviderSetting, runtime.Budget, bool) {
 	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
 	if !ok {
-		return nil, llm.Budget{}, false
+		return nil, runtime.Budget{}, false
 	}
-	budget, err := llm.MakeBudget(a.settings, provider.ResolvedModel(), a.settings.ContextWindowTokens)
+	budget, err := runtime.MakeBudget(a.settings, provider.ResolvedModel(), a.settings.ContextWindowTokens)
 	if err != nil {
 		a.Toast(err.Error())
-		return nil, llm.Budget{}, false
+		return nil, runtime.Budget{}, false
 	}
 	return provider, budget, true
 }
@@ -177,7 +177,7 @@ func (s *Session) startGeneration(
 	assistantID string,
 	history []models.ChatMessage,
 	provider *models.ProviderSetting,
-	budget llm.Budget,
+	budget runtime.Budget,
 ) {
 	s.StreamError = ""
 	s.StreamStopped = false
@@ -194,7 +194,7 @@ func (s *Session) startGeneration(
 	if a.agentMode {
 		if override := strings.TrimSpace(a.activeAgentProfile().ModelOverride); override != "" && override != model {
 			model = override
-			if overrideBudget, err := llm.MakeBudget(a.settings, model, a.settings.ContextWindowTokens); err == nil {
+			if overrideBudget, err := runtime.MakeBudget(a.settings, model, a.settings.ContextWindowTokens); err == nil {
 				budget = overrideBudget
 			}
 		}
@@ -242,7 +242,7 @@ type generationLaunch struct {
 	provider        models.ProviderSetting
 	apiKey          string
 	streamByDefault bool
-	budget          llm.Budget
+	budget          runtime.Budget
 	run             int
 	assembled       promptAssembly
 }
@@ -266,22 +266,26 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 		OmittedHistoryMessages:   assembled.omittedHistory,
 		InputBudgetTokens:        launch.budget.InputBudget,
 		ModelContextWindowTokens: launch.budget.ContextWindow,
-		OutputReserveTokens:      launch.budget.OutputBudget,
+		OutputReserveTokens:      launch.budget.ReservedOutput,
 	}
 	s.Payload.RequestSnapshots = append(s.Payload.RequestSnapshots, snapshot)
 	trimRequestSnapshots(&s.Payload)
 	s.scheduleSave(a)
 
-	request := llm.NewRequest(launch.model, assembled.messages)
-	request.Stream = launch.provider.Stream && launch.streamByDefault
-	request.Temperature = launch.provider.Temperature
-	request.MaxTokens = launch.provider.MaxTokens
-	if request.MaxTokens <= 0 {
-		request.MaxTokens = 4096
+	maxTokens := launch.provider.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = 4096
 	}
-	request.SendStreamOptions = true
-
-	client := a.newProviderClient(&launch.provider, launch.apiKey)
+	params := runtime.ChatParams{
+		Provider:          launch.provider,
+		APIKey:            launch.apiKey,
+		Model:             launch.model,
+		Messages:          assembled.messages,
+		Stream:            launch.provider.Stream && launch.streamByDefault,
+		Temperature:       launch.provider.Temperature,
+		MaxTokens:         maxTokens,
+		SendStreamOptions: true,
+	}
 
 	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	s.StreamCancel = cancel
@@ -299,10 +303,10 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 		s.recordAgentTaskEvent("running", "准备上下文")
 	}
 
-	if !request.Stream {
+	if !params.Stream {
 		go func() {
 			defer cancel()
-			text, err := client.Complete(ctx, request)
+			text, err := a.ai.CompleteChat(ctx, params)
 			a.Update(func() {
 				if s.streamRun != launch.run {
 					return
@@ -321,7 +325,7 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 
 	go func() {
 		defer cancel()
-		events := client.Stream(ctx, request)
+		events := a.ai.StreamChat(ctx, params)
 		s.consumeGenerationStream(generationStream{
 			app:         a,
 			assistantID: launch.assistantID,
@@ -338,7 +342,7 @@ type generationStream struct {
 	assistantID string
 	model       string
 	run         int
-	events      <-chan llm.Event
+	events      <-chan runtime.ChatEvent
 	batchMode   bool
 }
 
@@ -385,18 +389,18 @@ func (s *Session) consumeGenerationStream(gen generationStream) {
 				})
 				return
 			}
-			switch event.Type {
-			case llm.EventDelta:
+			switch event.Kind {
+			case runtime.ChatEventDelta:
 				batch.add(streamDeltaContent, event.Text)
 				if !batchMode {
 					flush(nil)
 				}
-			case llm.EventReasoning:
+			case runtime.ChatEventReasoning:
 				batch.add(streamDeltaReasoning, event.Text)
 				if !batchMode {
 					flush(nil)
 				}
-			case llm.EventFinished:
+			case runtime.ChatEventFinished:
 				detail, reason := event.Detail, event.Reason
 				flush(func() {
 					s.finishGenerationStats(detail)
@@ -407,7 +411,7 @@ func (s *Session) consumeGenerationStream(gen generationStream) {
 					bumpRevSignal(a, &a.writerChatRev)
 				})
 				return
-			case llm.EventError:
+			case runtime.ChatEventError:
 				streamErr := event.Err
 				flush(func() {
 					s.failStream(a, assistantID, streamErr)

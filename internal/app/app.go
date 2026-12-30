@@ -16,8 +16,9 @@ import (
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
-	"frthink/internal/core/store"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/kit"
 	"frthink/internal/version"
 )
@@ -42,7 +43,7 @@ type App struct {
 	*settingsService
 	saver *settingsSaver
 
-	store  *store.Store
+	ws     *workspace.Service
 	window *mygo.Window
 	uiCtx  *ui.Context
 	router *ui.Router
@@ -86,6 +87,7 @@ type App struct {
 	railHidden      *ui.Signal[bool]
 
 	diagnostics   *diagnostics.Recorder
+	ai            *runtime.ProviderRuntime
 	tasks         *taskrun.Registry
 	world         *worldController
 	pcCoreCtrl    *pcCoreController
@@ -110,14 +112,14 @@ type App struct {
 
 // New loads settings and the shelf. The window is attached later, once
 // MyGo has one.
-func New(st *store.Store) *App {
+func New(ws *workspace.Service) *App {
 	router := ui.NewRouter("/library")
 	// The router swaps entries at once; routedPage applies the push and pop
 	// motion to only the arriving page, so two layouts never cross-fade.
 	router.Transition = ui.PageNone
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	a := &App{
-		store:               st,
+		ws:                  ws,
 		router:              router,
 		rev:                 ui.NewSignal[uint64](0),
 		providerRev:         ui.NewSignal[uint64](0),
@@ -159,13 +161,19 @@ func New(st *store.Store) *App {
 		}
 		return true
 	}
-	settings, err := st.LoadSettings()
+	settings, err := ws.LoadSettings()
 	if err != nil {
 		a.lastError = err.Error()
 		settings = models.NewSettings()
 	}
 	a.settingsService = newSettings(settings)
-	a.saver = newSaver(st, a.Update, a.reportSaveError)
+	a.ai = runtime.NewProviderRuntime(func(tokens int) {
+		a.Update(func() {
+			a.settings.TokenUsageTotal += tokens
+			writeSignal(a, &a.usageRev, a.usageRev.Peek()+1)
+		})
+	})
+	a.saver = newSaver(ws, a.Update, a.reportSaveError)
 	a.appearance = newAppearanceController(a)
 	a.applyDefaultTheme()
 	a.syncThemeSignals()
@@ -173,7 +181,7 @@ func New(st *store.Store) *App {
 	if len(a.settings.Skills) == 0 {
 		a.settings.Skills = DefaultSkills()
 	}
-	projects, err := st.LoadProjects()
+	projects, err := ws.LoadProjects()
 	if err != nil {
 		a.lastError = err.Error()
 	}

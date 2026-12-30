@@ -9,6 +9,7 @@ import (
 	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 func TestFullBackupStreamsToFileAndImports(t *testing.T) {
@@ -32,7 +33,7 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "full.json")
-	count, err := backup.WriteFile(path, source.store, snapshot)
+	count, err := backup.WriteFile(path, source.ws.Store(), snapshot)
 	if err != nil || count != 2 {
 		t.Fatalf("writeFullBackupFile count=%d err=%v", count, err)
 	}
@@ -52,7 +53,7 @@ func TestFullBackupStreamsToFileAndImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := New(st)
+	target := New(workspace.New(st))
 	target.archive.importFullBackupFile(path)
 	if target.lastError != "" {
 		t.Fatalf("import reported %q", target.lastError)
@@ -98,7 +99,7 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "full.json")
-	if _, err := backup.WriteFile(path, source.store, snapshot); err != nil {
+	if _, err := backup.WriteFile(path, source.ws.Store(), snapshot); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,7 +107,7 @@ func TestStreamingFullBackupRollsBackWhenLaterWriteFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := New(st)
+	target := New(workspace.New(st))
 	target.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "shared-local", Name: "本地", Content: "本地内容", ImportedAt: 1,
 	}}
@@ -142,7 +143,7 @@ func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := New(st)
+	target := New(workspace.New(st))
 	old := models.NewProject("旧书")
 	if err := st.SaveProject(old); err != nil {
 		t.Fatal(err)
@@ -154,7 +155,7 @@ func TestStreamingFullBackupDeletesTombstonedLocalBook(t *testing.T) {
 	now := models.Now().UnixMilli() + 1000
 	snapshot.Tombstones = []models.ProjectDeletionTombstone{{ProjectID: old.ID, MarkedAt: now}}
 	path := filepath.Join(t.TempDir(), "full.json")
-	if _, err := backup.WriteFile(path, source.store, snapshot); err != nil {
+	if _, err := backup.WriteFile(path, source.ws.Store(), snapshot); err != nil {
 		t.Fatal(err)
 	}
 	target.archive.importFullBackupFile(path)

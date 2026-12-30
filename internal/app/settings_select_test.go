@@ -39,7 +39,7 @@ func TestPCCoreBackendSelectUpdatesSetting(t *testing.T) {
 	}
 	waitFor(t, "the backend choice to persist", func() bool {
 		tt.Frame()
-		settings, err := a.store.LoadSettings()
+		settings, err := a.ws.Store().LoadSettings()
 		return err == nil && settings.HeavyDistillationBackend == "pc_core"
 	})
 
@@ -98,7 +98,7 @@ func TestTrashRetentionSelectUpdatesSetting(t *testing.T) {
 	}
 	waitFor(t, "the retention window to persist", func() bool {
 		tt.Frame()
-		settings, err := a.store.LoadSettings()
+		settings, err := a.ws.Store().LoadSettings()
 		return err == nil && settings.TrashRetentionDays == 7
 	})
 }

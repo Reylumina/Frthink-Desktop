@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/textutil"
 )
 
@@ -30,10 +30,10 @@ func (c cachedMessageTokens) matchesMessage(variant, contentLen, reasoningLen in
 }
 
 func estimateMessageTokens(variant int, content, reasoning string) cachedMessageTokens {
-	body := llm.Estimate(content)
+	body := runtime.EstimateText(content)
 	reasoningTokens := 0
 	if reasoning != "" {
-		reasoningTokens = llm.Estimate(reasoning)
+		reasoningTokens = runtime.EstimateText(reasoning)
 	}
 	return cachedMessageTokens{
 		variant:         variant,

@@ -18,7 +18,7 @@ func TestOpeningAnotherBookStopsThePreviousRun(t *testing.T) {
 	first.translator.TranslationRunning = true
 	first.translator.translationRun = 7
 
-	second, err := a.store.CreateProject("乙")
+	second, err := a.ws.Store().CreateProject("乙")
 	if err != nil {
 		t.Fatal(err)
 	}

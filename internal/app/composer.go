@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -117,10 +116,6 @@ func (a *App) ensureChatModels() {
 }
 
 // reasoningLister is the client method that reads per-model reasoning metadata.
-type reasoningLister interface {
-	ModelReasoning(context.Context) (map[string]models.ReasoningCapability, error)
-}
-
 // ensureReasoningCaps asks an OpenRouter provider once for the reasoning
 // metadata of every model it serves, so the thinking slider offers exactly the
 // efforts the selected model accepts.
@@ -137,18 +132,16 @@ func (a *App) ensureReasoningCaps(provider *models.ProviderSetting) {
 	if _, ok := a.reasoningCaps[provider.ID]; ok || a.reasoningBusy[provider.ID] {
 		return
 	}
-	lister, ok := a.newProviderClient(provider, a.providerAPIKey(provider)).(reasoningLister)
-	if !ok {
-		return
-	}
+	snapshot := *provider
+	apiKey := a.providerAPIKey(provider)
 	a.reasoningBusy[provider.ID] = true
 	go func(id string) {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
-		caps, err := lister.ModelReasoning(ctx)
+		caps, supported, err := a.ai.ProbeReasoning(ctx, snapshot, apiKey)
 		a.Update(func() {
 			a.reasoningBusy[id] = false
-			if err == nil && len(caps) > 0 {
+			if supported && err == nil && len(caps) > 0 {
 				a.reasoningCaps[id] = caps
 			}
 			bumpRevSignal(a, &a.writerControlsRev)

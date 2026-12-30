@@ -328,7 +328,7 @@ func TestArchiveProjectRowDisambiguatesDuplicateTitles(t *testing.T) {
 		} else {
 			projects[i].UpdatedAt = models.Date{Time: time.Now().Add(-time.Hour)}
 		}
-		if err := a.store.SaveProject(projects[i]); err != nil {
+		if err := a.ws.Store().SaveProject(projects[i]); err != nil {
 			t.Fatalf("SaveProject %q: %v", projects[i].ID, err)
 		}
 	}

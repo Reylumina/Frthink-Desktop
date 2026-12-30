@@ -64,7 +64,7 @@ func (a *App) CreateBranch(project models.Project) {
 	if a.session != nil && a.session.Project.ID == project.ID {
 		a.session.SaveNow(a)
 	}
-	payload, err := a.store.LoadPayload(project.ID)
+	payload, err := a.ws.LoadPayload(project.ID)
 	if err != nil {
 		a.Error("创建分支失败：" + err.Error())
 		return
@@ -95,7 +95,7 @@ func (a *App) CreateBranch(project models.Project) {
 	if project.CoverImagePayload != nil {
 		branch.CoverImagePayload = project.CoverImagePayload
 	} else if project.CoverImageExternal {
-		if cover, coverErr := a.store.LoadProjectCover(project.ID); coverErr == nil && cover != "" {
+		if cover, coverErr := a.ws.LoadCover(project.ID); coverErr == nil && cover != "" {
 			branch.CoverImagePayload = &cover
 		}
 	}
@@ -118,17 +118,17 @@ func (a *App) CreateBranch(project models.Project) {
 	payload.InterruptedMessageIDs = nil
 	payload.Normalize()
 
-	if err := a.store.SaveProject(branch); err != nil {
+	if err := a.ws.SaveProject(branch); err != nil {
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
-	if err := a.store.SavePayload(branch.ID, payload); err != nil {
-		_ = a.store.DeleteProject(branch.ID)
+	if err := a.ws.SavePayload(branch.ID, payload); err != nil {
+		_ = a.ws.DeleteProject(branch.ID)
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
 	if err := a.copyBranchTranslation(branch.ID, source, translations); err != nil {
-		_ = a.store.DeleteProject(branch.ID)
+		_ = a.ws.DeleteProject(branch.ID)
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
@@ -142,7 +142,7 @@ func (a *App) branchSourceText(project models.Project) (string, error) {
 	if a.session != nil && a.session.Project.ID == project.ID {
 		return a.session.translator.Source.String(), nil
 	}
-	source, err := a.store.LoadSource(project.ID)
+	source, err := a.ws.LoadSource(project.ID)
 	if err != nil {
 		return "", fmt.Errorf("读取翻译原文失败：%w", err)
 	}
@@ -160,7 +160,7 @@ func (a *App) branchTranslations(project models.Project) ([]models.TranslationSe
 		}
 		return segments, nil
 	}
-	translations, err := a.store.LoadTranslations(project.ID)
+	translations, err := a.ws.LoadTranslations(project.ID)
 	if err != nil {
 		return nil, fmt.Errorf("读取译文失败：%w", err)
 	}
@@ -170,7 +170,7 @@ func (a *App) branchTranslations(project models.Project) ([]models.TranslationSe
 // copyBranchTranslation writes the inherited translation work onto the branch.
 func (a *App) copyBranchTranslation(branchID, source string, translations []models.TranslationSegment) error {
 	if source != "" {
-		if err := a.store.SaveSource(branchID, source); err != nil {
+		if err := a.ws.SaveSource(branchID, source); err != nil {
 			return fmt.Errorf("写入翻译原文失败：%w", err)
 		}
 	}
@@ -182,7 +182,7 @@ func (a *App) copyBranchTranslation(branchID, source string, translations []mode
 		segment.Project = branchID
 		copySegments = append(copySegments, segment)
 	}
-	if err := a.store.SaveTranslations(branchID, copySegments); err != nil {
+	if err := a.ws.SaveTranslations(branchID, copySegments); err != nil {
 		return fmt.Errorf("写入译文失败：%w", err)
 	}
 	return nil
@@ -200,10 +200,10 @@ func (a *App) purgeExpiredTrash() {
 	kept := make([]models.Project, 0, len(a.projects))
 	for _, project := range a.projects {
 		if project.TrashedAt != nil && !project.TrashedAt.IsZero() && project.TrashedAt.Before(cutoff) {
-			if err := a.store.DeleteProject(project.ID); err != nil {
+			if err := a.ws.DeleteProject(project.ID); err != nil {
 				kept = append(kept, project)
 			} else {
-				_ = a.store.RecordDeletionTombstone(project.ID)
+				_ = a.ws.RecordDeletionTombstone(project.ID)
 			}
 			continue
 		}
@@ -220,7 +220,7 @@ func (a *App) TrashProject(project models.Project) {
 	}
 	now := models.Now()
 	project.TrashedAt = &now
-	if err := a.store.SaveProject(project); err != nil {
+	if err := a.ws.SaveProject(project); err != nil {
 		a.Error("移入回收站失败：" + err.Error())
 		return
 	}
@@ -231,7 +231,7 @@ func (a *App) TrashProject(project models.Project) {
 // RestoreProject returns a book to the active shelf.
 func (a *App) RestoreProject(project models.Project) {
 	project.TrashedAt = nil
-	if err := a.store.SaveProject(project); err != nil {
+	if err := a.ws.SaveProject(project); err != nil {
 		a.Error("恢复失败：" + err.Error())
 		return
 	}
@@ -245,11 +245,11 @@ func (a *App) DeleteProjectForever(project models.Project) {
 	if a.session != nil && a.session.Project.ID == project.ID {
 		a.CloseProject()
 	}
-	if err := a.store.DeleteProject(project.ID); err != nil {
+	if err := a.ws.DeleteProject(project.ID); err != nil {
 		a.Error("彻底删除失败：" + err.Error())
 		return
 	}
-	_ = a.store.RecordDeletionTombstone(project.ID)
+	_ = a.ws.RecordDeletionTombstone(project.ID)
 	a.RefreshProjects()
 	a.Toast("已彻底删除")
 }

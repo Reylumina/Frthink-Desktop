@@ -64,7 +64,7 @@ func runStreamingImportForTest(
 	if before != nil {
 		before(plan)
 	}
-	existing, err := a.store.LoadDeletionTombstones()
+	existing, err := a.ws.Store().LoadDeletionTombstones()
 	if err != nil {
 		return 0, err
 	}
@@ -85,7 +85,7 @@ func breakAppStoreWrites(t *testing.T, a *App) {
 	if err := os.WriteFile(blocked, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a.store.Root = blocked
+	a.ws.Store().Root = blocked
 }
 
 func TestReplaceSettingsRollsBackWhenSaveFails(t *testing.T) {
@@ -168,7 +168,7 @@ func TestApplyFullArchiveRollsBackSharedSourcesWhenSaveFails(t *testing.T) {
 	a.sharedSources.docs = []models.LocalSourceDocument{{
 		ID: "s1", Name: "本地", Content: "本地内容", ImportedAt: 1,
 	}}
-	if err := os.MkdirAll(filepath.Join(a.store.Root, "shared-sources.json"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(a.ws.Store().Root, "shared-sources.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	full := frarchive.FullBackup{
@@ -202,8 +202,8 @@ func TestApplyFullArchiveRestoresProjectDirsWhenImportFails(t *testing.T) {
 		if len(ids) != 2 {
 			t.Fatalf("plan project ids = %v", ids)
 		}
-		firstDir = filepath.Join(a.store.Root, "projects", ids[0])
-		payloadDir = filepath.Join(a.store.Root, "projects", ids[1], "payload.json")
+		firstDir = filepath.Join(a.ws.Store().Root, "projects", ids[0])
+		payloadDir = filepath.Join(a.ws.Store().Root, "projects", ids[1], "payload.json")
 		marker = filepath.Join(firstDir, "sentinel.txt")
 		if err := os.MkdirAll(firstDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -254,10 +254,10 @@ func TestApplyFullBackupStopsConfigMergeWhenArchiveRejected(t *testing.T) {
 func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing.T) {
 	a := newTestApp(t)
 	old := models.NewProject("本地旧书")
-	if err := a.store.SaveProject(old); err != nil {
+	if err := a.ws.Store().SaveProject(old); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.store.SavePayload(old.ID, models.NewProjectPayload()); err != nil {
+	if err := a.ws.Store().SavePayload(old.ID, models.NewProjectPayload()); err != nil {
 		t.Fatal(err)
 	}
 	a.RefreshProjects()
@@ -281,7 +281,7 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 	if a.lastError != "" {
 		t.Fatalf("import reported %q", a.lastError)
 	}
-	if _, err := os.Stat(filepath.Join(a.store.Root, "projects", old.ID)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(a.ws.Store().Root, "projects", old.ID)); !os.IsNotExist(err) {
 		t.Fatalf("tombstoned project still exists: %v", err)
 	}
 	if len(a.projects) != 1 || a.projects[0].Title != fresh.Title {
@@ -290,11 +290,11 @@ func TestApplyFullArchiveImportsBooksAndDeletesTombstonedLocalProject(t *testing
 	if len(a.sharedSources.docs) != 1 || a.sharedSources.docs[0].ID != "s1" {
 		t.Fatalf("shared sources after import = %+v", a.sharedSources.docs)
 	}
-	content, err := a.store.LoadSharedSourceContent("s1")
+	content, err := a.ws.Store().LoadSharedSourceContent("s1")
 	if err != nil || content != "海雾。" {
 		t.Fatalf("shared source content = %q err=%v", content, err)
 	}
-	if leftovers, _ := filepath.Glob(filepath.Join(a.store.Root, ".full-import-rollback-*")); len(leftovers) != 0 {
+	if leftovers, _ := filepath.Glob(filepath.Join(a.ws.Store().Root, ".full-import-rollback-*")); len(leftovers) != 0 {
 		t.Fatalf("rollback temp directories leaked: %v", leftovers)
 	}
 }

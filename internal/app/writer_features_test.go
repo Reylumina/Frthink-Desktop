@@ -6,9 +6,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 )
 
 func TestComposerShortcutStripInsertsDraft(t *testing.T) {
@@ -16,7 +17,7 @@ func TestComposerShortcutStripInsertsDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	app.chatShortcuts.Set([]models.ChatShortcut{
 		{ID: "s1", Name: "润色", Text: "请润色以下内容", Enabled: true},
 		{ID: "s2", Name: "停用项", Text: "不应出现", Enabled: false},
@@ -52,7 +53,7 @@ func TestWorldSourceSendWholeSourceToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	tt := ui.NewTester(app.View, 1280, 820)
 	tt.Frame()
 	if err := tt.Click("新建书项目"); err != nil {
@@ -90,7 +91,7 @@ func TestExcludeAssistantHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	app.NewProject("测试书")
 	s := app.session
 	history := []models.ChatMessage{
@@ -99,7 +100,7 @@ func TestExcludeAssistantHistory(t *testing.T) {
 		models.NewChatMessage(models.RoleUser, "用户指令二"),
 	}
 	app.settings.ExcludeAssistantChatHistory = true
-	msgs := s.requestMessagesWithBudget(app, history, llm.Budget{})
+	msgs := s.requestMessagesWithBudget(app, history, runtime.Budget{})
 	for _, m := range msgs {
 		if m.Role == string(models.RoleAssistant) && m.Content == "历史助手回复" {
 			t.Fatal("expected assistant history to be excluded when ExcludeAssistantChatHistory is true")
@@ -112,7 +113,7 @@ func TestWriterMaterialsRowDoesNotWrapLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	app.NewProject("测试书")
 	app.session.Payload.World.StyleTemplate = "## 一、行文逻辑与口癖；### 1. 叙事节奏与句式长度"
 	app.writerMaterialsOpen.Set(true)
@@ -133,7 +134,7 @@ func TestReplyMessageDefaultCollapsedAndToggleable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	app.NewProject("测试书")
 	longReply := "第一段正文，用来测试折叠后的完整正文不会直接全部渲染出来，必须超过四十八个字符的预览截断长度。" +
 		"继续补充一段足够长的文本确保超出四十八字截断上限。" +
@@ -180,7 +181,7 @@ func TestReplyCollapsedSnippetMatchesBodyFontSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := New(st)
+	app := New(workspace.New(st))
 	app.settings.BodyFontSize = 20
 	app.settings.UIFont = models.ReaderFontWenkai
 	app.NewProject("字体测试书")

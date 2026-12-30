@@ -188,10 +188,10 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 	if a.projectCoverSource(updated) == nil {
 		t.Fatal("external cover did not decode from disk")
 	}
-	if _, err := os.Stat(filepath.Join(a.store.ProjectDir(project.ID), "cover.b64")); err != nil {
+	if _, err := os.Stat(filepath.Join(a.ws.Store().ProjectDir(project.ID), "cover.b64")); err != nil {
 		t.Fatalf("external cover file missing: %v", err)
 	}
-	entry, err := backup.ReadExportProject(a.store, a.settings, updated)
+	entry, err := backup.ReadExportProject(a.ws.Store(), a.settings, updated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestProjectCoverExternalizesAndSurvivesBranchAndExport(t *testing.T) {
 	if branch.ID == "" || !branch.CoverImageExternal {
 		t.Fatalf("branch did not inherit cover: %+v", branch)
 	}
-	if cover, err := a.store.LoadProjectCover(branch.ID); err != nil || cover == "" {
+	if cover, err := a.ws.Store().LoadProjectCover(branch.ID); err != nil || cover == "" {
 		t.Fatalf("branch cover file = %q err=%v", cover, err)
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
+	"frthink/internal/engine/workspace"
 )
 
 // Session is one open book: its payload, manuscript and source documents, and
@@ -90,7 +90,7 @@ type sessionReader struct {
 	session                *Session
 	ReaderList             *ui.ListElement[int, int]
 	ReaderParagraphs       []models.Paragraph
-	readerStore            *store.Store
+	readerWS               *workspace.Service
 	readerPrefixRefs       []readerParagraphRef
 	readerPrefixPages      []int
 	readerPrefixStartPage  int
@@ -301,7 +301,7 @@ func (s *Session) Sync(a *App) {
 	if bodyDirty || sourceDirty {
 		s.scheduleSave(a)
 	}
-	if s.Body != nil && s.Body.Modified() && a.store != nil {
+	if s.Body != nil && s.Body.Modified() && a.ws != nil {
 		version := s.Body.Version()
 		if version != s.draftJournalVersion && time.Since(s.draftJournalAt) >= time.Second/2 {
 			s.draftJournalAt = time.Now()
@@ -322,7 +322,7 @@ func (s *Session) Sync(a *App) {
 				}},
 				UpdatedAt: s.draftJournalAt.UnixMilli(),
 			}
-			s.queueDraftJournal(a.store, journal)
+			s.queueDraftJournal(a.ws, journal)
 		}
 	}
 }
@@ -330,14 +330,14 @@ func (s *Session) Sync(a *App) {
 // queueDraftJournal keeps at most one waiting snapshot. A slow save or
 // encryption can otherwise leave a row of goroutines each holding a full
 // manuscript window while waiting for writeMu.
-func (s *Session) queueDraftJournal(st *store.Store, journal models.IncrementalDraftJournal) {
+func (s *Session) queueDraftJournal(ws *workspace.Service, journal models.IncrementalDraftJournal) {
 	s.draftJournalWriter.enqueue(
 		journal,
 		func(_, next models.IncrementalDraftJournal) models.IncrementalDraftJournal { return next },
 		func(seq uint64, journal models.IncrementalDraftJournal) {
 			s.writeMu.Lock()
 			if s.draftJournalWriter.isCurrent(seq) {
-				_ = st.SaveDraftJournal(journal)
+				_ = ws.SaveDraftJournal(journal)
 			}
 			s.writeMu.Unlock()
 		},
@@ -408,7 +408,7 @@ func (s *Session) SaveNow(a *App) {
 	s.writeMu.Lock()
 	var result saveResult
 	if seq == s.saveSeq.Load() {
-		result = writeSave(a.store, snapshot)
+		result = writeSave(a.ws, snapshot)
 	}
 	s.writeMu.Unlock()
 	if seq == s.saveSeq.Load() {
@@ -444,7 +444,7 @@ func (s *Session) SaveAsync(a *App) {
 		s.writeMu.Lock()
 		var result saveResult
 		if seq == s.saveSeq.Load() {
-			result = writeSave(a.store, snapshot)
+			result = writeSave(a.ws, snapshot)
 		}
 		s.writeMu.Unlock()
 		a.Update(func() {

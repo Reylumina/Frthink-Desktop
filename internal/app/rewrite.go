@@ -195,9 +195,7 @@ func (c *rewriteController) start(s *Session) {
 
 	go func() {
 		defer cancel()
-		req := workflow.BuildRewriteRequest(*provider, streamByDefault, in)
-		client := c.app.newProviderClient(provider, key)
-		text, err := workflow.RunRewrite(ctx, client, req, func(delta string) {
+		text, err := c.app.ai.RunRewrite(ctx, *provider, key, streamByDefault, in, func(delta string) {
 			c.appendDelta(run, delta)
 		})
 		if err != nil {

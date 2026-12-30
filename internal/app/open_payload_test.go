@@ -15,11 +15,11 @@ import (
 // keystroke.
 func TestOpenBookMissingPayload(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("断简")
+	project, err := a.ws.Store().CreateProject("断简")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(a.store.ProjectDir(project.ID), "payload.json")); err != nil {
+	if err := os.Remove(filepath.Join(a.ws.Store().ProjectDir(project.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -36,16 +36,16 @@ func TestOpenBookMissingPayload(t *testing.T) {
 // A readable payload still opens, so the guard cannot swallow every open.
 func TestOpeningABookKeepsWorkingWithItsPayload(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("完篇")
+	project, err := a.ws.Store().CreateProject("完篇")
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := a.store.LoadPayload(project.ID)
+	payload, err := a.ws.Store().LoadPayload(project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	payload.Manuscript = "灯亮着。"
-	if err := a.store.SavePayload(project.ID, payload); err != nil {
+	if err := a.ws.Store().SavePayload(project.ID, payload); err != nil {
 		t.Fatal(err)
 	}
 
@@ -78,18 +78,18 @@ func TestMissingPayload(t *testing.T) {
 
 func TestBranchMissingPayload(t *testing.T) {
 	a := newTestApp(t)
-	project, err := a.store.CreateProject("缺载荷")
+	project, err := a.ws.Store().CreateProject("缺载荷")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(a.store.ProjectDir(project.ID), "payload.json")); err != nil {
+	if err := os.Remove(filepath.Join(a.ws.Store().ProjectDir(project.ID), "payload.json")); err != nil {
 		t.Fatal(err)
 	}
 	a.CreateBranch(project)
 	if !strings.Contains(a.lastError, "payload.json 不存在") {
 		t.Fatalf("lastError = %q, want missing-payload error", a.lastError)
 	}
-	projects, err := a.store.LoadProjects()
+	projects, err := a.ws.Store().LoadProjects()
 	if err != nil {
 		t.Fatal(err)
 	}

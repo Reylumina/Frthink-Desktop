@@ -11,14 +11,14 @@ import (
 // payloadText reads what the shelf would open for a project.
 func payloadText(t *testing.T, a *App, projectID string) string {
 	t.Helper()
-	payload, err := a.store.LoadPayload(projectID)
+	payload, err := a.ws.Store().LoadPayload(projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if payload.Manuscript != "" {
 		return payload.Manuscript
 	}
-	body, exists, err := a.store.LoadBody(projectID)
+	body, exists, err := a.ws.Store().LoadBody(projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,9 +131,9 @@ func TestDraftJournalQueuesOnlyLatestSnapshot(t *testing.T) {
 	third.ProjectID = s.Project.ID
 
 	s.writeMu.Lock()
-	s.queueDraftJournal(a.store, first)
-	s.queueDraftJournal(a.store, second)
-	s.queueDraftJournal(a.store, third)
+	s.queueDraftJournal(a.ws, first)
+	s.queueDraftJournal(a.ws, second)
+	s.queueDraftJournal(a.ws, third)
 	if s.draftJournalWriter.idle() {
 		s.writeMu.Unlock()
 		t.Fatal("draft writer completed while writeMu was held")
@@ -143,7 +143,7 @@ func TestDraftJournalQueuesOnlyLatestSnapshot(t *testing.T) {
 	waitFor(t, "the coalesced draft journal to write", func() bool {
 		return s.draftJournalWriter.idle()
 	})
-	journal, err := a.store.LoadDraftJournal(s.Project.ID)
+	journal, err := a.ws.Store().LoadDraftJournal(s.Project.ID)
 	if err != nil || len(journal.Deltas) == 0 || journal.Deltas[0].Text != "第三版" {
 		t.Fatalf("stored journal = %+v, err=%v", journal, err)
 	}
@@ -157,13 +157,13 @@ func TestClearPendingDraftJournalSkipsStaleWrite(t *testing.T) {
 	journal.ProjectID = s.Project.ID
 
 	s.writeMu.Lock()
-	s.queueDraftJournal(a.store, journal)
+	s.queueDraftJournal(a.ws, journal)
 	s.clearPendingDraftJournal()
 	s.writeMu.Unlock()
 	waitFor(t, "the stale draft worker to exit", func() bool {
 		return s.draftJournalWriter.idle()
 	})
-	if stored, err := a.store.LoadDraftJournal(s.Project.ID); err == nil && len(stored.Deltas) > 0 {
+	if stored, err := a.ws.Store().LoadDraftJournal(s.Project.ID); err == nil && len(stored.Deltas) > 0 {
 		t.Fatalf("cleared draft journal still wrote: %+v", stored)
 	}
 }

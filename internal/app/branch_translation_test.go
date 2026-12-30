@@ -12,16 +12,16 @@ import (
 // moment the author opened the translation page.
 func TestABranchInheritsItsTranslationWork(t *testing.T) {
 	a := newTestApp(t)
-	parent, err := a.store.CreateProject("母本")
+	parent, err := a.ws.Store().CreateProject("母本")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.RefreshProjects()
-	if err := a.store.SaveSource(parent.ID, "The lamp was on, and the wind came through the window."); err != nil {
+	if err := a.ws.Store().SaveSource(parent.ID, "The lamp was on, and the wind came through the window."); err != nil {
 		t.Fatal(err)
 	}
 	segment := models.NewTranslationSegment("owner-1", parent.ID, "", 0, "灯亮着，风从窗缝里进来。")
-	if err := a.store.SaveTranslations(parent.ID, []models.TranslationSegment{segment}); err != nil {
+	if err := a.ws.Store().SaveTranslations(parent.ID, []models.TranslationSegment{segment}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -36,14 +36,14 @@ func TestABranchInheritsItsTranslationWork(t *testing.T) {
 	if branch.ID == "" {
 		t.Fatalf("no branch was created: %q", a.lastError)
 	}
-	source, err := a.store.LoadSource(branch.ID)
+	source, err := a.ws.Store().LoadSource(branch.ID)
 	if err != nil {
 		t.Fatalf("the branch has no source: %v", err)
 	}
 	if source != "The lamp was on, and the wind came through the window." {
 		t.Fatalf("branch source = %q", source)
 	}
-	copied, err := a.store.LoadTranslations(branch.ID)
+	copied, err := a.ws.Store().LoadTranslations(branch.ID)
 	if err != nil {
 		t.Fatalf("the branch has no translations: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestABranchInheritsItsTranslationWork(t *testing.T) {
 		t.Fatalf("the segment text is %q", copied[0].Payload)
 	}
 	// The parent keeps its own.
-	parentSegments, err := a.store.LoadTranslations(parent.ID)
+	parentSegments, err := a.ws.Store().LoadTranslations(parent.ID)
 	if err != nil || len(parentSegments) != 1 || parentSegments[0].Project != parent.ID {
 		t.Fatalf("the parent's translations changed: %v %+v", err, parentSegments)
 	}
@@ -76,7 +76,7 @@ func TestABranchTakesTheUnsavedSourceOfTheOpenBook(t *testing.T) {
 		if project.ID == parent.ID || project.BranchRootID != parent.ID {
 			continue
 		}
-		source, err := a.store.LoadSource(project.ID)
+		source, err := a.ws.Store().LoadSource(project.ID)
 		if err != nil {
 			t.Fatalf("the branch has no source: %v", err)
 		}
