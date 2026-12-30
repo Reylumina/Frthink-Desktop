@@ -14,6 +14,7 @@
 项目采用由 `.golangci.yml`（`depguard`）和 `scripts/frthink/arch.py` 强制约束的 **4 层单向架构**：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart TB
   subgraph Entry ["入口"]
     direction LR
@@ -50,16 +51,16 @@ flowchart TB
     coreAI["写作与蒸馏<br/>诊断、气泡修订<br/>增强创作与循证蒸馏"]
   end
 
-  main --> app
+  main ==> app
   app --> views
-  app --> runtime
-  app --> workspace
-  app --> support
-  runtime --> coreData
-  runtime --> coreOps
-  runtime --> coreAI
-  workspace --> coreData
-  workspace --> coreOps
+  app ==> runtime
+  app ==> workspace
+  app -.-> support
+  runtime ==> coreData
+  runtime ==> coreOps
+  runtime ==> coreAI
+  workspace -.-> coreData
+  workspace -.-> coreOps
 
   classDef entry fill:#EFE9DE,stroke:#8C7F6B,stroke-width:1.5px,color:#29231E;
   classDef appN fill:#EEF2FC,stroke:#94AEE8,stroke-width:1.5px,color:#1B3F9E;
@@ -81,18 +82,19 @@ flowchart TB
   style EngineLayer fill:#FBF6EC,stroke:#EDDFC4,stroke-width:1px,color:#7A5010
   style CoreLayer fill:#FCF3EF,stroke:#F0D7CB,stroke-width:1px,color:#8C3315
   style InfraLayer fill:#F8F5EE,stroke:#E1D8C9,stroke-width:1px,color:#4B4237
-  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
+  linkStyle default stroke:#B9AE9C
 ```
 
 发起创作请求时，程序先注入当前写作计划与上下文，再按 Android `v0.8.405` 规范解析视角与提示词块顺序，经预算裁剪后发送给模型；流式响应支持断线自动恢复与故障诊断，结果实时渲染到界面并防抖加密落盘：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart TB
   subgraph Request ["请求与提示词"]
     direction LR
-    input(["创作指令"]) --> mode{"创作模式"}
-    mode -->|普通续写| context["装配写作计划与上下文"]
-    context --> compiler["提示词编译器<br/>解析视角与块顺序"]
+    input(["创作指令"]) ==> mode{"创作模式"}
+    mode ==>|普通续写| context["装配写作计划与上下文"]
+    context ==> compiler["提示词编译器<br/>解析视角与块顺序"]
   end
 
   subgraph Branch ["增强与修订"]
@@ -105,21 +107,21 @@ flowchart TB
 
   subgraph Orchestrate ["编排与模型"]
     direction LR
-    budget["裁剪上下文<br/>注入术语表与摘要"] --> runtime["角色路由<br/>流式恢复与故障诊断"]
-    runtime --> client["多协议模型客户端<br/>OpenAI、Responses、Anthropic、Gemini"]
-    client --> stream["流式事件<br/>场景草稿标记与故障诊断"]
+    budget["裁剪上下文<br/>注入术语表与摘要"] ==> runtime["角色路由<br/>流式恢复与故障诊断"]
+    runtime ==> client["多协议模型客户端<br/>OpenAI、Responses、Anthropic、Gemini"]
+    client ==> stream["流式事件<br/>场景草稿标记与故障诊断"]
   end
 
   subgraph Result ["结果与落盘"]
     direction LR
-    writer["创作页渲染"] --> save["防抖事务保存"] --> store[("加密分页正文<br/>分片对话存储")]
+    writer["创作页渲染"] ==> save["防抖事务保存"] ==> store[("加密分页正文<br/>分片对话存储")]
     snapshot["请求快照与提示词回看"]
   end
 
-  mode -->|增强创作| enhance
-  mode -->|定向修订| revision
-  compiler --> budget
-  stream --> writer
+  mode -.->|增强创作| enhance
+  mode -.->|定向修订| revision
+  compiler ==> budget
+  stream ==> writer
   enhance --> writer
   diff -.-> writer
   compiler -.-> snapshot
@@ -146,12 +148,13 @@ flowchart TB
   style Branch fill:#FCF3EF,stroke:#F0D7CB,stroke-width:1px,color:#8C3315
   style Orchestrate fill:#FBF6EC,stroke:#EDDFC4,stroke-width:1px,color:#7A5010
   style Result fill:#F2F8F4,stroke:#CFE5D7,stroke-width:1px,color:#1D5A3C
-  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
+  linkStyle default stroke:#B9AE9C
 ```
 
 增强创作在普通生成之外再经过事前检索、场景提纲、初稿、两轮修订与双向盲评；发散模式下会并发推演最多四名出场角色，结果随对话一并归档：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart LR
   subgraph Before ["事前"]
     direction TB
@@ -180,12 +183,12 @@ flowchart LR
     diff["差异预览与版本守卫"]
   end
 
-  lookup --> plan --> branch
-  branch -->|是| npc --> draft
-  branch -->|否| draft
-  draft --> fact --> polish --> vote
-  vote -->|胜出| out
-  out --> revision --> diff
+  lookup ==> plan ==> branch
+  branch ==>|是| npc ==> draft
+  branch -.->|否| draft
+  draft ==> fact ==> polish ==> vote
+  vote ==>|胜出| out
+  out ==> revision ==> diff
 
   classDef beforeN fill:#EEF2FC,stroke:#94AEE8,stroke-width:1.5px,color:#1B3F9E;
   classDef duringN fill:#FAF3E4,stroke:#D9B87A,stroke-width:1.5px,color:#7A5010;
@@ -205,20 +208,21 @@ flowchart LR
   style During fill:#FBF6EC,stroke:#EDDFC4,stroke-width:1px,color:#7A5010
   style After fill:#F2F8F4,stroke:#CFE5D7,stroke-width:1px,color:#1D5A3C
   style Fix fill:#FCF3EF,stroke:#F0D7CB,stroke-width:1px,color:#8C3315
-  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
+  linkStyle default stroke:#B9AE9C
 ```
 
 循证蒸馏把逐字引文作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart LR
-  source[("正文与参考资料")] --> evidence["逐字引文校验<br/>不超过 80 字、唯一匹配、正文哈希"]
-  evidence --> quick["快速蒸馏<br/>28 个字段的断点，最多三次请求"]
-  evidence --> heavy["重型蒸馏<br/>多产物工作区与绑定校验"]
+  source[("正文与参考资料")] ==> evidence["逐字引文校验<br/>不超过 80 字、唯一匹配、正文哈希"]
+  evidence ==> quick["快速蒸馏<br/>28 个字段的断点，最多三次请求"]
+  evidence ==> heavy["重型蒸馏<br/>多产物工作区与绑定校验"]
   quick --> patch["已校验补丁与统计"]
   heavy --> patch
-  patch --> review["证据核验与人工复核"]
-  review --> world[("世界书、人物卡与事件卡")]
+  patch ==> review["证据核验与人工复核"]
+  review ==> world[("世界书、人物卡与事件卡")]
   review -.->|退回重蒸| evidence
 
   classDef srcN fill:#F4EFE6,stroke:#C9BDA9,stroke-width:1.5px,color:#4B4237;
@@ -232,7 +236,8 @@ flowchart LR
   class quick,heavy runN;
   class patch,review outN;
   class world dbN;
-  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
+  linkStyle default stroke:#B9AE9C
+  linkStyle 7 stroke:#BC441C,stroke-width:1.6px
 ```
 
 Android 端连接 PC Core 后，可将重型蒸馏、增强创作、翻译任务与本地模型代理交由桌面端执行。两端同时修改正文并发生冲突时，由作者确认保留哪一侧：
