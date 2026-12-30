@@ -20,6 +20,7 @@ const (
 	KindRewrite         Kind = "rewrite"
 	KindTranslation     Kind = "translation"
 	KindStyleLearning   Kind = "style_learning"
+	KindWritingPlan     Kind = "writing_plan"
 )
 
 // Status describes the lifecycle state of a task entry.

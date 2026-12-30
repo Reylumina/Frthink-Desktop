@@ -162,6 +162,8 @@ type ProjectPayload struct {
 	OnlineDistillationCheckpoint *OnlineDistillationCheckpoint `json:"onlineDistillationCheckpoint,omitempty"`
 	TranslationGlossary          []TranslationGlossaryEntry    `json:"translationGlossary,omitempty"`
 	SelectedStyleSkillID         string                        `json:"selectedStyleSkillId,omitempty"`
+	WritingPlan                  *WritingPlan                  `json:"writingPlan,omitempty"`
+	WritingPlans                 []WritingPlan                 `json:"writingPlans,omitempty"`
 }
 
 // NewProjectPayload returns a payload with the desktop defaults.

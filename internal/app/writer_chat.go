@@ -249,6 +249,7 @@ func (c *writerController) composerWell(s *Session, narrow bool) {
 			style.Padding(Space3, Space5, Space3, Space5),
 			style.Gap(Space2),
 		).Children(func() {
+			c.writingPlanStrip(s)
 			c.composerShortcutStrip(s)
 			a.world.characterIngestRow()
 			c.composerInput(s, narrow)

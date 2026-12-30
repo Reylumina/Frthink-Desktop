@@ -60,6 +60,15 @@ type writerController struct {
 	writerRailRev ui.Signal[uint64]
 	// writerControlsRev wakes writer popovers and model controls in place.
 	writerControlsRev ui.Signal[uint64]
+	// plan tracks the writing plan dialog, inputs, and async generation state.
+	planOpen            *ui.Signal[bool]
+	planSelectedID      string
+	planGoalSig         *ui.Signal[string]
+	planTargetWordsSig  *ui.Signal[string]
+	planRevisionNoteSig *ui.Signal[string]
+	planGenerating      bool
+	planGeneratingLabel string
+	planErrorText       string
 }
 
 func (c *writerController) reset() {
@@ -77,7 +86,12 @@ func (c *writerController) reset() {
 		writeSignal(a, &c.modelSearchSig, "")
 	}
 	writeSignal(a, c.chatStatsOpen, false)
+	writeSignal(a, c.planOpen, false)
 	writeSignal(a, a.overflowMenuKey, "")
+	c.planSelectedID = ""
+	c.planGenerating = false
+	c.planGeneratingLabel = ""
+	c.planErrorText = ""
 	c.rangeDrafts = nil
 }
 
@@ -136,6 +150,7 @@ func (c *writerController) writer(id string) {
 			}
 			c.chatColumn(s, narrow)
 		})
+		c.writingPlanDialog(s)
 	})
 }
 

@@ -1,11 +1,18 @@
 package app
 
 import (
+	"cmp"
+	"context"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
+	"frthink/internal/core/workflow"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/textutil"
 )
@@ -148,4 +155,310 @@ func transcriptFillsPane(s *Session) bool {
 		}
 	}
 	return false
+}
+
+func (c *writerController) ensurePlanSignals() {
+	if c.planOpen == nil {
+		c.planOpen = ui.NewSignal(false)
+	}
+	if c.planGoalSig == nil {
+		c.planGoalSig = ui.NewSignal("")
+	}
+	if c.planTargetWordsSig == nil {
+		c.planTargetWordsSig = ui.NewSignal("6000")
+	}
+	if c.planRevisionNoteSig == nil {
+		c.planRevisionNoteSig = ui.NewSignal("")
+	}
+}
+
+func (c *writerController) selectedOrActivePlan(s *Session) *models.WritingPlan {
+	if s == nil {
+		return nil
+	}
+	if c.planSelectedID != "" {
+		for i := range s.Payload.WritingPlans {
+			if s.Payload.WritingPlans[i].ID == c.planSelectedID {
+				return &s.Payload.WritingPlans[i]
+			}
+		}
+	}
+	if active := s.Payload.ActiveWritingPlan(); active != nil {
+		return active
+	}
+	if len(s.Payload.WritingPlans) > 0 {
+		return &s.Payload.WritingPlans[len(s.Payload.WritingPlans)-1]
+	}
+	return s.Payload.WritingPlan
+}
+
+func (c *writerController) syncLegacyWritingPlan(s *Session) {
+	if s == nil {
+		return
+	}
+	if len(s.Payload.WritingPlans) == 0 {
+		return
+	}
+	s.Payload.WritingPlans = models.EnforceSingleEnabledWritingPlan(s.Payload.WritingPlans, s.Payload.WritingPlan)
+	s.Payload.WritingPlan = models.CloneWritingPlan(s.Payload.ActiveWritingPlan())
+}
+
+func (c *writerController) writingPlanStrip(s *Session) {
+	a := c.app
+	c.ensurePlanSignals()
+	ui.Dynamic(func() {
+		c.writerControlsRev.Get()
+		c.writerChatRev.Get()
+		active := s.Payload.ActiveWritingPlan()
+		writerview.RenderWritingPlanStrip(writerview.WritingPlanStripProps{
+			Plan:            active,
+			SavedPlans:      s.Payload.WritingPlans,
+			BodyChars:       bodyCharacterCount(s),
+			Generating:      c.planGenerating,
+			GeneratingLabel: c.planGeneratingLabel,
+			OnAdvance: func() {
+				if active == nil {
+					return
+				}
+				advance := func() {
+					if updated, ok := models.AdvanceWritingPlanInList(s.Payload.WritingPlans, active.ID, nil); ok {
+						s.Payload.WritingPlans = updated
+						c.syncLegacyWritingPlan(s)
+						s.scheduleSave(a)
+						bumpRevSignal(a, &c.writerControlsRev)
+					}
+				}
+				if s.Streaming {
+					a.confirm.ask("回复尚未确认入稿，完成本阶段？", "推进后下一轮将切换到新阶段。", false, advance)
+					return
+				}
+				advance()
+			},
+			OnToggleEnabled: func() {
+				if active == nil {
+					return
+				}
+				c.togglePlanEnabled(s, active.ID)
+			},
+			OnOpenDialog: func() {
+				c.planErrorText = ""
+				if p := c.selectedOrActivePlan(s); p != nil {
+					c.planSelectedID = p.ID
+				}
+				writeSignal(a, c.planOpen, true)
+				bumpRevSignal(a, &c.writerControlsRev)
+			},
+			OnSelectPlan: func(planID string) {
+				c.enablePlanByID(s, planID)
+			},
+		})
+	})
+}
+
+func (c *writerController) writingPlanDialog(s *Session) {
+	a := c.app
+	c.ensurePlanSignals()
+	ui.Dialog(c.planOpen, func(panel ui.Element) {
+		ui.Dynamic(func() {
+			c.writerControlsRev.Get()
+			writerview.RenderWritingPlanDialog(panel, writerview.WritingPlanDialogProps{
+				Active:          c.selectedOrActivePlan(s),
+				SavedPlans:      s.Payload.WritingPlans,
+				GoalSig:         c.planGoalSig,
+				TargetWordsSig:  c.planTargetWordsSig,
+				RevisionNoteSig: c.planRevisionNoteSig,
+				Generating:      c.planGenerating,
+				GeneratingLabel: c.planGeneratingLabel,
+				ErrorText:       c.planErrorText,
+				OnClose:         func() { writeSignal(a, c.planOpen, false) },
+				OnGenerate:      func(goal string, words int) { c.generateWritingPlan(s, goal, words) },
+				OnPatch:         func(planID, note string) { c.patchWritingPlan(s, planID, note) },
+				OnToggleEnabled: func(planID string) { c.togglePlanEnabled(s, planID) },
+				OnSelectPlan: func(planID string) {
+					c.planSelectedID = planID
+					bumpRevSignal(a, &c.writerControlsRev)
+				},
+				OnSetStage: func(planID string, idx int) {
+					if updated, ok := models.AdvanceWritingPlanInList(s.Payload.WritingPlans, planID, &idx); ok {
+						s.Payload.WritingPlans = updated
+						c.syncLegacyWritingPlan(s)
+						s.scheduleSave(a)
+						bumpRevSignal(a, &c.writerControlsRev)
+					}
+				},
+				OnUpdateStageOutline: func(planID string, idx int, outline string) {
+					for i := range s.Payload.WritingPlans {
+						if s.Payload.WritingPlans[i].ID == planID && idx >= 0 && idx < len(s.Payload.WritingPlans[i].Stages) {
+							s.Payload.WritingPlans[i].Stages[idx].Outline = outline
+							s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+							c.syncLegacyWritingPlan(s)
+							s.scheduleSave(a)
+							break
+						}
+					}
+				},
+				OnDeletePlan: func(planID string) {
+					s.Payload.WritingPlans = slices.DeleteFunc(s.Payload.WritingPlans, func(p models.WritingPlan) bool {
+						return p.ID == planID
+					})
+					if c.planSelectedID == planID {
+						c.planSelectedID = ""
+					}
+					c.syncLegacyWritingPlan(s)
+					s.scheduleSave(a)
+					bumpRevSignal(a, &c.writerControlsRev)
+				},
+			})
+		})
+	})
+}
+
+func (c *writerController) enablePlanByID(s *Session, planID string) {
+	a := c.app
+	for i := range s.Payload.WritingPlans {
+		s.Payload.WritingPlans[i].Enabled = s.Payload.WritingPlans[i].ID == planID
+		if s.Payload.WritingPlans[i].Enabled {
+			s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+		}
+	}
+	c.planSelectedID = planID
+	c.syncLegacyWritingPlan(s)
+	s.scheduleSave(a)
+	bumpRevSignal(a, &c.writerControlsRev)
+}
+
+func (c *writerController) togglePlanEnabled(s *Session, planID string) {
+	a := c.app
+	for i := range s.Payload.WritingPlans {
+		if s.Payload.WritingPlans[i].ID != planID {
+			continue
+		}
+		target := !s.Payload.WritingPlans[i].Enabled
+		if target {
+			c.enablePlanByID(s, planID)
+			return
+		}
+		s.Payload.WritingPlans[i].Enabled = false
+		s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+		c.syncLegacyWritingPlan(s)
+		s.scheduleSave(a)
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+}
+
+func (c *writerController) generateWritingPlan(s *Session, goal string, totalWords int) {
+	a := c.app
+	if c.planGenerating || s == nil {
+		return
+	}
+	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
+	if !ok {
+		return
+	}
+	c.planGenerating = true
+	c.planGeneratingLabel = "生成写作计划中…"
+	c.planErrorText = ""
+	bumpRevSignal(a, &c.writerControlsRev)
+
+	settings := a.snapshot()
+	provCopy := *provider
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+	in := workflow.WritingPlanInput{
+		Goal:             goal,
+		TotalTargetWords: totalWords,
+		Manuscript:       s.Body.String(),
+		Plans:            models.CloneWritingPlans(s.Payload.WritingPlans),
+		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
+	}
+	runID := uint64(models.Now().Millis())
+	a.tasks.Start(taskrun.KindWritingPlan, runID, "生成写作计划")
+	ctx := a.lifecycleContext()
+	go func() {
+		plan, err := a.ai.GenerateWritingPlan(ctx, settings, provCopy, apiKey, in)
+		a.runOnUI(func() {
+			c.planGenerating = false
+			c.planGeneratingLabel = ""
+			if err != nil {
+				c.planErrorText = err.Error()
+				a.tasks.Fail(taskrun.KindWritingPlan, runID, err.Error())
+				bumpRevSignal(a, &c.writerControlsRev)
+				return
+			}
+			plan.Enabled = true
+			s.Payload.WritingPlans = append(s.Payload.WritingPlans, plan)
+			c.planSelectedID = plan.ID
+			c.syncLegacyWritingPlan(s)
+			s.scheduleSave(a)
+			a.tasks.Complete(taskrun.KindWritingPlan, runID, plan.DisplayTitle())
+			a.Toast("已生成并启用写作计划")
+			bumpRevSignal(a, &c.writerControlsRev)
+		})
+	}()
+}
+
+func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
+	a := c.app
+	if c.planGenerating || s == nil {
+		return
+	}
+	var target *models.WritingPlan
+	for i := range s.Payload.WritingPlans {
+		if s.Payload.WritingPlans[i].ID == planID {
+			target = &s.Payload.WritingPlans[i]
+			break
+		}
+	}
+	if target == nil {
+		return
+	}
+	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
+	if !ok {
+		return
+	}
+	c.planGenerating = true
+	c.planGeneratingLabel = "修补细纲中…"
+	c.planErrorText = ""
+	bumpRevSignal(a, &c.writerControlsRev)
+
+	settings := a.snapshot()
+	provCopy := *provider
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+	existing := *models.CloneWritingPlan(target)
+	in := workflow.WritingPlanInput{
+		Goal:             cmp.Or(strings.TrimSpace(c.planGoalSig.Peek()), existing.Goal),
+		TotalTargetWords: existing.TotalTargetWords,
+		Manuscript:       s.Body.String(),
+		Plans:            models.CloneWritingPlans(s.Payload.WritingPlans),
+		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
+	}
+	runID := uint64(models.Now().Millis())
+	a.tasks.Start(taskrun.KindWritingPlan, runID, "修补写作计划")
+	ctx, cancel := context.WithCancel(a.lifecycleContext())
+	go func() {
+		defer cancel()
+		patched, err := a.ai.PatchWritingPlan(ctx, settings, provCopy, apiKey, in, existing, note)
+		a.runOnUI(func() {
+			c.planGenerating = false
+			c.planGeneratingLabel = ""
+			if err != nil {
+				c.planErrorText = err.Error()
+				a.tasks.Fail(taskrun.KindWritingPlan, runID, err.Error())
+				bumpRevSignal(a, &c.writerControlsRev)
+				return
+			}
+			for i := range s.Payload.WritingPlans {
+				if s.Payload.WritingPlans[i].ID == existing.ID {
+					s.Payload.WritingPlans[i] = patched
+					break
+				}
+			}
+			c.syncLegacyWritingPlan(s)
+			s.scheduleSave(a)
+			writeSignal(a, c.planRevisionNoteSig, "")
+			a.tasks.Complete(taskrun.KindWritingPlan, runID, patched.DisplayTitle())
+			a.Toast("已修补写作计划细纲")
+			bumpRevSignal(a, &c.writerControlsRev)
+		})
+	}()
 }

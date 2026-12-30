@@ -18,6 +18,7 @@ type PromptInputs struct {
 	AssistantSupplement  string
 	EnabledUniverseIDs   []string
 	SelectedStyleSkillID string
+	WritingPlan          *models.WritingPlan
 	LocalSources         []models.LocalSourceDocument
 	SharedSources        []models.LocalSourceDocument
 	SourceWS             *workspace.Service
@@ -132,6 +133,11 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		res := prompts.ResolveNarrativePOV(requested, activeChars)
 		out.POVResolution = res
 		assembly.AppendedBlocks = append(assembly.AppendedBlocks, prompts.WritingPOVBlock(res))
+	}
+	if in.WritingPlan != nil && in.WritingPlan.Enabled && in.WritingPlan.CurrentStage() != nil {
+		if block := prompts.WritingPlanBlock(*in.WritingPlan); block.Key != "" {
+			assembly.AppendedBlocks = append(assembly.AppendedBlocks, block)
+		}
 	}
 
 	rawBlocks := prompts.WritingBlocks(assembly)
