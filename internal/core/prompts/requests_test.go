@@ -53,10 +53,10 @@ func TestTranslationMessagesKeepTheSegmentVerbatim(t *testing.T) {
 	}
 }
 
-func TestTranslationMessagesWithGlossary(t *testing.T) {
+func TestTranslationWithGlossary(t *testing.T) {
 	segment := "Alice met Bob and Term00 Term01."
 	// Empty glossary behaves identically to TranslationMessages.
-	plain := TranslationMessagesWithGlossary(segment, nil)
+	plain := TranslationWithGlossary(segment, nil)
 	base := TranslationMessages(segment)
 	if len(plain) != 2 || plain[0].Role != base[0].Role || plain[0].Content != base[0].Content ||
 		plain[1].Role != base[1].Role || plain[1].Content != base[1].Content {
@@ -79,7 +79,7 @@ func TestTranslationMessagesWithGlossary(t *testing.T) {
 		fullSeg += fmt.Sprintf(" Term%02d", i)
 	}
 
-	msgs := TranslationMessagesWithGlossary(fullSeg, glossary)
+	msgs := TranslationWithGlossary(fullSeg, glossary)
 	if err := ValidateDedicatedMessages(PurposeTranslation, msgs, TranslationSystem); err != nil {
 		t.Fatalf("ValidateDedicatedMessages failed: %v", err)
 	}

@@ -72,7 +72,6 @@ func (c *confirmController) view() {
 			if run != nil {
 				run()
 			}
-			c.app.Invalidate()
 		}
 		ui.Show(func() bool { return spec.Get().destructive }, func() {
 			kit.DangerButton("删除").OnClick(accept)

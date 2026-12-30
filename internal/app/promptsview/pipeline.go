@@ -179,7 +179,7 @@ func sourceBadges(sourceIDs []string) {
 	)
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(design.Space1)).Children(func() {
 		for _, source := range sourceIDs {
-			cat, scope := prompts.ResolveSourceCategoryAndScope(source)
+			cat, scope := prompts.ClassifySource(source)
 			tag := promptSourceLabel(source)
 			if cat != "" {
 				tag = string(cat) + " · " + prompts.ScopeLabel(scope)

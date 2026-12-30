@@ -68,7 +68,7 @@ flowchart TB
 | `app_files` | 106 | 106 |
 | `app_methods` | 141 | 141 |
 | `session_methods` | 91 | 91 |
-| `app_invalidates` | 12 | 12 |
+| `app_invalidates` | 7 | 12 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
 | `max_file_lines` | 658 | 700 |

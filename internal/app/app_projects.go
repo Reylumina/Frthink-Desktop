@@ -374,8 +374,7 @@ func (a *App) bindShortcuts() {
 		writeSignal(a, a.railHidden, !a.railHidden.Peek())
 	})
 	nav(ui.Cmd|ui.Shift, ui.KeyF, func() {
-		a.writer.focusMode = !a.writer.focusMode
-		a.Invalidate()
+		writeSignal(a, &a.writer.focusMode, !a.writer.focusMode.Peek())
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
 		if a.hasModalOpen() && !a.palette.open.Peek() {

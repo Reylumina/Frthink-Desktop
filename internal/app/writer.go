@@ -45,7 +45,7 @@ type writerController struct {
 	writerMoreOpen      *ui.Signal[bool]
 	modelSearchSig      ui.Signal[string]
 	modelMenuOpen       *ui.Signal[bool]
-	focusMode           bool
+	focusMode           ui.Signal[bool]
 	writerLayout        writerLayoutState
 	chatStatsOpen       *ui.Signal[bool]
 	chatThinkingOpen    map[string]bool
@@ -139,35 +139,38 @@ func (c *writerController) writer(id string) {
 	// manuscript and reader own paper; the writing conversation does not.
 	ui.Column().Style(fillAreaStyle).Children(func() {
 		c.writerHeader(s, narrow)
-		modeKey := "chat"
-		switch {
-		case c.focusMode:
-			modeKey = "focus"
-		case c.manuscriptPreviewVisible():
-			modeKey = "split"
-		}
-		ui.Column().Key("writer-mode:"+modeKey).Style(
-			style.Grow(1),
-			style.Width(style.Fill),
-			style.MinHeight(0),
-			motionTabSwap,
-		).Children(func() {
-			if c.focusMode {
-				c.manuscript(s, narrow)
-				return
+		ui.DynamicOn(func() string {
+			switch {
+			case c.focusMode.Get():
+				return "focus"
+			case c.manuscriptPreviewVisible():
+				return "split"
+			default:
+				return "chat"
 			}
-			// A wide window keeps the manuscript beside the conversation. A narrow
-			// layout puts the body behind a button because only one column fits;
-			// here both fit, and reading what came before while writing what comes
-			// next is the whole task.
-			if c.manuscriptPreviewVisible() {
-				a.writerSplit(
-					func() { c.chatColumn(s, narrow) },
-					func() { c.writerManuscriptSidebar(s) },
-				)
-				return
-			}
-			c.chatColumn(s, narrow)
+		}, func(modeKey string) {
+			ui.Column().Key("writer-mode:"+modeKey).Style(
+				style.Grow(1),
+				style.Width(style.Fill),
+				style.MinHeight(0),
+				motionTabSwap,
+			).Children(func() {
+				switch modeKey {
+				case "focus":
+					c.manuscript(s, narrow)
+				case "split":
+					// A wide window keeps the manuscript beside the conversation. A narrow
+					// layout puts the body behind a button because only one column fits;
+					// here both fit, and reading what came before while writing what comes
+					// next is the whole task.
+					a.writerSplit(
+						func() { c.chatColumn(s, narrow) },
+						func() { c.writerManuscriptSidebar(s) },
+					)
+				default:
+					c.chatColumn(s, narrow)
+				}
+			})
 		})
 		c.writingPlanDialog(s)
 		c.revisionDialog(s)
@@ -195,7 +198,7 @@ func (c *writerController) writerPaperWidth() float32 {
 // manuscriptPreviewVisible reports whether the split manuscript fits beside chat.
 func (c *writerController) manuscriptPreviewVisible() bool {
 	a := c.app
-	if isNarrow() || c.focusMode {
+	if isNarrow() || c.focusMode.Peek() {
 		return false
 	}
 	w := a.pageWidth()
@@ -440,7 +443,7 @@ func (c *writerController) writerHeaderBody(s *Session, narrow bool) {
 
 func (c *writerController) writerHeaderActions(s *Session) {
 	a := c.app
-	canSplit := !isNarrow() && !c.focusMode && a.pageWidth() >= 900
+	canSplit := !isNarrow() && !c.focusMode.Peek() && a.pageWidth() >= 900
 	quietButton("正文").Tooltip("显示或收起右侧正文预览分栏").OnClick(func() {
 		switch {
 		case !canSplit:

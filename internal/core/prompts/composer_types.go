@@ -81,9 +81,9 @@ func ScopeLabel(scope PromptScope) string {
 	}
 }
 
-// ResolveSourceCategoryAndScope classifies a RequestSnapshot source ID into its
+// ClassifySource classifies a RequestSnapshot source ID into its
 // prompt category and lifecycle scope.
-func ResolveSourceCategoryAndScope(source string) (PromptCategory, PromptScope) {
+func ClassifySource(source string) (PromptCategory, PromptScope) {
 	switch {
 	case source == "task:writing-pov":
 		return CategoryAgentPrompt, ScopeCurrentTurn

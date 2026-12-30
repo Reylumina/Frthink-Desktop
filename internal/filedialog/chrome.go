@@ -64,12 +64,12 @@ func (d *Dialog) loadPreview(path string) {
 		return
 	}
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	if len(lines) > previewLines {
-		lines = lines[:previewLines]
-	}
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " \t")
+	lines := make([]string, 0, previewLines)
+	for line := range strings.SplitSeq(text, "\n") {
+		if len(lines) >= previewLines {
+			break
+		}
+		lines = append(lines, strings.TrimRight(line, " \t"))
 	}
 	d.preview.lines = lines
 }

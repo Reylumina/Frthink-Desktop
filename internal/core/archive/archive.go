@@ -1,7 +1,7 @@
 // Package archive reads and writes Frthink backups as readable JSON, the same
 // document the Android client writes. There is one archive form only.
 //
-// The snapshot keys follow the Android v0.8.236 backup shape, so a desktop
+// The snapshot keys follow the Android v0.8.405 backup shape, so a desktop
 // export opens on Android. The importer also accepts the desktop-local keys
 // written by older builds.
 package archive
@@ -30,13 +30,13 @@ const (
 	CompressionName = "gzip+base64"
 	// ProjectFormat is the .frthink format identifier for workspace backups.
 	ProjectFormat = "writing-workspace-backup"
-	// ProjectsFormat is the .frthink format identifier for project backups in Android v0.8.236.
+	// ProjectsFormat is the .frthink format identifier for project backups (retained for compatibility with Android v0.8.236–v0.8.405).
 	ProjectsFormat = "writing-projects-backup"
 	// FullFormat is the .frthink format identifier for full backups.
 	FullFormat = "frthink-full-backup"
 )
 
-// Envelope is the outer JSON of a .frthink file (FrthinkArchiveEnvelope in Android v0.8.236).
+// Envelope is the outer JSON of a .frthink file (FrthinkArchiveEnvelope in Android v0.8.405).
 type Envelope struct {
 	Format      string `json:"format"`
 	Version     int    `json:"version"`

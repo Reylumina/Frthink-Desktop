@@ -75,7 +75,6 @@ func (c *fileDialogController) showFileDialog(title, mode, defaultName string, e
 				if accept != nil {
 					accept(path)
 				}
-				c.app.Invalidate()
 			})
 		}()
 		return
@@ -139,7 +138,6 @@ func (c *fileDialogController) view() {
 		if accept != nil {
 			accept(path)
 		}
-		c.app.Invalidate()
 	}, func() {
 		c.clear()
 	})

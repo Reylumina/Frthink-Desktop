@@ -56,7 +56,7 @@ type worldController struct {
 	ingestTask            taskrun.Slot
 	ingestActiveSig       ui.Signal[bool]
 	worldOverviewExpanded bool
-	quickStore            *runtime.QuickDistillCheckpointStore
+	quickStore            *runtime.QuickDistillStore
 	quickRequestCount     int
 	quickStageLabel       string
 }
@@ -71,7 +71,7 @@ func newWorldController(a *App) *worldController {
 		worldSectionMemo: ui.NewMemo(func() worldSection { return worldSections[0] }),
 		worldGroupOpen:   ui.NewSignal(false),
 		charLibraryOpen:  ui.NewSignal(false),
-		quickStore:       runtime.NewQuickDistillCheckpointStore(quickDir),
+		quickStore:       runtime.NewQuickDistillStore(quickDir),
 	}
 	c.worldIndexMemo = ui.NewMemoFunc(func() []int {
 		_ = c.worldIndexRev.Get()
@@ -410,7 +410,7 @@ func (c *worldController) worldSetting(s *Session) {
 			RequestCount:       c.quickRequestCount,
 			MaxRequests:        distill.MaxQuickRequests,
 			StageLabel:         c.quickStageLabel,
-			HasCheckpoint:      c.quickStore.HasQuickDistillCheckpoint(quickDistillTaskID(s)),
+			HasCheckpoint:      c.quickStore.HasQuickDistill(quickDistillTaskID(s)),
 			TaskActive:         &c.worldTaskActiveSig,
 			OnChange:           func() { s.scheduleSave(c.app) },
 			OnRunQuick:         func() { c.app.pcCoreCtrl.startQuickDistillation(s) },

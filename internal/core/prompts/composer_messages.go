@@ -157,11 +157,11 @@ func TranslationMessages(segment string) []models.LLMMessage {
 	return []models.LLMMessage{models.SystemMessage(TranslationSystem), models.UserMessage(segment)}
 }
 
-// TranslationMessagesWithGlossary builds the translation request with up to 16
+// TranslationWithGlossary builds the translation request with up to 16
 // matching glossary entries appended to the user message while keeping the
 // strict 2-message format (system + user) with the exact TranslationSystem
 // instruction so ValidateDedicatedMessages always passes.
-func TranslationMessagesWithGlossary(segment string, glossary []models.TranslationGlossaryEntry) []models.LLMMessage {
+func TranslationWithGlossary(segment string, glossary []models.TranslationGlossaryEntry) []models.LLMMessage {
 	hits := models.MatchGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment)
 	if len(hits) == 0 {
 		return TranslationMessages(segment)

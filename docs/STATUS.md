@@ -14,7 +14,7 @@ Measured via `uv run python -m scripts.frthink arch -v`:
 | `app_files` | 106 | 106 |
 | `app_methods` | 141 | 141 |
 | `session_methods` | 91 | 91 |
-| `app_invalidates` | 12 | 12 |
+| `app_invalidates` | 7 | 12 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
 | `max_file_lines` | 658 | 700 |
@@ -30,7 +30,7 @@ Measured via `uv run python -m scripts.frthink arch -v`:
 | **7-role model allocation** | Complete | `primary`, `structure_edit`, `style_edit`, `world`, `summary`, `roleplay`, `translation` with 405 fallback precedence (`internal/core/models/model_roles.go`). |
 | **Stream recovery & fault diagnostics** | Complete | Backoff recovery (`1s → 2s → 4s → 8s → 15s`), fault classification (`llm/fault.go`), and UI recovery/fault state in `writerview`. |
 | **405 Prompt Compiler & POV** | Complete | `internal/core/prompts/compiler.go`, `pov.go` (`task:writing-pov`), `PromptBlockPreference`, and Prompt Review UI (`promptsview`). |
-| **Structured Global Presets & AI Flavor Rules** | Complete | `ui.ForStore`-backed structured global presets and 9th category `AI_FLAVOR_RULES` in `settingsview`. |
+| **Structured Global Presets & AI Flavor Rules** | Complete | `ui.ForStore`-backed structured global presets and 9th category `AI_FLAVOR_RULES` in `skillsview`. |
 | **Translation Glossary & 405 chunking** | Complete | `translation_glossary.go`, 405 chunking rules, and `translationview`. |
 | **Style Library & import conversion** | Complete | 8-dimension resumable style learning (`workflow/style_learning.go`), Skill/Style import conversion (`workflow/import_convert.go`), and `stylelibview`. |
 | **Writing Plan** | Complete | `WritingPlan` models, generate/patch workflow, prompt injection, and `writerview` UI. |

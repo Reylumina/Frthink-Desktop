@@ -357,7 +357,7 @@ func (c *pcCoreController) startQuickDistillation(s *Session) {
 				return
 			}
 			s.Payload.World.EvidenceFacts = models.CloneWorldEvidenceFacts(res.Facts)
-			_ = cpStore.DeleteQuickDistillCheckpoint(taskID)
+			_ = cpStore.DeleteQuickDistill(taskID)
 			s.SaveNow(c.app)
 			msg := fmt.Sprintf("%s完成：已核验 %d，未通过 %d", label, res.Report.VerifiedCount, res.Report.UnverifiedCount)
 			c.app.tasks.Complete(taskrun.KindDistillation, run, msg)

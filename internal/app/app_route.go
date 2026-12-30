@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
+	"frthink/internal/kit"
 )
 
 // pageMove is how a route change arrives. Navigation slides a pushed page in from
@@ -210,13 +211,40 @@ func (a *App) routedPage() {
 		page.Children(func() {
 			a.router.View(func(r *ui.Route) {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-					ui.Dynamic(func() {
-						a.rev.Get()
-						a.routePage(r)
+					ui.Errored(renderRouteError, func() {
+						ui.Dynamic(func() {
+							a.rev.Get()
+							a.routePage(r)
+						})
 					})
 				})
 			})
 		})
+	})
+}
+
+func renderRouteError(err error, reset func()) {
+	ctx := ui.Current()
+	ui.Column().Style(
+		style.Grow(1),
+		style.Width(style.Fill),
+		style.Padding(Space6),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Gap(Space3),
+	).Children(func() {
+		ui.Text("页面渲染异常").Style(
+			style.FontSize(TypeHeadingSize),
+			style.FontWeight(600),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
+		)
+		ui.Text(err.Error()).Style(
+			style.FontSize(TypeSmallSize),
+			style.LineHeight(TypeSmallLine),
+			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			style.MaxLines(6),
+		)
+		kit.PrimaryButton("重试").OnClick(reset)
 	})
 }
 

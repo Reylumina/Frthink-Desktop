@@ -2,7 +2,7 @@ package distill
 
 import (
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -380,7 +380,7 @@ func parseExtractOutput(raw string) ([]QuickCandidate, []models.WorldEvidenceFac
 			DependsOn  []string `json:"dependsOn"`
 		} `json:"evidence_facts"`
 	}
-	if err := json.Unmarshal([]byte(cleaned), &wire); err != nil {
+	if err := jsonv2.Unmarshal([]byte(cleaned), &wire); err != nil {
 		return nil, nil
 	}
 	facts := make([]models.WorldEvidenceFact, 0, len(wire.EvidenceFacts))
@@ -410,7 +410,7 @@ func parseExtractOutput(raw string) ([]QuickCandidate, []models.WorldEvidenceFac
 
 func parseRereadOutput(raw string) *QuickRereadResult {
 	var res QuickRereadResult
-	_ = json.Unmarshal([]byte(stripJSONFence(raw)), &res)
+	_ = jsonv2.Unmarshal([]byte(stripJSONFence(raw)), &res)
 	res.RawHash = sha256Hex(raw)
 	return &res
 }
@@ -429,7 +429,7 @@ func parseSynthesizeOutput(raw string) QuickSynthesisDraft {
 			DependsOn  []string `json:"dependsOn"`
 		} `json:"evidence_facts"`
 	}
-	if err := json.Unmarshal([]byte(cleaned), &wire); err != nil {
+	if err := jsonv2.Unmarshal([]byte(cleaned), &wire); err != nil {
 		return QuickSynthesisDraft{Summary: strings.TrimSpace(raw), Warnings: []string{"综合结果非标准 JSON"}}
 	}
 	facts := make([]models.WorldEvidenceFact, 0, len(wire.EvidenceFacts))

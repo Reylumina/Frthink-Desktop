@@ -1,7 +1,7 @@
 package enhance
 
 import (
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"regexp"
 	"slices"
 	"strings"
@@ -107,7 +107,7 @@ func parseEditsJSON(rawJSON string) ([]Edit, bool) {
 		cleaned = cleaned[start : end+1]
 	}
 	var edits []Edit
-	if err := json.Unmarshal([]byte(cleaned), &edits); err != nil {
+	if err := jsonv2.Unmarshal([]byte(cleaned), &edits); err != nil {
 		return nil, false
 	}
 	return edits, true

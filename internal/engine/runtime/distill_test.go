@@ -27,7 +27,7 @@ func TestRunQuickDistillUsesWorldModelAndCheckpointStore(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	store := NewQuickDistillCheckpointStore(t.TempDir())
+	store := NewQuickDistillStore(t.TempDir())
 	ai := NewProviderRuntime(nil)
 	settings := models.AppSettings{
 		PrimaryModel: "primary-model",
@@ -52,16 +52,16 @@ func TestRunQuickDistillUsesWorldModelAndCheckpointStore(t *testing.T) {
 			t.Fatalf("expected ModelRoleWorld routing to world-model, got %q", m)
 		}
 	}
-	if !store.HasQuickDistillCheckpoint("task-world-1") {
+	if !store.HasQuickDistill("task-world-1") {
 		t.Fatal("expected checkpoint to be persisted")
 	}
 	if res.Report.VerifiedCount != 1 || len(res.Facts) != 1 || !res.Facts[0].Verified {
 		t.Fatalf("unexpected verified report: %+v", res.Report)
 	}
-	if err := store.DeleteQuickDistillCheckpoint("task-world-1"); err != nil {
+	if err := store.DeleteQuickDistill("task-world-1"); err != nil {
 		t.Fatalf("delete checkpoint: %v", err)
 	}
-	if store.HasQuickDistillCheckpoint("task-world-1") {
+	if store.HasQuickDistill("task-world-1") {
 		t.Fatal("expected checkpoint deleted")
 	}
 

@@ -15,23 +15,23 @@ import (
 	"frthink/internal/core/models"
 )
 
-// QuickDistillCheckpointStore persists resumable Quick Distillation checkpoints
+// QuickDistillStore persists resumable Quick Distillation checkpoints
 // as JSON files on disk (or in memory when dir is empty).
-type QuickDistillCheckpointStore struct {
+type QuickDistillStore struct {
 	mu  sync.Mutex
 	dir string
 	mem map[string]distill.QuickCheckpoint
 }
 
-// NewQuickDistillCheckpointStore creates a checkpoint store rooted at dir.
-func NewQuickDistillCheckpointStore(dir string) *QuickDistillCheckpointStore {
-	return &QuickDistillCheckpointStore{
+// NewQuickDistillStore creates a checkpoint store rooted at dir.
+func NewQuickDistillStore(dir string) *QuickDistillStore {
+	return &QuickDistillStore{
 		dir: strings.TrimSpace(dir),
 		mem: map[string]distill.QuickCheckpoint{},
 	}
 }
 
-func (s *QuickDistillCheckpointStore) pathFor(taskID string) string {
+func (s *QuickDistillStore) pathFor(taskID string) string {
 	safe := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
 			return r
@@ -45,7 +45,7 @@ func (s *QuickDistillCheckpointStore) pathFor(taskID string) string {
 }
 
 // Save persists cp atomically under cp.TaskID.
-func (s *QuickDistillCheckpointStore) Save(cp distill.QuickCheckpoint) error {
+func (s *QuickDistillStore) Save(cp distill.QuickCheckpoint) error {
 	if s == nil {
 		return nil
 	}
@@ -71,7 +71,7 @@ func (s *QuickDistillCheckpointStore) Save(cp distill.QuickCheckpoint) error {
 }
 
 // Load reads a saved checkpoint for taskID.
-func (s *QuickDistillCheckpointStore) Load(taskID string) (distill.QuickCheckpoint, bool, error) {
+func (s *QuickDistillStore) Load(taskID string) (distill.QuickCheckpoint, bool, error) {
 	if s == nil {
 		return distill.QuickCheckpoint{}, false, nil
 	}
@@ -95,8 +95,8 @@ func (s *QuickDistillCheckpointStore) Load(taskID string) (distill.QuickCheckpoi
 	return cp, true, nil
 }
 
-// HasQuickDistillCheckpoint reports whether a checkpoint exists for taskID.
-func (s *QuickDistillCheckpointStore) HasQuickDistillCheckpoint(taskID string) bool {
+// HasQuickDistill reports whether a checkpoint exists for taskID.
+func (s *QuickDistillStore) HasQuickDistill(taskID string) bool {
 	if s == nil {
 		return false
 	}
@@ -110,8 +110,8 @@ func (s *QuickDistillCheckpointStore) HasQuickDistillCheckpoint(taskID string) b
 	return err == nil
 }
 
-// DeleteQuickDistillCheckpoint removes the checkpoint for taskID.
-func (s *QuickDistillCheckpointStore) DeleteQuickDistillCheckpoint(taskID string) error {
+// DeleteQuickDistill removes the checkpoint for taskID.
+func (s *QuickDistillStore) DeleteQuickDistill(taskID string) error {
 	if s == nil {
 		return nil
 	}
@@ -137,7 +137,7 @@ type QuickDistillInput struct {
 	IncludeEvidence    bool
 	EnableReread       bool
 	MaxOutputTokens    int
-	CheckpointStore    *QuickDistillCheckpointStore
+	CheckpointStore    *QuickDistillStore
 }
 
 type runtimeQuickCaller struct {

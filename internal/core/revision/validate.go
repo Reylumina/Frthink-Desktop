@@ -2,6 +2,7 @@ package revision
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"regexp"
@@ -48,7 +49,7 @@ func extractOpItems(raw string) ([]map[string]json.RawMessage, error) {
 	}
 
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(objStr), &top); err != nil {
+	if err := jsonv2.Unmarshal([]byte(objStr), &top); err != nil {
 		return nil, fmt.Errorf("修改建议 JSON 格式无效（请检查引号与括号）：%w", err)
 	}
 
@@ -66,7 +67,7 @@ func extractOpItems(raw string) ([]map[string]json.RawMessage, error) {
 	}
 
 	var rawElems []json.RawMessage
-	if err := json.Unmarshal(rawArr, &rawElems); err != nil {
+	if err := jsonv2.Unmarshal(rawArr, &rawElems); err != nil {
 		return nil, errors.New("修改建议 ops 字段必须为数组")
 	}
 	if len(rawElems) > MaxOpsCount {
@@ -79,7 +80,7 @@ func extractOpItems(raw string) ([]map[string]json.RawMessage, error) {
 	items := make([]map[string]json.RawMessage, 0, len(rawElems))
 	for _, elem := range rawElems {
 		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(elem, &obj); err != nil {
+		if err := jsonv2.Unmarshal(elem, &obj); err != nil {
 			items = append(items, nil)
 			continue
 		}
@@ -159,7 +160,7 @@ func validateOpItem(idx int, obj map[string]json.RawMessage, byID map[string]Sen
 	reason := ""
 	if rRaw, rFound := firstPresent(obj, "reason", "why"); rFound && string(rRaw) != "null" {
 		var rStr string
-		if err := json.Unmarshal(rRaw, &rStr); err != nil {
+		if err := jsonv2.Unmarshal(rRaw, &rStr); err != nil {
 			issues = append(issues, Issue{
 				Code:       "invalid_reason_type",
 				SentenceID: idStr,
@@ -199,7 +200,7 @@ func validateOpItem(idx int, obj map[string]json.RawMessage, byID map[string]Sen
 				EntryIndex: idx,
 			}), false
 		}
-		if err := json.Unmarshal(repRaw, &replacement); err != nil {
+		if err := jsonv2.Unmarshal(repRaw, &replacement); err != nil {
 			return Op{}, append(issues, Issue{
 				Code:       "invalid_replacement_type",
 				SentenceID: idStr,
@@ -227,7 +228,7 @@ func parseOpSentenceID(idx int, obj map[string]json.RawMessage, byID map[string]
 		return "", Sentence{}, &Issue{Code: "missing_id", Message: fmt.Sprintf("第 %d 条建议缺少句子 ID", entryNum), EntryIndex: idx}
 	}
 	var idStr string
-	if err := json.Unmarshal(idRaw, &idStr); err != nil {
+	if err := jsonv2.Unmarshal(idRaw, &idStr); err != nil {
 		return "", Sentence{}, &Issue{Code: "invalid_id_type", Message: fmt.Sprintf("第 %d 条建议的句子 ID 类型无效", entryNum), EntryIndex: idx}
 	}
 	idStr = strings.ToUpper(strings.TrimSpace(idStr))
@@ -253,7 +254,7 @@ func parseOpAction(idx int, idStr string, obj map[string]json.RawMessage) (Actio
 		return "", &Issue{Code: "missing_action", SentenceID: idStr, Message: fmt.Sprintf("第 %d 条建议缺少动作", entryNum), EntryIndex: idx}
 	}
 	var actStr string
-	if err := json.Unmarshal(actRaw, &actStr); err != nil {
+	if err := jsonv2.Unmarshal(actRaw, &actStr); err != nil {
 		return "", &Issue{Code: "invalid_action_type", SentenceID: idStr, Message: fmt.Sprintf("第 %d 条建议的动作类型无效", entryNum), EntryIndex: idx}
 	}
 	action, ok := normalizeAction(actStr)
