@@ -19,6 +19,7 @@ const (
 	KindCorpusExtract   Kind = "corpus_extract"
 	KindRewrite         Kind = "rewrite"
 	KindTranslation     Kind = "translation"
+	KindStyleLearning   Kind = "style_learning"
 )
 
 // Status describes the lifecycle state of a task entry.

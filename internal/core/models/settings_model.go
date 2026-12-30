@@ -114,6 +114,7 @@ type AppSettings struct {
 	ReasoningContextPolicy   ReasoningContextPolicy  `json:"reasoningContextPolicy"`
 	DynamicContextActivation bool                    `json:"dynamicContextActivation"`
 	Skills                   []Skill                 `json:"skills"`
+	StyleLibrary             StyleLibrary            `json:"styleLibrary,omitzero"`
 	CorpusLibraries          []CorpusLibrary         `json:"corpusLibraries"`
 	CharacterLibrary         []CharacterCard         `json:"characterLibrary,omitempty"`
 	Theme                    AppTheme                `json:"theme"`
@@ -296,6 +297,7 @@ func (s *AppSettings) Normalize() {
 	ensureSlice(&s.AIFlavorRuleItems)
 	ensureSlice(&s.PromptBlockPreferences)
 	ensureSlice(&s.Skills)
+	s.StyleLibrary.Normalize()
 	s.normalizeCorpusLibraries()
 	s.normalizeCharacterLibrary()
 	ensureSlice(&s.ChatShortcuts)

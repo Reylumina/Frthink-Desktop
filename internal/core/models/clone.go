@@ -45,6 +45,7 @@ func CloneAppSettings(src AppSettings) AppSettings {
 	out.AIFlavorRuleItems = slices.Clone(src.AIFlavorRuleItems)
 	out.PromptBlockPreferences = slices.Clone(src.PromptBlockPreferences)
 	out.Skills = slices.Clone(src.Skills)
+	out.StyleLibrary = CloneStyleLibrary(src.StyleLibrary)
 	out.CorpusLibraries = slices.Clone(src.CorpusLibraries)
 	for i := range out.CorpusLibraries {
 		library := &out.CorpusLibraries[i]

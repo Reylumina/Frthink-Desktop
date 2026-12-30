@@ -21,6 +21,9 @@ const PresetID = "__global_preset"
 // FlavorID selects the AI flavor rules document in the index.
 const FlavorID = "__ai_flavor"
 
+// StyleLibID selects the v0.8.405 Style Library workspace in the index.
+const StyleLibID = "__style_library"
+
 // Selection is a reactive string selection readable and writable by the view.
 type Selection interface {
 	ui.Reader[string]
@@ -45,6 +48,8 @@ type Props struct {
 	OnToggle           func(id string, enabled bool)
 	OnSave             func() bool
 	OnToast            func(text string)
+	StyleLibContent    func()
+	StyleLibCount      int
 }
 
 // Render draws the skills workspace: a master-detail pair at wide widths and a
@@ -133,6 +138,13 @@ func skillsList(p Props, selSig Selection, selectID func(string)) {
 		ui.DynamicOn(flavorPreview, func(detail string) {
 			fixedSkillRow(FlavorID, "去 AI 味规则", detail, sel, selectID)
 		})
+		if p.StyleLibContent != nil {
+			styleDetail := "管理与学习写作风格"
+			if p.StyleLibCount > 0 {
+				styleDetail = "已收录文风技能"
+			}
+			fixedSkillRow(StyleLibID, "文风库", styleDetail, sel, selectID)
+		}
 	})
 }
 
@@ -193,6 +205,11 @@ func skillEditor(p Props, selected string) {
 	case FlavorID:
 		flavorRulesEditor(p)
 		return
+	case StyleLibID:
+		if p.StyleLibContent != nil {
+			p.StyleLibContent()
+			return
+		}
 	}
 	skill := skillByID(p.Skills, selected)
 	if skill == nil {

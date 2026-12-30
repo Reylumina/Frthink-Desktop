@@ -461,6 +461,7 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 	in := runtime.PromptInputs{
 		ProjectID:                s.Project.ID,
 		AssistantSupplement:      s.Payload.AssistantSupplement,
+		SelectedStyleSkillID:     s.Payload.SelectedStyleSkillID,
 		BodyText:                 s.Body.String(),
 		BodyPromptSendWhole:      s.Payload.BodyPromptSendWhole,
 		BodyPromptTailCodePoints: s.Payload.BodyPromptTailCodePoints,

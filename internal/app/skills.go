@@ -1,23 +1,65 @@
 package app
 
 import (
+	"context"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/skillsview"
+	"frthink/internal/app/stylelibview"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
+	"frthink/internal/core/workflow"
+	"frthink/internal/engine/runtime"
 )
+
+const styleLearningCheckpointID = "active"
 
 type skillsController struct {
 	app          *App
 	defaultMemo  *ui.Memo[string]
 	selectedMemo *ui.Memo[string]
 	rev          ui.Signal[uint64]
+
+	styleStore       *ui.Store[[]models.StyleSkill]
+	styleSelected    *ui.Signal[string]
+	bookStyleID      *ui.Signal[string]
+	learnOpen        *ui.Signal[bool]
+	learnBusy        *ui.Signal[bool]
+	learnStage       *ui.Signal[string]
+	learnSource      *ui.Signal[string]
+	hasCheckpoint    *ui.Signal[bool]
+	importOpen       *ui.Signal[bool]
+	importMode       *ui.Signal[string]
+	importText       *ui.Signal[string]
+	importStripNames *ui.Signal[bool]
+	importBusy       *ui.Signal[bool]
+	importResult     *ui.Signal[*models.ImportedAsset]
+	importError      *ui.Signal[string]
+	learnTask        taskrun.Slot
 }
 
 func newSkillsController(a *App) *skillsController {
-	c := &skillsController{app: a}
+	c := &skillsController{
+		app:              a,
+		styleStore:       ui.NewStore([]models.StyleSkill{}),
+		styleSelected:    ui.NewSignal(""),
+		bookStyleID:      ui.NewSignal(""),
+		learnOpen:        ui.NewSignal(false),
+		learnBusy:        ui.NewSignal(false),
+		learnStage:       ui.NewSignal(""),
+		learnSource:      ui.NewSignal(""),
+		hasCheckpoint:    ui.NewSignal(false),
+		importOpen:       ui.NewSignal(false),
+		importMode:       ui.NewSignal(workflow.ImportModeStyle),
+		importText:       ui.NewSignal(""),
+		importStripNames: ui.NewSignal(true),
+		importBusy:       ui.NewSignal(false),
+		importResult:     ui.NewSignal[*models.ImportedAsset](nil),
+		importError:      ui.NewSignal(""),
+	}
 	c.defaultMemo = ui.NewMemo(func() string {
 		_ = c.rev.Get()
 		if len(c.app.settings.Skills) > 0 {
@@ -79,10 +121,261 @@ func (c *skillsController) workspace() {
 				c.app.universe.saveSettings()
 				c.bumpRev()
 			},
-			OnSave:  c.app.universe.saveSettings,
-			OnToast: c.app.Toast,
+			OnSave:          c.app.universe.saveSettings,
+			OnToast:         c.app.Toast,
+			StyleLibContent: c.styleLibraryView,
+			StyleLibCount:   len(settings.StyleLibrary.Skills),
 		})
 	})
+}
+
+func (c *skillsController) syncStyleState() {
+	c.styleStore.Set(models.CloneStyleLibrary(c.app.settings.StyleLibrary).Skills)
+	if c.styleSelected.Peek() == "" && len(c.app.settings.StyleLibrary.Skills) > 0 {
+		c.styleSelected.Set(c.app.settings.StyleLibrary.Skills[0].ID)
+	}
+	bookID := ""
+	if c.app.session != nil {
+		bookID = c.app.session.Payload.SelectedStyleSkillID
+	}
+	c.bookStyleID.Set(bookID)
+	c.hasCheckpoint.Set(runtime.HasStyleCheckpoint(c.app.ws, styleLearningCheckpointID))
+}
+
+func (c *skillsController) styleLibraryView() {
+	c.syncStyleState()
+	stylelibview.Render(stylelibview.Props{
+		Styles:           c.styleStore,
+		Selected:         c.styleSelected,
+		BookStyleID:      c.bookStyleID,
+		HasSession:       c.app.session != nil,
+		Narrow:           isNarrow() || c.app.pageWidth() < 900,
+		LearnOpen:        c.learnOpen,
+		LearningBusy:     c.learnBusy,
+		LearningStage:    c.learnStage,
+		LearningSource:   c.learnSource,
+		HasCheckpoint:    c.hasCheckpoint,
+		ImportOpen:       c.importOpen,
+		ImportMode:       c.importMode,
+		ImportText:       c.importText,
+		ImportStripNames: c.importStripNames,
+		ImportBusy:       c.importBusy,
+		ImportResult:     c.importResult,
+		ImportError:      c.importError,
+		OnSelect:         func(id string) { c.styleSelected.Set(id) },
+		OnToggle: func(id string, enabled bool) {
+			if s := c.app.settings.StyleLibrary.Find(id); s != nil {
+				s.Enabled = enabled
+				s.UpdatedAt = models.Now()
+			}
+			c.app.universe.saveSettings()
+		},
+		OnMountForBook:  c.mountStyleForBook,
+		OnDelete:        c.deleteStyleSkill,
+		OnConfirmDelete: c.app.confirm.confirmDelete,
+		OnSave: func() bool {
+			c.app.settings.StyleLibrary.Skills = slices.Clone(c.styleStore.Peek())
+			return c.app.universe.saveSettings()
+		},
+		OnUseCurrentBook: func() {
+			if c.app.session == nil {
+				return
+			}
+			c.learnSource.Set(c.app.session.Body.String())
+		},
+		OnStartLearn:  func(source string) { c.startStyleLearning(source, false) },
+		OnResumeLearn: func() { c.startStyleLearning(c.learnSource.Peek(), true) },
+		OnRunImport:   c.runImportConvert,
+		OnApplyImport: c.applyImportedAsset,
+		OnToast:       c.app.Toast,
+	})
+}
+
+func (c *skillsController) mountStyleForBook(id string) {
+	if c.app.session == nil {
+		return
+	}
+	c.app.session.Payload.SelectedStyleSkillID = id
+	c.app.session.scheduleSave(c.app)
+	c.bookStyleID.Set(id)
+	if id == "" {
+		c.app.Toast("已取消当前书文风挂载")
+	} else {
+		c.app.Toast("已挂载文风到当前书")
+	}
+}
+
+func (c *skillsController) deleteStyleSkill(id string) {
+	lib := &c.app.settings.StyleLibrary
+	lib.Skills = slices.DeleteFunc(lib.Skills, func(s models.StyleSkill) bool { return s.ID == id })
+	if lib.Selected == id {
+		lib.Selected = ""
+	}
+	if c.app.session != nil && c.app.session.Payload.SelectedStyleSkillID == id {
+		c.app.session.Payload.SelectedStyleSkillID = ""
+		c.app.session.scheduleSave(c.app)
+		c.bookStyleID.Set("")
+	}
+	c.styleStore.Set(slices.Clone(lib.Skills))
+	if c.styleSelected.Peek() == id {
+		next := ""
+		if len(lib.Skills) > 0 {
+			next = lib.Skills[0].ID
+		}
+		c.styleSelected.Set(next)
+	}
+	if c.app.universe.saveSettings() {
+		c.app.Toast("已删除文风")
+	}
+}
+
+func (c *skillsController) startStyleLearning(source string, resume bool) {
+	if c.learnTask.Active() {
+		return
+	}
+	if !resume && strings.TrimSpace(source) == "" {
+		c.app.Toast("请先粘贴样本正文")
+		return
+	}
+	provider := c.app.settings.ActiveProvider()
+	if provider == nil {
+		c.app.Toast("先在设置里添加 AI 服务商")
+		return
+	}
+	key := c.app.providerCtrl.providerAPIKey(provider)
+	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
+		c.app.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
+		return
+	}
+	cpStore := runtime.StyleCheckpointStore(c.app.ws)
+	if !resume {
+		runtime.DeleteStyleCheckpoint(c.app.ws, styleLearningCheckpointID)
+		c.hasCheckpoint.Set(false)
+	}
+	ctx, run, cancel := c.learnTask.Start(c.app.lifecycleContext())
+	c.learnBusy.Set(true)
+	c.learnStage.Set("准备提炼文风…")
+	c.app.tasks.Start(taskrun.KindStyleLearning, run, "文风学习")
+	settingsCopy := models.CloneAppSettings(c.app.settings)
+	providerCopy := *provider
+	go func() {
+		defer cancel()
+		skill, _, err := c.app.ai.RunStyleLearning(ctx, settingsCopy, providerCopy, key, styleLearningCheckpointID, source, cpStore, func(stage string, done, total int, _ models.StyleCheckpoint) {
+			c.app.Update(func() {
+				if !c.learnTask.Current(run) {
+					return
+				}
+				c.app.tasks.Progress(taskrun.KindStyleLearning, run, done, total, stage, stage)
+				c.learnStage.Set("已完成阶段：" + stage)
+				c.hasCheckpoint.Set(done < total)
+			})
+		})
+		c.app.Update(func() {
+			if !c.learnTask.Current(run) {
+				return
+			}
+			c.learnTask.Finish(run)
+			c.learnBusy.Set(false)
+			if ctx.Err() == context.Canceled {
+				c.app.tasks.Cancel(taskrun.KindStyleLearning, run)
+				return
+			}
+			if err != nil {
+				c.learnStage.Set("提炼失败：" + err.Error())
+				c.app.tasks.Fail(taskrun.KindStyleLearning, run, err.Error())
+				c.app.Toast("文风学习失败：" + err.Error())
+				c.hasCheckpoint.Set(runtime.HasStyleCheckpoint(c.app.ws, styleLearningCheckpointID))
+				return
+			}
+			c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, skill)
+			c.styleStore.Set(slices.Clone(c.app.settings.StyleLibrary.Skills))
+			c.styleSelected.Set(skill.ID)
+			c.hasCheckpoint.Set(false)
+			c.learnStage.Set("提炼完成：" + skill.Name)
+			c.app.universe.saveSettings()
+			c.app.tasks.Complete(taskrun.KindStyleLearning, run, "已生成文风："+skill.Name)
+			c.app.Toast("已生成文风：" + skill.Name)
+		})
+	}()
+}
+
+func (c *skillsController) runImportConvert(mode, raw string, stripNames bool) {
+	if strings.TrimSpace(raw) == "" {
+		c.importError.Set("请先粘贴待转换资料")
+		return
+	}
+	provider := c.app.settings.ActiveProvider()
+	if provider == nil {
+		c.importError.Set("先在设置里添加 AI 服务商")
+		return
+	}
+	key := c.app.providerCtrl.providerAPIKey(provider)
+	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
+		c.importError.Set("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
+		return
+	}
+	c.importBusy.Set(true)
+	c.importError.Set("")
+	c.importResult.Set(nil)
+	settingsCopy := models.CloneAppSettings(c.app.settings)
+	providerCopy := *provider
+	ctx := c.app.lifecycleContext()
+	go func() {
+		asset, err := c.app.ai.ConvertImportedAsset(ctx, settingsCopy, providerCopy, key, mode, raw, stripNames)
+		c.app.Update(func() {
+			c.importBusy.Set(false)
+			if err != nil {
+				c.importError.Set(err.Error())
+				return
+			}
+			c.importResult.Set(&asset)
+		})
+	}()
+}
+
+func (c *skillsController) applyImportedAsset(mode string, asset models.ImportedAsset) {
+	name := strings.TrimSpace(asset.Name)
+	if name == "" {
+		name = "导入条目"
+	}
+	if mode == workflow.ImportModeSkill {
+		skill := models.Skill{
+			ID:      models.NewID(),
+			Name:    name,
+			Content: asset.SkillPrompt,
+			Enabled: true,
+		}
+		c.app.settings.Skills = append(c.app.settings.Skills, skill)
+		c.setSelected(skill.ID)
+		c.bumpRev()
+		c.app.universe.saveSettings()
+		c.importResult.Set(nil)
+		c.importOpen.Set(false)
+		c.app.Toast("已导入技能：" + name)
+		return
+	}
+	styleSkill := models.StyleSkill{
+		ID:            models.NewID(),
+		Name:          name,
+		Enabled:       true,
+		Summary:       asset.Summary,
+		Tags:          slices.Clone(asset.Tags),
+		SkillPrompt:   asset.Instruction,
+		AvoidPatterns: slices.Clone(asset.AvoidPatterns),
+		CreatedAt:     models.Now(),
+		UpdatedAt:     models.Now(),
+	}
+	if styleSkill.SkillPrompt == "" {
+		styleSkill.SkillPrompt = asset.SkillPrompt
+	}
+	styleSkill.Normalize()
+	c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, styleSkill)
+	c.styleStore.Set(slices.Clone(c.app.settings.StyleLibrary.Skills))
+	c.styleSelected.Set(styleSkill.ID)
+	c.app.universe.saveSettings()
+	c.importResult.Set(nil)
+	c.importOpen.Set(false)
+	c.app.Toast("已导入文风：" + name)
 }
 
 func (c *skillsController) selectedSignal() *ui.Memo[string] { return c.selectedMemo }

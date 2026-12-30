@@ -13,17 +13,18 @@ import (
 // PromptInputs is an immutable view of everything prompt assembly reads.
 // Callers clone shared slices before passing them to a background goroutine.
 type PromptInputs struct {
-	ProjectID           string
-	World               models.WorldBook
-	AssistantSupplement string
-	EnabledUniverseIDs  []string
-	LocalSources        []models.LocalSourceDocument
-	SharedSources       []models.LocalSourceDocument
-	SourceWS            *workspace.Service
-	Settings            models.AppSettings
-	AgentMode           bool
-	Agent               models.AgentProfile
-	History             []models.ChatMessage
+	ProjectID            string
+	World                models.WorldBook
+	AssistantSupplement  string
+	EnabledUniverseIDs   []string
+	SelectedStyleSkillID string
+	LocalSources         []models.LocalSourceDocument
+	SharedSources        []models.LocalSourceDocument
+	SourceWS             *workspace.Service
+	Settings             models.AppSettings
+	AgentMode            bool
+	Agent                models.AgentProfile
+	History              []models.ChatMessage
 
 	BodyText                 string
 	Window                   *workspace.BodyWindow
@@ -78,6 +79,25 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		in.EnabledUniverseIDs,
 		bodyRange,
 	).WithSourceDocuments(sourceDocs)
+	if skill := in.Settings.StyleLibrary.ActiveEnabled(in.SelectedStyleSkillID); skill != nil {
+		examples := make([]prompts.StyleExample, 0, len(skill.Examples))
+		for _, ex := range skill.Examples {
+			if text := ex.EffectiveText(); text != "" {
+				examples = append(examples, prompts.StyleExample{
+					Title: ex.Title,
+					Text:  text,
+					Note:  ex.EffectiveNote(),
+				})
+			}
+		}
+		assembly.StyleSkill = &prompts.StyleSkillInput{
+			ID:            skill.ID,
+			Name:          skill.Name,
+			Prompt:        skill.SkillPrompt,
+			AvoidPatterns: slices.Clone(skill.AvoidPatterns),
+			Examples:      examples,
+		}
+	}
 
 	history := in.History
 	if in.Settings.ExcludeAssistantChatHistory {
