@@ -1,6 +1,8 @@
 package prompts
 
 import (
+	"strings"
+
 	"frthink/internal/core/models"
 )
 
@@ -31,6 +33,88 @@ const (
 	ScopeCurrentTurn PromptScope = "CURRENT_TURN"
 	ScopeUnknown     PromptScope = "UNKNOWN"
 )
+
+// AllPromptCategories returns all nine prompt block categories in default compile order.
+func AllPromptCategories() []PromptCategory {
+	return []PromptCategory{
+		CategoryAgentPrompt,
+		CategoryPreset,
+		CategorySkill,
+		CategoryAIFlavorRules,
+		CategoryWorldbook,
+		CategoryCharacter,
+		CategoryChatHistory,
+		CategoryAuthoritativeBody,
+		CategoryUserInput,
+	}
+}
+
+// DefaultScopeForCategory returns the default lifecycle scope for a prompt category.
+func DefaultScopeForCategory(cat PromptCategory) PromptScope {
+	switch cat {
+	case CategoryPreset, CategorySkill, CategoryAIFlavorRules:
+		return ScopeGlobal
+	case CategoryAgentPrompt, CategoryWorldbook, CategoryCharacter, CategoryAuthoritativeBody:
+		return ScopeProject
+	case CategoryChatHistory:
+		return ScopeProject
+	case CategoryUserInput:
+		return ScopeCurrentTurn
+	default:
+		return ScopeUnknown
+	}
+}
+
+// ScopeLabel returns the localized short label for a prompt scope badge.
+func ScopeLabel(scope PromptScope) string {
+	switch scope {
+	case ScopeSystem:
+		return "全局"
+	case ScopeGlobal:
+		return "宇宙"
+	case ScopeProject:
+		return "书稿"
+	case ScopeCurrentTurn:
+		return "本轮"
+	default:
+		return "会话"
+	}
+}
+
+// ResolveSourceCategoryAndScope classifies a RequestSnapshot source ID into its
+// prompt category and lifecycle scope.
+func ResolveSourceCategoryAndScope(source string) (PromptCategory, PromptScope) {
+	switch {
+	case source == "task:writing-pov":
+		return CategoryAgentPrompt, ScopeCurrentTurn
+	case source == "preset:global":
+		return CategoryPreset, ScopeGlobal
+	case source == "rules:ai-flavor":
+		return CategoryAIFlavorRules, ScopeGlobal
+	case source == "body:authoritative":
+		return CategoryAuthoritativeBody, ScopeProject
+	case source == "summary:long-term" || strings.HasPrefix(source, "summary:conversation:"):
+		return CategoryChatHistory, ScopeProject
+	case strings.HasPrefix(source, "assistant:project:"):
+		return CategoryAgentPrompt, ScopeProject
+	case strings.HasPrefix(source, "skill:style:"):
+		return CategorySkill, ScopeProject
+	case strings.HasPrefix(source, "skill:"):
+		return CategorySkill, ScopeGlobal
+	case strings.HasPrefix(source, "universe:") || strings.HasPrefix(source, "corpus:"):
+		return CategoryWorldbook, ScopeGlobal
+	case strings.HasPrefix(source, "world:") || strings.HasPrefix(source, "worldbook:") || strings.HasPrefix(source, "sourceDoc:") || strings.HasPrefix(source, "narrative:"):
+		return CategoryWorldbook, ScopeProject
+	case strings.HasPrefix(source, "character:") || strings.HasPrefix(source, "character/"):
+		return CategoryCharacter, ScopeProject
+	case strings.HasPrefix(source, "worldbook/") || strings.HasPrefix(source, "narrative/") || strings.HasPrefix(source, "corpus/"):
+		return CategoryWorldbook, ScopeProject
+	case strings.HasPrefix(source, "task:"):
+		return CategoryAgentPrompt, ScopeCurrentTurn
+	default:
+		return "", ScopeUnknown
+	}
+}
 
 // StyleExample is one reference excerpt attached to a style skill block.
 type StyleExample struct {

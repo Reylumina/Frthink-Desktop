@@ -169,15 +169,26 @@ func TestGlobalPresetsAndAIFlavorRules(t *testing.T) {
 
 	var norm AppSettings
 	norm.Normalize()
-	if norm.GlobalPresetItems == nil || norm.AIFlavorRuleItems == nil {
-		t.Fatalf("Normalize should initialize GlobalPresetItems and AIFlavorRuleItems to non-nil slices")
+	if norm.GlobalPresetItems == nil || norm.AIFlavorRuleItems == nil || norm.PromptBlockPreferences == nil {
+		t.Fatalf("Normalize should initialize GlobalPresetItems, AIFlavorRuleItems, and PromptBlockPreferences to non-nil slices")
 	}
 
+	seeded := MigrateLegacyGlobalPreset("")
+	if len(seeded) != 1 || seeded[0].ID != "official-compliance-default" {
+		t.Fatalf("MigrateLegacyGlobalPreset empty = %+v", seeded)
+	}
+	migratedPreset := MigrateLegacyGlobalPreset("  保持冷静  ")
+	if len(migratedPreset) != 1 || migratedPreset[0].Content != "保持冷静" || !migratedPreset[0].Enabled {
+		t.Fatalf("MigrateLegacyGlobalPreset legacy = %+v", migratedPreset)
+	}
+
+	composite.PromptBlockPreferences = []PromptBlockPreference{{Category: "全局预设", Enabled: false, Order: 20}}
 	cloned := CloneAppSettings(composite)
 	cloned.GlobalPresetItems[0].Content = "mutated"
 	cloned.AIFlavorRuleItems[0].Text = "mutated"
-	if composite.GlobalPresetItems[0].Content == "mutated" || composite.AIFlavorRuleItems[0].Text == "mutated" {
-		t.Fatalf("CloneAppSettings should copy GlobalPresetItems and AIFlavorRuleItems")
+	cloned.PromptBlockPreferences[0].Enabled = true
+	if composite.GlobalPresetItems[0].Content == "mutated" || composite.AIFlavorRuleItems[0].Text == "mutated" || composite.PromptBlockPreferences[0].Enabled {
+		t.Fatalf("CloneAppSettings should copy GlobalPresetItems, AIFlavorRuleItems, and PromptBlockPreferences")
 	}
 }
 

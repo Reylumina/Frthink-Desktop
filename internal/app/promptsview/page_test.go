@@ -122,3 +122,52 @@ func TestSelectingSnapshotUpdatesDetailReactively(t *testing.T) {
 	}
 	assertReactiveClean(t, tt)
 }
+
+func TestPipelinePanelAndPOVBadge(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	expanded := ui.NewSignal(false)
+	var resetCalls int
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Snapshots: []models.RequestSnapshot{
+				{
+					ID:                   "snap-pov",
+					CreatedAt:            models.Date{Time: now},
+					ModelID:              "model-pov",
+					SourceIDs:            []string{"preset:global", "task:writing-pov"},
+					Messages:             []models.LLMMessage{{Role: "system", Content: "系统"}},
+					EstimatedInputTokens: 120,
+					InputBudgetTokens:    10000,
+				},
+			},
+			Selected:          ui.NewSignal(0),
+			PipelineExpanded:  expanded,
+			OnResetCategories: func() { resetCalls++ },
+			ContentWidth:      1120,
+			UIFont:            design.FontFamily,
+		})
+	}, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("叙事视角锁定 · 本轮") {
+		t.Fatalf("expected POV badge, texts = %q", tt.Texts())
+	}
+	if !tt.HasText("编译管线与分类（405）") || !tt.HasText("已收起") {
+		t.Fatalf("expected collapsed pipeline header, texts = %q", tt.Texts())
+	}
+	if err := tt.Click("编译管线与分类（405）"); err != nil {
+		t.Fatalf("expand pipeline: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("已展开") || !tt.HasText("AI 味审查规则") || !tt.HasText("全局预设") {
+		t.Fatalf("expected expanded 9-category controls, texts = %q", tt.Texts())
+	}
+	if err := tt.Click("恢复默认"); err != nil {
+		t.Fatalf("click reset: %v", err)
+	}
+	if resetCalls != 1 {
+		t.Fatalf("OnResetCategories calls = %d, want 1", resetCalls)
+	}
+	assertReactiveClean(t, tt)
+}

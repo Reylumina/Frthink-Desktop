@@ -43,6 +43,7 @@ func CloneAppSettings(src AppSettings) AppSettings {
 	out.EnabledUniverseEntryIDs = slices.Clone(src.EnabledUniverseEntryIDs)
 	out.GlobalPresetItems = slices.Clone(src.GlobalPresetItems)
 	out.AIFlavorRuleItems = slices.Clone(src.AIFlavorRuleItems)
+	out.PromptBlockPreferences = slices.Clone(src.PromptBlockPreferences)
 	out.Skills = slices.Clone(src.Skills)
 	out.CorpusLibraries = slices.Clone(src.CorpusLibraries)
 	for i := range out.CorpusLibraries {

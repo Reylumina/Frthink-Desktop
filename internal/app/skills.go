@@ -41,19 +41,37 @@ func (c *skillsController) bumpRev() {
 }
 
 func (c *skillsController) workspace() {
+	c.app.ensureGlobalPresetItems()
+	c.app.ensureAIFlavorRuleItems()
 	ui.Dynamic(func() {
 		c.rev.Get()
 		settings := &c.app.settings
 		skillsview.Render(skillsview.Props{
 			Skills:          settings.Skills,
-			GlobalPreset:    &settings.GlobalPreset,
-			AIFlavorRules:   &settings.AIFlavorRules,
+			GlobalPresets:   c.app.globalPresets,
+			AIFlavorRules:   c.app.aiFlavorRules,
 			Selected:        c.selectedSignal(),
 			Narrow:          isNarrow() || c.app.pageWidth() < 900,
 			OnSelect:        c.setSelected,
 			OnCreate:        c.newSkill,
 			OnDelete:        c.deleteSkill,
 			OnConfirmDelete: c.app.confirm.confirmDelete,
+			OnAddPreset: func() {
+				c.app.addGlobalPreset()
+				c.app.scheduleSettingsSave()
+			},
+			OnDeletePreset: func(id string) {
+				c.app.removeGlobalPreset(id)
+				c.app.scheduleSettingsSave()
+			},
+			OnAddFlavorRule: func() {
+				c.app.addAIFlavorRule()
+				c.app.scheduleSettingsSave()
+			},
+			OnDeleteFlavorRule: func(id string) {
+				c.app.removeAIFlavorRule(id)
+				c.app.scheduleSettingsSave()
+			},
 			OnToggle: func(id string, enabled bool) {
 				if saved := c.skillByID(id); saved != nil {
 					saved.Enabled = enabled

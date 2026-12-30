@@ -17,16 +17,21 @@ import (
 
 // Props describes everything the prompt review page needs from its owner.
 type Props struct {
-	Snapshots    []models.RequestSnapshot
-	Selected     *ui.Signal[int]
-	OnSelect     func(int)
-	OnDelete     func(snapshotID string)
-	OnClear      func()
-	ContentWidth float32
-	UIFont       string
-	Narrow       bool
-	OnBack       func()
-	OnCopy       func(text, toast string)
+	Snapshots         []models.RequestSnapshot
+	Selected          *ui.Signal[int]
+	BlockPreferences  []models.PromptBlockPreference
+	PipelineExpanded  *ui.Signal[bool]
+	OnSelect          func(int)
+	OnDelete          func(snapshotID string)
+	OnClear           func()
+	OnToggleCategory  func(category string, enabled bool)
+	OnMoveCategory    func(category string, delta int)
+	OnResetCategories func()
+	ContentWidth      float32
+	UIFont            string
+	Narrow            bool
+	OnBack            func()
+	OnCopy            func(text, toast string)
 }
 
 // Render draws the prompt review page.
@@ -35,6 +40,10 @@ func Render(p Props) {
 	selected := p.Selected
 	if selected == nil {
 		selected = ui.NewSignal(0)
+	}
+	expanded := p.PipelineExpanded
+	if expanded == nil {
+		expanded = ui.NewSignal(false)
 	}
 	detail := func(narrow bool) {
 		ui.Dynamic(func() {
@@ -65,6 +74,7 @@ func Render(p Props) {
 			})
 		})
 		kit.HairlineRule()
+		pipelinePanel(p, expanded)
 		if len(snapshots) == 0 {
 			kit.EmptyState(kit.IconBook, "还没有请求记录", "发送对话后保存完整提示词。", "", nil)
 			return
@@ -233,14 +243,7 @@ func promptDetail(p Props, snap models.RequestSnapshot, narrow bool) {
 			style.FontFeatures("tnum"),
 		)
 		if len(snap.SourceIDs) > 0 {
-			sources := make([]string, 0, len(snap.SourceIDs))
-			for _, source := range snap.SourceIDs {
-				sources = append(sources, promptSourceLabel(source))
-			}
-			ui.Text("来源："+strings.Join(sources, " · ")).Style(
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-				style.FontSize(design.TypeCaptionSize),
-			)
+			sourceBadges(snap.SourceIDs)
 		}
 		if snap.OmittedHistoryMessages > 0 {
 			ui.Textf("为了放进上下文，省略了 %d 条历史消息", snap.OmittedHistoryMessages).Style(

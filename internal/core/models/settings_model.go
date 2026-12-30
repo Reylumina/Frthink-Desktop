@@ -94,28 +94,29 @@ type ChatShortcut struct {
 
 // AppSettings is the global settings document.
 type AppSettings struct {
-	Providers                []ProviderSetting      `json:"providers"`
-	ActiveProviderID         string                 `json:"activeProviderID"`
-	Credentials              []APICredentialProfile `json:"credentials,omitempty"`
-	CorpusEnabled            bool                   `json:"corpusEnabled"`
-	OwnerID                  string                 `json:"ownerID"`
-	StreamByDefault          bool                   `json:"streamByDefault"`
-	NativeReadTools          bool                   `json:"nativeReadTools"`
-	UniverseEntries          []UniverseEntry        `json:"universeEntries"`
-	EnabledUniverseEntryIDs  []string               `json:"enabledUniverseEntryIDs"`
-	GlobalPreset             string                 `json:"globalPreset"`
-	GlobalPresetItems        []GlobalPresetItem     `json:"globalPresetItems,omitempty"`
-	AIFlavorRules            string                 `json:"aiFlavorRules"`
-	AIFlavorRuleItems        []AIFlavorRule         `json:"aiFlavorRuleItems,omitempty"`
-	ReinforceStyleAtTail     bool                   `json:"reinforceStyleAtTail"`
-	SleepTimeStateSync       bool                   `json:"sleepTimeStateSync"`
-	AutoSceneContextPruning  bool                   `json:"autoSceneContextPruning"`
-	ReasoningContextPolicy   ReasoningContextPolicy `json:"reasoningContextPolicy"`
-	DynamicContextActivation bool                   `json:"dynamicContextActivation"`
-	Skills                   []Skill                `json:"skills"`
-	CorpusLibraries          []CorpusLibrary        `json:"corpusLibraries"`
-	CharacterLibrary         []CharacterCard        `json:"characterLibrary,omitempty"`
-	Theme                    AppTheme               `json:"theme"`
+	Providers                []ProviderSetting       `json:"providers"`
+	ActiveProviderID         string                  `json:"activeProviderID"`
+	Credentials              []APICredentialProfile  `json:"credentials,omitempty"`
+	CorpusEnabled            bool                    `json:"corpusEnabled"`
+	OwnerID                  string                  `json:"ownerID"`
+	StreamByDefault          bool                    `json:"streamByDefault"`
+	NativeReadTools          bool                    `json:"nativeReadTools"`
+	UniverseEntries          []UniverseEntry         `json:"universeEntries"`
+	EnabledUniverseEntryIDs  []string                `json:"enabledUniverseEntryIDs"`
+	GlobalPreset             string                  `json:"globalPreset"`
+	GlobalPresetItems        []GlobalPresetItem      `json:"globalPresetItems,omitempty"`
+	AIFlavorRules            string                  `json:"aiFlavorRules"`
+	AIFlavorRuleItems        []AIFlavorRule          `json:"aiFlavorRuleItems,omitempty"`
+	PromptBlockPreferences   []PromptBlockPreference `json:"promptBlockPreferences,omitempty"`
+	ReinforceStyleAtTail     bool                    `json:"reinforceStyleAtTail"`
+	SleepTimeStateSync       bool                    `json:"sleepTimeStateSync"`
+	AutoSceneContextPruning  bool                    `json:"autoSceneContextPruning"`
+	ReasoningContextPolicy   ReasoningContextPolicy  `json:"reasoningContextPolicy"`
+	DynamicContextActivation bool                    `json:"dynamicContextActivation"`
+	Skills                   []Skill                 `json:"skills"`
+	CorpusLibraries          []CorpusLibrary         `json:"corpusLibraries"`
+	CharacterLibrary         []CharacterCard         `json:"characterLibrary,omitempty"`
+	Theme                    AppTheme                `json:"theme"`
 	// ThemeName selects one of the six palette families. It is optional and
 	// additive: an archive written before the families existed has none, and
 	// resolves to the neutral desk.
@@ -293,6 +294,7 @@ func (s *AppSettings) Normalize() {
 	ensureSlice(&s.EnabledUniverseEntryIDs)
 	ensureSlice(&s.GlobalPresetItems)
 	ensureSlice(&s.AIFlavorRuleItems)
+	ensureSlice(&s.PromptBlockPreferences)
 	ensureSlice(&s.Skills)
 	s.normalizeCorpusLibraries()
 	s.normalizeCharacterLibrary()

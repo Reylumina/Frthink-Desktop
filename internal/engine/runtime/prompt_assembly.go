@@ -116,8 +116,20 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 
 	rawBlocks := prompts.WritingBlocks(assembly)
 	rawBlocks = append(rawBlocks, assembly.AppendedBlocks...)
+	blockPrefs := make([]prompts.BlockPreference, 0, len(in.Settings.PromptBlockPreferences))
+	for _, pref := range in.Settings.PromptBlockPreferences {
+		if pref.Category == "" {
+			continue
+		}
+		blockPrefs = append(blockPrefs, prompts.BlockPreference{
+			Category: prompts.PromptCategory(pref.Category),
+			Enabled:  pref.Enabled,
+			Order:    pref.Order,
+		})
+	}
 	filteredBlocks := prompts.FilterBlocks(rawBlocks, prompts.CompileOptions{
-		Purpose: prompts.PurposeWriting,
+		Purpose:          prompts.PurposeWriting,
+		BlockPreferences: blockPrefs,
 	})
 	out.SourceIDs = make([]string, 0, len(filteredBlocks))
 	for _, block := range filteredBlocks {

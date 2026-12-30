@@ -118,7 +118,7 @@ func (c *rewriteController) input(s *Session) workflow.RewriteInput {
 		After:         c.after,
 		Instruction:   c.instruction,
 		StyleTemplate: s.Payload.World.StyleTemplate,
-		FlavorRules:   c.app.settings.AIFlavorRules,
+		FlavorRules:   c.app.snapshot().EffectiveAIFlavorRules(),
 	}
 }
 

@@ -16,6 +16,8 @@ type settingsService struct {
 	agents        *ui.Store[[]models.AgentProfile]
 	skillProfiles *ui.Store[[]models.SkillProfile]
 	chatShortcuts *ui.Store[[]models.ChatShortcut]
+	globalPresets *ui.Store[[]models.GlobalPresetItem]
+	aiFlavorRules *ui.Store[[]models.AIFlavorRule]
 }
 
 func newSettings(settings models.AppSettings) *settingsService {
@@ -26,6 +28,8 @@ func newSettings(settings models.AppSettings) *settingsService {
 	s.agents = ui.NewStore(slices.Clone(s.settings.Agents))
 	s.skillProfiles = ui.NewStore(cloneSkills(s.settings.SkillProfiles))
 	s.chatShortcuts = ui.NewStore(slices.Clone(s.settings.ChatShortcuts))
+	s.globalPresets = ui.NewStore(slices.Clone(s.settings.GlobalPresetItems))
+	s.aiFlavorRules = ui.NewStore(slices.Clone(s.settings.AIFlavorRuleItems))
 	return s
 }
 
@@ -37,6 +41,12 @@ func (s *settingsService) snapshot() models.AppSettings {
 	settings.Agents = slices.Clone(s.agents.Peek())
 	settings.SkillProfiles = cloneSkills(s.skillProfiles.Peek())
 	settings.ChatShortcuts = slices.Clone(s.chatShortcuts.Peek())
+	if s.globalPresets != nil {
+		settings.GlobalPresetItems = slices.Clone(s.globalPresets.Peek())
+	}
+	if s.aiFlavorRules != nil {
+		settings.AIFlavorRuleItems = slices.Clone(s.aiFlavorRules.Peek())
+	}
 	return settings
 }
 
@@ -61,6 +71,65 @@ func (s *settingsService) replace(next models.AppSettings) {
 	s.agents.Set(slices.Clone(next.Agents))
 	s.skillProfiles.Set(cloneSkills(next.SkillProfiles))
 	s.chatShortcuts.Set(slices.Clone(next.ChatShortcuts))
+	s.globalPresets.Set(slices.Clone(next.GlobalPresetItems))
+	s.aiFlavorRules.Set(slices.Clone(next.AIFlavorRuleItems))
+}
+
+func (s *settingsService) ensureGlobalPresetItems() {
+	if s.globalPresets == nil || len(s.globalPresets.Peek()) > 0 {
+		return
+	}
+	items := models.MigrateLegacyGlobalPreset(s.settings.GlobalPreset)
+	s.globalPresets.Set(items)
+	s.settings.GlobalPresetItems = slices.Clone(items)
+}
+
+func (s *settingsService) ensureAIFlavorRuleItems() {
+	if s.aiFlavorRules == nil || len(s.aiFlavorRules.Peek()) > 0 {
+		return
+	}
+	if items := models.MigrateLegacyAIFlavorRules(s.settings.AIFlavorRules); len(items) > 0 {
+		s.aiFlavorRules.Set(items)
+		s.settings.AIFlavorRuleItems = slices.Clone(items)
+	}
+}
+
+func (s *settingsService) addGlobalPreset() {
+	s.globalPresets.Update(func(list *[]models.GlobalPresetItem) {
+		*list = append(*list, models.GlobalPresetItem{
+			ID:      models.NewID(),
+			Title:   "新预设条目",
+			Content: "",
+			Enabled: true,
+		})
+	})
+}
+
+func (s *settingsService) removeGlobalPreset(id string) {
+	s.globalPresets.Update(func(list *[]models.GlobalPresetItem) {
+		*list = slices.DeleteFunc(*list, func(item models.GlobalPresetItem) bool {
+			return item.ID == id
+		})
+	})
+}
+
+func (s *settingsService) addAIFlavorRule() {
+	s.aiFlavorRules.Update(func(list *[]models.AIFlavorRule) {
+		*list = append(*list, models.AIFlavorRule{
+			ID:      models.NewID(),
+			Text:    "",
+			Enabled: true,
+			Kind:    "rule",
+		})
+	})
+}
+
+func (s *settingsService) removeAIFlavorRule(id string) {
+	s.aiFlavorRules.Update(func(list *[]models.AIFlavorRule) {
+		*list = slices.DeleteFunc(*list, func(item models.AIFlavorRule) bool {
+			return item.ID == id
+		})
+	})
 }
 
 func cloneSkills(src []models.SkillProfile) []models.SkillProfile {

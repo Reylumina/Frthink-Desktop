@@ -32,6 +32,31 @@ func DefaultCompliancePresetItem() GlobalPresetItem {
 	}
 }
 
+// PromptBlockPreference controls whether one of the nine prompt block
+// categories is enabled and its relative compile order (Android v0.8.405).
+type PromptBlockPreference struct {
+	Category string `json:"category"`
+	Enabled  bool   `json:"enabled"`
+	Order    int    `json:"order"`
+}
+
+// MigrateLegacyGlobalPreset converts a legacy single-string global preset into
+// structured items, seeding DefaultCompliancePresetItem when raw is empty.
+func MigrateLegacyGlobalPreset(raw string) []GlobalPresetItem {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return []GlobalPresetItem{DefaultCompliancePresetItem()}
+	}
+	return []GlobalPresetItem{
+		{
+			ID:      "legacy-global-preset",
+			Title:   "全局预设",
+			Content: trimmed,
+			Enabled: true,
+		},
+	}
+}
+
 // MigrateLegacyAIFlavorRules converts legacy newline-delimited AI flavor rules
 // into structured items, deduplicating non-empty lines while preserving order.
 func MigrateLegacyAIFlavorRules(raw string) []AIFlavorRule {

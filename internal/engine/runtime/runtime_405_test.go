@@ -186,3 +186,38 @@ func TestResolveRoleModel(t *testing.T) {
 		t.Fatalf("ResolveRoleModel world = %q, want %q", got, "world-deep")
 	}
 }
+
+func TestAssembleChatPromptRespectsBlockPreferences(t *testing.T) {
+	base := PromptInputs{
+		Settings: models.AppSettings{
+			GlobalPresetItems: []models.GlobalPresetItem{
+				{ID: "p1", Title: "Preset", Content: "预设内容", Enabled: true},
+			},
+			AIFlavorRuleItems: []models.AIFlavorRule{
+				{ID: "r1", Text: "禁用排比", Enabled: true, Kind: "rule"},
+			},
+		},
+		World: models.WorldBook{
+			Characters: []models.CharacterCard{
+				{ID: "c1", Name: "林晚", Enabled: new(true)},
+			},
+		},
+	}
+
+	// Disable AI flavor rules category and reorder Character before Preset.
+	in := base
+	in.Settings.PromptBlockPreferences = []models.PromptBlockPreference{
+		{Category: string(prompts.CategoryCharacter), Enabled: true, Order: 10},
+		{Category: string(prompts.CategoryPreset), Enabled: true, Order: 20},
+		{Category: string(prompts.CategoryAIFlavorRules), Enabled: false, Order: 30},
+	}
+	out := AssembleChatPrompt(in)
+	if slices.Contains(out.SourceIDs, "rules:ai-flavor") {
+		t.Fatalf("disabled category rules:ai-flavor should be omitted, got %v", out.SourceIDs)
+	}
+	charIdx := slices.Index(out.SourceIDs, "character:c1")
+	presetIdx := slices.Index(out.SourceIDs, "preset:global")
+	if charIdx < 0 || presetIdx < 0 || charIdx >= presetIdx {
+		t.Fatalf("expected character:c1 before preset:global, got SourceIDs=%v", out.SourceIDs)
+	}
+}

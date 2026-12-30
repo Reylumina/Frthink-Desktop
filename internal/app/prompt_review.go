@@ -1,10 +1,13 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/promptsview"
+	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
@@ -12,9 +15,10 @@ import (
 
 // promptReviewController holds the prompt review page's selected snapshot index.
 type promptReviewController struct {
-	app         *App
-	selectedSig ui.Signal[int]
-	// rev wakes the prompt review page when snapshots are deleted or cleared.
+	app              *App
+	selectedSig      ui.Signal[int]
+	pipelineExpanded ui.Signal[bool]
+	// rev wakes the prompt review page when snapshots or pipeline prefs change.
 	rev ui.Signal[uint64]
 }
 
@@ -43,9 +47,19 @@ func (c *promptReviewController) page(id string) {
 		snapshots := s.Payload.RequestSnapshots
 		c.clampIndex(len(snapshots))
 		promptsview.Render(promptsview.Props{
-			Snapshots: snapshots,
-			Selected:  c.selectedSignal(),
-			OnSelect:  c.setSelected,
+			Snapshots:        snapshots,
+			Selected:         c.selectedSignal(),
+			BlockPreferences: c.app.settings.PromptBlockPreferences,
+			PipelineExpanded: &c.pipelineExpanded,
+			OnSelect:         c.setSelected,
+			OnToggleCategory: c.toggleCategory,
+			OnMoveCategory:   c.moveCategory,
+			OnResetCategories: func() {
+				c.app.settings.PromptBlockPreferences = nil
+				c.app.settings.Normalize()
+				c.app.scheduleSettingsSave()
+				c.bumpRev()
+			},
 			OnDelete: func(snapshotID string) {
 				if s := c.app.session; s != nil {
 					if runtime.DeleteRequestSnapshots(&s.Payload, []string{snapshotID}) {
@@ -74,6 +88,40 @@ func (c *promptReviewController) page(id string) {
 			OnCopy:       func(text, _ string) { c.app.copyMessageText(text) },
 		})
 	})
+}
+
+func (c *promptReviewController) toggleCategory(category string, enabled bool) {
+	prefs := promptsview.NormalizeBlockPreferences(c.app.settings.PromptBlockPreferences)
+	for i := range prefs {
+		if prefs[i].Category == category {
+			prefs[i].Enabled = enabled
+			break
+		}
+	}
+	c.app.settings.PromptBlockPreferences = prefs
+	c.app.scheduleSettingsSave()
+	c.bumpRev()
+}
+
+func (c *promptReviewController) moveCategory(category string, delta int) {
+	prefs := promptsview.NormalizeBlockPreferences(c.app.settings.PromptBlockPreferences)
+	idx := slices.IndexFunc(prefs, func(p models.PromptBlockPreference) bool {
+		return p.Category == category
+	})
+	if idx < 0 {
+		return
+	}
+	target := idx + delta
+	if target < 0 || target >= len(prefs) {
+		return
+	}
+	prefs[idx], prefs[target] = prefs[target], prefs[idx]
+	for i := range prefs {
+		prefs[i].Order = (i + 1) * 10
+	}
+	c.app.settings.PromptBlockPreferences = prefs
+	c.app.scheduleSettingsSave()
+	c.bumpRev()
 }
 
 func (c *promptReviewController) clampIndex(length int) {

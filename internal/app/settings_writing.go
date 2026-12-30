@@ -39,12 +39,13 @@ func (c *settingsController) settingsWritingBody() {
 // global preset, skills, AI flavor rules, corpus, long-term rules and prompt review.
 func (c *settingsController) settingsPromptPage() {
 	a := c.app
+	snap := a.snapshot()
 	presetState := "未填写"
-	if strings.TrimSpace(a.settings.GlobalPreset) != "" {
+	if strings.TrimSpace(snap.EffectiveGlobalPreset()) != "" {
 		presetState = "已配置"
 	}
 	flavorState := "未填写"
-	if strings.TrimSpace(a.settings.AIFlavorRules) != "" {
+	if strings.TrimSpace(snap.EffectiveAIFlavorRules()) != "" {
 		flavorState = "已配置"
 	}
 	wbState := "出厂默认"

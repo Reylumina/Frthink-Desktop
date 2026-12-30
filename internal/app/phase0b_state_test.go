@@ -42,11 +42,23 @@ func TestSettingsServiceSnapshotNoDrift(t *testing.T) {
 	svc.agents.Update(func(list *[]models.AgentProfile) {
 		*list = append(*list, models.AgentProfile{ID: "ag-1", Name: "编辑"})
 	})
+	svc.addGlobalPreset()
+	svc.addAIFlavorRule()
+	svc.aiFlavorRules.Update(func(list *[]models.AIFlavorRule) {
+		(*list)[0].Text = "禁用排比"
+	})
 	snap = svc.snapshot()
 	if !slices.ContainsFunc(snap.Agents, func(ag models.AgentProfile) bool {
 		return ag.ID == "ag-1" && ag.Name == "编辑"
 	}) {
 		t.Fatalf("expected agents store update in snapshot, got %+v", snap.Agents)
+	}
+	if len(snap.GlobalPresetItems) != 1 || len(snap.AIFlavorRuleItems) != 1 {
+		t.Fatalf("expected preset and flavor rule store updates in snapshot, got presets=%d rules=%d",
+			len(snap.GlobalPresetItems), len(snap.AIFlavorRuleItems))
+	}
+	if snap.EffectiveAIFlavorRules() != "禁用排比" {
+		t.Fatalf("EffectiveAIFlavorRules = %q, want %q", snap.EffectiveAIFlavorRules(), "禁用排比")
 	}
 }
 

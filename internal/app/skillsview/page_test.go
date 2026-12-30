@@ -21,8 +21,12 @@ func assertReactiveClean(t *testing.T, tt *ui.Tester) {
 }
 
 func TestRendersSkillIndexAndSelectedEditor(t *testing.T) {
-	preset := "始终使用第三人称限知。"
-	flavor := "少用形容词。"
+	presets := ui.NewStore([]models.GlobalPresetItem{
+		{ID: "p1", Title: "默认预设", Content: "始终使用第三人称限知。", Enabled: true},
+	})
+	flavors := ui.NewStore([]models.AIFlavorRule{
+		{ID: "r1", Text: "少用形容词。", Enabled: true, Kind: "rule"},
+	})
 	skills := []models.Skill{
 		{ID: "skill-a", Name: "语气控制", Content: "保持冷静，少用形容词。", Enabled: true},
 		{ID: "skill-b", Content: "", Enabled: false},
@@ -31,8 +35,8 @@ func TestRendersSkillIndexAndSelectedEditor(t *testing.T) {
 	tt := ui.NewTester(func() {
 		Render(Props{
 			Skills:        skills,
-			GlobalPreset:  &preset,
-			AIFlavorRules: &flavor,
+			GlobalPresets: presets,
+			AIFlavorRules: flavors,
 			Selected:      selected,
 		})
 	}, 1280, 820)
@@ -64,8 +68,12 @@ func TestRendersSkillIndexAndSelectedEditor(t *testing.T) {
 }
 
 func TestSwitchingSelectionUpdatesEditorReactively(t *testing.T) {
-	preset := "全局预设正文"
-	flavor := "去 AI 味规则正文"
+	presets := ui.NewStore([]models.GlobalPresetItem{
+		{ID: "p1", Title: "主预设", Content: "全局预设正文", Enabled: true},
+	})
+	flavors := ui.NewStore([]models.AIFlavorRule{
+		{ID: "r1", Text: "去 AI 味规则正文", Enabled: true, Kind: "rule"},
+	})
 	skills := []models.Skill{
 		{ID: "skill-a", Name: "技能甲", Content: "甲内容", Enabled: true},
 		{ID: "skill-b", Name: "技能乙", Content: "乙内容", Enabled: true},
@@ -77,8 +85,8 @@ func TestSwitchingSelectionUpdatesEditorReactively(t *testing.T) {
 		builds++
 		Render(Props{
 			Skills:        skills,
-			GlobalPreset:  &preset,
-			AIFlavorRules: &flavor,
+			GlobalPresets: presets,
+			AIFlavorRules: flavors,
 			Selected:      selected,
 			OnSelect: func(id string) {
 				picked = append(picked, id)
@@ -102,8 +110,12 @@ func TestSwitchingSelectionUpdatesEditorReactively(t *testing.T) {
 	if selected.Peek() != PresetID {
 		t.Fatalf("selection = %q, want %q", selected.Peek(), PresetID)
 	}
-	area, ok := tt.AccessByRole(ui.RoleTextField, "全局预设")
-	if !ok || area.Value != preset {
+	title, ok := tt.AccessByRole(ui.RoleTextField, "预设标题")
+	if !ok || title.Value != "主预设" {
+		t.Fatalf("preset title editor = %+v, %v", title, ok)
+	}
+	area, ok := tt.AccessByRole(ui.RoleTextField, "预设内容")
+	if !ok || area.Value != "全局预设正文" {
 		t.Fatalf("preset editor = %+v, %v", area, ok)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTextField, "技能名"); ok {
@@ -126,9 +138,9 @@ func TestSwitchingSelectionUpdatesEditorReactively(t *testing.T) {
 	if selected.Peek() != FlavorID {
 		t.Fatalf("selection = %q, want %q", selected.Peek(), FlavorID)
 	}
-	area, ok = tt.AccessByRole(ui.RoleTextField, "去 AI 味规则")
-	if !ok || area.Value != flavor {
-		t.Fatalf("flavor editor = %+v, %v", area, ok)
+	ruleField, ok := tt.AccessByRole(ui.RoleTextField, "规则内容")
+	if !ok || ruleField.Value != "去 AI 味规则正文" {
+		t.Fatalf("flavor editor = %+v, %v", ruleField, ok)
 	}
 
 	if err := tt.Click("技能乙"); err != nil {
@@ -152,15 +164,17 @@ func TestSwitchingSelectionUpdatesEditorReactively(t *testing.T) {
 }
 
 func TestLayoutStacksAtNarrowWidthsAndSplitsAtWideWidths(t *testing.T) {
-	preset := "全局预设"
+	presets := ui.NewStore([]models.GlobalPresetItem{
+		{ID: "p1", Title: "主预设", Content: "全局预设", Enabled: true},
+	})
 	skills := []models.Skill{{ID: "skill-a", Name: "技能甲", Content: "甲内容", Enabled: true}}
 	render := func(width float32, narrow bool) *ui.Tester {
 		selected := ui.NewSignal("skill-a")
 		tt := ui.NewTester(func() {
 			Render(Props{
 				Skills:        skills,
-				GlobalPreset:  &preset,
-				AIFlavorRules: new(string),
+				GlobalPresets: presets,
+				AIFlavorRules: ui.NewStore([]models.AIFlavorRule{}),
 				Selected:      selected,
 				Narrow:        narrow,
 			})
@@ -200,8 +214,8 @@ func TestLayoutStacksAtNarrowWidthsAndSplitsAtWideWidths(t *testing.T) {
 }
 
 func TestCreateAndDeleteCallbacks(t *testing.T) {
-	preset := ""
-	flavor := ""
+	presets := ui.NewStore([]models.GlobalPresetItem{})
+	flavors := ui.NewStore([]models.AIFlavorRule{})
 	skills := []models.Skill{{ID: "skill-a", Name: "技能甲", Content: "甲内容", Enabled: true}}
 	selected := ui.NewSignal("skill-a")
 	created := 0
@@ -209,8 +223,8 @@ func TestCreateAndDeleteCallbacks(t *testing.T) {
 	tt := ui.NewTester(func() {
 		Render(Props{
 			Skills:        skills,
-			GlobalPreset:  &preset,
-			AIFlavorRules: &flavor,
+			GlobalPresets: presets,
+			AIFlavorRules: flavors,
 			Selected:      selected,
 			OnCreate:      func() { created++ },
 			OnDelete:      func(id string) { deleted = append(deleted, id) },
@@ -237,8 +251,8 @@ func TestCreateAndDeleteCallbacks(t *testing.T) {
 	missing := ui.NewSignal("missing-skill")
 	empty := ui.NewTester(func() {
 		Render(Props{
-			GlobalPreset:  &preset,
-			AIFlavorRules: &flavor,
+			GlobalPresets: presets,
+			AIFlavorRules: flavors,
 			Selected:      missing,
 			OnCreate:      func() { created++ },
 		})
