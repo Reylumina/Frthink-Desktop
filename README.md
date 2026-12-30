@@ -63,12 +63,12 @@ flowchart LR
   workspace --> coreData
   workspace --> coreOps
 
-  classDef entry fill:#f4f6f9,stroke:#a3b0c2,stroke-width:1.5px,color:#334155;
-  classDef appN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
-  classDef viewN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
-  classDef engN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
-  classDef coreN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
-  classDef supN fill:#f4f6f9,stroke:#a8b3c4,stroke-width:1.5px,color:#334155;
+  classDef entry fill:#EFE9DE,stroke:#8C7F6B,stroke-width:1.5px,color:#29231E;
+  classDef appN fill:#EEF2FC,stroke:#94AEE8,stroke-width:1.5px,color:#1B3F9E;
+  classDef viewN fill:#EDF5EF,stroke:#8FC0A5,stroke-width:1.5px,color:#1D5A3C;
+  classDef engN fill:#FAF3E4,stroke:#D9B87A,stroke-width:1.5px,color:#7A5010;
+  classDef coreN fill:#FAEEE8,stroke:#D99A82,stroke-width:1.5px,color:#8C3315;
+  classDef supN fill:#F4EFE6,stroke:#C9BDA9,stroke-width:1.5px,color:#4B4237;
 
   class main entry;
   class app appN;
@@ -77,13 +77,13 @@ flowchart LR
   class coreData,coreOps,coreAI coreN;
   class support supN;
 
-  style Entry fill:#f8fafc,stroke:#e2e8f0,stroke-width:1px,color:#334155
-  style AppLayer fill:#f5fbff,stroke:#d6ecfb,stroke-width:1px,color:#0b4a6f
-  style ViewLayer fill:#f5fdf8,stroke:#d5f0e0,stroke-width:1px,color:#14532d
-  style EngineLayer fill:#fffbf2,stroke:#f8e5c2,stroke-width:1px,color:#7c4a03
-  style CoreLayer fill:#faf8ff,stroke:#e6dffb,stroke-width:1px,color:#4c1d95
-  style InfraLayer fill:#f8fafc,stroke:#e2e8f0,stroke-width:1px,color:#334155
-  linkStyle default stroke:#94a3b8,stroke-width:1.4px
+  style Entry fill:#F8F5EE,stroke:#E1D8C9,stroke-width:1px,color:#4B4237
+  style AppLayer fill:#F2F6FD,stroke:#CFDDF5,stroke-width:1px,color:#1B3F9E
+  style ViewLayer fill:#F2F8F4,stroke:#CFE5D7,stroke-width:1px,color:#1D5A3C
+  style EngineLayer fill:#FBF6EC,stroke:#EDDFC4,stroke-width:1px,color:#7A5010
+  style CoreLayer fill:#FCF3EF,stroke:#F0D7CB,stroke-width:1px,color:#8C3315
+  style InfraLayer fill:#F8F5EE,stroke:#E1D8C9,stroke-width:1px,color:#4B4237
+  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
 发起创作请求时，程序先注入当前写作计划与上下文，再通过 `prompts` 编译器按 Android `v0.8.405` 规范解析视角（POV）与块顺序、经 Token 预算裁剪后发送给模型；流式响应支持断线自动恢复与故障诊断，结果实时渲染到界面并防抖加密落盘：
@@ -109,23 +109,24 @@ flowchart LR
   save --> store[("加密分页正文<br/>分片对话存储")]
   compiler -.-> snapshot["请求快照与提示词回看"]
 
-  classDef startN fill:#f4f6f9,stroke:#a3b0c2,stroke-width:1.5px,color:#334155;
-  classDef gateN fill:#fff4ea,stroke:#f6a56b,stroke-width:1.5px,color:#9a3412;
-  classDef reqN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
-  classDef orchN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
-  classDef modelN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
-  classDef resN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
-  classDef storeN fill:#fff1f5,stroke:#f4a3b8,stroke-width:1.5px,color:#881337;
-  classDef fixN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
+  classDef startN fill:#EFE9DE,stroke:#8C7F6B,stroke-width:1.5px,color:#29231E;
+  classDef gateN fill:#FAF3E4,stroke:#D9B87A,stroke-width:1.5px,color:#7A5010;
+  classDef reqN fill:#EEF2FC,stroke:#94AEE8,stroke-width:1.5px,color:#1B3F9E;
+  classDef orchN fill:#F6F1E8,stroke:#C9BDA9,stroke-width:1.5px,color:#4B4237;
+  classDef modelN fill:#FAEEE8,stroke:#D99A82,stroke-width:1.5px,color:#8C3315;
+  classDef resN fill:#EDF5EF,stroke:#8FC0A5,stroke-width:1.5px,color:#1D5A3C;
+  classDef storeN fill:#ECF4F9,stroke:#8FBDD3,stroke-width:1.5px,color:#10526F;
+  classDef fixN fill:#FAEEE8,stroke:#D99A82,stroke-width:1.5px,color:#8C3315;
 
   class input startN;
   class mode gateN;
-  class context,compiler,budget,runtime orchN;
+  class context reqN;
+  class compiler,budget,runtime orchN;
   class client,stream modelN;
   class writer,enhance,save,snapshot resN;
   class store storeN;
   class revision,diff fixN;
-  linkStyle default stroke:#94a3b8,stroke-width:1.4px
+  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
 增强创作在普通生成之外再经过事前检索、场景提纲、满血初稿、两轮修订与双向盲评；发散模式下会并发推演最多 4 名出场 NPC，结果随对话一并归档：
@@ -167,12 +168,12 @@ flowchart LR
   vote -.->|重试| polish
   out --> revision --> diff
 
-  classDef beforeN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
-  classDef duringN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
-  classDef afterN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
-  classDef fixN fill:#f5f1ff,stroke:#b5a1f7,stroke-width:1.5px,color:#4c1d95;
-  classDef gateN fill:#fff4ea,stroke:#f6a56b,stroke-width:1.5px,color:#9a3412;
-  classDef endN fill:#e9fbf8,stroke:#6fd3cf,stroke-width:1.5px,color:#115e59;
+  classDef beforeN fill:#EEF2FC,stroke:#94AEE8,stroke-width:1.5px,color:#1B3F9E;
+  classDef duringN fill:#FAF3E4,stroke:#D9B87A,stroke-width:1.5px,color:#7A5010;
+  classDef afterN fill:#EDF5EF,stroke:#8FC0A5,stroke-width:1.5px,color:#1D5A3C;
+  classDef fixN fill:#FAEEE8,stroke:#D99A82,stroke-width:1.5px,color:#8C3315;
+  classDef gateN fill:#FAF3E4,stroke:#D9B87A,stroke-width:1.5px,color:#7A5010;
+  classDef endN fill:#ECF4F9,stroke:#8FBDD3,stroke-width:1.5px,color:#10526F;
 
   class lookup,plan beforeN;
   class branch,npc,draft duringN;
@@ -181,11 +182,11 @@ flowchart LR
   class revision,diff fixN;
   class branch,vote gateN;
 
-  style Before fill:#f5fbff,stroke:#d6ecfb,stroke-width:1px,color:#0b4a6f
-  style During fill:#fffbf2,stroke:#f8e5c2,stroke-width:1px,color:#7c4a03
-  style After fill:#f5fdf8,stroke:#d5f0e0,stroke-width:1px,color:#14532d
-  style Fix fill:#faf8ff,stroke:#e6dffb,stroke-width:1px,color:#4c1d95
-  linkStyle default stroke:#94a3b8,stroke-width:1.4px
+  style Before fill:#F2F6FD,stroke:#CFDDF5,stroke-width:1px,color:#1B3F9E
+  style During fill:#FBF6EC,stroke:#EDDFC4,stroke-width:1px,color:#7A5010
+  style After fill:#F2F8F4,stroke:#CFE5D7,stroke-width:1px,color:#1D5A3C
+  style Fix fill:#FCF3EF,stroke:#F0D7CB,stroke-width:1px,color:#8C3315
+  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
 循证蒸馏 v2 把「逐字引文」作为唯一证据来源，快速蒸馏与重型蒸馏共享同一套证据校验与补丁产物：
@@ -201,18 +202,18 @@ flowchart LR
   review --> world[("世界书 · 人物卡 · 事件卡")]
   review -.->|退回重蒸| evidence
 
-  classDef srcN fill:#f4f6f9,stroke:#a3b0c2,stroke-width:1.5px,color:#334155;
-  classDef evN fill:#eef7ff,stroke:#7cc4f8,stroke-width:1.5px,color:#0b4a6f;
-  classDef runN fill:#fff7e8,stroke:#f4c069,stroke-width:1.5px,color:#7c4a03;
-  classDef outN fill:#effaf3,stroke:#7fd6a4,stroke-width:1.5px,color:#14532d;
-  classDef dbN fill:#fff1f5,stroke:#f4a3b8,stroke-width:1.5px,color:#881337;
+  classDef srcN fill:#F4EFE6,stroke:#C9BDA9,stroke-width:1.5px,color:#4B4237;
+  classDef evN fill:#EEF2FC,stroke:#94AEE8,stroke-width:1.5px,color:#1B3F9E;
+  classDef runN fill:#FAF3E4,stroke:#D9B87A,stroke-width:1.5px,color:#7A5010;
+  classDef outN fill:#EDF5EF,stroke:#8FC0A5,stroke-width:1.5px,color:#1D5A3C;
+  classDef dbN fill:#ECF4F9,stroke:#8FBDD3,stroke-width:1.5px,color:#10526F;
 
   class source srcN;
   class evidence evN;
   class quick,heavy runN;
   class patch,review outN;
   class world dbN;
-  linkStyle default stroke:#94a3b8,stroke-width:1.4px
+  linkStyle default stroke:#B9AE9C,stroke-width:1.4px
 ```
 
 Android 端连接 PC Core 后，可将重型蒸馏、增强创作、翻译任务与本地模型代理交由桌面端执行。两端同时修改正文并发生冲突时，由作者确认保留哪一侧：
@@ -225,12 +226,12 @@ sequenceDiagram
   participant Phone as Android 端 · v0.8.405
   Author->>Desktop: 开启服务 · 生成 ≥32 位设备令牌
   Author->>Phone: 填写地址与令牌完成配对
-  rect rgb(238, 247, 255)
+  rect rgb(238, 242, 252)
     Note over Phone,Desktop: 远程任务
     Phone->>Desktop: 提交蒸馏 / 增强创作 / 翻译 / 本地模型代理
     Desktop-->>Phone: 进度 · 指标 · 断线重放事件
   end
-  rect rgb(255, 247, 232)
+  rect rgb(250, 243, 228)
     Note over Phone,Desktop: 正文同步
     Phone->>Desktop: 回传正文修订
     alt 版本冲突
