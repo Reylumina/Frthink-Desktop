@@ -280,8 +280,16 @@ func (c *pcCoreController) mergeStoredBodyConflict(projectID, remoteText string,
 		return project.ID == projectID
 	}); i >= 0 {
 		if updated, err := c.app.ws.TouchProject(c.app.shelf.projects[i]); err == nil {
-			c.app.shelf.projects[i] = updated
-			c.app.shelf.syncProjectsStore()
+			c.app.shelf.mutateProjects(func(list *[]models.Project) bool {
+				idx := slices.IndexFunc(*list, func(candidate models.Project) bool {
+					return candidate.ID == projectID
+				})
+				if idx < 0 {
+					return false
+				}
+				(*list)[idx] = updated
+				return true
+			})
 		}
 	}
 	return nil

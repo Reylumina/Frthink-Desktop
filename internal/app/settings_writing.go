@@ -146,6 +146,7 @@ func (c *settingsController) streamSettingSwitch() ui.Element {
 		for i := range a.settings.Providers {
 			a.settings.Providers[i].Stream = on
 		}
+		a.syncProvidersFromSettings()
 		a.scheduleSettingsSave()
 		writeSignal(a, &c.writingRev, c.writingRev.Peek()+1)
 	})

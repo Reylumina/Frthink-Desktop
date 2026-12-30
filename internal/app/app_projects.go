@@ -56,9 +56,7 @@ func (c *shelfController) RefreshProjects() {
 		return
 	}
 	old := c.projects
-	c.projects = projects
-	c.syncProjectsStore()
-	c.rebuildBranchCounts()
+	c.setProjects(projects)
 	c.pruneCoverCache(old, projects)
 	a.invalidateSidebar()
 	a.Invalidate()

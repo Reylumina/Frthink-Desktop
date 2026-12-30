@@ -117,10 +117,24 @@ func main() {
 		slog.Error("create data directory", "root", root, "err", err)
 		os.Exit(1)
 	}
+	if code := run(root); code != 0 {
+		os.Exit(code)
+	}
+}
+
+func run(root string) int {
+	defer func() {
+		if r := recover(); r != nil {
+			if writeErr := workspace.WriteCrashReport(root, r, debug.Stack()); writeErr != nil {
+				slog.Error("write crash report", "root", root, "err", writeErr)
+			}
+			panic(r)
+		}
+	}()
 	st, err := store.New(root, nil)
 	if err != nil {
 		slog.Error("open data store", "root", root, "err", err)
-		os.Exit(1)
+		return 1
 	}
 	mygo.App.SetName(appName)
 	mygo.App.SetVersion(appVersion)
@@ -130,7 +144,7 @@ func main() {
 	cipher := loadCipher(root)
 	if cipher == nil {
 		slog.Error("无法初始化书稿密钥，已停止启动以免写入明文")
-		os.Exit(1)
+		return 1
 	}
 	st.Cipher = cipher
 	application := app.New(workspace.New(st))
@@ -174,8 +188,9 @@ func main() {
 	})
 	if err := mygo.App.Run(); err != nil {
 		slog.Error("run application", "err", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func buildMenu(a *app.App) *mygo.Menu {

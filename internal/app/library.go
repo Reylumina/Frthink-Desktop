@@ -21,7 +21,6 @@ type shelfController struct {
 	branchCounts     map[string]int
 	projectHues      map[string]float64
 	newTitle         string
-	showTrash        bool
 	showTrashSig     ui.Signal[bool]
 	openProjectSig   ui.Signal[string]
 	visibleMemo      *ui.Memo[[]models.Project]
@@ -93,6 +92,20 @@ func (c *shelfController) initShelfMemos() {
 	}, nil)
 }
 
+func (c *shelfController) setProjects(projects []models.Project) {
+	c.projects = projects
+	c.syncProjectsStore()
+	c.rebuildBranchCounts()
+}
+
+func (c *shelfController) mutateProjects(fn func(list *[]models.Project) bool) {
+	if fn == nil || !fn(&c.projects) {
+		return
+	}
+	c.syncProjectsStore()
+	c.rebuildBranchCounts()
+}
+
 func (c *shelfController) syncProjectsStore() {
 	c.projectsRev++
 	if c.projectsStore == nil {
@@ -107,7 +120,6 @@ func (c *shelfController) bumpCoverRev() {
 }
 
 func (c *shelfController) setShowTrash(trash bool) {
-	c.showTrash = trash
 	if c.showTrashSig.Peek() != trash {
 		c.showTrashSig.Set(trash)
 	}
@@ -168,7 +180,7 @@ func (c *shelfController) library() {
 				return libraryview.Cover{Source: c.projectCoverSource(project), Hue: c.projectHue(project.ID)}
 			},
 			OnToggleTrash: func() {
-				c.setShowTrash(!c.showTrash)
+				c.setShowTrash(!c.showTrashSig.Peek())
 				a.invalidateSidebar()
 			},
 			OnImport:         func() { a.archive.ImportArchive() },

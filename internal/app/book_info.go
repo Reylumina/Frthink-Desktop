@@ -175,15 +175,22 @@ func (b *bookInfoController) save() {
 		return
 	}
 	project.CoverImagePayload = nil
-	(*projects)[i] = project
-	b.app.shelf.syncProjectsStore()
+	b.app.shelf.mutateProjects(func(list *[]models.Project) bool {
+		idx := slices.IndexFunc(*list, func(candidate models.Project) bool {
+			return candidate.ID == project.ID
+		})
+		if idx < 0 {
+			return false
+		}
+		(*list)[idx] = project
+		return true
+	})
 	if s := b.app.session; s != nil && s.Project.ID == project.ID {
 		s.Project = project
 	}
 	b.app.shelf.invalidateCover("project:" + project.ID)
 	b.app.shelf.invalidateCover("bookinfo:" + project.ID)
 	b.app.shelf.bumpCoverRev()
-	b.app.shelf.rebuildBranchCounts()
 	b.close()
 	b.app.Toast("书项目信息已更新")
 	b.app.invalidateSidebar()

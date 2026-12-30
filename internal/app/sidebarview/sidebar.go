@@ -50,6 +50,7 @@ type Props struct {
 	RenderNavIcon          func(label, path string)
 	RenderAppearanceButton func()
 	RenderContext          func()
+	RenderTasks            func()
 
 	OnOpenTrash   func()
 	OnNewProject  func()
@@ -193,6 +194,9 @@ func renderFooter(p Props) {
 		style.Gap(design.Space2),
 	).Children(func() {
 		kit.HairlineRule()
+		if p.RenderTasks != nil {
+			p.RenderTasks()
+		}
 		renderUpdateNotice(p)
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space1)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
@@ -249,6 +253,9 @@ func renderRail(p Props) {
 		}
 		if p.RenderAppearanceButton != nil {
 			p.RenderAppearanceButton()
+		}
+		if p.RenderTasks != nil {
+			p.RenderTasks()
 		}
 		renderRailUpdateNotice(p)
 		if p.RenderNavIcon != nil {

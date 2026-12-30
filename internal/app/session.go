@@ -378,9 +378,9 @@ func (s *Session) scheduleSave(a *App) {
 	s.saveTimer = time.AfterFunc(autosaveDelay, func() {
 		a.Update(func() {
 			// The encryption and the disk writes run off the UI thread; the
-			// frame keeps drawing while they do.
+			// frame keeps drawing while they do. Save status updates flow
+			// reactively through saveStatusRev and invalidateSidebar in applySave.
 			s.SaveAsync(a)
-			a.Invalidate()
 		})
 	})
 }

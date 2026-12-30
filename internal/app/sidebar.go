@@ -7,6 +7,7 @@ import (
 
 	"frthink/internal/app/sidebarview"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
 )
 
 // bookSwitcherName is the switcher's accessible name, kept package-local for
@@ -45,6 +46,45 @@ func (a *App) sidebar(narrow bool) {
 			} else {
 				a.renderSidebarShelf()
 			}
+		},
+		RenderTasks: func() {
+			ui.Dynamic(func() {
+				if a.tasksRev != nil {
+					a.tasksRev.Get()
+				}
+				snapshot := a.tasks.Snapshot()
+				if len(snapshot) == 0 {
+					return
+				}
+				items := make([]sidebarview.TaskItem, 0, len(snapshot))
+				activeCount, failedCount := 0, 0
+				for _, entry := range snapshot {
+					switch entry.Status {
+					case taskrun.StatusRunning:
+						activeCount++
+					case taskrun.StatusFailed:
+						failedCount++
+					}
+					items = append(items, sidebarview.TaskItem{
+						Kind:    string(entry.Kind),
+						Label:   entry.Label,
+						Status:  string(entry.Status),
+						Stage:   entry.Stage,
+						Done:    entry.Done,
+						Total:   entry.Total,
+						Message: entry.Message,
+						Err:     entry.Err,
+					})
+				}
+				sidebarview.RenderTasks(sidebarview.TasksProps{
+					Items:       items,
+					ActiveCount: activeCount,
+					FailedCount: failedCount,
+					Narrow:      narrow,
+					Open:        a.tasksOpen,
+					MotionPress: motionPress,
+				})
+			})
 		},
 		OnOpenTrash: func() {
 			a.shelf.setShowTrash(true)
@@ -170,7 +210,7 @@ func (a *App) renderSidebarShelf() {
 	}
 	sidebarview.RenderShelf(sidebarview.ShelfProps{
 		Projects:    a.shelf.sidebarProjectsMemo().Peek(),
-		ShowTrash:   a.shelf.showTrash,
+		ShowTrash:   a.shelf.showTrashSig.Peek(),
 		ActiveID:    activeID,
 		MotionPress: motionPress,
 		MetaFor:     func(project models.Project) string { return sidebarMeta(project, a.shelf.branchCounts) },

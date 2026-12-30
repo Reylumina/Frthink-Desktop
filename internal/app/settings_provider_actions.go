@@ -71,6 +71,7 @@ func (c *providersController) fetchProviderModels(provider *models.ProviderSetti
 						return provider.ID == snapshot.ID && strings.TrimSpace(provider.Model) == ""
 					}); i >= 0 {
 						a.settings.Providers[i].Model = names[0]
+						a.syncProvidersFromSettings()
 						a.scheduleSettingsSave()
 						if a.settings.ActiveProviderID == snapshot.ID {
 							writeSignal(a, &a.writer.composerPillRev, a.writer.composerPillRev.Peek()+1)
@@ -160,7 +161,9 @@ func (c *providersController) deleteProvider(id string) {
 	delete(c.chatModelBusy, removed.ID)
 	delete(c.chatModelErr, removed.ID)
 
-	a.settings.Providers = slices.Delete(a.settings.Providers, idx, idx+1)
+	a.mutateProviders(func(list *[]models.ProviderSetting) {
+		*list = slices.Delete(*list, idx, idx+1)
+	})
 	// The credential profile, and its secret, go only after the provider list
 	// no longer references them; another provider may share the profile.
 	c.pruneCredential(removed.CredentialID)
@@ -204,7 +207,9 @@ func (c *providersController) addProviderKind(label string) {
 		kind = models.ProviderOpenAICompatible
 	}
 	provider := models.NewProviderSetting(kind)
-	a.settings.Providers = append(a.settings.Providers, provider)
+	a.mutateProviders(func(list *[]models.ProviderSetting) {
+		*list = append(*list, provider)
+	})
 	c.ensureCredentialProfiles()
 	c.settingsProvider = len(a.settings.Providers) - 1
 	c.apiKeyDraft = ""

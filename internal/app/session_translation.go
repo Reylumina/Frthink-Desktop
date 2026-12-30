@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
 )
 
@@ -277,6 +278,7 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 	t.translationStop = cancel
 	t.TranslationRunning = true
 	t.TranslationError = ""
+	a.tasks.Start(taskrun.KindTranslation, uint64(run), "全文翻译")
 	sourceVersion := t.Source.Version()
 	owner := a.settings.OwnerID
 	t.bumpRev(a)
@@ -306,6 +308,7 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 					t.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段翻译失败：" + err.Error()
 					t.TranslationRunning = false
 					t.translationStop = nil
+					batch.app.tasks.Fail(taskrun.KindTranslation, uint64(batch.run), t.TranslationError)
 					t.bumpRev(batch.app)
 				})
 			},
@@ -358,6 +361,7 @@ func (t *sessionTranslator) applyTranslatedItem(batch translationBatch, item mod
 			t.TranslationError = "原文已修改，请重新分段后再翻译。"
 			t.TranslationRunning = false
 			t.translationStop = nil
+			batch.app.tasks.Fail(taskrun.KindTranslation, uint64(batch.run), t.TranslationError)
 			t.bumpRev(batch.app)
 			return
 		}
@@ -369,6 +373,7 @@ func (t *sessionTranslator) applyTranslatedItem(batch translationBatch, item mod
 		}
 		stopped = false
 		t.applyTranslation(item, text, batch.owner)
+		batch.app.tasks.Progress(taskrun.KindTranslation, uint64(batch.run), t.TranslationDone, t.TranslationTotal, "translate", "正在翻译")
 		t.translationDirty++
 		if t.translationDirty >= translationSaveBatch {
 			t.saveTranslations(batch.app)
@@ -390,7 +395,9 @@ func (t *sessionTranslator) finishTranslationRun(a *App, run int) {
 		}
 		t.TranslationRunning = false
 		t.translationStop = nil
+		msg := ""
 		if t.TranslationDone >= t.TranslationTotal && t.TranslationTotal > 0 {
+			msg = "翻译完成"
 			a.recordDiagnostic(models.DiagnosticEvent{
 				Operation: "translation",
 				Stage:     "complete",
@@ -400,6 +407,7 @@ func (t *sessionTranslator) finishTranslationRun(a *App, run int) {
 			})
 			a.Toast("翻译完成")
 		}
+		a.tasks.Complete(taskrun.KindTranslation, uint64(run), msg)
 		t.bumpRev(a)
 	})
 }
@@ -419,6 +427,7 @@ func (t *sessionTranslator) cancelTranslation(a *App) {
 		t.translationStop = nil
 	}
 	t.TranslationRunning = false
+	a.tasks.Cancel(taskrun.KindTranslation, 0)
 	t.bumpRev(a)
 }
 

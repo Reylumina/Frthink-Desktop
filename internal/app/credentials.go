@@ -92,6 +92,9 @@ func (c *providersController) reconcileCredentials() bool {
 	if c.dedupeCredentialNames() {
 		changed = true
 	}
+	if changed {
+		a.syncProvidersFromSettings()
+	}
 	return changed
 }
 

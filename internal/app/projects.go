@@ -214,8 +214,7 @@ func (c *shelfController) purgeExpiredTrash() {
 		}
 		kept = append(kept, project)
 	}
-	c.projects = kept
-	c.syncProjectsStore()
+	c.setProjects(kept)
 }
 
 // TrashProject moves a book out of the active shelf.

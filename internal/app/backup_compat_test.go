@@ -140,7 +140,7 @@ func TestFullBackupImportsEndToEnd(t *testing.T) {
 
 func TestRootCorpusAndFlatProviderImport(t *testing.T) {
 	a := newTestApp(t)
-	a.settings.Providers = nil
+	a.mutateProviders(func(list *[]models.ProviderSetting) { *list = nil })
 	a.settings.ActiveProviderID = ""
 
 	rawSettings, err := json.Marshal(map[string]any{

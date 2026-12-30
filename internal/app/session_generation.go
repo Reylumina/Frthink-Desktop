@@ -479,6 +479,12 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.LocalSources = s.Payload.LocalSourceDocuments
 		in.SharedSources = a.sharedSources.documentsFor(s)
 		in.Settings = a.settings
+		if a.providers != nil {
+			in.Settings.Providers = a.providers.Peek()
+		}
+		if a.agents != nil {
+			in.Settings.Agents = a.agents.Peek()
+		}
 		in.Settings.SkillProfiles = a.skillProfiles.Peek()
 		in.Settings.ChatShortcuts = a.chatShortcuts.Peek()
 		in.History = history

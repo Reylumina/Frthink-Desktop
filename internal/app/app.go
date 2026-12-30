@@ -5,7 +5,6 @@ package app
 
 import (
 	"context"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -46,6 +45,10 @@ type App struct {
 	rev *ui.Signal[uint64]
 	// sidebarRev wakes the shell rail beside the page.
 	sidebarRev *ui.Signal[uint64]
+	// tasksRev wakes the sidebar background task indicator.
+	tasksRev *ui.Signal[uint64]
+	// tasksOpen controls the sidebar background task popover.
+	tasksOpen *ui.Signal[bool]
 
 	// pendingMove is the navigation the next path change performs; pageMove is
 	// the one the page shown entered with, kept only for the slide's duration.
@@ -120,13 +123,24 @@ func New(ws *workspace.Service) *App {
 		router:          router,
 		rev:             ui.NewSignal[uint64](0),
 		sidebarRev:      ui.NewSignal[uint64](0),
+		tasksRev:        ui.NewSignal[uint64](0),
+		tasksOpen:       ui.NewSignal(false),
 		overflowMenuKey: ui.NewSignal(""),
 		railHidden:      ui.NewSignal(false),
 		lastRoutePath:   router.Path(),
 		lifeCtx:         lifeCtx,
 		lifeCancel:      lifeCancel,
-		tasks:           taskrun.NewRegistry(nil),
 	}
+	a.tasks = taskrun.NewRegistry(func() {
+		if a.closed.Load() {
+			return
+		}
+		a.Update(func() {
+			if rev := a.tasksRev; rev != nil {
+				rev.Set(rev.Peek() + 1)
+			}
+		})
+	})
 	a.settingsCtrl = newSettingsController(a)
 	a.writer = newWriterController(a)
 	a.providerCtrl = newProvidersController(a)
@@ -174,9 +188,8 @@ func New(ws *workspace.Service) *App {
 	if err != nil {
 		a.lastError = err.Error()
 	}
-	a.shelf.projects = projects
+	a.shelf.setProjects(projects)
 	a.shelf.initShelfMemos()
-	a.shelf.rebuildBranchCounts()
 	a.shelf.purgeExpiredTrash()
 	a.world = newWorldController(a)
 	a.sharedSources = newSharedSourcesController(a)
@@ -284,9 +297,7 @@ func (c *providersController) bumpProviderRev() {
 		return
 	}
 	c.app.Update(func() {
-		if c.app.providers != nil {
-			c.app.providers.Set(slices.Clone(c.app.settings.Providers))
-		}
+		c.app.syncProvidersFromSettings()
 		rev := c.providerRev
 		if rev == nil {
 			return

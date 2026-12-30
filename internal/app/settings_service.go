@@ -31,10 +31,27 @@ func newSettings(settings models.AppSettings) *settingsService {
 
 func (s *settingsService) snapshot() models.AppSettings {
 	settings := models.CloneAppSettings(s.settings)
+	if s.providers != nil {
+		settings.Providers = slices.Clone(s.providers.Peek())
+	}
 	settings.Agents = slices.Clone(s.agents.Peek())
 	settings.SkillProfiles = cloneSkills(s.skillProfiles.Peek())
 	settings.ChatShortcuts = slices.Clone(s.chatShortcuts.Peek())
 	return settings
+}
+
+func (s *settingsService) syncProvidersFromSettings() {
+	if s.providers != nil {
+		s.providers.Set(slices.Clone(s.settings.Providers))
+	}
+}
+
+func (s *settingsService) mutateProviders(fn func(list *[]models.ProviderSetting)) {
+	if fn == nil {
+		return
+	}
+	fn(&s.settings.Providers)
+	s.syncProvidersFromSettings()
 }
 
 func (s *settingsService) replace(next models.AppSettings) {

@@ -350,8 +350,8 @@ func TestShelfTrashActionRoutesFromWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.router.Path() != "/library" || !a.shelf.showTrash {
-		t.Fatalf("path = %q trash = %v", a.router.Path(), a.shelf.showTrash)
+	if a.router.Path() != "/library" || !a.shelf.showTrashSig.Peek() {
+		t.Fatalf("path = %q trash = %v", a.router.Path(), a.shelf.showTrashSig.Peek())
 	}
 }
 
