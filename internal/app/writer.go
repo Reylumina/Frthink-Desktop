@@ -633,35 +633,12 @@ func (c *writerController) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
 	if a.themes.cachedMDTheme != nil && a.themes.cachedMDKey == key {
 		return a.themes.cachedMDTheme
 	}
-	p := deskPalette(t)
-	theme := markdown.DefaultTheme(t)
-	size := float32(typography.FontSize)
-	line := float32(typography.LineHeight)
-	gap := float32(typography.ParagraphGap)
-	theme.Font = typography.FontFamily
-	theme.FontSize = size
-	theme.LineHeight = line
-	theme.BlockSpacing = gap / size
-	theme.Text = p.Ink
-	theme.Muted = p.InkMuted
-	theme.Link = p.Accent
-	theme.Strong = p.Ink
-	theme.StrongWeight = 600
-	theme.Headings[0] = markdown.HeadingStyle{Size: 1.45, Weight: 600, Top: 0.9, Bottom: 0.5, Rule: true}
-	theme.Headings[1] = markdown.HeadingStyle{Size: 1.2, Weight: 600, Top: 0.7, Bottom: 0.35}
-	theme.Rule = p.Rule
-	theme.QuoteBar = p.Accent.Alpha(0.55)
-	theme.QuoteText = p.InkMuted
-	theme.Code = p.Ink
-	theme.CodeBackground = p.Field
-	theme.CodeBlockBackground = p.Field
-	theme.CodeBlockBorder = p.Rule
-	theme.CodeBlockRadius = 6
-	theme.TableBorder = p.Rule
-	theme.TableHeader = p.Field
-	theme.TableStripe = p.Field.Alpha(0.45)
-	theme.Mark = p.Accent.Alpha(0.22)
-	theme.Checkbox = p.Accent
+	theme := writerview.ChatMarkdownTheme(t, writerview.MarkdownTypography{
+		FontFamily:   typography.FontFamily,
+		FontSize:     float32(typography.FontSize),
+		LineHeight:   float32(typography.LineHeight),
+		ParagraphGap: float32(typography.ParagraphGap),
+	})
 	a.themes.cachedMDKey = key
 	a.themes.cachedMDTheme = theme
 	return theme

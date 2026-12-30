@@ -112,7 +112,7 @@ func (c *shelfController) syncProjectsStore() {
 		c.projectsStore = ui.NewStore(slices.Clone(c.projects))
 		return
 	}
-	c.projectsStore.Set(slices.Clone(c.projects))
+	reconcileStore(c.projectsStore, c.projects, func(p models.Project) string { return p.ID })
 }
 
 func (c *shelfController) bumpCoverRev() {

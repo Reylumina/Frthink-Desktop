@@ -50,10 +50,17 @@ func (s *settingsService) snapshot() models.AppSettings {
 	return settings
 }
 
-func (s *settingsService) syncProvidersFromSettings() {
-	if s.providers != nil {
-		s.providers.Set(slices.Clone(s.settings.Providers))
+func reconcileStore[T any, K comparable](st *ui.Store[[]T], next []T, key func(T) K) {
+	if st == nil {
+		return
 	}
+	st.Update(func(dst *[]T) {
+		ui.Reconcile(dst, next, key)
+	})
+}
+
+func (s *settingsService) syncProvidersFromSettings() {
+	reconcileStore(s.providers, s.settings.Providers, func(p models.ProviderSetting) string { return p.ID })
 }
 
 func (s *settingsService) mutateProviders(fn func(list *[]models.ProviderSetting)) {
@@ -67,12 +74,12 @@ func (s *settingsService) mutateProviders(fn func(list *[]models.ProviderSetting
 func (s *settingsService) replace(next models.AppSettings) {
 	next.Normalize()
 	s.settings = models.CloneAppSettings(next)
-	s.providers.Set(slices.Clone(next.Providers))
-	s.agents.Set(slices.Clone(next.Agents))
-	s.skillProfiles.Set(cloneSkills(next.SkillProfiles))
-	s.chatShortcuts.Set(slices.Clone(next.ChatShortcuts))
-	s.globalPresets.Set(slices.Clone(next.GlobalPresetItems))
-	s.aiFlavorRules.Set(slices.Clone(next.AIFlavorRuleItems))
+	reconcileStore(s.providers, next.Providers, func(p models.ProviderSetting) string { return p.ID })
+	reconcileStore(s.agents, next.Agents, func(a models.AgentProfile) string { return a.ID })
+	reconcileStore(s.skillProfiles, cloneSkills(next.SkillProfiles), func(sk models.SkillProfile) string { return sk.ID })
+	reconcileStore(s.chatShortcuts, next.ChatShortcuts, func(sc models.ChatShortcut) string { return sc.ID })
+	reconcileStore(s.globalPresets, next.GlobalPresetItems, func(it models.GlobalPresetItem) string { return it.ID })
+	reconcileStore(s.aiFlavorRules, next.AIFlavorRuleItems, func(r models.AIFlavorRule) string { return r.ID })
 }
 
 func (s *settingsService) ensureGlobalPresetItems() {

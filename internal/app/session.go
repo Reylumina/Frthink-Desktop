@@ -14,9 +14,8 @@ import (
 )
 
 // Session is one open book: its payload, manuscript and source documents, and
-// the chat state.
-// Domain state is embedded so UI code keeps flat field access; background
-// streams reach it through App.Update.
+// the chat state. Stream and save state are embedded for flat field access;
+// background streams reach it through App.Update.
 type Session struct {
 	Project           models.Project
 	Payload           models.ProjectPayload
@@ -71,7 +70,7 @@ type sessionStreamState struct {
 	streamEstBodyTokens   int
 	streamEstReasonTokens int
 	// AgentTask tracks live writing-agent status for the writer status strip,
-	// mirroring Android v0.8.236 AgentTaskUI.
+	// mirroring Android v0.8.405 AgentTaskUI.
 	AgentTask models.AgentTaskUI
 	// generation collects the live and last-finished numbers the status
 	// capsule reports. They are display data only; nothing in the request

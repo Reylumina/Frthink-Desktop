@@ -112,5 +112,4 @@ func (a *App) encodeSettings() ([]byte, error) {
 
 func (a *App) reportSaveError(err error) {
 	a.Error("保存设置失败：" + err.Error())
-	a.Invalidate()
 }

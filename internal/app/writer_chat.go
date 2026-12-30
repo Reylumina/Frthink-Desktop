@@ -109,28 +109,7 @@ func (c *writerController) chatEmptyState(s *Session) {
 
 func (c *writerController) starterPromptChip(s *Session, prompt string) {
 	a := c.app
-	ctx := ui.Current()
-	chip := clickableBase().Label(prompt).Style(
-		style.Padding(Space1, Space3),
-		style.Radius(RadiusPill),
-		motionPress,
-		deskStyle(ctx, func(p palette) style.Attr {
-			return style.Of(
-				style.Background(p.Sheet),
-				style.BorderWidth(1),
-				style.BorderColor(p.Rule),
-				style.Hover(style.Background(p.Hover), style.BorderColor(p.Edge)),
-				style.Pressed(style.Background(p.Pressed), style.Scale(0.97)),
-			)
-		}),
-	)
-	chip.Children(func() {
-		ui.Text(prompt).Style(
-			style.FontSize(TypeCaptionSize),
-			kit.TextMuted(),
-		)
-	})
-	chip.OnClick(func() {
+	writerview.StarterPromptChip(prompt, func() {
 		s.setDraft(prompt)
 		s.Payload.ComposerDraft = prompt
 		s.scheduleSave(a)

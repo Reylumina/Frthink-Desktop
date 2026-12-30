@@ -216,7 +216,7 @@ func (c *skillsController) deleteStyleSkill(id string) {
 		c.app.session.scheduleSave(c.app)
 		c.bookStyleID.Set("")
 	}
-	c.styleStore.Set(slices.Clone(lib.Skills))
+	reconcileStore(c.styleStore, lib.Skills, func(s models.StyleSkill) string { return s.ID })
 	if c.styleSelected.Peek() == id {
 		next := ""
 		if len(lib.Skills) > 0 {
@@ -288,7 +288,7 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 				return
 			}
 			c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, skill)
-			c.styleStore.Set(slices.Clone(c.app.settings.StyleLibrary.Skills))
+			reconcileStore(c.styleStore, c.app.settings.StyleLibrary.Skills, func(s models.StyleSkill) string { return s.ID })
 			c.styleSelected.Set(skill.ID)
 			c.hasCheckpoint.Set(false)
 			c.learnStage.Set("提炼完成：" + skill.Name)
@@ -370,7 +370,7 @@ func (c *skillsController) applyImportedAsset(mode string, asset models.Imported
 	}
 	styleSkill.Normalize()
 	c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, styleSkill)
-	c.styleStore.Set(slices.Clone(c.app.settings.StyleLibrary.Skills))
+	reconcileStore(c.styleStore, c.app.settings.StyleLibrary.Skills, func(s models.StyleSkill) string { return s.ID })
 	c.styleSelected.Set(styleSkill.ID)
 	c.app.universe.saveSettings()
 	c.importResult.Set(nil)

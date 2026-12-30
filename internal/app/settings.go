@@ -116,7 +116,7 @@ func (c *settingsController) settingsPage() {
 			c.settingsPageHeader()
 			c.settingsTabs()
 			ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-				ui.Dynamic(func() { c.settingsBody(c.currentSettingsTab()) })
+				ui.DynamicOn(c.currentSettingsTab, c.settingsBody)
 			})
 			divider()
 			c.settingsFooter()
@@ -147,7 +147,7 @@ func (c *settingsController) settingsPage() {
 					style.Gap(Space1),
 				).Children(func() { c.settingsRail() })
 				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					ui.Dynamic(func() { c.settingsBody(c.currentSettingsTab()) })
+					ui.DynamicOn(c.currentSettingsTab, c.settingsBody)
 				})
 			})
 			divider()
