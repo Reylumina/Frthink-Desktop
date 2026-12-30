@@ -21,13 +21,12 @@ type TrashRetentionChoice struct {
 
 // ArchiveProps configures the archive & backup settings tab.
 type ArchiveProps struct {
-	Rev                 *ui.Signal[uint64]
-	ProjectRev          *ui.Signal[string]
 	Projects            []models.Project
 	TrashedCount        int
-	SelectedProjectID   func() string
+	SelectedProjectID   string
+	Project             models.Project
+	ProjectOK           bool
 	OnSelectProject     func(id string)
-	ResolveProject      func() (models.Project, bool)
 	RetentionChoices    []TrashRetentionChoice
 	RetentionDays       *int
 	OnRetentionChange   func()
@@ -36,7 +35,7 @@ type ArchiveProps struct {
 	OnExportAllProjects func()
 	OnExportFullBackup  func()
 	OnImportFullBackup  func()
-	FullImportBusy      func() bool
+	FullImportBusy      bool
 }
 
 // ArchiveSection renders the per-book archive, trash retention, batch export
@@ -45,26 +44,16 @@ func ArchiveSection(p ArchiveProps) {
 	SectionShell(func() {
 		ModuleCard(ModuleHead{Title: "书项目存档"}, func() {
 			archiveProjectRow(p)
-			ui.Dynamic(func() {
-				if p.ProjectRev != nil {
-					p.ProjectRev.Get()
-				}
-				var project models.Project
-				var ok bool
-				if p.ResolveProject != nil {
-					project, ok = p.ResolveProject()
-				}
-				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-					kit.SecondaryButton("导出书项目").OnClick(func() {
-						if p.OnExportProject != nil {
-							p.OnExportProject(project, ok)
-						}
-					})
-					kit.SecondaryButton("导入书项目存档").OnClick(func() {
-						if p.OnImportArchive != nil {
-							p.OnImportArchive()
-						}
-					})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+				kit.SecondaryButton("导出书项目").OnClick(func() {
+					if p.OnExportProject != nil {
+						p.OnExportProject(p.Project, p.ProjectOK)
+					}
+				})
+				kit.SecondaryButton("导入书项目存档").OnClick(func() {
+					if p.OnImportArchive != nil {
+						p.OnImportArchive()
+					}
 				})
 			})
 		})
@@ -85,29 +74,24 @@ func ArchiveSection(p ArchiveProps) {
 			})
 		})
 		ModuleCard(ModuleHead{Title: "全量存档", Hint: "全部设置、资料与书项目写入一个 JSON。"}, func() {
-			ui.Dynamic(func() {
-				if p.Rev != nil {
-					p.Rev.Get()
-				}
-				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-					kit.SecondaryButton("导出全量存档").OnClick(func() {
-						if p.OnExportFullBackup != nil {
-							p.OnExportFullBackup()
-						}
-					})
-					kit.SecondaryButton("导入全量存档").OnClick(func() {
-						if p.OnImportFullBackup != nil {
-							p.OnImportFullBackup()
-						}
-					})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+				kit.SecondaryButton("导出全量存档").OnClick(func() {
+					if p.OnExportFullBackup != nil {
+						p.OnExportFullBackup()
+					}
 				})
-				if p.FullImportBusy != nil && p.FullImportBusy() {
-					ui.Text("正在恢复全量存档…").Style(
-						style.FontSize(design.TypeCaptionSize),
-						style.TextColor(kit.DeskColor(ui.Current(), func(pal design.Palette) style.Color { return pal.InkMuted })),
-					)
-				}
+				kit.SecondaryButton("导入全量存档").OnClick(func() {
+					if p.OnImportFullBackup != nil {
+						p.OnImportFullBackup()
+					}
+				})
 			})
+			if p.FullImportBusy {
+				ui.Text("正在恢复全量存档…").Style(
+					style.FontSize(design.TypeCaptionSize),
+					style.TextColor(kit.DeskColor(ui.Current(), func(pal design.Palette) style.Color { return pal.InkMuted })),
+				)
+			}
 		})
 	})
 }
@@ -178,10 +162,7 @@ func archiveProjectRow(p ArchiveProps) {
 		labels := make(map[string]string, len(p.Projects))
 		dupIndex := make(map[string]int)
 		hasSelected := false
-		current := ""
-		if p.SelectedProjectID != nil {
-			current = p.SelectedProjectID()
-		}
+		current := p.SelectedProjectID
 		for i, project := range p.Projects {
 			ids = append(ids, project.ID)
 			label := titles[i]
@@ -211,11 +192,10 @@ func archiveProjectRow(p ArchiveProps) {
 
 // StorageProps configures the storage & usage tab.
 type StorageProps struct {
-	Rev          *ui.Signal[uint64]
 	ProjectCount int
 	TrashedCount int
-	StorageBytes func() int64
-	StorageBusy  func() bool
+	StorageBytes int64
+	StorageBusy  bool
 	OnRecalc     func()
 	UsageCard    func()
 	Diagnostics  func()
@@ -227,38 +207,29 @@ func StorageSection(p StorageProps) {
 	ctx := ui.Current()
 	SectionShell(func() {
 		ModuleCard(ModuleHead{Title: "软件占用"}, func() {
-			ui.Dynamic(func() {
-				if p.Rev != nil {
-					p.Rev.Get()
-				}
-				value := FormatBytes(0)
-				if p.StorageBytes != nil {
-					value = FormatBytes(p.StorageBytes())
-				}
-				busy := p.StorageBusy != nil && p.StorageBusy()
-				if busy {
-					value = "计算中…"
-				}
-				ValueRow("目录占用", value)
-				kit.HairlineRule()
-				ValueRow("书项目", fmt.Sprintf("%d 本（回收站 %d）", p.ProjectCount, p.TrashedCount))
-				kit.HairlineRule()
-				ui.Row().Style(style.Width(style.Fill)).Children(func() {
-					if busy {
-						ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
-							ui.Text("正在扫描目录…").Style(
-								style.FontSize(design.TypeCaptionSize),
-								style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkTertiary })),
-							)
-							kit.SkeletonBar().Style(style.Width(220))
-						})
-						return
-					}
-					kit.TextAction("重新计算").OnClick(func() {
-						if p.OnRecalc != nil {
-							p.OnRecalc()
-						}
+			value := FormatBytes(p.StorageBytes)
+			if p.StorageBusy {
+				value = "计算中…"
+			}
+			ValueRow("目录占用", value)
+			kit.HairlineRule()
+			ValueRow("书项目", fmt.Sprintf("%d 本（回收站 %d）", p.ProjectCount, p.TrashedCount))
+			kit.HairlineRule()
+			ui.Row().Style(style.Width(style.Fill)).Children(func() {
+				if p.StorageBusy {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+						ui.Text("正在扫描目录…").Style(
+							style.FontSize(design.TypeCaptionSize),
+							style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+						)
+						kit.SkeletonBar().Style(style.Width(220))
 					})
+					return
+				}
+				kit.TextAction("重新计算").OnClick(func() {
+					if p.OnRecalc != nil {
+						p.OnRecalc()
+					}
 				})
 			})
 		})

@@ -69,50 +69,44 @@ func (c *worldController) ingestCharacterCard(s *Session, message models.ChatMes
 		return
 	}
 
-	ctx, run, cancel := c.ingestTask.Start(c.app.lifecycleContext())
 	c.setIngestActive(true)
-	c.app.tasks.Start(taskrun.KindCharacterIngest, run, "人物卡入库")
 	providerCopy := *provider
 	settingsCopy := c.app.settings
 	c.app.Toast("人物卡入库中…")
 
-	go func() {
-		defer cancel()
-		card, err := c.app.ai.ExtractCharacterCard(ctx, settingsCopy, providerCopy, key, content)
-
-		c.app.Update(func() {
-			current := c.ingestTask.Current(run)
-			if current {
-				c.ingestTask.Finish(run)
-				c.setIngestActive(false)
-			}
-			if c.app.session != s || !current {
+	runSlotTask(c.app, &c.ingestTask, taskrun.KindCharacterIngest, "人物卡入库", 0, func(ctx context.Context, _ uint64) (models.CharacterCard, error) {
+		return c.app.ai.ExtractCharacterCard(ctx, settingsCopy, providerCopy, key, content)
+	}, func(res slotTaskResult[models.CharacterCard]) {
+		if res.Current {
+			c.setIngestActive(false)
+		}
+		if c.app.session != s || !res.Current {
+			return
+		}
+		if res.Canceled {
+			c.app.tasks.Cancel(taskrun.KindCharacterIngest, res.Run)
+			return
+		}
+		if res.Err != nil {
+			c.app.tasks.Fail(taskrun.KindCharacterIngest, res.Run, res.Err.Error())
+			c.app.Error("人物卡提取失败：" + res.Err.Error())
+			return
+		}
+		card := res.Value
+		c.app.tasks.Complete(taskrun.KindCharacterIngest, res.Run, "已提取人物卡："+card.Name)
+		summary := fmt.Sprintf("将从回复提取的人物卡「%s」写入世界书，是否批准？", card.Name)
+		c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
+			if c.app.session != s {
 				return
 			}
-			if ctx.Err() == context.Canceled {
-				c.app.tasks.Cancel(taskrun.KindCharacterIngest, run)
-				return
+			card, updated := workflow.MergeCharacterCard(&s.Payload.World, card)
+			s.SaveNow(c.app)
+			c.invalidateWorld()
+			if updated {
+				c.app.Toast("已更新人物卡：" + card.Name)
+			} else {
+				c.app.Toast("已提取人物卡：" + card.Name)
 			}
-			if err != nil {
-				c.app.tasks.Fail(taskrun.KindCharacterIngest, run, err.Error())
-				c.app.Error("人物卡提取失败：" + err.Error())
-				return
-			}
-			c.app.tasks.Complete(taskrun.KindCharacterIngest, run, "已提取人物卡："+card.Name)
-			summary := fmt.Sprintf("将从回复提取的人物卡「%s」写入世界书，是否批准？", card.Name)
-			c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
-				if c.app.session != s {
-					return
-				}
-				card, updated := workflow.MergeCharacterCard(&s.Payload.World, card)
-				s.SaveNow(c.app)
-				c.invalidateWorld()
-				if updated {
-					c.app.Toast("已更新人物卡：" + card.Name)
-				} else {
-					c.app.Toast("已提取人物卡：" + card.Name)
-				}
-			})
 		})
-	}()
+	})
 }

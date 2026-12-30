@@ -1,6 +1,8 @@
 package app
 
 import (
+	"github.com/egoist/mygo/ui"
+
 	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 )
@@ -18,29 +20,33 @@ var trashRetentionChoices = []settingsview.TrashRetentionChoice{
 func (c *archiveController) settingsArchiveBody() {
 	projects := c.app.shelf.visibleProjects(false)
 	trashed := c.app.shelf.visibleProjects(true)
-	settingsview.ArchiveSection(settingsview.ArchiveProps{
-		Rev:               &c.rev,
-		ProjectRev:        c.archiveProjectSignal(),
-		Projects:          projects,
-		TrashedCount:      len(trashed),
-		SelectedProjectID: func() string { return c.archiveProjectSignal().Peek() },
-		OnSelectProject:   c.setArchiveProject,
-		ResolveProject:    func() (models.Project, bool) { return c.archiveProject(projects) },
-		RetentionChoices:  trashRetentionChoices,
-		RetentionDays:     &c.app.settings.TrashRetentionDays,
-		OnRetentionChange: c.app.scheduleSettingsSave,
-		OnExportProject: func(project models.Project, ok bool) {
-			if ok {
-				c.app.exportProject(project)
-			} else {
-				c.app.Toast("书架里还没有书项目")
-			}
-		},
-		OnImportArchive:     c.ImportArchive,
-		OnExportAllProjects: c.exportAllProjects,
-		OnExportFullBackup:  c.ExportFullBackup,
-		OnImportFullBackup:  c.ImportFullBackup,
-		FullImportBusy:      func() bool { return c.fullImportBusy },
+	ui.Dynamic(func() {
+		c.rev.Get()
+		selectedID := c.archiveProjectSignal().Get()
+		project, ok := c.archiveProject(projects)
+		settingsview.ArchiveSection(settingsview.ArchiveProps{
+			Projects:          projects,
+			TrashedCount:      len(trashed),
+			SelectedProjectID: selectedID,
+			Project:           project,
+			ProjectOK:         ok,
+			OnSelectProject:   c.setArchiveProject,
+			RetentionChoices:  trashRetentionChoices,
+			RetentionDays:     &c.app.settings.TrashRetentionDays,
+			OnRetentionChange: c.app.scheduleSettingsSave,
+			OnExportProject: func(project models.Project, ok bool) {
+				if ok {
+					c.app.exportProject(project)
+				} else {
+					c.app.Toast("书架里还没有书项目")
+				}
+			},
+			OnImportArchive:     c.ImportArchive,
+			OnExportAllProjects: c.exportAllProjects,
+			OnExportFullBackup:  c.ExportFullBackup,
+			OnImportFullBackup:  c.ImportFullBackup,
+			FullImportBusy:      c.fullImportBusy,
+		})
 	})
 }
 
@@ -59,19 +65,21 @@ func (c *archiveController) settingsStorageBody() {
 	if !c.storageMeasured && !c.storageBusy {
 		c.measureStorage()
 	}
-	settingsview.StorageSection(settingsview.StorageProps{
-		Rev:          &c.rev,
-		ProjectCount: len(projects),
-		TrashedCount: len(trashed),
-		StorageBytes: func() int64 { return c.storageBytes },
-		StorageBusy:  func() bool { return c.storageBusy },
-		OnRecalc: func() {
-			c.storageMeasured = false
-			c.measureStorage()
-			c.bumpRev()
-		},
-		UsageCard:   c.app.settingsCtrl.tokenUsageCard,
-		Diagnostics: c.app.pcCoreCtrl.diagnosticsCard,
+	ui.Dynamic(func() {
+		c.rev.Get()
+		settingsview.StorageSection(settingsview.StorageProps{
+			ProjectCount: len(projects),
+			TrashedCount: len(trashed),
+			StorageBytes: c.storageBytes,
+			StorageBusy:  c.storageBusy,
+			OnRecalc: func() {
+				c.storageMeasured = false
+				c.measureStorage()
+				c.bumpRev()
+			},
+			UsageCard:   c.app.settingsCtrl.tokenUsageCard,
+			Diagnostics: c.app.pcCoreCtrl.diagnosticsCard,
+		})
 	})
 }
 

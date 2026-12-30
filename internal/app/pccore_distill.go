@@ -93,42 +93,24 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 	backend := string(configuredDistillBackend(c.app.settings))
 	deviceToken := c.app.settings.CoreDeviceToken
 
-	ctx, run, stop := worldTask.Start(c.app.lifecycleContext())
 	c.app.world.setWorldTaskState("正在执行"+label+"…", taskrun.KindDistillation, label)
-	c.app.tasks.Start(taskrun.KindDistillation, run, label)
 
-	go func() {
-		defer stop()
-		finishEarly := func(message string, canceled bool, failed bool) {
-			c.app.runOnUI(func() {
-				if c.app.session != s || !worldTask.Current(run) {
-					return
-				}
-				worldTask.Finish(run)
-				c.app.world.setWorldTaskState("", "", "")
-				switch {
-				case canceled:
-					c.app.tasks.Cancel(taskrun.KindDistillation, run)
-				case failed:
-					c.app.tasks.Fail(taskrun.KindDistillation, run, message)
-				default:
-					c.app.tasks.Complete(taskrun.KindDistillation, run, message)
-				}
-				c.app.Toast(message)
-			})
-		}
+	type heavyDistillResult struct {
+		sourceHash string
+		patch      models.VerifiedPatch
+		earlyMsg   string
+		earlyFail  bool
+	}
+	runSlotTask(c.app, worldTask, taskrun.KindDistillation, label, 0, func(ctx context.Context, run uint64) (heavyDistillResult, error) {
 		manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)
 		if err != nil {
-			finishEarly("正文读取失败："+err.Error(), false, true)
-			return
+			return heavyDistillResult{earlyMsg: "正文读取失败：" + err.Error(), earlyFail: true}, err
 		}
 		if strings.TrimSpace(manuscript) == "" {
-			finishEarly("当前正文为空，无法执行重型蒸馏。", false, false)
-			return
+			return heavyDistillResult{earlyMsg: "当前正文为空，无法执行重型蒸馏。"}, nil
 		}
 		if ctx.Err() != nil {
-			finishEarly("已停止"+label, true, false)
-			return
+			return heavyDistillResult{earlyMsg: "已停止" + label}, ctx.Err()
 		}
 		sourceHash := workflow.SHA256Hex(manuscript)
 		baseline.SourceSHA256 = sourceHash
@@ -157,87 +139,98 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 				})
 			},
 		)
-		c.finishHeavyDistillation(ctx, s, run, label, sourceHash, patch, err)
-	}()
+		return heavyDistillResult{sourceHash: sourceHash, patch: patch}, err
+	}, func(res slotTaskResult[heavyDistillResult]) {
+		if c.app.session != s || !res.Current {
+			return
+		}
+		if res.Value.earlyMsg != "" {
+			c.app.world.setWorldTaskState("", "", "")
+			switch {
+			case res.Canceled:
+				c.app.tasks.Cancel(taskrun.KindDistillation, res.Run)
+			case res.Value.earlyFail:
+				c.app.tasks.Fail(taskrun.KindDistillation, res.Run, res.Value.earlyMsg)
+			default:
+				c.app.tasks.Complete(taskrun.KindDistillation, res.Run, res.Value.earlyMsg)
+			}
+			c.app.Toast(res.Value.earlyMsg)
+			return
+		}
+		c.finishHeavyDistillation(s, res.Run, label, res.Value.sourceHash, res.Value.patch, res.Canceled, res.Err)
+	})
 }
 
 func (c *pcCoreController) finishHeavyDistillation(
-	ctx context.Context,
 	s *Session,
 	run uint64,
 	label string,
 	sourceHash string,
 	patch models.VerifiedPatch,
+	canceled bool,
 	err error,
 ) {
-	worldTask := c.app.world.worldTaskSlot()
-	c.app.runOnUI(func() {
-		if c.app.session != s || !worldTask.Current(run) {
-			return
-		}
-		worldTask.Finish(run)
-		c.app.world.setWorldTaskState("", "", "")
+	c.app.world.setWorldTaskState("", "", "")
 
-		if ctx.Err() == context.Canceled {
-			c.app.tasks.Cancel(taskrun.KindDistillation, run)
-			c.app.Toast("已停止" + label)
+	if canceled {
+		c.app.tasks.Cancel(taskrun.KindDistillation, run)
+		c.app.Toast("已停止" + label)
+		return
+	}
+	if err != nil {
+		c.app.tasks.Fail(taskrun.KindDistillation, run, err.Error())
+		c.app.Toast(label + "失败：" + err.Error())
+		return
+	}
+	updateCheckpoint := func() {
+		s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
+			SourceHash: sourceHash,
+			Start:      patch.Cursor.ProcessedUTF16,
+			Stage:      3,
+		}
+	}
+	applyPatch := func() (int, int) {
+		ac, ae := runtime.ApplyVerifiedPatch(&s.Payload.World, patch, true)
+		updateCheckpoint()
+		s.SaveNow(c.app)
+		return ac, ae
+	}
+	if len(patch.Characters) == 0 && len(patch.PlotEvents) == 0 && patch.Imitation == nil {
+		updateCheckpoint()
+		s.SaveNow(c.app)
+		c.app.tasks.Complete(taskrun.KindDistillation, run, label+"已完成，正文无新增变更")
+		c.app.Toast(label + "已完成，正文无新增变更")
+		return
+	}
+	c.app.tasks.Complete(taskrun.KindDistillation, run, label+"已完成，待确认合入")
+	if len(patch.Conflicts) > 0 {
+		c.app.confirm.ask(
+			label+"发现设定冲突",
+			fmt.Sprintf("检测到 %d 处人物设定差异（例如「%s」）。\n确定 = 合并全部新设定（含冲突项），取消 = 暂不合入本次蒸馏结果。", len(patch.Conflicts), patch.Conflicts[0].Subject),
+			false,
+			func() {
+				if c.app.session != s {
+					return
+				}
+				ac, ae := applyPatch()
+				c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, ac, ae))
+				c.app.world.invalidateWorld()
+			},
+		)
+		return
+	}
+	summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
+	c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
+		if c.app.session != s {
 			return
 		}
-		if err != nil {
-			c.app.tasks.Fail(taskrun.KindDistillation, run, err.Error())
-			c.app.Toast(label + "失败：" + err.Error())
-			return
+		ac, ae := applyPatch()
+		quotePct := 0.0
+		if patch.Imitation != nil {
+			quotePct = patch.Imitation.QuoteRatio * 100
 		}
-		updateCheckpoint := func() {
-			s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
-				SourceHash: sourceHash,
-				Start:      patch.Cursor.ProcessedUTF16,
-				Stage:      3,
-			}
-		}
-		applyPatch := func() (int, int) {
-			ac, ae := runtime.ApplyVerifiedPatch(&s.Payload.World, patch, true)
-			updateCheckpoint()
-			s.SaveNow(c.app)
-			return ac, ae
-		}
-		if len(patch.Characters) == 0 && len(patch.PlotEvents) == 0 && patch.Imitation == nil {
-			updateCheckpoint()
-			s.SaveNow(c.app)
-			c.app.tasks.Complete(taskrun.KindDistillation, run, label+"已完成，正文无新增变更")
-			c.app.Toast(label + "已完成，正文无新增变更")
-			return
-		}
-		c.app.tasks.Complete(taskrun.KindDistillation, run, label+"已完成，待确认合入")
-		if len(patch.Conflicts) > 0 {
-			c.app.confirm.ask(
-				label+"发现设定冲突",
-				fmt.Sprintf("检测到 %d 处人物设定差异（例如「%s」）。\n确定 = 合并全部新设定（含冲突项），取消 = 暂不合入本次蒸馏结果。", len(patch.Conflicts), patch.Conflicts[0].Subject),
-				false,
-				func() {
-					if c.app.session != s {
-						return
-					}
-					ac, ae := applyPatch()
-					c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, ac, ae))
-					c.app.world.invalidateWorld()
-				},
-			)
-			return
-		}
-		summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
-		c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
-			if c.app.session != s {
-				return
-			}
-			ac, ae := applyPatch()
-			quotePct := 0.0
-			if patch.Imitation != nil {
-				quotePct = patch.Imitation.QuoteRatio * 100
-			}
-			c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", label, ac, ae, quotePct))
-			c.app.world.invalidateWorld()
-		})
+		c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", label, ac, ae, quotePct))
+		c.app.world.invalidateWorld()
 	})
 }
 
@@ -291,29 +284,17 @@ func (c *pcCoreController) startQuickDistillation(s *Session) {
 	cpStore := c.app.world.quickStore
 	taskID := quickDistillTaskID(s)
 
-	ctx, run, stop := worldTask.Start(c.app.lifecycleContext())
 	c.app.world.setWorldTaskState("正在执行"+label+"…", taskrun.KindDistillation, label)
-	c.app.tasks.Start(taskrun.KindDistillation, run, label)
 
-	go func() {
-		defer stop()
+	runSlotTask(c.app, worldTask, taskrun.KindDistillation, label, 0, func(ctx context.Context, run uint64) (distill.QuickResult, error) {
 		manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)
 		if err == nil && strings.TrimSpace(manuscript) == "" {
 			err = errors.New("当前正文为空，无法执行快速蒸馏")
 		}
 		if err != nil {
-			c.app.runOnUI(func() {
-				if c.app.session != s || !worldTask.Current(run) {
-					return
-				}
-				worldTask.Finish(run)
-				c.app.world.setWorldTaskState("", "", "")
-				c.app.tasks.Fail(taskrun.KindDistillation, run, err.Error())
-				c.app.Toast(err.Error())
-			})
-			return
+			return distill.QuickResult{}, err
 		}
-		res, runErr := c.app.ai.RunQuickDistill(ctx, settingsCopy, providerCopy, apiKey, runtime.QuickDistillInput{
+		return c.app.ai.RunQuickDistill(ctx, settingsCopy, providerCopy, apiKey, runtime.QuickDistillInput{
 			TaskID:             taskID,
 			Manuscript:         manuscript,
 			BodyRevision:       bodyRev,
@@ -336,35 +317,34 @@ func (c *pcCoreController) startQuickDistillation(s *Session) {
 				c.app.tasks.Progress(taskrun.KindDistillation, run, stage, 4, stageLabel, msg)
 			})
 		})
-		c.app.runOnUI(func() {
-			if c.app.session != s || !worldTask.Current(run) {
-				return
-			}
-			worldTask.Finish(run)
-			c.app.world.setWorldTaskState("", "", "")
-			c.app.world.quickRequestCount = res.Checkpoint.RequestCount
-			c.app.world.quickStageLabel = quickStageName(res.Checkpoint.Stage)
-			if ctx.Err() == context.Canceled {
-				c.app.tasks.Cancel(taskrun.KindDistillation, run)
-				c.app.Toast("已停止" + label + "，断点已保存")
-				c.app.world.invalidateWorld()
-				return
-			}
-			if runErr != nil {
-				c.app.tasks.Fail(taskrun.KindDistillation, run, runErr.Error())
-				c.app.Toast(label + "失败：" + runErr.Error())
-				c.app.world.invalidateWorld()
-				return
-			}
-			s.Payload.World.EvidenceFacts = models.CloneWorldEvidenceFacts(res.Facts)
-			_ = cpStore.DeleteQuickDistill(taskID)
-			s.SaveNow(c.app)
-			msg := fmt.Sprintf("%s完成：已核验 %d，未通过 %d", label, res.Report.VerifiedCount, res.Report.UnverifiedCount)
-			c.app.tasks.Complete(taskrun.KindDistillation, run, msg)
-			c.app.Toast(msg)
+	}, func(outcome slotTaskResult[distill.QuickResult]) {
+		if c.app.session != s || !outcome.Current {
+			return
+		}
+		c.app.world.setWorldTaskState("", "", "")
+		res := outcome.Value
+		c.app.world.quickRequestCount = res.Checkpoint.RequestCount
+		c.app.world.quickStageLabel = quickStageName(res.Checkpoint.Stage)
+		if outcome.Canceled {
+			c.app.tasks.Cancel(taskrun.KindDistillation, outcome.Run)
+			c.app.Toast("已停止" + label + "，断点已保存")
 			c.app.world.invalidateWorld()
-		})
-	}()
+			return
+		}
+		if outcome.Err != nil {
+			c.app.tasks.Fail(taskrun.KindDistillation, outcome.Run, outcome.Err.Error())
+			c.app.Toast(label + "失败：" + outcome.Err.Error())
+			c.app.world.invalidateWorld()
+			return
+		}
+		s.Payload.World.EvidenceFacts = models.CloneWorldEvidenceFacts(res.Facts)
+		_ = cpStore.DeleteQuickDistill(taskID)
+		s.SaveNow(c.app)
+		msg := fmt.Sprintf("%s完成：已核验 %d，未通过 %d", label, res.Report.VerifiedCount, res.Report.UnverifiedCount)
+		c.app.tasks.Complete(taskrun.KindDistillation, outcome.Run, msg)
+		c.app.Toast(msg)
+		c.app.world.invalidateWorld()
+	})
 }
 
 func (c *pcCoreController) verifyWorldEvidence(s *Session) {

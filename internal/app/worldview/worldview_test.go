@@ -116,19 +116,20 @@ func TestStyleSectionActions(t *testing.T) {
 		StyleNotes:    "短句为主。",
 	}
 	rulesRev := ui.NewSignal[uint64](0)
-	rulesActive := false
 	var stopped, updated, refreshed bool
 	tt := ui.NewTester(func() {
-		StyleSection(StyleProps{
-			World:            &world,
-			Wide:             true,
-			ContentWidth:     960,
-			RulesRev:         rulesRev,
-			RulesActive:      func() bool { return rulesActive },
-			RulesStatus:      func() string { return "上次归纳：刚刚" },
-			OnStopRules:      func() { stopped = true },
-			OnUpdateRules:    func() { updated = true },
-			OnRefreshFromDoc: func() { refreshed = true },
+		ui.Dynamic(func() {
+			rev := rulesRev.Get()
+			StyleSection(StyleProps{
+				World:            &world,
+				Wide:             true,
+				ContentWidth:     960,
+				RulesActive:      rev > 0,
+				RulesStatus:      "上次归纳：刚刚",
+				OnStopRules:      func() { stopped = true },
+				OnUpdateRules:    func() { updated = true },
+				OnRefreshFromDoc: func() { refreshed = true },
+			})
 		})
 	}, 1024, 720)
 	t.Cleanup(tt.Close)
@@ -149,7 +150,6 @@ func TestStyleSectionActions(t *testing.T) {
 		t.Fatalf("updated=%v refreshed=%v", updated, refreshed)
 	}
 
-	rulesActive = true
 	rulesRev.Set(1)
 	tt.Frame()
 	if err := tt.Click("停止"); err != nil {

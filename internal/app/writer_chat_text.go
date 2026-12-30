@@ -375,30 +375,35 @@ func (c *writerController) generateWritingPlan(s *Session, goal string, totalWor
 		Plans:            models.ClonePlans(s.Payload.WritingPlans),
 		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
 	}
-	runID := uint64(models.Now().Millis())
-	a.tasks.Start(taskrun.KindWritingPlan, runID, "生成写作计划")
-	ctx := a.lifecycleContext()
-	go func() {
-		plan, err := a.ai.GenerateWritingPlan(ctx, settings, provCopy, apiKey, in)
-		a.runOnUI(func() {
-			c.planGenerating = false
-			c.planGeneratingLabel = ""
-			if err != nil {
-				c.planErrorText = err.Error()
-				a.tasks.Fail(taskrun.KindWritingPlan, runID, err.Error())
-				bumpRevSignal(a, &c.writerControlsRev)
-				return
-			}
-			plan.Enabled = true
-			c.mutateWritingPlans(s, true, func() bool {
-				s.Payload.WritingPlans = append(s.Payload.WritingPlans, plan)
-				c.planSelectedID = plan.ID
-				return true
-			})
-			a.tasks.Complete(taskrun.KindWritingPlan, runID, plan.DisplayTitle())
-			a.Toast("已生成并启用写作计划")
+	runSlotTask(a, &c.planTask, taskrun.KindWritingPlan, "生成写作计划", 0, func(ctx context.Context, _ uint64) (models.WritingPlan, error) {
+		return a.ai.GenerateWritingPlan(ctx, settings, provCopy, apiKey, in)
+	}, func(res slotTaskResult[models.WritingPlan]) {
+		if !res.Current {
+			return
+		}
+		c.planGenerating = false
+		c.planGeneratingLabel = ""
+		if res.Canceled {
+			a.tasks.Cancel(taskrun.KindWritingPlan, res.Run)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		if res.Err != nil {
+			c.planErrorText = res.Err.Error()
+			a.tasks.Fail(taskrun.KindWritingPlan, res.Run, res.Err.Error())
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		plan := res.Value
+		plan.Enabled = true
+		c.mutateWritingPlans(s, true, func() bool {
+			s.Payload.WritingPlans = append(s.Payload.WritingPlans, plan)
+			c.planSelectedID = plan.ID
+			return true
 		})
-	}()
+		a.tasks.Complete(taskrun.KindWritingPlan, res.Run, plan.DisplayTitle())
+		a.Toast("已生成并启用写作计划")
+	})
 }
 
 func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
@@ -436,33 +441,37 @@ func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
 		Plans:            models.ClonePlans(s.Payload.WritingPlans),
 		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
 	}
-	runID := uint64(models.Now().Millis())
-	a.tasks.Start(taskrun.KindWritingPlan, runID, "修补写作计划")
-	ctx, cancel := context.WithCancel(a.lifecycleContext())
-	go func() {
-		defer cancel()
-		patched, err := a.ai.PatchWritingPlan(ctx, settings, provCopy, apiKey, in, existing, note)
-		a.runOnUI(func() {
-			c.planGenerating = false
-			c.planGeneratingLabel = ""
-			if err != nil {
-				c.planErrorText = err.Error()
-				a.tasks.Fail(taskrun.KindWritingPlan, runID, err.Error())
-				bumpRevSignal(a, &c.writerControlsRev)
-				return
-			}
-			c.mutateWritingPlans(s, true, func() bool {
-				for i := range s.Payload.WritingPlans {
-					if s.Payload.WritingPlans[i].ID == existing.ID {
-						s.Payload.WritingPlans[i] = patched
-						return true
-					}
+	runSlotTask(a, &c.planTask, taskrun.KindWritingPlan, "修补写作计划", 0, func(ctx context.Context, _ uint64) (models.WritingPlan, error) {
+		return a.ai.PatchWritingPlan(ctx, settings, provCopy, apiKey, in, existing, note)
+	}, func(res slotTaskResult[models.WritingPlan]) {
+		if !res.Current {
+			return
+		}
+		c.planGenerating = false
+		c.planGeneratingLabel = ""
+		if res.Canceled {
+			a.tasks.Cancel(taskrun.KindWritingPlan, res.Run)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		if res.Err != nil {
+			c.planErrorText = res.Err.Error()
+			a.tasks.Fail(taskrun.KindWritingPlan, res.Run, res.Err.Error())
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		patched := res.Value
+		c.mutateWritingPlans(s, true, func() bool {
+			for i := range s.Payload.WritingPlans {
+				if s.Payload.WritingPlans[i].ID == existing.ID {
+					s.Payload.WritingPlans[i] = patched
+					return true
 				}
-				return true
-			})
-			writeSignal(a, c.planRevisionNoteSig, "")
-			a.tasks.Complete(taskrun.KindWritingPlan, runID, patched.DisplayTitle())
-			a.Toast("已修补写作计划细纲")
+			}
+			return true
 		})
-	}()
+		writeSignal(a, c.planRevisionNoteSig, "")
+		a.tasks.Complete(taskrun.KindWritingPlan, res.Run, patched.DisplayTitle())
+		a.Toast("已修补写作计划细纲")
+	})
 }

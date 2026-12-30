@@ -13,6 +13,7 @@ import (
 	"frthink/internal/app/writerview"
 	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
 )
@@ -70,6 +71,7 @@ type writerController struct {
 	planGenerating      bool
 	planGeneratingLabel string
 	planErrorText       string
+	planTask            taskrun.Slot
 	// rev tracks the Bubble Self-Revision dialog and async run state.
 	rev *revisionState
 	// enhanced tracks the v0.8.405 Enhanced Writing mode, live steps, and
@@ -262,60 +264,64 @@ func (c *writerController) writerManuscriptSidebar(s *Session) {
 
 func (c *writerController) writerMaterialsPanel(session *Session, panel ui.Element) {
 	a := c.app
-	writerview.MaterialsPanel(panel, writerview.MaterialsProps{
-		BodyChars:          bodyCharacterCount(session),
-		Chapters:           len(session.Payload.Chapters),
-		Characters:         len(session.Payload.World.Characters),
-		Events:             len(session.Payload.World.Events),
-		WorldbookEntries:   len(session.Payload.World.WorldbookEntries),
-		LocalDocs:          len(session.Payload.LocalSourceDocuments),
-		HasSource:          session.translator.Source.NonEmpty(),
-		SourceChars:        session.translator.Source.Len(),
-		StyleTemplate:      session.Payload.World.StyleTemplate,
-		HasLongTermRules:   strings.TrimSpace(session.Payload.World.LongTermRules) != "",
-		ControlsRev:        &c.writerControlsRev,
-		BodyRange:          func() string { return bodyRangeLabel(session) },
-		ContinuationAnchor: func() string { return continuationAnchorLabel(session) },
-		SnapshotCount:      len(session.Payload.RequestSnapshots),
-		OnClose:            func() { writeSignal(a, c.writerMaterialsOpen, false) },
-		OnOpenPrompts:      func() { a.pushPage(routePrompts(session.Project.ID)) },
+	ui.Dynamic(func() {
+		c.writerControlsRev.Get()
+		writerview.MaterialsPanel(panel, writerview.MaterialsProps{
+			BodyChars:          bodyCharacterCount(session),
+			Chapters:           len(session.Payload.Chapters),
+			Characters:         len(session.Payload.World.Characters),
+			Events:             len(session.Payload.World.Events),
+			WorldbookEntries:   len(session.Payload.World.WorldbookEntries),
+			LocalDocs:          len(session.Payload.LocalSourceDocuments),
+			HasSource:          session.translator.Source.NonEmpty(),
+			SourceChars:        session.translator.Source.Len(),
+			StyleTemplate:      session.Payload.World.StyleTemplate,
+			HasLongTermRules:   strings.TrimSpace(session.Payload.World.LongTermRules) != "",
+			BodyRange:          bodyRangeLabel(session),
+			ContinuationAnchor: continuationAnchorLabel(session),
+			SnapshotCount:      len(session.Payload.RequestSnapshots),
+			OnClose:            func() { writeSignal(a, c.writerMaterialsOpen, false) },
+			OnOpenPrompts:      func() { a.pushPage(routePrompts(session.Project.ID)) },
+		})
 	})
 }
 
 func (c *writerController) writerMorePanel(s *Session, panel ui.Element) {
 	a := c.app
-	writerview.MorePanel(panel, writerview.MoreMenuProps{
-		ControlsRev: &c.writerControlsRev,
-		AgentMode:   func() bool { return a.settingsCtrl.agentMode },
-		CanUndo:     func() bool { return s.Payload.LastBodyAppendUndo != nil },
-		CanRedo:     func() bool { return s.Payload.LastBodyAppendRedo != nil },
-		Streaming:   s.Streaming,
-		OnClose:     func() { writeSignal(a, c.writerMoreOpen, false) },
-		OnPrompts:   func() { a.pushPage(routePrompts(s.Project.ID)) },
-		OnToggleAgent: func() {
-			a.settingsCtrl.agentMode = !a.settingsCtrl.agentMode
-			a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.settingsCtrl.agentMode])
-			bumpRevSignal(a, &c.writerControlsRev)
-			bumpRevSignal(a, &a.settingsCtrl.agentTaskRev)
-		},
-		OnUndo: func() {
-			s.UndoInsert(a)
-			bumpRevSignal(a, &c.writerControlsRev)
-			bumpRevSignal(a, &s.saveStatusRev)
-		},
-		OnRedo: func() {
-			s.RedoInsert(a)
-			bumpRevSignal(a, &c.writerControlsRev)
-			bumpRevSignal(a, &s.saveStatusRev)
-		},
-		OnClearChat: func() {
-			a.confirm.ask("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {
-				s.ClearConversation(a)
-				a.Toast("已清空聊天记录")
-			})
-		},
-		OnExport:       func() { a.archive.ExportCurrentProject() },
-		OnCloseProject: func() { a.CloseProject() },
+	ui.Dynamic(func() {
+		c.writerControlsRev.Get()
+		writerview.MorePanel(panel, writerview.MoreMenuProps{
+			AgentMode: a.settingsCtrl.agentMode,
+			CanUndo:   s.Payload.LastBodyAppendUndo != nil,
+			CanRedo:   s.Payload.LastBodyAppendRedo != nil,
+			Streaming: s.Streaming,
+			OnClose:   func() { writeSignal(a, c.writerMoreOpen, false) },
+			OnPrompts: func() { a.pushPage(routePrompts(s.Project.ID)) },
+			OnToggleAgent: func() {
+				a.settingsCtrl.agentMode = !a.settingsCtrl.agentMode
+				a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.settingsCtrl.agentMode])
+				bumpRevSignal(a, &c.writerControlsRev)
+				bumpRevSignal(a, &a.settingsCtrl.agentTaskRev)
+			},
+			OnUndo: func() {
+				s.UndoInsert(a)
+				bumpRevSignal(a, &c.writerControlsRev)
+				bumpRevSignal(a, &s.saveStatusRev)
+			},
+			OnRedo: func() {
+				s.RedoInsert(a)
+				bumpRevSignal(a, &c.writerControlsRev)
+				bumpRevSignal(a, &s.saveStatusRev)
+			},
+			OnClearChat: func() {
+				a.confirm.ask("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {
+					s.ClearConversation(a)
+					a.Toast("已清空聊天记录")
+				})
+			},
+			OnExport:       a.archive.ExportCurrentProject,
+			OnCloseProject: a.CloseProject,
+		})
 	})
 }
 

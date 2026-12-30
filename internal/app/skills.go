@@ -252,14 +252,11 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 		runtime.DeleteStyleCheckpoint(c.app.ws, styleLearningCheckpointID)
 		c.hasCheckpoint.Set(false)
 	}
-	ctx, run, cancel := c.learnTask.Start(c.app.lifecycleContext())
 	c.learnBusy.Set(true)
 	c.learnStage.Set("准备提炼文风…")
-	c.app.tasks.Start(taskrun.KindStyleLearning, run, "文风学习")
 	settingsCopy := models.CloneAppSettings(c.app.settings)
 	providerCopy := *provider
-	go func() {
-		defer cancel()
+	runSlotTask(c.app, &c.learnTask, taskrun.KindStyleLearning, "文风学习", 0, func(ctx context.Context, run uint64) (models.StyleSkill, error) {
 		skill, _, err := c.app.ai.RunStyleLearning(ctx, settingsCopy, providerCopy, key, styleLearningCheckpointID, source, cpStore, func(stage string, done, total int, _ models.StyleCheckpoint) {
 			c.app.Update(func() {
 				if !c.learnTask.Current(run) {
@@ -270,33 +267,33 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 				c.hasCheckpoint.Set(done < total)
 			})
 		})
-		c.app.Update(func() {
-			if !c.learnTask.Current(run) {
-				return
-			}
-			c.learnTask.Finish(run)
-			c.learnBusy.Set(false)
-			if ctx.Err() == context.Canceled {
-				c.app.tasks.Cancel(taskrun.KindStyleLearning, run)
-				return
-			}
-			if err != nil {
-				c.learnStage.Set("提炼失败：" + err.Error())
-				c.app.tasks.Fail(taskrun.KindStyleLearning, run, err.Error())
-				c.app.Toast("文风学习失败：" + err.Error())
-				c.hasCheckpoint.Set(runtime.HasStyleCheckpoint(c.app.ws, styleLearningCheckpointID))
-				return
-			}
-			c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, skill)
-			reconcileStore(c.styleStore, c.app.settings.StyleLibrary.Skills, func(s models.StyleSkill) string { return s.ID })
-			c.styleSelected.Set(skill.ID)
-			c.hasCheckpoint.Set(false)
-			c.learnStage.Set("提炼完成：" + skill.Name)
-			c.app.universe.saveSettings()
-			c.app.tasks.Complete(taskrun.KindStyleLearning, run, "已生成文风："+skill.Name)
-			c.app.Toast("已生成文风：" + skill.Name)
-		})
-	}()
+		return skill, err
+	}, func(res slotTaskResult[models.StyleSkill]) {
+		if !res.Current {
+			return
+		}
+		c.learnBusy.Set(false)
+		if res.Canceled {
+			c.app.tasks.Cancel(taskrun.KindStyleLearning, res.Run)
+			return
+		}
+		if res.Err != nil {
+			c.learnStage.Set("提炼失败：" + res.Err.Error())
+			c.app.tasks.Fail(taskrun.KindStyleLearning, res.Run, res.Err.Error())
+			c.app.Toast("文风学习失败：" + res.Err.Error())
+			c.hasCheckpoint.Set(runtime.HasStyleCheckpoint(c.app.ws, styleLearningCheckpointID))
+			return
+		}
+		skill := res.Value
+		c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, skill)
+		reconcileStore(c.styleStore, c.app.settings.StyleLibrary.Skills, func(s models.StyleSkill) string { return s.ID })
+		c.styleSelected.Set(skill.ID)
+		c.hasCheckpoint.Set(false)
+		c.learnStage.Set("提炼完成：" + skill.Name)
+		c.app.universe.saveSettings()
+		c.app.tasks.Complete(taskrun.KindStyleLearning, res.Run, "已生成文风："+skill.Name)
+		c.app.Toast("已生成文风：" + skill.Name)
+	})
 }
 
 func (c *skillsController) runImportConvert(mode, raw string, stripNames bool) {

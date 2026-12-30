@@ -16,43 +16,43 @@ func TestRenderPCCoreCardStoppedAndRunning(t *testing.T) {
 	var generated, copiedToken, restarted bool
 	copiedAddr := ""
 
-	props := PCCoreCardProps{
-		Rev:     rev,
-		Running: func() (bool, string) { return running, addr },
-		BackendLabels: []string{
-			"在线蒸馏（当前模型）",
-			"本地 PC Core 服务",
-		},
-		BackendChoice:    func() string { return "本地 PC Core 服务" },
-		ShowFallbackNote: func(isRunning bool) bool { return !isRunning },
-		Enabled:          func() bool { return enabled },
-		OnToggleEnabled:  func(next bool) { enabled = next },
-		BindOptions: []PCCoreBindOption{
-			{Key: "lan", Label: "局域网 (0.0.0.0)"},
-			{Key: "loopback", Label: "仅本机回环 (127.0.0.1)"},
-		},
-		BindChoice:       func() string { return "局域网 (0.0.0.0)" },
-		PortDraft:        &port,
-		DefaultPortLabel: "19888",
-		Token:            &token,
-		MinTokenLen:      32,
-		ShowTokenWarning: func() bool { return len(token) < 32 },
-		OnGenerateToken:  func() { generated = true },
-		OnCopyToken:      func() { copiedToken = true },
-		OnApplyRestart:   func() { restarted = true },
-		Addresses: func() []PCCoreAddress {
-			if !running {
-				return nil
-			}
-			return []PCCoreAddress{
-				{Label: "局域网地址", URL: "http://192.168.1.10:19888"},
-			}
-		},
-		OnCopyAddress: func(url string) { copiedAddr = url },
-	}
-
 	tt := ui.NewTester(func() {
-		RenderPCCoreCard(props)
+		ui.Dynamic(func() {
+			_ = rev.Get()
+			var addrs []PCCoreAddress
+			if running {
+				addrs = []PCCoreAddress{
+					{Label: "局域网地址", URL: "http://192.168.1.10:19888"},
+				}
+			}
+			RenderPCCoreCard(PCCoreCardProps{
+				Running:     running,
+				RunningAddr: addr,
+				BackendLabels: []string{
+					"在线蒸馏（当前模型）",
+					"本地 PC Core 服务",
+				},
+				BackendChoice:    "本地 PC Core 服务",
+				ShowFallbackNote: !running,
+				Enabled:          enabled,
+				OnToggleEnabled:  func(next bool) { enabled = next },
+				BindOptions: []PCCoreBindOption{
+					{Key: "lan", Label: "局域网 (0.0.0.0)"},
+					{Key: "loopback", Label: "仅本机回环 (127.0.0.1)"},
+				},
+				BindChoice:       "局域网 (0.0.0.0)",
+				PortDraft:        &port,
+				DefaultPortLabel: "19888",
+				Token:            &token,
+				MinTokenLen:      32,
+				ShowTokenWarning: len(token) < 32,
+				OnGenerateToken:  func() { generated = true },
+				OnCopyToken:      func() { copiedToken = true },
+				OnApplyRestart:   func() { restarted = true },
+				Addresses:        addrs,
+				OnCopyAddress:    func(url string) { copiedAddr = url },
+			})
+		})
 	}, 960, 720)
 	t.Cleanup(tt.Close)
 	tt.Frame()

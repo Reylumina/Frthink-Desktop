@@ -269,9 +269,8 @@ type StyleProps struct {
 	Wide         bool
 	ContentWidth float32
 
-	RulesRev         *ui.Signal[uint64]
-	RulesActive      func() bool
-	RulesStatus      func() string
+	RulesActive      bool
+	RulesStatus      string
 	TaskActive       *ui.Signal[bool]
 	OnStopRules      func()
 	OnUpdateRules    func()
@@ -291,36 +290,29 @@ func StyleSection(p StyleProps) {
 			style.Width(p.ContentWidth),
 			style.AlignSelf(style.Center),
 		).Children(func() {
-			ui.Dynamic(func() {
-				if p.RulesRev != nil {
-					p.RulesRev.Get()
-				}
-				ModuleCard(ModuleHead{Title: "长期规则", Hint: "可由近期对话归纳更新。", Actions: func() {
-					if p.RulesActive != nil && p.RulesActive() {
-						kit.TextAction("停止").OnClick(func() {
-							if p.OnStopRules != nil {
-								p.OnStopRules()
-							}
-						})
-					} else {
-						kit.TextAction("从最近对话归纳规则").OnClick(func() {
-							if p.OnUpdateRules != nil {
-								p.OnUpdateRules()
-							}
-						})
-					}
-				}}, func() {
-					AreaField("长期规则", &world.LongTermRules, 180, false, p.OnChange)
-					if p.RulesStatus != nil {
-						if status := p.RulesStatus(); status != "" {
-							ui.Text(status).Style(
-								style.FontSize(design.TypeCaptionSize),
-								style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-								style.MaxLines(2),
-							)
+			ModuleCard(ModuleHead{Title: "长期规则", Hint: "可由近期对话归纳更新。", Actions: func() {
+				if p.RulesActive {
+					kit.TextAction("停止").OnClick(func() {
+						if p.OnStopRules != nil {
+							p.OnStopRules()
 						}
-					}
-				})
+					})
+				} else {
+					kit.TextAction("从最近对话归纳规则").OnClick(func() {
+						if p.OnUpdateRules != nil {
+							p.OnUpdateRules()
+						}
+					})
+				}
+			}}, func() {
+				AreaField("长期规则", &world.LongTermRules, 180, false, p.OnChange)
+				if p.RulesStatus != "" {
+					ui.Text(p.RulesStatus).Style(
+						style.FontSize(design.TypeCaptionSize),
+						style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+						style.MaxLines(2),
+					)
+				}
 			})
 			styleNotesActions := func() {
 				ui.Show(func() bool {

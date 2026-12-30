@@ -7,6 +7,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/core/workflow"
 )
 
 // startExtract extracts reusable sentences from pasted text into the selected
@@ -59,80 +60,72 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 		return
 	}
 
-	ctx, run, cancel := c.task.StartTimeout(c.app.lifecycleContext(), 120*time.Second)
-	c.app.tasks.Start(taskrun.KindCorpusExtract, run, "语料提取")
 	c.invalidate()
-
 	providerCopy := *provider
 	settingsCopy := c.app.settings
-	go func() {
-		defer cancel()
-		started := time.Now()
+	started := time.Now()
+	runSlotTask(c.app, &c.task, taskrun.KindCorpusExtract, "语料提取", 120*time.Second, func(ctx context.Context, _ uint64) (workflow.CorpusExtractResult, error) {
 		res := c.app.ai.RunCorpusExtract(ctx, settingsCopy, providerCopy, key, library, fragments, sourceLabel)
-
-		c.app.Update(func() {
-			current := c.task.Current(run)
-			if current {
-				c.task.Finish(run)
-			}
-			if !current || (res.Err != nil && ctx.Err() == context.Canceled) {
-				if current {
-					c.app.tasks.Cancel(taskrun.KindCorpusExtract, run)
-				}
-				c.invalidate()
-				return
-			}
-			if res.Err != nil {
-				c.app.tasks.Fail(taskrun.KindCorpusExtract, run, res.Err.Error())
-				c.app.recordDiagnostic(models.DiagnosticEvent{
-					Operation: "corpus_extract",
-					Stage:     res.Stage,
-					Result:    "error",
-					Failure:   res.Err.Error(),
-					ElapsedMs: time.Since(started).Milliseconds(),
-				})
-				if res.Stage == "parse" {
-					c.app.Error("解析语料结果失败：" + res.Err.Error())
-				} else {
-					c.app.Error("语料提取失败：" + res.Err.Error())
-				}
-				c.invalidate()
-				return
-			}
-			target := c.findLibraryPtr(libraryID)
-			if target == nil {
-				c.app.tasks.Fail(taskrun.KindCorpusExtract, run, "目标语料库不存在")
-				c.invalidate()
-				return
-			}
-			c.app.recordDiagnostic(models.DiagnosticEvent{
-				Operation: "corpus_extract",
-				Stage:     "complete",
-				Result:    "ok",
-				Completed: len(res.Entries),
-				ElapsedMs: time.Since(started).Milliseconds(),
-			})
-			if len(res.Entries) > 0 {
-				target.Entries = append(target.Entries, res.Entries...)
-			}
-			if len(processedKeys) > 0 {
-				target.ProcessedKeys = appendUnique(target.ProcessedKeys, processedKeys...)
-			}
-			if len(res.Entries) > 0 || len(processedKeys) > 0 {
-				c.saveSettings()
-			}
-			if len(res.Entries) == 0 {
-				c.app.tasks.Complete(taskrun.KindCorpusExtract, run, "未发现符合规则的新语料")
-				c.app.Toast("未发现符合规则的新语料")
-			} else {
-				c.extractDraft = ""
-				msg := fmt.Sprintf("已提取 %d 条语料", len(res.Entries))
-				c.app.tasks.Complete(taskrun.KindCorpusExtract, run, msg)
-				c.app.Toast(msg)
+		return res, res.Err
+	}, func(outcome slotTaskResult[workflow.CorpusExtractResult]) {
+		res := outcome.Value
+		if !outcome.Current || (outcome.Err != nil && outcome.Canceled) {
+			if outcome.Current {
+				c.app.tasks.Cancel(taskrun.KindCorpusExtract, outcome.Run)
 			}
 			c.invalidate()
+			return
+		}
+		if outcome.Err != nil {
+			c.app.tasks.Fail(taskrun.KindCorpusExtract, outcome.Run, outcome.Err.Error())
+			c.app.recordDiagnostic(models.DiagnosticEvent{
+				Operation: "corpus_extract",
+				Stage:     res.Stage,
+				Result:    "error",
+				Failure:   outcome.Err.Error(),
+				ElapsedMs: time.Since(started).Milliseconds(),
+			})
+			if res.Stage == "parse" {
+				c.app.Error("解析语料结果失败：" + outcome.Err.Error())
+			} else {
+				c.app.Error("语料提取失败：" + outcome.Err.Error())
+			}
+			c.invalidate()
+			return
+		}
+		target := c.findLibraryPtr(libraryID)
+		if target == nil {
+			c.app.tasks.Fail(taskrun.KindCorpusExtract, outcome.Run, "目标语料库不存在")
+			c.invalidate()
+			return
+		}
+		c.app.recordDiagnostic(models.DiagnosticEvent{
+			Operation: "corpus_extract",
+			Stage:     "complete",
+			Result:    "ok",
+			Completed: len(res.Entries),
+			ElapsedMs: time.Since(started).Milliseconds(),
 		})
-	}()
+		if len(res.Entries) > 0 {
+			target.Entries = append(target.Entries, res.Entries...)
+		}
+		if len(processedKeys) > 0 {
+			target.ProcessedKeys = appendUnique(target.ProcessedKeys, processedKeys...)
+		}
+		if len(res.Entries) > 0 || len(processedKeys) > 0 {
+			c.saveSettings()
+		}
+		if len(res.Entries) == 0 {
+			c.app.tasks.Complete(taskrun.KindCorpusExtract, outcome.Run, "未发现符合规则的新语料")
+			c.app.Toast("未发现符合规则的新语料")
+		} else {
+			c.extractDraft = ""
+			msg := fmt.Sprintf("已提取 %d 条语料", len(res.Entries))
+			c.app.tasks.Complete(taskrun.KindCorpusExtract, outcome.Run, msg)
+			c.app.Toast(msg)
+		}
+		c.invalidate()
+	})
 }
 
 // stopExtraction cancels an in-flight extraction without reporting its

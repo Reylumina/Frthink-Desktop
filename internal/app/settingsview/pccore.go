@@ -25,73 +25,61 @@ type PCCoreAddress struct {
 
 // PCCoreCardProps configures the pure, Props-driven PC Core settings card.
 type PCCoreCardProps struct {
-	Rev              *ui.Signal[uint64]
-	Running          func() (bool, string)
+	Running          bool
+	RunningAddr      string
 	BackendLabels    []string
-	BackendChoice    func() string
+	BackendChoice    string
 	OnBackendChange  func(label string)
-	ShowFallbackNote func(running bool) bool
-	Enabled          func() bool
+	ShowFallbackNote bool
+	Enabled          bool
 	OnToggleEnabled  func(enabled bool)
 	BindOptions      []PCCoreBindOption
-	BindChoice       func() string
+	BindChoice       string
 	OnBindModeChange func(label string)
 	PortDraft        *string
 	DefaultPortLabel string
 	OnPortChange     func()
 	Token            *string
 	MinTokenLen      int
-	ShowTokenWarning func() bool
+	ShowTokenWarning bool
 	OnTokenChange    func()
 	OnGenerateToken  func()
 	OnCopyToken      func()
 	OnApplyRestart   func()
-	Addresses        func() []PCCoreAddress
+	Addresses        []PCCoreAddress
 	OnCopyAddress    func(url string)
 }
 
 // RenderPCCoreCard renders the PC Core runtime, listen mode, token, and LAN address card.
 func RenderPCCoreCard(p PCCoreCardProps) {
-	ui.Dynamic(func() {
-		if p.Rev != nil {
-			p.Rev.Get()
-		}
-		running, addr := false, ""
-		if p.Running != nil {
-			running, addr = p.Running()
-		}
-		statusText := "未启动"
-		if running {
-			statusText = "运行中（" + addr + "）"
-		}
-		ModuleCard(ModuleHead{
-			Title: "PC Core 联动",
-			State: statusText,
-		}, func() {
-			pcCoreBackendRow(p, running)
-			kit.HairlineRule()
+	statusText := "未启动"
+	if p.Running {
+		statusText = "运行中（" + p.RunningAddr + "）"
+	}
+	ModuleCard(ModuleHead{
+		Title: "PC Core 联动",
+		State: statusText,
+	}, func() {
+		pcCoreBackendRow(p)
+		kit.HairlineRule()
 
-			enabled := p.Enabled != nil && p.Enabled()
-			Switch(&enabled, "启用局域网 / Tailscale 服务", func() {
-				if p.OnToggleEnabled != nil {
-					p.OnToggleEnabled(enabled)
-				}
-			})
-			kit.HairlineRule()
-
-			pcCoreBindPortRow(p)
-			pcCoreTokenSection(p)
-			pcCoreAddressRows(p)
+		enabled := p.Enabled
+		Switch(&enabled, "启用局域网 / Tailscale 服务", func() {
+			if p.OnToggleEnabled != nil {
+				p.OnToggleEnabled(enabled)
+			}
 		})
+		kit.HairlineRule()
+
+		pcCoreBindPortRow(p)
+		pcCoreTokenSection(p)
+		pcCoreAddressRows(p)
 	})
 }
 
-func pcCoreBackendRow(p PCCoreCardProps, running bool) {
+func pcCoreBackendRow(p PCCoreCardProps) {
 	ctx := ui.Current()
-	choice := ""
-	if p.BackendChoice != nil {
-		choice = p.BackendChoice()
-	}
+	choice := p.BackendChoice
 	if choice == "" && len(p.BackendLabels) > 0 {
 		choice = p.BackendLabels[0]
 	}
@@ -109,7 +97,7 @@ func pcCoreBackendRow(p PCCoreCardProps, running bool) {
 			})
 		})
 	})
-	if p.ShowFallbackNote != nil && p.ShowFallbackNote(running) {
+	if p.ShowFallbackNote {
 		ui.Text("本地服务未运行，重型蒸馏将回退在线模式。").Key("pc-core-backend-note").Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Warning })),
@@ -123,10 +111,7 @@ func pcCoreBindPortRow(p PCCoreCardProps) {
 	for i, option := range p.BindOptions {
 		labels[i] = option.Label
 	}
-	choice := ""
-	if p.BindChoice != nil {
-		choice = p.BindChoice()
-	}
+	choice := p.BindChoice
 	if choice == "" && len(labels) > 0 {
 		choice = labels[0]
 	} else if !slices.Contains(labels, choice) && len(labels) > 0 {
@@ -186,7 +171,7 @@ func pcCoreTokenSection(p PCCoreCardProps) {
 				}
 			})
 		})
-		if p.ShowTokenWarning != nil && p.ShowTokenWarning() {
+		if p.ShowTokenWarning {
 			ui.Textf("非本机回环监听需要至少 %d 位设备令牌。", p.MinTokenLen).Style(
 				style.FontSize(design.TypeCaptionSize),
 				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Danger })),
@@ -196,15 +181,11 @@ func pcCoreTokenSection(p PCCoreCardProps) {
 }
 
 func pcCoreAddressRows(p PCCoreCardProps) {
-	if p.Addresses == nil {
-		return
-	}
-	addresses := p.Addresses()
-	if len(addresses) == 0 {
+	if len(p.Addresses) == 0 {
 		return
 	}
 	kit.HairlineRule()
-	for _, address := range addresses {
+	for _, address := range p.Addresses {
 		pcCoreAddressRow(address.Label, address.URL, p.OnCopyAddress)
 	}
 }

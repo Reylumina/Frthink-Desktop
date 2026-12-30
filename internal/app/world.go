@@ -425,18 +425,20 @@ func (c *worldController) worldSetting(s *Session) {
 }
 
 func (c *worldController) worldStyle(s *Session) {
-	worldview.StyleSection(worldview.StyleProps{
-		World:            &s.Payload.World,
-		Wide:             !isNarrow() && c.app.pageWidth() >= 820,
-		ContentWidth:     c.app.contentWidth(),
-		RulesRev:         c.app.rules.revSignal(),
-		RulesActive:      func() bool { return c.app.rules.task.Active() },
-		RulesStatus:      func() string { return c.app.rules.status },
-		TaskActive:       &c.worldTaskActiveSig,
-		OnStopRules:      func() { c.app.rules.stopUpdate() },
-		OnUpdateRules:    func() { c.app.rules.startUpdate(s, nil, false) },
-		OnRefreshFromDoc: func() { c.startWorldRefresh(s) },
-		OnChange:         func() { s.scheduleSave(c.app) },
+	ui.Dynamic(func() {
+		c.app.rules.revSignal().Get()
+		worldview.StyleSection(worldview.StyleProps{
+			World:            &s.Payload.World,
+			Wide:             !isNarrow() && c.app.pageWidth() >= 820,
+			ContentWidth:     c.app.contentWidth(),
+			RulesActive:      c.app.rules.task.Active(),
+			RulesStatus:      c.app.rules.status,
+			TaskActive:       &c.worldTaskActiveSig,
+			OnStopRules:      c.app.rules.stopUpdate,
+			OnUpdateRules:    func() { c.app.rules.startUpdate(s, nil, false) },
+			OnRefreshFromDoc: func() { c.startWorldRefresh(s) },
+			OnChange:         func() { s.scheduleSave(c.app) },
+		})
 	})
 }
 

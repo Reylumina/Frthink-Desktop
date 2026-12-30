@@ -24,9 +24,8 @@ type MaterialsProps struct {
 	SourceChars        int
 	StyleTemplate      string
 	HasLongTermRules   bool
-	ControlsRev        *ui.Signal[uint64]
-	BodyRange          func() string
-	ContinuationAnchor func() string
+	BodyRange          string
+	ContinuationAnchor string
 	SnapshotCount      int
 	OnClose            func()
 	OnOpenPrompts      func()
@@ -77,20 +76,8 @@ func MaterialsPanel(panel ui.Element, props MaterialsProps) {
 			kit.HairlineRule()
 
 			materialSection("续写控制")
-			ui.Dynamic(func() {
-				if props.ControlsRev != nil {
-					props.ControlsRev.Get()
-				}
-				var rangeLabel, anchorLabel string
-				if props.BodyRange != nil {
-					rangeLabel = props.BodyRange()
-				}
-				if props.ContinuationAnchor != nil {
-					anchorLabel = props.ContinuationAnchor()
-				}
-				materialRow("正文发送范围", rangeLabel)
-				materialRow("续写锚点", anchorLabel)
-			})
+			materialRow("正文发送范围", props.BodyRange)
+			materialRow("续写锚点", props.ContinuationAnchor)
 			snapLabel := "暂无记录"
 			if props.SnapshotCount > 0 {
 				snapLabel = fmt.Sprintf("%d 条记录", props.SnapshotCount)
@@ -186,10 +173,9 @@ func materialLink(label, value string, action func()) {
 
 // MoreMenuProps configures the writer header overflow menu popover.
 type MoreMenuProps struct {
-	ControlsRev    *ui.Signal[uint64]
-	AgentMode      func() bool
-	CanUndo        func() bool
-	CanRedo        func() bool
+	AgentMode      bool
+	CanUndo        bool
+	CanRedo        bool
 	Streaming      bool
 	OnClose        func()
 	OnPrompts      func()
@@ -209,53 +195,48 @@ func MorePanel(panel ui.Element, props MoreMenuProps) {
 	// label plus the row's own inset is the width, not a title's column.
 	panel = kit.StylePopover(panel, 132, design.Space2)
 	panel.Children(func() {
-		ui.Dynamic(func() {
-			if props.ControlsRev != nil {
-				props.ControlsRev.Get()
-			}
-			ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
-				item := func(label string, fn func()) {
-					kit.TextAction(label).Style(
-						style.Width(style.Fill),
-						style.Height(design.ControlHeight),
-						style.FontSize(design.TypeSmallSize),
-					).OnClick(func() {
-						if props.OnClose != nil {
-							props.OnClose()
-						}
-						if fn != nil {
-							fn()
-						}
-					})
-				}
-				item("提示词回看", props.OnPrompts)
-				agentLabel := "写作 Agent：关闭"
-				if props.AgentMode != nil && props.AgentMode() {
-					agentLabel = "写作 Agent：开启"
-				}
-				item(agentLabel, props.OnToggleAgent)
-				kit.HairlineRule()
-				if props.CanUndo != nil && props.CanUndo() {
-					item("撤销插入", props.OnUndo)
-				}
-				if props.CanRedo != nil && props.CanRedo() {
-					item("重做插入", props.OnRedo)
-				}
-				kit.TextAction("清空聊天记录").Style(
+		ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
+			item := func(label string, fn func()) {
+				kit.TextAction(label).Style(
 					style.Width(style.Fill),
 					style.Height(design.ControlHeight),
 					style.FontSize(design.TypeSmallSize),
-				).Disabled(props.Streaming).OnClick(func() {
+				).OnClick(func() {
 					if props.OnClose != nil {
 						props.OnClose()
 					}
-					if props.OnClearChat != nil {
-						props.OnClearChat()
+					if fn != nil {
+						fn()
 					}
 				})
-				item("导出书项目", props.OnExport)
-				item("关闭书项目", props.OnCloseProject)
+			}
+			item("提示词回看", props.OnPrompts)
+			agentLabel := "写作 Agent：关闭"
+			if props.AgentMode {
+				agentLabel = "写作 Agent：开启"
+			}
+			item(agentLabel, props.OnToggleAgent)
+			kit.HairlineRule()
+			if props.CanUndo {
+				item("撤销插入", props.OnUndo)
+			}
+			if props.CanRedo {
+				item("重做插入", props.OnRedo)
+			}
+			kit.TextAction("清空聊天记录").Style(
+				style.Width(style.Fill),
+				style.Height(design.ControlHeight),
+				style.FontSize(design.TypeSmallSize),
+			).Disabled(props.Streaming).OnClick(func() {
+				if props.OnClose != nil {
+					props.OnClose()
+				}
+				if props.OnClearChat != nil {
+					props.OnClearChat()
+				}
 			})
+			item("导出书项目", props.OnExport)
+			item("关闭书项目", props.OnCloseProject)
 		})
 	})
 }

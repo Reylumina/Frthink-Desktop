@@ -95,54 +95,67 @@ func (c *rulesController) settingsPage() {
 		}
 		c.syncSelection(projects)
 	}
-	settingsview.RulesPage(settingsview.RulesPageProps{
-		Projects:      projects,
-		Rev:           c.revSignal(),
-		OnBack:        func() { c.app.goBack(settingsRoute(settingsTabWriting)) },
-		SyncSelection: func() string { return c.syncSelection(projects) },
-		SelectedID:    func() string { return c.projectID },
-		OnSelect: func(id string) {
-			if id != c.projectID {
-				c.releaseCache()
-				c.projectID = id
+	ui.Dynamic(func() {
+		c.revSignal().Get()
+		var (
+			selected    string
+			world       models.WorldBook
+			fromSession bool
+			loading     bool
+		)
+		if len(projects) > 0 {
+			selected = c.syncSelection(projects)
+			world, fromSession = c.world(selected)
+			loading = !fromSession && c.cacheLoading && c.cacheID == selected
+		}
+		settingsview.RulesPage(settingsview.RulesPageProps{
+			Projects:         projects,
+			SelectedID:       selected,
+			World:            world,
+			WorldFromSession: fromSession,
+			Loading:          loading,
+			Editing:          c.editing,
+			Draft:            &c.draft,
+			Notice:           c.notice,
+			TaskActive:       c.task.Active(),
+			UpdatedLabel:     formatRulesTime,
+			OnBack:           func() { c.app.goBack(settingsRoute(settingsTabWriting)) },
+			OnSelect: func(id string) {
+				if id != c.projectID {
+					c.releaseCache()
+					c.projectID = id
+					c.invalidate()
+				}
+			},
+			OnStartEdit: func(world models.WorldBook) {
+				c.editing = true
+				c.draft = world.LongTermRules
+				c.notice = ""
 				c.invalidate()
-			}
-		},
-		LoadWorld:    c.world,
-		IsLoading:    func(id string) bool { return c.cacheLoading && c.cacheID == id },
-		IsEditing:    func() bool { return c.editing },
-		Draft:        &c.draft,
-		Notice:       func() string { return c.notice },
-		TaskActive:   func() bool { return c.task.Active() },
-		UpdatedLabel: formatRulesTime,
-		OnStartEdit: func(world models.WorldBook) {
-			c.editing = true
-			c.draft = world.LongTermRules
-			c.notice = ""
-			c.invalidate()
-		},
-		OnSaveEdit: func(projectID string) {
-			text := strings.TrimSpace(c.draft)
-			if c.applyText(projectID, text) {
+			},
+			OnSaveEdit: func(projectID string) {
+				text := strings.TrimSpace(c.draft)
+				if c.applyText(projectID, text) {
+					c.editing = false
+					c.notice = "摘要已保存"
+					c.app.Toast("摘要已保存")
+				} else {
+					c.notice = "摘要没有变化"
+				}
+				c.invalidate()
+			},
+			OnCancelEdit: func() {
 				c.editing = false
-				c.notice = "摘要已保存"
-				c.app.Toast("摘要已保存")
-			} else {
-				c.notice = "摘要没有变化"
-			}
-			c.invalidate()
-		},
-		OnCancelEdit: func() {
-			c.editing = false
-			c.draft = ""
-			c.notice = ""
-			c.invalidate()
-		},
-		OnRestorePrev: func(projectID string) {
-			c.app.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
-				c.restoreRevision(projectID)
-			})
-		},
+				c.draft = ""
+				c.notice = ""
+				c.invalidate()
+			},
+			OnRestorePrev: func(projectID string) {
+				c.app.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
+					c.restoreRevision(projectID)
+				})
+			},
+		})
 	})
 }
 

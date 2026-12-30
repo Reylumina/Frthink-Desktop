@@ -11,13 +11,13 @@ Measured via `uv run python -m scripts.frthink arch -v`:
 
 | Metric | Current | Budget (`arch_budget.json`) |
 | --- | ---: | ---: |
-| `app_files` | 106 | 106 |
+| `app_files` | 105 | 105 |
 | `app_methods` | 141 | 141 |
-| `session_methods` | 91 | 91 |
-| `app_invalidates` | 7 | 12 |
+| `session_methods` | 87 | 87 |
+| `app_invalidates` | 7 | 7 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
-| `max_file_lines` | 658 | 700 |
+| `max_file_lines` | 667 | 700 |
 
 - **Reactive adoption**: `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=3`.
 - **Layer enforcement**: All 4 `depguard` rules (`core-no-ui`, `app-no-direct-core-io`, `subviews-pure`, `kit-design-pure`) pass with zero violations.

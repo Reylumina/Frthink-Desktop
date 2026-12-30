@@ -321,7 +321,7 @@ type revisionState struct {
 	contentHash    string
 	mode           revision.Mode
 	running        bool
-	cancel         context.CancelFunc
+	task           taskrun.Slot
 	done           int
 	total          int
 	label          string
@@ -345,10 +345,7 @@ func (c *writerController) resetRevision() {
 	if c.rev == nil {
 		return
 	}
-	if c.rev.cancel != nil {
-		c.rev.cancel()
-		c.rev.cancel = nil
-	}
+	c.rev.task.Stop()
 	writeSignal(c.app, c.rev.open, false)
 	c.rev.running = false
 	c.rev.result = nil
@@ -412,12 +409,10 @@ func (c *writerController) revisionDialog(s *Session) {
 				},
 				OnStart: func() { c.startRevision(s) },
 				OnCancel: func() {
-					if st.cancel != nil {
-						st.cancel()
-						st.cancel = nil
-					}
+					st.task.Stop()
 					st.running = false
 					st.label = "已取消"
+					a.tasks.Cancel(taskrun.KindBubbleRevision, 0)
 					bumpRevSignal(a, &c.writerControlsRev)
 				},
 				OnToggleOp: func(sentenceID string) {
@@ -469,8 +464,6 @@ func (c *writerController) startRevision(s *Session) {
 	st.label = "正在分句并准备只读参考…"
 	bumpRevSignal(a, &c.writerControlsRev)
 
-	ctx, cancel := context.WithCancel(a.lifecycleContext())
-	st.cancel = cancel
 	settings := a.snapshot()
 	provCopy := *provider
 	apiKey := a.providerCtrl.providerAPIKey(provider)
@@ -485,40 +478,47 @@ func (c *writerController) startRevision(s *Session) {
 		MaxOutputTokens: max(provCopy.MaxTokens, 4096),
 		Store:           runtime.RevisionCheckpointStore(a.Workspace()),
 	}
-	runID := uint64(models.Now().Millis())
-	a.tasks.Start(taskrun.KindBubbleRevision, runID, "气泡自修改")
-
-	go func() {
-		res, err := a.ai.RunBubbleRevision(ctx, settings, provCopy, apiKey, req, func(p runtime.BubbleRevisionProgress) {
-			a.runOnUI(func() {
+	runSlotTask(a, &st.task, taskrun.KindBubbleRevision, "气泡自修改", 0, func(ctx context.Context, run uint64) (revision.Result, error) {
+		return a.ai.RunBubbleRevision(ctx, settings, provCopy, apiKey, req, func(p runtime.BubbleRevisionProgress) {
+			a.Update(func() {
+				if !st.task.Current(run) {
+					return
+				}
 				st.done = p.Done
 				st.total = p.Total
 				st.label = p.Label
-				a.tasks.Progress(taskrun.KindBubbleRevision, runID, p.Done, p.Total, p.Label, "")
+				a.tasks.Progress(taskrun.KindBubbleRevision, run, p.Done, p.Total, p.Label, "")
 				bumpRevSignal(a, &c.writerControlsRev)
 			})
 		})
-		a.runOnUI(func() {
-			st.running = false
-			st.cancel = nil
-			if err != nil {
-				st.errorText = res.Error
-				if st.errorText == "" {
-					st.errorText = err.Error()
-				}
-				a.tasks.Fail(taskrun.KindBubbleRevision, runID, st.errorText)
-				bumpRevSignal(a, &c.writerControlsRev)
-				return
-			}
-			st.result = &res
-			st.selectedOps = make(map[string]bool, len(res.Diff))
-			for _, d := range res.Diff {
-				st.selectedOps[d.SentenceID] = true
-			}
-			a.tasks.Complete(taskrun.KindBubbleRevision, runID, fmt.Sprintf("发现 %d 处建议", len(res.Diff)))
+	}, func(outcome slotTaskResult[revision.Result]) {
+		if !outcome.Current {
+			return
+		}
+		st.running = false
+		if outcome.Canceled {
+			a.tasks.Cancel(taskrun.KindBubbleRevision, outcome.Run)
 			bumpRevSignal(a, &c.writerControlsRev)
-		})
-	}()
+			return
+		}
+		res := outcome.Value
+		if outcome.Err != nil {
+			st.errorText = res.Error
+			if st.errorText == "" {
+				st.errorText = outcome.Err.Error()
+			}
+			a.tasks.Fail(taskrun.KindBubbleRevision, outcome.Run, st.errorText)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		st.result = &res
+		st.selectedOps = make(map[string]bool, len(res.Diff))
+		for _, d := range res.Diff {
+			st.selectedOps[d.SentenceID] = true
+		}
+		a.tasks.Complete(taskrun.KindBubbleRevision, outcome.Run, fmt.Sprintf("发现 %d 处建议", len(res.Diff)))
+		bumpRevSignal(a, &c.writerControlsRev)
+	})
 }
 
 func (c *writerController) applyRevision(s *Session) {

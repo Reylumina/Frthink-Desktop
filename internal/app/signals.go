@@ -1,6 +1,81 @@
 package app
 
-import "github.com/egoist/mygo/ui"
+import (
+	"context"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/core/taskrun"
+)
+
+// slotTaskResult carries the outcome of a runSlotTask invocation back onto
+// the UI thread.
+type slotTaskResult[T any] struct {
+	Run      uint64
+	Value    T
+	Err      error
+	Current  bool
+	Canceled bool
+}
+
+// runSlotTask starts a cancellable background task tracked by slot and the
+// application's task registry, executes work off the UI thread, and delivers
+// the result to onDone on the UI thread. Passing timeout > 0 uses
+// slot.StartTimeout; otherwise slot.Start is used.
+func runSlotTask[T any](
+	a *App,
+	slot *taskrun.Slot,
+	kind taskrun.Kind,
+	label string,
+	timeout time.Duration,
+	work func(context.Context, uint64) (T, error),
+	onDone func(slotTaskResult[T]),
+) uint64 {
+	parent := context.Background()
+	if a != nil {
+		parent = a.lifecycleContext()
+	}
+	var (
+		ctx    context.Context
+		run    uint64
+		cancel context.CancelFunc
+	)
+	if timeout > 0 {
+		ctx, run, cancel = slot.StartTimeout(parent, timeout)
+	} else {
+		ctx, run, cancel = slot.Start(parent)
+	}
+	if a != nil && a.tasks != nil && kind != "" {
+		a.tasks.Start(kind, run, label)
+	}
+	go func() {
+		defer cancel()
+		val, err := work(ctx, run)
+		canceled := ctx.Err() == context.Canceled
+		deliver := func() {
+			current := slot.Current(run)
+			if current {
+				slot.Finish(run)
+			}
+			if onDone != nil {
+				onDone(slotTaskResult[T]{
+					Run:      run,
+					Value:    val,
+					Err:      err,
+					Current:  current,
+					Canceled: canceled,
+				})
+			}
+		}
+		if a != nil {
+			a.Update(deliver)
+		} else {
+			deliver()
+		}
+	}()
+	return run
+}
 
 // postSignal runs fn immediately on the UI thread, or posts it to the next UI
 // frame when called from a background callback running inline for a headless

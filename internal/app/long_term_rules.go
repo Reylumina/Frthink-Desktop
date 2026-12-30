@@ -53,84 +53,74 @@ func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage,
 		return
 	}
 
-	ctx, run, cancel := c.task.StartTimeout(c.app.lifecycleContext(), 120*time.Second)
 	c.auto = auto
 	c.status = "正在归纳长期规则…"
 	c.invalidate()
-	c.app.tasks.Start(taskrun.KindLongTermRules, run, "归纳长期规则")
 	keys := make([]string, 0, len(selected))
 	for _, message := range selected {
 		keys = append(keys, models.SummaryKey{}.MessageKey(message.ID, message.Content()))
 	}
 	providerCopy := *provider
-	go func() {
-		defer cancel()
-		started := time.Now()
+	started := time.Now()
+	runSlotTask(c.app, &c.task, taskrun.KindLongTermRules, "归纳长期规则", 120*time.Second, func(ctx context.Context, _ uint64) (string, error) {
 		raw, _, err := c.app.ai.RunLongTermRules(ctx, settings, providerCopy, key, currentRules, turns)
-		c.applyResult(ctx, s, run, raw, err, keys, auto, started)
-	}()
+		return raw, err
+	}, func(res slotTaskResult[string]) {
+		c.applyResult(s, res, keys, auto, started)
+	})
 }
 
 func (c *rulesController) applyResult(
-	ctx context.Context,
 	s *Session,
-	run uint64,
-	raw string,
-	err error,
+	res slotTaskResult[string],
 	keys []string,
 	auto bool,
 	started time.Time,
 ) {
-	c.app.Update(func() {
-		current := c.task.Current(run)
-		if current {
-			c.task.Finish(run)
-		}
-		if !current || c.app.session != s {
-			c.invalidate()
-			return
-		}
-		if err != nil {
-			if ctx.Err() == context.Canceled {
-				c.app.tasks.Cancel(taskrun.KindLongTermRules, run)
-				c.status = "已停止归纳"
-			} else {
-				c.app.tasks.Fail(taskrun.KindLongTermRules, run, err.Error())
-				c.status = "归纳失败：" + err.Error()
-				c.app.recordDiagnostic(models.DiagnosticEvent{
-					Operation: "long_term_rules",
-					Stage:     "complete",
-					Result:    "error",
-					Failure:   err.Error(),
-					ElapsedMs: time.Since(started).Milliseconds(),
-				})
-				if auto {
-					c.app.Toast("归纳长期规则失败：" + err.Error())
-				}
-			}
-			c.invalidate()
-			return
-		}
-		c.app.recordDiagnostic(models.DiagnosticEvent{
-			Operation: "long_term_rules",
-			Stage:     "complete",
-			Result:    "ok",
-			ElapsedMs: time.Since(started).Milliseconds(),
-		})
-		status, changed, markSaved := workflow.ApplyLongTermRulesText(&s.Payload.World, raw, keys, models.Now().Millis())
-		c.app.tasks.Complete(taskrun.KindLongTermRules, run, status)
-		c.status = status
-		if markSaved {
-			s.scheduleSave(c.app)
-		}
-		if changed {
-			s.SaveNow(c.app)
-			if !auto {
-				c.app.Toast(status)
+	if !res.Current || c.app.session != s {
+		c.invalidate()
+		return
+	}
+	if res.Err != nil {
+		if res.Canceled {
+			c.app.tasks.Cancel(taskrun.KindLongTermRules, res.Run)
+			c.status = "已停止归纳"
+		} else {
+			c.app.tasks.Fail(taskrun.KindLongTermRules, res.Run, res.Err.Error())
+			c.status = "归纳失败：" + res.Err.Error()
+			c.app.recordDiagnostic(models.DiagnosticEvent{
+				Operation: "long_term_rules",
+				Stage:     "complete",
+				Result:    "error",
+				Failure:   res.Err.Error(),
+				ElapsedMs: time.Since(started).Milliseconds(),
+			})
+			if auto {
+				c.app.Toast("归纳长期规则失败：" + res.Err.Error())
 			}
 		}
 		c.invalidate()
+		return
+	}
+	c.app.recordDiagnostic(models.DiagnosticEvent{
+		Operation: "long_term_rules",
+		Stage:     "complete",
+		Result:    "ok",
+		ElapsedMs: time.Since(started).Milliseconds(),
 	})
+	status, changed, markSaved := workflow.ApplyLongTermRulesText(&s.Payload.World, res.Value, keys, models.Now().Millis())
+	c.app.tasks.Complete(taskrun.KindLongTermRules, res.Run, status)
+	c.status = status
+	if markSaved {
+		s.scheduleSave(c.app)
+	}
+	if changed {
+		s.SaveNow(c.app)
+		if !auto {
+			c.app.Toast(status)
+		}
+	}
+	c.invalidate()
 }
 
 func (c *rulesController) setStatus(message string, auto bool) {

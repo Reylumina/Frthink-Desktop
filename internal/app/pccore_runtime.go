@@ -327,82 +327,75 @@ func (c *pcCoreController) card() {
 	if c.corePortDraft == "" {
 		c.corePortDraft = strconv.Itoa(settings.CoreServerPort)
 	}
-	settingsview.RenderPCCoreCard(settingsview.PCCoreCardProps{
-		Rev: &c.rev,
-		Running: func() (bool, string) {
-			if c.pcCore == nil {
-				return false, ""
-			}
-			return c.pcCore.Status()
-		},
-		BackendLabels: backendLabels,
-		BackendChoice: func() string {
-			idx := slices.Index(backendValues[:], configuredDistillBackend(*settings))
-			return backendLabels[max(idx, 0)]
-		},
-		OnBackendChange: func(label string) {
-			next := backendValues[max(slices.Index(backendLabels, label), 0)]
-			if string(next) == settings.HeavyDistillationBackend {
-				return
-			}
-			settings.HeavyDistillationBackend = string(next)
-			c.app.scheduleSettingsSave()
-			c.bumpRev()
-		},
-		ShowFallbackNote: func(running bool) bool {
-			return configuredDistillBackend(*settings) == distillBackendPCCore && !running
-		},
-		Enabled: func() bool { return settings.CoreServerEnabled },
-		OnToggleEnabled: func(enabled bool) {
-			settings.CoreServerEnabled = enabled
-			c.syncServer()
-			c.app.scheduleSettingsSave()
-			c.bumpRev()
-		},
-		BindOptions: pcCoreBindOptions,
-		BindChoice: func() string {
-			idx := slices.IndexFunc(pcCoreBindOptions, func(option settingsview.PCCoreBindOption) bool {
-				return option.Key == settings.CoreBindMode
-			})
-			return pcCoreBindOptions[max(idx, 0)].Label
-		},
-		OnBindModeChange: c.applyBindMode,
-		PortDraft:        &c.corePortDraft,
-		DefaultPortLabel: strconv.Itoa(models.DefaultCoreServerPort),
-		OnPortChange: func() {
-			if v, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft)); err == nil && v > 0 && v <= 65535 {
-				settings.CoreServerPort = v
+	ui.Dynamic(func() {
+		c.rev.Get()
+		running, addr := false, ""
+		if c.pcCore != nil {
+			running, addr = c.pcCore.Status()
+		}
+		backendIdx := max(slices.Index(backendValues[:], configuredDistillBackend(*settings)), 0)
+		bindIdx := max(slices.IndexFunc(pcCoreBindOptions, func(option settingsview.PCCoreBindOption) bool {
+			return option.Key == settings.CoreBindMode
+		}), 0)
+		minTokenLen := runtime.MinDeviceTokenLen()
+		settingsview.RenderPCCoreCard(settingsview.PCCoreCardProps{
+			Running:       running,
+			RunningAddr:   addr,
+			BackendLabels: backendLabels,
+			BackendChoice: backendLabels[backendIdx],
+			OnBackendChange: func(label string) {
+				next := backendValues[max(slices.Index(backendLabels, label), 0)]
+				if string(next) == settings.HeavyDistillationBackend {
+					return
+				}
+				settings.HeavyDistillationBackend = string(next)
 				c.app.scheduleSettingsSave()
-			}
-		},
-		Token:       &settings.CoreDeviceToken,
-		MinTokenLen: runtime.MinDeviceTokenLen(),
-		ShowTokenWarning: func() bool {
-			return settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < runtime.MinDeviceTokenLen()
-		},
-		OnTokenChange: func() { c.app.scheduleSettingsSave() },
-		OnGenerateToken: func() {
-			tok, err := runtime.GenerateDeviceToken()
-			if err != nil {
-				return
-			}
-			settings.CoreDeviceToken = tok
-			c.syncServer()
-			c.app.scheduleSettingsSave()
-			c.app.Toast("已生成 48 位设备令牌")
-			c.bumpRev()
-		},
-		OnCopyToken: func() {
-			c.app.copyMessageText(strings.TrimSpace(settings.CoreDeviceToken))
-		},
-		OnApplyRestart: func() {
-			c.syncServer()
-			c.app.scheduleSettingsSave()
-		},
-		Addresses: c.discoveredAddresses,
-		OnCopyAddress: func(url string) {
-			c.app.copyMessageText(url)
-		},
+				c.bumpRev()
+			},
+			ShowFallbackNote: configuredDistillBackend(*settings) == distillBackendPCCore && !running,
+			Enabled:          settings.CoreServerEnabled,
+			OnToggleEnabled: func(enabled bool) {
+				settings.CoreServerEnabled = enabled
+				c.syncServer()
+				c.app.scheduleSettingsSave()
+				c.bumpRev()
+			},
+			BindOptions:      pcCoreBindOptions,
+			BindChoice:       pcCoreBindOptions[bindIdx].Label,
+			OnBindModeChange: c.applyBindMode,
+			PortDraft:        &c.corePortDraft,
+			DefaultPortLabel: strconv.Itoa(models.DefaultCoreServerPort),
+			OnPortChange: func() {
+				if v, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft)); err == nil && v > 0 && v <= 65535 {
+					settings.CoreServerPort = v
+					c.app.scheduleSettingsSave()
+				}
+			},
+			Token:            &settings.CoreDeviceToken,
+			MinTokenLen:      minTokenLen,
+			ShowTokenWarning: settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < minTokenLen,
+			OnTokenChange:    c.app.scheduleSettingsSave,
+			OnGenerateToken: func() {
+				tok, err := runtime.GenerateDeviceToken()
+				if err != nil {
+					return
+				}
+				settings.CoreDeviceToken = tok
+				c.syncServer()
+				c.app.scheduleSettingsSave()
+				c.app.Toast("已生成 48 位设备令牌")
+				c.bumpRev()
+			},
+			OnCopyToken: func() {
+				c.app.copyMessageText(strings.TrimSpace(settings.CoreDeviceToken))
+			},
+			OnApplyRestart: func() {
+				c.syncServer()
+				c.app.scheduleSettingsSave()
+			},
+			Addresses:     c.discoveredAddresses(),
+			OnCopyAddress: c.app.copyMessageText,
+		})
 	})
 }
 

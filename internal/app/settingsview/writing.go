@@ -279,23 +279,22 @@ func ChatShortcutsCard(p ChatShortcutsProps) {
 
 // RulesPageProps configures the long-term rules summary sub-page.
 type RulesPageProps struct {
-	Projects      []models.Project
-	Rev           *ui.Signal[uint64]
-	OnBack        func()
-	SyncSelection func() string
-	SelectedID    func() string
-	OnSelect      func(id string)
-	LoadWorld     func(projectID string) (models.WorldBook, bool)
-	IsLoading     func(projectID string) bool
-	IsEditing     func() bool
-	Draft         *string
-	Notice        func() string
-	TaskActive    func() bool
-	UpdatedLabel  func(millis int64) string
-	OnStartEdit   func(world models.WorldBook)
-	OnSaveEdit    func(projectID string)
-	OnCancelEdit  func()
-	OnRestorePrev func(projectID string)
+	Projects         []models.Project
+	SelectedID       string
+	World            models.WorldBook
+	WorldFromSession bool
+	Loading          bool
+	Editing          bool
+	Draft            *string
+	Notice           string
+	TaskActive       bool
+	UpdatedLabel     func(millis int64) string
+	OnBack           func()
+	OnSelect         func(id string)
+	OnStartEdit      func(world models.WorldBook)
+	OnSaveEdit       func(projectID string)
+	OnCancelEdit     func()
+	OnRestorePrev    func(projectID string)
 }
 
 // RulesPage renders the long-term rules summary editor sub-page.
@@ -326,51 +325,42 @@ func RulesPage(p RulesPageProps) {
 			ModuleCard(ModuleHead{Title: "当前摘要", Hint: "会写进每一轮提示词。"}, func() {
 				rulesProjectRow(p)
 				kit.HairlineRule()
-				ui.Dynamic(func() {
-					if p.Rev != nil {
-						p.Rev.Get()
-					}
-					selected := p.SyncSelection()
-					world, fromSession := p.LoadWorld(selected)
-					switch {
-					case !fromSession && p.IsLoading != nil && p.IsLoading(selected):
-						ui.Text("正在读取长期规则…").Style(
-							style.FontSize(design.TypeCaptionSize),
-							style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-						)
-					case p.IsEditing != nil && p.IsEditing():
-						rulesEditor(p, selected)
-					default:
-						rulesSummary(world, fromSession, p.TaskActive != nil && p.TaskActive())
-						ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-							kit.SecondaryButton("编辑摘要").OnClick(func() {
-								if p.OnStartEdit != nil {
-									p.OnStartEdit(world)
-								}
-							})
-							kit.TextAction("恢复上一版").Disabled(len(world.SummaryPreviousRevisions) == 0).OnClick(func() {
-								if p.OnRestorePrev != nil {
-									p.OnRestorePrev(selected)
-								}
-							})
-							ui.Spacer().Style(style.Grow(1))
-							if world.SummaryUpdatedAt > 0 && p.UpdatedLabel != nil {
-								ui.Text("上次更新 "+p.UpdatedLabel(world.SummaryUpdatedAt)).Style(
-									style.FontSize(design.TypeCaptionSize),
-									style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-								)
+				switch {
+				case !p.WorldFromSession && p.Loading:
+					ui.Text("正在读取长期规则…").Style(
+						style.FontSize(design.TypeCaptionSize),
+						style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+					)
+				case p.Editing:
+					rulesEditor(p, p.SelectedID)
+				default:
+					rulesSummary(p.World, p.WorldFromSession, p.TaskActive)
+					ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+						kit.SecondaryButton("编辑摘要").OnClick(func() {
+							if p.OnStartEdit != nil {
+								p.OnStartEdit(p.World)
 							}
 						})
-					}
-					if p.Notice != nil {
-						if notice := p.Notice(); notice != "" {
-							ui.Text(notice).Style(
+						kit.TextAction("恢复上一版").Disabled(len(p.World.SummaryPreviousRevisions) == 0).OnClick(func() {
+							if p.OnRestorePrev != nil {
+								p.OnRestorePrev(p.SelectedID)
+							}
+						})
+						ui.Spacer().Style(style.Grow(1))
+						if p.World.SummaryUpdatedAt > 0 && p.UpdatedLabel != nil {
+							ui.Text("上次更新 "+p.UpdatedLabel(p.World.SummaryUpdatedAt)).Style(
 								style.FontSize(design.TypeCaptionSize),
 								style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
 							)
 						}
-					}
-				})
+					})
+				}
+				if p.Notice != "" {
+					ui.Text(p.Notice).Style(
+						style.FontSize(design.TypeCaptionSize),
+						style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+					)
+				}
 			})
 		})
 	})
@@ -387,7 +377,7 @@ func rulesProjectRow(p RulesPageProps) {
 		ids = append(ids, project.ID)
 		titles[project.ID] = title
 	}
-	selected := new(p.SelectedID())
+	selected := new(p.SelectedID)
 	if _, ok := titles[*selected]; !ok {
 		*selected = ids[0]
 	}
@@ -430,7 +420,7 @@ func rulesSummary(world models.WorldBook, fromSession, taskActive bool) {
 func rulesEditor(p RulesPageProps, projectID string) {
 	ctx := ui.Current()
 	kit.TextArea(p.Draft).Style(style.Height(240)).Placeholder("长期规则")
-	if p.TaskActive != nil && p.TaskActive() {
+	if p.TaskActive {
 		ui.Text("正在归纳长期规则…").Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),

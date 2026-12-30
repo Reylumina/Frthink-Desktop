@@ -65,13 +65,13 @@ flowchart TB
 
 | Metric | Current | Budget |
 | --- | ---: | ---: |
-| `app_files` | 106 | 106 |
+| `app_files` | 105 | 105 |
 | `app_methods` | 141 | 141 |
-| `session_methods` | 91 | 91 |
-| `app_invalidates` | 7 | 12 |
+| `session_methods` | 87 | 87 |
+| `app_invalidates` | 7 | 7 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
-| `max_file_lines` | 658 | 700 |
+| `max_file_lines` | 667 | 700 |
 
 ## Reactive UI, Threading, and Lifecycle
 
