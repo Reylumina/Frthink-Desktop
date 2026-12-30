@@ -51,7 +51,7 @@ func (c *providersController) providerStrip() {
 		ui.Dynamic(func() {
 			count := a.providers.Select(func(list *[]models.ProviderSetting) int { return len(*list) }).Get()
 			ruledSectionHead("AI 服务商", fmt.Sprintf("%d 个", count), func() {
-				add := textAction("添加服务商")
+				add := kit.TextAction("添加服务商")
 				add.Menu(func(m *ui.Menu) {
 					for _, kind := range kindChoices() {
 						m.Item(kind).OnClick(func() {
@@ -181,7 +181,7 @@ func (c *providersController) providerEditor() {
 	provider := c.selectedProvider()
 	if provider == nil {
 		ui.Text("尚未选择 AI 服务商").Style(
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		)
 		return
 	}
@@ -313,7 +313,7 @@ func (c *providersController) providerConnection(provider *models.ProviderSettin
 			ui.Text("可保存多套 API Key，按需切换。").Style(
 				style.FontSize(TypeCaptionSize),
 				style.FontWeight(400),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 			own := c.credentialsFor(provider.ID)
 			ids := make([]string, 0, len(own))
@@ -331,7 +331,7 @@ func (c *providersController) providerConnection(provider *models.ProviderSettin
 			}
 			credential := c.credentialByID(*selected)
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-				selectField(selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort, func() {
+				kit.SelectField(selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort, func() {
 					if *selected != provider.CredentialID {
 						provider.CredentialID = *selected
 						c.ensureAPIKeyDraft()
@@ -350,11 +350,11 @@ func (c *providersController) providerConnection(provider *models.ProviderSettin
 				}
 			})
 			ui.Row().Style(style.Gap(Space4), style.Align(style.Center)).Children(func() {
-				textAction("新建凭据").OnClick(func() {
+				kit.TextAction("新建凭据").OnClick(func() {
 					c.newCredential(provider)
 				})
 				if len(own) > 1 {
-					textAction("删除凭据").OnClick(func() {
+					kit.TextAction("删除凭据").OnClick(func() {
 						c.deleteCredential(provider)
 					})
 				}
@@ -368,7 +368,7 @@ func (c *providersController) providerConnection(provider *models.ProviderSettin
 			})
 		})
 		if errText := c.chatModelErr[provider.ID]; errText != "" {
-			errorCallout("获取模型失败", errText, "重试", func() {
+			kit.ErrorCallout("获取模型失败", errText, "重试", func() {
 				c.FetchProviderModels(provider)
 			})
 		}
@@ -425,7 +425,7 @@ func (c *providersController) providerProtocolPickers(provider *models.ProviderS
 	if provider.Kind == models.ProviderDeepSeek {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
 			settingsview.Label("接口协议")
-			selectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
+			kit.SelectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
 				return p.Title()
 			}, 0, ControlHeightComfort, func() {
 				if selectedProto == prevProto {
@@ -494,13 +494,13 @@ func (c *providersController) providerProtocolPickers(provider *models.ProviderS
 	renderPickers := func() {
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
 			settingsview.Label("接口协议")
-			selectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
+			kit.SelectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
 				return p.Title()
 			}, 0, ControlHeightComfort, applyProto)
 		})
 		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
 			settingsview.Label("服务端点")
-			selectField(&selectedPreset, presets, func(p models.OpenAICompatiblePreset) string {
+			kit.SelectField(&selectedPreset, presets, func(p models.OpenAICompatiblePreset) string {
 				return p.Title()
 			}, 0, ControlHeightComfort, applyPreset)
 		})
@@ -515,20 +515,20 @@ func (c *providersController) providerProtocolPickers(provider *models.ProviderS
 func (c *providersController) providerActions(provider *models.ProviderSetting) {
 	a := c.app
 	ui.Row().Style(style.Gap(Space4), style.Wrap(true), style.Align(style.Center)).Children(func() {
-		textAction("测试连接").OnClick(func() {
+		kit.TextAction("测试连接").OnClick(func() {
 			c.TestProvider(provider)
 		})
 		fetchLabel := "获取模型"
 		if c.chatModelBusy[provider.ID] {
 			fetchLabel = "正在获取…"
 		}
-		textAction(fetchLabel).Disabled(c.chatModelBusy[provider.ID]).OnClick(func() {
+		kit.TextAction(fetchLabel).Disabled(c.chatModelBusy[provider.ID]).OnClick(func() {
 			c.FetchProviderModels(provider)
 		})
 		if a.settings.ActiveProviderID == provider.ID {
 			statusPill("当前")
 		} else {
-			textAction("设为当前").OnClick(func() {
+			kit.TextAction("设为当前").OnClick(func() {
 				a.settings.ActiveProviderID = provider.ID
 				c.settingsStatus = "当前AI服务商已切换"
 				a.scheduleSettingsSave()
@@ -538,7 +538,7 @@ func (c *providersController) providerActions(provider *models.ProviderSetting) 
 		if a.settings.TranslationProviderID == provider.ID {
 			statusPill("翻译")
 		} else {
-			textAction("设为翻译").OnClick(func() {
+			kit.TextAction("设为翻译").OnClick(func() {
 				a.settings.TranslationProviderID = provider.ID
 				c.settingsStatus = "翻译服务商已切换"
 				a.scheduleSettingsSave()
@@ -546,7 +546,7 @@ func (c *providersController) providerActions(provider *models.ProviderSetting) 
 			})
 		}
 		if !c.isLockedProvider(provider.ID) {
-			dangerAction("删除").OnClick(func() {
+			kit.DangerAction("删除").OnClick(func() {
 				c.deleteProvider(provider.ID)
 			})
 		}

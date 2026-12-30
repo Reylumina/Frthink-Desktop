@@ -24,14 +24,14 @@ import (
 func (c *writerController) composerModelPill() {
 	a := c.app
 	ctx := ui.Current()
-	button := clickableBase().Key("composer-model-pill").Label("模型与思考").Style(
+	button := kit.Clickable().Key("composer-model-pill").Label("模型与思考").Style(
 		style.Height(ControlHeightSmall),
 		style.Padding(0, Space3),
 		style.Gap(Space1),
 		style.Align(style.Center),
 		style.Radius(RadiusPill),
 		motionPress,
-		deskStyle(ctx, func(p palette) style.Attr {
+		kit.DeskStyle(ctx, func(p palette) style.Attr {
 			return style.Of(
 				style.Background(p.Sheet),
 				style.BorderWidth(1),
@@ -67,7 +67,7 @@ func (c *writerController) composerModelPill() {
 			style.MaxLines(1),
 			style.MaxWidth(200),
 			style.Padding(0, 0, 2*TextOpticalRise, 0),
-			deskStyle(ctx, func(p palette) style.Attr {
+			kit.DeskStyle(ctx, func(p palette) style.Attr {
 				labelColor := p.InkMuted
 				if c.modelMenuOpen.Get() {
 					labelColor = p.Ink
@@ -184,7 +184,7 @@ func (c *writerController) composerModelPanel(panel ui.Element) {
 					style.Grow(1),
 					kit.TextInk(),
 				)
-				iconButton(iconX, "收起").OnClick(func() {
+				kit.IconButton(iconX, "收起").OnClick(func() {
 					writeSignal(a, c.modelMenuOpen, false)
 				})
 			})
@@ -196,7 +196,7 @@ func (c *writerController) composerModelPanel(panel ui.Element) {
 				if provider == nil {
 					return
 				}
-				divider()
+				kit.HairlineRule()
 				ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 					ui.Text("推理参数").Style(
 						style.FontSize(TypeCaptionSize),
@@ -225,7 +225,7 @@ func (c *writerController) configuredModelList() {
 			style.Padding(Space3, Space4),
 			style.Gap(Space2),
 			style.Radius(RadiusControl),
-			deskStyle(ctx, func(p palette) style.Attr {
+			kit.DeskStyle(ctx, func(p palette) style.Attr {
 				return style.Of(
 					style.Background(p.Field),
 					style.BorderWidth(1),
@@ -243,7 +243,7 @@ func (c *writerController) configuredModelList() {
 				kit.TextMuted(),
 			)
 			ui.Row().Style(style.Padding(Space1, 0, 0, 0)).Children(func() {
-				primaryButtonHeight("打开设置", ControlHeight).OnClick(func() {
+				kit.PrimaryButtonHeight("打开设置", ControlHeight).OnClick(func() {
 					writeSignal(a, c.modelMenuOpen, false)
 					a.ShowSettings()
 				})
@@ -292,8 +292,8 @@ func (c *writerController) modelListStatus(provider *models.ProviderSetting) {
 				style.FontSize(TypeCaptionSize),
 				kit.TextTertiary(),
 			)
-			skeletonBar().Style(style.Width(196))
-			skeletonBar().Style(style.Width(136))
+			kit.SkeletonBar().Style(style.Width(196))
+			kit.SkeletonBar().Style(style.Width(136))
 		})
 		return
 	}
@@ -302,7 +302,7 @@ func (c *writerController) modelListStatus(provider *models.ProviderSetting) {
 		return
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Padding(Space1, 0)).Children(func() {
-		errorCallout("模型列表获取失败", errText, "重试", func() {
+		kit.ErrorCallout("模型列表获取失败", errText, "重试", func() {
 			delete(a.providerCtrl.chatModelErr, provider.ID)
 			a.providerCtrl.fetchProviderModels(provider, false)
 		})
@@ -349,7 +349,7 @@ func (c *writerController) chatModelMatches(provider *models.ProviderSetting, qu
 func (c *writerController) modelRow(provider *models.ProviderSetting, name string) {
 	a := c.app
 	active := provider.ID == a.settings.ActiveProviderID && name == provider.ResolvedModel()
-	row := clickableBase().Label(name).Style(
+	row := kit.Clickable().Label(name).Style(
 		style.Width(style.Fill),
 		style.Height(28),
 		style.Padding(0, Space2),
@@ -416,7 +416,7 @@ func (c *writerController) thinkingRow(provider *models.ProviderSetting) {
 				style.FontSize(TypeMicroSize),
 				style.FontWeight(style.Weight(weight)),
 				style.TextAlign(style.End),
-				deskStyle(ctx, func(p palette) style.Attr {
+				kit.DeskStyle(ctx, func(p palette) style.Attr {
 					color := p.InkMuted
 					if thinking {
 						color = p.Ink

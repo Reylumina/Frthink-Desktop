@@ -21,9 +21,9 @@ func (a *App) manuscriptPage(id string) {
 	c := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column().Style(centerFillStyle).Children(func() {
+		ui.Column().Style(kit.CenterFillStyle).Children(func() {
 			ui.Text("正在打开正文…").Style(
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 		return
@@ -34,7 +34,7 @@ func (a *App) manuscriptPage(id string) {
 	page := ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
-		style.Background(deskColor(c, func(p palette) style.Color { return p.Sheet })),
+		style.Background(kit.DeskColor(c, func(p palette) style.Color { return p.Sheet })),
 	).TabStop(false).FocusRing(false)
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		state.toggle(s)
@@ -132,19 +132,19 @@ func (a *App) manuscriptHeader(s *Session, state *findState, narrow bool) {
 			manuscriptSummary(c, a, s, meta)
 			a.manuscriptActions(c, s, state, meta)
 		})
-		divider()
+		kit.HairlineRule()
 	})
 }
 
 func (a *App) manuscriptBackButton(c *ui.Context, s *Session) {
-	back := clickableBase().Label("返回码字机").Tooltip("返回码字机").Style(
+	back := kit.Clickable().Label("返回码字机").Tooltip("返回码字机").Style(
 		style.Height(ControlHeightSmall),
 		style.Padding(0, Space2),
 		style.Gap(Space1),
 		style.Radius(RadiusControl),
 		style.NoShrink(true),
 		motionHover,
-		deskStyle(c, func(p palette) style.Attr {
+		kit.DeskStyle(c, func(p palette) style.Attr {
 			return style.Hover(style.Background(p.Hover))
 		}),
 	)
@@ -152,11 +152,11 @@ func (a *App) manuscriptBackButton(c *ui.Context, s *Session) {
 		ui.Icon(iconArrow).Style(
 			style.Width(15),
 			style.Height(15),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 		)
 		ui.Text("码字机").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 		)
 	})
 	back.OnClick(func() {
@@ -185,7 +185,7 @@ func manuscriptSummary(c *ui.Context, a *App, s *Session, meta *ui.Signal[manusc
 				style.MaxLines(1),
 				style.MinWidth(0),
 				style.Grow(1),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
 			ui.Text(func() string {
 				return meta.Get().Words
@@ -194,7 +194,7 @@ func manuscriptSummary(c *ui.Context, a *App, s *Session, meta *ui.Signal[manusc
 				style.FontFeatures("tnum"),
 				style.MaxLines(1),
 				style.NoShrink(true),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
 			ui.Dynamic(func() {
 				current := meta.Get()
@@ -206,9 +206,9 @@ func manuscriptSummary(c *ui.Context, a *App, s *Session, meta *ui.Signal[manusc
 
 func (a *App) manuscriptActions(c *ui.Context, s *Session, state *findState, meta *ui.Signal[manuscriptMeta]) {
 	ui.Row().Style(style.Gap(Space2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-		findButton := quietButton("查找").Tooltip("查找与替换（Ctrl+F）")
+		findButton := kit.QuietButton("查找").Tooltip("查找与替换（Ctrl+F）")
 		findButton.AccessSelected(func() bool { return state.open.Get() })
-		findButton.Style(deskStyle(c, func(p palette) style.Attr {
+		findButton.Style(kit.DeskStyle(c, func(p palette) style.Attr {
 			if state.open.Get() {
 				return style.Of(
 					style.Background(p.Selected),
@@ -221,11 +221,11 @@ func (a *App) manuscriptActions(c *ui.Context, s *Session, state *findState, met
 			state.toggle(s)
 		})
 		ui.Show(func() bool { return meta.Get().Indented }, func() {
-			quietButton("去首行缩进").OnClick(func() {
+			kit.QuietButton("去首行缩进").OnClick(func() {
 				trimLineIndent(s, a)
 			})
 		})
-		enterButton := quietButton("进入阅读").Tooltip("从当前章节进入阅读")
+		enterButton := kit.QuietButton("进入阅读").Tooltip("从当前章节进入阅读")
 		enterButton.OnClick(func() {
 			a.enterReaderAtCurrentChapter(s, s.Project.ID)
 		})

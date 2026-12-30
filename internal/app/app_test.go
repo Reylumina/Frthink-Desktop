@@ -231,7 +231,7 @@ func TestStreamingHasOneSwitch(t *testing.T) {
 	}
 	provider.Stream = true
 	a.settings.StreamByDefault = false
-	a.router.Replace("/materials")
+	a.router.Replace(settingsRoute(settingsTabWriting))
 	settlePage(tt)
 	switches := byRole(tt, ui.RoleSwitch, "默认流式输出")
 	if len(switches) != 1 || switches[0].Checked {
@@ -244,7 +244,7 @@ func TestStreamingHasOneSwitch(t *testing.T) {
 	if !provider.Stream || !a.settings.StreamByDefault {
 		t.Fatalf("stream = provider %v / global %v", provider.Stream, a.settings.StreamByDefault)
 	}
-	a.router.Replace("/appearance")
+	a.router.Replace(settingsRoute(settingsTabAppearance))
 	settlePage(tt)
 	if tt.HasText("默认流式输出") {
 		t.Fatalf("appearance still repeats the stream switch: %q", tt.Texts())
@@ -452,7 +452,7 @@ func TestNarrowLayoutBuilds(t *testing.T) {
 	if !tt.HasText("服务地址") || !tt.HasText("保存设置") || !tt.HasText("存档与备份") {
 		t.Fatalf("narrow settings texts = %q", tt.Texts())
 	}
-	a.router.Replace("/archive")
+	a.router.Replace(settingsRoute(settingsTabArchive))
 	tt.Frame()
 	if !tt.HasText("批量导出书项目") {
 		t.Fatalf("narrow archive texts = %q", tt.Texts())

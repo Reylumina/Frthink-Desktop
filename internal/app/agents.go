@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 func (c *settingsController) activeAgentProfile() models.AgentProfile {
@@ -64,7 +65,7 @@ func (c *settingsController) agentSettingsCard() {
 		Title: "写作 Agent 与技能",
 	}, func() {
 		c.agentModeSettings()
-		divider()
+		kit.HairlineRule()
 		c.agentProfileSelector(agentSig)
 		ui.Dynamic(func() {
 			agentID := agentSig.Get()
@@ -73,7 +74,7 @@ func (c *settingsController) agentSettingsCard() {
 				agentID = agents[0].ID
 			}
 			c.agentProfileFields(agentID)
-			divider()
+			kit.HairlineRule()
 			c.skillProfilesEditor(agentID)
 		})
 	})
@@ -159,7 +160,7 @@ func (c *settingsController) agentTaskStrip(s *Session) {
 				style.Radius(RadiusControl),
 				style.Align(style.Center),
 				motionCollapse,
-				deskStyle(ctx, func(p palette) style.Attr {
+				kit.DeskStyle(ctx, func(p palette) style.Attr {
 					return style.Of(
 						style.Background(p.Sheet),
 						style.BorderWidth(1),
@@ -170,12 +171,12 @@ func (c *settingsController) agentTaskStrip(s *Session) {
 				ui.Icon(iconSpark).Style(
 					style.Width(14),
 					style.Height(14),
-					style.TextColor(deskColor(ctx, func(p palette) style.Color {
+					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color {
 						return agentPhaseColor(p, s.AgentTask.Status)
 					})),
 				)
 				if s.AgentTask.Phase != "" {
-					statusPillIn(s.AgentTask.Phase, deskColor(ctx, func(p palette) style.Color {
+					kit.StatusPill(s.AgentTask.Phase, kit.DeskColor(ctx, func(p palette) style.Color {
 						return agentPhaseColor(p, s.AgentTask.Status)
 					}))
 				}
@@ -184,7 +185,7 @@ func (c *settingsController) agentTaskStrip(s *Session) {
 						style.FontSize(TypeCaptionSize),
 						style.MaxLines(1),
 						style.Grow(1),
-						style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+						style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 					)
 				} else {
 					ui.Spacer().Style(style.Grow(1))
@@ -196,13 +197,13 @@ func (c *settingsController) agentTaskStrip(s *Session) {
 						glyph = iconChevron
 						label = "收起任务步骤"
 					}
-					iconButton(glyph, label).OnClick(func() {
+					kit.IconButton(glyph, label).OnClick(func() {
 						s.AgentTask.Expanded = !s.AgentTask.Expanded
 						writeSignal(a, &c.agentTaskRev, c.agentTaskRev.Peek()+1)
 					})
 				}
 				if !s.Streaming {
-					iconButton(iconX, "收起任务状态").OnClick(func() {
+					kit.IconButton(iconX, "收起任务状态").OnClick(func() {
 						s.AgentTask.Visible = false
 						s.AgentTask.Expanded = false
 						writeSignal(a, &c.agentTaskRev, c.agentTaskRev.Peek()+1)
@@ -249,14 +250,14 @@ func agentTaskTimeline(s *Session) {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 				ui.Text("•").Style(
 					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(c, func(p palette) style.Color {
+					style.TextColor(kit.DeskColor(c, func(p palette) style.Color {
 						return agentPhaseColor(p, event.Status)
 					})),
 				)
 				ui.Text(event.Summary).Style(
 					style.FontSize(TypeCaptionSize),
 					style.Grow(1),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 				)
 			})
 		})

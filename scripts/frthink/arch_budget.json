@@ -1,7 +1,7 @@
 {
-  "app_files": 106,
+  "app_files": 105,
   "app_methods": 141,
-  "session_methods": 91,
+  "session_methods": 87,
   "app_invalidates": 7,
   "app_llm_calls": 0,
   "app_store_calls": 0,

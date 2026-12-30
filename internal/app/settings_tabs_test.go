@@ -29,11 +29,11 @@ func TestSettingsTabsKeepTheRailMounted(t *testing.T) {
 	}
 }
 
-// The legacy deep links still open their section through the path fallback.
+// Canonical settings query links open their section directly.
 func TestSettingsDeepLinksStillSelectTheirSection(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.View, 1280, 820)
-	a.router.Replace("/storage")
+	a.router.Replace(settingsRoute(settingsTabStorage))
 	settlePage(tt)
 	if a.settingsCtrl.currentSettingsTab() != settingsTabStorage {
 		t.Fatalf("storage deep link selected tab %d", a.settingsCtrl.currentSettingsTab())
@@ -46,9 +46,10 @@ func TestSettingsDeepLinksStillSelectTheirSection(t *testing.T) {
 func TestSettingsNav(t *testing.T) {
 	a := newTestApp(t)
 	for _, path := range []string{
-		"/settings", "/appearance", "/materials", "/materials/skills", "/materials/corpus",
-		"/materials/rules", "/materials/worldbuild", "/materials/prompts", "/archive",
-		"/storage", "/about", "/skills",
+		"/settings", settingsRoute(settingsTabAppearance), settingsRoute(settingsTabWriting),
+		"/materials/skills", "/materials/corpus", "/materials/rules", "/materials/worldbuild",
+		"/materials/prompts", settingsRoute(settingsTabArchive), settingsRoute(settingsTabStorage),
+		settingsRoute(settingsTabAbout),
 	} {
 		a.router.Replace(path)
 		if !a.navActive("/settings") {

@@ -179,9 +179,9 @@ func TestSettingsCategoryOrder(t *testing.T) {
 		path string
 		want string
 	}{
-		{"/archive", "批量导出书项目"},
-		{"/storage", "累计消耗"},
-		{"/about", "Power by Fr33"},
+		{settingsRoute(settingsTabArchive), "批量导出书项目"},
+		{settingsRoute(settingsTabStorage), "累计消耗"},
+		{settingsRoute(settingsTabAbout), "Power by Fr33"},
 	}
 	for _, page := range pages {
 		a.router.Replace(page.path)
@@ -202,7 +202,7 @@ func TestSettingsOwnsCorpusAndDiagnostics(t *testing.T) {
 	if tt.HasText("语料收集库") {
 		t.Fatalf("world still owns the corpus tab: %q", tt.Texts())
 	}
-	a.router.Replace("/materials")
+	a.router.Replace(settingsRoute(settingsTabWriting))
 	settlePage(tt)
 	if !tt.HasText("语料收集库") || !tt.HasText("写作行为") {
 		t.Fatalf("settings writing tab texts = %q", tt.Texts())

@@ -5,11 +5,31 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 	"frthink/internal/kit"
 )
+
+// themeCacheState caches the theme pairs and per-surface themes built for the
+// current appearance settings.
+type themeCacheState struct {
+	cachedThemeDark        bool
+	cachedThemeName        string
+	cachedUIFont           models.ReaderFontChoice
+	cachedTheme            *ui.Theme
+	cachedLightTheme       *ui.Theme
+	cachedDarkTheme        *ui.Theme
+	cachedThemePair        designThemeKey
+	cachedReaderDarkKey    readerDarkThemeKey
+	cachedReaderDarkTheme  *ui.Theme
+	cachedRichtextThemeKey richtextThemeKey
+	cachedRichtextTheme    *richtext.Theme
+	cachedMDKey            markdownThemeKey
+	cachedMDTheme          *markdown.Theme
+}
 
 // designSans is the platform UI family, kept as the package-local name the
 // surfaces use.
@@ -107,12 +127,6 @@ func (a *App) applyDesign() {
 	}
 }
 
-// cardMaterial is the shared card surface: a sheet background, hairline
-// border, and light-mode dual micro-shadow. Dark cards stay flat.
-func cardMaterial() ui.Element {
-	return kit.CardMaterial()
-}
-
 // moduleHead is a card's header: a title, the hint under it, an optional state
 // pill beside the title and the actions at the end of its row.
 type moduleHead struct {
@@ -130,7 +144,7 @@ func moduleCard(head moduleHead, body func()) {
 // modulePane builds the same card but leaves its size to the caller, for a pane
 // that sits beside another one and takes a fixed width or a share of the row.
 func modulePane(head moduleHead, body func()) ui.Element {
-	return cardMaterial().Style(style.MinHeight(0), style.Padding(Space5)).Children(func() {
+	return kit.CardMaterial().Style(style.MinHeight(0), style.Padding(Space5)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(Space4)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.NoShrink(true), style.Gap(Space1)).Children(func() { cardHead(head) })
 			body()
@@ -156,7 +170,7 @@ func cardHead(head moduleHead) {
 				style.NoShrink(true),
 			)
 			if head.State != "" {
-				statusPillIn(head.State, deskColor(c, func(p design.Palette) style.Color { return p.InkMuted }))
+				kit.StatusPill(head.State, kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted }))
 			}
 			ui.Spacer().Style(style.Grow(1))
 			if head.Actions != nil {
@@ -168,7 +182,7 @@ func cardHead(head moduleHead) {
 		ui.Text(head.Hint).Style(
 			style.FontSize(TypeSmallSize),
 			style.MaxLines(1),
-			style.TextColor(deskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 		)
 	}
 }
@@ -200,7 +214,7 @@ func fluidSize(width, minWidth, maxWidth, minSize, maxSize float32) float32 {
 }
 
 func pageTitleSizeStyle(c *ui.Context) style.Attr {
-	return sizeStyle(c, func(size ui.Size) style.Attr {
+	return kit.SizeStyle(c, func(size ui.Size) style.Attr {
 		return style.FontSize(fluidSize(size.Width, titleCompactWidth, titleWideWidth, 24, 28))
 	})
 }
@@ -214,7 +228,7 @@ func ruledSectionHead(title, count string, actions func()) {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
 			ui.Text(title).Style(style.FontSize(TypeHeadingSize), style.FontWeight(600), style.MaxLines(1), style.NoShrink(true))
 			if count != "" {
-				statusPillIn(count, deskColor(c, func(p design.Palette) style.Color { return p.InkMuted }))
+				kit.StatusPill(count, kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted }))
 			}
 			ui.Spacer().Style(style.Grow(1))
 			if actions != nil {
@@ -224,9 +238,102 @@ func ruledSectionHead(title, count string, actions func()) {
 		ui.Box().Style(
 			style.Width(style.Fill),
 			style.Height(1),
-			style.Background(deskColor(c, func(p design.Palette) style.Color { return p.RuleMid })),
+			style.Background(kit.DeskColor(c, func(p design.Palette) style.Color { return p.RuleMid })),
 		)
 	})
+}
+
+// underlineTab renders a quiet editorial tab sitting on a baseline rule: active
+// tabs carry a 2 px accent bottom border and semibold ink; inactive tabs stay
+// muted and brighten on hover.
+func underlineTab(label string, active bool, fontSize, height, padX float32) ui.Element {
+	return underlineTabReactive(label, func() bool { return active }, fontSize, height, padX)
+}
+
+// underlineTabReactive is underlineTab with a selection owned by a reactive
+// caller, so only the tab whose active state changes updates its appearance.
+func underlineTabReactive(label string, active func() bool, fontSize, height, padX float32) ui.Element {
+	c := ui.Current()
+	attrs := []style.Attr{
+		style.Height(height),
+		style.Padding(0, padX),
+		style.Radius(0),
+		style.Background(style.Transparent),
+		style.Pressed(style.Scale(0.97)),
+		style.Dynamic(func() style.Attr {
+			p := design.For(c.Theme())
+			attrs := style.Of(
+				style.Hover(style.Background(p.Hover)),
+				style.Focused(style.Background(p.Hover)),
+			)
+			if active() {
+				return style.Of(
+					attrs,
+					style.BorderWidth(0, 0, 2, 0),
+					style.BorderColor(p.Accent),
+				)
+			}
+			return style.Of(
+				attrs,
+				style.BorderWidth(0),
+				style.BorderColor(style.Transparent),
+			)
+		}),
+		motionPress,
+	}
+	tab := kit.Clickable().Label(label).Role(ui.RoleTab).AccessSelected(active).Style(attrs...).FocusRing(false)
+	tab.Children(func() {
+		ui.Text(label).Style(
+			style.FontSize(fontSize),
+			style.MaxLines(1),
+			style.Dynamic(func() style.Attr {
+				p := design.For(c.Theme())
+				weight := 400
+				color := p.InkMuted
+				if active() {
+					weight = 600
+					color = p.Ink
+				}
+				return style.Of(
+					style.FontWeight(style.Weight(weight)),
+					style.TextColor(color),
+					style.GroupHover(style.TextColor(p.Ink)),
+				)
+			}),
+		)
+	})
+	return tab
+}
+
+// statusPill labels a state rather than an action, so it does not sit in a row of
+// clickable links looking like one more thing to press.
+func statusPill(label string) {
+	c := ui.Current()
+	kit.StatusPill(label, kit.DeskColor(c, func(p design.Palette) style.Color { return p.Accent }))
+}
+
+// keepOneLine holds a variable-length label to one line, so the controls
+// beside it keep their place however long a book title, entity name or model
+// name gets. The label ends in an ellipsis once it is cut, and offers its full
+// text as a tooltip only when that happens. The truncation flag describes the
+// previous frame, which is why the check runs right after the text is built.
+func keepOneLine(label ui.Element, text string) {
+	label.Style(style.SingleLine(true))
+	if text != "" {
+		label.Tooltip(text)
+	}
+	label.TooltipTruncated()
+}
+
+// actionRule separates two clusters of header actions: reading and point of
+// view on one side, editing on the other, the next step last.
+func actionRule() {
+	c := ui.Current()
+	ui.Box().Style(
+		style.Width(1),
+		style.Height(16),
+		style.Background(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Rule })),
+	)
 }
 
 // applyDefaultTheme resolves a settings document that names no palette family

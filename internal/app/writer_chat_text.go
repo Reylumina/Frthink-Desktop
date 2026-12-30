@@ -192,15 +192,19 @@ func (c *writerController) selectedOrActivePlan(s *Session) *models.WritingPlan 
 	return s.Payload.WritingPlan
 }
 
-func (c *writerController) syncLegacyWritingPlan(s *Session) {
-	if s == nil {
-		return
+func (c *writerController) mutateWritingPlans(s *Session, bumpRev bool, fn func() bool) bool {
+	if s == nil || !fn() {
+		return false
 	}
-	if len(s.Payload.WritingPlans) == 0 {
-		return
+	if len(s.Payload.WritingPlans) > 0 {
+		s.Payload.WritingPlans = models.SingleEnabledPlan(s.Payload.WritingPlans, s.Payload.WritingPlan)
+		s.Payload.WritingPlan = models.ClonePlan(s.Payload.ActiveWritingPlan())
 	}
-	s.Payload.WritingPlans = models.SingleEnabledPlan(s.Payload.WritingPlans, s.Payload.WritingPlan)
-	s.Payload.WritingPlan = models.ClonePlan(s.Payload.ActiveWritingPlan())
+	s.scheduleSave(c.app)
+	if bumpRev {
+		bumpRevSignal(c.app, &c.writerControlsRev)
+	}
+	return true
 }
 
 func (c *writerController) writingPlanStrip(s *Session) {
@@ -221,12 +225,13 @@ func (c *writerController) writingPlanStrip(s *Session) {
 					return
 				}
 				advance := func() {
-					if updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, active.ID, nil); ok {
-						s.Payload.WritingPlans = updated
-						c.syncLegacyWritingPlan(s)
-						s.scheduleSave(a)
-						bumpRevSignal(a, &c.writerControlsRev)
-					}
+					c.mutateWritingPlans(s, true, func() bool {
+						updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, active.ID, nil)
+						if ok {
+							s.Payload.WritingPlans = updated
+						}
+						return ok
+					})
 				}
 				if s.Streaming {
 					a.confirm.ask("回复尚未确认入稿，完成本阶段？", "推进后下一轮将切换到新阶段。", false, advance)
@@ -279,34 +284,36 @@ func (c *writerController) writingPlanDialog(s *Session) {
 					bumpRevSignal(a, &c.writerControlsRev)
 				},
 				OnSetStage: func(planID string, idx int) {
-					if updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, planID, &idx); ok {
-						s.Payload.WritingPlans = updated
-						c.syncLegacyWritingPlan(s)
-						s.scheduleSave(a)
-						bumpRevSignal(a, &c.writerControlsRev)
-					}
+					c.mutateWritingPlans(s, true, func() bool {
+						updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, planID, &idx)
+						if ok {
+							s.Payload.WritingPlans = updated
+						}
+						return ok
+					})
 				},
 				OnUpdateStageOutline: func(planID string, idx int, outline string) {
-					for i := range s.Payload.WritingPlans {
-						if s.Payload.WritingPlans[i].ID == planID && idx >= 0 && idx < len(s.Payload.WritingPlans[i].Stages) {
-							s.Payload.WritingPlans[i].Stages[idx].Outline = outline
-							s.Payload.WritingPlans[i].UpdatedAt = models.Now()
-							c.syncLegacyWritingPlan(s)
-							s.scheduleSave(a)
-							break
+					c.mutateWritingPlans(s, false, func() bool {
+						for i := range s.Payload.WritingPlans {
+							if s.Payload.WritingPlans[i].ID == planID && idx >= 0 && idx < len(s.Payload.WritingPlans[i].Stages) {
+								s.Payload.WritingPlans[i].Stages[idx].Outline = outline
+								s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+								return true
+							}
 						}
-					}
+						return false
+					})
 				},
 				OnDeletePlan: func(planID string) {
-					s.Payload.WritingPlans = slices.DeleteFunc(s.Payload.WritingPlans, func(p models.WritingPlan) bool {
-						return p.ID == planID
+					c.mutateWritingPlans(s, true, func() bool {
+						s.Payload.WritingPlans = slices.DeleteFunc(s.Payload.WritingPlans, func(p models.WritingPlan) bool {
+							return p.ID == planID
+						})
+						if c.planSelectedID == planID {
+							c.planSelectedID = ""
+						}
+						return true
 					})
-					if c.planSelectedID == planID {
-						c.planSelectedID = ""
-					}
-					c.syncLegacyWritingPlan(s)
-					s.scheduleSave(a)
-					bumpRevSignal(a, &c.writerControlsRev)
 				},
 			})
 		})
@@ -314,35 +321,32 @@ func (c *writerController) writingPlanDialog(s *Session) {
 }
 
 func (c *writerController) enablePlanByID(s *Session, planID string) {
-	a := c.app
-	for i := range s.Payload.WritingPlans {
-		s.Payload.WritingPlans[i].Enabled = s.Payload.WritingPlans[i].ID == planID
-		if s.Payload.WritingPlans[i].Enabled {
-			s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+	c.mutateWritingPlans(s, true, func() bool {
+		for i := range s.Payload.WritingPlans {
+			s.Payload.WritingPlans[i].Enabled = s.Payload.WritingPlans[i].ID == planID
+			if s.Payload.WritingPlans[i].Enabled {
+				s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+			}
 		}
-	}
-	c.planSelectedID = planID
-	c.syncLegacyWritingPlan(s)
-	s.scheduleSave(a)
-	bumpRevSignal(a, &c.writerControlsRev)
+		c.planSelectedID = planID
+		return true
+	})
 }
 
 func (c *writerController) togglePlanEnabled(s *Session, planID string) {
-	a := c.app
 	for i := range s.Payload.WritingPlans {
 		if s.Payload.WritingPlans[i].ID != planID {
 			continue
 		}
-		target := !s.Payload.WritingPlans[i].Enabled
-		if target {
+		if !s.Payload.WritingPlans[i].Enabled {
 			c.enablePlanByID(s, planID)
 			return
 		}
-		s.Payload.WritingPlans[i].Enabled = false
-		s.Payload.WritingPlans[i].UpdatedAt = models.Now()
-		c.syncLegacyWritingPlan(s)
-		s.scheduleSave(a)
-		bumpRevSignal(a, &c.writerControlsRev)
+		c.mutateWritingPlans(s, true, func() bool {
+			s.Payload.WritingPlans[i].Enabled = false
+			s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+			return true
+		})
 		return
 	}
 }
@@ -386,13 +390,13 @@ func (c *writerController) generateWritingPlan(s *Session, goal string, totalWor
 				return
 			}
 			plan.Enabled = true
-			s.Payload.WritingPlans = append(s.Payload.WritingPlans, plan)
-			c.planSelectedID = plan.ID
-			c.syncLegacyWritingPlan(s)
-			s.scheduleSave(a)
+			c.mutateWritingPlans(s, true, func() bool {
+				s.Payload.WritingPlans = append(s.Payload.WritingPlans, plan)
+				c.planSelectedID = plan.ID
+				return true
+			})
 			a.tasks.Complete(taskrun.KindWritingPlan, runID, plan.DisplayTitle())
 			a.Toast("已生成并启用写作计划")
-			bumpRevSignal(a, &c.writerControlsRev)
 		})
 	}()
 }
@@ -447,18 +451,18 @@ func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
 				bumpRevSignal(a, &c.writerControlsRev)
 				return
 			}
-			for i := range s.Payload.WritingPlans {
-				if s.Payload.WritingPlans[i].ID == existing.ID {
-					s.Payload.WritingPlans[i] = patched
-					break
+			c.mutateWritingPlans(s, true, func() bool {
+				for i := range s.Payload.WritingPlans {
+					if s.Payload.WritingPlans[i].ID == existing.ID {
+						s.Payload.WritingPlans[i] = patched
+						return true
+					}
 				}
-			}
-			c.syncLegacyWritingPlan(s)
-			s.scheduleSave(a)
+				return true
+			})
 			writeSignal(a, c.planRevisionNoteSig, "")
 			a.tasks.Complete(taskrun.KindWritingPlan, runID, patched.DisplayTitle())
 			a.Toast("已修补写作计划细纲")
-			bumpRevSignal(a, &c.writerControlsRev)
 		})
 	}()
 }

@@ -306,7 +306,7 @@ func TestBooleanControls(t *testing.T) {
 		ui.Column().Style(style.Padding(Space3), style.Gap(Space3)).Children(func() {
 			settingsview.CompactSwitch(&inlineOn, "行内开关")
 			settingsview.Switch(&settingOn, "设置开关")
-			checkBox(&boxOn, "复选框")
+			kit.Checkbox(&boxOn, "复选框")
 		})
 	}, 420, 260)
 	tt.Frame()

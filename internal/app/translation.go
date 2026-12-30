@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/app/translationview"
 	"frthink/internal/core/models"
+	"frthink/internal/kit"
 )
 
 // translationPage wires the open session into the translation workbench.
@@ -15,9 +16,9 @@ func (a *App) translationPage(id string) {
 	c := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column().Style(centerFillStyle).Children(func() {
+		ui.Column().Style(kit.CenterFillStyle).Children(func() {
 			ui.Text("正在打开书项目…").Style(
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 		return

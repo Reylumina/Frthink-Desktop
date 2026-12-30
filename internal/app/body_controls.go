@@ -11,6 +11,7 @@ import (
 	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
+	"frthink/internal/kit"
 	"frthink/internal/textutil"
 )
 
@@ -88,7 +89,7 @@ func (c *writerController) bodyMenuPanel(s *Session, panel ui.Element) {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 			bodyMenuHeader(a)
 			c.bodyRangeControls(s)
-			divider()
+			kit.HairlineRule()
 			c.continuationAnchorControls(s)
 			bodyFileActions(a, s)
 		})
@@ -98,7 +99,7 @@ func (c *writerController) bodyMenuPanel(s *Session, panel ui.Element) {
 func bodyMenuHeader(a *App) {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("正文").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
-		textAction("收起").OnClick(func() {
+		kit.TextAction("收起").OnClick(func() {
 			writeSignal(a, a.writer.bodyMenuOpen, false)
 		})
 	})
@@ -111,7 +112,7 @@ func (c *writerController) bodyRangeControls(s *Session) {
 		ui.Row().Style(style.Width(style.Fill)).Children(func() {
 			ui.Text("发送范围").Style(
 				style.FontSize(TypeMicroSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
 			)
 			ui.Text(func() string {
@@ -120,7 +121,7 @@ func (c *writerController) bodyRangeControls(s *Session) {
 				return bodyRangeLabel(s)
 			}).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 		settingsview.NotchSliderSignal(bodyIdxSig, 0, float64(len(bodyRangeValues)-1), 1, func() {
@@ -129,12 +130,12 @@ func (c *writerController) bodyRangeControls(s *Session) {
 		ui.Row().Style(style.Width(style.Fill)).Children(func() {
 			ui.Text("发全文").Style(
 				style.FontSize(TypeMicroSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
 			)
 			ui.Text("末尾 1M 字").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 	})
@@ -149,19 +150,19 @@ func (c *writerController) continuationAnchorControls(s *Session) {
 			ui.Row().Style(style.Width(style.Fill)).Children(func() {
 				ui.Text("续写锚点").Style(
 					style.FontSize(TypeMicroSize),
-					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 					style.Grow(1),
 				)
 				ui.Text(continuationAnchorLabel(s)).Style(
 					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				)
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				textAction("设为光标处").OnClick(func() {
+				kit.TextAction("设为光标处").OnClick(func() {
 					c.setContinuationAnchor(s)
 				})
-				textAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
+				kit.TextAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
 					s.Payload.ContinuationAnchor = nil
 					s.scheduleSave(a)
 					bumpRevSignal(a, &c.writerControlsRev)
@@ -174,11 +175,11 @@ func (c *writerController) continuationAnchorControls(s *Session) {
 
 func bodyFileActions(a *App, s *Session) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-		textAction("导入正文…").OnClick(func() {
+		kit.TextAction("导入正文…").OnClick(func() {
 			writeSignal(a, a.writer.bodyMenuOpen, false)
 			a.writer.importManuscript(s)
 		})
-		textAction("导出正文…").OnClick(func() {
+		kit.TextAction("导出正文…").OnClick(func() {
 			writeSignal(a, a.writer.bodyMenuOpen, false)
 			a.writer.exportManuscript(s)
 		})

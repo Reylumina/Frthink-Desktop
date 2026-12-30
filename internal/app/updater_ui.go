@@ -279,10 +279,10 @@ func (u *updateController) settingsCard() {
 			u.app.scheduleSettingsSave()
 			u.bumpRev()
 		})
-		ui.Row().Style(formRowStyle).Children(func() {
+		ui.Row().Style(kit.FormRowStyle).Children(func() {
 			ui.Text("镜像加速").Style(
 				style.FontSize(TypeUISize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+				style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.Ink })),
 				style.Width(72),
 				style.NoShrink(true),
 			)
@@ -307,7 +307,7 @@ func (u *updateController) cardStatus(c *ui.Context) {
 		ui.Text("更新日志").Style(
 			style.FontSize(TypeCaptionSize),
 			style.FontWeight(600),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 		)
 		md := &u.app.md
 		ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
@@ -397,7 +397,7 @@ func updateStatusRow(spec updateStatusSpec) {
 			style.LineHeight(TypeCaptionLine),
 			style.MaxLines(2),
 			style.Grow(1),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 		)
 	})
 }
@@ -436,12 +436,12 @@ func (u *updateController) cardActions() {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		switch u.stage {
 		case updateStageChecking:
-			quietButton("正在检查…").Disabled(true)
+			kit.QuietButton("正在检查…").Disabled(true)
 		case updateStageAvailable:
-			primaryButton("立即更新").OnClick(func() {
+			kit.PrimaryButton("立即更新").OnClick(func() {
 				u.startInstall()
 			})
-			secondaryButton("稍后").OnClick(func() {
+			kit.SecondaryButton("稍后").OnClick(func() {
 				if u.available != nil {
 					u.app.settings.UpdateSkippedVersion = u.available.Version
 					u.app.scheduleSettingsSave()
@@ -449,17 +449,17 @@ func (u *updateController) cardActions() {
 					u.app.Toast("已暂缓提示 v" + u.available.Version)
 				}
 			})
-			secondaryButton("重新检查").OnClick(func() {
+			kit.SecondaryButton("重新检查").OnClick(func() {
 				u.startCheck()
 			})
 		case updateStageDownloading:
-			quietButton("正在下载…").Disabled(true)
+			kit.QuietButton("正在下载…").Disabled(true)
 		case updateStageReady:
-			primaryButton("立即重启更新").OnClick(func() {
+			kit.PrimaryButton("立即重启更新").OnClick(func() {
 				u.relaunch()
 			})
 		default:
-			primaryButton("检查更新").OnClick(func() {
+			kit.PrimaryButton("检查更新").OnClick(func() {
 				u.startCheck()
 			})
 		}

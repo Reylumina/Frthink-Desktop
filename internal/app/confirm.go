@@ -58,7 +58,7 @@ func (c *confirmController) view() {
 	ui.Text(func() string { return spec.Get().message }).Style(
 		style.FontSize(TypeSmallSize),
 		style.LineHeight(TypeSmallLine),
-		style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+		style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		style.MaxLines(4),
 	)
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Justify(style.End)).Children(func() {

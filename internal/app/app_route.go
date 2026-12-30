@@ -169,7 +169,7 @@ func (a *App) mainContent() {
 			sheet := ui.Column().Style(
 				style.Width(style.Fill),
 				style.Height(style.Fill),
-				deskStyle(c, func(p design.Palette) style.Attr {
+				kit.DeskStyle(c, func(p design.Palette) style.Attr {
 					return style.Background(p.Paper)
 				}),
 				style.Radius(RadiusSheet),
@@ -185,7 +185,7 @@ func (a *App) mainContent() {
 	content := ui.Column().Style(
 		style.Grow(1),
 		style.MinWidth(0),
-		deskStyle(c, func(p design.Palette) style.Attr {
+		kit.DeskStyle(c, func(p design.Palette) style.Attr {
 			return style.Background(p.Paper)
 		}),
 	)
@@ -236,12 +236,12 @@ func renderRouteError(err error, reset func()) {
 		ui.Text("页面渲染异常").Style(
 			style.FontSize(TypeHeadingSize),
 			style.FontWeight(600),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.Ink })),
 		)
 		ui.Text(err.Error()).Style(
 			style.FontSize(TypeSmallSize),
 			style.LineHeight(TypeSmallLine),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			style.MaxLines(6),
 		)
 		kit.PrimaryButton("重试").OnClick(reset)
@@ -281,17 +281,11 @@ func (a *App) routePage(r *ui.Route) {
 		a.translationPage(r.Param("id"))
 	case r.Match("/universe"):
 		a.universe.page()
-	case r.Match("/skills"),
-		r.Match("/materials"),
-		r.Match("/materials/skills"),
+	case r.Match("/materials/skills"),
 		r.Match("/materials/corpus"),
 		r.Match("/materials/rules"),
 		r.Match("/materials/worldbuild"),
 		r.Match("/materials/prompts"),
-		r.Match("/archive"),
-		r.Match("/storage"),
-		r.Match("/about"),
-		r.Match("/appearance"),
 		r.Match("/settings"):
 		a.settingsCtrl.settingsPage()
 	default:

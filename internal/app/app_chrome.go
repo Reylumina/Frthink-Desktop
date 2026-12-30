@@ -59,8 +59,7 @@ func (a *App) windowCrumb() string {
 	switch {
 	case path == "/library":
 		return "书架"
-	case path == "/settings" || path == "/appearance" || path == "/archive" || path == "/storage" ||
-		path == "/about" || strings.HasPrefix(path, "/materials"), strings.HasPrefix(path, "/skills"):
+	case path == "/settings" || strings.HasPrefix(path, "/materials/"):
 		return "设置"
 	case isBranchesRoute(path):
 		return "分支"
@@ -102,7 +101,7 @@ func (a *App) toastViewport() {
 			style.Align(style.Center),
 			style.Radius(RadiusPill),
 			motionSurface,
-			themeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
+			kit.ThemeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
 				bg, _, _, _, border := toastColors(th, p)
 				dy, blur, shadow := design.Elevation(p, 2)
 				return style.Of(
@@ -118,7 +117,7 @@ func (a *App) toastViewport() {
 				style.Width(15),
 				style.Height(15),
 				style.NoShrink(true),
-				deskStyle(c, func(p design.Palette) style.Attr {
+				kit.DeskStyle(c, func(p design.Palette) style.Attr {
 					return style.TextColor(p.Success)
 				}),
 			)
@@ -126,7 +125,7 @@ func (a *App) toastViewport() {
 				style.FontSize(TypeSmallSize),
 				style.FontWeight(500),
 				style.MaxLines(2),
-				themeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
+				kit.ThemeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
 					_, fg, _, _, _ := toastColors(th, p)
 					return style.TextColor(fg)
 				}),
@@ -138,7 +137,7 @@ func (a *App) toastViewport() {
 				style.Justify(style.Center),
 				style.Radius(RadiusPill),
 				style.Background(style.Transparent),
-				themeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
+				kit.ThemeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
 					_, _, _, closeHover, _ := toastColors(th, p)
 					return style.Hover(style.Background(closeHover))
 				}),
@@ -148,7 +147,7 @@ func (a *App) toastViewport() {
 				ui.Icon(iconX).Style(
 					style.Width(12),
 					style.Height(12),
-					themeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
+					kit.ThemeStyle(c, func(th *ui.Theme, p design.Palette) style.Attr {
 						_, _, closeColor, _, _ := toastColors(th, p)
 						return style.TextColor(closeColor)
 					}),
@@ -182,14 +181,14 @@ func (a *App) banner() {
 		style.Padding(Space2, Space4),
 		style.Gap(Space2),
 		style.Align(style.Center),
-		deskStyle(c, func(p design.Palette) style.Attr {
+		kit.DeskStyle(c, func(p design.Palette) style.Attr {
 			return style.Background(p.Danger)
 		}),
 	).Children(func() {
 		ui.Text(a.lastError).Style(
 			style.FontSize(TypeSmallSize),
 			style.Grow(1),
-			deskStyle(c, func(p design.Palette) style.Attr {
+			kit.DeskStyle(c, func(p design.Palette) style.Attr {
 				return style.TextColor(p.OnAccent)
 			}),
 		)
@@ -204,7 +203,7 @@ func (a *App) banner() {
 			style.BorderWidth(0),
 			style.BorderColor(style.Transparent),
 			style.FontSize(TypeCaptionSize),
-			deskStyle(c, func(p design.Palette) style.Attr {
+			kit.DeskStyle(c, func(p design.Palette) style.Attr {
 				return style.Of(
 					style.TextColor(p.OnAccent),
 					style.Hover(style.Background(p.OnAccent.Alpha(0.16))),

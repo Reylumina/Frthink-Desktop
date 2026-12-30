@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
+	"frthink/internal/kit"
 	"frthink/internal/version"
 )
 
@@ -70,10 +71,10 @@ func newSettingsController(a *App) *settingsController {
 func (c *settingsController) currentSettingsTab() settingsTab {
 	a := c.app
 	path := a.router.Path()
-	if path == "/settings" {
-		return settingsTabForName(a.router.Query("tab"))
+	if strings.HasPrefix(path, "/materials/") {
+		return settingsTabWriting
 	}
-	return settingsTabForLegacyPath(path)
+	return settingsTabForName(a.router.Query("tab"))
 }
 
 func settingsTabForName(name string) settingsTab {
@@ -84,20 +85,6 @@ func settingsTabForName(name string) settingsTab {
 		return settingsTabProviders
 	}
 	return settingsTabItems[index].tab
-}
-
-var legacySettingsTabs = map[string]settingsTab{
-	"skills":     settingsTabWriting,
-	"materials":  settingsTabWriting,
-	"archive":    settingsTabArchive,
-	"storage":    settingsTabStorage,
-	"appearance": settingsTabAppearance,
-	"about":      settingsTabAbout,
-}
-
-func settingsTabForLegacyPath(path string) settingsTab {
-	section, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-	return legacySettingsTabs[section]
 }
 
 func settingsRoute(tab settingsTab) string {
@@ -118,7 +105,7 @@ func (c *settingsController) settingsPage() {
 			ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 				ui.DynamicOn(c.currentSettingsTab, c.settingsBody)
 			})
-			divider()
+			kit.HairlineRule()
 			c.settingsFooter()
 		})
 		return
@@ -126,7 +113,7 @@ func (c *settingsController) settingsPage() {
 	// Settings is a section rail beside its content, centered inside a full-bleed
 	// paper backdrop so wide windows never show mismatched shell bands on the sides.
 	band := a.contentWidth()
-	ui.Column().Style(fillAreaStyle).Children(func() {
+	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		ui.Column().Style(
 			style.Height(style.Fill),
 			style.Width(band),
@@ -150,7 +137,7 @@ func (c *settingsController) settingsPage() {
 					ui.DynamicOn(c.currentSettingsTab, c.settingsBody)
 				})
 			})
-			divider()
+			kit.HairlineRule()
 			c.settingsFooter()
 		})
 	})
@@ -187,7 +174,7 @@ func (c *settingsController) settingsRail() {
 				return style.Hover(style.Background(p.Hover))
 			}),
 		}
-		item := clickableBase().Label(label).Style(itemStyle...).FocusRing(false)
+		item := kit.Clickable().Label(label).Style(itemStyle...).FocusRing(false)
 		item.AccessSelected(func() bool { return sel.Is(index) })
 		item.Children(func() {
 			ui.Show(func() bool { return sel.Is(index) }, func() {
@@ -231,7 +218,7 @@ func (c *settingsController) settingsRail() {
 					ui.Text(func() string { return design.ThemeLabel(a.appearance.themeFamily.Get()) }).Style(
 						style.FontSize(TypeCaptionSize),
 						style.MaxLines(1),
-						style.TextColor(deskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
+						style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
 					)
 				case settingsTabProviders:
 					ui.Text(func() string {
@@ -240,14 +227,14 @@ func (c *settingsController) settingsRail() {
 					}).Style(
 						style.FontSize(TypeCaptionSize),
 						style.MaxLines(1),
-						style.TextColor(deskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
+						style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
 					)
 				default:
 					if detail := c.settingsTabDetail(index); detail != "" {
 						ui.Text(detail).Style(
 							style.FontSize(TypeCaptionSize),
 							style.MaxLines(1),
-							style.TextColor(deskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
+							style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
 						)
 					}
 				}
@@ -378,11 +365,11 @@ func (c *settingsController) settingsPageHeader() {
 				ui.Text(subtitle).Style(
 					style.FontSize(TypeSmallSize),
 					style.MaxLines(1),
-					style.TextColor(deskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
+					style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
 				)
 			}
 		})
-		secondaryButton("返回").OnClick(func() {
+		kit.SecondaryButton("返回").OnClick(func() {
 			a.goBack("/library")
 		})
 	})
@@ -392,7 +379,7 @@ func (c *settingsController) settingsPageHeader() {
 func (c *settingsController) settingsShellTitle() string {
 	path := ui.Untrack(c.app.router.Path)
 	switch {
-	case strings.HasPrefix(path, "/materials/skills"), strings.HasPrefix(path, "/skills"):
+	case strings.HasPrefix(path, "/materials/skills"):
 		return "全局预设与技能"
 	case strings.HasPrefix(path, "/materials/corpus"):
 		return "语料收集库"
@@ -423,7 +410,7 @@ func (c *settingsController) settingsTabs() {
 				})
 			})
 		})
-		divider()
+		kit.HairlineRule()
 	})
 }
 
@@ -436,7 +423,7 @@ func (c *settingsController) settingsFooter() {
 		style.Align(style.Center),
 		style.Padding(Space3, 0),
 	).Children(func() {
-		primaryButton("保存设置").OnClick(func() {
+		kit.PrimaryButton("保存设置").OnClick(func() {
 			a.providerCtrl.SaveSettings()
 		})
 		ui.Show(func() bool {
@@ -448,12 +435,12 @@ func (c *settingsController) settingsFooter() {
 				return a.providerCtrl.settingsStatus
 			}).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p design.Palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkMuted })),
 			)
 		})
 		ui.Spacer().Style(style.Grow(1))
 		ui.Textf("%s v%s", version.AppName, version.Version).Style(
-			style.TextColor(deskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
+			style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
 			style.FontSize(TypeCaptionSize),
 			style.FontFeatures("tnum"),
 		)

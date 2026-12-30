@@ -122,9 +122,9 @@ func (c *writerController) writer(id string) {
 	ctx := ui.Current()
 	s := a.session
 	if s == nil || s.Project.ID != id {
-		ui.Column().Style(centerFillStyle).Children(func() {
+		ui.Column().Style(kit.CenterFillStyle).Children(func() {
 			ui.Text("正在打开书项目…").Style(
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
 		return
@@ -137,7 +137,7 @@ func (c *writerController) writer(id string) {
 
 	// The header, transcript and composer share one flat work plane. The
 	// manuscript and reader own paper; the writing conversation does not.
-	ui.Column().Style(fillAreaStyle).Children(func() {
+	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		c.writerHeader(s, narrow)
 		ui.DynamicOn(func() string {
 			switch {
@@ -376,7 +376,7 @@ func (c *writerController) writerHeader(s *Session, narrow bool) {
 				c.writerHeaderBody(s, narrow)
 			})
 		})
-		divider()
+		kit.HairlineRule()
 	})
 }
 
@@ -444,7 +444,7 @@ func (c *writerController) writerHeaderBody(s *Session, narrow bool) {
 func (c *writerController) writerHeaderActions(s *Session) {
 	a := c.app
 	canSplit := !isNarrow() && !c.focusMode.Peek() && a.pageWidth() >= 900
-	quietButton("正文").Tooltip("显示或收起右侧正文预览分栏").OnClick(func() {
+	kit.QuietButton("正文").Tooltip("显示或收起右侧正文预览分栏").OnClick(func() {
 		switch {
 		case !canSplit:
 			a.pushPage(routeManuscript(s.Project.ID))
@@ -534,7 +534,7 @@ func (c *writerController) manuscript(s *Session, narrow bool) {
 	card := ui.Column().Style(
 		style.Grow(1),
 		style.MinWidth(0),
-		style.Background(deskColor(ctx, func(p palette) style.Color { return p.Sheet })),
+		style.Background(kit.DeskColor(ctx, func(p palette) style.Color { return p.Sheet })),
 		style.Padding(28, padding),
 	)
 	card.Children(func() {

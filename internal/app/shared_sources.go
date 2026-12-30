@@ -360,17 +360,17 @@ func (c *sharedSourcesController) dialogBody() {
 	totalRunes := utf8.RuneCountInString(draft.Content)
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("共享资料").Style(style.FontSize(TypeHeadingSize), style.FontWeight(600), style.Grow(1))
-		textAction("关闭").OnClick(func() {
+		kit.TextAction("关闭").OnClick(func() {
 			c.closeModal()
 		})
 	})
 	ui.Text("导入一次，多个书项目按需引用；正文只保存一份。").Style(
 		style.FontSize(TypeCaptionSize),
-		style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+		style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 	)
 	kit.TextInput(&draft.Name).Label("名称").Placeholder("参考资料名称")
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(func() {
-		checkBox(&draft.SendWholeSource, "整篇注入").OnChange(func() {
+		kit.Checkbox(&draft.SendWholeSource, "整篇注入").OnChange(func() {
 			if !draft.SendWholeSource {
 				start := max(0, draft.PromptStartCodePoint)
 				if start == 0 && draft.PromptEndCodePoint == 0 {
@@ -385,7 +385,7 @@ func (c *sharedSourcesController) dialogBody() {
 		ui.Spacer().Style(style.Grow(1))
 		ui.Text(textutil.FormatCount(totalRunes)+" 字").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
 			style.FontFeatures("tnum"),
 		)
 	})
@@ -393,11 +393,11 @@ func (c *sharedSourcesController) dialogBody() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 			ui.Text("截取字符").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 			kit.CompactTextInput(&c.start).Style(style.Width(84))
 			ui.Text("—").Style(
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkTertiary })),
 			)
 			kit.CompactTextInput(&c.end).Style(style.Width(84))
 		})
@@ -405,7 +405,7 @@ func (c *sharedSourcesController) dialogBody() {
 	ui.Column().Style(style.Gap(Space1)).Children(func() {
 		ui.Text("内容").Style(
 			style.FontSize(TypeSmallSize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		)
 		kit.TextArea(&draft.Content).Label("内容").Placeholder("粘贴或编辑参考资料原文。").Style(
 			style.Height(260),
@@ -413,7 +413,7 @@ func (c *sharedSourcesController) dialogBody() {
 	})
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		if !c.isNew {
-			dangerAction("删除").OnClick(func() {
+			kit.DangerAction("删除").OnClick(func() {
 				id := draft.ID
 				c.app.confirm.confirmDelete("删除此共享资料？引用它的书项目将不再注入。", func() {
 					c.delete(id)
@@ -425,7 +425,7 @@ func (c *sharedSourcesController) dialogBody() {
 		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
 			c.closeModal()
 		})
-		primaryButton("保存").OnClick(func() {
+		kit.PrimaryButton("保存").OnClick(func() {
 			c.saveDraft()
 		})
 	})

@@ -25,7 +25,7 @@ func TestStoragePageVisualizesTokenUse(t *testing.T) {
 		PromptTokens: 12400, CompletionTokens: 820,
 		ContextTokens: 12400, ContextBudget: 64000, Reported: true,
 	}
-	a.router.Replace("/storage")
+	a.router.Replace(settingsRoute(settingsTabStorage))
 	settlePage(tt)
 	for _, want := range []string{"124.9 万", "用量概览", "上一次请求", "输入", "输出", "上下文"} {
 		if !tt.HasText(want) {
@@ -48,7 +48,7 @@ func TestStoragePageVisualizesTokenUseCacheBreakdown(t *testing.T) {
 	a.settings.GlobalPromptCacheHitTokens = 800000
 	a.settings.GlobalPromptCacheMissTokens = 200000
 	a.settings.GlobalCacheMetricsRequests = 3
-	a.router.Replace("/storage")
+	a.router.Replace(settingsRoute(settingsTabStorage))
 	settlePage(tt)
 
 	for _, want := range []string{
@@ -102,7 +102,7 @@ func TestStoragePageVisualizesTokenUseEmptyState(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	newBook(t, tt)
 	tt.Frame()
-	a.router.Replace("/storage")
+	a.router.Replace(settingsRoute(settingsTabStorage))
 	settlePage(tt)
 
 	if !tt.HasText("在码字机里完成一次回复后，这里会显示本次会话的用量。") {
@@ -126,7 +126,7 @@ func TestSessionTurnUsageChartHoverReadout(t *testing.T) {
 	second.SetReasoning(strings.Repeat("思考", 16), 0)
 	a.session.Payload.Messages = append(a.session.Payload.Messages, first, second)
 	a.settings.TokenUsageTotal = 5000
-	a.router.Replace("/storage")
+	a.router.Replace(settingsRoute(settingsTabStorage))
 	settlePage(tt)
 
 	const title = "本对话各轮输出（估算）"

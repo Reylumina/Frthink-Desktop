@@ -11,6 +11,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
+	"frthink/internal/kit"
 )
 
 // stopCharacterIngest cancels the in-flight extraction and invalidates its
@@ -32,14 +33,14 @@ func (c *worldController) characterIngestRow() {
 			ui.Icon(iconSpark).Style(
 				style.Width(12),
 				style.Height(12),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Accent })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.Accent })),
 			)
 			ui.Text("人物卡入库中…").Style(
 				style.FontSize(TypeCaptionSize),
 				style.Grow(1),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
-			textAction("停止").OnClick(func() {
+			kit.TextAction("停止").OnClick(func() {
 				c.stopCharacterIngest()
 			})
 		})

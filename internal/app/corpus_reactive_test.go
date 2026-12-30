@@ -170,7 +170,7 @@ func TestCorpusMutationsUpdateWithoutPageRebuild(t *testing.T) {
 	}
 	assertLocal("stopping corpus extraction")
 
-	a.router.Push("/materials")
+	a.router.Push(settingsRoute(settingsTabWriting))
 	settlePage(tt)
 	if !tt.HasText("聊天快捷指令") {
 		t.Fatalf("chat shortcuts card is missing: %q", tt.Texts())

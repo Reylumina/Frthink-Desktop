@@ -42,7 +42,7 @@ func (b *stubUpdateBackend) Relaunch() error {
 func newAboutUpdateTester(t *testing.T, a *App, backend *stubUpdateBackend) *ui.Tester {
 	t.Helper()
 	a.updater.backend = backend
-	a.router.Replace("/about")
+	a.router.Replace(settingsRoute(settingsTabAbout))
 	tt := newAppTester(t, a, 1280, 820)
 	settlePage(tt)
 	return tt
@@ -138,7 +138,7 @@ func TestAutoUpdateCheckShowsSidebarNoticeAndDeferHidesIt(t *testing.T) {
 		t.Fatalf("sidebar has no update notice: %q", tt.Texts())
 	}
 
-	a.router.Replace("/about")
+	a.router.Replace(settingsRoute(settingsTabAbout))
 	settlePage(tt)
 	if err := tt.Click("稍后"); err != nil {
 		t.Fatalf("click 稍后: %v", err)
@@ -171,7 +171,7 @@ func TestAutoUpdateCheckStaysSilentOnErrorAndHonorsSwitch(t *testing.T) {
 	}
 	time.Sleep(20 * time.Millisecond)
 	tt := newAppTester(t, a, 1280, 820)
-	a.router.Replace("/about")
+	a.router.Replace(settingsRoute(settingsTabAbout))
 	settlePage(tt)
 	if a.updater.stage != updateStageIdle {
 		t.Fatalf("silent failure stage = %v, want idle", a.updater.stage)

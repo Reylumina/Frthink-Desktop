@@ -20,7 +20,7 @@ func (c *settingsController) settingsWritingBody() {
 	a := c.app
 	path := ui.Untrack(a.router.Path)
 	switch {
-	case strings.HasPrefix(path, "/materials/skills"), strings.HasPrefix(path, "/skills"):
+	case strings.HasPrefix(path, "/materials/skills"):
 		c.settingsSkillsPage()
 	case strings.HasPrefix(path, "/materials/corpus"):
 		c.settingsCorpusPage()
@@ -124,7 +124,7 @@ func (c *settingsController) settingsWorldBuildPage() {
 	a := c.app
 	settingsview.WorldBuildSection(settingsview.WorldBuildProps{
 		Instruction: &a.settings.WorldBuildInstruction,
-		OnBack:      func() { a.goBack("/materials") },
+		OnBack:      func() { a.goBack(settingsRoute(settingsTabWriting)) },
 		OnReset: func() {
 			a.settings.WorldBuildInstruction = prompts.WorldBuildInstructionDefault
 			a.scheduleSettingsSave()
@@ -190,5 +190,5 @@ func (c *settingsController) chatShortcutsCard() {
 }
 
 func (c *settingsController) settingsSubHeader(action string, run func()) {
-	settingsview.SubHeader(action, func() { c.app.goBack("/materials") }, run)
+	settingsview.SubHeader(action, func() { c.app.goBack(settingsRoute(settingsTabWriting)) }, run)
 }

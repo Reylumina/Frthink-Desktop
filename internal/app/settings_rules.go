@@ -98,7 +98,7 @@ func (c *rulesController) settingsPage() {
 	settingsview.RulesPage(settingsview.RulesPageProps{
 		Projects:      projects,
 		Rev:           c.revSignal(),
-		OnBack:        func() { c.app.goBack("/materials") },
+		OnBack:        func() { c.app.goBack(settingsRoute(settingsTabWriting)) },
 		SyncSelection: func() string { return c.syncSelection(projects) },
 		SelectedID:    func() string { return c.projectID },
 		OnSelect: func(id string) {

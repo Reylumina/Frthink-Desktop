@@ -68,7 +68,7 @@ func (a *App) appearanceCycleButton() {
 			return "外观：跟随系统（点击切换浅色）"
 		}
 	}
-	btn := clickableBase().Label("切换外观").Style(
+	btn := kit.Clickable().Label("切换外观").Style(
 		style.Width(34),
 		style.Height(34),
 		style.Align(style.Center),
@@ -77,7 +77,7 @@ func (a *App) appearanceCycleButton() {
 		style.Background(style.Transparent),
 		style.Pressed(style.Scale(0.95)),
 		motionPress,
-		deskStyle(c, func(p palette) style.Attr {
+		kit.DeskStyle(c, func(p palette) style.Attr {
 			return style.Hover(style.Background(p.Hover))
 		}),
 	).Tooltip(tip)
@@ -85,7 +85,7 @@ func (a *App) appearanceCycleButton() {
 		ui.Icon(glyph).Style(
 			style.Width(16),
 			style.Height(16),
-			style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 		)
 	})
 	btn.OnClick(func() {

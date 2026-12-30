@@ -19,11 +19,11 @@ func (c *settingsController) agentModeSettings() {
 	settingsview.Switch(&c.agentMode, "启用写作 Agent 模式", func() {
 		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[c.agentMode])
 	})
-	divider()
+	kit.HairlineRule()
 	settingsview.Switch(&a.settings.RequireAgentApproval, "正文修改需人工确认", func() {
 		a.scheduleSettingsSave()
 	})
-	divider()
+	kit.HairlineRule()
 	settingsview.Switch(&a.settings.RequireWorldApproval, "世界观/人物变更需人工确认", func() {
 		a.scheduleSettingsSave()
 	})
@@ -51,13 +51,13 @@ func (c *settingsController) agentProfileSelector(agentSig *ui.Signal[string]) {
 			})
 		})
 		ui.Spacer().Style(style.Grow(1))
-		textAction("新增 Agent").OnClick(func() {
+		kit.TextAction("新增 Agent").OnClick(func() {
 			c.addAgentProfile()
 		})
 		ui.Show(func() bool {
 			return a.agents.Select(func(list *[]models.AgentProfile) int { return len(*list) }).Get() > 1
 		}, func() {
-			textAction("删除").OnClick(func() {
+			kit.TextAction("删除").OnClick(func() {
 				c.deleteAgentProfile(c.activeAgent())
 			})
 		})
@@ -149,9 +149,9 @@ func (c *settingsController) skillProfilesEditor(activeAgentID string) {
 				style.FontSize(TypeSmallSize),
 				style.FontWeight(600),
 				style.Grow(1),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			)
-			textAction("新增 Skill").OnClick(func() {
+			kit.TextAction("新增 Skill").OnClick(func() {
 				c.addSkill(activeAgentID)
 			})
 		})
@@ -176,18 +176,18 @@ func (c *settingsController) skillProfileRow(sk *ui.Store[models.SkillProfile], 
 				a.scheduleSettingsSave()
 			})
 			ui.Show(bound, func() {
-				textAction("已绑定当前").OnClick(func() {
+				kit.TextAction("已绑定当前").OnClick(func() {
 					c.toggleBinding(sk, activeAgentID)
 				})
 			}, func() {
-				textAction("绑定当前").OnClick(func() {
+				kit.TextAction("绑定当前").OnClick(func() {
 					c.toggleBinding(sk, activeAgentID)
 				})
 			})
 			kit.Switch(enabled, "启用技能").OnChange(func() {
 				a.scheduleSettingsSave()
 			})
-			textAction("删除").OnClick(func() {
+			kit.TextAction("删除").OnClick(func() {
 				c.removeSkill(id.Peek())
 			})
 		})

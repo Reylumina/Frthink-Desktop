@@ -133,10 +133,10 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 				kit.TextTertiary(),
 			)
 		}
-		if s.isInterrupted(message.ID) {
+		if runtime.IsMessageInterrupted(&s.Payload, message.ID) {
 			ui.Text("已中断").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Warning })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.Warning })),
 			)
 		}
 		streamSensitive(func() { c.messageTokenLine(s, message) })

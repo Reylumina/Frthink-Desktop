@@ -15,17 +15,7 @@ import (
 // hundred models.
 const popupListMaxHeight float32 = 300
 
-// selectField is the app's dropdown. MyGo's Select paints the row under the
-// pointer with the theme accent, and this product's accent is near black, so a
-// menu opened from a form showed a black band that no other surface shows. The
-// trigger keeps the field look; the popup uses the same quiet rows as the rest
-// of the app, with the hover fill and a bolder current choice. A width of zero
-// fills the column. onChange runs after the chosen value is written back.
-func selectField[T comparable](selected *T, options []T, label func(T) string, width, height float32, onChange ...func()) ui.Element {
-	return kit.SelectField(selected, options, label, width, height, onChange...)
-}
-
-// comboField is the editable sibling of selectField: a text field that keeps
+// comboField is the editable sibling of kit.SelectField: a text field that keeps
 // free text and lists the known values below it. Typing filters the list, and
 // an arrow key or a click takes one. The settings page uses it for a model
 // name, where the text must stay writable (a provider may serve a model the
@@ -43,8 +33,8 @@ func comboField(text *string, placeholder string, options []string, height float
 	input := cb.Input.Placeholder(placeholder).Style(
 		style.Height(height),
 		style.Padding(0, Space3),
-		style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
-		style.PlaceholderColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+		style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.Ink })),
+		style.PlaceholderColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 		style.FontSize(TypeSmallSize),
 		style.Width(style.Fill),
 	)
@@ -88,7 +78,7 @@ func comboField(text *string, placeholder string, options []string, height float
 				style.Padding(0, Space2),
 				style.Radius(RadiusTight),
 				style.Align(style.Center),
-				deskStyle(c, func(p palette) style.Attr {
+				kit.DeskStyle(c, func(p palette) style.Attr {
 					return style.Of(
 						style.Hover(style.Background(p.Hover)),
 						style.Checked(style.Background(p.Selected)),
@@ -104,7 +94,7 @@ func comboField(text *string, placeholder string, options []string, height float
 				ui.Text(option).Style(
 					style.FontSize(TypeUISize),
 					style.FontWeight(style.Weight(weight)),
-					style.TextColor(deskColor(c, func(p palette) style.Color { return p.Ink })),
+					style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.Ink })),
 					style.MaxLines(1),
 				)
 			})
@@ -117,7 +107,7 @@ func comboField(text *string, placeholder string, options []string, height float
 		cb.Empty(func() {
 			ui.Text("没有匹配的模型").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 				style.Padding(Space1, Space2),
 			)
 		})

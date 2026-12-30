@@ -93,7 +93,7 @@ func (a *App) sidebar(narrow bool) {
 		},
 		OnNewProject:  func() { a.shelf.NewProject("") },
 		OnOpenProject: a.shelf.OpenProject,
-		OnOpenUpdates: func() { a.switchPage("/about") },
+		OnOpenUpdates: func() { a.switchPage(settingsRoute(settingsTabAbout)) },
 	}
 	if s := a.session; s != nil {
 		props.HasSession = true

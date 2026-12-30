@@ -247,7 +247,7 @@ func (c *worldController) charLibraryDialog(s *Session) {
 		world := &s.Payload.World
 		ui.Column().Style(style.Width(460), style.Gap(Space3)).Children(func() {
 			c.charLibraryHeader()
-			divider()
+			kit.HairlineRule()
 			if len(c.app.settings.CharacterLibrary) == 0 {
 				c.charLibraryEmptyState()
 				return
@@ -264,7 +264,7 @@ func (c *worldController) charLibraryHeader() {
 			style.FontWeight(600),
 			style.Grow(1),
 		)
-		textAction("关闭").OnClick(func() {
+		kit.TextAction("关闭").OnClick(func() {
 			writeWorldSignal(c, c.charLibraryOpen, false)
 		})
 	})
@@ -276,11 +276,11 @@ func (c *worldController) charLibraryEmptyState() {
 		ui.Text("人物卡库为空").Style(
 			style.FontSize(TypeSmallSize),
 			style.FontWeight(600),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.Ink })),
 		)
 		ui.Text("在人物卡详情点击「存入人物卡库」即可复用。").Style(
 			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		)
 	})
 }
@@ -306,7 +306,7 @@ func (c *worldController) charLibraryEntryRow(s *Session, world *models.WorldBoo
 		style.Gap(Space2),
 		style.Radius(RadiusControl),
 		style.Align(style.Center),
-		deskStyle(ctx, func(p palette) style.Attr {
+		kit.DeskStyle(ctx, func(p palette) style.Attr {
 			return style.Of(
 				style.Background(p.Field),
 				style.BorderWidth(1),
@@ -315,7 +315,7 @@ func (c *worldController) charLibraryEntryRow(s *Session, world *models.WorldBoo
 		}),
 	).Children(func() {
 		c.charLibraryEntryInfo(entry)
-		textAction("导入本书").OnClick(func() {
+		kit.TextAction("导入本书").OnClick(func() {
 			imported := entry
 			imported.ID = models.NewID()
 			imported.Aliases = slices.Clone(entry.Aliases)
@@ -327,7 +327,7 @@ func (c *worldController) charLibraryEntryRow(s *Session, world *models.WorldBoo
 			c.app.Toast("已导入人物：" + imported.Name)
 			c.invalidateWorld()
 		})
-		dangerAction("移除").OnClick(func() {
+		kit.DangerAction("移除").OnClick(func() {
 			settings := &c.app.settings
 			if index := slices.IndexFunc(settings.CharacterLibrary, func(item models.CharacterCard) bool {
 				return item.ID == entry.ID
@@ -346,7 +346,7 @@ func (c *worldController) charLibraryEntryInfo(entry models.CharacterCard) {
 		ui.Text(entry.Name).Style(
 			style.FontSize(TypeSmallSize),
 			style.FontWeight(600),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.Ink })),
 			style.MaxLines(1),
 		)
 		summary := strings.TrimSpace(entry.Identity)
@@ -356,7 +356,7 @@ func (c *worldController) charLibraryEntryInfo(entry models.CharacterCard) {
 		if summary != "" {
 			ui.Text(summary).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.MaxLines(1),
 			)
 		}
@@ -369,7 +369,7 @@ func (c *worldController) worldGroupDialog(s *Session) {
 		world := &s.Payload.World
 		ui.Column().Style(style.Width(420), style.Gap(Space3)).Children(func() {
 			c.worldGroupDialogHeader(s, world)
-			divider()
+			kit.HairlineRule()
 			if len(world.CharacterGroups) == 0 {
 				c.worldGroupDialogEmptyState()
 			} else {
@@ -383,7 +383,7 @@ func (c *worldController) worldGroupDialog(s *Session) {
 func (c *worldController) worldGroupDialogHeader(s *Session, world *models.WorldBook) {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("人物分组").Style(style.FontSize(TypeBodySize), style.FontWeight(600), style.Grow(1))
-		textAction("新建分组").OnClick(func() {
+		kit.TextAction("新建分组").OnClick(func() {
 			world.CharacterGroups = append(world.CharacterGroups, models.CharacterGroup{
 				ID: models.NewID(), Name: "新分组", Enabled: true,
 			})
@@ -397,7 +397,7 @@ func (c *worldController) worldGroupDialogEmptyState() {
 	ctx := ui.Current()
 	ui.Text("还没有分组。").Style(
 		style.FontSize(TypeSmallSize),
-		style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+		style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		style.Padding(Space2, 0),
 	)
 }
@@ -421,12 +421,12 @@ func (c *worldController) worldGroupRow(s *Session, world *models.WorldBook, gro
 		kit.CompactTextInput(&group.Name).Placeholder("分组名").Style(style.Grow(1)).OnChange(func() {
 			s.scheduleSave(c.app)
 		})
-		checkBox(&group.Enabled, "启用").OnChange(func() {
+		kit.Checkbox(&group.Enabled, "启用").OnChange(func() {
 			s.scheduleSave(c.app)
 			c.invalidateWorld()
 		})
 		groupID := group.ID
-		dangerAction("删除").OnClick(func() {
+		kit.DangerAction("删除").OnClick(func() {
 			c.deleteWorldGroup(s, world, groupID)
 		})
 	})
@@ -449,7 +449,7 @@ func (c *worldController) deleteWorldGroup(s *Session, world *models.WorldBook, 
 
 func (c *worldController) worldGroupDialogFooter() {
 	ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
-		primaryButton("完成").OnClick(func() {
+		kit.PrimaryButton("完成").OnClick(func() {
 			writeWorldSignal(c, c.worldGroupOpen, false)
 			c.invalidateWorld()
 		})

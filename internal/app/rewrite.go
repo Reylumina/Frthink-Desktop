@@ -296,24 +296,24 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 				ui.Text("改写选中正文").Style(style.FontSize(TypeUISize), style.FontWeight(600), style.Grow(1))
-				textAction("收起").OnClick(func() {
+				kit.TextAction("收起").OnClick(func() {
 					c.setOpen(false)
 				})
 			})
 			ui.Text(c.selected).Style(
 				style.FontSize(TypeCaptionSize),
 				style.LineHeight(TypeBodyLine),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				style.MaxLines(4),
 			)
 			ui.Textf("%d 字", utf8.RuneCountInString(c.selected)).Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 
 			ui.Text("改写要求").Style(
 				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 			ui.DynamicOn(func() uint64 {
 				rev.Get()
@@ -322,13 +322,13 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 				kit.TextArea(&c.instruction).Style(style.Height(70)).Placeholder("例如：更克制、更具体")
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				textAction("更简洁").OnClick(func() {
+				kit.TextAction("更简洁").OnClick(func() {
 					c.appendPrompt("在不删信息的前提下压缩句子，去掉空泛修饰。")
 				})
-				textAction("更有画面感").OnClick(func() {
+				kit.TextAction("更有画面感").OnClick(func() {
 					c.appendPrompt("把抽象概括改成可感知的动作、声音和细节，不要堆形容词。")
 				})
-				textAction("只修病句").OnClick(func() {
+				kit.TextAction("只修病句").OnClick(func() {
 					c.appendPrompt("只修语病、错别字和指代不清，尽量保留原句。")
 				})
 			})
@@ -341,7 +341,7 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 					rev.Get()
 					return c.errText
 				}).Style(
-					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Danger })),
+					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.Danger })),
 					style.FontSize(TypeCaptionSize),
 				)
 			})
@@ -350,7 +350,7 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 				return c.task.Active()
 			}, func() {
 				ui.Text("正在改写…").Style(
-					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 					style.FontSize(TypeCaptionSize),
 				)
 			})
@@ -360,7 +360,7 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 			}, func() {
 				ui.Text("改写结果").Style(
 					style.FontSize(TypeCaptionSize),
-					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				)
 				ui.DynamicOn(func() string {
 					rev.Get()
@@ -375,7 +375,7 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 					rev.Get()
 					return c.task.Active()
 				}, func() {
-					textAction("停止").OnClick(func() {
+					kit.TextAction("停止").OnClick(func() {
 						c.stop()
 						c.invalidate()
 					})
@@ -384,7 +384,7 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 					rev.Get()
 					return !c.task.Active() && c.result == ""
 				}, func() {
-					primaryButton("开始改写").OnClick(func() {
+					kit.PrimaryButton("开始改写").OnClick(func() {
 						c.start(s)
 					})
 				})
@@ -392,15 +392,15 @@ func (c *rewriteController) panel(s *Session, panel ui.Element) {
 					rev.Get()
 					return !c.task.Active() && c.result != ""
 				}, func() {
-					primaryButton("替换选区").OnClick(func() {
+					kit.PrimaryButton("替换选区").OnClick(func() {
 						c.apply(s)
 					})
-					textAction("重新生成").OnClick(func() {
+					kit.TextAction("重新生成").OnClick(func() {
 						c.start(s)
 					})
 				})
 				ui.Spacer().Style(style.Grow(1))
-				textAction("取消").OnClick(func() {
+				kit.TextAction("取消").OnClick(func() {
 					c.stop()
 					c.setOpen(false)
 				})

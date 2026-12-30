@@ -88,7 +88,7 @@ func (a *App) findBar(s *Session, state *findState, narrow bool) {
 	c := ui.Current()
 	ui.Column().Style(
 		style.Width(style.Fill), style.Padding(Space2, Space4), style.Gap(Space2), style.BorderWidth(0, 0, 1, 0),
-		deskStyle(c, func(p palette) style.Attr {
+		kit.DeskStyle(c, func(p palette) style.Attr {
 			return style.Of(style.Background(p.Field.Alpha(0.28)), style.BorderColor(p.RuleSubtle))
 		}),
 	).Children(func() {
@@ -123,7 +123,7 @@ func (a *App) findBar(s *Session, state *findState, narrow bool) {
 			}).Style(
 				style.Width(88), style.Height(28), style.TextAlign(style.End), style.FontSize(TypeCaptionSize),
 				style.FontFeatures("tnum"), style.MaxLines(1), style.NoShrink(true),
-				style.TextColor(deskColor(c, func(p palette) style.Color { return p.InkTertiary })),
+				style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkTertiary })),
 			)
 
 			stepButton := func(label string, delta int) {
@@ -144,7 +144,7 @@ func (a *App) findBar(s *Session, state *findState, narrow bool) {
 			styleFindField(c, replace, replaceWidth, false)
 
 			replaceButton := func(label string, onClick func()) {
-				el := quietButton(label).Style(style.Height(28), style.Padding(0, Space3))
+				el := kit.QuietButton(label).Style(style.Height(28), style.Padding(0, Space3))
 				el.Disabled(state.noMatches)
 				el.OnClick(onClick)
 			}
@@ -169,7 +169,7 @@ func findKey(state *findState, key ui.TextKey, enter func()) bool {
 func styleFindField(c *ui.Context, field *ui.TextInputElement, width float32, autoFocus bool) {
 	el := kit.ApplyFieldSurface(field.Style(
 		style.Width(width), style.Height(ControlHeight), style.Padding(0, Space3), style.FontSize(TypeSmallSize),
-		deskStyle(c, func(p palette) style.Attr {
+		kit.DeskStyle(c, func(p palette) style.Attr {
 			return style.Of(style.TextColor(p.Ink), style.PlaceholderColor(p.InkTertiary))
 		}),
 	), RadiusTight)
@@ -180,10 +180,10 @@ func styleFindField(c *ui.Context, field *ui.TextInputElement, width float32, au
 
 func findCaseToggle(c *ui.Context, s *Session, state *findState) {
 	selected := func() bool { return state.caseSensitive.Get() }
-	button := clickableBase().Label("区分大小写").Tooltip("区分大小写").AccessSelected(selected)
+	button := kit.Clickable().Label("区分大小写").Tooltip("区分大小写").AccessSelected(selected)
 	button.Style(
 		style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center), style.Radius(RadiusTight), motionPress,
-		deskStyle(c, func(p palette) style.Attr {
+		kit.DeskStyle(c, func(p palette) style.Attr {
 			if selected() {
 				return style.Of(style.Background(p.Selected), style.BorderWidth(1), style.BorderColor(p.Accent.Alpha(0.4)))
 			}
@@ -192,7 +192,7 @@ func findCaseToggle(c *ui.Context, s *Session, state *findState) {
 	)
 	button.Children(func() {
 		ui.Text("Aa").Style(style.FontSize(TypeCaptionSize), style.FontWeight(600), style.MaxLines(1),
-			style.TextColor(deskColor(c, func(p palette) style.Color {
+			style.TextColor(kit.DeskColor(c, func(p palette) style.Color {
 				if selected() {
 					return p.Accent
 				}

@@ -5,6 +5,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/kit"
 )
 
 // rollbackTo cuts the conversation back to the instruction that produced a reply: the
@@ -15,7 +17,7 @@ func (c *writerController) rollbackTo(s *Session, messageID string) {
 	if s == nil || s.Streaming {
 		return
 	}
-	index := s.messageIndex(messageID)
+	index := runtime.MessageIndex(&s.Payload, messageID)
 	if index < 0 {
 		return
 	}
@@ -68,15 +70,15 @@ func (c *writerController) withdrawUndoRow(s *Session) {
 		style.Padding(Space2, Space3),
 		style.Gap(Space2),
 		style.Align(style.Center),
-		style.Background(deskColor(ctx, func(p palette) style.Color { return p.Field })),
+		style.Background(kit.DeskColor(ctx, func(p palette) style.Color { return p.Field })),
 	).Children(func() {
 		ui.Text("已撤回一段对话").Style(
 			style.FontSize(TypeCaptionSize),
 			style.LineHeight(TypeCaptionLine),
 			style.Grow(1),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 		)
-		textAction("撤销").OnClick(func() {
+		kit.TextAction("撤销").OnClick(func() {
 			c.undoWithdraw(s)
 		})
 	})
@@ -101,7 +103,7 @@ func (c *writerController) withdrawMessage(s *Session, messageID string) {
 	if s == nil || s.Streaming {
 		return
 	}
-	index := s.messageIndex(messageID)
+	index := runtime.MessageIndex(&s.Payload, messageID)
 	if index < 0 {
 		return
 	}

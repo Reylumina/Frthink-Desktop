@@ -40,7 +40,7 @@ func TestSettingsPanelsRenderHeadless(t *testing.T) {
 	}
 
 	// 2. Writing Agent & SkillProfile card on /materials
-	app.router.Replace("/materials")
+	app.router.Replace(settingsRoute(settingsTabWriting))
 	tester.Frame()
 	if !tester.HasText("写作 Agent 与技能") {
 		t.Fatalf("expected Writing Agent card on /materials")
@@ -65,7 +65,7 @@ func TestSettingsPanelsRenderHeadless(t *testing.T) {
 	// 3. Task Diagnostics & KV Cache usage on /storage
 	app.settings.GlobalPromptCacheHitTokens = 1200
 	app.settings.GlobalPromptCacheMissTokens = 300
-	app.router.Replace("/storage")
+	app.router.Replace(settingsRoute(settingsTabStorage))
 	tester.Frame()
 	if !tester.HasText("任务诊断") || !tester.HasText("1 条") {
 		t.Fatalf("expected 任务诊断 card with 1 条 event on /storage")
@@ -75,7 +75,7 @@ func TestSettingsPanelsRenderHeadless(t *testing.T) {
 	}
 
 	// 4. Reader font on /appearance
-	app.router.Replace("/appearance")
+	app.router.Replace(settingsRoute(settingsTabAppearance))
 	tester.Frame()
 	if !tester.HasText("阅读字体") {
 		t.Fatalf("expected 阅读字体 row on /appearance")
@@ -172,7 +172,7 @@ func TestNarrowSkillsAndRules(t *testing.T) {
 	newBook(t, tt)
 	tt.Frame()
 
-	a.router.Push("/skills")
+	a.router.Push("/materials/skills")
 	settlePage(tt)
 	for _, want := range []string{"全局预设与技能", "全局预设", "去 AI 味规则"} {
 		if !tt.HasText(want) {

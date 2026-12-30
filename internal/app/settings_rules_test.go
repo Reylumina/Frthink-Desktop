@@ -11,7 +11,7 @@ func TestWritingSettingsShowsSummaryAndRules(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 820)
 	newBook(t, tt)
 	tt.Frame()
-	a.router.Replace("/materials")
+	a.router.Replace(settingsRoute(settingsTabWriting))
 	settlePage(tt)
 	for _, label := range []string{
 		"启用语料收集库",
@@ -28,7 +28,7 @@ func TestWritingSettingsShowsSummaryAndRules(t *testing.T) {
 	if !tt.HasText("长期规则摘要") {
 		t.Fatalf("prompt integration is missing the rules row: %q", tt.Texts())
 	}
-	a.router.Replace("/materials")
+	a.router.Replace(settingsRoute(settingsTabWriting))
 	settlePage(tt)
 	if tt.HasText("触发阈值") {
 		t.Fatalf("the threshold showed while the summary is off: %q", tt.Texts())

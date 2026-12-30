@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 )
 
 // Stopping a reply must leave the partial text in place and mark the message
@@ -31,7 +32,7 @@ func TestStopMarksThePartialReplyInterrupted(t *testing.T) {
 	// interrupted marker is written.
 	s.finishStream(a, reply.ID, "test-model")
 
-	if !s.isInterrupted(reply.ID) {
+	if !runtime.IsMessageInterrupted(&s.Payload, reply.ID) {
 		t.Fatalf("the stopped reply carries no interrupted marker")
 	}
 	if got := s.Payload.Messages[1].Content(); got != "雨声停在窗" {
@@ -81,7 +82,7 @@ func TestDropEmptyAssistantVariantClampsSelection(t *testing.T) {
 		SelectedVariant:   9,
 	}}}}
 
-	s.dropEmptyAssistantVariant("assistant-1")
+	runtime.DropEmptyAssistantVariant(&s.Payload, "assistant-1")
 
 	if len(s.Payload.Messages) != 1 {
 		t.Fatalf("message count = %d, want 1", len(s.Payload.Messages))
@@ -100,7 +101,7 @@ func TestDropEmptyAssistantVariantRemovesMessageWithoutVariants(t *testing.T) {
 		ID:   "assistant-1",
 		Role: models.RoleAssistant,
 	}}}}
-	s.dropEmptyAssistantVariant("assistant-1")
+	runtime.DropEmptyAssistantVariant(&s.Payload, "assistant-1")
 	if len(s.Payload.Messages) != 0 {
 		t.Fatalf("an empty message without variants survived: %#v", s.Payload.Messages)
 	}
@@ -145,8 +146,8 @@ func TestRegeneratingClearsTheInterruptedMarker(t *testing.T) {
 	}
 	s.Payload.InterruptedMessageIDs = []string{reply.ID}
 
-	s.clearInterrupted(reply.ID)
-	if s.isInterrupted(reply.ID) {
+	runtime.ClearMessageInterrupted(&s.Payload, reply.ID)
+	if runtime.IsMessageInterrupted(&s.Payload, reply.ID) {
 		t.Fatalf("clearing the marker left it in place")
 	}
 	if len(s.Payload.InterruptedMessageIDs) != 0 {

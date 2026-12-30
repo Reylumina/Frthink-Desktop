@@ -315,7 +315,7 @@ func (s *Session) checkpointDuringGeneration(a *App) {
 
 func (s *Session) finishStream(a *App, messageID, model string) {
 	s.flushStreamBuffers()
-	if !s.Streaming && s.isInterrupted(messageID) {
+	if !s.Streaming && runtime.IsMessageInterrupted(&s.Payload, messageID) {
 		s.dropStreamBuffers()
 		return
 	}
@@ -342,7 +342,7 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	s.Payload.GeneratingMessageID = nil
 	s.dropStreamBuffers()
 	s.markAgentTask("completed", "已完成")
-	s.clearInterrupted(messageID)
+	runtime.ClearMessageInterrupted(&s.Payload, messageID)
 	stats := s.lastGeneration
 	if stats.Reported && (stats.PromptTokens > 0 || stats.CacheReadTokens > 0) {
 		hit := stats.CacheReadTokens
@@ -396,7 +396,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 		} else {
 			s.StreamError = msg
 		}
-		s.dropEmptyAssistantVariant(messageID)
+		runtime.DropEmptyAssistantVariant(&s.Payload, messageID)
 	}
 	s.scheduleSave(a)
 	if err != nil && !runtime.IsCancelled(err) {
@@ -432,15 +432,6 @@ func (s *Session) markAgentTask(status, phase string) {
 	s.AgentTask.Phase = phase
 	s.AgentTask.CanPause = false
 	s.recordAgentTaskEvent(status, phase)
-}
-
-func (s *Session) messageIndex(id string) int   { return runtime.MessageIndex(&s.Payload, id) }
-func (s *Session) isInterrupted(id string) bool { return runtime.IsMessageInterrupted(&s.Payload, id) }
-
-func (s *Session) clearInterrupted(id string) { runtime.ClearMessageInterrupted(&s.Payload, id) }
-
-func (s *Session) dropEmptyAssistantVariant(id string) {
-	runtime.DropEmptyAssistantVariant(&s.Payload, id)
 }
 
 // Stop cancels an in-flight generation, keeps the partial text and saves

@@ -5,6 +5,9 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/engine/runtime"
+	"frthink/internal/kit"
 )
 
 // Multi-select on the transcript: the author marks several turns and deletes
@@ -20,7 +23,7 @@ func (c *writerController) beginChatSelection(s *Session, messageID string) {
 	a := c.app
 	set := c.chatSelectionSet()
 	c.chatSelection = true
-	if s.messageIndex(messageID) >= 0 {
+	if runtime.MessageIndex(&s.Payload, messageID) >= 0 {
 		set.Add(messageID)
 	}
 	bumpRevSignal(a, &c.writerChatRev)
@@ -126,7 +129,7 @@ func (c *writerController) confirmDeleteSelected(s *Session) {
 // chatSelectionBox is one turn's check box, drawn at the row's leading edge.
 func (c *writerController) chatSelectionBox(id string) {
 	ctx := ui.Current()
-	box := clickableBase().Label("选择这条消息").Style(
+	box := kit.Clickable().Label("选择这条消息").Style(
 		style.Width(24),
 		style.Height(24),
 		style.Align(style.Center),
@@ -146,7 +149,7 @@ func (c *writerController) chatSelectionBox(id string) {
 		}).Style(
 			style.Width(17),
 			style.Height(17),
-			deskStyle(ctx, func(p palette) style.Attr {
+			kit.DeskStyle(ctx, func(p palette) style.Attr {
 				color := p.InkTertiary
 				if c.chatSelectionSet().Has(id) {
 					color = p.Accent
@@ -179,7 +182,7 @@ func chatSelectionTextAction[V ui.StringValue](label V) ui.Element {
 		style.FontWeight(500),
 		style.Justify(style.Start),
 		motionPress,
-		deskStyle(c, func(p palette) style.Attr {
+		kit.DeskStyle(c, func(p palette) style.Attr {
 			return style.Of(
 				style.TextColor(p.InkMuted),
 				style.Hover(
@@ -215,7 +218,7 @@ func (c *writerController) chatSelectionBar(s *Session) {
 				style.Gap(Space2),
 				style.Radius(RadiusSheet),
 				style.Padding(Space1, Space3),
-				deskCardStyle(ctx),
+				kit.DeskCardStyle(ctx),
 			)
 			bar.Children(func() {
 				selectAll := chatSelectionTextAction(func() string {
@@ -232,11 +235,11 @@ func (c *writerController) chatSelectionBar(s *Session) {
 				}).Style(
 					style.FontSize(TypeSmallSize),
 					style.FontFeatures("tnum"),
-					style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 				)
 				ui.Spacer().Style(style.Grow(1))
 				c.chatSelectionDeleteButton(s)
-				textAction("完成").OnClick(func() {
+				kit.TextAction("完成").OnClick(func() {
 					c.exitChatSelection()
 				})
 			})
@@ -261,7 +264,7 @@ func (c *writerController) chatSelectionDeleteButton(s *Session) {
 		style.FontWeight(600),
 		motionPress,
 	}
-	buttonStyle = append(buttonStyle, deskStyle(ctx, func(p palette) style.Attr {
+	buttonStyle = append(buttonStyle, kit.DeskStyle(ctx, func(p palette) style.Attr {
 		if disabled() {
 			return style.Of(
 				style.Background(p.Hover),

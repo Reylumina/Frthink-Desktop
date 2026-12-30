@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/design"
+	"frthink/internal/kit"
 )
 
 // The rail's destinations live here: the glyph each label takes, which route counts as
@@ -54,9 +55,7 @@ func (a *App) navActive(path string) bool {
 		return isWorldRoute(current)
 	}
 	if path == "/settings" {
-		return current == "/settings" || current == "/materials" || current == "/appearance" ||
-			current == "/archive" || current == "/storage" || current == "/about" ||
-			strings.HasPrefix(current, "/materials/") || strings.HasPrefix(current, "/skills")
+		return current == "/settings" || strings.HasPrefix(current, "/materials/")
 	}
 	return strings.HasPrefix(current, path)
 }
@@ -77,19 +76,19 @@ func (a *App) navIcon(glyph *ui.SVG, label, path string) {
 		style.Pressed(style.Scale(0.96)),
 		motionPress,
 	}
-	itemStyle = append(itemStyle, deskStyle(c, func(p design.Palette) style.Attr {
+	itemStyle = append(itemStyle, kit.DeskStyle(c, func(p design.Palette) style.Attr {
 		attrs := style.Of(style.Hover(style.Background(p.Hover)))
 		if active {
 			attrs = style.Of(attrs, style.Background(p.Sheet))
 		}
 		return attrs
 	}))
-	item := clickableBase().Label(label).Style(itemStyle...).Tooltip(label)
+	item := kit.Clickable().Label(label).Style(itemStyle...).Tooltip(label)
 	item.Children(func() {
 		ui.Icon(glyph).Style(
 			style.Width(18),
 			style.Height(18),
-			deskStyle(c, func(p design.Palette) style.Attr {
+			kit.DeskStyle(c, func(p design.Palette) style.Attr {
 				color := p.InkMuted
 				if active {
 					color = p.Accent
@@ -147,11 +146,11 @@ func (a *App) navRow(glyph *ui.SVG, label, path string) {
 		motionPress,
 	}
 	if !active {
-		itemStyle = append(itemStyle, deskStyle(c, func(p design.Palette) style.Attr {
+		itemStyle = append(itemStyle, kit.DeskStyle(c, func(p design.Palette) style.Attr {
 			return style.Hover(style.Background(p.Hover))
 		}))
 	}
-	item := clickableBase().Label(label).Style(itemStyle...)
+	item := kit.Clickable().Label(label).Style(itemStyle...)
 	item.Children(func() {
 		if active {
 			railSelectionPill("sidebar-nav-pill")
@@ -166,7 +165,7 @@ func (a *App) navRow(glyph *ui.SVG, label, path string) {
 					style.Width(17),
 					style.Height(17),
 					motionHover,
-					deskStyle(c, func(p design.Palette) style.Attr {
+					kit.DeskStyle(c, func(p design.Palette) style.Attr {
 						iconColor := p.InkMuted
 						if active {
 							iconColor = p.Accent
@@ -184,7 +183,7 @@ func (a *App) navRow(glyph *ui.SVG, label, path string) {
 				style.MaxLines(1),
 				style.Grow(1),
 				motionHover,
-				deskStyle(c, func(p design.Palette) style.Attr {
+				kit.DeskStyle(c, func(p design.Palette) style.Attr {
 					labelColor := p.InkMuted
 					if active {
 						labelColor = p.Ink

@@ -22,7 +22,7 @@ func (a *App) moreMenuButton(key, label string, build func(*popMenu)) ui.Element
 // overlay elevation step and overlay motion.
 func overlaySurface(panel ui.Element) ui.Element {
 	c := ui.Current()
-	return kit.OverlaySurfaceWith(panel, deskFloatingStyle(c, 2))
+	return kit.OverlaySurfaceWith(panel, kit.DeskFloatingStyle(c, 2))
 }
 
 // stylePopover gives a popover panel the floating surface: the sheet face, a

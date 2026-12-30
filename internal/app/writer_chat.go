@@ -77,7 +77,7 @@ func (c *writerController) chatEmptyState(s *Session) {
 		style.Align(style.Center),
 		style.Justify(style.Center),
 	).Children(func() {
-		cardMaterial().Style(
+		kit.CardMaterial().Style(
 			style.MaxWidth(460),
 			style.Padding(Space6),
 			style.Gap(Space3),
@@ -222,8 +222,8 @@ func (c *writerController) composerWell(s *Session, narrow bool) {
 		}),
 		style.Radius(RadiusWindow),
 		motionSurface,
-		deskCardStyle(ctx),
-		deskStyle(ctx, func(p palette) style.Attr {
+		kit.DeskCardStyle(ctx),
+		kit.DeskStyle(ctx, func(p palette) style.Attr {
 			c.writerChatRev.Get()
 			return style.When(s.Streaming, style.BorderColor(p.Focus))
 		}),
@@ -244,7 +244,7 @@ func (c *writerController) composerWell(s *Session, narrow bool) {
 			c.composerShortcutStrip(s)
 			a.world.characterIngestRow()
 			c.composerInput(s, narrow)
-			divider()
+			kit.HairlineRule()
 			c.composerActions(s, narrow)
 		})
 	})
@@ -300,7 +300,7 @@ func (c *writerController) composerActions(s *Session, narrow bool) {
 			c.writerChatRev.Get()
 			c.composerStatus(s, narrow)
 			if s.Streaming || c.enhancedRunning {
-				quietButton("停止").Tooltip("停止当前生成").OnClick(func() {
+				kit.QuietButton("停止").Tooltip("停止当前生成").OnClick(func() {
 					if c.enhancedRunning && c.enhancedCancel != nil {
 						c.enhancedCancel()
 						c.enhancedCancel = nil
@@ -466,11 +466,11 @@ func (c *writerController) composerShortcutStrip(s *Session) {
 				if !current.Enabled || strings.TrimSpace(current.Text) == "" {
 					return
 				}
-				chip := clickableBase().Label(current.Name).Style(
+				chip := kit.Clickable().Label(current.Name).Style(
 					style.Padding(2, Space2),
 					style.Radius(RadiusPill),
 					motionPress,
-					deskStyle(ctx, func(p palette) style.Attr {
+					kit.DeskStyle(ctx, func(p palette) style.Attr {
 						return style.Of(
 							style.Background(p.Sheet),
 							style.BorderWidth(1),
@@ -559,7 +559,7 @@ func (c *writerController) userMessageBubble(message *models.ChatMessage) {
 	ui.Column().Style(
 		style.MaxWidth(func() float32 { return c.chatBubbleWidth() }),
 		style.AlignSelf(style.End),
-		style.Background(deskColor(ctx, func(p palette) style.Color {
+		style.Background(kit.DeskColor(ctx, func(p palette) style.Color {
 			return p.Paper.Mix(p.Ink, 0.065)
 		})),
 		style.Radius(RadiusSheet),
