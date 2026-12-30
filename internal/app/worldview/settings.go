@@ -57,6 +57,8 @@ type SettingProps struct {
 	OnManageShared     func()
 	OnToggleSharedLink func(id string, linked bool)
 	OnEditShared       func(id string)
+
+	DistillV2 *DistillV2Props
 }
 
 // SettingSection renders the world overview tab: sync summary, local/shared
@@ -70,6 +72,9 @@ func SettingSection(p SettingProps) {
 			style.AlignSelf(style.Center),
 		).Children(func() {
 			settingSyncCard(p)
+			if p.DistillV2 != nil {
+				RenderDistillV2Panel(*p.DistillV2)
+			}
 			settingSourcesCard(p)
 			if !p.OverviewExpanded {
 				return

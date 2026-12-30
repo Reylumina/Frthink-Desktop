@@ -183,6 +183,7 @@ func CloneWorldBook(src WorldBook) WorldBook {
 	out.AnalysisMergedCards = CloneCharacterCards(src.AnalysisMergedCards)
 	out.SummarySourceMessageKeys = slices.Clone(src.SummarySourceMessageKeys)
 	out.SummaryPreviousRevisions = CloneSummaryRevisions(src.SummaryPreviousRevisions)
+	out.EvidenceFacts = CloneWorldEvidenceFacts(src.EvidenceFacts)
 	if src.LastStateSyncOffset != nil {
 		value := *src.LastStateSyncOffset
 		out.LastStateSyncOffset = &value
@@ -282,6 +283,20 @@ func CloneSummaryRevisions(src []SummaryRevision) []SummaryRevision {
 	out := slices.Clone(src)
 	for i := range out {
 		out[i].SourceMessageKeys = slices.Clone(out[i].SourceMessageKeys)
+	}
+	return out
+}
+
+// CloneWorldEvidenceFacts deep-copies each evidence fact's nested slices.
+func CloneWorldEvidenceFacts(src []WorldEvidenceFact) []WorldEvidenceFact {
+	if src == nil {
+		return nil
+	}
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Knowers = slices.Clone(src[i].Knowers)
+		out[i].Revokes = slices.Clone(src[i].Revokes)
+		out[i].DependsOn = slices.Clone(src[i].DependsOn)
 	}
 	return out
 }

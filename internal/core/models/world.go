@@ -302,6 +302,38 @@ type WorldBook struct {
 	SummaryUpdatedAt                int64                             `json:"summaryUpdatedAt"`
 	SummaryRulesVersion             int                               `json:"summaryRulesVersion"`
 	SummaryPreviousRevisions        []SummaryRevision                 `json:"summaryPreviousRevisions"`
+	DistillInstruction              string                            `json:"distillInstruction,omitempty"`
+	EvidenceFacts                   []WorldEvidenceFact               `json:"evidenceFacts,omitempty"`
+}
+
+// WorldEvidenceKnower identifies one character card explicitly present in an
+// evidence quote and confirmed to know the fact (v0.8.405).
+type WorldEvidenceKnower struct {
+	CharacterID string `json:"characterId,omitempty"`
+	Name        string `json:"name,omitempty"`
+}
+
+// WorldEvidenceFact records one verbatim quote-backed world fact produced by
+// v0.8.405 Evidence-First Distillation v2.
+type WorldEvidenceFact struct {
+	ID                    string                `json:"id,omitempty"`
+	Summary               string                `json:"summary,omitempty"`
+	Quote                 string                `json:"quote,omitempty"`
+	StartUTF16            int                   `json:"startUtf16,omitzero"`
+	EndUTF16Exclusive     int                   `json:"endUtf16Exclusive,omitzero"`
+	StartCodePoint        int                   `json:"startCodePoint,omitzero"`
+	EndCodePointExclusive int                   `json:"endCodePointExclusive,omitzero"`
+	PrefixHash            string                `json:"prefixHash,omitempty"`
+	BodyHash              string                `json:"bodyHash,omitempty"`
+	BodyLengthUTF16       int                   `json:"bodyLengthUtf16,omitzero"`
+	BodyRevision          int                   `json:"bodyRevision,omitzero"`
+	Knowers               []WorldEvidenceKnower `json:"knowers,omitempty"`
+	Supersedes            string                `json:"supersedes,omitempty"`
+	Revokes               []string              `json:"revokes,omitempty"`
+	DependsOn             []string              `json:"dependsOn,omitempty"`
+	Verified              bool                  `json:"verified,omitzero"`
+	Conflict              bool                  `json:"conflict,omitzero"`
+	Gap                   bool                  `json:"gap,omitzero"`
 }
 
 // NewWorldBook returns a world book with the desktop defaults.

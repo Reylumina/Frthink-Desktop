@@ -9,8 +9,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/worldview"
+	"frthink/internal/core/distill"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
 
@@ -54,14 +56,22 @@ type worldController struct {
 	ingestTask            taskrun.Slot
 	ingestActiveSig       ui.Signal[bool]
 	worldOverviewExpanded bool
+	quickStore            *runtime.QuickDistillCheckpointStore
+	quickRequestCount     int
+	quickStageLabel       string
 }
 
 func newWorldController(a *App) *worldController {
+	quickDir := ""
+	if a.ws != nil && a.ws.Root() != "" {
+		quickDir = filepath.Join(a.ws.Root(), "quick-distillation")
+	}
 	c := &worldController{
 		app:              a,
 		worldSectionMemo: ui.NewMemo(func() worldSection { return worldSections[0] }),
 		worldGroupOpen:   ui.NewSignal(false),
 		charLibraryOpen:  ui.NewSignal(false),
+		quickStore:       runtime.NewQuickDistillCheckpointStore(quickDir),
 	}
 	c.worldIndexMemo = ui.NewMemoFunc(func() []int {
 		_ = c.worldIndexRev.Get()
@@ -394,6 +404,23 @@ func (c *worldController) worldSetting(s *Session) {
 			c.invalidateWorld()
 		},
 		OnEditShared: func(id string) { shared.openModal(shared.byID(id)) },
+		DistillV2: &worldview.DistillV2Props{
+			DistillInstruction: &s.Payload.World.DistillInstruction,
+			Facts:              s.Payload.World.EvidenceFacts,
+			RequestCount:       c.quickRequestCount,
+			MaxRequests:        distill.MaxQuickRequests,
+			StageLabel:         c.quickStageLabel,
+			HasCheckpoint:      c.quickStore.HasQuickDistillCheckpoint(quickDistillTaskID(s)),
+			TaskActive:         &c.worldTaskActiveSig,
+			OnChange:           func() { s.scheduleSave(c.app) },
+			OnRunQuick:         func() { c.app.pcCoreCtrl.startQuickDistillation(s) },
+			OnVerifyFacts:      func() { c.app.pcCoreCtrl.verifyWorldEvidence(s) },
+			OnApplyVerified: func() {
+				s.SaveNow(c.app)
+				c.app.Toast("已保存已核验证据事实")
+				c.invalidateWorld()
+			},
+		},
 	})
 }
 
