@@ -115,6 +115,20 @@ type Server struct {
 	cancels          map[string]context.CancelFunc
 	events           []models.DistillationEvent
 	nextSeq          int64
+
+	enhancedRunner  EnhancedJobRunner
+	enhancedJobs    map[string]EnhancedJob
+	enhancedIdem    map[string]string
+	enhancedOrder   []string
+	enhancedCancels map[string]context.CancelFunc
+
+	translateFn      TranslationChunkFunc
+	translationTasks map[string]*managedTranslationState
+	translationOrder []string
+
+	localLLM         LocalLLMBackend
+	localCompletions map[string]*localCompletionRecord
+	localCompOrder   []string
 }
 
 type storedSource struct {
@@ -138,6 +152,11 @@ func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, d
 		patchByteBudget:  maxStoredPatchBytes,
 		conflicts:        make(map[string]map[string]models.ConflictCase),
 		cancels:          make(map[string]context.CancelFunc),
+		enhancedJobs:     make(map[string]EnhancedJob),
+		enhancedIdem:     make(map[string]string),
+		enhancedCancels:  make(map[string]context.CancelFunc),
+		translationTasks: make(map[string]*managedTranslationState),
+		localCompletions: make(map[string]*localCompletionRecord),
 	}
 }
 
@@ -253,6 +272,16 @@ func (s *Server) Stop() {
 		cancel()
 	}
 	s.cancels = make(map[string]context.CancelFunc)
+	for _, cancel := range s.enhancedCancels {
+		cancel()
+	}
+	s.enhancedCancels = make(map[string]context.CancelFunc)
+	for _, st := range s.translationTasks {
+		if st.cancel != nil {
+			st.cancel()
+			st.cancel = nil
+		}
+	}
 	s.mu.Unlock()
 	s.jobWG.Wait()
 	s.mu.Lock()
@@ -294,6 +323,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/body-sync/operations", s.withAuth(s.handleBodySyncOperations))
 	mux.HandleFunc("GET /v1/tombstones", s.withAuth(s.handleTombstonesGet))
 	mux.HandleFunc("POST /v1/tombstones", s.withAuth(s.handleTombstonesPost))
+
+	mux.HandleFunc("POST /v1/writing/enhanced/jobs", s.withAuth(s.handleCreateEnhancedJob))
+	mux.HandleFunc("GET /v1/writing/enhanced/jobs/{id}", s.withAuth(s.handleGetEnhancedJob))
+	mux.HandleFunc("POST /v1/writing/enhanced/jobs/{id}/cancel", s.withAuth(s.handleCancelEnhancedJob))
+
+	mux.HandleFunc("POST /v1/translations/tasks", s.withAuth(s.handleCreateTranslationTask))
+	mux.HandleFunc("GET /v1/translations/tasks", s.withAuth(s.handleListTranslationTasks))
+	mux.HandleFunc("GET /v1/translations/tasks/{id}", s.withAuth(s.handleGetTranslationTask))
+	mux.HandleFunc("POST /v1/translations/tasks/{id}/pause", s.withAuth(s.handlePauseTranslationTask))
+	mux.HandleFunc("POST /v1/translations/tasks/{id}/resume", s.withAuth(s.handleResumeTranslationTask))
+
+	mux.HandleFunc("GET /v1/local-llm/v1/models", s.withAuth(s.handleLocalListModels))
+	mux.HandleFunc("POST /v1/local-llm/v1/chat/completions", s.withAuth(s.handleLocalChatCompletions))
+	mux.HandleFunc("GET /v1/local-llm/completions/{id}", s.withAuth(s.handleGetLocalCompletion))
 	return mux
 }
 

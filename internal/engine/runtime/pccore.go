@@ -3,14 +3,76 @@ package runtime
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	"frthink/internal/core/diagnostics"
+	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
 	"frthink/internal/core/pccore"
 	"frthink/internal/core/workflow"
 	"frthink/internal/engine/workspace"
 )
+
+// Re-exported PC Core v0.8.405 protocol types so callers in internal/app stay
+// decoupled from internal/core/pccore.
+
+// CoreClient calls the v0.8.405 PC Core protocol extensions.
+type CoreClient = pccore.Client
+
+// EnhancedJobRequest is the v0.8.405 enhanced writing job request.
+type EnhancedJobRequest = pccore.EnhancedJobRequest
+
+// EnhancedJob is the v0.8.405 enhanced writing job snapshot.
+type EnhancedJob = pccore.EnhancedJob
+
+// EnhancedStep is a single progress step in an enhanced writing job.
+type EnhancedStep = pccore.EnhancedStep
+
+// EnhancedJobRunner executes a managed enhanced writing job on the server.
+type EnhancedJobRunner = pccore.EnhancedJobRunner
+
+// TranslationTaskRequest is the v0.8.405 managed translation task request.
+type TranslationTaskRequest = pccore.TranslationTaskRequest
+
+// TranslationTask is the v0.8.405 managed translation task snapshot.
+type TranslationTask = pccore.TranslationTask
+
+// TranslationSegment is one translated chunk returned by a translation task.
+type TranslationSegment = pccore.TranslationSegment
+
+// TranslationChunkFunc translates one chunk for a managed translation task.
+type TranslationChunkFunc = pccore.TranslationChunkFunc
+
+// LocalModelEntry describes one model returned by /v1/local-llm/v1/models.
+type LocalModelEntry = pccore.LocalModelEntry
+
+// LocalCompletionStatus is the response shape of /v1/local-llm/completions/{id}.
+type LocalCompletionStatus = pccore.LocalCompletionStatus
+
+// LocalLLMBackend backs the PC Core /v1/local-llm/* endpoints.
+type LocalLLMBackend = pccore.LocalLLMBackend
+
+// PollPolicy configures local completion polling and 404 resend recovery.
+type PollPolicy = pccore.PollPolicy
+
+// ErrPauseUnconfirmed is returned when a remote translation pause cannot be confirmed.
+var ErrPauseUnconfirmed = pccore.ErrPauseUnconfirmed
+
+// NewCoreClient constructs a client for the v0.8.405 PC Core extensions.
+func NewCoreClient(baseURL, token string, httpClient *http.Client) *CoreClient {
+	return pccore.NewClient(baseURL, token, httpClient)
+}
+
+// DefaultPollPolicy returns the v0.8.405 local completion polling defaults.
+func DefaultPollPolicy() PollPolicy {
+	return pccore.DefaultPollPolicy()
+}
+
+// ClassifyEnhancedHTTPError formats an HTTP status according to v0.8.405 §3.5.
+func ClassifyEnhancedHTTPError(status int) string {
+	return pccore.ClassifyEnhancedHTTPError(status)
+}
 
 // PCCoreConfig captures the runtime settings needed to synchronize the local
 // PC Core HTTP server.
@@ -104,6 +166,38 @@ func (h *PCCoreHost) SetBodyConflictHandler(fn func(string, models.BodyRecoveryP
 		return
 	}
 	h.server.SetBodyConflictHandler(fn)
+}
+
+// SetEnhancedRunner configures the runner for managed enhanced writing jobs.
+func (h *PCCoreHost) SetEnhancedRunner(runner EnhancedJobRunner) {
+	if h == nil || h.server == nil {
+		return
+	}
+	h.server.SetEnhancedRunner(runner)
+}
+
+// SetEnhancedCaller wires an enhance.Caller into the server's enhanced writing jobs.
+func (h *PCCoreHost) SetEnhancedCaller(caller enhance.Caller) {
+	if h == nil || h.server == nil || caller == nil {
+		return
+	}
+	h.server.SetEnhancedRunner(pccore.NewEnhancedRunnerFromCaller(caller))
+}
+
+// SetTranslationFunc configures the chunk translator for managed translation tasks.
+func (h *PCCoreHost) SetTranslationFunc(fn TranslationChunkFunc) {
+	if h == nil || h.server == nil {
+		return
+	}
+	h.server.SetTranslationFunc(fn)
+}
+
+// SetLocalLLMBackend configures the backend backing /v1/local-llm/* endpoints.
+func (h *PCCoreHost) SetLocalLLMBackend(backend LocalLLMBackend) {
+	if h == nil || h.server == nil {
+		return
+	}
+	h.server.SetLocalLLMBackend(backend)
 }
 
 // RunDistillation runs heavy distillation on the configured backend ("pc_core"

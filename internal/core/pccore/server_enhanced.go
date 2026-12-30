@@ -1,0 +1,468 @@
+package pccore
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"uuid"
+
+	"frthink/internal/core/enhance"
+	"frthink/internal/core/models"
+)
+
+const (
+	enhancedRecentContextMaxRunes = 35000
+	enhancedCorpusItemMaxRunes    = 120000
+	enhancedStyleExamplesMax      = 5
+)
+
+// EnhancedWorldbookItem carries one worldbook entry inside EnhancedJobRequest.
+type EnhancedWorldbookItem struct {
+	Title    string   `json:"title"`
+	Content  string   `json:"content"`
+	Keywords []string `json:"keywords"`
+}
+
+// EnhancedStyleSkill carries optional learned style rules in EnhancedJobRequest.
+type EnhancedStyleSkill struct {
+	Summary       string   `json:"summary"`
+	SkillPrompt   string   `json:"skillPrompt"`
+	Examples      []string `json:"examples"`
+	AvoidPatterns []string `json:"avoidPatterns"`
+}
+
+// EnhancedJobRequest matches the v0.8.405 28-field POST /v1/writing/enhanced/jobs payload.
+type EnhancedJobRequest struct {
+	ClientRequestID     string                  `json:"clientRequestId"`
+	ProjectID           string                  `json:"projectId"`
+	UserPrompt          string                  `json:"userPrompt"`
+	RecentContext       string                  `json:"recentContext"`
+	GlobalPersona       string                  `json:"global_persona"`
+	BookWorldbooks      []EnhancedWorldbookItem `json:"book_worldbooks"`
+	Relationships       string                  `json:"relationships"`
+	CurrentState        string                  `json:"current_state"`
+	MaxOutputTokens     int                     `json:"max_output_tokens"`
+	AIReviewEnabled     bool                    `json:"ai_review_enabled"`
+	CharactersSummary   string                  `json:"charactersSummary"`
+	PlotSummary         string                  `json:"plotSummary"`
+	ImitationTemplate   string                  `json:"imitationTemplate"`
+	ManuscriptBody      string                  `json:"manuscriptBody"`
+	UniverseSkills      [][]string              `json:"universeSkills"`
+	GlobalSkills        [][]string              `json:"globalSkills"`
+	StyleSkill          *EnhancedStyleSkill     `json:"styleSkill,omitempty"`
+	CorpusReferences    [][]string              `json:"corpusReferences"`
+	AIFlavorRules       []string                `json:"aiFlavorRules"`
+	ForbiddenWords      []string                `json:"forbiddenWords"`
+	WritingModel        string                  `json:"writingModel"`
+	ReviewModel         string                  `json:"reviewModel"`
+	RerunMessageID      string                  `json:"rerunMessageId"`
+	EditedUserMessageID string                  `json:"editedUserMessageId"`
+	Mode                string                  `json:"mode"`
+	MentionedNPCs       []string                `json:"mentioned_npcs"`
+	MentionText         string                  `json:"mention_text"`
+	ContextWindowTokens int                     `json:"contextWindowTokens"`
+}
+
+// EnhancedStep reports one progress step of a managed enhanced writing job.
+type EnhancedStep struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Status string `json:"status"`
+}
+
+// EnhancedJob is the server/client representation of a managed enhanced writing job.
+type EnhancedJob struct {
+	ID              string         `json:"id"`
+	State           string         `json:"state"`
+	Steps           []EnhancedStep `json:"steps"`
+	FinalText       string         `json:"finalText"`
+	AdoptedRevision bool           `json:"adoptedRevision"`
+	StatusNote      string         `json:"statusNote"`
+	Error           string         `json:"error"`
+	WritingModel    string         `json:"writingModel"`
+	RerunMessageID  string         `json:"rerunMessageId"`
+}
+
+// EnhancedJobRunner executes a managed enhanced writing job on the server.
+// Callbacks passed to onStep receive a snapshot of the current steps slice.
+type EnhancedJobRunner func(ctx context.Context, req EnhancedJobRequest, onStep func([]EnhancedStep)) (EnhancedJob, error)
+
+// NewEnhancedRunnerFromCaller adapts an enhance.Caller into an EnhancedJobRunner
+// backed by the local v0.8.405 5-stage pipeline in internal/core/enhance.
+func NewEnhancedRunnerFromCaller(caller enhance.Caller) EnhancedJobRunner {
+	return func(ctx context.Context, req EnhancedJobRequest, onStep func([]EnhancedStep)) (EnhancedJob, error) {
+		in := enhance.Input{
+			Mode:            enhance.NormalizeMode(enhance.Mode(req.Mode)),
+			UserPrompt:      req.UserPrompt,
+			RecentContext:   req.RecentContext,
+			GlobalPersona:   req.GlobalPersona,
+			Relationships:   req.Relationships,
+			CurrentState:    req.CurrentState,
+			MentionText:     req.MentionText,
+			PlotSummary:     req.PlotSummary,
+			StyleTemplate:   req.ImitationTemplate,
+			AIFlavorRules:   slices.Clone(req.AIFlavorRules),
+			ForbiddenWords:  slices.Clone(req.ForbiddenWords),
+			AIReviewEnabled: req.AIReviewEnabled,
+			MaxOutputTokens: req.MaxOutputTokens,
+			WritingModel:    req.WritingModel,
+		}
+		if len(req.BookWorldbooks) > 0 {
+			var sb strings.Builder
+			for _, wb := range req.BookWorldbooks {
+				if wb.Title != "" {
+					sb.WriteString(wb.Title)
+					sb.WriteString(": ")
+				}
+				sb.WriteString(wb.Content)
+				sb.WriteByte('\n')
+			}
+			in.WorldSummary = strings.TrimSpace(sb.String())
+		}
+		if req.StyleSkill != nil {
+			in.StyleSkillBlock = strings.TrimSpace(req.StyleSkill.Summary + "\n" + req.StyleSkill.SkillPrompt)
+		}
+		if len(req.GlobalSkills) > 0 {
+			parts := make([]string, 0, len(req.GlobalSkills))
+			for _, group := range req.GlobalSkills {
+				parts = append(parts, strings.Join(group, "\n"))
+			}
+			in.GlobalSkill = strings.TrimSpace(strings.Join(parts, "\n\n"))
+		}
+		if len(req.CorpusReferences) > 0 {
+			parts := make([]string, 0, len(req.CorpusReferences))
+			for _, group := range req.CorpusReferences {
+				parts = append(parts, strings.Join(group, "\n"))
+			}
+			in.CorpusNotes = strings.TrimSpace(strings.Join(parts, "\n\n"))
+		}
+		for _, name := range req.MentionedNPCs {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			in.Characters = append(in.Characters, models.CharacterCard{ID: name, Name: name})
+		}
+
+		res, err := enhance.Run(ctx, caller, in, func(steps []enhance.Step) {
+			if onStep == nil {
+				return
+			}
+			out := make([]EnhancedStep, len(steps))
+			for i, st := range steps {
+				out[i] = EnhancedStep{
+					ID:     st.ID,
+					Label:  st.Label,
+					Status: normalizeEnhancedStepStatus(string(st.Status)),
+				}
+			}
+			onStep(out)
+		})
+		job := EnhancedJob{
+			FinalText:       res.FinalText,
+			AdoptedRevision: res.AdoptedRevision,
+			StatusNote:      res.StatusNote,
+			WritingModel:    res.WritingModel,
+			RerunMessageID:  req.RerunMessageID,
+			Steps:           make([]EnhancedStep, len(res.Steps)),
+		}
+		for i, st := range res.Steps {
+			job.Steps[i] = EnhancedStep{
+				ID:     st.ID,
+				Label:  st.Label,
+				Status: normalizeEnhancedStepStatus(string(st.Status)),
+			}
+		}
+		return job, err
+	}
+}
+
+func normalizeEnhancedStepStatus(raw string) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "DONE":
+		return "DONE"
+	case "SKIPPED":
+		return "SKIPPED"
+	case "RUNNING":
+		return "RUNNING"
+	default:
+		return "PENDING"
+	}
+}
+
+func normalizeEnhancedSteps(steps []EnhancedStep) []EnhancedStep {
+	out := make([]EnhancedStep, 0, len(steps))
+	for _, st := range steps {
+		id := strings.TrimSpace(st.ID)
+		if id == "" {
+			continue
+		}
+		out = append(out, EnhancedStep{
+			ID:     id,
+			Label:  st.Label,
+			Status: normalizeEnhancedStepStatus(st.Status),
+		})
+	}
+	return out
+}
+
+func truncateTailRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[len(r)-maxRunes:])
+}
+
+func truncateHeadRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes])
+}
+
+func sanitizeEnhancedRequest(req EnhancedJobRequest) EnhancedJobRequest {
+	req.RecentContext = truncateTailRunes(req.RecentContext, enhancedRecentContextMaxRunes)
+	if req.StyleSkill != nil && len(req.StyleSkill.Examples) > enhancedStyleExamplesMax {
+		cp := *req.StyleSkill
+		cp.Examples = slices.Clone(req.StyleSkill.Examples[:enhancedStyleExamplesMax])
+		req.StyleSkill = &cp
+	}
+	if len(req.CorpusReferences) > 0 {
+		refs := make([][]string, len(req.CorpusReferences))
+		for i, group := range req.CorpusReferences {
+			out := make([]string, len(group))
+			for j, item := range group {
+				out[j] = truncateHeadRunes(item, enhancedCorpusItemMaxRunes)
+			}
+			refs[i] = out
+		}
+		req.CorpusReferences = refs
+	}
+	return req
+}
+
+// SetEnhancedRunner configures the runner invoked for managed enhanced writing jobs.
+func (s *Server) SetEnhancedRunner(runner EnhancedJobRunner) {
+	s.mu.Lock()
+	s.enhancedRunner = runner
+	s.mu.Unlock()
+}
+
+func (s *Server) handleCreateEnhancedJob(w http.ResponseWriter, r *http.Request) {
+	var req EnhancedJobRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	req = sanitizeEnhancedRequest(req)
+	clientReqID := strings.TrimSpace(req.ClientRequestID)
+
+	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusServiceUnavailable, "stopping", "PC Core 正在停止")
+		return
+	}
+	if clientReqID != "" {
+		if prevID, ok := s.enhancedIdem[clientReqID]; ok {
+			if prev, exists := s.enhancedJobs[prevID]; exists {
+				s.mu.Unlock()
+				writeJSON(w, http.StatusOK, prev)
+				return
+			}
+		}
+	}
+
+	id := uuid.NewV7().String()
+	initialSteps := []EnhancedStep{
+		{ID: "lookup", Label: "检索资料", Status: "PENDING"},
+		{ID: "plan", Label: "构思提纲", Status: "PENDING"},
+		{ID: "draft", Label: "生成初稿", Status: "PENDING"},
+		{ID: "revise", Label: "审阅修订", Status: "PENDING"},
+		{ID: "vote", Label: "定稿", Status: "PENDING"},
+	}
+	job := EnhancedJob{
+		ID:             id,
+		State:          "running",
+		Steps:          initialSteps,
+		WritingModel:   req.WritingModel,
+		RerunMessageID: req.RerunMessageID,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.enhancedJobs[id] = job
+	s.enhancedOrder = append(s.enhancedOrder, id)
+	s.enhancedCancels[id] = cancel
+	if clientReqID != "" {
+		s.enhancedIdem[clientReqID] = id
+	}
+	s.pruneEnhancedJobsLocked()
+	runner := s.enhancedRunner
+	s.jobWG.Go(func() {
+		defer cancel()
+		s.runEnhancedJob(ctx, id, req, runner)
+	})
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusCreated, job)
+}
+
+func (s *Server) pruneEnhancedJobsLocked() {
+	if len(s.enhancedOrder) <= maxStoredJobs {
+		return
+	}
+	excess := len(s.enhancedOrder) - maxStoredJobs
+	kept := make([]string, 0, len(s.enhancedOrder))
+	for _, id := range s.enhancedOrder {
+		if excess > 0 {
+			if _, active := s.enhancedCancels[id]; !active {
+				delete(s.enhancedJobs, id)
+				for k, v := range s.enhancedIdem {
+					if v == id {
+						delete(s.enhancedIdem, k)
+					}
+				}
+				excess--
+				continue
+			}
+		}
+		kept = append(kept, id)
+	}
+	s.enhancedOrder = kept
+}
+
+func (s *Server) runEnhancedJob(ctx context.Context, id string, req EnhancedJobRequest, runner EnhancedJobRunner) {
+	defer func() {
+		s.mu.Lock()
+		if cancel, ok := s.enhancedCancels[id]; ok {
+			cancel()
+			delete(s.enhancedCancels, id)
+		}
+		s.mu.Unlock()
+	}()
+
+	onStep := func(steps []EnhancedStep) {
+		norm := normalizeEnhancedSteps(steps)
+		s.updateEnhancedJob(id, func(j *EnhancedJob) {
+			j.Steps = norm
+		})
+	}
+
+	if runner == nil {
+		// Wait briefly? No, return a clear failure if no runner is configured.
+		if ctx.Err() != nil {
+			s.updateEnhancedJob(id, func(j *EnhancedJob) {
+				j.State = "cancelled"
+			})
+			return
+		}
+		s.updateEnhancedJob(id, func(j *EnhancedJob) {
+			j.State = "failed"
+			j.Error = "增强写作执行器未配置"
+		})
+		return
+	}
+
+	res, err := runner(ctx, req, onStep)
+	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+		s.updateEnhancedJob(id, func(j *EnhancedJob) {
+			j.State = "cancelled"
+			if res.StatusNote != "" {
+				j.StatusNote = res.StatusNote
+			}
+		})
+		return
+	}
+	if err != nil {
+		s.updateEnhancedJob(id, func(j *EnhancedJob) {
+			j.State = "failed"
+			j.Error = err.Error()
+			if len(res.Steps) > 0 {
+				j.Steps = normalizeEnhancedSteps(res.Steps)
+			}
+		})
+		return
+	}
+
+	s.updateEnhancedJob(id, func(j *EnhancedJob) {
+		j.State = "completed"
+		if len(res.Steps) > 0 {
+			j.Steps = normalizeEnhancedSteps(res.Steps)
+		}
+		j.FinalText = res.FinalText
+		j.AdoptedRevision = res.AdoptedRevision
+		j.StatusNote = res.StatusNote
+		if res.WritingModel != "" {
+			j.WritingModel = res.WritingModel
+		}
+		if res.RerunMessageID != "" {
+			j.RerunMessageID = res.RerunMessageID
+		}
+	})
+}
+
+func (s *Server) updateEnhancedJob(id string, fn func(*EnhancedJob)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if j, ok := s.enhancedJobs[id]; ok {
+		fn(&j)
+		s.enhancedJobs[id] = j
+	}
+}
+
+func (s *Server) handleGetEnhancedJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	job, ok := s.enhancedJobs[id]
+	s.mu.RUnlock()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "not_found", "enhanced job not found")
+		return
+	}
+	if job.State == "" {
+		job.State = "running"
+	}
+	if job.Steps == nil {
+		job.Steps = []EnhancedStep{}
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) handleCancelEnhancedJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var ignore map[string]any
+	if r.ContentLength != 0 && !decodeJSONBody(w, r, &ignore) {
+		return
+	}
+	s.mu.Lock()
+	job, exists := s.enhancedJobs[id]
+	if !exists {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusNotFound, "not_found", "enhanced job not found")
+		return
+	}
+	cancel := s.enhancedCancels[id]
+	if cancel != nil {
+		job.State = "cancelled"
+		s.enhancedJobs[id] = job
+	}
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"cancelled": true,
+		"id":        id,
+		"state":     job.State,
+		"timestamp": time.Now().UnixMilli(),
+	})
+}

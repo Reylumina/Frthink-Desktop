@@ -5,14 +5,25 @@ const DistillationPatchSchemaVersion = "distillation.patch.v1"
 
 // DistillationCapabilities describes what the PC Core distillation engine supports.
 type DistillationCapabilities struct {
-	Schema        string `json:"schema"`
-	ContextTokens int    `json:"context_tokens"`
-	ChunkChars    int    `json:"chunk_chars"`
-	OverlapChars  int    `json:"overlap_chars"`
-	FTS           string `json:"fts"`
-	Preemptible   bool   `json:"preemptible"`
-	Model         string `json:"model"`
-	Backend       string `json:"backend"`
+	Schema               string `json:"schema"`
+	ContextTokens        int    `json:"context_tokens"`
+	ChunkChars           int    `json:"chunk_chars"`
+	OverlapChars         int    `json:"overlap_chars"`
+	FTS                  string `json:"fts"`
+	Preemptible          bool   `json:"preemptible"`
+	Model                string `json:"model"`
+	Backend              string `json:"backend"`
+	TaskIsolationVersion int    `json:"taskIsolationVersion,omitzero"`
+	WorkspaceProtocol    string `json:"workspaceProtocol,omitempty"`
+}
+
+// DistillationJobBinding binds a distillation job to a specific book, world
+// version, selection, and baseline hash (v0.8.405).
+type DistillationJobBinding struct {
+	ProjectKey    string `json:"projectKey"`
+	VersionKey    string `json:"versionKey"`
+	SelectionHash string `json:"selectionHash"`
+	BaselineHash  string `json:"baselineHash"`
 }
 
 // DistillationSource represents a manuscript or text source uploaded for heavy distillation.
@@ -46,44 +57,55 @@ type DistillationCursor struct {
 
 // DistillationBaseline supplies existing world state so distillation only emits additions.
 type DistillationBaseline struct {
-	SourceID          string             `json:"sourceId"`
-	SourceSHA256      string             `json:"sourceSha256"`
-	BaselineRevision  int                `json:"baselineRevision"`
-	Cursor            DistillationCursor `json:"cursor"`
-	Characters        []CharacterCard    `json:"characters,omitempty"`
-	PlotEvents        []EventCard        `json:"plotEvents,omitempty"`
-	ImitationTemplate string             `json:"imitationTemplate,omitempty"`
+	SourceID           string             `json:"sourceId"`
+	SourceSHA256       string             `json:"sourceSha256"`
+	BaselineRevision   int                `json:"baselineRevision"`
+	Cursor             DistillationCursor `json:"cursor"`
+	Characters         []CharacterCard    `json:"characters,omitempty"`
+	PlotEvents         []EventCard        `json:"plotEvents,omitempty"`
+	ImitationTemplate  string             `json:"imitationTemplate,omitempty"`
+	MaxCharacters      int                `json:"maxCharacters,omitzero"`
+	GlobalPersona      string             `json:"globalPersona,omitempty"`
+	DistillInstruction string             `json:"distillInstruction,omitempty"`
 }
 
 // CreateJobRequest starts a distillation job on PC Core.
 type CreateJobRequest struct {
-	SourceID       string                `json:"source_id"`
-	IdempotencyKey string                `json:"idempotency_key,omitempty"`
-	Mode           string                `json:"mode,omitempty"`
-	ModelID        string                `json:"model_id,omitempty"`
-	Baseline       *DistillationBaseline `json:"baseline,omitempty"`
+	SourceID          string                  `json:"source_id"`
+	IdempotencyKey    string                  `json:"idempotency_key,omitempty"`
+	ClientRequestID   string                  `json:"clientRequestId,omitempty"`
+	Mode              string                  `json:"mode,omitempty"`
+	ModelID           string                  `json:"model_id,omitempty"`
+	Binding           *DistillationJobBinding `json:"binding,omitempty"`
+	WorkspaceProtocol string                  `json:"workspaceProtocol,omitempty"`
+	Baseline          *DistillationBaseline   `json:"baseline,omitempty"`
 }
 
 // DistillationJob tracks a background heavy distillation job on PC Core.
 type DistillationJob struct {
-	ID             string  `json:"id"`
-	SourceID       string  `json:"source_id"`
-	State          string  `json:"state"`
-	Stage          int     `json:"stage"`
-	Progress       float64 `json:"progress"`
-	Rounds         int     `json:"rounds"`
-	ChunksDone     int     `json:"chunks_done"`
-	ChunksTotal    int     `json:"chunks_total"`
-	TokensPerSec   float64 `json:"tokens_per_second,omitempty"`
-	RetryCount     int     `json:"retry_count"`
-	NewRate        float64 `json:"new_rate,omitempty"`
-	CorrectionRate float64 `json:"correction_rate,omitempty"`
-	Coverage       float64 `json:"evidence_coverage,omitempty"`
-	HighConflicts  int     `json:"high_open_conflicts"`
-	ErrorCode      string  `json:"error_code,omitempty"`
-	CreatedAt      string  `json:"created_at"`
-	StartedAt      string  `json:"started_at,omitempty"`
-	FinishedAt     string  `json:"finished_at,omitempty"`
+	ID                string                  `json:"id"`
+	SourceID          string                  `json:"source_id"`
+	State             string                  `json:"state"`
+	Stage             int                     `json:"stage"`
+	Progress          float64                 `json:"progress"`
+	Rounds            int                     `json:"rounds"`
+	ChunksDone        int                     `json:"chunks_done"`
+	ChunksTotal       int                     `json:"chunks_total"`
+	TokensPerSec      float64                 `json:"tokens_per_second,omitempty"`
+	RetryCount        int                     `json:"retry_count"`
+	NewRate           float64                 `json:"new_rate,omitempty"`
+	CorrectionRate    float64                 `json:"correction_rate,omitempty"`
+	Coverage          float64                 `json:"evidence_coverage,omitempty"`
+	HighConflicts     int                     `json:"high_open_conflicts"`
+	ErrorCode         string                  `json:"error_code,omitempty"`
+	ErrorHint         string                  `json:"error_hint,omitempty"`
+	ClientRequestID   string                  `json:"clientRequestId,omitempty"`
+	Binding           *DistillationJobBinding `json:"binding,omitempty"`
+	WorkspaceProtocol string                  `json:"workspaceProtocol,omitempty"`
+	WorkspaceAttempt  int                     `json:"workspaceAttempt,omitzero"`
+	CreatedAt         string                  `json:"created_at"`
+	StartedAt         string                  `json:"started_at,omitempty"`
+	FinishedAt        string                  `json:"finished_at,omitempty"`
 }
 
 // DistillationJobListResponse wraps /v1/distillation/jobs.
@@ -173,14 +195,20 @@ type OpenQuestion struct {
 
 // PatchStats summarizes a VerifiedPatch.
 type PatchStats struct {
-	Rounds            int     `json:"rounds"`
-	VerifiedAtoms     int     `json:"verifiedAtoms"`
-	NewAtoms          int     `json:"newAtoms"`
-	SupersededAtoms   int     `json:"supersededAtoms"`
-	EvidenceCoverage  float64 `json:"evidenceCoverage"`
-	QuoteRatio        float64 `json:"quoteRatio"`
-	HighOpenConflicts int     `json:"highOpenConflicts"`
-	GeneratedAt       string  `json:"generatedAt,omitempty"`
+	Rounds                 int     `json:"rounds"`
+	VerifiedAtoms          int     `json:"verifiedAtoms"`
+	NewAtoms               int     `json:"newAtoms"`
+	SupersededAtoms        int     `json:"supersededAtoms"`
+	EvidenceCoverage       float64 `json:"evidenceCoverage"`
+	QuoteRatio             float64 `json:"quoteRatio"`
+	HighOpenConflicts      int     `json:"highOpenConflicts"`
+	TotalChunkCount        int     `json:"totalChunkCount,omitzero"`
+	ValidChunkCount        int     `json:"validChunkCount,omitzero"`
+	EmptyChunkCount        int     `json:"emptyChunkCount,omitzero"`
+	TruncatedResponseCount int     `json:"truncatedResponseCount,omitzero"`
+	InvalidSchemaCount     int     `json:"invalidSchemaCount,omitzero"`
+	EffectiveChunkCoverage float64 `json:"effectiveChunkCoverage,omitzero"`
+	GeneratedAt            string  `json:"generatedAt,omitempty"`
 }
 
 // VerifiedPatch is the complete output of a heavy distillation job.
@@ -193,6 +221,8 @@ type VerifiedPatch struct {
 	Characters       []CharacterPatch   `json:"characters,omitempty"`
 	Imitation        *ImitationPatch    `json:"imitation,omitempty"`
 	PlotEvents       []PlotEventPatch   `json:"plotEvents,omitempty"`
+	PlotOverview     string             `json:"plotOverview,omitempty"`
+	Relationships    []string           `json:"relationships,omitempty"`
 	Conflicts        []ConflictCase     `json:"conflicts,omitempty"`
 	OpenQuestions    []OpenQuestion     `json:"openQuestions,omitempty"`
 	Evidences        []EvidenceRef      `json:"evidences,omitempty"`
