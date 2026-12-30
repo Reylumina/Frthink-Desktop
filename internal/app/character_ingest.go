@@ -72,11 +72,12 @@ func (c *worldController) ingestCharacterCard(s *Session, message models.ChatMes
 	c.setIngestActive(true)
 	c.app.tasks.Start(taskrun.KindCharacterIngest, run, "人物卡入库")
 	providerCopy := *provider
+	settingsCopy := c.app.settings
 	c.app.Toast("人物卡入库中…")
 
 	go func() {
 		defer cancel()
-		card, err := c.app.ai.ExtractCharacterCard(ctx, providerCopy, key, content)
+		card, err := c.app.ai.ExtractCharacterCard(ctx, settingsCopy, providerCopy, key, content)
 
 		c.app.Update(func() {
 			current := c.ingestTask.Current(run)

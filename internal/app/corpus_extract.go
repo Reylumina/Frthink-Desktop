@@ -63,10 +63,12 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 	c.app.tasks.Start(taskrun.KindCorpusExtract, run, "语料提取")
 	c.invalidate()
 
+	providerCopy := *provider
+	settingsCopy := c.app.settings
 	go func() {
 		defer cancel()
 		started := time.Now()
-		res := c.app.ai.RunCorpusExtract(ctx, *provider, key, library, fragments, sourceLabel)
+		res := c.app.ai.RunCorpusExtract(ctx, settingsCopy, providerCopy, key, library, fragments, sourceLabel)
 
 		c.app.Update(func() {
 			current := c.task.Current(run)

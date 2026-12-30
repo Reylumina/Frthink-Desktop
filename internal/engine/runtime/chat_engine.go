@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"strings"
+	"time"
 
 	"frthink/internal/core/models"
 )
@@ -31,6 +32,7 @@ type GenerationJob struct {
 type GenerationCallbacks struct {
 	OnDelta     func(text string)
 	OnReasoning func(text string)
+	OnRetry     func(attempt int, maxAttempts int, delay time.Duration, fault RequestFault)
 	OnFinished  func(detail UsageDetail, reason string)
 	OnError     func(err error)
 }
@@ -59,6 +61,16 @@ func RunGeneration(ctx context.Context, ai *ProviderRuntime, job GenerationJob, 
 	if policy.MaxAttempts <= 0 {
 		policy.MaxAttempts = 1
 	}
+	if cb.OnRetry != nil {
+		prev := policy.OnRetry
+		maxAttempts := policy.MaxAttempts
+		policy.OnRetry = func(attempt int, delay time.Duration, fault RequestFault) {
+			if prev != nil {
+				prev(attempt, delay, fault)
+			}
+			cb.OnRetry(attempt, maxAttempts, delay, fault)
+		}
+	}
 
 	if err := ctx.Err(); err != nil {
 		if cb.OnError != nil {
@@ -67,53 +79,37 @@ func RunGeneration(ctx context.Context, ai *ProviderRuntime, job GenerationJob, 
 		return
 	}
 
-	for attempt := 0; attempt < policy.MaxAttempts; attempt++ {
-		emitted := false
-		retry := false
-		events := ai.StreamChat(ctx, job.Params)
-		for event := range events {
-			switch event.Kind {
-			case ChatEventDelta:
-				emitted = true
-				if cb.OnDelta != nil {
-					cb.OnDelta(event.Text)
-				}
-			case ChatEventReasoning:
-				emitted = true
-				if cb.OnReasoning != nil {
-					cb.OnReasoning(event.Text)
-				}
-			case ChatEventFinished:
-				if cb.OnFinished != nil {
-					cb.OnFinished(event.Detail, event.Reason)
-				}
-				return
-			case ChatEventError:
-				if !emitted && ctx.Err() == nil && policy.ShouldRetry(attempt, event.Err) {
-					retry = true
-					break
-				}
-				if cb.OnError != nil {
-					cb.OnError(event.Err)
-				}
-				return
+	events := ai.StreamChatRecover(ctx, job.Params, policy)
+	for event := range events {
+		switch event.Kind {
+		case ChatEventDelta:
+			if cb.OnDelta != nil {
+				cb.OnDelta(event.Text)
 			}
-			if retry {
-				break
+		case ChatEventReasoning:
+			if cb.OnReasoning != nil {
+				cb.OnReasoning(event.Text)
 			}
-		}
-		if !retry {
-			if err := ctx.Err(); err != nil {
-				if cb.OnError != nil {
-					cb.OnError(err)
-				}
-				return
-			}
+		case ChatEventFinished:
 			if cb.OnFinished != nil {
-				cb.OnFinished(UsageDetail{}, "stop")
+				cb.OnFinished(event.Detail, event.Reason)
+			}
+			return
+		case ChatEventError:
+			if cb.OnError != nil {
+				cb.OnError(event.Err)
 			}
 			return
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		if cb.OnError != nil {
+			cb.OnError(err)
+		}
+		return
+	}
+	if cb.OnFinished != nil {
+		cb.OnFinished(UsageDetail{}, "stop")
 	}
 }
 
@@ -125,13 +121,20 @@ type ChatDiagnosticStats struct {
 	OutputTokens    int
 	VisibleChunks   int
 	ReasoningChunks int
+	RetryCount      int
+	FinishReason    string
 }
 
 // BuildChatCompleteDiagnostic constructs the diagnostic event for a completed
 // chat stream turn.
 func BuildChatCompleteDiagnostic(taskRef string, outputBudget int, stats ChatDiagnosticStats) models.DiagnosticEvent {
+	finish := stats.FinishReason
+	if finish == "" {
+		finish = "stop"
+	}
 	return models.DiagnosticEvent{
 		TaskRef:         taskRef,
+		TaskState:       "completed",
 		Operation:       "chat_stream",
 		Stage:           "complete",
 		Result:          "ok",
@@ -143,24 +146,38 @@ func BuildChatCompleteDiagnostic(taskRef string, outputBudget int, stats ChatDia
 		ResponseChunks:  stats.VisibleChunks + stats.ReasoningChunks,
 		VisibleChunks:   stats.VisibleChunks,
 		ReasoningChunks: stats.ReasoningChunks,
-		Finish:          "stop",
+		RetryCount:      stats.RetryCount,
+		Finish:          finish,
 	}
 }
 
 // BuildChatErrorDiagnostic constructs the diagnostic event for a failed chat
 // stream turn.
 func BuildChatErrorDiagnostic(taskRef string, err error, stats ChatDiagnosticStats) models.DiagnosticEvent {
+	fault := ClassifyFault(err)
+	status := fault.HTTPStatus
+	if status == 0 {
+		status = HTTPStatus(err)
+	}
+	failure := ""
+	if err != nil {
+		failure = err.Error()
+	}
 	return models.DiagnosticEvent{
 		TaskRef:         taskRef,
+		TaskState:       "failed",
 		Operation:       "chat_stream",
 		Stage:           "error",
 		Result:          "error",
-		Failure:         err.Error(),
-		HTTPStatus:      HTTPStatus(err),
+		Failure:         failure,
+		FailureCategory: fault.Category,
+		TransportDetail: fault.TransportDetail,
+		HTTPStatus:      status,
 		ElapsedMs:       stats.ElapsedMs,
 		Streaming:       true,
 		ResponseChunks:  stats.VisibleChunks + stats.ReasoningChunks,
 		VisibleChunks:   stats.VisibleChunks,
 		ReasoningChunks: stats.ReasoningChunks,
+		RetryCount:      stats.RetryCount,
 	}
 }

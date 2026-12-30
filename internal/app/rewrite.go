@@ -193,9 +193,11 @@ func (c *rewriteController) start(s *Session) {
 		})
 	}
 
+	providerCopy := *provider
+	settingsCopy := c.app.settings
 	go func() {
 		defer cancel()
-		text, err := c.app.ai.RunRewrite(ctx, *provider, key, streamByDefault, in, func(delta string) {
+		text, err := c.app.ai.RunRewrite(ctx, settingsCopy, providerCopy, key, streamByDefault, in, func(delta string) {
 			c.appendDelta(run, delta)
 		})
 		if err != nil {

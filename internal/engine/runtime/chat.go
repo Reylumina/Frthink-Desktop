@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"time"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
@@ -59,15 +60,67 @@ type TurnResult struct {
 	Calls     []models.LLMToolCall
 }
 
+// RequestFault wraps llm.RequestFault so app code can classify failures
+// without importing internal/core/llm directly.
+type RequestFault struct {
+	Category        string
+	Summary         string
+	Detail          string
+	TransportDetail string
+	HTTPStatus      int
+	Retryable       bool
+}
+
+func wrapRequestFault(f llm.RequestFault) RequestFault {
+	return RequestFault{
+		Category:        string(f.Category),
+		Summary:         f.Summary,
+		Detail:          f.Detail,
+		TransportDetail: f.TransportDetail,
+		HTTPStatus:      f.HTTPStatus,
+		Retryable:       f.Retryable,
+	}
+}
+
+// ClassifyFault maps err onto the v0.8.405 failure taxonomy.
+func ClassifyFault(err error) RequestFault {
+	return wrapRequestFault(llm.ClassifyFault(err))
+}
+
+// FormatCauseChain joins unique unwrapped error messages with " → ".
+func FormatCauseChain(err error) string {
+	return llm.FormatCauseChain(err)
+}
+
 // StreamPolicy configures retry behavior for streaming chat requests.
 type StreamPolicy struct {
 	MaxAttempts int
+	Backoff     func(attempt int) time.Duration
+	OnRetry     func(attempt int, delay time.Duration, fault RequestFault)
+}
+
+// DefaultStreamRetryPolicy returns the standard backoff recovery policy.
+func DefaultStreamRetryPolicy() StreamPolicy {
+	return StreamPolicy{MaxAttempts: len(llm.StreamBackoffDelays)}
 }
 
 // ShouldRetry reports whether attempt should be retried after err.
 func (p StreamPolicy) ShouldRetry(attempt int, err error) bool {
 	policy := llm.StreamRetryPolicy{MaxAttempts: p.MaxAttempts}
 	return policy.ShouldRetry(attempt, err)
+}
+
+func (p StreamPolicy) toLLM() llm.StreamRetryPolicy {
+	lp := llm.StreamRetryPolicy{
+		MaxAttempts: p.MaxAttempts,
+		Backoff:     p.Backoff,
+	}
+	if p.OnRetry != nil {
+		lp.OnRetry = func(attempt int, delay time.Duration, fault llm.RequestFault) {
+			p.OnRetry(attempt, delay, wrapRequestFault(fault))
+		}
+	}
+	return lp
 }
 
 // ClassifyError returns a coarse failure class string for err.
@@ -146,6 +199,26 @@ func (r *ProviderRuntime) StreamChat(ctx context.Context, params ChatParams) <-c
 	params.Stream = true
 	client := r.NewClient(params.Provider, params.APIKey)
 	src := client.Stream(ctx, buildLLMRequest(params))
+	out := make(chan ChatEvent)
+	go func() {
+		defer close(out)
+		for ev := range src {
+			out <- mapChatEvent(ev)
+		}
+	}()
+	return out
+}
+
+// StreamChatRecover opens a streaming request with backoff recovery before any
+// visible delta or tool call is emitted, converting protocol events into
+// runtime ChatEvents.
+func (r *ProviderRuntime) StreamChatRecover(ctx context.Context, params ChatParams, policy StreamPolicy) <-chan ChatEvent {
+	params.Stream = true
+	client := r.NewClient(params.Provider, params.APIKey)
+	req := buildLLMRequest(params)
+	src := llm.RecoverStream(ctx, policy.toLLM(), func(_ int) <-chan llm.Event {
+		return client.Stream(ctx, req)
+	})
 	out := make(chan ChatEvent)
 	go func() {
 		defer close(out)

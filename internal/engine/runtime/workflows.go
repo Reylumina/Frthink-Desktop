@@ -2,21 +2,33 @@ package runtime
 
 import (
 	"context"
+	"strings"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/workflow"
 )
 
+// ResolveRoleModel prefers settings.ResolveModel(role) and falls back to
+// provider.ResolvedModel() when the role has no explicit model override.
+func ResolveRoleModel(settings models.AppSettings, provider models.ProviderSetting, role models.ModelRole) string {
+	if model := strings.TrimSpace(settings.ResolveModel(role)); model != "" {
+		return model
+	}
+	return provider.ResolvedModel()
+}
+
 // ExtractCharacterCard runs the single-shot character card extraction workflow
 // against provider and returns the parsed card.
 func (r *ProviderRuntime) ExtractCharacterCard(
 	ctx context.Context,
+	settings models.AppSettings,
 	provider models.ProviderSetting,
 	apiKey string,
 	content string,
 ) (models.CharacterCard, error) {
+	model := ResolveRoleModel(settings, provider, models.ModelRoleSummary)
 	client := r.NewClient(provider, apiKey)
-	return workflow.ExtractCharacterCard(ctx, client, provider.ResolvedModel(), content, provider.MaxTokens)
+	return workflow.ExtractCharacterCard(ctx, client, model, content, provider.MaxTokens)
 }
 
 // ValidateLongTermRules checks whether a long-term rules update request fits
@@ -47,6 +59,7 @@ func (r *ProviderRuntime) RunLongTermRules(
 	if status != "" {
 		return "", status, nil
 	}
+	req.Model = ResolveRoleModel(settings, provider, models.ModelRoleWorld)
 	client := r.NewClient(provider, apiKey)
 	raw, err = client.Complete(ctx, req)
 	return raw, "", err
@@ -55,12 +68,14 @@ func (r *ProviderRuntime) RunLongTermRules(
 // RunCorpusExtract sends the corpus extraction request and parses the result.
 func (r *ProviderRuntime) RunCorpusExtract(
 	ctx context.Context,
+	settings models.AppSettings,
 	provider models.ProviderSetting,
 	apiKey string,
 	library models.CorpusLibrary,
 	fragments []string,
 	sourceLabel string,
 ) workflow.CorpusExtractResult {
+	provider.Model = ResolveRoleModel(settings, provider, models.ModelRoleSummary)
 	client := r.NewClient(provider, apiKey)
 	return workflow.RunCorpusExtract(ctx, client, provider, library, fragments, sourceLabel)
 }
@@ -69,6 +84,7 @@ func (r *ProviderRuntime) RunCorpusExtract(
 // when streaming is enabled.
 func (r *ProviderRuntime) RunRewrite(
 	ctx context.Context,
+	settings models.AppSettings,
 	provider models.ProviderSetting,
 	apiKey string,
 	streamByDefault bool,
@@ -76,6 +92,7 @@ func (r *ProviderRuntime) RunRewrite(
 	onDelta func(string),
 ) (string, error) {
 	req := workflow.BuildRewriteRequest(provider, streamByDefault, in)
+	req.Model = ResolveRoleModel(settings, provider, models.ModelRoleStyleEdit)
 	client := r.NewClient(provider, apiKey)
 	return workflow.RunRewrite(ctx, client, req, onDelta)
 }
@@ -83,6 +100,7 @@ func (r *ProviderRuntime) RunRewrite(
 // RunTranslationBatch translates targets sequentially against provider.
 func (r *ProviderRuntime) RunTranslationBatch(
 	ctx context.Context,
+	settings models.AppSettings,
 	provider models.ProviderSetting,
 	apiKey string,
 	targets []models.PlannedTranslation,
@@ -91,6 +109,7 @@ func (r *ProviderRuntime) RunTranslationBatch(
 ) bool {
 	client := r.NewClient(provider, apiKey)
 	requestBase := workflow.BuildTranslationRequest(provider)
+	requestBase.Model = ResolveRoleModel(settings, provider, models.ModelRoleTranslation)
 	return workflow.RunTranslationBatch(workflow.TranslationBatchJob{
 		Ctx:          ctx,
 		Client:       client,

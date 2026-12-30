@@ -114,7 +114,7 @@ func rejectedField(status int, body string, fields ...string) bool {
 	}
 	lower := strings.ToLower(body)
 	rejected := false
-	for _, phrase := range []string{"unsupported", "not supported", "unknown", "unrecognized", "invalid", "不支持", "未知"} {
+	for _, phrase := range []string{"unsupported", "not supported", "unknown", "unrecognized", "invalid", "not allowed", "unexpected", "不支持", "未知"} {
 		if strings.Contains(lower, phrase) {
 			rejected = true
 			break

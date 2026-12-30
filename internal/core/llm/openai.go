@@ -68,8 +68,11 @@ func (c *OpenAI) makeRequest(ctx context.Context, path string, body []byte, acce
 	} else if !c.isDeepSeek() {
 		req.Header.Set("X-Session-Affinity", c.sessionID)
 	}
-	if strings.TrimSpace(attemptID) != "" {
-		req.Header.Set("Idempotency-Key", attemptID)
+	if trimmedID := strings.TrimSpace(attemptID); trimmedID != "" {
+		req.Header.Set("Idempotency-Key", trimmedID)
+		if strings.HasPrefix(trimmedID, "scene-draft-") {
+			req.Header.Set("X-Scene-Draft", "1")
+		}
 	}
 	return req, nil
 }

@@ -28,6 +28,8 @@ type generationStats struct {
 	CacheWriteTokens int
 	VisibleChunks    int
 	ReasoningChunks  int
+	RetryCount       int
+	FinishReason     string
 	// Reported is true when the provider sent exact counts. Estimated says
 	// the numbers came from the local estimator instead, and the panel
 	// labels them rather than mixing them with measured values.

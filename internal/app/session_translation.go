@@ -283,10 +283,12 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 
 	batch := translationBatch{ctx: ctx, app: a, run: run, owner: owner, sourceVersion: sourceVersion}
 	providerCopy := *provider
+	settingsCopy := a.settings
 	go func() {
 		defer cancel()
 		ok := a.ai.RunTranslationBatch(
 			ctx,
+			settingsCopy,
 			providerCopy,
 			key,
 			targets,

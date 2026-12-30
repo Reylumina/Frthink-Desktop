@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -174,7 +175,7 @@ func (s *Session) startGeneration(
 	s.Payload.GeneratingMessageID = &generatingID
 	bumpRevSignal(a, &a.writer.writerChatRev)
 
-	model := provider.ResolvedModel()
+	model := runtime.ResolveRoleModel(a.settings, *provider, models.ModelRolePrimary)
 	if a.settingsCtrl.agentMode {
 		if override := strings.TrimSpace(a.settingsCtrl.activeAgentProfile().ModelOverride); override != "" && override != model {
 			model = override
@@ -271,6 +272,9 @@ func (s *Session) launchGeneration(launch generationLaunch) {
 			MaxTokens:         maxTokens,
 			SendStreamOptions: true,
 		},
+	}
+	if a.window != nil {
+		job.RetryPolicy = runtime.DefaultStreamRetryPolicy()
 	}
 
 	ctx, cancel := context.WithCancel(a.lifecycleContext())
@@ -393,8 +397,23 @@ func (s *Session) runGenerationAdapter(
 				flush(nil)
 			}
 		},
+		OnRetry: func(attempt int, maxAttempts int, _ time.Duration, _ runtime.RequestFault) {
+			phase := fmt.Sprintf("连接中断，正在恢复（%d/%d）", attempt+1, maxAttempts)
+			a.Update(func() {
+				if s.streamRun != run {
+					return
+				}
+				s.generation.RetryCount = attempt + 1
+				if s.AgentTask.Visible {
+					s.AgentTask.Phase = phase
+					s.recordAgentTaskEvent("running", phase)
+					bumpRevSignal(a, &a.settingsCtrl.agentTaskRev)
+				}
+			})
+		},
 		OnFinished: func(detail runtime.UsageDetail, reason string) {
 			flush(func() {
+				s.generation.FinishReason = reason
 				s.finishGenerationStats(detail)
 				s.finishStream(a, assistantID, model)
 				if runtime.TruncatedFinish(reason) {

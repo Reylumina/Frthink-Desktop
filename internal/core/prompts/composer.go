@@ -289,7 +289,12 @@ func SystemPrompt(blocks []PromptBlock) string {
 func WritingPrefixMessages(a PromptAssembly, fewShotMessages []models.LLMMessage) []models.LLMMessage {
 	blocks := WritingBlocks(a)
 	blocks = append(blocks, a.AppendedBlocks...)
+	return WritingPrefixFromBlocks(blocks, fewShotMessages)
+}
 
+// WritingPrefixFromBlocks partitions already-built (and optionally filtered)
+// blocks into system and read-only user context messages.
+func WritingPrefixFromBlocks(blocks []PromptBlock, fewShotMessages []models.LLMMessage) []models.LLMMessage {
 	isUserSide := func(block PromptBlock) bool {
 		switch block.Key {
 		case "body:authoritative", "task:continuation-anchor", "world:imitation-template":

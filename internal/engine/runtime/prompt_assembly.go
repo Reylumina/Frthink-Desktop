@@ -43,6 +43,7 @@ type PromptAssembly struct {
 	OmittedHistory  int
 	EstimatedTokens int
 	BodyLoadErr     error
+	POVResolution   prompts.POVResolution
 }
 
 // AssembleChatPrompt renders the writing prefix once, trims history against the
@@ -77,7 +78,6 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		in.EnabledUniverseIDs,
 		bodyRange,
 	).WithSourceDocuments(sourceDocs)
-	out.SourceIDs = assembly.SourceIDs()
 
 	history := in.History
 	if in.Settings.ExcludeAssistantChatHistory {
@@ -95,7 +95,37 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 	}
 	historyMessages := prompts.LLMMessages(history, policy)
 
-	prefix := prompts.WritingPrefixMessages(assembly, nil)
+	var latestUserText string
+	for _, msg := range slices.Backward(in.History) {
+		if msg.Role == models.RoleUser {
+			latestUserText = msg.Content()
+			break
+		}
+	}
+	if requested := prompts.ParseNarrativePOV(latestUserText); requested != "" {
+		activeChars := make([]models.CharacterCard, 0, len(in.World.Characters))
+		for _, card := range in.World.Characters {
+			if card.IsEnabled() {
+				activeChars = append(activeChars, card)
+			}
+		}
+		res := prompts.ResolveNarrativePOV(requested, activeChars)
+		out.POVResolution = res
+		assembly.AppendedBlocks = append(assembly.AppendedBlocks, prompts.WritingPOVBlock(res))
+	}
+
+	rawBlocks := prompts.WritingBlocks(assembly)
+	rawBlocks = append(rawBlocks, assembly.AppendedBlocks...)
+	filteredBlocks := prompts.FilterBlocks(rawBlocks, prompts.CompileOptions{
+		Purpose: prompts.PurposeWriting,
+	})
+	out.SourceIDs = make([]string, 0, len(filteredBlocks))
+	for _, block := range filteredBlocks {
+		if block.Key != "" {
+			out.SourceIDs = append(out.SourceIDs, block.Key)
+		}
+	}
+	prefix := prompts.WritingPrefixFromBlocks(filteredBlocks, nil)
 	if in.AgentMode {
 		agentSys := prompts.AgentSystemPrompt(
 			in.Agent,

@@ -71,6 +71,12 @@ func RunTranslationBatch(job TranslationBatchJob) bool {
 		}
 		request := job.RequestBase
 		request.Messages = prompts.TranslationMessages(item.Text)
+		if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, request.Messages, ""); err != nil {
+			if job.OnItemError != nil {
+				job.OnItemError(item, err)
+			}
+			return false
+		}
 		text, err := job.Client.Complete(job.Ctx, request)
 		if err != nil {
 			if llm.IsCancelled(err) {

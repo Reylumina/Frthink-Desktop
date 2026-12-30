@@ -361,6 +361,8 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 		OutputTokens:    stats.CompletionTokens,
 		VisibleChunks:   stats.VisibleChunks,
 		ReasoningChunks: stats.ReasoningChunks,
+		RetryCount:      stats.RetryCount,
+		FinishReason:    stats.FinishReason,
 	}))
 }
 
@@ -381,7 +383,13 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 	s.dropStreamBuffers()
 	s.markAgentTask("failed", "已失败")
 	if err != nil && !runtime.IsCancelled(err) {
-		s.StreamError = err.Error()
+		fault := runtime.ClassifyFault(err)
+		msg := err.Error()
+		if fault.Summary != "" && !strings.Contains(msg, fault.Summary) {
+			s.StreamError = fault.Summary + "：" + msg
+		} else {
+			s.StreamError = msg
+		}
 		s.dropEmptyAssistantVariant(messageID)
 	}
 	s.scheduleSave(a)
@@ -391,6 +399,7 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 			ElapsedMs:       stats.Duration.Milliseconds(),
 			VisibleChunks:   stats.VisibleChunks,
 			ReasoningChunks: stats.ReasoningChunks,
+			RetryCount:      stats.RetryCount,
 		}))
 	}
 }
