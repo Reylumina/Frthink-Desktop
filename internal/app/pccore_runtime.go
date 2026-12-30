@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/settingsview"
@@ -315,233 +314,150 @@ func (c *pcCoreController) exportDiagnosticsReport() {
 	})
 }
 
-type pcCoreBindOption struct {
-	key   string
-	label string
-}
-
-var pcCoreBindOptions = []pcCoreBindOption{
-	{models.CoreBindLAN, "局域网 (0.0.0.0)"},
-	{models.CoreBindTailscale, "Tailscale 直连 (100.64.0.0/10)"},
-	{models.CoreBindLoopback, "仅本机回环 (127.0.0.1)"},
+var pcCoreBindOptions = []settingsview.PCCoreBindOption{
+	{Key: models.CoreBindLAN, Label: "局域网 (0.0.0.0)"},
+	{Key: models.CoreBindTailscale, Label: "Tailscale 直连 (100.64.0.0/10)"},
+	{Key: models.CoreBindLoopback, Label: "仅本机回环 (127.0.0.1)"},
 }
 
 func (c *pcCoreController) card() {
-	ui.Dynamic(func() {
-		c.rev.Get()
-		running, addr := false, ""
-		if c.pcCore != nil {
-			running, addr = c.pcCore.Status()
-		}
-		statusText := "未启动"
-		if running {
-			statusText = "运行中（" + addr + "）"
-		}
-
-		moduleCard(moduleHead{
-			Title: "PC Core 联动",
-			State: statusText,
-		}, func() {
-			c.backendRow(running)
-			divider()
-
-			settings := &c.app.settings
-			enabled := settings.CoreServerEnabled
-			settingsview.Switch(&enabled, "启用局域网 / Tailscale 服务", func() {
-				settings.CoreServerEnabled = enabled
-				c.syncServer()
-				c.app.scheduleSettingsSave()
-				c.bumpRev()
-			})
-			divider()
-
-			c.bindPortRow()
-			c.tokenSection()
-			c.addressRows()
-		})
-	})
-}
-
-func (c *pcCoreController) backendRow(running bool) {
-	ctx := ui.Current()
 	settings := &c.app.settings
 	backendValues := [...]distillBackend{distillBackendOnline, distillBackendPCCore}
-	backendLabels := [...]string{"在线蒸馏（当前模型）", "本地 PC Core 服务"}
-	currentIdx := slices.Index(backendValues[:], configuredDistillBackend(*settings))
-	backendChoice := backendLabels[max(currentIdx, 0)]
-	ui.Row().Style(formRowStyle).Children(func() {
-		ui.Text("重型蒸馏后端").Style(
-			style.FontSize(TypeUISize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
-			style.Grow(1),
-		)
-		ui.Column().Style(style.Width(200)).Children(func() {
-			settingsview.Select(&backendChoice, backendLabels[:], func() {
-				nextBackend := backendValues[max(slices.Index(backendLabels[:], backendChoice), 0)]
-				if string(nextBackend) == settings.HeavyDistillationBackend {
-					return
-				}
-				settings.HeavyDistillationBackend = string(nextBackend)
-				c.app.scheduleSettingsSave()
-				c.bumpRev()
-			})
-		})
-	})
-	if configuredDistillBackend(*settings) == distillBackendPCCore && !running {
-		ui.Text("本地服务未运行，重型蒸馏将回退在线模式。").Key("pc-core-backend-note").Style(
-			style.FontSize(TypeCaptionSize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Warning })),
-			motionCollapse,
-		)
+	backendLabels := []string{"在线蒸馏（当前模型）", "本地 PC Core 服务"}
+	if c.corePortDraft == "" {
+		c.corePortDraft = strconv.Itoa(settings.CoreServerPort)
 	}
-}
-
-func (c *pcCoreController) bindPortRow() {
-	settings := &c.app.settings
-	labels := make([]string, len(pcCoreBindOptions))
-	for i, option := range pcCoreBindOptions {
-		labels[i] = option.label
-	}
-	currentIdx := slices.IndexFunc(pcCoreBindOptions, func(option pcCoreBindOption) bool {
-		return option.key == settings.CoreBindMode
-	})
-	choice := pcCoreBindOptions[max(currentIdx, 0)].label
-	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter), style.Align(style.Start)).Children(func() {
-		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingsview.Label("监听模式")
-			settingsview.Select(&choice, labels, func() {
-				c.applyBindMode(choice)
-			})
-		})
-		ui.Column().Style(style.Width(140), style.Gap(Space1)).Children(func() {
-			settingsview.Label("端口")
-			if c.corePortDraft == "" {
-				c.corePortDraft = strconv.Itoa(settings.CoreServerPort)
+	settingsview.RenderPCCoreCard(settingsview.PCCoreCardProps{
+		Rev: &c.rev,
+		Running: func() (bool, string) {
+			if c.pcCore == nil {
+				return false, ""
 			}
-			settingsview.TextInput(&c.corePortDraft, "端口", strconv.Itoa(models.DefaultCoreServerPort), false, func() {
-				if v, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft)); err == nil && v > 0 && v <= 65535 {
-					settings.CoreServerPort = v
-					c.app.scheduleSettingsSave()
-				}
+			return c.pcCore.Status()
+		},
+		BackendLabels: backendLabels,
+		BackendChoice: func() string {
+			idx := slices.Index(backendValues[:], configuredDistillBackend(*settings))
+			return backendLabels[max(idx, 0)]
+		},
+		OnBackendChange: func(label string) {
+			next := backendValues[max(slices.Index(backendLabels, label), 0)]
+			if string(next) == settings.HeavyDistillationBackend {
+				return
+			}
+			settings.HeavyDistillationBackend = string(next)
+			c.app.scheduleSettingsSave()
+			c.bumpRev()
+		},
+		ShowFallbackNote: func(running bool) bool {
+			return configuredDistillBackend(*settings) == distillBackendPCCore && !running
+		},
+		Enabled: func() bool { return settings.CoreServerEnabled },
+		OnToggleEnabled: func(enabled bool) {
+			settings.CoreServerEnabled = enabled
+			c.syncServer()
+			c.app.scheduleSettingsSave()
+			c.bumpRev()
+		},
+		BindOptions: pcCoreBindOptions,
+		BindChoice: func() string {
+			idx := slices.IndexFunc(pcCoreBindOptions, func(option settingsview.PCCoreBindOption) bool {
+				return option.Key == settings.CoreBindMode
 			})
-		})
+			return pcCoreBindOptions[max(idx, 0)].Label
+		},
+		OnBindModeChange: c.applyBindMode,
+		PortDraft:        &c.corePortDraft,
+		DefaultPortLabel: strconv.Itoa(models.DefaultCoreServerPort),
+		OnPortChange: func() {
+			if v, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft)); err == nil && v > 0 && v <= 65535 {
+				settings.CoreServerPort = v
+				c.app.scheduleSettingsSave()
+			}
+		},
+		Token:       &settings.CoreDeviceToken,
+		MinTokenLen: runtime.MinDeviceTokenLen(),
+		ShowTokenWarning: func() bool {
+			return settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < runtime.MinDeviceTokenLen()
+		},
+		OnTokenChange: func() { c.app.scheduleSettingsSave() },
+		OnGenerateToken: func() {
+			tok, err := runtime.GenerateDeviceToken()
+			if err != nil {
+				return
+			}
+			settings.CoreDeviceToken = tok
+			c.syncServer()
+			c.app.scheduleSettingsSave()
+			c.app.Toast("已生成 48 位设备令牌")
+			c.bumpRev()
+		},
+		OnCopyToken: func() {
+			c.app.copyMessageText(strings.TrimSpace(settings.CoreDeviceToken))
+		},
+		OnApplyRestart: func() {
+			c.syncServer()
+			c.app.scheduleSettingsSave()
+		},
+		Addresses: c.discoveredAddresses,
+		OnCopyAddress: func(url string) {
+			c.app.copyMessageText(url)
+		},
 	})
 }
 
 func (c *pcCoreController) applyBindMode(choice string) {
 	settings := &c.app.settings
-	idx := slices.IndexFunc(pcCoreBindOptions, func(option pcCoreBindOption) bool {
-		return option.label == choice
+	idx := slices.IndexFunc(pcCoreBindOptions, func(option settingsview.PCCoreBindOption) bool {
+		return option.Label == choice
 	})
-	if idx < 0 || pcCoreBindOptions[idx].key == settings.CoreBindMode {
+	if idx < 0 || pcCoreBindOptions[idx].Key == settings.CoreBindMode {
 		return
 	}
-	settings.CoreBindMode = pcCoreBindOptions[idx].key
+	settings.CoreBindMode = pcCoreBindOptions[idx].Key
 	c.syncServer()
 	c.app.scheduleSettingsSave()
 	c.bumpRev()
 }
 
-func (c *pcCoreController) tokenSection() {
-	ctx := ui.Current()
-	settings := &c.app.settings
-	ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-		settingsview.Label("设备令牌（至少 32 位）")
-		settingsview.TextInput(&settings.CoreDeviceToken, "设备令牌", "至少 32 位设备令牌", false, func() {
-			c.app.scheduleSettingsSave()
-		})
-		ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-			secondaryButton("生成新令牌").OnClick(func() {
-				tok, err := runtime.GenerateDeviceToken()
-				if err != nil {
-					return
-				}
-				settings.CoreDeviceToken = tok
-				c.syncServer()
-				c.app.scheduleSettingsSave()
-				c.app.Toast("已生成 48 位设备令牌")
-				c.bumpRev()
-			})
-			secondaryButton("复制令牌").OnClick(func() {
-				c.app.copyMessageText(strings.TrimSpace(settings.CoreDeviceToken))
-			})
-			secondaryButton("应用并重启服务").OnClick(func() {
-				c.syncServer()
-				c.app.scheduleSettingsSave()
-			})
-		})
-		if settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < runtime.MinDeviceTokenLen() {
-			ui.Textf("非本机回环监听需要至少 %d 位设备令牌。", runtime.MinDeviceTokenLen()).Style(
-				style.FontSize(TypeCaptionSize),
-				style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Danger })),
-			)
-		}
-	})
-}
-
-func (c *pcCoreController) addressRows() {
+func (c *pcCoreController) discoveredAddresses() []settingsview.PCCoreAddress {
 	lanIPs, tsIPs := c.localInterfaceIPs()
 	if len(lanIPs) == 0 && len(tsIPs) == 0 {
-		return
+		return nil
 	}
-	settings := &c.app.settings
-	divider()
+	port := c.app.settings.CoreServerPort
+	addrs := make([]settingsview.PCCoreAddress, 0, 2)
 	if len(lanIPs) > 0 {
-		c.addressRow("局域网地址", fmt.Sprintf("http://%s:%d", lanIPs[0], settings.CoreServerPort))
+		addrs = append(addrs, settingsview.PCCoreAddress{
+			Label: "局域网地址",
+			URL:   fmt.Sprintf("http://%s:%d", lanIPs[0], port),
+		})
 	}
 	if len(tsIPs) > 0 {
-		c.addressRow("Tailscale 地址", fmt.Sprintf("http://%s:%d", tsIPs[0], settings.CoreServerPort))
-	}
-}
-
-func (c *pcCoreController) addressRow(label, url string) {
-	ctx := ui.Current()
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.MinHeight(ControlHeightRow),
-		style.Gap(Space2),
-		style.Align(style.Center),
-	).Children(func() {
-		ui.Text(label).Style(
-			style.FontSize(TypeUISize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.Ink })),
-			style.Grow(1),
-		)
-		ui.Text(url).Style(
-			style.FontSize(TypeSmallSize),
-			style.TextColor(deskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-			style.FontFeatures("tnum"),
-		)
-		textAction("复制").OnClick(func() {
-			c.app.copyMessageText(url)
+		addrs = append(addrs, settingsview.PCCoreAddress{
+			Label: "Tailscale 地址",
+			URL:   fmt.Sprintf("http://%s:%d", tsIPs[0], port),
 		})
-	})
+	}
+	return addrs
 }
 
 func (c *pcCoreController) diagnosticsCard() {
-	ui.Dynamic(func() {
-		c.rev.Get()
-		diag := c.app.diagnostics
-		count := 0
-		if diag != nil {
-			count = diag.Count()
-		}
-		moduleCard(moduleHead{
-			Title: "任务诊断",
-			State: fmt.Sprintf("%d 条", count),
-		}, func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				secondaryButton("导出诊断报告").OnClick(func() {
-					c.exportDiagnosticsReport()
-				})
-				secondaryButton("清空记录").OnClick(func() {
-					if d := c.app.diagnostics; d != nil {
-						d.Clear()
-						c.app.Toast("已清空诊断记录")
-						c.bumpRev()
-					}
-				})
-			})
-		})
+	settingsview.RenderDiagnosticsCard(settingsview.DiagnosticsCardProps{
+		Rev: &c.rev,
+		Count: func() int {
+			if c.app.diagnostics == nil {
+				return 0
+			}
+			return c.app.diagnostics.Count()
+		},
+		OnExport: c.exportDiagnosticsReport,
+		OnClear: func() {
+			if d := c.app.diagnostics; d != nil {
+				d.Clear()
+				c.app.Toast("已清空诊断记录")
+				c.bumpRev()
+			}
+		},
 	})
 }

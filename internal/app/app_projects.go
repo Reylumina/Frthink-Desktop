@@ -1,10 +1,7 @@
 package app
 
 import (
-	"fmt"
-	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -122,118 +119,9 @@ func (c *shelfController) NewProject(title string) {
 // NewProject forwards to the shelf controller for external callers (main menu).
 func (a *App) NewProject(title string) { a.shelf.NewProject(title) }
 
-// checkPayloadPresent fails when a project directory has no payload.json. The
-// message matches the open path's wording so the toast reads the same wherever the
-// fault is caught.
+// checkPayloadPresent fails when a project directory has no payload.json.
 func checkPayloadPresent(ws *workspace.Service, project models.Project) error {
-	exists, err := ws.HasPayload(project.ID)
-	if err != nil {
-		return fmt.Errorf("打开书项目失败：%w", err)
-	}
-	if !exists {
-		return fmt.Errorf("打开书项目失败：payload.json 不存在")
-	}
-	return nil
-}
-
-// openBodyWindow loads the paged tail of a book and returns the window the writer
-// scrolls through. Inline books open without pages; missing metadata over existing
-// pages or a tail that disagrees with its metadata returns an error and blocks saves.
-func openBodyWindow(ws *workspace.Service, project models.Project, payload *models.ProjectPayload) (*workspace.BodyWindow, string) {
-	meta, err := ws.LoadBodyMeta(project.ID)
-	if err != nil {
-		return nil, "正文分页信息读取失败：" + err.Error()
-	}
-	if meta == nil {
-		if ws.HasBodyPages(project.ID) {
-			return nil, "正文页文件存在，但分页元信息缺失"
-		}
-		return nil, ""
-	}
-	if meta.PageCount <= 0 {
-		return nil, ""
-	}
-	if !workspace.BodyInline(meta.PageCount) && meta.ParagraphFormat < models.BodyParagraphFormat {
-		var migrateErr string
-		meta, migrateErr = migrateLegacyPagedBody(ws, project.ID, payload, meta)
-		if migrateErr != "" {
-			return nil, migrateErr
-		}
-	}
-	if len(payload.Chapters) == 0 {
-		payload.Chapters = slices.Clone(meta.Chapters)
-	}
-	window, tail, message := loadTailWindow(ws, project, meta)
-	if tail != "" {
-		payload.Manuscript = tail
-	}
-	if window == nil && payload.Manuscript == "" {
-		if body, exists, bodyErr := ws.LoadBody(project.ID); bodyErr != nil {
-			message = "正文分页读取失败：" + bodyErr.Error()
-		} else if exists {
-			payload.Manuscript = body
-		}
-	}
-	return window, message
-}
-
-// migrateLegacyPagedBody rewrites a paged book whose pages still use blank-line
-// paragraphs, so the tail window, prefix pages and stored offsets all describe
-// the same text before the editor opens.
-func migrateLegacyPagedBody(ws *workspace.Service, projectID string, payload *models.ProjectPayload, meta *workspace.BodyMeta) (*workspace.BodyMeta, string) {
-	full, exists, err := ws.LoadBody(projectID)
-	if err != nil {
-		return nil, "正文分页读取失败：" + err.Error()
-	}
-	if !exists {
-		return nil, "正文分页文件缺失"
-	}
-	if len(payload.Chapters) == 0 {
-		payload.Chapters = slices.Clone(meta.Chapters)
-	}
-	payload.Manuscript = full
-	payload.NormalizeBodyText(0)
-
-	chapters := payload.Chapters
-	if len(chapters) == 0 {
-		chapters = models.ScanChapters(payload.Manuscript)
-	}
-	updated, err := ws.SaveBodyWindow(projectID, payload.Manuscript, 0, 0, 0, chapters)
-	if err != nil {
-		return nil, "正文分页规范化失败：" + err.Error()
-	}
-	payload.Manuscript = ""
-	payload.Chapters = updated.Chapters
-	return updated, ""
-}
-
-// loadTailWindow reads and validates the last two pages a paged book opens on.
-func loadTailWindow(ws *workspace.Service, project models.Project, meta *workspace.BodyMeta) (*workspace.BodyWindow, string, string) {
-	if workspace.BodyInline(meta.PageCount) {
-		return nil, "", ""
-	}
-	startPage := meta.PageCount - 2
-	start := startPage * meta.PageSize
-	if startPage < len(meta.PageStarts) {
-		start = meta.PageStarts[startPage]
-	}
-	tail, err := ws.LoadBodyRange(project.ID, startPage, meta.PageCount)
-	switch {
-	case err != nil:
-		return nil, "", "正文尾页读取失败：" + err.Error()
-	case start+models.UTF16Length(tail) != meta.UTF16Length:
-		return nil, "", "正文尾页长度与元信息不一致"
-	}
-	prefix := meta.CharacterCount - utf8.RuneCountInString(tail)
-	if prefix < 0 {
-		return nil, "", "正文页字符数与元信息不一致"
-	}
-	window := &workspace.BodyWindow{
-		StartPage: startPage, StartUTF16: start, PrefixCharacterCount: prefix,
-		TotalUTF16: meta.UTF16Length, TotalCharacterCount: meta.CharacterCount,
-		PageStarts: slices.Clone(meta.PageStarts), PageSize: meta.PageSize,
-	}
-	return window, tail, ""
+	return ws.CheckPayloadPresent(project.ID)
 }
 
 // OpenProject saves the current book, loads the chosen one and routes to it. The
@@ -364,66 +252,25 @@ type projectSnapshot struct {
 	failed         error
 }
 
-// readProjectSnapshot is the blocking half of an open: store reads and the
-// one-time legacy paged-body rewrite, with no App state, so it is safe to run on
-// a goroutine.
+// readProjectSnapshot is the blocking half of an open: delegates to
+// workspace.Service.OpenBook and trims request snapshots off the UI thread.
 func readProjectSnapshot(ws *workspace.Service, project models.Project) projectSnapshot {
-	snapshot := projectSnapshot{project: project}
-	// A project is created together with its payload, so a missing file means the
-	// directory lost it. Opening it as an empty book would let the next save
-	// overwrite what is left, so the open stops here and reports that payload.json
-	// is missing.
-	if err := checkPayloadPresent(ws, project); err != nil {
-		snapshot.failed = err
-		return snapshot
+	res := ws.OpenBook(project)
+	if res.Failed == nil {
+		runtime.TrimRequestSnapshots(&res.Payload)
 	}
-	payload, err := ws.LoadPayload(project.ID)
-	if err != nil {
-		snapshot.failed = fmt.Errorf("打开书项目失败：%w", err)
-		return snapshot
-	}
-	runtime.TrimRequestSnapshots(&payload)
-	snapshot.payload = payload
-	snapshot.window, snapshot.bodyError = openBodyWindow(ws, project, &snapshot.payload)
-	if journal, jErr := ws.LoadDraftJournal(project.ID); jErr == nil &&
-		len(journal.Deltas) > 0 && journal.BaseVersion == project.Revision {
-		last := journal.Deltas[len(journal.Deltas)-1]
-		switch {
-		case snapshot.window == nil:
-			snapshot.payload.Manuscript = last.Text
-			snapshot.draftRecovered = true
-		case last.Start == snapshot.window.StartUTF16:
-			snapshot.payload.Manuscript = last.Text
-			snapshot.draftRecovered = true
-		case last.Start >= 0 && last.Start < snapshot.window.StartUTF16 &&
-			models.UTF16Length(last.Text) == snapshot.window.TotalUTF16-last.Start:
-			// The draft was written after the author expanded earlier pages;
-			// trim its extra prefix back to the default tail window.
-			snapshot.payload.Manuscript = utf16Suffix(last.Text, snapshot.window.StartUTF16-last.Start)
-			snapshot.draftRecovered = true
-		default:
-			snapshot.draftSkipped = true
-		}
-	}
-	snapshot.source, snapshot.sourceErr = ws.LoadSource(project.ID)
-	snapshot.translations, snapshot.translationErr = ws.LoadTranslations(project.ID)
-	if snapshot.bodyError == "" {
-		normalizeLoadedProjectBody(&snapshot.payload, snapshot.window)
-	}
-	return snapshot
-}
-
-// normalizeLoadedProjectBody applies the single-newline convention to the
-// loaded body and keeps the paged window totals aligned with it.
-func normalizeLoadedProjectBody(payload *models.ProjectPayload, window *workspace.BodyWindow) {
-	base := 0
-	if window != nil {
-		base = window.StartUTF16
-	}
-	body := payload.NormalizeBodyText(base)
-	if window != nil {
-		window.TotalUTF16 = base + body.UTF16Len()
-		window.TotalCharacterCount = window.PrefixCharacterCount + body.RuneLen()
+	return projectSnapshot{
+		project:        res.Project,
+		payload:        res.Payload,
+		window:         res.Window,
+		bodyError:      res.BodyError,
+		source:         res.Source,
+		sourceErr:      res.SourceErr,
+		translations:   res.Translations,
+		translationErr: res.TranslationErr,
+		draftRecovered: res.DraftRecovered,
+		draftSkipped:   res.DraftSkipped,
+		failed:         res.Failed,
 	}
 }
 

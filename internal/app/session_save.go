@@ -1,10 +1,8 @@
 package app
 
 import (
-	"fmt"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui/richtext"
 
@@ -62,171 +60,51 @@ func (s *Session) takeSnapshot(clone bool) saveSnapshot {
 }
 
 // saveResult is what the UI thread applies once the files are written.
-type saveResult struct {
-	project    models.Project
-	touched    bool
-	paged      bool
-	inline     string
-	chapters   []models.Chapter
-	characters int
-	utf16      int
-	pageStarts []int
-	pageSize   int
+type saveResult = workspace.BookSaveResult
 
-	// bodySaved reports whether the manuscript pages were rewritten. A
-	// metadata-only save leaves the body files untouched.
-	bodySaved     bool
-	wroteSource   bool
-	bodyVersion   uint64
-	sourceVersion uint64
-
-	sourceErr  error
-	bodyErr    error
-	payloadErr error
-	touchErr   error
-}
-
-// writeSave performs the store writes for one snapshot. It reads and writes no
-// session or app state, which is what lets an autosave run off the UI thread.
+// writeSave adapts a UI-captured saveSnapshot into workspace.Service.SaveBook.
 func writeSave(ws *workspace.Service, snap saveSnapshot) saveResult {
-	saved := saveResult{
-		bodyVersion:   snap.bodyVersion,
-		sourceVersion: snap.sourceVersion,
+	in := workspace.BookSaveInput{
+		Project:       snap.Project,
+		ProjectID:     snap.ProjectID,
+		Payload:       snap.Payload,
+		Window:        snap.Window,
+		HasSource:     snap.hasSource,
+		BodyDirty:     snap.bodyDirty,
+		BodyVersion:   snap.bodyVersion,
+		SourceVersion: snap.sourceVersion,
 	}
-
+	if snap.bodyDirty {
+		in.BodyText = snap.Body.String()
+	}
 	if snap.hasSource {
-		if err := ws.SaveSource(snap.ProjectID, snap.Source.String()); err != nil {
-			saved.sourceErr = err
-		} else {
-			saved.wroteSource = true
-		}
+		in.SourceText = snap.Source.String()
 	}
-
-	switch {
-	case snap.Window != nil:
-		window := snap.Window
-		if snap.bodyDirty {
-			text := snap.Body.String()
-			meta, err := ws.SaveBodyWindow(
-				snap.ProjectID, text, window.StartPage, window.StartUTF16,
-				window.PrefixCharacterCount, models.ScanChapters(text),
-			)
-			if err != nil {
-				saved.bodyErr = err
-				return saved
-			}
-			if meta == nil {
-				saved.bodyErr = fmt.Errorf("元信息缺失")
-				return saved
-			}
-			saved.bodySaved = true
-			saved.chapters = meta.Chapters
-			saved.characters = meta.CharacterCount
-			saved.utf16 = meta.UTF16Length
-			saved.pageStarts = meta.PageStarts
-			saved.pageSize = meta.PageSize
-			snap.Payload.Chapters = meta.Chapters
-			if !workspace.BodyInline(meta.PageCount) || window.StartPage > 0 {
-				snap.Payload.Manuscript = ""
-				saved.paged = true
-			} else {
-				snap.Payload.Manuscript = text
-				saved.inline = text
-			}
-		} else {
-			saved.characters = window.TotalCharacterCount
-			saved.utf16 = window.TotalUTF16
-			saved.pageStarts = window.PageStarts
-			saved.pageSize = window.PageSize
-			saved.inline = snap.Payload.Manuscript
-			saved.paged = snap.Payload.Manuscript == ""
-		}
-		if err := ws.SavePayload(snap.ProjectID, snap.Payload); err != nil {
-			saved.payloadErr = err
-			return saved
-		}
-	case snap.bodyDirty:
-		text := snap.Body.String()
-		meta, err := ws.SaveBodyWindow(snap.ProjectID, text, 0, 0, 0, models.ScanChapters(text))
-		if err != nil {
-			saved.bodyErr = err
-			return saved
-		}
-		if meta == nil {
-			saved.bodyErr = fmt.Errorf("元信息缺失")
-			return saved
-		}
-		saved.bodySaved = true
-		saved.chapters = meta.Chapters
-		saved.characters = meta.CharacterCount
-		saved.utf16 = meta.UTF16Length
-		saved.pageStarts = meta.PageStarts
-		saved.pageSize = meta.PageSize
-		snap.Payload.Chapters = meta.Chapters
-		if !workspace.BodyInline(meta.PageCount) {
-			snap.Payload.Manuscript = ""
-			saved.paged = true
-		} else {
-			snap.Payload.Manuscript = text
-			saved.inline = text
-		}
-		if err := ws.SavePayload(snap.ProjectID, snap.Payload); err != nil {
-			saved.payloadErr = err
-			return saved
-		}
-	default:
-		saved.inline = snap.Payload.Manuscript
-		saved.characters = utf8.RuneCountInString(snap.Payload.Manuscript)
-		saved.utf16 = models.UTF16Length(snap.Payload.Manuscript)
-		if snap.Payload.Manuscript == "" && snap.Project.BodyCharacterCount != nil {
-			saved.characters = *snap.Project.BodyCharacterCount
-			if snap.Project.BodyUTF16Length != nil {
-				saved.utf16 = *snap.Project.BodyUTF16Length
-			}
-		}
-		if err := ws.SavePayload(snap.ProjectID, snap.Payload); err != nil {
-			saved.payloadErr = err
-			return saved
-		}
-	}
-
-	_ = ws.ClearDraftJournal(snap.ProjectID)
-	count, units := saved.characters, saved.utf16
-	project := snap.Project
-	project.BodyCharacterCount = &count
-	project.BodyUTF16Length = &units
-	touched, err := ws.TouchProject(project)
-	if err != nil {
-		saved.touchErr = err
-	} else {
-		saved.project = touched
-		saved.touched = true
-	}
-	return saved
+	return ws.SaveBook(in)
 }
 
 // applySave updates the session and the shelf from a finished write. Each
 // failure is reported; only a failure of the manuscript itself stops the
 // success bookkeeping, because the other files are written independently.
 func (s *Session) applySave(a sessionSaveHost, result saveResult) {
-	if result.sourceErr != nil {
-		a.Error("保存翻译原文失败：" + result.sourceErr.Error())
+	if result.SourceErr != nil {
+		a.Error("保存翻译原文失败：" + result.SourceErr.Error())
 	}
-	if result.bodyErr != nil {
-		msg := "保存正文分页失败：" + result.bodyErr.Error()
+	if result.BodyErr != nil {
+		msg := "保存正文分页失败：" + result.BodyErr.Error()
 		s.BodyWriteError = msg
 		a.Error(msg)
 	}
-	if result.payloadErr != nil {
-		a.Error("保存失败：" + result.payloadErr.Error())
+	if result.PayloadErr != nil {
+		a.Error("保存失败：" + result.PayloadErr.Error())
 	}
-	if result.touchErr != nil {
-		a.Error("更新书项目信息失败：" + result.touchErr.Error())
+	if result.TouchErr != nil {
+		a.Error("更新书项目信息失败：" + result.TouchErr.Error())
 	}
-	if result.wroteSource && s.translator.Source != nil && s.translator.Source.Version() == result.sourceVersion {
+	if result.WroteSource && s.translator.Source != nil && s.translator.Source.Version() == result.SourceVersion {
 		s.translator.Source.MarkSaved()
 	}
-	if result.bodyErr != nil || result.payloadErr != nil {
+	if result.BodyErr != nil || result.PayloadErr != nil {
 		s.saveStatusRev.Set(s.saveStatusRev.Peek() + 1)
 		a.invalidateSidebar()
 		return
@@ -235,15 +113,15 @@ func (s *Session) applySave(a sessionSaveHost, result saveResult) {
 	s.BodyWriteError = ""
 	s.commitBodySave(result)
 	s.lastSaved = time.Now()
-	if result.touched {
-		s.Project.Revision = result.project.Revision
-		s.Project.UpdatedAt = result.project.UpdatedAt
-		if result.project.BodyCharacterCount != nil {
-			count := *result.project.BodyCharacterCount
+	if result.Touched {
+		s.Project.Revision = result.Project.Revision
+		s.Project.UpdatedAt = result.Project.UpdatedAt
+		if result.Project.BodyCharacterCount != nil {
+			count := *result.Project.BodyCharacterCount
 			s.Project.BodyCharacterCount = &count
 		}
-		if result.project.BodyUTF16Length != nil {
-			units := *result.project.BodyUTF16Length
+		if result.Project.BodyUTF16Length != nil {
+			units := *result.Project.BodyUTF16Length
 			s.Project.BodyUTF16Length = &units
 		}
 		a.replaceProject(s.Project)
@@ -253,38 +131,38 @@ func (s *Session) applySave(a sessionSaveHost, result saveResult) {
 }
 
 func (s *Session) commitBodySave(result saveResult) {
-	if s.Body.Version() != result.bodyVersion {
+	if s.Body.Version() != result.BodyVersion {
 		return
 	}
-	if result.bodySaved {
+	if result.BodySaved {
 		s.applySavedBody(result)
 	}
-	s.WordCount = result.characters
+	s.WordCount = result.Characters
 }
 
 func (s *Session) applySavedBody(result saveResult) {
 	s.Body.MarkSaved()
 	s.bodyDirty = false
-	s.Payload.Chapters = result.chapters
-	if !result.paged {
-		s.Payload.Manuscript = result.inline
+	s.Payload.Chapters = result.Chapters
+	if !result.Paged {
+		s.Payload.Manuscript = result.Inline
 		s.BodyWindow = nil
 		return
 	}
 	s.Payload.Manuscript = ""
 	if s.BodyWindow == nil {
 		s.BodyWindow = &workspace.BodyWindow{
-			TotalUTF16:          result.utf16,
-			TotalCharacterCount: result.characters,
-			PageStarts:          slices.Clone(result.pageStarts),
-			PageSize:            result.pageSize,
+			TotalUTF16:          result.UTF16,
+			TotalCharacterCount: result.Characters,
+			PageStarts:          slices.Clone(result.PageStarts),
+			PageSize:            result.PageSize,
 		}
 		return
 	}
-	s.BodyWindow.TotalUTF16 = result.utf16
-	s.BodyWindow.TotalCharacterCount = result.characters
-	s.BodyWindow.PageStarts = slices.Clone(result.pageStarts)
-	s.BodyWindow.PageSize = result.pageSize
+	s.BodyWindow.TotalUTF16 = result.UTF16
+	s.BodyWindow.TotalCharacterCount = result.Characters
+	s.BodyWindow.PageStarts = slices.Clone(result.PageStarts)
+	s.BodyWindow.PageSize = result.PageSize
 }
 
 func (a *App) replaceProject(project models.Project) {

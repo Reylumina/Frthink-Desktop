@@ -461,14 +461,7 @@ func (s *Session) SaveAsync(a *App) {
 }
 
 func utf16Suffix(text string, offset int) string {
-	if offset <= 0 || text == "" {
-		return text
-	}
-	cut := byteOffsetForUTF16(text, offset)
-	if cut >= len(text) {
-		return ""
-	}
-	return text[cut:]
+	return workspace.UTF16Suffix(text, offset)
 }
 
 // windowUTF16 is the UTF-16 length of the loaded manuscript window. The chapter
@@ -479,24 +472,6 @@ func (s *Session) windowUTF16() int {
 		return 0
 	}
 	return s.Body.UTF16Len()
-}
-
-func byteOffsetForUTF16(text string, units int) int {
-	if units <= 0 {
-		return 0
-	}
-	used := 0
-	for offset, r := range text {
-		if used >= units {
-			return offset
-		}
-		width := utf16.RuneLen(r)
-		if used+width > units {
-			return offset
-		}
-		used += width
-	}
-	return len(text)
 }
 
 // utf16PrefixLength is the UTF-16 length of the first runes of text.
