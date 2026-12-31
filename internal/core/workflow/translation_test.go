@@ -59,7 +59,7 @@ func TestRunTranslationBatch(t *testing.T) {
 		},
 	}
 	done := RunTranslationBatch(TranslationBatchJob{
-		Ctx:         context.Background(),
+		Ctx:         t.Context(),
 		Client:      okClient,
 		RequestBase: base,
 		Targets:     targets,
@@ -79,7 +79,7 @@ func TestRunTranslationBatch(t *testing.T) {
 		},
 	}
 	done = RunTranslationBatch(TranslationBatchJob{
-		Ctx:         context.Background(),
+		Ctx:         t.Context(),
 		Client:      errClient,
 		RequestBase: base,
 		Targets:     targets,
@@ -97,7 +97,7 @@ func TestRunTranslationBatch(t *testing.T) {
 		},
 	}
 	done = RunTranslationBatch(TranslationBatchJob{
-		Ctx:         context.Background(),
+		Ctx:         t.Context(),
 		Client:      cancelClient,
 		RequestBase: base,
 		Targets:     targets,
@@ -123,7 +123,8 @@ func TestRunTranslationBatchInjectsGlossaryPerSegment(t *testing.T) {
 	var seen []llm.Request
 	client := &stubLLMClient{
 		completeFn: func(_ context.Context, req llm.Request) (string, error) {
-			if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, req.Messages, prompts.TranslationSystem); err != nil {
+			expectedSystem := prompts.TranslationSystemWithGlossary(req.Messages[1].Content, glossary)
+			if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, req.Messages, expectedSystem); err != nil {
 				return "", err
 			}
 			seen = append(seen, req)
@@ -140,10 +141,16 @@ func TestRunTranslationBatchInjectsGlossaryPerSegment(t *testing.T) {
 	if !done || len(seen) != 2 {
 		t.Fatalf("done=%v seen=%d, want (true, 2)", done, len(seen))
 	}
-	if !strings.Contains(seen[0].Messages[1].Content, "Alice → 爱丽丝") || strings.Contains(seen[0].Messages[1].Content, "Bob") {
-		t.Fatalf("segment 0 glossary mismatch: %q", seen[0].Messages[1].Content)
+	if !strings.Contains(seen[0].Messages[0].Content, "Alice → 爱丽丝") || strings.Contains(seen[0].Messages[0].Content, "Bob") {
+		t.Fatalf("segment 0 glossary mismatch: %q", seen[0].Messages[0].Content)
 	}
-	if !strings.Contains(seen[1].Messages[1].Content, "Bob → 鲍勃") || strings.Contains(seen[1].Messages[1].Content, "Alice") {
-		t.Fatalf("segment 1 glossary mismatch: %q", seen[1].Messages[1].Content)
+	if seen[0].Messages[1].Content != "Alice walked home." {
+		t.Fatalf("segment 0 user message should stay verbatim, got %q", seen[0].Messages[1].Content)
+	}
+	if !strings.Contains(seen[1].Messages[0].Content, "Bob → 鲍勃") || strings.Contains(seen[1].Messages[0].Content, "Alice") {
+		t.Fatalf("segment 1 glossary mismatch: %q", seen[1].Messages[0].Content)
+	}
+	if seen[1].Messages[1].Content != "Bob waited." {
+		t.Fatalf("segment 1 user message should stay verbatim, got %q", seen[1].Messages[1].Content)
 	}
 }

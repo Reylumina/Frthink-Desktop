@@ -11,6 +11,7 @@ import (
 
 	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
+	"frthink/internal/core/prompts"
 	"frthink/internal/core/revision"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
@@ -269,10 +270,19 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 			m.Item("复制", func() {
 				a.copyMessageText(message.Content())
 			})
+			m.Item("编辑", func() {
+				c.openBubbleEdit(s, message)
+			})
 			m.Item("追加到末尾", func() {
 				s.AppendToManuscript(a, *message)
 			})
 			if message.Role == models.RoleAssistant {
+				m.Item("续写", func() {
+					c.continueFromBubble(s, message)
+				})
+				m.Item("翻译", func() {
+					c.openBubbleTranslate(s, message)
+				})
 				m.Item("自修改", func() {
 					c.openRevision(s, message)
 				})
@@ -314,20 +324,32 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 }
 
 type revisionState struct {
-	open           *ui.Signal[bool]
-	instructionSig *ui.Signal[string]
-	messageID      string
-	versionIndex   int
-	contentHash    string
-	mode           revision.Mode
-	running        bool
-	task           taskrun.Slot
-	done           int
-	total          int
-	label          string
-	result         *revision.Result
-	selectedOps    map[string]bool
-	errorText      string
+	open                *ui.Signal[bool]
+	instructionSig      *ui.Signal[string]
+	messageID           string
+	versionIndex        int
+	contentHash         string
+	mode                revision.Mode
+	running             bool
+	task                taskrun.Slot
+	done                int
+	total               int
+	label               string
+	result              *revision.Result
+	selectedOps         map[string]bool
+	errorText           string
+	editOpen            *ui.Signal[bool]
+	editTextSig         *ui.Signal[string]
+	editMessageID       string
+	editTitle           string
+	translateOpen       *ui.Signal[bool]
+	translateLoading    bool
+	translateError      string
+	translateText       string
+	translateTask       taskrun.Slot
+	lastEnhancedNote    string
+	lastEnhancedAdopted bool
+	hasEnhancedResult   bool
 }
 
 func (c *writerController) ensureRevision() *revisionState {
@@ -336,7 +358,19 @@ func (c *writerController) ensureRevision() *revisionState {
 			open:           ui.NewSignal(false),
 			instructionSig: ui.NewSignal(""),
 			mode:           revision.ModeStyle,
+			editOpen:       ui.NewSignal(false),
+			editTextSig:    ui.NewSignal(""),
+			translateOpen:  ui.NewSignal(false),
 		}
+	}
+	if c.rev.editOpen == nil {
+		c.rev.editOpen = ui.NewSignal(false)
+	}
+	if c.rev.editTextSig == nil {
+		c.rev.editTextSig = ui.NewSignal("")
+	}
+	if c.rev.translateOpen == nil {
+		c.rev.translateOpen = ui.NewSignal(false)
 	}
 	return c.rev
 }
@@ -346,7 +380,10 @@ func (c *writerController) resetRevision() {
 		return
 	}
 	c.rev.task.Stop()
+	c.rev.translateTask.Stop()
 	writeSignal(c.app, c.rev.open, false)
+	writeSignal(c.app, c.rev.editOpen, false)
+	writeSignal(c.app, c.rev.translateOpen, false)
 	c.rev.running = false
 	c.rev.result = nil
 	c.rev.selectedOps = nil
@@ -354,6 +391,14 @@ func (c *writerController) resetRevision() {
 	c.rev.done = 0
 	c.rev.total = 0
 	c.rev.label = ""
+	c.rev.editMessageID = ""
+	c.rev.editTitle = ""
+	c.rev.translateLoading = false
+	c.rev.translateError = ""
+	c.rev.translateText = ""
+	c.rev.lastEnhancedNote = ""
+	c.rev.lastEnhancedAdopted = false
+	c.rev.hasEnhancedResult = false
 }
 
 func (c *writerController) openRevision(s *Session, message *models.ChatMessage) {
@@ -427,10 +472,15 @@ func (c *writerController) revisionDialog(s *Session) {
 					bumpRevSignal(a, &c.writerControlsRev)
 				},
 				OnApply: func() { c.applyRevision(s) },
-				OnClose: func() { writeSignal(a, st.open, false) },
+				OnClose: func() {
+					writeSignal(a, st.open, false)
+					bumpRevSignal(a, &c.writerControlsRev)
+				},
 			})
 		})
 	})
+	c.bubbleEditDialog(s)
+	c.bubbleTranslateDialog()
 }
 
 func (c *writerController) startRevision(s *Session) {
@@ -467,6 +517,28 @@ func (c *writerController) startRevision(s *Session) {
 	settings := a.snapshot()
 	provCopy := *provider
 	apiKey := a.providerCtrl.providerAPIKey(provider)
+	instruction := strings.TrimSpace(st.instructionSig.Peek())
+	var enabledRules []string
+	for line := range strings.Lines(settings.EffectiveAIFlavorRules()) {
+		if t := strings.TrimSpace(line); t != "" {
+			enabledRules = append(enabledRules, t)
+		}
+	}
+	activeChars := prompts.ActiveCharacters(s.Payload.World)
+	voices := make([]revision.CharacterVoice, 0, len(activeChars))
+	for _, ch := range activeChars {
+		if v := strings.TrimSpace(ch.Voice); v != "" {
+			voices = append(voices, revision.CharacterVoice{Name: ch.Name, Voice: v})
+		}
+	}
+	revCtx := revision.Context{
+		EnabledRules:     enabledRules,
+		ImitationExcerpt: textutil.HeadRunes(strings.TrimSpace(s.Payload.World.StyleTemplate), 1200),
+		CharacterVoices:  voices,
+		PrecedingContext: textutil.TailRunes(strings.TrimSpace(s.Body.String()), 1200),
+		POVNote:          prompts.WritingPOVBlock(prompts.ResolveNarrativePOV(prompts.ParseNarrativePOV(instruction), activeChars)).Body,
+		Instruction:      instruction,
+	}
 	req := runtime.BubbleRevisionRequest{
 		ProjectID:       s.Project.ID,
 		MessageID:       msg.ID,
@@ -474,7 +546,7 @@ func (c *writerController) startRevision(s *Session) {
 		VersionID:       fmt.Sprintf("%s#%d", msg.ID, msg.SelectedVariant),
 		Content:         content,
 		Mode:            st.mode,
-		Context:         revision.Context{Instruction: strings.TrimSpace(st.instructionSig.Peek())},
+		Context:         revCtx,
 		MaxOutputTokens: max(provCopy.MaxTokens, 4096),
 		Store:           runtime.RevisionCheckpointStore(a.Workspace()),
 	}

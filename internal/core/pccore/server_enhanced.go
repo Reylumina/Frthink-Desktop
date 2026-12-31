@@ -95,10 +95,14 @@ type EnhancedJobRunner func(ctx context.Context, req EnhancedJobRequest, onStep 
 // backed by the local v0.8.405 5-stage pipeline in internal/core/enhance.
 func NewEnhancedRunnerFromCaller(caller enhance.Caller) EnhancedJobRunner {
 	return func(ctx context.Context, req EnhancedJobRequest, onStep func([]EnhancedStep)) (EnhancedJob, error) {
+		recentCtx := req.RecentContext
+		if strings.TrimSpace(recentCtx) == "" && strings.TrimSpace(req.ManuscriptBody) != "" {
+			recentCtx = textutil.TailRunes(req.ManuscriptBody, enhancedRecentContextMaxRunes)
+		}
 		in := enhance.Input{
 			Mode:            enhance.NormalizeMode(enhance.Mode(req.Mode)),
 			UserPrompt:      req.UserPrompt,
-			RecentContext:   req.RecentContext,
+			RecentContext:   recentCtx,
 			GlobalPersona:   req.GlobalPersona,
 			Relationships:   req.Relationships,
 			CurrentState:    req.CurrentState,
@@ -111,6 +115,7 @@ func NewEnhancedRunnerFromCaller(caller enhance.Caller) EnhancedJobRunner {
 			MaxOutputTokens: req.MaxOutputTokens,
 			WritingModel:    req.WritingModel,
 		}
+		var worldParts []string
 		if len(req.BookWorldbooks) > 0 {
 			var sb strings.Builder
 			for _, wb := range req.BookWorldbooks {
@@ -121,7 +126,26 @@ func NewEnhancedRunnerFromCaller(caller enhance.Caller) EnhancedJobRunner {
 				sb.WriteString(wb.Content)
 				sb.WriteByte('\n')
 			}
-			in.WorldSummary = strings.TrimSpace(sb.String())
+			if s := strings.TrimSpace(sb.String()); s != "" {
+				worldParts = append(worldParts, s)
+			}
+		}
+		if s := strings.TrimSpace(req.CharactersSummary); s != "" {
+			worldParts = append(worldParts, s)
+		}
+		if len(req.UniverseSkills) > 0 {
+			parts := make([]string, 0, len(req.UniverseSkills))
+			for _, group := range req.UniverseSkills {
+				if joined := strings.TrimSpace(strings.Join(group, "\n")); joined != "" {
+					parts = append(parts, joined)
+				}
+			}
+			if len(parts) > 0 {
+				worldParts = append(worldParts, strings.Join(parts, "\n\n"))
+			}
+		}
+		if len(worldParts) > 0 {
+			in.WorldSummary = strings.Join(worldParts, "\n\n")
 		}
 		if req.StyleSkill != nil {
 			in.StyleSkillBlock = strings.TrimSpace(req.StyleSkill.Summary + "\n" + req.StyleSkill.SkillPrompt)
@@ -264,11 +288,11 @@ func (s *Server) handleCreateEnhancedJob(w http.ResponseWriter, r *http.Request)
 
 	id := uuid.NewV7().String()
 	initialSteps := []EnhancedStep{
-		{ID: "lookup", Label: "检索资料", Status: "PENDING"},
-		{ID: "plan", Label: "构思提纲", Status: "PENDING"},
-		{ID: "draft", Label: "生成初稿", Status: "PENDING"},
-		{ID: "revise", Label: "审阅修订", Status: "PENDING"},
-		{ID: "vote", Label: "定稿", Status: "PENDING"},
+		{ID: "lookup", Label: "事前·检索资料与原文", Status: "PENDING"},
+		{ID: "plan", Label: "事前·构思场景提纲", Status: "PENDING"},
+		{ID: "draft", Label: "事中·满血文风生成初稿", Status: "PENDING"},
+		{ID: "revise", Label: "事后·事实校对与文风修订", Status: "PENDING"},
+		{ID: "vote", Label: "事后·双向盲评定稿", Status: "PENDING"},
 	}
 	job := EnhancedJob{
 		ID:             id,

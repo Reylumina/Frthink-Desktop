@@ -30,6 +30,7 @@ type ModelRolesCardProps struct {
 	TranslationProviderID       *string
 	ProviderIDs                 []string
 	ProviderLabel               func(string) string
+	ModelOptions                []string
 	OnTranslationProviderChange func()
 	Roles                       []ModelRoleRowProps
 }
@@ -37,6 +38,7 @@ type ModelRolesCardProps struct {
 // RenderModelRolesCard renders the Android v0.8.405 "模型分配" card covering
 // all seven logical model roles alongside the translation provider selector.
 func RenderModelRolesCard(props ModelRolesCardProps) {
+	options := normalizedModelOptions(props.ModelOptions)
 	ModuleCard(ModuleHead{
 		Title: "模型分配",
 		Hint:  "按创作任务为七个模型角色指定专用模型；留空时自动沿回退链选择。",
@@ -49,10 +51,32 @@ func RenderModelRolesCard(props ModelRolesCardProps) {
 		}
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 			for _, role := range props.Roles {
-				renderModelRoleRow(role)
+				renderModelRoleRow(role, options)
 			}
 		})
 	})
+}
+
+func normalizedModelOptions(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw)+1)
+	out := make([]string, 0, len(raw)+1)
+	seen[""] = struct{}{}
+	out = append(out, "")
+	for _, item := range raw {
+		name := strings.TrimSpace(item)
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out
 }
 
 func renderMissingModelWarning() {
@@ -112,7 +136,7 @@ func renderTranslationProviderRow(props ModelRolesCardProps) {
 	})
 }
 
-func renderModelRoleRow(row ModelRoleRowProps) {
+func renderModelRoleRow(row ModelRoleRowProps, modelOptions []string) {
 	c := ui.Current()
 	if row.Value == nil {
 		return
@@ -156,14 +180,35 @@ func renderModelRoleRow(row ModelRoleRowProps) {
 			}
 		})
 		ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			ui.Column().Style(style.Width(240)).Children(func() {
-				TextInput(row.Value, row.Title, placeholder, false, func() {
-					overridden.Set(strings.TrimSpace(*row.Value) != "")
-					if row.OnChange != nil {
-						row.OnChange()
+			if len(modelOptions) > 0 {
+				picked := new(strings.TrimSpace(*row.Value))
+				kit.SelectField(picked, modelOptions, modelOptionLabel, 200, design.ControlHeightComfort, func() {
+					if *picked != *row.Value {
+						*row.Value = *picked
+						overridden.Set(strings.TrimSpace(*row.Value) != "")
+						if row.OnChange != nil {
+							row.OnChange()
+						}
 					}
 				})
-			})
+				ui.Column().Style(style.Width(180)).Children(func() {
+					TextInput(row.Value, row.Title, placeholder, false, func() {
+						overridden.Set(strings.TrimSpace(*row.Value) != "")
+						if row.OnChange != nil {
+							row.OnChange()
+						}
+					})
+				})
+			} else {
+				ui.Column().Style(style.Width(240)).Children(func() {
+					TextInput(row.Value, row.Title, placeholder, false, func() {
+						overridden.Set(strings.TrimSpace(*row.Value) != "")
+						if row.OnChange != nil {
+							row.OnChange()
+						}
+					})
+				})
+			}
 			ui.Show(overridden, func() {
 				kit.TextAction("清空").Label("清空" + row.Title).OnClick(func() {
 					if row.OnReset != nil {
@@ -179,4 +224,11 @@ func renderModelRoleRow(row ModelRoleRowProps) {
 			})
 		})
 	})
+}
+
+func modelOptionLabel(value string) string {
+	if value == "" {
+		return "跟随默认（留空回退）"
+	}
+	return value
 }

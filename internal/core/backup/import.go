@@ -71,6 +71,11 @@ func WriteImportedBook(st *store.Store, ownerID string, backup frarchive.Backup)
 			return fmt.Errorf("保存书项目「%s」故事图失败：%w", project.Title, err)
 		}
 	}
+	if len(backup.RoleplayArchive) > 0 && string(backup.RoleplayArchive) != "null" {
+		if err := st.SaveRoleplayArchiveRaw(project.ID, backup.RoleplayArchive); err != nil {
+			return fmt.Errorf("保存书项目「%s」演绎存档失败：%w", project.Title, err)
+		}
+	}
 	return nil
 }
 

@@ -13,7 +13,8 @@ import (
 )
 
 func morePanel(props Props, panel ui.Element) {
-	panel = kit.StylePopover(panel, 124, design.Space2)
+	c := ui.Current()
+	panel = kit.StylePopover(panel, 240, design.Space2)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
 			item := func(label string, action func()) {
@@ -30,7 +31,29 @@ func morePanel(props Props, panel ui.Element) {
 				})
 			}
 			item("在此处加书签", props.OnSetBookmark)
-			if props.HasBookmark != nil && props.HasBookmark() {
+			ui.Dynamic(func() {
+				_ = props.BodyRev.Get()
+				var bookmarks []models.ReaderBookmark
+				if props.Bookmarks != nil {
+					bookmarks = props.Bookmarks()
+				}
+				has := len(bookmarks) > 0 || (props.HasBookmark != nil && props.HasBookmark())
+				if !has {
+					return
+				}
+				if len(bookmarks) > 0 {
+					kit.HairlineRule()
+					ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(
+						style.Width(style.Fill),
+						style.MaxHeight(180),
+					).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
+							ui.For(bookmarks, func(bm models.ReaderBookmark) string { return bm.ID }, func(bm models.ReaderBookmark) {
+								bookmarkRow(c, props, bm)
+							})
+						})
+					})
+				}
 				item("跳到书签", props.OnJumpBookmark)
 				clearAction := kit.DangerAction("清除书签").Style(
 					style.Width(style.Fill),
@@ -44,9 +67,55 @@ func morePanel(props Props, panel ui.Element) {
 						props.OnClearBookmark()
 					}
 				})
-			}
+			})
 			kit.HairlineRule()
 			item("导出正文", props.OnExportBody)
+		})
+	})
+}
+
+func bookmarkRow(c *ui.Context, props Props, bm models.ReaderBookmark) {
+	label := bm.Label
+	if label == "" {
+		label = fmt.Sprintf("位置 %d", bm.Offset)
+	}
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Gap(design.Space1),
+		style.Align(style.Center),
+	).Children(func() {
+		jump := kit.Clickable().Label(label).FocusRing(false).Style(
+			style.Grow(1),
+			style.MinWidth(0),
+			style.Height(28),
+			style.Padding(0, design.Space1),
+			style.Radius(design.RadiusTight),
+			style.Align(style.Center),
+			kit.DeskStyle(c, func(p design.Palette) style.Attr {
+				return style.Hover(style.Background(p.Hover))
+			}),
+		)
+		jump.Children(func() {
+			ui.Text(label).Style(
+				style.FontSize(design.TypeSmallSize),
+				style.MaxLines(1),
+				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
+			)
+		})
+		jump.OnClick(func() {
+			props.MoreOpen.Set(false)
+			if props.OnJumpBookmarkItem != nil {
+				props.OnJumpBookmarkItem(bm)
+			}
+		})
+		del := kit.DangerAction("删除").Label("删除书签 "+label).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.NoShrink(true),
+		)
+		del.OnClick(func() {
+			if props.OnDeleteBookmarkItem != nil {
+				props.OnDeleteBookmarkItem(bm)
+			}
 		})
 	})
 }

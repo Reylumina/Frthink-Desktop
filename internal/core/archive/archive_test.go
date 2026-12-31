@@ -357,3 +357,107 @@ func TestRealFixture(t *testing.T) {
 	}
 	t.Logf("imported %d books", len(backups))
 }
+
+func TestProjectArchiveFieldsRoundTrip(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	plan := &models.WritingPlan{
+		ID:               "wp-1",
+		Title:            "第一卷计划",
+		Goal:             "完成开篇",
+		TotalTargetWords: 12000,
+		Enabled:          true,
+		Stages: []models.WritingPlanStage{
+			{ID: "st-1", Title: "起", Outline: "登场", WordSharePercent: 50, Status: "active"},
+			{ID: "st-2", Title: "承", Outline: "冲突", WordSharePercent: 50, Status: "pending"},
+		},
+	}
+	payload.WritingPlan = plan
+	payload.WritingPlans = []models.WritingPlan{*plan}
+	payload.SelectedStyleSkillID = "style-1"
+	payload.TranslationGlossary = []models.TranslationGlossaryEntry{
+		{ID: "g1", Source: "灵力", Target: "Spirit", Enabled: new(true)},
+		{ID: "g2", Source: "禁用词", Target: "Disabled", Enabled: new(false)},
+	}
+	payload.World.DistillInstruction = "只保留主要矛盾"
+	payload.World.EvidenceFacts = []models.WorldEvidenceFact{
+		{ID: "ef-1", Summary: "林默持有玉佩", Quote: "玉佩温热"},
+	}
+	msg := models.NewChatMessage(models.RoleAssistant, "候选回复")
+	msg.Model = new("deepseek-chat")
+	msg.NPCNotes = []string{"阿青在旁观察"}
+	msg.WritingPlanDraft = plan
+	payload.Messages = []models.ChatMessage{msg}
+
+	data, err := ExportProjectJSON(project, payload, universe, "原文", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rawDoc struct {
+		Projects []struct {
+			Snapshot map[string]any `json:"snapshot"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(plain, &rawDoc); err != nil {
+		t.Fatal(err)
+	}
+	if gotGlossary, _ := rawDoc.Projects[0].Snapshot["translationGlossary"].(string); gotGlossary != "灵力=Spirit" {
+		t.Fatalf("exported translationGlossary = %#v, want %q", rawDoc.Projects[0].Snapshot["translationGlossary"], "灵力=Spirit")
+	}
+
+	parsed, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := parsed[0].Payload
+	if got.WritingPlan == nil || got.WritingPlan.ID != "wp-1" || len(got.WritingPlans) != 1 {
+		t.Fatalf("writingPlan round-trip failed: %+v / %+v", got.WritingPlan, got.WritingPlans)
+	}
+	if got.SelectedStyleSkillID != "style-1" {
+		t.Fatalf("selectedStyleSkillId = %q, want style-1", got.SelectedStyleSkillID)
+	}
+	if len(got.TranslationGlossary) != 1 || got.TranslationGlossary[0].Source != "灵力" || got.TranslationGlossary[0].Target != "Spirit" {
+		t.Fatalf("translationGlossary = %+v", got.TranslationGlossary)
+	}
+	if got.World.DistillInstruction != "只保留主要矛盾" {
+		t.Fatalf("distillInstruction = %q", got.World.DistillInstruction)
+	}
+	if len(got.World.EvidenceFacts) != 1 || got.World.EvidenceFacts[0].ID != "ef-1" {
+		t.Fatalf("evidenceFacts = %+v", got.World.EvidenceFacts)
+	}
+	if len(got.Messages) != 1 || got.Messages[0].Model == nil || *got.Messages[0].Model != "deepseek-chat" {
+		t.Fatalf("message modelId round-trip failed: %+v", got.Messages)
+	}
+	if got.Messages[0].WritingPlanDraft == nil || got.Messages[0].WritingPlanDraft.ID != "wp-1" {
+		t.Fatalf("writingPlanDraft round-trip failed: %+v", got.Messages[0].WritingPlanDraft)
+	}
+	if len(got.Messages[0].NPCNotes) != 1 || got.Messages[0].NPCNotes[0] != "阿青在旁观察" {
+		t.Fatalf("npcNotes round-trip failed: %+v", got.Messages[0].NPCNotes)
+	}
+
+	// Verify array glossary import compatibility and legacy message.model fallback.
+	legacyJSON := `{
+		"formatVersion": 1,
+		"projects": [{
+			"title": "Legacy",
+			"snapshot": {
+				"schemaVersion": 1,
+				"translationGlossary": [{"source": "宗门", "target": "Sect"}],
+				"messages": [{"id": "m1", "kind": "ASSISTANT", "content": "hi", "model": "legacy-model"}]
+			}
+		}]
+	}`
+	legacyParsed, err := Parse([]byte(legacyJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := legacyParsed[0].Payload.TranslationGlossary; len(g) != 1 || g[0].Source != "宗门" || g[0].Target != "Sect" {
+		t.Fatalf("array glossary import = %+v", g)
+	}
+	if m := legacyParsed[0].Payload.Messages; len(m) != 1 || m[0].Model == nil || *m[0].Model != "legacy-model" {
+		t.Fatalf("legacy model fallback = %+v", m)
+	}
+}

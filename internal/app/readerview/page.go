@@ -33,6 +33,8 @@ type Props struct {
 
 	CurrentChapterID   string
 	ChapterLabel       string
+	CanPreviousChapter bool
+	CanNextChapter     bool
 	Progress           float64
 	WordCount          int
 	TranslationMode    bool
@@ -58,30 +60,33 @@ type Props struct {
 	MatchPosition        func() int
 	MatchAt              func(int) int
 	HasBookmark          func() bool
+	Bookmarks            func() []models.ReaderBookmark
 
 	PendingJumpRow int
 	OnListReady    func(*ui.ListElement[int, int])
 	OnJumpConsumed func()
 
-	OnTranslate         func()
-	OnBack              func()
-	OnEdit              func()
-	OnToggleChapters    func()
-	OnSelectSource      func(bool)
-	OnSearchQueryChange func(string)
-	OnPreviousMatch     func()
-	OnNextMatch         func()
-	OnPreviousChapter   func()
-	OnNextChapter       func()
-	OnSelectChapter     func(models.Chapter)
-	OnSetBookmark       func()
-	OnJumpBookmark      func()
-	OnClearBookmark     func()
-	OnExportBody        func()
-	OnGoTranslate       func()
-	OnSelectReaderFont  func(models.ReaderFontChoice)
-	OnDisplayTypography func(size, lineHeight, gap float64)
-	OnDarkPageChange    func(bool)
+	OnTranslate          func()
+	OnBack               func()
+	OnEdit               func()
+	OnToggleChapters     func()
+	OnSelectSource       func(bool)
+	OnSearchQueryChange  func(string)
+	OnPreviousMatch      func()
+	OnNextMatch          func()
+	OnPreviousChapter    func()
+	OnNextChapter        func()
+	OnSelectChapter      func(models.Chapter)
+	OnSetBookmark        func()
+	OnJumpBookmark       func()
+	OnJumpBookmarkItem   func(models.ReaderBookmark)
+	OnDeleteBookmarkItem func(models.ReaderBookmark)
+	OnClearBookmark      func()
+	OnExportBody         func()
+	OnGoTranslate        func()
+	OnSelectReaderFont   func(models.ReaderFontChoice)
+	OnDisplayTypography  func(size, lineHeight, gap float64)
+	OnDarkPageChange     func(bool)
 }
 
 // Render draws the reading desk.
@@ -309,5 +314,15 @@ func footer(props Props) {
 			style.NoShrink(true),
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 		)
+		if len(props.Chapters) > 0 {
+			prev := kit.QuietButton("上一章").Disabled(!props.CanPreviousChapter)
+			if props.CanPreviousChapter && props.OnPreviousChapter != nil {
+				prev.OnClick(props.OnPreviousChapter)
+			}
+			next := kit.QuietButton("下一章").Disabled(!props.CanNextChapter)
+			if props.CanNextChapter && props.OnNextChapter != nil {
+				next.OnClick(props.OnNextChapter)
+			}
+		}
 	})
 }

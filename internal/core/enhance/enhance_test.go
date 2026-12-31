@@ -320,3 +320,52 @@ func TestRunPipelineCreativeNPCAndBlindVoteFallback(t *testing.T) {
 		t.Errorf("expected skipped step for 林晚 in %+v", res.Steps)
 	}
 }
+
+func TestPlanAndDraftIncludeFormattedCharacters(t *testing.T) {
+	disabled := false
+	var planPrompt, draftPrompt string
+	caller := &fakeCaller{
+		handler: func(role models.ModelRole, content, attemptID string) string {
+			switch {
+			case strings.Contains(content, "只写简短提纲"):
+				planPrompt = content
+				return "提纲"
+			case strings.HasPrefix(attemptID, "scene-draft-"):
+				draftPrompt = content
+				return "沈青站在门前。"
+			default:
+				return "[]"
+			}
+		},
+	}
+
+	_, err := Run(t.Context(), caller, Input{
+		Mode:          ModeFaithful,
+		UserPrompt:    "沈青推门",
+		Relationships: "沈青与顾言旧识",
+		Characters: []models.CharacterCard{
+			{ID: "c1", Name: "沈青", Aliases: []string{"阿青"}, Identity: "捕快", Voice: "言简意赅"},
+			{ID: "c2", Name: "隐藏角色", Enabled: &disabled, Identity: "不应出现"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Run error: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"plan", planPrompt},
+		{"draft", draftPrompt},
+	} {
+		if !strings.Contains(tc.text, "【核心人物】") || !strings.Contains(tc.text, "沈青（阿青）") || !strings.Contains(tc.text, "捕快") {
+			t.Errorf("%s prompt missing formatted character summary:\n%s", tc.name, tc.text)
+		}
+		if strings.Contains(tc.text, "隐藏角色") {
+			t.Errorf("%s prompt leaked disabled character", tc.name)
+		}
+	}
+	if !strings.Contains(draftPrompt, "【人物关系】\n沈青与顾言旧识") {
+		t.Errorf("draft prompt missing separate relationships section:\n%s", draftPrompt)
+	}
+}

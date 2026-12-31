@@ -12,6 +12,7 @@ import (
 	"frthink/internal/core/distill"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/core/workflow"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
@@ -59,6 +60,7 @@ type worldController struct {
 	quickStore            *runtime.QuickDistillStore
 	quickRequestCount     int
 	quickStageLabel       string
+	quickDraft            *distill.QuickSynthesisDraft
 }
 
 func newWorldController(a *App) *worldController {
@@ -416,8 +418,32 @@ func (c *worldController) worldSetting(s *Session) {
 			OnRunQuick:         func() { c.app.pcCoreCtrl.startQuickDistillation(s) },
 			OnVerifyFacts:      func() { c.app.pcCoreCtrl.verifyWorldEvidence(s) },
 			OnApplyVerified: func() {
+				verified := make([]models.WorldEvidenceFact, 0, len(s.Payload.World.EvidenceFacts))
+				for _, f := range s.Payload.World.EvidenceFacts {
+					if f.Verified {
+						verified = append(verified, f)
+					}
+				}
+				s.Payload.World.EvidenceFacts = verified
+				if c.quickDraft != nil {
+					if len(c.quickDraft.Characters) > 0 {
+						models.MergeWorldRefresh(&s.Payload.World, models.WorldRefreshPayload{
+							Characters: c.quickDraft.Characters,
+						})
+					}
+					for _, evTitle := range c.quickDraft.Events {
+						title := strings.TrimSpace(evTitle)
+						if title != "" && !slices.ContainsFunc(s.Payload.World.Events, func(e models.EventCard) bool { return strings.TrimSpace(e.Title) == title }) {
+							s.Payload.World.Events = append(s.Payload.World.Events, models.NewEventCard(title))
+						}
+					}
+					if notes := strings.TrimSpace(c.quickDraft.ImitationNotes); notes != "" {
+						s.Payload.World.StyleTemplate = models.AppendWorldText(s.Payload.World.StyleTemplate, notes)
+					}
+					c.quickDraft = nil
+				}
 				s.SaveNow(c.app)
-				c.app.Toast("已保存已核验证据事实")
+				c.app.Toast("已应用 " + strconv.Itoa(len(verified)) + " 条已核验证据事实")
 				c.invalidateWorld()
 			},
 		},
@@ -436,7 +462,7 @@ func (c *worldController) worldStyle(s *Session) {
 			TaskActive:       &c.worldTaskActiveSig,
 			OnStopRules:      c.app.rules.stopUpdate,
 			OnUpdateRules:    func() { c.app.rules.startUpdate(s, nil, false) },
-			OnRefreshFromDoc: func() { c.startWorldRefresh(s) },
+			OnRefreshFromDoc: func() { c.startMaterialExtract(s, workflow.MaterialExtractImitation) },
 			OnChange:         func() { s.scheduleSave(c.app) },
 		})
 	})

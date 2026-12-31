@@ -271,3 +271,20 @@ func TestValidateDuplicatesAndConflicts(t *testing.T) {
 		t.Fatalf("unexpected notice: %q", notice)
 	}
 }
+
+func TestValidateCombinationCrossBatchDeletionCap(t *testing.T) {
+	sents := Split("第一句大约十个字内容。第二句大约十个字内容。第三句大约十个字内容。第四句大约十个字内容。")
+	merged := []Op{
+		{Action: ActionDelete, SentenceID: sents[0].ID},
+		{Action: ActionDelete, SentenceID: sents[1].ID},
+		{Action: ActionDelete, SentenceID: sents[2].ID}, // 75% > 60%
+		{Action: ActionReplace, SentenceID: sents[3].ID, Replacement: "第四句精修后的内容。"},
+	}
+	kept, issues := ValidateCombination(sents, merged, nil)
+	if len(kept) != 1 || kept[0].Action != ActionReplace || kept[0].SentenceID != sents[3].ID {
+		t.Fatalf("expected only replace op kept after excessive_deletion, got %#v", kept)
+	}
+	if !slices.ContainsFunc(issues, func(i Issue) bool { return i.Code == "excessive_deletion" }) {
+		t.Fatalf("expected excessive_deletion issue, got %#v", issues)
+	}
+}

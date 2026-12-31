@@ -119,3 +119,44 @@ func TestRenderModelRolesCardHidesWarningWhenPrimaryConfigured(t *testing.T) {
 		t.Fatalf("missing primary role row; texts=%q", tt.Texts())
 	}
 }
+
+func TestRenderModelRolesCardWithModelOptions(t *testing.T) {
+	primary := ""
+	var changed int
+	tt := ui.NewTester(func() {
+		RenderModelRolesCard(ModelRolesCardProps{
+			ModelOptions: []string{"", "deepseek-flash", "claude-opus-5-5", "deepseek-flash"},
+			Roles: []ModelRoleRowProps{
+				{
+					Role:            models.ModelRolePrimary,
+					Title:           "作者模型",
+					UsageSummary:    "正文续写",
+					FallbackSummary: "回退至默认模型",
+					Value:           &primary,
+					Resolved:        "fallback-gpt",
+					OnChange:        func() { changed++ },
+				},
+			},
+		})
+	}, 960, 480)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("跟随默认（留空回退）") {
+		t.Fatalf("expected default dropdown label; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("跟随默认（留空回退）"); err != nil {
+		t.Fatalf("open model select: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("deepseek-flash") || !tt.HasText("claude-opus-5-5") {
+		t.Fatalf("expected dropdown options; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("claude-opus-5-5"); err != nil {
+		t.Fatalf("select model option: %v", err)
+	}
+	tt.Frame()
+	if primary != "claude-opus-5-5" || changed != 1 {
+		t.Fatalf("primary=%q changed=%d, want (claude-opus-5-5, 1)", primary, changed)
+	}
+}

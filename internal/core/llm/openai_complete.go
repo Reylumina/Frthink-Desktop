@@ -173,6 +173,15 @@ func (c *OpenAI) completeToolCallPayload(ctx context.Context, request Request) (
 	if apiErr, ok := errors.AsType[*Error](err); ok && apiErr.Kind == ErrHTTP && apiErr.Status == 400 &&
 		!request.OmitThinking &&
 		!request.ForceThinkingDisabledLiteral {
+		if isThinkingToolChoiceConflict(apiErr.Status, apiErr.Body) {
+			retry := request
+			retry.Thinking = new(false)
+			retry.ForceThinkingDisabledLiteral = true
+			if base := strings.TrimSpace(retry.AttemptID); base != "" && !strings.HasSuffix(base, "-thinking-disabled") {
+				retry.AttemptID = base + "-thinking-disabled"
+			}
+			return c.completePayload(ctx, retry)
+		}
 		lower := strings.ToLower(apiErr.Body)
 		if strings.Contains(lower, "reasoning") && !strings.Contains(lower, "thinking") {
 			retry := request

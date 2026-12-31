@@ -25,8 +25,8 @@ const ProjectAssistantTemplate = `本书写作助手补充指令（仅当前项�
 const SkillBlockTemplate = `# {{技能名}}
 {{技能内容}}`
 
-// StylePreferenceTemplate is P05, user-approved writing preferences.
-const StylePreferenceTemplate = `用户确认的写作偏好：
+// StylePreferenceTemplate is P05, AI flavor review rules.
+const StylePreferenceTemplate = `AI 味审查规则（写作时严格遵守）：
 {{aiFlavorRules}}`
 
 // UniverseBlockTemplate is P06, shared universe block.
@@ -52,15 +52,14 @@ const CorpusEntryBlockTemplate = `# {{语料库名}} / {{条目名}}
 const WorldbookBlockTemplate = `# {{词条名}}
 {{词条内容}}`
 
-// CharacterBlockTemplate is P11, character card block.
+// CharacterBlockTemplate is P11, character card block (Android v0.8.405).
 const CharacterBlockTemplate = `# {{人物名}}
 身份：{{identity}}
 性格：{{personality}}
 说话方式：{{voice}}
-目标：{{goals}}
 边界：{{boundaries}}
-人物记忆（仅角色已知）：{{personal_memory}}
-对其他人物的印象与态度（本角色视角）：{{relationship_attitudes}}
+目标：{{goals}}
+别名：{{aliases}}
 {{自定义词条名}}：{{自定义词条内容}}`
 
 // LongTermRulesLogBlockTemplate is P12, long-term rules log block.
@@ -156,36 +155,59 @@ func Render(template string, values map[string]string) string {
 // CharacterBlock renders one character card (P11). Empty fields are dropped
 // line by line; lines without a full-width colon (the heading) stay.
 func CharacterBlock(card models.CharacterCard) string {
-	body := Render(CharacterBlockTemplate, map[string]string{
-		"人物名":                    models.SingleLine(card.Name),
-		"identity":               models.SingleLine(card.Identity),
-		"personality":            models.SingleLine(card.Personality),
-		"voice":                  models.SingleLine(card.Voice),
-		"goals":                  models.SingleLine(card.Goals),
-		"boundaries":             models.SingleLine(card.Boundaries),
-		"personal_memory":        models.SingleLine(card.PersonalMemory),
-		"relationship_attitudes": models.SingleLine(card.RelationshipAttitudes),
-	})
+	return CharacterBlockForAnchor(card, false)
+}
 
-	const customLine = "{{自定义词条名}}：{{自定义词条内容}}"
-	if len(card.CustomEntries) == 0 {
-		body = strings.ReplaceAll(body, customLine, "")
-	} else {
-		rendered := make([]string, 0, len(card.CustomEntries))
+// CharacterBlockForAnchor renders one character card (P11) aligned with Android
+// v0.8.405. When trimForAnchor is true (continuationAnchorOffset >= 0), goals,
+// aliases, and custom entries are omitted.
+func CharacterBlockForAnchor(card models.CharacterCard, trimForAnchor bool) string {
+	name := models.SingleLine(card.Name)
+	var lines []string
+	if name != "" {
+		lines = append(lines, "# "+name)
+	}
+	addField := func(label, val string) {
+		if s := models.SingleLine(val); s != "" {
+			lines = append(lines, label+"："+s)
+		}
+	}
+
+	addField("身份", card.Identity)
+	addField("性格", card.Personality)
+	addField("说话方式", card.Voice)
+	for _, sample := range card.VoiceSamples {
+		addField("对白示例", sample)
+	}
+	addField("边界", card.Boundaries)
+	if !trimForAnchor {
+		addField("目标", card.Goals)
+		aliases := make([]string, 0, len(card.Aliases))
+		for _, alias := range card.Aliases {
+			if s := models.SingleLine(alias); s != "" {
+				aliases = append(aliases, s)
+			}
+		}
+		if len(aliases) > 0 {
+			lines = append(lines, "别名："+strings.Join(aliases, "、"))
+		}
 		for _, entry := range card.CustomEntries {
-			rendered = append(rendered, models.SingleLine(entry.Title)+"："+models.SingleLine(entry.Body))
+			title := models.SingleLine(entry.Title)
+			body := models.SingleLine(entry.Body)
+			if title != "" && body != "" {
+				lines = append(lines, title+"："+body)
+			}
 		}
-		body = strings.ReplaceAll(body, customLine, strings.Join(rendered, "\n"))
 	}
 
-	kept := make([]string, 0, strings.Count(body, "\n")+1)
-	for line := range strings.SplitSeq(body, "\n") {
-		idx := strings.Index(line, "：")
-		if idx < 0 || idx+len("：") < len(line) {
-			kept = append(kept, line)
+	hasFields := (name == "" && len(lines) > 0) || (name != "" && len(lines) > 1)
+	if !hasFields {
+		if name == "" {
+			return ""
 		}
+		return "# " + name + "\n（仅保留姓名与视角身份）"
 	}
-	return strings.Join(kept, "\n")
+	return strings.Join(lines, "\n")
 }
 
 // CharacterBaseline renders the read-only baseline line for P30.

@@ -162,8 +162,14 @@ func (c *writerController) continuationAnchorControls(s *Session) {
 				kit.TextAction("设为光标处").OnClick(func() {
 					c.setContinuationAnchor(s)
 				})
+				if s.Payload.ContinuationAnchor != nil {
+					kit.TextAction("跳到锚点").OnClick(func() {
+						c.jumpToContinuationAnchor(s)
+					})
+				}
 				kit.TextAction("取消锚点").Disabled(s.Payload.ContinuationAnchor == nil).OnClick(func() {
 					s.Payload.ContinuationAnchor = nil
+					s.Payload.ContinuationAnchorPrefixHash = ""
 					s.scheduleSave(a)
 					bumpRevSignal(a, &c.writerControlsRev)
 					a.Toast("已取消续写锚点")
@@ -216,6 +222,7 @@ func (c *writerController) setContinuationAnchor(s *Session) {
 	total := s.manuscriptOffset() + s.Body.UTF16Len()
 	offset = min(offset, total)
 	s.Payload.ContinuationAnchor = &offset
+	s.Payload.ContinuationAnchorPrefixHash = computeAnchorPrefixHash(a.ws, s)
 	s.scheduleSave(a)
 	bumpRevSignal(a, &c.writerControlsRev)
 	if offset >= total {
@@ -223,6 +230,45 @@ func (c *writerController) setContinuationAnchor(s *Session) {
 		return
 	}
 	a.Toast(fmt.Sprintf("续写锚点已设在第 %s 字处", textutil.FormatCount(offset)))
+}
+
+func (c *writerController) jumpToContinuationAnchor(s *Session) {
+	a := c.app
+	if s == nil || s.Payload.ContinuationAnchor == nil {
+		return
+	}
+	anchor := *s.Payload.ContinuationAnchor
+	writeSignal(a, c.bodyMenuOpen, false)
+	s.navigateManuscriptToLocation(a, anchor)
+	if !c.focusMode.Peek() && !c.manuscriptPreviewVisible() {
+		if !isNarrow() && a.pageWidth() >= 900 {
+			c.writerLayout.sidebarMode.Set(writerSidebarOpen)
+		} else {
+			a.pushPage(routeManuscript(s.Project.ID))
+		}
+	}
+}
+
+func computeAnchorPrefixHash(ws *workspace.Service, s *Session) string {
+	prefix := s.Body.String()
+	cursor := s.Body.Cursor()
+	if cursor <= 0 {
+		prefix = ""
+	} else {
+		runes := []rune(prefix)
+		if cursor < len(runes) {
+			prefix = string(runes[:cursor])
+		}
+	}
+	if s.manuscriptOffset() == 0 {
+		return workspace.AnchorPrefixHash(prefix)
+	}
+	if s.BodyWindow != nil && ws != nil {
+		if head, err := ws.LoadBodyRange(s.Project.ID, 0, s.BodyWindow.StartPage); err == nil {
+			return workspace.AnchorPrefixHash(head + prefix)
+		}
+	}
+	return ""
 }
 
 // importManuscript replaces the whole book body with a plain-text file. It
@@ -264,6 +310,7 @@ func (c *writerController) applyManuscript(s *Session, text string) {
 	s.manuscript = manuscriptPosition{}
 	s.revealManuscript(manuscriptPoint{offset: s.Body.Len(), align: style.End})
 	s.Payload.ContinuationAnchor = nil
+	s.Payload.ContinuationAnchorPrefixHash = ""
 	s.Payload.SceneBoundaryOffset = nil
 	s.Payload.NarrativeSyncOffset = 0
 	s.Payload.LastBodyAppendUndo = nil
@@ -311,6 +358,9 @@ func (c *writerController) exportManuscript(s *Session) {
 	a.Toast("正在导出正文…")
 	go func() {
 		text, err := readManuscriptText(ws, projectID, startPage, editorText)
+		if err == nil {
+			text = stripMarkdownForTXT(text)
+		}
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error("读取正文失败：" + err.Error())

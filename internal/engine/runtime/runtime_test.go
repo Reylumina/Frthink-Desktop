@@ -101,7 +101,7 @@ func TestRunResumableStagesAndCancel(t *testing.T) {
 	type pipeState struct {
 		Log []string
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	stages := []Stage[pipeState]{
@@ -137,7 +137,7 @@ func TestRunResumableStagesAndCancel(t *testing.T) {
 	}
 
 	var reported []string
-	next, err = RunResumableStages(context.Background(), stages, &state, next, func(done, total int, name string) {
+	next, err = RunResumableStages(t.Context(), stages, &state, next, func(done, total int, name string) {
 		reported = append(reported, name)
 	}, nil)
 	if err != nil {
@@ -204,7 +204,7 @@ func TestPCCoreHostOnlineDistillationAndApplyPatch(t *testing.T) {
 	})
 
 	patch, err := host.RunDistillation(
-		context.Background(),
+		t.Context(),
 		"online",
 		"",
 		"第一章 初遇\n林渊推开石门，寒风迎面而来。",

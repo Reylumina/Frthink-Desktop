@@ -15,6 +15,10 @@ import (
 	"frthink/internal/textutil"
 )
 
+// defaultSourceRangeRunes is the range offered when a source is first linked,
+// measured in runes. Local and shared documents use the same value.
+const defaultSourceRangeRunes = 5000
+
 // sharedSourcesController holds the app-wide reference index and the shared
 // source dialog's edit state.
 type sharedSourcesController struct {

@@ -97,7 +97,7 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 	card.Aliases = append(card.Aliases, "阿言")
 	a.world.invalidateWorld()
 	tt.Frame()
-	if !tt.HasText("别名：阿言") || !tt.HasText("身份乙；阿言") {
+	if !tt.HasText("别名（逗号分隔）") || !tt.HasExactText("阿言") || !tt.HasText("身份乙；阿言") {
 		t.Fatalf("alias did not reach the mounted page: %q", tt.Texts())
 	}
 	assertSamePage("adding an alias")
@@ -105,7 +105,7 @@ func TestWorldCharacterEditsUpdateMountedPage(t *testing.T) {
 	card.Aliases = slices.Delete(card.Aliases, 0, 1)
 	a.world.invalidateWorld()
 	tt.Frame()
-	if tt.HasText("别名：阿言") || tt.HasText("身份乙；阿言") {
+	if tt.HasExactText("阿言") || tt.HasText("身份乙；阿言") {
 		t.Fatalf("removed alias stayed on the mounted page: %q", tt.Texts())
 	}
 	assertSamePage("removing an alias")

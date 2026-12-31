@@ -138,78 +138,93 @@ func characterMatchesName(card models.CharacterCard, target string) bool {
 	return false
 }
 
-// WritingPOVBlock builds the locked task:writing-pov prompt block for the current turn.
+// WritingPOVBlock builds the locked task:writing-pov prompt block for the current turn
+// verbatim from Android v0.8.405 (spec/04-prompts.md §2).
 func WritingPOVBlock(res POVResolution) PromptBlock {
-	var body string
+	var branch string
 	switch res.Kind {
 	case POVResolved:
 		name := strings.TrimSpace(res.RequestedName)
 		if res.Character != nil && strings.TrimSpace(res.Character.Name) != "" {
 			name = strings.TrimSpace(res.Character.Name)
 		}
-		body = fmt.Sprintf("本轮采用「%s」的限制视角进行叙事：仅呈现该角色能感知、知晓或合理推断的信息，不要直接泄露其不知晓的他方秘密或心理活动。", name)
+		branch = fmt.Sprintf("当前叙事视角人物：%s。只可使用该角色在续写锚点前已获知的事实与本人认知；未获知信息、他人私下认知、锚点之后揭示内容不得写成该角色已知。\n", name)
 	case POVAmbiguous:
-		body = fmt.Sprintf("本轮指定的叙事视角「%s」匹配到多名在场角色，存在歧义。请先不要擅自选定角色视角，暂按客观叙事处理或向用户确认目标角色。", strings.TrimSpace(res.RequestedName))
+		branch = "视角人物名称存在同名/别名歧义，未合并或猜测任何角色。无法确定单一限知视角：本轮不注入任何角色私有记忆或角色认知，只可使用锚点前客观事实；不得把任何角色的私有认知当作客观事实或已知信息。\n"
 	case POVUnresolved:
-		body = fmt.Sprintf("本轮指定的叙事视角「%s」未匹配到任何已启用的角色卡。请不要编造该角色的未知设定，暂按全知或当前默认视角稳妥续写。", strings.TrimSpace(res.RequestedName))
+		branch = "指令指定的视角人物无法在当前启用人物中唯一解析（未知人物、别名或已禁用人物）。不猜测视角人物：本轮不注入任何角色私有记忆或角色认知，只可使用锚点前客观事实；不得把任何角色的私有认知当作客观事实或已知信息。\n"
 	default:
-		body = "本轮未指定单一角色限制视角，按默认全知/当前对话既定叙事视角续写。"
+		branch = "未指定单一角色限知视角：严格区分锚点前客观事实与各角色认知；角色认知仅是该角色相信的说法，不得当作已发生事实。\n"
 	}
+	body := "【叙事视角与信息边界】\n" +
+		branch +
+		"作者本轮指令、项目要求与未来安排仅代表作者意图：尚未在正文发生的安排不得写成已发生事实或角色已知。正文证据是故事事实依据，禁止编造未列出的事实。"
 	return PromptBlock{
 		Key:      "task:writing-pov",
 		Category: CategoryAgentPrompt,
 		Scope:    ScopeCurrentTurn,
-		Title:    "叙事视角",
+		Title:    "叙事视角与信息边界",
 		Body:     body,
 		Locked:   true,
 	}
 }
 
-// StyleSkillBlock renders a project-scoped style skill into a skill:style:<id> block,
-// capping reference examples at five.
+// StyleSkillBlock renders a project-scoped style skill into a skill:style:<id> block
+// verbatim from Android v0.8.405 (spec/04-prompts.md §2), capping reference examples at five.
 func StyleSkillBlock(skill StyleSkillInput) PromptBlock {
 	id := strings.TrimSpace(skill.ID)
 	name := strings.TrimSpace(skill.Name)
 	if name == "" {
 		name = id
 	}
-	var sections []string
+	var lines []string
+	lines = append(lines, "【目标文风】")
 	if prompt := strings.TrimSpace(skill.Prompt); prompt != "" {
-		sections = append(sections, prompt)
+		lines = append(lines, prompt)
 	}
 	if len(skill.AvoidPatterns) > 0 {
 		avoid := make([]string, 0, len(skill.AvoidPatterns))
 		for _, pattern := range skill.AvoidPatterns {
 			if p := strings.TrimSpace(pattern); p != "" {
-				avoid = append(avoid, "- "+p)
+				avoid = append(avoid, p)
 			}
 		}
 		if len(avoid) > 0 {
-			sections = append(sections, "避免模式：\n"+strings.Join(avoid, "\n"))
+			lines = append(lines, "避免："+strings.Join(avoid, "；"))
 		}
 	}
 	if len(skill.Examples) > 0 {
 		limit := min(len(skill.Examples), maxStyleSkillExamples)
-		lines := make([]string, 0, limit)
+		lines = append(lines, "以下范例仅供表达参考，严禁带入人名、物品或情节。")
 		for i := range limit {
 			ex := skill.Examples[i]
-			header := fmt.Sprintf("示例 %d", i+1)
-			if title := strings.TrimSpace(ex.Title); title != "" {
-				header += "：" + title
+			plain := strings.TrimSpace(ex.Plain)
+			if plain == "" {
+				plain = strings.TrimSpace(ex.Title)
 			}
-			entry := header + "\n" + strings.TrimSpace(ex.Text)
-			if note := strings.TrimSpace(ex.Note); note != "" {
-				entry += "\n说明：" + note
+			styled := strings.TrimSpace(ex.Text)
+			lines = append(lines, "普通表达："+plain)
+			styledLine := "应用文风后：" + styled
+			features := make([]string, 0, len(ex.Features))
+			for _, f := range ex.Features {
+				if trimmed := strings.TrimSpace(f); trimmed != "" {
+					features = append(features, trimmed)
+				}
 			}
-			lines = append(lines, entry)
+			if len(features) > 0 {
+				styledLine += "（" + strings.Join(features, "、") + "）"
+			} else if note := strings.TrimSpace(ex.Note); note != "" {
+				styledLine += "（" + note + "）"
+			}
+			lines = append(lines, styledLine)
 		}
-		sections = append(sections, "参考示例：\n"+strings.Join(lines, "\n\n"))
 	}
+	lines = append(lines, "保护事实、人物关系、事件顺序、叙述视角与对白意图。刻意重复、短句、省略若属目标文风，不得仅因通用去AI味规则删除。")
 	return PromptBlock{
 		Key:      "skill:style:" + id,
 		Category: CategorySkill,
 		Scope:    ScopeProject,
-		Title:    "风格技能：" + name,
-		Body:     strings.Join(sections, "\n\n"),
+		Title:    "文风：" + name,
+		Body:     strings.Join(lines, "\n"),
 	}
 }

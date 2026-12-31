@@ -70,29 +70,42 @@ func TestTranslationWithGlossary(t *testing.T) {
 	}
 	for i := range 20 {
 		glossary = append(glossary, models.TranslationGlossaryEntry{
-			Source: fmt.Sprintf("Term%02d", i),
+			Source: fmt.Sprintf("T%02d", i),
 			Target: fmt.Sprintf("术语%02d", i),
 		})
 	}
 	fullSeg := segment
 	for i := range 20 {
-		fullSeg += fmt.Sprintf(" Term%02d", i)
+		fullSeg += fmt.Sprintf(" T%02d", i)
 	}
 
 	msgs := TranslationWithGlossary(fullSeg, glossary)
-	if err := ValidateDedicatedMessages(PurposeTranslation, msgs, TranslationSystem); err != nil {
+	if err := ValidateDedicatedMessages(PurposeTranslation, msgs, ""); err != nil {
 		t.Fatalf("ValidateDedicatedMessages failed: %v", err)
 	}
+	sys := msgs[0].Content
 	user := msgs[1].Content
-	if !strings.Contains(user, "Alice → 爱丽丝") || !strings.Contains(user, "Bob → 鲍勃") {
-		t.Fatalf("matched glossary terms missing: %q", user)
+	if !strings.HasPrefix(sys, TranslationSystem+"\n本段专名统一采用以下译名，长词优先。") {
+		t.Fatalf("glossary should be appended to system tail, got: %q", sys)
 	}
-	if strings.Contains(user, "Unused") {
-		t.Fatalf("unmatched glossary term leaked: %q", user)
+	if user != fullSeg {
+		t.Fatalf("user message should stay verbatim segment, got: %q", user)
 	}
-	// Cap is 16 hits total (Alice, Bob, Term00..Term13).
-	if strings.Contains(user, "Term14 →") {
-		t.Fatalf("glossary exceeded 16-hit cap: %q", user)
+	if !strings.Contains(sys, "Alice → 爱丽丝") || !strings.Contains(sys, "Bob → 鲍勃") {
+		t.Fatalf("matched glossary terms missing: %q", sys)
+	}
+	if strings.Contains(sys, "Unused") {
+		t.Fatalf("unmatched glossary term leaked: %q", sys)
+	}
+	// Cap is 16 hits total; Alice (5) is first, Bob (3) tie-breaks before T00..T13 (3),
+	// leaving T14..T19 truncated past the 16-hit cap.
+	if strings.Contains(sys, "T14 →") {
+		t.Fatalf("glossary exceeded 16-hit cap: %q", sys)
+	}
+	aliceIdx := strings.Index(sys, "Alice → 爱丽丝")
+	bobIdx := strings.Index(sys, "Bob → 鲍勃")
+	if aliceIdx < 0 || bobIdx < 0 || aliceIdx > bobIdx {
+		t.Fatalf("expected longer term Alice before Bob, got: %q", sys)
 	}
 }
 

@@ -144,13 +144,16 @@ func TestCharacterCardAliasesDropNameAndDuplicates(t *testing.T) {
 	}
 }
 
-func TestCharacterIngestRequestDisablesThinkingAndUsesProviderBudget(t *testing.T) {
+func TestCharacterIngestRequestOmitsInitialThinkingAndUsesProviderBudget(t *testing.T) {
 	req := workflow.CharacterIngestRequest("deepseek-flash", "林渊是剑修。", 8192)
 	if req.Stream {
 		t.Fatal("expected non-streaming request")
 	}
-	if req.Thinking == nil || *req.Thinking {
-		t.Fatalf("Thinking = %v, want false", req.Thinking)
+	if req.Thinking != nil {
+		t.Fatalf("Thinking = %v, want nil on initial request", *req.Thinking)
+	}
+	if req.AttemptID == "" {
+		t.Fatal("expected non-empty AttemptID for thinking-disabled retry")
 	}
 	if req.MaxTokens != 8192 {
 		t.Fatalf("MaxTokens = %d, want 8192", req.MaxTokens)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -267,10 +268,10 @@ func TestRetainedTranslationSegmentButtonUpdatesMountedPage(t *testing.T) {
 		t.Fatalf("initial translation page = %q", tt.Texts())
 	}
 
-	first := "第一段原文同样足够长，用来确认点击分段之后，列表会立即换成新的翻译计划并显示新分段。"
-	second := "第二段原文也超过四十个汉字，这样短句合并逻辑就不会把它和相邻段落合成同一个翻译单元。"
+	first := strings.Repeat("第一段原文用于测试四百码点分段。", 25)
+	second := strings.Repeat("第二段原文用于测试四百码点分段。", 25)
 	third := "第三段原文继续保持足够长度，确保界面重新计算后的分段数量能够从一段变成三段。"
-	s.translator.Source.Set(first + "\n\n" + second + "\n\n" + third)
+	s.translator.Source.Set(first + "\n" + second + "\n" + third)
 	if err := tt.Click("分段"); err != nil {
 		t.Fatal(err)
 	}

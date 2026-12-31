@@ -198,6 +198,11 @@ func runPlan(ctx context.Context, caller Caller, mode Mode, in Input, lookupNote
 		b.WriteString(v)
 		b.WriteString("\n")
 	}
+	if chars := formatCharacterSummaries(in.Characters); chars != "" {
+		b.WriteString("\n【核心人物】\n")
+		b.WriteString(chars)
+		b.WriteString("\n")
+	}
 	if v := strings.TrimSpace(lookupNotes); v != "" {
 		b.WriteString("\n【原文证据】\n")
 		b.WriteString(v)
@@ -302,7 +307,8 @@ func buildDraftMessages(mode Mode, in Input, npcBriefing, lookupNotes, outline s
 		b.WriteString("\n\n")
 	}
 	writeSection(&b, "文风与仿写基准", in.StyleTemplate)
-	writeSection(&b, "核心人物", in.Relationships)
+	writeSection(&b, "核心人物", formatCharacterSummaries(in.Characters))
+	writeSection(&b, "人物关系", in.Relationships)
 	writeSection(&b, "本轮资料简报", lookupNotes)
 	if v := strings.TrimSpace(in.RecentContext); v != "" {
 		b.WriteString("【紧邻正文（保持文风与语感连贯）】\n")
@@ -505,6 +511,46 @@ func countKnowledgeItems(in Input) int {
 		n++
 	}
 	return n
+}
+
+func formatCharacterSummaries(chars []models.CharacterCard) string {
+	var b strings.Builder
+	for _, card := range chars {
+		if !card.IsEnabled() {
+			continue
+		}
+		name := strings.TrimSpace(card.Name)
+		if name == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("- ")
+		b.WriteString(name)
+		if len(card.Aliases) > 0 {
+			b.WriteString("（")
+			b.WriteString(strings.Join(card.Aliases, "、"))
+			b.WriteString("）")
+		}
+		var details []string
+		for _, field := range []struct{ label, val string }{
+			{"身份", card.Identity},
+			{"性格", card.Personality},
+			{"口吻", card.Voice},
+			{"目标", card.Goals},
+			{"边界", card.Boundaries},
+		} {
+			if t := strings.TrimSpace(field.val); t != "" {
+				details = append(details, field.label+"："+t)
+			}
+		}
+		if len(details) > 0 {
+			b.WriteString("：")
+			b.WriteString(strings.Join(details, "；"))
+		}
+	}
+	return b.String()
 }
 
 func writeSection(b *strings.Builder, title, body string) {

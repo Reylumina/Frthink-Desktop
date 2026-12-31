@@ -30,7 +30,7 @@ func (c *worldController) startWorldRefresh(s *Session) {
 	world := s.Payload.World
 	baseline := models.SnapshotWorldRefreshBaseline(world)
 	world = models.CloneWorldBook(world)
-	model := cmp.Or(strings.TrimSpace(settings.SummaryModel), provider.ResolvedModel())
+	model := cmp.Or(strings.TrimSpace(settings.ResolveModel(models.ModelRoleWorld)), provider.ResolvedModel())
 	worldBuildInstruction := settings.WorldBuildInstruction
 	chunkRunes, overlapRunes, err := c.worldRefreshWindow(model, world.Characters, world.StyleTemplate, worldBuildInstruction)
 	if err != nil {
@@ -50,6 +50,7 @@ func (c *worldController) startWorldRefresh(s *Session) {
 	refreshCtx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
 	c.setWorldTaskState("正在刷新世界…", taskrun.KindWorldRefresh, "刷新")
 	c.app.tasks.Start(taskrun.KindWorldRefresh, run, "刷新")
+	c.app.tasks.SetCancel(taskrun.KindWorldRefresh, run, stop)
 
 	go func() {
 		defer stop()
@@ -120,6 +121,9 @@ func planWorldRefresh(
 		return worldRefreshPlan{}, "当前正文已完成世界刷新。"
 	}
 	chunks := workflow.PlanChunks(manuscript, start, chunkRunes, overlapRunes)
+	if len(chunks) > workflow.MaxWorldRefreshChunks {
+		chunks = chunks[:workflow.MaxWorldRefreshChunks]
+	}
 	if len(chunks) == 0 {
 		return worldRefreshPlan{}, "当前正文已完成世界刷新。"
 	}
@@ -244,4 +248,93 @@ func (c *worldController) worldRefreshWindow(model string, characters []models.C
 		StyleTemplate: styleTemplate,
 		Instruction:   instruction,
 	})
+}
+
+// startMaterialExtract runs standalone plot-event or imitation-template
+// extraction without overwriting world.PlotOutline or mis-routing to the
+// character-only world refresh flow.
+func (c *worldController) startMaterialExtract(s *Session, mode workflow.MaterialExtractMode) {
+	if s == nil || c.worldTask.Active() {
+		return
+	}
+	settings := &c.app.settings
+	provider, _, ok := c.app.readyProvider(settings.ActiveProvider())
+	if !ok {
+		return
+	}
+	label := "剧情提炼"
+	instruction := settings.PlotOutlineInstruction
+	if mode == workflow.MaterialExtractImitation {
+		label = "文风提炼"
+		instruction = settings.ImitationInstruction
+	}
+	bodySnapshot := s.Body.Snapshot()
+	var window *workspace.BodyWindow
+	if s.BodyWindow != nil {
+		copied := s.BodyWindow.Clone()
+		window = &copied
+	}
+	projectID := s.Project.ID
+	worldCopy := models.CloneWorldBook(s.Payload.World)
+	settingsCopy := models.CloneAppSettings(*settings)
+	providerCopy := *provider
+	apiKey := c.app.providerCtrl.providerAPIKey(provider)
+
+	extractCtx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
+	c.setWorldTaskState("正在执行"+label+"…", taskrun.KindWorldRefresh, label)
+	c.app.tasks.Start(taskrun.KindWorldRefresh, run, label)
+	c.app.tasks.SetCancel(taskrun.KindWorldRefresh, run, stop)
+
+	go func() {
+		defer stop()
+		manuscript, err := workspace.SnapshotManuscript(c.app.ws, projectID, bodySnapshot.String(), window)
+		if err != nil {
+			c.finishWorldRefreshEarly(s, run, "正文读取失败："+err.Error())
+			return
+		}
+		if strings.TrimSpace(manuscript) == "" {
+			c.finishWorldRefreshEarly(s, run, "当前正文为空，无法执行"+label+"。")
+			return
+		}
+		res := c.app.ai.RunMaterialExtract(extractCtx, settingsCopy, providerCopy, apiKey, mode, &worldCopy, manuscript, instruction, func(done, total int) {
+			c.app.Update(func() {
+				if c.app.session != s || !c.worldTask.Current(run) {
+					return
+				}
+				msg := fmt.Sprintf("正在%s %d/%d…", label, done, total)
+				c.setWorldRefresh(msg)
+				c.app.tasks.Progress(taskrun.KindWorldRefresh, run, done, total, string(mode), msg)
+			})
+		})
+		c.app.runOnUI(func() {
+			if c.app.session != s || !c.finishWorldTask(run) {
+				return
+			}
+			if res.Canceled {
+				c.app.tasks.Cancel(taskrun.KindWorldRefresh, run)
+				c.app.Toast("已停止" + label)
+				return
+			}
+			if res.Failure != nil {
+				c.app.tasks.Fail(taskrun.KindWorldRefresh, run, res.Failure.Error())
+				c.app.Toast(res.Failure.Error())
+				return
+			}
+			s.Payload.World.MaterialChunkHashes = worldCopy.MaterialChunkHashes
+			s.Payload.World.MaterialSourceProgress = worldCopy.MaterialSourceProgress
+			if mode == workflow.MaterialExtractPlot {
+				s.Payload.World.Events = worldCopy.Events
+			} else {
+				s.Payload.World.StyleTemplate = worldCopy.StyleTemplate
+			}
+			s.SaveNow(c.app)
+			msg := fmt.Sprintf("%s完成：新增 %d 条事件卡（跳过 %d 段）", label, res.AddedEvents, res.Skipped)
+			if mode == workflow.MaterialExtractImitation {
+				msg = fmt.Sprintf("%s完成：新增 %d 条文风规则（跳过 %d 段）", label, res.AddedRules, res.Skipped)
+			}
+			c.app.tasks.Complete(taskrun.KindWorldRefresh, run, msg)
+			c.app.Toast(msg)
+			c.invalidateWorld()
+		})
+	}()
 }

@@ -31,7 +31,7 @@ func From(world models.WorldBook, manuscript, assistantSupplement string, settin
 		assembly.Universes = append(assembly.Universes, struct{ ID, Name, Content string }{entry.ID, entry.Title, entry.Body})
 	}
 	assembly.ImitationTemplate = world.StyleTemplate
-	assembly.PlotOutline = RenderEvents(world.Events, nil)
+	assembly.PlotOutline = MergePlotOutline(world.PlotOutline, RenderEvents(world.Events, nil))
 	if settings.CorpusEnabled {
 		for _, library := range settings.CorpusLibraries {
 			if !library.Enabled {
@@ -51,7 +51,7 @@ func From(world models.WorldBook, manuscript, assistantSupplement string, settin
 		}
 	}
 	for _, entry := range world.WorldbookEntries {
-		if entry.Enabled {
+		if entry.Enabled && strings.TrimSpace(entry.Title) != "演绎剧本" {
 			assembly.Worldbooks = append(assembly.Worldbooks, struct{ ID, Name, Content string }{entry.ID, entry.Title, entry.Body})
 		}
 	}
@@ -106,24 +106,32 @@ func FromSimple(world models.WorldBook, manuscript string) PromptAssembly {
 	return From(world, manuscript, "", models.AppSettings{}, "", nil, FullBodyRange())
 }
 
-// WritingBlocks returns the 14-row order from spec §1.
+// MergePlotOutline merges world.PlotOutline and rendered event cards per
+// Android v0.8.405 P08 (spec/04-prompts.md §2).
+func MergePlotOutline(outline, events string) string {
+	o := strings.TrimSpace(outline)
+	e := strings.TrimSpace(events)
+	switch {
+	case e == "":
+		return o
+	case o == "" || o == e:
+		return e
+	default:
+		return "【整篇梗概·仅供方向参考】\n" + o + "\n【已记录事件·事实优先】\n" + e
+	}
+}
+
+// WritingBlocks returns the 14-row generation order from Android v0.8.405
+// (spec/04-prompts.md §1). Legacy P01 (builtin-free-writing-agent) and P02
+// (assistant:project:*) are omitted; task:writing-pov is always emitted.
 func WritingBlocks(a PromptAssembly) []PromptBlock {
 	var blocks []PromptBlock
 
-	if a.ProjectAssistantInstruction != "" {
-		blocks = append(blocks, PromptBlock{
-			Key:      "assistant:project:" + a.ProjectID,
-			Category: CategoryAgentPrompt,
-			Scope:    ScopeProject,
-			Title:    "本书写作助手补充指令",
-			Body: Render(ProjectAssistantTemplate, map[string]string{
-				"本书写作助手补充指令正文": a.ProjectAssistantInstruction,
-			}),
-		})
-	}
+	// 1. preset:global (P03)
 	if a.GlobalPreset != "" {
 		blocks = append(blocks, PromptBlock{Key: "preset:global", Category: CategoryPreset, Scope: ScopeGlobal, Title: "全局预设", Body: a.GlobalPreset})
 	}
+	// 2. skill:<skillId> (P04)
 	for _, skill := range a.Skills {
 		blocks = append(blocks, PromptBlock{
 			Key:      "skill:" + skill.ID,
@@ -137,64 +145,19 @@ func WritingBlocks(a PromptAssembly) []PromptBlock {
 			HasOwnHeading: true,
 		})
 	}
-	if a.StyleSkill != nil && strings.TrimSpace(a.StyleSkill.ID) != "" {
-		blocks = append(blocks, StyleSkillBlock(*a.StyleSkill))
-	}
+	// 3. preference:style (P05)
 	if a.AIFlavorRules != "" {
 		blocks = append(blocks, PromptBlock{
-			Key:      "rules:ai-flavor",
+			Key:      "preference:style",
 			Category: CategoryAIFlavorRules,
 			Scope:    ScopeGlobal,
-			Title:    "全局审查规则",
+			Title:    "AI 味审查规则",
 			Body: Render(StylePreferenceTemplate, map[string]string{
 				"aiFlavorRules": a.AIFlavorRules,
 			}),
 		})
 	}
-	blocks = append(blocks, writingWorldBlocks(a)...)
-	for _, card := range a.Characters {
-		blocks = append(blocks, PromptBlock{
-			Key:           "character:" + card.ID,
-			Category:      CategoryCharacter,
-			Scope:         ScopeProject,
-			Title:         card.Name,
-			Body:          CharacterBlock(card),
-			HasOwnHeading: true,
-		})
-	}
-	if a.ConversationSummary != "" {
-		blocks = append(blocks, PromptBlock{
-			Key:      "summary:long-term",
-			Category: CategoryChatHistory,
-			Scope:    ScopeProject,
-			Title:    "长期规则摘要",
-			Body: Render(LongTermRulesLogBlockTemplate, map[string]string{
-				"长期规则日志正文": a.ConversationSummary,
-			}),
-			Locked: true,
-		})
-	}
-	if a.Body != "" {
-		blocks = append(blocks, PromptBlock{
-			Key:      "body:authoritative",
-			Category: CategoryAuthoritativeBody,
-			Scope:    ScopeProject,
-			Title:    "本书正文（" + a.BodyRange.Label() + "）",
-			Body: Render(AuthoritativeBodyTemplate, map[string]string{
-				"范围": a.BodyRange.Label(),
-				"正文": a.Body,
-			}),
-		})
-	}
-	if strings.TrimSpace(a.WritingPOV) != "" {
-		pov := ResolveNarrativePOV(a.WritingPOV, a.Characters)
-		blocks = append(blocks, WritingPOVBlock(pov))
-	}
-	return blocks
-}
-
-func writingWorldBlocks(a PromptAssembly) []PromptBlock {
-	var blocks []PromptBlock
+	// 4. universe:<universeId> (P06)
 	for _, universe := range a.Universes {
 		blocks = append(blocks, PromptBlock{
 			Key:      "universe:" + universe.ID,
@@ -208,6 +171,76 @@ func writingWorldBlocks(a PromptAssembly) []PromptBlock {
 			HasOwnHeading: true,
 		})
 	}
+	// 5. task:writing-pov (always emitted in 405 main writing requests)
+	pov := ResolveNarrativePOV(a.WritingPOV, a.Characters)
+	blocks = append(blocks, WritingPOVBlock(pov))
+	// 6. skill:style:<styleId>
+	if a.StyleSkill != nil && strings.TrimSpace(a.StyleSkill.ID) != "" {
+		blocks = append(blocks, StyleSkillBlock(*a.StyleSkill))
+	}
+	// 7. character:<cardId> (P11)
+	for _, card := range a.Characters {
+		body := CharacterBlockForAnchor(card, a.ContinuationAnchorActive)
+		if body == "" {
+			continue
+		}
+		blocks = append(blocks, PromptBlock{
+			Key:           "character:" + card.ID,
+			Category:      CategoryCharacter,
+			Scope:         ScopeProject,
+			Title:         card.Name,
+			Body:          body,
+			HasOwnHeading: true,
+		})
+	}
+	// 8. worldbook:<entryId> (P10) - skip "演绎剧本"
+	for _, book := range a.Worldbooks {
+		if strings.TrimSpace(book.Name) == "演绎剧本" {
+			continue
+		}
+		blocks = append(blocks, PromptBlock{
+			Key:      "worldbook:" + book.ID,
+			Category: CategoryWorldbook,
+			Scope:    ScopeProject,
+			Title:    book.Name,
+			Body: Render(WorldbookBlockTemplate, map[string]string{
+				"词条名":  book.Name,
+				"词条内容": book.Content,
+			}),
+			HasOwnHeading: true,
+		})
+	}
+	return appendBodyAndReferenceBlocks(blocks, a)
+}
+
+func appendBodyAndReferenceBlocks(blocks []PromptBlock, a PromptAssembly) []PromptBlock {
+	// 9. body:authoritative (P13)
+	if a.Body != "" {
+		blocks = append(blocks, PromptBlock{
+			Key:      "body:authoritative",
+			Category: CategoryAuthoritativeBody,
+			Scope:    ScopeProject,
+			Title:    "本书正文（" + a.BodyRange.Label() + "）",
+			Body: Render(AuthoritativeBodyTemplate, map[string]string{
+				"范围": a.BodyRange.Label(),
+				"正文": a.Body,
+			}),
+		})
+	}
+	// 10. task:continuation-anchor (P14)
+	if anchor := strings.TrimSpace(a.ContinuationAnchor); anchor != "" {
+		blocks = append(blocks, PromptBlock{
+			Key:      "task:continuation-anchor",
+			Category: CategoryAgentPrompt,
+			Scope:    ScopeCurrentTurn,
+			Title:    "指定续写锚点",
+			Body: Render(ContinuationAnchorTemplate, map[string]string{
+				"锚点文本": anchor,
+			}),
+			Locked: true,
+		})
+	}
+	// 11. world:imitation-template (P07)
 	if a.ImitationTemplate != "" {
 		blocks = append(blocks, PromptBlock{
 			Key:      "world:imitation-template",
@@ -219,6 +252,20 @@ func writingWorldBlocks(a PromptAssembly) []PromptBlock {
 			}),
 		})
 	}
+	// 12. summary:conversation:<hash12> (P12)
+	if a.ConversationSummary != "" {
+		blocks = append(blocks, PromptBlock{
+			Key:      a.SummaryBlockKey(),
+			Category: CategoryChatHistory,
+			Scope:    ScopeProject,
+			Title:    "长期规则摘要",
+			Body: Render(LongTermRulesLogBlockTemplate, map[string]string{
+				"长期规则日志正文": a.ConversationSummary,
+			}),
+			Locked: true,
+		})
+	}
+	// 13. world:plot-outline (P08)
 	if a.PlotOutline != "" {
 		blocks = append(blocks, PromptBlock{
 			Key:      "world:plot-outline",
@@ -230,6 +277,7 @@ func writingWorldBlocks(a PromptAssembly) []PromptBlock {
 			}),
 		})
 	}
+	// 14. corpus:<libraryId>:<entryId> (P09)
 	for _, entry := range a.CorpusEntries {
 		blocks = append(blocks, PromptBlock{
 			Key:      "corpus:" + entry.LibraryID + ":" + entry.EntryID,
@@ -245,6 +293,7 @@ func writingWorldBlocks(a PromptAssembly) []PromptBlock {
 			HasOwnHeading: true,
 		})
 	}
+	// Local source documents (desktop extension)
 	for _, doc := range a.SourceDocuments {
 		blocks = append(blocks, PromptBlock{
 			Key:      "sourceDoc:" + doc.ID,
@@ -254,19 +303,6 @@ func writingWorldBlocks(a PromptAssembly) []PromptBlock {
 			Body: Render(WorldbookBlockTemplate, map[string]string{
 				"词条名":  "本地资料 / " + doc.Name,
 				"词条内容": doc.Content,
-			}),
-			HasOwnHeading: true,
-		})
-	}
-	for _, book := range a.Worldbooks {
-		blocks = append(blocks, PromptBlock{
-			Key:      "worldbook:" + book.ID,
-			Category: CategoryWorldbook,
-			Scope:    ScopeProject,
-			Title:    book.Name,
-			Body: Render(WorldbookBlockTemplate, map[string]string{
-				"词条名":  book.Name,
-				"词条内容": book.Content,
 			}),
 			HasOwnHeading: true,
 		})

@@ -61,7 +61,11 @@ func (s *Service) ExportBook(in ExportBookInput) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取剧情线失败：%w", err)
 	}
-	data, err := archive.ExportProjectJSON(
+	roleplayRaw, err := st.LoadRoleplayArchiveRaw(project.ID)
+	if err != nil {
+		return nil, fmt.Errorf("读取演绎存档失败：%w", err)
+	}
+	data, err := archive.ExportProjectWithRoleplayJSON(
 		project,
 		payload,
 		in.Settings.EnabledUniverseEntries(payload.EnabledUniverseEntryIDs),
@@ -69,6 +73,7 @@ func (s *Service) ExportBook(in ExportBookInput) ([]byte, error) {
 		in.Translations,
 		narrativeData,
 		graphData,
+		roleplayRaw,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("导出失败：%w", err)
@@ -85,9 +90,9 @@ func (s *Service) ExportStoredBook(settings models.AppSettings, project models.P
 	if err != nil {
 		return nil, err
 	}
-	return archive.ExportProjectJSON(
+	return archive.ExportProjectWithRoleplayJSON(
 		item.Project, item.Payload, item.Universe, item.Source,
-		item.Translations, item.Narrative, item.StoryGraph,
+		item.Translations, item.Narrative, item.StoryGraph, item.RoleplayArchive,
 	)
 }
 
@@ -114,9 +119,9 @@ func (s *Service) ExportAllBooks(
 		if readErr != nil {
 			return written, project.Title, "read", readErr
 		}
-		data, encodeErr := archive.ExportProjectJSON(
+		data, encodeErr := archive.ExportProjectWithRoleplayJSON(
 			entry.Project, entry.Payload, entry.Universe, entry.Source,
-			entry.Translations, entry.Narrative, entry.StoryGraph,
+			entry.Translations, entry.Narrative, entry.StoryGraph, entry.RoleplayArchive,
 		)
 		if encodeErr != nil {
 			return written, entry.Project.Title, "encode", encodeErr

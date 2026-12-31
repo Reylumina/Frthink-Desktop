@@ -27,6 +27,7 @@ func (a *App) sidebar(narrow bool) {
 		WritePath:              a.bookNavPath(routeWrite),
 		ReadPath:               a.bookNavPath(routeRead),
 		WorldPath:              a.bookNavPath(routeWorld),
+		RoleplayPath:           a.bookNavPath(routeRoleplay),
 		ShowsChapters:          showsChapters,
 		ContextKey:             ctxKey,
 		UpdateNoticeLabel:      a.updateNoticeLabel(),
@@ -48,42 +49,14 @@ func (a *App) sidebar(narrow bool) {
 			}
 		},
 		RenderTasks: func() {
-			ui.Dynamic(func() {
-				if a.tasksRev != nil {
-					a.tasksRev.Get()
-				}
-				snapshot := a.tasks.Snapshot()
-				if len(snapshot) == 0 {
-					return
-				}
-				items := make([]sidebarview.TaskItem, 0, len(snapshot))
-				activeCount, failedCount := 0, 0
-				for _, entry := range snapshot {
-					switch entry.Status {
-					case taskrun.StatusRunning:
-						activeCount++
-					case taskrun.StatusFailed:
-						failedCount++
-					}
-					items = append(items, sidebarview.TaskItem{
-						Kind:    string(entry.Kind),
-						Label:   entry.Label,
-						Status:  string(entry.Status),
-						Stage:   entry.Stage,
-						Done:    entry.Done,
-						Total:   entry.Total,
-						Message: entry.Message,
-						Err:     entry.Err,
-					})
-				}
-				sidebarview.RenderTasks(sidebarview.TasksProps{
-					Items:       items,
-					ActiveCount: activeCount,
-					FailedCount: failedCount,
-					Narrow:      narrow,
-					Open:        a.tasksOpen,
-					MotionPress: motionPress,
-				})
+			sidebarview.RenderTasks(sidebarview.TasksProps{
+				Rev:             a.tasksRev,
+				Load:            a.tasks.Summary,
+				Narrow:          narrow,
+				Open:            a.tasksOpen,
+				MotionPress:     motionPress,
+				OnCancel:        func(kind taskrun.Kind, run uint64) { a.tasks.RequestCancel(kind, run) },
+				OnClearFinished: func() { a.tasks.ClearFinished() },
 			})
 		},
 		OnOpenTrash: func() {

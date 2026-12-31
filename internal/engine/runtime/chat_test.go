@@ -37,7 +37,7 @@ func TestCompleteChat(t *testing.T) {
 	provider.Model = "test-model"
 	ai := NewProviderRuntime(nil)
 
-	text, err := ai.CompleteChat(context.Background(), ChatParams{
+	text, err := ai.CompleteChat(t.Context(), ChatParams{
 		Provider: provider,
 		APIKey:   "test-key",
 		Model:    "test-model",
@@ -80,7 +80,7 @@ func TestStreamChat(t *testing.T) {
 	var finished bool
 	var finishReason string
 	var detail UsageDetail
-	for ev := range ai.StreamChat(context.Background(), ChatParams{
+	for ev := range ai.StreamChat(t.Context(), ChatParams{
 		Provider:          provider,
 		APIKey:            "test-key",
 		Model:             "test-model",
@@ -152,7 +152,7 @@ func TestCompleteTurn(t *testing.T) {
 	provider.Model = "test-model"
 	ai := NewProviderRuntime(nil)
 
-	res, supported, err := ai.CompleteTurn(context.Background(), ChatParams{
+	res, supported, err := ai.CompleteTurn(t.Context(), ChatParams{
 		Provider: provider,
 		APIKey:   "test-key",
 		Model:    "test-model",
@@ -201,5 +201,15 @@ func TestIsCancelledAndStreamPolicy(t *testing.T) {
 	}
 	if EmptyResponseError() == nil {
 		t.Fatal("expected non-nil EmptyResponseError")
+	}
+	def := DefaultStreamRetryPolicy()
+	if def.MaxAttempts != 6 {
+		t.Fatalf("DefaultStreamRetryPolicy().MaxAttempts = %d, want 6", def.MaxAttempts)
+	}
+	if !def.ShouldRetry(4, errors.New("boom")) && !def.ShouldRetry(4, context.DeadlineExceeded) {
+		t.Fatal("expected 5th retry (attempt index 4, 15s backoff) to be allowed")
+	}
+	if def.ShouldRetry(5, context.DeadlineExceeded) {
+		t.Fatal("expected attempt index 5 (beyond 6 total attempts) not to retry")
 	}
 }

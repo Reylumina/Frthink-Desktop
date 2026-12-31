@@ -112,7 +112,7 @@ type StreamPolicy struct {
 
 // DefaultStreamRetryPolicy returns the standard backoff recovery policy.
 func DefaultStreamRetryPolicy() StreamPolicy {
-	return StreamPolicy{MaxAttempts: len(llm.StreamBackoffDelays)}
+	return StreamPolicy{MaxAttempts: len(llm.StreamBackoffDelays) + 1}
 }
 
 // ShouldRetry reports whether attempt should be retried after err.

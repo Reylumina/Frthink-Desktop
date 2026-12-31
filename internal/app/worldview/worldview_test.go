@@ -10,28 +10,60 @@ import (
 
 func TestCharacterDetailAndActions(t *testing.T) {
 	card := &models.CharacterCard{
-		ID:       "c1",
-		Name:     "林渊",
-		Identity: "剑修",
-		Aliases:  []string{"阿渊"},
+		ID:           "c1",
+		Name:         "林渊",
+		Identity:     "剑修",
+		Aliases:      []string{"阿渊"},
+		VoiceSamples: []string{"剑出无悔。"},
+		CustomEntries: []models.CharacterCardCustomEntry{
+			{ID: "ce1", Title: "佩剑", Body: "青霜剑。"},
+		},
 		Memories: []models.CharacterMemory{{Content: "初遇"}},
 	}
-	var savedToLib, deleted bool
+	var savedToLib, deleted, changed bool
+	rev := ui.NewSignal[uint64](0)
 	tt := ui.NewTester(func() {
-		CharacterDetail(CharacterDetailProps{
-			Card:            card,
-			Groups:          []models.CharacterGroup{{ID: "g1", Name: "主角团"}},
-			OnSaveToLibrary: func() { savedToLib = true },
-			OnDelete:        func() { deleted = true },
+		ui.Dynamic(func() {
+			rev.Get()
+			CharacterDetail(CharacterDetailProps{
+				Card:            card,
+				Groups:          []models.CharacterGroup{{ID: "g1", Name: "主角团"}},
+				OnSaveToLibrary: func() { savedToLib = true },
+				OnDelete:        func() { deleted = true },
+				OnChanged: func() {
+					changed = true
+					rev.Set(rev.Peek() + 1)
+				},
+			})
 		})
-	}, 900, 900)
+	}, 900, 1100)
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	for _, want := range []string{"林渊", "动机与边界", "记忆与关系", "别名：阿渊", "已记录 1 条经历", "存入人物卡库", "删除人物"} {
+	for _, want := range []string{"林渊", "动机与边界", "记忆与关系", "自定义词条", "添加词条", "已记录 1 条经历", "存入人物卡库", "删除人物"} {
 		if !tt.HasText(want) {
 			t.Fatalf("CharacterDetail missing %q; texts=%q", want, tt.Texts())
 		}
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "别名（逗号分隔）"); !ok {
+		t.Fatalf("expected editable aliases field; texts=%q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "对白示例（每行一句）"); !ok {
+		t.Fatalf("expected editable voice samples field; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("添加词条"); err != nil {
+		t.Fatalf("click add custom entry: %v", err)
+	}
+	tt.Frame()
+	if !changed || len(card.CustomEntries) != 2 {
+		t.Fatalf("after add custom entry: changed=%v len=%d", changed, len(card.CustomEntries))
+	}
+	if err := tt.Click("删除词条"); err != nil {
+		t.Fatalf("click delete custom entry: %v", err)
+	}
+	tt.Frame()
+	if len(card.CustomEntries) != 1 {
+		t.Fatalf("after delete custom entry: len=%d, want 1", len(card.CustomEntries))
 	}
 	if err := tt.Click("存入人物卡库"); err != nil {
 		t.Fatalf("click save to library: %v", err)
@@ -41,6 +73,53 @@ func TestCharacterDetailAndActions(t *testing.T) {
 	}
 	if !savedToLib || !deleted {
 		t.Fatalf("savedToLib=%v deleted=%v", savedToLib, deleted)
+	}
+}
+
+func TestSettingNarrativeCards(t *testing.T) {
+	world := models.NewWorldBook()
+	world.Relationships = []string{"林渊 与 苏晚：师徒"}
+	world.OpenThreads = []models.PlotThread{
+		{ID: "pt1", Title: "断剑之谜", Obligation: "查明剑身铭文来源", Status: models.PlotThreadOpen},
+	}
+	rev := ui.NewSignal[uint64](0)
+	var changed int
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			rev.Get()
+			SettingSection(SettingProps{
+				World:        &world,
+				Wide:         true,
+				ContentWidth: 960,
+				OnChange:     func() { changed++ },
+				OnLocalChanged: func() {
+					changed++
+					rev.Set(rev.Peek() + 1)
+				},
+			})
+		})
+	}, 1024, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"人物关系", "主线 / 未解线索", "添加线索", "已回收"} {
+		if !tt.HasText(want) {
+			t.Fatalf("SettingSection missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("添加线索"); err != nil {
+		t.Fatalf("click add thread: %v", err)
+	}
+	tt.Frame()
+	if len(world.OpenThreads) != 2 {
+		t.Fatalf("after add thread: len=%d, want 2", len(world.OpenThreads))
+	}
+	if err := tt.Click("删除线索"); err != nil {
+		t.Fatalf("click delete thread: %v", err)
+	}
+	tt.Frame()
+	if len(world.OpenThreads) != 1 || changed == 0 {
+		t.Fatalf("after delete thread: len=%d changed=%d", len(world.OpenThreads), changed)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/workflow"
 )
@@ -95,6 +96,38 @@ func (r *ProviderRuntime) RunRewrite(
 	req.Model = ResolveRoleModel(settings, provider, models.ModelRoleStyleEdit)
 	client := r.NewClient(provider, apiKey)
 	return workflow.RunRewrite(ctx, client, req, onDelta)
+}
+
+// RunMaterialExtract runs standalone plot-event or imitation-template
+// extraction routed through models.ModelRoleWorld.
+func (r *ProviderRuntime) RunMaterialExtract(
+	ctx context.Context,
+	settings models.AppSettings,
+	provider models.ProviderSetting,
+	apiKey string,
+	mode workflow.MaterialExtractMode,
+	world *models.WorldBook,
+	manuscript string,
+	instruction string,
+	onProgress func(done, total int),
+) workflow.MaterialExtractResult {
+	model := ResolveRoleModel(settings, provider, models.ModelRoleWorld)
+	req := llm.NewRequest(model, nil)
+	req.Stream = false
+	req.Temperature = workflow.MaterialExtractTemperature
+	req.MaxTokens = max(provider.MaxTokens, workflow.MinCompletionTokens)
+	req.FailOnLength = true
+	client := r.NewClient(provider, apiKey)
+	return workflow.RunMaterialExtract(workflow.MaterialExtractJob{
+		Ctx:         ctx,
+		Client:      client,
+		Request:     req,
+		Mode:        mode,
+		World:       world,
+		Manuscript:  manuscript,
+		Instruction: instruction,
+		OnProgress:  onProgress,
+	})
 }
 
 // RunTranslationBatch translates targets sequentially against provider.

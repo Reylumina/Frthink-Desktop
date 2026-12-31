@@ -66,3 +66,20 @@ func TestRenderEnhancedProgressAndNPCNotesCard(t *testing.T) {
 		t.Fatal("expected NPC notes card to collapse after second click")
 	}
 }
+
+func TestRenderEnhancedResultBanner(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			RenderEnhancedResultBanner("评审通过，已应用润色", true)
+			RenderEnhancedResultBanner("修订分偏低，保留初稿", false)
+		})
+	}, 640, 200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"已采用修订稿", "评审通过，已应用润色", "保留初稿", "修订分偏低，保留初稿"} {
+		if !tt.HasText(want) {
+			t.Fatalf("result banner missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+}

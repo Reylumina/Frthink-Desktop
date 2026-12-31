@@ -124,6 +124,72 @@ func TestQuickCheckpointQuotaAndResume(t *testing.T) {
 	}
 }
 
+func TestQuickRereadExcerptAndSynthesisFeed(t *testing.T) {
+	body := "序幕开始。林渊在石桥拔出青霜剑，寒光照亮雾气。重复句。重复句。"
+	var rereadPrompt, synthPrompt string
+	caller := fakeQuickCaller(func(_ context.Context, _ models.ModelRole, msgs []models.LLMMessage, attemptID string) (string, error) {
+		switch {
+		case strings.HasSuffix(attemptID, "-extract"):
+			return `{"candidates":[{"id":"c1","kind":"character","name":"林渊","summary":"剑修","quote":"林渊在石桥拔出青霜剑"}],"evidence_facts":[{"id":"e1","summary":"重复","quote":"重复句。"}]}`, nil
+		case strings.HasSuffix(attemptID, "-reread"):
+			rereadPrompt = msgs[1].Content
+			return `{"notes":["已确认重复句位于石桥雾气之后"],"resolvedCount":1}`, nil
+		case strings.HasSuffix(attemptID, "-synthesize"):
+			synthPrompt = msgs[1].Content
+			return `{"summary":"林渊石桥拔剑","evidence_facts":[{"id":"e2","summary":"拔剑","quote":"林渊在石桥拔出青霜剑"}],"characters":[{"name":"林渊","identity":"剑修"}],"events":["石桥拔剑"],"imitationNotes":"短句收尾"}`, nil
+		default:
+			return `{}`, nil
+		}
+	})
+	cp := NewQuickCheckpoint("q-reread")
+	res, err := RunQuick(t.Context(), caller, &cp, QuickInput{
+		TaskID:             "q-reread",
+		Manuscript:         body,
+		BodyRevision:       1,
+		DistillInstruction: "关注剑招",
+		IncludeEvidence:    true,
+		EnableReread:       true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunQuick with reread failed: %v", err)
+	}
+	if !strings.Contains(rereadPrompt, "原文片段：") || !strings.Contains(rereadPrompt, "林渊在石桥拔出青霜剑") {
+		t.Fatalf("reread prompt missing manuscript excerpt: %s", rereadPrompt)
+	}
+	if !strings.Contains(synthPrompt, "定向补读结论") || !strings.Contains(synthPrompt, "已确认重复句位于石桥雾气之后") {
+		t.Fatalf("synthesize prompt missing reread result: %s", synthPrompt)
+	}
+	if res.Checkpoint.Draft == nil || len(res.Checkpoint.Draft.Characters) != 1 || len(res.Checkpoint.Draft.Events) != 1 || res.Checkpoint.Draft.ImitationNotes != "短句收尾" {
+		t.Fatalf("unexpected draft extras: %+v", res.Checkpoint.Draft)
+	}
+}
+
+func TestVerifyFactsKnowerAndLinks(t *testing.T) {
+	body := "林渊在石桥立下誓言。苏清点头。"
+	facts := []models.WorldEvidenceFact{
+		{
+			ID:      "f1",
+			Summary: "立誓",
+			Quote:   "林渊在石桥立下誓言。",
+			Knowers: []models.WorldEvidenceKnower{{Name: "林渊"}, {Name: "陌生人"}},
+		},
+		{
+			ID:         "f2",
+			Summary:    "推翻旧誓",
+			Quote:      "苏清点头。",
+			Supersedes: "f1",
+			DependsOn:  []string{"missing-id"},
+		},
+	}
+	report := VerifyFacts(body, facts, 1)
+	if report.GapCount != 2 {
+		t.Fatalf("GapCount = %d, want 2 (ungrounded knower + missing dependency); diag=%v", report.GapCount, report.Diagnostics)
+	}
+	if report.HighConflictCount != 2 {
+		t.Fatalf("HighConflictCount = %d, want 2 (supersedes pair); diag=%v", report.HighConflictCount, report.Diagnostics)
+	}
+}
+
 func TestInstructionTruncationQuickAndHeavy(t *testing.T) {
 	longInst := "  " + strings.Repeat("甲", 4500) + "  "
 	msgs := BuildQuickExtractPrompt("正文", longInst, true)

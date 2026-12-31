@@ -160,6 +160,7 @@ func (r *ProviderRuntime) RunBubbleRevision(
 		}
 	}
 
+	res.Ops, res.Issues = revision.ValidateCombination(sentences, res.Ops, res.Issues)
 	revised, diff := revision.Apply(sentences, res.Ops)
 	res.RevisedText = revised
 	res.Diff = diff

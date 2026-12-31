@@ -136,7 +136,7 @@ func (s *Server) handleCreateTranslationTask(w http.ResponseWriter, r *http.Requ
 		SourceHash: req.SourceHash,
 		Model:      req.Model,
 		Status:     status,
-		Completed:  0,
+		Completed:  req.StartIndex,
 		Total:      total,
 		Segments:   []TranslationSegment{},
 	}
@@ -239,7 +239,7 @@ func (s *Server) runTranslationWorker(ctx context.Context, id string, fn Transla
 			Text:  translated,
 		})
 		cur.next++
-		cur.task.Completed = cur.next
+		cur.task.Completed = cur.req.StartIndex + cur.next
 		if cur.next >= len(cur.req.Chunks) {
 			cur.task.Status = "completed"
 			s.mu.Unlock()
@@ -262,12 +262,17 @@ func snapshotTranslationTask(task TranslationTask, after, limit int) Translation
 	if limit <= 0 {
 		limit = defaultTranslationPageLimit
 	}
-	if after >= len(task.Segments) {
-		out.Segments = []TranslationSegment{}
-		return out
+	filtered := make([]TranslationSegment, 0, min(limit, len(task.Segments)))
+	for _, seg := range task.Segments {
+		if seg.Index < after {
+			continue
+		}
+		filtered = append(filtered, seg)
+		if len(filtered) >= limit {
+			break
+		}
 	}
-	end := min(after+limit, len(task.Segments))
-	out.Segments = slices.Clone(task.Segments[after:end])
+	out.Segments = filtered
 	return out
 }
 

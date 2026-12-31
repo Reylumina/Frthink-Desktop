@@ -28,9 +28,10 @@ type Props struct {
 	ActiveTitle   string
 	ActiveMeta    string
 
-	WritePath string
-	ReadPath  string
-	WorldPath string
+	WritePath    string
+	ReadPath     string
+	WorldPath    string
+	RoleplayPath string
 
 	ShowsChapters bool
 	ContextKey    string
@@ -182,6 +183,7 @@ func renderWorkbench(p Props) {
 			p.RenderNavRow("创作", p.WritePath)
 			p.RenderNavRow("阅读", p.ReadPath)
 			p.RenderNavRow("世界", p.WorldPath)
+			p.RenderNavRow("演绎", p.RoleplayPath)
 			p.RenderNavRow("宇宙", "/universe")
 		}
 	})
@@ -249,6 +251,7 @@ func renderRail(p Props) {
 			p.RenderNavIcon("创作", p.WritePath)
 			p.RenderNavIcon("阅读", p.ReadPath)
 			p.RenderNavIcon("世界", p.WorldPath)
+			p.RenderNavIcon("演绎", p.RoleplayPath)
 			p.RenderNavIcon("宇宙", "/universe")
 		}
 		if p.RenderAppearanceButton != nil {

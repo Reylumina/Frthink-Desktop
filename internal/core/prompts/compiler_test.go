@@ -146,8 +146,18 @@ func TestValidateDedicatedMessages(t *testing.T) {
 			t.Fatalf("%s wrong error for bad roles: %v", purpose, err)
 		}
 	}
-	if err := ValidateDedicatedMessages(PurposeWriting, []models.LLMMessage{models.UserMessage("only")}, "SYS"); err != nil {
-		t.Fatalf("non-dedicated purpose should not be restricted: %v", err)
+	if err := ValidateDedicatedMessages(PurposeWriting, []models.LLMMessage{models.UserMessage("only")}, "SYS"); err == nil || !strings.Contains(err.Error(), "该任务必须通过提示词编译器组装") {
+		t.Fatalf("non-dedicated purpose should fail with compiler error, got: %v", err)
+	}
+	for _, purpose := range []RequestPurpose{PurposeTranslation, PurposeBubbleRevision, PurposeDirector, PurposeNPC} {
+		blankSys := []models.LLMMessage{models.SystemMessage("   "), models.UserMessage("DATA")}
+		if err := ValidateDedicatedMessages(purpose, blankSys, ""); err == nil || !strings.Contains(err.Error(), "专用请求只允许任务指令和本次资料") {
+			t.Fatalf("%s accepted blank system message: %v", purpose, err)
+		}
+		blankUser := []models.LLMMessage{models.SystemMessage("SYS"), models.UserMessage("\t\n")}
+		if err := ValidateDedicatedMessages(purpose, blankUser, ""); err == nil || !strings.Contains(err.Error(), "专用请求只允许任务指令和本次资料") {
+			t.Fatalf("%s accepted blank user message: %v", purpose, err)
+		}
 	}
 }
 
@@ -201,17 +211,20 @@ func TestResolveNarrativePOVAndBlock(t *testing.T) {
 		res  POVResolution
 		want string
 	}{
-		{none, "未指定单一角色限制视角"},
-		{resolved, "采用「林见」的限制视角"},
-		{ambiguous, "存在歧义"},
-		{unresolved, "未匹配到任何已启用的角色卡"},
+		{none, "未指定单一角色限知视角"},
+		{resolved, "当前叙事视角人物：林见。"},
+		{ambiguous, "视角人物名称存在同名/别名歧义"},
+		{unresolved, "指令指定的视角人物无法在当前启用人物中唯一解析"},
 	} {
 		block := WritingPOVBlock(tc.res)
-		if block.Key != "task:writing-pov" || block.Category != CategoryAgentPrompt || block.Scope != ScopeCurrentTurn || !block.Locked {
+		if block.Key != "task:writing-pov" || block.Category != CategoryAgentPrompt || block.Scope != ScopeCurrentTurn || block.Title != "叙事视角与信息边界" || !block.Locked {
 			t.Fatalf("unexpected block metadata: %+v", block)
 		}
 		if !strings.Contains(block.Body, tc.want) {
 			t.Fatalf("block body %q missing %q", block.Body, tc.want)
+		}
+		if !strings.Contains(block.Body, "【叙事视角与信息边界】") {
+			t.Fatalf("block body missing header: %q", block.Body)
 		}
 	}
 }
@@ -232,10 +245,13 @@ func TestStyleSkillBlockCapsExamplesAtFive(t *testing.T) {
 		AvoidPatterns: []string{"过度形容", "感叹号堆砌"},
 		Examples:      examples,
 	})
-	if block.Key != "skill:style:noir" || block.Category != CategorySkill || block.Scope != ScopeProject {
+	if block.Key != "skill:style:noir" || block.Category != CategorySkill || block.Scope != ScopeProject || block.Title != "文风：冷硬派" {
 		t.Fatalf("unexpected metadata: %+v", block)
 	}
-	if !strings.Contains(block.Body, "示例正文5") {
+	if !strings.Contains(block.Body, "【目标文风】") || !strings.Contains(block.Body, "避免：过度形容；感叹号堆砌") {
+		t.Fatalf("missing 405 style skill headers: %s", block.Body)
+	}
+	if !strings.Contains(block.Body, "普通表达：段落5\n应用文风后：示例正文5（克制留白）") {
 		t.Fatalf("missing 5th example: %s", block.Body)
 	}
 	if strings.Contains(block.Body, "示例正文6") || strings.Contains(block.Body, "示例正文7") {
@@ -276,14 +292,17 @@ func TestFromUsesCompositeSettingsAndEffectiveProfiles(t *testing.T) {
 	blocks := WritingBlocks(assembly)
 	foundFlavor := false
 	for _, b := range blocks {
-		if b.Key == "rules:ai-flavor" {
+		if b.Key == "preference:style" {
 			foundFlavor = true
-			if b.Category != CategoryAIFlavorRules || b.Scope != ScopeGlobal {
-				t.Fatalf("rules:ai-flavor metadata = %+v", b)
+			if b.Category != CategoryAIFlavorRules || b.Scope != ScopeGlobal || b.Title != "AI 味审查规则" {
+				t.Fatalf("preference:style metadata = %+v", b)
+			}
+			if !strings.HasPrefix(b.Body, "AI 味审查规则（写作时严格遵守）：\n") {
+				t.Fatalf("preference:style body prefix mismatch: %q", b.Body)
 			}
 		}
 	}
 	if !foundFlavor {
-		t.Fatalf("missing rules:ai-flavor block")
+		t.Fatalf("missing preference:style block")
 	}
 }

@@ -15,7 +15,6 @@ import (
 
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
-	"frthink/internal/core/prompts"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/engine/workspace"
@@ -90,6 +89,7 @@ type App struct {
 	providerCtrl  *providersController
 	shelf         *shelfController
 	world         *worldController
+	roleplay      *roleplayController
 	pcCoreCtrl    *pcCoreController
 	sharedSources *sharedSourcesController
 	promptReview  *promptReviewController
@@ -192,6 +192,7 @@ func New(ws *workspace.Service) *App {
 	a.shelf.initShelfMemos()
 	a.shelf.purgeExpiredTrash()
 	a.world = newWorldController(a)
+	a.roleplay = newRoleplayController(a)
 	a.sharedSources = newSharedSourcesController(a)
 	a.promptReview = newPromptReviewController(a)
 	a.pcCoreCtrl = newPCCoreController(a)
@@ -559,11 +560,7 @@ func (a *App) Close() {
 }
 
 // DefaultSkills returns the built-in skills a new settings file starts with.
+// Android v0.8.405 removed the legacy builtin-free-writing-agent skill (P01).
 func DefaultSkills() []models.Skill {
-	return []models.Skill{{
-		ID:      "builtin-free-writing-agent",
-		Name:    "Agent写作基础规范",
-		Content: prompts.FreeWritingAgentBase,
-		Enabled: true,
-	}}
+	return []models.Skill{}
 }

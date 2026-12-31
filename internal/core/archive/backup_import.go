@@ -68,6 +68,10 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	payload.LastBodyAppendUndo = item.Snapshot.LastBodyAppendUndo
 	payload.LastBodyAppendRedo = item.Snapshot.LastBodyAppendRedo
 	payload.OnlineDistillationCheckpoint = item.Snapshot.OnlineDistillationCheckpoint
+	payload.TranslationGlossary = models.CloneGlossary([]models.TranslationGlossaryEntry(item.Snapshot.TranslationGlossary))
+	payload.SelectedStyleSkillID = item.Snapshot.SelectedStyleSkillID
+	payload.WritingPlan = models.ClonePlan(item.Snapshot.WritingPlan)
+	payload.WritingPlans = models.ClonePlans(item.Snapshot.WritingPlans)
 	payload.Normalize()
 	translations := make([]models.TranslationSegment, 0, len(item.Translations))
 	for _, raw := range item.Translations {
@@ -128,18 +132,28 @@ func importMessages(messages []archiveMessage, deleted []string) []models.ChatMe
 		if selected >= 0 && selected < len(raw.Versions) && raw.Versions[selected].NPCNotes != nil {
 			npcNotes = append([]string(nil), raw.Versions[selected].NPCNotes...)
 		}
+		var model *string
+		switch {
+		case raw.ModelID != "":
+			model = new(raw.ModelID)
+		case selected >= 0 && selected < len(raw.Versions) && raw.Versions[selected].ModelID != "":
+			model = new(raw.Versions[selected].ModelID)
+		case raw.Model != nil:
+			model = new(*raw.Model)
+		}
 		out = append(out, models.ChatMessage{
 			ID:                raw.ID,
 			Role:              role,
 			Variants:          variants,
 			SelectedVariant:   selected,
 			CreatedAt:         created,
-			Model:             raw.Model,
+			Model:             model,
 			VariantReasonings: append([]string(nil), raw.VariantReasonings...),
 			ContextMode:       raw.ContextMode,
 			PrunedSummary:     raw.PrunedSummary,
 			Enhanced:          raw.Enhanced,
 			NPCNotes:          npcNotes,
+			WritingPlanDraft:  models.ClonePlan(raw.WritingPlanDraft),
 		})
 	}
 	return out
@@ -172,6 +186,8 @@ func importWorld(s snapshot) models.WorldBook {
 	world.AnalysisCharacterBaselineSHA256 = s.World.AnalysisCharacterBaselineSHA256
 	world.AnalysisWorldMaterialSHA256 = s.World.AnalysisWorldMaterialSHA256
 	world.AnalysisWorldRefreshComplete = s.World.AnalysisWorldRefreshComplete
+	world.DistillInstruction = s.World.DistillInstruction
+	world.EvidenceFacts = models.CloneWorldEvidenceFacts(s.World.EvidenceFacts)
 	if len(s.CharacterGroups) > 0 {
 		world.CharacterGroups = s.CharacterGroups
 	} else {

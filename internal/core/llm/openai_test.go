@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"frthink/internal/core/models"
@@ -147,11 +148,11 @@ func TestOpenAICompleteRetriesWhenReasoningIsMandatory(t *testing.T) {
 	}
 }
 
-func TestOpenAIDeepSeekRequestsStreamUsage(t *testing.T) {
+func TestOpenAIDeepSeekOmitsStreamOptions(t *testing.T) {
 	server := sseServer(t, func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), "stream_options") || !strings.Contains(string(body), "include_usage") {
-			t.Errorf("DeepSeek stream did not request usage: %s", body)
+		if strings.Contains(string(body), "stream_options") {
+			t.Errorf("DeepSeek stream must not send stream_options: %s", body)
 		}
 		writeSSE(w, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
 		writeSSE(w, `[DONE]`)
@@ -164,6 +165,64 @@ func TestOpenAIDeepSeekRequestsStreamUsage(t *testing.T) {
 	text, _, _ := collect(t, client, request)
 	if text != "ok" {
 		t.Fatalf("text = %q", text)
+	}
+}
+
+func TestOpenAICompleteToolCallRetriesThinkingDisabledOnToolChoiceConflict(t *testing.T) {
+	attempts := 0
+	var secondBody map[string]any
+	var secondKey string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		raw, _ := io.ReadAll(r.Body)
+		if attempts == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"Thinking mode does not support tool_choice"}}`)
+			return
+		}
+		secondKey = r.Header.Get("Idempotency-Key")
+		if err := json.Unmarshal(raw, &secondBody); err != nil {
+			t.Errorf("decode retry body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"","tool_calls":[{"id":"c1","function":{"name":"create_character_card","arguments":"{\"name\":\"林渊\"}"}}]},"finish_reason":"tool_calls"}]}`)
+	}))
+	defer server.Close()
+
+	provider := models.NewProviderSetting(models.ProviderDeepSeek)
+	provider.BaseURL = server.URL
+	client := NewOpenAI(server.URL, "k", provider, nil)
+	request := NewRequest("deepseek-chat", []models.LLMMessage{models.UserMessage("hi")})
+	request.AttemptID = "ingest-123"
+	request.Tools = []models.LLMToolDefinition{{
+		Name:           "create_character_card",
+		Description:    "create card",
+		ParametersJSON: `{"type":"object","properties":{"name":{"type":"string"}}}`,
+	}}
+	request.ToolChoiceName = "create_character_card"
+
+	calls, err := client.CompleteToolCall(t.Context(), request)
+	if err != nil {
+		t.Fatalf("CompleteToolCall: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
+	}
+	if secondKey != "ingest-123-thinking-disabled" {
+		t.Fatalf("Idempotency-Key = %q, want %q", secondKey, "ingest-123-thinking-disabled")
+	}
+	thinking, _ := secondBody["thinking"].(map[string]any)
+	if thinking["type"] != "disabled" {
+		t.Fatalf("retry thinking = %v, want {type:disabled}", secondBody["thinking"])
+	}
+	if _, ok := secondBody["tools"]; !ok {
+		t.Fatalf("retry stripped tools: %v", secondBody)
+	}
+	if _, ok := secondBody["tool_choice"]; !ok {
+		t.Fatalf("retry stripped tool_choice: %v", secondBody)
+	}
+	if len(calls) != 1 || calls[0].FunctionName != "create_character_card" {
+		t.Fatalf("calls = %+v", calls)
 	}
 }
 
@@ -291,5 +350,62 @@ func TestNormalizeErrorKeepsCancellation(t *testing.T) {
 	}
 	if got := normalizeError(errors.New("dial tcp: refused")); got.Kind != ErrStream {
 		t.Fatalf("kind = %q, want %q", got.Kind, ErrStream)
+	}
+}
+
+func TestOpenAISceneDraftHeaderAndStreamOptionsRetry(t *testing.T) {
+	var attempts atomic.Int32
+	var gotSceneDraftHeader string
+	var secondAttemptHasStreamOptions bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n == 1 {
+			gotSceneDraftHeader = r.Header.Get("X-Scene-Draft")
+			http.Error(w, `{"error":{"message":"unexpected field stream_options"}}`, http.StatusUnprocessableEntity)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		secondAttemptHasStreamOptions = strings.Contains(string(raw), "stream_options")
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	provider := models.NewProviderSetting(models.ProviderOpenAICompatible)
+	provider.BaseURL = srv.URL
+	provider.Model = "gpt-test"
+	provider.Stream = true
+
+	client := NewOpenAI(srv.URL, "test-key", provider, nil)
+	req := NewRequest("gpt-test", []models.LLMMessage{models.UserMessage("hi")})
+	req.Stream = true
+	req.SendStreamOptions = true
+	req.AttemptID = "scene-draft-123"
+
+	var gotText string
+	var gotErr error
+	for ev := range client.Stream(t.Context(), req) {
+		switch ev.Type {
+		case EventDelta:
+			gotText += ev.Text
+		case EventError:
+			gotErr = ev.Err
+		}
+	}
+	if gotErr != nil {
+		t.Fatalf("unexpected error: %v", gotErr)
+	}
+	if gotSceneDraftHeader != "1" {
+		t.Fatalf("X-Scene-Draft = %q, want %q", gotSceneDraftHeader, "1")
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts.Load())
+	}
+	if secondAttemptHasStreamOptions {
+		t.Fatal("expected second attempt to omit stream_options")
+	}
+	if gotText != "ok" {
+		t.Fatalf("gotText = %q, want %q", gotText, "ok")
 	}
 }

@@ -158,3 +158,64 @@ func TestRenderDiagnosticsCardAndFormatBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderDiagnosticsCardExpandAndCopyError(t *testing.T) {
+	rev := ui.NewSignal[uint64](0)
+	expanded := ui.NewSignal(false)
+	copied := ""
+	events := []DiagnosticItem{
+		{
+			Timestamp:       1735600000000,
+			Operation:       "distill",
+			Stage:           "extract",
+			Model:           "deepseek-flash",
+			Result:          "failed",
+			FailureCategory: "timeout",
+			ElapsedMs:       1234,
+			ErrorDetail:     "context deadline exceeded",
+		},
+	}
+	tt := ui.NewTester(func() {
+		RenderDiagnosticsCard(DiagnosticsCardProps{
+			Rev:         rev,
+			Expanded:    expanded,
+			Count:       func() int { return len(events) },
+			Events:      func() []DiagnosticItem { return events },
+			OnCopyError: func(text string) { copied = text },
+		})
+	}, 720, 480)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("查看记录") {
+		t.Fatalf("expected toggle button '查看记录'; texts=%q", tt.Texts())
+	}
+	if tt.HasText("context deadline exceeded") {
+		t.Fatalf("event detail should be hidden when collapsed; texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("查看记录"); err != nil {
+		t.Fatalf("click expand: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"收起记录", "deepseek-flash", "failed", "timeout", "1234 ms", "context deadline exceeded", "复制报错"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expanded diagnostics card missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("复制报错"); err != nil {
+		t.Fatalf("click copy error: %v", err)
+	}
+	if copied != "context deadline exceeded" {
+		t.Fatalf("copied = %q, want 'context deadline exceeded'", copied)
+	}
+
+	if err := tt.Click("收起记录"); err != nil {
+		t.Fatalf("click collapse: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("context deadline exceeded") {
+		t.Fatalf("event detail should be hidden after collapse; texts=%q", tt.Texts())
+	}
+}

@@ -3,14 +3,33 @@ package llm
 import (
 	"context"
 	"errors"
+	"net/http"
+	"regexp"
 	"strings"
 
 	"frthink/internal/core/models"
 )
 
+var toolChoicePattern = regexp.MustCompile(`tool[_\s-]?choice`)
+
+// isThinkingToolChoiceConflict reports an HTTP 400 that rejects combining
+// thinking mode with forced tool_choice so callers can retry with thinking
+// disabled while keeping tools intact.
+func isThinkingToolChoiceConflict(status int, body string) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	lower := strings.ToLower(body)
+	hasThinking := strings.Contains(lower, "thinking mode") || strings.Contains(lower, "thinking")
+	return hasThinking && toolChoicePattern.MatchString(lower)
+}
+
 // isUnsupportedTools reports a 4xx that rejects the tool fields, so the caller
 // can retry without them instead of failing the whole reply.
 func isUnsupportedTools(status int, body string) bool {
+	if isThinkingToolChoiceConflict(status, body) {
+		return false
+	}
 	return rejectedField(status, body, "tool", "function", "tool_choice", "parallel_tool_calls")
 }
 
@@ -82,6 +101,9 @@ func isUnsupportedTemperature(status int, body string) bool {
 // non-streaming bodies never carry it.
 func retryOpenAIRequest(req *Request, status int, body string) bool {
 	if status < 400 || status >= 500 {
+		return false
+	}
+	if isThinkingToolChoiceConflict(status, body) {
 		return false
 	}
 	if req.Stream && req.SendStreamOptions && isUnsupportedStreamOptions(status, body) {

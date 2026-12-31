@@ -57,3 +57,24 @@ func TestParagraphGapKeepsAnExplicitZero(t *testing.T) {
 		t.Fatalf("a negative gap normalized to %v", settings.ParagraphGap)
 	}
 }
+
+func TestNewSettingsInitializesCompliancePreset(t *testing.T) {
+	s := NewSettings()
+	if len(s.GlobalPresetItems) != 1 {
+		t.Fatalf("len(GlobalPresetItems) = %d, want 1", len(s.GlobalPresetItems))
+	}
+	item := s.GlobalPresetItems[0]
+	if item.ID != "official-compliance-default" || !item.Enabled {
+		t.Fatalf("unexpected default compliance preset: %+v", item)
+	}
+
+	// Normalize migrates legacy AIGlavorRules and seeds compliance preset.
+	legacy := AppSettings{AIFlavorRules: "规则一\n\n规则二\n规则一"}
+	legacy.Normalize()
+	if len(legacy.GlobalPresetItems) != 1 || legacy.GlobalPresetItems[0].ID != "official-compliance-default" {
+		t.Fatalf("Normalize compliance preset = %+v", legacy.GlobalPresetItems)
+	}
+	if len(legacy.AIFlavorRuleItems) != 2 || legacy.AIFlavorRuleItems[0].Text != "规则一" {
+		t.Fatalf("Normalize AIFlavorRuleItems = %+v", legacy.AIFlavorRuleItems)
+	}
+}

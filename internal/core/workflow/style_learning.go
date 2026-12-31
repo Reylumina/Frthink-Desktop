@@ -214,7 +214,14 @@ func StyleAnalyzeMessages(sourceText string) []models.LLMMessage {
 
 // StyleSkillMessages builds the Stage 1 (skill) prompt messages.
 func StyleSkillMessages(cp models.StyleCheckpoint) []models.LLMMessage {
-	partsJSON, _ := json.Marshal(cp.Parts)
+	filtered := make(map[string]json.RawMessage, len(cp.Parts))
+	for k, v := range cp.Parts {
+		if k == "source_text" {
+			continue
+		}
+		filtered[k] = v
+	}
+	partsJSON, _ := json.Marshal(filtered)
 	exclusions := strings.Join(cp.Exclusions, "、")
 	userContent := "文学品读结果：\n" + string(partsJSON)
 	if exclusions != "" {
@@ -273,6 +280,16 @@ func ParseStyleAnalyzePart(raw string) (map[string]json.RawMessage, []string, er
 	var analysis models.StyleAnalysis
 	if err := json.Unmarshal(analysisRaw, &analysis); err != nil {
 		return nil, nil, ErrStyleJSONType
+	}
+	if strings.TrimSpace(analysis.Vocabulary) == "" &&
+		strings.TrimSpace(analysis.Syntax) == "" &&
+		strings.TrimSpace(analysis.Rhythm) == "" &&
+		strings.TrimSpace(analysis.Rhetoric) == "" &&
+		strings.TrimSpace(analysis.Description) == "" &&
+		strings.TrimSpace(analysis.LanguageQuality) == "" &&
+		strings.TrimSpace(analysis.Tone) == "" &&
+		strings.TrimSpace(analysis.Punctuation) == "" {
+		return nil, nil, ErrStyleJSONIncomplete
 	}
 	exclusions, err := parseStringArrayField(obj, "exclusions", false)
 	if err != nil {
@@ -348,6 +365,14 @@ func AssembleStyleSkill(cp models.StyleCheckpoint, sourceText, sourceHash string
 	if cp.Completed < 3 {
 		return models.StyleSkill{}, ErrStyleJSONIncomplete
 	}
+	if sourceText == "" {
+		if raw, ok := cp.Parts["source_text"]; ok {
+			_ = json.Unmarshal(raw, &sourceText)
+		}
+	}
+	if sourceHash == "" && sourceText != "" {
+		sourceHash = SHA256Hex(sourceText)
+	}
 	skill := models.StyleSkill{
 		ID:         cp.ResultID,
 		Enabled:    true,
@@ -412,6 +437,14 @@ func RunStyleLearning(ctx context.Context, opts StyleLearningOptions) (models.St
 			return models.StyleSkill{}, cp, err
 		}
 	}
+	sourceText := opts.SourceText
+	if strings.TrimSpace(sourceText) == "" {
+		if raw, ok := cp.Parts["source_text"]; ok {
+			_ = json.Unmarshal(raw, &sourceText)
+		}
+	} else {
+		cp.Parts["source_text"], _ = json.Marshal(sourceText)
+	}
 
 	stages := []struct {
 		name string
@@ -420,7 +453,7 @@ func RunStyleLearning(ctx context.Context, opts StyleLearningOptions) (models.St
 		{
 			name: StyleStageAnalyze,
 			run: func() error {
-				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleAnalyzeMessages(opts.SourceText))
+				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleAnalyzeMessages(sourceText))
 				if err != nil {
 					return err
 				}
@@ -487,8 +520,8 @@ func RunStyleLearning(ctx context.Context, opts StyleLearningOptions) (models.St
 		}
 	}
 
-	hash := SHA256Hex(opts.SourceText)
-	skill, err := AssembleStyleSkill(cp, opts.SourceText, hash)
+	hash := SHA256Hex(sourceText)
+	skill, err := AssembleStyleSkill(cp, sourceText, hash)
 	return skill, cp, err
 }
 
@@ -517,6 +550,9 @@ func completeStyleStage(ctx context.Context, client llm.Client, model string, me
 	req.FailOnLength = true
 	raw, err := client.Complete(ctx, req)
 	if err != nil {
+		if apiErr, ok := errors.AsType[*llm.Error](err); ok && apiErr.Kind == llm.ErrTruncated {
+			return "", fmt.Errorf("%w: %v", ErrStyleResponseIncomplete, err)
+		}
 		return "", err
 	}
 	if strings.TrimSpace(raw) == "" {

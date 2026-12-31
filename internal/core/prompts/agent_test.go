@@ -17,10 +17,13 @@ func TestAgentSystemPromptAndBoundSkills(t *testing.T) {
 	}
 
 	got := AgentSystemPrompt(agent, skills, true, true)
-	for _, want := range []string{"写作 Agent", "全局文风", "保持克制白描。", "专属润色", "检查动作描写。", "审批约束"} {
+	for _, want := range []string{"全局文风", "保持克制白描。", "专属润色", "检查动作描写。", "审批约束"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %q in AgentSystemPrompt, got:\n%s", want, got)
 		}
+	}
+	if agent.ID != "writer-agent" || agent.SystemPrompt != "" || agent.ModelRole != "写作模型" {
+		t.Fatalf("unexpected default agent profile: %+v", agent)
 	}
 	for _, unwanted := range []string{"不应对当前Agent生效", "不应出现"} {
 		if strings.Contains(got, unwanted) {

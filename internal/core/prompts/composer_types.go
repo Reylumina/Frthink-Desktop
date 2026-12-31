@@ -89,7 +89,7 @@ func ClassifySource(source string) (PromptCategory, PromptScope) {
 		return CategoryAgentPrompt, ScopeCurrentTurn
 	case source == "preset:global":
 		return CategoryPreset, ScopeGlobal
-	case source == "rules:ai-flavor":
+	case source == "preference:style" || source == "rules:ai-flavor":
 		return CategoryAIFlavorRules, ScopeGlobal
 	case source == "body:authoritative":
 		return CategoryAuthoritativeBody, ScopeProject
@@ -118,9 +118,11 @@ func ClassifySource(source string) (PromptCategory, PromptScope) {
 
 // StyleExample is one reference excerpt attached to a style skill block.
 type StyleExample struct {
-	Title string
-	Text  string
-	Note  string
+	Title    string
+	Plain    string
+	Text     string
+	Note     string
+	Features []string
 }
 
 // StyleSkillInput carries an optional project-scoped style skill rendered into
@@ -172,34 +174,60 @@ type PromptAssembly struct {
 	ConversationSummary         string
 	Body                        string
 	BodyRange                   BodyRange
+	ContinuationAnchor          string
+	ContinuationAnchorActive    bool
 	WritingPOV                  string
 	StyleSkill                  *StyleSkillInput
 	AppendedBlocks              []PromptBlock
 }
 
-// SourceIDs lists the block keys that entered this request.
+// SummaryBlockKey returns the P12 block key summary:conversation:<hash12>.
+func (a PromptAssembly) SummaryBlockKey() string {
+	return "summary:conversation:" + ShortHash(a.ConversationSummary)
+}
+
+// SourceIDs lists the block keys that entered this request in the 14-slot
+// generation order defined by Android v0.8.405 (spec/04-prompts.md §1).
 func (a PromptAssembly) SourceIDs() []string {
 	ids := []string{}
-	if a.ProjectAssistantInstruction != "" {
-		ids = append(ids, "assistant:project:"+a.ProjectID)
-	}
 	if a.GlobalPreset != "" {
 		ids = append(ids, "preset:global")
 	}
 	for _, skill := range a.Skills {
 		ids = append(ids, "skill:"+skill.ID)
 	}
-	if a.StyleSkill != nil && a.StyleSkill.ID != "" {
-		ids = append(ids, "skill:style:"+a.StyleSkill.ID)
-	}
 	if a.AIFlavorRules != "" {
-		ids = append(ids, "rules:ai-flavor")
+		ids = append(ids, "preference:style")
 	}
 	for _, universe := range a.Universes {
 		ids = append(ids, "universe:"+universe.ID)
 	}
+	ids = append(ids, "task:writing-pov")
+	if a.StyleSkill != nil && strings.TrimSpace(a.StyleSkill.ID) != "" {
+		ids = append(ids, "skill:style:"+a.StyleSkill.ID)
+	}
+	for _, card := range a.Characters {
+		if CharacterBlockForAnchor(card, a.ContinuationAnchorActive) != "" {
+			ids = append(ids, "character:"+card.ID)
+		}
+	}
+	for _, book := range a.Worldbooks {
+		if strings.TrimSpace(book.Name) == "演绎剧本" {
+			continue
+		}
+		ids = append(ids, "worldbook:"+book.ID)
+	}
+	if a.Body != "" {
+		ids = append(ids, "body:authoritative")
+	}
+	if strings.TrimSpace(a.ContinuationAnchor) != "" {
+		ids = append(ids, "task:continuation-anchor")
+	}
 	if a.ImitationTemplate != "" {
 		ids = append(ids, "world:imitation-template")
+	}
+	if a.ConversationSummary != "" {
+		ids = append(ids, a.SummaryBlockKey())
 	}
 	if a.PlotOutline != "" {
 		ids = append(ids, "world:plot-outline")
@@ -209,21 +237,6 @@ func (a PromptAssembly) SourceIDs() []string {
 	}
 	for _, doc := range a.SourceDocuments {
 		ids = append(ids, "sourceDoc:"+doc.ID)
-	}
-	for _, book := range a.Worldbooks {
-		ids = append(ids, "worldbook:"+book.ID)
-	}
-	for _, card := range a.Characters {
-		ids = append(ids, "character:"+card.ID)
-	}
-	if a.ConversationSummary != "" {
-		ids = append(ids, "summary:long-term")
-	}
-	if a.Body != "" {
-		ids = append(ids, "body:authoritative")
-	}
-	if a.WritingPOV != "" {
-		ids = append(ids, "task:writing-pov")
 	}
 	return ids
 }

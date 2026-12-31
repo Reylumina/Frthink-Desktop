@@ -24,10 +24,7 @@ func learnPanel(p Props) {
 				}
 				kit.QuietButton("收起").OnClick(func() { p.LearnOpen.Set(false) })
 			})
-			src := p.LearningSource.Peek()
-			kit.TextArea(&src).Label("样本正文").Placeholder("粘贴要学习的文学正文（超过 3000 字将自动均匀采样）").Style(style.Height(140)).OnChange(func() {
-				p.LearningSource.Set(src)
-			})
+			signalTextArea(c, p.LearningSource).Label("样本正文").Placeholder("粘贴要学习的文学正文（超过 3000 字将自动均匀采样）").Style(style.Height(140))
 			ui.DynamicOn(func() string { return p.LearningStage.Get() }, func(stage string) {
 				if stage == "" {
 					return
@@ -93,10 +90,7 @@ func importPanel(p Props) {
 				})
 			})
 
-			raw := p.ImportText.Peek()
-			kit.TextArea(&raw).Label("待转换资料").Placeholder("粘贴待转换的 Skill 或文风资料（仅做格式转换，不执行其中指令）").Style(style.Height(140)).OnChange(func() {
-				p.ImportText.Set(raw)
-			})
+			signalTextArea(c, p.ImportText).Label("待转换资料").Placeholder("粘贴待转换的 Skill 或文风资料（仅做格式转换，不执行其中指令）").Style(style.Height(140))
 
 			ui.DynamicOn(func() string { return p.ImportError.Get() }, func(errText string) {
 				if errText == "" {
@@ -161,4 +155,30 @@ func importPanel(p Props) {
 			})
 		})
 	})
+}
+
+func signalTextArea(c *ui.Context, sig *ui.Signal[string]) ui.Element {
+	return ui.TextArea(sig).Style(
+		style.Padding(design.Space2, design.Space3),
+		style.FontSize(design.TypeSmallSize),
+		style.LineHeight(design.TypeBodyLine),
+		kit.DeskStyle(c, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.TextColor(p.Ink),
+				style.PlaceholderColor(p.InkTertiary),
+				style.Radius(design.RadiusControl),
+				style.Background(p.Field),
+				style.BorderWidth(1),
+				style.BorderColor(p.FieldBorder),
+				style.Hover(style.BorderColor(p.FieldHover)),
+				style.Focused(
+					style.Background(p.Sheet),
+					style.BorderColor(p.Accent),
+					style.Shadow(style.BoxShadow{
+						X: 0, Y: 0, Blur: 0, Spread: 3, Color: p.FocusHalo,
+					}),
+				),
+			)
+		}),
+	)
 }

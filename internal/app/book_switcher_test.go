@@ -54,7 +54,7 @@ func TestSidebarShowsAllDestinationsWithoutSession(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleMenuButton, bookSwitcherName); !ok {
 		t.Fatalf("wide sidebar hid book switcher when no project is open")
 	}
-	for _, want := range []string{"还没有打开的书", "工作台", "书架", "创作", "阅读", "世界", "宇宙", "设置"} {
+	for _, want := range []string{"还没有打开的书", "工作台", "书架", "创作", "阅读", "世界", "演绎", "宇宙", "设置"} {
 		if !tt.HasText(want) {
 			t.Fatalf("wide sidebar missing %q without session: %q", want, tt.Texts())
 		}

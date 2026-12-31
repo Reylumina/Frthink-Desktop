@@ -25,6 +25,8 @@ func navGlyph(label string) *ui.SVG {
 		return iconTranslate
 	case "世界":
 		return iconGlobe
+	case "演绎":
+		return iconSpark
 	case "剧情线":
 		return iconSpark
 	case "宇宙":
@@ -53,6 +55,9 @@ func (a *App) navActive(path string) bool {
 	}
 	if isWorldRoute(path) {
 		return isWorldRoute(current)
+	}
+	if isRoleplayRoute(path) {
+		return isRoleplayRoute(current)
 	}
 	if path == "/settings" {
 		return current == "/settings" || strings.HasPrefix(current, "/materials/")

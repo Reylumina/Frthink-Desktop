@@ -88,12 +88,21 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 	chapter := r.ReaderChapterAt(top)
 	chapterLabel := s.Project.Title
 	chapterID := ""
+	chapterIndex := -1
 	if chapter != nil {
 		if chapter.Title != "" {
 			chapterLabel = chapter.Title
 		}
 		chapterID = chapter.ID
+		for i := range s.Payload.Chapters {
+			if s.Payload.Chapters[i].ID == chapterID {
+				chapterIndex = i
+				break
+			}
+		}
 	}
+	canPrevChapter := len(s.Payload.Chapters) > 0 && chapterIndex > 0
+	canNextChapter := len(s.Payload.Chapters) > 0 && chapterIndex < len(s.Payload.Chapters)-1
 	return readerview.Props{
 		Title:                s.Project.Title,
 		Meta:                 meta,
@@ -104,6 +113,8 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 		Chapters:             s.Payload.Chapters,
 		CurrentChapterID:     chapterID,
 		ChapterLabel:         chapterLabel,
+		CanPreviousChapter:   canPrevChapter,
+		CanNextChapter:       canNextChapter,
 		Progress:             r.ReaderProgress(top),
 		WordCount:            s.WordCount,
 		TranslationMode:      r.ReaderTranslationMode,
@@ -131,7 +142,8 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 			}
 			return r.ReaderMatches[index]
 		},
-		HasBookmark:    func() bool { return s.Payload.ReaderBookmarkOffset > 0 },
+		HasBookmark:    r.hasReaderBookmarks,
+		Bookmarks:      r.readerBookmarks,
 		PendingJumpRow: r.readerJumpRow,
 		OnListReady: func(list *ui.ListElement[int, int]) {
 			r.ReaderList = list
@@ -177,11 +189,13 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 			r.JumpReaderChapter(chapter)
 			r.bumpChrome(a)
 		},
-		OnSetBookmark:   func() { r.SetReaderBookmark(a) },
-		OnJumpBookmark:  func() { r.JumpReaderBookmark() },
-		OnClearBookmark: func() { r.ClearReaderBookmark(a) },
-		OnExportBody:    func() { a.exportProjectBody(s.Project) },
-		OnGoTranslate:   func() { a.pushPage(routeTranslate(s.Project.ID)) },
+		OnSetBookmark:        func() { r.SetReaderBookmark(a) },
+		OnJumpBookmark:       func() { r.JumpReaderBookmark() },
+		OnJumpBookmarkItem:   func(bm models.ReaderBookmark) { r.JumpReaderBookmarkByID(bm.ID) },
+		OnDeleteBookmarkItem: func(bm models.ReaderBookmark) { r.DeleteReaderBookmark(a, bm.ID) },
+		OnClearBookmark:      func() { r.ClearReaderBookmark(a) },
+		OnExportBody:         func() { a.exportProjectBody(s.Project) },
+		OnGoTranslate:        func() { a.pushPage(routeTranslate(s.Project.ID)) },
 		OnSelectReaderFont: func(choice models.ReaderFontChoice) {
 			a.settings.ReaderFont = choice
 			a.scheduleSettingsSave()

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"regexp"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -26,7 +27,7 @@ func (a *App) exportProject(project models.Project) {
 				a.Error(err.Error())
 				return
 			}
-			a.fileDialog.showSaveFile("导出书项目", projectExportName(project.Title, "json"), []string{"json"}, func(path string) {
+			a.fileDialog.showSaveFile("导出书项目", projectExportName(project.Title, "frthink"), []string{"frthink", "json"}, func(path string) {
 				go func() {
 					err := ws.WriteBytesAtomic(path, data)
 					a.runOnUI(func() {
@@ -57,7 +58,7 @@ func (a *App) exportProjectBody(project models.Project) {
 				a.Error("读取正文失败：" + err.Error())
 				return
 			}
-			text = models.NormalizeBody(text).Text
+			text = stripMarkdownForTXT(models.NormalizeBody(text).Text)
 			if strings.TrimSpace(text) == "" {
 				a.Error("这本作品暂无可导出的正文。")
 				return
@@ -76,4 +77,41 @@ func (a *App) exportProjectBody(project models.Project) {
 			})
 		})
 	}()
+}
+
+var (
+	mdHeadingRe    = regexp.MustCompile(`^#{1,6}[ \t]+`)
+	mdBlockquoteRe = regexp.MustCompile(`^>[ \t]?`)
+	mdFenceRe      = regexp.MustCompile("^(`{3,}|~{3,})")
+	mdImageRe      = regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`)
+	mdLinkRe       = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
+	mdInlineCodeRe = regexp.MustCompile("`([^`]+)`")
+	mdBoldItalicRe = regexp.MustCompile(`\*\*\*([^*]+)\*\*\*|___([^_]+)___`)
+	mdBoldRe       = regexp.MustCompile(`\*\*([^*]+)\*\*|__([^_]+)__`)
+	mdItalicRe     = regexp.MustCompile(`\*([^*]+)\*`)
+	mdStrikeRe     = regexp.MustCompile(`~~([^~]+)~~`)
+)
+
+// stripMarkdownForTXT removes Markdown heading markers, fences, blockquotes,
+// and common inline formatting so exported .txt files contain clean plain text.
+func stripMarkdownForTXT(text string) string {
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if mdFenceRe.MatchString(trimmed) {
+			continue
+		}
+		cleaned := mdHeadingRe.ReplaceAllString(line, "")
+		cleaned = mdBlockquoteRe.ReplaceAllString(cleaned, "")
+		cleaned = mdImageRe.ReplaceAllString(cleaned, "$1")
+		cleaned = mdLinkRe.ReplaceAllString(cleaned, "$1")
+		cleaned = mdInlineCodeRe.ReplaceAllString(cleaned, "$1")
+		cleaned = mdBoldItalicRe.ReplaceAllString(cleaned, "$1$2")
+		cleaned = mdBoldRe.ReplaceAllString(cleaned, "$1$2")
+		cleaned = mdItalicRe.ReplaceAllString(cleaned, "$1")
+		cleaned = mdStrikeRe.ReplaceAllString(cleaned, "$1")
+		out = append(out, cleaned)
+	}
+	return strings.Join(out, "\n")
 }

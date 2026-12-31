@@ -124,14 +124,19 @@ func ReadExportProject(st *store.Store, settings models.AppSettings, project mod
 	if err != nil {
 		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」的剧情线失败：%w", project.Title, err)
 	}
+	roleplayRaw, err := st.LoadRoleplayArchiveRaw(project.ID)
+	if err != nil {
+		return frarchive.ExportProject{}, fmt.Errorf("读取「%s」的演绎存档失败：%w", project.Title, err)
+	}
 	return frarchive.ExportProject{
-		Project:      project,
-		Payload:      payload,
-		Universe:     settings.EnabledUniverseEntries(payload.EnabledUniverseEntryIDs),
-		Source:       source,
-		Translations: translations,
-		Narrative:    narrativeData,
-		StoryGraph:   graphData,
+		Project:         project,
+		Payload:         payload,
+		Universe:        settings.EnabledUniverseEntries(payload.EnabledUniverseEntryIDs),
+		Source:          source,
+		Translations:    translations,
+		Narrative:       narrativeData,
+		StoryGraph:      graphData,
+		RoleplayArchive: roleplayRaw,
 	}, nil
 }
 

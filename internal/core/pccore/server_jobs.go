@@ -25,6 +25,47 @@ const (
 	maxStoredPatchBytes  = 16 << 20
 )
 
+type distillationJobSpec struct {
+	req    models.CreateJobRequest
+	src    storedSource
+	paused bool
+}
+
+func cloneJobBinding(b *models.DistillationJobBinding) *models.DistillationJobBinding {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	return &cp
+}
+
+func validJobBinding(b *models.DistillationJobBinding) bool {
+	if b == nil {
+		return true
+	}
+	return strings.TrimSpace(b.ProjectKey) != "" &&
+		strings.TrimSpace(b.VersionKey) != "" &&
+		strings.TrimSpace(b.SelectionHash) != "" &&
+		strings.TrimSpace(b.BaselineHash) != ""
+}
+
+func jobRequestsConflict(a, b models.CreateJobRequest) bool {
+	if a.SourceID != b.SourceID ||
+		a.ClientRequestID != b.ClientRequestID ||
+		a.Mode != b.Mode ||
+		a.ModelID != b.ModelID ||
+		a.WorkspaceProtocol != b.WorkspaceProtocol {
+		return true
+	}
+	if (a.Binding == nil) != (b.Binding == nil) {
+		return true
+	}
+	if a.Binding != nil && *a.Binding != *b.Binding {
+		return true
+	}
+	return false
+}
+
 func (s *Server) handleListSources(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	s.mu.RLock()
@@ -97,6 +138,21 @@ func (s *Server) handleSourceByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, src.meta)
 }
 
+func (s *Server) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	_, ok := s.sources.items[id]
+	if ok {
+		s.sources.remove(id)
+	}
+	s.mu.Unlock()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "not_found", "source not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+}
+
 func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	s.mu.RLock()
@@ -118,6 +174,12 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	if !validJobBinding(req.Binding) {
+		writeJSONError(w, http.StatusBadRequest, "invalid_binding", "C5 任务创建参数无效")
+		return
+	}
+	req.ClientRequestID = strings.TrimSpace(req.ClientRequestID)
+	req.WorkspaceProtocol = strings.TrimSpace(req.WorkspaceProtocol)
 	key := strings.TrimSpace(req.IdempotencyKey)
 	s.mu.Lock()
 	if s.stopping {
@@ -128,6 +190,11 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if key != "" {
 		if prevID, found := s.idempotency[key]; found {
 			if prevJob, jobOK := s.jobs[prevID]; jobOK {
+				if prevSpec, specOK := s.jobSpecs[prevID]; specOK && jobRequestsConflict(prevSpec.req, req) {
+					s.mu.Unlock()
+					writeJSONError(w, http.StatusConflict, "idempotency_conflict", "任务参数与已有记录不一致（409）")
+					return
+				}
 				s.mu.Unlock()
 				writeJSON(w, http.StatusOK, prevJob)
 				return
@@ -143,14 +210,18 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	jobID := models.NewID()
 	now := time.Now().UTC().Format(time.RFC3339)
 	job := models.DistillationJob{
-		ID:        jobID,
-		SourceID:  req.SourceID,
-		State:     "queued",
-		Stage:     0,
-		CreatedAt: now,
+		ID:                jobID,
+		SourceID:          req.SourceID,
+		State:             "queued",
+		Stage:             0,
+		ClientRequestID:   req.ClientRequestID,
+		Binding:           cloneJobBinding(req.Binding),
+		WorkspaceProtocol: req.WorkspaceProtocol,
+		CreatedAt:         now,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.jobs[jobID] = job
+	s.jobSpecs[jobID] = distillationJobSpec{req: req, src: src}
 	s.jobOrder = append(s.jobOrder, jobID)
 	s.cancels[jobID] = cancel
 	if key != "" {
@@ -177,6 +248,7 @@ func (s *Server) pruneJobsLocked() {
 		if excess > 0 {
 			if _, active := s.cancels[id]; !active {
 				delete(s.jobs, id)
+				delete(s.jobSpecs, id)
 				s.removePatchLocked(id)
 				delete(s.conflicts, id)
 				for k, v := range s.idempotency {
@@ -245,13 +317,27 @@ func (s *Server) runDistillationJob(ctx context.Context, jobID string, src store
 	}
 
 	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-		finishedISO := time.Now().UTC().Format(time.RFC3339)
-		s.updateJob(jobID, func(j *models.DistillationJob) {
-			j.State = "cancelled"
-			j.Stage = -1
-			j.FinishedAt = finishedISO
-		})
-		s.emitEvent("distillation.job.cancelled", jobID, src.meta.ID, "cancelled", "任务已取消")
+		s.mu.Lock()
+		isPaused := false
+		if spec, ok := s.jobSpecs[jobID]; ok && spec.paused {
+			isPaused = true
+		}
+		if j, ok := s.jobs[jobID]; ok {
+			if isPaused {
+				j.State = "paused"
+			} else {
+				j.State = "cancelled"
+				j.Stage = -1
+				j.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+			}
+			s.jobs[jobID] = j
+		}
+		s.mu.Unlock()
+		if isPaused {
+			s.emitEvent("distillation.job.paused", jobID, src.meta.ID, "paused", "任务已暂停")
+		} else {
+			s.emitEvent("distillation.job.cancelled", jobID, src.meta.ID, "cancelled", "任务已取消")
+		}
 		return
 	}
 	if err != nil {
@@ -388,6 +474,101 @@ func (s *Server) handleJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) handlePauseJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var ignore map[string]any
+	if r.ContentLength != 0 && !decodeJSONBody(w, r, &ignore) {
+		return
+	}
+	s.mu.Lock()
+	job, ok := s.jobs[id]
+	if !ok {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusNotFound, "not_found", "job not found")
+		return
+	}
+	cancel := s.cancels[id]
+	if job.State == "queued" || job.State == "running" {
+		if spec, exists := s.jobSpecs[id]; exists {
+			spec.paused = true
+			s.jobSpecs[id] = spec
+		}
+		job.State = "pause_requested"
+		s.jobs[id] = job
+		s.emitEventLocked("distillation.job.pause_requested", id, job.SourceID, "pause_requested", "已请求暂停")
+	}
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) handleResumeJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var ignore map[string]any
+	if r.ContentLength != 0 && !decodeJSONBody(w, r, &ignore) {
+		return
+	}
+	s.mu.Lock()
+	job, ok := s.jobs[id]
+	if !ok {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusNotFound, "not_found", "job not found")
+		return
+	}
+	if job.WorkspaceProtocol == "distill-edit-v1" {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusConflict, "legacy_workspace", "旧任务仅可查询")
+		return
+	}
+	spec, hasSpec := s.jobSpecs[id]
+	_, active := s.cancels[id]
+	if !active && hasSpec && (job.State == "paused" || job.State == "pause_requested" || job.State == "queued") {
+		spec.paused = false
+		s.jobSpecs[id] = spec
+		job.State = "queued"
+		s.jobs[id] = job
+		ctx, cancel := context.WithCancel(context.Background())
+		s.cancels[id] = cancel
+		s.emitEventLocked("distillation.job.resumed", id, job.SourceID, "queued", "已恢复蒸馏任务")
+		s.jobWG.Go(func() {
+			defer cancel()
+			s.runDistillationJob(ctx, id, spec.src, spec.req.Baseline)
+		})
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) handleDeleteJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	_, ok := s.jobs[id]
+	if !ok {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusNotFound, "not_found", "job not found")
+		return
+	}
+	cancel := s.cancels[id]
+	delete(s.cancels, id)
+	delete(s.jobs, id)
+	delete(s.jobSpecs, id)
+	s.removePatchLocked(id)
+	delete(s.conflicts, id)
+	for k, v := range s.idempotency {
+		if v == id {
+			delete(s.idempotency, k)
+		}
+	}
+	s.jobOrder = slices.DeleteFunc(s.jobOrder, func(jid string) bool { return jid == id })
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
 func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {

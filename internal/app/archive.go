@@ -73,7 +73,7 @@ func (c *archiveController) deliverProjectExport(data []byte, err error, title s
 		c.app.Error(err.Error())
 		return
 	}
-	c.app.fileDialog.showSaveFile("导出书项目", projectExportName(title, "json"), []string{"json"}, func(path string) {
+	c.app.fileDialog.showSaveFile("导出书项目", projectExportName(title, "frthink"), []string{"frthink", "json"}, func(path string) {
 		go c.writeProjectExport(path, data)
 	})
 }
@@ -94,7 +94,7 @@ func (a *App) ImportArchive() { a.archive.ImportArchive() }
 
 // ImportArchive asks for a JSON file and adds every book it contains.
 func (c *archiveController) ImportArchive() {
-	c.app.fileDialog.showOpenFile("导入书项目存档", []string{"json"}, func(path string) {
+	c.app.fileDialog.showOpenFile("导入书项目存档", []string{"frthink", "json"}, func(path string) {
 		c.app.Toast("正在导入书项目存档…")
 		ownerID := c.app.settings.OwnerID
 		go c.importArchiveFile(path, ownerID)

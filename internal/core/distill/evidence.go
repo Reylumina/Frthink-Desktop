@@ -138,12 +138,14 @@ func VerifyQuote(body, quote string, bodyRevision int) EvidenceMatch {
 	}
 }
 
-// VerifyFacts verifies every fact in facts against body, returning updated fact
-// copies along with counts and v0.8.405 review diagnostics.
+// VerifyFacts verifies every fact in facts against body, checking verbatim
+// quote uniqueness, knower grounding, and dependency/supersede/revoke links,
+// returning updated fact copies along with counts and v0.8.405 review diagnostics.
 func VerifyFacts(body string, facts []models.WorldEvidenceFact, bodyRevision int) VerifyReport {
 	out := VerifyReport{
 		Facts: make([]models.WorldEvidenceFact, len(facts)),
 	}
+	idIndex := make(map[string]int, len(facts))
 	for i, fact := range facts {
 		match := VerifyQuote(body, fact.Quote, bodyRevision)
 		fact.BodyHash = match.BodyHash
@@ -156,9 +158,17 @@ func VerifyFacts(body string, facts []models.WorldEvidenceFact, bodyRevision int
 			fact.StartCodePoint = match.StartCodePoint
 			fact.EndCodePointExclusive = match.EndCodePointExclusive
 			fact.PrefixHash = match.PrefixHash
+			for _, knower := range fact.Knowers {
+				name := strings.TrimSpace(knower.Name)
+				if name != "" && !strings.Contains(fact.Quote, name) {
+					fact.Gap = true
+					out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("知情者未见于引文:%s(%s)", fact.ID, name))
+				}
+			}
 			out.VerifiedCount++
 		} else {
 			fact.Verified = false
+			fact.Gap = true
 			fact.StartUTF16 = 0
 			fact.EndUTF16Exclusive = 0
 			fact.StartCodePoint = 0
@@ -167,13 +177,44 @@ func VerifyFacts(body string, facts []models.WorldEvidenceFact, bodyRevision int
 			out.UnverifiedCount++
 			out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("证据未通过:%s(%s)", fact.ID, match.Status))
 		}
+		if id := strings.TrimSpace(fact.ID); id != "" {
+			idIndex[id] = i
+		}
+		out.Facts[i] = fact
+	}
+	for i := range out.Facts {
+		fact := &out.Facts[i]
+		if sup := strings.TrimSpace(fact.Supersedes); sup != "" {
+			if targetIdx, ok := idIndex[sup]; ok && targetIdx != i {
+				fact.Conflict = true
+				out.Facts[targetIdx].Conflict = true
+			}
+		}
+		for _, rev := range fact.Revokes {
+			if targetIdx, ok := idIndex[strings.TrimSpace(rev)]; ok && targetIdx != i {
+				fact.Conflict = true
+				out.Facts[targetIdx].Conflict = true
+			}
+		}
+		for _, dep := range fact.DependsOn {
+			depID := strings.TrimSpace(dep)
+			if depID == "" {
+				continue
+			}
+			targetIdx, ok := idIndex[depID]
+			if !ok || !out.Facts[targetIdx].Verified {
+				fact.Gap = true
+				out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("证据依赖未满足:%s(%s)", fact.ID, depID))
+			}
+		}
+	}
+	for _, fact := range out.Facts {
 		if fact.Gap {
 			out.GapCount++
 		}
 		if fact.Conflict {
 			out.HighConflictCount++
 		}
-		out.Facts[i] = fact
 	}
 	if out.UnverifiedCount > 0 {
 		out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("证据未通过 %d 项", out.UnverifiedCount))

@@ -72,8 +72,9 @@ func RunTranslationBatch(job TranslationBatchJob) bool {
 		}
 		request := job.RequestBase
 		hits := models.MatchGlossary(job.Glossary, item.Text, models.MaxTranslationGlossaryHitsPerSegment)
+		expectedSystem := prompts.TranslationSystemWithGlossary(item.Text, hits)
 		request.Messages = prompts.TranslationWithGlossary(item.Text, hits)
-		if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, request.Messages, prompts.TranslationSystem); err != nil {
+		if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, request.Messages, expectedSystem); err != nil {
 			if job.OnItemError != nil {
 				job.OnItemError(item, err)
 			}

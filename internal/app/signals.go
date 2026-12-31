@@ -48,6 +48,7 @@ func runSlotTask[T any](
 	}
 	if a != nil && a.tasks != nil && kind != "" {
 		a.tasks.Start(kind, run, label)
+		a.tasks.SetCancel(kind, run, cancel)
 	}
 	go func() {
 		defer cancel()

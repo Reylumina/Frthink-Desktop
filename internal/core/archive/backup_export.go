@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -61,9 +62,59 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		OnlineDistillationCheckpoint: payload.OnlineDistillationCheckpoint,
 		CharacterGroups:              world.CharacterGroups,
 		SharedSourceIDs:              append([]string(nil), payload.SharedSourceIDs...),
+		TranslationGlossary:          archiveGlossary(payload.TranslationGlossary),
+		SelectedStyleSkillID:         payload.SelectedStyleSkillID,
+		WritingPlan:                  payload.WritingPlan,
+		WritingPlans:                 payload.WritingPlans,
 	}
 	_ = project
 	return snapshot
+}
+
+// archiveGlossary encodes as Android's newline-delimited "source=target" string
+// on export, and decodes both Android's string format and desktop's array
+// format on import.
+type archiveGlossary []models.TranslationGlossaryEntry
+
+func (g archiveGlossary) MarshalJSON() ([]byte, error) {
+	if len(g) == 0 {
+		return []byte(`""`), nil
+	}
+	lines := make([]string, 0, len(g))
+	for _, entry := range g {
+		if !entry.IsEnabled() {
+			continue
+		}
+		src := strings.TrimSpace(entry.Source)
+		dst := strings.TrimSpace(entry.Target)
+		if src == "" || dst == "" {
+			continue
+		}
+		lines = append(lines, src+"="+dst)
+	}
+	return json.Marshal(strings.Join(lines, "\n"))
+}
+
+func (g *archiveGlossary) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*g = nil
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var raw string
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
+		*g = models.ParseGlossaryText(raw)
+		return nil
+	}
+	var entries []models.TranslationGlossaryEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return err
+	}
+	*g = entries
+	return nil
 }
 
 type snapshot struct {
@@ -97,6 +148,10 @@ type snapshot struct {
 	OnlineDistillationCheckpoint *models.OnlineDistillationCheckpoint `json:"onlineDistillationCheckpoint,omitempty"`
 	CharacterGroups              []models.CharacterGroup              `json:"characterGroups"`
 	SharedSourceIDs              []string                             `json:"sharedSourceIds,omitempty"`
+	TranslationGlossary          archiveGlossary                      `json:"translationGlossary,omitempty"`
+	SelectedStyleSkillID         string                               `json:"selectedStyleSkillId,omitempty"`
+	WritingPlan                  *models.WritingPlan                  `json:"writingPlan,omitempty"`
+	WritingPlans                 []models.WritingPlan                 `json:"writingPlans,omitempty"`
 }
 
 type archiveMessage struct {
@@ -107,12 +162,14 @@ type archiveMessage struct {
 	IsAccepted        bool                      `json:"isAccepted"`
 	Versions          []archiveVersion          `json:"versions"`
 	ActiveVersionID   string                    `json:"activeVersionId"`
+	ModelID           string                    `json:"modelId,omitempty"`
 	Model             *string                   `json:"model,omitempty"`
 	VariantReasonings []string                  `json:"variantReasonings,omitempty"`
 	ContextMode       models.MessageContextMode `json:"contextMode,omitempty"`
 	PrunedSummary     string                    `json:"prunedSummary,omitempty"`
 	Enhanced          bool                      `json:"enhanced,omitempty"`
 	NPCNotes          []string                  `json:"npcNotes,omitempty"`
+	WritingPlanDraft  *models.WritingPlan       `json:"writingPlanDraft,omitempty"`
 }
 
 type archiveVersion struct {
@@ -122,6 +179,7 @@ type archiveVersion struct {
 	RequestID string   `json:"requestId"`
 	Status    string   `json:"status"`
 	CreatedAt int64    `json:"createdAt"`
+	ModelID   string   `json:"modelId,omitempty"`
 	NPCNotes  []string `json:"npcNotes,omitempty"`
 }
 
@@ -155,6 +213,8 @@ type archiveWorld struct {
 	AnalysisCharacterBaselineSHA256 string                                   `json:"analysisCharacterBaselineSHA256,omitempty"`
 	AnalysisWorldMaterialSHA256     string                                   `json:"analysisWorldMaterialSHA256,omitempty"`
 	AnalysisWorldRefreshComplete    bool                                     `json:"analysisWorldRefreshComplete,omitempty"`
+	DistillInstruction              string                                   `json:"distillInstruction,omitempty"`
+	EvidenceFacts                   []models.WorldEvidenceFact               `json:"evidenceFacts,omitempty"`
 }
 
 type archiveCharacter struct {
@@ -236,6 +296,10 @@ func archiveMessages(messages []models.ChatMessage) []archiveMessage {
 			title = "系统"
 		}
 		createdAt := message.CreatedAt.UnixMilli()
+		modelID := ""
+		if message.Model != nil {
+			modelID = *message.Model
+		}
 		versions := make([]archiveVersion, 0, len(message.Variants))
 		for index, content := range message.Variants {
 			versions = append(versions, archiveVersion{
@@ -245,6 +309,8 @@ func archiveMessages(messages []models.ChatMessage) []archiveMessage {
 				RequestID: "",
 				Status:    "completed",
 				CreatedAt: createdAt,
+				ModelID:   modelID,
+				NPCNotes:  append([]string(nil), message.NPCNotes...),
 			})
 		}
 		active := 0
@@ -263,12 +329,13 @@ func archiveMessages(messages []models.ChatMessage) []archiveMessage {
 			IsAccepted:        false,
 			Versions:          versions,
 			ActiveVersionID:   activeID,
-			Model:             message.Model,
+			ModelID:           modelID,
 			VariantReasonings: append([]string(nil), message.VariantReasonings...),
 			ContextMode:       message.ContextMode,
 			PrunedSummary:     message.PrunedSummary,
 			Enhanced:          message.Enhanced,
 			NPCNotes:          append([]string(nil), message.NPCNotes...),
+			WritingPlanDraft:  models.ClonePlan(message.WritingPlanDraft),
 		})
 	}
 	return out
@@ -314,6 +381,8 @@ func archiveWorldFrom(world models.WorldBook) archiveWorld {
 		AnalysisCharacterBaselineSHA256: world.AnalysisCharacterBaselineSHA256,
 		AnalysisWorldMaterialSHA256:     world.AnalysisWorldMaterialSHA256,
 		AnalysisWorldRefreshComplete:    world.AnalysisWorldRefreshComplete,
+		DistillInstruction:              world.DistillInstruction,
+		EvidenceFacts:                   models.CloneWorldEvidenceFacts(world.EvidenceFacts),
 	}
 }
 

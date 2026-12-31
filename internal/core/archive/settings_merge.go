@@ -154,7 +154,7 @@ func mergeFlatWorldbooks(archived, local map[string]json.RawMessage) {
 }
 
 var ignoredArchiveKeys = []string{
-	"ownerID", "owner", "theme", "bodyFontSize", "readingFontSize",
+	"ownerID", "owner", "theme", "darkThemeEnabled", "bodyFontSize", "readingFontSize",
 	"limitAnimationFrameRate", "hapticsEnabled", "outputBudgetTokens",
 	"worldbooks", "corpusLibrary", "activeProjectId",
 }
@@ -164,6 +164,8 @@ var legacyArchiveAliases = map[string]string{
 	"promptCacheHitTokens":  "globalPromptCacheHitTokens",
 	"promptCacheMissTokens": "globalPromptCacheMissTokens",
 	"cacheMetricsRequests":  "globalCacheMetricsRequests",
+	"promptBlocks":          "promptBlockPreferences",
+	"streamingResponses":    "streamByDefault",
 }
 
 var nonEmptySliceKeys = []string{
@@ -414,6 +416,17 @@ func ApplyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
+	_, hasArchivedPresetItems := archived["globalPresetItems"]
+	if !hasArchivedPresetItems && strings.TrimSpace(merged.GlobalPreset) != "" &&
+		(len(merged.GlobalPresetItems) == 0 || (len(merged.GlobalPresetItems) == 1 && merged.GlobalPresetItems[0].ID == "official-compliance-default")) {
+		merged.GlobalPresetItems = models.MigrateLegacyGlobalPreset(merged.GlobalPreset)
+	} else if len(merged.GlobalPresetItems) == 0 {
+		merged.GlobalPresetItems = models.MigrateLegacyGlobalPreset(merged.GlobalPreset)
+	}
+	_, hasArchivedFlavorItems := archived["aiFlavorRuleItems"]
+	if !hasArchivedFlavorItems && len(merged.AIFlavorRuleItems) == 0 && strings.TrimSpace(merged.AIFlavorRules) != "" {
+		merged.AIFlavorRuleItems = models.MigrateLegacyAIFlavorRules(merged.AIFlavorRules)
+	}
 	*dst = merged
 	return nil
 }
@@ -594,11 +607,23 @@ func mergeFlatProviderFields(local, archived map[string]json.RawMessage) {
 			continue
 		}
 		changed := false
-		if baseURL != "" && emptyString(provider["baseURL"]) {
+		noCreds := emptyString(provider["credentialId"])
+		kindStr, _ := decodeString(provider["kind"])
+		kind := models.ProviderKind(kindStr)
+		defaultBase := strings.TrimRight(kind.DefaultBaseURL(), "/")
+		defaultModel := kind.DefaultModel()
+		currentBase, _ := decodeString(provider["baseURL"])
+		currentBase = strings.TrimRight(strings.TrimSpace(currentBase), "/")
+		isDefaultBase := currentBase == "" || (defaultBase != "" && strings.EqualFold(currentBase, defaultBase))
+		currentModel, _ := decodeString(provider["model"])
+		currentModel = strings.TrimSpace(currentModel)
+		isDefaultModel := currentModel == "" || (defaultModel != "" && currentModel == defaultModel)
+
+		if baseURL != "" && (emptyString(provider["baseURL"]) || (noCreds && isDefaultBase)) {
 			provider["baseURL"] = marshalRaw(baseURL)
 			changed = true
 		}
-		if primaryModel != "" && emptyString(provider["model"]) {
+		if primaryModel != "" && (emptyString(provider["model"]) || (noCreds && isDefaultModel)) {
 			provider["model"] = marshalRaw(primaryModel)
 			changed = true
 		}

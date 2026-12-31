@@ -29,6 +29,9 @@ func TestRejectedFieldNeedsA4xxAndANamedField(t *testing.T) {
 		{"a 500 that mentions tools is a failure, not a rejection", 500, `tool execution failed`, false},
 		{"a 4xx with no wording is not a rejection", 400, `bad request`, false},
 		{"success", 200, `tools are fine`, false},
+		{"thinking mode tool_choice conflict is not unsupported tools", 400, `Thinking mode does not support tool_choice`, false},
+		{"thinking tool-choice conflict is not unsupported tools", 400, `Invalid request: thinking cannot be used with tool-choice`, false},
+		{"thinking tool choice conflict is not unsupported tools", 400, `Unsupported combination: thinking mode with tool choice`, false},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

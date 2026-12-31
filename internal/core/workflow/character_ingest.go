@@ -38,15 +38,17 @@ type characterDraft struct {
 }
 
 // CharacterIngestRequest builds the single-shot tool call request for
-// character card extraction. Thinking is disabled so reasoning models do not
-// burn the token budget or conflict with forced tool_choice.
+// character card extraction. Thinking is left to the provider default on the
+// initial attempt and only disabled on a thinking/tool_choice 400 retry.
 func CharacterIngestRequest(model, content string, providerMaxTokens int) llm.Request {
 	request := llm.NewRequest(model, prompts.CharacterIngestMessages(content))
 	request.Stream = false
 	request.Tools = []models.LLMToolDefinition{prompts.CreateCharacterCardTool}
 	request.ToolChoiceName = prompts.CreateCharacterCardTool.Name
 	request.MaxTokens = max(providerMaxTokens, MinCharacterIngestTokens)
-	request.Thinking = new(false)
+	if request.AttemptID == "" {
+		request.AttemptID = models.NewID()
+	}
 	request.FailOnLength = true
 	return request
 }

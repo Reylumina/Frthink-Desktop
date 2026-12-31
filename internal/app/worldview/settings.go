@@ -1,6 +1,7 @@
 package worldview
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -76,10 +77,10 @@ func SettingSection(p SettingProps) {
 				RenderDistillV2Panel(*p.DistillV2)
 			}
 			settingSourcesCard(p)
-			if !p.OverviewExpanded {
-				return
+			if p.OverviewExpanded {
+				settingOverview(p)
 			}
-			settingOverview(p)
+			settingNarrativeCards(p)
 		})
 	})
 }
@@ -309,6 +310,96 @@ func settingSharedSources(p SettingProps) {
 				if p.OnEditShared != nil {
 					p.OnEditShared(row.ID)
 				}
+			})
+		})
+	})
+}
+
+func settingNarrativeCards(p SettingProps) {
+	world := p.World
+	relDraft := strings.Join(world.Relationships, "\n")
+	if p.Wide {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space4), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				AreaCard(ModuleHead{Title: "人物关系", Hint: "每行一条关系描述。"}, &relDraft, 120, func() {
+					world.Relationships = splitNonEmptyLines(relDraft)
+					if p.OnChange != nil {
+						p.OnChange()
+					}
+				})
+			})
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				settingOpenThreadsCard(p)
+			})
+		})
+		return
+	}
+	AreaCard(ModuleHead{Title: "人物关系", Hint: "每行一条关系描述。"}, &relDraft, 110, func() {
+		world.Relationships = splitNonEmptyLines(relDraft)
+		if p.OnChange != nil {
+			p.OnChange()
+		}
+	})
+	settingOpenThreadsCard(p)
+}
+
+func settingOpenThreadsCard(p SettingProps) {
+	ctx := ui.Current()
+	world := p.World
+	ModuleCard(ModuleHead{Title: "主线 / 未解线索", Hint: "记录尚未回收的伏笔与主线义务。", Actions: func() {
+		kit.TextAction("添加线索").OnClick(func() {
+			world.OpenThreads = append(world.OpenThreads, models.PlotThread{
+				ID:        models.NewID(),
+				Status:    models.PlotThreadOpen,
+				UpdatedAt: models.Now(),
+			})
+			if p.OnLocalChanged != nil {
+				p.OnLocalChanged()
+			}
+		})
+	}}, func() {
+		if len(world.OpenThreads) == 0 {
+			ui.Text("暂未记录未解线索。").Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+			)
+			return
+		}
+		threads := make([]*models.PlotThread, len(world.OpenThreads))
+		for i := range world.OpenThreads {
+			threads[i] = &world.OpenThreads[i]
+		}
+		ui.For(threads, func(thread *models.PlotThread) string { return thread.ID }, func(thread *models.PlotThread) {
+			resolved := thread.Status == models.PlotThreadResolved
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+					kit.CompactTextInput(&thread.Title).Label("线索标题").Placeholder("线索标题").Style(style.Grow(1)).OnChange(func() {
+						if p.OnChange != nil {
+							p.OnChange()
+						}
+					})
+					kit.Checkbox(&resolved, "已回收").OnChange(func() {
+						if resolved {
+							thread.Status = models.PlotThreadResolved
+						} else {
+							thread.Status = models.PlotThreadOpen
+						}
+						thread.UpdatedAt = models.Now()
+						if p.OnChange != nil {
+							p.OnChange()
+						}
+					})
+					threadID := thread.ID
+					kit.DangerAction("删除").Label("删除线索").OnClick(func() {
+						world.OpenThreads = slices.DeleteFunc(world.OpenThreads, func(t models.PlotThread) bool {
+							return t.ID == threadID
+						})
+						if p.OnLocalChanged != nil {
+							p.OnLocalChanged()
+						}
+					})
+				})
+				AreaField("线索说明", &thread.Obligation, 56, false, p.OnChange)
 			})
 		})
 	})

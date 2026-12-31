@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -430,9 +431,82 @@ func (r *sessionReader) JumpReaderChapter(chapter models.Chapter) {
 	r.JumpReaderToOffset(chapter.Location)
 }
 
+func (r *sessionReader) readerBookmarks() []models.ReaderBookmark {
+	if len(r.session.Payload.ReaderBookmarks) > 0 {
+		return r.session.Payload.ReaderBookmarks
+	}
+	if r.session.Payload.ReaderBookmarkOffset > 0 {
+		offset := r.session.Payload.ReaderBookmarkOffset
+		return []models.ReaderBookmark{{
+			ID:     "legacy",
+			Offset: offset,
+			Label:  r.readerBookmarkLabel(offset),
+		}}
+	}
+	return nil
+}
+
+func (r *sessionReader) hasReaderBookmarks() bool {
+	return len(r.session.Payload.ReaderBookmarks) > 0 || r.session.Payload.ReaderBookmarkOffset > 0
+}
+
+func (r *sessionReader) readerBookmarkLabel(offset int) string {
+	if ch := r.ReaderChapterAt(offset); ch != nil {
+		if title := strings.TrimSpace(ch.Title); title != "" {
+			return title
+		}
+	}
+	if idx := r.readerIndexForOffset(offset); idx >= 0 {
+		if p, ok := r.readerParagraphAt(idx); ok {
+			if text := strings.TrimSpace(p.Text); text != "" {
+				runes := []rune(text)
+				if len(runes) > 18 {
+					return string(runes[:18]) + "…"
+				}
+				return text
+			}
+		}
+	}
+	return fmt.Sprintf("位置 %d", offset)
+}
+
+func (r *sessionReader) syncLegacyBookmarkOffset() {
+	list := r.session.Payload.ReaderBookmarks
+	if len(list) == 0 {
+		r.session.Payload.ReaderBookmarkOffset = 0
+		return
+	}
+	r.session.Payload.ReaderBookmarkOffset = list[len(list)-1].Offset
+}
+
 // SetReaderBookmark records the paragraph at the top of the reader and saves.
 func (r *sessionReader) SetReaderBookmark(a *App) {
-	r.session.Payload.ReaderBookmarkOffset = r.readerTopOffset()
+	offset := r.readerTopOffset()
+	label := r.readerBookmarkLabel(offset)
+	if len(r.session.Payload.ReaderBookmarks) == 0 && r.session.Payload.ReaderBookmarkOffset > 0 {
+		legacyOffset := r.session.Payload.ReaderBookmarkOffset
+		r.session.Payload.ReaderBookmarks = []models.ReaderBookmark{{
+			ID:     models.NewID(),
+			Offset: legacyOffset,
+			Label:  r.readerBookmarkLabel(legacyOffset),
+		}}
+	}
+	if idx := slices.IndexFunc(r.session.Payload.ReaderBookmarks, func(b models.ReaderBookmark) bool {
+		return b.Offset == offset
+	}); idx >= 0 {
+		bm := r.session.Payload.ReaderBookmarks[idx]
+		bm.Label = label
+		bm.CreatedAt = models.Now()
+		r.session.Payload.ReaderBookmarks = append(slices.Delete(r.session.Payload.ReaderBookmarks, idx, idx+1), bm)
+	} else {
+		r.session.Payload.ReaderBookmarks = append(r.session.Payload.ReaderBookmarks, models.ReaderBookmark{
+			ID:        models.NewID(),
+			Offset:    offset,
+			Label:     label,
+			CreatedAt: models.Now(),
+		})
+	}
+	r.syncLegacyBookmarkOffset()
 	r.session.scheduleSave(a)
 	if a.window != nil {
 		a.Toast("已记录阅读书签")
@@ -440,16 +514,47 @@ func (r *sessionReader) SetReaderBookmark(a *App) {
 	r.bumpReaderBody()
 }
 
-// JumpReaderBookmark returns to the recorded bookmark, if there is one.
+// JumpReaderBookmark returns to the latest recorded bookmark, if there is one.
 func (r *sessionReader) JumpReaderBookmark() {
-	if r.session.Payload.ReaderBookmarkOffset > 0 {
-		r.JumpReaderToOffset(r.session.Payload.ReaderBookmarkOffset)
-		r.bumpReaderBody()
+	list := r.readerBookmarks()
+	if len(list) == 0 {
+		return
+	}
+	r.JumpReaderToOffset(list[len(list)-1].Offset)
+	r.bumpReaderBody()
+}
+
+// JumpReaderBookmarkByID jumps to the bookmark with the given id.
+func (r *sessionReader) JumpReaderBookmarkByID(id string) {
+	for _, bm := range r.readerBookmarks() {
+		if bm.ID == id {
+			r.JumpReaderToOffset(bm.Offset)
+			r.bumpReaderBody()
+			return
+		}
 	}
 }
 
-// ClearReaderBookmark drops the bookmark and saves the payload.
+// DeleteReaderBookmark removes a single bookmark and saves the payload.
+func (r *sessionReader) DeleteReaderBookmark(a *App, id string) {
+	if id == "legacy" && len(r.session.Payload.ReaderBookmarks) == 0 {
+		r.session.Payload.ReaderBookmarkOffset = 0
+	} else {
+		r.session.Payload.ReaderBookmarks = slices.DeleteFunc(r.session.Payload.ReaderBookmarks, func(b models.ReaderBookmark) bool {
+			return b.ID == id
+		})
+		r.syncLegacyBookmarkOffset()
+	}
+	r.session.scheduleSave(a)
+	if a.window != nil {
+		a.Toast("已删除阅读书签")
+	}
+	r.bumpReaderBody()
+}
+
+// ClearReaderBookmark drops all bookmarks and saves the payload.
 func (r *sessionReader) ClearReaderBookmark(a *App) {
+	r.session.Payload.ReaderBookmarks = nil
 	r.session.Payload.ReaderBookmarkOffset = 0
 	r.session.scheduleSave(a)
 	if a.window != nil {

@@ -161,11 +161,21 @@ const CharacterIngestSystem = "你是人物卡入库器。唯一输入是一条�
 // CreateCharacterCardDescription is P61, create_character_card tool description.
 const CreateCharacterCardDescription = "将唯一提供的码字机气泡整理为一张人物卡；非标准字段放入自定义词条。"
 
-// ChapterTitleRegexLong is P62, long chapter-title regex.
-const ChapterTitleRegexLong = `^(?:第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇](?:[：:]?[^，,。！？!?；;：:]{0,48})?|[一二三四五六七八九十百]+[、．.]\s*[^，,。！？!?；;：:]{1,48}|序章|楔子|尾声|后记|番外(?:篇)?(?:第?[零〇一二三四五六七八九十百千万两0-9]+)?|Chapter\s+\d+(?:\b.*)?)$`
+// ChapterTitleRegexLong is P62, Chinese/prologue/extra chapter-title regex (Android v0.8.405).
+const ChapterTitleRegexLong = `^(?:第[零〇一二三四五六七八九十百千万亿两0-9０-９]+[章节回卷部篇集幕](?:[ \t\u3000:：、.．·\-—]+\S[^，,。！？!?；;]{0,48})?|(?:序章|楔子|引子|尾声|后记|终章)(?:[ \t\u3000:：、.．·\-—]+\S[^，,。！？!?；;]{0,48})?|番外(?:篇)?(?:[零〇一二三四五六七八九十百千万亿两0-9０-９]+)?(?:[ \t\u3000:：、.．·\-—]+\S[^，,。！？!?；;]{0,48})?)$`
 
-// ChapterTitleRegexShort is P63, short chapter-title regex.
-const ChapterTitleRegexShort = "^(第.{1,18}[章节卷篇]|序章|楔子|后记|尾声).*$"
+// ChapterTitleRegexEnglish is P62, English chapter-title regex (case-insensitive, Android v0.8.405).
+const ChapterTitleRegexEnglish = `^(?:chapter[ \t]+(?:\d+|[ivxlcdm]+|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand))(?:[ \t:：.\-—]+\S[^.!?;]{0,72})?|(?:prologue|epilogue)(?:[ \t:：.\-—]+\S[^.!?;]{0,72})?)$`
+
+// ChapterTitleRegexMarkdown is P62, Markdown heading regex (Android v0.8.405).
+const ChapterTitleRegexMarkdown = `^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$`
+
+// ChapterTitleRegexVolume is P62, volume heading regex (Android v0.8.405).
+const ChapterTitleRegexVolume = `^第[零〇一二三四五六七八九十百千万亿两0-9０-９]+卷(?:[ \t\u3000:：、.．·\-—]+\S.*)?$`
+
+// ChapterTitleRegexShort is kept as an empty compatibility marker because P63
+// was removed in Android v0.8.405 (spec/04-prompts.md §12).
+const ChapterTitleRegexShort = ""
 
 // P64 · layout regexes.
 const (

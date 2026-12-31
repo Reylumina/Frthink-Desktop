@@ -1,15 +1,19 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/enhance"
+	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/pccore"
+	"frthink/internal/core/prompts"
 	"frthink/internal/core/workflow"
 	"frthink/internal/engine/workspace"
 )
@@ -198,6 +202,158 @@ func (h *PCCoreHost) SetLocalLLMBackend(backend LocalLLMBackend) {
 		return
 	}
 	h.server.SetLocalLLMBackend(backend)
+}
+
+// PCCoreProviderLoader returns a snapshot of the active app settings, provider
+// configuration, and API key for PC Core HTTP handlers.
+type PCCoreProviderLoader func() (models.AppSettings, models.ProviderSetting, string, error)
+
+// ConfigureProviderRuntime wires enhanced writing jobs, managed translation
+// tasks, and local LLM endpoints on h using ai and the dynamic provider loader.
+func (h *PCCoreHost) ConfigureProviderRuntime(ai *ProviderRuntime, load PCCoreProviderLoader) {
+	if h == nil || h.server == nil || ai == nil || load == nil {
+		return
+	}
+	h.SetEnhancedCaller(dynamicEnhanceCaller{ai: ai, load: load})
+	h.SetTranslationFunc(newPCCoreTranslationFunc(ai, load))
+	h.SetLocalLLMBackend(pcCoreLocalLLMBackend{ai: ai, load: load})
+}
+
+type dynamicEnhanceCaller struct {
+	ai   *ProviderRuntime
+	load PCCoreProviderLoader
+}
+
+func (c dynamicEnhanceCaller) Call(
+	ctx context.Context,
+	role models.ModelRole,
+	messages []models.LLMMessage,
+	attemptID string,
+) (string, error) {
+	settings, provider, apiKey, err := c.load()
+	if err != nil {
+		return "", err
+	}
+	caller := runtimeEnhanceCaller{
+		runtime:  c.ai,
+		settings: settings,
+		provider: provider,
+		apiKey:   apiKey,
+		maxToks:  cmp.Or(provider.MaxTokens, 4096),
+	}
+	return caller.Call(ctx, role, messages, attemptID)
+}
+
+func newPCCoreTranslationFunc(ai *ProviderRuntime, load PCCoreProviderLoader) TranslationChunkFunc {
+	return func(ctx context.Context, req TranslationTaskRequest, _ int, chunk string) (string, error) {
+		_, provider, apiKey, err := load()
+		if err != nil {
+			return "", err
+		}
+		llmReq := workflow.BuildTranslationRequest(provider)
+		if model := strings.TrimPrefix(strings.TrimSpace(req.Model), pccore.CoreLocalModelPrefix); model != "" {
+			llmReq.Model = model
+		}
+		if req.OutputLimit != nil && *req.OutputLimit > 0 {
+			llmReq.MaxTokens = *req.OutputLimit
+		}
+		var glossary []models.TranslationGlossaryEntry
+		if len(req.TranslationTerms) > 0 {
+			glossary = make([]models.TranslationGlossaryEntry, 0, len(req.TranslationTerms))
+			for src, dst := range req.TranslationTerms {
+				if strings.TrimSpace(src) == "" {
+					continue
+				}
+				glossary = append(glossary, models.TranslationGlossaryEntry{Source: src, Target: dst})
+			}
+		}
+		llmReq.Messages = prompts.TranslationWithGlossary(chunk, glossary)
+		client := ai.NewClient(provider, apiKey)
+		text, err := client.Complete(ctx, llmReq)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(text), nil
+	}
+}
+
+type pcCoreLocalLLMBackend struct {
+	ai   *ProviderRuntime
+	load PCCoreProviderLoader
+}
+
+func (b pcCoreLocalLLMBackend) ListModels(ctx context.Context) ([]LocalModelEntry, error) {
+	_, provider, apiKey, err := b.load()
+	if err != nil {
+		return nil, err
+	}
+	ids, err := b.ai.ListModels(ctx, provider, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LocalModelEntry, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		out = append(out, LocalModelEntry{
+			ID:     id,
+			Object: "model",
+		})
+	}
+	return out, nil
+}
+
+func (b pcCoreLocalLLMBackend) ChatCompletion(ctx context.Context, attemptID string, payload json.RawMessage) (json.RawMessage, error) {
+	_, provider, apiKey, err := b.load()
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		Model               string              `json:"model"`
+		Messages            []models.LLMMessage `json:"messages"`
+		Temperature         *float64            `json:"temperature"`
+		MaxTokens           int                 `json:"max_tokens"`
+		MaxCompletionTokens int                 `json:"max_completion_tokens"`
+	}
+	if err := json.Unmarshal(payload, &body); err != nil {
+		return nil, err
+	}
+	model := strings.TrimPrefix(strings.TrimSpace(body.Model), pccore.CoreLocalModelPrefix)
+	if model == "" {
+		model = provider.ResolvedModel()
+	}
+	llmReq := llm.NewRequest(model, body.Messages)
+	llmReq.Stream = false
+	llmReq.AttemptID = attemptID
+	if body.Temperature != nil {
+		llmReq.Temperature = *body.Temperature
+	}
+	if maxToks := cmp.Or(body.MaxCompletionTokens, body.MaxTokens, provider.MaxTokens); maxToks > 0 {
+		llmReq.MaxTokens = maxToks
+	}
+	client := b.ai.NewClient(provider, apiKey)
+	text, err := client.Complete(ctx, llmReq)
+	if err != nil {
+		return nil, err
+	}
+	resp := map[string]any{
+		"id":     attemptID,
+		"object": "chat.completion",
+		"model":  model,
+		"choices": []map[string]any{
+			{
+				"index": 0,
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": text,
+				},
+				"finish_reason": "stop",
+			},
+		},
+	}
+	return json.Marshal(resp)
 }
 
 // RunDistillation runs heavy distillation on the configured backend ("pc_core"

@@ -137,14 +137,19 @@ func FilterBlocks(blocks []PromptBlock, opts CompileOptions) []PromptBlock {
 }
 
 // ValidateDedicatedMessages ensures isolated single-purpose requests contain
-// only one system instruction message and one user material message.
+// only one non-blank system instruction message and one non-blank user material
+// message, and rejects non-dedicated purposes.
 func ValidateDedicatedMessages(purpose RequestPurpose, messages []models.LLMMessage, expectedSystem string) error {
 	switch purpose {
 	case PurposeTranslation, PurposeBubbleRevision, PurposeDirector, PurposeNPC:
 	default:
-		return nil
+		return errors.New("该任务必须通过提示词编译器组装")
 	}
-	if len(messages) != 2 || messages[0].Role != "system" || messages[1].Role != "user" {
+	if len(messages) != 2 ||
+		messages[0].Role != "system" ||
+		messages[1].Role != "user" ||
+		strings.TrimSpace(messages[0].Content) == "" ||
+		strings.TrimSpace(messages[1].Content) == "" {
 		return errors.New("专用请求只允许任务指令和本次资料")
 	}
 	if expectedSystem != "" && messages[0].Content != expectedSystem {

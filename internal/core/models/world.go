@@ -17,14 +17,21 @@ const (
 
 // WorldbookEntry is a project-local worldbook entry (P10).
 type WorldbookEntry struct {
-	ID             string                   `json:"id"`
-	Title          string                   `json:"title"`
-	Body           string                   `json:"body"`
-	Enabled        bool                     `json:"enabled"`
-	UpdatedAt      Date                     `json:"updatedAt"`
-	ActivationMode *WorldbookActivationMode `json:"activationMode,omitempty"`
-	Keys           []string                 `json:"keys,omitempty"`
-	Order          *int                     `json:"order,omitempty"`
+	ID                         string                   `json:"id"`
+	Title                      string                   `json:"title"`
+	Body                       string                   `json:"body"`
+	Enabled                    bool                     `json:"enabled"`
+	UpdatedAt                  Date                     `json:"updatedAt"`
+	ActivationMode             *WorldbookActivationMode `json:"activationMode,omitempty"`
+	Keys                       []string                 `json:"keys,omitempty"`
+	Order                      *int                     `json:"order,omitempty"`
+	RoleplayMountMode          string                   `json:"roleplayMountMode,omitempty"`
+	RoleplaySummary            string                   `json:"roleplaySummary,omitempty"`
+	RoleplayKeywords           []string                 `json:"roleplayKeywords,omitempty"`
+	RoleplayLocationIDs        []string                 `json:"roleplayLocationIds,omitempty"`
+	RoleplayCharacterIDs       []string                 `json:"roleplayCharacterIds,omitempty"`
+	RoleplayStickyTurns        int                      `json:"roleplayStickyTurns,omitempty"`
+	RoleplayTriggerProbability int                      `json:"roleplayTriggerProbability,omitempty"`
 }
 
 // UnmarshalJSON defaults Enabled to true, as the original app does.
@@ -169,6 +176,21 @@ func (p PlotThread) RenderedLine() string {
 	return "• " + head + chars + "：" + body
 }
 
+// PortraitVariant defines an alternate character portrait and its trigger condition (v0.8.405).
+type PortraitVariant struct {
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	Trigger      string `json:"trigger"`
+	PortraitPath string `json:"portraitPath"`
+}
+
+// CharacterScheduleSlot describes a character's routine placement for one day slot (v0.8.405).
+type CharacterScheduleSlot struct {
+	Slot       string `json:"slot"`
+	LocationID string `json:"locationId"`
+	Activity   string `json:"activity"`
+}
+
 // CharacterCard is a character sheet. Field names match the Android LLM
 // schema: name, identity, personality, voice, goals, boundaries, aliases.
 type CharacterCard struct {
@@ -177,6 +199,7 @@ type CharacterCard struct {
 	Identity              string                     `json:"identity"`
 	Personality           string                     `json:"personality"`
 	Voice                 string                     `json:"voice"`
+	VoiceSamples          []string                   `json:"voiceSamples,omitempty"`
 	Goals                 string                     `json:"goals"`
 	Boundaries            string                     `json:"boundaries"`
 	Aliases               []string                   `json:"aliases"`
@@ -189,6 +212,13 @@ type CharacterCard struct {
 	UpdatedAt             Date                       `json:"updatedAt"`
 	Enabled               *bool                      `json:"enabled,omitempty"`
 	GroupID               string                     `json:"groupId,omitempty"`
+	PortraitPath          string                     `json:"portraitPath,omitempty"`
+	PortraitVariants      []PortraitVariant          `json:"portraitVariants,omitempty"`
+	InitialIntent         string                     `json:"initialIntent,omitempty"`
+	SocialTendency        string                     `json:"socialTendency,omitempty"`
+	Initiative            string                     `json:"initiative,omitempty"`
+	InitialImpression     string                     `json:"initialImpression,omitempty"`
+	Schedule              []CharacterScheduleSlot    `json:"schedule,omitempty"`
 }
 
 // CharacterCardCustomEntry is a free-form titled section on a character card.

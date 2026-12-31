@@ -62,6 +62,8 @@ type CharacterDetailProps struct {
 func CharacterDetail(p CharacterDetailProps) {
 	ctx := ui.Current()
 	card := p.Card
+	aliasesDraft := strings.Join(card.Aliases, "，")
+	voiceDraft := strings.Join(card.VoiceSamples, "\n")
 	ModuleCard(ModuleHead{Title: card.Name, TitleValue: p.TitleValue, Actions: func() {
 		kit.TextAction("存入人物卡库").OnClick(func() {
 			if p.OnSaveToLibrary != nil {
@@ -79,9 +81,21 @@ func CharacterDetail(p CharacterDetailProps) {
 				p.OnRename()
 			}
 		})
+		kit.TextInput(&aliasesDraft).Label("别名（逗号分隔）").Placeholder("输入别称，用逗号或顿号分隔…").OnChange(func() {
+			card.Aliases = textutil.SplitList(aliasesDraft)
+			if p.OnChange != nil {
+				p.OnChange()
+			}
+		})
 		Area("身份", &card.Identity, 72, p.OnChange)
 		Area("性格", &card.Personality, 80, p.OnChange)
 		Area("说话方式", &card.Voice, 72, p.OnChange)
+		Area("对白示例（每行一句）", &voiceDraft, 88, func() {
+			card.VoiceSamples = splitNonEmptyLines(voiceDraft)
+			if p.OnChange != nil {
+				p.OnChange()
+			}
+		})
 	})
 	ModuleCard(ModuleHead{Title: "动机与边界"}, func() {
 		Area("目标", &card.Goals, 72, p.OnChange)
@@ -90,12 +104,6 @@ func CharacterDetail(p CharacterDetailProps) {
 	ModuleCard(ModuleHead{Title: "记忆与关系"}, func() {
 		Area("个人记忆", &card.PersonalMemory, 90, p.OnChange)
 		Area("关系态度", &card.RelationshipAttitudes, 72, p.OnChange)
-		if len(card.Aliases) > 0 {
-			ui.Text("别名："+strings.Join(card.Aliases, "、")).Style(
-				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-				style.FontSize(design.TypeCaptionSize),
-			)
-		}
 		if len(card.Memories) > 0 {
 			ui.Text("已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").Style(
 				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
@@ -111,6 +119,64 @@ func CharacterDetail(p CharacterDetailProps) {
 			}
 		})
 	})
+	characterCustomEntriesCard(card, p.OnChange, p.OnChanged)
+}
+
+func characterCustomEntriesCard(card *models.CharacterCard, onChange, onChanged func()) {
+	ctx := ui.Current()
+	ModuleCard(ModuleHead{Title: "自定义词条", Hint: "记录补充设定或抽取的专有信息。", Actions: func() {
+		kit.TextAction("添加词条").OnClick(func() {
+			card.CustomEntries = append(card.CustomEntries, models.CharacterCardCustomEntry{
+				ID: models.NewID(),
+			})
+			if onChanged != nil {
+				onChanged()
+			}
+		})
+	}}, func() {
+		if len(card.CustomEntries) == 0 {
+			ui.Text("暂无自定义词条。").Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+			)
+			return
+		}
+		entries := make([]*models.CharacterCardCustomEntry, len(card.CustomEntries))
+		for i := range card.CustomEntries {
+			entries[i] = &card.CustomEntries[i]
+		}
+		ui.For(entries, func(entry *models.CharacterCardCustomEntry) string { return entry.ID }, func(entry *models.CharacterCardCustomEntry) {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+					kit.CompactTextInput(&entry.Title).Label("词条标题").Placeholder("词条标题").Style(style.Grow(1)).OnChange(func() {
+						if onChange != nil {
+							onChange()
+						}
+					})
+					entryID := entry.ID
+					kit.DangerAction("删除").Label("删除词条").OnClick(func() {
+						card.CustomEntries = slices.DeleteFunc(card.CustomEntries, func(e models.CharacterCardCustomEntry) bool {
+							return e.ID == entryID
+						})
+						if onChanged != nil {
+							onChanged()
+						}
+					})
+				})
+				AreaField("词条内容", &entry.Body, 64, false, onChange)
+			})
+		})
+	})
+}
+
+func splitNonEmptyLines(text string) []string {
+	out := make([]string, 0)
+	for line := range strings.Lines(text) {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func characterGroupRow(groups []models.CharacterGroup, card *models.CharacterCard, onChanged func()) {

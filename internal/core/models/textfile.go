@@ -5,15 +5,17 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
-// ErrTextEncoding is returned when a text file is neither UTF-8 nor a
-// BOM-marked UTF-16 file. GB18030 needs a separate decoder and is rejected
-// with the same error rather than decoded incorrectly.
-var ErrTextEncoding = errors.New("无法识别文件编码，请使用 UTF-8 或 UTF-16 纯文本")
+// ErrTextEncoding is returned when a text file cannot be decoded as UTF-8,
+// BOM-marked UTF-16, or GB18030.
+var ErrTextEncoding = errors.New("无法识别文件编码，请使用 UTF-8、UTF-16 或 GB18030 纯文本")
 
 // DecodeTextFile decodes a plain-text import and normalises line endings.
-// It accepts UTF-8 with or without a BOM, and UTF-16 LE/BE with a BOM.
+// It accepts UTF-8 with or without a BOM, UTF-16 LE/BE with a BOM, and falls
+// back to GB18030 for non-UTF-8 byte sequences.
 func DecodeTextFile(data []byte) (string, error) {
 	var text string
 	switch {
@@ -27,10 +29,15 @@ func DecodeTextFile(data []byte) (string, error) {
 	case len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF:
 		text = decodeUTF16(data[2:], false)
 	default:
-		if !utf8.Valid(data) {
-			return "", ErrTextEncoding
+		if utf8.Valid(data) {
+			text = string(data)
+		} else {
+			decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(data)
+			if err != nil || !utf8.Valid(decoded) {
+				return "", ErrTextEncoding
+			}
+			text = string(decoded)
 		}
-		text = string(data)
 	}
 	if strings.ContainsRune(text, '\x00') {
 		return "", errors.New("文件内容包含无效空字符，无法作为纯文本导入")

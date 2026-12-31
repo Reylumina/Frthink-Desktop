@@ -80,6 +80,14 @@ type RequestSnapshot struct {
 	OmittedHistoryMessages   int          `json:"omittedHistoryMessages"`
 }
 
+// ReaderBookmark records one saved reading position in a book.
+type ReaderBookmark struct {
+	ID        string `json:"id"`
+	Offset    int    `json:"offset"`
+	Label     string `json:"label"`
+	CreatedAt Date   `json:"createdAt"`
+}
+
 // Chapter is a heading location inside the manuscript. Location is a UTF-16
 // offset, matching the original app.
 type Chapter struct {
@@ -147,6 +155,7 @@ type ProjectPayload struct {
 	BodyPromptTailCodePoints     int                           `json:"bodyPromptTailCodePoints"`
 	ReaderOffset                 int                           `json:"readerOffset"`
 	ReaderBookmarkOffset         int                           `json:"readerBookmarkOffset"`
+	ReaderBookmarks              []ReaderBookmark              `json:"readerBookmarks,omitempty"`
 	NarrativeSyncOffset          int                           `json:"narrativeSyncOffset"`
 	EnabledUniverseEntryIDs      []string                      `json:"enabledUniverseEntryIDs"`
 	SharedSourceIDs              []string                      `json:"sharedSourceIds"`

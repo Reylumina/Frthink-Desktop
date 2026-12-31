@@ -64,7 +64,7 @@ func TestRunRewriteCompleteAndStream(t *testing.T) {
 			return "  改写完成  ", nil
 		},
 	}
-	got, err := RunRewrite(context.Background(), completeClient, llm.Request{Stream: false}, nil)
+	got, err := RunRewrite(t.Context(), completeClient, llm.Request{Stream: false}, nil)
 	if err != nil || got != "改写完成" {
 		t.Fatalf("complete = (%q, %v)", got, err)
 	}
@@ -77,7 +77,7 @@ func TestRunRewriteCompleteAndStream(t *testing.T) {
 			{Type: llm.EventFinished},
 		},
 	}
-	got, err = RunRewrite(context.Background(), streamClient, llm.Request{Stream: true}, func(d string) {
+	got, err = RunRewrite(t.Context(), streamClient, llm.Request{Stream: true}, func(d string) {
 		deltas = append(deltas, d)
 	})
 	if err != nil || got != "第一段第二段" || len(deltas) != 2 {
@@ -87,7 +87,7 @@ func TestRunRewriteCompleteAndStream(t *testing.T) {
 	errStream := &streamStubClient{
 		events: []llm.Event{{Type: llm.EventError, Err: errors.New("boom")}},
 	}
-	if _, err := RunRewrite(context.Background(), errStream, llm.Request{Stream: true}, nil); err == nil {
+	if _, err := RunRewrite(t.Context(), errStream, llm.Request{Stream: true}, nil); err == nil {
 		t.Fatal("expected stream error")
 	}
 }

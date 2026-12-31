@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func utf16Bytes(text string, littleEndian bool) []byte {
@@ -51,5 +53,21 @@ func TestDecodeTextFileRejectsBadInput(t *testing.T) {
 	}
 	if _, err := DecodeTextFile([]byte("a\x00b")); err == nil {
 		t.Fatal("NUL byte was accepted")
+	}
+}
+
+func TestDecodeTextFileGB18030Fallback(t *testing.T) {
+	src := "第一章 雨夜\r\n风吹过窗棂。"
+	gbBytes, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeTextFile(gbBytes)
+	if err != nil {
+		t.Fatalf("DecodeTextFile(GB18030): %v", err)
+	}
+	want := "第一章 雨夜\n风吹过窗棂。"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

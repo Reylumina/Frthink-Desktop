@@ -429,3 +429,85 @@ func TestKeyboardShortcutsAndEditAction(t *testing.T) {
 	}
 	assertReactiveClean(t, tt)
 }
+
+func TestChapterNavButtons(t *testing.T) {
+	props := testProps([]models.Paragraph{{Text: "正文。", UTF16: 0}})
+	props.CanPreviousChapter = false
+	props.CanNextChapter = true
+	prevClicks, nextClicks := 0, 0
+	props.OnPreviousChapter = func() { prevClicks++ }
+	props.OnNextChapter = func() { nextClicks++ }
+
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	prevBtn, ok := tt.AccessByRole(ui.RoleButton, "上一章")
+	if !ok || !prevBtn.Disabled {
+		t.Fatalf("expected disabled 上一章 button: %+v, %v", prevBtn, ok)
+	}
+	nextBtn, ok := tt.AccessByRole(ui.RoleButton, "下一章")
+	if !ok || nextBtn.Disabled {
+		t.Fatalf("expected enabled 下一章 button: %+v, %v", nextBtn, ok)
+	}
+	if err := tt.Click("下一章"); err != nil {
+		t.Fatalf("click next chapter: %v", err)
+	}
+	tt.Frame()
+	if nextClicks != 1 || prevClicks != 0 {
+		t.Fatalf("clicks prev=%d next=%d, want 0/1", prevClicks, nextClicks)
+	}
+	assertReactiveClean(t, tt)
+}
+
+func TestMultiBookmarksPopover(t *testing.T) {
+	bookmarks := []models.ReaderBookmark{
+		{ID: "bm-1", Offset: 12, Label: "第一章 启航"},
+		{ID: "bm-2", Offset: 48, Label: "第二章 回响"},
+	}
+	var jumped, deleted string
+	props := testProps([]models.Paragraph{{Text: "正文。", UTF16: 0}})
+	props.Bookmarks = func() []models.ReaderBookmark { return bookmarks }
+	props.HasBookmark = func() bool { return len(bookmarks) > 0 }
+	props.OnJumpBookmarkItem = func(bm models.ReaderBookmark) { jumped = bm.ID }
+	props.OnDeleteBookmarkItem = func(bm models.ReaderBookmark) {
+		deleted = bm.ID
+		filtered := bookmarks[:0]
+		for _, item := range bookmarks {
+			if item.ID != bm.ID {
+				filtered = append(filtered, item)
+			}
+		}
+		bookmarks = filtered
+		props.BodyRev.Set(props.BodyRev.Peek() + 1)
+	}
+
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if err := tt.Click("更多阅读操作"); err != nil {
+		t.Fatalf("open more popover: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"在此处加书签", "第一章 启航", "第二章 回响", "跳到书签", "清除书签"} {
+		if !tt.HasText(want) {
+			t.Fatalf("bookmark popover missing %q: %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("删除书签 第一章 启航"); err != nil {
+		t.Fatalf("delete first bookmark: %v", err)
+	}
+	tt.Frame()
+	if deleted != "bm-1" {
+		t.Fatalf("deleted = %q, want bm-1", deleted)
+	}
+	if err := tt.Click("第二章 回响"); err != nil {
+		t.Fatalf("jump to second bookmark: %v", err)
+	}
+	tt.Frame()
+	if jumped != "bm-2" {
+		t.Fatalf("jumped = %q, want bm-2", jumped)
+	}
+	assertReactiveClean(t, tt)
+}

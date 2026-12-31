@@ -95,7 +95,8 @@ func NormalizeGlossary(entries []TranslationGlossaryEntry) []TranslationGlossary
 }
 
 // MatchGlossary returns up to limit normalized glossary entries
-// whose Source appears in segmentText, preserving glossary order. A limit <= 0
+// whose Source appears in segmentText, sorted by source rune length descending
+// (longest match first, preserving original order on ties). A limit <= 0
 // defaults to MaxTranslationGlossaryHitsPerSegment (16).
 func MatchGlossary(entries []TranslationGlossaryEntry, segmentText string, limit int) []TranslationGlossaryEntry {
 	if segmentText == "" || len(entries) == 0 {
@@ -108,18 +109,20 @@ func MatchGlossary(entries []TranslationGlossaryEntry, segmentText string, limit
 	if len(normalized) == 0 {
 		return nil
 	}
-	hits := make([]TranslationGlossaryEntry, 0, min(limit, len(normalized)))
+	hits := make([]TranslationGlossaryEntry, 0, len(normalized))
 	for _, entry := range normalized {
-		if !strings.Contains(segmentText, entry.Source) {
-			continue
-		}
-		hits = append(hits, entry)
-		if len(hits) >= limit {
-			break
+		if strings.Contains(segmentText, entry.Source) {
+			hits = append(hits, entry)
 		}
 	}
 	if len(hits) == 0 {
 		return nil
+	}
+	slices.SortStableFunc(hits, func(a, b TranslationGlossaryEntry) int {
+		return utf8.RuneCountInString(b.Source) - utf8.RuneCountInString(a.Source)
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
 	}
 	return hits
 }

@@ -220,7 +220,7 @@ func TestWorldRefreshProvider(t *testing.T) {
 
 func TestWorldRefreshCancel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(2 * time.Second)
+		<-r.Context().Done()
 	}))
 	defer server.Close()
 

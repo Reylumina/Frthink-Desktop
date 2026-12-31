@@ -8,24 +8,28 @@ import (
 )
 
 const (
-	chNum   = `[零〇一二三四五六七八九十百千万两0-9]+`
-	chUnit  = `[章节回卷部篇]`
-	chTitle = `[^，,。！？!?；;：:]{0,48}`
+	chNum      = `[零〇一二三四五六七八九十百千万亿两0-9０１２３４５６７８９]+`
+	chUnit     = `[章节回卷部篇集幕]`
+	chTitleSep = `[ \t\x{3000}:：、.．·\-—]+`
+	chTitle    = `\S[^，,。！？!?；;]{0,48}`
 )
 
-// chapterPattern matches common Chinese and English chapter headings while
-// allowing optional spaces (including fullwidth spaces) between tokens.
-var chapterPattern = regexp.MustCompile(
-	`^(?:` +
-		`第\s*` + chNum + `\s*` + chUnit + `(?:\s*[：:]?\s*` + chTitle + `)?|` +
-		`[一二三四五六七八九十百]+\s*[、．.]\s*[^，,。！？!?；;：:]{1,48}|` +
-		`序\s*章(?:\s*[：:]?\s*` + chTitle + `)?|` +
-		`楔\s*子(?:\s*[：:]?\s*` + chTitle + `)?|` +
-		`尾\s*声(?:\s*[：:]?\s*` + chTitle + `)?|` +
-		`后\s*记(?:\s*[：:]?\s*` + chTitle + `)?|` +
-		`番\s*外(?:\s*篇)?(?:\s*第?\s*` + chNum + `)?(?:\s*[：:]?\s*` + chTitle + `)?|` +
-		`Chapter\s+\d+(?:\b.*)?` +
-		`)$`,
+// Chapter heading patterns aligned with Android v0.8.405 (spec/04-prompts.md §12 P62).
+var (
+	chapterPatternCN = regexp.MustCompile(
+		`^(?:` +
+			`第` + chNum + chUnit + `(?:` + chTitleSep + chTitle + `)?|` +
+			`(?:序章|楔子|引子|尾声|后记|终章)(?:` + chTitleSep + chTitle + `)?|` +
+			`番外(?:篇)?(?:` + chNum + `)?(?:` + chTitleSep + chTitle + `)?` +
+			`)$`,
+	)
+	chapterPatternEN = regexp.MustCompile(
+		`(?i)^(?:` +
+			`chapter[ \t]+(?:\d+|[ivxlcdm]+|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand))(?:[ \t:：.\-—]+\S[^.!?;]{0,72})?|` +
+			`(?:prologue|epilogue)(?:[ \t:：.\-—]+\S[^.!?;]{0,72})?` +
+			`)$`,
+	)
+	chapterPatternMD = regexp.MustCompile(`^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$`)
 )
 
 // IsChapterHeading reports whether line is a chapter-title line. Both the
@@ -33,7 +37,12 @@ var chapterPattern = regexp.MustCompile(
 // manuscript agree on what a heading is.
 func IsChapterHeading(line string) bool {
 	line = strings.TrimSpace(line)
-	return line != "" && utf8.RuneCountInString(line) <= 60 && chapterPattern.MatchString(line)
+	if line == "" || utf8.RuneCountInString(line) > 80 {
+		return false
+	}
+	return chapterPatternCN.MatchString(line) ||
+		chapterPatternEN.MatchString(line) ||
+		chapterPatternMD.MatchString(line)
 }
 
 // forEachLine visits every trimmed non-empty line in text along with the

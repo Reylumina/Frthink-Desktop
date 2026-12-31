@@ -25,7 +25,7 @@ func TestRunCorpusExtract(t *testing.T) {
 			return `{"entries":[{"source":"C0","title":"雨夜","text":"雨落在铁皮屋顶上。","category":"景物","tags":["雨"]}]}`, nil
 		},
 	}
-	res := RunCorpusExtract(context.Background(), okClient, provider, library, []string{"雨落在铁皮屋顶上。"}, "book-1")
+	res := RunCorpusExtract(t.Context(), okClient, provider, library, []string{"雨落在铁皮屋顶上。"}, "book-1")
 	if res.Err != nil || res.Stage != "complete" || len(res.Entries) != 1 {
 		t.Fatalf("ok result = %+v", res)
 	}
@@ -38,7 +38,7 @@ func TestRunCorpusExtract(t *testing.T) {
 			return "", errors.New("timeout")
 		},
 	}
-	res = RunCorpusExtract(context.Background(), failClient, provider, library, []string{"x"}, "book-1")
+	res = RunCorpusExtract(t.Context(), failClient, provider, library, []string{"x"}, "book-1")
 	if res.Err == nil || res.Stage != "complete" {
 		t.Fatalf("complete error result = %+v", res)
 	}
@@ -48,7 +48,7 @@ func TestRunCorpusExtract(t *testing.T) {
 			return "not valid json", nil
 		},
 	}
-	res = RunCorpusExtract(context.Background(), badJSONClient, provider, library, []string{"x"}, "book-1")
+	res = RunCorpusExtract(t.Context(), badJSONClient, provider, library, []string{"x"}, "book-1")
 	if res.Err == nil || res.Stage != "parse" {
 		t.Fatalf("parse error result = %+v", res)
 	}

@@ -70,7 +70,13 @@ func settingsObject(settings models.AppSettings) (map[string]any, error) {
 	dict["skillProfiles"] = settings.SkillProfiles
 	dict["readerFont"] = string(settings.ReaderFont)
 	dict["aiFlavorRulesDraft"] = settings.AIFlavorRules
-	dict["promptBlocks"] = []any{}
+	promptBlocks := settings.PromptBlockPreferences
+	if promptBlocks == nil {
+		promptBlocks = []models.PromptBlockPreference{}
+	}
+	dict["promptBlocks"] = promptBlocks
+	dict["streamingResponses"] = settings.StreamByDefault
+	dict["darkThemeEnabled"] = settings.Theme == models.ThemeDark
 	motionFPS := string(settings.MotionFrameRate)
 	if motionFPS == "" {
 		if settings.LimitAnimationFrameRate {
@@ -82,31 +88,60 @@ func settingsObject(settings models.AppSettings) (map[string]any, error) {
 	dict["motionFrameRate"] = motionFPS
 	dict["writingFontSize"] = int(settings.BodyFontSize)
 	dict["readingFontSize"] = int(settings.BodyFontSize)
-	dict["primaryModel"] = ""
-	dict["writingModel"] = ""
-	dict["translationModel"] = ""
+	dict["primaryModel"] = settings.PrimaryModel
+	dict["writingModel"] = settings.WritingModel
+	dict["translationModel"] = settings.TranslationModel
+	dict["structureEditModel"] = settings.StructureEditModel
+	dict["styleEditModel"] = settings.StyleEditModel
+	dict["worldModel"] = settings.WorldModel
+	dict["roleplayModel"] = settings.RoleplayModel
 	dict["baseUrl"] = ""
 	dict["apiKey"] = ""
 	dict["temperature"] = 0.2
 	dict["maxTokens"] = 4096
 	dict["useStream"] = true
+	applyPortableProviderSettings(dict, provider, translationProvider, settings)
+	applyPortableCatalogSettings(dict, settings)
+	return dict, nil
+}
+
+func applyPortableProviderSettings(
+	dict map[string]any,
+	provider *models.ProviderSetting,
+	translationProvider *models.ProviderSetting,
+	settings models.AppSettings,
+) {
 	if provider != nil {
 		model := provider.ResolvedModel()
-		dict["primaryModel"] = model
-		dict["writingModel"] = model
+		if settings.PrimaryModel == "" {
+			dict["primaryModel"] = model
+		}
+		if settings.WritingModel == "" {
+			dict["writingModel"] = model
+		}
 		dict["baseUrl"] = provider.BaseURLForDisplay()
-		dict["apiConfigured"] = provider.BaseURLForDisplay() != "" && model != ""
-		if model != "" {
-			dict["availableModels"] = []string{model}
+		effectiveModel := model
+		if settings.PrimaryModel != "" {
+			effectiveModel = settings.PrimaryModel
+		}
+		dict["apiConfigured"] = provider.BaseURLForDisplay() != "" && effectiveModel != ""
+		if effectiveModel != "" {
+			dict["availableModels"] = []string{effectiveModel}
 		}
 		dict["temperature"] = provider.Temperature
 		dict["maxTokens"] = provider.MaxTokens
 		dict["useStream"] = provider.Stream
 	}
 	if translationProvider != nil {
-		dict["supportModel"] = translationProvider.ResolvedModel()
-		dict["translationModel"] = translationProvider.ResolvedModel()
+		tModel := translationProvider.ResolvedModel()
+		dict["supportModel"] = tModel
+		if settings.TranslationModel == "" {
+			dict["translationModel"] = tModel
+		}
 	}
+}
+
+func applyPortableCatalogSettings(dict map[string]any, settings models.AppSettings) {
 	skills := make([]map[string]any, 0, len(settings.Skills))
 	for _, skill := range settings.Skills {
 		skills = append(skills, map[string]any{
@@ -126,5 +161,4 @@ func settingsObject(settings models.AppSettings) (map[string]any, error) {
 		})
 	}
 	dict["worldbooks"] = worldbooks
-	return dict, nil
 }

@@ -1,11 +1,46 @@
 package app
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"frthink/internal/core/models"
 )
+
+func TestExportNamesCarryStampAndExtension(t *testing.T) {
+	project := projectExportName("测试/书", "json")
+	if strings.Contains(project, "/") || !strings.HasPrefix(project, "Frthink-测试-书-") {
+		t.Fatalf("project export name = %q", project)
+	}
+	if !strings.HasSuffix(project, ".json") || !strings.Contains(project, "-20") {
+		t.Fatalf("project export name = %q", project)
+	}
+	if got := exportName("书", "20261211-1530", "json"); got != "Frthink-书-20261211-1530.json" {
+		t.Fatalf("exportName = %q", got)
+	}
+}
+
+// Two books with the same title never overwrite each other in a batch export.
+func TestUniqueExportPathAppendsANumber(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "书.json")
+	if err := os.WriteFile(first, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := uniqueExportPath(dir, "书.json")
+	if second != filepath.Join(dir, "书-2.json") {
+		t.Fatalf("second path = %q", second)
+	}
+	if err := os.WriteFile(second, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if third := uniqueExportPath(dir, "书.json"); third != filepath.Join(dir, "书-3.json") {
+		t.Fatalf("third path = %q", third)
+	}
+}
 
 // The suggested export name comes straight from the book title, so it has to survive the
 // titles an author actually types: a slash from a "卷一/卷二" heading, a colon, a title
@@ -57,5 +92,26 @@ func TestSafeFileNameTruncatesWithoutTrailingSpace(t *testing.T) {
 	}
 	if len([]rune(cut)) != 59 {
 		t.Fatalf("the cut produced %d runes, want 59", len([]rune(cut)))
+	}
+}
+
+func TestReadFileWithinChecksSizeBeforeReading(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chapter.txt")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("正文"), 16), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFileWithin(path, 32, "正文文件"); err == nil || !strings.Contains(err.Error(), "正文文件过大（超过 0 MB）") {
+		t.Fatalf("oversized read err = %v", err)
+	}
+
+	data, err := readFileWithin(path, 1<<20, "正文文件")
+	if err != nil || !bytes.Equal(data, bytes.Repeat([]byte("正文"), 16)) {
+		t.Fatalf("read = %d bytes, %v", len(data), err)
+	}
+
+	if _, err := readFileWithin(filepath.Join(dir, "missing.txt"), 1<<20, "正文文件"); err == nil ||
+		!strings.Contains(err.Error(), "读取正文文件信息失败") {
+		t.Fatalf("missing read err = %v", err)
 	}
 }

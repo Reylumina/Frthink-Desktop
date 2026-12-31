@@ -107,6 +107,7 @@ type Server struct {
 	sources          boundedCache[storedSource]
 	sourceByteBudget int
 	jobs             map[string]models.DistillationJob
+	jobSpecs         map[string]distillationJobSpec
 	idempotency      map[string]string
 	jobOrder         []string
 	patches          boundedCache[models.VerifiedPatch]
@@ -147,6 +148,7 @@ func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, d
 		sources:          newBoundedCache(maxStoredSources, func(src storedSource) int { return len(src.text) }),
 		sourceByteBudget: maxStoredSourceBytes,
 		jobs:             make(map[string]models.DistillationJob),
+		jobSpecs:         make(map[string]distillationJobSpec),
 		idempotency:      make(map[string]string),
 		patches:          newBoundedCache(maxStoredPatches, patchStorageSize),
 		patchByteBudget:  maxStoredPatchBytes,
@@ -282,6 +284,12 @@ func (s *Server) Stop() {
 			st.cancel = nil
 		}
 	}
+	for _, rec := range s.localCompletions {
+		if rec.cancel != nil {
+			rec.cancel()
+			rec.cancel = nil
+		}
+	}
 	s.mu.Unlock()
 	s.jobWG.Wait()
 	s.mu.Lock()
@@ -310,11 +318,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/distillation/sources", s.withAuth(s.handleListSources))
 	mux.HandleFunc("POST /v1/distillation/sources", s.withAuth(s.handleCreateSource))
 	mux.HandleFunc("GET /v1/distillation/sources/{id}", s.withAuth(s.handleSourceByID))
+	mux.HandleFunc("DELETE /v1/distillation/sources/{id}", s.withAuth(s.handleDeleteSource))
 	mux.HandleFunc("GET /v1/distillation/jobs", s.withAuth(s.handleListJobs))
 	mux.HandleFunc("POST /v1/distillation/jobs", s.withAuth(s.handleCreateJob))
 	mux.HandleFunc("GET /v1/distillation/jobs/{id}", s.withAuth(s.handleJob))
+	mux.HandleFunc("DELETE /v1/distillation/jobs/{id}", s.withAuth(s.handleDeleteJob))
 	mux.HandleFunc("GET /v1/distillation/jobs/{id}/metrics", s.withAuth(s.handleJobMetrics))
 	mux.HandleFunc("GET /v1/distillation/jobs/{id}/patch", s.withAuth(s.handleJobPatch))
+	mux.HandleFunc("POST /v1/distillation/jobs/{id}/pause", s.withAuth(s.handlePauseJob))
+	mux.HandleFunc("POST /v1/distillation/jobs/{id}/resume", s.withAuth(s.handleResumeJob))
 	mux.HandleFunc("POST /v1/distillation/jobs/{id}/cancel", s.withAuth(s.handleCancelJob))
 	mux.HandleFunc("POST /v1/distillation/conflicts/{id}/resolve", s.withAuth(s.handleResolveConflict))
 	mux.HandleFunc("GET /v1/body-sync/session", s.withAuth(s.handleBodySyncSession))
@@ -425,14 +437,16 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 	modelName := s.modelName
 	s.mu.RUnlock()
 	writeJSON(w, http.StatusOK, models.DistillationCapabilities{
-		Schema:        models.DistillationPatchSchemaVersion,
-		ContextTokens: 32768,
-		ChunkChars:    12000,
-		OverlapChars:  750,
-		FTS:           "trigram",
-		Preemptible:   true,
-		Model:         modelName,
-		Backend:       "frthink-desktop-core",
+		Schema:               models.DistillationPatchSchemaVersion,
+		ContextTokens:        32768,
+		ChunkChars:           12000,
+		OverlapChars:         750,
+		FTS:                  "trigram",
+		Preemptible:          true,
+		Model:                modelName,
+		Backend:              "frthink-desktop-core",
+		TaskIsolationVersion: 1,
+		WorkspaceProtocol:    "online-heavy-workspace-v2",
 	})
 }
 

@@ -59,11 +59,11 @@ func RecoverStream(ctx context.Context, policy StreamRetryPolicy, open func(atte
 				return
 			}
 			delay := policy.backoffDelay(attempt)
-			if !waitBackoff(ctx, delay) {
-				return
-			}
 			if policy.OnRetry != nil {
 				policy.OnRetry(attempt, delay, ClassifyFault(retryEvent.Err))
+			}
+			if !waitBackoff(ctx, delay) {
+				return
 			}
 		}
 	}()

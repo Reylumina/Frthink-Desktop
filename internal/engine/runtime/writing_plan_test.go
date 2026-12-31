@@ -31,10 +31,19 @@ func TestAssembleChatPromptWritingPlanInjection(t *testing.T) {
 		WritingPlan: plan,
 		History:     []models.ChatMessage{models.NewChatMessage(models.RoleUser, "继续写")},
 	})
-	if !slices.Contains(assembled.SourceIDs, "task:writing-plan") {
-		t.Fatalf("expected task:writing-plan in SourceIDs, got %v", assembled.SourceIDs)
+	if slices.Contains(assembled.SourceIDs, "task:writing-plan") {
+		t.Fatalf("task:writing-plan should be injected into user message, not system SourceIDs: %v", assembled.SourceIDs)
 	}
-	joined := joinMessageContents(assembled.Messages)
+	if len(assembled.Messages) == 0 || assembled.Messages[len(assembled.Messages)-1].Role != "user" {
+		t.Fatalf("expected final message to be user, got %#v", assembled.Messages)
+	}
+	if strings.Contains(assembled.Messages[0].Content, "【写作计划硬约束】") {
+		t.Fatalf("writing plan leaked into system message: %s", assembled.Messages[0].Content)
+	}
+	lastUser := assembled.Messages[len(assembled.Messages)-1].Content
+	if !strings.HasPrefix(lastUser, "继续写\n\n【写作计划硬约束】") {
+		t.Fatalf("expected plan appended with \\n\\n to current user message, got: %q", lastUser)
+	}
 	for _, want := range []string{
 		"【写作计划硬约束】第一章大纲 · 全章约 6000 字",
 		"全章目标：完成雨夜遭遇",
@@ -44,8 +53,8 @@ func TestAssembleChatPromptWritingPlanInjection(t *testing.T) {
 		"本轮唯一写作目标：第 2/3 阶段 · 冲突 · 目标约 3000 字",
 		"正面交锋停在拔刀瞬间",
 	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("prompt missing %q", want)
+		if !strings.Contains(lastUser, want) {
+			t.Fatalf("user message missing %q", want)
 		}
 	}
 
@@ -57,8 +66,8 @@ func TestAssembleChatPromptWritingPlanInjection(t *testing.T) {
 		WritingPlan: disabled,
 		History:     []models.ChatMessage{models.NewChatMessage(models.RoleUser, "继续写")},
 	})
-	if slices.Contains(outDisabled.SourceIDs, "task:writing-plan") {
-		t.Fatalf("disabled plan must not inject task:writing-plan")
+	if strings.Contains(joinMessageContents(outDisabled.Messages), "【写作计划硬约束】") {
+		t.Fatalf("disabled plan must not inject writing plan")
 	}
 
 	// Completed plan must not be injected.
@@ -69,8 +78,8 @@ func TestAssembleChatPromptWritingPlanInjection(t *testing.T) {
 		WritingPlan: completed,
 		History:     []models.ChatMessage{models.NewChatMessage(models.RoleUser, "继续写")},
 	})
-	if slices.Contains(outCompleted.SourceIDs, "task:writing-plan") {
-		t.Fatalf("completed plan must not inject task:writing-plan")
+	if strings.Contains(joinMessageContents(outCompleted.Messages), "【写作计划硬约束】") {
+		t.Fatalf("completed plan must not inject writing plan")
 	}
 }
 

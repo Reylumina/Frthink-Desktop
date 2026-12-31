@@ -97,14 +97,17 @@ func TestSourceIDsListsTheBlocksThatEntered(t *testing.T) {
 	assembly.Skills = append(assembly.Skills, struct{ ID, Name, Content string }{"s1", "语气", "短句"})
 	ids := assembly.SourceIDs()
 	joined := strings.Join(ids, ",")
-	for _, want := range []string{"assistant:project:p1", "preset:global", "skill:s1"} {
+	for _, want := range []string{"preset:global", "skill:s1", "task:writing-pov", "body:authoritative", "summary:conversation:"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %q in %v", want, ids)
 		}
 	}
+	if strings.Contains(joined, "assistant:project:") {
+		t.Fatalf("legacy P02 should not be emitted: %v", ids)
+	}
 
 	empty := PromptAssembly{}
-	if ids := empty.SourceIDs(); len(ids) != 0 {
-		t.Fatalf("an empty assembly lists %v", ids)
+	if ids := empty.SourceIDs(); len(ids) != 1 || ids[0] != "task:writing-pov" {
+		t.Fatalf("an empty assembly should only emit task:writing-pov, got %v", ids)
 	}
 }

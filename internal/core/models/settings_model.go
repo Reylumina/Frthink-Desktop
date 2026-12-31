@@ -3,6 +3,7 @@ package models
 import (
 	"cmp"
 	"encoding/json"
+	"strings"
 )
 
 // PC Core binding. The port is the one the Android client expects by default;
@@ -257,6 +258,7 @@ func NewSettings() AppSettings {
 		StreamByDefault:          true,
 		UniverseEntries:          []UniverseEntry{},
 		EnabledUniverseEntryIDs:  []string{},
+		GlobalPresetItems:        []GlobalPresetItem{DefaultCompliancePresetItem()},
 		ReinforceStyleAtTail:     true,
 		SleepTimeStateSync:       true,
 		AutoSceneContextPruning:  true,
@@ -293,6 +295,12 @@ func (s *AppSettings) Normalize() {
 	s.normalizeProviders()
 	ensureSlice(&s.UniverseEntries)
 	ensureSlice(&s.EnabledUniverseEntryIDs)
+	if len(s.GlobalPresetItems) == 0 {
+		s.GlobalPresetItems = MigrateLegacyGlobalPreset(s.GlobalPreset)
+	}
+	if len(s.AIFlavorRuleItems) == 0 && strings.TrimSpace(s.AIFlavorRules) != "" {
+		s.AIFlavorRuleItems = MigrateLegacyAIFlavorRules(s.AIFlavorRules)
+	}
 	ensureSlice(&s.GlobalPresetItems)
 	ensureSlice(&s.AIFlavorRuleItems)
 	ensureSlice(&s.PromptBlockPreferences)

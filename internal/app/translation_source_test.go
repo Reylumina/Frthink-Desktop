@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -24,13 +23,12 @@ func TestImportTranslationSourceClearsLoadFailure(t *testing.T) {
 	}
 	a.applyTranslationSource(s, source)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for len(tr.TranslationPlan) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	for tr.Source.Modified() && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitFor(t, "translation plan rebuild", func() bool {
+		return len(tr.TranslationPlan) > 0
+	})
+	waitFor(t, "imported source save", func() bool {
+		return !tr.Source.Modified()
+	})
 	if tr.SourceLoadFailed {
 		t.Fatal("SourceLoadFailed was not cleared after a successful import")
 	}

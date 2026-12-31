@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -473,5 +474,199 @@ func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
 		writeSignal(a, c.planRevisionNoteSig, "")
 		a.tasks.Complete(taskrun.KindWritingPlan, res.Run, patched.DisplayTitle())
 		a.Toast("已修补写作计划细纲")
+	})
+}
+
+func (c *writerController) recordEnhancedResult(note string, adopted bool) {
+	st := c.ensureRevision()
+	st.lastEnhancedNote = strings.TrimSpace(note)
+	st.lastEnhancedAdopted = adopted
+	st.hasEnhancedResult = st.lastEnhancedNote != ""
+}
+
+func (c *writerController) clearEnhancedResult() {
+	if c.rev == nil {
+		return
+	}
+	c.rev.lastEnhancedNote = ""
+	c.rev.lastEnhancedAdopted = false
+	c.rev.hasEnhancedResult = false
+}
+
+func (c *writerController) renderWriterStatusStrips() {
+	st := c.rev
+	if st != nil && st.running && (st.open == nil || !st.open.Get()) {
+		writerview.RenderRevisionBackgroundHint(st.done, st.total, st.label, func() {
+			writeSignal(c.app, st.open, true)
+			bumpRevSignal(c.app, &c.writerControlsRev)
+		})
+	}
+	if len(c.enhancedSteps) > 0 {
+		writerview.RenderEnhancedProgress(c.enhancedSteps)
+	}
+	if st != nil && !c.enhancedRunning && st.hasEnhancedResult {
+		writerview.RenderEnhancedResultBanner(st.lastEnhancedNote, st.lastEnhancedAdopted)
+	}
+}
+
+func (c *writerController) openBubbleEdit(s *Session, message *models.ChatMessage) {
+	if s == nil || message == nil {
+		return
+	}
+	st := c.ensureRevision()
+	st.editMessageID = message.ID
+	if message.Role == models.RoleUser {
+		st.editTitle = "编辑消息"
+	} else {
+		st.editTitle = "编辑回复"
+	}
+	writeSignal(c.app, st.editTextSig, message.Content())
+	writeSignal(c.app, st.editOpen, true)
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) saveBubbleEdit(s *Session) {
+	a := c.app
+	st := c.ensureRevision()
+	if s == nil || st.editMessageID == "" {
+		writeSignal(a, st.editOpen, false)
+		return
+	}
+	msg := findMessageByID(s, st.editMessageID)
+	if msg == nil {
+		writeSignal(a, st.editOpen, false)
+		a.Toast("原消息已不存在")
+		return
+	}
+	next := st.editTextSig.Peek()
+	msg.SetContent(next)
+	s.scheduleSave(a)
+	writeSignal(a, st.editOpen, false)
+	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &c.writerControlsRev)
+	a.Toast("已保存修改")
+}
+
+func (c *writerController) bubbleEditDialog(s *Session) {
+	a := c.app
+	st := c.ensureRevision()
+	ui.Dialog(st.editOpen, func(panel ui.Element) {
+		ui.Dynamic(func() {
+			c.writerControlsRev.Get()
+			writerview.RenderBubbleEditDialog(panel, writerview.BubbleEditDialogProps{
+				Title:   st.editTitle,
+				TextSig: st.editTextSig,
+				OnSave:  func() { c.saveBubbleEdit(s) },
+				OnClose: func() { writeSignal(a, st.editOpen, false) },
+			})
+		})
+	})
+}
+
+func (c *writerController) continueFromBubble(s *Session, message *models.ChatMessage) {
+	a := c.app
+	if s == nil || message == nil || s.Streaming || c.enhancedRunning {
+		return
+	}
+	tail := textutil.TailRunes(strings.TrimSpace(message.Content()), 120)
+	if tail == "" {
+		return
+	}
+	prompt := fmt.Sprintf("请紧接上文末尾继续往下写，保持文风与情节连贯：\n「%s」", tail)
+	s.setDraft(prompt)
+	s.Payload.ComposerDraft = prompt
+	s.scheduleSave(a)
+	c.sendComposer(s)
+}
+
+func (c *writerController) openBubbleTranslate(s *Session, message *models.ChatMessage) {
+	a := c.app
+	if s == nil || message == nil {
+		return
+	}
+	source := strings.TrimSpace(message.Content())
+	if source == "" {
+		return
+	}
+	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
+	if !ok {
+		return
+	}
+	st := c.ensureRevision()
+	st.translateLoading = true
+	st.translateError = ""
+	st.translateText = ""
+	writeSignal(a, st.translateOpen, true)
+	bumpRevSignal(a, &c.writerControlsRev)
+
+	targets := models.TranslationPlan(source)
+	glossary := slices.Clone(s.Payload.TranslationGlossary)
+	settings := a.snapshot()
+	provCopy := *provider
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+
+	runSlotTask(a, &st.translateTask, taskrun.KindTranslation, "翻译气泡", 0, func(ctx context.Context, _ uint64) (string, error) {
+		translated := make([]string, len(targets))
+		var firstErr error
+		okAll := a.ai.RunTranslationBatch(ctx, settings, provCopy, apiKey, targets, glossary, func(item models.PlannedTranslation, out string) bool {
+			if item.Index >= 0 && item.Index < len(translated) {
+				translated[item.Index] = strings.TrimSpace(out)
+			}
+			return true
+		}, func(_ models.PlannedTranslation, err error) {
+			if firstErr == nil {
+				firstErr = err
+			}
+		})
+		if firstErr != nil {
+			return "", firstErr
+		}
+		if !okAll && ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		parts := slices.DeleteFunc(translated, func(part string) bool { return part == "" })
+		return strings.Join(parts, "\n\n"), nil
+	}, func(outcome slotTaskResult[string]) {
+		if !outcome.Current {
+			return
+		}
+		st.translateLoading = false
+		if outcome.Canceled {
+			a.tasks.Cancel(taskrun.KindTranslation, outcome.Run)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		if outcome.Err != nil {
+			st.translateError = outcome.Err.Error()
+			a.tasks.Fail(taskrun.KindTranslation, outcome.Run, st.translateError)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		st.translateText = outcome.Value
+		a.tasks.Complete(taskrun.KindTranslation, outcome.Run, "已完成气泡翻译")
+		bumpRevSignal(a, &c.writerControlsRev)
+	})
+}
+
+func (c *writerController) bubbleTranslateDialog() {
+	a := c.app
+	st := c.ensureRevision()
+	ui.Dialog(st.translateOpen, func(panel ui.Element) {
+		ui.Dynamic(func() {
+			c.writerControlsRev.Get()
+			writerview.RenderBubbleTranslateDialog(panel, writerview.BubbleTranslateDialogProps{
+				Loading:   st.translateLoading,
+				ErrorText: st.translateError,
+				Text:      st.translateText,
+				OnCopy:    func() { a.copyMessageText(st.translateText) },
+				OnClose: func() {
+					if st.translateLoading {
+						st.translateTask.Stop()
+						st.translateLoading = false
+					}
+					writeSignal(a, st.translateOpen, false)
+				},
+			})
+		})
 	})
 }

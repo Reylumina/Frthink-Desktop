@@ -388,3 +388,126 @@ func TestImportRestoresSharedSourcesOnFailure(t *testing.T) {
 		t.Fatalf("rollback temp directories leaked: %v", leftovers)
 	}
 }
+
+func TestSettingsObjectPreservesSevenRolesAndPromptBlocks(t *testing.T) {
+	settings := models.NewSettings()
+	settings.Providers = []models.ProviderSetting{{
+		ID:          "prov-1",
+		Kind:        models.ProviderOpenAICompatible,
+		BaseURL:     "https://api.example.com/v1",
+		Model:       "provider-default",
+		Temperature: 0.7,
+		MaxTokens:   4096,
+		Stream:      true,
+		Enabled:     true,
+	}}
+	settings.ActiveProviderID = "prov-1"
+	settings.PrimaryModel = "author-model"
+	settings.WritingModel = "writing-model"
+	settings.TranslationModel = "trans-model"
+	settings.StructureEditModel = "struct-model"
+	settings.StyleEditModel = "style-model"
+	settings.WorldModel = "world-model"
+	settings.RoleplayModel = "rp-model"
+	settings.SummaryModel = "summary-model"
+	settings.StreamByDefault = false
+	settings.Theme = models.ThemeDark
+	settings.PromptBlockPreferences = []models.PromptBlockPreference{
+		{Category: "CHARACTER_CARD", Enabled: true, Order: 1},
+	}
+
+	got := SettingsObject(settings)
+
+	want := map[string]string{
+		"primaryModel":       "author-model",
+		"writingModel":       "writing-model",
+		"translationModel":   "trans-model",
+		"structureEditModel": "struct-model",
+		"styleEditModel":     "style-model",
+		"worldModel":         "world-model",
+		"roleplayModel":      "rp-model",
+		"summaryModel":       "summary-model",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s = %#v, want %q", k, got[k], w)
+		}
+	}
+	if got["streamingResponses"] != false {
+		t.Errorf("streamingResponses = %#v, want false", got["streamingResponses"])
+	}
+	if got["darkThemeEnabled"] != true {
+		t.Errorf("darkThemeEnabled = %#v, want true", got["darkThemeEnabled"])
+	}
+	blocks, ok := got["promptBlocks"].([]models.PromptBlockPreference)
+	if !ok || len(blocks) != 1 || blocks[0].Category != "CHARACTER_CARD" {
+		t.Errorf("promptBlocks = %#v, want 1 CHARACTER_CARD entry", got["promptBlocks"])
+	}
+
+	// Empty primary/writing/translation fall back to provider default.
+	settings.PrimaryModel = ""
+	settings.WritingModel = ""
+	settings.TranslationModel = ""
+	gotFallback := SettingsObject(settings)
+	if gotFallback["primaryModel"] != "provider-default" {
+		t.Errorf("fallback primaryModel = %#v, want provider-default", gotFallback["primaryModel"])
+	}
+	if gotFallback["writingModel"] != "provider-default" {
+		t.Errorf("fallback writingModel = %#v, want provider-default", gotFallback["writingModel"])
+	}
+	if gotFallback["translationModel"] != "provider-default" {
+		t.Errorf("fallback translationModel = %#v, want provider-default", gotFallback["translationModel"])
+	}
+}
+
+func TestRoleplayArchiveRoundTripThroughStore(t *testing.T) {
+	cipher, err := store.NewCipher(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.New(t.TempDir(), cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawRP := json.RawMessage(`{"formatVersion":2,"activeId":"s1","sessions":[{"id":"s1"}]}`)
+	project := models.NewProject("Roleplay Book")
+	payload := models.NewProjectPayload()
+	payload.Manuscript = "正文"
+	b := frarchive.Backup{
+		Project:         project,
+		Payload:         payload,
+		RoleplayArchive: rawRP,
+	}
+	if err := WriteImportedBook(st, "owner-1", b); err != nil {
+		t.Fatalf("WriteImportedBook: %v", err)
+	}
+	exported, err := ReadExportProject(st, models.NewSettings(), project)
+	if err != nil {
+		t.Fatalf("ReadExportProject: %v", err)
+	}
+	if string(exported.RoleplayArchive) != string(rawRP) {
+		t.Fatalf("RoleplayArchive = %s, want %s", exported.RoleplayArchive, rawRP)
+	}
+	data, err := frarchive.ExportProjectWithRoleplayJSON(
+		exported.Project, exported.Payload, exported.Universe,
+		exported.Source, exported.Translations, exported.Narrative,
+		exported.StoryGraph, exported.RoleplayArchive,
+	)
+	if err != nil {
+		t.Fatalf("ExportProjectWithRoleplayJSON: %v", err)
+	}
+	parsed, err := frarchive.Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(parsed) != 1 {
+		t.Fatalf("parsed len = %d, want 1", len(parsed))
+	}
+	var gotCompact bytes.Buffer
+	if err := json.Compact(&gotCompact, parsed[0].RoleplayArchive); err != nil {
+		t.Fatalf("compact RoleplayArchive: %v", err)
+	}
+	if gotCompact.String() != string(rawRP) {
+		t.Fatalf("parsed RoleplayArchive = %s, want %s", gotCompact.String(), rawRP)
+	}
+}

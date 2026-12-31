@@ -275,6 +275,8 @@ func (a *App) routePage(r *ui.Route) {
 		a.branchesPage(r.Param("id"))
 	case r.Match(routeWorldPattern):
 		a.world.worldPage(r.Param("id"))
+	case r.Match(routeRoleplayPattern):
+		a.roleplay.page(r.Param("id"))
 	case r.Match(routePromptsPattern):
 		a.promptReview.page(r.Param("id"))
 	case r.Match(routeTranslatePattern):

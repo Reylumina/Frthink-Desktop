@@ -40,77 +40,44 @@ func BuildVerifiedPatch(
 
 	charIdx := make(map[string]int)
 	var styleParts []string
+	var plotOverviewParts []string
+	var relationships []string
+	relSeen := make(map[string]struct{})
+	validChunks := 0
 	for _, res := range results {
-		if res.NoAdditions && len(res.Characters) == 0 && len(res.Characters2) == 0 && strings.TrimSpace(string(res.PlotEvents)) == "" {
-			continue
-		}
 		chars := res.Characters
 		if len(chars) == 0 {
 			chars = res.Characters2
 		}
-		for _, ch := range chars {
-			name := strings.TrimSpace(ch.Name)
-			if name == "" {
-				continue
-			}
-			if idx, ok := charIdx[name]; ok {
-				cp := &patch.Characters[idx]
-				cp.Aliases = models.MergeAliases(cp.Aliases, ch.Aliases)
-				cp.Identity = models.AppendWorldText(cp.Identity, string(ch.Identity))
-				cp.Personality = models.AppendWorldText(cp.Personality, string(ch.Personality))
-				cp.Voice = models.AppendWorldText(cp.Voice, string(ch.Voice))
-				cp.Goals = models.AppendWorldText(cp.Goals, string(ch.Goals))
-				cp.Boundaries = models.AppendWorldText(cp.Boundaries, string(ch.Boundaries))
-				cp.PersonalMemory = models.AppendWorldText(cp.PersonalMemory, string(ch.PersonalMemory)+string(ch.PersonalMemory2))
-				cp.RelationshipAttitudes = models.AppendWorldText(cp.RelationshipAttitudes, string(ch.RelationshipAttitudes)+string(ch.RelationshipAttitudes2))
-				continue
-			}
-			cp := models.CharacterPatch{
-				ID:                    models.NewID(),
-				Name:                  name,
-				Aliases:               slices.Clone(ch.Aliases),
-				Identity:              strings.TrimSpace(string(ch.Identity)),
-				Personality:           strings.TrimSpace(string(ch.Personality)),
-				Voice:                 strings.TrimSpace(string(ch.Voice)),
-				Goals:                 strings.TrimSpace(string(ch.Goals)),
-				Boundaries:            strings.TrimSpace(string(ch.Boundaries)),
-				PersonalMemory:        strings.TrimSpace(string(ch.PersonalMemory) + string(ch.PersonalMemory2)),
-				RelationshipAttitudes: strings.TrimSpace(string(ch.RelationshipAttitudes) + string(ch.RelationshipAttitudes2)),
-				AppendOnly:            true,
-			}
-			if baseCard, exists := existingByName[name]; exists {
-				cp.ID = baseCard.ID
-				if cp.Identity != "" && baseCard.Identity != "" && cp.Identity != baseCard.Identity {
-					patch.Conflicts = append(patch.Conflicts, models.ConflictCase{
-						ConflictID: models.NewID(),
-						Kind:       "character_identity",
-						Priority:   "high",
-						Subject:    name,
-						Detail:     fmt.Sprintf("已有设定「%s」与新提炼「%s」存在差异", baseCard.Identity, cp.Identity),
-					})
-				}
-			}
-			charIdx[name] = len(patch.Characters)
-			patch.Characters = append(patch.Characters, cp)
-		}
-
 		style := strings.TrimSpace(string(res.StyleNotes))
 		if style == "" {
 			style = strings.TrimSpace(string(res.StyleNotes2))
 		}
-		if style != "" {
-			styleParts = append(styleParts, style)
-		}
-
 		ev := strings.TrimSpace(string(res.PlotEvents))
 		if ev == "" {
 			ev = strings.TrimSpace(string(res.PlotEvents2))
 		}
+		if res.NoAdditions && len(chars) == 0 && ev == "" && style == "" {
+			continue
+		}
+		if len(chars) == 0 && ev == "" && style == "" {
+			continue
+		}
+		validChunks++
+		for _, ch := range chars {
+			mergeCharacterIntoPatch(&patch, ch, charIdx, existingByName)
+		}
+
+		if style != "" {
+			styleParts = append(styleParts, style)
+		}
+
 		if ev != "" {
 			title := ev
 			if utf8.RuneCountInString(title) > 24 {
 				title = string([]rune(title)[:24])
 			}
+			plotOverviewParts = append(plotOverviewParts, title)
 			patch.PlotEvents = append(patch.PlotEvents, models.PlotEventPatch{
 				ID:          models.NewID(),
 				Title:       title,
@@ -120,20 +87,101 @@ func BuildVerifiedPatch(
 		}
 	}
 
+	for _, cp := range patch.Characters {
+		rel := strings.TrimSpace(cp.RelationshipAttitudes)
+		if rel == "" {
+			continue
+		}
+		entry := cp.Name + ": " + rel
+		if _, seen := relSeen[entry]; seen {
+			continue
+		}
+		relSeen[entry] = struct{}{}
+		relationships = append(relationships, entry)
+	}
+	if len(plotOverviewParts) > 0 {
+		patch.PlotOverview = strings.Join(plotOverviewParts, "；")
+	}
+	if len(relationships) > 0 {
+		patch.Relationships = relationships
+	}
 	if len(styleParts) > 0 {
 		patch.Imitation = &models.ImitationPatch{
 			TemplateAppend: strings.Join(styleParts, "\n"),
 		}
 	}
+	totalChunks := len(results)
+	emptyChunks := max(totalChunks-validChunks, 0)
+	effectiveCoverage := 0.0
+	if totalChunks > 0 {
+		effectiveCoverage = float64(validChunks) / float64(totalChunks)
+	}
 	patch.Stats = models.PatchStats{
-		Rounds:            1,
-		VerifiedAtoms:     len(patch.Characters) + len(patch.PlotEvents),
-		NewAtoms:          len(patch.Characters) + len(patch.PlotEvents),
-		EvidenceCoverage:  1.0,
-		HighOpenConflicts: len(patch.Conflicts),
-		GeneratedAt:       time.Now().UTC().Format(time.RFC3339),
+		Rounds:                 1,
+		VerifiedAtoms:          len(patch.Characters) + len(patch.PlotEvents),
+		NewAtoms:               len(patch.Characters) + len(patch.PlotEvents),
+		EvidenceCoverage:       1.0,
+		HighOpenConflicts:      len(patch.Conflicts),
+		TotalChunkCount:        totalChunks,
+		ValidChunkCount:        validChunks,
+		EmptyChunkCount:        emptyChunks,
+		TruncatedResponseCount: 0,
+		InvalidSchemaCount:     0,
+		EffectiveChunkCoverage: effectiveCoverage,
+		GeneratedAt:            time.Now().UTC().Format(time.RFC3339),
 	}
 	return patch
+}
+
+func mergeCharacterIntoPatch(
+	patch *models.VerifiedPatch,
+	ch models.WorldRefreshCharacter,
+	charIdx map[string]int,
+	existingByName map[string]models.CharacterCard,
+) {
+	name := strings.TrimSpace(ch.Name)
+	if name == "" {
+		return
+	}
+	if idx, ok := charIdx[name]; ok {
+		cp := &patch.Characters[idx]
+		cp.Aliases = models.MergeAliases(cp.Aliases, ch.Aliases)
+		cp.Identity = models.AppendWorldText(cp.Identity, string(ch.Identity))
+		cp.Personality = models.AppendWorldText(cp.Personality, string(ch.Personality))
+		cp.Voice = models.AppendWorldText(cp.Voice, string(ch.Voice))
+		cp.Goals = models.AppendWorldText(cp.Goals, string(ch.Goals))
+		cp.Boundaries = models.AppendWorldText(cp.Boundaries, string(ch.Boundaries))
+		cp.PersonalMemory = models.AppendWorldText(cp.PersonalMemory, string(ch.PersonalMemory)+string(ch.PersonalMemory2))
+		cp.RelationshipAttitudes = models.AppendWorldText(cp.RelationshipAttitudes, string(ch.RelationshipAttitudes)+string(ch.RelationshipAttitudes2))
+		return
+	}
+	cp := models.CharacterPatch{
+		ID:                    models.NewID(),
+		Name:                  name,
+		Aliases:               slices.Clone(ch.Aliases),
+		Identity:              strings.TrimSpace(string(ch.Identity)),
+		Personality:           strings.TrimSpace(string(ch.Personality)),
+		Voice:                 strings.TrimSpace(string(ch.Voice)),
+		Goals:                 strings.TrimSpace(string(ch.Goals)),
+		Boundaries:            strings.TrimSpace(string(ch.Boundaries)),
+		PersonalMemory:        strings.TrimSpace(string(ch.PersonalMemory) + string(ch.PersonalMemory2)),
+		RelationshipAttitudes: strings.TrimSpace(string(ch.RelationshipAttitudes) + string(ch.RelationshipAttitudes2)),
+		AppendOnly:            true,
+	}
+	if baseCard, exists := existingByName[name]; exists {
+		cp.ID = baseCard.ID
+		if cp.Identity != "" && baseCard.Identity != "" && cp.Identity != baseCard.Identity {
+			patch.Conflicts = append(patch.Conflicts, models.ConflictCase{
+				ConflictID: models.NewID(),
+				Kind:       "character_identity",
+				Priority:   "high",
+				Subject:    name,
+				Detail:     fmt.Sprintf("已有设定「%s」与新提炼「%s」存在差异", baseCard.Identity, cp.Identity),
+			})
+		}
+	}
+	charIdx[name] = len(patch.Characters)
+	patch.Characters = append(patch.Characters, cp)
 }
 
 // RuneIndexForUTF16Offset converts a UTF-16 code-unit offset into a rune index.

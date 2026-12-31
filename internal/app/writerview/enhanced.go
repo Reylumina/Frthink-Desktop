@@ -158,6 +158,44 @@ func RenderEnhancedProgress(steps []enhance.Step) {
 	})
 }
 
+// RenderEnhancedResultBanner renders a concise status pill and note for the
+// most recent completed Enhanced Writing run.
+func RenderEnhancedResultBanner(note string, adopted bool) {
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return
+	}
+	ctx := ui.Current()
+	badgeLabel := "保留初稿"
+	badgeTone := kit.StatusNeutral
+	if adopted {
+		badgeLabel = "已采用修订稿"
+		badgeTone = kit.StatusActive
+	}
+	ui.Row().Key("enhanced-result-banner").Style(
+		style.Width(style.Fill),
+		style.Wrap(true),
+		style.Gap(design.Space2),
+		style.Align(style.Center),
+		style.Padding(design.Space1, design.Space2),
+		style.Radius(design.RadiusSheet),
+		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderWidth(1),
+				style.BorderColor(p.Rule),
+			)
+		}),
+	).Role(ui.RoleStatus).Children(func() {
+		kit.StatusBadge(badgeLabel, badgeTone)
+		ui.Text(note).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.LineHeight(1.4),
+			kit.TextMuted(),
+		)
+	})
+}
+
 // RenderNPCNotesCard renders a collapsible drawer showing the independent NPC
 // reasoning briefings attached to an enhanced assistant message.
 func RenderNPCNotesCard(notes []string, open *ui.Signal[bool], onToggle func()) {

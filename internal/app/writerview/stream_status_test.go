@@ -89,3 +89,24 @@ func TestRenderFaultBannerHidesCauseToggleWhenEqualToDetail(t *testing.T) {
 		t.Fatalf("cause toggle should be hidden when CauseChain == Detail; texts=%q", tt.Texts())
 	}
 }
+
+func TestFaultCategoryLabelMapsAllTaxonomyCategories(t *testing.T) {
+	cases := map[string]string{
+		"CONTEXT_LIMIT":  "上下文超限",
+		"context_length": "上下文超限",
+		"INCOMPLETE":     "响应未完成",
+		"SAVE":           "保存失败",
+		"UNKNOWN":        "未知错误",
+		"TIMEOUT":        "请求超时",
+		"NETWORK":        "网络中断",
+		"AUTH":           "鉴权失败",
+		"RATE_LIMIT":     "频率受限",
+		"BAD_REQUEST":    "请求无效",
+		"PROVIDER":       "服务异常",
+	}
+	for in, want := range cases {
+		if got := faultCategoryLabel(in); got != want {
+			t.Errorf("faultCategoryLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

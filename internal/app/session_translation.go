@@ -26,12 +26,25 @@ func (t *sessionTranslator) clearReaderTranslatedCache() {
 	}
 }
 
-// RebuildTranslationPlan re-segments the current source and rebuilds the
-// hash cache. It is called on open and when the user presses 分段.
+// RebuildTranslationPlan re-segments the current source using 400-codepoint
+// managed chunks (with smart sentence break in the trailing 200 code points)
+// and rebuilds the hash cache. It is called on open and when the user presses 分段.
 func (t *sessionTranslator) RebuildTranslationPlan() {
 	s := t.session
 	source := t.Source.String()
-	t.TranslationPlan = models.TranslationPlan(source)
+	chunks := models.ManagedTranslationChunks(source)
+	plan := make([]models.PlannedTranslation, 0, len(chunks))
+	for _, chunk := range chunks {
+		if strings.TrimSpace(chunk) == "" {
+			continue
+		}
+		plan = append(plan, models.PlannedTranslation{
+			Index: len(plan),
+			Text:  chunk,
+			Hash:  models.ContentHash(chunk),
+		})
+	}
+	t.TranslationPlan = plan
 	t.TranslationCache = models.TranslationCache(t.Translations, s.Project.ID)
 	t.translationIndex = make(map[string]int, len(t.Translations))
 	for i := range t.Translations {

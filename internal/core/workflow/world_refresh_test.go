@@ -174,7 +174,7 @@ func TestRunWorldRefreshChunks(t *testing.T) {
 			},
 		}
 		res := RunWorldRefreshChunks(WorldRefreshJob{
-			Ctx:        context.Background(),
+			Ctx:        t.Context(),
 			Client:     client,
 			Request:    llm.NewRequest("test-model", nil),
 			World:      &world,
@@ -207,7 +207,7 @@ func TestRunWorldRefreshChunks(t *testing.T) {
 
 	t.Run("canceled context", func(t *testing.T) {
 		world := models.NewWorldBook()
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		res := RunWorldRefreshChunks(WorldRefreshJob{
 			Ctx:        ctx,
@@ -225,7 +225,7 @@ func TestRunWorldRefreshChunks(t *testing.T) {
 	t.Run("parse error and client error", func(t *testing.T) {
 		world := models.NewWorldBook()
 		res := RunWorldRefreshChunks(WorldRefreshJob{
-			Ctx:        context.Background(),
+			Ctx:        t.Context(),
 			Client:     &stubLLMClient{completeFn: func(_ context.Context, _ llm.Request) (string, error) { return "not json", nil }},
 			World:      &world,
 			Manuscript: text,
@@ -237,7 +237,7 @@ func TestRunWorldRefreshChunks(t *testing.T) {
 		}
 
 		res = RunWorldRefreshChunks(WorldRefreshJob{
-			Ctx:        context.Background(),
+			Ctx:        t.Context(),
 			Client:     &stubLLMClient{completeFn: func(_ context.Context, _ llm.Request) (string, error) { return "", errors.New("boom") }},
 			World:      &world,
 			Manuscript: text,
@@ -246,6 +246,41 @@ func TestRunWorldRefreshChunks(t *testing.T) {
 		})
 		if res.Failure == nil || !strings.Contains(res.Failure.Error(), "请求失败") {
 			t.Fatalf("expected request failure, got %+v", res)
+		}
+	})
+
+	t.Run("deduplicates extracted characters via DedupeMessages", func(t *testing.T) {
+		world := models.NewWorldBook()
+		call := 0
+		client := &stubLLMClient{
+			completeFn: func(_ context.Context, req llm.Request) (string, error) {
+				call++
+				if call == 1 {
+					return `{"characters":[{"name":"林渊","identity":"剑修"},{"name":"林公子","personality":"沉稳"}]}`, nil
+				}
+				if !strings.Contains(req.Messages[1].Content, prompts.DedupeCandidatesTitle) {
+					t.Fatalf("expected dedupe prompt, got %s", req.Messages[1].Content)
+				}
+				return `{"groups":[{"candidate_indexes":[0,1],"existing_id":"","canonical_name":"林渊","aliases":["林公子"]}]}`, nil
+			},
+		}
+		res := RunWorldRefreshChunks(WorldRefreshJob{
+			Ctx:        t.Context(),
+			Client:     client,
+			Request:    llm.NewRequest("world-model", nil),
+			World:      &world,
+			Manuscript: text,
+			Chunks:     chunks,
+			TotalRunes: len([]rune(text)),
+		})
+		if res.Failure != nil || call != 2 {
+			t.Fatalf("res=%+v calls=%d", res, call)
+		}
+		if len(world.Characters) != 1 || world.Characters[0].Name != "林渊" {
+			t.Fatalf("expected merged single character, got %+v", world.Characters)
+		}
+		if world.Characters[0].Personality != "沉稳" || len(world.Characters[0].Aliases) == 0 {
+			t.Fatalf("merged fields missing: %+v", world.Characters[0])
 		}
 	})
 }

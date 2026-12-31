@@ -3,6 +3,8 @@ package settingsview
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -216,29 +218,57 @@ func pcCoreAddressRow(label, url string, onCopy func(string)) {
 	})
 }
 
-// DiagnosticsCardProps configures the task diagnostics settings card.
-type DiagnosticsCardProps struct {
-	Rev      *ui.Signal[uint64]
-	Count    func() int
-	OnExport func()
-	OnClear  func()
+// DiagnosticItem is a plain view-model entry shown inside the diagnostics list.
+type DiagnosticItem struct {
+	Timestamp       int64
+	Operation       string
+	Stage           string
+	Model           string
+	Result          string
+	FailureCategory string
+	ElapsedMs       int64
+	ErrorDetail     string
 }
 
-// RenderDiagnosticsCard renders the diagnostics count, export, and clear card.
+// DiagnosticsCardProps configures the task diagnostics settings card.
+type DiagnosticsCardProps struct {
+	Rev         *ui.Signal[uint64]
+	Expanded    *ui.Signal[bool]
+	Count       func() int
+	Events      func() []DiagnosticItem
+	OnCopyError func(text string)
+	OnExport    func()
+	OnClear     func()
+}
+
+// RenderDiagnosticsCard renders the diagnostics count, export, clear, and
+// collapsible recent-events viewer card.
 func RenderDiagnosticsCard(p DiagnosticsCardProps) {
+	expanded := p.Expanded
+	if expanded == nil {
+		expanded = ui.NewSignal(false)
+	}
 	ui.Dynamic(func() {
 		if p.Rev != nil {
 			p.Rev.Get()
 		}
+		isOpen := expanded.Get()
 		count := 0
 		if p.Count != nil {
 			count = p.Count()
+		}
+		toggleLabel := "查看记录"
+		if isOpen {
+			toggleLabel = "收起记录"
 		}
 		ModuleCard(ModuleHead{
 			Title: "任务诊断",
 			State: fmt.Sprintf("%d 条", count),
 		}, func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
+				kit.SecondaryButton(toggleLabel).OnClick(func() {
+					expanded.Set(!expanded.Peek())
+				})
 				kit.SecondaryButton("导出诊断报告").OnClick(func() {
 					if p.OnExport != nil {
 						p.OnExport()
@@ -250,6 +280,129 @@ func RenderDiagnosticsCard(p DiagnosticsCardProps) {
 					}
 				})
 			})
+			if !isOpen {
+				return
+			}
+			kit.HairlineRule()
+			var events []DiagnosticItem
+			if p.Events != nil {
+				events = p.Events()
+			}
+			if len(events) == 0 {
+				ui.Text("暂无诊断记录").Style(
+					style.FontSize(design.TypeCaptionSize),
+					kit.TextTertiary(),
+				)
+				return
+			}
+			ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(
+				style.Width(style.Fill),
+				style.MaxHeight(320),
+			).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+					for _, ev := range events {
+						renderDiagnosticEventRow(ev, p.OnCopyError)
+					}
+				})
+			})
 		})
+	})
+}
+
+func renderDiagnosticEventRow(ev DiagnosticItem, onCopyError func(string)) {
+	c := ui.Current()
+	tsText := "--:--:--"
+	if ev.Timestamp > 0 {
+		tsText = time.UnixMilli(ev.Timestamp).Format("01-02 15:04:05")
+	}
+	opTitle := strings.TrimSpace(ev.Operation)
+	if opTitle == "" {
+		opTitle = "未命名操作"
+	}
+	if stage := strings.TrimSpace(ev.Stage); stage != "" {
+		opTitle += " · " + stage
+	}
+	result := strings.TrimSpace(ev.Result)
+	if result == "" {
+		result = "unknown"
+	}
+	tone := kit.StatusNeutral
+	lowerRes := strings.ToLower(result)
+	hasError := ev.ErrorDetail != "" || strings.Contains(lowerRes, "fail") || strings.Contains(lowerRes, "error")
+	switch {
+	case strings.Contains(lowerRes, "ok") || strings.Contains(lowerRes, "success") || strings.Contains(lowerRes, "complete"):
+		tone = kit.StatusSuccess
+	case hasError:
+		tone = kit.StatusDanger
+	case strings.Contains(lowerRes, "cancel"):
+		tone = kit.StatusWarning
+	}
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space2, design.Space3),
+		style.Radius(design.RadiusTight),
+		style.Gap(4),
+		kit.DeskStyle(c, func(pal design.Palette) style.Attr {
+			return style.Of(
+				style.Background(pal.Field),
+				style.BorderWidth(1),
+				style.BorderColor(pal.Rule),
+			)
+		}),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+			ui.Text(tsText).Style(
+				style.FontSize(design.TypeCaptionSize),
+				kit.TextTertiary(),
+				style.FontFeatures("tnum"),
+				style.NoShrink(true),
+			)
+			ui.Text(opTitle).Style(
+				style.FontSize(design.TypeSmallSize),
+				style.FontWeight(500),
+				kit.TextInk(),
+				style.MaxLines(1),
+				style.Grow(1),
+			)
+			if model := strings.TrimSpace(ev.Model); model != "" {
+				ui.Text(model).Style(
+					style.FontSize(design.TypeCaptionSize),
+					kit.TextMuted(),
+					style.MaxLines(1),
+				)
+			}
+			kit.StatusBadge(result, tone)
+			if ev.FailureCategory != "" {
+				kit.StatusBadge(ev.FailureCategory, kit.StatusWarning)
+			}
+			ui.Text(fmt.Sprintf("%d ms", ev.ElapsedMs)).Style(
+				style.FontSize(design.TypeCaptionSize),
+				kit.TextTertiary(),
+				style.FontFeatures("tnum"),
+				style.NoShrink(true),
+			)
+		})
+		if ev.ErrorDetail != "" || hasError {
+			detail := ev.ErrorDetail
+			if detail == "" {
+				detail = ev.FailureCategory
+			}
+			if detail == "" {
+				detail = result
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+				ui.Text(detail).Style(
+					style.FontSize(design.TypeCaptionSize),
+					kit.TextDanger(),
+					style.MaxLines(2),
+					style.Grow(1),
+				)
+				if onCopyError != nil {
+					kit.TextAction("复制报错").OnClick(func() {
+						onCopyError(detail)
+					})
+				}
+			})
+		}
 	})
 }

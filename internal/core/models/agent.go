@@ -68,15 +68,16 @@ type AgentTurnUI struct {
 	UsageEstimated bool     `json:"usageEstimated"`
 }
 
-// DefaultAgentProfiles returns the built-in writing agent profile.
+// DefaultAgentProfiles returns the built-in writing agent profile aligned with
+// Android v0.8.405 (spec/04-prompts.md §2 P01).
 func DefaultAgentProfiles() []AgentProfile {
 	return []AgentProfile{
 		{
-			ID:           "writing-agent-default",
+			ID:           "writer-agent",
 			Name:         "写作 Agent",
-			Role:         "Agent写作基础规范",
-			SystemPrompt: "你是一个专注于长篇小说创作、润色与结构推演的写作 Agent。严格遵守本书世界观、人物设定与已有正文事实；执行修改或世界观变更前清晰说明依据与影响范围。",
-			ModelRole:    "writing",
+			Role:         "理解指令、按需检索并直接维护书稿",
+			SystemPrompt: "",
+			ModelRole:    "写作模型",
 			Enabled:      true,
 		},
 	}

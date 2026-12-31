@@ -283,3 +283,44 @@ func isOpSelected(selected map[string]bool, id string, fallback bool) bool {
 	}
 	return v
 }
+
+// RenderRevisionBackgroundHint draws a clickable status pill shown in the
+// writer chrome when a self-revision task continues running after its dialog
+// has been closed.
+func RenderRevisionBackgroundHint(done, total int, label string, onOpen func()) {
+	c := ui.Current()
+	text := "自修改已在后台运行 · 查看"
+	if total > 0 {
+		text = fmt.Sprintf("自修改已在后台运行 (%d/%d) · 查看", min(done+1, total), total)
+	} else if t := strings.TrimSpace(label); t != "" {
+		text = fmt.Sprintf("自修改已在后台运行 · %s · 查看", t)
+	}
+	pill := kit.Clickable().Key("revision-background-hint").Label(text).Role(ui.RoleButton).Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space1, design.Space2),
+		style.Gap(design.Space2),
+		style.Align(style.Center),
+		style.Radius(design.RadiusSheet),
+		kit.DeskStyle(c, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.Background(p.Accent.Alpha(0.08)),
+				style.BorderWidth(1),
+				style.BorderColor(p.Accent.Alpha(0.32)),
+				style.Hover(style.Background(p.Accent.Alpha(0.14))),
+			)
+		}),
+	)
+	pill.Children(func() {
+		kit.StatusDot(kit.StatusActive)
+		ui.Text(text).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.FontWeight(500),
+			kit.TextAccent(),
+		)
+	})
+	pill.OnClick(func() {
+		if onOpen != nil {
+			onOpen()
+		}
+	})
+}

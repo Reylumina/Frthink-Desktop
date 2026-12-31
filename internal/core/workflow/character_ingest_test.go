@@ -23,8 +23,11 @@ func (s *toolCallStubClient) CompleteToolCall(ctx context.Context, req llm.Reque
 
 func TestCharacterIngestRequestAndExtract(t *testing.T) {
 	req := CharacterIngestRequest("deepseek-flash", "林渊是剑修。", 512)
-	if req.Stream || req.Thinking == nil || *req.Thinking {
+	if req.Stream || req.Thinking != nil {
 		t.Fatalf("unexpected request flags: stream=%v thinking=%v", req.Stream, req.Thinking)
+	}
+	if req.AttemptID == "" {
+		t.Fatal("expected AttemptID to be populated")
 	}
 	if req.MaxTokens != MinCharacterIngestTokens {
 		t.Fatalf("MaxTokens = %d, want %d", req.MaxTokens, MinCharacterIngestTokens)
@@ -41,7 +44,7 @@ func TestCharacterIngestRequestAndExtract(t *testing.T) {
 			}}, nil
 		},
 	}
-	card, err := ExtractCharacterCard(context.Background(), client, "deepseek-flash", "林渊是剑修。", 8192)
+	card, err := ExtractCharacterCard(t.Context(), client, "deepseek-flash", "林渊是剑修。", 8192)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +53,7 @@ func TestCharacterIngestRequestAndExtract(t *testing.T) {
 	}
 
 	emptyClient := &toolCallStubClient{}
-	if _, err := ExtractCharacterCard(context.Background(), emptyClient, "m", "c", 1024); err == nil {
+	if _, err := ExtractCharacterCard(t.Context(), emptyClient, "m", "c", 1024); err == nil {
 		t.Fatal("expected error when tool returns no calls")
 	}
 
@@ -59,7 +62,7 @@ func TestCharacterIngestRequestAndExtract(t *testing.T) {
 			return nil, errors.New("network down")
 		},
 	}
-	if _, err := ExtractCharacterCard(context.Background(), errClient, "m", "c", 1024); err == nil {
+	if _, err := ExtractCharacterCard(t.Context(), errClient, "m", "c", 1024); err == nil {
 		t.Fatal("expected error from client")
 	}
 }

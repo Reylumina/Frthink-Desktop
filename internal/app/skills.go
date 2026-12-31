@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -251,6 +252,16 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 	if !resume {
 		runtime.DeleteStyleCheckpoint(c.app.ws, styleLearningCheckpointID)
 		c.hasCheckpoint.Set(false)
+	} else if strings.TrimSpace(source) == "" && cpStore != nil {
+		if cp, ok, err := cpStore.Load(styleLearningCheckpointID); err == nil && ok {
+			if raw, exists := cp.Parts["source_text"]; exists {
+				var savedSource string
+				if json.Unmarshal(raw, &savedSource) == nil && strings.TrimSpace(savedSource) != "" {
+					source = savedSource
+					c.learnSource.Set(savedSource)
+				}
+			}
+		}
 	}
 	c.learnBusy.Set(true)
 	c.learnStage.Set("准备提炼文风…")
@@ -335,11 +346,14 @@ func (c *skillsController) applyImportedAsset(mode string, asset models.Imported
 	if name == "" {
 		name = "导入条目"
 	}
+	tags := compactTrimmed(asset.Tags)
+	avoids := compactTrimmed(asset.AvoidPatterns)
+	summary := strings.TrimSpace(asset.Summary)
 	if mode == workflow.ImportModeSkill {
 		skill := models.Skill{
 			ID:      models.NewID(),
 			Name:    name,
-			Content: asset.SkillPrompt,
+			Content: formatImportedSkillContent(summary, asset.SkillPrompt, tags, avoids),
 			Enabled: true,
 		}
 		c.app.settings.Skills = append(c.app.settings.Skills, skill)
@@ -351,19 +365,22 @@ func (c *skillsController) applyImportedAsset(mode string, asset models.Imported
 		c.app.Toast("已导入技能：" + name)
 		return
 	}
+	if summary == "" {
+		summary = strings.TrimSpace(asset.Category)
+	}
 	styleSkill := models.StyleSkill{
 		ID:            models.NewID(),
 		Name:          name,
 		Enabled:       true,
-		Summary:       asset.Summary,
-		Tags:          slices.Clone(asset.Tags),
-		SkillPrompt:   asset.Instruction,
-		AvoidPatterns: slices.Clone(asset.AvoidPatterns),
+		Summary:       summary,
+		Tags:          tags,
+		SkillPrompt:   strings.TrimSpace(asset.Instruction),
+		AvoidPatterns: avoids,
 		CreatedAt:     models.Now(),
 		UpdatedAt:     models.Now(),
 	}
 	if styleSkill.SkillPrompt == "" {
-		styleSkill.SkillPrompt = asset.SkillPrompt
+		styleSkill.SkillPrompt = strings.TrimSpace(asset.SkillPrompt)
 	}
 	styleSkill.Normalize()
 	c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, styleSkill)
@@ -373,6 +390,39 @@ func (c *skillsController) applyImportedAsset(mode string, asset models.Imported
 	c.importResult.Set(nil)
 	c.importOpen.Set(false)
 	c.app.Toast("已导入文风：" + name)
+}
+
+func formatImportedSkillContent(summary, rawPrompt string, tags, avoids []string) string {
+	var b strings.Builder
+	if summary != "" {
+		b.WriteString("摘要：" + summary + "\n")
+	}
+	if len(tags) > 0 {
+		b.WriteString("标签：" + strings.Join(tags, "、") + "\n")
+	}
+	if prompt := strings.TrimSpace(rawPrompt); prompt != "" {
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(prompt)
+	}
+	if len(avoids) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString("避免：\n- " + strings.Join(avoids, "\n- "))
+	}
+	return b.String()
+}
+
+func compactTrimmed(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if t := strings.TrimSpace(item); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func (c *skillsController) selectedSignal() *ui.Memo[string] { return c.selectedMemo }

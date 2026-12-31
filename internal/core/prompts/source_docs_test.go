@@ -29,7 +29,7 @@ func TestLocalSourceDocumentsEnterPromptPrefix(t *testing.T) {
 
 	assembly := FromSimple(models.NewWorldBook(), "正文").WithSourceDocuments(docs)
 	ids := assembly.SourceIDs()
-	if len(ids) != 2 || ids[0] != "sourceDoc:doc-1" || ids[1] != "body:authoritative" {
+	if len(ids) != 3 || ids[0] != "task:writing-pov" || ids[1] != "body:authoritative" || ids[2] != "sourceDoc:doc-1" {
 		t.Fatalf("SourceIDs = %+v", ids)
 	}
 

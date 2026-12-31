@@ -71,6 +71,24 @@ func TestMatchTranslationGlossaryCapAndOrder(t *testing.T) {
 	if limited := MatchGlossary(glossary, text.String(), 3); len(limited) != 3 {
 		t.Fatalf("limited len = %d, want 3", len(limited))
 	}
+
+	// Longest-first rune-length sorting takes priority over input order.
+	mixed := []TranslationGlossaryEntry{
+		{ID: "short", Source: "林", Target: "Lin"},
+		{ID: "mid", Source: "林见", Target: "Lin Jian"},
+		{ID: "long", Source: "林见队长", Target: "Captain Lin Jian"},
+		{ID: "same", Source: "陈默", Target: "Chen Mo"},
+	}
+	sorted := MatchGlossary(mixed, "林见队长与陈默同行", 0)
+	wantOrder := []string{"林见队长", "林见", "陈默", "林"}
+	if len(sorted) != len(wantOrder) {
+		t.Fatalf("sorted len = %d, want %d: %+v", len(sorted), len(wantOrder), sorted)
+	}
+	for i, want := range wantOrder {
+		if sorted[i].Source != want {
+			t.Fatalf("sorted[%d] = %q, want %q", i, sorted[i].Source, want)
+		}
+	}
 }
 
 func TestParseGlossaryText(t *testing.T) {

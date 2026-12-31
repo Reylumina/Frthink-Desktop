@@ -98,6 +98,15 @@ func TestBuildVerifiedPatchMergesPayloads(t *testing.T) {
 		patch.Stats.EvidenceCoverage != 1.0 || patch.Stats.HighOpenConflicts != 1 {
 		t.Fatalf("unexpected stats: %+v", patch.Stats)
 	}
+	if patch.Stats.TotalChunkCount != 3 || patch.Stats.ValidChunkCount != 2 || patch.Stats.EmptyChunkCount != 1 {
+		t.Fatalf("unexpected chunk stats: %+v", patch.Stats)
+	}
+	if patch.Stats.EffectiveChunkCoverage < 0.66 || patch.Stats.EffectiveChunkCoverage > 0.67 {
+		t.Fatalf("unexpected effective coverage: %v", patch.Stats.EffectiveChunkCoverage)
+	}
+	if !strings.Contains(patch.PlotOverview, "林渊推开石门发现密室。") {
+		t.Fatalf("unexpected plotOverview: %q", patch.PlotOverview)
+	}
 	if _, err := time.Parse(time.RFC3339, patch.Stats.GeneratedAt); err != nil {
 		t.Fatalf("generatedAt %q: %v", patch.Stats.GeneratedAt, err)
 	}

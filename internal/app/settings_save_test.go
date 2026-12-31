@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,4 +88,57 @@ func TestSettingsSaveWritesInTheBackground(t *testing.T) {
 	waitFor(t, "the background settings write", func() bool {
 		return strings.Contains(settingsFile(t, a), "后台写入")
 	})
+}
+
+func TestSettingsServiceSnapshotNoDrift(t *testing.T) {
+	settings := models.NewSettings()
+	svc := newSettings(settings)
+
+	// Mutate providers via single-entry helper and verify snapshot matches store.
+	svc.mutateProviders(func(list *[]models.ProviderSetting) {
+		p := models.NewProviderSetting(models.ProviderDeepSeek)
+		p.ID = "prov-1"
+		p.Model = "deepseek-chat"
+		*list = append(*list, p)
+	})
+
+	snap := svc.snapshot()
+	if !slices.ContainsFunc(snap.Providers, func(p models.ProviderSetting) bool {
+		return p.ID == "prov-1" && p.Model == "deepseek-chat"
+	}) {
+		t.Fatalf("expected mutated provider in snapshot, got %+v", snap.Providers)
+	}
+
+	// Direct store update must also be reflected in snapshot (no dual-truth drift).
+	updated := slices.Clone(svc.providers.Peek())
+	updated[0].Model = "deepseek-reasoner"
+	svc.providers.Set(updated)
+	snap = svc.snapshot()
+	if snap.Providers[0].Model != "deepseek-reasoner" {
+		t.Fatalf("expected snapshot to reflect providers store, got %q", snap.Providers[0].Model)
+	}
+
+	// Agents store update must also be reflected in snapshot.
+	svc.agents.Update(func(list *[]models.AgentProfile) {
+		*list = append(*list, models.AgentProfile{ID: "ag-1", Name: "编辑"})
+	})
+	initialPresets := len(settings.GlobalPresetItems)
+	svc.addGlobalPreset()
+	svc.addAIFlavorRule()
+	svc.aiFlavorRules.Update(func(list *[]models.AIFlavorRule) {
+		(*list)[0].Text = "禁用排比"
+	})
+	snap = svc.snapshot()
+	if !slices.ContainsFunc(snap.Agents, func(ag models.AgentProfile) bool {
+		return ag.ID == "ag-1" && ag.Name == "编辑"
+	}) {
+		t.Fatalf("expected agents store update in snapshot, got %+v", snap.Agents)
+	}
+	if len(snap.GlobalPresetItems) != initialPresets+1 || len(snap.AIFlavorRuleItems) != 1 {
+		t.Fatalf("expected preset and flavor rule store updates in snapshot, got presets=%d rules=%d",
+			len(snap.GlobalPresetItems), len(snap.AIFlavorRuleItems))
+	}
+	if snap.EffectiveAIFlavorRules() != "禁用排比" {
+		t.Fatalf("EffectiveAIFlavorRules = %q, want %q", snap.EffectiveAIFlavorRules(), "禁用排比")
+	}
 }

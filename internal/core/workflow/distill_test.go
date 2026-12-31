@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"frthink/internal/core/llm"
@@ -41,7 +42,7 @@ func TestRunDistillationAndNewDistillFunc(t *testing.T) {
 				Model:   "test-model",
 			},
 		}
-		if _, err := RunDistillation(context.Background(), cfg, sample, nil, nil, nil); err == nil {
+		if _, err := RunDistillation(t.Context(), cfg, sample, nil, nil, nil); err == nil {
 			t.Fatal("expected error for missing API key on remote provider")
 		}
 	})
@@ -60,7 +61,7 @@ func TestRunDistillationAndNewDistillFunc(t *testing.T) {
 		baseline := &models.DistillationBaseline{
 			Cursor: models.DistillationCursor{ProcessedUTF16: models.UTF16Length(sample)},
 		}
-		patch, err := RunDistillation(context.Background(), cfg, sample, baseline, nil, nil)
+		patch, err := RunDistillation(t.Context(), cfg, sample, baseline, nil, nil)
 		if err != nil {
 			t.Fatalf("RunDistillation() error = %v", err)
 		}
@@ -97,7 +98,7 @@ func TestRunDistillationAndNewDistillFunc(t *testing.T) {
 			diags = append(diags, ev)
 		})
 
-		patch, err := fn(context.Background(), sample, nil, func(_, _ int, stage string) {
+		patch, err := fn(t.Context(), sample, nil, func(_, _ int, stage string) {
 			stages = append(stages, stage)
 		})
 		if err != nil {
@@ -139,7 +140,7 @@ func TestRunDistillationAndNewDistillFunc(t *testing.T) {
 				}
 			},
 		}
-		if _, err := RunDistillation(context.Background(), cfg, sample, nil, nil, func(ev models.DiagnosticEvent) {
+		if _, err := RunDistillation(t.Context(), cfg, sample, nil, nil, func(ev models.DiagnosticEvent) {
 			diags = append(diags, ev)
 		}); err == nil {
 			t.Fatal("expected error from failing client")
@@ -153,8 +154,54 @@ func TestRunDistillationAndNewDistillFunc(t *testing.T) {
 		fn := NewDistillFunc(func() (DistillConfig, error) {
 			return DistillConfig{}, errors.New("no provider")
 		}, nil)
-		if _, err := fn(context.Background(), sample, nil, nil); err == nil {
+		if _, err := fn(t.Context(), sample, nil, nil); err == nil {
 			t.Fatal("expected config error to propagate")
+		}
+	})
+
+	t.Run("uses world model, distill instruction, global persona, and multi-product contract", func(t *testing.T) {
+		var captured llm.Request
+		cfg := DistillConfig{
+			Provider: models.ProviderSetting{
+				ID:      "local",
+				BaseURL: "http://127.0.0.1:11434/v1",
+				Model:   "fallback-model",
+			},
+			WorldModel:           "world-model-pro",
+			SummaryModel:         "summary-model",
+			InputBudgetTokens:    16000,
+			ReservedOutputTokens: 2048,
+			ContextWindowTokens:  32000,
+			NewClient: func(_ models.ProviderSetting, _ string) llm.Client {
+				return &stubLLMClient{
+					completeFn: func(_ context.Context, req llm.Request) (string, error) {
+						captured = req
+						return `{"characters":[{"name":"林渊"}],"plot_events":"初遇","style_notes":"冷峻短句"}`, nil
+					},
+				}
+			},
+		}
+		baseline := &models.DistillationBaseline{
+			DistillInstruction: "重点关注人物关系与伏笔",
+			GlobalPersona:      "冷静克制的文学编辑视角",
+		}
+		patch, err := RunDistillation(t.Context(), cfg, sample, baseline, nil, nil)
+		if err != nil {
+			t.Fatalf("RunDistillation() error = %v", err)
+		}
+		if captured.Model != "world-model-pro" {
+			t.Fatalf("model = %q, want %q", captured.Model, "world-model-pro")
+		}
+		sys := captured.Messages[0].Content
+		user := captured.Messages[1].Content
+		if !strings.Contains(sys, "plot_events") || !strings.Contains(sys, "style_notes") {
+			t.Fatalf("system prompt missing multi-product contract: %s", sys)
+		}
+		if !strings.Contains(user, "重点关注人物关系与伏笔") || !strings.Contains(user, "冷静克制的文学编辑视角") {
+			t.Fatalf("user prompt missing distill instruction or global persona: %s", user)
+		}
+		if len(patch.Characters) != 1 || len(patch.PlotEvents) != 1 || patch.Imitation == nil {
+			t.Fatalf("unexpected multi-product patch: %+v", patch)
 		}
 	})
 }

@@ -14,7 +14,7 @@ func TestSlotLifecycleAndSupersede(t *testing.T) {
 		t.Fatal("new slot should not be active")
 	}
 
-	ctx1, run1, cancel1 := slot.Start(context.Background())
+	ctx1, run1, cancel1 := slot.Start(t.Context())
 	defer cancel1()
 	if !slot.Active() || !slot.Current(run1) {
 		t.Fatal("expected run1 to be active and current")
@@ -49,7 +49,7 @@ func TestSlotLifecycleAndSupersede(t *testing.T) {
 
 func TestSlotStartTimeoutAndFinish(t *testing.T) {
 	var slot Slot
-	ctx, run, cancel := slot.StartTimeout(context.Background(), 5*time.Second)
+	ctx, run, cancel := slot.StartTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		t.Fatal("expected StartTimeout context to have a deadline")
@@ -89,7 +89,7 @@ func TestSlotConcurrentReads(t *testing.T) {
 		})
 	}
 	for range 50 {
-		_, run, cancel := slot.Start(context.Background())
+		_, run, cancel := slot.Start(t.Context())
 		_ = slot.Current(run)
 		slot.Finish(run)
 		cancel()
@@ -152,8 +152,12 @@ func TestRegistryLifecycleAndStaleRuns(t *testing.T) {
 		t.Fatalf("ActiveCount after Cancel(0) = %d, want 0", reg.ActiveCount())
 	}
 
-	// Verify deterministic ordering by Kind.
-	order := reg.Snapshot()
+	// Verify deterministic ordering by Kind and Summary counts.
+	sum := reg.Summary()
+	if sum.Active != 0 || sum.Failed != 1 || sum.Finished != 3 {
+		t.Fatalf("Summary counts = (active=%d failed=%d finished=%d), want (0, 1, 3)", sum.Active, sum.Failed, sum.Finished)
+	}
+	order := sum.Entries
 	if len(order) != 3 ||
 		order[0].Kind != KindCorpusExtract ||
 		order[1].Kind != KindDistillation ||
@@ -162,5 +166,78 @@ func TestRegistryLifecycleAndStaleRuns(t *testing.T) {
 	}
 	if changes.Load() != 7 {
 		t.Fatalf("onChange count = %d, want 7", changes.Load())
+	}
+}
+
+func TestRegistrySetCancelRequestCancelAndClearFinished(t *testing.T) {
+	var changes atomic.Int32
+	var canceled atomic.Int32
+	var reg *Registry
+	reg = NewRegistry(func() {
+		changes.Add(1)
+		_ = reg.ActiveCount()
+	})
+
+	reg.Start(KindDistillation, 1, "重型蒸馏")
+	if got := reg.Snapshot()[0]; got.CanCancel {
+		t.Fatal("expected CanCancel=false before SetCancel")
+	}
+
+	// Stale run id ignored.
+	reg.SetCancel(KindDistillation, 99, func() { canceled.Add(1) })
+	if got := reg.Snapshot()[0]; got.CanCancel {
+		t.Fatal("expected stale SetCancel to be ignored")
+	}
+
+	reg.SetCancel(KindDistillation, 1, func() {
+		// Calling back into Registry inside cancel callback must not deadlock.
+		_ = reg.Snapshot()
+		canceled.Add(1)
+	})
+	if got := reg.Snapshot()[0]; !got.CanCancel {
+		t.Fatal("expected CanCancel=true after SetCancel")
+	}
+
+	// Stale RequestCancel must return false and not invoke callback.
+	if reg.RequestCancel(KindDistillation, 99) {
+		t.Fatal("expected stale RequestCancel to return false")
+	}
+	if canceled.Load() != 0 {
+		t.Fatalf("canceled = %d, want 0", canceled.Load())
+	}
+
+	if !reg.RequestCancel(KindDistillation, 1) {
+		t.Fatal("expected RequestCancel to return true")
+	}
+	if canceled.Load() != 1 {
+		t.Fatalf("canceled = %d, want 1", canceled.Load())
+	}
+	if got := reg.Snapshot()[0]; got.Status != StatusCanceled || got.CanCancel {
+		t.Fatalf("unexpected entry after RequestCancel: %+v", got)
+	}
+
+	// Calling RequestCancel again on non-running entry returns false.
+	if reg.RequestCancel(KindDistillation, 1) {
+		t.Fatal("expected second RequestCancel to return false")
+	}
+
+	// ClearFinished removes non-running entries while keeping running ones.
+	reg.Start(KindTranslation, 2, "全文翻译")
+	reg.Start(KindRewrite, 3, "改写选中正文")
+	reg.Complete(KindRewrite, 3, "done")
+	before := changes.Load()
+	removed := reg.ClearFinished()
+	if removed != 2 {
+		t.Fatalf("ClearFinished() = %d, want 2", removed)
+	}
+	if changes.Load() != before+1 {
+		t.Fatalf("expected onChange to fire once on ClearFinished, before=%d after=%d", before, changes.Load())
+	}
+	snap := reg.Snapshot()
+	if len(snap) != 1 || snap[0].Kind != KindTranslation || snap[0].Status != StatusRunning {
+		t.Fatalf("unexpected snapshot after ClearFinished: %+v", snap)
+	}
+	if got := reg.ClearFinished(); got != 0 {
+		t.Fatalf("second ClearFinished() = %d, want 0", got)
 	}
 }

@@ -167,8 +167,12 @@ func faultCategoryLabel(category string) string {
 		return "网络中断"
 	case "quota", "billing", "insufficient_quota":
 		return "额度不足"
-	case "context_length", "context_overflow":
+	case "context_limit", "context_length", "context_overflow":
 		return "上下文超限"
+	case "incomplete":
+		return "响应未完成"
+	case "save":
+		return "保存失败"
 	case "server", "upstream", "provider":
 		return "服务异常"
 	case "empty", "empty_response":
@@ -177,6 +181,8 @@ func faultCategoryLabel(category string) string {
 		return "请求无效"
 	case "model_not_found":
 		return "模型不可用"
+	case "unknown":
+		return "未知错误"
 	default:
 		return strings.TrimSpace(category)
 	}

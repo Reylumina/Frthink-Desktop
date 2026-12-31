@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 	"uuid"
 )
+
+const localLLMCompletionTimeout = 10 * time.Minute
 
 // CoreLocalModelPrefix is prepended by clients to models served by PC Core.
 const CoreLocalModelPrefix = "core-local/"
@@ -46,6 +49,7 @@ type LocalLLMBackend interface {
 type localCompletionRecord struct {
 	status LocalCompletionStatus
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func validAttemptID(id string) bool {
@@ -155,29 +159,79 @@ func (s *Server) handleLocalChatCompletions(w http.ResponseWriter, r *http.Reque
 		_, _ = w.Write(cached)
 		return
 	}
+	if rec, ok := s.localCompletions[attemptID]; ok && rec.done != nil {
+		done := rec.done
+		s.mu.Unlock()
+		select {
+		case <-done:
+			s.writeLocalCompletionResult(w, attemptID)
+		case <-r.Context().Done():
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), localLLMCompletionTimeout)
+	done := make(chan struct{})
 	s.localCompletions[attemptID] = &localCompletionRecord{
 		status: LocalCompletionStatus{Status: "running"},
+		cancel: cancel,
+		done:   done,
 	}
 	s.localCompOrder = append(s.localCompOrder, attemptID)
 	s.pruneLocalCompletionsLocked()
+	s.jobWG.Go(func() {
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			if rec, ok := s.localCompletions[attemptID]; ok {
+				rec.cancel = nil
+				rec.done = nil
+			}
+			s.mu.Unlock()
+			close(done)
+		}()
+		respBody, err := backend.ChatCompletion(ctx, attemptID, raw)
+		if err != nil {
+			s.StoreLocalCompletion(attemptID, LocalCompletionStatus{
+				Status: "failed",
+				Error:  err.Error(),
+			})
+			return
+		}
+		s.StoreLocalCompletion(attemptID, LocalCompletionStatus{
+			Status:   "completed",
+			Response: respBody,
+		})
+	})
 	s.mu.Unlock()
 
-	respBody, err := backend.ChatCompletion(r.Context(), attemptID, raw)
-	if err != nil {
-		s.StoreLocalCompletion(attemptID, LocalCompletionStatus{
-			Status: "failed",
-			Error:  err.Error(),
-		})
-		writeJSONError(w, http.StatusBadGateway, "local_llm_error", err.Error())
+	select {
+	case <-done:
+		s.writeLocalCompletionResult(w, attemptID)
+	case <-r.Context().Done():
+		// Client disconnected; background goroutine continues so the result
+		// can be polled/recovered via GET /v1/local-llm/completions/{id}.
+	}
+}
+
+func (s *Server) writeLocalCompletionResult(w http.ResponseWriter, attemptID string) {
+	s.mu.RLock()
+	rec, ok := s.localCompletions[attemptID]
+	var status LocalCompletionStatus
+	if ok {
+		status = rec.status
+	}
+	s.mu.RUnlock()
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "not_found", "completion not found")
 		return
 	}
-	s.StoreLocalCompletion(attemptID, LocalCompletionStatus{
-		Status:   "completed",
-		Response: respBody,
-	})
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(respBody)
+	if status.Status == "completed" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(status.Response)
+		return
+	}
+	writeJSONError(w, http.StatusBadGateway, "local_llm_error", status.Error)
 }
 
 func (s *Server) handleGetLocalCompletion(w http.ResponseWriter, r *http.Request) {

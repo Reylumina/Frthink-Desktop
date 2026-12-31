@@ -12,7 +12,9 @@ import (
 	"frthink/internal/core/backup"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/design"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/version"
 )
 
@@ -473,5 +475,65 @@ func TestAnUnnamedThemeResolvesToTheEditorialDesk(t *testing.T) {
 	}
 	if fresh := models.NewSettings(); fresh.Theme != models.ThemeSystem {
 		t.Fatalf("a new settings document opens in %q", fresh.Theme)
+	}
+}
+
+func TestShelfControllerMutateProjectsSyncsStoreAndCounts(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	a := New(workspace.New(st))
+	defer a.Close()
+
+	p1 := models.Project{ID: "p1", Title: "Book One", BranchRootID: "p1"}
+	p2 := models.Project{ID: "p2", Title: "Book One Branch", BranchRootID: "p1"}
+	a.shelf.setProjects([]models.Project{p1, p2})
+
+	if got := len(a.shelf.projectsStore.Peek()); got != 2 {
+		t.Fatalf("expected 2 projects in store, got %d", got)
+	}
+	if got := a.shelf.branchCounts["p1"]; got != 2 {
+		t.Fatalf("expected branch count 2 for p1, got %d", got)
+	}
+
+	a.shelf.mutateProjects(func(list *[]models.Project) bool {
+		now := models.Now()
+		(*list)[1].TrashedAt = &now
+		return true
+	})
+
+	if !a.shelf.projectsStore.Peek()[1].IsTrashed() {
+		t.Fatal("expected trashed state synced to projectsStore")
+	}
+	if got := a.shelf.branchCounts["p1"]; got != 1 {
+		t.Fatalf("expected branch count 1 after trashing branch, got %d", got)
+	}
+}
+
+func TestTaskRegistryWakesTasksRev(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	a := New(workspace.New(st))
+	defer a.Close()
+
+	before := a.tasksRev.Peek()
+	a.tasks.Start(taskrun.KindTranslation, 1, "全文翻译")
+	if a.tasksRev.Peek() <= before {
+		t.Fatalf("expected tasksRev to advance on Start: before=%d after=%d", before, a.tasksRev.Peek())
+	}
+
+	mid := a.tasksRev.Peek()
+	a.tasks.Progress(taskrun.KindTranslation, 1, 2, 5, "translate", "正在翻译")
+	if a.tasksRev.Peek() <= mid {
+		t.Fatalf("expected tasksRev to advance on Progress: mid=%d after=%d", mid, a.tasksRev.Peek())
+	}
+
+	a.tasks.Complete(taskrun.KindTranslation, 1, "翻译完成")
+	snap := a.tasks.Snapshot()
+	if len(snap) != 1 || snap[0].Status != taskrun.StatusCompleted {
+		t.Fatalf("expected completed task snapshot, got %+v", snap)
 	}
 }

@@ -144,6 +144,7 @@ func (c *providersController) taskModelsCard() {
 		TranslationProviderID: &transID,
 		ProviderIDs:           ids,
 		ProviderLabel:         labelFor,
+		ModelOptions:          c.availableModelOptions(),
 		OnTranslationProviderChange: func() {
 			if transID != a.settings.TranslationProviderID {
 				a.settings.TranslationProviderID = transID
@@ -153,6 +154,32 @@ func (c *providersController) taskModelsCard() {
 		},
 		Roles: rows,
 	})
+}
+
+func (c *providersController) availableModelOptions() []string {
+	seen := map[string]struct{}{"": {}}
+	options := []string{""}
+	add := func(raw string) {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		options = append(options, name)
+	}
+	var catalog models.ModelCatalog
+	for _, item := range c.app.settings.Providers {
+		for _, fetched := range c.chatModelOptions[item.ID] {
+			add(fetched)
+		}
+		add(item.Model)
+		add(item.Kind.DefaultModel())
+		add(catalog.LatestFor(item.Kind))
+	}
+	return options
 }
 
 func roleModelField(settings *models.AppSettings, role models.ModelRole) *string {

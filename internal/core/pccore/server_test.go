@@ -70,7 +70,9 @@ func TestPCCoreAuthAndDistillationLifecycle(t *testing.T) {
 	}
 	if w := authedReq(http.MethodGet, "/v1/distillation/capabilities", nil); w.Code != http.StatusOK ||
 		!bytes.Contains(w.Body.Bytes(), []byte(`"context_tokens"`)) ||
-		!bytes.Contains(w.Body.Bytes(), []byte(`"fts":"trigram"`)) {
+		!bytes.Contains(w.Body.Bytes(), []byte(`"fts":"trigram"`)) ||
+		!bytes.Contains(w.Body.Bytes(), []byte(`"taskIsolationVersion":1`)) ||
+		!bytes.Contains(w.Body.Bytes(), []byte(`"workspaceProtocol":"online-heavy-workspace-v2"`)) {
 		t.Fatalf("capabilities wire mismatch: status=%d body=%s", w.Code, w.Body.String())
 	}
 
@@ -405,5 +407,137 @@ func TestStoredPatchesRespectByteBudget(t *testing.T) {
 	srv.mu.Unlock()
 	if bytesUsed > srv.patchByteBudget || retained == 0 || retained >= 4 {
 		t.Fatalf("retained patches=%d bytes=%d budget=%d", retained, bytesUsed, srv.patchByteBudget)
+	}
+}
+
+func TestDistillationPauseResumeDeleteAndBindingConflict(t *testing.T) {
+	st, err := store.New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	srv := NewServer(st, nil, "0.8.405", func(ctx context.Context, _ string, _ *models.DistillationBaseline, _ func(int, int, string)) (models.VerifiedPatch, error) {
+		started <- struct{}{}
+		select {
+		case <-ctx.Done():
+			return models.VerifiedPatch{}, ctx.Err()
+		case <-release:
+			return models.VerifiedPatch{SchemaVersion: models.DistillationPatchSchemaVersion}, nil
+		}
+	})
+	h := srv.Handler()
+	do := func(method, path string, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		r := httptest.NewRequest(method, path, &buf)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	w := do(http.MethodPost, "/v1/distillation/sources", models.CreateSourceRequest{Title: "书", Text: "正文内容"})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create source: %d %s", w.Code, w.Body.String())
+	}
+	var src models.DistillationSource
+	_ = json.Unmarshal(w.Body.Bytes(), &src)
+
+	binding := &models.DistillationJobBinding{
+		ProjectKey:    "p1",
+		VersionKey:    "v1",
+		SelectionHash: "sh1",
+		BaselineHash:  "bh1",
+	}
+	// Invalid partial binding rejected with 400.
+	badBind := do(http.MethodPost, "/v1/distillation/jobs", models.CreateJobRequest{
+		SourceID: src.ID,
+		Binding:  &models.DistillationJobBinding{ProjectKey: "p1"},
+	})
+	if badBind.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for partial binding, got %d", badBind.Code)
+	}
+
+	req := models.CreateJobRequest{
+		SourceID:          src.ID,
+		IdempotencyKey:    "idem-bind-1",
+		ClientRequestID:   "cr-bind-1",
+		Binding:           binding,
+		WorkspaceProtocol: "online-heavy-workspace-v2",
+	}
+	jw := do(http.MethodPost, "/v1/distillation/jobs", req)
+	if jw.Code != http.StatusCreated {
+		t.Fatalf("create job: %d %s", jw.Code, jw.Body.String())
+	}
+	var job models.DistillationJob
+	_ = json.Unmarshal(jw.Body.Bytes(), &job)
+	if job.ClientRequestID != "cr-bind-1" || job.Binding == nil || *job.Binding != *binding || job.WorkspaceProtocol != "online-heavy-workspace-v2" {
+		t.Fatalf("job did not echo binding/workspaceProtocol: %+v", job)
+	}
+
+	// Conflicting idempotency_key returns 409.
+	conflictReq := req
+	conflictReq.ClientRequestID = "cr-different"
+	cw := do(http.MethodPost, "/v1/distillation/jobs", conflictReq)
+	if cw.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for conflicting idempotency_key, got %d %s", cw.Code, cw.Body.String())
+	}
+
+	<-started
+	pw := do(http.MethodPost, "/v1/distillation/jobs/"+job.ID+"/pause", map[string]any{})
+	if pw.Code != http.StatusOK || !bytes.Contains(pw.Body.Bytes(), []byte(`"pause_requested"`)) {
+		t.Fatalf("pause unexpected: %d %s", pw.Code, pw.Body.String())
+	}
+
+	// Wait until paused state is recorded.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		gw := do(http.MethodGet, "/v1/distillation/jobs/"+job.ID, nil)
+		_ = json.Unmarshal(gw.Body.Bytes(), &job)
+		if job.State == "paused" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if job.State != "paused" {
+		t.Fatalf("expected paused state, got %q", job.State)
+	}
+
+	close(release)
+	rw := do(http.MethodPost, "/v1/distillation/jobs/"+job.ID+"/resume", map[string]any{})
+	if rw.Code != http.StatusOK {
+		t.Fatalf("resume unexpected: %d %s", rw.Code, rw.Body.String())
+	}
+	<-started
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		gw := do(http.MethodGet, "/v1/distillation/jobs/"+job.ID, nil)
+		_ = json.Unmarshal(gw.Body.Bytes(), &job)
+		if job.State == "completed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if job.State != "completed" {
+		t.Fatalf("expected completed after resume, got %q", job.State)
+	}
+
+	// Delete job and source.
+	dw := do(http.MethodDelete, "/v1/distillation/jobs/"+job.ID, nil)
+	if dw.Code != http.StatusOK {
+		t.Fatalf("delete job: %d %s", dw.Code, dw.Body.String())
+	}
+	if do(http.MethodGet, "/v1/distillation/jobs/"+job.ID, nil).Code != http.StatusNotFound {
+		t.Fatal("deleted job still accessible")
+	}
+	dsw := do(http.MethodDelete, "/v1/distillation/sources/"+src.ID, nil)
+	if dsw.Code != http.StatusOK {
+		t.Fatalf("delete source: %d %s", dsw.Code, dsw.Body.String())
+	}
+	if do(http.MethodGet, "/v1/distillation/sources/"+src.ID, nil).Code != http.StatusNotFound {
+		t.Fatal("deleted source still accessible")
 	}
 }

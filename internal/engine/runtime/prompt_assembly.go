@@ -32,6 +32,7 @@ type PromptInputs struct {
 	BodyPromptSendWhole      bool
 	BodyPromptTailCodePoints int
 	ContinuationAnchor       *int
+	ContinuationAnchorText   string
 	ExistingAnchorHash       string
 	Budget                   Budget
 }
@@ -85,9 +86,11 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		for _, ex := range skill.Examples {
 			if text := ex.EffectiveText(); text != "" {
 				examples = append(examples, prompts.StyleExample{
-					Title: ex.Title,
-					Text:  text,
-					Note:  ex.EffectiveNote(),
+					Title:    ex.Title,
+					Plain:    ex.Original,
+					Text:     text,
+					Note:     ex.EffectiveNote(),
+					Features: slices.Clone(ex.Features),
 				})
 			}
 		}
@@ -116,6 +119,9 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 	}
 	historyMessages := prompts.LLMMessages(history, policy)
 
+	assembly.ContinuationAnchor = in.ContinuationAnchorText
+	assembly.ContinuationAnchorActive = in.ContinuationAnchor != nil && *in.ContinuationAnchor >= 0
+
 	var latestUserText string
 	for _, msg := range slices.Backward(in.History) {
 		if msg.Role == models.RoleUser {
@@ -123,22 +129,10 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 			break
 		}
 	}
-	if requested := prompts.ParseNarrativePOV(latestUserText); requested != "" {
-		activeChars := make([]models.CharacterCard, 0, len(in.World.Characters))
-		for _, card := range in.World.Characters {
-			if card.IsEnabled() {
-				activeChars = append(activeChars, card)
-			}
-		}
-		res := prompts.ResolveNarrativePOV(requested, activeChars)
-		out.POVResolution = res
-		assembly.AppendedBlocks = append(assembly.AppendedBlocks, prompts.WritingPOVBlock(res))
-	}
-	if in.WritingPlan != nil && in.WritingPlan.Enabled && in.WritingPlan.CurrentStage() != nil {
-		if block := prompts.WritingPlanBlock(*in.WritingPlan); block.Key != "" {
-			assembly.AppendedBlocks = append(assembly.AppendedBlocks, block)
-		}
-	}
+	requestedPOV := prompts.ParseNarrativePOV(latestUserText)
+	activeChars := prompts.ActiveCharacters(in.World)
+	assembly.WritingPOV = requestedPOV
+	out.POVResolution = prompts.ResolveNarrativePOV(requestedPOV, activeChars)
 
 	rawBlocks := prompts.WritingBlocks(assembly)
 	rawBlocks = append(rawBlocks, assembly.AppendedBlocks...)
@@ -154,8 +148,9 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		})
 	}
 	filteredBlocks := prompts.FilterBlocks(rawBlocks, prompts.CompileOptions{
-		Purpose:          prompts.PurposeWriting,
-		BlockPreferences: blockPrefs,
+		Purpose:                 prompts.PurposeWriting,
+		BlockPreferences:        blockPrefs,
+		ExcludeProjectAssistant: true,
 	})
 	out.SourceIDs = make([]string, 0, len(filteredBlocks))
 	for _, block := range filteredBlocks {
@@ -189,14 +184,41 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		out.Messages = make([]models.LLMMessage, 0, len(prefix)+len(trimmed))
 		out.Messages = append(out.Messages, prefix...)
 		out.Messages = append(out.Messages, trimmed...)
+		injectWritingPlanIntoUserMessage(&out, in.WritingPlan)
 		return out
 	}
 
 	out.Messages = make([]models.LLMMessage, 0, len(prefix)+len(historyMessages))
 	out.Messages = append(out.Messages, prefix...)
 	out.Messages = append(out.Messages, historyMessages...)
+	injectWritingPlanIntoUserMessage(&out, in.WritingPlan)
 	out.EstimatedTokens = EstimateMessages(out.Messages)
 	return out
+}
+
+// injectWritingPlanIntoUserMessage appends the active WritingPlan hard-constraint
+// block to the current turn's user message per Android v0.8.405 §2.4.
+func injectWritingPlanIntoUserMessage(out *PromptAssembly, plan *models.WritingPlan) {
+	if plan == nil || !plan.Enabled || plan.CurrentStage() == nil {
+		return
+	}
+	block := prompts.WritingPlanBlock(*plan)
+	if block.Body == "" {
+		return
+	}
+	for i := len(out.Messages) - 1; i >= 0; i-- {
+		if out.Messages[i].Role == "user" {
+			if out.Messages[i].Content != "" {
+				out.Messages[i].Content += "\n\n" + block.Body
+			} else {
+				out.Messages[i].Content = block.Body
+			}
+			out.EstimatedTokens = EstimateMessages(out.Messages)
+			return
+		}
+	}
+	out.Messages = append(out.Messages, models.UserMessage(block.Body))
+	out.EstimatedTokens = EstimateMessages(out.Messages)
 }
 
 // PruneHistory keeps the newest suffix that fits within budget and returns the

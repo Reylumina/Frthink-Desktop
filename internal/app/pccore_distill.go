@@ -49,6 +49,7 @@ func (c *pcCoreController) loadCoreDistillConfig() (workflow.DistillConfig, erro
 	return workflow.DistillConfig{
 		Provider:              state.provider,
 		APIKey:                state.apiKey,
+		WorldModel:            state.settings.ResolveModel(models.ModelRoleWorld),
 		SummaryModel:          state.summaryModel,
 		WorldBuildInstruction: state.worldBuildInstruction,
 		InputBudgetTokens:     state.inputBudgetTokens,
@@ -338,6 +339,7 @@ func (c *pcCoreController) startQuickDistillation(s *Session) {
 			return
 		}
 		s.Payload.World.EvidenceFacts = models.CloneWorldEvidenceFacts(res.Facts)
+		c.app.world.quickDraft = res.Checkpoint.Draft
 		_ = cpStore.DeleteQuickDistill(taskID)
 		s.SaveNow(c.app)
 		msg := fmt.Sprintf("%s完成：已核验 %d，未通过 %d", label, res.Report.VerifiedCount, res.Report.UnverifiedCount)

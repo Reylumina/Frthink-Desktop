@@ -29,7 +29,7 @@ func (c *archiveController) ExportFullBackup() {
 		return
 	}
 	c.app.Toast("正在打包全量存档…")
-	c.app.fileDialog.showSaveFile("导出全量存档", exportName("FullBackup", exportStamp(), "json"), []string{"json"}, func(path string) {
+	c.app.fileDialog.showSaveFile("导出全量存档", exportName("FullBackup", exportStamp(), "frthink"), []string{"frthink", "json"}, func(path string) {
 		c.app.Toast("正在写出全量存档…")
 		go func() {
 			count, err := c.app.ws.WriteFullBackup(path, source)
@@ -124,7 +124,7 @@ func (c *archiveController) ImportFullBackup() {
 		c.app.Toast("正在恢复全量存档，请稍候")
 		return
 	}
-	c.app.fileDialog.showOpenFile("导入全量存档", []string{"json"}, func(path string) {
+	c.app.fileDialog.showOpenFile("导入全量存档", []string{"frthink", "json"}, func(path string) {
 		c.app.Toast("正在恢复全量存档…")
 		go func() {
 			c.importFullBackupFile(path)

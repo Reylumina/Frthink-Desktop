@@ -133,7 +133,7 @@ func Validate(rawItems []map[string]json.RawMessage, allSentences []Sentence, al
 		accepted, issues = recordValidatedOp(idx, op, accepted, seen, conflicted, issues)
 	}
 
-	return validateCombination(allSentences, accepted, issues)
+	return ValidateCombination(allSentences, accepted, issues)
 }
 
 func validateOpItem(idx int, obj map[string]json.RawMessage, byID map[string]Sentence, allSentences []Sentence, allowedIDs map[string]struct{}) (Op, []Issue, bool) {
@@ -386,7 +386,9 @@ func quoteSpansEqual(a, b []QuoteSpan) bool {
 	return true
 }
 
-func validateCombination(allSentences []Sentence, ops []Op, issues []Issue) ([]Op, []Issue) {
+// ValidateCombination enforces whole-document safety checks (blank-version
+// guard and 60% max deletion ratio) across a combined op set.
+func ValidateCombination(allSentences []Sentence, ops []Op, issues []Issue) ([]Op, []Issue) {
 	if len(ops) == 0 {
 		return nil, issues
 	}

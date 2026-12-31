@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -46,7 +47,7 @@ func TestRecoverStreamRetriesTransientPreDelta(t *testing.T) {
 	}
 
 	var events []Event
-	stream := RecoverStream(context.Background(), policy, func(attempt int) <-chan Event {
+	stream := RecoverStream(t.Context(), policy, func(attempt int) <-chan Event {
 		attempts = append(attempts, attempt)
 		ch := make(chan Event, 2)
 		if attempt < 2 {
@@ -93,7 +94,7 @@ func TestRecoverStreamStopsOnFatalError(t *testing.T) {
 				Backoff:     func(int) time.Duration { return 0 },
 			}
 			var events []Event
-			for ev := range RecoverStream(context.Background(), policy, func(int) <-chan Event {
+			for ev := range RecoverStream(t.Context(), policy, func(int) <-chan Event {
 				calls++
 				ch := make(chan Event, 1)
 				ch <- Event{Type: EventError, Err: tc.err}
@@ -113,51 +114,81 @@ func TestRecoverStreamStopsOnFatalError(t *testing.T) {
 }
 
 func TestRecoverStreamCancelsDuringBackoff(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		calls := 0
+		onRetryCalled := false
+		policy := StreamRetryPolicy{
+			MaxAttempts: 6,
+			Backoff:     func(int) time.Duration { return 5 * time.Second },
+			OnRetry: func(int, time.Duration, RequestFault) {
+				onRetryCalled = true
+			},
+		}
+
+		done := make(chan struct{})
+		var events []Event
+		go func() {
+			defer close(done)
+			for ev := range RecoverStream(ctx, policy, func(int) <-chan Event {
+				calls++
+				ch := make(chan Event, 1)
+				ch <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "blip"}}
+				close(ch)
+				return ch
+			}) {
+				events = append(events, ev)
+			}
+		}()
+
+		synctest.Wait()
+		if !onRetryCalled {
+			t.Fatal("OnRetry must be called before backoff wait begins")
+		}
+		cancel()
+		synctest.Wait()
+
+		<-done
+		if calls != 1 {
+			t.Fatalf("calls = %d, want 1", calls)
+		}
+		if len(events) != 0 {
+			t.Fatalf("expected no events after cancel during backoff, got %+v", events)
+		}
+	})
+}
+
+func TestRecoverStreamCallsOnRetryBeforeBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	calls := 0
-	onRetryCalled := false
+	retryNotified := make(chan struct{})
 	policy := StreamRetryPolicy{
 		MaxAttempts: 6,
-		Backoff:     func(int) time.Duration { return 5 * time.Second },
-		OnRetry: func(int, time.Duration, RequestFault) {
-			onRetryCalled = true
+		Backoff:     func(int) time.Duration { return 10 * time.Second },
+		OnRetry: func(attempt int, delay time.Duration, fault RequestFault) {
+			if attempt == 0 && delay == 10*time.Second && fault.Category == FailureIncomplete {
+				close(retryNotified)
+			}
+			cancel()
 		},
 	}
 
-	done := make(chan struct{})
-	var events []Event
-	go func() {
-		defer close(done)
-		for ev := range RecoverStream(ctx, policy, func(int) <-chan Event {
-			calls++
-			ch := make(chan Event, 1)
-			ch <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "blip"}}
-			close(ch)
-			go func() {
-				time.Sleep(20 * time.Millisecond)
-				cancel()
-			}()
-			return ch
-		}) {
-			events = append(events, ev)
-		}
-	}()
+	stream := RecoverStream(ctx, policy, func(int) <-chan Event {
+		ch := make(chan Event, 1)
+		ch <- Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: "transient"}}
+		close(ch)
+		return ch
+	})
 
 	select {
-	case <-done:
+	case <-retryNotified:
 	case <-time.After(1 * time.Second):
-		t.Fatal("RecoverStream did not abort promptly on context cancel during backoff")
+		t.Fatal("OnRetry was not called before backoff sleep")
 	}
-	if calls != 1 {
-		t.Fatalf("calls = %d, want 1", calls)
-	}
-	if onRetryCalled {
-		t.Fatal("OnRetry must not be called when canceled during backoff wait")
-	}
-	if len(events) != 0 {
-		t.Fatalf("expected no events after cancel during backoff, got %+v", events)
+	for range stream {
 	}
 }
 
@@ -168,7 +199,7 @@ func TestRecoverStreamDoesNotDuplicateAfterVisibleDelta(t *testing.T) {
 		Backoff:     func(int) time.Duration { return 0 },
 	}
 	var events []Event
-	for ev := range RecoverStream(context.Background(), policy, func(int) <-chan Event {
+	for ev := range RecoverStream(t.Context(), policy, func(int) <-chan Event {
 		calls++
 		ch := make(chan Event, 2)
 		ch <- Event{Type: EventDelta, Text: "partial"}

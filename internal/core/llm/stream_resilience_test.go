@@ -150,7 +150,7 @@ func TestStreamPartialOutputRetentionOnInterruptionAndTimeout(t *testing.T) {
 				}))
 				defer server.Close()
 
-				ctx := context.Background()
+				ctx := t.Context()
 				if scenario.timeout {
 					var cancel context.CancelFunc
 					ctx, cancel = context.WithTimeout(ctx, 80*time.Millisecond)

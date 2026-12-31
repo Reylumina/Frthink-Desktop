@@ -198,7 +198,7 @@ func (r Request) JSONBody(isDeepSeek bool, kind models.ProviderKind, providerLev
 		"messages": serialized,
 		"stream":   r.Stream,
 	}
-	if r.Stream && r.SendStreamOptions && kind != models.ProviderOpenCodeGo {
+	if r.Stream && r.SendStreamOptions && !isDeepSeek && kind != models.ProviderOpenCodeGo {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
 

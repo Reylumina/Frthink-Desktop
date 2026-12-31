@@ -29,30 +29,63 @@ func TestLLMMessagesContextModes(t *testing.T) {
 	}
 }
 
-func TestCharacterBlockDropsEmptyFields(t *testing.T) {
+func TestCharacterBlockDropsEmptyFieldsAndSupports405Rules(t *testing.T) {
 	card := models.CharacterCard{
-		ID:      "c1",
-		Name:    "林见",
-		Voice:   "低声",
-		Aliases: []string{"阿见"},
+		ID:                    "c1",
+		Name:                  "林见",
+		Voice:                 "低声",
+		VoiceSamples:          []string{"别回头。", "", "走快点。"},
+		Goals:                 "活下去",
+		Aliases:               []string{"阿见", "林队长"},
+		PersonalMemory:        "不应输出",
+		RelationshipAttitudes: "不应输出",
+		CustomEntries:         []models.CharacterCardCustomEntry{{Title: "武器", Body: "短刀"}},
 	}
 	block := CharacterBlock(card)
-	if !strings.Contains(block, "# 林见") {
-		t.Fatalf("missing heading: %q", block)
+	for _, want := range []string{
+		"# 林见",
+		"说话方式：低声",
+		"对白示例：别回头。",
+		"对白示例：走快点。",
+		"目标：活下去",
+		"别名：阿见、林队长",
+		"武器：短刀",
+	} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("missing %q in block:\n%s", want, block)
+		}
 	}
-	if !strings.Contains(block, "说话方式：低声") {
-		t.Fatalf("missing voice: %q", block)
+	for _, unwanted := range []string{"身份：", "人物记忆", "对其他人物的印象与态度", "不应输出"} {
+		if strings.Contains(block, unwanted) {
+			t.Fatalf("unexpected %q in block:\n%s", unwanted, block)
+		}
 	}
-	if strings.Contains(block, "身份：") {
-		t.Fatalf("empty field kept: %q", block)
+
+	trimmed := CharacterBlockForAnchor(card, true)
+	for _, unwanted := range []string{"目标：", "别名：", "武器："} {
+		if strings.Contains(trimmed, unwanted) {
+			t.Fatalf("anchor-trimmed block kept %q:\n%s", unwanted, trimmed)
+		}
+	}
+
+	emptyFields := CharacterBlock(models.CharacterCard{Name: "无名"})
+	if emptyFields != "# 无名\n（仅保留姓名与视角身份）" {
+		t.Fatalf("emptyFields = %q", emptyFields)
+	}
+	if got := CharacterBlock(models.CharacterCard{}); got != "" {
+		t.Fatalf("empty card should be skipped, got %q", got)
 	}
 }
 
 func TestWritingBlockOrder(t *testing.T) {
 	world := models.NewWorldBook()
 	world.StyleTemplate = "仿写模板正文"
+	world.PlotOutline = "全书方向梗概"
 	world.Events = []models.EventCard{models.NewEventCard("开场")}
-	world.WorldbookEntries = []models.WorldbookEntry{{ID: "w1", Title: "城", Body: "某城", Enabled: true}}
+	world.WorldbookEntries = []models.WorldbookEntry{
+		{ID: "w1", Title: "城", Body: "某城", Enabled: true},
+		{ID: "w-skip", Title: "演绎剧本", Body: "应跳过", Enabled: true},
+	}
 	world.Characters = []models.CharacterCard{{ID: "c1", Name: "林见", Enabled: new(true)}}
 	world.LongTermRules = "保持第一人称。"
 	world.SummarySourceHash = (models.SummaryKey{}).SourceHash([]string{"user:m1:hash"})
@@ -66,22 +99,34 @@ func TestWritingBlockOrder(t *testing.T) {
 	settings.EnabledUniverseEntryIDs = []string{"u1"}
 
 	assembly := From(world, "正文", "补充", settings, "p1", []string{"u1"}, TailBodyRange(2))
+	assembly.StyleSkill = &StyleSkillInput{ID: "st1", Name: "冷峻", Prompt: "短句"}
+	assembly.ContinuationAnchor = "上一轮回复末尾"
 	blocks := WritingBlocks(assembly)
 	keys := make([]string, 0, len(blocks))
 	for _, block := range blocks {
 		keys = append(keys, block.Key)
 	}
 	want := []string{
-		"assistant:project:p1", "preset:global", "skill:s1", "rules:ai-flavor",
-		"universe:u1", "world:imitation-template", "world:plot-outline",
-		"worldbook:w1", "character:c1", "summary:long-term",
-		"body:authoritative",
+		"preset:global", "skill:s1", "preference:style", "universe:u1",
+		"task:writing-pov", "skill:style:st1", "character:c1", "worldbook:w1",
+		"body:authoritative", "task:continuation-anchor", "world:imitation-template",
+		assembly.SummaryBlockKey(), "world:plot-outline",
 	}
 	if strings.Join(keys, "|") != strings.Join(want, "|") {
 		t.Fatalf("keys = %v, want %v", keys, want)
 	}
-	if got := blocks[len(blocks)-1].Title; !strings.Contains(got, "末尾 2 字") {
-		t.Fatalf("body range title = %q", got)
+	if !strings.Contains(assembly.PlotOutline, "【整篇梗概·仅供方向参考】") || !strings.Contains(assembly.PlotOutline, "【已记录事件·事实优先】") {
+		t.Fatalf("plot outline not merged: %q", assembly.PlotOutline)
+	}
+	bodyIdx := -1
+	for i, b := range blocks {
+		if b.Key == "body:authoritative" {
+			bodyIdx = i
+			break
+		}
+	}
+	if bodyIdx < 0 || !strings.Contains(blocks[bodyIdx].Title, "末尾 2 字") {
+		t.Fatalf("body range title = %q", blocks[bodyIdx].Title)
 	}
 	sourceIDs := assembly.SourceIDs()
 	if strings.Join(keys, "|") != strings.Join(sourceIDs, "|") {

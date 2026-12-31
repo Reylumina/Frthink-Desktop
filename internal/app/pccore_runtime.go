@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -26,6 +27,7 @@ const interfaceIPCacheTTL = 8 * time.Second
 // those goroutines work without calling back into the UI thread.
 type coreRuntimeState struct {
 	openProjectID         string
+	settings              models.AppSettings
 	provider              models.ProviderSetting
 	hasProvider           bool
 	apiKey                string
@@ -73,7 +75,16 @@ func (c *pcCoreController) initServer() {
 			c.confirmBodyConflict(projectID, recovery)
 		})
 	})
+	c.pcCore.ConfigureProviderRuntime(c.app.ai, c.loadCoreProviderConfig)
 	c.refreshRuntime()
+}
+
+func (c *pcCoreController) loadCoreProviderConfig() (models.AppSettings, models.ProviderSetting, string, error) {
+	state := c.coreState.Load()
+	if state == nil || !state.hasProvider {
+		return models.AppSettings{}, models.ProviderSetting{}, "", errors.New("未配置可用的 AI 服务商")
+	}
+	return state.settings, state.provider, state.apiKey, nil
 }
 
 // refreshRuntime publishes a thread-safe snapshot of the open project and
@@ -84,6 +95,7 @@ func (c *pcCoreController) refreshRuntime() {
 	}
 	settings := &c.app.settings
 	state := &coreRuntimeState{
+		settings:              models.CloneAppSettings(*settings),
 		summaryModel:          strings.TrimSpace(settings.SummaryModel),
 		worldBuildInstruction: settings.WorldBuildInstruction,
 		inputBudgetTokens:     settings.InputBudgetTokens,
@@ -435,6 +447,46 @@ func (c *pcCoreController) discoveredAddresses() []settingsview.PCCoreAddress {
 	return addrs
 }
 
+const maxDiagnosticListItems = 50
+
+func (c *pcCoreController) recentDiagnosticEvents() []settingsview.DiagnosticItem {
+	if c.app.diagnostics == nil {
+		return nil
+	}
+	events := c.app.diagnostics.Events()
+	if len(events) == 0 {
+		return nil
+	}
+	start := max(0, len(events)-maxDiagnosticListItems)
+	out := make([]settingsview.DiagnosticItem, 0, len(events)-start)
+	for i := len(events) - 1; i >= start; i-- {
+		ev := events[i]
+		var errParts []string
+		if s := strings.TrimSpace(ev.Failure); s != "" {
+			errParts = append(errParts, s)
+		}
+		if s := strings.TrimSpace(ev.GatewayFailure); s != "" && s != strings.TrimSpace(ev.Failure) {
+			errParts = append(errParts, s)
+		}
+		if s := strings.TrimSpace(ev.TransportDetail); s != "" {
+			errParts = append(errParts, s)
+		}
+		if ev.HTTPStatus > 0 {
+			errParts = append(errParts, fmt.Sprintf("HTTP %d", ev.HTTPStatus))
+		}
+		out = append(out, settingsview.DiagnosticItem{
+			Timestamp:       ev.Timestamp,
+			Operation:       ev.Operation,
+			Stage:           ev.Stage,
+			Result:          ev.Result,
+			FailureCategory: ev.FailureCategory,
+			ElapsedMs:       ev.ElapsedMs,
+			ErrorDetail:     strings.Join(errParts, " · "),
+		})
+	}
+	return out
+}
+
 func (c *pcCoreController) diagnosticsCard() {
 	settingsview.RenderDiagnosticsCard(settingsview.DiagnosticsCardProps{
 		Rev: &c.rev,
@@ -444,7 +496,9 @@ func (c *pcCoreController) diagnosticsCard() {
 			}
 			return c.app.diagnostics.Count()
 		},
-		OnExport: c.exportDiagnosticsReport,
+		Events:      c.recentDiagnosticEvents,
+		OnCopyError: c.app.copyMessageText,
+		OnExport:    c.exportDiagnosticsReport,
 		OnClear: func() {
 			if d := c.app.diagnostics; d != nil {
 				d.Clear()

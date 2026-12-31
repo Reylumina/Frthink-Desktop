@@ -97,3 +97,27 @@ func TestRenderRevisionDialogInteractions(t *testing.T) {
 		t.Fatal("expected OnClose fired")
 	}
 }
+
+func TestRenderRevisionBackgroundHint(t *testing.T) {
+	opened := false
+	tt := ui.NewTester(func() {
+		ui.Row().Children(func() {
+			RenderRevisionBackgroundHint(1, 3, "处理中", func() {
+				opened = true
+			})
+		})
+	}, 520, 120)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	const want = "自修改已在后台运行 (2/3) · 查看"
+	if !tt.HasText(want) {
+		t.Fatalf("background hint missing %q; texts=%q", want, tt.Texts())
+	}
+	if err := tt.Click(want); err != nil {
+		t.Fatalf("click background hint: %v", err)
+	}
+	if !opened {
+		t.Fatal("expected onOpen callback fired")
+	}
+}

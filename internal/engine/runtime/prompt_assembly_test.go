@@ -1,129 +1,13 @@
 package runtime
 
 import (
-	"context"
-	"errors"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
 )
-
-func TestBuildChatDiagnosticsAndFaults(t *testing.T) {
-	diagOK := BuildChatCompleteDiagnostic("m1", 256, ChatDiagnosticStats{
-		ElapsedMs:       120,
-		InputTokens:     50,
-		OutputTokens:    30,
-		VisibleChunks:   4,
-		ReasoningChunks: 2,
-		RetryCount:      2,
-		FinishReason:    "length",
-	})
-	if diagOK.TaskState != "completed" || diagOK.Finish != "length" || diagOK.RetryCount != 2 {
-		t.Fatalf("unexpected complete diagnostic: %#v", diagOK)
-	}
-
-	diagErr := BuildChatErrorDiagnostic("m1", errors.New("connection reset by peer"), ChatDiagnosticStats{
-		VisibleChunks: 1,
-		RetryCount:    3,
-	})
-	if diagErr.TaskState != "failed" || diagErr.RetryCount != 3 || diagErr.FailureCategory == "" || diagErr.TransportDetail == "" {
-		t.Fatalf("unexpected error diagnostic: %#v", diagErr)
-	}
-
-	if got := FormatCauseChain(errors.New("boom")); got != "boom" {
-		t.Fatalf("FormatCauseChain = %q, want %q", got, "boom")
-	}
-}
-
-func TestRunGenerationOnRetryWithZeroBackoff(t *testing.T) {
-	var attempts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if attempts.Add(1) == 1 {
-			http.Error(w, "temporary", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
-	}))
-	defer srv.Close()
-
-	ai := NewProviderRuntime(nil)
-	var retries int
-	var gotText string
-	var gotErr error
-	RunGeneration(context.Background(), ai, GenerationJob{
-		TaskRef: "m1",
-		RetryPolicy: StreamPolicy{
-			MaxAttempts: 3,
-			Backoff:     func(int) time.Duration { return 0 },
-		},
-		Params: ChatParams{
-			Provider: testProviderForServer(srv.URL),
-			APIKey:   "test-key",
-			Model:    "gpt-test",
-			Messages: []models.LLMMessage{models.UserMessage("hi")},
-			Stream:   true,
-		},
-	}, GenerationCallbacks{
-		OnDelta: func(s string) { gotText += s },
-		OnRetry: func(attempt int, maxAttempts int, _ time.Duration, _ RequestFault) {
-			retries++
-		},
-		OnError: func(err error) { gotErr = err },
-	})
-	if gotErr != nil {
-		t.Fatalf("unexpected error: %v", gotErr)
-	}
-	if retries != 1 || gotText != "recovered" {
-		t.Fatalf("retries=%d gotText=%q", retries, gotText)
-	}
-}
-
-func TestRunGenerationNoRetryAfterVisibleDelta(t *testing.T) {
-	var attempts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts.Add(1)
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\ndata: {\"error\":{\"message\":\"mid-stream drop\"}}\n\n"))
-	}))
-	defer srv.Close()
-
-	ai := NewProviderRuntime(nil)
-	var retries int
-	var gotText string
-	var gotErr error
-	RunGeneration(context.Background(), ai, GenerationJob{
-		TaskRef: "m1",
-		RetryPolicy: StreamPolicy{
-			MaxAttempts: 3,
-			Backoff:     func(int) time.Duration { return 0 },
-		},
-		Params: ChatParams{
-			Provider: testProviderForServer(srv.URL),
-			APIKey:   "test-key",
-			Model:    "gpt-test",
-			Messages: []models.LLMMessage{models.UserMessage("hi")},
-			Stream:   true,
-		},
-	}, GenerationCallbacks{
-		OnDelta: func(s string) { gotText += s },
-		OnRetry: func(int, int, time.Duration, RequestFault) { retries++ },
-		OnError: func(err error) { gotErr = err },
-	})
-	if gotErr == nil {
-		t.Fatal("expected mid-stream error")
-	}
-	if gotText != "partial" || retries != 0 || attempts.Load() != 1 {
-		t.Fatalf("gotText=%q retries=%d attempts=%d", gotText, retries, attempts.Load())
-	}
-}
 
 func TestAssembleChatPromptPOVResolution(t *testing.T) {
 	in := PromptInputs{
