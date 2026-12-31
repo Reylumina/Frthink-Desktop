@@ -48,6 +48,8 @@ type Props struct {
 	SharedSources    func() []SharedSource
 
 	OnBack          func()
+	OnOpenSkills    func()
+	OnOpenCorpus    func()
 	OnSelect        func(id string)
 	OnNewEntry      func()
 	OnNewShared     func()
@@ -76,6 +78,7 @@ func Render(p Props) {
 	selection := p.Selected
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		header(p)
+		shortcutBar(p)
 		ui.Dynamic(func() {
 			p.Rev.Get()
 			entries := p.Entries()
@@ -182,6 +185,27 @@ func header(p Props) {
 				}
 			})
 		})
+	})
+}
+
+func shortcutBar(p Props) {
+	if p.OnOpenSkills == nil && p.OnOpenCorpus == nil {
+		return
+	}
+	ui.Row().Style(
+		style.Width(p.ContentWidth),
+		style.AlignSelf(style.Center),
+		style.Padding(design.Space3, 0, 0, 0),
+		style.Gap(design.Space2),
+		style.Wrap(true),
+		style.Align(style.Center),
+	).Children(func() {
+		if p.OnOpenSkills != nil {
+			kit.SecondaryButton("全局预设与 Skill / 文风库").OnClick(p.OnOpenSkills)
+		}
+		if p.OnOpenCorpus != nil {
+			kit.SecondaryButton("语料收集库").OnClick(p.OnOpenCorpus)
+		}
 	})
 }
 

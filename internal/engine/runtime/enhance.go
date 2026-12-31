@@ -3,11 +3,96 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"slices"
+	"strings"
 
 	"frthink/internal/core/enhance"
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/core/prompts"
 )
+
+// BuildEnhancedInput assembles the full enhance.Input from app settings,
+// project payload, manuscript body, and user prompt text.
+func BuildEnhancedInput(
+	settings models.AppSettings,
+	projectID string,
+	payload models.ProjectPayload,
+	body string,
+	text string,
+	mode enhance.Mode,
+) enhance.Input {
+	var rules []string
+	for line := range strings.Lines(settings.EffectiveAIFlavorRules()) {
+		if t := strings.TrimSpace(line); t != "" {
+			rules = append(rules, t)
+		}
+	}
+	userPrompt := text
+	if payload.WritingPlan != nil && payload.WritingPlan.Enabled {
+		if block := prompts.WritingPlanBlock(*payload.WritingPlan); block.Body != "" {
+			userPrompt += "\n\n" + block.Body
+		}
+	}
+	styleSkillBlock := ""
+	if sk := settings.StyleLibrary.ActiveEnabled(payload.SelectedStyleSkillID); sk != nil {
+		examples := make([]prompts.StyleExample, 0, len(sk.Examples))
+		for _, ex := range sk.Examples {
+			if t := ex.EffectiveText(); t != "" {
+				examples = append(examples, prompts.StyleExample{
+					Title: ex.Title, Plain: ex.Original, Text: t, Note: ex.EffectiveNote(), Features: slices.Clone(ex.Features),
+				})
+			}
+		}
+		styleSkillBlock = prompts.StyleSkillBlock(prompts.StyleSkillInput{
+			ID: sk.ID, Name: sk.Name, Prompt: sk.SkillPrompt, AvoidPatterns: slices.Clone(sk.AvoidPatterns), Examples: examples,
+		}).Body
+	}
+	var skillParts []string
+	if preset := strings.TrimSpace(settings.EffectiveGlobalPreset()); preset != "" {
+		skillParts = append(skillParts, preset)
+	}
+	for _, sk := range settings.Skills {
+		if sk.Enabled && strings.TrimSpace(sk.Content) != "" {
+			skillParts = append(skillParts, strings.TrimSpace(sk.Content))
+		}
+	}
+	var corpusParts []string
+	if settings.CorpusEnabled {
+		for _, lib := range settings.CorpusLibraries {
+			if !lib.Enabled || (lib.ProjectID != nil && *lib.ProjectID != projectID) {
+				continue
+			}
+			for _, e := range lib.Entries {
+				if t := strings.TrimSpace(e.Text); t != "" {
+					corpusParts = append(corpusParts, t)
+				}
+			}
+		}
+	}
+	activeChars := prompts.ActiveCharacters(payload.World)
+	povHint := prompts.WritingPOVBlock(prompts.ResolveNarrativePOV(prompts.ParseNarrativePOV(text), activeChars)).Body
+	return enhance.Input{
+		Mode:            mode,
+		UserPrompt:      userPrompt,
+		RecentContext:   body,
+		GlobalPersona:   settings.EffectiveGlobalPreset(),
+		GlobalSkill:     strings.Join(skillParts, "\n\n"),
+		WorldSummary:    payload.World.Setting,
+		Relationships:   strings.Join(payload.World.Relationships, "\n"),
+		CurrentState:    payload.World.CurrentState,
+		Characters:      models.CloneCharacterCards(payload.World.Characters),
+		MentionText:     text,
+		PlotSummary:     payload.World.PlotOutline,
+		StyleTemplate:   payload.World.StyleTemplate,
+		StyleSkillBlock: styleSkillBlock,
+		CorpusNotes:     strings.Join(corpusParts, "\n"),
+		POVHint:         povHint,
+		AIFlavorRules:   rules,
+		ForbiddenWords:  slices.Clone(settings.ForbiddenWords),
+		AIReviewEnabled: true,
+	}
+}
 
 type runtimeEnhanceCaller struct {
 	runtime  *ProviderRuntime

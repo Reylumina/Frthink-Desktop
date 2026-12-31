@@ -39,7 +39,7 @@ func TestWorldHeaderSharesWriterLeftEdge(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("对齐的书")
 	id := a.session.Project.ID
-	tt := ui.NewTester(a.View, 1440, 900)
+	tt := ui.NewTester(a.View, 1440, 1400)
 	a.router.Replace("/write/" + id)
 	settlePage(tt)
 	writerX, ok := leftEdgeOf(tt, "对齐的书")
@@ -79,7 +79,7 @@ func TestWorkbenchPagesShareTopBar(t *testing.T) {
 	a := newTestApp(t)
 	a.NewProject("统一顶栏")
 	id := a.session.Project.ID
-	tt := ui.NewTester(a.View, 1440, 900)
+	tt := ui.NewTester(a.View, 1440, 1400)
 	probes := []struct {
 		route  string
 		title  string

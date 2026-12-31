@@ -153,6 +153,10 @@ type WritingPlanDialogProps struct {
 	OnToggleEnabled      func(planID string)
 	OnSelectPlan         func(planID string)
 	OnSetStage           func(planID string, idx int)
+	OnAddStage           func(planID string)
+	OnDeleteStage        func(planID string, idx int)
+	OnUpdateStageTitle   func(planID string, idx int, title string)
+	OnUpdateStageShare   func(planID string, idx int, percent int)
 	OnUpdateStageOutline func(planID string, idx int, outline string)
 	OnDeletePlan         func(planID string)
 }
@@ -304,6 +308,9 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
+			if props.OnAddStage != nil {
+				kit.TextAction("添加阶段").OnClick(func() { props.OnAddStage(plan.ID) })
+			}
 			if props.OnToggleEnabled != nil {
 				label := "启用"
 				if plan.Enabled {
@@ -347,19 +354,50 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 				).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 						kit.StatusBadge(statusLabel, tone)
-						ui.Text(fmt.Sprintf("%d. %s", i+1, stage.Title)).Style(
-							style.FontSize(design.TypeSmallSize),
-							style.FontWeight(500),
-							kit.TextInk(),
-						)
-						ui.Text(fmt.Sprintf("%d%% · 约 %d 字", stage.WordSharePercent, stage.TargetWords(plan.TotalTargetWords))).Style(
-							style.FontSize(design.TypeCaptionSize),
-							style.FontFeatures("tnum"),
-							kit.TextMuted(),
-						)
+						if props.OnUpdateStageTitle != nil {
+							titleSig := ui.NewSignal(stage.Title)
+							ui.TextInput(titleSig).Label("阶段标题").Style(
+								style.Width(140),
+								style.FontSize(design.TypeSmallSize),
+							).OnChange(func() {
+								props.OnUpdateStageTitle(plan.ID, idx, titleSig.Peek())
+							})
+						} else {
+							ui.Text(fmt.Sprintf("%d. %s", i+1, stage.Title)).Style(
+								style.FontSize(design.TypeSmallSize),
+								style.FontWeight(500),
+								kit.TextInk(),
+							)
+						}
+						if props.OnUpdateStageShare != nil {
+							shareSig := ui.NewSignal(strconv.Itoa(stage.WordSharePercent))
+							ui.TextInput(shareSig).Label("字数占比").Style(
+								style.Width(52),
+								style.FontSize(design.TypeCaptionSize),
+								style.FontFeatures("tnum"),
+							).OnChange(func() {
+								if n, err := strconv.Atoi(strings.TrimSpace(shareSig.Peek())); err == nil && n > 0 && n <= 100 {
+									props.OnUpdateStageShare(plan.ID, idx, n)
+								}
+							})
+							ui.Text(fmt.Sprintf("%% · 约 %d 字", stage.TargetWords(plan.TotalTargetWords))).Style(
+								style.FontSize(design.TypeCaptionSize),
+								style.FontFeatures("tnum"),
+								kit.TextMuted(),
+							)
+						} else {
+							ui.Text(fmt.Sprintf("%d%% · 约 %d 字", stage.WordSharePercent, stage.TargetWords(plan.TotalTargetWords))).Style(
+								style.FontSize(design.TypeCaptionSize),
+								style.FontFeatures("tnum"),
+								kit.TextMuted(),
+							)
+						}
 						ui.Spacer().Style(style.Grow(1))
 						if props.OnSetStage != nil && i != plan.ActiveStageIndex {
 							kit.TextAction("设当前").OnClick(func() { props.OnSetStage(plan.ID, idx) })
+						}
+						if props.OnDeleteStage != nil && len(plan.Stages) > 2 {
+							kit.TextAction("删除").OnClick(func() { props.OnDeleteStage(plan.ID, idx) })
 						}
 					})
 					ui.TextArea(outlineSig).Style(

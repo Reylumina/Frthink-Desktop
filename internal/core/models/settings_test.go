@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -76,5 +77,36 @@ func TestNewSettingsInitializesCompliancePreset(t *testing.T) {
 	}
 	if len(legacy.AIFlavorRuleItems) != 2 || legacy.AIFlavorRuleItems[0].Text != "规则一" {
 		t.Fatalf("Normalize AIFlavorRuleItems = %+v", legacy.AIFlavorRuleItems)
+	}
+}
+
+func TestParseForbiddenWords(t *testing.T) {
+	got := ParseForbiddenWords(" 宛如，仿佛, 突然间；\n宛如;\r\n  不禁  ")
+	want := []string{"宛如", "仿佛", "突然间", "不禁"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ParseForbiddenWords = %v, want %v", got, want)
+	}
+	if empty := ParseForbiddenWords(" , ;\n "); len(empty) != 0 {
+		t.Fatalf("ParseForbiddenWords(empty) = %v, want empty", empty)
+	}
+}
+
+func TestSkillCategoryAndForbiddenWordsJSON(t *testing.T) {
+	s := NewSettings()
+	s.ForbiddenWords = []string{"宛如", "仿佛"}
+	s.Skills = []Skill{{ID: "sk1", Name: "文风", Category: "style", Content: "内容", Enabled: true}}
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundtrip AppSettings
+	if err := json.Unmarshal(data, &roundtrip); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(roundtrip.ForbiddenWords, s.ForbiddenWords) {
+		t.Fatalf("ForbiddenWords = %v, want %v", roundtrip.ForbiddenWords, s.ForbiddenWords)
+	}
+	if len(roundtrip.Skills) != 1 || roundtrip.Skills[0].Category != "style" {
+		t.Fatalf("Skills = %+v", roundtrip.Skills)
 	}
 }

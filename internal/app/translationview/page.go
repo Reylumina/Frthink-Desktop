@@ -55,6 +55,20 @@ type Props struct {
 	OnAddGlossary        func(source, target string) bool
 	OnToggleGlossary     func(id string, enabled bool)
 	OnRemoveGlossary     func(id string)
+	ActiveTab            *ui.Signal[Tab]
+	SourceCharCount      int
+	OnExportText         func()
+	OnImportTranslation  func()
+	RemoteConfigured     bool
+	RemoteTasks          []ManageTaskItem
+	RemoteTaskStatus     string
+	RemoteTaskError      string
+	RemoteTaskBusy       bool
+	OnSubmitRemoteTask   func()
+	OnRefreshRemoteTasks func()
+	OnPauseRemoteTask    func(id string)
+	OnResumeRemoteTask   func(id string)
+	OnOpenPCCoreSettings func()
 }
 
 // Render draws the desktop bilingual translation workbench: on wide screens
@@ -63,6 +77,10 @@ type Props struct {
 func Render(p Props) {
 	if p.MenuKey == nil {
 		p.MenuKey = ui.NewSignal("")
+	}
+	activeTab := p.ActiveTab
+	if activeTab == nil {
+		activeTab = ui.NewSignal(TabSegment)
 	}
 
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
@@ -76,6 +94,10 @@ func Render(p Props) {
 					style.FontWeight(600),
 					kit.TextInk(),
 				)
+				kit.SegmentedTabs(activeTab, []kit.TabItem[Tab]{
+					{Value: TabSegment, Label: "分段翻译"},
+					{Value: TabManage, Label: "译文管理"},
+				}, "翻译视图")
 				if !p.Narrow {
 					keepOneLine(ui.Text(p.ProviderLabel).Style(
 						kit.TextTertiary(),
@@ -96,37 +118,43 @@ func Render(p Props) {
 			})
 		})
 
-		if p.Narrow {
-			ui.Column().Style(
-				style.Grow(1),
-				style.Width(style.Fill),
-				style.Padding(design.Space3, design.Space4),
-				style.Gap(design.Space3),
-			).Children(func() {
-				sourceCard(p, true)
-				controlCard(p)
-				glossaryCard(p)
-				segmentPane(p)
-			})
-			return
-		}
+		ui.Dynamic(func() {
+			if activeTab.Get() == TabManage {
+				renderManageView(p)
+				return
+			}
+			if p.Narrow {
+				ui.Column().Style(
+					style.Grow(1),
+					style.Width(style.Fill),
+					style.Padding(design.Space3, design.Space4),
+					style.Gap(design.Space3),
+				).Children(func() {
+					sourceCard(p, true)
+					controlCard(p)
+					glossaryCard(p)
+					segmentPane(p)
+				})
+				return
+			}
 
-		band := min(p.PageWidth-design.Space8, 1240)
-		ui.Row().Style(
-			style.Grow(1),
-			style.Width(band),
-			style.AlignSelf(style.Center),
-			style.Padding(design.Space4, 0, design.Space5, 0),
-			style.Gap(design.Space4),
-			style.Align(style.Stretch),
-		).Children(func() {
-			ui.Column().Style(style.Width(380), style.Height(style.Fill), style.Gap(design.Space4)).Children(func() {
-				sourceCard(p, false)
-				controlCard(p)
-				glossaryCard(p)
-			})
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
-				segmentPane(p)
+			band := min(p.PageWidth-design.Space8, 1240)
+			ui.Row().Style(
+				style.Grow(1),
+				style.Width(band),
+				style.AlignSelf(style.Center),
+				style.Padding(design.Space4, 0, design.Space5, 0),
+				style.Gap(design.Space4),
+				style.Align(style.Stretch),
+			).Children(func() {
+				ui.Column().Style(style.Width(380), style.Height(style.Fill), style.Gap(design.Space4)).Children(func() {
+					sourceCard(p, false)
+					controlCard(p)
+					glossaryCard(p)
+				})
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+					segmentPane(p)
+				})
 			})
 		})
 	})

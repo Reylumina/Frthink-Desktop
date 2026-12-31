@@ -25,31 +25,56 @@ type PCCoreAddress struct {
 	URL   string
 }
 
+// RemoteTaskItem is a plain view-model entry for one remote managed translation task.
+type RemoteTaskItem struct {
+	ID        string
+	ProjectID string
+	Model     string
+	Status    string
+	Completed int
+	Total     int
+	Error     string
+}
+
 // PCCoreCardProps configures the pure, Props-driven PC Core settings card.
 type PCCoreCardProps struct {
-	Running          bool
-	RunningAddr      string
-	BackendLabels    []string
-	BackendChoice    string
-	OnBackendChange  func(label string)
-	ShowFallbackNote bool
-	Enabled          bool
-	OnToggleEnabled  func(enabled bool)
-	BindOptions      []PCCoreBindOption
-	BindChoice       string
-	OnBindModeChange func(label string)
-	PortDraft        *string
-	DefaultPortLabel string
-	OnPortChange     func()
-	Token            *string
-	MinTokenLen      int
-	ShowTokenWarning bool
-	OnTokenChange    func()
-	OnGenerateToken  func()
-	OnCopyToken      func()
-	OnApplyRestart   func()
-	Addresses        []PCCoreAddress
-	OnCopyAddress    func(url string)
+	Running               bool
+	RunningAddr           string
+	BackendLabels         []string
+	BackendChoice         string
+	OnBackendChange       func(label string)
+	ShowFallbackNote      bool
+	Enabled               bool
+	OnToggleEnabled       func(enabled bool)
+	BindOptions           []PCCoreBindOption
+	BindChoice            string
+	OnBindModeChange      func(label string)
+	PortDraft             *string
+	DefaultPortLabel      string
+	OnPortChange          func()
+	Token                 *string
+	MinTokenLen           int
+	ShowTokenWarning      bool
+	OnTokenChange         func()
+	OnGenerateToken       func()
+	OnCopyToken           func()
+	OnApplyRestart        func()
+	Addresses             []PCCoreAddress
+	OnCopyAddress         func(url string)
+	RemoteURL             *string
+	RemoteToken           *string
+	RemoteStatus          string
+	RemoteError           string
+	RemoteBusy            bool
+	RemoteModels          []string
+	RemoteTasks           []RemoteTaskItem
+	OnRemoteSave          func()
+	OnRemoteTest          func()
+	OnRemoteRefreshModels func()
+	OnRemoteCopyModel     func(modelID string)
+	OnRemoteRefreshTasks  func()
+	OnRemotePauseTask     func(id string)
+	OnRemoteResumeTask    func(id string)
 }
 
 // RenderPCCoreCard renders the PC Core runtime, listen mode, token, and LAN address card.
@@ -76,6 +101,8 @@ func RenderPCCoreCard(p PCCoreCardProps) {
 		pcCoreBindPortRow(p)
 		pcCoreTokenSection(p)
 		pcCoreAddressRows(p)
+		kit.HairlineRule()
+		pcCoreRemoteSection(p)
 	})
 }
 
@@ -190,6 +217,150 @@ func pcCoreAddressRows(p PCCoreCardProps) {
 	for _, address := range p.Addresses {
 		pcCoreAddressRow(address.Label, address.URL, p.OnCopyAddress)
 	}
+}
+
+func pcCoreRemoteSection(p PCCoreCardProps) {
+	ctx := ui.Current()
+	remoteURL := p.RemoteURL
+	if remoteURL == nil {
+		remoteURL = new(string)
+	}
+	remoteToken := p.RemoteToken
+	if remoteToken == nil {
+		remoteToken = new(string)
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space3)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+			ui.Text("连接远端 PC Core").Style(
+				style.FontSize(design.TypeUISize),
+				style.FontWeight(600),
+				kit.TextInk(),
+				style.Grow(1),
+			)
+			if p.RemoteStatus != "" {
+				kit.StatusPill(p.RemoteStatus, kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Success }))
+			}
+		})
+		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+			Label("远端地址（URL）")
+			TextInput(remoteURL, "远端地址（URL）", "http://192.168.1.10:19888", false)
+		})
+		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+			Label("访问令牌（Token）")
+			TextInput(remoteToken, "访问令牌（Token）", "远端设备令牌", true)
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
+			kit.SecondaryButton("保存连接").Disabled(p.RemoteBusy).OnClick(func() {
+				if p.OnRemoteSave != nil {
+					p.OnRemoteSave()
+				}
+			})
+			kit.SecondaryButton("测试连接").Disabled(p.RemoteBusy).OnClick(func() {
+				if p.OnRemoteTest != nil {
+					p.OnRemoteTest()
+				}
+			})
+			kit.SecondaryButton("刷新本地模型").Disabled(p.RemoteBusy).OnClick(func() {
+				if p.OnRemoteRefreshModels != nil {
+					p.OnRemoteRefreshModels()
+				}
+			})
+			kit.SecondaryButton("刷新托管任务").Disabled(p.RemoteBusy).OnClick(func() {
+				if p.OnRemoteRefreshTasks != nil {
+					p.OnRemoteRefreshTasks()
+				}
+			})
+		})
+		if p.RemoteError != "" {
+			ui.Text(p.RemoteError).Style(
+				style.FontSize(design.TypeCaptionSize),
+				kit.TextDanger(),
+			)
+		}
+		if len(p.RemoteModels) > 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				Label(fmt.Sprintf("已发现本地模型（%d）", len(p.RemoteModels)))
+				for _, modelID := range p.RemoteModels {
+					id := modelID
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+						ui.Text(id).Style(
+							style.FontSize(design.TypeSmallSize),
+							kit.TextInk(),
+							style.Grow(1),
+							style.MaxLines(1),
+						)
+						kit.TextAction("复制模型").OnClick(func() {
+							if p.OnRemoteCopyModel != nil {
+								p.OnRemoteCopyModel(id)
+							}
+						})
+					})
+				}
+			})
+		}
+		if len(p.RemoteTasks) > 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				Label(fmt.Sprintf("远端托管任务（%d）", len(p.RemoteTasks)))
+				for _, task := range p.RemoteTasks {
+					pcCoreRemoteTaskRow(task, p.RemoteBusy, p.OnRemotePauseTask, p.OnRemoteResumeTask)
+				}
+			})
+		}
+	})
+}
+
+func pcCoreRemoteTaskRow(task RemoteTaskItem, busy bool, onPause, onResume func(string)) {
+	shortID := task.ID
+	if len(shortID) > 10 {
+		shortID = shortID[:10]
+	}
+	status := strings.ToLower(strings.TrimSpace(task.Status))
+	tone := kit.StatusNeutral
+	switch status {
+	case "completed", "done":
+		tone = kit.StatusSuccess
+	case "failed", "error":
+		tone = kit.StatusDanger
+	case "paused":
+		tone = kit.StatusWarning
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+			ui.Text(shortID).Style(style.FontSize(design.TypeSmallSize), kit.TextInk(), style.FontFeatures("tnum"))
+			kit.StatusBadge(cmpStatusLabel(task.Status), tone)
+			ui.Textf("%d/%d", task.Completed, task.Total).Style(
+				style.FontSize(design.TypeCaptionSize),
+				kit.TextMuted(),
+				style.FontFeatures("tnum"),
+				style.Grow(1),
+			)
+			switch status {
+			case "paused":
+				kit.TextAction("继续").Disabled(busy).OnClick(func() {
+					if onResume != nil {
+						onResume(task.ID)
+					}
+				})
+			case "running", "queued", "pending", "starting":
+				kit.TextAction("暂停").Disabled(busy).OnClick(func() {
+					if onPause != nil {
+						onPause(task.ID)
+					}
+				})
+			}
+		})
+		if task.Error != "" {
+			ui.Text(task.Error).Style(style.FontSize(design.TypeCaptionSize), kit.TextDanger(), style.MaxLines(2))
+		}
+	})
+}
+
+func cmpStatusLabel(status string) string {
+	s := strings.TrimSpace(status)
+	if s == "" {
+		return "unknown"
+	}
+	return s
 }
 
 func pcCoreAddressRow(label, url string, onCopy func(string)) {

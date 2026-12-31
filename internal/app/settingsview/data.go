@@ -3,6 +3,7 @@ package settingsview
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -244,11 +245,14 @@ func StorageSection(p StorageProps) {
 
 // AboutProps configures the about settings tab.
 type AboutProps struct {
-	Icon        ui.ImageSource
-	UpdaterCard func()
+	Icon               ui.ImageSource
+	UpdaterCard        func()
+	CrashReport        string
+	OnCopyCrashReport  func()
+	OnClearCrashReport func()
 }
 
-// AboutSection renders the application attribution and updater cards.
+// AboutSection renders the application attribution, updater and crash report cards.
 func AboutSection(p AboutProps) {
 	ctx := ui.Current()
 	SectionShell(func() {
@@ -281,6 +285,51 @@ func AboutSection(p AboutProps) {
 		if p.UpdaterCard != nil {
 			p.UpdaterCard()
 		}
+		crashReportCard(p)
+	})
+}
+
+func crashReportCard(p AboutProps) {
+	ctx := ui.Current()
+	muted := kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })
+	ModuleCard(ModuleHead{
+		Title: "崩溃日志",
+		Hint:  "记录最近一次启动或运行时捕获的异常堆栈（last_crash.txt）。",
+		Actions: func() {
+			if strings.TrimSpace(p.CrashReport) == "" {
+				return
+			}
+			kit.SecondaryButton("复制日志").OnClick(func() {
+				if p.OnCopyCrashReport != nil {
+					p.OnCopyCrashReport()
+				}
+			})
+			kit.DangerAction("清除日志").OnClick(func() {
+				if p.OnClearCrashReport != nil {
+					p.OnClearCrashReport()
+				}
+			})
+		},
+	}, func() {
+		if strings.TrimSpace(p.CrashReport) == "" {
+			ui.Text("暂无崩溃记录").Style(
+				style.FontSize(design.TypeSmallSize),
+				style.TextColor(muted),
+			)
+			return
+		}
+		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(
+			style.Width(style.Fill),
+			style.MaxHeight(220),
+			style.Padding(design.Space2, design.Space3),
+			style.Radius(design.RadiusTight),
+			style.Background(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Hover })),
+		).Children(func() {
+			ui.Text(p.CrashReport).Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Ink })),
+			)
+		})
 	})
 }
 

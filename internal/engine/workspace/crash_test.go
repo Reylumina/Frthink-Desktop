@@ -30,3 +30,34 @@ func TestWriteCrashReportEmptyRoot(t *testing.T) {
 		t.Fatal("expected error for empty root")
 	}
 }
+
+func TestServiceReadAndClearCrashReport(t *testing.T) {
+	svc, st := newTestService(t)
+
+	got, err := svc.ReadCrashReport()
+	if err != nil || got != "" {
+		t.Fatalf("absent ReadCrashReport = (%q, %v), want (\"\", nil)", got, err)
+	}
+	if err := svc.ClearCrashReport(); err != nil {
+		t.Fatalf("absent ClearCrashReport = %v, want nil", err)
+	}
+
+	if err := WriteCrashReport(st.Root, "test panic", []byte("stack line")); err != nil {
+		t.Fatalf("WriteCrashReport: %v", err)
+	}
+	got, err = svc.ReadCrashReport()
+	if err != nil {
+		t.Fatalf("ReadCrashReport: %v", err)
+	}
+	if !strings.Contains(got, "panic: test panic") || !strings.Contains(got, "stack line") {
+		t.Fatalf("unexpected crash report: %q", got)
+	}
+
+	if err := svc.ClearCrashReport(); err != nil {
+		t.Fatalf("ClearCrashReport: %v", err)
+	}
+	got, err = svc.ReadCrashReport()
+	if err != nil || got != "" {
+		t.Fatalf("after clear ReadCrashReport = (%q, %v), want (\"\", nil)", got, err)
+	}
+}

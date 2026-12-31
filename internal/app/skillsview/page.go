@@ -32,24 +32,29 @@ type Selection interface {
 
 // Props describes everything the skills workspace needs from its owner.
 type Props struct {
-	Skills             []models.Skill
-	GlobalPresets      *ui.Store[[]models.GlobalPresetItem]
-	AIFlavorRules      *ui.Store[[]models.AIFlavorRule]
-	Selected           Selection
-	Narrow             bool
-	OnSelect           func(id string)
-	OnCreate           func()
-	OnDelete           func(id string)
-	OnConfirmDelete    func(prompt string, accept func())
-	OnAddPreset        func()
-	OnDeletePreset     func(id string)
-	OnAddFlavorRule    func()
-	OnDeleteFlavorRule func(id string)
-	OnToggle           func(id string, enabled bool)
-	OnSave             func() bool
-	OnToast            func(text string)
-	StyleLibContent    func()
-	StyleLibCount      int
+	Skills                []models.Skill
+	GlobalPresets         *ui.Store[[]models.GlobalPresetItem]
+	AIFlavorRules         *ui.Store[[]models.AIFlavorRule]
+	ForbiddenWords        []string
+	ForbiddenDraft        *ui.Signal[string]
+	Selected              Selection
+	Narrow                bool
+	OnSelect              func(id string)
+	OnCreate              func()
+	OnImportSkill         func()
+	OnDelete              func(id string)
+	OnConfirmDelete       func(prompt string, accept func())
+	OnAddPreset           func()
+	OnDeletePreset        func(id string)
+	OnAddFlavorRule       func()
+	OnDeleteFlavorRule    func(id string)
+	OnAddForbiddenWords   func(raw string)
+	OnRemoveForbiddenWord func(word string)
+	OnToggle              func(id string, enabled bool)
+	OnSave                func() bool
+	OnToast               func(text string)
+	StyleLibContent       func()
+	StyleLibCount         int
 }
 
 // Render draws the skills workspace: a master-detail pair at wide widths and a
@@ -104,7 +109,13 @@ func skillsEditor(p Props, selSig Selection) {
 func skillsList(p Props, selSig Selection, selectID func(string)) {
 	c := ui.Current()
 	sel := ui.NewSelector(selSig)
-	sectionLabel("技能")
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+		sectionLabel("技能")
+		ui.Spacer().Style(style.Grow(1))
+		if p.OnImportSkill != nil {
+			kit.TextAction("导入转通用").OnClick(p.OnImportSkill)
+		}
+	})
 	if len(p.Skills) == 0 {
 		ui.Text("还没有技能").Style(
 			style.FontSize(design.TypeCaptionSize),
@@ -229,6 +240,11 @@ func skillEditor(p Props, selected string) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 		)
 		kit.TextInput(&skill.Name).Label("技能名")
+		ui.Text("分类（可选）").Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+		)
+		kit.TextInput(&skill.Category).Label("分类").Placeholder("例如：文风、审校、叙事")
 		ui.Text("技能内容").Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
@@ -399,6 +415,72 @@ func flavorRulesEditor(p Props) {
 		})
 		ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			kit.SecondaryButton("保存").OnClick(saveNow)
+		})
+		forbiddenWordsSection(c, p)
+	})
+}
+
+func forbiddenWordsSection(c *ui.Context, p Props) {
+	draft := p.ForbiddenDraft
+	if draft == nil {
+		draft = ui.NewSignal("")
+	}
+	kit.HairlineRule()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		ui.Text("禁止词汇").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600))
+		ui.Text("支持逗号、分号或换行批量粘贴，增强写作评审会自动扫描并拦截命中词。").Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
+		)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Start)).Children(func() {
+			ui.TextArea(draft).Label("批量禁止词汇").Placeholder("例如：宛如，仿佛，突然间").Style(
+				style.Grow(1),
+				style.Height(64),
+				style.MinHeight(64),
+				style.FontSize(design.TypeSmallSize),
+			)
+			kit.SecondaryButton("批量添加").OnClick(func() {
+				raw := strings.TrimSpace(draft.Peek())
+				if raw == "" {
+					return
+				}
+				if p.OnAddForbiddenWords != nil {
+					p.OnAddForbiddenWords(raw)
+				}
+				draft.Set("")
+			})
+		})
+		if len(p.ForbiddenWords) == 0 {
+			ui.Text("还没有禁止词汇。").Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
+			)
+			return
+		}
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(design.Space1), style.Align(style.Center)).Children(func() {
+			for _, w := range p.ForbiddenWords {
+				word := w
+				ui.Row().Style(
+					style.Padding(2, design.Space2),
+					style.Gap(4),
+					style.Align(style.Center),
+					style.Radius(design.RadiusPill),
+					kit.DeskStyle(c, func(pal design.Palette) style.Attr {
+						return style.Of(
+							style.Background(pal.Sheet),
+							style.BorderWidth(1),
+							style.BorderColor(pal.Rule),
+						)
+					}),
+				).Children(func() {
+					ui.Text(word).Style(style.FontSize(design.TypeCaptionSize), kit.TextInk())
+					kit.TextAction("×").Label("删除禁止词「" + word + "」").OnClick(func() {
+						if p.OnRemoveForbiddenWord != nil {
+							p.OnRemoveForbiddenWord(word)
+						}
+					})
+				})
+			}
 		})
 	})
 }

@@ -13,7 +13,6 @@ import (
 	"frthink/internal/app/writerview"
 	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
-	"frthink/internal/core/prompts"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
@@ -169,6 +168,9 @@ func (c *writerController) chatStreamErrorBanner(s *Session) {
 		Detail:     s.StreamError,
 		CauseChain: s.StreamFaultCauseChain,
 		OnRetry:    onRetry,
+		OnCopyError: func(detail string) {
+			a.copyMessageText(detail)
+		},
 		OnDismiss: func() {
 			clearStreamFault(s)
 			bumpRevSignal(a, &c.writerChatRev)
@@ -360,7 +362,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 	bumpRevSignal(a, &c.writerChatRev)
 
 	mode := enhance.NormalizeMode(enhance.Mode(c.enhancedMode))
-	in := c.buildEnhancedInput(s, text, mode)
+	in := runtime.BuildEnhancedInput(a.settings, s.Project.ID, s.Payload, s.Body.String(), text, mode)
 	settingsSnap := models.CloneAppSettings(a.settings)
 	providerSnap := *provider
 	apiKey := a.providerCtrl.providerAPIKey(provider)
@@ -421,7 +423,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 				}
 			}
 			c.enhancedSteps = res.Steps
-			c.recordEnhancedResult(res.StatusNote, res.AdoptedRevision)
+			c.recordEnhancedResult(res)
 			a.tasks.Complete(taskrun.KindEnhancedWriting, runID, res.StatusNote)
 			s.scheduleSave(a)
 			bumpRevSignal(a, &c.writerChatRev)
@@ -610,6 +612,8 @@ func (c *writerController) userActionsMenu(s *Session, message *models.ChatMessa
 			c.withdrawMessage(s, message.ID)
 		})
 		m.Separator()
+		c.addContextModeMenuItems(m, s, message)
+		m.Separator()
 		m.Item("多选消息", func() {
 			c.beginChatSelection(s, message.ID)
 		})
@@ -620,75 +624,27 @@ func (c *writerController) userActionsMenu(s *Session, message *models.ChatMessa
 	})
 }
 
-func (c *writerController) buildEnhancedInput(s *Session, text string, mode enhance.Mode) enhance.Input {
+func (c *writerController) addContextModeMenuItems(m *popMenu, s *Session, message *models.ChatMessage) {
 	a := c.app
-	var rules []string
-	for line := range strings.Lines(a.settings.EffectiveAIFlavorRules()) {
-		if t := strings.TrimSpace(line); t != "" {
-			rules = append(rules, t)
+	cur := message.ContextModeValue()
+	choices := []struct {
+		mode  models.MessageContextMode
+		label string
+	}{
+		{models.MessageContextNormal, "正常发送"},
+		{models.MessageContextSummaryOnly, "仅发摘要"},
+		{models.MessageContextExcluded, "不发送"},
+	}
+	for _, ch := range choices {
+		label := ch.label
+		if cur == ch.mode {
+			label = "● " + label
 		}
-	}
-	userPrompt := text
-	if s.Payload.WritingPlan != nil && s.Payload.WritingPlan.Enabled {
-		if block := prompts.WritingPlanBlock(*s.Payload.WritingPlan); block.Body != "" {
-			userPrompt += "\n\n" + block.Body
-		}
-	}
-	styleSkillBlock := ""
-	if sk := a.settings.StyleLibrary.ActiveEnabled(s.Payload.SelectedStyleSkillID); sk != nil {
-		examples := make([]prompts.StyleExample, 0, len(sk.Examples))
-		for _, ex := range sk.Examples {
-			if t := ex.EffectiveText(); t != "" {
-				examples = append(examples, prompts.StyleExample{
-					Title: ex.Title, Plain: ex.Original, Text: t, Note: ex.EffectiveNote(), Features: slices.Clone(ex.Features),
-				})
-			}
-		}
-		styleSkillBlock = prompts.StyleSkillBlock(prompts.StyleSkillInput{
-			ID: sk.ID, Name: sk.Name, Prompt: sk.SkillPrompt, AvoidPatterns: slices.Clone(sk.AvoidPatterns), Examples: examples,
-		}).Body
-	}
-	var skillParts []string
-	if preset := strings.TrimSpace(a.settings.EffectiveGlobalPreset()); preset != "" {
-		skillParts = append(skillParts, preset)
-	}
-	for _, sk := range a.settings.Skills {
-		if sk.Enabled && strings.TrimSpace(sk.Content) != "" {
-			skillParts = append(skillParts, strings.TrimSpace(sk.Content))
-		}
-	}
-	var corpusParts []string
-	if a.settings.CorpusEnabled {
-		for _, lib := range a.settings.CorpusLibraries {
-			if !lib.Enabled || (lib.ProjectID != nil && *lib.ProjectID != s.Project.ID) {
-				continue
-			}
-			for _, e := range lib.Entries {
-				if t := strings.TrimSpace(e.Text); t != "" {
-					corpusParts = append(corpusParts, t)
-				}
-			}
-		}
-	}
-	activeChars := prompts.ActiveCharacters(s.Payload.World)
-	povHint := prompts.WritingPOVBlock(prompts.ResolveNarrativePOV(prompts.ParseNarrativePOV(text), activeChars)).Body
-	return enhance.Input{
-		Mode:            mode,
-		UserPrompt:      userPrompt,
-		RecentContext:   s.Body.String(),
-		GlobalPersona:   a.settings.EffectiveGlobalPreset(),
-		GlobalSkill:     strings.Join(skillParts, "\n\n"),
-		WorldSummary:    s.Payload.World.Setting,
-		Relationships:   strings.Join(s.Payload.World.Relationships, "\n"),
-		CurrentState:    s.Payload.World.CurrentState,
-		Characters:      models.CloneCharacterCards(s.Payload.World.Characters),
-		MentionText:     text,
-		PlotSummary:     s.Payload.World.PlotOutline,
-		StyleTemplate:   s.Payload.World.StyleTemplate,
-		StyleSkillBlock: styleSkillBlock,
-		CorpusNotes:     strings.Join(corpusParts, "\n"),
-		POVHint:         povHint,
-		AIFlavorRules:   rules,
-		AIReviewEnabled: true,
+		target := ch.mode
+		m.Item(label, func() {
+			message.ContextMode = target
+			s.scheduleSave(a)
+			bumpRevSignal(a, &c.writerChatRev)
+		})
 	}
 }

@@ -117,6 +117,28 @@ func (s AppSettings) EffectiveAIFlavorRules() string {
 	return strings.TrimSpace(s.AIFlavorRules)
 }
 
+// ParseForbiddenWords splits raw user input on commas, Chinese commas,
+// semicolons, Chinese semicolons, and newlines, trimming whitespace and
+// deduplicating entries while preserving order.
+func ParseForbiddenWords(raw string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	for part := range strings.FieldsFuncSeq(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == ';' || r == '；' || r == '\n' || r == '\r'
+	}) {
+		word := strings.TrimSpace(part)
+		if word == "" {
+			continue
+		}
+		if _, dup := seen[word]; dup {
+			continue
+		}
+		seen[word] = struct{}{}
+		out = append(out, word)
+	}
+	return out
+}
+
 // EffectiveSkillProfiles returns SkillProfiles if non-empty, otherwise
 // projects legacy Skills into SkillProfile values without mutating s.
 func (s AppSettings) EffectiveSkillProfiles() []SkillProfile {

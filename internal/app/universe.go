@@ -151,6 +151,8 @@ func (c *universeController) page() {
 		SharedSourcesRev: c.app.sharedSources.revSignal(),
 		SharedSources:    c.sharedSources,
 		OnBack:           func() { c.app.goBack("/library") },
+		OnOpenSkills:     func() { c.app.pushPage("/materials/skills") },
+		OnOpenCorpus:     func() { c.app.pushPage("/materials/corpus") },
 		OnSelect:         c.setSelected,
 		OnNewEntry:       c.newEntry,
 		OnNewShared:      func() { c.app.sharedSources.openModal(nil) },

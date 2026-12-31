@@ -26,6 +26,8 @@ type skillsController struct {
 
 	styleStore       *ui.Store[[]models.StyleSkill]
 	styleSelected    *ui.Signal[string]
+	styleSearch      *ui.Signal[string]
+	forbiddenDraft   *ui.Signal[string]
 	bookStyleID      *ui.Signal[string]
 	learnOpen        *ui.Signal[bool]
 	learnBusy        *ui.Signal[bool]
@@ -47,6 +49,8 @@ func newSkillsController(a *App) *skillsController {
 		app:              a,
 		styleStore:       ui.NewStore([]models.StyleSkill{}),
 		styleSelected:    ui.NewSignal(""),
+		styleSearch:      ui.NewSignal(""),
+		forbiddenDraft:   ui.NewSignal(""),
 		bookStyleID:      ui.NewSignal(""),
 		learnOpen:        ui.NewSignal(false),
 		learnBusy:        ui.NewSignal(false),
@@ -93,10 +97,13 @@ func (c *skillsController) workspace() {
 			Skills:          settings.Skills,
 			GlobalPresets:   c.app.globalPresets,
 			AIFlavorRules:   c.app.aiFlavorRules,
+			ForbiddenWords:  settings.ForbiddenWords,
+			ForbiddenDraft:  c.forbiddenDraft,
 			Selected:        c.selectedSignal(),
 			Narrow:          isNarrow() || c.app.pageWidth() < 900,
 			OnSelect:        c.setSelected,
 			OnCreate:        c.newSkill,
+			OnImportSkill:   c.openSkillImport,
 			OnDelete:        c.deleteSkill,
 			OnConfirmDelete: c.app.confirm.confirmDelete,
 			OnAddPreset: func() {
@@ -115,6 +122,8 @@ func (c *skillsController) workspace() {
 				c.app.removeAIFlavorRule(id)
 				c.app.scheduleSettingsSave()
 			},
+			OnAddForbiddenWords:   c.addForbiddenWords,
+			OnRemoveForbiddenWord: c.removeForbiddenWord,
 			OnToggle: func(id string, enabled bool) {
 				if saved := c.skillByID(id); saved != nil {
 					saved.Enabled = enabled
@@ -148,6 +157,7 @@ func (c *skillsController) styleLibraryView() {
 	stylelibview.Render(stylelibview.Props{
 		Styles:           c.styleStore,
 		Selected:         c.styleSelected,
+		StyleSearch:      c.styleSearch,
 		BookStyleID:      c.bookStyleID,
 		HasSession:       c.app.session != nil,
 		Narrow:           isNarrow() || c.app.pageWidth() < 900,
@@ -164,6 +174,7 @@ func (c *skillsController) styleLibraryView() {
 		ImportResult:     c.importResult,
 		ImportError:      c.importError,
 		OnSelect:         func(id string) { c.styleSelected.Set(id) },
+		OnCreate:         c.createBlankStyle,
 		OnToggle: func(id string, enabled bool) {
 			if s := c.app.settings.StyleLibrary.Find(id); s != nil {
 				s.Enabled = enabled
@@ -433,6 +444,55 @@ func (c *skillsController) setSelected(id string) {
 			c.selectedMemo.Set(id)
 		})
 	}
+}
+
+func (c *skillsController) createBlankStyle() {
+	skill := models.StyleSkill{
+		ID:        models.NewID(),
+		Name:      "新文风",
+		Enabled:   true,
+		CreatedAt: models.Now(),
+		UpdatedAt: models.Now(),
+	}
+	c.app.settings.StyleLibrary.Skills = append(c.app.settings.StyleLibrary.Skills, skill)
+	reconcileStore(c.styleStore, c.app.settings.StyleLibrary.Skills, func(s models.StyleSkill) string { return s.ID })
+	c.styleSelected.Set(skill.ID)
+	c.app.universe.saveSettings()
+}
+
+func (c *skillsController) openSkillImport() {
+	c.importMode.Set(workflow.ImportModeSkill)
+	c.importOpen.Set(true)
+	c.setSelected(skillsview.StyleLibID)
+	c.bumpRev()
+}
+
+func (c *skillsController) addForbiddenWords(raw string) {
+	added := models.ParseForbiddenWords(raw)
+	if len(added) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, len(c.app.settings.ForbiddenWords))
+	for _, w := range c.app.settings.ForbiddenWords {
+		seen[w] = struct{}{}
+	}
+	for _, w := range added {
+		if _, dup := seen[w]; dup {
+			continue
+		}
+		seen[w] = struct{}{}
+		c.app.settings.ForbiddenWords = append(c.app.settings.ForbiddenWords, w)
+	}
+	c.app.universe.saveSettings()
+	c.bumpRev()
+}
+
+func (c *skillsController) removeForbiddenWord(word string) {
+	c.app.settings.ForbiddenWords = slices.DeleteFunc(c.app.settings.ForbiddenWords, func(w string) bool {
+		return w == word
+	})
+	c.app.universe.saveSettings()
+	c.bumpRev()
 }
 
 func (c *skillsController) newSkill() {

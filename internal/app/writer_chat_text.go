@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/writerview"
+	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
@@ -261,29 +262,42 @@ func (c *writerController) writingPlanStrip(s *Session) {
 	})
 }
 
+func (c *writerController) mutatePlanByID(s *Session, planID string, bumpRev bool, fn func(*models.WritingPlan) bool) {
+	c.mutateWritingPlans(s, bumpRev, func() bool {
+		for i := range s.Payload.WritingPlans {
+			if s.Payload.WritingPlans[i].ID == planID && fn(&s.Payload.WritingPlans[i]) {
+				s.Payload.WritingPlans[i].UpdatedAt = models.Now()
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func (c *writerController) writingPlanDialog(s *Session) {
 	a := c.app
 	c.ensurePlanSignals()
+	mutStage := func(planID string, idx int, bump bool, fn func(*models.WritingPlanStage)) {
+		c.mutatePlanByID(s, planID, bump, func(p *models.WritingPlan) bool {
+			if idx < 0 || idx >= len(p.Stages) {
+				return false
+			}
+			fn(&p.Stages[idx])
+			return true
+		})
+	}
 	ui.Dialog(c.planOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()
 			writerview.RenderWritingPlanDialog(panel, writerview.WritingPlanDialogProps{
-				Active:          c.selectedOrActivePlan(s),
-				SavedPlans:      s.Payload.WritingPlans,
-				GoalSig:         c.planGoalSig,
-				TargetWordsSig:  c.planTargetWordsSig,
-				RevisionNoteSig: c.planRevisionNoteSig,
-				Generating:      c.planGenerating,
-				GeneratingLabel: c.planGeneratingLabel,
-				ErrorText:       c.planErrorText,
+				Active: c.selectedOrActivePlan(s), SavedPlans: s.Payload.WritingPlans,
+				GoalSig: c.planGoalSig, TargetWordsSig: c.planTargetWordsSig, RevisionNoteSig: c.planRevisionNoteSig,
+				Generating: c.planGenerating, GeneratingLabel: c.planGeneratingLabel, ErrorText: c.planErrorText,
 				OnClose:         func() { writeSignal(a, c.planOpen, false) },
 				OnGenerate:      func(goal string, words int) { c.generateWritingPlan(s, goal, words) },
 				OnPatch:         func(planID, note string) { c.patchWritingPlan(s, planID, note) },
 				OnToggleEnabled: func(planID string) { c.togglePlanEnabled(s, planID) },
-				OnSelectPlan: func(planID string) {
-					c.planSelectedID = planID
-					bumpRevSignal(a, &c.writerControlsRev)
-				},
+				OnSelectPlan:    func(planID string) { c.planSelectedID = planID; bumpRevSignal(a, &c.writerControlsRev) },
 				OnSetStage: func(planID string, idx int) {
 					c.mutateWritingPlans(s, true, func() bool {
 						updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, planID, &idx)
@@ -293,23 +307,37 @@ func (c *writerController) writingPlanDialog(s *Session) {
 						return ok
 					})
 				},
-				OnUpdateStageOutline: func(planID string, idx int, outline string) {
-					c.mutateWritingPlans(s, false, func() bool {
-						for i := range s.Payload.WritingPlans {
-							if s.Payload.WritingPlans[i].ID == planID && idx >= 0 && idx < len(s.Payload.WritingPlans[i].Stages) {
-								s.Payload.WritingPlans[i].Stages[idx].Outline = outline
-								s.Payload.WritingPlans[i].UpdatedAt = models.Now()
-								return true
-							}
-						}
-						return false
+				OnAddStage: func(planID string) {
+					c.mutatePlanByID(s, planID, true, func(p *models.WritingPlan) bool {
+						p.Stages = append(p.Stages, models.WritingPlanStage{
+							ID: models.NewID(), Title: fmt.Sprintf("阶段 %d", len(p.Stages)+1),
+							WordSharePercent: 10, Status: models.WritingPlanStagePending,
+						})
+						return true
 					})
+				},
+				OnDeleteStage: func(planID string, idx int) {
+					c.mutatePlanByID(s, planID, true, func(p *models.WritingPlan) bool {
+						if len(p.Stages) <= 2 || idx < 0 || idx >= len(p.Stages) {
+							return false
+						}
+						p.Stages = slices.Delete(p.Stages, idx, idx+1)
+						p.ActiveStageIndex = min(p.ActiveStageIndex, len(p.Stages)-1)
+						return true
+					})
+				},
+				OnUpdateStageTitle: func(id string, idx int, v string) {
+					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.Title = v })
+				},
+				OnUpdateStageShare: func(id string, idx int, v int) {
+					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.WordSharePercent = v })
+				},
+				OnUpdateStageOutline: func(id string, idx int, v string) {
+					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.Outline = v })
 				},
 				OnDeletePlan: func(planID string) {
 					c.mutateWritingPlans(s, true, func() bool {
-						s.Payload.WritingPlans = slices.DeleteFunc(s.Payload.WritingPlans, func(p models.WritingPlan) bool {
-							return p.ID == planID
-						})
+						s.Payload.WritingPlans = slices.DeleteFunc(s.Payload.WritingPlans, func(p models.WritingPlan) bool { return p.ID == planID })
 						if c.planSelectedID == planID {
 							c.planSelectedID = ""
 						}
@@ -352,7 +380,14 @@ func (c *writerController) togglePlanEnabled(s *Session, planID string) {
 	}
 }
 
-func (c *writerController) generateWritingPlan(s *Session, goal string, totalWords int) {
+func (c *writerController) runPlanTask(
+	s *Session,
+	label, title, doneToast string,
+	work func(context.Context, models.AppSettings, models.ProviderSetting, string, workflow.WritingPlanInput) (models.WritingPlan, error),
+	onSuccess func(models.WritingPlan),
+	goal string,
+	totalWords int,
+) {
 	a := c.app
 	if c.planGenerating || s == nil {
 		return
@@ -362,22 +397,18 @@ func (c *writerController) generateWritingPlan(s *Session, goal string, totalWor
 		return
 	}
 	c.planGenerating = true
-	c.planGeneratingLabel = "生成写作计划中…"
+	c.planGeneratingLabel = label
 	c.planErrorText = ""
 	bumpRevSignal(a, &c.writerControlsRev)
-
 	settings := a.snapshot()
 	provCopy := *provider
 	apiKey := a.providerCtrl.providerAPIKey(provider)
 	in := workflow.WritingPlanInput{
-		Goal:             goal,
-		TotalTargetWords: totalWords,
-		Manuscript:       s.Body.String(),
-		Plans:            models.ClonePlans(s.Payload.WritingPlans),
-		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
+		Goal: goal, TotalTargetWords: totalWords, Manuscript: s.Body.String(),
+		Plans: models.ClonePlans(s.Payload.WritingPlans), Characters: models.CloneCharacterCards(s.Payload.World.Characters),
 	}
-	runSlotTask(a, &c.planTask, taskrun.KindWritingPlan, "生成写作计划", 0, func(ctx context.Context, _ uint64) (models.WritingPlan, error) {
-		return a.ai.GenerateWritingPlan(ctx, settings, provCopy, apiKey, in)
+	runSlotTask(a, &c.planTask, taskrun.KindWritingPlan, title, 0, func(ctx context.Context, _ uint64) (models.WritingPlan, error) {
+		return work(ctx, settings, provCopy, apiKey, in)
 	}, func(res slotTaskResult[models.WritingPlan]) {
 		if !res.Current {
 			return
@@ -395,21 +426,27 @@ func (c *writerController) generateWritingPlan(s *Session, goal string, totalWor
 			bumpRevSignal(a, &c.writerControlsRev)
 			return
 		}
-		plan := res.Value
-		plan.Enabled = true
-		c.mutateWritingPlans(s, true, func() bool {
-			s.Payload.WritingPlans = append(s.Payload.WritingPlans, plan)
-			c.planSelectedID = plan.ID
-			return true
-		})
-		a.tasks.Complete(taskrun.KindWritingPlan, res.Run, plan.DisplayTitle())
-		a.Toast("已生成并启用写作计划")
+		onSuccess(res.Value)
+		a.tasks.Complete(taskrun.KindWritingPlan, res.Run, res.Value.DisplayTitle())
+		a.Toast(doneToast)
 	})
 }
 
+func (c *writerController) generateWritingPlan(s *Session, goal string, totalWords int) {
+	c.runPlanTask(s, "生成写作计划中…", "生成写作计划", "已生成并启用写作计划",
+		c.app.ai.GenerateWritingPlan,
+		func(plan models.WritingPlan) {
+			plan.Enabled = true
+			c.mutateWritingPlans(s, true, func() bool {
+				s.Payload.WritingPlans = append(s.Payload.WritingPlans, plan)
+				c.planSelectedID = plan.ID
+				return true
+			})
+		}, goal, totalWords)
+}
+
 func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
-	a := c.app
-	if c.planGenerating || s == nil {
+	if s == nil {
 		return
 	}
 	var target *models.WritingPlan
@@ -422,66 +459,32 @@ func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
 	if target == nil {
 		return
 	}
-	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
-	if !ok {
-		return
-	}
-	c.planGenerating = true
-	c.planGeneratingLabel = "修补细纲中…"
-	c.planErrorText = ""
-	bumpRevSignal(a, &c.writerControlsRev)
-
-	settings := a.snapshot()
-	provCopy := *provider
-	apiKey := a.providerCtrl.providerAPIKey(provider)
 	existing := *models.ClonePlan(target)
-	in := workflow.WritingPlanInput{
-		Goal:             cmp.Or(strings.TrimSpace(c.planGoalSig.Peek()), existing.Goal),
-		TotalTargetWords: existing.TotalTargetWords,
-		Manuscript:       s.Body.String(),
-		Plans:            models.ClonePlans(s.Payload.WritingPlans),
-		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
-	}
-	runSlotTask(a, &c.planTask, taskrun.KindWritingPlan, "修补写作计划", 0, func(ctx context.Context, _ uint64) (models.WritingPlan, error) {
-		return a.ai.PatchWritingPlan(ctx, settings, provCopy, apiKey, in, existing, note)
-	}, func(res slotTaskResult[models.WritingPlan]) {
-		if !res.Current {
-			return
-		}
-		c.planGenerating = false
-		c.planGeneratingLabel = ""
-		if res.Canceled {
-			a.tasks.Cancel(taskrun.KindWritingPlan, res.Run)
-			bumpRevSignal(a, &c.writerControlsRev)
-			return
-		}
-		if res.Err != nil {
-			c.planErrorText = res.Err.Error()
-			a.tasks.Fail(taskrun.KindWritingPlan, res.Run, res.Err.Error())
-			bumpRevSignal(a, &c.writerControlsRev)
-			return
-		}
-		patched := res.Value
-		c.mutateWritingPlans(s, true, func() bool {
-			for i := range s.Payload.WritingPlans {
-				if s.Payload.WritingPlans[i].ID == existing.ID {
-					s.Payload.WritingPlans[i] = patched
-					return true
-				}
-			}
-			return true
-		})
-		writeSignal(a, c.planRevisionNoteSig, "")
-		a.tasks.Complete(taskrun.KindWritingPlan, res.Run, patched.DisplayTitle())
-		a.Toast("已修补写作计划细纲")
-	})
+	goal := cmp.Or(strings.TrimSpace(c.planGoalSig.Peek()), existing.Goal)
+	c.runPlanTask(s, "修补细纲中…", "修补写作计划", "已修补写作计划细纲",
+		func(ctx context.Context, st models.AppSettings, pr models.ProviderSetting, key string, in workflow.WritingPlanInput) (models.WritingPlan, error) {
+			return c.app.ai.PatchWritingPlan(ctx, st, pr, key, in, existing, note)
+		},
+		func(patched models.WritingPlan) {
+			c.mutatePlanByID(s, existing.ID, true, func(p *models.WritingPlan) bool {
+				*p = patched
+				return true
+			})
+			writeSignal(c.app, c.planRevisionNoteSig, "")
+		}, goal, existing.TotalTargetWords)
 }
 
-func (c *writerController) recordEnhancedResult(note string, adopted bool) {
+func (c *writerController) recordEnhancedResult(res enhance.Result) {
 	st := c.ensureRevision()
-	st.lastEnhancedNote = strings.TrimSpace(note)
-	st.lastEnhancedAdopted = adopted
-	st.hasEnhancedResult = st.lastEnhancedNote != ""
+	st.lastEnhancedNote = strings.TrimSpace(res.StatusNote)
+	st.lastEnhancedAdopted = res.AdoptedRevision
+	st.lastEnhancedDraft = res.DraftText
+	st.lastEnhancedRevised = res.RevisedText
+	st.lastEnhancedHits = slices.Clone(res.ForbiddenHits)
+	if st.enhancedDiffOpen != nil {
+		writeSignal(c.app, st.enhancedDiffOpen, false)
+	}
+	st.hasEnhancedResult = st.lastEnhancedNote != "" || st.lastEnhancedDraft != "" || st.lastEnhancedRevised != "" || len(st.lastEnhancedHits) > 0
 }
 
 func (c *writerController) clearEnhancedResult() {
@@ -490,6 +493,12 @@ func (c *writerController) clearEnhancedResult() {
 	}
 	c.rev.lastEnhancedNote = ""
 	c.rev.lastEnhancedAdopted = false
+	c.rev.lastEnhancedDraft = ""
+	c.rev.lastEnhancedRevised = ""
+	c.rev.lastEnhancedHits = nil
+	if c.rev.enhancedDiffOpen != nil {
+		writeSignal(c.app, c.rev.enhancedDiffOpen, false)
+	}
 	c.rev.hasEnhancedResult = false
 }
 
@@ -505,7 +514,14 @@ func (c *writerController) renderWriterStatusStrips() {
 		writerview.RenderEnhancedProgress(c.enhancedSteps)
 	}
 	if st != nil && !c.enhancedRunning && st.hasEnhancedResult {
-		writerview.RenderEnhancedResultBanner(st.lastEnhancedNote, st.lastEnhancedAdopted)
+		writerview.RenderEnhancedResult(writerview.EnhancedResultProps{
+			Note:          st.lastEnhancedNote,
+			Adopted:       st.lastEnhancedAdopted,
+			Draft:         st.lastEnhancedDraft,
+			Revised:       st.lastEnhancedRevised,
+			ForbiddenHits: st.lastEnhancedHits,
+			DiffOpen:      st.enhancedDiffOpen,
+		})
 	}
 }
 

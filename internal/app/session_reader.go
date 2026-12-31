@@ -563,6 +563,20 @@ func (r *sessionReader) ClearReaderBookmark(a *App) {
 	r.bumpReaderBody()
 }
 
+// StepReaderParagraph moves the reader viewport by delta paragraphs.
+func (r *sessionReader) StepReaderParagraph(delta int) {
+	count := r.readerParagraphCount()
+	if count == 0 {
+		return
+	}
+	current := max(r.readerIndexForOffset(r.readerTopOffset()), 0)
+	next := max(0, min(count-1, current+delta))
+	r.session.Payload.ReaderOffset = r.readerParagraphUTF16(next)
+	r.readerJumpRow = next + 1
+	r.scrollReaderTo(next, style.Start)
+	r.readerJumpPending = true
+}
+
 // StepReaderChapter moves delta chapters from the one containing top.
 func (r *sessionReader) StepReaderChapter(delta, top int) {
 	chapters := r.session.Payload.Chapters

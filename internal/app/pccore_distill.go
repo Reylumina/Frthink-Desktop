@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
+	"frthink/internal/app/worldview"
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/distill"
 	"frthink/internal/core/models"
@@ -66,13 +69,23 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 	}
 	const label = "重型蒸馏"
 	world := s.Payload.World
+	preset := worldview.HeavyPresetByKey(c.app.world.heavyDistillState().presetKey)
+	globalPersona := strings.TrimSpace(c.app.settings.WorldBuildInstruction)
+	if preset.Persona != "" {
+		if globalPersona != "" {
+			globalPersona += "\n\n" + preset.Persona
+		} else {
+			globalPersona = preset.Persona
+		}
+	}
 	baseline := &models.DistillationBaseline{
 		SourceID:           s.Project.ID,
 		BaselineRevision:   s.Project.Revision,
 		Characters:         models.CloneCharacterCards(world.Characters),
 		PlotEvents:         models.CloneEventCards(world.Events),
 		ImitationTemplate:  world.StyleTemplate,
-		GlobalPersona:      c.app.settings.WorldBuildInstruction,
+		MaxCharacters:      c.app.world.heavyDistillState().maxCharacters,
+		GlobalPersona:      globalPersona,
 		DistillInstruction: world.DistillInstruction,
 	}
 	var checkpoint models.OnlineDistillationCheckpoint
@@ -205,19 +218,20 @@ func (c *pcCoreController) finishHeavyDistillation(
 	}
 	c.app.tasks.Complete(taskrun.KindDistillation, run, label+"已完成，待确认合入")
 	if len(patch.Conflicts) > 0 {
-		c.app.confirm.ask(
-			label+"发现设定冲突",
-			fmt.Sprintf("检测到 %d 处人物设定差异（例如「%s」）。\n确定 = 合并全部新设定（含冲突项），取消 = 暂不合入本次蒸馏结果。", len(patch.Conflicts), patch.Conflicts[0].Subject),
-			false,
-			func() {
-				if c.app.session != s {
-					return
-				}
-				ac, ae := applyPatch()
-				c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, ac, ae))
-				c.app.world.invalidateWorld()
-			},
-		)
+		hd := c.app.world.heavyDistillState()
+		decisions := make([]bool, len(patch.Conflicts))
+		for i := range decisions {
+			decisions[i] = true
+		}
+		hd.pending = &pendingHeavyDistill{
+			session:    s,
+			label:      label,
+			sourceHash: sourceHash,
+			patch:      patch,
+		}
+		hd.conflictDecisions = decisions
+		hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
+		hd.conflictOpen.Set(true)
 		return
 	}
 	summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
@@ -369,4 +383,83 @@ func (c *pcCoreController) verifyWorldEvidence(s *Session) {
 	s.scheduleSave(c.app)
 	c.app.Toast(fmt.Sprintf("核验完成：已核验 %d，证据未通过 %d", report.VerifiedCount, report.UnverifiedCount))
 	c.app.world.invalidateWorld()
+}
+
+type pendingHeavyDistill struct {
+	session    *Session
+	label      string
+	sourceHash string
+	patch      models.VerifiedPatch
+}
+
+type heavyDistillState struct {
+	presetKey         string
+	maxCharacters     int
+	conflictOpen      *ui.Signal[bool]
+	conflictRev       ui.Signal[uint64]
+	conflictDecisions []bool
+	pending           *pendingHeavyDistill
+}
+
+func (c *worldController) heavyDistillState() *heavyDistillState {
+	if c.heavyDistill == nil {
+		c.heavyDistill = &heavyDistillState{
+			presetKey:    worldview.HeavyPresets[0].Key,
+			conflictOpen: ui.NewSignal(false),
+		}
+	}
+	return c.heavyDistill
+}
+
+func (c *worldController) conflictDialogProps(s *Session) *worldview.ConflictProps {
+	hd := c.heavyDistillState()
+	if hd.pending == nil || hd.pending.session != s {
+		return nil
+	}
+	pending := hd.pending
+	return &worldview.ConflictProps{
+		Open:      hd.conflictOpen,
+		Title:     pending.label + "冲突裁决",
+		Conflicts: pending.patch.Conflicts,
+		Decisions: hd.conflictDecisions,
+		Rev:       &hd.conflictRev,
+		OnToggle: func(index int, adopt bool) {
+			if index >= 0 && index < len(hd.conflictDecisions) {
+				hd.conflictDecisions[index] = adopt
+				hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
+			}
+		},
+		OnAdoptAll: func() {
+			for i := range hd.conflictDecisions {
+				hd.conflictDecisions[i] = true
+			}
+			hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
+		},
+		OnKeepAll: func() {
+			clear(hd.conflictDecisions)
+			hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
+		},
+		OnCancel: func() {
+			hd.conflictOpen.Set(false)
+			hd.pending = nil
+			c.app.Toast("已取消合入本次蒸馏结果")
+		},
+		OnApply: func() {
+			hd.conflictOpen.Set(false)
+			hd.pending = nil
+			if c.app.session != s {
+				return
+			}
+			filtered := worldview.FilterPatchByConflicts(pending.patch, hd.conflictDecisions)
+			ac, ae := runtime.ApplyVerifiedPatch(&s.Payload.World, filtered, true)
+			s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
+				SourceHash: pending.sourceHash,
+				Start:      pending.patch.Cursor.ProcessedUTF16,
+				Stage:      3,
+			}
+			s.SaveNow(c.app)
+			c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", pending.label, ac, ae))
+			c.invalidateWorld()
+		},
+	}
 }

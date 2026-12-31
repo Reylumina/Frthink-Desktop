@@ -61,6 +61,7 @@ type worldController struct {
 	quickRequestCount     int
 	quickStageLabel       string
 	quickDraft            *distill.QuickSynthesisDraft
+	heavyDistill          *heavyDistillState
 }
 
 func newWorldController(a *App) *worldController {
@@ -406,7 +407,12 @@ func (c *worldController) worldSetting(s *Session) {
 			shared.link(s, id, linked)
 			c.invalidateWorld()
 		},
-		OnEditShared: func(id string) { shared.openModal(shared.byID(id)) },
+		OnEditShared:          func(id string) { shared.openModal(shared.byID(id)) },
+		HeavyPresetKey:        c.heavyDistillState().presetKey,
+		HeavyMaxCharacters:    c.heavyDistillState().maxCharacters,
+		OnSelectHeavyPreset:   func(key string) { c.heavyDistillState().presetKey = key; c.invalidateWorld() },
+		OnSelectHeavyMaxChars: func(limit int) { c.heavyDistillState().maxCharacters = limit; c.invalidateWorld() },
+		ConflictDialog:        c.conflictDialogProps(s),
 		DistillV2: &worldview.DistillV2Props{
 			DistillInstruction: &s.Payload.World.DistillInstruction,
 			Facts:              s.Payload.World.EvidenceFacts,

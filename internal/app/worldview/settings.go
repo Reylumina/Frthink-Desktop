@@ -61,6 +61,12 @@ type SettingProps struct {
 	OnEditShared       func(id string)
 
 	DistillV2 *DistillV2Props
+
+	HeavyPresetKey        string
+	HeavyMaxCharacters    int
+	OnSelectHeavyPreset   func(key string)
+	OnSelectHeavyMaxChars func(limit int)
+	ConflictDialog        *ConflictProps
 }
 
 // SettingSection renders the world overview tab: sync summary, local/shared
@@ -84,6 +90,9 @@ func SettingSection(p SettingProps) {
 			settingNarrativeCards(p)
 		})
 	})
+	if p.ConflictDialog != nil {
+		RenderConflictDialog(*p.ConflictDialog)
+	}
 }
 
 func settingSyncCard(p SettingProps) {
@@ -115,6 +124,43 @@ func settingSyncCard(p SettingProps) {
 			settingStatsRow(p.WordCount, enabledChars, enabledEntries)
 			settingActionsRow(p)
 		}
+		settingHeavyDistillBar(p)
+	})
+}
+
+func settingHeavyDistillBar(p SettingProps) {
+	ctx := ui.Current()
+	muted := kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })
+	accent := kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Accent })
+	activePreset := HeavyPresetByKey(p.HeavyPresetKey).Key
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Gap(design.Space3),
+		style.Wrap(true),
+		style.Align(style.Center),
+	).Children(func() {
+		ui.Row().Style(style.Gap(design.Space1), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Text("蒸馏预设").Style(style.FontSize(design.TypeCaptionSize), style.TextColor(muted))
+			for _, preset := range HeavyPresets {
+				key := preset.Key
+				optionChip(preset.Label, activePreset == key, accent).OnClick(func() {
+					if p.OnSelectHeavyPreset != nil {
+						p.OnSelectHeavyPreset(key)
+					}
+				})
+			}
+		})
+		ui.Row().Style(style.Gap(design.Space1), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Text("人物上限").Style(style.FontSize(design.TypeCaptionSize), style.TextColor(muted))
+			for _, choice := range MaxCharacterChoices {
+				limit := choice.Limit
+				optionChip(choice.Label, p.HeavyMaxCharacters == limit, accent).OnClick(func() {
+					if p.OnSelectHeavyMaxChars != nil {
+						p.OnSelectHeavyMaxChars(limit)
+					}
+				})
+			}
+		})
 	})
 }
 

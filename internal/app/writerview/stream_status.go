@@ -13,12 +13,13 @@ import (
 // FaultBannerProps configures the classified streaming fault banner shown at
 // the bottom of the writer chat transcript.
 type FaultBannerProps struct {
-	Category   string
-	Summary    string
-	Detail     string
-	CauseChain string
-	OnRetry    func()
-	OnDismiss  func()
+	Category    string
+	Summary     string
+	Detail      string
+	CauseChain  string
+	OnRetry     func()
+	OnCopyError func(detail string)
+	OnDismiss   func()
 }
 
 // RenderRecoveryBanner renders a subtle accent status strip while the stream
@@ -108,6 +109,20 @@ func RenderFaultBanner(props FaultBannerProps) {
 							expanded.Set(!open)
 						})
 					})
+				}
+				if props.OnCopyError != nil {
+					copyText := detail
+					if copyText == "" {
+						copyText = summary
+					}
+					if cause != "" && cause != copyText {
+						copyText = strings.TrimSpace(copyText + "\n" + cause)
+					}
+					if copyText != "" {
+						kit.TextAction("复制报错").OnClick(func() {
+							props.OnCopyError(copyText)
+						})
+					}
 				}
 				if props.OnRetry != nil {
 					kit.TextAction("重试").OnClick(func() {

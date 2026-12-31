@@ -295,3 +295,57 @@ func TestPreviewTruncatesSingleAndMultiLine(t *testing.T) {
 		})
 	}
 }
+
+func TestForbiddenWordsAndImportSkillAndCategory(t *testing.T) {
+	draft := ui.NewSignal("宛如，仿佛")
+	var added, removed string
+	var importSkill bool
+	skills := []models.Skill{{ID: "s1", Name: "叙事", Category: "写作", Content: "内容", Enabled: true}}
+	selected := ui.NewSignal(FlavorID)
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Skills:                skills,
+			GlobalPresets:         ui.NewStore([]models.GlobalPresetItem{}),
+			AIFlavorRules:         ui.NewStore([]models.AIFlavorRule{}),
+			ForbiddenWords:        []string{"突然"},
+			ForbiddenDraft:        draft,
+			Selected:              selected,
+			OnImportSkill:         func() { importSkill = true },
+			OnAddForbiddenWords:   func(raw string) { added = raw },
+			OnRemoveForbiddenWord: func(word string) { removed = word },
+		})
+	}, 1280, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"禁止词汇", "突然", "导入转通用"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("批量添加"); err != nil {
+		t.Fatalf("click batch add: %v", err)
+	}
+	if added != "宛如，仿佛" {
+		t.Fatalf("added = %q, want 宛如，仿佛", added)
+	}
+	if err := tt.Click("删除禁止词「突然」"); err != nil {
+		t.Fatalf("click remove chip: %v", err)
+	}
+	if removed != "突然" {
+		t.Fatalf("removed = %q, want 突然", removed)
+	}
+	if err := tt.Click("导入转通用"); err != nil {
+		t.Fatalf("click import skill: %v", err)
+	}
+	if !importSkill {
+		t.Fatal("expected OnImportSkill fired")
+	}
+
+	selected.Set("s1")
+	tt.Frame()
+	cat, ok := tt.AccessByRole(ui.RoleTextField, "分类")
+	if !ok || cat.Value != "写作" {
+		t.Fatalf("category field = %+v, %v", cat, ok)
+	}
+}

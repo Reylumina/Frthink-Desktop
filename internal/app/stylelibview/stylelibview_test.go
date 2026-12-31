@@ -100,3 +100,49 @@ func TestStyleLibraryViewRendersAndHandlesActions(t *testing.T) {
 		t.Fatalf("learn panel missing button: %q", tt.Texts())
 	}
 }
+
+func TestStyleLibraryCreateSearchAndExamples(t *testing.T) {
+	store := ui.NewStore([]models.StyleSkill{
+		{ID: "s1", Name: "冷峻白描", Summary: "克制", Tags: []string{"短句"}, Enabled: true},
+		{ID: "s2", Name: "华丽古风", Summary: "辞藻", Tags: []string{"古言"}, Enabled: true},
+	})
+	selected := ui.NewSignal("s1")
+	search := ui.NewSignal("")
+	created := false
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Styles:      store,
+			Selected:    selected,
+			StyleSearch: search,
+			OnCreate:    func() { created = true },
+		})
+	}, 1280, 1200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if err := tt.Click("新建空白文风"); err != nil {
+		t.Fatalf("click create blank style: %v", err)
+	}
+	if !created {
+		t.Fatal("expected OnCreate fired")
+	}
+
+	search.Set("古风")
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "冷峻白描"); ok {
+		t.Fatalf("search filter kept non-matching list item 冷峻白描")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "华丽古风"); !ok {
+		t.Fatalf("search filter hid matching list item 华丽古风")
+	}
+	search.Set("")
+	tt.Frame()
+
+	if err := tt.Click("添加范例"); err != nil {
+		t.Fatalf("click add example: %v", err)
+	}
+	tt.Frame()
+	if len(store.Peek()[0].Examples) != 1 {
+		t.Fatalf("examples len = %d, want 1", len(store.Peek()[0].Examples))
+	}
+}

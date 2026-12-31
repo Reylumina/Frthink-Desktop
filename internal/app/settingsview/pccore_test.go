@@ -219,3 +219,64 @@ func TestRenderDiagnosticsCardExpandAndCopyError(t *testing.T) {
 		t.Fatalf("event detail should be hidden after collapse; texts=%q", tt.Texts())
 	}
 }
+
+func TestRenderPCCoreCardRemotePairingAndTasks(t *testing.T) {
+	remoteURL := "http://192.168.1.20:19888"
+	remoteToken := "remote-token"
+	var saved, tested, refreshedModels, refreshedTasks bool
+	var copiedModel, pausedID, resumedID string
+
+	tt := ui.NewTester(func() {
+		RenderPCCoreCard(PCCoreCardProps{
+			BackendLabels:         []string{"在线蒸馏（当前模型）"},
+			BackendChoice:         "在线蒸馏（当前模型）",
+			BindOptions:           []PCCoreBindOption{{Key: "loopback", Label: "仅本机回环 (127.0.0.1)"}},
+			BindChoice:            "仅本机回环 (127.0.0.1)",
+			RemoteURL:             &remoteURL,
+			RemoteToken:           &remoteToken,
+			RemoteStatus:          "已连接 v0.5.46",
+			RemoteModels:          []string{"core-local/qwen2.5-14b"},
+			RemoteTasks:           []RemoteTaskItem{{ID: "abcdef1234567890", Status: "running", Completed: 2, Total: 5}, {ID: "1234567890abcdef", Status: "paused", Completed: 1, Total: 4}},
+			OnRemoteSave:          func() { saved = true },
+			OnRemoteTest:          func() { tested = true },
+			OnRemoteRefreshModels: func() { refreshedModels = true },
+			OnRemoteCopyModel:     func(id string) { copiedModel = id },
+			OnRemoteRefreshTasks:  func() { refreshedTasks = true },
+			OnRemotePauseTask:     func(id string) { pausedID = id },
+			OnRemoteResumeTask:    func(id string) { resumedID = id },
+		})
+	}, 960, 1200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{
+		"连接远端 PC Core",
+		"已连接 v0.5.46",
+		"保存连接",
+		"测试连接",
+		"刷新本地模型",
+		"刷新托管任务",
+		"core-local/qwen2.5-14b",
+		"2/5",
+		"1/4",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("remote PC Core card missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+
+	for _, btn := range []string{"保存连接", "测试连接", "刷新本地模型", "刷新托管任务", "复制模型", "暂停", "继续"} {
+		if err := tt.Click(btn); err != nil {
+			t.Fatalf("click %s: %v", btn, err)
+		}
+	}
+	if !saved || !tested || !refreshedModels || !refreshedTasks {
+		t.Fatalf("callbacks saved=%v tested=%v models=%v tasks=%v", saved, tested, refreshedModels, refreshedTasks)
+	}
+	if copiedModel != "core-local/qwen2.5-14b" {
+		t.Fatalf("copiedModel=%q", copiedModel)
+	}
+	if pausedID != "abcdef1234567890" || resumedID != "1234567890abcdef" {
+		t.Fatalf("pausedID=%q resumedID=%q", pausedID, resumedID)
+	}
+}

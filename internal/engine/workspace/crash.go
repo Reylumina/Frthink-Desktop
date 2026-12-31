@@ -1,8 +1,10 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,4 +39,32 @@ func WriteCrashReport(root string, recovered any, stack []byte) error {
 		_, err := io.WriteString(w, b.String())
 		return err
 	})
+}
+
+// ReadCrashReport returns the contents of <root>/last_crash.txt, or ("", nil)
+// when no crash report exists.
+func (s *Service) ReadCrashReport() (string, error) {
+	if s == nil || s.store == nil || strings.TrimSpace(s.store.Root) == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(filepath.Join(s.store.Root, CrashReportFile))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	return string(data), nil
+}
+
+// ClearCrashReport removes <root>/last_crash.txt if present.
+func (s *Service) ClearCrashReport() error {
+	if s == nil || s.store == nil || strings.TrimSpace(s.store.Root) == "" {
+		return nil
+	}
+	err := os.Remove(filepath.Join(s.store.Root, CrashReportFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }

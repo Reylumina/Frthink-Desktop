@@ -142,9 +142,10 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 			}
 			return r.ReaderMatches[index]
 		},
-		HasBookmark:    r.hasReaderBookmarks,
-		Bookmarks:      r.readerBookmarks,
-		PendingJumpRow: r.readerJumpRow,
+		HasBookmark:           r.hasReaderBookmarks,
+		Bookmarks:             r.readerBookmarks,
+		HasContinuationAnchor: s.Payload.ContinuationAnchor != nil,
+		PendingJumpRow:        r.readerJumpRow,
 		OnListReady: func(list *ui.ListElement[int, int]) {
 			r.ReaderList = list
 			a.scrollReaderToPendingOffset(s, list)
@@ -177,6 +178,21 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 		},
 		OnPreviousMatch: func() { r.NextReaderMatch(-1) },
 		OnNextMatch:     func() { r.NextReaderMatch(1) },
+		OnPreviousParagraph: func() {
+			r.StepReaderParagraph(-1)
+			r.bumpChrome(a)
+		},
+		OnNextParagraph: func() {
+			r.StepReaderParagraph(1)
+			r.bumpChrome(a)
+		},
+		OnJumpContinuationAnchor: func() {
+			if s.Payload.ContinuationAnchor == nil {
+				return
+			}
+			r.JumpReaderToOffset(*s.Payload.ContinuationAnchor)
+			r.bumpChrome(a)
+		},
 		OnPreviousChapter: func() {
 			r.StepReaderChapter(-1, r.readerTopOffset())
 			r.bumpChrome(a)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -51,6 +52,15 @@ type pcCoreController struct {
 	lanIPs         []string
 	tailscaleIPs   []string
 	corePortDraft  string
+	remoteLoaded   bool
+	remoteURL      string
+	remoteToken    string
+	remoteEnabled  bool
+	remoteStatus   string
+	remoteErr      string
+	remoteBusy     bool
+	remoteModels   []string
+	remoteTasks    []runtime.TranslationTask
 	rev            ui.Signal[uint64]
 }
 
@@ -332,7 +342,157 @@ var pcCoreBindOptions = []settingsview.PCCoreBindOption{
 	{Key: models.CoreBindLoopback, Label: "仅本机回环 (127.0.0.1)"},
 }
 
+func (c *pcCoreController) ensureRemoteLoaded() {
+	if c.remoteLoaded || c.app == nil || c.app.ws == nil {
+		return
+	}
+	c.remoteLoaded = true
+	cfg, err := c.app.ws.LoadRemoteCoreConfig()
+	if err != nil {
+		c.remoteErr = err.Error()
+		return
+	}
+	c.remoteURL = cfg.BaseURL
+	c.remoteToken = cfg.Token
+	c.remoteEnabled = cfg.Enabled
+}
+
+func (c *pcCoreController) remoteConfig() workspace.RemoteCoreConfig {
+	c.ensureRemoteLoaded()
+	return workspace.RemoteCoreConfig{
+		BaseURL: c.remoteURL,
+		Token:   c.remoteToken,
+		Enabled: c.remoteEnabled || strings.TrimSpace(c.remoteURL) != "",
+	}.Normalized()
+}
+
+func (c *pcCoreController) saveRemoteConfig() {
+	cfg := c.remoteConfig()
+	c.remoteURL = cfg.BaseURL
+	c.remoteToken = cfg.Token
+	c.remoteEnabled = cfg.Enabled
+	if c.app.ws == nil {
+		return
+	}
+	if err := c.app.ws.SaveRemoteCoreConfig(cfg); err != nil {
+		c.remoteErr = "保存失败：" + err.Error()
+		c.bumpRev()
+		return
+	}
+	c.remoteErr = ""
+	c.app.Toast("已保存远端 PC Core 连接")
+	c.bumpRev()
+}
+
+func (c *pcCoreController) runRemoteOp(fn func(ctx context.Context, cfg workspace.RemoteCoreConfig) error) {
+	cfg := c.remoteConfig()
+	c.remoteBusy = true
+	c.remoteErr = ""
+	c.bumpRev()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := fn(ctx, cfg)
+		c.app.runOnUI(func() {
+			c.remoteBusy = false
+			if err != nil {
+				c.remoteErr = err.Error()
+			}
+			c.bumpRev()
+		})
+	}()
+}
+
+func (c *pcCoreController) testRemoteCore() {
+	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
+		st, err := c.app.ai.TestRemoteCore(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		label := "已连接"
+		if st.Version != "" {
+			label += " v" + st.Version
+		}
+		c.app.runOnUI(func() {
+			c.remoteStatus = label
+			c.app.Toast("远端 PC Core 连接成功")
+		})
+		return nil
+	})
+}
+
+func (c *pcCoreController) refreshRemoteModels() {
+	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
+		modelsList, err := c.app.ai.ListRemoteLocalModels(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		c.app.runOnUI(func() {
+			c.remoteModels = modelsList
+			c.app.Toast(fmt.Sprintf("已发现 %d 个本地模型", len(modelsList)))
+		})
+		return nil
+	})
+}
+
+func (c *pcCoreController) refreshRemoteTasks() {
+	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
+		tasks, err := c.app.ai.ListRemoteTranslationTasks(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		c.app.runOnUI(func() {
+			c.remoteTasks = tasks
+		})
+		return nil
+	})
+}
+
+func (c *pcCoreController) controlRemoteTask(id string, pause bool) {
+	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
+		var (
+			updated runtime.TranslationTask
+			err     error
+		)
+		if pause {
+			updated, err = c.app.ai.PauseRemoteTranslationTask(ctx, cfg, id)
+		} else {
+			updated, err = c.app.ai.ResumeRemoteTranslationTask(ctx, cfg, id)
+		}
+		if err != nil {
+			return err
+		}
+		c.app.runOnUI(func() {
+			for i := range c.remoteTasks {
+				if c.remoteTasks[i].ID == updated.ID {
+					c.remoteTasks[i] = updated
+					return
+				}
+			}
+			c.remoteTasks = append(c.remoteTasks, updated)
+		})
+		return nil
+	})
+}
+
+func (c *pcCoreController) remoteTaskItems() []settingsview.RemoteTaskItem {
+	out := make([]settingsview.RemoteTaskItem, len(c.remoteTasks))
+	for i, tk := range c.remoteTasks {
+		out[i] = settingsview.RemoteTaskItem{
+			ID:        tk.ID,
+			ProjectID: tk.ProjectID,
+			Model:     tk.Model,
+			Status:    tk.Status,
+			Completed: tk.Completed,
+			Total:     tk.Total,
+			Error:     tk.Error,
+		}
+	}
+	return out
+}
+
 func (c *pcCoreController) card() {
+	c.ensureRemoteLoaded()
 	settings := &c.app.settings
 	backendValues := [...]distillBackend{distillBackendOnline, distillBackendPCCore}
 	backendLabels := []string{"在线蒸馏（当前模型）", "本地 PC Core 服务"}
@@ -405,8 +565,22 @@ func (c *pcCoreController) card() {
 				c.syncServer()
 				c.app.scheduleSettingsSave()
 			},
-			Addresses:     c.discoveredAddresses(),
-			OnCopyAddress: c.app.copyMessageText,
+			Addresses:             c.discoveredAddresses(),
+			OnCopyAddress:         c.app.copyMessageText,
+			RemoteURL:             &c.remoteURL,
+			RemoteToken:           &c.remoteToken,
+			RemoteStatus:          c.remoteStatus,
+			RemoteError:           c.remoteErr,
+			RemoteBusy:            c.remoteBusy,
+			RemoteModels:          c.remoteModels,
+			RemoteTasks:           c.remoteTaskItems(),
+			OnRemoteSave:          c.saveRemoteConfig,
+			OnRemoteTest:          c.testRemoteCore,
+			OnRemoteRefreshModels: c.refreshRemoteModels,
+			OnRemoteCopyModel:     c.app.copyMessageText,
+			OnRemoteRefreshTasks:  c.refreshRemoteTasks,
+			OnRemotePauseTask:     func(id string) { c.controlRemoteTask(id, true) },
+			OnRemoteResumeTask:    func(id string) { c.controlRemoteTask(id, false) },
 		})
 	})
 }

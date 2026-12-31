@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/app/writerview"
+	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
 	"frthink/internal/core/revision"
@@ -294,6 +295,8 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 		m.Item("回退到此", func() {
 			c.rollbackTo(s, message.ID)
 		})
+		m.Separator()
+		c.addContextModeMenuItems(m, s, message)
 		if message.HasBranches() {
 			m.Separator()
 			m.Item("清理历史版本", func() {
@@ -349,19 +352,27 @@ type revisionState struct {
 	translateTask       taskrun.Slot
 	lastEnhancedNote    string
 	lastEnhancedAdopted bool
+	lastEnhancedDraft   string
+	lastEnhancedRevised string
+	lastEnhancedHits    []enhance.ForbiddenHit
+	enhancedDiffOpen    *ui.Signal[bool]
 	hasEnhancedResult   bool
 }
 
 func (c *writerController) ensureRevision() *revisionState {
 	if c.rev == nil {
 		c.rev = &revisionState{
-			open:           ui.NewSignal(false),
-			instructionSig: ui.NewSignal(""),
-			mode:           revision.ModeStyle,
-			editOpen:       ui.NewSignal(false),
-			editTextSig:    ui.NewSignal(""),
-			translateOpen:  ui.NewSignal(false),
+			open:             ui.NewSignal(false),
+			instructionSig:   ui.NewSignal(""),
+			mode:             revision.ModeStyle,
+			editOpen:         ui.NewSignal(false),
+			editTextSig:      ui.NewSignal(""),
+			translateOpen:    ui.NewSignal(false),
+			enhancedDiffOpen: ui.NewSignal(false),
 		}
+	}
+	if c.rev.enhancedDiffOpen == nil {
+		c.rev.enhancedDiffOpen = ui.NewSignal(false)
 	}
 	if c.rev.editOpen == nil {
 		c.rev.editOpen = ui.NewSignal(false)
@@ -398,6 +409,12 @@ func (c *writerController) resetRevision() {
 	c.rev.translateText = ""
 	c.rev.lastEnhancedNote = ""
 	c.rev.lastEnhancedAdopted = false
+	c.rev.lastEnhancedDraft = ""
+	c.rev.lastEnhancedRevised = ""
+	c.rev.lastEnhancedHits = nil
+	if c.rev.enhancedDiffOpen != nil {
+		writeSignal(c.app, c.rev.enhancedDiffOpen, false)
+	}
 	c.rev.hasEnhancedResult = false
 }
 

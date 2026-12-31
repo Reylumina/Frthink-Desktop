@@ -120,4 +120,36 @@ func TestWritingPlanStripAndDialogRender(t *testing.T) {
 	if !genCalled {
 		t.Fatal("expected OnGenerate with preset 12000")
 	}
+
+	// Stage editing actions (add/delete when > 2 stages).
+	var addedPlan, deletedPlan string
+	deletedIdx := -1
+	threeStage := *models.ClonePlan(plan)
+	threeStage.Stages = append(threeStage.Stages, models.WritingPlanStage{
+		ID: "s3", Title: "尾声", WordSharePercent: 20, Status: models.WritingPlanStagePending,
+	})
+	tt4 := ui.NewTester(func() {
+		RenderWritingPlanDialog(ui.Column(), WritingPlanDialogProps{
+			Active:             &threeStage,
+			SavedPlans:         []models.WritingPlan{threeStage},
+			OnAddStage:         func(id string) { addedPlan = id },
+			OnDeleteStage:      func(id string, idx int) { deletedPlan, deletedIdx = id, idx },
+			OnUpdateStageTitle: func(string, int, string) {},
+			OnUpdateStageShare: func(string, int, int) {},
+		})
+	}, 720, 720)
+	t.Cleanup(tt4.Close)
+	tt4.Frame()
+	if err := tt4.Click("添加阶段"); err != nil {
+		t.Fatalf("click add stage: %v", err)
+	}
+	if addedPlan != "p1" {
+		t.Fatalf("addedPlan = %q, want p1", addedPlan)
+	}
+	if err := tt4.Click("删除"); err != nil {
+		t.Fatalf("click delete stage: %v", err)
+	}
+	if deletedPlan != "p1" || deletedIdx != 0 {
+		t.Fatalf("deleted = (%q, %d), want (p1, 0)", deletedPlan, deletedIdx)
+	}
 }

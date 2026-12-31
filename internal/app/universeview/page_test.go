@@ -302,3 +302,27 @@ func TestPreviewTruncatesSingleAndMultiLine(t *testing.T) {
 		})
 	}
 }
+
+func TestShortcutBarLinksToSkillsAndCorpus(t *testing.T) {
+	var openedSkills, openedCorpus bool
+	tt := ui.NewTester(func() {
+		Render(Props{
+			UIFont:       design.FontFamily,
+			ContentWidth: 1120,
+			OnOpenSkills: func() { openedSkills = true },
+			OnOpenCorpus: func() { openedCorpus = true },
+		})
+	}, 1280, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if err := tt.Click("全局预设与 Skill / 文风库"); err != nil {
+		t.Fatalf("click skills shortcut: %v", err)
+	}
+	if err := tt.Click("语料收集库"); err != nil {
+		t.Fatalf("click corpus shortcut: %v", err)
+	}
+	if !openedSkills || !openedCorpus {
+		t.Fatalf("shortcuts skills=%v corpus=%v", openedSkills, openedCorpus)
+	}
+}

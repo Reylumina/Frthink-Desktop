@@ -49,44 +49,48 @@ type Props struct {
 	DisplayOpen *ui.Signal[bool]
 	MoreOpen    *ui.Signal[bool]
 
-	Typography           func() Typography
-	TextWidth            func() float32
-	ParagraphCount       func() int
-	ParagraphAt          func(int) (models.Paragraph, bool)
-	ParagraphUTF16       func(int) int
-	TranslatedParagraphs func() []models.Paragraph
-	ChapterAt            func(int) *models.Chapter
-	MatchCount           func() int
-	MatchPosition        func() int
-	MatchAt              func(int) int
-	HasBookmark          func() bool
-	Bookmarks            func() []models.ReaderBookmark
+	Typography            func() Typography
+	TextWidth             func() float32
+	ParagraphCount        func() int
+	ParagraphAt           func(int) (models.Paragraph, bool)
+	ParagraphUTF16        func(int) int
+	TranslatedParagraphs  func() []models.Paragraph
+	ChapterAt             func(int) *models.Chapter
+	MatchCount            func() int
+	MatchPosition         func() int
+	MatchAt               func(int) int
+	HasBookmark           func() bool
+	Bookmarks             func() []models.ReaderBookmark
+	HasContinuationAnchor bool
 
 	PendingJumpRow int
 	OnListReady    func(*ui.ListElement[int, int])
 	OnJumpConsumed func()
 
-	OnTranslate          func()
-	OnBack               func()
-	OnEdit               func()
-	OnToggleChapters     func()
-	OnSelectSource       func(bool)
-	OnSearchQueryChange  func(string)
-	OnPreviousMatch      func()
-	OnNextMatch          func()
-	OnPreviousChapter    func()
-	OnNextChapter        func()
-	OnSelectChapter      func(models.Chapter)
-	OnSetBookmark        func()
-	OnJumpBookmark       func()
-	OnJumpBookmarkItem   func(models.ReaderBookmark)
-	OnDeleteBookmarkItem func(models.ReaderBookmark)
-	OnClearBookmark      func()
-	OnExportBody         func()
-	OnGoTranslate        func()
-	OnSelectReaderFont   func(models.ReaderFontChoice)
-	OnDisplayTypography  func(size, lineHeight, gap float64)
-	OnDarkPageChange     func(bool)
+	OnTranslate              func()
+	OnBack                   func()
+	OnEdit                   func()
+	OnToggleChapters         func()
+	OnSelectSource           func(bool)
+	OnSearchQueryChange      func(string)
+	OnPreviousMatch          func()
+	OnNextMatch              func()
+	OnPreviousParagraph      func()
+	OnNextParagraph          func()
+	OnJumpContinuationAnchor func()
+	OnPreviousChapter        func()
+	OnNextChapter            func()
+	OnSelectChapter          func(models.Chapter)
+	OnSetBookmark            func()
+	OnJumpBookmark           func()
+	OnJumpBookmarkItem       func(models.ReaderBookmark)
+	OnDeleteBookmarkItem     func(models.ReaderBookmark)
+	OnClearBookmark          func()
+	OnExportBody             func()
+	OnGoTranslate            func()
+	OnSelectReaderFont       func(models.ReaderFontChoice)
+	OnDisplayTypography      func(size, lineHeight, gap float64)
+	OnDarkPageChange         func(bool)
 }
 
 // Render draws the reading desk.
@@ -314,6 +318,22 @@ func footer(props Props) {
 			style.NoShrink(true),
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 		)
+		if props.HasContinuationAnchor {
+			jump := kit.QuietButton("跳到续写锚点")
+			if props.OnJumpContinuationAnchor != nil {
+				jump.OnClick(props.OnJumpContinuationAnchor)
+			}
+		}
+		if props.ParagraphCount != nil && props.ParagraphCount() > 0 {
+			prevPara := kit.QuietButton("上一段")
+			if props.OnPreviousParagraph != nil {
+				prevPara.OnClick(props.OnPreviousParagraph)
+			}
+			nextPara := kit.QuietButton("下一段")
+			if props.OnNextParagraph != nil {
+				nextPara.OnClick(props.OnNextParagraph)
+			}
+		}
 		if len(props.Chapters) > 0 {
 			prev := kit.QuietButton("上一章").Disabled(!props.CanPreviousChapter)
 			if props.CanPreviousChapter && props.OnPreviousChapter != nil {

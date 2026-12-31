@@ -84,9 +84,32 @@ func (c *archiveController) settingsStorageBody() {
 }
 
 func (c *archiveController) settingsAboutBody() {
-	settingsview.AboutSection(settingsview.AboutProps{
-		Icon:        c.app.icon,
-		UpdaterCard: c.app.updater.settingsCard,
+	ui.Dynamic(func() {
+		c.rev.Get()
+		report, _ := c.app.ws.ReadCrashReport()
+		settingsview.AboutSection(settingsview.AboutProps{
+			Icon:        c.app.icon,
+			UpdaterCard: c.app.updater.settingsCard,
+			CrashReport: report,
+			OnCopyCrashReport: func() {
+				if report == "" {
+					return
+				}
+				if err := writeClipboard(report); err != nil {
+					c.app.Toast("复制崩溃日志失败：" + err.Error())
+					return
+				}
+				c.app.Toast("已复制崩溃日志")
+			},
+			OnClearCrashReport: func() {
+				if err := c.app.ws.ClearCrashReport(); err != nil {
+					c.app.Toast("清除崩溃日志失败：" + err.Error())
+					return
+				}
+				c.app.Toast("已清除崩溃日志")
+				c.bumpRev()
+			},
+		})
 	})
 }
 

@@ -17,10 +17,11 @@ const (
 
 // Skill is a reusable prompt fragment.
 type Skill struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Content string `json:"content"`
-	Enabled bool   `json:"enabled"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Category string `json:"category,omitempty"`
+	Content  string `json:"content"`
+	Enabled  bool   `json:"enabled"`
 }
 
 // UniverseEntryKind is the kind of a shared universe entry.
@@ -108,6 +109,7 @@ type AppSettings struct {
 	GlobalPresetItems        []GlobalPresetItem      `json:"globalPresetItems,omitempty"`
 	AIFlavorRules            string                  `json:"aiFlavorRules"`
 	AIFlavorRuleItems        []AIFlavorRule          `json:"aiFlavorRuleItems,omitempty"`
+	ForbiddenWords           []string                `json:"forbiddenWords,omitempty"`
 	PromptBlockPreferences   []PromptBlockPreference `json:"promptBlockPreferences,omitempty"`
 	ReinforceStyleAtTail     bool                    `json:"reinforceStyleAtTail"`
 	SleepTimeStateSync       bool                    `json:"sleepTimeStateSync"`
@@ -303,6 +305,7 @@ func (s *AppSettings) Normalize() {
 	}
 	ensureSlice(&s.GlobalPresetItems)
 	ensureSlice(&s.AIFlavorRuleItems)
+	ensureSlice(&s.ForbiddenWords)
 	ensureSlice(&s.PromptBlockPreferences)
 	ensureSlice(&s.Skills)
 	s.StyleLibrary.Normalize()

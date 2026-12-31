@@ -31,6 +31,9 @@ func morePanel(props Props, panel ui.Element) {
 				})
 			}
 			item("在此处加书签", props.OnSetBookmark)
+			if props.HasContinuationAnchor && !props.TranslationMode {
+				item("跳到续写锚点", props.OnJumpContinuationAnchor)
+			}
 			ui.Dynamic(func() {
 				_ = props.BodyRev.Get()
 				var bookmarks []models.ReaderBookmark

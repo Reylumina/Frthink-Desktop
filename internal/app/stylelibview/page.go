@@ -26,6 +26,7 @@ type Selection interface {
 type Props struct {
 	Styles      *ui.Store[[]models.StyleSkill]
 	Selected    Selection
+	StyleSearch *ui.Signal[string]
 	BookStyleID *ui.Signal[string]
 	HasSession  bool
 	Narrow      bool
@@ -45,6 +46,7 @@ type Props struct {
 	ImportError      *ui.Signal[string]
 
 	OnSelect         func(id string)
+	OnCreate         func()
 	OnToggle         func(id string, enabled bool)
 	OnMountForBook   func(id string)
 	OnDelete         func(id string)
@@ -64,6 +66,9 @@ func (p Props) withDefaults() Props {
 	}
 	if p.Selected == nil {
 		p.Selected = ui.NewSignal("")
+	}
+	if p.StyleSearch == nil {
+		p.StyleSearch = ui.NewSignal("")
 	}
 	if p.BookStyleID == nil {
 		p.BookStyleID = ui.NewSignal("")
@@ -148,6 +153,21 @@ func toolbar(p Props) {
 		ui.Show(func() bool { return p.HasCheckpoint.Get() }, func() {
 			kit.StatusPill("有未完成断点", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
 		})
+		kit.SecondaryButton("新建空白文风").OnClick(func() {
+			if p.OnCreate != nil {
+				p.OnCreate()
+				return
+			}
+			s := models.StyleSkill{
+				ID:        models.NewID(),
+				Name:      "新文风",
+				Enabled:   true,
+				CreatedAt: models.Now(),
+				UpdatedAt: models.Now(),
+			}
+			p.Styles.Update(func(list *[]models.StyleSkill) { *list = append(*list, s) })
+			p.Selected.Set(s.ID)
+		})
 		kit.SecondaryButton("从正文学习文风").OnClick(func() {
 			p.LearnOpen.Set(!p.LearnOpen.Peek())
 		})
@@ -172,6 +192,10 @@ func styleList(p Props) {
 			style.FontSize(design.TypeCaptionSize),
 			style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
 		)
+		ui.TextInput(p.StyleSearch).Label("筛选文风").Placeholder("搜索名称、摘要或标签…").Style(
+			style.Width(style.Fill),
+			style.FontSize(design.TypeCaptionSize),
+		)
 		ui.Show(func() bool { return len(p.Styles.Get()) == 0 }, func() {
 			ui.Text("还没有文风条目，可从正文学习或导入转换。").Style(
 				style.FontSize(design.TypeCaptionSize),
@@ -180,61 +204,65 @@ func styleList(p Props) {
 		})
 		ui.ForStore(p.Styles, func(s models.StyleSkill) string { return s.ID }, func(item *ui.Store[models.StyleSkill]) {
 			snap := item.Peek()
-			enabled := item.Field(func(s *models.StyleSkill) *bool { return &s.Enabled })
-			name := strings.TrimSpace(snap.Name)
-			if name == "" {
-				name = "未命名文风"
-			}
-			detail := textutil.Preview(snap.Summary, 48)
-			if detail == "" {
-				detail = textutil.Preview(snap.SkillPrompt, 48)
-			}
-			if detail == "" {
-				detail = "未填写说明"
-			}
-			rowStyle := []style.Attr{
-				style.Width(style.Fill),
-				style.Padding(design.Space2, design.Space2),
-				style.Gap(design.Space2),
-				style.Align(style.Center),
-				style.Radius(design.RadiusControl),
-				kit.MotionHover,
-				style.Dynamic(func() style.Attr {
-					pal := design.For(c.Theme())
-					if sel.Is(snap.ID) {
-						return style.Background(pal.Selected)
-					}
-					return style.Hover(style.Background(pal.Hover))
-				}),
-			}
-			ui.Row().Style(rowStyle...).Children(func() {
-				kit.Clickable().Label(name).Style(
-					style.Grow(1),
-					style.MinWidth(0),
-					style.Padding(0),
-					style.Radius(design.RadiusTight),
-				).AccessSelected(func() bool { return sel.Is(snap.ID) }).OnClick(func() {
-					selectID(snap.ID)
-				}).Children(func() {
-					ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(design.Space1)).Children(func() {
-						ui.Row().Style(style.Gap(design.Space1), style.Align(style.Center)).Children(func() {
-							ui.Text(name).Style(style.FontSize(design.TypeUISize), style.FontWeight(600), style.MaxLines(1))
-							ui.Show(func() bool { return p.BookStyleID.Get() == snap.ID }, func() {
-								kit.StatusPill("当前书", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
+			ui.Show(func() bool {
+				return styleMatchesQuery(item.Get(), p.StyleSearch.Get())
+			}, func() {
+				enabled := item.Field(func(s *models.StyleSkill) *bool { return &s.Enabled })
+				name := strings.TrimSpace(snap.Name)
+				if name == "" {
+					name = "未命名文风"
+				}
+				detail := textutil.Preview(snap.Summary, 48)
+				if detail == "" {
+					detail = textutil.Preview(snap.SkillPrompt, 48)
+				}
+				if detail == "" {
+					detail = "未填写说明"
+				}
+				rowStyle := []style.Attr{
+					style.Width(style.Fill),
+					style.Padding(design.Space2, design.Space2),
+					style.Gap(design.Space2),
+					style.Align(style.Center),
+					style.Radius(design.RadiusControl),
+					kit.MotionHover,
+					style.Dynamic(func() style.Attr {
+						pal := design.For(c.Theme())
+						if sel.Is(snap.ID) {
+							return style.Background(pal.Selected)
+						}
+						return style.Hover(style.Background(pal.Hover))
+					}),
+				}
+				ui.Row().Style(rowStyle...).Children(func() {
+					kit.Clickable().Label(name).Style(
+						style.Grow(1),
+						style.MinWidth(0),
+						style.Padding(0),
+						style.Radius(design.RadiusTight),
+					).AccessSelected(func() bool { return sel.Is(snap.ID) }).OnClick(func() {
+						selectID(snap.ID)
+					}).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(design.Space1)).Children(func() {
+							ui.Row().Style(style.Gap(design.Space1), style.Align(style.Center)).Children(func() {
+								ui.Text(name).Style(style.FontSize(design.TypeUISize), style.FontWeight(600), style.MaxLines(1))
+								ui.Show(func() bool { return p.BookStyleID.Get() == snap.ID }, func() {
+									kit.StatusPill("当前书", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
+								})
 							})
+							ui.Text(detail).Style(
+								style.FontSize(design.TypeCaptionSize),
+								style.MaxLines(1),
+								style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
+							)
 						})
-						ui.Text(detail).Style(
-							style.FontSize(design.TypeCaptionSize),
-							style.MaxLines(1),
-							style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
-						)
 					})
-				})
-				sw := kit.Switch(enabled, "启用文风「"+name+"」")
-				sw.OnChange(func() {
-					if p.OnToggle != nil {
-						p.OnToggle(snap.ID, enabled.Peek())
-					}
+					sw := kit.Switch(enabled, "启用文风「"+name+"」")
+					sw.OnChange(func() {
+						if p.OnToggle != nil {
+							p.OnToggle(snap.ID, enabled.Peek())
+						}
+					})
 				})
 			})
 		})
@@ -291,9 +319,7 @@ func styleDetail(p Props) {
 				updateStyle(p.Styles, skill.ID, func(s *models.StyleSkill) { s.AvoidPatterns = splitLines(avoid) })
 			})
 
-			if len(skill.Examples) > 0 {
-				examplesSection(c, skill.Examples)
-			}
+			examplesSection(c, p, skill)
 
 			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 				if p.HasSession {
@@ -383,26 +409,68 @@ func analysisGrid(c *ui.Context, a models.StyleAnalysis) {
 	})
 }
 
-func examplesSection(c *ui.Context, examples []models.StyleExample) {
-	fieldLabel(c, "对比范例")
+func examplesSection(c *ui.Context, p Props, skill models.StyleSkill) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+		fieldLabel(c, "对比范例")
+		ui.Spacer().Style(style.Grow(1))
+		kit.TextAction("添加范例").OnClick(func() {
+			updateStyle(p.Styles, skill.ID, func(s *models.StyleSkill) {
+				s.Examples = append(s.Examples, models.StyleExample{Title: "新范例"})
+			})
+			p.Selected.Set(skill.ID)
+		})
+	})
+	if len(skill.Examples) == 0 {
+		return
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-		for i, ex := range examples {
+		for i, ex := range skill.Examples {
+			idx := i
+			title := ex.Title
+			orig := ex.Original
+			styled := ex.Styled
+			if styled == "" {
+				styled = ex.EffectiveText()
+			}
 			ui.Column().Style(
 				style.Width(style.Fill),
 				style.Padding(design.Space3),
-				style.Gap(design.Space1),
+				style.Gap(design.Space2),
 				style.Radius(design.RadiusControl),
 				kit.DeskStyle(c, func(pal design.Palette) style.Attr {
 					return style.Of(style.Background(pal.Sheet), style.BorderWidth(1), style.BorderColor(pal.Rule))
 				}),
 			).Children(func() {
-				title := strings.TrimSpace(ex.Title)
-				if title == "" {
-					title = "范例"
-				}
-				_ = i
-				ui.Text(title).Style(style.FontSize(design.TypeCaptionSize), style.FontWeight(600))
-				ui.Text(ex.EffectiveText()).Style(style.FontSize(design.TypeCaptionSize))
+				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+					kit.TextInput(&title).Label("范例标题").Placeholder("范例标题").Style(style.Grow(1)).OnChange(func() {
+						updateStyle(p.Styles, skill.ID, func(s *models.StyleSkill) {
+							if idx < len(s.Examples) {
+								s.Examples[idx].Title = title
+							}
+						})
+					})
+					kit.DangerAction("删除").OnClick(func() {
+						updateStyle(p.Styles, skill.ID, func(s *models.StyleSkill) {
+							if idx < len(s.Examples) {
+								s.Examples = slices.Delete(s.Examples, idx, idx+1)
+							}
+						})
+					})
+				})
+				kit.TextArea(&orig).Label("原句（可选）").Placeholder("原句（可选）").Style(style.Height(56)).OnChange(func() {
+					updateStyle(p.Styles, skill.ID, func(s *models.StyleSkill) {
+						if idx < len(s.Examples) {
+							s.Examples[idx].Original = orig
+						}
+					})
+				})
+				kit.TextArea(&styled).Label("改写范例").Placeholder("目标文风改写范例").Style(style.Height(64)).OnChange(func() {
+					updateStyle(p.Styles, skill.ID, func(s *models.StyleSkill) {
+						if idx < len(s.Examples) {
+							s.Examples[idx].Styled = styled
+						}
+					})
+				})
 				if note := ex.EffectiveNote(); note != "" {
 					ui.Text("特征："+note).Style(
 						style.FontSize(design.TypeCaptionSize),
@@ -412,6 +480,22 @@ func examplesSection(c *ui.Context, examples []models.StyleExample) {
 			})
 		}
 	})
+}
+
+func styleMatchesQuery(s models.StyleSkill, raw string) bool {
+	q := strings.ToLower(strings.TrimSpace(raw))
+	if q == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(s.Name), q) || strings.Contains(strings.ToLower(s.Summary), q) {
+		return true
+	}
+	for _, tag := range s.Tags {
+		if strings.Contains(strings.ToLower(tag), q) {
+			return true
+		}
+	}
+	return false
 }
 
 func fieldLabel(c *ui.Context, text string) {

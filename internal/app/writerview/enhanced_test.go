@@ -83,3 +83,37 @@ func TestRenderEnhancedResultBanner(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderEnhancedResultWithDiffAndForbiddenHits(t *testing.T) {
+	diffOpen := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		RenderEnhancedResult(EnhancedResultProps{
+			Note:          "存在违禁词，已保留初稿",
+			Adopted:       false,
+			Draft:         "他宛如雕塑一般站着。",
+			Revised:       "他站着不动。",
+			ForbiddenHits: []enhance.ForbiddenHit{{Word: "宛如", Kind: "exact"}},
+			DiffOpen:      diffOpen,
+		})
+	}, 720, 320)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"保留初稿", "违禁词命中 1", "查看初稿 / 修订对照"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("他宛如雕塑一般站着。") {
+		t.Fatal("diff preview should start collapsed")
+	}
+	if err := tt.Click("查看初稿 / 修订对照"); err != nil {
+		t.Fatalf("click diff toggle: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"收起初稿 / 修订对照", "命中词汇：宛如", "初稿", "他宛如雕塑一般站着。", "修订稿", "他站着不动。"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expanded diff missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+}

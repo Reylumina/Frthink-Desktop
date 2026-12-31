@@ -158,25 +158,48 @@ func RenderEnhancedProgress(steps []enhance.Step) {
 	})
 }
 
+// EnhancedResultProps configures the result banner and optional draft vs
+// revision diff preview for the most recent Enhanced Writing run.
+type EnhancedResultProps struct {
+	Note          string
+	Adopted       bool
+	Draft         string
+	Revised       string
+	ForbiddenHits []enhance.ForbiddenHit
+	DiffOpen      *ui.Signal[bool]
+	OnToggleDiff  func()
+}
+
 // RenderEnhancedResultBanner renders a concise status pill and note for the
 // most recent completed Enhanced Writing run.
 func RenderEnhancedResultBanner(note string, adopted bool) {
-	note = strings.TrimSpace(note)
-	if note == "" {
+	RenderEnhancedResult(EnhancedResultProps{Note: note, Adopted: adopted})
+}
+
+// RenderEnhancedResult renders the enhanced writing status pill, optional
+// forbidden-word hit pill, and a collapsible draft vs revision diff preview.
+func RenderEnhancedResult(props EnhancedResultProps) {
+	note := strings.TrimSpace(props.Note)
+	draft := strings.TrimSpace(props.Draft)
+	revised := strings.TrimSpace(props.Revised)
+	if note == "" && draft == "" && revised == "" && len(props.ForbiddenHits) == 0 {
 		return
 	}
 	ctx := ui.Current()
 	badgeLabel := "保留初稿"
 	badgeTone := kit.StatusNeutral
-	if adopted {
+	if props.Adopted {
 		badgeLabel = "已采用修订稿"
 		badgeTone = kit.StatusActive
 	}
-	ui.Row().Key("enhanced-result-banner").Style(
+	hasDiff := draft != "" || revised != ""
+	diffOpen := props.DiffOpen
+	if diffOpen == nil {
+		diffOpen = ui.NewSignal(false)
+	}
+	ui.Column().Key("enhanced-result-banner").Style(
 		style.Width(style.Fill),
-		style.Wrap(true),
 		style.Gap(design.Space2),
-		style.Align(style.Center),
 		style.Padding(design.Space1, design.Space2),
 		style.Radius(design.RadiusSheet),
 		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
@@ -187,11 +210,90 @@ func RenderEnhancedResultBanner(note string, adopted bool) {
 			)
 		}),
 	).Role(ui.RoleStatus).Children(func() {
-		kit.StatusBadge(badgeLabel, badgeTone)
-		ui.Text(note).Style(
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			kit.StatusBadge(badgeLabel, badgeTone)
+			if len(props.ForbiddenHits) > 0 {
+				kit.StatusBadge(fmt.Sprintf("违禁词命中 %d", len(props.ForbiddenHits)), kit.StatusWarning)
+			}
+			if note != "" {
+				ui.Text(note).Style(
+					style.FontSize(design.TypeCaptionSize),
+					style.LineHeight(1.4),
+					kit.TextMuted(),
+				)
+			}
+			if hasDiff {
+				ui.Spacer().Style(style.Grow(1))
+				ui.DynamicOn(diffOpen.Get, func(open bool) {
+					label := "查看初稿 / 修订对照"
+					if open {
+						label = "收起初稿 / 修订对照"
+					}
+					kit.TextAction(label).OnClick(func() {
+						if props.OnToggleDiff != nil {
+							props.OnToggleDiff()
+							return
+						}
+						diffOpen.Set(!open)
+					})
+				})
+			}
+		})
+		if hasDiff {
+			ui.Show(diffOpen, func() {
+				ui.Column().Key("enhanced-diff-preview").Style(
+					style.Width(style.Fill),
+					style.Gap(design.Space2),
+					style.Padding(design.Space1, 0, 0, 0),
+				).Children(func() {
+					if len(props.ForbiddenHits) > 0 {
+						words := make([]string, 0, len(props.ForbiddenHits))
+						for _, h := range props.ForbiddenHits {
+							if w := strings.TrimSpace(h.Word); w != "" {
+								words = append(words, w)
+							}
+						}
+						if len(words) > 0 {
+							ui.Text("命中词汇："+strings.Join(words, "、")).Style(
+								style.FontSize(design.TypeCaptionSize),
+								kit.TextMuted(),
+							)
+						}
+					}
+					enhancedDiffPane(ctx, "初稿", draft)
+					enhancedDiffPane(ctx, "修订稿", revised)
+				})
+			})
+		}
+	})
+}
+
+func enhancedDiffPane(ctx *ui.Context, label, text string) {
+	if text == "" {
+		text = "（无）"
+	}
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space2, design.Space3),
+		style.Gap(design.Space1),
+		style.Radius(design.RadiusTight),
+		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.Background(p.Paper),
+				style.BorderWidth(1),
+				style.BorderColor(p.Rule),
+			)
+		}),
+	).Children(func() {
+		ui.Text(label).Style(
 			style.FontSize(design.TypeCaptionSize),
-			style.LineHeight(1.4),
+			style.FontWeight(600),
 			kit.TextMuted(),
+		)
+		ui.Text(text).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.LineHeight(1.5),
+			kit.TextInk(),
 		)
 	})
 }

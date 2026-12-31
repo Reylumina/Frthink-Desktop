@@ -511,3 +511,46 @@ func TestMultiBookmarksPopover(t *testing.T) {
 	}
 	assertReactiveClean(t, tt)
 }
+
+func TestParagraphStepAndContinuationAnchor(t *testing.T) {
+	props := testProps([]models.Paragraph{
+		{Text: "第一段。", UTF16: 0},
+		{Text: "第二段。", UTF16: 5},
+	})
+	props.HasContinuationAnchor = true
+	var prevPara, nextPara, jumpedAnchor int
+	props.OnPreviousParagraph = func() { prevPara++ }
+	props.OnNextParagraph = func() { nextPara++ }
+	props.OnJumpContinuationAnchor = func() { jumpedAnchor++ }
+
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"上一段", "下一段", "跳到续写锚点"} {
+		if !tt.HasText(want) {
+			t.Fatalf("reader missing %q: %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("上一段"); err != nil {
+		t.Fatalf("click prev paragraph: %v", err)
+	}
+	if err := tt.Click("下一段"); err != nil {
+		t.Fatalf("click next paragraph: %v", err)
+	}
+	if err := tt.Click("跳到续写锚点"); err != nil {
+		t.Fatalf("click jump continuation anchor: %v", err)
+	}
+	if prevPara != 1 || nextPara != 1 || jumpedAnchor != 1 {
+		t.Fatalf("callbacks prev=%d next=%d anchor=%d, want 1/1/1", prevPara, nextPara, jumpedAnchor)
+	}
+
+	if err := tt.Click("更多阅读操作"); err != nil {
+		t.Fatalf("open more popover: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("跳到续写锚点") {
+		t.Fatalf("more popover missing continuation anchor action: %q", tt.Texts())
+	}
+	assertReactiveClean(t, tt)
+}
