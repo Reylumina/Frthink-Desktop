@@ -91,8 +91,8 @@ func (r *ProviderRuntime) pooledKeys(providerID, primaryKey string) []string {
 }
 
 func isCredentialFailoverErr(err error) bool {
-	var apiErr *llm.Error
-	if !errors.As(err, &apiErr) || apiErr.Kind != llm.ErrHTTP {
+	apiErr, ok := errors.AsType[*llm.Error](err)
+	if !ok || apiErr.Kind != llm.ErrHTTP {
 		return false
 	}
 	switch apiErr.Status {

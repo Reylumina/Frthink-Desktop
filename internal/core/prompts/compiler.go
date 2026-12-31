@@ -1,10 +1,11 @@
 package prompts
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -119,21 +120,21 @@ func FilterBlocks(blocks []PromptBlock, opts CompileOptions) []PromptBlock {
 	}
 
 	if len(prefs) > 0 {
-		sort.SliceStable(out, func(i, j int) bool {
-			oi, okI := prefs[out[i].Category]
-			oj, okJ := prefs[out[j].Category]
-			orderI := math.MaxInt
-			orderJ := math.MaxInt
-			if okI {
-				orderI = oi.Order
-			}
-			if okJ {
-				orderJ = oj.Order
-			}
-			return orderI < orderJ
+		slices.SortStableFunc(out, func(a, b PromptBlock) int {
+			return cmp.Compare(
+				promptBlockOrder(prefs, a.Category),
+				promptBlockOrder(prefs, b.Category),
+			)
 		})
 	}
 	return out
+}
+
+func promptBlockOrder(prefs map[PromptCategory]BlockPreference, category PromptCategory) int {
+	if pref, ok := prefs[category]; ok {
+		return pref.Order
+	}
+	return math.MaxInt
 }
 
 // ValidateDedicatedMessages ensures isolated single-purpose requests contain

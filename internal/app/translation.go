@@ -585,9 +585,8 @@ func deleteBubbleTranslation(a *App, s *Session, id string) {
 
 func splitImportedTranslation(text string) []string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	raw := strings.Split(norm, "\n\n")
-	out := make([]string, 0, len(raw))
-	for _, part := range raw {
+	out := make([]string, 0, 4)
+	for part := range strings.SplitSeq(norm, "\n\n") {
 		if trimmed := strings.TrimSpace(part); trimmed != "" {
 			out = append(out, trimmed)
 		}

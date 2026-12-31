@@ -264,11 +264,6 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 	}
 	remoteCfg := c.remoteConfig()
 	useRemote := backend == string(distillBackendPCCore) && remoteCfg.Enabled && remoteCfg.EffectiveBaseURL() != ""
-	localRunning, _ := c.pcCore.Status()
-	if useRemote && localRunning {
-		// Prefer remote PC Core when explicitly enabled, keeping local fallback available.
-		useRemote = true
-	}
 	distillModel := c.app.settings.ResolveModel(models.ModelRoleWorld)
 	runSlotTask(c.app, worldTask, taskrun.KindDistillation, label, 0, func(ctx context.Context, run uint64) (heavyDistillResult, error) {
 		manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)

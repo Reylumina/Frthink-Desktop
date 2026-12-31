@@ -22,21 +22,12 @@ func findTextMatches(text, query string, caseSensitive bool) []textMatch {
 		return nil
 	}
 	matches := make([]textMatch, 0, 4)
-	for i := 0; i <= len(runes)-len(needle); {
+	for i := 0; i+len(needle) <= len(runes); {
 		matched := true
-		if caseSensitive {
-			for j := range needle {
-				if runes[i+j] != needle[j] {
-					matched = false
-					break
-				}
-			}
-		} else {
-			for j := range needle {
-				if !equalFold(runes[i+j], needle[j]) {
-					matched = false
-					break
-				}
+		for j, want := range needle {
+			if runes[i+j] != want && (caseSensitive || !equalFold(runes[i+j], want)) {
+				matched = false
+				break
 			}
 		}
 		if matched {
