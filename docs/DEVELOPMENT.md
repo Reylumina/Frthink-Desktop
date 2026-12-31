@@ -56,8 +56,7 @@ mygo vet .
 
 `.golangci.yml` (v2) enables Go's standard linters plus `depguard` (enforcing
 the 4-layer inward dependency rules), `interfacebloat` (`max: 10`), `revive`,
-`misspell`, `modernize`, `gocritic` (diagnostic tag), `funlen` (`lines: 150`,
-`statements: 95`), and `nestif` (`min-complexity: 8`).
+`misspell`, `modernize`, and `gocritic` (diagnostic tag).
 
 `scripts/frthink/arch.py` mirrors the `depguard` rules and enforces the
 monotonic ratchet ceilings in `scripts/frthink/arch_budget.json` (`app_files`,
@@ -66,13 +65,13 @@ monotonic ratchet ceilings in `scripts/frthink/arch_budget.json` (`app_files`,
 
 ## Headless UI Tests
 
-All 16 `internal/app/*view` subpackages and `internal/app` use `ui.NewTester`
-for headless testing, including reactive hygiene checks (`tt.Untracked()`,
-`tt.StaticEffects()`, and remake isolation). Add or extend a tester case for
-every new page, popover, or control flow. Only the native Windows file dialog
-requires an `HWND`; without one the app falls back to the in-window picker.
-Keep `a.window == nil` synchronous fallbacks in async UI loaders so headless
-tests remain deterministic.
+All 17 `internal/app/*view` subpackages (including `roleplayview`) and
+`internal/app` use `ui.NewTester` for headless testing, including reactive
+hygiene checks (`tt.Untracked()`, `tt.StaticEffects()`, and remake isolation).
+Add or extend a tester case for every new page, popover, or control flow. Only
+the native Windows file dialog requires an `HWND`; without one the app falls
+back to the in-window picker. Keep `a.window == nil` synchronous fallbacks in
+async UI loaders so headless tests remain deterministic.
 
 ## Adding a Provider Protocol
 
@@ -102,6 +101,11 @@ tests remain deterministic.
   commit atomically.
 - Snapshot `schemaVersion` must be `<= archive.SnapshotSchemaVersion` (20);
   payload `schemaVersion` must be `<= models.CurrentProjectSchemaVersion` (1).
+- Roleplay archives persist per book in encrypted `roleplay-archive.raw.json`
+  (`engine/workspace/roleplay.go`) and round-trip losslessly inside `.frthink`
+  v1/v2 exports; remote PC Core pairing lives in machine-local
+  `<root>/pccore-client.json` (`engine/workspace/pccore_client.go`) and is
+  excluded from portable backups.
 - Local data lives in `os.UserConfigDir()/Frthink` (see `docs/ARCHITECTURE.md`).
   Never delete a user's real `payload.json` while debugging encryption; always
   use a temp directory.

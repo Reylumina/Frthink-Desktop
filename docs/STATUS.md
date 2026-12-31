@@ -48,8 +48,8 @@ Measured via `uv run python -m scripts.frthink arch -v`:
 ```sh
 task arch      # ~0.1s boundary + ratchet check
 task fast      # incremental check on changed packages
-task quick     # full gate (arch, gofumpt, go vet, mygo vet, go build, golangci-lint, go test -count=1)
-task check     # quick + Python workflow tests + Linux/macOS cross builds
+task quick     # full gate (arch, gofumpt, go build, mygo vet, golangci-lint, go test -count=1)
+task check     # quick + go vet + Python workflow tests + Linux/macOS cross builds
 uv run python -m scripts.frthink installer
 ```
 

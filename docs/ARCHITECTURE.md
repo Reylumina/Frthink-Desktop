@@ -13,9 +13,9 @@ Dependencies point strictly inward and are enforced by both `.golangci.yml`
 ```mermaid
 flowchart TB
   main["main.go: window, menu, keyring, PC Core startup"] --> app["Layer 3 · internal/app: thin App shell + named domain controllers"]
-  app --> subviews["Layer 4 · internal/app/*view (16 pure Props subpackages) + internal/kit + internal/design"]
+  app --> subviews["Layer 4 · internal/app/*view (17 pure Props subpackages) + internal/kit + internal/design"]
   app --> engine["Layer 2 · internal/engine/{runtime,workspace}: zero-UI orchestration & storage transactions"]
-  engine --> core["Layer 1 · internal/core/* (13 zero-UI domain packages)"]
+  engine --> core["Layer 1 · internal/core/* (14 zero-UI domain packages)"]
   app --> support["internal/updater, filedialog, install, installer, plaintext, textutil, version"]
 ```
 
@@ -30,32 +30,33 @@ flowchart TB
 
 ### Layer breakdown
 
-- **Layer 1 — `internal/core/*` (13 zero-UI domain packages)**
-  - `models`: wire-stable structs aligned with Android `v0.8.405`, 7-role model routing (`model_roles.go`), `WritingPlan`, `StyleLibrary`, `TranslationGlossary`, `ProjectChatRef`, `Distillation`, and `BodyText`/`Chapters` normalization.
-  - `store`: AES-256-GCM encrypted persistence (`WriteFileAtomic`), paged manuscript storage (`body.meta.json` + `body.pages/*.bin`), sharded chat storage (`chat_shards.go`), shared sources, covers, draft journal, deletion tombstones, and body sync locks.
-  - `llm`: multi-protocol clients (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini), cancellable SSE loop, `fault.go` classification, and `stream_recovery.go` backoff recovery.
-  - `prompts`: verbatim Android `v0.8.405` prompt library, 405 block compiler (`compiler.go`), `task:writing-pov` resolution (`pov.go`), writing plan injection (`writing_plan.go`), and agent system prompts.
-  - `archive`: streaming JSON backup export/import (`gzip+base64`, `formatVersion = 1`) and declarative settings merging.
-  - `backup`: full-store export/import orchestration with transactional rollback.
-  - `pccore`: HTTP server, client, and patch engine supporting LAN/Tailscale pairing and Android `v0.8.405` endpoints.
-  - `workflow`: pure domain workflows (`world_refresh`, `long_term_rules`, `character_ingest`, `corpus_extract`, `rewrite`, `translation`, `style_learning`, `import_convert`, `writing_plan`, `distill`).
-  - `taskrun`: unified background task registry and slot cancellation (`registry.go`, `slot.go`).
+- **Layer 1 — `internal/core/*` (14 zero-UI domain packages)**
+  - `models`: wire-stable structs aligned with Android `v0.8.405`, 7-role model routing (`model_roles.go`), `WritingPlan`, `StyleLibrary`, `TranslationGlossary`, `ForbiddenWords`, `ReaderBookmark`, `ProjectChatRef`, `Distillation`, GB18030 text decoding, and `BodyText`/`Chapters` normalization.
+  - `store`: AES-256-GCM encrypted persistence (`WriteFileAtomic`), paged manuscript storage (`body.meta.json` + `body.pages/*.bin`), sharded chat storage (`chat_shards.go`), encrypted raw roleplay archive (`roleplay_raw.go`), shared sources, covers, draft journal, deletion tombstones, and body sync locks.
+  - `llm`: multi-protocol clients (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini), DeepSeek `thinking`/`stream_options` exclusion, `create_character_card` thinking-disabled 400 retry, cancellable SSE loop, `fault.go` classification, and 5-tier `stream_recovery.go` backoff recovery.
+  - `prompts`: verbatim Android `v0.8.405` prompt library, 14-slot 405 block compiler (`compiler.go`), always-on `task:writing-pov` (`pov.go`), `task:continuation-anchor`, user-tail `WritingPlan` injection (`writing_plan.go`), system-tail longest-first glossary, and agent prompts.
+  - `archive`: streaming JSON backup export/import (`gzip+base64`, `formatVersion = 1`) preserving 405 writing plans, glossary, evidence facts, and `roleplayArchive`, plus declarative settings merging.
+  - `backup`: full-store export/import orchestration with 7-role preservation and transactional rollback.
+  - `pccore`: HTTP server, client, and patch engine supporting LAN/Tailscale pairing and full Android `v0.8.405` endpoints.
+  - `workflow`: pure domain workflows (`world_refresh` with P32–P34 dedupe, `material_extract`, `long_term_rules`, `character_ingest`, `corpus_extract`, `rewrite`, `translation`, `style_learning`, `import_convert`, `writing_plan`, `distill`).
+  - `taskrun`: unified background task registry with single-map lifecycle + cancel callbacks (`Summary()`, `SetCancel`, `RequestCancel`, `ClearFinished`) and slot cancellation (`slot.go`).
   - `diagnostics`: bounded 500-event async coalesced ring buffer.
-  - `revision`: Bubble Self-Revision prompt assembly, split/pack, and hard validation (`validate.go`).
-  - `enhance`: Enhanced Writing 5-stage pipeline, creative NPC reasoning (`npc.go`), and output validation.
-  - `distill`: Evidence-First Distillation v2 (`evidence.go`, `quick.go`, `heavy.go`).
+  - `revision`: Bubble Self-Revision prompt assembly, split/pack, read-only context injection, and cross-batch hard validation (`validate.go`).
+  - `enhance`: Enhanced Writing 5-stage pipeline, creative NPC reasoning (`npc.go`), forbidden-word scan, and output validation.
+  - `distill`: Evidence-First Distillation v2 (`evidence.go`, `quick.go`, `heavy.go`) with reread feedback and knower grounding.
+  - `roleplay`: Roleplay / World Simulation zero-UI engine (`models.go`, `codec.go` v1/v2 archive compatibility, `actions.go` 18-action protocol, `prompts.go` director/NPC POV isolation, `settlement.go`, `engine.go`, `simulation.go` schedules/story arcs/topics/time-locks/background interactions/worldbook trigger filtering).
 
 - **Layer 2 — `internal/engine/{runtime,workspace}` (zero-UI orchestration)**
-  - `runtime`: headless chat/generation engine (`chat_engine.go`, `pipeline.go`), stream recovery, role routing (`provider.go`), prompt assembly and `RequestSnapshot` recording, PC Core runtime bridge (`pccore.go`), and checkpointed runners for `distill`, `enhance`, `revision`, `style_library`, and `writing_plan`.
-  - `workspace`: book open/save transactions (`book_tx.go`), settings persistence, archive/backup integration, paged body window and LRU cache (`body_window.go`, `body_page_cache.go`), continuation anchors, cover loading, shared sources, generic `coalescedWriter[T]`, and crash dump support (`crash.go`).
+  - `runtime`: headless chat/generation engine (`chat_engine.go`, `pipeline.go`), stream recovery, role routing (`provider.go`), prompt assembly and `RequestSnapshot` recording, PC Core server bridge (`pccore.go`) and remote PC Core client wrapper (`pccore_client.go`), roleplay runtime (`roleplay.go`), and checkpointed runners for `distill`, `enhance`, `revision`, `style_library`, and `writing_plan`.
+  - `workspace`: book open/save transactions (`book_tx.go`), settings persistence, archive/backup integration, encrypted roleplay archive load/save (`roleplay.go`), machine-local remote PC Core client config (`pccore_client.go`), paged body window and LRU cache (`body_window.go`, `body_page_cache.go`), continuation anchors, cover loading, shared sources, generic `coalescedWriter[T]`, and crash dump read/clear support (`crash.go`).
 
 - **Layer 3 — `internal/app` (thin `App` shell + named domain controllers)**
-  - `App` holds shell wiring (`ws *workspace.Service`, `window`, `router`, `session`, `*settingsService`, `*settingsSaver`, `themes themeCacheState`, and core shell signals `rev`, `sidebarRev`, `tasksRev`, `tasksOpen`, `overflowMenuKey`).
+  - `App` holds shell wiring (`ws *workspace.Service`, `window`, `router`, `session`, `*settingsService`, `*settingsSaver`, `themes themeCacheState`, and core shell signals `rev`, `sidebarRev`, `tasksRev`, `tasksOpen`, `overflowMenuKey`) plus domain controllers (`shelf`, `writer`, `world`, `roleplay`, `universe`, `skills`, `corpus`, `promptReview`, `pcCore`, `providerCtrl`, `settingsCtrl`, `confirm`).
   - Domain controllers and reactive signals own UI state without flat embedded state structs on `App`.
   - Direct `app -> core/llm`, `app -> core/store`, `app -> core/pccore`, `app -> core/archive`, and `app -> core/backup` imports are forbidden and enforced at `0`.
 
-- **Layer 4 — 16 pure Props-driven view subpackages + shared UI layers**
-  - `internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,settingsview,sidebarview,skillsview,stylelibview,translationview,universeview,usagechart,worldview,writerview}` — every subpackage has headless `ui.NewTester` tests and zero dependency on `package app`.
+- **Layer 4 — 17 pure Props-driven view subpackages + shared UI layers**
+  - `internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,roleplayview,settingsview,sidebarview,skillsview,stylelibview,translationview,universeview,usagechart,worldview,writerview}` — every subpackage has headless `ui.NewTester` tests and zero dependency on `package app`.
   - `internal/design`: 6 light/dark theme families, typography tokens, and procedural covers.
   - `internal/kit`: reusable native MyGo controls, title bar, workbench top bar, menus, dialogs, tabs, split panes, status badges, and motion tokens.
 
@@ -71,7 +72,7 @@ flowchart TB
 | `app_invalidates` | 7 | 7 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
-| `max_file_lines` | 667 | 700 |
+| `max_file_lines` | 699 | 700 |
 
 ## Reactive UI, Threading, and Lifecycle
 
@@ -90,15 +91,18 @@ flowchart TB
 Data lives under `<root>` (`%AppData%\Frthink` on Windows):
 
 ```text
-<root>/settings.json                          settings, 7-role model mapping, presets, rules, providers
+<root>/settings.json                          settings, 7-role model mapping, presets, rules, forbidden words, providers
+<root>/pccore-client.json                     machine-local remote PC Core client pairing config
 <root>/shared-sources.json                    shared reference index (AES-256-GCM)
 <root>/shared-sources/<hash>.bin              shared reference document text (AES-256-GCM)
 <root>/deletion_tombstones.json               project deletion tombstones
 <root>/task-diagnostics.json                  diagnostic event ring buffer (async coalesced)
+<root>/last_crash.txt                         latest panic/crash report (readable & clearable in Settings)
 <root>/window-state.json                      remembered window position
 <root>/projects/<id>/project.json             project metadata & chat shard refs
 <root>/projects/<id>/cover.b64                cover image payload (AES-256-GCM)
 <root>/projects/<id>/payload.json             payload and source documents (AES-256-GCM)
+<root>/projects/<id>/roleplay-archive.raw.json roleplay sessions, world & branches (AES-256-GCM)
 <root>/projects/<id>/body.meta.json           manuscript metadata & page hashes (AES-256-GCM)
 <root>/projects/<id>/body.pages/*.bin         paged manuscript content (AES-256-GCM)
 <root>/projects/<id>/body-locks.json          PC Core body sync locks (AES-256-GCM)
@@ -121,10 +125,10 @@ API keys live exclusively in the OS keyring (`mygo.Secrets`), referenced via
 ## Prompt Compiler & Token Budget
 
 `internal/core/prompts` implements the Android `v0.8.405` prompt compiler:
-- Assembles prompt blocks by category, `PromptBlockPreference`, scope, and budget.
-- Replaces legacy `info-boundary` character-card output with `task:writing-pov` (`pov.go`).
-- Supports structured global presets, project skills, selected style skills, and the 9th category **AI Flavor Rules** (`AI_FLAVOR_RULES`).
-- Injects structured `WritingPlan` context when present (`writing_plan.go`).
+- Assembles prompt blocks in the 14-slot 405 order by category, `PromptBlockPreference`, scope, and budget, omitting removed legacy P01/P02 blocks from main writing turns.
+- Always emits `task:writing-pov` (`pov.go`) and emits `task:continuation-anchor` (P14) when an anchor is active.
+- Supports structured global presets (eager `official-compliance-default`), project skills, selected style skills, the 9th category **AI Flavor Rules** (`preference:style`), and `ForbiddenWords`.
+- Appends active `WritingPlan` hard constraints to the current turn's `user` message (`writing_plan.go`) and appends up to 16 longest-first translation glossary hits to the `system` message tail.
 - Records an exact `RequestSnapshot` per request for Prompt Review.
 
 ## LLM Protocols
@@ -139,12 +143,12 @@ non-streaming timeout:
 
 `ResolveUsage` prefers provider-reported usage (including KV cache hit/miss counters) and falls back to local estimation.
 
-## PC Core HTTP API
+## PC Core HTTP API & Remote Client
 
-`internal/core/pccore` exposes an optional LAN/Tailscale HTTP server (≥32-char device token) with `v0.8.405` endpoints:
+`internal/core/pccore` exposes an optional LAN/Tailscale HTTP server (≥32-char device token) with `v0.8.405` endpoints wired through `engine/runtime/pccore.go`, plus a remote client wrapper (`engine/runtime/pccore_client.go`, `engine/workspace/pccore_client.go`) for pairing desktop to another PC Core host:
 - **Health & Events**: `GET /v1/health`, `GET /v1/launcher/health`, `GET /v1/events`, `GET /v1/events/replay`.
 - **Body Sync & Tombstones**: `GET/POST /v1/body-sync/locks`, `GET /v1/body-sync/session`, `POST /v1/body-sync/operations`, `GET/POST /v1/tombstones`.
-- **Distillation**: `GET /v1/distillation/capabilities`, `GET/POST /v1/distillation/sources`, `GET /v1/distillation/sources/{id}`, `GET/POST /v1/distillation/jobs`, `GET /v1/distillation/jobs/{id}`, `GET /v1/distillation/jobs/{id}/metrics`, `GET /v1/distillation/jobs/{id}/patch`, `POST /v1/distillation/jobs/{id}/cancel`, `POST /v1/distillation/conflicts/{id}/resolve`.
+- **Distillation**: `GET /v1/distillation/capabilities`, `GET/POST /v1/distillation/sources`, `GET/DELETE /v1/distillation/sources/{id}`, `GET/POST /v1/distillation/jobs`, `GET/DELETE /v1/distillation/jobs/{id}`, `GET /v1/distillation/jobs/{id}/metrics`, `GET /v1/distillation/jobs/{id}/patch`, `POST /v1/distillation/jobs/{id}/pause`, `POST /v1/distillation/jobs/{id}/resume`, `POST /v1/distillation/jobs/{id}/cancel`, `POST /v1/distillation/conflicts/{id}/resolve`.
 - **Enhanced Writing**: `POST /v1/writing/enhanced/jobs`, `GET /v1/writing/enhanced/jobs/{id}`, `POST /v1/writing/enhanced/jobs/{id}/cancel`.
 - **Managed Translations**: `GET/POST /v1/translations/tasks`, `GET /v1/translations/tasks/{id}`, `POST /v1/translations/tasks/{id}/pause`, `POST /v1/translations/tasks/{id}/resume`.
 - **Local LLM Proxy**: `GET /v1/local-llm/v1/models`, `POST /v1/local-llm/v1/chat/completions`, `GET /v1/local-llm/completions/{id}`.
@@ -162,6 +166,6 @@ roll back touched files on failure.
 ## Testing Strategy
 
 - `internal/core/*` and `internal/engine/*` tests are pure Go with `httptest` servers, isolated temp stores, and `testing/synctest` for deterministic timers/backoff.
-- All 16 `internal/app/*view` subpackages include headless `ui.NewTester` tests covering rendering, interactions, and props contracts.
+- All 17 `internal/app/*view` subpackages include headless `ui.NewTester` tests covering rendering, interactions, and props contracts.
 - `internal/app` runs reactive hygiene tests (`Untracked()`, `StaticEffects()`, remake isolation) and end-to-end headless flow tests.
 - `task arch` validates layer boundaries and ratchet metrics in ~0.1 s; `task fast` covers changed packages; `task quick` runs the full repository gate (`arch`, `gofumpt`, `go vet`, `mygo vet`, `go build`, `golangci-lint`, `go test -count=1`).
