@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -17,7 +18,7 @@ import (
 )
 
 var (
-	scheduleSlots = []string{"上午", "下午", "傍晚", "夜晚"}
+	scheduleSlots = []string{"上午", "下午", "傍晚", "深夜"}
 	arcStatuses   = []string{"ACTIVE", "PAUSED", "COMPLETED"}
 )
 
@@ -384,4 +385,251 @@ func renderPresetEventRow(p Props, world *roleplay.World, idx int) {
 			}
 		})
 	})
+}
+
+func renderVariablesConfigCard(p Props, world *roleplay.World) {
+	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+			ui.Text("变量").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
+			kit.QuietButton("新建变量").OnClick(func() {
+				id := fmt.Sprintf("var:%d", len(world.Variables)+1)
+				world.Variables = append(world.Variables, roleplay.SceneVariable{
+					ID:   id,
+					Name: fmt.Sprintf("新变量 %d", len(world.Variables)+1),
+				})
+				bumpRev(p)
+			})
+		})
+		if len(world.Variables) == 0 {
+			ui.Text("暂无变量").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+			return
+		}
+		for i := range world.Variables {
+			v := &world.Variables[i]
+			nameSig := ui.NewSignal(v.Name)
+			valSig := ui.NewSignal(v.Value)
+			allowedSig := ui.NewSignal(strings.Join(v.Allowed, ", "))
+			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+				miniField(nameSig, "变量名", 110, func(s string) { v.Name = s }, p)
+				miniField(valSig, "当前值", 100, func(s string) { v.Value = s }, p)
+				af := ui.TextInput(allowedSig).Placeholder("可选值（逗号分隔）").Label("变量可选值 " + v.ID)
+				kit.ApplyFieldSurface(af, design.RadiusTight).Style(
+					style.Grow(1),
+					style.Height(design.ControlHeight),
+					style.Padding(0, design.Space2),
+					style.FontSize(design.TypeCaptionSize),
+					kit.TextInk(),
+				)
+				af.OnChange(func() {
+					v.Allowed = splitCommaList(allowedSig.Peek())
+					if p.OnWorldConfigChanged != nil {
+						p.OnWorldConfigChanged()
+					}
+				})
+				kit.DangerAction("删除").OnClick(func() {
+					world.Variables = slices.Delete(world.Variables, i, i+1)
+					bumpRev(p)
+				})
+			})
+		}
+	})
+}
+
+func renderActionsConfigCard(p Props, world *roleplay.World) {
+	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+			ui.Text("全局行动").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
+			kit.QuietButton("新建全局行动").OnClick(func() {
+				id := fmt.Sprintf("act:%d", len(world.GlobalActions)+1)
+				world.GlobalActions = append(world.GlobalActions, roleplay.SceneAction{
+					ID:    id,
+					Label: fmt.Sprintf("新行动 %d", len(world.GlobalActions)+1),
+				})
+				bumpRev(p)
+			})
+		})
+		if len(world.GlobalActions) == 0 {
+			ui.Text("暂无全局行动").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+			return
+		}
+		for i := range world.GlobalActions {
+			renderSceneActionRow(p, &world.GlobalActions[i], "全局行动", func() {
+				world.GlobalActions = slices.Delete(world.GlobalActions, i, i+1)
+				bumpRev(p)
+			})
+		}
+	})
+}
+
+func renderLocationActionsSection(p Props, loc *roleplay.Location) {
+	open := ui.NewSignal(len(loc.Actions) > 0)
+	kit.Collapsible(fmt.Sprintf("局部行动（%d）", len(loc.Actions)), open, func() {
+		for i := range loc.Actions {
+			renderSceneActionRow(p, &loc.Actions[i], "局部行动", func() {
+				loc.Actions = slices.Delete(loc.Actions, i, i+1)
+				bumpRev(p)
+			})
+		}
+		kit.QuietButton("添加行动").OnClick(func() {
+			id := fmt.Sprintf("%s:act:%d", loc.ID, len(loc.Actions)+1)
+			loc.Actions = append(loc.Actions, roleplay.SceneAction{
+				ID:    id,
+				Label: fmt.Sprintf("行动 %d", len(loc.Actions)+1),
+			})
+			bumpRev(p)
+		})
+	})
+}
+
+func renderSceneActionRow(p Props, act *roleplay.SceneAction, kind string, onDelete func()) {
+	labelSig := ui.NewSignal(act.Label)
+	descSig := ui.NewSignal(act.Description)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+		lf := ui.TextInput(labelSig).Placeholder("行动名称").Label(kind + "名称 " + act.ID)
+		kit.ApplyFieldSurface(lf, design.RadiusTight).Style(
+			style.Width(130),
+			style.Height(design.ControlHeight),
+			style.Padding(0, design.Space2),
+			style.FontSize(design.TypeCaptionSize),
+			kit.TextInk(),
+		)
+		lf.OnChange(func() {
+			act.Label = labelSig.Peek()
+			if p.OnWorldConfigChanged != nil {
+				p.OnWorldConfigChanged()
+			}
+		})
+		df := ui.TextInput(descSig).Placeholder("行动描述…").Label(kind + "描述 " + act.ID)
+		kit.ApplyFieldSurface(df, design.RadiusTight).Style(
+			style.Grow(1),
+			style.Height(design.ControlHeight),
+			style.Padding(0, design.Space2),
+			style.FontSize(design.TypeCaptionSize),
+			kit.TextInk(),
+		)
+		df.OnChange(func() {
+			act.Description = descSig.Peek()
+			if p.OnWorldConfigChanged != nil {
+				p.OnWorldConfigChanged()
+			}
+		})
+		kit.DangerAction("删除").OnClick(onDelete)
+	})
+}
+
+func renderRelationshipEdgesSection(p Props, world *roleplay.World) {
+	kit.HairlineRule()
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+		ui.Text("关系初始边").Style(style.FontSize(design.TypeSmallSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
+		kit.QuietButton("新建关系边").OnClick(func() {
+			src, tgt := "", ""
+			if len(p.Characters) > 0 {
+				src = p.Characters[0].ID
+			}
+			if len(p.Characters) > 1 {
+				tgt = p.Characters[1].ID
+			}
+			values := map[string]int{}
+			if len(world.Relationships.Dimensions) > 0 {
+				d := world.Relationships.Dimensions[0]
+				values[d.ID] = d.Initial
+			}
+			world.Relationships.Edges = append(world.Relationships.Edges, roleplay.RelationshipEdge{
+				SourceID: src,
+				TargetID: tgt,
+				Values:   values,
+				Revealed: true,
+			})
+			bumpRev(p)
+		})
+	})
+	if len(world.Relationships.Edges) == 0 {
+		ui.Text("暂无关系初始边").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+		return
+	}
+	dimOpts := make([]string, len(world.Relationships.Dimensions))
+	for i, d := range world.Relationships.Dimensions {
+		dimOpts[i] = d.ID
+	}
+	dimLabel := func(id string) string {
+		for _, d := range world.Relationships.Dimensions {
+			if d.ID == id {
+				return cmp.Or(strings.TrimSpace(d.Name), d.ID)
+			}
+		}
+		return id
+	}
+	for i := range world.Relationships.Edges {
+		edge := &world.Relationships.Edges[i]
+		srcSig := ui.NewSignal(edge.SourceID)
+		tgtSig := ui.NewSignal(edge.TargetID)
+		dimID := ""
+		if len(dimOpts) > 0 {
+			dimID = dimOpts[0]
+			for id := range edge.Values {
+				if slices.Contains(dimOpts, id) {
+					dimID = id
+					break
+				}
+			}
+		}
+		val := 0
+		if edge.Values != nil {
+			val = edge.Values[dimID]
+		}
+		valSig := ui.NewSignal(strconv.Itoa(val))
+		prevDim := dimID
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			miniField(srcSig, "起点角色", 100, func(s string) { edge.SourceID = s }, p)
+			ui.Text("→").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
+			miniField(tgtSig, "目标角色", 100, func(s string) { edge.TargetID = s }, p)
+			if len(dimOpts) > 0 {
+				kit.SelectField(&dimID, dimOpts, dimLabel, 110, design.ControlHeight, func() {
+					if dimID != prevDim {
+						prevDim = dimID
+						if edge.Values == nil {
+							edge.Values = map[string]int{}
+						}
+						valSig.Set(strconv.Itoa(edge.Values[dimID]))
+					}
+				})
+			}
+			vf := ui.TextInput(valSig).Placeholder("初始值").Label("关系初始值")
+			kit.ApplyFieldSurface(vf, design.RadiusTight).Style(
+				style.Width(68),
+				style.Height(design.ControlHeight),
+				style.Padding(0, design.Space2),
+				style.FontSize(design.TypeCaptionSize),
+				style.FontFeatures("tnum"),
+				kit.TextInk(),
+			)
+			vf.OnChange(func() {
+				if v, err := strconv.Atoi(strings.TrimSpace(valSig.Peek())); err == nil {
+					if edge.Values == nil {
+						edge.Values = map[string]int{}
+					}
+					if dimID != "" {
+						edge.Values[dimID] = v
+					}
+					if p.OnWorldConfigChanged != nil {
+						p.OnWorldConfigChanged()
+					}
+				}
+			})
+			kit.DangerAction("删除").OnClick(func() {
+				world.Relationships.Edges = slices.Delete(world.Relationships.Edges, i, i+1)
+				bumpRev(p)
+			})
+		})
+	}
+}
+
+func splitCommaList(raw string) []string {
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

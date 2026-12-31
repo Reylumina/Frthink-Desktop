@@ -350,6 +350,7 @@ type revisionState struct {
 	translateError      string
 	translateText       string
 	translateTask       taskrun.Slot
+	bubbleRetranslate   func()
 	lastEnhancedNote    string
 	lastEnhancedAdopted bool
 	lastEnhancedDraft   string
@@ -407,6 +408,7 @@ func (c *writerController) resetRevision() {
 	c.rev.translateLoading = false
 	c.rev.translateError = ""
 	c.rev.translateText = ""
+	c.rev.bubbleRetranslate = nil
 	c.rev.lastEnhancedNote = ""
 	c.rev.lastEnhancedAdopted = false
 	c.rev.lastEnhancedDraft = ""

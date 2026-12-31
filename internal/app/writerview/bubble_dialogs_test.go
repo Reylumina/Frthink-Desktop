@@ -48,13 +48,15 @@ func TestRenderBubbleEditDialogInteractions(t *testing.T) {
 
 func TestRenderBubbleTranslateDialogStates(t *testing.T) {
 	copied := false
+	retranslated := false
 	closed := false
 
 	// Loading state
 	ttLoad := ui.NewTester(func() {
 		ui.Column().Children(func() {
 			RenderBubbleTranslateDialog(ui.Column(), BubbleTranslateDialogProps{
-				Loading: true,
+				Loading:       true,
+				OnRetranslate: func() { retranslated = true },
 			})
 		})
 	}, 680, 420)
@@ -62,6 +64,9 @@ func TestRenderBubbleTranslateDialogStates(t *testing.T) {
 	ttLoad.Frame()
 	if !ttLoad.HasText("正在翻译…") {
 		t.Fatalf("expected loading text; texts=%q", ttLoad.Texts())
+	}
+	if ttLoad.HasText("重新翻译") {
+		t.Fatalf("expected 重新翻译 hidden while loading; texts=%q", ttLoad.Texts())
 	}
 
 	// Error state
@@ -82,9 +87,10 @@ func TestRenderBubbleTranslateDialogStates(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Column().Children(func() {
 			RenderBubbleTranslateDialog(ui.Column(), BubbleTranslateDialogProps{
-				Text:    "Hello world.",
-				OnCopy:  func() { copied = true },
-				OnClose: func() { closed = true },
+				Text:          "Hello world.",
+				OnRetranslate: func() { retranslated = true },
+				OnCopy:        func() { copied = true },
+				OnClose:       func() { closed = true },
 			})
 		})
 	}, 680, 420)
@@ -92,6 +98,12 @@ func TestRenderBubbleTranslateDialogStates(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("Hello world.") {
 		t.Fatalf("expected translated text; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("重新翻译"); err != nil {
+		t.Fatalf("click 重新翻译: %v", err)
+	}
+	if !retranslated {
+		t.Fatal("expected OnRetranslate fired")
 	}
 	if err := tt.Click("复制译文"); err != nil {
 		t.Fatalf("click 复制译文: %v", err)

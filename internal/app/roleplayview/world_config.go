@@ -120,6 +120,8 @@ func renderConfigTab(p Props) {
 			renderLocationsConfigCard(p, world)
 			renderRoutesConfigCard(p, world)
 			renderDimsNumbersCard(p, world)
+			renderVariablesConfigCard(p, world)
+			renderActionsConfigCard(p, world)
 			renderCastConfigCard(p)
 			renderArcsEventsConfigCard(p, world)
 		})
@@ -336,6 +338,7 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 				}
 			})
 		})
+		renderLocationActionsSection(p, loc)
 	})
 }
 
@@ -411,23 +414,7 @@ func renderDimsNumbersCard(p Props, world *roleplay.World) {
 		})
 
 		for i := range world.Relationships.Dimensions {
-			d := &world.Relationships.Dimensions[i]
-			nameSig := ui.NewSignal(d.Name)
-			initSig := ui.NewSignal(strconv.Itoa(d.Initial))
-			minSig := ui.NewSignal(strconv.Itoa(d.Min))
-			maxSig := ui.NewSignal(strconv.Itoa(d.Max))
-			stepSig := ui.NewSignal(strconv.Itoa(d.MaxStep))
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-				miniField(nameSig, "维度名", 110, func(s string) { d.Name = s }, p)
-				miniIntField(initSig, "初始", &d.Initial, p)
-				miniIntField(minSig, "最小", &d.Min, p)
-				miniIntField(maxSig, "最大", &d.Max, p)
-				miniIntField(stepSig, "步长", &d.MaxStep, p)
-				kit.DangerAction("删除").OnClick(func() {
-					world.Relationships.Dimensions = append(world.Relationships.Dimensions[:i], world.Relationships.Dimensions[i+1:]...)
-					bumpRev(p)
-				})
-			})
+			renderRelationshipDimensionCard(p, world, i)
 		}
 
 		for i := range world.Numbers {
@@ -447,6 +434,81 @@ func renderDimsNumbersCard(p Props, world *roleplay.World) {
 				})
 			})
 		}
+		renderRelationshipEdgesSection(p, world)
+	})
+}
+
+func renderRelationshipDimensionCard(p Props, world *roleplay.World, idx int) {
+	d := &world.Relationships.Dimensions[idx]
+	nameSig := ui.NewSignal(d.Name)
+	initSig := ui.NewSignal(strconv.Itoa(d.Initial))
+	minSig := ui.NewSignal(strconv.Itoa(d.Min))
+	maxSig := ui.NewSignal(strconv.Itoa(d.Max))
+	stepSig := ui.NewSignal(strconv.Itoa(d.MaxStep))
+	riseSig := ui.NewSignal(d.RiseRule)
+	fallSig := ui.NewSignal(d.FallRule)
+
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space2, design.Space3),
+		style.Radius(design.RadiusControl),
+		style.Gap(design.Space2),
+		kit.BgField(),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			miniField(nameSig, "维度名", 110, func(s string) { d.Name = s }, p)
+			miniIntField(initSig, "初始", &d.Initial, p)
+			miniIntField(minSig, "最小", &d.Min, p)
+			miniIntField(maxSig, "最大", &d.Max, p)
+			miniIntField(stepSig, "步长", &d.MaxStep, p)
+			kit.DangerAction("删除").OnClick(func() {
+				world.Relationships.Dimensions = append(world.Relationships.Dimensions[:idx], world.Relationships.Dimensions[idx+1:]...)
+				bumpRev(p)
+			})
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			riseField := ui.TextInput(riseSig).Placeholder("升温规则").Label("升温规则 " + d.ID)
+			kit.ApplyFieldSurface(riseField, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
+			riseField.OnChange(func() {
+				d.RiseRule = riseSig.Peek()
+				if p.OnWorldConfigChanged != nil {
+					p.OnWorldConfigChanged()
+				}
+			})
+			fallField := ui.TextInput(fallSig).Placeholder("降温规则").Label("降温规则 " + d.ID)
+			kit.ApplyFieldSurface(fallField, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
+			fallField.OnChange(func() {
+				d.FallRule = fallSig.Peek()
+				if p.OnWorldConfigChanged != nil {
+					p.OnWorldConfigChanged()
+				}
+			})
+		})
+		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+				ui.Text(fmt.Sprintf("等级区间（%d）", len(d.Levels))).Style(style.FontSize(design.TypeCaptionSize), style.Grow(1), kit.TextMuted())
+				kit.QuietButton("添加等级").OnClick(func() {
+					id := fmt.Sprintf("%s:lv:%d", d.ID, len(d.Levels)+1)
+					d.Levels = append(d.Levels, roleplay.RelationshipLevel{ID: id, Name: fmt.Sprintf("等级 %d", len(d.Levels)+1), Min: d.Min, Max: d.Max})
+					bumpRev(p)
+				})
+			})
+			for j := range d.Levels {
+				lv := &d.Levels[j]
+				lvNameSig := ui.NewSignal(lv.Name)
+				lvMinSig := ui.NewSignal(strconv.Itoa(lv.Min))
+				lvMaxSig := ui.NewSignal(strconv.Itoa(lv.Max))
+				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+					miniField(lvNameSig, "等级名", 110, func(s string) { lv.Name = s }, p)
+					miniIntField(lvMinSig, "下限", &lv.Min, p)
+					miniIntField(lvMaxSig, "上限", &lv.Max, p)
+					kit.DangerAction("删除等级").OnClick(func() {
+						d.Levels = append(d.Levels[:j], d.Levels[j+1:]...)
+						bumpRev(p)
+					})
+				})
+			}
+		})
 	})
 }
 

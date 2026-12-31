@@ -31,16 +31,18 @@ type Props struct {
 	InlineChapters bool
 	Chapters       []models.Chapter
 
-	CurrentChapterID   string
-	ChapterLabel       string
-	CanPreviousChapter bool
-	CanNextChapter     bool
-	Progress           float64
-	WordCount          int
-	TranslationMode    bool
-	ReaderShowChapters bool
-	DarkPage           bool
-	ReaderBandWidth    float32
+	CurrentChapterID         string
+	ChapterLabel             string
+	CanPreviousChapter       bool
+	CanNextChapter           bool
+	Progress                 float64
+	WordCount                int
+	TranslationMode          bool
+	TranslationTypeset       bool
+	TranslationChineseQuotes bool
+	ReaderShowChapters       bool
+	DarkPage                 bool
+	ReaderBandWidth          float32
 
 	BodyRev     *ui.Signal[uint64]
 	FontRev     *ui.Signal[uint64]
@@ -67,30 +69,32 @@ type Props struct {
 	OnListReady    func(*ui.ListElement[int, int])
 	OnJumpConsumed func()
 
-	OnTranslate              func()
-	OnBack                   func()
-	OnEdit                   func()
-	OnToggleChapters         func()
-	OnSelectSource           func(bool)
-	OnSearchQueryChange      func(string)
-	OnPreviousMatch          func()
-	OnNextMatch              func()
-	OnPreviousParagraph      func()
-	OnNextParagraph          func()
-	OnJumpContinuationAnchor func()
-	OnPreviousChapter        func()
-	OnNextChapter            func()
-	OnSelectChapter          func(models.Chapter)
-	OnSetBookmark            func()
-	OnJumpBookmark           func()
-	OnJumpBookmarkItem       func(models.ReaderBookmark)
-	OnDeleteBookmarkItem     func(models.ReaderBookmark)
-	OnClearBookmark          func()
-	OnExportBody             func()
-	OnGoTranslate            func()
-	OnSelectReaderFont       func(models.ReaderFontChoice)
-	OnDisplayTypography      func(size, lineHeight, gap float64)
-	OnDarkPageChange         func(bool)
+	OnTranslate                      func()
+	OnBack                           func()
+	OnEdit                           func()
+	OnToggleChapters                 func()
+	OnSelectSource                   func(bool)
+	OnSearchQueryChange              func(string)
+	OnPreviousMatch                  func()
+	OnNextMatch                      func()
+	OnPreviousParagraph              func()
+	OnNextParagraph                  func()
+	OnJumpContinuationAnchor         func()
+	OnPreviousChapter                func()
+	OnNextChapter                    func()
+	OnSelectChapter                  func(models.Chapter)
+	OnSetBookmark                    func()
+	OnJumpBookmark                   func()
+	OnJumpBookmarkItem               func(models.ReaderBookmark)
+	OnDeleteBookmarkItem             func(models.ReaderBookmark)
+	OnClearBookmark                  func()
+	OnExportBody                     func()
+	OnGoTranslate                    func()
+	OnSelectReaderFont               func(models.ReaderFontChoice)
+	OnDisplayTypography              func(size, lineHeight, gap float64)
+	OnDarkPageChange                 func(bool)
+	OnTranslationTypesetChange       func(bool)
+	OnTranslationChineseQuotesChange func(bool)
 }
 
 // Render draws the reading desk.
@@ -99,13 +103,13 @@ func Render(props Props) {
 
 	root := ui.Column().Style(kit.FillAreaStyle).TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{NoRing: true})
 	root.OnShortcut(0, ui.KeyBracketLeft, func() {
-		if props.TranslationMode || props.OnPreviousChapter == nil {
+		if props.OnPreviousChapter == nil {
 			return
 		}
 		props.OnPreviousChapter()
 	})
 	root.OnShortcut(0, ui.KeyBracketRight, func() {
-		if props.TranslationMode || props.OnNextChapter == nil {
+		if props.OnNextChapter == nil {
 			return
 		}
 		props.OnNextChapter()
@@ -176,7 +180,7 @@ func withDefaults(props Props) Props {
 }
 
 func toggleSearch(props Props) {
-	if props.TranslationMode || props.SearchOpen == nil {
+	if props.SearchOpen == nil {
 		return
 	}
 	open := !props.SearchOpen.Peek()
@@ -222,17 +226,15 @@ func toolbar(props Props) {
 					}
 				})
 			}
-			if !props.TranslationMode {
-				kit.PopoverIconButton(
-					kit.IconSearch, "搜索正文", props.SearchOpen,
-					func(panel ui.Element) { searchPopover(props, panel) },
-					kit.PopoverIconButtonConfig{
-						Active: func() bool {
-							return props.SearchOpen.Get() || props.Query.Get() != ""
-						},
+			kit.PopoverIconButton(
+				kit.IconSearch, "搜索正文", props.SearchOpen,
+				func(panel ui.Element) { searchPopover(props, panel) },
+				kit.PopoverIconButtonConfig{
+					Active: func() bool {
+						return props.SearchOpen.Get() || props.Query.Get() != ""
 					},
-				)
-			}
+				},
+			)
 			kit.PopoverIconButton(
 				kit.IconSliders, "阅读显示", props.DisplayOpen,
 				func(panel ui.Element) { displayPopover(props, panel) },
@@ -299,6 +301,16 @@ func footer(props Props) {
 		)
 		if props.TranslationMode {
 			ui.Spacer().Style(style.Grow(1))
+			if props.TranslatedParagraphs != nil && len(props.TranslatedParagraphs()) > 0 {
+				prevPara := kit.QuietButton("上一段")
+				if props.OnPreviousParagraph != nil {
+					prevPara.OnClick(props.OnPreviousParagraph)
+				}
+				nextPara := kit.QuietButton("下一段")
+				if props.OnNextParagraph != nil {
+					nextPara.OnClick(props.OnNextParagraph)
+				}
+			}
 			return
 		}
 		ui.ProgressBar(props.Progress/100).Label("阅读进度").Style(

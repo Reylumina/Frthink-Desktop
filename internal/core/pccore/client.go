@@ -18,7 +18,53 @@ import (
 // job was cancelled.
 var ErrJobCancelled = errors.New("PC Core 蒸馏任务已取消")
 
-const maxPollFailures = 3
+const (
+	maxPollFailures        = 3
+	maxClientResponseBytes = 64 << 20
+	defaultClientTimeout   = 30 * time.Second
+)
+
+func normalizeBaseURL(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+func defaultHTTPClient() *http.Client {
+	return &http.Client{Timeout: defaultClientTimeout}
+}
+
+func newJSONRequest(ctx context.Context, method, url, token string, rawBody []byte, acceptJSON bool) (*http.Request, error) {
+	var body io.Reader
+	if rawBody != nil {
+		body = bytes.NewReader(rawBody)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	if acceptJSON {
+		req.Header.Set("Accept", "application/json")
+	}
+	if rawBody != nil {
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, nil
+}
+
+func readBoundedBody(resp *http.Response) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxClientResponseBytes))
+	_ = resp.Body.Close()
+	return raw, err
+}
+
+func decodeJSONIfPresent(raw []byte, out any) error {
+	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
 
 // distillPollInterval paces job polling while heavy distillation runs on the
 // local PC Core server.
@@ -45,35 +91,37 @@ func NewDistillClient(addr, token string) *DistillClient {
 	return &DistillClient{
 		baseURL: "http://" + host,
 		token:   strings.TrimSpace(token),
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http:    defaultHTTPClient(),
+	}
+}
+
+// NewDistillClientURL builds a distillation client for a full http:// or https:// base URL.
+func NewDistillClientURL(baseURL, token string) *DistillClient {
+	return &DistillClient{
+		baseURL: normalizeBaseURL(baseURL),
+		token:   strings.TrimSpace(token),
+		http:    defaultHTTPClient(),
 	}
 }
 
 func (c *DistillClient) do(ctx context.Context, method, path string, in, out any) error {
-	var body io.Reader
+	var rawReq []byte
 	if in != nil {
-		raw, err := json.Marshal(in)
+		var err error
+		rawReq, err = json.Marshal(in)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	req, err := newJSONRequest(ctx, method, c.baseURL+path, c.token, rawReq, false)
 	if err != nil {
 		return err
-	}
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	raw, err := readBoundedBody(resp)
 	if err != nil {
 		return err
 	}
@@ -92,10 +140,67 @@ func (c *DistillClient) do(ctx context.Context, method, path string, in, out any
 		}
 		return fmt.Errorf("PC Core %s %s 返回 %d：%s", method, path, resp.StatusCode, msg)
 	}
-	if out != nil {
-		return json.Unmarshal(raw, out)
+	return decodeJSONIfPresent(raw, out)
+}
+
+// Capabilities fetches /v1/distillation/capabilities.
+func (c *DistillClient) Capabilities(ctx context.Context) (models.DistillationCapabilities, error) {
+	var caps models.DistillationCapabilities
+	if err := c.do(ctx, http.MethodGet, "/v1/distillation/capabilities", nil, &caps); err != nil {
+		return models.DistillationCapabilities{}, err
 	}
-	return nil
+	return caps, nil
+}
+
+// PauseJob requests pausing an active distillation job.
+func (c *DistillClient) PauseJob(ctx context.Context, id string) (models.DistillationJob, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return models.DistillationJob{}, errors.New("invalid distillation job id")
+	}
+	var job models.DistillationJob
+	if err := c.do(ctx, http.MethodPost, "/v1/distillation/jobs/"+id+"/pause", map[string]any{}, &job); err != nil {
+		return models.DistillationJob{}, err
+	}
+	return job, nil
+}
+
+// ResumeJob requests resuming a paused distillation job.
+func (c *DistillClient) ResumeJob(ctx context.Context, id string) (models.DistillationJob, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return models.DistillationJob{}, errors.New("invalid distillation job id")
+	}
+	var job models.DistillationJob
+	if err := c.do(ctx, http.MethodPost, "/v1/distillation/jobs/"+id+"/resume", map[string]any{}, &job); err != nil {
+		return models.DistillationJob{}, err
+	}
+	return job, nil
+}
+
+// DeleteJob removes a distillation job on the server.
+func (c *DistillClient) DeleteJob(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("invalid distillation job id")
+	}
+	return c.do(ctx, http.MethodDelete, "/v1/distillation/jobs/"+id, nil, nil)
+}
+
+// ResolveConflict resolves a conflict case on the server.
+func (c *DistillClient) ResolveConflict(ctx context.Context, conflictID, resolution, note string) (models.ConflictCase, error) {
+	conflictID = strings.TrimSpace(conflictID)
+	if conflictID == "" || strings.Contains(conflictID, "/") {
+		return models.ConflictCase{}, errors.New("invalid conflict id")
+	}
+	var resolved models.ConflictCase
+	if err := c.do(ctx, http.MethodPost, "/v1/distillation/conflicts/"+conflictID+"/resolve", models.ResolveConflictRequest{
+		Resolution: strings.TrimSpace(resolution),
+		Note:       strings.TrimSpace(note),
+	}, &resolved); err != nil {
+		return models.ConflictCase{}, err
+	}
+	return resolved, nil
 }
 
 // Run creates a source and a job, polls the job until it finishes and
@@ -104,6 +209,18 @@ func (c *DistillClient) Run(
 	ctx context.Context,
 	sourceText string,
 	baseline *models.DistillationBaseline,
+	onProgress func(done, total int, stage string),
+) (models.VerifiedPatch, error) {
+	return c.RunWithBinding(ctx, sourceText, baseline, nil, onProgress)
+}
+
+// RunWithBinding creates a source and a job with v0.8.405 workspace protocol
+// metadata and an optional binding, polls until completion, and returns the patch.
+func (c *DistillClient) RunWithBinding(
+	ctx context.Context,
+	sourceText string,
+	baseline *models.DistillationBaseline,
+	binding *models.DistillationJobBinding,
 	onProgress func(done, total int, stage string),
 ) (models.VerifiedPatch, error) {
 	title := "重型蒸馏"
@@ -126,10 +243,13 @@ func (c *DistillClient) Run(
 	}
 	var job models.DistillationJob
 	if err := c.do(ctx, http.MethodPost, "/v1/distillation/jobs", models.CreateJobRequest{
-		SourceID:       source.ID,
-		Mode:           "heavy",
-		IdempotencyKey: idempotencyKey,
-		Baseline:       baseline,
+		SourceID:          source.ID,
+		Mode:              "heavy",
+		IdempotencyKey:    idempotencyKey,
+		ClientRequestID:   models.NewID(),
+		Binding:           binding,
+		WorkspaceProtocol: "distill-edit-v1",
+		Baseline:          baseline,
 	}, &job); err != nil {
 		return models.VerifiedPatch{}, err
 	}

@@ -1,11 +1,17 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/egoist/mygo/style"
+
+	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
 )
 
@@ -260,4 +266,239 @@ func (r *sessionReader) syncReaderPrefix(a *App) {
 		}
 		r.discardReaderPrefix()
 	}
+}
+
+func (r *sessionReader) refreshTranslatedMatches() {
+	r.ReaderMatches = r.ReaderMatches[:0]
+	query := strings.ToLower(strings.TrimSpace(r.readerQuerySignal().Peek()))
+	if query == "" {
+		r.ReaderMatch = 0
+		return
+	}
+	translated := r.TranslatedParagraphs()
+	for i, paragraph := range translated {
+		if strings.Contains(strings.ToLower(paragraph.Text), query) {
+			r.ReaderMatches = append(r.ReaderMatches, i)
+			if len(r.ReaderMatches) >= 200 {
+				break
+			}
+		}
+	}
+	if r.ReaderMatch >= len(r.ReaderMatches) {
+		r.ReaderMatch = 0
+	}
+}
+
+func (r *sessionReader) stepTranslatedParagraph(delta int) {
+	translated := r.TranslatedParagraphs()
+	if len(translated) == 0 {
+		return
+	}
+	current := 0
+	if r.ReaderList != nil {
+		if first, _ := r.ReaderList.Visible(); first >= 0 && first < len(translated) {
+			current = first
+		}
+	}
+	next := max(0, min(len(translated)-1, current+delta))
+	r.readerJumpRow = next + 1
+	r.scrollReaderTo(next, style.Start)
+	r.readerJumpPending = true
+}
+
+func (r *sessionReader) searchTranslatedNow(_ *App) {
+	r.refreshTranslatedMatches()
+	if len(r.ReaderMatches) > 0 {
+		r.readerJumpRow = r.ReaderMatches[0] + 1
+		r.scrollReaderTo(r.ReaderMatches[0], style.Center)
+	}
+	r.bumpReaderBody()
+}
+
+const (
+	legacyTranslationModeTarget     = "body:mode"
+	legacyTranslationOptionsTarget  = "body:opts"
+	legacyTranslationBookmarkTarget = "body:bookmark"
+	legacyTranslationModeSourceHash = "__mode__"
+	legacyTranslationOptsSourceHash = "__opts__"
+	legacyTranslationBookmarkHash   = "__bookmark__"
+)
+
+type translationTypographyOpts struct {
+	BodyTypeset       bool `json:"bodyTypeset"`
+	BodyChineseQuotes bool `json:"bodyChineseQuotes"`
+}
+
+func defaultTranslationTypographyOpts() translationTypographyOpts {
+	return translationTypographyOpts{BodyTypeset: true, BodyChineseQuotes: false}
+}
+
+func isLegacyTranslationMetaTarget(target string) bool {
+	switch target {
+	case legacyTranslationModeTarget, legacyTranslationOptionsTarget, legacyTranslationBookmarkTarget:
+		return true
+	default:
+		return false
+	}
+}
+
+// migrateLegacyTranslationMeta moves reader translation settings out of the
+// fake metadata rows and into the project payload, then drops the rows.
+func migrateLegacyTranslationMeta(t *sessionTranslator) bool {
+	if t == nil || t.session == nil {
+		return false
+	}
+	projectID := t.session.Project.ID
+	modeFound, optsFound, bookmarkFound := false, false, false
+	for _, seg := range slices.Backward(t.Translations) {
+		if seg.Project != projectID {
+			continue
+		}
+		switch seg.Target {
+		case legacyTranslationModeTarget:
+			if modeFound || seg.SourceHash != legacyTranslationModeSourceHash {
+				continue
+			}
+			modeFound = true
+			t.session.Payload.TranslationManualMode = strings.TrimSpace(seg.Payload) == "manual"
+		case legacyTranslationOptionsTarget:
+			if optsFound || seg.SourceHash != legacyTranslationOptsSourceHash {
+				continue
+			}
+			optsFound = true
+			var opts translationTypographyOpts
+			if err := json.Unmarshal([]byte(seg.Payload), &opts); err == nil {
+				typeset := opts.BodyTypeset
+				t.session.Payload.TranslationTypeset = &typeset
+				t.session.Payload.TranslationChineseQuotes = opts.BodyChineseQuotes
+			}
+		case legacyTranslationBookmarkTarget:
+			if bookmarkFound || seg.SourceHash != legacyTranslationBookmarkHash {
+				continue
+			}
+			bookmarkFound = true
+			if row, err := strconv.Atoi(strings.TrimSpace(seg.Payload)); err == nil && row >= 0 {
+				t.session.Payload.TranslationBookmarkRow = &row
+			}
+		}
+	}
+	cleaned := slices.DeleteFunc(t.Translations, func(seg models.TranslationSegment) bool {
+		return seg.Project == projectID && isLegacyTranslationMetaTarget(seg.Target)
+	})
+	if len(cleaned) == len(t.Translations) {
+		return false
+	}
+	t.Translations = cleaned
+	return true
+}
+
+func loadTranslationTypographyOpts(t *sessionTranslator) translationTypographyOpts {
+	opts := defaultTranslationTypographyOpts()
+	if t == nil || t.session == nil {
+		return opts
+	}
+	opts.BodyTypeset = t.session.Payload.EffectiveTranslationTypeset()
+	opts.BodyChineseQuotes = t.session.Payload.TranslationChineseQuotes
+	return opts
+}
+
+func setTranslationTypographyOpts(a *App, s *Session, opts translationTypographyOpts) {
+	if s == nil || s.translator == nil {
+		return
+	}
+	typeset := opts.BodyTypeset
+	if s.Payload.TranslationTypeset == nil || *s.Payload.TranslationTypeset != typeset ||
+		s.Payload.TranslationChineseQuotes != opts.BodyChineseQuotes {
+		s.Payload.TranslationTypeset = &typeset
+		s.Payload.TranslationChineseQuotes = opts.BodyChineseQuotes
+		s.scheduleSave(a)
+	}
+	if s.reader != nil {
+		s.reader.bumpReaderBody()
+		s.reader.bumpChrome(a)
+	}
+}
+
+func (r *sessionReader) translationBookmarkRow() (int, bool) {
+	if r == nil || r.session == nil {
+		return 0, false
+	}
+	row := r.session.Payload.TranslationBookmarkRow
+	if row == nil || *row < 0 {
+		return 0, false
+	}
+	return *row, true
+}
+
+func (r *sessionReader) hasTranslationBookmark() bool {
+	_, ok := r.translationBookmarkRow()
+	return ok
+}
+
+func (r *sessionReader) translationBookmarks() []models.ReaderBookmark {
+	row, ok := r.translationBookmarkRow()
+	if !ok {
+		return nil
+	}
+	label := fmt.Sprintf("译文第 %d 段", row+1)
+	if translated := r.TranslatedParagraphs(); row >= 0 && row < len(translated) {
+		if text := strings.TrimSpace(translated[row].Text); text != "" {
+			runes := []rune(text)
+			if len(runes) > 18 {
+				label = string(runes[:18]) + "…"
+			} else {
+				label = text
+			}
+		}
+	}
+	return []models.ReaderBookmark{{
+		ID:     "translation-bookmark",
+		Offset: row,
+		Label:  label,
+	}}
+}
+
+func (r *sessionReader) setTranslationBookmark(a *App) {
+	row := 0
+	if r.ReaderList != nil {
+		if first, _ := r.ReaderList.Visible(); first >= 0 {
+			row = first
+		}
+	}
+	r.session.Payload.TranslationBookmarkRow = &row
+	r.session.scheduleSave(a)
+	if a != nil && a.window != nil {
+		a.Toast("已记录译文书签")
+	}
+	r.bumpReaderBody()
+}
+
+func (r *sessionReader) jumpTranslationBookmark() {
+	row, ok := r.translationBookmarkRow()
+	if !ok {
+		return
+	}
+	translated := r.TranslatedParagraphs()
+	if len(translated) == 0 {
+		return
+	}
+	if row >= len(translated) {
+		row = len(translated) - 1
+	}
+	r.readerJumpRow = row + 1
+	r.scrollReaderTo(row, style.Start)
+	r.readerJumpPending = true
+	r.bumpReaderBody()
+}
+
+func (r *sessionReader) clearTranslationBookmark(a *App) {
+	if r.session == nil {
+		return
+	}
+	r.session.Payload.TranslationBookmarkRow = nil
+	r.session.scheduleSave(a)
+	if a != nil && a.window != nil {
+		a.Toast("已清除译文书签")
+	}
+	r.bumpReaderBody()
 }

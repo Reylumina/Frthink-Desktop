@@ -3,6 +3,7 @@ package archive
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -49,6 +50,8 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		SceneBoundaryOffset:          payload.SceneBoundaryOffset,
 		BodyPromptSendWhole:          payload.BodyPromptSendWhole,
 		BodyPromptTailCodePoints:     payload.BodyPromptTailCodePoints,
+		BodyPromptStartCodePoint:     payload.BodyPromptStartCodePoint,
+		BodyPromptEndCodePoint:       payload.BodyPromptEndCodePoint,
 		ReaderOffset:                 payload.ReaderOffset,
 		ReaderBookmarkOffset:         payload.ReaderBookmarkOffset,
 		NarrativeSyncOffset:          payload.NarrativeSyncOffset,
@@ -60,6 +63,11 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		LastBodyAppendUndo:           payload.LastBodyAppendUndo,
 		LastBodyAppendRedo:           payload.LastBodyAppendRedo,
 		OnlineDistillationCheckpoint: payload.OnlineDistillationCheckpoint,
+		WorldVersions:                cloneArchiveWorldVersions(payload.WorldVersions),
+		TranslationManualMode:        payload.TranslationManualMode,
+		TranslationTypeset:           cloneArchivePtr(payload.TranslationTypeset),
+		TranslationChineseQuotes:     payload.TranslationChineseQuotes,
+		TranslationBookmarkRow:       cloneArchivePtr(payload.TranslationBookmarkRow),
 		CharacterGroups:              world.CharacterGroups,
 		SharedSourceIDs:              append([]string(nil), payload.SharedSourceIDs...),
 		TranslationGlossary:          archiveGlossary(payload.TranslationGlossary),
@@ -135,6 +143,8 @@ type snapshot struct {
 	SceneBoundaryOffset          *int                                 `json:"sceneBoundaryOffset,omitempty"`
 	BodyPromptSendWhole          bool                                 `json:"bodyPromptSendWhole"`
 	BodyPromptTailCodePoints     int                                  `json:"bodyPromptTailCodePoints"`
+	BodyPromptStartCodePoint     *int                                 `json:"bodyPromptStartCodePoint,omitempty"`
+	BodyPromptEndCodePoint       *int                                 `json:"bodyPromptEndCodePoint,omitempty"`
 	ReaderOffset                 int                                  `json:"readerOffset"`
 	ReaderBookmarkOffset         int                                  `json:"readerBookmarkOffset"`
 	NarrativeSyncOffset          int                                  `json:"narrativeSyncOffset,omitempty"`
@@ -146,6 +156,11 @@ type snapshot struct {
 	LastBodyAppendUndo           *models.BodyAppendReceipt            `json:"lastBodyAppendUndo,omitempty"`
 	LastBodyAppendRedo           *models.BodyAppendReceipt            `json:"lastBodyAppendRedo,omitempty"`
 	OnlineDistillationCheckpoint *models.OnlineDistillationCheckpoint `json:"onlineDistillationCheckpoint,omitempty"`
+	WorldVersions                []models.WorldVersionSnapshot        `json:"worldVersions,omitempty"`
+	TranslationManualMode        bool                                 `json:"translationManualMode,omitempty"`
+	TranslationTypeset           *bool                                `json:"translationTypeset,omitempty"`
+	TranslationChineseQuotes     bool                                 `json:"translationChineseQuotes,omitempty"`
+	TranslationBookmarkRow       *int                                 `json:"translationBookmarkRow,omitempty"`
 	CharacterGroups              []models.CharacterGroup              `json:"characterGroups"`
 	SharedSourceIDs              []string                             `json:"sharedSourceIds,omitempty"`
 	TranslationGlossary          archiveGlossary                      `json:"translationGlossary,omitempty"`
@@ -223,6 +238,7 @@ type archiveCharacter struct {
 	Identity              string                           `json:"identity"`
 	Personality           string                           `json:"personality"`
 	Voice                 string                           `json:"voice"`
+	VoiceSamples          []string                         `json:"voiceSamples,omitempty"`
 	Goals                 string                           `json:"goals"`
 	Boundaries            string                           `json:"boundaries"`
 	Aliases               []string                         `json:"aliases"`
@@ -234,6 +250,13 @@ type archiveCharacter struct {
 	UpdatedAt             models.Date                      `json:"updatedAt,omitzero"`
 	Enabled               bool                             `json:"enabled"`
 	GroupID               string                           `json:"groupId"`
+	PortraitPath          string                           `json:"portraitPath,omitempty"`
+	PortraitVariants      []models.PortraitVariant         `json:"portraitVariants,omitempty"`
+	Schedule              []models.CharacterScheduleSlot   `json:"schedule,omitempty"`
+	InitialIntent         string                           `json:"initialIntent,omitempty"`
+	SocialTendency        string                           `json:"socialTendency,omitempty"`
+	Initiative            string                           `json:"initiative,omitempty"`
+	InitialImpression     string                           `json:"initialImpression,omitempty"`
 	CustomEntries         []archiveCharacterCustomEntry    `json:"customEntries"`
 }
 
@@ -244,14 +267,21 @@ type archiveCharacterCustomEntry struct {
 }
 
 type archiveWorldbook struct {
-	ID        string      `json:"id"`
-	Title     string      `json:"title"`
-	Keywords  string      `json:"keywords"`
-	Content   string      `json:"content"`
-	Enabled   bool        `json:"enabled"`
-	Dynamic   bool        `json:"dynamic"`
-	Order     *int        `json:"order,omitempty"`
-	UpdatedAt models.Date `json:"updatedAt,omitzero"`
+	ID                         string      `json:"id"`
+	Title                      string      `json:"title"`
+	Keywords                   string      `json:"keywords"`
+	Content                    string      `json:"content"`
+	Enabled                    bool        `json:"enabled"`
+	Dynamic                    bool        `json:"dynamic"`
+	Order                      *int        `json:"order,omitempty"`
+	UpdatedAt                  models.Date `json:"updatedAt,omitzero"`
+	RoleplayMountMode          string      `json:"roleplayMountMode,omitempty"`
+	RoleplaySummary            string      `json:"roleplaySummary,omitempty"`
+	RoleplayKeywords           []string    `json:"roleplayKeywords,omitempty"`
+	RoleplayLocationIDs        []string    `json:"roleplayLocationIds,omitempty"`
+	RoleplayCharacterIDs       []string    `json:"roleplayCharacterIds,omitempty"`
+	RoleplayStickyTurns        int         `json:"roleplayStickyTurns,omitempty"`
+	RoleplayTriggerProbability int         `json:"roleplayTriggerProbability,omitempty"`
 }
 
 type archiveSummaryJSON struct {
@@ -399,6 +429,7 @@ func archiveCharacters(cards []models.CharacterCard) []archiveCharacter {
 			Identity:              card.Identity,
 			Personality:           card.Personality,
 			Voice:                 card.Voice,
+			VoiceSamples:          slices.Clone(card.VoiceSamples),
 			Goals:                 card.Goals,
 			Boundaries:            card.Boundaries,
 			Aliases:               card.Aliases,
@@ -410,6 +441,13 @@ func archiveCharacters(cards []models.CharacterCard) []archiveCharacter {
 			UpdatedAt:             card.UpdatedAt,
 			Enabled:               card.IsEnabled(),
 			GroupID:               card.GroupID,
+			PortraitPath:          card.PortraitPath,
+			PortraitVariants:      slices.Clone(card.PortraitVariants),
+			Schedule:              slices.Clone(card.Schedule),
+			InitialIntent:         card.InitialIntent,
+			SocialTendency:        card.SocialTendency,
+			Initiative:            card.Initiative,
+			InitialImpression:     card.InitialImpression,
 			CustomEntries:         entries,
 		})
 	}
@@ -420,14 +458,21 @@ func archiveWorldbooks(entries []models.WorldbookEntry) []archiveWorldbook {
 	out := make([]archiveWorldbook, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, archiveWorldbook{
-			ID:        entry.ID,
-			Title:     entry.Title,
-			Keywords:  strings.Join(entry.Keys, ","),
-			Content:   entry.Body,
-			Enabled:   entry.Enabled,
-			Dynamic:   entry.ResolvedActivationMode() == models.WorldbookKeyword,
-			Order:     entry.Order,
-			UpdatedAt: entry.UpdatedAt,
+			ID:                         entry.ID,
+			Title:                      entry.Title,
+			Keywords:                   strings.Join(entry.Keys, ","),
+			Content:                    entry.Body,
+			Enabled:                    entry.Enabled,
+			Dynamic:                    entry.ResolvedActivationMode() == models.WorldbookKeyword,
+			Order:                      entry.Order,
+			UpdatedAt:                  entry.UpdatedAt,
+			RoleplayMountMode:          entry.RoleplayMountMode,
+			RoleplaySummary:            entry.RoleplaySummary,
+			RoleplayKeywords:           slices.Clone(entry.RoleplayKeywords),
+			RoleplayLocationIDs:        slices.Clone(entry.RoleplayLocationIDs),
+			RoleplayCharacterIDs:       slices.Clone(entry.RoleplayCharacterIDs),
+			RoleplayStickyTurns:        entry.RoleplayStickyTurns,
+			RoleplayTriggerProbability: entry.RoleplayTriggerProbability,
 		})
 	}
 	return out
@@ -470,4 +515,23 @@ func archiveRequestSnapshots(snapshots []models.RequestSnapshot) []archiveReques
 		})
 	}
 	return out
+}
+
+func cloneArchiveWorldVersions(src []models.WorldVersionSnapshot) []models.WorldVersionSnapshot {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]models.WorldVersionSnapshot, len(src))
+	for i, snap := range src {
+		out[i] = snap
+		out[i].World = models.CloneWorldBook(snap.World)
+	}
+	return out
+}
+
+func cloneArchivePtr[T any](src *T) *T {
+	if src == nil {
+		return nil
+	}
+	return new(*src)
 }

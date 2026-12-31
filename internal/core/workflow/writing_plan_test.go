@@ -121,3 +121,54 @@ func TestParseWritingPlanResponseAndPatchValidation(t *testing.T) {
 		t.Fatalf("existing metadata lost: %+v", patched)
 	}
 }
+
+func TestWritingPlanWorldContextAndFallbacks(t *testing.T) {
+	longWorld := strings.Repeat("世", 4500)
+	msgs := WritingPlanMessages(WritingPlanInput{
+		WorldContext: longWorld,
+		Goal:         "调查密室",
+	})
+	user := msgs[1].Content
+	if !strings.Contains(user, "世界设定：\n") {
+		t.Fatalf("missing world context block: %s", user)
+	}
+	_, after, ok := strings.Cut(user, "世界设定：\n")
+	if !ok {
+		t.Fatal("missing world context marker")
+	}
+	worldPart, _, _ := strings.Cut(after, "\n正文末尾：")
+	if got := utf8.RuneCountInString(worldPart); got != 4000 {
+		t.Fatalf("world context runes = %d, want 4000", got)
+	}
+
+	// Line-by-line fallback when JSON yields 0 valid stages.
+	rawLines := "# 计划标题\n```json\n{}\n```\n第一幕：雨夜入城\n\n第二幕：茶馆交锋\n第三幕：暗巷追踪"
+	plan, err := ParseWritingPlan(rawLines)
+	if err != nil {
+		t.Fatalf("ParseWritingPlan fallback error: %v", err)
+	}
+	if len(plan.Stages) != 3 {
+		t.Fatalf("fallback stages = %d, want 3", len(plan.Stages))
+	}
+	if plan.Stages[0].Title != "阶段 1" || plan.Stages[0].Outline != "第一幕：雨夜入城" {
+		t.Fatalf("unexpected stage[0]: %+v", plan.Stages[0])
+	}
+	sum := 0
+	for _, s := range plan.Stages {
+		sum += s.WordSharePercent
+	}
+	if sum != 100 {
+		t.Fatalf("fallback normalized share sum = %d, want 100", sum)
+	}
+
+	// 36-rune title fallback from goal when title is empty.
+	longGoal := strings.Repeat("目", 50)
+	rawNoTitle := `{"title":"","goal":"` + longGoal + `","stages":[{"title":"一","outline":"开端","wordSharePercent":50},{"title":"二","outline":"收尾","wordSharePercent":50}]}`
+	noTitlePlan, err := ParseWritingPlan(rawNoTitle)
+	if err != nil {
+		t.Fatalf("ParseWritingPlan no-title error: %v", err)
+	}
+	if got := utf8.RuneCountInString(noTitlePlan.Title); got != 36 {
+		t.Fatalf("fallback title runes = %d, want 36 (%q)", got, noTitlePlan.Title)
+	}
+}

@@ -60,9 +60,9 @@ func newHTTPRequest(ctx context.Context, endpoint string, body []byte, accept st
 // author did not ask for, while a cancelled context is a stop.
 func contextError(ctx context.Context) *Error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return &Error{Kind: ErrTimeout}
+		return &Error{Kind: ErrTimeout, Err: ctx.Err()}
 	}
-	return &Error{Kind: ErrCancelled}
+	return &Error{Kind: ErrCancelled, Err: ctx.Err()}
 }
 
 func newHTTPClient() *http.Client {
@@ -117,7 +117,7 @@ const maxCompletionBodyBytes = 32 << 20
 func readCompletionBody(body io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(body, maxCompletionBodyBytes+1))
 	if err != nil {
-		return nil, &Error{Kind: ErrStream, Detail: "读取响应失败：" + err.Error()}
+		return nil, &Error{Kind: ErrStream, Detail: "读取响应失败：" + err.Error(), Err: err}
 	}
 	if len(data) > maxCompletionBodyBytes {
 		return nil, &Error{Kind: ErrStream, Detail: "响应超过 32 MiB"}

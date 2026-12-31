@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"frthink/internal/core/distill"
 	"frthink/internal/core/models"
 )
 
@@ -519,7 +520,7 @@ func (s *Server) handleResumeJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not_found", "job not found")
 		return
 	}
-	if job.WorkspaceProtocol == "distill-edit-v1" {
+	if job.WorkspaceProtocol != "" && job.WorkspaceProtocol != distill.WorkspaceProtocolV1 {
 		s.mu.Unlock()
 		writeJSONError(w, http.StatusConflict, "legacy_workspace", "旧任务仅可查询")
 		return

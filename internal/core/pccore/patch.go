@@ -43,6 +43,8 @@ func BuildVerifiedPatch(
 	var plotOverviewParts []string
 	var relationships []string
 	relSeen := make(map[string]struct{})
+	techSeen := make(map[string]struct{})
+	eventSeen := make(map[string]struct{})
 	validChunks := 0
 	for _, res := range results {
 		chars := res.Characters
@@ -57,10 +59,12 @@ func BuildVerifiedPatch(
 		if ev == "" {
 			ev = strings.TrimSpace(string(res.PlotEvents2))
 		}
-		if res.NoAdditions && len(chars) == 0 && ev == "" && style == "" {
+		hasExtra := len(res.Relations) > 0 || len(res.Events) > 0 ||
+			len(res.Techniques) > 0 || len(res.Promises) > 0 || len(res.Unresolved) > 0
+		if res.NoAdditions && len(chars) == 0 && ev == "" && style == "" && !hasExtra {
 			continue
 		}
-		if len(chars) == 0 && ev == "" && style == "" {
+		if len(chars) == 0 && ev == "" && style == "" && !hasExtra {
 			continue
 		}
 		validChunks++
@@ -68,23 +72,49 @@ func BuildVerifiedPatch(
 			mergeCharacterIntoPatch(&patch, ch, charIdx, existingByName)
 		}
 
+		for _, rel := range res.Relations {
+			entry := strings.TrimSpace(rel)
+			if entry == "" {
+				continue
+			}
+			if _, seen := relSeen[entry]; seen {
+				continue
+			}
+			relSeen[entry] = struct{}{}
+			relationships = append(relationships, entry)
+		}
+
 		if style != "" {
 			styleParts = append(styleParts, style)
 		}
+		for _, tech := range res.Techniques {
+			entry := strings.TrimSpace(tech)
+			if entry == "" {
+				continue
+			}
+			if _, seen := techSeen[entry]; seen {
+				continue
+			}
+			techSeen[entry] = struct{}{}
+			styleParts = append(styleParts, "技法："+entry)
+		}
 
 		if ev != "" {
-			title := ev
-			if utf8.RuneCountInString(title) > 24 {
-				title = string([]rune(title)[:24])
-			}
-			plotOverviewParts = append(plotOverviewParts, title)
-			patch.PlotEvents = append(patch.PlotEvents, models.PlotEventPatch{
-				ID:          models.NewID(),
-				Title:       title,
-				Development: ev,
-				AppendOnly:  true,
-			})
+			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "", ev)
 		}
+		for _, item := range res.Events {
+			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "", item)
+		}
+		for _, item := range res.Promises {
+			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "[伏笔/承诺] ", item)
+		}
+		for _, item := range res.Unresolved {
+			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "[未解疑点] ", item)
+		}
+	}
+
+	if baseline != nil && baseline.MaxCharacters > 0 && len(patch.Characters) > baseline.MaxCharacters {
+		patch.Characters = capCharacterPatches(patch.Characters, existingByName, baseline.MaxCharacters)
 	}
 
 	for _, cp := range patch.Characters {
@@ -131,6 +161,76 @@ func BuildVerifiedPatch(
 		GeneratedAt:            time.Now().UTC().Format(time.RFC3339),
 	}
 	return patch
+}
+
+func appendEventPatch(patch *models.VerifiedPatch, overview *[]string, seen map[string]struct{}, prefix, raw string) {
+	ev := strings.TrimSpace(raw)
+	if ev == "" {
+		return
+	}
+	full := prefix + ev
+	if _, dup := seen[full]; dup {
+		return
+	}
+	seen[full] = struct{}{}
+	title := full
+	if utf8.RuneCountInString(title) > 24 {
+		title = string([]rune(title)[:24])
+	}
+	*overview = append(*overview, title)
+	patch.PlotEvents = append(patch.PlotEvents, models.PlotEventPatch{
+		ID:          models.NewID(),
+		Title:       title,
+		Development: full,
+		AppendOnly:  true,
+	})
+}
+
+func capCharacterPatches(chars []models.CharacterPatch, existingByName map[string]models.CharacterCard, limit int) []models.CharacterPatch {
+	if limit <= 0 || len(chars) <= limit {
+		return chars
+	}
+	type scored struct {
+		idx      int
+		existing bool
+		score    int
+	}
+	items := make([]scored, len(chars))
+	for i, c := range chars {
+		_, exists := existingByName[strings.TrimSpace(c.Name)]
+		score := len(c.Aliases)*10 +
+			utf8.RuneCountInString(c.Identity) +
+			utf8.RuneCountInString(c.Personality) +
+			utf8.RuneCountInString(c.Voice) +
+			utf8.RuneCountInString(c.Goals) +
+			utf8.RuneCountInString(c.Boundaries) +
+			utf8.RuneCountInString(c.PersonalMemory) +
+			utf8.RuneCountInString(c.RelationshipAttitudes)
+		items[i] = scored{idx: i, existing: exists, score: score}
+	}
+	slices.SortStableFunc(items, func(a, b scored) int {
+		if a.existing != b.existing {
+			if a.existing {
+				return -1
+			}
+			return 1
+		}
+		if a.score != b.score {
+			return b.score - a.score
+		}
+		return a.idx - b.idx
+	})
+	keep := make([]bool, len(chars))
+	for _, it := range items[:limit] {
+		keep[it.idx] = true
+	}
+	out := make([]models.CharacterPatch, 0, limit)
+	for i, c := range chars {
+		if keep[i] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func mergeCharacterIntoPatch(

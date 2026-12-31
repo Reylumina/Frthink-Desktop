@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/models"
 	"frthink/internal/core/roleplay"
 	"frthink/internal/design"
 	"frthink/internal/kit"
@@ -99,6 +100,9 @@ func renderMessagesView(p Props) {
 					kit.TextInk(),
 				)
 				kit.HairlineRule()
+				if peerID != GroupChatPeerID {
+					renderContactDetailCard(p, peerID, unreadCounts[peerID])
+				}
 
 				msgs := filterMessagesForPeer(world.Mailbox, peerID)
 				ui.ScrollView().Scrollbars(true).KeepScrollbars(false).Style(
@@ -164,6 +168,9 @@ func renderContactItem(p Props, peerID, label string, unread int) {
 	)
 	row.OnClick(func() {
 		p.PhonePeerID.Set(peerID)
+		if p.OnSelectPhonePeer != nil {
+			p.OnSelectPhonePeer(peerID)
+		}
 	})
 	row.Children(func() {
 		ui.Text(label).Style(
@@ -294,6 +301,7 @@ func renderMomentCard(p Props, post roleplay.MomentPost, playerID string) {
 		likeLabel = fmt.Sprintf("已赞 (%d)", len(post.LikedBy))
 	}
 	commentSig := ui.NewSignal("")
+	replyToSig := ui.NewSignal("")
 
 	kit.CardMaterial().Style(
 		style.Width(style.Fill),
@@ -350,13 +358,32 @@ func renderMomentCard(p Props, post roleplay.MomentPost, playerID string) {
 			})
 		}
 
+		targets := momentReplyTargets(post, playerID)
+		if len(targets) > 0 {
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Gap(design.Space2),
+				style.Align(style.Center),
+				style.Wrap(true),
+			).Children(func() {
+				ui.Text("回复对象").Style(
+					style.FontSize(design.TypeCaptionSize),
+					kit.TextTertiary(),
+				)
+				replyTargetChip("不指定回复", "", replyToSig)
+				for _, name := range targets {
+					replyTargetChip("回复 "+name, name, replyToSig)
+				}
+			})
+		}
+
 		sendComment := func() {
 			text := strings.TrimSpace(commentSig.Peek())
 			if text == "" {
 				return
 			}
 			if p.OnCommentMoment != nil {
-				p.OnCommentMoment(postID, "", text)
+				p.OnCommentMoment(postID, strings.TrimSpace(replyToSig.Peek()), text)
 			}
 			commentSig.Set("")
 		}
@@ -372,6 +399,182 @@ func renderMomentCard(p Props, post roleplay.MomentPost, playerID string) {
 			kit.QuietButton("评论").OnClick(sendComment)
 		})
 	})
+}
+
+func renderContactDetailCard(p Props, peerID string, unread int) {
+	c := ui.Current()
+	world := activeWorld(p)
+	name := characterName(p.Characters, peerID)
+	var card models.CharacterCard
+	hasCard := false
+	for _, ch := range p.Characters {
+		if ch.ID == peerID {
+			card = ch
+			hasCard = true
+			break
+		}
+	}
+	state, hasState := world.CharacterStates[peerID]
+	muted := kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })
+	active := kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent })
+	danger := kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Danger })
+
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space3),
+		style.Radius(design.RadiusControl),
+		style.Gap(design.Space2),
+		kit.BgField(),
+	).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Gap(design.Space2),
+			style.Align(style.Center),
+			style.Wrap(true),
+		).Children(func() {
+			ui.Text(name).Style(
+				style.FontSize(design.TypeUISize),
+				style.FontWeight(600),
+				kit.TextInk(),
+			)
+			unreadColor := muted
+			if unread > 0 {
+				unreadColor = active
+			}
+			kit.StatusPill(fmt.Sprintf("未读 %d 条", unread), unreadColor)
+			if hasState && state.Deceased {
+				kit.StatusPill("已故", danger)
+			}
+			if hasState && state.Locked {
+				kit.StatusPill("锁定", muted)
+			}
+		})
+
+		details := make([]string, 0, 8)
+		if hasCard {
+			if identity := strings.TrimSpace(card.Identity); identity != "" {
+				details = append(details, "身份："+identity)
+			}
+		}
+		if hasState {
+			if loc := strings.TrimSpace(state.LocationID); loc != "" {
+				details = append(details, "位置："+locationName(world, loc))
+			}
+			if mood := strings.TrimSpace(state.Mood); mood != "" {
+				details = append(details, "心情："+mood)
+			}
+			if tags := joinNonEmpty(state.StatusTags, "、"); tags != "" {
+				details = append(details, "状态："+tags)
+			}
+			if intent := strings.TrimSpace(state.CurrentIntent); intent != "" {
+				details = append(details, "意图："+intent)
+			}
+			if activity := strings.TrimSpace(state.DailyActivity); activity != "" {
+				details = append(details, "日程："+activity)
+			}
+			if state.Affection != 0 || state.Trust != 0 {
+				details = append(details, fmt.Sprintf("好感 %d · 信任 %d", state.Affection, state.Trust))
+			}
+		} else if card.DynamicSnapshot != nil {
+			if summary := strings.TrimSpace(card.DynamicSnapshot.RenderedSummary(name)); summary != "" {
+				details = append(details, strings.TrimPrefix(summary, "• "))
+			}
+		}
+		if len(details) == 0 {
+			ui.Text("暂无更多角色状态").Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(muted),
+			)
+			return
+		}
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Gap(design.Space2),
+			style.Align(style.Center),
+			style.Wrap(true),
+		).Children(func() {
+			for _, detail := range details {
+				kit.StatusPill(detail, muted)
+			}
+		})
+	})
+}
+
+func momentReplyTargets(post roleplay.MomentPost, playerID string) []string {
+	out := make([]string, 0, 1+len(post.Comments))
+	add := func(authorID, authorName string) {
+		if authorID != "" && authorID == playerID {
+			return
+		}
+		name := strings.TrimSpace(authorName)
+		if name == "" {
+			name = strings.TrimSpace(authorID)
+		}
+		if name == "" || slices.Contains(out, name) {
+			return
+		}
+		out = append(out, name)
+	}
+	add(strings.TrimSpace(post.AuthorID), post.AuthorName)
+	for _, comment := range post.Comments {
+		add(strings.TrimSpace(comment.AuthorID), comment.AuthorName)
+	}
+	return out
+}
+
+func replyTargetChip(label, target string, selected *ui.Signal[string]) ui.Element {
+	c := ui.Current()
+	active := func() bool { return selected.Get() == target }
+	attrs := []style.Attr{
+		style.Height(24),
+		style.Padding(0, design.Space2),
+		style.Radius(design.RadiusPill),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		kit.MotionHover,
+		kit.DeskStyle(c, func(pal design.Palette) style.Attr {
+			if active() {
+				return style.Of(
+					style.Background(pal.Accent.Alpha(0.12)),
+					style.BorderWidth(1),
+					style.BorderColor(pal.Accent),
+				)
+			}
+			return style.Of(
+				style.Background(pal.Paper),
+				style.BorderWidth(1),
+				style.BorderColor(pal.Rule),
+				style.Hover(style.Background(pal.Hover)),
+			)
+		}),
+	}
+	btn := kit.Clickable().Label(label).FocusRing(false).AccessSelected(active).Style(attrs...)
+	btn.OnClick(func() {
+		selected.Set(target)
+	})
+	btn.Children(func() {
+		ui.Text(label).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.MaxLines(1),
+			kit.DeskStyle(c, func(pal design.Palette) style.Attr {
+				if active() {
+					return style.Of(style.FontWeight(600), style.TextColor(pal.Accent))
+				}
+				return style.TextColor(pal.InkMuted)
+			}),
+		)
+	})
+	return btn
+}
+
+func joinNonEmpty(values []string, sep string) string {
+	filtered := make([]string, 0, len(values))
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			filtered = append(filtered, trimmed)
+		}
+	}
+	return strings.Join(filtered, sep)
 }
 
 func countUnreadByPeer(mailbox []roleplay.PhoneMessage, playerID string) map[string]int {

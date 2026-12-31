@@ -343,3 +343,169 @@ func TestRunRoleplayMapExtract(t *testing.T) {
 		t.Fatalf("unexpected routes: %+v", routes)
 	}
 }
+
+func TestRunRoleplayGroupChatRecordsMailbox(t *testing.T) {
+	rt, settings, provider := newRoleplayTestEnv(t, func(_ string, _ float64, _ []models.LLMMessage) string {
+		return `{"narration":"群里热闹起来。","speakers":[{"id":"c1","text":"收到，今晚见。"}]}`
+	})
+
+	sess, chars := makeRoleplayFixture()
+	_, _, err := rt.RunRoleplayTurn(t.Context(), settings, provider, "k", &sess, roleplay.TurnRequest{
+		Action:  roleplay.ActionGroupChat,
+		ActorID: "player",
+		Input:   "大家今晚去客栈吗？",
+	}, chars, nil)
+	if err != nil {
+		t.Fatalf("RunRoleplayTurn(group_chat) error: %v", err)
+	}
+	if len(sess.World.Mailbox) != 2 {
+		t.Fatalf("len(Mailbox) = %d, want 2 (player + npc reply)", len(sess.World.Mailbox))
+	}
+	if sess.World.Mailbox[0].Sender != "player" || sess.World.Mailbox[0].Recipient != "group" || !sess.World.Mailbox[0].Read {
+		t.Errorf("unexpected player group msg: %+v", sess.World.Mailbox[0])
+	}
+	if sess.World.Mailbox[1].Sender != "c1" || sess.World.Mailbox[1].Recipient != "group" || !sess.World.Mailbox[1].Read {
+		t.Errorf("unexpected npc group reply: %+v", sess.World.Mailbox[1])
+	}
+}
+
+func TestRunRoleplayReplayUsesBeforeWorldNoDoubleDelta(t *testing.T) {
+	rt, settings, provider := newRoleplayTestEnv(t, func(_ string, _ float64, _ []models.LLMMessage) string {
+		return `{"narration":"重新演绎。","numberDeltas":{"trust":1}}`
+	})
+
+	sess, chars := makeRoleplayFixture()
+	sess.World.Numbers = []roleplay.SceneNumber{
+		{ID: "trust", Name: "信任", Value: 0, Initial: 0, Min: -10, Max: 10, MaxStep: 5},
+	}
+
+	turn, _, err := rt.RunRoleplayTurn(t.Context(), settings, provider, "k", &sess, roleplay.TurnRequest{
+		Action:  roleplay.ActionPlay,
+		ActorID: "player",
+		Input:   "我帮了他一把。",
+	}, chars, nil)
+	if err != nil {
+		t.Fatalf("RunRoleplayTurn error: %v", err)
+	}
+	if turn.BeforeWorld == nil || sess.World.Numbers[0].Value != 1 {
+		t.Fatalf("expected BeforeWorld saved and trust=1, got BeforeWorld=%v trust=%d", turn.BeforeWorld != nil, sess.World.Numbers[0].Value)
+	}
+
+	if _, err := rt.RunRoleplayReplay(t.Context(), settings, provider, "k", &sess, turn.ID, chars, nil); err != nil {
+		t.Fatalf("RunRoleplayReplay error: %v", err)
+	}
+	if got := sess.World.Numbers[0].Value; got != 1 {
+		t.Fatalf("expected trust=1 after replay (no double delta), got %d", got)
+	}
+}
+
+func TestRunRoleplayTurnDirectorExecutesNPCSubAgentAndSyncsAfterWorld(t *testing.T) {
+	var npcCalls int
+	rt, settings, provider := newRoleplayTestEnv(t, func(_ string, _ float64, msgs []models.LLMMessage) string {
+		sys := ""
+		if len(msgs) > 0 {
+			sys = msgs[0].Content
+		}
+		if strings.Contains(sys, "只扮演指定人物") && !strings.Contains(sys, "手机主动消息") {
+			npcCalls++
+			if len(msgs) != 2 || !strings.Contains(msgs[1].Content, "渠道：scene") {
+				t.Errorf("expected POV scene NPC prompt, got %+v", msgs)
+			}
+			return `风雪停了再走吧。{"selfState":{"mood":"关切"}}`
+		}
+		if strings.Contains(sys, "手机主动消息") {
+			return `今夜当心。`
+		}
+		return `{
+			"narration": "炉火噼啪作响。",
+			"speakers": [{"id": "c1", "intentTag": "提醒"}],
+			"proactiveMessages": [{"senderId": "c2", "basisFactIds": ["f1"], "intentTag": "警告"}]
+		}`
+	})
+
+	sess, chars := makeRoleplayFixture()
+	chars[0].PortraitVariants = []models.PortraitVariant{
+		{ID: "pv_care", Label: "关切", Trigger: "担心或关心", PortraitPath: "portraits/c1_care.png"},
+	}
+
+	turn, _, err := rt.RunRoleplayTurn(t.Context(), settings, provider, "k", &sess, roleplay.TurnRequest{
+		Action:  roleplay.ActionSpeak,
+		ActorID: "player",
+		Input:   "我准备出门去码头。",
+	}, chars, nil)
+	if err != nil {
+		t.Fatalf("RunRoleplayTurn error: %v", err)
+	}
+	if npcCalls != 1 {
+		t.Fatalf("npcCalls = %d, want 1", npcCalls)
+	}
+	if len(turn.Lines) != 1 {
+		t.Fatalf("len(turn.Lines) = %d, want 1", len(turn.Lines))
+	}
+	line := turn.Lines[0]
+	if line.SpeakerID != "c1" || line.Text != "风雪停了再走吧。" || line.PortraitVariant != "关切" {
+		t.Fatalf("unexpected NPC line: %+v", line)
+	}
+	if sess.World.CharacterStates["c1"].Mood != "关切" {
+		t.Fatalf("expected c1 mood=关切, got %q", sess.World.CharacterStates["c1"].Mood)
+	}
+	if len(turn.Variants) == 0 || turn.Variants[0].AfterWorld == nil || len(turn.Variants[0].AfterWorld.Mailbox) != 1 {
+		t.Fatalf("expected turn.Variants[0].AfterWorld synced with proactive mailbox, got %+v", turn.Variants)
+	}
+	last := sess.Turns[len(sess.Turns)-1]
+	if len(last.Variants) == 0 || last.Variants[0].AfterWorld == nil || len(last.Variants[0].AfterWorld.Mailbox) != 1 {
+		t.Fatalf("expected session.Turns[n-1].Variants[0].AfterWorld synced with proactive mailbox, got %+v", last.Variants)
+	}
+}
+
+func TestRunRoleplayTransitionInterceptAndResume(t *testing.T) {
+	var call int
+	rt, settings, provider := newRoleplayTestEnv(t, func(model string, _ float64, msgs []models.LLMMessage) string {
+		call++
+		if model != "model-roleplay" {
+			t.Errorf("model = %q, want model-roleplay", model)
+		}
+		if call == 1 {
+			return `{"span":"SHORT","stopForPlayer":true,"stopReason":"巷口有人拦路","narration":"你刚走出客栈，便被陌生人拦住。","elapsedSlots":0}`
+		}
+		if !strings.Contains(msgs[1].Content, "续接之前暂停的转场") || !strings.Contains(msgs[1].Content, "巷口有人拦路") {
+			t.Errorf("expected resume context in prompt, got %s", msgs[1].Content)
+		}
+		return `{"span":"SHORT","stopForPlayer":false,"narration":"摆脱纠缠后，你抵达江边码头。","elapsedSlots":1}`
+	})
+
+	sess, chars := makeRoleplayFixture()
+	turn1, err := rt.RunRoleplayTransition(t.Context(), settings, provider, "k", &sess, "loc:dock", 1, false, chars, nil)
+	if err != nil {
+		t.Fatalf("RunRoleplayTransition intercept error: %v", err)
+	}
+	if sess.PendingTransition == nil {
+		t.Fatal("expected PendingTransition to be set on interception")
+	}
+	if sess.PendingTransition.DestinationID != "loc:dock" || sess.PendingTransition.Reason != "巷口有人拦路" {
+		t.Fatalf("unexpected PendingTransition: %+v", sess.PendingTransition)
+	}
+	if sess.World.PlayerLocationID != "loc:inn" {
+		t.Fatalf("expected player to stay at loc:inn during interception, got %q", sess.World.PlayerLocationID)
+	}
+	if !strings.Contains(turn1.Narration, "陌生人拦住") {
+		t.Fatalf("unexpected turn1 narration: %q", turn1.Narration)
+	}
+
+	turn2, err := rt.RunRoleplayTransition(t.Context(), settings, provider, "k", &sess, "", 0, true, chars, nil)
+	if err != nil {
+		t.Fatalf("RunRoleplayTransition resume error: %v", err)
+	}
+	if sess.PendingTransition != nil {
+		t.Fatalf("expected PendingTransition cleared after resume, got %+v", sess.PendingTransition)
+	}
+	if sess.World.PlayerLocationID != "loc:dock" {
+		t.Fatalf("expected player arrived at loc:dock, got %q", sess.World.PlayerLocationID)
+	}
+	if sess.World.Clock.Slot != roleplay.SlotEvening {
+		t.Fatalf("expected clock advanced to evening, got %+v", sess.World.Clock)
+	}
+	if !strings.Contains(turn2.Narration, "抵达江边码头") {
+		t.Fatalf("unexpected turn2 narration: %q", turn2.Narration)
+	}
+}

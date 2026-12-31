@@ -62,6 +62,8 @@ type worldController struct {
 	quickStageLabel       string
 	quickDraft            *distill.QuickSynthesisDraft
 	heavyDistill          *heavyDistillState
+	heavyJobID            string
+	heavyJobState         string
 }
 
 func newWorldController(a *App) *worldController {
@@ -231,6 +233,9 @@ func (c *worldController) worldPage(id string) {
 			c.worldSectionBody(s, section)
 		},
 	})
+	if review := c.heavyReviewProps(s); review != nil {
+		worldview.RenderHeavyReview(*review)
+	}
 }
 
 func (c *worldController) worldSectionSignal() *ui.Memo[worldSection] {
@@ -260,37 +265,29 @@ func (c *worldController) setWorldSection(section worldSection) {
 }
 
 func (c *worldController) worldCharacterSignal() *ui.Signal[int] { return &c.worldCharacterSig }
-
 func (c *worldController) setWorldCharacter(index int) {
 	if c.worldCharacterSig.Peek() != index {
 		writeWorldSignal(c, &c.worldCharacterSig, index)
 	}
 }
-
 func (c *worldController) worldEventSignal() *ui.Signal[int] { return &c.worldEventSig }
-
 func (c *worldController) setWorldEvent(index int) {
 	if c.worldEventSig.Peek() != index {
 		writeWorldSignal(c, &c.worldEventSig, index)
 	}
 }
-
 func (c *worldController) worldWorldbookSignal() *ui.Signal[int] { return &c.worldWorldbookSig }
-
 func (c *worldController) setWorldWorldbook(index int) {
 	if c.worldWorldbookSig.Peek() != index {
 		writeWorldSignal(c, &c.worldWorldbookSig, index)
 	}
 }
-
 func (c *worldController) worldCharQuerySignal() *ui.Signal[string] { return &c.worldCharQuerySig }
-
-func (c *worldController) worldEventQuerySignal() *ui.Signal[string] { return &c.worldEventQuerySig }
-
+func (c *worldController) worldEventQuerySignal() *ui.Signal[string] {
+	return &c.worldEventQuerySig
+}
 func (c *worldController) worldBookQuerySignal() *ui.Signal[string] { return &c.worldBookQuerySig }
-
-func (c *worldController) worldIndexSignal() *ui.Signal[uint64] { return &c.worldIndexRev }
-
+func (c *worldController) worldIndexSignal() *ui.Signal[uint64]     { return &c.worldIndexRev }
 func (c *worldController) bumpWorldIndexRev() {
 	c.worldIndexRev.Set(c.worldIndexRev.Peek() + 1)
 }
@@ -312,6 +309,8 @@ func (c *worldController) worldSectionBody(s *Session, section worldSection) {
 		c.worldEntries(s)
 	case "模板与规则":
 		c.worldStyle(s)
+	case "历史版本":
+		c.worldHistory(s)
 	default:
 		c.worldSetting(s)
 	}
@@ -410,9 +409,13 @@ func (c *worldController) worldSetting(s *Session) {
 		OnEditShared:          func(id string) { shared.openModal(shared.byID(id)) },
 		HeavyPresetKey:        c.heavyDistillState().presetKey,
 		HeavyMaxCharacters:    c.heavyDistillState().maxCharacters,
+		HeavyJobID:            c.heavyJobID,
+		HeavyJobState:         c.heavyJobState,
+		OnPauseHeavy:          func() { c.controlHeavyJob("pause") },
+		OnResumeHeavy:         func() { c.controlHeavyJob("resume") },
+		OnDeleteHeavyJob:      func() { c.controlHeavyJob("delete") },
 		OnSelectHeavyPreset:   func(key string) { c.heavyDistillState().presetKey = key; c.invalidateWorld() },
 		OnSelectHeavyMaxChars: func(limit int) { c.heavyDistillState().maxCharacters = limit; c.invalidateWorld() },
-		ConflictDialog:        c.conflictDialogProps(s),
 		DistillV2: &worldview.DistillV2Props{
 			DistillInstruction: &s.Payload.World.DistillInstruction,
 			Facts:              s.Payload.World.EvidenceFacts,
@@ -425,6 +428,7 @@ func (c *worldController) worldSetting(s *Session) {
 			OnRunQuick:         func() { c.app.pcCoreCtrl.startQuickDistillation(s) },
 			OnVerifyFacts:      func() { c.app.pcCoreCtrl.verifyWorldEvidence(s) },
 			OnApplyVerified: func() {
+				s.Payload.PushWorldVersion("快速蒸馏应用前")
 				verified := make([]models.WorldEvidenceFact, 0, len(s.Payload.World.EvidenceFacts))
 				for _, f := range s.Payload.World.EvidenceFacts {
 					if f.Verified {
@@ -579,6 +583,8 @@ func (c *worldController) worldEntries(s *Session) {
 			worldview.EntryDetail(worldview.EntryDetailProps{
 				Entry:      entry,
 				KeysDraft:  &c.worldKeysDraft,
+				Characters: s.Payload.World.Characters,
+				Locations:  c.roleplayTriggerLocations(s),
 				TitleValue: c.worldIndexTitle(func() string { return entry.Title }),
 				OnChange:   func() { s.scheduleSave(c.app) },
 				OnRename: func() {

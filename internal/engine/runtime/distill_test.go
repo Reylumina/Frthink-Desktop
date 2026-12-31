@@ -12,12 +12,27 @@ import (
 
 func TestRunQuickDistillUsesWorldModelAndCheckpointStore(t *testing.T) {
 	var seenModels []string
+	var seenThinkingDisabled int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Model string `json:"model"`
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoning_effort"`
+			Thinking        *struct {
+				Type string `json:"type"`
+			} `json:"thinking"`
+			Reasoning *struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"reasoning"`
+			EnableThinking *bool `json:"enable_thinking"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		seenModels = append(seenModels, body.Model)
+		if body.ReasoningEffort == "none" ||
+			(body.Thinking != nil && body.Thinking.Type == "disabled") ||
+			(body.Reasoning != nil && body.Reasoning.Enabled != nil && !*body.Reasoning.Enabled) ||
+			(body.EnableThinking != nil && !*body.EnableThinking) {
+			seenThinkingDisabled++
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if len(seenModels) == 1 {
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"candidates\":[{\"id\":\"c1\",\"kind\":\"event\",\"name\":\"拔剑\",\"summary\":\"林渊拔剑\",\"quote\":\"林渊拔出青霜剑。\"}],\"evidence_facts\":[{\"id\":\"e1\",\"summary\":\"林渊拔剑\",\"quote\":\"林渊拔出青霜剑。\"}]}"}}]}`))
@@ -46,6 +61,9 @@ func TestRunQuickDistillUsesWorldModelAndCheckpointStore(t *testing.T) {
 	}
 	if len(seenModels) != 2 {
 		t.Fatalf("expected 2 requests, got %d (%v)", len(seenModels), seenModels)
+	}
+	if seenThinkingDisabled != 2 {
+		t.Fatalf("expected thinking disabled on both quick distill requests, got %d", seenThinkingDisabled)
 	}
 	for _, m := range seenModels {
 		if m != "world-model" {

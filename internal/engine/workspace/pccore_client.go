@@ -14,18 +14,112 @@ import (
 
 const remoteCoreConfigFile = "pccore-client.json"
 
+// RemoteCoreProfile stores one named LAN endpoint for a paired remote PC Core.
+type RemoteCoreProfile struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	BaseURL     string `json:"baseUrl"`
+	LauncherURL string `json:"launcherUrl,omitempty"`
+}
+
 // RemoteCoreConfig persists machine-local remote PC Core pairing settings in
 // <root>/pccore-client.json, separate from synced settings.json.
 type RemoteCoreConfig struct {
-	BaseURL string `json:"base_url,omitzero"`
-	Token   string `json:"token,omitzero"`
-	Enabled bool   `json:"enabled,omitzero"`
+	BaseURL            string              `json:"base_url,omitzero"`
+	Token              string              `json:"token,omitzero"`
+	Enabled            bool                `json:"enabled,omitzero"`
+	Mode               string              `json:"mode,omitempty"`
+	LANProfiles        []RemoteCoreProfile `json:"lanProfiles,omitempty"`
+	ActiveLANProfileID string              `json:"activeLanProfileId,omitempty"`
+	TailscaleBaseURL   string              `json:"tailscaleBaseUrl,omitempty"`
+	RemoteBaseURL      string              `json:"remoteBaseUrl,omitempty"`
+	LauncherURL        string              `json:"launcherUrl,omitempty"`
 }
 
-// Normalized returns a trimmed copy of c with trailing slashes removed from BaseURL.
+// EffectiveMode returns the active connection mode ("lan", "tailscale", or "remote").
+func (c RemoteCoreConfig) EffectiveMode() string {
+	switch strings.ToLower(strings.TrimSpace(c.Mode)) {
+	case "tailscale":
+		return "tailscale"
+	case "remote":
+		return "remote"
+	default:
+		return "lan"
+	}
+}
+
+// EffectiveBaseURL returns the base URL for the active mode/profile, falling
+// back to the legacy BaseURL field when no mode-specific URL is configured.
+func (c RemoteCoreConfig) EffectiveBaseURL() string {
+	c = c.Normalized()
+	switch c.EffectiveMode() {
+	case "tailscale":
+		if c.TailscaleBaseURL != "" {
+			return c.TailscaleBaseURL
+		}
+	case "remote":
+		if c.RemoteBaseURL != "" {
+			return c.RemoteBaseURL
+		}
+	default:
+		if c.ActiveLANProfileID != "" {
+			for _, p := range c.LANProfiles {
+				if p.ID == c.ActiveLANProfileID && p.BaseURL != "" {
+					return p.BaseURL
+				}
+			}
+		}
+		if c.BaseURL != "" {
+			return c.BaseURL
+		}
+		for _, p := range c.LANProfiles {
+			if p.BaseURL != "" {
+				return p.BaseURL
+			}
+		}
+	}
+	return c.BaseURL
+}
+
+// EffectiveLauncherURL returns the launcher health URL for the active mode/profile.
+func (c RemoteCoreConfig) EffectiveLauncherURL() string {
+	c = c.Normalized()
+	if c.EffectiveMode() == "lan" && c.ActiveLANProfileID != "" {
+		for _, p := range c.LANProfiles {
+			if p.ID == c.ActiveLANProfileID && p.LauncherURL != "" {
+				return p.LauncherURL
+			}
+		}
+	}
+	return c.LauncherURL
+}
+
+// Normalized returns a trimmed copy of c with trailing slashes removed from URLs.
 func (c RemoteCoreConfig) Normalized() RemoteCoreConfig {
 	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 	c.Token = strings.TrimSpace(c.Token)
+	c.Mode = strings.ToLower(strings.TrimSpace(c.Mode))
+	switch c.Mode {
+	case "", "lan", "tailscale", "remote":
+	default:
+		c.Mode = "lan"
+	}
+	c.ActiveLANProfileID = strings.TrimSpace(c.ActiveLANProfileID)
+	c.TailscaleBaseURL = strings.TrimRight(strings.TrimSpace(c.TailscaleBaseURL), "/")
+	c.RemoteBaseURL = strings.TrimRight(strings.TrimSpace(c.RemoteBaseURL), "/")
+	c.LauncherURL = strings.TrimRight(strings.TrimSpace(c.LauncherURL), "/")
+	if len(c.LANProfiles) > 0 {
+		profiles := make([]RemoteCoreProfile, len(c.LANProfiles))
+		for i, p := range c.LANProfiles {
+			profiles[i] = RemoteCoreProfile{
+				ID:          strings.TrimSpace(p.ID),
+				Name:        strings.TrimSpace(p.Name),
+				BaseURL:     strings.TrimRight(strings.TrimSpace(p.BaseURL), "/"),
+				LauncherURL: strings.TrimRight(strings.TrimSpace(p.LauncherURL), "/"),
+			}
+		}
+		c.LANProfiles = profiles
+	}
 	return c
 }
 

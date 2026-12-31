@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/roleplay"
 )
 
 func wrapTestEnvelope(t *testing.T, format string, plain []byte) []byte {
@@ -459,5 +460,219 @@ func TestProjectArchiveFieldsRoundTrip(t *testing.T) {
 	}
 	if m := legacyParsed[0].Payload.Messages; len(m) != 1 || m[0].Model == nil || *m[0].Model != "legacy-model" {
 		t.Fatalf("legacy model fallback = %+v", m)
+	}
+}
+
+func TestExtendedCharacterWorldbookAndTranslationChunkHashRoundTrip(t *testing.T) {
+	project := models.NewProject("Extended Fields")
+	payload := models.NewProjectPayload()
+	payload.World.Characters = []models.CharacterCard{{
+		ID:                "c-ext",
+		Name:              "林晚",
+		VoiceSamples:      []string{"“慢一点，听我说。”", "“我自有分寸。”"},
+		PortraitPath:      "portraits/linwan.png",
+		PortraitVariants:  []models.PortraitVariant{{ID: "v1", Label: "战损", Trigger: "受伤", PortraitPath: "portraits/linwan_hurt.png"}},
+		Schedule:          []models.CharacterScheduleSlot{{Slot: "morning", LocationID: "loc-1", Activity: "巡视"}},
+		InitialIntent:     "查明真相",
+		SocialTendency:    "谨慎",
+		Initiative:        "主动",
+		InitialImpression: "沉稳可靠",
+	}}
+	payload.World.WorldbookEntries = []models.WorldbookEntry{{
+		ID:                         "w-ext",
+		Title:                      "雾港规则",
+		Body:                       "入夜后不得独自靠近灯塔。",
+		Enabled:                    true,
+		RoleplayMountMode:          "scene",
+		RoleplaySummary:            "雾港夜间禁忌",
+		RoleplayKeywords:           []string{"雾港", "灯塔"},
+		RoleplayLocationIDs:        []string{"loc-harbor"},
+		RoleplayCharacterIDs:       []string{"c-ext"},
+		RoleplayStickyTurns:        3,
+		RoleplayTriggerProbability: 80,
+	}}
+	srcHash := models.ContentHash("source chunk text")
+	chunkHash := models.ContentHash("译文内容")
+	segments := []models.TranslationSegment{{
+		ID:         "t-1",
+		Owner:      "owner-1",
+		Project:    project.ID,
+		Target:     models.DefaultTranslationTarget,
+		SourceHash: srcHash,
+		ChunkHash:  chunkHash,
+		Segment:    0,
+		Payload:    "译文内容",
+	}}
+
+	data, err := ExportProjectJSON(project, payload, nil, "source chunk text", segments, nil, nil)
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	if got := archiveTranslation(segments[0]); got.ChunkHash != chunkHash || got.SourceHash != srcHash {
+		t.Fatalf("archiveTranslation hashes = chunk %q source %q, want %q / %q", got.ChunkHash, got.SourceHash, chunkHash, srcHash)
+	}
+
+	parsed, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(parsed) != 1 {
+		t.Fatalf("parsed len = %d, want 1", len(parsed))
+	}
+	if len(parsed[0].Translations) != 1 ||
+		parsed[0].Translations[0].ChunkHash != chunkHash ||
+		parsed[0].Translations[0].SourceHash != srcHash {
+		t.Fatalf("translation hashes lost in round-trip: %+v", parsed[0].Translations)
+	}
+	gotCard := parsed[0].Payload.World.Characters[0]
+	if gotCard.PortraitPath != "portraits/linwan.png" ||
+		len(gotCard.VoiceSamples) != 2 ||
+		len(gotCard.PortraitVariants) != 1 || gotCard.PortraitVariants[0].ID != "v1" ||
+		len(gotCard.Schedule) != 1 || gotCard.Schedule[0].LocationID != "loc-1" ||
+		gotCard.InitialIntent != "查明真相" ||
+		gotCard.SocialTendency != "谨慎" ||
+		gotCard.Initiative != "主动" ||
+		gotCard.InitialImpression != "沉稳可靠" {
+		t.Fatalf("character extended fields mismatch: %+v", gotCard)
+	}
+	gotWB := parsed[0].Payload.World.WorldbookEntries[0]
+	if gotWB.RoleplayMountMode != "scene" ||
+		gotWB.RoleplaySummary != "雾港夜间禁忌" ||
+		len(gotWB.RoleplayKeywords) != 2 ||
+		len(gotWB.RoleplayLocationIDs) != 1 || gotWB.RoleplayLocationIDs[0] != "loc-harbor" ||
+		len(gotWB.RoleplayCharacterIDs) != 1 || gotWB.RoleplayCharacterIDs[0] != "c-ext" ||
+		gotWB.RoleplayStickyTurns != 3 ||
+		gotWB.RoleplayTriggerProbability != 80 {
+		t.Fatalf("worldbook roleplay fields mismatch: %+v", gotWB)
+	}
+}
+
+func TestTranslationArchiveChunkHashFallsBackToSourceHash(t *testing.T) {
+	srcHash := models.ContentHash("legacy source")
+	segment := models.TranslationSegment{
+		ID:         "legacy-1",
+		Owner:      "owner",
+		Project:    "project",
+		Target:     models.DefaultTranslationTarget,
+		SourceHash: srcHash,
+		Segment:    0,
+		Payload:    "旧译文",
+	}
+	if exported := archiveTranslation(segment); exported.ChunkHash != srcHash {
+		t.Fatalf("export fallback ChunkHash = %q, want %q", exported.ChunkHash, srcHash)
+	}
+	imported, ok := importArchivedTranslation(archivedTranslation{
+		ID: "legacy-1", Owner: "owner", Project: "project", Target: models.DefaultTranslationTarget,
+		SourceHash: srcHash, Payload: "旧译文",
+	})
+	if !ok || imported.ChunkHash != srcHash || imported.SourceHash != srcHash {
+		t.Fatalf("import fallback = %+v ok=%v", imported, ok)
+	}
+}
+
+func TestBodyPromptRangeRoundTrip(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	start, end := 12, 345
+	payload.BodyPromptStartCodePoint = &start
+	payload.BodyPromptEndCodePoint = &end
+	payload.BodyPromptTailCodePoints = 1234
+
+	data, err := ExportProjectJSON(project, payload, universe, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("ExportProjectJSON: %v", err)
+	}
+	plain, err := unwrapEnvelope(data)
+	if err != nil {
+		t.Fatalf("unwrapEnvelope: %v", err)
+	}
+	if !strings.Contains(string(plain), `"bodyPromptStartCodePoint": 12`) ||
+		!strings.Contains(string(plain), `"bodyPromptEndCodePoint": 345`) {
+		t.Fatalf("snapshot missing custom body prompt range: %s", plain)
+	}
+
+	parsed, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(parsed) != 1 {
+		t.Fatalf("parsed len = %d, want 1", len(parsed))
+	}
+	got := parsed[0].Payload
+	if got.BodyPromptStartCodePoint == nil || *got.BodyPromptStartCodePoint != 12 {
+		t.Fatalf("BodyPromptStartCodePoint = %v, want 12", got.BodyPromptStartCodePoint)
+	}
+	if got.BodyPromptEndCodePoint == nil || *got.BodyPromptEndCodePoint != 345 {
+		t.Fatalf("BodyPromptEndCodePoint = %v, want 345", got.BodyPromptEndCodePoint)
+	}
+	if got.BodyPromptTailCodePoints != 1234 {
+		t.Fatalf("BodyPromptTailCodePoints = %d, want 1234", got.BodyPromptTailCodePoints)
+	}
+}
+
+func TestExportConvertsRoleplayArchiveToAndroidFormat(t *testing.T) {
+	project, payload, universe := sampleProject(t)
+	w := roleplay.World{
+		Enabled:          true,
+		PlayerLocationID: "loc_1",
+		Facts:            []roleplay.WorldFact{{ID: "f1", Type: "clue", Summary: "线索一"}},
+		Numbers:          []roleplay.SceneNumber{{ID: "hp", Name: "体力", Value: 80, Min: 0, Max: 100}},
+		Variables:        []roleplay.SceneVariable{{ID: "mood", Name: "氛围", Value: "紧张"}},
+		Mailbox:          []roleplay.PhoneMessage{{ID: "m1", Sender: "c1", Recipient: "player", Text: "来了吗"}},
+	}
+	w.Normalize()
+	rawRP, err := roleplay.EncodeArchive(roleplay.Archive{
+		FormatVersion: roleplay.ArchiveFormatV2,
+		ActiveID:      "s1",
+		Sessions:      []roleplay.Session{{ID: "s1", Title: "主线", World: w}},
+		World:         w,
+	})
+	if err != nil {
+		t.Fatalf("EncodeArchive: %v", err)
+	}
+
+	exported, err := ExportProjectWithRoleplayJSON(project, payload, universe, "", nil, nil, nil, rawRP)
+	if err != nil {
+		t.Fatalf("ExportProjectWithRoleplayJSON: %v", err)
+	}
+	backups, err := Parse(exported)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	var wire struct {
+		FormatVersion int `json:"formatVersion"`
+		Sessions      []struct {
+			World struct {
+				Facts          map[string]string `json:"facts"`
+				Numbers        map[string]int    `json:"numbers"`
+				VariableValues map[string]string `json:"variableValues"`
+				Mailbox        struct {
+					Messages []roleplay.PhoneMessage `json:"messages"`
+				} `json:"mailbox"`
+			} `json:"world"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(backups[0].RoleplayArchive, &wire); err != nil {
+		t.Fatalf("exported roleplayArchive not Android format: %v", err)
+	}
+	if wire.FormatVersion != roleplay.ArchiveFormatV1 {
+		t.Fatalf("formatVersion = %d, want 1", wire.FormatVersion)
+	}
+	gotW := wire.Sessions[0].World
+	if gotW.Facts["f1"] != "线索一" || gotW.Numbers["hp"] != 80 || gotW.VariableValues["mood"] != "紧张" || len(gotW.Mailbox.Messages) != 1 {
+		t.Fatalf("unexpected exported android world: %+v", gotW)
+	}
+
+	// Opaque/corrupted raw payload must be preserved unchanged.
+	opaque := json.RawMessage(`{"opaque":"keep-me"}`)
+	expOpaque, err := ExportProjectWithRoleplayJSON(project, payload, universe, "", nil, nil, nil, opaque)
+	if err != nil {
+		t.Fatalf("ExportProjectWithRoleplayJSON(opaque): %v", err)
+	}
+	parsedOpaque, err := Parse(expOpaque)
+	if err != nil {
+		t.Fatalf("Parse(opaque): %v", err)
+	}
+	if !strings.Contains(string(parsedOpaque[0].RoleplayArchive), `"opaque"`) {
+		t.Fatalf("opaque roleplayArchive was not preserved: %s", parsedOpaque[0].RoleplayArchive)
 	}
 }

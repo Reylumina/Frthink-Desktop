@@ -566,3 +566,61 @@ func trimNonEmpty(items []string) []string {
 	}
 	return out
 }
+
+// MatchPortraitVariant resolves the best PortraitVariant label for a character
+// given an explicit tag from the model, optional selfState mood/statusTags, and
+// generated dialogue text. Returns "" when no variant matches.
+func MatchPortraitVariant(card models.CharacterCard, explicit string, selfState *NPCSelfState, text string) string {
+	explicit = strings.TrimSpace(explicit)
+	if len(card.PortraitVariants) == 0 {
+		return explicit
+	}
+	if explicit != "" {
+		for _, pv := range card.PortraitVariants {
+			if strings.EqualFold(strings.TrimSpace(pv.ID), explicit) || strings.EqualFold(strings.TrimSpace(pv.Label), explicit) {
+				return cmpOr(strings.TrimSpace(pv.Label), strings.TrimSpace(pv.ID))
+			}
+		}
+		return explicit
+	}
+	matchTerm := func(term string) string {
+		term = strings.TrimSpace(term)
+		if term == "" {
+			return ""
+		}
+		for _, pv := range card.PortraitVariants {
+			label := strings.TrimSpace(pv.Label)
+			id := strings.TrimSpace(pv.ID)
+			trigger := strings.TrimSpace(pv.Trigger)
+			if label != "" && (strings.EqualFold(term, label) || strings.Contains(term, label) || strings.Contains(label, term)) {
+				return cmpOr(label, id)
+			}
+			if id != "" && strings.EqualFold(term, id) {
+				return cmpOr(label, id)
+			}
+			if trigger != "" && strings.Contains(trigger, term) {
+				return cmpOr(label, id)
+			}
+		}
+		return ""
+	}
+	if selfState != nil {
+		if v := matchTerm(selfState.Mood); v != "" {
+			return v
+		}
+		for _, tag := range selfState.StatusTags {
+			if v := matchTerm(tag); v != "" {
+				return v
+			}
+		}
+	}
+	if body := strings.TrimSpace(text); body != "" {
+		for _, pv := range card.PortraitVariants {
+			label := strings.TrimSpace(pv.Label)
+			if label != "" && strings.Contains(body, label) {
+				return cmpOr(label, strings.TrimSpace(pv.ID))
+			}
+		}
+	}
+	return ""
+}

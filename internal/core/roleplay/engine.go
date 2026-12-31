@@ -139,11 +139,43 @@ func ApplyManualPosition(session *Session, charID, locationID string) (Turn, err
 		return Turn{}, errors.New("地点不存在")
 	}
 	session.World.Normalize()
+	if charID == "player" || (session.PlayerCharacterID != "" && charID == session.PlayerCharacterID) {
+		session.World.PlayerLocationID = locationID
+	}
 	cs := session.World.CharacterStates[charID]
 	cs.LocationID = locationID
 	session.World.CharacterStates[charID] = cs
 	desc := fmt.Sprintf("调整站位：%s → %s", charID, locationDisplayName(session.World, locationID))
 	return appendDirectTurn(session, ActionPosition, charID, desc, []string{desc}), nil
+}
+
+// MarkPhoneRead marks incoming mailbox messages for peerID as read and returns
+// true if any message changed.
+func MarkPhoneRead(session *Session, peerID string) bool {
+	if session == nil {
+		return false
+	}
+	changed := false
+	for i := range session.World.Mailbox {
+		msg := &session.World.Mailbox[i]
+		if msg.Read {
+			continue
+		}
+		if peerID == "group" {
+			if msg.Recipient == "group" {
+				msg.Read = true
+				changed = true
+			}
+		} else if msg.Recipient != "group" && msg.Sender == peerID && msg.Sender != "player" && (session.PlayerCharacterID == "" || msg.Sender != session.PlayerCharacterID) {
+			msg.Read = true
+			changed = true
+		}
+	}
+	if changed {
+		session.Revision++
+		session.UpdatedAt = models.Now()
+	}
+	return changed
 }
 
 // SendPhoneMessage appends a message to the session mailbox.
@@ -391,6 +423,10 @@ func CloneSession(s Session) Session {
 	}
 	out.Turns = slices.Clone(s.Turns)
 	for i := range out.Turns {
+		if s.Turns[i].BeforeWorld != nil {
+			bw := CloneWorld(*s.Turns[i].BeforeWorld)
+			out.Turns[i].BeforeWorld = &bw
+		}
 		out.Turns[i].Lines = slices.Clone(s.Turns[i].Lines)
 		out.Turns[i].Components = slices.Clone(s.Turns[i].Components)
 		out.Turns[i].SuggestedActions = slices.Clone(s.Turns[i].SuggestedActions)
@@ -410,6 +446,40 @@ func CloneSession(s Session) Session {
 		}
 	}
 	return out
+}
+
+// SyncLastTurnAfterWorld keeps turn.Lines and Variants[0] (including its
+// AfterWorld snapshot) aligned with session.World after post-settlement passes.
+func SyncLastTurnAfterWorld(session *Session, turn *Turn) {
+	if session == nil || turn == nil {
+		return
+	}
+	snap := CloneWorld(session.World)
+	if len(turn.Variants) == 0 {
+		turn.Variants = []TurnVariant{{
+			ID:               models.NewID(),
+			Narration:        turn.Narration,
+			Lines:            slices.Clone(turn.Lines),
+			Components:       slices.Clone(turn.Components),
+			SuggestedActions: slices.Clone(turn.SuggestedActions),
+			AfterWorld:       &snap,
+			CreatedAt:        turn.CreatedAt,
+		}}
+	} else {
+		turn.Variants[0].Lines = slices.Clone(turn.Lines)
+		turn.Variants[0].AfterWorld = &snap
+	}
+	if n := len(session.Turns); n > 0 && session.Turns[n-1].ID == turn.ID {
+		sessSnap := CloneWorld(session.World)
+		session.Turns[n-1].Lines = slices.Clone(turn.Lines)
+		if len(session.Turns[n-1].Variants) == 0 {
+			session.Turns[n-1].Variants = slices.Clone(turn.Variants)
+			session.Turns[n-1].Variants[0].AfterWorld = &sessSnap
+		} else {
+			session.Turns[n-1].Variants[0].Lines = slices.Clone(turn.Lines)
+			session.Turns[n-1].Variants[0].AfterWorld = &sessSnap
+		}
+	}
 }
 
 // MergeExtractedMap merges extracted locations and routes into world,

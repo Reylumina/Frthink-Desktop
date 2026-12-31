@@ -419,13 +419,19 @@ func TestKeyboardShortcutsAndEditAction(t *testing.T) {
 
 	translated := testProps([]models.Paragraph{{Text: "Body.", UTF16: 0}})
 	translated.TranslationMode = true
+	translated.TranslatedParagraphs = func() []models.Paragraph {
+		return []models.Paragraph{{Text: "第一段译文。", UTF16: 0}, {Text: "第二段译文。", UTF16: 6}}
+	}
 	translatedTT := ui.NewTester(func() { Render(translated) }, 1280, 820)
 	t.Cleanup(translatedTT.Close)
 	translatedTT.Frame()
 	translatedTT.Key(ui.Cmd, ui.KeyF)
 	translatedTT.Frame()
-	if translated.SearchOpen.Peek() {
-		t.Fatal("Ctrl+F opened search in translation mode")
+	if !translated.SearchOpen.Peek() {
+		t.Fatal("Ctrl+F did not open search in translation mode")
+	}
+	if !translatedTT.HasText("上一段") || !translatedTT.HasText("下一段") {
+		t.Fatalf("translation mode missing paragraph step buttons: %q", translatedTT.Texts())
 	}
 	assertReactiveClean(t, tt)
 }
@@ -551,6 +557,140 @@ func TestParagraphStepAndContinuationAnchor(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("跳到续写锚点") {
 		t.Fatalf("more popover missing continuation anchor action: %q", tt.Texts())
+	}
+	assertReactiveClean(t, tt)
+}
+
+func TestConvertChineseQuotes(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{`无引号`, `无引号`},
+		{`"你好"`, `“你好”`},
+		{`'世界'`, `‘世界’`},
+		{`"他说'你好'。"`, `“他说‘你好’。”`},
+		{`don't "stop"`, `don't “stop”`},
+	}
+	for _, tc := range cases {
+		if got := convertChineseQuotes(tc.in); got != tc.want {
+			t.Errorf("convertChineseQuotes(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestTranslationDisplayToggles(t *testing.T) {
+	props := testProps([]models.Paragraph{{Text: "Original.", UTF16: 0}})
+	props.TranslationMode = true
+	props.TranslationTypeset = true
+	props.TranslationChineseQuotes = false
+	props.TranslatedParagraphs = func() []models.Paragraph {
+		return []models.Paragraph{{Text: `他说"你好"。`, UTF16: 0}}
+	}
+	var typesetChanged, quotesChanged bool
+	var typesetVal, quotesVal bool
+	props.OnTranslationTypesetChange = func(v bool) {
+		typesetChanged = true
+		typesetVal = v
+	}
+	props.OnTranslationChineseQuotesChange = func(v bool) {
+		quotesChanged = true
+		quotesVal = v
+	}
+
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasExactText("\u3000\u3000他说\"你好\"。") {
+		t.Fatalf("expected indented straight-quote translation, got: %q", tt.Texts())
+	}
+	if err := tt.Click("阅读显示"); err != nil {
+		t.Fatalf("open display popover: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"译文首行缩进排版", "中文弯引号转换"} {
+		if !tt.HasText(want) {
+			t.Fatalf("translation display popover missing %q: %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("译文首行缩进排版"); err != nil {
+		t.Fatalf("toggle typeset: %v", err)
+	}
+	tt.Frame()
+	if !typesetChanged || typesetVal {
+		t.Fatalf("typeset toggle got changed=%v val=%v, want true/false", typesetChanged, typesetVal)
+	}
+	if err := tt.Click("中文弯引号转换"); err != nil {
+		t.Fatalf("toggle chinese quotes: %v", err)
+	}
+	tt.Frame()
+	if !quotesChanged || !quotesVal {
+		t.Fatalf("quotes toggle got changed=%v val=%v, want true/true", quotesChanged, quotesVal)
+	}
+	assertReactiveClean(t, tt)
+
+	// Re-render with typeset off and Chinese quotes on.
+	props2 := testProps([]models.Paragraph{{Text: "Original.", UTF16: 0}})
+	props2.TranslationMode = true
+	props2.TranslationTypeset = false
+	props2.TranslationChineseQuotes = true
+	props2.TranslatedParagraphs = props.TranslatedParagraphs
+	tt2 := ui.NewTester(func() { Render(props2) }, 1280, 820)
+	t.Cleanup(tt2.Close)
+	tt2.Frame()
+	if !tt2.HasExactText("他说“你好”。") {
+		t.Fatalf("expected unindented curly-quote translation, got: %q", tt2.Texts())
+	}
+	assertReactiveClean(t, tt2)
+}
+
+func TestTranslationBookmarkJump(t *testing.T) {
+	props := testProps([]models.Paragraph{{Text: "Original.", UTF16: 0}})
+	props.TranslationMode = true
+	props.TranslatedParagraphs = func() []models.Paragraph {
+		return []models.Paragraph{
+			{Text: "第一段译文。", UTF16: 0},
+			{Text: "第二段译文。", UTF16: 7},
+		}
+	}
+	bm := []models.ReaderBookmark{{ID: "translation-bookmark", Offset: 1, Label: "第二段译文。"}}
+	props.HasBookmark = func() bool { return len(bm) > 0 }
+	props.Bookmarks = func() []models.ReaderBookmark { return bm }
+	var setCalled, jumpCalled, clearCalled int
+	props.OnSetBookmark = func() { setCalled++ }
+	props.OnJumpBookmark = func() { jumpCalled++ }
+	props.OnClearBookmark = func() { clearCalled++ }
+
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if err := tt.Click("更多阅读操作"); err != nil {
+		t.Fatalf("open more popover: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("在此处加书签"); err != nil {
+		t.Fatalf("click set bookmark: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("更多阅读操作"); err != nil {
+		t.Fatalf("reopen more popover: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("跳到书签"); err != nil {
+		t.Fatalf("click jump bookmark: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("更多阅读操作"); err != nil {
+		t.Fatalf("reopen more popover for clear: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("清除书签"); err != nil {
+		t.Fatalf("click clear bookmark: %v", err)
+	}
+	tt.Frame()
+	if setCalled != 1 || jumpCalled != 1 || clearCalled != 1 {
+		t.Fatalf("callbacks set=%d jump=%d clear=%d, want 1/1/1", setCalled, jumpCalled, clearCalled)
 	}
 	assertReactiveClean(t, tt)
 }

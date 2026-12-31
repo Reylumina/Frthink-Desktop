@@ -160,6 +160,8 @@ func (c runtimeQuickCaller) Call(
 	req.AttemptID = attemptID
 	req.MaxTokens = max(c.maxToks, 1024)
 	req.Temperature = 0.2
+	thinkingOff := false
+	req.Thinking = &thinkingOff
 	client := c.runtime.NewClient(c.provider, c.apiKey)
 	return client.Complete(ctx, req)
 }
@@ -199,6 +201,7 @@ func (r *ProviderRuntime) RunQuickDistill(
 		DistillInstruction: in.DistillInstruction,
 		IncludeEvidence:    in.IncludeEvidence,
 		EnableReread:       in.EnableReread,
+		BudgetRunes:        settings.InputBudgetTokens,
 	}, func(cur *distill.QuickCheckpoint) {
 		if in.CheckpointStore != nil {
 			_ = in.CheckpointStore.Save(*cur)

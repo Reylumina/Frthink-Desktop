@@ -64,6 +64,11 @@ type SettingProps struct {
 
 	HeavyPresetKey        string
 	HeavyMaxCharacters    int
+	HeavyJobID            string
+	HeavyJobState         string
+	OnPauseHeavy          func()
+	OnResumeHeavy         func()
+	OnDeleteHeavyJob      func()
 	OnSelectHeavyPreset   func(key string)
 	OnSelectHeavyMaxChars func(limit int)
 	ConflictDialog        *ConflictProps
@@ -190,6 +195,27 @@ func settingActionsRow(p SettingProps) {
 				}
 			})
 		})
+		if p.HeavyJobID != "" {
+			switch p.HeavyJobState {
+			case "running":
+				kit.SecondaryButton("暂停").OnClick(func() {
+					if p.OnPauseHeavy != nil {
+						p.OnPauseHeavy()
+					}
+				})
+			case "paused", "paused_safe_point":
+				kit.SecondaryButton("继续").OnClick(func() {
+					if p.OnResumeHeavy != nil {
+						p.OnResumeHeavy()
+					}
+				})
+			}
+			kit.DangerAction("删除任务").OnClick(func() {
+				if p.OnDeleteHeavyJob != nil {
+					p.OnDeleteHeavyJob()
+				}
+			})
+		}
 		kit.SecondaryButton("开始演绎").OnClick(func() {
 			if p.OnOpenRoleplay != nil {
 				p.OnOpenRoleplay()

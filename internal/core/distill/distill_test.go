@@ -274,3 +274,58 @@ type fakeQuickCaller func(ctx context.Context, role models.ModelRole, messages [
 func (f fakeQuickCaller) Call(ctx context.Context, role models.ModelRole, messages []models.LLMMessage, attemptID string) (string, error) {
 	return f(ctx, role, messages, attemptID)
 }
+
+func TestBuildQuickReadPlan(t *testing.T) {
+	short := "第一章 短文内容。"
+	sampled, plan, isSampled := BuildQuickReadPlan(short, 100)
+	if isSampled || plan != "full" || sampled != short {
+		t.Fatalf("short plan = (%q, %q, %v)", sampled, plan, isSampled)
+	}
+
+	var b strings.Builder
+	for i := range 200 {
+		b.WriteString("第")
+		b.WriteString(strings.Repeat("行", 20))
+		if i == 0 {
+			b.WriteString("HEAD_MARK")
+		}
+		if i == 199 {
+			b.WriteString("TAIL_MARK")
+		}
+		b.WriteByte('\n')
+	}
+	longText := b.String()
+	sampled, plan, isSampled = BuildQuickReadPlan(longText, 1200)
+	if !isSampled {
+		t.Fatalf("expected sampledMode=true, plan=%q", plan)
+	}
+	if !strings.HasPrefix(plan, "sampled:") {
+		t.Fatalf("unexpected plan summary: %q", plan)
+	}
+	if !strings.HasPrefix(sampled, "【提示：本次为超窗选读，仅覆盖头/中/尾采样片段】\n") {
+		t.Fatalf("missing leading notice in sampled output")
+	}
+	if !strings.Contains(sampled, "【片段间省略｜已跳过中间正文】") {
+		t.Fatalf("missing slice joiner in sampled output")
+	}
+	if !strings.Contains(sampled, "HEAD_MARK") || !strings.Contains(sampled, "TAIL_MARK") {
+		t.Fatalf("sampled output missing head or tail markers")
+	}
+
+	// RunQuick records cp.ReadPlan using BudgetRunes.
+	cp := NewQuickCheckpoint("q-budget")
+	caller := fakeQuickCaller(func(_ context.Context, _ models.ModelRole, _ []models.LLMMessage, _ string) (string, error) {
+		return `{"candidates":[],"evidence_facts":[]}`, nil
+	})
+	res, err := RunQuick(t.Context(), caller, &cp, QuickInput{
+		TaskID:      "q-budget",
+		Manuscript:  longText,
+		BudgetRunes: 1200,
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunQuick failed: %v", err)
+	}
+	if !strings.HasPrefix(res.Checkpoint.ReadPlan, "sampled:") {
+		t.Fatalf("expected sampled ReadPlan in checkpoint, got %q", res.Checkpoint.ReadPlan)
+	}
+}

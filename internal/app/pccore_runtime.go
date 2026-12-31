@@ -42,26 +42,34 @@ type coreRuntimeState struct {
 // pcCoreController owns the PC Core server, its published runtime state, LAN
 // address discovery cache, diagnostics export, and heavy distillation flow.
 type pcCoreController struct {
-	app            *App
-	pcCore         *runtime.PCCoreHost
-	coreState      atomic.Pointer[coreRuntimeState]
-	pcSyncMu       sync.Mutex
-	pcSyncSeq      atomic.Uint64
-	coreClosing    atomic.Bool
-	interfaceIPsAt time.Time
-	lanIPs         []string
-	tailscaleIPs   []string
-	corePortDraft  string
-	remoteLoaded   bool
-	remoteURL      string
-	remoteToken    string
-	remoteEnabled  bool
-	remoteStatus   string
-	remoteErr      string
-	remoteBusy     bool
-	remoteModels   []string
-	remoteTasks    []runtime.TranslationTask
-	rev            ui.Signal[uint64]
+	app               *App
+	pcCore            *runtime.PCCoreHost
+	coreState         atomic.Pointer[coreRuntimeState]
+	pcSyncMu          sync.Mutex
+	pcSyncSeq         atomic.Uint64
+	coreClosing       atomic.Bool
+	interfaceIPsAt    time.Time
+	lanIPs            []string
+	tailscaleIPs      []string
+	corePortDraft     string
+	remoteLoaded      bool
+	remoteURL         string
+	remoteToken       string
+	remoteEnabled     bool
+	remoteMode        string
+	remoteLANProfiles []workspace.RemoteCoreProfile
+	remoteActiveLANID string
+	remoteTailscale   string
+	remoteRelay       string
+	remoteLauncher    string
+	remoteVerifiedCfg *workspace.RemoteCoreConfig
+	remoteStatus      string
+	remoteErr         string
+	remoteBusy        bool
+	remoteModels      []string
+	remoteTasks       []runtime.TranslationTask
+	remotePollCancels map[string]context.CancelFunc
+	rev               ui.Signal[uint64]
 }
 
 func (c *pcCoreController) bumpRev() {
@@ -342,48 +350,6 @@ var pcCoreBindOptions = []settingsview.PCCoreBindOption{
 	{Key: models.CoreBindLoopback, Label: "仅本机回环 (127.0.0.1)"},
 }
 
-func (c *pcCoreController) ensureRemoteLoaded() {
-	if c.remoteLoaded || c.app == nil || c.app.ws == nil {
-		return
-	}
-	c.remoteLoaded = true
-	cfg, err := c.app.ws.LoadRemoteCoreConfig()
-	if err != nil {
-		c.remoteErr = err.Error()
-		return
-	}
-	c.remoteURL = cfg.BaseURL
-	c.remoteToken = cfg.Token
-	c.remoteEnabled = cfg.Enabled
-}
-
-func (c *pcCoreController) remoteConfig() workspace.RemoteCoreConfig {
-	c.ensureRemoteLoaded()
-	return workspace.RemoteCoreConfig{
-		BaseURL: c.remoteURL,
-		Token:   c.remoteToken,
-		Enabled: c.remoteEnabled || strings.TrimSpace(c.remoteURL) != "",
-	}.Normalized()
-}
-
-func (c *pcCoreController) saveRemoteConfig() {
-	cfg := c.remoteConfig()
-	c.remoteURL = cfg.BaseURL
-	c.remoteToken = cfg.Token
-	c.remoteEnabled = cfg.Enabled
-	if c.app.ws == nil {
-		return
-	}
-	if err := c.app.ws.SaveRemoteCoreConfig(cfg); err != nil {
-		c.remoteErr = "保存失败：" + err.Error()
-		c.bumpRev()
-		return
-	}
-	c.remoteErr = ""
-	c.app.Toast("已保存远端 PC Core 连接")
-	c.bumpRev()
-}
-
 func (c *pcCoreController) runRemoteOp(fn func(ctx context.Context, cfg workspace.RemoteCoreConfig) error) {
 	cfg := c.remoteConfig()
 	c.remoteBusy = true
@@ -413,7 +379,12 @@ func (c *pcCoreController) testRemoteCore() {
 		if st.Version != "" {
 			label += " v" + st.Version
 		}
+		if st.LauncherHealthy {
+			label += " · Launcher"
+		}
+		verified := cfg
 		c.app.runOnUI(func() {
+			c.remoteVerifiedCfg = &verified
 			c.remoteStatus = label
 			c.app.Toast("远端 PC Core 连接成功")
 		})
@@ -463,13 +434,12 @@ func (c *pcCoreController) controlRemoteTask(id string, pause bool) {
 			return err
 		}
 		c.app.runOnUI(func() {
-			for i := range c.remoteTasks {
-				if c.remoteTasks[i].ID == updated.ID {
-					c.remoteTasks[i] = updated
-					return
-				}
+			upsertRemoteTask(c, updated)
+			if pause {
+				stopRemoteTaskPoll(c, remoteTaskKey(updated))
+			} else if c.app.session != nil {
+				startRemoteTaskPoll(c.app, c.app.session, updated)
 			}
-			c.remoteTasks = append(c.remoteTasks, updated)
 		})
 		return nil
 	})
@@ -479,7 +449,7 @@ func (c *pcCoreController) remoteTaskItems() []settingsview.RemoteTaskItem {
 	out := make([]settingsview.RemoteTaskItem, len(c.remoteTasks))
 	for i, tk := range c.remoteTasks {
 		out[i] = settingsview.RemoteTaskItem{
-			ID:        tk.ID,
+			ID:        remoteTaskKey(tk),
 			ProjectID: tk.ProjectID,
 			Model:     tk.Model,
 			Status:    tk.Status,
@@ -572,6 +542,15 @@ func (c *pcCoreController) card() {
 			RemoteStatus:          c.remoteStatus,
 			RemoteError:           c.remoteErr,
 			RemoteBusy:            c.remoteBusy,
+			RemoteMode:            c.remoteMode,
+			OnRemoteModeChange:    c.setRemoteMode,
+			RemoteLANProfiles:     c.remoteLANProfileItems(),
+			OnRemoteSelectLAN:     c.selectRemoteLANProfile,
+			OnRemoteAddLAN:        c.addRemoteLANProfile,
+			OnRemoteDeleteLAN:     c.deleteRemoteLANProfile,
+			RemoteTailscaleURL:    &c.remoteTailscale,
+			RemoteRelayURL:        &c.remoteRelay,
+			RemoteLauncherURL:     &c.remoteLauncher,
 			RemoteModels:          c.remoteModels,
 			RemoteTasks:           c.remoteTaskItems(),
 			OnRemoteSave:          c.saveRemoteConfig,
@@ -581,6 +560,7 @@ func (c *pcCoreController) card() {
 			OnRemoteRefreshTasks:  c.refreshRemoteTasks,
 			OnRemotePauseTask:     func(id string) { c.controlRemoteTask(id, true) },
 			OnRemoteResumeTask:    func(id string) { c.controlRemoteTask(id, false) },
+			OnDeleteRemoteTask:    func(id string) { deleteLocalRemoteTask(c.app, id) },
 		})
 	})
 }

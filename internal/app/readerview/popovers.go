@@ -212,6 +212,10 @@ func displayPopover(props Props, panel ui.Element) {
 		typographySliders(props, typography)
 		kit.HairlineRule()
 		darkPageToggleRow(props)
+		if props.TranslationMode {
+			toggleRow("译文首行缩进排版", props.TranslationTypeset, props.OnTranslationTypesetChange)
+			toggleRow("中文弯引号转换", props.TranslationChineseQuotes, props.OnTranslationChineseQuotesChange)
+		}
 	})
 }
 
@@ -287,19 +291,23 @@ func fontChoiceButton(props Props, choice models.ReaderFontChoice, active bool) 
 }
 
 func darkPageToggleRow(props Props) {
+	toggleRow("护眼深色纸张", props.DarkPage, props.OnDarkPageChange)
+}
+
+func toggleRow(label string, initial bool, onChange func(bool)) {
 	c := ui.Current()
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
-		ui.Text("护眼深色纸张").Style(
+		ui.Text(label).Style(
 			style.FontSize(design.TypeSmallSize),
 			style.Grow(1),
 			style.MinWidth(0),
 			style.MaxLines(1),
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
 		)
-		darkPage := props.DarkPage
-		kit.Switch(&darkPage, "护眼深色纸张").OnChange(func() {
-			if props.OnDarkPageChange != nil {
-				props.OnDarkPageChange(darkPage)
+		value := initial
+		kit.Switch(&value, label).OnChange(func() {
+			if onChange != nil {
+				onChange(value)
 			}
 		})
 	})

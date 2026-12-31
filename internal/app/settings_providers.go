@@ -179,6 +179,9 @@ func (c *providersController) availableModelOptions() []string {
 		add(item.Kind.DefaultModel())
 		add(catalog.LatestFor(item.Kind))
 	}
+	for _, localModel := range c.app.pcCoreCtrl.remoteModels {
+		add(localModel)
+	}
 	return options
 }
 
@@ -376,7 +379,21 @@ func (c *providersController) providerConnection(provider *models.ProviderSettin
 					})
 				}
 			})
-			ui.Row().Style(style.Gap(Space4), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(Space4), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				if credential != nil {
+					kit.Checkbox(&credential.EnabledInPool, "加入凭据池").OnChange(func() {
+						c.syncCredentialPool(provider.ID)
+						a.scheduleSettingsSave()
+						c.bumpProviderRev()
+					})
+				}
+				if len(own) > 1 {
+					ui.Text(fmt.Sprintf("凭据池 %d/%d", credentialPoolCount(own), len(own))).Style(
+						style.FontSize(TypeCaptionSize),
+						style.FontFeatures("tnum"),
+						style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+					)
+				}
 				kit.TextAction("新建凭据").OnClick(func() {
 					c.newCredential(provider)
 				})
@@ -391,6 +408,7 @@ func (c *providersController) providerConnection(provider *models.ProviderSettin
 			settingsview.Label("API Key")
 			settingsview.TextInput(&c.apiKeyDraft, "API Key", "sk-…", true, func() {
 				c.autosaveAPIKey(provider)
+				c.syncCredentialPool(provider.ID)
 				c.invalidateProviderModels(provider.ID)
 			})
 		})

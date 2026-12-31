@@ -10,9 +10,10 @@ import (
 // The secret lives in the OS credential store under the profile id, never in
 // settings or archives.
 type APICredentialProfile struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	ProviderID string `json:"providerId,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	ProviderID    string `json:"providerId,omitempty"`
+	EnabledInPool bool   `json:"enabledInPool,omitempty"`
 }
 
 // ProviderSetting is one configured provider. The API key is kept apart in

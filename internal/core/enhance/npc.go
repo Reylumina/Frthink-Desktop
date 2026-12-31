@@ -81,10 +81,20 @@ type npcProfilePayload struct {
 	VoiceSamples  []string `json:"voice_samples,omitempty"`
 }
 
-// extractVoiceSamples pulls up to 4 sample lines from character custom entries
-// whose title references dialogue/voice samples.
+// extractVoiceSamples pulls up to 4 sample lines from card.VoiceSamples first,
+// falling back to character custom entries whose title references dialogue/voice samples.
 func extractVoiceSamples(card models.CharacterCard) []string {
 	var samples []string
+	for _, sample := range card.VoiceSamples {
+		trimmed := strings.TrimSpace(sample)
+		if trimmed == "" {
+			continue
+		}
+		samples = append(samples, textutil.HeadRunes(trimmed, npcVoiceSampleLimit))
+		if len(samples) >= npcVoiceSampleCount {
+			return samples
+		}
+	}
 	for _, entry := range card.CustomEntries {
 		title := strings.ToLower(strings.TrimSpace(entry.Title))
 		body := strings.TrimSpace(entry.Body)

@@ -29,8 +29,8 @@ func BuildEnhancedInput(
 		}
 	}
 	userPrompt := text
-	if payload.WritingPlan != nil && payload.WritingPlan.Enabled {
-		if block := prompts.WritingPlanBlock(*payload.WritingPlan); block.Body != "" {
+	if activePlan := payload.ActiveWritingPlan(); activePlan != nil && activePlan.Enabled {
+		if block := prompts.WritingPlanBlock(*activePlan); block.Body != "" {
 			userPrompt += "\n\n" + block.Body
 		}
 	}
@@ -49,9 +49,6 @@ func BuildEnhancedInput(
 		}).Body
 	}
 	var skillParts []string
-	if preset := strings.TrimSpace(settings.EffectiveGlobalPreset()); preset != "" {
-		skillParts = append(skillParts, preset)
-	}
 	for _, sk := range settings.Skills {
 		if sk.Enabled && strings.TrimSpace(sk.Content) != "" {
 			skillParts = append(skillParts, strings.TrimSpace(sk.Content))
@@ -70,6 +67,21 @@ func BuildEnhancedInput(
 			}
 		}
 	}
+	plotSummary := strings.TrimSpace(payload.World.PlotOutline)
+	var eventTitles []string
+	for _, ev := range payload.World.Events {
+		if t := strings.TrimSpace(ev.Title); t != "" {
+			eventTitles = append(eventTitles, t)
+		}
+	}
+	if len(eventTitles) > 0 {
+		eventsBlock := "剧情事件：" + strings.Join(eventTitles, "；")
+		if plotSummary != "" {
+			plotSummary += "\n" + eventsBlock
+		} else {
+			plotSummary = eventsBlock
+		}
+	}
 	activeChars := prompts.ActiveCharacters(payload.World)
 	povHint := prompts.WritingPOVBlock(prompts.ResolveNarrativePOV(prompts.ParseNarrativePOV(text), activeChars)).Body
 	return enhance.Input{
@@ -83,7 +95,7 @@ func BuildEnhancedInput(
 		CurrentState:    payload.World.CurrentState,
 		Characters:      models.CloneCharacterCards(payload.World.Characters),
 		MentionText:     text,
-		PlotSummary:     payload.World.PlotOutline,
+		PlotSummary:     plotSummary,
 		StyleTemplate:   payload.World.StyleTemplate,
 		StyleSkillBlock: styleSkillBlock,
 		CorpusNotes:     strings.Join(corpusParts, "\n"),

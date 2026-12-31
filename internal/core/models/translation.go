@@ -88,13 +88,20 @@ func TranslationSegments(text string) []string {
 // intentionally ignored so a settings reset does not throw away reusable
 // translations; writes still bind to the current owner.
 func TranslationCache(segments []TranslationSegment, project string) map[string]string {
+	return TranslationCacheForTarget(segments, project, DefaultTranslationTarget)
+}
+
+// TranslationCacheForTarget indexes the newest payload for each source hash for
+// the given segment target (for example DefaultTranslationTarget or
+// ManualTranslationTarget).
+func TranslationCacheForTarget(segments []TranslationSegment, project, target string) map[string]string {
 	ordered := slices.Clone(segments)
 	slices.SortStableFunc(ordered, func(a, b TranslationSegment) int {
 		return a.UpdatedAt.Compare(b.UpdatedAt.Time)
 	})
 	cache := map[string]string{}
 	for _, item := range ordered {
-		if item.Project != project || item.Target != DefaultTranslationTarget || item.SourceHash == "" {
+		if item.Project != project || item.Target != target || item.SourceHash == "" {
 			continue
 		}
 		payload := strings.TrimSpace(item.Payload)

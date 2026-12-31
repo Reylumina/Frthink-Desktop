@@ -20,6 +20,22 @@ import (
 // refresh run to avoid runaway token spend on very large books.
 const MaxWorldRefreshChunks = 256
 
+// LongTextPrefixThreshold triggers long-text prefix mode when a manuscript
+// reaches or exceeds 500,000 runes.
+const LongTextPrefixThreshold = 500_000
+
+// LongTextMaxCardRunes caps the existing character-card rune deduction in
+// long-text prefix mode.
+const LongTextMaxCardRunes = 6000
+
+// LongTextReserveRunes reserves budget headroom for prompt instructions and
+// output in long-text prefix mode.
+const LongTextReserveRunes = 4096
+
+// DefaultWorldRefreshOverlapTokens is the v0.8.405 target chunk overlap in
+// tokens before converting to runes.
+const DefaultWorldRefreshOverlapTokens = 96
+
 // Chunk describes a planned slice of a manuscript in both code point offsets
 // and UTF-8 byte offsets.
 type Chunk struct {
@@ -66,6 +82,15 @@ func WindowSize(params WindowParams) (chunkRunes, overlapRunes int, err error) {
 	overhead := llm.EstimateMessages(prompts.WorldRefreshMessages(
 		params.Characters, params.StyleTemplate, "", len(params.Characters) > 0, false, nil, "", params.Instruction,
 	))
+	if params.ContextWindow > 0 {
+		chunkTokens := min(max(min(4000, int(float64(target)*0.2)), 256), 4000)
+		size := max(chunkTokens*5/6, 200)
+		overlap := max(DefaultWorldRefreshOverlapTokens*5/6, 1)
+		if overlap >= size/2 {
+			overlap = size / 4
+		}
+		return size, overlap, nil
+	}
 	chunkTokens := target - overhead
 	if chunkTokens < 512 {
 		return 0, 0, fmt.Errorf("可用输入预算不足")
@@ -205,7 +230,11 @@ func validateWorldRefreshObject(object string) error {
 	if err := json.Unmarshal([]byte(object), &fields); err != nil {
 		return err
 	}
-	for _, key := range []string{"characters", "characters_list", "style_notes", "styleNotes", "plot_events", "plotEvents"} {
+	for _, key := range []string{
+		"characters", "characters_list",
+		"relations", "events", "techniques", "promises", "unresolved",
+		"style_notes", "styleNotes", "plot_events", "plotEvents",
+	} {
 		if _, ok := fields[key]; ok {
 			return nil
 		}
@@ -243,8 +272,36 @@ type WorldRefreshJob struct {
 // WorldRefreshResult summarizes the outcome of RunWorldRefreshChunks.
 type WorldRefreshResult struct {
 	Added, Updated, Processed int
+	AnalyzedRunes             int
+	PrefixLimited             bool
+	StatusNote                string
 	Failure                   error
 	Canceled                  bool
+}
+
+// ComputeLongTextPrefixBudget returns the manuscript rune budget for >=500k
+// prefix mode after deducting existing character card runes (capped at 6000)
+// and the 4096-rune reserve.
+func ComputeLongTextPrefixBudget(cards []models.CharacterCard, contextBudgetRunes int) int {
+	if contextBudgetRunes <= 0 {
+		contextBudgetRunes = 100_000
+	}
+	cardRunes := 0
+	for _, c := range cards {
+		cardRunes += utf8.RuneCountInString(c.Name) +
+			utf8.RuneCountInString(c.Identity) +
+			utf8.RuneCountInString(c.Personality) +
+			utf8.RuneCountInString(c.Voice) +
+			utf8.RuneCountInString(c.Goals) +
+			utf8.RuneCountInString(c.Boundaries) +
+			utf8.RuneCountInString(c.PersonalMemory) +
+			utf8.RuneCountInString(c.RelationshipAttitudes)
+		if cardRunes >= LongTextMaxCardRunes {
+			cardRunes = LongTextMaxCardRunes
+			break
+		}
+	}
+	return max(contextBudgetRunes-cardRunes-LongTextReserveRunes, 1000)
 }
 
 // RunWorldRefreshChunks runs the planned chunks against the provider without
@@ -252,10 +309,44 @@ type WorldRefreshResult struct {
 // owns every update and approval step.
 func RunWorldRefreshChunks(job WorldRefreshJob) WorldRefreshResult {
 	var result WorldRefreshResult
+	manuscript := job.Manuscript
+	totalRunes := utf8.RuneCountInString(manuscript)
 	chunks := job.Chunks
+	if totalRunes >= LongTextPrefixThreshold {
+		var cards []models.CharacterCard
+		if job.World != nil {
+			cards = job.World.Characters
+		}
+		prefixBudget := ComputeLongTextPrefixBudget(cards, 0)
+		if prefixBudget < totalRunes {
+			cutByte := byteOffsetForRuneIndex(manuscript, prefixBudget)
+			if nl := strings.LastIndexByte(manuscript[:cutByte], '\n'); nl > cutByte/2 {
+				cutByte = nl + 1
+			}
+			manuscript = manuscript[:cutByte]
+			analyzed := utf8.RuneCountInString(manuscript)
+			result.PrefixLimited = true
+			result.AnalyzedRunes = analyzed
+			result.StatusNote = fmt.Sprintf("已分析正文前 %d 字，其余未分析", analyzed)
+			filtered := make([]Chunk, 0, len(chunks))
+			for _, ch := range chunks {
+				if ch.Start >= analyzed {
+					break
+				}
+				if ch.End > analyzed {
+					ch.End = analyzed
+					ch.ByteEnd = len(manuscript)
+				}
+				filtered = append(filtered, ch)
+			}
+			chunks = filtered
+		}
+	}
 	if len(chunks) > MaxWorldRefreshChunks {
 		chunks = chunks[:MaxWorldRefreshChunks]
 	}
+	chunkJob := job
+	chunkJob.Manuscript = manuscript
 	for i, chunk := range chunks {
 		if job.Ctx.Err() != nil {
 			result.Canceled = true
@@ -264,7 +355,7 @@ func RunWorldRefreshChunks(job WorldRefreshJob) WorldRefreshResult {
 		if job.OnProgress != nil {
 			job.OnProgress(i+1, len(chunks))
 		}
-		raw, err := completeWorldRefreshChunk(job, i, chunk, len(chunks))
+		raw, err := completeWorldRefreshChunk(chunkJob, i, chunk, len(chunks))
 		if err != nil {
 			if job.Ctx.Err() != nil {
 				result.Canceled = true
@@ -284,8 +375,11 @@ func RunWorldRefreshChunks(job WorldRefreshJob) WorldRefreshResult {
 		result.Processed++
 		recordWorldRefreshSegment(job.World, chunk, job.TotalRunes, job.SourceHash)
 	}
-	if !result.Canceled && result.Failure == nil && (result.Added > 0 || result.Updated > 0) && len(job.World.Characters) >= 2 && job.Client != nil {
-		dedupeWorldCharacters(job.Ctx, job.Client, job.Request, job.World)
+	if !result.Canceled && result.Failure == nil && job.World != nil && len(job.World.Characters) >= 2 {
+		job.World.Characters = models.MergeConnectedCharacters(job.World.Characters)
+		if (result.Added > 0 || result.Updated > 0) && len(job.World.Characters) >= 2 && job.Client != nil {
+			dedupeWorldCharacters(job.Ctx, job.Client, job.Request, job.World)
+		}
 	}
 	return result
 }

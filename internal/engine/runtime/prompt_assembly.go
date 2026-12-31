@@ -31,6 +31,8 @@ type PromptInputs struct {
 	Window                   *workspace.BodyWindow
 	BodyPromptSendWhole      bool
 	BodyPromptTailCodePoints int
+	BodyPromptStartCodePoint *int
+	BodyPromptEndCodePoint   *int
 	ContinuationAnchor       *int
 	ContinuationAnchorText   string
 	ExistingAnchorHash       string
@@ -247,6 +249,8 @@ func PruneHistory(messages []models.LLMMessage, budget int) ([]models.LLMMessage
 	return messages[keepFrom:], keepFrom, contentTokens
 }
 
+const maxBodyPromptTailCodePoints = 1_000_000
+
 // SelectBodyRange computes the manuscript slice sent with the request without
 // touching Session state, so it can run off the UI thread.
 func SelectBodyRange(in PromptInputs) (string, prompts.BodyRange, string, bool, error) {
@@ -255,13 +259,33 @@ func SelectBodyRange(in PromptInputs) (string, prompts.BodyRange, string, bool, 
 	manuscript, bodyErr = promptManuscriptWithWindow(in, manuscript)
 	body := manuscript
 	bodyRange := prompts.FullBodyRange()
-	if !in.BodyPromptSendWhole {
+	totalRunes := utf8.RuneCountInString(manuscript)
+	if in.BodyPromptStartCodePoint != nil && in.BodyPromptEndCodePoint != nil &&
+		*in.BodyPromptStartCodePoint >= 0 && *in.BodyPromptStartCodePoint < *in.BodyPromptEndCodePoint {
+		start := *in.BodyPromptStartCodePoint
+		end := *in.BodyPromptEndCodePoint
+		runes := []rune(manuscript)
+		if start >= len(runes) {
+			body = ""
+			bodyRange = prompts.RangeBodyRange(start, start)
+		} else {
+			actualEnd := min(end, len(runes))
+			body = string(runes[start:actualEnd])
+			bodyRange = prompts.RangeBodyRange(start, actualEnd)
+		}
+	} else if !in.BodyPromptSendWhole {
 		tail := in.BodyPromptTailCodePoints
 		if tail <= 0 {
 			tail = models.DefaultBodyPromptTailCodePoints
 		}
-		body = prompts.CodePointTail(manuscript, tail)
-		bodyRange = prompts.TailBodyRange(tail)
+		tail = min(max(tail, 1), maxBodyPromptTailCodePoints)
+		if totalRunes <= tail {
+			body = manuscript
+			bodyRange = prompts.FullBodyRange()
+		} else {
+			body = prompts.CodePointTail(manuscript, tail)
+			bodyRange = prompts.TailBodyRange(tail)
+		}
 	}
 	anchorHash := in.ExistingAnchorHash
 	anchorSet := false
@@ -300,9 +324,14 @@ func promptNeedsFullBody(in PromptInputs, manuscript string) bool {
 	if in.BodyPromptSendWhole || in.ContinuationAnchor != nil {
 		return true
 	}
+	if in.BodyPromptStartCodePoint != nil && in.BodyPromptEndCodePoint != nil &&
+		*in.BodyPromptStartCodePoint >= 0 && *in.BodyPromptStartCodePoint < *in.BodyPromptEndCodePoint {
+		return true
+	}
 	tail := in.BodyPromptTailCodePoints
 	if tail <= 0 {
 		tail = models.DefaultBodyPromptTailCodePoints
 	}
+	tail = min(max(tail, 1), maxBodyPromptTailCodePoints)
 	return tail > utf8.RuneCountInString(manuscript)
 }

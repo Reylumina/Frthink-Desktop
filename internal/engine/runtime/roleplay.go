@@ -97,13 +97,26 @@ func (r *ProviderRuntime) RunRoleplayTurn(
 	if err != nil {
 		return roleplay.Turn{}, roleplay.SettlementResult{}, err
 	}
+	before := roleplay.CloneWorld(session.World)
 	turn, settlement, err := roleplay.SettleTurn(session, req, proposal, chars)
 	if err != nil {
 		return roleplay.Turn{}, roleplay.SettlementResult{}, err
 	}
+	turn.BeforeWorld = &before
+	if n := len(session.Turns); n > 0 && session.Turns[n-1].ID == turn.ID {
+		session.Turns[n-1].BeforeWorld = &before
+	}
+
+	if isNarrativeAction(req.Action) && len(settlement.Speakers) > 0 {
+		r.fillSpeakerLinesWithNPC(ctx, settings, provider, apiKey, session, req, &turn, &settlement, chars)
+	}
 
 	if len(turn.Lines) == 0 && strings.TrimSpace(turn.Narration) != "" && isNarrativeAction(req.Action) {
 		r.fillPerformanceLines(ctx, settings, provider, apiKey, session, &turn, &settlement, chars)
+	}
+
+	if req.Action == roleplay.ActionGroupChat {
+		recordGroupChatMailbox(session, req.Input, turn)
 	}
 
 	if len(settlement.ProactiveMessages) > 0 {
@@ -137,7 +150,70 @@ func (r *ProviderRuntime) RunRoleplayTurn(
 		}
 	}
 
+	roleplay.SyncLastTurnAfterWorld(session, &turn)
 	return turn, settlement, nil
+}
+
+func (r *ProviderRuntime) fillSpeakerLinesWithNPC(
+	ctx context.Context,
+	settings models.AppSettings,
+	provider models.ProviderSetting,
+	apiKey string,
+	session *roleplay.Session,
+	req roleplay.TurnRequest,
+	turn *roleplay.Turn,
+	settlement *roleplay.SettlementResult,
+	chars []models.CharacterCard,
+) {
+	charByID := indexCharactersByID(chars)
+	hasLine := make(map[string]bool, len(turn.Lines))
+	for _, line := range turn.Lines {
+		if strings.TrimSpace(line.SpeakerID) != "" && strings.TrimSpace(line.Text) != "" {
+			hasLine[line.SpeakerID] = true
+		}
+	}
+	appended := false
+	for _, sp := range settlement.Speakers[:min(len(settlement.Speakers), 2)] {
+		if strings.TrimSpace(sp.Text) != "" || hasLine[sp.ID] {
+			continue
+		}
+		card, ok := charByID[sp.ID]
+		if !ok {
+			continue
+		}
+		npcMsgs, err := roleplay.BuildNPCMessages(*session, card, "scene", req.Input)
+		if err != nil {
+			continue
+		}
+		raw, err := r.completeRoleplay(ctx, settings, provider, apiKey, npcMsgs, roleplayNPCTemp)
+		if err != nil {
+			continue
+		}
+		reply := roleplay.ParseNPCReply(raw)
+		if reply.SelfState != nil {
+			applyNPCSelfState(session, card.ID, reply.SelfState)
+		}
+		if reply.Topic != nil {
+			roleplay.ApplyTopicHint(&session.World, card.ID, reply.Topic)
+		}
+		body := strings.TrimSpace(reply.Text)
+		if body == "" {
+			continue
+		}
+		turn.Lines = append(turn.Lines, roleplay.Line{
+			SpeakerID:       card.ID,
+			SpeakerName:     cmp.Or(card.Name, card.ID),
+			Text:            body,
+			PortraitVariant: roleplay.MatchPortraitVariant(card, reply.PortraitVariant, reply.SelfState, body),
+		})
+		hasLine[card.ID] = true
+		appended = true
+	}
+	if appended {
+		if n := len(session.Turns); n > 0 && session.Turns[n-1].ID == turn.ID {
+			session.Turns[n-1].Lines = slices.Clone(turn.Lines)
+		}
+	}
 }
 
 func (r *ProviderRuntime) fillPerformanceLines(
@@ -224,7 +300,11 @@ func (r *ProviderRuntime) RunRoleplayReplay(
 	}
 
 	preSession := *session
-	preSession.World = roleplay.CloneWorld(session.World)
+	if target.BeforeWorld != nil {
+		preSession.World = roleplay.CloneWorld(*target.BeforeWorld)
+	} else {
+		preSession.World = roleplay.CloneWorld(session.World)
+	}
 	preSession.Turns = slices.Clone(session.Turns[:targetIdx])
 	req := roleplay.TurnRequest{
 		Action:  target.Action,
@@ -466,6 +546,35 @@ func (r *ProviderRuntime) RunRoleplayMapExtract(
 		routes = append(routes, rt)
 	}
 	return locations, routes, nil
+}
+
+func recordGroupChatMailbox(session *roleplay.Session, input string, turn roleplay.Turn) {
+	if body := strings.TrimSpace(input); body != "" {
+		_, _ = roleplay.SendPhoneMessage(session, "player", "group", body)
+	}
+	markRead := func(id string) {
+		for i := range session.World.Mailbox {
+			if session.World.Mailbox[i].ID == id {
+				session.World.Mailbox[i].Read = true
+				return
+			}
+		}
+	}
+	if len(turn.Lines) > 0 {
+		for _, line := range turn.Lines {
+			if body := strings.TrimSpace(line.Text); body != "" {
+				if msg, err := roleplay.SendPhoneMessage(session, cmp.Or(line.SpeakerID, "narrator"), "group", body); err == nil {
+					markRead(msg.ID)
+				}
+			}
+		}
+		return
+	}
+	if body := strings.TrimSpace(turn.Narration); body != "" {
+		if msg, err := roleplay.SendPhoneMessage(session, "narrator", "group", body); err == nil {
+			markRead(msg.ID)
+		}
+	}
 }
 
 func isNarrativeAction(action roleplay.ActionType) bool {

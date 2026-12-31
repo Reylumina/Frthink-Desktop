@@ -3,8 +3,10 @@ package pccore
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 )
@@ -44,6 +46,12 @@ type LocalCompletionStatus struct {
 type LocalLLMBackend interface {
 	ListModels(ctx context.Context) ([]LocalModelEntry, error)
 	ChatCompletion(ctx context.Context, attemptID string, payload json.RawMessage) (json.RawMessage, error)
+}
+
+// StreamingLocalLLMBackend is optionally implemented by LocalLLMBackend
+// providers that support OpenAI-compatible SSE streaming completions.
+type StreamingLocalLLMBackend interface {
+	StreamChatCompletion(ctx context.Context, attemptID string, payload json.RawMessage, onDelta func(delta string)) (json.RawMessage, error)
 }
 
 type localCompletionRecord struct {
@@ -137,6 +145,10 @@ func (s *Server) handleLocalChatCompletions(w http.ResponseWriter, r *http.Reque
 	if !decodeJSONBody(w, r, &raw) {
 		return
 	}
+	var reqMeta struct {
+		Stream bool `json:"stream"`
+	}
+	_ = json.Unmarshal(raw, &reqMeta)
 	attemptID := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if attemptID == "" {
 		attemptID = "chat-" + uuid.NewV7().String()
@@ -147,6 +159,12 @@ func (s *Server) handleLocalChatCompletions(w http.ResponseWriter, r *http.Reque
 	s.mu.RUnlock()
 	if backend == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "local_llm_unavailable", "本地 Core 模型后端未配置")
+		return
+	}
+
+	streamBackend, canStream := backend.(StreamingLocalLLMBackend)
+	if reqMeta.Stream && canStream {
+		s.handleLocalChatCompletionsStream(w, r, attemptID, raw, streamBackend)
 		return
 	}
 
@@ -210,6 +228,137 @@ func (s *Server) handleLocalChatCompletions(w http.ResponseWriter, r *http.Reque
 	case <-r.Context().Done():
 		// Client disconnected; background goroutine continues so the result
 		// can be polled/recovered via GET /v1/local-llm/completions/{id}.
+	}
+}
+
+func (s *Server) handleLocalChatCompletionsStream(
+	w http.ResponseWriter,
+	r *http.Request,
+	attemptID string,
+	raw json.RawMessage,
+	backend StreamingLocalLLMBackend,
+) {
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	var sseMu sync.Mutex
+	clientGone := false
+	writeSSE := func(payload any) {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		if clientGone {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	writeDone := func() {
+		sseMu.Lock()
+		defer sseMu.Unlock()
+		if clientGone {
+			return
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), localLLMCompletionTimeout)
+	done := make(chan struct{})
+	s.mu.Lock()
+	s.localCompletions[attemptID] = &localCompletionRecord{
+		status: LocalCompletionStatus{Status: "running"},
+		cancel: cancel,
+		done:   done,
+	}
+	s.localCompOrder = append(s.localCompOrder, attemptID)
+	s.pruneLocalCompletionsLocked()
+	s.jobWG.Go(func() {
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			if rec, ok := s.localCompletions[attemptID]; ok {
+				rec.cancel = nil
+				rec.done = nil
+			}
+			s.mu.Unlock()
+			close(done)
+		}()
+		respBody, err := backend.StreamChatCompletion(ctx, attemptID, raw, func(delta string) {
+			if delta == "" {
+				return
+			}
+			writeSSE(map[string]any{
+				"id":     attemptID,
+				"object": "chat.completion.chunk",
+				"choices": []map[string]any{
+					{
+						"index": 0,
+						"delta": map[string]any{"content": delta},
+					},
+				},
+			})
+		})
+		if err != nil {
+			s.StoreLocalCompletion(attemptID, LocalCompletionStatus{
+				Status: "failed",
+				Error:  err.Error(),
+			})
+			return
+		}
+		s.StoreLocalCompletion(attemptID, LocalCompletionStatus{
+			Status:   "completed",
+			Response: respBody,
+		})
+	})
+	s.mu.Unlock()
+
+	select {
+	case <-done:
+		s.mu.RLock()
+		rec, ok := s.localCompletions[attemptID]
+		var status LocalCompletionStatus
+		if ok {
+			status = rec.status
+		}
+		s.mu.RUnlock()
+		if status.Status == "completed" {
+			writeSSE(map[string]any{
+				"id":     attemptID,
+				"object": "chat.completion.chunk",
+				"choices": []map[string]any{
+					{
+						"index":         0,
+						"delta":         map[string]any{},
+						"finish_reason": "stop",
+					},
+				},
+			})
+		} else {
+			writeSSE(map[string]any{
+				"error": map[string]any{
+					"message": status.Error,
+				},
+			})
+		}
+		writeDone()
+	case <-r.Context().Done():
+		sseMu.Lock()
+		clientGone = true
+		sseMu.Unlock()
 	}
 }
 

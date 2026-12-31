@@ -20,6 +20,10 @@ type archivedTranslation struct {
 
 func archiveTranslation(segment models.TranslationSegment) archivedTranslation {
 	position := new(segment.Segment)
+	chunkHash := segment.ChunkHash
+	if chunkHash == "" {
+		chunkHash = segment.SourceHash
+	}
 	return archivedTranslation{
 		ID:         segment.ID,
 		Owner:      segment.Owner,
@@ -30,7 +34,7 @@ func archiveTranslation(segment models.TranslationSegment) archivedTranslation {
 		Index:      position,
 		Payload:    segment.Payload,
 		Text:       segment.Payload,
-		ChunkHash:  models.ContentHash(segment.Payload),
+		ChunkHash:  chunkHash,
 		UpdatedAt:  new(segment.UpdatedAt),
 	}
 }
@@ -53,12 +57,17 @@ func importArchivedTranslation(raw archivedTranslation) (models.TranslationSegme
 	if raw.UpdatedAt != nil {
 		updated = *raw.UpdatedAt
 	}
+	chunkHash := raw.ChunkHash
+	if chunkHash == "" {
+		chunkHash = raw.SourceHash
+	}
 	segment := models.TranslationSegment{
 		ID:         raw.ID,
 		Owner:      raw.Owner,
 		Project:    raw.Project,
 		Target:     raw.Target,
 		SourceHash: raw.SourceHash,
+		ChunkHash:  chunkHash,
 		Segment:    position,
 		Payload:    payload,
 		UpdatedAt:  updated,

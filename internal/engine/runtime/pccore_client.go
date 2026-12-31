@@ -2,8 +2,6 @@ package runtime
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,13 +17,18 @@ import (
 
 const remoteCoreHTTPTimeout = 15 * time.Second
 
+// RemoteTranslationPollInterval paces managed translation task polling.
+const RemoteTranslationPollInterval = 1500 * time.Millisecond
+
 // RemoteCoreStatus summarizes a paired remote PC Core server's health and capabilities.
 type RemoteCoreStatus struct {
-	Status       string                          `json:"status"`
-	Service      string                          `json:"service"`
-	Version      string                          `json:"version"`
-	Protocol     string                          `json:"protocol"`
-	Capabilities models.DistillationCapabilities `json:"capabilities"`
+	Status          string                          `json:"status"`
+	Service         string                          `json:"service"`
+	Version         string                          `json:"version"`
+	Protocol        string                          `json:"protocol"`
+	Capabilities    models.DistillationCapabilities `json:"capabilities"`
+	LauncherURL     string                          `json:"launcherUrl,omitempty"`
+	LauncherHealthy bool                            `json:"launcherHealthy,omitempty"`
 }
 
 func remoteCoreHTTPClient() *http.Client {
@@ -34,6 +37,7 @@ func remoteCoreHTTPClient() *http.Client {
 
 func normalizeRemoteCoreConfig(cfg workspace.RemoteCoreConfig) (workspace.RemoteCoreConfig, error) {
 	cfg = cfg.Normalized()
+	cfg.BaseURL = cfg.EffectiveBaseURL()
 	if cfg.BaseURL == "" {
 		return cfg, errors.New("请先填写远端 PC Core 地址")
 	}
@@ -89,13 +93,93 @@ func (r *ProviderRuntime) TestRemoteCore(ctx context.Context, cfg workspace.Remo
 	if err := remoteCoreGetJSON(ctx, cfg, "/v1/distillation/capabilities", &caps); err != nil {
 		return RemoteCoreStatus{}, err
 	}
-	return RemoteCoreStatus{
+	status := RemoteCoreStatus{
 		Status:       health.Status,
 		Service:      health.Service,
 		Version:      health.Version,
 		Protocol:     health.Protocol,
 		Capabilities: caps,
-	}, nil
+	}
+	if launcherURL := cfg.EffectiveLauncherURL(); launcherURL != "" && (strings.HasPrefix(launcherURL, "http://") || strings.HasPrefix(launcherURL, "https://")) {
+		launcherCfg := cfg
+		launcherCfg.BaseURL = launcherURL
+		if err := remoteCoreGetJSON(ctx, launcherCfg, "/v1/launcher/health", nil); err == nil {
+			status.LauncherURL = launcherURL
+			status.LauncherHealthy = true
+		}
+	}
+	return status, nil
+}
+
+// RunRemoteDistillation runs heavy distillation on a paired remote PC Core server.
+func (r *ProviderRuntime) RunRemoteDistillation(
+	ctx context.Context,
+	cfg workspace.RemoteCoreConfig,
+	title string,
+	text string,
+	modelID string,
+	baseline *models.DistillationBaseline,
+	onProgress func(done, total int, stage string),
+) (models.VerifiedPatch, error) {
+	cfg, err := normalizeRemoteCoreConfig(cfg)
+	if err != nil {
+		return models.VerifiedPatch{}, err
+	}
+	_ = modelID
+	if title = strings.TrimSpace(title); title != "" {
+		if baseline == nil {
+			baseline = &models.DistillationBaseline{SourceID: title}
+		} else if strings.TrimSpace(baseline.SourceID) == "" {
+			copied := *baseline
+			copied.SourceID = title
+			baseline = &copied
+		}
+	}
+	client := pccore.NewDistillClientURL(cfg.BaseURL, cfg.Token)
+	return client.Run(ctx, text, baseline, onProgress)
+}
+
+// ResolveRemoteDistillConflict forwards a conflict resolution to a paired remote PC Core server.
+func (r *ProviderRuntime) ResolveRemoteDistillConflict(
+	ctx context.Context,
+	cfg workspace.RemoteCoreConfig,
+	conflictID string,
+	resolution string,
+	note string,
+) (models.ConflictCase, error) {
+	cfg, err := normalizeRemoteCoreConfig(cfg)
+	if err != nil {
+		return models.ConflictCase{}, err
+	}
+	client := pccore.NewDistillClientURL(cfg.BaseURL, cfg.Token)
+	return client.ResolveConflict(ctx, conflictID, resolution, note)
+}
+
+// PauseRemoteDistillJob requests pausing an active distillation job on a remote PC Core server.
+func (r *ProviderRuntime) PauseRemoteDistillJob(ctx context.Context, cfg workspace.RemoteCoreConfig, jobID string) (models.DistillationJob, error) {
+	cfg, err := normalizeRemoteCoreConfig(cfg)
+	if err != nil {
+		return models.DistillationJob{}, err
+	}
+	return pccore.NewDistillClientURL(cfg.BaseURL, cfg.Token).PauseJob(ctx, jobID)
+}
+
+// ResumeRemoteDistillJob requests resuming a paused distillation job on a remote PC Core server.
+func (r *ProviderRuntime) ResumeRemoteDistillJob(ctx context.Context, cfg workspace.RemoteCoreConfig, jobID string) (models.DistillationJob, error) {
+	cfg, err := normalizeRemoteCoreConfig(cfg)
+	if err != nil {
+		return models.DistillationJob{}, err
+	}
+	return pccore.NewDistillClientURL(cfg.BaseURL, cfg.Token).ResumeJob(ctx, jobID)
+}
+
+// DeleteRemoteDistillJob removes a distillation job on a remote PC Core server.
+func (r *ProviderRuntime) DeleteRemoteDistillJob(ctx context.Context, cfg workspace.RemoteCoreConfig, jobID string) error {
+	cfg, err := normalizeRemoteCoreConfig(cfg)
+	if err != nil {
+		return err
+	}
+	return pccore.NewDistillClientURL(cfg.BaseURL, cfg.Token).DeleteJob(ctx, jobID)
 }
 
 // ListRemoteLocalModels fetches discovered core-local/* model IDs from a remote PC Core.
@@ -136,6 +220,33 @@ func (r *ProviderRuntime) CreateRemoteTranslationTask(ctx context.Context, cfg w
 	return client.CreateTranslationTask(ctx, req)
 }
 
+// GetRemoteTranslationTask fetches one page of segments for a managed translation task.
+func (r *ProviderRuntime) GetRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string, after, limit int) (TranslationTask, error) {
+	cfg, err := normalizeRemoteCoreConfig(cfg)
+	if err != nil {
+		return TranslationTask{}, err
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return TranslationTask{}, errors.New("invalid translation task id")
+	}
+	if after < 0 {
+		return TranslationTask{}, errors.New("after must be >= 0")
+	}
+	if limit <= 0 {
+		limit = 16
+	}
+	path := fmt.Sprintf("/v1/translations/tasks/%s?after=%d&limit=%d", id, after, limit)
+	var task TranslationTask
+	if err := remoteCoreGetJSON(ctx, cfg, path, &task); err != nil {
+		return TranslationTask{}, err
+	}
+	if task.Segments == nil {
+		task.Segments = []TranslationSegment{}
+	}
+	return task, nil
+}
+
 // PauseRemoteTranslationTask pauses a managed translation task on a remote PC Core.
 func (r *ProviderRuntime) PauseRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string) (TranslationTask, error) {
 	cfg, err := normalizeRemoteCoreConfig(cfg)
@@ -157,46 +268,45 @@ func (r *ProviderRuntime) ResumeRemoteTranslationTask(ctx context.Context, cfg w
 }
 
 // BuildRemoteTranslationRequest builds a v0.8.405 TranslationTaskRequest with
-// a deterministic 64-hex client_id and filtered glossary snapshot.
+// deterministic 64-hex project_id/client_id hashes and a normalized glossary snapshot.
 func BuildRemoteTranslationRequest(
+	owner string,
 	projectID string,
 	target string,
 	sourceText string,
 	model string,
+	startIndex int,
 	chunks []string,
 	glossary []models.TranslationGlossaryEntry,
 ) TranslationTaskRequest {
-	sourceSum := sha256.Sum256([]byte(sourceText))
-	sourceHash := hex.EncodeToString(sourceSum[:])
-	clientSum := sha256.Sum256([]byte(projectID + "\x00" + target + "\x00" + sourceHash + "\x00" + model))
-	clientID := hex.EncodeToString(clientSum[:])
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		owner = "local"
+	}
+	if startIndex < 0 {
+		startIndex = 0
+	}
+	trimmedModel := strings.TrimSpace(model)
+	sourceHash := models.ContentHash(sourceText)
+	managedProjectID := models.ManagedTranslationProjectID(owner, projectID)
+	clientID := models.ManagedTranslationClientID(owner, projectID, target, sourceHash, trimmedModel, startIndex)
 
 	var terms map[string]string
-	for _, entry := range glossary {
-		if !entry.IsEnabled() {
-			continue
-		}
-		src := strings.TrimSpace(entry.Source)
-		dst := strings.TrimSpace(entry.Target)
-		if src == "" || dst == "" {
-			continue
-		}
+	for _, entry := range models.NormalizeGlossary(glossary) {
 		if terms == nil {
 			terms = make(map[string]string)
 		}
-		if _, exists := terms[src]; !exists {
-			terms[src] = dst
-		}
+		terms[entry.Source] = entry.Target
 	}
 
 	return TranslationTaskRequest{
 		ClientID:         clientID,
-		ProjectID:        projectID,
+		ProjectID:        managedProjectID,
 		Target:           target,
 		SourceHash:       sourceHash,
-		Model:            strings.TrimSpace(model),
+		Model:            trimmedModel,
 		Chunks:           chunks,
-		StartIndex:       0,
+		StartIndex:       startIndex,
 		TranslationTerms: terms,
 	}
 }

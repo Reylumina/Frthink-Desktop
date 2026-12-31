@@ -20,6 +20,10 @@ const MaxQuickRequests = 3
 // or globalPersona.
 const MaxInstructionRunes = 4000
 
+// DefaultQuickBudgetRunes is the default rune budget used by BuildQuickReadPlan
+// when no explicit budget is supplied.
+const DefaultQuickBudgetRunes = 24000
+
 // ErrQuickQuotaExhausted is returned when a Quick Distillation run attempts a
 // fourth model request.
 var ErrQuickQuotaExhausted = errors.New("本次请求名额已用完（最多三次）")
@@ -142,6 +146,7 @@ type QuickInput struct {
 	DistillInstruction string
 	IncludeEvidence    bool
 	EnableReread       bool
+	BudgetRunes        int
 }
 
 // QuickResult summarizes a completed Quick Distillation run.
@@ -157,9 +162,135 @@ const quickSynthesizeSystem = `只依据初筛候选、短引和定向补读结�
 
 const quickRereadSystem = `这是唯一一次定向补读。只核对列出的未通过或有冲突的疑点，不重发整书。返回 {"notes":[""],"resolvedCount":0}。`
 
+const (
+	quickReadNotice = "【提示：本次为超窗选读，仅覆盖头/中/尾采样片段】\n"
+	quickReadJoiner = "\n\n【片段间省略｜已跳过中间正文】\n\n"
+)
+
+// BuildQuickReadPlan selects either the full manuscript (when within maxRunes)
+// or a budget-aware head (50%), up to 3 middle slices (30% total, 10% each),
+// and tail (20%) snapped to nearby newline boundaries.
+func BuildQuickReadPlan(manuscript string, maxRunes int) (sampled string, planSummary string, sampledMode bool) {
+	if maxRunes <= 0 {
+		maxRunes = DefaultQuickBudgetRunes
+	}
+	total := utf8.RuneCountInString(manuscript)
+	if total <= maxRunes {
+		return manuscript, "full", false
+	}
+	runes := []rune(manuscript)
+	headTarget := max(maxRunes/2, 1)
+	tailTarget := max(maxRunes/5, 1)
+	if headTarget+tailTarget >= maxRunes {
+		tailTarget = max(maxRunes-headTarget, 1)
+	}
+	midBudget := max(maxRunes-headTarget-tailTarget, 0)
+
+	headEnd := snapBoundaryRight(runes, headTarget, 0, total, 200)
+	tailStart := snapBoundaryLeft(runes, total-tailTarget, headEnd, total, 200)
+
+	segments := []string{string(runes[:headEnd])}
+	midSlices := 0
+	gap := tailStart - headEnd
+	sliceLen := midBudget / 3
+	if sliceLen > 0 && gap > sliceLen {
+		count := min(3, max(1, gap/max(sliceLen, 1)))
+		step := float64(gap-sliceLen) / float64(count)
+		if count == 1 {
+			step = 0
+		}
+		lastEnd := headEnd
+		for i := range count {
+			rawStart := headEnd + int(float64(i)*step)
+			if count > 1 && i == count-1 {
+				rawStart = tailStart - sliceLen
+			}
+			if rawStart < lastEnd {
+				rawStart = lastEnd
+			}
+			rawEnd := min(rawStart+sliceLen, tailStart)
+			if rawEnd <= rawStart {
+				continue
+			}
+			s := snapBoundaryLeft(runes, rawStart, lastEnd, rawEnd, 120)
+			e := snapBoundaryRight(runes, rawEnd, s, tailStart, 120)
+			if e <= s {
+				continue
+			}
+			segments = append(segments, string(runes[s:e]))
+			lastEnd = e
+			midSlices++
+		}
+	}
+	if tailStart < total {
+		segments = append(segments, string(runes[tailStart:]))
+	}
+	sampled = quickReadNotice + strings.Join(segments, quickReadJoiner)
+	planSummary = fmt.Sprintf("sampled:%d/%d:head+mid%d+tail", utf8.RuneCountInString(sampled), total, midSlices)
+	return sampled, planSummary, true
+}
+
+func snapBoundaryRight(runes []rune, pos, minPos, maxPos, radius int) int {
+	if pos <= minPos {
+		return minPos
+	}
+	if pos >= maxPos {
+		return maxPos
+	}
+	lo := max(minPos+1, pos-radius)
+	hi := min(maxPos, pos+radius)
+	best := pos
+	bestDist := radius + 1
+	for i := lo; i < hi; i++ {
+		if runes[i] == '\n' {
+			d := i + 1 - pos
+			if d < 0 {
+				d = -d
+			}
+			if d < bestDist {
+				bestDist = d
+				best = i + 1
+			}
+		}
+	}
+	return best
+}
+
+func snapBoundaryLeft(runes []rune, pos, minPos, maxPos, radius int) int {
+	if pos <= minPos {
+		return minPos
+	}
+	if pos >= maxPos {
+		return maxPos
+	}
+	lo := max(minPos, pos-radius)
+	hi := min(maxPos-1, pos+radius)
+	best := pos
+	bestDist := radius + 1
+	for i := lo; i < hi; i++ {
+		if runes[i] == '\n' {
+			d := i + 1 - pos
+			if d < 0 {
+				d = -d
+			}
+			if d < bestDist {
+				bestDist = d
+				best = i + 1
+			}
+		}
+	}
+	return best
+}
+
 // BuildQuickExtractPrompt constructs the stage-0 extraction messages with
-// optional distillInstruction injection (trimmed, capped at 4000 runes).
+// budget-aware read-plan slicing and optional distillInstruction injection
+// (trimmed, capped at 4000 runes).
 func BuildQuickExtractPrompt(manuscript, distillInstruction string, includeEvidence bool) []models.LLMMessage {
+	sampled, _, _ := BuildQuickReadPlan(manuscript, DefaultQuickBudgetRunes)
+	return buildQuickExtractMessages(sampled, distillInstruction, includeEvidence)
+}
+
+func buildQuickExtractMessages(sampled, distillInstruction string, includeEvidence bool) []models.LLMMessage {
 	system := quickExtractSystem
 	if includeEvidence {
 		system += ` 必须核验 evidence_facts 的逐字 quote，不得改写或拼接。`
@@ -172,7 +303,7 @@ func BuildQuickExtractPrompt(manuscript, distillInstruction string, includeEvide
 		user.WriteString("\n")
 	}
 	user.WriteString("\n")
-	user.WriteString(manuscript)
+	user.WriteString(sampled)
 	return []models.LLMMessage{
 		models.SystemMessage(system),
 		models.UserMessage(user.String()),
@@ -262,7 +393,9 @@ func RunQuick(
 		if err := ConsumeRequestSlot(cp); err != nil {
 			return fail(err)
 		}
-		msgs := BuildQuickExtractPrompt(in.Manuscript, in.DistillInstruction, in.IncludeEvidence)
+		sampled, planSummary, _ := BuildQuickReadPlan(in.Manuscript, in.BudgetRunes)
+		cp.ReadPlan = planSummary
+		msgs := buildQuickExtractMessages(sampled, in.DistillInstruction, in.IncludeEvidence)
 		raw, err := caller.Call(ctx, models.ModelRoleWorld, msgs, cp.TaskID+"-extract")
 		if err != nil {
 			return fail(err)

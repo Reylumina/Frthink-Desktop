@@ -331,14 +331,31 @@ func buildDraftMessages(mode Mode, in Input, npcBriefing, lookupNotes, outline s
 }
 
 func runFactRevisionRound(ctx context.Context, caller Caller, mode Mode, in Input, lookupNotes, current string) (string, bool) {
+	extractedFacts := extractDraftFacts(ctx, caller, current)
+	worldEvidence := buildFactCheckEvidence(in, lookupNotes)
+	supplement := checkFactConflicts(ctx, caller, extractedFacts, worldEvidence, current)
+
 	roleSentence := "你是遵循校对编辑。第一优先核对是否遗漏或擅自篡改了用户指令中的情节点，同时核对动作主体、工具、知情边界与人物口吻。"
 	if mode == ModeCreative {
 		roleSentence = "你是事实与人设校对编辑。逐条核对动作主体、工具、对象、知情边界、时间先后和人物口吻，错换当事人或违背设定必须改正。"
 	}
 	var ctxBuf strings.Builder
+	if supplement != "" {
+		ctxBuf.WriteString("【事实补查】\n")
+		ctxBuf.WriteString(supplement)
+		ctxBuf.WriteString("\n\n")
+	}
+	if persona := strings.TrimSpace(in.GlobalPersona); persona != "" {
+		ctxBuf.WriteString(persona)
+		ctxBuf.WriteString("\n\n")
+	}
+	writeSection(&ctxBuf, "核心人物", formatCharacterSummaries(in.Characters))
+	writeSection(&ctxBuf, "世界与设定", in.WorldSummary)
 	writeSection(&ctxBuf, "设定与关系", in.Relationships)
+	writeSection(&ctxBuf, "当前状态", in.CurrentState)
 	writeSection(&ctxBuf, "剧情梗概", in.PlotSummary)
 	writeSection(&ctxBuf, "原文证据", lookupNotes)
+	writeSection(&ctxBuf, "本稿事实提取", extractedFacts)
 
 	prompt := fmt.Sprintf("写作需求：%s\n\n%s\n\n当前稿：\n%s\n\n%s%s",
 		strings.TrimSpace(in.UserPrompt),
@@ -358,10 +375,64 @@ func runFactRevisionRound(ctx context.Context, caller Caller, mode Mode, in Inpu
 		return current, false
 	}
 	criteria := "匿名比较两稿。优先核对谁做了什么、知情边界与人物设定，错换当事人必输。"
-	if blindVote(ctx, caller, models.ModelRoleStructureEdit, criteria, current, candidate) {
+	if blindVote(ctx, caller, models.ModelRoleStructureEdit, buildVoteContext(in), criteria, current, candidate) {
 		return candidate, true
 	}
 	return current, false
+}
+
+func extractDraftFacts(ctx context.Context, caller Caller, draft string) string {
+	trimmed := strings.TrimSpace(draft)
+	if trimmed == "" {
+		return ""
+	}
+	prompt := textutil.HeadRunes(trimmed, factExtractMaxRunes) +
+		"\n\n逐条提取事实：解析“我、她、他”分别指谁、动作、状态变化与时间地点关系，只输出事实。"
+	raw, err := caller.Call(ctx, models.ModelRoleStructureEdit, []models.LLMMessage{
+		{Role: string(models.RoleUser), Content: prompt},
+	}, "")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(stripThinking(raw))
+}
+
+func buildFactCheckEvidence(in Input, lookupNotes string) string {
+	var b strings.Builder
+	writeSection(&b, "世界与设定", in.WorldSummary)
+	writeSection(&b, "核心人物", formatCharacterSummaries(in.Characters))
+	writeSection(&b, "设定与关系", in.Relationships)
+	writeSection(&b, "当前状态", in.CurrentState)
+	writeSection(&b, "剧情梗概", in.PlotSummary)
+	writeSection(&b, "原文证据", lookupNotes)
+	if v := strings.TrimSpace(in.RecentContext); v != "" {
+		b.WriteString("【近期上文】\n")
+		b.WriteString(textutil.TailRunes(v, 2400))
+		b.WriteString("\n\n")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func checkFactConflicts(ctx context.Context, caller Caller, extractedFacts, evidence, current string) string {
+	if strings.TrimSpace(extractedFacts) == "" || strings.TrimSpace(evidence) == "" {
+		return ""
+	}
+	prompt := fmt.Sprintf("仅疑似冲突时补查，否则 ready。资料：%s\n事实提取：%s\n初稿：%s",
+		evidence,
+		extractedFacts,
+		textutil.HeadRunes(strings.TrimSpace(current), 6000),
+	)
+	raw, err := caller.Call(ctx, models.ModelRoleStructureEdit, []models.LLMMessage{
+		{Role: string(models.RoleUser), Content: prompt},
+	}, "")
+	if err != nil {
+		return ""
+	}
+	cleaned := strings.TrimSpace(stripThinking(raw))
+	if cleaned == "" || strings.EqualFold(cleaned, "ready") {
+		return ""
+	}
+	return cleaned
 }
 
 func shouldRunStyleRound(in Input) bool {
@@ -375,7 +446,15 @@ func shouldRunStyleRound(in Input) bool {
 
 func runStyleRevisionRound(ctx context.Context, caller Caller, in Input, current string, preHits []ForbiddenHit) (string, bool) {
 	var styleCtx strings.Builder
+	if persona := strings.TrimSpace(in.GlobalPersona); persona != "" {
+		styleCtx.WriteString(persona)
+		styleCtx.WriteString("\n\n")
+	}
 	styleCtx.WriteString("【本书事实与一致性依据】以本书人物卡、剧情梗概、仿写模板和原文证据为准，保持当前稿事实不变。\n")
+	writeSection(&styleCtx, "世界与设定", in.WorldSummary)
+	writeSection(&styleCtx, "核心人物", formatCharacterSummaries(in.Characters))
+	writeSection(&styleCtx, "剧情梗概", in.PlotSummary)
+	writeSection(&styleCtx, "当前状态", in.CurrentState)
 	if v := strings.TrimSpace(in.StyleTemplate); v != "" {
 		styleCtx.WriteString("【仿写与文风基准】\n")
 		styleCtx.WriteString(v)
@@ -436,29 +515,55 @@ func runStyleRevisionRound(ctx context.Context, caller Caller, in Input, current
 		return current, false
 	}
 	criteria := "匿名比较两稿。在不改变事实的前提下，选择更符合文风要求、表达更自然的一稿。"
-	if blindVote(ctx, caller, models.ModelRoleStyleEdit, criteria, current, candidate) {
+	if blindVote(ctx, caller, models.ModelRoleStyleEdit, buildVoteContext(in), criteria, current, candidate) {
 		return candidate, true
 	}
 	return current, false
 }
 
+func buildVoteContext(in Input) string {
+	var b strings.Builder
+	if v := strings.TrimSpace(in.UserPrompt); v != "" {
+		b.WriteString("写作需求：")
+		b.WriteString(textutil.HeadRunes(v, 600))
+		b.WriteString("\n")
+	}
+	if v := strings.TrimSpace(in.GlobalPersona); v != "" {
+		b.WriteString("全局设定：")
+		b.WriteString(textutil.HeadRunes(v, 400))
+		b.WriteString("\n")
+	}
+	if v := strings.TrimSpace(in.StyleTemplate); v != "" {
+		b.WriteString("文风基准：")
+		b.WriteString(textutil.HeadRunes(v, 400))
+		b.WriteString("\n")
+	}
+	if v := strings.TrimSpace(in.WorldSummary); v != "" {
+		b.WriteString("世界设定：")
+		b.WriteString(textutil.HeadRunes(v, 400))
+		b.WriteString("\n")
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // blindVote runs symmetric A/B then B/A comparison. It returns true only when
 // both rounds select the candidate (first "B", second "A").
-func blindVote(ctx context.Context, caller Caller, role models.ModelRole, criteria, original, candidate string) bool {
+func blindVote(ctx context.Context, caller Caller, role models.ModelRole, voteContext, criteria, original, candidate string) bool {
 	if original == candidate {
 		return false
 	}
-	first := callVote(ctx, caller, role, criteria, original, candidate)
+	first := callVote(ctx, caller, role, voteContext, criteria, original, candidate)
 	if first != "B" {
 		return false
 	}
-	second := callVote(ctx, caller, role, criteria, candidate, original)
+	second := callVote(ctx, caller, role, voteContext, criteria, candidate, original)
 	return second == "A"
 }
 
-func callVote(ctx context.Context, caller Caller, role models.ModelRole, criteria, a, b string) string {
-	prompt := fmt.Sprintf("\n\n%s\n\n只返回JSON对象 {\"choice\":\"A或B或平\",\"reason\":\"一句具体理由\"}。\n\nA稿：\n%s\n\nB稿：\n%s",
-		criteria, a, b)
+func callVote(ctx context.Context, caller Caller, role models.ModelRole, voteContext, criteria, a, b string) string {
+	prefix := strings.TrimSpace(voteContext)
+	prompt := fmt.Sprintf("%s\n\n%s\n\n只返回JSON对象 {\"choice\":\"A或B或平\",\"reason\":\"一句具体理由\"}。\n\nA稿：\n%s\n\nB稿：\n%s",
+		prefix, criteria, a, b)
 	raw, err := caller.Call(ctx, role, []models.LLMMessage{
 		{Role: string(models.RoleUser), Content: prompt},
 	}, "")

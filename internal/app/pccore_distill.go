@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
+	"frthink/internal/app/settingsview"
 	"frthink/internal/app/worldview"
 	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/distill"
@@ -18,6 +18,151 @@ import (
 	"frthink/internal/engine/runtime"
 	"frthink/internal/engine/workspace"
 )
+
+func (c *pcCoreController) ensureRemoteLoaded() {
+	if c.remoteLoaded || c.app == nil || c.app.ws == nil {
+		return
+	}
+	c.remoteLoaded = true
+	cfg, err := c.app.ws.LoadRemoteCoreConfig()
+	if err != nil {
+		c.remoteErr = err.Error()
+		return
+	}
+	c.remoteURL = cfg.BaseURL
+	c.remoteToken = cfg.Token
+	c.remoteEnabled = cfg.Enabled
+	c.remoteMode = cfg.EffectiveMode()
+	c.remoteLANProfiles = cfg.LANProfiles
+	c.remoteActiveLANID = cfg.ActiveLANProfileID
+	c.remoteTailscale = cfg.TailscaleBaseURL
+	c.remoteRelay = cfg.RemoteBaseURL
+	c.remoteLauncher = cfg.LauncherURL
+	c.app.ai.SetRemoteCore(cfg.EffectiveBaseURL(), cfg.Token, cfg.Enabled)
+}
+
+func (c *pcCoreController) remoteConfig() workspace.RemoteCoreConfig {
+	c.ensureRemoteLoaded()
+	cfg := workspace.RemoteCoreConfig{
+		BaseURL:            c.remoteURL,
+		Token:              c.remoteToken,
+		Mode:               c.remoteMode,
+		LANProfiles:        slices.Clone(c.remoteLANProfiles),
+		ActiveLANProfileID: c.remoteActiveLANID,
+		TailscaleBaseURL:   c.remoteTailscale,
+		RemoteBaseURL:      c.remoteRelay,
+		LauncherURL:        c.remoteLauncher,
+	}.Normalized()
+	cfg.Enabled = c.remoteEnabled || cfg.EffectiveBaseURL() != ""
+	return cfg
+}
+
+func (c *pcCoreController) saveRemoteConfig() {
+	cfg := c.remoteConfig()
+	c.remoteURL = cfg.BaseURL
+	c.remoteToken = cfg.Token
+	c.remoteEnabled = cfg.Enabled
+	c.remoteMode = cfg.EffectiveMode()
+	c.remoteLANProfiles = cfg.LANProfiles
+	c.remoteActiveLANID = cfg.ActiveLANProfileID
+	c.remoteTailscale = cfg.TailscaleBaseURL
+	c.remoteRelay = cfg.RemoteBaseURL
+	c.remoteLauncher = cfg.LauncherURL
+	if c.app.ws == nil {
+		return
+	}
+	if err := c.app.ws.SaveRemoteCoreConfig(cfg); err != nil {
+		c.remoteErr = "保存失败：" + err.Error()
+		c.bumpRev()
+		return
+	}
+	c.remoteErr = ""
+	c.app.ai.SetRemoteCore(cfg.EffectiveBaseURL(), cfg.Token, cfg.Enabled)
+	c.app.Toast("已保存远端 PC Core 连接")
+	c.bumpRev()
+}
+
+func (c *pcCoreController) setRemoteMode(mode string) {
+	c.ensureRemoteLoaded()
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "tailscale":
+		c.remoteMode = "tailscale"
+	case "remote":
+		c.remoteMode = "remote"
+	default:
+		c.remoteMode = "lan"
+	}
+	c.bumpRev()
+}
+
+func (c *pcCoreController) addRemoteLANProfile() {
+	c.ensureRemoteLoaded()
+	url := strings.TrimRight(strings.TrimSpace(c.remoteURL), "/")
+	if url == "" {
+		c.remoteErr = "请先填写局域网地址后再添加"
+		c.bumpRev()
+		return
+	}
+	id := models.NewID()
+	name := fmt.Sprintf("局域网 %d", len(c.remoteLANProfiles)+1)
+	c.remoteLANProfiles = append(c.remoteLANProfiles, workspace.RemoteCoreProfile{
+		ID:          id,
+		Name:        name,
+		BaseURL:     url,
+		LauncherURL: strings.TrimRight(strings.TrimSpace(c.remoteLauncher), "/"),
+	})
+	c.remoteActiveLANID = id
+	c.remoteErr = ""
+	c.saveRemoteConfig()
+}
+
+func (c *pcCoreController) selectRemoteLANProfile(id string) {
+	c.ensureRemoteLoaded()
+	for _, p := range c.remoteLANProfiles {
+		if p.ID == id {
+			c.remoteActiveLANID = p.ID
+			c.remoteURL = p.BaseURL
+			if p.LauncherURL != "" {
+				c.remoteLauncher = p.LauncherURL
+			}
+			c.remoteMode = "lan"
+			c.saveRemoteConfig()
+			return
+		}
+	}
+}
+
+func (c *pcCoreController) deleteRemoteLANProfile(id string) {
+	c.ensureRemoteLoaded()
+	c.remoteLANProfiles = slices.DeleteFunc(c.remoteLANProfiles, func(p workspace.RemoteCoreProfile) bool {
+		return p.ID == id
+	})
+	if c.remoteActiveLANID == id {
+		c.remoteActiveLANID = ""
+		if len(c.remoteLANProfiles) > 0 {
+			c.remoteActiveLANID = c.remoteLANProfiles[0].ID
+			c.remoteURL = c.remoteLANProfiles[0].BaseURL
+		}
+	}
+	c.saveRemoteConfig()
+}
+
+func (c *pcCoreController) remoteLANProfileItems() []settingsview.RemoteLANProfileItem {
+	if len(c.remoteLANProfiles) == 0 {
+		return nil
+	}
+	out := make([]settingsview.RemoteLANProfileItem, len(c.remoteLANProfiles))
+	for i, p := range c.remoteLANProfiles {
+		out[i] = settingsview.RemoteLANProfileItem{
+			ID:          p.ID,
+			Name:        p.Name,
+			BaseURL:     p.BaseURL,
+			LauncherURL: p.LauncherURL,
+			Active:      p.ID == c.remoteActiveLANID,
+		}
+	}
+	return out
+}
 
 func newPCCoreController(a *App) *pcCoreController {
 	diagPath := ""
@@ -110,11 +255,21 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 	c.app.world.setWorldTaskState("正在执行"+label+"…", taskrun.KindDistillation, label)
 
 	type heavyDistillResult struct {
-		sourceHash string
-		patch      models.VerifiedPatch
-		earlyMsg   string
-		earlyFail  bool
+		sourceHash     string
+		patch          models.VerifiedPatch
+		usedRemoteCore bool
+		remoteCfg      workspace.RemoteCoreConfig
+		earlyMsg       string
+		earlyFail      bool
 	}
+	remoteCfg := c.remoteConfig()
+	useRemote := backend == string(distillBackendPCCore) && remoteCfg.Enabled && remoteCfg.EffectiveBaseURL() != ""
+	localRunning, _ := c.pcCore.Status()
+	if useRemote && localRunning {
+		// Prefer remote PC Core when explicitly enabled, keeping local fallback available.
+		useRemote = true
+	}
+	distillModel := c.app.settings.ResolveModel(models.ModelRoleWorld)
 	runSlotTask(c.app, worldTask, taskrun.KindDistillation, label, 0, func(ctx context.Context, run uint64) (heavyDistillResult, error) {
 		manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)
 		if err != nil {
@@ -128,30 +283,81 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 		}
 		sourceHash := workflow.SHA256Hex(manuscript)
 		baseline.SourceSHA256 = sourceHash
-		if hasCheckpoint && checkpoint.SourceHash == sourceHash && checkpoint.Start > 0 {
+		resuming := hasCheckpoint && checkpoint.SourceHash == sourceHash && checkpoint.Stage < 3 && (checkpoint.Index > 0 || checkpoint.Start > 0)
+		baseOffset := 0
+		baseIndex := 0
+		if resuming {
 			baseline.Cursor.ProcessedUTF16 = checkpoint.Start
+			baseOffset = checkpoint.Start
+			baseIndex = checkpoint.Index
+		}
+		accWorld := models.WorldBook{
+			Characters:    models.CloneCharacterCards(checkpoint.Characters),
+			Events:        models.CloneEventCards(checkpoint.Events),
+			StyleTemplate: checkpoint.Style,
+		}
+		if !resuming {
+			accWorld = models.WorldBook{}
+		}
+		chunkCtx := workflow.WithOnChunkDone(ctx, func(chunkIdx int, chunkEndUTF16 int, parsed models.WorldRefreshPayload) {
+			if !resuming {
+				// First chunk of a fresh run starts clean.
+				if chunkIdx == 0 && baseIndex == 0 {
+					accWorld = models.WorldBook{}
+				}
+			}
+			models.MergeWorldRefresh(&accWorld, parsed)
+			nextStart := max(baseOffset, chunkEndUTF16)
+			nextIndex := baseIndex + chunkIdx + 1
+			savedChars := models.CloneCharacterCards(accWorld.Characters)
+			savedEvents := models.CloneEventCards(accWorld.Events)
+			savedStyle := accWorld.StyleNotes
+			c.app.Update(func() {
+				if c.app.session != s || !worldTask.Current(run) {
+					return
+				}
+				s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
+					SourceHash: sourceHash,
+					Start:      nextStart,
+					Stage:      1,
+					Index:      nextIndex,
+					Characters: savedChars,
+					Style:      savedStyle,
+					Events:     savedEvents,
+				}
+				s.scheduleSave(c.app)
+			})
+		})
+		onProgress := func(done, total int, stage string) {
+			c.app.Update(func() {
+				if c.app.session != s || !worldTask.Current(run) {
+					return
+				}
+				msg := fmt.Sprintf("正在%s %d/%d（%s）…", label, done, total, stage)
+				c.app.world.setWorldRefresh(msg)
+				c.app.tasks.Progress(taskrun.KindDistillation, run, done, total, stage, msg)
+			})
+		}
+		onFallback := func(msg string) {
+			c.app.Update(func() {
+				c.app.Toast(msg)
+			})
+		}
+		if useRemote {
+			patch, err := c.app.ai.RunRemoteDistillation(chunkCtx, remoteCfg, projectID, manuscript, distillModel, baseline, onProgress)
+			if err == nil || chunkCtx.Err() != nil {
+				return heavyDistillResult{sourceHash: sourceHash, patch: patch, usedRemoteCore: true, remoteCfg: remoteCfg}, err
+			}
+			onFallback("远端 PC Core 蒸馏失败，已回退本地/在线模式：" + err.Error())
 		}
 		patch, err := c.pcCore.RunDistillation(
-			ctx,
+			chunkCtx,
 			backend,
 			deviceToken,
 			manuscript,
 			baseline,
-			func(done, total int, stage string) {
-				c.app.Update(func() {
-					if c.app.session != s || !worldTask.Current(run) {
-						return
-					}
-					msg := fmt.Sprintf("正在%s %d/%d（%s）…", label, done, total, stage)
-					c.app.world.setWorldRefresh(msg)
-					c.app.tasks.Progress(taskrun.KindDistillation, run, done, total, stage, msg)
-				})
-			},
-			func(msg string) {
-				c.app.Update(func() {
-					c.app.Toast(msg)
-				})
-			},
+			onProgress,
+			onFallback,
 		)
 		return heavyDistillResult{sourceHash: sourceHash, patch: patch}, err
 	}, func(res slotTaskResult[heavyDistillResult]) {
@@ -171,7 +377,7 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 			c.app.Toast(res.Value.earlyMsg)
 			return
 		}
-		c.finishHeavyDistillation(s, res.Run, label, res.Value.sourceHash, res.Value.patch, res.Canceled, res.Err)
+		c.finishHeavyDistillation(s, res.Run, label, res.Value.sourceHash, res.Value.patch, res.Value.usedRemoteCore, res.Value.remoteCfg, res.Canceled, res.Err)
 	})
 }
 
@@ -181,6 +387,8 @@ func (c *pcCoreController) finishHeavyDistillation(
 	label string,
 	sourceHash string,
 	patch models.VerifiedPatch,
+	usedRemoteCore bool,
+	remoteCfg workspace.RemoteCoreConfig,
 	canceled bool,
 	err error,
 ) {
@@ -203,12 +411,6 @@ func (c *pcCoreController) finishHeavyDistillation(
 			Stage:      3,
 		}
 	}
-	applyPatch := func() (int, int) {
-		ac, ae := runtime.ApplyVerifiedPatch(&s.Payload.World, patch, true)
-		updateCheckpoint()
-		s.SaveNow(c.app)
-		return ac, ae
-	}
 	if len(patch.Characters) == 0 && len(patch.PlotEvents) == 0 && patch.Imitation == nil {
 		updateCheckpoint()
 		s.SaveNow(c.app)
@@ -216,37 +418,9 @@ func (c *pcCoreController) finishHeavyDistillation(
 		c.app.Toast(label + "已完成，正文无新增变更")
 		return
 	}
-	c.app.tasks.Complete(taskrun.KindDistillation, run, label+"已完成，待确认合入")
-	if len(patch.Conflicts) > 0 {
-		hd := c.app.world.heavyDistillState()
-		decisions := make([]bool, len(patch.Conflicts))
-		for i := range decisions {
-			decisions[i] = true
-		}
-		hd.pending = &pendingHeavyDistill{
-			session:    s,
-			label:      label,
-			sourceHash: sourceHash,
-			patch:      patch,
-		}
-		hd.conflictDecisions = decisions
-		hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
-		hd.conflictOpen.Set(true)
-		return
-	}
-	summary := fmt.Sprintf("将%s结果合入世界书（预计变更 %d 处），是否批准？", label, len(patch.Characters)+len(patch.PlotEvents))
-	c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
-		if c.app.session != s {
-			return
-		}
-		ac, ae := applyPatch()
-		quotePct := 0.0
-		if patch.Imitation != nil {
-			quotePct = patch.Imitation.QuoteRatio * 100
-		}
-		c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件（对白占比 %.1f%%）", label, ac, ae, quotePct))
-		c.app.world.invalidateWorld()
-	})
+	c.app.tasks.Complete(taskrun.KindDistillation, run, label+"已完成，待审核合入")
+	c.app.world.openHeavyReview(s, label, sourceHash, patch, usedRemoteCore, remoteCfg)
+	c.app.Toast(label + "已完成，待审核合入")
 }
 
 func quickDistillTaskID(s *Session) string {
@@ -383,83 +557,4 @@ func (c *pcCoreController) verifyWorldEvidence(s *Session) {
 	s.scheduleSave(c.app)
 	c.app.Toast(fmt.Sprintf("核验完成：已核验 %d，证据未通过 %d", report.VerifiedCount, report.UnverifiedCount))
 	c.app.world.invalidateWorld()
-}
-
-type pendingHeavyDistill struct {
-	session    *Session
-	label      string
-	sourceHash string
-	patch      models.VerifiedPatch
-}
-
-type heavyDistillState struct {
-	presetKey         string
-	maxCharacters     int
-	conflictOpen      *ui.Signal[bool]
-	conflictRev       ui.Signal[uint64]
-	conflictDecisions []bool
-	pending           *pendingHeavyDistill
-}
-
-func (c *worldController) heavyDistillState() *heavyDistillState {
-	if c.heavyDistill == nil {
-		c.heavyDistill = &heavyDistillState{
-			presetKey:    worldview.HeavyPresets[0].Key,
-			conflictOpen: ui.NewSignal(false),
-		}
-	}
-	return c.heavyDistill
-}
-
-func (c *worldController) conflictDialogProps(s *Session) *worldview.ConflictProps {
-	hd := c.heavyDistillState()
-	if hd.pending == nil || hd.pending.session != s {
-		return nil
-	}
-	pending := hd.pending
-	return &worldview.ConflictProps{
-		Open:      hd.conflictOpen,
-		Title:     pending.label + "冲突裁决",
-		Conflicts: pending.patch.Conflicts,
-		Decisions: hd.conflictDecisions,
-		Rev:       &hd.conflictRev,
-		OnToggle: func(index int, adopt bool) {
-			if index >= 0 && index < len(hd.conflictDecisions) {
-				hd.conflictDecisions[index] = adopt
-				hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
-			}
-		},
-		OnAdoptAll: func() {
-			for i := range hd.conflictDecisions {
-				hd.conflictDecisions[i] = true
-			}
-			hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
-		},
-		OnKeepAll: func() {
-			clear(hd.conflictDecisions)
-			hd.conflictRev.Set(hd.conflictRev.Peek() + 1)
-		},
-		OnCancel: func() {
-			hd.conflictOpen.Set(false)
-			hd.pending = nil
-			c.app.Toast("已取消合入本次蒸馏结果")
-		},
-		OnApply: func() {
-			hd.conflictOpen.Set(false)
-			hd.pending = nil
-			if c.app.session != s {
-				return
-			}
-			filtered := worldview.FilterPatchByConflicts(pending.patch, hd.conflictDecisions)
-			ac, ae := runtime.ApplyVerifiedPatch(&s.Payload.World, filtered, true)
-			s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
-				SourceHash: pending.sourceHash,
-				Start:      pending.patch.Cursor.ProcessedUTF16,
-				Stage:      3,
-			}
-			s.SaveNow(c.app)
-			c.app.Toast(fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", pending.label, ac, ae))
-			c.invalidateWorld()
-		},
-	}
 }

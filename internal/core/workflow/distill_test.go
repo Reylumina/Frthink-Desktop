@@ -175,7 +175,9 @@ func TestRunDistillationAndNewDistillFunc(t *testing.T) {
 			NewClient: func(_ models.ProviderSetting, _ string) llm.Client {
 				return &stubLLMClient{
 					completeFn: func(_ context.Context, req llm.Request) (string, error) {
-						captured = req
+						if captured.Model == "" {
+							captured = req
+						}
 						return `{"characters":[{"name":"林渊"}],"plot_events":"初遇","style_notes":"冷峻短句"}`, nil
 					},
 				}
@@ -223,5 +225,113 @@ func TestFinalizeDistillationPatch(t *testing.T) {
 	}
 	if len(patch.Evidences) == 0 {
 		t.Fatal("expected chapter evidences in finalized patch")
+	}
+}
+
+func TestRunDistillationVolumePromptMaxCharsAndCheckpoint(t *testing.T) {
+	volText := "# 第一卷 起风\n" + strings.Repeat("林渊拔剑破雪。\n", 260)
+	var seenPrompts []string
+	var doneCalls []int
+	cfg := DistillConfig{
+		Provider: models.ProviderSetting{
+			ID:      "local",
+			BaseURL: "http://127.0.0.1:11434/v1",
+			Model:   "local-model",
+		},
+		InputBudgetTokens:    1600,
+		ReservedOutputTokens: 256,
+		ContextWindowTokens:  6000,
+		OnChunkDone: func(chunkIdx int, _ int, _ models.WorldRefreshPayload) {
+			doneCalls = append(doneCalls, chunkIdx)
+		},
+		NewClient: func(_ models.ProviderSetting, _ string) llm.Client {
+			return &stubLLMClient{
+				completeFn: func(_ context.Context, req llm.Request) (string, error) {
+					if !strings.Contains(req.Messages[1].Content, "重型定向补读") {
+						seenPrompts = append(seenPrompts, req.Messages[1].Content)
+					}
+					return `{"characters":[{"name":"林渊","identity":"剑修"},{"name":"甲","identity":"路人"}],"relations":["林渊信任苏清"],"events":["破雪出剑"],"techniques":["短句快节奏"],"promises":["三日后赴约"],"unresolved":["密信来源"]}`, nil
+				},
+			}
+		},
+	}
+	baseline := &models.DistillationBaseline{
+		MaxCharacters: 1,
+		Characters:    []models.CharacterCard{{ID: "c-lin", Name: "林渊", Identity: "剑修"}},
+	}
+	patch, err := RunDistillation(t.Context(), cfg, volText, baseline, nil, nil)
+	if err != nil {
+		t.Fatalf("RunDistillation() error = %v", err)
+	}
+	if len(seenPrompts) == 0 || !strings.Contains(seenPrompts[0], "第一卷 起风") {
+		t.Fatalf("expected volume title in prompt, got: %v", seenPrompts)
+	}
+	if !strings.Contains(seenPrompts[0], "最多保留 1 个核心人物") {
+		t.Fatalf("expected MaxCharacters cap in prompt: %s", seenPrompts[0])
+	}
+	if len(doneCalls) != len(seenPrompts) {
+		t.Fatalf("OnChunkDone called %d times, want %d", len(doneCalls), len(seenPrompts))
+	}
+	if len(patch.Characters) != 1 || patch.Characters[0].Name != "林渊" {
+		t.Fatalf("expected MaxCharacters=1 enforced, got %+v", patch.Characters)
+	}
+	if len(patch.Relationships) == 0 || !strings.Contains(strings.Join(patch.Relationships, ";"), "林渊信任苏清") {
+		t.Fatalf("expected extracted relations in patch, got %+v", patch.Relationships)
+	}
+	if patch.Imitation == nil || !strings.Contains(patch.Imitation.TemplateAppend, "短句快节奏") {
+		t.Fatalf("expected techniques in imitation template, got %+v", patch.Imitation)
+	}
+}
+
+func TestRunDistillationTargetedReread(t *testing.T) {
+	sample := "第一章 暗信\n林渊接过密信，苏清冷冷注视着窗外的夜色。"
+	calls := 0
+	var rereadPrompt string
+	var stages []string
+	cfg := DistillConfig{
+		Provider: models.ProviderSetting{
+			ID:      "local",
+			BaseURL: "http://127.0.0.1:11434/v1",
+			Model:   "local-model",
+		},
+		InputBudgetTokens:    16000,
+		ReservedOutputTokens: 2048,
+		ContextWindowTokens:  32000,
+		NewClient: func(_ models.ProviderSetting, _ string) llm.Client {
+			return &stubLLMClient{
+				completeFn: func(_ context.Context, req llm.Request) (string, error) {
+					calls++
+					if calls == 1 {
+						return `{"characters":[{"name":"苏清"}],"events":["接收密信"],"unresolved":["密信来源"]}`, nil
+					}
+					rereadPrompt = req.Messages[1].Content
+					return `{"characters":[{"name":"苏清","identity":"暗卫","personality":"冷静"}],"events":["密信出自北境"]}`, nil
+				},
+			}
+		},
+	}
+	patch, err := RunDistillation(t.Context(), cfg, sample, nil, func(_, _ int, stage string) {
+		stages = append(stages, stage)
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunDistillation() error = %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("LLM calls = %d, want 2 (1 chunk + 1 targeted reread)", calls)
+	}
+	if !strings.Contains(rereadPrompt, "重型定向补读") || !strings.Contains(rereadPrompt, "密信来源") || !strings.Contains(rereadPrompt, "苏清") {
+		t.Fatalf("unexpected reread prompt: %s", rereadPrompt)
+	}
+	foundIdentity := false
+	for _, ch := range patch.Characters {
+		if ch.Name == "苏清" && ch.Identity == "暗卫" {
+			foundIdentity = true
+		}
+	}
+	if !foundIdentity {
+		t.Fatalf("expected reread to enrich character identity, got %+v", patch.Characters)
+	}
+	if len(stages) < 2 || stages[len(stages)-1] != "rereading" {
+		t.Fatalf("expected rereading progress stage, got %v", stages)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"frthink/internal/core/diagnostics"
+	"frthink/internal/core/distill"
 	"frthink/internal/core/models"
 	"frthink/internal/core/store"
 )
@@ -115,6 +116,7 @@ type Server struct {
 	conflicts        map[string]map[string]models.ConflictCase
 	cancels          map[string]context.CancelFunc
 	events           []models.DistillationEvent
+	wsSubs           map[chan models.DistillationEvent]struct{}
 	nextSeq          int64
 
 	enhancedRunner  EnhancedJobRunner
@@ -154,6 +156,7 @@ func NewServer(st *store.Store, diag *diagnostics.Recorder, appVersion string, d
 		patchByteBudget:  maxStoredPatchBytes,
 		conflicts:        make(map[string]map[string]models.ConflictCase),
 		cancels:          make(map[string]context.CancelFunc),
+		wsSubs:           make(map[chan models.DistillationEvent]struct{}),
 		enhancedJobs:     make(map[string]EnhancedJob),
 		enhancedIdem:     make(map[string]string),
 		enhancedCancels:  make(map[string]context.CancelFunc),
@@ -260,6 +263,7 @@ func (s *Server) Stop() {
 	s.running = false
 	s.listenAddr = ""
 	s.stopping = true
+	s.closeAllWSSubsLocked()
 	s.mu.Unlock()
 
 	if srv != nil {
@@ -312,7 +316,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.withAuth(s.handleHealth))
 	mux.HandleFunc("GET /v1/launcher/health", s.withAuth(s.handleLauncherHealth))
-	mux.HandleFunc("GET /v1/events", s.withAuth(s.handleEventsReplay))
+	mux.HandleFunc("GET /v1/events", s.withAuth(s.handleEvents))
 	mux.HandleFunc("GET /v1/events/replay", s.withAuth(s.handleEventsReplay))
 	mux.HandleFunc("GET /v1/distillation/capabilities", s.withAuth(s.handleCapabilities))
 	mux.HandleFunc("GET /v1/distillation/sources", s.withAuth(s.handleListSources))
@@ -396,6 +400,12 @@ func (s *Server) emitEventLocked(typ, jobID, sourceID, stage, msg string) {
 	if len(s.events) > 1000 {
 		s.events = slices.Clone(s.events[len(s.events)-1000:])
 	}
+	for ch := range s.wsSubs {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -446,7 +456,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 		Model:                modelName,
 		Backend:              "frthink-desktop-core",
 		TaskIsolationVersion: 1,
-		WorkspaceProtocol:    "online-heavy-workspace-v2",
+		WorkspaceProtocol:    distill.WorkspaceProtocolV1,
 	})
 }
 

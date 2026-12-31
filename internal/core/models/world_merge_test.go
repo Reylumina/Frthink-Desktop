@@ -418,3 +418,64 @@ func TestMergeWorldRefreshSnapshotRespectsDeletesAndAddsNewCards(t *testing.T) {
 		t.Fatalf("characters=%#v, want only the new card", live.Characters)
 	}
 }
+
+func TestMergeConnectedCharactersTransitive(t *testing.T) {
+	cards := []CharacterCard{
+		{
+			ID:           "c1",
+			Name:         "林渊",
+			Identity:     "剑修",
+			VoiceSamples: []string{"拔剑吧。"},
+			Memories:     []CharacterMemory{{Content: "雪夜启程"}},
+		},
+		{
+			ID:            "c2",
+			Name:          "玄衣",
+			Personality:   "沉稳",
+			CustomEntries: []CharacterCardCustomEntry{{Title: "佩剑", Body: "青霜"}},
+		},
+		{
+			ID:           "c3",
+			Name:         "阿渊",
+			Aliases:      []string{"林渊", "玄衣"},
+			Goals:        "守护北境",
+			VoiceSamples: []string{"拔剑吧。", "我不退。"},
+		},
+		{
+			ID:       "c4",
+			Name:     "苏清",
+			Identity: "医修",
+		},
+	}
+	merged := MergeConnectedCharacters(cards)
+	if len(merged) != 2 {
+		t.Fatalf("expected 2 connected components, got %d: %+v", len(merged), merged)
+	}
+	lin := merged[0]
+	if lin.ID != "c1" || lin.Name != "林渊" {
+		t.Fatalf("unexpected primary card: %+v", lin)
+	}
+	if !slices.Contains(lin.Aliases, "玄衣") || !slices.Contains(lin.Aliases, "阿渊") {
+		t.Fatalf("missing transitive aliases: %+v", lin.Aliases)
+	}
+	if lin.Identity != "剑修" || lin.Personality != "沉稳" || lin.Goals != "守护北境" {
+		t.Fatalf("missing merged traits: %+v", lin)
+	}
+	if len(lin.VoiceSamples) != 2 || len(lin.Memories) != 1 || len(lin.CustomEntries) != 1 {
+		t.Fatalf("missing merged slices: %+v", lin)
+	}
+	if merged[1].Name != "苏清" {
+		t.Fatalf("unrelated card altered: %+v", merged[1])
+	}
+}
+
+func TestWorldStringListUnmarshal(t *testing.T) {
+	var list WorldStringList
+	if err := json.Unmarshal([]byte(`[{"title":"决战","summary":"石桥交锋"},"余波未平","[NO_ADDITIONS]"]`), &list); err != nil {
+		t.Fatalf("unmarshal error: %v", err)
+	}
+	want := []string{"决战：石桥交锋", "余波未平"}
+	if !slices.Equal([]string(list), want) {
+		t.Fatalf("got %#v, want %#v", list, want)
+	}
+}

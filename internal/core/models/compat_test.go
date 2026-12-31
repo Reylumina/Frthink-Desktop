@@ -50,6 +50,29 @@ func TestTranslationSegmentKeepsARowWithoutSourceHash(t *testing.T) {
 	}
 }
 
+func TestTranslationSegmentChunkHash(t *testing.T) {
+	var segment TranslationSegment
+	if err := json.Unmarshal([]byte(`{"sourceHash":"src-hash","chunkHash":"chunk-hash","segment":0,"payload":"译文"}`), &segment); err != nil {
+		t.Fatal(err)
+	}
+	if segment.SourceHash != "src-hash" || segment.ChunkHash != "chunk-hash" {
+		t.Fatalf("segment hashes = source %q chunk %q", segment.SourceHash, segment.ChunkHash)
+	}
+
+	var legacy TranslationSegment
+	if err := json.Unmarshal([]byte(`{"sourceHash":"src-hash","segment":0,"payload":"译文"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.ChunkHash != "src-hash" {
+		t.Fatalf("legacy ChunkHash = %q, want SourceHash fallback", legacy.ChunkHash)
+	}
+
+	created := NewTranslationSegment("owner", "project", "created-hash", 0, "译文")
+	if created.ChunkHash != ContentHash("译文") {
+		t.Fatalf("created ChunkHash = %q, want payload hash", created.ChunkHash)
+	}
+}
+
 // Summary source keys are compared against the hash stored on Android, so the
 // key format and the order-insensitive hash have to stay exactly as written.
 func TestSummaryKeyFormatAndOrderInsensitiveHash(t *testing.T) {

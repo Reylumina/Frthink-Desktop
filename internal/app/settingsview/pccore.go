@@ -36,6 +36,15 @@ type RemoteTaskItem struct {
 	Error     string
 }
 
+// RemoteLANProfileItem is a plain view-model entry for one saved LAN endpoint.
+type RemoteLANProfileItem struct {
+	ID          string
+	Name        string
+	BaseURL     string
+	LauncherURL string
+	Active      bool
+}
+
 // PCCoreCardProps configures the pure, Props-driven PC Core settings card.
 type PCCoreCardProps struct {
 	Running               bool
@@ -66,6 +75,15 @@ type PCCoreCardProps struct {
 	RemoteStatus          string
 	RemoteError           string
 	RemoteBusy            bool
+	RemoteMode            string
+	OnRemoteModeChange    func(mode string)
+	RemoteLANProfiles     []RemoteLANProfileItem
+	OnRemoteSelectLAN     func(id string)
+	OnRemoteAddLAN        func()
+	OnRemoteDeleteLAN     func(id string)
+	RemoteTailscaleURL    *string
+	RemoteRelayURL        *string
+	RemoteLauncherURL     *string
 	RemoteModels          []string
 	RemoteTasks           []RemoteTaskItem
 	OnRemoteSave          func()
@@ -75,6 +93,7 @@ type PCCoreCardProps struct {
 	OnRemoteRefreshTasks  func()
 	OnRemotePauseTask     func(id string)
 	OnRemoteResumeTask    func(id string)
+	OnDeleteRemoteTask    func(id string)
 }
 
 // RenderPCCoreCard renders the PC Core runtime, listen mode, token, and LAN address card.
@@ -229,6 +248,15 @@ func pcCoreRemoteSection(p PCCoreCardProps) {
 	if remoteToken == nil {
 		remoteToken = new(string)
 	}
+	mode := strings.ToLower(strings.TrimSpace(p.RemoteMode))
+	if mode != "tailscale" && mode != "remote" {
+		mode = "lan"
+	}
+	modes := []struct{ key, label string }{
+		{"lan", "局域网"},
+		{"tailscale", "Tailscale"},
+		{"remote", "中继"},
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text("连接远端 PC Core").Style(
@@ -241,10 +269,52 @@ func pcCoreRemoteSection(p PCCoreCardProps) {
 				kit.StatusPill(p.RemoteStatus, kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Success }))
 			}
 		})
-		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
-			Label("远端地址（URL）")
-			TextInput(remoteURL, "远端地址（URL）", "http://192.168.1.10:19888", false)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			for _, m := range modes {
+				btn := kit.SecondaryButton(m.label)
+				if m.key == mode {
+					btn = kit.PrimaryButton(m.label)
+				}
+				key := m.key
+				btn.OnClick(func() {
+					if p.OnRemoteModeChange != nil {
+						p.OnRemoteModeChange(key)
+					}
+				})
+			}
 		})
+		switch mode {
+		case "tailscale":
+			tsURL := p.RemoteTailscaleURL
+			if tsURL == nil {
+				tsURL = remoteURL
+			}
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				Label("Tailscale 地址")
+				TextInput(tsURL, "Tailscale 地址", "http://100.x.y.z:19888", false)
+			})
+		case "remote":
+			relayURL := p.RemoteRelayURL
+			if relayURL == nil {
+				relayURL = remoteURL
+			}
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				Label("中继地址")
+				TextInput(relayURL, "中继地址", "https://core.example.com", false)
+			})
+		default:
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				Label("远端地址（URL）")
+				TextInput(remoteURL, "远端地址（URL）", "http://192.168.1.10:19888", false)
+			})
+			pcCoreRemoteLANProfiles(p)
+		}
+		if p.RemoteLauncherURL != nil {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+				Label("Launcher 地址（可选）")
+				TextInput(p.RemoteLauncherURL, "Launcher 地址（可选）", "http://192.168.1.10:19889", false)
+			})
+		}
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
 			Label("访问令牌（Token）")
 			TextInput(remoteToken, "访问令牌（Token）", "远端设备令牌", true)
@@ -302,14 +372,59 @@ func pcCoreRemoteSection(p PCCoreCardProps) {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
 				Label(fmt.Sprintf("远端托管任务（%d）", len(p.RemoteTasks)))
 				for _, task := range p.RemoteTasks {
-					pcCoreRemoteTaskRow(task, p.RemoteBusy, p.OnRemotePauseTask, p.OnRemoteResumeTask)
+					pcCoreRemoteTaskRow(task, p.RemoteBusy, p.OnRemotePauseTask, p.OnRemoteResumeTask, p.OnDeleteRemoteTask)
 				}
 			})
 		}
 	})
 }
 
-func pcCoreRemoteTaskRow(task RemoteTaskItem, busy bool, onPause, onResume func(string)) {
+func pcCoreRemoteLANProfiles(p PCCoreCardProps) {
+	if len(p.RemoteLANProfiles) == 0 && p.OnRemoteAddLAN == nil {
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+			ui.Text("局域网地址组").Style(style.FontSize(design.TypeCaptionSize), kit.TextMuted(), style.Grow(1))
+			if p.OnRemoteAddLAN != nil {
+				kit.TextAction("添加地址").OnClick(func() {
+					p.OnRemoteAddLAN()
+				})
+			}
+		})
+		for _, prof := range p.RemoteLANProfiles {
+			id := prof.ID
+			label := strings.TrimSpace(prof.Name)
+			if label == "" {
+				label = prof.BaseURL
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+				ui.Text(label).Style(style.FontSize(design.TypeSmallSize), kit.TextInk(), style.MaxLines(1))
+				ui.Text(prof.BaseURL).Style(
+					style.FontSize(design.TypeCaptionSize),
+					kit.TextMuted(),
+					style.FontFeatures("tnum"),
+					style.MaxLines(1),
+					style.Grow(1),
+				)
+				if prof.Active {
+					kit.StatusBadge("当前", kit.StatusSuccess)
+				} else if p.OnRemoteSelectLAN != nil {
+					kit.TextAction("选用").OnClick(func() {
+						p.OnRemoteSelectLAN(id)
+					})
+				}
+				if p.OnRemoteDeleteLAN != nil {
+					kit.TextAction("删除地址").OnClick(func() {
+						p.OnRemoteDeleteLAN(id)
+					})
+				}
+			})
+		}
+	})
+}
+
+func pcCoreRemoteTaskRow(task RemoteTaskItem, busy bool, onPause, onResume, onDelete func(string)) {
 	shortID := task.ID
 	if len(shortID) > 10 {
 		shortID = shortID[:10]
@@ -348,6 +463,11 @@ func pcCoreRemoteTaskRow(task RemoteTaskItem, busy bool, onPause, onResume func(
 					}
 				})
 			}
+			kit.TextAction("删除").OnClick(func() {
+				if onDelete != nil {
+					onDelete(task.ID)
+				}
+			})
 		})
 		if task.Error != "" {
 			ui.Text(task.Error).Style(style.FontSize(design.TypeCaptionSize), kit.TextDanger(), style.MaxLines(2))

@@ -369,7 +369,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 
 	go func() {
 		defer cancel()
-		res, err := a.ai.RunEnhancedWriting(ctx, settingsSnap, providerSnap, apiKey, in, func(steps []enhance.Step) {
+		onStep := func(steps []enhance.Step) {
 			done := 0
 			for _, st := range steps {
 				if st.Status == enhance.StepDone || st.Status == enhance.StepSkipped {
@@ -384,7 +384,19 @@ func (c *writerController) sendEnhanced(s *Session) {
 				c.enhancedSteps = steps
 				bumpRevSignal(a, &c.writerChatRev)
 			})
-		})
+		}
+		writingModel := runtime.ResolveRoleModel(settingsSnap, providerSnap, models.ModelRolePrimary)
+		_, _, remoteEnabled := a.ai.RemoteCore()
+		var (
+			res enhance.Result
+			err error
+		)
+		if strings.HasPrefix(writingModel, "core-local/") && remoteEnabled {
+			reviewModel := runtime.ResolveRoleModel(settingsSnap, providerSnap, models.ModelRoleStyleEdit)
+			res, err = a.ai.RunRemoteEnhancedWriting(ctx, s.Project.ID, in, writingModel, reviewModel, onStep)
+		} else {
+			res, err = a.ai.RunEnhancedWriting(ctx, settingsSnap, providerSnap, apiKey, in, onStep)
+		}
 		a.Update(func() {
 			if c.enhancedRunSeq != runID {
 				return

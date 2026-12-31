@@ -13,6 +13,11 @@ import (
 	"frthink/internal/kit"
 )
 
+var (
+	iconModelStarFilled = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.6 14.9 8.5l6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6Z"/></svg>`))
+	iconModelStar       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M12 3.2 14.7 8.7l6.1.9-4.4 4.3 1 6.1L12 17.1l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3.2Z"/></svg>`))
+)
+
 // The composer is the work entry: the model, its controls, the run status and
 // the send button live inside its well. Deterministic choices stay visible; the
 // model panel holds the settings a desktop author tunes once.
@@ -253,25 +258,83 @@ func (c *writerController) configuredModelList() {
 	}
 	searchSig := &c.modelSearchSig
 	kit.SearchField(searchSig, "搜索模型").Style(style.Width(style.Fill), style.Height(32))
+	onlyFavorites := ui.NewSignal(false)
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+		kit.CheckboxSignal(onlyFavorites, "仅收藏", nil)
+	})
 	ui.Dynamic(func() {
 		c.writerControlsRev.Get()
+		a.pcCoreCtrl.rev.Get()
+		a.pcCoreCtrl.ensureRemoteLoaded()
 		text := searchSig.Get()
 		query := strings.ToLower(strings.TrimSpace(text))
 		matched := c.chatModelMatches(provider, query)
-		if len(matched) == 0 {
-			ui.Text("没有匹配的模型").Style(
+		localMatched := c.remoteCoreModelMatches(query)
+		favorites := favoriteModelSet(a.settings)
+		isFavorite := func(name string) bool {
+			_, ok := favorites[name]
+			return ok
+		}
+		favoriteMatched := make([]string, 0, 2)
+		seenFavorite := make(map[string]bool, 2)
+		addFavorite := func(name string) {
+			if seenFavorite[name] || !isFavorite(name) {
+				return
+			}
+			seenFavorite[name] = true
+			favoriteMatched = append(favoriteMatched, name)
+		}
+		restMatched := make([]string, 0, len(matched))
+		for _, name := range matched {
+			if isFavorite(name) {
+				addFavorite(name)
+			} else {
+				restMatched = append(restMatched, name)
+			}
+		}
+		restLocal := make([]string, 0, len(localMatched))
+		for _, name := range localMatched {
+			if isFavorite(name) {
+				addFavorite(name)
+			} else {
+				restLocal = append(restLocal, name)
+			}
+		}
+		if onlyFavorites.Get() {
+			restMatched = nil
+			restLocal = nil
+		}
+		if len(favoriteMatched) == 0 && len(restMatched) == 0 && len(restLocal) == 0 {
+			emptyText := "没有匹配的模型"
+			if onlyFavorites.Get() && query == "" {
+				emptyText = "还没有收藏的模型"
+			}
+			ui.Text(emptyText).Style(
 				style.FontSize(TypeCaptionSize),
 				kit.TextMuted(),
 			)
 			return
 		}
-		c.modelMatchesList(provider, matched)
+		if len(favoriteMatched) > 0 {
+			c.modelGroupList("收藏模型", provider, favoriteMatched)
+		}
+		if len(restMatched) > 0 {
+			c.modelMatchesList(provider, restMatched)
+		}
+		if len(restLocal) > 0 {
+			c.remoteCoreModelsList(provider, restLocal)
+		}
 	})
 }
 
 func (c *writerController) modelMatchesList(provider *models.ProviderSetting, matched []string) {
+	c.modelGroupList(provider.DisplayTitle(), provider, matched)
+	c.modelListStatus(provider)
+}
+
+func (c *writerController) modelGroupList(title string, provider *models.ProviderSetting, matched []string) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
-		ui.Text(provider.DisplayTitle()).Style(
+		ui.Text(title).Style(
 			style.FontSize(TypeMicroSize),
 			style.Padding(Space1, Space2),
 			kit.TextMuted(),
@@ -280,7 +343,6 @@ func (c *writerController) modelMatchesList(provider *models.ProviderSetting, ma
 		ui.List(matched, func(name string) string { return name }, func(name string, _ ui.ListRow) {
 			c.modelRow(provider, name)
 		}).Scrollbars(false).Style(style.Height(listHeight))
-		c.modelListStatus(provider)
 	})
 }
 
@@ -346,40 +408,98 @@ func (c *writerController) chatModelMatches(provider *models.ProviderSetting, qu
 	return matched
 }
 
+func (c *writerController) remoteCoreModelMatches(query string) []string {
+	a := c.app
+	if !a.pcCoreCtrl.remoteEnabled || len(a.pcCoreCtrl.remoteModels) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(a.pcCoreCtrl.remoteModels))
+	for _, name := range a.pcCoreCtrl.remoteModels {
+		if query == "" || strings.Contains(strings.ToLower(name), query) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func (c *writerController) remoteCoreModelsList(provider *models.ProviderSetting, matched []string) {
+	c.modelGroupList("本地 Core", provider, matched)
+}
+
 func (c *writerController) modelRow(provider *models.ProviderSetting, name string) {
 	a := c.app
 	active := provider.ID == a.settings.ActiveProviderID && name == provider.ResolvedModel()
-	row := kit.Clickable().Label(name).Style(
-		style.Width(style.Fill),
-		style.Height(28),
-		style.Padding(0, Space2),
-		style.Radius(RadiusTight),
-		motionHover,
-		kit.HoverBg(),
-	)
-	row.Children(func() {
-		ui.Text(name).Style(
-			style.FontSize(TypeSmallSize),
-			style.MaxLines(1),
-			style.Grow(1),
-			kit.TextInk(),
-		)
-		if active {
-			ui.Text("当前").Style(
-				style.FontSize(TypeMicroSize),
-				kit.TextMuted(),
-			)
+	favorite := slices.Contains(a.settings.FavoriteModelIDs, name)
+	ui.Row().Style(style.Width(style.Fill), style.Height(28), style.Align(style.Center), style.Gap(1)).Children(func() {
+		glyph := iconModelStar
+		starLabel := "收藏 " + name
+		if favorite {
+			glyph = iconModelStarFilled
+			starLabel = "取消收藏 " + name
 		}
+		star := kit.GhostIconButton(glyph, starLabel, 24, RadiusTight, 14)
+		star.OnClick(func() {
+			c.toggleFavoriteModel(name)
+		})
+		row := kit.Clickable().Label(name).Style(
+			style.Grow(1),
+			style.Height(28),
+			style.Padding(0, Space2),
+			style.Radius(RadiusTight),
+			motionHover,
+			kit.HoverBg(),
+		)
+		row.Children(func() {
+			ui.Text(name).Style(
+				style.FontSize(TypeSmallSize),
+				style.MaxLines(1),
+				style.Grow(1),
+				kit.TextInk(),
+			)
+			if active {
+				ui.Text("当前").Style(
+					style.FontSize(TypeMicroSize),
+					kit.TextMuted(),
+				)
+			}
+		})
+		row.OnClick(func() {
+			a.settings.ActiveProviderID = provider.ID
+			provider.Model = name
+			// Keep the panel open: the reasoning rows below belong to the model
+			// that was just picked, and closing would hide the change.
+			a.scheduleSettingsSave()
+			c.bumpComposerPill()
+			bumpRevSignal(a, &c.writerControlsRev)
+		})
 	})
-	row.OnClick(func() {
-		a.settings.ActiveProviderID = provider.ID
-		provider.Model = name
-		// Keep the panel open: the reasoning rows below belong to the model
-		// that was just picked, and closing would hide the change.
-		a.scheduleSettingsSave()
-		c.bumpComposerPill()
-		bumpRevSignal(a, &c.writerControlsRev)
-	})
+}
+
+func favoriteModelSet(settings models.AppSettings) map[string]struct{} {
+	set := make(map[string]struct{}, len(settings.FavoriteModelIDs))
+	for _, id := range settings.FavoriteModelIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			set[trimmed] = struct{}{}
+		}
+	}
+	return set
+}
+
+func (c *writerController) toggleFavoriteModel(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	a := c.app
+	favorites := slices.Clone(a.settings.FavoriteModelIDs)
+	if index := slices.Index(favorites, name); index >= 0 {
+		favorites = slices.Delete(favorites, index, index+1)
+	} else {
+		favorites = append(favorites, name)
+	}
+	a.settings.FavoriteModelIDs = favorites
+	a.scheduleSettingsSave()
+	bumpRevSignal(a, &c.writerControlsRev)
 }
 
 // thinkingRow is the reasoning strength slider: one stop per level the active

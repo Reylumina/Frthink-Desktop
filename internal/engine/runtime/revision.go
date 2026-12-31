@@ -251,6 +251,7 @@ func executeRevisionBatch(
 	llmReq.Stream = false
 	llmReq.Temperature = 0.2
 	llmReq.MaxTokens = max(maxOutputTokens, 1024)
+	llmReq.AttemptID = fmt.Sprintf("%s-b%d", identity.Key(), batch.Index)
 
 	raw, err := client.Complete(ctx, llmReq)
 	if err != nil {

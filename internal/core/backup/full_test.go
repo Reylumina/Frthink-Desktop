@@ -503,11 +503,36 @@ func TestRoleplayArchiveRoundTripThroughStore(t *testing.T) {
 	if len(parsed) != 1 {
 		t.Fatalf("parsed len = %d, want 1", len(parsed))
 	}
-	var gotCompact bytes.Buffer
-	if err := json.Compact(&gotCompact, parsed[0].RoleplayArchive); err != nil {
-		t.Fatalf("compact RoleplayArchive: %v", err)
+	var got struct {
+		FormatVersion int    `json:"formatVersion"`
+		ActiveID      string `json:"activeId"`
+		Sessions      []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
 	}
-	if gotCompact.String() != string(rawRP) {
-		t.Fatalf("parsed RoleplayArchive = %s, want %s", gotCompact.String(), rawRP)
+	if err := json.Unmarshal(parsed[0].RoleplayArchive, &got); err != nil {
+		t.Fatalf("unmarshal RoleplayArchive: %v", err)
+	}
+	if got.FormatVersion != 1 || got.ActiveID != "s1" || len(got.Sessions) != 1 || got.Sessions[0].ID != "s1" {
+		t.Fatalf("parsed RoleplayArchive = %+v, raw=%s", got, parsed[0].RoleplayArchive)
+	}
+}
+
+func TestSettingsObjectIncludesSkillCategory(t *testing.T) {
+	settings := models.NewSettings()
+	settings.Skills = []models.Skill{{
+		ID:       "sk-1",
+		Name:     "冷硬派",
+		Content:  "短句推进",
+		Category: "style",
+		Enabled:  true,
+	}}
+	got := SettingsObject(settings)
+	skills, ok := got["skills"].([]map[string]any)
+	if !ok || len(skills) != 1 {
+		t.Fatalf("skills = %#v, want 1 item", got["skills"])
+	}
+	if skills[0]["category"] != "style" {
+		t.Fatalf("skill category = %#v, want %q", skills[0]["category"], "style")
 	}
 }

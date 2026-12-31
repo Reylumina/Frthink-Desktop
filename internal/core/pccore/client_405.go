@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"frthink/internal/core/models"
 )
 
 const (
@@ -32,10 +34,10 @@ type Client struct {
 // NewClient constructs a PC Core v0.8.405 client targeting baseURL with Bearer token.
 func NewClient(baseURL, token string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = defaultHTTPClient()
 	}
 	return &Client{
-		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		baseURL: normalizeBaseURL(baseURL),
 		token:   strings.TrimSpace(token),
 		http:    httpClient,
 	}
@@ -86,20 +88,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, r
 
 	var lastErr error
 	for attempt := range attempts {
-		var body io.Reader
-		if rawReq != nil {
-			body = bytes.NewReader(rawReq)
-		}
-		req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+		req, err := newJSONRequest(ctx, method, c.baseURL+path, c.token, rawReq, true)
 		if err != nil {
 			return 0, err
-		}
-		req.Header.Set("Accept", "application/json")
-		if rawReq != nil {
-			req.Header.Set("Content-Type", "application/json; charset=utf-8")
-		}
-		if c.token != "" {
-			req.Header.Set("Authorization", "Bearer "+c.token)
 		}
 
 		resp, err := c.http.Do(req)
@@ -117,8 +108,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, r
 			}
 			return 0, err
 		}
-		rawResp, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-		_ = resp.Body.Close()
+		rawResp, readErr := readBoundedBody(resp)
 		if readErr != nil {
 			lastErr = readErr
 			if retryIO && attempt == 0 && isRetryableIOError(readErr) && ctx.Err() == nil {
@@ -140,10 +130,8 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, r
 			}
 			return resp.StatusCode, fmt.Errorf("Core 请求失败 HTTP %d", resp.StatusCode) //nolint:staticcheck // exact v0.8.405 user-facing error prefix
 		}
-		if out != nil && len(bytes.TrimSpace(rawResp)) > 0 {
-			if err := json.Unmarshal(rawResp, out); err != nil {
-				return resp.StatusCode, err
-			}
+		if err := decodeJSONIfPresent(rawResp, out); err != nil {
+			return resp.StatusCode, err
 		}
 		return resp.StatusCode, nil
 	}
@@ -151,6 +139,23 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, r
 		return 0, lastErr
 	}
 	return 0, errors.New("Core 增强托管连接中断") //nolint:staticcheck // exact v0.8.405 user-facing error text
+}
+
+// ReplayEvents fetches historical distillation events with Seq > afterSeq via
+// GET /v1/events/replay?after_seq=<afterSeq>.
+func (c *Client) ReplayEvents(ctx context.Context, afterSeq int64) ([]models.DistillationEvent, error) {
+	path := "/v1/events/replay?after_seq=" + strconv.FormatInt(afterSeq, 10)
+	var resp struct {
+		Events  []models.DistillationEvent `json:"events"`
+		LastSeq int64                      `json:"lastSeq"`
+	}
+	if _, err := c.doJSON(ctx, http.MethodGet, path, nil, &resp, false, nil); err != nil {
+		return nil, err
+	}
+	if resp.Events == nil {
+		return []models.DistillationEvent{}, nil
+	}
+	return resp.Events, nil
 }
 
 // CreateEnhancedJob submits POST /v1/writing/enhanced/jobs.

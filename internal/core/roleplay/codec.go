@@ -55,6 +55,8 @@ type storedTurnV2 struct {
 	SuggestedActions   []SuggestedAction `json:"suggestedActions,omitempty"`
 	Changes            []string          `json:"changes,omitempty"`
 	Locked             bool              `json:"locked,omitempty"`
+	BeforeStateID      string            `json:"beforeStateId,omitempty"`
+	BeforeWorld        *World            `json:"beforeWorld,omitempty"`
 	Variants           []storedVariantV2 `json:"variants,omitempty"`
 	ActiveVariantIndex int               `json:"activeVariantIndex,omitempty"`
 	CreatedAt          models.Date       `json:"createdAt"`
@@ -115,7 +117,9 @@ func decodeArchiveV2(data []byte) (Archive, error) {
 		}
 		var w World
 		if st.Payload != "" {
-			if err := json.Unmarshal([]byte(st.Payload), &w); err != nil {
+			var err error
+			w, err = decodeWorldFlex([]byte(st.Payload))
+			if err != nil {
 				return Archive{}, fmt.Errorf("%w: 演绎存档状态无效 %s", ErrCorruptedArchive, st.ID)
 			}
 		}
@@ -168,8 +172,17 @@ func decodeArchiveV2(data []byte) (Archive, error) {
 				SuggestedActions:   st.SuggestedActions,
 				Changes:            st.Changes,
 				Locked:             st.Locked,
+				BeforeWorld:        st.BeforeWorld,
 				ActiveVariantIndex: st.ActiveVariantIndex,
 				CreatedAt:          st.CreatedAt,
+			}
+			if turn.BeforeWorld == nil && st.BeforeStateID != "" {
+				w, ok := stateByID[st.BeforeStateID]
+				if !ok {
+					return Archive{}, fmt.Errorf("%w: 演绎存档回合前置状态缺失: %s", ErrCorruptedArchive, st.BeforeStateID)
+				}
+				cloned := CloneWorld(w)
+				turn.BeforeWorld = &cloned
 			}
 			if turn.Action == "" {
 				turn.Action = ActionLegacy
@@ -279,6 +292,15 @@ func encodeArchiveV2(a Archive) ([]byte, error) {
 				ActiveVariantIndex: t.ActiveVariantIndex,
 				CreatedAt:          t.CreatedAt,
 			}
+			if t.BeforeWorld != nil {
+				bid := "before:" + s.ID + ":" + t.ID
+				bp, err := json.Marshal(t.BeforeWorld)
+				if err != nil {
+					return nil, err
+				}
+				raw.States = append(raw.States, storedStateV2{ID: bid, Payload: string(bp)})
+				st.BeforeStateID = bid
+			}
 			for _, v := range t.Variants {
 				sv := storedVariantV2{
 					ID:               v.ID,
@@ -289,7 +311,7 @@ func encodeArchiveV2(a Archive) ([]byte, error) {
 					CreatedAt:        v.CreatedAt,
 				}
 				if v.AfterWorld != nil {
-					vid := "var:" + v.ID
+					vid := "var:" + s.ID + ":" + v.ID
 					vp, err := json.Marshal(v.AfterWorld)
 					if err != nil {
 						return nil, err
@@ -304,6 +326,196 @@ func encodeArchiveV2(a Archive) ([]byte, error) {
 		raw.Sessions = append(raw.Sessions, ss)
 	}
 	return json.Marshal(raw)
+}
+
+// EncodeArchiveAndroid exports an Android v0.8.405-compatible flat v1
+// RoleplayArchive JSON payload where every World uses RoleplayWorldSurrogate
+// object/map shapes for facts, numbers, variableValues, and mailbox.
+func EncodeArchiveAndroid(a Archive) ([]byte, error) {
+	a.Normalize()
+	a.FormatVersion = ArchiveFormatV1
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return nil, err
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	if wm, ok := obj["world"].(map[string]any); ok {
+		rewriteWorldAndroid(wm, a.World)
+	}
+	sessions, _ := obj["sessions"].([]any)
+	for i := range min(len(a.Sessions), len(sessions)) {
+		sm, _ := sessions[i].(map[string]any)
+		if sm == nil {
+			continue
+		}
+		if wm, ok := sm["world"].(map[string]any); ok {
+			rewriteWorldAndroid(wm, a.Sessions[i].World)
+		}
+		turns, _ := sm["turns"].([]any)
+		for j := range min(len(a.Sessions[i].Turns), len(turns)) {
+			t := a.Sessions[i].Turns[j]
+			tm, _ := turns[j].(map[string]any)
+			if tm == nil {
+				continue
+			}
+			if wm, ok := tm["beforeWorld"].(map[string]any); ok && t.BeforeWorld != nil {
+				rewriteWorldAndroid(wm, *t.BeforeWorld)
+			}
+			vars, _ := tm["variants"].([]any)
+			for k := range min(len(t.Variants), len(vars)) {
+				if vm, ok := vars[k].(map[string]any); ok && t.Variants[k].AfterWorld != nil {
+					if wm, ok := vm["afterWorld"].(map[string]any); ok {
+						rewriteWorldAndroid(wm, *t.Variants[k].AfterWorld)
+					}
+				}
+			}
+		}
+	}
+	return json.Marshal(obj)
+}
+
+func rewriteWorldAndroid(obj map[string]any, w World) {
+	w.Normalize()
+	facts, nums, varVals := make(map[string]string, len(w.Facts)), make(map[string]int, len(w.Numbers)), make(map[string]string, len(w.Variables))
+	for _, f := range w.Facts {
+		if f.ID != "" {
+			facts[f.ID] = f.Summary
+		}
+	}
+	for _, n := range w.Numbers {
+		if n.ID != "" {
+			nums[n.ID] = n.Value
+		}
+	}
+	for _, v := range w.Variables {
+		if v.ID != "" {
+			varVals[v.ID] = v.Value
+		}
+	}
+	obj["facts"], obj["numbers"], obj["variableValues"] = facts, nums, varVals
+	obj["mailbox"] = struct {
+		Messages []PhoneMessage `json:"messages"`
+	}{Messages: w.Mailbox}
+}
+
+// UnmarshalJSON decodes both Desktop JSON arrays and Android v0.8.405
+// RoleplayWorldSurrogate object/map shapes for facts, numbers, variableValues,
+// and mailbox.
+func (w *World) UnmarshalJSON(data []byte) error {
+	decoded, err := decodeWorldFlex(data)
+	if err != nil {
+		return err
+	}
+	*w = decoded
+	return nil
+}
+
+// decodeWorldFlex decodes either Desktop World JSON or Android v0.8.405
+// RoleplayWorldSurrogate JSON without affecting World's standard MarshalJSON output.
+func decodeWorldFlex(data []byte) (World, error) {
+	type worldRaw World
+	var flex struct {
+		worldRaw
+		Facts          json.RawMessage   `json:"facts"`
+		Numbers        json.RawMessage   `json:"numbers"`
+		VariableValues map[string]string `json:"variableValues"`
+		Mailbox        json.RawMessage   `json:"mailbox"`
+	}
+	if err := json.Unmarshal(data, &flex); err != nil {
+		return World{}, err
+	}
+	w := World(flex.worldRaw)
+
+	if raw := strings.TrimSpace(string(flex.Facts)); raw != "" && raw != "null" {
+		switch raw[0] {
+		case '[':
+			if err := json.Unmarshal(flex.Facts, &w.Facts); err != nil {
+				return World{}, err
+			}
+		case '{':
+			var factMap map[string]string
+			if err := json.Unmarshal(flex.Facts, &factMap); err != nil {
+				return World{}, err
+			}
+			keys := slices.Sorted(maps.Keys(factMap))
+			w.Facts = make([]WorldFact, 0, len(keys))
+			for _, id := range keys {
+				w.Facts = append(w.Facts, WorldFact{
+					ID:         id,
+					Type:       "fact",
+					Summary:    factMap[id],
+					Visibility: FactPublic,
+					Authority:  FactLegacy,
+					Status:     FactActive,
+				})
+			}
+		}
+	}
+
+	if raw := strings.TrimSpace(string(flex.Numbers)); raw != "" && raw != "null" {
+		switch raw[0] {
+		case '[':
+			if err := json.Unmarshal(flex.Numbers, &w.Numbers); err != nil {
+				return World{}, err
+			}
+		case '{':
+			var numMap map[string]int
+			if err := json.Unmarshal(flex.Numbers, &numMap); err != nil {
+				return World{}, err
+			}
+			keys := slices.Sorted(maps.Keys(numMap))
+			w.Numbers = make([]SceneNumber, 0, len(keys))
+			for _, id := range keys {
+				val := numMap[id]
+				w.Numbers = append(w.Numbers, SceneNumber{
+					ID:      id,
+					Name:    id,
+					Value:   val,
+					Initial: val,
+				})
+			}
+		}
+	}
+
+	if len(flex.VariableValues) > 0 {
+		keys := slices.Sorted(maps.Keys(flex.VariableValues))
+		for _, id := range keys {
+			val := flex.VariableValues[id]
+			if idx := slices.IndexFunc(w.Variables, func(v SceneVariable) bool { return v.ID == id }); idx >= 0 {
+				w.Variables[idx].Value = val
+			} else {
+				w.Variables = append(w.Variables, SceneVariable{
+					ID:      id,
+					Name:    id,
+					Value:   val,
+					Initial: val,
+				})
+			}
+		}
+	}
+
+	if raw := strings.TrimSpace(string(flex.Mailbox)); raw != "" && raw != "null" {
+		switch raw[0] {
+		case '[':
+			if err := json.Unmarshal(flex.Mailbox, &w.Mailbox); err != nil {
+				return World{}, err
+			}
+		case '{':
+			var box struct {
+				Messages []PhoneMessage `json:"messages"`
+			}
+			if err := json.Unmarshal(flex.Mailbox, &box); err != nil {
+				return World{}, err
+			}
+			w.Mailbox = box.Messages
+		}
+	}
+
+	w.Normalize()
+	return w, nil
 }
 
 // Normalize ensures nil slices and maps are initialized on Archive and nested worlds.

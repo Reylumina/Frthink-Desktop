@@ -21,11 +21,11 @@ func TestPendingUserMessagesAndMarkEvaluated(t *testing.T) {
 	}
 
 	var world models.WorldBook
-	MarkEvaluatedSummaryKeys(&world, []string{"m1:abc", "m1:abc", "m2:def"})
+	MarkEvaluatedSummaryKeys(&world, []string{"user:msg-42:abcdef", "m1:abc", "m1:abc"})
 	if len(world.SummarySourceMessageKeys) != 2 {
 		t.Fatalf("SummarySourceMessageKeys = %+v", world.SummarySourceMessageKeys)
 	}
-	if len(world.SummarizedMessageIDs) != 2 || world.SummarizedMessageIDs[0] != "m1" || world.SummarizedMessageIDs[1] != "m2" {
+	if len(world.SummarizedMessageIDs) != 2 || world.SummarizedMessageIDs[0] != "msg-42" || world.SummarizedMessageIDs[1] != "m1:abc" {
 		t.Fatalf("SummarizedMessageIDs = %+v", world.SummarizedMessageIDs)
 	}
 }
@@ -78,8 +78,8 @@ func TestApplyLongTermRulesText(t *testing.T) {
 	if status != "长期规则没有变化。" || changed || !markSaved {
 		t.Fatalf("no additions = (%q, %v, %v)", status, changed, markSaved)
 	}
-	if len(world.SummarizedMessageIDs) != 1 || world.SummarizedMessageIDs[0] != "m1" {
-		t.Fatalf("expected m1 marked evaluated: %+v", world.SummarizedMessageIDs)
+	if len(world.SummarizedMessageIDs) != 1 || world.SummarizedMessageIDs[0] != "m1:a" {
+		t.Fatalf("expected m1:a marked evaluated: %+v", world.SummarizedMessageIDs)
 	}
 
 	status, changed, markSaved = ApplyLongTermRulesText(&world, "1. 少用副词。", []string{"m2:b"}, 3)

@@ -177,12 +177,12 @@ func normalizeError(err error) *Error {
 		return apiErr
 	}
 	if errors.Is(err, context.Canceled) {
-		return &Error{Kind: ErrCancelled}
+		return &Error{Kind: ErrCancelled, Err: err}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return &Error{Kind: ErrTimeout}
+		return &Error{Kind: ErrTimeout, Err: err}
 	}
-	return &Error{Kind: ErrStream, Detail: err.Error()}
+	return &Error{Kind: ErrStream, Detail: err.Error(), Err: err}
 }
 
 func intPtrIfPositive(value int) *int {

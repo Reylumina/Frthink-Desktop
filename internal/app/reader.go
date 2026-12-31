@@ -103,47 +103,60 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 	}
 	canPrevChapter := len(s.Payload.Chapters) > 0 && chapterIndex > 0
 	canNextChapter := len(s.Payload.Chapters) > 0 && chapterIndex < len(s.Payload.Chapters)-1
+	transOpts := loadTranslationTypographyOpts(s.translator)
 	return readerview.Props{
-		Title:                s.Project.Title,
-		Meta:                 meta,
-		UIFont:               a.uiFontFamily(),
-		Narrow:               narrow,
-		ShowTOCButton:        toolbarNarrow,
-		InlineChapters:       isNarrow() && r.ReaderShowChapters,
-		Chapters:             s.Payload.Chapters,
-		CurrentChapterID:     chapterID,
-		ChapterLabel:         chapterLabel,
-		CanPreviousChapter:   canPrevChapter,
-		CanNextChapter:       canNextChapter,
-		Progress:             r.ReaderProgress(top),
-		WordCount:            s.WordCount,
-		TranslationMode:      r.ReaderTranslationMode,
-		ReaderShowChapters:   r.ReaderShowChapters,
-		DarkPage:             r.ReaderDarkPage,
-		ReaderBandWidth:      a.readerBandWidth(narrow),
-		BodyRev:              r.readerBodySignal(),
-		FontRev:              r.readerFontSignal(),
-		Query:                r.readerQuerySignal(),
-		SearchOpen:           r.readerShowSearchSignal(),
-		DisplayOpen:          r.readerShowDisplaySignal(),
-		MoreOpen:             r.readerShowMoreSignal(),
-		Typography:           a.bodyTypography,
-		TextWidth:            func() float32 { return a.readerTextWidth(narrow) },
-		ParagraphCount:       r.readerParagraphCount,
-		ParagraphAt:          r.readerParagraphAt,
-		ParagraphUTF16:       r.readerParagraphUTF16,
-		TranslatedParagraphs: r.TranslatedParagraphs,
-		ChapterAt:            r.ReaderChapterAt,
-		MatchCount:           func() int { return len(r.ReaderMatches) },
-		MatchPosition:        func() int { return r.ReaderMatch },
+		Title:                    s.Project.Title,
+		Meta:                     meta,
+		UIFont:                   a.uiFontFamily(),
+		Narrow:                   narrow,
+		ShowTOCButton:            toolbarNarrow,
+		InlineChapters:           isNarrow() && r.ReaderShowChapters,
+		Chapters:                 s.Payload.Chapters,
+		CurrentChapterID:         chapterID,
+		ChapterLabel:             chapterLabel,
+		CanPreviousChapter:       canPrevChapter,
+		CanNextChapter:           canNextChapter,
+		Progress:                 r.ReaderProgress(top),
+		WordCount:                s.WordCount,
+		TranslationMode:          r.ReaderTranslationMode,
+		TranslationTypeset:       transOpts.BodyTypeset,
+		TranslationChineseQuotes: transOpts.BodyChineseQuotes,
+		ReaderShowChapters:       r.ReaderShowChapters,
+		DarkPage:                 r.ReaderDarkPage,
+		ReaderBandWidth:          a.readerBandWidth(narrow),
+		BodyRev:                  r.readerBodySignal(),
+		FontRev:                  r.readerFontSignal(),
+		Query:                    r.readerQuerySignal(),
+		SearchOpen:               r.readerShowSearchSignal(),
+		DisplayOpen:              r.readerShowDisplaySignal(),
+		MoreOpen:                 r.readerShowMoreSignal(),
+		Typography:               a.bodyTypography,
+		TextWidth:                func() float32 { return a.readerTextWidth(narrow) },
+		ParagraphCount:           r.readerParagraphCount,
+		ParagraphAt:              r.readerParagraphAt,
+		ParagraphUTF16:           r.readerParagraphUTF16,
+		TranslatedParagraphs:     r.TranslatedParagraphs,
+		ChapterAt:                r.ReaderChapterAt,
+		MatchCount:               func() int { return len(r.ReaderMatches) },
+		MatchPosition:            func() int { return r.ReaderMatch },
 		MatchAt: func(index int) int {
 			if index < 0 || index >= len(r.ReaderMatches) {
 				return -1
 			}
 			return r.ReaderMatches[index]
 		},
-		HasBookmark:           r.hasReaderBookmarks,
-		Bookmarks:             r.readerBookmarks,
+		HasBookmark: func() bool {
+			if r.ReaderTranslationMode {
+				return r.hasTranslationBookmark()
+			}
+			return r.hasReaderBookmarks()
+		},
+		Bookmarks: func() []models.ReaderBookmark {
+			if r.ReaderTranslationMode {
+				return r.translationBookmarks()
+			}
+			return r.readerBookmarks()
+		},
 		HasContinuationAnchor: s.Payload.ContinuationAnchor != nil,
 		PendingJumpRow:        r.readerJumpRow,
 		OnListReady: func(list *ui.ListElement[int, int]) {
@@ -169,6 +182,12 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 				return
 			}
 			r.ReaderTranslationMode = translation
+			r.ReaderMatches = nil
+			r.ReaderMatch = 0
+			r.readerJumpRow = 0
+			if strings.TrimSpace(r.readerQuerySignal().Peek()) != "" {
+				r.SearchReader(a)
+			}
 			r.bumpChrome(a)
 		},
 		OnSearchQueryChange: func(query string) {
@@ -205,13 +224,53 @@ func (a *App) readerProps(s *Session, id string) readerview.Props {
 			r.JumpReaderChapter(chapter)
 			r.bumpChrome(a)
 		},
-		OnSetBookmark:        func() { r.SetReaderBookmark(a) },
-		OnJumpBookmark:       func() { r.JumpReaderBookmark() },
-		OnJumpBookmarkItem:   func(bm models.ReaderBookmark) { r.JumpReaderBookmarkByID(bm.ID) },
-		OnDeleteBookmarkItem: func(bm models.ReaderBookmark) { r.DeleteReaderBookmark(a, bm.ID) },
-		OnClearBookmark:      func() { r.ClearReaderBookmark(a) },
-		OnExportBody:         func() { a.exportProjectBody(s.Project) },
-		OnGoTranslate:        func() { a.pushPage(routeTranslate(s.Project.ID)) },
+		OnSetBookmark: func() {
+			if r.ReaderTranslationMode {
+				r.setTranslationBookmark(a)
+				return
+			}
+			r.SetReaderBookmark(a)
+		},
+		OnJumpBookmark: func() {
+			if r.ReaderTranslationMode {
+				r.jumpTranslationBookmark()
+				return
+			}
+			r.JumpReaderBookmark()
+		},
+		OnJumpBookmarkItem: func(bm models.ReaderBookmark) {
+			if r.ReaderTranslationMode {
+				r.jumpTranslationBookmark()
+				return
+			}
+			r.JumpReaderBookmarkByID(bm.ID)
+		},
+		OnDeleteBookmarkItem: func(bm models.ReaderBookmark) {
+			if r.ReaderTranslationMode {
+				r.clearTranslationBookmark(a)
+				return
+			}
+			r.DeleteReaderBookmark(a, bm.ID)
+		},
+		OnClearBookmark: func() {
+			if r.ReaderTranslationMode {
+				r.clearTranslationBookmark(a)
+				return
+			}
+			r.ClearReaderBookmark(a)
+		},
+		OnExportBody:  func() { a.exportProjectBody(s.Project) },
+		OnGoTranslate: func() { a.pushPage(routeTranslate(s.Project.ID)) },
+		OnTranslationTypesetChange: func(enabled bool) {
+			next := loadTranslationTypographyOpts(s.translator)
+			next.BodyTypeset = enabled
+			setTranslationTypographyOpts(a, s, next)
+		},
+		OnTranslationChineseQuotesChange: func(enabled bool) {
+			next := loadTranslationTypographyOpts(s.translator)
+			next.BodyChineseQuotes = enabled
+			setTranslationTypographyOpts(a, s, next)
+		},
 		OnSelectReaderFont: func(choice models.ReaderFontChoice) {
 			a.settings.ReaderFont = choice
 			a.scheduleSettingsSave()

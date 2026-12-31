@@ -16,59 +16,76 @@ import (
 	"frthink/internal/textutil"
 )
 
+// BubbleTranslationItem is one cached bubble translation shown in manage view.
+type BubbleTranslationItem struct {
+	ID    string
+	Label string
+	Text  string
+}
+
 // Props describes everything the translation workbench needs from its owner.
 type Props struct {
-	ProviderLabel        string
-	PageWidth            float32
-	Narrow               bool
-	Source               *richtext.Document
-	SourceScroll         *ui.ScrollState
-	SourceTheme          *richtext.Theme
-	OnSourceEdited       func()
-	Plan                 []models.PlannedTranslation
-	TranslationCache     map[string]string
-	Running              bool
-	Done                 int
-	Total                int
-	Stale                bool
-	SourceLoadFailed     bool
-	TranslationFailed    bool
-	TranslationError     string
-	ReaderFont           string
-	ReaderFontSize       float32
-	ReaderLineHeight     float32
-	MenuKey              *ui.Signal[string]
-	OnRead               func()
-	OnBack               func()
-	OnImport             func()
-	OnTranslateAll       func()
-	OnSegment            func()
-	OnStop               func()
-	OnRetranslateAll     func()
-	OnRetranslateSegment func(index int)
-	OnCopyTranslation    func(text string)
-	Glossary             []models.TranslationGlossaryEntry
-	GlossaryOpen         *ui.Signal[bool]
-	GlossarySource       *ui.Signal[string]
-	GlossaryTarget       *ui.Signal[string]
-	GlossaryError        string
-	OnAddGlossary        func(source, target string) bool
-	OnToggleGlossary     func(id string, enabled bool)
-	OnRemoveGlossary     func(id string)
-	ActiveTab            *ui.Signal[Tab]
-	SourceCharCount      int
-	OnExportText         func()
-	OnImportTranslation  func()
-	RemoteConfigured     bool
-	RemoteTasks          []ManageTaskItem
-	RemoteTaskStatus     string
-	RemoteTaskError      string
-	RemoteTaskBusy       bool
-	OnSubmitRemoteTask   func()
-	OnRefreshRemoteTasks func()
-	OnPauseRemoteTask    func(id string)
-	OnResumeRemoteTask   func(id string)
-	OnOpenPCCoreSettings func()
+	ProviderLabel             string
+	PageWidth                 float32
+	Narrow                    bool
+	Source                    *richtext.Document
+	SourceScroll              *ui.ScrollState
+	SourceTheme               *richtext.Theme
+	OnSourceEdited            func()
+	Plan                      []models.PlannedTranslation
+	TranslationCache          map[string]string
+	Running                   bool
+	Done                      int
+	Total                     int
+	Stale                     bool
+	SourceLoadFailed          bool
+	TranslationFailed         bool
+	TranslationError          string
+	ReaderFont                string
+	ReaderFontSize            float32
+	ReaderLineHeight          float32
+	MenuKey                   *ui.Signal[string]
+	OnRead                    func()
+	OnBack                    func()
+	OnImport                  func()
+	OnSyncFromBody            func()
+	OnTranslateAll            func()
+	OnSegment                 func()
+	OnStop                    func()
+	OnRetranslateAll          func()
+	OnRetranslateSegment      func(index int)
+	OnEditSegment             func(index int, newText string)
+	OnCopyTranslation         func(text string)
+	Glossary                  []models.TranslationGlossaryEntry
+	GlossaryOpen              *ui.Signal[bool]
+	GlossarySource            *ui.Signal[string]
+	GlossaryTarget            *ui.Signal[string]
+	GlossaryError             string
+	OnAddGlossary             func(source, target string) bool
+	OnToggleGlossary          func(id string, enabled bool)
+	OnRemoveGlossary          func(id string)
+	ActiveTab                 *ui.Signal[Tab]
+	SourceCharCount           int
+	ManualMode                bool
+	AICount                   int
+	ManualCount               int
+	BubbleCount               int
+	BubbleTranslations        []BubbleTranslationItem
+	OnDeleteBubbleTranslation func(id string)
+	OnSetManualMode           func(manual bool)
+	OnExportText              func()
+	OnImportTranslation       func()
+	RemoteConfigured          bool
+	RemoteTasks               []ManageTaskItem
+	RemoteTaskStatus          string
+	RemoteTaskError           string
+	RemoteTaskBusy            bool
+	OnSubmitRemoteTask        func()
+	OnRefreshRemoteTasks      func()
+	OnPauseRemoteTask         func(id string)
+	OnResumeRemoteTask        func(id string)
+	OnDeleteRemoteTask        func(id string)
+	OnOpenPCCoreSettings      func()
 }
 
 // Render draws the desktop bilingual translation workbench: on wide screens
@@ -82,6 +99,8 @@ func Render(p Props) {
 	if activeTab == nil {
 		activeTab = ui.NewSignal(TabSegment)
 	}
+	editingIndex := ui.NewSignal(-1)
+	editingDraft := ui.NewSignal("")
 
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		ui.Column().Style(
@@ -133,7 +152,7 @@ func Render(p Props) {
 					sourceCard(p, true)
 					controlCard(p)
 					glossaryCard(p)
-					segmentPane(p)
+					segmentPane(p, editingIndex, editingDraft)
 				})
 				return
 			}
@@ -153,7 +172,7 @@ func Render(p Props) {
 					glossaryCard(p)
 				})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
-					segmentPane(p)
+					segmentPane(p, editingIndex, editingDraft)
 				})
 			})
 		})
@@ -176,6 +195,10 @@ func sourceCard(p Props, compact bool) {
 				kit.TextInk(),
 				style.Grow(1),
 			)
+			syncButton := kit.TextAction("从正文同步原文").Disabled(p.Running)
+			if p.OnSyncFromBody != nil {
+				syncButton.OnClick(p.OnSyncFromBody)
+			}
 			importButton := kit.TextAction("导入文件").Disabled(p.Running)
 			if p.OnImport != nil {
 				importButton.OnClick(p.OnImport)
@@ -283,7 +306,7 @@ func statusCallouts(p Props) {
 	}
 }
 
-func segmentPane(p Props) {
+func segmentPane(p Props, editingIndex *ui.Signal[int], editingDraft *ui.Signal[string]) {
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text("分段对照").Style(
@@ -307,17 +330,17 @@ func segmentPane(p Props) {
 		ui.List(p.Plan, func(item models.PlannedTranslation) string {
 			return fmt.Sprintf("%d-%s", item.Index, item.Hash)
 		}, func(item models.PlannedTranslation, _ ui.ListRow) {
-			segmentCard(p, item)
+			segmentCard(p, item, editingIndex, editingDraft)
 		}).RowLabel(func(item models.PlannedTranslation) string { return models.SingleLine(item.Text) }).Scrollbars(false).Style(style.Grow(1))
 	})
 }
 
-func segmentCard(p Props, item models.PlannedTranslation) {
+func segmentCard(p Props, item models.PlannedTranslation, editingIndex *ui.Signal[int], editingDraft *ui.Signal[string]) {
 	translated, hasTranslation := cachedTranslation(p.TranslationCache, item.Hash)
 	ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, design.Space3, 0)).Children(func() {
 		card := kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3))
 		card.Children(func() {
-			segmentCardHeader(p, item, translated, hasTranslation)
+			segmentCardHeader(p, item, translated, hasTranslation, editingIndex, editingDraft)
 			ui.Text(item.Text).Style(
 				style.FontSize(design.TypeSmallSize),
 				style.LineHeight(design.TypeBodyLine),
@@ -326,19 +349,46 @@ func segmentCard(p Props, item models.PlannedTranslation) {
 			)
 			if hasTranslation {
 				kit.HairlineRule()
-				ui.Text(textutil.Indent(translated)).Style(
-					style.Font(p.ReaderFont),
-					style.FontSize(p.ReaderFontSize),
-					style.LineHeight(p.ReaderLineHeight),
-					kit.TextInk(),
-					style.Width(style.Fill),
-				)
+				ui.Dynamic(func() {
+					if editingIndex.Get() == item.Index {
+						area := ui.TextArea(editingDraft).Label("编辑译文内容")
+						kit.ApplyFieldSurface(area, design.RadiusControl).Style(
+							style.Width(style.Fill),
+							style.MinHeight(120),
+							style.Padding(design.Space2, design.Space3),
+							style.Font(p.ReaderFont),
+							style.FontSize(p.ReaderFontSize),
+							style.LineHeight(p.ReaderLineHeight),
+							kit.TextInk(),
+						)
+						ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Justify(style.End)).Children(func() {
+							kit.SecondaryButton("取消").OnClick(func() {
+								editingIndex.Set(-1)
+							})
+							kit.PrimaryButton("保存修改").OnClick(func() {
+								draft := editingDraft.Peek()
+								editingIndex.Set(-1)
+								if p.OnEditSegment != nil {
+									p.OnEditSegment(item.Index, draft)
+								}
+							})
+						})
+						return
+					}
+					ui.Text(textutil.Indent(translated)).Style(
+						style.Font(p.ReaderFont),
+						style.FontSize(p.ReaderFontSize),
+						style.LineHeight(p.ReaderLineHeight),
+						kit.TextInk(),
+						style.Width(style.Fill),
+					)
+				})
 			}
 		})
 	})
 }
 
-func segmentCardHeader(p Props, item models.PlannedTranslation, translated string, hasTranslation bool) {
+func segmentCardHeader(p Props, item models.PlannedTranslation, translated string, hasTranslation bool, editingIndex *ui.Signal[int], editingDraft *ui.Signal[string]) {
 	c := ui.Current()
 	retranslate := func() {
 		if p.OnRetranslateSegment != nil {
@@ -362,6 +412,13 @@ func segmentCardHeader(p Props, item models.PlannedTranslation, translated strin
 			kit.StatusPill("待翻译", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkTertiary }))
 		}
 		ui.Spacer().Style(style.Grow(1))
+		if hasTranslation {
+			editBtn := kit.TextAction("编辑译文").Disabled(p.Running)
+			editBtn.OnClick(func() {
+				editingIndex.Set(item.Index)
+				editingDraft.Set(translated)
+			})
+		}
 		menu := kit.MoreMenuButton(p.MenuKey, fmt.Sprintf("seg:%d", item.Index), "更多操作", func(menu *kit.PopMenu) {
 			menu.DisabledItem("重译这一段", p.Running, retranslate)
 			if hasTranslation {

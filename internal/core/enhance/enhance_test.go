@@ -369,3 +369,117 @@ func TestPlanAndDraftIncludeFormattedCharacters(t *testing.T) {
 		t.Errorf("draft prompt missing separate relationships section:\n%s", draftPrompt)
 	}
 }
+
+func TestExtractVoiceSamplesPrefersCardField(t *testing.T) {
+	card := models.CharacterCard{
+		Name: "沈青",
+		VoiceSamples: []string{
+			"  ",
+			strings.Repeat("甲", 200),
+			"第二句台词",
+		},
+		CustomEntries: []models.CharacterCardCustomEntry{
+			{
+				Title: "台词示例",
+				Body:  "第三句\n第四句\n第五句",
+			},
+		},
+	}
+	got := extractVoiceSamples(card)
+	if len(got) != 4 {
+		t.Fatalf("len(extractVoiceSamples) = %d, want 4: %+v", len(got), got)
+	}
+	if utf8.RuneCountInString(got[0]) != 160 {
+		t.Errorf("got[0] rune count = %d, want 160", utf8.RuneCountInString(got[0]))
+	}
+	if got[1] != "第二句台词" || got[2] != "第三句" || got[3] != "第四句" {
+		t.Fatalf("unexpected samples: %+v", got)
+	}
+}
+
+func TestFactExtractionConflictCheckAndContextVote(t *testing.T) {
+	var factPrompt, stylePrompt string
+	var votePrompts []string
+	voteCount := 0
+	caller := &fakeCaller{
+		handler: func(role models.ModelRole, content, attemptID string) string {
+			switch {
+			case strings.Contains(content, "筛选与本场最相关"):
+				return "客栈夜间封门"
+			case strings.Contains(content, "只写简短提纲"):
+				return "提纲"
+			case strings.HasPrefix(attemptID, "scene-draft-"):
+				return "沈青推开客栈后门，冷峻地说他早已知道密信内容。"
+			case strings.Contains(content, "逐条提取事实"):
+				return "沈青推开后门；沈青称早已知道密信内容。"
+			case strings.Contains(content, "仅疑似冲突时补查"):
+				return "冲突：沈青此前并不知晓密信内容。"
+			case strings.Contains(content, "匿名比较两稿"):
+				votePrompts = append(votePrompts, content)
+				voteCount++
+				if voteCount%2 == 1 {
+					return `{"choice":"B","reason":"更一致"}`
+				}
+				return `{"choice":"A","reason":"更一致"}`
+			case strings.Contains(content, "遵循校对编辑"):
+				factPrompt = content
+				return `[{"old":"早已知道密信内容","new":"尚未见过那封密信"}]`
+			case strings.Contains(content, "文学润色与去AI味编辑"):
+				stylePrompt = content
+				return `[{"old":"冷峻地说","new":"低声道"}]`
+			default:
+				return ""
+			}
+		},
+	}
+
+	res, err := Run(t.Context(), caller, Input{
+		Mode:            ModeFaithful,
+		UserPrompt:      "写沈青推门试探",
+		GlobalPersona:   "冷峻克制的武侠叙述者",
+		WorldSummary:    "风雪客栈，密信尚未拆封",
+		StyleTemplate:   "短句白描，少形容词",
+		Characters:      []models.CharacterCard{{ID: "c1", Name: "沈青", Boundaries: "不知密信内容"}},
+		AIReviewEnabled: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Run error: %v", err)
+	}
+	if !res.AdoptedRevision {
+		t.Fatalf("expected revisions adopted, status=%q", res.StatusNote)
+	}
+	if !strings.Contains(factPrompt, "【事实补查】\n冲突：沈青此前并不知晓密信内容。") {
+		t.Errorf("fact prompt missing supplement:\n%s", factPrompt)
+	}
+	if !strings.Contains(factPrompt, "冷峻克制的武侠叙述者") || !strings.Contains(factPrompt, "【核心人物】") || !strings.Contains(factPrompt, "【世界与设定】") {
+		t.Errorf("fact prompt missing persona/characters/world:\n%s", factPrompt)
+	}
+	if !strings.Contains(stylePrompt, "冷峻克制的武侠叙述者") || !strings.Contains(stylePrompt, "【世界与设定】") {
+		t.Errorf("style prompt missing persona/book context:\n%s", stylePrompt)
+	}
+	if len(votePrompts) == 0 {
+		t.Fatal("expected blind vote prompts")
+	}
+	for i, vp := range votePrompts {
+		if !strings.Contains(vp, "写作需求：写沈青推门试探") ||
+			!strings.Contains(vp, "全局设定：冷峻克制的武侠叙述者") ||
+			!strings.Contains(vp, "文风基准：短句白描，少形容词") ||
+			!strings.Contains(vp, "世界设定：风雪客栈，密信尚未拆封") {
+			t.Errorf("votePrompt[%d] missing context prefix:\n%s", i, vp)
+		}
+	}
+}
+
+func TestConflictCheckSkipsReady(t *testing.T) {
+	caller := &fakeCaller{
+		handler: func(role models.ModelRole, content, attemptID string) string {
+			if strings.Contains(content, "仅疑似冲突时补查") {
+				return "ready"
+			}
+			return ""
+		},
+	}
+	if got := checkFactConflicts(t.Context(), caller, "事实A", "证据B", "初稿C"); got != "" {
+		t.Fatalf("expected empty supplement for ready, got %q", got)
+	}
+}

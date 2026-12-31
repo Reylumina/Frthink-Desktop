@@ -133,7 +133,11 @@ type Error struct {
 	Status int
 	Body   string
 	Detail string
+	Err    error `json:"-"`
 }
+
+// Unwrap returns the underlying error cause, if any.
+func (e *Error) Unwrap() error { return e.Err }
 
 // Error implements error.
 func (e *Error) Error() string {

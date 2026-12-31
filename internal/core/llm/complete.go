@@ -63,7 +63,7 @@ func doCompletionJSON[T any](client *http.Client, req *http.Request, checkError 
 	}
 	var decoded T
 	if err := json.Unmarshal(data, &decoded); err != nil {
-		return nil, raw, &Error{Kind: ErrDecoding, Detail: err.Error()}
+		return nil, raw, &Error{Kind: ErrDecoding, Detail: err.Error(), Err: err}
 	}
 	if err := checkError(&decoded); err != nil {
 		return nil, raw, err

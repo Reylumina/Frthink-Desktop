@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
 )
@@ -78,6 +79,16 @@ func TestRemoteCoreClientMethods(t *testing.T) {
 			}
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"tasks": out})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/translations/tasks/"):
+			id := strings.TrimPrefix(r.URL.Path, "/v1/translations/tasks/")
+			mu.Lock()
+			tk := tasks[id]
+			tk.Completed = 1
+			tk.Status = "completed"
+			tk.Segments = []TranslationSegment{{Index: 0, Text: "你好世界。"}}
+			tasks[id] = tk
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(tk)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pause"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/translations/tasks/"), "/pause")
 			mu.Lock()
@@ -126,13 +137,28 @@ func TestRemoteCoreClientMethods(t *testing.T) {
 
 	enabled := true
 	disabled := false
-	req := BuildRemoteTranslationRequest("proj-1", "zh-CN", "Hello world.", "core-local/qwen2.5-14b", []string{"Hello world."}, []models.TranslationGlossaryEntry{
+	req := BuildRemoteTranslationRequest("owner-1", "proj-1", "zh-CN", "Hello world.", "core-local/qwen2.5-14b", 0, []string{"Hello world."}, []models.TranslationGlossaryEntry{
 		{Source: "Lin", Target: "林渊", Enabled: &enabled},
 		{Source: "Lin", Target: "重复", Enabled: &enabled},
 		{Source: "Off", Target: "禁用", Enabled: &disabled},
+		{Source: strings.Repeat("x", 65), Target: "太长", Enabled: &enabled},
+		{Source: "Bad\x00Key", Target: "控制字符", Enabled: &enabled},
 	})
-	if len(req.ClientID) != 64 || len(req.TranslationTerms) != 1 || req.TranslationTerms["Lin"] != "林渊" {
-		t.Fatalf("unexpected request: %+v", req)
+	wantSourceHash := models.ContentHash("Hello world.")
+	wantProjectID := models.ManagedTranslationProjectID("owner-1", "proj-1")
+	wantClientID := models.ManagedTranslationClientID("owner-1", "proj-1", "zh-CN", wantSourceHash, "core-local/qwen2.5-14b", 0)
+	if req.ProjectID != wantProjectID || req.ClientID != wantClientID {
+		t.Fatalf("hash mismatch: got project=%s client=%s, want project=%s client=%s", req.ProjectID, req.ClientID, wantProjectID, wantClientID)
+	}
+	if len(req.TranslationTerms) != 1 || req.TranslationTerms["Lin"] != "林渊" {
+		t.Fatalf("unexpected glossary terms: %+v", req.TranslationTerms)
+	}
+
+	// Empty owner defaults to "local".
+	defaultOwnerReq := BuildRemoteTranslationRequest("", "proj-1", "zh-CN", "Hello world.", "core-local/qwen2.5-14b", 2, []string{"Hello world."}, nil)
+	if defaultOwnerReq.ProjectID != models.ManagedTranslationProjectID("local", "proj-1") ||
+		defaultOwnerReq.ClientID != models.ManagedTranslationClientID("local", "proj-1", "zh-CN", wantSourceHash, "core-local/qwen2.5-14b", 2) {
+		t.Fatalf("default owner hash mismatch: %+v", defaultOwnerReq)
 	}
 
 	created, err := rt.CreateRemoteTranslationTask(ctx, cfg, req)
@@ -141,6 +167,11 @@ func TestRemoteCoreClientMethods(t *testing.T) {
 	}
 	if created.Total != 1 || created.Status != "running" {
 		t.Fatalf("unexpected created task: %+v", created)
+	}
+
+	fetched, err := rt.GetRemoteTranslationTask(ctx, cfg, created.ID, 0, 16)
+	if err != nil || fetched.Status != "completed" || len(fetched.Segments) != 1 || fetched.Segments[0].Text != "你好世界。" {
+		t.Fatalf("GetRemoteTranslationTask: %+v err=%v", fetched, err)
 	}
 
 	listed, err := rt.ListRemoteTranslationTasks(ctx, cfg)
@@ -166,5 +197,48 @@ func TestRemoteCoreValidation(t *testing.T) {
 	}
 	if _, err := rt.ListRemoteLocalModels(t.Context(), workspace.RemoteCoreConfig{BaseURL: "ftp://example.com"}); err == nil {
 		t.Fatalf("expected error for invalid scheme")
+	}
+}
+
+func TestCoreLocalModelRouting(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef"
+	var gotAuth, gotPath, gotModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotModel = body.Model
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "chatcmpl-1",
+			"choices": []map[string]any{{
+				"message":       map[string]any{"role": "assistant", "content": "local reply"},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	rt := NewProviderRuntime(nil)
+	prov := models.ProviderSetting{Kind: models.ProviderOpenAICompatible, BaseURL: "https://example.invalid/v1"}
+	client := rt.NewClient(prov, "cloud-key")
+
+	// Disabled / unconfigured core-local model fails cleanly.
+	llmReq := llm.NewRequest("core-local/qwen2.5-14b", []models.LLMMessage{{Role: "user", Content: "hi"}})
+	llmReq.Stream = false
+	if _, err := client.Complete(t.Context(), llmReq); err == nil {
+		t.Fatal("expected error when remote core is disabled")
+	}
+
+	rt.SetRemoteCore(srv.URL, token, true)
+	reply, err := client.Complete(t.Context(), llmReq)
+	if err != nil {
+		t.Fatalf("core-local Complete: %v", err)
+	}
+	if reply != "local reply" || gotAuth != "Bearer "+token || gotPath != "/v1/local-llm/v1/chat/completions" || gotModel != "qwen2.5-14b" {
+		t.Fatalf("unexpected routing: reply=%q auth=%q path=%q model=%q", reply, gotAuth, gotPath, gotModel)
 	}
 }

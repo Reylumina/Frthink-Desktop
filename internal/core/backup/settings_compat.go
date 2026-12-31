@@ -91,6 +91,11 @@ func settingsObject(settings models.AppSettings) (map[string]any, error) {
 	dict["primaryModel"] = settings.PrimaryModel
 	dict["writingModel"] = settings.WritingModel
 	dict["translationModel"] = settings.TranslationModel
+	favoriteModels := settings.FavoriteModelIDs
+	if favoriteModels == nil {
+		favoriteModels = []string{}
+	}
+	dict["favoriteModelIds"] = favoriteModels
 	dict["structureEditModel"] = settings.StructureEditModel
 	dict["styleEditModel"] = settings.StyleEditModel
 	dict["worldModel"] = settings.WorldModel
@@ -146,7 +151,7 @@ func applyPortableCatalogSettings(dict map[string]any, settings models.AppSettin
 	for _, skill := range settings.Skills {
 		skills = append(skills, map[string]any{
 			"id": skill.ID, "name": skill.Name, "content": skill.Content,
-			"prompt": skill.Content, "enabled": skill.Enabled,
+			"prompt": skill.Content, "category": skill.Category, "enabled": skill.Enabled,
 		})
 	}
 	dict["skills"] = skills

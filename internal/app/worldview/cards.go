@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -60,7 +61,6 @@ type CharacterDetailProps struct {
 
 // CharacterDetail renders the character card editor form.
 func CharacterDetail(p CharacterDetailProps) {
-	ctx := ui.Current()
 	card := p.Card
 	aliasesDraft := strings.Join(card.Aliases, "，")
 	voiceDraft := strings.Join(card.VoiceSamples, "\n")
@@ -104,12 +104,10 @@ func CharacterDetail(p CharacterDetailProps) {
 	ModuleCard(ModuleHead{Title: "记忆与关系"}, func() {
 		Area("个人记忆", &card.PersonalMemory, 90, p.OnChange)
 		Area("关系态度", &card.RelationshipAttitudes, 72, p.OnChange)
-		if len(card.Memories) > 0 {
-			ui.Text("已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").Style(
-				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-				style.FontSize(design.TypeCaptionSize),
-			)
-		}
+		kit.TextInput(&card.SocialTendency).Label("社交倾向").Placeholder("例如：内敛谨慎 / 热情外向…").OnChange(p.OnChange)
+		kit.TextInput(&card.Initiative).Label("主动性").Placeholder("例如：被动回应 / 主动试探…").OnChange(p.OnChange)
+		kit.TextInput(&card.InitialImpression).Label("初始印象").Placeholder("角色初见时留下的印象…").OnChange(p.OnChange)
+		characterMemoriesSection(card, p.OnChanged)
 		characterGroupRow(p.Groups, card, p.OnChanged)
 		enabled := new(card.IsEnabled())
 		kit.Checkbox(enabled, "启用这张人物卡").OnChange(func() {
@@ -120,6 +118,80 @@ func CharacterDetail(p CharacterDetailProps) {
 		})
 	})
 	characterCustomEntriesCard(card, p.OnChange, p.OnChanged)
+}
+
+func characterMemoriesSection(card *models.CharacterCard, onChanged func()) {
+	ctx := ui.Current()
+	contentSig := ui.NewSignal("")
+	evidenceSig := ui.NewSignal("")
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		ui.Text("已记录 "+strconv.Itoa(len(card.Memories))+" 条经历").Style(
+			style.FontSize(design.TypeSmallSize),
+			style.FontWeight(500),
+			style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+		)
+		for i := range card.Memories {
+			mem := card.Memories[i]
+			memID := mem.ID
+			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+					ui.Text(mem.Content).Style(
+						style.FontSize(design.TypeSmallSize),
+						style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.Ink })),
+					)
+					if ev := strings.TrimSpace(mem.Evidence); ev != "" {
+						ui.Text("依据："+ev).Style(
+							style.FontSize(design.TypeCaptionSize),
+							style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+						)
+					}
+				})
+				kit.DangerAction("删除").Label("删除经历").OnClick(func() {
+					card.Memories = slices.DeleteFunc(card.Memories, func(m models.CharacterMemory) bool {
+						return m.ID == memID
+					})
+					if onChanged != nil {
+						onChanged()
+					}
+				})
+			})
+		}
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			cf := ui.TextInput(contentSig).Placeholder("新增经历内容…").Label("新经历内容")
+			kit.ApplyFieldSurface(cf, design.RadiusTight).Style(
+				style.Grow(2),
+				style.Height(design.ControlHeight),
+				style.Padding(0, design.Space2),
+				style.FontSize(design.TypeCaptionSize),
+				kit.TextInk(),
+			)
+			ef := ui.TextInput(evidenceSig).Placeholder("依据/出处（可选）").Label("新经历依据")
+			kit.ApplyFieldSurface(ef, design.RadiusTight).Style(
+				style.Grow(1),
+				style.Height(design.ControlHeight),
+				style.Padding(0, design.Space2),
+				style.FontSize(design.TypeCaptionSize),
+				kit.TextInk(),
+			)
+			kit.QuietButton("添加经历").OnClick(func() {
+				content := strings.TrimSpace(contentSig.Peek())
+				if content == "" {
+					return
+				}
+				card.Memories = append(card.Memories, models.CharacterMemory{
+					ID:        models.NewID(),
+					Content:   content,
+					Evidence:  strings.TrimSpace(evidenceSig.Peek()),
+					CreatedAt: time.Now().UnixMilli(),
+				})
+				contentSig.Set("")
+				evidenceSig.Set("")
+				if onChanged != nil {
+					onChanged()
+				}
+			})
+		})
+	})
 }
 
 func characterCustomEntriesCard(card *models.CharacterCard, onChange, onChanged func()) {
@@ -260,10 +332,18 @@ func EventDetail(p EventDetailProps) {
 	})
 }
 
+// RoleplayTriggerOption is one selectable character or location for venue triggers.
+type RoleplayTriggerOption struct {
+	ID   string
+	Name string
+}
+
 // EntryDetailProps configures the worldbook entry editor.
 type EntryDetailProps struct {
 	Entry      *models.WorldbookEntry
 	KeysDraft  *string
+	Characters []models.CharacterCard
+	Locations  []RoleplayTriggerOption
 	TitleValue func() string
 	OnChange   func()
 	OnRename   func()
@@ -330,118 +410,7 @@ func EntryDetail(p EntryDetailProps) {
 				p.OnChange()
 			}
 		})
-		entryRoleplayTriggerCollapsible(entry, p.OnChange)
-	})
-}
-
-func entryRoleplayTriggerCollapsible(entry *models.WorldbookEntry, onChange func()) {
-	ctx := ui.Current()
-	open := ui.NewSignal(false)
-	kit.Collapsible("演绎触发设置", open, func() {
-		currentMount := strings.ToUpper(strings.TrimSpace(entry.RoleplayMountMode))
-		if currentMount != "TRIGGERED" && currentMount != "PROGRESSIVE" {
-			currentMount = "ALWAYS"
-		}
-		selectedMount := new(currentMount)
-		mountLabel := func(option string) string {
-			switch option {
-			case "TRIGGERED":
-				return "场景触发"
-			case "PROGRESSIVE":
-				return "渐进披露"
-			default:
-				return "常驻"
-			}
-		}
-		ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-			ui.Text("挂载模式").Style(
-				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-				style.Width(72),
-			)
-			kit.SelectField(selectedMount, []string{"ALWAYS", "TRIGGERED", "PROGRESSIVE"}, mountLabel, 140, design.ControlHeight, func() {
-				prev := strings.ToUpper(strings.TrimSpace(entry.RoleplayMountMode))
-				if prev == "" {
-					prev = "ALWAYS"
-				}
-				if *selectedMount == prev {
-					return
-				}
-				entry.RoleplayMountMode = *selectedMount
-				if onChange != nil {
-					onChange()
-				}
-			})
-		})
-		kit.TextInput(&entry.RoleplaySummary).Label("演绎摘要").Placeholder("导演提示词优先使用的简短摘要（可选）").OnChange(func() {
-			if onChange != nil {
-				onChange()
-			}
-		})
-		roleplayKeysDraft := strings.Join(entry.RoleplayKeywords, "，")
-		kit.TextInput(&roleplayKeysDraft).Label("触发关键词（逗号分隔）").Placeholder("输入触发词，用逗号或顿号分隔…").OnChange(func() {
-			entry.RoleplayKeywords = textutil.SplitList(roleplayKeysDraft)
-			if onChange != nil {
-				onChange()
-			}
-		})
-		stickyDraft := ""
-		if entry.RoleplayStickyTurns > 0 {
-			stickyDraft = strconv.Itoa(entry.RoleplayStickyTurns)
-		}
-		probDraft := ""
-		if entry.RoleplayTriggerProbability > 0 {
-			probDraft = strconv.Itoa(entry.RoleplayTriggerProbability)
-		}
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space4), style.Wrap(true), style.Align(style.Center)).Children(func() {
-			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-				ui.Text("粘滞回合").Style(
-					style.FontSize(design.TypeSmallSize),
-					style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-				)
-				kit.CompactTextInput(&stickyDraft).Label("粘滞回合").Placeholder("0").Style(style.Width(72)).OnChange(func() {
-					trimmed := strings.TrimSpace(stickyDraft)
-					next := 0
-					if trimmed != "" {
-						v, err := strconv.Atoi(trimmed)
-						if err != nil || v < 0 {
-							return
-						}
-						next = v
-					}
-					if entry.RoleplayStickyTurns == next {
-						return
-					}
-					entry.RoleplayStickyTurns = next
-					if onChange != nil {
-						onChange()
-					}
-				})
-			})
-			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-				ui.Text("触发概率 %").Style(
-					style.FontSize(design.TypeSmallSize),
-					style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-				)
-				kit.CompactTextInput(&probDraft).Label("触发概率 %").Placeholder("0–100").Style(style.Width(72)).OnChange(func() {
-					trimmed := strings.TrimSpace(probDraft)
-					next := 0
-					if trimmed != "" {
-						v, err := strconv.Atoi(trimmed)
-						if err != nil {
-							return
-						}
-						next = max(0, min(100, v))
-					}
-					if entry.RoleplayTriggerProbability == next {
-						return
-					}
-					entry.RoleplayTriggerProbability = next
-					if onChange != nil {
-						onChange()
-					}
-				})
-			})
-		})
+		entryRoleplayTriggerCollapsible(entry, p.Characters, p.Locations, p.OnChange)
 	})
 }
 

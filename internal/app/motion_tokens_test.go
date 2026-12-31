@@ -10,7 +10,7 @@ import (
 
 // transitionArg matches the argument of a Transition call, whatever it names; an
 // inline animation literal is as much a page's own invention as a stray duration.
-var transitionArg = regexp.MustCompile(`Transition\(([^()]*)\)`)
+var transitionArg = regexp.MustCompile(`\bTransition\(([^()]*)\)`)
 
 // TestMotionComesFromTheTokens walks the package and fails on a duration written
 // where a page builds a control, and on a Transition that names something other

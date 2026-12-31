@@ -17,7 +17,7 @@ import (
 type Section string
 
 // Sections lists the world book tabs in display order.
-var Sections = []Section{"概览", "世界书", "人物卡", "事件卡", "模板与规则"}
+var Sections = []Section{"概览", "世界书", "人物卡", "事件卡", "模板与规则", "历史版本"}
 
 // ValidSection reports whether section is one of the visible world tabs.
 func ValidSection(section Section) bool {

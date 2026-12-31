@@ -479,7 +479,7 @@ func TestConfigTabCastArcAndEventCards(t *testing.T) {
 			OnPickCharacterPortrait: func(id string) { pickedChar = id },
 			OnWorldConfigChanged:    func() { configChanged++ },
 		})
-	}, 1100, 2200)
+	}, 1100, 3200)
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
@@ -503,5 +503,403 @@ func TestConfigTabCastArcAndEventCards(t *testing.T) {
 	tt.Frame()
 	if len(archive.Sessions[0].World.StoryArcs) != 1 || len(archive.Sessions[0].World.PresetEvents) != 1 || configChanged < 2 {
 		t.Fatalf("arcs=%d events=%d changed=%d", len(archive.Sessions[0].World.StoryArcs), len(archive.Sessions[0].World.PresetEvents), configChanged)
+	}
+}
+
+func TestSwitchingToPhoneTabCallsOnSelectPhonePeer(t *testing.T) {
+	archive := sampleArchive()
+	tab := ui.NewSignal(TabStage)
+	var selectedPeer string
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:           archive,
+			Characters:        sampleCharacters(),
+			Tab:               tab,
+			ContentWidth:      960,
+			OnSelectPhonePeer: func(peerID string) { selectedPeer = peerID },
+		})
+	}, 1100, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if err := tt.Click("手机"); err != nil {
+		t.Fatalf("click phone tab: %v", err)
+	}
+	tt.Frame()
+	if selectedPeer != GroupChatPeerID {
+		t.Fatalf("selectedPeer=%q, want %q", selectedPeer, GroupChatPeerID)
+	}
+}
+
+func TestConfigTabVariablesActionsAndEdges(t *testing.T) {
+	archive := sampleArchive()
+	chars := sampleCharacters()
+	tab := ui.NewSignal(TabConfig)
+	rev := ui.NewSignal[uint64](0)
+	var configChanged int
+
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:              archive,
+			Characters:           chars,
+			Tab:                  tab,
+			Rev:                  rev,
+			ContentWidth:         960,
+			OnWorldConfigChanged: func() { configChanged++ },
+		})
+	}, 1100, 2600)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"变量", "新建变量", "全局行动", "新建全局行动", "关系初始边", "新建关系边"} {
+		if !tt.HasText(want) {
+			t.Fatalf("config tab missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("新建变量"); err != nil {
+		t.Fatalf("click new var: %v", err)
+	}
+	if err := tt.Click("新建全局行动"); err != nil {
+		t.Fatalf("click new global action: %v", err)
+	}
+	if err := tt.Click("新建关系边"); err != nil {
+		t.Fatalf("click new edge: %v", err)
+	}
+	tt.Frame()
+	w := archive.Sessions[0].World
+	if len(w.Variables) != 1 || len(w.GlobalActions) != 1 || len(w.Relationships.Edges) != 1 || configChanged < 3 {
+		t.Fatalf("vars=%d globalActions=%d edges=%d changed=%d", len(w.Variables), len(w.GlobalActions), len(w.Relationships.Edges), configChanged)
+	}
+}
+
+func TestStagePendingTransitionBanner(t *testing.T) {
+	archive := sampleArchive()
+	archive.Sessions[0].PendingTransition = &roleplay.PendingTransition{
+		Time:          "第1年4月1日 上午",
+		DestinationID: "loc:market",
+		AdvanceSlots:  1,
+		Reason:        "街口遇雨",
+	}
+	var resumed, cleared bool
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:            archive,
+			Characters:         sampleCharacters(),
+			ContentWidth:       960,
+			OnResumeTransition: func() { resumed = true },
+			OnClearTransition:  func() { cleared = true },
+		})
+	}, 1100, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"待完成转场", "集市", "街口遇雨", "继续前往", "取消转场"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing pending transition text %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("继续前往"); err != nil {
+		t.Fatalf("click resume: %v", err)
+	}
+	if !resumed {
+		t.Fatal("expected OnResumeTransition to be called")
+	}
+	if err := tt.Click("取消转场"); err != nil {
+		t.Fatalf("click clear: %v", err)
+	}
+	if !cleared {
+		t.Fatal("expected OnClearTransition to be called")
+	}
+}
+
+func TestStageGalgamePlaybackToggleAndStepping(t *testing.T) {
+	archive := sampleArchive()
+	archive.Sessions[0].Turns[1].Lines = []roleplay.Line{
+		{SpeakerID: "c1", SpeakerName: "林渊", Text: "第一句台词。", PortraitVariant: "微笑"},
+		{SpeakerID: "c2", SpeakerName: "苏晚", Text: "第二句台词。"},
+		{SpeakerID: "c1", SpeakerName: "林渊", Text: "第三句台词。"},
+	}
+	galgame := ui.NewSignal(false)
+	rev := ui.NewSignal[uint64](0)
+	var stepTurn string
+	var stepOffset int
+
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:      archive,
+			Characters:   sampleCharacters(),
+			GalgameMode:  galgame,
+			Rev:          rev,
+			ContentWidth: 960,
+			OnStepPlayback: func(turnID string, offset int) {
+				stepTurn, stepOffset = turnID, offset
+			},
+		})
+	}, 1100, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if err := tt.Click("演出翻页"); err != nil {
+		t.Fatalf("click galgame toggle: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("第 1/3 页") || !tt.HasText("第一句台词。") || !tt.HasText("[立绘] 微笑") {
+		t.Fatalf("expected page 1/3 in galgame mode; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("下一句"); err != nil {
+		t.Fatalf("click next line: %v", err)
+	}
+	tt.Frame()
+	if stepTurn != "t1" || stepOffset != 1 {
+		t.Fatalf("step=(%q,%d), want (t1,1)", stepTurn, stepOffset)
+	}
+	if !tt.HasText("第 2/3 页") || !tt.HasText("第二句台词。") {
+		t.Fatalf("expected page 2/3 after stepping next; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("上一句"); err != nil {
+		t.Fatalf("click prev line: %v", err)
+	}
+	tt.Frame()
+	if stepOffset != 0 || !tt.HasText("第 1/3 页") || !tt.HasText("第一句台词。") {
+		t.Fatalf("expected back at page 1/3; stepOffset=%d texts=%q", stepOffset, tt.Texts())
+	}
+}
+
+func TestMomentCommentReplyTargetSelection(t *testing.T) {
+	archive := sampleArchive()
+	archive.Sessions[0].World.Moments = []roleplay.MomentPost{
+		{
+			ID:         "p1",
+			AuthorID:   "c1",
+			AuthorName: "林渊",
+			Text:       "剑意渐成。",
+			Time:       "上午",
+			Comments: []roleplay.MomentComment{
+				{ID: "cm1", AuthorID: "c2", AuthorName: "苏晚", ReplyToAuthorName: "林渊", Text: "收到。"},
+				{ID: "cm2", AuthorID: "player", AuthorName: "我", Text: "我也看看。"},
+			},
+		},
+	}
+	tab := ui.NewSignal(TabPhone)
+	phoneTab := ui.NewSignal(PhoneMoments)
+	rev := ui.NewSignal[uint64](0)
+	var (
+		gotPost  string
+		gotReply string
+		gotText  string
+	)
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:      archive,
+			Characters:   sampleCharacters(),
+			Tab:          tab,
+			PhoneTab:     phoneTab,
+			Rev:          rev,
+			ContentWidth: 960,
+			OnCommentMoment: func(postID, replyTo, text string) {
+				gotPost, gotReply, gotText = postID, replyTo, text
+			},
+		})
+	}, 1100, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("苏晚 回复 林渊：收到。") {
+		t.Fatalf("expected existing reply display; texts=%q", tt.Texts())
+	}
+	if !tt.HasText("不指定回复") || !tt.HasText("回复 林渊") || !tt.HasText("回复 苏晚") {
+		t.Fatalf("missing reply targets; texts=%q", tt.Texts())
+	}
+	if tt.HasText("回复 我") {
+		t.Fatalf("player should not be offered as own reply target; texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("回复 苏晚"); err != nil {
+		t.Fatalf("select reply target 苏晚: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Focus("评论 p1"); err != nil {
+		t.Fatalf("focus comment field: %v", err)
+	}
+	tt.Type("同喜")
+	if err := tt.Click("评论"); err != nil {
+		t.Fatalf("click comment: %v", err)
+	}
+	if gotPost != "p1" || gotReply != "苏晚" || gotText != "同喜" {
+		t.Fatalf("comment callback = (%q,%q,%q), want (p1,苏晚,同喜)", gotPost, gotReply, gotText)
+	}
+
+	if err := tt.Click("不指定回复"); err != nil {
+		t.Fatalf("select no reply target: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Focus("评论 p1"); err != nil {
+		t.Fatalf("focus comment field again: %v", err)
+	}
+	tt.Type("补充")
+	if err := tt.Click("评论"); err != nil {
+		t.Fatalf("click comment again: %v", err)
+	}
+	if gotReply != "" || gotText != "补充" {
+		t.Fatalf("second comment callback = (%q,%q), want empty reply and 补充", gotReply, gotText)
+	}
+}
+
+func TestPhone1v1ContactDetailCard(t *testing.T) {
+	archive := sampleArchive()
+	archive.Sessions[0].World.CharacterStates["c1"] = roleplay.CharacterState{
+		LocationID:    "loc:hall",
+		Mood:          "平静",
+		StatusTags:    []string{"警戒", "负伤"},
+		CurrentIntent: "查案",
+		DailyActivity: "练剑",
+		Affection:     12,
+		Trust:         30,
+	}
+	chars := []models.CharacterCard{
+		{ID: "c1", Name: "林渊", Identity: "剑修"},
+		{ID: "c2", Name: "苏晚", Identity: "医者"},
+	}
+	tab := ui.NewSignal(TabPhone)
+	phoneTab := ui.NewSignal(PhoneMessages)
+	phonePeer := ui.NewSignal("c1")
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:      archive,
+			Characters:   chars,
+			Tab:          tab,
+			PhoneTab:     phoneTab,
+			PhonePeerID:  phonePeer,
+			ContentWidth: 960,
+		})
+	}, 1100, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{
+		"未读 1 条",
+		"身份：剑修",
+		"位置：正厅",
+		"心情：平静",
+		"状态：警戒、负伤",
+		"意图：查案",
+		"日程：练剑",
+		"好感 12 · 信任 30",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("contact detail card missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+
+	phonePeer.Set(GroupChatPeerID)
+	tt.Frame()
+	if tt.HasText("未读 1 条") || tt.HasText("身份：剑修") {
+		t.Fatalf("group chat should not show 1v1 contact detail card; texts=%q", tt.Texts())
+	}
+}
+
+func TestStageSceneActionAndFacilityChips(t *testing.T) {
+	archive := sampleArchive()
+	w := &archive.Sessions[0].World
+	w.Locations[0].Actions = []roleplay.SceneAction{
+		{ID: "act:tea", Label: "沏茶", AdvanceSlot: true},
+		{ID: "act:disabled", Label: "已禁用", Disabled: true},
+	}
+	w.Locations[0].Facilities = []roleplay.Facility{
+		{ID: "fac:desk", Name: "案几"},
+	}
+	w.GlobalActions = []roleplay.SceneAction{
+		{ID: "ga:rest", Label: "闭目养神", AdvanceSlot: false},
+	}
+
+	var clicked []roleplay.SuggestedAction
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:      archive,
+			Characters:   sampleCharacters(),
+			ContentWidth: 960,
+			OnSuggestedClick: func(act roleplay.SuggestedAction) {
+				clicked = append(clicked, act)
+			},
+		})
+	}, 1100, 1200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"场景行动", "设施", "沏茶", "闭目养神", "案几"} {
+		if !tt.HasText(want) {
+			t.Fatalf("stage missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("已禁用") {
+		t.Fatal("disabled action should not be rendered")
+	}
+	if err := tt.Click("沏茶"); err != nil {
+		t.Fatalf("click location action: %v", err)
+	}
+	if err := tt.Click("闭目养神"); err != nil {
+		t.Fatalf("click global action: %v", err)
+	}
+	if err := tt.Click("案几"); err != nil {
+		t.Fatalf("click facility: %v", err)
+	}
+	if len(clicked) != 3 {
+		t.Fatalf("clicked len = %d, want 3: %+v", len(clicked), clicked)
+	}
+	if clicked[0].Label != "沏茶" || !clicked[0].AdvanceSlot {
+		t.Fatalf("clicked[0] = %+v", clicked[0])
+	}
+	if clicked[1].Label != "闭目养神" || clicked[1].AdvanceSlot {
+		t.Fatalf("clicked[1] = %+v", clicked[1])
+	}
+	if clicked[2].Label != "查看设施：案几" {
+		t.Fatalf("clicked[2] = %+v", clicked[2])
+	}
+}
+
+func TestConfigRelationshipDimensionRulesAndLevels(t *testing.T) {
+	archive := sampleArchive()
+	dim := &archive.Sessions[0].World.Relationships.Dimensions[0]
+	dim.RiseRule = "共同历险升温"
+	dim.FallRule = "失信降温"
+	dim.Levels = []roleplay.RelationshipLevel{
+		{ID: "lv1", Name: "初识", Min: 0, Max: 30},
+	}
+	tab := ui.NewSignal(TabConfig)
+	rev := ui.NewSignal[uint64](0)
+	var configChanged int
+
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:              archive,
+			Characters:           sampleCharacters(),
+			Tab:                  tab,
+			Rev:                  rev,
+			ContentWidth:         960,
+			OnWorldConfigChanged: func() { configChanged++ },
+		})
+	}, 1100, 2600)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("等级区间（1）") {
+		t.Fatalf("missing levels section; texts=%q", tt.Texts())
+	}
+	if !tt.HasText("添加等级") || !tt.HasText("删除等级") {
+		t.Fatalf("missing add/delete level buttons; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("添加等级"); err != nil {
+		t.Fatalf("click add level: %v", err)
+	}
+	tt.Frame()
+	if len(dim.Levels) != 2 || configChanged == 0 {
+		t.Fatalf("after add level: len=%d changed=%d", len(dim.Levels), configChanged)
+	}
+	if err := tt.Click("删除等级"); err != nil {
+		t.Fatalf("click delete level: %v", err)
+	}
+	tt.Frame()
+	if len(dim.Levels) != 1 {
+		t.Fatalf("after delete level: len=%d, want 1", len(dim.Levels))
 	}
 }

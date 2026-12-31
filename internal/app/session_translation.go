@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -26,12 +27,7 @@ func (t *sessionTranslator) clearReaderTranslatedCache() {
 	}
 }
 
-// RebuildTranslationPlan re-segments the current source using 400-codepoint
-// managed chunks (with smart sentence break in the trailing 200 code points)
-// and rebuilds the hash cache. It is called on open and when the user presses 分段.
-func (t *sessionTranslator) RebuildTranslationPlan() {
-	s := t.session
-	source := t.Source.String()
+func plannedTranslationTargets(source string) []models.PlannedTranslation {
 	chunks := models.ManagedTranslationChunks(source)
 	plan := make([]models.PlannedTranslation, 0, len(chunks))
 	for _, chunk := range chunks {
@@ -44,7 +40,18 @@ func (t *sessionTranslator) RebuildTranslationPlan() {
 			Hash:  models.ContentHash(chunk),
 		})
 	}
-	t.TranslationPlan = plan
+	return plan
+}
+
+// RebuildTranslationPlan re-segments the current source using 400-codepoint
+// managed chunks (with smart sentence break in the trailing 200 code points)
+// and rebuilds the hash cache. It is called on open and when the user presses 分段.
+func (t *sessionTranslator) RebuildTranslationPlan() {
+	s := t.session
+	if migrateLegacyTranslationMeta(t) {
+		t.translationDirty++
+	}
+	t.TranslationPlan = plannedTranslationTargets(t.Source.String())
 	t.TranslationCache = models.TranslationCache(t.Translations, s.Project.ID)
 	t.translationIndex = make(map[string]int, len(t.Translations))
 	for i := range t.Translations {
@@ -120,6 +127,7 @@ func (t *sessionTranslator) applyTranslation(item models.PlannedTranslation, tex
 	if found >= 0 {
 		segment := &t.Translations[found]
 		segment.Segment = item.Index
+		segment.ChunkHash = models.ContentHash(text)
 		segment.Payload = text
 		segment.UpdatedAt = models.Now()
 		t.translationIndex[item.Hash] = found
@@ -518,4 +526,132 @@ func (t *sessionTranslator) RemoveGlossaryEntry(a *App, id string) {
 	s.Payload.TranslationGlossary = slices.Delete(s.Payload.TranslationGlossary, idx, idx+1)
 	s.scheduleSave(a)
 	t.bumpRev(a)
+}
+
+func (t *sessionTranslator) cachedBubbleTranslation(projectID, targetKey, sourceHash string) (string, bool) {
+	idx := slices.IndexFunc(t.Translations, func(seg models.TranslationSegment) bool {
+		return seg.Project == projectID &&
+			seg.Target == targetKey &&
+			seg.SourceHash == sourceHash &&
+			strings.TrimSpace(seg.Payload) != ""
+	})
+	if idx < 0 {
+		return "", false
+	}
+	return t.Translations[idx].Payload, true
+}
+
+func (t *sessionTranslator) saveBubbleTranslation(a *App, projectID, targetKey, sourceHash, text string) {
+	if idx := slices.IndexFunc(t.Translations, func(seg models.TranslationSegment) bool {
+		return seg.Project == projectID && seg.Target == targetKey
+	}); idx >= 0 {
+		t.Translations[idx].SourceHash = sourceHash
+		t.Translations[idx].ChunkHash = models.ContentHash(text)
+		t.Translations[idx].Payload = text
+		t.Translations[idx].UpdatedAt = models.Now()
+	} else {
+		t.Translations = append(t.Translations, models.TranslationSegment{
+			ID:         models.NewID(),
+			Owner:      a.settings.OwnerID,
+			Project:    projectID,
+			Target:     targetKey,
+			SourceHash: sourceHash,
+			ChunkHash:  models.ContentHash(text),
+			Payload:    text,
+			UpdatedAt:  models.Now(),
+		})
+	}
+	t.saveTranslationsNow(a)
+}
+
+func (t *sessionTranslator) translateBubbleText(
+	ctx context.Context,
+	a *App,
+	settings models.AppSettings,
+	provider models.ProviderSetting,
+	apiKey, source string,
+	glossary []models.TranslationGlossaryEntry,
+) (string, error) {
+	targets := plannedTranslationTargets(source)
+	translated := make([]string, len(targets))
+	var firstErr error
+	okAll := a.ai.RunTranslationBatch(ctx, settings, provider, apiKey, targets, glossary, func(item models.PlannedTranslation, out string) bool {
+		if item.Index >= 0 && item.Index < len(translated) {
+			translated[item.Index] = strings.TrimSpace(out)
+		}
+		return true
+	}, func(_ models.PlannedTranslation, err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+	})
+	if firstErr != nil {
+		return "", firstErr
+	}
+	if !okAll && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	parts := slices.DeleteFunc(translated, func(part string) bool { return part == "" })
+	return strings.Join(parts, "\n\n"), nil
+}
+
+func (t *sessionTranslator) startBubbleTranslate(
+	a *App,
+	c *writerController,
+	st *revisionState,
+	s *Session,
+	message *models.ChatMessage,
+	force bool,
+) {
+	source := strings.TrimSpace(message.Content())
+	if source == "" {
+		return
+	}
+	targetKey, srcHash := "bubble:"+message.ID, models.ContentHash(source)
+	st.bubbleRetranslate = func() {
+		t.startBubbleTranslate(a, c, st, s, message, true)
+	}
+	if !force {
+		if cached, ok := t.cachedBubbleTranslation(s.Project.ID, targetKey, srcHash); ok {
+			st.translateLoading, st.translateError, st.translateText = false, "", cached
+			writeSignal(a, st.translateOpen, true)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+	}
+	provider, _, ok := a.readyProvider(cmp.Or(a.translationProvider(), a.settings.ActiveProvider()))
+	if !ok {
+		return
+	}
+	st.translateLoading, st.translateError, st.translateText = true, "", ""
+	writeSignal(a, st.translateOpen, true)
+	bumpRevSignal(a, &c.writerControlsRev)
+
+	glossary := slices.Clone(s.Payload.TranslationGlossary)
+	settings := a.snapshot()
+	provCopy := *provider
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+	runSlotTask(a, &st.translateTask, taskrun.KindTranslation, "翻译气泡", 0, func(ctx context.Context, _ uint64) (string, error) {
+		return t.translateBubbleText(ctx, a, settings, provCopy, apiKey, source, glossary)
+	}, func(outcome slotTaskResult[string]) {
+		if !outcome.Current {
+			return
+		}
+		st.translateLoading = false
+		if outcome.Canceled {
+			a.tasks.Cancel(taskrun.KindTranslation, outcome.Run)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		if outcome.Err != nil {
+			st.translateError = outcome.Err.Error()
+			a.tasks.Fail(taskrun.KindTranslation, outcome.Run, st.translateError)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		st.translateText = outcome.Value
+		t.saveBubbleTranslation(a, s.Project.ID, targetKey, srcHash, outcome.Value)
+		a.tasks.Complete(taskrun.KindTranslation, outcome.Run, "已完成气泡翻译")
+		bumpRevSignal(a, &c.writerControlsRev)
+	})
 }

@@ -173,6 +173,7 @@ type AppSettings struct {
 	ConversationSummaryThresholdPercent int              `json:"conversationSummaryThresholdPercent"`
 	ExcludeAssistantChatHistory         bool             `json:"excludeAssistantChatHistory"`
 	ChatShortcuts                       []ChatShortcut   `json:"chatShortcuts,omitempty"`
+	FavoriteModelIDs                    []string         `json:"favoriteModelIds,omitempty"`
 	ReaderFont                          ReaderFontChoice `json:"readerFont,omitempty"`
 	UIFont                              ReaderFontChoice `json:"uiFont,omitempty"`
 

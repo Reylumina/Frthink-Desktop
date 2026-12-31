@@ -128,6 +128,7 @@ type TranslationSegment struct {
 	Project    string `json:"project"`
 	Target     string `json:"target"`
 	SourceHash string `json:"sourceHash"`
+	ChunkHash  string `json:"chunkHash,omitempty"`
 	Segment    int    `json:"segment"`
 	Payload    string `json:"payload"`
 	UpdatedAt  Date   `json:"updatedAt"`
@@ -135,6 +136,10 @@ type TranslationSegment struct {
 
 // DefaultTranslationTarget is the marker used for manuscript translations.
 const DefaultTranslationTarget = "body"
+
+// ManualTranslationTarget stores manually imported manuscript translations so
+// they coexist with AI-generated segments without overwriting them.
+const ManualTranslationTarget = "body:manual"
 
 // NewTranslationSegment builds a segment with the default target.
 func NewTranslationSegment(owner, project, sourceHash string, segment int, payload string) TranslationSegment {
@@ -144,6 +149,7 @@ func NewTranslationSegment(owner, project, sourceHash string, segment int, paylo
 		Project:    project,
 		Target:     DefaultTranslationTarget,
 		SourceHash: sourceHash,
+		ChunkHash:  ContentHash(payload),
 		Segment:    segment,
 		Payload:    payload,
 		UpdatedAt:  Now(),
@@ -159,6 +165,7 @@ func (t *TranslationSegment) UnmarshalJSON(data []byte) error {
 		Project    string `json:"project"`
 		Target     string `json:"target"`
 		SourceHash string `json:"sourceHash"`
+		ChunkHash  string `json:"chunkHash"`
 		Segment    *int   `json:"segment"`
 		Index      *int   `json:"index"`
 		Payload    string `json:"payload"`
@@ -174,6 +181,10 @@ func (t *TranslationSegment) UnmarshalJSON(data []byte) error {
 		t.SourceHash = ""
 	} else {
 		t.SourceHash = raw.SourceHash
+	}
+	t.ChunkHash = raw.ChunkHash
+	if t.ChunkHash == "" {
+		t.ChunkHash = t.SourceHash
 	}
 	t.ID = raw.ID
 	if t.ID == "" {

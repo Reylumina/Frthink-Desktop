@@ -46,6 +46,25 @@ type Session struct {
 type PendingTransition struct {
 	Time          string `json:"time"`
 	DestinationID string `json:"destinationId"`
+	AdvanceSlots  int    `json:"advanceSlots,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+// TransitionRequest describes an LLM-predicted route move or time-skip request.
+type TransitionRequest struct {
+	DestinationID string `json:"destinationId,omitempty"`
+	AdvanceSlots  int    `json:"advanceSlots,omitempty"`
+	Resume        bool   `json:"resume,omitempty"`
+}
+
+// TransitionPrediction is the parsed JSON output from the transition predictor.
+type TransitionPrediction struct {
+	Span              string `json:"span"` // "SHORT" / "DAYS" / "LONG"
+	StopForPlayer     bool   `json:"stopForPlayer"`
+	StopReason        string `json:"stopReason,omitempty"`
+	Narration         string `json:"narration,omitempty"`
+	ArrivedLocationID string `json:"arrivedLocationId,omitempty"`
+	ElapsedSlots      int    `json:"elapsedSlots,omitempty"`
 }
 
 // Turn represents one settled step in a session.
@@ -61,6 +80,7 @@ type Turn struct {
 	SuggestedActions   []SuggestedAction `json:"suggestedActions,omitempty"`
 	Changes            []string          `json:"changes,omitempty"`
 	Locked             bool              `json:"locked,omitempty"`
+	BeforeWorld        *World            `json:"beforeWorld,omitempty"`
 	Variants           []TurnVariant     `json:"variants,omitempty"`
 	ActiveVariantIndex int               `json:"activeVariantIndex,omitempty"`
 	CreatedAt          models.Date       `json:"createdAt"`

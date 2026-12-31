@@ -72,7 +72,7 @@ func TestPCCoreAuthAndDistillationLifecycle(t *testing.T) {
 		!bytes.Contains(w.Body.Bytes(), []byte(`"context_tokens"`)) ||
 		!bytes.Contains(w.Body.Bytes(), []byte(`"fts":"trigram"`)) ||
 		!bytes.Contains(w.Body.Bytes(), []byte(`"taskIsolationVersion":1`)) ||
-		!bytes.Contains(w.Body.Bytes(), []byte(`"workspaceProtocol":"online-heavy-workspace-v2"`)) {
+		!bytes.Contains(w.Body.Bytes(), []byte(`"workspaceProtocol":"distill-edit-v1"`)) {
 		t.Fatalf("capabilities wire mismatch: status=%d body=%s", w.Code, w.Body.String())
 	}
 
@@ -465,7 +465,7 @@ func TestDistillationPauseResumeDeleteAndBindingConflict(t *testing.T) {
 		IdempotencyKey:    "idem-bind-1",
 		ClientRequestID:   "cr-bind-1",
 		Binding:           binding,
-		WorkspaceProtocol: "online-heavy-workspace-v2",
+		WorkspaceProtocol: "distill-edit-v1",
 	}
 	jw := do(http.MethodPost, "/v1/distillation/jobs", req)
 	if jw.Code != http.StatusCreated {
@@ -473,7 +473,7 @@ func TestDistillationPauseResumeDeleteAndBindingConflict(t *testing.T) {
 	}
 	var job models.DistillationJob
 	_ = json.Unmarshal(jw.Body.Bytes(), &job)
-	if job.ClientRequestID != "cr-bind-1" || job.Binding == nil || *job.Binding != *binding || job.WorkspaceProtocol != "online-heavy-workspace-v2" {
+	if job.ClientRequestID != "cr-bind-1" || job.Binding == nil || *job.Binding != *binding || job.WorkspaceProtocol != "distill-edit-v1" {
 		t.Fatalf("job did not echo binding/workspaceProtocol: %+v", job)
 	}
 
@@ -523,6 +523,23 @@ func TestDistillationPauseResumeDeleteAndBindingConflict(t *testing.T) {
 	}
 	if job.State != "completed" {
 		t.Fatalf("expected completed after resume, got %q", job.State)
+	}
+
+	// Legacy/mismatched workspaceProtocol must be rejected with 409 on resume.
+	legacyReq := models.CreateJobRequest{
+		SourceID:          src.ID,
+		IdempotencyKey:    "idem-legacy-1",
+		WorkspaceProtocol: "legacy-ws-v0",
+	}
+	ljw := do(http.MethodPost, "/v1/distillation/jobs", legacyReq)
+	if ljw.Code != http.StatusCreated {
+		t.Fatalf("create legacy job: %d %s", ljw.Code, ljw.Body.String())
+	}
+	var legacyJob models.DistillationJob
+	_ = json.Unmarshal(ljw.Body.Bytes(), &legacyJob)
+	lrw := do(http.MethodPost, "/v1/distillation/jobs/"+legacyJob.ID+"/resume", map[string]any{})
+	if lrw.Code != http.StatusConflict {
+		t.Fatalf("expected 409 resuming mismatched workspaceProtocol, got %d %s", lrw.Code, lrw.Body.String())
 	}
 
 	// Delete job and source.

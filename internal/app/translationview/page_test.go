@@ -247,3 +247,77 @@ func TestRunningState(t *testing.T) {
 	}
 	assertReactiveClean(t, tt)
 }
+
+func TestInlineSegmentEdit(t *testing.T) {
+	props := baseProps()
+	props.Source = sourceEditor("第一段原文。")
+	props.Plan = []models.PlannedTranslation{
+		{Index: 0, Text: "第一段原文。", Hash: "hash-a"},
+	}
+	props.TranslationCache = map[string]string{
+		"hash-a": "旧译文。",
+	}
+	props.Done = 1
+	props.Total = 1
+
+	editedIdx := -1
+	var editedText string
+	props.OnEditSegment = func(index int, newText string) {
+		editedIdx = index
+		editedText = newText
+	}
+
+	tt := ui.NewTester(func() { Render(props) }, 1280, 820)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("编辑译文") {
+		t.Fatalf("missing 编辑译文 action: %q", tt.Texts())
+	}
+	if err := tt.Click("编辑译文"); err != nil {
+		t.Fatalf("click 编辑译文: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("保存修改") || !tt.HasText("取消") {
+		t.Fatalf("inline editor controls missing: %q", tt.Texts())
+	}
+
+	// Cancel closes editor without firing callback.
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if editedIdx != -1 {
+		t.Fatalf("cancel should not call OnEditSegment, got index %d", editedIdx)
+	}
+	if tt.HasText("保存修改") {
+		t.Fatalf("editor stayed open after cancel: %q", tt.Texts())
+	}
+
+	// Reopen, edit draft, and save.
+	if err := tt.Click("编辑译文"); err != nil {
+		t.Fatalf("reopen 编辑译文: %v", err)
+	}
+	tt.Frame()
+	if info, ok := tt.AccessByRole(ui.RoleTextField, "编辑译文内容"); ok {
+		tt.ClickAt(info.Bounds.Center())
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Frame()
+		tt.Type("新译文。")
+		tt.Frame()
+	} else {
+		t.Fatalf("inline editor textarea missing: %+v", tt.AccessAll())
+	}
+	if err := tt.Click("保存修改"); err != nil {
+		t.Fatalf("click 保存修改: %v", err)
+	}
+	tt.Frame()
+	if editedIdx != 0 || editedText != "新译文。" {
+		t.Fatalf("OnEditSegment got (%d, %q), want (0, %q)", editedIdx, editedText, "新译文。")
+	}
+	if tt.HasText("保存修改") {
+		t.Fatalf("editor stayed open after save: %q", tt.Texts())
+	}
+	assertReactiveClean(t, tt)
+}

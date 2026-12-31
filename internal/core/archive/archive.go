@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/roleplay"
 )
 
 const (
@@ -109,7 +110,7 @@ func ExportProjectWithRoleplayJSON(project models.Project, payload models.Projec
 	inner := buildProjectPayload(ExportProject{
 		Project: project, Payload: payload, Universe: universe,
 		Source: source, Translations: translations, Narrative: narrativeWorkspace,
-		StoryGraph: storyGraph, RoleplayArchive: roleplayArchive,
+		StoryGraph: storyGraph, RoleplayArchive: roleplayArchiveForExport(roleplayArchive),
 	}, now)
 	var out bytes.Buffer
 	if err := writeCompressedJSON(&out, ProjectFormat, now, func(w io.Writer) error {
@@ -120,6 +121,28 @@ func ExportProjectWithRoleplayJSON(project models.Project, payload models.Projec
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+func roleplayArchiveForExport(raw json.RawMessage) json.RawMessage {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return raw
+	}
+	var probe struct {
+		Sessions json.RawMessage `json:"sessions"`
+		World    json.RawMessage `json:"world"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil || (len(probe.Sessions) == 0 && len(probe.World) == 0) {
+		return raw
+	}
+	arch, err := roleplay.DecodeArchive(raw)
+	if err != nil {
+		return raw
+	}
+	encoded, err := roleplay.EncodeArchiveAndroid(arch)
+	if err != nil {
+		return raw
+	}
+	return encoded
 }
 
 // ReadFile parses and validates a JSON backup file.

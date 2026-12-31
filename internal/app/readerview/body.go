@@ -238,28 +238,87 @@ func translatedTextBody(props Props, typography Typography, width float32) {
 		emptyState(kit.IconTranslate, "暂无译文", "先在翻译工作台完成翻译。", "前往翻译工作台", props.OnGoTranslate)
 		return
 	}
-	ui.List(translated, func(paragraph models.Paragraph) int { return paragraph.UTF16 }, func(paragraph models.Paragraph, _ ui.ListRow) {
-		translatedParagraphRow(paragraph, typography, width)
-	}).RowLabel(func(paragraph models.Paragraph) string {
-		return textutil.Preview(paragraph.Text, 40)
-	}).Scrollbars(false).Style(style.Padding(design.Space6, 0, design.Space6, 0), style.Grow(1))
+	indexes := make([]int, len(translated))
+	for i := range indexes {
+		indexes[i] = i
+	}
+	list := ui.List(indexes, func(index int) int {
+		return translated[index].UTF16
+	}, func(index int, _ ui.ListRow) {
+		translatedParagraphRow(props, index, translated[index], typography, width)
+	}).RowLabel(func(index int) string {
+		return textutil.Preview(translated[index].Text, 40)
+	})
+	list.Style(style.Padding(design.Space6, 0, design.Space6, 0), style.Grow(1)).Scrollbars(false)
+	if props.OnListReady != nil {
+		props.OnListReady(list)
+	}
+	if props.PendingJumpRow > 0 && props.PendingJumpRow <= len(translated) {
+		list.ScrollTo(props.PendingJumpRow-1, style.Start)
+		if props.OnJumpConsumed != nil {
+			props.OnJumpConsumed()
+		}
+	}
 }
 
-func translatedParagraphRow(paragraph models.Paragraph, typography Typography, width float32) {
+func translatedParagraphRow(props Props, index int, paragraph models.Paragraph, typography Typography, width float32) {
+	currentMatch := isCurrentMatch(props, index)
+	text := paragraph.Text
+	if props.TranslationChineseQuotes {
+		text = convertChineseQuotes(text)
+	}
+	if props.TranslationTypeset {
+		text = textutil.Indent(text)
+	}
 	ui.Row().Style(
 		style.Justify(style.Center),
 		style.Padding(0, 0, float32(typography.ParagraphGap), 0),
 	).Children(func() {
 		ui.Column().Style(style.Width(width)).Children(func() {
-			ui.Text(textutil.Indent(paragraph.Text)).Style(
-				style.Font(typography.FontFamily),
-				style.FontSize(float32(typography.FontSize)),
-				style.LineHeight(float32(typography.LineHeight)),
-				style.TextColor(style.Palette.Text),
-				style.Width(style.Fill),
-			)
+			ui.Text(text).Style(paragraphStyle(typography, currentMatch)...)
 		})
 	})
+}
+
+// convertChineseQuotes converts paired straight ASCII quotes to Chinese curly quotes.
+func convertChineseQuotes(text string) string {
+	if !strings.ContainsAny(text, "\"'") {
+		return text
+	}
+	runes := []rune(text)
+	var b strings.Builder
+	b.Grow(len(text))
+	openDouble := true
+	openSingle := true
+	for i, r := range runes {
+		switch r {
+		case '"':
+			if openDouble {
+				b.WriteRune('“')
+			} else {
+				b.WriteRune('”')
+			}
+			openDouble = !openDouble
+		case '\'':
+			if i > 0 && i+1 < len(runes) && isASCIIAlphaNum(runes[i-1]) && isASCIIAlphaNum(runes[i+1]) {
+				b.WriteRune(r)
+				continue
+			}
+			if openSingle {
+				b.WriteRune('‘')
+			} else {
+				b.WriteRune('’')
+			}
+			openSingle = !openSingle
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isASCIIAlphaNum(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
 }
 
 func originalTextBody(props Props, typography Typography, width float32) {

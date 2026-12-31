@@ -25,8 +25,10 @@ func renderStageTab(p Props) {
 		style.Gap(design.Space3),
 	).Children(func() {
 		renderSessionStrip(p, sess)
+		renderPendingTransitionBanner(ui.Current(), p, sess)
 		renderSceneHeader(p, world)
-		renderTranscript(p, sess)
+		renderStageBody(p, sess)
+		renderSceneActionChips(p, sess)
 		renderSuggestedActions(p, sess)
 		renderComposer(p, world)
 	})
@@ -84,6 +86,7 @@ func renderSessionStrip(p Props, active *roleplay.Session) {
 			})
 		}
 		ui.Spacer().Style(style.Grow(1))
+		renderPlaybackModeToggle(c, p)
 		kit.QuietButton("新建分支").OnClick(func() {
 			p.BranchTitleInput.Set("")
 			p.BranchDialogOpen.Set(true)
@@ -546,6 +549,11 @@ func renderComposer(p Props, world roleplay.World) {
 			kit.QuietButton("推进时间").OnClick(func() {
 				if p.OnAdvanceTime != nil {
 					p.OnAdvanceTime(1)
+				}
+			})
+			kit.QuietButton("推演前进").OnClick(func() {
+				if p.OnPredictTime != nil {
+					p.OnPredictTime(1)
 				}
 			})
 			if hasHiding {

@@ -309,10 +309,16 @@ func (c *writerController) writingPlanDialog(s *Session) {
 				},
 				OnAddStage: func(planID string) {
 					c.mutatePlanByID(s, planID, true, func(p *models.WritingPlan) bool {
+						if len(p.Stages) >= models.WritingPlanMaxStages {
+							return false
+						}
 						p.Stages = append(p.Stages, models.WritingPlanStage{
-							ID: models.NewID(), Title: fmt.Sprintf("阶段 %d", len(p.Stages)+1),
-							WordSharePercent: 10, Status: models.WritingPlanStagePending,
+							ID:               models.NewID(),
+							Title:            fmt.Sprintf("阶段 %d", len(p.Stages)+1),
+							WordSharePercent: 10,
+							Status:           models.WritingPlanStagePending,
 						})
+						p.Normalize()
 						return true
 					})
 				},
@@ -322,7 +328,7 @@ func (c *writerController) writingPlanDialog(s *Session) {
 							return false
 						}
 						p.Stages = slices.Delete(p.Stages, idx, idx+1)
-						p.ActiveStageIndex = min(p.ActiveStageIndex, len(p.Stages)-1)
+						p.Normalize()
 						return true
 					})
 				},
@@ -330,7 +336,14 @@ func (c *writerController) writingPlanDialog(s *Session) {
 					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.Title = v })
 				},
 				OnUpdateStageShare: func(id string, idx int, v int) {
-					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.WordSharePercent = v })
+					c.mutatePlanByID(s, id, true, func(p *models.WritingPlan) bool {
+						if idx < 0 || idx >= len(p.Stages) {
+							return false
+						}
+						p.Stages[idx].WordSharePercent = max(models.WritingPlanMinShare, min(models.WritingPlanMaxShare, v))
+						p.Normalize()
+						return true
+					})
 				},
 				OnUpdateStageOutline: func(id string, idx int, v string) {
 					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.Outline = v })
@@ -380,6 +393,23 @@ func (c *writerController) togglePlanEnabled(s *Session, planID string) {
 	}
 }
 
+func summarizePlanWorldContext(world models.WorldBook) string {
+	var parts []string
+	if t := strings.TrimSpace(world.Setting); t != "" {
+		parts = append(parts, t)
+	}
+	if t := strings.TrimSpace(world.CurrentState); t != "" {
+		parts = append(parts, "当前状态："+t)
+	}
+	if t := strings.TrimSpace(world.PlotOutline); t != "" {
+		parts = append(parts, "剧情梗概："+t)
+	}
+	if len(world.Relationships) > 0 {
+		parts = append(parts, "人物关系："+strings.Join(world.Relationships, "；"))
+	}
+	return strings.Join(parts, "\n")
+}
+
 func (c *writerController) runPlanTask(
 	s *Session,
 	label, title, doneToast string,
@@ -404,8 +434,13 @@ func (c *writerController) runPlanTask(
 	provCopy := *provider
 	apiKey := a.providerCtrl.providerAPIKey(provider)
 	in := workflow.WritingPlanInput{
-		Goal: goal, TotalTargetWords: totalWords, Manuscript: s.Body.String(),
-		Plans: models.ClonePlans(s.Payload.WritingPlans), Characters: models.CloneCharacterCards(s.Payload.World.Characters),
+		SystemPrefix:     settings.EffectiveGlobalPreset(),
+		WorldContext:     summarizePlanWorldContext(s.Payload.World),
+		Goal:             goal,
+		TotalTargetWords: totalWords,
+		Manuscript:       s.Body.String(),
+		Plans:            models.ClonePlans(s.Payload.WritingPlans),
+		Characters:       models.CloneCharacterCards(s.Payload.World.Characters),
 	}
 	runSlotTask(a, &c.planTask, taskrun.KindWritingPlan, title, 0, func(ctx context.Context, _ uint64) (models.WritingPlan, error) {
 		return work(ctx, settings, provCopy, apiKey, in)
@@ -596,72 +631,10 @@ func (c *writerController) continueFromBubble(s *Session, message *models.ChatMe
 }
 
 func (c *writerController) openBubbleTranslate(s *Session, message *models.ChatMessage) {
-	a := c.app
 	if s == nil || message == nil {
 		return
 	}
-	source := strings.TrimSpace(message.Content())
-	if source == "" {
-		return
-	}
-	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
-	if !ok {
-		return
-	}
-	st := c.ensureRevision()
-	st.translateLoading = true
-	st.translateError = ""
-	st.translateText = ""
-	writeSignal(a, st.translateOpen, true)
-	bumpRevSignal(a, &c.writerControlsRev)
-
-	targets := models.TranslationPlan(source)
-	glossary := slices.Clone(s.Payload.TranslationGlossary)
-	settings := a.snapshot()
-	provCopy := *provider
-	apiKey := a.providerCtrl.providerAPIKey(provider)
-
-	runSlotTask(a, &st.translateTask, taskrun.KindTranslation, "翻译气泡", 0, func(ctx context.Context, _ uint64) (string, error) {
-		translated := make([]string, len(targets))
-		var firstErr error
-		okAll := a.ai.RunTranslationBatch(ctx, settings, provCopy, apiKey, targets, glossary, func(item models.PlannedTranslation, out string) bool {
-			if item.Index >= 0 && item.Index < len(translated) {
-				translated[item.Index] = strings.TrimSpace(out)
-			}
-			return true
-		}, func(_ models.PlannedTranslation, err error) {
-			if firstErr == nil {
-				firstErr = err
-			}
-		})
-		if firstErr != nil {
-			return "", firstErr
-		}
-		if !okAll && ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		parts := slices.DeleteFunc(translated, func(part string) bool { return part == "" })
-		return strings.Join(parts, "\n\n"), nil
-	}, func(outcome slotTaskResult[string]) {
-		if !outcome.Current {
-			return
-		}
-		st.translateLoading = false
-		if outcome.Canceled {
-			a.tasks.Cancel(taskrun.KindTranslation, outcome.Run)
-			bumpRevSignal(a, &c.writerControlsRev)
-			return
-		}
-		if outcome.Err != nil {
-			st.translateError = outcome.Err.Error()
-			a.tasks.Fail(taskrun.KindTranslation, outcome.Run, st.translateError)
-			bumpRevSignal(a, &c.writerControlsRev)
-			return
-		}
-		st.translateText = outcome.Value
-		a.tasks.Complete(taskrun.KindTranslation, outcome.Run, "已完成气泡翻译")
-		bumpRevSignal(a, &c.writerControlsRev)
-	})
+	s.translator.startBubbleTranslate(c.app, c, c.ensureRevision(), s, message, false)
 }
 
 func (c *writerController) bubbleTranslateDialog() {
@@ -671,15 +644,17 @@ func (c *writerController) bubbleTranslateDialog() {
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()
 			writerview.RenderBubbleTranslateDialog(panel, writerview.BubbleTranslateDialogProps{
-				Loading:   st.translateLoading,
-				ErrorText: st.translateError,
-				Text:      st.translateText,
-				OnCopy:    func() { a.copyMessageText(st.translateText) },
+				Loading:       st.translateLoading,
+				ErrorText:     st.translateError,
+				Text:          st.translateText,
+				OnRetranslate: st.bubbleRetranslate,
+				OnCopy:        func() { a.copyMessageText(st.translateText) },
 				OnClose: func() {
 					if st.translateLoading {
 						st.translateTask.Stop()
 						st.translateLoading = false
 					}
+					st.bubbleRetranslate = nil
 					writeSignal(a, st.translateOpen, false)
 				},
 			})

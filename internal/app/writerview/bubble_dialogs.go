@@ -69,11 +69,12 @@ func RenderBubbleEditDialog(panel ui.Element, props BubbleEditDialogProps) {
 // BubbleTranslateDialogProps configures the modal dialog displaying the
 // translated text of an assistant reply.
 type BubbleTranslateDialogProps struct {
-	Loading   bool
-	ErrorText string
-	Text      string
-	OnCopy    func()
-	OnClose   func()
+	Loading       bool
+	ErrorText     string
+	Text          string
+	OnRetranslate func()
+	OnCopy        func()
+	OnClose       func()
 }
 
 // RenderBubbleTranslateDialog draws a clean modal dialog showing translation
@@ -142,6 +143,9 @@ func RenderBubbleTranslateDialog(panel ui.Element, props BubbleTranslateDialogPr
 
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			ui.Spacer().Style(style.Grow(1))
+			if !props.Loading && props.OnRetranslate != nil {
+				kit.TextAction("重新翻译").OnClick(props.OnRetranslate)
+			}
 			if !props.Loading && strings.TrimSpace(props.Text) != "" && props.OnCopy != nil {
 				SendButton("复制译文", design.ControlHeight).OnClick(props.OnCopy)
 			}

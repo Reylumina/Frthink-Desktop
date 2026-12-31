@@ -69,6 +69,7 @@ type Props struct {
 	PhonePeerID *ui.Signal[string]
 	PhoneInput  *ui.Signal[string]
 	MomentInput *ui.Signal[string]
+	GalgameMode *ui.Signal[bool]
 
 	// Dialog signals (initialized with defaults when nil).
 	SummaryDialogOpen  *ui.Signal[bool]
@@ -85,19 +86,25 @@ type Props struct {
 	OnStop          func()
 
 	// Stage turn callbacks.
-	OnSpeak          func(text string)
-	OnObserve        func()
-	OnChooseOption   func(turnID, option string)
-	OnSuggestedClick func(action roleplay.SuggestedAction)
-	OnReplayTurn     func(turnID string)
-	OnSwitchVariant  func(turnID string, variantIdx int)
-	OnAdvanceTime    func(slots int)
-	OnEnterStealth   func(spotID string)
-	OnLeaveStealth   func()
-	OnMovePosition   func(charID, locationID string)
-	OnSummarize      func()
+	OnSpeak            func(text string)
+	OnObserve          func()
+	OnChooseOption     func(turnID, option string)
+	OnSuggestedClick   func(action roleplay.SuggestedAction)
+	OnReplayTurn       func(turnID string)
+	OnSwitchVariant    func(turnID string, variantIdx int)
+	OnAdvanceTime      func(slots int)
+	OnResumeTransition func()
+	OnClearTransition  func()
+	OnPredictMove      func(destLocationID string)
+	OnPredictTime      func(slots int)
+	OnStepPlayback     func(turnID string, offset int)
+	OnEnterStealth     func(spotID string)
+	OnLeaveStealth     func()
+	OnMovePosition     func(charID, locationID string)
+	OnSummarize        func()
 
 	// Phone and moments callbacks.
+	OnSelectPhonePeer  func(peerID string)
 	OnSendPhoneMessage func(peerID, text string)
 	OnRefreshMoments   func()
 	OnPostMoment       func(text string)
@@ -123,6 +130,7 @@ type Props struct {
 func Render(p Props) {
 	p = p.withDefaults()
 	c := ui.Current()
+	lastTab := p.Tab.Peek()
 	ui.Column().Style(kit.FillAreaStyle, kit.BgPaper()).Children(func() {
 		renderHeader(p)
 		renderTabStrip(p)
@@ -145,6 +153,13 @@ func Render(p Props) {
 				ui.Dynamic(func() {
 					p.Rev.Get()
 					active := p.Tab.Get()
+					if active == TabPhone && lastTab != TabPhone && p.OnSelectPhonePeer != nil {
+						peerID := cmp.Or(p.PhonePeerID.Peek(), GroupChatPeerID)
+						ui.AfterFrame(func() {
+							p.OnSelectPhonePeer(peerID)
+						})
+					}
+					lastTab = active
 					ui.Column().Key("roleplay-tab:"+string(active)).Style(
 						style.Grow(1),
 						style.Height(style.Fill),
@@ -208,6 +223,9 @@ func (p Props) withDefaults() Props {
 	}
 	if p.MomentInput == nil {
 		p.MomentInput = ui.NewSignal("")
+	}
+	if p.GalgameMode == nil {
+		p.GalgameMode = ui.NewSignal(false)
 	}
 	if p.SummaryDialogOpen == nil {
 		p.SummaryDialogOpen = ui.NewSignal(false)

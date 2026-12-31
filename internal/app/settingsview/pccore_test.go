@@ -280,3 +280,73 @@ func TestRenderPCCoreCardRemotePairingAndTasks(t *testing.T) {
 		t.Fatalf("pausedID=%q resumedID=%q", pausedID, resumedID)
 	}
 }
+
+func TestRenderPCCoreCardRemoteModesAndLANProfiles(t *testing.T) {
+	rev := ui.NewSignal[uint64](0)
+	mode := "lan"
+	lanURL := "http://192.168.1.10:19888"
+	tsURL := "http://100.64.0.1:19888"
+	relayURL := "https://relay.example.com"
+	var added bool
+	var selectedID, deletedID string
+
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			_ = rev.Get()
+			RenderPCCoreCard(PCCoreCardProps{
+				BackendLabels:      []string{"在线蒸馏（当前模型）"},
+				BackendChoice:      "在线蒸馏（当前模型）",
+				BindOptions:        []PCCoreBindOption{{Key: "loopback", Label: "仅本机回环 (127.0.0.1)"}},
+				BindChoice:         "仅本机回环 (127.0.0.1)",
+				RemoteMode:         mode,
+				OnRemoteModeChange: func(next string) { mode = next; rev.Set(rev.Peek() + 1) },
+				RemoteURL:          &lanURL,
+				RemoteTailscaleURL: &tsURL,
+				RemoteRelayURL:     &relayURL,
+				RemoteLANProfiles: []RemoteLANProfileItem{
+					{ID: "p1", Name: "家里", BaseURL: "http://192.168.1.10:19888", Active: true},
+					{ID: "p2", Name: "工作室", BaseURL: "http://192.168.2.20:19888", Active: false},
+				},
+				OnRemoteAddLAN:    func() { added = true },
+				OnRemoteSelectLAN: func(id string) { selectedID = id },
+				OnRemoteDeleteLAN: func(id string) { deletedID = id },
+			})
+		})
+	}, 960, 1200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"局域网", "Tailscale", "中继", "局域网地址组", "添加地址", "家里", "工作室", "选用", "删除地址"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("添加地址"); err != nil {
+		t.Fatalf("click 添加地址: %v", err)
+	}
+	if err := tt.Click("选用"); err != nil {
+		t.Fatalf("click 选用: %v", err)
+	}
+	if err := tt.Click("删除地址"); err != nil {
+		t.Fatalf("click 删除地址: %v", err)
+	}
+	if !added || selectedID != "p2" || deletedID == "" {
+		t.Fatalf("added=%v selectedID=%q deletedID=%q", added, selectedID, deletedID)
+	}
+
+	if err := tt.Click("Tailscale"); err != nil {
+		t.Fatalf("click Tailscale: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("Tailscale 地址") {
+		t.Fatalf("expected Tailscale 地址; texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("中继"); err != nil {
+		t.Fatalf("click 中继: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("中继地址") {
+		t.Fatalf("expected 中继地址; texts=%q", tt.Texts())
+	}
+}

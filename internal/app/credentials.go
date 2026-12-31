@@ -95,7 +95,34 @@ func (c *providersController) reconcileCredentials() bool {
 	if changed {
 		a.syncProvidersFromSettings()
 	}
+	c.syncAllCredentialPools()
 	return changed
+}
+
+func (c *providersController) syncCredentialPool(providerID string) {
+	if c == nil || c.app == nil || c.app.ai == nil || strings.TrimSpace(providerID) == "" {
+		return
+	}
+	own := c.credentialsFor(providerID)
+	keys := make([]string, 0, len(own))
+	for _, profile := range own {
+		if profile == nil || !profile.EnabledInPool {
+			continue
+		}
+		if key := strings.TrimSpace(c.APIKey(credentialAccount(profile.ID))); key != "" {
+			keys = append(keys, key)
+		}
+	}
+	c.app.ai.SetCredentialPool(providerID, keys)
+}
+
+func (c *providersController) syncAllCredentialPools() {
+	if c == nil || c.app == nil || c.app.ai == nil {
+		return
+	}
+	for _, p := range c.app.settings.Providers {
+		c.syncCredentialPool(p.ID)
+	}
 }
 
 // dedupeCredentialNames drops the duplicate-named profiles a provider ended up
@@ -175,6 +202,7 @@ func (c *providersController) deleteCredential(provider *models.ProviderSetting)
 	c.pruneCredential(id)
 	c.ensureCredentialProfiles()
 	c.apiKeyDraft = c.providerAPIKey(provider)
+	c.syncCredentialPool(provider.ID)
 	c.app.scheduleSettingsSave()
 	c.bumpProviderRev()
 }

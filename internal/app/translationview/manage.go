@@ -44,13 +44,14 @@ func renderManageView(p Props) {
 		)
 		col.Children(func() {
 			manageSummaryCard(p)
+			manageBubbleTranslationsCard(p)
 			manageRemoteTasksCard(p)
 		})
 	})
 }
 
 func manageSummaryCard(p Props) {
-	hasTranslated := p.Done > 0
+	hasTranslated := p.Done > 0 || (p.ManualMode && p.ManualCount > 0)
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space4)).Children(func() {
 		ui.Text("译文概览").Style(
 			style.FontSize(design.TypeHeadingSize),
@@ -61,6 +62,36 @@ func manageSummaryCard(p Props) {
 			manageStat("已译段数", fmt.Sprintf("%d", p.Done))
 			manageStat("总段数", fmt.Sprintf("%d", p.Total))
 			manageStat("原文字数", fmt.Sprintf("%d", p.SourceCharCount))
+			manageStat("AI 译文段", fmt.Sprintf("%d", p.AICount))
+			manageStat("手动导入段", fmt.Sprintf("%d", p.ManualCount))
+		})
+		ui.Textf("已缓存气泡译文：%d 条", p.BubbleCount).Style(
+			style.FontSize(design.TypeCaptionSize),
+			kit.TextMuted(),
+			style.FontFeatures("tnum"),
+		)
+		kit.HairlineRule()
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Text("当前译文来源").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
+			aiBtn := kit.SecondaryButton("使用 AI 译文")
+			if !p.ManualMode {
+				aiBtn = kit.PrimaryButton("使用 AI 译文")
+			}
+			aiBtn.OnClick(func() {
+				if p.ManualMode && p.OnSetManualMode != nil {
+					p.OnSetManualMode(false)
+				}
+			})
+			manualBtn := kit.SecondaryButton("使用手动导入译文")
+			if p.ManualMode {
+				manualBtn = kit.PrimaryButton("使用手动导入译文")
+			}
+			manualBtn.Disabled(p.ManualCount == 0 && !p.ManualMode)
+			manualBtn.OnClick(func() {
+				if !p.ManualMode && p.OnSetManualMode != nil {
+					p.OnSetManualMode(true)
+				}
+			})
 		})
 		kit.HairlineRule()
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
@@ -85,6 +116,54 @@ func manageStat(label, value string) {
 			kit.TextInk(),
 			style.FontFeatures("tnum"),
 		)
+	})
+}
+
+func manageBubbleTranslationsCard(p Props) {
+	if len(p.BubbleTranslations) == 0 {
+		return
+	}
+	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+			ui.Text("气泡译文").Style(
+				style.FontSize(design.TypeHeadingSize),
+				style.FontWeight(600),
+				kit.TextInk(),
+				style.Grow(1),
+			)
+			kit.StatusBadge(fmt.Sprintf("%d 条", len(p.BubbleTranslations)), kit.StatusNeutral)
+		})
+		kit.HairlineRule()
+		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space3)).Children(func() {
+			for i, item := range p.BubbleTranslations {
+				if i > 0 {
+					kit.HairlineRule()
+				}
+				ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+						ui.Text(item.Label).Style(
+							style.FontSize(design.TypeSmallSize),
+							style.FontWeight(500),
+							kit.TextInk(),
+							style.Grow(1),
+							style.SingleLine(true),
+						)
+						kit.DangerAction("删除").OnClick(func() {
+							if p.OnDeleteBubbleTranslation != nil {
+								p.OnDeleteBubbleTranslation(item.ID)
+							}
+						})
+					})
+					ui.Text(item.Text).Style(
+						style.FontSize(design.TypeCaptionSize),
+						style.LineHeight(design.TypeBodyLine),
+						kit.TextMuted(),
+						style.Width(style.Fill),
+						style.MaxLines(2),
+					)
+				})
+			}
+		})
 	})
 }
 
@@ -133,13 +212,13 @@ func manageRemoteTasksCard(p Props) {
 		kit.HairlineRule()
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 			for _, task := range p.RemoteTasks {
-				manageTaskRow(task, p.RemoteTaskBusy, p.OnPauseRemoteTask, p.OnResumeRemoteTask)
+				manageTaskRow(task, p.RemoteTaskBusy, p.OnPauseRemoteTask, p.OnResumeRemoteTask, p.OnDeleteRemoteTask)
 			}
 		})
 	})
 }
 
-func manageTaskRow(task ManageTaskItem, busy bool, onPause, onResume func(string)) {
+func manageTaskRow(task ManageTaskItem, busy bool, onPause, onResume, onDelete func(string)) {
 	shortID := task.ID
 	if len(shortID) > 10 {
 		shortID = shortID[:10]
@@ -182,6 +261,11 @@ func manageTaskRow(task ManageTaskItem, busy bool, onPause, onResume func(string
 					}
 				})
 			}
+			kit.TextAction("删除").OnClick(func() {
+				if onDelete != nil {
+					onDelete(task.ID)
+				}
+			})
 		})
 		if task.Error != "" {
 			ui.Text(task.Error).Style(style.FontSize(design.TypeCaptionSize), kit.TextDanger(), style.MaxLines(2))

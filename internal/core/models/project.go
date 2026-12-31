@@ -139,6 +139,62 @@ func (d LocalSourceDocument) PromptText() string {
 	return d.Content[startByte:bytePos]
 }
 
+// WorldVersionSnapshot captures one historical WorldBook state before a
+// distillation patch or world refresh is applied, enabling one-click rollback.
+type WorldVersionSnapshot struct {
+	ID        string    `json:"id"`
+	Label     string    `json:"label"`
+	CreatedAt Date      `json:"createdAt"`
+	World     WorldBook `json:"world"`
+}
+
+// MaxWorldVersionSnapshots caps stored historical world versions per book.
+const MaxWorldVersionSnapshots = 10
+
+// PushWorldVersion records a snapshot of the current WorldBook before mutation.
+func (p *ProjectPayload) PushWorldVersion(label string) {
+	if p == nil {
+		return
+	}
+	snap := WorldVersionSnapshot{
+		ID:        NewID(),
+		Label:     strings.TrimSpace(label),
+		CreatedAt: Now(),
+		World:     CloneWorldBook(p.World),
+	}
+	if snap.Label == "" {
+		snap.Label = "历史世界版本"
+	}
+	p.WorldVersions = append([]WorldVersionSnapshot{snap}, p.WorldVersions...)
+	if len(p.WorldVersions) > MaxWorldVersionSnapshots {
+		p.WorldVersions = p.WorldVersions[:MaxWorldVersionSnapshots]
+	}
+}
+
+// RestoreWorldVersion restores the WorldBook from the matching snapshot ID.
+func (p *ProjectPayload) RestoreWorldVersion(id string) bool {
+	if p == nil || id == "" {
+		return false
+	}
+	for _, snap := range p.WorldVersions {
+		if snap.ID == id {
+			p.World = CloneWorldBook(snap.World)
+			p.World.Normalize()
+			return true
+		}
+	}
+	return false
+}
+
+// EffectiveTranslationTypeset reports whether translated reader paragraphs
+// use two-character first-line indentation (defaults to true).
+func (p *ProjectPayload) EffectiveTranslationTypeset() bool {
+	if p == nil || p.TranslationTypeset == nil {
+		return true
+	}
+	return *p.TranslationTypeset
+}
+
 // ProjectPayload is everything a book owns besides its identity: the
 // manuscript, chat history, world book and local UI state.
 type ProjectPayload struct {
@@ -148,14 +204,21 @@ type ProjectPayload struct {
 	Messages                     []ChatMessage                 `json:"messages"`
 	ChatRef                      *ProjectChatRef               `json:"chatRef,omitempty"`
 	World                        WorldBook                     `json:"world"`
+	WorldVersions                []WorldVersionSnapshot        `json:"worldVersions,omitempty"`
 	ContinuationAnchor           *int                          `json:"continuationAnchor,omitempty"`
 	ContinuationAnchorPrefixHash string                        `json:"continuationAnchorPrefixHash,omitempty"`
 	SceneBoundaryOffset          *int                          `json:"sceneBoundaryOffset,omitempty"`
 	BodyPromptSendWhole          bool                          `json:"bodyPromptSendWhole"`
 	BodyPromptTailCodePoints     int                           `json:"bodyPromptTailCodePoints"`
+	BodyPromptStartCodePoint     *int                          `json:"bodyPromptStartCodePoint,omitempty"`
+	BodyPromptEndCodePoint       *int                          `json:"bodyPromptEndCodePoint,omitempty"`
 	ReaderOffset                 int                           `json:"readerOffset"`
 	ReaderBookmarkOffset         int                           `json:"readerBookmarkOffset"`
 	ReaderBookmarks              []ReaderBookmark              `json:"readerBookmarks,omitempty"`
+	TranslationManualMode        bool                          `json:"translationManualMode,omitempty"`
+	TranslationTypeset           *bool                         `json:"translationTypeset,omitempty"`
+	TranslationChineseQuotes     bool                          `json:"translationChineseQuotes,omitempty"`
+	TranslationBookmarkRow       *int                          `json:"translationBookmarkRow,omitempty"`
 	NarrativeSyncOffset          int                           `json:"narrativeSyncOffset"`
 	EnabledUniverseEntryIDs      []string                      `json:"enabledUniverseEntryIDs"`
 	SharedSourceIDs              []string                      `json:"sharedSourceIds"`

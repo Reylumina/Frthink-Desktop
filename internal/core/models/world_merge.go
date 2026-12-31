@@ -30,6 +30,11 @@ type WorldRefreshCharacter struct {
 type WorldRefreshPayload struct {
 	Characters  []WorldRefreshCharacter `json:"characters"`
 	Characters2 []WorldRefreshCharacter `json:"characters_list"`
+	Relations   WorldStringList         `json:"relations,omitempty"`
+	Events      WorldStringList         `json:"events,omitempty"`
+	Techniques  WorldStringList         `json:"techniques,omitempty"`
+	Promises    WorldStringList         `json:"promises,omitempty"`
+	Unresolved  WorldStringList         `json:"unresolved,omitempty"`
 	StyleNotes  WorldProse              `json:"style_notes"`
 	StyleNotes2 WorldProse              `json:"styleNotes"`
 	PlotEvents  WorldProse              `json:"plot_events"`
@@ -37,6 +42,72 @@ type WorldRefreshPayload struct {
 	// NoAdditions is kept for legacy whole-response callers. Field-level
 	// markers are cleared by the caller and never suppress sibling fields.
 	NoAdditions bool `json:"-"`
+}
+
+// WorldStringList accepts a JSON array of strings, a single string, or an array
+// of structured event/item objects, normalizing each entry into a trimmed string.
+type WorldStringList []string
+
+// UnmarshalJSON decodes flexible list outputs from multi-product distillation.
+func (l *WorldStringList) UnmarshalJSON(data []byte) error {
+	var single string
+	if err := json.Unmarshal(data, &single); err == nil {
+		*l = cleanStringEntries([]string{single})
+		return nil
+	}
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(data, &rawItems); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(rawItems))
+	for _, raw := range rawItems {
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			s = strings.TrimSpace(s)
+			if s != "" && !isNoAdditions(s) {
+				out = append(out, s)
+			}
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err == nil {
+			if formatted := formatStructuredEntry(obj); formatted != "" && !isNoAdditions(formatted) {
+				out = append(out, formatted)
+			}
+		}
+	}
+	*l = out
+	return nil
+}
+
+func cleanStringEntries(in []string) []string {
+	var out []string
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || isNoAdditions(s) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func formatStructuredEntry(obj map[string]any) string {
+	for _, key := range []string{"summary", "development", "description", "detail", "event", "text", "content"} {
+		if v, ok := obj[key].(string); ok && strings.TrimSpace(v) != "" {
+			if title, ok2 := obj["title"].(string); ok2 && strings.TrimSpace(title) != "" && strings.TrimSpace(title) != strings.TrimSpace(v) {
+				return strings.TrimSpace(title) + "：" + strings.TrimSpace(v)
+			}
+			return strings.TrimSpace(v)
+		}
+	}
+	if title, ok := obj["title"].(string); ok && strings.TrimSpace(title) != "" {
+		return strings.TrimSpace(title)
+	}
+	if name, ok := obj["name"].(string); ok && strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	return ""
 }
 
 // WorldProse accepts either a JSON string or a string array. Some models wrap
@@ -521,4 +592,101 @@ func appendWorldTextField(dst *string, incoming string) bool {
 
 func isNoAdditions(text string) bool {
 	return strings.Contains(strings.ToUpper(text), noAdditionsMarker)
+}
+
+// MergeConnectedCharacters merges cards whose normalized Name or Aliases form
+// transitive overlaps (e.g. {A}, {B}, {A,B}) into a single card using
+// union-find, preserving primary order and unioning aliases, traits, memories,
+// voice samples, and custom entries.
+func MergeConnectedCharacters(cards []CharacterCard) []CharacterCard {
+	n := len(cards)
+	if n < 2 {
+		return slices.Clone(cards)
+	}
+	parent := make([]int, n)
+	for i := range parent {
+		parent[i] = i
+	}
+	find := func(x int) int {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra == rb {
+			return
+		}
+		if ra < rb {
+			parent[rb] = ra
+		} else {
+			parent[ra] = rb
+		}
+	}
+
+	owner := make(map[string]int, n*2)
+	claim := func(key string, idx int) {
+		key = NormalizeEntityName(key)
+		if key == "" {
+			return
+		}
+		if first, exists := owner[key]; exists {
+			union(first, idx)
+		} else {
+			owner[key] = idx
+		}
+	}
+	for i, c := range cards {
+		claim(c.Name, i)
+		for _, a := range c.Aliases {
+			claim(a, i)
+		}
+	}
+
+	out := make([]CharacterCard, 0, n)
+	rootToOut := make(map[int]int, n)
+	for i, src := range cards {
+		root := find(i)
+		outIdx, exists := rootToOut[root]
+		if !exists {
+			copied := src
+			copied.Aliases = CleanAliases(AliasesExceptName(src.Aliases, src.Name))
+			copied.VoiceSamples = slices.Clone(src.VoiceSamples)
+			copied.Memories = slices.Clone(src.Memories)
+			copied.CustomEntries = slices.Clone(src.CustomEntries)
+			rootToOut[root] = len(out)
+			out = append(out, copied)
+			continue
+		}
+		dst := &out[outIdx]
+		if src.Name != "" && NormalizeEntityName(src.Name) != NormalizeEntityName(dst.Name) {
+			dst.Aliases = MergeAliases(dst.Aliases, []string{src.Name})
+		}
+		dst.Aliases = MergeAliases(dst.Aliases, AliasesExceptName(CleanAliases(src.Aliases), dst.Name))
+		cardProse(src).each(dst, appendWorldTextField)
+		for _, sample := range src.VoiceSamples {
+			s := strings.TrimSpace(sample)
+			if s != "" && !slices.Contains(dst.VoiceSamples, s) {
+				dst.VoiceSamples = append(dst.VoiceSamples, s)
+			}
+		}
+		for _, mem := range src.Memories {
+			if !slices.ContainsFunc(dst.Memories, func(m CharacterMemory) bool {
+				return strings.TrimSpace(m.Content) == strings.TrimSpace(mem.Content)
+			}) {
+				dst.Memories = append(dst.Memories, mem)
+			}
+		}
+		for _, entry := range src.CustomEntries {
+			if !slices.ContainsFunc(dst.CustomEntries, func(e CharacterCardCustomEntry) bool {
+				return strings.TrimSpace(e.Title) == strings.TrimSpace(entry.Title) &&
+					strings.TrimSpace(e.Body) == strings.TrimSpace(entry.Body)
+			}) {
+				dst.CustomEntries = append(dst.CustomEntries, entry)
+			}
+		}
+	}
+	return out
 }

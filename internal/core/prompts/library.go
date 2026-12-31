@@ -221,8 +221,10 @@ func CharacterBaseline(card models.CharacterCard) string {
 
 // BodyRange is the {{范围}} value of P13.
 type BodyRange struct {
-	Kind  string // "anchor", "full", "tail"
+	Kind  string // "anchor", "full", "tail", "range"
 	Count int
+	Start int
+	End   int
 }
 
 // FullBodyRange means the whole manuscript.
@@ -230,6 +232,11 @@ func FullBodyRange() BodyRange { return BodyRange{Kind: "full"} }
 
 // TailBodyRange means the last Count code points.
 func TailBodyRange(count int) BodyRange { return BodyRange{Kind: "tail", Count: count} }
+
+// RangeBodyRange means a 0-based [start, end) code point slice of the manuscript.
+func RangeBodyRange(start, end int) BodyRange {
+	return BodyRange{Kind: "range", Count: max(0, end-start), Start: start, End: end}
+}
 
 // AnchorBodyRange means everything before the anchor, Count code points.
 func AnchorBodyRange(count int) BodyRange { return BodyRange{Kind: "anchor", Count: count} }
@@ -241,6 +248,11 @@ func (r BodyRange) Label() string {
 		return "锚点前 " + strconv.Itoa(r.Count) + " 字"
 	case "tail":
 		return "末尾 " + strconv.Itoa(r.Count) + " 字"
+	case "range":
+		if r.End <= r.Start {
+			return "正文第 0 字"
+		}
+		return "正文第 " + strconv.Itoa(r.Start+1) + "–" + strconv.Itoa(r.End) + " 字"
 	default:
 		return "全文"
 	}

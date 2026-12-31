@@ -53,9 +53,9 @@ func MarkEvaluatedSummaryKeys(w *models.WorldBook, keys []string) {
 			w.SummarySourceMessageKeys = append(w.SummarySourceMessageKeys, key)
 			seenKey[key] = struct{}{}
 		}
-		id := key
-		if sep := strings.IndexByte(key, ':'); sep > 0 {
-			id = key[:sep]
+		id := (models.SummaryKey{}).MessageID(key)
+		if id == "" {
+			id = key
 		}
 		if id != "" {
 			if _, ok := seenID[id]; !ok {

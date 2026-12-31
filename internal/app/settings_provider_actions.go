@@ -236,6 +236,16 @@ func kindChoices() []string {
 	return []string{"DeepSeek", "OpenRouter", "Claude", "Gemini", "自定义服务商"}
 }
 
+func credentialPoolCount(profiles []*models.APICredentialProfile) int {
+	count := 0
+	for _, p := range profiles {
+		if p != nil && p.EnabledInPool {
+			count++
+		}
+	}
+	return count
+}
+
 // swapProtocolBaseURL moves a provider's base URL between its OpenAI-compatible
 // and Anthropic addresses when the protocol changes. An address the author typed
 // is kept: only known vendor addresses, or an empty field, are replaced.

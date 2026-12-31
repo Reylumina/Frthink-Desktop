@@ -55,6 +55,8 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	if item.Snapshot.BodyPromptTailCodePoints > 0 {
 		payload.BodyPromptTailCodePoints = item.Snapshot.BodyPromptTailCodePoints
 	}
+	payload.BodyPromptStartCodePoint = item.Snapshot.BodyPromptStartCodePoint
+	payload.BodyPromptEndCodePoint = item.Snapshot.BodyPromptEndCodePoint
 	payload.ReaderOffset = item.Snapshot.ReaderOffset
 	payload.ReaderBookmarkOffset = item.Snapshot.ReaderBookmarkOffset
 	payload.NarrativeSyncOffset = item.Snapshot.NarrativeSyncOffset
@@ -68,6 +70,14 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	payload.LastBodyAppendUndo = item.Snapshot.LastBodyAppendUndo
 	payload.LastBodyAppendRedo = item.Snapshot.LastBodyAppendRedo
 	payload.OnlineDistillationCheckpoint = item.Snapshot.OnlineDistillationCheckpoint
+	payload.WorldVersions = cloneArchiveWorldVersions(item.Snapshot.WorldVersions)
+	for i := range payload.WorldVersions {
+		payload.WorldVersions[i].World.Normalize()
+	}
+	payload.TranslationManualMode = item.Snapshot.TranslationManualMode
+	payload.TranslationTypeset = cloneArchivePtr(item.Snapshot.TranslationTypeset)
+	payload.TranslationChineseQuotes = item.Snapshot.TranslationChineseQuotes
+	payload.TranslationBookmarkRow = cloneArchivePtr(item.Snapshot.TranslationBookmarkRow)
 	payload.TranslationGlossary = models.CloneGlossary([]models.TranslationGlossaryEntry(item.Snapshot.TranslationGlossary))
 	payload.SelectedStyleSkillID = item.Snapshot.SelectedStyleSkillID
 	payload.WritingPlan = models.ClonePlan(item.Snapshot.WritingPlan)
@@ -240,6 +250,7 @@ func importCharacters(cards []archiveCharacter, fallback []string) []models.Char
 		card.Identity = raw.Identity
 		card.Personality = raw.Personality
 		card.Voice = raw.Voice
+		card.VoiceSamples = slices.Clone(raw.VoiceSamples)
 		card.Goals = raw.Goals
 		card.Boundaries = raw.Boundaries
 		card.Aliases = raw.Aliases
@@ -252,6 +263,13 @@ func importCharacters(cards []archiveCharacter, fallback []string) []models.Char
 			card.UpdatedAt = raw.UpdatedAt
 		}
 		card.GroupID = raw.GroupID
+		card.PortraitPath = raw.PortraitPath
+		card.PortraitVariants = slices.Clone(raw.PortraitVariants)
+		card.Schedule = slices.Clone(raw.Schedule)
+		card.InitialIntent = raw.InitialIntent
+		card.SocialTendency = raw.SocialTendency
+		card.Initiative = raw.Initiative
+		card.InitialImpression = raw.InitialImpression
 		card.Enabled = new(raw.Enabled)
 		card.CustomEntries = make([]models.CharacterCardCustomEntry, 0, len(raw.CustomEntries))
 		for _, entry := range raw.CustomEntries {
@@ -271,12 +289,19 @@ func importWorldbooks(entries []archiveWorldbook) []models.WorldbookEntry {
 			continue
 		}
 		entry := models.WorldbookEntry{
-			ID:        raw.ID,
-			Title:     raw.Title,
-			Body:      raw.Content,
-			Enabled:   raw.Enabled,
-			Order:     raw.Order,
-			UpdatedAt: models.Now(),
+			ID:                         raw.ID,
+			Title:                      raw.Title,
+			Body:                       raw.Content,
+			Enabled:                    raw.Enabled,
+			Order:                      raw.Order,
+			UpdatedAt:                  models.Now(),
+			RoleplayMountMode:          raw.RoleplayMountMode,
+			RoleplaySummary:            raw.RoleplaySummary,
+			RoleplayKeywords:           slices.Clone(raw.RoleplayKeywords),
+			RoleplayLocationIDs:        slices.Clone(raw.RoleplayLocationIDs),
+			RoleplayCharacterIDs:       slices.Clone(raw.RoleplayCharacterIDs),
+			RoleplayStickyTurns:        raw.RoleplayStickyTurns,
+			RoleplayTriggerProbability: raw.RoleplayTriggerProbability,
 		}
 		if !raw.UpdatedAt.IsZero() {
 			entry.UpdatedAt = raw.UpdatedAt

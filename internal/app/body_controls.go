@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -63,6 +64,15 @@ func compactChars(count int) string {
 
 func bodyRangeLabel(s *Session) string {
 	size := bodyCharacterCount(s)
+	if s.Payload.BodyPromptStartCodePoint != nil && s.Payload.BodyPromptEndCodePoint != nil &&
+		*s.Payload.BodyPromptStartCodePoint >= 0 && *s.Payload.BodyPromptStartCodePoint < *s.Payload.BodyPromptEndCodePoint {
+		start := *s.Payload.BodyPromptStartCodePoint + 1
+		end := *s.Payload.BodyPromptEndCodePoint
+		if size > 0 && end > size {
+			end = size
+		}
+		return fmt.Sprintf("正文第 %d–%d 字", start, end)
+	}
 	if s.Payload.BodyPromptSendWhole {
 		return fmt.Sprintf("全文（%s 字）", textutil.FormatCount(size))
 	}
@@ -138,6 +148,78 @@ func (c *writerController) bodyRangeControls(s *Session) {
 				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
 			)
 		})
+		c.customBodyRangeControls(s, bodyIdxSig)
+	})
+}
+
+func (c *writerController) customBodyRangeControls(s *Session, bodyIdxSig *ui.Signal[float64]) {
+	a := c.app
+	tailVal := strconv.Itoa(s.Payload.BodyPromptTailCodePoints)
+	if s.Payload.BodyPromptTailCodePoints <= 0 {
+		tailVal = strconv.Itoa(models.DefaultBodyPromptTailCodePoints)
+	}
+	tailSig := ui.NewSignal(tailVal)
+	startVal, endVal := "", ""
+	if s.Payload.BodyPromptStartCodePoint != nil {
+		startVal = strconv.Itoa(*s.Payload.BodyPromptStartCodePoint + 1)
+	}
+	if s.Payload.BodyPromptEndCodePoint != nil {
+		endVal = strconv.Itoa(*s.Payload.BodyPromptEndCodePoint)
+	}
+	startSig := ui.NewSignal(startVal)
+	endSig := ui.NewSignal(endVal)
+
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space1), style.Align(style.Center)).Children(func() {
+		ui.TextInput(tailSig).Placeholder("1–1000000").Style(style.Grow(1), style.FontSize(TypeCaptionSize))
+		kit.TextAction("应用").OnClick(func() {
+			n, err := strconv.Atoi(strings.TrimSpace(tailSig.Peek()))
+			if err != nil || n < 1 || n > 1_000_000 {
+				a.Error("请输入 1–1,000,000 之间的字数")
+				return
+			}
+			s.Payload.BodyPromptSendWhole = false
+			s.Payload.BodyPromptTailCodePoints = n
+			s.Payload.BodyPromptStartCodePoint = nil
+			s.Payload.BodyPromptEndCodePoint = nil
+			bodyIdxSig.Set(float64(bodyRangeIndex(s.Payload)))
+			startSig.Set("")
+			endSig.Set("")
+			s.scheduleSave(a)
+			bumpRevSignal(a, &c.writerControlsRev)
+			a.Toast(fmt.Sprintf("已设为末尾 %s", compactChars(n)))
+		})
+	})
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space1), style.Align(style.Center)).Children(func() {
+		ui.TextInput(startSig).Placeholder("起始字").Style(style.Grow(1), style.FontSize(TypeCaptionSize))
+		ui.TextInput(endSig).Placeholder("结束字").Style(style.Grow(1), style.FontSize(TypeCaptionSize))
+	})
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		kit.TextAction("应用区间").OnClick(func() {
+			rawStart := strings.TrimSpace(startSig.Peek())
+			rawEnd := strings.TrimSpace(endSig.Peek())
+			start1, err1 := strconv.Atoi(rawStart)
+			end1, err2 := strconv.Atoi(rawEnd)
+			if err1 != nil || err2 != nil || start1 < 1 || end1 < start1 {
+				a.Error("请输入有效的起始字和结束字（起始 >= 1 且结束 >= 起始）")
+				return
+			}
+			start0 := start1 - 1
+			s.Payload.BodyPromptSendWhole = false
+			s.Payload.BodyPromptStartCodePoint = &start0
+			s.Payload.BodyPromptEndCodePoint = &end1
+			s.scheduleSave(a)
+			bumpRevSignal(a, &c.writerControlsRev)
+			a.Toast(fmt.Sprintf("已设为正文第 %d–%d 字", start1, end1))
+		})
+		kit.TextAction("清除区间").OnClick(func() {
+			s.Payload.BodyPromptStartCodePoint = nil
+			s.Payload.BodyPromptEndCodePoint = nil
+			startSig.Set("")
+			endSig.Set("")
+			s.scheduleSave(a)
+			bumpRevSignal(a, &c.writerControlsRev)
+			a.Toast("已清除自定义区间")
+		})
 	})
 }
 
@@ -210,6 +292,8 @@ func (c *writerController) applyBodyRange(s *Session, index int) {
 	}
 	value := bodyRangeValues[index]
 	s.Payload.BodyPromptSendWhole = value == 0
+	s.Payload.BodyPromptStartCodePoint = nil
+	s.Payload.BodyPromptEndCodePoint = nil
 	if value > 0 {
 		s.Payload.BodyPromptTailCodePoints = value
 	}

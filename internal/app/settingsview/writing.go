@@ -190,14 +190,23 @@ func ConversationSummaryCard(p ConversationSummaryProps) {
 
 // WorldBuildProps configures the world-building instruction sub-page.
 type WorldBuildProps struct {
-	Instruction *string
-	OnBack      func()
-	OnReset     func()
-	OnChange    func()
+	Instruction            *string
+	PlotOutlineInstruction *string
+	ImitationInstruction   *string
+	OnBack                 func()
+	OnReset                func()
+	OnResetPlotOutline     func()
+	OnResetImitation       func()
+	OnChange               func()
 }
 
-// WorldBuildSection renders the editable world-building instruction page.
+// WorldBuildSection renders the editable extraction instruction pages.
 func WorldBuildSection(p WorldBuildProps) {
+	onChange := func() {
+		if p.OnChange != nil {
+			p.OnChange()
+		}
+	}
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		SubHeader("恢复出厂值", p.OnBack, p.OnReset)
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1)).Children(func() {
@@ -206,14 +215,30 @@ func WorldBuildSection(p WorldBuildProps) {
 				style.Padding(design.Space2, 0, design.Space6, 0),
 				style.Gap(design.Space4),
 			).Children(func() {
-				ModuleCard(ModuleHead{Title: "世界建立要求"}, func() {
+				ModuleCard(ModuleHead{Title: "世界设定提取指令"}, func() {
 					kit.TextArea(p.Instruction).
-						Label("世界建立要求").
-						Placeholder("世界建立时的额外要求").Style(style.Height(220)).OnChange(func() {
-						if p.OnChange != nil {
-							p.OnChange()
-						}
-					})
+						Label("世界设定提取指令").
+						Placeholder("世界建立时的额外要求").Style(style.Height(200)).OnChange(onChange)
+				})
+				ModuleCard(ModuleHead{Title: "剧情事件提取指令"}, func() {
+					kit.TextArea(p.PlotOutlineInstruction).
+						Label("剧情事件提取指令").
+						Placeholder("概括剧情事件与因果脉络时的自定义指令").Style(style.Height(160)).OnChange(onChange)
+					if p.OnResetPlotOutline != nil {
+						ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+							kit.TextAction("恢复剧情默认").OnClick(p.OnResetPlotOutline)
+						})
+					}
+				})
+				ModuleCard(ModuleHead{Title: "仿写模板提取指令"}, func() {
+					kit.TextArea(p.ImitationInstruction).
+						Label("仿写模板提取指令").
+						Placeholder("分析文风节奏、视角与写作方法时的自定义指令").Style(style.Height(160)).OnChange(onChange)
+					if p.OnResetImitation != nil {
+						ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+							kit.TextAction("恢复仿写默认").OnClick(p.OnResetImitation)
+						})
+					}
 				})
 			})
 		})

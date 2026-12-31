@@ -191,6 +191,10 @@ func (r *sessionReader) SearchReader(a *App) {
 }
 
 func (r *sessionReader) requestReaderSearch(a *App, delay time.Duration) {
+	if r.ReaderTranslationMode {
+		r.searchTranslatedNow(a)
+		return
+	}
 	if a == nil || a.window == nil {
 		r.refreshReaderMatches()
 		return
@@ -344,6 +348,10 @@ func searchReaderParagraphs(search readerSearch) []int {
 }
 
 func (r *sessionReader) refreshReaderMatches() {
+	if r.ReaderTranslationMode {
+		r.refreshTranslatedMatches()
+		return
+	}
 	r.ReaderMatches = r.ReaderMatches[:0]
 	query := strings.ToLower(strings.TrimSpace(r.readerQuerySignal().Peek()))
 	if query == "" {
@@ -565,6 +573,10 @@ func (r *sessionReader) ClearReaderBookmark(a *App) {
 
 // StepReaderParagraph moves the reader viewport by delta paragraphs.
 func (r *sessionReader) StepReaderParagraph(delta int) {
+	if r.ReaderTranslationMode {
+		r.stepTranslatedParagraph(delta)
+		return
+	}
 	count := r.readerParagraphCount()
 	if count == 0 {
 		return
@@ -615,7 +627,7 @@ func (r *sessionReader) TranslatedParagraphs() []models.Paragraph {
 	}
 	var parts []string
 	for _, item := range t.TranslationPlan {
-		if text, ok := t.translationText(item.Hash); ok && strings.TrimSpace(text) != "" {
+		if text, ok := activeTranslationText(t, item.Hash); ok && strings.TrimSpace(text) != "" {
 			parts = append(parts, strings.TrimSpace(text))
 		}
 	}

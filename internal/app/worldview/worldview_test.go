@@ -280,3 +280,95 @@ func TestStyleSectionActions(t *testing.T) {
 		t.Fatal("expected OnStopRules")
 	}
 }
+
+func TestCharacterDetailRoleplayFieldsAndMemories(t *testing.T) {
+	card := &models.CharacterCard{
+		ID:                "c1",
+		Name:              "林晚",
+		SocialTendency:    "内敛谨慎",
+		Initiative:        "被动回应",
+		InitialImpression: "疏离而克制",
+		Memories: []models.CharacterMemory{
+			{ID: "m1", Content: "曾在雨夜救过主角", Evidence: "第三章"},
+		},
+	}
+	changed := 0
+	tt := ui.NewTester(func() {
+		CharacterDetail(CharacterDetailProps{
+			Card:      card,
+			OnChange:  func() { changed++ },
+			OnChanged: func() { changed++ },
+		})
+	}, 900, 1800)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, label := range []string{"社交倾向", "主动性", "初始印象", "新经历内容", "新经历依据"} {
+		if _, ok := tt.AccessByRole(ui.RoleTextField, label); !ok {
+			t.Fatalf("CharacterDetail missing field %q; texts=%q", label, tt.Texts())
+		}
+	}
+	if !tt.HasText("曾在雨夜救过主角") || !tt.HasText("依据：第三章") {
+		t.Fatalf("CharacterDetail missing existing memory; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("删除经历"); err != nil {
+		t.Fatalf("click delete memory: %v", err)
+	}
+	if len(card.Memories) != 0 || changed == 0 {
+		t.Fatalf("after delete memory: len=%d changed=%d", len(card.Memories), changed)
+	}
+}
+
+func TestSettingHeavyJobControls(t *testing.T) {
+	world := models.NewWorldBook()
+	var paused, resumed, deleted int
+	stateSig := ui.NewSignal("running")
+	idSig := ui.NewSignal("job-123")
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			SettingSection(SettingProps{
+				World:            &world,
+				Wide:             true,
+				ContentWidth:     960,
+				HeavyJobID:       idSig.Get(),
+				HeavyJobState:    stateSig.Get(),
+				OnPauseHeavy:     func() { paused++ },
+				OnResumeHeavy:    func() { resumed++ },
+				OnDeleteHeavyJob: func() { deleted++ },
+			})
+		})
+	}, 1024, 900)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !tt.HasText("暂停") || !tt.HasText("删除任务") || tt.HasText("继续") {
+		t.Fatalf("running job buttons unexpected; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("暂停"); err != nil {
+		t.Fatalf("click pause: %v", err)
+	}
+	if err := tt.Click("删除任务"); err != nil {
+		t.Fatalf("click delete job: %v", err)
+	}
+	if paused != 1 || deleted != 1 {
+		t.Fatalf("paused=%d deleted=%d", paused, deleted)
+	}
+
+	stateSig.Set("paused_safe_point")
+	tt.Frame()
+	if !tt.HasText("继续") || tt.HasText("暂停") || !tt.HasText("删除任务") {
+		t.Fatalf("paused job buttons unexpected; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("继续"); err != nil {
+		t.Fatalf("click resume: %v", err)
+	}
+	if resumed != 1 {
+		t.Fatalf("resumed=%d, want 1", resumed)
+	}
+
+	idSig.Set("")
+	tt.Frame()
+	if tt.HasText("暂停") || tt.HasText("继续") || tt.HasText("删除任务") {
+		t.Fatalf("expected no heavy job buttons when HeavyJobID empty; texts=%q", tt.Texts())
+	}
+}

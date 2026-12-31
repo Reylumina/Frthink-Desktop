@@ -411,3 +411,42 @@ func TestExtractChapterEvidences(t *testing.T) {
 			refs[0].StartUTF16, refs[23].StartUTF16, chapters[0].Location, chapters[23].Location)
 	}
 }
+
+func TestBuildVerifiedPatchMultiProductAndMaxCharacters(t *testing.T) {
+	baseline := &models.DistillationBaseline{
+		MaxCharacters: 2,
+		Characters: []models.CharacterCard{
+			{ID: "c-lin", Name: "林渊"},
+		},
+	}
+	results := []models.WorldRefreshPayload{
+		{
+			Characters: []models.WorldRefreshCharacter{
+				{Name: "甲", Identity: "路人"},
+				{Name: "林渊", Identity: "剑修"},
+				{Name: "苏清", Identity: "医修", Personality: "冷静果断", Goals: "查明真相"},
+			},
+			Relations:  models.WorldStringList{"林渊-苏清：互相扶持", "林渊-苏清：互相扶持"},
+			Events:     models.WorldStringList{"石桥立誓"},
+			Techniques: models.WorldStringList{"白描克制"},
+			Promises:   models.WorldStringList{"十日后重逢"},
+			Unresolved: models.WorldStringList{"玉佩来历"},
+		},
+	}
+	patch := BuildVerifiedPatch(results, baseline, 100)
+	if len(patch.Characters) != 2 {
+		t.Fatalf("expected 2 capped characters, got %d: %+v", len(patch.Characters), patch.Characters)
+	}
+	if patch.Characters[0].Name != "林渊" || patch.Characters[1].Name != "苏清" {
+		t.Fatalf("expected baseline 林渊 + detailed 苏清 kept, got %+v", patch.Characters)
+	}
+	if len(patch.Relationships) != 1 || patch.Relationships[0] != "林渊-苏清：互相扶持" {
+		t.Fatalf("unexpected deduped relationships: %+v", patch.Relationships)
+	}
+	if len(patch.PlotEvents) != 3 {
+		t.Fatalf("expected 3 events (event+promise+unresolved), got %+v", patch.PlotEvents)
+	}
+	if patch.Imitation == nil || !strings.Contains(patch.Imitation.TemplateAppend, "技法：白描克制") {
+		t.Fatalf("unexpected imitation patch: %+v", patch.Imitation)
+	}
+}

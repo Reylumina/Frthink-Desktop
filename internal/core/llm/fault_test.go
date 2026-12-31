@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 )
 
 type stubNetError struct {
@@ -313,4 +314,62 @@ func TestClassifyFault(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNormalizeErrorUnwrapAndClassifyFault(t *testing.T) {
+	dnsErr := &net.DNSError{Err: "no such host", Name: "api.example.com"}
+	wrapped := normalizeError(dnsErr)
+	if wrapped == nil {
+		t.Fatal("normalizeError returned nil")
+	}
+	if !errors.Is(wrapped, dnsErr) {
+		t.Fatalf("errors.Is(wrapped, dnsErr) = false, want true")
+	}
+	fault := ClassifyFault(wrapped)
+	if fault.Category != FailureNetwork {
+		t.Fatalf("ClassifyFault category = %v, want %v (summary=%q)", fault.Category, FailureNetwork, fault.Summary)
+	}
+	if !strings.Contains(fault.Summary, "DNS 解析失败") {
+		t.Fatalf("ClassifyFault summary = %q, want DNS 解析失败", fault.Summary)
+	}
+	if chain := FormatCauseChain(wrapped); !strings.Contains(chain, "no such host") {
+		t.Fatalf("FormatCauseChain = %q, want underlying DNS error", chain)
+	}
+}
+
+func TestReadCompletionBodyUnwrapAndClassifyFault(t *testing.T) {
+	t.Run("unexpected EOF", func(t *testing.T) {
+		_, err := readCompletionBody(iotest.ErrReader(io.ErrUnexpectedEOF))
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("errors.Is(err, io.ErrUnexpectedEOF) = false; err=%v", err)
+		}
+		fault := ClassifyFault(err)
+		if fault.Category != FailureIncomplete {
+			t.Fatalf("Category = %q, want %q", fault.Category, FailureIncomplete)
+		}
+		if fault.Summary != "响应提前结束" {
+			t.Fatalf("Summary = %q, want 响应提前结束", fault.Summary)
+		}
+	})
+
+	t.Run("net.OpError", func(t *testing.T) {
+		opErr := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+		_, err := readCompletionBody(iotest.ErrReader(opErr))
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if !errors.Is(err, opErr) {
+			t.Fatalf("errors.Is(err, opErr) = false; err=%v", err)
+		}
+		fault := ClassifyFault(err)
+		if fault.Category != FailureNetwork {
+			t.Fatalf("Category = %q, want %q", fault.Category, FailureNetwork)
+		}
+		if fault.Summary != "连接被重置" {
+			t.Fatalf("Summary = %q, want 连接被重置", fault.Summary)
+		}
+	})
 }

@@ -20,24 +20,14 @@ import (
 type roleplayController struct {
 	app *App
 
-	tab         *ui.Signal[roleplayview.Tab]
-	phoneTab    *ui.Signal[roleplayview.PhoneTab]
-	rev         *ui.Signal[uint64]
-	busy        *ui.Signal[bool]
-	busyLabel   *ui.Signal[string]
-	statusText  *ui.Signal[string]
-	errorText   *ui.Signal[string]
-	input       *ui.Signal[string]
-	phonePeerID *ui.Signal[string]
-	phoneInput  *ui.Signal[string]
-	momentInput *ui.Signal[string]
-
-	summaryDialogOpen  *ui.Signal[bool]
-	summaryText        *ui.Signal[string]
-	positionDialogOpen *ui.Signal[bool]
-	branchDialogOpen   *ui.Signal[bool]
-	branchTitleInput   *ui.Signal[string]
-	stealthDialogOpen  *ui.Signal[bool]
+	tab                                                                           *ui.Signal[roleplayview.Tab]
+	phoneTab                                                                      *ui.Signal[roleplayview.PhoneTab]
+	rev                                                                           *ui.Signal[uint64]
+	busy                                                                          *ui.Signal[bool]
+	busyLabel, statusText, errorText, input, phonePeerID, phoneInput, momentInput *ui.Signal[string]
+	summaryDialogOpen, positionDialogOpen, branchDialogOpen, stealthDialogOpen    *ui.Signal[bool]
+	summaryText, branchTitleInput                                                 *ui.Signal[string]
+	galgameMode                                                                   *ui.Signal[bool]
 
 	task      taskrun.Slot
 	projectID string
@@ -47,42 +37,31 @@ type roleplayController struct {
 
 func newRoleplayController(a *App) *roleplayController {
 	return &roleplayController{
-		app:                a,
-		tab:                ui.NewSignal(roleplayview.TabStage),
-		phoneTab:           ui.NewSignal(roleplayview.PhoneMessages),
-		rev:                ui.NewSignal[uint64](0),
-		busy:               ui.NewSignal(false),
-		busyLabel:          ui.NewSignal(""),
-		statusText:         ui.NewSignal(""),
-		errorText:          ui.NewSignal(""),
-		input:              ui.NewSignal(""),
-		phonePeerID:        ui.NewSignal(roleplayview.GroupChatPeerID),
-		phoneInput:         ui.NewSignal(""),
-		momentInput:        ui.NewSignal(""),
-		summaryDialogOpen:  ui.NewSignal(false),
-		summaryText:        ui.NewSignal(""),
-		positionDialogOpen: ui.NewSignal(false),
-		branchDialogOpen:   ui.NewSignal(false),
-		branchTitleInput:   ui.NewSignal(""),
-		stealthDialogOpen:  ui.NewSignal(false),
+		app: a, tab: ui.NewSignal(roleplayview.TabStage), phoneTab: ui.NewSignal(roleplayview.PhoneMessages),
+		rev: ui.NewSignal[uint64](0), busy: ui.NewSignal(false), galgameMode: ui.NewSignal(false),
+		busyLabel: ui.NewSignal(""), statusText: ui.NewSignal(""), errorText: ui.NewSignal(""),
+		input: ui.NewSignal(""), phonePeerID: ui.NewSignal(roleplayview.GroupChatPeerID),
+		phoneInput: ui.NewSignal(""), momentInput: ui.NewSignal(""),
+		summaryDialogOpen: ui.NewSignal(false), summaryText: ui.NewSignal(""),
+		positionDialogOpen: ui.NewSignal(false), branchDialogOpen: ui.NewSignal(false),
+		branchTitleInput: ui.NewSignal(""), stealthDialogOpen: ui.NewSignal(false),
 	}
 }
 
 func (c *roleplayController) bumpRev() { bumpRevSignal(c.app, c.rev) }
-
-func (c *roleplayController) setBusy(busy bool, label string) {
-	writeSignal(c.app, c.busy, busy)
-	writeSignal(c.app, c.busyLabel, label)
+func (c *roleplayController) setBusy(b bool, l string) {
+	writeSignal(c.app, c.busy, b)
+	writeSignal(c.app, c.busyLabel, l)
 }
 
-func (c *roleplayController) setStatus(msg string) {
+func (c *roleplayController) setStatus(m string) {
 	writeSignal(c.app, c.errorText, "")
-	writeSignal(c.app, c.statusText, msg)
+	writeSignal(c.app, c.statusText, m)
 }
 
-func (c *roleplayController) setError(msg string) {
+func (c *roleplayController) setError(m string) {
 	writeSignal(c.app, c.statusText, "")
-	writeSignal(c.app, c.errorText, msg)
+	writeSignal(c.app, c.errorText, m)
 }
 
 func (c *roleplayController) loadForProject(s *Session) {
@@ -233,6 +212,7 @@ func (c *roleplayController) page(id string) {
 		BranchDialogOpen:   c.branchDialogOpen,
 		BranchTitleInput:   c.branchTitleInput,
 		StealthDialogOpen:  c.stealthDialogOpen,
+		GalgameMode:        c.galgameMode,
 		OnBack:             func() { c.app.switchPage(routeWrite(s.Project.ID)) },
 		OnNewSave:          func(title string) { c.newSave(title) },
 		OnSelectSession:    c.selectSession,
@@ -249,13 +229,35 @@ func (c *roleplayController) page(id string) {
 		OnSuggestedClick: func(act roleplay.SuggestedAction) {
 			c.runTurn(s, "正在执行行动…", roleplay.TurnRequest{Action: roleplay.ActionAction, ActorID: c.playerID(), Input: act.Label, AdvanceSlot: act.AdvanceSlot}, false)
 		},
-		OnReplayTurn:             func(turnID string) { c.runReplay(s, turnID) },
-		OnSwitchVariant:          c.switchVariant,
-		OnAdvanceTime:            func(slots int) { c.advanceTime(s, slots) },
-		OnEnterStealth:           func(spotID string) { c.stealth(s, spotID) },
-		OnLeaveStealth:           func() { c.stealth(s, "") },
-		OnMovePosition:           func(charID, locID string) { c.movePosition(s, charID, locID) },
-		OnSummarize:              func() { c.runSummarize(s) },
+		OnReplayTurn:       func(turnID string) { c.runReplay(s, turnID) },
+		OnSwitchVariant:    c.switchVariant,
+		OnAdvanceTime:      func(slots int) { c.advanceTime(s, slots) },
+		OnResumeTransition: func() { c.runTransition(s, "", 0, true) },
+		OnClearTransition: func() {
+			if sess := c.activeSessionPtr(); sess != nil && sess.PendingTransition != nil {
+				sess.PendingTransition = nil
+				sess.Revision++
+				c.setStatus("已取消待完成转场")
+				c.saveArchive()
+			}
+		},
+		OnPredictMove: func(destID string) { c.runTransition(s, destID, 0, false) },
+		OnPredictTime: func(slots int) { c.runTransition(s, "", slots, false) },
+		OnStepPlayback: func(turnID string, offset int) {
+			if sess := c.activeSessionPtr(); sess != nil {
+				sess.PlaybackTurnID, sess.PlaybackOffset = turnID, max(offset, 0)
+				c.saveArchive()
+			}
+		},
+		OnEnterStealth: func(spotID string) { c.stealth(s, spotID) },
+		OnLeaveStealth: func() { c.stealth(s, "") },
+		OnMovePosition: func(charID, locID string) { c.movePosition(s, charID, locID) },
+		OnSummarize:    func() { c.runSummarize(s) },
+		OnSelectPhonePeer: func(peerID string) {
+			if sess := c.activeSessionPtr(); roleplay.MarkPhoneRead(sess, peerID) {
+				c.saveArchive()
+			}
+		},
 		OnSendPhoneMessage:       func(peerID, text string) { c.sendPhoneMessage(s, peerID, text) },
 		OnRefreshMoments:         func() { c.runRefreshMoments(s) },
 		OnPostMoment:             func(text string) { c.postMoment(s, text) },
@@ -376,13 +378,11 @@ func (c *roleplayController) runTurn(s *Session, label string, req roleplay.Turn
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, _, err := c.app.ai.RunRoleplayTurn(ctx, settings, prov, key, snap, req, chars, wb)
 			return err
-		},
-		func() {
+		}, func() {
 			if clearInput {
 				writeSignal(c.app, c.input, "")
 			}
-		},
-	)
+		})
 }
 
 func (c *roleplayController) runReplay(s *Session, turnID string) {
@@ -395,8 +395,7 @@ func (c *roleplayController) runReplay(s *Session, turnID string) {
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, err := c.app.ai.RunRoleplayReplay(ctx, settings, prov, key, snap, turnID, chars, wb)
 			return err
-		}, nil,
-	)
+		}, nil)
 }
 
 func (c *roleplayController) sendPhoneMessage(s *Session, peerID, text string) {
@@ -409,29 +408,19 @@ func (c *roleplayController) sendPhoneMessage(s *Session, peerID, text string) {
 		writeSignal(c.app, c.phoneInput, "")
 		return
 	}
-	var target models.CharacterCard
-	found := false
-	for _, ch := range s.Payload.World.Characters {
-		if ch.ID == peerID {
-			target = ch
-			found = true
-			break
-		}
-	}
-	if !found {
+	ti := slices.IndexFunc(s.Payload.World.Characters, func(ch models.CharacterCard) bool { return ch.ID == peerID })
+	if ti < 0 {
 		c.setError("未找到对应的联系人")
 		return
 	}
+	target := s.Payload.World.Characters[ti]
 	sess := c.ensureSessionForAction(s)
 	label := "正在等待 " + cmp.Or(strings.TrimSpace(target.Name), target.ID) + " 回复…"
-
 	c.runSessionTask(s, sess, label, "已停止消息回复", "发送消息失败：", "",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, _, err := c.app.ai.RunRoleplayPhoneReply(ctx, settings, prov, key, snap, target, "phone", trimmed)
 			return err
-		},
-		func() { writeSignal(c.app, c.phoneInput, "") },
-	)
+		}, func() { writeSignal(c.app, c.phoneInput, "") })
 }
 
 func (c *roleplayController) runRefreshMoments(s *Session) {
@@ -442,9 +431,7 @@ func (c *roleplayController) runRefreshMoments(s *Session) {
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, err := c.app.ai.RunRoleplayMoments(ctx, settings, prov, key, snap, chars)
 			return err
-		},
-		nil,
-	)
+		}, nil)
 }
 
 func (c *roleplayController) runSummarize(s *Session) {
@@ -580,6 +567,15 @@ func (c *roleplayController) advanceTime(s *Session, slots int) {
 	})
 }
 
+func (c *roleplayController) runTransition(s *Session, destID string, slots int, resume bool) {
+	sess := c.ensureSessionForAction(s)
+	chars, wb := slices.Clone(s.Payload.World.Characters), slices.Clone(s.Payload.World.WorldbookEntries)
+	c.runSessionTask(s, sess, "正在推演转场…", "已停止转场推演", "转场推演失败：", "", func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
+		_, err := c.app.ai.RunRoleplayTransition(ctx, settings, prov, key, snap, destID, slots, resume, chars, wb)
+		return err
+	}, nil)
+}
+
 func (c *roleplayController) stealth(s *Session, spotID string) {
 	status := "已进入藏身处"
 	if trimmed := strings.TrimSpace(spotID); trimmed == "" || trimmed == "hide:leave" {
@@ -611,9 +607,7 @@ func (c *roleplayController) moveTo(s *Session, destID string) {
 }
 
 func (c *roleplayController) postMoment(s *Session, text string) {
-	pid := c.playerID()
-	name := c.characterName(s, pid)
-	sess := c.ensureSessionForAction(s)
+	pid, name, sess := c.playerID(), c.characterName(s, c.playerID()), c.ensureSessionForAction(s)
 	if _, err := roleplay.PostMoment(sess, pid, name, text, sess.World.PlayerLocationID); err != nil {
 		c.setError(err.Error())
 		return
@@ -631,8 +625,7 @@ func (c *roleplayController) toggleMomentLike(s *Session, postID string) {
 }
 
 func (c *roleplayController) commentMoment(s *Session, postID, replyTo, text string) {
-	pid := c.playerID()
-	name := c.characterName(s, pid)
+	pid, name := c.playerID(), c.characterName(s, c.playerID())
 	c.mutateSession(s, "", func(sess *roleplay.Session) error {
 		_, err := roleplay.AddMomentComment(sess, postID, pid, name, replyTo, text)
 		return err
@@ -648,16 +641,16 @@ func (c *roleplayController) handleWorldConfigChanged() {
 	c.saveArchive()
 }
 
+func (c *roleplayController) pickImage(accept func(string)) {
+	c.app.fileDialog.showOpenFile("选择图片", []string{"png", "jpg", "jpeg", "webp"}, accept)
+}
+
 func (c *roleplayController) resolveBlockingEvent(eventID string) {
 	if sess := c.activeSessionPtr(); sess != nil {
 		roleplay.ResolveEvent(&sess.World, eventID)
 	}
 	roleplay.ResolveEvent(&c.archive.World, eventID)
 	c.saveArchive()
-}
-
-func (c *roleplayController) pickImage(accept func(string)) {
-	c.app.fileDialog.showOpenFile("选择图片", []string{"png", "jpg", "jpeg", "webp"}, accept)
 }
 
 func (c *roleplayController) pickLocationBackground(locIndex int) {

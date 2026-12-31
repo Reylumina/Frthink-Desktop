@@ -305,10 +305,10 @@ func (b pcCoreLocalLLMBackend) ListModels(ctx context.Context) ([]LocalModelEntr
 	return out, nil
 }
 
-func (b pcCoreLocalLLMBackend) ChatCompletion(ctx context.Context, attemptID string, payload json.RawMessage) (json.RawMessage, error) {
+func (b pcCoreLocalLLMBackend) buildLocalLLMRequest(attemptID string, payload json.RawMessage, stream bool) (models.ProviderSetting, string, string, llm.Request, error) {
 	_, provider, apiKey, err := b.load()
 	if err != nil {
-		return nil, err
+		return models.ProviderSetting{}, "", "", llm.Request{}, err
 	}
 	var body struct {
 		Model               string              `json:"model"`
@@ -318,14 +318,14 @@ func (b pcCoreLocalLLMBackend) ChatCompletion(ctx context.Context, attemptID str
 		MaxCompletionTokens int                 `json:"max_completion_tokens"`
 	}
 	if err := json.Unmarshal(payload, &body); err != nil {
-		return nil, err
+		return models.ProviderSetting{}, "", "", llm.Request{}, err
 	}
 	model := strings.TrimPrefix(strings.TrimSpace(body.Model), pccore.CoreLocalModelPrefix)
 	if model == "" {
 		model = provider.ResolvedModel()
 	}
 	llmReq := llm.NewRequest(model, body.Messages)
-	llmReq.Stream = false
+	llmReq.Stream = stream
 	llmReq.AttemptID = attemptID
 	if body.Temperature != nil {
 		llmReq.Temperature = *body.Temperature
@@ -333,11 +333,10 @@ func (b pcCoreLocalLLMBackend) ChatCompletion(ctx context.Context, attemptID str
 	if maxToks := cmp.Or(body.MaxCompletionTokens, body.MaxTokens, provider.MaxTokens); maxToks > 0 {
 		llmReq.MaxTokens = maxToks
 	}
-	client := b.ai.NewClient(provider, apiKey)
-	text, err := client.Complete(ctx, llmReq)
-	if err != nil {
-		return nil, err
-	}
+	return provider, apiKey, model, llmReq, nil
+}
+
+func localCompletionSnapshot(attemptID, model, text string, detail llm.UsageDetail) (json.RawMessage, error) {
 	resp := map[string]any{
 		"id":     attemptID,
 		"object": "chat.completion",
@@ -353,7 +352,56 @@ func (b pcCoreLocalLLMBackend) ChatCompletion(ctx context.Context, attemptID str
 			},
 		},
 	}
+	if detail.Reported {
+		resp["usage"] = map[string]any{
+			"prompt_tokens":     detail.PromptTokens,
+			"completion_tokens": detail.CompletionTokens,
+			"total_tokens":      detail.PromptTokens + detail.CompletionTokens,
+		}
+	}
 	return json.Marshal(resp)
+}
+
+func (b pcCoreLocalLLMBackend) ChatCompletion(ctx context.Context, attemptID string, payload json.RawMessage) (json.RawMessage, error) {
+	provider, apiKey, model, llmReq, err := b.buildLocalLLMRequest(attemptID, payload, false)
+	if err != nil {
+		return nil, err
+	}
+	client := b.ai.NewClient(provider, apiKey)
+	text, err := client.Complete(ctx, llmReq)
+	if err != nil {
+		return nil, err
+	}
+	return localCompletionSnapshot(attemptID, model, text, llm.UsageDetail{})
+}
+
+func (b pcCoreLocalLLMBackend) StreamChatCompletion(ctx context.Context, attemptID string, payload json.RawMessage, onDelta func(delta string)) (json.RawMessage, error) {
+	provider, apiKey, model, llmReq, err := b.buildLocalLLMRequest(attemptID, payload, true)
+	if err != nil {
+		return nil, err
+	}
+	client := b.ai.NewClient(provider, apiKey)
+	var full strings.Builder
+	var detail llm.UsageDetail
+	for ev := range client.Stream(ctx, llmReq) {
+		switch ev.Type {
+		case llm.EventDelta:
+			full.WriteString(ev.Text)
+			if onDelta != nil {
+				onDelta(ev.Text)
+			}
+		case llm.EventFinished:
+			if ev.Detail.Reported {
+				detail = ev.Detail
+			}
+		case llm.EventError:
+			if ev.Err != nil {
+				return nil, ev.Err
+			}
+			return nil, errors.New("stream error")
+		}
+	}
+	return localCompletionSnapshot(attemptID, model, full.String(), detail)
 }
 
 // RunDistillation runs heavy distillation on the configured backend ("pc_core"

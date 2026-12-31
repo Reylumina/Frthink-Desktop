@@ -469,6 +469,14 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		Budget:                   budget,
 		SourceWS:                 a.ws,
 	}
+	if s.Payload.BodyPromptStartCodePoint != nil {
+		start := *s.Payload.BodyPromptStartCodePoint
+		in.BodyPromptStartCodePoint = &start
+	}
+	if s.Payload.BodyPromptEndCodePoint != nil {
+		end := *s.Payload.BodyPromptEndCodePoint
+		in.BodyPromptEndCodePoint = &end
+	}
 	if s.Payload.ContinuationAnchor != nil {
 		anchor := *s.Payload.ContinuationAnchor
 		in.ContinuationAnchor = &anchor

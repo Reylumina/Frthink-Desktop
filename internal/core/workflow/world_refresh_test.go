@@ -144,8 +144,8 @@ func TestWindowSize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WindowSize() error = %v", err)
 	}
-	if size < 1000 || overlap < 200 || overlap >= size/2 {
-		t.Fatalf("unexpected window size=%d overlap=%d", size, overlap)
+	if size < 200 || size > 4000 || overlap <= 0 || overlap >= size/2 {
+		t.Fatalf("unexpected 405 window size=%d overlap=%d", size, overlap)
 	}
 
 	_, _, err = WindowSize(WindowParams{
@@ -158,6 +158,36 @@ func TestWindowSize(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected error for insufficient input budget")
+	}
+}
+
+func TestRunWorldRefreshLongTextPrefixMode(t *testing.T) {
+	longText := strings.Repeat("林渊行至北境雪原。\n", 50000) // 500,000 runes
+	world := models.NewWorldBook()
+	world.Characters = []models.CharacterCard{{ID: "c1", Name: "林渊", Identity: "剑修"}}
+	chunks := PlanChunks(longText, 0, 20000, 100)
+	client := &stubLLMClient{
+		completeFn: func(_ context.Context, _ llm.Request) (string, error) {
+			return `{"characters":[]}`, nil
+		},
+	}
+	res := RunWorldRefreshChunks(WorldRefreshJob{
+		Ctx:        t.Context(),
+		Client:     client,
+		Request:    llm.NewRequest("world-model", nil),
+		World:      &world,
+		Manuscript: longText,
+		Chunks:     chunks,
+		TotalRunes: 500000,
+	})
+	if res.Failure != nil || res.Canceled {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if !res.PrefixLimited || res.AnalyzedRunes <= 0 || res.AnalyzedRunes >= 500000 {
+		t.Fatalf("expected prefix limited mode, got %+v", res)
+	}
+	if !strings.Contains(res.StatusNote, "已分析正文前") || !strings.Contains(res.StatusNote, "其余未分析") {
+		t.Fatalf("unexpected status note: %q", res.StatusNote)
 	}
 }
 
