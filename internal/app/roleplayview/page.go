@@ -108,6 +108,14 @@ type Props struct {
 	OnMoveTo             func(destLocationID string)
 	OnInferMapFromBook   func()
 	OnWorldConfigChanged func()
+
+	// Local image resolution, pickers, cast persistence, and blocking events.
+	ResolveImage             func(path string) ui.ImageSource
+	OnPickLocationBackground func(locIndex int)
+	OnPickCharacterPortrait  func(charID string)
+	OnPickVariantPortrait    func(charID, variantID string)
+	OnCharactersChanged      func()
+	OnResolveBlockingEvent   func(eventID string)
 }
 
 // Render draws the roleplay workbench shell, header, tab bar, status/guard
@@ -471,6 +479,41 @@ func bumpRev(p Props) {
 	if p.OnWorldConfigChanged != nil {
 		p.OnWorldConfigChanged()
 	}
+}
+
+func bumpCharacters(p Props) {
+	if p.Rev != nil {
+		p.Rev.Set(p.Rev.Peek() + 1)
+	}
+	if p.OnCharactersChanged != nil {
+		p.OnCharactersChanged()
+	}
+}
+
+func resolvePortraitPath(chars []models.CharacterCard, speakerID, variant string) string {
+	sid := strings.TrimSpace(speakerID)
+	if sid == "" {
+		return ""
+	}
+	var target *models.CharacterCard
+	for i := range chars {
+		if chars[i].ID == sid {
+			target = &chars[i]
+			break
+		}
+	}
+	if target == nil {
+		return ""
+	}
+	v := strings.TrimSpace(variant)
+	if v != "" {
+		for _, pv := range target.PortraitVariants {
+			if (strings.EqualFold(strings.TrimSpace(pv.ID), v) || strings.EqualFold(strings.TrimSpace(pv.Label), v)) && strings.TrimSpace(pv.PortraitPath) != "" {
+				return strings.TrimSpace(pv.PortraitPath)
+			}
+		}
+	}
+	return strings.TrimSpace(target.PortraitPath)
 }
 
 func sessionLabel(sess roleplay.Session) string {

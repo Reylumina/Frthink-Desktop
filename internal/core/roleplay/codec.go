@@ -373,6 +373,12 @@ func (w *World) Normalize() {
 	if w.BackgroundRecords == nil {
 		w.BackgroundRecords = []BackgroundRecord{}
 	}
+	if w.StoryArcs == nil {
+		w.StoryArcs = []StoryArc{}
+	}
+	if w.DialogueTopics == nil {
+		w.DialogueTopics = []DialogueTopic{}
+	}
 }
 
 // CloneWorld deep-copies every mutable collection inside World.
@@ -445,6 +451,20 @@ func CloneWorld(src World) World {
 	for i := range out.BackgroundRecords {
 		out.BackgroundRecords[i].ParticipantIDs = slices.Clone(src.BackgroundRecords[i].ParticipantIDs)
 	}
+	out.StoryArcs = slices.Clone(src.StoryArcs)
+	for i := range out.StoryArcs {
+		out.StoryArcs[i].Stages = slices.Clone(src.StoryArcs[i].Stages)
+		for j := range out.StoryArcs[i].Stages {
+			if src.StoryArcs[i].Stages[j].Condition != nil {
+				cond := *src.StoryArcs[i].Stages[j].Condition
+				if cond.MinValue != nil {
+					cond.MinValue = new(*cond.MinValue)
+				}
+				out.StoryArcs[i].Stages[j].Condition = &cond
+			}
+		}
+	}
+	out.DialogueTopics = slices.Clone(src.DialogueTopics)
 	out.ResolvedEventIDs = slices.Clone(src.ResolvedEventIDs)
 	out.TimeLockEventIDs = slices.Clone(src.TimeLockEventIDs)
 	out.Normalize()

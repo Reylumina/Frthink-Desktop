@@ -246,29 +246,30 @@ func (c *roleplayController) page(id string) {
 		OnChooseOption: func(_, option string) {
 			c.runTurn(s, "正在推进选择…", roleplay.TurnRequest{Action: roleplay.ActionAction, ActorID: c.playerID(), Input: option}, false)
 		},
-		OnSuggestedClick: func(action roleplay.SuggestedAction) {
-			c.runTurn(s, "正在执行行动…", roleplay.TurnRequest{
-				Action:      roleplay.ActionAction,
-				ActorID:     c.playerID(),
-				Input:       action.Label,
-				AdvanceSlot: action.AdvanceSlot,
-			}, false)
+		OnSuggestedClick: func(act roleplay.SuggestedAction) {
+			c.runTurn(s, "正在执行行动…", roleplay.TurnRequest{Action: roleplay.ActionAction, ActorID: c.playerID(), Input: act.Label, AdvanceSlot: act.AdvanceSlot}, false)
 		},
-		OnReplayTurn:         func(turnID string) { c.runReplay(s, turnID) },
-		OnSwitchVariant:      c.switchVariant,
-		OnAdvanceTime:        func(slots int) { c.advanceTime(s, slots) },
-		OnEnterStealth:       func(spotID string) { c.stealth(s, spotID) },
-		OnLeaveStealth:       func() { c.stealth(s, "") },
-		OnMovePosition:       func(charID, locID string) { c.movePosition(s, charID, locID) },
-		OnSummarize:          func() { c.runSummarize(s) },
-		OnSendPhoneMessage:   func(peerID, text string) { c.sendPhoneMessage(s, peerID, text) },
-		OnRefreshMoments:     func() { c.runRefreshMoments(s) },
-		OnPostMoment:         func(text string) { c.postMoment(s, text) },
-		OnToggleMomentLike:   func(postID string) { c.toggleMomentLike(s, postID) },
-		OnCommentMoment:      func(postID, replyTo, text string) { c.commentMoment(s, postID, replyTo, text) },
-		OnMoveTo:             func(destID string) { c.moveTo(s, destID) },
-		OnInferMapFromBook:   func() { c.runInferMap(s) },
-		OnWorldConfigChanged: c.handleWorldConfigChanged,
+		OnReplayTurn:             func(turnID string) { c.runReplay(s, turnID) },
+		OnSwitchVariant:          c.switchVariant,
+		OnAdvanceTime:            func(slots int) { c.advanceTime(s, slots) },
+		OnEnterStealth:           func(spotID string) { c.stealth(s, spotID) },
+		OnLeaveStealth:           func() { c.stealth(s, "") },
+		OnMovePosition:           func(charID, locID string) { c.movePosition(s, charID, locID) },
+		OnSummarize:              func() { c.runSummarize(s) },
+		OnSendPhoneMessage:       func(peerID, text string) { c.sendPhoneMessage(s, peerID, text) },
+		OnRefreshMoments:         func() { c.runRefreshMoments(s) },
+		OnPostMoment:             func(text string) { c.postMoment(s, text) },
+		OnToggleMomentLike:       func(postID string) { c.toggleMomentLike(s, postID) },
+		OnCommentMoment:          func(postID, replyTo, text string) { c.commentMoment(s, postID, replyTo, text) },
+		OnMoveTo:                 func(destID string) { c.moveTo(s, destID) },
+		OnInferMapFromBook:       func() { c.runInferMap(s) },
+		OnWorldConfigChanged:     c.handleWorldConfigChanged,
+		ResolveImage:             func(path string) ui.ImageSource { return c.app.shelf.localImageSource(path, 768) },
+		OnPickLocationBackground: c.pickLocationBackground,
+		OnPickCharacterPortrait:  func(charID string) { c.pickPortrait(s, charID, "") },
+		OnPickVariantPortrait:    func(charID, variantID string) { c.pickPortrait(s, charID, variantID) },
+		OnCharactersChanged:      func() { s.scheduleSave(c.app); c.bumpRev() },
+		OnResolveBlockingEvent:   c.resolveBlockingEvent,
 	})
 }
 
@@ -329,18 +330,12 @@ func (c *roleplayController) prepareAITask(label string) (models.AppSettings, mo
 	return c.app.settings, *provider, key, true
 }
 
-func (c *roleplayController) runSessionTask(
-	s *Session,
-	sess *roleplay.Session,
-	label, cancelMsg, errPrefix, doneMsg string,
-	work func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error,
-	onApplied func(),
-) {
+func (c *roleplayController) runSessionTask(s *Session, sess *roleplay.Session, label, cancelMsg, errPrefix, doneMsg string, work func(context.Context, models.AppSettings, models.ProviderSetting, string, *roleplay.Session) error, onApplied func()) {
 	settings, prov, key, ok := c.prepareAITask(label)
 	if !ok {
 		return
 	}
-	snap := cloneRoleplaySession(*sess)
+	snap := roleplay.CloneSession(*sess)
 	sessID := snap.ID
 	projectID := s.Project.ID
 
@@ -376,9 +371,7 @@ func (c *roleplayController) runSessionTask(
 
 func (c *roleplayController) runTurn(s *Session, label string, req roleplay.TurnRequest, clearInput bool) {
 	sess := c.ensureSessionForAction(s)
-	chars := slices.Clone(s.Payload.World.Characters)
-	wb := slices.Clone(s.Payload.World.WorldbookEntries)
-
+	chars, wb := slices.Clone(s.Payload.World.Characters), slices.Clone(s.Payload.World.WorldbookEntries)
 	c.runSessionTask(s, sess, label, "已停止当前演绎任务", "演绎失败：", "",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, _, err := c.app.ai.RunRoleplayTurn(ctx, settings, prov, key, snap, req, chars, wb)
@@ -397,15 +390,12 @@ func (c *roleplayController) runReplay(s *Session, turnID string) {
 	if sess == nil {
 		return
 	}
-	chars := slices.Clone(s.Payload.World.Characters)
-	wb := slices.Clone(s.Payload.World.WorldbookEntries)
-
+	chars, wb := slices.Clone(s.Payload.World.Characters), slices.Clone(s.Payload.World.WorldbookEntries)
 	c.runSessionTask(s, sess, "正在重抽本回合…", "已取消重抽", "重抽失败：", "已生成新版本",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, err := c.app.ai.RunRoleplayReplay(ctx, settings, prov, key, snap, turnID, chars, wb)
 			return err
-		},
-		nil,
+		}, nil,
 	)
 }
 
@@ -467,7 +457,7 @@ func (c *roleplayController) runSummarize(s *Session) {
 	if !ok {
 		return
 	}
-	snap := cloneRoleplaySession(*sess)
+	snap := roleplay.CloneSession(*sess)
 	projectID := s.Project.ID
 
 	runSlotTask(c.app, &c.task, taskrun.KindRoleplay, "正在生成剧情总结…", 0,
@@ -534,9 +524,9 @@ func (c *roleplayController) runInferMap(s *Session) {
 				c.setError("归纳地图失败：" + res.Err.Error())
 				return
 			}
-			mergeExtractedMap(&c.archive.World, res.Value.locations, res.Value.routes)
+			roleplay.MergeExtractedMap(&c.archive.World, res.Value.locations, res.Value.routes)
 			if sess := c.activeSessionPtr(); sess != nil {
-				mergeExtractedMap(&sess.World, res.Value.locations, res.Value.routes)
+				roleplay.MergeExtractedMap(&sess.World, res.Value.locations, res.Value.routes)
 			} else {
 				c.ensureActiveSession(&c.archive)
 			}
@@ -569,14 +559,25 @@ func (c *roleplayController) switchVariant(turnID string, variantIdx int) {
 	c.saveArchive()
 }
 
-func (c *roleplayController) advanceTime(s *Session, slots int) {
-	sess := c.ensureSessionForAction(s)
-	if _, err := roleplay.ApplyTimeAdvance(sess, slots); err != nil {
-		c.setError(err.Error())
+func (c *roleplayController) guardBlocking(sess *roleplay.Session, run func()) {
+	if blocking := roleplay.ActiveBlockingEvents(sess.World); len(blocking) > 0 {
+		evTitle := cmp.Or(strings.TrimSpace(blocking[0].Label), blocking[0].ID)
+		c.app.confirm.ask("当前事件尚未处理", fmt.Sprintf("当前地点仍有未处理事件「%s」，确定仍要继续吗？", evTitle), false, run)
 		return
 	}
-	c.setStatus("时间推进至：" + sess.World.Clock.Label())
-	c.saveArchive()
+	run()
+}
+
+func (c *roleplayController) advanceTime(s *Session, slots int) {
+	sess := c.ensureSessionForAction(s)
+	c.guardBlocking(sess, func() {
+		if _, err := roleplay.ApplyTimeAdvanceWithChars(sess, slots, s.Payload.World.Characters); err != nil {
+			c.setError(err.Error())
+			return
+		}
+		c.setStatus("时间推进至：" + sess.World.Clock.Label())
+		c.saveArchive()
+	})
 }
 
 func (c *roleplayController) stealth(s *Session, spotID string) {
@@ -598,9 +599,14 @@ func (c *roleplayController) movePosition(s *Session, charID, locID string) {
 }
 
 func (c *roleplayController) moveTo(s *Session, destID string) {
-	c.mutateSession(s, "", func(sess *roleplay.Session) error {
-		_, err := roleplay.ApplyMove(sess, destID)
-		return err
+	sess := c.ensureSessionForAction(s)
+	c.guardBlocking(sess, func() {
+		if _, err := roleplay.ApplyMoveWithChars(sess, destID, s.Payload.World.Characters); err != nil {
+			c.setError(err.Error())
+			return
+		}
+		c.setStatus("")
+		c.saveArchive()
 	})
 }
 
@@ -642,48 +648,52 @@ func (c *roleplayController) handleWorldConfigChanged() {
 	c.saveArchive()
 }
 
+func (c *roleplayController) resolveBlockingEvent(eventID string) {
+	if sess := c.activeSessionPtr(); sess != nil {
+		roleplay.ResolveEvent(&sess.World, eventID)
+	}
+	roleplay.ResolveEvent(&c.archive.World, eventID)
+	c.saveArchive()
+}
+
+func (c *roleplayController) pickImage(accept func(string)) {
+	c.app.fileDialog.showOpenFile("选择图片", []string{"png", "jpg", "jpeg", "webp"}, accept)
+}
+
+func (c *roleplayController) pickLocationBackground(locIndex int) {
+	c.pickImage(func(path string) {
+		if sess := c.activeSessionPtr(); sess != nil && locIndex >= 0 && locIndex < len(sess.World.Locations) {
+			sess.World.Locations[locIndex].BackgroundPath = path
+			c.archive.World = roleplay.CloneWorld(sess.World)
+		} else if locIndex >= 0 && locIndex < len(c.archive.World.Locations) {
+			c.archive.World.Locations[locIndex].BackgroundPath = path
+		}
+		c.saveArchive()
+	})
+}
+
+func (c *roleplayController) pickPortrait(s *Session, charID, variantID string) {
+	c.pickImage(func(path string) {
+		ci := slices.IndexFunc(s.Payload.World.Characters, func(ch models.CharacterCard) bool { return ch.ID == charID })
+		if ci < 0 {
+			return
+		}
+		if variantID == "" {
+			s.Payload.World.Characters[ci].PortraitPath = path
+		} else {
+			vi := slices.IndexFunc(s.Payload.World.Characters[ci].PortraitVariants, func(pv models.PortraitVariant) bool { return pv.ID == variantID })
+			if vi < 0 {
+				return
+			}
+			s.Payload.World.Characters[ci].PortraitVariants[vi].PortraitPath = path
+		}
+		s.scheduleSave(c.app)
+		c.bumpRev()
+	})
+}
+
 func (c *roleplayController) replaceSessionByID(sessionID string, updated roleplay.Session) {
 	if i := slices.IndexFunc(c.archive.Sessions, func(s roleplay.Session) bool { return s.ID == sessionID }); i >= 0 {
 		c.archive.Sessions[i] = updated
-	}
-}
-
-func cloneRoleplaySession(s roleplay.Session) roleplay.Session {
-	out := s
-	out.World = roleplay.CloneWorld(s.World)
-	out.Turns = slices.Clone(s.Turns)
-	if s.PendingTransition != nil {
-		out.PendingTransition = new(*s.PendingTransition)
-	}
-	return out
-}
-
-func mergeExtractedMap(world *roleplay.World, locs []roleplay.Location, routes []roleplay.Route) {
-	if world == nil {
-		return
-	}
-	world.Normalize()
-	for _, loc := range locs {
-		if loc.ID == "" || loc.Name == "" || slices.ContainsFunc(world.Locations, func(l roleplay.Location) bool { return l.ID == loc.ID }) {
-			continue
-		}
-		world.Locations = append(world.Locations, loc)
-	}
-	for _, rt := range routes {
-		if rt.FromID == "" || rt.ToID == "" || rt.FromID == rt.ToID {
-			continue
-		}
-		dup := slices.ContainsFunc(world.Routes, func(e roleplay.Route) bool {
-			return (e.FromID == rt.FromID && e.ToID == rt.ToID) || (e.FromID == rt.ToID && e.ToID == rt.FromID)
-		})
-		if !dup {
-			world.Routes = append(world.Routes, rt)
-		}
-	}
-	if world.StartLocationID == "" && len(world.Locations) > 0 {
-		world.StartLocationID = world.Locations[0].ID
-	}
-	if world.PlayerLocationID == "" && len(world.Locations) > 0 {
-		world.PlayerLocationID = world.StartLocationID
 	}
 }

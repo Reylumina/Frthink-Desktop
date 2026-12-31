@@ -84,14 +84,16 @@ func TestSettingNarrativeCards(t *testing.T) {
 	}
 	rev := ui.NewSignal[uint64](0)
 	var changed int
+	var openedRoleplay bool
 	tt := ui.NewTester(func() {
 		ui.Dynamic(func() {
 			rev.Get()
 			SettingSection(SettingProps{
-				World:        &world,
-				Wide:         true,
-				ContentWidth: 960,
-				OnChange:     func() { changed++ },
+				World:          &world,
+				Wide:           true,
+				ContentWidth:   960,
+				OnOpenRoleplay: func() { openedRoleplay = true },
+				OnChange:       func() { changed++ },
 				OnLocalChanged: func() {
 					changed++
 					rev.Set(rev.Peek() + 1)
@@ -102,10 +104,16 @@ func TestSettingNarrativeCards(t *testing.T) {
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	for _, want := range []string{"人物关系", "主线 / 未解线索", "添加线索", "已回收"} {
+	for _, want := range []string{"开始演绎", "人物关系", "主线 / 未解线索", "添加线索", "已回收"} {
 		if !tt.HasText(want) {
 			t.Fatalf("SettingSection missing %q; texts=%q", want, tt.Texts())
 		}
+	}
+	if err := tt.Click("开始演绎"); err != nil {
+		t.Fatalf("click open roleplay: %v", err)
+	}
+	if !openedRoleplay {
+		t.Fatal("expected OnOpenRoleplay to be called")
 	}
 	if err := tt.Click("添加线索"); err != nil {
 		t.Fatalf("click add thread: %v", err)
@@ -130,20 +138,27 @@ func TestEventAndEntryDetail(t *testing.T) {
 		Scene:      "城南石桥",
 		Characters: []string{"林渊", "苏晚"},
 	}
-	var deletedEvent, deletedEntry bool
+	var deletedEvent, extractedEvent, deletedEntry bool
 	tt := ui.NewTester(func() {
 		EventDetail(EventDetailProps{
-			Event:    ev,
-			OnDelete: func() { deletedEvent = true },
+			Event:            ev,
+			OnExtractFromDoc: func() { extractedEvent = true },
+			OnDelete:         func() { deletedEvent = true },
 		})
 	}, 800, 700)
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	for _, want := range []string{"雨夜截杀", "前因后果", "涉及人物：林渊、苏晚", "删除事件"} {
+	for _, want := range []string{"雨夜截杀", "前因后果", "涉及人物：林渊、苏晚", "从正文归纳", "删除事件"} {
 		if !tt.HasText(want) {
 			t.Fatalf("EventDetail missing %q; texts=%q", want, tt.Texts())
 		}
+	}
+	if err := tt.Click("从正文归纳"); err != nil {
+		t.Fatalf("click extract event: %v", err)
+	}
+	if !extractedEvent {
+		t.Fatal("expected OnExtractFromDoc for event")
 	}
 	if err := tt.Click("删除事件"); err != nil {
 		t.Fatalf("click delete event: %v", err)
@@ -155,30 +170,57 @@ func TestEventAndEntryDetail(t *testing.T) {
 	mode := models.WorldbookKeyword
 	keysDraft := "青霜, 古剑"
 	entry := &models.WorldbookEntry{
-		ID:             "w1",
-		Title:          "青霜剑",
-		Body:           "上古名剑。",
-		ActivationMode: &mode,
-		Keys:           []string{"青霜", "古剑"},
-		Enabled:        true,
+		ID:                         "w1",
+		Title:                      "青霜剑",
+		Body:                       "上古名剑。",
+		ActivationMode:             &mode,
+		Keys:                       []string{"青霜", "古剑"},
+		Enabled:                    true,
+		RoleplayMountMode:          "TRIGGERED",
+		RoleplaySummary:            "主角佩剑",
+		RoleplayKeywords:           []string{"拔剑", "青霜"},
+		RoleplayStickyTurns:        3,
+		RoleplayTriggerProbability: 80,
 	}
+	var entryChanges int
 	tt2 := ui.NewTester(func() {
 		EntryDetail(EntryDetailProps{
 			Entry:     entry,
 			KeysDraft: &keysDraft,
+			OnChange:  func() { entryChanges++ },
 			OnDelete:  func() { deletedEntry = true },
 		})
-	}, 800, 700)
+	}, 800, 900)
 	t.Cleanup(tt2.Close)
 	tt2.Frame()
 
-	for _, want := range []string{"青霜剑", "触发", "触发方式", "删除条目"} {
+	for _, want := range []string{"青霜剑", "触发", "触发方式", "演绎触发设置", "删除条目"} {
 		if !tt2.HasText(want) {
 			t.Fatalf("EntryDetail missing %q; texts=%q", want, tt2.Texts())
 		}
 	}
 	if _, ok := tt2.AccessByRole(ui.RoleTextField, "关键词（逗号分隔）"); !ok {
 		t.Fatalf("expected keyword input for keyword-mode worldbook entry; texts=%q", tt2.Texts())
+	}
+	if tt2.HasText("挂载模式") {
+		t.Fatalf("expected roleplay trigger collapsible to start collapsed; texts=%q", tt2.Texts())
+	}
+	if err := tt2.Click("演绎触发设置"); err != nil {
+		t.Fatalf("click roleplay trigger collapsible: %v", err)
+	}
+	tt2.Frame()
+	for _, want := range []string{"挂载模式", "粘滞回合", "触发概率 %"} {
+		if !tt2.HasText(want) {
+			t.Fatalf("expanded roleplay trigger collapsible missing %q; texts=%q", want, tt2.Texts())
+		}
+	}
+	for _, label := range []string{"演绎摘要", "触发关键词（逗号分隔）", "粘滞回合", "触发概率 %"} {
+		if _, ok := tt2.AccessByRole(ui.RoleTextField, label); !ok {
+			t.Fatalf("expected %q field in roleplay trigger collapsible; texts=%q", label, tt2.Texts())
+		}
+	}
+	if entryChanges != 0 {
+		t.Fatalf("expanding collapsible should not trigger OnChange; got %d", entryChanges)
 	}
 	if err := tt2.Click("删除条目"); err != nil {
 		t.Fatalf("click delete entry: %v", err)

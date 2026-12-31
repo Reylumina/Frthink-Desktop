@@ -1,6 +1,11 @@
 package roleplayview
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -8,6 +13,21 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/roleplay"
 )
+
+func decodeTestPNG(t *testing.T) ui.ImageSource {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: 120, G: 160, B: 200, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	src, err := ui.DecodeBitmapScaled(buf.Bytes(), 64)
+	if err != nil || src == nil {
+		t.Fatalf("DecodeBitmapScaled: src=%v err=%v", src, err)
+	}
+	return src
+}
 
 func sampleCharacters() []models.CharacterCard {
 	return []models.CharacterCard{
@@ -373,5 +393,115 @@ func TestMoveAndWorldConfigTabs(t *testing.T) {
 	tt.Frame()
 	if len(archive.Sessions[0].World.Locations) != startLocs+1 || configChanged == 0 {
 		t.Fatalf("after add loc: len=%d changed=%d", len(archive.Sessions[0].World.Locations), configChanged)
+	}
+}
+
+func TestStageRendersImagesAndSimulationChips(t *testing.T) {
+	src := decodeTestPNG(t)
+	archive := sampleArchive()
+	chars := sampleCharacters()
+	chars[0].PortraitPath = "char_base.png"
+	chars[0].PortraitVariants = []models.PortraitVariant{
+		{ID: "pv1", Label: "微笑", PortraitPath: "char_smile.png"},
+	}
+	w := &archive.Sessions[0].World
+	w.Locations[0].BackgroundPath = "scene_bg.png"
+	w.StoryArcs = []roleplay.StoryArc{
+		{
+			ID:               "arc:1",
+			Title:            "主线谜团",
+			Status:           "ACTIVE",
+			ActiveStageIndex: 0,
+			Stages:           []roleplay.ArcStage{{ID: "st:1", Title: "初探"}},
+		},
+	}
+	w.DialogueTopics = []roleplay.DialogueTopic{
+		{ID: "top:1", CharacterID: "c1", Title: "失踪案", Status: "OPEN"},
+		{ID: "top:2", CharacterID: "c1", Title: "旧事", Status: "RESOLVED"},
+	}
+	w.PresetEvents = []roleplay.SceneEvent{
+		{ID: "ev:door", Label: "门外骚动", LocationID: "loc:hall"},
+	}
+
+	var requested []string
+	var resolvedID string
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:      archive,
+			Characters:   chars,
+			ContentWidth: 960,
+			ResolveImage: func(path string) ui.ImageSource {
+				requested = append(requested, path)
+				if path == "scene_bg.png" || path == "char_smile.png" {
+					return src
+				}
+				return nil
+			},
+			OnResolveBlockingEvent: func(id string) { resolvedID = id },
+		})
+	}, 1100, 1200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, wantPath := range []string{"scene_bg.png", "char_smile.png"} {
+		if !slices.Contains(requested, wantPath) {
+			t.Fatalf("expected ResolveImage(%q), got %v", wantPath, requested)
+		}
+	}
+	for _, want := range []string{"剧情：主线谜团 · 初探", "待谈 1：失踪案", "待处理事件", "门外骚动"} {
+		if !tt.HasText(want) {
+			t.Fatalf("stage missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("标记已处理"); err != nil {
+		t.Fatalf("click resolve event: %v", err)
+	}
+	if resolvedID != "ev:door" {
+		t.Fatalf("resolvedID=%q, want ev:door", resolvedID)
+	}
+}
+
+func TestConfigTabCastArcAndEventCards(t *testing.T) {
+	archive := sampleArchive()
+	chars := sampleCharacters()
+	tab := ui.NewSignal(TabConfig)
+	rev := ui.NewSignal[uint64](0)
+	var pickedChar string
+	var configChanged int
+
+	tt := ui.NewTester(func() {
+		Render(Props{
+			Archive:                 archive,
+			Characters:              chars,
+			Tab:                     tab,
+			Rev:                     rev,
+			ContentWidth:            960,
+			OnPickCharacterPortrait: func(id string) { pickedChar = id },
+			OnWorldConfigChanged:    func() { configChanged++ },
+		})
+	}, 1100, 2200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	for _, want := range []string{"演绎角色", "剧情弧与预设事件", "选择背景图", "新建剧情弧", "新建事件"} {
+		if !tt.HasText(want) {
+			t.Fatalf("config tab missing %q; texts=%q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("选立绘"); err != nil {
+		t.Fatalf("click pick portrait: %v", err)
+	}
+	if pickedChar != "c1" {
+		t.Fatalf("pickedChar=%q, want c1", pickedChar)
+	}
+	if err := tt.Click("新建剧情弧"); err != nil {
+		t.Fatalf("click new arc: %v", err)
+	}
+	if err := tt.Click("新建事件"); err != nil {
+		t.Fatalf("click new event: %v", err)
+	}
+	tt.Frame()
+	if len(archive.Sessions[0].World.StoryArcs) != 1 || len(archive.Sessions[0].World.PresetEvents) != 1 || configChanged < 2 {
+		t.Fatalf("arcs=%d events=%d changed=%d", len(archive.Sessions[0].World.StoryArcs), len(archive.Sessions[0].World.PresetEvents), configChanged)
 	}
 }

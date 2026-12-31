@@ -17,7 +17,7 @@ Measured via `uv run python -m scripts.frthink arch -v`:
 | `app_invalidates` | 7 | 7 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
-| `max_file_lines` | 694 | 700 |
+| `max_file_lines` | 699 | 700 |
 
 - **Reactive adoption**: `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=3`.
 - **Layer enforcement**: All 4 `depguard` rules (`core-no-ui`, `app-no-direct-core-io`, `subviews-pure`, `kit-design-pure`) pass with zero violations.
@@ -40,7 +40,7 @@ Measured via `uv run python -m scripts.frthink arch -v`:
 | **Distillation v2, World Refresh & Material Extract** | Complete | Quick distillation v2 with reread feedback, knower grounding & gap/conflict flags; multi-product heavy distillation with `DistillInstruction`; `ModelRoleWorld` world refresh with P32–P34 dedupe; standalone `material_extract` (`C2741W9`); and `worldview` character/relationship/thread editing. |
 | **Encrypted paged body, sharded chat & `.frthink` I/O** | Complete | AES-256-GCM paged body & sharded chat, lossless `.frthink` archive round-trip (including `roleplayArchive` raw preservation), GB18030 body import fallback, Markdown-stripped `.txt` export, and multi-bookmark reader (`readerview`). |
 | **Unified background task center & crash dump** | Complete | `internal/core/taskrun` with task cancellation and clear-finished controls wired to sidebar popover (`sidebarview`), plus crash dumps in `internal/engine/workspace/crash.go`. |
-| **Roleplay / World Simulation** | Complete | Zero-UI domain package (`internal/core/roleplay`), runtime/encrypted persistence (`engine/runtime/roleplay.go`, `engine/workspace/roleplay.go`), pure Props `roleplayview` (stage/components/replay/variants, phone/group chat/moments, map/move, world config), `/roleplay/{id}` route & sidebar entry, and lossless `.frthink` v1/v2 round-trip. |
+| **Roleplay / World Simulation** | Complete | Zero-UI domain & simulation package (`internal/core/roleplay`: schedules, story arcs, dialogue topics, time-lock blocking events, background NPC interactions, worldbook trigger mounting), runtime/encrypted persistence (`engine/runtime/roleplay.go`, `engine/workspace/roleplay.go`), pure Props `roleplayview` (scene backgrounds & variant portraits, stage/components/replay/variants, phone/group chat/moments, map/move, cast/arc/event config), worldbook trigger editor & shortcuts, `/roleplay/{id}` route, and lossless `.frthink` v1/v2 round-trip. |
 | **Android-only platform features** | N/A (Desktop) | APK signature checks, `LlmTransferService` foreground service, AndroidKeyStore, `EncryptedSharedPreferences`, wake locks, and battery optimization prompts do not apply on desktop (desktop uses OS keyring + `0600` key mirror). |
 
 ## Verification & Re-measuring

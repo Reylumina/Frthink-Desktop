@@ -380,6 +380,7 @@ func (c *worldController) worldSetting(s *Session) {
 		OnChange:       func() { s.scheduleSave(c.app) },
 		OnRefresh:      func() { c.startWorldRefresh(s) },
 		OnHeavyDistill: func() { c.app.pcCoreCtrl.startHeavyDistillation(s) },
+		OnOpenRoleplay: func() { c.app.switchPage(routeRoleplay(s.Project.ID)) },
 		OnToggleOverview: func() {
 			c.worldOverviewExpanded = !c.worldOverviewExpanded
 			c.invalidateWorld()
@@ -488,6 +489,11 @@ func (c *worldController) worldEvents(s *Session) {
 				world.Events = append(world.Events, models.NewEventCard(name))
 				c.setWorldEvent(len(world.Events) - 1)
 			},
+			extraAction: func() {
+				kit.TextAction("从正文归纳").OnClick(func() {
+					c.startMaterialExtract(s, workflow.MaterialExtractPlot)
+				})
+			},
 		})
 		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
 			if index < 0 || index >= len(world.Events) {
@@ -504,6 +510,9 @@ func (c *worldController) worldEvents(s *Session) {
 				OnRename: func() {
 					s.scheduleSave(c.app)
 					c.bumpWorldIndexRev()
+				},
+				OnExtractFromDoc: func() {
+					c.startMaterialExtract(s, workflow.MaterialExtractPlot)
 				},
 				OnDelete: func() {
 					id := ev.ID

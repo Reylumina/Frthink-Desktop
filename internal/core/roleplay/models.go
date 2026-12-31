@@ -98,8 +98,48 @@ type World struct {
 	Mailbox              []PhoneMessage            `json:"mailbox"`
 	Moments              []MomentPost              `json:"moments"`
 	BackgroundRecords    []BackgroundRecord        `json:"backgroundRecords"`
+	StoryArcs            []StoryArc                `json:"storyArcs,omitempty"`
+	DialogueTopics       []DialogueTopic           `json:"dialogueTopics,omitempty"`
 	ResolvedEventIDs     []string                  `json:"resolvedEventIds,omitempty"`
 	TimeLockEventIDs     []string                  `json:"timeLockEventIds,omitempty"`
+}
+
+// ArcCondition defines an optional world-state predicate that advances a story arc stage.
+type ArcCondition struct {
+	Slot       DaySlot `json:"slot,omitempty"`
+	LocationID string  `json:"locationId,omitempty"`
+	NumberID   string  `json:"numberId,omitempty"`
+	MinValue   *int    `json:"minValue,omitempty"`
+	VarKey     string  `json:"varKey,omitempty"`
+	VarValue   string  `json:"varValue,omitempty"`
+}
+
+// ArcStage represents one milestone within a StoryArc.
+type ArcStage struct {
+	ID        string        `json:"id"`
+	Title     string        `json:"title"`
+	Goal      string        `json:"goal"`
+	Condition *ArcCondition `json:"condition,omitempty"`
+}
+
+// StoryArc tracks a multi-stage narrative arc inside a roleplay world.
+type StoryArc struct {
+	ID               string     `json:"id"`
+	Title            string     `json:"title"`
+	Description      string     `json:"description,omitempty"`
+	Status           string     `json:"status"` // "ACTIVE" / "COMPLETED" / "PAUSED"
+	Stages           []ArcStage `json:"stages,omitempty"`
+	ActiveStageIndex int        `json:"activeStageIndex"`
+}
+
+// DialogueTopic tracks an ongoing conversation thread with a character.
+type DialogueTopic struct {
+	ID          string      `json:"id"`
+	CharacterID string      `json:"characterId"`
+	Title       string      `json:"title"`
+	Summary     string      `json:"summary,omitempty"`
+	Status      string      `json:"status"` // "OPEN" / "DISCUSSED" / "RESOLVED"
+	UpdatedAt   models.Date `json:"updatedAt"`
 }
 
 // WorldClock tracks virtual simulation time across four day slots.

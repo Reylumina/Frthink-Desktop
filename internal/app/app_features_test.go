@@ -219,10 +219,17 @@ func TestWorldRefreshProvider(t *testing.T) {
 }
 
 func TestWorldRefreshCancel(t *testing.T) {
+	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
 	}))
-	defer server.Close()
+	defer func() {
+		close(release)
+		server.Close()
+	}()
 
 	a, tt := newBookTester(t, 1280, 820)
 	provider := models.NewProviderSetting(models.ProviderOpenAICompatible)

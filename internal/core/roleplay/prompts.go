@@ -87,6 +87,7 @@ func BuildDirectorMessages(session Session, req TurnRequest, chars []models.Char
 		fmt.Fprintf(&user, "世界规则：%s\n", strings.TrimSpace(session.World.GlobalRules))
 	}
 
+	var presentCharIDs []string
 	user.WriteString("\n候选角色：\n")
 	for _, card := range chars {
 		if !card.IsEnabled() {
@@ -99,12 +100,13 @@ func BuildDirectorMessages(session Session, req TurnRequest, chars []models.Char
 		presence := "不在场"
 		if cs.LocationID == session.World.PlayerLocationID {
 			presence = "在场"
+			presentCharIDs = append(presentCharIDs, card.ID)
 		}
 		fmt.Fprintf(&user, "- %s（ID=%s，%s，心情=%s，意图=%s，已知事实=%s）\n",
 			card.Name, card.ID, presence, cs.Mood, cs.CurrentIntent, strings.Join(cs.KnownFactIDs, ","))
 	}
 
-	if mounted := selectMountedWorldbook(worldbook, session, req.Input); len(mounted) > 0 {
+	if mounted := FilterRoleplayWorldbook(session.World, worldbook, presentCharIDs, req.Input); len(mounted) > 0 {
 		user.WriteString("\n关联世界书：\n")
 		for _, wb := range mounted {
 			text := strings.TrimSpace(wb.RoleplaySummary)
@@ -112,6 +114,22 @@ func BuildDirectorMessages(session Session, req TurnRequest, chars []models.Char
 				text = strings.TrimSpace(wb.Body)
 			}
 			fmt.Fprintf(&user, "- [%s] %s\n", wb.Title, truncateRunes(text, 240))
+		}
+	}
+
+	if arcs := activeStoryArcLines(session.World); len(arcs) > 0 {
+		user.WriteString("\n当前活跃剧情弧：\n")
+		for _, line := range arcs {
+			user.WriteString(line)
+			user.WriteByte('\n')
+		}
+	}
+
+	if topics := activeTopicLines(session.World, ""); len(topics) > 0 {
+		user.WriteString("\n当前未结对话话题：\n")
+		for _, line := range topics {
+			user.WriteString(line)
+			user.WriteByte('\n')
 		}
 	}
 
@@ -250,6 +268,14 @@ func BuildNPCMessages(session Session, char models.CharacterCard, channel, userI
 		}
 		if count == 0 {
 			user.WriteString("（暂无）\n")
+		}
+	}
+
+	if topics := activeTopicLines(session.World, char.ID); len(topics) > 0 {
+		user.WriteString("你当前的未结话题：\n")
+		for _, line := range topics {
+			user.WriteString(line)
+			user.WriteByte('\n')
 		}
 	}
 
@@ -477,35 +503,33 @@ func knownFactsForCharacter(world World, charID string, cs CharacterState) []Wor
 	return out
 }
 
-func selectMountedWorldbook(entries []models.WorldbookEntry, session Session, input string) []models.WorldbookEntry {
-	var out []models.WorldbookEntry
-	lowerInput := strings.ToLower(input)
-	for _, e := range entries {
-		if !e.Enabled {
+func activeStoryArcLines(world World) []string {
+	var lines []string
+	for _, arc := range world.StoryArcs {
+		if !strings.EqualFold(strings.TrimSpace(arc.Status), "ACTIVE") {
 			continue
 		}
-		mode := strings.ToLower(strings.TrimSpace(e.RoleplayMountMode))
-		if mode == "off" || mode == "disabled" {
+		if arc.ActiveStageIndex < 0 || arc.ActiveStageIndex >= len(arc.Stages) {
 			continue
 		}
-		if len(e.RoleplayLocationIDs) > 0 && !slices.Contains(e.RoleplayLocationIDs, session.World.PlayerLocationID) {
-			continue
-		}
-		if len(e.RoleplayKeywords) > 0 {
-			matched := false
-			for _, kw := range e.RoleplayKeywords {
-				if kw != "" && strings.Contains(lowerInput, strings.ToLower(kw)) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		out = append(out, e)
+		st := arc.Stages[arc.ActiveStageIndex]
+		lines = append(lines, fmt.Sprintf("- %s：%s（目标：%s）", cmpOr(arc.Title, arc.ID), cmpOr(st.Title, st.ID), st.Goal))
 	}
-	return out
+	return lines
+}
+
+func activeTopicLines(world World, charID string) []string {
+	var lines []string
+	for _, t := range world.DialogueTopics {
+		if strings.EqualFold(strings.TrimSpace(t.Status), "RESOLVED") {
+			continue
+		}
+		if charID != "" && t.CharacterID != charID {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("- [%s] %s（%s）", t.ID, cmpOr(t.Title, t.ID), cmpOr(t.Status, "OPEN")))
+	}
+	return lines
 }
 
 func formatNumberRules(numbers []SceneNumber) string {

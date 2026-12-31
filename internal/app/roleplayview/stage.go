@@ -134,11 +134,24 @@ func renderSceneHeader(p Props, world roleplay.World) {
 			}
 		})
 		if hasLoc && strings.TrimSpace(loc.BackgroundPath) != "" {
-			ui.Text(strings.TrimSpace(loc.BackgroundPath)).Style(
-				style.FontSize(design.TypeCaptionSize),
-				style.LineHeight(design.TypeCaptionLine),
-				kit.TextMuted(),
-			)
+			bgPath := strings.TrimSpace(loc.BackgroundPath)
+			var bgSrc ui.ImageSource
+			if p.ResolveImage != nil {
+				bgSrc = p.ResolveImage(bgPath)
+			}
+			if bgSrc != nil {
+				ui.Image(func() ui.ImageSource { return bgSrc }).Fit(ui.Cover).Style(
+					style.Width(style.Fill),
+					style.Height(148),
+					style.Radius(design.RadiusSheet),
+				)
+			} else {
+				ui.Text(bgPath).Style(
+					style.FontSize(design.TypeCaptionSize),
+					style.LineHeight(design.TypeCaptionLine),
+					kit.TextMuted(),
+				)
+			}
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
 			if len(presentNames) > 0 {
@@ -161,7 +174,76 @@ func renderSceneHeader(p Props, world roleplay.World) {
 				kit.StatusPill(label, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
 			}
 		})
+		renderSceneMetaChips(c, p, world)
 	})
+}
+
+func renderSceneMetaChips(c *ui.Context, p Props, world roleplay.World) {
+	var activeArcs []roleplay.StoryArc
+	for _, arc := range world.StoryArcs {
+		if strings.EqualFold(strings.TrimSpace(arc.Status), "ACTIVE") {
+			activeArcs = append(activeArcs, arc)
+		}
+	}
+	var openTopics []roleplay.DialogueTopic
+	for _, t := range world.DialogueTopics {
+		if !strings.EqualFold(strings.TrimSpace(t.Status), "RESOLVED") {
+			openTopics = append(openTopics, t)
+		}
+	}
+	blocking := roleplay.ActiveBlockingEvents(world)
+
+	if len(activeArcs) > 0 || len(openTopics) > 0 {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			for _, arc := range activeArcs {
+				label := cmp.Or(strings.TrimSpace(arc.Title), arc.ID)
+				if arc.ActiveStageIndex >= 0 && arc.ActiveStageIndex < len(arc.Stages) {
+					if st := strings.TrimSpace(arc.Stages[arc.ActiveStageIndex].Title); st != "" {
+						label += " · " + st
+					}
+				}
+				kit.StatusPill("剧情："+label, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
+			}
+			if len(openTopics) > 0 {
+				var names []string
+				for i, t := range openTopics {
+					if i >= 3 {
+						break
+					}
+					names = append(names, cmp.Or(strings.TrimSpace(t.Title), t.ID))
+				}
+				topicLabel := fmt.Sprintf("待谈 %d：%s", len(openTopics), strings.Join(names, "、"))
+				kit.StatusPill(topicLabel, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
+			}
+		})
+	}
+	for _, ev := range blocking {
+		evID := ev.ID
+		evLabel := cmp.Or(strings.TrimSpace(ev.Label), ev.ID)
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(design.Space1, design.Space2),
+			style.Radius(design.RadiusControl),
+			style.Gap(design.Space2),
+			style.Align(style.Center),
+			kit.DeskStyle(c, func(pal design.Palette) style.Attr {
+				return style.Background(pal.Warning.Alpha(0.10))
+			}),
+		).Children(func() {
+			kit.StatusBadge("待处理事件", kit.StatusWarning)
+			ui.Text(evLabel).Style(
+				style.Grow(1),
+				style.FontSize(design.TypeCaptionSize),
+				style.FontWeight(500),
+				kit.TextInk(),
+			)
+			kit.QuietButton("标记已处理").OnClick(func() {
+				if p.OnResolveBlockingEvent != nil {
+					p.OnResolveBlockingEvent(evID)
+				}
+			})
+		})
+	}
 }
 
 func renderTranscript(p Props, sess *roleplay.Session) {
@@ -229,7 +311,7 @@ func renderTurnCard(p Props, turn roleplay.Turn) {
 		if len(turn.Lines) > 0 {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 				for _, line := range turn.Lines {
-					renderLineRow(c, line)
+					renderLineRow(c, p, line)
 				}
 			})
 		}
@@ -256,31 +338,47 @@ func renderTurnCard(p Props, turn roleplay.Turn) {
 	})
 }
 
-func renderLineRow(c *ui.Context, line roleplay.Line) {
+func renderLineRow(c *ui.Context, p Props, line roleplay.Line) {
 	speaker := cmp.Or(strings.TrimSpace(line.SpeakerName), strings.TrimSpace(line.SpeakerID), "旁白")
-	ui.Column().Style(
+	var portraitSrc ui.ImageSource
+	if p.ResolveImage != nil {
+		if path := resolvePortraitPath(p.Characters, line.SpeakerID, line.PortraitVariant); path != "" {
+			portraitSrc = p.ResolveImage(path)
+		}
+	}
+	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Padding(design.Space2, design.Space3),
 		style.Radius(design.RadiusControl),
-		style.Gap(design.Space1),
+		style.Gap(design.Space3),
+		style.Align(style.Start),
 		kit.BgField(),
 	).Children(func() {
-		ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-			ui.Text(speaker).Style(
-				style.FontSize(design.TypeCaptionSize),
-				style.FontWeight(600),
+		if portraitSrc != nil {
+			ui.Image(func() ui.ImageSource { return portraitSrc }).Fit(ui.Cover).Style(
+				style.Width(52),
+				style.Height(68),
+				style.Radius(design.RadiusControl),
+			)
+		}
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(design.Space1)).Children(func() {
+			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+				ui.Text(speaker).Style(
+					style.FontSize(design.TypeCaptionSize),
+					style.FontWeight(600),
+					kit.TextInk(),
+				)
+				if v := strings.TrimSpace(line.PortraitVariant); v != "" {
+					kit.StatusPill("[立绘] "+v, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
+				}
+			})
+			ui.Text(line.Text).Style(
+				style.Width(style.Fill),
+				style.FontSize(design.TypeUISize),
+				style.LineHeight(design.TypeBodyLine),
 				kit.TextInk(),
 			)
-			if v := strings.TrimSpace(line.PortraitVariant); v != "" {
-				kit.StatusPill("[立绘] "+v, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
-			}
 		})
-		ui.Text(line.Text).Style(
-			style.Width(style.Fill),
-			style.FontSize(design.TypeUISize),
-			style.LineHeight(design.TypeBodyLine),
-			kit.TextInk(),
-		)
 	})
 }
 

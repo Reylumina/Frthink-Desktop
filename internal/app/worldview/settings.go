@@ -49,6 +49,7 @@ type SettingProps struct {
 	OnChange           func()
 	OnRefresh          func()
 	OnHeavyDistill     func()
+	OnOpenRoleplay     func()
 	OnToggleOverview   func()
 	OnImportLocal      func()
 	OnImportShared     func()
@@ -142,6 +143,11 @@ func settingActionsRow(p SettingProps) {
 					p.OnHeavyDistill()
 				}
 			})
+		})
+		kit.SecondaryButton("开始演绎").OnClick(func() {
+			if p.OnOpenRoleplay != nil {
+				p.OnOpenRoleplay()
+			}
 		})
 		toggleLabel := "展开基础设定与大纲"
 		if p.OverviewExpanded {

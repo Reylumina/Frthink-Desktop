@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"os"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -32,6 +33,43 @@ type coverCacheEntry struct {
 	source ui.ImageSource
 	bytes  int
 	seq    uint64
+}
+
+// localImageSource decodes and caches a local PNG/JPEG/WebP image file by path
+// inside coverCache. Missing or unreadable files are cached as failures so
+// subsequent frames do not re-read disk.
+func (c *shelfController) localImageSource(path string, maxSide int) ui.ImageSource {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil
+	}
+	if maxSide <= 0 {
+		maxSide = maxCoverDisplaySide
+	}
+	key := "file:" + path
+	if entry, ok := c.coverCache[key]; ok {
+		if entry.state == coverReady {
+			c.touchCoverOrder(key)
+		}
+		return entry.source
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		c.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+		return nil
+	}
+	source, err := ui.DecodeBitmapScaled(data, maxSide)
+	if err != nil || source == nil {
+		c.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+		return nil
+	}
+	width, height := ui.ImageSize(source)
+	c.putCoverEntry(key, coverCacheEntry{
+		state:  coverReady,
+		source: source,
+		bytes:  max(int(width*height)*4, 1),
+	})
+	return source
 }
 
 // coverImage decodes and caches a base64 PNG/JPEG payload. Covers are scaled to

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/roleplayview"
+	"frthink/internal/core/models"
 	"frthink/internal/core/roleplay"
 )
 
@@ -187,5 +188,70 @@ func TestRoleplayPostMomentAndDeterministicActions(t *testing.T) {
 	}
 	if len(rs.World.Moments) != 1 || rs.World.Moments[0].Text != "傍晚的咖啡馆真安静。" {
 		t.Fatalf("persisted moments mismatch: %+v", rs.World.Moments)
+	}
+}
+
+func TestRoleplayBlockingEventConfirmAndScheduleDispatch(t *testing.T) {
+	a, tt, _ := openRoleplayTestBook(t)
+	s := a.session
+	if s == nil {
+		t.Fatal("expected active session")
+	}
+
+	s.Payload.World.Characters = []models.CharacterCard{
+		{
+			ID:   "c1",
+			Name: "林渊",
+			Schedule: []models.CharacterScheduleSlot{
+				{Slot: "下午", LocationID: "loc:cafe", Activity: "喝咖啡"},
+			},
+		},
+	}
+
+	sess := a.roleplay.ensureSessionForAction(s)
+	sess.World.Locations = []roleplay.Location{
+		{ID: "loc:home", Name: "公寓"},
+		{ID: "loc:cafe", Name: "咖啡馆"},
+	}
+	sess.World.Routes = []roleplay.Route{
+		{FromID: "loc:home", ToID: "loc:cafe", CostSlots: 1, Label: "步行"},
+	}
+	sess.World.StartLocationID = "loc:home"
+	sess.World.PlayerLocationID = "loc:home"
+	sess.World.Clock = roleplay.WorldClock{Year: 1, Month: 4, Day: 1, Slot: roleplay.SlotMorning}
+	sess.World.PresetEvents = []roleplay.SceneEvent{
+		{ID: "ev:door", Label: "门外异响", LocationID: "loc:home"},
+	}
+	a.roleplay.saveArchive()
+
+	// Advancing time with an unresolved blocking event opens the confirm dialog.
+	a.roleplay.advanceTime(s, 1)
+	tt.Frame()
+	if !a.confirm.open.Peek() {
+		t.Fatal("expected confirm dialog for blocking event")
+	}
+	if got := a.roleplay.activeSessionPtr().World.Clock.Slot; got != roleplay.SlotMorning {
+		t.Fatalf("clock advanced before confirm: got %q", got)
+	}
+	if err := tt.Click("确定"); err != nil {
+		t.Fatalf("click confirm: %v", err)
+	}
+	tt.Frame()
+	ws := a.roleplay.activeSessionPtr().World
+	if ws.Clock.Slot != roleplay.SlotAfternoon {
+		t.Fatalf("clock slot after confirm = %q, want AFTERNOON", ws.Clock.Slot)
+	}
+	if st := ws.CharacterStates["c1"]; st.LocationID != "loc:cafe" || st.DailyActivity != "喝咖啡" {
+		t.Fatalf("expected schedule dispatch for c1, got %+v", st)
+	}
+
+	// Resolving the blocking event allows moveTo without confirmation.
+	a.roleplay.resolveBlockingEvent("ev:door")
+	a.roleplay.moveTo(s, "loc:cafe")
+	if a.confirm.open.Peek() {
+		t.Fatal("expected no confirm dialog after resolving blocking event")
+	}
+	if got := a.roleplay.activeSessionPtr().World.PlayerLocationID; got != "loc:cafe" {
+		t.Fatalf("player location = %q, want loc:cafe", got)
 	}
 }

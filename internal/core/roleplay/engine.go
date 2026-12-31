@@ -52,6 +52,13 @@ func EnsureStartTurn(session *Session) Turn {
 
 // ApplyMove deterministically moves the player to destLocationID, advancing the clock by RouteCost.
 func ApplyMove(session *Session, destLocationID string) (Turn, error) {
+	return ApplyMoveWithChars(session, destLocationID, nil)
+}
+
+// ApplyMoveWithChars deterministically moves the player to destLocationID,
+// advances the clock by RouteCost, dispatches character schedules when time
+// advances, and evaluates active story arcs.
+func ApplyMoveWithChars(session *Session, destLocationID string, chars []models.CharacterCard) (Turn, error) {
 	dest := strings.TrimSpace(destLocationID)
 	if _, ok := findLocation(session.World.Locations, dest); !ok {
 		return Turn{}, errors.New("地点不存在")
@@ -66,12 +73,22 @@ func ApplyMove(session *Session, destLocationID string) (Turn, error) {
 	if cost > 0 {
 		session.World.Clock = AdvanceClock(session.World.Clock, cost)
 		changes = append(changes, fmt.Sprintf("时间推进至：%s", session.World.Clock.Label()))
+		if len(chars) > 0 {
+			changes = append(changes, AdvanceCharacterSchedules(&session.World, chars)...)
+		}
 	}
+	changes = append(changes, EvaluateStoryArcs(&session.World)...)
 	return appendDirectTurn(session, ActionMove, "", destName, changes), nil
 }
 
 // ApplyTimeAdvance advances the world clock monotonically by slots (> 0).
 func ApplyTimeAdvance(session *Session, slots int) (Turn, error) {
+	return ApplyTimeAdvanceWithChars(session, slots, nil)
+}
+
+// ApplyTimeAdvanceWithChars advances the world clock monotonically by slots (> 0),
+// dispatches character schedules, and evaluates active story arcs.
+func ApplyTimeAdvanceWithChars(session *Session, slots int, chars []models.CharacterCard) (Turn, error) {
 	if slots <= 0 {
 		return Turn{}, errors.New("时间必须向前")
 	}
@@ -81,6 +98,10 @@ func ApplyTimeAdvance(session *Session, slots int) (Turn, error) {
 	session.World.Clock = AdvanceClock(session.World.Clock, slots)
 	label := session.World.Clock.Label()
 	changes := []string{fmt.Sprintf("时间推进至：%s", label)}
+	if len(chars) > 0 {
+		changes = append(changes, AdvanceCharacterSchedules(&session.World, chars)...)
+	}
+	changes = append(changes, EvaluateStoryArcs(&session.World)...)
 	return appendDirectTurn(session, ActionTime, "", label, changes), nil
 }
 
@@ -358,4 +379,87 @@ func appendDirectTurn(session *Session, action ActionType, actorID, input string
 	session.Revision++
 	session.UpdatedAt = now
 	return turn
+}
+
+// CloneSession deep-copies a Session including its World, Turns, Variants, and PendingTransition.
+func CloneSession(s Session) Session {
+	out := s
+	out.World = CloneWorld(s.World)
+	if s.PendingTransition != nil {
+		pt := *s.PendingTransition
+		out.PendingTransition = &pt
+	}
+	out.Turns = slices.Clone(s.Turns)
+	for i := range out.Turns {
+		out.Turns[i].Lines = slices.Clone(s.Turns[i].Lines)
+		out.Turns[i].Components = slices.Clone(s.Turns[i].Components)
+		out.Turns[i].SuggestedActions = slices.Clone(s.Turns[i].SuggestedActions)
+		out.Turns[i].Changes = slices.Clone(s.Turns[i].Changes)
+		if len(s.Turns[i].Variants) > 0 {
+			out.Turns[i].Variants = slices.Clone(s.Turns[i].Variants)
+			for j := range out.Turns[i].Variants {
+				v := &out.Turns[i].Variants[j]
+				v.Lines = slices.Clone(v.Lines)
+				v.Components = slices.Clone(v.Components)
+				v.SuggestedActions = slices.Clone(v.SuggestedActions)
+				if v.AfterWorld != nil {
+					w := CloneWorld(*v.AfterWorld)
+					v.AfterWorld = &w
+				}
+			}
+		}
+	}
+	return out
+}
+
+// MergeExtractedMap merges extracted locations and routes into world,
+// deduplicating locations by ID and routes by (FromID, ToID).
+func MergeExtractedMap(world *World, locs []Location, routes []Route) {
+	if world == nil {
+		return
+	}
+	world.Normalize()
+	seenLoc := make(map[string]struct{}, len(world.Locations))
+	for _, l := range world.Locations {
+		seenLoc[l.ID] = struct{}{}
+	}
+	for _, l := range locs {
+		id := strings.TrimSpace(l.ID)
+		if id == "" {
+			continue
+		}
+		if _, exists := seenLoc[id]; exists {
+			continue
+		}
+		l.ID = id
+		seenLoc[id] = struct{}{}
+		world.Locations = append(world.Locations, l)
+	}
+	type routeKey struct{ from, to string }
+	seenRoute := make(map[routeKey]struct{}, len(world.Routes))
+	for _, r := range world.Routes {
+		seenRoute[routeKey{r.FromID, r.ToID}] = struct{}{}
+	}
+	for _, r := range routes {
+		from := strings.TrimSpace(r.FromID)
+		to := strings.TrimSpace(r.ToID)
+		if from == "" || to == "" || from == to {
+			continue
+		}
+		k := routeKey{from, to}
+		if _, exists := seenRoute[k]; exists {
+			continue
+		}
+		if _, ok := seenLoc[from]; !ok {
+			continue
+		}
+		if _, ok := seenLoc[to]; !ok {
+			continue
+		}
+		seenRoute[k] = struct{}{}
+		r.FromID = from
+		r.ToID = to
+		r.CostSlots = max(r.CostSlots, 0)
+		world.Routes = append(world.Routes, r)
+	}
 }

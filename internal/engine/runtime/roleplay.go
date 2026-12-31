@@ -292,6 +292,9 @@ func (r *ProviderRuntime) RunRoleplayPhoneReply(
 	if reply.SelfState != nil {
 		applyNPCSelfState(session, targetChar.ID, reply.SelfState)
 	}
+	if reply.Topic != nil {
+		roleplay.ApplyTopicHint(&session.World, targetChar.ID, reply.Topic)
+	}
 	if reply.Text == "" {
 		return roleplay.PhoneMessage{}, reply, nil
 	}

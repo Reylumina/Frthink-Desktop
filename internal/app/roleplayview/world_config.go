@@ -3,6 +3,7 @@ package roleplayview
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -119,6 +120,8 @@ func renderConfigTab(p Props) {
 			renderLocationsConfigCard(p, world)
 			renderRoutesConfigCard(p, world)
 			renderDimsNumbersCard(p, world)
+			renderCastConfigCard(p)
+			renderArcsEventsConfigCard(p, world)
 		})
 	})
 }
@@ -290,6 +293,29 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 			loc.BackgroundPath = descSig.Peek()
 			if p.OnWorldConfigChanged != nil {
 				p.OnWorldConfigChanged()
+			}
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			bgLabel := "未设置背景图"
+			if bp := strings.TrimSpace(loc.BackgroundPath); bp != "" {
+				bgLabel = filepath.Base(bp)
+			}
+			ui.Text(bgLabel).Style(
+				style.Grow(1),
+				style.FontSize(design.TypeCaptionSize),
+				style.MaxLines(1),
+				kit.TextMuted(),
+			)
+			kit.QuietButton("选择背景图").OnClick(func() {
+				if p.OnPickLocationBackground != nil {
+					p.OnPickLocationBackground(idx)
+				}
+			})
+			if strings.TrimSpace(loc.BackgroundPath) != "" {
+				kit.QuietButton("清除背景").OnClick(func() {
+					loc.BackgroundPath = ""
+					bumpRev(p)
+				})
 			}
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {

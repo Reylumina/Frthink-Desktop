@@ -291,23 +291,69 @@ func SettleTurn(session *Session, req TurnRequest, proposal DirectorProposal, ch
 	}
 
 	// 9. Cap backgroundInteractions (exclude player's current location).
+	// Record concise background logs and create private facts known only to participating absent characters.
 	for _, bi := range proposal.BackgroundInteractions {
 		if len(result.BackgroundInteractions) >= maxBackgroundInteractions {
 			break
 		}
-		if bi.LocationID == "" || bi.LocationID == session.World.PlayerLocationID || strings.TrimSpace(bi.Summary) == "" {
+		summary := strings.TrimSpace(bi.Summary)
+		if bi.LocationID == "" || bi.LocationID == session.World.PlayerLocationID || summary == "" {
 			continue
 		}
+		var participants []string
+		for _, pid := range bi.ParticipantIDs {
+			pid = strings.TrimSpace(pid)
+			if pid == "" || slices.Contains(participants, pid) {
+				continue
+			}
+			cs, ok := session.World.CharacterStates[pid]
+			if !ok {
+				if _, knownCard := charByID[pid]; !knownCard {
+					continue
+				}
+			}
+			if cs.Deceased || cs.LocationID == session.World.PlayerLocationID {
+				continue
+			}
+			participants = append(participants, pid)
+		}
+		if len(participants) == 0 {
+			continue
+		}
+		bi.ParticipantIDs = participants
 		result.BackgroundInteractions = append(result.BackgroundInteractions, bi)
 		session.World.BackgroundRecords = append(session.World.BackgroundRecords, BackgroundRecord{
 			ID:             "bg:" + models.NewID()[:8],
 			Time:           session.World.Clock.Label(),
-			ParticipantIDs: slices.Clone(bi.ParticipantIDs),
+			ParticipantIDs: slices.Clone(participants),
 			LocationID:     bi.LocationID,
-			Summary:        strings.TrimSpace(bi.Summary),
+			Summary:        summary,
 			Kind:           bi.Kind,
 		})
+		bgFact := WorldFact{
+			ID:              "bgfact:" + models.NewID()[:8],
+			Type:            "background",
+			Summary:         summary,
+			LocationID:      bi.LocationID,
+			Day:             session.World.Clock.Day,
+			Slot:            session.World.Clock.Slot,
+			Witnesses:       slices.Clone(participants),
+			Visibility:      FactPrivate,
+			Authority:       FactModelCandidate,
+			Status:          FactActive,
+			EvidenceFactIDs: slices.Clone(bi.EvidenceFactIDs),
+		}
+		session.World.Facts = append(session.World.Facts, bgFact)
+		result.AddedFacts = append(result.AddedFacts, bgFact)
+		for _, pid := range participants {
+			cs := session.World.CharacterStates[pid]
+			if !slices.Contains(cs.KnownFactIDs, bgFact.ID) {
+				cs.KnownFactIDs = append(cs.KnownFactIDs, bgFact.ID)
+				session.World.CharacterStates[pid] = cs
+			}
+		}
 	}
+	capBackgroundRecords(&session.World)
 
 	// 10. Resolve triggered events & add planned events (capped at 2).
 	for _, evID := range proposal.EventIDs {
@@ -347,6 +393,14 @@ func SettleTurn(session *Session, req TurnRequest, proposal DirectorProposal, ch
 		}
 	}
 	session.World.TimeLockEventIDs = slices.Clone(result.TimeLockEventIDs)
+
+	// 11b. Advance clock / schedules if requested and not time-locked, then evaluate story arcs.
+	if req.AdvanceSlot && len(session.World.TimeLockEventIDs) == 0 {
+		session.World.Clock = AdvanceClock(session.World.Clock, 1)
+		result.Changes = append(result.Changes, fmt.Sprintf("时间推进至：%s", session.World.Clock.Label()))
+		result.Changes = append(result.Changes, AdvanceCharacterSchedules(&session.World, chars)...)
+	}
+	result.Changes = append(result.Changes, EvaluateStoryArcs(&session.World)...)
 
 	// 12. Build lines and record the settled Turn.
 	lines := make([]Line, 0, len(result.Speakers))

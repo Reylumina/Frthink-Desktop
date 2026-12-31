@@ -224,7 +224,7 @@ func TestRunRoleplayPhoneReply(t *testing.T) {
 		if len(msgs) != 2 || !strings.Contains(msgs[1].Content, "渠道：phone") {
 			t.Errorf("expected POV phone NPC prompt, got %+v", msgs)
 		}
-		return `[立绘:微笑]收到，我马上来。{"selfState":{"mood":"安心","statusTags":["赶路中"],"dailyActivity":"前往客栈"}}`
+		return `[立绘:微笑]收到，我马上来。{"selfState":{"mood":"安心","statusTags":["赶路中"],"dailyActivity":"前往客栈"}} {"topic":{"ref":"码头暗号","act":"answer","outcome":"active","newInfo":true}}`
 	})
 
 	sess, chars := makeRoleplayFixture()
@@ -247,6 +247,13 @@ func TestRunRoleplayPhoneReply(t *testing.T) {
 	cs := sess.World.CharacterStates["c2"]
 	if cs.Mood != "安心" || cs.DailyActivity != "前往客栈" || len(cs.StatusTags) != 1 || cs.StatusTags[0] != "赶路中" {
 		t.Errorf("unexpected updated character state: %+v", cs)
+	}
+	if len(sess.World.DialogueTopics) != 1 {
+		t.Fatalf("len(DialogueTopics) = %d, want 1", len(sess.World.DialogueTopics))
+	}
+	topic := sess.World.DialogueTopics[0]
+	if topic.CharacterID != "c2" || topic.ID != "码头暗号" || topic.Status != "DISCUSSED" {
+		t.Errorf("unexpected DialogueTopic: %+v", topic)
 	}
 }
 

@@ -218,11 +218,12 @@ func characterGroupRow(groups []models.CharacterGroup, card *models.CharacterCar
 
 // EventDetailProps configures the event card editor.
 type EventDetailProps struct {
-	Event      *models.EventCard
-	TitleValue func() string
-	OnChange   func()
-	OnRename   func()
-	OnDelete   func()
+	Event            *models.EventCard
+	TitleValue       func() string
+	OnChange         func()
+	OnRename         func()
+	OnExtractFromDoc func()
+	OnDelete         func()
 }
 
 // EventDetail renders the event card editor form.
@@ -230,6 +231,9 @@ func EventDetail(p EventDetailProps) {
 	ctx := ui.Current()
 	ev := p.Event
 	ModuleCard(ModuleHead{Title: ev.Title, TitleValue: p.TitleValue, Actions: func() {
+		if p.OnExtractFromDoc != nil {
+			kit.TextAction("从正文归纳").OnClick(p.OnExtractFromDoc)
+		}
 		kit.DangerAction("删除事件").OnClick(func() {
 			if p.OnDelete != nil {
 				p.OnDelete()
@@ -325,6 +329,118 @@ func EntryDetail(p EntryDetailProps) {
 			if p.OnChange != nil {
 				p.OnChange()
 			}
+		})
+		entryRoleplayTriggerCollapsible(entry, p.OnChange)
+	})
+}
+
+func entryRoleplayTriggerCollapsible(entry *models.WorldbookEntry, onChange func()) {
+	ctx := ui.Current()
+	open := ui.NewSignal(false)
+	kit.Collapsible("演绎触发设置", open, func() {
+		currentMount := strings.ToUpper(strings.TrimSpace(entry.RoleplayMountMode))
+		if currentMount != "TRIGGERED" && currentMount != "PROGRESSIVE" {
+			currentMount = "ALWAYS"
+		}
+		selectedMount := new(currentMount)
+		mountLabel := func(option string) string {
+			switch option {
+			case "TRIGGERED":
+				return "场景触发"
+			case "PROGRESSIVE":
+				return "渐进披露"
+			default:
+				return "常驻"
+			}
+		}
+		ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			ui.Text("挂载模式").Style(
+				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+				style.Width(72),
+			)
+			kit.SelectField(selectedMount, []string{"ALWAYS", "TRIGGERED", "PROGRESSIVE"}, mountLabel, 140, design.ControlHeight, func() {
+				prev := strings.ToUpper(strings.TrimSpace(entry.RoleplayMountMode))
+				if prev == "" {
+					prev = "ALWAYS"
+				}
+				if *selectedMount == prev {
+					return
+				}
+				entry.RoleplayMountMode = *selectedMount
+				if onChange != nil {
+					onChange()
+				}
+			})
+		})
+		kit.TextInput(&entry.RoleplaySummary).Label("演绎摘要").Placeholder("导演提示词优先使用的简短摘要（可选）").OnChange(func() {
+			if onChange != nil {
+				onChange()
+			}
+		})
+		roleplayKeysDraft := strings.Join(entry.RoleplayKeywords, "，")
+		kit.TextInput(&roleplayKeysDraft).Label("触发关键词（逗号分隔）").Placeholder("输入触发词，用逗号或顿号分隔…").OnChange(func() {
+			entry.RoleplayKeywords = textutil.SplitList(roleplayKeysDraft)
+			if onChange != nil {
+				onChange()
+			}
+		})
+		stickyDraft := ""
+		if entry.RoleplayStickyTurns > 0 {
+			stickyDraft = strconv.Itoa(entry.RoleplayStickyTurns)
+		}
+		probDraft := ""
+		if entry.RoleplayTriggerProbability > 0 {
+			probDraft = strconv.Itoa(entry.RoleplayTriggerProbability)
+		}
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space4), style.Wrap(true), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+				ui.Text("粘滞回合").Style(
+					style.FontSize(design.TypeSmallSize),
+					style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+				)
+				kit.CompactTextInput(&stickyDraft).Label("粘滞回合").Placeholder("0").Style(style.Width(72)).OnChange(func() {
+					trimmed := strings.TrimSpace(stickyDraft)
+					next := 0
+					if trimmed != "" {
+						v, err := strconv.Atoi(trimmed)
+						if err != nil || v < 0 {
+							return
+						}
+						next = v
+					}
+					if entry.RoleplayStickyTurns == next {
+						return
+					}
+					entry.RoleplayStickyTurns = next
+					if onChange != nil {
+						onChange()
+					}
+				})
+			})
+			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+				ui.Text("触发概率 %").Style(
+					style.FontSize(design.TypeSmallSize),
+					style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+				)
+				kit.CompactTextInput(&probDraft).Label("触发概率 %").Placeholder("0–100").Style(style.Width(72)).OnChange(func() {
+					trimmed := strings.TrimSpace(probDraft)
+					next := 0
+					if trimmed != "" {
+						v, err := strconv.Atoi(trimmed)
+						if err != nil {
+							return
+						}
+						next = max(0, min(100, v))
+					}
+					if entry.RoleplayTriggerProbability == next {
+						return
+					}
+					entry.RoleplayTriggerProbability = next
+					if onChange != nil {
+						onChange()
+					}
+				})
+			})
 		})
 	})
 }
