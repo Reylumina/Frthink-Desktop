@@ -9,6 +9,27 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
+## [0.5.63] 2026-12-31
+
+### Added
+
+- **PC Core WebSocket & Remote Transport**: Added a zero-dependency RFC 6455 `/v1/events` WebSocket endpoint (HTTP replay fallback, `after_seq` replay, live broadcast, ping/pong) and `Client.ReplayEvents`; added SSE streaming for `/v1/local-llm/` with usage snapshots, multi-address LAN/Tailscale/relay pairing with `/v1/launcher/health` probing, remote heavy distillation and conflict resolution, credential-pool failover, and `PollLocalCompletion` recovery for `core-local/*` bubble revision.
+- **Heavy Distillation Review & World History**: Upgraded heavy distillation to a three-tab review workspace (characters / events / imitation & conflicts) with editable, selectable patch items and conflict decisions; added automatic world-version snapshots with one-click rollback before world refresh, material extraction, quick distillation apply, and heavy distillation apply.
+- **Roleplay & Worldbook Polish**: Added moments reply-to targeting, 1v1 contact detail cards, stage action chips, relationship level editing, mid-transition prediction with `PendingTransition` resume/cancel, Galgame sentence-by-sentence paging, worldbook trigger character/location multi-select, and Android v0.8.405 roleplay object-format export alongside array-format import.
+- **Translation, Writing & Favorites**: Added body-to-source sync, coexisting manual/AI translations with inline segment editing, translated-reader search/bookmarks/typography toggles, bubble translation list management, model favorites (`favoriteModelIds`) with a favorites filter, custom body prompt ranges (`[start,end]` or 1–1,000,000 tail), and plot/imitation extraction instruction editors.
+- **Distillation & Evidence**: Added quick-distillation over-window head/mid/tail sampling with thinking disabled, heavy multi-product extraction with `maxCharacters`, checkpoint resume, targeted reread, pause/resume/delete controls, union-find world-refresh character merging, and ≥500k-character prefix mode.
+
+### Changed
+
+- Replaced legacy translation metadata rows (`body:mode`, `body:opts`, `body:bookmark`) with `ProjectPayload` fields and automatic migration; added real `TranslationSegment.ChunkHash`; moved the bubble retranslate callback from a global `sync.Map` onto `revisionState`.
+- Wired `core-local/` models into provider and writer selectors plus remote enhanced writing; aligned `WorkspaceProtocol` with `distill-edit-v1`.
+- Extended `.frthink` and backup round-trip coverage for roleplay, world versions, translation display fields, character/worldbook 405 fields, and skill categories.
+
+### Fixed
+
+- Fixed archive/backup field loss for character cards, worldbook entries, skills, and translation hashes; fixed roleplay unread clearing, group-chat mailbox sync, `REPLAY` double settlement, schedule labels, player positioning, and Android wire compatibility.
+- Fixed `llm.Error` wrapping, long-term rule key parsing, NPC `VoiceSamples`, bubble translation provider selection/400-codepoint chunking/persistence, writing-plan share normalization, material extraction interruption progress, and managed translation role-model resolution.
+
 ## [0.5.62] 2026-12-29
 
 ### Changed
