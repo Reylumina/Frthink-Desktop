@@ -2,343 +2,373 @@ package archive
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 
+	jsonv2 "encoding/json/v2"
+
 	"frthink/internal/core/models"
 )
 
-// machineLocalSettingsKeys lists the per-device PC Core keys that a portable
-// backup must not carry and an import must never overwrite.
-var machineLocalSettingsKeys = []string{
-	"coreDeviceToken", "coreServerEnabled", "coreServerPort", "coreBindMode",
+type skillPatch struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Content  *string `json:"content"`
+	Prompt   *string `json:"prompt"`
+	Category string  `json:"category"`
+	Enabled  bool    `json:"enabled"`
 }
 
-// IsMachineLocalSettingsKey reports whether key names per-device state that
-// backups never export and imports never apply.
-func IsMachineLocalSettingsKey(key string) bool {
-	return slices.Contains(machineLocalSettingsKeys, key)
+type worldbookPatch struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Content string `json:"content"`
+	Enabled *bool  `json:"enabled"`
 }
 
-func decodeString(raw json.RawMessage) (string, bool) {
-	var value *string
-	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
-		return "", false
+type settingsBase models.AppSettings
+
+// settingsOverlay starts from the local settings prototype so a missing JSON
+// member keeps the local value while an explicit false, zero or empty value
+// wins. Fields with aliases, presence-sensitive lists or custom merge rules
+// decode through typed pointers; unknown future members are ignored.
+type settingsOverlay struct {
+	settingsBase
+	Providers                   *[]PortableProvider             `json:"providers"`
+	ActiveProviderID            *string                         `json:"activeProviderID"`
+	Skills                      *[]skillPatch                   `json:"skills"`
+	StyleLibrary                *models.StyleLibrary            `json:"styleLibrary"`
+	CorpusLibraries             *[]models.CorpusLibrary         `json:"corpusLibraries"`
+	UniverseEntries             *[]models.UniverseEntry         `json:"universeEntries"`
+	Worldbooks                  *[]worldbookPatch               `json:"worldbooks"`
+	UsageResetFloors            *map[string]int                 `json:"usageResetFloors"`
+	GlobalPresetItems           *[]models.GlobalPresetItem      `json:"globalPresetItems"`
+	AIFlavorRuleItems           *[]models.AIFlavorRule          `json:"aiFlavorRuleItems"`
+	PromptBlockPreferences      *[]models.PromptBlockPreference `json:"promptBlockPreferences"`
+	PromptBlocks                *[]models.PromptBlockPreference `json:"promptBlocks"`
+	StreamByDefault             *bool                           `json:"streamByDefault"`
+	StreamingResponses          *bool                           `json:"streamingResponses"`
+	RequireAgentApproval        *bool                           `json:"requireAgentApproval"`
+	RequireApproval             *bool                           `json:"requireApproval"`
+	ReservedOutputTokens        *int                            `json:"reservedOutputTokens"`
+	OutputBudgetTokens          *int                            `json:"outputBudgetTokens"`
+	GlobalPromptCacheHitTokens  *int64                          `json:"globalPromptCacheHitTokens"`
+	PromptCacheHitTokens        *int64                          `json:"promptCacheHitTokens"`
+	GlobalPromptCacheMissTokens *int64                          `json:"globalPromptCacheMissTokens"`
+	PromptCacheMissTokens       *int64                          `json:"promptCacheMissTokens"`
+	GlobalCacheMetricsRequests  *int64                          `json:"globalCacheMetricsRequests"`
+	CacheMetricsRequests        *int64                          `json:"cacheMetricsRequests"`
+	PrimaryModel                *string                         `json:"primaryModel"`
+	WritingModel                *string                         `json:"writingModel"`
+	BaseURL                     *string                         `json:"baseUrl"`
+	Temperature                 *float64                        `json:"temperature"`
+	MaxTokens                   *float64                        `json:"maxTokens"`
+	UseStream                   *bool                           `json:"useStream"`
+}
+
+// ApplyBackupSettings overlays one archive settings object onto dst without
+// writing the settings file. Secrets and credential ids stay local, legacy
+// aliases fold into the current shape, flat providers are filled in, and the
+// active provider is reconciled. The caller commits the result once.
+func ApplyBackupSettings(dst *models.AppSettings, raw []byte) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
 	}
-	return *value, true
-}
-
-func decodeBool(raw json.RawMessage) (bool, bool) {
-	var value *bool
-	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
-		return false, false
+	machine := dst.Clone()
+	overlay := settingsOverlay{settingsBase: settingsBase(dst.Clone())}
+	if err := jsonv2.Unmarshal(raw, &overlay); err != nil {
+		return fmt.Errorf("settings: %w", err)
 	}
-	return *value, true
-}
-
-func decodeSlice(raw json.RawMessage) ([]json.RawMessage, bool) {
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil || items == nil {
-		return nil, false
+	next := models.AppSettings(overlay.settingsBase)
+	if len(next.Agents) == 0 {
+		next.Agents = machine.Agents
 	}
-	return items, true
-}
-
-func decodeMap(raw json.RawMessage) (map[string]json.RawMessage, bool) {
-	var item map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &item); err != nil || item == nil {
-		return nil, false
+	if len(next.SkillProfiles) == 0 {
+		next.SkillProfiles = machine.SkillProfiles
 	}
-	return item, true
-}
-
-func decodeEntryID(raw json.RawMessage) (string, bool) {
-	entry, ok := decodeMap(raw)
-	if !ok {
-		return "", false
+	if len(next.ChatShortcuts) == 0 {
+		next.ChatShortcuts = machine.ChatShortcuts
 	}
-	return decodeString(entry["id"])
+	applyAliases(&next, &overlay)
+	applyLegacyLists(&next, &overlay)
+	applyProviderSettings(&next, &overlay, &machine)
+	restoreMachineLocal(&next, &machine)
+	next.Normalize()
+	applyLegacyRuleItems(&next, &overlay)
+	*dst = next
+	return nil
 }
 
-func marshalRaw(v any) json.RawMessage {
-	data, _ := json.Marshal(v)
-	return data
+func applyAliases(dst *models.AppSettings, patch *settingsOverlay) {
+	if patch.ActiveProviderID != nil && *patch.ActiveProviderID != "" {
+		dst.ActiveProviderID = *patch.ActiveProviderID
+	}
+	applyAlias(&dst.StreamByDefault, patch.StreamByDefault, patch.StreamingResponses)
+	applyAlias(&dst.RequireAgentApproval, patch.RequireAgentApproval, patch.RequireApproval)
+	applyAlias(&dst.ReservedOutputTokens, patch.ReservedOutputTokens, patch.OutputBudgetTokens)
+	applyAlias(&dst.GlobalPromptCacheHitTokens, patch.GlobalPromptCacheHitTokens, patch.PromptCacheHitTokens)
+	applyAlias(&dst.GlobalPromptCacheMissTokens, patch.GlobalPromptCacheMissTokens, patch.PromptCacheMissTokens)
+	applyAlias(&dst.GlobalCacheMetricsRequests, patch.GlobalCacheMetricsRequests, patch.CacheMetricsRequests)
+	if patch.PromptBlockPreferences != nil {
+		dst.PromptBlockPreferences = slices.Clone(*patch.PromptBlockPreferences)
+	} else if patch.PromptBlocks != nil {
+		dst.PromptBlockPreferences = slices.Clone(*patch.PromptBlocks)
+	}
+	applyPtr(&dst.PrimaryModel, patch.PrimaryModel)
+	applyPtr(&dst.WritingModel, patch.WritingModel)
 }
 
-// An archive written by an older client carries field names this build no longer
-// uses: the Android output budget, a skill body called prompt, a worldbook list, a
-// flat provider block. These helpers fold those names into the current shape before
-// the settings document is replaced, so importing an old archive does not silently
-// drop the author's configuration.
-
-// normalizeOutputBudget maps the outputBudgetTokens alias onto reservedOutputTokens.
-func normalizeOutputBudget(archived, local map[string]json.RawMessage) {
-	if value, ok := archived["outputBudgetTokens"]; ok {
-		local["reservedOutputTokens"] = value
+func applyLegacyLists(dst *models.AppSettings, patch *settingsOverlay) {
+	if patch.Skills != nil && len(*patch.Skills) > 0 {
+		skills := make([]models.Skill, 0, len(*patch.Skills))
+		for _, item := range *patch.Skills {
+			content := ""
+			if item.Content != nil {
+				content = *item.Content
+			} else if item.Prompt != nil {
+				content = *item.Prompt
+			}
+			skills = append(skills, models.Skill{
+				ID: item.ID, Name: item.Name, Category: item.Category,
+				Content: content, Enabled: item.Enabled,
+			})
+		}
+		dst.Skills = skills
+	}
+	if patch.GlobalPresetItems != nil && len(*patch.GlobalPresetItems) > 0 {
+		dst.GlobalPresetItems = slices.Clone(*patch.GlobalPresetItems)
+	}
+	if patch.AIFlavorRuleItems != nil && len(*patch.AIFlavorRuleItems) > 0 {
+		dst.AIFlavorRuleItems = slices.Clone(*patch.AIFlavorRuleItems)
+	}
+	if patch.StyleLibrary != nil {
+		dst.StyleLibrary = patch.StyleLibrary.Clone()
+	}
+	if patch.UsageResetFloors != nil {
+		dst.UsageResetFloors = *patch.UsageResetFloors
+	}
+	if patch.CorpusLibraries != nil && corpusHasEntries(*patch.CorpusLibraries) {
+		dst.CorpusLibraries = slices.Clone(*patch.CorpusLibraries)
+	}
+	if patch.Worldbooks != nil {
+		mergeWorldbooks(&dst.UniverseEntries, *patch.Worldbooks)
+	}
+	if patch.UniverseEntries != nil {
+		mergeUniverseEntries(&dst.UniverseEntries, *patch.UniverseEntries)
 	}
 }
 
-// normalizeSkillEntries keeps both prompt and content spellings populated.
-func normalizeSkillEntries(archived map[string]json.RawMessage) {
-	items, ok := decodeSlice(archived["skills"])
-	if !ok {
-		return
+func applyProviderSettings(dst *models.AppSettings, patch *settingsOverlay, machine *models.AppSettings) {
+	local := dst.Providers
+	var archived []PortableProvider
+	if patch.Providers != nil {
+		archived = *patch.Providers
 	}
-	for i, item := range items {
-		skill, ok := decodeMap(item)
-		if !ok {
+	providers := mergeProviders(local, archived)
+	baseURL := valueOrZero(patch.BaseURL)
+	primaryModel := valueOrZero(patch.PrimaryModel)
+	if primaryModel == "" && patch.WritingModel != nil {
+		primaryModel = valueOrZero(patch.WritingModel)
+	}
+	if len(providers) == 0 && (strings.TrimSpace(baseURL) != "" || strings.TrimSpace(primaryModel) != "") {
+		providers = []PortableProvider{{ID: "android-default", Kind: models.ProviderOpenAICompatible}}
+		dst.ActiveProviderID = "android-default"
+	}
+	applyFlatProviders(providers, dst.ActiveProviderID, local, patch, baseURL, primaryModel)
+	dst.Providers = BindLocalCredentials(providers, local)
+	dst.ActiveProviderID = reconcileActiveProvider(dst.Providers, dst.ActiveProviderID, machine.ActiveProviderID)
+}
+
+func applyFlatProviders(
+	providers []PortableProvider,
+	activeID string,
+	local []models.ProviderSetting,
+	patch *settingsOverlay,
+	baseURL, primaryModel string,
+) {
+	for i := range providers {
+		provider := &providers[i]
+		if provider.ID != activeID {
 			continue
 		}
-		content, hasContent := skill["content"]
-		prompt, hasPrompt := skill["prompt"]
-		changed := false
-		if !hasContent && hasPrompt {
-			skill["content"] = prompt
-			changed = true
+		defaultBase := strings.TrimRight(provider.Kind.DefaultBaseURL(), "/")
+		defaultModel := provider.Kind.DefaultModel()
+		currentBase := strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/")
+		isDefaultBase := currentBase == "" || (defaultBase != "" && strings.EqualFold(currentBase, defaultBase))
+		currentModel := strings.TrimSpace(provider.Model)
+		isDefaultModel := currentModel == "" || (defaultModel != "" && currentModel == defaultModel)
+		noCreds := localCredentialID(local, provider.ID) == ""
+		if baseURL != "" && (strings.TrimSpace(provider.BaseURL) == "" || (noCreds && isDefaultBase)) {
+			provider.BaseURL = baseURL
 		}
-		if !hasPrompt && hasContent {
-			skill["prompt"] = content
-			changed = true
+		if primaryModel != "" && (strings.TrimSpace(provider.Model) == "" || (noCreds && isDefaultModel)) {
+			provider.Model = primaryModel
 		}
-		if changed {
-			items[i] = marshalRaw(skill)
+		if patch.Temperature != nil && valueOrZero(provider.Temperature) == 0 {
+			provider.Temperature = new(*patch.Temperature)
+		}
+		if patch.MaxTokens != nil && valueOrZero(provider.MaxTokens) == 0 {
+			provider.MaxTokens = new(int(*patch.MaxTokens))
+		}
+		if patch.UseStream != nil && provider.Stream == nil {
+			provider.Stream = new(*patch.UseStream)
 		}
 	}
-	archived["skills"] = marshalRaw(items)
 }
 
-// mergeFlatWorldbooks folds flat worldbook entries into universeEntries without
-// duplicating existing IDs.
-func mergeFlatWorldbooks(archived, local map[string]json.RawMessage) {
-	items, ok := decodeSlice(archived["worldbooks"])
-	if !ok {
-		return
+// mergeProviders replaces the local provider list with the archive's portable
+// records, or projects the local records when the archive carries none.
+func mergeProviders(local []models.ProviderSetting, archived []PortableProvider) []PortableProvider {
+	if len(archived) > 0 {
+		return slices.Clone(archived)
 	}
-	entries, _ := decodeSlice(local["universeEntries"])
-	seen := make(map[string]bool, len(entries))
-	for _, entry := range entries {
-		if id, ok := decodeEntryID(entry); ok {
-			seen[id] = true
+	out := make([]PortableProvider, len(local))
+	for i, provider := range local {
+		out[i] = newPortableProvider(provider)
+	}
+	return out
+}
+
+// BindLocalCredentials attaches each machine-local credential id to the
+// provider with the same stable id; foreign bindings are dropped and new
+// providers stay unbound.
+func BindLocalCredentials(providers []PortableProvider, local []models.ProviderSetting) []models.ProviderSetting {
+	out := make([]models.ProviderSetting, len(providers))
+	for i, portable := range providers {
+		provider := portable.providerSetting()
+		provider.CredentialID = ""
+		if provider.ID != "" {
+			provider.CredentialID = localCredentialID(local, provider.ID)
+		}
+		out[i] = provider
+	}
+	return out
+}
+
+func localCredentialID(local []models.ProviderSetting, id string) string {
+	if id == "" {
+		return ""
+	}
+	credentialID := ""
+	for _, provider := range local {
+		if provider.ID == id && provider.CredentialID != "" {
+			credentialID = provider.CredentialID
 		}
 	}
+	return credentialID
+}
+
+func reconcileActiveProvider(providers []models.ProviderSetting, active, local string) string {
+	contains := func(id string) bool {
+		return slices.ContainsFunc(providers, func(provider models.ProviderSetting) bool {
+			return provider.ID == id
+		})
+	}
+	if contains(active) {
+		return active
+	}
+	if contains(local) {
+		return local
+	}
+	if len(providers) > 0 {
+		return providers[0].ID
+	}
+	return ""
+}
+
+func restoreMachineLocal(dst, machine *models.AppSettings) {
+	dst.OwnerID, dst.Theme, dst.BodyFontSize = machine.OwnerID, machine.Theme, machine.BodyFontSize
+	dst.LimitAnimationFrameRate, dst.HapticsEnabled = machine.LimitAnimationFrameRate, machine.HapticsEnabled
+	dst.CoreServerEnabled, dst.CoreServerPort = machine.CoreServerEnabled, machine.CoreServerPort
+	dst.CoreBindMode, dst.CoreDeviceToken = machine.CoreBindMode, machine.CoreDeviceToken
+	dst.Credentials = slices.Clone(machine.Credentials)
+}
+
+func applyLegacyRuleItems(dst *models.AppSettings, patch *settingsOverlay) {
+	if patch.GlobalPresetItems == nil && strings.TrimSpace(dst.GlobalPreset) != "" &&
+		(len(dst.GlobalPresetItems) == 0 ||
+			(len(dst.GlobalPresetItems) == 1 && dst.GlobalPresetItems[0].ID == "official-compliance-default")) {
+		dst.GlobalPresetItems = models.MigrateLegacyGlobalPreset(dst.GlobalPreset)
+	} else if len(dst.GlobalPresetItems) == 0 {
+		dst.GlobalPresetItems = models.MigrateLegacyGlobalPreset(dst.GlobalPreset)
+	}
+	if patch.AIFlavorRuleItems == nil && len(dst.AIFlavorRuleItems) == 0 && strings.TrimSpace(dst.AIFlavorRules) != "" {
+		dst.AIFlavorRuleItems = models.MigrateLegacyAIFlavorRules(dst.AIFlavorRules)
+	}
+}
+
+func mergeWorldbooks(dst *[]models.UniverseEntry, items []worldbookPatch) {
 	for _, item := range items {
-		source, ok := decodeMap(item)
-		if !ok {
+		if strings.TrimSpace(item.Title) == "" || strings.TrimSpace(item.Content) == "" {
 			continue
 		}
-		title, _ := decodeString(source["title"])
-		content, _ := decodeString(source["content"])
-		if strings.TrimSpace(title) == "" || strings.TrimSpace(content) == "" {
-			continue
-		}
-		id, _ := decodeString(source["id"])
+		id := item.ID
 		if id == "" {
 			id = models.NewID()
 		}
-		if seen[id] {
+		if slices.ContainsFunc(*dst, func(entry models.UniverseEntry) bool { return entry.ID == id }) {
 			continue
 		}
-		enabled, ok := decodeBool(source["enabled"])
-		if !ok {
-			enabled = true
+		enabled := true
+		if item.Enabled != nil {
+			enabled = *item.Enabled
 		}
-		entries = append(entries, marshalRaw(map[string]any{
-			"id": id, "title": title, "body": content, "kind": string(models.UniverseWorldbook),
-			"enabled": enabled, "updatedAt": models.Now(),
-		}))
-		seen[id] = true
-	}
-	local["universeEntries"] = marshalRaw(entries)
-}
-
-var ignoredArchiveKeys = []string{
-	"ownerID", "owner", "theme", "darkThemeEnabled", "bodyFontSize", "readingFontSize",
-	"limitAnimationFrameRate", "hapticsEnabled", "outputBudgetTokens",
-	"worldbooks", "corpusLibrary", "activeProjectId",
-}
-
-var legacyArchiveAliases = map[string]string{
-	"requireApproval":       "requireAgentApproval",
-	"promptCacheHitTokens":  "globalPromptCacheHitTokens",
-	"promptCacheMissTokens": "globalPromptCacheMissTokens",
-	"cacheMetricsRequests":  "globalCacheMetricsRequests",
-	"promptBlocks":          "promptBlockPreferences",
-	"streamingResponses":    "streamByDefault",
-}
-
-var nonEmptySliceKeys = []string{
-	"skills", "agents", "skillProfiles", "chatShortcuts", "providers",
-	"globalPresetItems", "aiFlavorRuleItems",
-}
-
-// replaceArchivedSlice keeps the local list unless the archive carries entries.
-// Providers only land from a non-empty list; other list keys still pass through
-// unexpected scalar values.
-func replaceArchivedSlice(local map[string]json.RawMessage, key string, value json.RawMessage) {
-	items, ok := decodeSlice(value)
-	if key == "providers" && !ok {
-		return
-	}
-	if ok && len(items) == 0 {
-		return
-	}
-	local[key] = value
-}
-
-// MergeArchivedKeys copies the archive's settings onto the local
-// map[string]json.RawMessage, key by key. This is where a backup's data can or
-// cannot win: local-only appearance settings are kept, universe entries and
-// skills are merged rather than replaced, and a corpus library or provider list
-// only lands when it carries something.
-func MergeArchivedKeys(archived, local map[string]json.RawMessage) {
-	for key, value := range archived {
-		if IsMachineLocalSettingsKey(key) || slices.Contains(ignoredArchiveKeys, key) {
-			continue
-		}
-		if target, ok := legacyArchiveAliases[key]; ok {
-			if _, exists := archived[target]; !exists {
-				local[target] = value
-			}
-			continue
-		}
-		switch {
-		case key == "universeEntries":
-			local[key] = mergeUniverseJSON(local[key], value)
-		case key == "corpusLibraries":
-			if items, ok := decodeSlice(value); ok && !corpusHasEntries(items) {
-				continue
-			}
-			local[key] = value
-		case slices.Contains(nonEmptySliceKeys, key):
-			replaceArchivedSlice(local, key, value)
-		case key == "activeProviderID":
-			if id, ok := decodeString(value); ok && id != "" {
-				local[key] = value
-			}
-		default:
-			local[key] = value
-		}
-	}
-}
-
-// reconcileActiveProvider keeps the active provider pointing at a provider that
-// exists: the archive's choice first, the local one second, the first available
-// last, so a merge cannot leave the app with no model to call.
-func reconcileActiveProvider(local map[string]json.RawMessage, localProviderID string) {
-	id, ok := decodeString(local["activeProviderID"])
-	if ok && containsProviderID(local["providers"], id) {
-		return
-	}
-	if containsProviderID(local["providers"], localProviderID) {
-		local["activeProviderID"] = marshalRaw(localProviderID)
-		return
-	}
-	local["activeProviderID"] = marshalRaw(firstProviderID(local["providers"]))
-}
-
-// SettingsFromMergedMap decodes a merged map[string]json.RawMessage into
-// AppSettings and restores the local values that describe this machine rather
-// than the one that made the backup.
-func SettingsFromMergedMap(local map[string]json.RawMessage, machine models.AppSettings) (models.AppSettings, error) {
-	mergedData, err := json.Marshal(local)
-	if err != nil {
-		return models.AppSettings{}, err
-	}
-	var merged models.AppSettings
-	if err := json.Unmarshal(mergedData, &merged); err != nil {
-		return models.AppSettings{}, fmt.Errorf("settings merge: %w", err)
-	}
-	merged.OwnerID = machine.OwnerID
-	merged.Theme = machine.Theme
-	merged.BodyFontSize = machine.BodyFontSize
-	merged.LimitAnimationFrameRate = machine.LimitAnimationFrameRate
-	merged.HapticsEnabled = machine.HapticsEnabled
-	merged.CoreServerEnabled = machine.CoreServerEnabled
-	merged.CoreServerPort = machine.CoreServerPort
-	merged.CoreBindMode = machine.CoreBindMode
-	merged.CoreDeviceToken = machine.CoreDeviceToken
-	merged.Normalize()
-	return merged, nil
-}
-
-// BackupCorpusNode renders the desktop corpus libraries in the shared Android
-// backup node shape. It returns nil when there is nothing to export.
-func BackupCorpusNode(settings models.AppSettings) any {
-	if len(settings.CorpusLibraries) == 0 {
-		return nil
-	}
-	collections := make([]map[string]any, 0, len(settings.CorpusLibraries))
-	for _, library := range settings.CorpusLibraries {
-		entries := make([]map[string]any, 0, len(library.Entries))
-		for _, entry := range library.Entries {
-			tags := slices.Clone(entry.Tags)
-			if tags == nil {
-				tags = []string{}
-			}
-			// Android CorpusOrigin is an object {projectId, messageId, versionId},
-			// never a bare string. Keep source for Desktop and emit an empty
-			// origins list so kotlinx.serialization decodes cleanly.
-			entries = append(entries, map[string]any{
-				"id": entry.ID, "source": entry.Source, "origins": []any{},
-				"title": entry.Title, "text": entry.Text, "category": entry.Category,
-				"tags": tags, "createdAt": 0, "updatedAt": 0,
-			})
-		}
-		processed := slices.Clone(library.ProcessedKeys)
-		if processed == nil {
-			processed = []string{}
-		}
-		deleted := slices.Clone(library.DeletedTextKeys)
-		if deleted == nil {
-			deleted = []string{}
-		}
-		classified := slices.Clone(library.ClassifiedKeys)
-		if classified == nil {
-			classified = []string{}
-		}
-		collections = append(collections, map[string]any{
-			"id": library.ID, "name": library.Name, "enabled": library.Enabled,
-			"collections": []any{}, "revision": int64(0),
-			"rules": library.Rules, "processedKeys": processed,
-			"deletedTextKeys": deleted, "classifiedKeys": classified,
-			"entries": entries,
+		*dst = append(*dst, models.UniverseEntry{
+			ID: id, Title: item.Title, Body: item.Content,
+			Kind: models.UniverseWorldbook, Enabled: enabled, UpdatedAt: models.Now(),
 		})
 	}
-	return map[string]any{
-		"id": "desktop-corpus", "name": "本机语料库",
-		"enabled": settings.CorpusEnabled, "collections": collections,
-		"revision": int64(0), "rules": "", "entries": []any{},
-		"processedKeys": []string{}, "deletedTextKeys": []string{}, "classifiedKeys": []string{},
+}
+
+func mergeUniverseEntries(dst *[]models.UniverseEntry, incoming []models.UniverseEntry) {
+	for _, entry := range incoming {
+		if entry.ID != "" && slices.ContainsFunc(*dst, func(existing models.UniverseEntry) bool {
+			return existing.ID == entry.ID
+		}) {
+			continue
+		}
+		*dst = append(*dst, entry)
 	}
 }
 
-type backupCorpusEntry struct {
-	ID       string   `json:"id"`
-	Source   string   `json:"source"`
-	Title    string   `json:"title"`
-	Text     string   `json:"text"`
-	Category string   `json:"category"`
-	Tags     []string `json:"tags"`
-	Origins  []struct {
-		ProjectID string `json:"projectId"`
-	} `json:"origins"`
+// MergeUniverseEntries appends entries whose ids are not already present in dst
+// and reports whether dst changed.
+func MergeUniverseEntries(dst *models.AppSettings, entries []models.UniverseEntry) bool {
+	changed := false
+	for _, entry := range entries {
+		if slices.ContainsFunc(dst.UniverseEntries, func(existing models.UniverseEntry) bool {
+			return existing.ID == entry.ID
+		}) {
+			continue
+		}
+		dst.UniverseEntries = append(dst.UniverseEntries, entry)
+		changed = true
+	}
+	return changed
 }
 
-type backupCorpusNodeJSON struct {
-	ID              string                 `json:"id"`
-	Name            string                 `json:"name"`
-	Enabled         bool                   `json:"enabled"`
-	Rules           string                 `json:"rules"`
-	ProcessedKeys   []string               `json:"processedKeys"`
-	DeletedTextKeys []string               `json:"deletedTextKeys"`
-	ClassifiedKeys  []string               `json:"classifiedKeys"`
-	Entries         []backupCorpusEntry    `json:"entries"`
-	Collections     []backupCorpusNodeJSON `json:"collections"`
+func applyPtr[T any](dst *T, src *T) {
+	if src != nil {
+		*dst = *src
+	}
 }
 
-func (n backupCorpusNodeJSON) toLibraries() []models.CorpusLibrary {
+func applyAlias[T any](dst *T, primary, alias *T) {
+	if primary != nil {
+		*dst = *primary
+	} else if alias != nil {
+		*dst = *alias
+	}
+}
+
+func corpusHasEntries(libraries []models.CorpusLibrary) bool {
+	return slices.ContainsFunc(libraries, func(library models.CorpusLibrary) bool {
+		return len(library.Entries) > 0
+	})
+}
+
+func (n PortableCorpusNode) toLibraries() []models.CorpusLibrary {
 	var out []models.CorpusLibrary
 	if len(n.Entries) > 0 || (len(n.Collections) == 0 && (n.ID != "" || n.Name != "")) {
 		entries := make([]models.CorpusEntry, 0, len(n.Entries))
@@ -348,23 +378,16 @@ func (n backupCorpusNodeJSON) toLibraries() []models.CorpusLibrary {
 				source = raw.Origins[0].ProjectID
 			}
 			entries = append(entries, models.CorpusEntry{
-				ID:       raw.ID,
-				Title:    raw.Title,
-				Text:     raw.Text,
-				Category: raw.Category,
-				Tags:     raw.Tags,
-				Source:   source,
+				ID: raw.ID, Title: raw.Title, Text: raw.Text, Category: raw.Category,
+				Tags: raw.Tags, Source: source,
 			})
 		}
 		out = append(out, models.CorpusLibrary{
-			ID:              cmp.Or(strings.TrimSpace(n.ID), "imported-corpus"),
-			Name:            cmp.Or(strings.TrimSpace(n.Name), "导入语料库"),
-			Entries:         entries,
-			Enabled:         n.Enabled,
-			Rules:           n.Rules,
-			ProcessedKeys:   n.ProcessedKeys,
-			DeletedTextKeys: n.DeletedTextKeys,
-			ClassifiedKeys:  n.ClassifiedKeys,
+			ID:      cmp.Or(strings.TrimSpace(n.ID), "imported-corpus"),
+			Name:    cmp.Or(strings.TrimSpace(n.Name), "导入语料库"),
+			Entries: entries, Enabled: n.Enabled, Rules: n.Rules,
+			ProcessedKeys: n.ProcessedKeys, DeletedTextKeys: n.DeletedTextKeys,
+			ClassifiedKeys: n.ClassifiedKeys,
 		})
 	}
 	for _, child := range n.Collections {
@@ -373,104 +396,20 @@ func (n backupCorpusNodeJSON) toLibraries() []models.CorpusLibrary {
 	return out
 }
 
-// ApplyBackupSettings overlays one archive settings object onto dst without
-// writing the settings file. Secrets and credential ids stay local, legacy
-// aliases fold into the current shape, flat providers are filled in, and the
-// active provider is reconciled. The caller commits the result once.
-func ApplyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	archived := map[string]json.RawMessage{}
-	if err := json.Unmarshal(raw, &archived); err != nil {
-		return fmt.Errorf("settings: %w", err)
-	}
-	localData, err := json.Marshal(*dst)
-	if err != nil {
-		return err
-	}
-	local := map[string]json.RawMessage{}
-	if err := json.Unmarshal(localData, &local); err != nil {
-		return err
-	}
-
-	// Secrets never travel in an archive, and credential ids are machine-local,
-	// so the import keeps this machine's credential list and lets the migration
-	// below attach any provider the archive brought in.
-	delete(archived, "credentials")
-	delete(archived, "credentialSecrets")
-	delete(archived, "activeCredentialId")
-	delete(archived, "activeCredentialID")
-
-	normalizeOutputBudget(archived, local)
-	normalizeSkillEntries(archived)
-	mergeFlatWorldbooks(archived, local)
-	MergeArchivedKeys(archived, local)
-
-	// Structured provider records keep their own fields; flat Android aliases
-	// only fill what a provider record is missing, so an archive that only
-	// carries flat aliases still arrives with a provider that can be called.
-	mergeFlatProviderFields(local, archived)
-	reconcileActiveProvider(local, dst.ActiveProviderID)
-	merged, err := SettingsFromMergedMap(local, *dst)
-	if err != nil {
-		return err
-	}
-	_, hasArchivedPresetItems := archived["globalPresetItems"]
-	if !hasArchivedPresetItems && strings.TrimSpace(merged.GlobalPreset) != "" &&
-		(len(merged.GlobalPresetItems) == 0 || (len(merged.GlobalPresetItems) == 1 && merged.GlobalPresetItems[0].ID == "official-compliance-default")) {
-		merged.GlobalPresetItems = models.MigrateLegacyGlobalPreset(merged.GlobalPreset)
-	} else if len(merged.GlobalPresetItems) == 0 {
-		merged.GlobalPresetItems = models.MigrateLegacyGlobalPreset(merged.GlobalPreset)
-	}
-	_, hasArchivedFlavorItems := archived["aiFlavorRuleItems"]
-	if !hasArchivedFlavorItems && len(merged.AIFlavorRuleItems) == 0 && strings.TrimSpace(merged.AIFlavorRules) != "" {
-		merged.AIFlavorRuleItems = models.MigrateLegacyAIFlavorRules(merged.AIFlavorRules)
-	}
-	*dst = merged
-	return nil
-}
-
-// MergeUniverseEntries appends entries whose ids are not already present in dst
-// and reports whether dst changed.
-func MergeUniverseEntries(dst *models.AppSettings, entries []models.UniverseEntry) bool {
-	if len(entries) == 0 {
-		return false
-	}
-	existing := make(map[string]bool, len(dst.UniverseEntries))
-	for _, entry := range dst.UniverseEntries {
-		existing[entry.ID] = true
-	}
-	changed := false
-	for _, entry := range entries {
-		if existing[entry.ID] {
-			continue
-		}
-		dst.UniverseEntries = append(dst.UniverseEntries, entry)
-		existing[entry.ID] = true
-		changed = true
-	}
-	return changed
-}
-
 // MergeBackupCorpus folds one archived corpus node into dst. A library with a
 // new id is appended; a library with an existing id only gains entries whose ids
 // are new. It reports whether dst changed and normalizes dst only when it did.
-func MergeBackupCorpus(dst *models.AppSettings, raw json.RawMessage) (bool, error) {
+func MergeBackupCorpus(dst *models.AppSettings, raw []byte) (bool, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return false, nil
 	}
-	var node backupCorpusNodeJSON
-	if err := json.Unmarshal(raw, &node); err != nil {
+	var node PortableCorpusNode
+	if err := jsonv2.Unmarshal(raw, &node); err != nil {
 		return false, fmt.Errorf("corpus: %w", err)
 	}
 	libraries := node.toLibraries()
 	if len(libraries) == 0 {
 		return false, nil
-	}
-	byID := make(map[string]int, len(dst.CorpusLibraries))
-	for i, library := range dst.CorpusLibraries {
-		byID[library.ID] = i
 	}
 	changed := false
 	for _, imported := range libraries {
@@ -481,24 +420,23 @@ func MergeBackupCorpus(dst *models.AppSettings, raw json.RawMessage) (bool, erro
 			dst.CorpusEnabled = true
 			changed = true
 		}
-		if index, ok := byID[imported.ID]; ok {
-			seen := make(map[string]bool, len(dst.CorpusLibraries[index].Entries))
-			for _, entry := range dst.CorpusLibraries[index].Entries {
-				seen[entry.ID] = true
-			}
-			for _, entry := range imported.Entries {
-				if entry.ID == "" || seen[entry.ID] {
-					continue
-				}
-				dst.CorpusLibraries[index].Entries = append(dst.CorpusLibraries[index].Entries, entry)
-				seen[entry.ID] = true
-				changed = true
-			}
+		index := slices.IndexFunc(dst.CorpusLibraries, func(library models.CorpusLibrary) bool {
+			return library.ID == imported.ID
+		})
+		if index < 0 {
+			dst.CorpusLibraries = append(dst.CorpusLibraries, imported)
+			changed = true
 			continue
 		}
-		dst.CorpusLibraries = append(dst.CorpusLibraries, imported)
-		byID[imported.ID] = len(dst.CorpusLibraries) - 1
-		changed = true
+		for _, entry := range imported.Entries {
+			if entry.ID == "" || slices.ContainsFunc(dst.CorpusLibraries[index].Entries, func(existing models.CorpusEntry) bool {
+				return existing.ID == entry.ID
+			}) {
+				continue
+			}
+			dst.CorpusLibraries[index].Entries = append(dst.CorpusLibraries[index].Entries, entry)
+			changed = true
+		}
 	}
 	if node.Enabled && !dst.CorpusEnabled {
 		dst.CorpusEnabled = true
@@ -509,160 +447,4 @@ func MergeBackupCorpus(dst *models.AppSettings, raw json.RawMessage) (bool, erro
 	}
 	dst.Normalize()
 	return true, nil
-}
-
-func mergeUniverseJSON(localRaw, archivedRaw json.RawMessage) json.RawMessage {
-	local, _ := decodeSlice(localRaw)
-	archived, _ := decodeSlice(archivedRaw)
-	out := make([]json.RawMessage, 0, len(local)+len(archived))
-	seen := make(map[string]bool, len(local))
-	for _, item := range local {
-		out = append(out, item)
-		if id, ok := decodeEntryID(item); ok {
-			seen[id] = true
-		}
-	}
-	for _, item := range archived {
-		if id, ok := decodeEntryID(item); ok && id != "" {
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-		}
-		out = append(out, item)
-	}
-	return marshalRaw(out)
-}
-
-func corpusHasEntries(items []json.RawMessage) bool {
-	for _, item := range items {
-		library, ok := decodeMap(item)
-		if !ok {
-			continue
-		}
-		if entries, ok := decodeSlice(library["entries"]); ok && len(entries) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func containsProviderID(raw json.RawMessage, id string) bool {
-	items, _ := decodeSlice(raw)
-	for _, item := range items {
-		provider, ok := decodeMap(item)
-		if !ok {
-			continue
-		}
-		if providerID, ok := decodeString(provider["id"]); ok && providerID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func firstProviderID(raw json.RawMessage) string {
-	items, _ := decodeSlice(raw)
-	for _, item := range items {
-		provider, ok := decodeMap(item)
-		if !ok {
-			continue
-		}
-		if id, ok := decodeString(provider["id"]); ok {
-			return id
-		}
-	}
-	return ""
-}
-
-// mergeFlatProviderFields applies flat baseUrl/model/temperature fields onto
-// the active provider when those fields are missing.
-func mergeFlatProviderFields(local, archived map[string]json.RawMessage) {
-	providers, _ := decodeSlice(local["providers"])
-	baseURL, _ := decodeString(archived["baseUrl"])
-	primaryModel, _ := decodeString(archived["primaryModel"])
-	if primaryModel == "" {
-		primaryModel, _ = decodeString(archived["writingModel"])
-	}
-	if len(providers) == 0 {
-		if strings.TrimSpace(baseURL) == "" && strings.TrimSpace(primaryModel) == "" {
-			return
-		}
-		id := "android-default"
-		providers = []json.RawMessage{marshalRaw(map[string]any{
-			"id":          id,
-			"displayName": "导入配置",
-			"kind":        "OPENAI_COMPATIBLE",
-		})}
-		local["providers"] = marshalRaw(providers)
-		local["activeProviderID"] = marshalRaw(id)
-	}
-	activeID, _ := decodeString(local["activeProviderID"])
-	for i, item := range providers {
-		provider, ok := decodeMap(item)
-		if !ok {
-			continue
-		}
-		if id, ok := decodeString(provider["id"]); !ok || id != activeID {
-			continue
-		}
-		changed := false
-		noCreds := emptyString(provider["credentialId"])
-		kindStr, _ := decodeString(provider["kind"])
-		kind := models.ProviderKind(kindStr)
-		defaultBase := strings.TrimRight(kind.DefaultBaseURL(), "/")
-		defaultModel := kind.DefaultModel()
-		currentBase, _ := decodeString(provider["baseURL"])
-		currentBase = strings.TrimRight(strings.TrimSpace(currentBase), "/")
-		isDefaultBase := currentBase == "" || (defaultBase != "" && strings.EqualFold(currentBase, defaultBase))
-		currentModel, _ := decodeString(provider["model"])
-		currentModel = strings.TrimSpace(currentModel)
-		isDefaultModel := currentModel == "" || (defaultModel != "" && currentModel == defaultModel)
-
-		if baseURL != "" && (emptyString(provider["baseURL"]) || (noCreds && isDefaultBase)) {
-			provider["baseURL"] = marshalRaw(baseURL)
-			changed = true
-		}
-		if primaryModel != "" && (emptyString(provider["model"]) || (noCreds && isDefaultModel)) {
-			provider["model"] = marshalRaw(primaryModel)
-			changed = true
-		}
-		var temperature *float64
-		if err := json.Unmarshal(archived["temperature"], &temperature); err == nil && temperature != nil &&
-			missingOrZero(provider["temperature"]) {
-			provider["temperature"] = marshalRaw(*temperature)
-			changed = true
-		}
-		var maxTokens *float64
-		if err := json.Unmarshal(archived["maxTokens"], &maxTokens); err == nil && maxTokens != nil &&
-			missingOrZero(provider["maxTokens"]) {
-			provider["maxTokens"] = marshalRaw(int(*maxTokens))
-			changed = true
-		}
-		if value, ok := decodeBool(archived["useStream"]); ok {
-			if _, exists := provider["stream"]; !exists {
-				provider["stream"] = marshalRaw(value)
-				changed = true
-			}
-		}
-		if changed {
-			providers[i] = marshalRaw(provider)
-		}
-	}
-	local["providers"] = marshalRaw(providers)
-}
-
-// emptyString reports a missing or blank string field.
-func emptyString(raw json.RawMessage) bool {
-	text, ok := decodeString(raw)
-	return !ok || strings.TrimSpace(text) == ""
-}
-
-// missingOrZero reports a missing number, or a zero that means unset.
-func missingOrZero(raw json.RawMessage) bool {
-	var number *float64
-	if err := json.Unmarshal(raw, &number); err != nil || number == nil {
-		return true
-	}
-	return *number == 0
 }

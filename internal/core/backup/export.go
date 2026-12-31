@@ -152,9 +152,26 @@ func checkPayloadPresent(st *store.Store, project models.Project) error {
 }
 
 // EnsurePayloadBody fills a paged body into payload and applies the canonical
-// body convention before an export.
+// body convention before an export. Paged storage is authoritative whenever
+// its metadata exists, even if a legacy payload still carries an inline tail:
+// the complete manuscript is read from the pages so a backup never exports
+// only the editor's trailing window.
 func EnsurePayloadBody(st *store.Store, payload *models.ProjectPayload, projectID string) error {
-	if payload.Manuscript != "" {
+	meta, err := st.LoadBodyMeta(projectID)
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		if st.HasBodyPages(projectID) {
+			return fmt.Errorf("%w: 正文页文件存在，但分页元信息缺失", store.ErrCorrupted)
+		}
+		if payload.Manuscript != "" {
+			payload.NormalizeBodyText(0)
+		}
+		return nil
+	}
+	paged := meta.PageCount > 0 && !store.BodyInline(meta.PageCount)
+	if !paged && payload.Manuscript != "" {
 		payload.NormalizeBodyText(0)
 		return nil
 	}
@@ -163,10 +180,13 @@ func EnsurePayloadBody(st *store.Store, payload *models.ProjectPayload, projectI
 		return err
 	}
 	if !exists {
+		if paged {
+			return fmt.Errorf("%w: 正文分页文件缺失", store.ErrCorrupted)
+		}
 		return nil
 	}
 	payload.Manuscript = body
-	if meta, metaErr := st.LoadBodyMeta(projectID); metaErr == nil && meta != nil && len(payload.Chapters) == 0 {
+	if len(payload.Chapters) == 0 && len(meta.Chapters) > 0 {
 		payload.Chapters = meta.Chapters
 	}
 	payload.NormalizeBodyText(0)

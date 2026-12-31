@@ -37,34 +37,47 @@ const (
 )
 
 func contextMenu(p Props, target ui.Element, project models.Project) {
-	run := func(callback func(models.Project)) func() {
-		return func() {
-			if callback != nil {
-				callback(project)
-			}
-		}
-	}
 	target.PopoverMenu(func(menu *ui.Menu) {
 		if project.IsTrashed() {
-			menu.Item("恢复").OnClick(run(p.OnRestore))
+			menu.Item("恢复").OnClick(func() {
+				p.Books.RestoreProject(project)
+			})
 			menu.Separator()
-			menu.Item("永久删除").Danger().OnClick(run(p.OnDeleteForever))
+			menu.Item("永久删除").Danger().OnClick(func() {
+				p.Books.RequestDeleteProject(project)
+			})
 			return
 		}
-		menu.Item("继续写").OnClick(run(p.OnOpen))
-		menu.Item("阅读").OnClick(run(p.OnRead))
-		menu.Item("分支").OnClick(run(p.OnBranches))
-		menu.Item("编辑信息").OnClick(run(p.OnEditInfo))
+		menu.Item("继续写").OnClick(func() {
+			p.Nav.OpenProject(project)
+		})
+		menu.Item("阅读").OnClick(func() {
+			p.Nav.ReadProject(project)
+		})
+		menu.Item("分支").OnClick(func() {
+			p.Nav.OpenBranches(project)
+		})
+		menu.Item("编辑信息").OnClick(func() {
+			p.Nav.EditInfo(project)
+		})
 		menu.Separator()
 		// Two ways of taking the book away, grouped because they are file-level
 		// operations on a book the author has not opened.
 		menu.Submenu("导出", func(menu *ui.Menu) {
-			menu.Item("书项目 JSON").OnClick(run(p.OnExportJSON))
-			menu.Item("正文 Markdown").OnClick(run(p.OnExportMarkdown))
+			menu.Item("书项目 JSON").OnClick(func() {
+				p.Books.ExportJSON(project)
+			})
+			menu.Item("正文 Markdown").OnClick(func() {
+				p.Books.ExportMarkdown(project)
+			})
 		})
 		menu.Separator()
-		menu.Item("重置本书…").OnClick(run(p.OnReset))
-		menu.Item("移到回收站").Danger().OnClick(run(p.OnTrash))
+		menu.Item("重置本书…").OnClick(func() {
+			p.Books.ResetProject(project)
+		})
+		menu.Item("移到回收站").Danger().OnClick(func() {
+			p.Books.TrashProject(project)
+		})
 	})
 }
 
@@ -119,14 +132,10 @@ func heroCard(p Props, project models.Project) {
 		})
 		ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			kit.QuietButton("阅读").OnClick(func() {
-				if p.OnRead != nil {
-					p.OnRead(project)
-				}
+				p.Nav.ReadProject(project)
 			})
 			kit.PrimaryButton("继续写").OnClick(func() {
-				if p.OnOpen != nil {
-					p.OnOpen(project)
-				}
+				p.Nav.OpenProject(project)
 			})
 		})
 	})
@@ -184,17 +193,11 @@ func bookCard(p Props, project models.Project) {
 		})
 	})
 	card.OnClick(func() {
-		if p.OnOpen != nil {
-			p.OnOpen(project)
-		}
+		p.Nav.OpenProject(project)
 	})
 }
 
 func renderBookCover(p Props, project models.Project, width, height float32) {
-	if p.CoverRev == nil {
-		BookCover(project, coverFor(p, project), width, height)
-		return
-	}
 	ui.Dynamic(func() {
 		p.CoverRev.Get()
 		BookCover(project, coverFor(p, project), width, height)
@@ -202,10 +205,7 @@ func renderBookCover(p Props, project models.Project, width, height float32) {
 }
 
 func coverFor(p Props, project models.Project) Cover {
-	if p.Cover != nil {
-		return p.Cover(project)
-	}
-	return Cover{Hue: design.CoverHue(project.ID, nil)}
+	return p.Source.ProjectCover(project)
 }
 
 // BookCover draws a book's cover as a rounded rectangle: its image when it has

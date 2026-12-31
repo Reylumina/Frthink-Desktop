@@ -12,14 +12,34 @@ import (
 	"frthink/internal/kit"
 )
 
+// CommandID is the stable identifier of a command palette action.
+type CommandID string
+
+// Command IDs identify palette actions across renders and controller dispatch.
+const (
+	CommandNewProject       CommandID = "new-project"
+	CommandOpenLibrary      CommandID = "open-library"
+	CommandOpenSettings     CommandID = "open-settings"
+	CommandOpenUniverse     CommandID = "open-universe"
+	CommandOpenSkills       CommandID = "open-skills"
+	CommandToggleFocusMode  CommandID = "toggle-focus-mode"
+	CommandToggleSidebar    CommandID = "toggle-sidebar"
+	CommandSaveCurrent      CommandID = "save-current"
+	CommandOpenCurrentWrite CommandID = "open-current-write"
+	CommandOpenCurrentRead  CommandID = "open-current-read"
+	CommandOpenCurrentWorld CommandID = "open-current-world"
+	CommandOpenPromptReview CommandID = "open-prompt-review"
+	CommandExportCurrent    CommandID = "export-current"
+)
+
 // Command is one row in the command palette. Shortcut is shown only for
 // commands that really have a window binding, so the palette teaches the keys
 // instead of claiming them.
 type Command struct {
+	ID       CommandID
 	Label    string
 	Detail   string
 	Shortcut string
-	Run      func()
 }
 
 // FilterCommands filters commands by the typed query, keeping their order so
@@ -35,34 +55,32 @@ func FilterCommands(commands []Command, rawQuery string) []Command {
 	})
 }
 
+// Actions handles the command palette's user actions.
+type Actions interface {
+	QueryChanged(query string)
+	SelectionChanged(index int)
+	RunCommand(id CommandID)
+	Close()
+}
+
 // Props describes everything the command palette needs from its owner.
 type Props struct {
-	Commands          []Command
-	Query             *ui.Signal[string]
-	Selected          *ui.Signal[int]
-	OnQueryChange     func(string)
-	OnSelectionChange func(int)
-	OnRun             func(Command)
-	OnClose           func()
+	Commands []Command
+	Query    *ui.Signal[string]
+	Selected *ui.Signal[int]
+	Actions  Actions
 }
 
 // Render draws the command palette.
 func Render(p Props) {
 	c := ui.Current()
 	querySig := p.Query
-	if querySig == nil {
-		querySig = ui.NewSignal("")
-	}
 	indexSig := p.Selected
-	if indexSig == nil {
-		indexSig = ui.NewSignal(0)
-	}
+	actions := p.Actions
 
 	selectIndex := func(index int) {
 		indexSig.Set(index)
-		if p.OnSelectionChange != nil {
-			p.OnSelectionChange(index)
-		}
+		actions.SelectionChanged(index)
 	}
 	selectedIndex := ui.NewMemo(func() int {
 		commands := FilterCommands(p.Commands, querySig.Get())
@@ -86,13 +104,11 @@ func Render(p Props) {
 		}
 		index = max(0, min(index, len(commands)-1))
 		selectIndex(index)
-		if p.OnRun != nil {
-			p.OnRun(commands[index])
-		}
+		actions.RunCommand(commands[index].ID)
 	}
 
 	palette := ui.Column().Style(style.Width(560), style.Gap(design.Space2)).Children(func() {
-		paletteSearchBar(p, querySig, indexSig, selectIndex, move, run)
+		paletteSearchBar(querySig, indexSig, selectIndex, move, run, actions)
 		kit.HairlineRule()
 		ui.Dynamic(func() {
 			commands := FilterCommands(p.Commands, querySig.Get())
@@ -100,7 +116,7 @@ func Render(p Props) {
 				paletteEmptyState(c)
 				return
 			}
-			paletteCommandList(c, commands, selection, selectIndex, p.OnRun)
+			paletteCommandList(c, commands, selection, selectIndex, actions)
 		})
 		kit.HairlineRule()
 		ui.Text("↑↓ 选择   ↵ 执行   Esc 关闭   Cmd/Ctrl+K 再次打开").Style(
@@ -108,21 +124,16 @@ func Render(p Props) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 		)
 	})
-	if p.OnClose != nil {
-		palette.OnShortcut(0, ui.KeyEscape, p.OnClose)
-	}
+	palette.OnShortcut(0, ui.KeyEscape, actions.Close)
 }
 
-func paletteSearchBar(p Props, querySig *ui.Signal[string], indexSig *ui.Signal[int], selectIndex func(int), move func(int), run func(int)) {
+func paletteSearchBar(querySig *ui.Signal[string], indexSig *ui.Signal[int], selectIndex func(int), move func(int), run func(int), actions Actions) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 		field := kit.SearchField(querySig, "搜索命令，例如：设置、阅读、导出", func() {
 			run(indexSig.Peek())
 		}).AutoFocus().Style(style.Grow(1))
 		field.OnChange(func() {
-			query := querySig.Peek()
-			if p.OnQueryChange != nil {
-				p.OnQueryChange(query)
-			}
+			actions.QueryChanged(querySig.Peek())
 			selectIndex(0)
 		})
 		field.OnShortcut(0, ui.KeyDown, func() {
@@ -155,7 +166,7 @@ func paletteEmptyState(c *ui.Context) {
 	})
 }
 
-func paletteCommandList(c *ui.Context, commands []Command, selection *ui.Selector[int], selectIndex func(int), onRun func(Command)) {
+func paletteCommandList(c *ui.Context, commands []Command, selection *ui.Selector[int], selectIndex func(int), actions Actions) {
 	type commandItem struct {
 		index   int
 		command Command
@@ -167,13 +178,13 @@ func paletteCommandList(c *ui.Context, commands []Command, selection *ui.Selecto
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Height(340)).Children(func() {
 		ui.Column().Style(style.Gap(1)).Children(func() {
 			ui.For(items, func(item commandItem) int { return item.index }, func(item commandItem) {
-				paletteCommandRow(c, item.index, item.command, selection, selectIndex, onRun)
+				paletteCommandRow(c, item.index, item.command, selection, selectIndex, actions)
 			})
 		})
 	})
 }
 
-func paletteCommandRow(c *ui.Context, index int, command Command, selection *ui.Selector[int], selectIndex func(int), onRun func(Command)) {
+func paletteCommandRow(c *ui.Context, index int, command Command, selection *ui.Selector[int], selectIndex func(int), actions Actions) {
 	selected := func() bool { return selection.Is(index) }
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
@@ -220,9 +231,7 @@ func paletteCommandRow(c *ui.Context, index int, command Command, selection *ui.
 	})
 	row.OnClick(func() {
 		selectIndex(index)
-		if onRun != nil {
-			onRun(command)
-		}
+		actions.RunCommand(command.ID)
 	})
 }
 

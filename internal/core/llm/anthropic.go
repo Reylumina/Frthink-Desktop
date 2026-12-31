@@ -317,27 +317,18 @@ func (c *Anthropic) runStream(ctx context.Context, request Request, events chan<
 	}
 	defer func() { _ = resp.Close() }()
 
-	state := newAnthropicStream(req, events, c.onUsage)
-	state.ctx = ctx
-	stopped := false
-	err = scanSSE(ctx, resp, nil, func(payload string) bool {
-		if !state.consume(payload) {
-			stopped = true
-			return false
+	reader := newAnthropicStream(ctx, req, events, c.onUsage)
+	err = NewSSEDecoder(resp).Decode(ctx, func(event SSEEvent) bool {
+		if event.Done {
+			reader.state.markDone()
+			return true
 		}
-		return true
+		return reader.consume(event.Data)
 	})
 	if err != nil {
-		sendStreamError(ctx, events, state.partialError(err))
-		return
+		reader.state.fail(err)
 	}
-	if stopped {
-		if state.terminalErr != nil {
-			sendStreamError(ctx, events, state.partialError(state.terminalErr))
-		}
-		return
-	}
-	state.finish()
+	reader.finish()
 }
 
 // openStream performs the request and hands back the body of a successful
@@ -352,9 +343,7 @@ func (c *Anthropic) openStream(ctx context.Context, body []byte) (io.ReadCloser,
 		return nil, normalizeError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-		return nil, &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
+		return nil, readHTTPError(ctx, resp)
 	}
 	return resp.Body, nil
 }

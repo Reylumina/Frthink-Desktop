@@ -2,7 +2,6 @@ package llm
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strings"
 
@@ -115,14 +114,11 @@ func (c *OpenAI) runStream(ctx context.Context, request Request, events chan<- E
 			c.consumeStream(ctx, resp.Body, req, events)
 			return
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-		text := string(body)
-		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
-		if retryOpenAIRequest(&req, resp.StatusCode, text) {
-			continue
+		apiErr := readHTTPError(ctx, resp)
+		lastErr = apiErr
+		if apiErr.Kind != ErrHTTP || !retryOpenAIRequest(&req, resp.StatusCode, apiErr.Body) {
+			break
 		}
-		break
 	}
 	sendEvent(ctx, events, Event{Type: EventError, Err: lastErr})
 }

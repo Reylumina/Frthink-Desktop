@@ -9,6 +9,29 @@ import (
 	"frthink/internal/core/models"
 )
 
+// secretStore is the narrow credential port provider keys need. Production
+// uses the OS keyring; tests inject an in-memory fake so migrations never
+// touch the real system keychain.
+type secretStore interface {
+	Get(account string) ([]byte, error)
+	Set(account string, secret []byte) error
+	Delete(account string) error
+}
+
+type keyringSecretStore struct{}
+
+func (keyringSecretStore) Get(account string) ([]byte, error) {
+	return mygo.Secrets.Get("frthink.provider." + account)
+}
+
+func (keyringSecretStore) Set(account string, secret []byte) error {
+	return mygo.Secrets.Set("frthink.provider."+account, secret)
+}
+
+func (keyringSecretStore) Delete(account string) error {
+	return mygo.Secrets.Delete("frthink.provider." + account)
+}
+
 // ensureAPIKeyDraft fills the password field when the page opens or the
 // provider changes. It must not run on every frame, or typing a new key
 // would be replaced by the stored one.
@@ -36,7 +59,9 @@ func legacyProviderKeyAccount(provider *models.ProviderSetting) string {
 }
 
 // credentialAccount is the keychain account of one credential profile.
-func credentialAccount(id string) string { return "credential." + id }
+func credentialAccount(id string) string {
+	return "credential." + id
+}
 
 // providerKeyAccount is the account the provider's current key is written to.
 func providerKeyAccount(provider *models.ProviderSetting) string {
@@ -77,7 +102,7 @@ func (c *providersController) APIKey(providerID string) string {
 	if c.apiKeys == nil {
 		c.apiKeys = map[string]string{}
 	}
-	secret, err := mygo.Secrets.Get("frthink.provider." + providerID)
+	secret, err := c.secrets.Get(providerID)
 	if err != nil {
 		// Cache missing credentials as empty so steady UI frames do not repeat
 		// synchronous OS keychain lookups on every render pass.
@@ -96,10 +121,10 @@ func (c *providersController) SetAPIKey(providerID, key string) error {
 	c.apiKeys[providerID] = key
 	c.app.pcCoreCtrl.refreshRuntime()
 	if strings.TrimSpace(key) == "" {
-		_ = mygo.Secrets.Delete("frthink.provider." + providerID)
+		_ = c.secrets.Delete(providerID)
 		return nil
 	}
-	return mygo.Secrets.Set("frthink.provider."+providerID, []byte(key))
+	return c.secrets.Set(providerID, []byte(key))
 }
 
 // autosaveAPIKey makes a typed key usable at once (the in-memory cache is what

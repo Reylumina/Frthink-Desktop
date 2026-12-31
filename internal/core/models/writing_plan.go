@@ -329,19 +329,11 @@ func ClonePlan(src *WritingPlan) *WritingPlan {
 	if src == nil {
 		return nil
 	}
-	cp := *src
-	cp.Stages = slices.Clone(src.Stages)
+	cp := src.Clone()
 	return &cp
 }
 
 // ClonePlans deep-copies a slice of WritingPlan values.
 func ClonePlans(src []WritingPlan) []WritingPlan {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Stages = slices.Clone(src[i].Stages)
-	}
-	return out
+	return cloneSlice(src, func(p WritingPlan) WritingPlan { return p.Clone() })
 }

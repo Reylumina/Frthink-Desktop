@@ -187,9 +187,7 @@ func chapterDrawerRow(c *ui.Context, props Props, chapter models.Chapter) {
 		)
 	})
 	row.OnClick(func() {
-		if props.OnSelectChapter != nil {
-			props.OnSelectChapter(chapter)
-		}
+		props.OnSelectChapter(chapter)
 	})
 }
 
@@ -222,18 +220,11 @@ func textBody(props Props) {
 }
 
 func textWidth(props Props) float32 {
-	width := float32(640)
-	if props.TextWidth != nil {
-		width = props.TextWidth()
-	}
-	return width
+	return props.TextWidth()
 }
 
 func translatedTextBody(props Props, typography Typography, width float32) {
-	var translated []models.Paragraph
-	if props.TranslatedParagraphs != nil {
-		translated = props.TranslatedParagraphs()
-	}
+	translated := props.TranslatedParagraphs()
 	if len(translated) == 0 {
 		emptyState(kit.IconTranslate, "暂无译文", "先在翻译工作台完成翻译。", "前往翻译工作台", props.OnGoTranslate)
 		return
@@ -250,14 +241,10 @@ func translatedTextBody(props Props, typography Typography, width float32) {
 		return textutil.Preview(translated[index].Text, 40)
 	})
 	list.Style(style.Padding(design.Space6, 0, design.Space6, 0), style.Grow(1)).Scrollbars(false)
-	if props.OnListReady != nil {
-		props.OnListReady(list)
-	}
+	props.OnListReady(list)
 	if props.PendingJumpRow > 0 && props.PendingJumpRow <= len(translated) {
 		list.ScrollTo(props.PendingJumpRow-1, style.Start)
-		if props.OnJumpConsumed != nil {
-			props.OnJumpConsumed()
-		}
+		props.OnJumpConsumed()
 	}
 }
 
@@ -323,10 +310,7 @@ func isASCIIAlphaNum(r rune) bool {
 
 func originalTextBody(props Props, typography Typography, width float32) {
 	c := ui.Current()
-	count := 0
-	if props.ParagraphCount != nil {
-		count = props.ParagraphCount()
-	}
+	count := props.ParagraphCount()
 	if count == 0 {
 		emptyState(kit.IconRead, "暂无正文", "写作内容会自动在此排版显示。", "", nil)
 		return
@@ -335,24 +319,17 @@ func originalTextBody(props Props, typography Typography, width float32) {
 	for i := range indexes {
 		indexes[i] = i
 	}
-	keyFor := func(index int) int { return index }
-	if props.ParagraphUTF16 != nil {
-		keyFor = props.ParagraphUTF16
-	}
+	keyFor := props.ParagraphUTF16
 	list := ui.List(indexes, keyFor, func(index int, _ ui.ListRow) {
 		paragraphRow(c, props, index, typography, width)
 	}).RowLabel(func(index int) string {
 		return paragraphLabel(props, index)
 	})
 	list.Style(style.Padding(design.Space4, 0, design.Space8, 0), style.Grow(1)).Scrollbars(false)
-	if props.OnListReady != nil {
-		props.OnListReady(list)
-	}
+	props.OnListReady(list)
 	if props.PendingJumpRow > 0 && props.PendingJumpRow <= count {
 		list.ScrollTo(props.PendingJumpRow-1, style.Start)
-		if props.OnJumpConsumed != nil {
-			props.OnJumpConsumed()
-		}
+		props.OnJumpConsumed()
 	}
 }
 
@@ -368,9 +345,6 @@ func emptyState(glyph *ui.SVG, title, detail, action string, onAction func()) {
 }
 
 func paragraphRow(c *ui.Context, props Props, index int, typography Typography, width float32) {
-	if props.ParagraphAt == nil {
-		return
-	}
 	paragraph, _ := props.ParagraphAt(index)
 	currentMatch := isCurrentMatch(props, index)
 	ui.Row().Style(
@@ -417,10 +391,7 @@ func titleBlock(c *ui.Context, props Props, typography Typography) {
 }
 
 func chapterHeading(props Props, paragraph models.Paragraph, typography Typography) bool {
-	var chapter *models.Chapter
-	if props.ChapterAt != nil {
-		chapter = props.ChapterAt(paragraph.UTF16)
-	}
+	chapter := props.ChapterAt(paragraph.UTF16)
 	if chapter == nil || chapter.Location != paragraph.UTF16 {
 		return false
 	}
@@ -449,24 +420,15 @@ func paragraphStyle(typography Typography, currentMatch bool) []style.Attr {
 }
 
 func paragraphLabel(props Props, index int) string {
-	if props.ParagraphAt == nil {
-		return ""
-	}
 	paragraph, _ := props.ParagraphAt(index)
 	return textutil.Preview(paragraph.Text, 40)
 }
 
 func isCurrentMatch(props Props, index int) bool {
-	if props.MatchAt == nil || props.MatchCount == nil {
-		return false
-	}
 	total := props.MatchCount()
 	if total <= 0 {
 		return false
 	}
-	position := 0
-	if props.MatchPosition != nil {
-		position = props.MatchPosition()
-	}
+	position := props.MatchPosition()
 	return position >= 0 && position < total && props.MatchAt(position) == index
 }

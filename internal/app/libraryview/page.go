@@ -16,6 +16,34 @@ import (
 	"frthink/internal/textutil"
 )
 
+// Source provides the shelf page's visible projects and cover layout.
+type Source interface {
+	FilteredProjects() []models.Project
+	GridColumns() int
+	ProjectCover(models.Project) Cover
+}
+
+// NavigationActions handles page-level navigation and creation actions.
+type NavigationActions interface {
+	ToggleTrash()
+	ImportArchive()
+	CreateProject()
+	OpenProject(models.Project)
+	ReadProject(models.Project)
+	OpenBranches(models.Project)
+	EditInfo(models.Project)
+}
+
+// BookActions handles per-book operations on shelf cards.
+type BookActions interface {
+	ExportJSON(models.Project)
+	ExportMarkdown(models.Project)
+	ResetProject(models.Project)
+	TrashProject(models.Project)
+	RestoreProject(models.Project)
+	RequestDeleteProject(models.Project)
+}
+
 // Props describes everything the shelf page needs from its owner.
 type Props struct {
 	UIFont       string
@@ -27,41 +55,15 @@ type Props struct {
 	CoverRev     *ui.Signal[uint64]
 	Search       *ui.Signal[string]
 	Scroll       *ui.ScrollState
-	Filtered     func() []models.Project
-	Columns      func() int
-	Cover        func(models.Project) Cover
 
-	OnToggleTrash    func()
-	OnImport         func()
-	OnNewProject     func()
-	OnOpen           func(models.Project)
-	OnRead           func(models.Project)
-	OnBranches       func(models.Project)
-	OnEditInfo       func(models.Project)
-	OnExportJSON     func(models.Project)
-	OnExportMarkdown func(models.Project)
-	OnReset          func(models.Project)
-	OnTrash          func(models.Project)
-	OnRestore        func(models.Project)
-	OnDeleteForever  func(models.Project)
+	Source Source
+	Nav    NavigationActions
+	Books  BookActions
 }
 
 // Render draws the shelf dashboard: the page title, one quiet summary line and
 // a grid of covers. The same grid switches to the trash.
 func Render(p Props) {
-	if p.UIFont == "" {
-		p.UIFont = design.FontFamily
-	}
-	if p.Search == nil {
-		p.Search = ui.NewSignal("")
-	}
-	if p.Scroll == nil {
-		p.Scroll = ui.NewScrollState()
-	}
-	if p.Filtered == nil {
-		projects := p.Projects
-		p.Filtered = func() []models.Project { return projects }
-	}
 	title := "书架"
 	if p.ShowTrash {
 		title = "回收站"
@@ -114,7 +116,7 @@ func Render(p Props) {
 				}
 				ui.Dynamic(func() {
 					query := p.Search.Get()
-					filtered := p.Filtered()
+					filtered := p.Source.FilteredProjects()
 					if len(filtered) == 0 {
 						ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Justify(style.Center)).Children(func() {
 							kit.EmptyState(kit.IconSearch, "没有匹配的书项目", "换个关键词试试，或清除筛选。", "", nil)
@@ -141,20 +143,14 @@ func header(p Props, title, colophon string) {
 				label = "返回书架"
 			}
 			kit.QuietButton(label).OnClick(func() {
-				if p.OnToggleTrash != nil {
-					p.OnToggleTrash()
-				}
+				p.Nav.ToggleTrash()
 			})
 			kit.QuietButton("导入存档").OnClick(func() {
-				if p.OnImport != nil {
-					p.OnImport()
-				}
+				p.Nav.ImportArchive()
 			})
 			if !p.ShowTrash && len(p.Projects) > 0 {
 				kit.QuietButton("新建书项目").OnClick(func() {
-					if p.OnNewProject != nil {
-						p.OnNewProject()
-					}
+					p.Nav.CreateProject()
 				})
 			}
 		})
@@ -164,11 +160,7 @@ func header(p Props, title, colophon string) {
 // columnCount is how many cards fit side by side in the shelf: never one in a
 // wide window, never more than six.
 func columnCount(p Props) int {
-	if p.Columns != nil {
-		return p.Columns()
-	}
-	available := p.ContentWidth - design.Space6*2
-	return min(max(int((available+design.Space5)/(CardWidth+design.Space5)), 2), 6)
+	return p.Source.GridColumns()
 }
 
 // gridWindow bounds the rows built for one scroll position. Equal windows keep
@@ -205,10 +197,7 @@ func grid(p Props, projects []models.Project) {
 			if firstRow > lastRow {
 				firstRow = lastRow
 			}
-			var coverRev uint64
-			if p.CoverRev != nil {
-				coverRev = p.CoverRev.Get()
-			}
+			coverRev := p.CoverRev.Get()
 			return gridWindow{firstRow: firstRow, lastRow: lastRow, perRow: perRow, revision: revision, coverRev: coverRev}
 		}, func(window gridWindow) {
 			rowCount := (len(projects) + window.perRow - 1) / window.perRow
@@ -283,14 +272,10 @@ func trashGrid(p Props) {
 					)
 				})
 				kit.TextAction("恢复").OnClick(func() {
-					if p.OnRestore != nil {
-						p.OnRestore(project)
-					}
+					p.Books.RestoreProject(project)
 				})
 				kit.DangerAction("彻底删除").OnClick(func() {
-					if p.OnDeleteForever != nil {
-						p.OnDeleteForever(project)
-					}
+					p.Books.RequestDeleteProject(project)
 				})
 			})
 		}).CellSize(trashCellMinWidth, trashCellHeight).Style(style.Gap(design.Space3), style.Grow(1), style.MinHeight(0))
@@ -300,9 +285,7 @@ func emptyState(p Props) {
 	kit.CardMaterial().Style(style.Width(style.Fill)).Children(func() {
 		kit.EmptyState(kit.IconBookShelf, "还没有书项目",
 			"新建一本，或导入已有的书项目存档。", "新建书项目", func() {
-				if p.OnNewProject != nil {
-					p.OnNewProject()
-				}
+				p.Nav.CreateProject()
 			})
 	})
 }

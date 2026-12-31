@@ -10,15 +10,7 @@ import (
 )
 
 func currentTypography(props Props) Typography {
-	typography := Typography{
-		FontFamily:   design.FontFamily,
-		FontSize:     models.DefaultBodyFontSize,
-		LineHeight:   models.DefaultReaderLineHeight,
-		ParagraphGap: models.DefaultParagraphGap,
-	}
-	if props.Typography != nil {
-		typography = props.Typography()
-	}
+	typography := props.Typography()
 	if typography.FontFamily == "" {
 		typography.FontFamily = fontFamilyFor(typography.Font)
 	}

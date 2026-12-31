@@ -275,12 +275,13 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 		}
 		return "", ""
 	}
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_ = readHTTPError(createCtx, resp)
 		recordGeminiCacheFailure(key)
 		return "", ""
 	}
+	data, _ := readCompletionBody(resp.Body)
+	_ = resp.Body.Close()
 	var created struct {
 		Name string `json:"name"`
 	}
@@ -435,27 +436,18 @@ func (c *Gemini) runStream(ctx context.Context, request Request, events chan<- E
 	}
 	defer func() { _ = resp.Close() }()
 
-	state := newGeminiStream(req, events, c.onUsage)
-	state.ctx = ctx
-	stopped := false
-	err = scanSSE(ctx, resp, nil, func(payload string) bool {
-		if !state.consume(payload) {
-			stopped = true
-			return false
+	reader := newGeminiStream(ctx, req, events, c.onUsage)
+	err = NewSSEDecoder(resp).Decode(ctx, func(event SSEEvent) bool {
+		if event.Done {
+			reader.state.markDone()
+			return true
 		}
-		return true
+		return reader.consume(event.Data)
 	})
 	if err != nil {
-		sendStreamError(ctx, events, state.partialError(err))
-		return
+		reader.state.fail(err)
 	}
-	if stopped {
-		if state.terminalErr != nil {
-			sendStreamError(ctx, events, state.partialError(state.terminalErr))
-		}
-		return
-	}
-	state.finish()
+	reader.finish()
 }
 
 // openStream performs the streaming request and hands back the body, so the
@@ -471,9 +463,7 @@ func (c *Gemini) openStream(ctx context.Context, model string, body []byte, atte
 		return nil, normalizeError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-		return nil, &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
+		return nil, readHTTPError(ctx, resp)
 	}
 	return resp.Body, nil
 }

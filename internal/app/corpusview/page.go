@@ -24,11 +24,38 @@ type Selection interface {
 	Set(string)
 }
 
+// Source supplies the corpus libraries and filtered entry indexes.
+type Source interface {
+	CorpusLibraries() []models.CorpusLibrary
+	SelectedLibraryIndex() int
+	FilteredEntries(*models.CorpusLibrary) []int
+	Extracting() bool
+}
+
+// LibraryActions handles library and entry editing actions.
+type LibraryActions interface {
+	Save()
+	SelectLibrary(index int)
+	CreateLibrary(name string)
+	DeleteLibrary(id string)
+	ConfirmDelete(prompt string, accept func())
+	FilterChanged()
+	AddEntry()
+	DeleteEntry(libraryID, entryID string)
+	SelectEntry(id string)
+}
+
+// ExtractActions handles AI extraction and list registration.
+type ExtractActions interface {
+	Extract(libraryID, draft string)
+	StopExtract()
+	ExtractSession(libraryID string)
+	ListReady(list *ui.ListElement[int, string])
+}
+
 // Props describes everything the corpus manager needs from its owner.
 type Props struct {
 	Rev           *ui.Signal[uint64]
-	Libraries     func() []models.CorpusLibrary
-	Selected      func() int
 	LibraryName   *ui.Signal[string]
 	Search        *ui.Signal[string]
 	EntrySelected Selection
@@ -40,29 +67,16 @@ type Props struct {
 	NewText        *string
 	ExtractDraft   *string
 
-	Extracting func() bool
 	HasSession bool
-	Filtered   func(*models.CorpusLibrary) []int
 
-	OnSave           func()
-	OnSelectLibrary  func(int)
-	OnCreateLibrary  func(string)
-	OnDeleteLibrary  func(string)
-	OnConfirmDelete  func(prompt string, accept func())
-	OnFilterChanged  func()
-	OnAddEntry       func()
-	OnDeleteEntry    func(libraryID, entryID string)
-	OnSelectEntry    func(string)
-	OnExtract        func(libraryID, draft string)
-	OnStopExtract    func()
-	OnExtractSession func(libraryID string)
-	OnListReady      func(*ui.ListElement[int, string])
+	Source  Source
+	Library LibraryActions
+	Extract ExtractActions
 }
 
 // Render draws the corpus library manager: the library picker and selected
 // library editor, followed by the entries card when a library exists.
 func Render(p Props) {
-	p = p.withDefaults()
 	rev := p.Rev
 	sectionCard("语料收集库", "可跨书共用的表达参考，按库启用。", func() {
 		ui.Dynamic(func() {
@@ -72,7 +86,7 @@ func Render(p Props) {
 	})
 	ui.Dynamic(func() {
 		rev.Get()
-		if len(p.Libraries()) == 0 {
+		if len(p.Source.CorpusLibraries()) == 0 {
 			return
 		}
 		sectionCard("语料", "原句逐字保留，只作为可选表达参考。", func() {
@@ -81,61 +95,10 @@ func Render(p Props) {
 	})
 }
 
-// withDefaults fills the optional signals and callbacks so the page builders
-// can assume a complete Props.
-func (p Props) withDefaults() Props {
-	if p.Rev == nil {
-		p.Rev = ui.NewSignal[uint64](0)
-	}
-	if p.Libraries == nil {
-		p.Libraries = func() []models.CorpusLibrary { return nil }
-	}
-	if p.Selected == nil {
-		p.Selected = func() int { return 0 }
-	}
-	if p.LibraryName == nil {
-		p.LibraryName = ui.NewSignal("")
-	}
-	if p.Search == nil {
-		p.Search = ui.NewSignal("")
-	}
-	if p.EntrySelected == nil {
-		p.EntrySelected = ui.NewSignal("")
-	}
-	if p.TagDrafts == nil {
-		p.TagDrafts = map[string]*TagDraft{}
-	}
-	if p.NewLibraryName == nil {
-		p.NewLibraryName = new(string)
-	}
-	if p.NewTitle == nil {
-		p.NewTitle = new(string)
-	}
-	if p.NewCategory == nil {
-		p.NewCategory = new(string)
-	}
-	if p.NewText == nil {
-		p.NewText = new(string)
-	}
-	if p.ExtractDraft == nil {
-		p.ExtractDraft = new(string)
-	}
-	if p.Extracting == nil {
-		p.Extracting = func() bool { return false }
-	}
-	if p.Filtered == nil {
-		search := p.Search
-		p.Filtered = func(library *models.CorpusLibrary) []int {
-			return filterEntries(library, search.Peek())
-		}
-	}
-	return p
-}
-
 // librariesSection draws the library picker and the selected library's rules.
 func librariesSection(p Props) {
-	libraries := p.Libraries()
-	selected := p.Selected()
+	libraries := p.Source.CorpusLibraries()
+	selected := p.Source.SelectedLibraryIndex()
 	if selected < 0 || selected >= len(libraries) {
 		selected = 0
 	}
@@ -172,14 +135,4 @@ func sectionCard(title, hint string, body func()) {
 			body()
 		})
 	}).Style(style.Width(style.Fill))
-}
-
-func filterEntries(library *models.CorpusLibrary, search string) []int {
-	filtered := make([]int, 0, len(library.Entries))
-	for i := range library.Entries {
-		if models.CorpusEntryMatchesSearch(library.Entries[i], search) {
-			filtered = append(filtered, i)
-		}
-	}
-	return filtered
 }

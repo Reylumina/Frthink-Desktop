@@ -59,6 +59,7 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	payload.BodyPromptEndCodePoint = item.Snapshot.BodyPromptEndCodePoint
 	payload.ReaderOffset = item.Snapshot.ReaderOffset
 	payload.ReaderBookmarkOffset = item.Snapshot.ReaderBookmarkOffset
+	payload.ReaderBookmarks = slices.Clone(item.Snapshot.ReaderBookmarks)
 	payload.NarrativeSyncOffset = item.Snapshot.NarrativeSyncOffset
 	payload.EnabledUniverseEntryIDs = item.Snapshot.EnabledUniverseEntryIDs
 	payload.SharedSourceIDs = slices.Clone(item.Snapshot.SharedSourceIDs)
@@ -69,6 +70,8 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 	payload.BodyAppendReceipts = item.Snapshot.BodyAppendReceipts
 	payload.LastBodyAppendUndo = item.Snapshot.LastBodyAppendUndo
 	payload.LastBodyAppendRedo = item.Snapshot.LastBodyAppendRedo
+	payload.GeneratingMessageID = cloneArchivePtr(item.Snapshot.GeneratingMessageID)
+	payload.InterruptedMessageIDs = slices.Clone(item.Snapshot.InterruptedMessageIDs)
 	payload.OnlineDistillationCheckpoint = item.Snapshot.OnlineDistillationCheckpoint
 	payload.WorldVersions = cloneArchiveWorldVersions(item.Snapshot.WorldVersions)
 	for i := range payload.WorldVersions {
@@ -325,13 +328,20 @@ func importRequestSnapshots(items []archiveRequestSnapshot) []models.RequestSnap
 	for _, raw := range items {
 		messages := make([]models.LLMMessage, 0, len(raw.Messages))
 		for _, message := range raw.Messages {
-			messages = append(messages, models.LLMMessage{Role: message.Role, Content: message.Content})
+			messages = append(messages, models.LLMMessage{
+				Role:             message.Role,
+				Content:          message.Content,
+				ReasoningContent: message.ReasoningContent,
+				IsPrefix:         message.IsPrefix,
+				ToolCalls:        slices.Clone(message.ToolCalls),
+				ToolCallID:       message.ToolCallID,
+			})
 		}
 		out = append(out, models.RequestSnapshot{
 			ID:                       raw.ID,
 			CreatedAt:                models.DateFromMillis(raw.CreatedAt),
 			ModelID:                  raw.ModelID,
-			SourceIDs:                raw.SourceIDs,
+			SourceIDs:                slices.Clone(raw.SourceIDs),
 			Messages:                 messages,
 			EstimatedInputTokens:     raw.EstimatedInputTokens,
 			InputBudgetTokens:        raw.InputBudgetTokens,

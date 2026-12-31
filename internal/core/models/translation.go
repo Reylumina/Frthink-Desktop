@@ -3,7 +3,6 @@ package models
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -16,6 +15,28 @@ type PlannedTranslation struct {
 	Index int
 	Text  string
 	Hash  string
+}
+
+// ManagedTranslationSegment is one translated chunk returned by a PC Core
+// managed translation task.
+type ManagedTranslationSegment struct {
+	Index int    `json:"index"`
+	Text  string `json:"text"`
+}
+
+// ManagedTranslationTask is the snapshot of a PC Core hosted translation task.
+type ManagedTranslationTask struct {
+	ID         string                      `json:"id,omitempty"`
+	ClientID   string                      `json:"client_id"`
+	ProjectID  string                      `json:"project_id"`
+	Target     string                      `json:"target"`
+	SourceHash string                      `json:"source_hash"`
+	Model      string                      `json:"model"`
+	Status     string                      `json:"status"`
+	Completed  int                         `json:"completed"`
+	Total      int                         `json:"total"`
+	Error      string                      `json:"error"`
+	Segments   []ManagedTranslationSegment `json:"segments"`
 }
 
 const (
@@ -95,12 +116,9 @@ func TranslationCache(segments []TranslationSegment, project string) map[string]
 // the given segment target (for example DefaultTranslationTarget or
 // ManualTranslationTarget).
 func TranslationCacheForTarget(segments []TranslationSegment, project, target string) map[string]string {
-	ordered := slices.Clone(segments)
-	slices.SortStableFunc(ordered, func(a, b TranslationSegment) int {
-		return a.UpdatedAt.Compare(b.UpdatedAt.Time)
-	})
 	cache := map[string]string{}
-	for _, item := range ordered {
+	latest := map[string]Date{}
+	for _, item := range segments {
 		if item.Project != project || item.Target != target || item.SourceHash == "" {
 			continue
 		}
@@ -108,7 +126,10 @@ func TranslationCacheForTarget(segments []TranslationSegment, project, target st
 		if payload == "" {
 			continue
 		}
-		cache[item.SourceHash] = payload
+		if previous, ok := latest[item.SourceHash]; !ok || !item.UpdatedAt.Before(previous.Time) {
+			cache[item.SourceHash] = payload
+			latest[item.SourceHash] = item.UpdatedAt
+		}
 	}
 	return cache
 }

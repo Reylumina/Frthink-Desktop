@@ -86,8 +86,8 @@ type writerController struct {
 
 func (c *writerController) reset() {
 	a := c.app
-	c.chatThinkingOpen = nil
-	c.chatReplyOpen = nil
+	clear(c.chatThinkingOpen)
+	clear(c.chatReplyOpen)
 	c.chatSelection = false
 	c.chatSelected = nil
 	c.rail = chatRailState{}
@@ -112,7 +112,7 @@ func (c *writerController) reset() {
 	}
 	c.enhancedRunning = false
 	c.enhancedSteps = nil
-	c.enhancedNPCNotesOpen = nil
+	clear(c.enhancedNPCNotesOpen)
 	c.rangeDrafts = nil
 }
 
@@ -320,7 +320,7 @@ func (c *writerController) writerMorePanel(s *Session, panel ui.Element) {
 				})
 			},
 			OnExport:       a.archive.ExportCurrentProject,
-			OnCloseProject: a.CloseProject,
+			OnCloseProject: a.shelf.CloseProject,
 		})
 	})
 }

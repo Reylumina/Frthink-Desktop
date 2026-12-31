@@ -50,5 +50,10 @@ func knownFolderPath(id *knownFolderID) string {
 	return syscall.UTF16ToString(unsafe.Slice(path, length))
 }
 
-func windowsDesktopDir() string        { return knownFolderPath(desktopFolderID) }
-func windowsStartMenuPrograms() string { return knownFolderPath(programsFolderID) }
+func windowsDesktopDir() string {
+	return knownFolderPath(desktopFolderID)
+}
+
+func windowsStartMenuPrograms() string {
+	return knownFolderPath(programsFolderID)
+}

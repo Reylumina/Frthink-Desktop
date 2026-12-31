@@ -4,13 +4,6 @@ import (
 	"frthink/internal/kit"
 )
 
-// workbenchTopBar frames one workbench bar above the shared hairline. The
-// children are scoped to the bar row, so callers cannot attach them to the
-// surrounding column by accident.
-func workbenchTopBar(body func()) {
-	kit.WorkbenchTopBar(body)
-}
-
 // workbenchHeading is the one title/meta cluster shared by every workbench
 // header: 16 pt semibold title with a 12 pt quiet meta line, aligned on one
 // baseline and left edge.

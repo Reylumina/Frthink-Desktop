@@ -119,7 +119,9 @@ func (m *ChatMessage) AddVariant(text string) {
 }
 
 // HasBranches reports whether the message has more than one variant.
-func (m ChatMessage) HasBranches() bool { return len(m.Variants) > 1 }
+func (m ChatMessage) HasBranches() bool {
+	return len(m.Variants) > 1
+}
 
 // TranslationSegment is a cached translation of one source segment.
 type TranslationSegment struct {

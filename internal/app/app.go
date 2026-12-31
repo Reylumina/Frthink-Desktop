@@ -113,6 +113,13 @@ type App struct {
 // New loads settings and the shelf. The window is attached later, once
 // MyGo has one.
 func New(ws *workspace.Service) *App {
+	return newApp(ws, keyringSecretStore{})
+}
+
+// newApp is the two-phase composition root. Every controller is wired before
+// credential/settings migrations run, and the PC Core runtime snapshot is
+// published once after those migrations finish.
+func newApp(ws *workspace.Service, secrets secretStore) *App {
 	router := ui.NewRouter("/library")
 	// The router swaps entries at once; routedPage applies the push and pop
 	// motion to only the arriving page, so two layouts never cross-fade.
@@ -143,7 +150,7 @@ func New(ws *workspace.Service) *App {
 	})
 	a.settingsCtrl = newSettingsController(a)
 	a.writer = newWriterController(a)
-	a.providerCtrl = newProvidersController(a)
+	a.providerCtrl = newProvidersController(a, secrets)
 	a.shelf = newShelfController(a)
 	// Record the direction of navigations the Router starts itself, such as
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
@@ -180,17 +187,8 @@ func New(ws *workspace.Service) *App {
 	a.appearance = newAppearanceController(a)
 	a.applyDefaultTheme()
 	a.syncThemeSignals()
-	a.providerCtrl.ensureCredentialProfiles()
-	if len(a.settings.Skills) == 0 {
-		a.settings.Skills = DefaultSkills()
-	}
-	projects, err := ws.LoadProjects()
-	if err != nil {
-		a.lastError = err.Error()
-	}
-	a.shelf.setProjects(projects)
-	a.shelf.initShelfMemos()
-	a.shelf.purgeExpiredTrash()
+	// Construct every controller before running migrations so a migration can
+	// never observe a half-wired App.
 	a.world = newWorldController(a)
 	a.roleplay = newRoleplayController(a)
 	a.sharedSources = newSharedSourcesController(a)
@@ -207,6 +205,18 @@ func New(ws *workspace.Service) *App {
 	a.confirm = newConfirmController(a)
 	a.fileDialog = newFileDialogController(a)
 	a.archive = newArchiveController(a)
+	a.providerCtrl.ensureCredentialProfiles()
+	if len(a.settings.Skills) == 0 {
+		a.settings.Skills = DefaultSkills()
+	}
+	projects, err := ws.LoadProjects()
+	if err != nil {
+		a.lastError = err.Error()
+	}
+	a.shelf.setProjects(projects)
+	a.shelf.initShelfMemos()
+	a.shelf.purgeExpiredTrash()
+	a.pcCoreCtrl.enableRuntime()
 	return a
 }
 
@@ -224,12 +234,15 @@ func (a *App) networkContext(timeout time.Duration) (context.Context, context.Ca
 	return context.WithTimeout(a.lifecycleContext(), timeout)
 }
 
-// SetWindow attaches the window used for UI-thread updates.
+// SetWindow attaches the window used for UI-thread updates and starts the
+// window-dependent PC Core and update services.
 func (a *App) SetWindow(win *mygo.Window) {
 	a.window = win
 	a.bindWindowMemoryHooks(win)
 	a.ApplyTheme()
 	a.updateWindowTitle()
+	a.pcCoreCtrl.StartIfEnabled()
+	a.updater.StartAutoUpdateCheck()
 }
 
 // updateWindowTitle keeps the native title bar tied to the open book.
@@ -284,11 +297,7 @@ func (a *App) Invalidate() {
 }
 
 func (a *App) bumpRev() {
-	rev := a.rev
-	if rev == nil {
-		return
-	}
-	rev.Set(rev.Peek() + 1)
+	a.rev.Set(a.rev.Peek() + 1)
 }
 
 // bumpProviderRev wakes the settings provider section and its rail summary
@@ -299,11 +308,7 @@ func (c *providersController) bumpProviderRev() {
 	}
 	c.app.Update(func() {
 		c.app.syncProvidersFromSettings()
-		rev := c.providerRev
-		if rev == nil {
-			return
-		}
-		rev.Set(rev.Peek() + 1)
+		c.providerRev.Set(c.providerRev.Peek() + 1)
 	})
 }
 
@@ -350,7 +355,7 @@ func (a *App) prepareView(c *ui.Context) {
 		a.fileDialog.state = fileDialogState{}
 	}
 	if !a.bookInfo.isOpen() && a.bookInfo.hasStaleState() {
-		a.bookInfo.close()
+		a.bookInfo.Close()
 	}
 	a.applyDesign()
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -557,6 +562,42 @@ func (a *App) Close() {
 		a.diagnostics.Close()
 	}
 	a.pcCoreCtrl.stop(5 * time.Second)
+}
+
+// BuildMenu composes the native application menu with the owning controllers.
+func BuildMenu(a *App) *mygo.Menu {
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Label: "文件", Submenu: []*mygo.MenuItem{
+			{Label: "新建书项目", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.shelf.NewProject("")
+			}},
+			{Label: "导入书项目存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.ImportArchive()
+			}},
+			{Label: "导入全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.ImportFullBackup()
+			}},
+			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.ExportCurrentProject()
+			}},
+			{Label: "导出全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.ExportFullBackup()
+			}},
+			{Label: "关闭书项目", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.shelf.CloseProject()
+			}},
+			mygo.Separator(),
+			{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ShowSettings()
+			}},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleViewMenu},
+		{Role: mygo.RoleWindowMenu},
+	})
 }
 
 // DefaultSkills returns the built-in skills a new settings file starts with.

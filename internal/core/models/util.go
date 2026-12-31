@@ -23,7 +23,9 @@ type Date struct {
 }
 
 // Now returns the current time as a Date.
-func Now() Date { return Date{Time: time.Now()} }
+func Now() Date {
+	return Date{Time: time.Now()}
+}
 
 // DateFromMillis converts epoch milliseconds to a Date.
 func DateFromMillis(ms int64) Date {
@@ -31,10 +33,14 @@ func DateFromMillis(ms int64) Date {
 }
 
 // Millis returns the epoch milliseconds of the date.
-func (d Date) Millis() int64 { return d.UnixMilli() }
+func (d Date) Millis() int64 {
+	return d.UnixMilli()
+}
 
 // IsZero reports whether the date is unset.
-func (d Date) IsZero() bool { return d.Time.IsZero() }
+func (d Date) IsZero() bool {
+	return d.Time.IsZero()
+}
 
 // MarshalJSON writes an ISO 8601 timestamp without fractional seconds.
 func (d Date) MarshalJSON() ([]byte, error) {

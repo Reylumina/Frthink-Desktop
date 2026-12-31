@@ -9,15 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"frthink/internal/core/models"
 )
 
 const defaultTranslationPageLimit = 16
-
-// TranslationSegment is one translated chunk returned by /v1/translations/tasks/{id}.
-type TranslationSegment struct {
-	Index int    `json:"index"`
-	Text  string `json:"text"`
-}
 
 // TranslationTaskRequest matches POST /v1/translations/tasks in v0.8.405.
 type TranslationTaskRequest struct {
@@ -33,24 +29,9 @@ type TranslationTaskRequest struct {
 	OutputLimit      *int              `json:"output_limit,omitempty"`
 }
 
-// TranslationTask matches the v0.8.405 hosted translation task response.
-type TranslationTask struct {
-	ID         string               `json:"id,omitempty"`
-	ClientID   string               `json:"client_id"`
-	ProjectID  string               `json:"project_id"`
-	Target     string               `json:"target"`
-	SourceHash string               `json:"source_hash"`
-	Model      string               `json:"model"`
-	Status     string               `json:"status"`
-	Completed  int                  `json:"completed"`
-	Total      int                  `json:"total"`
-	Error      string               `json:"error"`
-	Segments   []TranslationSegment `json:"segments"`
-}
-
 // TranslationTaskListResponse wraps GET /v1/translations/tasks.
 type TranslationTaskListResponse struct {
-	Tasks []TranslationTask `json:"tasks"`
+	Tasks []models.ManagedTranslationTask `json:"tasks"`
 }
 
 // TranslationChunkFunc translates a single chunk using the task's target
@@ -58,7 +39,7 @@ type TranslationTaskListResponse struct {
 type TranslationChunkFunc func(ctx context.Context, req TranslationTaskRequest, index int, chunk string) (string, error)
 
 type managedTranslationState struct {
-	task   TranslationTask
+	task   models.ManagedTranslationTask
 	req    TranslationTaskRequest
 	paused bool
 	next   int
@@ -128,7 +109,7 @@ func (s *Server) handleCreateTranslationTask(w http.ResponseWriter, r *http.Requ
 	if len(req.Chunks) == 0 {
 		status = "completed"
 	}
-	task := TranslationTask{
+	task := models.ManagedTranslationTask{
 		ID:         req.ClientID,
 		ClientID:   req.ClientID,
 		ProjectID:  req.ProjectID,
@@ -138,7 +119,7 @@ func (s *Server) handleCreateTranslationTask(w http.ResponseWriter, r *http.Requ
 		Status:     status,
 		Completed:  req.StartIndex,
 		Total:      total,
-		Segments:   []TranslationSegment{},
+		Segments:   []models.ManagedTranslationSegment{},
 	}
 	st := &managedTranslationState{
 		task: task,
@@ -234,7 +215,7 @@ func (s *Server) runTranslationWorker(ctx context.Context, id string, fn Transla
 			s.mu.Unlock()
 			return
 		}
-		cur.task.Segments = append(cur.task.Segments, TranslationSegment{
+		cur.task.Segments = append(cur.task.Segments, models.ManagedTranslationSegment{
 			Index: idx,
 			Text:  translated,
 		})
@@ -254,7 +235,7 @@ func (s *Server) runTranslationWorker(ctx context.Context, id string, fn Transla
 	}
 }
 
-func snapshotTranslationTask(task TranslationTask, after, limit int) TranslationTask {
+func snapshotTranslationTask(task models.ManagedTranslationTask, after, limit int) models.ManagedTranslationTask {
 	out := task
 	if after < 0 {
 		after = 0
@@ -262,7 +243,7 @@ func snapshotTranslationTask(task TranslationTask, after, limit int) Translation
 	if limit <= 0 {
 		limit = defaultTranslationPageLimit
 	}
-	filtered := make([]TranslationSegment, 0, min(limit, len(task.Segments)))
+	filtered := make([]models.ManagedTranslationSegment, 0, min(limit, len(task.Segments)))
 	for _, seg := range task.Segments {
 		if seg.Index < after {
 			continue
@@ -278,7 +259,7 @@ func snapshotTranslationTask(task TranslationTask, after, limit int) Translation
 
 func (s *Server) handleListTranslationTasks(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
-	out := make([]TranslationTask, 0, len(s.translationOrder))
+	out := make([]models.ManagedTranslationTask, 0, len(s.translationOrder))
 	for _, id := range slices.Backward(s.translationOrder) {
 		if st, ok := s.translationTasks[id]; ok {
 			out = append(out, snapshotTranslationTask(st.task, 0, defaultTranslationPageLimit))

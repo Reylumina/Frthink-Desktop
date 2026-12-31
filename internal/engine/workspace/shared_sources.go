@@ -1,36 +1,36 @@
 package workspace
 
 import (
-	"fmt"
-
 	"frthink/internal/core/models"
-	"frthink/internal/core/store"
 )
 
-// SharedSourcesMeta aliases the persisted metadata index for shared reference documents.
-type SharedSourcesMeta = store.SharedSourcesMeta
+// SharedSourcesMeta is the persisted metadata index for shared reference documents.
+type SharedSourcesMeta struct {
+	Documents    []models.LocalSourceDocument
+	ContentRunes map[string]int
+	Previews     map[string]string
+}
 
 // LoadSharedSourcesMeta reads the shared source library metadata without loading
 // document body files into memory.
 func (s *Service) LoadSharedSourcesMeta() (SharedSourcesMeta, error) {
-	if s == nil || s.store == nil {
-		return SharedSourcesMeta{}, fmt.Errorf("workspace store is not initialized")
+	meta, err := s.store.LoadSharedSourcesMeta()
+	if err != nil {
+		return SharedSourcesMeta{}, err
 	}
-	return s.store.LoadSharedSourcesMeta()
+	return SharedSourcesMeta{
+		Documents:    meta.Documents,
+		ContentRunes: meta.ContentRunes,
+		Previews:     meta.Previews,
+	}, nil
 }
 
 // LoadSharedSourceContent reads the full text body of a shared source document.
 func (s *Service) LoadSharedSourceContent(id string) (string, error) {
-	if s == nil || s.store == nil {
-		return "", fmt.Errorf("workspace store is not initialized")
-	}
 	return s.store.LoadSharedSourceContent(id)
 }
 
 // SaveSharedSources persists the shared source document library.
 func (s *Service) SaveSharedSources(documents []models.LocalSourceDocument) error {
-	if s == nil || s.store == nil {
-		return fmt.Errorf("workspace store is not initialized")
-	}
 	return s.store.SaveSharedSources(documents)
 }

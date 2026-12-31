@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/store"
 )
 
 // BookOpenResult holds everything a book open prepares from storage, keeping
@@ -143,7 +144,7 @@ func openBodyWindow(ws *Service, project models.Project, payload *models.Project
 // migrateLegacyPagedBody rewrites a paged book whose pages still use blank-line
 // paragraphs, so the tail window, prefix pages and stored offsets all describe
 // the same text before the editor opens.
-func migrateLegacyPagedBody(ws *Service, projectID string, payload *models.ProjectPayload, meta *BodyMeta) (*BodyMeta, string) {
+func migrateLegacyPagedBody(ws *Service, projectID string, payload *models.ProjectPayload, meta *store.BodyMeta) (*store.BodyMeta, string) {
 	full, exists, err := ws.LoadBody(projectID)
 	if err != nil {
 		return nil, "正文分页读取失败：" + err.Error()
@@ -171,7 +172,7 @@ func migrateLegacyPagedBody(ws *Service, projectID string, payload *models.Proje
 }
 
 // loadTailWindow reads and validates the last two pages a paged book opens on.
-func loadTailWindow(ws *Service, project models.Project, meta *BodyMeta) (*BodyWindow, string, string) {
+func loadTailWindow(ws *Service, project models.Project, meta *store.BodyMeta) (*BodyWindow, string, string) {
 	if BodyInline(meta.PageCount) {
 		return nil, "", ""
 	}
@@ -324,12 +325,14 @@ func saveBookBody(s *Service, in *BookSaveInput, saved *BookSaveResult) bool {
 		return true
 	}
 	if in.Window != nil {
+		// A paged book never persists an inline manuscript: the window is only
+		// the editor's in-memory tail, while the pages own the full text.
+		in.Payload.Manuscript = ""
 		saved.Characters = in.Window.TotalCharacterCount
 		saved.UTF16 = in.Window.TotalUTF16
 		saved.PageStarts = in.Window.PageStarts
 		saved.PageSize = in.Window.PageSize
-		saved.Inline = in.Payload.Manuscript
-		saved.Paged = in.Payload.Manuscript == ""
+		saved.Paged = true
 		return true
 	}
 	saved.Inline = in.Payload.Manuscript

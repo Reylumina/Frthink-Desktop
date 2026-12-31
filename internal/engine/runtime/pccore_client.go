@@ -201,7 +201,7 @@ func (r *ProviderRuntime) ListRemoteLocalModels(ctx context.Context, cfg workspa
 }
 
 // ListRemoteTranslationTasks lists managed translation tasks on a remote PC Core.
-func (r *ProviderRuntime) ListRemoteTranslationTasks(ctx context.Context, cfg workspace.RemoteCoreConfig) ([]TranslationTask, error) {
+func (r *ProviderRuntime) ListRemoteTranslationTasks(ctx context.Context, cfg workspace.RemoteCoreConfig) ([]models.ManagedTranslationTask, error) {
 	cfg, err := normalizeRemoteCoreConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -211,57 +211,57 @@ func (r *ProviderRuntime) ListRemoteTranslationTasks(ctx context.Context, cfg wo
 }
 
 // CreateRemoteTranslationTask submits a managed translation task to a remote PC Core.
-func (r *ProviderRuntime) CreateRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, req TranslationTaskRequest) (TranslationTask, error) {
+func (r *ProviderRuntime) CreateRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, req pccore.TranslationTaskRequest) (models.ManagedTranslationTask, error) {
 	cfg, err := normalizeRemoteCoreConfig(cfg)
 	if err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	client := pccore.NewClient(cfg.BaseURL, cfg.Token, remoteCoreHTTPClient())
 	return client.CreateTranslationTask(ctx, req)
 }
 
 // GetRemoteTranslationTask fetches one page of segments for a managed translation task.
-func (r *ProviderRuntime) GetRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string, after, limit int) (TranslationTask, error) {
+func (r *ProviderRuntime) GetRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string, after, limit int) (models.ManagedTranslationTask, error) {
 	cfg, err := normalizeRemoteCoreConfig(cfg)
 	if err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return TranslationTask{}, errors.New("invalid translation task id")
+		return models.ManagedTranslationTask{}, errors.New("invalid translation task id")
 	}
 	if after < 0 {
-		return TranslationTask{}, errors.New("after must be >= 0")
+		return models.ManagedTranslationTask{}, errors.New("after must be >= 0")
 	}
 	if limit <= 0 {
 		limit = 16
 	}
 	path := fmt.Sprintf("/v1/translations/tasks/%s?after=%d&limit=%d", id, after, limit)
-	var task TranslationTask
+	var task models.ManagedTranslationTask
 	if err := remoteCoreGetJSON(ctx, cfg, path, &task); err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	if task.Segments == nil {
-		task.Segments = []TranslationSegment{}
+		task.Segments = []models.ManagedTranslationSegment{}
 	}
 	return task, nil
 }
 
 // PauseRemoteTranslationTask pauses a managed translation task on a remote PC Core.
-func (r *ProviderRuntime) PauseRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string) (TranslationTask, error) {
+func (r *ProviderRuntime) PauseRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string) (models.ManagedTranslationTask, error) {
 	cfg, err := normalizeRemoteCoreConfig(cfg)
 	if err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	client := pccore.NewClient(cfg.BaseURL, cfg.Token, remoteCoreHTTPClient())
 	return client.PauseTranslationTask(ctx, id)
 }
 
 // ResumeRemoteTranslationTask resumes a paused managed translation task on a remote PC Core.
-func (r *ProviderRuntime) ResumeRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string) (TranslationTask, error) {
+func (r *ProviderRuntime) ResumeRemoteTranslationTask(ctx context.Context, cfg workspace.RemoteCoreConfig, id string) (models.ManagedTranslationTask, error) {
 	cfg, err := normalizeRemoteCoreConfig(cfg)
 	if err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	client := pccore.NewClient(cfg.BaseURL, cfg.Token, remoteCoreHTTPClient())
 	return client.ResumeTranslationTask(ctx, id)
@@ -278,7 +278,7 @@ func BuildRemoteTranslationRequest(
 	startIndex int,
 	chunks []string,
 	glossary []models.TranslationGlossaryEntry,
-) TranslationTaskRequest {
+) pccore.TranslationTaskRequest {
 	owner = strings.TrimSpace(owner)
 	if owner == "" {
 		owner = "local"
@@ -299,7 +299,7 @@ func BuildRemoteTranslationRequest(
 		terms[entry.Source] = entry.Target
 	}
 
-	return TranslationTaskRequest{
+	return pccore.TranslationTaskRequest{
 		ClientID:         clientID,
 		ProjectID:        managedProjectID,
 		Target:           target,

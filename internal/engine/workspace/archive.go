@@ -8,9 +8,6 @@ import (
 	"frthink/internal/core/models"
 )
 
-// BookArchive aliases a decoded single-book archive entry.
-type BookArchive = archive.Backup
-
 // ExportBookInput holds the snapshot required to encode an open book as JSON.
 type ExportBookInput struct {
 	Project      models.Project
@@ -22,7 +19,7 @@ type ExportBookInput struct {
 
 // ImportArchiveResult reports the read and write outcomes of ImportArchive.
 type ImportArchiveResult struct {
-	Backups        []BookArchive
+	ProjectIDs     []string
 	SharedUniverse []models.UniverseEntry
 	Imported       int
 	ReadErr        error
@@ -32,9 +29,6 @@ type ImportArchiveResult struct {
 // ExportBook encodes an open book snapshot into archive JSON, loading any
 // paged body, external cover, narrative, and story graph data from disk.
 func (s *Service) ExportBook(in ExportBookInput) ([]byte, error) {
-	if s == nil || s.store == nil {
-		return nil, fmt.Errorf("workspace store is not initialized")
-	}
 	st := s.store
 	project := in.Project
 	payload := in.Payload
@@ -83,9 +77,6 @@ func (s *Service) ExportBook(in ExportBookInput) ([]byte, error) {
 
 // ExportStoredBook reads a closed book from disk and encodes it as archive JSON.
 func (s *Service) ExportStoredBook(settings models.AppSettings, project models.Project) ([]byte, error) {
-	if s == nil || s.store == nil {
-		return nil, fmt.Errorf("workspace store is not initialized")
-	}
 	item, err := backup.ReadExportProject(s.store, settings, project)
 	if err != nil {
 		return nil, err
@@ -98,9 +89,6 @@ func (s *Service) ExportStoredBook(settings models.AppSettings, project models.P
 
 // LoadBodyText reads the persisted plain-text manuscript for projectID.
 func (s *Service) LoadBodyText(projectID string) (string, bool, error) {
-	if s == nil || s.store == nil {
-		return "", false, fmt.Errorf("workspace store is not initialized")
-	}
 	return s.store.LoadBody(projectID)
 }
 
@@ -111,9 +99,6 @@ func (s *Service) ExportAllBooks(
 	projects []models.Project,
 	pathFor func(title string) string,
 ) (written int, failedTitle string, phase string, err error) {
-	if s == nil || s.store == nil {
-		return 0, "", "read", fmt.Errorf("workspace store is not initialized")
-	}
 	for _, project := range projects {
 		entry, readErr := backup.ReadExportProject(s.store, settings, project)
 		if readErr != nil {
@@ -140,19 +125,19 @@ func (s *Service) ImportArchive(path, ownerID string) ImportArchiveResult {
 	if readErr != nil {
 		return ImportArchiveResult{ReadErr: readErr}
 	}
-	shared, imported, writeErr := s.ApplyArchives(ownerID, backups)
+	shared, imported, writeErr := s.applyArchives(ownerID, backups)
+	projectIDs := make([]string, len(backups))
+	for i, item := range backups {
+		projectIDs[i] = item.Project.ID
+	}
 	return ImportArchiveResult{
-		Backups:        backups,
+		ProjectIDs:     projectIDs,
 		SharedUniverse: shared,
 		Imported:       imported,
 		WriteErr:       writeErr,
 	}
 }
 
-// ApplyArchives persists decoded book archives into the workspace store.
-func (s *Service) ApplyArchives(ownerID string, backups []BookArchive) ([]models.UniverseEntry, int, error) {
-	if s == nil || s.store == nil {
-		return nil, 0, fmt.Errorf("workspace store is not initialized")
-	}
+func (s *Service) applyArchives(ownerID string, backups []archive.Backup) ([]models.UniverseEntry, int, error) {
 	return backup.ImportBooks(s.store, ownerID, backups)
 }

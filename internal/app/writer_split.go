@@ -43,14 +43,22 @@ func newWriterLayoutState() writerLayoutState {
 
 func newWriterController(a *App) *writerController {
 	return &writerController{
-		app:                 a,
-		bodyMenuOpen:        ui.NewSignal(false),
-		writerMaterialsOpen: ui.NewSignal(false),
-		writerMoreOpen:      ui.NewSignal(false),
-		chatStatsOpen:       ui.NewSignal(false),
-		modelMenuOpen:       ui.NewSignal(false),
-		rangeDrafts:         map[string]rangeDraft{},
-		writerLayout:        newWriterLayoutState(),
+		app:                  a,
+		bodyMenuOpen:         ui.NewSignal(false),
+		writerMaterialsOpen:  ui.NewSignal(false),
+		writerMoreOpen:       ui.NewSignal(false),
+		chatStatsOpen:        ui.NewSignal(false),
+		modelMenuOpen:        ui.NewSignal(false),
+		chatThinkingOpen:     map[string]bool{},
+		chatReplyOpen:        map[string]bool{},
+		enhancedNPCNotesOpen: map[string]bool{},
+		planOpen:             ui.NewSignal(false),
+		planGoalSig:          ui.NewSignal(""),
+		planTargetWordsSig:   ui.NewSignal("6000"),
+		planRevisionNoteSig:  ui.NewSignal(""),
+		rev:                  newRevisionState(),
+		rangeDrafts:          map[string]rangeDraft{},
+		writerLayout:         newWriterLayoutState(),
 	}
 }
 
@@ -62,7 +70,9 @@ type paneWidthLayout struct {
 	child ui.Element
 }
 
-func (l *paneWidthLayout) ContentSize() (float32, float32) { return 0, 0 }
+func (l *paneWidthLayout) ContentSize() (float32, float32) {
+	return 0, 0
+}
 
 func (l *paneWidthLayout) Place(w, h float32) {
 	l.width.Set(w)

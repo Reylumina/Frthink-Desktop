@@ -141,7 +141,7 @@ func (c *writerController) ensureReasoningCaps(provider *models.ProviderSetting)
 	if _, ok := a.providerCtrl.reasoningCaps[provider.ID]; ok || a.providerCtrl.reasoningBusy[provider.ID] {
 		return
 	}
-	snapshot := *provider
+	snapshot := provider.Clone()
 	apiKey := a.providerCtrl.providerAPIKey(provider)
 	a.providerCtrl.reasoningBusy[provider.ID] = true
 	go func(id string) {

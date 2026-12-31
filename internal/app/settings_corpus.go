@@ -85,7 +85,9 @@ func (c *corpusController) clearFilterCache() {
 
 // revSignal is the revision shared by the corpus dynamic regions so library,
 // entry, shortcut and extraction changes update in place.
-func (c *corpusController) revSignal() *ui.Signal[uint64] { return &c.rev }
+func (c *corpusController) revSignal() *ui.Signal[uint64] {
+	return &c.rev
+}
 
 // invalidate wakes the corpus regions without rebuilding the page.
 func (c *corpusController) invalidate() {
@@ -105,8 +107,6 @@ func (c *corpusController) settingsView() {
 	}
 	corpusview.Render(corpusview.Props{
 		Rev:            c.revSignal(),
-		Libraries:      func() []models.CorpusLibrary { return c.app.settings.CorpusLibraries },
-		Selected:       func() int { return c.library },
 		LibraryName:    c.libraryNameSignal(name),
 		Search:         c.searchSignal(),
 		EntrySelected:  c.selectedSignal(),
@@ -116,46 +116,97 @@ func (c *corpusController) settingsView() {
 		NewCategory:    &c.newCategory,
 		NewText:        &c.newText,
 		ExtractDraft:   &c.extractDraft,
-		Extracting:     c.task.Active,
 		HasSession:     c.app.session != nil,
-		Filtered:       c.filteredEntries,
-		OnSave:         c.saveSettings,
-		OnSelectLibrary: func(index int) {
-			c.library = index
-			libs := c.app.settings.CorpusLibraries
-			if index >= 0 && index < len(libs) {
-				c.setLibraryName(libs[index].Name)
-				libID := libs[index].ID
-				if c.filterMemoLibSig.Peek() != libID {
-					postSignal(c.app, func() {
-						c.filterMemoLibSig.Set(libID)
-					})
-				}
-			}
-			c.invalidate()
-		},
-		OnCreateLibrary: c.createLibrary,
-		OnDeleteLibrary: c.deleteLibrary,
-		OnConfirmDelete: c.app.confirm.confirmDelete,
-		OnFilterChanged: func() {
-			libs := c.app.settings.CorpusLibraries
-			if c.library >= 0 && c.library < len(libs) {
-				libID := libs[c.library].ID
-				if c.filterMemoLibSig.Peek() != libID {
-					postSignal(c.app, func() {
-						c.filterMemoLibSig.Set(libID)
-					})
-				}
-			}
-		},
-		OnAddEntry:       c.addEntry,
-		OnDeleteEntry:    c.deleteEntry,
-		OnSelectEntry:    c.setSelected,
-		OnExtract:        c.startExtract,
-		OnStopExtract:    c.stopExtraction,
-		OnExtractSession: c.startSessionExtract,
-		OnListReady:      func(list *ui.ListElement[int, string]) { c.list = list },
+		Source:         c,
+		Library:        c,
+		Extract:        c,
 	})
+}
+
+func (c *corpusController) CorpusLibraries() []models.CorpusLibrary {
+	return c.app.settings.CorpusLibraries
+}
+
+func (c *corpusController) SelectedLibraryIndex() int {
+	return c.library
+}
+
+func (c *corpusController) FilteredEntries(library *models.CorpusLibrary) []int {
+	return c.filteredEntries(library)
+}
+
+func (c *corpusController) Extracting() bool {
+	return c.task.Active()
+}
+
+func (c *corpusController) Save() {
+	c.saveSettings()
+}
+
+func (c *corpusController) SelectLibrary(index int) {
+	c.library = index
+	libs := c.app.settings.CorpusLibraries
+	if index >= 0 && index < len(libs) {
+		c.setLibraryName(libs[index].Name)
+		c.syncFilterMemoLibrary(libs[index].ID)
+	}
+	c.invalidate()
+}
+
+func (c *corpusController) CreateLibrary(rawName string) {
+	c.createLibrary(rawName)
+}
+
+func (c *corpusController) DeleteLibrary(id string) {
+	c.deleteLibrary(id)
+}
+
+func (c *corpusController) ConfirmDelete(prompt string, accept func()) {
+	c.app.confirm.confirmDelete(prompt, accept)
+}
+
+func (c *corpusController) FilterChanged() {
+	libs := c.app.settings.CorpusLibraries
+	if c.library >= 0 && c.library < len(libs) {
+		c.syncFilterMemoLibrary(libs[c.library].ID)
+	}
+}
+
+func (c *corpusController) syncFilterMemoLibrary(libID string) {
+	if c.filterMemoLibSig.Peek() == libID {
+		return
+	}
+	postSignal(c.app, func() {
+		c.filterMemoLibSig.Set(libID)
+	})
+}
+
+func (c *corpusController) AddEntry() {
+	c.addEntry()
+}
+
+func (c *corpusController) DeleteEntry(libraryID, entryID string) {
+	c.deleteEntry(libraryID, entryID)
+}
+
+func (c *corpusController) SelectEntry(id string) {
+	c.setSelected(id)
+}
+
+func (c *corpusController) Extract(libraryID, draft string) {
+	c.startExtract(libraryID, draft)
+}
+
+func (c *corpusController) StopExtract() {
+	c.stopExtraction()
+}
+
+func (c *corpusController) ExtractSession(libraryID string) {
+	c.startSessionExtract(libraryID)
+}
+
+func (c *corpusController) ListReady(list *ui.ListElement[int, string]) {
+	c.list = list
 }
 
 func (c *corpusController) corpusTagDrafts() map[string]*corpusview.TagDraft {
@@ -243,9 +294,13 @@ func (c *corpusController) addEntry() {
 	c.invalidate()
 }
 
-func (c *corpusController) searchSignal() *ui.Signal[string] { return &c.searchSig }
+func (c *corpusController) searchSignal() *ui.Signal[string] {
+	return &c.searchSig
+}
 
-func (c *corpusController) selectedSignal() *ui.Memo[string] { return c.selectedMemo }
+func (c *corpusController) selectedSignal() *ui.Memo[string] {
+	return c.selectedMemo
+}
 
 func (c *corpusController) setSelected(id string) {
 	if c.selectedMemo.Peek() != id {

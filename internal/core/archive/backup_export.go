@@ -54,6 +54,7 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		BodyPromptEndCodePoint:       payload.BodyPromptEndCodePoint,
 		ReaderOffset:                 payload.ReaderOffset,
 		ReaderBookmarkOffset:         payload.ReaderBookmarkOffset,
+		ReaderBookmarks:              slices.Clone(payload.ReaderBookmarks),
 		NarrativeSyncOffset:          payload.NarrativeSyncOffset,
 		EnabledUniverseEntryIDs:      payload.EnabledUniverseEntryIDs,
 		ComposerDraft:                payload.ComposerDraft,
@@ -62,6 +63,8 @@ func snapshotFrom(project models.Project, payload models.ProjectPayload) snapsho
 		BodyAppendReceipts:           payload.BodyAppendReceipts,
 		LastBodyAppendUndo:           payload.LastBodyAppendUndo,
 		LastBodyAppendRedo:           payload.LastBodyAppendRedo,
+		GeneratingMessageID:          cloneArchivePtr(payload.GeneratingMessageID),
+		InterruptedMessageIDs:        slices.Clone(payload.InterruptedMessageIDs),
 		OnlineDistillationCheckpoint: payload.OnlineDistillationCheckpoint,
 		WorldVersions:                cloneArchiveWorldVersions(payload.WorldVersions),
 		TranslationManualMode:        payload.TranslationManualMode,
@@ -125,6 +128,9 @@ func (g *archiveGlossary) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// snapshot is the backup wire DTO. The Android v0.8.405 projection keeps its
+// existing key names and omitempty/default behavior; desktop-only state follows
+// as optional extension keys at the end.
 type snapshot struct {
 	SchemaVersion                int                                  `json:"schemaVersion"`
 	AuthoritativeBody            string                               `json:"authoritativeBody"`
@@ -167,6 +173,13 @@ type snapshot struct {
 	SelectedStyleSkillID         string                               `json:"selectedStyleSkillId,omitempty"`
 	WritingPlan                  *models.WritingPlan                  `json:"writingPlan,omitempty"`
 	WritingPlans                 []models.WritingPlan                 `json:"writingPlans,omitempty"`
+
+	// Desktop-only extensions. Android v0.8.405 ignores unknown JSON keys;
+	// older backups omit these fields and still import with their legacy
+	// semantics intact.
+	ReaderBookmarks       []models.ReaderBookmark `json:"readerBookmarks,omitempty"`
+	GeneratingMessageID   *string                 `json:"generatingMessageID,omitempty"`
+	InterruptedMessageIDs []string                `json:"interruptedMessageIDs,omitempty"`
 }
 
 type archiveMessage struct {
@@ -307,9 +320,16 @@ type archiveRequestSnapshot struct {
 	OmittedHistoryMessages   int                 `json:"omittedHistoryMessages"`
 }
 
+// archiveLLMMessage keeps the Android PromptMessageSnapshot role/content keys
+// and carries desktop LLM fields as optional extension keys. Android v0.8.405
+// ignores unknown keys, so the extra fields stay forward-compatible.
 type archiveLLMMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string               `json:"role"`
+	Content          string               `json:"content"`
+	ReasoningContent string               `json:"reasoningContent,omitempty"`
+	IsPrefix         bool                 `json:"isPrefix,omitempty"`
+	ToolCalls        []models.LLMToolCall `json:"toolCalls,omitempty"`
+	ToolCallID       string               `json:"toolCallID,omitempty"`
 }
 
 func archiveMessages(messages []models.ChatMessage) []archiveMessage {
@@ -499,13 +519,20 @@ func archiveRequestSnapshots(snapshots []models.RequestSnapshot) []archiveReques
 	for _, snap := range snapshots {
 		messages := make([]archiveLLMMessage, 0, len(snap.Messages))
 		for _, message := range snap.Messages {
-			messages = append(messages, archiveLLMMessage{Role: message.Role, Content: message.Content})
+			messages = append(messages, archiveLLMMessage{
+				Role:             message.Role,
+				Content:          message.Content,
+				ReasoningContent: message.ReasoningContent,
+				IsPrefix:         message.IsPrefix,
+				ToolCalls:        slices.Clone(message.ToolCalls),
+				ToolCallID:       message.ToolCallID,
+			})
 		}
 		out = append(out, archiveRequestSnapshot{
 			ID:                       snap.ID,
 			CreatedAt:                snap.CreatedAt.UnixMilli(),
 			ModelID:                  snap.ModelID,
-			SourceIDs:                snap.SourceIDs,
+			SourceIDs:                slices.Clone(snap.SourceIDs),
 			Messages:                 messages,
 			EstimatedInputTokens:     snap.EstimatedInputTokens,
 			InputBudgetTokens:        snap.InputBudgetTokens,
@@ -524,7 +551,7 @@ func cloneArchiveWorldVersions(src []models.WorldVersionSnapshot) []models.World
 	out := make([]models.WorldVersionSnapshot, len(src))
 	for i, snap := range src {
 		out[i] = snap
-		out[i].World = models.CloneWorldBook(snap.World)
+		out[i].World = snap.World.Clone()
 	}
 	return out
 }

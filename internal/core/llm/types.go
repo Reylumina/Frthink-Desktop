@@ -137,7 +137,9 @@ type Error struct {
 }
 
 // Unwrap returns the underlying error cause, if any.
-func (e *Error) Unwrap() error { return e.Err }
+func (e *Error) Unwrap() error {
+	return e.Err
+}
 
 // Error implements error.
 func (e *Error) Error() string {
@@ -149,7 +151,7 @@ func (e *Error) Error() string {
 	case ErrBadURL:
 		return "服务地址不合法：" + e.Detail
 	case ErrHTTP:
-		body := e.Body
+		body := sanitizeErrorText(e.Body)
 		if utf8.RuneCountInString(body) > 300 {
 			body = string([]rune(body)[:300])
 		}
@@ -164,11 +166,11 @@ func (e *Error) Error() string {
 		if e.Detail == "" {
 			return "模型返回了空响应，请检查模型兼容性或切换流式模式。"
 		}
-		return "模型返回了空响应。服务端原始返回：" + e.Detail
+		return "模型返回了空响应。服务端原始返回：" + sanitizeErrorText(e.Detail)
 	case ErrTruncated:
-		return "模型输出触及上限，响应被截断；本段未应用。" + e.Detail
+		return "模型输出触及上限，响应被截断；本段未应用。" + sanitizeErrorText(e.Detail)
 	case ErrStream:
-		return "生成中断：" + e.Detail
+		return "生成中断：" + sanitizeErrorText(e.Detail)
 	default:
 		return e.Detail
 	}

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -23,6 +24,11 @@ type TranslationGlossaryEntry struct {
 	Source  string `json:"source"`
 	Target  string `json:"target"`
 	Enabled *bool  `json:"enabled,omitempty"`
+}
+
+// GlossaryIndex is an immutable compiled glossary; its zero value is empty.
+type GlossaryIndex struct {
+	entries []TranslationGlossaryEntry
 }
 
 // IsEnabled defaults to true when Enabled is nil so zero-value literals and
@@ -94,37 +100,39 @@ func NormalizeGlossary(entries []TranslationGlossaryEntry) []TranslationGlossary
 	return out
 }
 
-// MatchGlossary returns up to limit normalized glossary entries
-// whose Source appears in segmentText, sorted by source rune length descending
-// (longest match first, preserving original order on ties). A limit <= 0
-// defaults to MaxTranslationGlossaryHitsPerSegment (16).
-func MatchGlossary(entries []TranslationGlossaryEntry, segmentText string, limit int) []TranslationGlossaryEntry {
-	if segmentText == "" || len(entries) == 0 {
-		return nil
-	}
+// CompileGlossary normalizes once and stably orders entries longest-first.
+func CompileGlossary(entries []TranslationGlossaryEntry) GlossaryIndex {
+	normalized := NormalizeGlossary(entries)
+	slices.SortStableFunc(normalized, func(a, b TranslationGlossaryEntry) int {
+		return cmp.Compare(utf8.RuneCountInString(b.Source), utf8.RuneCountInString(a.Source))
+	})
+	return GlossaryIndex{entries: normalized}
+}
+
+// Match returns up to limit hits without sharing Enabled; limit <= 0 defaults to 16.
+func (index GlossaryIndex) Match(segmentText string, limit int) []TranslationGlossaryEntry {
 	if limit <= 0 {
 		limit = MaxTranslationGlossaryHitsPerSegment
 	}
-	normalized := NormalizeGlossary(entries)
-	if len(normalized) == 0 {
-		return nil
-	}
-	hits := make([]TranslationGlossaryEntry, 0, len(normalized))
-	for _, entry := range normalized {
+	hits := make([]TranslationGlossaryEntry, 0, min(limit, len(index.entries)))
+	for _, entry := range index.entries {
 		if strings.Contains(segmentText, entry.Source) {
+			entry.Enabled = clonePtr(entry.Enabled)
 			hits = append(hits, entry)
+			if len(hits) == limit {
+				break
+			}
 		}
 	}
 	if len(hits) == 0 {
 		return nil
 	}
-	slices.SortStableFunc(hits, func(a, b TranslationGlossaryEntry) int {
-		return utf8.RuneCountInString(b.Source) - utf8.RuneCountInString(a.Source)
-	})
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
 	return hits
+}
+
+// MatchGlossary is the one-shot convenience form of CompileGlossary(entries).Match.
+func MatchGlossary(entries []TranslationGlossaryEntry, segmentText string, limit int) []TranslationGlossaryEntry {
+	return CompileGlossary(entries).Match(segmentText, limit)
 }
 
 // ParseGlossaryText parses Android v0.8.405's newline-delimited

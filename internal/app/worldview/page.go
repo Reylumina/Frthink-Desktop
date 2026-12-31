@@ -52,7 +52,6 @@ type Props struct {
 // Render draws the world book page shell: top bar, tab strip, optional refresh
 // indicator and the reactive section body with a keyed spring swap.
 func Render(p Props) {
-	p = p.withDefaults()
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		header(p)
 		subHeader(p)
@@ -73,9 +72,7 @@ func Render(p Props) {
 						style.MinHeight(0),
 						kit.MotionTabSwap,
 					).Children(func() {
-						if p.Body != nil {
-							p.Body(section)
-						}
+						p.Body(section)
 					})
 				})
 			})
@@ -100,28 +97,6 @@ func LoadingState() {
 	})
 }
 
-func (p Props) withDefaults() Props {
-	if p.UIFont == "" {
-		p.UIFont = design.FontFamily
-	}
-	if len(p.Sections) == 0 {
-		p.Sections = Sections
-	}
-	if p.Section == nil {
-		p.Section = ui.NewSignal(p.Sections[0])
-	}
-	if p.Rev == nil {
-		p.Rev = ui.NewSignal[uint64](0)
-	}
-	if p.TaskActive == nil {
-		p.TaskActive = ui.NewSignal(false)
-	}
-	if p.RefreshText == nil {
-		p.RefreshText = ui.NewSignal("")
-	}
-	return p
-}
-
 func header(p Props) {
 	meta := ""
 	if !p.Narrow {
@@ -136,22 +111,16 @@ func header(p Props) {
 				return p.TaskActive.Get()
 			}, func() {
 				kit.QuietButton("停止").OnClick(func() {
-					if p.OnStop != nil {
-						p.OnStop()
-					}
+					p.OnStop()
 				})
 			})
 			kit.QuietButton("返回创作").OnClick(func() {
-				if p.OnBack != nil {
-					p.OnBack()
-				}
+				p.OnBack()
 			})
 			ui.Dynamic(func() {
 				active := p.TaskActive.Get()
 				kit.PrimaryButtonHeight("保存", design.ControlHeight).Disabled(active).OnClick(func() {
-					if p.OnSave != nil {
-						p.OnSave()
-					}
+					p.OnSave()
 				})
 			})
 		})
@@ -209,9 +178,7 @@ func TabBar(sections []Section, selected SectionSelection, narrow bool, onSelect
 				return sel.Is(section)
 			}, size, design.ControlHeight, design.Space1)
 			tab.OnClick(func() {
-				if onSelect != nil {
-					onSelect(section)
-				}
+				onSelect(section)
 			})
 		})
 	})
@@ -295,13 +262,8 @@ func SplitPane(narrow bool) ui.Element {
 func DetailPane(selected *ui.Signal[int], rev *ui.Signal[uint64], width float32, render func(index int)) {
 	ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(kit.FillScrollStyle).Children(func() {
 		ui.Dynamic(func() {
-			if rev != nil {
-				rev.Get()
-			}
-			index := 0
-			if selected != nil {
-				index = selected.Get()
-			}
+			rev.Get()
+			index := selected.Get()
 			ui.Column().Style(
 				style.Padding(design.Space3, design.Space3, design.Space6, design.Space3),
 				style.Gap(design.Space5),

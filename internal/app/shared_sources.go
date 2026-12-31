@@ -64,7 +64,9 @@ func (c *sharedSourcesController) closeModal() {
 	writeSignal(c.app, c.modalID, "")
 }
 
-func (c *sharedSourcesController) revSignal() *ui.Signal[uint64] { return &c.rev }
+func (c *sharedSourcesController) revSignal() *ui.Signal[uint64] {
+	return &c.rev
+}
 
 func (c *sharedSourcesController) invalidate() {
 	sig := c.revSignal()
@@ -184,10 +186,6 @@ func (c *sharedSourcesController) documentsFor(s *Session) []models.LocalSourceD
 	return docs
 }
 
-func (c *sharedSourcesController) save() bool {
-	return c.commit(c.docs)
-}
-
 // commit writes the library first, then publishes the in-memory value. A
 // failed write leaves the current library and book links exactly as they were.
 func (c *sharedSourcesController) commit(next []models.LocalSourceDocument) bool {
@@ -205,32 +203,6 @@ func (c *sharedSourcesController) commit(next []models.LocalSourceDocument) bool
 	}
 	c.publish(next)
 	return true
-}
-
-// mergeSharedSources folds an archive's library into the local one. A document
-// with the same id keeps the newer ImportedAt; new ids are appended.
-func mergeSharedSources(local, incoming []models.LocalSourceDocument) []models.LocalSourceDocument {
-	out := slices.Clone(local)
-	index := make(map[string]int, len(out))
-	for i := range out {
-		index[out[i].ID] = i
-	}
-	for _, doc := range incoming {
-		if doc.ID == "" {
-			doc.ID = models.NewID()
-		}
-		if i, ok := index[doc.ID]; ok {
-			// A tie keeps the local copy: an edit bumps ImportedAt, and an
-			// archive with the same stamp must not undo it.
-			if doc.ImportedAt > out[i].ImportedAt {
-				out[i] = doc
-			}
-			continue
-		}
-		index[doc.ID] = len(out)
-		out = append(out, doc)
-	}
-	return out
 }
 
 // link adds or removes a shared document from the open book.

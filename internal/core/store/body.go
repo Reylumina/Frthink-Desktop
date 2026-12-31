@@ -27,11 +27,15 @@ const InlineBodyPageLimit = 2
 
 // BodyInline reports whether pageCount stays within InlineBodyPageLimit and
 // therefore remains inline in payload.json.
-func BodyInline(pageCount int) bool { return pageCount <= InlineBodyPageLimit }
+func BodyInline(pageCount int) bool {
+	return pageCount <= InlineBodyPageLimit
+}
 
 // ShouldPageBody reports whether text spans more than InlineBodyPageLimit pages
 // and must be paged out of payload.json.
-func ShouldPageBody(text string) bool { return len(bodyPageRanges(text)) > InlineBodyPageLimit }
+func ShouldPageBody(text string) bool {
+	return len(bodyPageRanges(text)) > InlineBodyPageLimit
+}
 
 // BodyMeta is the small header loaded before any page ciphertext.
 type BodyMeta struct {
@@ -138,10 +142,50 @@ func (s *Store) LoadBodyMeta(projectID string) (*BodyMeta, error) {
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return nil, fmt.Errorf("%w: 正文元信息损坏: %v", ErrCorrupted, err)
 	}
-	if meta.PageSize <= 0 {
-		meta.PageSize = BodyPageSize
+	if err := validateBodyMeta(&meta); err != nil {
+		return nil, err
 	}
 	return &meta, nil
+}
+
+func validateBodyMeta(meta *BodyMeta) error {
+	if meta.PageSize <= 0 || meta.PageSize > BodyPageSize {
+		return fmt.Errorf("%w: 正文 PageSize 无效: %d", ErrCorrupted, meta.PageSize)
+	}
+	if meta.PageCount < 0 || meta.UTF16Length < 0 || meta.CharacterCount < 0 {
+		return fmt.Errorf("%w: 正文元信息计数无效", ErrCorrupted)
+	}
+	if meta.PageCount == 0 {
+		if len(meta.PageStarts) != 0 || len(meta.PageHashes) != 0 {
+			return fmt.Errorf("%w: 正文 PageCount 为 0 但存在分页元信息", ErrCorrupted)
+		}
+		return nil
+	}
+	if meta.UTF16Length == 0 {
+		return fmt.Errorf("%w: 正文 UTF16Length 与 PageCount 不一致", ErrCorrupted)
+	}
+	if len(meta.PageStarts) != meta.PageCount {
+		return fmt.Errorf("%w: 正文 PageStarts 数量 %d 与 PageCount %d 不一致", ErrCorrupted, len(meta.PageStarts), meta.PageCount)
+	}
+	if len(meta.PageHashes) != 0 && len(meta.PageHashes) != meta.PageCount {
+		return fmt.Errorf("%w: 正文 PageHashes 数量 %d 与 PageCount %d 不一致", ErrCorrupted, len(meta.PageHashes), meta.PageCount)
+	}
+	for index, start := range meta.PageStarts {
+		if start < 0 || (index == 0 && start != 0) || start >= meta.UTF16Length {
+			return fmt.Errorf("%w: 正文第 %d 页起始偏移无效: %d", ErrCorrupted, index, start)
+		}
+		if index > 0 && start <= meta.PageStarts[index-1] {
+			return fmt.Errorf("%w: 正文第 %d 页起始偏移未递增: %d", ErrCorrupted, index, start)
+		}
+		end := meta.UTF16Length
+		if index+1 < len(meta.PageStarts) {
+			end = meta.PageStarts[index+1]
+		}
+		if end-start > meta.PageSize {
+			return fmt.Errorf("%w: 正文第 %d 页长度超出 PageSize", ErrCorrupted, index)
+		}
+	}
+	return nil
 }
 
 // LoadBodyPage decrypts one page. Missing pages are reported as exists=false.
@@ -164,16 +208,27 @@ func (s *Store) loadBodyPageBytes(projectID string, index int) (data []byte, exi
 	return s.readEncryptedFile(pagePath)
 }
 
-// LoadBodyRange joins pages [start, end). A missing page is an error so a
-// caller never silently loses a prefix.
+// LoadBodyRange joins pages [start, end), verifying pagination metadata and
+// every page hash when the metadata carries hashes.
 func (s *Store) LoadBodyRange(projectID string, start, end int) (text string, err error) {
 	if err := ValidProjectID(projectID); err != nil {
 		return "", err
 	}
-	if start < 0 {
-		start = 0
+	meta, err := s.LoadBodyMeta(projectID)
+	if err != nil {
+		return "", err
+	}
+	return s.loadBodyRange(projectID, meta, start, end)
+}
+
+func (s *Store) loadBodyRange(projectID string, meta *BodyMeta, start, end int) (string, error) {
+	if err := validateBodyRange(meta, start, end); err != nil {
+		return "", err
 	}
 	var builder strings.Builder
+	if meta == nil || start == end {
+		return "", nil
+	}
 	size := 0
 	for index := start; index < end; index++ {
 		pagePath, pathErr := s.bodyPagePath(projectID, index)
@@ -187,17 +242,77 @@ func (s *Store) LoadBodyRange(projectID string, start, end int) (text string, er
 	if size > 0 {
 		builder.Grow(size)
 	}
+	if err := s.walkBodyPages(projectID, meta, start, end, func(_ int, page []byte) error {
+		_, _ = builder.Write(page)
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	return builder.String(), nil
+}
+
+// LoadBodyPages decrypts and verifies pages [start, end), returning each page
+// separately so callers can validate page boundaries without re-reading.
+func (s *Store) LoadBodyPages(projectID string, start, end int) ([]string, error) {
+	if err := ValidProjectID(projectID); err != nil {
+		return nil, err
+	}
+	meta, err := s.LoadBodyMeta(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateBodyRange(meta, start, end); err != nil {
+		return nil, err
+	}
+	pages := make([]string, 0, max(end-start, 0))
+	if err := s.walkBodyPages(projectID, meta, start, end, func(_ int, page []byte) error {
+		pages = append(pages, string(page))
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return pages, nil
+}
+
+func validateBodyRange(meta *BodyMeta, start, end int) error {
+	if start < 0 || end < start {
+		return fmt.Errorf("%w: 正文分页范围无效: [%d,%d)", ErrCorrupted, start, end)
+	}
+	if meta == nil {
+		if start == 0 && end == 0 {
+			return nil
+		}
+		return fmt.Errorf("%w: 正文分页元信息缺失", ErrCorrupted)
+	}
+	if start > meta.PageCount || end > meta.PageCount {
+		return fmt.Errorf("%w: 正文分页范围 [%d,%d) 超出页数 %d", ErrCorrupted, start, end, meta.PageCount)
+	}
+	return nil
+}
+
+func (s *Store) walkBodyPages(projectID string, meta *BodyMeta, start, end int, visit func(index int, page []byte) error) error {
+	if meta == nil || start == end {
+		return nil
+	}
+	// Legacy body.meta.json files predate PageHashes. They remain readable,
+	// but this branch deliberately skips content-hash verification.
+	legacyUnverified := len(meta.PageHashes) == 0
 	for index := start; index < end; index++ {
 		page, exists, err := s.loadBodyPageBytes(projectID, index)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if !exists {
-			return "", fmt.Errorf("正文第 %d 页缺失", index)
+			return fmt.Errorf("%w: 正文第 %d 页缺失", ErrCorrupted, index)
 		}
-		_, _ = builder.Write(page)
+		if !legacyUnverified && bodyPageHashBytes(page) != meta.PageHashes[index] {
+			return fmt.Errorf("%w: 正文第 %d 页哈希不匹配", ErrCorrupted, index)
+		}
+		if err := visit(index, page); err != nil {
+			return err
+		}
 	}
-	return builder.String(), nil
+	return nil
 }
 
 // LoadBody joins every page. Callers that only edit the tail should use
@@ -207,7 +322,7 @@ func (s *Store) LoadBody(projectID string) (string, bool, error) {
 	if err != nil || meta == nil {
 		return "", false, err
 	}
-	text, err := s.LoadBodyRange(projectID, 0, meta.PageCount)
+	text, err := s.loadBodyRange(projectID, meta, 0, meta.PageCount)
 	if err != nil {
 		return "", true, err
 	}
@@ -241,10 +356,14 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 		return nil, err
 	}
 	pageCount := startPage + len(ranges)
-	pageHashes := make([]string, pageCount)
-	if oldMeta != nil {
-		for index := range min(startPage, len(oldMeta.PageHashes)) {
-			pageHashes[index] = oldMeta.PageHashes[index]
+	legacyUnhashedPrefix := oldMeta != nil && len(oldMeta.PageHashes) == 0 && startPage > 0
+	var pageHashes []string
+	if !legacyUnhashedPrefix {
+		pageHashes = make([]string, pageCount)
+		if oldMeta != nil {
+			for index := range min(startPage, len(oldMeta.PageHashes)) {
+				pageHashes[index] = oldMeta.PageHashes[index]
+			}
 		}
 	}
 	for index, current := range ranges {
@@ -255,8 +374,11 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 		}
 		pageText := text[current.byteStart:current.byteEnd]
 		hash := bodyPageHash(pageText)
-		pageHashes[pageIndex] = hash
+		if !legacyUnhashedPrefix {
+			pageHashes[pageIndex] = hash
+		}
 		unchanged := oldMeta != nil &&
+			!legacyUnhashedPrefix &&
 			pageIndex < oldMeta.PageCount &&
 			pageIndex < len(oldMeta.PageHashes) &&
 			oldMeta.PageHashes[pageIndex] == hash
@@ -332,6 +454,11 @@ func bodyPageHash(text string) string {
 	_, _ = io.WriteString(digest, text)
 	var sum [sha256.Size]byte
 	digest.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
+}
+
+func bodyPageHashBytes(data []byte) string {
+	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 

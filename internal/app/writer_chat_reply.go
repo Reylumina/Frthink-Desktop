@@ -51,9 +51,6 @@ func (c *writerController) replyMessageRow(s *Session, message *models.ChatMessa
 				if len(message.NPCNotes) > 0 {
 					notesOpen := ui.NewSignal(c.enhancedNPCNotesOpen[message.ID])
 					writerview.RenderNPCNotesCard(message.NPCNotes, notesOpen, func() {
-						if c.enhancedNPCNotesOpen == nil {
-							c.enhancedNPCNotesOpen = map[string]bool{}
-						}
 						next := !notesOpen.Peek()
 						c.enhancedNPCNotesOpen[message.ID] = next
 						notesOpen.Set(next)
@@ -73,9 +70,6 @@ func (c *writerController) replyHeaderRow(s *Session, message *models.ChatMessag
 		OnToggle: func() {
 			if streaming {
 				return
-			}
-			if c.chatReplyOpen == nil {
-				c.chatReplyOpen = map[string]bool{}
 			}
 			next := !replyOpen.Peek()
 			c.chatReplyOpen[message.ID] = next
@@ -193,9 +187,6 @@ func (c *writerController) reasoningTrigger(s *Session, message *models.ChatMess
 	writerview.ReasoningTrigger(writerview.ReasoningTriggerProps{
 		Open: open,
 		OnChange: func(isOpen bool) {
-			if c.chatThinkingOpen == nil {
-				c.chatThinkingOpen = map[string]bool{}
-			}
 			c.chatThinkingOpen[message.ID] = isOpen
 		},
 	})
@@ -260,7 +251,9 @@ func (c *writerController) chatBody(s *Session, message *models.ChatMessage) {
 	)
 }
 
-func replyMenuKey(messageID string) string { return "reply:" + messageID }
+func replyMenuKey(messageID string) string {
+	return "reply:" + messageID
+}
 
 // replyMenuButton renders the assistant turn overflow menu through the shared
 // moreMenuButton so only one overflow menu can be open across the writer.
@@ -360,37 +353,19 @@ type revisionState struct {
 	hasEnhancedResult   bool
 }
 
-func (c *writerController) ensureRevision() *revisionState {
-	if c.rev == nil {
-		c.rev = &revisionState{
-			open:             ui.NewSignal(false),
-			instructionSig:   ui.NewSignal(""),
-			mode:             revision.ModeStyle,
-			editOpen:         ui.NewSignal(false),
-			editTextSig:      ui.NewSignal(""),
-			translateOpen:    ui.NewSignal(false),
-			enhancedDiffOpen: ui.NewSignal(false),
-		}
+func newRevisionState() *revisionState {
+	return &revisionState{
+		open:             ui.NewSignal(false),
+		instructionSig:   ui.NewSignal(""),
+		mode:             revision.ModeStyle,
+		editOpen:         ui.NewSignal(false),
+		editTextSig:      ui.NewSignal(""),
+		translateOpen:    ui.NewSignal(false),
+		enhancedDiffOpen: ui.NewSignal(false),
 	}
-	if c.rev.enhancedDiffOpen == nil {
-		c.rev.enhancedDiffOpen = ui.NewSignal(false)
-	}
-	if c.rev.editOpen == nil {
-		c.rev.editOpen = ui.NewSignal(false)
-	}
-	if c.rev.editTextSig == nil {
-		c.rev.editTextSig = ui.NewSignal("")
-	}
-	if c.rev.translateOpen == nil {
-		c.rev.translateOpen = ui.NewSignal(false)
-	}
-	return c.rev
 }
 
 func (c *writerController) resetRevision() {
-	if c.rev == nil {
-		return
-	}
 	c.rev.task.Stop()
 	c.rev.translateTask.Stop()
 	writeSignal(c.app, c.rev.open, false)
@@ -414,9 +389,7 @@ func (c *writerController) resetRevision() {
 	c.rev.lastEnhancedDraft = ""
 	c.rev.lastEnhancedRevised = ""
 	c.rev.lastEnhancedHits = nil
-	if c.rev.enhancedDiffOpen != nil {
-		writeSignal(c.app, c.rev.enhancedDiffOpen, false)
-	}
+	writeSignal(c.app, c.rev.enhancedDiffOpen, false)
 	c.rev.hasEnhancedResult = false
 }
 
@@ -424,7 +397,7 @@ func (c *writerController) openRevision(s *Session, message *models.ChatMessage)
 	if s == nil || message == nil {
 		return
 	}
-	st := c.ensureRevision()
+	st := c.rev
 	if st.running {
 		writeSignal(c.app, st.open, true)
 		return
@@ -444,7 +417,7 @@ func (c *writerController) openRevision(s *Session, message *models.ChatMessage)
 
 func (c *writerController) revisionDialog(s *Session) {
 	a := c.app
-	st := c.ensureRevision()
+	st := c.rev
 	ui.Dialog(st.open, func(panel ui.Element) {
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()
@@ -504,7 +477,7 @@ func (c *writerController) revisionDialog(s *Session) {
 
 func (c *writerController) startRevision(s *Session) {
 	a := c.app
-	st := c.ensureRevision()
+	st := c.rev
 	if st.running || s == nil {
 		return
 	}
@@ -534,7 +507,7 @@ func (c *writerController) startRevision(s *Session) {
 	bumpRevSignal(a, &c.writerControlsRev)
 
 	settings := a.snapshot()
-	provCopy := *provider
+	provCopy := provider.Clone()
 	apiKey := a.providerCtrl.providerAPIKey(provider)
 	instruction := strings.TrimSpace(st.instructionSig.Peek())
 	var enabledRules []string
@@ -614,7 +587,7 @@ func (c *writerController) startRevision(s *Session) {
 
 func (c *writerController) applyRevision(s *Session) {
 	a := c.app
-	st := c.ensureRevision()
+	st := c.rev
 	if s == nil || st.result == nil {
 		return
 	}

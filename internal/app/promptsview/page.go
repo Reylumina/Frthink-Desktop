@@ -15,36 +15,40 @@ import (
 	"frthink/internal/kit"
 )
 
+// Actions handles snapshot selection and lifecycle actions.
+type Actions interface {
+	Select(index int)
+	Delete(snapshotID string)
+	Clear()
+	Back()
+}
+
+// PipelineActions handles prompt pipeline category preferences.
+type PipelineActions interface {
+	ToggleCategory(category string, enabled bool)
+	MoveCategory(category string, delta int)
+	ResetCategories()
+}
+
 // Props describes everything the prompt review page needs from its owner.
 type Props struct {
-	Snapshots         []models.RequestSnapshot
-	Selected          *ui.Signal[int]
-	BlockPreferences  []models.PromptBlockPreference
-	PipelineExpanded  *ui.Signal[bool]
-	OnSelect          func(int)
-	OnDelete          func(snapshotID string)
-	OnClear           func()
-	OnToggleCategory  func(category string, enabled bool)
-	OnMoveCategory    func(category string, delta int)
-	OnResetCategories func()
-	ContentWidth      float32
-	UIFont            string
-	Narrow            bool
-	OnBack            func()
-	OnCopy            func(text, toast string)
+	Snapshots        []models.RequestSnapshot
+	Selected         *ui.Signal[int]
+	BlockPreferences []models.PromptBlockPreference
+	PipelineExpanded *ui.Signal[bool]
+	ContentWidth     float32
+	UIFont           string
+	Narrow           bool
+
+	Actions  Actions
+	Pipeline PipelineActions
 }
 
 // Render draws the prompt review page.
 func Render(p Props) {
 	snapshots := p.Snapshots
 	selected := p.Selected
-	if selected == nil {
-		selected = ui.NewSignal(0)
-	}
 	expanded := p.PipelineExpanded
-	if expanded == nil {
-		expanded = ui.NewSignal(false)
-	}
 	detail := func(narrow bool) {
 		ui.Dynamic(func() {
 			index := selected.Get()
@@ -67,10 +71,7 @@ func Render(p Props) {
 			style.Padding(design.Space6, 0, design.Space4, 0),
 		).Children(func() {
 			masthead(p.UIFont, "提示词回看", fmt.Sprintf("%d 次请求", len(snapshots)), func() {
-				back := kit.SecondaryButton("返回创作")
-				if p.OnBack != nil {
-					back.OnClick(p.OnBack)
-				}
+				kit.SecondaryButton("返回创作").OnClick(p.Actions.Back)
 			})
 		})
 		kit.HairlineRule()
@@ -106,9 +107,6 @@ func Render(p Props) {
 // edge. Section content stays aligned to the start of this row.
 func masthead(font, title, subtitle string, actions func()) {
 	c := ui.Current()
-	if font == "" {
-		font = design.FontFamily
-	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space3), style.Wrap(true), style.Align(style.Center)).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(design.Space3), style.Align(style.Baseline)).Children(func() {
 			ui.Text(title).Style(
@@ -208,9 +206,7 @@ func promptList(p Props, compact bool, selSig *ui.Signal[int]) {
 					},
 				})
 				row.OnClick(func() {
-					if p.OnSelect != nil {
-						p.OnSelect(index)
-					}
+					p.Actions.Select(index)
 				})
 			})
 		}).RowLabel(func(snap models.RequestSnapshot) string {
@@ -253,14 +249,10 @@ func promptDetail(p Props, snap models.RequestSnapshot, narrow bool) {
 		}
 		ui.Row().Style(style.Gap(design.Space3), style.Align(style.Center)).Children(func() {
 			kit.TextAction("删除这条").OnClick(func() {
-				if p.OnDelete != nil {
-					p.OnDelete(snap.ID)
-				}
+				p.Actions.Delete(snap.ID)
 			})
 			kit.TextAction("清空记录").OnClick(func() {
-				if p.OnClear != nil {
-					p.OnClear()
-				}
+				p.Actions.Clear()
 			})
 		})
 		kit.HairlineRule()

@@ -52,9 +52,6 @@ func RenderWritingPlanStrip(props WritingPlanStripProps) {
 	}
 
 	if props.Plan == nil {
-		if props.OnOpenDialog == nil {
-			return
-		}
 		ui.Row().Style(
 			style.Width(style.Fill),
 			style.Align(style.Center),
@@ -103,25 +100,21 @@ func RenderWritingPlanStrip(props WritingPlanStripProps) {
 			kit.TextMuted(),
 		)
 		ui.Spacer().Style(style.Grow(1))
-		if !completed && props.OnAdvance != nil {
+		if !completed {
 			kit.TextAction("推进下一段").OnClick(props.OnAdvance)
 		}
-		if completed && nextPlan != nil && props.OnSelectPlan != nil {
+		if completed && nextPlan != nil {
 			nextID := nextPlan.ID
 			kit.TextAction("衔接下一计划 · " + nextPlan.DisplayTitle()).OnClick(func() {
 				props.OnSelectPlan(nextID)
 			})
 		}
-		if props.OnToggleEnabled != nil {
-			toggleLabel := "启用"
-			if plan.Enabled {
-				toggleLabel = "停用"
-			}
-			kit.TextAction(toggleLabel).OnClick(props.OnToggleEnabled)
+		toggleLabel := "启用"
+		if plan.Enabled {
+			toggleLabel = "停用"
 		}
-		if props.OnOpenDialog != nil {
-			kit.TextAction("编辑细纲").OnClick(props.OnOpenDialog)
-		}
+		kit.TextAction(toggleLabel).OnClick(props.OnToggleEnabled)
+		kit.TextAction("编辑细纲").OnClick(props.OnOpenDialog)
 	})
 }
 
@@ -187,9 +180,7 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
-			if props.OnClose != nil {
-				kit.TextAction("关闭").OnClick(props.OnClose)
-			}
+			kit.TextAction("关闭").OnClick(props.OnClose)
 		})
 
 		if len(props.SavedPlans) > 0 {
@@ -223,9 +214,7 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 						ui.Text(label).Style(style.FontSize(design.TypeCaptionSize), kit.TextInk())
 					})
 					chip.OnClick(func() {
-						if props.OnSelectPlan != nil {
-							props.OnSelectPlan(pid)
-						}
+						props.OnSelectPlan(pid)
 					})
 				})
 			})
@@ -233,27 +222,23 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 
 		// Generation section.
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-			if props.GoalSig != nil {
-				ui.TextArea(props.GoalSig).Placeholder("输入本章创作目标、核心冲突或推进方向…").Style(
-					style.Width(style.Fill),
-					style.Height(60),
-					style.MinHeight(60),
-					style.FontSize(design.TypeSmallSize),
-				)
-			}
+			ui.TextArea(props.GoalSig).Placeholder("输入本章创作目标、核心冲突或推进方向…").Style(
+				style.Width(style.Fill),
+				style.Height(60),
+				style.MinHeight(60),
+				style.FontSize(design.TypeSmallSize),
+			)
 			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 				ui.Text("目标字数").Style(style.FontSize(design.TypeCaptionSize), kit.TextMuted())
-				if props.TargetWordsSig != nil {
-					ui.TextInput(props.TargetWordsSig).Placeholder("6000").Style(
-						style.Width(88),
-						style.FontSize(design.TypeSmallSize),
-					)
-					for _, preset := range targetWordPresets {
-						val := preset.value
-						kit.TextAction(preset.label).OnClick(func() {
-							props.TargetWordsSig.Set(val)
-						})
-					}
+				ui.TextInput(props.TargetWordsSig).Placeholder("6000").Style(
+					style.Width(88),
+					style.FontSize(design.TypeSmallSize),
+				)
+				for _, preset := range targetWordPresets {
+					val := preset.value
+					kit.TextAction(preset.label).OnClick(func() {
+						props.TargetWordsSig.Set(val)
+					})
 				}
 				ui.Spacer().Style(style.Grow(1))
 				genLabel := "生成写作计划"
@@ -265,18 +250,13 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 				}
 				btn := SendButton(genLabel, design.ControlHeight)
 				btn.OnClick(func() {
-					if props.Generating || props.OnGenerate == nil {
+					if props.Generating {
 						return
 					}
-					goal := ""
-					if props.GoalSig != nil {
-						goal = strings.TrimSpace(props.GoalSig.Peek())
-					}
+					goal := strings.TrimSpace(props.GoalSig.Peek())
 					words := models.WritingPlanDefaultTargetWords
-					if props.TargetWordsSig != nil {
-						if n, err := strconv.Atoi(strings.TrimSpace(props.TargetWordsSig.Peek())); err == nil && n > 0 {
-							words = n
-						}
+					if n, err := strconv.Atoi(strings.TrimSpace(props.TargetWordsSig.Peek())); err == nil && n > 0 {
+						words = n
 					}
 					props.OnGenerate(goal, words)
 				})
@@ -308,19 +288,13 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
-			if props.OnAddStage != nil {
-				kit.TextAction("添加阶段").OnClick(func() { props.OnAddStage(plan.ID) })
+			kit.TextAction("添加阶段").OnClick(func() { props.OnAddStage(plan.ID) })
+			label := "启用"
+			if plan.Enabled {
+				label = "停用"
 			}
-			if props.OnToggleEnabled != nil {
-				label := "启用"
-				if plan.Enabled {
-					label = "停用"
-				}
-				kit.TextAction(label).OnClick(func() { props.OnToggleEnabled(plan.ID) })
-			}
-			if props.OnDeletePlan != nil {
-				kit.TextAction("删除计划").OnClick(func() { props.OnDeletePlan(plan.ID) })
-			}
+			kit.TextAction(label).OnClick(func() { props.OnToggleEnabled(plan.ID) })
+			kit.TextAction("删除计划").OnClick(func() { props.OnDeletePlan(plan.ID) })
 		})
 
 		ui.Column().Style(
@@ -354,49 +328,33 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 				).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 						kit.StatusBadge(statusLabel, tone)
-						if props.OnUpdateStageTitle != nil {
-							titleSig := ui.NewSignal(stage.Title)
-							ui.TextInput(titleSig).Label("阶段标题").Style(
-								style.Width(140),
-								style.FontSize(design.TypeSmallSize),
-							).OnChange(func() {
-								props.OnUpdateStageTitle(plan.ID, idx, titleSig.Peek())
-							})
-						} else {
-							ui.Text(fmt.Sprintf("%d. %s", i+1, stage.Title)).Style(
-								style.FontSize(design.TypeSmallSize),
-								style.FontWeight(500),
-								kit.TextInk(),
-							)
-						}
-						if props.OnUpdateStageShare != nil {
-							shareSig := ui.NewSignal(strconv.Itoa(stage.WordSharePercent))
-							ui.TextInput(shareSig).Label("字数占比").Style(
-								style.Width(52),
-								style.FontSize(design.TypeCaptionSize),
-								style.FontFeatures("tnum"),
-							).OnChange(func() {
-								if n, err := strconv.Atoi(strings.TrimSpace(shareSig.Peek())); err == nil && n > 0 && n <= 100 {
-									props.OnUpdateStageShare(plan.ID, idx, n)
-								}
-							})
-							ui.Text(fmt.Sprintf("%% · 约 %d 字", stage.TargetWords(plan.TotalTargetWords))).Style(
-								style.FontSize(design.TypeCaptionSize),
-								style.FontFeatures("tnum"),
-								kit.TextMuted(),
-							)
-						} else {
-							ui.Text(fmt.Sprintf("%d%% · 约 %d 字", stage.WordSharePercent, stage.TargetWords(plan.TotalTargetWords))).Style(
-								style.FontSize(design.TypeCaptionSize),
-								style.FontFeatures("tnum"),
-								kit.TextMuted(),
-							)
-						}
+						titleSig := ui.NewSignal(stage.Title)
+						ui.TextInput(titleSig).Label("阶段标题").Style(
+							style.Width(140),
+							style.FontSize(design.TypeSmallSize),
+						).OnChange(func() {
+							props.OnUpdateStageTitle(plan.ID, idx, titleSig.Peek())
+						})
+						shareSig := ui.NewSignal(strconv.Itoa(stage.WordSharePercent))
+						ui.TextInput(shareSig).Label("字数占比").Style(
+							style.Width(52),
+							style.FontSize(design.TypeCaptionSize),
+							style.FontFeatures("tnum"),
+						).OnChange(func() {
+							if n, err := strconv.Atoi(strings.TrimSpace(shareSig.Peek())); err == nil && n > 0 && n <= 100 {
+								props.OnUpdateStageShare(plan.ID, idx, n)
+							}
+						})
+						ui.Text(fmt.Sprintf("%% · 约 %d 字", stage.TargetWords(plan.TotalTargetWords))).Style(
+							style.FontSize(design.TypeCaptionSize),
+							style.FontFeatures("tnum"),
+							kit.TextMuted(),
+						)
 						ui.Spacer().Style(style.Grow(1))
-						if props.OnSetStage != nil && i != plan.ActiveStageIndex {
+						if i != plan.ActiveStageIndex {
 							kit.TextAction("设当前").OnClick(func() { props.OnSetStage(plan.ID, idx) })
 						}
-						if props.OnDeleteStage != nil && len(plan.Stages) > 2 {
+						if len(plan.Stages) > 2 {
 							kit.TextAction("删除").OnClick(func() { props.OnDeleteStage(plan.ID, idx) })
 						}
 					})
@@ -406,36 +364,32 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 						style.MinHeight(48),
 						style.FontSize(design.TypeCaptionSize),
 					).OnChange(func() {
-						if props.OnUpdateStageOutline != nil {
-							props.OnUpdateStageOutline(plan.ID, idx, outlineSig.Peek())
-						}
+						props.OnUpdateStageOutline(plan.ID, idx, outlineSig.Peek())
 					})
 				})
 			}
 		})
 
-		if props.RevisionNoteSig != nil && props.OnPatch != nil {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-				ui.TextInput(props.RevisionNoteSig).Placeholder("输入修改意见，局部修补当前计划…").Style(
-					style.Grow(1),
-					style.FontSize(design.TypeSmallSize),
-				)
-				patchLabel := "修补细纲"
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			ui.TextInput(props.RevisionNoteSig).Placeholder("输入修改意见，局部修补当前计划…").Style(
+				style.Grow(1),
+				style.FontSize(design.TypeSmallSize),
+			)
+			patchLabel := "修补细纲"
+			if props.Generating {
+				patchLabel = "修补细纲中…"
+			}
+			kit.TextAction(patchLabel).OnClick(func() {
 				if props.Generating {
-					patchLabel = "修补细纲中…"
+					return
 				}
-				kit.TextAction(patchLabel).OnClick(func() {
-					if props.Generating {
-						return
-					}
-					note := strings.TrimSpace(props.RevisionNoteSig.Peek())
-					if note == "" {
-						return
-					}
-					props.OnPatch(plan.ID, note)
-				})
+				note := strings.TrimSpace(props.RevisionNoteSig.Peek())
+				if note == "" {
+					return
+				}
+				props.OnPatch(plan.ID, note)
 			})
-		}
+		})
 	})
 }
 

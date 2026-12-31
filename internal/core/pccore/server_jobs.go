@@ -614,7 +614,10 @@ func (s *Server) handleJobPatch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not_found", "patch not ready")
 		return
 	}
-	writeJSON(w, http.StatusOK, patch)
+	wroteHeader, err := writePatch(w, patchTaskID(id), patch)
+	if err != nil && !wroteHeader {
+		writeJSONError(w, http.StatusInternalServerError, "encode_failed", err.Error())
+	}
 }
 
 func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request) {

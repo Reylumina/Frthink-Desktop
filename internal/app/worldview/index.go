@@ -24,12 +24,6 @@ type IndexRowProps struct {
 // pointing. It is a button so keyboard focus and Enter select it like clicks.
 func IndexRow(props IndexRowProps) ui.Element {
 	c, name, detail, selected := props.Ctx, props.Name, props.Detail, props.Selected
-	if c == nil {
-		c = ui.Current()
-	}
-	if selected == nil {
-		selected = func() bool { return false }
-	}
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
 		style.Padding(design.Space2, design.Space3),
@@ -116,9 +110,6 @@ type CreateRowProps struct {
 // CreateRow renders the name input and create button inside an index pane.
 func CreateRow(props CreateRowProps) {
 	draft := props.Draft
-	if draft == nil {
-		draft = new(string)
-	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 		kit.CompactTextInput(draft).Placeholder(props.Placeholder).Style(style.Grow(1))
 		kit.QuietButton(props.Action).OnClick(func() {
@@ -126,13 +117,9 @@ func CreateRow(props CreateRowProps) {
 			if name == "" {
 				name = props.Fallback
 			}
-			if props.OnCreate != nil {
-				props.OnCreate(name)
-			}
+			props.OnCreate(name)
 			*draft = ""
-			if props.OnChanged != nil {
-				props.OnChanged()
-			}
+			props.OnChanged()
 		})
 	})
 }
@@ -169,12 +156,8 @@ func IndexPane(props IndexPaneProps) {
 	pane := ModulePane(ModuleHead{Title: props.Title, Hint: props.Hint}, func() {
 		// Actions sit on their own row under the hint: beside the title they
 		// squeeze it into a vertical stack of single characters.
-		if props.Actions != nil {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space3), style.Align(style.Center)).Children(props.Actions)
-		}
-		if props.QuerySig != nil {
-			kit.SearchField(props.QuerySig, props.SearchPlaceholder).Style(style.Width(style.Fill))
-		}
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space3), style.Align(style.Center)).Children(props.Actions)
+		kit.SearchField(props.QuerySig, props.SearchPlaceholder).Style(style.Width(style.Fill))
 		CreateRow(CreateRowProps{
 			Draft:       props.CreateDraft,
 			Placeholder: props.CreatePlaceholder,
@@ -186,24 +169,13 @@ func IndexPane(props IndexPaneProps) {
 		kit.HairlineRule()
 		renderList := func(queryText string) {
 			ui.Dynamic(func() {
-				if props.IndexRev != nil {
-					props.IndexRev.Get()
-				}
-				var items []int
-				if props.Items != nil {
-					items = props.Items(queryText)
-				}
+				props.IndexRev.Get()
+				items := props.Items(queryText)
 				ui.List(items, func(i int) string {
-					if props.Item == nil {
-						return ""
-					}
 					id, _, _ := props.Item(i)
 					return id
 				}, func(idx int, _ ui.ListRow) {
-					var name, detail string
-					if props.Item != nil {
-						_, name, detail = props.Item(idx)
-					}
+					_, name, detail := props.Item(idx)
 					row := IndexRow(IndexRowProps{
 						Ctx:    ctx,
 						Name:   name,
@@ -213,22 +185,13 @@ func IndexPane(props IndexPaneProps) {
 						},
 					})
 					row.OnClick(func() {
-						if props.OnSelect != nil {
-							props.OnSelect(idx)
-						}
+						props.OnSelect(idx)
 					})
 				}).RowLabel(func(i int) string {
-					if props.Item == nil {
-						return ""
-					}
 					_, name, _ := props.Item(i)
 					return name
 				}).Scrollbars(false).Style(style.Padding(design.Space1, 0, design.Space2, 0), style.Grow(1), style.MinHeight(0))
 			})
-		}
-		if props.QuerySig == nil {
-			renderList("")
-			return
 		}
 		ui.Dynamic(func() {
 			renderList(props.QuerySig.Get())

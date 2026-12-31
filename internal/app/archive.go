@@ -14,10 +14,9 @@ import (
 )
 
 // ExportCurrentProject asks for a destination and writes a JSON file.
-func (a *App) ExportCurrentProject() { a.archive.ExportCurrentProject() }
-
-// ExportCurrentProject asks for a destination and writes a JSON file.
-func (c *archiveController) ExportCurrentProject() { c.exportCurrentProject() }
+func (c *archiveController) ExportCurrentProject() {
+	c.exportCurrentProject()
+}
 
 func (c *archiveController) exportCurrentProject() {
 	s := c.app.session
@@ -42,8 +41,8 @@ func (c *archiveController) exportCurrentProject() {
 	title := project.Title
 	offload := c.app.window != nil
 	if offload {
-		project = models.CloneProject(project)
-		payload = models.CloneProjectPayload(s.Payload)
+		project = project.Clone()
+		payload = s.Payload.Clone()
 	}
 
 	build := func() ([]byte, error) {
@@ -90,9 +89,6 @@ func (c *archiveController) writeProjectExport(path string, data []byte) {
 }
 
 // ImportArchive asks for a JSON file and adds every book it contains.
-func (a *App) ImportArchive() { a.archive.ImportArchive() }
-
-// ImportArchive asks for a JSON file and adds every book it contains.
 func (c *archiveController) ImportArchive() {
 	c.app.fileDialog.showOpenFile("导入书项目存档", []string{"frthink", "json"}, func(path string) {
 		c.app.Toast("正在导入书项目存档…")
@@ -106,48 +102,32 @@ func (c *archiveController) importArchiveFile(path, ownerID string) {
 	// payload and every page, which is not work for the UI thread.
 	res := c.app.ws.ImportArchive(path, ownerID)
 	c.app.Update(func() {
-		c.finishArchiveImport(res.Backups, res.SharedUniverse, res.Imported, res.ReadErr, res.WriteErr)
+		c.finishArchiveImport(res.ProjectIDs, res.SharedUniverse, res.Imported, res.ReadErr, res.WriteErr)
 	})
 }
 
-func (c *archiveController) finishArchiveImport(backups []workspace.BookArchive, shared []models.UniverseEntry, imported int, readErr, writeErr error) {
+func (c *archiveController) finishArchiveImport(projectIDs []string, shared []models.UniverseEntry, imported int, readErr, writeErr error) {
 	if readErr != nil {
 		c.app.Error("导入失败：" + readErr.Error())
 		c.bumpRev()
 		return
 	}
-	c.applyImportedArchive(backups, shared)
+	c.applyImportedArchive(projectIDs, shared)
 	if writeErr != nil {
 		c.app.Error("导入时写入失败：" + writeErr.Error())
-		c.app.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(backups)-imported))
+		c.app.Toast(fmt.Sprintf("存档已导入，%d 本书写入失败", len(projectIDs)-imported))
 	} else {
 		c.app.Toast(fmt.Sprintf("存档已导入，共 %d 本书", imported))
 	}
 	c.bumpRev()
 }
 
-func (c *archiveController) applyImportedArchive(backups []workspace.BookArchive, shared []models.UniverseEntry) {
+func (c *archiveController) applyImportedArchive(projectIDs []string, shared []models.UniverseEntry) {
 	c.mergeUniverse(shared)
 	c.app.shelf.RefreshProjects()
 	c.app.shelf.setShowTrash(false)
 	c.app.invalidateSidebar()
-	c.reopenImportedProject(backups)
-}
-
-// applyArchive is the UI half of an import: it writes the books through
-// workspace.Service and then shows the result on the shelf. Tests drive this one.
-func (c *archiveController) applyArchive(backups []workspace.BookArchive) (int, error) {
-	shared, imported, err := c.app.ws.ApplyArchives(c.app.settings.OwnerID, backups)
-	c.applyImportedArchive(backups, shared)
-	return imported, err
-}
-
-func (c *archiveController) reopenImportedProject(backups []workspace.BookArchive) {
-	ids := make([]string, 0, len(backups))
-	for _, b := range backups {
-		ids = append(ids, b.Project.ID)
-	}
-	c.refreshImportedProjects(ids)
+	c.refreshImportedProjects(projectIDs)
 }
 
 func (c *archiveController) refreshImportedProjects(ids []string) {
@@ -185,7 +165,7 @@ func (c *archiveController) mergeUniverse(entries []models.UniverseEntry) {
 		return
 	}
 	previous := c.app.snapshot()
-	next := models.CloneAppSettings(previous)
+	next := previous.Clone()
 	if !workspace.MergeUniverseEntries(&next, entries) {
 		return
 	}

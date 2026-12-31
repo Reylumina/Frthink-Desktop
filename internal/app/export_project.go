@@ -17,7 +17,7 @@ func (a *App) exportProject(project models.Project) {
 		return
 	}
 	ws := a.ws
-	project = models.CloneProject(project)
+	project = project.Clone()
 	settings := a.snapshot()
 	a.Toast("正在导出书项目…")
 	go func() {

@@ -26,37 +26,82 @@ type paletteCommand = paletteview.Command
 
 func (c *paletteController) commands() []paletteCommand {
 	commands := []paletteCommand{
-		{Label: "新建书项目", Detail: "从空白正文开始", Run: func() { c.app.NewProject("") }},
-		{Label: "打开书架", Detail: "全部书项目", Run: func() { c.app.switchPage("/library") }},
-		{Label: "打开设置", Detail: "模型服务与技能", Shortcut: "Cmd/Ctrl + ,", Run: func() { c.app.switchPage("/settings") }},
-		{Label: "打开宇宙", Detail: "共享设定库", Run: func() { c.app.switchPage("/universe") }},
-		{Label: "打开全局预设与技能", Detail: "共享技能库", Run: func() { c.app.pushPage("/materials/skills") }},
-		{Label: "切换专注模式", Detail: "隐藏侧栏与码字机", Shortcut: "Cmd/Ctrl + Shift + F", Run: func() {
-			writeSignal(c.app, &c.app.writer.focusMode, !c.app.writer.focusMode.Peek())
-		}},
-		{Label: "切换侧栏", Detail: "显示或隐藏工作台", Shortcut: "Cmd/Ctrl + B", Run: func() {
-			writeSignal(c.app, c.app.railHidden, !c.app.railHidden.Peek())
-		}},
+		{ID: paletteview.CommandNewProject, Label: "新建书项目", Detail: "从空白正文开始"},
+		{ID: paletteview.CommandOpenLibrary, Label: "打开书架", Detail: "全部书项目"},
+		{ID: paletteview.CommandOpenSettings, Label: "打开设置", Detail: "模型服务与技能", Shortcut: "Cmd/Ctrl + ,"},
+		{ID: paletteview.CommandOpenUniverse, Label: "打开宇宙", Detail: "共享设定库"},
+		{ID: paletteview.CommandOpenSkills, Label: "打开全局预设与技能", Detail: "共享技能库"},
+		{ID: paletteview.CommandToggleFocusMode, Label: "切换专注模式", Detail: "隐藏侧栏与码字机", Shortcut: "Cmd/Ctrl + Shift + F"},
+		{ID: paletteview.CommandToggleSidebar, Label: "切换侧栏", Detail: "显示或隐藏工作台", Shortcut: "Cmd/Ctrl + B"},
 	}
 	if s := c.app.session; s != nil {
-		id := s.Project.ID
 		commands = append(commands,
-			paletteCommand{Label: "保存当前书", Detail: "写到磁盘", Shortcut: "Cmd/Ctrl + S", Run: func() {
-				c.app.SaveSession()
-				c.app.Toast("已保存")
-			}},
-			paletteCommand{Label: "打开当前创作", Detail: s.Project.Title, Shortcut: "Cmd/Ctrl + 1", Run: func() {
-				c.app.switchPage(routeWrite(id))
-			}},
-			paletteCommand{Label: "打开当前阅读", Detail: s.Project.Title, Shortcut: "Cmd/Ctrl + 2", Run: func() {
-				c.app.switchPage(routeRead(id))
-			}},
-			paletteCommand{Label: "打开当前世界", Detail: "设定、人物与事件", Run: func() { c.app.switchPage(routeWorld(id)) }},
-			paletteCommand{Label: "打开提示词回看", Detail: "最近请求快照", Run: func() { c.app.pushPage(routePrompts(id)) }},
-			paletteCommand{Label: "导出当前书项目", Detail: "可读 JSON", Run: func() { c.app.archive.ExportCurrentProject() }},
+			paletteCommand{ID: paletteview.CommandSaveCurrent, Label: "保存当前书", Detail: "写到磁盘", Shortcut: "Cmd/Ctrl + S"},
+			paletteCommand{ID: paletteview.CommandOpenCurrentWrite, Label: "打开当前创作", Detail: s.Project.Title, Shortcut: "Cmd/Ctrl + 1"},
+			paletteCommand{ID: paletteview.CommandOpenCurrentRead, Label: "打开当前阅读", Detail: s.Project.Title, Shortcut: "Cmd/Ctrl + 2"},
+			paletteCommand{ID: paletteview.CommandOpenCurrentWorld, Label: "打开当前世界", Detail: "设定、人物与事件"},
+			paletteCommand{ID: paletteview.CommandOpenPromptReview, Label: "打开提示词回看", Detail: "最近请求快照"},
+			paletteCommand{ID: paletteview.CommandExportCurrent, Label: "导出当前书项目", Detail: "可读 JSON"},
 		)
 	}
 	return commands
+}
+
+func (c *paletteController) QueryChanged(query string) {
+	c.setQuery(query)
+}
+
+func (c *paletteController) SelectionChanged(index int) {
+	c.setIndex(index)
+}
+
+func (c *paletteController) RunCommand(id paletteview.CommandID) {
+	writeSignal(c.app, c.open, false)
+	c.runCommand(id)
+}
+
+func (c *paletteController) Close() {
+	writeSignal(c.app, c.open, false)
+}
+
+func (c *paletteController) runCommand(id paletteview.CommandID) {
+	switch id {
+	case paletteview.CommandNewProject:
+		c.app.shelf.NewProject("")
+	case paletteview.CommandOpenLibrary:
+		c.app.switchPage("/library")
+	case paletteview.CommandOpenSettings:
+		c.app.switchPage("/settings")
+	case paletteview.CommandOpenUniverse:
+		c.app.switchPage("/universe")
+	case paletteview.CommandOpenSkills:
+		c.app.pushPage("/materials/skills")
+	case paletteview.CommandToggleFocusMode:
+		writeSignal(c.app, &c.app.writer.focusMode, !c.app.writer.focusMode.Peek())
+	case paletteview.CommandToggleSidebar:
+		writeSignal(c.app, c.app.railHidden, !c.app.railHidden.Peek())
+	case paletteview.CommandSaveCurrent:
+		c.app.SaveSession()
+		c.app.Toast("已保存")
+	case paletteview.CommandOpenCurrentWrite:
+		if s := c.app.session; s != nil {
+			c.app.switchPage(routeWrite(s.Project.ID))
+		}
+	case paletteview.CommandOpenCurrentRead:
+		if s := c.app.session; s != nil {
+			c.app.switchPage(routeRead(s.Project.ID))
+		}
+	case paletteview.CommandOpenCurrentWorld:
+		if s := c.app.session; s != nil {
+			c.app.switchPage(routeWorld(s.Project.ID))
+		}
+	case paletteview.CommandOpenPromptReview:
+		if s := c.app.session; s != nil {
+			c.app.pushPage(routePrompts(s.Project.ID))
+		}
+	case paletteview.CommandExportCurrent:
+		c.app.archive.ExportCurrentProject()
+	}
 }
 
 // matches filters the commands by the typed query, keeping the order of
@@ -69,9 +114,13 @@ func (c *paletteController) matchesQuery(raw string) []paletteCommand {
 	return paletteview.FilterCommands(c.commands(), raw)
 }
 
-func (c *paletteController) querySignal() *ui.Signal[string] { return &c.querySig }
+func (c *paletteController) querySignal() *ui.Signal[string] {
+	return &c.querySig
+}
 
-func (c *paletteController) indexSignal() *ui.Signal[int] { return &c.indexSig }
+func (c *paletteController) indexSignal() *ui.Signal[int] {
+	return &c.indexSig
+}
 
 func (c *paletteController) setQuery(query string) {
 	if c.querySig.Peek() != query {
@@ -105,14 +154,6 @@ func (c *paletteController) view() {
 		Commands: c.commands(),
 		Query:    querySig,
 		Selected: indexSig,
-		OnRun: func(command paletteview.Command) {
-			writeSignal(c.app, c.open, false)
-			if command.Run != nil {
-				command.Run()
-			}
-		},
-		OnClose: func() {
-			writeSignal(c.app, c.open, false)
-		},
+		Actions:  c,
 	})
 }

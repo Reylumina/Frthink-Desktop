@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"frthink/internal/core/llm"
@@ -16,6 +17,10 @@ const (
 	// RewriteAfterRunes is the amount of trailing context sent with a rewrite.
 	RewriteAfterRunes = 300
 )
+
+// ErrIncompleteResponse is returned when a streamed rewrite closes without
+// receiving the protocol's terminal EventFinished event.
+var ErrIncompleteResponse = errors.New("改写响应未正常结束")
 
 // RewriteInput holds the manuscript slice and style rules for an inline rewrite.
 type RewriteInput struct {
@@ -87,21 +92,38 @@ func RunRewrite(ctx context.Context, client llm.Client, req llm.Request, onDelta
 		return strings.TrimSpace(raw), nil
 	}
 	var result strings.Builder
-	for event := range client.Stream(ctx, req) {
-		switch event.Type {
-		case llm.EventDelta:
-			result.WriteString(event.Text)
-			if onDelta != nil {
-				onDelta(event.Text)
+	stream := client.Stream(ctx, req)
+	for {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case event, ok := <-stream:
+			if !ok {
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
+				return "", ErrIncompleteResponse
 			}
-		case llm.EventFinished:
-			return strings.TrimSpace(result.String()), nil
-		case llm.EventError:
-			return "", event.Err
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			switch event.Type {
+			case llm.EventDelta:
+				result.WriteString(event.Text)
+				if onDelta != nil {
+					onDelta(event.Text)
+				}
+			case llm.EventFinished:
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
+				return strings.TrimSpace(result.String()), nil
+			case llm.EventError:
+				if event.Err != nil {
+					return "", event.Err
+				}
+				return "", ErrIncompleteResponse
+			}
 		}
 	}
-	if ctx.Err() == context.Canceled {
-		return "", ctx.Err()
-	}
-	return strings.TrimSpace(result.String()), nil
 }

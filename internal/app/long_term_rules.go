@@ -19,7 +19,7 @@ func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage,
 	if s == nil || c.app.session != s || c.task.Active() {
 		return
 	}
-	settings := c.app.settings
+	settings := c.app.settings.Clone()
 	provider := settings.ActiveProvider()
 	if provider == nil {
 		c.setStatus("先在设置里添加 AI 服务商", auto)
@@ -60,7 +60,7 @@ func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage,
 	for _, message := range selected {
 		keys = append(keys, models.SummaryKey{}.MessageKey(message.ID, message.Content()))
 	}
-	providerCopy := *provider
+	providerCopy := provider.Clone()
 	started := time.Now()
 	runSlotTask(c.app, &c.task, taskrun.KindLongTermRules, "归纳长期规则", 120*time.Second, func(ctx context.Context, _ uint64) (string, error) {
 		raw, _, err := c.app.ai.RunLongTermRules(ctx, settings, providerCopy, key, currentRules, turns)

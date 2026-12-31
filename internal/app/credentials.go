@@ -100,7 +100,7 @@ func (c *providersController) reconcileCredentials() bool {
 }
 
 func (c *providersController) syncCredentialPool(providerID string) {
-	if c == nil || c.app == nil || c.app.ai == nil || strings.TrimSpace(providerID) == "" {
+	if strings.TrimSpace(providerID) == "" {
 		return
 	}
 	own := c.credentialsFor(providerID)
@@ -117,9 +117,6 @@ func (c *providersController) syncCredentialPool(providerID string) {
 }
 
 func (c *providersController) syncAllCredentialPools() {
-	if c == nil || c.app == nil || c.app.ai == nil {
-		return
-	}
 	for _, p := range c.app.settings.Providers {
 		c.syncCredentialPool(p.ID)
 	}

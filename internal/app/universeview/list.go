@@ -25,7 +25,7 @@ func indexHead(p Props) paneHead {
 		hint = "在本书里按需启用，改动对这本书生效。"
 	}
 	state := ""
-	if n := len(p.Entries()); n > 0 {
+	if n := len(p.Source.Entries()); n > 0 {
 		state = fmt.Sprintf("%d 条", n)
 	}
 	return paneHead{Title: "宇宙资料", Hint: hint, State: state, Actions: func() {
@@ -48,19 +48,13 @@ func indexHead(p Props) paneHead {
 						})
 					}
 					item("新建宇宙资料", func() {
-						if p.OnNewEntry != nil {
-							p.OnNewEntry()
-						}
+						p.Entries.NewEntry()
 					})
 					item("新建共享资料", func() {
-						if p.OnNewShared != nil {
-							p.OnNewShared()
-						}
+						p.Shared.NewShared()
 					})
 					item("导入共享资料", func() {
-						if p.OnImportShared != nil {
-							p.OnImportShared()
-						}
+						p.Shared.ImportShared()
 					})
 				})
 			})
@@ -75,9 +69,7 @@ func list(p Props, entries []models.UniverseEntry, selection Selection) {
 		kit.EmptyState(kit.IconPlanet, "还没有宇宙资料",
 			"全局预设、共享世界书和 Skill 都放在这里，跨书共用。",
 			"新建宇宙资料", func() {
-				if p.OnNewEntry != nil {
-					p.OnNewEntry()
-				}
+				p.Entries.NewEntry()
 			})
 		sharedSources(p)
 		return
@@ -128,10 +120,7 @@ func sharedSources(p Props) {
 }
 
 func sharedSourceRows(p Props) {
-	if p.SharedSources == nil {
-		return
-	}
-	sources := p.SharedSources()
+	sources := p.Source.SharedSources()
 	if len(sources) == 0 {
 		return
 	}
@@ -175,16 +164,12 @@ func sharedSourceRow(p Props, source SharedSource) {
 			}
 			linked := new(source.Linked)
 			switchControl(linked, "本书引用「"+source.Name+"」", func() {
-				if p.OnToggleShared != nil {
-					p.OnToggleShared(source.ID, *linked)
-				}
+				p.Shared.ToggleShared(source.ID, *linked)
 			})
 		},
 	})
 	row.OnClick(func() {
-		if p.OnOpenShared != nil {
-			p.OnOpenShared(source.ID)
-		}
+		p.Nav.OpenShared(source.ID)
 	})
 }
 
@@ -193,7 +178,7 @@ func entryRow(p Props, entry models.UniverseEntry, selector *ui.Selector[string]
 	if strings.TrimSpace(title) == "" {
 		title = "新建宇宙资料"
 	}
-	enabled := p.Enabled(entry)
+	enabled := p.Source.Enabled(entry)
 	label := switchLabel(p, entry)
 	detail, warning := "", false
 	if !enabled {
@@ -212,18 +197,12 @@ func entryRow(p Props, entry models.UniverseEntry, selector *ui.Selector[string]
 		Trailing: func() {
 			toggle := new(enabled)
 			switchControl(toggle, label, func() {
-				if p.OnToggle != nil {
-					p.OnToggle(entry, *toggle)
-				}
+				p.Entries.Toggle(entry, *toggle)
 			})
 		},
 	})
 	row.OnClick(func() {
-		if p.OnSelect != nil {
-			p.OnSelect(entry.ID)
-		} else {
-			p.Selected.Set(entry.ID)
-		}
+		p.Entries.Select(entry.ID)
 	})
 }
 

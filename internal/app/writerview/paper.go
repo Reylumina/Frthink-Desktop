@@ -57,9 +57,6 @@ type ManuscriptBarProps struct {
 // uses the sidebar TOC instead.
 func ManuscriptProgressBar(props ManuscriptBarProps) {
 	c := ui.Current()
-	if props.State == nil {
-		return
-	}
 	// Seeding from the caret must not subscribe the writer page to selection.
 	bar := ui.NewSignal(ui.Untrack(props.State))
 	ui.AfterFrame(func() {
@@ -115,9 +112,7 @@ func manuscriptChapterNav(c *ui.Context, cur ManuscriptBarState, showButtons boo
 			style.Height(24),
 			style.NoShrink(true),
 		).Disabled(idx <= 0).OnClick(func() {
-			if onStep != nil {
-				onStep(-1)
-			}
+			onStep(-1)
 		})
 	}
 	ui.Textf("第 %d/%d 章", idx+1, cur.TotalChapters).Style(
@@ -134,9 +129,7 @@ func manuscriptChapterNav(c *ui.Context, cur ManuscriptBarState, showButtons boo
 			style.Height(24),
 			style.NoShrink(true),
 		).Disabled(idx >= cur.TotalChapters-1).OnClick(func() {
-			if onStep != nil {
-				onStep(1)
-			}
+			onStep(1)
 		})
 	}
 }
@@ -200,9 +193,7 @@ func ManuscriptSidebar(props ManuscriptSidebarProps) {
 			style.Width(style.Fill),
 			style.Padding(design.Space4, design.Space6),
 		).Children(func() {
-			if props.RenderEditor != nil {
-				props.RenderEditor()
-			}
+			props.RenderEditor()
 		})
 	})
 }
@@ -231,9 +222,7 @@ func manuscriptSidebarHeader(title func() string, onClose func()) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
 		)
 		kit.IconButton(kit.IconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
-			if onClose != nil {
-				onClose()
-			}
+			onClose()
 		})
 	})
 }

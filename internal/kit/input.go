@@ -39,15 +39,15 @@ func fieldTextStyle(c *ui.Context) s.Attr {
 	})
 }
 
-// StringInput is a string field a text control can edit: a plain pointer or a
-// store field.
+// StringInput is a string field a text control can edit: a plain pointer, a
+// store field, or a signal.
 type StringInput interface {
-	*string | *ui.Store[string]
+	*string | *ui.Store[string] | *ui.Signal[string]
 }
 
 // TextInput renders the standard desk single-line input: recessed p.Field at rest,
 // lifting to p.Sheet with an accent ring when focused. It accepts a *string or
-// a *ui.Store[string] field.
+// a *ui.Store[string] or *ui.Signal[string].
 func TextInput[T StringInput](value T, onSubmit ...func()) ui.Element {
 	return textInput(
 		value,
@@ -112,12 +112,14 @@ func textInputSignal(
 		fieldTextStyle(c),
 		fieldSurfaceStyle(c, radius),
 	)
-	styled.OnChange(commit)
+	if commit != nil {
+		styled.OnChange(commit)
+	}
 	return styled
 }
 
 // TextArea renders a desk-styled multi-line text area with consistent focus lift.
-// It accepts a *string or a *ui.Store[string] field.
+// It accepts a *string or a *ui.Store[string] field, or a *ui.Signal[string].
 func TextArea[T StringInput](value T, onSubmit ...func()) ui.Element {
 	sig, commit := bindString(value)
 	return textAreaSignal(sig, commit, onSubmit...)
@@ -143,6 +145,8 @@ func bindString[T StringInput](value T) (*ui.Signal[string], func()) {
 	case *ui.Store[string]:
 		sig := storeSignal(v)
 		return sig, func() { v.Set(sig.Peek()) }
+	case *ui.Signal[string]:
+		return v, nil
 	default:
 		panic("kit: unsupported string input")
 	}
@@ -161,7 +165,9 @@ func textAreaSignal(sig *ui.Signal[string], commit func(), onSubmit ...func()) u
 		fieldTextStyle(c),
 		fieldSurfaceStyle(c, design.RadiusControl),
 	)
-	styled.OnChange(commit)
+	if commit != nil {
+		styled.OnChange(commit)
+	}
 	return styled
 }
 

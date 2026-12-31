@@ -104,43 +104,68 @@ func NewDistillClientURL(baseURL, token string) *DistillClient {
 	}
 }
 
-func (c *DistillClient) do(ctx context.Context, method, path string, in, out any) error {
+type rawResponse struct {
+	header http.Header
+	body   []byte
+}
+
+func coreHTTPError(method, path string, status int, raw []byte) error {
+	var apiErr struct {
+		Error  string `json:"error"`
+		Detail string `json:"detail"`
+	}
+	_ = json.Unmarshal(raw, &apiErr)
+	msg := strings.TrimSpace(apiErr.Detail)
+	if msg == "" {
+		msg = strings.TrimSpace(apiErr.Error)
+	}
+	if msg == "" {
+		msg = strings.TrimSpace(string(raw))
+	}
+	return fmt.Errorf("PC Core %s %s 返回 %d：%s", method, path, status, msg)
+}
+
+func (c *DistillClient) doRaw(ctx context.Context, method, path string, in any) (rawResponse, error) {
 	var rawReq []byte
 	if in != nil {
 		var err error
 		rawReq, err = json.Marshal(in)
 		if err != nil {
-			return err
+			return rawResponse{}, err
 		}
 	}
 	req, err := newJSONRequest(ctx, method, c.baseURL+path, c.token, rawReq, false)
 	if err != nil {
-		return err
+		return rawResponse{}, err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return rawResponse{}, err
 	}
 	raw, err := readBoundedBody(resp)
 	if err != nil {
-		return err
+		return rawResponse{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var apiErr struct {
-			Error  string `json:"error"`
-			Detail string `json:"detail"`
-		}
-		_ = json.Unmarshal(raw, &apiErr)
-		msg := strings.TrimSpace(apiErr.Detail)
-		if msg == "" {
-			msg = strings.TrimSpace(apiErr.Error)
-		}
-		if msg == "" {
-			msg = strings.TrimSpace(string(raw))
-		}
-		return fmt.Errorf("PC Core %s %s 返回 %d：%s", method, path, resp.StatusCode, msg)
+		return rawResponse{}, coreHTTPError(method, path, resp.StatusCode, raw)
 	}
-	return decodeJSONIfPresent(raw, out)
+	return rawResponse{header: resp.Header.Clone(), body: raw}, nil
+}
+
+func (c *DistillClient) do(ctx context.Context, method, path string, in, out any) error {
+	resp, err := c.doRaw(ctx, method, path, in)
+	if err != nil {
+		return err
+	}
+	return decodeJSONIfPresent(resp.body, out)
+}
+
+func (c *DistillClient) getPatch(ctx context.Context, jobID string) (models.VerifiedPatch, error) {
+	resp, err := c.doRaw(ctx, http.MethodGet, "/v1/distillation/jobs/"+jobID+"/patch", nil)
+	if err != nil {
+		return models.VerifiedPatch{}, err
+	}
+	return decodePatch(patchTaskID(jobID), resp.header, resp.body)
 }
 
 // Capabilities fetches /v1/distillation/capabilities.
@@ -281,8 +306,8 @@ func (c *DistillClient) RunWithBinding(
 	for {
 		switch job.State {
 		case "completed":
-			var patch models.VerifiedPatch
-			if err := c.do(ctx, http.MethodGet, "/v1/distillation/jobs/"+job.ID+"/patch", nil, &patch); err != nil {
+			patch, err := c.getPatch(ctx, job.ID)
+			if err != nil {
 				cancelJob()
 				return models.VerifiedPatch{}, err
 			}

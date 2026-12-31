@@ -46,20 +46,20 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 		if err != nil {
 			return nil, normalizeError(err)
 		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			apiErr := readHTTPError(ctx, resp)
+			if apiErr.Kind != ErrHTTP || !retryOpenAIRequest(&req, resp.StatusCode, apiErr.Body) {
+				return nil, apiErr
+			}
+			lastErr = apiErr
+			continue
+		}
 		data, readErr := readCompletionBody(resp.Body)
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, readErr
 		}
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return data, nil
-		}
-		text := string(data)
-		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
-		if retryOpenAIRequest(&req, resp.StatusCode, text) {
-			continue
-		}
-		return nil, lastErr
+		return data, nil
 	}
 	return nil, lastErr
 }
@@ -83,7 +83,7 @@ func (c *OpenAI) completePayload(ctx context.Context, request Request) (*complet
 		if detail == "" {
 			detail = decoded.Error.Detail
 		}
-		return nil, raw, &Error{Kind: ErrStream, Detail: detail}
+		return nil, raw, &Error{Kind: ErrStream, Detail: sanitizeErrorText(detail)}
 	}
 	if len(decoded.Choices) == 0 {
 		return nil, raw, &Error{Kind: ErrEmptyResponse, Detail: clip(raw)}
@@ -132,11 +132,11 @@ func (c *completionResponse) Reason() string {
 	return c.Choices[0].Message.reasoning()
 }
 
-func finishReasonOf(response *completionResponse) string {
+func finishReasonOf(response *completionResponse) FinishReason {
 	if len(response.Choices) == 0 || response.Choices[0].FinishReason == nil {
-		return ""
+		return FinishReason{}
 	}
-	return *response.Choices[0].FinishReason
+	return normalizeFinishReason(*response.Choices[0].FinishReason)
 }
 
 // Complete returns one non-streaming reply with the think tags removed.
@@ -151,8 +151,8 @@ func (c *OpenAI) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 	if err != nil {
 		return TurnResult{}, err
 	}
-	if request.FailOnLength && strings.EqualFold(finishReasonOf(response), "length") {
-		return TurnResult{}, &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}
+	if err := truncationError(request, finishReasonOf(response)); err != nil {
+		return TurnResult{}, err
 	}
 	prose, reasoning, calls := turnOf(response, request)
 	c.reportUsage(request, response, prose, reasoning, calls)
@@ -207,22 +207,22 @@ func (c *OpenAI) CompleteToolCall(ctx context.Context, request Request) ([]model
 	}
 	prose, reasoning, calls := turnOf(response, request)
 	c.reportUsage(request, response, prose, reasoning, calls)
-	truncated := strings.EqualFold(finishReasonOf(response), "length")
-	if len(calls) == 0 && canDisableThinkingRetry(request) && (truncated || strings.TrimSpace(reasoning) != "") {
+	finishReason := finishReasonOf(response)
+	if len(calls) == 0 && canDisableThinkingRetry(request) && (finishReason.Truncated() || strings.TrimSpace(reasoning) != "") {
 		retry := request
 		retry.Thinking = new(false)
 		if retryResp, retryRaw, retryErr := c.completeToolCallPayload(ctx, retry); retryErr == nil {
 			response, raw = retryResp, retryRaw
 			prose, reasoning, calls = turnOf(response, retry)
 			c.reportUsage(retry, response, prose, reasoning, calls)
-			truncated = strings.EqualFold(finishReasonOf(response), "length")
+			finishReason = finishReasonOf(response)
 		}
 	}
-	if request.FailOnLength && truncated {
-		return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}
+	if err := truncationError(request, finishReason); err != nil {
+		return nil, err
 	}
 	if len(calls) == 0 {
-		if truncated {
+		if finishReason.Truncated() {
 			return nil, &Error{Kind: ErrTruncated, Detail: "finish_reason=length（未返回 tool_calls）"}
 		}
 		if all := strings.TrimSpace(reasoning); all != "" {

@@ -25,9 +25,7 @@ func morePanel(props Props, panel ui.Element) {
 				)
 				text.OnClick(func() {
 					props.MoreOpen.Set(false)
-					if action != nil {
-						action()
-					}
+					action()
 				})
 			}
 			item("在此处加书签", props.OnSetBookmark)
@@ -36,11 +34,8 @@ func morePanel(props Props, panel ui.Element) {
 			}
 			ui.Dynamic(func() {
 				_ = props.BodyRev.Get()
-				var bookmarks []models.ReaderBookmark
-				if props.Bookmarks != nil {
-					bookmarks = props.Bookmarks()
-				}
-				has := len(bookmarks) > 0 || (props.HasBookmark != nil && props.HasBookmark())
+				bookmarks := props.Bookmarks()
+				has := len(bookmarks) > 0 || props.HasBookmark()
 				if !has {
 					return
 				}
@@ -66,9 +61,7 @@ func morePanel(props Props, panel ui.Element) {
 				)
 				clearAction.OnClick(func() {
 					props.MoreOpen.Set(false)
-					if props.OnClearBookmark != nil {
-						props.OnClearBookmark()
-					}
+					props.OnClearBookmark()
 				})
 			})
 			kit.HairlineRule()
@@ -107,18 +100,14 @@ func bookmarkRow(c *ui.Context, props Props, bm models.ReaderBookmark) {
 		})
 		jump.OnClick(func() {
 			props.MoreOpen.Set(false)
-			if props.OnJumpBookmarkItem != nil {
-				props.OnJumpBookmarkItem(bm)
-			}
+			props.OnJumpBookmarkItem(bm)
 		})
 		del := kit.DangerAction("删除").Label("删除书签 "+label).Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.NoShrink(true),
 		)
 		del.OnClick(func() {
-			if props.OnDeleteBookmarkItem != nil {
-				props.OnDeleteBookmarkItem(bm)
-			}
+			props.OnDeleteBookmarkItem(bm)
 		})
 	})
 }
@@ -134,9 +123,7 @@ func searchPopover(props Props, panel ui.Element) {
 		)
 		field := kit.SearchField(query, "输入关键词…").Style(style.Width(style.Fill))
 		field.OnChange(func() {
-			if props.OnSearchQueryChange != nil {
-				props.OnSearchQueryChange(query.Peek())
-			}
+			props.OnSearchQueryChange(query.Peek())
 		})
 		ui.Dynamic(func() {
 			if query.Get() == "" {
@@ -154,16 +141,10 @@ func searchStatusRow(c *ui.Context, props Props) {
 		style.Align(style.Center),
 		style.Gap(design.Space2),
 	).Children(func() {
-		total := 0
-		if props.MatchCount != nil {
-			total = props.MatchCount()
-		}
+		total := props.MatchCount()
 		status := "无匹配"
 		if total > 0 {
-			position := 0
-			if props.MatchPosition != nil {
-				position = props.MatchPosition()
-			}
+			position := props.MatchPosition()
 			status = fmt.Sprintf("第 %d / %d 处", position+1, total)
 		}
 		ui.Text(status).Style(
@@ -173,14 +154,8 @@ func searchStatusRow(c *ui.Context, props Props) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 		)
 		if total > 0 {
-			previous := kit.QuietButton("上一处")
-			if props.OnPreviousMatch != nil {
-				previous.OnClick(props.OnPreviousMatch)
-			}
-			next := kit.QuietButton("下一处")
-			if props.OnNextMatch != nil {
-				next.OnClick(props.OnNextMatch)
-			}
+			kit.QuietButton("上一处").OnClick(props.OnPreviousMatch)
+			kit.QuietButton("下一处").OnClick(props.OnNextMatch)
 		}
 	})
 }
@@ -282,7 +257,7 @@ func fontChoiceButton(props Props, choice models.ReaderFontChoice, active bool) 
 		)
 	})
 	button.OnClick(func() {
-		if active || props.OnSelectReaderFont == nil {
+		if active {
 			return
 		}
 		props.OnSelectReaderFont(choice)
@@ -306,9 +281,7 @@ func toggleRow(label string, initial bool, onChange func(bool)) {
 		)
 		value := initial
 		kit.Switch(&value, label).OnChange(func() {
-			if onChange != nil {
-				onChange(value)
-			}
+			onChange(value)
 		})
 	})
 }
@@ -324,9 +297,7 @@ func typographySliders(props Props, typography Typography) {
 			return
 		}
 		lastSize, lastLineHeight, lastGap = sizeValue, lineValue, gapValue
-		if props.OnDisplayTypography != nil {
-			props.OnDisplayTypography(sizeValue, lineValue, gapValue)
-		}
+		props.OnDisplayTypography(sizeValue, lineValue, gapValue)
 	}
 	sliderBlock(sliderSpec{
 		signal: size, label: "阅读字号",

@@ -228,10 +228,14 @@ type BodyRange struct {
 }
 
 // FullBodyRange means the whole manuscript.
-func FullBodyRange() BodyRange { return BodyRange{Kind: "full"} }
+func FullBodyRange() BodyRange {
+	return BodyRange{Kind: "full"}
+}
 
 // TailBodyRange means the last Count code points.
-func TailBodyRange(count int) BodyRange { return BodyRange{Kind: "tail", Count: count} }
+func TailBodyRange(count int) BodyRange {
+	return BodyRange{Kind: "tail", Count: count}
+}
 
 // RangeBodyRange means a 0-based [start, end) code point slice of the manuscript.
 func RangeBodyRange(start, end int) BodyRange {
@@ -239,7 +243,9 @@ func RangeBodyRange(start, end int) BodyRange {
 }
 
 // AnchorBodyRange means everything before the anchor, Count code points.
-func AnchorBodyRange(count int) BodyRange { return BodyRange{Kind: "anchor", Count: count} }
+func AnchorBodyRange(count int) BodyRange {
+	return BodyRange{Kind: "anchor", Count: count}
+}
 
 // Label renders the range for the P13 heading.
 func (r BodyRange) Label() string {

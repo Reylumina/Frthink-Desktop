@@ -240,7 +240,9 @@ func NewCharacterCard(name string) CharacterCard {
 }
 
 // IsEnabled defaults to true when the field is absent.
-func (c CharacterCard) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+func (c CharacterCard) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
+}
 
 // CharacterGroup groups character cards; a disabled group is not sent.
 type CharacterGroup struct {

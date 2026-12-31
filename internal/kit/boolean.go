@@ -105,15 +105,15 @@ func SwitchSignal(sig *ui.Signal[bool], label string, onChange func(bool)) ui.El
 	return button
 }
 
-// BoolInput is a boolean field a toggle can edit: a plain pointer or a store
-// field.
+// BoolInput is a boolean field a toggle can edit: a plain pointer, a store
+// field, or a signal.
 type BoolInput interface {
-	*bool | *ui.Store[bool]
+	*bool | *ui.Store[bool] | *ui.Signal[bool]
 }
 
 // Switch renders the shared standalone switch control for list rows and
 // toolbars. It toggles value on click or keyboard activation and accepts a
-// *bool or a *ui.Store[bool] field.
+// *bool, *ui.Store[bool] field, or *ui.Signal[bool].
 func Switch[T BoolInput](value T, label string) ui.Element {
 	sig, commit := bindBool(value)
 	return SwitchSignal(sig, label, commit)
@@ -209,6 +209,8 @@ func bindBool[T BoolInput](value T) (*ui.Signal[bool], func(bool)) {
 	case *ui.Store[bool]:
 		sig := storeSignal(v)
 		return sig, func(on bool) { v.Set(on) }
+	case *ui.Signal[bool]:
+		return v, nil
 	default:
 		panic("kit: unsupported bool input")
 	}

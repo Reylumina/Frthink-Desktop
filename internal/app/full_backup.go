@@ -1,18 +1,11 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 
-	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
 )
-
-// ExportFullBackup writes settings, corpus, shared sources, tombstones and
-// every book into one readable JSON file. The per-book batch below stays the
-// way to export books one by one; this file is the migration unit.
-func (a *App) ExportFullBackup() { a.archive.ExportFullBackup() }
 
 // ExportFullBackup writes settings, corpus, shared sources, tombstones and
 // every book into one readable JSON file. The per-book batch below stays the
@@ -51,7 +44,7 @@ func (c *archiveController) snapshotFullBackup() (workspace.FullBackupSource, er
 	settings := c.app.snapshot()
 	projects := slices.Clone(c.app.shelf.projects)
 	for i := range projects {
-		projects[i] = models.CloneProject(projects[i])
+		projects[i] = projects[i].Clone()
 	}
 	source := workspace.FullBackupSource{
 		Projects:      projects,
@@ -82,7 +75,7 @@ func (c *archiveController) exportAllProjects() {
 	// window while it runs.
 	projects := slices.Clone(c.app.shelf.projects)
 	for i := range projects {
-		projects[i] = models.CloneProject(projects[i])
+		projects[i] = projects[i].Clone()
 	}
 	settings := c.app.snapshot()
 	c.app.fileDialog.showOpenFolder("选择批量导出文件夹", func(dir string) {
@@ -115,10 +108,6 @@ func (c *archiveController) exportAllProjects() {
 
 // ImportFullBackup reads a full backup, adds its books and merges settings
 // that the archive actually contains. Missing keys keep the local value.
-func (a *App) ImportFullBackup() { a.archive.ImportFullBackup() }
-
-// ImportFullBackup reads a full backup, adds its books and merges settings
-// that the archive actually contains. Missing keys keep the local value.
 func (c *archiveController) ImportFullBackup() {
 	if c.fullImportBusy {
 		c.app.Toast("正在恢复全量存档，请稍候")
@@ -130,19 +119,4 @@ func (c *archiveController) ImportFullBackup() {
 			c.importFullBackupFile(path)
 		}()
 	})
-}
-
-// mergeBackupSettings overlays only keys present in the archive. It starts
-// from the local settings map, which avoids resetting fields an Android
-// backup never writes.
-func (c *archiveController) mergeBackupSettings(raw json.RawMessage) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	previous := c.app.snapshot()
-	next := models.CloneAppSettings(previous)
-	if err := c.app.applyBackupSettings(&next, raw); err != nil {
-		return err
-	}
-	return c.app.settingsCtrl.commit(previous, next, true)
 }

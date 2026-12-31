@@ -116,9 +116,6 @@ func (c *shelfController) NewProject(title string) {
 	c.OpenProject(project)
 }
 
-// NewProject forwards to the shelf controller for external callers (main menu).
-func (a *App) NewProject(title string) { a.shelf.NewProject(title) }
-
 // checkPayloadPresent fails when a project directory has no payload.json.
 func checkPayloadPresent(ws *workspace.Service, project models.Project) error {
 	return ws.CheckPayloadPresent(project.ID)
@@ -233,7 +230,7 @@ func (c *shelfController) clearProjectViewCaches() {
 	a.world.reset()
 	a.rules.reset()
 	a.rewrite.reset()
-	a.bookInfo.close()
+	a.bookInfo.Close()
 }
 
 // projectSnapshot is everything one open prepares from the store, kept together
@@ -357,9 +354,6 @@ func (c *shelfController) CloseProject() {
 	a.invalidateSidebar()
 	a.Invalidate()
 }
-
-// CloseProject forwards to the shelf controller for external callers (main menu).
-func (a *App) CloseProject() { a.shelf.CloseProject() }
 
 // bindShortcuts binds the app-wide keyboard shortcuts.
 func (a *App) bindShortcuts() {

@@ -35,7 +35,7 @@ func newBookInfoController(a *App) *bookInfoController {
 }
 
 func (b *bookInfoController) bumpRev() {
-	if b.app == nil || b.app.closed.Load() {
+	if b.app.closed.Load() {
 		return
 	}
 	postSignal(b.app, func() {
@@ -44,13 +44,10 @@ func (b *bookInfoController) bumpRev() {
 }
 
 func (b *bookInfoController) isOpen() bool {
-	return b.projectID != nil && b.projectID.Peek() != ""
+	return b.projectID.Peek() != ""
 }
 
 func (b *bookInfoController) setOpenID(id string) {
-	if b.projectID == nil {
-		return
-	}
 	postSignal(b.app, func() {
 		b.projectID.Set(id)
 	})
@@ -58,7 +55,7 @@ func (b *bookInfoController) setOpenID(id string) {
 
 func (b *bookInfoController) begin(project models.Project) {
 	wasOpen := b.isOpen()
-	b.close()
+	b.Close()
 	b.id = project.ID
 	b.titleDraft = project.Title
 	b.synopsisDraft = project.Synopsis
@@ -136,7 +133,7 @@ func (b *bookInfoController) loadCoverAsync(id string) {
 	}()
 }
 
-func (b *bookInfoController) save() {
+func (b *bookInfoController) Save() {
 	title := strings.TrimSpace(b.titleDraft)
 	if title == "" {
 		title = models.UntitledTitle
@@ -147,7 +144,7 @@ func (b *bookInfoController) save() {
 		return project.ID == b.id
 	})
 	if i < 0 {
-		b.close()
+		b.Close()
 		return
 	}
 	ws := b.app.ws
@@ -175,29 +172,29 @@ func (b *bookInfoController) save() {
 		return
 	}
 	project.CoverImagePayload = nil
-	b.app.shelf.mutateProjects(func(list *[]models.Project) bool {
-		idx := slices.IndexFunc(*list, func(candidate models.Project) bool {
-			return candidate.ID == project.ID
-		})
-		if idx < 0 {
-			return false
-		}
-		(*list)[idx] = project
-		return true
-	})
+	b.app.shelf.replaceProject(project)
 	if s := b.app.session; s != nil && s.Project.ID == project.ID {
 		s.Project = project
 	}
 	b.app.shelf.invalidateCover("project:" + project.ID)
 	b.app.shelf.invalidateCover("bookinfo:" + project.ID)
 	b.app.shelf.bumpCoverRev()
-	b.close()
+	b.Close()
 	b.app.Toast("书项目信息已更新")
 	b.app.invalidateSidebar()
 }
 
-func (b *bookInfoController) pickCover() {
+func (b *bookInfoController) PickCover() {
 	b.app.fileDialog.showOpenFile("选择封面", []string{"png", "jpg", "jpeg", "webp"}, b.applyCover)
+}
+
+func (b *bookInfoController) RemoveCover() {
+	b.coverPayload = ""
+	b.coverDirty = true
+	b.coverLoading = false
+	b.coverLoadSeq++
+	b.app.shelf.invalidateCover("bookinfo:" + b.id)
+	b.bumpRev()
 }
 
 // applyCover reads the picture off the UI thread: an 8 MB file from a slow disk
@@ -238,13 +235,6 @@ func (b *bookInfoController) applyCover(path string) {
 	}()
 }
 
-// readCoverImage is the blocking half of the cover import: stat, the size guard,
-// the read and the decode that proves the file is a picture.
-func readCoverImage(path string) (string, error) {
-	payload, _, _, err := readCoverImageBitmap(path)
-	return payload, err
-}
-
 func readCoverImageBitmap(path string) (string, ui.ImageSource, int, error) {
 	data, err := readFileWithin(path, maxCoverBytes, "封面图片")
 	if err != nil {
@@ -266,17 +256,7 @@ func (b *bookInfoController) dialog() {
 			SynopsisDraft: &b.synopsisDraft,
 			Cover:         b.coverSource(),
 			HasCover:      b.coverPayload != "",
-			OnClose:       b.close,
-			OnPickCover:   b.pickCover,
-			OnRemoveCover: func() {
-				b.coverPayload = ""
-				b.coverDirty = true
-				b.coverLoading = false
-				b.coverLoadSeq++
-				b.app.shelf.invalidateCover("bookinfo:" + b.id)
-				b.bumpRev()
-			},
-			OnSave: b.save,
+			Actions:       b,
 		})
 	})
 }
@@ -305,9 +285,9 @@ func (b *bookInfoController) hasStaleState() bool {
 	return b.id != "" || b.coverPayload != "" || b.coverDirty || b.coverLoading
 }
 
-// close closes the sheet, drops its transient drafts and invalidates
+// Close closes the sheet, drops its transient drafts and invalidates
 // the dialog-only cover cache entry.
-func (b *bookInfoController) close() {
+func (b *bookInfoController) Close() {
 	if b.id != "" {
 		b.app.shelf.invalidateCover("bookinfo:" + b.id)
 	}

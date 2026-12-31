@@ -67,7 +67,9 @@ func (k ProviderKind) DefaultBaseURL() string {
 }
 
 // DefaultModel is the latest model in the catalog for this kind.
-func (k ProviderKind) DefaultModel() string { return ModelCatalog{}.LatestFor(k) }
+func (k ProviderKind) DefaultModel() string {
+	return ModelCatalog{}.LatestFor(k)
+}
 
 // OpenAICompatiblePreset is an explicit OpenAI-compatible provider preset.
 type OpenAICompatiblePreset string

@@ -274,12 +274,6 @@ func bodyFileActions(a *App, s *Session) {
 	})
 }
 
-func (c *writerController) setBodyRange(s *Session, index int) {
-	a := c.app
-	c.applyBodyRange(s, index)
-	a.Invalidate()
-}
-
 // applyBodyRange updates the payload and queues a save without rebuilding the
 // page, so a slider drag never tears down the control under the pointer.
 func (c *writerController) applyBodyRange(s *Session, index int) {

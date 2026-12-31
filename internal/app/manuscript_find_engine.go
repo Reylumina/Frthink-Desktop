@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"strings"
 	"unicode"
 )
 
@@ -133,24 +132,4 @@ func replacementEdits(matches []textMatch, replacement string) []textEdit {
 		edits[i] = textEdit{Start: match.Start, End: match.End, Text: replacement}
 	}
 	return edits
-}
-
-// replaceAllText replaces every non-overlapping match in one pass and reports
-// how many matches were replaced.
-func replaceAllText(text, query, replacement string, caseSensitive bool) (string, int) {
-	matches := findTextMatches(text, query, caseSensitive)
-	if len(matches) == 0 {
-		return text, 0
-	}
-	runes := []rune(text)
-	var out strings.Builder
-	out.Grow(len(text))
-	last := 0
-	for _, edit := range replacementEdits(matches, replacement) {
-		out.WriteString(string(runes[last:edit.Start]))
-		out.WriteString(edit.Text)
-		last = edit.End
-	}
-	out.WriteString(string(runes[last:]))
-	return out.String(), len(matches)
 }

@@ -13,6 +13,12 @@ type sessionSaveHost interface {
 	replaceProject(models.Project)
 }
 
+type sessionPersistenceHost interface {
+	sessionSaveHost
+	Workspace() *workspace.Service
+	Update(func())
+}
+
 type sessionTranslationSaveHost interface {
 	Window() *mygo.Window
 	Workspace() *workspace.Service
@@ -22,11 +28,22 @@ type sessionTranslationSaveHost interface {
 	runOnUI(func())
 }
 
+type translationSaveHost interface {
+	Workspace() *workspace.Service
+	Error(string)
+}
+
 // Window returns the app window, or nil in a headless test.
-func (a *App) Window() *mygo.Window { return a.window }
+func (a *App) Window() *mygo.Window {
+	return a.window
+}
 
 // Workspace returns the active workspace service.
-func (a *App) Workspace() *workspace.Service { return a.ws }
+func (a *App) Workspace() *workspace.Service {
+	return a.ws
+}
 
 // Session returns the open book session, or nil when no book is open.
-func (a *App) Session() *Session { return a.session }
+func (a *App) Session() *Session {
+	return a.session
+}

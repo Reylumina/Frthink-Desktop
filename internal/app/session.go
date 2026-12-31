@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/translationview"
 	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
 )
@@ -167,6 +170,8 @@ type sessionTranslator struct {
 	TranslationFailed       bool
 	translationStop         context.CancelFunc
 	translationRun          int
+	translationDone         chan struct{}
+	segmentEdit             segmentEditor
 }
 
 type sessionSaveState struct {
@@ -190,21 +195,37 @@ type sessionSaveState struct {
 	saveStatusRev ui.Signal[uint64]
 }
 
-func (r *sessionReader) chapterQuerySignal() *ui.Signal[string] { return &r.chapterQuerySig }
+func (r *sessionReader) chapterQuerySignal() *ui.Signal[string] {
+	return &r.chapterQuerySig
+}
 
-func (r *sessionReader) readerQuerySignal() *ui.Signal[string] { return &r.readerQuerySig }
+func (r *sessionReader) readerQuerySignal() *ui.Signal[string] {
+	return &r.readerQuerySig
+}
 
-func (r *sessionReader) readerBodySignal() *ui.Signal[uint64] { return &r.readerBodyRev }
+func (r *sessionReader) readerBodySignal() *ui.Signal[uint64] {
+	return &r.readerBodyRev
+}
 
-func (r *sessionReader) readerFontSignal() *ui.Signal[uint64] { return &r.readerFontRev }
+func (r *sessionReader) readerFontSignal() *ui.Signal[uint64] {
+	return &r.readerFontRev
+}
 
-func (r *sessionReader) readerChromeSignal() *ui.Signal[uint64] { return &r.chromeRev }
+func (r *sessionReader) readerChromeSignal() *ui.Signal[uint64] {
+	return &r.chromeRev
+}
 
-func (r *sessionReader) readerShowDisplaySignal() *ui.Signal[bool] { return &r.ReaderShowDisplay }
+func (r *sessionReader) readerShowDisplaySignal() *ui.Signal[bool] {
+	return &r.ReaderShowDisplay
+}
 
-func (r *sessionReader) readerShowMoreSignal() *ui.Signal[bool] { return &r.ReaderShowMore }
+func (r *sessionReader) readerShowMoreSignal() *ui.Signal[bool] {
+	return &r.ReaderShowMore
+}
 
-func (r *sessionReader) readerShowSearchSignal() *ui.Signal[bool] { return &r.ReaderShowSearch }
+func (r *sessionReader) readerShowSearchSignal() *ui.Signal[bool] {
+	return &r.ReaderShowSearch
+}
 
 func (r *sessionReader) bumpReaderBody() {
 	sig := r.readerBodySignal()
@@ -225,7 +246,9 @@ func (r *sessionReader) bumpChrome(a *App) {
 	sig.Set(sig.Peek() + 1)
 }
 
-func (t *sessionTranslator) revSignal() *ui.Signal[uint64] { return &t.rev }
+func (t *sessionTranslator) revSignal() *ui.Signal[uint64] {
+	return &t.rev
+}
 
 func (t *sessionTranslator) bumpRev(a *App) {
 	sig := t.revSignal()
@@ -234,6 +257,84 @@ func (t *sessionTranslator) bumpRev(a *App) {
 		bsig := t.session.reader.readerBodySignal()
 		writeSignal(a, bsig, bsig.Peek()+1)
 	}
+}
+
+func (t *sessionTranslator) bumpRevNow() {
+	sig := t.revSignal()
+	sig.Set(sig.Peek() + 1)
+	if t.session != nil && t.session.reader != nil && t.session.reader.ReaderTranslationMode {
+		t.session.reader.bumpReaderBody()
+	}
+}
+
+// segmentEditor owns the inline translation editor state; its zero value is closed.
+type segmentEditor struct {
+	translator *sessionTranslator
+	state      ui.Store[translationview.SegmentEditView]
+	draft      ui.Signal[string]
+}
+
+func (e *segmentEditor) BeginEdit(ref translationview.SegmentRef, initial string) {
+	if segmentRefInPlan(e.translator.TranslationPlan, ref) {
+		e.draft.Set(initial)
+		e.state.Set(translationview.SegmentEditView{Ref: &ref})
+	}
+}
+
+func (e *segmentEditor) Cancel() {
+	e.state.Set(translationview.SegmentEditView{})
+	e.draft.Set("")
+}
+
+func (e *segmentEditor) Reconcile(plan []models.PlannedTranslation) {
+	if ref := e.state.Peek().Ref; ref != nil && !segmentRefInPlan(plan, *ref) {
+		e.Cancel()
+	}
+}
+
+func (e *segmentEditor) StartTranslation(targets []models.PlannedTranslation) {
+	if ref := e.state.Peek().Ref; ref != nil && slices.ContainsFunc(targets, func(item models.PlannedTranslation) bool {
+		return item.Index == ref.Index && item.Hash == ref.Hash
+	}) {
+		e.Cancel()
+	}
+}
+
+func (e *segmentEditor) Save(host sessionTranslationSaveHost, ownerID, draft string) {
+	ref := e.state.Peek().Ref
+	if ref == nil {
+		return
+	}
+	text := strings.TrimSpace(draft)
+	if text == "" {
+		host.Toast("译文内容不能为空")
+		return
+	}
+	t := e.translator
+	if !segmentRefInPlan(t.TranslationPlan, *ref) {
+		e.Cancel()
+		host.Toast("分段已更新，请重新编辑")
+		return
+	}
+	item := t.TranslationPlan[ref.Index]
+	if isManualTranslationMode(t) {
+		applyManualTranslation(t, item, text, ownerID)
+		t.translationCacheVersion++
+		t.clearReaderTranslatedCache()
+	} else {
+		t.applyTranslation(item, text, ownerID)
+	}
+	t.saveTranslationsNow(host)
+	e.Cancel()
+	t.bumpRevNow()
+	if t.session.reader != nil && !t.session.reader.ReaderTranslationMode {
+		t.session.reader.bumpReaderBody()
+	}
+	host.Toast("已保存译文修改")
+}
+
+func segmentRefInPlan(plan []models.PlannedTranslation, ref translationview.SegmentRef) bool {
+	return ref.Index >= 0 && ref.Index < len(plan) && ref.Hash != "" && plan[ref.Index].Hash == ref.Hash
 }
 
 // NewSession prepares a book for the writer page.
@@ -245,6 +346,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		Body:       body,
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  body.Len(),
+		tokenCache: map[string]cachedMessageTokens{},
 	}
 	s.reader = &sessionReader{session: s}
 	s.translator = &sessionTranslator{
@@ -253,6 +355,7 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		Source:       newTextDocument(source),
 		Translations: translations,
 	}
+	s.translator.segmentEdit.translator = s.translator
 	// The composer comes back the way the author left it.
 	s.draftSignal().Set(payload.ComposerDraft)
 	s.initEditorCursor()
@@ -263,7 +366,9 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 	return s
 }
 
-func (s *Session) draftSignal() *ui.Signal[string] { return &s.Draft }
+func (s *Session) draftSignal() *ui.Signal[string] {
+	return &s.Draft
+}
 
 func (s *Session) draftText() string {
 	return s.draftSignal().Peek()
@@ -273,14 +378,18 @@ func (s *Session) setDraft(text string) {
 	s.draftSignal().Set(text)
 }
 
-func (s *Session) streamSignal() *ui.Signal[uint64] { return &s.streamRev }
+func (s *Session) streamSignal() *ui.Signal[uint64] {
+	return &s.streamRev
+}
 
 func (s *Session) bumpStreamRev(a *App) {
 	sig := s.streamSignal()
 	writeSignal(a, sig, sig.Peek()+1)
 }
 
-func (s *Session) reasoningStreamSignal() *ui.Signal[uint64] { return &s.reasoningStreamRev }
+func (s *Session) reasoningStreamSignal() *ui.Signal[uint64] {
+	return &s.reasoningStreamRev
+}
 
 func (s *Session) bumpReasoningStreamRev(a *App) {
 	sig := s.reasoningStreamSignal()
@@ -289,7 +398,7 @@ func (s *Session) bumpReasoningStreamRev(a *App) {
 
 // Sync runs each frame: an edit to the manuscript or to the translation source
 // schedules the one autosave that writes both.
-func (s *Session) Sync(a *App) {
+func (s *Session) Sync(a sessionPersistenceHost) {
 	s.flushStreamBuffers()
 	// The draft is part of the payload, so a half-typed instruction survives closing
 	// the book or the app. ComposerDraft is updated on every change and restored when
@@ -304,7 +413,7 @@ func (s *Session) Sync(a *App) {
 	if bodyDirty || sourceDirty {
 		s.scheduleSave(a)
 	}
-	if s.Body != nil && s.Body.Modified() && a.ws != nil {
+	if s.Body != nil && s.Body.Modified() {
 		version := s.Body.Version()
 		if version != s.draftJournalVersion && time.Since(s.draftJournalAt) >= time.Second/2 {
 			s.draftJournalAt = time.Now()
@@ -325,7 +434,7 @@ func (s *Session) Sync(a *App) {
 				}},
 				UpdatedAt: s.draftJournalAt.UnixMilli(),
 			}
-			s.queueDraftJournal(a.ws, journal)
+			s.queueDraftJournal(a.Workspace(), journal)
 		}
 	}
 }
@@ -368,7 +477,7 @@ func (s *Session) stopSaveTimer() {
 	}
 }
 
-func (s *Session) scheduleSave(a *App) {
+func (s *Session) scheduleSave(a sessionPersistenceHost) {
 	if s.saveTimer != nil {
 		s.saveTimer.Stop()
 	}
@@ -391,7 +500,7 @@ func (s *Session) scheduleSave(a *App) {
 // SaveNow writes the manuscript and chat to disk. It blocks the caller until the
 // files are written, which is what an explicit save, a route change and a
 // close all need; the autosave timer uses SaveAsync instead.
-func (s *Session) SaveNow(a *App) {
+func (s *Session) SaveNow(a sessionPersistenceHost) {
 	if s == nil {
 		return
 	}
@@ -411,7 +520,7 @@ func (s *Session) SaveNow(a *App) {
 	s.writeMu.Lock()
 	var result saveResult
 	if seq == s.saveSeq.Load() {
-		result = writeSave(a.ws, snapshot)
+		result = writeSave(a.Workspace(), snapshot)
 	}
 	s.writeMu.Unlock()
 	if seq == s.saveSeq.Load() {
@@ -430,7 +539,7 @@ func (s *Session) drainWrites() uint64 {
 // writes run in a goroutine, and the result is applied back on the UI thread.
 // A save that arrives while one is running is remembered and runs after it, so
 // no edit is lost.
-func (s *Session) SaveAsync(a *App) {
+func (s *Session) SaveAsync(a sessionPersistenceHost) {
 	if s == nil || s.BodyError != "" {
 		s.SaveNow(a)
 		return
@@ -447,7 +556,7 @@ func (s *Session) SaveAsync(a *App) {
 		s.writeMu.Lock()
 		var result saveResult
 		if seq == s.saveSeq.Load() {
-			result = writeSave(a.ws, snapshot)
+			result = writeSave(a.Workspace(), snapshot)
 		}
 		s.writeMu.Unlock()
 		a.Update(func() {
@@ -461,10 +570,6 @@ func (s *Session) SaveAsync(a *App) {
 			}
 		})
 	}()
-}
-
-func utf16Suffix(text string, offset int) string {
-	return workspace.UTF16Suffix(text, offset)
 }
 
 // windowUTF16 is the UTF-16 length of the loaded manuscript window. The chapter

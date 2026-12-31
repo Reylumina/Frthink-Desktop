@@ -6,10 +6,6 @@ import (
 	"strings"
 )
 
-// hasActiveProxy reports whether requests to rawURL are routed through a
-// proxy. Tests replace it to simulate a system proxy.
-var hasActiveProxy = requestUsesProxy
-
 // proxyFunc prefers the standard proxy environment variables and falls back
 // to the operating system proxy configuration, which Windows exposes through
 // the registry and other platforms do not.

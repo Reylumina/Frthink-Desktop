@@ -52,15 +52,16 @@ func doCompletionJSON[T any](client *http.Client, req *http.Request, checkError 
 	if err != nil {
 		return nil, "", normalizeError(err)
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		apiErr := readHTTPError(req.Context(), resp)
+		return nil, apiErr.Body, apiErr
+	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := readCompletionBody(resp.Body)
 	if err != nil {
 		return nil, "", err
 	}
 	raw := string(data)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, raw, &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: raw}
-	}
 	var decoded T
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return nil, raw, &Error{Kind: ErrDecoding, Detail: err.Error(), Err: err}

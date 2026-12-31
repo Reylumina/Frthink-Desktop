@@ -1,7 +1,6 @@
 package app
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
 	"os"
 	"strings"
@@ -70,19 +69,6 @@ func (c *shelfController) localImageSource(path string, maxSide int) ui.ImageSou
 		bytes:  max(int(width*height)*4, 1),
 	})
 	return source
-}
-
-// coverImage decodes and caches a base64 PNG/JPEG payload. Covers are scaled to
-// the largest shelf/dialog footprint and kept in a byte-bounded LRU instead of
-// retaining full-resolution images.
-func (c *shelfController) coverImage(raw string) ui.ImageSource {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	sum := sha256.Sum256([]byte(raw))
-	key := string(sum[:])
-	return c.coverImageFor(key, raw)
 }
 
 // projectCoverSource returns a shelf project's decoded cover, loading the

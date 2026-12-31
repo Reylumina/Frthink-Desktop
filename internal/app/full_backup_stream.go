@@ -86,7 +86,7 @@ func (c *archiveController) importFullBackupFile(path string) {
 			return
 		}
 		if job.openDeleted {
-			c.app.CloseProject()
+			c.app.shelf.CloseProject()
 		}
 	})
 	if c.app.closed.Load() {
@@ -120,7 +120,7 @@ func (c *archiveController) importFullBackupFile(path string) {
 		c.app.invalidateSidebar()
 		affected := append(slices.Clone(job.DeletedIDs), plan.ProjectIDs()...)
 		c.refreshImportedProjects(affected)
-		settingsErr, corpusErr := c.app.mergeImportedSettings(plan.Header.Settings, plan.Header.CorpusLibrary, sharedEntries)
+		settingsErr, corpusErr := c.app.mergeImportedSettings(plan.Settings, plan.CorpusLibrary, sharedEntries)
 		switch {
 		case settingsErr != nil && corpusErr != nil:
 			c.app.Error(fmt.Sprintf("导入设置失败：%v；导入语料库失败：%v", settingsErr, corpusErr))

@@ -3,7 +3,6 @@ package llm
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -15,47 +14,24 @@ import (
 func (c *OpenAI) consumeStream(ctx context.Context, body io.ReadCloser, req Request, events chan<- Event) {
 	defer func() { _ = body.Close() }()
 
-	state := newStreamReader(req, events, c.onUsage)
-	state.ctx = ctx
-	stopped := false
-	err := scanSSE(ctx, body, state.noteLine, func(payload string) bool {
-		if payload == "[DONE]" {
-			state.sawDone = true
-			return false
+	reader := newStreamReader(ctx, req, events, c.onUsage)
+	err := NewSSEDecoder(body).Decode(ctx, func(event SSEEvent) bool {
+		if event.Done {
+			reader.state.markDone()
+			return true
 		}
-		if !state.consume(payload) {
-			stopped = true
-			return false
-		}
-		return true
+		return reader.consume(event.Data)
 	})
 	if err != nil {
-		sendEvent(ctx, events, Event{Type: EventError, Err: err})
-		return
+		reader.state.fail(err)
 	}
-	if stopped {
-		return
-	}
-	state.finish()
+	reader.finish()
 }
 
-// streamReader accumulates one OpenAI-compatible SSE stream: the visible text,
-// the reasoning text, the tool calls that arrive in fragments, the usage
-// counters and the finish reason. Splitting it out of consumeStream separates
-// reading lines from understanding them, and lets each piece be checked on its
-// own.
+// streamReader owns only OpenAI-compatible payload parsing and fragment
+// assembly. Semantic stream state lives exclusively in streamState.
 type streamReader struct {
-	ctx      context.Context
-	events   chan<- Event
-	req      Request
-	onUsage  func(int)
-	splitter *ThinkSplitter
-
-	finishReason string
-	emitted      bool
-	sawDone      bool
-	undecodable  int
-	rawLog       []string
+	state *streamState
 
 	promptTokens     int
 	completionTokens int
@@ -65,47 +41,24 @@ type streamReader struct {
 	pending      map[int]*models.LLMToolCall
 	toolArgs     map[int]*strings.Builder
 	maxToolIndex int
-
-	output    strings.Builder
-	reasoning strings.Builder
+	readyCalls   []models.LLMToolCall
 }
 
-func newStreamReader(req Request, events chan<- Event, onUsage func(int)) *streamReader {
+func newStreamReader(ctx context.Context, req Request, events chan<- Event, onUsage func(int)) *streamReader {
 	return &streamReader{
-		ctx:          context.Background(),
-		events:       events,
-		req:          req,
-		onUsage:      onUsage,
-		splitter:     NewThinkSplitter(StartsInsideThink(req.Messages)),
+		state:        newStreamState(ctx, req, events, onUsage, StartsInsideThink(req.Messages)),
 		pending:      map[int]*models.LLMToolCall{},
 		toolArgs:     map[int]*strings.Builder{},
 		maxToolIndex: -1,
 	}
 }
 
-func (s *streamReader) send(event Event) bool {
-	return sendEvent(s.ctx, s.events, event)
-}
-
-const maxRawLogLineBytes = 512
-
-// noteLine keeps the first lines of an unparsable stream for the error report.
-func (s *streamReader) noteLine(line string) {
-	if s.emitted || s.sawDone || len(s.rawLog) >= 40 || line == "" {
-		return
-	}
-	if len(line) > maxRawLogLineBytes {
-		line = truncateUTF8(line, maxRawLogLineBytes) + "…"
-	}
-	s.rawLog = append(s.rawLog, line)
-}
-
-// consume applies one data payload. It returns false when the stream ended with
-// an error and the caller must stop reading.
+// consume applies one data payload. It returns false when the stream reported
+// a provider error and the caller must stop reading.
 func (s *streamReader) consume(payload string) bool {
 	var chunk streamChunk
 	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-		s.undecodable++
+		s.state.noteUndecodable()
 		return true
 	}
 	if chunk.Error != nil {
@@ -113,16 +66,16 @@ func (s *streamReader) consume(payload string) bool {
 		if detail == "" {
 			detail = chunk.Error.Detail
 		}
-		s.send(Event{Type: EventError, Err: &Error{Kind: ErrStream, Detail: detail}})
+		s.state.fail(&Error{Kind: ErrStream, Detail: sanitizeErrorText(detail)})
 		return false
 	}
 	s.applyUsage(chunk.Usage)
 	if len(chunk.Choices) == 0 {
 		if chunk.ReasoningContent != "" {
-			s.pushReasoning(chunk.ReasoningContent)
+			s.state.pushReasoning(chunk.ReasoningContent)
 		}
 		if chunk.Content != "" {
-			s.pushText(chunk.Content)
+			s.state.pushContent(chunk.Content)
 		}
 		return true
 	}
@@ -150,31 +103,29 @@ func (s *streamReader) applyUsage(usage *usage) {
 
 func (s *streamReader) applyChoice(chunk streamChunk) {
 	choice := chunk.Choices[0]
-	if s.finishReason == "" {
-		switch {
-		case choice.FinishReason != nil && *choice.FinishReason != "":
-			s.finishReason = *choice.FinishReason
-		case choice.Delta.StopReason != "":
-			s.finishReason = choice.Delta.StopReason
-		case chunk.StopReason != "":
-			s.finishReason = chunk.StopReason
-		}
+	switch {
+	case choice.FinishReason != nil && *choice.FinishReason != "":
+		s.state.noteFinishReason(*choice.FinishReason)
+	case choice.Delta.StopReason != "":
+		s.state.noteFinishReason(choice.Delta.StopReason)
+	case chunk.StopReason != "":
+		s.state.noteFinishReason(chunk.StopReason)
 	}
 	if choice.Message != nil {
 		s.applyWholeMessage(choice.Message)
 		return
 	}
 	if choice.Delta.ReasoningContent != "" {
-		s.pushReasoning(choice.Delta.ReasoningContent)
+		s.state.pushReasoning(choice.Delta.ReasoningContent)
 	}
 	if choice.Delta.Reasoning != "" {
-		s.pushReasoning(choice.Delta.Reasoning)
+		s.state.pushReasoning(choice.Delta.Reasoning)
 	}
 	for _, delta := range choice.Delta.ToolCalls {
 		s.mergeToolDelta(delta)
 	}
 	if choice.Delta.Content != "" {
-		s.pushText(choice.Delta.Content)
+		s.state.pushContent(choice.Delta.Content)
 	}
 }
 
@@ -182,50 +133,23 @@ func (s *streamReader) applyChoice(chunk streamChunk) {
 // instead of streaming deltas.
 func (s *streamReader) applyWholeMessage(message *completionMessage) {
 	if text := message.text(); text != "" {
-		s.pushText(text)
+		s.state.pushContent(text)
 	}
 	if reasoning := message.reasoning(); reasoning != "" {
-		s.pushReasoning(reasoning)
+		s.state.pushReasoning(reasoning)
 	}
 	for _, call := range message.ToolCalls {
-		s.emitted = true
-		s.send(Event{Type: EventToolCalls, Calls: []models.LLMToolCall{{
+		s.readyCalls = append(s.readyCalls, models.LLMToolCall{
 			ID:           call.ID,
 			FunctionName: call.Function.Name,
 			Arguments:    normalizeToolArgs(call.Function.Arguments),
-		}}})
+		})
 	}
-}
-
-// pushText runs visible text through the think splitter and forwards whatever
-// it yields.
-func (s *streamReader) pushText(text string) {
-	s.emitted = true
-	for _, event := range s.splitter.Push(text) {
-		s.forward(event)
-	}
-}
-
-func (s *streamReader) pushReasoning(text string) {
-	s.emitted = true
-	s.reasoning.WriteString(text)
-	s.send(Event{Type: EventReasoning, Text: text})
-}
-
-func (s *streamReader) forward(event Event) {
-	switch event.Type {
-	case EventDelta:
-		s.output.WriteString(event.Text)
-	case EventReasoning:
-		s.reasoning.WriteString(event.Text)
-	}
-	s.send(event)
 }
 
 // mergeToolDelta accumulates a tool call that arrives in fragments: the name,
 // the id and the JSON arguments each come in separate deltas under one index.
 func (s *streamReader) mergeToolDelta(delta toolCallDelta) {
-	s.emitted = true
 	index := 0
 	switch {
 	case delta.Index != nil:
@@ -262,56 +186,24 @@ func (s *streamReader) mergeToolDelta(delta toolCallDelta) {
 	}
 }
 
-// finish flushes the splitter, the pending tool calls and the final event,
-// reporting an incomplete or empty stream instead of a silent short reply.
 func (s *streamReader) finish() {
-	for _, event := range s.splitter.Finish() {
-		s.forward(event)
-	}
-	s.emitToolCalls()
-	if s.emitted && s.undecodable > 0 && s.finishReason == "" && !s.sawDone {
-		s.send(Event{Type: EventError, Err: &Error{
-			Kind:   ErrStream,
-			Detail: fmt.Sprintf("流中有 %d 行无法解析，且未收到结束标记；本次回复可能不完整。", s.undecodable),
-		}})
-		return
-	}
-	if !s.emitted {
-		detail := strings.Join(s.rawLog, " / ")
-		if detail == "" {
-			detail = "（连接建立但没有收到任何 SSE 行）"
-		}
-		s.send(Event{Type: EventError, Err: &Error{Kind: ErrEmptyResponse, Detail: clip(detail)}})
-		return
-	}
-	usageTotal := ResolveUsage(
-		intPtrIfPositive(s.promptTokens),
-		intPtrIfPositive(s.completionTokens),
-		intPtrIfPositive(s.totalTokens),
-		s.req, s.output.String(), s.reasoning.String(), nil, s.emitted,
-	)
-	if usageTotal > 0 && s.onUsage != nil {
-		s.onUsage(usageTotal)
-	}
-	if s.req.FailOnLength && strings.EqualFold(s.finishReason, "length") {
-		s.send(Event{Type: EventError, Err: &Error{Kind: ErrTruncated, Detail: "finish_reason=length"}})
-		return
-	}
-	detail := UsageDetail{
+	s.state.emit(s.state.finalize(streamFinalization{
 		PromptTokens:     s.promptTokens,
 		CompletionTokens: s.completionTokens,
+		TotalTokens:      s.totalTokens,
 		CacheReadTokens:  s.cacheReadTokens,
-		Reported:         s.promptTokens > 0 || s.completionTokens > 0,
-	}
-	s.send(Event{Type: EventFinished, Reason: s.finishReason, Usage: usageTotal, Detail: detail})
+		ToolCalls:        s.collectToolCalls(),
+		EmptyDetail:      "（连接建立但没有收到任何 SSE 行）",
+	}))
 }
 
-func (s *streamReader) emitToolCalls() {
+func (s *streamReader) collectToolCalls() []models.LLMToolCall {
+	calls := slices.Clone(s.readyCalls)
 	if len(s.pending) == 0 {
-		return
+		return calls
 	}
 	indices := slices.Sorted(maps.Keys(s.pending))
-	calls := make([]models.LLMToolCall, 0, len(indices))
+	calls = slices.Grow(calls, len(indices))
 	for _, index := range indices {
 		call := *s.pending[index]
 		if builder := s.toolArgs[index]; builder != nil {
@@ -323,8 +215,5 @@ func (s *streamReader) emitToolCalls() {
 		call.Arguments = normalizeToolArgs(call.Arguments)
 		calls = append(calls, call)
 	}
-	if len(calls) > 0 {
-		s.emitted = true
-		s.send(Event{Type: EventToolCalls, Calls: calls})
-	}
+	return calls
 }

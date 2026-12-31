@@ -23,8 +23,8 @@ type settingsService struct {
 func newSettings(settings models.AppSettings) *settingsService {
 	settings.Normalize()
 	s := &settingsService{}
-	s.settings = models.CloneAppSettings(settings)
-	s.providers = ui.NewStore(slices.Clone(s.settings.Providers))
+	s.settings = settings.Clone()
+	s.providers = ui.NewStore(models.CloneProviderSettings(s.settings.Providers))
 	s.agents = ui.NewStore(slices.Clone(s.settings.Agents))
 	s.skillProfiles = ui.NewStore(cloneSkills(s.settings.SkillProfiles))
 	s.chatShortcuts = ui.NewStore(slices.Clone(s.settings.ChatShortcuts))
@@ -34,9 +34,9 @@ func newSettings(settings models.AppSettings) *settingsService {
 }
 
 func (s *settingsService) snapshot() models.AppSettings {
-	settings := models.CloneAppSettings(s.settings)
+	settings := s.settings.Clone()
 	if s.providers != nil {
-		settings.Providers = slices.Clone(s.providers.Peek())
+		settings.Providers = models.CloneProviderSettings(s.providers.Peek())
 	}
 	settings.Agents = slices.Clone(s.agents.Peek())
 	settings.SkillProfiles = cloneSkills(s.skillProfiles.Peek())
@@ -50,6 +50,10 @@ func (s *settingsService) snapshot() models.AppSettings {
 	return settings
 }
 
+func (s *settingsService) ownerID() string {
+	return s.settings.OwnerID
+}
+
 func reconcileStore[T any, K comparable](st *ui.Store[[]T], next []T, key func(T) K) {
 	if st == nil {
 		return
@@ -60,7 +64,7 @@ func reconcileStore[T any, K comparable](st *ui.Store[[]T], next []T, key func(T
 }
 
 func (s *settingsService) syncProvidersFromSettings() {
-	reconcileStore(s.providers, s.settings.Providers, func(p models.ProviderSetting) string { return p.ID })
+	reconcileStore(s.providers, models.CloneProviderSettings(s.settings.Providers), func(p models.ProviderSetting) string { return p.ID })
 }
 
 func (s *settingsService) mutateProviders(fn func(list *[]models.ProviderSetting)) {
@@ -73,8 +77,8 @@ func (s *settingsService) mutateProviders(fn func(list *[]models.ProviderSetting
 
 func (s *settingsService) replace(next models.AppSettings) {
 	next.Normalize()
-	s.settings = models.CloneAppSettings(next)
-	reconcileStore(s.providers, next.Providers, func(p models.ProviderSetting) string { return p.ID })
+	s.settings = next.Clone()
+	reconcileStore(s.providers, models.CloneProviderSettings(next.Providers), func(p models.ProviderSetting) string { return p.ID })
 	reconcileStore(s.agents, next.Agents, func(a models.AgentProfile) string { return a.ID })
 	reconcileStore(s.skillProfiles, cloneSkills(next.SkillProfiles), func(sk models.SkillProfile) string { return sk.ID })
 	reconcileStore(s.chatShortcuts, next.ChatShortcuts, func(sc models.ChatShortcut) string { return sc.ID })

@@ -51,46 +51,48 @@ func (c *promptReviewController) page(id string) {
 			Selected:         c.selectedSignal(),
 			BlockPreferences: c.app.settings.PromptBlockPreferences,
 			PipelineExpanded: &c.pipelineExpanded,
-			OnSelect:         c.setSelected,
-			OnToggleCategory: c.toggleCategory,
-			OnMoveCategory:   c.moveCategory,
-			OnResetCategories: func() {
-				c.app.settings.PromptBlockPreferences = nil
-				c.app.settings.Normalize()
-				c.app.scheduleSettingsSave()
-				c.bumpRev()
-			},
-			OnDelete: func(snapshotID string) {
-				if s := c.app.session; s != nil {
-					if runtime.DeleteRequestSnapshots(&s.Payload, []string{snapshotID}) {
-						s.scheduleSave(c.app)
-					}
-					c.app.Toast("已删除这条记录")
-					c.bumpRev()
-				}
-			},
-			OnClear: func() {
-				if s := c.app.session; s != nil {
-					c.app.confirm.ask("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
-						if runtime.ClearRequestSnapshots(&s.Payload) {
-							s.scheduleSave(c.app)
-						}
-						c.setSelected(0)
-						c.app.Toast("已清空请求记录")
-						c.bumpRev()
-					})
-				}
-			},
-			ContentWidth: c.app.contentWidth(),
-			UIFont:       c.app.uiFontFamily(),
-			Narrow:       isNarrow(),
-			OnBack:       func() { c.app.goBack(routeWrite(id)) },
-			OnCopy:       func(text, _ string) { c.app.copyMessageText(text) },
+			ContentWidth:     c.app.contentWidth(),
+			UIFont:           c.app.uiFontFamily(),
+			Narrow:           isNarrow(),
+			Actions:          c,
+			Pipeline:         c,
 		})
 	})
 }
 
-func (c *promptReviewController) toggleCategory(category string, enabled bool) {
+func (c *promptReviewController) Select(index int) {
+	c.setSelected(index)
+}
+
+func (c *promptReviewController) Delete(snapshotID string) {
+	s := c.app.session
+	if runtime.DeleteRequestSnapshots(&s.Payload, []string{snapshotID}) {
+		s.scheduleSave(c.app)
+	}
+	c.app.Toast("已删除这条记录")
+	c.bumpRev()
+}
+
+func (c *promptReviewController) Clear() {
+	s := c.app.session
+	c.app.confirm.ask("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
+		if c.app.session != s {
+			return
+		}
+		if runtime.ClearRequestSnapshots(&s.Payload) {
+			s.scheduleSave(c.app)
+		}
+		c.setSelected(0)
+		c.app.Toast("已清空请求记录")
+		c.bumpRev()
+	})
+}
+
+func (c *promptReviewController) Back() {
+	c.app.goBack(routeWrite(c.app.session.Project.ID))
+}
+
+func (c *promptReviewController) ToggleCategory(category string, enabled bool) {
 	prefs := promptsview.NormalizeBlockPreferences(c.app.settings.PromptBlockPreferences)
 	for i := range prefs {
 		if prefs[i].Category == category {
@@ -103,7 +105,7 @@ func (c *promptReviewController) toggleCategory(category string, enabled bool) {
 	c.bumpRev()
 }
 
-func (c *promptReviewController) moveCategory(category string, delta int) {
+func (c *promptReviewController) MoveCategory(category string, delta int) {
 	prefs := promptsview.NormalizeBlockPreferences(c.app.settings.PromptBlockPreferences)
 	idx := slices.IndexFunc(prefs, func(p models.PromptBlockPreference) bool {
 		return p.Category == category
@@ -124,13 +126,22 @@ func (c *promptReviewController) moveCategory(category string, delta int) {
 	c.bumpRev()
 }
 
+func (c *promptReviewController) ResetCategories() {
+	c.app.settings.PromptBlockPreferences = nil
+	c.app.settings.Normalize()
+	c.app.scheduleSettingsSave()
+	c.bumpRev()
+}
+
 func (c *promptReviewController) clampIndex(length int) {
 	if selected := c.selectedSignal().Peek(); selected < 0 || selected >= length {
 		c.setSelected(0)
 	}
 }
 
-func (c *promptReviewController) selectedSignal() *ui.Signal[int] { return &c.selectedSig }
+func (c *promptReviewController) selectedSignal() *ui.Signal[int] {
+	return &c.selectedSig
+}
 
 func (c *promptReviewController) bumpRev() {
 	writeSignal(c.app, &c.rev, c.rev.Peek()+1)

@@ -53,7 +53,9 @@ func (c *rulesController) reset() {
 	c.notice = ""
 }
 
-func (c *rulesController) revSignal() *ui.Signal[uint64] { return &c.rev }
+func (c *rulesController) revSignal() *ui.Signal[uint64] {
+	return &c.rev
+}
 
 func (c *rulesController) invalidate() {
 	sig := c.revSignal()
@@ -256,14 +258,6 @@ func (c *rulesController) settleCache() {
 	if c.cacheLoaded || c.cacheFailed || c.cacheLoading || c.cacheID != "" {
 		c.releaseCache()
 	}
-}
-
-func (c *rulesController) saveText(projectID, text string) bool {
-	if !c.applyText(projectID, text) {
-		return false
-	}
-	c.invalidate()
-	return true
 }
 
 func (c *rulesController) applyText(projectID, text string) bool {

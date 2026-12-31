@@ -9,10 +9,10 @@ import (
 )
 
 type completedResponsesReply struct {
-	text             string
-	reasoning        string
-	toolCalls        []models.LLMToolCall
-	incompleteReason string
+	text         string
+	reasoning    string
+	toolCalls    []models.LLMToolCall
+	finishReason FinishReason
 }
 
 func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) (completedResponsesReply, error) {
@@ -35,21 +35,22 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 		if err != nil {
 			return completedResponsesReply{}, normalizeError(err)
 		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			apiErr := readHTTPError(ctx, resp)
+			if apiErr.Kind != ErrHTTP || !retryResponsesRequest(&req, resp.StatusCode, apiErr.Body) {
+				return completedResponsesReply{}, apiErr
+			}
+			lastErr = apiErr
+			continue
+		}
 		var readErr error
 		data, readErr = readCompletionBody(resp.Body)
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return completedResponsesReply{}, readErr
 		}
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			lastErr = nil
-			break
-		}
-		text := string(data)
-		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
-		if !retryResponsesRequest(&req, resp.StatusCode, text) {
-			return completedResponsesReply{}, lastErr
-		}
+		lastErr = nil
+		break
 	}
 	if lastErr != nil {
 		return completedResponsesReply{}, lastErr
@@ -98,9 +99,12 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 		textParts = append(textParts, root.OutputText)
 	}
 	prose, reasoning := StripThinkTags(strings.Join(textParts, ""), false)
-	var incomplete string
+	var finishReason FinishReason
 	if root.IncompleteDetails != nil {
-		incomplete = root.IncompleteDetails.Reason
+		finishReason = normalizeFinishReason(root.IncompleteDetails.Reason)
+	}
+	if finishReason.reason == "" {
+		finishReason = normalizeFinishReason(root.Status)
 	}
 	if root.Usage != nil && c.onUsage != nil {
 		emitted := prose != "" || len(toolCalls) > 0
@@ -109,10 +113,10 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 		}
 	}
 	return completedResponsesReply{
-		text:             prose,
-		reasoning:        reasoning,
-		toolCalls:        toolCalls,
-		incompleteReason: incomplete,
+		text:         prose,
+		reasoning:    reasoning,
+		toolCalls:    toolCalls,
+		finishReason: finishReason,
 	}, nil
 }
 
@@ -127,8 +131,8 @@ func (c *OpenAIResponses) CompleteTurn(ctx context.Context, req Request) (TurnRe
 	if err != nil {
 		return TurnResult{}, err
 	}
-	if req.FailOnLength && parsed.incompleteReason == "max_output_tokens" {
-		return TurnResult{}, &Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"}
+	if err := truncationError(req, parsed.finishReason); err != nil {
+		return TurnResult{}, err
 	}
 	return TurnResult{
 		Text:      parsed.text,
@@ -143,8 +147,8 @@ func (c *OpenAIResponses) CompleteToolCall(ctx context.Context, req Request) ([]
 	if err != nil {
 		return nil, err
 	}
-	if req.FailOnLength && parsed.incompleteReason == "max_output_tokens" {
-		return nil, &Error{Kind: ErrTruncated, Detail: "工具调用输出被截断"}
+	if err := truncationError(req, parsed.finishReason); err != nil {
+		return nil, err
 	}
 	if len(parsed.toolCalls) == 0 {
 		return nil, &Error{Kind: ErrEmptyResponse, Detail: "Responses API 未返回工具调用"}

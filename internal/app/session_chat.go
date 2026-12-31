@@ -79,8 +79,8 @@ func (s *Session) ClearConversation(a *App) {
 	}
 	a.writer.withdrawn = nil
 	s.tokenCache = nil
-	a.writer.chatReplyOpen = nil
-	a.writer.chatThinkingOpen = nil
+	clear(a.writer.chatReplyOpen)
+	clear(a.writer.chatThinkingOpen)
 	if runtime.ClearConversation(&s.Payload) {
 		s.scheduleSave(a)
 	}

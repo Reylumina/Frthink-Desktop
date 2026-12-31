@@ -27,24 +27,26 @@ import (
 )
 
 const (
-	githubRepo      = "Reylumina/Frthink-Desktop"
-	releasePageURL  = "https://github.com/" + githubRepo + "/releases/latest"
-	downloadBaseURL = "https://github.com/" + githubRepo + "/releases/download/"
-	setupAssetName  = "FrthinkSetup.exe"
-	probeTimeout    = 6 * time.Second
-	maxReleaseBytes = 1 << 20
+	githubRepo             = "Reylumina/Frthink-Desktop"
+	downloadBaseURL        = "https://github.com/" + githubRepo + "/releases/download/"
+	defaultReleasePageURL  = "https://github.com/" + githubRepo + "/releases/latest"
+	defaultReleaseAPIURL   = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
+	defaultManifestBaseURL = downloadBaseURL
+	setupAssetName         = "FrthinkSetup.exe"
+	probeTimeout           = 6 * time.Second
+	maxReleaseBytes        = 1 << 20
 )
 
 var (
-	releaseAPIURL  = "https://api.github.com/repos/" + githubRepo + "/releases/latest"
 	errRateLimited = errors.New("GitHub API 触发频率限制 (HTTP 403)，请稍后重试或配置镜像/代理")
+	errUpdateBusy  = errors.New("已有更新安装或重启正在进行")
 )
 
 // ErrNoUpdatePublished reports that the release API has no published release.
 var ErrNoUpdatePublished = errors.New("no release published")
 
-// Progress receives the installer bytes downloaded so far and the total size
-// when the server reports one.
+// Progress receives the installer bytes downloaded so far and the trusted
+// total size from release metadata.
 type Progress func(downloaded, total int64)
 
 // Candidate is a newer published release and the download that installs it.
@@ -63,6 +65,26 @@ type Backend interface {
 	Relaunch() error
 }
 
+type updateRuntime struct {
+	client                                                  *http.Client
+	releaseAPIURL, releasePageURL, manifestBaseURL, tempDir string
+	mirrors                                                 []string
+	slowGrace                                               time.Duration
+	minDownloadRate                                         int64
+	hasActiveProxy                                          func(*http.Client, string) bool
+	startSetup                                              func(string) error
+	quit                                                    func()
+	now                                                     func() time.Time
+}
+
+func defaultUpdateRuntime() updateRuntime {
+	return updateRuntime{
+		client: newHTTPClient(), releaseAPIURL: defaultReleaseAPIURL, releasePageURL: defaultReleasePageURL, manifestBaseURL: defaultManifestBaseURL,
+		tempDir: os.TempDir(), mirrors: []string{defaultGitHubMirror}, slowGrace: defaultSlowGrace, minDownloadRate: defaultMinDownloadRate,
+		hasActiveProxy: requestUsesProxy, now: time.Now, startSetup: func(path string) error { return newSetupCommand(path).Start() }, quit: mygo.App.Quit,
+	}
+}
+
 type httpStatusError struct {
 	code int
 }
@@ -71,23 +93,56 @@ func (e *httpStatusError) Error() string {
 	return fmt.Sprintf("HTTP %d", e.code)
 }
 
+type jobState uint8
+
+const (
+	jobIdle jobState = iota
+	jobDownloading
+	jobStaged
+	jobRelaunching
+)
+
+// updateJob is the sole owner of one update lifecycle under ReleaseBackend.mu.
+type updateJob struct {
+	state  jobState
+	staged *stagedSetup
+	cancel context.CancelFunc
+}
+
+func (j *updateJob) resetLocked() {
+	if j.cancel != nil {
+		j.cancel()
+		j.cancel = nil
+	}
+	if j.staged != nil {
+		j.staged.remove()
+		j.staged = nil
+	}
+	j.state = jobIdle
+}
+
 // ReleaseBackend implements Backend against GitHub releases and their mirror
 // proxies.
 type ReleaseBackend struct {
-	mu        sync.RWMutex
-	client    *http.Client
-	mirror    string
-	setupPath string
+	mu      sync.RWMutex
+	runtime updateRuntime
+	mirror  string
+	job     updateJob
 }
 
-// NewReleaseBackend returns a ReleaseBackend using the default update HTTP
-// client.
+// NewReleaseBackend returns a ReleaseBackend using the real platform runtime.
 func NewReleaseBackend() *ReleaseBackend {
-	return &ReleaseBackend{client: newHTTPClient()}
+	return newReleaseBackend(defaultUpdateRuntime())
+}
+
+func newReleaseBackend(rt updateRuntime) *ReleaseBackend {
+	return &ReleaseBackend{runtime: rt}
 }
 
 // Enabled reports whether the running build can update itself in place.
-func (b *ReleaseBackend) Enabled() bool { return mygo.Updater.Enabled() }
+func (b *ReleaseBackend) Enabled() bool {
+	return mygo.Updater.Enabled()
+}
 
 // SetMirror sets the optional custom mirror prefix.
 func (b *ReleaseBackend) SetMirror(mirror string) {
@@ -102,74 +157,143 @@ func (b *ReleaseBackend) currentMirror() string {
 	return b.mirror
 }
 
-func (b *ReleaseBackend) takeSetupPath() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	path := b.setupPath
-	b.setupPath = ""
-	return path
-}
-
-func (b *ReleaseBackend) setSetupPath(path string) {
-	b.mu.Lock()
-	previous := b.setupPath
-	b.setupPath = path
-	b.mu.Unlock()
-	if previous != "" && previous != path {
-		_ = os.Remove(previous)
-	}
-}
-
 // Check returns a candidate when the latest release is newer than this build,
 // or nil when the build is current.
 func (b *ReleaseBackend) Check(ctx context.Context) (*Candidate, error) {
 	mirror := b.currentMirror()
-	release, err := fetchLatestRelease(ctx, b.client, mirror)
+	release, err := b.runtime.fetchLatestRelease(ctx, mirror)
 	if err != nil {
 		return nil, err
 	}
-	latest := strings.TrimPrefix(strings.TrimSpace(release.TagName), "v")
+	tag := strings.TrimSpace(release.TagName)
+	latest := strings.TrimPrefix(tag, "v")
 	if latest == "" || CompareVersions(latest, version.Version) <= 0 {
 		return nil, nil
 	}
-	assetURL, assetSize := release.setupAsset()
-	if assetURL == "" {
-		assetURL = downloadBaseURL + strings.TrimSpace(release.TagName) + "/" + setupAssetName
+	source, err := b.runtime.resolveSetupSource(ctx, release, latest)
+	if err != nil {
+		return nil, err
 	}
 	candidate := &Candidate{Version: latest, Notes: release.Body}
 	candidate.Install = func(runCtx context.Context, progress Progress) error {
-		// Remove a previously downloaded installer before fetching a new one
-		// so temp installers do not pile up across retries.
-		if previous := b.takeSetupPath(); previous != "" {
-			_ = os.Remove(previous)
-		}
-		cleanupStaleSetupFiles(os.TempDir(), time.Now())
-		path, err := downloadSetup(runCtx, b.client, b.currentMirror(), assetURL, assetSize, progress)
-		if err != nil {
-			return err
-		}
-		b.setSetupPath(path)
-		return nil
+		return b.install(runCtx, source, progress)
 	}
 	return candidate, nil
+}
+
+func (b *ReleaseBackend) install(ctx context.Context, source setupSource, progress Progress) error {
+	b.mu.Lock()
+	if b.job.state != jobIdle && b.job.state != jobStaged {
+		b.mu.Unlock()
+		return errUpdateBusy
+	}
+	b.job.resetLocked()
+	staged, err := newStagedSetup(b.runtime.tempDir)
+	if err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	jobCtx, cancel := context.WithCancel(ctx)
+	b.job.cancel, b.job.staged, b.job.state = cancel, staged, jobDownloading
+	b.mu.Unlock()
+	cleanupStaleSetupFiles(b.runtime.tempDir, b.runtime.now())
+	err = b.runtime.downloadInto(jobCtx, staged, b.currentMirror(), source, progress)
+	b.mu.Lock()
+	if err != nil {
+		b.job.resetLocked()
+	} else {
+		b.job.cancel()
+		b.job.state = jobStaged
+	}
+	b.mu.Unlock()
+	return err
+}
+
+func (rt updateRuntime) resolveSetupSource(ctx context.Context, release *releaseInfo, latest string) (setupSource, error) {
+	tag := strings.TrimSpace(release.TagName)
+	asset, ok := release.setupAsset()
+	assetURL := strings.TrimSpace(asset.BrowserDownloadURL)
+	if assetURL == "" {
+		assetURL = downloadBaseURL + tag + "/" + setupAssetName
+	}
+	if !ok || asset.Size <= 0 {
+		return setupSource{}, errSetupSizeMissing
+	}
+	if asset.Size > maxSetupBytes {
+		return setupSource{}, errors.New("更新安装程序超过大小上限")
+	}
+	var (
+		digest setupDigest
+		err    error
+	)
+	if raw := strings.TrimSpace(asset.Digest); raw != "" {
+		digest, err = parseReleaseDigest(raw)
+	} else {
+		digest, err = rt.fetchSetupManifest(ctx, rt.manifestBaseURL+tag+"/"+setupManifestName)
+	}
+	if err != nil {
+		return setupSource{}, err
+	}
+	return newSetupSource(latest, assetURL, asset.Size, digest)
 }
 
 // Relaunch starts the downloaded setup program silently and quits this app so
 // the installer can replace it.
 func (b *ReleaseBackend) Relaunch() error {
-	b.mu.RLock()
-	setupPath := b.setupPath
-	b.mu.RUnlock()
-	if setupPath == "" {
+	b.mu.Lock()
+	if b.job.state == jobIdle {
+		b.mu.Unlock()
 		return errors.New("尚未下载更新安装程序，请重新下载")
 	}
-	cmd := exec.Command(setupPath, "/S", "--wait-pid="+strconv.Itoa(os.Getpid()))
-	cmd.Dir = filepath.Dir(setupPath)
-	if err := cmd.Start(); err != nil {
+	if b.job.state != jobStaged {
+		b.mu.Unlock()
+		return errUpdateBusy
+	}
+	b.job.state = jobRelaunching
+	staged := b.job.staged
+	b.mu.Unlock()
+
+	artifact, err := verifySetup(staged.root, staged.name, staged.source)
+	if err != nil {
+		b.mu.Lock()
+		b.job.resetLocked()
+		b.mu.Unlock()
+		return err
+	}
+	defer artifact.Close()
+
+	b.mu.Lock()
+	info, statErr := staged.root.Stat(staged.name)
+	if statErr != nil || !os.SameFile(artifact.info, info) ||
+		info.Size() != artifact.info.Size() || !info.ModTime().Equal(artifact.info.ModTime()) {
+		b.job.resetLocked()
+		b.mu.Unlock()
+		if statErr != nil {
+			return fmt.Errorf("读取更新安装程序失败：%w", statErr)
+		}
+		return errors.New("更新安装程序在验证后发生变化")
+	}
+	path := staged.path
+	b.mu.Unlock()
+
+	if err := b.runtime.startSetup(path); err != nil {
+		b.mu.Lock()
+		b.job.state = jobStaged
+		b.mu.Unlock()
 		return fmt.Errorf("启动更新安装程序失败：%w", err)
 	}
-	mygo.App.Quit()
+	b.mu.Lock()
+	staged.remove()
+	b.job.staged = nil
+	b.mu.Unlock()
+	b.runtime.quit()
 	return nil
+}
+
+func newSetupCommand(path string) *exec.Cmd {
+	cmd := exec.Command(path, "/S", "--wait-pid="+strconv.Itoa(os.Getpid()))
+	cmd.Dir = filepath.Dir(path)
+	return cmd
 }
 
 func newHTTPClient() *http.Client {
@@ -197,18 +321,19 @@ type releaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Size               int64  `json:"size"`
+	Digest             string `json:"digest"`
 }
 
-func (r *releaseInfo) setupAsset() (string, int64) {
+func (r *releaseInfo) setupAsset() (releaseAsset, bool) {
 	for _, asset := range r.Assets {
 		if strings.EqualFold(asset.Name, setupAssetName) {
-			return asset.BrowserDownloadURL, asset.Size
+			return asset, true
 		}
 	}
-	return "", 0
+	return releaseAsset{}, false
 }
 
-func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string) (*releaseInfo, error) {
+func (rt updateRuntime) fetchLatestRelease(ctx context.Context, mirror string) (*releaseInfo, error) {
 	// Run the GitHub API probe and the parallel tag redirect race together so
 	// a rate-limited or blocked API never delays fallback by a full timeout.
 	raceCtx, cancelRace := context.WithCancel(ctx)
@@ -220,11 +345,11 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string)
 	}
 	tagCh := make(chan tagResult, 1)
 	go func() {
-		tag, err := fetchLatestReleaseTag(raceCtx, client, mirror)
+		tag, err := rt.fetchLatestReleaseTag(raceCtx, mirror)
 		tagCh <- tagResult{tag: tag, err: err}
 	}()
 
-	release, apiErr := fetchReleaseFromAPI(raceCtx, client)
+	release, apiErr := rt.fetchReleaseFromAPI(raceCtx)
 	if apiErr == nil || errors.Is(apiErr, ErrNoUpdatePublished) {
 		cancelRace()
 		return release, apiErr
@@ -236,16 +361,16 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, mirror string)
 	return nil, apiErr
 }
 
-func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*releaseInfo, error) {
+func (rt updateRuntime) fetchReleaseFromAPI(ctx context.Context) (*releaseInfo, error) {
 	attemptCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, releaseAPIURL, nil)
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, rt.releaseAPIURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "frthink-updater")
-	resp, err := client.Do(req)
+	resp, err := rt.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -269,14 +394,14 @@ func fetchReleaseFromAPI(ctx context.Context, client *http.Client) (*releaseInfo
 	return &release, nil
 }
 
-func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror string) (string, error) {
-	candidates := orderedMirrors(mirror, releasePageURL)
+func (rt updateRuntime) fetchLatestReleaseTag(ctx context.Context, mirror string) (string, error) {
+	candidates := orderedMirrors(mirror, rt.releasePageURL, rt.mirrors)
 	if len(candidates) == 0 {
 		return "", errors.New("没有可用的更新通道")
 	}
 	// If the author configured a custom mirror, honor it before racing fallbacks.
 	if strings.TrimSpace(mirror) != "" {
-		if tag, err := fetchReleaseTagOnce(ctx, client, candidates[0].url); err == nil && tag != "" {
+		if tag, err := fetchReleaseTagOnce(ctx, rt.client, candidates[0].url); err == nil && tag != "" {
 			return tag, nil
 		}
 		candidates = candidates[1:]
@@ -288,7 +413,7 @@ func fetchLatestReleaseTag(ctx context.Context, client *http.Client, mirror stri
 	attempts := make([]func(context.Context) (string, error), len(candidates))
 	for i, item := range candidates {
 		attempts[i] = func(ctx context.Context) (string, error) {
-			tag, err := fetchReleaseTagOnce(ctx, client, item.url)
+			tag, err := fetchReleaseTagOnce(ctx, rt.client, item.url)
 			if err == nil && tag == "" {
 				return "", errors.New("更新地址未返回版本信息")
 			}

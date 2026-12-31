@@ -164,7 +164,11 @@ func (b BodyText) MapUTF16(offset int) int {
 }
 
 // UTF16Len is the number of UTF-16 units in the normalized text.
-func (b BodyText) UTF16Len() int { return b.outputUnits }
+func (b BodyText) UTF16Len() int {
+	return b.outputUnits
+}
 
 // RuneLen is the number of UTF-8 runes in the normalized text.
-func (b BodyText) RuneLen() int { return utf8.RuneCountInString(b.Text) }
+func (b BodyText) RuneLen() int {
+	return utf8.RuneCountInString(b.Text)
+}

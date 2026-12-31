@@ -16,32 +16,26 @@ import (
 )
 
 const (
-	downloadTimeout  = 10 * time.Minute
-	headerTimeout    = 6 * time.Second
-	stallTimeout     = 12 * time.Second
-	progressInterval = time.Second / 10
-	maxSetupBytes    = 512 << 20
-	staleSetupMaxAge = time.Hour
+	downloadTimeout        = 10 * time.Minute
+	headerTimeout          = 6 * time.Second
+	stallTimeout           = 12 * time.Second
+	progressInterval       = time.Second / 10
+	maxSetupBytes          = 512 << 20
+	staleSetupMaxAge       = time.Hour
+	defaultSlowGrace       = 5 * time.Second
+	defaultMinDownloadRate = int64(64 << 10)
 )
 
-var defaultGitHubMirrors = []string{
-	"https://ghproxy.net/",
-}
+const defaultGitHubMirror = "https://ghproxy.net/"
 
-var (
-	slowGrace                       = 5 * time.Second
-	minDownloadRate           int64 = 64 << 10
-	errChannelTooSlow               = errors.New("下载通道速度过慢")
-	errInvalidSetupExecutable       = errors.New("下载的安装程序不是有效的 Windows 可执行文件")
-)
+var errChannelTooSlow = errors.New("下载通道速度过慢")
 
 type mirrorCandidate struct {
-	prefix string
-	url    string
+	prefix, url string
 }
 
-func orderedMirrors(custom string, rawURL string) []mirrorCandidate {
-	prefixes := mirrorPrefixes(custom)
+func orderedMirrors(custom, rawURL string, builtins []string) []mirrorCandidate {
+	prefixes := mirrorPrefixes(custom, builtins)
 	candidates := make([]mirrorCandidate, 0, len(prefixes)+1)
 	for _, prefix := range prefixes {
 		candidates = append(candidates, mirrorCandidate{
@@ -55,15 +49,15 @@ func orderedMirrors(custom string, rawURL string) []mirrorCandidate {
 	return candidates
 }
 
-func mirrorPrefixes(custom string) []string {
+func mirrorPrefixes(custom string, builtins []string) []string {
 	trimmed := strings.TrimSpace(custom)
-	out := make([]string, 0, len(defaultGitHubMirrors)+1)
+	out := make([]string, 0, len(builtins)+1)
 	if trimmed != "" {
 		out = append(out, trimmed)
 	}
-	for _, m := range defaultGitHubMirrors {
-		if m != trimmed {
-			out = append(out, m)
+	for _, mirror := range builtins {
+		if mirror != trimmed {
+			out = append(out, mirror)
 		}
 	}
 	return out
@@ -79,71 +73,71 @@ func applyMirrorPrefix(prefix, rawURL string) string {
 	return strings.TrimRight(prefix, "/") + "/" + rawURL
 }
 
-func downloadSetup(ctx context.Context, client *http.Client, mirror, rawURL string, knownSize int64, progress Progress) (string, error) {
-	if knownSize > maxSetupBytes {
-		return "", fmt.Errorf("更新安装程序超过大小上限")
+func (rt updateRuntime) downloadInto(ctx context.Context, staged *stagedSetup, mirror string, source setupSource, progress Progress) error {
+	if err := source.validate(); err != nil {
+		return err
 	}
 	downloadCtx, cancelDownload := context.WithTimeout(ctx, downloadTimeout)
 	defer cancelDownload()
 
-	candidates := orderedMirrors(mirror, rawURL)
+	candidates := orderedMirrors(mirror, source.url, rt.mirrors)
 	var lastErr error
 
 	// Honor an explicit custom mirror first; fall through to parallel racing if it fails.
 	if strings.TrimSpace(mirror) != "" {
-		path, err := downloadSetupFromURL(downloadCtx, client, candidates[0].url, knownSize, progress, len(candidates) > 1)
+		err := rt.downloadFromURL(downloadCtx, staged, candidates[0].url, source, progress, len(candidates) > 1)
 		if err == nil {
-			return path, nil
+			return nil
 		}
 		lastErr = err
 		if downloadCtx.Err() != nil {
-			return "", err
+			return err
 		}
 		candidates = candidates[1:]
 	}
 
 	// With a system proxy active, direct GitHub usually beats public mirrors.
 	// Try it once while mirrors remain as fallback before racing them.
-	if len(candidates) > 1 && hasActiveProxy(client, rawURL) {
-		path, err := downloadSetupFromURL(downloadCtx, client, rawURL, knownSize, progress, true)
+	if len(candidates) > 1 && rt.hasActiveProxy(rt.client, source.url) {
+		err := rt.downloadFromURL(downloadCtx, staged, source.url, source, progress, true)
 		if err == nil {
-			return path, nil
+			return nil
 		}
 		lastErr = err
 		if downloadCtx.Err() != nil {
-			return "", err
+			return err
 		}
 		candidates = slices.DeleteFunc(candidates, func(c mirrorCandidate) bool {
 			return c.prefix == ""
 		})
 	}
 
-	return raceSetupDownloads(downloadCtx, client, candidates, knownSize, progress, lastErr)
+	return rt.raceSetupDownloads(downloadCtx, staged, candidates, source, progress, lastErr)
 }
 
-func raceSetupDownloads(
+func (rt updateRuntime) raceSetupDownloads(
 	ctx context.Context,
-	client *http.Client,
+	staged *stagedSetup,
 	candidates []mirrorCandidate,
-	knownSize int64,
+	source setupSource,
 	progress Progress,
 	lastErr error,
-) (string, error) {
+) error {
 	for len(candidates) > 0 && ctx.Err() == nil {
-		winnerIndex, resp, cancelWinner, err := openFastestSetup(ctx, client, candidates)
+		winnerIndex, resp, cancelWinner, err := openFastestSetup(ctx, rt.client, candidates)
 		if err != nil {
 			lastErr = err
 			break
 		}
-		path, err := streamSetup(ctx, resp, cancelWinner, knownSize, progress, len(candidates) > 1)
+		err = rt.streamAndVerifySetup(ctx, staged, resp, cancelWinner, source, progress, len(candidates) > 1)
 		if err == nil {
-			return path, nil
+			return nil
 		}
 		lastErr = err
 		// Drop the failed/stalled channel and race the remaining channels.
 		candidates = slices.Delete(candidates, winnerIndex, winnerIndex+1)
 	}
-	return "", cmp.Or(lastErr, errors.New("没有可用的更新通道"))
+	return cmp.Or(lastErr, errors.New("没有可用的更新通道"))
 }
 
 // openFastestSetup races direct GitHub and mirror candidates until the
@@ -183,15 +177,41 @@ func openFastestSetup(ctx context.Context, client *http.Client, candidates []mir
 	return winner, result.resp, cancelWinner, nil
 }
 
-func downloadSetupFromURL(ctx context.Context, client *http.Client, url string, knownSize int64, progress Progress, abortOnSlow bool) (string, error) {
-	if knownSize > maxSetupBytes {
-		return "", fmt.Errorf("更新安装程序超过大小上限")
+func (rt updateRuntime) downloadFromURL(ctx context.Context, staged *stagedSetup, url string, source setupSource, progress Progress, abortOnSlow bool) error {
+	if err := source.validate(); err != nil {
+		return err
 	}
-	resp, cancel, err := openSetupRequest(ctx, client, url)
+	resp, cancel, err := openSetupRequest(ctx, rt.client, url)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return streamSetup(ctx, resp, cancel, knownSize, progress, abortOnSlow)
+	return rt.streamAndVerifySetup(ctx, staged, resp, cancel, source, progress, abortOnSlow)
+}
+
+// streamAndVerifySetup stages one candidate and only returns success after
+// the independent trust gate accepts its size, SHA-256 digest and PE header.
+func (rt updateRuntime) streamAndVerifySetup(
+	ctx context.Context,
+	staged *stagedSetup,
+	resp *http.Response,
+	cancel context.CancelFunc,
+	source setupSource,
+	progress Progress,
+	abortOnSlow bool,
+) error {
+	if err := rt.streamSetup(ctx, staged, resp, cancel, source.size, progress, abortOnSlow); err != nil {
+		return err
+	}
+	artifact, err := verifySetup(staged.root, staged.name, source)
+	if err != nil {
+		return err
+	}
+	artifact.Close()
+	staged.source = source
+	if progress != nil {
+		progress(source.size, source.size)
+	}
+	return nil
 }
 
 // openSetupRequest starts one setup download attempt with the shared header
@@ -226,7 +246,15 @@ func openSetupRequest(ctx context.Context, client *http.Client, url string) (*ht
 	return resp, cancel, nil
 }
 
-func streamSetup(parentCtx context.Context, resp *http.Response, cancel context.CancelFunc, knownSize int64, progress Progress, abortOnSlow bool) (string, error) {
+func (rt updateRuntime) streamSetup(
+	ctx context.Context,
+	staged *stagedSetup,
+	resp *http.Response,
+	cancel context.CancelFunc,
+	expectedSize int64,
+	progress Progress,
+	abortOnSlow bool,
+) error {
 	abortRequest := func() {
 		if cancel != nil {
 			cancel()
@@ -236,34 +264,30 @@ func streamSetup(parentCtx context.Context, resp *http.Response, cancel context.
 		_ = resp.Body.Close()
 		abortRequest()
 	}()
-	file, err := os.CreateTemp("", "FrthinkSetup-*.exe")
+	if expectedSize <= 0 {
+		return errSetupSizeMissing
+	}
+	if expectedSize > maxSetupBytes {
+		return fmt.Errorf("更新安装程序超过大小上限")
+	}
+	file, err := staged.root.OpenFile(staged.name, os.O_WRONLY|os.O_TRUNC, 0)
 	if err != nil {
-		return "", err
+		return err
 	}
-	path := file.Name()
-	keep := false
-	defer func() {
-		if !keep {
-			_ = file.Close()
-			_ = os.Remove(path)
-		}
-	}()
-	total := resp.ContentLength
-	if total <= 0 {
-		total = knownSize
-	}
+	defer func() { _ = file.Close() }()
+	total := expectedSize
 	if progress != nil {
 		progress(0, total)
 	}
 	stallTimer := time.AfterFunc(stallTimeout, abortRequest)
 	defer stallTimer.Stop()
 
-	started := time.Now()
+	started := rt.now()
 	var downloaded atomic.Int64
 	var slowAborted atomic.Bool
 	if abortOnSlow {
-		slowTimer := time.AfterFunc(slowGrace, func() {
-			if channelTooSlow(slowGrace, downloaded.Load()) {
+		slowTimer := time.AfterFunc(rt.slowGrace, func() {
+			if rt.channelTooSlow(rt.slowGrace, downloaded.Load()) {
 				slowAborted.Store(true)
 				abortRequest()
 			}
@@ -271,28 +295,28 @@ func streamSetup(parentCtx context.Context, resp *http.Response, cancel context.
 		defer slowTimer.Stop()
 	}
 
-	limited := io.LimitReader(resp.Body, maxSetupBytes+1)
+	limited := io.LimitReader(resp.Body, expectedSize+1)
 	buf := make([]byte, 32<<10)
-	lastReport := time.Now()
+	lastReport := started
 	for {
 		n, readErr := limited.Read(buf)
 		if n > 0 {
 			stallTimer.Reset(stallTimeout)
 			downloaded.Add(int64(n))
 			current := downloaded.Load()
-			if current > maxSetupBytes {
-				return "", fmt.Errorf("更新安装程序超过大小上限")
+			if current > expectedSize {
+				return sizeMismatchError(expectedSize, current)
 			}
-			if abortOnSlow && channelTooSlow(time.Since(started), current) {
+			if abortOnSlow && rt.channelTooSlow(time.Since(started), current) {
 				slowAborted.Store(true)
 				abortRequest()
-				return "", errChannelTooSlow
+				return errChannelTooSlow
 			}
 			if _, err := file.Write(buf[:n]); err != nil {
-				return "", err
+				return err
 			}
-			now := time.Now()
-			if progress != nil && (now.Sub(lastReport) >= progressInterval || (total > 0 && current == total)) {
+			now := rt.now()
+			if progress != nil && now.Sub(lastReport) >= progressInterval {
 				progress(current, total)
 				lastReport = now
 			}
@@ -304,46 +328,24 @@ func streamSetup(parentCtx context.Context, resp *http.Response, cancel context.
 			break
 		}
 		if slowAborted.Load() {
-			return "", errChannelTooSlow
+			return errChannelTooSlow
 		}
-		if parentCtx.Err() == nil && errors.Is(readErr, context.Canceled) {
-			return "", errors.New("下载通道长时间无响应")
+		if ctx.Err() == nil && errors.Is(readErr, context.Canceled) {
+			return errors.New("下载通道长时间无响应")
 		}
-		return "", readErr
+		return readErr
 	}
 	if err := file.Close(); err != nil {
-		return "", err
-	}
-	if err := validateSetupExecutable(path); err != nil {
-		return "", err
-	}
-	keep = true
-	if progress != nil {
-		progress(downloaded.Load(), total)
-	}
-	return path, nil
-}
-
-func channelTooSlow(elapsed time.Duration, downloaded int64) bool {
-	return elapsed >= slowGrace && downloaded*int64(time.Second) < minDownloadRate*int64(elapsed)
-}
-
-// validateSetupExecutable rejects HTML error pages and other 2xx responses
-// that a mirror may return in place of the Windows setup executable.
-func validateSetupExecutable(path string) error {
-	file, err := os.Open(path)
-	if err != nil {
 		return err
 	}
-	defer func() { _ = file.Close() }()
-	var magic [2]byte
-	if _, err := io.ReadFull(file, magic[:]); err != nil {
-		return errInvalidSetupExecutable
-	}
-	if magic != [2]byte{'M', 'Z'} {
-		return errInvalidSetupExecutable
+	if current := downloaded.Load(); current != expectedSize {
+		return sizeMismatchError(expectedSize, current)
 	}
 	return nil
+}
+
+func (rt updateRuntime) channelTooSlow(elapsed time.Duration, downloaded int64) bool {
+	return elapsed >= rt.slowGrace && downloaded*int64(time.Second) < rt.minDownloadRate*int64(elapsed)
 }
 
 // cleanupStaleSetupFiles removes abandoned installers from previous runs.

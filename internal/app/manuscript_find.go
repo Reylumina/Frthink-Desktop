@@ -31,8 +31,13 @@ func findStateFor(s *Session) *findState {
 	return s.find
 }
 
-func (state *findState) bump()  { state.rev.Set(state.rev.Peek() + 1) }
-func (state *findState) close() { state.open.Set(false) }
+func (state *findState) bump() {
+	state.rev.Set(state.rev.Peek() + 1)
+}
+
+func (state *findState) close() {
+	state.open.Set(false)
+}
 
 func (state *findState) toggle(s *Session) {
 	if state.open.Peek() {

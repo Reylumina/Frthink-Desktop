@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"frthink/internal/core/archive"
@@ -32,19 +31,13 @@ func (s *Service) SaveSettingsJSON(data []byte) error {
 	return s.store.SaveSettingsJSON(data)
 }
 
-// SettingsFromMergedMap decodes a merged settings map while preserving local
-// machine-specific values from previous.
-func SettingsFromMergedMap(local map[string]json.RawMessage, previous models.AppSettings) (models.AppSettings, error) {
-	return archive.SettingsFromMergedMap(local, previous)
-}
-
 // BackupCorpusNode returns the serializable corpus node expected by full backups.
-func BackupCorpusNode(settings models.AppSettings) any {
+func BackupCorpusNode(settings models.AppSettings) *archive.PortableCorpusNode {
 	return archive.BackupCorpusNode(settings)
 }
 
 // ApplyBackupSettings overlays keys present in raw onto dst without writing disk.
-func ApplyBackupSettings(dst *models.AppSettings, raw json.RawMessage) error {
+func ApplyBackupSettings(dst *models.AppSettings, raw []byte) error {
 	return archive.ApplyBackupSettings(dst, raw)
 }
 
@@ -54,6 +47,6 @@ func MergeUniverseEntries(dst *models.AppSettings, entries []models.UniverseEntr
 }
 
 // MergeBackupCorpus folds an archived corpus JSON node into dst.
-func MergeBackupCorpus(dst *models.AppSettings, raw json.RawMessage) (bool, error) {
+func MergeBackupCorpus(dst *models.AppSettings, raw []byte) (bool, error) {
 	return archive.MergeBackupCorpus(dst, raw)
 }

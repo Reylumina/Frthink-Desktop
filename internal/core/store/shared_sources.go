@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"frthink/internal/core/models"
@@ -127,10 +128,9 @@ func sharedSourceStats(content string) (int, string) {
 	return count, text
 }
 
-// migrateSharedSourceContents externalizes inline legacy Content into one
-// encrypted file per document. If any write fails it leaves the inline library
-// untouched so the caller still sees the original data.
-func (s *Store) migrateSharedSourceContents(file *sharedSourcesFile) bool {
+// migrateSharedSourceContentsLocked externalizes legacy inline Content. A failed
+// write leaves the inline index untouched so callers can read it and report the error.
+func (s *Store) migrateSharedSourceContentsLocked(file *sharedSourcesFile) error {
 	hasInline := false
 	for _, entry := range file.Documents {
 		if entry.Content != "" {
@@ -139,44 +139,43 @@ func (s *Store) migrateSharedSourceContents(file *sharedSourcesFile) bool {
 		}
 	}
 	if !hasInline {
-		return true
+		return nil
 	}
-	type migrated struct {
-		index   int
-		runes   int
-		preview string
-	}
-	ready := make([]migrated, 0, len(file.Documents))
-	for index := range file.Documents {
-		entry := &file.Documents[index]
+	migrated := *file
+	migrated.Documents = slices.Clone(file.Documents)
+	for index := range migrated.Documents {
+		entry := &migrated.Documents[index]
 		if entry.Content == "" {
 			continue
 		}
 		if err := s.writeEncryptedFile(s.sharedSourceContentPath(entry.ID), []byte(entry.Content)); err != nil {
-			return false
+			return err
 		}
 		runes, preview := sharedSourceStats(entry.Content)
-		ready = append(ready, migrated{index: index, runes: runes, preview: preview})
-	}
-	for _, item := range ready {
-		entry := &file.Documents[item.index]
 		entry.Content = ""
 		if entry.ContentRunes == 0 {
-			entry.ContentRunes = item.runes
+			entry.ContentRunes = runes
 		}
 		if entry.Preview == "" {
-			entry.Preview = item.preview
+			entry.Preview = preview
 		}
 	}
-	_ = s.writeSharedSourcesFile(*file)
-	return true
+	if err := s.writeSharedSourcesFile(migrated); err != nil {
+		return err
+	}
+	*file = migrated
+	return nil
 }
 
-// LoadSharedSourcesMeta reads only the shared reference index. A legacy
-// library with inline content is split into metadata plus content files on
-// first read; if that migration cannot write, the inline copy is returned as
-// before instead of losing access to the library.
+// LoadSharedSourcesMeta reads only the shared reference index, migrating legacy
+// inline content. Migration errors are returned while keeping inline metadata.
 func (s *Store) LoadSharedSourcesMeta() (SharedSourcesMeta, error) {
+	s.sharedSourcesMu.Lock()
+	defer s.sharedSourcesMu.Unlock()
+	return s.loadSharedSourcesMetaLocked()
+}
+
+func (s *Store) loadSharedSourcesMetaLocked() (SharedSourcesMeta, error) {
 	file, exists, err := s.readSharedSourcesFile()
 	if err != nil {
 		return SharedSourcesMeta{}, err
@@ -189,7 +188,7 @@ func (s *Store) LoadSharedSourcesMeta() (SharedSourcesMeta, error) {
 			Previews:     map[string]string{},
 		}, nil
 	}
-	migrated := s.migrateSharedSourceContents(&file)
+	migrateErr := s.migrateSharedSourceContentsLocked(&file)
 	meta := SharedSourcesMeta{
 		Version:      file.Version,
 		Documents:    make([]models.LocalSourceDocument, 0, len(file.Documents)),
@@ -197,12 +196,9 @@ func (s *Store) LoadSharedSourcesMeta() (SharedSourcesMeta, error) {
 		Previews:     make(map[string]string, len(file.Documents)),
 	}
 	for _, entry := range file.Documents {
-		runes := entry.ContentRunes
-		previewText := entry.Preview
 		content := entry.Content
-		if !migrated {
-			runes, previewText = sharedSourceStats(content)
-		} else if runes == 0 && content != "" {
+		runes, previewText := entry.ContentRunes, entry.Preview
+		if content != "" {
 			runes, previewText = sharedSourceStats(content)
 		}
 		doc := models.LocalSourceDocument{
@@ -220,12 +216,18 @@ func (s *Store) LoadSharedSourcesMeta() (SharedSourcesMeta, error) {
 		meta.ContentRunes[doc.ID] = runes
 		meta.Previews[doc.ID] = previewText
 	}
-	return meta, nil
+	return meta, migrateErr
 }
 
 // LoadSharedSourceContent reads one document's content on demand. A missing
-// content file is an empty document, not corruption.
+// content file is corruption when the index says the document has content.
 func (s *Store) LoadSharedSourceContent(id string) (string, error) {
+	s.sharedSourcesMu.Lock()
+	defer s.sharedSourcesMu.Unlock()
+	return s.loadSharedSourceContentLocked(id)
+}
+
+func (s *Store) loadSharedSourceContentLocked(id string) (string, error) {
 	data, exists, err := s.readEncryptedFile(s.sharedSourceContentPath(id))
 	if err != nil {
 		return "", err
@@ -239,7 +241,12 @@ func (s *Store) LoadSharedSourceContent(id string) (string, error) {
 	}
 	for _, entry := range file.Documents {
 		if entry.ID == id {
-			return entry.Content, nil
+			if entry.Content != "" {
+				return entry.Content, nil
+			}
+			if entry.ContentRunes > 0 {
+				return "", fmt.Errorf("%w: 共享资料 %q 的内容文件缺失", ErrCorrupted, id)
+			}
 		}
 	}
 	return "", nil
@@ -249,14 +256,16 @@ func (s *Store) LoadSharedSourceContent(id string) (string, error) {
 // document's content from its content file. Startup uses LoadSharedSourcesMeta
 // instead; this form serves backups and callers that need the full text.
 func (s *Store) LoadSharedSources() (SharedSources, error) {
-	meta, err := s.LoadSharedSourcesMeta()
+	s.sharedSourcesMu.Lock()
+	defer s.sharedSourcesMu.Unlock()
+	meta, err := s.loadSharedSourcesMetaLocked()
 	if err != nil {
 		return SharedSources{}, err
 	}
 	documents := make([]models.LocalSourceDocument, len(meta.Documents))
 	for index, doc := range meta.Documents {
 		if doc.Content == "" {
-			content, loadErr := s.LoadSharedSourceContent(doc.ID)
+			content, loadErr := s.loadSharedSourceContentLocked(doc.ID)
 			if loadErr != nil {
 				return SharedSources{}, loadErr
 			}
@@ -278,6 +287,12 @@ func (s *Store) SaveSharedSources(documents []models.LocalSourceDocument) error 
 // stats for metadata-only documents whose content files were written earlier,
 // as a streaming archive import does.
 func (s *Store) SaveSharedSourcesWithStats(documents []models.LocalSourceDocument, contentRunes map[string]int, previews map[string]string) error {
+	s.sharedSourcesMu.Lock()
+	defer s.sharedSourcesMu.Unlock()
+	return s.saveSharedSourcesWithStatsLocked(documents, contentRunes, previews)
+}
+
+func (s *Store) saveSharedSourcesWithStatsLocked(documents []models.LocalSourceDocument, contentRunes map[string]int, previews map[string]string) error {
 	if documents == nil {
 		documents = []models.LocalSourceDocument{}
 	}
@@ -317,7 +332,9 @@ func (s *Store) SaveSharedSourcesWithStats(documents []models.LocalSourceDocumen
 	if err := s.writeSharedSourcesFile(file); err != nil {
 		return err
 	}
-	s.cleanupSharedSourceFiles(keepFiles)
+	if err := s.cleanupSharedSourceFiles(keepFiles); err != nil {
+		return fmt.Errorf("shared-sources.json 已提交，但清理共享资料内容文件失败：%w", err)
+	}
 	return nil
 }
 
@@ -372,6 +389,8 @@ func applySharedSourceMetadata(entry *sharedSourceEntry, id, content string, exi
 // returns the rune count and preview for its index entry. The caller writes the
 // index later with SaveSharedSourcesWithStats.
 func (s *Store) SaveSharedSourceContent(id, content string) (int, string, error) {
+	s.sharedSourcesMu.Lock()
+	defer s.sharedSourcesMu.Unlock()
 	if id == "" {
 		return 0, "", errors.New("共享资料 id 不能为空")
 	}
@@ -389,17 +408,30 @@ func (s *Store) SaveSharedSourceContent(id, content string) (int, string, error)
 	return runes, previewText, nil
 }
 
-func (s *Store) cleanupSharedSourceFiles(keep map[string]bool) {
-	entries, err := os.ReadDir(s.sharedSourcesDir())
-	if err != nil {
-		return
+func (s *Store) cleanupSharedSourceFiles(keep map[string]bool) error {
+	dir := s.sharedSourcesDir()
+	info, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("共享资料目录 %q 不是目录", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".bin") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".bin") || keep[entry.Name()] {
 			continue
 		}
-		if !keep[entry.Name()] {
-			_ = os.Remove(filepath.Join(s.sharedSourcesDir(), entry.Name()))
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("删除共享资料内容文件 %q 失败：%w", entry.Name(), err))
 		}
 	}
+	return errors.Join(errs...)
 }

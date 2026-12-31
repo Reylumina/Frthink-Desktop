@@ -2,5 +2,10 @@
 
 package install
 
-func windowsDesktopDir() string        { return "" }
-func windowsStartMenuPrograms() string { return "" }
+func windowsDesktopDir() string {
+	return ""
+}
+
+func windowsStartMenuPrograms() string {
+	return ""
+}

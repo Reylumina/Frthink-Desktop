@@ -223,18 +223,18 @@ func extractResponsesError(reply *responsesReply, errObj *responsesErr, fallback
 	if reply != nil && reply.Error != nil {
 		errObj = reply.Error
 	}
+	detail := fallback
 	if errObj != nil {
 		if errObj.Message != "" {
-			return errObj.Message
-		}
-		if errObj.Code != "" {
-			return errObj.Code
+			detail = errObj.Message
+		} else if errObj.Code != "" {
+			detail = errObj.Code
 		}
 	}
-	if fallback != "" {
-		return fallback
+	if detail == "" {
+		detail = "Responses API 返回错误"
 	}
-	return "Responses API 返回错误"
+	return sanitizeErrorText(detail)
 }
 
 // retryResponsesRequest strips a rejected optional field on 4xx so Grok,

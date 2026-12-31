@@ -173,7 +173,7 @@ func (l StyleLibrary) ActiveEnabled(projectSelectedID string) *StyleSkill {
 	}
 	for i := range l.Skills {
 		if l.Skills[i].ID == targetID && l.Skills[i].Enabled {
-			return new(CloneStyleSkill(l.Skills[i]))
+			return new(l.Skills[i].Clone())
 		}
 	}
 	return nil
@@ -198,27 +198,27 @@ type ImportedAsset struct {
 	Replacements  []NameReplacement `json:"replacements,omitempty"`
 }
 
-// CloneStyleSkill deep-copies a StyleSkill and its nested slices.
-func CloneStyleSkill(src StyleSkill) StyleSkill {
-	out := src
-	out.Tags = slices.Clone(src.Tags)
-	out.AvoidPatterns = slices.Clone(src.AvoidPatterns)
-	if src.Examples != nil {
-		out.Examples = slices.Clone(src.Examples)
+// Clone deep-copies a style skill and its nested slices.
+func (s StyleSkill) Clone() StyleSkill {
+	out := s
+	out.Tags = slices.Clone(s.Tags)
+	out.AvoidPatterns = slices.Clone(s.AvoidPatterns)
+	if s.Examples != nil {
+		out.Examples = slices.Clone(s.Examples)
 		for i := range out.Examples {
-			out.Examples[i].Features = slices.Clone(src.Examples[i].Features)
+			out.Examples[i].Features = slices.Clone(s.Examples[i].Features)
 		}
 	}
 	return out
 }
 
-// CloneStyleLibrary deep-copies a StyleLibrary and all skills it holds.
-func CloneStyleLibrary(src StyleLibrary) StyleLibrary {
-	out := src
-	if src.Skills != nil {
-		out.Skills = make([]StyleSkill, len(src.Skills))
-		for i, skill := range src.Skills {
-			out.Skills[i] = CloneStyleSkill(skill)
+// Clone deep-copies a style library and all skills it holds.
+func (l StyleLibrary) Clone() StyleLibrary {
+	out := l
+	if l.Skills != nil {
+		out.Skills = make([]StyleSkill, len(l.Skills))
+		for i, skill := range l.Skills {
+			out.Skills[i] = skill.Clone()
 		}
 	}
 	return out

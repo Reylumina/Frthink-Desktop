@@ -62,7 +62,9 @@ func newUpdateController(a *App) *updateController {
 }
 
 // revSignal returns the revision signal that wakes the update card.
-func (u *updateController) revSignal() *ui.Signal[uint64] { return &u.updateRev }
+func (u *updateController) revSignal() *ui.Signal[uint64] {
+	return &u.updateRev
+}
 
 func (u *updateController) releaseBackend() updater.Backend {
 	if u.backend != nil {
@@ -102,7 +104,9 @@ func (u *updateController) syncUI(previousNotice string) {
 	}
 }
 
-func (u *updateController) startCheck() { u.runCheck(false) }
+func (u *updateController) startCheck() {
+	u.runCheck(false)
+}
 
 // StartAutoUpdateCheck runs one silent check after launch when the setting
 // allows it. Network and API failures leave no visible state; only a newer
@@ -125,12 +129,6 @@ func (u *updateController) StartAutoUpdateCheck() {
 			u.runCheck(true)
 		})
 	})
-}
-
-// StartAutoUpdateCheck delegates the launch update check to the update
-// controller while preserving the App method used by main.go.
-func (a *App) StartAutoUpdateCheck() {
-	a.updater.StartAutoUpdateCheck()
 }
 
 // availableNotice returns the version to advertise in the sidebar, or empty

@@ -16,6 +16,28 @@ import (
 // assistive technology share one stable label.
 const BookSwitcherName = "书目切换器"
 
+// Cover renders a book's cover artwork in sidebar rows.
+type Cover interface {
+	RenderCover(project models.Project, width, height float32)
+}
+
+// Chrome renders the sidebar's chrome slots and navigation rows.
+type Chrome interface {
+	NavRow(glyph *ui.SVG, label, path string)
+	NavIcon(glyph *ui.SVG, label, path string)
+	AppearanceButton()
+	RenderContext(showsChapters bool)
+	RenderTasks(narrow bool)
+}
+
+// NavigationActions handles sidebar navigation actions.
+type NavigationActions interface {
+	OpenTrash()
+	NewProject()
+	OpenProject(models.Project)
+	OpenUpdates()
+}
+
 // Props describes everything the sidebar rail needs from its owner.
 type Props struct {
 	Narrow      bool
@@ -46,17 +68,9 @@ type Props struct {
 	MotionPress style.Attr
 	MotionSwap  style.Attr
 
-	RenderCover            func(project models.Project, width, height float32)
-	RenderNavRow           func(label, path string)
-	RenderNavIcon          func(label, path string)
-	RenderAppearanceButton func()
-	RenderContext          func()
-	RenderTasks            func()
-
-	OnOpenTrash   func()
-	OnNewProject  func()
-	OnOpenProject func(models.Project)
-	OnOpenUpdates func()
+	Cover  Cover
+	Chrome Chrome
+	Nav    NavigationActions
 }
 
 // Render builds either the narrow icon rail or the wide workspace sidebar.
@@ -79,9 +93,7 @@ func Render(p Props) {
 			style.Padding(design.Space2, design.Space3, 0, design.Space4),
 			p.MotionSwap,
 		).Children(func() {
-			if p.RenderContext != nil {
-				p.RenderContext()
-			}
+			p.Chrome.RenderContext(p.ShowsChapters)
 		})
 		renderFooter(p)
 	})
@@ -113,8 +125,8 @@ func renderBookSwitcher(p Props) {
 	)
 	button.Description(title)
 	button.Children(func() {
-		if p.HasSession && p.RenderCover != nil {
-			p.RenderCover(p.ActiveProject, 24, 32)
+		if p.HasSession {
+			p.Cover.RenderCover(p.ActiveProject, 24, 32)
 		}
 		ui.Text(title).Style(
 			style.Font(p.UIFont),
@@ -130,24 +142,18 @@ func renderBookSwitcher(p Props) {
 				style.MaxLines(1),
 			)
 		}
-		if p.IconChevron != nil {
-			ui.Icon(p.IconChevron).Style(
-				style.Width(15),
-				style.Height(15),
-				kit.TextMuted(),
-			)
-		}
+		ui.Icon(p.IconChevron).Style(
+			style.Width(15),
+			style.Height(15),
+			kit.TextMuted(),
+		)
 	})
 	button.Menu(func(m *ui.Menu) {
 		m.Item("回收站").OnClick(func() {
-			if p.OnOpenTrash != nil {
-				p.OnOpenTrash()
-			}
+			p.Nav.OpenTrash()
 		})
 		m.Item("新建书项目").OnClick(func() {
-			if p.OnNewProject != nil {
-				p.OnNewProject()
-			}
+			p.Nav.NewProject()
 		})
 		m.Separator()
 		for _, project := range p.VisibleProjects {
@@ -156,9 +162,7 @@ func renderBookSwitcher(p Props) {
 				label = "● " + label
 			}
 			m.Item(label).OnClick(func() {
-				if p.OnOpenProject != nil {
-					p.OnOpenProject(project)
-				}
+				p.Nav.OpenProject(project)
 			})
 		}
 	})
@@ -178,14 +182,12 @@ func renderWorkbench(p Props) {
 				style.MaxLines(1),
 			)
 		})
-		if p.RenderNavRow != nil {
-			p.RenderNavRow("书架", "/library")
-			p.RenderNavRow("创作", p.WritePath)
-			p.RenderNavRow("阅读", p.ReadPath)
-			p.RenderNavRow("世界", p.WorldPath)
-			p.RenderNavRow("演绎", p.RoleplayPath)
-			p.RenderNavRow("宇宙", "/universe")
-		}
+		p.Chrome.NavRow(nil, "书架", "/library")
+		p.Chrome.NavRow(nil, "创作", p.WritePath)
+		p.Chrome.NavRow(nil, "阅读", p.ReadPath)
+		p.Chrome.NavRow(nil, "世界", p.WorldPath)
+		p.Chrome.NavRow(nil, "演绎", p.RoleplayPath)
+		p.Chrome.NavRow(nil, "宇宙", "/universe")
 	})
 }
 
@@ -196,19 +198,13 @@ func renderFooter(p Props) {
 		style.Gap(design.Space2),
 	).Children(func() {
 		kit.HairlineRule()
-		if p.RenderTasks != nil {
-			p.RenderTasks()
-		}
+		p.Chrome.RenderTasks(p.Narrow)
 		renderUpdateNotice(p)
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space1)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				if p.RenderNavRow != nil {
-					p.RenderNavRow("设置", "/settings")
-				}
+				p.Chrome.NavRow(nil, "设置", "/settings")
 			})
-			if p.RenderAppearanceButton != nil {
-				p.RenderAppearanceButton()
-			}
+			p.Chrome.AppearanceButton()
 		})
 	})
 }
@@ -232,38 +228,26 @@ func renderRail(p Props) {
 			p.MotionPress,
 		).Tooltip("新建书项目")
 		newBook.Children(func() {
-			if p.IconPlus != nil {
-				ui.Icon(p.IconPlus).Style(
-					style.Width(18),
-					style.Height(18),
-					kit.TextAccent(),
-				)
-			}
+			ui.Icon(p.IconPlus).Style(
+				style.Width(18),
+				style.Height(18),
+				kit.TextAccent(),
+			)
 		})
 		newBook.OnClick(func() {
-			if p.OnNewProject != nil {
-				p.OnNewProject()
-			}
+			p.Nav.NewProject()
 		})
 		ui.Spacer().Style(style.Grow(1))
-		if p.RenderNavIcon != nil {
-			p.RenderNavIcon("书架", "/library")
-			p.RenderNavIcon("创作", p.WritePath)
-			p.RenderNavIcon("阅读", p.ReadPath)
-			p.RenderNavIcon("世界", p.WorldPath)
-			p.RenderNavIcon("演绎", p.RoleplayPath)
-			p.RenderNavIcon("宇宙", "/universe")
-		}
-		if p.RenderAppearanceButton != nil {
-			p.RenderAppearanceButton()
-		}
-		if p.RenderTasks != nil {
-			p.RenderTasks()
-		}
+		p.Chrome.NavIcon(nil, "书架", "/library")
+		p.Chrome.NavIcon(nil, "创作", p.WritePath)
+		p.Chrome.NavIcon(nil, "阅读", p.ReadPath)
+		p.Chrome.NavIcon(nil, "世界", p.WorldPath)
+		p.Chrome.NavIcon(nil, "演绎", p.RoleplayPath)
+		p.Chrome.NavIcon(nil, "宇宙", "/universe")
+		p.Chrome.AppearanceButton()
+		p.Chrome.RenderTasks(p.Narrow)
 		renderRailUpdateNotice(p)
-		if p.RenderNavIcon != nil {
-			p.RenderNavIcon("设置", "/settings")
-		}
+		p.Chrome.NavIcon(nil, "设置", "/settings")
 	})
 }
 
@@ -294,13 +278,11 @@ func renderUpdateNotice(p Props) {
 				style.Justify(style.Center),
 				style.Align(style.Start),
 			).Children(func() {
-				if p.IconSpark != nil {
-					ui.Icon(p.IconSpark).Style(
-						style.Width(16),
-						style.Height(16),
-						kit.TextAccent(),
-					)
-				}
+				ui.Icon(p.IconSpark).Style(
+					style.Width(16),
+					style.Height(16),
+					kit.TextAccent(),
+				)
 			})
 			ui.Text(p.UpdateNoticeLabel).Style(
 				style.FontSize(design.TypeUISize),
@@ -312,9 +294,7 @@ func renderUpdateNotice(p Props) {
 		})
 	})
 	item.OnClick(func() {
-		if p.OnOpenUpdates != nil {
-			p.OnOpenUpdates()
-		}
+		p.Nav.OpenUpdates()
 	})
 }
 
@@ -334,17 +314,13 @@ func renderRailUpdateNotice(p Props) {
 		p.MotionPress,
 	).Tooltip(p.UpdateNoticeLabel)
 	item.Children(func() {
-		if p.IconSpark != nil {
-			ui.Icon(p.IconSpark).Style(
-				style.Width(18),
-				style.Height(18),
-				kit.TextAccent(),
-			)
-		}
+		ui.Icon(p.IconSpark).Style(
+			style.Width(18),
+			style.Height(18),
+			kit.TextAccent(),
+		)
 	})
 	item.OnClick(func() {
-		if p.OnOpenUpdates != nil {
-			p.OnOpenUpdates()
-		}
+		p.Nav.OpenUpdates()
 	})
 }

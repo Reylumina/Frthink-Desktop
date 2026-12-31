@@ -72,7 +72,7 @@ func renderPendingTransitionBanner(c *ui.Context, p Props, sess *roleplay.Sessio
 // paginated playback when GalgameMode changes.
 func renderStageBody(p Props, sess *roleplay.Session) {
 	ui.Dynamic(func() {
-		if p.GalgameMode != nil && p.GalgameMode.Get() {
+		if p.GalgameMode.Get() {
 			renderGalgameStage(p, sess)
 		} else {
 			renderTranscript(p, sess)
@@ -84,7 +84,7 @@ func renderStageBody(p Props, sess *roleplay.Session) {
 // transcript mode ("列表模式") and Galgame paginated playback ("演出翻页").
 func renderPlaybackModeToggle(c *ui.Context, p Props) {
 	ui.Dynamic(func() {
-		galgame := p.GalgameMode != nil && p.GalgameMode.Get()
+		galgame := p.GalgameMode.Get()
 		ui.Row().Style(
 			style.Height(design.ControlHeightSmall),
 			style.Padding(2),
@@ -100,14 +100,10 @@ func renderPlaybackModeToggle(c *ui.Context, p Props) {
 			}),
 		).Children(func() {
 			renderModeChip(c, "列表模式", !galgame, func() {
-				if p.GalgameMode != nil {
-					p.GalgameMode.Set(false)
-				}
+				p.GalgameMode.Set(false)
 			})
 			renderModeChip(c, "演出翻页", galgame, func() {
-				if p.GalgameMode != nil {
-					p.GalgameMode.Set(true)
-				}
+				p.GalgameMode.Set(true)
 			})
 		})
 	})
@@ -188,9 +184,7 @@ func renderGalgameStage(p Props, sess *roleplay.Session) {
 		if p.OnStepPlayback != nil {
 			p.OnStepPlayback(turn.ID, clamped)
 		}
-		if p.Rev != nil {
-			p.Rev.Set(p.Rev.Peek() + 1)
-		}
+		p.Rev.Set(p.Rev.Peek() + 1)
 	}
 
 	ui.Column().Style(

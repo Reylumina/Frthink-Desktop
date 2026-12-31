@@ -34,12 +34,10 @@ type storedSessionV2 struct {
 	CreatedAt         models.Date        `json:"createdAt"`
 	UpdatedAt         models.Date        `json:"updatedAt"`
 }
-
 type storedStateV2 struct {
 	ID      string `json:"id"`
 	Payload string `json:"payload"`
 }
-
 type storedTurnV2 struct {
 	ID                 string            `json:"id"`
 	Action             ActionType        `json:"action,omitempty"`
@@ -87,10 +85,26 @@ func DecodeArchive(data []byte) (Archive, error) {
 	if err := json.Unmarshal(data, &header); err != nil {
 		return Archive{}, fmt.Errorf("%w: %v", ErrCorruptedArchive, err)
 	}
-	if header.FormatVersion >= ArchiveFormatV2 {
+	version := header.FormatVersion
+	if version == 0 {
+		version = ArchiveFormatV1
+	}
+	if version < ArchiveFormatV1 || version > ArchiveFormatV2 {
+		return Archive{}, fmt.Errorf("%w: %d", ErrUnsupportedArchiveVersion, version)
+	}
+	if version == ArchiveFormatV2 {
 		return decodeArchiveV2(data)
 	}
-	return decodeArchiveV1(data)
+	var legacy struct {
+		World json.RawMessage `json:"world"`
+	}
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return Archive{}, fmt.Errorf("%w: %v", ErrCorruptedArchive, err)
+	}
+	if w := strings.TrimSpace(string(legacy.World)); w != "" && w != "null" {
+		return decodeArchiveV1(data)
+	}
+	return decodeAndroidArchiveV1(data)
 }
 
 func decodeArchiveV1(data []byte) (Archive, error) {
@@ -326,91 +340,6 @@ func encodeArchiveV2(a Archive) ([]byte, error) {
 		raw.Sessions = append(raw.Sessions, ss)
 	}
 	return json.Marshal(raw)
-}
-
-// EncodeArchiveAndroid exports an Android v0.8.405-compatible flat v1
-// RoleplayArchive JSON payload where every World uses RoleplayWorldSurrogate
-// object/map shapes for facts, numbers, variableValues, and mailbox.
-func EncodeArchiveAndroid(a Archive) ([]byte, error) {
-	a.Normalize()
-	a.FormatVersion = ArchiveFormatV1
-	raw, err := json.Marshal(a)
-	if err != nil {
-		return nil, err
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, err
-	}
-	if wm, ok := obj["world"].(map[string]any); ok {
-		rewriteWorldAndroid(wm, a.World)
-	}
-	sessions, _ := obj["sessions"].([]any)
-	for i := range min(len(a.Sessions), len(sessions)) {
-		sm, _ := sessions[i].(map[string]any)
-		if sm == nil {
-			continue
-		}
-		if wm, ok := sm["world"].(map[string]any); ok {
-			rewriteWorldAndroid(wm, a.Sessions[i].World)
-		}
-		turns, _ := sm["turns"].([]any)
-		for j := range min(len(a.Sessions[i].Turns), len(turns)) {
-			t := a.Sessions[i].Turns[j]
-			tm, _ := turns[j].(map[string]any)
-			if tm == nil {
-				continue
-			}
-			if wm, ok := tm["beforeWorld"].(map[string]any); ok && t.BeforeWorld != nil {
-				rewriteWorldAndroid(wm, *t.BeforeWorld)
-			}
-			vars, _ := tm["variants"].([]any)
-			for k := range min(len(t.Variants), len(vars)) {
-				if vm, ok := vars[k].(map[string]any); ok && t.Variants[k].AfterWorld != nil {
-					if wm, ok := vm["afterWorld"].(map[string]any); ok {
-						rewriteWorldAndroid(wm, *t.Variants[k].AfterWorld)
-					}
-				}
-			}
-		}
-	}
-	return json.Marshal(obj)
-}
-
-func rewriteWorldAndroid(obj map[string]any, w World) {
-	w.Normalize()
-	facts, nums, varVals := make(map[string]string, len(w.Facts)), make(map[string]int, len(w.Numbers)), make(map[string]string, len(w.Variables))
-	for _, f := range w.Facts {
-		if f.ID != "" {
-			facts[f.ID] = f.Summary
-		}
-	}
-	for _, n := range w.Numbers {
-		if n.ID != "" {
-			nums[n.ID] = n.Value
-		}
-	}
-	for _, v := range w.Variables {
-		if v.ID != "" {
-			varVals[v.ID] = v.Value
-		}
-	}
-	obj["facts"], obj["numbers"], obj["variableValues"] = facts, nums, varVals
-	obj["mailbox"] = struct {
-		Messages []PhoneMessage `json:"messages"`
-	}{Messages: w.Mailbox}
-}
-
-// UnmarshalJSON decodes both Desktop JSON arrays and Android v0.8.405
-// RoleplayWorldSurrogate object/map shapes for facts, numbers, variableValues,
-// and mailbox.
-func (w *World) UnmarshalJSON(data []byte) error {
-	decoded, err := decodeWorldFlex(data)
-	if err != nil {
-		return err
-	}
-	*w = decoded
-	return nil
 }
 
 // decodeWorldFlex decodes either Desktop World JSON or Android v0.8.405

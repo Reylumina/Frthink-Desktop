@@ -174,7 +174,7 @@ func (c *settingsController) streamSettingSwitch() ui.Element {
 func (c *settingsController) settingsSkillsPage() {
 	a := c.app
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-		c.settingsSubHeader("新建技能", a.skills.newSkill)
+		c.settingsSubHeader("新建技能", a.skills.CreateSkill)
 		a.skills.workspace()
 	})
 }

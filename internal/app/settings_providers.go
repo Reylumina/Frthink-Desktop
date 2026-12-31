@@ -25,6 +25,7 @@ type providersController struct {
 	apiKeyDraft       string
 	apiKeyTimer       *time.Timer
 	settingsStatus    string
+	secrets           secretStore
 	apiKeys           map[string]string
 	chatModelOptions  map[string][]string
 	chatModelBusy     map[string]bool
@@ -36,10 +37,14 @@ type providersController struct {
 	reasoningBusy     map[string]bool
 }
 
-func newProvidersController(a *App) *providersController {
+func newProvidersController(a *App, secrets secretStore) *providersController {
+	if secrets == nil {
+		secrets = keyringSecretStore{}
+	}
 	return &providersController{
 		app:         a,
 		providerRev: ui.NewSignal[uint64](0),
+		secrets:     secrets,
 		apiKeys:     map[string]string{},
 	}
 }

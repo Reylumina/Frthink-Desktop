@@ -71,9 +71,7 @@ func pipelinePanel(p Props, expanded *ui.Signal[bool]) {
 			})
 			ui.Spacer().Style(style.Grow(1))
 			kit.TextAction("恢复默认").OnClick(func() {
-				if p.OnResetCategories != nil {
-					p.OnResetCategories()
-				}
+				p.Pipeline.ResetCategories()
 			})
 		})
 		ui.Show(expanded.Get, func() {
@@ -112,17 +110,15 @@ func pipelineCategoryRow(p Props, pref models.PromptBlockPreference, isFirst, is
 		scopeBadge(scopeLabel, scope)
 		sw := kit.Switch(enabled, "启用分类「"+pref.Category+"」")
 		sw.OnChange(func() {
-			if p.OnToggleCategory != nil {
-				p.OnToggleCategory(pref.Category, *enabled)
-			}
+			p.Pipeline.ToggleCategory(pref.Category, *enabled)
 		})
 		upBtn := kit.TextAction("上移")
 		if isFirst {
 			upBtn.Disabled(true)
 		}
 		upBtn.OnClick(func() {
-			if !isFirst && p.OnMoveCategory != nil {
-				p.OnMoveCategory(pref.Category, -1)
+			if !isFirst {
+				p.Pipeline.MoveCategory(pref.Category, -1)
 			}
 		})
 		downBtn := kit.TextAction("下移")
@@ -130,8 +126,8 @@ func pipelineCategoryRow(p Props, pref models.PromptBlockPreference, isFirst, is
 			downBtn.Disabled(true)
 		}
 		downBtn.OnClick(func() {
-			if !isLast && p.OnMoveCategory != nil {
-				p.OnMoveCategory(pref.Category, 1)
+			if !isLast {
+				p.Pipeline.MoveCategory(pref.Category, 1)
 			}
 		})
 	})

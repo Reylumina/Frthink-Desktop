@@ -70,8 +70,8 @@ func (c *worldController) ingestCharacterCard(s *Session, message models.ChatMes
 	}
 
 	c.setIngestActive(true)
-	providerCopy := *provider
-	settingsCopy := c.app.settings
+	providerCopy := provider.Clone()
+	settingsCopy := c.app.settings.Clone()
 	c.app.Toast("人物卡入库中…")
 
 	runSlotTask(c.app, &c.ingestTask, taskrun.KindCharacterIngest, "人物卡入库", 0, func(ctx context.Context, _ uint64) (models.CharacterCard, error) {

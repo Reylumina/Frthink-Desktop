@@ -128,7 +128,6 @@ type Props struct {
 // Render draws the roleplay workbench shell, header, tab bar, status/guard
 // banners, active tab body, and lightweight modal dialogs.
 func Render(p Props) {
-	p = p.withDefaults()
 	c := ui.Current()
 	lastTab := p.Tab.Peek()
 	ui.Column().Style(kit.FillAreaStyle, kit.BgPaper()).Children(func() {
@@ -185,67 +184,6 @@ func Render(p Props) {
 	renderPositionDialog(p)
 	renderBranchDialog(p)
 	renderStealthDialog(p)
-}
-
-func (p Props) withDefaults() Props {
-	if p.UIFont == "" {
-		p.UIFont = design.FontFamily
-	}
-	if p.Tab == nil {
-		p.Tab = ui.NewSignal(TabStage)
-	}
-	if p.PhoneTab == nil {
-		p.PhoneTab = ui.NewSignal(PhoneMessages)
-	}
-	if p.Rev == nil {
-		p.Rev = ui.NewSignal[uint64](0)
-	}
-	if p.Busy == nil {
-		p.Busy = ui.NewSignal(false)
-	}
-	if p.BusyLabel == nil {
-		p.BusyLabel = ui.NewSignal("")
-	}
-	if p.StatusText == nil {
-		p.StatusText = ui.NewSignal("")
-	}
-	if p.ErrorText == nil {
-		p.ErrorText = ui.NewSignal("")
-	}
-	if p.Input == nil {
-		p.Input = ui.NewSignal("")
-	}
-	if p.PhonePeerID == nil {
-		p.PhonePeerID = ui.NewSignal(GroupChatPeerID)
-	}
-	if p.PhoneInput == nil {
-		p.PhoneInput = ui.NewSignal("")
-	}
-	if p.MomentInput == nil {
-		p.MomentInput = ui.NewSignal("")
-	}
-	if p.GalgameMode == nil {
-		p.GalgameMode = ui.NewSignal(false)
-	}
-	if p.SummaryDialogOpen == nil {
-		p.SummaryDialogOpen = ui.NewSignal(false)
-	}
-	if p.SummaryText == nil {
-		p.SummaryText = ui.NewSignal("")
-	}
-	if p.PositionDialogOpen == nil {
-		p.PositionDialogOpen = ui.NewSignal(false)
-	}
-	if p.BranchDialogOpen == nil {
-		p.BranchDialogOpen = ui.NewSignal(false)
-	}
-	if p.BranchTitleInput == nil {
-		p.BranchTitleInput = ui.NewSignal("")
-	}
-	if p.StealthDialogOpen == nil {
-		p.StealthDialogOpen = ui.NewSignal(false)
-	}
-	return p
 }
 
 func renderHeader(p Props) {
@@ -491,18 +429,14 @@ func characterName(chars []models.CharacterCard, id string) string {
 }
 
 func bumpRev(p Props) {
-	if p.Rev != nil {
-		p.Rev.Set(p.Rev.Peek() + 1)
-	}
+	p.Rev.Set(p.Rev.Peek() + 1)
 	if p.OnWorldConfigChanged != nil {
 		p.OnWorldConfigChanged()
 	}
 }
 
 func bumpCharacters(p Props) {
-	if p.Rev != nil {
-		p.Rev.Set(p.Rev.Peek() + 1)
-	}
+	p.Rev.Set(p.Rev.Peek() + 1)
 	if p.OnCharactersChanged != nil {
 		p.OnCharactersChanged()
 	}

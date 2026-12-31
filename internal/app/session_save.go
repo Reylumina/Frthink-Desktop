@@ -35,7 +35,7 @@ func (s *Session) takeSnapshot(clone bool) saveSnapshot {
 	s.flushStreamBuffers()
 	payload := s.Payload
 	if clone {
-		payload = models.CloneProjectPayload(s.Payload)
+		payload = s.Payload.Clone()
 	}
 	bodySnapshot := s.Body.Snapshot()
 	bodyVersion := s.Body.Version()
@@ -166,25 +166,7 @@ func (s *Session) applySavedBody(result saveResult) {
 }
 
 func (a *App) replaceProject(project models.Project) {
-	replaced := false
-	a.shelf.mutateProjects(func(list *[]models.Project) bool {
-		for i := range *list {
-			if (*list)[i].ID == project.ID {
-				(*list)[i] = project
-				slices.SortStableFunc(*list, func(left, right models.Project) int {
-					// Project dates persist at whole-second precision; compare at
-					// that precision so the cached order matches a store reload.
-					lt := left.UpdatedAt.Truncate(time.Second)
-					rt := right.UpdatedAt.Truncate(time.Second)
-					return rt.Compare(lt)
-				})
-				replaced = true
-				return true
-			}
-		}
-		return false
-	})
-	if replaced {
+	if a.shelf.replaceProject(project) {
 		a.invalidateSidebar()
 	}
 }

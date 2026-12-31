@@ -15,14 +15,19 @@ import (
 	"frthink/internal/textutil"
 )
 
+// Actions handles the branches page's user actions.
+type Actions interface {
+	Back()
+	CreateBranch()
+	OpenBranch(models.Project)
+}
+
 // Props describes everything the branches page needs from its owner.
 type Props struct {
 	Found    bool
 	Project  models.Project
 	Branches []models.Project
-	OnBack   func()
-	OnCreate func()
-	OnOpen   func(models.Project)
+	Actions  Actions
 }
 
 // Render draws the branches page.
@@ -56,16 +61,8 @@ func Render(p Props) {
 						style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 					)
 				})
-				kit.SecondaryButton("返回").OnClick(func() {
-					if p.OnBack != nil {
-						p.OnBack()
-					}
-				})
-				kit.PrimaryButton("新建分支").OnClick(func() {
-					if p.OnCreate != nil {
-						p.OnCreate()
-					}
-				})
+				kit.SecondaryButton("返回").OnClick(p.Actions.Back)
+				kit.PrimaryButton("新建分支").OnClick(p.Actions.CreateBranch)
 			})
 
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
@@ -78,14 +75,14 @@ func Render(p Props) {
 					items[i] = branchItem{branch: branch, current: branch.ID == p.Project.ID}
 				}
 				ui.For(items, func(item branchItem) string { return item.branch.ID }, func(item branchItem) {
-					branchRow(p, item.branch, item.current)
+					branchRow(p.Actions, item.branch, item.current)
 				})
 			})
 		})
 	})
 }
 
-func branchRow(p Props, branch models.Project, current bool) {
+func branchRow(actions Actions, branch models.Project, current bool) {
 	c := ui.Current()
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
@@ -158,8 +155,8 @@ func branchRow(p Props, branch models.Project, current bool) {
 		}
 	})
 	row.OnClick(func() {
-		if !current && p.OnOpen != nil {
-			p.OnOpen(branch)
+		if !current {
+			actions.OpenBranch(branch)
 		}
 	})
 }

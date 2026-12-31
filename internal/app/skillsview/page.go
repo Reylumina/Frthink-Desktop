@@ -30,47 +30,49 @@ type Selection interface {
 	Set(string)
 }
 
+// Actions handles skill list operations.
+type Actions interface {
+	SelectSkill(id string)
+	CreateSkill()
+	ImportSkill()
+	DeleteSkill(id string)
+	ConfirmDelete(prompt string, accept func())
+	ToggleSkill(id string, enabled bool)
+}
+
+// WorkspaceActions handles preset, flavor-rule, forbidden-word and save actions.
+type WorkspaceActions interface {
+	AddPreset()
+	DeletePreset(id string)
+	AddFlavorRule()
+	DeleteFlavorRule(id string)
+	AddForbiddenWords(raw string)
+	RemoveForbiddenWord(word string)
+	SaveSkills() bool
+	Notify(text string)
+	RenderStyleLibrary()
+}
+
 // Props describes everything the skills workspace needs from its owner.
 type Props struct {
-	Skills                []models.Skill
-	GlobalPresets         *ui.Store[[]models.GlobalPresetItem]
-	AIFlavorRules         *ui.Store[[]models.AIFlavorRule]
-	ForbiddenWords        []string
-	ForbiddenDraft        *ui.Signal[string]
-	Selected              Selection
-	Narrow                bool
-	OnSelect              func(id string)
-	OnCreate              func()
-	OnImportSkill         func()
-	OnDelete              func(id string)
-	OnConfirmDelete       func(prompt string, accept func())
-	OnAddPreset           func()
-	OnDeletePreset        func(id string)
-	OnAddFlavorRule       func()
-	OnDeleteFlavorRule    func(id string)
-	OnAddForbiddenWords   func(raw string)
-	OnRemoveForbiddenWord func(word string)
-	OnToggle              func(id string, enabled bool)
-	OnSave                func() bool
-	OnToast               func(text string)
-	StyleLibContent       func()
-	StyleLibCount         int
+	Skills         []models.Skill
+	GlobalPresets  *ui.Store[[]models.GlobalPresetItem]
+	AIFlavorRules  *ui.Store[[]models.AIFlavorRule]
+	ForbiddenWords []string
+	ForbiddenDraft *ui.Signal[string]
+	Selected       Selection
+	Narrow         bool
+	StyleLibCount  int
+
+	Actions   Actions
+	Workspace WorkspaceActions
 }
 
 // Render draws the skills workspace: a master-detail pair at wide widths and a
 // stacked pair at narrow widths.
 func Render(p Props) {
 	selSig := p.Selected
-	if selSig == nil {
-		selSig = ui.NewSignal(PresetID)
-	}
-	selectID := func(id string) {
-		if p.OnSelect != nil {
-			p.OnSelect(id)
-			return
-		}
-		selSig.Set(id)
-	}
+	selectID := p.Actions.SelectSkill
 	if p.Narrow {
 		ui.ScrollView().Scrollbars(false).KeepScrollbars(false).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space4)).Children(func() {
@@ -112,9 +114,7 @@ func skillsList(p Props, selSig Selection, selectID func(string)) {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 		sectionLabel("技能")
 		ui.Spacer().Style(style.Grow(1))
-		if p.OnImportSkill != nil {
-			kit.TextAction("导入转通用").OnClick(p.OnImportSkill)
-		}
+		kit.TextAction("导入转通用").OnClick(p.Actions.ImportSkill)
 	})
 	if len(p.Skills) == 0 {
 		ui.Text("还没有技能").Style(
@@ -132,15 +132,9 @@ func skillsList(p Props, selSig Selection, selectID func(string)) {
 	sectionLabel("预设与规则")
 	ui.Column().Style(style.Gap(1)).Children(func() {
 		presetPreview := func() string {
-			if p.GlobalPresets == nil {
-				return ""
-			}
 			return presetSummary(p.GlobalPresets.Get())
 		}
 		flavorPreview := func() string {
-			if p.AIFlavorRules == nil {
-				return ""
-			}
 			return flavorSummary(p.AIFlavorRules.Get())
 		}
 		ui.DynamicOn(presetPreview, func(detail string) {
@@ -149,13 +143,11 @@ func skillsList(p Props, selSig Selection, selectID func(string)) {
 		ui.DynamicOn(flavorPreview, func(detail string) {
 			fixedSkillRow(FlavorID, "去 AI 味规则", detail, sel, selectID)
 		})
-		if p.StyleLibContent != nil {
-			styleDetail := "管理与学习写作风格"
-			if p.StyleLibCount > 0 {
-				styleDetail = "已收录文风技能"
-			}
-			fixedSkillRow(StyleLibID, "文风库", styleDetail, sel, selectID)
+		styleDetail := "管理与学习写作风格"
+		if p.StyleLibCount > 0 {
+			styleDetail = "已收录文风技能"
 		}
+		fixedSkillRow(StyleLibID, "文风库", styleDetail, sel, selectID)
 	})
 }
 
@@ -178,9 +170,7 @@ func skillRow(p Props, skill models.Skill, sel *ui.Selector[string], selectID fu
 		Trailing: func() {
 			enabled := new(skill.Enabled)
 			compactSwitch(enabled, "启用「"+skill.Name+"」", func() {
-				if p.OnToggle != nil {
-					p.OnToggle(skill.ID, *enabled)
-				}
+				p.Actions.ToggleSkill(skill.ID, *enabled)
 			})
 		},
 	})
@@ -217,20 +207,14 @@ func skillEditor(p Props, selected string) {
 		flavorRulesEditor(p)
 		return
 	case StyleLibID:
-		if p.StyleLibContent != nil {
-			p.StyleLibContent()
-			return
-		}
+		p.Workspace.RenderStyleLibrary()
+		return
 	}
 	skill := skillByID(p.Skills, selected)
 	if skill == nil {
 		ui.Column().Style(style.Padding(design.Space10), style.Gap(design.Space3)).Children(func() {
 			ui.Text("还没有技能").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600))
-			kit.TextAction("新建技能").OnClick(func() {
-				if p.OnCreate != nil {
-					p.OnCreate()
-				}
-			})
+			kit.TextAction("新建技能").OnClick(p.Actions.CreateSkill)
 		})
 		return
 	}
@@ -255,21 +239,14 @@ func skillEditor(p Props, selected string) {
 			// The page footer owns the one solid action; this saves the same document, so
 			// it is a secondary control rather than a second primary button.
 			kit.SecondaryButton("保存").OnClick(func() {
-				if p.OnSave != nil && p.OnSave() && p.OnToast != nil {
-					p.OnToast("已保存")
+				if p.Workspace.SaveSkills() {
+					p.Workspace.Notify("已保存")
 				}
 			})
 			kit.DangerAction("删除技能").OnClick(func() {
-				accept := func() {
-					if p.OnDelete != nil {
-						p.OnDelete(skill.ID)
-					}
-				}
-				if p.OnConfirmDelete != nil {
-					p.OnConfirmDelete(skillDeletePrompt(skill.Name), accept)
-				} else {
-					accept()
-				}
+				p.Actions.ConfirmDelete(skillDeletePrompt(skill.Name), func() {
+					p.Actions.DeleteSkill(skill.ID)
+				})
 			})
 		})
 	})
@@ -278,29 +255,16 @@ func skillEditor(p Props, selected string) {
 func presetItemsEditor(p Props) {
 	c := ui.Current()
 	store := p.GlobalPresets
-	if store == nil {
-		store = ui.NewStore([]models.GlobalPresetItem{})
-	}
 	saveNow := func() {
-		if p.OnSave != nil && p.OnSave() && p.OnToast != nil {
-			p.OnToast("已保存")
+		if p.Workspace.SaveSkills() {
+			p.Workspace.Notify("已保存")
 		}
 	}
 	ui.Column().Style(style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text("全局预设").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1))
 			kit.SecondaryButton("新增预设条目").OnClick(func() {
-				if p.OnAddPreset != nil {
-					p.OnAddPreset()
-					return
-				}
-				store.Update(func(list *[]models.GlobalPresetItem) {
-					*list = append(*list, models.GlobalPresetItem{
-						ID:      models.NewID(),
-						Title:   "新预设条目",
-						Enabled: true,
-					})
-				})
+				p.Workspace.AddPreset()
 			})
 		})
 		ui.Show(func() bool {
@@ -332,18 +296,10 @@ func presetItemsEditor(p Props) {
 				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 					kit.TextInput(title).Label("预设标题").Placeholder("预设标题").Style(style.Grow(1))
 					compactSwitch(enabled, "启用预设「"+current.Title+"」", func() {
-						if p.OnSave != nil {
-							p.OnSave()
-						}
+						p.Workspace.SaveSkills()
 					})
 					kit.DangerAction("删除").OnClick(func() {
-						if p.OnDeletePreset != nil {
-							p.OnDeletePreset(current.ID)
-							return
-						}
-						store.Update(func(list *[]models.GlobalPresetItem) {
-							*list = slices.DeleteFunc(*list, func(it models.GlobalPresetItem) bool { return it.ID == current.ID })
-						})
+						p.Workspace.DeletePreset(current.ID)
 					})
 				})
 				kit.TextArea(content).Label("预设内容").Placeholder("预设内容").Style(style.Height(110))
@@ -358,29 +314,16 @@ func presetItemsEditor(p Props) {
 func flavorRulesEditor(p Props) {
 	c := ui.Current()
 	store := p.AIFlavorRules
-	if store == nil {
-		store = ui.NewStore([]models.AIFlavorRule{})
-	}
 	saveNow := func() {
-		if p.OnSave != nil && p.OnSave() && p.OnToast != nil {
-			p.OnToast("已保存")
+		if p.Workspace.SaveSkills() {
+			p.Workspace.Notify("已保存")
 		}
 	}
 	ui.Column().Style(style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text("去 AI 味规则").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1))
 			kit.SecondaryButton("新增规则").OnClick(func() {
-				if p.OnAddFlavorRule != nil {
-					p.OnAddFlavorRule()
-					return
-				}
-				store.Update(func(list *[]models.AIFlavorRule) {
-					*list = append(*list, models.AIFlavorRule{
-						ID:      models.NewID(),
-						Enabled: true,
-						Kind:    "rule",
-					})
-				})
+				p.Workspace.AddFlavorRule()
 			})
 		})
 		ui.Show(func() bool {
@@ -398,18 +341,10 @@ func flavorRulesEditor(p Props) {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 				kit.TextInput(text).Label("规则内容").Placeholder("例如：禁用排比与总结性结尾").Style(style.Grow(1))
 				compactSwitch(enabled, "启用规则", func() {
-					if p.OnSave != nil {
-						p.OnSave()
-					}
+					p.Workspace.SaveSkills()
 				})
 				kit.DangerAction("删除").OnClick(func() {
-					if p.OnDeleteFlavorRule != nil {
-						p.OnDeleteFlavorRule(current.ID)
-						return
-					}
-					store.Update(func(list *[]models.AIFlavorRule) {
-						*list = slices.DeleteFunc(*list, func(r models.AIFlavorRule) bool { return r.ID == current.ID })
-					})
+					p.Workspace.DeleteFlavorRule(current.ID)
 				})
 			})
 		})
@@ -422,9 +357,6 @@ func flavorRulesEditor(p Props) {
 
 func forbiddenWordsSection(c *ui.Context, p Props) {
 	draft := p.ForbiddenDraft
-	if draft == nil {
-		draft = ui.NewSignal("")
-	}
 	kit.HairlineRule()
 	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 		ui.Text("禁止词汇").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600))
@@ -444,9 +376,7 @@ func forbiddenWordsSection(c *ui.Context, p Props) {
 				if raw == "" {
 					return
 				}
-				if p.OnAddForbiddenWords != nil {
-					p.OnAddForbiddenWords(raw)
-				}
+				p.Workspace.AddForbiddenWords(raw)
 				draft.Set("")
 			})
 		})
@@ -475,9 +405,7 @@ func forbiddenWordsSection(c *ui.Context, p Props) {
 				).Children(func() {
 					ui.Text(word).Style(style.FontSize(design.TypeCaptionSize), kit.TextInk())
 					kit.TextAction("×").Label("删除禁止词「" + word + "」").OnClick(func() {
-						if p.OnRemoveForbiddenWord != nil {
-							p.OnRemoveForbiddenWord(word)
-						}
+						p.Workspace.RemoveForbiddenWord(word)
 					})
 				})
 			}
@@ -535,11 +463,7 @@ func sectionLabel(text string) {
 }
 
 func compactSwitch[T kit.BoolInput](on T, label string, onChange func()) ui.Element {
-	el := kit.Switch(on, label)
-	if onChange != nil {
-		el.OnChange(onChange)
-	}
-	return el
+	return kit.Switch(on, label).OnChange(onChange)
 }
 
 // libraryEntry describes one row in a library index. Title and Detail are the
@@ -559,9 +483,6 @@ type libraryEntry struct {
 func libraryRow(entry libraryEntry) ui.Element {
 	c := ui.Current()
 	selected := entry.SelectedFunc
-	if selected == nil {
-		selected = func() bool { return false }
-	}
 	rowStyle := []style.Attr{
 		style.Width(style.Fill),
 		style.Padding(design.Space2, design.Space2),

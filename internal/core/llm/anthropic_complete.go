@@ -48,8 +48,8 @@ func (c *Anthropic) CompleteTurn(ctx context.Context, request Request) (TurnResu
 	if err != nil {
 		return TurnResult{}, err
 	}
-	if request.FailOnLength && response.StopReason == "max_tokens" {
-		return TurnResult{}, &Error{Kind: ErrTruncated, Detail: "finish_reason=max_tokens"}
+	if err := truncationError(request, normalizeFinishReason(response.StopReason)); err != nil {
+		return TurnResult{}, err
 	}
 	var text, reasoning strings.Builder
 	calls := make([]models.LLMToolCall, 0)

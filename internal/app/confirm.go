@@ -29,7 +29,9 @@ func newConfirmController(a *App) *confirmController {
 	}
 }
 
-func (c *confirmController) specSignal() *ui.Signal[confirmSpec] { return &c.specSig }
+func (c *confirmController) specSignal() *ui.Signal[confirmSpec] {
+	return &c.specSig
+}
 
 func (c *confirmController) clear() {
 	writeSignal(c.app, c.open, false)

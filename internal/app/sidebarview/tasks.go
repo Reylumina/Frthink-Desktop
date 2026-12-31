@@ -14,15 +14,25 @@ import (
 
 const taskPopoverMaxListHeight = 320
 
+// TaskSource supplies the background task summary.
+type TaskSource interface {
+	Summary() taskrun.Summary
+}
+
+// TaskActions handles background task controls.
+type TaskActions interface {
+	Cancel(kind taskrun.Kind, run uint64)
+	ClearFinished()
+}
+
 // TasksProps describes the sidebar background task indicator wiring.
 type TasksProps struct {
-	Rev             *ui.Signal[uint64]
-	Load            func() taskrun.Summary
-	Narrow          bool
-	Open            *ui.Signal[bool]
-	MotionPress     style.Attr
-	OnCancel        func(kind taskrun.Kind, run uint64)
-	OnClearFinished func()
+	Rev         *ui.Signal[uint64]
+	Narrow      bool
+	Open        *ui.Signal[bool]
+	MotionPress style.Attr
+	Source      TaskSource
+	Actions     TaskActions
 }
 
 type taskIndicator struct {
@@ -108,13 +118,8 @@ func resolveIndicator(s taskrun.Summary) taskIndicator {
 }
 
 func loadSummary(p TasksProps) taskrun.Summary {
-	if p.Rev != nil {
-		p.Rev.Get()
-	}
-	if p.Load == nil {
-		return taskrun.Summary{}
-	}
-	return p.Load()
+	p.Rev.Get()
+	return p.Source.Summary()
 }
 
 // RenderTasks draws a quiet background task badge with a lightweight popover
@@ -122,9 +127,6 @@ func loadSummary(p TasksProps) taskrun.Summary {
 // the inner indicator and list re-evaluate when Rev advances.
 func RenderTasks(p TasksProps) {
 	open := p.Open
-	if open == nil {
-		open = ui.NewSignal(false)
-	}
 	c := ui.Current()
 	anchor := kit.Clickable().Label("后台任务").Tooltip("后台任务").Style(
 		style.Radius(design.RadiusControl),
@@ -187,13 +189,13 @@ func RenderTasks(p TasksProps) {
 		panel = kit.StylePopover(panel, 300, design.Space3)
 		panel.Children(func() {
 			ui.Dynamic(func() {
-				renderTaskPopoverBody(loadSummary(p), p.OnCancel, p.OnClearFinished)
+				renderTaskPopoverBody(loadSummary(p), p.Actions)
 			})
 		})
 	})
 }
 
-func renderTaskPopoverBody(summary taskrun.Summary, onCancel func(kind taskrun.Kind, run uint64), onClearFinished func()) {
+func renderTaskPopoverBody(summary taskrun.Summary, actions TaskActions) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text("后台任务").Style(
@@ -204,9 +206,7 @@ func renderTaskPopoverBody(summary taskrun.Summary, onCancel func(kind taskrun.K
 			)
 			if summary.Finished > 0 {
 				kit.TextAction("清空已完成").OnClick(func() {
-					if onClearFinished != nil {
-						onClearFinished()
-					}
+					actions.ClearFinished()
 				})
 			}
 		})
@@ -225,14 +225,14 @@ func renderTaskPopoverBody(summary taskrun.Summary, onCancel func(kind taskrun.K
 		).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 				for _, entry := range summary.Entries {
-					renderTaskRow(entry, onCancel)
+					renderTaskRow(entry, actions)
 				}
 			})
 		})
 	})
 }
 
-func renderTaskRow(entry taskrun.Entry, onCancel func(kind taskrun.Kind, run uint64)) {
+func renderTaskRow(entry taskrun.Entry, actions TaskActions) {
 	title := entry.Label
 	if title == "" {
 		title = string(entry.Kind)
@@ -255,9 +255,7 @@ func renderTaskRow(entry taskrun.Entry, onCancel func(kind taskrun.Kind, run uin
 			kit.StatusBadge(TaskStatusLabel(entry.Status), taskStatusTone(entry.Status))
 			if entry.Status == taskrun.StatusRunning && entry.CanCancel {
 				kit.TextAction("停止").Label("停止" + title).OnClick(func() {
-					if onCancel != nil {
-						onCancel(entry.Kind, entry.Run)
-					}
+					actions.Cancel(entry.Kind, entry.Run)
 				})
 			}
 		})

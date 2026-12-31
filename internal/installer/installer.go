@@ -50,7 +50,9 @@ const (
 )
 
 // DefaultInstallDir is where a per-user install goes when the wizard opens.
-func DefaultInstallDir(appName string) string { return install.DefaultTargetDir(appName) }
+func DefaultInstallDir(appName string) string {
+	return install.DefaultTargetDir(appName)
+}
 
 // Installer is the setup window's state. Construct it with New, drive it with
 // Start or Quit, and render it with View.

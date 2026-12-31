@@ -5,122 +5,6 @@ import (
 	"slices"
 )
 
-// CloneAppSettings deep-copies the settings document so background exports and
-// backups can read it without racing the UI thread's edits.
-func CloneAppSettings(src AppSettings) AppSettings {
-	out := src
-	out.Providers = slices.Clone(src.Providers)
-	for i := range out.Providers {
-		provider := &out.Providers[i]
-		if provider.Thinking != nil {
-			value := *provider.Thinking
-			provider.Thinking = &value
-		}
-		if provider.ThinkingLevel != nil {
-			value := *provider.ThinkingLevel
-			provider.ThinkingLevel = &value
-		}
-		if provider.ReasoningOffStyle != nil {
-			value := *provider.ReasoningOffStyle
-			provider.ReasoningOffStyle = &value
-		}
-		if provider.Preset != nil {
-			value := *provider.Preset
-			provider.Preset = &value
-		}
-		if provider.WireProtocol != nil {
-			value := *provider.WireProtocol
-			provider.WireProtocol = &value
-		}
-		if provider.ReasoningCaps != nil {
-			caps := *provider.ReasoningCaps
-			caps.Supported = slices.Clone(caps.Supported)
-			provider.ReasoningCaps = &caps
-		}
-	}
-	out.Credentials = slices.Clone(src.Credentials)
-	out.UniverseEntries = slices.Clone(src.UniverseEntries)
-	out.EnabledUniverseEntryIDs = slices.Clone(src.EnabledUniverseEntryIDs)
-	out.GlobalPresetItems = slices.Clone(src.GlobalPresetItems)
-	out.AIFlavorRuleItems = slices.Clone(src.AIFlavorRuleItems)
-	out.PromptBlockPreferences = slices.Clone(src.PromptBlockPreferences)
-	out.Skills = slices.Clone(src.Skills)
-	out.StyleLibrary = CloneStyleLibrary(src.StyleLibrary)
-	out.CorpusLibraries = slices.Clone(src.CorpusLibraries)
-	for i := range out.CorpusLibraries {
-		library := &out.CorpusLibraries[i]
-		library.Entries = CloneCorpusEntries(library.Entries)
-		library.ProcessedKeys = slices.Clone(library.ProcessedKeys)
-		library.DeletedTextKeys = slices.Clone(library.DeletedTextKeys)
-		library.ClassifiedKeys = slices.Clone(library.ClassifiedKeys)
-		if library.ProjectID != nil {
-			value := *library.ProjectID
-			library.ProjectID = &value
-		}
-	}
-	out.CharacterLibrary = CloneCharacterCards(src.CharacterLibrary)
-	out.UsageResetFloors = maps.Clone(src.UsageResetFloors)
-	out.ChatShortcuts = slices.Clone(src.ChatShortcuts)
-	out.Agents = slices.Clone(src.Agents)
-	out.SkillProfiles = slices.Clone(src.SkillProfiles)
-	for i := range out.SkillProfiles {
-		out.SkillProfiles[i].BoundAgentIDs = slices.Clone(out.SkillProfiles[i].BoundAgentIDs)
-	}
-	return out
-}
-
-// CloneProject deep-copies the project fields that own pointers.
-func CloneProject(project Project) Project {
-	out := project
-	if project.CoverImagePayload != nil {
-		value := *project.CoverImagePayload
-		out.CoverImagePayload = &value
-	}
-	if project.TrashedAt != nil {
-		value := *project.TrashedAt
-		out.TrashedAt = &value
-	}
-	if project.BodyCharacterCount != nil {
-		value := *project.BodyCharacterCount
-		out.BodyCharacterCount = &value
-	}
-	if project.BodyUTF16Length != nil {
-		value := *project.BodyUTF16Length
-		out.BodyUTF16Length = &value
-	}
-	return out
-}
-
-// CloneProjectPayload deep-copies the payload's slices, maps and nested world.
-func CloneProjectPayload(src ProjectPayload) ProjectPayload {
-	out := src
-	out.Chapters = slices.Clone(src.Chapters)
-	out.Messages = CloneChatMessages(src.Messages)
-	out.ChatRef = clonePtr(src.ChatRef)
-	out.World = CloneWorldBook(src.World)
-	out.EnabledUniverseEntryIDs = slices.Clone(src.EnabledUniverseEntryIDs)
-	out.SharedSourceIDs = slices.Clone(src.SharedSourceIDs)
-	out.LocalSourceDocuments = slices.Clone(src.LocalSourceDocuments)
-	out.DeletedChatMessageIDs = slices.Clone(src.DeletedChatMessageIDs)
-	out.RequestSnapshots = CloneRequestSnapshots(src.RequestSnapshots)
-	out.BodyAppendReceipts = slices.Clone(src.BodyAppendReceipts)
-	out.InterruptedMessageIDs = slices.Clone(src.InterruptedMessageIDs)
-	out.ContinuationAnchor = clonePtr(src.ContinuationAnchor)
-	out.SceneBoundaryOffset = clonePtr(src.SceneBoundaryOffset)
-	out.LastBodyAppendUndo = clonePtr(src.LastBodyAppendUndo)
-	out.LastBodyAppendRedo = clonePtr(src.LastBodyAppendRedo)
-	out.GeneratingMessageID = clonePtr(src.GeneratingMessageID)
-	out.OnlineDistillationCheckpoint = clonePtr(src.OnlineDistillationCheckpoint)
-	if src.OnlineDistillationCheckpoint != nil {
-		out.OnlineDistillationCheckpoint.Characters = CloneCharacterCards(src.OnlineDistillationCheckpoint.Characters)
-		out.OnlineDistillationCheckpoint.Events = CloneEventCards(src.OnlineDistillationCheckpoint.Events)
-	}
-	out.TranslationGlossary = CloneGlossary(src.TranslationGlossary)
-	out.WritingPlan = ClonePlan(src.WritingPlan)
-	out.WritingPlans = ClonePlans(src.WritingPlans)
-	return out
-}
-
 func clonePtr[T any](p *T) *T {
 	if p == nil {
 		return nil
@@ -128,176 +12,340 @@ func clonePtr[T any](p *T) *T {
 	return new(*p)
 }
 
-// CloneChatMessages deep-copies message variants and reasoning slices.
-func CloneChatMessages(src []ChatMessage) []ChatMessage {
+func cloneSlice[T any](src []T, clone func(T) T) []T {
 	if src == nil {
 		return nil
 	}
 	out := slices.Clone(src)
 	for i := range out {
-		out[i].Variants = slices.Clone(out[i].Variants)
-		out[i].VariantReasonings = slices.Clone(out[i].VariantReasonings)
-		out[i].WritingPlanDraft = ClonePlan(src[i].WritingPlanDraft)
-		out[i].NPCNotes = slices.Clone(src[i].NPCNotes)
+		out[i] = clone(out[i])
+	}
+	return out
+}
+
+// Clone deep-copies a writing plan and its stages.
+func (p WritingPlan) Clone() WritingPlan {
+	out := p
+	out.Stages = slices.Clone(p.Stages)
+	return out
+}
+
+// Clone deep-copies the provider fields that hold pointers or mutable slices,
+// keeping a background task's provider frozen after submit.
+func (p ProviderSetting) Clone() ProviderSetting {
+	out := p
+	out.Thinking = clonePtr(p.Thinking)
+	out.ThinkingLevel = clonePtr(p.ThinkingLevel)
+	out.ReasoningOffStyle = clonePtr(p.ReasoningOffStyle)
+	out.Preset = clonePtr(p.Preset)
+	out.WireProtocol = clonePtr(p.WireProtocol)
+	if p.ReasoningCaps != nil {
+		caps := *p.ReasoningCaps
+		caps.Supported = slices.Clone(p.ReasoningCaps.Supported)
+		out.ReasoningCaps = &caps
+	}
+	return out
+}
+
+// CloneProviderSettings deep-copies a provider list while preserving nil.
+func CloneProviderSettings(src []ProviderSetting) []ProviderSetting {
+	return cloneSlice(src, func(p ProviderSetting) ProviderSetting { return p.Clone() })
+}
+
+// Clone deep-copies a skill profile's bound agent list.
+func (s SkillProfile) Clone() SkillProfile {
+	out := s
+	out.BoundAgentIDs = slices.Clone(s.BoundAgentIDs)
+	return out
+}
+
+// CloneSkillProfiles deep-copies each skill profile.
+func CloneSkillProfiles(src []SkillProfile) []SkillProfile {
+	return cloneSlice(src, func(p SkillProfile) SkillProfile { return p.Clone() })
+}
+
+// Clone deep-copies a corpus entry's tags.
+func (e CorpusEntry) Clone() CorpusEntry {
+	out := e
+	out.Tags = slices.Clone(e.Tags)
+	return out
+}
+
+// CloneCorpusEntries deep-copies each corpus entry.
+func CloneCorpusEntries(src []CorpusEntry) []CorpusEntry {
+	return cloneSlice(src, func(e CorpusEntry) CorpusEntry { return e.Clone() })
+}
+
+// Clone deep-copies a corpus library and its nested entries and key sets.
+func (l CorpusLibrary) Clone() CorpusLibrary {
+	out := l
+	out.Entries = CloneCorpusEntries(l.Entries)
+	out.ProcessedKeys = slices.Clone(l.ProcessedKeys)
+	out.DeletedTextKeys = slices.Clone(l.DeletedTextKeys)
+	out.ClassifiedKeys = slices.Clone(l.ClassifiedKeys)
+	out.ProjectID = clonePtr(l.ProjectID)
+	return out
+}
+
+// CloneCorpusLibraries deep-copies a list of corpus libraries.
+func CloneCorpusLibraries(src []CorpusLibrary) []CorpusLibrary {
+	return cloneSlice(src, func(l CorpusLibrary) CorpusLibrary { return l.Clone() })
+}
+
+// Clone deep-copies the settings document so background exports and backups
+// can read a frozen snapshot without racing the UI thread's edits.
+func (s AppSettings) Clone() AppSettings {
+	out := s
+	out.Providers = CloneProviderSettings(s.Providers)
+	out.Credentials = slices.Clone(s.Credentials)
+	out.UniverseEntries = slices.Clone(s.UniverseEntries)
+	out.EnabledUniverseEntryIDs = slices.Clone(s.EnabledUniverseEntryIDs)
+	out.GlobalPresetItems = slices.Clone(s.GlobalPresetItems)
+	out.AIFlavorRuleItems = slices.Clone(s.AIFlavorRuleItems)
+	out.ForbiddenWords = slices.Clone(s.ForbiddenWords)
+	out.PromptBlockPreferences = slices.Clone(s.PromptBlockPreferences)
+	out.Skills = slices.Clone(s.Skills)
+	out.StyleLibrary = s.StyleLibrary.Clone()
+	out.CorpusLibraries = CloneCorpusLibraries(s.CorpusLibraries)
+	out.CharacterLibrary = CloneCharacterCards(s.CharacterLibrary)
+	out.UsageResetFloors = maps.Clone(s.UsageResetFloors)
+	out.ChatShortcuts = slices.Clone(s.ChatShortcuts)
+	out.FavoriteModelIDs = slices.Clone(s.FavoriteModelIDs)
+	out.Agents = slices.Clone(s.Agents)
+	out.SkillProfiles = CloneSkillProfiles(s.SkillProfiles)
+	return out
+}
+
+// Clone deep-copies the project fields that own pointers.
+func (p Project) Clone() Project {
+	out := p
+	out.CoverImagePayload = clonePtr(p.CoverImagePayload)
+	out.TrashedAt = clonePtr(p.TrashedAt)
+	out.BodyCharacterCount = clonePtr(p.BodyCharacterCount)
+	out.BodyUTF16Length = clonePtr(p.BodyUTF16Length)
+	return out
+}
+
+// Clone deep-copies a world version snapshot and its world book.
+func (s WorldVersionSnapshot) Clone() WorldVersionSnapshot {
+	out := s
+	out.World = s.World.Clone()
+	return out
+}
+
+// CloneWorldVersions deep-copies a world version history.
+func CloneWorldVersions(src []WorldVersionSnapshot) []WorldVersionSnapshot {
+	return cloneSlice(src, func(s WorldVersionSnapshot) WorldVersionSnapshot { return s.Clone() })
+}
+
+// Clone deep-copies an online distillation checkpoint.
+func (c OnlineDistillationCheckpoint) Clone() OnlineDistillationCheckpoint {
+	out := c
+	out.Characters = CloneCharacterCards(c.Characters)
+	out.Events = CloneEventCards(c.Events)
+	return out
+}
+
+// Clone deep-copies every mutable slice, map and pointer in the project
+// payload, including nested world versions and world state.
+func (p ProjectPayload) Clone() ProjectPayload {
+	out := p
+	out.Chapters = slices.Clone(p.Chapters)
+	out.Messages = CloneChatMessages(p.Messages)
+	out.ChatRef = clonePtr(p.ChatRef)
+	out.World = p.World.Clone()
+	out.WorldVersions = CloneWorldVersions(p.WorldVersions)
+	out.ContinuationAnchor = clonePtr(p.ContinuationAnchor)
+	out.SceneBoundaryOffset = clonePtr(p.SceneBoundaryOffset)
+	out.BodyPromptStartCodePoint = clonePtr(p.BodyPromptStartCodePoint)
+	out.BodyPromptEndCodePoint = clonePtr(p.BodyPromptEndCodePoint)
+	out.ReaderBookmarks = slices.Clone(p.ReaderBookmarks)
+	out.TranslationTypeset = clonePtr(p.TranslationTypeset)
+	out.TranslationBookmarkRow = clonePtr(p.TranslationBookmarkRow)
+	out.EnabledUniverseEntryIDs = slices.Clone(p.EnabledUniverseEntryIDs)
+	out.SharedSourceIDs = slices.Clone(p.SharedSourceIDs)
+	out.LocalSourceDocuments = slices.Clone(p.LocalSourceDocuments)
+	out.DeletedChatMessageIDs = slices.Clone(p.DeletedChatMessageIDs)
+	out.RequestSnapshots = CloneRequestSnapshots(p.RequestSnapshots)
+	out.BodyAppendReceipts = slices.Clone(p.BodyAppendReceipts)
+	out.LastBodyAppendUndo = clonePtr(p.LastBodyAppendUndo)
+	out.LastBodyAppendRedo = clonePtr(p.LastBodyAppendRedo)
+	out.GeneratingMessageID = clonePtr(p.GeneratingMessageID)
+	out.InterruptedMessageIDs = slices.Clone(p.InterruptedMessageIDs)
+	if p.OnlineDistillationCheckpoint != nil {
+		checkpoint := p.OnlineDistillationCheckpoint.Clone()
+		out.OnlineDistillationCheckpoint = &checkpoint
+	}
+	out.TranslationGlossary = CloneGlossary(p.TranslationGlossary)
+	out.WritingPlan = ClonePlan(p.WritingPlan)
+	out.WritingPlans = ClonePlans(p.WritingPlans)
+	return out
+}
+
+// Clone deep-copies a chat message and its variants, model pointer and notes.
+func (m ChatMessage) Clone() ChatMessage {
+	out := m
+	out.Variants = slices.Clone(m.Variants)
+	out.Model = clonePtr(m.Model)
+	out.VariantReasonings = slices.Clone(m.VariantReasonings)
+	out.WritingPlanDraft = ClonePlan(m.WritingPlanDraft)
+	out.NPCNotes = slices.Clone(m.NPCNotes)
+	return out
+}
+
+// CloneChatMessages deep-copies message variants, plans and reasoning slices.
+func CloneChatMessages(src []ChatMessage) []ChatMessage {
+	return cloneSlice(src, func(m ChatMessage) ChatMessage { return m.Clone() })
+}
+
+// Clone deep-copies a request snapshot and its messages.
+func (s RequestSnapshot) Clone() RequestSnapshot {
+	out := s
+	out.SourceIDs = slices.Clone(s.SourceIDs)
+	out.Messages = slices.Clone(s.Messages)
+	for i := range out.Messages {
+		out.Messages[i].ToolCalls = slices.Clone(out.Messages[i].ToolCalls)
 	}
 	return out
 }
 
 // CloneRequestSnapshots deep-copies request messages and tool calls.
 func CloneRequestSnapshots(src []RequestSnapshot) []RequestSnapshot {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].SourceIDs = slices.Clone(out[i].SourceIDs)
-		out[i].Messages = slices.Clone(out[i].Messages)
-		for j := range out[i].Messages {
-			out[i].Messages[j].ToolCalls = slices.Clone(out[i].Messages[j].ToolCalls)
-		}
-	}
+	return cloneSlice(src, func(s RequestSnapshot) RequestSnapshot { return s.Clone() })
+}
+
+// Clone deep-copies a character dynamic snapshot.
+func (c CharacterDynamicSnapshot) Clone() CharacterDynamicSnapshot {
+	out := c
+	out.Possessions = slices.Clone(c.Possessions)
 	return out
 }
 
-// CloneWorldBook deep-copies every mutable collection in the world book.
-func CloneWorldBook(src WorldBook) WorldBook {
-	out := src
-	out.SummarizedMessageIDs = slices.Clone(src.SummarizedMessageIDs)
-	out.Characters = CloneCharacterCards(src.Characters)
-	out.CharacterGroups = slices.Clone(src.CharacterGroups)
-	out.Events = CloneEventCards(src.Events)
-	out.OpenThreads = ClonePlotThreads(src.OpenThreads)
-	out.ActiveEpistemicGaps = slices.Clone(src.ActiveEpistemicGaps)
-	out.Corpus = CloneCorpusEntries(src.Corpus)
-	out.WorldbookEntries = CloneWorldbookEntries(src.WorldbookEntries)
-	out.Relationships = slices.Clone(src.Relationships)
-	out.CharacterSummaries = slices.Clone(src.CharacterSummaries)
-	out.MaterialChunkHashes = maps.Clone(src.MaterialChunkHashes)
-	out.MaterialSourceProgress = maps.Clone(src.MaterialSourceProgress)
-	out.CompletedAnalysisSegments = slices.Clone(src.CompletedAnalysisSegments)
-	out.AnalysisSegments = slices.Clone(src.AnalysisSegments)
-	if src.AnalysisMergedDraft != nil {
-		draft := *src.AnalysisMergedDraft
-		draft.Aliases = slices.Clone(draft.Aliases)
-		out.AnalysisMergedDraft = &draft
+// Clone deep-copies every mutable field of one character sheet.
+func (c CharacterCard) Clone() CharacterCard {
+	out := c
+	out.VoiceSamples = slices.Clone(c.VoiceSamples)
+	out.Aliases = slices.Clone(c.Aliases)
+	out.CustomEntries = slices.Clone(c.CustomEntries)
+	out.Memories = slices.Clone(c.Memories)
+	if c.DynamicSnapshot != nil {
+		snapshot := c.DynamicSnapshot.Clone()
+		out.DynamicSnapshot = &snapshot
 	}
-	out.AnalysisMergedCards = CloneCharacterCards(src.AnalysisMergedCards)
-	out.SummarySourceMessageKeys = slices.Clone(src.SummarySourceMessageKeys)
-	out.SummaryPreviousRevisions = CloneSummaryRevisions(src.SummaryPreviousRevisions)
-	out.EvidenceFacts = CloneWorldEvidenceFacts(src.EvidenceFacts)
-	if src.LastStateSyncOffset != nil {
-		value := *src.LastStateSyncOffset
-		out.LastStateSyncOffset = &value
-	}
-	if src.LastRefreshedAt != nil {
-		value := *src.LastRefreshedAt
-		out.LastRefreshedAt = &value
-	}
+	out.SnapshotConflicts = slices.Clone(c.SnapshotConflicts)
+	out.Enabled = clonePtr(c.Enabled)
+	out.PortraitVariants = slices.Clone(c.PortraitVariants)
+	out.Schedule = slices.Clone(c.Schedule)
 	return out
 }
 
-// CloneCharacterCards deep-copies character aliases, memories and snapshots.
+// CloneCharacterCards deep-copies every field of each character card.
 func CloneCharacterCards(src []CharacterCard) []CharacterCard {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Aliases = slices.Clone(out[i].Aliases)
-		out[i].CustomEntries = slices.Clone(out[i].CustomEntries)
-		out[i].Memories = slices.Clone(out[i].Memories)
-		out[i].SnapshotConflicts = slices.Clone(out[i].SnapshotConflicts)
-		if out[i].Enabled != nil {
-			value := *out[i].Enabled
-			out[i].Enabled = &value
-		}
-		if out[i].DynamicSnapshot != nil {
-			ds := *out[i].DynamicSnapshot
-			ds.Possessions = slices.Clone(ds.Possessions)
-			out[i].DynamicSnapshot = &ds
-		}
-	}
+	return cloneSlice(src, func(c CharacterCard) CharacterCard { return c.Clone() })
+}
+
+// Clone deep-copies an event card's character references.
+func (e EventCard) Clone() EventCard {
+	out := e
+	out.Characters = slices.Clone(e.Characters)
 	return out
 }
 
 // CloneEventCards deep-copies each event's character references.
 func CloneEventCards(src []EventCard) []EventCard {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Characters = slices.Clone(out[i].Characters)
-	}
+	return cloneSlice(src, func(e EventCard) EventCard { return e.Clone() })
+}
+
+// Clone deep-copies a plot thread's related characters.
+func (p PlotThread) Clone() PlotThread {
+	out := p
+	out.RelatedCharacters = slices.Clone(p.RelatedCharacters)
 	return out
 }
 
 // ClonePlotThreads deep-copies each thread's related character references.
 func ClonePlotThreads(src []PlotThread) []PlotThread {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].RelatedCharacters = slices.Clone(out[i].RelatedCharacters)
-	}
-	return out
+	return cloneSlice(src, func(p PlotThread) PlotThread { return p.Clone() })
 }
 
-// CloneCorpusEntries deep-copies each entry's tag slice.
-func CloneCorpusEntries(src []CorpusEntry) []CorpusEntry {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Tags = slices.Clone(out[i].Tags)
-	}
-	return out
-}
-
-// CloneWorldbookEntries deep-copies entry keys and optional activation fields.
-func CloneWorldbookEntries(src []WorldbookEntry) []WorldbookEntry {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Keys = slices.Clone(out[i].Keys)
-		if out[i].ActivationMode != nil {
-			value := *out[i].ActivationMode
-			out[i].ActivationMode = &value
-		}
-		if out[i].Order != nil {
-			value := *out[i].Order
-			out[i].Order = &value
-		}
-	}
+// Clone deep-copies a summary revision's source keys.
+func (r SummaryRevision) Clone() SummaryRevision {
+	out := r
+	out.SourceMessageKeys = slices.Clone(r.SourceMessageKeys)
 	return out
 }
 
 // CloneSummaryRevisions deep-copies each revision's source message keys.
 func CloneSummaryRevisions(src []SummaryRevision) []SummaryRevision {
-	if src == nil {
-		return nil
-	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].SourceMessageKeys = slices.Clone(out[i].SourceMessageKeys)
-	}
+	return cloneSlice(src, func(r SummaryRevision) SummaryRevision { return r.Clone() })
+}
+
+// Clone deep-copies a character draft's aliases.
+func (d CharacterDraft) Clone() CharacterDraft {
+	out := d
+	out.Aliases = slices.Clone(d.Aliases)
+	return out
+}
+
+// Clone deep-copies entry keys, roleplay filters and optional activation
+// fields.
+func (w WorldbookEntry) Clone() WorldbookEntry {
+	out := w
+	out.ActivationMode = clonePtr(w.ActivationMode)
+	out.Keys = slices.Clone(w.Keys)
+	out.Order = clonePtr(w.Order)
+	out.RoleplayKeywords = slices.Clone(w.RoleplayKeywords)
+	out.RoleplayLocationIDs = slices.Clone(w.RoleplayLocationIDs)
+	out.RoleplayCharacterIDs = slices.Clone(w.RoleplayCharacterIDs)
+	return out
+}
+
+// CloneWorldbookEntries deep-copies each worldbook entry's keys, roleplay
+// filters and optional activation fields.
+func CloneWorldbookEntries(src []WorldbookEntry) []WorldbookEntry {
+	return cloneSlice(src, func(w WorldbookEntry) WorldbookEntry { return w.Clone() })
+}
+
+// Clone deep-copies an evidence fact's references.
+func (f WorldEvidenceFact) Clone() WorldEvidenceFact {
+	out := f
+	out.Knowers = slices.Clone(f.Knowers)
+	out.Revokes = slices.Clone(f.Revokes)
+	out.DependsOn = slices.Clone(f.DependsOn)
 	return out
 }
 
 // CloneWorldEvidenceFacts deep-copies each evidence fact's nested slices.
 func CloneWorldEvidenceFacts(src []WorldEvidenceFact) []WorldEvidenceFact {
-	if src == nil {
-		return nil
+	return cloneSlice(src, func(f WorldEvidenceFact) WorldEvidenceFact { return f.Clone() })
+}
+
+// Clone deep-copies every mutable collection in the world book.
+func (w WorldBook) Clone() WorldBook {
+	out := w
+	out.SummarizedMessageIDs = slices.Clone(w.SummarizedMessageIDs)
+	out.Characters = CloneCharacterCards(w.Characters)
+	out.CharacterGroups = slices.Clone(w.CharacterGroups)
+	out.Events = CloneEventCards(w.Events)
+	out.OpenThreads = ClonePlotThreads(w.OpenThreads)
+	out.ActiveEpistemicGaps = slices.Clone(w.ActiveEpistemicGaps)
+	out.LastStateSyncOffset = clonePtr(w.LastStateSyncOffset)
+	out.Corpus = CloneCorpusEntries(w.Corpus)
+	out.WorldbookEntries = CloneWorldbookEntries(w.WorldbookEntries)
+	out.Relationships = slices.Clone(w.Relationships)
+	out.CharacterSummaries = slices.Clone(w.CharacterSummaries)
+	out.MaterialChunkHashes = maps.Clone(w.MaterialChunkHashes)
+	out.MaterialSourceProgress = maps.Clone(w.MaterialSourceProgress)
+	out.LastRefreshedAt = clonePtr(w.LastRefreshedAt)
+	out.CompletedAnalysisSegments = slices.Clone(w.CompletedAnalysisSegments)
+	out.AnalysisSegments = slices.Clone(w.AnalysisSegments)
+	if w.AnalysisMergedDraft != nil {
+		draft := w.AnalysisMergedDraft.Clone()
+		out.AnalysisMergedDraft = &draft
 	}
-	out := slices.Clone(src)
-	for i := range out {
-		out[i].Knowers = slices.Clone(src[i].Knowers)
-		out[i].Revokes = slices.Clone(src[i].Revokes)
-		out[i].DependsOn = slices.Clone(src[i].DependsOn)
-	}
+	out.AnalysisMergedCards = CloneCharacterCards(w.AnalysisMergedCards)
+	out.SummarySourceMessageKeys = slices.Clone(w.SummarySourceMessageKeys)
+	out.SummaryPreviousRevisions = CloneSummaryRevisions(w.SummaryPreviousRevisions)
+	out.EvidenceFacts = CloneWorldEvidenceFacts(w.EvidenceFacts)
 	return out
 }

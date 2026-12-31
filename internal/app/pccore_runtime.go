@@ -48,6 +48,8 @@ type pcCoreController struct {
 	pcSyncMu          sync.Mutex
 	pcSyncSeq         atomic.Uint64
 	coreClosing       atomic.Bool
+	runtimeReady      bool
+	runtimePubCount   atomic.Int64
 	interfaceIPsAt    time.Time
 	lanIPs            []string
 	tailscaleIPs      []string
@@ -67,13 +69,13 @@ type pcCoreController struct {
 	remoteErr         string
 	remoteBusy        bool
 	remoteModels      []string
-	remoteTasks       []runtime.TranslationTask
+	remoteTasks       []models.ManagedTranslationTask
 	remotePollCancels map[string]context.CancelFunc
 	rev               ui.Signal[uint64]
 }
 
 func (c *pcCoreController) bumpRev() {
-	if c == nil || c.app == nil || c.app.closed.Load() {
+	if c.app.closed.Load() {
 		return
 	}
 	postSignal(c.app, func() {
@@ -106,14 +108,27 @@ func (c *pcCoreController) loadCoreProviderConfig() (models.AppSettings, models.
 }
 
 // refreshRuntime publishes a thread-safe snapshot of the open project and
-// the settings PC Core jobs read. It runs on the UI thread.
+// the settings PC Core jobs read. Before the composition root enables the
+// runtime, requests are coalesced into the single publication startup makes
+// after credential and settings migrations finish.
 func (c *pcCoreController) refreshRuntime() {
-	if c == nil {
+	if !c.runtimeReady {
 		return
 	}
+	c.publishRuntime()
+}
+
+// enableRuntime marks startup wiring complete and publishes one frozen runtime
+// snapshot after migrations have run.
+func (c *pcCoreController) enableRuntime() {
+	c.runtimeReady = true
+	c.publishRuntime()
+}
+
+func (c *pcCoreController) publishRuntime() {
 	settings := &c.app.settings
 	state := &coreRuntimeState{
-		settings:              models.CloneAppSettings(*settings),
+		settings:              settings.Clone(),
 		summaryModel:          strings.TrimSpace(settings.SummaryModel),
 		worldBuildInstruction: settings.WorldBuildInstruction,
 		inputBudgetTokens:     settings.InputBudgetTokens,
@@ -125,7 +140,7 @@ func (c *pcCoreController) refreshRuntime() {
 	}
 	modelName := ""
 	if prov := settings.ActiveProvider(); prov != nil {
-		state.provider = *prov
+		state.provider = prov.Clone()
 		state.hasProvider = true
 		state.apiKey = c.app.providerCtrl.providerAPIKey(prov)
 		modelName = prov.Model
@@ -134,15 +149,12 @@ func (c *pcCoreController) refreshRuntime() {
 		c.pcCore.SetModelName(modelName)
 	}
 	c.coreState.Store(state)
+	c.runtimePubCount.Add(1)
 }
 
-// StartPCCoreIfEnabled starts the PC Core HTTP server once the store cipher is
+// StartIfEnabled starts the PC Core HTTP server once the store cipher is
 // initialized, so incoming requests never read or write plaintext payloads.
-func (a *App) StartPCCoreIfEnabled() {
-	a.pcCoreCtrl.startIfEnabled()
-}
-
-func (c *pcCoreController) startIfEnabled() {
+func (c *pcCoreController) StartIfEnabled() {
 	if c.pcCore == nil || !c.app.settings.CoreServerEnabled {
 		return
 	}
@@ -309,16 +321,7 @@ func (c *pcCoreController) mergeStoredBodyConflict(projectID, remoteText string,
 		return project.ID == projectID
 	}); i >= 0 {
 		if updated, err := c.app.ws.TouchProject(c.app.shelf.projects[i]); err == nil {
-			c.app.shelf.mutateProjects(func(list *[]models.Project) bool {
-				idx := slices.IndexFunc(*list, func(candidate models.Project) bool {
-					return candidate.ID == projectID
-				})
-				if idx < 0 {
-					return false
-				}
-				(*list)[idx] = updated
-				return true
-			})
+			c.app.shelf.replaceProject(updated)
 		}
 	}
 	return nil
@@ -422,7 +425,7 @@ func (c *pcCoreController) refreshRemoteTasks() {
 func (c *pcCoreController) controlRemoteTask(id string, pause bool) {
 	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
 		var (
-			updated runtime.TranslationTask
+			updated models.ManagedTranslationTask
 			err     error
 		)
 		if pause {
@@ -434,11 +437,11 @@ func (c *pcCoreController) controlRemoteTask(id string, pause bool) {
 			return err
 		}
 		c.app.runOnUI(func() {
-			upsertRemoteTask(c, updated)
+			c.upsertRemoteTask(updated)
 			if pause {
-				stopRemoteTaskPoll(c, remoteTaskKey(updated))
+				c.stopRemoteTaskPoll(remoteTaskKey(updated))
 			} else if c.app.session != nil {
-				startRemoteTaskPoll(c.app, c.app.session, updated)
+				c.startRemoteTaskPoll(c.app.session, updated)
 			}
 		})
 		return nil
@@ -560,7 +563,7 @@ func (c *pcCoreController) card() {
 			OnRemoteRefreshTasks:  c.refreshRemoteTasks,
 			OnRemotePauseTask:     func(id string) { c.controlRemoteTask(id, true) },
 			OnRemoteResumeTask:    func(id string) { c.controlRemoteTask(id, false) },
-			OnDeleteRemoteTask:    func(id string) { deleteLocalRemoteTask(c.app, id) },
+			OnDeleteRemoteTask:    c.deleteRemoteTask,
 		})
 	})
 }

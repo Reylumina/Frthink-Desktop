@@ -4,4 +4,5 @@ package install
 
 import "os/exec"
 
-func hideWindow(_ *exec.Cmd) {}
+func hideWindow(_ *exec.Cmd) {
+}

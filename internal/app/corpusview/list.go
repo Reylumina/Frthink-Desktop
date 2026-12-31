@@ -19,9 +19,7 @@ func libraryPicker(p Props, libraries []models.CorpusLibrary, selected int, c *u
 	ui.Row().Style(style.Gap(design.Space2)).Children(func() {
 		kit.CompactTextInput(p.NewLibraryName).Placeholder("新语料库名称").Style(style.Grow(1))
 		kit.QuietButton("新建语料库").OnClick(func() {
-			if p.OnCreateLibrary != nil {
-				p.OnCreateLibrary(strings.TrimSpace(*p.NewLibraryName))
-			}
+			p.Library.CreateLibrary(strings.TrimSpace(*p.NewLibraryName))
 		})
 	})
 	if len(libraries) == 0 {
@@ -61,9 +59,7 @@ func libraryPicker(p Props, libraries []models.CorpusLibrary, selected int, c *u
 			}
 			index := item.index
 			onSelect := func() {
-				if p.OnSelectLibrary != nil {
-					p.OnSelectLibrary(index)
-				}
+				p.Library.SelectLibrary(index)
 			}
 			name := func() string { return library.Name }
 			if item.selected {
@@ -107,8 +103,8 @@ func libraryRow[V ui.StringValue](c *ui.Context, name V, scope string, count int
 // and every entry use the same two column widths, so the labels above the first row keep
 // pointing at the fields under them.
 func entriesSection(p Props) {
-	libraries := p.Libraries()
-	selected := p.Selected()
+	libraries := p.Source.CorpusLibraries()
+	selected := p.Source.SelectedLibraryIndex()
 	if selected < 0 || selected >= len(libraries) {
 		return
 	}
@@ -118,16 +114,12 @@ func entriesSection(p Props) {
 	if len(library.Entries) > 0 || strings.TrimSpace(search.Peek()) != "" {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			kit.SearchField(search, "搜索标题、分类、原句或标签…").Style(style.Grow(1)).OnChange(func() {
-				if p.OnFilterChanged != nil {
-					p.OnFilterChanged()
-				}
+				p.Library.FilterChanged()
 			})
 			ui.Show(func() bool { return strings.TrimSpace(search.Get()) != "" }, func() {
 				kit.QuietButton("清除筛选").OnClick(func() {
 					search.Set("")
-					if p.OnFilterChanged != nil {
-						p.OnFilterChanged()
-					}
+					p.Library.FilterChanged()
 				})
 			})
 		})
@@ -137,14 +129,12 @@ func entriesSection(p Props) {
 		kit.CompactTextInput(p.NewCategory).Placeholder("环境描写").Style(style.Width(120))
 		kit.CompactTextInput(p.NewText).Placeholder("原句").Style(style.Grow(1))
 		kit.QuietButton("添加").OnClick(func() {
-			if p.OnAddEntry != nil {
-				p.OnAddEntry()
-			}
+			p.Library.AddEntry()
 		})
 	})
 	ui.Dynamic(func() {
 		search.Get()
-		entryList(p, library, p.Filtered(library), selection)
+		entryList(p, library, p.Source.FilteredEntries(library), selection)
 	})
 }
 
@@ -180,11 +170,7 @@ func entryList(p Props, library *models.CorpusLibrary, filtered []int, selection
 		return min(total, 460)
 	}
 	selectEntry := func(id string) {
-		if p.OnSelectEntry != nil {
-			p.OnSelectEntry(id)
-			return
-		}
-		selection.Set(id)
+		p.Library.SelectEntry(id)
 	}
 	list := ui.List(filtered, func(index int) string {
 		if entry := entryAt(index); entry != nil {
@@ -222,9 +208,7 @@ func entryList(p Props, library *models.CorpusLibrary, filtered []int, selection
 		return strings.TrimSpace(entry.Title + " " + entry.Category)
 	})
 	list.Style(style.Height(height), style.Padding(0)).Scrollbars(false)
-	if p.OnListReady != nil {
-		p.OnListReady(list)
-	}
+	p.Extract.ListReady(list)
 }
 
 func activeEntryRow(p Props, library *models.CorpusLibrary, entry *models.CorpusEntry) {
@@ -232,27 +216,19 @@ func activeEntryRow(p Props, library *models.CorpusLibrary, entry *models.Corpus
 		row := ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center))
 		row.Children(func() {
 			kit.CompactTextInput(&entry.Title).Style(style.Width(160)).OnChange(func() {
-				if p.OnSave != nil {
-					p.OnSave()
-				}
+				p.Library.Save()
 			})
 			kit.CompactTextInput(&entry.Category).Placeholder("分类").Style(style.Width(120)).OnChange(func() {
-				if p.OnSave != nil {
-					p.OnSave()
-				}
+				p.Library.Save()
 			})
 			ui.Spacer().Style(style.Grow(1))
 			remove := kit.QuietUntilHover(kit.DangerAction("删除"))
 			remove.OnClick(func() {
-				if p.OnDeleteEntry != nil {
-					p.OnDeleteEntry(library.ID, entry.ID)
-				}
+				p.Library.DeleteEntry(library.ID, entry.ID)
 			})
 		})
 		kit.TextArea(&entry.Text).Style(style.Height(80), style.Overflow(style.Clip)).OnChange(func() {
-			if p.OnSave != nil {
-				p.OnSave()
-			}
+			p.Library.Save()
 		})
 		joined := strings.Join(entry.Tags, "，")
 		state, ok := p.TagDrafts[entry.ID]
@@ -261,9 +237,7 @@ func activeEntryRow(p Props, library *models.CorpusLibrary, entry *models.Corpus
 		}
 		kit.CompactTextInput(&state.Draft).Placeholder("标签（逗号分隔，如：夜景，动作）").Style(style.Width(style.Fill)).OnChange(func() {
 			entry.Tags = textutil.SplitList(state.Draft)
-			if p.OnSave != nil {
-				p.OnSave()
-			}
+			p.Library.Save()
 			state.Synced = strings.Join(entry.Tags, "，")
 			p.TagDrafts[entry.ID] = state
 		})
@@ -320,9 +294,7 @@ func compactEntryRow(p Props, library *models.CorpusLibrary, entry *models.Corpu
 			})
 			remove := kit.QuietUntilHover(kit.DangerAction("删除"))
 			remove.OnClick(func() {
-				if p.OnDeleteEntry != nil {
-					p.OnDeleteEntry(library.ID, entry.ID)
-				}
+				p.Library.DeleteEntry(library.ID, entry.ID)
 			})
 		})
 	})

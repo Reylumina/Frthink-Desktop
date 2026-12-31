@@ -23,84 +23,117 @@ type BubbleTranslationItem struct {
 	Text  string
 }
 
+// SegmentRef identifies one planned translation segment.
+type SegmentRef struct {
+	Index int
+	Hash  string
+}
+
+// SegmentEditView is the inline editor state; the zero value is closed.
+type SegmentEditView struct {
+	Ref *SegmentRef
+}
+
+// SegmentEditorActions are the commands sent to the controller-owned editor.
+type SegmentEditorActions interface {
+	BeginEdit(ref SegmentRef, initial string)
+	SaveEdit(text string)
+	CancelEdit()
+}
+
+// SourceActions handles source text lifecycle and page navigation.
+type SourceActions interface {
+	SourceEdited()
+	Read()
+	Back()
+	Import()
+	SyncFromBody()
+}
+
+// RunActions handles segmentation and translation runs.
+type RunActions interface {
+	TranslateAll()
+	Segment()
+	Stop()
+	RetranslateAll()
+	RetranslateSegment(index int)
+	CopyTranslation(text string)
+}
+
+// GlossaryActions handles glossary CRUD.
+type GlossaryActions interface {
+	AddGlossary(source, target string) bool
+	ToggleGlossary(id string, enabled bool)
+	RemoveGlossary(id string)
+}
+
+// ManageActions handles translated-text management and remote task controls.
+type ManageActions interface {
+	DeleteBubbleTranslation(id string)
+	SetManualMode(manual bool)
+	ExportText()
+	ImportTranslation()
+	SubmitRemoteTask()
+	RefreshRemoteTasks()
+	PauseRemoteTask(id string)
+	ResumeRemoteTask(id string)
+	DeleteRemoteTask(id string)
+	OpenPCCoreSettings()
+}
+
 // Props describes everything the translation workbench needs from its owner.
 type Props struct {
-	ProviderLabel             string
-	PageWidth                 float32
-	Narrow                    bool
-	Source                    *richtext.Document
-	SourceScroll              *ui.ScrollState
-	SourceTheme               *richtext.Theme
-	OnSourceEdited            func()
-	Plan                      []models.PlannedTranslation
-	TranslationCache          map[string]string
-	Running                   bool
-	Done                      int
-	Total                     int
-	Stale                     bool
-	SourceLoadFailed          bool
-	TranslationFailed         bool
-	TranslationError          string
-	ReaderFont                string
-	ReaderFontSize            float32
-	ReaderLineHeight          float32
-	MenuKey                   *ui.Signal[string]
-	OnRead                    func()
-	OnBack                    func()
-	OnImport                  func()
-	OnSyncFromBody            func()
-	OnTranslateAll            func()
-	OnSegment                 func()
-	OnStop                    func()
-	OnRetranslateAll          func()
-	OnRetranslateSegment      func(index int)
-	OnEditSegment             func(index int, newText string)
-	OnCopyTranslation         func(text string)
-	Glossary                  []models.TranslationGlossaryEntry
-	GlossaryOpen              *ui.Signal[bool]
-	GlossarySource            *ui.Signal[string]
-	GlossaryTarget            *ui.Signal[string]
-	GlossaryError             string
-	OnAddGlossary             func(source, target string) bool
-	OnToggleGlossary          func(id string, enabled bool)
-	OnRemoveGlossary          func(id string)
-	ActiveTab                 *ui.Signal[Tab]
-	SourceCharCount           int
-	ManualMode                bool
-	AICount                   int
-	ManualCount               int
-	BubbleCount               int
-	BubbleTranslations        []BubbleTranslationItem
-	OnDeleteBubbleTranslation func(id string)
-	OnSetManualMode           func(manual bool)
-	OnExportText              func()
-	OnImportTranslation       func()
-	RemoteConfigured          bool
-	RemoteTasks               []ManageTaskItem
-	RemoteTaskStatus          string
-	RemoteTaskError           string
-	RemoteTaskBusy            bool
-	OnSubmitRemoteTask        func()
-	OnRefreshRemoteTasks      func()
-	OnPauseRemoteTask         func(id string)
-	OnResumeRemoteTask        func(id string)
-	OnDeleteRemoteTask        func(id string)
-	OnOpenPCCoreSettings      func()
+	ProviderLabel      string
+	PageWidth          float32
+	Narrow             bool
+	Source             *richtext.Document
+	SourceScroll       *ui.ScrollState
+	SourceTheme        *richtext.Theme
+	Plan               []models.PlannedTranslation
+	TranslationCache   map[string]string
+	Running            bool
+	Done               int
+	Total              int
+	Stale              bool
+	SourceLoadFailed   bool
+	TranslationFailed  bool
+	TranslationError   string
+	ReaderFont         string
+	ReaderFontSize     float32
+	ReaderLineHeight   float32
+	MenuKey            *ui.Signal[string]
+	SegmentEdit        ui.Reader[SegmentEditView]
+	SegmentDraft       *ui.Signal[string]
+	SegmentActions     SegmentEditorActions
+	Glossary           []models.TranslationGlossaryEntry
+	GlossaryOpen       *ui.Signal[bool]
+	GlossarySource     *ui.Signal[string]
+	GlossaryTarget     *ui.Signal[string]
+	GlossaryError      string
+	ActiveTab          *ui.Signal[Tab]
+	SourceCharCount    int
+	ManualMode         bool
+	AICount            int
+	ManualCount        int
+	BubbleCount        int
+	BubbleTranslations []BubbleTranslationItem
+	RemoteConfigured   bool
+	RemoteTasks        []ManageTaskItem
+	RemoteTaskStatus   string
+	RemoteTaskError    string
+	RemoteTaskBusy     bool
+
+	SourceOps   SourceActions
+	RunOps      RunActions
+	GlossaryOps GlossaryActions
+	ManageOps   ManageActions
 }
 
 // Render draws the desktop bilingual translation workbench: on wide screens
 // it splits into a full-height source and controls pane on the left and a
 // carded segment stream on the right; narrow windows stack cleanly.
 func Render(p Props) {
-	if p.MenuKey == nil {
-		p.MenuKey = ui.NewSignal("")
-	}
 	activeTab := p.ActiveTab
-	if activeTab == nil {
-		activeTab = ui.NewSignal(TabSegment)
-	}
-	editingIndex := ui.NewSignal(-1)
-	editingDraft := ui.NewSignal("")
 
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		ui.Column().Style(
@@ -126,14 +159,8 @@ func Render(p Props) {
 				} else {
 					ui.Spacer().Style(style.Grow(1))
 				}
-				readButton := kit.QuietButton("阅读")
-				if p.OnRead != nil {
-					readButton.OnClick(p.OnRead)
-				}
-				backButton := kit.QuietButton("返回创作")
-				if p.OnBack != nil {
-					backButton.OnClick(p.OnBack)
-				}
+				kit.QuietButton("阅读").OnClick(p.SourceOps.Read)
+				kit.QuietButton("返回创作").OnClick(p.SourceOps.Back)
 			})
 		})
 
@@ -152,7 +179,7 @@ func Render(p Props) {
 					sourceCard(p, true)
 					controlCard(p)
 					glossaryCard(p)
-					segmentPane(p, editingIndex, editingDraft)
+					segmentPane(p)
 				})
 				return
 			}
@@ -172,7 +199,7 @@ func Render(p Props) {
 					glossaryCard(p)
 				})
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
-					segmentPane(p, editingIndex, editingDraft)
+					segmentPane(p)
 				})
 			})
 		})
@@ -195,14 +222,8 @@ func sourceCard(p Props, compact bool) {
 				kit.TextInk(),
 				style.Grow(1),
 			)
-			syncButton := kit.TextAction("从正文同步原文").Disabled(p.Running)
-			if p.OnSyncFromBody != nil {
-				syncButton.OnClick(p.OnSyncFromBody)
-			}
-			importButton := kit.TextAction("导入文件").Disabled(p.Running)
-			if p.OnImport != nil {
-				importButton.OnClick(p.OnImport)
-			}
+			kit.TextAction("从正文同步原文").Disabled(p.Running).OnClick(p.SourceOps.SyncFromBody)
+			kit.TextAction("导入文件").Disabled(p.Running).OnClick(p.SourceOps.Import)
 		})
 		ui.Column().Style(
 			style.Width(style.Fill),
@@ -217,22 +238,16 @@ func sourceCard(p Props, compact bool) {
 				)
 			}),
 		).Children(func() {
-			if p.Source != nil {
-				plaintext.Editor(plaintext.Options{
-					Document:    p.Source,
-					Label:       "原文",
-					Placeholder: "粘贴或导入原文，然后分段翻译…",
-					Font:        design.FontFamily,
-					FontSize:    design.TypeBodySize,
-					LineHeight:  design.TypeBodyLine,
-					Theme:       p.SourceTheme,
-					OnChange: func() {
-						if p.OnSourceEdited != nil {
-							p.OnSourceEdited()
-						}
-					},
-				}).TrackScroll(p.SourceScroll).Style(style.Grow(1), style.Width(style.Fill))
-			}
+			plaintext.Editor(plaintext.Options{
+				Document:    p.Source,
+				Label:       "原文",
+				Placeholder: "粘贴或导入原文，然后分段翻译…",
+				Font:        design.FontFamily,
+				FontSize:    design.TypeBodySize,
+				LineHeight:  design.TypeBodyLine,
+				Theme:       p.SourceTheme,
+				OnChange:    p.SourceOps.SourceEdited,
+			}).TrackScroll(p.SourceScroll).Style(style.Grow(1), style.Width(style.Fill))
 		})
 	})
 }
@@ -254,24 +269,16 @@ func actionRow(p Props) {
 	).Children(func() {
 		canTranslate := !p.Running && p.Done < p.Total
 		translateAll := kit.PrimaryButton("翻译全部").Disabled(!canTranslate)
-		if canTranslate && p.OnTranslateAll != nil {
-			translateAll.OnClick(p.OnTranslateAll)
+		if canTranslate {
+			translateAll.OnClick(p.RunOps.TranslateAll)
 		}
-		segment := kit.SecondaryButton("分段").Disabled(p.Running)
-		if p.OnSegment != nil {
-			segment.OnClick(p.OnSegment)
-		}
+		kit.SecondaryButton("分段").Disabled(p.Running).OnClick(p.RunOps.Segment)
 		if p.Running {
 			kit.Spinner(kit.SpinnerRing, 16).Label("正在翻译")
-			stop := kit.SecondaryButton("停止")
-			if p.OnStop != nil {
-				stop.OnClick(p.OnStop)
-			}
+			kit.SecondaryButton("停止").OnClick(p.RunOps.Stop)
 		} else {
 			retranslateAll := kit.SecondaryButton("重译全部").Disabled(len(p.Plan) == 0)
-			if p.OnRetranslateAll != nil {
-				retranslateAll.OnClick(p.OnRetranslateAll)
-			}
+			retranslateAll.OnClick(p.RunOps.RetranslateAll)
 		}
 	})
 }
@@ -306,7 +313,7 @@ func statusCallouts(p Props) {
 	}
 }
 
-func segmentPane(p Props, editingIndex *ui.Signal[int], editingDraft *ui.Signal[string]) {
+func segmentPane(p Props) {
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text("分段对照").Style(
@@ -330,17 +337,17 @@ func segmentPane(p Props, editingIndex *ui.Signal[int], editingDraft *ui.Signal[
 		ui.List(p.Plan, func(item models.PlannedTranslation) string {
 			return fmt.Sprintf("%d-%s", item.Index, item.Hash)
 		}, func(item models.PlannedTranslation, _ ui.ListRow) {
-			segmentCard(p, item, editingIndex, editingDraft)
+			segmentCard(p, item)
 		}).RowLabel(func(item models.PlannedTranslation) string { return models.SingleLine(item.Text) }).Scrollbars(false).Style(style.Grow(1))
 	})
 }
 
-func segmentCard(p Props, item models.PlannedTranslation, editingIndex *ui.Signal[int], editingDraft *ui.Signal[string]) {
+func segmentCard(p Props, item models.PlannedTranslation) {
 	translated, hasTranslation := cachedTranslation(p.TranslationCache, item.Hash)
 	ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, design.Space3, 0)).Children(func() {
 		card := kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3))
 		card.Children(func() {
-			segmentCardHeader(p, item, translated, hasTranslation, editingIndex, editingDraft)
+			segmentCardHeader(p, item, translated, hasTranslation)
 			ui.Text(item.Text).Style(
 				style.FontSize(design.TypeSmallSize),
 				style.LineHeight(design.TypeBodyLine),
@@ -350,8 +357,9 @@ func segmentCard(p Props, item models.PlannedTranslation, editingIndex *ui.Signa
 			if hasTranslation {
 				kit.HairlineRule()
 				ui.Dynamic(func() {
-					if editingIndex.Get() == item.Index {
-						area := ui.TextArea(editingDraft).Label("编辑译文内容")
+					ref := p.SegmentEdit.Get().Ref
+					if ref != nil && *ref == (SegmentRef{Index: item.Index, Hash: item.Hash}) {
+						area := ui.TextArea(p.SegmentDraft).Label("编辑译文内容")
 						kit.ApplyFieldSurface(area, design.RadiusControl).Style(
 							style.Width(style.Fill),
 							style.MinHeight(120),
@@ -362,15 +370,9 @@ func segmentCard(p Props, item models.PlannedTranslation, editingIndex *ui.Signa
 							kit.TextInk(),
 						)
 						ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Justify(style.End)).Children(func() {
-							kit.SecondaryButton("取消").OnClick(func() {
-								editingIndex.Set(-1)
-							})
+							kit.SecondaryButton("取消").OnClick(p.SegmentActions.CancelEdit)
 							kit.PrimaryButton("保存修改").OnClick(func() {
-								draft := editingDraft.Peek()
-								editingIndex.Set(-1)
-								if p.OnEditSegment != nil {
-									p.OnEditSegment(item.Index, draft)
-								}
+								p.SegmentActions.SaveEdit(p.SegmentDraft.Peek())
 							})
 						})
 						return
@@ -388,17 +390,13 @@ func segmentCard(p Props, item models.PlannedTranslation, editingIndex *ui.Signa
 	})
 }
 
-func segmentCardHeader(p Props, item models.PlannedTranslation, translated string, hasTranslation bool, editingIndex *ui.Signal[int], editingDraft *ui.Signal[string]) {
+func segmentCardHeader(p Props, item models.PlannedTranslation, translated string, hasTranslation bool) {
 	c := ui.Current()
 	retranslate := func() {
-		if p.OnRetranslateSegment != nil {
-			p.OnRetranslateSegment(item.Index)
-		}
+		p.RunOps.RetranslateSegment(item.Index)
 	}
 	copyTranslation := func() {
-		if p.OnCopyTranslation != nil {
-			p.OnCopyTranslation(translated)
-		}
+		p.RunOps.CopyTranslation(translated)
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 		ui.Textf("第 %d 段", item.Index+1).Style(
@@ -415,8 +413,7 @@ func segmentCardHeader(p Props, item models.PlannedTranslation, translated strin
 		if hasTranslation {
 			editBtn := kit.TextAction("编辑译文").Disabled(p.Running)
 			editBtn.OnClick(func() {
-				editingIndex.Set(item.Index)
-				editingDraft.Set(translated)
+				p.SegmentActions.BeginEdit(SegmentRef{Index: item.Index, Hash: item.Hash}, translated)
 			})
 		}
 		menu := kit.MoreMenuButton(p.MenuKey, fmt.Sprintf("seg:%d", item.Index), "更多操作", func(menu *kit.PopMenu) {

@@ -48,7 +48,9 @@ func newRoleplayController(a *App) *roleplayController {
 	}
 }
 
-func (c *roleplayController) bumpRev() { bumpRevSignal(c.app, c.rev) }
+func (c *roleplayController) bumpRev() {
+	bumpRevSignal(c.app, c.rev)
+}
 func (c *roleplayController) setBusy(b bool, l string) {
 	writeSignal(c.app, c.busy, b)
 	writeSignal(c.app, c.busyLabel, l)
@@ -322,14 +324,15 @@ func (c *roleplayController) prepareAITask(label string) (models.AppSettings, mo
 		c.setError("当前已有进行中的演绎任务，请稍候或先停止")
 		return models.AppSettings{}, models.ProviderSetting{}, "", false
 	}
-	provider, key, ok := c.app.readyProvider(c.app.settings.ActiveProvider())
+	settings := c.app.settings.Clone()
+	provider, key, ok := c.app.readyProvider(settings.ActiveProvider())
 	if !ok {
 		return models.AppSettings{}, models.ProviderSetting{}, "", false
 	}
 	c.setBusy(true, label)
 	c.setStatus("")
 	c.setError("")
-	return c.app.settings, *provider, key, true
+	return settings, provider.Clone(), key, true
 }
 
 func (c *roleplayController) runSessionTask(s *Session, sess *roleplay.Session, label, cancelMsg, errPrefix, doneMsg string, work func(context.Context, models.AppSettings, models.ProviderSetting, string, *roleplay.Session) error, onApplied func()) {
@@ -373,7 +376,8 @@ func (c *roleplayController) runSessionTask(s *Session, sess *roleplay.Session, 
 
 func (c *roleplayController) runTurn(s *Session, label string, req roleplay.TurnRequest, clearInput bool) {
 	sess := c.ensureSessionForAction(s)
-	chars, wb := slices.Clone(s.Payload.World.Characters), slices.Clone(s.Payload.World.WorldbookEntries)
+	chars := models.CloneCharacterCards(s.Payload.World.Characters)
+	wb := models.CloneWorldbookEntries(s.Payload.World.WorldbookEntries)
 	c.runSessionTask(s, sess, label, "已停止当前演绎任务", "演绎失败：", "",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, _, err := c.app.ai.RunRoleplayTurn(ctx, settings, prov, key, snap, req, chars, wb)
@@ -390,7 +394,8 @@ func (c *roleplayController) runReplay(s *Session, turnID string) {
 	if sess == nil {
 		return
 	}
-	chars, wb := slices.Clone(s.Payload.World.Characters), slices.Clone(s.Payload.World.WorldbookEntries)
+	chars := models.CloneCharacterCards(s.Payload.World.Characters)
+	wb := models.CloneWorldbookEntries(s.Payload.World.WorldbookEntries)
 	c.runSessionTask(s, sess, "正在重抽本回合…", "已取消重抽", "重抽失败：", "已生成新版本",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, err := c.app.ai.RunRoleplayReplay(ctx, settings, prov, key, snap, turnID, chars, wb)
@@ -413,7 +418,7 @@ func (c *roleplayController) sendPhoneMessage(s *Session, peerID, text string) {
 		c.setError("未找到对应的联系人")
 		return
 	}
-	target := s.Payload.World.Characters[ti]
+	target := models.CloneCharacterCards([]models.CharacterCard{s.Payload.World.Characters[ti]})[0]
 	sess := c.ensureSessionForAction(s)
 	label := "正在等待 " + cmp.Or(strings.TrimSpace(target.Name), target.ID) + " 回复…"
 	c.runSessionTask(s, sess, label, "已停止消息回复", "发送消息失败：", "",
@@ -425,7 +430,7 @@ func (c *roleplayController) sendPhoneMessage(s *Session, peerID, text string) {
 
 func (c *roleplayController) runRefreshMoments(s *Session) {
 	sess := c.ensureSessionForAction(s)
-	chars := slices.Clone(s.Payload.World.Characters)
+	chars := models.CloneCharacterCards(s.Payload.World.Characters)
 
 	c.runSessionTask(s, sess, "正在刷新朋友圈…", "已停止刷新朋友圈", "刷新朋友圈失败：", "朋友圈已更新",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
@@ -569,7 +574,8 @@ func (c *roleplayController) advanceTime(s *Session, slots int) {
 
 func (c *roleplayController) runTransition(s *Session, destID string, slots int, resume bool) {
 	sess := c.ensureSessionForAction(s)
-	chars, wb := slices.Clone(s.Payload.World.Characters), slices.Clone(s.Payload.World.WorldbookEntries)
+	chars := models.CloneCharacterCards(s.Payload.World.Characters)
+	wb := models.CloneWorldbookEntries(s.Payload.World.WorldbookEntries)
 	c.runSessionTask(s, sess, "正在推演转场…", "已停止转场推演", "转场推演失败：", "", func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 		_, err := c.app.ai.RunRoleplayTransition(ctx, settings, prov, key, snap, destID, slots, resume, chars, wb)
 		return err

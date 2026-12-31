@@ -16,6 +16,8 @@ from . import process
 from .project import Project
 
 MYGO_MODULE = "github.com/egoist/mygo"
+CHECKSUMS_NAME = "SHA256SUMS"
+_CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (.+)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +105,39 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def checksums_path(project: Project) -> Path:
+    """Return the release-level SHA256SUMS path next to the dist output."""
+    return project.root / "dist" / CHECKSUMS_NAME
+
+
+def parse_checksums(text: str) -> dict[str, str]:
+    """Parse well-formed sha256sum entries from an existing manifest."""
+    entries: dict[str, str] = {}
+    for line in text.splitlines():
+        match = _CHECKSUM_LINE.fullmatch(line)
+        if match is not None:
+            entries[match.group(2)] = match.group(1)
+    return entries
+
+
+def format_checksums(entries: dict[str, str]) -> str:
+    """Render a deterministic sha256sum manifest."""
+    return "".join(f"{entries[name]}  {name}\n" for name in sorted(entries))
+
+
+def write_sha256sums(setup_path: Path, manifest_path: Path) -> Path:
+    """Cover the current setup executable and preserve other manifest entries."""
+    existing = (
+        parse_checksums(manifest_path.read_text(encoding="utf-8"))
+        if manifest_path.is_file()
+        else {}
+    )
+    existing[setup_path.name] = sha256_file(setup_path)
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(format_checksums(existing), encoding="utf-8", newline="\n")
+    return manifest_path
+
+
 def is_artifact(path: Path) -> bool:
     """Keep the signed update artifacts that the installer build must preserve."""
     match path.name:
@@ -176,6 +211,7 @@ def run(project: Project) -> int:
 
     for stale in (project.root / "dist" / "Frthink.exe", project.root / "dist" / "FrthinkSetup.exe"):
         stale.unlink(missing_ok=True)
+    write_sha256sums(setup_path, checksums_path(project))
 
     print(f"dist/windows-amd64/FrthinkSetup.exe {setup_path.stat().st_size:,} bytes")
     print(f"sha256 {sha256_file(setup_path)}")

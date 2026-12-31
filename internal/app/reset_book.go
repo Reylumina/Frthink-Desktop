@@ -14,7 +14,7 @@ import (
 func (a *App) resetBookState(project models.Project) {
 	wasOpen := a.session != nil && a.session.Project.ID == project.ID
 	if wasOpen {
-		a.CloseProject()
+		a.shelf.CloseProject()
 	}
 	if err := resetBookStateIn(a.ws, project); err != nil {
 		a.Error("重置失败：" + err.Error())

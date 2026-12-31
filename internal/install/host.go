@@ -23,7 +23,9 @@ const (
 type OSHost struct{}
 
 // MkdirAll creates the program's directory.
-func (OSHost) MkdirAll(path string) error { return os.MkdirAll(path, 0o755) }
+func (OSHost) MkdirAll(path string) error {
+	return os.MkdirAll(path, 0o755)
+}
 
 // WriteFile writes a program file with the permissions a per-user install
 // needs. The replacement is staged beside the target and renamed into place so

@@ -12,7 +12,9 @@ import (
 	"frthink/internal/kit"
 )
 
-func (c *settingsController) agentsRevSignal() *ui.Signal[uint64] { return &c.agentsRev }
+func (c *settingsController) agentsRevSignal() *ui.Signal[uint64] {
+	return &c.agentsRev
+}
 
 func (c *settingsController) agentModeSettings() {
 	a := c.app

@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -98,12 +99,22 @@ func (c *shelfController) setProjects(projects []models.Project) {
 	c.rebuildBranchCounts()
 }
 
-func (c *shelfController) mutateProjects(fn func(list *[]models.Project) bool) {
-	if fn == nil || !fn(&c.projects) {
-		return
+func (c *shelfController) replaceProject(project models.Project) bool {
+	for i := range c.projects {
+		if c.projects[i].ID != project.ID {
+			continue
+		}
+		c.projects[i] = project
+		slices.SortStableFunc(c.projects, compareProjectUpdated)
+		c.syncProjectsStore()
+		c.rebuildBranchCounts()
+		return true
 	}
-	c.syncProjectsStore()
-	c.rebuildBranchCounts()
+	return false
+}
+
+func compareProjectUpdated(left, right models.Project) int {
+	return right.UpdatedAt.Truncate(time.Second).Compare(left.UpdatedAt.Truncate(time.Second))
 }
 
 func (c *shelfController) syncProjectsStore() {
@@ -174,36 +185,71 @@ func (c *shelfController) library() {
 			CoverRev:     &c.coverRev,
 			Search:       c.librarySearchSignal(),
 			Scroll:       c.shelfScroll,
-			Columns:      c.shelfRow,
-			Filtered:     func() []models.Project { return c.filteredProjectsMemo().Get() },
-			Cover: func(project models.Project) libraryview.Cover {
-				return libraryview.Cover{Source: c.projectCoverSource(project), Hue: c.projectHue(project.ID)}
-			},
-			OnToggleTrash: func() {
-				c.setShowTrash(!c.showTrashSig.Peek())
-				a.invalidateSidebar()
-			},
-			OnImport:         func() { a.archive.ImportArchive() },
-			OnNewProject:     func() { c.NewProject("") },
-			OnOpen:           c.OpenProject,
-			OnRead:           func(project models.Project) { c.openProjectTo(project, routeRead(project.ID)) },
-			OnBranches:       func(project models.Project) { a.pushPage(routeBranches(project.ID)) },
-			OnEditInfo:       a.bookInfo.begin,
-			OnExportJSON:     a.exportProject,
-			OnExportMarkdown: a.exportProjectBody,
-			OnReset: func(project models.Project) {
-				a.confirm.ask("重置「"+project.Title+"」？", "保留正文与章节，清空档案、剧情、规则与对话。", true, func() {
-					a.resetBookState(project)
-				})
-			},
-			OnTrash:         c.TrashProject,
-			OnRestore:       c.RestoreProject,
-			OnDeleteForever: c.confirmDeleteProject,
+			Source:       c,
+			Nav:          c,
+			Books:        c,
 		})
 	})
 }
 
-func (c *shelfController) librarySearchSignal() *ui.Signal[string] { return &c.librarySearchSig }
+func (c *shelfController) FilteredProjects() []models.Project {
+	return c.filteredProjectsMemo().Get()
+}
+
+func (c *shelfController) GridColumns() int {
+	return c.shelfRow()
+}
+
+func (c *shelfController) ProjectCover(project models.Project) libraryview.Cover {
+	return libraryview.Cover{Source: c.projectCoverSource(project), Hue: c.projectHue(project.ID)}
+}
+
+func (c *shelfController) ToggleTrash() {
+	c.setShowTrash(!c.showTrashSig.Peek())
+	c.app.invalidateSidebar()
+}
+
+func (c *shelfController) ImportArchive() {
+	c.app.archive.ImportArchive()
+}
+
+func (c *shelfController) CreateProject() {
+	c.NewProject("")
+}
+
+func (c *shelfController) ReadProject(project models.Project) {
+	c.openProjectTo(project, routeRead(project.ID))
+}
+
+func (c *shelfController) OpenBranches(project models.Project) {
+	c.app.pushPage(routeBranches(project.ID))
+}
+
+func (c *shelfController) EditInfo(project models.Project) {
+	c.app.bookInfo.begin(project)
+}
+
+func (c *shelfController) ExportJSON(project models.Project) {
+	c.app.exportProject(project)
+}
+
+func (c *shelfController) ExportMarkdown(project models.Project) {
+	c.app.exportProjectBody(project)
+}
+
+func (c *shelfController) ResetProject(project models.Project) {
+	c.app.confirm.ask("重置「"+project.Title+"」？", "保留正文与章节，清空档案、剧情、规则与对话。", true, func() {
+		c.app.resetBookState(project)
+	})
+}
+
+func (c *shelfController) RequestDeleteProject(project models.Project) {
+	c.confirmDeleteProject(project)
+}
+
+func (c *shelfController) librarySearchSignal() *ui.Signal[string] {
+	return &c.librarySearchSig
+}
 
 // shelfRow is how many cards fit side by side in the shelf: never one in a wide
 // window, never more than six.
@@ -227,9 +273,9 @@ func (c *shelfController) confirmDeleteProject(project models.Project) {
 	})
 }
 
-// bookCover draws the sidebar covers through the shared library renderer,
+// RenderCover draws the sidebar covers through the shared library renderer,
 // using this controller's cover cache and hue assignment.
-func (c *shelfController) bookCover(project models.Project, width, height float32) {
+func (c *shelfController) RenderCover(project models.Project, width, height float32) {
 	ui.Dynamic(func() {
 		c.coverRev.Get()
 		libraryview.BookCover(project, libraryview.Cover{
@@ -237,4 +283,8 @@ func (c *shelfController) bookCover(project models.Project, width, height float3
 			Hue:    c.projectHue(project.ID),
 		}, width, height)
 	})
+}
+
+func (c *shelfController) Meta(project models.Project) string {
+	return sidebarMeta(project, c.branchCounts)
 }

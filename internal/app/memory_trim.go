@@ -108,14 +108,14 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 		a.world.clearFilterCache()
 	}
 	if a.universe != nil {
-		a.universe.clearCache()
+		a.universe.Refresh()
 	}
 	a.themes.cachedReaderDarkTheme = nil
 	if !a.fileDialog.open.Peek() {
 		a.fileDialog.state = fileDialogState{}
 	}
 	if !a.bookInfo.isOpen() {
-		a.bookInfo.close()
+		a.bookInfo.Close()
 	}
 	a.rules.settleCache()
 	path := ""
@@ -125,7 +125,7 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	if s := a.session; s != nil {
 		r := s.reader
 		r.resetReaderPageCache()
-		s.tokenCache = nil
+		clear(s.tokenCache)
 		r.chapterFiltered = nil
 		r.chapterFilterQuery = ""
 		r.chapterFilterCount = 0

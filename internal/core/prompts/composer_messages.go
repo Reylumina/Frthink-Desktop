@@ -161,7 +161,17 @@ func TranslationMessages(segment string) []models.LLMMessage {
 // with up to 16 longest-first matching glossary entries appended to its tail
 // (spec/04-prompts.md P59 / spec/07-translation-sync.md §2.2).
 func TranslationSystemWithGlossary(segment string, glossary []models.TranslationGlossaryEntry) string {
-	hits := models.MatchGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment)
+	return renderTranslationSystem(models.MatchGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment))
+}
+
+// TranslationWithGlossaryHits builds messages and returns the expected system for pre-matched hits.
+func TranslationWithGlossaryHits(segment string, hits []models.TranslationGlossaryEntry) (string, []models.LLMMessage) {
+	system := renderTranslationSystem(hits)
+	return system, []models.LLMMessage{models.SystemMessage(system), models.UserMessage(segment)}
+}
+
+func renderTranslationSystem(hits []models.TranslationGlossaryEntry) string {
+	hits = hits[:min(len(hits), models.MaxTranslationGlossaryHitsPerSegment)]
 	if len(hits) == 0 {
 		return TranslationSystem
 	}
@@ -184,10 +194,8 @@ func TranslationSystemWithGlossary(segment string, glossary []models.Translation
 // (spec/04-prompts.md P59 / spec/07-translation-sync.md §2.2), keeping the
 // user message verbatim as segment.
 func TranslationWithGlossary(segment string, glossary []models.TranslationGlossaryEntry) []models.LLMMessage {
-	return []models.LLMMessage{
-		models.SystemMessage(TranslationSystemWithGlossary(segment, glossary)),
-		models.UserMessage(segment),
-	}
+	_, messages := TranslationWithGlossaryHits(segment, models.MatchGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment))
+	return messages
 }
 
 // CreateCharacterCardTool is the only function-calling tool.

@@ -10,18 +10,6 @@ import (
 	"frthink/internal/core/models"
 )
 
-// The app keeps these thin aliases so existing app tests can still address the
-// chart geometry and color by their historical names; the implementation lives
-// in internal/app/usagechart.
-const (
-	cacheRingSize   float32 = usagechart.CacheRingSize
-	cacheRingInset  float32 = usagechart.CacheRingInset
-	cacheRingInner  float32 = usagechart.CacheRingInner
-	turnChartHeight float32 = usagechart.TurnChartHeight
-)
-
-func cacheHitColor(p palette) style.Color { return usagechart.CacheHitColor(p) }
-
 // turnBar is one reply's estimated token split in the app's own vocabulary;
 // chartBars maps it into the usagechart package's TurnBar.
 type turnBar struct {

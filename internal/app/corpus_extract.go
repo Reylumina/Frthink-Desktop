@@ -61,11 +61,12 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 	}
 
 	c.invalidate()
-	providerCopy := *provider
-	settingsCopy := c.app.settings
+	providerCopy := provider.Clone()
+	settingsCopy := c.app.settings.Clone()
+	libraryCopy := library.Clone()
 	started := time.Now()
 	runSlotTask(c.app, &c.task, taskrun.KindCorpusExtract, "语料提取", 120*time.Second, func(ctx context.Context, _ uint64) (workflow.CorpusExtractResult, error) {
-		res := c.app.ai.RunCorpusExtract(ctx, settingsCopy, providerCopy, key, library, fragments, sourceLabel)
+		res := c.app.ai.RunCorpusExtract(ctx, settingsCopy, providerCopy, key, libraryCopy, fragments, sourceLabel)
 		return res, res.Err
 	}, func(outcome slotTaskResult[workflow.CorpusExtractResult]) {
 		res := outcome.Value

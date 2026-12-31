@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 
 	"frthink/internal/core/diagnostics"
@@ -17,66 +16,6 @@ import (
 	"frthink/internal/core/workflow"
 	"frthink/internal/engine/workspace"
 )
-
-// Re-exported PC Core v0.8.405 protocol types so callers in internal/app stay
-// decoupled from internal/core/pccore.
-
-// CoreClient calls the v0.8.405 PC Core protocol extensions.
-type CoreClient = pccore.Client
-
-// EnhancedJobRequest is the v0.8.405 enhanced writing job request.
-type EnhancedJobRequest = pccore.EnhancedJobRequest
-
-// EnhancedJob is the v0.8.405 enhanced writing job snapshot.
-type EnhancedJob = pccore.EnhancedJob
-
-// EnhancedStep is a single progress step in an enhanced writing job.
-type EnhancedStep = pccore.EnhancedStep
-
-// EnhancedJobRunner executes a managed enhanced writing job on the server.
-type EnhancedJobRunner = pccore.EnhancedJobRunner
-
-// TranslationTaskRequest is the v0.8.405 managed translation task request.
-type TranslationTaskRequest = pccore.TranslationTaskRequest
-
-// TranslationTask is the v0.8.405 managed translation task snapshot.
-type TranslationTask = pccore.TranslationTask
-
-// TranslationSegment is one translated chunk returned by a translation task.
-type TranslationSegment = pccore.TranslationSegment
-
-// TranslationChunkFunc translates one chunk for a managed translation task.
-type TranslationChunkFunc = pccore.TranslationChunkFunc
-
-// LocalModelEntry describes one model returned by /v1/local-llm/v1/models.
-type LocalModelEntry = pccore.LocalModelEntry
-
-// LocalCompletionStatus is the response shape of /v1/local-llm/completions/{id}.
-type LocalCompletionStatus = pccore.LocalCompletionStatus
-
-// LocalLLMBackend backs the PC Core /v1/local-llm/* endpoints.
-type LocalLLMBackend = pccore.LocalLLMBackend
-
-// PollPolicy configures local completion polling and 404 resend recovery.
-type PollPolicy = pccore.PollPolicy
-
-// ErrPauseUnconfirmed is returned when a remote translation pause cannot be confirmed.
-var ErrPauseUnconfirmed = pccore.ErrPauseUnconfirmed
-
-// NewCoreClient constructs a client for the v0.8.405 PC Core extensions.
-func NewCoreClient(baseURL, token string, httpClient *http.Client) *CoreClient {
-	return pccore.NewClient(baseURL, token, httpClient)
-}
-
-// DefaultPollPolicy returns the v0.8.405 local completion polling defaults.
-func DefaultPollPolicy() PollPolicy {
-	return pccore.DefaultPollPolicy()
-}
-
-// ClassifyEnhancedHTTPError formats an HTTP status according to v0.8.405 §3.5.
-func ClassifyEnhancedHTTPError(status int) string {
-	return pccore.ClassifyEnhancedHTTPError(status)
-}
 
 // PCCoreConfig captures the runtime settings needed to synchronize the local
 // PC Core HTTP server.
@@ -124,83 +63,48 @@ func (h *PCCoreHost) onlineDistillFunc() pccore.DistillChunkFunc {
 
 // Start begins listening on port with token and bindMode.
 func (h *PCCoreHost) Start(port int, token, bindMode string) error {
-	if h == nil || h.server == nil {
-		return errors.New("PC Core host is not initialized")
-	}
 	return h.server.Start(port, token, bindMode)
 }
 
 // Stop shuts down the local PC Core server.
 func (h *PCCoreHost) Stop() {
-	if h == nil || h.server == nil {
-		return
-	}
 	h.server.Stop()
 }
 
 // Status reports whether the server is running and its bound address.
 func (h *PCCoreHost) Status() (bool, string) {
-	if h == nil || h.server == nil {
-		return false, ""
-	}
 	return h.server.Status()
 }
 
 // SetModelName updates the active model name advertised by server capabilities.
 func (h *PCCoreHost) SetModelName(name string) {
-	if h == nil || h.server == nil {
-		return
-	}
 	h.server.SetModelName(name)
 }
 
 // SetProjectOpenCheck registers the predicate checking whether a project is
 // currently open in the desktop editor.
 func (h *PCCoreHost) SetProjectOpenCheck(fn func(string) bool) {
-	if h == nil || h.server == nil {
-		return
-	}
 	h.server.SetProjectOpenCheck(fn)
 }
 
 // SetBodyConflictHandler registers the callback invoked when remote body sync
 // conflicts with local edits.
 func (h *PCCoreHost) SetBodyConflictHandler(fn func(string, models.BodyRecoveryPoint)) {
-	if h == nil || h.server == nil {
-		return
-	}
 	h.server.SetBodyConflictHandler(fn)
-}
-
-// SetEnhancedRunner configures the runner for managed enhanced writing jobs.
-func (h *PCCoreHost) SetEnhancedRunner(runner EnhancedJobRunner) {
-	if h == nil || h.server == nil {
-		return
-	}
-	h.server.SetEnhancedRunner(runner)
 }
 
 // SetEnhancedCaller wires an enhance.Caller into the server's enhanced writing jobs.
 func (h *PCCoreHost) SetEnhancedCaller(caller enhance.Caller) {
-	if h == nil || h.server == nil || caller == nil {
-		return
-	}
 	h.server.SetEnhancedRunner(pccore.NewEnhancedRunnerFromCaller(caller))
 }
 
 // SetTranslationFunc configures the chunk translator for managed translation tasks.
-func (h *PCCoreHost) SetTranslationFunc(fn TranslationChunkFunc) {
-	if h == nil || h.server == nil {
-		return
-	}
+func (h *PCCoreHost) SetTranslationFunc(fn pccore.TranslationChunkFunc) {
 	h.server.SetTranslationFunc(fn)
 }
 
 // SetLocalLLMBackend configures the backend backing /v1/local-llm/* endpoints.
-func (h *PCCoreHost) SetLocalLLMBackend(backend LocalLLMBackend) {
-	if h == nil || h.server == nil {
-		return
-	}
+func (h *PCCoreHost) SetLocalLLMBackend(backend pccore.LocalLLMBackend) {
 	h.server.SetLocalLLMBackend(backend)
 }
 
@@ -211,9 +115,6 @@ type PCCoreProviderLoader func() (models.AppSettings, models.ProviderSetting, st
 // ConfigureProviderRuntime wires enhanced writing jobs, managed translation
 // tasks, and local LLM endpoints on h using ai and the dynamic provider loader.
 func (h *PCCoreHost) ConfigureProviderRuntime(ai *ProviderRuntime, load PCCoreProviderLoader) {
-	if h == nil || h.server == nil || ai == nil || load == nil {
-		return
-	}
 	h.SetEnhancedCaller(dynamicEnhanceCaller{ai: ai, load: load})
 	h.SetTranslationFunc(newPCCoreTranslationFunc(ai, load))
 	h.SetLocalLLMBackend(pcCoreLocalLLMBackend{ai: ai, load: load})
@@ -244,8 +145,8 @@ func (c dynamicEnhanceCaller) Call(
 	return caller.Call(ctx, role, messages, attemptID)
 }
 
-func newPCCoreTranslationFunc(ai *ProviderRuntime, load PCCoreProviderLoader) TranslationChunkFunc {
-	return func(ctx context.Context, req TranslationTaskRequest, _ int, chunk string) (string, error) {
+func newPCCoreTranslationFunc(ai *ProviderRuntime, load PCCoreProviderLoader) pccore.TranslationChunkFunc {
+	return func(ctx context.Context, req pccore.TranslationTaskRequest, _ int, chunk string) (string, error) {
 		_, provider, apiKey, err := load()
 		if err != nil {
 			return "", err
@@ -282,7 +183,7 @@ type pcCoreLocalLLMBackend struct {
 	load PCCoreProviderLoader
 }
 
-func (b pcCoreLocalLLMBackend) ListModels(ctx context.Context) ([]LocalModelEntry, error) {
+func (b pcCoreLocalLLMBackend) ListModels(ctx context.Context) ([]pccore.LocalModelEntry, error) {
 	_, provider, apiKey, err := b.load()
 	if err != nil {
 		return nil, err
@@ -291,13 +192,13 @@ func (b pcCoreLocalLLMBackend) ListModels(ctx context.Context) ([]LocalModelEntr
 	if err != nil {
 		return nil, err
 	}
-	out := make([]LocalModelEntry, 0, len(ids))
+	out := make([]pccore.LocalModelEntry, 0, len(ids))
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
 		if id == "" {
 			continue
 		}
-		out = append(out, LocalModelEntry{
+		out = append(out, pccore.LocalModelEntry{
 			ID:     id,
 			Object: "model",
 		})

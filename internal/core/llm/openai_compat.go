@@ -195,7 +195,7 @@ func intPtrIfPositive(value int) *int {
 // clip shortens a server body so an error message stays readable.
 func clip(text string) string {
 	const limit = 400
-	runes := []rune(strings.TrimSpace(text))
+	runes := []rune(sanitizeErrorText(strings.TrimSpace(text)))
 	if len(runes) <= limit {
 		return string(runes)
 	}

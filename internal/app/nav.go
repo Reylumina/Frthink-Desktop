@@ -65,7 +65,8 @@ func (a *App) navActive(path string) bool {
 	return strings.HasPrefix(current, path)
 }
 
-func (a *App) navIcon(glyph *ui.SVG, label, path string) {
+// NavIcon renders one icon-only destination in the narrow sidebar rail.
+func (a *App) NavIcon(glyph *ui.SVG, label, path string) {
 	c := ui.Current()
 	active := a.navActive(path)
 	if glyph == nil {
@@ -113,7 +114,7 @@ func (a *App) navIcon(glyph *ui.SVG, label, path string) {
 func (a *App) activateNav(label, path string) {
 	if path == "" {
 		if label == "创作" {
-			a.NewProject("")
+			a.shelf.NewProject("")
 			return
 		}
 		a.Toast("尚未打开书项目")
@@ -127,11 +128,11 @@ func (a *App) activateNav(label, path string) {
 	}
 }
 
-// navRow is the desktop rail's destination: one 34 DIP row with a 16 DIP
+// NavRow is the desktop rail's destination: one 34 DIP row with a 16 DIP
 // glyph and a 14 DIP label on a single baseline. The active highlight appears
 // with the page: a section switch is a tab change, not a move along the rail,
 // so a pill gliding across the empty rows would only cover their labels.
-func (a *App) navRow(glyph *ui.SVG, label, path string) {
+func (a *App) NavRow(glyph *ui.SVG, label, path string) {
 	c := ui.Current()
 	active := a.navActive(path)
 	if glyph == nil {

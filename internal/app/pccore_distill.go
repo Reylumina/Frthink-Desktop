@@ -170,7 +170,10 @@ func newPCCoreController(a *App) *pcCoreController {
 		diagPath = filepath.Join(root, "task-diagnostics.json")
 	}
 	a.diagnostics = diagnostics.NewRecorder(diagPath)
-	ctrl := &pcCoreController{app: a}
+	ctrl := &pcCoreController{
+		app:               a,
+		remotePollCancels: map[string]context.CancelFunc{},
+	}
 	ctrl.initServer()
 	return ctrl
 }
@@ -462,8 +465,8 @@ func (c *pcCoreController) startQuickDistillation(s *Session) {
 	projectID := s.Project.ID
 	bodyRev := s.Project.Revision
 	instruction := s.Payload.World.DistillInstruction
-	settingsCopy := models.CloneAppSettings(c.app.settings)
-	providerCopy := *provider
+	settingsCopy := c.app.settings.Clone()
+	providerCopy := provider.Clone()
 	apiKey := c.app.providerCtrl.providerAPIKey(provider)
 	cpStore := c.app.world.quickStore
 	taskID := quickDistillTaskID(s)

@@ -14,6 +14,13 @@ import (
 	"frthink/internal/textutil"
 )
 
+// BookSource supplies chapter directory state for the open book.
+type BookSource interface {
+	ActiveChapterID() string
+	FilterChapters(query string) []int
+	SelectChapter(index int, chapter models.Chapter)
+}
+
 // BookProps describes the open book's chapter directory shown in the sidebar.
 type BookProps struct {
 	Chapters        []models.Chapter
@@ -21,10 +28,8 @@ type BookProps struct {
 	BodyStartPage   int
 	QuerySig        *ui.Signal[string]
 	InitialActiveID string
-	CurrentActiveID func() string
-	FilterChapters  func(query string) []int
 	MotionPress     style.Attr
-	OnSelectChapter func(index int, chapter models.Chapter)
+	Source          BookSource
 }
 
 // RenderBook renders the searchable, virtualized chapter TOC list.
@@ -56,7 +61,7 @@ func RenderBook(p BookProps) {
 		ui.Dynamic(func() {
 			queryText := p.QuerySig.Get()
 			query := strings.ToLower(strings.TrimSpace(queryText))
-			filtered := p.FilterChapters(query)
+			filtered := p.Source.FilterChapters(query)
 			if len(filtered) == 0 {
 				renderBookNoMatch()
 				return
@@ -121,10 +126,7 @@ func renderChapterList(c *ui.Context, p BookProps, filtered []int, activeSig *ui
 	}
 	scrollToActive(activeSig.Peek())
 	ui.AfterFrame(func() {
-		if p.CurrentActiveID == nil {
-			return
-		}
-		next := p.CurrentActiveID()
+		next := p.Source.ActiveChapterID()
 		if next == activeSig.Peek() {
 			return
 		}
@@ -199,22 +201,30 @@ func renderChapterRow(c *ui.Context, p BookProps, index int, activeSig *ui.Signa
 		)
 	})
 	row.OnClick(func() {
-		if p.OnSelectChapter != nil {
-			p.OnSelectChapter(index, chapter)
-		}
+		p.Source.SelectChapter(index, chapter)
 	})
+}
+
+// ShelfSource supplies metadata for sidebar book rows.
+type ShelfSource interface {
+	Meta(project models.Project) string
+}
+
+// ShelfActions handles sidebar shelf row actions.
+type ShelfActions interface {
+	BackToShelf()
+	SelectShelfProject(project models.Project)
 }
 
 // ShelfProps describes the sidebar shelf/trash book list.
 type ShelfProps struct {
-	Projects      []models.Project
-	ShowTrash     bool
-	ActiveID      string
-	MotionPress   style.Attr
-	MetaFor       func(project models.Project) string
-	RenderCover   func(project models.Project, width, height float32)
-	OnBackToShelf func()
-	OnSelect      func(project models.Project)
+	Projects    []models.Project
+	ShowTrash   bool
+	ActiveID    string
+	MotionPress style.Attr
+	Source      ShelfSource
+	Cover       Cover
+	Actions     ShelfActions
 }
 
 // RenderShelf renders the sidebar's "other books" or "trash" list.
@@ -243,9 +253,7 @@ func RenderShelf(p ShelfProps) {
 			ui.Spacer().Style(style.Grow(1))
 			if p.ShowTrash {
 				kit.TextAction("返回书架").OnClick(func() {
-					if p.OnBackToShelf != nil {
-						p.OnBackToShelf()
-					}
+					p.Actions.BackToShelf()
 				})
 			}
 		})
@@ -287,20 +295,14 @@ func renderShelfRow(c *ui.Context, p ShelfProps, project models.Project) {
 	}
 	row := kit.Clickable().Label(project.Title).Style(rowStyle...)
 	row.Children(func() {
-		if p.RenderCover != nil {
-			p.RenderCover(project, 26, 34)
-		}
+		p.Cover.RenderCover(project, 26, 34)
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			weight := style.Weight(400)
 			if active {
 				weight = 600
 			}
 			ui.Text(project.Title).Style(style.FontSize(design.TypeUISize), style.FontWeight(weight), style.MaxLines(1))
-			meta := ""
-			if p.MetaFor != nil {
-				meta = p.MetaFor(project)
-			}
-			ui.Text(meta).Style(
+			ui.Text(p.Source.Meta(project)).Style(
 				style.FontSize(design.TypeCaptionSize),
 				kit.TextMuted(),
 				style.MaxLines(1),
@@ -309,8 +311,6 @@ func renderShelfRow(c *ui.Context, p ShelfProps, project models.Project) {
 		})
 	})
 	row.OnClick(func() {
-		if p.OnSelect != nil {
-			p.OnSelect(project)
-		}
+		p.Actions.SelectShelfProject(project)
 	})
 }

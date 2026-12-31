@@ -70,7 +70,7 @@ func (c *appearanceController) globalSettings() {
 	settingsview.AppearanceControls(settingsview.AppearanceControlsProps{
 		ThemeMode:     c.themeMode,
 		ThemeFamily:   c.themeFamily,
-		CycleButton:   c.app.appearanceCycleButton,
+		CycleButton:   c.app.AppearanceButton,
 		OnSelectTheme: c.selectThemeName,
 		UIFont:        &settings.UIFont,
 		ReaderFont:    &settings.ReaderFont,

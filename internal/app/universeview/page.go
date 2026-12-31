@@ -28,8 +28,40 @@ type Selection interface {
 	Set(string)
 }
 
-// Props describes everything the shared universe workspace needs from its
-// owner.
+// Source supplies the current universe entries and shared references.
+type Source interface {
+	Entries() []models.UniverseEntry
+	Entry(id string) *models.UniverseEntry
+	Enabled(entry models.UniverseEntry) bool
+	SharedSources() []SharedSource
+}
+
+// NavigationActions handles leaving or opening related workspaces.
+type NavigationActions interface {
+	Back()
+	OpenSkills()
+	OpenCorpus()
+	OpenShared(id string)
+}
+
+// EntryActions handles entry creation, selection, toggle, save and delete.
+type EntryActions interface {
+	Select(id string)
+	NewEntry()
+	Toggle(entry models.UniverseEntry, enabled bool)
+	Save(entry *models.UniverseEntry)
+	Delete(id, title string)
+	Refresh()
+}
+
+// SharedActions handles shared-reference creation, import and linking.
+type SharedActions interface {
+	NewShared()
+	ImportShared()
+	ToggleShared(id string, enabled bool)
+}
+
+// Props describes everything the shared universe workspace needs from its owner.
 type Props struct {
 	UIFont       string
 	Narrow       bool
@@ -39,28 +71,14 @@ type Props struct {
 	Selected   Selection
 	CreateOpen *ui.Signal[bool]
 
-	Entries    func() []models.UniverseEntry
-	Entry      func(id string) *models.UniverseEntry
-	Enabled    func(entry models.UniverseEntry) bool
 	HasSession bool
 
 	SharedSourcesRev *ui.Signal[uint64]
-	SharedSources    func() []SharedSource
 
-	OnBack          func()
-	OnOpenSkills    func()
-	OnOpenCorpus    func()
-	OnSelect        func(id string)
-	OnNewEntry      func()
-	OnNewShared     func()
-	OnImportShared  func()
-	OnToggle        func(entry models.UniverseEntry, on bool)
-	OnSave          func(entry *models.UniverseEntry)
-	OnDelete        func(id string)
-	OnConfirmDelete func(prompt string, accept func())
-	OnChanged       func()
-	OnToggleShared  func(id string, on bool)
-	OnOpenShared    func(id string)
+	Source  Source
+	Nav     NavigationActions
+	Entries EntryActions
+	Shared  SharedActions
 }
 
 type paneHead struct {
@@ -74,14 +92,13 @@ type paneHead struct {
 // Render draws the shared universe workspace: an index beside the selected
 // entry's editor at wide widths, stacked at narrow widths.
 func Render(p Props) {
-	p = p.withDefaults()
 	selection := p.Selected
 	ui.Column().Style(kit.FillAreaStyle).Children(func() {
 		header(p)
 		shortcutBar(p)
 		ui.Dynamic(func() {
 			p.Rev.Get()
-			entries := p.Entries()
+			entries := p.Source.Entries()
 			switch {
 			case len(entries) == 0:
 				emptyState(p, entries, selection)
@@ -92,36 +109,6 @@ func Render(p Props) {
 			}
 		})
 	})
-}
-
-// withDefaults fills the optional signals and callbacks so the page builders
-// can assume a complete Props.
-func (p Props) withDefaults() Props {
-	if p.UIFont == "" {
-		p.UIFont = design.FontFamily
-	}
-	if p.Rev == nil {
-		p.Rev = ui.NewSignal[uint64](0)
-	}
-	if p.Selected == nil {
-		p.Selected = ui.NewSignal("")
-	}
-	if p.CreateOpen == nil {
-		p.CreateOpen = ui.NewSignal(false)
-	}
-	if p.SharedSourcesRev == nil {
-		p.SharedSourcesRev = ui.NewSignal[uint64](0)
-	}
-	if p.Entries == nil {
-		p.Entries = func() []models.UniverseEntry { return nil }
-	}
-	if p.Entry == nil {
-		p.Entry = func(string) *models.UniverseEntry { return nil }
-	}
-	if p.Enabled == nil {
-		p.Enabled = func(models.UniverseEntry) bool { return true }
-	}
-	return p
 }
 
 func emptyState(p Props, entries []models.UniverseEntry, selection Selection) {
@@ -179,19 +166,12 @@ func header(p Props) {
 	kit.WorkbenchTopBar(func() {
 		kit.WorkbenchHeading(p.UIFont, "宇宙", meta)
 		kit.WorkbenchActions(func() {
-			kit.QuietButton("返回").OnClick(func() {
-				if p.OnBack != nil {
-					p.OnBack()
-				}
-			})
+			kit.QuietButton("返回").OnClick(p.Nav.Back)
 		})
 	})
 }
 
 func shortcutBar(p Props) {
-	if p.OnOpenSkills == nil && p.OnOpenCorpus == nil {
-		return
-	}
 	ui.Row().Style(
 		style.Width(p.ContentWidth),
 		style.AlignSelf(style.Center),
@@ -200,12 +180,8 @@ func shortcutBar(p Props) {
 		style.Wrap(true),
 		style.Align(style.Center),
 	).Children(func() {
-		if p.OnOpenSkills != nil {
-			kit.SecondaryButton("全局预设与 Skill / 文风库").OnClick(p.OnOpenSkills)
-		}
-		if p.OnOpenCorpus != nil {
-			kit.SecondaryButton("语料收集库").OnClick(p.OnOpenCorpus)
-		}
+		kit.SecondaryButton("全局预设与 Skill / 文风库").OnClick(p.Nav.OpenSkills)
+		kit.SecondaryButton("语料收集库").OnClick(p.Nav.OpenCorpus)
 	})
 }
 

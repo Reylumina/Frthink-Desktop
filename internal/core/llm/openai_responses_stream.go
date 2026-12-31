@@ -46,12 +46,10 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 			lastErr = nil
 			break
 		}
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-		text := string(errBody)
-		lastErr = &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: text}
-		if !retryResponsesRequest(&req, resp.StatusCode, text) {
-			sendStreamError(ctx, events, streamErrorEvent(lastErr, "", ""))
+		apiErr := readHTTPError(ctx, resp)
+		lastErr = apiErr
+		if apiErr.Kind != ErrHTTP || !retryResponsesRequest(&req, resp.StatusCode, apiErr.Body) {
+			sendStreamError(ctx, events, streamErrorEvent(apiErr, "", ""))
 			return
 		}
 	}
@@ -62,13 +60,10 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 	c.consumeStream(ctx, resp.Body, req, events)
 }
 
-type responsesStreamState struct {
-	ctx         context.Context
-	splitter    *ThinkSplitter
-	emitted     bool
-	finish      string
-	output      strings.Builder
-	reasoning   strings.Builder
+// responsesStreamReader owns only Responses payload parsing and fragment
+// assembly. Semantic stream state lives exclusively in streamState.
+type responsesStreamReader struct {
+	state       *streamState
 	inTokens    *int
 	outTokens   *int
 	totalTokens *int
@@ -85,95 +80,58 @@ type responsesToolEntry struct {
 
 func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser, req Request, events chan<- Event) {
 	defer func() { _ = body.Close() }()
-	state := responsesStreamState{
-		ctx:      ctx,
-		splitter: NewThinkSplitter(false),
-		pending:  make(map[string]*responsesToolEntry),
+	reader := &responsesStreamReader{
+		state:   newStreamState(ctx, req, events, c.onUsage, false),
+		pending: make(map[string]*responsesToolEntry),
 	}
-	var streamErr error
-	err := scanSSE(ctx, body, nil, func(payload string) bool {
-		if payload == "[DONE]" {
-			return false
+	err := NewSSEDecoder(body).Decode(ctx, func(event SSEEvent) bool {
+		if event.Done {
+			reader.state.markDone()
+			return true
 		}
-		if err := state.handleEvent(payload, events); err != nil {
-			streamErr = err
-			return false
-		}
-		return true
+		return reader.consume(event.Data)
 	})
-	if streamErr != nil {
-		sendStreamError(ctx, events, state.partialError(streamErr, events))
-		return
-	}
 	if err != nil {
-		sendStreamError(ctx, events, state.partialError(err, events))
-		return
+		reader.state.fail(err)
 	}
+	reader.finish()
+}
 
-	for _, ev := range state.splitter.Finish() {
-		state.emitSplit(ev, events)
+func (s *responsesStreamReader) consume(payload string) bool {
+	var env responsesSSEEnvelope
+	if err := json.Unmarshal([]byte(payload), &env); err != nil {
+		s.state.noteUndecodable()
+		return true
 	}
-	calls := state.collectedCalls()
-	if len(calls) > 0 {
-		state.send(events, Event{Type: EventToolCalls, Calls: calls})
-	}
-	if req.FailOnLength && state.finish == "max_output_tokens" {
-		sendStreamError(ctx, events, streamErrorEvent(
-			&Error{Kind: ErrTruncated, Detail: "输出触及 max_output_tokens 上限被截断"},
-			state.output.String(), state.reasoning.String(),
-		))
-		return
-	}
-	if !state.emitted && len(calls) == 0 {
-		sendStreamError(ctx, events, streamErrorEvent(
-			&Error{Kind: ErrEmptyResponse, Detail: "Responses API 未返回任何内容"}, "", "",
-		))
-		return
-	}
-	total := ResolveUsage(state.inTokens, state.outTokens, state.totalTokens, req, state.output.String(), state.reasoning.String(), calls, state.emitted)
-	if total > 0 && c.onUsage != nil {
-		c.onUsage(total)
-	}
-	var detail UsageDetail
-	if state.inTokens != nil || state.outTokens != nil {
-		detail.Reported = true
-		if state.inTokens != nil {
-			detail.PromptTokens = *state.inTokens
+	return s.dispatchEvent(&env)
+}
+
+func (s *responsesStreamReader) dispatchEvent(env *responsesSSEEnvelope) bool {
+	switch env.Type {
+	case "response.output_text.delta":
+		if env.Delta != "" {
+			s.state.pushContent(env.Delta)
 		}
-		if state.outTokens != nil {
-			detail.CompletionTokens = *state.outTokens
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+		if env.Delta != "" {
+			s.state.pushReasoning(env.Delta)
 		}
-		if state.cached != nil {
-			detail.CacheReadTokens = *state.cached
-		}
+	case "response.output_item.added", "response.output_item.done",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done":
+		s.handleToolEvent(env)
+	case "response.completed", "response.incomplete":
+		s.handleCompletionEvent(env.Type, env.Response)
+	case "response.failed":
+		s.state.fail(&Error{Kind: ErrStream, Detail: extractResponsesError(env.Response, env.Error, env.Message)})
+		return false
+	case "error":
+		s.state.fail(&Error{Kind: ErrStream, Detail: extractResponsesError(nil, env.Error, env.Message)})
+		return false
 	}
-	state.send(events, Event{Type: EventFinished, Reason: state.finish, Usage: total, Detail: detail})
+	return true
 }
 
-func (s *responsesStreamState) send(events chan<- Event, ev Event) bool {
-	return sendEvent(s.ctx, events, ev)
-}
-
-func (s *responsesStreamState) emitSplit(ev Event, events chan<- Event) {
-	switch ev.Type {
-	case EventDelta:
-		s.output.WriteString(ev.Text)
-	case EventReasoning:
-		s.reasoning.WriteString(ev.Text)
-	}
-	s.send(events, ev)
-}
-
-// partialError flushes text still buffered in the think splitter and returns
-// the terminal error event carrying all output accumulated before the failure.
-func (s *responsesStreamState) partialError(err error, events chan<- Event) Event {
-	for _, ev := range s.splitter.Finish() {
-		s.emitSplit(ev, events)
-	}
-	return streamErrorEvent(err, s.output.String(), s.reasoning.String())
-}
-
-func (s *responsesStreamState) ensureTool(key string) *responsesToolEntry {
+func (s *responsesStreamReader) ensureTool(key string) *responsesToolEntry {
 	if entry, ok := s.pending[key]; ok {
 		return entry
 	}
@@ -183,17 +141,14 @@ func (s *responsesStreamState) ensureTool(key string) *responsesToolEntry {
 	return entry
 }
 
-func (s *responsesStreamState) collectedCalls() []models.LLMToolCall {
+func (s *responsesStreamReader) collectedCalls() []models.LLMToolCall {
 	calls := make([]models.LLMToolCall, 0, len(s.toolOrder))
 	for _, key := range s.toolOrder {
 		entry := s.pending[key]
 		if entry == nil || entry.name == "" {
 			continue
 		}
-		id := entry.callID
-		if id == "" {
-			id = key
-		}
+		id := cmp.Or(entry.callID, key)
 		calls = append(calls, models.LLMToolCall{
 			ID:           id,
 			FunctionName: entry.name,
@@ -253,43 +208,7 @@ type responsesErr struct {
 	Code    string `json:"code"`
 }
 
-func (s *responsesStreamState) handleEvent(payload string, events chan<- Event) error {
-	var env responsesSSEEnvelope
-	if err := json.Unmarshal([]byte(payload), &env); err == nil && env.Type != "" {
-		return s.dispatchEvent(&env, events)
-	}
-	return nil
-}
-
-func (s *responsesStreamState) dispatchEvent(env *responsesSSEEnvelope, events chan<- Event) error {
-	switch env.Type {
-	case "response.output_text.delta":
-		if env.Delta != "" {
-			s.emitted = true
-			for _, ev := range s.splitter.Push(env.Delta) {
-				s.emitSplit(ev, events)
-			}
-		}
-	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-		if env.Delta != "" {
-			s.emitted = true
-			s.reasoning.WriteString(env.Delta)
-			s.send(events, Event{Type: EventReasoning, Text: env.Delta})
-		}
-	case "response.output_item.added", "response.output_item.done",
-		"response.function_call_arguments.delta", "response.function_call_arguments.done":
-		s.handleToolEvent(env)
-	case "response.completed", "response.incomplete":
-		s.handleCompletionEvent(env.Response, events)
-	case "response.failed":
-		return &Error{Kind: ErrStream, Detail: extractResponsesError(env.Response, env.Error, env.Message)}
-	case "error":
-		return &Error{Kind: ErrStream, Detail: extractResponsesError(nil, env.Error, env.Message)}
-	}
-	return nil
-}
-
-func (s *responsesStreamState) toolKeyOrLast(itemID string) string {
+func (s *responsesStreamReader) toolKeyOrLast(itemID string) string {
 	if itemID != "" {
 		return itemID
 	}
@@ -299,7 +218,7 @@ func (s *responsesStreamState) toolKeyOrLast(itemID string) string {
 	return "call_0"
 }
 
-func (s *responsesStreamState) handleToolEvent(env *responsesSSEEnvelope) {
+func (s *responsesStreamReader) handleToolEvent(env *responsesSSEEnvelope) {
 	switch env.Type {
 	case "response.output_item.added", "response.output_item.done":
 		if env.Item == nil || env.Item.Type != "function_call" {
@@ -317,63 +236,64 @@ func (s *responsesStreamState) handleToolEvent(env *responsesSSEEnvelope) {
 			entry.arguments.Reset()
 			entry.arguments.WriteString(env.Item.Arguments)
 		}
-		s.emitted = true
 	case "response.function_call_arguments.delta":
 		if env.Delta != "" {
 			s.ensureTool(s.toolKeyOrLast(env.ItemID)).arguments.WriteString(env.Delta)
-			s.emitted = true
 		}
 	case "response.function_call_arguments.done":
 		if env.Args != "" {
 			entry := s.ensureTool(s.toolKeyOrLast(env.ItemID))
 			entry.arguments.Reset()
 			entry.arguments.WriteString(env.Args)
-			s.emitted = true
 		}
 	}
 }
 
-func (s *responsesStreamState) handleCompletionEvent(reply *responsesReply, events chan<- Event) {
+func (s *responsesStreamReader) handleCompletionEvent(eventType string, reply *responsesReply) {
 	if reply == nil {
+		s.state.markTerminal(eventType)
 		return
 	}
-	if !s.emitted && len(s.pending) == 0 {
-		s.emitFallbackOutput(reply, events)
+	if !s.state.hasContent() && len(s.pending) == 0 {
+		s.emitFallbackOutput(reply)
 	}
-	s.applyCompletionStatus(reply)
+	s.state.markTerminal(responsesCompletionReason(eventType, reply))
 	s.applyCompletionUsage(reply)
 }
 
-func (s *responsesStreamState) emitFallbackOutput(reply *responsesReply, events chan<- Event) {
+func responsesCompletionReason(eventType string, reply *responsesReply) string {
+	if reply == nil {
+		return eventType
+	}
+	if reply.IncompleteDetails != nil && reply.IncompleteDetails.Reason != "" {
+		return reply.IncompleteDetails.Reason
+	}
+	if reply.Status != "" {
+		return reply.Status
+	}
+	return eventType
+}
+
+func (s *responsesStreamReader) emitFallbackOutput(reply *responsesReply) {
 	for _, item := range reply.Output {
 		switch item.Type {
 		case "message":
-			s.emitMessageOutput(item, events)
+			for _, part := range item.Content {
+				if (part.Type == "output_text" || part.Type == "text") && part.Text != "" {
+					s.state.pushContent(part.Text)
+				}
+			}
 		case "function_call":
 			s.recordFunctionCallOutput(item)
 		}
 	}
-	if s.emitted || reply.OutputText == "" {
+	if s.state.hasContent() || len(s.pending) > 0 || reply.OutputText == "" {
 		return
 	}
-	s.emitted = true
-	for _, ev := range s.splitter.Push(reply.OutputText) {
-		s.emitSplit(ev, events)
-	}
+	s.state.pushContent(reply.OutputText)
 }
 
-func (s *responsesStreamState) emitMessageOutput(item responsesItem, events chan<- Event) {
-	for _, part := range item.Content {
-		if (part.Type == "output_text" || part.Type == "text") && part.Text != "" {
-			s.emitted = true
-			for _, ev := range s.splitter.Push(part.Text) {
-				s.emitSplit(ev, events)
-			}
-		}
-	}
-}
-
-func (s *responsesStreamState) recordFunctionCallOutput(item responsesItem) {
+func (s *responsesStreamReader) recordFunctionCallOutput(item responsesItem) {
 	if strings.TrimSpace(item.Name) == "" {
 		return
 	}
@@ -387,21 +307,9 @@ func (s *responsesStreamState) recordFunctionCallOutput(item responsesItem) {
 		entry.arguments.Reset()
 		entry.arguments.WriteString(item.Arguments)
 	}
-	s.emitted = true
 }
 
-func (s *responsesStreamState) applyCompletionStatus(reply *responsesReply) {
-	switch {
-	case reply.IncompleteDetails != nil && reply.IncompleteDetails.Reason != "":
-		s.finish = reply.IncompleteDetails.Reason
-	case reply.Status == "completed":
-		s.finish = "stop"
-	case reply.Status != "":
-		s.finish = reply.Status
-	}
-}
-
-func (s *responsesStreamState) applyCompletionUsage(reply *responsesReply) {
+func (s *responsesStreamReader) applyCompletionUsage(reply *responsesReply) {
 	if reply.Usage == nil {
 		return
 	}
@@ -411,4 +319,25 @@ func (s *responsesStreamState) applyCompletionUsage(reply *responsesReply) {
 	if reply.Usage.InputTokensDetails != nil {
 		s.cached = reply.Usage.InputTokensDetails.CachedTokens
 	}
+}
+
+func (s *responsesStreamReader) finish() {
+	fin := streamFinalization{
+		Reported:    s.inTokens != nil || s.outTokens != nil,
+		ToolCalls:   s.collectedCalls(),
+		EmptyDetail: "Responses API 未返回任何内容",
+	}
+	if s.inTokens != nil {
+		fin.PromptTokens = *s.inTokens
+	}
+	if s.outTokens != nil {
+		fin.CompletionTokens = *s.outTokens
+	}
+	if s.totalTokens != nil {
+		fin.TotalTokens = *s.totalTokens
+	}
+	if s.cached != nil {
+		fin.CacheReadTokens = *s.cached
+	}
+	s.state.emit(s.state.finalize(fin))
 }

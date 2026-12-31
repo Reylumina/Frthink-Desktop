@@ -35,10 +35,10 @@ func (e *geminiAPIError) detail() string {
 		return "未知 Gemini 错误"
 	}
 	if strings.TrimSpace(e.Message) != "" {
-		return e.Message
+		return sanitizeErrorText(e.Message)
 	}
 	if e.Status != "" {
-		return e.Status
+		return sanitizeErrorText(e.Status)
 	}
 	return "未知 Gemini 错误"
 }

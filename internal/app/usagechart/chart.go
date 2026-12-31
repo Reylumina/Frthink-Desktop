@@ -33,7 +33,9 @@ const (
 
 // CacheHitColor is the one token the cache bars, ring and legend use for hits.
 // It uses ChartContext (emerald/teal) to match Trama's Chart.cached semantics.
-func CacheHitColor(p design.Palette) style.Color { return p.ChartContext }
+func CacheHitColor(p design.Palette) style.Color {
+	return p.ChartContext
+}
 
 // DrawCacheRing paints the hit and miss shares as a donut with a 0.64 inner
 // radius. The round caps and the seam keep the two slices visibly apart.
@@ -100,7 +102,9 @@ type TurnBar struct {
 }
 
 // TurnUsageTotal sums the prose and thinking tokens across every bar.
-func TurnUsageTotal(bars []TurnBar) int { return TurnUsageSum(bars, false) + TurnUsageSum(bars, true) }
+func TurnUsageTotal(bars []TurnBar) int {
+	return TurnUsageSum(bars, false) + TurnUsageSum(bars, true)
+}
 
 // TurnUsageSum totals one series across every bar, prose or thinking.
 func TurnUsageSum(bars []TurnBar, reasoning bool) int {

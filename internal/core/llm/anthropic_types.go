@@ -43,12 +43,12 @@ func (e *anthropicAPIError) detail() string {
 	message := strings.TrimSpace(e.Message)
 	if message != "" {
 		if e.Type != "" {
-			return e.Type + "：" + message
+			return sanitizeErrorText(e.Type + "：" + message)
 		}
-		return message
+		return sanitizeErrorText(message)
 	}
 	if e.Type != "" {
-		return e.Type
+		return sanitizeErrorText(e.Type)
 	}
 	return "服务端返回了错误"
 }

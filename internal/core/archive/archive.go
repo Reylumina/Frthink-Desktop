@@ -88,7 +88,6 @@ type Backup struct {
 // archivedTranslation keeps both the desktop segment/payload keys and the
 // Android index/text aliases. The desktop cache stores one shape; the archive
 // carries both so the desktop and Android clients can read a desktop export.
-
 func buildProjectPayload(item ExportProject, now int64) Payload {
 	return Payload{
 		FormatVersion: PayloadVersion,
@@ -107,10 +106,14 @@ func ExportProjectJSON(project models.Project, payload models.ProjectPayload, un
 // gzip+base64 JSON backup document, preserving raw roleplayArchive JSON.
 func ExportProjectWithRoleplayJSON(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph, roleplayArchive json.RawMessage) ([]byte, error) {
 	now := models.Now().UnixMilli()
+	roleplayArchive, err := roleplayArchiveForExport(roleplayArchive)
+	if err != nil {
+		return nil, err
+	}
 	inner := buildProjectPayload(ExportProject{
 		Project: project, Payload: payload, Universe: universe,
 		Source: source, Translations: translations, Narrative: narrativeWorkspace,
-		StoryGraph: storyGraph, RoleplayArchive: roleplayArchiveForExport(roleplayArchive),
+		StoryGraph: storyGraph, RoleplayArchive: roleplayArchive,
 	}, now)
 	var out bytes.Buffer
 	if err := writeCompressedJSON(&out, ProjectFormat, now, func(w io.Writer) error {
@@ -123,26 +126,26 @@ func ExportProjectWithRoleplayJSON(project models.Project, payload models.Projec
 	return out.Bytes(), nil
 }
 
-func roleplayArchiveForExport(raw json.RawMessage) json.RawMessage {
+func roleplayArchiveForExport(raw json.RawMessage) (json.RawMessage, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return raw
+		return raw, nil
 	}
 	var probe struct {
-		Sessions json.RawMessage `json:"sessions"`
-		World    json.RawMessage `json:"world"`
+		Sessions      json.RawMessage `json:"sessions"`
+		World         json.RawMessage `json:"world"`
+		FormatVersion json.RawMessage `json:"formatVersion"`
 	}
-	if err := json.Unmarshal(raw, &probe); err != nil || (len(probe.Sessions) == 0 && len(probe.World) == 0) {
-		return raw
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return nil, err
+	}
+	if len(probe.Sessions) == 0 && len(probe.World) == 0 && len(probe.FormatVersion) == 0 {
+		return raw, nil
 	}
 	arch, err := roleplay.DecodeArchive(raw)
 	if err != nil {
-		return raw
+		return nil, err
 	}
-	encoded, err := roleplay.EncodeArchiveAndroid(arch)
-	if err != nil {
-		return raw
-	}
-	return encoded
+	return roleplay.EncodeArchiveAndroidV1(arch)
 }
 
 // ReadFile parses and validates a JSON backup file.

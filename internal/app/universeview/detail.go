@@ -18,7 +18,7 @@ func editorHead(p Props, selection Selection) paneHead {
 }
 
 func editorTitle(p Props, selected string) string {
-	entry := p.Entry(selected)
+	entry := p.Source.Entry(selected)
 	if entry == nil {
 		return "内容"
 	}
@@ -31,7 +31,7 @@ func editorTitle(p Props, selected string) string {
 
 func editor(p Props, selected string) {
 	c := ui.Current()
-	entry := p.Entry(selected)
+	entry := p.Source.Entry(selected)
 	if entry == nil {
 		ui.Column().Style(style.Grow(1), style.Justify(style.Center)).Children(func() {
 			kit.EmptyState(kit.IconUniverse, "还没有选中资料", "在左侧新建一条，或选中已有的一条。", "", nil)
@@ -45,12 +45,10 @@ func editor(p Props, selected string) {
 				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 				style.Grow(1),
 			)
-			enabled := p.Enabled(*entry)
+			enabled := p.Source.Enabled(*entry)
 			toggle := new(enabled)
 			switchControl(toggle, switchLabel(p, *entry), func() {
-				if p.OnToggle != nil {
-					p.OnToggle(*entry, *toggle)
-				}
+				p.Entries.Toggle(*entry, *toggle)
 			})
 		})
 		field("类型", func() {
@@ -60,9 +58,7 @@ func editor(p Props, selected string) {
 					if next := kindFromLabel(*kind); next != entry.Kind {
 						entry.Kind = next
 						entry.UpdatedAt = models.Now()
-						if p.OnChanged != nil {
-							p.OnChanged()
-						}
+						p.Entries.Refresh()
 					}
 				})
 		})
@@ -81,21 +77,11 @@ func editor(p Props, selected string) {
 		footer := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2))
 		footer.Children(func() {
 			kit.PrimaryButton("保存").Disabled(strings.TrimSpace(entry.Title) == "").OnClick(func() {
-				if p.OnSave != nil {
-					p.OnSave(entry)
-				}
+				p.Entries.Save(entry)
 			})
 			remove := kit.QuietUntilHover(kit.DangerAction("删除"))
 			remove.OnClick(func() {
-				if p.OnDelete == nil {
-					return
-				}
-				accept := func() { p.OnDelete(entry.ID) }
-				if p.OnConfirmDelete != nil {
-					p.OnConfirmDelete(deletePrompt(entry.Title), accept)
-				} else {
-					accept()
-				}
+				p.Entries.Delete(entry.ID, entry.Title)
 			})
 		})
 	})
@@ -130,14 +116,6 @@ func kindFromLabel(label string) models.UniverseEntryKind {
 	}
 }
 
-func deletePrompt(title string) string {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return "删除此资料？"
-	}
-	return "删除「" + title + "」？"
-}
-
 func field(label string, control func()) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
 		fieldLabel(label)
@@ -155,9 +133,5 @@ func fieldLabel(label string) {
 }
 
 func switchControl(on *bool, label string, onChange func()) ui.Element {
-	el := kit.Switch(on, label)
-	if onChange != nil {
-		el.OnChange(onChange)
-	}
-	return el
+	return kit.Switch(on, label).OnChange(onChange)
 }

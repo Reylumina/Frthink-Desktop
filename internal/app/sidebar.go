@@ -10,10 +10,6 @@ import (
 	"frthink/internal/core/taskrun"
 )
 
-// bookSwitcherName is the switcher's accessible name, kept package-local for
-// existing layout tests.
-const bookSwitcherName = sidebarview.BookSwitcherName
-
 func (a *App) sidebar(narrow bool) {
 	showsChapters := a.sidebarShowsChapters()
 	ctxKey := "shelf"
@@ -21,52 +17,25 @@ func (a *App) sidebar(narrow bool) {
 		ctxKey = "chapters:" + a.session.Project.ID
 	}
 	props := sidebarview.Props{
-		Narrow:                 narrow,
-		NarrowWidth:            SidebarWidthNarrow,
-		UIFont:                 a.uiFontFamily(),
-		WritePath:              a.bookNavPath(routeWrite),
-		ReadPath:               a.bookNavPath(routeRead),
-		WorldPath:              a.bookNavPath(routeWorld),
-		RoleplayPath:           a.bookNavPath(routeRoleplay),
-		ShowsChapters:          showsChapters,
-		ContextKey:             ctxKey,
-		UpdateNoticeLabel:      a.updateNoticeLabel(),
-		VisibleProjects:        a.shelf.visibleProjects(false),
-		IconChevron:            iconChevron,
-		IconPlus:               iconPlus,
-		IconSpark:              iconSpark,
-		MotionPress:            motionPress,
-		MotionSwap:             motionTabSwap,
-		RenderCover:            a.shelf.bookCover,
-		RenderNavRow:           func(label, path string) { a.navRow(nil, label, path) },
-		RenderNavIcon:          func(label, path string) { a.navIcon(nil, label, path) },
-		RenderAppearanceButton: a.appearanceCycleButton,
-		RenderContext: func() {
-			if showsChapters {
-				a.renderSidebarBook()
-			} else {
-				a.renderSidebarShelf()
-			}
-		},
-		RenderTasks: func() {
-			sidebarview.RenderTasks(sidebarview.TasksProps{
-				Rev:             a.tasksRev,
-				Load:            a.tasks.Summary,
-				Narrow:          narrow,
-				Open:            a.tasksOpen,
-				MotionPress:     motionPress,
-				OnCancel:        func(kind taskrun.Kind, run uint64) { a.tasks.RequestCancel(kind, run) },
-				OnClearFinished: func() { a.tasks.ClearFinished() },
-			})
-		},
-		OnOpenTrash: func() {
-			a.shelf.setShowTrash(true)
-			a.invalidateSidebar()
-			a.switchPage("/library")
-		},
-		OnNewProject:  func() { a.shelf.NewProject("") },
-		OnOpenProject: a.shelf.OpenProject,
-		OnOpenUpdates: func() { a.switchPage(settingsRoute(settingsTabAbout)) },
+		Narrow:            narrow,
+		NarrowWidth:       SidebarWidthNarrow,
+		UIFont:            a.uiFontFamily(),
+		WritePath:         a.bookNavPath(routeWrite),
+		ReadPath:          a.bookNavPath(routeRead),
+		WorldPath:         a.bookNavPath(routeWorld),
+		RoleplayPath:      a.bookNavPath(routeRoleplay),
+		ShowsChapters:     showsChapters,
+		ContextKey:        ctxKey,
+		UpdateNoticeLabel: a.updateNoticeLabel(),
+		VisibleProjects:   a.shelf.visibleProjects(false),
+		IconChevron:       iconChevron,
+		IconPlus:          iconPlus,
+		IconSpark:         iconSpark,
+		MotionPress:       motionPress,
+		MotionSwap:        motionTabSwap,
+		Cover:             a.shelf,
+		Chrome:            a,
+		Nav:               a,
 	}
 	if s := a.session; s != nil {
 		props.HasSession = true
@@ -79,6 +48,135 @@ func (a *App) sidebar(narrow bool) {
 		}
 	}
 	sidebarview.Render(props)
+}
+
+// RenderContext renders either the open book's chapters or the shelf list.
+func (a *App) RenderContext(showsChapters bool) {
+	if showsChapters {
+		a.renderSidebarBook()
+		return
+	}
+	a.renderSidebarShelf()
+}
+
+// RenderTasks renders the sidebar's background task indicator.
+func (a *App) RenderTasks(narrow bool) {
+	sidebarview.RenderTasks(sidebarview.TasksProps{
+		Rev:         a.tasksRev,
+		Source:      a,
+		Actions:     a,
+		Narrow:      narrow,
+		Open:        a.tasksOpen,
+		MotionPress: motionPress,
+	})
+}
+
+// OpenTrash opens the trash shelf.
+func (a *App) OpenTrash() {
+	a.shelf.setShowTrash(true)
+	a.invalidateSidebar()
+	a.switchPage("/library")
+}
+
+// NewProject starts creating a new book project.
+func (a *App) NewProject() {
+	a.shelf.NewProject("")
+}
+
+// OpenProject opens a project from the sidebar switcher.
+func (a *App) OpenProject(project models.Project) {
+	a.shelf.OpenProject(project)
+}
+
+// OpenUpdates opens the About settings page where updates are managed.
+func (a *App) OpenUpdates() {
+	a.switchPage(settingsRoute(settingsTabAbout))
+}
+
+// BackToShelf leaves the trash view and returns to the library.
+func (a *App) BackToShelf() {
+	a.shelf.setShowTrash(false)
+	a.invalidateSidebar()
+	if a.router.Path() != "/library" {
+		a.switchPage("/library")
+	}
+}
+
+// SelectShelfProject opens the selected shelf project unless it is trashed.
+func (a *App) SelectShelfProject(project models.Project) {
+	if project.IsTrashed() {
+		a.switchPage("/library")
+		return
+	}
+	a.shelf.OpenProject(project)
+}
+
+// Summary returns the current background task summary.
+func (a *App) Summary() taskrun.Summary {
+	return a.tasks.Summary()
+}
+
+// Cancel requests cancellation for one background task run.
+func (a *App) Cancel(kind taskrun.Kind, run uint64) {
+	a.tasks.RequestCancel(kind, run)
+}
+
+// ClearFinished removes completed background tasks from the summary.
+func (a *App) ClearFinished() {
+	a.tasks.ClearFinished()
+}
+
+// SelectChapter navigates to a chapter from the sidebar directory.
+func (a *App) SelectChapter(index int, chapter models.Chapter) {
+	a.session.Payload.ReaderOffset = chapter.Location
+	switch current := a.router.Path(); {
+	case isManuscriptRoute(current):
+		a.goToChapter(a.session, index)
+	case isWriteRoute(current):
+		a.session.reader.JumpReaderChapter(chapter)
+		a.switchPage(routeRead(a.session.Project.ID))
+	default:
+		a.session.reader.JumpReaderChapter(chapter)
+		a.invalidateSidebar()
+	}
+}
+
+// ActiveChapterID returns the chapter highlighted for the current page.
+func (a *App) ActiveChapterID() string {
+	if a.session == nil {
+		return ""
+	}
+	switch path := ui.Untrack(a.router.Path); {
+	case isReadRoute(path):
+		if current := a.session.reader.ReaderChapterAt(a.session.reader.readerTopOffset()); current != nil {
+			return current.ID
+		}
+	case isManuscriptRoute(path):
+		if current, ok := chapterAtCursor(a.session); ok {
+			return current.ID
+		}
+	}
+	return ""
+}
+
+// FilterChapters returns chapter indexes matching the directory query.
+func (a *App) FilterChapters(query string) []int {
+	s := a.session
+	chapters := s.Payload.Chapters
+	r := s.reader
+	if r.chapterFiltered != nil && r.chapterFilterQuery == query && r.chapterFilterCount == len(chapters) {
+		return r.chapterFiltered
+	}
+	filtered := make([]int, 0, len(chapters))
+	for i, chapter := range chapters {
+		if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
+			filtered = append(filtered, i)
+		}
+	}
+	r.chapterFilterQuery = query
+	r.chapterFilterCount = len(chapters)
+	r.chapterFiltered = filtered
+	return filtered
 }
 
 func (a *App) bookNavPath(route func(string) string) string {
@@ -106,29 +204,8 @@ func (a *App) sidebarShowsChapters() bool {
 	return isReadRoute(path) || isManuscriptRoute(path)
 }
 
-// sidebarActiveChapterID resolves the chapter highlighted in the rail for the
-// current page: the reader viewport on the Reader page and the editor cursor on
-// the full-screen Manuscript page.
-func sidebarActiveChapterID(s *Session, path string) string {
-	if s == nil {
-		return ""
-	}
-	switch {
-	case isReadRoute(path):
-		if current := s.reader.ReaderChapterAt(s.reader.readerTopOffset()); current != nil {
-			return current.ID
-		}
-	case isManuscriptRoute(path):
-		if current, ok := chapterAtCursor(s); ok {
-			return current.ID
-		}
-	}
-	return ""
-}
-
 func (a *App) renderSidebarBook() {
 	s := a.session
-	path := ui.Untrack(a.router.Path)
 	chapters := s.Payload.Chapters
 	startPage := 0
 	if s.BodyWindow != nil {
@@ -139,41 +216,10 @@ func (a *App) renderSidebarBook() {
 		TotalLength:     s.manuscriptOffset() + s.windowUTF16(),
 		BodyStartPage:   startPage,
 		QuerySig:        s.reader.chapterQuerySignal(),
-		InitialActiveID: ui.Untrack(func() string { return sidebarActiveChapterID(s, path) }),
-		CurrentActiveID: func() string { return sidebarActiveChapterID(s, path) },
-		FilterChapters:  func(query string) []int { return s.sidebarFilteredChapters(chapters, query) },
+		InitialActiveID: ui.Untrack(a.ActiveChapterID),
 		MotionPress:     motionPress,
-		OnSelectChapter: func(index int, chapter models.Chapter) {
-			s.Payload.ReaderOffset = chapter.Location
-			switch current := a.router.Path(); {
-			case isManuscriptRoute(current):
-				a.goToChapter(s, index)
-			case isWriteRoute(current):
-				s.reader.JumpReaderChapter(chapter)
-				a.switchPage(routeRead(s.Project.ID))
-			default:
-				s.reader.JumpReaderChapter(chapter)
-				a.invalidateSidebar()
-			}
-		},
+		Source:          a,
 	})
-}
-
-func (s *Session) sidebarFilteredChapters(chapters []models.Chapter, query string) []int {
-	r := s.reader
-	if r.chapterFiltered != nil && r.chapterFilterQuery == query && r.chapterFilterCount == len(chapters) {
-		return r.chapterFiltered
-	}
-	filtered := make([]int, 0, len(chapters))
-	for i, chapter := range chapters {
-		if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
-			filtered = append(filtered, i)
-		}
-	}
-	r.chapterFilterQuery = query
-	r.chapterFilterCount = len(chapters)
-	r.chapterFiltered = filtered
-	return filtered
 }
 
 func (a *App) renderSidebarShelf() {
@@ -186,21 +232,8 @@ func (a *App) renderSidebarShelf() {
 		ShowTrash:   a.shelf.showTrashSig.Peek(),
 		ActiveID:    activeID,
 		MotionPress: motionPress,
-		MetaFor:     func(project models.Project) string { return sidebarMeta(project, a.shelf.branchCounts) },
-		RenderCover: a.shelf.bookCover,
-		OnBackToShelf: func() {
-			a.shelf.setShowTrash(false)
-			a.invalidateSidebar()
-			if a.router.Path() != "/library" {
-				a.switchPage("/library")
-			}
-		},
-		OnSelect: func(project models.Project) {
-			if project.IsTrashed() {
-				a.switchPage("/library")
-			} else {
-				a.shelf.OpenProject(project)
-			}
-		},
+		Source:      a.shelf,
+		Cover:       a.shelf,
+		Actions:     a,
 	})
 }

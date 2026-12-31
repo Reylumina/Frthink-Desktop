@@ -27,14 +27,14 @@ func (c *worldController) startWorldRefresh(s *Session) {
 	if s == nil || c.worldTask.Active() {
 		return
 	}
-	settings := &c.app.settings
+	settings := c.app.settings.Clone()
 	provider, _, ok := c.app.readyProvider(settings.ActiveProvider())
 	if !ok {
 		return
 	}
 	world := s.Payload.World
 	baseline := models.SnapshotWorldRefreshBaseline(world)
-	world = models.CloneWorldBook(world)
+	world = world.Clone()
 	model := cmp.Or(strings.TrimSpace(settings.ResolveModel(models.ModelRoleWorld)), provider.ResolvedModel())
 	worldBuildInstruction := settings.WorldBuildInstruction
 	chunkRunes, overlapRunes, err := c.worldRefreshWindow(model, world.Characters, world.StyleTemplate, worldBuildInstruction)
@@ -49,7 +49,7 @@ func (c *worldController) startWorldRefresh(s *Session) {
 		window = &copied
 	}
 	projectID := s.Project.ID
-	providerCopy := *provider
+	providerCopy := provider.Clone()
 	apiKey := c.app.providerCtrl.providerAPIKey(provider)
 
 	refreshCtx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
@@ -245,9 +245,9 @@ func (c *worldController) cancelWorldRefresh() {
 // not from a fixed character count. The prompt overhead is measured with the
 // current character baseline, so a large world book also shrinks the chunks.
 func (c *worldController) worldRefreshWindow(model string, characters []models.CharacterCard, styleTemplate, instruction string) (int, int, error) {
-	settings := &c.app.settings
+	settings := c.app.settings.Clone()
 	return workflow.WindowSize(workflow.WindowParams{
-		Settings:      *settings,
+		Settings:      settings,
 		ContextWindow: settings.ContextWindowTokens,
 		Model:         model,
 		Characters:    characters,
@@ -263,7 +263,7 @@ func (c *worldController) startMaterialExtract(s *Session, mode workflow.Materia
 	if s == nil || c.worldTask.Active() {
 		return
 	}
-	settings := &c.app.settings
+	settings := c.app.settings.Clone()
 	provider, _, ok := c.app.readyProvider(settings.ActiveProvider())
 	if !ok {
 		return
@@ -281,9 +281,9 @@ func (c *worldController) startMaterialExtract(s *Session, mode workflow.Materia
 		window = &copied
 	}
 	projectID := s.Project.ID
-	worldCopy := models.CloneWorldBook(s.Payload.World)
-	settingsCopy := models.CloneAppSettings(*settings)
-	providerCopy := *provider
+	worldCopy := s.Payload.World.Clone()
+	settingsCopy := settings
+	providerCopy := provider.Clone()
 	apiKey := c.app.providerCtrl.providerAPIKey(provider)
 
 	extractCtx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
@@ -636,7 +636,7 @@ func (c *worldController) worldHistory(s *Session) {
 				if trimmed := strings.TrimSpace(s.Payload.WorldVersions[i].Label); trimmed != "" {
 					label = trimmed
 				}
-				target = models.CloneWorldBook(s.Payload.WorldVersions[i].World)
+				target = s.Payload.WorldVersions[i].World.Clone()
 				found = true
 				break
 			}
@@ -657,7 +657,7 @@ func (c *worldController) worldHistory(s *Session) {
 }
 
 func (c *worldController) roleplayTriggerLocations(s *Session) []worldview.RoleplayTriggerOption {
-	if c == nil || c.app == nil || c.app.roleplay == nil || s == nil {
+	if c.app.roleplay == nil || s == nil {
 		return nil
 	}
 	c.app.roleplay.loadForProject(s)

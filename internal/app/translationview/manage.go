@@ -78,8 +78,8 @@ func manageSummaryCard(p Props) {
 				aiBtn = kit.PrimaryButton("使用 AI 译文")
 			}
 			aiBtn.OnClick(func() {
-				if p.ManualMode && p.OnSetManualMode != nil {
-					p.OnSetManualMode(false)
+				if p.ManualMode {
+					p.ManageOps.SetManualMode(false)
 				}
 			})
 			manualBtn := kit.SecondaryButton("使用手动导入译文")
@@ -88,20 +88,20 @@ func manageSummaryCard(p Props) {
 			}
 			manualBtn.Disabled(p.ManualCount == 0 && !p.ManualMode)
 			manualBtn.OnClick(func() {
-				if !p.ManualMode && p.OnSetManualMode != nil {
-					p.OnSetManualMode(true)
+				if !p.ManualMode {
+					p.ManageOps.SetManualMode(true)
 				}
 			})
 		})
 		kit.HairlineRule()
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
 			exportBtn := kit.PrimaryButton("导出纯文本译文").Disabled(!hasTranslated)
-			if hasTranslated && p.OnExportText != nil {
-				exportBtn.OnClick(p.OnExportText)
+			if hasTranslated {
+				exportBtn.OnClick(p.ManageOps.ExportText)
 			}
 			importBtn := kit.SecondaryButton("手动导入译文").Disabled(p.Running)
-			if !p.Running && p.OnImportTranslation != nil {
-				importBtn.OnClick(p.OnImportTranslation)
+			if !p.Running {
+				importBtn.OnClick(p.ManageOps.ImportTranslation)
 			}
 		})
 	})
@@ -149,9 +149,7 @@ func manageBubbleTranslationsCard(p Props) {
 							style.SingleLine(true),
 						)
 						kit.DangerAction("删除").OnClick(func() {
-							if p.OnDeleteBubbleTranslation != nil {
-								p.OnDeleteBubbleTranslation(item.ID)
-							}
+							p.ManageOps.DeleteBubbleTranslation(item.ID)
 						})
 					})
 					ui.Text(item.Text).Style(
@@ -186,20 +184,18 @@ func manageRemoteTasksCard(p Props) {
 				kit.TextMuted(),
 				style.Width(style.Fill),
 			)
-			if p.OnOpenPCCoreSettings != nil {
-				kit.SecondaryButton("前往 PC Core 设置").OnClick(p.OnOpenPCCoreSettings)
-			}
+			kit.SecondaryButton("前往 PC Core 设置").OnClick(p.ManageOps.OpenPCCoreSettings)
 			return
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
 			canSubmit := len(p.Plan) > 0 && !p.RemoteTaskBusy
 			submitBtn := kit.PrimaryButton("提交托管翻译").Disabled(!canSubmit)
-			if canSubmit && p.OnSubmitRemoteTask != nil {
-				submitBtn.OnClick(p.OnSubmitRemoteTask)
+			if canSubmit {
+				submitBtn.OnClick(p.ManageOps.SubmitRemoteTask)
 			}
 			refreshBtn := kit.SecondaryButton("刷新任务").Disabled(p.RemoteTaskBusy)
-			if !p.RemoteTaskBusy && p.OnRefreshRemoteTasks != nil {
-				refreshBtn.OnClick(p.OnRefreshRemoteTasks)
+			if !p.RemoteTaskBusy {
+				refreshBtn.OnClick(p.ManageOps.RefreshRemoteTasks)
 			}
 		})
 		if p.RemoteTaskError != "" {
@@ -212,13 +208,13 @@ func manageRemoteTasksCard(p Props) {
 		kit.HairlineRule()
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 			for _, task := range p.RemoteTasks {
-				manageTaskRow(task, p.RemoteTaskBusy, p.OnPauseRemoteTask, p.OnResumeRemoteTask, p.OnDeleteRemoteTask)
+				manageTaskRow(task, p.RemoteTaskBusy, p.ManageOps)
 			}
 		})
 	})
 }
 
-func manageTaskRow(task ManageTaskItem, busy bool, onPause, onResume, onDelete func(string)) {
+func manageTaskRow(task ManageTaskItem, busy bool, actions ManageActions) {
 	shortID := task.ID
 	if len(shortID) > 10 {
 		shortID = shortID[:10]
@@ -250,21 +246,15 @@ func manageTaskRow(task ManageTaskItem, busy bool, onPause, onResume, onDelete f
 			switch status {
 			case "paused":
 				kit.TextAction("继续").Disabled(busy).OnClick(func() {
-					if onResume != nil {
-						onResume(task.ID)
-					}
+					actions.ResumeRemoteTask(task.ID)
 				})
 			case "running", "queued", "pending", "starting":
 				kit.TextAction("暂停").Disabled(busy).OnClick(func() {
-					if onPause != nil {
-						onPause(task.ID)
-					}
+					actions.PauseRemoteTask(task.ID)
 				})
 			}
 			kit.TextAction("删除").OnClick(func() {
-				if onDelete != nil {
-					onDelete(task.ID)
-				}
+				actions.DeleteRemoteTask(task.ID)
 			})
 		})
 		if task.Error != "" {

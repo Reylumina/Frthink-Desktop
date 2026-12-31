@@ -14,10 +14,14 @@ type LLMMessage struct {
 }
 
 // SystemMessage builds a system message.
-func SystemMessage(content string) LLMMessage { return LLMMessage{Role: "system", Content: content} }
+func SystemMessage(content string) LLMMessage {
+	return LLMMessage{Role: "system", Content: content}
+}
 
 // UserMessage builds a user message.
-func UserMessage(content string) LLMMessage { return LLMMessage{Role: "user", Content: content} }
+func UserMessage(content string) LLMMessage {
+	return LLMMessage{Role: "user", Content: content}
+}
 
 // AssistantMessage builds an assistant message.
 func AssistantMessage(content string) LLMMessage {
@@ -75,7 +79,9 @@ func DialectFor(isDeepSeek bool, model string) ReasoningDialect {
 
 // SupportsReasoningContent reports whether the dialect sends reasoning text
 // back to the model.
-func (d ReasoningDialect) SupportsReasoningContent() bool { return d != DialectStandard }
+func (d ReasoningDialect) SupportsReasoningContent() bool {
+	return d != DialectStandard
+}
 
 // PrefixKey is the field used to mark an assistant prefill.
 func (d ReasoningDialect) PrefixKey() string {

@@ -179,53 +179,16 @@ func run(root string) int {
 			slog.Warn("set window icon", "err", err)
 		}
 		application.SetWindow(win)
-		application.StartPCCoreIfEnabled()
-		application.StartAutoUpdateCheck()
 		win.OnClose(func(_ *mygo.CloseEvent) {
 			application.Close()
 		})
-		mygo.App.SetMenu(buildMenu(application))
+		mygo.App.SetMenu(app.BuildMenu(application))
 	})
 	if err := mygo.App.Run(); err != nil {
 		slog.Error("run application", "err", err)
 		return 1
 	}
 	return 0
-}
-
-func buildMenu(a *app.App) *mygo.Menu {
-	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Label: "文件", Submenu: []*mygo.MenuItem{
-			{Label: "新建书项目", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.NewProject("")
-			}},
-			{Label: "导入书项目存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ImportArchive()
-			}},
-			{Label: "导入全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ImportFullBackup()
-			}},
-			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ExportCurrentProject()
-			}},
-			{Label: "导出全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ExportFullBackup()
-			}},
-			{Label: "关闭书项目", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.CloseProject()
-			}},
-			mygo.Separator(),
-			{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ShowSettings()
-			}},
-			mygo.Separator(),
-			{Role: mygo.RoleQuit},
-		}},
-		{Role: mygo.RoleEditMenu},
-		{Role: mygo.RoleViewMenu},
-		{Role: mygo.RoleWindowMenu},
-	})
 }
 
 // loadCipher keeps the payload key in the OS credential store. If the

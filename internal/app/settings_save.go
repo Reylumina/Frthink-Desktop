@@ -88,10 +88,6 @@ func (a *App) scheduleSettingsSave() {
 	a.saver.schedule(a.encodeSettings)
 }
 
-func (a *App) stopSave() {
-	a.saver.stop()
-}
-
 func (a *App) flush() {
 	a.saver.stop()
 	if err := a.saveNow(); err != nil {

@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"frthink/internal/core/models"
@@ -86,7 +88,8 @@ var sharedTransport = &http.Transport{
 // limit, and the author stops it through the request context.
 const nonStreamingTimeout = 10 * time.Minute
 
-func noopCancel() {}
+func noopCancel() {
+}
 
 // withNonStreamingTimeout applies the completion ceiling only when the caller
 // did not already provide a tighter deadline.
@@ -112,6 +115,77 @@ func validateEndpoint(raw string) (string, error) {
 // any real answer but stops a wrong endpoint from filling memory.
 const maxCompletionBodyBytes = 32 << 20
 
+// Error responses are bounded before redaction so a verbose endpoint cannot
+// fill memory or leak credentials through Error.Body.
+const (
+	maxErrorBodyReadBytes = 64 << 10
+	maxErrorBodyBytes     = 4 << 10
+	errorBodyHeadBytes    = 3 << 10
+	errorBodyTailBytes    = maxErrorBodyBytes - errorBodyHeadBytes - 3
+)
+
+var errorBodyRedactors = []struct {
+	re *regexp.Regexp
+	to string
+}{
+	{regexp.MustCompile(`(?i)\bBearer\s+\S+`), "Bearer [REDACTED]"},
+	{regexp.MustCompile(`\bsk-[A-Za-z0-9._~+/=-]{3,}`), "[REDACTED]"},
+	{regexp.MustCompile(`(?i)("(?:(?:x-)?api[_-]?key|access_?token|refresh_?token|client_?secret|token|secret)"\s*:\s*)"(?:[^"\\]|\\.)*"`), `${1}"[REDACTED]"`},
+	{regexp.MustCompile(`(?i)(\b(?:(?:x-)?api[_-]?key|access_?token|refresh_?token|client_?secret|token|secret)\s*=\s*)[^&\s"'#]+`), `${1}[REDACTED]`},
+	{regexp.MustCompile(`(?i)([?&](?:key|token)=)[^&\s"'#]+`), `${1}[REDACTED]`},
+	{regexp.MustCompile(`(?i)((?:authorization|x-api-key|x-goog-api-key)\s*:\s*(?:bearer\s+)?)[^\s"',;}]+`), `${1}[REDACTED]`},
+}
+
+// readErrorBody is the single reader for non-2xx responses: bounded, closed,
+// redacted, UTF-8 safe, and preserving context cancellation/timeout priority.
+func readErrorBody(ctx context.Context, resp *http.Response) (string, *Error) {
+	if resp == nil || resp.Body == nil {
+		return "", nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyReadBytes))
+	if err != nil && ctx != nil && ctx.Err() != nil {
+		return "", contextError(ctx)
+	}
+	if err != nil && errors.Is(err, context.DeadlineExceeded) {
+		return "", &Error{Kind: ErrTimeout, Err: err}
+	}
+	if err != nil && errors.Is(err, context.Canceled) {
+		return "", &Error{Kind: ErrCancelled, Err: err}
+	}
+	return boundErrorText(redactPatterns(string(data))), nil
+}
+
+// readHTTPError classifies a non-2xx response as an HTTP error with a safe body.
+func readHTTPError(ctx context.Context, resp *http.Response) *Error {
+	body, err := readErrorBody(ctx, resp)
+	if err != nil {
+		return err
+	}
+	return &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: body}
+}
+
+// sanitizeErrorText applies the same redaction and size bound to provider error
+// messages that arrive inside an HTTP 200 payload.
+func sanitizeErrorText(text string) string {
+	return boundErrorText(redactPatterns(text))
+}
+
+func redactPatterns(text string) string {
+	text = strings.ToValidUTF8(text, "\uFFFD")
+	for _, redactor := range errorBodyRedactors {
+		text = redactor.re.ReplaceAllString(text, redactor.to)
+	}
+	return text
+}
+
+func boundErrorText(text string) string {
+	if len(text) <= maxErrorBodyBytes {
+		return text
+	}
+	return strings.ToValidUTF8(text[:errorBodyHeadBytes], "") + "…" + strings.ToValidUTF8(text[len(text)-errorBodyTailBytes:], "")
+}
+
 // readCompletionBody reads a non-streaming completion and reports a read or
 // size failure instead of passing a short body off as a complete reply.
 func readCompletionBody(body io.Reader) ([]byte, error) {
@@ -133,13 +207,13 @@ func doJSONRequest(client *http.Client, req *http.Request) ([]byte, error) {
 	if err != nil {
 		return nil, normalizeError(err)
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, readHTTPError(req.Context(), resp)
+	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, normalizeError(err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &Error{Kind: ErrHTTP, Status: resp.StatusCode, Body: string(data)}
 	}
 	return data, nil
 }

@@ -90,26 +90,45 @@ type BodyExpansionResult struct {
 	Toast  string
 }
 
-// ExpandBodyWindow reads pages [targetStartPage, window.StartPage), validates
-// every page against the saved page directory, and joins them with tail.
+func (s *Service) loadBodyPages(projectID string, start, end int) ([]string, error) {
+	if s == nil || s.store == nil {
+		return nil, fmt.Errorf("workspace store is not initialized")
+	}
+	return s.store.LoadBodyPages(projectID, start, end)
+}
+
+// ExpandBodyWindow reads pages [targetStartPage, window.StartPage), verifies
+// their hashes, and joins them with tail.
 func ExpandBodyWindow(ws *Service, projectID string, window BodyWindow, targetStartPage int, tail string) BodyExpansionResult {
 	var result BodyExpansionResult
-	var prefix strings.Builder
-	prefixChars, prefixUnits := 0, 0
-	for index := targetStartPage; index < window.StartPage; index++ {
-		page, exists, err := ws.LoadBodyPage(projectID, index)
-		if err != nil {
+	if !ws.HasBodyPages(projectID) {
+		meta, metaErr := ws.LoadBodyMeta(projectID)
+		if metaErr != nil {
 			if targetStartPage == 0 {
-				result.ErrMsg = "读取完整正文失败：" + err.Error()
+				result.ErrMsg = "读取完整正文失败：" + metaErr.Error()
 			} else {
-				result.ErrMsg = "读取更早的正文页失败：" + err.Error()
+				result.ErrMsg = "读取更早的正文页失败：" + metaErr.Error()
 			}
 			return result
 		}
-		if !exists {
+		if meta == nil {
 			result.Toast = "更早的正文页不存在"
 			return result
 		}
+	}
+	pages, err := ws.loadBodyPages(projectID, targetStartPage, window.StartPage)
+	if err != nil {
+		if targetStartPage == 0 {
+			result.ErrMsg = "读取完整正文失败：" + err.Error()
+		} else {
+			result.ErrMsg = "读取更早的正文页失败：" + err.Error()
+		}
+		return result
+	}
+	var prefix strings.Builder
+	prefixChars, prefixUnits := 0, 0
+	for offset, page := range pages {
+		index := targetStartPage + offset
 		pageUnits := models.UTF16Length(page)
 		if !window.PageLengthMatches(index, pageUnits) {
 			result.Toast = "正文页字符数与元信息不一致"
@@ -133,7 +152,7 @@ func ExpandBodyWindow(ws *Service, projectID string, window BodyWindow, targetSt
 		StartPage:   targetStartPage,
 		StartUTF16:  window.StartUTF16 - prefixUnits,
 		PrefixChars: window.PrefixCharacterCount - prefixChars,
-		PrefixRunes: utf8.RuneCountInString(prefixText),
+		PrefixRunes: prefixChars,
 	}
 	return result
 }

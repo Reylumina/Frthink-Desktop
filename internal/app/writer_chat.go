@@ -362,9 +362,9 @@ func (c *writerController) sendEnhanced(s *Session) {
 	bumpRevSignal(a, &c.writerChatRev)
 
 	mode := enhance.NormalizeMode(enhance.Mode(c.enhancedMode))
-	in := runtime.BuildEnhancedInput(a.settings, s.Project.ID, s.Payload, s.Body.String(), text, mode)
-	settingsSnap := models.CloneAppSettings(a.settings)
-	providerSnap := *provider
+	settingsSnap := a.settings.Clone()
+	providerSnap := provider.Clone()
+	in := runtime.BuildEnhancedInput(settingsSnap, s.Project.ID, s.Payload, s.Body.String(), text, mode)
 	apiKey := a.providerCtrl.providerAPIKey(provider)
 
 	go func() {
@@ -610,7 +610,9 @@ func (c *writerController) messageIconButton(ic *ui.SVG, label string, onClick f
 	})
 }
 
-func userMenuKey(messageID string) string { return "msg:" + messageID }
+func userMenuKey(messageID string) string {
+	return "msg:" + messageID
+}
 
 // userActionsMenu is the message menu under a user turn: the ⋯ that carries the
 // actions an author reaches for occasionally, drawn like the icons beside it.

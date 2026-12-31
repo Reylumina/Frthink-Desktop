@@ -82,9 +82,6 @@ func bufferedMessageTokens(s *Session, message *models.ChatMessage, streaming bo
 	}
 	entry := estimateMessageTokens(message.SelectedVariant, content, reasoning)
 	if !streaming {
-		if s.tokenCache == nil {
-			s.tokenCache = make(map[string]cachedMessageTokens, 16)
-		}
 		s.tokenCache[message.ID] = entry
 	}
 	return entry
@@ -159,21 +156,6 @@ func transcriptFillsPane(s *Session) bool {
 	return false
 }
 
-func (c *writerController) ensurePlanSignals() {
-	if c.planOpen == nil {
-		c.planOpen = ui.NewSignal(false)
-	}
-	if c.planGoalSig == nil {
-		c.planGoalSig = ui.NewSignal("")
-	}
-	if c.planTargetWordsSig == nil {
-		c.planTargetWordsSig = ui.NewSignal("6000")
-	}
-	if c.planRevisionNoteSig == nil {
-		c.planRevisionNoteSig = ui.NewSignal("")
-	}
-}
-
 func (c *writerController) selectedOrActivePlan(s *Session) *models.WritingPlan {
 	if s == nil {
 		return nil
@@ -211,7 +193,6 @@ func (c *writerController) mutateWritingPlans(s *Session, bumpRev bool, fn func(
 
 func (c *writerController) writingPlanStrip(s *Session) {
 	a := c.app
-	c.ensurePlanSignals()
 	ui.Dynamic(func() {
 		c.writerControlsRev.Get()
 		c.writerChatRev.Get()
@@ -276,7 +257,6 @@ func (c *writerController) mutatePlanByID(s *Session, planID string, bumpRev boo
 
 func (c *writerController) writingPlanDialog(s *Session) {
 	a := c.app
-	c.ensurePlanSignals()
 	mutStage := func(planID string, idx int, bump bool, fn func(*models.WritingPlanStage)) {
 		c.mutatePlanByID(s, planID, bump, func(p *models.WritingPlan) bool {
 			if idx < 0 || idx >= len(p.Stages) {
@@ -431,7 +411,7 @@ func (c *writerController) runPlanTask(
 	c.planErrorText = ""
 	bumpRevSignal(a, &c.writerControlsRev)
 	settings := a.snapshot()
-	provCopy := *provider
+	provCopy := provider.Clone()
 	apiKey := a.providerCtrl.providerAPIKey(provider)
 	in := workflow.WritingPlanInput{
 		SystemPrefix:     settings.EffectiveGlobalPreset(),
@@ -510,36 +490,29 @@ func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
 }
 
 func (c *writerController) recordEnhancedResult(res enhance.Result) {
-	st := c.ensureRevision()
+	st := c.rev
 	st.lastEnhancedNote = strings.TrimSpace(res.StatusNote)
 	st.lastEnhancedAdopted = res.AdoptedRevision
 	st.lastEnhancedDraft = res.DraftText
 	st.lastEnhancedRevised = res.RevisedText
 	st.lastEnhancedHits = slices.Clone(res.ForbiddenHits)
-	if st.enhancedDiffOpen != nil {
-		writeSignal(c.app, st.enhancedDiffOpen, false)
-	}
+	writeSignal(c.app, st.enhancedDiffOpen, false)
 	st.hasEnhancedResult = st.lastEnhancedNote != "" || st.lastEnhancedDraft != "" || st.lastEnhancedRevised != "" || len(st.lastEnhancedHits) > 0
 }
 
 func (c *writerController) clearEnhancedResult() {
-	if c.rev == nil {
-		return
-	}
 	c.rev.lastEnhancedNote = ""
 	c.rev.lastEnhancedAdopted = false
 	c.rev.lastEnhancedDraft = ""
 	c.rev.lastEnhancedRevised = ""
 	c.rev.lastEnhancedHits = nil
-	if c.rev.enhancedDiffOpen != nil {
-		writeSignal(c.app, c.rev.enhancedDiffOpen, false)
-	}
+	writeSignal(c.app, c.rev.enhancedDiffOpen, false)
 	c.rev.hasEnhancedResult = false
 }
 
 func (c *writerController) renderWriterStatusStrips() {
 	st := c.rev
-	if st != nil && st.running && (st.open == nil || !st.open.Get()) {
+	if st.running && !st.open.Get() {
 		writerview.RenderRevisionBackgroundHint(st.done, st.total, st.label, func() {
 			writeSignal(c.app, st.open, true)
 			bumpRevSignal(c.app, &c.writerControlsRev)
@@ -564,7 +537,7 @@ func (c *writerController) openBubbleEdit(s *Session, message *models.ChatMessag
 	if s == nil || message == nil {
 		return
 	}
-	st := c.ensureRevision()
+	st := c.rev
 	st.editMessageID = message.ID
 	if message.Role == models.RoleUser {
 		st.editTitle = "编辑消息"
@@ -578,7 +551,7 @@ func (c *writerController) openBubbleEdit(s *Session, message *models.ChatMessag
 
 func (c *writerController) saveBubbleEdit(s *Session) {
 	a := c.app
-	st := c.ensureRevision()
+	st := c.rev
 	if s == nil || st.editMessageID == "" {
 		writeSignal(a, st.editOpen, false)
 		return
@@ -600,7 +573,7 @@ func (c *writerController) saveBubbleEdit(s *Session) {
 
 func (c *writerController) bubbleEditDialog(s *Session) {
 	a := c.app
-	st := c.ensureRevision()
+	st := c.rev
 	ui.Dialog(st.editOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()
@@ -634,12 +607,12 @@ func (c *writerController) openBubbleTranslate(s *Session, message *models.ChatM
 	if s == nil || message == nil {
 		return
 	}
-	s.translator.startBubbleTranslate(c.app, c, c.ensureRevision(), s, message, false)
+	s.translator.startBubbleTranslate(c.app, c, c.rev, s, message, false)
 }
 
 func (c *writerController) bubbleTranslateDialog() {
 	a := c.app
-	st := c.ensureRevision()
+	st := c.rev
 	ui.Dialog(st.translateOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()

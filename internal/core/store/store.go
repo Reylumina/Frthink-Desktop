@@ -28,11 +28,12 @@ var ErrPayloadMissing = errors.New("payload.json 不存在")
 
 // Store is one Frthink data root.
 type Store struct {
-	Root           string
-	Cipher         *Cipher
-	draftMu        sync.Mutex
-	draftClearedAt map[string]int64
-	tombstoneMu    sync.Mutex
+	Root            string
+	Cipher          *Cipher
+	draftMu         sync.Mutex
+	draftClearedAt  map[string]int64
+	tombstoneMu     sync.Mutex
+	sharedSourcesMu sync.Mutex
 }
 
 // New creates the directory layout and returns a store. cipher may be nil

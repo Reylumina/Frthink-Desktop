@@ -192,76 +192,76 @@ func (c *Client) CancelEnhancedJob(ctx context.Context, id string) error {
 }
 
 // CreateTranslationTask submits POST /v1/translations/tasks and validates echoed fields.
-func (c *Client) CreateTranslationTask(ctx context.Context, req TranslationTaskRequest) (TranslationTask, error) {
+func (c *Client) CreateTranslationTask(ctx context.Context, req TranslationTaskRequest) (models.ManagedTranslationTask, error) {
 	if err := validateTranslationRequest(req); err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
-	var task TranslationTask
+	var task models.ManagedTranslationTask
 	if _, err := c.doJSON(ctx, http.MethodPost, "/v1/translations/tasks", req, &task, false, nil); err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	if task.ClientID != req.ClientID || task.Total != req.StartIndex+len(req.Chunks) {
-		return TranslationTask{}, errors.New("Core 翻译任务信息不匹配") //nolint:staticcheck // exact v0.8.405 error text
+		return models.ManagedTranslationTask{}, errors.New("Core 翻译任务信息不匹配") //nolint:staticcheck // exact v0.8.405 error text
 	}
 	if task.Segments == nil {
-		task.Segments = []TranslationSegment{}
+		task.Segments = []models.ManagedTranslationSegment{}
 	}
 	return task, nil
 }
 
 // ListTranslationTasks calls GET /v1/translations/tasks.
-func (c *Client) ListTranslationTasks(ctx context.Context) ([]TranslationTask, error) {
+func (c *Client) ListTranslationTasks(ctx context.Context) ([]models.ManagedTranslationTask, error) {
 	var resp TranslationTaskListResponse
 	if _, err := c.doJSON(ctx, http.MethodGet, "/v1/translations/tasks", nil, &resp, false, nil); err != nil {
 		return nil, err
 	}
 	if resp.Tasks == nil {
-		resp.Tasks = []TranslationTask{}
+		resp.Tasks = []models.ManagedTranslationTask{}
 	}
 	return resp.Tasks, nil
 }
 
 // GetTranslationTask calls GET /v1/translations/tasks/{id}?after=N&limit=16.
-func (c *Client) GetTranslationTask(ctx context.Context, id string, after int) (TranslationTask, error) {
+func (c *Client) GetTranslationTask(ctx context.Context, id string, after int) (models.ManagedTranslationTask, error) {
 	if !isLowerHex64(id) {
-		return TranslationTask{}, errors.New("invalid translation task id")
+		return models.ManagedTranslationTask{}, errors.New("invalid translation task id")
 	}
 	if after < 0 {
-		return TranslationTask{}, errors.New("after must be >= 0")
+		return models.ManagedTranslationTask{}, errors.New("after must be >= 0")
 	}
 	path := fmt.Sprintf("/v1/translations/tasks/%s?after=%d&limit=%d", id, after, defaultTranslationPageLimit)
-	var task TranslationTask
+	var task models.ManagedTranslationTask
 	if _, err := c.doJSON(ctx, http.MethodGet, path, nil, &task, false, nil); err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	if task.Segments == nil {
-		task.Segments = []TranslationSegment{}
+		task.Segments = []models.ManagedTranslationSegment{}
 	}
 	return task, nil
 }
 
 // PauseTranslationTask calls POST /v1/translations/tasks/{id}/pause with a 15s timeout.
-func (c *Client) PauseTranslationTask(ctx context.Context, id string) (TranslationTask, error) {
+func (c *Client) PauseTranslationTask(ctx context.Context, id string) (models.ManagedTranslationTask, error) {
 	if !isLowerHex64(id) {
-		return TranslationTask{}, errors.New("invalid translation task id")
+		return models.ManagedTranslationTask{}, errors.New("invalid translation task id")
 	}
 	pauseCtx, cancel := context.WithTimeout(ctx, translationPauseTimout)
 	defer cancel()
-	var task TranslationTask
+	var task models.ManagedTranslationTask
 	if _, err := c.doJSON(pauseCtx, http.MethodPost, "/v1/translations/tasks/"+id+"/pause", struct{}{}, &task, false, nil); err != nil {
-		return TranslationTask{}, ErrPauseUnconfirmed
+		return models.ManagedTranslationTask{}, ErrPauseUnconfirmed
 	}
 	return task, nil
 }
 
 // ResumeTranslationTask calls POST /v1/translations/tasks/{id}/resume.
-func (c *Client) ResumeTranslationTask(ctx context.Context, id string) (TranslationTask, error) {
+func (c *Client) ResumeTranslationTask(ctx context.Context, id string) (models.ManagedTranslationTask, error) {
 	if !isLowerHex64(id) {
-		return TranslationTask{}, errors.New("invalid translation task id")
+		return models.ManagedTranslationTask{}, errors.New("invalid translation task id")
 	}
-	var task TranslationTask
+	var task models.ManagedTranslationTask
 	if _, err := c.doJSON(ctx, http.MethodPost, "/v1/translations/tasks/"+id+"/resume", struct{}{}, &task, false, nil); err != nil {
-		return TranslationTask{}, err
+		return models.ManagedTranslationTask{}, err
 	}
 	return task, nil
 }

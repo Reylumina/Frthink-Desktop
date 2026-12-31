@@ -97,7 +97,9 @@ type palette = design.Palette
 
 // deskPalette returns the token set for a theme, so components read tokens
 // without threading the struct through every call.
-func deskPalette(t *ui.Theme) palette { return design.For(t) }
+func deskPalette(t *ui.Theme) palette {
+	return design.For(t)
+}
 
 // Motion tokens. Spring physics with a fast initial attack, smooth critically-damped
 // deceleration, zero layout-box trailing on ordinary buttons/cards, and no

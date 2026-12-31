@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
 	"frthink/internal/kit"
@@ -72,7 +71,9 @@ func (c *rewriteController) reset() {
 }
 
 // revSignal is the revision shared by the rewrite popover's dynamic body.
-func (c *rewriteController) revSignal() *ui.Signal[uint64] { return &c.rev }
+func (c *rewriteController) revSignal() *ui.Signal[uint64] {
+	return &c.rev
+}
 
 // invalidate wakes the rewrite popover without rebuilding the writer page.
 func (c *rewriteController) invalidate() {
@@ -105,10 +106,6 @@ func (c *rewriteController) begin(s *Session) {
 	c.setOpen(true)
 	c.version = version
 	c.versionSet = true
-}
-
-func (c *rewriteController) messages(s *Session) []models.LLMMessage {
-	return workflow.RewriteMessages(c.input(s))
 }
 
 func (c *rewriteController) input(s *Session) workflow.RewriteInput {
@@ -193,8 +190,8 @@ func (c *rewriteController) start(s *Session) {
 		})
 	}
 
-	providerCopy := *provider
-	settingsCopy := c.app.settings
+	providerCopy := provider.Clone()
+	settingsCopy := c.app.settings.Clone()
 	go func() {
 		defer cancel()
 		text, err := c.app.ai.RunRewrite(ctx, settingsCopy, providerCopy, key, streamByDefault, in, func(delta string) {

@@ -44,8 +44,8 @@ var (
 	iconThemeDark    = kit.IconThemeDark
 )
 
-// appearanceCycleButton is the 3-in-1 System / Light / Dark cycling icon.
-func (a *App) appearanceCycleButton() {
+// AppearanceButton is the 3-in-1 System / Light / Dark cycling icon.
+func (a *App) AppearanceButton() {
 	c := ui.Current()
 	mode := a.appearance.themeMode
 	glyph := func() *ui.SVG {

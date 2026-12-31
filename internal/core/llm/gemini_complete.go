@@ -60,8 +60,8 @@ func (c *Gemini) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 		return TurnResult{raw: raw}, nil
 	}
 	candidate := response.Candidates[0]
-	if request.FailOnLength && candidate.FinishReason == "MAX_TOKENS" {
-		return TurnResult{}, &Error{Kind: ErrTruncated, Detail: "finish_reason=MAX_TOKENS"}
+	if err := truncationError(request, normalizeFinishReason(candidate.FinishReason)); err != nil {
+		return TurnResult{}, err
 	}
 	var text, thought strings.Builder
 	calls := make([]models.LLMToolCall, 0)

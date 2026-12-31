@@ -99,19 +99,11 @@ type Props struct {
 
 // Render draws the reading desk.
 func Render(props Props) {
-	props = withDefaults(props)
-
 	root := ui.Column().Style(kit.FillAreaStyle).TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{NoRing: true})
 	root.OnShortcut(0, ui.KeyBracketLeft, func() {
-		if props.OnPreviousChapter == nil {
-			return
-		}
 		props.OnPreviousChapter()
 	})
 	root.OnShortcut(0, ui.KeyBracketRight, func() {
-		if props.OnNextChapter == nil {
-			return
-		}
 		props.OnNextChapter()
 	})
 	root.OnShortcut(ui.Cmd, ui.KeyF, func() {
@@ -121,9 +113,7 @@ func Render(props Props) {
 		if closePopovers(props) {
 			return
 		}
-		if props.OnBack != nil {
-			props.OnBack()
-		}
+		props.OnBack()
 	})
 	root.Children(func() {
 		toolbar(props)
@@ -154,43 +144,11 @@ func Render(props Props) {
 	})
 }
 
-func withDefaults(props Props) Props {
-	if props.UIFont == "" {
-		props.UIFont = design.FontFamily
-	}
-	if props.Query == nil {
-		props.Query = ui.NewSignal("")
-	}
-	if props.SearchOpen == nil {
-		props.SearchOpen = ui.NewSignal(false)
-	}
-	if props.DisplayOpen == nil {
-		props.DisplayOpen = ui.NewSignal(false)
-	}
-	if props.MoreOpen == nil {
-		props.MoreOpen = ui.NewSignal(false)
-	}
-	if props.BodyRev == nil {
-		props.BodyRev = ui.NewSignal[uint64](0)
-	}
-	if props.FontRev == nil {
-		props.FontRev = ui.NewSignal[uint64](0)
-	}
-	return props
-}
-
 func toggleSearch(props Props) {
-	if props.SearchOpen == nil {
-		return
-	}
 	open := !props.SearchOpen.Peek()
 	if open {
-		if props.DisplayOpen != nil {
-			props.DisplayOpen.Set(false)
-		}
-		if props.MoreOpen != nil {
-			props.MoreOpen.Set(false)
-		}
+		props.DisplayOpen.Set(false)
+		props.MoreOpen.Set(false)
 	}
 	props.SearchOpen.Set(open)
 }
@@ -198,7 +156,7 @@ func toggleSearch(props Props) {
 func closePopovers(props Props) bool {
 	closed := false
 	for _, sig := range []*ui.Signal[bool]{props.SearchOpen, props.DisplayOpen, props.MoreOpen} {
-		if sig != nil && sig.Peek() {
+		if sig.Peek() {
 			sig.Set(false)
 			closed = true
 		}
@@ -221,9 +179,7 @@ func toolbar(props Props) {
 					return style.Attr{}
 				}))
 				toc.OnClick(func() {
-					if props.OnToggleChapters != nil {
-						props.OnToggleChapters()
-					}
+					props.OnToggleChapters()
 				})
 			}
 			kit.PopoverIconButton(
@@ -243,18 +199,9 @@ func toolbar(props Props) {
 				kit.IconMore, "更多阅读操作", props.MoreOpen,
 				func(panel ui.Element) { morePanel(props, panel) },
 			)
-			translate := kit.QuietButton("翻译")
-			if props.OnTranslate != nil {
-				translate.OnClick(props.OnTranslate)
-			}
-			edit := kit.QuietButton("编辑本章").Tooltip("在此编辑当前章节")
-			if props.OnEdit != nil {
-				edit.OnClick(props.OnEdit)
-			}
-			back := kit.QuietButton("返回创作")
-			if props.OnBack != nil {
-				back.OnClick(props.OnBack)
-			}
+			kit.QuietButton("翻译").OnClick(props.OnTranslate)
+			kit.QuietButton("编辑本章").Tooltip("在此编辑当前章节").OnClick(props.OnEdit)
+			kit.QuietButton("返回创作").OnClick(props.OnBack)
 		})
 	})
 }
@@ -274,7 +221,7 @@ func sourceToggle(props Props) {
 		ui.For(choices, func(item sourceChoice) string { return item.key }, func(item sourceChoice) {
 			button := underlineTab(item.label, item.active)
 			button.OnClick(func() {
-				if item.active || props.OnSelectSource == nil {
+				if item.active {
 					return
 				}
 				props.OnSelectSource(item.translated)
@@ -301,15 +248,9 @@ func footer(props Props) {
 		)
 		if props.TranslationMode {
 			ui.Spacer().Style(style.Grow(1))
-			if props.TranslatedParagraphs != nil && len(props.TranslatedParagraphs()) > 0 {
-				prevPara := kit.QuietButton("上一段")
-				if props.OnPreviousParagraph != nil {
-					prevPara.OnClick(props.OnPreviousParagraph)
-				}
-				nextPara := kit.QuietButton("下一段")
-				if props.OnNextParagraph != nil {
-					nextPara.OnClick(props.OnNextParagraph)
-				}
+			if len(props.TranslatedParagraphs()) > 0 {
+				kit.QuietButton("上一段").OnClick(props.OnPreviousParagraph)
+				kit.QuietButton("下一段").OnClick(props.OnNextParagraph)
 			}
 			return
 		}
@@ -331,28 +272,19 @@ func footer(props Props) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 		)
 		if props.HasContinuationAnchor {
-			jump := kit.QuietButton("跳到续写锚点")
-			if props.OnJumpContinuationAnchor != nil {
-				jump.OnClick(props.OnJumpContinuationAnchor)
-			}
+			kit.QuietButton("跳到续写锚点").OnClick(props.OnJumpContinuationAnchor)
 		}
-		if props.ParagraphCount != nil && props.ParagraphCount() > 0 {
-			prevPara := kit.QuietButton("上一段")
-			if props.OnPreviousParagraph != nil {
-				prevPara.OnClick(props.OnPreviousParagraph)
-			}
-			nextPara := kit.QuietButton("下一段")
-			if props.OnNextParagraph != nil {
-				nextPara.OnClick(props.OnNextParagraph)
-			}
+		if props.ParagraphCount() > 0 {
+			kit.QuietButton("上一段").OnClick(props.OnPreviousParagraph)
+			kit.QuietButton("下一段").OnClick(props.OnNextParagraph)
 		}
 		if len(props.Chapters) > 0 {
 			prev := kit.QuietButton("上一章").Disabled(!props.CanPreviousChapter)
-			if props.CanPreviousChapter && props.OnPreviousChapter != nil {
+			if props.CanPreviousChapter {
 				prev.OnClick(props.OnPreviousChapter)
 			}
 			next := kit.QuietButton("下一章").Disabled(!props.CanNextChapter)
-			if props.CanNextChapter && props.OnNextChapter != nil {
+			if props.CanNextChapter {
 				next.OnClick(props.OnNextChapter)
 			}
 		}

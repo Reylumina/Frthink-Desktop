@@ -16,17 +16,8 @@ const glossarySpecNote = "每侧最多 64 字，重复原文以第一条为准�
 
 func glossaryCard(p Props) {
 	open := p.GlossaryOpen
-	if open == nil {
-		open = ui.NewSignal(false)
-	}
 	srcSig := p.GlossarySource
-	if srcSig == nil {
-		srcSig = ui.NewSignal("")
-	}
 	dstSig := p.GlossaryTarget
-	if dstSig == nil {
-		dstSig = ui.NewSignal("")
-	}
 
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space3, design.Space4)).Children(func() {
 		label := fmt.Sprintf("词表 %d", len(p.Glossary))
@@ -52,12 +43,9 @@ func glossaryCard(p Props) {
 
 func glossaryAddForm(p Props, srcSig, dstSig *ui.Signal[string]) {
 	submit := func() {
-		if p.OnAddGlossary == nil {
-			return
-		}
 		source := srcSig.Peek()
 		target := dstSig.Peek()
-		if ok := p.OnAddGlossary(source, target); ok {
+		if ok := p.GlossaryOps.AddGlossary(source, target); ok {
 			srcSig.Set("")
 			dstSig.Set("")
 		}
@@ -121,9 +109,7 @@ func glossaryEntryRow(p Props, entry models.TranslationGlossaryEntry) {
 		style.Padding(design.Space1, 0),
 	).Children(func() {
 		kit.CheckboxSignal(enabled, entry.Source+" 译为 "+entry.Target, func(on bool) {
-			if p.OnToggleGlossary != nil {
-				p.OnToggleGlossary(id, on)
-			}
+			p.GlossaryOps.ToggleGlossary(id, on)
 		})
 		ui.Text(entry.Source+" → "+entry.Target).Style(
 			style.FontSize(design.TypeSmallSize),
@@ -133,9 +119,9 @@ func glossaryEntryRow(p Props, entry models.TranslationGlossaryEntry) {
 			style.SingleLine(true),
 		)
 		removeBtn := kit.DangerAction("移除").Disabled(p.Running)
-		if !p.Running && p.OnRemoveGlossary != nil {
+		if !p.Running {
 			removeBtn.OnClick(func() {
-				p.OnRemoveGlossary(id)
+				p.GlossaryOps.RemoveGlossary(id)
 			})
 		}
 	})

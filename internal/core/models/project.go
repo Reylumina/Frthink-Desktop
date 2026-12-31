@@ -44,7 +44,9 @@ func NewProject(title string) Project {
 }
 
 // IsTrashed reports whether the project is in the trash.
-func (p Project) IsTrashed() bool { return p.TrashedAt != nil }
+func (p Project) IsTrashed() bool {
+	return p.TrashedAt != nil
+}
 
 // CoverSeed is the identity seed for the cover color: branches share the
 // root project's seed.
@@ -160,7 +162,7 @@ func (p *ProjectPayload) PushWorldVersion(label string) {
 		ID:        NewID(),
 		Label:     strings.TrimSpace(label),
 		CreatedAt: Now(),
-		World:     CloneWorldBook(p.World),
+		World:     p.World.Clone(),
 	}
 	if snap.Label == "" {
 		snap.Label = "历史世界版本"
@@ -178,7 +180,7 @@ func (p *ProjectPayload) RestoreWorldVersion(id string) bool {
 	}
 	for _, snap := range p.WorldVersions {
 		if snap.ID == id {
-			p.World = CloneWorldBook(snap.World)
+			p.World = snap.World.Clone()
 			p.World.Normalize()
 			return true
 		}

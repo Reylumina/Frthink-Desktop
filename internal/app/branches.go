@@ -7,6 +7,28 @@ import (
 	"frthink/internal/core/models"
 )
 
+type branchesBack interface {
+	goBack(fallback string)
+}
+
+type branchesActions struct {
+	back    branchesBack
+	shelf   *shelfController
+	project models.Project
+}
+
+func (a branchesActions) Back() {
+	a.back.goBack("/library")
+}
+
+func (a branchesActions) CreateBranch() {
+	a.shelf.CreateBranch(a.project)
+}
+
+func (a branchesActions) OpenBranch(project models.Project) {
+	a.shelf.OpenProject(project)
+}
+
 // branchesPage lists the parallel drafts of one book. It is a page rather
 // than a shelf filter so the current branch, word counts and creation action
 // stay together.
@@ -21,12 +43,10 @@ func (a *App) branchesPage(id string) {
 	props := branchesview.Props{
 		Found:   found,
 		Project: project,
-		OnBack:  func() { a.goBack("/library") },
-		OnOpen:  a.shelf.OpenProject,
+		Actions: branchesActions{back: a, shelf: a.shelf, project: project},
 	}
 	if found {
 		props.Branches = a.shelf.Branches(project)
-		props.OnCreate = func() { a.shelf.CreateBranch(project) }
 	}
 	branchesview.Render(props)
 }

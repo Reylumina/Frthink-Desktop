@@ -39,7 +39,9 @@ type streamDeltaBatch struct {
 	reasoningChunks int
 }
 
-func (b *streamDeltaBatch) empty() bool { return len(b.parts) == 0 }
+func (b *streamDeltaBatch) empty() bool {
+	return len(b.parts) == 0
+}
 
 func (b *streamDeltaBatch) add(kind streamDeltaKind, text string) {
 	if kind == streamDeltaContent {
@@ -183,7 +185,8 @@ func (s *Session) startGeneration(
 	s.Payload.GeneratingMessageID = &generatingID
 	bumpRevSignal(a, &a.writer.writerChatRev)
 
-	model := runtime.ResolveRoleModel(a.settings, *provider, models.ModelRolePrimary)
+	providerSnap := provider.Clone()
+	model := runtime.ResolveRoleModel(a.settings, providerSnap, models.ModelRolePrimary)
 	if a.settingsCtrl.agentMode {
 		if override := strings.TrimSpace(a.settingsCtrl.activeAgentProfile().ModelOverride); override != "" && override != model {
 			model = override
@@ -196,7 +199,7 @@ func (s *Session) startGeneration(
 		app:             a,
 		assistantID:     assistantID,
 		model:           model,
-		provider:        *provider,
+		provider:        providerSnap,
 		apiKey:          a.providerCtrl.providerAPIKey(provider),
 		streamByDefault: a.settings.StreamByDefault,
 		budget:          budget,
@@ -445,18 +448,6 @@ func (s *Session) runGenerationAdapter(
 	})
 }
 
-func (s *Session) requestMessagesWithBudget(a *App, history []models.ChatMessage, budget runtime.Budget) []models.LLMMessage {
-	assembled := runtime.AssembleChatPrompt(s.capturePromptInputs(a, history, budget, false))
-	s.lastSourceIDs = assembled.SourceIDs
-	if assembled.AnchorHashSet {
-		s.Payload.ContinuationAnchorPrefixHash = assembled.AnchorHash
-	}
-	if assembled.BodyLoadErr != nil {
-		a.Toast("正文分页读取失败，本次只发送编辑窗口：" + assembled.BodyLoadErr.Error())
-	}
-	return assembled.Messages
-}
-
 func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budget runtime.Budget, clone bool) runtime.PromptInputs {
 	in := runtime.PromptInputs{
 		ProjectID:                s.Project.ID,
@@ -490,7 +481,7 @@ func (s *Session) capturePromptInputs(a *App, history []models.ChatMessage, budg
 		in.Agent = a.settingsCtrl.activeAgentProfile()
 	}
 	if clone {
-		in.World = models.CloneWorldBook(s.Payload.World)
+		in.World = s.Payload.World.Clone()
 		in.EnabledUniverseIDs = slices.Clone(s.Payload.EnabledUniverseEntryIDs)
 		in.LocalSources = slices.Clone(s.Payload.LocalSourceDocuments)
 		in.SharedSources = a.sharedPromptSnapshots(s)

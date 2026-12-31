@@ -10,6 +10,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
+	"frthink/internal/engine/runtime"
 )
 
 const translationSaveBatch = 4
@@ -79,6 +80,7 @@ func (t *sessionTranslator) RebuildTranslationPlan() {
 	if t.TranslationTotal == 0 {
 		t.TranslationError = ""
 	}
+	t.segmentEdit.Reconcile(t.TranslationPlan)
 }
 
 func (t *sessionTranslator) translationText(hash string) (string, bool) {
@@ -179,9 +181,6 @@ func (t *sessionTranslator) saveTranslationsNow(a sessionTranslationSaveHost) {
 		a.Toast("译文读取失败，已停止写回，请先修复 translations.json")
 		return
 	}
-	if a.Workspace() == nil {
-		return
-	}
 	t.translationWriter.CancelPending()
 	s.writeMu.Lock()
 	err := a.Workspace().SaveTranslations(s.Project.ID, t.Translations)
@@ -202,9 +201,6 @@ func (t *sessionTranslator) queueTranslationSave(a sessionTranslationSaveHost) {
 		return
 	}
 	ws := a.Workspace()
-	if ws == nil {
-		return
-	}
 	snapshot := pendingTranslationSave{
 		projectID: s.Project.ID,
 		segments:  slices.Clone(t.Translations),
@@ -252,10 +248,7 @@ func (t *sessionTranslator) restoreTranslationDirty(seq uint64, dirty int) {
 
 // flushTranslations writes any queued translation updates synchronously. It is
 // called before a save or close so no background write can outlive the session.
-func (t *sessionTranslator) flushTranslations(a sessionTranslationSaveHost) {
-	if t == nil || t.session == nil || a == nil || a.Workspace() == nil {
-		return
-	}
+func (t *sessionTranslator) flushTranslations(a translationSaveHost) {
 	s := t.session
 	needWrite := t.translationDirty > 0 || !t.translationWriter.Idle()
 	if !needWrite {
@@ -276,6 +269,35 @@ func (t *sessionTranslator) flushTranslations(a sessionTranslationSaveHost) {
 	t.translationDirty = 0
 }
 
+type translationEventKind uint8
+
+const (
+	translationEventItem translationEventKind = iota + 1
+	translationEventItemError
+	translationEventCompleted
+)
+
+// translationRunInput is the immutable snapshot owned by one batch run.
+type translationRunInput struct {
+	run           int
+	owner         string
+	sourceVersion uint64
+	settings      models.AppSettings
+	provider      models.ProviderSetting
+	apiKey        string
+	targets       []models.PlannedTranslation
+	glossary      []models.TranslationGlossaryEntry
+}
+
+// translationEvent carries one worker result back to the UI run owner.
+type translationEvent struct {
+	run  int
+	kind translationEventKind
+	item models.PlannedTranslation
+	text string
+	err  error
+}
+
 // StartTranslation runs one batch. indexes refer to the current plan;
 // force re-translates cached segments. It returns immediately and reports
 // progress through App.Update.
@@ -283,7 +305,7 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 	if !t.translationGuards(a) {
 		return
 	}
-	provider, key, ok := a.readyProvider(a.translationProvider())
+	provider, key, ok := a.readyProvider(a.settings.TranslationProvider())
 	if !ok {
 		return
 	}
@@ -292,60 +314,58 @@ func (t *sessionTranslator) StartTranslation(a *App, indexes []int, force bool) 
 		a.Toast(reason)
 		return
 	}
+	t.segmentEdit.StartTranslation(targets)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(a.lifecycleContext())
 	t.translationRun++
 	run := t.translationRun
+	done := make(chan struct{})
 	t.translationStop = cancel
+	t.translationDone = done
 	t.TranslationRunning = true
 	t.TranslationError = ""
 	a.tasks.Start(taskrun.KindTranslation, uint64(run), "全文翻译")
-	sourceVersion := t.Source.Version()
-	owner := a.settings.OwnerID
+	input := translationRunInput{
+		run: run, owner: a.settings.OwnerID, sourceVersion: t.Source.Version(),
+		settings: a.settings.Clone(), provider: provider.Clone(), apiKey: key,
+		targets: targets, glossary: models.CloneGlossary(t.session.Payload.TranslationGlossary),
+	}
 	t.bumpRev(a)
+	go runTranslationWorker(ctx, cancel, a.ai, input, done, t.translationSink(a, input))
+}
 
-	batch := translationBatch{ctx: ctx, app: a, run: run, owner: owner, sourceVersion: sourceVersion}
-	providerCopy := *provider
-	settingsCopy := a.settings
-	glossaryCopy := models.CloneGlossary(t.session.Payload.TranslationGlossary)
-	go func() {
-		defer cancel()
-		ok := a.ai.RunTranslationBatch(
-			ctx,
-			settingsCopy,
-			providerCopy,
-			key,
-			targets,
-			glossaryCopy,
-			func(item models.PlannedTranslation, text string) bool {
-				return t.applyTranslatedItem(batch, item, text)
-			},
-			func(item models.PlannedTranslation, err error) {
-				batch.app.runOnUI(func() {
-					if batch.run != t.translationRun || batch.app.session != t.session {
-						return
-					}
-					if t.translationDirty > 0 {
-						t.saveTranslations(batch.app)
-					}
-					t.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段翻译失败：" + err.Error()
-					t.TranslationRunning = false
-					t.translationStop = nil
-					batch.app.tasks.Fail(taskrun.KindTranslation, uint64(batch.run), t.TranslationError)
-					t.bumpRev(batch.app)
-				})
-			},
-		)
-		if ok {
-			t.finishTranslationRun(a, run)
-		}
-	}()
+// translationSink posts worker events to the UI run owner.
+func (t *sessionTranslator) translationSink(a *App, input translationRunInput) func(translationEvent) {
+	return func(ev translationEvent) {
+		a.Update(func() { t.applyTranslationEvent(a, input, ev) })
+	}
+}
+
+func runTranslationWorker(ctx context.Context, cancel context.CancelFunc, rt *runtime.ProviderRuntime, input translationRunInput, done chan struct{}, emit func(translationEvent)) {
+	defer close(done)
+	defer cancel()
+	finished := rt.RunTranslationBatch(
+		ctx, input.settings, input.provider, input.apiKey, input.targets, input.glossary,
+		func(item models.PlannedTranslation, text string) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			emit(translationEvent{run: input.run, kind: translationEventItem, item: item, text: text})
+			return ctx.Err() == nil
+		},
+		func(item models.PlannedTranslation, err error) {
+			emit(translationEvent{run: input.run, kind: translationEventItemError, item: item, err: err})
+		},
+	)
+	if finished {
+		emit(translationEvent{run: input.run, kind: translationEventCompleted})
+	}
 }
 
 // translationGuards reports whether a batch may start, telling the author what
 // stands in the way. A failed read stops translation outright: writing back into
 // a source that could not be parsed would damage the manuscript.
-func (t *sessionTranslator) translationGuards(a *App) bool {
+func (t *sessionTranslator) translationGuards(a sessionTranslationSaveHost) bool {
 	if t.TranslationRunning {
 		return false
 	}
@@ -360,83 +380,96 @@ func (t *sessionTranslator) translationGuards(a *App) bool {
 	return true
 }
 
-type translationBatch struct {
-	ctx           context.Context
-	app           *App
-	run           int
-	owner         string
-	sourceVersion uint64
+// applyTranslationEvent is the UI-thread owner of a batch run. Stale runs,
+// switched sessions, and a closed app are dropped before any state changes.
+func (t *sessionTranslator) applyTranslationEvent(a *App, input translationRunInput, ev translationEvent) {
+	if a.closed.Load() || a.session != t.session || ev.run != t.translationRun || !t.TranslationRunning {
+		return
+	}
+	switch ev.kind {
+	case translationEventItem:
+		t.applyTranslatedItem(a, input, ev.item, ev.text)
+	case translationEventItemError:
+		if t.translationDirty > 0 {
+			t.saveTranslations(a)
+		}
+		t.TranslationError = "第 " + strconv.Itoa(ev.item.Index+1) + " 段翻译失败：" + ev.err.Error()
+		t.invalidateTranslationRun()
+		a.tasks.Fail(taskrun.KindTranslation, uint64(ev.run), t.TranslationError)
+		t.bumpRev(a)
+	case translationEventCompleted:
+		t.finishTranslationRun(a, input)
+	}
 }
 
-// applyTranslatedItem stores one finished segment. It reports false when the run
-// must stop: either the source changed under the batch, or this session replaced
-// the one being translated.
-func (t *sessionTranslator) applyTranslatedItem(batch translationBatch, item models.PlannedTranslation, text string) bool {
-	stopped := true
-	batch.app.runOnUI(func() {
-		if batch.run != t.translationRun || batch.app.session != t.session {
-			return
+// applyTranslatedItem stores one finished segment. A source edit stops and
+// fails the run; an empty translation keeps the run going with an error.
+func (t *sessionTranslator) applyTranslatedItem(a *App, input translationRunInput, item models.PlannedTranslation, text string) {
+	if t.Source.Version() != input.sourceVersion {
+		if t.translationDirty > 0 {
+			t.saveTranslations(a)
 		}
-		if t.Source.Version() != batch.sourceVersion {
-			if t.translationDirty > 0 {
-				t.saveTranslations(batch.app)
-			}
-			t.TranslationError = "原文已修改，请重新分段后再翻译。"
-			t.TranslationRunning = false
-			t.translationStop = nil
-			batch.app.tasks.Fail(taskrun.KindTranslation, uint64(batch.run), t.TranslationError)
-			t.bumpRev(batch.app)
-			return
-		}
-		if text == "" {
-			t.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段返回了空译文。"
-			stopped = false
-			t.bumpRev(batch.app)
-			return
-		}
-		stopped = false
-		t.applyTranslation(item, text, batch.owner)
-		batch.app.tasks.Progress(taskrun.KindTranslation, uint64(batch.run), t.TranslationDone, t.TranslationTotal, "translate", "正在翻译")
-		t.translationDirty++
-		if t.translationDirty >= translationSaveBatch {
-			t.saveTranslations(batch.app)
-		}
-		t.bumpRev(batch.app)
-	})
-	return !stopped
+		t.TranslationError = "原文已修改，请重新分段后再翻译。"
+		t.invalidateTranslationRun()
+		a.tasks.Fail(taskrun.KindTranslation, uint64(input.run), t.TranslationError)
+		t.bumpRev(a)
+		return
+	}
+	if text == "" {
+		t.TranslationError = "第 " + strconv.Itoa(item.Index+1) + " 段返回了空译文。"
+		t.bumpRev(a)
+		return
+	}
+	t.applyTranslation(item, text, input.owner)
+	a.tasks.Progress(taskrun.KindTranslation, uint64(input.run), t.TranslationDone, t.TranslationTotal, "translate", "正在翻译")
+	t.translationDirty++
+	if t.translationDirty >= translationSaveBatch {
+		t.saveTranslations(a)
+	}
+	t.bumpRev(a)
 }
 
 // finishTranslationRun clears the running state for whichever path ended the
 // batch, and only announces completion when every segment landed.
-func (t *sessionTranslator) finishTranslationRun(a *App, run int) {
-	a.runOnUI(func() {
-		if run != t.translationRun || a.session != t.session {
-			return
-		}
-		if t.translationDirty > 0 {
-			t.saveTranslations(a)
-		}
-		t.TranslationRunning = false
-		t.translationStop = nil
-		msg := ""
-		if t.TranslationDone >= t.TranslationTotal && t.TranslationTotal > 0 {
-			msg = "翻译完成"
-			a.recordDiagnostic(models.DiagnosticEvent{
-				Operation: "translation",
-				Stage:     "complete",
-				Result:    "ok",
-				Completed: t.TranslationDone,
-				Total:     t.TranslationTotal,
-			})
-			a.Toast("翻译完成")
-		}
-		a.tasks.Complete(taskrun.KindTranslation, uint64(run), msg)
-		t.bumpRev(a)
-	})
+func (t *sessionTranslator) finishTranslationRun(a *App, input translationRunInput) {
+	if t.translationDirty > 0 {
+		t.saveTranslations(a)
+	}
+	t.TranslationRunning = false
+	t.translationStop = nil
+	t.translationDone = nil
+	msg := ""
+	if t.TranslationDone >= t.TranslationTotal && t.TranslationTotal > 0 {
+		msg = "翻译完成"
+		a.recordDiagnostic(models.DiagnosticEvent{
+			Operation: "translation",
+			Stage:     "complete",
+			Result:    "ok",
+			Completed: t.TranslationDone,
+			Total:     t.TranslationTotal,
+		})
+		a.Toast("翻译完成")
+	}
+	a.tasks.Complete(taskrun.KindTranslation, uint64(input.run), msg)
+	t.bumpRev(a)
+}
+
+// invalidateTranslationRun ends the active run without waiting for its worker,
+// so a UI event handler can call it from inside the worker's delivery path.
+func (t *sessionTranslator) invalidateTranslationRun() {
+	t.translationRun++
+	cancel := t.translationStop
+	t.translationStop = nil
+	t.translationDone = nil
+	t.TranslationRunning = false
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // cancelTranslation stops a running batch without announcing it, for the paths that
-// leave the page: switching books, or closing the app.
+// leave the page: switching books, or closing the app. It waits for the worker
+// to exit so no translation goroutine can outlive the session.
 func (t *sessionTranslator) cancelTranslation(a *App) {
 	if t == nil || !t.TranslationRunning {
 		return
@@ -444,12 +477,11 @@ func (t *sessionTranslator) cancelTranslation(a *App) {
 	if t.translationDirty > 0 {
 		t.saveTranslations(a)
 	}
-	t.translationRun++
-	if t.translationStop != nil {
-		t.translationStop()
-		t.translationStop = nil
+	done := t.translationDone
+	t.invalidateTranslationRun()
+	if done != nil {
+		<-done
 	}
-	t.TranslationRunning = false
 	a.tasks.Cancel(taskrun.KindTranslation, 0)
 	t.bumpRev(a)
 }
@@ -461,10 +493,6 @@ func (t *sessionTranslator) StopTranslation(a *App) {
 	}
 	t.cancelTranslation(a)
 	a.Toast("已停止翻译")
-}
-
-func (a *App) translationProvider() *models.ProviderSetting {
-	return a.settings.TranslationProvider()
 }
 
 // AddGlossaryEntry validates and appends a translation glossary entry to the
@@ -541,7 +569,7 @@ func (t *sessionTranslator) cachedBubbleTranslation(projectID, targetKey, source
 	return t.Translations[idx].Payload, true
 }
 
-func (t *sessionTranslator) saveBubbleTranslation(a *App, projectID, targetKey, sourceHash, text string) {
+func (t *sessionTranslator) saveBubbleTranslation(host sessionTranslationSaveHost, ownerID, projectID, targetKey, sourceHash, text string) {
 	if idx := slices.IndexFunc(t.Translations, func(seg models.TranslationSegment) bool {
 		return seg.Project == projectID && seg.Target == targetKey
 	}); idx >= 0 {
@@ -552,7 +580,7 @@ func (t *sessionTranslator) saveBubbleTranslation(a *App, projectID, targetKey, 
 	} else {
 		t.Translations = append(t.Translations, models.TranslationSegment{
 			ID:         models.NewID(),
-			Owner:      a.settings.OwnerID,
+			Owner:      ownerID,
 			Project:    projectID,
 			Target:     targetKey,
 			SourceHash: sourceHash,
@@ -561,24 +589,16 @@ func (t *sessionTranslator) saveBubbleTranslation(a *App, projectID, targetKey, 
 			UpdatedAt:  models.Now(),
 		})
 	}
-	t.saveTranslationsNow(a)
+	t.saveTranslationsNow(host)
 }
 
-func (t *sessionTranslator) translateBubbleText(
-	ctx context.Context,
-	a *App,
-	settings models.AppSettings,
-	provider models.ProviderSetting,
-	apiKey, source string,
-	glossary []models.TranslationGlossaryEntry,
-) (string, error) {
+func translateBubbleText(ctx context.Context, rt *runtime.ProviderRuntime, settings models.AppSettings,
+	provider models.ProviderSetting, apiKey, source string, glossary []models.TranslationGlossaryEntry) (string, error) {
 	targets := plannedTranslationTargets(source)
 	translated := make([]string, len(targets))
 	var firstErr error
-	okAll := a.ai.RunTranslationBatch(ctx, settings, provider, apiKey, targets, glossary, func(item models.PlannedTranslation, out string) bool {
-		if item.Index >= 0 && item.Index < len(translated) {
-			translated[item.Index] = strings.TrimSpace(out)
-		}
+	rt.RunTranslationBatch(ctx, settings, provider, apiKey, targets, glossary, func(item models.PlannedTranslation, out string) bool {
+		translated[item.Index] = strings.TrimSpace(out)
 		return true
 	}, func(_ models.PlannedTranslation, err error) {
 		if firstErr == nil {
@@ -588,7 +608,7 @@ func (t *sessionTranslator) translateBubbleText(
 	if firstErr != nil {
 		return "", firstErr
 	}
-	if !okAll && ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	parts := slices.DeleteFunc(translated, func(part string) bool { return part == "" })
@@ -619,7 +639,7 @@ func (t *sessionTranslator) startBubbleTranslate(
 			return
 		}
 	}
-	provider, _, ok := a.readyProvider(cmp.Or(a.translationProvider(), a.settings.ActiveProvider()))
+	provider, _, ok := a.readyProvider(cmp.Or(a.settings.TranslationProvider(), a.settings.ActiveProvider()))
 	if !ok {
 		return
 	}
@@ -627,12 +647,13 @@ func (t *sessionTranslator) startBubbleTranslate(
 	writeSignal(a, st.translateOpen, true)
 	bumpRevSignal(a, &c.writerControlsRev)
 
-	glossary := slices.Clone(s.Payload.TranslationGlossary)
+	glossary := models.CloneGlossary(s.Payload.TranslationGlossary)
 	settings := a.snapshot()
-	provCopy := *provider
+	provCopy := provider.Clone()
 	apiKey := a.providerCtrl.providerAPIKey(provider)
+	runner := a.ai
 	runSlotTask(a, &st.translateTask, taskrun.KindTranslation, "翻译气泡", 0, func(ctx context.Context, _ uint64) (string, error) {
-		return t.translateBubbleText(ctx, a, settings, provCopy, apiKey, source, glossary)
+		return translateBubbleText(ctx, runner, settings, provCopy, apiKey, source, glossary)
 	}, func(outcome slotTaskResult[string]) {
 		if !outcome.Current {
 			return
@@ -650,7 +671,7 @@ func (t *sessionTranslator) startBubbleTranslate(
 			return
 		}
 		st.translateText = outcome.Value
-		t.saveBubbleTranslation(a, s.Project.ID, targetKey, srcHash, outcome.Value)
+		t.saveBubbleTranslation(a, a.settings.OwnerID, s.Project.ID, targetKey, srcHash, outcome.Value)
 		a.tasks.Complete(taskrun.KindTranslation, outcome.Run, "已完成气泡翻译")
 		bumpRevSignal(a, &c.writerControlsRev)
 	})

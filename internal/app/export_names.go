@@ -8,7 +8,9 @@ import (
 )
 
 // exportStamp is the sortable local-time suffix shared by every export name.
-func exportStamp() string { return time.Now().Format("20060102-1504") }
+func exportStamp() string {
+	return time.Now().Format("20060102-1504")
+}
 
 // exportName builds one export filename: English fixed words, the book title
 // kept verbatim so the file is recognizable, and the shared stamp.

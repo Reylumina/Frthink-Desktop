@@ -45,7 +45,7 @@ func (c *providersController) fetchProviderModels(provider *models.ProviderSetti
 	c.chatModelBusy[provider.ID] = true
 	c.chatModelErr[provider.ID] = ""
 	c.bumpProviderRev()
-	snapshot := *provider
+	snapshot := provider.Clone()
 	go func() {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
@@ -101,7 +101,7 @@ func (c *providersController) TestProvider(provider *models.ProviderSetting) {
 		return
 	}
 	a.Toast("正在测试 " + provider.DisplayTitle() + "…")
-	snapshot := *provider
+	snapshot := provider.Clone()
 	go func() {
 		ctx, cancel := a.networkContext(60 * time.Second)
 		defer cancel()
