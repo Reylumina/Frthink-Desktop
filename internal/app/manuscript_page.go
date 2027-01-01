@@ -14,12 +14,28 @@ import (
 	"frthink/internal/textutil"
 )
 
-// manuscriptPage is the full-screen manuscript page. The conversation owns the
-// writer route; the paper gets its own page so both surfaces keep a readable
-// measure and the chat never becomes a reading pane.
-func (a *App) manuscriptPage(id string) {
+// manuscriptController owns the full-screen manuscript page, the shared
+// manuscript editor and its find/replace controls.
+type manuscriptController struct {
+	app    *manuscriptPort
+	writer *writerController
+}
+
+type manuscriptPort struct {
+	*appRuntime
+	commonUIActions
+}
+
+func newManuscriptController(app *manuscriptPort, writer *writerController) *manuscriptController {
+	return &manuscriptController{app: app, writer: writer}
+}
+
+// page is the full-screen manuscript page. The conversation owns the writer
+// route; the paper gets its own page so both surfaces keep a readable measure
+// and the chat never becomes a reading pane.
+func (mc *manuscriptController) page(id string) {
 	c := ui.Current()
-	s := a.session
+	s := mc.app.Session()
 	if s == nil || s.Project.ID != id {
 		ui.Column().Style(kit.CenterFillStyle).Children(func() {
 			ui.Text("正在打开正文…").Style(
@@ -28,7 +44,7 @@ func (a *App) manuscriptPage(id string) {
 		})
 		return
 	}
-	s.Sync(a)
+	s.Sync(mc.app)
 	state := findStateFor(s)
 	narrow := isNarrow()
 	page := ui.Column().Style(
@@ -50,14 +66,14 @@ func (a *App) manuscriptPage(id string) {
 		return true
 	})
 	page.Children(func() {
-		a.manuscriptHeader(s, state, narrow)
+		mc.header(s, state, narrow)
 		ui.Show(state.open, func() {
 			ui.Shortcut(0, ui.KeyEscape, func() {
 				state.close()
 			})
-			a.findBar(s, state, narrow)
+			mc.findBar(s, state, narrow)
 		})
-		a.writer.manuscript(s, narrow)
+		mc.writer.manuscript(s, narrow)
 	})
 }
 
@@ -105,7 +121,7 @@ func manuscriptSaveStatus(s *Session) (string, kit.StatusTone) {
 	}
 }
 
-func (a *App) manuscriptHeader(s *Session, state *findState, narrow bool) {
+func (mc *manuscriptController) header(s *Session, state *findState, narrow bool) {
 	c := ui.Current()
 	// Seeding from the caret must not subscribe the page to selection.
 	meta := ui.NewSignal(ui.Untrack(func() manuscriptMeta { return manuscriptMetaFor(s) }))
@@ -127,16 +143,16 @@ func (a *App) manuscriptHeader(s *Session, state *findState, narrow bool) {
 			style.Gap(Space3),
 			style.Align(style.Center),
 		).Children(func() {
-			a.manuscriptBackButton(c, s)
+			mc.backButton(c, s)
 			actionRule()
-			manuscriptSummary(c, a, s, meta)
-			a.manuscriptActions(c, s, state, meta)
+			mc.summary(c, s, meta)
+			mc.actions(c, s, state, meta)
 		})
 		kit.HairlineRule()
 	})
 }
 
-func (a *App) manuscriptBackButton(c *ui.Context, s *Session) {
+func (mc *manuscriptController) backButton(c *ui.Context, s *Session) {
 	back := kit.Clickable().Label("返回码字机").Tooltip("返回码字机").Style(
 		style.Height(ControlHeightSmall),
 		style.Padding(0, Space2),
@@ -160,14 +176,14 @@ func (a *App) manuscriptBackButton(c *ui.Context, s *Session) {
 		)
 	})
 	back.OnClick(func() {
-		a.goBack(routeWrite(s.Project.ID))
+		mc.app.goBack(routeWrite(s.Project.ID))
 	})
 }
 
-func manuscriptSummary(c *ui.Context, a *App, s *Session, meta *ui.Signal[manuscriptMeta]) {
+func (mc *manuscriptController) summary(c *ui.Context, s *Session, meta *ui.Signal[manuscriptMeta]) {
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 		ui.Text(s.Project.Title).Style(
-			style.Font(a.uiFontFamily()),
+			style.Font(mc.app.uiFontFamily()),
 			style.FontSize(TypeHeadingSize),
 			style.FontWeight(600),
 			style.MaxLines(1),
@@ -204,7 +220,7 @@ func manuscriptSummary(c *ui.Context, a *App, s *Session, meta *ui.Signal[manusc
 	})
 }
 
-func (a *App) manuscriptActions(c *ui.Context, s *Session, state *findState, meta *ui.Signal[manuscriptMeta]) {
+func (mc *manuscriptController) actions(c *ui.Context, s *Session, state *findState, meta *ui.Signal[manuscriptMeta]) {
 	ui.Row().Style(style.Gap(Space2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 		findButton := kit.QuietButton("查找").Tooltip("查找与替换（Ctrl+F）")
 		findButton.AccessSelected(func() bool { return state.open.Get() })
@@ -222,17 +238,17 @@ func (a *App) manuscriptActions(c *ui.Context, s *Session, state *findState, met
 		})
 		ui.Show(func() bool { return meta.Get().Indented }, func() {
 			kit.QuietButton("去首行缩进").OnClick(func() {
-				trimLineIndent(s, a)
+				mc.trimLineIndent(s)
 			})
 		})
 		enterButton := kit.QuietButton("进入阅读").Tooltip("从当前章节进入阅读")
 		enterButton.OnClick(func() {
-			a.enterReaderAtCurrentChapter(s, s.Project.ID)
+			mc.enterReaderAtCurrentChapter(s, s.Project.ID)
 		})
 	})
 }
 
-func (a *App) enterReaderAtCurrentChapter(s *Session, id string) {
+func (mc *manuscriptController) enterReaderAtCurrentChapter(s *Session, id string) {
 	target := s.manuscriptOffset() + s.Body.UTF16Prefix(s.Body.Cursor())
 	if chapter, ok := chapterAtCursor(s); ok {
 		target = chapter.Location
@@ -242,16 +258,16 @@ func (a *App) enterReaderAtCurrentChapter(s *Session, id string) {
 	s.Payload.ReaderOffset = target
 	state := findStateFor(s)
 	state.pendingReaderOffset = target
-	s.SaveNow(a)
-	a.pushPage(routeRead(id))
+	s.SaveNow(mc.app)
+	mc.app.pushPage(routeRead(id))
 }
 
-func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...textEdit) {
+func (mc *manuscriptController) applyEdits(s *Session, stepName string, edits ...textEdit) {
 	if len(edits) == 0 {
 		return
 	}
 	s.Body.ApplyEdits(stepName, edits...)
-	s.Sync(a)
+	s.Sync(mc.app)
 	text := s.Body.String()
 	tailChapters := models.ScanChapters(text)
 	if s.BodyWindow != nil {
@@ -274,16 +290,16 @@ func (a *App) applyManuscriptEdits(s *Session, stepName string, edits ...textEdi
 	if s.BodyWindow != nil {
 		s.WordCount += s.BodyWindow.PrefixCharacterCount
 	}
-	s.scheduleSave(a)
+	s.scheduleSave(mc.app)
 }
 
-func trimLineIndent(s *Session, a *App) {
+func (mc *manuscriptController) trimLineIndent(s *Session) {
 	edits := lineIndentEdits(s.Body.String())
 	if len(edits) == 0 {
 		return
 	}
-	a.applyManuscriptEdits(s, "去首行缩进", edits...)
-	a.Toast("已去除首行缩进")
+	mc.applyEdits(s, "去首行缩进", edits...)
+	mc.app.Toast("已去除首行缩进")
 }
 
 func lineIndentEdits(text string) []textEdit {

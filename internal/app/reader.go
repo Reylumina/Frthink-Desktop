@@ -13,12 +13,22 @@ import (
 	"frthink/internal/textutil"
 )
 
-// readerPage is the calm, distraction-free reading surface: a 44 DIP workbench
+// readerController owns the reading page: route entry, props assembly, and
+// reader-specific theme caching.
+type readerController struct {
+	app *appRuntime
+}
+
+func newReaderController(app *appRuntime) *readerController {
+	return &readerController{app: app}
+}
+
+// page is the calm, distraction-free reading surface: a 44 DIP workbench
 // top bar, optional chapter drawer, search and display popovers, and a minimal
 // running footer over the selected paper tone.
-func (a *App) readerPage(id string) {
+func (rc *readerController) page(id string) {
 	c := ui.Current()
-	s := a.session
+	s := rc.app.Session()
 	if s == nil || s.Project.ID != id {
 		ui.Column().Style(kit.CenterFillStyle).Children(func() {
 			ui.Text("正在打开正文…").Style(
@@ -29,15 +39,15 @@ func (a *App) readerPage(id string) {
 	}
 	r := s.reader
 	r.SyncReader()
-	a.applyPendingReaderOffset(s)
+	applyPendingReaderOffset(s)
 	ui.Dynamic(func() {
 		r.readerChromeSignal().Get()
-		props := a.readerProps(s)
+		props := rc.props(s)
 		if r.ReaderDarkPage {
 			sheet := ui.Themed(func() *ui.Theme {
-				return a.ensureReaderDarkTheme(c.Theme())
+				return rc.darkTheme(c.Theme())
 			}).Style(kit.FillAreaStyle, style.Background(design.ReaderDarkPaper))
-			if !a.railHidden.Peek() && !isNarrow() {
+			if !rc.app.railHidden.Peek() && !isNarrow() {
 				sheet.Style(style.Radius(RadiusSheet), style.Overflow(style.Clip))
 			}
 			sheet.Children(func() { readerview.Render(props) })
@@ -47,7 +57,7 @@ func (a *App) readerPage(id string) {
 	})
 }
 
-func (a *App) applyPendingReaderOffset(s *Session) {
+func applyPendingReaderOffset(s *Session) {
 	r := s.reader
 	state := findStateFor(s)
 	target := state.pendingReaderOffset
@@ -76,14 +86,14 @@ func readerListStartsAtOffset(r *sessionReader, offset int) bool {
 		r.ParagraphUTF16(first) == offset
 }
 
-func (a *App) readerProps(s *Session) readerview.Props {
+func (rc *readerController) props(s *Session) readerview.Props {
 	r := s.reader
 	top := r.readerTopOffset()
-	narrow := isNarrow() || a.pageWidth() < 760
+	narrow := isNarrow() || rc.app.pageWidth() < 760
 	toolbarNarrow := isNarrow()
 	meta := ""
 	if !toolbarNarrow {
-		meta = a.readerMetaLine(s, top)
+		meta = readerMetaLine(s, top)
 	}
 	chapter := r.ReaderChapterAt(top)
 	chapterLabel := s.Project.Title
@@ -107,7 +117,7 @@ func (a *App) readerProps(s *Session) readerview.Props {
 	return readerview.Props{
 		Title:                    s.Project.Title,
 		Meta:                     meta,
-		UIFont:                   a.uiFontFamily(),
+		UIFont:                   rc.app.uiFontFamily(),
 		Narrow:                   narrow,
 		ShowTOCButton:            toolbarNarrow,
 		InlineChapters:           isNarrow() && r.ReaderShowChapters,
@@ -123,7 +133,7 @@ func (a *App) readerProps(s *Session) readerview.Props {
 		TranslationChineseQuotes: transOpts.BodyChineseQuotes,
 		ReaderShowChapters:       r.ReaderShowChapters,
 		DarkPage:                 r.ReaderDarkPage,
-		ReaderBandWidth:          readerview.BandWidth(a.pageWidth(), narrow, a.BodyTypography().FontSize),
+		ReaderBandWidth:          readerview.BandWidth(rc.app.pageWidth(), narrow, rc.app.BodyTypography().FontSize),
 		BodyRev:                  r.readerBodySignal(),
 		FontRev:                  r.readerFontSignal(),
 		Query:                    r.readerQuerySignal(),
@@ -132,7 +142,7 @@ func (a *App) readerProps(s *Session) readerview.Props {
 		MoreOpen:                 r.readerShowMoreSignal(),
 		HasContinuationAnchor:    s.Payload.ContinuationAnchor != nil,
 		PendingJumpRow:           r.readerJumpRow,
-		Layout:                   a,
+		Layout:                   rc.app,
 		Content:                  r,
 		Navigation:               r,
 		Search:                   r,
@@ -383,7 +393,7 @@ func (r *sessionReader) leave(route string) {
 	r.host.pushPage(route)
 }
 
-func (a *App) readerMetaLine(s *Session, top int) string {
+func readerMetaLine(s *Session, top int) string {
 	meta := make([]string, 0, 2)
 	if chapter := s.reader.ReaderChapterAt(top); chapter != nil {
 		meta = append(meta, chapter.Title)
@@ -392,18 +402,12 @@ func (a *App) readerMetaLine(s *Session, top int) string {
 	return strings.Join(meta, "  ")
 }
 
-func (a *App) ensureReaderDarkTheme(t *ui.Theme) *ui.Theme {
-	key := readerDarkThemeKey{dark: t.Dark, themeName: a.settings.ThemeName, uiFont: a.settings.UIFont}
-	if a.themes.cachedReaderDarkTheme != nil && a.themes.cachedReaderDarkKey == key {
-		return a.themes.cachedReaderDarkTheme
+func (rc *readerController) darkTheme(t *ui.Theme) *ui.Theme {
+	key := readerDarkThemeKey{dark: t.Dark, themeName: rc.app.settings.ThemeName, uiFont: rc.app.settings.UIFont}
+	if rc.app.themes.cachedReaderDarkTheme != nil && rc.app.themes.cachedReaderDarkKey == key {
+		return rc.app.themes.cachedReaderDarkTheme
 	}
-	a.themes.cachedReaderDarkKey = key
-	a.themes.cachedReaderDarkTheme = readerview.DarkTheme(t)
-	return a.themes.cachedReaderDarkTheme
-}
-
-// TextWidth returns the reader's current prose measure.
-func (a *App) TextWidth() float32 {
-	narrow := isNarrow() || a.pageWidth() < 760
-	return readerview.TextWidth(a.pageWidth(), narrow, a.BodyTypography().FontSize)
+	rc.app.themes.cachedReaderDarkKey = key
+	rc.app.themes.cachedReaderDarkTheme = readerview.DarkTheme(t)
+	return rc.app.themes.cachedReaderDarkTheme
 }

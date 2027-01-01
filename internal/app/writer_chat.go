@@ -638,7 +638,7 @@ func userMenuKey(messageID string) string {
 // actions an author reaches for occasionally, drawn like the icons beside it.
 func (c *writerController) userActionsMenu(s *Session, message *models.ChatMessage) {
 	a := c.app
-	a.moreMenuButton(userMenuKey(message.ID), "消息操作", func(m *popMenu) {
+	c.moreMenuButton(userMenuKey(message.ID), "消息操作", func(m *popMenu) {
 		m.Item("编辑", func() {
 			c.openBubbleEdit(s, message)
 		})

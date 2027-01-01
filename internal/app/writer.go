@@ -87,6 +87,7 @@ type writerPort struct {
 	settingsCtrl *settingsController
 	shelf        *shelfController
 	world        *worldController
+	manuscript   *manuscriptController
 }
 
 type writerActions interface {
@@ -95,7 +96,6 @@ type writerActions interface {
 	generationActions
 	clipboardActions
 	typographyActions
-	deskViewActions
 }
 
 func (p *writerPort) Workspace() *workspace.Service { return p.ws }
@@ -275,12 +275,11 @@ func (c *writerController) CloseSidebar() {
 	c.writerLayout.sidebarMode.Set(writerSidebarClosed)
 }
 
-func (c *writerController) RenderEditor() {
-	c.app.manuscriptEditor(c.session)
-}
-
 func (c *writerController) writerManuscriptSidebar() {
-	writerview.ManuscriptSidebar(writerview.ManuscriptSidebarProps{Bar: c.manuscriptBarProps(true)})
+	writerview.ManuscriptSidebar(writerview.ManuscriptSidebarProps{
+		Bar:    c.manuscriptBarProps(true),
+		Editor: c.app.manuscript,
+	})
 }
 
 func (c *writerController) writerMaterialsPanel(session *Session, panel ui.Element) {
@@ -480,11 +479,10 @@ func (c *writerController) toggleWriterPopover(open *ui.Signal[bool]) bool {
 // writerHeaderBody fills the workbench row with the book heading, running
 // metadata and writer header actions.
 func (c *writerController) writerHeaderBody(s *Session, narrow bool) {
-	a := c.app
 	if narrow {
-		a.workbenchHeading(s.Project.Title, "")
+		c.workbenchHeading(s.Project.Title, "")
 	} else {
-		a.workbenchHeadingDynamic(s.Project.Title, func() string {
+		c.workbenchHeadingDynamic(s.Project.Title, func() string {
 			return c.writerMetaLine(s, narrow)
 		})
 	}
@@ -594,7 +592,7 @@ func (c *writerController) manuscript(s *Session, narrow bool) {
 			style.AlignSelf(style.Center),
 		).Children(func() {
 			writerview.ManuscriptProgressBar(c.manuscriptBarProps(false))
-			a.manuscriptEditor(s)
+			a.manuscript.editor(s)
 		})
 	})
 }

@@ -28,8 +28,8 @@ type bodyEditorLook struct {
 	paragraphGap float32
 }
 
-func (a *App) bodyEditorLook(c *ui.Context) bodyEditorLook {
-	return bodyEditorLookFor(a.BodyTypography(), c.Theme())
+func (mc *manuscriptController) bodyEditorLook(c *ui.Context) bodyEditorLook {
+	return bodyEditorLookFor(mc.app.BodyTypography(), c.Theme())
 }
 
 func bodyEditorLookFor(typography readerview.Typography, theme *ui.Theme) bodyEditorLook {
@@ -56,10 +56,10 @@ func bodyEditorLookFor(typography readerview.Typography, theme *ui.Theme) bodyEd
 
 // bodyEditorTheme maps the window palette to a cached richtext theme so both
 // the manuscript and the translation source share one stable theme pointer.
-func (a *App) bodyEditorTheme(t *ui.Theme) *richtext.Theme {
-	key := richtextThemeKey{dark: t.Dark, name: a.settings.ThemeName}
-	if a.themes.cachedRichtextTheme != nil && a.themes.cachedRichtextThemeKey == key {
-		return a.themes.cachedRichtextTheme
+func (mc *manuscriptController) editorTheme(t *ui.Theme) *richtext.Theme {
+	key := richtextThemeKey{dark: t.Dark, name: mc.app.settings.ThemeName}
+	if mc.app.themes.cachedRichtextTheme != nil && mc.app.themes.cachedRichtextThemeKey == key {
+		return mc.app.themes.cachedRichtextTheme
 	}
 	p := deskPalette(t)
 	th := richtext.DefaultTheme()
@@ -76,15 +76,15 @@ func (a *App) bodyEditorTheme(t *ui.Theme) *richtext.Theme {
 	th.Marker = p.InkMuted
 	th.TableBorder = p.Rule
 	th.TableHeaderBackground = p.Field
-	a.themes.cachedRichtextThemeKey = key
-	a.themes.cachedRichtextTheme = th
+	mc.app.themes.cachedRichtextThemeKey = key
+	mc.app.themes.cachedRichtextTheme = th
 	return th
 }
 
 // manuscriptEditor renders the shared virtual-paragraph manuscript editor.
 // Only the paragraphs in view are laid out, so a split drag reflows the visible
 // page instead of rewrapping the whole book.
-func (a *App) manuscriptEditor(s *Session) ui.Element {
+func (mc *manuscriptController) editor(s *Session) ui.Element {
 	c := ui.Current()
 	root := ui.Box().Style(
 		style.Grow(1),
@@ -93,15 +93,22 @@ func (a *App) manuscriptEditor(s *Session) ui.Element {
 		style.MinHeight(0),
 	)
 	root.Children(func() {
-		ui.DynamicOn(func() bodyEditorLook { return a.bodyEditorLook(c) }, func(look bodyEditorLook) {
-			a.mountedManuscriptEditor(s, look)
+		ui.DynamicOn(func() bodyEditorLook { return mc.bodyEditorLook(c) }, func(look bodyEditorLook) {
+			mc.mountedEditor(s, look)
 		})
 	})
 	return root
 }
 
-func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Element {
-	theme := *a.bodyEditorTheme(look.theme)
+// RenderEditor renders the editor for the active session in the split preview.
+func (mc *manuscriptController) RenderEditor() {
+	if s := mc.app.Session(); s != nil {
+		mc.editor(s)
+	}
+}
+
+func (mc *manuscriptController) mountedEditor(s *Session, look bodyEditorLook) ui.Element {
+	theme := *mc.editorTheme(look.theme)
 	if look.size > 0 && look.paragraphGap > 0 {
 		theme.ParagraphSpacing = look.paragraphGap / look.size
 	}
@@ -116,12 +123,12 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 		Spans:           manuscriptSpans(look.size * 2),
 		NormalizePasted: s.Body.normalizePasted,
 		OnEnter:         s.Body.InsertParagraphBreak,
-		OnChange:        func() { s.bodyEdited(a) },
-		OnKey:           func(ev ui.KeyEvent) bool { return a.manuscriptKey(s, ev) },
+		OnChange:        func() { s.bodyEdited(mc.app) },
+		OnKey:           func(ev ui.KeyEvent) bool { return mc.manuscriptKey(s, ev) },
 	})
 	lineHeight := look.size * look.lineHeight
 	ui.Show(func() bool {
-		a.writer.writerControlsRev.Get()
+		mc.writer.writerControlsRev.Get()
 		return s.Payload.ContinuationAnchor != nil
 	}, func() {
 		overlay := ui.Box().Style(
@@ -150,9 +157,9 @@ func (s *Session) bodyEdited(a sessionPersistenceHost) {
 	s.Sync(a)
 }
 
-func (a *App) manuscriptKey(s *Session, ev ui.KeyEvent) bool {
+func (mc *manuscriptController) manuscriptKey(s *Session, ev ui.KeyEvent) bool {
 	if ev.Mods == ui.Cmd && ev.Key == ui.KeyF {
-		if !ev.Repeat && isManuscriptRoute(ui.Untrack(a.router.Path)) {
+		if !ev.Repeat && isManuscriptRoute(ui.Untrack(mc.app.routePath)) {
 			findStateFor(s).toggle(s)
 		}
 		return true

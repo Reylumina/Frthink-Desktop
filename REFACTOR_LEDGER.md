@@ -179,6 +179,17 @@
   embedded lifecycle state, and made manuscript chapter navigation package
   helpers instead of `App`/`Session` methods. `app_files` 105 -> 104,
   `app_methods` 127 -> 96, `session_methods` held at 83.
+- **Reader and manuscript ownership**: extracted `readerController`
+  (reading-page entry, props, meta line and dark-page theme) and
+  `manuscriptController` (full-screen manuscript page, shared editor,
+  find/replace, chapter jump and edit helpers); moved typography and font
+  derivation to `settingsService`, layout metrics to `appLifecycleState`,
+  `ProviderRuntime` to the lifecycle state, and the writer overflow-menu and
+  workbench-heading helpers onto `writerController`; removed the
+  `deskViewActions` capability and `writerController.RenderEditor` forwarding
+  (the split manuscript sidebar now receives the editor directly from
+  `manuscriptController`). `app_methods` 96 -> 65, `app_files` 104,
+  `session_methods` held at 83.
 
 ## Deferred / Technical Debt
 

@@ -52,6 +52,8 @@ type appControllers struct {
 	appearance    *appearanceController
 	archive       *archiveController
 	sidebar       *sidebarController
+	reader        *readerController
+	manuscript    *manuscriptController
 }
 
 type appLifecycleState struct {
@@ -69,6 +71,8 @@ type appLifecycleState struct {
 	ws              *workspace.Service
 	overflowMenuKey *ui.Signal[string]
 	themes          themeCacheState
+	railHidden      ui.Signal[bool]
+	ai              *runtime.ProviderRuntime
 	// rev wakes the routed page after page state changes on the UI thread.
 	rev ui.Signal[uint64]
 	// sidebarRev wakes the shell rail beside the page.
@@ -145,10 +149,7 @@ type App struct {
 	pendingToasts []string
 	lastError     string
 
-	railHidden *ui.Signal[bool]
-
 	diagnostics *diagnostics.Recorder
-	ai          *runtime.ProviderRuntime
 	appControllers
 	bgTrimTimer   *time.Timer
 	bgTrimRunning atomic.Bool
@@ -182,7 +183,6 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	}
 	a := &App{
 		appRuntime:    rt,
-		railHidden:    ui.NewSignal(false),
 		lastRoutePath: router.Path(),
 	}
 	a.tasks = taskrun.NewRegistry(func() {
@@ -220,7 +220,7 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 		settings = models.NewSettings()
 	}
 	rt.settingsService = newSettings(settings)
-	a.ai = runtime.NewProviderRuntime(func(tokens int) {
+	rt.ai = runtime.NewProviderRuntime(func(tokens int) {
 		a.Update(func() {
 			a.settings.TokenUsageTotal += tokens
 			writeSignal(a, &a.settingsCtrl.usageRev, a.settingsCtrl.usageRev.Peek()+1)
@@ -238,6 +238,10 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 		writerActions: a,
 	}
 	a.writer = newWriterController(writerPort)
+	a.reader = newReaderController(rt)
+	manuscriptPort := &manuscriptPort{appRuntime: rt, commonUIActions: a}
+	a.manuscript = newManuscriptController(manuscriptPort, a.writer)
+	writerPort.manuscript = a.manuscript
 	settingsPort := &settingsPort{
 		appRuntime:      rt,
 		commonUIActions: a,
@@ -324,7 +328,7 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	writerPort.shelf = a.shelf
 	a.skills = newSkillsController(a, a.settingsService, a.providerCtrl, a.confirm, a.universe)
 	settingsPort.skills = a.skills
-	a.palette = newPaletteController(a, a.shelf, a.archive, &a.writer.focusMode, a.railHidden)
+	a.palette = newPaletteController(a, a.shelf, a.archive, &a.writer.focusMode, &rt.railHidden)
 	a.archive = newArchiveController(a, a.shelf, a.sharedSources, a.settingsCtrl, a.pcCoreCtrl, a.updater, a.fileDialog, imports, a.router, func() ui.ImageSource { return a.icon })
 	settingsPort.archive = a.archive
 	shelfPort.archive = a.archive

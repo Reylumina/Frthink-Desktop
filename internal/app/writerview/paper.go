@@ -41,6 +41,10 @@ type ManuscriptSource interface {
 type ManuscriptActions interface {
 	StepChapter(delta int)
 	CloseSidebar()
+}
+
+// ManuscriptEditor renders the manuscript editor into the split preview sheet.
+type ManuscriptEditor interface {
 	RenderEditor()
 }
 
@@ -162,7 +166,8 @@ func manuscriptScrollTrack(c *ui.Context, cur ManuscriptBarState) {
 
 // ManuscriptSidebarProps configures the split manuscript sidebar sheet.
 type ManuscriptSidebarProps struct {
-	Bar ManuscriptBarProps
+	Bar    ManuscriptBarProps
+	Editor ManuscriptEditor
 }
 
 // ManuscriptSidebar renders the right-hand manuscript preview sheet beside chat.
@@ -189,7 +194,7 @@ func ManuscriptSidebar(props ManuscriptSidebarProps) {
 			style.Width(style.Fill),
 			style.Padding(design.Space4, design.Space6),
 		).Children(func() {
-			props.Bar.Actions.RenderEditor()
+			props.Editor.RenderEditor()
 		})
 	})
 }

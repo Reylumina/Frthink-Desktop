@@ -36,12 +36,12 @@ type themeCacheState struct {
 // surfaces use.
 const designSans = design.FontFamily
 
-func (a *App) readerFontFamily() string {
-	return fontFamilyFor(a.settings.ReaderFont)
+func (s *settingsService) readerFontFamily() string {
+	return fontFamilyFor(s.settings.ReaderFont)
 }
 
-func (a *App) uiFontFamily() string {
-	return fontFamilyFor(a.settings.UIFont)
+func (s *settingsService) uiFontFamily() string {
+	return fontFamilyFor(s.settings.UIFont)
 }
 
 func fontFamilyFor(choice models.ReaderFontChoice) string {

@@ -5,7 +5,7 @@
   "app_internal_imports": 34,
   "app_invalidates": 6,
   "app_llm_calls": 0,
-  "app_methods": 96,
+  "app_methods": 65,
   "app_store_calls": 0,
   "engine_reexport_aliases": 0,
   "max_file_lines": 800,

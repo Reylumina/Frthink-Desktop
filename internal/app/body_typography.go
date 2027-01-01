@@ -8,13 +8,13 @@ import (
 // BodyTypography is the one typography source for prose surfaces: the reader,
 // manuscript editor/preview, user bubbles, assistant replies and the appearance
 // preview. Only the reader and manuscript editor/preview add the first-line indent.
-func (a *App) BodyTypography() readerview.Typography {
+func (s *settingsService) BodyTypography() readerview.Typography {
 	typography := readerview.Typography{
-		Font:         a.settings.ReaderFont,
-		FontFamily:   a.readerFontFamily(),
-		FontSize:     a.settings.EffectiveReaderFontSize(),
-		LineHeight:   a.settings.EffectiveReaderLineHeight(),
-		ParagraphGap: a.settings.EffectiveReaderParagraphGap(),
+		Font:         s.settings.ReaderFont,
+		FontFamily:   s.readerFontFamily(),
+		FontSize:     s.settings.EffectiveReaderFontSize(),
+		LineHeight:   s.settings.EffectiveReaderLineHeight(),
+		ParagraphGap: s.settings.EffectiveReaderParagraphGap(),
 	}
 	if typography.FontSize <= 0 {
 		typography.FontSize = models.DefaultBodyFontSize

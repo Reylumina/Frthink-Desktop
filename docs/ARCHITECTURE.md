@@ -52,8 +52,8 @@ flowchart TB
   - `workspace`: book open/save transactions (`book_tx.go`), settings persistence, archive/backup integration, encrypted roleplay archive load/save (`roleplay.go`), machine-local remote PC Core client config (`pccore_client.go`), paged body window and LRU cache (`body_window.go`, `body_page_cache.go`), continuation anchors, cover loading, shared sources, generic `coalescedWriter[T]`, and crash dump read/clear support (`crash.go`).
 
 - **Layer 3 — `internal/app` (thin `App` shell + named domain controllers)**
-  - `App` embeds the shared `appRuntime` (`appLifecycleState` for window, router, lifecycle context, task registry, page/sidebar revisions and shell key signals; `appSessionState` for the open book; `settingsService` for settings) and mounts domain controllers (`shelf`, `sidebar`, `writer`, `world`, `roleplay`, `universe`, `skills`, `corpus`, `promptReview`, `pcCore`, `providerCtrl`, `settingsCtrl`, `appearance`, `archive`, `confirm`).
-  - `sidebarController` owns the workspace rail, destination navigation, chapter selection and task-popover state; `shelfController` owns shelf/trash actions, `updateController` owns update navigation, and `appearanceController` owns the appearance cycling button. `sidebarview` composes its own navigation rows, task center and context list from pure Props.
+  - `App` embeds the shared `appRuntime` (`appLifecycleState` for window, router, lifecycle context, task registry, provider runtime, layout metrics, page/sidebar revisions and shell key signals; `appSessionState` for the open book; `settingsService` for settings, typography and derived font families) and mounts domain controllers (`shelf`, `sidebar`, `reader`, `manuscript`, `writer`, `world`, `roleplay`, `universe`, `skills`, `corpus`, `promptReview`, `pcCore`, `providerCtrl`, `settingsCtrl`, `appearance`, `archive`, `confirm`).
+  - `readerController` owns reading-page entry, props and dark-page theme; `manuscriptController` owns the full-screen manuscript page, shared editor and find/replace controls; `sidebarController` owns the workspace rail, destination navigation, chapter selection and task-popover state; `shelfController` owns shelf/trash actions, `updateController` owns update navigation, and `appearanceController` owns the appearance cycling button. `sidebarview` composes its own navigation rows, task center and context list from pure Props.
   - Domain controllers and reactive signals own UI state without flat embedded state structs on `App`.
   - Direct `app -> core/llm`, `app -> core/store`, `app -> core/pccore`, `app -> core/archive`, and `app -> core/backup` imports are forbidden and enforced at `0`.
 
@@ -69,7 +69,7 @@ flowchart TB
 | Metric | Current | Budget |
 | --- | ---: | ---: |
 | `app_files` | 104 | 104 |
-| `app_methods` | 96 | 96 |
+| `app_methods` | 65 | 65 |
 | `session_methods` | 83 | 83 |
 | `app_backrefs` | 0 | 0 |
 | `session_app_params` | 0 | 0 |

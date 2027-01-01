@@ -370,7 +370,7 @@ func (a *App) bindShortcuts() {
 		})
 	}
 	nav(ui.Cmd, ui.KeyB, func() {
-		writeSignal(a, a.railHidden, !a.railHidden.Peek())
+		writeSignal(a, &a.railHidden, !a.railHidden.Peek())
 	})
 	nav(ui.Cmd|ui.Shift, ui.KeyF, func() {
 		writeSignal(a, &a.writer.focusMode, !a.writer.focusMode.Peek())

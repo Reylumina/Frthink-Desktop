@@ -14,8 +14,8 @@ type popMenu = kit.PopMenu
 // turns, replies, and list rows so every overflow menu looks and behaves alike.
 // Its rows are the app's own 132 DIP popover, not the platform menu. key names
 // this one trigger among the others on screen, so only one menu is ever open.
-func (a *App) moreMenuButton(key, label string, build func(*popMenu)) ui.Element {
-	return kit.MoreMenuButton(a.overflowMenuKey, key, label, build)
+func (c *writerController) moreMenuButton(key, label string, build func(*popMenu)) ui.Element {
+	return kit.MoreMenuButton(c.app.overflowMenuKey, key, label, build)
 }
 
 // overlaySurface gives a floating panel the shared sheet face, hairline rule,

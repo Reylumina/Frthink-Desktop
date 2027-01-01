@@ -80,13 +80,6 @@ type typographyActions interface {
 	BodyTypography() readerview.Typography
 }
 
-type deskViewActions interface {
-	manuscriptEditor(*Session) ui.Element
-	moreMenuButton(string, string, func(*popMenu)) ui.Element
-	workbenchHeading(string, string)
-	workbenchHeadingDynamic(string, func() string)
-}
-
 type themeActions interface {
 	ApplyTheme()
 }
@@ -316,8 +309,8 @@ func (s *appLifecycleState) bumpSignal(sig *ui.Signal[uint64]) {
 	})
 }
 
-func (a *App) providerRuntime() *runtime.ProviderRuntime {
-	return a.ai
+func (s *appLifecycleState) providerRuntime() *runtime.ProviderRuntime {
+	return s.ai
 }
 
 func (a *App) promptSources(s *Session, clone bool) []models.LocalSourceDocument {

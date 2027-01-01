@@ -76,7 +76,7 @@ func (a *App) translationPage(id string) {
 			Narrow:             isNarrow() || width < 860,
 			Source:             t.Source.Document(),
 			SourceScroll:       t.SourceScroll,
-			SourceTheme:        a.bodyEditorTheme(c.Theme()),
+			SourceTheme:        a.manuscript.editorTheme(c.Theme()),
 			Plan:               t.TranslationPlan,
 			TranslationCache:   displayCache,
 			Running:            t.TranslationRunning,

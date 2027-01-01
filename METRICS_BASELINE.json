@@ -86,7 +86,7 @@
     },
     "architectureMetrics": {
       "appFiles": 104,
-      "appMethods": 96,
+      "appMethods": 65,
       "sessionMethods": 83,
       "appInvalidates": 6,
       "appLLMCalls": 0,
@@ -614,6 +614,19 @@
       "after": {
         "appFiles": 104,
         "appMethods": 96,
+        "sessionMethods": 83
+      }
+    },
+    {
+      "name": "Reader and Manuscript Ownership",
+      "before": {
+        "appFiles": 104,
+        "appMethods": 96,
+        "sessionMethods": 83
+      },
+      "after": {
+        "appFiles": 104,
+        "appMethods": 65,
         "sessionMethods": 83
       }
     }

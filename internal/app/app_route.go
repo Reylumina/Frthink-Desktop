@@ -267,9 +267,9 @@ func (a *App) routePage(r *ui.Route) {
 	case r.Match(routeWritePattern):
 		a.writer.writer(r.Param("id"))
 	case r.Match(routeManuscriptPattern):
-		a.manuscriptPage(r.Param("id"))
+		a.manuscript.page(r.Param("id"))
 	case r.Match(routeReadPattern):
-		a.readerPage(r.Param("id"))
+		a.reader.page(r.Param("id"))
 	case r.Match(routeBranchesPattern):
 		a.branchesPage(r.Param("id"))
 	case r.Match(routeWorldPattern):

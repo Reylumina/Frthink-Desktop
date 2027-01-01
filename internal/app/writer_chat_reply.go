@@ -290,7 +290,7 @@ func replyMenuKey(messageID string) string {
 // moreMenuButton so only one overflow menu can be open across the writer.
 func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessage) {
 	a := c.app
-	a.moreMenuButton(replyMenuKey(message.ID), "回复操作", func(m *popMenu) {
+	c.moreMenuButton(replyMenuKey(message.ID), "回复操作", func(m *popMenu) {
 		if strings.TrimSpace(message.Content()) != "" {
 			m.Item("复制", func() {
 				a.copyMessageText(message.Content())

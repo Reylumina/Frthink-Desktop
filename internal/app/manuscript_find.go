@@ -89,7 +89,7 @@ func (state *findState) noMatches() bool {
 	return len(state.matches) == 0
 }
 
-func (a *App) findBar(s *Session, state *findState, narrow bool) {
+func (mc *manuscriptController) findBar(s *Session, state *findState, narrow bool) {
 	c := ui.Current()
 	ui.Column().Style(
 		style.Width(style.Fill), style.Padding(Space2, Space4), style.Gap(Space2), style.BorderWidth(0, 0, 1, 0),
@@ -144,7 +144,7 @@ func (a *App) findBar(s *Session, state *findState, narrow bool) {
 			replace := ui.TextInput(state.replace)
 			replace.Placeholder("替换为…").Label("替换为")
 			replace.OnTextKey(func(key ui.TextKey) bool {
-				return findKey(state, key, func() { a.replaceCurrent(s, state) })
+				return findKey(state, key, func() { mc.replaceCurrent(s, state) })
 			})
 			styleFindField(c, replace, replaceWidth, false)
 
@@ -153,8 +153,8 @@ func (a *App) findBar(s *Session, state *findState, narrow bool) {
 				el.Disabled(state.noMatches)
 				el.OnClick(onClick)
 			}
-			replaceButton("替换", func() { a.replaceCurrent(s, state) })
-			replaceButton("全部替换", func() { a.replaceAll(s, state) })
+			replaceButton("替换", func() { mc.replaceCurrent(s, state) })
+			replaceButton("全部替换", func() { mc.replaceAll(s, state) })
 		})
 	})
 }
@@ -212,7 +212,7 @@ func findCaseToggle(c *ui.Context, s *Session, state *findState) {
 	})
 }
 
-func (a *App) replaceCurrent(s *Session, state *findState) {
+func (mc *manuscriptController) replaceCurrent(s *Session, state *findState) {
 	state.ensure(s)
 	edit, ok := state.currentEdit(s.Body.Len(), state.replace.Peek())
 	switch {
@@ -223,7 +223,7 @@ func (a *App) replaceCurrent(s *Session, state *findState) {
 		state.step(s, 1)
 		return
 	}
-	a.applyManuscriptEdits(s, "替换", textEdit{Start: edit.Start, End: edit.End, Text: edit.Text})
+	mc.applyEdits(s, "替换", textEdit{Start: edit.Start, End: edit.End, Text: edit.Text})
 	after := edit.Start + utf8.RuneCountInString(edit.Text)
 	state.recompute(s, after, false)
 	if !state.selectCurrent(s) {
@@ -233,7 +233,7 @@ func (a *App) replaceCurrent(s *Session, state *findState) {
 	state.bump()
 }
 
-func (a *App) replaceAll(s *Session, state *findState) {
+func (mc *manuscriptController) replaceAll(s *Session, state *findState) {
 	state.ensure(s)
 	if len(state.matches) == 0 {
 		state.bump()
@@ -244,8 +244,8 @@ func (a *App) replaceAll(s *Session, state *findState) {
 	for i, edit := range edits {
 		bodyEdits[i] = textEdit{Start: edit.Start, End: edit.End, Text: edit.Text}
 	}
-	a.applyManuscriptEdits(s, "全部替换", bodyEdits...)
-	a.Toast(fmt.Sprintf("已替换 %d 处", len(edits)))
+	mc.applyEdits(s, "全部替换", bodyEdits...)
+	mc.app.Toast(fmt.Sprintf("已替换 %d 处", len(edits)))
 	state.recompute(s, 0, true)
 	state.bump()
 }
