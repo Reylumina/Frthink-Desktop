@@ -11,7 +11,7 @@
 
 ## 架构概览
 
-项目采用由 `go run ./tools/frthink arch`（基于 `go/parser` 与 `go/ast`）和 `.golangci.yml` 强制约束的 **4 层单向架构**：
+项目采用由 `go run ./tools/frthink arch`（基于 `go/parser` 与 `go/ast`）强制约束的 **4 层单向架构**，`.golangci.yml` 负责静态检查与复杂度门禁：
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
@@ -23,14 +23,14 @@ flowchart TB
 
   subgraph AppLayer ["第三层 应用外壳"]
     direction LR
-    app("应用外壳<br/>域控制器、命令面板、响应式状态"):::cobalt
+    app("应用外壳<br/>薄 App、域控制器<br/>响应式状态、命令面板"):::cobalt
   end
 
   subgraph ViewLayer ["第四层 纯视图、设计系统"]
     direction TB
-    views("十七个纯视图子包<br/>只接收属性，独立可测"):::evergreen
+    views("17 个纯视图子包<br/>只接收属性，独立可测"):::evergreen
     kit("共享原生控件<br/>菜单、顶栏、样式"):::evergreen
-    design("设计系统<br/>六套主题、排版、封面"):::evergreen
+    design("设计系统<br/>6 套主题、排版、封面"):::evergreen
   end
 
   subgraph EngineLayer ["第二层 编排引擎"]
@@ -44,7 +44,7 @@ flowchart TB
     support("更新、文件选择、安装卸载<br/>纯文本编辑、文本工具<br/>版本信息、内嵌图标"):::neutral
   end
 
-  subgraph CoreLayer ["第一层 核心领域（十四个零界面包）"]
+  subgraph CoreLayer ["第一层 核心领域（14 个零界面包）"]
     direction LR
     coreData("数据、模型<br/>数据模型、加密存储<br/>模型客户端、提示词编译"):::terracotta
     coreOps("存档、协作<br/>存档、备份、PC Core<br/>工作流、后台任务"):::terracotta
