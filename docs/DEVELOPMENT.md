@@ -2,137 +2,100 @@
 
 ## Toolchain
 
-- **Go `1.27.3`** and **MyGo `v1.0.0-beta.15`** (`github.com/egoist/mygo`, retained UI) via `go.mod` (no Node, no frontend build, `CGO_ENABLED=0` on Windows release builds).
-- **Task**, **`mygo` CLI (`v1.0.0-beta.15`)**, **`golangci-lint` v2**, **`gofumpt`**, **Python 3.12+** via **`uv`**, and **`lefthook`**.
+- **Go `1.27.5`** and **MyGo `v1.0.0-beta.20`** via `go.mod`; `GOTOOLCHAIN=auto`
+  switches older local installs automatically. No Node/frontend build;
+  Windows release builds use `CGO_ENABLED=0`.
+- **Task**, **`mygo` CLI (`v1.0.0-beta.20`)**, **`golangci-lint` v2**,
+  **`gofumpt`**, and **`lefthook`**.
 
-Read the relevant MyGo source in the Go module cache
+Before building custom UI, read the relevant MyGo source
 (`go list -m -f '{{.Dir}}' github.com/egoist/mygo`) or run
-`go doc github.com/egoist/mygo/ui` before building a custom control or helper.
-Prefer native MyGo primitives (`ui.Store`, `ui.ForStore`, `ui.Reconcile`,
-`ui.Signal`, `ui.Set`, `ui.NewSelector`, writable `ui.NewMemo`, `ui.Show`,
-`ui.Dynamic`, `ui.DynamicOn`, `ui.List`, `ui.GridView`, `ui.Split`,
-`ui/richtext` `Document`/`Text`, `ui.SelectBase`, `ui.ComboboxBase`,
-`ui.PopoverBase`, `ui.DialogFor`, `ui.AlertDialog`, `ui.ToastViewportBase`,
-`ui.SwitchBase`, `ui.CollapsibleBase`, `ui.SearchField`, `ui.Watch`,
-`ui.Untrack`, `ui.OnCleanup`, `ui.NewAsync`, `style.Of`/`style.Hover`/`style.Pressed`,
-`mygo.Secrets`) and Go 1.27 stdlib utilities (`encoding/json/v2`,
-`encoding/json/jsontext`, `os.Root`, `iter.Seq`, `slices`, `maps`, `cmp`,
-`strings.SplitSeq`, `sync.Pool`, `sync.WaitGroup.Go`, `context.AfterFunc`,
-`errors.AsType`, `new(expr)`, `log/slog`, `t.Context()`, `b.Loop()`,
-`testing/synctest`).
+`go doc github.com/egoist/mygo/ui`. Prefer MyGo stores/signals, async loaders,
+virtualized lists, dialogs/popovers, cleanup hooks, and keyring over hand-written
+state; use Go 1.27 stdlib equivalents (`encoding/json/v2`, `os.Root`, `slices`,
+`maps`, `cmp`, `sync.WaitGroup.Go`, `context.AfterFunc`, `errors.AsType`,
+`t.Context()`, `testing/synctest`).
 
 ## Commands
 
 ```sh
-task arch          # 0.1s architecture boundary + coupling ratchet check
-task arch-tighten  # lower ratchet ceilings in scripts/frthink/arch_budget.json
+task arch          # architecture boundary + coupling ratchet check
+task arch-tighten  # lower ratchet ceilings in internal/archcheck/arch_budget.json
 task fast          # incremental arch, format, build, lint & cached test (changed packages)
 task quick         # full arch, format, build, vet, lint & uncached test across the repo
-task check         # quick plus go vet, Python workflow tests & Linux/macOS cross builds
-task fmt           # gofumpt -w via scripts.frthink
+task check         # quick plus go vet & Linux/macOS cross builds
+task fmt           # gofumpt -w via tools/frthink
 task lint          # golangci-lint run (v2)
 task test          # go test ./... -count=1 (optional flags after --)
 task hooks         # install the lefthook pre-commit hook
+go tool frthink installer  # build Windows app + installer under dist/windows-amd64/
 ```
 
-Build the Windows app and installer locally (writes to `dist/windows-amd64/`,
-does not tag or publish):
+On this Windows setup (`CGO_ENABLED=0`, no C compiler), omit `-race`; verify
+with `go test -count=1`, e.g. `go test -count=1 ./internal/core/llm -run
+TestBaseline -v`, plus `mygo vet .`.
 
-```sh
-uv run python -m scripts.frthink installer
-```
+`.golangci.yml` enables standard linters plus `bodyclose`, `exhaustive`,
+`interfacebloat` (`max: 10`), `revive`, `misspell`, `modernize`, `gocritic`,
+`gocyclo`/`gocognit` (`>= 15` via `lint_baseline.json` ratchet), `nilerr`, and
+`unconvert`. `tools/frthink` (backed by `internal/archcheck`) is the single
+source of truth for the four-layer dependency rules and
+`internal/archcheck/arch_budget.json`.
 
-### Testing on Windows
+## Testing Conventions
 
-This Windows environment builds with `CGO_ENABLED=0` and without a C compiler,
-so always run tests with `go test -count=1` and **omit `-race`**.
+- Business/data tests are table-driven where inputs vary and cover nil
+  arguments, empty slices/maps, zero-value structs, and error branches with
+  `errors.Is` / `errors.As`; Golden Files under `testdata/` lock config, project
+  payload, and PC Core JSON samples.
+- Keep existing assertions unchanged. Fix confirmed bugs with separate
+  regression tests before refactoring.
+- All 17 `internal/app/*view` subpackages are pure Props-driven. Existing
+  `ui.NewTester` suites cover settings, translation, writer, and shared `kit`;
+  every suite asserts `tt.Untracked()`.
+- Asynchronous UI tests use `testing/synctest` with the Tester's virtual clock;
+  timers use `ui.Context.After` (advanced with `tt.Advance`), never `time.Sleep`.
+  Pixel/typography rendering tests call `ui/golden.ResetTextFonts`.
+- Only the native Windows file dialog requires an `HWND`; without one the app
+  falls back to the in-window picker. Keep `a.window == nil` synchronous
+  fallbacks in async loaders so headless tests stay deterministic.
 
-```sh
-go test -count=1 ./internal/core/llm -run TestAnthropicStream -v
-mygo vet .
-```
+## Provider Protocol Changes
 
-### Linting & Architecture Gates
-
-`.golangci.yml` (v2) enables Go's standard linters plus `depguard` (enforcing
-the 4-layer inward dependency rules), `interfacebloat` (`max: 10`), `revive`,
-`misspell`, `modernize`, and `gocritic` (diagnostic tag).
-
-`scripts/frthink/arch.py` mirrors the `depguard` rules and enforces the
-monotonic ratchet ceilings in `scripts/frthink/arch_budget.json` (`app_files`,
-`app_methods`, `session_methods`, `app_invalidates`, `app_llm_calls`,
-`app_store_calls`, `max_file_lines`).
-
-## Headless UI Tests
-
-All 17 `internal/app/*view` subpackages (including `roleplayview`) and
-`internal/app` use `ui.NewTester` for headless testing, including reactive
-hygiene checks (`tt.Untracked()`, `tt.StaticEffects()`, and remake isolation).
-Add or extend a tester case for every new page, popover, or control flow. Only
-the native Windows file dialog requires an `HWND`; without one the app falls
-back to the in-window picker. Keep `a.window == nil` synchronous fallbacks in
-async UI loaders so headless tests remain deterministic.
-
-## Adding a Provider Protocol
-
-1. Implement `llm.Client` under `internal/core/llm`, reusing `Request`,
-   `Event`, `sendEvent`/`scanSSE`, `withNonStreamingTimeout`, `ResolveUsage`,
+1. Implement `llm.Client` in `internal/core/llm`, reusing `Request`, `Event`,
+   `sendEvent`/`scanSSE`, `withNonStreamingTimeout`, `ResolveUsage`,
    `ThinkSplitter`, `fault.go`, and `stream_recovery.go`.
-2. Wire it in `llm.NewClient` and keep provider settings in sync.
+2. Wire it in `llm.NewClient`, keep provider settings in sync, and map thinking
+   switches through `effectiveThinkingLevel`.
 3. Add `httptest` SSE, cancellation, recovery, and non-streaming tests with
    exact headers and endpoint paths.
-4. Map native thinking switches through `effectiveThinkingLevel`.
 
-## Archive & Storage Rules
+## Data, Storage & UI Rules
 
-- JSON wire tags in `internal/core/models` and keys in `internal/core/archive`
-  align with Android **`v0.8.405`** backups and the desktop local storage
-  format. Add round-trip tests for every new field; real Android device
-  round-trips must be marked unverified until run.
-- Preserve prompt text in `internal/core/prompts` verbatim from Android
-  `v0.8.405` so model behaviour and parity tests match exact bytes.
-- Full JSON backups (including `gzip+base64` compressed JSON backups) stream
-  through `PlanFullImport` / `EachProject` / `EachSharedSource`.
-- `Session.Body` may hold only the trailing page window on paged books: use
-  `workspace` helpers for whole-book operations and `Body.Snapshot()` for
+- Keep `internal/core/models` JSON tags and `internal/core/archive` keys aligned
+  with Android `v0.8.405`; add round-trip tests for every new field and mark
+  real-device round-trips unverified until run. Preserve prompt bytes verbatim.
+- Full JSON backups stream through `PlanFullImport` / `EachProject` /
+  `EachSharedSource`; `Session.Body` may hold only the trailing page window, so
+  use `workspace` helpers for whole-book operations and `Body.Snapshot()` for
   immutable background reads.
-- Chat history may be sharded (`ProjectChatRef` / `store/chat_shards.go`); use
-  `workspace` book open/save transactions (`book_tx.go`) so shards hydrate and
-  commit atomically.
-- Snapshot `schemaVersion` must be `<= archive.SnapshotSchemaVersion` (20);
-  payload `schemaVersion` must be `<= models.CurrentProjectSchemaVersion` (1).
-- Roleplay archives persist per book in encrypted `roleplay-archive.raw.json`
-  (`engine/workspace/roleplay.go`) and round-trip losslessly inside `.frthink`
-  v1/v2 exports; remote PC Core pairing lives in machine-local
-  `<root>/pccore-client.json` (`engine/workspace/pccore_client.go`) and is
-  excluded from portable backups.
-- Local data lives in `os.UserConfigDir()/Frthink` (see `docs/ARCHITECTURE.md`).
-  Never delete a user's real `payload.json` while debugging encryption; always
-  use a temp directory.
-
-## UI & Layering Gotchas
-
-- **Layer boundaries**: Never import `internal/core/{llm,store,pccore,archive,backup}`
-  directly from `internal/app/*.go`; route through `internal/engine/{runtime,workspace}`.
-  Keep `internal/app/*view` subpackages pure Props-driven with zero dependency
-  on `package app`.
-- **Menus & Popovers**: Pass persistent `*ui.Signal[bool]` values to
-  `kit.PopoverBase` and use `ui.DialogFor` / `ui.AlertDialog` so opening or
-  closing overlays never rebuilds the page. Give conditionally adjacent popover
-  anchors stable `c.Key(...)` keys, keep a `6 DIP` margin on popovers
-  (`stylePopover`), and never shrink a trigger's outer hit box on press.
-- **Inputs & Sliders**: Never call full-page `a.Invalidate()` inside a
-  `TextInput.OnChange` or slider drag callback — rebuilding the page tears down
-  the focused input (breaking CJK IME composition) or mid-drag slider.
-- **Reactive lists & selections**: Use `ui.Store` + `ui.ForStore` +
-  `ui.Reconcile` for mutable lists, `ui.DynamicOn` for key-scoped regions,
-  `ui.NewSelector` for row/tab selection, and writable `ui.NewMemo` for derived
-  or two-way state.
+- Chat history may be sharded (`ProjectChatRef`); use workspace book open/save
+  transactions so shards hydrate and commit atomically. Snapshot
+  `schemaVersion <= 20`; payload `schemaVersion <= 1`.
+- Roleplay archives persist in encrypted `roleplay-archive.raw.json` and
+  round-trip losslessly in `.frthink` v1/v2 exports. Remote PC Core pairing lives
+  in machine-local `<root>/pccore-client.json` and is excluded from backups.
+- Local data lives in `os.UserConfigDir()/Frthink`. Never point encryption
+  debugging at a real `payload.json`; use a temp directory.
+- Never import `internal/core/{llm,store,pccore,archive,backup}` directly from
+  `internal/app/*.go`; route through `internal/engine/{runtime,workspace}`, and
+  keep `internal/app/*view` free of `package app`.
+- Use persistent `*ui.Signal[bool]` with `kit.PopoverBase` and
+  `ui.DialogFor`/`ui.AlertDialog` for overlays; never call full-page
+  `a.Invalidate()` inside text-input or slider callbacks.
 
 ## Documentation Language
 
 UI strings, `README.md`, and `dist/RELEASE-*.md` are Simplified Chinese. Code
 comments, commit messages, `PLAN.md`, `CHANGELOG.md`, and engineering docs
-(`docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/DEVELOPMENT.md`,
-`docs/STATUS.md`) are English. `docs/apk-0.8.405/**` contains decompiled
-reference specs preserved verbatim.
+(`docs/*.md`) are English. `docs/apk-0.8.405/**` is preserved verbatim.

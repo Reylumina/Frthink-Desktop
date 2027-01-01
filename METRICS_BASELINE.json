@@ -4,7 +4,8 @@
   "lastCompletedRound": 5,
   "baselineCommit": "c17a035",
   "toolchain": {
-    "go": "1.27.3",
+    "go": "1.27.5",
+    "mygo": "v1.0.0-beta.20",
     "cgoEnabled": "0",
     "os": "windows",
     "arch": "amd64"
@@ -29,14 +30,15 @@
         "file": "lint_baseline.json"
       },
       "strictLint": {
-        "issues": 274,
+        "issues": 242,
         "exitCode": 1,
         "byLinter": {
-          "bodyclose": 5,
-          "errcheck": 21,
+          "bodyclose": 0,
           "gocognit": 235,
           "gocyclo": 7,
-          "nilerr": 6
+          "nilerr": 0,
+          "exhaustive": 0,
+          "unconvert": 0
         },
         "baselineTestIssues": 0
       },
@@ -70,8 +72,8 @@
     "tests": {
       "status": "pass",
       "testFiles": 38,
-      "testFunctions": 155,
-      "passingTestPackages": 17,
+      "testFunctions": 158,
+      "passingTestPackages": 18,
       "failedPackages": 0,
       "skipped": 0
     },
@@ -457,6 +459,66 @@
           "errored": 3,
           "isPending": 2
         }
+      }
+    },
+    {
+      "name": "MyGo beta.20 Alignment and Gate Hardening",
+      "before": {
+        "mygoVersion": "v1.0.0-beta.15",
+        "strictLintIssues": 274,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 235,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 242,
+        "coreComplexityFindings": 98,
+        "deadCodeFunctions": 0,
+        "testFiles": 38,
+        "testFunctions": 155,
+        "passingTestPackages": 18,
+        "reachableModuleVulnerabilities": 4
+      },
+      "after": {
+        "mygoVersion": "v1.0.0-beta.20",
+        "strictLintIssues": 242,
+        "strictLintByLinter": {
+          "bodyclose": 0,
+          "gocognit": 235,
+          "gocyclo": 7,
+          "nilerr": 0,
+          "exhaustive": 0,
+          "unconvert": 0
+        },
+        "complexityFunctionsAtThreshold": 242,
+        "coreComplexityFindings": 98,
+        "deadCodeFunctions": 0,
+        "testFiles": 38,
+        "testFunctions": 155,
+        "passingTestPackages": 18,
+        "reachableModuleVulnerabilities": 0,
+        "reachableStdlibVulnerabilities": 5,
+        "stdlibVulnFixedIn": "1.27.5"
+      }
+    },
+    {
+      "name": "Go 1.27.5 Toolchain and Test Alignment",
+      "before": {
+        "goVersion": "1.27.3",
+        "reachableModuleVulnerabilities": 0,
+        "reachableStdlibVulnerabilities": 5,
+        "testFiles": 38,
+        "testFunctions": 155
+      },
+      "after": {
+        "goVersion": "1.27.5",
+        "reachableModuleVulnerabilities": 0,
+        "reachableStdlibVulnerabilities": 0,
+        "testFiles": 38,
+        "testFunctions": 158,
+        "goldenFiles": 4
       }
     }
   ]

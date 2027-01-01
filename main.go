@@ -131,13 +131,14 @@ func run(root string) int {
 			panic(r)
 		}
 	}()
+	mygo.App.SetName(appName)
+	mygo.App.SetVersion(appVersion)
+	mygo.Updater.JudgeStart()
 	st, err := store.New(root, nil)
 	if err != nil {
 		slog.Error("open data store", "root", root, "err", err)
 		return 1
 	}
-	mygo.App.SetName(appName)
-	mygo.App.SetVersion(appVersion)
 	// The key must exist before app.New reads encrypted shared sources or
 	// settings; otherwise a first frame would see an empty library and the
 	// next save could overwrite the real file.

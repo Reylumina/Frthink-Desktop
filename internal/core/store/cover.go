@@ -78,13 +78,10 @@ func (s *Store) LoadProjectCover(projectID string) (string, error) {
 		return "", err
 	}
 	var project models.Project
-	if err := json.Unmarshal(raw, &project); err != nil {
-		return "", nil
+	if json.Unmarshal(raw, &project) == nil && project.CoverImagePayload != nil {
+		return *project.CoverImagePayload, nil
 	}
-	if project.CoverImagePayload == nil {
-		return "", nil
-	}
-	return *project.CoverImagePayload, nil
+	return "", nil
 }
 
 // HasProjectCover reports whether projectID has an external or legacy inline cover.

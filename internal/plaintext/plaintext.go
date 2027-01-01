@@ -197,14 +197,17 @@ func isFormatShortcut(key ui.Key, mods ui.Modifiers) bool {
 		switch key {
 		case ui.KeyB, ui.KeyI, ui.KeyU, ui.KeyK, ui.KeyE, ui.KeyL, ui.KeyR, ui.KeyBracketLeft, ui.KeyBracketRight:
 			return true
+		default:
 		}
 	case ui.Cmd | ui.Shift:
 		switch key {
 		case ui.KeyX, ui.Key7, ui.Key8, ui.KeyL, ui.KeyBracketLeft, ui.KeyBracketRight, ui.KeyBackslash:
 			return true
+		default:
 		}
 	case ui.Cmd | ui.Alt:
 		return key >= ui.Key0 && key <= ui.Key6
+	default:
 	}
 	return false
 }

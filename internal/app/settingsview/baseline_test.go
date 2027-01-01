@@ -40,6 +40,7 @@ func testBaselineSwitchCase(t *testing.T, tc baselineSwitchCase) {
 		})
 	}, 320, 120)
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	tt.Frame()
 
 	assertBaselineSwitchInitial(t, tt, tc.initial)
@@ -106,6 +107,7 @@ func TestBaselineNotchSliderSignalAccessibility(t *testing.T) {
 				})
 			}, 320, 100)
 			t.Cleanup(tt.Close)
+			t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 			tt.Frame()
 
 			info := baselineSlider(t, tt)
@@ -135,6 +137,7 @@ func TestBaselineNotchSliderSignalInteraction(t *testing.T) {
 		})
 	}, 320, 100)
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	tt.Frame()
 
 	info := baselineSlider(t, tt)
@@ -174,4 +177,11 @@ func baselineSlider(t *testing.T, tt *ui.Tester) ui.AccessInfo {
 	}
 	t.Fatalf("slider missing from accessibility tree: %+v", tt.AccessAll())
 	return ui.AccessInfo{}
+}
+
+func assertBaselineNoUntrackedReads(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("view body read signals outside bindings: %v", reads)
+	}
 }

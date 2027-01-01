@@ -316,6 +316,7 @@ func (c *writerController) RailPointer(row int, ev ui.PointerEvent, nodeHeight f
 		if c.rail.scrub != 0 && ev.Kind == ui.PointerCancel {
 			c.rail.scrub = 0
 		}
+	default:
 	}
 }
 

@@ -12,8 +12,6 @@ import (
 )
 
 func (c *OpenAI) consumeStream(ctx context.Context, body io.ReadCloser, req Request, events chan<- Event) {
-	defer func() { _ = body.Close() }()
-
 	reader := newStreamReader(ctx, req, events, c.onUsage)
 	err := NewSSEDecoder(body).Decode(ctx, func(event SSEEvent) bool {
 		if event.Done {

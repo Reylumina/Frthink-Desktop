@@ -304,6 +304,7 @@ func (b pcCoreLocalLLMBackend) StreamChatCompletion(ctx context.Context, attempt
 				return nil, ev.Err
 			}
 			return nil, errors.New("stream error")
+		default:
 		}
 	}
 	return localCompletionSnapshot(attemptID, model, full.String(), detail)

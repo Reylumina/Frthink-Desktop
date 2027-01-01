@@ -8,9 +8,9 @@ nothing.
 Build a complete setup program from the repository root:
 
 ```sh
-uv run python -m scripts.frthink installer
+go tool frthink installer
 ```
 
-The script builds `Frthink.exe`, compresses it here as `app.exe.gz` (gzip level
-9), and compiles `cmd/installer` into `dist/windows-amd64/FrthinkSetup.exe`. Do
-not commit `app.exe` or `app.exe.gz`.
+The installer command builds `Frthink.exe`, compresses it here as `app.exe.gz`
+(gzip level 9), and compiles `cmd/installer` into
+`dist/windows-amd64/FrthinkSetup.exe`. Do not commit `app.exe` or `app.exe.gz`.

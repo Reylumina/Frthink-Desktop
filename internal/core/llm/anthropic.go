@@ -343,7 +343,9 @@ func (c *Anthropic) openStream(ctx context.Context, body []byte) (io.ReadCloser,
 		return nil, normalizeError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, readHTTPError(ctx, resp)
+		apiErr := readHTTPError(ctx, resp)
+		_ = resp.Body.Close()
+		return nil, apiErr
 	}
 	return resp.Body, nil
 }

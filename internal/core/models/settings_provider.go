@@ -183,6 +183,7 @@ func (p ProviderSetting) SupportedThinkingLevels() []ThinkingLevel {
 			return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh}
 		case PresetKimi, PresetZai, PresetQwen, PresetMiniMax, PresetHunyuan, PresetOllamaCloud:
 			return []ThinkingLevel{ThinkingOff, ThinkingHigh}
+		default:
 		}
 	}
 	return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh}

@@ -344,6 +344,7 @@ func archiveMessages(messages []models.ChatMessage) []archiveMessage {
 		case models.RoleSystem:
 			kind = "SYSTEM"
 			title = "系统"
+		default:
 		}
 		createdAt := message.CreatedAt.UnixMilli()
 		modelID := ""

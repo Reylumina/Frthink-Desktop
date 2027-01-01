@@ -100,6 +100,7 @@ func RunGeneration(ctx context.Context, ai *ProviderRuntime, job GenerationJob, 
 				cb.OnError(event.Err)
 			}
 			return
+		default:
 		}
 	}
 	if err := ctx.Err(); err != nil {

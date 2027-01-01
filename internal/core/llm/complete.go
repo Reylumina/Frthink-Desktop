@@ -54,6 +54,7 @@ func doCompletionJSON[T any](client *http.Client, req *http.Request, checkError 
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := readHTTPError(req.Context(), resp)
+		_ = resp.Body.Close()
 		return nil, apiErr.Body, apiErr
 	}
 	defer func() { _ = resp.Body.Close() }()

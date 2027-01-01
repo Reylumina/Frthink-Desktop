@@ -56,9 +56,13 @@ func (l *WorldStringList) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	var rawItems []json.RawMessage
-	if err := json.Unmarshal(data, &rawItems); err != nil {
-		return nil
+	if err := json.Unmarshal(data, &rawItems); err == nil {
+		*l = decodeWorldItems(rawItems)
 	}
+	return nil
+}
+
+func decodeWorldItems(rawItems []json.RawMessage) WorldStringList {
 	out := make([]string, 0, len(rawItems))
 	for _, raw := range rawItems {
 		var s string
@@ -76,8 +80,7 @@ func (l *WorldStringList) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
-	*l = out
-	return nil
+	return out
 }
 
 func cleanStringEntries(in []string) []string {

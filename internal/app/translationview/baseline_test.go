@@ -83,6 +83,7 @@ func testBaselineGlossaryCase(t *testing.T, tc baselineGlossaryCase) {
 		})
 	}, 800, 480)
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	tt.Frame()
 	assertBaselineGlossaryTexts(t, tt, tc.wantTexts)
 	assertBaselineGlossaryAbsent(t, tt, tc.absentTexts)
@@ -117,5 +118,12 @@ func assertBaselineGlossaryChecked(t *testing.T, tt *ui.Tester, checked map[stri
 		if info.Checked != want {
 			t.Fatalf("glossary checkbox %q checked = %v, want %v", name, info.Checked, want)
 		}
+	}
+}
+
+func assertBaselineNoUntrackedReads(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("view body read signals outside bindings: %v", reads)
 	}
 }

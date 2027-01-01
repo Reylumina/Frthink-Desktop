@@ -250,19 +250,18 @@ func stageArtifacts(p project, stage string) error {
 
 func restoreStage(p project, stage string) error {
 	info, err := os.Stat(p.dist())
-	if err != nil || !info.IsDir() {
-		return nil
-	}
-	entries, err := os.ReadDir(stage)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	if err == nil && info.IsDir() {
+		entries, readErr := os.ReadDir(stage)
+		if readErr != nil {
+			return readErr
 		}
-		if err := moveFile(filepath.Join(stage, entry.Name()), filepath.Join(p.dist(), entry.Name())); err != nil {
-			return err
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			if moveErr := moveFile(filepath.Join(stage, entry.Name()), filepath.Join(p.dist(), entry.Name())); moveErr != nil {
+				return moveErr
+			}
 		}
 	}
 	return nil

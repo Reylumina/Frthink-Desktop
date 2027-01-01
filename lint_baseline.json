@@ -1,9 +1,5 @@
 {
   "gocognit": {
-    "cmd/frthink/changed_scope.go|detectChangedScope": 26,
-    "cmd/frthink/changed_scope.go|expandDependentPackages": 18,
-    "cmd/frthink/checks.go|runCheck": 21,
-    "cmd/frthink/installer.go|runInstaller": 18,
     "internal/app/agents.go|(*settingsController).agentTaskStrip": 28,
     "internal/app/book_info.go|(*bookInfoController).applyCover": 19,
     "internal/app/character_ingest.go|(*worldController).ingestCharacterCard": 22,
@@ -234,7 +230,11 @@
     "internal/kit/tabs.go|bindTabKeys": 22,
     "internal/kit/titlebar.go|titleBarControls": 25,
     "internal/updater/download.go|(updateRuntime).streamSetup": 38,
-    "internal/updater/updater.go|raceFirst": 22
+    "internal/updater/updater.go|raceFirst": 22,
+    "tools/frthink/changed_scope.go|detectChangedScope": 26,
+    "tools/frthink/changed_scope.go|expandDependentPackages": 18,
+    "tools/frthink/checks.go|runCheck": 21,
+    "tools/frthink/installer.go|runInstaller": 18
   },
   "gocyclo": {
     "internal/app/palette.go|(*paletteController).runCommand": 18,

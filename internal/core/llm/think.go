@@ -160,6 +160,7 @@ func StripThinkTags(text string, startsInsideThink bool) (prose, reasoning strin
 			proseBuilder.WriteString(event.Text)
 		case EventReasoning:
 			reasoningBuilder.WriteString(event.Text)
+		default:
 		}
 	}
 	return proseBuilder.String(), reasoningBuilder.String()

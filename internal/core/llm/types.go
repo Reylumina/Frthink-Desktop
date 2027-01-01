@@ -326,6 +326,7 @@ func applyThinking(body map[string]any, r Request, isDeepSeek bool, kind models.
 			body["reasoning"] = map[string]any{"enabled": false}
 		case models.ReasoningEnableThinkingFalse:
 			body["enable_thinking"] = false
+		default:
 		}
 		body["temperature"] = r.Temperature
 		return

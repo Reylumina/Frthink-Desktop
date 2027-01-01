@@ -105,6 +105,7 @@ func validateComponentReference(kind ComponentKind, ref string, facilityIDs map[
 		if cs, ok := world.CharacterStates[ref]; ok && cs.LocationID == world.PlayerLocationID {
 			return fmt.Sprintf("MESSAGE sender %s is in same scene", ref)
 		}
+	default:
 	}
 	return ""
 }

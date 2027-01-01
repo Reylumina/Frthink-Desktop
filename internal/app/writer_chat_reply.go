@@ -143,6 +143,7 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 			status = "仅发摘要"
 		case models.MessageContextExcluded:
 			status = "不发送"
+		default:
 		}
 		if status != "" {
 			ui.Text(status).Style(

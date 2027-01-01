@@ -1,14 +1,15 @@
 # Architecture
 
-Frthink Desktop is a native Go (`1.27.3`) and MyGo (`v1.0.0-beta.15`) desktop
+Frthink Desktop is a native Go (`1.27.5`) and MyGo (`v1.0.0-beta.20`) desktop
 writing studio. It targets parity with the Android **`v0.8.405`** client
 (`com.frthink.app`), preserves compatible JSON wire formats and archive
 envelopes, and keeps prompt text verbatim from the Android prompt library.
 
 ## Four-Layer Architecture
 
-Dependencies point strictly inward and are enforced by both `.golangci.yml`
-(`depguard`) and `scripts/frthink/arch.py` (`task arch` / `scripts/frthink/arch_budget.json`):
+Dependencies point strictly inward and are enforced by `tools/frthink`
+(`go run ./tools/frthink arch`, backed by `internal/archcheck` and
+`internal/archcheck/arch_budget.json`) plus `.golangci.yml`:
 
 ```mermaid
 flowchart TB
@@ -19,7 +20,7 @@ flowchart TB
   app --> support["internal/updater, filedialog, install, installer, plaintext, textutil, version"]
 ```
 
-### Enforced boundaries (`depguard` + `arch.py`)
+### Enforced boundaries (`tools/frthink`)
 
 | Rule | Scope | Denied imports |
 | --- | --- | --- |
@@ -56,30 +57,30 @@ flowchart TB
   - Direct `app -> core/llm`, `app -> core/store`, `app -> core/pccore`, `app -> core/archive`, and `app -> core/backup` imports are forbidden and enforced at `0`.
 
 - **Layer 4 — 17 pure Props-driven view subpackages + shared UI layers**
-  - `internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,roleplayview,settingsview,sidebarview,skillsview,stylelibview,translationview,universeview,usagechart,worldview,writerview}` — every subpackage has headless `ui.NewTester` tests and zero dependency on `package app`.
+  - `internal/app/{bookinfoview,branchesview,corpusview,libraryview,paletteview,promptsview,readerview,roleplayview,settingsview,sidebarview,skillsview,stylelibview,translationview,universeview,usagechart,worldview,writerview}` — every subpackage is pure Props-driven with zero dependency on `package app`; headless `ui.NewTester` coverage currently exercises the settings, translation and writer views plus shared `kit`, with `Tester.Untracked()` enforcing tracked reads.
   - `internal/design`: 6 light/dark theme families, typography tokens, and procedural covers.
   - `internal/kit`: reusable native MyGo controls, title bar, workbench top bar, menus, dialogs, tabs, split panes, status badges, and motion tokens.
 
 ## Architecture Ratchet Budget
 
-`scripts/frthink/arch_budget.json` locks down coupling ceilings so refactors stay monotonic (`task arch` verifies, `task arch-tighten` lowers ceilings after improvements):
+`internal/archcheck/arch_budget.json` locks down coupling ceilings so refactors stay monotonic (`go run ./tools/frthink arch` verifies, `arch -tighten` lowers ceilings after improvements):
 
 | Metric | Current | Budget |
 | --- | ---: | ---: |
 | `app_files` | 105 | 105 |
-| `app_methods` | 141 | 141 |
-| `session_methods` | 87 | 87 |
-| `app_invalidates` | 7 | 7 |
+| `app_methods` | 135 | 135 |
+| `session_methods` | 85 | 85 |
+| `app_invalidates` | 6 | 6 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
 | `max_file_lines` | 699 | 700 |
 
 ## Reactive UI, Threading, and Lifecycle
 
-`App.View` runs on the UI thread using MyGo `v1.0.0-beta.15` retained UI:
+`App.View` runs on the UI thread using MyGo `v1.0.0-beta.20` retained UI:
 
 - **Fine-grained reactivity**: Lists use `ui.Store` + `ui.ForStore` + `ui.Reconcile` (e.g., providers, projects, global presets, AI flavor rules); key-scoped regions use `ui.DynamicOn`; selection state uses `ui.NewSelector`; derived and two-way state uses writable `ui.NewMemo`; modal overlays use `ui.DialogFor` / `ui.AlertDialog`; effects and lifecycles use `ui.Watch` / `ui.Untrack` / `ui.OnCleanup`.
-- **Current reactive counts** (`task arch`): `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=3`.
+- **Current reactive counts** (`go run ./tools/frthink arch -v`): `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=4`.
 - **Streaming & recovery**: LLM streaming deltas coalesce per frame on windowed runs and update content/reasoning signals incrementally. Stream interruptions trigger backoff recovery through `internal/core/llm/stream_recovery.go` and `internal/engine/runtime`, surfacing fault diagnostics without tearing down the active view.
 - **Sessions & save transactions**: `Session` manages the active book's documents (`Body`, `Source`), draft versions, and stream state, delegating durable book open/save transactions to `internal/engine/workspace` (`book_tx.go`). `coalescedWriter[T]` serializes async disk writes with monotonic sequence checks.
 - **Background task center & crash dumps**: `internal/core/taskrun` tracks active background jobs (world refresh, long-term rules, character ingest, corpus extract, rewrite, distillation, enhanced writing, translation, style learning) and drives the sidebar task popover (`tasksRev`/`tasksOpen`). `internal/engine/workspace/crash.go` writes crash diagnostics for unexpected failures.
@@ -165,7 +166,6 @@ roll back touched files on failure.
 
 ## Testing Strategy
 
-- `internal/core/*` and `internal/engine/*` tests are pure Go with `httptest` servers, isolated temp stores, and `testing/synctest` for deterministic timers/backoff.
-- All 17 `internal/app/*view` subpackages include headless `ui.NewTester` tests covering rendering, interactions, and props contracts.
-- `internal/app` runs reactive hygiene tests (`Untracked()`, `StaticEffects()`, remake isolation) and end-to-end headless flow tests.
-- `task arch` validates layer boundaries and ratchet metrics in ~0.1 s; `task fast` covers changed packages; `task quick` runs the full repository gate (`arch`, `gofumpt`, `go vet`, `mygo vet`, `go build`, `golangci-lint`, `go test -count=1`).
+- `internal/core/*` and `internal/engine/*` use pure Go tests with `httptest`, isolated temp stores, table-driven boundary cases (nil, empty collections, zero values, error branches), and Golden Files for config, project payload and PC Core JSON responses.
+- Headless `ui.NewTester` suites cover the settings, translation and writer views plus shared `kit` (with `app` settings flows); every suite asserts `Tester.Untracked()`, async settings flows use `testing/synctest`, and pixel tests call `ui/golden.ResetTextFonts`. Remaining pure Props views are candidates for dedicated suites.
+- `task arch` validates layer boundaries and ratchet metrics; `task fast` covers changed packages; `task quick` runs the full gate (`arch`, `gofumpt`, `go vet`, `mygo vet`, `go build`, `golangci-lint`, `go test -count=1`); `task check` adds Linux/macOS cross-builds.

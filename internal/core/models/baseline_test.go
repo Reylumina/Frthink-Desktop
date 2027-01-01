@@ -3,6 +3,8 @@ package models_test
 import (
 	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -363,5 +365,81 @@ func TestModelCatalog(t *testing.T) {
 				t.Fatalf("ContextWindow(%q) = %d, want %d", testCase.model, got, testCase.wantContextWin)
 			}
 		})
+	}
+}
+
+func TestConfigJSONGolden(t *testing.T) {
+	cases := []struct {
+		name  string
+		file  string
+		value func() any
+	}{
+		{
+			name: "project payload",
+			file: "project_payload.golden.json",
+			value: func() any {
+				payload := models.NewProjectPayload()
+				payload.SchemaVersion = models.CurrentProjectSchemaVersion
+				payload.Manuscript = "第一章 开端\n\n正文。"
+				payload.Chapters = []models.Chapter{{ID: "chapter-1", Title: "第一章 开端"}}
+				payload.World.Setting = "浮空城"
+				payload.Normalize()
+				return payload
+			},
+		},
+		{
+			name: "provider setting",
+			file: "provider_setting.golden.json",
+			value: func() any {
+				thinking := models.ThinkingHigh
+				wire := models.WireResponses
+				return models.ProviderSetting{
+					ID:            "provider-1",
+					Kind:          models.ProviderOpenAICompatible,
+					BaseURL:       "https://api.example.test/v1",
+					Model:         "example-model",
+					Temperature:   0.3,
+					MaxTokens:     4096,
+					Stream:        true,
+					Enabled:       true,
+					CredentialID:  "profile-example",
+					ThinkingLevel: &thinking,
+					WireProtocol:  &wire,
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.MarshalIndent(tc.value(), "", "  ")
+			if err != nil {
+				t.Fatalf("marshal golden: %v", err)
+			}
+			got = append(got, '\n')
+			want, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatalf("read golden: %v", err)
+			}
+			if string(got) != string(want) {
+				t.Fatalf("golden %s mismatch:\n got: %s\nwant: %s", tc.file, got, want)
+			}
+		})
+	}
+}
+
+func TestProjectPayloadNormalizeZeroValue(t *testing.T) {
+	var payload models.ProjectPayload
+	payload.Normalize()
+	if payload.SchemaVersion != models.CurrentProjectSchemaVersion {
+		t.Fatalf("schemaVersion = %d, want %d", payload.SchemaVersion, models.CurrentProjectSchemaVersion)
+	}
+	if payload.Chapters == nil || payload.Messages == nil ||
+		payload.EnabledUniverseEntryIDs == nil || payload.SharedSourceIDs == nil ||
+		payload.DeletedChatMessageIDs == nil || payload.RequestSnapshots == nil ||
+		payload.BodyAppendReceipts == nil {
+		t.Fatal("normalize left a top-level collection nil")
+	}
+	if payload.World.MaterialChunkHashes == nil || payload.World.MaterialSourceProgress == nil {
+		t.Fatal("normalize left a world map nil")
 	}
 }

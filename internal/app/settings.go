@@ -280,6 +280,7 @@ func (c *settingsController) settingsTabDetail(tab settingsTab) string {
 		return fmt.Sprintf("%d 本", a.shelf.countProjects(false))
 	case settingsTabAbout:
 		return "v" + version.Version
+	default:
 	}
 	return ""
 }

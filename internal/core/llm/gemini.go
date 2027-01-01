@@ -277,6 +277,7 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_ = readHTTPError(createCtx, resp)
+		_ = resp.Body.Close()
 		recordGeminiCacheFailure(key)
 		return "", ""
 	}
@@ -463,7 +464,9 @@ func (c *Gemini) openStream(ctx context.Context, model string, body []byte, atte
 		return nil, normalizeError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, readHTTPError(ctx, resp)
+		apiErr := readHTTPError(ctx, resp)
+		_ = resp.Body.Close()
+		return nil, apiErr
 	}
 	return resp.Body, nil
 }

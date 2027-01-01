@@ -667,6 +667,7 @@ func TestBaselineThinkSplitter(t *testing.T) {
 			prose.WriteString(ev.Text)
 		case EventReasoning:
 			reasoning.WriteString(ev.Text)
+		default:
 		}
 	}
 	if prose.String() != "protail" || reasoning.String() != "reason" {

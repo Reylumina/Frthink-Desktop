@@ -123,6 +123,7 @@ func RunRewrite(ctx context.Context, client llm.Client, req llm.Request, onDelta
 					return "", event.Err
 				}
 				return "", ErrIncompleteResponse
+			default:
 			}
 		}
 	}

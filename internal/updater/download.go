@@ -130,6 +130,7 @@ func (rt updateRuntime) raceSetupDownloads(
 			break
 		}
 		err = rt.streamAndVerifySetup(ctx, staged, resp, cancelWinner, source, progress, len(candidates) > 1)
+		_ = resp.Body.Close()
 		if err == nil {
 			return nil
 		}
@@ -151,7 +152,7 @@ func openFastestSetup(ctx context.Context, client *http.Client, candidates []mir
 	attempts := make([]func(context.Context) (opened, error), len(candidates))
 	for i, item := range candidates {
 		attempts[i] = func(ctx context.Context) (opened, error) {
-			resp, cancel, err := openSetupRequest(ctx, client, item.url)
+			resp, cancel, err := openSetupRequest(ctx, client, item.url) //nolint:bodyclose // raceFirst owns loser cleanup and the caller closes the winner.
 			if err != nil {
 				return opened{}, err
 			}
@@ -185,7 +186,9 @@ func (rt updateRuntime) downloadFromURL(ctx context.Context, staged *stagedSetup
 	if err != nil {
 		return err
 	}
-	return rt.streamAndVerifySetup(ctx, staged, resp, cancel, source, progress, abortOnSlow)
+	err = rt.streamAndVerifySetup(ctx, staged, resp, cancel, source, progress, abortOnSlow)
+	_ = resp.Body.Close()
+	return err
 }
 
 // streamAndVerifySetup stages one candidate and only returns success after
@@ -261,7 +264,6 @@ func (rt updateRuntime) streamSetup(
 		}
 	}
 	defer func() {
-		_ = resp.Body.Close()
 		abortRequest()
 	}()
 	if expectedSize <= 0 {

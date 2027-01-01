@@ -39,6 +39,7 @@ func testBaselinePrimaryButtonCase(t *testing.T, tc baselinePrimaryButtonCase) {
 		})
 	}, 220, 100)
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	tt.Frame()
 
 	info, ok := tt.AccessByRole(ui.RoleButton, tc.label)
@@ -91,6 +92,7 @@ func testBaselineStylePopoverCase(t *testing.T, tc baselineStylePopoverCase) {
 		)
 	}, 320, 180)
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	tt.Frame()
 
 	panel, ok := tt.Find("弹出面板")
@@ -109,5 +111,12 @@ func testBaselineStylePopoverCase(t *testing.T, tc baselineStylePopoverCase) {
 	}
 	if got, want := content.Y-panel.Y, 6+tc.padding; got != want {
 		t.Fatalf("vertical inset = %v, want %v", got, want)
+	}
+}
+
+func assertBaselineNoUntrackedReads(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("view body read signals outside bindings: %v", reads)
 	}
 }

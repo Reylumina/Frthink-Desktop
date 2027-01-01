@@ -48,6 +48,7 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			apiErr := readHTTPError(ctx, resp)
+			_ = resp.Body.Close()
 			if apiErr.Kind != ErrHTTP || !retryOpenAIRequest(&req, resp.StatusCode, apiErr.Body) {
 				return nil, apiErr
 			}

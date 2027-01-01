@@ -5,10 +5,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/egoist/mygo/ui"
 
@@ -56,6 +55,9 @@ func newBaselineApp(t *testing.T, st *store.Store) *App {
 		if app.lifeCancel != nil {
 			app.lifeCancel()
 		}
+		if app.diagnostics != nil {
+			app.diagnostics.Close()
+		}
 	})
 	return app
 }
@@ -69,41 +71,39 @@ func renderBaselinePage(t *testing.T, app *App, view func()) *ui.Tester {
 		view()
 	}, 960, 800)
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	return tt
+}
+
+func assertBaselineNoUntrackedReads(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("view body read signals outside bindings: %v", reads)
+	}
 }
 
 func waitForBaselineText(t *testing.T, tt *ui.Tester, text string, want bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for tt.HasText(text) != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for HasText(%q)=%v; texts=%v", text, want, tt.Texts())
-		}
-		select {
-		case <-t.Context().Done():
-			t.Fatalf("context ended waiting for HasText(%q)=%v", text, want)
-		default:
-		}
-		tt.Frame()
-		runtime.Gosched()
-	}
+	waitForBaselineView(t, tt, func() bool { return tt.HasText(text) == want },
+		"HasText(%q)=%v", text, want)
 }
 
 func waitForBaselineExactText(t *testing.T, tt *ui.Tester, text string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for !tt.HasExactText(text) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for exact text %q; texts=%v", text, tt.Texts())
-		}
-		select {
-		case <-t.Context().Done():
-			t.Fatalf("context ended waiting for exact text %q", text)
-		default:
-		}
+	waitForBaselineView(t, tt, func() bool { return tt.HasExactText(text) },
+		"HasExactText(%q)", text)
+}
+
+func waitForBaselineView(t *testing.T, tt *ui.Tester, check func() bool, format string, args ...any) {
+	t.Helper()
+	for range 128 {
 		tt.Frame()
-		runtime.Gosched()
+		if check() {
+			return
+		}
+		synctest.Wait()
 	}
+	t.Fatalf("timed out waiting for "+format+"; texts=%v", append(args, tt.Texts())...)
 }
 
 func baselineDirBytes(t *testing.T, root string) int64 {
@@ -130,6 +130,10 @@ func baselineDirBytes(t *testing.T, root string) int64 {
 }
 
 func TestBaselineStorageScanAndRecalc(t *testing.T) {
+	synctest.Test(t, testBaselineStorageScanAndRecalc)
+}
+
+func testBaselineStorageScanAndRecalc(t *testing.T) {
 	st := newBaselineStore(t)
 	root := st.Root
 	first := filepath.Join(root, "first.bin")
@@ -157,34 +161,44 @@ func TestBaselineStorageScanAndRecalc(t *testing.T) {
 
 func TestBaselineRulesPageEmptyAndStoredWorld(t *testing.T) {
 	t.Run("no projects", func(t *testing.T) {
-		app := newBaselineApp(t, newBaselineStore(t))
-		tt := renderBaselinePage(t, app, app.rules.settingsPage)
-		waitForBaselineText(t, tt, "书架里还没有书项目", true)
+		synctest.Test(t, testBaselineRulesNoProjects)
 	})
-
 	t.Run("stored summary", func(t *testing.T) {
-		st := newBaselineStore(t)
-		project := baselineProjectWithRules(t, st, "书一", "规则摘要A")
-		app := newBaselineApp(t, st)
-		tt := renderBaselinePage(t, app, app.rules.settingsPage)
-		waitForBaselineText(t, tt, "规则摘要A", true)
-		waitForBaselineText(t, tt, "正在读取长期规则…", false)
-
-		if !app.rules.applyText(project.ID, "规则摘要B") {
-			t.Fatal("applyText reported no change")
-		}
-		app.rules.invalidate()
-		waitForBaselineText(t, tt, "规则摘要B", true)
-		waitForBaselineText(t, tt, "规则摘要A", false)
+		synctest.Test(t, testBaselineRulesStoredSummary)
 	})
-
 	t.Run("empty summary", func(t *testing.T) {
-		st := newBaselineStore(t)
-		baselineProjectWithRules(t, st, "书二", "")
-		app := newBaselineApp(t, st)
-		tt := renderBaselinePage(t, app, app.rules.settingsPage)
-		waitForBaselineText(t, tt, "还没有长期规则", true)
+		synctest.Test(t, testBaselineRulesEmptySummary)
 	})
+}
+
+func testBaselineRulesNoProjects(t *testing.T) {
+	app := newBaselineApp(t, newBaselineStore(t))
+	tt := renderBaselinePage(t, app, app.rules.settingsPage)
+	waitForBaselineText(t, tt, "书架里还没有书项目", true)
+}
+
+func testBaselineRulesStoredSummary(t *testing.T) {
+	st := newBaselineStore(t)
+	project := baselineProjectWithRules(t, st, "书一", "规则摘要A")
+	app := newBaselineApp(t, st)
+	tt := renderBaselinePage(t, app, app.rules.settingsPage)
+	waitForBaselineText(t, tt, "规则摘要A", true)
+	waitForBaselineText(t, tt, "正在读取长期规则…", false)
+
+	if !app.rules.applyText(project.ID, "规则摘要B") {
+		t.Fatal("applyText reported no change")
+	}
+	app.rules.invalidate()
+	waitForBaselineText(t, tt, "规则摘要B", true)
+	waitForBaselineText(t, tt, "规则摘要A", false)
+}
+
+func testBaselineRulesEmptySummary(t *testing.T) {
+	st := newBaselineStore(t)
+	baselineProjectWithRules(t, st, "书二", "")
+	app := newBaselineApp(t, st)
+	tt := renderBaselinePage(t, app, app.rules.settingsPage)
+	waitForBaselineText(t, tt, "还没有长期规则", true)
 }
 
 func TestRulesAsyncResetFallsBackToFirstProject(t *testing.T) {

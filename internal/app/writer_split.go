@@ -92,7 +92,8 @@ func (a *App) writerSplit(first, second func()) ui.Element {
 			FirstMin:  writerSplitChatMinWidth,
 			SecondMin: writerSplitMinWidth,
 			SecondMax: writerSplitMaxWidth,
-		})
+		}).
+		Label("调整对话与正文宽度")
 	return split.Style(
 		style.Width(style.Fill),
 		style.Grow(1),

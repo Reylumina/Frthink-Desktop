@@ -142,6 +142,7 @@ func (wizard *Installer) subtitle() string {
 		return "安装完成。"
 	case StatusFailed:
 		return "安装没有完成。"
+	default:
 	}
 	return "选择安装位置，然后开始安装。"
 }

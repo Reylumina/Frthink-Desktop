@@ -136,13 +136,13 @@ var errorBodyRedactors = []struct {
 	{regexp.MustCompile(`(?i)((?:authorization|x-api-key|x-goog-api-key)\s*:\s*(?:bearer\s+)?)[^\s"',;}]+`), `${1}[REDACTED]`},
 }
 
-// readErrorBody is the single reader for non-2xx responses: bounded, closed,
-// redacted, UTF-8 safe, and preserving context cancellation/timeout priority.
+// readErrorBody is the single reader for non-2xx responses: bounded, redacted,
+// UTF-8 safe, and preserving context cancellation/timeout priority. The caller
+// closes resp.Body after reading.
 func readErrorBody(ctx context.Context, resp *http.Response) (string, *Error) {
 	if resp == nil || resp.Body == nil {
 		return "", nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyReadBytes))
 	if err != nil && ctx != nil && ctx.Err() != nil {
 		return "", contextError(ctx)
@@ -208,7 +208,9 @@ func doJSONRequest(client *http.Client, req *http.Request) ([]byte, error) {
 		return nil, normalizeError(err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, readHTTPError(req.Context(), resp)
+		apiErr := readHTTPError(req.Context(), resp)
+		_ = resp.Body.Close()
+		return nil, apiErr
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

@@ -381,6 +381,7 @@ func renderComponentBlock(c *ui.Context, p Props, comp roleplay.Component) {
 		tone = kit.StatusActive
 	case roleplay.ComponentItem:
 		tone = kit.StatusSuccess
+	default:
 	}
 	ui.Column().Style(
 		style.Width(style.Fill),

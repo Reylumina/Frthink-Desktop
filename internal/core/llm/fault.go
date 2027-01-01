@@ -243,6 +243,7 @@ func classifyTransportFault(err error, apiErr *Error, hasAPIErr bool, lower stri
 			fault.Category = FailureIncomplete
 			fault.Summary = "输出触及上限被截断"
 			return fault, true
+		default:
 		}
 	}
 	if _, ok := errors.AsType[net.Error](err); ok {

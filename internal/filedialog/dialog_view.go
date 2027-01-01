@@ -137,6 +137,7 @@ func (d *Dialog) confirmLabel() string {
 		return "保存"
 	case ModeDir:
 		return "选择此文件夹"
+	default:
 	}
 	return "打开"
 }

@@ -31,7 +31,7 @@ func (p project) join(parts ...string) string {
 }
 
 func (p project) goRoots() []string {
-	return []string{"internal", "main.go", "cmd"}
+	return []string{"internal", "main.go", "cmd", "tools"}
 }
 
 func (p project) dist() string {

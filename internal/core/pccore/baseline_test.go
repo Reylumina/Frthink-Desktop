@@ -10,6 +10,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -1132,5 +1134,48 @@ func checkWriteJSONError(t *testing.T) {
 	if recorder.Code != http.StatusNotFound || body["error"] != "not_found" ||
 		body["message"] != "missing" || body["detail"] != "missing" {
 		t.Fatalf("response = %+v body=%v", recorder.Code, body)
+	}
+}
+
+func TestBaselineJSONResponseGolden(t *testing.T) {
+	type goldenResponse struct {
+		OK    bool     `json:"ok"`
+		Items []string `json:"items"`
+	}
+	cases := []struct {
+		name  string
+		file  string
+		write func(*httptest.ResponseRecorder)
+	}{
+		{
+			name: "writeJSON",
+			file: "write_json.golden.json",
+			write: func(recorder *httptest.ResponseRecorder) {
+				writeJSON(recorder, http.StatusCreated, goldenResponse{
+					OK:    true,
+					Items: []string{"alpha", "beta"},
+				})
+			},
+		},
+		{
+			name: "writeJSONError",
+			file: "write_json_error.golden.json",
+			write: func(recorder *httptest.ResponseRecorder) {
+				writeJSONError(recorder, http.StatusNotFound, "not_found", "missing")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			tc.write(recorder)
+			want, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatalf("read golden: %v", err)
+			}
+			if got := recorder.Body.String(); got != string(want) {
+				t.Fatalf("golden %s mismatch:\n got: %s\nwant: %s", tc.file, got, want)
+			}
+		})
 	}
 }

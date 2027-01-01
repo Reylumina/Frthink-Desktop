@@ -79,6 +79,7 @@ func (c *OpenAIResponses) completeResponsesAttempt(
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := readHTTPError(ctx, resp)
+		_ = resp.Body.Close()
 		if apiErr.Kind != ErrHTTP || !retryResponsesRequest(req, resp.StatusCode, apiErr.Body) {
 			return nil, nil, false, apiErr
 		}

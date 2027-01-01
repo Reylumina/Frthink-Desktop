@@ -183,26 +183,23 @@ func addGoBin(p project) error {
 		return errors.New("go is not on PATH")
 	}
 	stdout, _, code, err := captureOutput([]string{goPath, "env", "-json", "GOPATH"}, p.root, nil)
-	if err != nil || code != 0 {
-		return nil
+	if err == nil && code == 0 {
+		var env struct {
+			GOPATH string `json:"GOPATH"`
+		}
+		if json.Unmarshal([]byte(stdout), &env) == nil {
+			binDir := filepath.Join(env.GOPATH, "bin")
+			if info, statErr := os.Stat(binDir); statErr == nil && info.IsDir() {
+				current := os.Getenv("PATH")
+				pathValue := binDir
+				if current != "" {
+					pathValue += string(os.PathListSeparator) + current
+				}
+				return os.Setenv("PATH", pathValue)
+			}
+		}
 	}
-	var env struct {
-		GOPATH string `json:"GOPATH"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
-		return nil
-	}
-	binDir := filepath.Join(env.GOPATH, "bin")
-	info, err := os.Stat(binDir)
-	if err != nil || !info.IsDir() {
-		return nil
-	}
-	current := os.Getenv("PATH")
-	pathValue := binDir
-	if current != "" {
-		pathValue += string(os.PathListSeparator) + current
-	}
-	return os.Setenv("PATH", pathValue)
+	return nil
 }
 
 func runStep(p project, step checkStep, fix bool) stepResult {

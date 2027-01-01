@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/golden"
 
 	"frthink/internal/design"
 )
@@ -31,6 +32,9 @@ func TestBaselineSheetRuleUsesSemanticPalette(t *testing.T) {
 
 func testBaselineSheetRuleCase(t *testing.T, tc baselineSheetRuleCase) {
 	t.Helper()
+	if err := golden.ResetTextFonts(); err != nil {
+		t.Fatalf("reset text fonts: %v", err)
+	}
 	tt := ui.NewTesterWith(func() {
 		ui.Column().Style(
 			style.Width(style.Fill),
@@ -42,6 +46,7 @@ func testBaselineSheetRuleCase(t *testing.T, tc baselineSheetRuleCase) {
 		})
 	}, 96, 24, ui.TesterOptions{Dark: tc.dark})
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	tt.Frame()
 	assertBaselineSheetRulePixels(t, tt, tc.palette)
 }
@@ -69,4 +74,11 @@ func assertBaselineSheetRulePixels(t *testing.T, tt *ui.Tester, palette design.P
 
 func baselineRGBA(c style.Color) color.RGBA {
 	return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+}
+
+func assertBaselineNoUntrackedReads(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Errorf("view body read signals outside bindings: %v", reads)
+	}
 }

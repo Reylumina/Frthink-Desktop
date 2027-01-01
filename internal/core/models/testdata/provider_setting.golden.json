@@ -1,0 +1,13 @@
+{
+  "id": "provider-1",
+  "kind": "OPENAI_COMPATIBLE",
+  "baseURL": "https://api.example.test/v1",
+  "model": "example-model",
+  "temperature": 0.3,
+  "maxTokens": 4096,
+  "stream": true,
+  "enabled": true,
+  "credentialId": "profile-example",
+  "thinkingLevel": "high",
+  "wireProtocol": "responses"
+}

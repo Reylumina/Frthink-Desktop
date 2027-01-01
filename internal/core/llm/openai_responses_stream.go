@@ -47,6 +47,7 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 			break
 		}
 		apiErr := readHTTPError(ctx, resp)
+		_ = resp.Body.Close()
 		lastErr = apiErr
 		if apiErr.Kind != ErrHTTP || !retryResponsesRequest(&req, resp.StatusCode, apiErr.Body) {
 			sendStreamError(ctx, events, streamErrorEvent(apiErr, "", ""))
@@ -58,6 +59,7 @@ func (c *OpenAIResponses) runStream(ctx context.Context, request Request, events
 		return
 	}
 	c.consumeStream(ctx, resp.Body, req, events)
+	_ = resp.Body.Close()
 }
 
 // responsesStreamReader owns only Responses payload parsing and fragment
@@ -79,7 +81,6 @@ type responsesToolEntry struct {
 }
 
 func (c *OpenAIResponses) consumeStream(ctx context.Context, body io.ReadCloser, req Request, events chan<- Event) {
-	defer func() { _ = body.Close() }()
 	reader := &responsesStreamReader{
 		state:   newStreamState(ctx, req, events, c.onUsage, false),
 		pending: make(map[string]*responsesToolEntry),

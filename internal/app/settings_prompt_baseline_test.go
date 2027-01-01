@@ -72,6 +72,7 @@ func renderBaselineSettingsPrompt(t *testing.T, settings models.AppSettings) *ui
 		controller.settingsPromptPage()
 	}, 800, 700)
 	t.Cleanup(tt.Close)
+	t.Cleanup(func() { assertBaselineNoUntrackedReads(t, tt) })
 	tt.Frame()
 	return tt
 }

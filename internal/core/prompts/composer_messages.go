@@ -46,6 +46,7 @@ func LLMMessages(messages []models.ChatMessage, policy models.ReasoningContextPo
 		for _, i := range assistantIndices[start:] {
 			keepReasoning[i] = true
 		}
+	default:
 	}
 
 	out := make([]models.LLMMessage, 0, len(messages))

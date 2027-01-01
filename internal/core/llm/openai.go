@@ -112,9 +112,11 @@ func (c *OpenAI) runStream(ctx context.Context, request Request, events chan<- E
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			c.consumeStream(ctx, resp.Body, req, events)
+			_ = resp.Body.Close()
 			return
 		}
 		apiErr := readHTTPError(ctx, resp)
+		_ = resp.Body.Close()
 		lastErr = apiErr
 		if apiErr.Kind != ErrHTTP || !retryOpenAIRequest(&req, resp.StatusCode, apiErr.Body) {
 			break

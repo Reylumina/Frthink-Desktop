@@ -83,7 +83,7 @@ components:
 
 ## Overview
 
-Frthink Desktop is a distraction-free, tactile editorial writing studio built natively on MyGo `v1.0.0-beta.15` (`ui` package, zero webview). Every surface is designed to feel like matte paper resting on a calm studio desk, keeping long-form reading and writing comfortable over multi-hour sessions.
+Frthink Desktop is a distraction-free, tactile editorial writing studio built natively on MyGo `v1.0.0-beta.20` (`ui` package, zero webview). Every surface is designed to feel like matte paper resting on a calm studio desk, keeping long-form reading and writing comfortable over multi-hour sessions.
 
 ## Colors
 
@@ -97,7 +97,7 @@ Tokens live in `internal/design/themes.go` as the single source of truth across 
 
 ## Typography
 
-- **Type Scale**: Six DIP steps (`12, 13, 14, 16, 20, 28` pt) enforced by `TestFontSizesStayOnTheTypeScale`. Configurable body/reader font size spans `12–20 pt` (`MinBodyFontSize = 12`, `MaxBodyFontSize = 20`).
+- **Type Scale**: Six DIP steps (`12, 13, 14, 16, 20, 28` pt) live in `internal/design`. Configurable body/reader font size spans `12–20 pt` (`models.MinBodyFontSize` / `models.MaxBodyFontSize`).
 - **Prose Typography**: One shared `bodyTypography()` source governs the Reader, Manuscript editor/preview, user bubbles, assistant replies, and the appearance preview. It defaults to `15 pt` body size, `1.7` line height, and `8 DIP` paragraph gap; `ReaderFont` and the effective reader display size/line height/gap apply to every prose surface. Only the Reader and the Manuscript editor/preview add the two-character first-line indent. Chapter headings share `ChapterTitleSize` (20 pt) and `ChapterTitleLine` (1.25).
 - **Measure & Figures**: Prose columns stay bounded (`bodyMeasure`), while counters, token counts, and timestamps use `FontFeatures("tnum")`.
 
@@ -120,7 +120,7 @@ Corner radii follow a strict 4 pt ladder (`RadiusMark = 4`, `RadiusTight = 8`, `
 
 ## Motion & Micro-interaction
 
-- Hover and press animate color, shadow, and transform without changing layout bounds (`TestHoverAnimatesWithoutResizingTheControl`). Popover triggers (`GhostIconButton`, `composerModelPill`) avoid shrinking their outer hit box on press so repeat clicks close reliably, and `stylePopover` keeps a `6 DIP` clearance margin from its anchor.
+- Hover and press animate color, shadow, and transform without changing layout bounds. Popover triggers (`GhostIconButton`, `composerModelPill`) avoid shrinking their outer hit box on press so repeat clicks close reliably, and `stylePopover` keeps a `6 DIP` clearance margin from its anchor.
 - Shared spring tokens (`internal/kit/motion.go`, aliased in `internal/app/tokens.go`): `motionHover` 160 ms, `motionPress` 200 ms, `motionSurface` 220 ms, `motionSwitch` 260 ms, `motionOverlay` 120/70 ms (zero bounce), `motionTabSwap` 200 ms, `motionCollapse` 260/160 ms, `springSheet` 280 ms, `springPage` 350 ms (40 DIP push/pop slide; top-level section switches swap in place), `motionScroll` 260 ms.
 
 ## Reactive Hygiene
