@@ -87,11 +87,6 @@ func (s *Session) ClearConversation(a *App) {
 	bumpRevSignal(a, &a.writer.writerChatRev)
 }
 
-// appendUnique appends each item not already present in base.
-func appendUnique[T comparable](base []T, extra ...T) []T {
-	return runtime.AppendUnique(base, extra...)
-}
-
 // Insert puts an assistant reply into the manuscript at the caret and records a
 // receipt so the insertion can be undone.
 func (s *Session) Insert(a *App, message models.ChatMessage) {

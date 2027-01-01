@@ -50,7 +50,7 @@ func (c *archiveController) snapshotFullBackup() (workspace.FullBackupSource, er
 		Projects:      projects,
 		Settings:      settings,
 		SettingsValue: c.app.ws.SettingsObject(settings),
-		CorpusValue:   backupCorpusNodeFrom(settings),
+		CorpusValue:   workspace.BackupCorpusNode(settings),
 		SharedSources: slices.Clone(c.app.sharedSources.docs),
 	}
 	if s := c.app.session; s != nil {

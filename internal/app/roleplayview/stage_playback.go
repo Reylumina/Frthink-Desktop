@@ -56,14 +56,10 @@ func renderPendingTransitionBanner(c *ui.Context, p Props, sess *roleplay.Sessio
 			kit.TextInk(),
 		)
 		kit.PrimaryButtonHeight("继续前往", design.ControlHeightSmall).OnClick(func() {
-			if p.OnResumeTransition != nil {
-				p.OnResumeTransition()
-			}
+			p.Playback.ResumeTransition()
 		})
 		kit.QuietButton("取消转场").OnClick(func() {
-			if p.OnClearTransition != nil {
-				p.OnClearTransition()
-			}
+			p.Playback.ClearTransition()
 		})
 	})
 }
@@ -171,20 +167,13 @@ func renderGalgameStage(p Props, sess *roleplay.Session) {
 	speaker := cmp.Or(strings.TrimSpace(line.SpeakerName), strings.TrimSpace(line.SpeakerID), "旁白")
 
 	var portraitSrc ui.ImageSource
-	if p.ResolveImage != nil {
-		if path := resolvePortraitPath(p.Characters, line.SpeakerID, line.PortraitVariant); path != "" {
-			portraitSrc = p.ResolveImage(path)
-		}
+	if path := resolvePortraitPath(p.Characters, line.SpeakerID, line.PortraitVariant); path != "" {
+		portraitSrc = p.Images.ResolveImage(path)
 	}
 
 	step := func(nextOffset int) {
 		clamped := min(max(nextOffset, 0), len(pages)-1)
-		sess.PlaybackTurnID = turn.ID
-		sess.PlaybackOffset = clamped
-		if p.OnStepPlayback != nil {
-			p.OnStepPlayback(turn.ID, clamped)
-		}
-		p.Rev.Set(p.Rev.Peek() + 1)
+		p.Playback.StepPlayback(turn.ID, clamped)
 	}
 
 	ui.Column().Style(
@@ -311,12 +300,10 @@ func renderSceneActionChips(p Props, sess *roleplay.Session) {
 				for _, act := range actions {
 					item := act
 					kit.QuietButton(item.Label).OnClick(func() {
-						if p.OnSuggestedClick != nil {
-							p.OnSuggestedClick(roleplay.SuggestedAction{
-								Label:       item.Label,
-								AdvanceSlot: item.AdvanceSlot,
-							})
-						}
+						p.Stage.SuggestedClick(roleplay.SuggestedAction{
+							Label:       item.Label,
+							AdvanceSlot: item.AdvanceSlot,
+						})
 					})
 				}
 			})
@@ -327,11 +314,9 @@ func renderSceneActionChips(p Props, sess *roleplay.Session) {
 				for _, fac := range facilities {
 					name := strings.TrimSpace(fac.Name)
 					kit.QuietButton(name).OnClick(func() {
-						if p.OnSuggestedClick != nil {
-							p.OnSuggestedClick(roleplay.SuggestedAction{
-								Label: "查看设施：" + name,
-							})
-						}
+						p.Stage.SuggestedClick(roleplay.SuggestedAction{
+							Label: "查看设施：" + name,
+						})
 					})
 				}
 			})

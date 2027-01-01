@@ -29,8 +29,9 @@ func New(st *store.Store) *Service {
 	return &Service{store: st}
 }
 
-// Store returns the underlying store handle for callers not yet migrated to
-// workspace or book services.
+// Store returns the underlying store handle for narrow bridges that need raw
+// store access, such as PC Core server construction and tests. Other workspace
+// operations belong behind Service methods.
 func (s *Service) Store() *store.Store {
 	if s == nil {
 		return nil

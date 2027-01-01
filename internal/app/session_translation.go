@@ -593,7 +593,8 @@ func (t *sessionTranslator) saveBubbleTranslation(host sessionTranslationSaveHos
 }
 
 func translateBubbleText(ctx context.Context, rt *runtime.ProviderRuntime, settings models.AppSettings,
-	provider models.ProviderSetting, apiKey, source string, glossary []models.TranslationGlossaryEntry) (string, error) {
+	provider models.ProviderSetting, apiKey, source string, glossary []models.TranslationGlossaryEntry,
+) (string, error) {
 	targets := plannedTranslationTargets(source)
 	translated := make([]string, len(targets))
 	var firstErr error

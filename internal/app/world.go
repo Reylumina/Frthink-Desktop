@@ -147,10 +147,6 @@ func (c *worldController) setIngestActive(active bool) {
 	writeWorldSignal(c, &c.ingestActiveSig, active)
 }
 
-func (c *worldController) clearFilterCache() {
-	c.invalidateWorld()
-}
-
 func (c *worldController) stopTasks() {
 	c.ingestTask.Stop()
 	c.setIngestActive(false)
@@ -188,7 +184,7 @@ func (c *worldController) reset() {
 	}
 	c.worldKeysFor = ""
 	c.worldKeysDraft = ""
-	c.clearFilterCache()
+	c.invalidateWorld()
 	c.worldRefresh = ""
 	c.worldTaskKind = ""
 	c.worldTaskLabel = ""
@@ -265,33 +261,41 @@ func (c *worldController) setWorldSection(section worldSection) {
 func (c *worldController) worldCharacterSignal() *ui.Signal[int] {
 	return &c.worldCharacterSig
 }
+
 func (c *worldController) setWorldCharacter(index int) {
 	if c.worldCharacterSig.Peek() != index {
 		writeWorldSignal(c, &c.worldCharacterSig, index)
 	}
 }
+
 func (c *worldController) worldEventSignal() *ui.Signal[int] {
 	return &c.worldEventSig
 }
+
 func (c *worldController) setWorldEvent(index int) {
 	if c.worldEventSig.Peek() != index {
 		writeWorldSignal(c, &c.worldEventSig, index)
 	}
 }
+
 func (c *worldController) worldWorldbookSignal() *ui.Signal[int] {
 	return &c.worldWorldbookSig
 }
+
 func (c *worldController) setWorldWorldbook(index int) {
 	if c.worldWorldbookSig.Peek() != index {
 		writeWorldSignal(c, &c.worldWorldbookSig, index)
 	}
 }
+
 func (c *worldController) worldCharQuerySignal() *ui.Signal[string] {
 	return &c.worldCharQuerySig
 }
+
 func (c *worldController) worldEventQuerySignal() *ui.Signal[string] {
 	return &c.worldEventQuerySig
 }
+
 func (c *worldController) worldBookQuerySignal() *ui.Signal[string] {
 	return &c.worldBookQuerySig
 }
@@ -299,6 +303,7 @@ func (c *worldController) worldBookQuerySignal() *ui.Signal[string] {
 func (c *worldController) worldIndexSignal() *ui.Signal[uint64] {
 	return &c.worldIndexRev
 }
+
 func (c *worldController) bumpWorldIndexRev() {
 	c.worldIndexRev.Set(c.worldIndexRev.Peek() + 1)
 }

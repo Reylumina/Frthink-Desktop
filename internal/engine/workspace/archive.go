@@ -87,11 +87,6 @@ func (s *Service) ExportStoredBook(settings models.AppSettings, project models.P
 	)
 }
 
-// LoadBodyText reads the persisted plain-text manuscript for projectID.
-func (s *Service) LoadBodyText(projectID string) (string, bool, error) {
-	return s.store.LoadBody(projectID)
-}
-
 // ExportAllBooks writes one archive JSON file per project using pathFor.
 // It returns the failing book title (if any) alongside the written count and error.
 func (s *Service) ExportAllBooks(

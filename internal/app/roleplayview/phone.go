@@ -35,9 +35,7 @@ func renderPhoneTab(p Props) {
 				return p.PhoneTab.Get() == PhoneMoments
 			}, func() {
 				kit.QuietButton("刷新朋友圈").OnClick(func() {
-					if p.OnRefreshMoments != nil {
-						p.OnRefreshMoments()
-					}
+					p.Phone.RefreshMoments()
 				})
 			})
 		})
@@ -126,9 +124,7 @@ func renderMessagesView(p Props) {
 					if text == "" {
 						return
 					}
-					if p.OnSendPhoneMessage != nil {
-						p.OnSendPhoneMessage(peerID, text)
-					}
+					p.Phone.SendPhoneMessage(peerID, text)
 				}
 				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 					field := ui.TextInput(p.PhoneInput).Placeholder("点击发送消息…").OnSubmit(send).Label("手机消息输入")
@@ -168,9 +164,7 @@ func renderContactItem(p Props, peerID, label string, unread int) {
 	)
 	row.OnClick(func() {
 		p.PhonePeerID.Set(peerID)
-		if p.OnSelectPhonePeer != nil {
-			p.OnSelectPhonePeer(peerID)
-		}
+		p.Phone.SelectPhonePeer(peerID)
 	})
 	row.Children(func() {
 		ui.Text(label).Style(
@@ -249,9 +243,7 @@ func renderMomentsView(p Props) {
 				if text == "" {
 					return
 				}
-				if p.OnPostMoment != nil {
-					p.OnPostMoment(text)
-				}
+				p.Phone.PostMoment(text)
 			}
 			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 				field := ui.TextInput(p.MomentInput).Placeholder("这一刻的想法…").OnSubmit(publish).Label("发表朋友圈")
@@ -322,9 +314,7 @@ func renderMomentCard(p Props, post roleplay.MomentPost, playerID string) {
 			}
 			ui.Spacer().Style(style.Grow(1))
 			kit.QuietButton(likeLabel).OnClick(func() {
-				if p.OnToggleMomentLike != nil {
-					p.OnToggleMomentLike(postID)
-				}
+				p.Phone.ToggleMomentLike(postID)
 			})
 		})
 
@@ -382,9 +372,7 @@ func renderMomentCard(p Props, post roleplay.MomentPost, playerID string) {
 			if text == "" {
 				return
 			}
-			if p.OnCommentMoment != nil {
-				p.OnCommentMoment(postID, strings.TrimSpace(replyToSig.Peek()), text)
-			}
+			p.Phone.CommentMoment(postID, strings.TrimSpace(replyToSig.Peek()), text)
 			commentSig.Set("")
 		}
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {

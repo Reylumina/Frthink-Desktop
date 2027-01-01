@@ -130,11 +130,6 @@ func (index GlossaryIndex) Match(segmentText string, limit int) []TranslationGlo
 	return hits
 }
 
-// MatchGlossary is the one-shot convenience form of CompileGlossary(entries).Match.
-func MatchGlossary(entries []TranslationGlossaryEntry, segmentText string, limit int) []TranslationGlossaryEntry {
-	return CompileGlossary(entries).Match(segmentText, limit)
-}
-
 // ParseGlossaryText parses Android v0.8.405's newline-delimited
 // "source=target" glossary string, splitting on the first '=' per line.
 func ParseGlossaryText(raw string) []TranslationGlossaryEntry {

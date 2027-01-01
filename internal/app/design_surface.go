@@ -24,16 +24,3 @@ func overlaySurface(panel ui.Element) ui.Element {
 	c := ui.Current()
 	return kit.OverlaySurfaceWith(panel, kit.DeskFloatingStyle(c, 2))
 }
-
-// stylePopover gives a popover panel the floating surface: the sheet face, a
-// 1 pt rule, the overlay step of the elevation ladder and the overlay motion.
-// Every popover in the app builds on it so they cannot drift apart.
-func stylePopover(panel ui.Element, width, padding float32) ui.Element {
-	return kit.StylePopover(panel, width, padding)
-}
-
-// railSelectionPill paints the active selection pill shared by the main sidebar
-// and settings rail so both rails share one surface treatment in light and dark mode.
-func railSelectionPill(key string) {
-	kit.RailSelectionPill(key)
-}

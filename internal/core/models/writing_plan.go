@@ -153,78 +153,102 @@ func NormalizePlanStages(stages []WritingPlanStage) []WritingPlanStage {
 	if len(out) > WritingPlanMaxStages {
 		out = out[:WritingPlanMaxStages]
 	}
-	switch len(out) {
+	out = ensureWritingPlanStageCount(out)
+	normalizeWritingPlanStageFields(out)
+	rebalanceWritingPlanShares(out)
+	return out
+}
+
+func ensureWritingPlanStageCount(stages []WritingPlanStage) []WritingPlanStage {
+	switch len(stages) {
 	case 0:
-		out = append(out,
+		return append(stages,
 			newDefaultWritingPlanStage("展开"),
 			newDefaultWritingPlanStage("收束"),
 		)
 	case 1:
-		out = append(out, newDefaultWritingPlanStage("收束"))
+		return append(stages, newDefaultWritingPlanStage("收束"))
+	default:
+		return stages
 	}
-	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = NewID()
-		}
-		if strings.TrimSpace(out[i].Title) == "" && strings.TrimSpace(out[i].Outline) != "" {
-			out[i].Title = WritingPlanUnnamedStageTitle
-		}
-		if strings.TrimSpace(out[i].Outline) == "" {
-			out[i].Outline = WritingPlanDefaultOutline
-		}
-		if out[i].Status == "" {
-			out[i].Status = WritingPlanStagePending
-		}
-		if out[i].WordSharePercent <= 0 {
-			out[i].WordSharePercent = WritingPlanDefaultShare
-		}
-		out[i].WordSharePercent = max(WritingPlanMinShare, min(WritingPlanMaxShare, out[i].WordSharePercent))
-	}
+}
 
-	total := 0
-	for _, s := range out {
-		total += s.WordSharePercent
+func normalizeWritingPlanStageFields(stages []WritingPlanStage) {
+	for i := range stages {
+		if stages[i].ID == "" {
+			stages[i].ID = NewID()
+		}
+		if strings.TrimSpace(stages[i].Title) == "" && strings.TrimSpace(stages[i].Outline) != "" {
+			stages[i].Title = WritingPlanUnnamedStageTitle
+		}
+		if strings.TrimSpace(stages[i].Outline) == "" {
+			stages[i].Outline = WritingPlanDefaultOutline
+		}
+		if stages[i].Status == "" {
+			stages[i].Status = WritingPlanStagePending
+		}
+		stages[i].WordSharePercent = normalizeWritingPlanStageShare(stages[i].WordSharePercent)
 	}
-	for total != 100 {
-		if total < 100 {
-			best := -1
-			bestRatio := -1.0
-			for i, s := range out {
-				if s.WordSharePercent >= WritingPlanMaxShare {
-					continue
-				}
-				ratio := float64(s.WordSharePercent) / float64(s.WordSharePercent+1)
-				if best < 0 || ratio > bestRatio {
-					best = i
-					bestRatio = ratio
-				}
-			}
-			if best < 0 {
-				break
-			}
-			out[best].WordSharePercent++
-			total++
-		} else {
-			best := -1
-			bestRatio := 2.0
-			for i, s := range out {
-				if s.WordSharePercent <= WritingPlanMinShare {
-					continue
-				}
-				ratio := float64(s.WordSharePercent) / float64(s.WordSharePercent-1)
-				if best < 0 || ratio < bestRatio {
-					best = i
-					bestRatio = ratio
-				}
-			}
-			if best < 0 {
-				break
-			}
-			out[best].WordSharePercent--
-			total--
+}
+
+func normalizeWritingPlanStageShare(share int) int {
+	if share <= 0 {
+		share = WritingPlanDefaultShare
+	}
+	return max(WritingPlanMinShare, min(WritingPlanMaxShare, share))
+}
+
+func rebalanceWritingPlanShares(stages []WritingPlanStage) {
+	total := 0
+	for _, stage := range stages {
+		total += stage.WordSharePercent
+	}
+	for total < 100 && addWritingPlanShare(stages) {
+		total++
+	}
+	for total > 100 && removeWritingPlanShare(stages) {
+		total--
+	}
+}
+
+func addWritingPlanShare(stages []WritingPlanStage) bool {
+	best := -1
+	bestRatio := -1.0
+	for i, stage := range stages {
+		if stage.WordSharePercent >= WritingPlanMaxShare {
+			continue
+		}
+		ratio := float64(stage.WordSharePercent) / float64(stage.WordSharePercent+1)
+		if best < 0 || ratio > bestRatio {
+			best = i
+			bestRatio = ratio
 		}
 	}
-	return out
+	if best < 0 {
+		return false
+	}
+	stages[best].WordSharePercent++
+	return true
+}
+
+func removeWritingPlanShare(stages []WritingPlanStage) bool {
+	best := -1
+	bestRatio := 2.0
+	for i, stage := range stages {
+		if stage.WordSharePercent <= WritingPlanMinShare {
+			continue
+		}
+		ratio := float64(stage.WordSharePercent) / float64(stage.WordSharePercent-1)
+		if best < 0 || ratio < bestRatio {
+			best = i
+			bestRatio = ratio
+		}
+	}
+	if best < 0 {
+		return false
+	}
+	stages[best].WordSharePercent--
+	return true
 }
 
 func newDefaultWritingPlanStage(title string) WritingPlanStage {

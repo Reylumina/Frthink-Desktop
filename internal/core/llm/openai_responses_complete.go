@@ -20,85 +20,144 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 	defer cancel()
 	req := request
 	req.Stream = false
+	data, err := c.completeResponsesBody(ctx, &req)
+	if err != nil {
+		return completedResponsesReply{}, err
+	}
+	root, err := decodeCompletedResponses(data)
+	if err != nil {
+		return completedResponsesReply{}, err
+	}
+	textParts, toolCalls := completedResponsesContent(root)
+	prose, reasoning := StripThinkTags(strings.Join(textParts, ""), false)
+	finishReason := completedResponsesFinishReason(root)
+	c.reportCompletedResponsesUsage(root, req, prose, reasoning, toolCalls)
+	return completedResponsesReply{
+		text:         prose,
+		reasoning:    reasoning,
+		toolCalls:    toolCalls,
+		finishReason: finishReason,
+	}, nil
+}
+
+func (c *OpenAIResponses) completeResponsesBody(ctx context.Context, req *Request) ([]byte, error) {
 	var data []byte
 	var lastErr error
 	for range 4 {
-		body, err := req.ResponsesJSONBody(c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), c.provider.EffectiveReasoningOffStyle())
+		attemptData, retryErr, done, err := c.completeResponsesAttempt(ctx, req)
 		if err != nil {
-			return completedResponsesReply{}, err
+			return nil, err
 		}
-		httpReq, err := c.makeRequest(ctx, "/responses", body, "application/json", req.AttemptID)
-		if err != nil {
-			return completedResponsesReply{}, err
+		if done {
+			data = attemptData
+			lastErr = nil
+			break
 		}
-		resp, err := c.httpClient.Do(httpReq)
-		if err != nil {
-			return completedResponsesReply{}, normalizeError(err)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			apiErr := readHTTPError(ctx, resp)
-			if apiErr.Kind != ErrHTTP || !retryResponsesRequest(&req, resp.StatusCode, apiErr.Body) {
-				return completedResponsesReply{}, apiErr
-			}
-			lastErr = apiErr
-			continue
-		}
-		var readErr error
-		data, readErr = readCompletionBody(resp.Body)
-		_ = resp.Body.Close()
-		if readErr != nil {
-			return completedResponsesReply{}, readErr
-		}
-		lastErr = nil
-		break
+		lastErr = retryErr
 	}
 	if lastErr != nil {
-		return completedResponsesReply{}, lastErr
+		return nil, lastErr
 	}
-	var root struct {
-		responsesReply
-		Message string `json:"message"`
+	return data, nil
+}
+
+func (c *OpenAIResponses) completeResponsesAttempt(
+	ctx context.Context,
+	req *Request,
+) (data []byte, retryErr error, done bool, err error) {
+	body, err := req.ResponsesJSONBody(c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), c.provider.EffectiveReasoningOffStyle())
+	if err != nil {
+		return nil, nil, false, err
 	}
+	httpReq, err := c.makeRequest(ctx, "/responses", body, "application/json", req.AttemptID)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, nil, false, normalizeError(err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		apiErr := readHTTPError(ctx, resp)
+		if apiErr.Kind != ErrHTTP || !retryResponsesRequest(req, resp.StatusCode, apiErr.Body) {
+			return nil, nil, false, apiErr
+		}
+		return nil, apiErr, false, nil
+	}
+	data, readErr := readCompletionBody(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		return nil, nil, false, readErr
+	}
+	return data, nil, true, nil
+}
+
+type completedResponsesPayload struct {
+	responsesReply
+	Message string `json:"message"`
+}
+
+func decodeCompletedResponses(data []byte) (completedResponsesPayload, error) {
+	var root completedResponsesPayload
 	if err := json.Unmarshal(data, &root); err != nil {
-		return completedResponsesReply{}, &Error{Kind: ErrDecoding, Detail: "无法解析 Responses API 返回 JSON"}
+		return completedResponsesPayload{}, &Error{Kind: ErrDecoding, Detail: "无法解析 Responses API 返回 JSON"}
 	}
 	if root.Error != nil {
-		return completedResponsesReply{}, &Error{Kind: ErrStream, Detail: extractResponsesError(nil, root.Error, root.Message)}
+		return completedResponsesPayload{}, &Error{Kind: ErrStream, Detail: extractResponsesError(nil, root.Error, root.Message)}
 	}
+	return root, nil
+}
 
-	var textParts []string
-	var toolCalls []models.LLMToolCall
-	for _, item := range root.Output {
-		switch item.Type {
-		case "message":
-			for _, part := range item.Content {
-				if (part.Type == "output_text" || part.Type == "text") && part.Text != "" {
-					textParts = append(textParts, part.Text)
-				}
-			}
-		case "function_call":
-			name := strings.TrimSpace(item.Name)
-			if name == "" {
-				continue
-			}
-			callID := item.CallID
-			if callID == "" {
-				callID = item.ID
-			}
-			if callID == "" {
-				callID = models.NewID()
-			}
-			toolCalls = append(toolCalls, models.LLMToolCall{
-				ID:           callID,
-				FunctionName: name,
-				Arguments:    normalizeToolArgs(item.Arguments),
-			})
-		}
-	}
+func completedResponsesContent(root completedResponsesPayload) ([]string, []models.LLMToolCall) {
+	textParts := responsesTextParts(root.Output)
 	if len(textParts) == 0 && root.OutputText != "" {
 		textParts = append(textParts, root.OutputText)
 	}
-	prose, reasoning := StripThinkTags(strings.Join(textParts, ""), false)
+	return textParts, responsesToolCalls(root.Output)
+}
+
+func responsesTextParts(items []responsesItem) []string {
+	var textParts []string
+	for _, item := range items {
+		if item.Type != "message" {
+			continue
+		}
+		for _, part := range item.Content {
+			if (part.Type == "output_text" || part.Type == "text") && part.Text != "" {
+				textParts = append(textParts, part.Text)
+			}
+		}
+	}
+	return textParts
+}
+
+func responsesToolCalls(items []responsesItem) []models.LLMToolCall {
+	var toolCalls []models.LLMToolCall
+	for _, item := range items {
+		if item.Type != "function_call" {
+			continue
+		}
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			continue
+		}
+		callID := item.CallID
+		if callID == "" {
+			callID = item.ID
+		}
+		if callID == "" {
+			callID = models.NewID()
+		}
+		toolCalls = append(toolCalls, models.LLMToolCall{
+			ID:           callID,
+			FunctionName: name,
+			Arguments:    normalizeToolArgs(item.Arguments),
+		})
+	}
+	return toolCalls
+}
+
+func completedResponsesFinishReason(root completedResponsesPayload) FinishReason {
 	var finishReason FinishReason
 	if root.IncompleteDetails != nil {
 		finishReason = normalizeFinishReason(root.IncompleteDetails.Reason)
@@ -106,18 +165,22 @@ func (c *OpenAIResponses) performComplete(ctx context.Context, request Request) 
 	if finishReason.reason == "" {
 		finishReason = normalizeFinishReason(root.Status)
 	}
-	if root.Usage != nil && c.onUsage != nil {
-		emitted := prose != "" || len(toolCalls) > 0
-		if total := ResolveUsage(root.Usage.InputTokens, root.Usage.OutputTokens, root.Usage.TotalTokens, req, prose, reasoning, toolCalls, emitted); total > 0 {
-			c.onUsage(total)
-		}
+	return finishReason
+}
+
+func (c *OpenAIResponses) reportCompletedResponsesUsage(
+	root completedResponsesPayload,
+	req Request,
+	prose, reasoning string,
+	toolCalls []models.LLMToolCall,
+) {
+	if root.Usage == nil || c.onUsage == nil {
+		return
 	}
-	return completedResponsesReply{
-		text:         prose,
-		reasoning:    reasoning,
-		toolCalls:    toolCalls,
-		finishReason: finishReason,
-	}, nil
+	emitted := prose != "" || len(toolCalls) > 0
+	if total := ResolveUsage(root.Usage.InputTokens, root.Usage.OutputTokens, root.Usage.TotalTokens, req, prose, reasoning, toolCalls, emitted); total > 0 {
+		c.onUsage(total)
+	}
 }
 
 // Complete sends a non-streaming request and returns the prose.

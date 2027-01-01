@@ -3,9 +3,11 @@ package revision
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
+	"frthink/internal/textutil"
 )
 
 // SystemPrompt is the verbatim v0.8.405 system message for BUBBLE_REVISION
@@ -117,7 +119,7 @@ func buildUserPrompt(batch Batch, allSentences []Sentence, mode Mode, ctx Contex
 				prevText := strings.TrimSpace(allSentences[s.Index-1].Text)
 				if prevText != "" {
 					b.WriteString("[上文] ")
-					b.WriteString(truncateRunes(prevText, PrevSentenceMaxRunes, false))
+					b.WriteString(textutil.HeadRunes(prevText, PrevSentenceMaxRunes))
 					b.WriteByte('\n')
 				}
 			}
@@ -127,10 +129,10 @@ func buildUserPrompt(batch Batch, allSentences []Sentence, mode Mode, ctx Contex
 	if len(batch.PrevNeighbors) > 0 || len(batch.NextNeighbors) > 0 {
 		b.WriteString("\n【邻接只读｜仅供参考，不得输出修改】\n")
 		for _, n := range batch.PrevNeighbors {
-			fmt.Fprintf(&b, "[只读 %s] %s\n", n.ID, truncateRunes(strings.TrimRight(n.Text, "\r\n"), NeighborMaxRunes, true))
+			fmt.Fprintf(&b, "[只读 %s] %s\n", n.ID, textutil.TruncateRunes(strings.TrimRight(n.Text, "\r\n"), NeighborMaxRunes))
 		}
 		for _, n := range batch.NextNeighbors {
-			fmt.Fprintf(&b, "[只读 %s] %s\n", n.ID, truncateRunes(strings.TrimRight(n.Text, "\r\n"), NeighborMaxRunes, true))
+			fmt.Fprintf(&b, "[只读 %s] %s\n", n.ID, textutil.TruncateRunes(strings.TrimRight(n.Text, "\r\n"), NeighborMaxRunes))
 		}
 	}
 
@@ -157,8 +159,8 @@ func normalizeRules(rules []string) []string {
 			continue
 		}
 		seen[r] = struct{}{}
-		r = truncateRunes(r, maxRuleRunes, false)
-		rLen := len([]rune(r))
+		r = textutil.HeadRunes(r, maxRuleRunes)
+		rLen := utf8.RuneCountInString(r)
 		if len(out) >= maxRuleCount || totalRunes+rLen > maxRuleTotalRunes {
 			break
 		}

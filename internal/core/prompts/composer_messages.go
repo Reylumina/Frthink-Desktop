@@ -6,32 +6,9 @@ import (
 	"io"
 	"math/bits"
 	"strings"
-	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
-
-// CodePointTail returns the last limit code points. A limit below one returns an
-// empty string: the slice it would build starts before the first rune and panics,
-// and a caller that computed a tail length can land on a negative value when the
-// manuscript is short.
-func CodePointTail(text string, limit int) string {
-	if limit < 1 || text == "" {
-		return ""
-	}
-	if limit >= len(text) {
-		return text
-	}
-	i := len(text)
-	for count := 0; i > 0 && count < limit; count++ {
-		_, size := utf8.DecodeLastRuneInString(text[:i])
-		i -= size
-	}
-	if i == 0 {
-		return text
-	}
-	return text[i:]
-}
 
 // ShortHash is the 12-hex block-key hash (FNV-1a 64).
 func ShortHash(text string) string {
@@ -152,18 +129,6 @@ func CorpusMessages(rules string, fragments, categories []string) []models.LLMMe
 	}
 }
 
-// TranslationMessages builds the translation request.
-func TranslationMessages(segment string) []models.LLMMessage {
-	return []models.LLMMessage{models.SystemMessage(TranslationSystem), models.UserMessage(segment)}
-}
-
-// TranslationSystemWithGlossary returns the translation system instruction
-// with up to 16 longest-first matching glossary entries appended to its tail
-// (spec/04-prompts.md P59 / spec/07-translation-sync.md §2.2).
-func TranslationSystemWithGlossary(segment string, glossary []models.TranslationGlossaryEntry) string {
-	return renderTranslationSystem(models.MatchGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment))
-}
-
 // TranslationWithGlossaryHits builds messages and returns the expected system for pre-matched hits.
 func TranslationWithGlossaryHits(segment string, hits []models.TranslationGlossaryEntry) (string, []models.LLMMessage) {
 	system := renderTranslationSystem(hits)
@@ -187,15 +152,6 @@ func renderTranslationSystem(hits []models.TranslationGlossaryEntry) string {
 		b.WriteString(entry.Target)
 	}
 	return b.String()
-}
-
-// TranslationWithGlossary builds the translation request with up to 16
-// longest-first matching glossary entries appended to the system message tail
-// (spec/04-prompts.md P59 / spec/07-translation-sync.md §2.2), keeping the
-// user message verbatim as segment.
-func TranslationWithGlossary(segment string, glossary []models.TranslationGlossaryEntry) []models.LLMMessage {
-	_, messages := TranslationWithGlossaryHits(segment, models.MatchGlossary(glossary, segment, models.MaxTranslationGlossaryHitsPerSegment))
-	return messages
 }
 
 // CreateCharacterCardTool is the only function-calling tool.

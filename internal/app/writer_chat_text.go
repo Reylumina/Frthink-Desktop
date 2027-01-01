@@ -192,55 +192,63 @@ func (c *writerController) mutateWritingPlans(s *Session, bumpRev bool, fn func(
 }
 
 func (c *writerController) writingPlanStrip(s *Session) {
-	a := c.app
 	ui.Dynamic(func() {
 		c.writerControlsRev.Get()
 		c.writerChatRev.Get()
-		active := s.Payload.ActiveWritingPlan()
 		writerview.RenderWritingPlanStrip(writerview.WritingPlanStripProps{
-			Plan:            active,
+			Plan:            s.Payload.ActiveWritingPlan(),
 			SavedPlans:      s.Payload.WritingPlans,
 			BodyChars:       bodyCharacterCount(s),
 			Generating:      c.planGenerating,
 			GeneratingLabel: c.planGeneratingLabel,
-			OnAdvance: func() {
-				if active == nil {
-					return
-				}
-				advance := func() {
-					c.mutateWritingPlans(s, true, func() bool {
-						updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, active.ID, nil)
-						if ok {
-							s.Payload.WritingPlans = updated
-						}
-						return ok
-					})
-				}
-				if s.Streaming {
-					a.confirm.ask("回复尚未确认入稿，完成本阶段？", "推进后下一轮将切换到新阶段。", false, advance)
-					return
-				}
-				advance()
-			},
-			OnToggleEnabled: func() {
-				if active == nil {
-					return
-				}
-				c.togglePlanEnabled(s, active.ID)
-			},
-			OnOpenDialog: func() {
-				c.planErrorText = ""
-				if p := c.selectedOrActivePlan(s); p != nil {
-					c.planSelectedID = p.ID
-				}
-				writeSignal(a, c.planOpen, true)
-				bumpRevSignal(a, &c.writerControlsRev)
-			},
-			OnSelectPlan: func(planID string) {
-				c.enablePlanByID(s, planID)
-			},
+			Actions:         c,
 		})
 	})
+}
+
+func (c *writerController) AdvanceWritingPlan() {
+	s := c.session
+	active := s.Payload.ActiveWritingPlan()
+	if active == nil {
+		return
+	}
+	if s.Streaming {
+		planID := active.ID
+		c.app.confirm.ask("回复尚未确认入稿，完成本阶段？", "推进后下一轮将切换到新阶段。", false, func() {
+			c.advanceWritingPlanNow(s, planID)
+		})
+		return
+	}
+	c.advanceWritingPlanNow(s, active.ID)
+}
+
+func (c *writerController) advanceWritingPlanNow(s *Session, planID string) {
+	c.mutateWritingPlans(s, true, func() bool {
+		updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, planID, nil)
+		if ok {
+			s.Payload.WritingPlans = updated
+		}
+		return ok
+	})
+}
+
+func (c *writerController) OpenWritingPlan() {
+	a := c.app
+	c.planErrorText = ""
+	if p := c.selectedOrActivePlan(c.session); p != nil {
+		c.planSelectedID = p.ID
+	}
+	writeSignal(a, c.planOpen, true)
+	bumpRevSignal(a, &c.writerControlsRev)
+}
+
+func (c *writerController) SelectWritingPlan(planID string) {
+	c.planSelectedID = planID
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) CloseWritingPlan() {
+	writeSignal(c.app, c.planOpen, false)
 }
 
 func (c *writerController) mutatePlanByID(s *Session, planID string, bumpRev bool, fn func(*models.WritingPlan) bool) {
@@ -256,16 +264,6 @@ func (c *writerController) mutatePlanByID(s *Session, planID string, bumpRev boo
 }
 
 func (c *writerController) writingPlanDialog(s *Session) {
-	a := c.app
-	mutStage := func(planID string, idx int, bump bool, fn func(*models.WritingPlanStage)) {
-		c.mutatePlanByID(s, planID, bump, func(p *models.WritingPlan) bool {
-			if idx < 0 || idx >= len(p.Stages) {
-				return false
-			}
-			fn(&p.Stages[idx])
-			return true
-		})
-	}
 	ui.Dialog(c.planOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()
@@ -273,76 +271,95 @@ func (c *writerController) writingPlanDialog(s *Session) {
 				Active: c.selectedOrActivePlan(s), SavedPlans: s.Payload.WritingPlans,
 				GoalSig: c.planGoalSig, TargetWordsSig: c.planTargetWordsSig, RevisionNoteSig: c.planRevisionNoteSig,
 				Generating: c.planGenerating, GeneratingLabel: c.planGeneratingLabel, ErrorText: c.planErrorText,
-				OnClose:         func() { writeSignal(a, c.planOpen, false) },
-				OnGenerate:      func(goal string, words int) { c.generateWritingPlan(s, goal, words) },
-				OnPatch:         func(planID, note string) { c.patchWritingPlan(s, planID, note) },
-				OnToggleEnabled: func(planID string) { c.togglePlanEnabled(s, planID) },
-				OnSelectPlan:    func(planID string) { c.planSelectedID = planID; bumpRevSignal(a, &c.writerControlsRev) },
-				OnSetStage: func(planID string, idx int) {
-					c.mutateWritingPlans(s, true, func() bool {
-						updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, planID, &idx)
-						if ok {
-							s.Payload.WritingPlans = updated
-						}
-						return ok
-					})
-				},
-				OnAddStage: func(planID string) {
-					c.mutatePlanByID(s, planID, true, func(p *models.WritingPlan) bool {
-						if len(p.Stages) >= models.WritingPlanMaxStages {
-							return false
-						}
-						p.Stages = append(p.Stages, models.WritingPlanStage{
-							ID:               models.NewID(),
-							Title:            fmt.Sprintf("阶段 %d", len(p.Stages)+1),
-							WordSharePercent: 10,
-							Status:           models.WritingPlanStagePending,
-						})
-						p.Normalize()
-						return true
-					})
-				},
-				OnDeleteStage: func(planID string, idx int) {
-					c.mutatePlanByID(s, planID, true, func(p *models.WritingPlan) bool {
-						if len(p.Stages) <= 2 || idx < 0 || idx >= len(p.Stages) {
-							return false
-						}
-						p.Stages = slices.Delete(p.Stages, idx, idx+1)
-						p.Normalize()
-						return true
-					})
-				},
-				OnUpdateStageTitle: func(id string, idx int, v string) {
-					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.Title = v })
-				},
-				OnUpdateStageShare: func(id string, idx int, v int) {
-					c.mutatePlanByID(s, id, true, func(p *models.WritingPlan) bool {
-						if idx < 0 || idx >= len(p.Stages) {
-							return false
-						}
-						p.Stages[idx].WordSharePercent = max(models.WritingPlanMinShare, min(models.WritingPlanMaxShare, v))
-						p.Normalize()
-						return true
-					})
-				},
-				OnUpdateStageOutline: func(id string, idx int, v string) {
-					mutStage(id, idx, false, func(st *models.WritingPlanStage) { st.Outline = v })
-				},
-				OnDeletePlan: func(planID string) {
-					c.mutateWritingPlans(s, true, func() bool {
-						s.Payload.WritingPlans = slices.DeleteFunc(s.Payload.WritingPlans, func(p models.WritingPlan) bool { return p.ID == planID })
-						if c.planSelectedID == planID {
-							c.planSelectedID = ""
-						}
-						return true
-					})
-				},
+				Actions: c,
+				Stages:  c,
 			})
 		})
 	})
 }
 
-func (c *writerController) enablePlanByID(s *Session, planID string) {
+func (c *writerController) SetWritingPlanStage(planID string, idx int) {
+	s := c.session
+	c.mutateWritingPlans(s, true, func() bool {
+		updated, ok := models.AdvancePlanInList(s.Payload.WritingPlans, planID, &idx)
+		if ok {
+			s.Payload.WritingPlans = updated
+		}
+		return ok
+	})
+}
+
+func (c *writerController) AddWritingPlanStage(planID string) {
+	c.mutatePlanByID(c.session, planID, true, func(p *models.WritingPlan) bool {
+		if len(p.Stages) >= models.WritingPlanMaxStages {
+			return false
+		}
+		p.Stages = append(p.Stages, models.WritingPlanStage{
+			ID:               models.NewID(),
+			Title:            fmt.Sprintf("阶段 %d", len(p.Stages)+1),
+			WordSharePercent: 10,
+			Status:           models.WritingPlanStagePending,
+		})
+		p.Normalize()
+		return true
+	})
+}
+
+func (c *writerController) DeleteWritingPlanStage(planID string, idx int) {
+	c.mutatePlanByID(c.session, planID, true, func(p *models.WritingPlan) bool {
+		if len(p.Stages) <= 2 || idx < 0 || idx >= len(p.Stages) {
+			return false
+		}
+		p.Stages = slices.Delete(p.Stages, idx, idx+1)
+		p.Normalize()
+		return true
+	})
+}
+
+func (c *writerController) UpdateWritingPlanStageTitle(planID string, idx int, title string) {
+	c.mutatePlanByID(c.session, planID, false, func(p *models.WritingPlan) bool {
+		if idx < 0 || idx >= len(p.Stages) {
+			return false
+		}
+		p.Stages[idx].Title = title
+		return true
+	})
+}
+
+func (c *writerController) UpdateWritingPlanStageShare(planID string, idx int, percent int) {
+	c.mutatePlanByID(c.session, planID, true, func(p *models.WritingPlan) bool {
+		if idx < 0 || idx >= len(p.Stages) {
+			return false
+		}
+		p.Stages[idx].WordSharePercent = max(models.WritingPlanMinShare, min(models.WritingPlanMaxShare, percent))
+		p.Normalize()
+		return true
+	})
+}
+
+func (c *writerController) UpdateWritingPlanStageOutline(planID string, idx int, outline string) {
+	c.mutatePlanByID(c.session, planID, false, func(p *models.WritingPlan) bool {
+		if idx < 0 || idx >= len(p.Stages) {
+			return false
+		}
+		p.Stages[idx].Outline = outline
+		return true
+	})
+}
+
+func (c *writerController) DeleteWritingPlan(planID string) {
+	s := c.session
+	c.mutateWritingPlans(s, true, func() bool {
+		s.Payload.WritingPlans = slices.DeleteFunc(s.Payload.WritingPlans, func(p models.WritingPlan) bool { return p.ID == planID })
+		if c.planSelectedID == planID {
+			c.planSelectedID = ""
+		}
+		return true
+	})
+}
+
+func (c *writerController) EnableWritingPlan(planID string) {
+	s := c.session
 	c.mutateWritingPlans(s, true, func() bool {
 		for i := range s.Payload.WritingPlans {
 			s.Payload.WritingPlans[i].Enabled = s.Payload.WritingPlans[i].ID == planID
@@ -355,13 +372,14 @@ func (c *writerController) enablePlanByID(s *Session, planID string) {
 	})
 }
 
-func (c *writerController) togglePlanEnabled(s *Session, planID string) {
+func (c *writerController) ToggleWritingPlanEnabled(planID string) {
+	s := c.session
 	for i := range s.Payload.WritingPlans {
 		if s.Payload.WritingPlans[i].ID != planID {
 			continue
 		}
 		if !s.Payload.WritingPlans[i].Enabled {
-			c.enablePlanByID(s, planID)
+			c.EnableWritingPlan(planID)
 			return
 		}
 		c.mutateWritingPlans(s, true, func() bool {
@@ -447,7 +465,8 @@ func (c *writerController) runPlanTask(
 	})
 }
 
-func (c *writerController) generateWritingPlan(s *Session, goal string, totalWords int) {
+func (c *writerController) GenerateWritingPlan(goal string, totalWords int) {
+	s := c.session
 	c.runPlanTask(s, "生成写作计划中…", "生成写作计划", "已生成并启用写作计划",
 		c.app.ai.GenerateWritingPlan,
 		func(plan models.WritingPlan) {
@@ -460,7 +479,8 @@ func (c *writerController) generateWritingPlan(s *Session, goal string, totalWor
 		}, goal, totalWords)
 }
 
-func (c *writerController) patchWritingPlan(s *Session, planID, note string) {
+func (c *writerController) PatchWritingPlan(planID, note string) {
+	s := c.session
 	if s == nil {
 		return
 	}
@@ -513,9 +533,11 @@ func (c *writerController) clearEnhancedResult() {
 func (c *writerController) renderWriterStatusStrips() {
 	st := c.rev
 	if st.running && !st.open.Get() {
-		writerview.RenderRevisionBackgroundHint(st.done, st.total, st.label, func() {
-			writeSignal(c.app, st.open, true)
-			bumpRevSignal(c.app, &c.writerControlsRev)
+		writerview.RenderRevisionBackgroundHint(writerview.RevisionHintProps{
+			Done:    st.done,
+			Total:   st.total,
+			Label:   st.label,
+			Actions: c,
 		})
 	}
 	if len(c.enhancedSteps) > 0 {
@@ -529,8 +551,24 @@ func (c *writerController) renderWriterStatusStrips() {
 			Revised:       st.lastEnhancedRevised,
 			ForbiddenHits: st.lastEnhancedHits,
 			DiffOpen:      st.enhancedDiffOpen,
+			Actions:       c,
 		})
 	}
+}
+
+func (c *writerController) ShowRevision() {
+	writeSignal(c.app, c.rev.open, true)
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) ToggleEnhancedDiff() {
+	writeSignal(c.app, c.rev.enhancedDiffOpen, !c.rev.enhancedDiffOpen.Peek())
+}
+
+func (c *writerController) ToggleNPCNotes(messageID string, open *ui.Signal[bool]) {
+	next := !open.Peek()
+	c.enhancedNPCNotesOpen[messageID] = next
+	open.Set(next)
 }
 
 func (c *writerController) openBubbleEdit(s *Session, message *models.ChatMessage) {
@@ -549,8 +587,9 @@ func (c *writerController) openBubbleEdit(s *Session, message *models.ChatMessag
 	bumpRevSignal(c.app, &c.writerControlsRev)
 }
 
-func (c *writerController) saveBubbleEdit(s *Session) {
+func (c *writerController) SaveBubbleEdit() {
 	a := c.app
+	s := c.session
 	st := c.rev
 	if s == nil || st.editMessageID == "" {
 		writeSignal(a, st.editOpen, false)
@@ -571,8 +610,11 @@ func (c *writerController) saveBubbleEdit(s *Session) {
 	a.Toast("已保存修改")
 }
 
-func (c *writerController) bubbleEditDialog(s *Session) {
-	a := c.app
+func (c *writerController) CloseBubbleEdit() {
+	writeSignal(c.app, c.rev.editOpen, false)
+}
+
+func (c *writerController) bubbleEditDialog() {
 	st := c.rev
 	ui.Dialog(st.editOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
@@ -580,8 +622,7 @@ func (c *writerController) bubbleEditDialog(s *Session) {
 			writerview.RenderBubbleEditDialog(panel, writerview.BubbleEditDialogProps{
 				Title:   st.editTitle,
 				TextSig: st.editTextSig,
-				OnSave:  func() { c.saveBubbleEdit(s) },
-				OnClose: func() { writeSignal(a, st.editOpen, false) },
+				Actions: c,
 			})
 		})
 	})
@@ -611,26 +652,37 @@ func (c *writerController) openBubbleTranslate(s *Session, message *models.ChatM
 }
 
 func (c *writerController) bubbleTranslateDialog() {
-	a := c.app
 	st := c.rev
 	ui.Dialog(st.translateOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()
 			writerview.RenderBubbleTranslateDialog(panel, writerview.BubbleTranslateDialogProps{
-				Loading:       st.translateLoading,
-				ErrorText:     st.translateError,
-				Text:          st.translateText,
-				OnRetranslate: st.bubbleRetranslate,
-				OnCopy:        func() { a.copyMessageText(st.translateText) },
-				OnClose: func() {
-					if st.translateLoading {
-						st.translateTask.Stop()
-						st.translateLoading = false
-					}
-					st.bubbleRetranslate = nil
-					writeSignal(a, st.translateOpen, false)
-				},
+				Loading:        st.translateLoading,
+				ErrorText:      st.translateError,
+				Text:           st.translateText,
+				CanRetranslate: st.bubbleRetranslate != nil,
+				Actions:        c,
 			})
 		})
 	})
+}
+
+func (c *writerController) RetranslateBubble() {
+	if c.rev.bubbleRetranslate != nil {
+		c.rev.bubbleRetranslate()
+	}
+}
+
+func (c *writerController) CopyTranslation() {
+	c.app.copyMessageText(c.rev.translateText)
+}
+
+func (c *writerController) CloseBubbleTranslate() {
+	st := c.rev
+	if st.translateLoading {
+		st.translateTask.Stop()
+		st.translateLoading = false
+	}
+	st.bubbleRetranslate = nil
+	writeSignal(c.app, st.translateOpen, false)
 }

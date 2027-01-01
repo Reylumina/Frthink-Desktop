@@ -244,15 +244,6 @@ const (
 	streamFinalized
 )
 
-// StreamSummary is the explicit semantic view of a stream.
-type StreamSummary struct {
-	VisibleChunks, ReasoningChunks, ToolCalls int
-	ReceivedTerminal, ReceivedDone            bool
-	FinishReason                              string
-	Undecodable                               int
-	HasContent                                bool
-}
-
 // StreamOutcome is the pure decision returned by finalize; Partial is derived
 // only for failed outcomes that retained content.
 type StreamOutcome struct {
@@ -392,15 +383,6 @@ func (s *streamState) hasContent() bool {
 	return s.visibleChunks > 0 || s.reasoningChunks > 0 || len(s.toolCalls) > 0
 }
 
-// Summary returns the explicit semantic state of the stream.
-func (s *streamState) Summary() StreamSummary {
-	return StreamSummary{
-		VisibleChunks: s.visibleChunks, ReasoningChunks: s.reasoningChunks, ToolCalls: len(s.toolCalls),
-		ReceivedTerminal: s.evidence&terminalProtocol != 0, ReceivedDone: s.evidence&terminalDone != 0,
-		FinishReason: s.finishReason.String(), Undecodable: s.undecodable, HasContent: s.hasContent(),
-	}
-}
-
 // finalize is the pure decision path: it folds buffered text and provider
 // metadata into an outcome without sending events or invoking onUsage.
 func (s *streamState) finalize(fin streamFinalization) StreamOutcome {
@@ -454,9 +436,11 @@ func (s *streamState) emit(out StreamOutcome) {
 }
 
 func (s *streamState) resolveUsage(fin streamFinalization, hasContent bool) (int, UsageDetail) {
-	detail := UsageDetail{PromptTokens: fin.PromptTokens, CompletionTokens: fin.CompletionTokens,
+	detail := UsageDetail{
+		PromptTokens: fin.PromptTokens, CompletionTokens: fin.CompletionTokens,
 		CacheReadTokens: fin.CacheReadTokens, CacheWriteTokens: fin.CacheWriteTokens,
-		Reported: fin.Reported || fin.PromptTokens > 0 || fin.CompletionTokens > 0}
+		Reported: fin.Reported || fin.PromptTokens > 0 || fin.CompletionTokens > 0,
+	}
 	return ResolveUsage(intPtrIfPositive(fin.PromptTokens), intPtrIfPositive(fin.CompletionTokens),
 		intPtrIfPositive(fin.TotalTokens), s.req, s.visible.String(), s.reasoning.String(),
 		s.toolCalls, hasContent), detail

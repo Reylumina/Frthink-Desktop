@@ -1,6 +1,8 @@
 package writerview
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -8,12 +10,31 @@ import (
 	"frthink/internal/kit"
 )
 
+// ReasoningActions records reasoning disclosure state.
+type ReasoningActions interface {
+	SetReasoningOpen(messageID string, open bool)
+}
+
+// ReplyActions handles reply collapse toggles and reasoning state.
+type ReplyActions interface {
+	ReasoningActions
+	ToggleReply(messageID string, open *ui.Signal[bool])
+}
+
+// ReasoningSource supplies a message's reasoning text.
+type ReasoningSource interface {
+	Reasoning(messageID string) string
+}
+
 // ReplyHeaderProps configures the identity line and collapse toggle above an
 // assistant reply.
 type ReplyHeaderProps struct {
-	Open            *ui.Signal[bool]
-	OnToggle        func()
-	RenderReasoning func()
+	MessageID    string
+	Open         *ui.Signal[bool]
+	ThinkingOpen *ui.Signal[bool]
+	Streaming    bool
+	Actions      ReplyActions
+	Reasoning    ReasoningSource
 }
 
 // ReplyHeaderRow renders the "码字机" collapse toggle and optional reasoning
@@ -54,12 +75,22 @@ func ReplyHeaderRow(props ReplyHeaderProps) {
 			)
 		})
 		toggle.OnClick(func() {
-			if props.OnToggle != nil {
-				props.OnToggle()
-			}
+			props.Actions.ToggleReply(props.MessageID, props.Open)
 		})
-		if props.RenderReasoning != nil {
-			props.RenderReasoning()
+		renderReasoning := func() {
+			if strings.TrimSpace(props.Reasoning.Reasoning(props.MessageID)) == "" {
+				return
+			}
+			ReasoningTrigger(ReasoningTriggerProps{
+				MessageID: props.MessageID,
+				Open:      props.ThinkingOpen,
+				Actions:   props.Actions,
+			})
+		}
+		if props.Streaming {
+			ui.Dynamic(renderReasoning)
+		} else {
+			renderReasoning()
 		}
 	})
 }
@@ -98,8 +129,9 @@ func MessageTokenLine(tokens int) {
 
 // ReasoningTriggerProps configures the "思考过程" collapsible disclosure trigger.
 type ReasoningTriggerProps struct {
-	Open     *ui.Signal[bool]
-	OnChange func(open bool)
+	MessageID string
+	Open      *ui.Signal[bool]
+	Actions   ReasoningActions
 }
 
 // ReasoningTrigger opens a reply's thinking from the line above the answer.
@@ -123,9 +155,7 @@ func ReasoningTrigger(props ReasoningTriggerProps) {
 	co := ui.CollapsibleBase(props.Open)
 	trigger := co.Trigger.Label("思考过程").Group().Style(triggerStyle...)
 	trigger.OnChange(func() {
-		if props.OnChange != nil {
-			props.OnChange(props.Open.Peek())
-		}
+		props.Actions.SetReasoningOpen(props.MessageID, props.Open.Peek())
 	})
 	trigger.Children(func() {
 		ui.Text("思考过程").Style(
@@ -225,26 +255,31 @@ func ProseParagraphs(paragraphs []string, fontFamily string, fontSize, lineHeigh
 	})
 }
 
+// VariantActions switches a reply's selected variant.
+type VariantActions interface {
+	SelectVariant(messageID string, delta int)
+}
+
 // VariantPickerProps configures the reply branch switcher.
 type VariantPickerProps struct {
-	Selected int
-	Total    int
-	OnPrev   func()
-	OnNext   func()
+	MessageID string
+	Selected  int
+	Total     int
+	Actions   VariantActions
 }
 
 // VariantPicker renders the previous/next version switcher with drawn chevrons.
 func VariantPicker(props VariantPickerProps) {
-	variantStep(kit.IconChevronRight, 180, "上一版本", props.OnPrev)
+	variantStep(kit.IconChevronRight, 180, "上一版本", props.Actions, props.MessageID, -1)
 	ui.Textf("%d/%d", props.Selected+1, props.Total).Style(
 		style.FontSize(design.TypeCaptionSize),
 		style.FontFeatures("tnum"),
 		kit.TextTertiary(),
 	)
-	variantStep(kit.IconChevronRight, 0, "下一版本", props.OnNext)
+	variantStep(kit.IconChevronRight, 0, "下一版本", props.Actions, props.MessageID, 1)
 }
 
-func variantStep(glyph *ui.SVG, rotation float32, label string, onClick func()) {
+func variantStep(glyph *ui.SVG, rotation float32, label string, actions VariantActions, messageID string, delta int) {
 	c := ui.Current()
 	button := kit.Clickable().Label(label).Tooltip(label).Group().Style(
 		style.Width(20),
@@ -272,8 +307,6 @@ func variantStep(glyph *ui.SVG, rotation float32, label string, onClick func()) 
 		)
 	})
 	button.OnClick(func() {
-		if onClick != nil {
-			onClick()
-		}
+		actions.SelectVariant(messageID, delta)
 	})
 }

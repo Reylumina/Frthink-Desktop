@@ -47,10 +47,15 @@ func (g StatsSnapshot) CacheRate() (float64, bool) {
 	return rate, true
 }
 
+// StatsActions handles generation stats popover dismissal.
+type StatsActions interface {
+	CloseStats()
+}
+
 // StatsPanelProps configures the generation stats popover.
 type StatsPanelProps struct {
 	Stats   StatsSnapshot
-	OnClose func()
+	Actions StatsActions
 }
 
 // CapsuleLabel formats the concise readout shown beside the send button.
@@ -130,9 +135,7 @@ func StatsPanel(panel ui.Element, props StatsPanelProps) {
 					)
 				}
 				kit.IconButton(kit.IconX, "收起").OnClick(func() {
-					if props.OnClose != nil {
-						props.OnClose()
-					}
+					props.Actions.CloseStats()
 				})
 			})
 			ui.Column().Style(style.Width(style.Fill)).Children(func() {

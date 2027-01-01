@@ -3,9 +3,7 @@ package app
 import (
 	"math"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
@@ -13,6 +11,7 @@ import (
 
 	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 // chatRailWidth is the visual gutter the anchor rail owns at the right edge
@@ -24,16 +23,6 @@ const chatRailWidth float32 = 14
 // 6 DIP across, but desktop hit areas are at least 32 DIP, so the cell takes
 // the full gutter and the dot stays aligned to the edge.
 const chatRailHitWidth float32 = 32
-
-// chatRailNodeHeight gives each node a 32 DIP tall target while the band fits.
-const chatRailNodeHeight float32 = 32
-
-// chatRailMinBand keeps two nodes from sitting on top of each other at the
-// middle of a tall pane.
-const chatRailMinBand float32 = 220
-
-// chatRailMaxBand keeps a long conversation's rail inside a short pane.
-const chatRailMaxBand float32 = 420
 
 // chatRailState is the rail's drag and click-jump state, kept beside the rail code.
 type chatRailState struct {
@@ -64,42 +53,6 @@ type chatTurn struct {
 	preview string
 }
 
-// chatTurnPreview collapses whitespace and keeps at most 20 runes without
-// splitting or converting the whole message into a rune slice.
-func chatTurnPreview(text string) string {
-	var b strings.Builder
-	b.Grow(64)
-	runes := 0
-	inSpace := true
-	truncated := false
-	for _, r := range text {
-		if unicode.IsSpace(r) {
-			if !inSpace && b.Len() > 0 {
-				if runes >= 20 {
-					truncated = true
-					break
-				}
-				b.WriteByte(' ')
-				runes++
-				inSpace = true
-			}
-			continue
-		}
-		if runes >= 20 {
-			truncated = true
-			break
-		}
-		b.WriteRune(r)
-		runes++
-		inSpace = false
-	}
-	out := strings.TrimRight(b.String(), " ")
-	if truncated {
-		return out + "…"
-	}
-	return out
-}
-
 // chatTurns lists the author's turns in order, cached on the session across
 // frames when the message slice shape has not changed.
 func chatTurns(s *Session) []chatTurn {
@@ -119,31 +72,13 @@ func chatTurns(s *Session) []chatTurn {
 		if message.Role != models.RoleUser {
 			continue
 		}
-		turns = append(turns, chatTurn{row: i, preview: chatTurnPreview(message.Content())})
+		turns = append(turns, chatTurn{row: i, preview: textutil.InlinePreview(message.Content(), 20)})
 	}
 	s.chatTurnsCache = turns
 	s.chatTurnsMsgCount = n
 	s.chatTurnsFirstID = firstID
 	s.chatTurnsLastID = lastID
 	return turns
-}
-
-// chatRailBand sizes the node column for n turns in a pane of the given
-// height. A short session gets a comfortable band, a longer one gives every
-// node 32 DIP until the band reaches the cap, and a short window caps it at
-// 60 percent of the pane.
-func chatRailBand(n int, height float32) float32 {
-	band := float32(n) * chatRailNodeHeight
-	if band < chatRailMinBand {
-		band = chatRailMinBand
-	}
-	if band > chatRailMaxBand {
-		band = chatRailMaxBand
-	}
-	if limit := height * 0.6; limit >= chatRailMinBand && band > limit {
-		band = limit
-	}
-	return band
 }
 
 // chatRailActiveMatch is the matched-geometry identity that lets the active
@@ -351,28 +286,15 @@ func (c *writerController) chatRail(s *Session) {
 		}
 	}
 	writerview.Rail(writerview.RailProps{
-		Items: items,
-		BandHeight: func(paneHeight float32) float32 {
-			return chatRailBand(len(turns), paneHeight)
-		},
+		Items:        items,
 		ActiveMotion: railAnchorMotion,
 		PressMotion:  motionPress,
-		OnPointer: func(row int, ev ui.PointerEvent, nodeHeight float32) {
-			c.handleRailPointer(s, row, ev, nodeHeight)
-		},
-		OnClick: func(row int) {
-			// A drag may have carried the pointer off this node. The last row the
-			// scrub reached is where the author was looking when they let go.
-			if c.rail.scrub != 0 {
-				row = c.rail.scrub - 1
-			}
-			c.chatRailJumpTo(s, row)
-			c.rail.scrub = 0
-		},
+		Actions:      c,
 	})
 }
 
-func (c *writerController) handleRailPointer(s *Session, row int, ev ui.PointerEvent, nodeHeight float32) {
+func (c *writerController) RailPointer(row int, ev ui.PointerEvent, nodeHeight float32) {
+	s := c.session
 	switch ev.Kind {
 	case ui.PointerMove:
 		if ev.Button != 0 {
@@ -395,6 +317,16 @@ func (c *writerController) handleRailPointer(s *Session, row int, ev ui.PointerE
 			c.rail.scrub = 0
 		}
 	}
+}
+
+func (c *writerController) RailClick(row int) {
+	// A drag may have carried the pointer off this node. The last row the
+	// scrub reached is where the author was looking when they let go.
+	if c.rail.scrub != 0 {
+		row = c.rail.scrub - 1
+	}
+	c.chatRailJumpTo(c.session, row)
+	c.rail.scrub = 0
 }
 
 // chatRailScrubTo scrolls once per node while the pointer is held. The row is

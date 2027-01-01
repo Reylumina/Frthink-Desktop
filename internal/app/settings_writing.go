@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/settingsview"
-	"frthink/internal/core/prompts"
+	"frthink/internal/engine/runtime"
 )
 
 // Writing settings tab: prompt integration, global writing behavior, conversation
@@ -49,12 +49,7 @@ func (c *settingsController) settingsPromptPage() {
 		flavorState = "已配置"
 	}
 	wbState := "出厂默认"
-	if (strings.TrimSpace(a.settings.WorldBuildInstruction) != "" &&
-		a.settings.WorldBuildInstruction != prompts.WorldBuildInstructionDefault) ||
-		(strings.TrimSpace(a.settings.PlotOutlineInstruction) != "" &&
-			a.settings.PlotOutlineInstruction != prompts.PlotOutlineInstructionDefault) ||
-		(strings.TrimSpace(a.settings.ImitationInstruction) != "" &&
-			a.settings.ImitationInstruction != prompts.ImitationInstructionDefault) {
+	if runtime.WritingInstructionsCustomized(a.settings) {
 		wbState = "已自定义"
 	}
 	hasSession := a.session != nil
@@ -132,19 +127,17 @@ func (c *settingsController) settingsWorldBuildPage() {
 		ImitationInstruction:   &a.settings.ImitationInstruction,
 		OnBack:                 func() { a.goBack(settingsRoute(settingsTabWriting)) },
 		OnReset: func() {
-			a.settings.WorldBuildInstruction = prompts.WorldBuildInstructionDefault
-			a.settings.PlotOutlineInstruction = prompts.PlotOutlineInstructionDefault
-			a.settings.ImitationInstruction = prompts.ImitationInstructionDefault
+			runtime.ResetWritingInstructions(&a.settings, runtime.ResetAllWritingInstructions)
 			a.scheduleSettingsSave()
 			a.Toast("已恢复全部提取指令默认值")
 		},
 		OnResetPlotOutline: func() {
-			a.settings.PlotOutlineInstruction = prompts.PlotOutlineInstructionDefault
+			runtime.ResetWritingInstructions(&a.settings, runtime.ResetPlotOutlineInstruction)
 			a.scheduleSettingsSave()
 			a.Toast("已恢复剧情事件提取默认指令")
 		},
 		OnResetImitation: func() {
-			a.settings.ImitationInstruction = prompts.ImitationInstructionDefault
+			runtime.ResetWritingInstructions(&a.settings, runtime.ResetImitationInstruction)
 			a.scheduleSettingsSave()
 			a.Toast("已恢复仿写模板提取默认指令")
 		},

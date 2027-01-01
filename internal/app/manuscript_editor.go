@@ -29,7 +29,7 @@ type bodyEditorLook struct {
 }
 
 func (a *App) bodyEditorLook(c *ui.Context) bodyEditorLook {
-	return bodyEditorLookFor(a.bodyTypography(), c.Theme())
+	return bodyEditorLookFor(a.BodyTypography(), c.Theme())
 }
 
 func bodyEditorLookFor(typography readerview.Typography, theme *ui.Theme) bodyEditorLook {

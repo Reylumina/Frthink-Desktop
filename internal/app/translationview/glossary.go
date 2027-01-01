@@ -2,7 +2,6 @@ package translationview
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -125,24 +124,4 @@ func glossaryEntryRow(p Props, entry models.TranslationGlossaryEntry) {
 			})
 		}
 	})
-}
-
-// ValidateGlossaryInput checks a candidate entry before adding it to a book's
-// glossary. It returns trimmed source/target text and an empty error string on
-// success.
-func ValidateGlossaryInput(existing []models.TranslationGlossaryEntry, rawSource, rawTarget string) (string, string, string) {
-	source, errMsg := models.ValidateGlossaryTerm(rawSource, "请填写原文", "原文最多 64 个字符")
-	if errMsg != "" {
-		return "", "", errMsg
-	}
-	target, errMsg := models.ValidateGlossaryTerm(rawTarget, "请填写译名", "译名最多 64 个字符")
-	if errMsg != "" {
-		return "", "", errMsg
-	}
-	if slices.ContainsFunc(existing, func(entry models.TranslationGlossaryEntry) bool {
-		return entry.Source == source
-	}) {
-		return "", "", "该原文已存在"
-	}
-	return source, target, ""
 }

@@ -45,6 +45,46 @@ type Session struct {
 	sessionSaveState
 }
 
+type streamBufferState struct {
+	streamContentBuf []byte
+	streamContentMsg string
+	streamContentVar int
+	streamContentSet bool
+	streamReasonBuf  []byte
+	streamReasonMsg  string
+	streamReasonVar  int
+	streamReasonSet  bool
+}
+
+type streamEstimateState struct {
+	// streamEst* tracks the running token estimate for the streaming reply,
+	// so a frame never rescans the whole accumulated text.
+	streamEstMsgID        string
+	streamEstVar          int
+	streamEstBodyTokens   int
+	streamEstReasonTokens int
+}
+
+type streamGenerationState struct {
+	// generation collects the live and last-finished numbers the status
+	// capsule reports. They are display data only; nothing in the request
+	// path reads them.
+	generation     generationStats
+	generationAt   time.Time
+	lastGeneration generationStats
+	// usageFloor is how many messages existed when the author reset the usage
+	// statistics; the per-turn chart counts only replies after it.
+	usageFloor int
+}
+
+type streamCacheState struct {
+	chatTurnsCache    []chatTurn
+	chatTurnsMsgCount int
+	chatTurnsFirstID  string
+	chatTurnsLastID   string
+	tokenCache        map[string]cachedMessageTokens
+}
+
 type sessionStreamState struct {
 	Streaming             bool
 	StreamingMessageID    string
@@ -58,45 +98,16 @@ type sessionStreamState struct {
 	StreamFaultCauseChain string
 	StreamStopped         bool
 	streamRun             int
-	streamContentBuf      []byte
-	streamContentMsg      string
-	streamContentVar      int
-	streamContentSet      bool
-	streamReasonBuf       []byte
-	streamReasonMsg       string
-	streamReasonVar       int
-	streamReasonSet       bool
-	// streamEst* tracks the running token estimate for the streaming reply,
-	// so a frame never rescans the whole accumulated text.
-	streamEstMsgID        string
-	streamEstVar          int
-	streamEstBodyTokens   int
-	streamEstReasonTokens int
+	streamBufferState
+	streamEstimateState
 	// AgentTask tracks live writing-agent status for the writer status strip,
 	// mirroring Android v0.8.405 AgentTaskUI.
 	AgentTask models.AgentTaskUI
-	// generation collects the live and last-finished numbers the status
-	// capsule reports. They are display data only; nothing in the request
-	// path reads them.
-	generation     generationStats
-	generationAt   time.Time
-	lastGeneration generationStats
-	// usageFloor is how many messages existed when the author reset the usage
-	// statistics; the per-turn chart counts only replies after it.
-	usageFloor int
-
-	chatTurnsCache    []chatTurn
-	chatTurnsMsgCount int
-	chatTurnsFirstID  string
-	chatTurnsLastID   string
-	tokenCache        map[string]cachedMessageTokens
+	streamGenerationState
+	streamCacheState
 }
 
-type sessionReader struct {
-	session                *Session
-	ReaderList             *ui.ListElement[int, int]
-	ReaderParagraphs       []models.Paragraph
-	readerWS               *workspace.Service
+type readerPrefixState struct {
 	readerPrefixRefs       []workspace.ReaderParagraphRef
 	readerPrefixPages      []int
 	readerPrefixStartPage  int
@@ -112,33 +123,22 @@ type sessionReader struct {
 	readerPrefixLoading    bool
 	readerPrefixLoadingFor int
 	readerPrefixRun        int
-	readerSearchTimer      *time.Timer
-	readerSearchCancel     context.CancelFunc
-	readerSearchRun        int
-	translatedCache        []models.Paragraph
-	translatedCacheVersion uint64
-	translatedCacheValid   bool
-	ReaderVersion          uint64
-	ReaderPrepared         bool
-	readerJumpPending      bool
-	readerJumpRow          int // row+1 to restore on the next reader mount; 0 none
-	ReaderMatches          []int
-	ReaderMatch            int
-	ReaderShowChapters     bool
-	ReaderTranslationMode  bool
-	ReaderDarkPage         bool
-	ReaderShowDisplay      ui.Signal[bool]
-	ReaderShowMore         ui.Signal[bool]
-	ReaderShowSearch       ui.Signal[bool]
-	chapterQuerySig        ui.Signal[string]
-	chapterFilterQuery     string
-	chapterFilterCount     int
-	chapterFiltered        []int
-	readerQuerySig         ui.Signal[string]
-	readerBodyRev          ui.Signal[uint64]
-	readerFontRev          ui.Signal[uint64]
-	chromeRev              ui.Signal[uint64]
+}
 
+type readerSearchState struct {
+	readerSearchTimer  *time.Timer
+	readerSearchCancel context.CancelFunc
+	readerSearchRun    int
+	ReaderMatches      []int
+	ReaderMatch        int
+	chapterQuerySig    ui.Signal[string]
+	chapterFilterQuery string
+	chapterFilterCount int
+	chapterFiltered    []int
+	readerQuerySig     ui.Signal[string]
+}
+
+type readerAnchorState struct {
 	// Derived continuation-anchor cache.
 	anchorMarkVersion  uint64
 	anchorMarkAnchor   int
@@ -146,6 +146,41 @@ type sessionReader struct {
 	anchorMarkRune     int
 	anchorMarkComputed bool
 	anchorMarkVisible  bool
+}
+
+type readerCacheState struct {
+	translatedCache        []models.Paragraph
+	translatedCacheVersion uint64
+	translatedCacheValid   bool
+	ReaderVersion          uint64
+	ReaderPrepared         bool
+	readerBodyRev          ui.Signal[uint64]
+	readerFontRev          ui.Signal[uint64]
+	chromeRev              ui.Signal[uint64]
+}
+
+type readerDisplayState struct {
+	readerJumpPending     bool
+	readerJumpRow         int // row+1 to restore on the next reader mount; 0 none
+	ReaderShowChapters    bool
+	ReaderTranslationMode bool
+	ReaderDarkPage        bool
+	ReaderShowDisplay     ui.Signal[bool]
+	ReaderShowMore        ui.Signal[bool]
+	ReaderShowSearch      ui.Signal[bool]
+}
+
+type sessionReader struct {
+	session          *Session
+	app              *App
+	ReaderList       *ui.ListElement[int, int]
+	ReaderParagraphs []models.Paragraph
+	readerWS         *workspace.Service
+	readerPrefixState
+	readerSearchState
+	readerAnchorState
+	readerCacheState
+	readerDisplayState
 }
 
 type sessionTranslator struct {
@@ -346,8 +381,8 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		Body:       body,
 		ChatScroll: ui.NewScrollState(),
 		WordCount:  body.Len(),
-		tokenCache: map[string]cachedMessageTokens{},
 	}
+	s.tokenCache = map[string]cachedMessageTokens{}
 	s.reader = &sessionReader{session: s}
 	s.translator = &sessionTranslator{
 		session:      s,

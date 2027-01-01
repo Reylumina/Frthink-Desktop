@@ -273,17 +273,6 @@ func NewEventCard(title string) EventCard {
 	}
 }
 
-// EventCardsFromLegacyTitles restores minimal cards from a title list.
-func EventCardsFromLegacyTitles(titles []string) []EventCard {
-	out := make([]EventCard, 0, len(titles))
-	for _, title := range titles {
-		if title != "" {
-			out = append(out, NewEventCard(title))
-		}
-	}
-	return out
-}
-
 // CorpusEntry is one reusable expression collected from the manuscript.
 type CorpusEntry struct {
 	ID        string   `json:"id"`

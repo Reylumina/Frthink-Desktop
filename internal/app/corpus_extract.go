@@ -8,6 +8,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
+	"frthink/internal/engine/runtime"
 )
 
 // startExtract extracts reusable sentences from pasted text into the selected
@@ -111,7 +112,7 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 			target.Entries = append(target.Entries, res.Entries...)
 		}
 		if len(processedKeys) > 0 {
-			target.ProcessedKeys = appendUnique(target.ProcessedKeys, processedKeys...)
+			target.ProcessedKeys = runtime.AppendUnique(target.ProcessedKeys, processedKeys...)
 		}
 		if len(res.Entries) > 0 || len(processedKeys) > 0 {
 			c.saveSettings()

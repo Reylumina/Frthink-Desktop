@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strconv"
 
@@ -23,28 +22,6 @@ type ExportProject struct {
 	Narrative       json.RawMessage
 	StoryGraph      json.RawMessage
 	RoleplayArchive json.RawMessage
-}
-
-// FullBackup is a decoded full backup. Settings is the raw settings object,
-// because Android backups and desktop local files write different key sets in it.
-type FullBackup struct {
-	Settings           json.RawMessage
-	CorpusLibrary      json.RawMessage
-	Projects           []Backup
-	ActiveProjectID    string
-	DeletionTombstones []models.ProjectDeletionTombstone
-	SharedSources      []models.LocalSourceDocument
-}
-
-type fullPayload struct {
-	FormatVersion      int                               `json:"formatVersion"`
-	CreatedAt          int64                             `json:"createdAt"`
-	Settings           json.RawMessage                   `json:"settings"`
-	Projects           []ProjectBackup                   `json:"projects"`
-	ActiveProjectID    string                            `json:"activeProjectId"`
-	CorpusLibrary      json.RawMessage                   `json:"corpusLibrary"`
-	DeletionTombstones []models.ProjectDeletionTombstone `json:"projectDeletionTombstones,omitempty"`
-	SharedSources      []models.LocalSourceDocument      `json:"sharedSources,omitempty"`
 }
 
 // FullBackupStream describes a full backup whose books and shared sources are
@@ -228,113 +205,6 @@ func writeIndentedLines(w io.Writer, raw []byte, prefix string) error {
 		start = end + 1
 	}
 	return nil
-}
-
-// ExportFullJSON writes every book and the shared settings as one readable
-// JSON document. It keeps the in-memory signature for callers with ready
-// projects; ExportFullBackup streams from disk through WriteFullJSON.
-func ExportFullJSON(settings any, projects []ExportProject, activeProjectID string, corpus any, tombstones []models.ProjectDeletionTombstone, sharedSources []models.LocalSourceDocument) ([]byte, error) {
-	var buffer bytes.Buffer
-	err := WriteFullJSON(&buffer, FullBackupStream{
-		Settings:          settings,
-		Corpus:            corpus,
-		ActiveProjectID:   activeProjectID,
-		Tombstones:        tombstones,
-		ProjectCount:      len(projects),
-		ProjectAt:         func(index int) (ExportProject, error) { return projects[index], nil },
-		SharedSourceCount: len(sharedSources),
-		SharedSourceAt:    func(index int) (models.LocalSourceDocument, error) { return sharedSources[index], nil },
-	})
-	if err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
-}
-
-// ReadFull parses a full backup from disk. A single-book JSON is rejected;
-// use ReadFile for that.
-func ReadFull(path string) (FullBackup, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return FullBackup{}, err
-	}
-	if info.Size() > MaxBytes {
-		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
-	}
-	resolved, temporary, err := resolveArchiveFile(path)
-	if err != nil {
-		return FullBackup{}, err
-	}
-	if temporary {
-		defer func() { _ = os.Remove(resolved) }()
-	}
-	data, err := os.ReadFile(resolved)
-	if err != nil {
-		return FullBackup{}, err
-	}
-	return parseFullPlain(data)
-}
-
-// ParseFull reads a full backup JSON or .frthink envelope. Unlike Parse, it
-// keeps the settings object and the active project id.
-func ParseFull(data []byte) (FullBackup, error) {
-	if len(data) > MaxBytes {
-		return FullBackup{}, fmt.Errorf("存档超过 300 MiB，拒绝读取")
-	}
-	plain, err := unwrapEnvelope(data)
-	if err != nil {
-		return FullBackup{}, err
-	}
-	return parseFullPlain(plain)
-}
-
-func parseFullPlain(plain []byte) (FullBackup, error) {
-	var inner fullPayload
-	if err := json.Unmarshal(plain, &inner); err != nil {
-		return FullBackup{}, fmt.Errorf("存档内容无法解析：%w", err)
-	}
-	if err := validateFormatVersion(inner.FormatVersion); err != nil {
-		return FullBackup{}, err
-	}
-	if len(inner.Settings) == 0 || string(inner.Settings) == "null" {
-		return FullBackup{}, fmt.Errorf("这不是全量备份：单本书的存档请用「导入书项目」")
-	}
-	tombstones := make([]models.ProjectDeletionTombstone, 0, len(inner.DeletionTombstones))
-	tombstoned := make(map[string]bool, len(inner.DeletionTombstones))
-	for _, item := range inner.DeletionTombstones {
-		if item.ProjectID == "" || item.MarkedAt <= 0 {
-			continue
-		}
-		tombstones = append(tombstones, item)
-		tombstoned[item.ProjectID] = true
-	}
-	keptItems := make([]ProjectBackup, 0, len(inner.Projects))
-	projects := make([]Backup, 0, len(inner.Projects))
-	for _, item := range inner.Projects {
-		// A tombstone in the same archive wins over the book it names: the
-		// deleting device wrote both, and the archive should not undo a delete.
-		if tombstoned[item.ProjectID] {
-			continue
-		}
-		keptItems = append(keptItems, item)
-		if err := validateSnapshotSchemaVersion(item.Snapshot.SchemaVersion); err != nil {
-			return FullBackup{}, err
-		}
-		projects = append(projects, importProject(item))
-	}
-	idMap := remapProjectRelations(keptItems, projects)
-	activeProjectID := inner.ActiveProjectID
-	if mapped, ok := idMap[activeProjectID]; ok {
-		activeProjectID = mapped
-	}
-	return FullBackup{
-		Settings:           inner.Settings,
-		CorpusLibrary:      inner.CorpusLibrary,
-		Projects:           projects,
-		ActiveProjectID:    activeProjectID,
-		DeletionTombstones: tombstones,
-		SharedSources:      append([]models.LocalSourceDocument(nil), inner.SharedSources...),
-	}, nil
 }
 
 func buildProjectBackup(item ExportProject, now int64) ProjectBackup {

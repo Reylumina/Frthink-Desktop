@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 )
 
 // removeByID deletes the first element whose id matches target, returning the
@@ -29,4 +30,24 @@ func indexTexts(values []string) []indexedText {
 		out[i] = indexedText{index: i, text: text}
 	}
 	return out
+}
+
+func trimmedStrings(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func splitStyleTags(raw string) []string {
+	return trimmedStrings(strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == '、'
+	}))
+}
+
+func splitStyleLines(raw string) []string {
+	return trimmedStrings(slices.Collect(strings.Lines(raw)))
 }

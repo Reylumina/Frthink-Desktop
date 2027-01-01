@@ -152,12 +152,6 @@ func Render(template string, values map[string]string) string {
 	return strings.NewReplacer(pairs...).Replace(template)
 }
 
-// CharacterBlock renders one character card (P11). Empty fields are dropped
-// line by line; lines without a full-width colon (the heading) stay.
-func CharacterBlock(card models.CharacterCard) string {
-	return CharacterBlockForAnchor(card, false)
-}
-
 // CharacterBlockForAnchor renders one character card (P11) aligned with Android
 // v0.8.405. When trimForAnchor is true (continuationAnchorOffset >= 0), goals,
 // aliases, and custom entries are omitted.

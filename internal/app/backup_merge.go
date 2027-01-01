@@ -13,10 +13,6 @@ import (
 // without an App. This file applies merged documents through the settings
 // service.
 
-func backupCorpusNodeFrom(settings models.AppSettings) any {
-	return workspace.BackupCorpusNode(settings)
-}
-
 func (a *App) mergeImportedSettings(
 	settingsRaw, corpusRaw json.RawMessage,
 	universe []models.UniverseEntry,

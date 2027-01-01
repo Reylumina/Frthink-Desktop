@@ -13,6 +13,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/pccore"
 	"frthink/internal/core/prompts"
+	"frthink/internal/textutil"
 )
 
 // MinCompletionTokens keeps room for a structured extraction or distillation
@@ -395,10 +396,6 @@ func runHeavyTargetedReread(
 	if onProgress != nil {
 		onProgress(totalChunks, totalChunks, "rereading")
 	}
-	runes := []rune(sourceText)
-	if len(runes) > maxHeavyRereadRunes {
-		runes = runes[:maxHeavyRereadRunes]
-	}
 	var user strings.Builder
 	user.WriteString("【重型定向补读】请结合正文片段补全以下待确认信息：\n")
 	if len(questions) > 0 {
@@ -414,7 +411,7 @@ func runHeavyTargetedReread(
 		}
 	}
 	user.WriteString("\n【正文片段】\n")
-	user.WriteString(string(runes))
+	user.WriteString(textutil.HeadRunes(sourceText, maxHeavyRereadRunes))
 	req := baseReq
 	req.Messages = []models.LLMMessage{
 		models.SystemMessage(heavyDistillSystemPrompt),

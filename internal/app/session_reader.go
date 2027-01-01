@@ -12,17 +12,14 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
+	"frthink/internal/textutil"
 )
-
-func (r *sessionReader) resetReaderPageCache() {
-	r.readerPages.Reset()
-}
 
 func (r *sessionReader) readerPageCache() *workspace.BodyPageCache {
 	return r.readerPages.Configure(r.readerWS, r.session.Project.ID, workspace.PageCacheEntries)
 }
 
-func (r *sessionReader) readerParagraphCount() int {
+func (r *sessionReader) ParagraphCount() int {
 	n := len(r.readerPrefixRefs)
 	if n == 0 {
 		return len(r.ReaderParagraphs)
@@ -34,7 +31,7 @@ func (r *sessionReader) readerParagraphCount() int {
 	return count
 }
 
-func (r *sessionReader) readerParagraphUTF16(index int) int {
+func (r *sessionReader) ParagraphUTF16(index int) int {
 	if index < 0 {
 		return 0
 	}
@@ -65,7 +62,7 @@ func (r *sessionReader) resolveReaderWindowIndex(index int) (int, bool) {
 	return winIndex, winIndex >= 0 && winIndex < len(r.ReaderParagraphs)
 }
 
-func (r *sessionReader) readerParagraphAt(index int) (models.Paragraph, bool) {
+func (r *sessionReader) ParagraphAt(index int) (models.Paragraph, bool) {
 	if index < 0 {
 		return models.Paragraph{}, false
 	}
@@ -166,8 +163,8 @@ func (r *sessionReader) SyncReader(a *App) {
 	if r.readerJumpPending {
 		r.readerJumpPending = false
 	} else if !r.readerPrefixLoading && r.ReaderList != nil {
-		if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.readerParagraphCount() {
-			s.Payload.ReaderOffset = r.readerParagraphUTF16(first)
+		if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.ParagraphCount() {
+			s.Payload.ReaderOffset = r.ParagraphUTF16(first)
 		}
 	}
 }
@@ -358,9 +355,9 @@ func (r *sessionReader) refreshReaderMatches() {
 		r.ReaderMatch = 0
 		return
 	}
-	count := r.readerParagraphCount()
+	count := r.ParagraphCount()
 	for i := range count {
-		paragraph, ok := r.readerParagraphAt(i)
+		paragraph, ok := r.ParagraphAt(i)
 		if ok && strings.Contains(strings.ToLower(paragraph.Text), query) {
 			r.ReaderMatches = append(r.ReaderMatches, i)
 			if len(r.ReaderMatches) >= 200 {
@@ -388,20 +385,20 @@ func (r *sessionReader) SetReaderQuery(query string) {
 }
 
 func (r *sessionReader) readerIndexForOffset(offset int) int {
-	count := r.readerParagraphCount()
+	count := r.ParagraphCount()
 	if count == 0 {
 		return -1
 	}
 	index := max(sort.Search(count, func(i int) bool {
-		return r.readerParagraphUTF16(i) > offset
+		return r.ParagraphUTF16(i) > offset
 	})-1, 0)
 	return index
 }
 
 func (r *sessionReader) readerTopOffset() int {
 	if r.ReaderList != nil {
-		if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.readerParagraphCount() {
-			return r.readerParagraphUTF16(first)
+		if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.ParagraphCount() {
+			return r.ParagraphUTF16(first)
 		}
 	}
 	return r.session.Payload.ReaderOffset
@@ -465,13 +462,9 @@ func (r *sessionReader) readerBookmarkLabel(offset int) string {
 		}
 	}
 	if idx := r.readerIndexForOffset(offset); idx >= 0 {
-		if p, ok := r.readerParagraphAt(idx); ok {
+		if p, ok := r.ParagraphAt(idx); ok {
 			if text := strings.TrimSpace(p.Text); text != "" {
-				runes := []rune(text)
-				if len(runes) > 18 {
-					return string(runes[:18]) + "…"
-				}
-				return text
+				return textutil.TruncateRunes(text, 18)
 			}
 		}
 	}
@@ -577,13 +570,13 @@ func (r *sessionReader) StepReaderParagraph(delta int) {
 		r.stepTranslatedParagraph(delta)
 		return
 	}
-	count := r.readerParagraphCount()
+	count := r.ParagraphCount()
 	if count == 0 {
 		return
 	}
 	current := max(r.readerIndexForOffset(r.readerTopOffset()), 0)
 	next := max(0, min(count-1, current+delta))
-	r.session.Payload.ReaderOffset = r.readerParagraphUTF16(next)
+	r.session.Payload.ReaderOffset = r.ParagraphUTF16(next)
 	r.readerJumpRow = next + 1
 	r.scrollReaderTo(next, style.Start)
 	r.readerJumpPending = true

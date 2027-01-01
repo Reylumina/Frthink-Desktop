@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 // EventType is the kind of a stream event.
@@ -151,10 +151,7 @@ func (e *Error) Error() string {
 	case ErrBadURL:
 		return "服务地址不合法：" + e.Detail
 	case ErrHTTP:
-		body := sanitizeErrorText(e.Body)
-		if utf8.RuneCountInString(body) > 300 {
-			body = string([]rune(body)[:300])
-		}
+		body := textutil.HeadRunes(sanitizeErrorText(e.Body), 300)
 		return fmt.Sprintf("请求失败（HTTP %d）：%s", e.Status, body)
 	case ErrDecoding:
 		return "响应解析失败：" + e.Detail

@@ -288,7 +288,7 @@ func (c *rewriteController) apply(s *Session) {
 func (c *rewriteController) panel(s *Session, panel ui.Element) {
 	ctx := ui.Current()
 	rev := c.revSignal()
-	panel = stylePopover(panel, 430, Space3)
+	panel = kit.StylePopover(panel, 430, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {

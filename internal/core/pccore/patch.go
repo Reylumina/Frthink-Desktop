@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 // BuildVerifiedPatch converts world-refresh payloads into a VerifiedPatch,
@@ -19,134 +20,178 @@ func BuildVerifiedPatch(
 	baseline *models.DistillationBaseline,
 	processedRunes int,
 ) models.VerifiedPatch {
+	builder := newVerifiedPatchBuilder(baseline, processedRunes)
+	for _, result := range results {
+		builder.addChunk(result)
+	}
+	return builder.finish(baseline, len(results))
+}
+
+type verifiedPatchBuilder struct {
+	patch             models.VerifiedPatch
+	existingByName    map[string]models.CharacterCard
+	charIndex         map[string]int
+	styleParts        []string
+	plotOverviewParts []string
+	relationships     []string
+	relSeen           map[string]struct{}
+	techSeen          map[string]struct{}
+	eventSeen         map[string]struct{}
+	validChunks       int
+}
+
+func newVerifiedPatchBuilder(baseline *models.DistillationBaseline, processedRunes int) *verifiedPatchBuilder {
 	patch := models.VerifiedPatch{
 		SchemaVersion: models.DistillationPatchSchemaVersion,
 		Cursor: models.DistillationCursor{
 			ProcessedUTF16: processedRunes,
 		},
 	}
+	existingByName := make(map[string]models.CharacterCard)
 	if baseline != nil {
 		patch.SourceID = baseline.SourceID
 		patch.BaselineRevision = baseline.BaselineRevision
 		patch.BaselineSHA256 = baseline.SourceSHA256
-	}
-
-	existingByName := make(map[string]models.CharacterCard)
-	if baseline != nil {
 		for _, c := range baseline.Characters {
 			existingByName[strings.TrimSpace(c.Name)] = c
 		}
 	}
+	return &verifiedPatchBuilder{
+		patch:          patch,
+		existingByName: existingByName,
+		charIndex:      make(map[string]int),
+		relSeen:        make(map[string]struct{}),
+		techSeen:       make(map[string]struct{}),
+		eventSeen:      make(map[string]struct{}),
+	}
+}
 
-	charIdx := make(map[string]int)
-	var styleParts []string
-	var plotOverviewParts []string
-	var relationships []string
-	relSeen := make(map[string]struct{})
-	techSeen := make(map[string]struct{})
-	eventSeen := make(map[string]struct{})
-	validChunks := 0
-	for _, res := range results {
-		chars := res.Characters
-		if len(chars) == 0 {
-			chars = res.Characters2
-		}
-		style := strings.TrimSpace(string(res.StyleNotes))
-		if style == "" {
-			style = strings.TrimSpace(string(res.StyleNotes2))
-		}
-		ev := strings.TrimSpace(string(res.PlotEvents))
-		if ev == "" {
-			ev = strings.TrimSpace(string(res.PlotEvents2))
-		}
-		hasExtra := len(res.Relations) > 0 || len(res.Events) > 0 ||
-			len(res.Techniques) > 0 || len(res.Promises) > 0 || len(res.Unresolved) > 0
-		if res.NoAdditions && len(chars) == 0 && ev == "" && style == "" && !hasExtra {
+type verifiedChunk struct {
+	characters []models.WorldRefreshCharacter
+	style      string
+	plotEvents string
+	hasExtra   bool
+}
+
+func extractVerifiedChunk(res models.WorldRefreshPayload) verifiedChunk {
+	chunk := verifiedChunk{
+		characters: res.Characters,
+		style:      strings.TrimSpace(string(res.StyleNotes)),
+		plotEvents: strings.TrimSpace(string(res.PlotEvents)),
+		hasExtra: len(res.Relations) > 0 || len(res.Events) > 0 || len(res.Techniques) > 0 ||
+			len(res.Promises) > 0 || len(res.Unresolved) > 0,
+	}
+	if len(chunk.characters) == 0 {
+		chunk.characters = res.Characters2
+	}
+	if chunk.style == "" {
+		chunk.style = strings.TrimSpace(string(res.StyleNotes2))
+	}
+	if chunk.plotEvents == "" {
+		chunk.plotEvents = strings.TrimSpace(string(res.PlotEvents2))
+	}
+	return chunk
+}
+
+func (chunk verifiedChunk) empty() bool {
+	return len(chunk.characters) == 0 && chunk.style == "" && chunk.plotEvents == "" && !chunk.hasExtra
+}
+
+func (builder *verifiedPatchBuilder) addChunk(res models.WorldRefreshPayload) {
+	chunk := extractVerifiedChunk(res)
+	if chunk.empty() {
+		return
+	}
+	builder.validChunks++
+	for _, character := range chunk.characters {
+		mergeCharacterIntoPatch(&builder.patch, character, builder.charIndex, builder.existingByName)
+	}
+	for _, relation := range res.Relations {
+		appendUniqueEntry(&builder.relationships, builder.relSeen, strings.TrimSpace(relation))
+	}
+	builder.addStyle(chunk.style, res.Techniques)
+	builder.addPlotContent(chunk.plotEvents, res.Events, res.Promises, res.Unresolved)
+}
+
+func (builder *verifiedPatchBuilder) addStyle(style string, techniques models.WorldStringList) {
+	if style != "" {
+		builder.styleParts = append(builder.styleParts, style)
+	}
+	for _, technique := range techniques {
+		entry := strings.TrimSpace(technique)
+		if entry == "" {
 			continue
 		}
-		if len(chars) == 0 && ev == "" && style == "" && !hasExtra {
+		if _, seen := builder.techSeen[entry]; seen {
 			continue
 		}
-		validChunks++
-		for _, ch := range chars {
-			mergeCharacterIntoPatch(&patch, ch, charIdx, existingByName)
-		}
-
-		for _, rel := range res.Relations {
-			entry := strings.TrimSpace(rel)
-			if entry == "" {
-				continue
-			}
-			if _, seen := relSeen[entry]; seen {
-				continue
-			}
-			relSeen[entry] = struct{}{}
-			relationships = append(relationships, entry)
-		}
-
-		if style != "" {
-			styleParts = append(styleParts, style)
-		}
-		for _, tech := range res.Techniques {
-			entry := strings.TrimSpace(tech)
-			if entry == "" {
-				continue
-			}
-			if _, seen := techSeen[entry]; seen {
-				continue
-			}
-			techSeen[entry] = struct{}{}
-			styleParts = append(styleParts, "技法："+entry)
-		}
-
-		if ev != "" {
-			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "", ev)
-		}
-		for _, item := range res.Events {
-			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "", item)
-		}
-		for _, item := range res.Promises {
-			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "[伏笔/承诺] ", item)
-		}
-		for _, item := range res.Unresolved {
-			appendEventPatch(&patch, &plotOverviewParts, eventSeen, "[未解疑点] ", item)
-		}
+		builder.techSeen[entry] = struct{}{}
+		builder.styleParts = append(builder.styleParts, "技法："+entry)
 	}
+}
 
-	if baseline != nil && baseline.MaxCharacters > 0 && len(patch.Characters) > baseline.MaxCharacters {
-		patch.Characters = capCharacterPatches(patch.Characters, existingByName, baseline.MaxCharacters)
+func (builder *verifiedPatchBuilder) addPlotContent(
+	plotEvents string,
+	events, promises, unresolved models.WorldStringList,
+) {
+	if plotEvents != "" {
+		appendEventPatch(&builder.patch, &builder.plotOverviewParts, builder.eventSeen, "", plotEvents)
 	}
+	for _, item := range events {
+		appendEventPatch(&builder.patch, &builder.plotOverviewParts, builder.eventSeen, "", item)
+	}
+	for _, item := range promises {
+		appendEventPatch(&builder.patch, &builder.plotOverviewParts, builder.eventSeen, "[伏笔/承诺] ", item)
+	}
+	for _, item := range unresolved {
+		appendEventPatch(&builder.patch, &builder.plotOverviewParts, builder.eventSeen, "[未解疑点] ", item)
+	}
+}
 
-	for _, cp := range patch.Characters {
+func (builder *verifiedPatchBuilder) finish(baseline *models.DistillationBaseline, totalChunks int) models.VerifiedPatch {
+	if baseline != nil && baseline.MaxCharacters > 0 && len(builder.patch.Characters) > baseline.MaxCharacters {
+		builder.patch.Characters = capCharacterPatches(builder.patch.Characters, builder.existingByName, baseline.MaxCharacters)
+	}
+	for _, cp := range builder.patch.Characters {
 		rel := strings.TrimSpace(cp.RelationshipAttitudes)
 		if rel == "" {
 			continue
 		}
-		entry := cp.Name + ": " + rel
-		if _, seen := relSeen[entry]; seen {
-			continue
-		}
-		relSeen[entry] = struct{}{}
-		relationships = append(relationships, entry)
+		appendUniqueEntry(&builder.relationships, builder.relSeen, cp.Name+": "+rel)
 	}
-	if len(plotOverviewParts) > 0 {
-		patch.PlotOverview = strings.Join(plotOverviewParts, "；")
+	if len(builder.plotOverviewParts) > 0 {
+		builder.patch.PlotOverview = strings.Join(builder.plotOverviewParts, "；")
 	}
-	if len(relationships) > 0 {
-		patch.Relationships = relationships
+	if len(builder.relationships) > 0 {
+		builder.patch.Relationships = builder.relationships
 	}
-	if len(styleParts) > 0 {
-		patch.Imitation = &models.ImitationPatch{
-			TemplateAppend: strings.Join(styleParts, "\n"),
+	if len(builder.styleParts) > 0 {
+		builder.patch.Imitation = &models.ImitationPatch{
+			TemplateAppend: strings.Join(builder.styleParts, "\n"),
 		}
 	}
-	totalChunks := len(results)
+	builder.patch.Stats = verifiedPatchStats(builder.patch, builder.validChunks, totalChunks)
+	return builder.patch
+}
+
+func appendUniqueEntry(dest *[]string, seen map[string]struct{}, entry string) {
+	if entry == "" {
+		return
+	}
+	if _, exists := seen[entry]; exists {
+		return
+	}
+	seen[entry] = struct{}{}
+	*dest = append(*dest, entry)
+}
+
+func verifiedPatchStats(patch models.VerifiedPatch, validChunks, totalChunks int) models.PatchStats {
 	emptyChunks := max(totalChunks-validChunks, 0)
 	effectiveCoverage := 0.0
 	if totalChunks > 0 {
 		effectiveCoverage = float64(validChunks) / float64(totalChunks)
 	}
-	patch.Stats = models.PatchStats{
+	return models.PatchStats{
 		Rounds:                 1,
 		VerifiedAtoms:          len(patch.Characters) + len(patch.PlotEvents),
 		NewAtoms:               len(patch.Characters) + len(patch.PlotEvents),
@@ -160,7 +205,6 @@ func BuildVerifiedPatch(
 		EffectiveChunkCoverage: effectiveCoverage,
 		GeneratedAt:            time.Now().UTC().Format(time.RFC3339),
 	}
-	return patch
 }
 
 func appendEventPatch(patch *models.VerifiedPatch, overview *[]string, seen map[string]struct{}, prefix, raw string) {
@@ -173,10 +217,7 @@ func appendEventPatch(patch *models.VerifiedPatch, overview *[]string, seen map[
 		return
 	}
 	seen[full] = struct{}{}
-	title := full
-	if utf8.RuneCountInString(title) > 24 {
-		title = string([]rune(title)[:24])
-	}
+	title := textutil.HeadRunes(full, 24)
 	*overview = append(*overview, title)
 	patch.PlotEvents = append(patch.PlotEvents, models.PlotEventPatch{
 		ID:          models.NewID(),

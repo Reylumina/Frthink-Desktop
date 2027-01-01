@@ -13,6 +13,14 @@ import (
 	"frthink/internal/kit"
 )
 
+// WritingPlanStripActions handles compact writing-plan strip controls.
+type WritingPlanStripActions interface {
+	AdvanceWritingPlan()
+	ToggleWritingPlanEnabled(planID string)
+	OpenWritingPlan()
+	EnableWritingPlan(planID string)
+}
+
 // WritingPlanStripProps configures the compact writing-plan status strip shown
 // above the writer composer.
 type WritingPlanStripProps struct {
@@ -21,10 +29,7 @@ type WritingPlanStripProps struct {
 	BodyChars       int
 	Generating      bool
 	GeneratingLabel string
-	OnAdvance       func()
-	OnToggleEnabled func()
-	OnOpenDialog    func()
-	OnSelectPlan    func(planID string)
+	Actions         WritingPlanStripActions
 }
 
 // RenderWritingPlanStrip draws a quiet single-line strip above the composer
@@ -57,7 +62,7 @@ func RenderWritingPlanStrip(props WritingPlanStripProps) {
 			style.Align(style.Center),
 			style.Gap(design.Space2),
 		).Children(func() {
-			kit.TextAction("写作计划").OnClick(props.OnOpenDialog)
+			kit.TextAction("写作计划").OnClick(props.Actions.OpenWritingPlan)
 		})
 		return
 	}
@@ -101,20 +106,22 @@ func RenderWritingPlanStrip(props WritingPlanStripProps) {
 		)
 		ui.Spacer().Style(style.Grow(1))
 		if !completed {
-			kit.TextAction("推进下一段").OnClick(props.OnAdvance)
+			kit.TextAction("推进下一段").OnClick(props.Actions.AdvanceWritingPlan)
 		}
 		if completed && nextPlan != nil {
 			nextID := nextPlan.ID
 			kit.TextAction("衔接下一计划 · " + nextPlan.DisplayTitle()).OnClick(func() {
-				props.OnSelectPlan(nextID)
+				props.Actions.EnableWritingPlan(nextID)
 			})
 		}
 		toggleLabel := "启用"
 		if plan.Enabled {
 			toggleLabel = "停用"
 		}
-		kit.TextAction(toggleLabel).OnClick(props.OnToggleEnabled)
-		kit.TextAction("编辑细纲").OnClick(props.OnOpenDialog)
+		kit.TextAction(toggleLabel).OnClick(func() {
+			props.Actions.ToggleWritingPlanEnabled(plan.ID)
+		})
+		kit.TextAction("编辑细纲").OnClick(props.Actions.OpenWritingPlan)
 	})
 }
 
@@ -129,29 +136,39 @@ func findNextUncompletedPlan(plans []models.WritingPlan, excludeID string) *mode
 	return nil
 }
 
+// WritingPlanDialogActions handles writing-plan dialog lifecycle and plan edits.
+type WritingPlanDialogActions interface {
+	CloseWritingPlan()
+	GenerateWritingPlan(goal string, totalTargetWords int)
+	PatchWritingPlan(planID, revisionNote string)
+	ToggleWritingPlanEnabled(planID string)
+	SelectWritingPlan(planID string)
+	DeleteWritingPlan(planID string)
+}
+
+// WritingPlanStageActions edits stages within the active writing plan.
+type WritingPlanStageActions interface {
+	SetWritingPlanStage(planID string, idx int)
+	AddWritingPlanStage(planID string)
+	DeleteWritingPlanStage(planID string, idx int)
+	UpdateWritingPlanStageTitle(planID string, idx int, title string)
+	UpdateWritingPlanStageShare(planID string, idx int, percent int)
+	UpdateWritingPlanStageOutline(planID string, idx int, outline string)
+}
+
 // WritingPlanDialogProps configures the plan generator, switcher, and stage
 // outline editor dialog.
 type WritingPlanDialogProps struct {
-	Active               *models.WritingPlan
-	SavedPlans           []models.WritingPlan
-	GoalSig              *ui.Signal[string]
-	TargetWordsSig       *ui.Signal[string]
-	RevisionNoteSig      *ui.Signal[string]
-	Generating           bool
-	GeneratingLabel      string
-	ErrorText            string
-	OnClose              func()
-	OnGenerate           func(goal string, totalTargetWords int)
-	OnPatch              func(planID, revisionNote string)
-	OnToggleEnabled      func(planID string)
-	OnSelectPlan         func(planID string)
-	OnSetStage           func(planID string, idx int)
-	OnAddStage           func(planID string)
-	OnDeleteStage        func(planID string, idx int)
-	OnUpdateStageTitle   func(planID string, idx int, title string)
-	OnUpdateStageShare   func(planID string, idx int, percent int)
-	OnUpdateStageOutline func(planID string, idx int, outline string)
-	OnDeletePlan         func(planID string)
+	Active          *models.WritingPlan
+	SavedPlans      []models.WritingPlan
+	GoalSig         *ui.Signal[string]
+	TargetWordsSig  *ui.Signal[string]
+	RevisionNoteSig *ui.Signal[string]
+	Generating      bool
+	GeneratingLabel string
+	ErrorText       string
+	Actions         WritingPlanDialogActions
+	Stages          WritingPlanStageActions
 }
 
 var targetWordPresets = []struct {
@@ -180,7 +197,7 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
-			kit.TextAction("关闭").OnClick(props.OnClose)
+			kit.TextAction("关闭").OnClick(props.Actions.CloseWritingPlan)
 		})
 
 		if len(props.SavedPlans) > 0 {
@@ -214,7 +231,7 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 						ui.Text(label).Style(style.FontSize(design.TypeCaptionSize), kit.TextInk())
 					})
 					chip.OnClick(func() {
-						props.OnSelectPlan(pid)
+						props.Actions.SelectWritingPlan(pid)
 					})
 				})
 			})
@@ -248,7 +265,7 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 						genLabel = "生成写作计划中…"
 					}
 				}
-				btn := SendButton(genLabel, design.ControlHeight)
+				btn := kit.PrimaryButtonHeight(genLabel, design.ControlHeight)
 				btn.OnClick(func() {
 					if props.Generating {
 						return
@@ -258,7 +275,7 @@ func RenderWritingPlanDialog(panel ui.Element, props WritingPlanDialogProps) {
 					if n, err := strconv.Atoi(strings.TrimSpace(props.TargetWordsSig.Peek())); err == nil && n > 0 {
 						words = n
 					}
-					props.OnGenerate(goal, words)
+					props.Actions.GenerateWritingPlan(goal, words)
 				})
 			})
 		})
@@ -288,13 +305,13 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
-			kit.TextAction("添加阶段").OnClick(func() { props.OnAddStage(plan.ID) })
+			kit.TextAction("添加阶段").OnClick(func() { props.Stages.AddWritingPlanStage(plan.ID) })
 			label := "启用"
 			if plan.Enabled {
 				label = "停用"
 			}
-			kit.TextAction(label).OnClick(func() { props.OnToggleEnabled(plan.ID) })
-			kit.TextAction("删除计划").OnClick(func() { props.OnDeletePlan(plan.ID) })
+			kit.TextAction(label).OnClick(func() { props.Actions.ToggleWritingPlanEnabled(plan.ID) })
+			kit.TextAction("删除计划").OnClick(func() { props.Actions.DeleteWritingPlan(plan.ID) })
 		})
 
 		ui.Column().Style(
@@ -333,7 +350,7 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 							style.Width(140),
 							style.FontSize(design.TypeSmallSize),
 						).OnChange(func() {
-							props.OnUpdateStageTitle(plan.ID, idx, titleSig.Peek())
+							props.Stages.UpdateWritingPlanStageTitle(plan.ID, idx, titleSig.Peek())
 						})
 						shareSig := ui.NewSignal(strconv.Itoa(stage.WordSharePercent))
 						ui.TextInput(shareSig).Label("字数占比").Style(
@@ -342,7 +359,7 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 							style.FontFeatures("tnum"),
 						).OnChange(func() {
 							if n, err := strconv.Atoi(strings.TrimSpace(shareSig.Peek())); err == nil && n > 0 && n <= 100 {
-								props.OnUpdateStageShare(plan.ID, idx, n)
+								props.Stages.UpdateWritingPlanStageShare(plan.ID, idx, n)
 							}
 						})
 						ui.Text(fmt.Sprintf("%% · 约 %d 字", stage.TargetWords(plan.TotalTargetWords))).Style(
@@ -352,10 +369,10 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 						)
 						ui.Spacer().Style(style.Grow(1))
 						if i != plan.ActiveStageIndex {
-							kit.TextAction("设当前").OnClick(func() { props.OnSetStage(plan.ID, idx) })
+							kit.TextAction("设当前").OnClick(func() { props.Stages.SetWritingPlanStage(plan.ID, idx) })
 						}
 						if len(plan.Stages) > 2 {
-							kit.TextAction("删除").OnClick(func() { props.OnDeleteStage(plan.ID, idx) })
+							kit.TextAction("删除").OnClick(func() { props.Stages.DeleteWritingPlanStage(plan.ID, idx) })
 						}
 					})
 					ui.TextArea(outlineSig).Style(
@@ -364,7 +381,7 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 						style.MinHeight(48),
 						style.FontSize(design.TypeCaptionSize),
 					).OnChange(func() {
-						props.OnUpdateStageOutline(plan.ID, idx, outlineSig.Peek())
+						props.Stages.UpdateWritingPlanStageOutline(plan.ID, idx, outlineSig.Peek())
 					})
 				})
 			}
@@ -387,7 +404,7 @@ func renderActivePlanEditor(props WritingPlanDialogProps, plan *models.WritingPl
 				if note == "" {
 					return
 				}
-				props.OnPatch(plan.ID, note)
+				props.Actions.PatchWritingPlan(plan.ID, note)
 			})
 		})
 	})

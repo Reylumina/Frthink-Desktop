@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 // MaxQuickRequests is the hard request quota for one Quick Distillation run.
@@ -282,14 +283,6 @@ func snapBoundaryLeft(runes []rune, pos, minPos, maxPos, radius int) int {
 	return best
 }
 
-// BuildQuickExtractPrompt constructs the stage-0 extraction messages with
-// budget-aware read-plan slicing and optional distillInstruction injection
-// (trimmed, capped at 4000 runes).
-func BuildQuickExtractPrompt(manuscript, distillInstruction string, includeEvidence bool) []models.LLMMessage {
-	sampled, _, _ := BuildQuickReadPlan(manuscript, DefaultQuickBudgetRunes)
-	return buildQuickExtractMessages(sampled, distillInstruction, includeEvidence)
-}
-
 func buildQuickExtractMessages(sampled, distillInstruction string, includeEvidence bool) []models.LLMMessage {
 	system := quickExtractSystem
 	if includeEvidence {
@@ -299,7 +292,7 @@ func buildQuickExtractMessages(sampled, distillInstruction string, includeEviden
 	user.WriteString("书稿正文：\n")
 	if trimmed := strings.TrimSpace(distillInstruction); trimmed != "" {
 		user.WriteString("\n本书蒸馏指令：")
-		user.WriteString(takeRunes(trimmed, MaxInstructionRunes))
+		user.WriteString(textutil.HeadRunes(trimmed, MaxInstructionRunes))
 		user.WriteString("\n")
 	}
 	user.WriteString("\n")
@@ -322,7 +315,7 @@ func BuildQuickSynthesizePrompt(candidates []QuickCandidate, facts []models.Worl
 	user.WriteString("综合推敲输入：")
 	if trimmed := strings.TrimSpace(distillInstruction); trimmed != "" {
 		user.WriteString("\n本书蒸馏指令：")
-		user.WriteString(takeRunes(trimmed, MaxInstructionRunes))
+		user.WriteString(textutil.HeadRunes(trimmed, MaxInstructionRunes))
 		user.WriteString("\n")
 	}
 	user.WriteString("\n初筛候选：\n")
@@ -383,7 +376,7 @@ func RunQuick(
 			cp.Error = ""
 		} else {
 			cp.Status = "failed"
-			cp.Error = takeRunes(err.Error(), 180)
+			cp.Error = textutil.HeadRunes(err.Error(), 180)
 		}
 		notify()
 		return QuickResult{Checkpoint: *cp}, err
@@ -502,7 +495,7 @@ func buildRereadPrompt(manuscript string, report VerifyReport) []models.LLMMessa
 	user.WriteString("待核对疑点：\n")
 	for _, f := range report.Facts {
 		if !f.Verified || f.Gap || f.Conflict {
-			fmt.Fprintf(&user, "- %s: %s (verified=%t gap=%t conflict=%t quote=%s)\n", f.ID, f.Summary, f.Verified, f.Gap, f.Conflict, takeRunes(f.Quote, MaxQuoteRunes))
+			fmt.Fprintf(&user, "- %s: %s (verified=%t gap=%t conflict=%t quote=%s)\n", f.ID, f.Summary, f.Verified, f.Gap, f.Conflict, textutil.HeadRunes(f.Quote, MaxQuoteRunes))
 			if excerpt := findRereadExcerpt(manuscript, f); excerpt != "" {
 				fmt.Fprintf(&user, "  原文片段：%s\n", excerpt)
 			}
@@ -534,7 +527,7 @@ func findRereadExcerpt(manuscript string, f models.WorldEvidenceFact) string {
 			hi := min(len(runes), endCP+radius)
 			return strings.TrimSpace(string(runes[lo:hi]))
 		}
-		if prefix := takeRunes(quote, 8); prefix != "" {
+		if prefix := textutil.HeadRunes(quote, 8); prefix != "" {
 			if before, _, ok := strings.Cut(manuscript, prefix); ok {
 				startCP := utf8.RuneCountInString(before)
 				lo := max(0, startCP-radius)
@@ -553,7 +546,7 @@ func findRereadExcerpt(manuscript string, f models.WorldEvidenceFact) string {
 			}
 		}
 	}
-	return takeRunes(strings.TrimSpace(manuscript), radius*2)
+	return textutil.HeadRunes(strings.TrimSpace(manuscript), radius*2)
 }
 
 func parseExtractOutput(raw string) ([]QuickCandidate, []models.WorldEvidenceFact) {
@@ -667,18 +660,4 @@ func stripJSONFence(s string) string {
 		trimmed = before
 	}
 	return strings.TrimSpace(trimmed)
-}
-
-func takeRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
-		return s
-	}
-	n := 0
-	for i := range s {
-		if n == maxRunes {
-			return s[:i]
-		}
-		n++
-	}
-	return s
 }

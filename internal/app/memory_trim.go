@@ -102,10 +102,10 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	a.providerCtrl.chatModelMatchSet = false
 	a.shelf.clearProjectCaches()
 	if a.corpus != nil {
-		a.corpus.clearFilterCache()
+		a.corpus.invalidate()
 	}
 	if a.world != nil {
-		a.world.clearFilterCache()
+		a.world.invalidateWorld()
 	}
 	if a.universe != nil {
 		a.universe.Refresh()
@@ -124,7 +124,7 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	}
 	if s := a.session; s != nil {
 		r := s.reader
-		r.resetReaderPageCache()
+		r.readerPages.Reset()
 		clear(s.tokenCache)
 		r.chapterFiltered = nil
 		r.chapterFilterQuery = ""

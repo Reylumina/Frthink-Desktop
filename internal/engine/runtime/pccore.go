@@ -168,7 +168,11 @@ func newPCCoreTranslationFunc(ai *ProviderRuntime, load PCCoreProviderLoader) pc
 				glossary = append(glossary, models.TranslationGlossaryEntry{Source: src, Target: dst})
 			}
 		}
-		llmReq.Messages = prompts.TranslationWithGlossary(chunk, glossary)
+		glossaryIndex := models.CompileGlossary(glossary)
+		_, llmReq.Messages = prompts.TranslationWithGlossaryHits(
+			chunk,
+			glossaryIndex.Match(chunk, models.MaxTranslationGlossaryHitsPerSegment),
+		)
 		client := ai.NewClient(provider, apiKey)
 		text, err := client.Complete(ctx, llmReq)
 		if err != nil {

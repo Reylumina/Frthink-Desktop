@@ -203,13 +203,6 @@ func SliderDynamic(label string, value func() string, control func()) ui.Element
 	})
 }
 
-// Slider draws a SliderDynamic with a caller-owned signal and hairline rail.
-func Slider(label string, value func() string, sig *ui.Signal[float64], lo, hi, step float64, onChange ...func()) ui.Element {
-	return SliderDynamic(label, value, func() {
-		NotchSliderSignal(sig, lo, hi, step, onChange...)
-	})
-}
-
 // NotchSliderSignal is the native SliderBase drawn as a hairline rail, editing
 // a caller-owned signal so reactive readouts follow the same value the slider
 // moves.
@@ -248,16 +241,6 @@ func Switch(on *bool, label string, onChange ...func()) ui.Element {
 		kit.SwitchFace(sig)
 	})
 	return row
-}
-
-// CompactSwitch is the switch used inside list rows where the label is
-// already the row's text.
-func CompactSwitch(on *bool, label string, onChange ...func()) ui.Element {
-	el := kit.Switch(on, label)
-	if len(onChange) > 0 && onChange[0] != nil {
-		el.OnChange(onChange[0])
-	}
-	return el
 }
 
 // ValueRow renders a label and static trailing tabular value.

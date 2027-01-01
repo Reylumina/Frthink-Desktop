@@ -282,6 +282,7 @@ func (c *skillsController) deleteStyleSkill(id string) {
 		c.app.Toast("已删除文风")
 	}
 }
+
 func (c *skillsController) updateStyle(id string, fn func(*stylelibview.SkillView)) {
 	if id != "" && fn != nil {
 		c.styleStore.Update(func(list *[]stylelibview.SkillView) {
@@ -291,6 +292,7 @@ func (c *skillsController) updateStyle(id string, fn func(*stylelibview.SkillVie
 		})
 	}
 }
+
 func (c *skillsController) Toggle(id string, enabled bool) {
 	c.updateStyle(id, func(v *stylelibview.SkillView) { v.Enabled = enabled })
 	next := c.stylePersisted.Clone()
@@ -299,12 +301,14 @@ func (c *skillsController) Toggle(id string, enabled bool) {
 	}
 	c.writeStyleLibrary(next)
 }
+
 func (c *skillsController) writeStyleLibrary(next models.StyleLibrary) bool {
 	c.app.settings.StyleLibrary = next.Clone()
 	ok := c.app.universe.saveSettings()
 	c.stylePersisted = c.app.settings.StyleLibrary.Clone()
 	return ok
 }
+
 func (c *skillsController) Save() {
 	next := c.stylePersisted.Clone()
 	next.Skills = c.styleDraftModels()
@@ -314,6 +318,7 @@ func (c *skillsController) Save() {
 	c.reconcileStyleDraft(c.stylePersisted)
 	c.app.Toast("已保存文风")
 }
+
 func (c *skillsController) styleDraftModels() []models.StyleSkill {
 	drafts := c.styleStore.Peek()
 	now := models.Now()
@@ -331,6 +336,7 @@ func (c *skillsController) styleDraftModels() []models.StyleSkill {
 	}
 	return out
 }
+
 func styleViewsFromLibrary(lib models.StyleLibrary) []stylelibview.SkillView {
 	views := make([]stylelibview.SkillView, len(lib.Skills))
 	for i, skill := range lib.Skills {
@@ -338,6 +344,7 @@ func styleViewsFromLibrary(lib models.StyleLibrary) []stylelibview.SkillView {
 	}
 	return views
 }
+
 func styleViewFromSkill(skill models.StyleSkill) stylelibview.SkillView {
 	var examples []stylelibview.ExampleView
 	for _, e := range skill.Examples {
@@ -353,6 +360,7 @@ func styleViewFromSkill(skill models.StyleSkill) stylelibview.SkillView {
 		Examples: examples,
 	}
 }
+
 func styleSkillFromView(view stylelibview.SkillView) models.StyleSkill {
 	var examples []models.StyleExample
 	for _, e := range view.Examples {
@@ -553,26 +561,6 @@ func formatImportedSkillContent(summary, rawPrompt string, tags, avoids []string
 		sections = append(sections, "避免：\n- "+strings.Join(avoids, "\n- "))
 	}
 	return strings.Join(sections, "\n\n")
-}
-
-func trimmedStrings(items []string) []string {
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if t := strings.TrimSpace(item); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-func splitStyleTags(raw string) []string {
-	return trimmedStrings(strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == '，' || r == '、'
-	}))
-}
-
-func splitStyleLines(raw string) []string {
-	return trimmedStrings(slices.Collect(strings.Lines(raw)))
 }
 
 func (c *skillsController) SelectSkill(id string) {

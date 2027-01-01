@@ -9,7 +9,7 @@ import (
 
 // exportProject writes a book without opening it. The shelf can hand over a
 // copy while another book is open, which is what its card menu offers; an open
-// book goes through ExportCurrentProject so the live document is what gets
+// book goes through exportCurrentProject so the live document is what gets
 // saved.
 func (a *App) exportProject(project models.Project) {
 	if a.session != nil && a.session.Project.ID == project.ID {
@@ -52,7 +52,7 @@ func (a *App) exportProjectBody(project models.Project) {
 	ws := a.ws
 	a.Toast("正在导出正文…")
 	go func() {
-		text, _, err := ws.LoadBodyText(project.ID)
+		text, _, err := ws.LoadBody(project.ID)
 		a.runOnUI(func() {
 			if err != nil {
 				a.Error("读取正文失败：" + err.Error())

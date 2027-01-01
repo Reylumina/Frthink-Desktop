@@ -16,15 +16,13 @@ type confirmSpec struct {
 
 // confirmController holds the in-window confirmation dialog's message and action.
 type confirmController struct {
-	app     *App
 	open    *ui.Signal[bool]
 	specSig ui.Signal[confirmSpec]
 	accept  func()
 }
 
-func newConfirmController(a *App) *confirmController {
+func newConfirmController() *confirmController {
 	return &confirmController{
-		app:  a,
 		open: ui.NewSignal(false),
 	}
 }
@@ -34,7 +32,7 @@ func (c *confirmController) specSignal() *ui.Signal[confirmSpec] {
 }
 
 func (c *confirmController) clear() {
-	writeSignal(c.app, c.open, false)
+	c.open.Set(false)
 	c.accept = nil
 }
 
@@ -50,7 +48,7 @@ func (c *confirmController) ask(title, message string, destructive bool, accept 
 	if c.open.Peek() {
 		return
 	}
-	writeSignal(c.app, c.open, true)
+	c.open.Set(true)
 }
 
 func (c *confirmController) view() {
@@ -65,11 +63,11 @@ func (c *confirmController) view() {
 	)
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Justify(style.End)).Children(func() {
 		kit.QuietButton("取消").Style(style.Height(ControlHeightLarge)).OnClick(func() {
-			writeSignal(c.app, c.open, false)
+			c.open.Set(false)
 		})
 		accept := func() {
 			run := c.accept
-			writeSignal(c.app, c.open, false)
+			c.open.Set(false)
 			c.accept = nil
 			if run != nil {
 				run()

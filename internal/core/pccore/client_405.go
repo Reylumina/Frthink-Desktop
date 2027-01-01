@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -141,23 +140,6 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, r
 	return 0, errors.New("Core 增强托管连接中断") //nolint:staticcheck // exact v0.8.405 user-facing error text
 }
 
-// ReplayEvents fetches historical distillation events with Seq > afterSeq via
-// GET /v1/events/replay?after_seq=<afterSeq>.
-func (c *Client) ReplayEvents(ctx context.Context, afterSeq int64) ([]models.DistillationEvent, error) {
-	path := "/v1/events/replay?after_seq=" + strconv.FormatInt(afterSeq, 10)
-	var resp struct {
-		Events  []models.DistillationEvent `json:"events"`
-		LastSeq int64                      `json:"lastSeq"`
-	}
-	if _, err := c.doJSON(ctx, http.MethodGet, path, nil, &resp, false, nil); err != nil {
-		return nil, err
-	}
-	if resp.Events == nil {
-		return []models.DistillationEvent{}, nil
-	}
-	return resp.Events, nil
-}
-
 // CreateEnhancedJob submits POST /v1/writing/enhanced/jobs.
 func (c *Client) CreateEnhancedJob(ctx context.Context, req EnhancedJobRequest) (EnhancedJob, error) {
 	req = sanitizeEnhancedRequest(req)
@@ -219,25 +201,6 @@ func (c *Client) ListTranslationTasks(ctx context.Context) ([]models.ManagedTran
 		resp.Tasks = []models.ManagedTranslationTask{}
 	}
 	return resp.Tasks, nil
-}
-
-// GetTranslationTask calls GET /v1/translations/tasks/{id}?after=N&limit=16.
-func (c *Client) GetTranslationTask(ctx context.Context, id string, after int) (models.ManagedTranslationTask, error) {
-	if !isLowerHex64(id) {
-		return models.ManagedTranslationTask{}, errors.New("invalid translation task id")
-	}
-	if after < 0 {
-		return models.ManagedTranslationTask{}, errors.New("after must be >= 0")
-	}
-	path := fmt.Sprintf("/v1/translations/tasks/%s?after=%d&limit=%d", id, after, defaultTranslationPageLimit)
-	var task models.ManagedTranslationTask
-	if _, err := c.doJSON(ctx, http.MethodGet, path, nil, &task, false, nil); err != nil {
-		return models.ManagedTranslationTask{}, err
-	}
-	if task.Segments == nil {
-		task.Segments = []models.ManagedTranslationSegment{}
-	}
-	return task, nil
 }
 
 // PauseTranslationTask calls POST /v1/translations/tasks/{id}/pause with a 15s timeout.

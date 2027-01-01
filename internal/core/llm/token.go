@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"unicode/utf8"
 
 	"frthink/internal/core/models"
 )
@@ -109,25 +108,6 @@ func ContextWindow(model string) int {
 	default:
 		return 64_000
 	}
-}
-
-// TrimTail keeps the longest suffix whose estimate fits the budget.
-func TrimTail(text string, budget int) string {
-	if budget < 6 {
-		return ""
-	}
-	sum := 0.0
-	index := len(text)
-	for index > 0 {
-		r, size := utf8.DecodeLastRuneInString(text[:index])
-		next := sum + Weight(r)
-		if int(math.Ceil(next*1.2))+6 > budget {
-			break
-		}
-		sum = next
-		index -= size
-	}
-	return text[index:]
 }
 
 // Budget is the derived input/output budget of one request.

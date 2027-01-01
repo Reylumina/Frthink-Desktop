@@ -8,6 +8,7 @@ import (
 
 	"frthink/internal/app/universeview"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/textutil"
 )
 
@@ -251,7 +252,7 @@ func (c *universeController) Toggle(entry models.UniverseEntry, on bool) {
 	if s := c.app.session; s != nil {
 		var ids []string
 		if on {
-			ids = appendUnique(s.Payload.EnabledUniverseEntryIDs, entry.ID)
+			ids = runtime.AppendUnique(s.Payload.EnabledUniverseEntryIDs, entry.ID)
 		} else {
 			ids = removeString(s.Payload.EnabledUniverseEntryIDs, entry.ID)
 		}
@@ -262,7 +263,7 @@ func (c *universeController) Toggle(entry models.UniverseEntry, on bool) {
 	}
 	settings := &c.app.settings
 	if on {
-		settings.EnabledUniverseEntryIDs = appendUnique(settings.EnabledUniverseEntryIDs, entry.ID)
+		settings.EnabledUniverseEntryIDs = runtime.AppendUnique(settings.EnabledUniverseEntryIDs, entry.ID)
 	} else {
 		settings.EnabledUniverseEntryIDs = removeString(settings.EnabledUniverseEntryIDs, entry.ID)
 	}

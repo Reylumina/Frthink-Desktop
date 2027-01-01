@@ -119,12 +119,14 @@ func v1Ptr(s string) *string {
 	}
 	return &s
 }
+
 func v1Val(p *string) string {
 	if p == nil {
 		return ""
 	}
 	return *p
 }
+
 func v1Strings(s []string) []string {
 	return append([]string{}, s...)
 }
@@ -133,6 +135,7 @@ func mustJSON(v any) json.RawMessage {
 	data, _ := json.Marshal(v)
 	return data
 }
+
 func decodeAndroidArchiveV1(data []byte) (Archive, error) {
 	var raw archiveV1Wire
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -140,31 +143,74 @@ func decodeAndroidArchiveV1(data []byte) (Archive, error) {
 	}
 	out := Archive{FormatVersion: ArchiveFormatV1, ActiveID: v1Val(raw.ActiveID), Sessions: make([]Session, 0, len(raw.Sessions))}
 	for _, rs := range raw.Sessions {
-		world, err := decodeWorldV1(rs.World)
+		session, err := decodeAndroidSessionV1(rs)
 		if err != nil {
 			return Archive{}, err
 		}
-		s := Session{ID: rs.ID, Title: rs.PlayerName, ParentID: v1Val(rs.ParentID), PlayerCharacterID: v1Val(rs.PlayerCardID), Revision: rs.Revision, World: world, PendingTransition: rs.PendingTransition, PlaybackTurnID: v1Val(rs.PlaybackTurnID), PlaybackOffset: rs.PlaybackOffset}
-		for _, rt := range rs.Turns {
-			before, err := decodeWorldV1(rt.Before)
-			if err != nil {
-				return Archive{}, err
-			}
-			t := Turn{ID: rt.ID, Action: ActionLegacy, Input: rt.Input, Summary: rt.Summary, Narration: rt.Reply, Lines: slices.Clone(rt.Performance), Changes: v1Strings(rt.Changes), Locked: rt.Locked, BeforeWorld: &before, ActiveVariantIndex: rt.ActiveVariantIndex}
-			for _, rv := range rt.Variants {
-				after, err := decodeWorldV1(rv.After)
-				if err != nil {
-					return Archive{}, err
-				}
-				t.Variants = append(t.Variants, TurnVariant{ID: rv.ID, Narration: rv.Reply, Lines: slices.Clone(rv.Performance), AfterWorld: &after})
-			}
-			s.Turns = append(s.Turns, t)
-		}
-		out.Sessions = append(out.Sessions, s)
+		out.Sessions = append(out.Sessions, session)
 	}
 	out.Normalize()
 	return out, nil
 }
+
+func decodeAndroidSessionV1(rs sessionV1Wire) (Session, error) {
+	world, err := decodeWorldV1(rs.World)
+	if err != nil {
+		return Session{}, err
+	}
+	session := Session{
+		ID:                rs.ID,
+		Title:             rs.PlayerName,
+		ParentID:          v1Val(rs.ParentID),
+		PlayerCharacterID: v1Val(rs.PlayerCardID),
+		Revision:          rs.Revision,
+		World:             world,
+		PendingTransition: rs.PendingTransition,
+		PlaybackTurnID:    v1Val(rs.PlaybackTurnID),
+		PlaybackOffset:    rs.PlaybackOffset,
+	}
+	for _, rt := range rs.Turns {
+		turn, err := decodeAndroidTurnV1(rt)
+		if err != nil {
+			return Session{}, err
+		}
+		session.Turns = append(session.Turns, turn)
+	}
+	return session, nil
+}
+
+func decodeAndroidTurnV1(rt turnV1Wire) (Turn, error) {
+	before, err := decodeWorldV1(rt.Before)
+	if err != nil {
+		return Turn{}, err
+	}
+	turn := Turn{
+		ID:                 rt.ID,
+		Action:             ActionLegacy,
+		Input:              rt.Input,
+		Summary:            rt.Summary,
+		Narration:          rt.Reply,
+		Lines:              slices.Clone(rt.Performance),
+		Changes:            v1Strings(rt.Changes),
+		Locked:             rt.Locked,
+		BeforeWorld:        &before,
+		ActiveVariantIndex: rt.ActiveVariantIndex,
+	}
+	for _, rv := range rt.Variants {
+		after, err := decodeWorldV1(rv.After)
+		if err != nil {
+			return Turn{}, err
+		}
+		turn.Variants = append(turn.Variants, TurnVariant{
+			ID:         rv.ID,
+			Narration:  rv.Reply,
+			Lines:      slices.Clone(rv.Performance),
+			AfterWorld: &after,
+		})
+	}
+	return turn, nil
+}
+
 func decodeWorldV1(w worldV1Wire) (World, error) {
 	out, err := decodeWorldFlex(mustJSON(w))
 	if err != nil {
@@ -176,6 +222,7 @@ func decodeWorldV1(w worldV1Wire) (World, error) {
 	}
 	return out, nil
 }
+
 func v1Lines(lines []Line) []Line {
 	out := append([]Line{}, lines...)
 	for i := range out {
@@ -183,6 +230,7 @@ func v1Lines(lines []Line) []Line {
 	}
 	return out
 }
+
 func worldToV1(w World) worldV1Wire {
 	w.Normalize()
 	locations := make([]Location, len(w.Locations))
@@ -225,6 +273,7 @@ func worldToV1(w World) worldV1Wire {
 		SocialCooldowns: json.RawMessage(`{}`), DialogueTopics: json.RawMessage(`[]`), DynamicActions: json.RawMessage(`[]`), Moments: slices.Clone(w.Moments),
 	}
 }
+
 func v1After(s Session, idx int, t Turn, before World) json.RawMessage {
 	if t.ActiveVariantIndex >= 0 && t.ActiveVariantIndex < len(t.Variants) && t.Variants[t.ActiveVariantIndex].AfterWorld != nil {
 		return mustJSON(worldToV1(*t.Variants[t.ActiveVariantIndex].AfterWorld))

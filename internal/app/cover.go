@@ -113,7 +113,7 @@ func (c *shelfController) projectCoverSource(project models.Project) ui.ImageSou
 			if !ok || current.state != coverLoading || current.seq != seq {
 				return
 			}
-			c.replaceCoverEntry(key, entry)
+			c.putCoverEntry(key, entry)
 			c.bumpCoverRev()
 		})
 	}()
@@ -197,7 +197,7 @@ func (c *shelfController) coverImageFor(key, raw string) ui.ImageSource {
 			if !ok || current.state != coverLoading || current.seq != seq {
 				return
 			}
-			c.replaceCoverEntry(key, entry)
+			c.putCoverEntry(key, entry)
 			c.bumpCoverRev()
 		})
 	}()
@@ -233,10 +233,6 @@ func (c *shelfController) putCoverEntry(key string, entry coverCacheEntry) {
 	c.coverCache[key] = entry
 	c.coverOrder = append(c.coverOrder, key)
 	c.coverBytes += entry.bytes
-}
-
-func (c *shelfController) replaceCoverEntry(key string, entry coverCacheEntry) {
-	c.putCoverEntry(key, entry)
 }
 
 func (c *shelfController) removeCoverOrder(key string) {

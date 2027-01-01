@@ -56,27 +56,3 @@ func AgentSystemPrompt(agent models.AgentProfile, skills []models.SkillProfile, 
 	}
 	return strings.TrimSpace(b.String())
 }
-
-// AgentWritingMessages builds the LLM message list for an Agent turn by
-// combining the existing prompt assembly with the active AgentProfile and
-// bound SkillProfiles.
-func AgentWritingMessages(
-	assembly PromptAssembly,
-	agent models.AgentProfile,
-	settings models.AppSettings,
-	history []models.LLMMessage,
-	instruction string,
-) []models.LLMMessage {
-	base := WritingMessages(assembly, history, instruction, nil)
-	agentSys := AgentSystemPrompt(agent, settings.SkillProfiles, settings.RequireAgentApproval, settings.RequireWorldApproval)
-	if agentSys == "" {
-		return base
-	}
-	if len(base) > 0 && base[0].Role == "system" {
-		out := make([]models.LLMMessage, len(base))
-		copy(out, base)
-		out[0].Content = agentSys + "\n\n" + out[0].Content
-		return out
-	}
-	return append([]models.LLMMessage{{Role: "system", Content: agentSys}}, base...)
-}

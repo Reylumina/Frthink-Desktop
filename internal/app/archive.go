@@ -5,18 +5,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui/richtext"
 
 	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
+	"frthink/internal/textutil"
 )
-
-// ExportCurrentProject asks for a destination and writes a JSON file.
-func (c *archiveController) ExportCurrentProject() {
-	c.exportCurrentProject()
-}
 
 func (c *archiveController) exportCurrentProject() {
 	s := c.app.session
@@ -196,9 +191,7 @@ func safeFileName(title string) string {
 	if name == "" {
 		name = models.UntitledTitle
 	}
-	if utf8.RuneCountInString(name) > 60 {
-		name = strings.TrimRight(string([]rune(name)[:60]), ". ")
-	}
+	name = strings.TrimRight(textutil.HeadRunes(name, 60), ". ")
 	if reservedFileName(name) {
 		name += "_"
 	}

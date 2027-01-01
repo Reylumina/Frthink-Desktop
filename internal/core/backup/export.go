@@ -4,7 +4,6 @@
 package backup
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 
@@ -24,16 +23,6 @@ type Source struct {
 	CorpusValue   any
 	Tombstones    []models.ProjectDeletionTombstone
 	SharedSources []models.LocalSourceDocument
-}
-
-// Document reads every book and encodes the full archive.
-func Document(st *store.Store, source Source) ([]byte, int, error) {
-	var buffer bytes.Buffer
-	err := frarchive.WriteFullJSON(&buffer, Stream(st, source))
-	if err != nil {
-		return nil, 0, fmt.Errorf("生成全量存档失败：%w", err)
-	}
-	return buffer.Bytes(), len(source.Projects), nil
 }
 
 // Stream builds the per-book and per-source readers a full export streams

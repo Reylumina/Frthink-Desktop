@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"frthink/internal/textutil"
 )
 
 var factNumberRe = regexp.MustCompile(`[0-9０１２３４５６７８９]+(?:[.,．][0-9０１２３４５６７８９]+)*(?:%|％|公里|千米|厘米|毫米|公斤|千克|分钟|小时|个月|年|月|日|号|岁|米|克|斤|元|块|角|分|倍|层|间|位|名|人|只|匹|头|条|张|把|次|天|秒|度|章|页|句|段|步)?`)
@@ -478,22 +480,11 @@ func estimateBatchTokens(targets []Sentence, all []Sentence) (inTokens, outToken
 	if len(prev) > 0 || len(next) > 0 {
 		inTokens += 16
 		for _, n := range prev {
-			inTokens += EstimateTokens(fmt.Sprintf("[只读 %s] %s", n.ID, truncateRunes(n.Text, NeighborMaxRunes, true))) + 8
+			inTokens += EstimateTokens(fmt.Sprintf("[只读 %s] %s", n.ID, textutil.TruncateRunes(n.Text, NeighborMaxRunes))) + 8
 		}
 		for _, n := range next {
-			inTokens += EstimateTokens(fmt.Sprintf("[只读 %s] %s", n.ID, truncateRunes(n.Text, NeighborMaxRunes, true))) + 8
+			inTokens += EstimateTokens(fmt.Sprintf("[只读 %s] %s", n.ID, textutil.TruncateRunes(n.Text, NeighborMaxRunes))) + 8
 		}
 	}
 	return inTokens, outTokens
-}
-
-func truncateRunes(s string, maxRunes int, ellipsis bool) string {
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	if ellipsis {
-		return string(r[:maxRunes]) + "…"
-	}
-	return string(r[:maxRunes])
 }

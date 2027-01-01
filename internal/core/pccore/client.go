@@ -168,15 +168,6 @@ func (c *DistillClient) getPatch(ctx context.Context, jobID string) (models.Veri
 	return decodePatch(patchTaskID(jobID), resp.header, resp.body)
 }
 
-// Capabilities fetches /v1/distillation/capabilities.
-func (c *DistillClient) Capabilities(ctx context.Context) (models.DistillationCapabilities, error) {
-	var caps models.DistillationCapabilities
-	if err := c.do(ctx, http.MethodGet, "/v1/distillation/capabilities", nil, &caps); err != nil {
-		return models.DistillationCapabilities{}, err
-	}
-	return caps, nil
-}
-
 // PauseJob requests pausing an active distillation job.
 func (c *DistillClient) PauseJob(ctx context.Context, id string) (models.DistillationJob, error) {
 	id = strings.TrimSpace(id)

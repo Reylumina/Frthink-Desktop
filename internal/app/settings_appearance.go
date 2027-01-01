@@ -27,7 +27,7 @@ func (c *appearanceController) preview() {
 	settingsview.AppearancePreview(settingsview.AppearancePreviewProps{
 		PreviewRev: c.previewSignal(),
 		Typography: func() settingsview.AppearanceTypography {
-			typography := c.app.bodyTypography()
+			typography := c.app.BodyTypography()
 			return settingsview.AppearanceTypography{
 				FontFamily:   typography.FontFamily,
 				FontSize:     typography.FontSize,

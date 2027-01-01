@@ -22,29 +22,29 @@ var (
 	arcStatuses   = []string{"ACTIVE", "PAUSED", "COMPLETED"}
 )
 
-func renderCastConfigCard(p Props) {
+func renderCastConfigCard(p Props, world *roleplay.World, characters []models.CharacterCard) {
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
 		ui.Text("演绎角色").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), kit.TextInk())
-		if len(p.Characters) == 0 {
+		if len(characters) == 0 {
 			ui.Text("暂无角色卡，请在世界设定中新建角色。").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
 			return
 		}
-		world := activeWorld(p)
-		for i := range p.Characters {
-			renderCastCharacterRow(p, &p.Characters[i], world)
+		for i := range characters {
+			renderCastCharacterRow(p, world, characters, i)
 		}
 	})
 }
 
-func renderCastCharacterRow(p Props, ch *models.CharacterCard, world roleplay.World) {
+func renderCastCharacterRow(p Props, world *roleplay.World, characters []models.CharacterCard, idx int) {
+	ch := &characters[idx]
 	charID := ch.ID
 	intentSig := ui.NewSignal(ch.InitialIntent)
 	variantsOpen := ui.NewSignal(false)
 	scheduleOpen := ui.NewSignal(false)
 
 	var portraitSrc ui.ImageSource
-	if p.ResolveImage != nil && strings.TrimSpace(ch.PortraitPath) != "" {
-		portraitSrc = p.ResolveImage(strings.TrimSpace(ch.PortraitPath))
+	if path := strings.TrimSpace(ch.PortraitPath); path != "" {
+		portraitSrc = p.Images.ResolveImage(path)
 	}
 
 	ui.Column().Style(
@@ -75,14 +75,12 @@ func renderCastCharacterRow(p Props, ch *models.CharacterCard, world roleplay.Wo
 				}
 			})
 			kit.QuietButton("选立绘").OnClick(func() {
-				if p.OnPickCharacterPortrait != nil {
-					p.OnPickCharacterPortrait(charID)
-				}
+				p.Cast.PickPortrait(charID, "")
 			})
 			if strings.TrimSpace(ch.PortraitPath) != "" {
 				kit.QuietButton("清除").OnClick(func() {
 					ch.PortraitPath = ""
-					bumpCharacters(p)
+					p.Cast.UpdateCharacters(characters)
 				})
 			}
 		})
@@ -97,21 +95,19 @@ func renderCastCharacterRow(p Props, ch *models.CharacterCard, world roleplay.Wo
 		)
 		intentField.OnChange(func() {
 			ch.InitialIntent = intentSig.Peek()
-			if p.OnCharactersChanged != nil {
-				p.OnCharactersChanged()
-			}
+			p.Cast.UpdateCharacters(characters)
 		})
 
 		kit.Collapsible(fmt.Sprintf("差分立绘（%d）", len(ch.PortraitVariants)), variantsOpen, func() {
 			for vi := range ch.PortraitVariants {
-				renderPortraitVariantRow(p, ch, vi)
+				renderPortraitVariantRow(p, characters, idx, vi)
 			}
 			kit.QuietButton("添加差分").OnClick(func() {
 				ch.PortraitVariants = append(ch.PortraitVariants, models.PortraitVariant{
 					ID:    models.NewID(),
 					Label: fmt.Sprintf("差分 %d", len(ch.PortraitVariants)+1),
 				})
-				bumpCharacters(p)
+				p.Cast.UpdateCharacters(characters)
 			})
 		})
 
@@ -122,25 +118,26 @@ func renderCastCharacterRow(p Props, ch *models.CharacterCard, world roleplay.Wo
 				locOpts = append(locOpts, loc.ID)
 			}
 			for si := range ch.Schedule {
-				renderScheduleSlotRow(p, ch, si, world, locOpts)
+				renderScheduleSlotRow(p, world, characters, idx, si, locOpts)
 			}
 			kit.QuietButton("添加日程").OnClick(func() {
 				ch.Schedule = append(ch.Schedule, models.CharacterScheduleSlot{Slot: "上午"})
-				bumpCharacters(p)
+				p.Cast.UpdateCharacters(characters)
 			})
 		})
 	})
 }
 
-func renderPortraitVariantRow(p Props, ch *models.CharacterCard, idx int) {
+func renderPortraitVariantRow(p Props, characters []models.CharacterCard, charIdx, idx int) {
+	ch := &characters[charIdx]
 	pv := &ch.PortraitVariants[idx]
 	labelSig := ui.NewSignal(pv.Label)
 	triggerSig := ui.NewSignal(pv.Trigger)
 	charID, varID := ch.ID, pv.ID
 
 	var src ui.ImageSource
-	if p.ResolveImage != nil && strings.TrimSpace(pv.PortraitPath) != "" {
-		src = p.ResolveImage(strings.TrimSpace(pv.PortraitPath))
+	if path := strings.TrimSpace(pv.PortraitPath); path != "" {
+		src = p.Images.ResolveImage(path)
 	}
 
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
@@ -151,31 +148,26 @@ func renderPortraitVariantRow(p Props, ch *models.CharacterCard, idx int) {
 		kit.ApplyFieldSurface(lf, design.RadiusTight).Style(style.Width(110), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 		lf.OnChange(func() {
 			pv.Label = labelSig.Peek()
-			if p.OnCharactersChanged != nil {
-				p.OnCharactersChanged()
-			}
+			p.Cast.UpdateCharacters(characters)
 		})
 		tf := ui.TextInput(triggerSig).Placeholder("触发条件").Label("差分触发 " + varID)
 		kit.ApplyFieldSurface(tf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 		tf.OnChange(func() {
 			pv.Trigger = triggerSig.Peek()
-			if p.OnCharactersChanged != nil {
-				p.OnCharactersChanged()
-			}
+			p.Cast.UpdateCharacters(characters)
 		})
 		kit.QuietButton("选图").OnClick(func() {
-			if p.OnPickVariantPortrait != nil {
-				p.OnPickVariantPortrait(charID, varID)
-			}
+			p.Cast.PickPortrait(charID, varID)
 		})
 		kit.DangerAction("删除").OnClick(func() {
 			ch.PortraitVariants = slices.Delete(ch.PortraitVariants, idx, idx+1)
-			bumpCharacters(p)
+			p.Cast.UpdateCharacters(characters)
 		})
 	})
 }
 
-func renderScheduleSlotRow(p Props, ch *models.CharacterCard, idx int, world roleplay.World, locOpts []string) {
+func renderScheduleSlotRow(p Props, world *roleplay.World, characters []models.CharacterCard, charIdx, idx int, locOpts []string) {
+	ch := &characters[charIdx]
 	sc := &ch.Schedule[idx]
 	actSig := ui.NewSignal(sc.Activity)
 	prevSlot, prevLoc := sc.Slot, sc.LocationID
@@ -184,31 +176,29 @@ func renderScheduleSlotRow(p Props, ch *models.CharacterCard, idx int, world rol
 		kit.SelectField(&sc.Slot, scheduleSlots, func(s string) string { return s }, 88, design.ControlHeight, func() {
 			if sc.Slot != prevSlot {
 				prevSlot = sc.Slot
-				bumpCharacters(p)
+				p.Cast.UpdateCharacters(characters)
 			}
 		})
 		kit.SelectField(&sc.LocationID, locOpts, func(id string) string {
 			if id == "" {
 				return "未指定地点"
 			}
-			return locationName(world, id)
+			return locationName(*world, id)
 		}, 140, design.ControlHeight, func() {
 			if sc.LocationID != prevLoc {
 				prevLoc = sc.LocationID
-				bumpCharacters(p)
+				p.Cast.UpdateCharacters(characters)
 			}
 		})
 		af := ui.TextInput(actSig).Placeholder("日程活动…").Label("日程活动 " + ch.ID)
 		kit.ApplyFieldSurface(af, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 		af.OnChange(func() {
 			sc.Activity = actSig.Peek()
-			if p.OnCharactersChanged != nil {
-				p.OnCharactersChanged()
-			}
+			p.Cast.UpdateCharacters(characters)
 		})
 		kit.DangerAction("删除").OnClick(func() {
 			ch.Schedule = slices.Delete(ch.Schedule, idx, idx+1)
-			bumpCharacters(p)
+			p.Cast.UpdateCharacters(characters)
 		})
 	})
 }
@@ -223,7 +213,7 @@ func renderArcsEventsConfigCard(p Props, world *roleplay.World) {
 					Title:  fmt.Sprintf("新剧情弧 %d", len(world.StoryArcs)+1),
 					Status: "ACTIVE",
 				})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 			kit.QuietButton("新建事件").OnClick(func() {
 				locID := world.PlayerLocationID
@@ -235,7 +225,7 @@ func renderArcsEventsConfigCard(p Props, world *roleplay.World) {
 					Label:      fmt.Sprintf("新事件 %d", len(world.PresetEvents)+1),
 					LocationID: locID,
 				})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 
@@ -269,14 +259,12 @@ func renderStoryArcRow(p Props, world *roleplay.World, idx int) {
 			kit.ApplyFieldSurface(tf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeSmallSize), kit.TextInk())
 			tf.OnChange(func() {
 				arc.Title = titleSig.Peek()
-				if p.OnWorldConfigChanged != nil {
-					p.OnWorldConfigChanged()
-				}
+				p.World.UpdateWorld(*world)
 			})
 			kit.SelectField(&arc.Status, arcStatuses, func(s string) string { return s }, 120, design.ControlHeight, func() {
 				if arc.Status != prevStatus {
 					prevStatus = arc.Status
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				}
 			})
 			kit.QuietButton("加阶段").OnClick(func() {
@@ -284,11 +272,11 @@ func renderStoryArcRow(p Props, world *roleplay.World, idx int) {
 					ID:    fmt.Sprintf("%s:st:%d", arc.ID, len(arc.Stages)+1),
 					Title: fmt.Sprintf("阶段 %d", len(arc.Stages)+1),
 				})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 			kit.DangerAction("删除").OnClick(func() {
 				world.StoryArcs = slices.Delete(world.StoryArcs, idx, idx+1)
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 		for si := range arc.Stages {
@@ -300,21 +288,17 @@ func renderStoryArcRow(p Props, world *roleplay.World, idx int) {
 				kit.ApplyFieldSurface(sf, design.RadiusTight).Style(style.Width(130), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 				sf.OnChange(func() {
 					st.Title = stTitleSig.Peek()
-					if p.OnWorldConfigChanged != nil {
-						p.OnWorldConfigChanged()
-					}
+					p.World.UpdateWorld(*world)
 				})
 				gf := ui.TextInput(stGoalSig).Placeholder("阶段目标").Label("阶段目标 " + st.ID)
 				kit.ApplyFieldSurface(gf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 				gf.OnChange(func() {
 					st.Goal = stGoalSig.Peek()
-					if p.OnWorldConfigChanged != nil {
-						p.OnWorldConfigChanged()
-					}
+					p.World.UpdateWorld(*world)
 				})
 				kit.DangerAction("删除").OnClick(func() {
 					arc.Stages = slices.Delete(arc.Stages, si, si+1)
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				})
 			})
 		}
@@ -347,9 +331,7 @@ func renderPresetEventRow(p Props, world *roleplay.World, idx int) {
 			kit.ApplyFieldSurface(lf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeSmallSize), kit.TextInk())
 			lf.OnChange(func() {
 				ev.Label = labelSig.Peek()
-				if p.OnWorldConfigChanged != nil {
-					p.OnWorldConfigChanged()
-				}
+				p.World.UpdateWorld(*world)
 			})
 			kit.SelectField(&ev.LocationID, locOpts, func(id string) string {
 				if id == "" {
@@ -359,7 +341,7 @@ func renderPresetEventRow(p Props, world *roleplay.World, idx int) {
 			}, 130, design.ControlHeight, func() {
 				if ev.LocationID != prevLoc {
 					prevLoc = ev.LocationID
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				}
 			})
 			kit.SwitchSignal(resolvedSig, "已处理", func(on bool) {
@@ -368,21 +350,19 @@ func renderPresetEventRow(p Props, world *roleplay.World, idx int) {
 				} else if ri := slices.Index(world.ResolvedEventIDs, ev.ID); ri >= 0 {
 					world.ResolvedEventIDs = slices.Delete(world.ResolvedEventIDs, ri, ri+1)
 				}
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 			ui.Text("已处理").Style(style.FontSize(design.TypeCaptionSize), kit.TextMuted())
 			kit.DangerAction("删除").OnClick(func() {
 				world.PresetEvents = slices.Delete(world.PresetEvents, idx, idx+1)
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 		sf := ui.TextInput(summarySig).Placeholder("事件描述…").Label("事件描述 " + ev.ID)
 		kit.ApplyFieldSurface(sf, design.RadiusTight).Style(style.Width(style.Fill), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 		sf.OnChange(func() {
 			ev.Summary = summarySig.Peek()
-			if p.OnWorldConfigChanged != nil {
-				p.OnWorldConfigChanged()
-			}
+			p.World.UpdateWorld(*world)
 		})
 	})
 }
@@ -397,7 +377,7 @@ func renderVariablesConfigCard(p Props, world *roleplay.World) {
 					ID:   id,
 					Name: fmt.Sprintf("新变量 %d", len(world.Variables)+1),
 				})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 		if len(world.Variables) == 0 {
@@ -410,8 +390,8 @@ func renderVariablesConfigCard(p Props, world *roleplay.World) {
 			valSig := ui.NewSignal(v.Value)
 			allowedSig := ui.NewSignal(strings.Join(v.Allowed, ", "))
 			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-				miniField(nameSig, "变量名", 110, func(s string) { v.Name = s }, p)
-				miniField(valSig, "当前值", 100, func(s string) { v.Value = s }, p)
+				miniField(nameSig, "变量名", 110, &v.Name, world, p)
+				miniField(valSig, "当前值", 100, &v.Value, world, p)
 				af := ui.TextInput(allowedSig).Placeholder("可选值（逗号分隔）").Label("变量可选值 " + v.ID)
 				kit.ApplyFieldSurface(af, design.RadiusTight).Style(
 					style.Grow(1),
@@ -422,13 +402,11 @@ func renderVariablesConfigCard(p Props, world *roleplay.World) {
 				)
 				af.OnChange(func() {
 					v.Allowed = splitCommaList(allowedSig.Peek())
-					if p.OnWorldConfigChanged != nil {
-						p.OnWorldConfigChanged()
-					}
+					p.World.UpdateWorld(*world)
 				})
 				kit.DangerAction("删除").OnClick(func() {
 					world.Variables = slices.Delete(world.Variables, i, i+1)
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				})
 			})
 		}
@@ -445,7 +423,7 @@ func renderActionsConfigCard(p Props, world *roleplay.World) {
 					ID:    id,
 					Label: fmt.Sprintf("新行动 %d", len(world.GlobalActions)+1),
 				})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 		if len(world.GlobalActions) == 0 {
@@ -453,22 +431,16 @@ func renderActionsConfigCard(p Props, world *roleplay.World) {
 			return
 		}
 		for i := range world.GlobalActions {
-			renderSceneActionRow(p, &world.GlobalActions[i], "全局行动", func() {
-				world.GlobalActions = slices.Delete(world.GlobalActions, i, i+1)
-				bumpRev(p)
-			})
+			renderSceneActionRow(p, world, &world.GlobalActions, i, "全局行动")
 		}
 	})
 }
 
-func renderLocationActionsSection(p Props, loc *roleplay.Location) {
+func renderLocationActionsSection(p Props, world *roleplay.World, loc *roleplay.Location) {
 	open := ui.NewSignal(len(loc.Actions) > 0)
 	kit.Collapsible(fmt.Sprintf("局部行动（%d）", len(loc.Actions)), open, func() {
 		for i := range loc.Actions {
-			renderSceneActionRow(p, &loc.Actions[i], "局部行动", func() {
-				loc.Actions = slices.Delete(loc.Actions, i, i+1)
-				bumpRev(p)
-			})
+			renderSceneActionRow(p, world, &loc.Actions, i, "局部行动")
 		}
 		kit.QuietButton("添加行动").OnClick(func() {
 			id := fmt.Sprintf("%s:act:%d", loc.ID, len(loc.Actions)+1)
@@ -476,12 +448,13 @@ func renderLocationActionsSection(p Props, loc *roleplay.Location) {
 				ID:    id,
 				Label: fmt.Sprintf("行动 %d", len(loc.Actions)+1),
 			})
-			bumpRev(p)
+			p.World.UpdateWorld(*world)
 		})
 	})
 }
 
-func renderSceneActionRow(p Props, act *roleplay.SceneAction, kind string, onDelete func()) {
+func renderSceneActionRow(p Props, world *roleplay.World, items *[]roleplay.SceneAction, idx int, kind string) {
+	act := &(*items)[idx]
 	labelSig := ui.NewSignal(act.Label)
 	descSig := ui.NewSignal(act.Description)
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
@@ -495,9 +468,7 @@ func renderSceneActionRow(p Props, act *roleplay.SceneAction, kind string, onDel
 		)
 		lf.OnChange(func() {
 			act.Label = labelSig.Peek()
-			if p.OnWorldConfigChanged != nil {
-				p.OnWorldConfigChanged()
-			}
+			p.World.UpdateWorld(*world)
 		})
 		df := ui.TextInput(descSig).Placeholder("行动描述…").Label(kind + "描述 " + act.ID)
 		kit.ApplyFieldSurface(df, design.RadiusTight).Style(
@@ -509,25 +480,26 @@ func renderSceneActionRow(p Props, act *roleplay.SceneAction, kind string, onDel
 		)
 		df.OnChange(func() {
 			act.Description = descSig.Peek()
-			if p.OnWorldConfigChanged != nil {
-				p.OnWorldConfigChanged()
-			}
+			p.World.UpdateWorld(*world)
 		})
-		kit.DangerAction("删除").OnClick(onDelete)
+		kit.DangerAction("删除").OnClick(func() {
+			*items = slices.Delete(*items, idx, idx+1)
+			p.World.UpdateWorld(*world)
+		})
 	})
 }
 
-func renderRelationshipEdgesSection(p Props, world *roleplay.World) {
+func renderRelationshipEdgesSection(p Props, world *roleplay.World, characters []models.CharacterCard) {
 	kit.HairlineRule()
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 		ui.Text("关系初始边").Style(style.FontSize(design.TypeSmallSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
 		kit.QuietButton("新建关系边").OnClick(func() {
 			src, tgt := "", ""
-			if len(p.Characters) > 0 {
-				src = p.Characters[0].ID
+			if len(characters) > 0 {
+				src = characters[0].ID
 			}
-			if len(p.Characters) > 1 {
-				tgt = p.Characters[1].ID
+			if len(characters) > 1 {
+				tgt = characters[1].ID
 			}
 			values := map[string]int{}
 			if len(world.Relationships.Dimensions) > 0 {
@@ -540,7 +512,7 @@ func renderRelationshipEdgesSection(p Props, world *roleplay.World) {
 				Values:   values,
 				Revealed: true,
 			})
-			bumpRev(p)
+			p.World.UpdateWorld(*world)
 		})
 	})
 	if len(world.Relationships.Edges) == 0 {
@@ -573,16 +545,13 @@ func renderRelationshipEdgesSection(p Props, world *roleplay.World) {
 				}
 			}
 		}
-		val := 0
-		if edge.Values != nil {
-			val = edge.Values[dimID]
-		}
+		val := edge.Values[dimID]
 		valSig := ui.NewSignal(strconv.Itoa(val))
 		prevDim := dimID
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-			miniField(srcSig, "起点角色", 100, func(s string) { edge.SourceID = s }, p)
+			miniField(srcSig, "起点角色", 100, &edge.SourceID, world, p)
 			ui.Text("→").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
-			miniField(tgtSig, "目标角色", 100, func(s string) { edge.TargetID = s }, p)
+			miniField(tgtSig, "目标角色", 100, &edge.TargetID, world, p)
 			if len(dimOpts) > 0 {
 				kit.SelectField(&dimID, dimOpts, dimLabel, 110, design.ControlHeight, func() {
 					if dimID != prevDim {
@@ -611,14 +580,12 @@ func renderRelationshipEdgesSection(p Props, world *roleplay.World) {
 					if dimID != "" {
 						edge.Values[dimID] = v
 					}
-					if p.OnWorldConfigChanged != nil {
-						p.OnWorldConfigChanged()
-					}
+					p.World.UpdateWorld(*world)
 				}
 			})
 			kit.DangerAction("删除").OnClick(func() {
 				world.Relationships.Edges = slices.Delete(world.Relationships.Edges, i, i+1)
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 	}

@@ -29,6 +29,40 @@ type rangeDraft struct {
 	syncedEnd   int
 }
 
+type appControllers struct {
+	settingsCtrl  *settingsController
+	writer        *writerController
+	providerCtrl  *providersController
+	shelf         *shelfController
+	world         *worldController
+	roleplay      *roleplayController
+	pcCoreCtrl    *pcCoreController
+	sharedSources *sharedSourcesController
+	promptReview  *promptReviewController
+	universe      *universeController
+	updater       *updateController
+	corpus        *corpusController
+	rewrite       *rewriteController
+	bookInfo      *bookInfoController
+	rules         *rulesController
+	skills        *skillsController
+	palette       *paletteController
+	confirm       *confirmController
+	fileDialog    *fileDialogController
+	appearance    *appearanceController
+	archive       *archiveController
+}
+
+type appLifecycleState struct {
+	closed atomic.Bool
+	// offUI counts background callbacks running inline for a headless test.
+	// Signal writes from them are posted to the next UI frame instead of
+	// touching the reactive graph on the worker goroutine.
+	offUI      atomic.Int32
+	lifeCtx    context.Context
+	lifeCancel context.CancelFunc
+}
+
 // App is the whole application state. MyGo calls View on the UI thread.
 type App struct {
 	// Domain-owned UI state lives on named controllers so App stays a thin shell.
@@ -68,43 +102,17 @@ type App struct {
 	pendingToasts []string
 	lastError     string
 
-	closed atomic.Bool
-	// offUI counts background callbacks running inline for a headless test.
-	// Signal writes from them are posted to the next UI frame instead of
-	// touching the reactive graph on the worker goroutine.
-	offUI      atomic.Int32
-	lifeCtx    context.Context
-	lifeCancel context.CancelFunc
+	appLifecycleState
 
 	// overflowMenuKey names the one three-dot popover that is open, shared by
 	// every moreMenuButton so two menus never show at once.
 	overflowMenuKey *ui.Signal[string]
 	railHidden      *ui.Signal[bool]
 
-	diagnostics   *diagnostics.Recorder
-	ai            *runtime.ProviderRuntime
-	tasks         *taskrun.Registry
-	settingsCtrl  *settingsController
-	writer        *writerController
-	providerCtrl  *providersController
-	shelf         *shelfController
-	world         *worldController
-	roleplay      *roleplayController
-	pcCoreCtrl    *pcCoreController
-	sharedSources *sharedSourcesController
-	promptReview  *promptReviewController
-	universe      *universeController
-	updater       *updateController
-	corpus        *corpusController
-	rewrite       *rewriteController
-	bookInfo      *bookInfoController
-	rules         *rulesController
-	skills        *skillsController
-	palette       *paletteController
-	confirm       *confirmController
-	fileDialog    *fileDialogController
-	appearance    *appearanceController
-	archive       *archiveController
+	diagnostics *diagnostics.Recorder
+	ai          *runtime.ProviderRuntime
+	tasks       *taskrun.Registry
+	appControllers
 	bgTrimTimer   *time.Timer
 	bgTrimRunning atomic.Bool
 	windowHooks   []func()
@@ -202,7 +210,7 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	a.rules = newRulesController(a)
 	a.skills = newSkillsController(a)
 	a.palette = newPaletteController(a)
-	a.confirm = newConfirmController(a)
+	a.confirm = newConfirmController()
 	a.fileDialog = newFileDialogController(a)
 	a.archive = newArchiveController(a)
 	a.providerCtrl.ensureCredentialProfiles()
@@ -579,7 +587,7 @@ func BuildMenu(a *App) *mygo.Menu {
 				a.archive.ImportFullBackup()
 			}},
 			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.archive.ExportCurrentProject()
+				a.archive.exportCurrentProject()
 			}},
 			{Label: "导出全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.archive.ExportFullBackup()

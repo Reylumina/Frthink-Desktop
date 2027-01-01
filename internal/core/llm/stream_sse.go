@@ -73,11 +73,6 @@ func NewSSEDecoderWithLimits(reader io.Reader, maxEventBytes, maxTotalBytes int)
 	}
 }
 
-// Done reports whether the exact "[DONE]" payload has been dispatched.
-func (d *SSEDecoder) Done() bool {
-	return d.state == sseDecoderDone
-}
-
 // Decode calls yield for each dispatched event until yield returns false,
 // "[DONE]" is dispatched, or the stream ends. io.EOF at the end of a healthy
 // stream is returned as nil.

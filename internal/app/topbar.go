@@ -16,9 +16,3 @@ func (a *App) workbenchHeading(title, meta string) {
 func (a *App) workbenchHeadingDynamic(title string, meta func() string) {
 	kit.WorkbenchHeadingDynamic(a.uiFontFamily(), title, meta)
 }
-
-// workbenchActions is the trailing capsule/icon action cluster shared by every
-// workbench header.
-func workbenchActions(body func()) {
-	kit.WorkbenchActions(body)
-}

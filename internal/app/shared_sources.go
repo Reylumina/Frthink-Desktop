@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
 )
@@ -211,7 +212,7 @@ func (c *sharedSourcesController) link(s *Session, id string, on bool) {
 		return
 	}
 	if on {
-		s.Payload.SharedSourceIDs = appendUnique(s.Payload.SharedSourceIDs, id)
+		s.Payload.SharedSourceIDs = runtime.AppendUnique(s.Payload.SharedSourceIDs, id)
 	} else {
 		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
 	}

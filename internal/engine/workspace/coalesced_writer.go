@@ -40,11 +40,6 @@ func (w *CoalescedWriter[T]) CancelPending() uint64 {
 	return seq
 }
 
-// Invalidate is an alias for CancelPending.
-func (w *CoalescedWriter[T]) Invalidate() uint64 {
-	return w.CancelPending()
-}
-
 // IsCurrent reports whether seq is still the newest sequence. Write callbacks
 // call it while holding their domain write lock so a synchronous save that
 // invalidated the sequence cannot be overwritten by a stale snapshot.

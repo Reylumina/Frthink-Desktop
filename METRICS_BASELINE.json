@@ -1,0 +1,411 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2027-01-01",
+  "lastCompletedRound": 5,
+  "baselineCommit": "c17a035",
+  "toolchain": {
+    "go": "1.27.3",
+    "cgoEnabled": "0",
+    "os": "windows",
+    "arch": "amd64"
+  },
+  "gateThresholds": {
+    "gocyclo": 15,
+    "gocognit": 15
+  },
+  "current": {
+    "gates": {
+      "goBuild": "pass",
+      "goVet": "pass",
+      "goTestRunCount1": "pass",
+      "golangciLintConfigured": {
+        "issues": 0,
+        "exitCode": 0
+      },
+      "complexityBaseline": {
+        "findings": 245,
+        "gocognit": 238,
+        "gocyclo": 7,
+        "file": "lint_baseline.json"
+      },
+      "strictLint": {
+        "issues": 277,
+        "exitCode": 1,
+        "byLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 238,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "baselineTestIssues": 0
+      },
+      "architecture": {
+        "result": "pass",
+        "testTimeSleep": 0,
+        "testContextBackground": 0
+      }
+    },
+    "deadCode": {
+      "unreachableFunctions": 0,
+      "residual": {}
+    },
+    "complexity": {
+      "uniqueFunctionsAtThreshold": 245,
+      "coreFindings": 98,
+      "coreMaxCognitive": {
+        "value": 56,
+        "function": "NewEnhancedRunnerFromCaller",
+        "file": "internal/core/pccore/server_enhanced.go"
+      }
+    },
+    "dependencies": {
+      "packages": 48,
+      "internalEdges": 176
+    },
+    "forwarding": {
+      "candidateWrappers": 72,
+      "note": "Interface, layer-boundary, and semantic/platform adapters remain intentionally."
+    },
+    "tests": {
+      "status": "pass",
+      "testFiles": 37,
+      "testFunctions": 152,
+      "passingTestPackages": 17,
+      "failedPackages": 0,
+      "skipped": 0
+    },
+    "architectureMetrics": {
+      "appFiles": 105,
+      "appMethods": 135,
+      "sessionMethods": 85,
+      "appInvalidates": 6,
+      "appLLMCalls": 0,
+      "appStoreCalls": 0,
+      "appBackrefs": 23,
+      "sessionAppParams": 34,
+      "appBusinessCoreImports": 5,
+      "appInternalImports": 34,
+      "engineReexportAliases": 0,
+      "viewFuncProps": 154,
+      "maxFileLines": 699
+    }
+  },
+  "history": [
+    {
+      "round": 1,
+      "name": "Baseline, Dead Code, and Forwarding Shells",
+      "before": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 309,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 267,
+          "gocyclo": 9,
+          "nilerr": 7
+        },
+        "complexityFunctionsAtThreshold": 276,
+        "coreComplexityFindings": 127,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 82,
+        "forwardingCandidates": 89,
+        "packages": 48,
+        "internalEdges": 178,
+        "testFiles": 0,
+        "testFunctions": 0
+      },
+      "after": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 307,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 266,
+          "gocyclo": 8,
+          "nilerr": 7
+        },
+        "complexityFunctionsAtThreshold": 274,
+        "coreComplexityFindings": 126,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 12,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 178,
+        "testFiles": 13,
+        "testFunctions": 65
+      }
+    },
+    {
+      "round": 2,
+      "name": "Merge Duplicate and Parallel Implementations",
+      "before": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 307,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 266,
+          "gocyclo": 8,
+          "nilerr": 7
+        },
+        "complexityFunctionsAtThreshold": 274,
+        "coreComplexityFindings": 126,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 12,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 178,
+        "testFiles": 13,
+        "testFunctions": 65
+      },
+      "after": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 305,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 265,
+          "gocyclo": 7,
+          "nilerr": 7
+        },
+        "complexityFunctionsAtThreshold": 272,
+        "coreComplexityFindings": 124,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 177,
+        "testFiles": 16,
+        "testFunctions": 87
+      }
+    },
+    {
+      "round": 3,
+      "name": "Responsibilities and Package Boundaries",
+      "before": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 305,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 265,
+          "gocyclo": 7,
+          "nilerr": 7
+        },
+        "complexityFunctionsAtThreshold": 272,
+        "coreComplexityFindings": 124,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 177,
+        "testFiles": 16,
+        "testFunctions": 87
+      },
+      "after": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 305,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 265,
+          "gocyclo": 7,
+          "nilerr": 7
+        },
+        "complexityFunctionsAtThreshold": 272,
+        "coreComplexityFindings": 124,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 176,
+        "testFiles": 20,
+        "testFunctions": 97
+      }
+    },
+    {
+      "round": 4,
+      "name": "Internal Code Cleanup",
+      "before": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 305,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 265,
+          "gocyclo": 7,
+          "nilerr": 7
+        },
+        "complexityFunctionsAtThreshold": 272,
+        "coreComplexityFindings": 124,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 176,
+        "testFiles": 20,
+        "testFunctions": 97
+      },
+      "after": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 295,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 256,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 263,
+        "coreComplexityFindings": 116,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 176,
+        "testFiles": 29,
+        "testFunctions": 114
+      }
+    },
+    {
+      "round": 5,
+      "name": "Data-Driven Performance Optimization",
+      "before": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 295,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 256,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 263,
+        "coreComplexityFindings": 116,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 176,
+        "testFiles": 29,
+        "testFunctions": 114
+      },
+      "after": {
+        "configuredLintIssues": 0,
+        "strictLintIssues": 294,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 255,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 262,
+        "coreComplexityFindings": 115,
+        "coreMaxCognitive": 151,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 72,
+        "packages": 48,
+        "internalEdges": 176,
+        "testFiles": 32,
+        "testFunctions": 117
+      }
+    }
+  ],
+  "followUps": [
+    {
+      "name": "SettleTurn and decodeArchiveV2 Cleanup",
+      "before": {
+        "strictLintIssues": 294,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 255,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 262,
+        "coreComplexityFindings": 115,
+        "testFiles": 32,
+        "testFunctions": 117
+      },
+      "after": {
+        "strictLintIssues": 292,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 253,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 260,
+        "coreComplexityFindings": 113,
+        "testFiles": 34,
+        "testFunctions": 134
+      }
+    },
+    {
+      "name": "applyRelationshipChanges and MatchPortraitVariant Cleanup",
+      "before": {
+        "strictLintIssues": 292,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 253,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 260,
+        "coreComplexityFindings": 113,
+        "testFiles": 34,
+        "testFunctions": 134
+      },
+      "after": {
+        "strictLintIssues": 290,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 251,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 258,
+        "coreComplexityFindings": 111,
+        "testFiles": 35,
+        "testFunctions": 136
+      }
+    },
+    {
+      "name": "Formal Complexity Gate and Roleplay Package Cleanup",
+      "before": {
+        "strictLintIssues": 290,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 251,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 258,
+        "coreComplexityFindings": 111,
+        "testFiles": 35,
+        "testFunctions": 136
+      },
+      "after": {
+        "strictLintIssues": 277,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 238,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 245,
+        "coreComplexityFindings": 98,
+        "testFiles": 37,
+        "testFunctions": 152
+      }
+    }
+  ]
+}

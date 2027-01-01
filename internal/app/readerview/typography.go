@@ -10,7 +10,7 @@ import (
 )
 
 func currentTypography(props Props) Typography {
-	typography := props.Typography()
+	typography := props.Layout.BodyTypography()
 	if typography.FontFamily == "" {
 		typography.FontFamily = fontFamilyFor(typography.Font)
 	}
@@ -119,12 +119,4 @@ func DarkTheme(theme *ui.Theme) *ui.Theme {
 	dark.Background = design.ReaderDarkPaper
 	dark.Text = design.ReaderDarkInk
 	return &dark
-}
-
-// Ink returns the current theme ink, falling back to the desk palette.
-func Ink(theme *ui.Theme) style.Color {
-	if theme != nil {
-		return theme.Text
-	}
-	return design.For(nil).Ink
 }

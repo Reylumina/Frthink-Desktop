@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 var toolChoicePattern = regexp.MustCompile(`tool[_\s-]?choice`)
@@ -194,10 +195,5 @@ func intPtrIfPositive(value int) *int {
 
 // clip shortens a server body so an error message stays readable.
 func clip(text string) string {
-	const limit = 400
-	runes := []rune(sanitizeErrorText(strings.TrimSpace(text)))
-	if len(runes) <= limit {
-		return string(runes)
-	}
-	return string(runes[:limit]) + "…"
+	return textutil.TruncateRunes(sanitizeErrorText(strings.TrimSpace(text)), 400)
 }

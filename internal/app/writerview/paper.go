@@ -8,13 +8,6 @@ import (
 	"frthink/internal/kit"
 )
 
-// Paper is the conversation's flat work plane. Paper language belongs to the
-// manuscript and reader; the writing desk needs only a readable measure and
-// generous turn spacing, not a second framed object inside the window.
-func Paper() ui.Element {
-	return ui.Column()
-}
-
 // SheetRule is the hairline that divides a chapter head from its prose and the
 // composer from the transcript. It uses the semantic Rule color so all six
 // desks keep the same contrast.
@@ -25,13 +18,6 @@ func SheetRule() {
 		style.Height(1),
 		style.Background(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Rule })),
 	)
-}
-
-// SendButton is the one solid primary action on the page. MyGo's stock primary
-// button is only filled while the window is emphasized, so the accent is set
-// explicitly; a background window otherwise shows an outlined button.
-func SendButton(label string, height float32) ui.Element {
-	return kit.PrimaryButtonHeight(label, height)
 }
 
 // ManuscriptBarState captures the live manuscript progress bar readout.
@@ -45,11 +31,24 @@ type ManuscriptBarState struct {
 	Visible       bool
 }
 
+// ManuscriptSource supplies the live manuscript progress readout.
+type ManuscriptSource interface {
+	BarState() ManuscriptBarState
+	ChapterTitle() string
+}
+
+// ManuscriptActions handles chapter navigation and sidebar controls.
+type ManuscriptActions interface {
+	StepChapter(delta int)
+	CloseSidebar()
+	RenderEditor()
+}
+
 // ManuscriptBarProps configures the live manuscript scroll progress bar.
 type ManuscriptBarProps struct {
-	State          func() ManuscriptBarState
+	Source         ManuscriptSource
 	ShowChapterNav bool
-	OnStepChapter  func(delta int)
+	Actions        ManuscriptActions
 }
 
 // ManuscriptProgressBar renders the live manuscript scroll progress bar.
@@ -58,9 +57,9 @@ type ManuscriptBarProps struct {
 func ManuscriptProgressBar(props ManuscriptBarProps) {
 	c := ui.Current()
 	// Seeding from the caret must not subscribe the writer page to selection.
-	bar := ui.NewSignal(ui.Untrack(props.State))
+	bar := ui.NewSignal(ui.Untrack(props.Source.BarState))
 	ui.AfterFrame(func() {
-		next := props.State()
+		next := props.Source.BarState()
 		if next != bar.Peek() {
 			bar.Set(next)
 		}
@@ -92,7 +91,7 @@ func ManuscriptProgressBar(props ManuscriptBarProps) {
 				)
 			}),
 		).Children(func() {
-			manuscriptChapterNav(c, cur, props.ShowChapterNav, props.OnStepChapter)
+			manuscriptChapterNav(c, cur, props.ShowChapterNav, props.Actions)
 			manuscriptScrollTrack(c, cur)
 			if cur.Loading {
 				kit.Spinner(kit.SpinnerRing, 14).Label("正在载入章节")
@@ -101,7 +100,7 @@ func ManuscriptProgressBar(props ManuscriptBarProps) {
 	})
 }
 
-func manuscriptChapterNav(c *ui.Context, cur ManuscriptBarState, showButtons bool, onStep func(int)) {
+func manuscriptChapterNav(c *ui.Context, cur ManuscriptBarState, showButtons bool, actions ManuscriptActions) {
 	if cur.TotalChapters <= 0 {
 		return
 	}
@@ -112,7 +111,7 @@ func manuscriptChapterNav(c *ui.Context, cur ManuscriptBarState, showButtons boo
 			style.Height(24),
 			style.NoShrink(true),
 		).Disabled(idx <= 0).OnClick(func() {
-			onStep(-1)
+			actions.StepChapter(-1)
 		})
 	}
 	ui.Textf("第 %d/%d 章", idx+1, cur.TotalChapters).Style(
@@ -129,7 +128,7 @@ func manuscriptChapterNav(c *ui.Context, cur ManuscriptBarState, showButtons boo
 			style.Height(24),
 			style.NoShrink(true),
 		).Disabled(idx >= cur.TotalChapters-1).OnClick(func() {
-			onStep(1)
+			actions.StepChapter(1)
 		})
 	}
 }
@@ -163,10 +162,7 @@ func manuscriptScrollTrack(c *ui.Context, cur ManuscriptBarState) {
 
 // ManuscriptSidebarProps configures the split manuscript sidebar sheet.
 type ManuscriptSidebarProps struct {
-	ChapterTitle func() string
-	OnClose      func()
-	Bar          ManuscriptBarProps
-	RenderEditor func()
+	Bar ManuscriptBarProps
 }
 
 // ManuscriptSidebar renders the right-hand manuscript preview sheet beside chat.
@@ -185,7 +181,7 @@ func ManuscriptSidebar(props ManuscriptSidebarProps) {
 			)
 		}),
 	).Children(func() {
-		manuscriptSidebarHeader(props.ChapterTitle, props.OnClose)
+		manuscriptSidebarHeader(props.Bar.Source.ChapterTitle(), props.Bar.Actions)
 		ManuscriptProgressBar(props.Bar)
 		ui.Column().Style(
 			style.Grow(1),
@@ -193,12 +189,12 @@ func ManuscriptSidebar(props ManuscriptSidebarProps) {
 			style.Width(style.Fill),
 			style.Padding(design.Space4, design.Space6),
 		).Children(func() {
-			props.RenderEditor()
+			props.Bar.Actions.RenderEditor()
 		})
 	})
 }
 
-func manuscriptSidebarHeader(title func() string, onClose func()) {
+func manuscriptSidebarHeader(title string, actions ManuscriptActions) {
 	c := ui.Current()
 	ui.Row().Style(
 		style.Width(style.Fill),
@@ -222,7 +218,7 @@ func manuscriptSidebarHeader(title func() string, onClose func()) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
 		)
 		kit.IconButton(kit.IconX, "收起").Tooltip("收起正文分栏").OnClick(func() {
-			onClose()
+			actions.CloseSidebar()
 		})
 	})
 }

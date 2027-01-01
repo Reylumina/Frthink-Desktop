@@ -12,6 +12,7 @@ import (
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
 	"frthink/internal/core/roleplay"
+	"frthink/internal/textutil"
 )
 
 const (
@@ -140,7 +141,7 @@ func (r *ProviderRuntime) RunRoleplayTurn(
 				continue
 			}
 			parsed := roleplay.ParseNPCReply(raw)
-			body := truncateRoleplayRunes(strings.TrimSpace(parsed.Text), roleplayMaxMessageRunes)
+			body := textutil.HeadRunes(strings.TrimSpace(parsed.Text), roleplayMaxMessageRunes)
 			if body == "" {
 				continue
 			}
@@ -368,7 +369,7 @@ func (r *ProviderRuntime) RunRoleplayPhoneReply(
 		return roleplay.PhoneMessage{}, roleplay.NPCReply{}, err
 	}
 	reply := roleplay.ParseNPCReply(raw)
-	reply.Text = truncateRoleplayRunes(strings.TrimSpace(reply.Text), roleplayMaxMessageRunes)
+	reply.Text = textutil.HeadRunes(strings.TrimSpace(reply.Text), roleplayMaxMessageRunes)
 	if reply.SelfState != nil {
 		applyNPCSelfState(session, targetChar.ID, reply.SelfState)
 	}
@@ -483,7 +484,7 @@ func (r *ProviderRuntime) RunRoleplayMapExtract(
 	manuscript string,
 	bookTitle string,
 ) ([]roleplay.Location, []roleplay.Route, error) {
-	sample := tailRunes(strings.TrimSpace(manuscript), roleplayMaxMapSampleRunes)
+	sample := textutil.TailRunes(strings.TrimSpace(manuscript), roleplayMaxMapSampleRunes)
 	var user strings.Builder
 	if strings.TrimSpace(bookTitle) != "" {
 		fmt.Fprintf(&user, "书名：%s\n", strings.TrimSpace(bookTitle))
@@ -665,20 +666,4 @@ func indexCharactersByID(chars []models.CharacterCard) map[string]models.Charact
 		out[c.ID] = c
 	}
 	return out
-}
-
-func truncateRoleplayRunes(s string, maxRunes int) string {
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes])
-}
-
-func tailRunes(s string, maxRunes int) string {
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[len(r)-maxRunes:])
 }

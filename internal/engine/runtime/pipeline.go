@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -71,66 +70,4 @@ func (c *CheckpointStore[S]) Delete(id string) error {
 		return nil
 	}
 	return err
-}
-
-// Stage is a single named step in a multi-stage pipeline over state S.
-type Stage[S any] struct {
-	Name string
-	Run  func(ctx context.Context, state *S) error
-}
-
-// RunStages executes stages sequentially on state, checking ctx cancellation
-// between stages and invoking onStage after each stage completes.
-func RunStages[S any](
-	ctx context.Context,
-	stages []Stage[S],
-	state *S,
-	onStage func(done, total int, name string),
-) error {
-	_, err := RunResumableStages(ctx, stages, state, 0, onStage, nil)
-	return err
-}
-
-// RunResumableStages runs stages starting at startIndex, checking ctx
-// cancellation before each stage, calling onStage after completion, and
-// persisting progress via saveCheckpoint(nextIndex, *state) when provided.
-// It returns the index of the next stage to run (len(stages) when complete).
-func RunResumableStages[S any](
-	ctx context.Context,
-	stages []Stage[S],
-	state *S,
-	startIndex int,
-	onStage func(done, total int, name string),
-	saveCheckpoint func(nextIndex int, state S) error,
-) (int, error) {
-	if state == nil {
-		return startIndex, errors.New("pipeline state must not be nil")
-	}
-	if startIndex < 0 {
-		startIndex = 0
-	}
-	total := len(stages)
-	for i := startIndex; i < total; i++ {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return i, err
-			}
-		}
-		stage := stages[i]
-		if stage.Run != nil {
-			if err := stage.Run(ctx, state); err != nil {
-				return i, err
-			}
-		}
-		next := i + 1
-		if saveCheckpoint != nil {
-			if err := saveCheckpoint(next, *state); err != nil {
-				return next, err
-			}
-		}
-		if onStage != nil {
-			onStage(next, total, stage.Name)
-		}
-	}
-	return total, nil
 }

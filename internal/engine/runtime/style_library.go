@@ -11,10 +11,11 @@ import (
 
 // StyleCheckpointStore returns a CheckpointStore rooted under ws's store directory.
 func StyleCheckpointStore(ws *workspace.Service) *CheckpointStore[models.StyleCheckpoint] {
-	if ws == nil || ws.Store() == nil {
+	root := ws.Root()
+	if root == "" {
 		return nil
 	}
-	return NewCheckpointStore[models.StyleCheckpoint](filepath.Join(ws.Store().Root, "style_checkpoints"))
+	return NewCheckpointStore[models.StyleCheckpoint](filepath.Join(root, "style_checkpoints"))
 }
 
 // HasStyleCheckpoint reports whether a resumable style checkpoint exists for taskID.

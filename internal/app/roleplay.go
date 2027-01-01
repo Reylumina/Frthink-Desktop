@@ -31,6 +31,7 @@ type roleplayController struct {
 
 	task      taskrun.Slot
 	projectID string
+	session   *Session
 	archive   roleplay.Archive
 	loaded    bool
 }
@@ -51,6 +52,7 @@ func newRoleplayController(a *App) *roleplayController {
 func (c *roleplayController) bumpRev() {
 	bumpRevSignal(c.app, c.rev)
 }
+
 func (c *roleplayController) setBusy(b bool, l string) {
 	writeSignal(c.app, c.busy, b)
 	writeSignal(c.app, c.busyLabel, l)
@@ -67,7 +69,8 @@ func (c *roleplayController) setError(m string) {
 }
 
 func (c *roleplayController) loadForProject(s *Session) {
-	if s == nil || (c.loaded && c.projectID == s.Project.ID) {
+	c.session = s
+	if c.loaded && c.projectID == s.Project.ID {
 		return
 	}
 	c.projectID = s.Project.ID
@@ -100,9 +103,6 @@ func (c *roleplayController) loadForProject(s *Session) {
 }
 
 func (c *roleplayController) ensureActiveSession(arch *roleplay.Archive) {
-	if arch == nil {
-		return
-	}
 	if len(arch.Sessions) == 0 {
 		if len(arch.World.Locations) == 0 {
 			return
@@ -133,13 +133,13 @@ func (c *roleplayController) activeSessionPtr() *roleplay.Session {
 	return &c.archive.Sessions[0]
 }
 
-func (c *roleplayController) ensureSessionForAction(s *Session) *roleplay.Session {
+func (c *roleplayController) ensureSessionForAction() *roleplay.Session {
 	if sess := c.activeSessionPtr(); sess != nil {
 		return sess
 	}
 	w := roleplay.CloneWorld(c.archive.World)
 	if len(w.Locations) == 0 {
-		w = roleplay.BootstrapWorldFromBook(s.Project.Title, s.Payload.World)
+		w = roleplay.BootstrapWorldFromBook(c.session.Project.Title, c.session.Payload.World)
 		c.archive.World = roleplay.CloneWorld(w)
 	}
 	sess := roleplay.NewSession("默认存档", w, w.PlayerCharacterID)
@@ -168,12 +168,10 @@ func (c *roleplayController) playerID() string {
 	return cmp.Or(strings.TrimSpace(c.archive.World.PlayerCharacterID), "player")
 }
 
-func (c *roleplayController) characterName(s *Session, id string) string {
-	if s != nil {
-		for _, ch := range s.Payload.World.Characters {
-			if ch.ID == id {
-				return cmp.Or(strings.TrimSpace(ch.Name), ch.ID)
-			}
+func (c *roleplayController) characterName(id string) string {
+	for _, ch := range c.session.Payload.World.Characters {
+		if ch.ID == id {
+			return cmp.Or(strings.TrimSpace(ch.Name), ch.ID)
 		}
 	}
 	if id == "" || id == "player" {
@@ -194,7 +192,7 @@ func (c *roleplayController) page(id string) {
 		ProjectTitle:       s.Project.Title,
 		Narrow:             isNarrow() || c.app.pageWidth() < 760,
 		ContentWidth:       c.app.contentWidth(),
-		Archive:            &c.archive,
+		Archive:            c.archive,
 		Characters:         s.Payload.World.Characters,
 		PlayerID:           c.playerID(),
 		Tab:                c.tab,
@@ -215,69 +213,21 @@ func (c *roleplayController) page(id string) {
 		BranchTitleInput:   c.branchTitleInput,
 		StealthDialogOpen:  c.stealthDialogOpen,
 		GalgameMode:        c.galgameMode,
-		OnBack:             func() { c.app.switchPage(routeWrite(s.Project.ID)) },
-		OnNewSave:          func(title string) { c.newSave(title) },
-		OnSelectSession:    c.selectSession,
-		OnStop:             c.stopTask,
-		OnSpeak: func(text string) {
-			c.runTurn(s, "正在演绎发言…", roleplay.TurnRequest{Action: roleplay.ActionSpeak, ActorID: c.playerID(), Input: text}, true)
-		},
-		OnObserve: func() {
-			c.runTurn(s, "正在观察场景…", roleplay.TurnRequest{Action: roleplay.ActionObserve, ActorID: c.playerID(), Input: "观察"}, false)
-		},
-		OnChooseOption: func(_, option string) {
-			c.runTurn(s, "正在推进选择…", roleplay.TurnRequest{Action: roleplay.ActionAction, ActorID: c.playerID(), Input: option}, false)
-		},
-		OnSuggestedClick: func(act roleplay.SuggestedAction) {
-			c.runTurn(s, "正在执行行动…", roleplay.TurnRequest{Action: roleplay.ActionAction, ActorID: c.playerID(), Input: act.Label, AdvanceSlot: act.AdvanceSlot}, false)
-		},
-		OnReplayTurn:       func(turnID string) { c.runReplay(s, turnID) },
-		OnSwitchVariant:    c.switchVariant,
-		OnAdvanceTime:      func(slots int) { c.advanceTime(s, slots) },
-		OnResumeTransition: func() { c.runTransition(s, "", 0, true) },
-		OnClearTransition: func() {
-			if sess := c.activeSessionPtr(); sess != nil && sess.PendingTransition != nil {
-				sess.PendingTransition = nil
-				sess.Revision++
-				c.setStatus("已取消待完成转场")
-				c.saveArchive()
-			}
-		},
-		OnPredictMove: func(destID string) { c.runTransition(s, destID, 0, false) },
-		OnPredictTime: func(slots int) { c.runTransition(s, "", slots, false) },
-		OnStepPlayback: func(turnID string, offset int) {
-			if sess := c.activeSessionPtr(); sess != nil {
-				sess.PlaybackTurnID, sess.PlaybackOffset = turnID, max(offset, 0)
-				c.saveArchive()
-			}
-		},
-		OnEnterStealth: func(spotID string) { c.stealth(s, spotID) },
-		OnLeaveStealth: func() { c.stealth(s, "") },
-		OnMovePosition: func(charID, locID string) { c.movePosition(s, charID, locID) },
-		OnSummarize:    func() { c.runSummarize(s) },
-		OnSelectPhonePeer: func(peerID string) {
-			if sess := c.activeSessionPtr(); roleplay.MarkPhoneRead(sess, peerID) {
-				c.saveArchive()
-			}
-		},
-		OnSendPhoneMessage:       func(peerID, text string) { c.sendPhoneMessage(s, peerID, text) },
-		OnRefreshMoments:         func() { c.runRefreshMoments(s) },
-		OnPostMoment:             func(text string) { c.postMoment(s, text) },
-		OnToggleMomentLike:       func(postID string) { c.toggleMomentLike(s, postID) },
-		OnCommentMoment:          func(postID, replyTo, text string) { c.commentMoment(s, postID, replyTo, text) },
-		OnMoveTo:                 func(destID string) { c.moveTo(s, destID) },
-		OnInferMapFromBook:       func() { c.runInferMap(s) },
-		OnWorldConfigChanged:     c.handleWorldConfigChanged,
-		ResolveImage:             func(path string) ui.ImageSource { return c.app.shelf.localImageSource(path, 768) },
-		OnPickLocationBackground: c.pickLocationBackground,
-		OnPickCharacterPortrait:  func(charID string) { c.pickPortrait(s, charID, "") },
-		OnPickVariantPortrait:    func(charID, variantID string) { c.pickPortrait(s, charID, variantID) },
-		OnCharactersChanged:      func() { s.scheduleSave(c.app); c.bumpRev() },
-		OnResolveBlockingEvent:   c.resolveBlockingEvent,
+		Navigation:         c,
+		Stage:              c,
+		Playback:           c,
+		Phone:              c,
+		World:              c,
+		Cast:               c,
+		Images:             c,
 	})
 }
 
-func (c *roleplayController) newSave(title string) {
+func (c *roleplayController) Back() {
+	c.app.switchPage(routeWrite(c.projectID))
+}
+
+func (c *roleplayController) NewSave(title string) {
 	if c.task.Active() {
 		c.setError("当前书稿有进行中的演绎任务，请先停止后再切换")
 		return
@@ -298,7 +248,7 @@ func (c *roleplayController) newSave(title string) {
 	c.saveArchive()
 }
 
-func (c *roleplayController) selectSession(sessionID string) {
+func (c *roleplayController) SelectSession(sessionID string) {
 	if c.task.Active() {
 		c.setError("当前书稿有进行中的演绎任务，请先停止后再切换")
 		return
@@ -313,7 +263,7 @@ func (c *roleplayController) selectSession(sessionID string) {
 	}
 }
 
-func (c *roleplayController) stopTask() {
+func (c *roleplayController) Stop() {
 	c.task.Stop()
 	c.setBusy(false, "")
 	c.setStatus("已停止当前演绎任务")
@@ -335,14 +285,31 @@ func (c *roleplayController) prepareAITask(label string) (models.AppSettings, mo
 	return settings, provider.Clone(), key, true
 }
 
-func (c *roleplayController) runSessionTask(s *Session, sess *roleplay.Session, label, cancelMsg, errPrefix, doneMsg string, work func(context.Context, models.AppSettings, models.ProviderSetting, string, *roleplay.Session) error, onApplied func()) {
+func (c *roleplayController) taskResult[T any](res slotTaskResult[T], projectID, cancelMsg, errPrefix string) (T, bool) {
+	if !res.Current || c.projectID != projectID {
+		return res.Value, false
+	}
+	c.setBusy(false, "")
+	switch {
+	case res.Canceled:
+		c.setStatus(cancelMsg)
+		return res.Value, false
+	case res.Err != nil:
+		c.setError(errPrefix + res.Err.Error())
+		return res.Value, false
+	default:
+		return res.Value, true
+	}
+}
+
+func (c *roleplayController) runSessionTask(sess *roleplay.Session, label, cancelMsg, errPrefix, doneMsg string, work func(context.Context, models.AppSettings, models.ProviderSetting, string, *roleplay.Session) error, clearInput *ui.Signal[string]) {
 	settings, prov, key, ok := c.prepareAITask(label)
 	if !ok {
 		return
 	}
 	snap := roleplay.CloneSession(*sess)
 	sessID := snap.ID
-	projectID := s.Project.ID
+	projectID := c.projectID
 
 	runSlotTask(c.app, &c.task, taskrun.KindRoleplay, label, 0,
 		func(ctx context.Context, _ uint64) (roleplay.Session, error) {
@@ -352,21 +319,13 @@ func (c *roleplayController) runSessionTask(s *Session, sess *roleplay.Session, 
 			return snap, nil
 		},
 		func(res slotTaskResult[roleplay.Session]) {
-			if !res.Current || c.projectID != projectID {
+			updated, ok := c.taskResult(res, projectID, cancelMsg, errPrefix)
+			if !ok {
 				return
 			}
-			c.setBusy(false, "")
-			if res.Canceled {
-				c.setStatus(cancelMsg)
-				return
-			}
-			if res.Err != nil {
-				c.setError(errPrefix + res.Err.Error())
-				return
-			}
-			c.replaceSessionByID(sessID, res.Value)
-			if onApplied != nil {
-				onApplied()
+			c.replaceSessionByID(sessID, updated)
+			if clearInput != nil {
+				writeSignal(c.app, clearInput, "")
 			}
 			c.setStatus(doneMsg)
 			c.saveArchive()
@@ -374,72 +333,90 @@ func (c *roleplayController) runSessionTask(s *Session, sess *roleplay.Session, 
 	)
 }
 
-func (c *roleplayController) runTurn(s *Session, label string, req roleplay.TurnRequest, clearInput bool) {
-	sess := c.ensureSessionForAction(s)
-	chars := models.CloneCharacterCards(s.Payload.World.Characters)
-	wb := models.CloneWorldbookEntries(s.Payload.World.WorldbookEntries)
-	c.runSessionTask(s, sess, label, "已停止当前演绎任务", "演绎失败：", "",
+func (c *roleplayController) runTurn(label string, req roleplay.TurnRequest, clearInput *ui.Signal[string]) {
+	sess := c.ensureSessionForAction()
+	chars := models.CloneCharacterCards(c.session.Payload.World.Characters)
+	wb := models.CloneWorldbookEntries(c.session.Payload.World.WorldbookEntries)
+	c.runSessionTask(sess, label, "已停止当前演绎任务", "演绎失败：", "",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, _, err := c.app.ai.RunRoleplayTurn(ctx, settings, prov, key, snap, req, chars, wb)
 			return err
-		}, func() {
-			if clearInput {
-				writeSignal(c.app, c.input, "")
-			}
-		})
+		}, clearInput)
 }
 
-func (c *roleplayController) runReplay(s *Session, turnID string) {
+func (c *roleplayController) Speak(text string) {
+	c.runTurn("正在演绎发言…", roleplay.TurnRequest{Action: roleplay.ActionSpeak, ActorID: c.playerID(), Input: text}, c.input)
+}
+
+func (c *roleplayController) Observe() {
+	c.runTurn("正在观察场景…", roleplay.TurnRequest{Action: roleplay.ActionObserve, ActorID: c.playerID(), Input: "观察"}, nil)
+}
+
+func (c *roleplayController) ChooseOption(option string) {
+	c.runTurn("正在推进选择…", roleplay.TurnRequest{Action: roleplay.ActionAction, ActorID: c.playerID(), Input: option}, nil)
+}
+
+func (c *roleplayController) SuggestedClick(act roleplay.SuggestedAction) {
+	c.runTurn("正在执行行动…", roleplay.TurnRequest{Action: roleplay.ActionAction, ActorID: c.playerID(), Input: act.Label, AdvanceSlot: act.AdvanceSlot}, nil)
+}
+
+func (c *roleplayController) ReplayTurn(turnID string) {
 	sess := c.activeSessionPtr()
 	if sess == nil {
 		return
 	}
-	chars := models.CloneCharacterCards(s.Payload.World.Characters)
-	wb := models.CloneWorldbookEntries(s.Payload.World.WorldbookEntries)
-	c.runSessionTask(s, sess, "正在重抽本回合…", "已取消重抽", "重抽失败：", "已生成新版本",
+	chars := models.CloneCharacterCards(c.session.Payload.World.Characters)
+	wb := models.CloneWorldbookEntries(c.session.Payload.World.WorldbookEntries)
+	c.runSessionTask(sess, "正在重抽本回合…", "已取消重抽", "重抽失败：", "已生成新版本",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, err := c.app.ai.RunRoleplayReplay(ctx, settings, prov, key, snap, turnID, chars, wb)
 			return err
 		}, nil)
 }
 
-func (c *roleplayController) sendPhoneMessage(s *Session, peerID, text string) {
+func (c *roleplayController) SendPhoneMessage(peerID, text string) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return
 	}
 	if peerID == roleplayview.GroupChatPeerID {
-		c.runTurn(s, "正在回复群聊…", roleplay.TurnRequest{Action: roleplay.ActionGroupChat, ActorID: c.playerID(), Input: trimmed}, false)
+		c.runTurn("正在回复群聊…", roleplay.TurnRequest{Action: roleplay.ActionGroupChat, ActorID: c.playerID(), Input: trimmed}, nil)
 		writeSignal(c.app, c.phoneInput, "")
 		return
 	}
-	ti := slices.IndexFunc(s.Payload.World.Characters, func(ch models.CharacterCard) bool { return ch.ID == peerID })
+	ti := slices.IndexFunc(c.session.Payload.World.Characters, func(ch models.CharacterCard) bool { return ch.ID == peerID })
 	if ti < 0 {
 		c.setError("未找到对应的联系人")
 		return
 	}
-	target := models.CloneCharacterCards([]models.CharacterCard{s.Payload.World.Characters[ti]})[0]
-	sess := c.ensureSessionForAction(s)
+	target := models.CloneCharacterCards([]models.CharacterCard{c.session.Payload.World.Characters[ti]})[0]
+	sess := c.ensureSessionForAction()
 	label := "正在等待 " + cmp.Or(strings.TrimSpace(target.Name), target.ID) + " 回复…"
-	c.runSessionTask(s, sess, label, "已停止消息回复", "发送消息失败：", "",
+	c.runSessionTask(sess, label, "已停止消息回复", "发送消息失败：", "",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, _, err := c.app.ai.RunRoleplayPhoneReply(ctx, settings, prov, key, snap, target, "phone", trimmed)
 			return err
-		}, func() { writeSignal(c.app, c.phoneInput, "") })
+		}, c.phoneInput)
 }
 
-func (c *roleplayController) runRefreshMoments(s *Session) {
-	sess := c.ensureSessionForAction(s)
-	chars := models.CloneCharacterCards(s.Payload.World.Characters)
+func (c *roleplayController) SelectPhonePeer(peerID string) {
+	if sess := c.activeSessionPtr(); roleplay.MarkPhoneRead(sess, peerID) {
+		c.saveArchive()
+	}
+}
 
-	c.runSessionTask(s, sess, "正在刷新朋友圈…", "已停止刷新朋友圈", "刷新朋友圈失败：", "朋友圈已更新",
+func (c *roleplayController) RefreshMoments() {
+	sess := c.ensureSessionForAction()
+	chars := models.CloneCharacterCards(c.session.Payload.World.Characters)
+
+	c.runSessionTask(sess, "正在刷新朋友圈…", "已停止刷新朋友圈", "刷新朋友圈失败：", "朋友圈已更新",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 			_, err := c.app.ai.RunRoleplayMoments(ctx, settings, prov, key, snap, chars)
 			return err
 		}, nil)
 }
 
-func (c *roleplayController) runSummarize(s *Session) {
+func (c *roleplayController) Summarize() {
 	sess := c.activeSessionPtr()
 	if sess == nil {
 		c.setError("当前没有可总结的存档")
@@ -450,34 +427,26 @@ func (c *roleplayController) runSummarize(s *Session) {
 		return
 	}
 	snap := roleplay.CloneSession(*sess)
-	projectID := s.Project.ID
+	projectID := c.projectID
 
 	runSlotTask(c.app, &c.task, taskrun.KindRoleplay, "正在生成剧情总结…", 0,
 		func(ctx context.Context, _ uint64) (string, error) {
 			return c.app.ai.RunRoleplaySummary(ctx, settings, prov, key, snap)
 		},
 		func(res slotTaskResult[string]) {
-			if !res.Current || c.projectID != projectID {
+			summary, ok := c.taskResult(res, projectID, "已停止剧情总结", "生成剧情总结失败：")
+			if !ok {
 				return
 			}
-			c.setBusy(false, "")
-			if res.Canceled {
-				c.setStatus("已停止剧情总结")
-				return
-			}
-			if res.Err != nil {
-				c.setError("生成剧情总结失败：" + res.Err.Error())
-				return
-			}
-			writeSignal(c.app, c.summaryText, res.Value)
+			writeSignal(c.app, c.summaryText, summary)
 			writeSignal(c.app, c.summaryDialogOpen, true)
 			c.setStatus("")
 		},
 	)
 }
 
-func (c *roleplayController) runInferMap(s *Session) {
-	manuscript, err := s.FullManuscript(c.app)
+func (c *roleplayController) InferMapFromBook() {
+	manuscript, err := c.session.FullManuscript(c.app)
 	if err != nil {
 		c.setError("读取正文失败：" + err.Error())
 		return
@@ -490,8 +459,8 @@ func (c *roleplayController) runInferMap(s *Session) {
 	if !ok {
 		return
 	}
-	projectID := s.Project.ID
-	bookTitle := s.Project.Title
+	projectID := c.projectID
+	bookTitle := c.session.Project.Title
 
 	type mapResult struct {
 		locations []roleplay.Location
@@ -504,41 +473,23 @@ func (c *roleplayController) runInferMap(s *Session) {
 			return mapResult{locations: locs, routes: routes}, err
 		},
 		func(res slotTaskResult[mapResult]) {
-			if !res.Current || c.projectID != projectID {
+			extracted, ok := c.taskResult(res, projectID, "已停止归纳地图", "归纳地图失败：")
+			if !ok {
 				return
 			}
-			c.setBusy(false, "")
-			if res.Canceled {
-				c.setStatus("已停止归纳地图")
-				return
-			}
-			if res.Err != nil {
-				c.setError("归纳地图失败：" + res.Err.Error())
-				return
-			}
-			roleplay.MergeExtractedMap(&c.archive.World, res.Value.locations, res.Value.routes)
+			roleplay.MergeExtractedMap(&c.archive.World, extracted.locations, extracted.routes)
 			if sess := c.activeSessionPtr(); sess != nil {
-				roleplay.MergeExtractedMap(&sess.World, res.Value.locations, res.Value.routes)
+				roleplay.MergeExtractedMap(&sess.World, extracted.locations, extracted.routes)
 			} else {
 				c.ensureActiveSession(&c.archive)
 			}
-			c.setStatus(fmt.Sprintf("已归纳 %d 个地点、%d 条路线", len(res.Value.locations), len(res.Value.routes)))
+			c.setStatus(fmt.Sprintf("已归纳 %d 个地点、%d 条路线", len(extracted.locations), len(extracted.routes)))
 			c.saveArchive()
 		},
 	)
 }
 
-func (c *roleplayController) mutateSession(s *Session, status string, fn func(*roleplay.Session) error) {
-	sess := c.ensureSessionForAction(s)
-	if err := fn(sess); err != nil {
-		c.setError(err.Error())
-		return
-	}
-	c.setStatus(status)
-	c.saveArchive()
-}
-
-func (c *roleplayController) switchVariant(turnID string, variantIdx int) {
+func (c *roleplayController) SwitchVariant(turnID string, variantIdx int) {
 	sess := c.activeSessionPtr()
 	if sess == nil {
 		return
@@ -560,10 +511,10 @@ func (c *roleplayController) guardBlocking(sess *roleplay.Session, run func()) {
 	run()
 }
 
-func (c *roleplayController) advanceTime(s *Session, slots int) {
-	sess := c.ensureSessionForAction(s)
+func (c *roleplayController) AdvanceTime(slots int) {
+	sess := c.ensureSessionForAction()
 	c.guardBlocking(sess, func() {
-		if _, err := roleplay.ApplyTimeAdvanceWithChars(sess, slots, s.Payload.World.Characters); err != nil {
+		if _, err := roleplay.ApplyTimeAdvanceWithChars(sess, slots, c.session.Payload.World.Characters); err != nil {
 			c.setError(err.Error())
 			return
 		}
@@ -572,38 +523,72 @@ func (c *roleplayController) advanceTime(s *Session, slots int) {
 	})
 }
 
-func (c *roleplayController) runTransition(s *Session, destID string, slots int, resume bool) {
-	sess := c.ensureSessionForAction(s)
-	chars := models.CloneCharacterCards(s.Payload.World.Characters)
-	wb := models.CloneWorldbookEntries(s.Payload.World.WorldbookEntries)
-	c.runSessionTask(s, sess, "正在推演转场…", "已停止转场推演", "转场推演失败：", "", func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
+func (c *roleplayController) runTransition(destID string, slots int, resume bool) {
+	sess := c.ensureSessionForAction()
+	chars := models.CloneCharacterCards(c.session.Payload.World.Characters)
+	wb := models.CloneWorldbookEntries(c.session.Payload.World.WorldbookEntries)
+	c.runSessionTask(sess, "正在推演转场…", "已停止转场推演", "转场推演失败：", "", func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
 		_, err := c.app.ai.RunRoleplayTransition(ctx, settings, prov, key, snap, destID, slots, resume, chars, wb)
 		return err
 	}, nil)
 }
 
-func (c *roleplayController) stealth(s *Session, spotID string) {
+func (c *roleplayController) ResumeTransition() {
+	c.runTransition("", 0, true)
+}
+
+func (c *roleplayController) ClearTransition() {
+	if sess := c.activeSessionPtr(); sess != nil && sess.PendingTransition != nil {
+		sess.PendingTransition = nil
+		sess.Revision++
+		c.setStatus("已取消待完成转场")
+		c.saveArchive()
+	}
+}
+
+func (c *roleplayController) PredictMove(destID string) {
+	c.runTransition(destID, 0, false)
+}
+
+func (c *roleplayController) PredictTime(slots int) {
+	c.runTransition("", slots, false)
+}
+
+func (c *roleplayController) StepPlayback(turnID string, offset int) {
+	if sess := c.activeSessionPtr(); sess != nil {
+		sess.PlaybackTurnID, sess.PlaybackOffset = turnID, max(offset, 0)
+		c.saveArchive()
+	}
+}
+
+func (c *roleplayController) SetStealth(spotID string) {
 	status := "已进入藏身处"
 	if trimmed := strings.TrimSpace(spotID); trimmed == "" || trimmed == "hide:leave" {
 		status = "已离开藏身处"
 	}
-	c.mutateSession(s, status, func(sess *roleplay.Session) error {
-		_, err := roleplay.ApplyStealth(sess, spotID)
-		return err
-	})
+	sess := c.ensureSessionForAction()
+	if _, err := roleplay.ApplyStealth(sess, spotID); err != nil {
+		c.setError(err.Error())
+		return
+	}
+	c.setStatus(status)
+	c.saveArchive()
 }
 
-func (c *roleplayController) movePosition(s *Session, charID, locID string) {
-	c.mutateSession(s, "已调整站位", func(sess *roleplay.Session) error {
-		_, err := roleplay.ApplyManualPosition(sess, charID, locID)
-		return err
-	})
+func (c *roleplayController) MovePosition(charID, locID string) {
+	sess := c.ensureSessionForAction()
+	if _, err := roleplay.ApplyManualPosition(sess, charID, locID); err != nil {
+		c.setError(err.Error())
+		return
+	}
+	c.setStatus("已调整站位")
+	c.saveArchive()
 }
 
-func (c *roleplayController) moveTo(s *Session, destID string) {
-	sess := c.ensureSessionForAction(s)
+func (c *roleplayController) MoveTo(destID string) {
+	sess := c.ensureSessionForAction()
 	c.guardBlocking(sess, func() {
-		if _, err := roleplay.ApplyMoveWithChars(sess, destID, s.Payload.World.Characters); err != nil {
+		if _, err := roleplay.ApplyMoveWithChars(sess, destID, c.session.Payload.World.Characters); err != nil {
 			c.setError(err.Error())
 			return
 		}
@@ -612,8 +597,8 @@ func (c *roleplayController) moveTo(s *Session, destID string) {
 	})
 }
 
-func (c *roleplayController) postMoment(s *Session, text string) {
-	pid, name, sess := c.playerID(), c.characterName(s, c.playerID()), c.ensureSessionForAction(s)
+func (c *roleplayController) PostMoment(text string) {
+	pid, name, sess := c.playerID(), c.characterName(c.playerID()), c.ensureSessionForAction()
 	if _, err := roleplay.PostMoment(sess, pid, name, text, sess.World.PlayerLocationID); err != nil {
 		c.setError(err.Error())
 		return
@@ -623,35 +608,51 @@ func (c *roleplayController) postMoment(s *Session, text string) {
 	c.saveArchive()
 }
 
-func (c *roleplayController) toggleMomentLike(s *Session, postID string) {
-	c.mutateSession(s, "", func(sess *roleplay.Session) error {
-		_, err := roleplay.ToggleMomentLike(sess, postID, c.playerID())
-		return err
-	})
-}
-
-func (c *roleplayController) commentMoment(s *Session, postID, replyTo, text string) {
-	pid, name := c.playerID(), c.characterName(s, c.playerID())
-	c.mutateSession(s, "", func(sess *roleplay.Session) error {
-		_, err := roleplay.AddMomentComment(sess, postID, pid, name, replyTo, text)
-		return err
-	})
-}
-
-func (c *roleplayController) handleWorldConfigChanged() {
-	if sess := c.activeSessionPtr(); sess != nil {
-		sess.World.Normalize()
-		c.archive.World = roleplay.CloneWorld(sess.World)
+func (c *roleplayController) ToggleMomentLike(postID string) {
+	sess := c.ensureSessionForAction()
+	if _, err := roleplay.ToggleMomentLike(sess, postID, c.playerID()); err != nil {
+		c.setError(err.Error())
+		return
 	}
-	c.archive.World.Normalize()
+	c.setStatus("")
 	c.saveArchive()
+}
+
+func (c *roleplayController) CommentMoment(postID, replyTo, text string) {
+	pid, name := c.playerID(), c.characterName(c.playerID())
+	sess := c.ensureSessionForAction()
+	if _, err := roleplay.AddMomentComment(sess, postID, pid, name, replyTo, text); err != nil {
+		c.setError(err.Error())
+		return
+	}
+	c.setStatus("")
+	c.saveArchive()
+}
+
+func (c *roleplayController) UpdateWorld(world roleplay.World) {
+	world.Normalize()
+	if sess := c.activeSessionPtr(); sess != nil {
+		sess.World = roleplay.CloneWorld(world)
+	}
+	c.archive.World = roleplay.CloneWorld(world)
+	c.saveArchive()
+}
+
+func (c *roleplayController) UpdateCharacters(characters []models.CharacterCard) {
+	c.session.Payload.World.Characters = models.CloneCharacterCards(characters)
+	c.session.scheduleSave(c.app)
+	c.bumpRev()
+}
+
+func (c *roleplayController) ResolveImage(path string) ui.ImageSource {
+	return c.app.shelf.localImageSource(path, 768)
 }
 
 func (c *roleplayController) pickImage(accept func(string)) {
 	c.app.fileDialog.showOpenFile("选择图片", []string{"png", "jpg", "jpeg", "webp"}, accept)
 }
 
-func (c *roleplayController) resolveBlockingEvent(eventID string) {
+func (c *roleplayController) ResolveBlockingEvent(eventID string) {
 	if sess := c.activeSessionPtr(); sess != nil {
 		roleplay.ResolveEvent(&sess.World, eventID)
 	}
@@ -659,7 +660,7 @@ func (c *roleplayController) resolveBlockingEvent(eventID string) {
 	c.saveArchive()
 }
 
-func (c *roleplayController) pickLocationBackground(locIndex int) {
+func (c *roleplayController) PickLocationBackground(locIndex int) {
 	c.pickImage(func(path string) {
 		if sess := c.activeSessionPtr(); sess != nil && locIndex >= 0 && locIndex < len(sess.World.Locations) {
 			sess.World.Locations[locIndex].BackgroundPath = path
@@ -671,22 +672,22 @@ func (c *roleplayController) pickLocationBackground(locIndex int) {
 	})
 }
 
-func (c *roleplayController) pickPortrait(s *Session, charID, variantID string) {
+func (c *roleplayController) PickPortrait(charID, variantID string) {
 	c.pickImage(func(path string) {
-		ci := slices.IndexFunc(s.Payload.World.Characters, func(ch models.CharacterCard) bool { return ch.ID == charID })
+		ci := slices.IndexFunc(c.session.Payload.World.Characters, func(ch models.CharacterCard) bool { return ch.ID == charID })
 		if ci < 0 {
 			return
 		}
 		if variantID == "" {
-			s.Payload.World.Characters[ci].PortraitPath = path
+			c.session.Payload.World.Characters[ci].PortraitPath = path
 		} else {
-			vi := slices.IndexFunc(s.Payload.World.Characters[ci].PortraitVariants, func(pv models.PortraitVariant) bool { return pv.ID == variantID })
+			vi := slices.IndexFunc(c.session.Payload.World.Characters[ci].PortraitVariants, func(pv models.PortraitVariant) bool { return pv.ID == variantID })
 			if vi < 0 {
 				return
 			}
-			s.Payload.World.Characters[ci].PortraitVariants[vi].PortraitPath = path
+			c.session.Payload.World.Characters[ci].PortraitVariants[vi].PortraitPath = path
 		}
-		s.scheduleSave(c.app)
+		c.session.scheduleSave(c.app)
 		c.bumpRev()
 	})
 }

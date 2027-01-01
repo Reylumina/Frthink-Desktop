@@ -100,7 +100,7 @@ func (c *paletteController) runCommand(id paletteview.CommandID) {
 			c.app.pushPage(routePrompts(s.Project.ID))
 		}
 	case paletteview.CommandExportCurrent:
-		c.app.archive.ExportCurrentProject()
+		c.app.archive.exportCurrentProject()
 	}
 }
 

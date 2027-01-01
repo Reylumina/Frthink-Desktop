@@ -12,7 +12,6 @@ import (
 	"frthink/internal/app/writerview"
 	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
-	"frthink/internal/core/prompts"
 	"frthink/internal/core/revision"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
@@ -46,14 +45,15 @@ func (c *writerController) replyMessageRow(s *Session, message *models.ChatMessa
 			// Identity line + optional thinking disclosure sit above the prose so the
 			// reply has a clear visual anchor and reasoning leads into the answer.
 			ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
-				c.replyHeaderRow(s, message, streaming, replyOpen, thinkingOpen, streamSensitive)
+				c.replyHeaderRow(message, streaming, replyOpen, thinkingOpen)
 				c.replyBodySection(s, message, replyOpen, streamSensitive)
 				if len(message.NPCNotes) > 0 {
 					notesOpen := ui.NewSignal(c.enhancedNPCNotesOpen[message.ID])
-					writerview.RenderNPCNotesCard(message.NPCNotes, notesOpen, func() {
-						next := !notesOpen.Peek()
-						c.enhancedNPCNotesOpen[message.ID] = next
-						notesOpen.Set(next)
+					writerview.RenderNPCNotesCard(writerview.NPCNotesProps{
+						MessageID: message.ID,
+						Notes:     message.NPCNotes,
+						Open:      notesOpen,
+						Actions:   c,
 					})
 				}
 				streamSensitive(func() { c.reasoningPanel(s, message, thinkingOpen) })
@@ -64,21 +64,42 @@ func (c *writerController) replyMessageRow(s *Session, message *models.ChatMessa
 	return row
 }
 
-func (c *writerController) replyHeaderRow(s *Session, message *models.ChatMessage, streaming bool, replyOpen, thinkingOpen *ui.Signal[bool], streamSensitive func(func())) {
+func (c *writerController) replyHeaderRow(message *models.ChatMessage, streaming bool, replyOpen, thinkingOpen *ui.Signal[bool]) {
 	writerview.ReplyHeaderRow(writerview.ReplyHeaderProps{
-		Open: replyOpen,
-		OnToggle: func() {
-			if streaming {
-				return
-			}
-			next := !replyOpen.Peek()
-			c.chatReplyOpen[message.ID] = next
-			replyOpen.Set(next)
-		},
-		RenderReasoning: func() {
-			streamSensitive(func() { c.reasoningTrigger(s, message, thinkingOpen) })
-		},
+		MessageID:    message.ID,
+		Open:         replyOpen,
+		ThinkingOpen: thinkingOpen,
+		Streaming:    streaming,
+		Actions:      c,
+		Reasoning:    c,
 	})
+}
+
+func (c *writerController) ToggleReply(messageID string, open *ui.Signal[bool]) {
+	s := c.session
+	if s.Streaming && s.StreamingMessageID == messageID {
+		return
+	}
+	next := !open.Peek()
+	c.chatReplyOpen[messageID] = next
+	open.Set(next)
+}
+
+func (c *writerController) SetReasoningOpen(messageID string, open bool) {
+	c.chatThinkingOpen[messageID] = open
+}
+
+func (c *writerController) Reasoning(messageID string) string {
+	s := c.session
+	if s.Streaming && s.StreamingMessageID == messageID {
+		s.reasoningStreamSignal().Get()
+		s.flushStreamBuffers()
+	}
+	message := findMessageByID(s, messageID)
+	if message == nil {
+		return ""
+	}
+	return message.Reasoning()
 }
 
 func (c *writerController) replyBodySection(s *Session, message *models.ChatMessage, replyOpen *ui.Signal[bool], streamSensitive func(func())) {
@@ -100,7 +121,7 @@ func (c *writerController) replyBodySection(s *Session, message *models.ChatMess
 		} else {
 			snippet = textutil.Preview(snippet, 48)
 		}
-		typography := a.bodyTypography()
+		typography := a.BodyTypography()
 		writerview.ReplySnippet(
 			"reply-snippet:"+message.ID,
 			snippet,
@@ -138,10 +159,10 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 		streamSensitive(func() { c.messageTokenLine(s, message) })
 		if !s.Streaming && message.HasBranches() {
 			writerview.VariantPicker(writerview.VariantPickerProps{
-				Selected: message.SelectedVariant,
-				Total:    len(message.Variants),
-				OnPrev:   func() { s.SelectVariant(a, message.ID, -1) },
-				OnNext:   func() { s.SelectVariant(a, message.ID, 1) },
+				MessageID: message.ID,
+				Selected:  message.SelectedVariant,
+				Total:     len(message.Variants),
+				Actions:   c,
 			})
 		}
 		ui.Spacer().Style(style.Grow(1))
@@ -161,6 +182,10 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 	})
 }
 
+func (c *writerController) SelectVariant(messageID string, delta int) {
+	c.session.SelectVariant(c.app, messageID, delta)
+}
+
 // messageTokenLine reports the turn's size in the footer, where the eye finds
 // it after reading the reply: a plain count, not an approximation mark.
 func (c *writerController) messageTokenLine(s *Session, message *models.ChatMessage) {
@@ -176,22 +201,6 @@ func (c *writerController) messageTokenLine(s *Session, message *models.ChatMess
 // reasoningTrigger opens a reply's thinking from the diagnostic line below the
 // answer. The disclosure remains visible at rest; the secondary prose stays
 // collapsed until the author asks for it.
-func (c *writerController) reasoningTrigger(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
-	if s.Streaming && s.StreamingMessageID == message.ID {
-		s.reasoningStreamSignal().Get()
-		s.flushStreamBuffers()
-	}
-	if strings.TrimSpace(message.Reasoning()) == "" {
-		return
-	}
-	writerview.ReasoningTrigger(writerview.ReasoningTriggerProps{
-		Open: open,
-		OnChange: func(isOpen bool) {
-			c.chatThinkingOpen[message.ID] = isOpen
-		},
-	})
-}
-
 // reasoningPanel is the opened thinking, drawn below the reply in a quiet
 // left-accented card with a smooth spring enter/exit transition.
 func (c *writerController) reasoningPanel(s *Session, message *models.ChatMessage, open *ui.Signal[bool]) {
@@ -204,7 +213,7 @@ func (c *writerController) reasoningPanel(s *Session, message *models.ChatMessag
 	if reasoning == "" {
 		return
 	}
-	typography := a.bodyTypography()
+	typography := a.BodyTypography()
 	writerview.ReasoningPanel(
 		"reply-thinking:"+message.ID,
 		open,
@@ -241,7 +250,7 @@ func (c *writerController) chatBody(s *Session, message *models.ChatMessage) {
 	if text == "" {
 		return
 	}
-	typography := a.bodyTypography()
+	typography := a.BodyTypography()
 	writerview.ProseParagraphs(
 		splitProseParagraphs(text),
 		typography.FontFamily,
@@ -288,10 +297,10 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 		m.Item("回退到此", func() {
 			c.rollbackTo(s, message.ID)
 		})
-		m.Separator()
+		kit.HairlineRule()
 		c.addContextModeMenuItems(m, s, message)
 		if message.HasBranches() {
-			m.Separator()
+			kit.HairlineRule()
 			m.Item("清理历史版本", func() {
 				s.KeepOnlySelectedVariant(message.ID)
 				s.scheduleSave(a)
@@ -299,7 +308,7 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 				a.Toast("已清理历史版本")
 			})
 		}
-		m.Separator()
+		kit.HairlineRule()
 		m.Item("多选消息", func() {
 			c.beginChatSelection(s, message.ID)
 		})
@@ -440,43 +449,50 @@ func (c *writerController) revisionDialog(s *Session) {
 				Result:         st.result,
 				SelectedOps:    st.selectedOps,
 				ErrorText:      st.errorText,
-				OnSelectMode: func(mode revision.Mode) {
-					st.mode = revision.NormalizeMode(mode)
-					bumpRevSignal(a, &c.writerControlsRev)
-				},
-				OnStart: func() { c.startRevision(s) },
-				OnCancel: func() {
-					st.task.Stop()
-					st.running = false
-					st.label = "已取消"
-					a.tasks.Cancel(taskrun.KindBubbleRevision, 0)
-					bumpRevSignal(a, &c.writerControlsRev)
-				},
-				OnToggleOp: func(sentenceID string) {
-					if st.selectedOps == nil {
-						st.selectedOps = make(map[string]bool)
-					}
-					cur := true
-					if v, ok := st.selectedOps[sentenceID]; ok {
-						cur = v
-					}
-					st.selectedOps[sentenceID] = !cur
-					bumpRevSignal(a, &c.writerControlsRev)
-				},
-				OnApply: func() { c.applyRevision(s) },
-				OnClose: func() {
-					writeSignal(a, st.open, false)
-					bumpRevSignal(a, &c.writerControlsRev)
-				},
+				Actions:        c,
 			})
 		})
 	})
-	c.bubbleEditDialog(s)
+	c.bubbleEditDialog()
 	c.bubbleTranslateDialog()
 }
 
-func (c *writerController) startRevision(s *Session) {
+func (c *writerController) SelectRevisionMode(mode revision.Mode) {
+	c.rev.mode = revision.NormalizeMode(mode)
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) CancelRevision() {
 	a := c.app
+	st := c.rev
+	st.task.Stop()
+	st.running = false
+	st.label = "已取消"
+	a.tasks.Cancel(taskrun.KindBubbleRevision, 0)
+	bumpRevSignal(a, &c.writerControlsRev)
+}
+
+func (c *writerController) ToggleRevisionOp(sentenceID string) {
+	st := c.rev
+	if st.selectedOps == nil {
+		st.selectedOps = make(map[string]bool)
+	}
+	cur, exists := st.selectedOps[sentenceID]
+	if !exists {
+		cur = true
+	}
+	st.selectedOps[sentenceID] = !cur
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) CloseRevision() {
+	writeSignal(c.app, c.rev.open, false)
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) StartRevision() {
+	a := c.app
+	s := c.session
 	st := c.rev
 	if st.running || s == nil {
 		return
@@ -516,19 +532,12 @@ func (c *writerController) startRevision(s *Session) {
 			enabledRules = append(enabledRules, t)
 		}
 	}
-	activeChars := prompts.ActiveCharacters(s.Payload.World)
-	voices := make([]revision.CharacterVoice, 0, len(activeChars))
-	for _, ch := range activeChars {
-		if v := strings.TrimSpace(ch.Voice); v != "" {
-			voices = append(voices, revision.CharacterVoice{Name: ch.Name, Voice: v})
-		}
-	}
 	revCtx := revision.Context{
 		EnabledRules:     enabledRules,
 		ImitationExcerpt: textutil.HeadRunes(strings.TrimSpace(s.Payload.World.StyleTemplate), 1200),
-		CharacterVoices:  voices,
+		CharacterVoices:  runtime.RevisionCharacterVoices(s.Payload.World),
 		PrecedingContext: textutil.TailRunes(strings.TrimSpace(s.Body.String()), 1200),
-		POVNote:          prompts.WritingPOVBlock(prompts.ResolveNarrativePOV(prompts.ParseNarrativePOV(instruction), activeChars)).Body,
+		POVNote:          runtime.WritingPOVNote(instruction, s.Payload.World),
 		Instruction:      instruction,
 	}
 	req := runtime.BubbleRevisionRequest{
@@ -585,8 +594,9 @@ func (c *writerController) startRevision(s *Session) {
 	})
 }
 
-func (c *writerController) applyRevision(s *Session) {
+func (c *writerController) ApplyRevision() {
 	a := c.app
+	s := c.session
 	st := c.rev
 	if s == nil || st.result == nil {
 		return

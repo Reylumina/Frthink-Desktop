@@ -28,12 +28,6 @@ func (ModelCatalog) LatestFor(kind ProviderKind) string {
 	}
 }
 
-// IsDeprecated reports whether a model is an old alias.
-func (ModelCatalog) IsDeprecated(model string) bool {
-	name := strings.ToLower(model)
-	return name == "deepseek-chat" || name == "deepseek-reasoner"
-}
-
 // ContextWindow returns the known window for a model, or 0.
 func (ModelCatalog) ContextWindow(model string) int {
 	name := strings.ToLower(model)

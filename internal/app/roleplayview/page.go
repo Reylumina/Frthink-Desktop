@@ -46,18 +46,78 @@ var primaryTabItems = []kit.TabItem[Tab]{
 	{Value: TabConfig, Label: string(TabConfig)},
 }
 
-// Props describes all state, reactive signals, and callbacks required by Render.
+// NavigationActions handles workbench-level navigation and session lifecycle.
+type NavigationActions interface {
+	Back()
+	NewSave(string)
+	SelectSession(string)
+	Stop()
+}
+
+// StageActions handles direct stage interaction and scene mutations.
+type StageActions interface {
+	Speak(string)
+	Observe()
+	ChooseOption(string)
+	SuggestedClick(roleplay.SuggestedAction)
+	AdvanceTime(int)
+	Summarize()
+	MovePosition(charID, locationID string)
+	SetStealth(spotID string)
+}
+
+// PlaybackActions handles replay, variants, transitions and paginated playback.
+type PlaybackActions interface {
+	ReplayTurn(turnID string)
+	SwitchVariant(turnID string, variantIdx int)
+	ResumeTransition()
+	ClearTransition()
+	PredictMove(destLocationID string)
+	PredictTime(slots int)
+	StepPlayback(turnID string, offset int)
+}
+
+// PhoneActions handles contacts, messages and moments.
+type PhoneActions interface {
+	SelectPhonePeer(peerID string)
+	SendPhoneMessage(peerID, text string)
+	RefreshMoments()
+	PostMoment(text string)
+	ToggleMomentLike(postID string)
+	CommentMoment(postID, replyTo, text string)
+}
+
+// WorldActions handles movement, world editing and location image picking.
+type WorldActions interface {
+	MoveTo(destLocationID string)
+	InferMapFromBook()
+	UpdateWorld(roleplay.World)
+	PickLocationBackground(locationIndex int)
+	ResolveBlockingEvent(eventID string)
+}
+
+// CastActions handles cast editing, portrait picking and cast persistence.
+type CastActions interface {
+	UpdateCharacters([]models.CharacterCard)
+	PickPortrait(charID, variantID string)
+}
+
+// ImageResolver resolves local image paths for the view.
+type ImageResolver interface {
+	ResolveImage(path string) ui.ImageSource
+}
+
+// Props describes everything the roleplay workbench needs from its owner.
 type Props struct {
 	UIFont       string
 	ProjectTitle string
 	Narrow       bool
 	ContentWidth float32
 
-	Archive    *roleplay.Archive
+	Archive    roleplay.Archive
 	Characters []models.CharacterCard
 	PlayerID   string
 
-	// Reactive UI state signals (initialized with defaults when nil).
 	Tab         *ui.Signal[Tab]
 	PhoneTab    *ui.Signal[PhoneTab]
 	Rev         *ui.Signal[uint64]
@@ -71,7 +131,6 @@ type Props struct {
 	MomentInput *ui.Signal[string]
 	GalgameMode *ui.Signal[bool]
 
-	// Dialog signals (initialized with defaults when nil).
 	SummaryDialogOpen  *ui.Signal[bool]
 	SummaryText        *ui.Signal[string]
 	PositionDialogOpen *ui.Signal[bool]
@@ -79,50 +138,13 @@ type Props struct {
 	BranchTitleInput   *ui.Signal[string]
 	StealthDialogOpen  *ui.Signal[bool]
 
-	// Navigation and session callbacks.
-	OnBack          func()
-	OnNewSave       func(title string)
-	OnSelectSession func(sessionID string)
-	OnStop          func()
-
-	// Stage turn callbacks.
-	OnSpeak            func(text string)
-	OnObserve          func()
-	OnChooseOption     func(turnID, option string)
-	OnSuggestedClick   func(action roleplay.SuggestedAction)
-	OnReplayTurn       func(turnID string)
-	OnSwitchVariant    func(turnID string, variantIdx int)
-	OnAdvanceTime      func(slots int)
-	OnResumeTransition func()
-	OnClearTransition  func()
-	OnPredictMove      func(destLocationID string)
-	OnPredictTime      func(slots int)
-	OnStepPlayback     func(turnID string, offset int)
-	OnEnterStealth     func(spotID string)
-	OnLeaveStealth     func()
-	OnMovePosition     func(charID, locationID string)
-	OnSummarize        func()
-
-	// Phone and moments callbacks.
-	OnSelectPhonePeer  func(peerID string)
-	OnSendPhoneMessage func(peerID, text string)
-	OnRefreshMoments   func()
-	OnPostMoment       func(text string)
-	OnToggleMomentLike func(postID string)
-	OnCommentMoment    func(postID, replyTo, text string)
-
-	// Map and world config callbacks.
-	OnMoveTo             func(destLocationID string)
-	OnInferMapFromBook   func()
-	OnWorldConfigChanged func()
-
-	// Local image resolution, pickers, cast persistence, and blocking events.
-	ResolveImage             func(path string) ui.ImageSource
-	OnPickLocationBackground func(locIndex int)
-	OnPickCharacterPortrait  func(charID string)
-	OnPickVariantPortrait    func(charID, variantID string)
-	OnCharactersChanged      func()
-	OnResolveBlockingEvent   func(eventID string)
+	Navigation NavigationActions
+	Stage      StageActions
+	Playback   PlaybackActions
+	Phone      PhoneActions
+	World      WorldActions
+	Cast       CastActions
+	Images     ImageResolver
 }
 
 // Render draws the roleplay workbench shell, header, tab bar, status/guard
@@ -152,10 +174,10 @@ func Render(p Props) {
 				ui.Dynamic(func() {
 					p.Rev.Get()
 					active := p.Tab.Get()
-					if active == TabPhone && lastTab != TabPhone && p.OnSelectPhonePeer != nil {
+					if active == TabPhone && lastTab != TabPhone {
 						peerID := cmp.Or(p.PhonePeerID.Peek(), GroupChatPeerID)
 						ui.AfterFrame(func() {
-							p.OnSelectPhonePeer(peerID)
+							p.Phone.SelectPhonePeer(peerID)
 						})
 					}
 					lastTab = active
@@ -197,9 +219,7 @@ func renderHeader(p Props) {
 		})
 		kit.WorkbenchActions(func() {
 			kit.QuietButton("返回创作").OnClick(func() {
-				if p.OnBack != nil {
-					p.OnBack()
-				}
+				p.Navigation.Back()
 			})
 			kit.PrimaryButtonHeight("新存档", design.ControlHeight).OnClick(func() {
 				p.BranchTitleInput.Set("")
@@ -224,7 +244,7 @@ func headerMeta(p Props) string {
 			summary += " · " + locName
 		}
 		parts = append(parts, summary)
-	} else if p.Archive != nil && len(p.Archive.World.Locations) > 0 {
+	} else if len(p.Archive.World.Locations) > 0 {
 		parts = append(parts, p.Archive.World.Clock.Label())
 	}
 	return strings.Join(parts, " · ")
@@ -272,9 +292,7 @@ func renderBanners(c *ui.Context, p Props) {
 					p.Tab.Set(TabConfig)
 				})
 				kit.PrimaryButtonHeight("从正文归纳", design.ControlHeight).OnClick(func() {
-					if p.OnInferMapFromBook != nil {
-						p.OnInferMapFromBook()
-					}
+					p.World.InferMapFromBook()
 				})
 			})
 		}
@@ -306,9 +324,7 @@ func renderBanners(c *ui.Context, p Props) {
 				kit.TextInk(),
 			)
 			kit.QuietButton("停止").OnClick(func() {
-				if p.OnStop != nil {
-					p.OnStop()
-				}
+				p.Navigation.Stop()
 			})
 		})
 	})
@@ -356,7 +372,7 @@ func renderBanners(c *ui.Context, p Props) {
 }
 
 func activeSession(p Props) *roleplay.Session {
-	if p.Archive == nil || len(p.Archive.Sessions) == 0 {
+	if len(p.Archive.Sessions) == 0 {
 		return nil
 	}
 	if p.Archive.ActiveID != "" {
@@ -373,20 +389,7 @@ func activeWorld(p Props) roleplay.World {
 	if sess := activeSession(p); sess != nil {
 		return sess.World
 	}
-	if p.Archive != nil {
-		return p.Archive.World
-	}
-	return roleplay.World{}
-}
-
-func activeWorldPtr(p Props) *roleplay.World {
-	if sess := activeSession(p); sess != nil {
-		return &sess.World
-	}
-	if p.Archive != nil {
-		return &p.Archive.World
-	}
-	return nil
+	return p.Archive.World
 }
 
 func effectivePlayerID(p Props) string {
@@ -426,20 +429,6 @@ func characterName(chars []models.CharacterCard, id string) string {
 		return "我"
 	}
 	return id
-}
-
-func bumpRev(p Props) {
-	p.Rev.Set(p.Rev.Peek() + 1)
-	if p.OnWorldConfigChanged != nil {
-		p.OnWorldConfigChanged()
-	}
-}
-
-func bumpCharacters(p Props) {
-	p.Rev.Set(p.Rev.Peek() + 1)
-	if p.OnCharactersChanged != nil {
-		p.OnCharactersChanged()
-	}
 }
 
 func resolvePortraitPath(chars []models.CharacterCard, speakerID, variant string) string {

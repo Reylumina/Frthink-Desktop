@@ -50,11 +50,6 @@ func EnsureStartTurn(session *Session) Turn {
 	return turn
 }
 
-// ApplyMove deterministically moves the player to destLocationID, advancing the clock by RouteCost.
-func ApplyMove(session *Session, destLocationID string) (Turn, error) {
-	return ApplyMoveWithChars(session, destLocationID, nil)
-}
-
 // ApplyMoveWithChars deterministically moves the player to destLocationID,
 // advances the clock by RouteCost, dispatches character schedules when time
 // advances, and evaluates active story arcs.
@@ -79,11 +74,6 @@ func ApplyMoveWithChars(session *Session, destLocationID string, chars []models.
 	}
 	changes = append(changes, EvaluateStoryArcs(&session.World)...)
 	return appendDirectTurn(session, ActionMove, "", destName, changes), nil
-}
-
-// ApplyTimeAdvance advances the world clock monotonically by slots (> 0).
-func ApplyTimeAdvance(session *Session, slots int) (Turn, error) {
-	return ApplyTimeAdvanceWithChars(session, slots, nil)
 }
 
 // ApplyTimeAdvanceWithChars advances the world clock monotonically by slots (> 0),
@@ -489,7 +479,12 @@ func MergeExtractedMap(world *World, locs []Location, routes []Route) {
 		return
 	}
 	world.Normalize()
-	seenLoc := make(map[string]struct{}, len(world.Locations))
+	seenLoc := mergeExtractedLocations(world, locs)
+	mergeExtractedRoutes(world, routes, seenLoc)
+}
+
+func mergeExtractedLocations(world *World, locs []Location) map[string]struct{} {
+	seenLoc := make(map[string]struct{}, len(world.Locations)+len(locs))
 	for _, l := range world.Locations {
 		seenLoc[l.ID] = struct{}{}
 	}
@@ -505,10 +500,15 @@ func MergeExtractedMap(world *World, locs []Location, routes []Route) {
 		seenLoc[id] = struct{}{}
 		world.Locations = append(world.Locations, l)
 	}
-	type routeKey struct{ from, to string }
-	seenRoute := make(map[routeKey]struct{}, len(world.Routes))
+	return seenLoc
+}
+
+type extractedRouteKey struct{ from, to string }
+
+func mergeExtractedRoutes(world *World, routes []Route, seenLoc map[string]struct{}) {
+	seenRoute := make(map[extractedRouteKey]struct{}, len(world.Routes)+len(routes))
 	for _, r := range world.Routes {
-		seenRoute[routeKey{r.FromID, r.ToID}] = struct{}{}
+		seenRoute[extractedRouteKey{r.FromID, r.ToID}] = struct{}{}
 	}
 	for _, r := range routes {
 		from := strings.TrimSpace(r.FromID)
@@ -516,7 +516,7 @@ func MergeExtractedMap(world *World, locs []Location, routes []Route) {
 		if from == "" || to == "" || from == to {
 			continue
 		}
-		k := routeKey{from, to}
+		k := extractedRouteKey{from, to}
 		if _, exists := seenRoute[k]; exists {
 			continue
 		}

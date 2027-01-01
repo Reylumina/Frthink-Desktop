@@ -18,10 +18,11 @@ import (
 
 // RevisionCheckpointStore returns a CheckpointStore rooted under ws's store directory.
 func RevisionCheckpointStore(ws *workspace.Service) *CheckpointStore[revision.Manifest] {
-	if ws == nil || ws.Store() == nil {
+	root := ws.Root()
+	if root == "" {
 		return nil
 	}
-	return NewCheckpointStore[revision.Manifest](filepath.Join(ws.Store().Root, "revision_checkpoints"))
+	return NewCheckpointStore[revision.Manifest](filepath.Join(root, "revision_checkpoints"))
 }
 
 // HasRevisionCheckpoint reports whether a resumable revision checkpoint exists for key.
@@ -32,13 +33,6 @@ func HasRevisionCheckpoint(ws *workspace.Service, key string) bool {
 	}
 	_, ok, err := cpStore.Load(key)
 	return err == nil && ok
-}
-
-// DeleteRevisionCheckpoint removes any resumable revision checkpoint for key.
-func DeleteRevisionCheckpoint(ws *workspace.Service, key string) {
-	if cpStore := RevisionCheckpointStore(ws); cpStore != nil && key != "" {
-		_ = cpStore.Delete(key)
-	}
 }
 
 // BubbleRevisionRequest supplies all inputs for a resumable self-revision run.

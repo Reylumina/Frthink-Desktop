@@ -21,6 +21,74 @@ type Typography struct {
 	ParagraphGap float64
 }
 
+// LayoutSource resolves the reader's current prose typography and measure.
+type LayoutSource interface {
+	BodyTypography() Typography
+	TextWidth() float32
+}
+
+// ContentSource exposes the reader's visible paragraphs, search matches and bookmarks.
+type ContentSource interface {
+	ParagraphCount() int
+	ParagraphAt(int) (models.Paragraph, bool)
+	ParagraphUTF16(int) int
+	TranslatedParagraphs() []models.Paragraph
+	ReaderChapterAt(int) *models.Chapter
+	MatchCount() int
+	MatchPosition() int
+	MatchAt(int) int
+	HasBookmark() bool
+	Bookmarks() []models.ReaderBookmark
+}
+
+// NavigationActions handles reader navigation and chapter movement.
+type NavigationActions interface {
+	Translate()
+	Back()
+	Edit()
+	ToggleChapters()
+	SelectSource(bool)
+	GoTranslate()
+	PreviousChapter()
+	NextChapter()
+	SelectChapter(models.Chapter)
+	JumpContinuationAnchor()
+}
+
+// SearchActions handles reader search queries and match movement.
+type SearchActions interface {
+	SearchQueryChange(string)
+	PreviousMatch()
+	NextMatch()
+}
+
+// ReadingActions handles reader list lifecycle and paragraph stepping.
+type ReadingActions interface {
+	ListReady(*ui.ListElement[int, int])
+	JumpConsumed()
+	PreviousParagraph()
+	NextParagraph()
+}
+
+// BookmarkActions handles bookmark and export actions.
+type BookmarkActions interface {
+	SetBookmark()
+	JumpBookmark()
+	JumpBookmarkItem(models.ReaderBookmark)
+	DeleteBookmarkItem(models.ReaderBookmark)
+	ClearBookmark()
+	ExportBody()
+}
+
+// DisplayActions handles reader and translation display preferences.
+type DisplayActions interface {
+	SelectReaderFont(models.ReaderFontChoice)
+	DisplayTypography(size, lineHeight, gap float64)
+	DarkPageChange(bool)
+	TranslationTypesetChange(bool)
+	TranslationChineseQuotesChange(bool)
+}
+
 // Props describes everything the reading surface needs from its owner.
 type Props struct {
 	Title          string
@@ -51,60 +119,27 @@ type Props struct {
 	DisplayOpen *ui.Signal[bool]
 	MoreOpen    *ui.Signal[bool]
 
-	Typography            func() Typography
-	TextWidth             func() float32
-	ParagraphCount        func() int
-	ParagraphAt           func(int) (models.Paragraph, bool)
-	ParagraphUTF16        func(int) int
-	TranslatedParagraphs  func() []models.Paragraph
-	ChapterAt             func(int) *models.Chapter
-	MatchCount            func() int
-	MatchPosition         func() int
-	MatchAt               func(int) int
-	HasBookmark           func() bool
-	Bookmarks             func() []models.ReaderBookmark
 	HasContinuationAnchor bool
 
 	PendingJumpRow int
-	OnListReady    func(*ui.ListElement[int, int])
-	OnJumpConsumed func()
 
-	OnTranslate                      func()
-	OnBack                           func()
-	OnEdit                           func()
-	OnToggleChapters                 func()
-	OnSelectSource                   func(bool)
-	OnSearchQueryChange              func(string)
-	OnPreviousMatch                  func()
-	OnNextMatch                      func()
-	OnPreviousParagraph              func()
-	OnNextParagraph                  func()
-	OnJumpContinuationAnchor         func()
-	OnPreviousChapter                func()
-	OnNextChapter                    func()
-	OnSelectChapter                  func(models.Chapter)
-	OnSetBookmark                    func()
-	OnJumpBookmark                   func()
-	OnJumpBookmarkItem               func(models.ReaderBookmark)
-	OnDeleteBookmarkItem             func(models.ReaderBookmark)
-	OnClearBookmark                  func()
-	OnExportBody                     func()
-	OnGoTranslate                    func()
-	OnSelectReaderFont               func(models.ReaderFontChoice)
-	OnDisplayTypography              func(size, lineHeight, gap float64)
-	OnDarkPageChange                 func(bool)
-	OnTranslationTypesetChange       func(bool)
-	OnTranslationChineseQuotesChange func(bool)
+	Layout     LayoutSource
+	Content    ContentSource
+	Navigation NavigationActions
+	Search     SearchActions
+	Reading    ReadingActions
+	Bookmarks  BookmarkActions
+	Display    DisplayActions
 }
 
 // Render draws the reading desk.
 func Render(props Props) {
 	root := ui.Column().Style(kit.FillAreaStyle).TabStop(false).FocusRing(false).AutoFocus(ui.FocusOptions{NoRing: true})
 	root.OnShortcut(0, ui.KeyBracketLeft, func() {
-		props.OnPreviousChapter()
+		props.Navigation.PreviousChapter()
 	})
 	root.OnShortcut(0, ui.KeyBracketRight, func() {
-		props.OnNextChapter()
+		props.Navigation.NextChapter()
 	})
 	root.OnShortcut(ui.Cmd, ui.KeyF, func() {
 		toggleSearch(props)
@@ -113,7 +148,7 @@ func Render(props Props) {
 		if closePopovers(props) {
 			return
 		}
-		props.OnBack()
+		props.Navigation.Back()
 	})
 	root.Children(func() {
 		toolbar(props)
@@ -179,7 +214,7 @@ func toolbar(props Props) {
 					return style.Attr{}
 				}))
 				toc.OnClick(func() {
-					props.OnToggleChapters()
+					props.Navigation.ToggleChapters()
 				})
 			}
 			kit.PopoverIconButton(
@@ -199,9 +234,9 @@ func toolbar(props Props) {
 				kit.IconMore, "更多阅读操作", props.MoreOpen,
 				func(panel ui.Element) { morePanel(props, panel) },
 			)
-			kit.QuietButton("翻译").OnClick(props.OnTranslate)
-			kit.QuietButton("编辑本章").Tooltip("在此编辑当前章节").OnClick(props.OnEdit)
-			kit.QuietButton("返回创作").OnClick(props.OnBack)
+			kit.QuietButton("翻译").OnClick(props.Navigation.Translate)
+			kit.QuietButton("编辑本章").Tooltip("在此编辑当前章节").OnClick(props.Navigation.Edit)
+			kit.QuietButton("返回创作").OnClick(props.Navigation.Back)
 		})
 	})
 }
@@ -224,7 +259,7 @@ func sourceToggle(props Props) {
 				if item.active {
 					return
 				}
-				props.OnSelectSource(item.translated)
+				props.Navigation.SelectSource(item.translated)
 			})
 		})
 	})
@@ -248,9 +283,9 @@ func footer(props Props) {
 		)
 		if props.TranslationMode {
 			ui.Spacer().Style(style.Grow(1))
-			if len(props.TranslatedParagraphs()) > 0 {
-				kit.QuietButton("上一段").OnClick(props.OnPreviousParagraph)
-				kit.QuietButton("下一段").OnClick(props.OnNextParagraph)
+			if len(props.Content.TranslatedParagraphs()) > 0 {
+				kit.QuietButton("上一段").OnClick(props.Reading.PreviousParagraph)
+				kit.QuietButton("下一段").OnClick(props.Reading.NextParagraph)
 			}
 			return
 		}
@@ -272,20 +307,20 @@ func footer(props Props) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
 		)
 		if props.HasContinuationAnchor {
-			kit.QuietButton("跳到续写锚点").OnClick(props.OnJumpContinuationAnchor)
+			kit.QuietButton("跳到续写锚点").OnClick(props.Navigation.JumpContinuationAnchor)
 		}
-		if props.ParagraphCount() > 0 {
-			kit.QuietButton("上一段").OnClick(props.OnPreviousParagraph)
-			kit.QuietButton("下一段").OnClick(props.OnNextParagraph)
+		if props.Content.ParagraphCount() > 0 {
+			kit.QuietButton("上一段").OnClick(props.Reading.PreviousParagraph)
+			kit.QuietButton("下一段").OnClick(props.Reading.NextParagraph)
 		}
 		if len(props.Chapters) > 0 {
 			prev := kit.QuietButton("上一章").Disabled(!props.CanPreviousChapter)
 			if props.CanPreviousChapter {
-				prev.OnClick(props.OnPreviousChapter)
+				prev.OnClick(props.Navigation.PreviousChapter)
 			}
 			next := kit.QuietButton("下一章").Disabled(!props.CanNextChapter)
 			if props.CanNextChapter {
-				next.OnClick(props.OnNextChapter)
+				next.OnClick(props.Navigation.NextChapter)
 			}
 		}
 	})

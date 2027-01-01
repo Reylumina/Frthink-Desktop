@@ -178,7 +178,7 @@ func (c *settingsController) settingsRail() {
 		item.AccessSelected(func() bool { return sel.Is(index) })
 		item.Children(func() {
 			ui.Show(func() bool { return sel.Is(index) }, func() {
-				railSelectionPill(fmt.Sprintf("settings-rail-pill-%d", index))
+				kit.RailSelectionPill(fmt.Sprintf("settings-rail-pill-%d", index))
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.ZIndex(1)).Children(func() {
 				ui.Icon(settingsTabGlyph(index)).Style(

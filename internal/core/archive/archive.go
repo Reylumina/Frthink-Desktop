@@ -8,13 +8,10 @@ package archive
 
 import (
 	"bytes"
-	"compress/gzip"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"frthink/internal/core/models"
 	"frthink/internal/core/roleplay"
@@ -96,12 +93,6 @@ func buildProjectPayload(item ExportProject, now int64) Payload {
 	}
 }
 
-// ExportProjectJSON writes one book as an Android-compatible gzip+base64 JSON
-// backup document.
-func ExportProjectJSON(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph json.RawMessage) ([]byte, error) {
-	return ExportProjectWithRoleplayJSON(project, payload, universe, source, translations, narrativeWorkspace, storyGraph, nil)
-}
-
 // ExportProjectWithRoleplayJSON writes one book as an Android-compatible
 // gzip+base64 JSON backup document, preserving raw roleplayArchive JSON.
 func ExportProjectWithRoleplayJSON(project models.Project, payload models.ProjectPayload, universe []models.UniverseEntry, source string, translations []models.TranslationSegment, narrativeWorkspace, storyGraph, roleplayArchive json.RawMessage) ([]byte, error) {
@@ -171,20 +162,6 @@ func ReadFile(path string) ([]Backup, error) {
 	return parseProjectPlain(data)
 }
 
-// Parse decodes a JSON or .frthink envelope backup and maps each project into
-// the desktop data model. The project id is regenerated so importing a backup
-// twice does not overwrite the first copy.
-func Parse(data []byte) ([]Backup, error) {
-	if len(data) > MaxBytes {
-		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
-	}
-	plain, err := unwrapEnvelope(data)
-	if err != nil {
-		return nil, err
-	}
-	return parseProjectPlain(plain)
-}
-
 func parseProjectPlain(plain []byte) ([]Backup, error) {
 	var probe struct {
 		Settings json.RawMessage `json:"settings"`
@@ -211,31 +188,6 @@ func parseProjectPlain(plain []byte) ([]Backup, error) {
 	}
 	remapProjectRelations(payload.Projects, backups)
 	return backups, nil
-}
-
-func unwrapEnvelope(data []byte) ([]byte, error) {
-	var env Envelope
-	if err := json.Unmarshal(data, &env); err != nil ||
-		(env.Format == "" && env.Version == 0 && env.Compression == "" && env.Payload == "") {
-		return data, nil
-	}
-	if err := validateEnvelope(env); err != nil {
-		return nil, err
-	}
-	compressed := base64.NewDecoder(base64.StdEncoding, strings.NewReader(env.Payload))
-	reader, err := gzip.NewReader(compressed)
-	if err != nil {
-		return nil, envelopeReadError(err)
-	}
-	defer func() { _ = reader.Close() }()
-	plain, err := io.ReadAll(io.LimitReader(reader, MaxBytes+1))
-	if err != nil {
-		return nil, envelopeReadError(err)
-	}
-	if len(plain) > MaxBytes {
-		return nil, fmt.Errorf("存档超过 300 MiB，拒绝读取")
-	}
-	return plain, nil
 }
 
 func validateFormatVersion(version int) error {

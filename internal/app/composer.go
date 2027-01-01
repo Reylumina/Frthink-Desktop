@@ -179,7 +179,7 @@ func (c *writerController) composerModelPanel(panel ui.Element) {
 	// the open panel changes it, and the reasoning rows must follow.
 	provider := a.settings.ActiveProvider()
 	c.attachReasoningCapability(provider)
-	panel = stylePopover(panel, 320, Space4).Style(style.Overflow(style.Clip))
+	panel = kit.StylePopover(panel, 320, Space4).Style(style.Overflow(style.Clip))
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {

@@ -219,20 +219,13 @@ func doJSONRequest(client *http.Client, req *http.Request) ([]byte, error) {
 }
 
 func dedupeSortedStrings(items []string) []string {
-	seen := make(map[string]struct{}, len(items))
-	out := make([]string, 0, len(items))
-	for _, s := range items {
-		if s == "" {
-			continue
-		}
-		if _, ok := seen[s]; ok {
-			continue
-		}
-		seen[s] = struct{}{}
-		out = append(out, s)
+	out := slices.Clone(items)
+	if out == nil {
+		out = []string{}
 	}
+	out = slices.DeleteFunc(out, func(item string) bool { return item == "" })
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
 func fetchOpenAIModelList(client *http.Client, req *http.Request) ([]string, error) {

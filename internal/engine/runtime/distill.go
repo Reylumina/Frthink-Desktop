@@ -211,14 +211,3 @@ func (r *ProviderRuntime) RunQuickDistill(
 		}
 	})
 }
-
-// ValidateDistillBinding delegates heavy distillation job binding and
-// workspace protocol validation to internal/core/distill.
-func ValidateDistillBinding(job models.DistillationJob, expected models.DistillationJobBinding) error {
-	return distill.ValidateBinding(job, expected)
-}
-
-// VerifyWorldEvidence verifies a slice of evidence facts verbatim against body.
-func VerifyWorldEvidence(body string, facts []models.WorldEvidenceFact, bodyRevision int) distill.VerifyReport {
-	return distill.VerifyFacts(body, facts, bodyRevision)
-}

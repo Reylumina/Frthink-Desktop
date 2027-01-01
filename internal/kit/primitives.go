@@ -206,29 +206,6 @@ func ErrorCallout(message, detail, retryLabel string, onRetry func()) {
 	})
 }
 
-// ApplySurfaceBevel gives a raised surface a quiet, uniform 1 pt hairline rim
-// from the palette's Rule token so edges stay complete without feeling like a
-// wireframe and keep each family's tint.
-func ApplySurfaceBevel(el ui.Element, p design.Palette) ui.Element {
-	return el.Style(bevelAttrs(p))
-}
-
-// ElevateCard adds the light-mode card shadow: a tight contact shadow plus a
-// soft ambient shadow. Dark cards stay flat and separate by tonal steps so they
-// never grow a murky drop shadow.
-func ElevateCard(el ui.Element, p design.Palette, dark bool) ui.Element {
-	if dark {
-		return el
-	}
-	return el.Style(cardShadow(p))
-}
-
-// ElevateOverlay adds the shared elevation step for popovers, toasts and
-// dialogs. level follows design.Elevation (1 raised, 2 overlay, 3 dialog).
-func ElevateOverlay(el ui.Element, p design.Palette, level int) ui.Element {
-	return el.Style(overlayShadow(p, level))
-}
-
 // ApplyTopScrollFade softens the top edge of a scrollable list so lines fade
 // beneath the toolbar instead of clipping hard against the hairline.
 func ApplyTopScrollFade(el ui.Element, stop float32) ui.Element {

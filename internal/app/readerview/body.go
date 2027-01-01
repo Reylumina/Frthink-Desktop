@@ -187,7 +187,7 @@ func chapterDrawerRow(c *ui.Context, props Props, chapter models.Chapter) {
 		)
 	})
 	row.OnClick(func() {
-		props.OnSelectChapter(chapter)
+		props.Navigation.SelectChapter(chapter)
 	})
 }
 
@@ -220,13 +220,13 @@ func textBody(props Props) {
 }
 
 func textWidth(props Props) float32 {
-	return props.TextWidth()
+	return props.Layout.TextWidth()
 }
 
 func translatedTextBody(props Props, typography Typography, width float32) {
-	translated := props.TranslatedParagraphs()
+	translated := props.Content.TranslatedParagraphs()
 	if len(translated) == 0 {
-		emptyState(kit.IconTranslate, "暂无译文", "先在翻译工作台完成翻译。", "前往翻译工作台", props.OnGoTranslate)
+		emptyState(kit.IconTranslate, "暂无译文", "先在翻译工作台完成翻译。", "前往翻译工作台", props.Navigation.GoTranslate)
 		return
 	}
 	indexes := make([]int, len(translated))
@@ -241,10 +241,10 @@ func translatedTextBody(props Props, typography Typography, width float32) {
 		return textutil.Preview(translated[index].Text, 40)
 	})
 	list.Style(style.Padding(design.Space6, 0, design.Space6, 0), style.Grow(1)).Scrollbars(false)
-	props.OnListReady(list)
+	props.Reading.ListReady(list)
 	if props.PendingJumpRow > 0 && props.PendingJumpRow <= len(translated) {
 		list.ScrollTo(props.PendingJumpRow-1, style.Start)
-		props.OnJumpConsumed()
+		props.Reading.JumpConsumed()
 	}
 }
 
@@ -310,7 +310,7 @@ func isASCIIAlphaNum(r rune) bool {
 
 func originalTextBody(props Props, typography Typography, width float32) {
 	c := ui.Current()
-	count := props.ParagraphCount()
+	count := props.Content.ParagraphCount()
 	if count == 0 {
 		emptyState(kit.IconRead, "暂无正文", "写作内容会自动在此排版显示。", "", nil)
 		return
@@ -319,17 +319,17 @@ func originalTextBody(props Props, typography Typography, width float32) {
 	for i := range indexes {
 		indexes[i] = i
 	}
-	keyFor := props.ParagraphUTF16
+	keyFor := props.Content.ParagraphUTF16
 	list := ui.List(indexes, keyFor, func(index int, _ ui.ListRow) {
 		paragraphRow(c, props, index, typography, width)
 	}).RowLabel(func(index int) string {
 		return paragraphLabel(props, index)
 	})
 	list.Style(style.Padding(design.Space4, 0, design.Space8, 0), style.Grow(1)).Scrollbars(false)
-	props.OnListReady(list)
+	props.Reading.ListReady(list)
 	if props.PendingJumpRow > 0 && props.PendingJumpRow <= count {
 		list.ScrollTo(props.PendingJumpRow-1, style.Start)
-		props.OnJumpConsumed()
+		props.Reading.JumpConsumed()
 	}
 }
 
@@ -345,7 +345,7 @@ func emptyState(glyph *ui.SVG, title, detail, action string, onAction func()) {
 }
 
 func paragraphRow(c *ui.Context, props Props, index int, typography Typography, width float32) {
-	paragraph, _ := props.ParagraphAt(index)
+	paragraph, _ := props.Content.ParagraphAt(index)
 	currentMatch := isCurrentMatch(props, index)
 	ui.Row().Style(
 		style.Justify(style.Center),
@@ -391,7 +391,7 @@ func titleBlock(c *ui.Context, props Props, typography Typography) {
 }
 
 func chapterHeading(props Props, paragraph models.Paragraph, typography Typography) bool {
-	chapter := props.ChapterAt(paragraph.UTF16)
+	chapter := props.Content.ReaderChapterAt(paragraph.UTF16)
 	if chapter == nil || chapter.Location != paragraph.UTF16 {
 		return false
 	}
@@ -420,15 +420,15 @@ func paragraphStyle(typography Typography, currentMatch bool) []style.Attr {
 }
 
 func paragraphLabel(props Props, index int) string {
-	paragraph, _ := props.ParagraphAt(index)
+	paragraph, _ := props.Content.ParagraphAt(index)
 	return textutil.Preview(paragraph.Text, 40)
 }
 
 func isCurrentMatch(props Props, index int) bool {
-	total := props.MatchCount()
+	total := props.Content.MatchCount()
 	if total <= 0 {
 		return false
 	}
-	position := props.MatchPosition()
-	return position >= 0 && position < total && props.MatchAt(position) == index
+	position := props.Content.MatchPosition()
+	return position >= 0 && position < total && props.Content.MatchAt(position) == index
 }

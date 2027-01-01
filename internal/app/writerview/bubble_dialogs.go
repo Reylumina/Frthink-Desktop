@@ -10,13 +10,18 @@ import (
 	"frthink/internal/kit"
 )
 
+// BubbleEditActions handles bubble edit persistence and dismissal.
+type BubbleEditActions interface {
+	SaveBubbleEdit()
+	CloseBubbleEdit()
+}
+
 // BubbleEditDialogProps configures the modal dialog for editing a user or
 // assistant message bubble in place.
 type BubbleEditDialogProps struct {
 	Title   string
 	TextSig *ui.Signal[string]
-	OnSave  func()
-	OnClose func()
+	Actions BubbleEditActions
 }
 
 // RenderBubbleEditDialog draws a clean modal dialog pre-filled with the active
@@ -39,42 +44,40 @@ func RenderBubbleEditDialog(panel ui.Element, props BubbleEditDialogProps) {
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
-			if props.OnClose != nil {
-				kit.TextAction("关闭").OnClick(props.OnClose)
-			}
+			kit.TextAction("关闭").OnClick(props.Actions.CloseBubbleEdit)
 		})
 
-		if props.TextSig != nil {
-			ui.TextArea(props.TextSig).Placeholder("输入消息内容…").Style(
-				style.Width(style.Fill),
-				style.Height(220),
-				style.MinHeight(140),
-				style.FontSize(design.TypeSmallSize),
-				style.LineHeight(1.6),
-			)
-		}
+		ui.TextArea(props.TextSig).Placeholder("输入消息内容…").Style(
+			style.Width(style.Fill),
+			style.Height(220),
+			style.MinHeight(140),
+			style.FontSize(design.TypeSmallSize),
+			style.LineHeight(1.6),
+		)
 
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			ui.Spacer().Style(style.Grow(1))
-			if props.OnClose != nil {
-				kit.TextAction("取消").OnClick(props.OnClose)
-			}
-			if props.OnSave != nil {
-				SendButton("保存", design.ControlHeight).OnClick(props.OnSave)
-			}
+			kit.TextAction("取消").OnClick(props.Actions.CloseBubbleEdit)
+			kit.PrimaryButtonHeight("保存", design.ControlHeight).OnClick(props.Actions.SaveBubbleEdit)
 		})
 	})
+}
+
+// BubbleTranslateActions handles translation retry, copy and dismissal.
+type BubbleTranslateActions interface {
+	RetranslateBubble()
+	CopyTranslation()
+	CloseBubbleTranslate()
 }
 
 // BubbleTranslateDialogProps configures the modal dialog displaying the
 // translated text of an assistant reply.
 type BubbleTranslateDialogProps struct {
-	Loading       bool
-	ErrorText     string
-	Text          string
-	OnRetranslate func()
-	OnCopy        func()
-	OnClose       func()
+	Loading        bool
+	ErrorText      string
+	Text           string
+	CanRetranslate bool
+	Actions        BubbleTranslateActions
 }
 
 // RenderBubbleTranslateDialog draws a clean modal dialog showing translation
@@ -94,9 +97,7 @@ func RenderBubbleTranslateDialog(panel ui.Element, props BubbleTranslateDialogPr
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
-			if props.OnClose != nil {
-				kit.TextAction("关闭").OnClick(props.OnClose)
-			}
+			kit.TextAction("关闭").OnClick(props.Actions.CloseBubbleTranslate)
 		})
 
 		switch {
@@ -143,15 +144,13 @@ func RenderBubbleTranslateDialog(panel ui.Element, props BubbleTranslateDialogPr
 
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			ui.Spacer().Style(style.Grow(1))
-			if !props.Loading && props.OnRetranslate != nil {
-				kit.TextAction("重新翻译").OnClick(props.OnRetranslate)
+			if !props.Loading && props.CanRetranslate {
+				kit.TextAction("重新翻译").OnClick(props.Actions.RetranslateBubble)
 			}
-			if !props.Loading && strings.TrimSpace(props.Text) != "" && props.OnCopy != nil {
-				SendButton("复制译文", design.ControlHeight).OnClick(props.OnCopy)
+			if !props.Loading && strings.TrimSpace(props.Text) != "" {
+				kit.PrimaryButtonHeight("复制译文", design.ControlHeight).OnClick(props.Actions.CopyTranslation)
 			}
-			if props.OnClose != nil {
-				kit.TextAction("关闭").OnClick(props.OnClose)
-			}
+			kit.TextAction("关闭").OnClick(props.Actions.CloseBubbleTranslate)
 		})
 	})
 }

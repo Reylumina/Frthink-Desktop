@@ -10,6 +10,7 @@ import (
 	"frthink/internal/app/corpusview"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/engine/runtime"
 )
 
 // corpusController holds the corpus library editor's selection, search, drafts
@@ -75,12 +76,8 @@ func newCorpusController(a *App) *corpusController {
 func (c *corpusController) reset() {
 	c.setSelected("")
 	c.list = nil
-	c.clearFilterCache()
-	c.tagDrafts = nil
-}
-
-func (c *corpusController) clearFilterCache() {
 	c.invalidate()
+	c.tagDrafts = nil
 }
 
 // revSignal is the revision shared by the corpus dynamic regions so library,
@@ -320,7 +317,7 @@ func (c *corpusController) deleteEntry(libraryID, entryID string) {
 		return
 	}
 	if key := models.CorpusTextKey(library.Entries[index].Text); key != "" {
-		library.DeletedTextKeys = appendUnique(library.DeletedTextKeys, key)
+		library.DeletedTextKeys = runtime.AppendUnique(library.DeletedTextKeys, key)
 	}
 	delete(c.tagDrafts, entryID)
 	library.Entries = slices.Delete(library.Entries, index, index+1)
@@ -355,6 +352,6 @@ func (c *corpusController) filteredEntries(library *models.CorpusLibrary) []int 
 
 func (c *corpusController) saveSettings() {
 	c.app.settings.Normalize()
-	c.clearFilterCache()
+	c.invalidate()
 	c.app.scheduleSettingsSave()
 }

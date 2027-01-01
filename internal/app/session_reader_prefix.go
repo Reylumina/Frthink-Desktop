@@ -13,6 +13,7 @@ import (
 
 	"frthink/internal/core/models"
 	"frthink/internal/engine/workspace"
+	"frthink/internal/textutil"
 )
 
 type readerPrefixIndex struct {
@@ -121,7 +122,7 @@ func (r *sessionReader) clearReaderBoundary() {
 
 func (r *sessionReader) discardReaderPrefix() {
 	r.clearReaderPrefix()
-	r.resetReaderPageCache()
+	r.readerPages.Reset()
 }
 
 func (r *sessionReader) applyReaderPrefix(index readerPrefixIndex, startPage int) {
@@ -131,7 +132,7 @@ func (r *sessionReader) applyReaderPrefix(index readerPrefixIndex, startPage int
 	r.readerPrefixStartPage = startPage
 	r.readerPrefixReady = true
 	r.clearReaderBoundary()
-	r.resetReaderPageCache()
+	r.readerPages.Reset()
 }
 
 // buildReaderPrefixIndex is the synchronous fallback for headless sessions.
@@ -443,12 +444,7 @@ func (r *sessionReader) translationBookmarks() []models.ReaderBookmark {
 	label := fmt.Sprintf("译文第 %d 段", row+1)
 	if translated := r.TranslatedParagraphs(); row >= 0 && row < len(translated) {
 		if text := strings.TrimSpace(translated[row].Text); text != "" {
-			runes := []rune(text)
-			if len(runes) > 18 {
-				label = string(runes[:18]) + "…"
-			} else {
-				label = text
-			}
+			label = textutil.TruncateRunes(text, 18)
 		}
 	}
 	return []models.ReaderBookmark{{

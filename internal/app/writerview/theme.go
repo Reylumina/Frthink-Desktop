@@ -51,9 +51,14 @@ func ChatMarkdownTheme(t *ui.Theme, typography MarkdownTypography) *markdown.The
 	return theme
 }
 
+// PromptActions applies a starter prompt to the writer composer.
+type PromptActions interface {
+	UseStarterPrompt(prompt string)
+}
+
 // StarterPromptChip renders one clickable prompt suggestion pill on the empty
 // writer transcript.
-func StarterPromptChip(prompt string, onClick func()) {
+func StarterPromptChip(prompt string, actions PromptActions) {
 	ctx := ui.Current()
 	chip := kit.Clickable().Label(prompt).Style(
 		style.Padding(design.Space1, design.Space3),
@@ -75,5 +80,7 @@ func StarterPromptChip(prompt string, onClick func()) {
 			kit.TextMuted(),
 		)
 	})
-	chip.OnClick(onClick)
+	chip.OnClick(func() {
+		actions.UseStarterPrompt(prompt)
+	})
 }

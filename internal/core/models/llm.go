@@ -28,11 +28,6 @@ func AssistantMessage(content string) LLMMessage {
 	return LLMMessage{Role: "assistant", Content: content}
 }
 
-// ToolResultMessage builds a tool result message.
-func ToolResultMessage(callID, content string) LLMMessage {
-	return LLMMessage{Role: "tool", Content: content, ToolCallID: callID}
-}
-
 // LLMToolDefinition is one function offered to the model.
 type LLMToolDefinition struct {
 	Name           string

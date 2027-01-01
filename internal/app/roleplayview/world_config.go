@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/models"
 	"frthink/internal/core/roleplay"
 	"frthink/internal/design"
 	"frthink/internal/kit"
@@ -93,9 +94,7 @@ func renderDestinationGroup(p Props, world roleplay.World, title string, dests [
 				})
 				kit.StatusPill(costLabel, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
 				kit.PrimaryButtonHeight("前往", design.ControlHeight).OnClick(func() {
-					if p.OnMoveTo != nil {
-						p.OnMoveTo(destID)
-					}
+					p.World.MoveTo(destID)
 				})
 			})
 		}
@@ -103,11 +102,9 @@ func renderDestinationGroup(p Props, world roleplay.World, title string, dests [
 }
 
 func renderConfigTab(p Props) {
-	world := activeWorldPtr(p)
-	if world == nil {
-		kit.EmptyState(kit.IconGlobe, "未加载演绎世界", "请先打开一个项目或初始化演绎存档。", "", nil)
-		return
-	}
+	// Edit cloned drafts; the controller owns normalization and persistence.
+	world := roleplay.CloneWorld(activeWorld(p))
+	characters := models.CloneCharacterCards(p.Characters)
 	recordsOpen := ui.NewSignal(false)
 
 	ui.ScrollView().Scrollbars(true).KeepScrollbars(false).Style(kit.FillScrollStyle).Children(func() {
@@ -116,19 +113,19 @@ func renderConfigTab(p Props) {
 			style.Padding(design.Space4, design.Space6, design.Space6, design.Space6),
 			style.Gap(design.Space4),
 		).Children(func() {
-			renderGeneralConfigCard(p, world, recordsOpen)
-			renderLocationsConfigCard(p, world)
-			renderRoutesConfigCard(p, world)
-			renderDimsNumbersCard(p, world)
-			renderVariablesConfigCard(p, world)
-			renderActionsConfigCard(p, world)
-			renderCastConfigCard(p)
-			renderArcsEventsConfigCard(p, world)
+			renderGeneralConfigCard(p, &world, characters, recordsOpen)
+			renderLocationsConfigCard(p, &world)
+			renderRoutesConfigCard(p, &world)
+			renderDimsNumbersCard(p, &world, characters)
+			renderVariablesConfigCard(p, &world)
+			renderActionsConfigCard(p, &world)
+			renderCastConfigCard(p, &world, characters)
+			renderArcsEventsConfigCard(p, &world)
 		})
 	})
 }
 
-func renderGeneralConfigCard(p Props, world *roleplay.World, recordsOpen *ui.Signal[bool]) {
+func renderGeneralConfigCard(p Props, world *roleplay.World, characters []models.CharacterCard, recordsOpen *ui.Signal[bool]) {
 	enabledSig := ui.NewSignal(world.Enabled)
 	rulesSig := ui.NewSignal(world.GlobalRules)
 
@@ -137,14 +134,14 @@ func renderGeneralConfigCard(p Props, world *roleplay.World, recordsOpen *ui.Sig
 			ui.Text("基础配置").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
 			kit.SwitchSignal(enabledSig, "演绎启用", func(on bool) {
 				world.Enabled = on
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 			ui.Text("演绎启用").Style(style.FontSize(design.TypeSmallSize), kit.TextInk())
 		})
 
-		charOpts := make([]string, 0, len(p.Characters)+1)
+		charOpts := make([]string, 0, len(characters)+1)
 		charOpts = append(charOpts, "")
-		for _, ch := range p.Characters {
+		for _, ch := range characters {
 			charOpts = append(charOpts, ch.ID)
 		}
 		ui.Row().Style(kit.FormRowStyle).Children(func() {
@@ -154,11 +151,11 @@ func renderGeneralConfigCard(p Props, world *roleplay.World, recordsOpen *ui.Sig
 				if id == "" {
 					return "默认（主角视角）"
 				}
-				return characterName(p.Characters, id)
+				return characterName(characters, id)
 			}, 0, design.ControlHeightComfort, func() {
 				if world.PlayerCharacterID != prevChar {
 					prevChar = world.PlayerCharacterID
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				}
 			})
 		})
@@ -179,7 +176,7 @@ func renderGeneralConfigCard(p Props, world *roleplay.World, recordsOpen *ui.Sig
 			}, 0, design.ControlHeightComfort, func() {
 				if world.StartLocationID != prevLoc {
 					prevLoc = world.StartLocationID
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				}
 			})
 		})
@@ -195,9 +192,7 @@ func renderGeneralConfigCard(p Props, world *roleplay.World, recordsOpen *ui.Sig
 		)
 		area.OnChange(func() {
 			world.GlobalRules = rulesSig.Peek()
-			if p.OnWorldConfigChanged != nil {
-				p.OnWorldConfigChanged()
-			}
+			p.World.UpdateWorld(*world)
 		})
 
 		kit.Collapsible(fmt.Sprintf("后台记录（%d）", len(world.BackgroundRecords)), recordsOpen, func() {
@@ -221,14 +216,12 @@ func renderLocationsConfigCard(p Props, world *roleplay.World) {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text("演绎地图").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
 			kit.QuietButton("从正文归纳").OnClick(func() {
-				if p.OnInferMapFromBook != nil {
-					p.OnInferMapFromBook()
-				}
+				p.World.InferMapFromBook()
 			})
 			kit.PrimaryButtonHeight("新建地点", design.ControlHeight).OnClick(func() {
 				id := fmt.Sprintf("loc:%d", len(world.Locations)+1)
 				world.Locations = append(world.Locations, roleplay.Location{ID: id, Name: fmt.Sprintf("新地点 %d", len(world.Locations)+1)})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 
@@ -265,9 +258,7 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 			kit.ApplyFieldSurface(nf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeSmallSize), kit.TextInk())
 			nf.OnChange(func() {
 				loc.Name = nameSig.Peek()
-				if p.OnWorldConfigChanged != nil {
-					p.OnWorldConfigChanged()
-				}
+				p.World.UpdateWorld(*world)
 			})
 			prevParent := loc.ParentID
 			kit.SelectField(&loc.ParentID, parentOpts, func(id string) string {
@@ -278,7 +269,7 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 			}, 160, design.ControlHeight, func() {
 				if loc.ParentID != prevParent {
 					prevParent = loc.ParentID
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				}
 			})
 			kit.DangerAction("删除").Disabled(len(world.Locations) <= 1).OnClick(func() {
@@ -286,16 +277,14 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 					return
 				}
 				world.Locations = append(world.Locations[:idx], world.Locations[idx+1:]...)
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 		df := ui.TextInput(descSig).Placeholder("地点描述或背景路径…").Label("地点描述 " + loc.ID)
 		kit.ApplyFieldSurface(df, design.RadiusTight).Style(style.Width(style.Fill), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 		df.OnChange(func() {
 			loc.BackgroundPath = descSig.Peek()
-			if p.OnWorldConfigChanged != nil {
-				p.OnWorldConfigChanged()
-			}
+			p.World.UpdateWorld(*world)
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			bgLabel := "未设置背景图"
@@ -309,14 +298,12 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 				kit.TextMuted(),
 			)
 			kit.QuietButton("选择背景图").OnClick(func() {
-				if p.OnPickLocationBackground != nil {
-					p.OnPickLocationBackground(idx)
-				}
+				p.World.PickLocationBackground(idx)
 			})
 			if strings.TrimSpace(loc.BackgroundPath) != "" {
 				kit.QuietButton("清除背景").OnClick(func() {
 					loc.BackgroundPath = ""
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				})
 			}
 		})
@@ -325,20 +312,16 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 			kit.ApplyFieldSurface(sf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 			sf.OnChange(func() {
 				loc.HidingSpots = parseHidingSpots(loc.ID, spotsSig.Peek())
-				if p.OnWorldConfigChanged != nil {
-					p.OnWorldConfigChanged()
-				}
+				p.World.UpdateWorld(*world)
 			})
 			ff := ui.TextInput(facsSig).Placeholder("设施（逗号分隔）").Label("设施 " + loc.ID)
 			kit.ApplyFieldSurface(ff, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 			ff.OnChange(func() {
 				loc.Facilities = parseFacilities(loc.ID, facsSig.Peek())
-				if p.OnWorldConfigChanged != nil {
-					p.OnWorldConfigChanged()
-				}
+				p.World.UpdateWorld(*world)
 			})
 		})
-		renderLocationActionsSection(p, loc)
+		renderLocationActionsSection(p, world, loc)
 	})
 }
 
@@ -348,7 +331,7 @@ func renderRoutesConfigCard(p Props, world *roleplay.World) {
 			ui.Text("路线").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
 			kit.QuietButton("新建路线").Disabled(len(world.Locations) < 2).OnClick(func() {
 				world.Routes = append(world.Routes, roleplay.Route{FromID: world.Locations[0].ID, ToID: world.Locations[1].ID, CostSlots: 1})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 		if len(world.Routes) == 0 {
@@ -367,14 +350,14 @@ func renderRoutesConfigCard(p Props, world *roleplay.World) {
 				kit.SelectField(&r.FromID, locOpts, func(id string) string { return locationName(*world, id) }, 0, design.ControlHeight, func() {
 					if r.FromID != prevFrom {
 						prevFrom = r.FromID
-						bumpRev(p)
+						p.World.UpdateWorld(*world)
 					}
 				}).Style(style.Grow(1))
 				ui.Text("→").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
 				kit.SelectField(&r.ToID, locOpts, func(id string) string { return locationName(*world, id) }, 0, design.ControlHeight, func() {
 					if r.ToID != prevTo {
 						prevTo = r.ToID
-						bumpRev(p)
+						p.World.UpdateWorld(*world)
 					}
 				}).Style(style.Grow(1))
 				kit.SelectField(&r.CostSlots, costOpts, func(c int) string {
@@ -385,31 +368,31 @@ func renderRoutesConfigCard(p Props, world *roleplay.World) {
 				}, 140, design.ControlHeight, func() {
 					if r.CostSlots != prevCost {
 						prevCost = r.CostSlots
-						bumpRev(p)
+						p.World.UpdateWorld(*world)
 					}
 				})
 				kit.DangerAction("删除").OnClick(func() {
 					world.Routes = append(world.Routes[:i], world.Routes[i+1:]...)
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				})
 			})
 		}
 	})
 }
 
-func renderDimsNumbersCard(p Props, world *roleplay.World) {
+func renderDimsNumbersCard(p Props, world *roleplay.World, characters []models.CharacterCard) {
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text("关系维度与数值").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
 			kit.QuietButton("新建维度").OnClick(func() {
 				id := fmt.Sprintf("dim:%d", len(world.Relationships.Dimensions)+1)
 				world.Relationships.Dimensions = append(world.Relationships.Dimensions, roleplay.RelationshipDimension{ID: id, Name: "新维度", Initial: 0, Min: -100, Max: 100, MaxStep: 10})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 			kit.QuietButton("新建数值").OnClick(func() {
 				id := fmt.Sprintf("num:%d", len(world.Numbers)+1)
 				world.Numbers = append(world.Numbers, roleplay.SceneNumber{ID: id, Name: "新数值", Value: 0, Min: 0, Max: 100})
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 
@@ -424,17 +407,17 @@ func renderDimsNumbersCard(p Props, world *roleplay.World) {
 			minSig := ui.NewSignal(strconv.Itoa(n.Min))
 			maxSig := ui.NewSignal(strconv.Itoa(n.Max))
 			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-				miniField(nameSig, "数值名", 110, func(s string) { n.Name = s }, p)
-				miniIntField(valSig, "当前", &n.Value, p)
-				miniIntField(minSig, "最小", &n.Min, p)
-				miniIntField(maxSig, "最大", &n.Max, p)
+				miniField(nameSig, "数值名", 110, &n.Name, world, p)
+				miniIntField(valSig, "当前", &n.Value, world, p)
+				miniIntField(minSig, "最小", &n.Min, world, p)
+				miniIntField(maxSig, "最大", &n.Max, world, p)
 				kit.DangerAction("删除").OnClick(func() {
 					world.Numbers = append(world.Numbers[:i], world.Numbers[i+1:]...)
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				})
 			})
 		}
-		renderRelationshipEdgesSection(p, world)
+		renderRelationshipEdgesSection(p, world, characters)
 	})
 }
 
@@ -456,14 +439,14 @@ func renderRelationshipDimensionCard(p Props, world *roleplay.World, idx int) {
 		kit.BgField(),
 	).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
-			miniField(nameSig, "维度名", 110, func(s string) { d.Name = s }, p)
-			miniIntField(initSig, "初始", &d.Initial, p)
-			miniIntField(minSig, "最小", &d.Min, p)
-			miniIntField(maxSig, "最大", &d.Max, p)
-			miniIntField(stepSig, "步长", &d.MaxStep, p)
+			miniField(nameSig, "维度名", 110, &d.Name, world, p)
+			miniIntField(initSig, "初始", &d.Initial, world, p)
+			miniIntField(minSig, "最小", &d.Min, world, p)
+			miniIntField(maxSig, "最大", &d.Max, world, p)
+			miniIntField(stepSig, "步长", &d.MaxStep, world, p)
 			kit.DangerAction("删除").OnClick(func() {
 				world.Relationships.Dimensions = append(world.Relationships.Dimensions[:idx], world.Relationships.Dimensions[idx+1:]...)
-				bumpRev(p)
+				p.World.UpdateWorld(*world)
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
@@ -471,17 +454,13 @@ func renderRelationshipDimensionCard(p Props, world *roleplay.World, idx int) {
 			kit.ApplyFieldSurface(riseField, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 			riseField.OnChange(func() {
 				d.RiseRule = riseSig.Peek()
-				if p.OnWorldConfigChanged != nil {
-					p.OnWorldConfigChanged()
-				}
+				p.World.UpdateWorld(*world)
 			})
 			fallField := ui.TextInput(fallSig).Placeholder("降温规则").Label("降温规则 " + d.ID)
 			kit.ApplyFieldSurface(fallField, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 			fallField.OnChange(func() {
 				d.FallRule = fallSig.Peek()
-				if p.OnWorldConfigChanged != nil {
-					p.OnWorldConfigChanged()
-				}
+				p.World.UpdateWorld(*world)
 			})
 		})
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
@@ -490,7 +469,7 @@ func renderRelationshipDimensionCard(p Props, world *roleplay.World, idx int) {
 				kit.QuietButton("添加等级").OnClick(func() {
 					id := fmt.Sprintf("%s:lv:%d", d.ID, len(d.Levels)+1)
 					d.Levels = append(d.Levels, roleplay.RelationshipLevel{ID: id, Name: fmt.Sprintf("等级 %d", len(d.Levels)+1), Min: d.Min, Max: d.Max})
-					bumpRev(p)
+					p.World.UpdateWorld(*world)
 				})
 			})
 			for j := range d.Levels {
@@ -499,12 +478,12 @@ func renderRelationshipDimensionCard(p Props, world *roleplay.World, idx int) {
 				lvMinSig := ui.NewSignal(strconv.Itoa(lv.Min))
 				lvMaxSig := ui.NewSignal(strconv.Itoa(lv.Max))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-					miniField(lvNameSig, "等级名", 110, func(s string) { lv.Name = s }, p)
-					miniIntField(lvMinSig, "下限", &lv.Min, p)
-					miniIntField(lvMaxSig, "上限", &lv.Max, p)
+					miniField(lvNameSig, "等级名", 110, &lv.Name, world, p)
+					miniIntField(lvMinSig, "下限", &lv.Min, world, p)
+					miniIntField(lvMaxSig, "上限", &lv.Max, world, p)
 					kit.DangerAction("删除等级").OnClick(func() {
 						d.Levels = append(d.Levels[:j], d.Levels[j+1:]...)
-						bumpRev(p)
+						p.World.UpdateWorld(*world)
 					})
 				})
 			}
@@ -512,26 +491,22 @@ func renderRelationshipDimensionCard(p Props, world *roleplay.World, idx int) {
 	})
 }
 
-func miniField(sig *ui.Signal[string], placeholder string, width float32, set func(string), p Props) {
+func miniField(sig *ui.Signal[string], placeholder string, width float32, target *string, world *roleplay.World, p Props) {
 	f := ui.TextInput(sig).Placeholder(placeholder).Label(placeholder)
 	kit.ApplyFieldSurface(f, design.RadiusTight).Style(style.Width(width), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
 	f.OnChange(func() {
-		set(sig.Peek())
-		if p.OnWorldConfigChanged != nil {
-			p.OnWorldConfigChanged()
-		}
+		*target = sig.Peek()
+		p.World.UpdateWorld(*world)
 	})
 }
 
-func miniIntField(sig *ui.Signal[string], placeholder string, target *int, p Props) {
+func miniIntField(sig *ui.Signal[string], placeholder string, target *int, world *roleplay.World, p Props) {
 	f := ui.TextInput(sig).Placeholder(placeholder).Label(placeholder)
 	kit.ApplyFieldSurface(f, design.RadiusTight).Style(style.Width(68), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), style.FontFeatures("tnum"), kit.TextInk())
 	f.OnChange(func() {
 		if v, err := strconv.Atoi(strings.TrimSpace(sig.Peek())); err == nil {
 			*target = v
-			if p.OnWorldConfigChanged != nil {
-				p.OnWorldConfigChanged()
-			}
+			p.World.UpdateWorld(*world)
 		}
 	})
 }

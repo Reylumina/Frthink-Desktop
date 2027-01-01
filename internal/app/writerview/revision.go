@@ -12,6 +12,21 @@ import (
 	"frthink/internal/kit"
 )
 
+// RevisionActions handles Bubble Self-Revision dialog controls.
+type RevisionActions interface {
+	SelectRevisionMode(mode revision.Mode)
+	StartRevision()
+	CancelRevision()
+	ToggleRevisionOp(sentenceID string)
+	ApplyRevision()
+	CloseRevision()
+}
+
+// RevisionHintActions opens the running revision dialog.
+type RevisionHintActions interface {
+	ShowRevision()
+}
+
 // RevisionDialogProps configures the Bubble Self-Revision modal dialog.
 type RevisionDialogProps struct {
 	Mode           revision.Mode
@@ -24,12 +39,7 @@ type RevisionDialogProps struct {
 	Result         *revision.Result
 	SelectedOps    map[string]bool
 	ErrorText      string
-	OnSelectMode   func(mode revision.Mode)
-	OnStart        func()
-	OnCancel       func()
-	OnToggleOp     func(sentenceID string)
-	OnApply        func()
-	OnClose        func()
+	Actions        RevisionActions
 }
 
 // RenderRevisionDialog draws the pure Props-driven Bubble Self-Revision dialog:
@@ -54,9 +64,7 @@ func RenderRevisionDialog(panel ui.Element, props RevisionDialogProps) {
 				kit.TextInk(),
 			)
 			ui.Spacer().Style(style.Grow(1))
-			if props.OnClose != nil {
-				kit.TextAction("关闭").OnClick(props.OnClose)
-			}
+			kit.TextAction("关闭").OnClick(props.Actions.CloseRevision)
 		})
 
 		// Mode selector
@@ -86,20 +94,20 @@ func RenderRevisionDialog(panel ui.Element, props RevisionDialogProps) {
 					ui.Text(m.Label()).Style(style.FontSize(design.TypeSmallSize), kit.TextInk())
 				})
 				chip.OnClick(func() {
-					if !props.Running && props.OnSelectMode != nil {
-						props.OnSelectMode(target)
+					if !props.Running {
+						props.Actions.SelectRevisionMode(target)
 					}
 				})
 			}
 			ui.Spacer().Style(style.Grow(1))
-			if props.Running && props.OnCancel != nil {
-				kit.TextAction("取消").OnClick(props.OnCancel)
-			} else if props.OnStart != nil {
+			if props.Running {
+				kit.TextAction("取消").OnClick(props.Actions.CancelRevision)
+			} else {
 				label := "开始自修改"
 				if props.CanResume {
 					label = "继续自修改"
 				}
-				SendButton(label, design.ControlHeight).OnClick(props.OnStart)
+				kit.PrimaryButtonHeight(label, design.ControlHeight).OnClick(props.Actions.StartRevision)
 			}
 		})
 
@@ -109,14 +117,12 @@ func RenderRevisionDialog(panel ui.Element, props RevisionDialogProps) {
 		)
 
 		// Optional instruction input
-		if props.InstructionSig != nil {
-			ui.TextArea(props.InstructionSig).Placeholder("可选：补充本轮自修改要求（如减少心理独白、保留冷峻节奏）…").Style(
-				style.Width(style.Fill),
-				style.Height(56),
-				style.MinHeight(56),
-				style.FontSize(design.TypeSmallSize),
-			)
-		}
+		ui.TextArea(props.InstructionSig).Placeholder("可选：补充本轮自修改要求（如减少心理独白、保留冷峻节奏）…").Style(
+			style.Width(style.Fill),
+			style.Height(56),
+			style.MinHeight(56),
+			style.FontSize(design.TypeSmallSize),
+		)
 
 		// Live progress
 		if props.Running {
@@ -234,9 +240,7 @@ func renderRevisionResult(props RevisionDialogProps, res *revision.Result) {
 						})
 					})
 					card.OnClick(func() {
-						if props.OnToggleOp != nil {
-							props.OnToggleOp(sid)
-						}
+						props.Actions.ToggleRevisionOp(sid)
 					})
 				}
 			})
@@ -263,11 +267,9 @@ func renderRevisionResult(props RevisionDialogProps, res *revision.Result) {
 
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 			ui.Spacer().Style(style.Grow(1))
-			if props.OnClose != nil {
-				kit.TextAction("关闭").OnClick(props.OnClose)
-			}
-			if selectedCount > 0 && props.OnApply != nil {
-				SendButton(fmt.Sprintf("应用 %d 处修改（生成新版本）", selectedCount), design.ControlHeight).OnClick(props.OnApply)
+			kit.TextAction("关闭").OnClick(props.Actions.CloseRevision)
+			if selectedCount > 0 {
+				kit.PrimaryButtonHeight(fmt.Sprintf("应用 %d 处修改（生成新版本）", selectedCount), design.ControlHeight).OnClick(props.Actions.ApplyRevision)
 			}
 		})
 	})
@@ -284,15 +286,23 @@ func isOpSelected(selected map[string]bool, id string, fallback bool) bool {
 	return v
 }
 
+// RevisionHintProps configures the background revision status pill.
+type RevisionHintProps struct {
+	Done    int
+	Total   int
+	Label   string
+	Actions RevisionHintActions
+}
+
 // RenderRevisionBackgroundHint draws a clickable status pill shown in the
 // writer chrome when a self-revision task continues running after its dialog
 // has been closed.
-func RenderRevisionBackgroundHint(done, total int, label string, onOpen func()) {
+func RenderRevisionBackgroundHint(props RevisionHintProps) {
 	c := ui.Current()
 	text := "自修改已在后台运行 · 查看"
-	if total > 0 {
-		text = fmt.Sprintf("自修改已在后台运行 (%d/%d) · 查看", min(done+1, total), total)
-	} else if t := strings.TrimSpace(label); t != "" {
+	if props.Total > 0 {
+		text = fmt.Sprintf("自修改已在后台运行 (%d/%d) · 查看", min(props.Done+1, props.Total), props.Total)
+	} else if t := strings.TrimSpace(props.Label); t != "" {
 		text = fmt.Sprintf("自修改已在后台运行 · %s · 查看", t)
 	}
 	pill := kit.Clickable().Key("revision-background-hint").Label(text).Role(ui.RoleButton).Style(
@@ -319,8 +329,6 @@ func RenderRevisionBackgroundHint(done, total int, label string, onOpen func()) 
 		)
 	})
 	pill.OnClick(func() {
-		if onOpen != nil {
-			onOpen()
-		}
+		props.Actions.ShowRevision()
 	})
 }

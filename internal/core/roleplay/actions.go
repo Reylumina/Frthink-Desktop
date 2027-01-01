@@ -33,14 +33,6 @@ const (
 	ActionLegacy       ActionType = "LEGACY"
 )
 
-var allActions = []ActionType{
-	ActionStart, ActionSpeak, ActionGroupChat, ActionMessage,
-	ActionPhoneRead, ActionContact, ActionMove, ActionTime,
-	ActionAction, ActionObserve, ActionStealth, ActionManualAdjust,
-	ActionPosition, ActionNPCEvent, ActionPlay, ActionReplay,
-	ActionVariant, ActionLegacy,
-}
-
 var actionLabels = map[ActionType]string{
 	ActionStart:        "开始",
 	ActionSpeak:        "发言",
@@ -62,11 +54,6 @@ var actionLabels = map[ActionType]string{
 	ActionLegacy:       "旧档",
 }
 
-// AllActions returns all 18 action types in spec order.
-func AllActions() []ActionType {
-	return slices.Clone(allActions)
-}
-
 // Label returns the Simplified Chinese display label for the action type.
 func (a ActionType) Label() string {
 	if label, ok := actionLabels[a]; ok {
@@ -83,62 +70,6 @@ func (a ActionType) ReplaySafe() bool {
 	default:
 		return false
 	}
-}
-
-// ActionFromEntryCode maps external/UI entry codes to ActionType per spec §2.2.
-func ActionFromEntryCode(code string) ActionType {
-	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "start":
-		return ActionStart
-	case "talk", "speak":
-		return ActionSpeak
-	case "group_chat", "group":
-		return ActionGroupChat
-	case "message", "phone_message":
-		return ActionMessage
-	case "phone_read", "moment", "moments":
-		return ActionPhoneRead
-	case "contact":
-		return ActionContact
-	case "route_move", "move", "transition", "resume-transition":
-		return ActionMove
-	case "time", "transition_time", "advance_time":
-		return ActionTime
-	case "act", "action":
-		return ActionAction
-	case "observe":
-		return ActionObserve
-	case "stealth", "hide":
-		return ActionStealth
-	case "manual_adjust":
-		return ActionManualAdjust
-	case "position":
-		return ActionPosition
-	case "npc_event":
-		return ActionNPCEvent
-	case "play":
-		return ActionPlay
-	case "reroll", "replay":
-		return ActionReplay
-	case "variant":
-		return ActionVariant
-	case "legacy":
-		return ActionLegacy
-	default:
-		return ActionObserve
-	}
-}
-
-// ActionFromActID splits "act" entry IDs into STEALTH vs ACTION per spec §2.2.
-func ActionFromActID(actionID string) ActionType {
-	trimmed := strings.TrimSpace(actionID)
-	if trimmed == "hide:leave" {
-		return ActionStealth
-	}
-	if rest, ok := strings.CutPrefix(trimmed, "hide:enter:"); ok && strings.TrimSpace(rest) != "" {
-		return ActionStealth
-	}
-	return ActionAction
 }
 
 // DaySlot represents one of the four daily time slots in Android v0.8.405.
@@ -236,21 +167,6 @@ func AdvanceClock(clock WorldClock, slots int) WorldClock {
 	return out
 }
 
-// CompareClock returns -1 if a < b, 0 if equal, and +1 if a > b.
-func CompareClock(a, b WorldClock) int {
-	aKey := [4]int{max(a.Year, 1), max(a.Month, 1), max(a.Day, 1), slotIndex(a.Slot)}
-	bKey := [4]int{max(b.Year, 1), max(b.Month, 1), max(b.Day, 1), slotIndex(b.Slot)}
-	for i := range 4 {
-		if aKey[i] < bKey[i] {
-			return -1
-		}
-		if aKey[i] > bKey[i] {
-			return 1
-		}
-	}
-	return 0
-}
-
 // RouteCost computes the slot cost to travel from fromID to toID.
 // Same area or direct parent-child transitions cost 0 slots (instant);
 // explicit routes use their CostSlots; default cross-area moves cost 1 slot.
@@ -325,11 +241,19 @@ func BootstrapWorldFromBook(bookTitle string, world models.WorldBook) World {
 		locName = "主场景"
 	}
 
-	w := World{
+	w := bootstrapBaseWorld(locName, strings.TrimSpace(world.Setting))
+	bootstrapWorldCharacters(&w, world.Characters, defaultLocID)
+	bootstrapWorldEvents(&w, world.Events, defaultLocID)
+	w.Normalize()
+	return w
+}
+
+func bootstrapBaseWorld(locName, setting string) World {
+	return World{
 		Enabled:          true,
-		StartLocationID:  defaultLocID,
-		PlayerLocationID: defaultLocID,
-		GlobalRules:      strings.TrimSpace(world.Setting),
+		StartLocationID:  "loc:main",
+		PlayerLocationID: "loc:main",
+		GlobalRules:      setting,
 		Clock: WorldClock{
 			Year:  1,
 			Month: 4,
@@ -338,7 +262,7 @@ func BootstrapWorldFromBook(bookTitle string, world models.WorldBook) World {
 		},
 		Locations: []Location{
 			{
-				ID:   defaultLocID,
+				ID:   "loc:main",
 				Name: locName,
 			},
 		},
@@ -360,23 +284,17 @@ func BootstrapWorldFromBook(bookTitle string, world models.WorldBook) World {
 		Moments:           []MomentPost{},
 		BackgroundRecords: []BackgroundRecord{},
 	}
+}
 
-	for _, card := range world.Characters {
+func bootstrapWorldCharacters(w *World, cards []models.CharacterCard, defaultLocID string) {
+	for _, card := range cards {
 		if !card.IsEnabled() {
 			continue
 		}
-		locID := defaultLocID
-		activity := ""
-		for _, slot := range card.Schedule {
-			if ds, ok := ParseDaySlot(slot.Slot); ok && ds == SlotMorning {
-				if strings.TrimSpace(slot.LocationID) != "" {
-					locID = strings.TrimSpace(slot.LocationID)
-					if _, exists := findLocation(w.Locations, locID); !exists {
-						w.Locations = append(w.Locations, Location{ID: locID, Name: locID})
-					}
-				}
-				activity = strings.TrimSpace(slot.Activity)
-				break
+		locID, activity := bootstrapCharacterSchedule(card.Schedule, defaultLocID)
+		if locID != defaultLocID {
+			if _, exists := findLocation(w.Locations, locID); !exists {
+				w.Locations = append(w.Locations, Location{ID: locID, Name: locID})
 			}
 		}
 		w.CharacterStates[card.ID] = CharacterState{
@@ -385,8 +303,26 @@ func BootstrapWorldFromBook(bookTitle string, world models.WorldBook) World {
 			DailyActivity: activity,
 		}
 	}
+}
 
-	for _, ev := range world.Events {
+func bootstrapCharacterSchedule(schedule []models.CharacterScheduleSlot, defaultLocID string) (string, string) {
+	locID := defaultLocID
+	activity := ""
+	for _, slot := range schedule {
+		if ds, ok := ParseDaySlot(slot.Slot); !ok || ds != SlotMorning {
+			continue
+		}
+		if trimmed := strings.TrimSpace(slot.LocationID); trimmed != "" {
+			locID = trimmed
+		}
+		activity = strings.TrimSpace(slot.Activity)
+		break
+	}
+	return locID, activity
+}
+
+func bootstrapWorldEvents(w *World, events []models.EventCard, defaultLocID string) {
+	for _, ev := range events {
 		w.PresetEvents = append(w.PresetEvents, SceneEvent{
 			ID:         "evt:" + ev.ID,
 			Label:      ev.Title,
@@ -395,8 +331,6 @@ func BootstrapWorldFromBook(bookTitle string, world models.WorldBook) World {
 			Public:     false,
 		})
 	}
-	w.Normalize()
-	return w
 }
 
 // VisibleEvents returns unresolved events visible from observerLocationID at the current clock slot.

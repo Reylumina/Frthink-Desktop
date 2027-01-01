@@ -36,17 +36,13 @@ func renderStageTab(p Props) {
 
 func renderSessionStrip(p Props, active *roleplay.Session) {
 	c := ui.Current()
-	var sessions []roleplay.Session
-	if p.Archive != nil {
-		sessions = p.Archive.Sessions
-	}
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Gap(design.Space2),
 		style.Align(style.Center),
 		style.Wrap(true),
 	).Children(func() {
-		for _, sess := range sessions {
+		for _, sess := range p.Archive.Sessions {
 			isActive := active != nil && sess.ID == active.ID
 			id := sess.ID
 			label := sessionLabel(sess)
@@ -73,9 +69,7 @@ func renderSessionStrip(p Props, active *roleplay.Session) {
 				}),
 			)
 			chip.OnClick(func() {
-				if p.OnSelectSession != nil {
-					p.OnSelectSession(id)
-				}
+				p.Navigation.SelectSession(id)
 			})
 			chip.Children(func() {
 				ui.Text(label).Style(
@@ -130,18 +124,13 @@ func renderSceneHeader(p Props, world roleplay.World) {
 				}
 				kit.StatusBadge(spotLabel, kit.StatusWarning)
 				kit.QuietButton("离开藏身处").OnClick(func() {
-					if p.OnLeaveStealth != nil {
-						p.OnLeaveStealth()
-					}
+					p.Stage.SetStealth("")
 				})
 			}
 		})
 		if hasLoc && strings.TrimSpace(loc.BackgroundPath) != "" {
 			bgPath := strings.TrimSpace(loc.BackgroundPath)
-			var bgSrc ui.ImageSource
-			if p.ResolveImage != nil {
-				bgSrc = p.ResolveImage(bgPath)
-			}
+			bgSrc := p.Images.ResolveImage(bgPath)
 			if bgSrc != nil {
 				ui.Image(func() ui.ImageSource { return bgSrc }).Fit(ui.Cover).Style(
 					style.Width(style.Fill),
@@ -241,9 +230,7 @@ func renderSceneMetaChips(c *ui.Context, p Props, world roleplay.World) {
 				kit.TextInk(),
 			)
 			kit.QuietButton("标记已处理").OnClick(func() {
-				if p.OnResolveBlockingEvent != nil {
-					p.OnResolveBlockingEvent(evID)
-				}
+				p.World.ResolveBlockingEvent(evID)
 			})
 		})
 	}
@@ -322,7 +309,7 @@ func renderTurnCard(p Props, turn roleplay.Turn) {
 		if len(turn.Components) > 0 {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 				for _, comp := range turn.Components {
-					renderComponentBlock(c, p, turn.ID, comp)
+					renderComponentBlock(c, p, comp)
 				}
 			})
 		}
@@ -344,10 +331,8 @@ func renderTurnCard(p Props, turn roleplay.Turn) {
 func renderLineRow(c *ui.Context, p Props, line roleplay.Line) {
 	speaker := cmp.Or(strings.TrimSpace(line.SpeakerName), strings.TrimSpace(line.SpeakerID), "旁白")
 	var portraitSrc ui.ImageSource
-	if p.ResolveImage != nil {
-		if path := resolvePortraitPath(p.Characters, line.SpeakerID, line.PortraitVariant); path != "" {
-			portraitSrc = p.ResolveImage(path)
-		}
+	if path := resolvePortraitPath(p.Characters, line.SpeakerID, line.PortraitVariant); path != "" {
+		portraitSrc = p.Images.ResolveImage(path)
 	}
 	ui.Row().Style(
 		style.Width(style.Fill),
@@ -385,7 +370,7 @@ func renderLineRow(c *ui.Context, p Props, line roleplay.Line) {
 	})
 }
 
-func renderComponentBlock(c *ui.Context, p Props, turnID string, comp roleplay.Component) {
+func renderComponentBlock(c *ui.Context, p Props, comp roleplay.Component) {
 	kindLabel := componentLabel(comp.Kind)
 	title := cmp.Or(strings.TrimSpace(comp.Title), kindLabel)
 	tone := kit.StatusNeutral
@@ -433,9 +418,7 @@ func renderComponentBlock(c *ui.Context, p Props, turnID string, comp roleplay.C
 				for _, opt := range comp.Options {
 					choice := opt
 					kit.QuietButton(choice).OnClick(func() {
-						if p.OnChooseOption != nil {
-							p.OnChooseOption(turnID, choice)
-						}
+						p.Stage.ChooseOption(choice)
 					})
 				}
 			})
@@ -464,16 +447,12 @@ func renderTurnFooter(p Props, turn roleplay.Turn) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
 		turnID := turn.ID
 		kit.QuietButton("重新演绎").Disabled(turn.Locked).OnClick(func() {
-			if p.OnReplayTurn != nil {
-				p.OnReplayTurn(turnID)
-			}
+			p.Playback.ReplayTurn(turnID)
 		})
 		if n := len(turn.Variants); n > 1 {
 			idx := min(max(turn.ActiveVariantIndex, 0), n-1)
 			kit.QuietButton("<").Disabled(idx == 0).Label("上一版本").OnClick(func() {
-				if p.OnSwitchVariant != nil {
-					p.OnSwitchVariant(turnID, idx-1)
-				}
+				p.Playback.SwitchVariant(turnID, idx-1)
 			})
 			ui.Text(fmt.Sprintf("%d/%d", idx+1, n)).Style(
 				style.FontSize(design.TypeCaptionSize),
@@ -481,9 +460,7 @@ func renderTurnFooter(p Props, turn roleplay.Turn) {
 				kit.TextMuted(),
 			)
 			kit.QuietButton(">").Disabled(idx >= n-1).Label("下一版本").OnClick(func() {
-				if p.OnSwitchVariant != nil {
-					p.OnSwitchVariant(turnID, idx+1)
-				}
+				p.Playback.SwitchVariant(turnID, idx+1)
 			})
 		}
 	})
@@ -502,9 +479,7 @@ func renderSuggestedActions(p Props, sess *roleplay.Session) {
 		for _, act := range last.SuggestedActions {
 			item := act
 			kit.QuietButton(item.Label).OnClick(func() {
-				if p.OnSuggestedClick != nil {
-					p.OnSuggestedClick(item)
-				}
+				p.Stage.SuggestedClick(item)
 			})
 		}
 	})
@@ -519,9 +494,7 @@ func renderComposer(p Props, world roleplay.World) {
 		if text == "" {
 			return
 		}
-		if p.OnSpeak != nil {
-			p.OnSpeak(text)
-		}
+		p.Stage.Speak(text)
 	}
 
 	kit.CardMaterial().Style(
@@ -540,28 +513,20 @@ func renderComposer(p Props, world roleplay.World) {
 			)
 			kit.PrimaryButtonHeight("对话", design.ControlHeightComfort).OnClick(submitSpeak)
 			kit.SecondaryButton("静观").Style(style.Height(design.ControlHeightComfort)).OnClick(func() {
-				if p.OnObserve != nil {
-					p.OnObserve()
-				}
+				p.Stage.Observe()
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
 			kit.QuietButton("推进时间").OnClick(func() {
-				if p.OnAdvanceTime != nil {
-					p.OnAdvanceTime(1)
-				}
+				p.Stage.AdvanceTime(1)
 			})
 			kit.QuietButton("推演前进").OnClick(func() {
-				if p.OnPredictTime != nil {
-					p.OnPredictTime(1)
-				}
+				p.Playback.PredictTime(1)
 			})
 			if hasHiding {
 				kit.QuietButton("隐蔽").OnClick(func() {
 					if len(loc.HidingSpots) == 1 {
-						if p.OnEnterStealth != nil {
-							p.OnEnterStealth(loc.HidingSpots[0].ID)
-						}
+						p.Stage.SetStealth(loc.HidingSpots[0].ID)
 						return
 					}
 					p.StealthDialogOpen.Set(true)
@@ -571,11 +536,7 @@ func renderComposer(p Props, world roleplay.World) {
 				p.PositionDialogOpen.Set(true)
 			})
 			kit.QuietButton("整理剧情摘要").OnClick(func() {
-				if p.OnSummarize != nil {
-					p.OnSummarize()
-				} else {
-					p.SummaryDialogOpen.Set(true)
-				}
+				p.Stage.Summarize()
 			})
 		})
 	})
@@ -637,9 +598,7 @@ func renderPositionDialog(p Props) {
 			ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(design.Space2)).Children(func() {
 				kit.QuietButton("取消").OnClick(func() { p.PositionDialogOpen.Set(false) })
 				kit.PrimaryButtonHeight("确认调整", design.ControlHeight).OnClick(func() {
-					if p.OnMovePosition != nil {
-						p.OnMovePosition(selectedChar, selectedLoc)
-					}
+					p.Stage.MovePosition(selectedChar, selectedLoc)
 					p.PositionDialogOpen.Set(false)
 				})
 			})
@@ -652,9 +611,7 @@ func renderBranchDialog(p Props) {
 		ui.Text("新存档 / 分支").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), kit.TextInk())
 		submit := func() {
 			title := strings.TrimSpace(p.BranchTitleInput.Peek())
-			if p.OnNewSave != nil {
-				p.OnNewSave(title)
-			}
+			p.Navigation.NewSave(title)
 			p.BranchDialogOpen.Set(false)
 		}
 		field := ui.TextInput(p.BranchTitleInput).Placeholder("输入存档或分支名称…").OnSubmit(submit).Label("存档名称")
@@ -683,9 +640,7 @@ func renderStealthDialog(p Props) {
 				spotID := sp.ID
 				label := cmp.Or(strings.TrimSpace(sp.Name), sp.ID)
 				kit.QuietButton(label).Style(style.Width(style.Fill)).OnClick(func() {
-					if p.OnEnterStealth != nil {
-						p.OnEnterStealth(spotID)
-					}
+					p.Stage.SetStealth(spotID)
 					p.StealthDialogOpen.Set(false)
 				})
 			}

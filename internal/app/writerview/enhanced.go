@@ -23,10 +23,15 @@ var enhancedModeOptions = []enhancedModeOption{
 	{value: string(enhance.ModeCreative), label: "增强·发散"},
 }
 
+// EnhancedModeActions selects the enhanced writing mode.
+type EnhancedModeActions interface {
+	SelectEnhancedMode(mode string)
+}
+
 // RenderEnhancedToggle draws the composer mode selector strip for switching
 // between normal generation, faithful enhanced writing, and creative enhanced
 // writing.
-func RenderEnhancedToggle(mode string, onSelect func(mode string)) {
+func RenderEnhancedToggle(mode string, actions EnhancedModeActions) {
 	ctx := ui.Current()
 	ui.Row().Key("enhanced-mode-toggle").Style(
 		style.Height(design.ControlHeightSmall),
@@ -74,9 +79,7 @@ func RenderEnhancedToggle(mode string, onSelect func(mode string)) {
 				)
 			})
 			chip.OnClick(func() {
-				if onSelect != nil {
-					onSelect(target)
-				}
+				actions.SelectEnhancedMode(target)
 			})
 		}
 	})
@@ -158,6 +161,11 @@ func RenderEnhancedProgress(steps []enhance.Step) {
 	})
 }
 
+// EnhancedResultActions handles enhanced result diff disclosure.
+type EnhancedResultActions interface {
+	ToggleEnhancedDiff()
+}
+
 // EnhancedResultProps configures the result banner and optional draft vs
 // revision diff preview for the most recent Enhanced Writing run.
 type EnhancedResultProps struct {
@@ -167,13 +175,7 @@ type EnhancedResultProps struct {
 	Revised       string
 	ForbiddenHits []enhance.ForbiddenHit
 	DiffOpen      *ui.Signal[bool]
-	OnToggleDiff  func()
-}
-
-// RenderEnhancedResultBanner renders a concise status pill and note for the
-// most recent completed Enhanced Writing run.
-func RenderEnhancedResultBanner(note string, adopted bool) {
-	RenderEnhancedResult(EnhancedResultProps{Note: note, Adopted: adopted})
+	Actions       EnhancedResultActions
 }
 
 // RenderEnhancedResult renders the enhanced writing status pill, optional
@@ -193,10 +195,6 @@ func RenderEnhancedResult(props EnhancedResultProps) {
 		badgeTone = kit.StatusActive
 	}
 	hasDiff := draft != "" || revised != ""
-	diffOpen := props.DiffOpen
-	if diffOpen == nil {
-		diffOpen = ui.NewSignal(false)
-	}
 	ui.Column().Key("enhanced-result-banner").Style(
 		style.Width(style.Fill),
 		style.Gap(design.Space2),
@@ -224,23 +222,19 @@ func RenderEnhancedResult(props EnhancedResultProps) {
 			}
 			if hasDiff {
 				ui.Spacer().Style(style.Grow(1))
-				ui.DynamicOn(diffOpen.Get, func(open bool) {
+				ui.DynamicOn(props.DiffOpen.Get, func(open bool) {
 					label := "查看初稿 / 修订对照"
 					if open {
 						label = "收起初稿 / 修订对照"
 					}
 					kit.TextAction(label).OnClick(func() {
-						if props.OnToggleDiff != nil {
-							props.OnToggleDiff()
-							return
-						}
-						diffOpen.Set(!open)
+						props.Actions.ToggleEnhancedDiff()
 					})
 				})
 			}
 		})
 		if hasDiff {
-			ui.Show(diffOpen, func() {
+			ui.Show(props.DiffOpen, func() {
 				ui.Column().Key("enhanced-diff-preview").Style(
 					style.Width(style.Fill),
 					style.Gap(design.Space2),
@@ -298,14 +292,27 @@ func enhancedDiffPane(ctx *ui.Context, label, text string) {
 	})
 }
 
+// NPCNotesActions toggles NPC reasoning briefings for an enhanced message.
+type NPCNotesActions interface {
+	ToggleNPCNotes(messageID string, open *ui.Signal[bool])
+}
+
+// NPCNotesProps configures the NPC reasoning briefing drawer.
+type NPCNotesProps struct {
+	MessageID string
+	Notes     []string
+	Open      *ui.Signal[bool]
+	Actions   NPCNotesActions
+}
+
 // RenderNPCNotesCard renders a collapsible drawer showing the independent NPC
 // reasoning briefings attached to an enhanced assistant message.
-func RenderNPCNotesCard(notes []string, open *ui.Signal[bool], onToggle func()) {
-	if len(notes) == 0 {
+func RenderNPCNotesCard(props NPCNotesProps) {
+	if len(props.Notes) == 0 {
 		return
 	}
 	ctx := ui.Current()
-	title := fmt.Sprintf("角色推演简报 (%d)", len(notes))
+	title := fmt.Sprintf("角色推演简报 (%d)", len(props.Notes))
 	ui.Column().Key("npc-notes-card").Style(
 		style.Width(style.Fill),
 		style.Radius(design.RadiusSheet),
@@ -326,7 +333,7 @@ func RenderNPCNotesCard(notes []string, open *ui.Signal[bool], onToggle func()) 
 		)
 		header.Children(func() {
 			ui.Text(func() string {
-				if open != nil && open.Get() {
+				if props.Open.Get() {
 					return "▾ " + title
 				}
 				return "▸ " + title
@@ -338,17 +345,15 @@ func RenderNPCNotesCard(notes []string, open *ui.Signal[bool], onToggle func()) 
 			ui.Spacer().Style(style.Grow(1))
 		})
 		header.OnClick(func() {
-			if onToggle != nil {
-				onToggle()
-			}
+			props.Actions.ToggleNPCNotes(props.MessageID, props.Open)
 		})
-		ui.Show(open, func() {
+		ui.Show(props.Open, func() {
 			ui.Column().Key("npc-notes-body").Style(
 				style.Width(style.Fill),
 				style.Gap(design.Space1),
 				style.Padding(design.Space1, 0, 0, 0),
 			).Children(func() {
-				for i, note := range notes {
+				for i, note := range props.Notes {
 					trimmed := strings.TrimSpace(note)
 					if trimmed == "" {
 						continue

@@ -31,6 +31,8 @@ const chatBubbleMax float32 = 640
 // rail, preview and agent controls.
 type writerController struct {
 	app *App
+	// session is the book currently mounted in the writer workspace.
+	session *Session
 	// composerPillRev wakes the model pill after its inline model or thinking
 	// controls change settings.
 	composerPillRev ui.Signal[uint64]
@@ -86,6 +88,7 @@ type writerController struct {
 
 func (c *writerController) reset() {
 	a := c.app
+	c.session = nil
 	clear(c.chatThinkingOpen)
 	clear(c.chatReplyOpen)
 	c.chatSelection = false
@@ -131,6 +134,7 @@ func (c *writerController) writer(id string) {
 		})
 		return
 	}
+	c.session = s
 	s.Sync(a)
 	ui.Watch(ctx.Theme, func(theme, _ *ui.Theme) {
 		a.md.Theme = c.chatMarkdownTheme(theme)
@@ -167,7 +171,7 @@ func (c *writerController) writer(id string) {
 					// next is the whole task.
 					a.writerSplit(
 						func() { c.chatColumn(s, narrow) },
-						func() { c.writerManuscriptSidebar(s) },
+						c.writerManuscriptSidebar,
 					)
 				default:
 					c.chatColumn(s, narrow)
@@ -238,32 +242,38 @@ func manuscriptBarStateFor(s *Session) writerview.ManuscriptBarState {
 	return state
 }
 
-func (c *writerController) manuscriptBarProps(s *Session, showChapterNav bool) writerview.ManuscriptBarProps {
-	a := c.app
-	return writerview.ManuscriptBarProps{
-		State:          func() writerview.ManuscriptBarState { return manuscriptBarStateFor(s) },
-		ShowChapterNav: showChapterNav,
-		OnStepChapter:  func(delta int) { a.stepChapter(s, delta) },
-	}
+func (c *writerController) manuscriptBarProps(showChapterNav bool) writerview.ManuscriptBarProps {
+	return writerview.ManuscriptBarProps{Source: c, ShowChapterNav: showChapterNav, Actions: c}
 }
 
-func (c *writerController) writerManuscriptSidebar(s *Session) {
-	a := c.app
-	writerview.ManuscriptSidebar(writerview.ManuscriptSidebarProps{
-		ChapterTitle: func() string {
-			if chapter, ok := chapterAtCursor(s); ok {
-				return chapter.Title
-			}
-			return "正文"
-		},
-		OnClose:      func() { c.writerLayout.sidebarMode.Set(writerSidebarClosed) },
-		Bar:          c.manuscriptBarProps(s, true),
-		RenderEditor: func() { a.manuscriptEditor(s) },
-	})
+func (c *writerController) BarState() writerview.ManuscriptBarState {
+	return manuscriptBarStateFor(c.session)
+}
+
+func (c *writerController) ChapterTitle() string {
+	if chapter, ok := chapterAtCursor(c.session); ok {
+		return chapter.Title
+	}
+	return "正文"
+}
+
+func (c *writerController) StepChapter(delta int) {
+	c.app.stepChapter(c.session, delta)
+}
+
+func (c *writerController) CloseSidebar() {
+	c.writerLayout.sidebarMode.Set(writerSidebarClosed)
+}
+
+func (c *writerController) RenderEditor() {
+	c.app.manuscriptEditor(c.session)
+}
+
+func (c *writerController) writerManuscriptSidebar() {
+	writerview.ManuscriptSidebar(writerview.ManuscriptSidebarProps{Bar: c.manuscriptBarProps(true)})
 }
 
 func (c *writerController) writerMaterialsPanel(session *Session, panel ui.Element) {
-	a := c.app
 	ui.Dynamic(func() {
 		c.writerControlsRev.Get()
 		writerview.MaterialsPanel(panel, writerview.MaterialsProps{
@@ -280,8 +290,7 @@ func (c *writerController) writerMaterialsPanel(session *Session, panel ui.Eleme
 			BodyRange:          bodyRangeLabel(session),
 			ContinuationAnchor: continuationAnchorLabel(session),
 			SnapshotCount:      len(session.Payload.RequestSnapshots),
-			OnClose:            func() { writeSignal(a, c.writerMaterialsOpen, false) },
-			OnOpenPrompts:      func() { a.pushPage(routePrompts(session.Project.ID)) },
+			Actions:            c,
 		})
 	})
 }
@@ -295,34 +304,57 @@ func (c *writerController) writerMorePanel(s *Session, panel ui.Element) {
 			CanUndo:   s.Payload.LastBodyAppendUndo != nil,
 			CanRedo:   s.Payload.LastBodyAppendRedo != nil,
 			Streaming: s.Streaming,
-			OnClose:   func() { writeSignal(a, c.writerMoreOpen, false) },
-			OnPrompts: func() { a.pushPage(routePrompts(s.Project.ID)) },
-			OnToggleAgent: func() {
-				a.settingsCtrl.agentMode = !a.settingsCtrl.agentMode
-				a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.settingsCtrl.agentMode])
-				bumpRevSignal(a, &c.writerControlsRev)
-				bumpRevSignal(a, &a.settingsCtrl.agentTaskRev)
-			},
-			OnUndo: func() {
-				s.UndoInsert(a)
-				bumpRevSignal(a, &c.writerControlsRev)
-				bumpRevSignal(a, &s.saveStatusRev)
-			},
-			OnRedo: func() {
-				s.RedoInsert(a)
-				bumpRevSignal(a, &c.writerControlsRev)
-				bumpRevSignal(a, &s.saveStatusRev)
-			},
-			OnClearChat: func() {
-				a.confirm.ask("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {
-					s.ClearConversation(a)
-					a.Toast("已清空聊天记录")
-				})
-			},
-			OnExport:       a.archive.ExportCurrentProject,
-			OnCloseProject: a.shelf.CloseProject,
+			Actions:   c,
 		})
 	})
+}
+
+func (c *writerController) CloseMaterials() {
+	writeSignal(c.app, c.writerMaterialsOpen, false)
+}
+
+func (c *writerController) CloseMore() {
+	writeSignal(c.app, c.writerMoreOpen, false)
+}
+
+func (c *writerController) OpenPrompts() {
+	c.app.pushPage(routePrompts(c.session.Project.ID))
+}
+
+func (c *writerController) ToggleAgentMode() {
+	a := c.app
+	a.settingsCtrl.agentMode = !a.settingsCtrl.agentMode
+	a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.settingsCtrl.agentMode])
+	bumpRevSignal(a, &c.writerControlsRev)
+	bumpRevSignal(a, &a.settingsCtrl.agentTaskRev)
+}
+
+func (c *writerController) UndoInsert() {
+	c.session.UndoInsert(c.app)
+	bumpRevSignal(c.app, &c.writerControlsRev)
+	bumpRevSignal(c.app, &c.session.saveStatusRev)
+}
+
+func (c *writerController) RedoInsert() {
+	c.session.RedoInsert(c.app)
+	bumpRevSignal(c.app, &c.writerControlsRev)
+	bumpRevSignal(c.app, &c.session.saveStatusRev)
+}
+
+func (c *writerController) ClearChat() {
+	s := c.session
+	c.app.confirm.ask("清空聊天记录？", "正文、章节与译文都不受影响。", true, func() {
+		s.ClearConversation(c.app)
+		c.app.Toast("已清空聊天记录")
+	})
+}
+
+func (c *writerController) ExportProject() {
+	c.app.archive.exportCurrentProject()
+}
+
+func (c *writerController) CloseProject() {
+	c.app.shelf.CloseProject()
 }
 
 // chatColumn centers the transcript's measure on one edge-to-edge plane. The
@@ -342,7 +374,7 @@ func (c *writerController) chatColumn(s *Session, narrow bool) {
 			style.Height(style.Fill),
 			style.Justify(style.Center),
 		).Children(func() {
-			writerview.Paper().Style(
+			ui.Column().Style(
 				style.Width(func() float32 { return c.writerPaperWidth() }),
 				style.Height(style.Fill),
 				style.MinHeight(0),
@@ -444,7 +476,7 @@ func (c *writerController) writerHeaderBody(s *Session, narrow bool) {
 			return c.writerMetaLine(s, narrow)
 		})
 	}
-	workbenchActions(func() { c.writerHeaderActions(s) })
+	kit.WorkbenchActions(func() { c.writerHeaderActions(s) })
 }
 
 func (c *writerController) writerHeaderActions(s *Session) {
@@ -518,7 +550,7 @@ func (c *writerController) manuscriptTextWidth(narrow bool) float32 {
 	if !narrow {
 		width = a.pageWidth() - 120
 	}
-	if limit := bodyMeasure(a.bodyTypography().FontSize) * 46 / 36; width > limit {
+	if limit := bodyMeasure(a.BodyTypography().FontSize) * 46 / 36; width > limit {
 		width = limit
 	}
 	if width < 260 {
@@ -549,7 +581,7 @@ func (c *writerController) manuscript(s *Session, narrow bool) {
 			style.Height(style.Fill),
 			style.AlignSelf(style.Center),
 		).Children(func() {
-			writerview.ManuscriptProgressBar(c.manuscriptBarProps(s, false))
+			writerview.ManuscriptProgressBar(c.manuscriptBarProps(false))
 			a.manuscriptEditor(s)
 		})
 	})
@@ -630,7 +662,7 @@ func chapterAtCursor(s *Session) (models.Chapter, bool) {
 // paragraph setting, so a reply reads like the prose around it.
 func (c *writerController) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
 	a := c.app
-	typography := a.bodyTypography()
+	typography := a.BodyTypography()
 	key := markdownThemeKey{
 		dark:         t.Dark,
 		themeName:    a.settings.ThemeName,

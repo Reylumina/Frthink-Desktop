@@ -8,6 +8,7 @@ import (
 	"frthink/internal/core/models"
 	"frthink/internal/core/prompts"
 	"frthink/internal/engine/workspace"
+	"frthink/internal/textutil"
 )
 
 // PromptInputs is an immutable view of everything prompt assembly reads.
@@ -61,19 +62,6 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 	out.AnchorHashSet = anchorSet
 	out.BodyLoadErr = bodyErr
 
-	sourceDocs := make([]models.LocalSourceDocument, 0, len(in.LocalSources)+len(in.SharedSources))
-	sourceDocs = append(sourceDocs, in.LocalSources...)
-	if len(in.SharedSources) > 0 {
-		for _, doc := range in.SharedSources {
-			if doc.Content == "" && in.SourceWS != nil {
-				if content, err := in.SourceWS.LoadSharedSourceContent(doc.ID); err == nil {
-					doc.Content = content
-				}
-			}
-			doc.EnabledForPrompt = true
-			sourceDocs = append(sourceDocs, doc)
-		}
-	}
 	assembly := prompts.From(
 		in.World,
 		body,
@@ -82,29 +70,63 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		in.ProjectID,
 		in.EnabledUniverseIDs,
 		bodyRange,
-	).WithSourceDocuments(sourceDocs)
-	if skill := in.Settings.StyleLibrary.ActiveEnabled(in.SelectedStyleSkillID); skill != nil {
-		examples := make([]prompts.StyleExample, 0, len(skill.Examples))
-		for _, ex := range skill.Examples {
-			if text := ex.EffectiveText(); text != "" {
-				examples = append(examples, prompts.StyleExample{
-					Title:    ex.Title,
-					Plain:    ex.Original,
-					Text:     text,
-					Note:     ex.EffectiveNote(),
-					Features: slices.Clone(ex.Features),
-				})
+	).WithSourceDocuments(collectPromptSourceDocuments(in))
+	applyActiveStyleSkill(&assembly, in.Settings, in.SelectedStyleSkillID)
+	historyMessages := buildPromptHistoryMessages(in)
+
+	assembly.ContinuationAnchor = in.ContinuationAnchorText
+	assembly.ContinuationAnchorActive = in.ContinuationAnchor != nil && *in.ContinuationAnchor >= 0
+	requestedPOV := prompts.ParseNarrativePOV(latestUserPromptText(in.History))
+	assembly.WritingPOV = requestedPOV
+	out.POVResolution = prompts.ResolveNarrativePOV(requestedPOV, prompts.ActiveCharacters(in.World))
+
+	prefix, sourceIDs := buildPromptPrefix(assembly, in)
+	out.SourceIDs = sourceIDs
+	return finishPromptAssembly(out, in, prefix, historyMessages)
+}
+
+func collectPromptSourceDocuments(in PromptInputs) []models.LocalSourceDocument {
+	sourceDocs := make([]models.LocalSourceDocument, 0, len(in.LocalSources)+len(in.SharedSources))
+	sourceDocs = append(sourceDocs, in.LocalSources...)
+	for _, doc := range in.SharedSources {
+		if doc.Content == "" && in.SourceWS != nil {
+			if content, err := in.SourceWS.LoadSharedSourceContent(doc.ID); err == nil {
+				doc.Content = content
 			}
 		}
-		assembly.StyleSkill = &prompts.StyleSkillInput{
-			ID:            skill.ID,
-			Name:          skill.Name,
-			Prompt:        skill.SkillPrompt,
-			AvoidPatterns: slices.Clone(skill.AvoidPatterns),
-			Examples:      examples,
+		doc.EnabledForPrompt = true
+		sourceDocs = append(sourceDocs, doc)
+	}
+	return sourceDocs
+}
+
+func applyActiveStyleSkill(assembly *prompts.PromptAssembly, settings models.AppSettings, selectedID string) {
+	skill := settings.StyleLibrary.ActiveEnabled(selectedID)
+	if skill == nil {
+		return
+	}
+	examples := make([]prompts.StyleExample, 0, len(skill.Examples))
+	for _, ex := range skill.Examples {
+		if text := ex.EffectiveText(); text != "" {
+			examples = append(examples, prompts.StyleExample{
+				Title:    ex.Title,
+				Plain:    ex.Original,
+				Text:     text,
+				Note:     ex.EffectiveNote(),
+				Features: slices.Clone(ex.Features),
+			})
 		}
 	}
+	assembly.StyleSkill = &prompts.StyleSkillInput{
+		ID:            skill.ID,
+		Name:          skill.Name,
+		Prompt:        skill.SkillPrompt,
+		AvoidPatterns: slices.Clone(skill.AvoidPatterns),
+		Examples:      examples,
+	}
+}
 
+func buildPromptHistoryMessages(in PromptInputs) []models.LLMMessage {
 	history := in.History
 	if in.Settings.ExcludeAssistantChatHistory {
 		filtered := make([]models.ChatMessage, 0, len(history))
@@ -119,23 +141,21 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 	if policy == "" {
 		policy = models.ReasoningContextNone
 	}
-	historyMessages := prompts.LLMMessages(history, policy)
+	return prompts.LLMMessages(history, policy)
+}
 
-	assembly.ContinuationAnchor = in.ContinuationAnchorText
-	assembly.ContinuationAnchorActive = in.ContinuationAnchor != nil && *in.ContinuationAnchor >= 0
-
+func latestUserPromptText(history []models.ChatMessage) string {
 	var latestUserText string
-	for _, msg := range slices.Backward(in.History) {
+	for _, msg := range slices.Backward(history) {
 		if msg.Role == models.RoleUser {
 			latestUserText = msg.Content()
 			break
 		}
 	}
-	requestedPOV := prompts.ParseNarrativePOV(latestUserText)
-	activeChars := prompts.ActiveCharacters(in.World)
-	assembly.WritingPOV = requestedPOV
-	out.POVResolution = prompts.ResolveNarrativePOV(requestedPOV, activeChars)
+	return latestUserText
+}
 
+func buildPromptPrefix(assembly prompts.PromptAssembly, in PromptInputs) ([]models.LLMMessage, []string) {
 	rawBlocks := prompts.WritingBlocks(assembly)
 	rawBlocks = append(rawBlocks, assembly.AppendedBlocks...)
 	blockPrefs := make([]prompts.BlockPreference, 0, len(in.Settings.PromptBlockPreferences))
@@ -154,10 +174,10 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 		BlockPreferences:        blockPrefs,
 		ExcludeProjectAssistant: true,
 	})
-	out.SourceIDs = make([]string, 0, len(filteredBlocks))
+	sourceIDs := make([]string, 0, len(filteredBlocks))
 	for _, block := range filteredBlocks {
 		if block.Key != "" {
-			out.SourceIDs = append(out.SourceIDs, block.Key)
+			sourceIDs = append(sourceIDs, block.Key)
 		}
 	}
 	prefix := prompts.WritingPrefixFromBlocks(filteredBlocks, nil)
@@ -176,7 +196,10 @@ func AssembleChatPrompt(in PromptInputs) PromptAssembly {
 			}
 		}
 	}
+	return prefix, sourceIDs
+}
 
+func finishPromptAssembly(out PromptAssembly, in PromptInputs, prefix []models.LLMMessage, historyMessages []models.LLMMessage) PromptAssembly {
 	if in.Budget.EffectiveInputBudget > 0 {
 		prefixCost := EstimateMessages(prefix)
 		historyBudget := max(in.Budget.EffectiveInputBudget-prefixCost, 0)
@@ -259,7 +282,6 @@ func SelectBodyRange(in PromptInputs) (string, prompts.BodyRange, string, bool, 
 	manuscript, bodyErr = promptManuscriptWithWindow(in, manuscript)
 	body := manuscript
 	bodyRange := prompts.FullBodyRange()
-	totalRunes := utf8.RuneCountInString(manuscript)
 	if in.BodyPromptStartCodePoint != nil && in.BodyPromptEndCodePoint != nil &&
 		*in.BodyPromptStartCodePoint >= 0 && *in.BodyPromptStartCodePoint < *in.BodyPromptEndCodePoint {
 		start := *in.BodyPromptStartCodePoint
@@ -279,11 +301,11 @@ func SelectBodyRange(in PromptInputs) (string, prompts.BodyRange, string, bool, 
 			tail = models.DefaultBodyPromptTailCodePoints
 		}
 		tail = min(max(tail, 1), maxBodyPromptTailCodePoints)
-		if totalRunes <= tail {
+		body = textutil.TailRunes(manuscript, tail)
+		if len(body) == len(manuscript) {
 			body = manuscript
 			bodyRange = prompts.FullBodyRange()
 		} else {
-			body = prompts.CodePointTail(manuscript, tail)
 			bodyRange = prompts.TailBodyRange(tail)
 		}
 	}

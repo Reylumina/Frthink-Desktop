@@ -115,11 +115,6 @@ func HoverBg() s.Attr {
 	return paletteAttr(func(p design.Palette) s.Attr { return s.Hover(s.Background(p.Hover)) })
 }
 
-// SelectedBg sets background color to the active palette's selected fill.
-func SelectedBg() s.Attr {
-	return paletteAttr(func(p design.Palette) s.Attr { return s.Background(p.Selected) })
-}
-
 // BorderRule sets border color to the active palette's hairline rule.
 func BorderRule() s.Attr {
 	return paletteAttr(func(p design.Palette) s.Attr { return s.BorderColor(p.Rule) })

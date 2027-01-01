@@ -124,21 +124,9 @@ func decodeArchiveV2(data []byte) (Archive, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Archive{}, fmt.Errorf("%w: %v", ErrCorruptedArchive, err)
 	}
-	stateByID := make(map[string]World, len(raw.States))
-	for _, st := range raw.States {
-		if st.ID == "" {
-			continue
-		}
-		var w World
-		if st.Payload != "" {
-			var err error
-			w, err = decodeWorldFlex([]byte(st.Payload))
-			if err != nil {
-				return Archive{}, fmt.Errorf("%w: 演绎存档状态无效 %s", ErrCorruptedArchive, st.ID)
-			}
-		}
-		w.Normalize()
-		stateByID[st.ID] = w
+	stateByID, err := decodeArchiveV2States(raw.States)
+	if err != nil {
+		return Archive{}, err
 	}
 
 	out := Archive{
@@ -149,99 +137,12 @@ func decodeArchiveV2(data []byte) (Archive, error) {
 	if raw.World != nil {
 		out.World = CloneWorld(*raw.World)
 	}
-	for _, ss := range raw.Sessions {
-		sess := Session{
-			ID:                ss.ID,
-			Title:             ss.Title,
-			ParentID:          ss.ParentID,
-			PlayerCharacterID: ss.PlayerCardID,
-			Revision:          ss.Revision,
-			PendingTransition: ss.PendingTransition,
-			PlaybackTurnID:    ss.PlaybackTurnID,
-			PlaybackOffset:    ss.PlaybackOffset,
-			Turns:             make([]Turn, 0, len(ss.Turns)),
-			CreatedAt:         ss.CreatedAt,
-			UpdatedAt:         ss.UpdatedAt,
+	for _, storedSession := range raw.Sessions {
+		session, err := decodeArchiveV2Session(storedSession, stateByID)
+		if err != nil {
+			return Archive{}, err
 		}
-		if sess.Title == "" {
-			sess.Title = ss.PlayerName
-		}
-		if ss.WorldStateID != "" {
-			w, ok := stateByID[ss.WorldStateID]
-			if !ok {
-				return Archive{}, fmt.Errorf("%w: 演绎存档缺少世界状态: %s", ErrCorruptedArchive, ss.WorldStateID)
-			}
-			sess.World = CloneWorld(w)
-		}
-		for _, st := range ss.Turns {
-			turn := Turn{
-				ID:                 st.ID,
-				Action:             st.Action,
-				ActorID:            st.ActorID,
-				Input:              st.Input,
-				Summary:            st.Summary,
-				Narration:          st.Narration,
-				Lines:              st.Lines,
-				Components:         st.Components,
-				SuggestedActions:   st.SuggestedActions,
-				Changes:            st.Changes,
-				Locked:             st.Locked,
-				BeforeWorld:        st.BeforeWorld,
-				ActiveVariantIndex: st.ActiveVariantIndex,
-				CreatedAt:          st.CreatedAt,
-			}
-			if turn.BeforeWorld == nil && st.BeforeStateID != "" {
-				w, ok := stateByID[st.BeforeStateID]
-				if !ok {
-					return Archive{}, fmt.Errorf("%w: 演绎存档回合前置状态缺失: %s", ErrCorruptedArchive, st.BeforeStateID)
-				}
-				cloned := CloneWorld(w)
-				turn.BeforeWorld = &cloned
-			}
-			if turn.Action == "" {
-				turn.Action = ActionLegacy
-			}
-			if turn.ActorID == "" {
-				turn.ActorID = st.SpeakerID
-			}
-			if turn.Narration == "" {
-				turn.Narration = st.Reply
-			}
-			if len(turn.Lines) == 0 && len(st.Performance) > 0 {
-				turn.Lines = st.Performance
-			}
-			if len(st.Variants) > 0 {
-				turn.Variants = make([]TurnVariant, 0, len(st.Variants))
-				for _, sv := range st.Variants {
-					v := TurnVariant{
-						ID:               sv.ID,
-						Narration:        sv.Narration,
-						Lines:            sv.Lines,
-						Components:       sv.Components,
-						SuggestedActions: sv.SuggestedActions,
-						AfterWorld:       sv.AfterWorld,
-						CreatedAt:        sv.CreatedAt,
-					}
-					if v.Narration == "" {
-						v.Narration = sv.Reply
-					}
-					if len(v.Lines) == 0 && len(sv.Performance) > 0 {
-						v.Lines = sv.Performance
-					}
-					if v.AfterWorld == nil && sv.AfterStateID != "" {
-						w, ok := stateByID[sv.AfterStateID]
-						if !ok {
-							return Archive{}, fmt.Errorf("%w: 演绎存档变体状态缺失: %s", ErrCorruptedArchive, sv.AfterStateID)
-						}
-						cloned := CloneWorld(w)
-						v.AfterWorld = &cloned
-					}
-					turn.Variants = append(turn.Variants, v)
-				}
-			}
-			sess.Turns = append(sess.Turns, turn)
-		}
-		out.Sessions = append(out.Sessions, sess)
+		out.Sessions = append(out.Sessions, session)
 	}
 	out.Normalize()
 	return out, nil
@@ -270,76 +171,100 @@ func encodeArchiveV2(a Archive) ([]byte, error) {
 	raw.World = &wCopy
 
 	for _, s := range a.Sessions {
-		worldID := "world:" + s.ID
-		payload, err := json.Marshal(s.World)
+		ss, err := encodeArchiveV2Session(&raw, s)
 		if err != nil {
 			return nil, err
-		}
-		raw.States = append(raw.States, storedStateV2{ID: worldID, Payload: string(payload)})
-		ss := storedSessionV2{
-			ID:                s.ID,
-			Title:             s.Title,
-			PlayerCardID:      s.PlayerCharacterID,
-			ParentID:          s.ParentID,
-			Revision:          s.Revision,
-			WorldStateID:      worldID,
-			PendingTransition: s.PendingTransition,
-			PlaybackTurnID:    s.PlaybackTurnID,
-			PlaybackOffset:    s.PlaybackOffset,
-			Turns:             make([]storedTurnV2, 0, len(s.Turns)),
-			CreatedAt:         s.CreatedAt,
-			UpdatedAt:         s.UpdatedAt,
-		}
-		for _, t := range s.Turns {
-			st := storedTurnV2{
-				ID:                 t.ID,
-				Action:             t.Action,
-				ActorID:            t.ActorID,
-				Input:              t.Input,
-				Summary:            t.Summary,
-				Narration:          t.Narration,
-				Lines:              t.Lines,
-				Components:         t.Components,
-				SuggestedActions:   t.SuggestedActions,
-				Changes:            t.Changes,
-				Locked:             t.Locked,
-				ActiveVariantIndex: t.ActiveVariantIndex,
-				CreatedAt:          t.CreatedAt,
-			}
-			if t.BeforeWorld != nil {
-				bid := "before:" + s.ID + ":" + t.ID
-				bp, err := json.Marshal(t.BeforeWorld)
-				if err != nil {
-					return nil, err
-				}
-				raw.States = append(raw.States, storedStateV2{ID: bid, Payload: string(bp)})
-				st.BeforeStateID = bid
-			}
-			for _, v := range t.Variants {
-				sv := storedVariantV2{
-					ID:               v.ID,
-					Narration:        v.Narration,
-					Lines:            v.Lines,
-					Components:       v.Components,
-					SuggestedActions: v.SuggestedActions,
-					CreatedAt:        v.CreatedAt,
-				}
-				if v.AfterWorld != nil {
-					vid := "var:" + s.ID + ":" + v.ID
-					vp, err := json.Marshal(v.AfterWorld)
-					if err != nil {
-						return nil, err
-					}
-					raw.States = append(raw.States, storedStateV2{ID: vid, Payload: string(vp)})
-					sv.AfterStateID = vid
-				}
-				st.Variants = append(st.Variants, sv)
-			}
-			ss.Turns = append(ss.Turns, st)
 		}
 		raw.Sessions = append(raw.Sessions, ss)
 	}
 	return json.Marshal(raw)
+}
+
+func encodeArchiveV2Session(raw *storedArchiveV2, s Session) (storedSessionV2, error) {
+	worldID := "world:" + s.ID
+	payload, err := json.Marshal(s.World)
+	if err != nil {
+		return storedSessionV2{}, err
+	}
+	raw.States = append(raw.States, storedStateV2{ID: worldID, Payload: string(payload)})
+	ss := storedSessionV2{
+		ID:                s.ID,
+		Title:             s.Title,
+		PlayerCardID:      s.PlayerCharacterID,
+		ParentID:          s.ParentID,
+		Revision:          s.Revision,
+		WorldStateID:      worldID,
+		PendingTransition: s.PendingTransition,
+		PlaybackTurnID:    s.PlaybackTurnID,
+		PlaybackOffset:    s.PlaybackOffset,
+		Turns:             make([]storedTurnV2, 0, len(s.Turns)),
+		CreatedAt:         s.CreatedAt,
+		UpdatedAt:         s.UpdatedAt,
+	}
+	for _, t := range s.Turns {
+		st, err := encodeArchiveV2Turn(raw, s.ID, t)
+		if err != nil {
+			return storedSessionV2{}, err
+		}
+		ss.Turns = append(ss.Turns, st)
+	}
+	return ss, nil
+}
+
+func encodeArchiveV2Turn(raw *storedArchiveV2, sessionID string, t Turn) (storedTurnV2, error) {
+	st := storedTurnV2{
+		ID:                 t.ID,
+		Action:             t.Action,
+		ActorID:            t.ActorID,
+		Input:              t.Input,
+		Summary:            t.Summary,
+		Narration:          t.Narration,
+		Lines:              t.Lines,
+		Components:         t.Components,
+		SuggestedActions:   t.SuggestedActions,
+		Changes:            t.Changes,
+		Locked:             t.Locked,
+		ActiveVariantIndex: t.ActiveVariantIndex,
+		CreatedAt:          t.CreatedAt,
+	}
+	if t.BeforeWorld != nil {
+		beforeID := "before:" + sessionID + ":" + t.ID
+		beforePayload, err := json.Marshal(t.BeforeWorld)
+		if err != nil {
+			return storedTurnV2{}, err
+		}
+		raw.States = append(raw.States, storedStateV2{ID: beforeID, Payload: string(beforePayload)})
+		st.BeforeStateID = beforeID
+	}
+	for _, v := range t.Variants {
+		sv, err := encodeArchiveV2Variant(raw, sessionID, v)
+		if err != nil {
+			return storedTurnV2{}, err
+		}
+		st.Variants = append(st.Variants, sv)
+	}
+	return st, nil
+}
+
+func encodeArchiveV2Variant(raw *storedArchiveV2, sessionID string, v TurnVariant) (storedVariantV2, error) {
+	sv := storedVariantV2{
+		ID:               v.ID,
+		Narration:        v.Narration,
+		Lines:            v.Lines,
+		Components:       v.Components,
+		SuggestedActions: v.SuggestedActions,
+		CreatedAt:        v.CreatedAt,
+	}
+	if v.AfterWorld != nil {
+		afterID := "var:" + sessionID + ":" + v.ID
+		afterPayload, err := json.Marshal(v.AfterWorld)
+		if err != nil {
+			return storedVariantV2{}, err
+		}
+		raw.States = append(raw.States, storedStateV2{ID: afterID, Payload: string(afterPayload)})
+		sv.AfterStateID = afterID
+	}
+	return sv, nil
 }
 
 // decodeWorldFlex decodes either Desktop World JSON or Android v0.8.405
@@ -358,93 +283,116 @@ func decodeWorldFlex(data []byte) (World, error) {
 	}
 	w := World(flex.worldRaw)
 
-	if raw := strings.TrimSpace(string(flex.Facts)); raw != "" && raw != "null" {
-		switch raw[0] {
-		case '[':
-			if err := json.Unmarshal(flex.Facts, &w.Facts); err != nil {
-				return World{}, err
-			}
-		case '{':
-			var factMap map[string]string
-			if err := json.Unmarshal(flex.Facts, &factMap); err != nil {
-				return World{}, err
-			}
-			keys := slices.Sorted(maps.Keys(factMap))
-			w.Facts = make([]WorldFact, 0, len(keys))
-			for _, id := range keys {
-				w.Facts = append(w.Facts, WorldFact{
-					ID:         id,
-					Type:       "fact",
-					Summary:    factMap[id],
-					Visibility: FactPublic,
-					Authority:  FactLegacy,
-					Status:     FactActive,
-				})
-			}
-		}
+	if err := applyFlexFacts(&w, flex.Facts); err != nil {
+		return World{}, err
 	}
-
-	if raw := strings.TrimSpace(string(flex.Numbers)); raw != "" && raw != "null" {
-		switch raw[0] {
-		case '[':
-			if err := json.Unmarshal(flex.Numbers, &w.Numbers); err != nil {
-				return World{}, err
-			}
-		case '{':
-			var numMap map[string]int
-			if err := json.Unmarshal(flex.Numbers, &numMap); err != nil {
-				return World{}, err
-			}
-			keys := slices.Sorted(maps.Keys(numMap))
-			w.Numbers = make([]SceneNumber, 0, len(keys))
-			for _, id := range keys {
-				val := numMap[id]
-				w.Numbers = append(w.Numbers, SceneNumber{
-					ID:      id,
-					Name:    id,
-					Value:   val,
-					Initial: val,
-				})
-			}
-		}
+	if err := applyFlexNumbers(&w, flex.Numbers); err != nil {
+		return World{}, err
 	}
-
-	if len(flex.VariableValues) > 0 {
-		keys := slices.Sorted(maps.Keys(flex.VariableValues))
-		for _, id := range keys {
-			val := flex.VariableValues[id]
-			if idx := slices.IndexFunc(w.Variables, func(v SceneVariable) bool { return v.ID == id }); idx >= 0 {
-				w.Variables[idx].Value = val
-			} else {
-				w.Variables = append(w.Variables, SceneVariable{
-					ID:      id,
-					Name:    id,
-					Value:   val,
-					Initial: val,
-				})
-			}
-		}
-	}
-
-	if raw := strings.TrimSpace(string(flex.Mailbox)); raw != "" && raw != "null" {
-		switch raw[0] {
-		case '[':
-			if err := json.Unmarshal(flex.Mailbox, &w.Mailbox); err != nil {
-				return World{}, err
-			}
-		case '{':
-			var box struct {
-				Messages []PhoneMessage `json:"messages"`
-			}
-			if err := json.Unmarshal(flex.Mailbox, &box); err != nil {
-				return World{}, err
-			}
-			w.Mailbox = box.Messages
-		}
+	applyFlexVariables(&w, flex.VariableValues)
+	if err := applyFlexMailbox(&w, flex.Mailbox); err != nil {
+		return World{}, err
 	}
 
 	w.Normalize()
 	return w, nil
+}
+
+func applyFlexFacts(w *World, raw json.RawMessage) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	switch trimmed[0] {
+	case '[':
+		return json.Unmarshal(raw, &w.Facts)
+	case '{':
+		var factMap map[string]string
+		if err := json.Unmarshal(raw, &factMap); err != nil {
+			return err
+		}
+		keys := slices.Sorted(maps.Keys(factMap))
+		w.Facts = make([]WorldFact, 0, len(keys))
+		for _, id := range keys {
+			w.Facts = append(w.Facts, WorldFact{
+				ID:         id,
+				Type:       "fact",
+				Summary:    factMap[id],
+				Visibility: FactPublic,
+				Authority:  FactLegacy,
+				Status:     FactActive,
+			})
+		}
+	}
+	return nil
+}
+
+func applyFlexNumbers(w *World, raw json.RawMessage) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	switch trimmed[0] {
+	case '[':
+		return json.Unmarshal(raw, &w.Numbers)
+	case '{':
+		var numMap map[string]int
+		if err := json.Unmarshal(raw, &numMap); err != nil {
+			return err
+		}
+		keys := slices.Sorted(maps.Keys(numMap))
+		w.Numbers = make([]SceneNumber, 0, len(keys))
+		for _, id := range keys {
+			val := numMap[id]
+			w.Numbers = append(w.Numbers, SceneNumber{
+				ID:      id,
+				Name:    id,
+				Value:   val,
+				Initial: val,
+			})
+		}
+	}
+	return nil
+}
+
+func applyFlexVariables(w *World, values map[string]string) {
+	if len(values) == 0 {
+		return
+	}
+	keys := slices.Sorted(maps.Keys(values))
+	for _, id := range keys {
+		val := values[id]
+		if idx := slices.IndexFunc(w.Variables, func(v SceneVariable) bool { return v.ID == id }); idx >= 0 {
+			w.Variables[idx].Value = val
+			continue
+		}
+		w.Variables = append(w.Variables, SceneVariable{
+			ID:      id,
+			Name:    id,
+			Value:   val,
+			Initial: val,
+		})
+	}
+}
+
+func applyFlexMailbox(w *World, raw json.RawMessage) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	switch trimmed[0] {
+	case '[':
+		return json.Unmarshal(raw, &w.Mailbox)
+	case '{':
+		var box struct {
+			Messages []PhoneMessage `json:"messages"`
+		}
+		if err := json.Unmarshal(raw, &box); err != nil {
+			return err
+		}
+		w.Mailbox = box.Messages
+	}
+	return nil
 }
 
 // Normalize ensures nil slices and maps are initialized on Archive and nested worlds.
@@ -463,18 +411,27 @@ func (a *Archive) Normalize() {
 
 // Normalize ensures nil slices/maps and default clock fields are initialized on World.
 func (w *World) Normalize() {
-	if w.Clock.Year <= 0 {
-		w.Clock.Year = 1
+	normalizeWorldClock(&w.Clock)
+	normalizeWorldCoreCollections(w)
+	normalizeWorldNarrativeCollections(w)
+}
+
+func normalizeWorldClock(clock *WorldClock) {
+	if clock.Year <= 0 {
+		clock.Year = 1
 	}
-	if w.Clock.Month <= 0 {
-		w.Clock.Month = 4
+	if clock.Month <= 0 {
+		clock.Month = 4
 	}
-	if w.Clock.Day <= 0 {
-		w.Clock.Day = 1
+	if clock.Day <= 0 {
+		clock.Day = 1
 	}
-	if w.Clock.Slot == "" {
-		w.Clock.Slot = SlotMorning
+	if clock.Slot == "" {
+		clock.Slot = SlotMorning
 	}
+}
+
+func normalizeWorldCoreCollections(w *World) {
 	if w.Locations == nil {
 		w.Locations = []Location{}
 	}
@@ -493,6 +450,9 @@ func (w *World) Normalize() {
 	if w.Relationships.Edges == nil {
 		w.Relationships.Edges = []RelationshipEdge{}
 	}
+}
+
+func normalizeWorldNarrativeCollections(w *World) {
 	if w.Numbers == nil {
 		w.Numbers = []SceneNumber{}
 	}
@@ -525,89 +485,141 @@ func (w *World) Normalize() {
 // CloneWorld deep-copies every mutable collection inside World.
 func CloneWorld(src World) World {
 	out := src
-	out.Locations = slices.Clone(src.Locations)
-	for i := range out.Locations {
-		out.Locations[i].HidingSpots = slices.Clone(src.Locations[i].HidingSpots)
-		out.Locations[i].Facilities = slices.Clone(src.Locations[i].Facilities)
-		out.Locations[i].Actions = slices.Clone(src.Locations[i].Actions)
-		for j := range out.Locations[i].Actions {
-			out.Locations[i].Actions[j].Requires = maps.Clone(src.Locations[i].Actions[j].Requires)
-			out.Locations[i].Actions[j].Effects = maps.Clone(src.Locations[i].Actions[j].Effects)
-			out.Locations[i].Actions[j].NumberDeltas = maps.Clone(src.Locations[i].Actions[j].NumberDeltas)
-		}
-	}
+	out.Locations = cloneWorldLocations(src.Locations)
 	out.Routes = slices.Clone(src.Routes)
-	out.CharacterStates = maps.Clone(src.CharacterStates)
-	for k, cs := range out.CharacterStates {
-		cs.StatusTags = slices.Clone(cs.StatusTags)
-		cs.KnownFactIDs = slices.Clone(cs.KnownFactIDs)
-		cs.RefutedFactIDs = slices.Clone(cs.RefutedFactIDs)
-		out.CharacterStates[k] = cs
-	}
-	out.Facts = slices.Clone(src.Facts)
-	for i := range out.Facts {
-		out.Facts[i].Witnesses = slices.Clone(src.Facts[i].Witnesses)
-		out.Facts[i].EvidenceFactIDs = slices.Clone(src.Facts[i].EvidenceFactIDs)
-		if src.Facts[i].ExpiresDay != nil {
-			out.Facts[i].ExpiresDay = new(*src.Facts[i].ExpiresDay)
-		}
-	}
-	out.Relationships.Dimensions = slices.Clone(src.Relationships.Dimensions)
-	for i := range out.Relationships.Dimensions {
-		out.Relationships.Dimensions[i].Levels = slices.Clone(src.Relationships.Dimensions[i].Levels)
-	}
-	out.Relationships.Edges = slices.Clone(src.Relationships.Edges)
-	for i := range out.Relationships.Edges {
-		out.Relationships.Edges[i].Values = maps.Clone(src.Relationships.Edges[i].Values)
-		out.Relationships.Edges[i].SourceFactIDs = slices.Clone(src.Relationships.Edges[i].SourceFactIDs)
-	}
-	out.Numbers = slices.Clone(src.Numbers)
-	for i := range out.Numbers {
-		out.Numbers[i].BoundCharacterIDs = slices.Clone(src.Numbers[i].BoundCharacterIDs)
-	}
-	out.Variables = slices.Clone(src.Variables)
-	for i := range out.Variables {
-		out.Variables[i].Allowed = slices.Clone(src.Variables[i].Allowed)
-	}
-	out.GlobalActions = slices.Clone(src.GlobalActions)
-	for i := range out.GlobalActions {
-		out.GlobalActions[i].Requires = maps.Clone(src.GlobalActions[i].Requires)
-		out.GlobalActions[i].Effects = maps.Clone(src.GlobalActions[i].Effects)
-		out.GlobalActions[i].NumberDeltas = maps.Clone(src.GlobalActions[i].NumberDeltas)
-	}
-	out.PresetEvents = slices.Clone(src.PresetEvents)
-	for i := range out.PresetEvents {
-		out.PresetEvents[i].Requires = maps.Clone(src.PresetEvents[i].Requires)
-		out.PresetEvents[i].Effects = maps.Clone(src.PresetEvents[i].Effects)
-		out.PresetEvents[i].NumberDeltas = maps.Clone(src.PresetEvents[i].NumberDeltas)
-		out.PresetEvents[i].Slots = slices.Clone(src.PresetEvents[i].Slots)
-	}
+	out.CharacterStates = cloneWorldCharacterStates(src.CharacterStates)
+	out.Facts = cloneWorldFacts(src.Facts)
+	out.Relationships = cloneWorldRelationships(src.Relationships)
+	out.Numbers = cloneWorldNumbers(src.Numbers)
+	out.Variables = cloneWorldVariables(src.Variables)
+	out.GlobalActions = cloneWorldActions(src.GlobalActions)
+	out.PresetEvents = cloneWorldPresetEvents(src.PresetEvents)
 	out.Mailbox = slices.Clone(src.Mailbox)
-	out.Moments = slices.Clone(src.Moments)
-	for i := range out.Moments {
-		out.Moments[i].LikedBy = slices.Clone(src.Moments[i].LikedBy)
-		out.Moments[i].Comments = slices.Clone(src.Moments[i].Comments)
-	}
-	out.BackgroundRecords = slices.Clone(src.BackgroundRecords)
-	for i := range out.BackgroundRecords {
-		out.BackgroundRecords[i].ParticipantIDs = slices.Clone(src.BackgroundRecords[i].ParticipantIDs)
-	}
-	out.StoryArcs = slices.Clone(src.StoryArcs)
-	for i := range out.StoryArcs {
-		out.StoryArcs[i].Stages = slices.Clone(src.StoryArcs[i].Stages)
-		for j := range out.StoryArcs[i].Stages {
-			if src.StoryArcs[i].Stages[j].Condition != nil {
-				cond := *src.StoryArcs[i].Stages[j].Condition
-				if cond.MinValue != nil {
-					cond.MinValue = new(*cond.MinValue)
-				}
-				out.StoryArcs[i].Stages[j].Condition = &cond
-			}
-		}
-	}
+	out.Moments = cloneWorldMoments(src.Moments)
+	out.BackgroundRecords = cloneWorldBackgroundRecords(src.BackgroundRecords)
+	out.StoryArcs = cloneWorldStoryArcs(src.StoryArcs)
 	out.DialogueTopics = slices.Clone(src.DialogueTopics)
 	out.ResolvedEventIDs = slices.Clone(src.ResolvedEventIDs)
 	out.TimeLockEventIDs = slices.Clone(src.TimeLockEventIDs)
 	out.Normalize()
+	return out
+}
+
+func cloneWorldLocations(src []Location) []Location {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].HidingSpots = slices.Clone(src[i].HidingSpots)
+		out[i].Facilities = slices.Clone(src[i].Facilities)
+		out[i].Actions = cloneWorldActions(src[i].Actions)
+	}
+	return out
+}
+
+func cloneWorldCharacterStates(src map[string]CharacterState) map[string]CharacterState {
+	out := maps.Clone(src)
+	for k, cs := range out {
+		cs.StatusTags = slices.Clone(cs.StatusTags)
+		cs.KnownFactIDs = slices.Clone(cs.KnownFactIDs)
+		cs.RefutedFactIDs = slices.Clone(cs.RefutedFactIDs)
+		out[k] = cs
+	}
+	return out
+}
+
+func cloneWorldFacts(src []WorldFact) []WorldFact {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Witnesses = slices.Clone(src[i].Witnesses)
+		out[i].EvidenceFactIDs = slices.Clone(src[i].EvidenceFactIDs)
+		if src[i].ExpiresDay != nil {
+			out[i].ExpiresDay = new(*src[i].ExpiresDay)
+		}
+	}
+	return out
+}
+
+func cloneWorldRelationships(src RelationshipGraph) RelationshipGraph {
+	out := src
+	out.Dimensions = slices.Clone(src.Dimensions)
+	for i := range out.Dimensions {
+		out.Dimensions[i].Levels = slices.Clone(src.Dimensions[i].Levels)
+	}
+	out.Edges = slices.Clone(src.Edges)
+	for i := range out.Edges {
+		out.Edges[i].Values = maps.Clone(src.Edges[i].Values)
+		out.Edges[i].SourceFactIDs = slices.Clone(src.Edges[i].SourceFactIDs)
+	}
+	return out
+}
+
+func cloneWorldNumbers(src []SceneNumber) []SceneNumber {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].BoundCharacterIDs = slices.Clone(src[i].BoundCharacterIDs)
+	}
+	return out
+}
+
+func cloneWorldVariables(src []SceneVariable) []SceneVariable {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Allowed = slices.Clone(src[i].Allowed)
+	}
+	return out
+}
+
+func cloneWorldActions(src []SceneAction) []SceneAction {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Requires = maps.Clone(src[i].Requires)
+		out[i].Effects = maps.Clone(src[i].Effects)
+		out[i].NumberDeltas = maps.Clone(src[i].NumberDeltas)
+	}
+	return out
+}
+
+func cloneWorldPresetEvents(src []SceneEvent) []SceneEvent {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Requires = maps.Clone(src[i].Requires)
+		out[i].Effects = maps.Clone(src[i].Effects)
+		out[i].NumberDeltas = maps.Clone(src[i].NumberDeltas)
+		out[i].Slots = slices.Clone(src[i].Slots)
+	}
+	return out
+}
+
+func cloneWorldMoments(src []MomentPost) []MomentPost {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].LikedBy = slices.Clone(src[i].LikedBy)
+		out[i].Comments = slices.Clone(src[i].Comments)
+	}
+	return out
+}
+
+func cloneWorldBackgroundRecords(src []BackgroundRecord) []BackgroundRecord {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].ParticipantIDs = slices.Clone(src[i].ParticipantIDs)
+	}
+	return out
+}
+
+func cloneWorldStoryArcs(src []StoryArc) []StoryArc {
+	out := slices.Clone(src)
+	for i := range out {
+		out[i].Stages = slices.Clone(src[i].Stages)
+		for j := range out[i].Stages {
+			if src[i].Stages[j].Condition == nil {
+				continue
+			}
+			condition := *src[i].Stages[j].Condition
+			if condition.MinValue != nil {
+				condition.MinValue = new(*condition.MinValue)
+			}
+			out[i].Stages[j].Condition = &condition
+		}
+	}
 	return out
 }

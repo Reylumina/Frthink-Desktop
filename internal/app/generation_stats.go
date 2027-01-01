@@ -212,10 +212,12 @@ func (c *writerController) composerStatusBody(s *Session, narrow bool) {
 	})
 	kit.PopoverBase(anchor, c.chatStatsOpen, func(panel ui.Element) {
 		writerview.StatsPanel(panel, writerview.StatsPanelProps{
-			Stats: snap,
-			OnClose: func() {
-				writeSignal(a, c.chatStatsOpen, false)
-			},
+			Stats:   snap,
+			Actions: c,
 		})
 	})
+}
+
+func (c *writerController) CloseStats() {
+	writeSignal(c.app, c.chatStatsOpen, false)
 }

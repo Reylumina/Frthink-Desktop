@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 const sharedSourcesVersion = 1
@@ -96,36 +98,10 @@ func (s *Store) writeSharedSourcesFile(file sharedSourcesFile) error {
 	return s.writeEncryptedFile(s.sharedSourcesPath(), data)
 }
 
-// sharedSourceStats counts runes and builds a short preview without turning a
-// multi-megabyte source into a []rune slice.
+// sharedSourceStats counts runes and builds the same preview stored by the app
+// without turning a multi-megabyte source into a []rune slice.
 func sharedSourceStats(content string) (int, string) {
-	count := 0
-	written := 0
-	var builder strings.Builder
-	pendingNewline := false
-	for _, r := range content {
-		count++
-		if r == '\n' || r == '\r' {
-			if written > 0 {
-				pendingNewline = true
-			}
-			continue
-		}
-		if written < 71 {
-			if pendingNewline {
-				builder.WriteRune('；')
-				pendingNewline = false
-			}
-			builder.WriteRune(r)
-			written++
-		}
-	}
-	text := strings.TrimSpace(builder.String())
-	runes := []rune(text)
-	if count > 70 && len(runes) > 70 {
-		return count, string(runes[:70]) + "…"
-	}
-	return count, text
+	return utf8.RuneCountInString(content), textutil.Preview(content, 70)
 }
 
 // migrateSharedSourceContentsLocked externalizes legacy inline Content. A failed

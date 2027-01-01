@@ -550,7 +550,7 @@ func (c *pcCoreController) verifyWorldEvidence(s *Session) {
 		c.app.Toast("正文读取失败：" + err.Error())
 		return
 	}
-	report := runtime.VerifyWorldEvidence(manuscript, s.Payload.World.EvidenceFacts, s.Project.Revision)
+	report := distill.VerifyFacts(manuscript, s.Payload.World.EvidenceFacts, s.Project.Revision)
 	s.Payload.World.EvidenceFacts = report.Facts
 	s.scheduleSave(c.app)
 	c.app.Toast(fmt.Sprintf("核验完成：已核验 %d，证据未通过 %d", report.VerifiedCount, report.UnverifiedCount))

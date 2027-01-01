@@ -5,10 +5,10 @@ import (
 	"frthink/internal/core/models"
 )
 
-// bodyTypography is the one typography source for prose surfaces: the reader,
+// BodyTypography is the one typography source for prose surfaces: the reader,
 // manuscript editor/preview, user bubbles, assistant replies and the appearance
 // preview. Only the reader and manuscript editor/preview add the first-line indent.
-func (a *App) bodyTypography() readerview.Typography {
+func (a *App) BodyTypography() readerview.Typography {
 	typography := readerview.Typography{
 		Font:         a.settings.ReaderFont,
 		FontFamily:   a.readerFontFamily(),

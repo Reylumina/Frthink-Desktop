@@ -159,7 +159,7 @@ func (a *App) NavRow(glyph *ui.SVG, label, path string) {
 	item := kit.Clickable().Label(label).Style(itemStyle...)
 	item.Children(func() {
 		if active {
-			railSelectionPill("sidebar-nav-pill")
+			kit.RailSelectionPill("sidebar-nav-pill")
 		}
 		weight := 400
 		if active {

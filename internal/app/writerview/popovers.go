@@ -12,6 +12,12 @@ import (
 	"frthink/internal/textutil"
 )
 
+// MaterialsActions handles materials panel dismissal and prompt navigation.
+type MaterialsActions interface {
+	CloseMaterials()
+	OpenPrompts()
+}
+
 // MaterialsProps configures the writing materials popover.
 type MaterialsProps struct {
 	BodyChars          int
@@ -27,8 +33,7 @@ type MaterialsProps struct {
 	BodyRange          string
 	ContinuationAnchor string
 	SnapshotCount      int
-	OnClose            func()
-	OnOpenPrompts      func()
+	Actions            MaterialsActions
 }
 
 // MaterialsPanel renders the active writing materials, context injection, and
@@ -40,9 +45,7 @@ func MaterialsPanel(panel ui.Element, props MaterialsProps) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 				ui.Text("写作资料").Style(style.FontSize(design.TypeSmallSize), style.FontWeight(600), style.Grow(1))
 				kit.TextAction("收起").OnClick(func() {
-					if props.OnClose != nil {
-						props.OnClose()
-					}
+					props.Actions.CloseMaterials()
 				})
 			})
 
@@ -82,14 +85,7 @@ func MaterialsPanel(panel ui.Element, props MaterialsProps) {
 			if props.SnapshotCount > 0 {
 				snapLabel = fmt.Sprintf("%d 条记录", props.SnapshotCount)
 			}
-			materialLink("提示词回看", snapLabel, func() {
-				if props.OnClose != nil {
-					props.OnClose()
-				}
-				if props.OnOpenPrompts != nil {
-					props.OnOpenPrompts()
-				}
-			})
+			materialLink("提示词回看", snapLabel, props.Actions)
 		})
 	})
 }
@@ -130,7 +126,7 @@ func materialRow(label, value string) {
 }
 
 // materialLink opens a secondary writing materials page from the writer popover.
-func materialLink(label, value string, action func()) {
+func materialLink(label, value string, actions MaterialsActions) {
 	c := ui.Current()
 	row := kit.Clickable().Label(label).Style(
 		style.Width(style.Fill),
@@ -165,26 +161,30 @@ func materialLink(label, value string, action func()) {
 		)
 	})
 	row.OnClick(func() {
-		if action != nil {
-			action()
-		}
+		actions.CloseMaterials()
+		actions.OpenPrompts()
 	})
+}
+
+// MoreActions handles the writer header overflow menu actions.
+type MoreActions interface {
+	CloseMore()
+	OpenPrompts()
+	ToggleAgentMode()
+	UndoInsert()
+	RedoInsert()
+	ClearChat()
+	ExportProject()
+	CloseProject()
 }
 
 // MoreMenuProps configures the writer header overflow menu popover.
 type MoreMenuProps struct {
-	AgentMode      bool
-	CanUndo        bool
-	CanRedo        bool
-	Streaming      bool
-	OnClose        func()
-	OnPrompts      func()
-	OnToggleAgent  func()
-	OnUndo         func()
-	OnRedo         func()
-	OnClearChat    func()
-	OnExport       func()
-	OnCloseProject func()
+	AgentMode bool
+	CanUndo   bool
+	CanRedo   bool
+	Streaming bool
+	Actions   MoreActions
 }
 
 // MorePanel holds the low-frequency header actions on compact windows.
@@ -202,41 +202,33 @@ func MorePanel(panel ui.Element, props MoreMenuProps) {
 					style.Height(design.ControlHeight),
 					style.FontSize(design.TypeSmallSize),
 				).OnClick(func() {
-					if props.OnClose != nil {
-						props.OnClose()
-					}
-					if fn != nil {
-						fn()
-					}
+					props.Actions.CloseMore()
+					fn()
 				})
 			}
-			item("提示词回看", props.OnPrompts)
+			item("提示词回看", props.Actions.OpenPrompts)
 			agentLabel := "写作 Agent：关闭"
 			if props.AgentMode {
 				agentLabel = "写作 Agent：开启"
 			}
-			item(agentLabel, props.OnToggleAgent)
+			item(agentLabel, props.Actions.ToggleAgentMode)
 			kit.HairlineRule()
 			if props.CanUndo {
-				item("撤销插入", props.OnUndo)
+				item("撤销插入", props.Actions.UndoInsert)
 			}
 			if props.CanRedo {
-				item("重做插入", props.OnRedo)
+				item("重做插入", props.Actions.RedoInsert)
 			}
 			kit.TextAction("清空聊天记录").Style(
 				style.Width(style.Fill),
 				style.Height(design.ControlHeight),
 				style.FontSize(design.TypeSmallSize),
 			).Disabled(props.Streaming).OnClick(func() {
-				if props.OnClose != nil {
-					props.OnClose()
-				}
-				if props.OnClearChat != nil {
-					props.OnClearChat()
-				}
+				props.Actions.CloseMore()
+				props.Actions.ClearChat()
 			})
-			item("导出书项目", props.OnExport)
-			item("关闭书项目", props.OnCloseProject)
+			item("导出书项目", props.Actions.ExportProject)
+			item("关闭书项目", props.Actions.CloseProject)
 		})
 	})
 }

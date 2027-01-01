@@ -10,16 +10,22 @@ import (
 	"frthink/internal/kit"
 )
 
+// FaultActions handles streaming fault recovery and dismissal.
+type FaultActions interface {
+	RetryStream()
+	CopyError(detail string)
+	DismissStreamFault()
+}
+
 // FaultBannerProps configures the classified streaming fault banner shown at
 // the bottom of the writer chat transcript.
 type FaultBannerProps struct {
-	Category    string
-	Summary     string
-	Detail      string
-	CauseChain  string
-	OnRetry     func()
-	OnCopyError func(detail string)
-	OnDismiss   func()
+	Category   string
+	Summary    string
+	Detail     string
+	CauseChain string
+	CanRetry   bool
+	Actions    FaultActions
 }
 
 // RenderRecoveryBanner renders a subtle accent status strip while the stream
@@ -110,30 +116,26 @@ func RenderFaultBanner(props FaultBannerProps) {
 						})
 					})
 				}
-				if props.OnCopyError != nil {
-					copyText := detail
-					if copyText == "" {
-						copyText = summary
-					}
-					if cause != "" && cause != copyText {
-						copyText = strings.TrimSpace(copyText + "\n" + cause)
-					}
-					if copyText != "" {
-						kit.TextAction("复制报错").OnClick(func() {
-							props.OnCopyError(copyText)
-						})
-					}
+				copyText := detail
+				if copyText == "" {
+					copyText = summary
 				}
-				if props.OnRetry != nil {
+				if cause != "" && cause != copyText {
+					copyText = strings.TrimSpace(copyText + "\n" + cause)
+				}
+				if copyText != "" {
+					kit.TextAction("复制报错").OnClick(func() {
+						props.Actions.CopyError(copyText)
+					})
+				}
+				if props.CanRetry {
 					kit.TextAction("重试").OnClick(func() {
-						props.OnRetry()
+						props.Actions.RetryStream()
 					})
 				}
-				if props.OnDismiss != nil {
-					kit.TextAction("关闭").OnClick(func() {
-						props.OnDismiss()
-					})
-				}
+				kit.TextAction("关闭").OnClick(func() {
+					props.Actions.DismissStreamFault()
+				})
 			})
 		})
 		if detail != "" && detail != summary {

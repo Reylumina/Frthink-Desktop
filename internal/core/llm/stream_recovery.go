@@ -40,34 +40,36 @@ func (p StreamRetryPolicy) backoffDelay(attempt int) time.Duration {
 // duplication.
 func RecoverStream(ctx context.Context, policy StreamRetryPolicy, open func(attempt int) <-chan Event) <-chan Event {
 	out := make(chan Event)
-	go func() {
-		defer close(out)
-		if open == nil {
+	go runRecoverStream(ctx, policy, open, out)
+	return out
+}
+
+func runRecoverStream(ctx context.Context, policy StreamRetryPolicy, open func(attempt int) <-chan Event, out chan<- Event) {
+	defer close(out)
+	if open == nil {
+		return
+	}
+	emittedVisible := false
+	for attempt := 0; ; attempt++ {
+		src := open(attempt)
+		if src == nil {
 			return
 		}
-		emittedVisible := false
-		for attempt := 0; ; attempt++ {
-			src := open(attempt)
-			if src == nil {
-				return
+		retryEvent, retry, done := forwardAttempt(ctx, src, out, &emittedVisible)
+		if done || !retry || !policy.ShouldRetry(attempt, retryEvent.Err) || ctx.Err() != nil {
+			if retry {
+				sendStreamError(ctx, out, retryEvent)
 			}
-			retryEvent, retry, done := forwardAttempt(ctx, src, out, &emittedVisible)
-			if done || !retry || !policy.ShouldRetry(attempt, retryEvent.Err) || ctx.Err() != nil {
-				if retry {
-					sendStreamError(ctx, out, retryEvent)
-				}
-				return
-			}
-			delay := policy.backoffDelay(attempt)
-			if policy.OnRetry != nil {
-				policy.OnRetry(attempt, delay, ClassifyFault(retryEvent.Err))
-			}
-			if !waitBackoff(ctx, delay) {
-				return
-			}
+			return
 		}
-	}()
-	return out
+		delay := policy.backoffDelay(attempt)
+		if policy.OnRetry != nil {
+			policy.OnRetry(attempt, delay, ClassifyFault(retryEvent.Err))
+		}
+		if !waitBackoff(ctx, delay) {
+			return
+		}
+	}
 }
 
 func forwardAttempt(ctx context.Context, src <-chan Event, out chan<- Event, emittedVisible *bool) (Event, bool, bool) {

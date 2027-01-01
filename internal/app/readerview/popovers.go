@@ -28,14 +28,14 @@ func morePanel(props Props, panel ui.Element) {
 					action()
 				})
 			}
-			item("在此处加书签", props.OnSetBookmark)
+			item("在此处加书签", props.Bookmarks.SetBookmark)
 			if props.HasContinuationAnchor && !props.TranslationMode {
-				item("跳到续写锚点", props.OnJumpContinuationAnchor)
+				item("跳到续写锚点", props.Navigation.JumpContinuationAnchor)
 			}
 			ui.Dynamic(func() {
 				_ = props.BodyRev.Get()
-				bookmarks := props.Bookmarks()
-				has := len(bookmarks) > 0 || props.HasBookmark()
+				bookmarks := props.Content.Bookmarks()
+				has := len(bookmarks) > 0 || props.Content.HasBookmark()
 				if !has {
 					return
 				}
@@ -52,7 +52,7 @@ func morePanel(props Props, panel ui.Element) {
 						})
 					})
 				}
-				item("跳到书签", props.OnJumpBookmark)
+				item("跳到书签", props.Bookmarks.JumpBookmark)
 				clearAction := kit.DangerAction("清除书签").Style(
 					style.Width(style.Fill),
 					style.Height(28),
@@ -61,11 +61,11 @@ func morePanel(props Props, panel ui.Element) {
 				)
 				clearAction.OnClick(func() {
 					props.MoreOpen.Set(false)
-					props.OnClearBookmark()
+					props.Bookmarks.ClearBookmark()
 				})
 			})
 			kit.HairlineRule()
-			item("导出正文", props.OnExportBody)
+			item("导出正文", props.Bookmarks.ExportBody)
 		})
 	})
 }
@@ -100,14 +100,14 @@ func bookmarkRow(c *ui.Context, props Props, bm models.ReaderBookmark) {
 		})
 		jump.OnClick(func() {
 			props.MoreOpen.Set(false)
-			props.OnJumpBookmarkItem(bm)
+			props.Bookmarks.JumpBookmarkItem(bm)
 		})
 		del := kit.DangerAction("删除").Label("删除书签 "+label).Style(
 			style.FontSize(design.TypeCaptionSize),
 			style.NoShrink(true),
 		)
 		del.OnClick(func() {
-			props.OnDeleteBookmarkItem(bm)
+			props.Bookmarks.DeleteBookmarkItem(bm)
 		})
 	})
 }
@@ -123,7 +123,7 @@ func searchPopover(props Props, panel ui.Element) {
 		)
 		field := kit.SearchField(query, "输入关键词…").Style(style.Width(style.Fill))
 		field.OnChange(func() {
-			props.OnSearchQueryChange(query.Peek())
+			props.Search.SearchQueryChange(query.Peek())
 		})
 		ui.Dynamic(func() {
 			if query.Get() == "" {
@@ -141,10 +141,10 @@ func searchStatusRow(c *ui.Context, props Props) {
 		style.Align(style.Center),
 		style.Gap(design.Space2),
 	).Children(func() {
-		total := props.MatchCount()
+		total := props.Content.MatchCount()
 		status := "无匹配"
 		if total > 0 {
-			position := props.MatchPosition()
+			position := props.Content.MatchPosition()
 			status = fmt.Sprintf("第 %d / %d 处", position+1, total)
 		}
 		ui.Text(status).Style(
@@ -154,8 +154,8 @@ func searchStatusRow(c *ui.Context, props Props) {
 			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 		)
 		if total > 0 {
-			kit.QuietButton("上一处").OnClick(props.OnPreviousMatch)
-			kit.QuietButton("下一处").OnClick(props.OnNextMatch)
+			kit.QuietButton("上一处").OnClick(props.Search.PreviousMatch)
+			kit.QuietButton("下一处").OnClick(props.Search.NextMatch)
 		}
 	})
 }
@@ -188,8 +188,8 @@ func displayPopover(props Props, panel ui.Element) {
 		kit.HairlineRule()
 		darkPageToggleRow(props)
 		if props.TranslationMode {
-			toggleRow("译文首行缩进排版", props.TranslationTypeset, props.OnTranslationTypesetChange)
-			toggleRow("中文弯引号转换", props.TranslationChineseQuotes, props.OnTranslationChineseQuotesChange)
+			toggleRow("译文首行缩进排版", props.TranslationTypeset, props.Display.TranslationTypesetChange)
+			toggleRow("中文弯引号转换", props.TranslationChineseQuotes, props.Display.TranslationChineseQuotesChange)
 		}
 	})
 }
@@ -260,13 +260,13 @@ func fontChoiceButton(props Props, choice models.ReaderFontChoice, active bool) 
 		if active {
 			return
 		}
-		props.OnSelectReaderFont(choice)
+		props.Display.SelectReaderFont(choice)
 	})
 	return button
 }
 
 func darkPageToggleRow(props Props) {
-	toggleRow("护眼深色纸张", props.DarkPage, props.OnDarkPageChange)
+	toggleRow("护眼深色纸张", props.DarkPage, props.Display.DarkPageChange)
 }
 
 func toggleRow(label string, initial bool, onChange func(bool)) {
@@ -297,7 +297,7 @@ func typographySliders(props Props, typography Typography) {
 			return
 		}
 		lastSize, lastLineHeight, lastGap = sizeValue, lineValue, gapValue
-		props.OnDisplayTypography(sizeValue, lineValue, gapValue)
+		props.Display.DisplayTypography(sizeValue, lineValue, gapValue)
 	}
 	sliderBlock(sliderSpec{
 		signal: size, label: "阅读字号",

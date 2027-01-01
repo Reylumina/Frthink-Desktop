@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"frthink/internal/core/llm"
 	"frthink/internal/core/models"
+	"frthink/internal/textutil"
 )
 
 // Android v0.8.405 style-learning sampling parameters.
@@ -57,12 +59,11 @@ var (
 // when text exceeds 3000 Unicode code points, it keeps the first 2000 runes,
 // inserts the middle ellipsis marker, and appends the last 1000 runes.
 func SampleStyleSourceText(text string) (sampled string, isSampled bool) {
-	runes := []rune(text)
-	if len(runes) <= StyleSamplingThreshold {
+	if utf8.RuneCountInString(text) <= StyleSamplingThreshold {
 		return text, false
 	}
-	head := string(runes[:StyleSamplingHead])
-	tail := string(runes[len(runes)-StyleSamplingTail:])
+	head := textutil.HeadRunes(text, StyleSamplingHead)
+	tail := textutil.TailRunes(text, StyleSamplingTail)
 	return head + StyleSamplingEllipsis + tail, true
 }
 
@@ -152,7 +153,7 @@ func parseStringArrayField(obj map[string]json.RawMessage, key string, required 
 		if required {
 			return nil, ErrStyleJSONIncomplete
 		}
-		return nil, nil
+		return []string{}, nil
 	}
 	var items []string
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -188,13 +189,14 @@ func SanitizeStyleCheckpoint(cp *models.StyleCheckpoint) (models.StyleCheckpoint
 		if raw, ok := next.Parts["skill_prompt"]; ok {
 			_ = json.Unmarshal(raw, &prompt)
 		}
-		if err := ValidateStyleGuidance(prompt); err != nil {
-			delete(next.Parts, "skill_prompt")
-			delete(next.Parts, "avoid_patterns")
-			delete(next.Parts, "examples")
-			next.Completed = 1
-			return next, true, nil
+		if ValidateStyleGuidance(prompt) == nil {
+			return next, false, nil
 		}
+		delete(next.Parts, "skill_prompt")
+		delete(next.Parts, "avoid_patterns")
+		delete(next.Parts, "examples")
+		next.Completed = 1
+		return next, true, nil
 	}
 	return next, false, nil
 }

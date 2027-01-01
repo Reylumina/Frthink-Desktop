@@ -147,67 +147,104 @@ func VerifyFacts(body string, facts []models.WorldEvidenceFact, bodyRevision int
 	}
 	idIndex := make(map[string]int, len(facts))
 	for i, fact := range facts {
-		match := VerifyQuote(body, fact.Quote, bodyRevision)
-		fact.BodyHash = match.BodyHash
-		fact.BodyLengthUTF16 = match.BodyLengthUTF16
-		fact.BodyRevision = match.BodyRevision
-		if match.OK() {
-			fact.Verified = true
-			fact.StartUTF16 = match.StartUTF16
-			fact.EndUTF16Exclusive = match.EndUTF16Exclusive
-			fact.StartCodePoint = match.StartCodePoint
-			fact.EndCodePointExclusive = match.EndCodePointExclusive
-			fact.PrefixHash = match.PrefixHash
-			for _, knower := range fact.Knowers {
-				name := strings.TrimSpace(knower.Name)
-				if name != "" && !strings.Contains(fact.Quote, name) {
-					fact.Gap = true
-					out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("知情者未见于引文:%s(%s)", fact.ID, name))
-				}
-			}
-			out.VerifiedCount++
-		} else {
-			fact.Verified = false
-			fact.Gap = true
-			fact.StartUTF16 = 0
-			fact.EndUTF16Exclusive = 0
-			fact.StartCodePoint = 0
-			fact.EndCodePointExclusive = 0
-			fact.PrefixHash = ""
-			out.UnverifiedCount++
-			out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("证据未通过:%s(%s)", fact.ID, match.Status))
-		}
-		if id := strings.TrimSpace(fact.ID); id != "" {
+		verified := verifyEvidenceFact(body, fact, bodyRevision, &out)
+		out.Facts[i] = verified
+		if id := strings.TrimSpace(verified.ID); id != "" {
 			idIndex[id] = i
 		}
-		out.Facts[i] = fact
 	}
+	resolveFactRelations(&out, idIndex)
+	summarizeVerifyReport(&out)
+	return out
+}
+
+func verifyEvidenceFact(
+	body string,
+	fact models.WorldEvidenceFact,
+	bodyRevision int,
+	out *VerifyReport,
+) models.WorldEvidenceFact {
+	match := VerifyQuote(body, fact.Quote, bodyRevision)
+	applyEvidenceMatch(&fact, match)
+	if match.OK() {
+		out.VerifiedCount++
+		recordKnowerGaps(&fact, out)
+		return fact
+	}
+	out.UnverifiedCount++
+	out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("证据未通过:%s(%s)", fact.ID, match.Status))
+	return fact
+}
+
+func applyEvidenceMatch(fact *models.WorldEvidenceFact, match EvidenceMatch) {
+	fact.BodyHash = match.BodyHash
+	fact.BodyLengthUTF16 = match.BodyLengthUTF16
+	fact.BodyRevision = match.BodyRevision
+	if !match.OK() {
+		fact.Verified = false
+		fact.Gap = true
+		fact.StartUTF16 = 0
+		fact.EndUTF16Exclusive = 0
+		fact.StartCodePoint = 0
+		fact.EndCodePointExclusive = 0
+		fact.PrefixHash = ""
+		return
+	}
+	fact.Verified = true
+	fact.StartUTF16 = match.StartUTF16
+	fact.EndUTF16Exclusive = match.EndUTF16Exclusive
+	fact.StartCodePoint = match.StartCodePoint
+	fact.EndCodePointExclusive = match.EndCodePointExclusive
+	fact.PrefixHash = match.PrefixHash
+}
+
+func recordKnowerGaps(fact *models.WorldEvidenceFact, out *VerifyReport) {
+	for _, knower := range fact.Knowers {
+		name := strings.TrimSpace(knower.Name)
+		if name == "" || strings.Contains(fact.Quote, name) {
+			continue
+		}
+		fact.Gap = true
+		out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("知情者未见于引文:%s(%s)", fact.ID, name))
+	}
+}
+
+func resolveFactRelations(out *VerifyReport, idIndex map[string]int) {
 	for i := range out.Facts {
 		fact := &out.Facts[i]
-		if sup := strings.TrimSpace(fact.Supersedes); sup != "" {
-			if targetIdx, ok := idIndex[sup]; ok && targetIdx != i {
-				fact.Conflict = true
-				out.Facts[targetIdx].Conflict = true
-			}
-		}
+		markFactConflict(out, idIndex, i, fact.Supersedes)
 		for _, rev := range fact.Revokes {
-			if targetIdx, ok := idIndex[strings.TrimSpace(rev)]; ok && targetIdx != i {
-				fact.Conflict = true
-				out.Facts[targetIdx].Conflict = true
-			}
+			markFactConflict(out, idIndex, i, rev)
 		}
-		for _, dep := range fact.DependsOn {
-			depID := strings.TrimSpace(dep)
-			if depID == "" {
-				continue
-			}
-			targetIdx, ok := idIndex[depID]
-			if !ok || !out.Facts[targetIdx].Verified {
-				fact.Gap = true
-				out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("证据依赖未满足:%s(%s)", fact.ID, depID))
-			}
-		}
+		recordDependencyGaps(fact, i, out, idIndex)
 	}
+}
+
+func markFactConflict(out *VerifyReport, idIndex map[string]int, index int, rawID string) {
+	targetIdx, ok := idIndex[strings.TrimSpace(rawID)]
+	if !ok || targetIdx == index {
+		return
+	}
+	out.Facts[index].Conflict = true
+	out.Facts[targetIdx].Conflict = true
+}
+
+func recordDependencyGaps(fact *models.WorldEvidenceFact, index int, out *VerifyReport, idIndex map[string]int) {
+	for _, dep := range fact.DependsOn {
+		depID := strings.TrimSpace(dep)
+		if depID == "" {
+			continue
+		}
+		targetIdx, ok := idIndex[depID]
+		if ok && out.Facts[targetIdx].Verified {
+			continue
+		}
+		out.Facts[index].Gap = true
+		out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("证据依赖未满足:%s(%s)", fact.ID, depID))
+	}
+}
+
+func summarizeVerifyReport(out *VerifyReport) {
 	for _, fact := range out.Facts {
 		if fact.Gap {
 			out.GapCount++
@@ -225,7 +262,6 @@ func VerifyFacts(body string, facts []models.WorldEvidenceFact, bodyRevision int
 	if out.HighConflictCount > 0 {
 		out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("存在未解决的高优先级冲突 %d 项", out.HighConflictCount))
 	}
-	return out
 }
 
 func sha256Hex(s string) string {

@@ -22,14 +22,32 @@ type RailItem struct {
 	Active  bool
 }
 
+// RailActions handles pointer scrubbing and click jumps on the anchor rail.
+type RailActions interface {
+	RailPointer(row int, ev ui.PointerEvent, nodeHeight float32)
+	RailClick(row int)
+}
+
+const (
+	railNodeHeight float32 = 32
+	railMinBand    float32 = 220
+	railMaxBand    float32 = 420
+)
+
 // RailProps configures the pure prompt anchor rail view.
 type RailProps struct {
 	Items        []RailItem
-	BandHeight   func(paneHeight float32) float32
 	ActiveMotion style.Attr
 	PressMotion  style.Attr
-	OnPointer    func(row int, ev ui.PointerEvent, nodeHeight float32)
-	OnClick      func(row int)
+	Actions      RailActions
+}
+
+func railBand(n int, paneHeight float32) float32 {
+	band := min(max(float32(n)*railNodeHeight, railMinBand), railMaxBand)
+	if limit := paneHeight * 0.6; limit >= railMinBand && band > limit {
+		band = limit
+	}
+	return band
 }
 
 // Rail renders the vertical anchor rail of faint dots along the transcript edge
@@ -51,7 +69,7 @@ func Rail(props RailProps) {
 		ui.Column().Style(
 			style.Width(RailHitWidth),
 			style.Dynamic(func() style.Attr {
-				return style.Height(props.BandHeight(ctx.Size().Get().Height))
+				return style.Height(railBand(len(props.Items), ctx.Size().Get().Height))
 			}),
 		).Children(func() {
 			ui.For(props.Items, func(item RailItem) int { return item.Row }, func(item RailItem) {
@@ -107,16 +125,11 @@ func railNode(ctx *ui.Context, props RailProps, item RailItem) {
 		)
 	})
 	cell.Tooltip(item.Preview)
-	if props.OnPointer != nil {
-		cell.OnPointer(func(ev ui.PointerEvent) {
-			band := props.BandHeight(ctx.Size().Peek().Height)
-			nodeHeight := band / float32(len(props.Items))
-			props.OnPointer(item.Row, ev, nodeHeight)
-		})
-	}
-	if props.OnClick != nil {
-		cell.OnClick(func() {
-			props.OnClick(item.Row)
-		})
-	}
+	cell.OnPointer(func(ev ui.PointerEvent) {
+		nodeHeight := railBand(len(props.Items), ctx.Size().Peek().Height) / float32(len(props.Items))
+		props.Actions.RailPointer(item.Row, ev, nodeHeight)
+	})
+	cell.OnClick(func() {
+		props.Actions.RailClick(item.Row)
+	})
 }

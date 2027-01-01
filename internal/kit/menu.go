@@ -18,11 +18,6 @@ type PopMenu struct {
 	dismiss func()
 }
 
-// Separator draws the product's hairline after an item.
-func (m *PopMenu) Separator() {
-	HairlineRule()
-}
-
 // Item draws one row and runs onClick when it is chosen.
 func (m *PopMenu) Item(label string, onClick func()) {
 	m.renderRow(label, false, false, onClick)
@@ -317,17 +312,10 @@ func MoreMenuButton(overflowKey *ui.Signal[string], key, label string, build fun
 	return trigger
 }
 
-// OverlaySurface gives a floating panel the shared sheet face, hairline rule,
-// overlay elevation step and overlay motion.
-func OverlaySurface(panel ui.Element) ui.Element {
-	c := ui.Current()
-	return OverlaySurfaceWith(panel, DeskFloatingStyle(c, 2))
-}
-
 // OverlaySurfaceWith gives a floating panel the shared sheet radius and
 // overlay motion around a floating face the caller resolved from the active
-// palette. OverlaySurface is the standard composition; this seam lets a
-// package that owns its palette alias keep the face while sharing the rest.
+// palette, so packages that own a palette alias share the standard surface
+// treatment.
 func OverlaySurfaceWith(panel ui.Element, floating s.Attr) ui.Element {
 	return panel.Style(
 		s.Radius(design.RadiusSheet),

@@ -13,71 +13,102 @@ func From(world models.WorldBook, manuscript, assistantSupplement string, settin
 	assembly.ProjectID = projectID
 	assembly.ProjectAssistantInstruction = assistantSupplement
 	assembly.GlobalPreset = settings.EffectiveGlobalPreset()
-	if len(settings.Skills) > 0 {
-		for _, skill := range settings.Skills {
-			if skill.Enabled {
-				assembly.Skills = append(assembly.Skills, struct{ ID, Name, Content string }{skill.ID, skill.Name, skill.Content})
-			}
-		}
-	} else {
-		for _, profile := range settings.EffectiveSkillProfiles() {
-			if profile.Enabled {
-				assembly.Skills = append(assembly.Skills, struct{ ID, Name, Content string }{profile.ID, profile.Name, profile.Prompt})
-			}
-		}
-	}
+	assembly.Skills = collectAssemblySkills(settings)
 	assembly.AIFlavorRules = settings.EffectiveAIFlavorRules()
 	for _, entry := range settings.EnabledUniverseEntries(enabledUniverseEntryIDs) {
 		assembly.Universes = append(assembly.Universes, struct{ ID, Name, Content string }{entry.ID, entry.Title, entry.Body})
 	}
 	assembly.ImitationTemplate = world.StyleTemplate
 	assembly.PlotOutline = MergePlotOutline(world.PlotOutline, RenderEvents(world.Events, nil))
-	if settings.CorpusEnabled {
-		for _, library := range settings.CorpusLibraries {
-			if !library.Enabled {
-				continue
-			}
-			if library.ProjectID != nil && *library.ProjectID != projectID {
-				continue
-			}
-			for _, entry := range library.Entries {
-				if strings.TrimSpace(entry.Text) == "" {
-					continue
-				}
-				assembly.CorpusEntries = append(assembly.CorpusEntries, struct{ LibraryID, LibraryName, EntryID, EntryName, Category, Text string }{
-					library.ID, library.Name, entry.ID, entry.Title, entry.Category, entry.Text,
-				})
-			}
-		}
-	}
-	for _, entry := range world.WorldbookEntries {
-		if entry.Enabled && strings.TrimSpace(entry.Title) != "演绎剧本" {
-			assembly.Worldbooks = append(assembly.Worldbooks, struct{ ID, Name, Content string }{entry.ID, entry.Title, entry.Body})
-		}
-	}
+	assembly.CorpusEntries = collectAssemblyCorpus(settings, projectID)
+	assembly.Worldbooks = collectAssemblyWorldbooks(world)
 	assembly.Characters = ActiveCharacters(world)
 
 	trimmedRules := strings.TrimSpace(world.LongTermRules)
-	hashValid := true
-	if world.SummarySourceHash != "" {
-		hashValid = len(world.SummarySourceMessageKeys) > 0
-		for _, key := range world.SummarySourceMessageKeys {
-			if !strings.HasPrefix(key, "user:") {
-				hashValid = false
-				break
-			}
-		}
-		if hashValid {
-			hashValid = (models.SummaryKey{}).SourceHash(world.SummarySourceMessageKeys) == world.SummarySourceHash
-		}
-	}
-	if world.SummaryEnabled && world.SummaryRulesVersion == 1 && trimmedRules != "" && trimmedRules != MarkerNoLongTermRules && hashValid {
+	if world.SummaryEnabled && world.SummaryRulesVersion == 1 && trimmedRules != "" &&
+		trimmedRules != MarkerNoLongTermRules && summarySourceHashValid(world) {
 		assembly.ConversationSummary = world.LongTermRules
 	}
 
 	assembly.Body = manuscript
 	assembly.BodyRange = bodyRange
 	return assembly
+}
+
+func collectAssemblySkills(settings models.AppSettings) []struct{ ID, Name, Content string } {
+	var out []struct{ ID, Name, Content string }
+	if len(settings.Skills) > 0 {
+		for _, skill := range settings.Skills {
+			if skill.Enabled {
+				out = append(out, struct{ ID, Name, Content string }{skill.ID, skill.Name, skill.Content})
+			}
+		}
+		return out
+	}
+	for _, profile := range settings.EffectiveSkillProfiles() {
+		if profile.Enabled {
+			out = append(out, struct{ ID, Name, Content string }{profile.ID, profile.Name, profile.Prompt})
+		}
+	}
+	return out
+}
+
+func collectAssemblyCorpus(
+	settings models.AppSettings,
+	projectID string,
+) []struct{ LibraryID, LibraryName, EntryID, EntryName, Category, Text string } {
+	if !settings.CorpusEnabled {
+		return nil
+	}
+	var out []struct{ LibraryID, LibraryName, EntryID, EntryName, Category, Text string }
+	for _, library := range settings.CorpusLibraries {
+		if !library.Enabled {
+			continue
+		}
+		if library.ProjectID != nil && *library.ProjectID != projectID {
+			continue
+		}
+		for _, entry := range library.Entries {
+			if strings.TrimSpace(entry.Text) == "" {
+				continue
+			}
+			out = append(out, struct{ LibraryID, LibraryName, EntryID, EntryName, Category, Text string }{
+				library.ID, library.Name, entry.ID, entry.Title, entry.Category, entry.Text,
+			})
+		}
+	}
+	return out
+}
+
+func collectAssemblyWorldbooks(world models.WorldBook) []struct{ ID, Name, Content string } {
+	var out []struct{ ID, Name, Content string }
+	if len(world.WorldbookEntries) > 0 {
+		out = make([]struct{ ID, Name, Content string }, 0, len(world.WorldbookEntries))
+	}
+	for _, entry := range world.WorldbookEntries {
+		if entry.Enabled && strings.TrimSpace(entry.Title) != "演绎剧本" {
+			out = append(out, struct{ ID, Name, Content string }{entry.ID, entry.Title, entry.Body})
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func summarySourceHashValid(world models.WorldBook) bool {
+	if world.SummarySourceHash == "" {
+		return true
+	}
+	if len(world.SummarySourceMessageKeys) == 0 {
+		return false
+	}
+	for _, key := range world.SummarySourceMessageKeys {
+		if !strings.HasPrefix(key, "user:") {
+			return false
+		}
+	}
+	return (models.SummaryKey{}).SourceHash(world.SummarySourceMessageKeys) == world.SummarySourceHash
 }
 
 // WithSourceDocuments attaches enabled LocalSourceDocuments to the assembly.
@@ -99,11 +130,6 @@ func (a PromptAssembly) WithSourceDocuments(docs []models.LocalSourceDocument) P
 		})
 	}
 	return a
-}
-
-// FromSimple is the world-only mapping used by tests and simple callers.
-func FromSimple(world models.WorldBook, manuscript string) PromptAssembly {
-	return From(world, manuscript, "", models.AppSettings{}, "", nil, FullBodyRange())
 }
 
 // MergePlotOutline merges world.PlotOutline and rendered event cards per
@@ -312,58 +338,70 @@ func appendBodyAndReferenceBlocks(blocks []PromptBlock, a PromptAssembly) []Prom
 
 // SystemPrompt joins the blocks with a blank line.
 func SystemPrompt(blocks []PromptBlock) string {
-	rendered := make([]string, 0, len(blocks))
-	for _, block := range blocks {
-		if text := block.Rendered(); text != "" {
-			rendered = append(rendered, text)
-		}
-	}
-	return strings.Join(rendered, "\n\n")
+	return renderSystemPrompt(blocks, false)
 }
 
-// WritingPrefixMessages builds the system side plus the read-only user blocks.
-func WritingPrefixMessages(a PromptAssembly, fewShotMessages []models.LLMMessage) []models.LLMMessage {
-	blocks := WritingBlocks(a)
-	blocks = append(blocks, a.AppendedBlocks...)
-	return WritingPrefixFromBlocks(blocks, fewShotMessages)
+func renderSystemPrompt(blocks []PromptBlock, skipUserBlocks bool) string {
+	size := 0
+	rendered := 0
+	for _, block := range blocks {
+		if !includeSystemBlock(block, skipUserBlocks) {
+			continue
+		}
+		if rendered > 0 {
+			size += len("\n\n")
+		}
+		size += systemBlockSize(block)
+		rendered++
+	}
+	if rendered == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.Grow(size)
+	for _, block := range blocks {
+		if !includeSystemBlock(block, skipUserBlocks) {
+			continue
+		}
+		if out.Len() > 0 {
+			out.WriteString("\n\n")
+		}
+		writeSystemBlock(&out, block)
+	}
+	return out.String()
+}
+
+func includeSystemBlock(block PromptBlock, skipUserBlocks bool) bool {
+	if block.Body == "" {
+		return false
+	}
+	return !skipUserBlocks || !isUserMessageBlock(block)
+}
+
+func systemBlockSize(block PromptBlock) int {
+	size := len(block.Body)
+	if !block.HasOwnHeading && block.Title != "" {
+		size += len("# ") + len(block.Title) + len("\n")
+	}
+	return size
+}
+
+func writeSystemBlock(out *strings.Builder, block PromptBlock) {
+	if !block.HasOwnHeading && block.Title != "" {
+		out.WriteString("# ")
+		out.WriteString(block.Title)
+		out.WriteByte('\n')
+	}
+	out.WriteString(block.Body)
 }
 
 // WritingPrefixFromBlocks partitions already-built (and optionally filtered)
 // blocks into system and read-only user context messages.
 func WritingPrefixFromBlocks(blocks []PromptBlock, fewShotMessages []models.LLMMessage) []models.LLMMessage {
-	isUserSide := func(block PromptBlock) bool {
-		switch block.Key {
-		case "body:authoritative", "task:continuation-anchor", "world:imitation-template":
-			return true
-		}
-		return block.Category == CategoryChatHistory ||
-			block.Category == CategoryAuthoritativeBody ||
-			block.Key == "summary:long-term" ||
-			strings.HasPrefix(block.Key, "summary:conversation:")
-	}
-
-	var systemBlocks, contextUserBlocks []PromptBlock
-	for _, block := range blocks {
-		if isUserSide(block) {
-			contextUserBlocks = append(contextUserBlocks, block)
-		} else {
-			systemBlocks = append(systemBlocks, block)
-		}
-	}
-	ordered := make([]PromptBlock, 0, len(contextUserBlocks))
-	for _, block := range contextUserBlocks {
-		if block.Key != "world:imitation-template" {
-			ordered = append(ordered, block)
-		}
-	}
-	for _, block := range contextUserBlocks {
-		if block.Key == "world:imitation-template" {
-			ordered = append(ordered, block)
-		}
-	}
+	ordered := orderedUserBlocks(blocks)
 
 	prefix := make([]models.LLMMessage, 0, 1+len(fewShotMessages)+len(ordered))
-	if system := SystemPrompt(systemBlocks); system != "" {
+	if system := renderSystemPrompt(blocks, true); system != "" {
 		prefix = append(prefix, models.SystemMessage(system))
 	}
 	prefix = append(prefix, fewShotMessages...)
@@ -375,26 +413,42 @@ func WritingPrefixFromBlocks(blocks []PromptBlock, fewShotMessages []models.LLMM
 	return prefix
 }
 
-// WritingMessages builds prefix + history + the current user instruction.
-func WritingMessages(a PromptAssembly, history []models.LLMMessage, userInstruction string, fewShotMessages []models.LLMMessage) []models.LLMMessage {
-	messages := WritingPrefixMessages(a, fewShotMessages)
-	messages = append(messages, history...)
-	if userInstruction != "" {
-		messages = append(messages, models.UserMessage(userInstruction))
+func isUserMessageBlock(block PromptBlock) bool {
+	switch block.Key {
+	case "body:authoritative", "task:continuation-anchor", "world:imitation-template":
+		return true
 	}
-	return messages
+	return block.Category == CategoryChatHistory ||
+		block.Category == CategoryAuthoritativeBody ||
+		block.Key == "summary:long-term" ||
+		strings.HasPrefix(block.Key, "summary:conversation:")
 }
 
-// ContinueFragmentMessages injects the last 2000 code points as an
-// assistant prefill and asks the model to continue it.
-func ContinueFragmentMessages(a PromptAssembly, history []models.LLMMessage, fragment string, fewShotMessages []models.LLMMessage) []models.LLMMessage {
-	if fragment == "" {
-		return WritingMessages(a, history, ContinueLatestBubbleInstruction, fewShotMessages)
+func orderedUserBlocks(blocks []PromptBlock) []PromptBlock {
+	userCount := 0
+	for _, block := range blocks {
+		if isUserMessageBlock(block) {
+			userCount++
+		}
 	}
-	messages := WritingMessages(a, history, "", fewShotMessages)
-	messages = append(messages, models.AssistantMessage(CodePointTail(fragment, 2000)))
-	messages = append(messages, models.UserMessage(ContinueLastFragmentInstruction))
-	return messages
+	userBlocks := make([]PromptBlock, 0, userCount)
+	for _, block := range blocks {
+		if isUserMessageBlock(block) {
+			userBlocks = append(userBlocks, block)
+		}
+	}
+	ordered := make([]PromptBlock, 0, len(userBlocks))
+	for _, block := range userBlocks {
+		if block.Key != "world:imitation-template" {
+			ordered = append(ordered, block)
+		}
+	}
+	for _, block := range userBlocks {
+		if block.Key == "world:imitation-template" {
+			ordered = append(ordered, block)
+		}
+	}
+	return ordered
 }
 
 // ActiveCharacters keeps enabled cards whose group is enabled.

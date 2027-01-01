@@ -301,6 +301,7 @@ func (c *shelfController) applyProjectSnapshot(snapshot projectSnapshot) {
 		a.Toast("检测到未保存草稿，但与当前正文窗口不一致，已跳过恢复")
 	}
 	a.session = NewSession(snapshot.project, payload, snapshot.source, snapshot.translations)
+	a.session.reader.app = a
 	c.setOpenProjectID(snapshot.project.ID)
 	a.session.reader.readerWS = a.ws
 	a.pcCoreCtrl.refreshRuntime()

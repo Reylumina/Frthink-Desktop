@@ -10,15 +10,14 @@ import (
 )
 
 // Preview flattens line breaks into Chinese semicolons and clips the result to
-// limit runes, appending an ellipsis when content was dropped.
+// limit runes, appending an ellipsis when content was dropped. A non-positive
+// limit returns an empty string.
 func Preview(text string, limit int) string {
-	limit = max(limit, 0)
+	if limit <= 0 {
+		return ""
+	}
 	if !strings.ContainsAny(text, "\r\n") {
-		clipped, truncated := clipRunes(text, limit)
-		if truncated {
-			return clipped + "…"
-		}
-		return clipped
+		return TruncateRunes(text, limit)
 	}
 	var out strings.Builder
 	runes := 0
@@ -27,10 +26,9 @@ func Preview(text string, limit int) string {
 		if part == "" {
 			continue
 		}
-		if out.Len() > 0 {
+		if runes > 0 {
 			if runes >= limit {
-				out.WriteString("…")
-				return out.String()
+				return out.String() + "…"
 			}
 			out.WriteString("；")
 			runes++
@@ -39,8 +37,34 @@ func Preview(text string, limit int) string {
 		out.WriteString(clipped)
 		runes += utf8.RuneCountInString(clipped)
 		if truncated {
-			out.WriteString("…")
-			return out.String()
+			return out.String() + "…"
+		}
+	}
+	return out.String()
+}
+
+// InlinePreview collapses runs of Unicode whitespace to single spaces and
+// clips the result to limit runes, appending an ellipsis when content was
+// dropped. A non-positive limit returns an empty string.
+func InlinePreview(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	var out strings.Builder
+	runes := 0
+	for field := range strings.FieldsSeq(text) {
+		if runes > 0 {
+			if runes+1 >= limit {
+				return out.String() + "…"
+			}
+			out.WriteByte(' ')
+			runes++
+		}
+		clipped, truncated := clipRunes(field, limit-runes)
+		out.WriteString(clipped)
+		runes += utf8.RuneCountInString(clipped)
+		if truncated {
+			return out.String() + "…"
 		}
 	}
 	return out.String()
@@ -124,11 +148,8 @@ func HeadRunes(s string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
 	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	return string(r[:maxRunes])
+	clipped, _ := clipRunes(s, maxRunes)
+	return clipped
 }
 
 // TailRunes returns at most the last maxRunes runes of s.
@@ -136,11 +157,28 @@ func TailRunes(s string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
 	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
+	start := len(s)
+	for range maxRunes {
+		if start == 0 {
+			break
+		}
+		_, size := utf8.DecodeLastRuneInString(s[:start])
+		start -= size
 	}
-	return string(r[len(r)-maxRunes:])
+	return s[start:]
+}
+
+// TruncateRunes returns the first maxRunes runes of s, appending an ellipsis
+// when content was dropped. A non-positive limit returns an empty string.
+func TruncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	clipped, truncated := clipRunes(s, maxRunes)
+	if truncated {
+		return clipped + "…"
+	}
+	return clipped
 }
 
 func clipRunes(text string, limit int) (string, bool) {

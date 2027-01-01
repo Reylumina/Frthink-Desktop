@@ -49,52 +49,72 @@ func arcConditionMatches(world World, cond *ArcCondition) bool {
 	if cond == nil {
 		return false
 	}
-	hasAny := false
-	if cond.Slot != "" {
-		hasAny = true
-		if world.Clock.Slot != cond.Slot {
-			return false
-		}
+	matched, active := arcSlotCondition(world, cond)
+	if active && !matched {
+		return false
 	}
-	if locID := strings.TrimSpace(cond.LocationID); locID != "" {
-		hasAny = true
-		if world.PlayerLocationID != locID {
-			return false
-		}
+	hasAny := active
+	matched, active = arcLocationCondition(world, cond)
+	if active && !matched {
+		return false
 	}
-	if numID := strings.TrimSpace(cond.NumberID); numID != "" {
-		hasAny = true
-		found := false
-		for _, n := range world.Numbers {
-			if n.ID == numID {
-				if cond.MinValue != nil && n.Value < *cond.MinValue {
-					return false
-				}
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
+	hasAny = hasAny || active
+	matched, active = arcNumberCondition(world, cond)
+	if active && !matched {
+		return false
 	}
-	if varKey := strings.TrimSpace(cond.VarKey); varKey != "" {
-		hasAny = true
-		found := false
-		for _, v := range world.Variables {
-			if v.ID == varKey {
-				if v.Value != cond.VarValue {
-					return false
-				}
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
+	hasAny = hasAny || active
+	matched, active = arcVariableCondition(world, cond)
+	if active && !matched {
+		return false
 	}
-	return hasAny
+	return hasAny || active
+}
+
+func arcSlotCondition(world World, cond *ArcCondition) (matched, active bool) {
+	if cond.Slot == "" {
+		return false, false
+	}
+	return world.Clock.Slot == cond.Slot, true
+}
+
+func arcLocationCondition(world World, cond *ArcCondition) (matched, active bool) {
+	locID := strings.TrimSpace(cond.LocationID)
+	if locID == "" {
+		return false, false
+	}
+	return world.PlayerLocationID == locID, true
+}
+
+func arcNumberCondition(world World, cond *ArcCondition) (matched, active bool) {
+	numID := strings.TrimSpace(cond.NumberID)
+	if numID == "" {
+		return false, false
+	}
+	for _, n := range world.Numbers {
+		if n.ID != numID {
+			continue
+		}
+		if cond.MinValue != nil && n.Value < *cond.MinValue {
+			return false, true
+		}
+		return true, true
+	}
+	return false, true
+}
+
+func arcVariableCondition(world World, cond *ArcCondition) (matched, active bool) {
+	varKey := strings.TrimSpace(cond.VarKey)
+	if varKey == "" {
+		return false, false
+	}
+	for _, v := range world.Variables {
+		if v.ID != varKey {
+			continue
+		}
+		return v.Value == cond.VarValue, true
+	}
+	return false, true
 }
 
 // ApplyTopicHint creates or updates a DialogueTopic for charID from an NPC's
@@ -185,55 +205,73 @@ func AdvanceCharacterSchedules(world *World, chars []models.CharacterCard) []str
 		if cs.Deceased || cs.Locked {
 			continue
 		}
-		var matched *models.CharacterScheduleSlot
-		for i := range card.Schedule {
-			if ds, ok := ParseDaySlot(card.Schedule[i].Slot); ok && ds == world.Clock.Slot {
-				matched = &card.Schedule[i]
-				break
-			}
-		}
-		if matched == nil {
+		record, summary, changed := advanceCharacterSchedule(world, card, cs, nowLabel)
+		if !changed {
 			continue
 		}
-		nextLoc := strings.TrimSpace(matched.LocationID)
-		nextAct := strings.TrimSpace(matched.Activity)
-		locChanged := nextLoc != "" && nextLoc != cs.LocationID
-		actChanged := nextAct != "" && nextAct != cs.DailyActivity
-		if !locChanged && !actChanged {
-			continue
-		}
-		if nextLoc != "" {
-			cs.LocationID = nextLoc
-		}
-		if nextAct != "" {
-			cs.DailyActivity = nextAct
-		}
-		world.CharacterStates[card.ID] = cs
-
-		charName := cmpOr(card.Name, card.ID)
-		locName := locationDisplayName(*world, cs.LocationID)
-		var summary string
-		switch {
-		case locChanged && nextAct != "":
-			summary = fmt.Sprintf("%s前往%s（%s）", charName, locName, nextAct)
-		case locChanged:
-			summary = fmt.Sprintf("%s前往%s", charName, locName)
-		default:
-			summary = fmt.Sprintf("%s正在%s", charName, nextAct)
-		}
-
-		world.BackgroundRecords = append(world.BackgroundRecords, BackgroundRecord{
-			ID:             "sched:" + models.NewID()[:8],
-			Time:           nowLabel,
-			ParticipantIDs: []string{card.ID},
-			LocationID:     cs.LocationID,
-			Summary:        summary,
-			Kind:           "schedule",
-		})
+		world.BackgroundRecords = append(world.BackgroundRecords, record)
 		changes = append(changes, summary)
 	}
 	capBackgroundRecords(world)
 	return changes
+}
+
+func advanceCharacterSchedule(
+	world *World,
+	card models.CharacterCard,
+	cs CharacterState,
+	nowLabel string,
+) (BackgroundRecord, string, bool) {
+	matched := matchingScheduleSlot(card.Schedule, world.Clock.Slot)
+	if matched == nil {
+		return BackgroundRecord{}, "", false
+	}
+	nextLoc := strings.TrimSpace(matched.LocationID)
+	nextAct := strings.TrimSpace(matched.Activity)
+	locChanged := nextLoc != "" && nextLoc != cs.LocationID
+	actChanged := nextAct != "" && nextAct != cs.DailyActivity
+	if !locChanged && !actChanged {
+		return BackgroundRecord{}, "", false
+	}
+	if nextLoc != "" {
+		cs.LocationID = nextLoc
+	}
+	if nextAct != "" {
+		cs.DailyActivity = nextAct
+	}
+	world.CharacterStates[card.ID] = cs
+	summary := scheduleChangeSummary(*world, card, cs, locChanged, nextAct)
+	record := BackgroundRecord{
+		ID:             "sched:" + models.NewID()[:8],
+		Time:           nowLabel,
+		ParticipantIDs: []string{card.ID},
+		LocationID:     cs.LocationID,
+		Summary:        summary,
+		Kind:           "schedule",
+	}
+	return record, summary, true
+}
+
+func matchingScheduleSlot(schedule []models.CharacterScheduleSlot, slot DaySlot) *models.CharacterScheduleSlot {
+	for i := range schedule {
+		if ds, ok := ParseDaySlot(schedule[i].Slot); ok && ds == slot {
+			return &schedule[i]
+		}
+	}
+	return nil
+}
+
+func scheduleChangeSummary(world World, card models.CharacterCard, cs CharacterState, locChanged bool, nextAct string) string {
+	charName := cmpOr(card.Name, card.ID)
+	locName := locationDisplayName(world, cs.LocationID)
+	switch {
+	case locChanged && nextAct != "":
+		return fmt.Sprintf("%s前往%s（%s）", charName, locName, nextAct)
+	case locChanged:
+		return fmt.Sprintf("%s前往%s", charName, locName)
+	default:
+		return fmt.Sprintf("%s正在%s", charName, nextAct)
+	}
 }
 
 func capBackgroundRecords(world *World) {
@@ -294,54 +332,69 @@ func ResolveEvent(world *World, eventID string) {
 //     substring match against inputText or current location name).
 func FilterRoleplayWorldbook(world World, entries []models.WorldbookEntry, presentCharIDs []string, inputText string) []models.WorldbookEntry {
 	var out []models.WorldbookEntry
+	presentSet := roleplayCharacterSet(presentCharIDs)
 	lowerInput := strings.ToLower(inputText)
 	lowerLoc := strings.ToLower(locationDisplayName(world, world.PlayerLocationID))
-	presentSet := make(map[string]struct{}, len(presentCharIDs))
-	for _, id := range presentCharIDs {
-		if id != "" {
-			presentSet[id] = struct{}{}
-		}
-	}
-
-	for _, e := range entries {
-		if !e.Enabled {
-			continue
-		}
-		mode := strings.ToUpper(strings.TrimSpace(e.RoleplayMountMode))
-		if mode == "OFF" || mode == "DISABLED" {
-			continue
-		}
-		if mode == "" || mode == "ALWAYS" {
-			out = append(out, e)
-			continue
-		}
-		if mode != "TRIGGERED" && mode != "PROGRESSIVE" {
-			continue
-		}
-		matched := false
-		if len(e.RoleplayLocationIDs) > 0 && slices.Contains(e.RoleplayLocationIDs, world.PlayerLocationID) {
-			matched = true
-		}
-		if !matched && len(e.RoleplayCharacterIDs) > 0 {
-			for _, cid := range e.RoleplayCharacterIDs {
-				if _, ok := presentSet[cid]; ok {
-					matched = true
-					break
-				}
-			}
-		}
-		if !matched && len(e.RoleplayKeywords) > 0 {
-			for _, kw := range e.RoleplayKeywords {
-				lowKW := strings.ToLower(strings.TrimSpace(kw))
-				if lowKW != "" && (strings.Contains(lowerInput, lowKW) || strings.Contains(lowerLoc, lowKW)) {
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
-			out = append(out, e)
+	for _, entry := range entries {
+		if roleplayWorldbookMounted(world, entry, presentSet, lowerInput, lowerLoc) {
+			out = append(out, entry)
 		}
 	}
 	return out
+}
+
+func roleplayCharacterSet(ids []string) map[string]struct{} {
+	present := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			present[id] = struct{}{}
+		}
+	}
+	return present
+}
+
+func roleplayWorldbookMounted(
+	world World,
+	entry models.WorldbookEntry,
+	present map[string]struct{},
+	lowerInput string,
+	lowerLoc string,
+) bool {
+	if !entry.Enabled {
+		return false
+	}
+	switch strings.ToUpper(strings.TrimSpace(entry.RoleplayMountMode)) {
+	case "", "ALWAYS":
+		return true
+	case "OFF", "DISABLED":
+		return false
+	case "TRIGGERED", "PROGRESSIVE":
+		return roleplayWorldbookTriggersMatch(world, entry, present, lowerInput, lowerLoc)
+	default:
+		return false
+	}
+}
+
+func roleplayWorldbookTriggersMatch(
+	world World,
+	entry models.WorldbookEntry,
+	present map[string]struct{},
+	lowerInput string,
+	lowerLoc string,
+) bool {
+	if len(entry.RoleplayLocationIDs) > 0 && slices.Contains(entry.RoleplayLocationIDs, world.PlayerLocationID) {
+		return true
+	}
+	for _, id := range entry.RoleplayCharacterIDs {
+		if _, ok := present[id]; ok {
+			return true
+		}
+	}
+	for _, keyword := range entry.RoleplayKeywords {
+		lowerKeyword := strings.ToLower(strings.TrimSpace(keyword))
+		if lowerKeyword != "" && (strings.Contains(lowerInput, lowerKeyword) || strings.Contains(lowerLoc, lowerKeyword)) {
+			return true
+		}
+	}
+	return false
 }

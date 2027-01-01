@@ -94,7 +94,7 @@ func continuationAnchorLabel(s *Session) string {
 
 func (c *writerController) bodyMenuPanel(s *Session, panel ui.Element) {
 	a := c.app
-	panel = stylePopover(panel, 252, Space3)
+	panel = kit.StylePopover(panel, 252, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
 			bodyMenuHeader(a)
@@ -333,10 +333,7 @@ func computeAnchorPrefixHash(ws *workspace.Service, s *Session) string {
 	if cursor <= 0 {
 		prefix = ""
 	} else {
-		runes := []rune(prefix)
-		if cursor < len(runes) {
-			prefix = string(runes[:cursor])
-		}
+		prefix = textutil.HeadRunes(prefix, cursor)
 	}
 	if s.manuscriptOffset() == 0 {
 		return workspace.AnchorPrefixHash(prefix)

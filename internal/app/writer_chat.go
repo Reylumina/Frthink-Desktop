@@ -46,7 +46,7 @@ func (c *writerController) chatTranscript(s *Session) {
 				ui.Dynamic(func() {
 					c.writerChatRev.Get()
 					if len(s.Payload.Messages) == 0 {
-						c.chatEmptyState(s)
+						c.chatEmptyState()
 					} else {
 						c.chatMessageList(s)
 					}
@@ -69,7 +69,7 @@ func (c *writerController) chatTranscript(s *Session) {
 	})
 }
 
-func (c *writerController) chatEmptyState(s *Session) {
+func (c *writerController) chatEmptyState() {
 	a := c.app
 	ui.Column().Style(
 		style.Grow(1),
@@ -100,20 +100,17 @@ func (c *writerController) chatEmptyState(s *Session) {
 				style.Padding(Space1, 0, 0, 0),
 			).Children(func() {
 				ui.For([]string{"接着正文往下写", "先梳理这一章的冲突", "细化当前场景的动作描写"}, func(prompt string) string { return prompt }, func(prompt string) {
-					c.starterPromptChip(s, prompt)
+					writerview.StarterPromptChip(prompt, c)
 				})
 			})
 		})
 	})
 }
 
-func (c *writerController) starterPromptChip(s *Session, prompt string) {
-	a := c.app
-	writerview.StarterPromptChip(prompt, func() {
-		s.setDraft(prompt)
-		s.Payload.ComposerDraft = prompt
-		s.scheduleSave(a)
-	})
+func (c *writerController) UseStarterPrompt(prompt string) {
+	c.session.setDraft(prompt)
+	c.session.Payload.ComposerDraft = prompt
+	c.session.scheduleSave(c.app)
 }
 
 func (c *writerController) chatMessageList(s *Session) {
@@ -153,29 +150,33 @@ func (c *writerController) chatMessageList(s *Session) {
 }
 
 func (c *writerController) chatStreamErrorBanner(s *Session) {
-	a := c.app
-	var onRetry func()
-	if !s.Streaming {
-		if id := lastAssistantMessageID(s); id != "" {
-			onRetry = func() {
-				s.Regenerate(a, id)
-			}
-		}
-	}
 	writerview.RenderFaultBanner(writerview.FaultBannerProps{
 		Category:   s.StreamFaultCategory,
 		Summary:    s.StreamFaultSummary,
 		Detail:     s.StreamError,
 		CauseChain: s.StreamFaultCauseChain,
-		OnRetry:    onRetry,
-		OnCopyError: func(detail string) {
-			a.copyMessageText(detail)
-		},
-		OnDismiss: func() {
-			clearStreamFault(s)
-			bumpRevSignal(a, &c.writerChatRev)
-		},
+		CanRetry:   !s.Streaming && lastAssistantMessageID(s) != "",
+		Actions:    c,
 	})
+}
+
+func (c *writerController) RetryStream() {
+	s := c.session
+	if s.Streaming {
+		return
+	}
+	if id := lastAssistantMessageID(s); id != "" {
+		s.Regenerate(c.app, id)
+	}
+}
+
+func (c *writerController) CopyError(detail string) {
+	c.app.copyMessageText(detail)
+}
+
+func (c *writerController) DismissStreamFault() {
+	clearStreamFault(c.session)
+	bumpRevSignal(c.app, &c.writerChatRev)
 }
 
 func lastAssistantMessageID(s *Session) string {
@@ -292,10 +293,7 @@ func (c *writerController) composerActions(s *Session, narrow bool) {
 		c.composerModelPill()
 		ui.Dynamic(func() {
 			c.writerControlsRev.Get()
-			writerview.RenderEnhancedToggle(c.enhancedMode, func(mode string) {
-				c.enhancedMode = mode
-				bumpRevSignal(a, &c.writerControlsRev)
-			})
+			writerview.RenderEnhancedToggle(c.enhancedMode, c)
 		})
 		ui.Spacer().Style(style.Grow(1))
 		ui.Dynamic(func() {
@@ -315,11 +313,16 @@ func (c *writerController) composerActions(s *Session, narrow bool) {
 				})
 				return
 			}
-			writerview.SendButton("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
+			kit.PrimaryButtonHeight("发送", ControlHeight).Tooltip("发送指令（Ctrl+Enter）").OnClick(func() {
 				c.sendComposer(s)
 			})
 		})
 	})
+}
+
+func (c *writerController) SelectEnhancedMode(mode string) {
+	c.enhancedMode = mode
+	bumpRevSignal(c.app, &c.writerControlsRev)
 }
 
 func (c *writerController) sendComposer(s *Session) {
@@ -549,7 +552,7 @@ func (c *writerController) userMessageRow(s *Session, message *models.ChatMessag
 func (c *writerController) userMessageBubble(message *models.ChatMessage) {
 	a := c.app
 	ctx := ui.Current()
-	typography := a.bodyTypography()
+	typography := a.BodyTypography()
 	bodySize := float32(typography.FontSize)
 	bodyLine := float32(typography.LineHeight)
 	gap := float32(typography.ParagraphGap)
@@ -625,9 +628,9 @@ func (c *writerController) userActionsMenu(s *Session, message *models.ChatMessa
 		m.Item("撤回", func() {
 			c.withdrawMessage(s, message.ID)
 		})
-		m.Separator()
+		kit.HairlineRule()
 		c.addContextModeMenuItems(m, s, message)
-		m.Separator()
+		kit.HairlineRule()
 		m.Item("多选消息", func() {
 			c.beginChatSelection(s, message.ID)
 		})
