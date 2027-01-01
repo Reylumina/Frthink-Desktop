@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/settingsview"
@@ -62,20 +64,25 @@ func (c *archiveController) setArchiveProject(id string) {
 func (c *archiveController) settingsStorageBody() {
 	projects := c.app.shelf.visibleProjects(false)
 	trashed := c.app.shelf.visibleProjects(true)
-	if !c.storageMeasured && !c.storageBusy {
-		c.measureStorage()
-	}
+	storage := ui.NewAsync(c.storageRefresh.Get, func(ctx context.Context, _ uint64) (int64, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		ws := c.app.ws
+		if ws == nil {
+			return 0, nil
+		}
+		stats, _ := ws.MeasureStorage()
+		return stats.Bytes, nil
+	})
 	ui.Dynamic(func() {
 		c.rev.Get()
 		settingsview.StorageSection(settingsview.StorageProps{
 			ProjectCount: len(projects),
 			TrashedCount: len(trashed),
-			StorageBytes: c.storageBytes,
-			StorageBusy:  c.storageBusy,
+			Storage:      storage,
 			OnRecalc: func() {
-				c.storageMeasured = false
-				c.measureStorage()
-				c.bumpRev()
+				writeSignal(c.app, &c.storageRefresh, c.storageRefresh.Peek()+1)
 			},
 			UsageCard:   c.app.settingsCtrl.tokenUsageCard,
 			Diagnostics: c.app.pcCoreCtrl.diagnosticsCard,
@@ -111,27 +118,4 @@ func (c *archiveController) settingsAboutBody() {
 			},
 		})
 	})
-}
-
-// measureStorage walks the settings directory on a goroutine and posts the
-// total back to the UI thread. The walk reads metadata only, so a library of a
-// few hundred books costs a directory scan rather than a parse, and a stale run
-// cannot overwrite the result of a newer one.
-func (c *archiveController) measureStorage() {
-	c.storageRun++
-	run := c.storageRun
-	c.storageBusy = true
-	ws := c.app.ws
-	go func() {
-		stats, _ := ws.MeasureStorage()
-		c.app.runOnUI(func() {
-			if run != c.storageRun {
-				return
-			}
-			c.storageBytes = stats.Bytes
-			c.storageMeasured = true
-			c.storageBusy = false
-			c.bumpRev()
-		})
-	}()
 }

@@ -23,18 +23,18 @@
         "exitCode": 0
       },
       "complexityBaseline": {
-        "findings": 245,
-        "gocognit": 238,
+        "findings": 242,
+        "gocognit": 235,
         "gocyclo": 7,
         "file": "lint_baseline.json"
       },
       "strictLint": {
-        "issues": 277,
+        "issues": 274,
         "exitCode": 1,
         "byLinter": {
           "bodyclose": 5,
           "errcheck": 21,
-          "gocognit": 238,
+          "gocognit": 235,
           "gocyclo": 7,
           "nilerr": 6
         },
@@ -51,7 +51,7 @@
       "residual": {}
     },
     "complexity": {
-      "uniqueFunctionsAtThreshold": 245,
+      "uniqueFunctionsAtThreshold": 242,
       "coreFindings": 98,
       "coreMaxCognitive": {
         "value": 56,
@@ -69,11 +69,18 @@
     },
     "tests": {
       "status": "pass",
-      "testFiles": 37,
-      "testFunctions": 152,
+      "testFiles": 38,
+      "testFunctions": 155,
       "passingTestPackages": 17,
       "failedPackages": 0,
       "skipped": 0
+    },
+    "mygoNative": {
+      "productionGoroutines": 55,
+      "newAsync": 2,
+      "loading": 2,
+      "errored": 3,
+      "isPending": 2
     },
     "architectureMetrics": {
       "appFiles": 105,
@@ -405,6 +412,51 @@
         "coreComplexityFindings": 98,
         "testFiles": 37,
         "testFunctions": 152
+      }
+    },
+    {
+      "name": "MyGo Async Settings Reads",
+      "before": {
+        "strictLintIssues": 277,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 238,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 245,
+        "coreComplexityFindings": 98,
+        "testFiles": 37,
+        "testFunctions": 152,
+        "mygoNative": {
+          "productionGoroutines": 57,
+          "newAsync": 0,
+          "loading": 0,
+          "errored": 1,
+          "isPending": 0
+        }
+      },
+      "after": {
+        "strictLintIssues": 274,
+        "strictLintByLinter": {
+          "bodyclose": 5,
+          "errcheck": 21,
+          "gocognit": 235,
+          "gocyclo": 7,
+          "nilerr": 6
+        },
+        "complexityFunctionsAtThreshold": 242,
+        "coreComplexityFindings": 98,
+        "testFiles": 38,
+        "testFunctions": 155,
+        "mygoNative": {
+          "productionGoroutines": 55,
+          "newAsync": 2,
+          "loading": 2,
+          "errored": 3,
+          "isPending": 2
+        }
       }
     }
   ]

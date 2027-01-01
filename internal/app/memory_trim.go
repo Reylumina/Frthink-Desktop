@@ -117,7 +117,6 @@ func (a *App) releaseInactiveMemory(aggressive bool) {
 	if !a.bookInfo.isOpen() {
 		a.bookInfo.Close()
 	}
-	a.rules.settleCache()
 	path := ""
 	if a.router != nil {
 		path = a.router.Path()

@@ -156,7 +156,6 @@ func (a *App) releaseReaderCache() {
 func (a *App) mainContent() {
 	c := ui.Current()
 	a.settleReaderCache()
-	a.rules.settleCache()
 	// On wide windows with the rail open, the active page rests as a seamless
 	// borderless rounded folio sheet on the deeper studio desk (pure tonal
 	// separation between p.Shell and p.Paper, zero seam or shadow clipping).

@@ -4,7 +4,8 @@
 
 - Last completed round: **Round 5 — Data-Driven Performance Optimization**
 - Follow-up cleanup: **SettleTurn and decodeArchiveV2 — Completed**;
-  **applyRelationshipChanges and MatchPortraitVariant — Completed**
+  **applyRelationshipChanges and MatchPortraitVariant — Completed**;
+  **MyGo Async Settings Reads — Completed**
 - Baseline commit: `c17a035` (`main`, with pre-existing uncommitted working-tree changes preserved untouched)
 - Toolchain: Go `1.27.3`, `CGO_ENABLED=0`, Windows amd64
 - Metrics source of truth: `METRICS_BASELINE.json`
@@ -217,6 +218,110 @@ New baseline test files contribute 0 strict findings.
   gocognit 151), closure/nil/error conventions, and handwritten helper cleanup.
 - Round 5: pprof/benchmark-driven memory, lock, and allocation optimization.
 - Existing uncommitted Python-to-Go tooling migration remains untouched.
+
+## Follow-up — MyGo Async Settings Reads — Completed
+
+### Goal and Boundaries
+
+Replace hand-managed goroutines, sequence counters, and cache flags in the
+settings storage and long-term-rules pages with MyGo
+`v1.0.0-beta.15` async primitives. Preserve page copy, loading/results
+semantics, silent storage-measurement error handling, and project selection
+fallback behavior. No package-boundary redesign, new feature, or new
+dependency.
+
+Files changed:
+
+- `internal/app/settings_data.go`
+- `internal/app/settings_storage.go`
+- `internal/app/settings_rules.go`
+- `internal/app/settingsview/data.go`
+- `internal/app/app_route.go`
+- `internal/app/memory_trim.go`
+- `internal/app/settings_async_baseline_test.go` (new)
+
+### Changes
+
+- Storage usage now uses component-owned `ui.NewAsync` with
+  `ui.Loading`, `ui.IsPending`, and a local `ui.Errored` boundary. The
+  refresh action advances a `ui.Signal` source key, so recalculation keeps the
+  previous value visible and reports pending until the new scan lands.
+- Long-term rules now load closed-book payloads with `ui.NewAsync`,
+  `ui.Loading`, `ui.IsPending`, and `ui.Errored`. Open-session rules still read
+  the live session directly. The Async key uses the project list captured by
+  the page, not a later shelf reorder, so selection and loading cannot disagree.
+- Deleted `archiveController.measureStorage` and its storage cache/run fields;
+  deleted `rulesController.world`, `storeCache`, `releaseCache`, `settleCache`,
+  all manual cache fields, and the two `memory_trim`/`app_route` cache-settle
+  call sites. Two production `go func` blocks were removed in the same change.
+- Errors from `workspace.Service.MeasureStorage` retain the old ignored-error
+  behavior; the local `ui.Errored` fallback keeps the storage card usable if
+  an Async fetch itself fails.
+
+### Baseline Tests Added Before Production Edits
+
+- `internal/app/settings_async_baseline_test.go` covers storage size display
+  and recalculation, empty project list, stored rules summary, save refresh,
+  and empty summary.
+- The two baseline test functions passed against the old implementation before
+  production edits. `TestRulesAsyncResetFallsBackToFirstProject` was added
+  after independent review to pin the page-snapshot fallback rule.
+- No existing test assertions were changed; tests use `ui.NewTester`, no
+  `time.Sleep`, and no `//nolint`.
+
+### Independent Review
+
+- Independent review found and verified fixes for two selection-boundary
+  issues: `reset()` before fallback selection, and a shelf reorder between the
+  captured page projects and the live shelf.
+- Review confirmed the local storage error boundary and ignored-error
+  behavior. Reopening the storage tab intentionally rescans because the Async
+  is component-owned; this removes stale cross-tab cache state and cancels
+  result delivery on tab disposal.
+
+### Metrics
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Configured lint issues | 0 | 0 |
+| Strict lint issues | 277 | 274 |
+| Strict gocognit / gocyclo | 238 / 7 | 235 / 7 |
+| Unique complexity functions at threshold | 245 | 242 |
+| Core complexity findings | 98 | 98 |
+| `deadcode` unreachable functions | 0 | 0 |
+| Packages / internal edges | 48 / 176 | 48 / 176 |
+| Production `go func` occurrences | 57 | 55 |
+| Production `ui.NewAsync` | 0 | 2 |
+| Production `ui.Loading` | 0 | 2 |
+| Production `ui.Errored` | 1 | 3 |
+| Production `ui.IsPending` | 0 | 2 |
+| Test files / test functions | 37 / 152 | 38 / 155 |
+| `go build`, `go vet`, `go test -count=1`, `frthink check`, `arch`, strict lint, `deadcode` | pass | pass |
+
+`lint_baseline.json` was tightened by removing the three now sub-threshold
+functions (`settingsPage`, old `world`, and `StorageSection`). Core complexity
+is unchanged.
+
+### Conventions Adopted
+
+- Prefer MyGo `ui.NewAsync` for UI-owned one-shot file/network reads; let
+  `Loading`, `IsPending`, and `Errored` own loading/error boundaries instead of
+  controller-side `busy`/`run`/`cacheFailed` flags.
+- Async sources must read only captured/component-stable inputs; pass a
+  snapshot slice or explicit signal key when render logic and fetch logic need
+  to agree on selection.
+- Delete old manual async state and its lifecycle hooks in the same change that
+  introduces the MyGo Async owner; do not keep a parallel fallback path.
+
+### Deferred / Technical Debt
+
+- Storage `MeasureStorage` has no context-aware walk, so a tab switch cannot
+  interrupt an already-running directory walk. Reopening the tab starts a
+  fresh scan because the Async is component-owned; a future cache/service API
+  can add cross-tab reuse if profiling shows it matters.
+- Cover decoding and provider model/connection fetches still use imperative
+  goroutines in `internal/app`; migrate them in a later MyGo async wave after
+  measuring UI responsiveness and cancellation behavior.
 
 ## Follow-up — Formal Complexity Gate and Roleplay Package Cleanup — Completed
 

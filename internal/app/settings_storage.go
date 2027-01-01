@@ -13,13 +13,11 @@ type archiveController struct {
 	// archiveProjectSig lets the archive actions follow the selected book
 	// without rebuilding the settings page.
 	archiveProjectSig ui.Signal[string]
-	// rev wakes backup progress, status, and storage cards in place.
-	rev             ui.Signal[uint64]
-	storageBytes    int64
-	storageMeasured bool
-	storageBusy     bool
-	storageRun      int
-	fullImportBusy  bool
+	// rev wakes backup progress and status cards in place.
+	rev ui.Signal[uint64]
+	// storageRefresh makes the MyGo Async value fetch a fresh directory total.
+	storageRefresh ui.Signal[uint64]
+	fullImportBusy bool
 }
 
 func newArchiveController(a *App) *archiveController {

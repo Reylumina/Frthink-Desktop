@@ -195,8 +195,7 @@ func archiveProjectRow(p ArchiveProps) {
 type StorageProps struct {
 	ProjectCount int
 	TrashedCount int
-	StorageBytes int64
-	StorageBusy  bool
+	Storage      *ui.Async[int64]
 	OnRecalc     func()
 	UsageCard    func()
 	Diagnostics  func()
@@ -205,41 +204,61 @@ type StorageProps struct {
 // StorageSection renders the directory usage card followed by token usage and
 // diagnostics cards.
 func StorageSection(p StorageProps) {
-	ctx := ui.Current()
 	SectionShell(func() {
-		ModuleCard(ModuleHead{Title: "软件占用"}, func() {
-			value := FormatBytes(p.StorageBytes)
-			if p.StorageBusy {
-				value = "计算中…"
-			}
-			ValueRow("目录占用", value)
-			kit.HairlineRule()
-			ValueRow("书项目", fmt.Sprintf("%d 本（回收站 %d）", p.ProjectCount, p.TrashedCount))
-			kit.HairlineRule()
-			ui.Row().Style(style.Width(style.Fill)).Children(func() {
-				if p.StorageBusy {
-					ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
-						ui.Text("正在扫描目录…").Style(
-							style.FontSize(design.TypeCaptionSize),
-							style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkTertiary })),
-						)
-						kit.SkeletonBar().Style(style.Width(220))
+		if p.Storage == nil {
+			storageCard(p, 0, false)
+		} else {
+			ui.Errored(func(_ error, _ func()) {
+				storageCard(p, 0, false)
+			}, func() {
+				ui.Loading(func() {
+					storageCard(p, 0, true)
+				}, func() {
+					ui.Dynamic(func() {
+						bytes := p.Storage.Get()
+						busy := ui.IsPending(func() { p.Storage.Get() })
+						storageCard(p, bytes, busy)
 					})
-					return
-				}
-				kit.TextAction("重新计算").OnClick(func() {
-					if p.OnRecalc != nil {
-						p.OnRecalc()
-					}
 				})
 			})
-		})
+		}
 		if p.UsageCard != nil {
 			p.UsageCard()
 		}
 		if p.Diagnostics != nil {
 			p.Diagnostics()
 		}
+	})
+}
+
+func storageCard(p StorageProps, bytes int64, busy bool) {
+	ctx := ui.Current()
+	ModuleCard(ModuleHead{Title: "软件占用"}, func() {
+		value := FormatBytes(bytes)
+		if busy {
+			value = "计算中…"
+		}
+		ValueRow("目录占用", value)
+		kit.HairlineRule()
+		ValueRow("书项目", fmt.Sprintf("%d 本（回收站 %d）", p.ProjectCount, p.TrashedCount))
+		kit.HairlineRule()
+		ui.Row().Style(style.Width(style.Fill)).Children(func() {
+			if busy {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+					ui.Text("正在扫描目录…").Style(
+						style.FontSize(design.TypeCaptionSize),
+						style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkTertiary })),
+					)
+					kit.SkeletonBar().Style(style.Width(220))
+				})
+				return
+			}
+			kit.TextAction("重新计算").OnClick(func() {
+				if p.OnRecalc != nil {
+					p.OnRecalc()
+				}
+			})
+		})
 	})
 }
 
