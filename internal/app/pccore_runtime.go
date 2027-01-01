@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/settingsview"
+	"frthink/internal/core/diagnostics"
 	"frthink/internal/core/models"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/engine/workspace"
@@ -42,7 +43,7 @@ type coreRuntimeState struct {
 // pcCoreController owns the PC Core server, its published runtime state, LAN
 // address discovery cache, diagnostics export, and heavy distillation flow.
 type pcCoreController struct {
-	app               *App
+	app               *pcCorePort
 	pcCore            *runtime.PCCoreHost
 	coreState         atomic.Pointer[coreRuntimeState]
 	pcSyncMu          sync.Mutex
@@ -74,11 +75,53 @@ type pcCoreController struct {
 	rev               ui.Signal[uint64]
 }
 
+type pcCorePort struct {
+	*appLifecycleState
+	*appSessionState
+	*settingsService
+	ws            *workspace.Service
+	ai            *runtime.ProviderRuntime
+	diagnostics   *diagnostics.Recorder
+	confirm       *confirmController
+	fileDialog    *fileDialogController
+	providerCtrl  *providersController
+	shelf         *shelfController
+	world         *worldController
+	fnError       func(string)
+	fnToast       func(string)
+	fnCopy        func(string)
+	fnSchedule    func()
+	fnReady       func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+	fnInvalidate  func()
+	fnReplaceProj func(models.Project)
+	fnBumpSignal  func(*ui.Signal[uint64])
+}
+
+func (p *pcCorePort) Error(text string) { p.fnError(text) }
+
+func (p *pcCorePort) Toast(text string) { p.fnToast(text) }
+
+func (p *pcCorePort) copyMessageText(text string) { p.fnCopy(text) }
+
+func (p *pcCorePort) scheduleSettingsSave() { p.fnSchedule() }
+
+func (p *pcCorePort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
+	return p.fnReady(provider)
+}
+
+func (p *pcCorePort) Workspace() *workspace.Service { return p.ws }
+
+func (p *pcCorePort) invalidateSidebar() { p.fnInvalidate() }
+
+func (p *pcCorePort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
+
+func (p *pcCorePort) bumpSignal(sig *ui.Signal[uint64]) { p.fnBumpSignal(sig) }
+
 func (c *pcCoreController) bumpRev() {
 	if c.app.closed.Load() {
 		return
 	}
-	postSignal(c.app, func() {
+	c.app.postSignal(func() {
 		c.rev.Set(c.rev.Peek() + 1)
 	})
 }

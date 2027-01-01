@@ -24,7 +24,7 @@ type slotTaskResult[T any] struct {
 // the result to onDone on the UI thread. Passing timeout > 0 uses
 // slot.StartTimeout; otherwise slot.Start is used.
 func runSlotTask[T any](
-	a *App,
+	a slotTaskHost,
 	slot *taskrun.Slot,
 	kind taskrun.Kind,
 	label string,
@@ -32,10 +32,7 @@ func runSlotTask[T any](
 	work func(context.Context, uint64) (T, error),
 	onDone func(slotTaskResult[T]),
 ) uint64 {
-	parent := context.Background()
-	if a != nil {
-		parent = a.lifecycleContext()
-	}
+	parent := a.lifecycleContext()
 	var (
 		ctx    context.Context
 		run    uint64
@@ -46,9 +43,9 @@ func runSlotTask[T any](
 	} else {
 		ctx, run, cancel = slot.Start(parent)
 	}
-	if a != nil && a.tasks != nil && kind != "" {
-		a.tasks.Start(kind, run, label)
-		a.tasks.SetCancel(kind, run, cancel)
+	if tasks := a.taskRegistry(); tasks != nil && kind != "" {
+		tasks.Start(kind, run, label)
+		tasks.SetCancel(kind, run, cancel)
 	}
 	go func() {
 		defer cancel()
@@ -69,11 +66,7 @@ func runSlotTask[T any](
 				})
 			}
 		}
-		if a != nil {
-			a.Update(deliver)
-		} else {
-			deliver()
-		}
+		a.Update(deliver)
 	}()
 	return run
 }
@@ -81,9 +74,12 @@ func runSlotTask[T any](
 // postSignal runs fn immediately on the UI thread, or posts it to the next UI
 // frame when called from a background callback running inline for a headless
 // test.
-func postSignal(a *App, fn func()) {
-	if a != nil && a.window == nil && a.uiCtx != nil && a.offUI.Load() > 0 {
-		a.Update(fn)
+func (s *appLifecycleState) postSignal(fn func()) {
+	if s.closed.Load() {
+		return
+	}
+	if s.window == nil && s.uiCtx != nil && s.offUI.Load() > 0 {
+		s.Update(fn)
 		return
 	}
 	fn()
@@ -92,29 +88,33 @@ func postSignal(a *App, fn func()) {
 // writeSignal sets a UI signal from application code. A background callback
 // running inline for a headless test queues the write for the next UI frame,
 // so the reactive graph always runs on the UI goroutine.
-func writeSignal[T comparable](a *App, sig *ui.Signal[T], v T) {
+type signalPoster interface {
+	postSignal(func())
+}
+
+func writeSignal[T comparable](a signalPoster, sig *ui.Signal[T], v T) {
 	if sig == nil {
 		return
 	}
-	postSignal(a, func() {
+	a.postSignal(func() {
 		sig.Set(v)
 	})
 }
 
 // bumpRevSignal increments a fine-grained revision signal without rebuilding
 // the routed page. Safe to call from both UI handlers and worker goroutines.
-func bumpRevSignal(a *App, sig *ui.Signal[uint64]) {
-	if a == nil || sig == nil || a.closed.Load() {
+func bumpRevSignal(a signalPoster, sig *ui.Signal[uint64]) {
+	if sig == nil {
 		return
 	}
-	postSignal(a, func() {
+	a.postSignal(func() {
 		sig.Set(sig.Peek() + 1)
 	})
 }
 
 // syncSignal writes a changed persisted setting through an existing signal on
 // the UI thread, leaving a nil signal for its lazily creating getter.
-func syncSignal[T comparable](a *App, slot **ui.Signal[T], value T) {
+func syncSignal[T comparable](a signalPoster, slot **ui.Signal[T], value T) {
 	if *slot == nil || (*slot).Peek() == value {
 		return
 	}

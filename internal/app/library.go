@@ -9,12 +9,14 @@ import (
 
 	"frthink/internal/app/libraryview"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 )
 
 // shelfController owns the shelf's project list, reactive memos, cover cache,
 // scroll position and in-flight project open state.
 type shelfController struct {
-	app *App
+	app *shelfPort
 
 	projects         []models.Project
 	projectsStore    *ui.Store[[]models.Project]
@@ -48,7 +50,94 @@ type shelfController struct {
 	pendingRouteSwitch bool
 }
 
-func newShelfController(a *App) *shelfController {
+type shelfPort struct {
+	*appLifecycleState
+	*appSessionState
+	*settingsService
+	ws              *workspace.Service
+	router          *ui.Router
+	archive         *archiveController
+	bookInfo        *bookInfoController
+	confirm         *confirmController
+	corpus          *corpusController
+	overflowMenuKey *ui.Signal[string]
+	pcCoreCtrl      *pcCoreController
+	promptReview    *promptReviewController
+	railHidden      *ui.Signal[bool]
+	rewrite         *rewriteController
+	rules           *rulesController
+	world           *worldController
+	writer          *writerController
+	fnError         func(string)
+	fnToast         func(string)
+	fnInvalidate    func()
+	fnSidebar       func()
+	fnSaveSession   func()
+	fnPush          func(string)
+	fnReplace       func(string)
+	fnSwitch        func(string)
+	fnExport        func(models.Project)
+	fnExportBody    func(models.Project)
+	fnResetBook     func(models.Project)
+	fnGoBack        func(string)
+	fnScheduleSave  func()
+	fnBumpSignal    func(*ui.Signal[uint64])
+	fnReplaceProj   func(models.Project)
+	fnDiagnostic    func(models.DiagnosticEvent)
+	fnReady         func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+	fnRuntime       func() *runtime.ProviderRuntime
+	fnUIFont        func() string
+	fnContentWidth  func() float32
+	fnUpdateTitle   func()
+}
+
+func (p *shelfPort) Error(text string) { p.fnError(text) }
+
+func (p *shelfPort) Toast(text string) { p.fnToast(text) }
+
+func (p *shelfPort) Invalidate() { p.fnInvalidate() }
+
+func (p *shelfPort) invalidateSidebar() { p.fnSidebar() }
+
+func (p *shelfPort) SaveSession() { p.fnSaveSession() }
+
+func (p *shelfPort) pushPage(path string) { p.fnPush(path) }
+
+func (p *shelfPort) replacePage(path string) { p.fnReplace(path) }
+
+func (p *shelfPort) switchPage(path string) { p.fnSwitch(path) }
+
+func (p *shelfPort) exportProject(project models.Project) { p.fnExport(project) }
+
+func (p *shelfPort) exportProjectBody(project models.Project) { p.fnExportBody(project) }
+
+func (p *shelfPort) resetBookState(project models.Project) { p.fnResetBook(project) }
+
+func (p *shelfPort) Workspace() *workspace.Service { return p.ws }
+
+func (p *shelfPort) goBack(fallback string) { p.fnGoBack(fallback) }
+
+func (p *shelfPort) scheduleSettingsSave() { p.fnScheduleSave() }
+
+func (p *shelfPort) bumpSignal(sig *ui.Signal[uint64]) { p.fnBumpSignal(sig) }
+
+func (p *shelfPort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
+
+func (p *shelfPort) recordDiagnostic(ev models.DiagnosticEvent) { p.fnDiagnostic(ev) }
+
+func (p *shelfPort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
+	return p.fnReady(provider)
+}
+
+func (p *shelfPort) providerRuntime() *runtime.ProviderRuntime { return p.fnRuntime() }
+
+func (p *shelfPort) uiFontFamily() string { return p.fnUIFont() }
+
+func (p *shelfPort) contentWidth() float32 { return p.fnContentWidth() }
+
+func (p *shelfPort) updateWindowTitle() { p.fnUpdateTitle() }
+
+func newShelfController(a *shelfPort) *shelfController {
 	return &shelfController{
 		app:         a,
 		coverCache:  map[string]coverCacheEntry{},
@@ -111,6 +200,23 @@ func (c *shelfController) replaceProject(project models.Project) bool {
 		return true
 	}
 	return false
+}
+
+func (c *shelfController) projectByID(id string) (models.Project, bool) {
+	for _, project := range c.projects {
+		if project.ID == id {
+			return project, true
+		}
+	}
+	return models.Project{}, false
+}
+
+func (c *shelfController) projectSnapshot() []models.Project {
+	return slices.Clone(c.projects)
+}
+
+func (c *shelfController) setPendingRoute(route string) {
+	c.pendingRoute = route
 }
 
 func compareProjectUpdated(left, right models.Project) int {

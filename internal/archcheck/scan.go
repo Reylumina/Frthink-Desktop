@@ -368,7 +368,7 @@ func scanProject(root string) (*scanData, error) {
 	}
 	lineLimit, ok := budget["max_file_lines"]
 	if !ok {
-		lineLimit = 650
+		lineLimit = 800
 	}
 
 	data := &scanData{

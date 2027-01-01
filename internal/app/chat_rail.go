@@ -137,7 +137,7 @@ func (c *writerController) chatRailEstimateY(s *Session, row int, maxY, viewH fl
 		switch {
 		case msg.Role == models.RoleUser:
 			h = 64.0 + math.Ceil(runes/28.0)*22.0
-		case !c.chatReplyOpen[msg.ID] && (!s.Streaming || s.StreamingMessageID != msg.ID):
+		case !s.chatReplyOpen[msg.ID] && (!s.Streaming || s.StreamingMessageID != msg.ID):
 			// Collapsed assistant cards have a compact, bounded height.
 			h = 108.0
 		default:

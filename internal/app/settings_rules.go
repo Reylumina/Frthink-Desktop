@@ -16,7 +16,10 @@ import (
 // rulesController holds the long-term rules page's book selection, draft,
 // notice, cached world snapshot and summarization task.
 type rulesController struct {
-	app       *App
+	host      rulesHost
+	providers providerKeySource
+	shelf     rulesShelf
+	confirm   *confirmController
 	status    string
 	task      taskrun.Slot
 	auto      bool
@@ -29,8 +32,8 @@ type rulesController struct {
 	notice    string
 }
 
-func newRulesController(a *App) *rulesController {
-	return &rulesController{app: a}
+func newRulesController(host rulesHost, providers providerKeySource, shelf rulesShelf, confirm *confirmController) *rulesController {
+	return &rulesController{host: host, providers: providers, shelf: shelf, confirm: confirm}
 }
 
 func (c *rulesController) reset() {
@@ -48,13 +51,13 @@ func (c *rulesController) revSignal() *ui.Signal[uint64] {
 
 func (c *rulesController) invalidate() {
 	sig := c.revSignal()
-	postSignal(c.app, func() {
+	c.host.postSignal(func() {
 		sig.Set(sig.Peek() + 1)
 	})
 }
 
 func (c *rulesController) bumpLoadRev() {
-	writeSignal(c.app, &c.loadRev, c.loadRev.Peek()+1)
+	c.host.bumpSignal(&c.loadRev)
 }
 
 func (c *rulesController) syncSelection(projects []models.Project) string {
@@ -75,7 +78,7 @@ func (c *rulesController) syncSelection(projects []models.Project) string {
 // settingsPage edits a book's long-term rules summary and restores its
 // previous revision from the prompt integration sub-page.
 func (c *rulesController) settingsPage() {
-	projects := c.app.shelf.visibleProjects(false)
+	projects := c.shelf.visibleProjects(false)
 	if len(projects) == 0 {
 		ui.Dynamic(func() {
 			c.revSignal().Get()
@@ -83,7 +86,7 @@ func (c *rulesController) settingsPage() {
 		})
 		return
 	}
-	if s := c.app.session; s != nil {
+	if s := c.host.Session(); s != nil {
 		found := slices.ContainsFunc(projects, func(project models.Project) bool {
 			return project.ID == s.Project.ID
 		})
@@ -96,7 +99,7 @@ func (c *rulesController) settingsPage() {
 	ui.Dynamic(func() {
 		c.revSignal().Get()
 		selected := c.syncSelection(projects)
-		if s := c.app.session; s != nil && s.Project.ID == selected {
+		if s := c.host.Session(); s != nil && s.Project.ID == selected {
 			settingsview.RulesPage(c.rulesPageProps(projects, selected, s.Payload.World, true, false))
 			return
 		}
@@ -130,7 +133,7 @@ func (c *rulesController) worldKey(projects []models.Project) rulesWorldKey {
 			projectID = projects[0].ID
 		}
 	}
-	fromSession := c.app.session != nil && c.app.session.Project.ID == projectID
+	fromSession := c.host.Session() != nil && c.host.Session().Project.ID == projectID
 	return rulesWorldKey{
 		projectID:   projectID,
 		fromSession: fromSession,
@@ -145,7 +148,7 @@ func (c *rulesController) loadWorld(ctx context.Context, key rulesWorldKey) (mod
 	if key.projectID == "" || key.fromSession {
 		return models.WorldBook{}, nil
 	}
-	ws := c.app.ws
+	ws := c.host.Workspace()
 	if ws == nil {
 		return models.WorldBook{}, nil
 	}
@@ -173,7 +176,7 @@ func (c *rulesController) rulesPageProps(
 		Notice:           c.notice,
 		TaskActive:       c.task.Active(),
 		UpdatedLabel:     formatRulesTime,
-		OnBack:           func() { c.app.goBack(settingsRoute(settingsTabWriting)) },
+		OnBack:           func() { c.host.goBack(settingsRoute(settingsTabWriting)) },
 		OnSelect: func(id string) {
 			if id != c.projectID {
 				c.projectID = id
@@ -192,7 +195,7 @@ func (c *rulesController) rulesPageProps(
 			if c.applyText(projectID, text) {
 				c.editing = false
 				c.notice = "摘要已保存"
-				c.app.Toast("摘要已保存")
+				c.host.Toast("摘要已保存")
 			} else {
 				c.notice = "摘要没有变化"
 			}
@@ -205,7 +208,7 @@ func (c *rulesController) rulesPageProps(
 			c.invalidate()
 		},
 		OnRestorePrev: func(projectID string) {
-			c.app.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
+			c.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
 				c.restoreRevision(projectID)
 			})
 		},
@@ -214,25 +217,25 @@ func (c *rulesController) rulesPageProps(
 
 func (c *rulesController) applyText(projectID, text string) bool {
 	now := models.Now().Millis()
-	if s := c.app.session; s != nil && s.Project.ID == projectID {
+	if s := c.host.Session(); s != nil && s.Project.ID == projectID {
 		if !s.Payload.World.ApplySummaryUpdate(text, nil, now) {
 			return false
 		}
-		s.scheduleSave(c.app)
+		s.scheduleSave(c.host)
 		c.bumpLoadRev()
 		return true
 	}
-	ws := c.app.ws
+	ws := c.host.Workspace()
 	payload, err := ws.LoadPayload(projectID)
 	if err != nil {
-		c.app.Error("读取长期规则失败：" + err.Error())
+		c.host.Error("读取长期规则失败：" + err.Error())
 		return false
 	}
 	if !payload.World.ApplySummaryUpdate(text, nil, now) {
 		return false
 	}
 	if err := ws.SavePayload(projectID, payload); err != nil {
-		c.app.Error("保存长期规则失败：" + err.Error())
+		c.host.Error("保存长期规则失败：" + err.Error())
 		return false
 	}
 	c.bumpLoadRev()
@@ -241,33 +244,33 @@ func (c *rulesController) applyText(projectID, text string) bool {
 
 func (c *rulesController) restoreRevision(projectID string) {
 	now := models.Now().Millis()
-	if s := c.app.session; s != nil && s.Project.ID == projectID {
+	if s := c.host.Session(); s != nil && s.Project.ID == projectID {
 		if !s.Payload.World.RestorePreviousSummary(now) {
-			c.app.Toast("没有可恢复的历史版本")
+			c.host.Toast("没有可恢复的历史版本")
 			return
 		}
-		s.scheduleSave(c.app)
+		s.scheduleSave(c.host)
 		c.bumpLoadRev()
-		c.app.Toast("已恢复上一个摘要版本")
+		c.host.Toast("已恢复上一个摘要版本")
 		c.invalidate()
 		return
 	}
-	ws := c.app.ws
+	ws := c.host.Workspace()
 	payload, err := ws.LoadPayload(projectID)
 	if err != nil {
-		c.app.Error("读取长期规则失败：" + err.Error())
+		c.host.Error("读取长期规则失败：" + err.Error())
 		return
 	}
 	if !payload.World.RestorePreviousSummary(now) {
-		c.app.Toast("没有可恢复的历史版本")
+		c.host.Toast("没有可恢复的历史版本")
 		return
 	}
 	if err := ws.SavePayload(projectID, payload); err != nil {
-		c.app.Error("保存长期规则失败：" + err.Error())
+		c.host.Error("保存长期规则失败：" + err.Error())
 		return
 	}
 	c.bumpLoadRev()
-	c.app.Toast("已恢复上一个摘要版本")
+	c.host.Toast("已恢复上一个摘要版本")
 	c.invalidate()
 }
 

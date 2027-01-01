@@ -16,16 +16,16 @@ import (
 // the log then travels in the writer prompt. The same call serves the manual
 // "从最近对话归纳规则" action and the automatic pass after a reply.
 func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage, auto bool) {
-	if s == nil || c.app.session != s || c.task.Active() {
+	if s == nil || c.host.Session() != s || c.task.Active() {
 		return
 	}
-	settings := c.app.settings.Clone()
+	settings := c.host.currentSettings().Clone()
 	provider := settings.ActiveProvider()
 	if provider == nil {
 		c.setStatus("先在设置里添加 AI 服务商", auto)
 		return
 	}
-	key := c.app.providerCtrl.providerAPIKey(provider)
+	key := c.providers.providerAPIKey(provider)
 	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		c.setStatus("先在设置里填写 "+provider.DisplayTitle()+" 的 API Key", auto)
 		return
@@ -62,8 +62,8 @@ func (c *rulesController) startUpdate(s *Session, selected []models.ChatMessage,
 	}
 	providerCopy := provider.Clone()
 	started := time.Now()
-	runSlotTask(c.app, &c.task, taskrun.KindLongTermRules, "归纳长期规则", 120*time.Second, func(ctx context.Context, _ uint64) (string, error) {
-		raw, _, err := c.app.ai.RunLongTermRules(ctx, settings, providerCopy, key, currentRules, turns)
+	runSlotTask(c.host, &c.task, taskrun.KindLongTermRules, "归纳长期规则", 120*time.Second, func(ctx context.Context, _ uint64) (string, error) {
+		raw, _, err := c.host.providerRuntime().RunLongTermRules(ctx, settings, providerCopy, key, currentRules, turns)
 		return raw, err
 	}, func(res slotTaskResult[string]) {
 		c.applyResult(s, res, keys, auto, started)
@@ -77,18 +77,18 @@ func (c *rulesController) applyResult(
 	auto bool,
 	started time.Time,
 ) {
-	if !res.Current || c.app.session != s {
+	if !res.Current || c.host.Session() != s {
 		c.invalidate()
 		return
 	}
 	if res.Err != nil {
 		if res.Canceled {
-			c.app.tasks.Cancel(taskrun.KindLongTermRules, res.Run)
+			c.host.taskRegistry().Cancel(taskrun.KindLongTermRules, res.Run)
 			c.status = "已停止归纳"
 		} else {
-			c.app.tasks.Fail(taskrun.KindLongTermRules, res.Run, res.Err.Error())
+			c.host.taskRegistry().Fail(taskrun.KindLongTermRules, res.Run, res.Err.Error())
 			c.status = "归纳失败：" + res.Err.Error()
-			c.app.recordDiagnostic(models.DiagnosticEvent{
+			c.host.recordDiagnostic(models.DiagnosticEvent{
 				Operation: "long_term_rules",
 				Stage:     "complete",
 				Result:    "error",
@@ -96,28 +96,28 @@ func (c *rulesController) applyResult(
 				ElapsedMs: time.Since(started).Milliseconds(),
 			})
 			if auto {
-				c.app.Toast("归纳长期规则失败：" + res.Err.Error())
+				c.host.Toast("归纳长期规则失败：" + res.Err.Error())
 			}
 		}
 		c.invalidate()
 		return
 	}
-	c.app.recordDiagnostic(models.DiagnosticEvent{
+	c.host.recordDiagnostic(models.DiagnosticEvent{
 		Operation: "long_term_rules",
 		Stage:     "complete",
 		Result:    "ok",
 		ElapsedMs: time.Since(started).Milliseconds(),
 	})
 	status, changed, markSaved := workflow.ApplyLongTermRulesText(&s.Payload.World, res.Value, keys, models.Now().Millis())
-	c.app.tasks.Complete(taskrun.KindLongTermRules, res.Run, status)
+	c.host.taskRegistry().Complete(taskrun.KindLongTermRules, res.Run, status)
 	c.status = status
 	if markSaved {
-		s.scheduleSave(c.app)
+		s.scheduleSave(c.host)
 	}
 	if changed {
-		s.SaveNow(c.app)
+		s.SaveNow(c.host)
 		if !auto {
-			c.app.Toast(status)
+			c.host.Toast(status)
 		}
 	}
 	c.invalidate()
@@ -127,13 +127,13 @@ func (c *rulesController) setStatus(message string, auto bool) {
 	c.status = message
 	c.invalidate()
 	if !auto {
-		c.app.Toast(message)
+		c.host.Toast(message)
 	}
 }
 
 func (c *rulesController) stopUpdate() {
 	c.task.Stop()
-	c.app.tasks.Cancel(taskrun.KindLongTermRules, 0)
+	c.host.taskRegistry().Cancel(taskrun.KindLongTermRules, 0)
 	c.status = "已停止归纳"
 	c.invalidate()
 }
@@ -142,12 +142,12 @@ func (c *rulesController) stopUpdate() {
 // configured share of the input budget. It is silent on success; a failure
 // leaves the current log in place.
 func (c *rulesController) maybeAutoSummarize(s *Session) {
-	settings := c.app.settings
-	if s == nil || c.app.session != s || !settings.AutoConversationSummary || c.task.Active() {
+	settings := c.host.currentSettings()
+	if s == nil || c.host.Session() != s || !settings.AutoConversationSummary || c.task.Active() {
 		return
 	}
 	provider := settings.ActiveProvider()
-	if provider == nil || (c.app.providerCtrl.providerAPIKey(provider) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay())) {
+	if provider == nil || (c.providers.providerAPIKey(provider) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay())) {
 		return
 	}
 	if !workflow.ShouldAutoSummarize(settings, *provider, s.Payload.Messages) {

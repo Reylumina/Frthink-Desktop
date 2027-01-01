@@ -18,7 +18,10 @@ import (
 // roleplayController owns the free-form roleplay workbench state, reactive
 // signals, encrypted archive persistence, and background AI tasks.
 type roleplayController struct {
-	app *App
+	host       roleplayHost
+	confirm    *confirmController
+	shelf      *shelfController
+	fileDialog *fileDialogController
 
 	tab                                                                           *ui.Signal[roleplayview.Tab]
 	phoneTab                                                                      *ui.Signal[roleplayview.PhoneTab]
@@ -36,9 +39,21 @@ type roleplayController struct {
 	loaded    bool
 }
 
-func newRoleplayController(a *App) *roleplayController {
+type roleplayHost interface {
+	controllerRuntimeHost
+	controllerAsyncHost
+	sessionPersistenceHost
+	pageWidth() float32
+	contentWidth() float32
+	uiFontFamily() string
+	settingsDocument() *models.AppSettings
+	readyProvider(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+}
+
+func newRoleplayController(host roleplayHost, shelf *shelfController, confirm *confirmController, fileDialog *fileDialogController) *roleplayController {
 	return &roleplayController{
-		app: a, tab: ui.NewSignal(roleplayview.TabStage), phoneTab: ui.NewSignal(roleplayview.PhoneMessages),
+		host: host, shelf: shelf, confirm: confirm, fileDialog: fileDialog,
+		tab: ui.NewSignal(roleplayview.TabStage), phoneTab: ui.NewSignal(roleplayview.PhoneMessages),
 		rev: ui.NewSignal[uint64](0), busy: ui.NewSignal(false), galgameMode: ui.NewSignal(false),
 		busyLabel: ui.NewSignal(""), statusText: ui.NewSignal(""), errorText: ui.NewSignal(""),
 		input: ui.NewSignal(""), phonePeerID: ui.NewSignal(roleplayview.GroupChatPeerID),
@@ -50,22 +65,22 @@ func newRoleplayController(a *App) *roleplayController {
 }
 
 func (c *roleplayController) bumpRev() {
-	bumpRevSignal(c.app, c.rev)
+	bumpRevSignal(c.host, c.rev)
 }
 
 func (c *roleplayController) setBusy(b bool, l string) {
-	writeSignal(c.app, c.busy, b)
-	writeSignal(c.app, c.busyLabel, l)
+	writeSignal(c.host, c.busy, b)
+	writeSignal(c.host, c.busyLabel, l)
 }
 
 func (c *roleplayController) setStatus(m string) {
-	writeSignal(c.app, c.errorText, "")
-	writeSignal(c.app, c.statusText, m)
+	writeSignal(c.host, c.errorText, "")
+	writeSignal(c.host, c.statusText, m)
 }
 
 func (c *roleplayController) setError(m string) {
-	writeSignal(c.app, c.statusText, "")
-	writeSignal(c.app, c.errorText, m)
+	writeSignal(c.host, c.statusText, "")
+	writeSignal(c.host, c.errorText, m)
 }
 
 func (c *roleplayController) loadForProject(s *Session) {
@@ -78,8 +93,8 @@ func (c *roleplayController) loadForProject(s *Session) {
 	c.setStatus("")
 	c.setError("")
 
-	if c.app.ws != nil {
-		arch, ok, err := c.app.ws.LoadRoleplayArchive(s.Project.ID)
+	if ws := c.host.Workspace(); ws != nil {
+		arch, ok, err := ws.LoadRoleplayArchive(s.Project.ID)
 		if err != nil {
 			c.setError("读取演绎存档失败：" + err.Error())
 		} else if ok {
@@ -150,10 +165,10 @@ func (c *roleplayController) ensureSessionForAction() *roleplay.Session {
 }
 
 func (c *roleplayController) saveArchive() {
-	if c.projectID != "" && c.app.ws != nil {
-		if err := c.app.ws.SaveRoleplayArchive(c.projectID, c.archive); err != nil {
+	if ws := c.host.Workspace(); c.projectID != "" && ws != nil {
+		if err := ws.SaveRoleplayArchive(c.projectID, c.archive); err != nil {
 			c.setError("保存演绎存档失败：" + err.Error())
-			c.app.Toast("保存演绎存档失败：" + err.Error())
+			c.host.Toast("保存演绎存档失败：" + err.Error())
 		}
 	}
 	c.bumpRev()
@@ -181,17 +196,17 @@ func (c *roleplayController) characterName(id string) string {
 }
 
 func (c *roleplayController) page(id string) {
-	s := c.app.session
+	s := c.host.Session()
 	if s == nil || s.Project.ID != id {
 		return
 	}
 	c.loadForProject(s)
 
 	roleplayview.Render(roleplayview.Props{
-		UIFont:             c.app.uiFontFamily(),
+		UIFont:             c.host.uiFontFamily(),
 		ProjectTitle:       s.Project.Title,
-		Narrow:             isNarrow() || c.app.pageWidth() < 760,
-		ContentWidth:       c.app.contentWidth(),
+		Narrow:             isNarrow() || c.host.pageWidth() < 760,
+		ContentWidth:       c.host.contentWidth(),
 		Archive:            c.archive,
 		Characters:         s.Payload.World.Characters,
 		PlayerID:           c.playerID(),
@@ -224,7 +239,7 @@ func (c *roleplayController) page(id string) {
 }
 
 func (c *roleplayController) Back() {
-	c.app.switchPage(routeWrite(c.projectID))
+	c.host.switchPage(routeWrite(c.projectID))
 }
 
 func (c *roleplayController) NewSave(title string) {
@@ -274,8 +289,8 @@ func (c *roleplayController) prepareAITask(label string) (models.AppSettings, mo
 		c.setError("当前已有进行中的演绎任务，请稍候或先停止")
 		return models.AppSettings{}, models.ProviderSetting{}, "", false
 	}
-	settings := c.app.settings.Clone()
-	provider, key, ok := c.app.readyProvider(settings.ActiveProvider())
+	settings := c.host.settingsDocument().Clone()
+	provider, key, ok := c.host.readyProvider(settings.ActiveProvider())
 	if !ok {
 		return models.AppSettings{}, models.ProviderSetting{}, "", false
 	}
@@ -311,7 +326,7 @@ func (c *roleplayController) runSessionTask(sess *roleplay.Session, label, cance
 	sessID := snap.ID
 	projectID := c.projectID
 
-	runSlotTask(c.app, &c.task, taskrun.KindRoleplay, label, 0,
+	runSlotTask(c.host, &c.task, taskrun.KindRoleplay, label, 0,
 		func(ctx context.Context, _ uint64) (roleplay.Session, error) {
 			if err := work(ctx, settings, prov, key, &snap); err != nil {
 				return roleplay.Session{}, err
@@ -325,7 +340,7 @@ func (c *roleplayController) runSessionTask(sess *roleplay.Session, label, cance
 			}
 			c.replaceSessionByID(sessID, updated)
 			if clearInput != nil {
-				writeSignal(c.app, clearInput, "")
+				writeSignal(c.host, clearInput, "")
 			}
 			c.setStatus(doneMsg)
 			c.saveArchive()
@@ -339,7 +354,7 @@ func (c *roleplayController) runTurn(label string, req roleplay.TurnRequest, cle
 	wb := models.CloneWorldbookEntries(c.session.Payload.World.WorldbookEntries)
 	c.runSessionTask(sess, label, "已停止当前演绎任务", "演绎失败：", "",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
-			_, _, err := c.app.ai.RunRoleplayTurn(ctx, settings, prov, key, snap, req, chars, wb)
+			_, _, err := c.host.providerRuntime().RunRoleplayTurn(ctx, settings, prov, key, snap, req, chars, wb)
 			return err
 		}, clearInput)
 }
@@ -369,7 +384,7 @@ func (c *roleplayController) ReplayTurn(turnID string) {
 	wb := models.CloneWorldbookEntries(c.session.Payload.World.WorldbookEntries)
 	c.runSessionTask(sess, "正在重抽本回合…", "已取消重抽", "重抽失败：", "已生成新版本",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
-			_, err := c.app.ai.RunRoleplayReplay(ctx, settings, prov, key, snap, turnID, chars, wb)
+			_, err := c.host.providerRuntime().RunRoleplayReplay(ctx, settings, prov, key, snap, turnID, chars, wb)
 			return err
 		}, nil)
 }
@@ -381,7 +396,7 @@ func (c *roleplayController) SendPhoneMessage(peerID, text string) {
 	}
 	if peerID == roleplayview.GroupChatPeerID {
 		c.runTurn("正在回复群聊…", roleplay.TurnRequest{Action: roleplay.ActionGroupChat, ActorID: c.playerID(), Input: trimmed}, nil)
-		writeSignal(c.app, c.phoneInput, "")
+		writeSignal(c.host, c.phoneInput, "")
 		return
 	}
 	ti := slices.IndexFunc(c.session.Payload.World.Characters, func(ch models.CharacterCard) bool { return ch.ID == peerID })
@@ -394,7 +409,7 @@ func (c *roleplayController) SendPhoneMessage(peerID, text string) {
 	label := "正在等待 " + cmp.Or(strings.TrimSpace(target.Name), target.ID) + " 回复…"
 	c.runSessionTask(sess, label, "已停止消息回复", "发送消息失败：", "",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
-			_, _, err := c.app.ai.RunRoleplayPhoneReply(ctx, settings, prov, key, snap, target, "phone", trimmed)
+			_, _, err := c.host.providerRuntime().RunRoleplayPhoneReply(ctx, settings, prov, key, snap, target, "phone", trimmed)
 			return err
 		}, c.phoneInput)
 }
@@ -411,7 +426,7 @@ func (c *roleplayController) RefreshMoments() {
 
 	c.runSessionTask(sess, "正在刷新朋友圈…", "已停止刷新朋友圈", "刷新朋友圈失败：", "朋友圈已更新",
 		func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
-			_, err := c.app.ai.RunRoleplayMoments(ctx, settings, prov, key, snap, chars)
+			_, err := c.host.providerRuntime().RunRoleplayMoments(ctx, settings, prov, key, snap, chars)
 			return err
 		}, nil)
 }
@@ -429,24 +444,24 @@ func (c *roleplayController) Summarize() {
 	snap := roleplay.CloneSession(*sess)
 	projectID := c.projectID
 
-	runSlotTask(c.app, &c.task, taskrun.KindRoleplay, "正在生成剧情总结…", 0,
+	runSlotTask(c.host, &c.task, taskrun.KindRoleplay, "正在生成剧情总结…", 0,
 		func(ctx context.Context, _ uint64) (string, error) {
-			return c.app.ai.RunRoleplaySummary(ctx, settings, prov, key, snap)
+			return c.host.providerRuntime().RunRoleplaySummary(ctx, settings, prov, key, snap)
 		},
 		func(res slotTaskResult[string]) {
 			summary, ok := c.taskResult(res, projectID, "已停止剧情总结", "生成剧情总结失败：")
 			if !ok {
 				return
 			}
-			writeSignal(c.app, c.summaryText, summary)
-			writeSignal(c.app, c.summaryDialogOpen, true)
+			writeSignal(c.host, c.summaryText, summary)
+			writeSignal(c.host, c.summaryDialogOpen, true)
 			c.setStatus("")
 		},
 	)
 }
 
 func (c *roleplayController) InferMapFromBook() {
-	manuscript, err := c.session.FullManuscript(c.app)
+	manuscript, err := c.session.FullManuscript(c.host)
 	if err != nil {
 		c.setError("读取正文失败：" + err.Error())
 		return
@@ -467,9 +482,9 @@ func (c *roleplayController) InferMapFromBook() {
 		routes    []roleplay.Route
 	}
 
-	runSlotTask(c.app, &c.task, taskrun.KindRoleplay, "正在从正文归纳地图…", 0,
+	runSlotTask(c.host, &c.task, taskrun.KindRoleplay, "正在从正文归纳地图…", 0,
 		func(ctx context.Context, _ uint64) (mapResult, error) {
-			locs, routes, err := c.app.ai.RunRoleplayMapExtract(ctx, settings, prov, key, manuscript, bookTitle)
+			locs, routes, err := c.host.providerRuntime().RunRoleplayMapExtract(ctx, settings, prov, key, manuscript, bookTitle)
 			return mapResult{locations: locs, routes: routes}, err
 		},
 		func(res slotTaskResult[mapResult]) {
@@ -505,7 +520,7 @@ func (c *roleplayController) SwitchVariant(turnID string, variantIdx int) {
 func (c *roleplayController) guardBlocking(sess *roleplay.Session, run func()) {
 	if blocking := roleplay.ActiveBlockingEvents(sess.World); len(blocking) > 0 {
 		evTitle := cmp.Or(strings.TrimSpace(blocking[0].Label), blocking[0].ID)
-		c.app.confirm.ask("当前事件尚未处理", fmt.Sprintf("当前地点仍有未处理事件「%s」，确定仍要继续吗？", evTitle), false, run)
+		c.confirm.ask("当前事件尚未处理", fmt.Sprintf("当前地点仍有未处理事件「%s」，确定仍要继续吗？", evTitle), false, run)
 		return
 	}
 	run()
@@ -528,7 +543,7 @@ func (c *roleplayController) runTransition(destID string, slots int, resume bool
 	chars := models.CloneCharacterCards(c.session.Payload.World.Characters)
 	wb := models.CloneWorldbookEntries(c.session.Payload.World.WorldbookEntries)
 	c.runSessionTask(sess, "正在推演转场…", "已停止转场推演", "转场推演失败：", "", func(ctx context.Context, settings models.AppSettings, prov models.ProviderSetting, key string, snap *roleplay.Session) error {
-		_, err := c.app.ai.RunRoleplayTransition(ctx, settings, prov, key, snap, destID, slots, resume, chars, wb)
+		_, err := c.host.providerRuntime().RunRoleplayTransition(ctx, settings, prov, key, snap, destID, slots, resume, chars, wb)
 		return err
 	}, nil)
 }
@@ -603,7 +618,7 @@ func (c *roleplayController) PostMoment(text string) {
 		c.setError(err.Error())
 		return
 	}
-	writeSignal(c.app, c.momentInput, "")
+	writeSignal(c.host, c.momentInput, "")
 	c.setStatus("已发布朋友圈")
 	c.saveArchive()
 }
@@ -640,16 +655,16 @@ func (c *roleplayController) UpdateWorld(world roleplay.World) {
 
 func (c *roleplayController) UpdateCharacters(characters []models.CharacterCard) {
 	c.session.Payload.World.Characters = models.CloneCharacterCards(characters)
-	c.session.scheduleSave(c.app)
+	c.session.scheduleSave(c.host)
 	c.bumpRev()
 }
 
 func (c *roleplayController) ResolveImage(path string) ui.ImageSource {
-	return c.app.shelf.localImageSource(path, 768)
+	return c.shelf.localImageSource(path, 768)
 }
 
 func (c *roleplayController) pickImage(accept func(string)) {
-	c.app.fileDialog.showOpenFile("选择图片", []string{"png", "jpg", "jpeg", "webp"}, accept)
+	c.fileDialog.showOpenFile("选择图片", []string{"png", "jpg", "jpeg", "webp"}, accept)
 }
 
 func (c *roleplayController) ResolveBlockingEvent(eventID string) {
@@ -687,7 +702,7 @@ func (c *roleplayController) PickPortrait(charID, variantID string) {
 			}
 			c.session.Payload.World.Characters[ci].PortraitVariants[vi].PortraitPath = path
 		}
-		c.session.scheduleSave(c.app)
+		c.session.scheduleSave(c.host)
 		c.bumpRev()
 	})
 }

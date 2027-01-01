@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -12,6 +13,48 @@ import (
 	"frthink/internal/textutil"
 	"frthink/internal/version"
 )
+
+// BuildMenu composes the native application menu with the owning controllers.
+func BuildMenu(a *App) *mygo.Menu {
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Label: "文件", Submenu: []*mygo.MenuItem{
+			{Label: "新建书项目", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.shelf.NewProject("")
+			}},
+			{Label: "导入书项目存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.ImportArchive()
+			}},
+			{Label: "导入全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.ImportFullBackup()
+			}},
+			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.exportCurrentProject()
+			}},
+			{Label: "导出全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.archive.ExportFullBackup()
+			}},
+			{Label: "关闭书项目", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.shelf.CloseProject()
+			}},
+			mygo.Separator(),
+			{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.ShowSettings()
+			}},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleViewMenu},
+		{Role: mygo.RoleWindowMenu},
+	})
+}
+
+// DefaultSkills returns the built-in skills a new settings file starts with.
+// Android v0.8.405 removed the legacy builtin-free-writing-agent skill (P01).
+func DefaultSkills() []models.Skill {
+	return []models.Skill{}
+}
 
 // shellBackground is the single studio-desk color drawn once on the root
 // container so the title bar, sidebar rail, and outer margins around the

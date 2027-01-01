@@ -11,13 +11,15 @@ import (
 // settingsService owns the settings document and its live reactive lists. It
 // has no App reference: persistence and UI side effects live outside it.
 type settingsService struct {
-	settings      models.AppSettings
-	providers     *ui.Store[[]models.ProviderSetting]
-	agents        *ui.Store[[]models.AgentProfile]
-	skillProfiles *ui.Store[[]models.SkillProfile]
-	chatShortcuts *ui.Store[[]models.ChatShortcut]
-	globalPresets *ui.Store[[]models.GlobalPresetItem]
-	aiFlavorRules *ui.Store[[]models.AIFlavorRule]
+	settings       models.AppSettings
+	providers      *ui.Store[[]models.ProviderSetting]
+	agents         *ui.Store[[]models.AgentProfile]
+	skillProfiles  *ui.Store[[]models.SkillProfile]
+	chatShortcuts  *ui.Store[[]models.ChatShortcut]
+	globalPresets  *ui.Store[[]models.GlobalPresetItem]
+	aiFlavorRules  *ui.Store[[]models.AIFlavorRule]
+	agentMode      bool
+	activeAgentSig ui.Signal[string]
 }
 
 func newSettings(settings models.AppSettings) *settingsService {
@@ -31,6 +33,37 @@ func newSettings(settings models.AppSettings) *settingsService {
 	s.globalPresets = ui.NewStore(slices.Clone(s.settings.GlobalPresetItems))
 	s.aiFlavorRules = ui.NewStore(slices.Clone(s.settings.AIFlavorRuleItems))
 	return s
+}
+
+func (s *settingsService) setReaderFont(choice models.ReaderFontChoice) {
+	s.settings.ReaderFont = choice
+}
+
+func (s *settingsService) setReaderDisplayTypography(size, lineHeight, gap float64) {
+	s.settings.ReaderDisplayFontSize = size
+	s.settings.ReaderDisplayLineHeight = lineHeight
+	s.settings.ReaderDisplayParagraphGap = gap
+}
+
+func (s *settingsService) currentSettings() models.AppSettings {
+	return s.settings
+}
+
+func (s *settingsService) settingsDocument() *models.AppSettings {
+	return &s.settings
+}
+
+// liveSnapshot returns the current settings without cloning the collection
+// stores. Prompt assembly uses it while it already copies the fields it sends.
+func (s *settingsService) liveSnapshot() models.AppSettings {
+	settings := s.settings
+	if s.providers != nil {
+		settings.Providers = s.providers.Peek()
+	}
+	settings.Agents = s.agents.Peek()
+	settings.SkillProfiles = s.skillProfiles.Peek()
+	settings.ChatShortcuts = s.chatShortcuts.Peek()
+	return settings
 }
 
 func (s *settingsService) snapshot() models.AppSettings {
@@ -50,8 +83,52 @@ func (s *settingsService) snapshot() models.AppSettings {
 	return settings
 }
 
-func (s *settingsService) ownerID() string {
-	return s.settings.OwnerID
+func (s *settingsService) agentModeEnabled() bool {
+	return s.agentMode
+}
+
+func (s *settingsService) activeAgentProfile() models.AgentProfile {
+	agents := s.agents.Peek()
+	if len(agents) == 0 {
+		agents = models.DefaultAgentProfiles()
+		s.agents.Set(agents)
+	}
+	if ag := s.agentProfileByID(s.activeAgent()); ag != nil {
+		return *ag
+	}
+	return agents[0]
+}
+
+func (s *settingsService) agentProfileByID(id string) *models.AgentProfile {
+	agents := s.agents.Peek()
+	for i := range agents {
+		if agents[i].ID == id {
+			agent := agents[i]
+			return &agent
+		}
+	}
+	return nil
+}
+
+func (s *settingsService) activeAgent() string {
+	return s.activeAgentSignal().Peek()
+}
+
+func (s *settingsService) activeAgentSignal() *ui.Signal[string] {
+	id := s.activeAgentSig.Peek()
+	if agents := s.agents.Peek(); s.agentProfileByID(id) == nil && len(agents) > 0 {
+		if next := agents[0].ID; next != id {
+			s.activeAgentSig.Set(next)
+		}
+	}
+	return &s.activeAgentSig
+}
+
+func (s *settingsService) setActiveAgent(id string) {
+	sig := s.activeAgentSignal()
+	if sig.Peek() != id {
+		sig.Set(id)
+	}
 }
 
 func reconcileStore[T any, K comparable](st *ui.Store[[]T], next []T, key func(T) K) {

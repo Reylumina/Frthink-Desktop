@@ -8,8 +8,8 @@
 - Toolchain: Go `1.27.5` (`CGO_ENABLED=0`, Windows amd64), MyGo
   `v1.0.0-beta.20`; baseline commit `c17a035`, latest follow-up base `5f6737e`.
 - Metrics source of truth: `METRICS_BASELINE.json`. Current gates: configured
-  lint 0 issues (242 budgeted complexity findings), deadcode 0, reachable
-  vulnerabilities 0, tests 38 files / 158 functions / 18 packages.
+  lint 0 issues (241 budgeted complexity findings), deadcode 0, reachable
+  vulnerabilities 0, tests 38 files / 160 functions / 18 packages.
 
 ## Standing Conventions
 
@@ -130,15 +130,50 @@
   tests now use `testing/synctest` instead of wall-clock polling; added Golden
   File coverage for config, project payload, and PC Core JSON; refreshed and
   trimmed Markdown docs.
+- **Enhanced runner complexity cleanup**: split `NewEnhancedRunnerFromCaller`
+  (gocognit 56) into request-mapping, context-composition, and step-conversion
+  helpers with a baseline test; complexity ratchet 242 -> 241, core max
+  cognitive 56 -> 47 (`(*Store).SaveBodyWindow`), tests 158 -> 159.
+- **Session and reader capability boundary**: replaced `*App` parameters on
+  Session body, streaming, checkpoint and insert paths plus all reader methods
+  with `sessionBodyHost`/`sessionNotifyHost`/`sessionSignalHost`/`readerHost`
+  interfaces; removed `sessionReader.app`; `app_backrefs` 23 -> 19,
+  `session_app_params` 34 -> 15, `app_methods` held at 135. Ratchets tightened.
+- **Chat and generation capability boundary**: moved per-book reply/thinking
+  disclosure, selection, withdrawn turns and chat/agent revision signals into
+  `Session`; moved runtime agent mode and active-agent selection into
+  `settingsService`; replaced all remaining `Session` `*App` parameters with
+  narrow generation/stream/config/effects ports; moved writer split layout and
+  provider usability to their owning controllers. `app_backrefs` 19 -> 18,
+  `session_app_params` 15 -> 0, `session_methods` 85 -> 83, `app_methods` held
+  at 135. Ratchets tightened.
+- **Translation capability boundary**: replaced every `sessionTranslator` `*App`
+  parameter with narrow config/effects/save/document ports; moved translation
+  tasks under lifecycle state; moved bubble translation orchestration from the
+  session translator back to writer UI; replaced the translation page
+  controller's concrete `*App` field with a capability host. `app_backrefs`
+  18 -> 17, `session_app_params` stayed 0, `session_methods` stayed 83,
+  `app_methods` held at 135. Ratchets tightened.
+- **App controller host extraction**: removed concrete `*App` fields from all
+  fourteen controllers (palette, universe, roleplay, archive/backup, shared
+  sources, corpus, updater, skills, shelf, providers, settings, world, writer
+  and PC Core) and replaced sibling-controller lookups with explicit narrow
+  ports; moved session and lifecycle state behind embedded state structs,
+  promoted `settingsDocument` from `settingsService`, moved
+  `mergeImportedSettings` into the archive controller, and replaced
+  `chatMarkdownTheme` with a shared function; replaced cross-controller
+  `fullImportBusy` access with a shared import-state object and narrowed
+  signal helpers to `signalPoster`. `app_backrefs` 17 -> 0, `app_methods`
+  135 -> 128, `max_file_lines` 699 -> 788 (budget 800).
 
 ## Deferred / Technical Debt
 
-- Complexity ratchet remains at 242 findings (`gocognit=235`, `gocyclo=7`);
+- Complexity ratchet remains at 241 findings (`gocognit=234`, `gocyclo=7`);
   reduce in focused batches rather than hiding them.
 - Fourteen `internal/app/*view` packages are pure Props-driven but lack
   dedicated `ui.NewTester` suites (`readerview` has helper tests only).
-- App/Session lifecycle debt remains: 23 app back-references, 34 session
-  `*App` parameters, 85 session methods.
+- App lifecycle debt remains: 0 app back-references but 83 session methods;
+  `Session`, translation core paths and all controllers no longer take `*App`.
 - `-race` is unverified on this Windows setup (`CGO_ENABLED=0`, no C compiler).
 - Live device/release QA remains pending: real Android PC Core pairing,
   cross-platform visual/installer checks, and real-provider streaming.

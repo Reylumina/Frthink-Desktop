@@ -3,13 +3,24 @@ package app
 import (
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/readerview"
 	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/design"
 )
 
+type appearanceHost interface {
+	BodyTypography() readerview.Typography
+	AppearanceButton()
+	scheduleSettingsSave()
+	ApplyTheme()
+	invalidateSidebar()
+	Invalidate()
+}
+
 type appearanceController struct {
-	app         *App
+	settings    *settingsService
+	host        appearanceHost
 	previewRev  ui.Signal[uint64]
 	themeMode   *ui.Signal[models.AppTheme]
 	themeFamily *ui.Signal[design.ThemeName]
@@ -17,7 +28,8 @@ type appearanceController struct {
 
 func newAppearanceController(a *App) *appearanceController {
 	return &appearanceController{
-		app:         a,
+		settings:    a.settingsService,
+		host:        a,
 		themeMode:   ui.NewSignal(models.ThemeSystem),
 		themeFamily: ui.NewSignal(design.ThemeEditorial),
 	}
@@ -27,7 +39,7 @@ func (c *appearanceController) preview() {
 	settingsview.AppearancePreview(settingsview.AppearancePreviewProps{
 		PreviewRev: c.previewSignal(),
 		Typography: func() settingsview.AppearanceTypography {
-			typography := c.app.BodyTypography()
+			typography := c.host.BodyTypography()
 			return settingsview.AppearanceTypography{
 				FontFamily:   typography.FontFamily,
 				FontSize:     typography.FontSize,
@@ -66,34 +78,34 @@ var appShortcuts = []settingsview.Shortcut{
 }
 
 func (c *appearanceController) globalSettings() {
-	settings := &c.app.settings
+	settings := &c.settings.settings
 	settingsview.AppearanceControls(settingsview.AppearanceControlsProps{
 		ThemeMode:     c.themeMode,
 		ThemeFamily:   c.themeFamily,
-		CycleButton:   c.app.AppearanceButton,
+		CycleButton:   c.host.AppearanceButton,
 		OnSelectTheme: c.selectThemeName,
 		UIFont:        &settings.UIFont,
 		ReaderFont:    &settings.ReaderFont,
 		OnFontChange: func(isUI bool) {
-			c.app.scheduleSettingsSave()
+			c.host.scheduleSettingsSave()
 			if isUI {
-				c.app.ApplyTheme()
-				c.app.invalidateSidebar()
+				c.host.ApplyTheme()
+				c.host.invalidateSidebar()
 			}
-			c.app.Invalidate()
+			c.host.Invalidate()
 		},
 		BodyFontSize:     &settings.BodyFontSize,
 		ReaderLineHeight: &settings.ReaderLineHeight,
 		ParagraphGap:     &settings.ParagraphGap,
 		OnTypographyChange: func() {
-			c.app.scheduleSettingsSave()
+			c.host.scheduleSettingsSave()
 			c.bumpPreview()
 		},
 	})
 }
 
 func (c *appearanceController) selectThemeName(name design.ThemeName) {
-	c.app.settings.ThemeName = string(name)
-	c.app.scheduleSettingsSave()
-	c.app.ApplyTheme()
+	c.settings.settings.ThemeName = string(name)
+	c.host.scheduleSettingsSave()
+	c.host.ApplyTheme()
 }

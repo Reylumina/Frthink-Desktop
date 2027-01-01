@@ -95,114 +95,131 @@ type EnhancedJobRunner func(ctx context.Context, req EnhancedJobRequest, onStep 
 // backed by the local v0.8.405 5-stage pipeline in internal/core/enhance.
 func NewEnhancedRunnerFromCaller(caller enhance.Caller) EnhancedJobRunner {
 	return func(ctx context.Context, req EnhancedJobRequest, onStep func([]EnhancedStep)) (EnhancedJob, error) {
-		recentCtx := req.RecentContext
-		if strings.TrimSpace(recentCtx) == "" && strings.TrimSpace(req.ManuscriptBody) != "" {
-			recentCtx = textutil.TailRunes(req.ManuscriptBody, enhancedRecentContextMaxRunes)
-		}
-		in := enhance.Input{
-			Mode:            enhance.NormalizeMode(enhance.Mode(req.Mode)),
-			UserPrompt:      req.UserPrompt,
-			RecentContext:   recentCtx,
-			GlobalPersona:   req.GlobalPersona,
-			Relationships:   req.Relationships,
-			CurrentState:    req.CurrentState,
-			MentionText:     req.MentionText,
-			PlotSummary:     req.PlotSummary,
-			StyleTemplate:   req.ImitationTemplate,
-			AIFlavorRules:   slices.Clone(req.AIFlavorRules),
-			ForbiddenWords:  slices.Clone(req.ForbiddenWords),
-			AIReviewEnabled: req.AIReviewEnabled,
-			MaxOutputTokens: req.MaxOutputTokens,
-			WritingModel:    req.WritingModel,
-		}
-		var worldParts []string
-		if len(req.BookWorldbooks) > 0 {
-			var sb strings.Builder
-			for _, wb := range req.BookWorldbooks {
-				if wb.Title != "" {
-					sb.WriteString(wb.Title)
-					sb.WriteString(": ")
-				}
-				sb.WriteString(wb.Content)
-				sb.WriteByte('\n')
-			}
-			if s := strings.TrimSpace(sb.String()); s != "" {
-				worldParts = append(worldParts, s)
+		var emit func([]enhance.Step)
+		if onStep != nil {
+			emit = func(steps []enhance.Step) {
+				onStep(enhancedStepsFromPipeline(steps))
 			}
 		}
-		if s := strings.TrimSpace(req.CharactersSummary); s != "" {
-			worldParts = append(worldParts, s)
-		}
-		if len(req.UniverseSkills) > 0 {
-			parts := make([]string, 0, len(req.UniverseSkills))
-			for _, group := range req.UniverseSkills {
-				if joined := strings.TrimSpace(strings.Join(group, "\n")); joined != "" {
-					parts = append(parts, joined)
-				}
-			}
-			if len(parts) > 0 {
-				worldParts = append(worldParts, strings.Join(parts, "\n\n"))
-			}
-		}
-		if len(worldParts) > 0 {
-			in.WorldSummary = strings.Join(worldParts, "\n\n")
-		}
-		if req.StyleSkill != nil {
-			in.StyleSkillBlock = strings.TrimSpace(req.StyleSkill.Summary + "\n" + req.StyleSkill.SkillPrompt)
-		}
-		if len(req.GlobalSkills) > 0 {
-			parts := make([]string, 0, len(req.GlobalSkills))
-			for _, group := range req.GlobalSkills {
-				parts = append(parts, strings.Join(group, "\n"))
-			}
-			in.GlobalSkill = strings.TrimSpace(strings.Join(parts, "\n\n"))
-		}
-		if len(req.CorpusReferences) > 0 {
-			parts := make([]string, 0, len(req.CorpusReferences))
-			for _, group := range req.CorpusReferences {
-				parts = append(parts, strings.Join(group, "\n"))
-			}
-			in.CorpusNotes = strings.TrimSpace(strings.Join(parts, "\n\n"))
-		}
-		for _, name := range req.MentionedNPCs {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				continue
-			}
-			in.Characters = append(in.Characters, models.CharacterCard{ID: name, Name: name})
-		}
-
-		res, err := enhance.Run(ctx, caller, in, func(steps []enhance.Step) {
-			if onStep == nil {
-				return
-			}
-			out := make([]EnhancedStep, len(steps))
-			for i, st := range steps {
-				out[i] = EnhancedStep{
-					ID:     st.ID,
-					Label:  st.Label,
-					Status: normalizeEnhancedStepStatus(string(st.Status)),
-				}
-			}
-			onStep(out)
-		})
-		job := EnhancedJob{
+		res, err := enhance.Run(ctx, caller, enhancedInputFromRequest(req), emit)
+		return EnhancedJob{
 			FinalText:       res.FinalText,
 			AdoptedRevision: res.AdoptedRevision,
 			StatusNote:      res.StatusNote,
 			WritingModel:    res.WritingModel,
 			RerunMessageID:  req.RerunMessageID,
-			Steps:           make([]EnhancedStep, len(res.Steps)),
-		}
-		for i, st := range res.Steps {
-			job.Steps[i] = EnhancedStep{
-				ID:     st.ID,
-				Label:  st.Label,
-				Status: normalizeEnhancedStepStatus(string(st.Status)),
-			}
-		}
-		return job, err
+			Steps:           enhancedStepsFromPipeline(res.Steps),
+		}, err
 	}
+}
+
+func enhancedInputFromRequest(req EnhancedJobRequest) enhance.Input {
+	in := enhance.Input{
+		Mode:            enhance.NormalizeMode(enhance.Mode(req.Mode)),
+		UserPrompt:      req.UserPrompt,
+		RecentContext:   enhancedRecentContext(req),
+		GlobalPersona:   req.GlobalPersona,
+		Relationships:   req.Relationships,
+		CurrentState:    req.CurrentState,
+		MentionText:     req.MentionText,
+		PlotSummary:     req.PlotSummary,
+		StyleTemplate:   req.ImitationTemplate,
+		WorldSummary:    enhancedWorldSummary(req),
+		AIFlavorRules:   slices.Clone(req.AIFlavorRules),
+		ForbiddenWords:  slices.Clone(req.ForbiddenWords),
+		AIReviewEnabled: req.AIReviewEnabled,
+		MaxOutputTokens: req.MaxOutputTokens,
+		WritingModel:    req.WritingModel,
+		GlobalSkill:     enhancedJoinedGroups(req.GlobalSkills),
+		CorpusNotes:     enhancedJoinedGroups(req.CorpusReferences),
+		Characters:      enhancedMentionedCharacters(req.MentionedNPCs),
+	}
+	if req.StyleSkill != nil {
+		in.StyleSkillBlock = strings.TrimSpace(req.StyleSkill.Summary + "\n" + req.StyleSkill.SkillPrompt)
+	}
+	return in
+}
+
+func enhancedRecentContext(req EnhancedJobRequest) string {
+	if strings.TrimSpace(req.RecentContext) != "" || strings.TrimSpace(req.ManuscriptBody) == "" {
+		return req.RecentContext
+	}
+	return textutil.TailRunes(req.ManuscriptBody, enhancedRecentContextMaxRunes)
+}
+
+func enhancedWorldSummary(req EnhancedJobRequest) string {
+	var parts []string
+	if text := enhancedWorldbookText(req.BookWorldbooks); text != "" {
+		parts = append(parts, text)
+	}
+	if text := strings.TrimSpace(req.CharactersSummary); text != "" {
+		parts = append(parts, text)
+	}
+	if text := enhancedUniverseSkills(req.UniverseSkills); text != "" {
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func enhancedWorldbookText(items []EnhancedWorldbookItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for _, item := range items {
+		if item.Title != "" {
+			sb.WriteString(item.Title)
+			sb.WriteString(": ")
+		}
+		sb.WriteString(item.Content)
+		sb.WriteByte('\n')
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func enhancedUniverseSkills(groups [][]string) string {
+	parts := make([]string, 0, len(groups))
+	for _, group := range groups {
+		if joined := strings.TrimSpace(strings.Join(group, "\n")); joined != "" {
+			parts = append(parts, joined)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func enhancedJoinedGroups(groups [][]string) string {
+	if len(groups) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(groups))
+	for _, group := range groups {
+		parts = append(parts, strings.Join(group, "\n"))
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n\n"))
+}
+
+func enhancedMentionedCharacters(names []string) []models.CharacterCard {
+	var cards []models.CharacterCard
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		cards = append(cards, models.CharacterCard{ID: name, Name: name})
+	}
+	return cards
+}
+
+func enhancedStepsFromPipeline(steps []enhance.Step) []EnhancedStep {
+	out := make([]EnhancedStep, len(steps))
+	for i, step := range steps {
+		out[i] = EnhancedStep{
+			ID:     step.ID,
+			Label:  step.Label,
+			Status: normalizeEnhancedStepStatus(string(step.Status)),
+		}
+	}
+	return out
 }
 
 func normalizeEnhancedStepStatus(raw string) string {

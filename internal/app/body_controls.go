@@ -106,7 +106,7 @@ func (c *writerController) bodyMenuPanel(s *Session, panel ui.Element) {
 	})
 }
 
-func bodyMenuHeader(a *App) {
+func bodyMenuHeader(a *writerPort) {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("正文").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
 		kit.TextAction("收起").OnClick(func() {
@@ -261,7 +261,7 @@ func (c *writerController) continuationAnchorControls(s *Session) {
 	})
 }
 
-func bodyFileActions(a *App, s *Session) {
+func bodyFileActions(a *writerPort, s *Session) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 		kit.TextAction("导入正文…").OnClick(func() {
 			writeSignal(a, a.writer.bodyMenuOpen, false)

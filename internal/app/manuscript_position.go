@@ -183,14 +183,14 @@ func (s *Session) applyManuscriptExpansion(text string, prefixRunes int) {
 	}
 }
 
-func (s *Session) navigateManuscriptToLocation(a *App, location int) {
+func (s *Session) navigateManuscriptToLocation(a sessionBodyHost, location int) {
 	if s == nil || s.revealManuscriptLocation(location) {
 		return
 	}
 	s.waitForManuscriptLocation(a, location)
 }
 
-func (s *Session) waitForManuscriptLocation(a *App, location int) {
+func (s *Session) waitForManuscriptLocation(a sessionBodyHost, location int) {
 	s.manuscript.pendingLocation = &location
 	if location < s.manuscriptOffset() {
 		s.LoadAllEarlierPages(a)

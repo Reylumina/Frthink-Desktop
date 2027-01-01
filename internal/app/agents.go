@@ -8,58 +8,12 @@ import (
 	"frthink/internal/kit"
 )
 
-func (c *settingsController) activeAgentProfile() models.AgentProfile {
-	a := c.app
-	agents := a.agents.Peek()
-	if len(agents) == 0 {
-		agents = models.DefaultAgentProfiles()
-		a.agents.Set(agents)
-	}
-	if ag := c.agentProfileByID(c.activeAgent()); ag != nil {
-		return *ag
-	}
-	return agents[0]
-}
-
-func (c *settingsController) agentProfileByID(id string) *models.AgentProfile {
-	agents := c.app.agents.Peek()
-	for i := range agents {
-		if agents[i].ID == id {
-			agent := agents[i]
-			return &agent
-		}
-	}
-	return nil
-}
-
-func (c *settingsController) activeAgent() string {
-	return c.activeAgentSignal().Peek()
-}
-
-func (c *settingsController) activeAgentSignal() *ui.Signal[string] {
-	a := c.app
-	id := c.activeAgentSig.Peek()
-	if agents := a.agents.Peek(); c.agentProfileByID(id) == nil && len(agents) > 0 {
-		if next := agents[0].ID; next != id {
-			writeSignal(a, &c.activeAgentSig, next)
-		}
-	}
-	return &c.activeAgentSig
-}
-
-func (c *settingsController) setActiveAgent(id string) {
-	sig := c.activeAgentSignal()
-	if sig.Peek() != id {
-		writeSignal(c.app, sig, id)
-	}
-}
-
 func (c *settingsController) agentSettingsCard() {
 	a := c.app
 	if len(a.agents.Peek()) == 0 {
 		a.agents.Set(models.DefaultAgentProfiles())
 	}
-	agentSig := c.activeAgentSignal()
+	agentSig := a.activeAgentSignal()
 
 	moduleCard(moduleHead{
 		Title: "写作 Agent 与技能",
@@ -70,7 +24,7 @@ func (c *settingsController) agentSettingsCard() {
 		ui.Dynamic(func() {
 			agentID := agentSig.Get()
 			agents := a.agents.Peek()
-			if c.agentProfileByID(agentID) == nil && len(agents) > 0 {
+			if a.agentProfileByID(agentID) == nil && len(agents) > 0 {
 				agentID = agents[0].ID
 			}
 			c.agentProfileFields(agentID)
@@ -93,7 +47,7 @@ const (
 func (c *settingsController) requestAgentApproval(kind agentApprovalKind, summary string, onApprove func()) {
 	a := c.app
 	need := false
-	if c.agentMode {
+	if a.agentMode {
 		switch kind {
 		case agentApprovalBody:
 			need = a.settings.RequireAgentApproval
@@ -147,9 +101,9 @@ func (s *Session) recordAgentTaskEvent(status, summary string) {
 func (c *settingsController) agentTaskStrip(s *Session) {
 	a := c.app
 	ui.Dynamic(func() {
-		c.agentTaskRev.Get()
+		s.agentTaskRev.Get()
 		ctx := ui.Current()
-		if !c.agentMode || !s.AgentTask.Visible {
+		if !a.agentMode || !s.AgentTask.Visible {
 			return
 		}
 		ui.Column().Key("agent-task").Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
@@ -199,14 +153,14 @@ func (c *settingsController) agentTaskStrip(s *Session) {
 					}
 					kit.IconButton(glyph, label).OnClick(func() {
 						s.AgentTask.Expanded = !s.AgentTask.Expanded
-						writeSignal(a, &c.agentTaskRev, c.agentTaskRev.Peek()+1)
+						writeSignal(a, &s.agentTaskRev, s.agentTaskRev.Peek()+1)
 					})
 				}
 				if !s.Streaming {
 					kit.IconButton(iconX, "收起任务状态").OnClick(func() {
 						s.AgentTask.Visible = false
 						s.AgentTask.Expanded = false
-						writeSignal(a, &c.agentTaskRev, c.agentTaskRev.Peek()+1)
+						writeSignal(a, &s.agentTaskRev, s.agentTaskRev.Peek()+1)
 					})
 				}
 			})

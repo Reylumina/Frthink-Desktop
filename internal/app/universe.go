@@ -13,7 +13,9 @@ import (
 )
 
 type universeController struct {
-	app          *App
+	host         universeHost
+	sources      *sharedSourcesController
+	confirm      *confirmController
 	entriesMemo  *ui.Memo[[]models.UniverseEntry]
 	defaultMemo  *ui.Memo[string]
 	selectedMemo *ui.Memo[string]
@@ -21,14 +23,26 @@ type universeController struct {
 	createOpen   *ui.Signal[bool]
 }
 
-func newUniverseController(a *App) *universeController {
+type universeHost interface {
+	controllerRuntimeHost
+	sessionPersistenceHost
+	pageWidth() float32
+	contentWidth() float32
+	uiFontFamily() string
+	settingsDocument() *models.AppSettings
+	saveNow() error
+}
+
+func newUniverseController(host universeHost, sources *sharedSourcesController, confirm *confirmController) *universeController {
 	c := &universeController{
-		app:        a,
+		host:       host,
+		sources:    sources,
+		confirm:    confirm,
 		createOpen: ui.NewSignal(false),
 	}
 	c.entriesMemo = ui.NewMemoFunc(func() []models.UniverseEntry {
 		_ = c.rev.Get()
-		entries := slices.Clone(c.app.settings.UniverseEntries)
+		entries := slices.Clone(c.host.settingsDocument().UniverseEntries)
 		slices.SortStableFunc(entries, func(a, b models.UniverseEntry) int {
 			return b.UpdatedAt.Compare(a.UpdatedAt.Time)
 		})
@@ -49,16 +63,17 @@ func newUniverseController(a *App) *universeController {
 }
 
 func (c *universeController) SharedSources() []universeview.SharedSource {
-	a := c.app
-	sources := make([]universeview.SharedSource, 0, len(a.sharedSources.docs))
-	for i := range a.sharedSources.docs {
-		doc := &a.sharedSources.docs[i]
-		detail := a.sharedSources.previewText(doc)
-		linked, showSwitch := false, a.session != nil
-		if a.session != nil {
-			linked = slices.Contains(a.session.Payload.SharedSourceIDs, doc.ID)
+	s := c.host.Session()
+	shared := c.sources
+	sources := make([]universeview.SharedSource, 0, len(shared.docs))
+	for i := range shared.docs {
+		doc := &shared.docs[i]
+		detail := shared.previewText(doc)
+		linked, showSwitch := false, s != nil
+		if s != nil {
+			linked = slices.Contains(s.Payload.SharedSourceIDs, doc.ID)
 			if !linked {
-				detail = "本书未引用，" + textutil.FormatCount(a.sharedSources.runeCount(doc)) + " 字"
+				detail = "本书未引用，" + textutil.FormatCount(shared.runeCount(doc)) + " 字"
 			}
 		}
 		sources = append(sources, universeview.SharedSource{
@@ -66,7 +81,7 @@ func (c *universeController) SharedSources() []universeview.SharedSource {
 			Name:       doc.Name,
 			Detail:     detail,
 			Linked:     linked,
-			Selected:   a.sharedSources.isOpen() && a.sharedSources.draft.ID == doc.ID,
+			Selected:   shared.isOpen() && shared.draft.ID == doc.ID,
 			ShowSwitch: showSwitch,
 		})
 	}
@@ -94,7 +109,7 @@ func universeFingerprint(entries []models.UniverseEntry) uint64 {
 }
 
 func (c *universeController) Entry(id string) *models.UniverseEntry {
-	entries := c.app.settings.UniverseEntries
+	entries := c.host.settingsDocument().UniverseEntries
 	for i := range entries {
 		if entries[i].ID == id {
 			return &entries[i]
@@ -117,7 +132,7 @@ func (c *universeController) selectedSignal() *ui.Memo[string] {
 
 func (c *universeController) Select(id string) {
 	if c.selectedMemo.Peek() != id {
-		postSignal(c.app, func() {
+		c.host.postSignal(func() {
 			c.selectedMemo.Set(id)
 		})
 	}
@@ -129,21 +144,21 @@ func (c *universeController) revSignal() *ui.Signal[uint64] {
 
 func (c *universeController) Refresh() {
 	sig := c.revSignal()
-	postSignal(c.app, func() {
+	c.host.postSignal(func() {
 		sig.Set(sig.Peek() + 1)
 	})
 }
 
 func (c *universeController) page() {
 	universeview.Render(universeview.Props{
-		UIFont:           c.app.uiFontFamily(),
-		Narrow:           isNarrow() || c.app.pageWidth() < 900,
-		ContentWidth:     c.app.contentWidth(),
+		UIFont:           c.host.uiFontFamily(),
+		Narrow:           isNarrow() || c.host.pageWidth() < 900,
+		ContentWidth:     c.host.contentWidth(),
 		Rev:              c.revSignal(),
 		Selected:         c.selectedSignal(),
 		CreateOpen:       c.createOpen,
-		HasSession:       c.app.session != nil,
-		SharedSourcesRev: c.app.sharedSources.revSignal(),
+		HasSession:       c.host.Session() != nil,
+		SharedSourcesRev: c.sources.revSignal(),
 		Source:           c,
 		Nav:              c,
 		Entries:          c,
@@ -152,33 +167,33 @@ func (c *universeController) page() {
 }
 
 func (c *universeController) Back() {
-	c.app.goBack("/library")
+	c.host.goBack("/library")
 }
 
 func (c *universeController) OpenSkills() {
-	c.app.pushPage("/materials/skills")
+	c.host.pushPage("/materials/skills")
 }
 
 func (c *universeController) OpenCorpus() {
-	c.app.pushPage("/materials/corpus")
+	c.host.pushPage("/materials/corpus")
 }
 
 func (c *universeController) OpenShared(id string) {
-	if doc := c.app.sharedSources.byID(id); doc != nil {
-		c.app.sharedSources.openModal(doc)
+	if doc := c.sources.byID(id); doc != nil {
+		c.sources.openModal(doc)
 	}
 }
 
 func (c *universeController) NewShared() {
-	c.app.sharedSources.openModal(nil)
+	c.sources.openModal(nil)
 }
 
 func (c *universeController) ImportShared() {
-	c.app.sharedSources.importFile(c.app.session)
+	c.sources.importFile(c.host.Session())
 }
 
 func (c *universeController) ToggleShared(id string, enabled bool) {
-	c.app.sharedSources.link(c.app.session, id, enabled)
+	c.sources.link(c.host.Session(), id, enabled)
 }
 
 func (c *universeController) Delete(id, title string) {
@@ -186,7 +201,7 @@ func (c *universeController) Delete(id, title string) {
 	if title = strings.TrimSpace(title); title != "" {
 		prompt = "删除「" + title + "」？"
 	}
-	c.app.confirm.confirmDelete(prompt, func() {
+	c.confirm.confirmDelete(prompt, func() {
 		c.deleteEntry(id)
 	})
 }
@@ -195,7 +210,7 @@ func (c *universeController) NewEntry() {
 	if current := c.selectedEntry(); current != nil && strings.TrimSpace(current.Title) == "" {
 		return
 	}
-	s := &c.app.settings
+	s := c.host.settingsDocument()
 	entry := models.UniverseEntry{
 		ID: models.NewID(), Kind: models.UniverseWorldbook,
 		Enabled: true, UpdatedAt: models.Now(),
@@ -206,14 +221,14 @@ func (c *universeController) NewEntry() {
 }
 
 func (c *universeController) deleteEntry(id string) {
-	settings := &c.app.settings
+	settings := c.host.settingsDocument()
 	settings.UniverseEntries, _ = removeByID(settings.UniverseEntries, id, func(entry models.UniverseEntry) string {
 		return entry.ID
 	})
 	settings.EnabledUniverseEntryIDs = removeString(settings.EnabledUniverseEntryIDs, id)
-	if s := c.app.session; s != nil {
+	if s := c.host.Session(); s != nil {
 		s.Payload.EnabledUniverseEntryIDs = removeString(s.Payload.EnabledUniverseEntryIDs, id)
-		s.scheduleSave(c.app)
+		s.scheduleSave(c.host)
 	}
 	if c.selectedSignal().Peek() == id {
 		selected := ""
@@ -223,7 +238,7 @@ func (c *universeController) deleteEntry(id string) {
 		c.Select(selected)
 	}
 	if c.saveSettings() {
-		c.app.Toast("已删除")
+		c.host.Toast("已删除")
 	}
 	c.Refresh()
 }
@@ -236,20 +251,20 @@ func (c *universeController) Save(entry *models.UniverseEntry) {
 	entry.Title = title
 	entry.UpdatedAt = models.Now()
 	if c.saveSettings() {
-		c.app.Toast("已保存")
+		c.host.Toast("已保存")
 	}
 	c.Refresh()
 }
 
 func (c *universeController) Enabled(entry models.UniverseEntry) bool {
-	if s := c.app.session; s != nil {
+	if s := c.host.Session(); s != nil {
 		return slices.Contains(s.Payload.EnabledUniverseEntryIDs, entry.ID)
 	}
-	return slices.Contains(c.app.settings.EnabledUniverseEntryIDs, entry.ID)
+	return slices.Contains(c.host.settingsDocument().EnabledUniverseEntryIDs, entry.ID)
 }
 
 func (c *universeController) Toggle(entry models.UniverseEntry, on bool) {
-	if s := c.app.session; s != nil {
+	if s := c.host.Session(); s != nil {
 		var ids []string
 		if on {
 			ids = runtime.AppendUnique(s.Payload.EnabledUniverseEntryIDs, entry.ID)
@@ -257,11 +272,11 @@ func (c *universeController) Toggle(entry models.UniverseEntry, on bool) {
 			ids = removeString(s.Payload.EnabledUniverseEntryIDs, entry.ID)
 		}
 		s.Payload.EnabledUniverseEntryIDs = ids
-		s.scheduleSave(c.app)
+		s.scheduleSave(c.host)
 		c.Refresh()
 		return
 	}
-	settings := &c.app.settings
+	settings := c.host.settingsDocument()
 	if on {
 		settings.EnabledUniverseEntryIDs = runtime.AppendUnique(settings.EnabledUniverseEntryIDs, entry.ID)
 	} else {
@@ -272,14 +287,14 @@ func (c *universeController) Toggle(entry models.UniverseEntry, on bool) {
 }
 
 func (c *universeController) saveSettings() bool {
-	settings := &c.app.settings
+	settings := c.host.settingsDocument()
 	settings.UniverseEntries = pruneBlankUniverseEntries(settings.UniverseEntries)
 	for i := range settings.Skills {
 		settings.Skills[i].Name = strings.TrimSpace(settings.Skills[i].Name)
 	}
 	settings.Normalize()
-	if err := c.app.saveNow(); err != nil {
-		c.app.Error("保存失败：" + err.Error())
+	if err := c.host.saveNow(); err != nil {
+		c.host.Error("保存失败：" + err.Error())
 		return false
 	}
 	return true

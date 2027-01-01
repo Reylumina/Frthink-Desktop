@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"frthink/internal/app/settingsview"
+	"frthink/internal/core/models"
 	"frthink/internal/kit"
 	"frthink/internal/updater"
 	"frthink/internal/version"
@@ -44,7 +45,7 @@ const (
 )
 
 type updateController struct {
-	app        *App
+	host       updateHost
 	stage      updateStage
 	available  *updater.Candidate
 	downloaded int64
@@ -55,10 +56,20 @@ type updateController struct {
 	backend    updater.Backend
 	updateRev  ui.Signal[uint64]
 	checkTimer *time.Timer
+	md         *markdown.Options
+	themeFor   func(*ui.Theme) *markdown.Theme
 }
 
-func newUpdateController(a *App) *updateController {
-	return &updateController{app: a}
+type updateHost interface {
+	controllerRuntimeHost
+	settingsDocument() *models.AppSettings
+	isClosed() bool
+	Update(func())
+	scheduleSettingsSave()
+}
+
+func newUpdateController(host updateHost, md *markdown.Options, themeFor func(*ui.Theme) *markdown.Theme) *updateController {
+	return &updateController{host: host, md: md, themeFor: themeFor}
 }
 
 // revSignal returns the revision signal that wakes the update card.
@@ -100,7 +111,7 @@ func (u *updateController) bumpRev() {
 func (u *updateController) syncUI(previousNotice string) {
 	u.bumpRev()
 	if u.availableNotice() != previousNotice {
-		u.app.invalidateSidebar()
+		u.host.invalidateSidebar()
 	}
 }
 
@@ -112,7 +123,7 @@ func (u *updateController) startCheck() {
 // allows it. Network and API failures leave no visible state; only a newer
 // release raises the sidebar notice.
 func (u *updateController) StartAutoUpdateCheck() {
-	if u.app.settings.DisableAutoUpdateCheck || u.stage != updateStageIdle || u.app.closed.Load() {
+	if u.host.settingsDocument().DisableAutoUpdateCheck || u.stage != updateStageIdle || u.host.isClosed() {
 		return
 	}
 	u.stopTimer()
@@ -122,8 +133,8 @@ func (u *updateController) StartAutoUpdateCheck() {
 		return
 	}
 	u.checkTimer = time.AfterFunc(delay, func() {
-		u.app.Update(func() {
-			if u.app.closed.Load() || u.app.settings.DisableAutoUpdateCheck || u.stage != updateStageIdle {
+		u.host.Update(func() {
+			if u.host.isClosed() || u.host.settingsDocument().DisableAutoUpdateCheck || u.stage != updateStageIdle {
 				return
 			}
 			u.runCheck(true)
@@ -140,7 +151,7 @@ func (u *updateController) availableNotice() string {
 	if u.stage != updateStageAvailable && u.stage != updateStageReady {
 		return ""
 	}
-	if u.available.Version == u.app.settings.UpdateSkippedVersion {
+	if u.available.Version == u.host.settingsDocument().UpdateSkippedVersion {
 		return ""
 	}
 	return u.available.Version
@@ -163,18 +174,18 @@ func (u *updateController) runCheck(silent bool) {
 	if u.cancel != nil {
 		u.cancel()
 	}
-	ctx, cancel := context.WithCancel(u.app.lifecycleContext())
+	ctx, cancel := context.WithCancel(u.host.lifecycleContext())
 	u.cancel = cancel
 	previous := u.availableNotice()
 	u.stage = updateStageChecking
 	u.errText = ""
 	u.available = nil
-	backend.SetMirror(u.app.settings.UpdateMirror)
+	backend.SetMirror(u.host.settingsDocument().UpdateMirror)
 	u.syncUI(previous)
 
 	go func() {
 		candidate, err := backend.Check(ctx)
-		u.app.Update(func() {
+		u.host.Update(func() {
 			if ctx.Err() != nil {
 				return
 			}
@@ -214,7 +225,7 @@ func (u *updateController) startInstall() {
 	if u.cancel != nil {
 		u.cancel()
 	}
-	ctx, cancel := context.WithCancel(u.app.lifecycleContext())
+	ctx, cancel := context.WithCancel(u.host.lifecycleContext())
 	previous := u.availableNotice()
 	u.cancel = cancel
 	u.stage = updateStageDownloading
@@ -225,7 +236,7 @@ func (u *updateController) startInstall() {
 
 	go func() {
 		err := candidate.Install(ctx, func(downloaded, total int64) {
-			u.app.Update(func() {
+			u.host.Update(func() {
 				if ctx.Err() != nil {
 					return
 				}
@@ -234,7 +245,7 @@ func (u *updateController) startInstall() {
 				u.bumpRev()
 			})
 		})
-		u.app.Update(func() {
+		u.host.Update(func() {
 			if ctx.Err() != nil {
 				return
 			}
@@ -268,13 +279,13 @@ func (u *updateController) relaunch() {
 
 func (u *updateController) settingsCard() {
 	c := ui.Current()
-	settings := &u.app.settings
+	settings := u.host.settingsDocument()
 	moduleCard(moduleHead{Title: "软件更新"}, func() {
 		settingsview.ValueRow("当前版本", "v"+version.Version)
 		autoCheck := !settings.DisableAutoUpdateCheck
 		settingsview.Switch(&autoCheck, "启动后自动检查更新", func() {
 			settings.DisableAutoUpdateCheck = !autoCheck
-			u.app.scheduleSettingsSave()
+			u.host.scheduleSettingsSave()
 			u.bumpRev()
 		})
 		ui.Row().Style(kit.FormRowStyle).Children(func() {
@@ -286,7 +297,7 @@ func (u *updateController) settingsCard() {
 			)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 				settingsview.TextInput(&settings.UpdateMirror, "镜像加速", "可选，留空自动选择", false, func() {
-					u.app.scheduleSettingsSave()
+					u.host.scheduleSettingsSave()
 				})
 			})
 		})
@@ -307,9 +318,9 @@ func (u *updateController) cardStatus(c *ui.Context) {
 			style.FontWeight(600),
 			style.TextColor(kit.DeskColor(c, func(p palette) style.Color { return p.InkMuted })),
 		)
-		md := &u.app.md
+		md := u.md
 		ui.Watch(c.Theme, func(theme, _ *ui.Theme) {
-			md.Theme = u.app.writer.chatMarkdownTheme(theme)
+			md.Theme = u.themeFor(theme)
 		})
 		markdown.View(strings.TrimSpace(u.available.Notes), md)
 	}
@@ -441,10 +452,10 @@ func (u *updateController) cardActions() {
 			})
 			kit.SecondaryButton("稍后").OnClick(func() {
 				if u.available != nil {
-					u.app.settings.UpdateSkippedVersion = u.available.Version
-					u.app.scheduleSettingsSave()
-					u.app.invalidateSidebar()
-					u.app.Toast("已暂缓提示 v" + u.available.Version)
+					u.host.settingsDocument().UpdateSkippedVersion = u.available.Version
+					u.host.scheduleSettingsSave()
+					u.host.invalidateSidebar()
+					u.host.Toast("已暂缓提示 v" + u.available.Version)
 				}
 			})
 			kit.SecondaryButton("重新检查").OnClick(func() {

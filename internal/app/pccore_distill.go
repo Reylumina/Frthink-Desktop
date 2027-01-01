@@ -164,7 +164,7 @@ func (c *pcCoreController) remoteLANProfileItems() []settingsview.RemoteLANProfi
 	return out
 }
 
-func newPCCoreController(a *App) *pcCoreController {
+func newPCCoreController(a *pcCorePort) *pcCoreController {
 	diagPath := ""
 	if root := a.ws.Root(); root != "" {
 		diagPath = filepath.Join(root, "task-diagnostics.json")

@@ -23,7 +23,10 @@ const defaultSourceRangeRunes = 5000
 // sharedSourcesController holds the app-wide reference index and the shared
 // source dialog's edit state.
 type sharedSourcesController struct {
-	app *App
+	host       sharedSourcesHost
+	imports    *importState
+	confirm    *confirmController
+	fileDialog *fileDialogController
 	// docs is the app-wide reference index. Books cite documents by id;
 	// document text lives in encrypted store files and loads on demand.
 	docs     []models.LocalSourceDocument
@@ -39,15 +42,26 @@ type sharedSourcesController struct {
 	isNew bool
 }
 
-func newSharedSourcesController(a *App) *sharedSourcesController {
+type sharedSourcesHost interface {
+	controllerRuntimeHost
+	sessionPersistenceHost
+}
+
+type importState struct {
+	busy bool
+}
+
+func newSharedSourcesController(host sharedSourcesHost, imports *importState, confirm *confirmController, fileDialog *fileDialogController) *sharedSourcesController {
 	ctrl := &sharedSourcesController{
-		app:     a,
-		modalID: ui.NewSignal(""),
+		host:       host,
+		imports:    imports,
+		confirm:    confirm,
+		fileDialog: fileDialog,
+		modalID:    ui.NewSignal(""),
 	}
-	if a.ws != nil {
-		meta, err := a.ws.LoadSharedSourcesMeta()
+	if ws := host.Workspace(); ws != nil {
+		meta, err := ws.LoadSharedSourcesMeta()
 		if err != nil {
-			a.lastError = err.Error()
 			ctrl.err = err.Error()
 		}
 		ctrl.docs = meta.Documents
@@ -62,7 +76,7 @@ func (c *sharedSourcesController) isOpen() bool {
 }
 
 func (c *sharedSourcesController) closeModal() {
-	writeSignal(c.app, c.modalID, "")
+	writeSignal(c.host, c.modalID, "")
 }
 
 func (c *sharedSourcesController) revSignal() *ui.Signal[uint64] {
@@ -71,7 +85,7 @@ func (c *sharedSourcesController) revSignal() *ui.Signal[uint64] {
 
 func (c *sharedSourcesController) invalidate() {
 	sig := c.revSignal()
-	writeSignal(c.app, sig, sig.Peek()+1)
+	writeSignal(c.host, sig, sig.Peek()+1)
 }
 
 func (c *sharedSourcesController) byID(id string) *models.LocalSourceDocument {
@@ -120,7 +134,7 @@ func (c *sharedSourcesController) content(doc *models.LocalSourceDocument) (stri
 	if doc.Content != "" {
 		return doc.Content, nil
 	}
-	ws := c.app.ws
+	ws := c.host.Workspace()
 	if ws == nil {
 		return "", nil
 	}
@@ -190,16 +204,16 @@ func (c *sharedSourcesController) documentsFor(s *Session) []models.LocalSourceD
 // commit writes the library first, then publishes the in-memory value. A
 // failed write leaves the current library and book links exactly as they were.
 func (c *sharedSourcesController) commit(next []models.LocalSourceDocument) bool {
-	if c.app.archive.fullImportBusy {
-		c.app.Toast("正在恢复全量存档，请稍候")
+	if c.imports.busy {
+		c.host.Toast("正在恢复全量存档，请稍候")
 		return false
 	}
 	if c.err != "" {
-		c.app.Error("共享资料库无法读取，已阻止覆盖原文件：" + c.err)
+		c.host.Error("共享资料库无法读取，已阻止覆盖原文件：" + c.err)
 		return false
 	}
-	if err := c.app.ws.SaveSharedSources(next); err != nil {
-		c.app.Error("保存共享资料失败：" + err.Error())
+	if err := c.host.Workspace().SaveSharedSources(next); err != nil {
+		c.host.Error("保存共享资料失败：" + err.Error())
 		return false
 	}
 	c.publish(next)
@@ -216,31 +230,31 @@ func (c *sharedSourcesController) link(s *Session, id string, on bool) {
 	} else {
 		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
 	}
-	s.scheduleSave(c.app)
+	s.scheduleSave(c.host)
 	c.invalidate()
 }
 
 // importFile reads a file into the shared library and, when a book is open,
 // links the new document to it.
 func (c *sharedSourcesController) importFile(s *Session) {
-	c.app.fileDialog.showOpenFile("导入共享资料", []string{"txt", "md", "markdown"}, func(path string) {
-		if c.app.archive.fullImportBusy {
-			c.app.Toast("正在恢复全量存档，请稍候")
+	c.fileDialog.showOpenFile("导入共享资料", []string{"txt", "md", "markdown"}, func(path string) {
+		if c.imports.busy {
+			c.host.Toast("正在恢复全量存档，请稍候")
 			return
 		}
 		data, err := readFileWithin(path, maxImportTextBytes, "共享资料")
 		if err != nil {
-			c.app.Error(err.Error())
+			c.host.Error(err.Error())
 			return
 		}
 		decoded, err := models.DecodeTextFile(data)
 		if err != nil {
-			c.app.Error("解码共享资料失败：" + err.Error())
+			c.host.Error("解码共享资料失败：" + err.Error())
 			return
 		}
 		text := strings.TrimSpace(decoded)
 		if text == "" {
-			c.app.Toast("所选文件为空")
+			c.host.Toast("所选文件为空")
 			return
 		}
 		doc := models.LocalSourceDocument{
@@ -261,7 +275,7 @@ func (c *sharedSourcesController) importFile(s *Session) {
 		if s != nil {
 			c.link(s, doc.ID, true)
 		}
-		c.app.Toast("已导入共享资料：" + doc.Name)
+		c.host.Toast("已导入共享资料：" + doc.Name)
 	})
 }
 
@@ -271,8 +285,8 @@ func (c *sharedSourcesController) promoteLocal(s *Session, index int) {
 	if s == nil || index < 0 || index >= len(s.Payload.LocalSourceDocuments) {
 		return
 	}
-	if c.app.archive.fullImportBusy {
-		c.app.Toast("正在恢复全量存档，请稍候")
+	if c.imports.busy {
+		c.host.Toast("正在恢复全量存档，请稍候")
 		return
 	}
 	local := s.Payload.LocalSourceDocuments[index]
@@ -284,7 +298,7 @@ func (c *sharedSourcesController) promoteLocal(s *Session, index int) {
 	}
 	s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
 	c.link(s, local.ID, true)
-	c.app.Toast("已转为共享资料：" + local.Name)
+	c.host.Toast("已转为共享资料：" + local.Name)
 	c.invalidate()
 }
 
@@ -306,7 +320,7 @@ func (c *sharedSourcesController) openModal(doc *models.LocalSourceDocument) {
 		if copied.Content == "" {
 			content, err := c.content(doc)
 			if err != nil {
-				c.app.Error("读取共享资料失败：" + err.Error())
+				c.host.Error("读取共享资料失败：" + err.Error())
 				return
 			}
 			copied.Content = content
@@ -321,7 +335,7 @@ func (c *sharedSourcesController) openModal(doc *models.LocalSourceDocument) {
 		c.start = strconv.Itoa(max(0, c.draft.PromptStartCodePoint))
 		c.end = strconv.Itoa(max(0, c.draft.PromptEndCodePoint))
 	}
-	writeSignal(c.app, c.modalID, c.draft.ID)
+	writeSignal(c.host, c.modalID, c.draft.ID)
 }
 
 func (c *sharedSourcesController) dialog() {
@@ -392,7 +406,7 @@ func (c *sharedSourcesController) dialogBody() {
 		if !c.isNew {
 			kit.DangerAction("删除").OnClick(func() {
 				id := draft.ID
-				c.app.confirm.confirmDelete("删除此共享资料？引用它的书项目将不再注入。", func() {
+				c.confirm.confirmDelete("删除此共享资料？引用它的书项目将不再注入。", func() {
 					c.delete(id)
 					c.closeModal()
 				})
@@ -412,12 +426,12 @@ func (c *sharedSourcesController) saveDraft() {
 	draft := &c.draft
 	draft.Name = strings.TrimSpace(draft.Name)
 	if draft.Name == "" {
-		c.app.Toast("请填写共享资料名称")
+		c.host.Toast("请填写共享资料名称")
 		return
 	}
 	draft.Content = strings.TrimSpace(draft.Content)
 	if draft.Content == "" {
-		c.app.Toast("共享资料内容为空")
+		c.host.Toast("共享资料内容为空")
 		return
 	}
 	if draft.SendWholeSource {
@@ -428,14 +442,14 @@ func (c *sharedSourcesController) saveDraft() {
 		start, startErr := strconv.Atoi(strings.TrimSpace(c.start))
 		end, endErr := strconv.Atoi(strings.TrimSpace(c.end))
 		if startErr != nil || endErr != nil || start < 0 || end <= start {
-			c.app.Toast("截取范围无效")
+			c.host.Toast("截取范围无效")
 			return
 		}
 		if end > total {
 			end = total
 		}
 		if start >= end {
-			c.app.Toast("截取范围超出正文")
+			c.host.Toast("截取范围超出正文")
 			return
 		}
 		draft.PromptStartCodePoint = start
@@ -459,17 +473,17 @@ func (c *sharedSourcesController) saveDraft() {
 		return
 	}
 	c.isNew = false
-	if s := c.app.session; s != nil && c.byID(draft.ID) != nil {
+	if s := c.host.Session(); s != nil && c.byID(draft.ID) != nil {
 		c.link(s, draft.ID, true)
 	}
 	c.closeModal()
 	c.draft = models.LocalSourceDocument{}
-	c.app.Toast("共享资料已保存")
+	c.host.Toast("共享资料已保存")
 }
 
 func (c *sharedSourcesController) delete(id string) {
-	if c.app.archive.fullImportBusy {
-		c.app.Toast("正在恢复全量存档，请稍候")
+	if c.imports.busy {
+		c.host.Toast("正在恢复全量存档，请稍候")
 		return
 	}
 	next := slices.DeleteFunc(slices.Clone(c.docs), func(doc models.LocalSourceDocument) bool {
@@ -478,9 +492,9 @@ func (c *sharedSourcesController) delete(id string) {
 	if !c.commit(next) {
 		return
 	}
-	if s := c.app.session; s != nil {
+	if s := c.host.Session(); s != nil {
 		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
-		s.scheduleSave(c.app)
+		s.scheduleSave(c.host)
 	}
-	c.app.Toast("已删除共享资料")
+	c.host.Toast("已删除共享资料")
 }

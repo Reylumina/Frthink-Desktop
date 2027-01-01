@@ -266,6 +266,11 @@ func (c *shelfController) touchCoverOrder(key string) {
 	}
 }
 
+func (c *shelfController) coverEntry(key string) (coverCacheEntry, bool) {
+	entry, ok := c.coverCache[key]
+	return entry, ok
+}
+
 // pruneCoverCache drops cached covers for books removed from the shelf or
 // whose cover identity changed, keeping every unchanged bitmap warm.
 func (c *shelfController) pruneCoverCache(oldProjects, newProjects []models.Project) {

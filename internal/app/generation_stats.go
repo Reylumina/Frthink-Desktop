@@ -202,7 +202,7 @@ func (c *writerController) composerStatusBody(s *Session, narrow bool) {
 	if narrow && live {
 		stats.CacheReadTokens = 0
 	}
-	snap := stats.snapshot(live, a.settingsCtrl.agentMode)
+	snap := stats.snapshot(live, a.agentMode)
 	label := writerview.CapsuleLabel(snap)
 	anchor := writerview.Chip(label, live).Key("composer-stats-chip").Tooltip("查看生成速度、KV Cache 命中与 Token 用量")
 	anchor.OnClick(func() {

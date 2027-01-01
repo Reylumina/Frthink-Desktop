@@ -154,7 +154,7 @@ func (r *sessionReader) buildReaderPrefixIndex() error {
 	return nil
 }
 
-func (r *sessionReader) startReaderPrefixLoad(a *App) {
+func (r *sessionReader) startReaderPrefixLoad() {
 	window := r.session.BodyWindow
 	if window == nil || window.StartPage <= 0 || r.readerWS == nil {
 		return
@@ -165,28 +165,38 @@ func (r *sessionReader) startReaderPrefixLoad(a *App) {
 	startPage := window.StartPage
 	projectID := r.session.Project.ID
 	ws := r.readerWS
+	host := r.host
 	r.readerPrefixRun++
 	run := r.readerPrefixRun
 	r.readerPrefixLoading = true
 	r.readerPrefixLoadingFor = startPage
 	go func() {
 		index, err := scanReaderPrefix(ws, projectID, startPage)
-		a.runOnUI(func() {
-			if run != r.readerPrefixRun || a.session != r.session {
-				return
-			}
-			r.finishReaderPrefixLoad(a, startPage, index, err)
-		})
+		if host != nil {
+			host.runOnUI(func() {
+				if run != r.readerPrefixRun || host.Session() != r.session {
+					return
+				}
+				r.finishReaderPrefixLoad(startPage, index, err)
+			})
+			return
+		}
+		if run != r.readerPrefixRun {
+			return
+		}
+		r.finishReaderPrefixLoad(startPage, index, err)
 	}()
 }
 
-func (r *sessionReader) finishReaderPrefixLoad(a *App, startPage int, index readerPrefixIndex, loadErr error) {
+func (r *sessionReader) finishReaderPrefixLoad(startPage int, index readerPrefixIndex, loadErr error) {
 	r.readerPrefixLoading = false
 	r.readerPrefixLoadingFor = 0
 	if loadErr != nil {
-		a.Toast("正文分页读取失败：" + loadErr.Error())
+		if r.host != nil {
+			r.host.Toast("正文分页读取失败：" + loadErr.Error())
+		}
 		r.discardReaderPrefix()
-		writeSignal(a, r.readerBodySignal(), r.readerBodySignal().Peek()+1)
+		r.bumpReaderBodyHost()
 		return
 	}
 	r.applyReaderPrefix(index, startPage)
@@ -194,9 +204,17 @@ func (r *sessionReader) finishReaderPrefixLoad(a *App, startPage int, index read
 		r.shiftReaderWindowParagraphs()
 		r.applyReaderBoundary()
 		r.scrollReaderToReaderOffset(r.session.Payload.ReaderOffset)
-		r.requestReaderSearch(a, 0)
+		r.requestReaderSearch(0)
 	}
-	writeSignal(a, r.readerBodySignal(), r.readerBodySignal().Peek()+1)
+	r.bumpReaderBodyHost()
+}
+
+func (r *sessionReader) bumpReaderBodyHost() {
+	if r.host != nil {
+		r.host.bumpSignal(r.readerBodySignal())
+		return
+	}
+	r.bumpReaderBody()
 }
 
 func (r *sessionReader) shiftReaderWindowParagraphs() {
@@ -244,7 +262,7 @@ func (r *sessionReader) readerParagraphTextForRef(ref workspace.ReaderParagraphR
 	return text, true
 }
 
-func (r *sessionReader) syncReaderPrefix(a *App) {
+func (r *sessionReader) syncReaderPrefix() {
 	window := r.session.BodyWindow
 	if window == nil || window.StartPage <= 0 {
 		r.clearReaderPrefix()
@@ -257,13 +275,13 @@ func (r *sessionReader) syncReaderPrefix(a *App) {
 		}
 		r.discardReaderPrefix()
 	}
-	if a != nil && a.window != nil && r.readerWS != nil {
-		r.startReaderPrefixLoad(a)
+	if r.host != nil && r.host.Window() != nil && r.readerWS != nil {
+		r.startReaderPrefixLoad()
 		return
 	}
 	if err := r.buildReaderPrefixIndex(); err != nil {
-		if a != nil {
-			a.Toast("正文分页读取失败：" + err.Error())
+		if r.host != nil {
+			r.host.Toast("正文分页读取失败：" + err.Error())
 		}
 		r.discardReaderPrefix()
 	}
@@ -307,7 +325,7 @@ func (r *sessionReader) stepTranslatedParagraph(delta int) {
 	r.readerJumpPending = true
 }
 
-func (r *sessionReader) searchTranslatedNow(_ *App) {
+func (r *sessionReader) searchTranslatedNow() {
 	r.refreshTranslatedMatches()
 	if len(r.ReaderMatches) > 0 {
 		r.readerJumpRow = r.ReaderMatches[0] + 1
@@ -403,7 +421,8 @@ func loadTranslationTypographyOpts(t *sessionTranslator) translationTypographyOp
 	return opts
 }
 
-func setTranslationTypographyOpts(a *App, s *Session, opts translationTypographyOpts) {
+func (r *sessionReader) setTranslationTypographyOpts(opts translationTypographyOpts) {
+	s := r.session
 	if s == nil || s.translator == nil {
 		return
 	}
@@ -412,12 +431,12 @@ func setTranslationTypographyOpts(a *App, s *Session, opts translationTypography
 		s.Payload.TranslationChineseQuotes != opts.BodyChineseQuotes {
 		s.Payload.TranslationTypeset = &typeset
 		s.Payload.TranslationChineseQuotes = opts.BodyChineseQuotes
-		s.scheduleSave(a)
+		if r.host != nil {
+			s.scheduleSave(r.host)
+		}
 	}
-	if s.reader != nil {
-		s.reader.bumpReaderBody()
-		s.reader.bumpChrome(a)
-	}
+	r.bumpReaderBody()
+	r.bumpChrome()
 }
 
 func (r *sessionReader) translationBookmarkRow() (int, bool) {
@@ -454,7 +473,7 @@ func (r *sessionReader) translationBookmarks() []models.ReaderBookmark {
 	}}
 }
 
-func (r *sessionReader) setTranslationBookmark(a *App) {
+func (r *sessionReader) setTranslationBookmark() {
 	row := 0
 	if r.ReaderList != nil {
 		if first, _ := r.ReaderList.Visible(); first >= 0 {
@@ -462,9 +481,11 @@ func (r *sessionReader) setTranslationBookmark(a *App) {
 		}
 	}
 	r.session.Payload.TranslationBookmarkRow = &row
-	r.session.scheduleSave(a)
-	if a != nil && a.window != nil {
-		a.Toast("已记录译文书签")
+	if r.host != nil {
+		r.session.scheduleSave(r.host)
+		if r.host.Window() != nil {
+			r.host.Toast("已记录译文书签")
+		}
 	}
 	r.bumpReaderBody()
 }
@@ -487,14 +508,16 @@ func (r *sessionReader) jumpTranslationBookmark() {
 	r.bumpReaderBody()
 }
 
-func (r *sessionReader) clearTranslationBookmark(a *App) {
+func (r *sessionReader) clearTranslationBookmark() {
 	if r.session == nil {
 		return
 	}
 	r.session.Payload.TranslationBookmarkRow = nil
-	r.session.scheduleSave(a)
-	if a != nil && a.window != nil {
-		a.Toast("已清除译文书签")
+	if r.host != nil {
+		r.session.scheduleSave(r.host)
+		if r.host.Window() != nil {
+			r.host.Toast("已清除译文书签")
+		}
 	}
 	r.bumpReaderBody()
 }

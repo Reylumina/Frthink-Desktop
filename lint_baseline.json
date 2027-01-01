@@ -163,7 +163,6 @@
     "internal/core/pccore/server.go|LocalInterfaceIPs": 22,
     "internal/core/pccore/server_enhanced.go|(*Server).pruneEnhancedJobsLocked": 16,
     "internal/core/pccore/server_enhanced.go|(*Server).runEnhancedJob": 20,
-    "internal/core/pccore/server_enhanced.go|NewEnhancedRunnerFromCaller": 56,
     "internal/core/pccore/server_jobs.go|(*Server).handleCreateJob": 16,
     "internal/core/pccore/server_jobs.go|(*Server).handleResolveConflict": 20,
     "internal/core/pccore/server_jobs.go|(*Server).pruneJobsLocked": 16,

@@ -25,8 +25,8 @@ import (
 
 func (c *writerController) replyMessageRow(s *Session, message *models.ChatMessage) ui.Element {
 	streaming := s.Streaming && s.StreamingMessageID == message.ID
-	replyOpen := ui.NewSignal(c.chatReplyOpen[message.ID] || streaming)
-	thinkingOpen := ui.NewSignal(c.chatThinkingOpen[message.ID])
+	replyOpen := ui.NewSignal(s.chatReplyOpen[message.ID] || streaming)
+	thinkingOpen := ui.NewSignal(s.chatThinkingOpen[message.ID])
 	row := ui.Column().Style(style.Padding(Space2, 0, Space2, 0))
 	hovered := ui.NewSignal(false)
 	row.OnHover(func(in bool) { hovered.Set(in) })
@@ -81,12 +81,15 @@ func (c *writerController) ToggleReply(messageID string, open *ui.Signal[bool]) 
 		return
 	}
 	next := !open.Peek()
-	c.chatReplyOpen[messageID] = next
+	s.chatReplyOpen[messageID] = next
 	open.Set(next)
 }
 
 func (c *writerController) SetReasoningOpen(messageID string, open bool) {
-	c.chatThinkingOpen[messageID] = open
+	s := c.session
+	if s != nil {
+		s.chatThinkingOpen[messageID] = open
+	}
 }
 
 func (c *writerController) Reasoning(messageID string) string {
@@ -167,14 +170,14 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 			})
 		}
 		ui.Spacer().Style(style.Grow(1))
-		if s.Streaming || c.chatSelection {
+		if s.Streaming || s.chatSelection {
 			return
 		}
 		ui.Show(func() bool {
 			return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID)
 		}, func() {
 			if strings.TrimSpace(message.Content()) != "" {
-				c.messageIconButton(iconPlus, "插入到光标处", func() { s.Insert(a, *message) })
+				c.messageIconButton(iconPlus, "插入到光标处", func() { c.insertReply(s, *message) })
 				c.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
 				c.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
 			}
@@ -185,6 +188,24 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 
 func (c *writerController) SelectVariant(messageID string, delta int) {
 	c.session.SelectVariant(c.app, messageID, delta)
+}
+
+func (c *writerController) insertReply(s *Session, message models.ChatMessage) {
+	if s == nil || strings.TrimSpace(message.Content()) == "" {
+		return
+	}
+	c.app.settingsCtrl.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复插入正文光标处，是否批准？", func() {
+		s.Insert(c.app, message)
+	})
+}
+
+func (c *writerController) appendReply(s *Session, message models.ChatMessage) {
+	if s == nil || strings.TrimSpace(message.Content()) == "" {
+		return
+	}
+	c.app.settingsCtrl.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复追加到正文末尾，是否批准？", func() {
+		s.AppendToManuscript(c.app, message)
+	})
 }
 
 // messageTokenLine reports the turn's size in the footer, where the eye finds
@@ -242,9 +263,9 @@ func (c *writerController) chatBody(s *Session, message *models.ChatMessage) {
 	}
 	if !isPlainProse(text) {
 		if streaming {
-			markdown.Stream(text, !streaming, &a.md)
+			markdown.Stream(text, !streaming, a.md)
 		} else {
-			markdown.View(text, &a.md)
+			markdown.View(text, a.md)
 		}
 		return
 	}
@@ -278,7 +299,7 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 				c.openBubbleEdit(s, message)
 			})
 			m.Item("追加到末尾", func() {
-				s.AppendToManuscript(a, *message)
+				c.appendReply(s, *message)
 			})
 			if message.Role == models.RoleAssistant {
 				m.Item("续写", func() {
@@ -305,7 +326,7 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 			m.Item("清理历史版本", func() {
 				s.KeepOnlySelectedVariant(message.ID)
 				s.scheduleSave(a)
-				bumpRevSignal(a, &c.writerChatRev)
+				bumpRevSignal(a, &s.chatRev)
 				a.Toast("已清理历史版本")
 			})
 		}
@@ -643,7 +664,7 @@ func (c *writerController) ApplyRevision() {
 	writeSignal(a, st.open, false)
 	st.result = nil
 	st.selectedOps = nil
-	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &s.chatRev)
 	bumpRevSignal(a, &c.writerControlsRev)
 	a.Toast(fmt.Sprintf("已应用 %d 处自修改，生成新版本", len(chosen)))
 }

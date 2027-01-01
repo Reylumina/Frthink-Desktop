@@ -10,15 +10,16 @@ history lives in `CHANGELOG.md`; metrics snapshots live in
 
 ## Current Gates
 
-- **Architecture**: all four `tools/frthink` boundary rules pass; coupling
-  ratchets are recorded in `internal/archcheck/arch_budget.json`.
-- **Static checks**: `golangci-lint` configured gate passes with 242 budgeted
-  complexity findings (`gocognit=235`, `gocyclo=7`) and zero `bodyclose`,
+- **Architecture**: all four `tools/frthink` boundary rules pass; `Session`,
+  translation core and all controllers no longer take concrete `*App`, and
+  coupling ratchets are recorded in `internal/archcheck/arch_budget.json`.
+- **Static checks**: `golangci-lint` configured gate passes with 241 budgeted
+  complexity findings (`gocognit=234`, `gocyclo=7`) and zero `bodyclose`,
   `exhaustive`, `nilerr`, or `unconvert` findings. `deadcode` reports 0
   unreachable functions.
 - **Vulnerabilities**: `govulncheck ./...` reports 0 reachable module or
   standard-library vulnerabilities under Go `1.27.5`.
-- **Tests**: 38 test files, 158 test functions, 18 passing packages. Baseline
+- **Tests**: 38 test files, 160 test functions, 18 passing packages. Baseline
   tests cover nil/empty/zero/error cases and Golden Files for config, project
   payload and PC Core JSON responses. Existing `ui.NewTester` suites enforce
   `Tester.Untracked()`; async settings flows use `testing/synctest`; pixel

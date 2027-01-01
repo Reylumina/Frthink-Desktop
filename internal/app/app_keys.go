@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/workflow"
 )
 
 // secretStore is the narrow credential port provider keys need. Production
@@ -88,6 +89,16 @@ func (c *providersController) providerAPIKey(provider *models.ProviderSetting) s
 		return c.APIKey(legacy)
 	}
 	return ""
+}
+
+func (c *providersController) usable(provider *models.ProviderSetting) bool {
+	if provider == nil || !provider.Enabled {
+		return false
+	}
+	if strings.TrimSpace(c.providerAPIKey(provider)) == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
+		return false
+	}
+	return true
 }
 
 // APIKey reads a provider key from the OS credential store, cached for the
@@ -181,10 +192,6 @@ func (c *providersController) selectedProvider() *models.ProviderSetting {
 		c.settingsProvider = 0
 	}
 	return &a.settings.Providers[c.settingsProvider]
-}
-
-func (c *providersController) refreshTokenUsage() {
-	_ = c.app.saveNow()
 }
 
 // DefaultSkills is the P01 base skill used when a settings file has none.

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/translationview"
+	"frthink/internal/app/writerview"
 	"frthink/internal/core/models"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
@@ -45,7 +46,9 @@ func (a *App) translationPage(id string) {
 	glossaryErr := ui.NewSignal("")
 	activeTab := ui.NewSignal(translationview.TabSegment)
 	controller := &translationPageController{
-		app:         a,
+		host:        a,
+		fileDialog:  a.fileDialog,
+		pcCore:      a.pcCoreCtrl,
 		session:     s,
 		translator:  t,
 		glossaryErr: glossaryErr,
@@ -116,43 +119,45 @@ func (a *App) translationPage(id string) {
 }
 
 type translationPageController struct {
-	app         *App
+	host        translationPageHost
+	fileDialog  *fileDialogController
+	pcCore      *pcCoreController
 	session     *Session
 	translator  *sessionTranslator
 	glossaryErr *ui.Signal[string]
 }
 
 func (c *translationPageController) Import() {
-	c.app.fileDialog.showOpenFile("导入翻译原文", []string{"txt", "md", "markdown"}, func(path string) {
+	c.fileDialog.showOpenFile("导入翻译原文", []string{"txt", "md", "markdown"}, func(path string) {
 		c.applySource(path)
 	})
 }
 
 func (c *translationPageController) applySource(path string) {
-	a := c.app
+	host := c.host
 	s := c.session
 	go func() {
 		text, err := readTranslationSource(path)
-		a.runOnUI(func() {
-			if a.session != s {
+		host.runOnUI(func() {
+			if host.Session() != s {
 				return
 			}
 			if err != nil {
-				a.Error(err.Error())
+				host.Error(err.Error())
 				return
 			}
 			t := s.translator
 			t.SourceLoadFailed = false
 			t.Source.Set(text)
 			t.RebuildTranslationPlan()
-			s.SaveNow(a)
+			s.SaveNow(host)
 			if t.Source.Modified() {
 				t.SourceLoadFailed = true
-				a.Error("原文保存失败，已停止写回；修复 source.txt 后重新打开。")
+				host.Error("原文保存失败，已停止写回；修复 source.txt 后重新打开。")
 				return
 			}
-			t.bumpRev(a)
-			a.Toast(fmt.Sprintf("已导入原文，共 %d 段", len(t.TranslationPlan)))
+			t.bumpRev(host)
+			host.Toast(fmt.Sprintf("已导入原文，共 %d 段", len(t.TranslationPlan)))
 		})
 	}()
 }
@@ -299,15 +304,15 @@ func (c *pcCoreController) startRemoteTaskPoll(s *Session, task models.ManagedTr
 }
 
 func (c *translationPageController) SourceEdited() {
-	c.session.Sync(c.app)
+	c.session.Sync(c.host)
 }
 
 func (c *translationPageController) Read() {
-	c.app.switchPage(routeRead(c.session.Project.ID))
+	c.host.switchPage(routeRead(c.session.Project.ID))
 }
 
 func (c *translationPageController) Back() {
-	c.app.goBack(routeWrite(c.session.Project.ID))
+	c.host.goBack(routeWrite(c.session.Project.ID))
 }
 
 func (c *translationPageController) seedSourceFromBody() {
@@ -321,71 +326,114 @@ func (c *translationPageController) seedSourceFromBody() {
 	}
 	t.Source.Set(body)
 	t.RebuildTranslationPlan()
-	c.session.SaveNow(c.app)
+	c.session.SaveNow(c.host)
 	if t.Source.Modified() {
 		t.SourceLoadFailed = true
 		return
 	}
-	t.bumpRev(c.app)
+	t.bumpRev(c.host)
 }
 
 func (c *translationPageController) SyncFromBody() {
 	body := c.session.Body.String()
 	if strings.TrimSpace(body) == "" {
-		c.app.Toast("当前正文为空，未覆盖原文")
+		c.host.Toast("当前正文为空，未覆盖原文")
 		return
 	}
 	t := c.translator
 	t.SourceLoadFailed = false
 	t.Source.Set(body)
 	t.RebuildTranslationPlan()
-	c.session.SaveNow(c.app)
+	c.session.SaveNow(c.host)
 	if t.Source.Modified() {
 		t.SourceLoadFailed = true
-		c.app.Error("原文保存失败，已停止写回；修复 source.txt 后重新打开。")
+		c.host.Error("原文保存失败，已停止写回；修复 source.txt 后重新打开。")
 		return
 	}
-	t.bumpRev(c.app)
-	c.app.Toast(fmt.Sprintf("已从正文同步原文，共 %d 段", len(t.TranslationPlan)))
+	t.bumpRev(c.host)
+	c.host.Toast(fmt.Sprintf("已从正文同步原文，共 %d 段", len(t.TranslationPlan)))
 }
 
 func (c *translationPageController) TranslateAll() {
-	c.translator.StartTranslation(c.app, c.translator.pendingTranslationIndexes(), false)
+	c.translator.StartTranslation(c.host, c.translator.pendingTranslationIndexes(), false)
 }
 
 func (c *translationPageController) Segment() {
 	c.translator.RebuildTranslationPlan()
-	c.translator.bumpRev(c.app)
+	c.translator.bumpRev(c.host)
 }
 
 func (c *translationPageController) Stop() {
-	c.translator.StopTranslation(c.app)
+	c.translator.StopTranslation(c.host)
 }
 
 func (c *translationPageController) RetranslateAll() {
-	c.translator.StartTranslation(c.app, c.translator.allTranslationIndexes(), true)
+	c.translator.StartTranslation(c.host, c.translator.allTranslationIndexes(), true)
 }
 
 func (c *translationPageController) RetranslateSegment(index int) {
-	c.translator.StartTranslation(c.app, []int{index}, true)
+	c.translator.StartTranslation(c.host, []int{index}, true)
 }
 
 func (c *translationPageController) CopyTranslation(text string) {
-	c.app.copyMessageText(text)
+	c.host.copyMessageText(text)
 }
 
 func (c *translationPageController) AddGlossary(source, target string) bool {
-	message := c.translator.AddGlossaryEntry(c.app, source, target)
+	message := c.translator.AddGlossaryEntry(c.host, source, target)
 	c.glossaryErr.Set(message)
 	return message == ""
 }
 
 func (c *translationPageController) ToggleGlossary(id string, enabled bool) {
-	c.translator.ToggleGlossaryEntry(c.app, id, enabled)
+	c.translator.ToggleGlossaryEntry(c.host, id, enabled)
 }
 
 func (c *translationPageController) RemoveGlossary(id string) {
-	c.translator.RemoveGlossaryEntry(c.app, id)
+	c.translator.RemoveGlossaryEntry(c.host, id)
+}
+
+func (c *writerController) openBubbleTranslate(s *Session, message *models.ChatMessage) {
+	if s == nil || message == nil {
+		return
+	}
+	c.startBubbleTranslate(s, message, false)
+}
+
+func (c *writerController) bubbleTranslateDialog() {
+	st := c.rev
+	ui.Dialog(st.translateOpen, func(panel ui.Element) {
+		ui.Dynamic(func() {
+			c.writerControlsRev.Get()
+			writerview.RenderBubbleTranslateDialog(panel, writerview.BubbleTranslateDialogProps{
+				Loading:        st.translateLoading,
+				ErrorText:      st.translateError,
+				Text:           st.translateText,
+				CanRetranslate: st.bubbleRetranslate != nil,
+				Actions:        c,
+			})
+		})
+	})
+}
+
+func (c *writerController) RetranslateBubble() {
+	if c.rev.bubbleRetranslate != nil {
+		c.rev.bubbleRetranslate()
+	}
+}
+
+func (c *writerController) CopyTranslation() {
+	c.app.copyMessageText(c.rev.translateText)
+}
+
+func (c *writerController) CloseBubbleTranslate() {
+	st := c.rev
+	if st.translateLoading {
+		st.translateTask.Stop()
+		st.translateLoading = false
+	}
+	st.bubbleRetranslate = nil
+	writeSignal(c.app, st.translateOpen, false)
 }
 
 func (c *translationPageController) ExportText() {
@@ -397,32 +445,32 @@ func (c *translationPageController) ExportText() {
 		}
 	}
 	if len(parts) == 0 {
-		c.app.Toast("暂无可导出的译文")
+		c.host.Toast("暂无可导出的译文")
 		return
 	}
 	joined := strings.Join(parts, "\n\n") + "\n"
 	name := exportName(c.session.Project.Title, "译文", "txt")
-	c.app.fileDialog.openFileSaveDialog("导出纯文本译文", name, func(path string) {
-		if err := c.app.ws.WriteBytesAtomic(path, []byte(joined)); err != nil {
-			c.app.Error("导出译文失败：" + err.Error())
+	c.fileDialog.openFileSaveDialog("导出纯文本译文", name, func(path string) {
+		if err := c.host.Workspace().WriteBytesAtomic(path, []byte(joined)); err != nil {
+			c.host.Error("导出译文失败：" + err.Error())
 			return
 		}
-		c.app.Toast("已导出纯文本译文")
+		c.host.Toast("已导出纯文本译文")
 	})
 }
 
 func (c *translationPageController) ImportTranslation() {
-	a := c.app
+	host := c.host
 	s := c.session
-	a.fileDialog.showOpenFile("手动导入译文", []string{"txt", "md", "markdown"}, func(path string) {
+	c.fileDialog.showOpenFile("手动导入译文", []string{"txt", "md", "markdown"}, func(path string) {
 		go func() {
 			text, err := readTranslationSource(path)
-			a.runOnUI(func() {
-				if a.session != s {
+			host.runOnUI(func() {
+				if host.Session() != s {
 					return
 				}
 				if err != nil {
-					a.Error(err.Error())
+					host.Error(err.Error())
 					return
 				}
 				t := s.translator
@@ -430,23 +478,23 @@ func (c *translationPageController) ImportTranslation() {
 					t.RebuildTranslationPlan()
 				}
 				if len(t.TranslationPlan) == 0 {
-					a.Toast("请先导入或粘贴原文并分段")
+					host.Toast("请先导入或粘贴原文并分段")
 					return
 				}
 				chunks := splitImportedTranslation(text)
 				count := min(len(chunks), len(t.TranslationPlan))
 				for i := range count {
-					applyManualTranslation(t, t.TranslationPlan[i], chunks[i], a.settings.OwnerID)
+					applyManualTranslation(t, t.TranslationPlan[i], chunks[i], host.currentSettings().OwnerID)
 				}
 				if !s.Payload.TranslationManualMode {
 					s.Payload.TranslationManualMode = true
-					s.scheduleSave(a)
+					s.scheduleSave(host)
 				}
 				t.translationCacheVersion++
 				t.clearReaderTranslatedCache()
-				t.saveTranslationsNow(a)
-				t.bumpRev(a)
-				a.Toast(fmt.Sprintf("已手动导入 %d 段译文（已保留 AI 译文）", count))
+				t.saveTranslationsNow(host)
+				t.bumpRev(host)
+				host.Toast(fmt.Sprintf("已手动导入 %d 段译文（已保留 AI 译文）", count))
 			})
 		}()
 	})
@@ -457,10 +505,10 @@ func (c *translationPageController) SetManualMode(manual bool) {
 		return
 	}
 	c.session.Payload.TranslationManualMode = manual
-	c.session.scheduleSave(c.app)
+	c.session.scheduleSave(c.host)
 	c.translator.translationCacheVersion++
 	c.translator.clearReaderTranslatedCache()
-	c.translator.bumpRev(c.app)
+	c.translator.bumpRev(c.host)
 }
 
 func isManualTranslationMode(t *sessionTranslator) bool {
@@ -554,20 +602,9 @@ func (c *translationPageController) DeleteBubbleTranslation(id string) {
 	t.Translations = slices.Delete(t.Translations, idx, idx+1)
 	t.translationCacheVersion++
 	t.clearReaderTranslatedCache()
-	t.saveTranslationsNow(c.app)
-	t.bumpRev(c.app)
-	c.app.Toast("已删除气泡译文")
-}
-
-func splitImportedTranslation(text string) []string {
-	norm := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	out := make([]string, 0, 4)
-	for part := range strings.SplitSeq(norm, "\n\n") {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
+	t.saveTranslationsNow(c.host)
+	t.bumpRev(c.host)
+	c.host.Toast("已删除气泡译文")
 }
 
 func (c *translationPageController) BeginEdit(ref translationview.SegmentRef, initial string) {
@@ -575,7 +612,7 @@ func (c *translationPageController) BeginEdit(ref translationview.SegmentRef, in
 }
 
 func (c *translationPageController) SaveEdit(text string) {
-	c.translator.segmentEdit.Save(c.app, c.app.ownerID(), text)
+	c.translator.segmentEdit.Save(c.host, c.host.currentSettings().OwnerID, text)
 }
 
 func (c *translationPageController) CancelEdit() {
@@ -583,11 +620,11 @@ func (c *translationPageController) CancelEdit() {
 }
 
 func (c *translationPageController) SubmitRemoteTask() {
-	a := c.app
+	host := c.host
 	s := c.session
 	t := c.translator
 	if len(t.TranslationPlan) == 0 {
-		a.Toast("请先分段原文")
+		host.Toast("请先分段原文")
 		return
 	}
 	chunks := make([]string, len(t.TranslationPlan))
@@ -595,11 +632,12 @@ func (c *translationPageController) SubmitRemoteTask() {
 		chunks[i] = item.Text
 	}
 	model := ""
-	if p := a.settings.TranslationProvider(); p != nil {
-		model = runtime.ResolveRoleModel(a.settings, *p, models.ModelRoleTranslation)
+	settings := host.currentSettings()
+	if p := settings.TranslationProvider(); p != nil {
+		model = runtime.ResolveRoleModel(settings, *p, models.ModelRoleTranslation)
 	}
 	req := runtime.BuildRemoteTranslationRequest(
-		a.settings.OwnerID,
+		settings.OwnerID,
 		s.Project.ID,
 		models.DefaultTranslationTarget,
 		t.Source.String(),
@@ -608,45 +646,45 @@ func (c *translationPageController) SubmitRemoteTask() {
 		chunks,
 		models.CloneGlossary(s.Payload.TranslationGlossary),
 	)
-	a.pcCoreCtrl.remoteBusy = true
-	a.pcCoreCtrl.remoteErr = ""
-	a.pcCoreCtrl.bumpRev()
-	cfg := a.pcCoreCtrl.remoteConfig()
+	c.pcCore.remoteBusy = true
+	c.pcCore.remoteErr = ""
+	c.pcCore.bumpRev()
+	cfg := c.pcCore.remoteConfig()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		task, err := a.ai.CreateRemoteTranslationTask(ctx, cfg, req)
-		a.runOnUI(func() {
-			a.pcCoreCtrl.remoteBusy = false
+		task, err := host.providerRuntime().CreateRemoteTranslationTask(ctx, cfg, req)
+		host.runOnUI(func() {
+			c.pcCore.remoteBusy = false
 			if err != nil {
-				a.pcCoreCtrl.remoteErr = err.Error()
-				a.pcCoreCtrl.bumpRev()
+				c.pcCore.remoteErr = err.Error()
+				c.pcCore.bumpRev()
 				return
 			}
-			a.pcCoreCtrl.upsertRemoteTask(task)
-			a.pcCoreCtrl.startRemoteTaskPoll(s, task)
-			a.Toast("已提交托管翻译任务")
-			a.pcCoreCtrl.bumpRev()
+			c.pcCore.upsertRemoteTask(task)
+			c.pcCore.startRemoteTaskPoll(s, task)
+			host.Toast("已提交托管翻译任务")
+			c.pcCore.bumpRev()
 		})
 	}()
 }
 
 func (c *translationPageController) RefreshRemoteTasks() {
-	c.app.pcCoreCtrl.refreshRemoteTasks()
+	c.pcCore.refreshRemoteTasks()
 }
 
 func (c *translationPageController) PauseRemoteTask(id string) {
-	c.app.pcCoreCtrl.controlRemoteTask(id, true)
+	c.pcCore.controlRemoteTask(id, true)
 }
 
 func (c *translationPageController) ResumeRemoteTask(id string) {
-	c.app.pcCoreCtrl.controlRemoteTask(id, false)
+	c.pcCore.controlRemoteTask(id, false)
 }
 
 func (c *translationPageController) DeleteRemoteTask(id string) {
-	c.app.pcCoreCtrl.deleteRemoteTask(id)
+	c.pcCore.deleteRemoteTask(id)
 }
 
 func (c *translationPageController) OpenPCCoreSettings() {
-	c.app.switchPage(settingsRoute(settingsTabProviders))
+	c.host.switchPage(settingsRoute(settingsTabProviders))
 }

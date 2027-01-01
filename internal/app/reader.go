@@ -28,7 +28,7 @@ func (a *App) readerPage(id string) {
 		return
 	}
 	r := s.reader
-	r.SyncReader(a)
+	r.SyncReader()
 	a.applyPendingReaderOffset(s)
 	ui.Dynamic(func() {
 		r.readerChromeSignal().Get()
@@ -196,14 +196,14 @@ func (r *sessionReader) Edit() {
 	if chapter := r.ReaderChapterAt(top); chapter != nil {
 		target = chapter.Location
 	}
-	r.session.SaveNow(r.app)
-	r.session.navigateManuscriptToLocation(r.app, target)
-	r.app.pushPage(routeManuscript(r.session.Project.ID))
+	r.session.SaveNow(r.host)
+	r.session.navigateManuscriptToLocation(r.host, target)
+	r.host.pushPage(routeManuscript(r.session.Project.ID))
 }
 
 func (r *sessionReader) ToggleChapters() {
 	r.ReaderShowChapters = !r.ReaderShowChapters
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) SelectSource(translation bool) {
@@ -215,14 +215,14 @@ func (r *sessionReader) SelectSource(translation bool) {
 	r.ReaderMatch = 0
 	r.readerJumpRow = 0
 	if strings.TrimSpace(r.readerQuerySignal().Peek()) != "" {
-		r.SearchReader(r.app)
+		r.SearchReader()
 	}
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) SearchQueryChange(query string) {
 	r.readerQuerySignal().Set(query)
-	r.SearchReader(r.app)
+	r.SearchReader()
 	r.bumpReaderBody()
 }
 
@@ -236,12 +236,12 @@ func (r *sessionReader) NextMatch() {
 
 func (r *sessionReader) PreviousParagraph() {
 	r.StepReaderParagraph(-1)
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) NextParagraph() {
 	r.StepReaderParagraph(1)
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) JumpContinuationAnchor() {
@@ -249,30 +249,30 @@ func (r *sessionReader) JumpContinuationAnchor() {
 		return
 	}
 	r.JumpReaderToOffset(*r.session.Payload.ContinuationAnchor)
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) PreviousChapter() {
 	r.StepReaderChapter(-1, r.readerTopOffset())
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) NextChapter() {
 	r.StepReaderChapter(1, r.readerTopOffset())
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) SelectChapter(chapter models.Chapter) {
 	r.JumpReaderChapter(chapter)
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) SetBookmark() {
 	if r.ReaderTranslationMode {
-		r.setTranslationBookmark(r.app)
+		r.setTranslationBookmark()
 		return
 	}
-	r.SetReaderBookmark(r.app)
+	r.SetReaderBookmark()
 }
 
 func (r *sessionReader) JumpBookmark() {
@@ -293,58 +293,56 @@ func (r *sessionReader) JumpBookmarkItem(bookmark models.ReaderBookmark) {
 
 func (r *sessionReader) DeleteBookmarkItem(bookmark models.ReaderBookmark) {
 	if r.ReaderTranslationMode {
-		r.clearTranslationBookmark(r.app)
+		r.clearTranslationBookmark()
 		return
 	}
-	r.DeleteReaderBookmark(r.app, bookmark.ID)
+	r.DeleteReaderBookmark(bookmark.ID)
 }
 
 func (r *sessionReader) ClearBookmark() {
 	if r.ReaderTranslationMode {
-		r.clearTranslationBookmark(r.app)
+		r.clearTranslationBookmark()
 		return
 	}
-	r.ClearReaderBookmark(r.app)
+	r.ClearReaderBookmark()
 }
 
 func (r *sessionReader) ExportBody() {
-	r.app.exportProjectBody(r.session.Project)
+	r.host.exportProjectBody(r.session.Project)
 }
 
 func (r *sessionReader) GoTranslate() {
-	r.app.pushPage(routeTranslate(r.session.Project.ID))
+	r.host.pushPage(routeTranslate(r.session.Project.ID))
 }
 
 func (r *sessionReader) TranslationTypesetChange(enabled bool) {
 	next := loadTranslationTypographyOpts(r.session.translator)
 	next.BodyTypeset = enabled
-	setTranslationTypographyOpts(r.app, r.session, next)
+	r.setTranslationTypographyOpts(next)
 }
 
 func (r *sessionReader) TranslationChineseQuotesChange(enabled bool) {
 	next := loadTranslationTypographyOpts(r.session.translator)
 	next.BodyChineseQuotes = enabled
-	setTranslationTypographyOpts(r.app, r.session, next)
+	r.setTranslationTypographyOpts(next)
 }
 
 func (r *sessionReader) SelectReaderFont(choice models.ReaderFontChoice) {
-	r.app.settings.ReaderFont = choice
-	r.app.scheduleSettingsSave()
+	r.host.setReaderFont(choice)
+	r.host.scheduleSettingsSave()
 	r.bumpReaderBody()
 	r.bumpReaderFont()
 }
 
 func (r *sessionReader) DisplayTypography(size, lineHeight, gap float64) {
-	r.app.settings.ReaderDisplayFontSize = size
-	r.app.settings.ReaderDisplayLineHeight = lineHeight
-	r.app.settings.ReaderDisplayParagraphGap = gap
-	r.app.scheduleSettingsSave()
+	r.host.setReaderDisplayTypography(size, lineHeight, gap)
+	r.host.scheduleSettingsSave()
 	r.bumpReaderBody()
 }
 
 func (r *sessionReader) DarkPageChange(enabled bool) {
 	r.ReaderDarkPage = enabled
-	r.bumpChrome(r.app)
+	r.bumpChrome()
 }
 
 func (r *sessionReader) scrollToPendingOffset(list *ui.ListElement[int, int]) {
@@ -377,12 +375,12 @@ func (r *sessionReader) scrollToPendingOffset(list *ui.ListElement[int, int]) {
 func (r *sessionReader) leave(route string) {
 	findStateFor(r.session).pendingReaderOffset = -1
 	r.session.Payload.ReaderOffset = r.readerTopOffset()
-	r.session.SaveNow(r.app)
+	r.session.SaveNow(r.host)
 	if route == routeWrite(r.session.Project.ID) {
-		r.app.goBack(route)
+		r.host.goBack(route)
 		return
 	}
-	r.app.pushPage(route)
+	r.host.pushPage(route)
 }
 
 func (a *App) readerMetaLine(s *Session, top int) string {

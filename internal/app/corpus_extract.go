@@ -15,12 +15,12 @@ import (
 // corpus library using prompts.CorpusMessages (P56/P58).
 func (c *corpusController) startExtract(libraryID, rawDraft string) {
 	if c.task.Active() {
-		c.app.Toast("语料提取正在进行中…")
+		c.host.Toast("语料提取正在进行中…")
 		return
 	}
 	fragments := models.SplitCorpusFragments(rawDraft, models.CorpusFragmentMaxRunes)
 	if len(fragments) == 0 {
-		c.app.Toast("先粘贴要提取的文本片段")
+		c.host.Toast("先粘贴要提取的文本片段")
 		return
 	}
 	c.runExtraction(libraryID, fragments, nil, "manual-extract")
@@ -31,12 +31,12 @@ func (c *corpusController) startExtract(libraryID, rawDraft string) {
 // processedKeys so the same bubble is not re-sent.
 func (c *corpusController) startSessionExtract(libraryID string) {
 	if c.task.Active() {
-		c.app.Toast("语料提取正在进行中…")
+		c.host.Toast("语料提取正在进行中…")
 		return
 	}
-	s := c.app.session
+	s := c.host.Session()
 	if s == nil {
-		c.app.Toast("先打开一本书项目")
+		c.host.Toast("先打开一本书项目")
 		return
 	}
 	library, ok := c.findLibrary(libraryID)
@@ -45,14 +45,14 @@ func (c *corpusController) startSessionExtract(libraryID string) {
 	}
 	fragments, keys := models.CollectSessionCorpusFragments(s.Payload.Messages, library.ProcessedKeys)
 	if len(fragments) == 0 {
-		c.app.Toast("当前书没有未提取的 AI 对话片段")
+		c.host.Toast("当前书没有未提取的 AI 对话片段")
 		return
 	}
 	c.runExtraction(libraryID, fragments, keys, s.Project.ID)
 }
 
 func (c *corpusController) runExtraction(libraryID string, fragments, processedKeys []string, sourceLabel string) {
-	provider, key, ok := c.app.readyProvider(c.app.settings.ActiveProvider())
+	provider, key, ok := c.host.readyProvider(c.host.settingsDocument().ActiveProvider())
 	if !ok {
 		return
 	}
@@ -63,24 +63,24 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 
 	c.invalidate()
 	providerCopy := provider.Clone()
-	settingsCopy := c.app.settings.Clone()
+	settingsCopy := c.host.settingsDocument().Clone()
 	libraryCopy := library.Clone()
 	started := time.Now()
-	runSlotTask(c.app, &c.task, taskrun.KindCorpusExtract, "语料提取", 120*time.Second, func(ctx context.Context, _ uint64) (workflow.CorpusExtractResult, error) {
-		res := c.app.ai.RunCorpusExtract(ctx, settingsCopy, providerCopy, key, libraryCopy, fragments, sourceLabel)
+	runSlotTask(c.host, &c.task, taskrun.KindCorpusExtract, "语料提取", 120*time.Second, func(ctx context.Context, _ uint64) (workflow.CorpusExtractResult, error) {
+		res := c.host.providerRuntime().RunCorpusExtract(ctx, settingsCopy, providerCopy, key, libraryCopy, fragments, sourceLabel)
 		return res, res.Err
 	}, func(outcome slotTaskResult[workflow.CorpusExtractResult]) {
 		res := outcome.Value
 		if !outcome.Current || (outcome.Err != nil && outcome.Canceled) {
 			if outcome.Current {
-				c.app.tasks.Cancel(taskrun.KindCorpusExtract, outcome.Run)
+				c.host.taskRegistry().Cancel(taskrun.KindCorpusExtract, outcome.Run)
 			}
 			c.invalidate()
 			return
 		}
 		if outcome.Err != nil {
-			c.app.tasks.Fail(taskrun.KindCorpusExtract, outcome.Run, outcome.Err.Error())
-			c.app.recordDiagnostic(models.DiagnosticEvent{
+			c.host.taskRegistry().Fail(taskrun.KindCorpusExtract, outcome.Run, outcome.Err.Error())
+			c.host.recordDiagnostic(models.DiagnosticEvent{
 				Operation: "corpus_extract",
 				Stage:     res.Stage,
 				Result:    "error",
@@ -88,20 +88,20 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 				ElapsedMs: time.Since(started).Milliseconds(),
 			})
 			if res.Stage == "parse" {
-				c.app.Error("解析语料结果失败：" + outcome.Err.Error())
+				c.host.Error("解析语料结果失败：" + outcome.Err.Error())
 			} else {
-				c.app.Error("语料提取失败：" + outcome.Err.Error())
+				c.host.Error("语料提取失败：" + outcome.Err.Error())
 			}
 			c.invalidate()
 			return
 		}
 		target := c.findLibraryPtr(libraryID)
 		if target == nil {
-			c.app.tasks.Fail(taskrun.KindCorpusExtract, outcome.Run, "目标语料库不存在")
+			c.host.taskRegistry().Fail(taskrun.KindCorpusExtract, outcome.Run, "目标语料库不存在")
 			c.invalidate()
 			return
 		}
-		c.app.recordDiagnostic(models.DiagnosticEvent{
+		c.host.recordDiagnostic(models.DiagnosticEvent{
 			Operation: "corpus_extract",
 			Stage:     "complete",
 			Result:    "ok",
@@ -118,13 +118,13 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 			c.saveSettings()
 		}
 		if len(res.Entries) == 0 {
-			c.app.tasks.Complete(taskrun.KindCorpusExtract, outcome.Run, "未发现符合规则的新语料")
-			c.app.Toast("未发现符合规则的新语料")
+			c.host.taskRegistry().Complete(taskrun.KindCorpusExtract, outcome.Run, "未发现符合规则的新语料")
+			c.host.Toast("未发现符合规则的新语料")
 		} else {
 			c.extractDraft = ""
 			msg := fmt.Sprintf("已提取 %d 条语料", len(res.Entries))
-			c.app.tasks.Complete(taskrun.KindCorpusExtract, outcome.Run, msg)
-			c.app.Toast(msg)
+			c.host.taskRegistry().Complete(taskrun.KindCorpusExtract, outcome.Run, msg)
+			c.host.Toast(msg)
 		}
 		c.invalidate()
 	})
@@ -137,13 +137,13 @@ func (c *corpusController) stopExtraction() {
 		return
 	}
 	c.task.Stop()
-	c.app.tasks.Cancel(taskrun.KindCorpusExtract, 0)
-	c.app.Toast("已停止语料提取")
+	c.host.taskRegistry().Cancel(taskrun.KindCorpusExtract, 0)
+	c.host.Toast("已停止语料提取")
 	c.invalidate()
 }
 
 func (c *corpusController) findLibrary(id string) (models.CorpusLibrary, bool) {
-	for _, library := range c.app.settings.CorpusLibraries {
+	for _, library := range c.host.settingsDocument().CorpusLibraries {
 		if library.ID == id {
 			return library, true
 		}
@@ -152,7 +152,7 @@ func (c *corpusController) findLibrary(id string) (models.CorpusLibrary, bool) {
 }
 
 func (c *corpusController) findLibraryPtr(id string) *models.CorpusLibrary {
-	libs := c.app.settings.CorpusLibraries
+	libs := c.host.settingsDocument().CorpusLibraries
 	for i := range libs {
 		if libs[i].ID == id {
 			return &libs[i]

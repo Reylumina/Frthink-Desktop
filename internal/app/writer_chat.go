@@ -16,6 +16,7 @@ import (
 	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
+	"frthink/internal/textutil"
 )
 
 // The 码字机 dock is the co-writer side of the writing desk. It sits under the
@@ -44,7 +45,7 @@ func (c *writerController) chatTranscript(s *Session) {
 				style.MinHeight(0),
 			).Children(func() {
 				ui.Dynamic(func() {
-					c.writerChatRev.Get()
+					s.chatRev.Get()
 					if len(s.Payload.Messages) == 0 {
 						c.chatEmptyState()
 					} else {
@@ -62,7 +63,7 @@ func (c *writerController) chatTranscript(s *Session) {
 			})
 		})
 		ui.Dynamic(func() {
-			c.writerChatRev.Get()
+			s.chatRev.Get()
 			c.writerRailRev.Get()
 			c.chatRail(s)
 		})
@@ -176,7 +177,7 @@ func (c *writerController) CopyError(detail string) {
 
 func (c *writerController) DismissStreamFault() {
 	clearStreamFault(c.session)
-	bumpRevSignal(c.app, &c.writerChatRev)
+	bumpRevSignal(c.app, &c.session.chatRev)
 }
 
 func lastAssistantMessageID(s *Session) string {
@@ -188,14 +189,30 @@ func lastAssistantMessageID(s *Session) string {
 	return ""
 }
 
+func (c *writerController) continueFromBubble(s *Session, message *models.ChatMessage) {
+	a := c.app
+	if s == nil || message == nil || s.Streaming || c.enhancedRunning {
+		return
+	}
+	tail := textutil.TailRunes(strings.TrimSpace(message.Content()), 120)
+	if tail == "" {
+		return
+	}
+	prompt := fmt.Sprintf("请紧接上文末尾继续往下写，保持文风与情节连贯：\n「%s」", tail)
+	s.setDraft(prompt)
+	s.Payload.ComposerDraft = prompt
+	s.scheduleSave(a)
+	c.sendComposer(s)
+}
+
 // chatComposer is the fixed bottom bar. One well holds the text, the model and
 // thinking pill, the tools, the run status and the send control, which is the
 // shape ChatGPT, Codex and the other harnesses converged on: deterministic
 // choices stay in the composer, rare ones move into its menus.
 func (c *writerController) chatComposer(s *Session, narrow bool) {
 	ui.DynamicOn(func() bool {
-		c.writerChatRev.Get()
-		return c.chatSelection
+		s.chatRev.Get()
+		return s.chatSelection
 	}, func(selecting bool) {
 		if selecting {
 			c.chatSelectionBar(s)
@@ -228,7 +245,7 @@ func (c *writerController) composerWell(s *Session, narrow bool) {
 		motionSurface,
 		kit.DeskCardStyle(ctx),
 		kit.DeskStyle(ctx, func(p palette) style.Attr {
-			c.writerChatRev.Get()
+			s.chatRev.Get()
 			return style.When(s.Streaming, style.BorderColor(p.Focus))
 		}),
 	)
@@ -240,7 +257,7 @@ func (c *writerController) composerWell(s *Session, narrow bool) {
 		).Children(func() {
 			c.writingPlanStrip(s)
 			ui.Dynamic(func() {
-				c.writerChatRev.Get()
+				s.chatRev.Get()
 				c.writerControlsRev.Get()
 				c.renderWriterStatusStrips()
 			})
@@ -297,7 +314,7 @@ func (c *writerController) composerActions(s *Session, narrow bool) {
 		})
 		ui.Spacer().Style(style.Grow(1))
 		ui.Dynamic(func() {
-			c.writerChatRev.Get()
+			s.chatRev.Get()
 			c.composerStatus(s, narrow)
 			if s.Streaming || c.enhancedRunning {
 				kit.QuietButton("停止").Tooltip("停止当前生成").OnClick(func() {
@@ -309,7 +326,7 @@ func (c *writerController) composerActions(s *Session, narrow bool) {
 					} else {
 						s.Stop(a)
 					}
-					bumpRevSignal(a, &c.writerChatRev)
+					bumpRevSignal(a, &s.chatRev)
 				})
 				return
 			}
@@ -347,8 +364,8 @@ func (c *writerController) sendEnhanced(s *Session) {
 	if !ok {
 		return
 	}
-	c.exitChatSelection()
-	c.withdrawn = nil
+	c.exitChatSelection(s)
+	s.withdrawn = nil
 	assistantID, _ := runtime.PrepareSend(&s.Payload, text)
 	s.setDraft("")
 	s.Payload.ComposerDraft = ""
@@ -362,7 +379,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 	c.enhancedCancel = cancel
 	a.tasks.Start(taskrun.KindEnhancedWriting, runID, "增强写作")
 	a.tasks.SetCancel(taskrun.KindEnhancedWriting, runID, cancel)
-	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &s.chatRev)
 
 	mode := enhance.NormalizeMode(enhance.Mode(c.enhancedMode))
 	settingsSnap := a.settings.Clone()
@@ -385,7 +402,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 					return
 				}
 				c.enhancedSteps = steps
-				bumpRevSignal(a, &c.writerChatRev)
+				bumpRevSignal(a, &s.chatRev)
 			})
 		}
 		writingModel := runtime.ResolveRoleModel(settingsSnap, providerSnap, models.ModelRolePrimary)
@@ -416,7 +433,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 				}
 				runtime.DropEmptyAssistantVariant(&s.Payload, assistantID)
 				s.scheduleSave(a)
-				bumpRevSignal(a, &c.writerChatRev)
+				bumpRevSignal(a, &s.chatRev)
 				return
 			}
 			if strings.TrimSpace(res.FinalText) == "" {
@@ -424,7 +441,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 				a.Toast("增强模式未生成有效正文")
 				runtime.DropEmptyAssistantVariant(&s.Payload, assistantID)
 				s.scheduleSave(a)
-				bumpRevSignal(a, &c.writerChatRev)
+				bumpRevSignal(a, &s.chatRev)
 				return
 			}
 			if idx := runtime.MessageIndex(&s.Payload, assistantID); idx >= 0 {
@@ -441,7 +458,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 			c.recordEnhancedResult(res)
 			a.tasks.Complete(taskrun.KindEnhancedWriting, runID, res.StatusNote)
 			s.scheduleSave(a)
-			bumpRevSignal(a, &c.writerChatRev)
+			bumpRevSignal(a, &s.chatRev)
 		})
 	}()
 }
@@ -505,12 +522,12 @@ func (c *writerController) composerShortcutStrip(s *Session) {
 
 func (c *writerController) messageRow(s *Session, i int) ui.Element {
 	message := &s.Payload.Messages[i]
-	if c.chatSelection {
+	if s.chatSelection {
 		// Selection mode puts a check box at the row's leading edge and keeps the
 		// turn itself unchanged, so nothing reflows when the mode opens.
 		row := ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Start))
 		row.Children(func() {
-			c.chatSelectionBox(message.ID)
+			c.chatSelectionBox(s, message.ID)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 				c.messageBody(s, message)
 			})
@@ -590,7 +607,7 @@ func (c *writerController) userMessageFooter(s *Session, message *models.ChatMes
 	)
 	footer.Children(func() {
 		c.messageTokenLine(s, message)
-		if s.Streaming || c.chatSelection {
+		if s.Streaming || s.chatSelection {
 			return
 		}
 		ui.Show(func() bool {
@@ -661,7 +678,7 @@ func (c *writerController) addContextModeMenuItems(m *popMenu, s *Session, messa
 		m.Item(label, func() {
 			message.ContextMode = target
 			s.scheduleSave(a)
-			bumpRevSignal(a, &c.writerChatRev)
+			bumpRevSignal(a, &s.chatRev)
 		})
 	}
 }

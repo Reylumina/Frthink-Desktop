@@ -142,7 +142,7 @@ func (a *App) mountedManuscriptEditor(s *Session, look bodyEditorLook) ui.Elemen
 }
 
 // bodyEdited runs after each edit made in the mounted editor.
-func (s *Session) bodyEdited(a *App) {
+func (s *Session) bodyEdited(a sessionPersistenceHost) {
 	if s == nil || a == nil {
 		return
 	}

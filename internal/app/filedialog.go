@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	mygo "github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/filedialog"
@@ -18,7 +19,8 @@ type fileDialogState struct {
 }
 
 type fileDialogController struct {
-	app     *App
+	update  func(func())
+	window  func() *mygo.Window
 	open    *ui.Signal[bool]
 	state   fileDialogState
 	lastDir string
@@ -26,8 +28,9 @@ type fileDialogController struct {
 
 func newFileDialogController(a *App) *fileDialogController {
 	return &fileDialogController{
-		app:  a,
-		open: ui.NewSignal(false),
+		update: a.Update,
+		window: a.Window,
+		open:   ui.NewSignal(false),
 	}
 }
 
@@ -58,11 +61,11 @@ func (c *fileDialogController) showOpenFolder(title string, accept func(string))
 func (c *fileDialogController) showFileDialog(title, mode, defaultName string, exts []string, accept func(string)) {
 	exts = filedialog.NormalizeExtensions(exts)
 	dir := c.lastDir
-	if c.app.window != nil {
+	if c.window() != nil {
 		go func() {
 			path, ok, fallback := showNativeFileDialog(title, mode, dir, defaultName, exts)
 			if fallback {
-				c.app.Update(func() {
+				c.update(func() {
 					c.openInWindowFileDialog(title, mode, dir, defaultName, exts, accept)
 				})
 				return
@@ -70,7 +73,7 @@ func (c *fileDialogController) showFileDialog(title, mode, defaultName string, e
 			if !ok {
 				return
 			}
-			c.app.Update(func() {
+			c.update(func() {
 				c.lastDir = filepath.Dir(path)
 				if accept != nil {
 					accept(path)
@@ -93,7 +96,7 @@ func (c *fileDialogController) openInWindowFileDialog(title, mode, dir, defaultN
 		accept: accept,
 	}
 	c.state.dialog.Begin(dir, defaultName)
-	writeSignal(c.app, c.open, true)
+	c.open.Set(true)
 }
 
 func fileDialogMode(mode string) filedialog.Mode {
@@ -146,6 +149,6 @@ func (c *fileDialogController) view() {
 // clear drops the picker and its directory listing so a large listing is not
 // retained after the sheet closes.
 func (c *fileDialogController) clear() {
-	writeSignal(c.app, c.open, false)
+	c.open.Set(false)
 	c.state = fileDialogState{}
 }

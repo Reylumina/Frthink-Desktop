@@ -61,6 +61,35 @@ type appLifecycleState struct {
 	offUI      atomic.Int32
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
+	tasks      *taskrun.Registry
+	window     *mygo.Window
+	uiCtx      *ui.Context
+}
+
+func (s *appLifecycleState) taskRegistry() *taskrun.Registry {
+	return s.tasks
+}
+
+func (s *appLifecycleState) Window() *mygo.Window {
+	return s.window
+}
+
+func (s *appLifecycleState) isClosed() bool {
+	return s.closed.Load()
+}
+
+// appSessionState owns the open book pointer so controllers share a stable
+// session accessor without reaching back into App.
+type appSessionState struct {
+	session *Session
+}
+
+func (s *appSessionState) Session() *Session {
+	return s.session
+}
+
+func (s *appSessionState) setSession(session *Session) {
+	s.session = session
 }
 
 // App is the whole application state. MyGo calls View on the UI thread.
@@ -71,8 +100,6 @@ type App struct {
 	saver *settingsSaver
 
 	ws     *workspace.Service
-	window *mygo.Window
-	uiCtx  *ui.Context
 	router *ui.Router
 	// rev wakes the routed page after page state changes on the UI thread.
 	rev *ui.Signal[uint64]
@@ -95,14 +122,14 @@ type App struct {
 	readerLeftAt     time.Time
 	readerCacheTimer *time.Timer
 
-	session *Session
-	md      markdown.Options
-	icon    ui.ImageSource
+	md   markdown.Options
+	icon ui.ImageSource
 
 	pendingToasts []string
 	lastError     string
 
 	appLifecycleState
+	appSessionState
 
 	// overflowMenuKey names the one three-dot popover that is open, shared by
 	// every moreMenuButton so two menus never show at once.
@@ -111,7 +138,6 @@ type App struct {
 
 	diagnostics *diagnostics.Recorder
 	ai          *runtime.ProviderRuntime
-	tasks       *taskrun.Registry
 	appControllers
 	bgTrimTimer   *time.Timer
 	bgTrimRunning atomic.Bool
@@ -156,10 +182,6 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 			}
 		})
 	})
-	a.settingsCtrl = newSettingsController(a)
-	a.writer = newWriterController(a)
-	a.providerCtrl = newProvidersController(a, secrets)
-	a.shelf = newShelfController(a)
 	// Record the direction of navigations the Router starts itself, such as
 	// Alt+Left and the Back/Forward keys. App-initiated navigations set
 	// pendingMove explicitly and keep their chosen policy.
@@ -192,27 +214,205 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 		})
 	})
 	a.saver = newSaver(ws, a.Update, a.reportSaveError)
+	shelfPort := &shelfPort{
+		appLifecycleState: &a.appLifecycleState,
+		appSessionState:   &a.appSessionState,
+		settingsService:   a.settingsService,
+		ws:                ws,
+		router:            router,
+		overflowMenuKey:   a.overflowMenuKey,
+		railHidden:        a.railHidden,
+		fnError:           a.Error,
+		fnToast:           a.Toast,
+		fnInvalidate:      a.Invalidate,
+		fnSidebar:         a.invalidateSidebar,
+		fnSaveSession:     a.SaveSession,
+		fnPush:            a.pushPage,
+		fnReplace:         a.replacePage,
+		fnSwitch:          a.switchPage,
+		fnExport:          a.exportProject,
+		fnExportBody:      a.exportProjectBody,
+		fnResetBook:       a.resetBookState,
+		fnGoBack:          a.goBack,
+		fnScheduleSave:    a.scheduleSettingsSave,
+		fnBumpSignal:      a.bumpSignal,
+		fnReplaceProj:     a.replaceProject,
+		fnDiagnostic:      a.recordDiagnostic,
+		fnReady:           a.readyProvider,
+		fnRuntime:         a.providerRuntime,
+		fnUIFont:          a.uiFontFamily,
+		fnContentWidth:    a.contentWidth,
+		fnUpdateTitle:     a.updateWindowTitle,
+	}
+	a.shelf = newShelfController(shelfPort)
+	writerPort := &writerPort{
+		appLifecycleState: &a.appLifecycleState,
+		appSessionState:   &a.appSessionState,
+		settingsService:   a.settingsService,
+		ws:                ws,
+		ai:                a.ai,
+		md:                &a.md,
+		themes:            &a.themes,
+		overflowMenuKey:   a.overflowMenuKey,
+		fnError:           a.Error,
+		fnToast:           a.Toast,
+		fnInvalidate:      a.invalidateSidebar,
+		fnReplaceProj:     a.replaceProject,
+		fnBumpSignal:      a.bumpSignal,
+		fnDiagnostic:      a.recordDiagnostic,
+		fnReady:           a.readyProvider,
+		fnGenFinished:     a.generationFinished,
+		fnGenFailed:       a.generationFailed,
+		fnPrompts:         a.promptSources,
+		fnCopy:            a.copyMessageText,
+		fnScheduleSave:    a.scheduleSettingsSave,
+		fnStepChapter:     a.stepChapter,
+		fnManuscript:      a.manuscriptEditor,
+		fnMoreMenu:        a.moreMenuButton,
+		fnHeading:         a.workbenchHeading,
+		fnHeadingDyn:      a.workbenchHeadingDynamic,
+		fnUIFont:          a.uiFontFamily,
+		fnPageWidth:       a.pageWidth,
+		fnShowSettings:    a.ShowSettings,
+		fnPushPage:        a.pushPage,
+		fnTypography:      a.BodyTypography,
+	}
+	a.writer = newWriterController(writerPort)
+	writerPort.writer = a.writer
+	settingsPort := &settingsPort{
+		appLifecycleState: &a.appLifecycleState,
+		appSessionState:   &a.appSessionState,
+		settingsService:   a.settingsService,
+		router:            a.router,
+		shelf:             a.shelf,
+		toast:             a.Toast,
+		schedule:          a.scheduleSettingsSave,
+		save:              a.saveNow,
+		fnReplace:         a.replacePage,
+		fnGoBack:          a.goBack,
+		fnPush:            a.pushPage,
+		fnPageWidth:       a.pageWidth,
+		fnContent:         a.contentWidth,
+		fnUIFont:          a.uiFontFamily,
+	}
+	a.settingsCtrl = newSettingsController(settingsPort)
+	providers := &providersPort{
+		appLifecycleState: &a.appLifecycleState,
+		settingsService:   a.settingsService,
+		ai:                a.ai,
+		writer:            a.writer,
+		toast:             a.Toast,
+		save:              a.saveNow,
+		schedule:          a.scheduleSettingsSave,
+		applyTheme:        a.ApplyTheme,
+	}
+	a.providerCtrl = newProvidersController(providers, secrets)
+	settingsPort.providerCtrl = a.providerCtrl
+	writerPort.providerCtrl = a.providerCtrl
 	a.appearance = newAppearanceController(a)
+	settingsPort.appearance = a.appearance
 	a.applyDefaultTheme()
 	a.syncThemeSignals()
 	// Construct every controller before running migrations so a migration can
 	// never observe a half-wired App.
-	a.world = newWorldController(a)
-	a.roleplay = newRoleplayController(a)
-	a.sharedSources = newSharedSourcesController(a)
-	a.promptReview = newPromptReviewController(a)
-	a.pcCoreCtrl = newPCCoreController(a)
-	a.universe = newUniverseController(a)
-	a.updater = newUpdateController(a)
-	a.corpus = newCorpusController(a)
-	a.rewrite = newRewriteController(a)
-	a.bookInfo = newBookInfoController(a)
-	a.rules = newRulesController(a)
-	a.skills = newSkillsController(a)
-	a.palette = newPaletteController(a)
 	a.confirm = newConfirmController()
+	settingsPort.confirm = a.confirm
+	shelfPort.confirm = a.confirm
+	writerPort.confirm = a.confirm
 	a.fileDialog = newFileDialogController(a)
-	a.archive = newArchiveController(a)
+	writerPort.fileDialog = a.fileDialog
+	worldPort := &worldPort{
+		appLifecycleState: &a.appLifecycleState,
+		appSessionState:   &a.appSessionState,
+		settingsService:   a.settingsService,
+		ws:                ws,
+		ai:                a.ai,
+		confirm:           a.confirm,
+		fileDialog:        a.fileDialog,
+		providerCtrl:      a.providerCtrl,
+		settingsCtrl:      a.settingsCtrl,
+		writer:            a.writer,
+		fnError:           a.Error,
+		fnToast:           a.Toast,
+		fnGoBack:          a.goBack,
+		fnSwitch:          a.switchPage,
+		fnDiagnostic:      a.recordDiagnostic,
+		fnReady:           a.readyProvider,
+		fnSchedule:        a.scheduleSettingsSave,
+		fnInvalidate:      a.invalidateSidebar,
+		fnReplaceProj:     a.replaceProject,
+		fnContent:         a.contentWidth,
+		fnDetail:          a.detailWidth,
+		fnIndex:           a.indexWidth,
+		fnPage:            a.pageWidth,
+		fnUIFont:          a.uiFontFamily,
+	}
+	a.world = newWorldController(worldPort)
+	shelfPort.world = a.world
+	writerPort.world = a.world
+	a.roleplay = newRoleplayController(a, a.shelf, a.confirm, a.fileDialog)
+	worldPort.roleplay = a.roleplay
+	imports := &importState{}
+	a.sharedSources = newSharedSourcesController(a, imports, a.confirm, a.fileDialog)
+	worldPort.sharedSources = a.sharedSources
+	if a.sharedSources.err != "" {
+		a.lastError = a.sharedSources.err
+	}
+	a.promptReview = newPromptReviewController(a)
+	shelfPort.promptReview = a.promptReview
+	pcCorePort := &pcCorePort{
+		appLifecycleState: &a.appLifecycleState,
+		appSessionState:   &a.appSessionState,
+		settingsService:   a.settingsService,
+		ws:                ws,
+		ai:                a.ai,
+		confirm:           a.confirm,
+		fileDialog:        a.fileDialog,
+		providerCtrl:      a.providerCtrl,
+		shelf:             a.shelf,
+		world:             a.world,
+		fnError:           a.Error,
+		fnToast:           a.Toast,
+		fnCopy:            a.copyMessageText,
+		fnSchedule:        a.scheduleSettingsSave,
+		fnReady:           a.readyProvider,
+		fnInvalidate:      a.invalidateSidebar,
+		fnReplaceProj:     a.replaceProject,
+		fnBumpSignal:      a.bumpSignal,
+	}
+	a.pcCoreCtrl = newPCCoreController(pcCorePort)
+	a.diagnostics = pcCorePort.diagnostics
+	providers.pcCoreCtrl = a.pcCoreCtrl
+	settingsPort.pcCoreCtrl = a.pcCoreCtrl
+	shelfPort.pcCoreCtrl = a.pcCoreCtrl
+	writerPort.pcCoreCtrl = a.pcCoreCtrl
+	worldPort.pcCoreCtrl = a.pcCoreCtrl
+	a.universe = newUniverseController(a, a.sharedSources, a.confirm)
+	a.updater = newUpdateController(a, &a.md, func(theme *ui.Theme) *markdown.Theme {
+		return chatMarkdownTheme(&a.themes, a.BodyTypography(), a.settings.ThemeName, theme)
+	})
+	a.corpus = newCorpusController(a, a.confirm)
+	settingsPort.corpus = a.corpus
+	shelfPort.corpus = a.corpus
+	a.rewrite = newRewriteController(a)
+	shelfPort.rewrite = a.rewrite
+	writerPort.rewrite = a.rewrite
+	a.bookInfo = newBookInfoController(a, a.shelf, a.fileDialog)
+	shelfPort.bookInfo = a.bookInfo
+	a.rules = newRulesController(a, a.providerCtrl, a.shelf, a.confirm)
+	settingsPort.rules = a.rules
+	shelfPort.rules = a.rules
+	worldPort.rules = a.rules
+	writerPort.settingsCtrl = a.settingsCtrl
+	writerPort.shelf = a.shelf
+	a.skills = newSkillsController(a, a.settingsService, a.providerCtrl, a.confirm, a.universe)
+	settingsPort.skills = a.skills
+	a.palette = newPaletteController(a, a.shelf, a.archive, &a.writer.focusMode, a.railHidden)
+	a.archive = newArchiveController(a, a.shelf, a.sharedSources, a.settingsCtrl, a.pcCoreCtrl, a.updater, a.fileDialog, imports, a.router, func() ui.ImageSource { return a.icon })
+	settingsPort.archive = a.archive
+	shelfPort.archive = a.archive
+	writerPort.archive = a.archive
+	shelfPort.writer = a.writer
 	a.providerCtrl.ensureCredentialProfiles()
 	if len(a.settings.Skills) == 0 {
 		a.settings.Skills = DefaultSkills()
@@ -230,16 +430,16 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 
 // lifecycleContext is cancelled when the app closes so background network
 // work stops with it.
-func (a *App) lifecycleContext() context.Context {
-	if a.lifeCtx != nil {
-		return a.lifeCtx
+func (s *appLifecycleState) lifecycleContext() context.Context {
+	if s.lifeCtx != nil {
+		return s.lifeCtx
 	}
 	return context.Background()
 }
 
 // networkContext derives a timeout-bounded context from the app lifecycle.
-func (a *App) networkContext(timeout time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(a.lifecycleContext(), timeout)
+func (s *appLifecycleState) networkContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(s.lifecycleContext(), timeout)
 }
 
 // SetWindow attaches the window used for UI-thread updates and starts the
@@ -267,13 +467,13 @@ func (a *App) updateWindowTitle() {
 
 // runOnUI runs fn on the UI thread and waits. Unlike Update, the caller can
 // rely on the closure having finished when this returns.
-func (a *App) runOnUI(fn func()) {
-	if a.closed.Load() {
+func (s *appLifecycleState) runOnUI(fn func()) {
+	if s.closed.Load() {
 		return
 	}
-	if a.window == nil {
-		a.offUI.Add(1)
-		defer a.offUI.Add(-1)
+	if s.window == nil {
+		s.offUI.Add(1)
+		defer s.offUI.Add(-1)
 		fn()
 		return
 	}
@@ -281,19 +481,19 @@ func (a *App) runOnUI(fn func()) {
 }
 
 // Update runs fn on the UI thread without waiting.
-func (a *App) Update(fn func()) {
-	if a.closed.Load() {
+func (s *appLifecycleState) Update(fn func()) {
+	if s.closed.Load() {
 		return
 	}
-	if a.window == nil {
-		if a.uiCtx != nil {
-			a.uiCtx.Post(fn)
+	if s.window == nil {
+		if s.uiCtx != nil {
+			s.uiCtx.Post(fn)
 			return
 		}
 		fn()
 		return
 	}
-	a.window.Update(fn)
+	s.window.Update(fn)
 }
 
 // Invalidate wakes the routed page after a state change.
@@ -301,11 +501,9 @@ func (a *App) Invalidate() {
 	if a.closed.Load() {
 		return
 	}
-	a.Update(a.bumpRev)
-}
-
-func (a *App) bumpRev() {
-	a.rev.Set(a.rev.Peek() + 1)
+	a.Update(func() {
+		a.rev.Set(a.rev.Peek() + 1)
+	})
 }
 
 // bumpProviderRev wakes the settings provider section and its rail summary
@@ -570,46 +768,4 @@ func (a *App) Close() {
 		a.diagnostics.Close()
 	}
 	a.pcCoreCtrl.stop(5 * time.Second)
-}
-
-// BuildMenu composes the native application menu with the owning controllers.
-func BuildMenu(a *App) *mygo.Menu {
-	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Label: "文件", Submenu: []*mygo.MenuItem{
-			{Label: "新建书项目", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.shelf.NewProject("")
-			}},
-			{Label: "导入书项目存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.archive.ImportArchive()
-			}},
-			{Label: "导入全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.archive.ImportFullBackup()
-			}},
-			{Label: "导出当前书…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.archive.exportCurrentProject()
-			}},
-			{Label: "导出全量存档…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.archive.ExportFullBackup()
-			}},
-			{Label: "关闭书项目", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.shelf.CloseProject()
-			}},
-			mygo.Separator(),
-			{Label: "设置", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.ShowSettings()
-			}},
-			mygo.Separator(),
-			{Role: mygo.RoleQuit},
-		}},
-		{Role: mygo.RoleEditMenu},
-		{Role: mygo.RoleViewMenu},
-		{Role: mygo.RoleWindowMenu},
-	})
-}
-
-// DefaultSkills returns the built-in skills a new settings file starts with.
-// Android v0.8.405 removed the legacy builtin-free-writing-agent skill (P01).
-func DefaultSkills() []models.Skill {
-	return []models.Skill{}
 }

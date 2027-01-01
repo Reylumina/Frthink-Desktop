@@ -13,11 +13,11 @@ import (
 // without an App. This file applies merged documents through the settings
 // service.
 
-func (a *App) mergeImportedSettings(
+func (c *archiveController) mergeImportedSettings(
 	settingsRaw, corpusRaw json.RawMessage,
 	universe []models.UniverseEntry,
 ) (settingsErr, corpusErr error) {
-	previous := a.snapshot()
+	previous := c.host.snapshot()
 	next := previous.Clone()
 	changed := workspace.MergeUniverseEntries(&next, universe)
 	if len(settingsRaw) > 0 && string(settingsRaw) != "null" {
@@ -36,7 +36,7 @@ func (a *App) mergeImportedSettings(
 	if !changed {
 		return settingsErr, corpusErr
 	}
-	if err := a.settingsCtrl.commit(previous, next, true); err != nil {
+	if err := c.settingsCtrl.commit(previous, next, true); err != nil {
 		saveErr := fmt.Errorf("保存设置失败：%w", err)
 		if settingsErr != nil {
 			settingsErr = errors.Join(settingsErr, saveErr)

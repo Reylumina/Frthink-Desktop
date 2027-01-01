@@ -129,10 +129,10 @@ func (r *sessionReader) stopReaderBackgroundWork() {
 
 // SyncReader keeps the reader index and the saved scroll offset in step with
 // the editor. Paragraph splitting only runs when the editor version changes.
-func (r *sessionReader) SyncReader(a *App) {
+func (r *sessionReader) SyncReader() {
 	s := r.session
-	if a != nil && a.ws != nil {
-		r.readerWS = a.ws
+	if host := r.host; host != nil && host.Workspace() != nil {
+		r.readerWS = host.Workspace()
 	}
 	version := s.Body.Version()
 	if !r.ReaderPrepared || version != r.ReaderVersion {
@@ -142,7 +142,7 @@ func (r *sessionReader) SyncReader(a *App) {
 		r.readerWindowShifted = false
 		r.readerMergedText = ""
 		r.readerMergedValid = false
-		r.syncReaderPrefix(a)
+		r.syncReaderPrefix()
 		r.ReaderParagraphs = winParagraphs
 		if r.readerPrefixReady {
 			r.shiftReaderWindowParagraphs()
@@ -157,7 +157,7 @@ func (r *sessionReader) SyncReader(a *App) {
 			r.ReaderMatches = r.ReaderMatches[:0]
 			r.ReaderMatch = 0
 		} else {
-			r.requestReaderSearch(a, 0)
+			r.requestReaderSearch(0)
 		}
 	}
 	if r.readerJumpPending {
@@ -183,19 +183,20 @@ func (r *sessionReader) cancelReaderSearch() {
 
 // SearchReader refreshes the current query. With a window attached the scan is
 // debounced and runs off the UI thread; a headless session stays synchronous.
-func (r *sessionReader) SearchReader(a *App) {
-	r.requestReaderSearch(a, readerSearchDebounce)
+func (r *sessionReader) SearchReader() {
+	r.requestReaderSearch(readerSearchDebounce)
 }
 
-func (r *sessionReader) requestReaderSearch(a *App, delay time.Duration) {
+func (r *sessionReader) requestReaderSearch(delay time.Duration) {
 	if r.ReaderTranslationMode {
-		r.searchTranslatedNow(a)
+		r.searchTranslatedNow()
 		return
 	}
-	if a == nil || a.window == nil {
+	if r.host == nil || r.host.Window() == nil {
 		r.refreshReaderMatches()
 		return
 	}
+	host := r.host
 	r.cancelReaderSearch()
 	run := r.readerSearchRun
 	query := strings.ToLower(strings.TrimSpace(r.readerQuerySignal().Peek()))
@@ -212,25 +213,26 @@ func (r *sessionReader) requestReaderSearch(a *App, delay time.Duration) {
 		return
 	}
 	if delay <= 0 {
-		r.startReaderSearch(a, run, query)
+		r.startReaderSearch(run, query)
 		return
 	}
 	r.readerSearchTimer = time.AfterFunc(delay, func() {
-		a.Update(func() {
-			if run != r.readerSearchRun || a.session != r.session {
+		host.Update(func() {
+			if run != r.readerSearchRun || host.Session() != r.session {
 				return
 			}
 			r.readerSearchTimer = nil
-			r.startReaderSearch(a, run, query)
+			r.startReaderSearch(run, query)
 		})
 	})
 }
 
-func (r *sessionReader) startReaderSearch(a *App, run int, query string) {
+func (r *sessionReader) startReaderSearch(run int, query string) {
 	if r.readerWS == nil {
 		r.refreshReaderMatches()
 		return
 	}
+	host := r.host
 	ctx, cancel := context.WithCancel(context.Background())
 	r.readerSearchCancel = cancel
 	projectID := r.session.Project.ID
@@ -251,14 +253,18 @@ func (r *sessionReader) startReaderSearch(a *App, run int, query string) {
 			boundaryMerged: boundaryMerged,
 			query:          query,
 		})
-		a.runOnUI(func() {
-			r.finishReaderSearch(ctx, a, run, version, query, matches)
-		})
+		if host != nil {
+			host.runOnUI(func() {
+				r.finishReaderSearch(ctx, run, version, query, matches)
+			})
+			return
+		}
+		r.finishReaderSearch(ctx, run, version, query, matches)
 	}()
 }
 
-func (r *sessionReader) finishReaderSearch(ctx context.Context, a *App, run int, version uint64, query string, matches []int) {
-	if run != r.readerSearchRun || a.session != r.session || r.ReaderVersion != version {
+func (r *sessionReader) finishReaderSearch(ctx context.Context, run int, version uint64, query string, matches []int) {
+	if run != r.readerSearchRun || r.host == nil || r.host.Session() != r.session || r.ReaderVersion != version {
 		return
 	}
 	if ctx.Err() != nil || strings.ToLower(strings.TrimSpace(r.readerQuerySignal().Peek())) != query {
@@ -481,7 +487,7 @@ func (r *sessionReader) syncLegacyBookmarkOffset() {
 }
 
 // SetReaderBookmark records the paragraph at the top of the reader and saves.
-func (r *sessionReader) SetReaderBookmark(a *App) {
+func (r *sessionReader) SetReaderBookmark() {
 	offset := r.readerTopOffset()
 	label := r.readerBookmarkLabel(offset)
 	if len(r.session.Payload.ReaderBookmarks) == 0 && r.session.Payload.ReaderBookmarkOffset > 0 {
@@ -508,9 +514,11 @@ func (r *sessionReader) SetReaderBookmark(a *App) {
 		})
 	}
 	r.syncLegacyBookmarkOffset()
-	r.session.scheduleSave(a)
-	if a.window != nil {
-		a.Toast("已记录阅读书签")
+	if r.host != nil {
+		r.session.scheduleSave(r.host)
+		if r.host.Window() != nil {
+			r.host.Toast("已记录阅读书签")
+		}
 	}
 	r.bumpReaderBody()
 }
@@ -537,7 +545,7 @@ func (r *sessionReader) JumpReaderBookmarkByID(id string) {
 }
 
 // DeleteReaderBookmark removes a single bookmark and saves the payload.
-func (r *sessionReader) DeleteReaderBookmark(a *App, id string) {
+func (r *sessionReader) DeleteReaderBookmark(id string) {
 	if id == "legacy" && len(r.session.Payload.ReaderBookmarks) == 0 {
 		r.session.Payload.ReaderBookmarkOffset = 0
 	} else {
@@ -546,20 +554,24 @@ func (r *sessionReader) DeleteReaderBookmark(a *App, id string) {
 		})
 		r.syncLegacyBookmarkOffset()
 	}
-	r.session.scheduleSave(a)
-	if a.window != nil {
-		a.Toast("已删除阅读书签")
+	if r.host != nil {
+		r.session.scheduleSave(r.host)
+		if r.host.Window() != nil {
+			r.host.Toast("已删除阅读书签")
+		}
 	}
 	r.bumpReaderBody()
 }
 
 // ClearReaderBookmark drops all bookmarks and saves the payload.
-func (r *sessionReader) ClearReaderBookmark(a *App) {
+func (r *sessionReader) ClearReaderBookmark() {
 	r.session.Payload.ReaderBookmarks = nil
 	r.session.Payload.ReaderBookmarkOffset = 0
-	r.session.scheduleSave(a)
-	if a.window != nil {
-		a.Toast("已清除阅读书签")
+	if r.host != nil {
+		r.session.scheduleSave(r.host)
+		if r.host.Window() != nil {
+			r.host.Toast("已清除阅读书签")
+		}
 	}
 	r.bumpReaderBody()
 }

@@ -8,16 +8,41 @@ import (
 
 // paletteController holds the command palette's open state, query and highlight.
 type paletteController struct {
-	app      *App
-	open     *ui.Signal[bool]
-	querySig ui.Signal[string]
-	indexSig ui.Signal[int]
+	host       paletteHost
+	shelf      paletteShelf
+	archive    paletteArchive
+	focusMode  *ui.Signal[bool]
+	railHidden *ui.Signal[bool]
+	open       *ui.Signal[bool]
+	querySig   ui.Signal[string]
+	indexSig   ui.Signal[int]
 }
 
-func newPaletteController(a *App) *paletteController {
+type paletteHost interface {
+	signalPoster
+	Session() *Session
+	switchPage(string)
+	pushPage(string)
+	SaveSession()
+	Toast(string)
+}
+
+type paletteShelf interface {
+	NewProject(string)
+}
+
+type paletteArchive interface {
+	exportCurrentProject()
+}
+
+func newPaletteController(host paletteHost, shelf paletteShelf, archive paletteArchive, focusMode, railHidden *ui.Signal[bool]) *paletteController {
 	return &paletteController{
-		app:  a,
-		open: ui.NewSignal(false),
+		host:       host,
+		shelf:      shelf,
+		archive:    archive,
+		focusMode:  focusMode,
+		railHidden: railHidden,
+		open:       ui.NewSignal(false),
 	}
 }
 
@@ -34,7 +59,7 @@ func (c *paletteController) commands() []paletteCommand {
 		{ID: paletteview.CommandToggleFocusMode, Label: "切换专注模式", Detail: "隐藏侧栏与码字机", Shortcut: "Cmd/Ctrl + Shift + F"},
 		{ID: paletteview.CommandToggleSidebar, Label: "切换侧栏", Detail: "显示或隐藏工作台", Shortcut: "Cmd/Ctrl + B"},
 	}
-	if s := c.app.session; s != nil {
+	if s := c.host.Session(); s != nil {
 		commands = append(commands,
 			paletteCommand{ID: paletteview.CommandSaveCurrent, Label: "保存当前书", Detail: "写到磁盘", Shortcut: "Cmd/Ctrl + S"},
 			paletteCommand{ID: paletteview.CommandOpenCurrentWrite, Label: "打开当前创作", Detail: s.Project.Title, Shortcut: "Cmd/Ctrl + 1"},
@@ -56,51 +81,51 @@ func (c *paletteController) SelectionChanged(index int) {
 }
 
 func (c *paletteController) RunCommand(id paletteview.CommandID) {
-	writeSignal(c.app, c.open, false)
+	writeSignal(c.host, c.open, false)
 	c.runCommand(id)
 }
 
 func (c *paletteController) Close() {
-	writeSignal(c.app, c.open, false)
+	writeSignal(c.host, c.open, false)
 }
 
 func (c *paletteController) runCommand(id paletteview.CommandID) {
 	switch id {
 	case paletteview.CommandNewProject:
-		c.app.shelf.NewProject("")
+		c.shelf.NewProject("")
 	case paletteview.CommandOpenLibrary:
-		c.app.switchPage("/library")
+		c.host.switchPage("/library")
 	case paletteview.CommandOpenSettings:
-		c.app.switchPage("/settings")
+		c.host.switchPage("/settings")
 	case paletteview.CommandOpenUniverse:
-		c.app.switchPage("/universe")
+		c.host.switchPage("/universe")
 	case paletteview.CommandOpenSkills:
-		c.app.pushPage("/materials/skills")
+		c.host.pushPage("/materials/skills")
 	case paletteview.CommandToggleFocusMode:
-		writeSignal(c.app, &c.app.writer.focusMode, !c.app.writer.focusMode.Peek())
+		writeSignal(c.host, c.focusMode, !c.focusMode.Peek())
 	case paletteview.CommandToggleSidebar:
-		writeSignal(c.app, c.app.railHidden, !c.app.railHidden.Peek())
+		writeSignal(c.host, c.railHidden, !c.railHidden.Peek())
 	case paletteview.CommandSaveCurrent:
-		c.app.SaveSession()
-		c.app.Toast("已保存")
+		c.host.SaveSession()
+		c.host.Toast("已保存")
 	case paletteview.CommandOpenCurrentWrite:
-		if s := c.app.session; s != nil {
-			c.app.switchPage(routeWrite(s.Project.ID))
+		if s := c.host.Session(); s != nil {
+			c.host.switchPage(routeWrite(s.Project.ID))
 		}
 	case paletteview.CommandOpenCurrentRead:
-		if s := c.app.session; s != nil {
-			c.app.switchPage(routeRead(s.Project.ID))
+		if s := c.host.Session(); s != nil {
+			c.host.switchPage(routeRead(s.Project.ID))
 		}
 	case paletteview.CommandOpenCurrentWorld:
-		if s := c.app.session; s != nil {
-			c.app.switchPage(routeWorld(s.Project.ID))
+		if s := c.host.Session(); s != nil {
+			c.host.switchPage(routeWorld(s.Project.ID))
 		}
 	case paletteview.CommandOpenPromptReview:
-		if s := c.app.session; s != nil {
-			c.app.pushPage(routePrompts(s.Project.ID))
+		if s := c.host.Session(); s != nil {
+			c.host.pushPage(routePrompts(s.Project.ID))
 		}
 	case paletteview.CommandExportCurrent:
-		c.app.archive.exportCurrentProject()
+		c.archive.exportCurrentProject()
 	}
 }
 
@@ -124,7 +149,7 @@ func (c *paletteController) indexSignal() *ui.Signal[int] {
 
 func (c *paletteController) setQuery(query string) {
 	if c.querySig.Peek() != query {
-		writeSignal(c.app, &c.querySig, query)
+		writeSignal(c.host, &c.querySig, query)
 	}
 }
 
@@ -135,7 +160,7 @@ func (c *paletteController) setIndex(index int) {
 		index = max(0, min(index, maxIndex))
 	}
 	if c.indexSig.Peek() != index {
-		writeSignal(c.app, &c.indexSig, index)
+		writeSignal(c.host, &c.indexSig, index)
 	}
 }
 

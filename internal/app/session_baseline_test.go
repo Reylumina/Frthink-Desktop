@@ -6,7 +6,11 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	mygo "github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
 	"frthink/internal/core/models"
+	"frthink/internal/engine/workspace"
 )
 
 const (
@@ -307,5 +311,110 @@ func assertBaselineEquivalentChapters(t *testing.T, first, second []models.Chapt
 			first[index].Location != second[index].Location {
 			t.Fatalf("chapter %d differs: %+v vs %+v", index, first[index], second[index])
 		}
+	}
+}
+
+type baselineHost struct {
+	ws           *workspace.Service
+	window       *mygo.Window
+	session      *Session
+	errors       []string
+	toasts       []string
+	pushes       []string
+	backs        []string
+	exports      []models.Project
+	fonts        []models.ReaderFontChoice
+	displaySizes []float64
+	bumps        []*ui.Signal[uint64]
+	updates      int
+	settingsSave int
+}
+
+func (h *baselineHost) Error(message string)          { h.errors = append(h.errors, message) }
+func (h *baselineHost) invalidateSidebar()            {}
+func (h *baselineHost) replaceProject(models.Project) {}
+func (h *baselineHost) Workspace() *workspace.Service { return h.ws }
+func (h *baselineHost) Update(fn func()) {
+	h.updates++
+	fn()
+}
+func (h *baselineHost) Window() *mygo.Window { return h.window }
+func (h *baselineHost) Session() *Session    { return h.session }
+func (h *baselineHost) Toast(message string) { h.toasts = append(h.toasts, message) }
+func (h *baselineHost) runOnUI(fn func())    { fn() }
+func (h *baselineHost) bumpSignal(sig *ui.Signal[uint64]) {
+	h.bumps = append(h.bumps, sig)
+	sig.Set(sig.Peek() + 1)
+}
+func (h *baselineHost) pushPage(path string) { h.pushes = append(h.pushes, path) }
+func (h *baselineHost) goBack(route string)  { h.backs = append(h.backs, route) }
+func (h *baselineHost) exportProjectBody(project models.Project) {
+	h.exports = append(h.exports, project)
+}
+func (h *baselineHost) scheduleSettingsSave() { h.settingsSave++ }
+func (h *baselineHost) setReaderFont(choice models.ReaderFontChoice) {
+	h.fonts = append(h.fonts, choice)
+}
+
+func (h *baselineHost) setReaderDisplayTypography(size, _, _ float64) {
+	h.displaySizes = append(h.displaySizes, size)
+}
+
+func TestBaselineSessionHostBoundaries(t *testing.T) {
+	t.Run("body host", checkBaselineSessionBodyHost)
+	t.Run("reader host", checkBaselineSessionReaderHost)
+}
+
+func checkBaselineSessionBodyHost(t *testing.T) {
+	session := NewSession(models.Project{ID: "project-host"}, models.ProjectPayload{Manuscript: "正文尾段"}, "", nil)
+	host := &baselineHost{session: session}
+	t.Cleanup(session.stopSaveTimer)
+	got, err := session.FullManuscript(host)
+	if err != nil || got != "正文尾段" {
+		t.Fatalf("FullManuscript = %q, %v", got, err)
+	}
+	session.BodyWindow = &workspace.BodyWindow{StartPage: 1}
+	session.BodyError = "磁盘损坏"
+	session.LoadEarlierPage(host)
+	if len(host.errors) != 1 || session.bodyExpandError == "" {
+		t.Fatalf("LoadEarlierPage errors = %v, bodyExpandError = %q", host.errors, session.bodyExpandError)
+	}
+	if !session.reportBodyExpansionProblem(host, workspace.BodyExpansionResult{Toast: "已有更早正文"}) {
+		t.Fatal("reportBodyExpansionProblem ignored toast")
+	}
+	if len(host.toasts) != 1 {
+		t.Fatalf("toasts = %v", host.toasts)
+	}
+}
+
+func checkBaselineSessionReaderHost(t *testing.T) {
+	session := NewSession(models.Project{ID: "project-reader"}, models.ProjectPayload{Manuscript: "第一段。"}, "", nil)
+	var window mygo.Window
+	host := &baselineHost{window: &window, session: session}
+	session.reader.host = host
+	t.Cleanup(session.stopSaveTimer)
+	r := session.reader
+	r.ToggleChapters()
+	if !r.ReaderShowChapters || len(host.bumps) != 1 {
+		t.Fatalf("ToggleChapters = %v bumps=%d", r.ReaderShowChapters, len(host.bumps))
+	}
+	r.SelectReaderFont("custom")
+	r.DisplayTypography(18, 1.8, 10)
+	if len(host.fonts) != 1 || host.fonts[0] != "custom" ||
+		len(host.displaySizes) != 1 || host.displaySizes[0] != 18 || host.settingsSave != 2 {
+		t.Fatalf("typography host state = fonts %v sizes %v saves %d", host.fonts, host.displaySizes, host.settingsSave)
+	}
+	r.SetBookmark()
+	if len(session.Payload.ReaderBookmarks) != 1 || len(host.toasts) != 1 {
+		t.Fatalf("SetBookmark bookmarks=%v toasts=%v", session.Payload.ReaderBookmarks, host.toasts)
+	}
+	r.ClearBookmark()
+	if len(session.Payload.ReaderBookmarks) != 0 || len(host.toasts) != 2 {
+		t.Fatalf("ClearBookmark bookmarks=%v toasts=%v", session.Payload.ReaderBookmarks, host.toasts)
+	}
+	r.ExportBody()
+	r.GoTranslate()
+	if len(host.exports) != 1 || len(host.pushes) != 1 || host.pushes[0] != routeTranslate(session.Project.ID) {
+		t.Fatalf("reader navigation exports=%v pushes=%v", host.exports, host.pushes)
 	}
 }

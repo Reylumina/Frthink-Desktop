@@ -40,6 +40,7 @@ type Session struct {
 	find       *findState
 
 	sessionStreamState
+	sessionChatState
 	reader     *sessionReader
 	translator *sessionTranslator
 	sessionSaveState
@@ -90,6 +91,7 @@ type sessionStreamState struct {
 	StreamingMessageID    string
 	streamRev             ui.Signal[uint64]
 	reasoningStreamRev    ui.Signal[uint64]
+	agentTaskRev          ui.Signal[uint64]
 	StreamCancel          context.CancelFunc
 	StreamError           string
 	StreamRetryNotice     string
@@ -105,6 +107,15 @@ type sessionStreamState struct {
 	AgentTask models.AgentTaskUI
 	streamGenerationState
 	streamCacheState
+}
+
+type sessionChatState struct {
+	chatThinkingOpen map[string]bool
+	chatReplyOpen    map[string]bool
+	withdrawn        *withdrawnTurns
+	chatSelection    bool
+	chatSelected     *ui.Set[string]
+	chatRev          ui.Signal[uint64]
 }
 
 type readerPrefixState struct {
@@ -172,7 +183,7 @@ type readerDisplayState struct {
 
 type sessionReader struct {
 	session          *Session
-	app              *App
+	host             readerHost
 	ReaderList       *ui.ListElement[int, int]
 	ReaderParagraphs []models.Paragraph
 	readerWS         *workspace.Service
@@ -272,10 +283,10 @@ func (r *sessionReader) bumpReaderFont() {
 	sig.Set(sig.Peek() + 1)
 }
 
-func (r *sessionReader) bumpChrome(a *App) {
+func (r *sessionReader) bumpChrome() {
 	sig := r.readerChromeSignal()
-	if a != nil {
-		writeSignal(a, sig, sig.Peek()+1)
+	if r.host != nil {
+		r.host.bumpSignal(sig)
 		return
 	}
 	sig.Set(sig.Peek() + 1)
@@ -285,20 +296,20 @@ func (t *sessionTranslator) revSignal() *ui.Signal[uint64] {
 	return &t.rev
 }
 
-func (t *sessionTranslator) bumpRev(a *App) {
+func (t *sessionTranslator) bumpRev(host sessionSignalHost) {
 	sig := t.revSignal()
-	writeSignal(a, sig, sig.Peek()+1)
+	if host == nil {
+		sig.Set(sig.Peek() + 1)
+	} else {
+		host.bumpSignal(sig)
+	}
 	if t.session != nil && t.session.reader != nil && t.session.reader.ReaderTranslationMode {
 		bsig := t.session.reader.readerBodySignal()
-		writeSignal(a, bsig, bsig.Peek()+1)
-	}
-}
-
-func (t *sessionTranslator) bumpRevNow() {
-	sig := t.revSignal()
-	sig.Set(sig.Peek() + 1)
-	if t.session != nil && t.session.reader != nil && t.session.reader.ReaderTranslationMode {
-		t.session.reader.bumpReaderBody()
+		if host == nil {
+			bsig.Set(bsig.Peek() + 1)
+		} else {
+			host.bumpSignal(bsig)
+		}
 	}
 }
 
@@ -361,7 +372,7 @@ func (e *segmentEditor) Save(host sessionTranslationSaveHost, ownerID, draft str
 	}
 	t.saveTranslationsNow(host)
 	e.Cancel()
-	t.bumpRevNow()
+	t.bumpRev(nil)
 	if t.session.reader != nil && !t.session.reader.ReaderTranslationMode {
 		t.session.reader.bumpReaderBody()
 	}
@@ -383,6 +394,8 @@ func NewSession(project models.Project, payload models.ProjectPayload, source st
 		WordCount:  body.Len(),
 	}
 	s.tokenCache = map[string]cachedMessageTokens{}
+	s.chatThinkingOpen = map[string]bool{}
+	s.chatReplyOpen = map[string]bool{}
 	s.reader = &sessionReader{session: s}
 	s.translator = &sessionTranslator{
 		session:      s,
@@ -417,18 +430,26 @@ func (s *Session) streamSignal() *ui.Signal[uint64] {
 	return &s.streamRev
 }
 
-func (s *Session) bumpStreamRev(a *App) {
+func (s *Session) bumpStreamRev(a sessionSignalHost) {
 	sig := s.streamSignal()
-	writeSignal(a, sig, sig.Peek()+1)
+	if a == nil {
+		sig.Set(sig.Peek() + 1)
+		return
+	}
+	a.bumpSignal(sig)
 }
 
 func (s *Session) reasoningStreamSignal() *ui.Signal[uint64] {
 	return &s.reasoningStreamRev
 }
 
-func (s *Session) bumpReasoningStreamRev(a *App) {
+func (s *Session) bumpReasoningStreamRev(a sessionSignalHost) {
 	sig := s.reasoningStreamSignal()
-	writeSignal(a, sig, sig.Peek()+1)
+	if a == nil {
+		sig.Set(sig.Peek() + 1)
+		return
+	}
+	a.bumpSignal(sig)
 }
 
 // Sync runs each frame: an edit to the manuscript or to the translation source

@@ -47,24 +47,61 @@ var settingsTabItems = []settingsTabItem{
 // settingsController owns the settings tabs, writing preferences, usage reset
 // signals, shortcuts drafts and agent profile/approval UI state.
 type settingsController struct {
-	app *App
+	app *settingsPort
 
 	newShortcutName string
 	newShortcutText string
 	writingRev      ui.Signal[uint64]
 	usageRev        ui.Signal[uint64]
-	agentMode       bool
-	// activeAgentSig wakes the agent profile selector and editor when the
-	// active profile changes.
-	activeAgentSig ui.Signal[string]
 	// agentsRev wakes the agent profile selector and skill editor after
 	// profile changes without rebuilding the settings page.
 	agentsRev ui.Signal[uint64]
-	// agentTaskRev wakes only the live agent task strip above the composer.
-	agentTaskRev ui.Signal[uint64]
 }
 
-func newSettingsController(a *App) *settingsController {
+type settingsPort struct {
+	*appLifecycleState
+	*appSessionState
+	*settingsService
+	router       *ui.Router
+	appearance   *appearanceController
+	archive      *archiveController
+	pcCoreCtrl   *pcCoreController
+	providerCtrl *providersController
+	shelf        *shelfController
+	skills       *skillsController
+	corpus       *corpusController
+	rules        *rulesController
+	confirm      *confirmController
+	toast        func(string)
+	schedule     func()
+	save         func() error
+	fnReplace    func(string)
+	fnGoBack     func(string)
+	fnPush       func(string)
+	fnPageWidth  func() float32
+	fnContent    func() float32
+	fnUIFont     func() string
+}
+
+func (p *settingsPort) Toast(text string) { p.toast(text) }
+
+func (p *settingsPort) scheduleSettingsSave() { p.schedule() }
+
+func (p *settingsPort) saveNow() error { return p.save() }
+
+func (p *settingsPort) replacePage(path string) { p.fnReplace(path) }
+
+func (p *settingsPort) goBack(path string) { p.fnGoBack(path) }
+
+func (p *settingsPort) pushPage(path string) { p.fnPush(path) }
+
+func (p *settingsPort) pageWidth() float32 { return p.fnPageWidth() }
+
+func (p *settingsPort) contentWidth() float32 { return p.fnContent() }
+
+func (p *settingsPort) uiFontFamily() string { return p.fnUIFont() }
+
+func newSettingsController(a *settingsPort) *settingsController {
 	return &settingsController{app: a}
 }
 

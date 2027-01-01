@@ -11,28 +11,28 @@ import (
 
 // DeleteMessage removes one chat turn and records its id so a later import
 // cannot bring it back.
-func (s *Session) DeleteMessage(a *App, messageID string) {
+func (s *Session) DeleteMessage(host sessionChatHost, messageID string) {
 	if s.Streaming && s.StreamingMessageID == messageID {
-		s.Stop(a)
+		s.Stop(host)
 	}
 	if !runtime.DeleteMessage(&s.Payload, messageID) {
 		return
 	}
 	delete(s.tokenCache, messageID)
-	delete(a.writer.chatReplyOpen, messageID)
-	delete(a.writer.chatThinkingOpen, messageID)
-	a.writer.withdrawn = nil
-	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writer.writerChatRev)
+	delete(s.chatReplyOpen, messageID)
+	delete(s.chatThinkingOpen, messageID)
+	s.withdrawn = nil
+	s.scheduleSave(host)
+	host.bumpSignal(&s.chatRev)
 }
 
 // SelectVariant moves one message between its regenerated variants.
-func (s *Session) SelectVariant(a *App, messageID string, delta int) {
+func (s *Session) SelectVariant(host sessionChatHost, messageID string, delta int) {
 	if !runtime.SelectVariant(&s.Payload, messageID, delta) {
 		return
 	}
-	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writer.writerChatRev)
+	s.scheduleSave(host)
+	host.bumpSignal(&s.chatRev)
 }
 
 // WithdrawFrom removes a message and every message after it and returns what it
@@ -54,74 +54,62 @@ func (s *Session) KeepOnlySelectedVariant(messageID string) {
 
 // DeleteSelectedVariant removes the reply on screen and keeps the other
 // regenerations, deleting the whole message when it is the last variant left.
-func (s *Session) DeleteSelectedVariant(a *App, messageID string) {
+func (s *Session) DeleteSelectedVariant(host sessionChatHost, messageID string) {
 	index := runtime.MessageIndex(&s.Payload, messageID)
 	if index < 0 {
 		return
 	}
 	if len(s.Payload.Messages[index].Variants) <= 1 {
-		s.DeleteMessage(a, messageID)
+		s.DeleteMessage(host, messageID)
 		return
 	}
 	if _, changed := runtime.DeleteSelectedVariant(&s.Payload, messageID); !changed {
 		return
 	}
-	a.writer.withdrawn = nil
-	s.scheduleSave(a)
-	bumpRevSignal(a, &a.writer.writerChatRev)
+	s.withdrawn = nil
+	s.scheduleSave(host)
+	host.bumpSignal(&s.chatRev)
 }
 
 // ClearConversation drops every turn. The manuscript and the narrative state
 // are left alone.
-func (s *Session) ClearConversation(a *App) {
+func (s *Session) ClearConversation(host sessionChatHost) {
 	if s.Streaming {
-		s.Stop(a)
+		s.Stop(host)
 	}
-	a.writer.withdrawn = nil
+	s.withdrawn = nil
 	s.tokenCache = nil
-	clear(a.writer.chatReplyOpen)
-	clear(a.writer.chatThinkingOpen)
+	clear(s.chatReplyOpen)
+	clear(s.chatThinkingOpen)
 	if runtime.ClearConversation(&s.Payload) {
-		s.scheduleSave(a)
+		s.scheduleSave(host)
 	}
-	bumpRevSignal(a, &a.writer.writerChatRev)
+	host.bumpSignal(&s.chatRev)
 }
 
 // Insert puts an assistant reply into the manuscript at the caret and records a
 // receipt so the insertion can be undone.
-func (s *Session) Insert(a *App, message models.ChatMessage) {
+func (s *Session) Insert(host sessionNotifyHost, message models.ChatMessage) {
 	text := message.Content()
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	a.settingsCtrl.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复插入正文光标处，是否批准？", func() {
-		s.applyInsert(a, text)
-	})
-}
-
-func (s *Session) applyInsert(a *App, text string) {
 	text = models.NormalizeBody(text).Text
 	body := s.Body.String()
 	cursor := s.Body.Cursor()
 	location := s.manuscriptOffset() + utf16PrefixLength(body, cursor)
 	s.Body.Insert("插入正文", cursor, text)
 	runtime.RecordBodyAppendReceipt(&s.Payload, location, text)
-	s.scheduleSave(a)
-	a.Toast("已插入正文")
+	s.scheduleSave(host)
+	host.Toast("已插入正文")
 }
 
 // AppendToManuscript puts a reply after the last character of the manuscript.
-func (s *Session) AppendToManuscript(a *App, message models.ChatMessage) {
+func (s *Session) AppendToManuscript(host sessionNotifyHost, message models.ChatMessage) {
 	text := message.Content()
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	a.settingsCtrl.requestAgentApproval(agentApprovalBody, "写作 Agent 请求将本轮回复追加到正文末尾，是否批准？", func() {
-		s.applyAppendToManuscript(a, text)
-	})
-}
-
-func (s *Session) applyAppendToManuscript(a *App, text string) {
 	body := s.Body.String()
 	text = models.NormalizeBody(text).Text
 	if body != "" && !strings.HasSuffix(body, "\n") {
@@ -131,12 +119,12 @@ func (s *Session) applyAppendToManuscript(a *App, text string) {
 	location := s.manuscriptOffset() + models.UTF16Length(body)
 	s.Body.Insert("追加正文", end, text)
 	runtime.RecordBodyAppendReceipt(&s.Payload, location, text)
-	s.scheduleSave(a)
-	a.Toast("已追加到正文")
+	s.scheduleSave(host)
+	host.Toast("已追加到正文")
 }
 
 // UndoInsert removes the last insertion when the text still matches.
-func (s *Session) UndoInsert(a *App) {
+func (s *Session) UndoInsert(a sessionNotifyHost) {
 	receipt := s.Payload.LastBodyAppendUndo
 	if receipt == nil {
 		return
@@ -160,7 +148,7 @@ func (s *Session) UndoInsert(a *App) {
 }
 
 // RedoInsert restores the insertion removed by the last UndoInsert.
-func (s *Session) RedoInsert(a *App) {
+func (s *Session) RedoInsert(a sessionNotifyHost) {
 	receipt := s.Payload.LastBodyAppendRedo
 	if receipt == nil {
 		return
@@ -292,7 +280,7 @@ func (s *Session) ensureStreamEstimate(message *models.ChatMessage, messageID st
 	}
 }
 
-func (s *Session) checkpointDuringGeneration(a *App) {
+func (s *Session) checkpointDuringGeneration(a sessionPersistenceHost) {
 	if !s.Streaming {
 		return
 	}
@@ -308,7 +296,7 @@ func (s *Session) checkpointDuringGeneration(a *App) {
 	s.SaveAsync(a)
 }
 
-func (s *Session) finishStream(a *App, messageID, model string) {
+func (s *Session) finishStream(host generationHost, messageID, model string) {
 	s.flushStreamBuffers()
 	if !s.Streaming && runtime.IsMessageInterrupted(&s.Payload, messageID) {
 		s.dropStreamBuffers()
@@ -319,12 +307,12 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	}
 	if s.StreamStopped {
 		s.markAgentTask("interrupted", "已中断")
-		s.interruptStream(a, messageID)
+		s.interruptStream(host, messageID)
 		return
 	}
 	if i := runtime.MessageIndex(&s.Payload, messageID); i >= 0 {
 		if strings.TrimSpace(s.Payload.Messages[i].Content()) == "" {
-			s.failStream(a, messageID, runtime.EmptyResponseError())
+			s.failStream(host, messageID, runtime.EmptyResponseError())
 			return
 		}
 		s.Payload.Messages[i].Model = &model
@@ -339,38 +327,18 @@ func (s *Session) finishStream(a *App, messageID, model string) {
 	s.markAgentTask("completed", "已完成")
 	runtime.ClearMessageInterrupted(&s.Payload, messageID)
 	stats := s.lastGeneration
-	if stats.Reported && (stats.PromptTokens > 0 || stats.CacheReadTokens > 0) {
-		hit := stats.CacheReadTokens
-		if hit > stats.PromptTokens && stats.PromptTokens > 0 {
-			hit = stats.PromptTokens
-		}
-		a.settings.GlobalPromptCacheHitTokens += int64(hit)
-		a.settings.GlobalPromptCacheMissTokens += int64(max(stats.PromptTokens-hit, 0))
-		a.settings.GlobalCacheMetricsRequests++
-		a.scheduleSettingsSave()
-	}
-	s.scheduleSave(a)
-	a.providerCtrl.refreshTokenUsage()
-	a.rules.maybeAutoSummarize(s)
-	a.recordDiagnostic(runtime.BuildChatCompleteDiagnostic(messageID, a.settings.ReservedOutputTokens, runtime.ChatDiagnosticStats{
-		ElapsedMs:       stats.Duration.Milliseconds(),
-		InputTokens:     stats.PromptTokens,
-		OutputTokens:    stats.CompletionTokens,
-		VisibleChunks:   stats.VisibleChunks,
-		ReasoningChunks: stats.ReasoningChunks,
-		RetryCount:      stats.RetryCount,
-		FinishReason:    stats.FinishReason,
-	}))
+	host.generationFinished(s, messageID, stats)
+	s.scheduleSave(host)
 }
 
-func (s *Session) failStream(a *App, messageID string, err error) {
+func (s *Session) failStream(host generationHost, messageID string, err error) {
 	s.flushStreamBuffers()
 	if !s.generation.Started.IsZero() {
 		s.finishGenerationStats(runtime.UsageDetail{})
 	}
 	if s.StreamStopped {
 		s.markAgentTask("interrupted", "已中断")
-		s.interruptStream(a, messageID)
+		s.interruptStream(host, messageID)
 		return
 	}
 	s.Streaming = false
@@ -393,15 +361,10 @@ func (s *Session) failStream(a *App, messageID string, err error) {
 		}
 		runtime.DropEmptyAssistantVariant(&s.Payload, messageID)
 	}
-	s.scheduleSave(a)
+	s.scheduleSave(host)
 	if err != nil && !runtime.IsCancelled(err) {
 		stats := s.lastGeneration
-		a.recordDiagnostic(runtime.BuildChatErrorDiagnostic(messageID, err, runtime.ChatDiagnosticStats{
-			ElapsedMs:       stats.Duration.Milliseconds(),
-			VisibleChunks:   stats.VisibleChunks,
-			ReasoningChunks: stats.ReasoningChunks,
-			RetryCount:      stats.RetryCount,
-		}))
+		host.generationFailed(messageID, err, stats)
 	}
 }
 
@@ -431,7 +394,7 @@ func (s *Session) markAgentTask(status, phase string) {
 
 // Stop cancels an in-flight generation, keeps the partial text and saves
 // the interrupted marker so a restart does not mistake it for live work.
-func (s *Session) Stop(a *App) {
+func (s *Session) Stop(a sessionPersistenceHost) {
 	if !s.Streaming {
 		return
 	}
@@ -455,7 +418,7 @@ func (s *Session) Stop(a *App) {
 
 // interruptStream ends a generation the author stopped, preserving partial text
 // with an interrupted marker or dropping an empty bubble.
-func (s *Session) interruptStream(a *App, messageID string) {
+func (s *Session) interruptStream(a sessionPersistenceHost, messageID string) {
 	s.flushStreamBuffers()
 	s.Streaming = false
 	s.StreamingMessageID = ""

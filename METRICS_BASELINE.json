@@ -24,17 +24,17 @@
         "exitCode": 0
       },
       "complexityBaseline": {
-        "findings": 242,
-        "gocognit": 235,
+        "findings": 241,
+        "gocognit": 234,
         "gocyclo": 7,
         "file": "lint_baseline.json"
       },
       "strictLint": {
-        "issues": 242,
+        "issues": 241,
         "exitCode": 1,
         "byLinter": {
           "bodyclose": 0,
-          "gocognit": 235,
+          "gocognit": 234,
           "gocyclo": 7,
           "nilerr": 0,
           "exhaustive": 0,
@@ -53,12 +53,12 @@
       "residual": {}
     },
     "complexity": {
-      "uniqueFunctionsAtThreshold": 242,
-      "coreFindings": 98,
+      "uniqueFunctionsAtThreshold": 241,
+      "coreFindings": 97,
       "coreMaxCognitive": {
-        "value": 56,
-        "function": "NewEnhancedRunnerFromCaller",
-        "file": "internal/core/pccore/server_enhanced.go"
+        "value": 47,
+        "function": "(*Store).SaveBodyWindow",
+        "file": "internal/core/store/body.go"
       }
     },
     "dependencies": {
@@ -72,7 +72,7 @@
     "tests": {
       "status": "pass",
       "testFiles": 38,
-      "testFunctions": 158,
+      "testFunctions": 160,
       "passingTestPackages": 18,
       "failedPackages": 0,
       "skipped": 0
@@ -86,18 +86,18 @@
     },
     "architectureMetrics": {
       "appFiles": 105,
-      "appMethods": 135,
-      "sessionMethods": 85,
+      "appMethods": 128,
+      "sessionMethods": 83,
       "appInvalidates": 6,
       "appLLMCalls": 0,
       "appStoreCalls": 0,
-      "appBackrefs": 23,
-      "sessionAppParams": 34,
+      "appBackrefs": 0,
+      "sessionAppParams": 0,
       "appBusinessCoreImports": 5,
       "appInternalImports": 34,
       "engineReexportAliases": 0,
       "viewFuncProps": 154,
-      "maxFileLines": 699
+      "maxFileLines": 788
     }
   },
   "history": [
@@ -519,6 +519,89 @@
         "testFiles": 38,
         "testFunctions": 158,
         "goldenFiles": 4
+      }
+    },
+    {
+      "name": "Enhanced Runner Complexity Cleanup",
+      "before": {
+        "strictLintIssues": 242,
+        "complexityFunctionsAtThreshold": 242,
+        "coreComplexityFindings": 98,
+        "coreMaxCognitive": 56,
+        "testFiles": 38,
+        "testFunctions": 158
+      },
+      "after": {
+        "strictLintIssues": 241,
+        "complexityFunctionsAtThreshold": 241,
+        "coreComplexityFindings": 97,
+        "coreMaxCognitive": 47,
+        "testFiles": 38,
+        "testFunctions": 159
+      }
+    },
+    {
+      "name": "Session and Reader Capability Boundary",
+      "before": {
+        "appBackrefs": 23,
+        "sessionAppParams": 34,
+        "appMethods": 135,
+        "testFunctions": 159
+      },
+      "after": {
+        "appBackrefs": 19,
+        "sessionAppParams": 15,
+        "appMethods": 135,
+        "testFunctions": 160
+      }
+    },
+    {
+      "name": "Chat and Generation Capability Boundary",
+      "before": {
+        "appBackrefs": 19,
+        "sessionAppParams": 15,
+        "sessionMethods": 85,
+        "appMethods": 135,
+        "testFunctions": 160
+      },
+      "after": {
+        "appBackrefs": 18,
+        "sessionAppParams": 0,
+        "sessionMethods": 83,
+        "appMethods": 135,
+        "testFunctions": 160
+      }
+    },
+    {
+      "name": "Translation Capability Boundary",
+      "before": {
+        "appBackrefs": 18,
+        "sessionAppParams": 0,
+        "sessionMethods": 83,
+        "appMethods": 135,
+        "testFunctions": 160
+      },
+      "after": {
+        "appBackrefs": 17,
+        "sessionAppParams": 0,
+        "sessionMethods": 83,
+        "appMethods": 135,
+        "testFunctions": 160
+      }
+    },
+    {
+      "name": "App Controller Host Extraction",
+      "before": {
+        "appBackrefs": 17,
+        "appMethods": 135,
+        "sessionMethods": 83,
+        "maxFileLines": 699
+      },
+      "after": {
+        "appBackrefs": 0,
+        "appMethods": 128,
+        "sessionMethods": 83,
+        "maxFileLines": 788
       }
     }
   ]

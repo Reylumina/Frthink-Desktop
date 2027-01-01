@@ -37,7 +37,7 @@ func (c *writerController) rollbackTo(s *Session, messageID string) {
 	if len(removed) == 0 {
 		return
 	}
-	c.withdrawn = &withdrawnTurns{
+	s.withdrawn = &withdrawnTurns{
 		projectID: s.Project.ID,
 		index:     at,
 		messages:  removed,
@@ -49,7 +49,7 @@ func (c *writerController) rollbackTo(s *Session, messageID string) {
 		s.Payload.ComposerDraft = draft
 	}
 	s.scheduleSave(a)
-	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &s.chatRev)
 	if restored {
 		a.Toast("已回退指令，指令已放回输入框")
 		return
@@ -61,7 +61,7 @@ func (c *writerController) rollbackTo(s *Session, messageID string) {
 // undo prompt after 撤回. It draws nothing when there is nothing to restore.
 func (c *writerController) withdrawUndoRow(s *Session) {
 	ctx := ui.Current()
-	pending := c.withdrawn
+	pending := s.withdrawn
 	if pending == nil || pending.projectID != s.Project.ID {
 		return
 	}
@@ -115,7 +115,7 @@ func (c *writerController) withdrawMessage(s *Session, messageID string) {
 	}
 	s.setDraft(text)
 	s.Payload.ComposerDraft = text
-	c.withdrawn = &withdrawnTurns{
+	s.withdrawn = &withdrawnTurns{
 		projectID: s.Project.ID,
 		index:     at,
 		messages:  removed,
@@ -123,7 +123,7 @@ func (c *writerController) withdrawMessage(s *Session, messageID string) {
 		text:      text,
 	}
 	s.scheduleSave(a)
-	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &s.chatRev)
 	a.Toast("已撤回指令")
 }
 
@@ -131,8 +131,11 @@ func (c *writerController) withdrawMessage(s *Session, messageID string) {
 // held before, unless the author has already typed over the withdrawn text.
 func (c *writerController) undoWithdraw(s *Session) {
 	a := c.app
-	pending := c.withdrawn
-	if s == nil || pending == nil || pending.projectID != s.Project.ID {
+	if s == nil {
+		return
+	}
+	pending := s.withdrawn
+	if pending == nil || pending.projectID != s.Project.ID {
 		return
 	}
 	s.RestoreMessages(pending.messages, pending.index)
@@ -140,8 +143,8 @@ func (c *writerController) undoWithdraw(s *Session) {
 		s.setDraft(pending.draft)
 		s.Payload.ComposerDraft = pending.draft
 	}
-	c.withdrawn = nil
+	s.withdrawn = nil
 	s.scheduleSave(a)
-	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &s.chatRev)
 	a.Toast("已恢复对话")
 }

@@ -11,13 +11,14 @@ import (
 
 	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
+	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
 
 // providersController owns the settings provider selection, credential drafts,
 // model picker data and background model/reasoning fetch status.
 type providersController struct {
-	app *App
+	app *providersPort
 	// providerRev wakes only the settings provider section and its rail
 	// summary, so provider state changes never rebuild the rest of the page.
 	providerRev       *ui.Signal[uint64]
@@ -37,7 +38,32 @@ type providersController struct {
 	reasoningBusy     map[string]bool
 }
 
-func newProvidersController(a *App, secrets secretStore) *providersController {
+type providersPort struct {
+	*appLifecycleState
+	*settingsService
+	ai         *runtime.ProviderRuntime
+	writer     providerWriter
+	pcCoreCtrl *pcCoreController
+	toast      func(string)
+	save       func() error
+	schedule   func()
+	applyTheme func()
+}
+
+type providerWriter interface {
+	ensureReasoningCaps(*models.ProviderSetting)
+	bumpComposerPill()
+}
+
+func (p *providersPort) Toast(text string) { p.toast(text) }
+
+func (p *providersPort) saveNow() error { return p.save() }
+
+func (p *providersPort) scheduleSettingsSave() { p.schedule() }
+
+func (p *providersPort) ApplyTheme() { p.applyTheme() }
+
+func newProvidersController(a *providersPort, secrets secretStore) *providersController {
 	if secrets == nil {
 		secrets = keyringSecretStore{}
 	}

@@ -106,7 +106,7 @@ func (c *writerController) bumpComposerPill() {
 func (c *writerController) chatProvider() *models.ProviderSetting {
 	a := c.app
 	provider := a.settings.ActiveProvider()
-	if !a.providerUsable(provider) {
+	if !a.providerCtrl.usable(provider) {
 		return nil
 	}
 	return provider

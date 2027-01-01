@@ -16,7 +16,8 @@ import (
 // corpusController holds the corpus library editor's selection, search, drafts
 // and extraction task.
 type corpusController struct {
-	app         *App
+	host        corpusHost
+	confirm     *confirmController
 	library     int
 	newName     string
 	newTitle    string
@@ -37,8 +38,17 @@ type corpusController struct {
 	rev              ui.Signal[uint64]
 }
 
-func newCorpusController(a *App) *corpusController {
-	c := &corpusController{app: a}
+type corpusHost interface {
+	controllerRuntimeHost
+	controllerAsyncHost
+	sessionPersistenceHost
+	settingsDocument() *models.AppSettings
+	readyProvider(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+	scheduleSettingsSave()
+}
+
+func newCorpusController(host corpusHost, confirm *confirmController) *corpusController {
+	c := &corpusController{host: host, confirm: confirm}
 	c.filterMemo = ui.NewMemoFunc(func() []int {
 		_ = c.rev.Get()
 		search := c.searchSig.Get()
@@ -89,7 +99,7 @@ func (c *corpusController) revSignal() *ui.Signal[uint64] {
 // invalidate wakes the corpus regions without rebuilding the page.
 func (c *corpusController) invalidate() {
 	sig := c.revSignal()
-	postSignal(c.app, func() {
+	c.host.postSignal(func() {
 		sig.Set(sig.Peek() + 1)
 	})
 }
@@ -97,7 +107,7 @@ func (c *corpusController) invalidate() {
 // settingsView is the library manager. The global enable switch belongs to the
 // writing behavior card above, so this page does not repeat it.
 func (c *corpusController) settingsView() {
-	libs := c.app.settings.CorpusLibraries
+	libs := c.host.settingsDocument().CorpusLibraries
 	name := ""
 	if c.library >= 0 && c.library < len(libs) {
 		name = libs[c.library].Name
@@ -113,7 +123,7 @@ func (c *corpusController) settingsView() {
 		NewCategory:    &c.newCategory,
 		NewText:        &c.newText,
 		ExtractDraft:   &c.extractDraft,
-		HasSession:     c.app.session != nil,
+		HasSession:     c.host.Session() != nil,
 		Source:         c,
 		Library:        c,
 		Extract:        c,
@@ -121,7 +131,7 @@ func (c *corpusController) settingsView() {
 }
 
 func (c *corpusController) CorpusLibraries() []models.CorpusLibrary {
-	return c.app.settings.CorpusLibraries
+	return c.host.settingsDocument().CorpusLibraries
 }
 
 func (c *corpusController) SelectedLibraryIndex() int {
@@ -142,7 +152,7 @@ func (c *corpusController) Save() {
 
 func (c *corpusController) SelectLibrary(index int) {
 	c.library = index
-	libs := c.app.settings.CorpusLibraries
+	libs := c.host.settingsDocument().CorpusLibraries
 	if index >= 0 && index < len(libs) {
 		c.setLibraryName(libs[index].Name)
 		c.syncFilterMemoLibrary(libs[index].ID)
@@ -159,11 +169,11 @@ func (c *corpusController) DeleteLibrary(id string) {
 }
 
 func (c *corpusController) ConfirmDelete(prompt string, accept func()) {
-	c.app.confirm.confirmDelete(prompt, accept)
+	c.confirm.confirmDelete(prompt, accept)
 }
 
 func (c *corpusController) FilterChanged() {
-	libs := c.app.settings.CorpusLibraries
+	libs := c.host.settingsDocument().CorpusLibraries
 	if c.library >= 0 && c.library < len(libs) {
 		c.syncFilterMemoLibrary(libs[c.library].ID)
 	}
@@ -173,7 +183,7 @@ func (c *corpusController) syncFilterMemoLibrary(libID string) {
 	if c.filterMemoLibSig.Peek() == libID {
 		return
 	}
-	postSignal(c.app, func() {
+	c.host.postSignal(func() {
 		c.filterMemoLibSig.Set(libID)
 	})
 }
@@ -220,10 +230,10 @@ func (c *corpusController) createLibrary(rawName string) {
 	}
 	// When a book is open, scope the new library to that book; otherwise global.
 	var projectID *string
-	if s := c.app.session; s != nil {
+	if s := c.host.Session(); s != nil {
 		projectID = new(s.Project.ID)
 	}
-	settings := &c.app.settings
+	settings := c.host.settingsDocument()
 	settings.CorpusLibraries = append(settings.CorpusLibraries, models.CorpusLibrary{
 		ID: models.NewID(), Name: name, Entries: []models.CorpusEntry{},
 		Enabled: true, CreatedAt: models.Now(), Rules: "",
@@ -238,7 +248,7 @@ func (c *corpusController) createLibrary(rawName string) {
 }
 
 func (c *corpusController) deleteLibrary(id string) {
-	settings := &c.app.settings
+	settings := c.host.settingsDocument()
 	var removed bool
 	settings.CorpusLibraries, removed = removeByID(settings.CorpusLibraries, id, func(l models.CorpusLibrary) string { return l.ID })
 	if removed {
@@ -263,7 +273,7 @@ func (c *corpusController) setLibraryName(name string) {
 }
 
 func (c *corpusController) addEntry() {
-	libs := c.app.settings.CorpusLibraries
+	libs := c.host.settingsDocument().CorpusLibraries
 	if c.library < 0 || c.library >= len(libs) {
 		return
 	}
@@ -301,7 +311,7 @@ func (c *corpusController) selectedSignal() *ui.Memo[string] {
 
 func (c *corpusController) setSelected(id string) {
 	if c.selectedMemo.Peek() != id {
-		postSignal(c.app, func() {
+		c.host.postSignal(func() {
 			c.selectedMemo.Set(id)
 		})
 	}
@@ -343,7 +353,7 @@ func (c *corpusController) filteredEntries(library *models.CorpusLibrary) []int 
 		return filtered
 	}
 	if c.filterMemoLibSig.Peek() != library.ID {
-		postSignal(c.app, func() {
+		c.host.postSignal(func() {
 			c.filterMemoLibSig.Set(library.ID)
 		})
 	}
@@ -351,7 +361,7 @@ func (c *corpusController) filteredEntries(library *models.CorpusLibrary) []int 
 }
 
 func (c *corpusController) saveSettings() {
-	c.app.settings.Normalize()
+	c.host.settingsDocument().Normalize()
 	c.invalidate()
-	c.app.scheduleSettingsSave()
+	c.host.scheduleSettingsSave()
 }

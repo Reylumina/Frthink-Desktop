@@ -21,7 +21,11 @@ import (
 const styleLearningCheckpointID = "active"
 
 type skillsController struct {
-	app          *App
+	host         skillsHost
+	settingsSvc  *settingsService
+	keys         providerKeySource
+	confirm      *confirmController
+	saver        settingsPersister
 	defaultMemo  *ui.Memo[string]
 	selectedMemo *ui.Memo[string]
 	rev          ui.Signal[uint64]
@@ -55,15 +59,32 @@ type styleDeleteRequest struct {
 	Title string
 }
 
-func newSkillsController(a *App) *skillsController {
-	persisted := a.settings.StyleLibrary.Clone()
+type skillsHost interface {
+	controllerRuntimeHost
+	controllerAsyncHost
+	sessionPersistenceHost
+	readyProvider(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+	scheduleSettingsSave()
+	pageWidth() float32
+}
+
+type settingsPersister interface {
+	saveSettings() bool
+}
+
+func newSkillsController(host skillsHost, settingsSvc *settingsService, keys providerKeySource, confirm *confirmController, saver settingsPersister) *skillsController {
+	persisted := settingsSvc.settings.StyleLibrary.Clone()
 	drafts := styleViewsFromLibrary(persisted)
 	selected := ""
 	if len(drafts) > 0 {
 		selected = drafts[0].ID
 	}
 	c := &skillsController{
-		app:              a,
+		host:             host,
+		settingsSvc:      settingsSvc,
+		keys:             keys,
+		confirm:          confirm,
+		saver:            saver,
 		styleStore:       ui.NewStore(drafts),
 		stylePersisted:   persisted,
 		styleSelected:    ui.NewSignal(selected),
@@ -85,8 +106,8 @@ func newSkillsController(a *App) *skillsController {
 	}
 	c.defaultMemo = ui.NewMemo(func() string {
 		_ = c.rev.Get()
-		if len(c.app.settings.Skills) > 0 {
-			return c.app.settings.Skills[0].ID
+		if len(c.settingsSvc.settings.Skills) > 0 {
+			return c.settingsSvc.settings.Skills[0].ID
 		}
 		return skillsview.PresetID
 	})
@@ -95,26 +116,26 @@ func newSkillsController(a *App) *skillsController {
 }
 
 func (c *skillsController) bumpRev() {
-	if c.app.closed.Load() {
+	if c.host.isClosed() {
 		return
 	}
-	postSignal(c.app, func() { c.rev.Set(c.rev.Peek() + 1) })
+	c.host.postSignal(func() { c.rev.Set(c.rev.Peek() + 1) })
 }
 
 func (c *skillsController) workspace() {
-	c.app.ensureGlobalPresetItems()
-	c.app.ensureAIFlavorRuleItems()
+	c.settingsSvc.ensureGlobalPresetItems()
+	c.settingsSvc.ensureAIFlavorRuleItems()
 	ui.Dynamic(func() {
 		c.rev.Get()
-		settings := &c.app.settings
+		settings := &c.settingsSvc.settings
 		skillsview.Render(skillsview.Props{
 			Skills:         settings.Skills,
-			GlobalPresets:  c.app.globalPresets,
-			AIFlavorRules:  c.app.aiFlavorRules,
+			GlobalPresets:  c.settingsSvc.globalPresets,
+			AIFlavorRules:  c.settingsSvc.aiFlavorRules,
 			ForbiddenWords: settings.ForbiddenWords,
 			ForbiddenDraft: c.forbiddenDraft,
 			Selected:       c.selectedMemo,
-			Narrow:         isNarrow() || c.app.pageWidth() < 900,
+			Narrow:         isNarrow() || c.host.pageWidth() < 900,
 			StyleLibCount:  len(settings.StyleLibrary.Skills),
 			Actions:        c,
 			Workspace:      c,
@@ -125,18 +146,18 @@ func (c *skillsController) workspace() {
 // syncExternalStyleState reloads the draft only when settings changed outside
 // this controller (backup import or restore). Unrelated revisions keep the draft.
 func (c *skillsController) syncExternalStyleState() {
-	if !reflect.DeepEqual(c.app.settings.StyleLibrary, c.stylePersisted) {
-		c.stylePersisted = c.app.settings.StyleLibrary.Clone()
+	if !reflect.DeepEqual(c.settingsSvc.settings.StyleLibrary, c.stylePersisted) {
+		c.stylePersisted = c.settingsSvc.settings.StyleLibrary.Clone()
 		c.reconcileStyleDraft(c.stylePersisted)
 	}
 	bookID := ""
-	if c.app.session != nil {
-		bookID = c.app.session.Payload.SelectedStyleSkillID
+	if s := c.host.Session(); s != nil {
+		bookID = s.Payload.SelectedStyleSkillID
 	}
 	if c.bookStyleID.Peek() != bookID {
 		c.bookStyleID.Set(bookID)
 	}
-	if has := runtime.HasStyleCheckpoint(c.app.ws, styleLearningCheckpointID); c.hasCheckpoint.Peek() != has {
+	if has := runtime.HasStyleCheckpoint(c.host.Workspace(), styleLearningCheckpointID); c.hasCheckpoint.Peek() != has {
 		c.hasCheckpoint.Set(has)
 	}
 }
@@ -164,8 +185,8 @@ func (c *skillsController) RenderStyleLibrary() {
 		Selected:         c.styleSelected,
 		StyleSearch:      c.styleSearch,
 		BookStyleID:      c.bookStyleID,
-		HasSession:       c.app.session != nil,
-		Narrow:           isNarrow() || c.app.pageWidth() < 900,
+		HasSession:       c.host.Session() != nil,
+		Narrow:           isNarrow() || c.host.pageWidth() < 900,
 		LearnOpen:        c.learnOpen,
 		LearningBusy:     c.learnBusy,
 		LearningStage:    c.learnStage,
@@ -205,11 +226,13 @@ func (c *skillsController) RemoveExample(id string, index int) {
 }
 
 func (c *skillsController) MountForBook(id string) {
-	if c.app.session == nil {
+	if c.host.Session() == nil {
 		return
 	}
-	c.app.session.Payload.SelectedStyleSkillID = id
-	c.app.session.scheduleSave(c.app)
+	if s := c.host.Session(); s != nil {
+		s.Payload.SelectedStyleSkillID = id
+		s.scheduleSave(c.host)
+	}
 	if c.bookStyleID.Peek() != id {
 		c.bookStyleID.Set(id)
 	}
@@ -217,7 +240,7 @@ func (c *skillsController) MountForBook(id string) {
 	if id != "" {
 		msg = "已挂载文风到当前书"
 	}
-	c.app.Toast(msg)
+	c.host.Toast(msg)
 }
 
 func (c *skillsController) RequestDelete(id string) {
@@ -232,7 +255,7 @@ func (c *skillsController) RequestDelete(id string) {
 	if title != "" {
 		prompt = "删除「" + title + "」？"
 	}
-	c.app.confirm.confirmDelete(prompt, func() {
+	c.confirm.confirmDelete(prompt, func() {
 		pending := c.pendingStyleDelete
 		c.pendingStyleDelete = nil
 		if pending != nil && pending.ID == id {
@@ -242,8 +265,8 @@ func (c *skillsController) RequestDelete(id string) {
 }
 
 func (c *skillsController) UseCurrentBook() {
-	if c.app.session != nil {
-		c.learnSource.Set(c.app.session.Body.String())
+	if s := c.host.Session(); s != nil {
+		c.learnSource.Set(s.Body.String())
 	}
 }
 
@@ -264,9 +287,9 @@ func (c *skillsController) deleteStyleSkill(id string) {
 	if next.Selected == id {
 		next.Selected = ""
 	}
-	if c.app.session != nil && c.app.session.Payload.SelectedStyleSkillID == id {
-		c.app.session.Payload.SelectedStyleSkillID = ""
-		c.app.session.scheduleSave(c.app)
+	if s := c.host.Session(); s != nil && s.Payload.SelectedStyleSkillID == id {
+		s.Payload.SelectedStyleSkillID = ""
+		s.scheduleSave(c.host)
 		if c.bookStyleID.Peek() != "" {
 			c.bookStyleID.Set("")
 		}
@@ -279,7 +302,7 @@ func (c *skillsController) deleteStyleSkill(id string) {
 		c.styleSelected.Set(nextSelected)
 	}
 	if c.writeStyleLibrary(next) {
-		c.app.Toast("已删除文风")
+		c.host.Toast("已删除文风")
 	}
 }
 
@@ -303,9 +326,9 @@ func (c *skillsController) Toggle(id string, enabled bool) {
 }
 
 func (c *skillsController) writeStyleLibrary(next models.StyleLibrary) bool {
-	c.app.settings.StyleLibrary = next.Clone()
-	ok := c.app.universe.saveSettings()
-	c.stylePersisted = c.app.settings.StyleLibrary.Clone()
+	c.settingsSvc.settings.StyleLibrary = next.Clone()
+	ok := c.saver.saveSettings()
+	c.stylePersisted = c.settingsSvc.settings.StyleLibrary.Clone()
 	return ok
 }
 
@@ -316,7 +339,7 @@ func (c *skillsController) Save() {
 		return
 	}
 	c.reconcileStyleDraft(c.stylePersisted)
-	c.app.Toast("已保存文风")
+	c.host.Toast("已保存文风")
 }
 
 func (c *skillsController) styleDraftModels() []models.StyleSkill {
@@ -382,22 +405,22 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 		return
 	}
 	if !resume && strings.TrimSpace(source) == "" {
-		c.app.Toast("请先粘贴样本正文")
+		c.host.Toast("请先粘贴样本正文")
 		return
 	}
-	provider := c.app.settings.ActiveProvider()
+	provider := c.settingsSvc.settings.ActiveProvider()
 	if provider == nil {
-		c.app.Toast("先在设置里添加 AI 服务商")
+		c.host.Toast("先在设置里添加 AI 服务商")
 		return
 	}
-	key := c.app.providerCtrl.providerAPIKey(provider)
+	key := c.keys.providerAPIKey(provider)
 	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
-		c.app.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
+		c.host.Toast("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return
 	}
-	cpStore := runtime.StyleCheckpointStore(c.app.ws)
+	cpStore := runtime.StyleCheckpointStore(c.host.Workspace())
 	if !resume {
-		runtime.DeleteStyleCheckpoint(c.app.ws, styleLearningCheckpointID)
+		runtime.DeleteStyleCheckpoint(c.host.Workspace(), styleLearningCheckpointID)
 		c.hasCheckpoint.Set(false)
 	} else if strings.TrimSpace(source) == "" && cpStore != nil {
 		if cp, ok, err := cpStore.Load(styleLearningCheckpointID); err == nil && ok {
@@ -412,15 +435,15 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 	}
 	c.learnBusy.Set(true)
 	c.learnStage.Set("准备提炼文风…")
-	settingsCopy := c.app.settings.Clone()
+	settingsCopy := c.settingsSvc.settings.Clone()
 	providerCopy := provider.Clone()
-	runSlotTask(c.app, &c.learnTask, taskrun.KindStyleLearning, "文风学习", 0, func(ctx context.Context, run uint64) (models.StyleSkill, error) {
-		skill, _, err := c.app.ai.RunStyleLearning(ctx, settingsCopy, providerCopy, key, styleLearningCheckpointID, source, cpStore, func(stage string, done, total int, _ models.StyleCheckpoint) {
-			c.app.Update(func() {
+	runSlotTask(c.host, &c.learnTask, taskrun.KindStyleLearning, "文风学习", 0, func(ctx context.Context, run uint64) (models.StyleSkill, error) {
+		skill, _, err := c.host.providerRuntime().RunStyleLearning(ctx, settingsCopy, providerCopy, key, styleLearningCheckpointID, source, cpStore, func(stage string, done, total int, _ models.StyleCheckpoint) {
+			c.host.Update(func() {
 				if !c.learnTask.Current(run) {
 					return
 				}
-				c.app.tasks.Progress(taskrun.KindStyleLearning, run, done, total, stage, stage)
+				c.host.taskRegistry().Progress(taskrun.KindStyleLearning, run, done, total, stage, stage)
 				c.learnStage.Set("已完成阶段：" + stage)
 				c.hasCheckpoint.Set(done < total)
 			})
@@ -432,14 +455,14 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 		}
 		c.learnBusy.Set(false)
 		if res.Canceled {
-			c.app.tasks.Cancel(taskrun.KindStyleLearning, res.Run)
+			c.host.taskRegistry().Cancel(taskrun.KindStyleLearning, res.Run)
 			return
 		}
 		if res.Err != nil {
 			c.learnStage.Set("提炼失败：" + res.Err.Error())
-			c.app.tasks.Fail(taskrun.KindStyleLearning, res.Run, res.Err.Error())
-			c.app.Toast("文风学习失败：" + res.Err.Error())
-			c.hasCheckpoint.Set(runtime.HasStyleCheckpoint(c.app.ws, styleLearningCheckpointID))
+			c.host.taskRegistry().Fail(taskrun.KindStyleLearning, res.Run, res.Err.Error())
+			c.host.Toast("文风学习失败：" + res.Err.Error())
+			c.hasCheckpoint.Set(runtime.HasStyleCheckpoint(c.host.Workspace(), styleLearningCheckpointID))
 			return
 		}
 		skill := res.Value.Clone()
@@ -451,8 +474,8 @@ func (c *skillsController) startStyleLearning(source string, resume bool) {
 		c.hasCheckpoint.Set(false)
 		c.learnStage.Set("提炼完成：" + skill.Name)
 		c.writeStyleLibrary(next)
-		c.app.tasks.Complete(taskrun.KindStyleLearning, res.Run, "已生成文风："+skill.Name)
-		c.app.Toast("已生成文风：" + skill.Name)
+		c.host.taskRegistry().Complete(taskrun.KindStyleLearning, res.Run, "已生成文风："+skill.Name)
+		c.host.Toast("已生成文风：" + skill.Name)
 	})
 }
 
@@ -461,12 +484,12 @@ func (c *skillsController) RunImport(mode, raw string, stripNames bool) {
 		c.importError.Set("请先粘贴待转换资料")
 		return
 	}
-	provider := c.app.settings.ActiveProvider()
+	provider := c.settingsSvc.settings.ActiveProvider()
 	if provider == nil {
 		c.importError.Set("先在设置里添加 AI 服务商")
 		return
 	}
-	key := c.app.providerCtrl.providerAPIKey(provider)
+	key := c.keys.providerAPIKey(provider)
 	if key == "" && !workflow.IsLoopbackBaseURL(provider.BaseURLForDisplay()) {
 		c.importError.Set("先在设置里填写 " + provider.DisplayTitle() + " 的 API Key")
 		return
@@ -475,12 +498,12 @@ func (c *skillsController) RunImport(mode, raw string, stripNames bool) {
 	c.importError.Set("")
 	c.importResult.Set(nil)
 	c.importAsset = nil
-	settingsCopy := c.app.settings.Clone()
+	settingsCopy := c.settingsSvc.settings.Clone()
 	providerCopy := provider.Clone()
-	ctx := c.app.lifecycleContext()
+	ctx := c.host.lifecycleContext()
 	go func() {
-		asset, err := c.app.ai.ConvertImportedAsset(ctx, settingsCopy, providerCopy, key, mode, raw, stripNames)
-		c.app.Update(func() {
+		asset, err := c.host.providerRuntime().ConvertImportedAsset(ctx, settingsCopy, providerCopy, key, mode, raw, stripNames)
+		c.host.Update(func() {
 			c.importBusy.Set(false)
 			if err != nil {
 				c.importError.Set(err.Error())
@@ -516,13 +539,13 @@ func (c *skillsController) ApplyImport() {
 			ID: models.NewID(), Name: name, Enabled: true,
 			Content: formatImportedSkillContent(summary, asset.SkillPrompt, tags, avoids),
 		}
-		c.app.settings.Skills = append(c.app.settings.Skills, skill)
+		c.settingsSvc.settings.Skills = append(c.settingsSvc.settings.Skills, skill)
 		c.SelectSkill(skill.ID)
 		c.bumpRev()
-		c.app.universe.saveSettings()
+		c.saver.saveSettings()
 		c.importResult.Set(nil)
 		c.importOpen.Set(false)
-		c.app.Toast("已导入技能：" + name)
+		c.host.Toast("已导入技能：" + name)
 		return
 	}
 	styleSkill := models.StyleSkill{
@@ -539,7 +562,7 @@ func (c *skillsController) ApplyImport() {
 	c.writeStyleLibrary(next)
 	c.importResult.Set(nil)
 	c.importOpen.Set(false)
-	c.app.Toast("已导入文风：" + name)
+	c.host.Toast("已导入文风：" + name)
 }
 
 func formatImportedSkillContent(summary, rawPrompt string, tags, avoids []string) string {
@@ -565,7 +588,7 @@ func formatImportedSkillContent(summary, rawPrompt string, tags, avoids []string
 
 func (c *skillsController) SelectSkill(id string) {
 	if c.selectedMemo.Peek() != id {
-		postSignal(c.app, func() { c.selectedMemo.Set(id) })
+		c.host.postSignal(func() { c.selectedMemo.Set(id) })
 	}
 }
 
@@ -596,22 +619,22 @@ func (c *skillsController) AddForbiddenWords(raw string) {
 		return
 	}
 	for _, w := range added {
-		if !slices.Contains(c.app.settings.ForbiddenWords, w) {
-			c.app.settings.ForbiddenWords = append(c.app.settings.ForbiddenWords, w)
+		if !slices.Contains(c.settingsSvc.settings.ForbiddenWords, w) {
+			c.settingsSvc.settings.ForbiddenWords = append(c.settingsSvc.settings.ForbiddenWords, w)
 		}
 	}
-	c.app.universe.saveSettings()
+	c.saver.saveSettings()
 	c.bumpRev()
 }
 
 func (c *skillsController) RemoveForbiddenWord(word string) {
-	c.app.settings.ForbiddenWords = slices.DeleteFunc(c.app.settings.ForbiddenWords, func(w string) bool { return w == word })
-	c.app.universe.saveSettings()
+	c.settingsSvc.settings.ForbiddenWords = slices.DeleteFunc(c.settingsSvc.settings.ForbiddenWords, func(w string) bool { return w == word })
+	c.saver.saveSettings()
 	c.bumpRev()
 }
 
 func (c *skillsController) CreateSkill() {
-	settings := &c.app.settings
+	settings := &c.settingsSvc.settings
 	skill := models.Skill{ID: models.NewID(), Enabled: true}
 	settings.Skills = append(settings.Skills, skill)
 	c.SelectSkill(skill.ID)
@@ -619,14 +642,14 @@ func (c *skillsController) CreateSkill() {
 }
 
 func (c *skillsController) skillByID(id string) *models.Skill {
-	if i := slices.IndexFunc(c.app.settings.Skills, func(s models.Skill) bool { return s.ID == id }); i >= 0 {
-		return &c.app.settings.Skills[i]
+	if i := slices.IndexFunc(c.settingsSvc.settings.Skills, func(s models.Skill) bool { return s.ID == id }); i >= 0 {
+		return &c.settingsSvc.settings.Skills[i]
 	}
 	return nil
 }
 
 func (c *skillsController) DeleteSkill(id string) {
-	settings := &c.app.settings
+	settings := &c.settingsSvc.settings
 	if i := slices.IndexFunc(settings.Skills, func(skill models.Skill) bool { return skill.ID == id }); i >= 0 {
 		settings.Skills = slices.Delete(settings.Skills, i, i+1)
 	}
@@ -637,48 +660,48 @@ func (c *skillsController) DeleteSkill(id string) {
 		}
 		c.SelectSkill(next)
 	}
-	if c.app.universe.saveSettings() {
-		c.app.Toast("已删除技能")
+	if c.saver.saveSettings() {
+		c.host.Toast("已删除技能")
 	}
 	c.bumpRev()
 }
 
 func (c *skillsController) ConfirmDelete(prompt string, accept func()) {
-	c.app.confirm.confirmDelete(prompt, accept)
+	c.confirm.confirmDelete(prompt, accept)
 }
 
 func (c *skillsController) ToggleSkill(id string, enabled bool) {
 	if saved := c.skillByID(id); saved != nil {
 		saved.Enabled = enabled
 	}
-	c.app.universe.saveSettings()
+	c.saver.saveSettings()
 	c.bumpRev()
 }
 
 func (c *skillsController) AddPreset() {
-	c.app.addGlobalPreset()
-	c.app.scheduleSettingsSave()
+	c.settingsSvc.addGlobalPreset()
+	c.host.scheduleSettingsSave()
 }
 
 func (c *skillsController) DeletePreset(id string) {
-	c.app.removeGlobalPreset(id)
-	c.app.scheduleSettingsSave()
+	c.settingsSvc.removeGlobalPreset(id)
+	c.host.scheduleSettingsSave()
 }
 
 func (c *skillsController) AddFlavorRule() {
-	c.app.addAIFlavorRule()
-	c.app.scheduleSettingsSave()
+	c.settingsSvc.addAIFlavorRule()
+	c.host.scheduleSettingsSave()
 }
 
 func (c *skillsController) DeleteFlavorRule(id string) {
-	c.app.removeAIFlavorRule(id)
-	c.app.scheduleSettingsSave()
+	c.settingsSvc.removeAIFlavorRule(id)
+	c.host.scheduleSettingsSave()
 }
 
 func (c *skillsController) SaveSkills() bool {
-	return c.app.universe.saveSettings()
+	return c.saver.saveSettings()
 }
 
 func (c *skillsController) Notify(text string) {
-	c.app.Toast(text)
+	c.host.Toast(text)
 }

@@ -17,7 +17,7 @@ import (
 // rewriteController holds the inline rewrite popover's selection, stream
 // buffer and background task.
 type rewriteController struct {
-	app  *App
+	host rewriteHost
 	open *ui.Signal[bool]
 	rev  ui.Signal[uint64]
 	// promptRev counts programmatic instruction edits from prompt chips,
@@ -39,9 +39,9 @@ type rewriteController struct {
 	streamSched bool
 }
 
-func newRewriteController(a *App) *rewriteController {
+func newRewriteController(host rewriteHost) *rewriteController {
 	return &rewriteController{
-		app:  a,
+		host: host,
 		open: ui.NewSignal(false),
 	}
 }
@@ -50,7 +50,7 @@ func (c *rewriteController) setOpen(open bool) {
 	if c.open == nil {
 		return
 	}
-	postSignal(c.app, func() {
+	c.host.postSignal(func() {
 		c.open.Set(open)
 	})
 }
@@ -78,7 +78,7 @@ func (c *rewriteController) revSignal() *ui.Signal[uint64] {
 // invalidate wakes the rewrite popover without rebuilding the writer page.
 func (c *rewriteController) invalidate() {
 	sig := c.revSignal()
-	postSignal(c.app, func() {
+	c.host.postSignal(func() {
 		sig.Set(sig.Peek() + 1)
 	})
 }
@@ -90,7 +90,7 @@ func (c *rewriteController) begin(s *Session) {
 		start, end = end, start
 	}
 	if start >= end {
-		c.app.Toast("先在正文中选中要改写的片段")
+		c.host.Toast("先在正文中选中要改写的片段")
 		return
 	}
 	text := s.Body.Snapshot()
@@ -115,7 +115,7 @@ func (c *rewriteController) input(s *Session) workflow.RewriteInput {
 		After:         c.after,
 		Instruction:   c.instruction,
 		StyleTemplate: s.Payload.World.StyleTemplate,
-		FlavorRules:   c.app.snapshot().EffectiveAIFlavorRules(),
+		FlavorRules:   c.host.snapshot().EffectiveAIFlavorRules(),
 	}
 }
 
@@ -143,8 +143,8 @@ func (c *rewriteController) start(s *Session) {
 	if c.task.Active() {
 		return
 	}
-	settings := &c.app.settings
-	provider, key, ok := c.app.readyProvider(settings.ActiveProvider())
+	settings := c.host.currentSettings()
+	provider, key, ok := c.host.readyProvider(settings.ActiveProvider())
 	if !ok {
 		return
 	}
@@ -154,13 +154,13 @@ func (c *rewriteController) start(s *Session) {
 	c.errText = ""
 	c.result = ""
 	c.clearStream()
-	ctx, run, cancel := c.task.Start(c.app.lifecycleContext())
-	c.app.tasks.Start(taskrun.KindRewrite, run, "改写选中正文")
+	ctx, run, cancel := c.task.Start(c.host.lifecycleContext())
+	c.host.taskRegistry().Start(taskrun.KindRewrite, run, "改写选中正文")
 	c.invalidate()
 
 	finish := func(text string, errText string, canceled bool) {
-		c.app.Update(func() {
-			if c.app.session != s || !c.task.Current(run) {
+		c.host.Update(func() {
+			if c.host.Session() != s || !c.task.Current(run) {
 				return
 			}
 			c.streamMu.Lock()
@@ -180,21 +180,21 @@ func (c *rewriteController) start(s *Session) {
 			c.task.Finish(run)
 			switch {
 			case canceled:
-				c.app.tasks.Cancel(taskrun.KindRewrite, run)
+				c.host.taskRegistry().Cancel(taskrun.KindRewrite, run)
 			case errText != "":
-				c.app.tasks.Fail(taskrun.KindRewrite, run, errText)
+				c.host.taskRegistry().Fail(taskrun.KindRewrite, run, errText)
 			default:
-				c.app.tasks.Complete(taskrun.KindRewrite, run, "改写完成")
+				c.host.taskRegistry().Complete(taskrun.KindRewrite, run, "改写完成")
 			}
 			c.invalidate()
 		})
 	}
 
 	providerCopy := provider.Clone()
-	settingsCopy := c.app.settings.Clone()
+	settingsCopy := settings.Clone()
 	go func() {
 		defer cancel()
-		text, err := c.app.ai.RunRewrite(ctx, settingsCopy, providerCopy, key, streamByDefault, in, func(delta string) {
+		text, err := c.host.providerRuntime().RunRewrite(ctx, settingsCopy, providerCopy, key, streamByDefault, in, func(delta string) {
 			c.appendDelta(run, delta)
 		})
 		if err != nil {
@@ -230,7 +230,7 @@ func (c *rewriteController) appendDelta(run uint64, text string) {
 	}
 	c.streamSched = true
 	c.streamMu.Unlock()
-	c.app.Update(func() {
+	c.host.Update(func() {
 		if !c.task.Current(run) {
 			return
 		}
@@ -250,7 +250,7 @@ func (c *rewriteController) appendDelta(run uint64, text string) {
 func (c *rewriteController) stop() {
 	c.versionSet = false
 	c.task.Stop()
-	c.app.tasks.Cancel(taskrun.KindRewrite, 0)
+	c.host.taskRegistry().Cancel(taskrun.KindRewrite, 0)
 	c.clearStream()
 }
 
@@ -276,13 +276,13 @@ func (c *rewriteController) apply(s *Session) {
 		return
 	}
 	s.Body.ReplaceRange("改写", start, end, result, true)
-	s.scheduleSave(c.app)
+	s.scheduleSave(c.host)
 	c.setOpen(false)
 	c.result = ""
 	c.selected = ""
 	c.versionSet = false
-	c.app.Toast("已替换选区")
-	bumpRevSignal(c.app, &s.saveStatusRev)
+	c.host.Toast("已替换选区")
+	c.host.bumpSignal(&s.saveStatusRev)
 }
 
 func (c *rewriteController) panel(s *Session, panel ui.Element) {

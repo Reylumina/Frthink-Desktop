@@ -1,6 +1,7 @@
 package pccore
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
 )
 
@@ -1179,3 +1181,179 @@ func TestBaselineJSONResponseGolden(t *testing.T) {
 		})
 	}
 }
+
+type baselineEnhancedCall struct {
+	role      models.ModelRole
+	attemptID string
+	prompt    string
+}
+
+type baselineEnhancedCaller struct {
+	calls []baselineEnhancedCall
+}
+
+func (c *baselineEnhancedCaller) Call(
+	_ context.Context,
+	role models.ModelRole,
+	messages []models.LLMMessage,
+	attemptID string,
+) (string, error) {
+	var prompt strings.Builder
+	for _, message := range messages {
+		prompt.WriteString(message.Content)
+	}
+	c.calls = append(c.calls, baselineEnhancedCall{role: role, attemptID: attemptID, prompt: prompt.String()})
+	if strings.HasPrefix(attemptID, "scene-draft-") {
+		return "初稿正文。", nil
+	}
+	if role == models.ModelRoleStyleEdit {
+		return "[]", nil
+	}
+	return "ready", nil
+}
+
+func baselineEnhancedJobRequest() EnhancedJobRequest {
+	return EnhancedJobRequest{
+		ClientRequestID:   "request-1",
+		ProjectID:         "project-1",
+		Mode:              "creative",
+		UserPrompt:        "写作需求样例",
+		ManuscriptBody:    "正文尾段样例",
+		GlobalPersona:     "全局设定样例",
+		Relationships:     "人物关系样例",
+		CurrentState:      "当前状态样例",
+		PlotSummary:       "剧情梗概样例",
+		ImitationTemplate: "仿写模板样例",
+		BookWorldbooks: []EnhancedWorldbookItem{
+			{Title: "世界观", Content: "世界内容"},
+			{Content: "无标题内容"},
+		},
+		CharactersSummary: "人物摘要样例",
+		UniverseSkills:    [][]string{{"宇宙技能A"}, {" ", "宇宙技能B"}},
+		GlobalSkills:      [][]string{{"全局技能A"}, {"全局技能B"}},
+		StyleSkill:        &EnhancedStyleSkill{Summary: "风格摘要", SkillPrompt: "风格提示"},
+		CorpusReferences:  [][]string{{"语料A"}, {"语料B"}},
+		AIFlavorRules:     []string{"少用套话"},
+		ForbiddenWords:    []string{"禁词A"},
+		AIReviewEnabled:   true,
+		MaxOutputTokens:   4096,
+		WritingModel:      "model-writing",
+		RerunMessageID:    "rerun-1",
+		MentionedNPCs:     []string{" 陆明 ", " ", "苏晚"},
+		MentionText:       "陆明和苏晚",
+	}
+}
+
+func TestBaselineEnhancedRunnerMapping(t *testing.T) {
+	checkEnhancedRunnerMapping(t)
+	checkEnhancedRunnerNilCaller(t)
+	checkEnhancedRunnerNilStepCallback(t)
+}
+
+func checkEnhancedRunnerMapping(t *testing.T) {
+	caller := &baselineEnhancedCaller{}
+	var observed [][]EnhancedStep
+	runner := NewEnhancedRunnerFromCaller(caller)
+	job, err := runner(t.Context(), baselineEnhancedJobRequest(), func(steps []EnhancedStep) {
+		observed = append(observed, steps)
+	})
+	if err != nil {
+		t.Fatalf("runner error: %v", err)
+	}
+	assertBaselineEnhancedJob(t, job)
+	assertBaselineEnhancedPrompts(t, caller.calls)
+	assertBaselineEnhancedSteps(t, observed)
+}
+
+func assertBaselineEnhancedJob(t *testing.T, job EnhancedJob) {
+	t.Helper()
+	if job.FinalText != "初稿正文。" || job.AdoptedRevision ||
+		job.WritingModel != "model-writing" || job.RerunMessageID != "rerun-1" {
+		t.Fatalf("job = %+v", job)
+	}
+	if len(job.Steps) != 7 {
+		t.Fatalf("steps = %+v", job.Steps)
+	}
+	wantIDs := []string{"lookup", "plan", "npc0", "npc1", "draft", "revise", "vote"}
+	for i, id := range wantIDs {
+		if job.Steps[i].ID != id {
+			t.Fatalf("step[%d] = %+v, want id %q", i, job.Steps[i], id)
+		}
+	}
+	for _, step := range job.Steps {
+		if step.Status != "DONE" {
+			t.Fatalf("final step = %+v, want DONE", step)
+		}
+	}
+}
+
+func assertBaselineEnhancedPrompts(t *testing.T, calls []baselineEnhancedCall) {
+	t.Helper()
+	var combined strings.Builder
+	draftCalls := 0
+	for _, call := range calls {
+		combined.WriteString(call.prompt)
+		combined.WriteByte('\n')
+		if strings.HasPrefix(call.attemptID, "scene-draft-") {
+			draftCalls++
+		}
+	}
+	if draftCalls != 1 {
+		t.Fatalf("draft calls = %d, want 1", draftCalls)
+	}
+	prompts := combined.String()
+	for _, fragment := range []string{
+		"写作需求样例", "正文尾段样例", "全局设定样例", "人物关系样例",
+		"当前状态样例", "剧情梗概样例", "仿写模板样例", "世界观: 世界内容",
+		"无标题内容", "人物摘要样例", "宇宙技能A\n\n宇宙技能B",
+		"全局技能A\n\n全局技能B", "风格摘要\n风格提示", "语料A\n\n语料B",
+		"陆明", "苏晚", "【模式：发散创作】", "少用套话", "禁词A",
+	} {
+		if !strings.Contains(prompts, fragment) {
+			t.Fatalf("prompts missing %q", fragment)
+		}
+	}
+}
+
+func assertBaselineEnhancedSteps(t *testing.T, observed [][]EnhancedStep) {
+	t.Helper()
+	if len(observed) == 0 {
+		t.Fatal("onStep was never called")
+	}
+	allowed := map[string]bool{"PENDING": true, "RUNNING": true, "DONE": true, "SKIPPED": true}
+	sawDone := false
+	for _, steps := range observed {
+		for _, step := range steps {
+			if !allowed[step.Status] {
+				t.Fatalf("unnormalized step status: %+v", step)
+			}
+			if step.Status == "DONE" {
+				sawDone = true
+			}
+		}
+	}
+	if !sawDone {
+		t.Fatal("onStep never reported DONE")
+	}
+}
+
+func checkEnhancedRunnerNilCaller(t *testing.T) {
+	job, err := NewEnhancedRunnerFromCaller(nil)(t.Context(), EnhancedJobRequest{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "增强写作缺少模型调用器") {
+		t.Fatalf("nil caller error = %v", err)
+	}
+	if job.Steps == nil || len(job.Steps) != 0 {
+		t.Fatalf("nil caller steps = %#v, want non-nil empty", job.Steps)
+	}
+}
+
+func checkEnhancedRunnerNilStepCallback(t *testing.T) {
+	job, err := NewEnhancedRunnerFromCaller(&baselineEnhancedCaller{})(
+		t.Context(), baselineEnhancedJobRequest(), nil,
+	)
+	if err != nil || job.FinalText != "初稿正文。" {
+		t.Fatalf("nil onStep job = %+v, err = %v", job, err)
+	}
+}
+
+var _ enhance.Caller = (*baselineEnhancedCaller)(nil)

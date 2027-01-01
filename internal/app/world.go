@@ -14,6 +14,7 @@ import (
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
 	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/kit"
 )
 
@@ -24,7 +25,7 @@ var worldSections = worldview.Sections
 // worldController holds the world book page's section selection, entity drafts,
 // cached filters and background refresh tasks.
 type worldController struct {
-	app                *App
+	app                *worldPort
 	worldSectionMemo   *ui.Memo[worldSection]
 	worldCharacterSig  ui.Signal[int]
 	worldEventSig      ui.Signal[int]
@@ -66,7 +67,70 @@ type worldController struct {
 	heavyJobState         string
 }
 
-func newWorldController(a *App) *worldController {
+type worldPort struct {
+	*appLifecycleState
+	*appSessionState
+	*settingsService
+	ws            *workspace.Service
+	ai            *runtime.ProviderRuntime
+	confirm       *confirmController
+	fileDialog    *fileDialogController
+	pcCoreCtrl    *pcCoreController
+	providerCtrl  *providersController
+	roleplay      *roleplayController
+	rules         *rulesController
+	settingsCtrl  *settingsController
+	sharedSources *sharedSourcesController
+	writer        *writerController
+	fnError       func(string)
+	fnToast       func(string)
+	fnGoBack      func(string)
+	fnSwitch      func(string)
+	fnDiagnostic  func(models.DiagnosticEvent)
+	fnReady       func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+	fnSchedule    func()
+	fnInvalidate  func()
+	fnReplaceProj func(models.Project)
+	fnContent     func() float32
+	fnDetail      func() float32
+	fnIndex       func() float32
+	fnPage        func() float32
+	fnUIFont      func() string
+}
+
+func (p *worldPort) Error(text string) { p.fnError(text) }
+
+func (p *worldPort) Toast(text string) { p.fnToast(text) }
+
+func (p *worldPort) goBack(fallback string) { p.fnGoBack(fallback) }
+
+func (p *worldPort) switchPage(path string) { p.fnSwitch(path) }
+
+func (p *worldPort) recordDiagnostic(ev models.DiagnosticEvent) { p.fnDiagnostic(ev) }
+
+func (p *worldPort) invalidateSidebar() { p.fnInvalidate() }
+
+func (p *worldPort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
+
+func (p *worldPort) Workspace() *workspace.Service { return p.ws }
+
+func (p *worldPort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
+	return p.fnReady(provider)
+}
+
+func (p *worldPort) scheduleSettingsSave() { p.fnSchedule() }
+
+func (p *worldPort) contentWidth() float32 { return p.fnContent() }
+
+func (p *worldPort) detailWidth() float32 { return p.fnDetail() }
+
+func (p *worldPort) indexWidth() float32 { return p.fnIndex() }
+
+func (p *worldPort) pageWidth() float32 { return p.fnPage() }
+
+func (p *worldPort) uiFontFamily() string { return p.fnUIFont() }
+
+func newWorldController(a *worldPort) *worldController {
 	quickDir := ""
 	if a.ws != nil && a.ws.Root() != "" {
 		quickDir = filepath.Join(a.ws.Root(), "quick-distillation")
@@ -107,7 +171,7 @@ func writeWorldSignal[T comparable](c *worldController, sig *ui.Signal[T], v T) 
 	if sig == nil {
 		return
 	}
-	postSignal(c.app, func() {
+	c.app.postSignal(func() {
 		sig.Set(v)
 	})
 }
@@ -253,7 +317,7 @@ func (c *worldController) setWorldSection(section worldSection) {
 	if !worldview.ValidSection(section) || memo.Peek() == section {
 		return
 	}
-	postSignal(c.app, func() {
+	c.app.postSignal(func() {
 		memo.Set(section)
 	})
 }

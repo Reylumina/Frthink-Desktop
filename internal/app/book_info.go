@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/base64"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -15,7 +14,9 @@ import (
 // bookInfoController holds the book-info editor dialog's draft fields and cover
 // loading state.
 type bookInfoController struct {
-	app           *App
+	host          controllerRuntimeHost
+	shelf         bookInfoShelf
+	fileDialog    *fileDialogController
 	projectID     *ui.Signal[string]
 	rev           ui.Signal[uint64]
 	id            string
@@ -27,18 +28,20 @@ type bookInfoController struct {
 	coverLoadSeq  uint64
 }
 
-func newBookInfoController(a *App) *bookInfoController {
+func newBookInfoController(host controllerRuntimeHost, shelf bookInfoShelf, fileDialog *fileDialogController) *bookInfoController {
 	return &bookInfoController{
-		app:       a,
-		projectID: ui.NewSignal(""),
+		host:       host,
+		shelf:      shelf,
+		fileDialog: fileDialog,
+		projectID:  ui.NewSignal(""),
 	}
 }
 
 func (b *bookInfoController) bumpRev() {
-	if b.app.closed.Load() {
+	if b.host.lifecycleContext().Err() != nil {
 		return
 	}
-	postSignal(b.app, func() {
+	b.host.postSignal(func() {
 		b.rev.Set(b.rev.Peek() + 1)
 	})
 }
@@ -48,7 +51,7 @@ func (b *bookInfoController) isOpen() bool {
 }
 
 func (b *bookInfoController) setOpenID(id string) {
-	postSignal(b.app, func() {
+	b.host.postSignal(func() {
 		b.projectID.Set(id)
 	})
 }
@@ -72,13 +75,13 @@ func (b *bookInfoController) begin(project models.Project) {
 func (b *bookInfoController) beginCover(project models.Project) {
 	if project.CoverImagePayload != nil {
 		b.coverPayload = *project.CoverImagePayload
-		_ = b.app.shelf.coverImageFor("bookinfo:"+project.ID, b.coverPayload)
+		_ = b.shelf.coverImageFor("bookinfo:"+project.ID, b.coverPayload)
 		return
 	}
 	if !project.CoverImageExternal {
 		return
 	}
-	if b.app.window != nil {
+	if b.host.Window() != nil {
 		b.loadCoverAsync(project.ID)
 		return
 	}
@@ -86,21 +89,21 @@ func (b *bookInfoController) beginCover(project models.Project) {
 }
 
 func (b *bookInfoController) loadCoverSync(project models.Project) {
-	cover, err := b.app.ws.LoadCover(project.ID)
+	cover, err := b.host.Workspace().LoadCover(project.ID)
 	if err != nil {
-		b.app.Error("读取封面失败：" + err.Error())
+		b.host.Error("读取封面失败：" + err.Error())
 		return
 	}
 	b.coverPayload = cover
 	if cover != "" {
-		_ = b.app.shelf.coverImageFor("bookinfo:"+project.ID, cover)
+		_ = b.shelf.coverImageFor("bookinfo:"+project.ID, cover)
 	}
 }
 
 func (b *bookInfoController) loadCoverAsync(id string) {
 	seq := b.nextCoverSeq()
 	b.coverLoading = true
-	ws := b.app.ws
+	ws := b.host.Workspace()
 	go func() {
 		raw, err := ws.LoadCover(id)
 		var source ui.ImageSource
@@ -108,25 +111,25 @@ func (b *bookInfoController) loadCoverAsync(id string) {
 		if err == nil && strings.TrimSpace(raw) != "" {
 			source, bytes = decodeCoverPayload(raw)
 		}
-		b.app.runOnUI(func() {
-			if b.app.closed.Load() || b.coverLoadSeq != seq || b.id != id || !b.isOpen() {
+		b.host.runOnUI(func() {
+			if b.host.lifecycleContext().Err() != nil || b.coverLoadSeq != seq || b.id != id || !b.isOpen() {
 				return
 			}
 			b.coverLoading = false
 			if err != nil {
-				b.app.Error("读取封面失败：" + err.Error())
+				b.host.Error("读取封面失败：" + err.Error())
 				b.bumpRev()
 				return
 			}
 			b.coverPayload = raw
 			key := "bookinfo:" + id
-			b.app.shelf.invalidateCover(key)
+			b.shelf.invalidateCover(key)
 			switch {
 			case strings.TrimSpace(raw) == "":
 			case source != nil:
-				b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
+				b.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
 			default:
-				b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+				b.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 			}
 			b.bumpRev()
 		})
@@ -139,16 +142,12 @@ func (b *bookInfoController) Save() {
 		title = models.UntitledTitle
 	}
 	synopsis := strings.TrimSpace(b.synopsisDraft)
-	projects := &b.app.shelf.projects
-	i := slices.IndexFunc(*projects, func(project models.Project) bool {
-		return project.ID == b.id
-	})
-	if i < 0 {
+	project, ok := b.shelf.projectByID(b.id)
+	if !ok {
 		b.Close()
 		return
 	}
-	ws := b.app.ws
-	project := (*projects)[i]
+	ws := b.host.Workspace()
 	project.Title = title
 	project.Synopsis = synopsis
 	if !b.coverLoading {
@@ -161,31 +160,31 @@ func (b *bookInfoController) Save() {
 			project.CoverImagePayload = nil
 			project.CoverImageExternal = false
 			if err := ws.DeleteCover(project.ID); err != nil {
-				b.app.Error("移除封面失败：" + err.Error())
+				b.host.Error("移除封面失败：" + err.Error())
 				return
 			}
 		}
 	}
 	project.UpdatedAt = models.Now()
 	if err := ws.SaveProject(project); err != nil {
-		b.app.Error("保存书项目信息失败：" + err.Error())
+		b.host.Error("保存书项目信息失败：" + err.Error())
 		return
 	}
 	project.CoverImagePayload = nil
-	b.app.shelf.replaceProject(project)
-	if s := b.app.session; s != nil && s.Project.ID == project.ID {
+	b.shelf.replaceProject(project)
+	if s := b.host.Session(); s != nil && s.Project.ID == project.ID {
 		s.Project = project
 	}
-	b.app.shelf.invalidateCover("project:" + project.ID)
-	b.app.shelf.invalidateCover("bookinfo:" + project.ID)
-	b.app.shelf.bumpCoverRev()
+	b.shelf.invalidateCover("project:" + project.ID)
+	b.shelf.invalidateCover("bookinfo:" + project.ID)
+	b.shelf.bumpCoverRev()
 	b.Close()
-	b.app.Toast("书项目信息已更新")
-	b.app.invalidateSidebar()
+	b.host.Toast("书项目信息已更新")
+	b.host.invalidateSidebar()
 }
 
 func (b *bookInfoController) PickCover() {
-	b.app.fileDialog.showOpenFile("选择封面", []string{"png", "jpg", "jpeg", "webp"}, b.applyCover)
+	b.fileDialog.showOpenFile("选择封面", []string{"png", "jpg", "jpeg", "webp"}, b.applyCover)
 }
 
 func (b *bookInfoController) RemoveCover() {
@@ -193,7 +192,7 @@ func (b *bookInfoController) RemoveCover() {
 	b.coverDirty = true
 	b.coverLoading = false
 	b.coverLoadSeq++
-	b.app.shelf.invalidateCover("bookinfo:" + b.id)
+	b.shelf.invalidateCover("bookinfo:" + b.id)
 	b.bumpRev()
 }
 
@@ -205,8 +204,8 @@ func (b *bookInfoController) applyCover(path string) {
 	seq := b.nextCoverSeq()
 	go func() {
 		payload, source, bytes, err := readCoverImageBitmap(path)
-		b.app.runOnUI(func() {
-			if b.app.closed.Load() {
+		b.host.runOnUI(func() {
+			if b.host.lifecycleContext().Err() != nil {
 				return
 			}
 			if targetID != "" && (b.id != targetID || !b.isOpen() || b.coverLoadSeq != seq) {
@@ -214,7 +213,7 @@ func (b *bookInfoController) applyCover(path string) {
 			}
 			if err != nil {
 				b.coverLoading = false
-				b.app.Error(err.Error())
+				b.host.Error(err.Error())
 				b.bumpRev()
 				return
 			}
@@ -223,11 +222,11 @@ func (b *bookInfoController) applyCover(path string) {
 			b.coverLoading = false
 			if targetID != "" {
 				key := "bookinfo:" + targetID
-				b.app.shelf.invalidateCover(key)
+				b.shelf.invalidateCover(key)
 				if source != nil {
-					b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
+					b.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
 				} else {
-					b.app.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
+					b.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 				}
 			}
 			b.bumpRev()
@@ -271,14 +270,14 @@ func (b *bookInfoController) coverSource() ui.ImageSource {
 		return nil
 	}
 	key := "bookinfo:" + b.id
-	if entry, ok := b.app.shelf.coverCache[key]; ok {
+	if entry, ok := b.shelf.coverEntry(key); ok {
 		if entry.state == coverReady {
-			b.app.shelf.touchCoverOrder(key)
+			b.shelf.touchCoverOrder(key)
 			return entry.source
 		}
 		return nil
 	}
-	return b.app.shelf.coverImageFor(key, b.coverPayload)
+	return b.shelf.coverImageFor(key, b.coverPayload)
 }
 
 func (b *bookInfoController) hasStaleState() bool {
@@ -289,7 +288,7 @@ func (b *bookInfoController) hasStaleState() bool {
 // the dialog-only cover cache entry.
 func (b *bookInfoController) Close() {
 	if b.id != "" {
-		b.app.shelf.invalidateCover("bookinfo:" + b.id)
+		b.shelf.invalidateCover("bookinfo:" + b.id)
 	}
 	b.coverLoadSeq++
 	b.setOpenID("")

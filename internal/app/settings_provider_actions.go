@@ -74,7 +74,7 @@ func (c *providersController) fetchProviderModels(provider *models.ProviderSetti
 						a.syncProvidersFromSettings()
 						a.scheduleSettingsSave()
 						if a.settings.ActiveProviderID == snapshot.ID {
-							writeSignal(a, &a.writer.composerPillRev, a.writer.composerPillRev.Peek()+1)
+							a.writer.bumpComposerPill()
 						}
 					}
 					a.Toast(fmt.Sprintf("已获取 %d 个模型", len(names)))

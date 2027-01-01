@@ -15,15 +15,27 @@ import (
 
 // promptReviewController holds the prompt review page's selected snapshot index.
 type promptReviewController struct {
-	app              *App
+	settings         *settingsService
+	confirm          *confirmController
+	host             promptReviewHost
 	selectedSig      ui.Signal[int]
 	pipelineExpanded ui.Signal[bool]
 	// rev wakes the prompt review page when snapshots or pipeline prefs change.
 	rev ui.Signal[uint64]
 }
 
+type promptReviewHost interface {
+	sessionPersistenceHost
+	Session() *Session
+	contentWidth() float32
+	uiFontFamily() string
+	goBack(string)
+	Toast(string)
+	scheduleSettingsSave()
+}
+
 func newPromptReviewController(a *App) *promptReviewController {
-	return &promptReviewController{app: a}
+	return &promptReviewController{settings: a.settingsService, confirm: a.confirm, host: a}
 }
 
 func (c *promptReviewController) reset() {
@@ -32,7 +44,7 @@ func (c *promptReviewController) reset() {
 
 // page shows the exact messages stored before each request.
 func (c *promptReviewController) page(id string) {
-	s := c.app.session
+	s := c.host.Session()
 	if s == nil || s.Project.ID != id {
 		ctx := ui.Current()
 		ui.Column().Style(kit.CenterFillStyle).Children(func() {
@@ -49,10 +61,10 @@ func (c *promptReviewController) page(id string) {
 		promptsview.Render(promptsview.Props{
 			Snapshots:        snapshots,
 			Selected:         c.selectedSignal(),
-			BlockPreferences: c.app.settings.PromptBlockPreferences,
+			BlockPreferences: c.settings.settings.PromptBlockPreferences,
 			PipelineExpanded: &c.pipelineExpanded,
-			ContentWidth:     c.app.contentWidth(),
-			UIFont:           c.app.uiFontFamily(),
+			ContentWidth:     c.host.contentWidth(),
+			UIFont:           c.host.uiFontFamily(),
 			Narrow:           isNarrow(),
 			Actions:          c,
 			Pipeline:         c,
@@ -65,48 +77,48 @@ func (c *promptReviewController) Select(index int) {
 }
 
 func (c *promptReviewController) Delete(snapshotID string) {
-	s := c.app.session
+	s := c.host.Session()
 	if runtime.DeleteRequestSnapshots(&s.Payload, []string{snapshotID}) {
-		s.scheduleSave(c.app)
+		s.scheduleSave(c.host)
 	}
-	c.app.Toast("已删除这条记录")
+	c.host.Toast("已删除这条记录")
 	c.bumpRev()
 }
 
 func (c *promptReviewController) Clear() {
-	s := c.app.session
-	c.app.confirm.ask("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
-		if c.app.session != s {
+	s := c.host.Session()
+	c.confirm.ask("清空请求记录？", "只清理回看记录，之后的请求不受影响。", true, func() {
+		if c.host.Session() != s {
 			return
 		}
 		if runtime.ClearRequestSnapshots(&s.Payload) {
-			s.scheduleSave(c.app)
+			s.scheduleSave(c.host)
 		}
 		c.setSelected(0)
-		c.app.Toast("已清空请求记录")
+		c.host.Toast("已清空请求记录")
 		c.bumpRev()
 	})
 }
 
 func (c *promptReviewController) Back() {
-	c.app.goBack(routeWrite(c.app.session.Project.ID))
+	c.host.goBack(routeWrite(c.host.Session().Project.ID))
 }
 
 func (c *promptReviewController) ToggleCategory(category string, enabled bool) {
-	prefs := promptsview.NormalizeBlockPreferences(c.app.settings.PromptBlockPreferences)
+	prefs := promptsview.NormalizeBlockPreferences(c.settings.settings.PromptBlockPreferences)
 	for i := range prefs {
 		if prefs[i].Category == category {
 			prefs[i].Enabled = enabled
 			break
 		}
 	}
-	c.app.settings.PromptBlockPreferences = prefs
-	c.app.scheduleSettingsSave()
+	c.settings.settings.PromptBlockPreferences = prefs
+	c.host.scheduleSettingsSave()
 	c.bumpRev()
 }
 
 func (c *promptReviewController) MoveCategory(category string, delta int) {
-	prefs := promptsview.NormalizeBlockPreferences(c.app.settings.PromptBlockPreferences)
+	prefs := promptsview.NormalizeBlockPreferences(c.settings.settings.PromptBlockPreferences)
 	idx := slices.IndexFunc(prefs, func(p models.PromptBlockPreference) bool {
 		return p.Category == category
 	})
@@ -121,15 +133,15 @@ func (c *promptReviewController) MoveCategory(category string, delta int) {
 	for i := range prefs {
 		prefs[i].Order = (i + 1) * 10
 	}
-	c.app.settings.PromptBlockPreferences = prefs
-	c.app.scheduleSettingsSave()
+	c.settings.settings.PromptBlockPreferences = prefs
+	c.host.scheduleSettingsSave()
 	c.bumpRev()
 }
 
 func (c *promptReviewController) ResetCategories() {
-	c.app.settings.PromptBlockPreferences = nil
-	c.app.settings.Normalize()
-	c.app.scheduleSettingsSave()
+	c.settings.settings.PromptBlockPreferences = nil
+	c.settings.settings.Normalize()
+	c.host.scheduleSettingsSave()
 	c.bumpRev()
 }
 
@@ -144,11 +156,11 @@ func (c *promptReviewController) selectedSignal() *ui.Signal[int] {
 }
 
 func (c *promptReviewController) bumpRev() {
-	writeSignal(c.app, &c.rev, c.rev.Peek()+1)
+	c.rev.Set(c.rev.Peek() + 1)
 }
 
 func (c *promptReviewController) setSelected(index int) {
 	if c.selectedSig.Peek() != index {
-		writeSignal(c.app, &c.selectedSig, index)
+		c.selectedSig.Set(index)
 	}
 }

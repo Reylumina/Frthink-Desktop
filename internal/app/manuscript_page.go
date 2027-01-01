@@ -325,11 +325,11 @@ func (s *Session) HasBodyWindow() bool {
 }
 
 // FullManuscript joins the unchanged prefix pages with the live editor tail.
-func (s *Session) FullManuscript(a *App) (string, error) {
+func (s *Session) FullManuscript(a sessionBodyHost) (string, error) {
 	if s == nil {
 		return "", nil
 	}
-	return workspace.JoinManuscriptPrefix(a.ws, s.Project.ID, s.BodyWindow, s.Body.String())
+	return workspace.JoinManuscriptPrefix(a.Workspace(), s.Project.ID, s.BodyWindow, s.Body.String())
 }
 
 // manuscriptOffset is the UTF-16 position of the editor's first character in
@@ -342,7 +342,7 @@ func (s *Session) manuscriptOffset() int {
 }
 
 // LoadEarlierPage prepends the page immediately before the editor window.
-func (s *Session) LoadEarlierPage(a *App) {
+func (s *Session) LoadEarlierPage(a sessionBodyHost) {
 	if s == nil || s.BodyWindow == nil || s.BodyWindow.StartPage <= 0 {
 		return
 	}
@@ -350,11 +350,11 @@ func (s *Session) LoadEarlierPage(a *App) {
 }
 
 // LoadAllEarlierPages prepends all remaining disk pages before the editor window.
-func (s *Session) LoadAllEarlierPages(a *App) {
+func (s *Session) LoadAllEarlierPages(a sessionBodyHost) {
 	s.expandBodyTo(a, 0)
 }
 
-func (s *Session) expandBodyTo(a *App, targetStartPage int) {
+func (s *Session) expandBodyTo(a sessionBodyHost, targetStartPage int) {
 	if s == nil || s.BodyWindow == nil {
 		return
 	}
@@ -373,8 +373,8 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	}
 	s.bodyExpandError = ""
 	window := s.BodyWindow
-	if a.window == nil {
-		result := workspace.ExpandBodyWindow(a.ws, s.Project.ID, *window, targetStartPage, s.Body.String())
+	if a.Window() == nil {
+		result := workspace.ExpandBodyWindow(a.Workspace(), s.Project.ID, *window, targetStartPage, s.Body.String())
 		if s.reportBodyExpansionProblem(a, result) {
 			return
 		}
@@ -385,7 +385,7 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	projectID := s.Project.ID
 	bodyVersion := s.Body.Version()
 	tail := s.Body.Snapshot()
-	ws := a.ws
+	ws := a.Workspace()
 	s.bodyExpandRunning = true
 	s.bodyExpandRun++
 	run := s.bodyExpandRun
@@ -397,7 +397,7 @@ func (s *Session) expandBodyTo(a *App, targetStartPage int) {
 	}()
 }
 
-func (s *Session) reportBodyExpansionProblem(a *App, result workspace.BodyExpansionResult) bool {
+func (s *Session) reportBodyExpansionProblem(a sessionBodyHost, result workspace.BodyExpansionResult) bool {
 	switch {
 	case result.ErrMsg != "":
 		s.bodyExpandError = result.ErrMsg
@@ -411,8 +411,8 @@ func (s *Session) reportBodyExpansionProblem(a *App, result workspace.BodyExpans
 	}
 }
 
-func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, bodyVersion uint64, result workspace.BodyExpansionResult) {
-	if run != s.bodyExpandRun || a.session != s {
+func (s *Session) finishAsyncBodyExpansion(a sessionBodyHost, run, startPage int, bodyVersion uint64, result workspace.BodyExpansionResult) {
+	if run != s.bodyExpandRun || a.Session() != s {
 		return
 	}
 	s.bodyExpandRunning = false
@@ -429,7 +429,7 @@ func (s *Session) finishAsyncBodyExpansion(a *App, run, startPage int, bodyVersi
 
 // applyBodyExpansion widens the loaded window and resolves a queued chapter
 // destination or restores the current paragraph anchor.
-func (s *Session) applyBodyExpansion(a *App, expansion workspace.BodyExpansion) {
+func (s *Session) applyBodyExpansion(a sessionPersistenceHost, expansion workspace.BodyExpansion) {
 	s.BodyWindow.StartPage = expansion.StartPage
 	s.BodyWindow.StartUTF16 = expansion.StartUTF16
 	s.BodyWindow.PrefixCharacterCount = expansion.PrefixChars

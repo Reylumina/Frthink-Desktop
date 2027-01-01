@@ -18,8 +18,8 @@ func (c *settingsController) agentsRevSignal() *ui.Signal[uint64] {
 
 func (c *settingsController) agentModeSettings() {
 	a := c.app
-	settingsview.Switch(&c.agentMode, "启用写作 Agent 模式", func() {
-		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[c.agentMode])
+	settingsview.Switch(&a.agentMode, "启用写作 Agent 模式", func() {
+		a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
 	})
 	kit.HairlineRule()
 	settingsview.Switch(&a.settings.RequireAgentApproval, "正文修改需人工确认", func() {
@@ -48,7 +48,7 @@ func (c *settingsController) agentProfileSelector(agentSig *ui.Signal[string]) {
 					return sel.Is(id.Peek())
 				}, TypeUISize, ControlHeightSmall, Space1)
 				tab.OnClick(func() {
-					c.setActiveAgent(id.Peek())
+					a.setActiveAgent(id.Peek())
 				})
 			})
 		})
@@ -60,7 +60,7 @@ func (c *settingsController) agentProfileSelector(agentSig *ui.Signal[string]) {
 			return a.agents.Select(func(list *[]models.AgentProfile) int { return len(*list) }).Get() > 1
 		}, func() {
 			kit.TextAction("删除").OnClick(func() {
-				c.deleteAgentProfile(c.activeAgent())
+				c.deleteAgentProfile(a.activeAgent())
 			})
 		})
 	})
@@ -80,7 +80,7 @@ func (c *settingsController) addAgentProfile() {
 		}
 		*list = append(*list, newAg)
 	})
-	c.setActiveAgent(newAg.ID)
+	a.setActiveAgent(newAg.ID)
 	a.scheduleSettingsSave()
 }
 
@@ -99,7 +99,7 @@ func (c *settingsController) deleteAgentProfile(agentID string) {
 	})
 	if removed {
 		if nextID != "" {
-			c.setActiveAgent(nextID)
+			a.setActiveAgent(nextID)
 		}
 		a.scheduleSettingsSave()
 	}

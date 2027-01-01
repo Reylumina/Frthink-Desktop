@@ -194,7 +194,7 @@ func (c *writerController) mutateWritingPlans(s *Session, bumpRev bool, fn func(
 func (c *writerController) writingPlanStrip(s *Session) {
 	ui.Dynamic(func() {
 		c.writerControlsRev.Get()
-		c.writerChatRev.Get()
+		s.chatRev.Get()
 		writerview.RenderWritingPlanStrip(writerview.WritingPlanStripProps{
 			Plan:            s.Payload.ActiveWritingPlan(),
 			SavedPlans:      s.Payload.WritingPlans,
@@ -605,7 +605,7 @@ func (c *writerController) SaveBubbleEdit() {
 	msg.SetContent(next)
 	s.scheduleSave(a)
 	writeSignal(a, st.editOpen, false)
-	bumpRevSignal(a, &c.writerChatRev)
+	bumpRevSignal(a, &s.chatRev)
 	bumpRevSignal(a, &c.writerControlsRev)
 	a.Toast("已保存修改")
 }
@@ -628,61 +628,60 @@ func (c *writerController) bubbleEditDialog() {
 	})
 }
 
-func (c *writerController) continueFromBubble(s *Session, message *models.ChatMessage) {
+func (c *writerController) startBubbleTranslate(s *Session, message *models.ChatMessage, force bool) {
 	a := c.app
-	if s == nil || message == nil || s.Streaming || c.enhancedRunning {
-		return
-	}
-	tail := textutil.TailRunes(strings.TrimSpace(message.Content()), 120)
-	if tail == "" {
-		return
-	}
-	prompt := fmt.Sprintf("请紧接上文末尾继续往下写，保持文风与情节连贯：\n「%s」", tail)
-	s.setDraft(prompt)
-	s.Payload.ComposerDraft = prompt
-	s.scheduleSave(a)
-	c.sendComposer(s)
-}
-
-func (c *writerController) openBubbleTranslate(s *Session, message *models.ChatMessage) {
-	if s == nil || message == nil {
-		return
-	}
-	s.translator.startBubbleTranslate(c.app, c, c.rev, s, message, false)
-}
-
-func (c *writerController) bubbleTranslateDialog() {
+	t := s.translator
 	st := c.rev
-	ui.Dialog(st.translateOpen, func(panel ui.Element) {
-		ui.Dynamic(func() {
-			c.writerControlsRev.Get()
-			writerview.RenderBubbleTranslateDialog(panel, writerview.BubbleTranslateDialogProps{
-				Loading:        st.translateLoading,
-				ErrorText:      st.translateError,
-				Text:           st.translateText,
-				CanRetranslate: st.bubbleRetranslate != nil,
-				Actions:        c,
-			})
-		})
-	})
-}
-
-func (c *writerController) RetranslateBubble() {
-	if c.rev.bubbleRetranslate != nil {
-		c.rev.bubbleRetranslate()
+	source := strings.TrimSpace(message.Content())
+	if source == "" {
+		return
 	}
-}
+	targetKey, srcHash := "bubble:"+message.ID, models.ContentHash(source)
+	st.bubbleRetranslate = func() {
+		c.startBubbleTranslate(s, message, true)
+	}
+	if !force {
+		if cached, ok := t.cachedBubbleTranslation(s.Project.ID, targetKey, srcHash); ok {
+			st.translateLoading, st.translateError, st.translateText = false, "", cached
+			writeSignal(a, st.translateOpen, true)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+	}
+	provider, _, ok := a.readyProvider(cmp.Or(a.settings.TranslationProvider(), a.settings.ActiveProvider()))
+	if !ok {
+		return
+	}
+	st.translateLoading, st.translateError, st.translateText = true, "", ""
+	writeSignal(a, st.translateOpen, true)
+	bumpRevSignal(a, &c.writerControlsRev)
 
-func (c *writerController) CopyTranslation() {
-	c.app.copyMessageText(c.rev.translateText)
-}
-
-func (c *writerController) CloseBubbleTranslate() {
-	st := c.rev
-	if st.translateLoading {
-		st.translateTask.Stop()
+	glossary := models.CloneGlossary(s.Payload.TranslationGlossary)
+	settings := a.snapshot()
+	provCopy := provider.Clone()
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+	runner := a.ai
+	runSlotTask(a, &st.translateTask, taskrun.KindTranslation, "翻译气泡", 0, func(ctx context.Context, _ uint64) (string, error) {
+		return translateBubbleText(ctx, runner, settings, provCopy, apiKey, source, glossary)
+	}, func(outcome slotTaskResult[string]) {
+		if !outcome.Current {
+			return
+		}
 		st.translateLoading = false
-	}
-	st.bubbleRetranslate = nil
-	writeSignal(c.app, st.translateOpen, false)
+		if outcome.Canceled {
+			a.tasks.Cancel(taskrun.KindTranslation, outcome.Run)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		if outcome.Err != nil {
+			st.translateError = outcome.Err.Error()
+			a.tasks.Fail(taskrun.KindTranslation, outcome.Run, st.translateError)
+			bumpRevSignal(a, &c.writerControlsRev)
+			return
+		}
+		st.translateText = outcome.Value
+		t.saveBubbleTranslation(a, a.settings.OwnerID, s.Project.ID, targetKey, srcHash, outcome.Value)
+		a.tasks.Complete(taskrun.KindTranslation, outcome.Run, "已完成气泡翻译")
+		bumpRevSignal(a, &c.writerControlsRev)
+	})
 }

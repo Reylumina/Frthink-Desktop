@@ -10,10 +10,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"frthink/internal/app/readerview"
 	"frthink/internal/app/writerview"
 	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/engine/runtime"
+	"frthink/internal/engine/workspace"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
 )
@@ -30,17 +33,12 @@ const chatBubbleMax float32 = 640
 // writerUIState holds the writing desk's composer, chat selection, anchor
 // rail, preview and agent controls.
 type writerController struct {
-	app *App
+	app *writerPort
 	// session is the book currently mounted in the writer workspace.
 	session *Session
 	// composerPillRev wakes the model pill after its inline model or thinking
 	// controls change settings.
 	composerPillRev ui.Signal[uint64]
-	// chatSelection is the transcript's multi-select mode. While it is on the
-	// composer gives its place to the selection bar and every turn takes a check
-	// box.
-	chatSelection bool
-	chatSelected  *ui.Set[string]
 	// rail holds the anchor rail's drag and click-jump state.
 	rail                chatRailState
 	bodyMenuOpen        *ui.Signal[bool]
@@ -51,15 +49,7 @@ type writerController struct {
 	focusMode           ui.Signal[bool]
 	writerLayout        writerLayoutState
 	chatStatsOpen       *ui.Signal[bool]
-	chatThinkingOpen    map[string]bool
-	chatReplyOpen       map[string]bool
-	// withdrawn is the stretch of dialog the last 撤回 removed, offered back above the
-	// composer until the author takes it or moves on.
-	withdrawn   *withdrawnTurns
-	rangeDrafts map[string]rangeDraft
-	// writerChatRev wakes the writer transcript, selection bar and send/stop
-	// button when turns, selection or generation state changes.
-	writerChatRev ui.Signal[uint64]
+	rangeDrafts         map[string]rangeDraft
 	// writerRailRev wakes only the anchor rail during jump/glide updates.
 	writerRailRev ui.Signal[uint64]
 	// writerControlsRev wakes writer popovers and model controls in place.
@@ -86,13 +76,112 @@ type writerController struct {
 	enhancedNPCNotesOpen map[string]bool
 }
 
+type writerPort struct {
+	*appLifecycleState
+	*appSessionState
+	*settingsService
+	ws              *workspace.Service
+	ai              *runtime.ProviderRuntime
+	md              *markdown.Options
+	themes          *themeCacheState
+	archive         *archiveController
+	confirm         *confirmController
+	fileDialog      *fileDialogController
+	overflowMenuKey *ui.Signal[string]
+	pcCoreCtrl      *pcCoreController
+	providerCtrl    *providersController
+	rewrite         *rewriteController
+	settingsCtrl    *settingsController
+	shelf           *shelfController
+	world           *worldController
+	writer          *writerController
+	fnError         func(string)
+	fnToast         func(string)
+	fnInvalidate    func()
+	fnReplaceProj   func(models.Project)
+	fnBumpSignal    func(*ui.Signal[uint64])
+	fnDiagnostic    func(models.DiagnosticEvent)
+	fnReady         func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+	fnGenFinished   func(*Session, string, generationStats)
+	fnGenFailed     func(string, error, generationStats)
+	fnPrompts       func(*Session, bool) []models.LocalSourceDocument
+	fnCopy          func(string)
+	fnScheduleSave  func()
+	fnStepChapter   func(*Session, int)
+	fnManuscript    func(*Session) ui.Element
+	fnMoreMenu      func(string, string, func(*popMenu)) ui.Element
+	fnHeading       func(string, string)
+	fnHeadingDyn    func(string, func() string)
+	fnUIFont        func() string
+	fnPageWidth     func() float32
+	fnShowSettings  func()
+	fnPushPage      func(string)
+	fnTypography    func() readerview.Typography
+}
+
+func (p *writerPort) Error(text string) { p.fnError(text) }
+
+func (p *writerPort) Toast(text string) { p.fnToast(text) }
+
+func (p *writerPort) invalidateSidebar() { p.fnInvalidate() }
+
+func (p *writerPort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
+
+func (p *writerPort) bumpSignal(sig *ui.Signal[uint64]) { p.fnBumpSignal(sig) }
+
+func (p *writerPort) recordDiagnostic(ev models.DiagnosticEvent) { p.fnDiagnostic(ev) }
+
+func (p *writerPort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
+	return p.fnReady(provider)
+}
+
+func (p *writerPort) Workspace() *workspace.Service { return p.ws }
+
+func (p *writerPort) providerRuntime() *runtime.ProviderRuntime { return p.ai }
+
+func (p *writerPort) generationFinished(s *Session, messageID string, stats generationStats) {
+	p.fnGenFinished(s, messageID, stats)
+}
+
+func (p *writerPort) generationFailed(messageID string, err error, stats generationStats) {
+	p.fnGenFailed(messageID, err, stats)
+}
+
+func (p *writerPort) promptSources(s *Session, clone bool) []models.LocalSourceDocument {
+	return p.fnPrompts(s, clone)
+}
+
+func (p *writerPort) copyMessageText(text string) { p.fnCopy(text) }
+
+func (p *writerPort) scheduleSettingsSave() { p.fnScheduleSave() }
+
+func (p *writerPort) stepChapter(s *Session, delta int) { p.fnStepChapter(s, delta) }
+
+func (p *writerPort) manuscriptEditor(s *Session) ui.Element { return p.fnManuscript(s) }
+
+func (p *writerPort) moreMenuButton(key, label string, build func(*popMenu)) ui.Element {
+	return p.fnMoreMenu(key, label, build)
+}
+
+func (p *writerPort) workbenchHeading(title, meta string) { p.fnHeading(title, meta) }
+
+func (p *writerPort) workbenchHeadingDynamic(title string, meta func() string) {
+	p.fnHeadingDyn(title, meta)
+}
+
+func (p *writerPort) uiFontFamily() string { return p.fnUIFont() }
+
+func (p *writerPort) pageWidth() float32 { return p.fnPageWidth() }
+
+func (p *writerPort) ShowSettings() { p.fnShowSettings() }
+
+func (p *writerPort) pushPage(path string) { p.fnPushPage(path) }
+
+func (p *writerPort) BodyTypography() readerview.Typography { return p.fnTypography() }
+
 func (c *writerController) reset() {
 	a := c.app
 	c.session = nil
-	clear(c.chatThinkingOpen)
-	clear(c.chatReplyOpen)
-	c.chatSelection = false
-	c.chatSelected = nil
 	c.rail = chatRailState{}
 	writeSignal(a, c.writerMaterialsOpen, false)
 	writeSignal(a, c.writerMoreOpen, false)
@@ -137,7 +226,7 @@ func (c *writerController) writer(id string) {
 	c.session = s
 	s.Sync(a)
 	ui.Watch(ctx.Theme, func(theme, _ *ui.Theme) {
-		a.md.Theme = c.chatMarkdownTheme(theme)
+		a.md.Theme = chatMarkdownTheme(a.themes, a.BodyTypography(), a.settings.ThemeName, theme)
 	})
 	narrow := isNarrow() || a.pageWidth() < 900
 
@@ -169,7 +258,7 @@ func (c *writerController) writer(id string) {
 					// layout puts the body behind a button because only one column fits;
 					// here both fit, and reading what came before while writing what comes
 					// next is the whole task.
-					a.writerSplit(
+					c.writerSplit(
 						func() { c.chatColumn(s, narrow) },
 						c.writerManuscriptSidebar,
 					)
@@ -300,7 +389,7 @@ func (c *writerController) writerMorePanel(s *Session, panel ui.Element) {
 	ui.Dynamic(func() {
 		c.writerControlsRev.Get()
 		writerview.MorePanel(panel, writerview.MoreMenuProps{
-			AgentMode: a.settingsCtrl.agentMode,
+			AgentMode: a.agentMode,
 			CanUndo:   s.Payload.LastBodyAppendUndo != nil,
 			CanRedo:   s.Payload.LastBodyAppendRedo != nil,
 			Streaming: s.Streaming,
@@ -323,10 +412,12 @@ func (c *writerController) OpenPrompts() {
 
 func (c *writerController) ToggleAgentMode() {
 	a := c.app
-	a.settingsCtrl.agentMode = !a.settingsCtrl.agentMode
-	a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.settingsCtrl.agentMode])
+	a.agentMode = !a.agentMode
+	a.Toast(map[bool]string{true: "已启用写作 Agent 模式", false: "已切换为标准对话模式"}[a.agentMode])
 	bumpRevSignal(a, &c.writerControlsRev)
-	bumpRevSignal(a, &a.settingsCtrl.agentTaskRev)
+	if c.session != nil {
+		bumpRevSignal(a, &c.session.agentTaskRev)
+	}
 }
 
 func (c *writerController) UndoInsert() {
@@ -420,7 +511,7 @@ func (c *writerController) writerHeader(s *Session, narrow bool) {
 
 // writerMetaLine formats the quiet single-line running metadata beside the book title.
 func (c *writerController) writerMetaLine(s *Session, narrow bool) string {
-	c.writerChatRev.Get()
+	s.chatRev.Get()
 	s.saveStatusRev.Get()
 	meta := make([]string, 0, 4)
 	if chapter, ok := chapterAtCursor(s); ok {
@@ -660,19 +751,17 @@ func chapterAtCursor(s *Session) (models.Chapter, bool) {
 // chatMarkdownTheme gives the conversation the same body as the manuscript and
 // the reader: one size, one line height, and a block gap that follows the
 // paragraph setting, so a reply reads like the prose around it.
-func (c *writerController) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
-	a := c.app
-	typography := a.BodyTypography()
+func chatMarkdownTheme(cache *themeCacheState, typography readerview.Typography, themeName string, t *ui.Theme) *markdown.Theme {
 	key := markdownThemeKey{
 		dark:         t.Dark,
-		themeName:    a.settings.ThemeName,
+		themeName:    themeName,
 		readerFont:   typography.Font,
 		bodySize:     typography.FontSize,
 		lineHeight:   typography.LineHeight,
 		paragraphGap: typography.ParagraphGap,
 	}
-	if a.themes.cachedMDTheme != nil && a.themes.cachedMDKey == key {
-		return a.themes.cachedMDTheme
+	if cache.cachedMDTheme != nil && cache.cachedMDKey == key {
+		return cache.cachedMDTheme
 	}
 	theme := writerview.ChatMarkdownTheme(t, writerview.MarkdownTypography{
 		FontFamily:   typography.FontFamily,
@@ -680,8 +769,8 @@ func (c *writerController) chatMarkdownTheme(t *ui.Theme) *markdown.Theme {
 		LineHeight:   float32(typography.LineHeight),
 		ParagraphGap: float32(typography.ParagraphGap),
 	})
-	a.themes.cachedMDKey = key
-	a.themes.cachedMDTheme = theme
+	cache.cachedMDKey = key
+	cache.cachedMDTheme = theme
 	return theme
 }
 

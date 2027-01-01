@@ -67,7 +67,21 @@ func renderBaselineSettingsPrompt(t *testing.T, settings models.AppSettings) *ui
 	t.Helper()
 	app := &App{router: ui.NewRouter("/materials/prompts")}
 	app.settingsService = newSettings(settings)
-	controller := newSettingsController(app)
+	controller := newSettingsController(&settingsPort{
+		appLifecycleState: &app.appLifecycleState,
+		appSessionState:   &app.appSessionState,
+		settingsService:   app.settingsService,
+		router:            app.router,
+		toast:             app.Toast,
+		schedule:          app.scheduleSettingsSave,
+		save:              app.saveNow,
+		fnReplace:         app.replacePage,
+		fnGoBack:          app.goBack,
+		fnPush:            app.pushPage,
+		fnPageWidth:       app.pageWidth,
+		fnContent:         app.contentWidth,
+		fnUIFont:          app.uiFontFamily,
+	})
 	tt := ui.NewTester(func() {
 		controller.settingsPromptPage()
 	}, 800, 700)
