@@ -51,6 +51,7 @@ type appControllers struct {
 	fileDialog    *fileDialogController
 	appearance    *appearanceController
 	archive       *archiveController
+	sidebar       *sidebarController
 }
 
 type appLifecycleState struct {
@@ -58,12 +59,20 @@ type appLifecycleState struct {
 	// offUI counts background callbacks running inline for a headless test.
 	// Signal writes from them are posted to the next UI frame instead of
 	// touching the reactive graph on the worker goroutine.
-	offUI      atomic.Int32
-	lifeCtx    context.Context
-	lifeCancel context.CancelFunc
-	tasks      *taskrun.Registry
-	window     *mygo.Window
-	uiCtx      *ui.Context
+	offUI           atomic.Int32
+	lifeCtx         context.Context
+	lifeCancel      context.CancelFunc
+	tasks           *taskrun.Registry
+	window          *mygo.Window
+	uiCtx           *ui.Context
+	router          *ui.Router
+	ws              *workspace.Service
+	overflowMenuKey *ui.Signal[string]
+	themes          themeCacheState
+	// rev wakes the routed page after page state changes on the UI thread.
+	rev ui.Signal[uint64]
+	// sidebarRev wakes the shell rail beside the page.
+	sidebarRev ui.Signal[uint64]
 }
 
 func (s *appLifecycleState) taskRegistry() *taskrun.Registry {
@@ -76,6 +85,18 @@ func (s *appLifecycleState) Window() *mygo.Window {
 
 func (s *appLifecycleState) isClosed() bool {
 	return s.closed.Load()
+}
+
+func (s *appLifecycleState) routePath() string {
+	return s.router.Path()
+}
+
+func (s *appLifecycleState) routeQuery(name string) string {
+	return s.router.Query(name)
+}
+
+func (s *appLifecycleState) Workspace() *workspace.Service {
+	return s.ws
 }
 
 // appSessionState owns the open book pointer so controllers share a stable
@@ -92,23 +113,20 @@ func (s *appSessionState) setSession(session *Session) {
 	s.session = session
 }
 
+// appRuntime bundles the shared lifecycle, session and settings services that
+// controllers need. Embedding it once keeps ports from repeating the same
+// three service fields.
+type appRuntime struct {
+	*appLifecycleState
+	*appSessionState
+	*settingsService
+}
+
 // App is the whole application state. MyGo calls View on the UI thread.
 type App struct {
 	// Domain-owned UI state lives on named controllers so App stays a thin shell.
-	themes themeCacheState
-	*settingsService
+	*appRuntime
 	saver *settingsSaver
-
-	ws     *workspace.Service
-	router *ui.Router
-	// rev wakes the routed page after page state changes on the UI thread.
-	rev *ui.Signal[uint64]
-	// sidebarRev wakes the shell rail beside the page.
-	sidebarRev *ui.Signal[uint64]
-	// tasksRev wakes the sidebar background task indicator.
-	tasksRev *ui.Signal[uint64]
-	// tasksOpen controls the sidebar background task popover.
-	tasksOpen *ui.Signal[bool]
 
 	// pendingMove is the navigation the next path change performs; pageMove is
 	// the one the page shown entered with, kept only for the slide's duration.
@@ -122,19 +140,12 @@ type App struct {
 	readerLeftAt     time.Time
 	readerCacheTimer *time.Timer
 
-	md   markdown.Options
 	icon ui.ImageSource
 
 	pendingToasts []string
 	lastError     string
 
-	appLifecycleState
-	appSessionState
-
-	// overflowMenuKey names the one three-dot popover that is open, shared by
-	// every moreMenuButton so two menus never show at once.
-	overflowMenuKey *ui.Signal[string]
-	railHidden      *ui.Signal[bool]
+	railHidden *ui.Signal[bool]
 
 	diagnostics *diagnostics.Recorder
 	ai          *runtime.ProviderRuntime
@@ -159,26 +170,28 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	// motion to only the arriving page, so two layouts never cross-fade.
 	router.Transition = ui.PageNone
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	rt := &appRuntime{
+		appLifecycleState: &appLifecycleState{
+			lifeCtx:         lifeCtx,
+			lifeCancel:      lifeCancel,
+			router:          router,
+			ws:              ws,
+			overflowMenuKey: ui.NewSignal(""),
+		},
+		appSessionState: &appSessionState{},
+	}
 	a := &App{
-		ws:              ws,
-		router:          router,
-		rev:             ui.NewSignal[uint64](0),
-		sidebarRev:      ui.NewSignal[uint64](0),
-		tasksRev:        ui.NewSignal[uint64](0),
-		tasksOpen:       ui.NewSignal(false),
-		overflowMenuKey: ui.NewSignal(""),
-		railHidden:      ui.NewSignal(false),
-		lastRoutePath:   router.Path(),
-		lifeCtx:         lifeCtx,
-		lifeCancel:      lifeCancel,
+		appRuntime:    rt,
+		railHidden:    ui.NewSignal(false),
+		lastRoutePath: router.Path(),
 	}
 	a.tasks = taskrun.NewRegistry(func() {
 		if a.closed.Load() {
 			return
 		}
 		a.Update(func() {
-			if rev := a.tasksRev; rev != nil {
-				rev.Set(rev.Peek() + 1)
+			if a.sidebar != nil {
+				a.sidebar.bumpTasks()
 			}
 		})
 	})
@@ -206,7 +219,7 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 		a.lastError = err.Error()
 		settings = models.NewSettings()
 	}
-	a.settingsService = newSettings(settings)
+	rt.settingsService = newSettings(settings)
 	a.ai = runtime.NewProviderRuntime(func(tokens int) {
 		a.Update(func() {
 			a.settings.TokenUsageTotal += tokens
@@ -215,96 +228,26 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	})
 	a.saver = newSaver(ws, a.Update, a.reportSaveError)
 	shelfPort := &shelfPort{
-		appLifecycleState: &a.appLifecycleState,
-		appSessionState:   &a.appSessionState,
-		settingsService:   a.settingsService,
-		ws:                ws,
-		router:            router,
-		overflowMenuKey:   a.overflowMenuKey,
-		railHidden:        a.railHidden,
-		fnError:           a.Error,
-		fnToast:           a.Toast,
-		fnInvalidate:      a.Invalidate,
-		fnSidebar:         a.invalidateSidebar,
-		fnSaveSession:     a.SaveSession,
-		fnPush:            a.pushPage,
-		fnReplace:         a.replacePage,
-		fnSwitch:          a.switchPage,
-		fnExport:          a.exportProject,
-		fnExportBody:      a.exportProjectBody,
-		fnResetBook:       a.resetBookState,
-		fnGoBack:          a.goBack,
-		fnScheduleSave:    a.scheduleSettingsSave,
-		fnBumpSignal:      a.bumpSignal,
-		fnReplaceProj:     a.replaceProject,
-		fnDiagnostic:      a.recordDiagnostic,
-		fnReady:           a.readyProvider,
-		fnRuntime:         a.providerRuntime,
-		fnUIFont:          a.uiFontFamily,
-		fnContentWidth:    a.contentWidth,
-		fnUpdateTitle:     a.updateWindowTitle,
+		appRuntime:      rt,
+		commonUIActions: a,
+		projectActions:  a,
 	}
 	a.shelf = newShelfController(shelfPort)
 	writerPort := &writerPort{
-		appLifecycleState: &a.appLifecycleState,
-		appSessionState:   &a.appSessionState,
-		settingsService:   a.settingsService,
-		ws:                ws,
-		ai:                a.ai,
-		md:                &a.md,
-		themes:            &a.themes,
-		overflowMenuKey:   a.overflowMenuKey,
-		fnError:           a.Error,
-		fnToast:           a.Toast,
-		fnInvalidate:      a.invalidateSidebar,
-		fnReplaceProj:     a.replaceProject,
-		fnBumpSignal:      a.bumpSignal,
-		fnDiagnostic:      a.recordDiagnostic,
-		fnReady:           a.readyProvider,
-		fnGenFinished:     a.generationFinished,
-		fnGenFailed:       a.generationFailed,
-		fnPrompts:         a.promptSources,
-		fnCopy:            a.copyMessageText,
-		fnScheduleSave:    a.scheduleSettingsSave,
-		fnStepChapter:     a.stepChapter,
-		fnManuscript:      a.manuscriptEditor,
-		fnMoreMenu:        a.moreMenuButton,
-		fnHeading:         a.workbenchHeading,
-		fnHeadingDyn:      a.workbenchHeadingDynamic,
-		fnUIFont:          a.uiFontFamily,
-		fnPageWidth:       a.pageWidth,
-		fnShowSettings:    a.ShowSettings,
-		fnPushPage:        a.pushPage,
-		fnTypography:      a.BodyTypography,
+		appRuntime:    rt,
+		writerActions: a,
 	}
 	a.writer = newWriterController(writerPort)
-	writerPort.writer = a.writer
 	settingsPort := &settingsPort{
-		appLifecycleState: &a.appLifecycleState,
-		appSessionState:   &a.appSessionState,
-		settingsService:   a.settingsService,
-		router:            a.router,
-		shelf:             a.shelf,
-		toast:             a.Toast,
-		schedule:          a.scheduleSettingsSave,
-		save:              a.saveNow,
-		fnReplace:         a.replacePage,
-		fnGoBack:          a.goBack,
-		fnPush:            a.pushPage,
-		fnPageWidth:       a.pageWidth,
-		fnContent:         a.contentWidth,
-		fnUIFont:          a.uiFontFamily,
+		appRuntime:      rt,
+		commonUIActions: a,
+		shelf:           a.shelf,
 	}
 	a.settingsCtrl = newSettingsController(settingsPort)
 	providers := &providersPort{
-		appLifecycleState: &a.appLifecycleState,
-		settingsService:   a.settingsService,
-		ai:                a.ai,
-		writer:            a.writer,
-		toast:             a.Toast,
-		save:              a.saveNow,
-		schedule:          a.scheduleSettingsSave,
-		applyTheme:        a.ApplyTheme,
+		appRuntime:      rt,
+		commonUIActions: a,
+		writer:          a.writer,
 	}
 	a.providerCtrl = newProvidersController(providers, secrets)
 	settingsPort.providerCtrl = a.providerCtrl
@@ -322,30 +265,13 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	a.fileDialog = newFileDialogController(a)
 	writerPort.fileDialog = a.fileDialog
 	worldPort := &worldPort{
-		appLifecycleState: &a.appLifecycleState,
-		appSessionState:   &a.appSessionState,
-		settingsService:   a.settingsService,
-		ws:                ws,
-		ai:                a.ai,
-		confirm:           a.confirm,
-		fileDialog:        a.fileDialog,
-		providerCtrl:      a.providerCtrl,
-		settingsCtrl:      a.settingsCtrl,
-		writer:            a.writer,
-		fnError:           a.Error,
-		fnToast:           a.Toast,
-		fnGoBack:          a.goBack,
-		fnSwitch:          a.switchPage,
-		fnDiagnostic:      a.recordDiagnostic,
-		fnReady:           a.readyProvider,
-		fnSchedule:        a.scheduleSettingsSave,
-		fnInvalidate:      a.invalidateSidebar,
-		fnReplaceProj:     a.replaceProject,
-		fnContent:         a.contentWidth,
-		fnDetail:          a.detailWidth,
-		fnIndex:           a.indexWidth,
-		fnPage:            a.pageWidth,
-		fnUIFont:          a.uiFontFamily,
+		appRuntime:   rt,
+		worldActions: a,
+		confirm:      a.confirm,
+		fileDialog:   a.fileDialog,
+		providerCtrl: a.providerCtrl,
+		settingsCtrl: a.settingsCtrl,
+		writer:       a.writer,
 	}
 	a.world = newWorldController(worldPort)
 	shelfPort.world = a.world
@@ -361,24 +287,13 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	a.promptReview = newPromptReviewController(a)
 	shelfPort.promptReview = a.promptReview
 	pcCorePort := &pcCorePort{
-		appLifecycleState: &a.appLifecycleState,
-		appSessionState:   &a.appSessionState,
-		settingsService:   a.settingsService,
-		ws:                ws,
-		ai:                a.ai,
-		confirm:           a.confirm,
-		fileDialog:        a.fileDialog,
-		providerCtrl:      a.providerCtrl,
-		shelf:             a.shelf,
-		world:             a.world,
-		fnError:           a.Error,
-		fnToast:           a.Toast,
-		fnCopy:            a.copyMessageText,
-		fnSchedule:        a.scheduleSettingsSave,
-		fnReady:           a.readyProvider,
-		fnInvalidate:      a.invalidateSidebar,
-		fnReplaceProj:     a.replaceProject,
-		fnBumpSignal:      a.bumpSignal,
+		appRuntime:    rt,
+		pcCoreActions: a,
+		confirm:       a.confirm,
+		fileDialog:    a.fileDialog,
+		providerCtrl:  a.providerCtrl,
+		shelf:         a.shelf,
+		world:         a.world,
 	}
 	a.pcCoreCtrl = newPCCoreController(pcCorePort)
 	a.diagnostics = pcCorePort.diagnostics
@@ -388,9 +303,11 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	writerPort.pcCoreCtrl = a.pcCoreCtrl
 	worldPort.pcCoreCtrl = a.pcCoreCtrl
 	a.universe = newUniverseController(a, a.sharedSources, a.confirm)
-	a.updater = newUpdateController(a, &a.md, func(theme *ui.Theme) *markdown.Theme {
+	a.updater = newUpdateController(a, &a.themes.md, func(theme *ui.Theme) *markdown.Theme {
 		return chatMarkdownTheme(&a.themes, a.BodyTypography(), a.settings.ThemeName, theme)
 	})
+	sidebarPort := &sidebarPort{appRuntime: rt, commonUIActions: a}
+	a.sidebar = newSidebarController(sidebarPort, a.shelf, a.tasks, a.updater, a.appearance)
 	a.corpus = newCorpusController(a, a.confirm)
 	settingsPort.corpus = a.corpus
 	shelfPort.corpus = a.corpus
@@ -497,12 +414,12 @@ func (s *appLifecycleState) Update(fn func()) {
 }
 
 // Invalidate wakes the routed page after a state change.
-func (a *App) Invalidate() {
-	if a.closed.Load() {
+func (s *appLifecycleState) Invalidate() {
+	if s.closed.Load() {
 		return
 	}
-	a.Update(func() {
-		a.rev.Set(a.rev.Peek() + 1)
+	s.Update(func() {
+		s.rev.Set(s.rev.Peek() + 1)
 	})
 }
 
@@ -519,14 +436,12 @@ func (c *providersController) bumpProviderRev() {
 }
 
 // invalidateSidebar wakes only the workspace rail beside the page.
-func (a *App) invalidateSidebar() {
-	if a.closed.Load() {
+func (s *appLifecycleState) invalidateSidebar() {
+	if s.closed.Load() {
 		return
 	}
-	a.Update(func() {
-		if rev := a.sidebarRev; rev != nil {
-			rev.Set(rev.Peek() + 1)
-		}
+	s.Update(func() {
+		s.sidebarRev.Set(s.sidebarRev.Peek() + 1)
 	})
 }
 
@@ -600,29 +515,12 @@ func (a *App) View() {
 		ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 			ui.DynamicOn(a.shellLayout, func(layout shellLayoutKey) {
 				if !layout.railHidden {
-					a.sidebarRegion(layout.narrow)
+					a.sidebar.region(layout.narrow)
 				}
 				a.mainContentRegion()
 			})
 		})
 		a.dialogsView()
-	})
-}
-
-// sidebarRegion draws the workspace rail in its narrow or wide shell slot.
-func (a *App) sidebarRegion(narrow bool) {
-	draw := func() {
-		a.sidebarRev.Get()
-		_ = a.router.Path()
-		a.sidebar(narrow)
-	}
-	if narrow {
-		ui.Dynamic(draw)
-		kit.VerticalRule()
-		return
-	}
-	ui.Box().Style(style.Width(SidebarWidthWide), style.Height(style.Fill)).Children(func() {
-		ui.Dynamic(draw)
 	})
 }
 

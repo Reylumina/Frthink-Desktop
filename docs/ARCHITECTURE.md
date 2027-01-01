@@ -52,7 +52,8 @@ flowchart TB
   - `workspace`: book open/save transactions (`book_tx.go`), settings persistence, archive/backup integration, encrypted roleplay archive load/save (`roleplay.go`), machine-local remote PC Core client config (`pccore_client.go`), paged body window and LRU cache (`body_window.go`, `body_page_cache.go`), continuation anchors, cover loading, shared sources, generic `coalescedWriter[T]`, and crash dump read/clear support (`crash.go`).
 
 - **Layer 3 — `internal/app` (thin `App` shell + named domain controllers)**
-  - `App` holds shell wiring (`ws *workspace.Service`, `window`, `router`, `session`, `*settingsService`, `*settingsSaver`, `themes themeCacheState`, and core shell signals `rev`, `sidebarRev`, `tasksRev`, `tasksOpen`, `overflowMenuKey`) plus domain controllers (`shelf`, `writer`, `world`, `roleplay`, `universe`, `skills`, `corpus`, `promptReview`, `pcCore`, `providerCtrl`, `settingsCtrl`, `confirm`).
+  - `App` embeds the shared `appRuntime` (`appLifecycleState` for window, router, lifecycle context, task registry, page/sidebar revisions and shell key signals; `appSessionState` for the open book; `settingsService` for settings) and mounts domain controllers (`shelf`, `sidebar`, `writer`, `world`, `roleplay`, `universe`, `skills`, `corpus`, `promptReview`, `pcCore`, `providerCtrl`, `settingsCtrl`, `appearance`, `archive`, `confirm`).
+  - `sidebarController` owns the workspace rail, destination navigation, chapter selection and task-popover state; `shelfController` owns shelf/trash actions, `updateController` owns update navigation, and `appearanceController` owns the appearance cycling button. `sidebarview` composes its own navigation rows, task center and context list from pure Props.
   - Domain controllers and reactive signals own UI state without flat embedded state structs on `App`.
   - Direct `app -> core/llm`, `app -> core/store`, `app -> core/pccore`, `app -> core/archive`, and `app -> core/backup` imports are forbidden and enforced at `0`.
 
@@ -67,15 +68,15 @@ flowchart TB
 
 | Metric | Current | Budget |
 | --- | ---: | ---: |
-| `app_files` | 105 | 105 |
-| `app_methods` | 128 | 128 |
+| `app_files` | 104 | 104 |
+| `app_methods` | 96 | 96 |
 | `session_methods` | 83 | 83 |
 | `app_backrefs` | 0 | 0 |
 | `session_app_params` | 0 | 0 |
 | `app_invalidates` | 6 | 6 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
-| `max_file_lines` | 788 | 800 |
+| `max_file_lines` | 714 | 800 |
 
 ## Reactive UI, Threading, and Lifecycle
 
@@ -85,7 +86,7 @@ flowchart TB
 - **Current reactive counts** (`go run ./tools/frthink arch -v`): `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=4`.
 - **Streaming & recovery**: LLM streaming deltas coalesce per frame on windowed runs and update content/reasoning signals incrementally. Stream interruptions trigger backoff recovery through `internal/core/llm/stream_recovery.go` and `internal/engine/runtime`, surfacing fault diagnostics without tearing down the active view.
 - **Sessions & save transactions**: `Session` manages the active book's documents (`Body`, `Source`), draft versions, and stream state, delegating durable book open/save transactions to `internal/engine/workspace` (`book_tx.go`). `coalescedWriter[T]` serializes async disk writes with monotonic sequence checks.
-- **Background task center & crash dumps**: `internal/core/taskrun` tracks active background jobs (world refresh, long-term rules, character ingest, corpus extract, rewrite, distillation, enhanced writing, translation, style learning) and drives the sidebar task popover (`tasksRev`/`tasksOpen`). `internal/engine/workspace/crash.go` writes crash diagnostics for unexpected failures.
+- **Background task center & crash dumps**: `internal/core/taskrun` tracks active background jobs (world refresh, long-term rules, character ingest, corpus extract, rewrite, distillation, enhanced writing, translation, style learning); the sidebar passes the registry directly to its task popover (`sidebarController` owns the popover state and revision signal). `internal/engine/workspace/crash.go` writes crash diagnostics for unexpected failures.
 - **Window memory release**: Window minimize/hide/idle-blur hooks release reloadable caches (covers, reader pages, view filters, token caches), call `debug.FreeOSMemory()` off the UI thread, and trim the Windows working set.
 - **Background thread marshaling**: All background goroutines marshal UI updates onto the UI thread via `App.Update` (`Window.Update`) and `writeSignal`.
 

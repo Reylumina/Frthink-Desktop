@@ -49,7 +49,7 @@ func (c *providersController) fetchProviderModels(provider *models.ProviderSetti
 	go func() {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
-		names, err := a.ai.ListModels(ctx, snapshot, key)
+		names, err := a.providerRuntime().ListModels(ctx, snapshot, key)
 		a.Update(func() {
 			c.chatModelBusy[snapshot.ID] = false
 			switch {
@@ -105,7 +105,7 @@ func (c *providersController) TestProvider(provider *models.ProviderSetting) {
 	go func() {
 		ctx, cancel := a.networkContext(60 * time.Second)
 		defer cancel()
-		elapsedDur, err := a.ai.TestConnection(ctx, snapshot, key)
+		elapsedDur, err := a.providerRuntime().TestConnection(ctx, snapshot, key)
 		elapsed := elapsedDur.Milliseconds()
 		a.Update(func() {
 			if err != nil {

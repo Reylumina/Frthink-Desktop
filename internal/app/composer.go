@@ -147,7 +147,7 @@ func (c *writerController) ensureReasoningCaps(provider *models.ProviderSetting)
 	go func(id string) {
 		ctx, cancel := a.networkContext(30 * time.Second)
 		defer cancel()
-		caps, supported, err := a.ai.ProbeReasoning(ctx, snapshot, apiKey)
+		caps, supported, err := a.providerRuntime().ProbeReasoning(ctx, snapshot, apiKey)
 		a.Update(func() {
 			a.providerCtrl.reasoningBusy[id] = false
 			if supported && err == nil && len(caps) > 0 {

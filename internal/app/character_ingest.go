@@ -75,7 +75,7 @@ func (c *worldController) ingestCharacterCard(s *Session, message models.ChatMes
 	c.app.Toast("人物卡入库中…")
 
 	runSlotTask(c.app, &c.ingestTask, taskrun.KindCharacterIngest, "人物卡入库", 0, func(ctx context.Context, _ uint64) (models.CharacterCard, error) {
-		return c.app.ai.ExtractCharacterCard(ctx, settingsCopy, providerCopy, key, content)
+		return c.app.providerRuntime().ExtractCharacterCard(ctx, settingsCopy, providerCopy, key, content)
 	}, func(res slotTaskResult[models.CharacterCard]) {
 		if res.Current {
 			c.setIngestActive(false)

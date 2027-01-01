@@ -1,11 +1,11 @@
 {
   "app_backrefs": 0,
   "app_business_core_imports": 5,
-  "app_files": 105,
+  "app_files": 104,
   "app_internal_imports": 34,
   "app_invalidates": 6,
   "app_llm_calls": 0,
-  "app_methods": 128,
+  "app_methods": 96,
   "app_store_calls": 0,
   "engine_reexport_aliases": 0,
   "max_file_lines": 800,

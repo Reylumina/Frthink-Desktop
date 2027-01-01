@@ -11,7 +11,6 @@ import (
 
 	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
-	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
 
@@ -39,29 +38,16 @@ type providersController struct {
 }
 
 type providersPort struct {
-	*appLifecycleState
-	*settingsService
-	ai         *runtime.ProviderRuntime
+	*appRuntime
+	commonUIActions
 	writer     providerWriter
 	pcCoreCtrl *pcCoreController
-	toast      func(string)
-	save       func() error
-	schedule   func()
-	applyTheme func()
 }
 
 type providerWriter interface {
 	ensureReasoningCaps(*models.ProviderSetting)
 	bumpComposerPill()
 }
-
-func (p *providersPort) Toast(text string) { p.toast(text) }
-
-func (p *providersPort) saveNow() error { return p.save() }
-
-func (p *providersPort) scheduleSettingsSave() { p.schedule() }
-
-func (p *providersPort) ApplyTheme() { p.applyTheme() }
 
 func newProvidersController(a *providersPort, secrets secretStore) *providersController {
 	if secrets == nil {

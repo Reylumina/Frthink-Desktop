@@ -59,10 +59,8 @@ type settingsController struct {
 }
 
 type settingsPort struct {
-	*appLifecycleState
-	*appSessionState
-	*settingsService
-	router       *ui.Router
+	*appRuntime
+	commonUIActions
 	appearance   *appearanceController
 	archive      *archiveController
 	pcCoreCtrl   *pcCoreController
@@ -72,34 +70,7 @@ type settingsPort struct {
 	corpus       *corpusController
 	rules        *rulesController
 	confirm      *confirmController
-	toast        func(string)
-	schedule     func()
-	save         func() error
-	fnReplace    func(string)
-	fnGoBack     func(string)
-	fnPush       func(string)
-	fnPageWidth  func() float32
-	fnContent    func() float32
-	fnUIFont     func() string
 }
-
-func (p *settingsPort) Toast(text string) { p.toast(text) }
-
-func (p *settingsPort) scheduleSettingsSave() { p.schedule() }
-
-func (p *settingsPort) saveNow() error { return p.save() }
-
-func (p *settingsPort) replacePage(path string) { p.fnReplace(path) }
-
-func (p *settingsPort) goBack(path string) { p.fnGoBack(path) }
-
-func (p *settingsPort) pushPage(path string) { p.fnPush(path) }
-
-func (p *settingsPort) pageWidth() float32 { return p.fnPageWidth() }
-
-func (p *settingsPort) contentWidth() float32 { return p.fnContent() }
-
-func (p *settingsPort) uiFontFamily() string { return p.fnUIFont() }
 
 func newSettingsController(a *settingsPort) *settingsController {
 	return &settingsController{app: a}
@@ -107,11 +78,11 @@ func newSettingsController(a *settingsPort) *settingsController {
 
 func (c *settingsController) currentSettingsTab() settingsTab {
 	a := c.app
-	path := a.router.Path()
+	path := a.routePath()
 	if strings.HasPrefix(path, "/materials/") {
 		return settingsTabWriting
 	}
-	return settingsTabForName(a.router.Query("tab"))
+	return settingsTabForName(a.routeQuery("tab"))
 }
 
 func settingsTabForName(name string) settingsTab {

@@ -198,7 +198,7 @@ func (s *Session) waitForManuscriptLocation(a sessionBodyHost, location int) {
 }
 
 // goToChapter expands unloaded pages when the chapter heading is not loaded.
-func (a *App) goToChapter(s *Session, index int) {
+func goToChapter(s *Session, a sessionBodyHost, index int) {
 	if s == nil {
 		return
 	}
@@ -215,7 +215,7 @@ func (a *App) goToChapter(s *Session, index int) {
 	s.waitForManuscriptLocation(a, chapters[index].Location)
 }
 
-func (a *App) stepChapter(s *Session, delta int) {
+func stepChapter(s *Session, a sessionBodyHost, delta int) {
 	if s == nil || len(s.Payload.Chapters) == 0 {
 		return
 	}
@@ -226,7 +226,7 @@ func (a *App) stepChapter(s *Session, delta int) {
 	if current < 0 {
 		current = 0
 	}
-	a.goToChapter(s, current+delta)
+	goToChapter(s, a, current+delta)
 }
 
 // currentChapterIndexForScroll resolves the chapter from the full-book

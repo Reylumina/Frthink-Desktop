@@ -468,7 +468,7 @@ func (c *writerController) runPlanTask(
 func (c *writerController) GenerateWritingPlan(goal string, totalWords int) {
 	s := c.session
 	c.runPlanTask(s, "生成写作计划中…", "生成写作计划", "已生成并启用写作计划",
-		c.app.ai.GenerateWritingPlan,
+		c.app.providerRuntime().GenerateWritingPlan,
 		func(plan models.WritingPlan) {
 			plan.Enabled = true
 			c.mutateWritingPlans(s, true, func() bool {
@@ -498,7 +498,7 @@ func (c *writerController) PatchWritingPlan(planID, note string) {
 	goal := cmp.Or(strings.TrimSpace(c.planGoalSig.Peek()), existing.Goal)
 	c.runPlanTask(s, "修补细纲中…", "修补写作计划", "已修补写作计划细纲",
 		func(ctx context.Context, st models.AppSettings, pr models.ProviderSetting, key string, in workflow.WritingPlanInput) (models.WritingPlan, error) {
-			return c.app.ai.PatchWritingPlan(ctx, st, pr, key, in, existing, note)
+			return c.app.providerRuntime().PatchWritingPlan(ctx, st, pr, key, in, existing, note)
 		},
 		func(patched models.WritingPlan) {
 			c.mutatePlanByID(s, existing.ID, true, func(p *models.WritingPlan) bool {
@@ -660,7 +660,7 @@ func (c *writerController) startBubbleTranslate(s *Session, message *models.Chat
 	settings := a.snapshot()
 	provCopy := provider.Clone()
 	apiKey := a.providerCtrl.providerAPIKey(provider)
-	runner := a.ai
+	runner := a.providerRuntime()
 	runSlotTask(a, &st.translateTask, taskrun.KindTranslation, "翻译气泡", 0, func(ctx context.Context, _ uint64) (string, error) {
 		return translateBubbleText(ctx, runner, settings, provCopy, apiKey, source, glossary)
 	}, func(outcome slotTaskResult[string]) {

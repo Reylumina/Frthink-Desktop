@@ -14,7 +14,6 @@ import (
 	"frthink/internal/core/taskrun"
 	"frthink/internal/core/workflow"
 	"frthink/internal/engine/runtime"
-	"frthink/internal/engine/workspace"
 	"frthink/internal/kit"
 )
 
@@ -68,11 +67,8 @@ type worldController struct {
 }
 
 type worldPort struct {
-	*appLifecycleState
-	*appSessionState
-	*settingsService
-	ws            *workspace.Service
-	ai            *runtime.ProviderRuntime
+	*appRuntime
+	worldActions
 	confirm       *confirmController
 	fileDialog    *fileDialogController
 	pcCoreCtrl    *pcCoreController
@@ -82,53 +78,11 @@ type worldPort struct {
 	settingsCtrl  *settingsController
 	sharedSources *sharedSourcesController
 	writer        *writerController
-	fnError       func(string)
-	fnToast       func(string)
-	fnGoBack      func(string)
-	fnSwitch      func(string)
-	fnDiagnostic  func(models.DiagnosticEvent)
-	fnReady       func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
-	fnSchedule    func()
-	fnInvalidate  func()
-	fnReplaceProj func(models.Project)
-	fnContent     func() float32
-	fnDetail      func() float32
-	fnIndex       func() float32
-	fnPage        func() float32
-	fnUIFont      func() string
 }
 
-func (p *worldPort) Error(text string) { p.fnError(text) }
-
-func (p *worldPort) Toast(text string) { p.fnToast(text) }
-
-func (p *worldPort) goBack(fallback string) { p.fnGoBack(fallback) }
-
-func (p *worldPort) switchPage(path string) { p.fnSwitch(path) }
-
-func (p *worldPort) recordDiagnostic(ev models.DiagnosticEvent) { p.fnDiagnostic(ev) }
-
-func (p *worldPort) invalidateSidebar() { p.fnInvalidate() }
-
-func (p *worldPort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
-
-func (p *worldPort) Workspace() *workspace.Service { return p.ws }
-
-func (p *worldPort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
-	return p.fnReady(provider)
+type worldActions interface {
+	commonUIActions
 }
-
-func (p *worldPort) scheduleSettingsSave() { p.fnSchedule() }
-
-func (p *worldPort) contentWidth() float32 { return p.fnContent() }
-
-func (p *worldPort) detailWidth() float32 { return p.fnDetail() }
-
-func (p *worldPort) indexWidth() float32 { return p.fnIndex() }
-
-func (p *worldPort) pageWidth() float32 { return p.fnPage() }
-
-func (p *worldPort) uiFontFamily() string { return p.fnUIFont() }
 
 func newWorldController(a *worldPort) *worldController {
 	quickDir := ""

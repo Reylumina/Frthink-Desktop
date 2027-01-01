@@ -263,9 +263,9 @@ func (c *writerController) chatBody(s *Session, message *models.ChatMessage) {
 	}
 	if !isPlainProse(text) {
 		if streaming {
-			markdown.Stream(text, !streaming, a.md)
+			markdown.Stream(text, !streaming, &a.themes.md)
 		} else {
-			markdown.View(text, a.md)
+			markdown.View(text, &a.themes.md)
 		}
 		return
 	}
@@ -574,7 +574,7 @@ func (c *writerController) StartRevision() {
 		Store:           runtime.RevisionCheckpointStore(a.Workspace()),
 	}
 	runSlotTask(a, &st.task, taskrun.KindBubbleRevision, "气泡自修改", 0, func(ctx context.Context, run uint64) (revision.Result, error) {
-		return a.ai.RunBubbleRevision(ctx, settings, provCopy, apiKey, req, func(p runtime.BubbleRevisionProgress) {
+		return a.providerRuntime().RunBubbleRevision(ctx, settings, provCopy, apiKey, req, func(p runtime.BubbleRevisionProgress) {
 			a.Update(func() {
 				if !st.task.Current(run) {
 					return

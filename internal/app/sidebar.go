@@ -3,43 +3,109 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/sidebarview"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
+	"frthink/internal/kit"
 )
 
-func (a *App) sidebar(narrow bool) {
-	showsChapters := a.sidebarShowsChapters()
+// sidebarController owns the workspace rail: destination navigation, chapter
+// selection, update notices and the background task popover state.
+type sidebarController struct {
+	app        *sidebarPort
+	shelf      *shelfController
+	tasks      *taskrun.Registry
+	updater    *updateController
+	appearance *appearanceController
+	tasksRev   ui.Signal[uint64]
+	tasksOpen  ui.Signal[bool]
+}
+
+type sidebarPort struct {
+	*appRuntime
+	commonUIActions
+}
+
+func newSidebarController(
+	a *sidebarPort,
+	shelf *shelfController,
+	tasks *taskrun.Registry,
+	updater *updateController,
+	appearance *appearanceController,
+) *sidebarController {
+	return &sidebarController{
+		app:        a,
+		shelf:      shelf,
+		tasks:      tasks,
+		updater:    updater,
+		appearance: appearance,
+	}
+}
+
+func (c *sidebarController) bumpTasks() {
+	c.tasksRev.Set(c.tasksRev.Peek() + 1)
+}
+
+// region draws the workspace rail in its narrow or wide shell slot.
+func (c *sidebarController) region(narrow bool) {
+	draw := func() {
+		c.app.sidebarRev.Get()
+		_ = c.app.routePath()
+		c.render(narrow)
+	}
+	if narrow {
+		ui.Dynamic(draw)
+		kit.VerticalRule()
+		return
+	}
+	ui.Box().Style(style.Width(SidebarWidthWide), style.Height(style.Fill)).Children(func() {
+		ui.Dynamic(draw)
+	})
+}
+
+func (c *sidebarController) render(narrow bool) {
+	s := c.app.Session()
+	showsChapters := c.showsChapters()
 	ctxKey := "shelf"
 	if showsChapters {
-		ctxKey = "chapters:" + a.session.Project.ID
+		ctxKey = "chapters:" + s.Project.ID
+	}
+	activeID := ""
+	if s != nil {
+		activeID = s.Project.ID
 	}
 	props := sidebarview.Props{
 		Narrow:            narrow,
 		NarrowWidth:       SidebarWidthNarrow,
-		UIFont:            a.uiFontFamily(),
-		WritePath:         a.bookNavPath(routeWrite),
-		ReadPath:          a.bookNavPath(routeRead),
-		WorldPath:         a.bookNavPath(routeWorld),
-		RoleplayPath:      a.bookNavPath(routeRoleplay),
+		UIFont:            c.app.uiFontFamily(),
+		ActiveSection:     activeSection(ui.Untrack(c.app.routePath)),
+		HasSession:        s != nil,
+		ActiveID:          activeID,
+		WritePath:         bookNavPath(s, routeWrite),
+		ReadPath:          bookNavPath(s, routeRead),
+		WorldPath:         bookNavPath(s, routeWorld),
+		RoleplayPath:      bookNavPath(s, routeRoleplay),
 		ShowsChapters:     showsChapters,
 		ContextKey:        ctxKey,
-		UpdateNoticeLabel: a.updateNoticeLabel(),
-		VisibleProjects:   a.shelf.visibleProjects(false),
-		IconChevron:       iconChevron,
-		IconPlus:          iconPlus,
-		IconSpark:         iconSpark,
-		MotionPress:       motionPress,
-		MotionSwap:        motionTabSwap,
-		Cover:             a.shelf,
-		Chrome:            a,
-		Nav:               a,
+		UpdateNoticeLabel: c.updateNoticeLabel(),
+		VisibleProjects:   c.shelf.visibleProjects(false),
+		Cover:             c.shelf,
+		Books:             c.shelf,
+		Updates:           c.updater,
+		Nav:               c,
+		Appearance:        c.appearance,
+		Tasks: sidebarview.TasksProps{
+			Rev:     &c.tasksRev,
+			Narrow:  narrow,
+			Open:    &c.tasksOpen,
+			Source:  c.tasks,
+			Actions: c.tasks,
+		},
 	}
-	if s := a.session; s != nil {
-		props.HasSession = true
-		props.ActiveID = s.Project.ID
+	if s != nil {
 		props.ActiveProject = s.Project
 		props.ActiveTitle = s.Project.Title
 		state := saveLabel(s)
@@ -47,193 +113,138 @@ func (a *App) sidebar(narrow bool) {
 			props.ActiveMeta = state
 		}
 	}
+	if showsChapters {
+		props.Book = c.bookProps(s)
+	} else {
+		props.Shelf = c.shelfProps(activeID)
+	}
 	sidebarview.Render(props)
 }
 
-// RenderContext renders either the open book's chapters or the shelf list.
-func (a *App) RenderContext(showsChapters bool) {
-	if showsChapters {
-		a.renderSidebarBook()
+func (c *sidebarController) bookProps(s *Session) sidebarview.BookProps {
+	startPage := 0
+	if s.BodyWindow != nil {
+		startPage = s.BodyWindow.StartPage
+	}
+	return sidebarview.BookProps{
+		Chapters:      s.Payload.Chapters,
+		TotalLength:   s.manuscriptOffset() + s.windowUTF16(),
+		BodyStartPage: startPage,
+		QuerySig:      s.reader.chapterQuerySignal(),
+		Source:        s.reader,
+		Actions:       c,
+	}
+}
+
+func (c *sidebarController) shelfProps(activeID string) sidebarview.ShelfProps {
+	return sidebarview.ShelfProps{
+		Projects:  c.shelf.sidebarProjectsMemo().Peek(),
+		ShowTrash: c.shelf.showTrashSig.Peek(),
+		ActiveID:  activeID,
+		Source:    c.shelf,
+		Cover:     c.shelf,
+		Actions:   c.shelf,
+	}
+}
+
+// OpenDestination switches to a top-level section from the sidebar rail.
+func (c *sidebarController) OpenDestination(label, path string) {
+	if path == "" {
+		if label == "创作" {
+			c.shelf.CreateProject()
+			return
+		}
+		c.app.Toast("尚未打开书项目")
+		if c.app.routePath() != "/library" {
+			c.app.switchPage("/library")
+		}
 		return
 	}
-	a.renderSidebarShelf()
-}
-
-// RenderTasks renders the sidebar's background task indicator.
-func (a *App) RenderTasks(narrow bool) {
-	sidebarview.RenderTasks(sidebarview.TasksProps{
-		Rev:         a.tasksRev,
-		Source:      a,
-		Actions:     a,
-		Narrow:      narrow,
-		Open:        a.tasksOpen,
-		MotionPress: motionPress,
-	})
-}
-
-// OpenTrash opens the trash shelf.
-func (a *App) OpenTrash() {
-	a.shelf.setShowTrash(true)
-	a.invalidateSidebar()
-	a.switchPage("/library")
-}
-
-// NewProject starts creating a new book project.
-func (a *App) NewProject() {
-	a.shelf.NewProject("")
-}
-
-// OpenProject opens a project from the sidebar switcher.
-func (a *App) OpenProject(project models.Project) {
-	a.shelf.OpenProject(project)
-}
-
-// OpenUpdates opens the About settings page where updates are managed.
-func (a *App) OpenUpdates() {
-	a.switchPage(settingsRoute(settingsTabAbout))
-}
-
-// BackToShelf leaves the trash view and returns to the library.
-func (a *App) BackToShelf() {
-	a.shelf.setShowTrash(false)
-	a.invalidateSidebar()
-	if a.router.Path() != "/library" {
-		a.switchPage("/library")
-	}
-}
-
-// SelectShelfProject opens the selected shelf project unless it is trashed.
-func (a *App) SelectShelfProject(project models.Project) {
-	if project.IsTrashed() {
-		a.switchPage("/library")
-		return
-	}
-	a.shelf.OpenProject(project)
-}
-
-// Summary returns the current background task summary.
-func (a *App) Summary() taskrun.Summary {
-	return a.tasks.Summary()
-}
-
-// Cancel requests cancellation for one background task run.
-func (a *App) Cancel(kind taskrun.Kind, run uint64) {
-	a.tasks.RequestCancel(kind, run)
-}
-
-// ClearFinished removes completed background tasks from the summary.
-func (a *App) ClearFinished() {
-	a.tasks.ClearFinished()
-}
-
-// SelectChapter navigates to a chapter from the sidebar directory.
-func (a *App) SelectChapter(index int, chapter models.Chapter) {
-	a.session.Payload.ReaderOffset = chapter.Location
-	switch current := a.router.Path(); {
-	case isManuscriptRoute(current):
-		a.goToChapter(a.session, index)
-	case isWriteRoute(current):
-		a.session.reader.JumpReaderChapter(chapter)
-		a.switchPage(routeRead(a.session.Project.ID))
-	default:
-		a.session.reader.JumpReaderChapter(chapter)
-		a.invalidateSidebar()
+	if c.app.routePath() != path {
+		c.app.switchPage(path)
 	}
 }
 
 // ActiveChapterID returns the chapter highlighted for the current page.
-func (a *App) ActiveChapterID() string {
-	if a.session == nil {
+func (c *sidebarController) ActiveChapterID() string {
+	s := c.app.Session()
+	if s == nil {
 		return ""
 	}
-	switch path := ui.Untrack(a.router.Path); {
+	switch path := ui.Untrack(c.app.routePath); {
 	case isReadRoute(path):
-		if current := a.session.reader.ReaderChapterAt(a.session.reader.readerTopOffset()); current != nil {
+		if current := s.reader.ReaderChapterAt(s.reader.readerTopOffset()); current != nil {
 			return current.ID
 		}
 	case isManuscriptRoute(path):
-		if current, ok := chapterAtCursor(a.session); ok {
+		if current, ok := chapterAtCursor(s); ok {
 			return current.ID
 		}
 	}
 	return ""
 }
 
-// FilterChapters returns chapter indexes matching the directory query.
-func (a *App) FilterChapters(query string) []int {
-	s := a.session
-	chapters := s.Payload.Chapters
-	r := s.reader
-	if r.chapterFiltered != nil && r.chapterFilterQuery == query && r.chapterFilterCount == len(chapters) {
-		return r.chapterFiltered
+// OpenChapter navigates to a chapter from the sidebar directory.
+func (c *sidebarController) OpenChapter(index int, chapter models.Chapter) {
+	s := c.app.Session()
+	if s == nil {
+		return
 	}
-	filtered := make([]int, 0, len(chapters))
-	for i, chapter := range chapters {
-		if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
-			filtered = append(filtered, i)
-		}
+	s.Payload.ReaderOffset = chapter.Location
+	switch current := c.app.routePath(); {
+	case isManuscriptRoute(current):
+		goToChapter(s, c.app, index)
+	case isWriteRoute(current):
+		s.reader.JumpReaderChapter(chapter)
+		c.app.switchPage(routeRead(s.Project.ID))
+	default:
+		s.reader.JumpReaderChapter(chapter)
+		c.app.invalidateSidebar()
 	}
-	r.chapterFilterQuery = query
-	r.chapterFilterCount = len(chapters)
-	r.chapterFiltered = filtered
-	return filtered
 }
 
-func (a *App) bookNavPath(route func(string) string) string {
-	if a.session == nil {
-		return ""
-	}
-	return route(a.session.Project.ID)
-}
-
-func (a *App) updateNoticeLabel() string {
-	version := a.updater.availableNotice()
+func (c *sidebarController) updateNoticeLabel() string {
+	version := c.updater.availableNotice()
 	if version == "" {
 		return ""
 	}
 	return "发现新版本 v" + version
 }
 
-// sidebarShowsChapters reports whether the sidebar shows the open book's
-// chapter directory. The Reader and full-screen Manuscript pages both show it.
-func (a *App) sidebarShowsChapters() bool {
-	if a.session == nil {
+// showsChapters reports whether the sidebar shows the open book's chapter
+// directory. The Reader and full-screen Manuscript pages both show it.
+func (c *sidebarController) showsChapters() bool {
+	if c.app.Session() == nil {
 		return false
 	}
-	path := ui.Untrack(a.router.Path)
+	path := ui.Untrack(c.app.routePath)
 	return isReadRoute(path) || isManuscriptRoute(path)
 }
 
-func (a *App) renderSidebarBook() {
-	s := a.session
-	chapters := s.Payload.Chapters
-	startPage := 0
-	if s.BodyWindow != nil {
-		startPage = s.BodyWindow.StartPage
+func bookNavPath(s *Session, route func(string) string) string {
+	if s == nil {
+		return ""
 	}
-	sidebarview.RenderBook(sidebarview.BookProps{
-		Chapters:        chapters,
-		TotalLength:     s.manuscriptOffset() + s.windowUTF16(),
-		BodyStartPage:   startPage,
-		QuerySig:        s.reader.chapterQuerySignal(),
-		InitialActiveID: ui.Untrack(a.ActiveChapterID),
-		MotionPress:     motionPress,
-		Source:          a,
-	})
+	return route(s.Project.ID)
 }
 
-func (a *App) renderSidebarShelf() {
-	activeID := ""
-	if a.session != nil {
-		activeID = a.session.Project.ID
+func activeSection(path string) string {
+	switch {
+	case path == "/library":
+		return "library"
+	case isWriteRoute(path):
+		return "write"
+	case isReadRoute(path) || isTranslateRoute(path):
+		return "read"
+	case isWorldRoute(path):
+		return "world"
+	case isRoleplayRoute(path):
+		return "roleplay"
+	case path == "/universe":
+		return "universe"
+	case path == "/settings" || strings.HasPrefix(path, "/materials/"):
+		return "settings"
+	default:
+		return ""
 	}
-	sidebarview.RenderShelf(sidebarview.ShelfProps{
-		Projects:    a.shelf.sidebarProjectsMemo().Peek(),
-		ShowTrash:   a.shelf.showTrashSig.Peek(),
-		ActiveID:    activeID,
-		MotionPress: motionPress,
-		Source:      a.shelf,
-		Cover:       a.shelf,
-		Actions:     a,
-	})
 }

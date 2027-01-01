@@ -16,6 +16,7 @@ import (
 // themeCacheState caches the theme pairs and per-surface themes built for the
 // current appearance settings.
 type themeCacheState struct {
+	md                     markdown.Options
 	cachedThemeDark        bool
 	cachedThemeName        string
 	cachedUIFont           models.ReaderFontChoice

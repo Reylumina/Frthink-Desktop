@@ -85,8 +85,8 @@
       "isPending": 2
     },
     "architectureMetrics": {
-      "appFiles": 105,
-      "appMethods": 128,
+      "appFiles": 104,
+      "appMethods": 96,
       "sessionMethods": 83,
       "appInvalidates": 6,
       "appLLMCalls": 0,
@@ -97,7 +97,7 @@
       "appInternalImports": 34,
       "engineReexportAliases": 0,
       "viewFuncProps": 154,
-      "maxFileLines": 788
+      "maxFileLines": 714
     }
   },
   "history": [
@@ -599,9 +599,22 @@
       },
       "after": {
         "appBackrefs": 0,
-        "appMethods": 128,
+        "appMethods": 127,
         "sessionMethods": 83,
-        "maxFileLines": 788
+        "maxFileLines": 714
+      }
+    },
+    {
+      "name": "Sidebar and Navigation Ownership",
+      "before": {
+        "appFiles": 105,
+        "appMethods": 127,
+        "sessionMethods": 83
+      },
+      "after": {
+        "appFiles": 104,
+        "appMethods": 96,
+        "sessionMethods": 83
       }
     }
   ]

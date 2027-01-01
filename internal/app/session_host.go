@@ -6,6 +6,7 @@ import (
 	mygo "github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/readerview"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
@@ -16,6 +17,88 @@ type sessionSaveHost interface {
 	Error(string)
 	invalidateSidebar()
 	replaceProject(models.Project)
+}
+
+type uiActions interface {
+	Toast(string)
+	Error(string)
+	Invalidate()
+	invalidateSidebar()
+}
+
+type uiNavigation interface {
+	pushPage(string)
+	switchPage(string)
+	replacePage(string)
+	goBack(string)
+	ShowSettings()
+}
+
+type uiLayout interface {
+	pageWidth() float32
+	contentWidth() float32
+	detailWidth() float32
+	indexWidth() float32
+	uiFontFamily() string
+}
+
+type projectActions interface {
+	SaveSession()
+	exportProject(models.Project)
+	exportProjectBody(models.Project)
+	resetBookState(models.Project)
+	updateWindowTitle()
+}
+
+type settingsSaverHost interface {
+	scheduleSettingsSave()
+	saveNow() error
+	replaceProject(models.Project)
+}
+
+type diagnosticActions interface {
+	recordDiagnostic(models.DiagnosticEvent)
+	bumpSignal(*ui.Signal[uint64])
+}
+
+type providerRuntimeActions interface {
+	readyProvider(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
+	providerRuntime() *runtime.ProviderRuntime
+}
+
+type generationActions interface {
+	generationFinished(*Session, string, generationStats)
+	generationFailed(string, error, generationStats)
+	promptSources(*Session, bool) []models.LocalSourceDocument
+}
+
+type clipboardActions interface {
+	copyMessageText(string)
+}
+
+type typographyActions interface {
+	BodyTypography() readerview.Typography
+}
+
+type deskViewActions interface {
+	manuscriptEditor(*Session) ui.Element
+	moreMenuButton(string, string, func(*popMenu)) ui.Element
+	workbenchHeading(string, string)
+	workbenchHeadingDynamic(string, func() string)
+}
+
+type themeActions interface {
+	ApplyTheme()
+}
+
+type commonUIActions interface {
+	uiActions
+	uiNavigation
+	uiLayout
+	diagnosticActions
+	settingsSaverHost
+	themeActions
+	providerRuntimeActions
 }
 
 type sessionPersistenceHost interface {
@@ -224,16 +307,11 @@ type readerHost interface {
 	setReaderDisplayTypography(size, lineHeight, gap float64)
 }
 
-// Workspace returns the active workspace service.
-func (a *App) Workspace() *workspace.Service {
-	return a.ws
-}
-
-func (a *App) bumpSignal(sig *ui.Signal[uint64]) {
-	if a == nil || sig == nil || a.closed.Load() {
+func (s *appLifecycleState) bumpSignal(sig *ui.Signal[uint64]) {
+	if s == nil || sig == nil || s.closed.Load() {
 		return
 	}
-	a.postSignal(func() {
+	s.postSignal(func() {
 		sig.Set(sig.Peek() + 1)
 	})
 }

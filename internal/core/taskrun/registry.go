@@ -140,17 +140,16 @@ func (r *Registry) SetCancel(kind Kind, run uint64, cancel func()) {
 }
 
 // RequestCancel marks the running entry as canceled and invokes its registered
-// cancel callback (outside the mutex) if present. Returns true if a running
-// entry matched and was canceled.
-func (r *Registry) RequestCancel(kind Kind, run uint64) bool {
+// cancel callback (outside the mutex) if present.
+func (r *Registry) RequestCancel(kind Kind, run uint64) {
 	if r == nil {
-		return false
+		return
 	}
 	r.mu.Lock()
 	rec, ok := r.records[kind]
 	if !ok || rec.entry.Status != StatusRunning || (run != 0 && rec.entry.Run != run) {
 		r.mu.Unlock()
-		return false
+		return
 	}
 	cancelFn := rec.cancel
 	rec.cancel = nil
@@ -166,33 +165,27 @@ func (r *Registry) RequestCancel(kind Kind, run uint64) bool {
 	if cb != nil {
 		cb()
 	}
-	return true
 }
 
 // ClearFinished removes all non-running entries and notifies listeners if any
-// were removed. It returns the number of entries cleared.
-func (r *Registry) ClearFinished() int {
+// were removed.
+func (r *Registry) ClearFinished() {
 	if r == nil {
-		return 0
+		return
 	}
 	r.mu.Lock()
-	removed := 0
+	removed := false
 	for kind, rec := range r.records {
 		if rec.entry.Status != StatusRunning {
 			delete(r.records, kind)
-			removed++
+			removed = true
 		}
-	}
-	if removed == 0 {
-		r.mu.Unlock()
-		return 0
 	}
 	cb := r.onChange
 	r.mu.Unlock()
-	if cb != nil {
+	if removed && cb != nil {
 		cb()
 	}
-	return removed
 }
 
 // Progress updates progress fields for kind if run matches the active entry.

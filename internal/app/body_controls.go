@@ -93,24 +93,23 @@ func continuationAnchorLabel(s *Session) string {
 }
 
 func (c *writerController) bodyMenuPanel(s *Session, panel ui.Element) {
-	a := c.app
 	panel = kit.StylePopover(panel, 252, Space3)
 	panel.Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(func() {
-			bodyMenuHeader(a)
+			c.bodyMenuHeader()
 			c.bodyRangeControls(s)
 			kit.HairlineRule()
 			c.continuationAnchorControls(s)
-			bodyFileActions(a, s)
+			c.bodyFileActions(s)
 		})
 	})
 }
 
-func bodyMenuHeader(a *writerPort) {
+func (c *writerController) bodyMenuHeader() {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		ui.Text("正文").Style(style.FontSize(TypeSmallSize), style.FontWeight(600), style.Grow(1))
 		kit.TextAction("收起").OnClick(func() {
-			writeSignal(a, a.writer.bodyMenuOpen, false)
+			writeSignal(c.app, c.bodyMenuOpen, false)
 		})
 	})
 }
@@ -261,15 +260,15 @@ func (c *writerController) continuationAnchorControls(s *Session) {
 	})
 }
 
-func bodyFileActions(a *writerPort, s *Session) {
+func (c *writerController) bodyFileActions(s *Session) {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
 		kit.TextAction("导入正文…").OnClick(func() {
-			writeSignal(a, a.writer.bodyMenuOpen, false)
-			a.writer.importManuscript(s)
+			writeSignal(c.app, c.bodyMenuOpen, false)
+			c.importManuscript(s)
 		})
 		kit.TextAction("导出正文…").OnClick(func() {
-			writeSignal(a, a.writer.bodyMenuOpen, false)
-			a.writer.exportManuscript(s)
+			writeSignal(c.app, c.bodyMenuOpen, false)
+			c.exportManuscript(s)
 		})
 	})
 }

@@ -76,46 +76,20 @@ type pcCoreController struct {
 }
 
 type pcCorePort struct {
-	*appLifecycleState
-	*appSessionState
-	*settingsService
-	ws            *workspace.Service
-	ai            *runtime.ProviderRuntime
-	diagnostics   *diagnostics.Recorder
-	confirm       *confirmController
-	fileDialog    *fileDialogController
-	providerCtrl  *providersController
-	shelf         *shelfController
-	world         *worldController
-	fnError       func(string)
-	fnToast       func(string)
-	fnCopy        func(string)
-	fnSchedule    func()
-	fnReady       func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
-	fnInvalidate  func()
-	fnReplaceProj func(models.Project)
-	fnBumpSignal  func(*ui.Signal[uint64])
+	*appRuntime
+	pcCoreActions
+	diagnostics  *diagnostics.Recorder
+	confirm      *confirmController
+	fileDialog   *fileDialogController
+	providerCtrl *providersController
+	shelf        *shelfController
+	world        *worldController
 }
 
-func (p *pcCorePort) Error(text string) { p.fnError(text) }
-
-func (p *pcCorePort) Toast(text string) { p.fnToast(text) }
-
-func (p *pcCorePort) copyMessageText(text string) { p.fnCopy(text) }
-
-func (p *pcCorePort) scheduleSettingsSave() { p.fnSchedule() }
-
-func (p *pcCorePort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
-	return p.fnReady(provider)
+type pcCoreActions interface {
+	commonUIActions
+	clipboardActions
 }
-
-func (p *pcCorePort) Workspace() *workspace.Service { return p.ws }
-
-func (p *pcCorePort) invalidateSidebar() { p.fnInvalidate() }
-
-func (p *pcCorePort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
-
-func (p *pcCorePort) bumpSignal(sig *ui.Signal[uint64]) { p.fnBumpSignal(sig) }
 
 func (c *pcCoreController) bumpRev() {
 	if c.app.closed.Load() {
@@ -138,7 +112,7 @@ func (c *pcCoreController) initServer() {
 			c.confirmBodyConflict(projectID, recovery)
 		})
 	})
-	c.pcCore.ConfigureProviderRuntime(c.app.ai, c.loadCoreProviderConfig)
+	c.pcCore.ConfigureProviderRuntime(c.app.providerRuntime(), c.loadCoreProviderConfig)
 	c.refreshRuntime()
 }
 
@@ -417,7 +391,7 @@ func (c *pcCoreController) runRemoteOp(fn func(ctx context.Context, cfg workspac
 
 func (c *pcCoreController) testRemoteCore() {
 	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
-		st, err := c.app.ai.TestRemoteCore(ctx, cfg)
+		st, err := c.app.providerRuntime().TestRemoteCore(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -440,7 +414,7 @@ func (c *pcCoreController) testRemoteCore() {
 
 func (c *pcCoreController) refreshRemoteModels() {
 	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
-		modelsList, err := c.app.ai.ListRemoteLocalModels(ctx, cfg)
+		modelsList, err := c.app.providerRuntime().ListRemoteLocalModels(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -454,7 +428,7 @@ func (c *pcCoreController) refreshRemoteModels() {
 
 func (c *pcCoreController) refreshRemoteTasks() {
 	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
-		tasks, err := c.app.ai.ListRemoteTranslationTasks(ctx, cfg)
+		tasks, err := c.app.providerRuntime().ListRemoteTranslationTasks(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -472,9 +446,9 @@ func (c *pcCoreController) controlRemoteTask(id string, pause bool) {
 			err     error
 		)
 		if pause {
-			updated, err = c.app.ai.PauseRemoteTranslationTask(ctx, cfg, id)
+			updated, err = c.app.providerRuntime().PauseRemoteTranslationTask(ctx, cfg, id)
 		} else {
-			updated, err = c.app.ai.ResumeRemoteTranslationTask(ctx, cfg, id)
+			updated, err = c.app.providerRuntime().ResumeRemoteTranslationTask(ctx, cfg, id)
 		}
 		if err != nil {
 			return err

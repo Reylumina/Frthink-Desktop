@@ -14,7 +14,7 @@ import (
 
 func (c *shelfController) ensureSessionForRoute() {
 	a := c.app
-	path := ui.Untrack(a.router.Path)
+	path := ui.Untrack(a.routePath)
 	id := projectIDFromPath(path)
 	if id == "" {
 		return
@@ -281,7 +281,7 @@ func (c *shelfController) applyProjectSnapshot(snapshot projectSnapshot) {
 		c.pendingRoute = ""
 		c.pendingRouteSwitch = false
 		a.Error(snapshot.failed.Error())
-		if a.router.Path() != "/library" {
+		if a.routePath() != "/library" {
 			a.replacePage("/library")
 		}
 		return

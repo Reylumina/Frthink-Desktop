@@ -14,29 +14,32 @@ import (
 	"frthink/internal/textutil"
 )
 
-// BookSource supplies chapter directory state for the open book.
+// BookSource supplies the chapter directory search for the open book.
 type BookSource interface {
-	ActiveChapterID() string
 	FilterChapters(query string) []int
-	SelectChapter(index int, chapter models.Chapter)
+}
+
+// ChapterActions tracks the active chapter and opens chapters from the directory.
+type ChapterActions interface {
+	ActiveChapterID() string
+	OpenChapter(index int, chapter models.Chapter)
 }
 
 // BookProps describes the open book's chapter directory shown in the sidebar.
 type BookProps struct {
-	Chapters        []models.Chapter
-	TotalLength     int
-	BodyStartPage   int
-	QuerySig        *ui.Signal[string]
-	InitialActiveID string
-	MotionPress     style.Attr
-	Source          BookSource
+	Chapters      []models.Chapter
+	TotalLength   int
+	BodyStartPage int
+	QuerySig      *ui.Signal[string]
+	Source        BookSource
+	Actions       ChapterActions
 }
 
 // RenderBook renders the searchable, virtualized chapter TOC list.
 func RenderBook(p BookProps) {
 	c := ui.Current()
 	// Reading the caret's chapter must not subscribe the rail to selection.
-	activeSig := ui.NewSignal(p.InitialActiveID)
+	activeSig := ui.NewSignal(ui.Untrack(p.Actions.ActiveChapterID))
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
@@ -126,7 +129,7 @@ func renderChapterList(c *ui.Context, p BookProps, filtered []int, activeSig *ui
 	}
 	scrollToActive(activeSig.Peek())
 	ui.AfterFrame(func() {
-		next := p.Source.ActiveChapterID()
+		next := p.Actions.ActiveChapterID()
 		if next == activeSig.Peek() {
 			return
 		}
@@ -154,7 +157,7 @@ func renderChapterRow(c *ui.Context, p BookProps, index int, activeSig *ui.Signa
 		style.Justify(style.Start),
 		style.Align(style.Center),
 		style.Radius(design.RadiusTight),
-		p.MotionPress,
+		kit.MotionPress,
 		kit.DeskStyle(c, func(pal design.Palette) style.Attr {
 			if active() {
 				return style.Background(pal.Selected)
@@ -201,7 +204,7 @@ func renderChapterRow(c *ui.Context, p BookProps, index int, activeSig *ui.Signa
 		)
 	})
 	row.OnClick(func() {
-		p.Source.SelectChapter(index, chapter)
+		p.Actions.OpenChapter(index, chapter)
 	})
 }
 
@@ -218,13 +221,12 @@ type ShelfActions interface {
 
 // ShelfProps describes the sidebar shelf/trash book list.
 type ShelfProps struct {
-	Projects    []models.Project
-	ShowTrash   bool
-	ActiveID    string
-	MotionPress style.Attr
-	Source      ShelfSource
-	Cover       Cover
-	Actions     ShelfActions
+	Projects  []models.Project
+	ShowTrash bool
+	ActiveID  string
+	Source    ShelfSource
+	Cover     Cover
+	Actions   ShelfActions
 }
 
 // RenderShelf renders the sidebar's "other books" or "trash" list.
@@ -285,7 +287,7 @@ func renderShelfRow(c *ui.Context, p ShelfProps, project models.Project) {
 		style.Gap(design.Space3),
 		style.Align(style.Center),
 		style.Radius(design.RadiusControl),
-		p.MotionPress,
+		kit.MotionPress,
 		kit.DeskStyle(c, func(pal design.Palette) style.Attr {
 			if active {
 				return style.Background(pal.Selected)

@@ -113,7 +113,7 @@ func (c *providersController) syncCredentialPool(providerID string) {
 			keys = append(keys, key)
 		}
 	}
-	c.app.ai.SetCredentialPool(providerID, keys)
+	c.app.providerRuntime().SetCredentialPool(providerID, keys)
 }
 
 func (c *providersController) syncAllCredentialPools() {

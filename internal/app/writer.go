@@ -15,7 +15,6 @@ import (
 	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
-	"frthink/internal/engine/runtime"
 	"frthink/internal/engine/workspace"
 	"frthink/internal/kit"
 	"frthink/internal/textutil"
@@ -77,107 +76,29 @@ type writerController struct {
 }
 
 type writerPort struct {
-	*appLifecycleState
-	*appSessionState
-	*settingsService
-	ws              *workspace.Service
-	ai              *runtime.ProviderRuntime
-	md              *markdown.Options
-	themes          *themeCacheState
-	archive         *archiveController
-	confirm         *confirmController
-	fileDialog      *fileDialogController
-	overflowMenuKey *ui.Signal[string]
-	pcCoreCtrl      *pcCoreController
-	providerCtrl    *providersController
-	rewrite         *rewriteController
-	settingsCtrl    *settingsController
-	shelf           *shelfController
-	world           *worldController
-	writer          *writerController
-	fnError         func(string)
-	fnToast         func(string)
-	fnInvalidate    func()
-	fnReplaceProj   func(models.Project)
-	fnBumpSignal    func(*ui.Signal[uint64])
-	fnDiagnostic    func(models.DiagnosticEvent)
-	fnReady         func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
-	fnGenFinished   func(*Session, string, generationStats)
-	fnGenFailed     func(string, error, generationStats)
-	fnPrompts       func(*Session, bool) []models.LocalSourceDocument
-	fnCopy          func(string)
-	fnScheduleSave  func()
-	fnStepChapter   func(*Session, int)
-	fnManuscript    func(*Session) ui.Element
-	fnMoreMenu      func(string, string, func(*popMenu)) ui.Element
-	fnHeading       func(string, string)
-	fnHeadingDyn    func(string, func() string)
-	fnUIFont        func() string
-	fnPageWidth     func() float32
-	fnShowSettings  func()
-	fnPushPage      func(string)
-	fnTypography    func() readerview.Typography
+	*appRuntime
+	writerActions
+	archive      *archiveController
+	confirm      *confirmController
+	fileDialog   *fileDialogController
+	pcCoreCtrl   *pcCoreController
+	providerCtrl *providersController
+	rewrite      *rewriteController
+	settingsCtrl *settingsController
+	shelf        *shelfController
+	world        *worldController
 }
 
-func (p *writerPort) Error(text string) { p.fnError(text) }
-
-func (p *writerPort) Toast(text string) { p.fnToast(text) }
-
-func (p *writerPort) invalidateSidebar() { p.fnInvalidate() }
-
-func (p *writerPort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
-
-func (p *writerPort) bumpSignal(sig *ui.Signal[uint64]) { p.fnBumpSignal(sig) }
-
-func (p *writerPort) recordDiagnostic(ev models.DiagnosticEvent) { p.fnDiagnostic(ev) }
-
-func (p *writerPort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
-	return p.fnReady(provider)
+type writerActions interface {
+	commonUIActions
+	projectActions
+	generationActions
+	clipboardActions
+	typographyActions
+	deskViewActions
 }
 
 func (p *writerPort) Workspace() *workspace.Service { return p.ws }
-
-func (p *writerPort) providerRuntime() *runtime.ProviderRuntime { return p.ai }
-
-func (p *writerPort) generationFinished(s *Session, messageID string, stats generationStats) {
-	p.fnGenFinished(s, messageID, stats)
-}
-
-func (p *writerPort) generationFailed(messageID string, err error, stats generationStats) {
-	p.fnGenFailed(messageID, err, stats)
-}
-
-func (p *writerPort) promptSources(s *Session, clone bool) []models.LocalSourceDocument {
-	return p.fnPrompts(s, clone)
-}
-
-func (p *writerPort) copyMessageText(text string) { p.fnCopy(text) }
-
-func (p *writerPort) scheduleSettingsSave() { p.fnScheduleSave() }
-
-func (p *writerPort) stepChapter(s *Session, delta int) { p.fnStepChapter(s, delta) }
-
-func (p *writerPort) manuscriptEditor(s *Session) ui.Element { return p.fnManuscript(s) }
-
-func (p *writerPort) moreMenuButton(key, label string, build func(*popMenu)) ui.Element {
-	return p.fnMoreMenu(key, label, build)
-}
-
-func (p *writerPort) workbenchHeading(title, meta string) { p.fnHeading(title, meta) }
-
-func (p *writerPort) workbenchHeadingDynamic(title string, meta func() string) {
-	p.fnHeadingDyn(title, meta)
-}
-
-func (p *writerPort) uiFontFamily() string { return p.fnUIFont() }
-
-func (p *writerPort) pageWidth() float32 { return p.fnPageWidth() }
-
-func (p *writerPort) ShowSettings() { p.fnShowSettings() }
-
-func (p *writerPort) pushPage(path string) { p.fnPushPage(path) }
-
-func (p *writerPort) BodyTypography() readerview.Typography { return p.fnTypography() }
 
 func (c *writerController) reset() {
 	a := c.app
@@ -226,7 +147,7 @@ func (c *writerController) writer(id string) {
 	c.session = s
 	s.Sync(a)
 	ui.Watch(ctx.Theme, func(theme, _ *ui.Theme) {
-		a.md.Theme = chatMarkdownTheme(a.themes, a.BodyTypography(), a.settings.ThemeName, theme)
+		a.themes.md.Theme = chatMarkdownTheme(&a.themes, a.BodyTypography(), a.settings.ThemeName, theme)
 	})
 	narrow := isNarrow() || a.pageWidth() < 900
 
@@ -347,7 +268,7 @@ func (c *writerController) ChapterTitle() string {
 }
 
 func (c *writerController) StepChapter(delta int) {
-	c.app.stepChapter(c.session, delta)
+	stepChapter(c.session, c.app, delta)
 }
 
 func (c *writerController) CloseSidebar() {

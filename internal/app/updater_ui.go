@@ -157,6 +157,11 @@ func (u *updateController) availableNotice() string {
 	return u.available.Version
 }
 
+// OpenUpdates opens the About settings page where updates are managed.
+func (u *updateController) OpenUpdates() {
+	u.host.switchPage(settingsRoute(settingsTabAbout))
+}
+
 func (u *updateController) runCheck(silent bool) {
 	if u.stage == updateStageChecking || u.stage == updateStageDownloading {
 		return

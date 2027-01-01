@@ -406,16 +406,16 @@ func (c *writerController) sendEnhanced(s *Session) {
 			})
 		}
 		writingModel := runtime.ResolveRoleModel(settingsSnap, providerSnap, models.ModelRolePrimary)
-		_, _, remoteEnabled := a.ai.RemoteCore()
+		_, _, remoteEnabled := a.providerRuntime().RemoteCore()
 		var (
 			res enhance.Result
 			err error
 		)
 		if strings.HasPrefix(writingModel, "core-local/") && remoteEnabled {
 			reviewModel := runtime.ResolveRoleModel(settingsSnap, providerSnap, models.ModelRoleStyleEdit)
-			res, err = a.ai.RunRemoteEnhancedWriting(ctx, s.Project.ID, in, writingModel, reviewModel, onStep)
+			res, err = a.providerRuntime().RunRemoteEnhancedWriting(ctx, s.Project.ID, in, writingModel, reviewModel, onStep)
 		} else {
-			res, err = a.ai.RunEnhancedWriting(ctx, settingsSnap, providerSnap, apiKey, in, onStep)
+			res, err = a.providerRuntime().RunEnhancedWriting(ctx, settingsSnap, providerSnap, apiKey, in, onStep)
 		}
 		a.Update(func() {
 			if c.enhancedRunSeq != runID {

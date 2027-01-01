@@ -163,8 +163,22 @@
   `mergeImportedSettings` into the archive controller, and replaced
   `chatMarkdownTheme` with a shared function; replaced cross-controller
   `fullImportBusy` access with a shared import-state object and narrowed
-  signal helpers to `signalPoster`. `app_backrefs` 17 -> 0, `app_methods`
-  135 -> 128, `max_file_lines` 699 -> 788 (budget 800).
+  signal helpers to `signalPoster`. Follow-up replaced the port `fn*` mirrors
+  with shared `appRuntime` state plus reusable capability interfaces; port
+  field counts dropped from 38/40/28/22/19/9 to 13/11/11/11/8/4.
+  `app_backrefs` 17 -> 0, `app_methods` 135 -> 127, `max_file_lines`
+  699 -> 714 (budget 800).
+- **Sidebar and navigation ownership**: moved nav rendering and task/context
+  composition into `sidebarview`, deleted `internal/app/nav.go`; wired the
+  task registry directly into the sidebar (dropping unused return values on
+  `RequestCancel`/`ClearFinished` while retaining request-cancel semantics);
+  moved trash/shelf/update actions into `shelfController` and
+  `updateController`, the appearance cycle button into `appearanceController`,
+  chapter filtering into `sessionReader`, and rail/chapter/task state into
+  `sidebarController`; moved page/sidebar invalidation and `bumpSignal` to the
+  embedded lifecycle state, and made manuscript chapter navigation package
+  helpers instead of `App`/`Session` methods. `app_files` 105 -> 104,
+  `app_methods` 127 -> 96, `session_methods` held at 83.
 
 ## Deferred / Technical Debt
 

@@ -21,21 +21,27 @@ type Cover interface {
 	RenderCover(project models.Project, width, height float32)
 }
 
-// Chrome renders the sidebar's chrome slots and navigation rows.
-type Chrome interface {
-	NavRow(glyph *ui.SVG, label, path string)
-	NavIcon(glyph *ui.SVG, label, path string)
-	AppearanceButton()
-	RenderContext(showsChapters bool)
-	RenderTasks(narrow bool)
+// BookSwitcherActions handles the book switcher menu and the narrow rail's
+// new-project button.
+type BookSwitcherActions interface {
+	OpenTrash()
+	CreateProject()
+	OpenProject(models.Project)
 }
 
-// NavigationActions handles sidebar navigation actions.
-type NavigationActions interface {
-	OpenTrash()
-	NewProject()
-	OpenProject(models.Project)
+// UpdateActions opens the update management page from the sidebar notice.
+type UpdateActions interface {
 	OpenUpdates()
+}
+
+// DestinationActions navigates between the workbench's top-level sections.
+type DestinationActions interface {
+	OpenDestination(label, path string)
+}
+
+// AppearanceControl draws the light/dark/system cycling button.
+type AppearanceControl interface {
+	AppearanceButton()
 }
 
 // Props describes everything the sidebar rail needs from its owner.
@@ -43,6 +49,8 @@ type Props struct {
 	Narrow      bool
 	NarrowWidth float32
 	UIFont      string
+
+	ActiveSection string
 
 	HasSession    bool
 	ActiveID      string
@@ -62,15 +70,15 @@ type Props struct {
 
 	VisibleProjects []models.Project
 
-	IconChevron *ui.SVG
-	IconPlus    *ui.SVG
-	IconSpark   *ui.SVG
-	MotionPress style.Attr
-	MotionSwap  style.Attr
+	Cover      Cover
+	Books      BookSwitcherActions
+	Updates    UpdateActions
+	Nav        DestinationActions
+	Appearance AppearanceControl
 
-	Cover  Cover
-	Chrome Chrome
-	Nav    NavigationActions
+	Book  BookProps
+	Shelf ShelfProps
+	Tasks TasksProps
 }
 
 // Render builds either the narrow icon rail or the wide workspace sidebar.
@@ -91,9 +99,13 @@ func Render(p Props) {
 			style.Grow(1),
 			style.MinHeight(0),
 			style.Padding(design.Space2, design.Space3, 0, design.Space4),
-			p.MotionSwap,
+			kit.MotionTabSwap,
 		).Children(func() {
-			p.Chrome.RenderContext(p.ShowsChapters)
+			if p.ShowsChapters {
+				RenderBook(p.Book)
+				return
+			}
+			RenderShelf(p.Shelf)
 		})
 		renderFooter(p)
 	})
@@ -121,7 +133,7 @@ func renderBookSwitcher(p Props) {
 			)
 		}),
 		style.Pressed(style.Scale(0.985)),
-		p.MotionPress,
+		kit.MotionPress,
 	)
 	button.Description(title)
 	button.Children(func() {
@@ -142,7 +154,7 @@ func renderBookSwitcher(p Props) {
 				style.MaxLines(1),
 			)
 		}
-		ui.Icon(p.IconChevron).Style(
+		ui.Icon(kit.IconChevron).Style(
 			style.Width(15),
 			style.Height(15),
 			kit.TextMuted(),
@@ -150,10 +162,10 @@ func renderBookSwitcher(p Props) {
 	})
 	button.Menu(func(m *ui.Menu) {
 		m.Item("回收站").OnClick(func() {
-			p.Nav.OpenTrash()
+			p.Books.OpenTrash()
 		})
 		m.Item("新建书项目").OnClick(func() {
-			p.Nav.NewProject()
+			p.Books.CreateProject()
 		})
 		m.Separator()
 		for _, project := range p.VisibleProjects {
@@ -162,7 +174,7 @@ func renderBookSwitcher(p Props) {
 				label = "● " + label
 			}
 			m.Item(label).OnClick(func() {
-				p.Nav.OpenProject(project)
+				p.Books.OpenProject(project)
 			})
 		}
 	})
@@ -182,12 +194,9 @@ func renderWorkbench(p Props) {
 				style.MaxLines(1),
 			)
 		})
-		p.Chrome.NavRow(nil, "书架", "/library")
-		p.Chrome.NavRow(nil, "创作", p.WritePath)
-		p.Chrome.NavRow(nil, "阅读", p.ReadPath)
-		p.Chrome.NavRow(nil, "世界", p.WorldPath)
-		p.Chrome.NavRow(nil, "演绎", p.RoleplayPath)
-		p.Chrome.NavRow(nil, "宇宙", "/universe")
+		for _, dest := range workbenchDestinations(p) {
+			renderNavRow(p, dest)
+		}
 	})
 }
 
@@ -198,13 +207,13 @@ func renderFooter(p Props) {
 		style.Gap(design.Space2),
 	).Children(func() {
 		kit.HairlineRule()
-		p.Chrome.RenderTasks(p.Narrow)
+		RenderTasks(p.Tasks)
 		renderUpdateNotice(p)
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space1)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				p.Chrome.NavRow(nil, "设置", "/settings")
+				renderNavRow(p, navDestination{key: "settings", label: "设置", path: "/settings"})
 			})
-			p.Chrome.AppearanceButton()
+			p.Appearance.AppearanceButton()
 		})
 	})
 }
@@ -225,29 +234,26 @@ func renderRail(p Props) {
 			style.Background(style.Transparent),
 			kit.HoverBg(),
 			style.Pressed(style.Scale(0.97)),
-			p.MotionPress,
+			kit.MotionPress,
 		).Tooltip("新建书项目")
 		newBook.Children(func() {
-			ui.Icon(p.IconPlus).Style(
+			ui.Icon(kit.IconPlus).Style(
 				style.Width(18),
 				style.Height(18),
 				kit.TextAccent(),
 			)
 		})
 		newBook.OnClick(func() {
-			p.Nav.NewProject()
+			p.Books.CreateProject()
 		})
 		ui.Spacer().Style(style.Grow(1))
-		p.Chrome.NavIcon(nil, "书架", "/library")
-		p.Chrome.NavIcon(nil, "创作", p.WritePath)
-		p.Chrome.NavIcon(nil, "阅读", p.ReadPath)
-		p.Chrome.NavIcon(nil, "世界", p.WorldPath)
-		p.Chrome.NavIcon(nil, "演绎", p.RoleplayPath)
-		p.Chrome.NavIcon(nil, "宇宙", "/universe")
-		p.Chrome.AppearanceButton()
-		p.Chrome.RenderTasks(p.Narrow)
+		for _, dest := range workbenchDestinations(p) {
+			renderNavIcon(p, dest)
+		}
+		p.Appearance.AppearanceButton()
+		RenderTasks(p.Tasks)
 		renderRailUpdateNotice(p)
-		p.Chrome.NavIcon(nil, "设置", "/settings")
+		renderNavIcon(p, navDestination{key: "settings", label: "设置", path: "/settings"})
 	})
 }
 
@@ -268,7 +274,7 @@ func renderUpdateNotice(p Props) {
 			return style.Hover(style.Background(pal.Selection))
 		}),
 		style.Pressed(style.Scale(0.985)),
-		p.MotionPress,
+		kit.MotionPress,
 	).Tooltip("查看更新日志并更新")
 	item.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space3)).Children(func() {
@@ -278,7 +284,7 @@ func renderUpdateNotice(p Props) {
 				style.Justify(style.Center),
 				style.Align(style.Start),
 			).Children(func() {
-				ui.Icon(p.IconSpark).Style(
+				ui.Icon(kit.IconSpark).Style(
 					style.Width(16),
 					style.Height(16),
 					kit.TextAccent(),
@@ -294,7 +300,7 @@ func renderUpdateNotice(p Props) {
 		})
 	})
 	item.OnClick(func() {
-		p.Nav.OpenUpdates()
+		p.Updates.OpenUpdates()
 	})
 }
 
@@ -311,16 +317,16 @@ func renderRailUpdateNotice(p Props) {
 		style.Radius(design.RadiusControl),
 		style.Background(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Selection })),
 		style.Pressed(style.Scale(0.96)),
-		p.MotionPress,
+		kit.MotionPress,
 	).Tooltip(p.UpdateNoticeLabel)
 	item.Children(func() {
-		ui.Icon(p.IconSpark).Style(
+		ui.Icon(kit.IconSpark).Style(
 			style.Width(18),
 			style.Height(18),
 			kit.TextAccent(),
 		)
 	})
 	item.OnClick(func() {
-		p.Nav.OpenUpdates()
+		p.Updates.OpenUpdates()
 	})
 }

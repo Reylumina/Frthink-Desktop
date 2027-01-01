@@ -65,7 +65,7 @@ func (c *worldController) startWorldRefresh(s *Session) {
 			c.finishWorldRefreshEarly(s, run, earlyMessage)
 			return
 		}
-		result := c.app.ai.RunWorldRefresh(
+		result := c.app.providerRuntime().RunWorldRefresh(
 			refreshCtx,
 			providerCopy,
 			apiKey,
@@ -302,7 +302,7 @@ func (c *worldController) startMaterialExtract(s *Session, mode workflow.Materia
 			c.finishWorldRefreshEarly(s, run, "当前正文为空，无法执行"+label+"。")
 			return
 		}
-		res := c.app.ai.RunMaterialExtract(extractCtx, settingsCopy, providerCopy, apiKey, mode, &worldCopy, manuscript, instruction, func(done, total int) {
+		res := c.app.providerRuntime().RunMaterialExtract(extractCtx, settingsCopy, providerCopy, apiKey, mode, &worldCopy, manuscript, instruction, func(done, total int) {
 			c.app.Update(func() {
 				if c.app.session != s || !c.worldTask.Current(run) {
 					return
@@ -364,7 +364,7 @@ func (c *worldController) controlHeavyJob(action string) {
 	if jobID == "" || c.app == nil || c.app.pcCoreCtrl == nil {
 		return
 	}
-	cfg, ai := c.app.pcCoreCtrl.remoteConfig(), c.app.ai
+	cfg, ai := c.app.pcCoreCtrl.remoteConfig(), c.app.providerRuntime()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -589,7 +589,7 @@ func (c *worldController) applyHeavyReview(s *Session) {
 	if pending.usedRemoteCore && len(pending.patch.Conflicts) > 0 {
 		cfg := pending.remoteCfg
 		conflicts := slices.Clone(pending.patch.Conflicts)
-		ai := c.app.ai
+		ai := c.app.providerRuntime()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()

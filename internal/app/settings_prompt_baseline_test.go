@@ -65,22 +65,15 @@ func TestBaselineSettingsPromptWorldBuildState(t *testing.T) {
 
 func renderBaselineSettingsPrompt(t *testing.T, settings models.AppSettings) *ui.Tester {
 	t.Helper()
-	app := &App{router: ui.NewRouter("/materials/prompts")}
-	app.settingsService = newSettings(settings)
+	rt := &appRuntime{
+		appLifecycleState: &appLifecycleState{router: ui.NewRouter("/materials/prompts")},
+		appSessionState:   &appSessionState{},
+		settingsService:   newSettings(settings),
+	}
+	app := &App{appRuntime: rt}
 	controller := newSettingsController(&settingsPort{
-		appLifecycleState: &app.appLifecycleState,
-		appSessionState:   &app.appSessionState,
-		settingsService:   app.settingsService,
-		router:            app.router,
-		toast:             app.Toast,
-		schedule:          app.scheduleSettingsSave,
-		save:              app.saveNow,
-		fnReplace:         app.replacePage,
-		fnGoBack:          app.goBack,
-		fnPush:            app.pushPage,
-		fnPageWidth:       app.pageWidth,
-		fnContent:         app.contentWidth,
-		fnUIFont:          app.uiFontFamily,
+		appRuntime:      rt,
+		commonUIActions: app,
 	})
 	tt := ui.NewTester(func() {
 		controller.settingsPromptPage()

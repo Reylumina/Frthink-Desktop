@@ -442,6 +442,24 @@ func (r *sessionReader) JumpReaderChapter(chapter models.Chapter) {
 	r.JumpReaderToOffset(chapter.Location)
 }
 
+// FilterChapters returns chapter indexes matching the directory query.
+func (r *sessionReader) FilterChapters(query string) []int {
+	chapters := r.session.Payload.Chapters
+	if r.chapterFiltered != nil && r.chapterFilterQuery == query && r.chapterFilterCount == len(chapters) {
+		return r.chapterFiltered
+	}
+	filtered := make([]int, 0, len(chapters))
+	for i, chapter := range chapters {
+		if query == "" || strings.Contains(strings.ToLower(chapter.Title), query) {
+			filtered = append(filtered, i)
+		}
+	}
+	r.chapterFilterQuery = query
+	r.chapterFilterCount = len(chapters)
+	r.chapterFiltered = filtered
+	return filtered
+}
+
 func (r *sessionReader) readerBookmarks() []models.ReaderBookmark {
 	if len(r.session.Payload.ReaderBookmarks) > 0 {
 		return r.session.Payload.ReaderBookmarks

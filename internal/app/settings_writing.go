@@ -18,7 +18,7 @@ var summaryThresholds = []int{80, 90, 95}
 
 func (c *settingsController) settingsWritingBody() {
 	a := c.app
-	path := ui.Untrack(a.router.Path)
+	path := ui.Untrack(a.routePath)
 	switch {
 	case strings.HasPrefix(path, "/materials/skills"):
 		c.settingsSkillsPage()

@@ -38,7 +38,7 @@ func (c *pcCoreController) ensureRemoteLoaded() {
 	c.remoteTailscale = cfg.TailscaleBaseURL
 	c.remoteRelay = cfg.RemoteBaseURL
 	c.remoteLauncher = cfg.LauncherURL
-	c.app.ai.SetRemoteCore(cfg.EffectiveBaseURL(), cfg.Token, cfg.Enabled)
+	c.app.providerRuntime().SetRemoteCore(cfg.EffectiveBaseURL(), cfg.Token, cfg.Enabled)
 }
 
 func (c *pcCoreController) remoteConfig() workspace.RemoteCoreConfig {
@@ -77,7 +77,7 @@ func (c *pcCoreController) saveRemoteConfig() {
 		return
 	}
 	c.remoteErr = ""
-	c.app.ai.SetRemoteCore(cfg.EffectiveBaseURL(), cfg.Token, cfg.Enabled)
+	c.app.providerRuntime().SetRemoteCore(cfg.EffectiveBaseURL(), cfg.Token, cfg.Enabled)
 	c.app.Toast("已保存远端 PC Core 连接")
 	c.bumpRev()
 }
@@ -206,7 +206,7 @@ func (c *pcCoreController) loadCoreDistillConfig() (workflow.DistillConfig, erro
 		InputBudgetTokens:     state.inputBudgetTokens,
 		ReservedOutputTokens:  state.reservedOutputTokens,
 		ContextWindowTokens:   state.contextWindowTokens,
-		NewClient:             c.app.ai.NewClient,
+		NewClient:             c.app.providerRuntime().NewClient,
 	}, nil
 }
 
@@ -342,7 +342,7 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 			})
 		}
 		if useRemote {
-			patch, err := c.app.ai.RunRemoteDistillation(chunkCtx, remoteCfg, projectID, manuscript, distillModel, baseline, onProgress)
+			patch, err := c.app.providerRuntime().RunRemoteDistillation(chunkCtx, remoteCfg, projectID, manuscript, distillModel, baseline, onProgress)
 			if err == nil || chunkCtx.Err() != nil {
 				return heavyDistillResult{sourceHash: sourceHash, patch: patch, usedRemoteCore: true, remoteCfg: remoteCfg}, err
 			}
@@ -481,7 +481,7 @@ func (c *pcCoreController) startQuickDistillation(s *Session) {
 		if err != nil {
 			return distill.QuickResult{}, err
 		}
-		return c.app.ai.RunQuickDistill(ctx, settingsCopy, providerCopy, apiKey, runtime.QuickDistillInput{
+		return c.app.providerRuntime().RunQuickDistill(ctx, settingsCopy, providerCopy, apiKey, runtime.QuickDistillInput{
 			TaskID:             taskID,
 			Manuscript:         manuscript,
 			BodyRevision:       bodyRev,

@@ -21,18 +21,17 @@ type TaskSource interface {
 
 // TaskActions handles background task controls.
 type TaskActions interface {
-	Cancel(kind taskrun.Kind, run uint64)
+	RequestCancel(kind taskrun.Kind, run uint64)
 	ClearFinished()
 }
 
 // TasksProps describes the sidebar background task indicator wiring.
 type TasksProps struct {
-	Rev         *ui.Signal[uint64]
-	Narrow      bool
-	Open        *ui.Signal[bool]
-	MotionPress style.Attr
-	Source      TaskSource
-	Actions     TaskActions
+	Rev     *ui.Signal[uint64]
+	Narrow  bool
+	Open    *ui.Signal[bool]
+	Source  TaskSource
+	Actions TaskActions
 }
 
 type taskIndicator struct {
@@ -134,7 +133,7 @@ func RenderTasks(p TasksProps) {
 			return style.Hover(style.Background(pal.Hover))
 		}),
 		style.Pressed(style.Scale(0.985)),
-		p.MotionPress,
+		kit.MotionPress,
 	)
 	if p.Narrow {
 		anchor.Style(
@@ -255,7 +254,7 @@ func renderTaskRow(entry taskrun.Entry, actions TaskActions) {
 			kit.StatusBadge(TaskStatusLabel(entry.Status), taskStatusTone(entry.Status))
 			if entry.Status == taskrun.StatusRunning && entry.CanCancel {
 				kit.TextAction("停止").Label("停止" + title).OnClick(func() {
-					actions.Cancel(entry.Kind, entry.Run)
+					actions.RequestCancel(entry.Kind, entry.Run)
 				})
 			}
 		})

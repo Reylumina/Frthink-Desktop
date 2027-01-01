@@ -9,8 +9,6 @@ import (
 
 	"frthink/internal/app/libraryview"
 	"frthink/internal/core/models"
-	"frthink/internal/engine/runtime"
-	"frthink/internal/engine/workspace"
 )
 
 // shelfController owns the shelf's project list, reactive memos, cover cache,
@@ -51,91 +49,20 @@ type shelfController struct {
 }
 
 type shelfPort struct {
-	*appLifecycleState
-	*appSessionState
-	*settingsService
-	ws              *workspace.Service
-	router          *ui.Router
-	archive         *archiveController
-	bookInfo        *bookInfoController
-	confirm         *confirmController
-	corpus          *corpusController
-	overflowMenuKey *ui.Signal[string]
-	pcCoreCtrl      *pcCoreController
-	promptReview    *promptReviewController
-	railHidden      *ui.Signal[bool]
-	rewrite         *rewriteController
-	rules           *rulesController
-	world           *worldController
-	writer          *writerController
-	fnError         func(string)
-	fnToast         func(string)
-	fnInvalidate    func()
-	fnSidebar       func()
-	fnSaveSession   func()
-	fnPush          func(string)
-	fnReplace       func(string)
-	fnSwitch        func(string)
-	fnExport        func(models.Project)
-	fnExportBody    func(models.Project)
-	fnResetBook     func(models.Project)
-	fnGoBack        func(string)
-	fnScheduleSave  func()
-	fnBumpSignal    func(*ui.Signal[uint64])
-	fnReplaceProj   func(models.Project)
-	fnDiagnostic    func(models.DiagnosticEvent)
-	fnReady         func(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
-	fnRuntime       func() *runtime.ProviderRuntime
-	fnUIFont        func() string
-	fnContentWidth  func() float32
-	fnUpdateTitle   func()
+	*appRuntime
+	commonUIActions
+	projectActions
+	archive      *archiveController
+	bookInfo     *bookInfoController
+	confirm      *confirmController
+	corpus       *corpusController
+	pcCoreCtrl   *pcCoreController
+	promptReview *promptReviewController
+	rewrite      *rewriteController
+	rules        *rulesController
+	world        *worldController
+	writer       *writerController
 }
-
-func (p *shelfPort) Error(text string) { p.fnError(text) }
-
-func (p *shelfPort) Toast(text string) { p.fnToast(text) }
-
-func (p *shelfPort) Invalidate() { p.fnInvalidate() }
-
-func (p *shelfPort) invalidateSidebar() { p.fnSidebar() }
-
-func (p *shelfPort) SaveSession() { p.fnSaveSession() }
-
-func (p *shelfPort) pushPage(path string) { p.fnPush(path) }
-
-func (p *shelfPort) replacePage(path string) { p.fnReplace(path) }
-
-func (p *shelfPort) switchPage(path string) { p.fnSwitch(path) }
-
-func (p *shelfPort) exportProject(project models.Project) { p.fnExport(project) }
-
-func (p *shelfPort) exportProjectBody(project models.Project) { p.fnExportBody(project) }
-
-func (p *shelfPort) resetBookState(project models.Project) { p.fnResetBook(project) }
-
-func (p *shelfPort) Workspace() *workspace.Service { return p.ws }
-
-func (p *shelfPort) goBack(fallback string) { p.fnGoBack(fallback) }
-
-func (p *shelfPort) scheduleSettingsSave() { p.fnScheduleSave() }
-
-func (p *shelfPort) bumpSignal(sig *ui.Signal[uint64]) { p.fnBumpSignal(sig) }
-
-func (p *shelfPort) replaceProject(project models.Project) { p.fnReplaceProj(project) }
-
-func (p *shelfPort) recordDiagnostic(ev models.DiagnosticEvent) { p.fnDiagnostic(ev) }
-
-func (p *shelfPort) readyProvider(provider *models.ProviderSetting) (*models.ProviderSetting, string, bool) {
-	return p.fnReady(provider)
-}
-
-func (p *shelfPort) providerRuntime() *runtime.ProviderRuntime { return p.fnRuntime() }
-
-func (p *shelfPort) uiFontFamily() string { return p.fnUIFont() }
-
-func (p *shelfPort) contentWidth() float32 { return p.fnContentWidth() }
-
-func (p *shelfPort) updateWindowTitle() { p.fnUpdateTitle() }
 
 func newShelfController(a *shelfPort) *shelfController {
 	return &shelfController{
@@ -313,6 +240,31 @@ func (c *shelfController) ProjectCover(project models.Project) libraryview.Cover
 func (c *shelfController) ToggleTrash() {
 	c.setShowTrash(!c.showTrashSig.Peek())
 	c.app.invalidateSidebar()
+}
+
+// OpenTrash reveals the trash shelf and routes to the library page.
+func (c *shelfController) OpenTrash() {
+	c.setShowTrash(true)
+	c.app.invalidateSidebar()
+	c.app.switchPage("/library")
+}
+
+// BackToShelf leaves the trash view and returns to the library.
+func (c *shelfController) BackToShelf() {
+	c.setShowTrash(false)
+	c.app.invalidateSidebar()
+	if c.app.routePath() != "/library" {
+		c.app.switchPage("/library")
+	}
+}
+
+// SelectShelfProject opens the selected shelf project unless it is trashed.
+func (c *shelfController) SelectShelfProject(project models.Project) {
+	if project.IsTrashed() {
+		c.app.switchPage("/library")
+		return
+	}
+	c.OpenProject(project)
 }
 
 func (c *shelfController) ImportArchive() {

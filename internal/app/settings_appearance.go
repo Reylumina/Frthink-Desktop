@@ -1,17 +1,18 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/readerview"
 	"frthink/internal/app/settingsview"
 	"frthink/internal/core/models"
 	"frthink/internal/design"
+	"frthink/internal/kit"
 )
 
 type appearanceHost interface {
 	BodyTypography() readerview.Typography
-	AppearanceButton()
 	scheduleSettingsSave()
 	ApplyTheme()
 	invalidateSidebar()
@@ -82,7 +83,7 @@ func (c *appearanceController) globalSettings() {
 	settingsview.AppearanceControls(settingsview.AppearanceControlsProps{
 		ThemeMode:     c.themeMode,
 		ThemeFamily:   c.themeFamily,
-		CycleButton:   c.host.AppearanceButton,
+		CycleButton:   c.AppearanceButton,
 		OnSelectTheme: c.selectThemeName,
 		UIFont:        &settings.UIFont,
 		ReaderFont:    &settings.ReaderFont,
@@ -101,6 +102,64 @@ func (c *appearanceController) globalSettings() {
 			c.host.scheduleSettingsSave()
 			c.bumpPreview()
 		},
+	})
+}
+
+// AppearanceButton is the 3-in-1 System / Light / Dark cycling icon.
+func (c *appearanceController) AppearanceButton() {
+	ctx := ui.Current()
+	mode := c.themeMode
+	glyph := func() *ui.SVG {
+		switch mode.Get() {
+		case models.ThemeLight:
+			return iconThemeLight
+		case models.ThemeDark:
+			return iconThemeDark
+		default:
+			return iconThemeSystem
+		}
+	}
+	tip := func() string {
+		switch mode.Get() {
+		case models.ThemeLight:
+			return "外观：浅色（点击切换深色）"
+		case models.ThemeDark:
+			return "外观：深色（点击切换跟随系统）"
+		default:
+			return "外观：跟随系统（点击切换浅色）"
+		}
+	}
+	btn := kit.Clickable().Label("切换外观").Style(
+		style.Width(34),
+		style.Height(34),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Radius(RadiusControl),
+		style.Background(style.Transparent),
+		style.Pressed(style.Scale(0.95)),
+		motionPress,
+		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+			return style.Hover(style.Background(p.Hover))
+		}),
+	).Tooltip(tip)
+	btn.Children(func() {
+		ui.Icon(glyph).Style(
+			style.Width(16),
+			style.Height(16),
+			style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkMuted })),
+		)
+	})
+	btn.OnClick(func() {
+		switch mode.Peek() {
+		case models.ThemeLight:
+			c.settings.settings.Theme = models.ThemeDark
+		case models.ThemeDark:
+			c.settings.settings.Theme = models.ThemeSystem
+		default:
+			c.settings.settings.Theme = models.ThemeLight
+		}
+		c.host.scheduleSettingsSave()
+		c.host.ApplyTheme()
 	})
 }
 

@@ -260,7 +260,7 @@ func (c *pcCoreController) startRemoteTaskPoll(s *Session, task models.ManagedTr
 				return
 			}
 			reqCtx, reqCancel := context.WithTimeout(ctx, 15*time.Second)
-			updated, err := a.ai.GetRemoteTranslationTask(reqCtx, cfg, taskID, cursor, 16)
+			updated, err := a.providerRuntime().GetRemoteTranslationTask(reqCtx, cfg, taskID, cursor, 16)
 			reqCancel()
 			if err != nil {
 				if ctx.Err() != nil {
