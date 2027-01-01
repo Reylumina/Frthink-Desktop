@@ -9,6 +9,17 @@ change in a way an older client cannot read.
 
 Release notes live in `dist/RELEASE-<version>.md`, tagged as `v<version>` in Git.
 
+## [0.5.64] 2027-01-02
+
+### Changed
+
+- **代码结构与边界收敛**: Migrated view action callbacks to narrow controller-implemented interfaces across settings, worldbook, writer, roleplay and related views; split core/engine and app complexity hotspots; removed duplicate implementations, forwarding shells and hand-written standard-library substitutes. Strict lint 241 -> 0, `view_func_props` 142 -> 0, `app_invalidates` 1 -> 0.
+- **工具链与门禁**: Locked the gate to Go `1.27.5` and MyGo `v1.0.0-beta.20`, added `.golangci.yml`, and brought the gate tools themselves under strict lint. Tests expanded to 54 files / 210 functions across 21 packages with new baseline, regression and golden coverage; normalized `go.sum` to LF.
+
+### Fixed
+
+- **快速蒸馏断点续跑**: Resuming a quick-distillation task with a completed stage-4 checkpoint now returns the cached facts/report directly instead of resetting `Status` to running, rewinding `Stage` or issuing duplicate model requests.
+
 ## [0.5.63] 2026-12-31
 
 ### Added
