@@ -11,7 +11,7 @@ import (
 func (s *settingsService) BodyTypography() readerview.Typography {
 	typography := readerview.Typography{
 		Font:         s.settings.ReaderFont,
-		FontFamily:   s.readerFontFamily(),
+		FontFamily:   fontFamilyFor(s.settings.ReaderFont),
 		FontSize:     s.settings.EffectiveReaderFontSize(),
 		LineHeight:   s.settings.EffectiveReaderLineHeight(),
 		ParagraphGap: s.settings.EffectiveReaderParagraphGap(),

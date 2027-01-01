@@ -45,7 +45,7 @@ type roleplayHost interface {
 	sessionPersistenceHost
 	pageWidth() float32
 	contentWidth() float32
-	uiFontFamily() string
+	uiFontSignal() *ui.Signal[string]
 	settingsDocument() *models.AppSettings
 	readyProvider(*models.ProviderSetting) (*models.ProviderSetting, string, bool)
 }
@@ -203,7 +203,7 @@ func (c *roleplayController) page(id string) {
 	c.loadForProject(s)
 
 	roleplayview.Render(roleplayview.Props{
-		UIFont:             c.host.uiFontFamily(),
+		UIFont:             c.host.uiFontSignal(),
 		ProjectTitle:       s.Project.Title,
 		Narrow:             isNarrow() || c.host.pageWidth() < 760,
 		ContentWidth:       c.host.contentWidth(),

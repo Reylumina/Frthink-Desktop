@@ -32,26 +32,9 @@ func (r *ProviderRuntime) RunRoleplayTransition(
 	}
 	session.World.Normalize()
 
-	dest := strings.TrimSpace(targetLocationID)
-	slots := advanceSlots
-	if resume && session.PendingTransition != nil {
-		if dest == "" {
-			dest = strings.TrimSpace(session.PendingTransition.DestinationID)
-		}
-		if slots <= 0 {
-			slots = session.PendingTransition.AdvanceSlots
-		}
-	}
-
-	moving := dest != "" && dest != session.World.PlayerLocationID
-	if dest != "" && !hasRoleplayLocation(session.World.Locations, dest) {
-		return roleplay.Turn{}, errors.New("地点不存在")
-	}
-	if slots <= 0 && moving {
-		slots = roleplay.RouteCost(session.World, session.World.PlayerLocationID, dest)
-	}
-	if !moving && slots <= 0 {
-		slots = 1
+	dest, slots, moving, err := resolveTransitionTarget(session, targetLocationID, advanceSlots, resume)
+	if err != nil {
+		return roleplay.Turn{}, err
 	}
 
 	req := roleplay.TransitionRequest{
@@ -70,6 +53,51 @@ func (r *ProviderRuntime) RunRoleplayTransition(
 	pred := roleplay.ParseTransitionPrediction(raw)
 
 	now := models.Now()
+	action, input := transitionActionInput(session, dest, slots, moving, resume)
+	if pred.StopForPlayer {
+		return applyTransitionStop(session, pred, dest, slots, action, input, chars, now), nil
+	}
+	if !moving && len(session.World.TimeLockEventIDs) > 0 {
+		return roleplay.Turn{}, errors.New("当前现场事件未解决，暂无法推进时间")
+	}
+	return applyTransitionArrival(session, pred, dest, slots, moving, action, input, chars, now), nil
+}
+
+func resolveTransitionTarget(
+	session *roleplay.Session,
+	targetLocationID string,
+	advanceSlots int,
+	resume bool,
+) (dest string, slots int, moving bool, err error) {
+	dest = strings.TrimSpace(targetLocationID)
+	slots = advanceSlots
+	if resume && session.PendingTransition != nil {
+		if dest == "" {
+			dest = strings.TrimSpace(session.PendingTransition.DestinationID)
+		}
+		if slots <= 0 {
+			slots = session.PendingTransition.AdvanceSlots
+		}
+	}
+	moving = dest != "" && dest != session.World.PlayerLocationID
+	if dest != "" && !hasRoleplayLocation(session.World.Locations, dest) {
+		return "", 0, false, errors.New("地点不存在")
+	}
+	if slots <= 0 && moving {
+		slots = roleplay.RouteCost(session.World, session.World.PlayerLocationID, dest)
+	}
+	if !moving && slots <= 0 {
+		slots = 1
+	}
+	return dest, slots, moving, nil
+}
+
+func transitionActionInput(
+	session *roleplay.Session,
+	dest string,
+	slots int,
+	moving, resume bool,
+) (roleplay.ActionType, string) {
 	action := roleplay.ActionTime
 	input := fmt.Sprintf("推进 %d 时段", slots)
 	if moving {
@@ -79,52 +107,63 @@ func (r *ProviderRuntime) RunRoleplayTransition(
 	if resume {
 		input = "继续前往：" + input
 	}
+	return action, input
+}
 
+func applyTransitionStop(
+	session *roleplay.Session,
+	pred roleplay.TransitionPrediction,
+	dest string,
+	slots int,
+	action roleplay.ActionType,
+	input string,
+	chars []models.CharacterCard,
+	now models.Date,
+) roleplay.Turn {
 	var changes []string
-	if pred.StopForPlayer {
-		elapsed := max(pred.ElapsedSlots, 0)
-		if slots > 0 {
-			elapsed = min(elapsed, slots)
-		}
-		if midLoc := strings.TrimSpace(pred.ArrivedLocationID); midLoc != "" && midLoc != dest && hasRoleplayLocation(session.World.Locations, midLoc) {
-			session.World.PlayerLocationID = midLoc
-			session.World.PlayerHiddenInSpotID = ""
-			changes = append(changes, "中途停留："+roleplayLocationName(session.World.Locations, midLoc))
-		}
-		if elapsed > 0 {
-			session.World.Clock = roleplay.AdvanceClock(session.World.Clock, elapsed)
-			changes = append(changes, fmt.Sprintf("时间推进至：%s", session.World.Clock.Label()))
-			if len(chars) > 0 {
-				changes = append(changes, roleplay.AdvanceCharacterSchedules(&session.World, chars)...)
-			}
-		}
-		changes = append(changes, roleplay.EvaluateStoryArcs(&session.World)...)
-		remaining := max(slots-elapsed, 0)
-		reason := cmp.Or(strings.TrimSpace(pred.StopReason), "途中遭遇事件，暂缓前往")
-		session.PendingTransition = &roleplay.PendingTransition{
-			Time:          session.World.Clock.Label(),
-			DestinationID: dest,
-			AdvanceSlots:  remaining,
-			Reason:        reason,
-		}
-		changes = append(changes, "转场暂停："+reason)
-		turn := roleplay.Turn{
-			ID:        models.NewID(),
-			Action:    action,
-			Input:     input,
-			Narration: cmp.Or(strings.TrimSpace(pred.Narration), reason),
-			Changes:   changes,
-			CreatedAt: now,
-		}
-		session.Turns = append(session.Turns, turn)
-		session.Revision++
-		session.UpdatedAt = now
-		return turn, nil
+	elapsed := max(pred.ElapsedSlots, 0)
+	if slots > 0 {
+		elapsed = min(elapsed, slots)
 	}
+	if midLoc := strings.TrimSpace(pred.ArrivedLocationID); midLoc != "" && midLoc != dest && hasRoleplayLocation(session.World.Locations, midLoc) {
+		session.World.PlayerLocationID = midLoc
+		session.World.PlayerHiddenInSpotID = ""
+		changes = append(changes, "中途停留："+roleplayLocationName(session.World.Locations, midLoc))
+	}
+	changes = advanceTransitionWorld(session, chars, elapsed, changes)
+	changes = append(changes, roleplay.EvaluateStoryArcs(&session.World)...)
+	remaining := max(slots-elapsed, 0)
+	reason := cmp.Or(strings.TrimSpace(pred.StopReason), "途中遭遇事件，暂缓前往")
+	session.PendingTransition = &roleplay.PendingTransition{
+		Time:          session.World.Clock.Label(),
+		DestinationID: dest,
+		AdvanceSlots:  remaining,
+		Reason:        reason,
+	}
+	changes = append(changes, "转场暂停："+reason)
+	turn := roleplay.Turn{
+		ID:        models.NewID(),
+		Action:    action,
+		Input:     input,
+		Narration: cmp.Or(strings.TrimSpace(pred.Narration), reason),
+		Changes:   changes,
+		CreatedAt: now,
+	}
+	return recordTransitionTurn(session, turn, now)
+}
 
-	if !moving && len(session.World.TimeLockEventIDs) > 0 {
-		return roleplay.Turn{}, errors.New("当前现场事件未解决，暂无法推进时间")
-	}
+func applyTransitionArrival(
+	session *roleplay.Session,
+	pred roleplay.TransitionPrediction,
+	dest string,
+	slots int,
+	moving bool,
+	action roleplay.ActionType,
+	input string,
+	chars []models.CharacterCard,
+	now models.Date,
+) roleplay.Turn {
+	var changes []string
 	if moving {
 		session.World.PlayerLocationID = dest
 		session.World.PlayerHiddenInSpotID = ""
@@ -134,16 +173,9 @@ func (r *ProviderRuntime) RunRoleplayTransition(
 	if pred.ElapsedSlots > 0 {
 		elapsed = pred.ElapsedSlots
 	}
-	if elapsed > 0 {
-		session.World.Clock = roleplay.AdvanceClock(session.World.Clock, elapsed)
-		changes = append(changes, fmt.Sprintf("时间推进至：%s", session.World.Clock.Label()))
-		if len(chars) > 0 {
-			changes = append(changes, roleplay.AdvanceCharacterSchedules(&session.World, chars)...)
-		}
-	}
+	changes = advanceTransitionWorld(session, chars, elapsed, changes)
 	changes = append(changes, roleplay.EvaluateStoryArcs(&session.World)...)
 	session.PendingTransition = nil
-
 	turn := roleplay.Turn{
 		ID:        models.NewID(),
 		Action:    action,
@@ -152,10 +184,31 @@ func (r *ProviderRuntime) RunRoleplayTransition(
 		Changes:   changes,
 		CreatedAt: now,
 	}
+	return recordTransitionTurn(session, turn, now)
+}
+
+func advanceTransitionWorld(
+	session *roleplay.Session,
+	chars []models.CharacterCard,
+	elapsed int,
+	changes []string,
+) []string {
+	if elapsed <= 0 {
+		return changes
+	}
+	session.World.Clock = roleplay.AdvanceClock(session.World.Clock, elapsed)
+	changes = append(changes, fmt.Sprintf("时间推进至：%s", session.World.Clock.Label()))
+	if len(chars) > 0 {
+		changes = append(changes, roleplay.AdvanceCharacterSchedules(&session.World, chars)...)
+	}
+	return changes
+}
+
+func recordTransitionTurn(session *roleplay.Session, turn roleplay.Turn, now models.Date) roleplay.Turn {
 	session.Turns = append(session.Turns, turn)
 	session.Revision++
 	session.UpdatedAt = now
-	return turn, nil
+	return turn
 }
 
 func hasRoleplayLocation(locs []roleplay.Location, id string) bool {

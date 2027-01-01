@@ -98,53 +98,69 @@ func Render(template string, values map[string]string) string {
 		return template
 	}
 	if len(values) <= 2 {
-		type pair struct {
-			placeholder string
-			value       string
-		}
-		var pairs [2]pair
+		var pairs [2]templateReplacement
 		pairCount := 0
-		size := len(template)
 		for key, value := range values {
-			placeholder := "{{" + key + "}}"
-			pairs[pairCount] = pair{placeholder: placeholder, value: value}
+			pairs[pairCount] = templateReplacement{placeholder: "{{" + key + "}}", value: value}
 			pairCount++
-			if len(value) > len(placeholder) {
-				size += (len(value) - len(placeholder)) * strings.Count(template, placeholder)
-			}
 		}
-		var out strings.Builder
-		out.Grow(size)
-		pos := 0
-		for pos < len(template) {
-			bestIndex := -1
-			bestPair := -1
-			for index := range pairCount {
-				candidate := pairs[index]
-				offset := strings.Index(template[pos:], candidate.placeholder)
-				if offset < 0 {
-					continue
-				}
-				at := pos + offset
-				if bestIndex < 0 || at < bestIndex ||
-					(at == bestIndex && len(candidate.placeholder) > len(pairs[bestPair].placeholder)) {
-					bestIndex = at
-					bestPair = index
-				}
-			}
-			if bestPair < 0 {
-				if pos == 0 {
-					return template
-				}
-				out.WriteString(template[pos:])
-				break
-			}
-			out.WriteString(template[pos:bestIndex])
-			out.WriteString(pairs[bestPair].value)
-			pos = bestIndex + len(pairs[bestPair].placeholder)
-		}
-		return out.String()
+		return renderSmallTemplate(template, pairs[:pairCount])
 	}
+	return renderLargeTemplate(template, values)
+}
+
+type templateReplacement struct {
+	placeholder string
+	value       string
+}
+
+func renderSmallTemplate(template string, pairs []templateReplacement) string {
+	var out strings.Builder
+	out.Grow(estimatedRenderedSize(template, pairs))
+	pos := 0
+	for pos < len(template) {
+		bestIndex, bestPair := nextTemplateMatch(template, pos, pairs)
+		if bestPair < 0 {
+			if pos == 0 {
+				return template
+			}
+			out.WriteString(template[pos:])
+			break
+		}
+		out.WriteString(template[pos:bestIndex])
+		out.WriteString(pairs[bestPair].value)
+		pos = bestIndex + len(pairs[bestPair].placeholder)
+	}
+	return out.String()
+}
+
+func estimatedRenderedSize(template string, pairs []templateReplacement) int {
+	size := len(template)
+	for _, pair := range pairs {
+		if len(pair.value) > len(pair.placeholder) {
+			size += (len(pair.value) - len(pair.placeholder)) * strings.Count(template, pair.placeholder)
+		}
+	}
+	return size
+}
+
+func nextTemplateMatch(template string, pos int, pairs []templateReplacement) (bestIndex, bestPair int) {
+	bestIndex, bestPair = -1, -1
+	for index, candidate := range pairs {
+		offset := strings.Index(template[pos:], candidate.placeholder)
+		if offset < 0 {
+			continue
+		}
+		at := pos + offset
+		if bestIndex < 0 || at < bestIndex ||
+			(at == bestIndex && len(candidate.placeholder) > len(pairs[bestPair].placeholder)) {
+			bestIndex, bestPair = at, index
+		}
+	}
+	return bestIndex, bestPair
+}
+
+func renderLargeTemplate(template string, values map[string]string) string {
 	pairs := make([]string, 0, len(values)*2)
 	for key, value := range values {
 		pairs = append(pairs, "{{"+key+"}}", value)
@@ -152,56 +168,71 @@ func Render(template string, values map[string]string) string {
 	return strings.NewReplacer(pairs...).Replace(template)
 }
 
-// CharacterBlockForAnchor renders one character card (P11) aligned with Android
-// v0.8.405. When trimForAnchor is true (continuationAnchorOffset >= 0), goals,
-// aliases, and custom entries are omitted.
-func CharacterBlockForAnchor(card models.CharacterCard, trimForAnchor bool) string {
-	name := models.SingleLine(card.Name)
-	var lines []string
-	if name != "" {
-		lines = append(lines, "# "+name)
-	}
-	addField := func(label, val string) {
-		if s := models.SingleLine(val); s != "" {
-			lines = append(lines, label+"："+s)
-		}
-	}
+type characterBlockBuilder struct {
+	lines []string
+}
 
-	addField("身份", card.Identity)
-	addField("性格", card.Personality)
-	addField("说话方式", card.Voice)
-	for _, sample := range card.VoiceSamples {
-		addField("对白示例", sample)
+func (b *characterBlockBuilder) addField(label, val string) {
+	if s := models.SingleLine(val); s != "" {
+		b.lines = append(b.lines, label+"："+s)
 	}
-	addField("边界", card.Boundaries)
-	if !trimForAnchor {
-		addField("目标", card.Goals)
-		aliases := make([]string, 0, len(card.Aliases))
-		for _, alias := range card.Aliases {
-			if s := models.SingleLine(alias); s != "" {
-				aliases = append(aliases, s)
-			}
-		}
-		if len(aliases) > 0 {
-			lines = append(lines, "别名："+strings.Join(aliases, "、"))
-		}
-		for _, entry := range card.CustomEntries {
-			title := models.SingleLine(entry.Title)
-			body := models.SingleLine(entry.Body)
-			if title != "" && body != "" {
-				lines = append(lines, title+"："+body)
-			}
-		}
-	}
+}
 
-	hasFields := (name == "" && len(lines) > 0) || (name != "" && len(lines) > 1)
+func (b *characterBlockBuilder) addAliases(aliases []string) {
+	singles := make([]string, 0, len(aliases))
+	for _, alias := range aliases {
+		if s := models.SingleLine(alias); s != "" {
+			singles = append(singles, s)
+		}
+	}
+	if len(singles) > 0 {
+		b.lines = append(b.lines, "别名："+strings.Join(singles, "、"))
+	}
+}
+
+func (b *characterBlockBuilder) addCustomEntries(entries []models.CharacterCardCustomEntry) {
+	for _, entry := range entries {
+		title := models.SingleLine(entry.Title)
+		body := models.SingleLine(entry.Body)
+		if title != "" && body != "" {
+			b.lines = append(b.lines, title+"："+body)
+		}
+	}
+}
+
+func (b *characterBlockBuilder) render(name string) string {
+	hasFields := (name == "" && len(b.lines) > 0) || (name != "" && len(b.lines) > 1)
 	if !hasFields {
 		if name == "" {
 			return ""
 		}
 		return "# " + name + "\n（仅保留姓名与视角身份）"
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(b.lines, "\n")
+}
+
+// CharacterBlockForAnchor renders one character card (P11) aligned with Android
+// v0.8.405. When trimForAnchor is true (continuationAnchorOffset >= 0), goals,
+// aliases, and custom entries are omitted.
+func CharacterBlockForAnchor(card models.CharacterCard, trimForAnchor bool) string {
+	name := models.SingleLine(card.Name)
+	var b characterBlockBuilder
+	if name != "" {
+		b.lines = append(b.lines, "# "+name)
+	}
+	b.addField("身份", card.Identity)
+	b.addField("性格", card.Personality)
+	b.addField("说话方式", card.Voice)
+	for _, sample := range card.VoiceSamples {
+		b.addField("对白示例", sample)
+	}
+	b.addField("边界", card.Boundaries)
+	if !trimForAnchor {
+		b.addField("目标", card.Goals)
+		b.addAliases(card.Aliases)
+		b.addCustomEntries(card.CustomEntries)
+	}
+	return b.render(name)
 }
 
 // CharacterBaseline renders the read-only baseline line for P30.

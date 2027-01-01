@@ -96,85 +96,103 @@ func (c *Anthropic) makeRequest(ctx context.Context, subpath string, body []byte
 }
 
 func (c *Anthropic) requestBody(request Request) ([]byte, error) {
-	systemParts := make([]string, 0, 1)
-	chat := make([]anthropicMessage, 0, len(request.Messages))
-	appendBlock := func(role string, block map[string]any) {
-		if len(chat) > 0 && chat[len(chat)-1].Role == role {
-			chat[len(chat)-1].Content = append(chat[len(chat)-1].Content, block)
-			return
-		}
-		chat = append(chat, anthropicMessage{Role: role, Content: []map[string]any{block}})
-	}
-	for _, message := range request.Messages {
-		switch message.Role {
-		case "system":
-			if strings.TrimSpace(message.Content) != "" {
-				systemParts = append(systemParts, message.Content)
-			}
-		case "tool":
-			appendBlock("user", map[string]any{
-				"type":        "tool_result",
-				"tool_use_id": message.ToolCallID,
-				"content":     message.Content,
-			})
-		case "assistant":
-			if strings.TrimSpace(message.Content) != "" {
-				appendBlock("assistant", map[string]any{"type": "text", "text": message.Content})
-			}
-			for _, call := range message.ToolCalls {
-				var input any = map[string]any{}
-				if strings.TrimSpace(call.Arguments) != "" {
-					if err := json.Unmarshal([]byte(call.Arguments), &input); err != nil {
-						input = map[string]any{}
-					}
-				}
-				appendBlock("assistant", map[string]any{
-					"type":  "tool_use",
-					"id":    call.ID,
-					"name":  call.FunctionName,
-					"input": input,
-				})
-			}
-		default:
-			if strings.TrimSpace(message.Content) == "" {
-				continue
-			}
-			appendBlock("user", map[string]any{"type": "text", "text": message.Content})
-		}
-	}
-	if len(chat) == 0 {
-		chat = append(chat, anthropicMessage{Role: "user", Content: []map[string]any{{"type": "text", "text": " "}}})
-	}
-	if chat[0].Role == "assistant" {
-		chat = append([]anthropicMessage{{Role: "user", Content: []map[string]any{{"type": "text", "text": " "}}}}, chat...)
-	}
-
+	systemParts, chat := buildAnthropicConversation(request.Messages)
 	body := map[string]any{
 		"model":      request.Model,
 		"max_tokens": max(1, request.MaxTokens),
 		"messages":   chat,
 		"stream":     request.Stream,
 	}
-	systemTokens := 0
-	if len(systemParts) > 0 {
-		systemText := strings.Join(systemParts, "\n\n")
-		systemTokens = Estimate(systemText)
-		if systemTokens >= 1024 {
-			body["system"] = []map[string]any{{
-				"type":          "text",
-				"text":          systemText,
-				"cache_control": map[string]any{"type": "ephemeral"},
-			}}
-		} else {
-			body["system"] = systemText
-		}
-	}
+	systemTokens := applyAnthropicSystem(body, systemParts)
 	if len(chat) >= 2 {
 		markHistoryBreakpoint(chat)
 	}
 	forcesTool := applyAnthropicTools(body, request, systemTokens)
 	applyAnthropicThinking(body, request, c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()), forcesTool)
 	return json.Marshal(body)
+}
+
+type anthropicConversationBuilder struct {
+	systemParts []string
+	chat        []anthropicMessage
+}
+
+func buildAnthropicConversation(messages []models.LLMMessage) ([]string, []anthropicMessage) {
+	conv := anthropicConversationBuilder{
+		systemParts: make([]string, 0, 1),
+		chat:        make([]anthropicMessage, 0, len(messages)),
+	}
+	for _, message := range messages {
+		conv.add(message)
+	}
+	if len(conv.chat) == 0 {
+		conv.chat = append(conv.chat, anthropicMessage{Role: "user", Content: []map[string]any{{"type": "text", "text": " "}}})
+	}
+	if conv.chat[0].Role == "assistant" {
+		conv.chat = append([]anthropicMessage{{Role: "user", Content: []map[string]any{{"type": "text", "text": " "}}}}, conv.chat...)
+	}
+	return conv.systemParts, conv.chat
+}
+
+func (c *anthropicConversationBuilder) add(message models.LLMMessage) {
+	switch message.Role {
+	case "system":
+		if strings.TrimSpace(message.Content) != "" {
+			c.systemParts = append(c.systemParts, message.Content)
+		}
+	case "tool":
+		c.appendBlock("user", map[string]any{
+			"type":        "tool_result",
+			"tool_use_id": message.ToolCallID,
+			"content":     message.Content,
+		})
+	case "assistant":
+		c.addAssistant(message)
+	default:
+		if strings.TrimSpace(message.Content) != "" {
+			c.appendBlock("user", map[string]any{"type": "text", "text": message.Content})
+		}
+	}
+}
+
+func (c *anthropicConversationBuilder) addAssistant(message models.LLMMessage) {
+	if strings.TrimSpace(message.Content) != "" {
+		c.appendBlock("assistant", map[string]any{"type": "text", "text": message.Content})
+	}
+	for _, call := range message.ToolCalls {
+		c.appendBlock("assistant", map[string]any{
+			"type":  "tool_use",
+			"id":    call.ID,
+			"name":  call.FunctionName,
+			"input": decodeToolArguments(call.Arguments),
+		})
+	}
+}
+
+func (c *anthropicConversationBuilder) appendBlock(role string, block map[string]any) {
+	if last := len(c.chat) - 1; last >= 0 && c.chat[last].Role == role {
+		c.chat[last].Content = append(c.chat[last].Content, block)
+		return
+	}
+	c.chat = append(c.chat, anthropicMessage{Role: role, Content: []map[string]any{block}})
+}
+
+func applyAnthropicSystem(body map[string]any, systemParts []string) int {
+	if len(systemParts) == 0 {
+		return 0
+	}
+	systemText := strings.Join(systemParts, "\n\n")
+	systemTokens := Estimate(systemText)
+	if systemTokens >= 1024 {
+		body["system"] = []map[string]any{{
+			"type":          "text",
+			"text":          systemText,
+			"cache_control": map[string]any{"type": "ephemeral"},
+		}}
+	} else {
+		body["system"] = systemText
+	}
+	return systemTokens
 }
 
 func applyAnthropicTools(body map[string]any, request Request, systemTokens int) bool {
@@ -224,33 +242,38 @@ func applyAnthropicThinking(body map[string]any, request Request, providerLevel 
 }
 
 func markHistoryBreakpoint(chat []anthropicMessage) {
-	if len(chat) < 2 {
+	stableIdx := lastStableAssistantMessage(chat)
+	if stableIdx < 0 || anthropicHistoryTokens(chat[:stableIdx+1]) < 1024 {
 		return
 	}
-	stableIdx := -1
+	last := chat[stableIdx].Content[len(chat[stableIdx].Content)-1]
+	last["cache_control"] = map[string]any{"type": "ephemeral"}
+}
+
+func lastStableAssistantMessage(chat []anthropicMessage) int {
+	if len(chat) < 2 {
+		return -1
+	}
 	for i := range slices.Backward(chat[:len(chat)-1]) {
 		if chat[i].Role == "assistant" && len(chat[i].Content) > 0 {
 			if t, _ := chat[i].Content[len(chat[i].Content)-1]["type"].(string); t == "text" {
-				stableIdx = i
-				break
+				return i
 			}
 		}
 	}
-	if stableIdx < 0 {
-		return
-	}
-	prefixTokens := 0
-	for i := range stableIdx + 1 {
-		for _, block := range chat[i].Content {
+	return -1
+}
+
+func anthropicHistoryTokens(chat []anthropicMessage) int {
+	tokens := 0
+	for _, message := range chat {
+		for _, block := range message.Content {
 			if text, ok := block["text"].(string); ok {
-				prefixTokens += Estimate(text)
+				tokens += Estimate(text)
 			}
 		}
 	}
-	if prefixTokens >= 1024 {
-		last := chat[stableIdx].Content[len(chat[stableIdx].Content)-1]
-		last["cache_control"] = map[string]any{"type": "ephemeral"}
-	}
+	return tokens
 }
 
 func effectiveThinkingLevel(request Request, providerLevel models.ThinkingLevel) models.ThinkingLevel {

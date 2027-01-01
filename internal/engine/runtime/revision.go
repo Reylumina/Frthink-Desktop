@@ -70,16 +70,11 @@ func (r *ProviderRuntime) RunBubbleRevision(
 	onProgress func(BubbleRevisionProgress),
 ) (revision.Result, error) {
 	mode := revision.NormalizeMode(req.Mode)
-	role := models.ModelRoleStyleEdit
-	if mode == revision.ModeStructure {
-		role = models.ModelRoleStructureEdit
-	}
-	model := ResolveRoleModel(settings, provider, role)
+	model := ResolveRoleModel(settings, provider, revisionModelRole(mode))
 	if model == "" {
 		return revision.Result{Error: "请先配置可用于自修改的模型"}, errors.New("请先配置可用于自修改的模型")
 	}
 
-	contentHash := revision.ContentFingerprint(req.Content)
 	sentences := revision.Split(req.Content)
 	if len(sentences) == 0 {
 		return revision.Result{
@@ -87,22 +82,14 @@ func (r *ProviderRuntime) RunBubbleRevision(
 		}, errors.New("没有可修改的正文")
 	}
 
-	maxIn := cmp.Or(req.MaxInputTokens, 16000)
-	maxOut := cmp.Or(req.MaxOutputTokens, provider.MaxTokens, 4096)
-	budget := revision.NewBudget(maxIn, maxOut, mode, req.Context)
+	budget := revision.NewBudget(
+		cmp.Or(req.MaxInputTokens, 16000),
+		cmp.Or(req.MaxOutputTokens, provider.MaxTokens, 4096),
+		mode,
+		req.Context,
+	)
 	plan := revision.Pack(sentences, budget)
-
-	identity := revision.TaskIdentity{
-		ProjectID:          req.ProjectID,
-		MessageID:          req.MessageID,
-		VersionID:          req.VersionID,
-		VersionIndex:       req.VersionIndex,
-		Mode:               mode,
-		ContentFingerprint: contentHash,
-		ModelID:            model,
-		InputBudgetTokens:  budget.MaxInputTokens,
-		OutputBudgetTokens: budget.MaxOutputTokens,
-	}
+	identity := revisionTaskIdentity(req, mode, model, budget)
 	cpKey := identity.Key()
 
 	res := revision.Result{
@@ -115,45 +102,123 @@ func (r *ProviderRuntime) RunBubbleRevision(
 	appendOversizedIssues(&res, plan.Oversized)
 
 	client := r.NewClient(provider, apiKey)
-	for _, batch := range plan.Batches {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				res.Error = "自修改未完成，请稍后重试"
-				res.FailedBatchIndex = batch.Index
-				res.CheckpointNotice = revision.FormatNotice(res.Issues)
-				return res, err
-			}
-		}
+	run := revisionBatchRun{
+		client:          client,
+		model:           model,
+		maxOutputTokens: budget.MaxOutputTokens,
+		mode:            mode,
+		req:             req,
+		sentences:       sentences,
+		plan:            plan,
+		identity:        identity,
+		cpKey:           cpKey,
+		completed:       completed,
+		onProgress:      onProgress,
+		res:             &res,
+	}
+	if err := runRevisionBatches(ctx, run); err != nil {
+		return res, err
+	}
+	finalizeRevisionResult(&res, sentences, req.Store, cpKey)
+	return res, nil
+}
 
-		if prev, ok := completed[batch.Index]; ok {
-			applyBatchCheckpoint(&res, prev, batch, true, onProgress)
+type revisionBatchRun struct {
+	client          llm.Client
+	model           string
+	maxOutputTokens int
+	mode            revision.Mode
+	req             BubbleRevisionRequest
+	sentences       []revision.Sentence
+	plan            revision.Plan
+	identity        revision.TaskIdentity
+	cpKey           string
+	completed       map[int]revision.BatchCheckpoint
+	onProgress      func(BubbleRevisionProgress)
+	res             *revision.Result
+}
+
+func revisionModelRole(mode revision.Mode) models.ModelRole {
+	if mode == revision.ModeStructure {
+		return models.ModelRoleStructureEdit
+	}
+	return models.ModelRoleStyleEdit
+}
+
+func revisionTaskIdentity(
+	req BubbleRevisionRequest,
+	mode revision.Mode,
+	model string,
+	budget revision.Budget,
+) revision.TaskIdentity {
+	return revision.TaskIdentity{
+		ProjectID:          req.ProjectID,
+		MessageID:          req.MessageID,
+		VersionID:          req.VersionID,
+		VersionIndex:       req.VersionIndex,
+		Mode:               mode,
+		ContentFingerprint: revision.ContentFingerprint(req.Content),
+		ModelID:            model,
+		InputBudgetTokens:  budget.MaxInputTokens,
+		OutputBudgetTokens: budget.MaxOutputTokens,
+	}
+}
+
+func runRevisionBatches(ctx context.Context, run revisionBatchRun) error {
+	for _, batch := range run.plan.Batches {
+		if err := revisionContextError(ctx); err != nil {
+			markRevisionFailure(run.res, batch.Index, "自修改未完成，请稍后重试")
+			return err
+		}
+		if prev, ok := run.completed[batch.Index]; ok {
+			applyBatchCheckpoint(run.res, prev, batch, true, run.onProgress)
 			continue
 		}
-
-		cp, err := executeRevisionBatch(ctx, client, model, budget.MaxOutputTokens, mode, req, sentences, batch, identity)
+		cp, err := executeRevisionBatch(
+			ctx, run.client, run.model, run.maxOutputTokens, run.mode,
+			run.req, run.sentences, batch, run.identity,
+		)
 		if err != nil {
-			res.Error = err.Error()
-			res.FailedBatchIndex = batch.Index
-			res.CheckpointNotice = revision.FormatNotice(res.Issues)
-			return res, err
+			markRevisionFailure(run.res, batch.Index, err.Error())
+			return err
 		}
-
-		applyBatchCheckpoint(&res, cp, batch, false, nil)
-		if saveErr := persistRevisionManifest(req.Store, cpKey, identity, res.Batches, res.TotalBatches); saveErr != nil {
-			res.Error = "断点保存失败，未推进本批进度"
-			res.FailedBatchIndex = batch.Index
-			res.CheckpointNotice = revision.FormatNotice(res.Issues)
-			return res, saveErr
+		applyBatchCheckpoint(run.res, cp, batch, false, nil)
+		if saveErr := persistRevisionManifest(
+			run.req.Store, run.cpKey, run.identity, run.res.Batches, run.res.TotalBatches,
+		); saveErr != nil {
+			markRevisionFailure(run.res, batch.Index, "断点保存失败，未推进本批进度")
+			return saveErr
 		}
-		if onProgress != nil {
-			onProgress(BubbleRevisionProgress{
-				Done:  res.CompletedBatchCount,
-				Total: res.TotalBatches,
+		if run.onProgress != nil {
+			run.onProgress(BubbleRevisionProgress{
+				Done:  run.res.CompletedBatchCount,
+				Total: run.res.TotalBatches,
 				Label: batch.Label(),
 			})
 		}
 	}
+	return nil
+}
 
+func revisionContextError(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func markRevisionFailure(res *revision.Result, batchIndex int, message string) {
+	res.Error = message
+	res.FailedBatchIndex = batchIndex
+	res.CheckpointNotice = revision.FormatNotice(res.Issues)
+}
+
+func finalizeRevisionResult(
+	res *revision.Result,
+	sentences []revision.Sentence,
+	store *CheckpointStore[revision.Manifest],
+	cpKey string,
+) {
 	res.Ops, res.Issues = revision.ValidateCombination(sentences, res.Ops, res.Issues)
 	revised, diff := revision.Apply(sentences, res.Ops)
 	res.RevisedText = revised
@@ -162,10 +227,9 @@ func (r *ProviderRuntime) RunBubbleRevision(
 		res.ValidEmpty = true
 	}
 	res.CheckpointNotice = revision.FormatNotice(res.Issues)
-	if req.Store != nil {
-		_ = req.Store.Delete(cpKey)
+	if store != nil {
+		_ = store.Delete(cpKey)
 	}
-	return res, nil
 }
 
 func loadCompletedBatches(store *CheckpointStore[revision.Manifest], cpKey string, id revision.TaskIdentity) map[int]revision.BatchCheckpoint {

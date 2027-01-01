@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"frthink/internal/app/worldview"
 	"frthink/internal/core/models"
+	"frthink/internal/core/workflow"
 	"frthink/internal/kit"
 )
 
@@ -28,11 +30,7 @@ type worldEntityPaneSpec struct {
 	draft                           *string
 	querySig                        *ui.Signal[string]
 	selectedSig                     *ui.Signal[int]
-	setSelected                     func(int)
-	item                            func(index int) (id, name, detail string)
-	onCreate                        func(name string)
-	onSelect                        func(index int)
-	extraAction                     func()
+	kind                            worldEntityKind
 }
 
 func filterWorldEntities(s *Session, kind worldEntityKind, queryText string, sortByNew bool) []int {
@@ -40,89 +38,156 @@ func filterWorldEntities(s *Session, kind worldEntityKind, queryText string, sor
 		return nil
 	}
 	world := &s.Payload.World
-	var count int
-	switch kind {
-	case worldEntityCharacters:
-		count = len(world.Characters)
-	case worldEntityEvents:
-		count = len(world.Events)
-	case worldEntityWorldbook:
-		count = len(world.WorldbookEntries)
-	}
-	q := strings.ToLower(strings.TrimSpace(queryText))
+	count := worldEntityCount(world, kind)
 	filtered := make([]int, 0, count)
-	if q == "" {
-		for i := range count {
-			filtered = append(filtered, i)
-		}
-	} else {
-		for i := range count {
-			var name, detail string
-			switch kind {
-			case worldEntityCharacters:
-				card := &world.Characters[i]
-				name = card.Name
-				detail = card.Identity + "\n" + strings.Join(card.Aliases, " ")
-			case worldEntityEvents:
-				ev := &world.Events[i]
-				name = ev.Title
-				detail = ev.Scene
-			case worldEntityWorldbook:
-				entry := &world.WorldbookEntries[i]
-				name = entry.Title
-				detail = entry.Body + "\n" + strings.Join(entry.Keys, " ")
-			}
-			if strings.Contains(strings.ToLower(name+"\n"+detail), q) {
-				filtered = append(filtered, i)
-			}
-		}
+	for i := range count {
+		filtered = append(filtered, i)
+	}
+	if q := strings.ToLower(strings.TrimSpace(queryText)); q != "" {
+		filtered = slices.DeleteFunc(filtered, func(i int) bool {
+			return !strings.Contains(strings.ToLower(worldEntitySearchText(world, kind, i)), q)
+		})
 	}
 	if kind == worldEntityCharacters {
-		if sortByNew {
-			slices.SortStableFunc(filtered, func(i, j int) int {
-				return world.Characters[j].UpdatedAt.Compare(world.Characters[i].UpdatedAt.Time)
-			})
-		} else {
-			slices.SortStableFunc(filtered, func(i, j int) int {
-				return strings.Compare(world.Characters[i].Name, world.Characters[j].Name)
-			})
-		}
+		sortWorldCharacterIndex(world, filtered, sortByNew)
 	}
 	return filtered
 }
 
-func (c *worldController) renderWorldEntityIndex(s *Session, spec worldEntityPaneSpec) {
+func worldEntityCount(world *models.WorldBook, kind worldEntityKind) int {
+	switch kind {
+	case worldEntityCharacters:
+		return len(world.Characters)
+	case worldEntityEvents:
+		return len(world.Events)
+	case worldEntityWorldbook:
+		return len(world.WorldbookEntries)
+	default:
+		return 0
+	}
+}
+
+func worldEntitySearchText(world *models.WorldBook, kind worldEntityKind, index int) string {
+	switch kind {
+	case worldEntityCharacters:
+		return world.Characters[index].Name + "\n" + world.Characters[index].Identity + "\n" + strings.Join(world.Characters[index].Aliases, " ")
+	case worldEntityEvents:
+		event := &world.Events[index]
+		return event.Title + "\n" + event.Scene
+	case worldEntityWorldbook:
+		entry := &world.WorldbookEntries[index]
+		return entry.Title + "\n" + entry.Body + "\n" + strings.Join(entry.Keys, " ")
+	default:
+		return ""
+	}
+}
+
+func sortWorldCharacterIndex(world *models.WorldBook, indices []int, sortByNew bool) {
+	if sortByNew {
+		slices.SortStableFunc(indices, func(i, j int) int {
+			return world.Characters[j].UpdatedAt.Compare(world.Characters[i].UpdatedAt.Time)
+		})
+		return
+	}
+	slices.SortStableFunc(indices, func(i, j int) int {
+		return strings.Compare(world.Characters[i].Name, world.Characters[j].Name)
+	})
+}
+
+func (c *worldController) renderWorldEntityIndex(spec worldEntityPaneSpec) {
+	entries := ui.NewMemoFunc(func() []worldview.IndexEntry {
+		indices := c.worldIndexMemo.Get()
+		s := c.app.session
+		if s == nil {
+			return nil
+		}
+		world := &s.Payload.World
+		out := make([]worldview.IndexEntry, 0, len(indices))
+		for _, index := range indices {
+			out = append(out, worldEntityIndexEntry(world, spec.kind, index))
+		}
+		return out
+	}, slices.Equal)
 	worldview.IndexPane(worldview.IndexPaneProps{
 		Title:             spec.title,
 		Hint:              spec.hint,
-		Actions:           spec.extraAction,
+		Actions:           c,
 		QuerySig:          spec.querySig,
 		SearchPlaceholder: spec.searchHint,
-		IndexRev:          c.worldIndexSignal(),
 		Selected:          spec.selectedSig,
-		Items:             func(_ string) []int { return c.worldIndexMemo.Peek() },
-		Item:              spec.item,
-		OnSelect: func(idx int) {
-			if spec.setSelected != nil {
-				spec.setSelected(idx)
-			}
-			if spec.onSelect != nil {
-				spec.onSelect(idx)
-			}
-		},
+		Entries:           entries,
 		CreateDraft:       spec.draft,
 		CreatePlaceholder: spec.createPlaceholder,
 		CreateAction:      spec.createAction,
 		CreateFallback:    spec.createFallback,
-		OnCreate: func(name string) {
-			spec.onCreate(name)
-			s.scheduleSave(c.app)
-			c.invalidateWorld()
-		},
-		OnChanged:  c.invalidateWorld,
-		Narrow:     isNarrow() || c.app.pageWidth() < 760,
-		IndexWidth: c.app.indexWidth(),
+		Narrow:            isNarrow() || c.app.pageWidth() < 760,
+		IndexWidth:        c.app.indexWidth(),
 	})
+}
+
+func (c *worldController) RenderIndexActions() {
+	switch c.worldSectionMemo.Peek() {
+	case "人物卡":
+		sortLabel := "按姓名"
+		if c.worldCharSortByNew {
+			sortLabel = "最近更新"
+		}
+		kit.TextAction(sortLabel).OnClick(func() {
+			c.worldCharSortByNew = !c.worldCharSortByNew
+			writeWorldSignal(c, &c.worldCharSortSig, c.worldCharSortByNew)
+			c.invalidateWorld()
+		})
+		kit.TextAction("分组").OnClick(func() {
+			writeWorldSignal(c, c.worldGroupOpen, true)
+		})
+		kit.TextAction("人物卡库").OnClick(func() {
+			writeWorldSignal(c, c.charLibraryOpen, true)
+		})
+	case "事件卡":
+		kit.TextAction("从正文归纳").OnClick(func() {
+			c.ExtractFromDocument(worldview.MaterialPlot)
+		})
+	}
+}
+
+func (c *worldController) SelectEntity(index int) {
+	switch c.worldSectionMemo.Peek() {
+	case "人物卡":
+		c.setWorldCharacter(index)
+	case "事件卡":
+		c.setWorldEvent(index)
+	case "世界书":
+		c.setWorldWorldbook(index)
+		s := c.app.session
+		if s != nil && index >= 0 && index < len(s.Payload.World.WorldbookEntries) {
+			c.syncWorldKeys(s.Payload.World.WorldbookEntries[index])
+		}
+	}
+}
+
+func (c *worldController) CreateEntity(name string) {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	world := &s.Payload.World
+	switch c.worldSectionMemo.Peek() {
+	case "人物卡":
+		c.createWorldCharacter(s, name)
+	case "事件卡":
+		world.Events = append(world.Events, models.NewEventCard(name))
+		c.setWorldEvent(len(world.Events) - 1)
+	case "世界书":
+		world.WorldbookEntries = append(world.WorldbookEntries, models.WorldbookEntry{
+			ID: models.NewID(), Title: name, Enabled: true, UpdatedAt: models.Now(),
+		})
+		c.setWorldWorldbook(len(world.WorldbookEntries) - 1)
+		c.syncWorldKeys(world.WorldbookEntries[len(world.WorldbookEntries)-1])
+	default:
+		return
+	}
+	c.Change()
+	c.invalidateWorld()
 }
 
 func (c *worldController) worldCharacters(s *Session) {
@@ -131,70 +196,114 @@ func (c *worldController) worldCharacters(s *Session) {
 	c.clampSignalIndex(selSig, len(world.Characters))
 	narrow := isNarrow() || c.app.pageWidth() < 760
 	worldview.SplitPane(narrow).Children(func() {
-		c.renderWorldEntityIndex(s, worldEntityPaneSpec{
+		c.renderWorldEntityIndex(worldEntityPaneSpec{
 			title: "人物卡", hint: "只带上勾选的人物。", searchHint: "搜索姓名或别称",
 			createPlaceholder: "新人物姓名", createAction: "新建人物", createFallback: "新人物",
 			draft:       &c.newCharacterName,
 			querySig:    c.worldCharQuerySignal(),
-			selectedSig: selSig, setSelected: c.setWorldCharacter,
-			item: func(i int) (string, string, string) {
-				card := world.Characters[i]
-				return card.ID, card.Name, card.Identity + "\n" + strings.Join(card.Aliases, " ")
-			},
-			onCreate: func(name string) {
-				c.createWorldCharacter(s, name)
-			},
-			extraAction: func() {
-				sortLabel := "按姓名"
-				if c.worldCharSortByNew {
-					sortLabel = "最近更新"
-				}
-				kit.TextAction(sortLabel).OnClick(func() {
-					c.worldCharSortByNew = !c.worldCharSortByNew
-					writeWorldSignal(c, &c.worldCharSortSig, c.worldCharSortByNew)
-					c.invalidateWorld()
-				})
-				kit.TextAction("分组").OnClick(func() {
-					writeWorldSignal(c, c.worldGroupOpen, true)
-				})
-				kit.TextAction("人物卡库").OnClick(func() {
-					writeWorldSignal(c, c.charLibraryOpen, true)
-				})
-			},
+			selectedSig: selSig,
+			kind:        worldEntityCharacters,
 		})
 		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
 			if index < 0 || index >= len(world.Characters) {
-				worldview.EmptyState(kit.IconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", func() {
-					c.startWorldRefresh(s)
-				})
+				worldview.EmptyState(kit.IconUniverse, "尚未选择人物卡", "在左侧输入姓名新建人物，或从正文自动提取。", "从正文提取设定", c.RefreshWorld)
 				return
 			}
 			card := &world.Characters[index]
 			worldview.CharacterDetail(worldview.CharacterDetailProps{
 				Card:       card,
 				Groups:     world.CharacterGroups,
-				TitleValue: c.worldIndexTitle(func() string { return card.Name }),
-				OnChange:   func() { s.scheduleSave(c.app) },
-				OnRename: func() {
-					s.scheduleSave(c.app)
-					c.bumpWorldIndexRev()
-				},
-				OnChanged: func() {
-					s.scheduleSave(c.app)
-					c.invalidateWorld()
-				},
-				OnSaveToLibrary: func() {
-					c.saveCharacterToLibrary(*card)
-					c.invalidateWorld()
-				},
-				OnDelete: func() {
-					id := card.ID
-					c.app.confirm.confirmDelete("删除人物「"+card.Name+"」？", func() {
-						c.deleteWorldCharacter(s, id)
-					})
-				},
+				TitleValue: c.worldCharacterTitle,
+				Actions:    c,
 			})
 		})
+	})
+}
+
+func (c *worldController) RenameCharacter() {
+	c.Change()
+	c.bumpWorldIndexRev()
+}
+
+func (c *worldController) SaveCharacterToLibrary() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	index := c.worldCharacterSignal().Peek()
+	if index < 0 || index >= len(s.Payload.World.Characters) {
+		return
+	}
+	c.saveCharacterToLibrary(s.Payload.World.Characters[index])
+	c.invalidateWorld()
+}
+
+func (c *worldController) DeleteCharacter() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	index := c.worldCharacterSignal().Peek()
+	if index < 0 || index >= len(s.Payload.World.Characters) {
+		return
+	}
+	card := s.Payload.World.Characters[index]
+	c.app.confirm.confirmDelete("删除人物「"+card.Name+"」？", func() {
+		c.deleteWorldCharacter(s, card.ID)
+	})
+}
+
+func (c *worldController) RenameEvent() {
+	c.Change()
+	c.bumpWorldIndexRev()
+}
+
+func (c *worldController) DeleteEvent() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	world := &s.Payload.World
+	index := c.worldEventSignal().Peek()
+	if index < 0 || index >= len(world.Events) {
+		return
+	}
+	event := world.Events[index]
+	c.app.confirm.confirmDelete("删除事件「"+event.Title+"」？", func() {
+		var removed bool
+		world.Events, removed = removeByID(world.Events, event.ID, func(e models.EventCard) string { return e.ID })
+		if removed {
+			c.setWorldEvent(0)
+			s.scheduleSave(c.app)
+		}
+		c.invalidateWorld()
+	})
+}
+
+func (c *worldController) RenameEntry() {
+	c.Change()
+	c.bumpWorldIndexRev()
+}
+
+func (c *worldController) DeleteEntry() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	world := &s.Payload.World
+	index := c.worldWorldbookSignal().Peek()
+	if index < 0 || index >= len(world.WorldbookEntries) {
+		return
+	}
+	entry := world.WorldbookEntries[index]
+	c.app.confirm.confirmDelete("删除条目「"+entry.Title+"」？", func() {
+		var removed bool
+		world.WorldbookEntries, removed = removeByID(world.WorldbookEntries, entry.ID, func(e models.WorldbookEntry) string { return e.ID })
+		if removed {
+			c.setWorldWorldbook(0)
+			s.scheduleSave(c.app)
+		}
+		c.invalidateWorld()
 	})
 }
 
@@ -454,4 +563,150 @@ func (c *worldController) worldGroupDialogFooter() {
 			c.invalidateWorld()
 		})
 	})
+}
+
+func (c *worldController) worldEvents(s *Session) {
+	world := &s.Payload.World
+	selSig := c.worldEventSignal()
+	c.clampSignalIndex(selSig, len(world.Events))
+	narrow := isNarrow() || c.app.pageWidth() < 760
+	worldview.SplitPane(narrow).Children(func() {
+		c.renderWorldEntityIndex(worldEntityPaneSpec{
+			title: "事件卡", hint: "事件会按顺序接进大纲。", searchHint: "搜索事件或人物",
+			createPlaceholder: "新事件标题", createAction: "新建事件", createFallback: "新事件",
+			draft:       &c.newEventTitle,
+			querySig:    c.worldEventQuerySignal(),
+			selectedSig: selSig,
+			kind:        worldEntityEvents,
+		})
+		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
+			if index < 0 || index >= len(world.Events) {
+				worldview.EmptyState(kit.IconSpark, "尚未选择事件卡", "在左侧输入标题新建事件，或使用重型蒸馏从正文抽取。", "重型蒸馏", c.StartHeavyDistill)
+				return
+			}
+			ev := &world.Events[index]
+			worldview.EventDetail(worldview.EventDetailProps{
+				Event:      ev,
+				TitleValue: c.worldEventTitle,
+				Actions:    c,
+			})
+		})
+	})
+}
+
+func (c *worldController) worldEntries(s *Session) {
+	world := &s.Payload.World
+	selSig := c.worldWorldbookSignal()
+	c.clampSignalIndex(selSig, len(world.WorldbookEntries))
+	narrow := isNarrow() || c.app.pageWidth() < 760
+	worldview.SplitPane(narrow).Children(func() {
+		c.renderWorldEntityIndex(worldEntityPaneSpec{
+			title: "世界书", hint: "常驻条目每轮带上，关键词条目在正文出现时触发。",
+			searchHint:        "搜索世界书",
+			createPlaceholder: "新条目标题", createAction: "新建条目", createFallback: "新条目",
+			draft:       &c.newWorldbookTitle,
+			querySig:    c.worldBookQuerySignal(),
+			selectedSig: selSig,
+			kind:        worldEntityWorldbook,
+		})
+		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
+			if index < 0 || index >= len(world.WorldbookEntries) {
+				worldview.EmptyState(kit.IconBookPages, "尚未选择世界书条目", "在左侧输入标题新建条目，记录可跨场景复用的设定。", "", nil)
+				return
+			}
+			entry := &world.WorldbookEntries[index]
+			if c.worldKeysFor != entry.ID {
+				c.syncWorldKeys(*entry)
+			}
+			worldview.EntryDetail(worldview.EntryDetailProps{
+				Entry:      entry,
+				KeysDraft:  &c.worldKeysDraft,
+				Characters: s.Payload.World.Characters,
+				Locations:  c.roleplayTriggerLocations(s),
+				TitleValue: c.worldWorldbookTitle,
+				Actions:    c,
+			})
+		})
+	})
+}
+
+func materialSuccessMessage(job materialExtractJob, res workflow.MaterialExtractResult) string {
+	if job.spec.mode == workflow.MaterialExtractImitation {
+		return fmt.Sprintf("%s完成：新增 %d 条文风规则（跳过 %d 段）", job.spec.label, res.AddedRules, res.Skipped)
+	}
+	return fmt.Sprintf("%s完成：新增 %d 条事件卡（跳过 %d 段）", job.spec.label, res.AddedEvents, res.Skipped)
+}
+
+func reviewApplyMessage(label string, patch models.VerifiedPatch, characters, events int) string {
+	msg := fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", label, characters, events)
+	if patch.Imitation != nil && patch.Imitation.QuoteRatio > 0 {
+		msg += fmt.Sprintf("（对白占比 %.1f%%）", patch.Imitation.QuoteRatio*100)
+	}
+	return msg
+}
+
+func (c *worldController) worldHistory(s *Session) {
+	worldview.HistorySection(worldview.HistoryProps{
+		Versions:     s.Payload.WorldVersions,
+		ContentWidth: c.app.contentWidth(),
+		Actions:      c,
+	})
+}
+
+func (c *worldController) RestoreWorldVersion(id string) {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	target, label, found := findWorldVersion(s.Payload.WorldVersions, id)
+	if !found {
+		c.app.Toast("未找到该历史版本")
+		return
+	}
+	s.Payload.PushWorldVersion("回滚前自动保存")
+	if !s.Payload.RestoreWorldVersion(id) {
+		s.Payload.World = target
+		s.Payload.World.Normalize()
+	}
+	s.SaveNow(c.app)
+	c.app.Toast("已回滚世界书到「" + label + "」")
+	c.invalidateWorld()
+}
+
+func findWorldVersion(versions []models.WorldVersionSnapshot, id string) (models.WorldBook, string, bool) {
+	label := "历史世界版本"
+	for i := range versions {
+		if versions[i].ID != id {
+			continue
+		}
+		if trimmed := strings.TrimSpace(versions[i].Label); trimmed != "" {
+			label = trimmed
+		}
+		return versions[i].World.Clone(), label, true
+	}
+	return models.WorldBook{}, label, false
+}
+
+func (c *worldController) roleplayTriggerLocations(s *Session) []worldview.RoleplayTriggerOption {
+	if c.app.roleplay == nil || s == nil {
+		return nil
+	}
+	c.app.roleplay.loadForProject(s)
+	world := c.app.roleplay.archive.World
+	if sess := c.app.roleplay.activeSessionPtr(); sess != nil {
+		world = sess.World
+	}
+	out := make([]worldview.RoleplayTriggerOption, 0, len(world.Locations))
+	for _, loc := range world.Locations {
+		id := strings.TrimSpace(loc.ID)
+		if id == "" {
+			continue
+		}
+		name := strings.TrimSpace(loc.Name)
+		if name == "" {
+			name = id
+		}
+		out = append(out, worldview.RoleplayTriggerOption{ID: id, Name: name})
+	}
+	return out
 }

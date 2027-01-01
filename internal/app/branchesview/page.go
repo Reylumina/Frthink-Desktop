@@ -3,7 +3,6 @@ package branchesview
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 
 	"github.com/egoist/mygo/style"
@@ -173,36 +172,12 @@ func branchMeta(project models.Project) string {
 	return fmt.Sprintf("%s · %s 字 · %s", order, textutil.FormatCount(count), project.UpdatedAt.Format("01-02 15:04"))
 }
 
-const (
-	titleCompactWidth float32 = 1200
-	titleWideWidth    float32 = 1440
-	pageTitleTracking float32 = -0.5
-)
-
-func fluidSize(width, minWidth, maxWidth, minSize, maxSize float32) float32 {
-	if width <= minWidth {
-		return minSize
-	}
-	if width >= maxWidth {
-		return maxSize
-	}
-	t := (width - minWidth) / (maxWidth - minWidth)
-	size := minSize + (maxSize-minSize)*t
-	return float32(math.Round(float64(size)*2)) / 2
-}
-
 func pageTitle(text string) {
 	c := ui.Current()
 	ui.Text(text).Style(
-		pageTitleSizeStyle(c),
+		kit.PageTitleSizeStyle(c),
 		style.FontWeight(600),
 		style.LineHeight(design.TypeTitleLine),
-		style.LetterSpacing(pageTitleTracking),
+		style.LetterSpacing(design.TypeTitleTracking),
 	)
-}
-
-func pageTitleSizeStyle(c *ui.Context) style.Attr {
-	return kit.SizeStyle(c, func(size ui.Size) style.Attr {
-		return style.FontSize(fluidSize(size.Width, titleCompactWidth, titleWideWidth, 24, 28))
-	})
 }

@@ -67,90 +67,132 @@ type MaterialExtractResult struct {
 // extraction, records MaterialChunkHashes and MaterialSourceProgress per chunk,
 // and updates world append-only without overwriting world.PlotOutline.
 func RunMaterialExtract(job MaterialExtractJob) MaterialExtractResult {
-	var res MaterialExtractResult
 	if job.World == nil || job.Client == nil || strings.TrimSpace(job.Manuscript) == "" {
-		return res
+		return MaterialExtractResult{}
 	}
 	if job.Mode != MaterialExtractPlot && job.Mode != MaterialExtractImitation {
-		res.Failure = fmt.Errorf("未知的素材提炼模式：%s", job.Mode)
-		return res
+		return MaterialExtractResult{Failure: fmt.Errorf("未知的素材提炼模式：%s", job.Mode)}
 	}
+	chunks := materialExtractChunks(job.Manuscript)
+	if len(chunks) == 0 {
+		return MaterialExtractResult{}
+	}
+	ensureMaterialWorldMaps(job.World)
 	plot := job.Mode == MaterialExtractPlot
-	chunks := PlanChunks(job.Manuscript, 0, materialChunkRunes, materialChunkOverlapRunes)
+	contract := prompts.MaterialContract(plot, strings.TrimSpace(job.Instruction))
+	run := materialExtractRun{
+		job:        job,
+		plot:       plot,
+		chunks:     chunks,
+		contract:   contract,
+		promptHash: models.SHA256Hex(contract),
+		modeKey:    string(job.Mode),
+	}
+	for i, chunk := range chunks {
+		if run.job.Ctx.Err() != nil {
+			run.res.Canceled = true
+			break
+		}
+		if !run.processChunk(i, chunk) {
+			break
+		}
+	}
+	return run.res
+}
+
+type materialExtractRun struct {
+	job        MaterialExtractJob
+	res        MaterialExtractResult
+	plot       bool
+	chunks     []Chunk
+	contract   string
+	promptHash string
+	modeKey    string
+}
+
+func materialExtractChunks(manuscript string) []Chunk {
+	chunks := PlanChunks(manuscript, 0, materialChunkRunes, materialChunkOverlapRunes)
 	if len(chunks) > MaxMaterialExtractChunks {
 		chunks = chunks[:MaxMaterialExtractChunks]
 	}
-	if len(chunks) == 0 {
-		return res
+	return chunks
+}
+
+func ensureMaterialWorldMaps(world *models.WorldBook) {
+	if world.MaterialChunkHashes == nil {
+		world.MaterialChunkHashes = map[string]string{}
 	}
-
-	if job.World.MaterialChunkHashes == nil {
-		job.World.MaterialChunkHashes = map[string]string{}
+	if world.MaterialSourceProgress == nil {
+		world.MaterialSourceProgress = map[string]models.MaterialSourceProgress{}
 	}
-	if job.World.MaterialSourceProgress == nil {
-		job.World.MaterialSourceProgress = map[string]models.MaterialSourceProgress{}
+}
+
+func (r *materialExtractRun) processChunk(index int, chunk Chunk) bool {
+	if r.job.OnProgress != nil {
+		r.job.OnProgress(index+1, len(r.chunks))
 	}
+	chunkText := chunk.TextFrom(r.job.Manuscript)
+	chunkHash := models.SHA256Hex(r.modeKey + ":" + r.promptHash + ":" + chunkText)
+	cacheKey := fmt.Sprintf("%s:%d:%d", r.modeKey, chunk.Start, chunk.End)
+	if r.job.World.MaterialChunkHashes[cacheKey] == chunkHash {
+		r.res.Skipped++
+		return true
+	}
+	raw, ok := r.completeChunk(chunkText)
+	if !ok {
+		return false
+	}
+	if !r.applyChunkResult(raw) {
+		return false
+	}
+	r.recordChunk(cacheKey, chunkHash, chunk)
+	return true
+}
 
-	contract := prompts.MaterialContract(plot, strings.TrimSpace(job.Instruction))
-	promptHash := SHA256Hex(contract)
-	modeKey := string(job.Mode)
-
-	for i, chunk := range chunks {
-		if job.Ctx.Err() != nil {
-			res.Canceled = true
-			break
-		}
-		if job.OnProgress != nil {
-			job.OnProgress(i+1, len(chunks))
-		}
-		chunkText := chunk.TextFrom(job.Manuscript)
-		chunkHash := SHA256Hex(modeKey + ":" + promptHash + ":" + chunkText)
-		cacheKey := fmt.Sprintf("%s:%d:%d", modeKey, chunk.Start, chunk.End)
-		if job.World.MaterialChunkHashes[cacheKey] == chunkHash {
-			res.Skipped++
-			continue
-		}
-
-		req := job.Request
-		req.Stream = false
-		req.Temperature = MaterialExtractTemperature
-		req.MaxTokens = max(req.MaxTokens, MinCompletionTokens)
-		req.FailOnLength = true
-		req.Messages = buildMaterialExtractMessages(plot, contract, job.World, chunkText)
-
-		chunkCtx, cancel := context.WithTimeout(job.Ctx, 180*time.Second)
-		raw, err := job.Client.Complete(chunkCtx, req)
-		cancel()
-		if err != nil {
-			if job.Ctx.Err() != nil {
-				res.Canceled = true
-			} else {
-				res.Failure = fmt.Errorf("素材提炼请求失败：%w", err)
-			}
-			break
-		}
-
-		if plot {
-			added, parseErr := mergeMaterialPlotEvents(job.World, raw)
-			if parseErr != nil {
-				res.Failure = fmt.Errorf("剧情事件卡解析失败：%w", parseErr)
-				break
-			}
-			res.AddedEvents += added
+func (r *materialExtractRun) completeChunk(chunkText string) (string, bool) {
+	req := r.job.Request
+	req.Stream = false
+	req.Temperature = MaterialExtractTemperature
+	req.MaxTokens = max(req.MaxTokens, MinCompletionTokens)
+	req.FailOnLength = true
+	req.Messages = buildMaterialExtractMessages(r.plot, r.contract, r.job.World, chunkText)
+	chunkCtx, cancel := context.WithTimeout(r.job.Ctx, 180*time.Second)
+	raw, err := r.job.Client.Complete(chunkCtx, req)
+	cancel()
+	if err != nil {
+		if r.job.Ctx.Err() != nil {
+			r.res.Canceled = true
 		} else {
-			res.AddedRules += mergeMaterialImitationRules(job.World, raw)
+			r.res.Failure = fmt.Errorf("素材提炼请求失败：%w", err)
 		}
-
-		job.World.MaterialChunkHashes[cacheKey] = chunkHash
-		prefix := job.Manuscript[:chunk.ByteEnd]
-		job.World.MaterialSourceProgress[modeKey] = models.MaterialSourceProgress{
-			ProcessedUTF16: utf16Len(prefix),
-			PrefixHash:     SHA256Hex(prefix),
-			PromptHash:     promptHash,
-		}
-		res.Processed++
+		return "", false
 	}
-	return res
+	return raw, true
+}
+
+func (r *materialExtractRun) applyChunkResult(raw string) bool {
+	if !r.plot {
+		r.res.AddedRules += mergeMaterialImitationRules(r.job.World, raw)
+		return true
+	}
+	added, err := mergeMaterialPlotEvents(r.job.World, raw)
+	if err != nil {
+		r.res.Failure = fmt.Errorf("剧情事件卡解析失败：%w", err)
+		return false
+	}
+	r.res.AddedEvents += added
+	return true
+}
+
+func (r *materialExtractRun) recordChunk(cacheKey, chunkHash string, chunk Chunk) {
+	r.job.World.MaterialChunkHashes[cacheKey] = chunkHash
+	prefix := r.job.Manuscript[:chunk.ByteEnd]
+	r.job.World.MaterialSourceProgress[r.modeKey] = models.MaterialSourceProgress{
+		ProcessedUTF16: utf16Len(prefix),
+		PrefixHash:     models.SHA256Hex(prefix),
+		PromptHash:     r.promptHash,
+	}
+	r.res.Processed++
 }
 
 func buildMaterialExtractMessages(plot bool, contract string, world *models.WorldBook, chunkText string) []models.LLMMessage {
@@ -211,21 +253,11 @@ func mergeMaterialPlotEvents(world *models.WorldBook, raw string) (int, error) {
 	if IsNoAdditions(stripped) {
 		return 0, nil
 	}
-	start := strings.IndexByte(stripped, '[')
-	end := strings.LastIndexByte(stripped, ']')
-	if start < 0 || end < start {
-		return 0, errors.New("响应里没有事件 JSON 数组")
-	}
-	var items []materialEventWire
-	if err := json.Unmarshal([]byte(stripped[start:end+1]), &items); err != nil {
+	items, err := decodeMaterialEventItems(stripped)
+	if err != nil {
 		return 0, err
 	}
-	existing := make(map[string]int, len(world.Events))
-	for i, ev := range world.Events {
-		if title := strings.TrimSpace(ev.Title); title != "" {
-			existing[title] = i
-		}
-	}
+	existing := materialEventIndex(world.Events)
 	added := 0
 	for _, item := range items {
 		title := strings.TrimSpace(item.Title)
@@ -233,33 +265,63 @@ func mergeMaterialPlotEvents(world *models.WorldBook, raw string) (int, error) {
 			continue
 		}
 		if idx, ok := existing[title]; ok {
-			dst := &world.Events[idx]
-			dst.Scene = models.AppendWorldText(dst.Scene, item.Scene)
-			dst.Cause = models.AppendWorldText(dst.Cause, item.Cause)
-			dst.Development = models.AppendWorldText(dst.Development, item.Development)
-			dst.Consequence = models.AppendWorldText(dst.Consequence, item.Consequence)
-			for _, name := range item.Characters {
-				if trimmed := strings.TrimSpace(name); trimmed != "" && !slices.Contains(dst.Characters, trimmed) {
-					dst.Characters = append(dst.Characters, trimmed)
-				}
-			}
+			mergeMaterialEvent(&world.Events[idx], item)
 			continue
 		}
-		ev := models.NewEventCard(title)
-		ev.Scene = strings.TrimSpace(item.Scene)
-		ev.Cause = strings.TrimSpace(item.Cause)
-		ev.Development = strings.TrimSpace(item.Development)
-		ev.Consequence = strings.TrimSpace(item.Consequence)
-		for _, name := range item.Characters {
-			if trimmed := strings.TrimSpace(name); trimmed != "" && !slices.Contains(ev.Characters, trimmed) {
-				ev.Characters = append(ev.Characters, trimmed)
-			}
-		}
 		existing[title] = len(world.Events)
-		world.Events = append(world.Events, ev)
+		world.Events = append(world.Events, newMaterialEvent(item))
 		added++
 	}
 	return added, nil
+}
+
+func decodeMaterialEventItems(stripped string) ([]materialEventWire, error) {
+	start := strings.IndexByte(stripped, '[')
+	end := strings.LastIndexByte(stripped, ']')
+	if start < 0 || end < start {
+		return nil, errors.New("响应里没有事件 JSON 数组")
+	}
+	var items []materialEventWire
+	if err := json.Unmarshal([]byte(stripped[start:end+1]), &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func materialEventIndex(events []models.EventCard) map[string]int {
+	existing := make(map[string]int, len(events))
+	for i, ev := range events {
+		if title := strings.TrimSpace(ev.Title); title != "" {
+			existing[title] = i
+		}
+	}
+	return existing
+}
+
+func mergeMaterialEvent(dst *models.EventCard, item materialEventWire) {
+	dst.Scene = models.AppendWorldText(dst.Scene, item.Scene)
+	dst.Cause = models.AppendWorldText(dst.Cause, item.Cause)
+	dst.Development = models.AppendWorldText(dst.Development, item.Development)
+	dst.Consequence = models.AppendWorldText(dst.Consequence, item.Consequence)
+	appendMaterialEventCharacters(dst, item.Characters)
+}
+
+func newMaterialEvent(item materialEventWire) models.EventCard {
+	ev := models.NewEventCard(strings.TrimSpace(item.Title))
+	ev.Scene = strings.TrimSpace(item.Scene)
+	ev.Cause = strings.TrimSpace(item.Cause)
+	ev.Development = strings.TrimSpace(item.Development)
+	ev.Consequence = strings.TrimSpace(item.Consequence)
+	appendMaterialEventCharacters(&ev, item.Characters)
+	return ev
+}
+
+func appendMaterialEventCharacters(dst *models.EventCard, names []string) {
+	for _, name := range names {
+		if trimmed := strings.TrimSpace(name); trimmed != "" && !slices.Contains(dst.Characters, trimmed) {
+			dst.Characters = append(dst.Characters, trimmed)
+		}
+	}
 }
 
 func mergeMaterialImitationRules(world *models.WorldBook, raw string) int {

@@ -117,7 +117,7 @@ func (rc *readerController) props(s *Session) readerview.Props {
 	return readerview.Props{
 		Title:                    s.Project.Title,
 		Meta:                     meta,
-		UIFont:                   rc.app.uiFontFamily(),
+		UIFont:                   rc.app.uiFontSignal(),
 		Narrow:                   narrow,
 		ShowTOCButton:            toolbarNarrow,
 		InlineChapters:           isNarrow() && r.ReaderShowChapters,

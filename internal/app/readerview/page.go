@@ -93,7 +93,7 @@ type DisplayActions interface {
 type Props struct {
 	Title          string
 	Meta           string
-	UIFont         string
+	UIFont         *ui.Signal[string]
 	Narrow         bool
 	ShowTOCButton  bool
 	InlineChapters bool
@@ -284,44 +284,55 @@ func footer(props Props) {
 		if props.TranslationMode {
 			ui.Spacer().Style(style.Grow(1))
 			if len(props.Content.TranslatedParagraphs()) > 0 {
-				kit.QuietButton("上一段").OnClick(props.Reading.PreviousParagraph)
-				kit.QuietButton("下一段").OnClick(props.Reading.NextParagraph)
+				paragraphNavButtons(props)
 			}
 			return
 		}
-		ui.ProgressBar(props.Progress/100).Label("阅读进度").Style(
-			style.Grow(1),
-			style.Height(4),
-			style.Radius(design.RadiusPill),
-			kit.DeskStyle(c, func(p design.Palette) style.Attr {
-				return style.Of(
-					style.Background(p.Rule),
-					style.TextColor(p.Accent),
-				)
-			}),
-		)
-		ui.Textf("%.1f%%", props.Progress).Style(
-			style.FontSize(design.TypeCaptionSize),
-			style.FontFeatures("tnum"),
-			style.NoShrink(true),
-			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-		)
+		readingProgress(props, c)
 		if props.HasContinuationAnchor {
 			kit.QuietButton("跳到续写锚点").OnClick(props.Navigation.JumpContinuationAnchor)
 		}
 		if props.Content.ParagraphCount() > 0 {
-			kit.QuietButton("上一段").OnClick(props.Reading.PreviousParagraph)
-			kit.QuietButton("下一段").OnClick(props.Reading.NextParagraph)
+			paragraphNavButtons(props)
 		}
 		if len(props.Chapters) > 0 {
-			prev := kit.QuietButton("上一章").Disabled(!props.CanPreviousChapter)
-			if props.CanPreviousChapter {
-				prev.OnClick(props.Navigation.PreviousChapter)
-			}
-			next := kit.QuietButton("下一章").Disabled(!props.CanNextChapter)
-			if props.CanNextChapter {
-				next.OnClick(props.Navigation.NextChapter)
-			}
+			chapterNavButtons(props)
 		}
 	})
+}
+
+func readingProgress(props Props, c *ui.Context) {
+	ui.ProgressBar(props.Progress/100).Label("阅读进度").Style(
+		style.Grow(1),
+		style.Height(4),
+		style.Radius(design.RadiusPill),
+		kit.DeskStyle(c, func(p design.Palette) style.Attr {
+			return style.Of(
+				style.Background(p.Rule),
+				style.TextColor(p.Accent),
+			)
+		}),
+	)
+	ui.Textf("%.1f%%", props.Progress).Style(
+		style.FontSize(design.TypeCaptionSize),
+		style.FontFeatures("tnum"),
+		style.NoShrink(true),
+		style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+	)
+}
+
+func paragraphNavButtons(props Props) {
+	kit.QuietButton("上一段").OnClick(props.Reading.PreviousParagraph)
+	kit.QuietButton("下一段").OnClick(props.Reading.NextParagraph)
+}
+
+func chapterNavButtons(props Props) {
+	prev := kit.QuietButton("上一章").Disabled(!props.CanPreviousChapter)
+	if props.CanPreviousChapter {
+		prev.OnClick(props.Navigation.PreviousChapter)
+	}
+	next := kit.QuietButton("下一章").Disabled(!props.CanNextChapter)
+	if props.CanNextChapter {
+		next.OnClick(props.Navigation.NextChapter)
+	}
 }

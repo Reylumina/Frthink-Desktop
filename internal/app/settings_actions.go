@@ -27,13 +27,13 @@ func (c *settingsController) toggleBinding(sk *ui.Store[models.SkillProfile], ag
 	c.bumpAgents()
 }
 
-func (c *settingsController) addShortcut(name, text string) {
+func (c *settingsController) AddChatShortcut(name, text string) {
 	a := c.app
 	a.addShortcut(name, text)
 	a.scheduleSettingsSave()
 }
 
-func (c *settingsController) removeShortcut(id string) {
+func (c *settingsController) RemoveChatShortcut(id string) {
 	a := c.app
 	a.removeShortcut(id)
 	a.scheduleSettingsSave()

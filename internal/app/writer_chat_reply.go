@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -140,15 +141,7 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 	ctx := ui.Current()
 	footer := ui.Row().Style(style.Height(24), style.Align(style.Center), style.Gap(Space2))
 	footer.Children(func() {
-		status := ""
-		switch message.ContextModeValue() {
-		case models.MessageContextSummaryOnly:
-			status = "仅发摘要"
-		case models.MessageContextExcluded:
-			status = "不发送"
-		default:
-		}
-		if status != "" {
+		if status := messageContextStatus(message.ContextModeValue()); status != "" {
 			ui.Text(status).Style(
 				style.FontSize(TypeCaptionSize),
 				kit.TextTertiary(),
@@ -176,14 +169,29 @@ func (c *writerController) replyFooterRow(s *Session, message *models.ChatMessag
 		ui.Show(func() bool {
 			return hovered.Get() || row.FocusWithin() || a.overflowMenuKey.Get() == replyMenuKey(message.ID)
 		}, func() {
-			if strings.TrimSpace(message.Content()) != "" {
-				c.messageIconButton(iconPlus, "插入到光标处", func() { c.insertReply(s, *message) })
-				c.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(a, message.ID) })
-				c.messageIconButton(iconCopy, "复制", func() { a.copyMessageText(message.Content()) })
-			}
-			c.replyMenuButton(s, message)
+			c.replyFooterActions(s, message)
 		})
 	})
+}
+
+func (c *writerController) replyFooterActions(s *Session, message *models.ChatMessage) {
+	if strings.TrimSpace(message.Content()) != "" {
+		c.messageIconButton(iconPlus, "插入到光标处", func() { c.insertReply(s, *message) })
+		c.messageIconButton(iconRefresh, "重新生成", func() { s.Regenerate(c.app, message.ID) })
+		c.messageIconButton(iconCopy, "复制", func() { c.app.copyMessageText(message.Content()) })
+	}
+	c.replyMenuButton(s, message)
+}
+
+func messageContextStatus(mode models.MessageContextMode) string {
+	switch mode {
+	case models.MessageContextSummaryOnly:
+		return "仅发摘要"
+	case models.MessageContextExcluded:
+		return "不发送"
+	default:
+		return ""
+	}
 }
 
 func (c *writerController) SelectVariant(messageID string, delta int) {
@@ -258,7 +266,7 @@ func (c *writerController) chatBody(s *Session, message *models.ChatMessage) {
 	// Set it as a head with its own rule so the prose below reads as a book.
 	title, rest := splitChatChapterTitle(text)
 	if title != "" {
-		writerview.ReplyChapterHeader(title, a.uiFontFamily())
+		writerview.ReplyChapterHeader(title, a.uiFontSignal())
 		text = rest
 	}
 	if !isPlainProse(text) {
@@ -324,7 +332,7 @@ func (c *writerController) replyMenuButton(s *Session, message *models.ChatMessa
 		if message.HasBranches() {
 			kit.HairlineRule()
 			m.Item("清理历史版本", func() {
-				s.KeepOnlySelectedVariant(message.ID)
+				runtime.KeepOnlySelectedVariant(&s.Payload, message.ID)
 				s.scheduleSave(a)
 				bumpRevSignal(a, &s.chatRev)
 				a.Toast("已清理历史版本")
@@ -521,99 +529,38 @@ func (c *writerController) StartRevision() {
 	}
 	msg := findMessageByID(s, st.messageID)
 	if msg == nil {
-		st.errorText = "原气泡已不存在，未应用自修改"
-		bumpRevSignal(a, &c.writerControlsRev)
+		c.failRevisionStart("原气泡已不存在，未应用自修改")
 		return
 	}
 	provider, _, ok := a.readyProvider(a.settings.ActiveProvider())
 	if !ok {
-		st.errorText = "请先配置可用于自修改的模型"
-		bumpRevSignal(a, &c.writerControlsRev)
+		c.failRevisionStart("请先配置可用于自修改的模型")
 		return
 	}
 
 	content := msg.Content()
-	st.versionIndex = msg.SelectedVariant
-	st.contentHash = revision.ContentFingerprint(content)
-	st.running = true
-	st.errorText = ""
-	st.result = nil
-	st.selectedOps = nil
-	st.done = 0
-	st.total = 0
-	st.label = "正在分句并准备只读参考…"
+	st.beginRun(content, msg.SelectedVariant)
 	bumpRevSignal(a, &c.writerControlsRev)
 
 	settings := a.snapshot()
 	provCopy := provider.Clone()
 	apiKey := a.providerCtrl.providerAPIKey(provider)
 	instruction := strings.TrimSpace(st.instructionSig.Peek())
-	var enabledRules []string
-	for line := range strings.Lines(settings.EffectiveAIFlavorRules()) {
-		if t := strings.TrimSpace(line); t != "" {
-			enabledRules = append(enabledRules, t)
-		}
+	run := revisionStartInput{
+		app:         a,
+		session:     s,
+		message:     msg,
+		provider:    provCopy,
+		content:     content,
+		instruction: instruction,
+		mode:        st.mode,
 	}
-	revCtx := revision.Context{
-		EnabledRules:     enabledRules,
-		ImitationExcerpt: textutil.HeadRunes(strings.TrimSpace(s.Payload.World.StyleTemplate), 1200),
-		CharacterVoices:  runtime.RevisionCharacterVoices(s.Payload.World),
-		PrecedingContext: textutil.TailRunes(strings.TrimSpace(s.Body.String()), 1200),
-		POVNote:          runtime.WritingPOVNote(instruction, s.Payload.World),
-		Instruction:      instruction,
-	}
-	req := runtime.BubbleRevisionRequest{
-		ProjectID:       s.Project.ID,
-		MessageID:       msg.ID,
-		VersionIndex:    msg.SelectedVariant,
-		VersionID:       fmt.Sprintf("%s#%d", msg.ID, msg.SelectedVariant),
-		Content:         content,
-		Mode:            st.mode,
-		Context:         revCtx,
-		MaxOutputTokens: max(provCopy.MaxTokens, 4096),
-		Store:           runtime.RevisionCheckpointStore(a.Workspace()),
-	}
-	runSlotTask(a, &st.task, taskrun.KindBubbleRevision, "气泡自修改", 0, func(ctx context.Context, run uint64) (revision.Result, error) {
+	req := run.request(settings)
+	runSlotTask(a, &st.task, taskrun.KindBubbleRevision, "气泡自修改", 0, func(ctx context.Context, taskRun uint64) (revision.Result, error) {
 		return a.providerRuntime().RunBubbleRevision(ctx, settings, provCopy, apiKey, req, func(p runtime.BubbleRevisionProgress) {
-			a.Update(func() {
-				if !st.task.Current(run) {
-					return
-				}
-				st.done = p.Done
-				st.total = p.Total
-				st.label = p.Label
-				a.tasks.Progress(taskrun.KindBubbleRevision, run, p.Done, p.Total, p.Label, "")
-				bumpRevSignal(a, &c.writerControlsRev)
-			})
+			c.reportRevisionProgress(taskRun, p)
 		})
-	}, func(outcome slotTaskResult[revision.Result]) {
-		if !outcome.Current {
-			return
-		}
-		st.running = false
-		if outcome.Canceled {
-			a.tasks.Cancel(taskrun.KindBubbleRevision, outcome.Run)
-			bumpRevSignal(a, &c.writerControlsRev)
-			return
-		}
-		res := outcome.Value
-		if outcome.Err != nil {
-			st.errorText = res.Error
-			if st.errorText == "" {
-				st.errorText = outcome.Err.Error()
-			}
-			a.tasks.Fail(taskrun.KindBubbleRevision, outcome.Run, st.errorText)
-			bumpRevSignal(a, &c.writerControlsRev)
-			return
-		}
-		st.result = &res
-		st.selectedOps = make(map[string]bool, len(res.Diff))
-		for _, d := range res.Diff {
-			st.selectedOps[d.SentenceID] = true
-		}
-		a.tasks.Complete(taskrun.KindBubbleRevision, outcome.Run, fmt.Sprintf("发现 %d 处建议", len(res.Diff)))
-		bumpRevSignal(a, &c.writerControlsRev)
-	})
+	}, c.finishRevision)
 }
 
 func (c *writerController) ApplyRevision() {
@@ -676,4 +623,46 @@ func findMessageByID(s *Session, id string) *models.ChatMessage {
 		}
 	}
 	return nil
+}
+
+type revisionStartInput struct {
+	app         *writerPort
+	session     *Session
+	message     *models.ChatMessage
+	provider    models.ProviderSetting
+	content     string
+	instruction string
+	mode        revision.Mode
+}
+
+func (in revisionStartInput) request(settings models.AppSettings) runtime.BubbleRevisionRequest {
+	world := &in.session.Payload.World
+	revCtx := revision.Context{
+		EnabledRules:     trimNonEmptyLines(settings.EffectiveAIFlavorRules()),
+		ImitationExcerpt: textutil.HeadRunes(strings.TrimSpace(world.StyleTemplate), 1200),
+		CharacterVoices:  runtime.RevisionCharacterVoices(*world),
+		PrecedingContext: textutil.TailRunes(strings.TrimSpace(in.session.Body.String()), 1200),
+		POVNote:          runtime.WritingPOVNote(in.instruction, *world),
+		Instruction:      in.instruction,
+	}
+	return runtime.BubbleRevisionRequest{
+		ProjectID:       in.session.Project.ID,
+		MessageID:       in.message.ID,
+		VersionIndex:    in.message.SelectedVariant,
+		VersionID:       fmt.Sprintf("%s#%d", in.message.ID, in.message.SelectedVariant),
+		Content:         in.content,
+		Mode:            in.mode,
+		Context:         revCtx,
+		MaxOutputTokens: max(in.provider.MaxTokens, 4096),
+		Store:           runtime.RevisionCheckpointStore(in.app.Workspace()),
+	}
+}
+
+func trimNonEmptyLines(text string) []string {
+	lines := slices.Collect(strings.Lines(text))
+	lines = slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "" })
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return lines
 }

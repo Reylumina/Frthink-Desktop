@@ -32,7 +32,7 @@ func WorkbenchTopBar(body func()) {
 // WorkbenchHeading is the one title/meta cluster shared by every workbench
 // header: 16 pt semibold title with a 12 pt quiet meta line, aligned on one
 // baseline and left edge.
-func WorkbenchHeading(font, title, meta string) {
+func WorkbenchHeading[F s.StringValue, T ui.StringValue](font F, title T, meta string) {
 	c := ui.Current()
 	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(design.Space3), s.Align(s.Baseline)).Children(func() {
 		WorkbenchTitle(font, title)
@@ -44,7 +44,7 @@ func WorkbenchHeading(font, title, meta string) {
 
 // WorkbenchHeadingDynamic is WorkbenchHeading for a meta line that follows
 // application signals, so only the meta text is remade as they change.
-func WorkbenchHeadingDynamic(font, title string, meta func() string) {
+func WorkbenchHeadingDynamic[F s.StringValue, T ui.StringValue](font F, title T, meta func() string) {
 	c := ui.Current()
 	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(design.Space3), s.Align(s.Baseline)).Children(func() {
 		WorkbenchTitle(font, title)
@@ -55,7 +55,7 @@ func WorkbenchHeadingDynamic(font, title string, meta func() string) {
 }
 
 // WorkbenchTitle draws the shared 16 pt semibold workbench title.
-func WorkbenchTitle(font, title string) {
+func WorkbenchTitle[F s.StringValue, T ui.StringValue](font F, title T) {
 	ui.Text(title).Style(
 		s.Font(font),
 		s.FontSize(design.TypeHeadingSize),

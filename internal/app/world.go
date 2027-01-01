@@ -12,9 +12,7 @@ import (
 	"frthink/internal/core/distill"
 	"frthink/internal/core/models"
 	"frthink/internal/core/taskrun"
-	"frthink/internal/core/workflow"
 	"frthink/internal/engine/runtime"
-	"frthink/internal/kit"
 )
 
 type worldSection = worldview.Section
@@ -24,24 +22,27 @@ var worldSections = worldview.Sections
 // worldController holds the world book page's section selection, entity drafts,
 // cached filters and background refresh tasks.
 type worldController struct {
-	app                *worldPort
-	worldSectionMemo   *ui.Memo[worldSection]
-	worldCharacterSig  ui.Signal[int]
-	worldEventSig      ui.Signal[int]
-	worldWorldbookSig  ui.Signal[int]
-	newCharacterName   string
-	newEventTitle      string
-	newWorldbookTitle  string
-	worldCharQuerySig  ui.Signal[string]
-	worldCharSortByNew bool
-	worldCharSortSig   ui.Signal[bool]
-	worldGroupOpen     *ui.Signal[bool]
-	charLibraryOpen    *ui.Signal[bool]
-	worldEventQuerySig ui.Signal[string]
-	worldBookQuerySig  ui.Signal[string]
-	worldKeysFor       string
-	worldKeysDraft     string
-	worldIndexMemo     *ui.Memo[[]int]
+	app                 *worldPort
+	worldSectionMemo    *ui.Memo[worldSection]
+	worldCharacterSig   ui.Signal[int]
+	worldEventSig       ui.Signal[int]
+	worldWorldbookSig   ui.Signal[int]
+	newCharacterName    string
+	newEventTitle       string
+	newWorldbookTitle   string
+	worldCharQuerySig   ui.Signal[string]
+	worldCharSortByNew  bool
+	worldCharSortSig    ui.Signal[bool]
+	worldGroupOpen      *ui.Signal[bool]
+	charLibraryOpen     *ui.Signal[bool]
+	worldEventQuerySig  ui.Signal[string]
+	worldBookQuerySig   ui.Signal[string]
+	worldKeysFor        string
+	worldKeysDraft      string
+	worldIndexMemo      *ui.Memo[[]int]
+	worldCharacterTitle *ui.Memo[string]
+	worldEventTitle     *ui.Memo[string]
+	worldWorldbookTitle *ui.Memo[string]
 	// worldIndexRev wakes only the left entity index list and heading while an
 	// entity name is typed in the detail column.
 	worldIndexRev ui.Signal[uint64]
@@ -118,6 +119,9 @@ func newWorldController(a *worldPort) *worldController {
 		}
 		return filterWorldEntities(c.app.session, kind, queryText, sortByNew)
 	}, slices.Equal)
+	c.worldCharacterTitle = worldEntityTitleMemo(c, &c.worldCharacterSig, worldEntityCharacters)
+	c.worldEventTitle = worldEntityTitleMemo(c, &c.worldEventSig, worldEntityEvents)
+	c.worldWorldbookTitle = worldEntityTitleMemo(c, &c.worldWorldbookSig, worldEntityWorldbook)
 	return c
 }
 
@@ -180,7 +184,7 @@ func (c *worldController) stopTasks() {
 }
 
 func (c *worldController) reset() {
-	c.setWorldSection(worldSections[0])
+	c.SelectSection(worldSections[0])
 	c.setWorldCharacter(0)
 	c.setWorldEvent(0)
 	c.setWorldWorldbook(0)
@@ -220,7 +224,7 @@ func (c *worldController) worldPage(id string) {
 	}
 	narrow := isNarrow() || c.app.pageWidth() < 760
 	worldview.Render(worldview.Props{
-		UIFont:       c.app.uiFontFamily(),
+		UIFont:       c.app.uiFontSignal(),
 		ProjectTitle: s.Project.Title,
 		Narrow:       narrow,
 		ContentWidth: c.app.contentWidth(),
@@ -229,23 +233,40 @@ func (c *worldController) worldPage(id string) {
 		Rev:          c.worldRevSignal(),
 		TaskActive:   &c.worldTaskActiveSig,
 		RefreshText:  &c.worldRefreshSig,
-		OnStop:       c.cancelWorldRefresh,
-		OnBack: func() {
-			s.SaveNow(c.app)
-			c.app.goBack(routeWrite(id))
-		},
-		OnSave: func() {
-			s.SaveNow(c.app)
-			c.app.Toast("世界书已保存")
-		},
-		OnSelectSection: c.setWorldSection,
-		Body: func(section worldSection) {
-			c.worldSectionBody(s, section)
-		},
+		Actions:      c,
 	})
 	if review := c.heavyReviewProps(s); review != nil {
 		worldview.RenderHeavyReview(*review)
 	}
+}
+
+func (c *worldController) BackToWrite() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	s.SaveNow(c.app)
+	c.app.goBack(routeWrite(s.Project.ID))
+}
+
+func (c *worldController) SaveWorld() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	s.SaveNow(c.app)
+	c.app.Toast("世界书已保存")
+}
+
+func (c *worldController) Change() {
+	if s := c.app.session; s != nil {
+		s.scheduleSave(c.app)
+	}
+}
+
+func (c *worldController) Changed() {
+	c.Change()
+	c.invalidateWorld()
 }
 
 func (c *worldController) worldSectionSignal() *ui.Memo[worldSection] {
@@ -266,7 +287,7 @@ func (c *worldController) invalidateWorld() {
 	writeWorldSignal(c, index, index.Peek()+1)
 }
 
-func (c *worldController) setWorldSection(section worldSection) {
+func (c *worldController) SelectSection(section worldSection) {
 	memo := c.worldSectionSignal()
 	if !worldview.ValidSection(section) || memo.Peek() == section {
 		return
@@ -326,14 +347,11 @@ func (c *worldController) bumpWorldIndexRev() {
 	c.worldIndexRev.Set(c.worldIndexRev.Peek() + 1)
 }
 
-func (c *worldController) worldIndexTitle(value func() string) func() string {
-	return func() string {
-		c.worldIndexRev.Get()
-		return value()
+func (c *worldController) RenderSection(section worldSection) {
+	s := c.app.session
+	if s == nil {
+		return
 	}
-}
-
-func (c *worldController) worldSectionBody(s *Session, section worldSection) {
 	switch section {
 	case "人物卡":
 		c.worldCharacters(s)
@@ -351,17 +369,7 @@ func (c *worldController) worldSectionBody(s *Session, section worldSection) {
 }
 
 func (c *worldController) worldSetting(s *Session) {
-	shared := c.app.sharedSources
-	sharedRows := make([]worldview.SharedSourceRow, 0, len(shared.docs))
-	for i := range shared.docs {
-		doc := &shared.docs[i]
-		sharedRows = append(sharedRows, worldview.SharedSourceRow{
-			ID:        doc.ID,
-			Name:      doc.Name,
-			Linked:    slices.Contains(s.Payload.SharedSourceIDs, doc.ID),
-			RuneCount: shared.runeCount(doc),
-		})
-	}
+	hd := c.heavyDistillState()
 	worldview.SettingSection(worldview.SettingProps{
 		World:               &s.Payload.World,
 		AssistantSupplement: &s.Payload.AssistantSupplement,
@@ -370,86 +378,17 @@ func (c *worldController) worldSetting(s *Session) {
 		ContentWidth:        c.app.contentWidth(),
 		OverviewExpanded:    c.worldOverviewExpanded,
 		TaskActive:          &c.worldTaskActiveSig,
-		LocalSources:        s.Payload.LocalSourceDocuments,
-		SharedSources:       sharedRows,
+		LocalDocs:           s.Payload.LocalSourceDocuments,
+		SharedRows:          c.sharedSourceRows(s),
 		DefaultRangeRunes:   defaultSourceRangeRunes,
-		LoadRangeDraft: func(doc *models.LocalSourceDocument) worldview.RangeDraft {
-			if c.app.writer.rangeDrafts == nil {
-				c.app.writer.rangeDrafts = map[string]rangeDraft{}
-			}
-			curStart := max(0, doc.PromptStartCodePoint)
-			curEnd := max(0, doc.PromptEndCodePoint)
-			draft, ok := c.app.writer.rangeDrafts[doc.ID]
-			if !ok {
-				draft = rangeDraft{
-					start:       strconv.Itoa(curStart),
-					end:         strconv.Itoa(curEnd),
-					syncedStart: curStart,
-					syncedEnd:   curEnd,
-				}
-			} else {
-				if draft.syncedStart != curStart {
-					draft.start = strconv.Itoa(curStart)
-					draft.syncedStart = curStart
-				}
-				if draft.syncedEnd != curEnd {
-					draft.end = strconv.Itoa(curEnd)
-					draft.syncedEnd = curEnd
-				}
-			}
-			return worldview.RangeDraft{
-				Start: draft.start, End: draft.end,
-				SyncedStart: draft.syncedStart, SyncedEnd: draft.syncedEnd,
-			}
-		},
-		SaveRangeDraft: func(docID string, draft worldview.RangeDraft) {
-			if c.app.writer.rangeDrafts == nil {
-				c.app.writer.rangeDrafts = map[string]rangeDraft{}
-			}
-			c.app.writer.rangeDrafts[docID] = rangeDraft{
-				start: draft.Start, end: draft.End,
-				syncedStart: draft.SyncedStart, syncedEnd: draft.SyncedEnd,
-			}
-		},
-		OnChange:       func() { s.scheduleSave(c.app) },
-		OnRefresh:      func() { c.startWorldRefresh(s) },
-		OnHeavyDistill: func() { c.app.pcCoreCtrl.startHeavyDistillation(s) },
-		OnOpenRoleplay: func() { c.app.switchPage(routeRoleplay(s.Project.ID)) },
-		OnToggleOverview: func() {
-			c.worldOverviewExpanded = !c.worldOverviewExpanded
-			c.invalidateWorld()
-		},
-		OnImportLocal:  func() { c.importLocalSource(s) },
-		OnImportShared: func() { shared.importFile(s) },
-		OnPromoteLocal: func(index int) {
-			shared.promoteLocal(s, index)
-			c.invalidateWorld()
-		},
-		OnRemoveLocal: func(index int, docID string) {
-			delete(c.app.writer.rangeDrafts, docID)
-			s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
-			s.scheduleSave(c.app)
-			c.invalidateWorld()
-		},
-		OnLocalChanged: func() {
-			s.scheduleSave(c.app)
-			c.invalidateWorld()
-		},
-		OnManageShared: func() { c.app.switchPage("/universe") },
-		OnToggleSharedLink: func(id string, linked bool) {
-			shared.link(s, id, linked)
-			c.invalidateWorld()
-		},
-		OnEditShared:          func(id string) { shared.openModal(shared.byID(id)) },
-		HeavyPresetKey:        c.heavyDistillState().presetKey,
-		HeavyMaxCharacters:    c.heavyDistillState().maxCharacters,
-		HeavyJobID:            c.heavyJobID,
-		HeavyJobState:         c.heavyJobState,
-		OnPauseHeavy:          func() { c.controlHeavyJob("pause") },
-		OnResumeHeavy:         func() { c.controlHeavyJob("resume") },
-		OnDeleteHeavyJob:      func() { c.controlHeavyJob("delete") },
-		OnSelectHeavyPreset:   func(key string) { c.heavyDistillState().presetKey = key; c.invalidateWorld() },
-		OnSelectHeavyMaxChars: func(limit int) { c.heavyDistillState().maxCharacters = limit; c.invalidateWorld() },
+		Actions:             c,
+		LocalActions:        c,
+		SharedActions:       c,
+		HeavyPresetKey:      hd.presetKey,
+		HeavyMaxCharacters:  hd.maxCharacters,
+		HeavyJobID:          c.heavyJobID,
+		HeavyJobState:       c.heavyJobState,
+		HeavyActions:        c,
 		DistillV2: &worldview.DistillV2Props{
 			DistillInstruction: &s.Payload.World.DistillInstruction,
 			Facts:              s.Payload.World.EvidenceFacts,
@@ -458,195 +397,237 @@ func (c *worldController) worldSetting(s *Session) {
 			StageLabel:         c.quickStageLabel,
 			HasCheckpoint:      c.quickStore.HasQuickDistill(quickDistillTaskID(s)),
 			TaskActive:         &c.worldTaskActiveSig,
-			OnChange:           func() { s.scheduleSave(c.app) },
-			OnRunQuick:         func() { c.app.pcCoreCtrl.startQuickDistillation(s) },
-			OnVerifyFacts:      func() { c.app.pcCoreCtrl.verifyWorldEvidence(s) },
-			OnApplyVerified: func() {
-				s.Payload.PushWorldVersion("快速蒸馏应用前")
-				verified := make([]models.WorldEvidenceFact, 0, len(s.Payload.World.EvidenceFacts))
-				for _, f := range s.Payload.World.EvidenceFacts {
-					if f.Verified {
-						verified = append(verified, f)
-					}
-				}
-				s.Payload.World.EvidenceFacts = verified
-				if c.quickDraft != nil {
-					if len(c.quickDraft.Characters) > 0 {
-						models.MergeWorldRefresh(&s.Payload.World, models.WorldRefreshPayload{
-							Characters: c.quickDraft.Characters,
-						})
-					}
-					for _, evTitle := range c.quickDraft.Events {
-						title := strings.TrimSpace(evTitle)
-						if title != "" && !slices.ContainsFunc(s.Payload.World.Events, func(e models.EventCard) bool { return strings.TrimSpace(e.Title) == title }) {
-							s.Payload.World.Events = append(s.Payload.World.Events, models.NewEventCard(title))
-						}
-					}
-					if notes := strings.TrimSpace(c.quickDraft.ImitationNotes); notes != "" {
-						s.Payload.World.StyleTemplate = models.AppendWorldText(s.Payload.World.StyleTemplate, notes)
-					}
-					c.quickDraft = nil
-				}
-				s.SaveNow(c.app)
-				c.app.Toast("已应用 " + strconv.Itoa(len(verified)) + " 条已核验证据事实")
-				c.invalidateWorld()
-			},
+			Actions:            c,
 		},
 	})
+}
+
+func (c *worldController) sharedSourceRows(s *Session) []worldview.SharedSourceRow {
+	shared := c.app.sharedSources
+	rows := make([]worldview.SharedSourceRow, 0, len(shared.docs))
+	for i := range shared.docs {
+		doc := &shared.docs[i]
+		rows = append(rows, worldview.SharedSourceRow{
+			ID:        doc.ID,
+			Name:      doc.Name,
+			Linked:    slices.Contains(s.Payload.SharedSourceIDs, doc.ID),
+			RuneCount: shared.runeCount(doc),
+		})
+	}
+	return rows
+}
+
+func (c *worldController) LoadRangeDraft(doc *models.LocalSourceDocument) worldview.RangeDraft {
+	if c.app.writer.rangeDrafts == nil {
+		c.app.writer.rangeDrafts = map[string]rangeDraft{}
+	}
+	curStart := max(0, doc.PromptStartCodePoint)
+	curEnd := max(0, doc.PromptEndCodePoint)
+	draft, ok := c.app.writer.rangeDrafts[doc.ID]
+	if !ok {
+		draft = rangeDraft{
+			start:       strconv.Itoa(curStart),
+			end:         strconv.Itoa(curEnd),
+			syncedStart: curStart,
+			syncedEnd:   curEnd,
+		}
+	} else {
+		if draft.syncedStart != curStart {
+			draft.start = strconv.Itoa(curStart)
+			draft.syncedStart = curStart
+		}
+		if draft.syncedEnd != curEnd {
+			draft.end = strconv.Itoa(curEnd)
+			draft.syncedEnd = curEnd
+		}
+	}
+	return worldview.RangeDraft{
+		Start: draft.start, End: draft.end,
+		SyncedStart: draft.syncedStart, SyncedEnd: draft.syncedEnd,
+	}
+}
+
+func (c *worldController) SaveRangeDraft(docID string, draft worldview.RangeDraft) {
+	if c.app.writer.rangeDrafts == nil {
+		c.app.writer.rangeDrafts = map[string]rangeDraft{}
+	}
+	c.app.writer.rangeDrafts[docID] = rangeDraft{
+		start: draft.Start, end: draft.End,
+		syncedStart: draft.SyncedStart, syncedEnd: draft.SyncedEnd,
+	}
+}
+
+func (c *worldController) StartHeavyDistill() {
+	if s := c.app.session; s != nil {
+		c.app.pcCoreCtrl.startHeavyDistillation(s)
+	}
+}
+
+func (c *worldController) OpenRoleplay() {
+	if s := c.app.session; s != nil {
+		c.app.switchPage(routeRoleplay(s.Project.ID))
+	}
+}
+
+func (c *worldController) ToggleOverview() {
+	c.worldOverviewExpanded = !c.worldOverviewExpanded
+	c.invalidateWorld()
+}
+
+func (c *worldController) PromoteLocal(index int) {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	c.app.sharedSources.promoteLocal(s, index)
+	c.invalidateWorld()
+}
+
+func (c *worldController) RemoveLocal(index int, docID string) {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	delete(c.app.writer.rangeDrafts, docID)
+	s.Payload.LocalSourceDocuments = slices.Delete(s.Payload.LocalSourceDocuments, index, index+1)
+	s.scheduleSave(c.app)
+	c.invalidateWorld()
+}
+
+func (c *worldController) ImportShared() {
+	if s := c.app.session; s != nil {
+		c.app.sharedSources.importFile(s)
+	}
+}
+
+func (c *worldController) ManageShared() {
+	c.app.switchPage("/universe")
+}
+
+func (c *worldController) ToggleSharedLink(id string, linked bool) {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	c.app.sharedSources.link(s, id, linked)
+	c.invalidateWorld()
+}
+
+func (c *worldController) EditShared(id string) {
+	shared := c.app.sharedSources
+	shared.openModal(shared.byID(id))
+}
+
+func (c *worldController) PauseHeavyJob() {
+	c.controlHeavyJob("pause")
+}
+
+func (c *worldController) ResumeHeavyJob() {
+	c.controlHeavyJob("resume")
+}
+
+func (c *worldController) DeleteHeavyJob() {
+	c.controlHeavyJob("delete")
+}
+
+func (c *worldController) SelectHeavyPreset(key string) {
+	c.heavyDistillState().presetKey = key
+	c.invalidateWorld()
+}
+
+func (c *worldController) SelectHeavyMaxChars(limit int) {
+	c.heavyDistillState().maxCharacters = limit
+	c.invalidateWorld()
+}
+
+func (c *worldController) RunQuickDistill() {
+	if s := c.app.session; s != nil {
+		c.app.pcCoreCtrl.startQuickDistillation(s)
+	}
+}
+
+func (c *worldController) VerifyEvidenceFacts() {
+	if s := c.app.session; s != nil {
+		c.app.pcCoreCtrl.verifyWorldEvidence(s)
+	}
+}
+
+func (c *worldController) ApplyVerifiedFacts() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
+	s.Payload.PushWorldVersion("快速蒸馏应用前")
+	verified := verifiedWorldFacts(s.Payload.World.EvidenceFacts)
+	s.Payload.World.EvidenceFacts = verified
+	if c.quickDraft != nil {
+		c.mergeQuickDraft(&s.Payload.World)
+		c.quickDraft = nil
+	}
+	s.SaveNow(c.app)
+	c.app.Toast("已应用 " + strconv.Itoa(len(verified)) + " 条已核验证据事实")
+	c.invalidateWorld()
+}
+
+func verifiedWorldFacts(facts []models.WorldEvidenceFact) []models.WorldEvidenceFact {
+	verified := make([]models.WorldEvidenceFact, 0, len(facts))
+	for _, fact := range facts {
+		if fact.Verified {
+			verified = append(verified, fact)
+		}
+	}
+	return verified
+}
+
+func (c *worldController) mergeQuickDraft(world *models.WorldBook) {
+	draft := c.quickDraft
+	if len(draft.Characters) > 0 {
+		models.MergeWorldRefresh(world, models.WorldRefreshPayload{Characters: draft.Characters})
+	}
+	for _, rawTitle := range draft.Events {
+		title := strings.TrimSpace(rawTitle)
+		if title == "" || slices.ContainsFunc(world.Events, func(event models.EventCard) bool {
+			return strings.TrimSpace(event.Title) == title
+		}) {
+			continue
+		}
+		world.Events = append(world.Events, models.NewEventCard(title))
+	}
+	if notes := strings.TrimSpace(draft.ImitationNotes); notes != "" {
+		world.StyleTemplate = models.AppendWorldText(world.StyleTemplate, notes)
+	}
 }
 
 func (c *worldController) worldStyle(s *Session) {
 	ui.Dynamic(func() {
 		c.app.rules.revSignal().Get()
 		worldview.StyleSection(worldview.StyleProps{
-			World:            &s.Payload.World,
-			Wide:             !isNarrow() && c.app.pageWidth() >= 820,
-			ContentWidth:     c.app.contentWidth(),
-			RulesActive:      c.app.rules.task.Active(),
-			RulesStatus:      c.app.rules.status,
-			TaskActive:       &c.worldTaskActiveSig,
-			OnStopRules:      c.app.rules.stopUpdate,
-			OnUpdateRules:    func() { c.app.rules.startUpdate(s, nil, false) },
-			OnRefreshFromDoc: func() { c.startMaterialExtract(s, workflow.MaterialExtractImitation) },
-			OnChange:         func() { s.scheduleSave(c.app) },
+			World:        &s.Payload.World,
+			Wide:         !isNarrow() && c.app.pageWidth() >= 820,
+			ContentWidth: c.app.contentWidth(),
+			RulesActive:  c.app.rules.task.Active(),
+			RulesStatus:  c.app.rules.status,
+			TaskActive:   &c.worldTaskActiveSig,
+			Actions:      c,
 		})
 	})
 }
 
-func (c *worldController) worldEvents(s *Session) {
-	world := &s.Payload.World
-	selSig := c.worldEventSignal()
-	c.clampSignalIndex(selSig, len(world.Events))
-	narrow := isNarrow() || c.app.pageWidth() < 760
-	worldview.SplitPane(narrow).Children(func() {
-		c.renderWorldEntityIndex(s, worldEntityPaneSpec{
-			title: "事件卡", hint: "事件会按顺序接进大纲。", searchHint: "搜索事件或人物",
-			createPlaceholder: "新事件标题", createAction: "新建事件", createFallback: "新事件",
-			draft:       &c.newEventTitle,
-			querySig:    c.worldEventQuerySignal(),
-			selectedSig: selSig, setSelected: c.setWorldEvent,
-			item: func(i int) (string, string, string) {
-				ev := world.Events[i]
-				return ev.ID, ev.Title, ev.Scene
-			},
-			onCreate: func(name string) {
-				world.Events = append(world.Events, models.NewEventCard(name))
-				c.setWorldEvent(len(world.Events) - 1)
-			},
-			extraAction: func() {
-				kit.TextAction("从正文归纳").OnClick(func() {
-					c.startMaterialExtract(s, workflow.MaterialExtractPlot)
-				})
-			},
-		})
-		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
-			if index < 0 || index >= len(world.Events) {
-				worldview.EmptyState(kit.IconSpark, "尚未选择事件卡", "在左侧输入标题新建事件，或使用重型蒸馏从正文抽取。", "重型蒸馏", func() {
-					c.app.pcCoreCtrl.startHeavyDistillation(s)
-				})
-				return
-			}
-			ev := &world.Events[index]
-			worldview.EventDetail(worldview.EventDetailProps{
-				Event:      ev,
-				TitleValue: c.worldIndexTitle(func() string { return ev.Title }),
-				OnChange:   func() { s.scheduleSave(c.app) },
-				OnRename: func() {
-					s.scheduleSave(c.app)
-					c.bumpWorldIndexRev()
-				},
-				OnExtractFromDoc: func() {
-					c.startMaterialExtract(s, workflow.MaterialExtractPlot)
-				},
-				OnDelete: func() {
-					id := ev.ID
-					c.app.confirm.confirmDelete("删除事件「"+ev.Title+"」？", func() {
-						var removed bool
-						world.Events, removed = removeByID(world.Events, id, func(e models.EventCard) string { return e.ID })
-						if removed {
-							c.setWorldEvent(0)
-							s.scheduleSave(c.app)
-						}
-						c.invalidateWorld()
-					})
-				},
-			})
-		})
-	})
+func (c *worldController) StopRules() {
+	c.app.rules.stopUpdate()
 }
 
-func (c *worldController) worldEntries(s *Session) {
-	world := &s.Payload.World
-	selSig := c.worldWorldbookSignal()
-	c.clampSignalIndex(selSig, len(world.WorldbookEntries))
-	narrow := isNarrow() || c.app.pageWidth() < 760
-	worldview.SplitPane(narrow).Children(func() {
-		c.renderWorldEntityIndex(s, worldEntityPaneSpec{
-			title: "世界书", hint: "常驻条目每轮带上，关键词条目在正文出现时触发。",
-			searchHint:        "搜索世界书",
-			createPlaceholder: "新条目标题", createAction: "新建条目", createFallback: "新条目",
-			draft:       &c.newWorldbookTitle,
-			querySig:    c.worldBookQuerySignal(),
-			selectedSig: selSig, setSelected: c.setWorldWorldbook,
-			item: func(i int) (string, string, string) {
-				entry := world.WorldbookEntries[i]
-				return entry.ID, entry.Title, entry.Body + "\n" + strings.Join(entry.Keys, " ")
-			},
-			onCreate: func(title string) {
-				world.WorldbookEntries = append(world.WorldbookEntries, models.WorldbookEntry{
-					ID: models.NewID(), Title: title, Enabled: true, UpdatedAt: models.Now(),
-				})
-				c.setWorldWorldbook(len(world.WorldbookEntries) - 1)
-				c.syncWorldKeys(world.WorldbookEntries[c.worldWorldbookSignal().Peek()])
-			},
-			onSelect: func(index int) {
-				if index >= 0 && index < len(world.WorldbookEntries) {
-					c.syncWorldKeys(world.WorldbookEntries[index])
-				}
-			},
-		})
-		worldview.DetailPane(selSig, c.worldRevSignal(), c.app.detailWidth(), func(index int) {
-			if index < 0 || index >= len(world.WorldbookEntries) {
-				worldview.EmptyState(kit.IconBookPages, "尚未选择世界书条目", "在左侧输入标题新建条目，记录可跨场景复用的设定。", "", nil)
-				return
-			}
-			entry := &world.WorldbookEntries[index]
-			if c.worldKeysFor != entry.ID {
-				c.syncWorldKeys(*entry)
-			}
-			worldview.EntryDetail(worldview.EntryDetailProps{
-				Entry:      entry,
-				KeysDraft:  &c.worldKeysDraft,
-				Characters: s.Payload.World.Characters,
-				Locations:  c.roleplayTriggerLocations(s),
-				TitleValue: c.worldIndexTitle(func() string { return entry.Title }),
-				OnChange:   func() { s.scheduleSave(c.app) },
-				OnRename: func() {
-					s.scheduleSave(c.app)
-					c.bumpWorldIndexRev()
-				},
-				OnChanged: func() {
-					s.scheduleSave(c.app)
-					c.invalidateWorld()
-				},
-				OnDelete: func() {
-					id := entry.ID
-					c.app.confirm.confirmDelete("删除条目「"+entry.Title+"」？", func() {
-						var removed bool
-						world.WorldbookEntries, removed = removeByID(world.WorldbookEntries, id, func(e models.WorldbookEntry) string { return e.ID })
-						if removed {
-							c.setWorldWorldbook(0)
-							s.scheduleSave(c.app)
-						}
-						c.invalidateWorld()
-					})
-				},
-			})
-		})
-	})
+func (c *worldController) UpdateRules() {
+	if s := c.app.session; s != nil {
+		c.app.rules.startUpdate(s, nil, false)
+	}
 }
 
-func (c *worldController) importLocalSource(s *Session) {
+func (c *worldController) ImportLocal() {
+	s := c.app.session
+	if s == nil {
+		return
+	}
 	c.app.fileDialog.showOpenFile("导入本地参考资料", []string{"txt", "md", "markdown"}, func(path string) {
 		data, err := readFileWithin(path, maxImportTextBytes, "本地资料")
 		if err != nil {

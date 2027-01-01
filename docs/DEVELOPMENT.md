@@ -5,8 +5,7 @@
 - **Go `1.27.5`** and **MyGo `v1.0.0-beta.20`** via `go.mod`; `GOTOOLCHAIN=auto`
   switches older local installs automatically. No Node/frontend build;
   Windows release builds use `CGO_ENABLED=0`.
-- **Task**, **`mygo` CLI (`v1.0.0-beta.20`)**, **`golangci-lint` v2**,
-  **`gofumpt`**, and **`lefthook`**.
+- **`mygo` CLI (`v1.0.0-beta.20`)**, **`golangci-lint` v2**, and **`gofumpt`**.
 
 Before building custom UI, read the relevant MyGo source
 (`go list -m -f '{{.Dir}}' github.com/egoist/mygo`) or run
@@ -19,16 +18,15 @@ state; use Go 1.27 stdlib equivalents (`encoding/json/v2`, `os.Root`, `slices`,
 ## Commands
 
 ```sh
-task arch          # architecture boundary + coupling ratchet check
-task arch-tighten  # lower ratchet ceilings in internal/archcheck/arch_budget.json
-task fast          # incremental arch, format, build, lint & cached test (changed packages)
-task quick         # full arch, format, build, vet, lint & uncached test across the repo
-task check         # quick plus go vet & Linux/macOS cross builds
-task fmt           # gofumpt -w via tools/frthink
-task lint          # golangci-lint run (v2)
-task test          # go test ./... -count=1 (optional flags after --)
-task hooks         # install the lefthook pre-commit hook
-go tool frthink installer  # build Windows app + installer under dist/windows-amd64/
+go run ./tools/frthink arch           # architecture boundary + coupling ratchet check
+go run ./tools/frthink arch --tighten # lower ratchet ceilings in internal/archcheck/arch_budget.json
+go run ./tools/frthink check --changed # incremental arch, format, build, lint & cached test
+go run ./tools/frthink check          # full arch, format, build, mygo vet, lint & uncached test
+go run ./tools/frthink check --full   # check plus go vet & Linux/macOS cross builds
+gofumpt -w internal main.go cmd tools # format the Go tree
+golangci-lint run                     # golangci-lint run (v2)
+go test ./... -count=1                # uncached test suite
+go run ./tools/frthink installer      # build Windows app + installer under dist/windows-amd64/
 ```
 
 On this Windows setup (`CGO_ENABLED=0`, no C compiler), omit `-race`; verify
@@ -90,7 +88,7 @@ source of truth for the four-layer dependency rules and
 - Never import `internal/core/{llm,store,pccore,archive,backup}` directly from
   `internal/app/*.go`; route through `internal/engine/{runtime,workspace}`, and
   keep `internal/app/*view` free of `package app`.
-- Use persistent `*ui.Signal[bool]` with `kit.PopoverBase` and
+- Use persistent `*ui.Signal[bool]` with `ui.PopoverBase` and
   `ui.DialogFor`/`ui.AlertDialog` for overlays; never call full-page
   `a.Invalidate()` inside text-input or slider callbacks.
 

@@ -104,41 +104,74 @@ func recoverDraftJournal(s *Service, project models.Project, result *BookOpenRes
 // scrolls through. Inline books open without pages; missing metadata over existing
 // pages or a tail that disagrees with its metadata returns an error and blocks saves.
 func openBodyWindow(ws *Service, project models.Project, payload *models.ProjectPayload) (*BodyWindow, string) {
-	meta, err := ws.LoadBodyMeta(project.ID)
-	if err != nil {
-		return nil, "正文分页信息读取失败：" + err.Error()
-	}
-	if meta == nil {
-		if ws.HasBodyPages(project.ID) {
-			return nil, "正文页文件存在，但分页元信息缺失"
-		}
-		return nil, ""
+	meta, message := loadOpenBodyMeta(ws, project.ID)
+	if meta == nil || message != "" {
+		return nil, message
 	}
 	if meta.PageCount <= 0 {
 		return nil, ""
 	}
-	if !BodyInline(meta.PageCount) && meta.ParagraphFormat < models.BodyParagraphFormat {
-		var migrateErr string
-		meta, migrateErr = migrateLegacyPagedBody(ws, project.ID, payload, meta)
-		if migrateErr != "" {
-			return nil, migrateErr
-		}
-	}
-	if len(payload.Chapters) == 0 {
-		payload.Chapters = slices.Clone(meta.Chapters)
+	meta, message = normalizeOpenBodyMeta(ws, project.ID, payload, meta)
+	if message != "" {
+		return nil, message
 	}
 	window, tail, message := loadTailWindow(ws, project, meta)
 	if tail != "" {
 		payload.Manuscript = tail
 	}
 	if window == nil && payload.Manuscript == "" {
-		if body, exists, bodyErr := ws.LoadBody(project.ID); bodyErr != nil {
-			message = "正文分页读取失败：" + bodyErr.Error()
-		} else if exists {
-			payload.Manuscript = body
-		}
+		message = fillInlineBodyFallback(ws, project.ID, payload, message)
 	}
 	return window, message
+}
+
+func loadOpenBodyMeta(ws *Service, projectID string) (*store.BodyMeta, string) {
+	meta, err := ws.LoadBodyMeta(projectID)
+	if err != nil {
+		return nil, "正文分页信息读取失败：" + err.Error()
+	}
+	if meta != nil {
+		return meta, ""
+	}
+	if ws.HasBodyPages(projectID) {
+		return nil, "正文页文件存在，但分页元信息缺失"
+	}
+	return nil, ""
+}
+
+func normalizeOpenBodyMeta(
+	ws *Service,
+	projectID string,
+	payload *models.ProjectPayload,
+	meta *store.BodyMeta,
+) (*store.BodyMeta, string) {
+	if !BodyInline(meta.PageCount) && meta.ParagraphFormat < models.BodyParagraphFormat {
+		migrated, migrateErr := migrateLegacyPagedBody(ws, projectID, payload, meta)
+		if migrateErr != "" {
+			return nil, migrateErr
+		}
+		meta = migrated
+	}
+	if len(payload.Chapters) == 0 {
+		payload.Chapters = slices.Clone(meta.Chapters)
+	}
+	return meta, ""
+}
+
+func fillInlineBodyFallback(
+	ws *Service,
+	projectID string,
+	payload *models.ProjectPayload,
+	message string,
+) string {
+	body, exists, bodyErr := ws.LoadBody(projectID)
+	if bodyErr != nil {
+		return "正文分页读取失败：" + bodyErr.Error()
+	}
+	if exists {
+		payload.Manuscript = body
+	}
+	return message
 }
 
 // migrateLegacyPagedBody rewrites a paged book whose pages still use blank-line
@@ -290,51 +323,64 @@ func (s *Service) SaveBook(in BookSaveInput) BookSaveResult {
 
 func saveBookBody(s *Service, in *BookSaveInput, saved *BookSaveResult) bool {
 	if in.BodyDirty {
-		startPage, startUTF16, prefixChars := 0, 0, 0
-		if in.Window != nil {
-			startPage = in.Window.StartPage
-			startUTF16 = in.Window.StartUTF16
-			prefixChars = in.Window.PrefixCharacterCount
-		}
-		meta, err := s.SaveBodyWindow(
-			in.ProjectID, in.BodyText, startPage, startUTF16,
-			prefixChars, models.ScanChapters(in.BodyText),
-		)
-		if err != nil {
-			saved.BodyErr = err
-			return false
-		}
-		if meta == nil {
-			saved.BodyErr = fmt.Errorf("元信息缺失")
-			return false
-		}
-		saved.BodySaved = true
-		saved.Chapters = meta.Chapters
-		saved.Characters = meta.CharacterCount
-		saved.UTF16 = meta.UTF16Length
-		saved.PageStarts = meta.PageStarts
-		saved.PageSize = meta.PageSize
-		in.Payload.Chapters = meta.Chapters
-		if !BodyInline(meta.PageCount) || startPage > 0 {
-			in.Payload.Manuscript = ""
-			saved.Paged = true
-		} else {
-			in.Payload.Manuscript = in.BodyText
-			saved.Inline = in.BodyText
-		}
-		return true
+		return saveDirtyBookBody(s, in, saved)
 	}
 	if in.Window != nil {
-		// A paged book never persists an inline manuscript: the window is only
-		// the editor's in-memory tail, while the pages own the full text.
-		in.Payload.Manuscript = ""
-		saved.Characters = in.Window.TotalCharacterCount
-		saved.UTF16 = in.Window.TotalUTF16
-		saved.PageStarts = in.Window.PageStarts
-		saved.PageSize = in.Window.PageSize
-		saved.Paged = true
+		saveWindowedBookBody(in, saved)
 		return true
 	}
+	saveInlineBookBody(in, saved)
+	return true
+}
+
+func saveDirtyBookBody(s *Service, in *BookSaveInput, saved *BookSaveResult) bool {
+	startPage, startUTF16, prefixChars := 0, 0, 0
+	if in.Window != nil {
+		startPage = in.Window.StartPage
+		startUTF16 = in.Window.StartUTF16
+		prefixChars = in.Window.PrefixCharacterCount
+	}
+	meta, err := s.SaveBodyWindow(
+		in.ProjectID, in.BodyText, startPage, startUTF16,
+		prefixChars, models.ScanChapters(in.BodyText),
+	)
+	if err != nil {
+		saved.BodyErr = err
+		return false
+	}
+	if meta == nil {
+		saved.BodyErr = fmt.Errorf("元信息缺失")
+		return false
+	}
+	saved.BodySaved = true
+	saved.Chapters = meta.Chapters
+	saved.Characters = meta.CharacterCount
+	saved.UTF16 = meta.UTF16Length
+	saved.PageStarts = meta.PageStarts
+	saved.PageSize = meta.PageSize
+	in.Payload.Chapters = meta.Chapters
+	if !BodyInline(meta.PageCount) || startPage > 0 {
+		in.Payload.Manuscript = ""
+		saved.Paged = true
+	} else {
+		in.Payload.Manuscript = in.BodyText
+		saved.Inline = in.BodyText
+	}
+	return true
+}
+
+// saveWindowedBookBody keeps the paged book's inline manuscript empty: the
+// window is only the editor's in-memory tail, while pages own the full text.
+func saveWindowedBookBody(in *BookSaveInput, saved *BookSaveResult) {
+	in.Payload.Manuscript = ""
+	saved.Characters = in.Window.TotalCharacterCount
+	saved.UTF16 = in.Window.TotalUTF16
+	saved.PageStarts = in.Window.PageStarts
+	saved.PageSize = in.Window.PageSize
+	saved.Paged = true
+}
+
+func saveInlineBookBody(in *BookSaveInput, saved *BookSaveResult) {
 	saved.Inline = in.Payload.Manuscript
 	saved.Characters = utf8.RuneCountInString(in.Payload.Manuscript)
 	saved.UTF16 = models.UTF16Length(in.Payload.Manuscript)
@@ -344,7 +390,6 @@ func saveBookBody(s *Service, in *BookSaveInput, saved *BookSaveResult) bool {
 			saved.UTF16 = *in.Project.BodyUTF16Length
 		}
 	}
-	return true
 }
 
 // UTF16Suffix returns the suffix of text starting at the given UTF-16 offset,

@@ -124,27 +124,37 @@ func formatWritingPlanForPatch(plan models.WritingPlan) string {
 
 func buildWritingPlanContextBlock(worldContext string, plans []models.WritingPlan, excludeID string, chars []models.CharacterCard, queryText string) string {
 	var b strings.Builder
+	appendWorldContext(&b, worldContext)
+	appendPreviousPlanContext(&b, plans, excludeID)
+	appendMentionedCharacterContext(&b, chars, queryText)
+	return b.String()
+}
+
+func appendWorldContext(b *strings.Builder, worldContext string) {
 	if world := textutil.HeadRunes(strings.TrimSpace(worldContext), writingPlanWorldContextRunes); world != "" {
-		fmt.Fprintf(&b, "世界设定：\n%s\n", world)
+		fmt.Fprintf(b, "世界设定：\n%s\n", world)
 	}
+}
+
+func appendPreviousPlanContext(b *strings.Builder, plans []models.WritingPlan, excludeID string) {
 	if prev := models.LatestCompletedPlan(plans, excludeID); prev != nil && len(prev.Stages) > 0 {
 		lastOutline := textutil.TailRunes(prev.Stages[len(prev.Stages)-1].Outline, writingPlanPrevOutlineTail)
-		fmt.Fprintf(&b, "前序计划收尾（以正文为准）：%s · %s\n", prev.DisplayTitle(), lastOutline)
+		fmt.Fprintf(b, "前序计划收尾（以正文为准）：%s · %s\n", prev.DisplayTitle(), lastOutline)
 	}
-	if len(chars) > 0 && strings.TrimSpace(queryText) != "" {
-		for _, card := range chars {
-			if !card.IsEnabled() {
-				continue
-			}
-			if !characterMentioned(card, queryText) {
-				continue
-			}
-			if raw, err := json.Marshal(card); err == nil {
-				fmt.Fprintf(&b, "出场人设（遵守动机、关系、边界和口吻）：%s\n", raw)
-			}
+}
+
+func appendMentionedCharacterContext(b *strings.Builder, chars []models.CharacterCard, queryText string) {
+	if len(chars) == 0 || strings.TrimSpace(queryText) == "" {
+		return
+	}
+	for _, card := range chars {
+		if !card.IsEnabled() || !characterMentioned(card, queryText) {
+			continue
+		}
+		if raw, err := json.Marshal(card); err == nil {
+			fmt.Fprintf(b, "出场人设（遵守动机、关系、边界和口吻）：%s\n", raw)
 		}
 	}
-	return b.String()
 }
 
 func characterMentioned(card models.CharacterCard, text string) bool {
@@ -173,15 +183,17 @@ func stripThinkingBlocks(raw string) string {
 	}
 }
 
+type rawWritingPlanStage struct {
+	Number           *int   `json:"number"`
+	Title            string `json:"title"`
+	Outline          string `json:"outline"`
+	WordSharePercent any    `json:"wordSharePercent"`
+}
+
 type rawWritingPlanJSON struct {
-	Title  string `json:"title"`
-	Goal   string `json:"goal"`
-	Stages []struct {
-		Number           *int   `json:"number"`
-		Title            string `json:"title"`
-		Outline          string `json:"outline"`
-		WordSharePercent any    `json:"wordSharePercent"`
-	} `json:"stages"`
+	Title  string                `json:"title"`
+	Goal   string                `json:"goal"`
+	Stages []rawWritingPlanStage `json:"stages"`
 }
 
 func parseSharePercent(v any) int {
@@ -209,29 +221,7 @@ func ParseWritingPlan(raw string) (models.WritingPlan, error) {
 	noThink := strings.TrimSpace(stripThinkingBlocks(raw))
 	cleaned := strings.TrimSpace(StripJSONFence(noThink))
 	var parsed rawWritingPlanJSON
-	var stages []models.WritingPlanStage
-	if obj, ok := ExtractFirstJSONObject(cleaned); ok {
-		if err := json.Unmarshal([]byte(obj), &parsed); err == nil && parsed.Stages != nil {
-			stages = make([]models.WritingPlanStage, 0, len(parsed.Stages))
-			for _, s := range parsed.Stages {
-				title := strings.TrimSpace(s.Title)
-				outline := strings.TrimSpace(s.Outline)
-				if title == "" && outline == "" {
-					continue
-				}
-				if title == "" {
-					title = models.WritingPlanUnnamedStageTitle
-				}
-				stages = append(stages, models.WritingPlanStage{
-					ID:               models.NewID(),
-					Title:            title,
-					Outline:          outline,
-					WordSharePercent: parseSharePercent(s.WordSharePercent),
-					Status:           models.WritingPlanStagePending,
-				})
-			}
-		}
-	}
+	stages := writingPlanStagesFromJSON(cleaned, &parsed)
 	if len(stages) == 0 {
 		stages = fallbackWritingPlanLines(noThink)
 	}
@@ -242,16 +232,9 @@ func ParseWritingPlan(raw string) (models.WritingPlan, error) {
 		stages = stages[:models.WritingPlanMaxStages]
 	}
 	goal := strings.TrimSpace(parsed.Goal)
-	title := strings.TrimSpace(parsed.Title)
-	if title == "" {
-		title = textutil.HeadRunes(cmp.Or(goal, noThink), writingPlanTitleFallbackRunes)
-	}
-	if title == "" {
-		title = models.WritingPlanDefaultTitle
-	}
 	plan := models.WritingPlan{
 		ID:               models.NewID(),
-		Title:            title,
+		Title:            writingPlanTitle(parsed.Title, goal, noThink),
 		Goal:             goal,
 		TotalTargetWords: models.WritingPlanDefaultTargetWords,
 		Stages:           models.NormalizePlanStages(stages),
@@ -261,6 +244,51 @@ func ParseWritingPlan(raw string) (models.WritingPlan, error) {
 	}
 	plan.SetActiveStage(0)
 	return plan, nil
+}
+
+func writingPlanStagesFromJSON(cleaned string, parsed *rawWritingPlanJSON) []models.WritingPlanStage {
+	obj, ok := ExtractFirstJSONObject(cleaned)
+	if !ok {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(obj), parsed); err != nil || parsed.Stages == nil {
+		return nil
+	}
+	stages := make([]models.WritingPlanStage, 0, len(parsed.Stages))
+	for _, rawStage := range parsed.Stages {
+		if stage, ok := newParsedWritingPlanStage(rawStage.Title, rawStage.Outline, rawStage.WordSharePercent); ok {
+			stages = append(stages, stage)
+		}
+	}
+	return stages
+}
+
+func newParsedWritingPlanStage(title, outline string, share any) (models.WritingPlanStage, bool) {
+	title = strings.TrimSpace(title)
+	outline = strings.TrimSpace(outline)
+	if title == "" && outline == "" {
+		return models.WritingPlanStage{}, false
+	}
+	if title == "" {
+		title = models.WritingPlanUnnamedStageTitle
+	}
+	return models.WritingPlanStage{
+		ID:               models.NewID(),
+		Title:            title,
+		Outline:          outline,
+		WordSharePercent: parseSharePercent(share),
+		Status:           models.WritingPlanStagePending,
+	}, true
+}
+
+func writingPlanTitle(rawTitle, goal, noThink string) string {
+	if title := strings.TrimSpace(rawTitle); title != "" {
+		return title
+	}
+	if title := textutil.HeadRunes(cmp.Or(goal, noThink), writingPlanTitleFallbackRunes); title != "" {
+		return title
+	}
+	return models.WritingPlanDefaultTitle
 }
 
 func fallbackWritingPlanLines(raw string) []models.WritingPlanStage {

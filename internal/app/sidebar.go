@@ -80,7 +80,7 @@ func (c *sidebarController) render(narrow bool) {
 	props := sidebarview.Props{
 		Narrow:            narrow,
 		NarrowWidth:       SidebarWidthNarrow,
-		UIFont:            c.app.uiFontFamily(),
+		UIFont:            c.app.uiFontSignal(),
 		ActiveSection:     activeSection(ui.Untrack(c.app.routePath)),
 		HasSession:        s != nil,
 		ActiveID:          activeID,

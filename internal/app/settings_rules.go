@@ -175,44 +175,57 @@ func (c *rulesController) rulesPageProps(
 		Draft:            &c.draft,
 		Notice:           c.notice,
 		TaskActive:       c.task.Active(),
-		UpdatedLabel:     formatRulesTime,
-		OnBack:           func() { c.host.goBack(settingsRoute(settingsTabWriting)) },
-		OnSelect: func(id string) {
-			if id != c.projectID {
-				c.projectID = id
-				c.bumpLoadRev()
-				c.invalidate()
-			}
-		},
-		OnStartEdit: func(world models.WorldBook) {
-			c.editing = true
-			c.draft = world.LongTermRules
-			c.notice = ""
-			c.invalidate()
-		},
-		OnSaveEdit: func(projectID string) {
-			text := strings.TrimSpace(c.draft)
-			if c.applyText(projectID, text) {
-				c.editing = false
-				c.notice = "摘要已保存"
-				c.host.Toast("摘要已保存")
-			} else {
-				c.notice = "摘要没有变化"
-			}
-			c.invalidate()
-		},
-		OnCancelEdit: func() {
-			c.editing = false
-			c.draft = ""
-			c.notice = ""
-			c.invalidate()
-		},
-		OnRestorePrev: func(projectID string) {
-			c.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
-				c.restoreRevision(projectID)
-			})
-		},
+		Actions:          c,
 	}
+}
+
+func (c *rulesController) UpdatedLabel(millis int64) string {
+	return formatRulesTime(millis)
+}
+
+func (c *rulesController) Back() {
+	c.host.goBack(settingsRoute(settingsTabWriting))
+}
+
+func (c *rulesController) SelectProject(id string) {
+	if id == c.projectID {
+		return
+	}
+	c.projectID = id
+	c.bumpLoadRev()
+	c.invalidate()
+}
+
+func (c *rulesController) StartEdit(world models.WorldBook) {
+	c.editing = true
+	c.draft = world.LongTermRules
+	c.notice = ""
+	c.invalidate()
+}
+
+func (c *rulesController) SaveEdit(projectID string) {
+	text := strings.TrimSpace(c.draft)
+	if c.applyText(projectID, text) {
+		c.editing = false
+		c.notice = "摘要已保存"
+		c.host.Toast("摘要已保存")
+	} else {
+		c.notice = "摘要没有变化"
+	}
+	c.invalidate()
+}
+
+func (c *rulesController) CancelEdit() {
+	c.editing = false
+	c.draft = ""
+	c.notice = ""
+	c.invalidate()
+}
+
+func (c *rulesController) RestorePrevious(projectID string) {
+	c.confirm.ask("恢复上一版长期规则？", "当前的摘要会回到上一个保存的版本。", true, func() {
+		c.restoreRevision(projectID)
+	})
 }
 
 func (c *rulesController) applyText(projectID, text string) bool {

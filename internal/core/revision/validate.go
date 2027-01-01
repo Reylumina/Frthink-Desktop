@@ -137,11 +137,10 @@ func Validate(rawItems []map[string]json.RawMessage, allSentences []Sentence, al
 }
 
 func validateOpItem(idx int, obj map[string]json.RawMessage, byID map[string]Sentence, allSentences []Sentence, allowedIDs map[string]struct{}) (Op, []Issue, bool) {
-	entryNum := idx + 1
 	if obj == nil {
 		return Op{}, []Issue{{
 			Code:       "invalid_item",
-			Message:    fmt.Sprintf("第 %d 条建议不是有效对象", entryNum),
+			Message:    fmt.Sprintf("第 %d 条建议不是有效对象", idx+1),
 			EntryIndex: idx,
 		}}, false
 	}
@@ -156,58 +155,18 @@ func validateOpItem(idx int, obj map[string]json.RawMessage, byID map[string]Sen
 		return Op{}, []Issue{*actIssue}, false
 	}
 
-	var issues []Issue
-	reason := ""
-	if rRaw, rFound := firstPresent(obj, "reason", "why"); rFound && string(rRaw) != "null" {
-		var rStr string
-		if err := jsonv2.Unmarshal(rRaw, &rStr); err != nil {
-			issues = append(issues, Issue{
-				Code:       "invalid_reason_type",
-				SentenceID: idStr,
-				Message:    fmt.Sprintf("第 %d 条建议的理由类型无效", entryNum),
-				EntryIndex: idx,
-			})
-		} else {
-			reason = strings.TrimSpace(rStr)
-		}
-	}
-
+	reason, issues := parseOpReason(idx, idStr, obj)
 	var replacement string
 	if action == ActionDelete {
-		if target.HasDialogue || target.QuoteMarkers != "" {
-			return Op{}, append(issues, Issue{
-				Code:       "dialogue_protected",
-				SentenceID: idStr,
-				Message:    "不能删除包含对白或引号的句子",
-				EntryIndex: idx,
-			}), false
-		}
-		if len(target.Numbers) > 0 {
-			return Op{}, append(issues, Issue{
-				Code:       "number_protected",
-				SentenceID: idStr,
-				Message:    "不能删除包含关键数字的句子",
-				EntryIndex: idx,
-			}), false
+		if issue := validateDeleteTarget(idx, idStr, target); issue != nil {
+			return Op{}, append(issues, *issue), false
 		}
 	} else {
-		repRaw, repFound := firstPresent(obj, "replacement", "text", "content")
-		if !repFound {
-			return Op{}, append(issues, Issue{
-				Code:       "missing_replacement",
-				SentenceID: idStr,
-				Message:    fmt.Sprintf("第 %d 条替换建议缺少 replacement", entryNum),
-				EntryIndex: idx,
-			}), false
+		rep, repIssue := parseOpReplacement(idx, idStr, obj)
+		if repIssue != nil {
+			return Op{}, append(issues, *repIssue), false
 		}
-		if err := jsonv2.Unmarshal(repRaw, &replacement); err != nil {
-			return Op{}, append(issues, Issue{
-				Code:       "invalid_replacement_type",
-				SentenceID: idStr,
-				Message:    fmt.Sprintf("第 %d 条替换建议的正文不是字符串", entryNum),
-				EntryIndex: idx,
-			}), false
-		}
+		replacement = rep
 		if issue := validateReplacement(target, replacement, allSentences, idx); issue != nil {
 			return Op{}, append(issues, *issue), false
 		}
@@ -219,6 +178,65 @@ func validateOpItem(idx int, obj map[string]json.RawMessage, byID map[string]Sen
 		Replacement: replacement,
 		Reason:      reason,
 	}, issues, true
+}
+
+func parseOpReason(idx int, idStr string, obj map[string]json.RawMessage) (string, []Issue) {
+	rRaw, rFound := firstPresent(obj, "reason", "why")
+	if !rFound || string(rRaw) == "null" {
+		return "", nil
+	}
+	var rStr string
+	if err := jsonv2.Unmarshal(rRaw, &rStr); err != nil {
+		return "", []Issue{{
+			Code:       "invalid_reason_type",
+			SentenceID: idStr,
+			Message:    fmt.Sprintf("第 %d 条建议的理由类型无效", idx+1),
+			EntryIndex: idx,
+		}}
+	}
+	return strings.TrimSpace(rStr), nil
+}
+
+func validateDeleteTarget(idx int, idStr string, target Sentence) *Issue {
+	if target.HasDialogue || target.QuoteMarkers != "" {
+		return &Issue{
+			Code:       "dialogue_protected",
+			SentenceID: idStr,
+			Message:    "不能删除包含对白或引号的句子",
+			EntryIndex: idx,
+		}
+	}
+	if len(target.Numbers) > 0 {
+		return &Issue{
+			Code:       "number_protected",
+			SentenceID: idStr,
+			Message:    "不能删除包含关键数字的句子",
+			EntryIndex: idx,
+		}
+	}
+	return nil
+}
+
+func parseOpReplacement(idx int, idStr string, obj map[string]json.RawMessage) (string, *Issue) {
+	repRaw, repFound := firstPresent(obj, "replacement", "text", "content")
+	if !repFound {
+		return "", &Issue{
+			Code:       "missing_replacement",
+			SentenceID: idStr,
+			Message:    fmt.Sprintf("第 %d 条替换建议缺少 replacement", idx+1),
+			EntryIndex: idx,
+		}
+	}
+	var replacement string
+	if err := jsonv2.Unmarshal(repRaw, &replacement); err != nil {
+		return "", &Issue{
+			Code:       "invalid_replacement_type",
+			SentenceID: idStr,
+			Message:    fmt.Sprintf("第 %d 条替换建议的正文不是字符串", idx+1),
+			EntryIndex: idx,
+		}
+	}
+	return replacement, nil
 }
 
 func parseOpSentenceID(idx int, obj map[string]json.RawMessage, byID map[string]Sentence, allowedIDs map[string]struct{}) (string, Sentence, *Issue) {
@@ -319,6 +337,16 @@ func normalizeAction(raw string) (Action, bool) {
 }
 
 func validateReplacement(target Sentence, replacement string, allSentences []Sentence, idx int) *Issue {
+	if issue := validateReplacementBasics(target, replacement, idx); issue != nil {
+		return issue
+	}
+	if issue := validateReplacementScope(target, replacement, allSentences, idx); issue != nil {
+		return issue
+	}
+	return validateReplacementPreservation(target, replacement, idx)
+}
+
+func validateReplacementBasics(target Sentence, replacement string, idx int) *Issue {
 	id := target.ID
 	if strings.ContainsAny(replacement, "\n\r\u2028\u2029") {
 		return &Issue{Code: "replacement_multiline", SentenceID: id, Message: "替换正文不得换行或跨段", EntryIndex: idx}
@@ -336,17 +364,26 @@ func validateReplacement(target Sentence, replacement string, allSentences []Sen
 	if repLen > maxAllowed {
 		return &Issue{Code: "replacement_too_long", SentenceID: id, Message: "替换正文过长，已拒绝异常扩写", EntryIndex: idx}
 	}
-
-	repAlnum := countAlnum(replacement)
-	if target.AlnumCount > 0 && (repAlnum == 0 || (target.AlnumCount >= 8 && repAlnum*3 < target.AlnumCount)) {
+	if replacementLosesContent(target, replacement) {
 		return &Issue{Code: "content_loss", SentenceID: id, Message: "替换会删除过多有效文字", EntryIndex: idx}
 	}
+	return nil
+}
 
+func replacementLosesContent(target Sentence, replacement string) bool {
+	if target.AlnumCount <= 0 {
+		return false
+	}
+	repAlnum := countAlnum(replacement)
+	return repAlnum == 0 || (target.AlnumCount >= 8 && repAlnum*3 < target.AlnumCount)
+}
+
+func validateReplacementScope(target Sentence, replacement string, allSentences []Sentence, idx int) *Issue {
+	id := target.ID
 	splitRep := Split(replacement)
 	if len(splitRep) != 1 || splitRep[0].Text != replacement {
 		return &Issue{Code: "cross_sentence_replacement", SentenceID: id, Message: "替换正文只能是单句，不得跨句扩写", EntryIndex: idx}
 	}
-
 	for _, other := range allSentences {
 		if other.ID == id {
 			continue
@@ -356,7 +393,11 @@ func validateReplacement(target Sentence, replacement string, allSentences []Sen
 			return &Issue{Code: "cross_sentence_copy", SentenceID: id, Message: "替换正文包含其他句子的原文，疑似跨句扩写", EntryIndex: idx}
 		}
 	}
+	return nil
+}
 
+func validateReplacementPreservation(target Sentence, replacement string, idx int) *Issue {
+	id := target.ID
 	repSpans, repMarkers := scanQuotes(replacement)
 	if !quoteSpansEqual(target.QuoteSpans, repSpans) || target.QuoteMarkers != repMarkers {
 		return &Issue{Code: "dialogue_changed", SentenceID: id, Message: "不得改写、删除或新增对白与引号", EntryIndex: idx}
@@ -397,42 +438,20 @@ func ValidateCombination(allSentences []Sentence, ops []Op, issues []Issue) ([]O
 	for range maxIter {
 		revised, _ := Apply(allSentences, current)
 		if strings.TrimSpace(revised) == "" {
-			if slices.ContainsFunc(current, func(op Op) bool { return op.Action == ActionDelete }) {
-				var kept []Op
-				for _, op := range current {
-					if op.Action == ActionDelete {
-						issues = append(issues, Issue{
-							Code:       "blank_version",
-							SentenceID: op.SentenceID,
-							Message:    "不能删除全部正文，至少保留一句",
-						})
-						continue
-					}
-					kept = append(kept, op)
-				}
-				current = kept
+			kept, nextIssues, dropped := dropDeleteOps(current, issues,
+				"blank_version", "不能删除全部正文，至少保留一句")
+			if dropped {
+				current, issues = kept, nextIssues
 				continue
 			}
 			issues = append(issues, Issue{Code: "blank_version", Message: "不能删除全部正文，至少保留一句"})
 			return nil, issues
 		}
-		totalChars := totalSentenceRunes(allSentences)
-		deletedChars := deletedSentenceRunes(allSentences, current)
-		if totalChars > 0 && deletedChars*100 > totalChars*60 {
-			if slices.ContainsFunc(current, func(op Op) bool { return op.Action == ActionDelete }) {
-				var kept []Op
-				for _, op := range current {
-					if op.Action == ActionDelete {
-						issues = append(issues, Issue{
-							Code:       "excessive_deletion",
-							SentenceID: op.SentenceID,
-							Message:    "删除内容过多，请保留原文主体",
-						})
-						continue
-					}
-					kept = append(kept, op)
-				}
-				current = kept
+		if deletionExceedsLimit(allSentences, current) {
+			kept, nextIssues, dropped := dropDeleteOps(current, issues,
+				"excessive_deletion", "删除内容过多，请保留原文主体")
+			if dropped {
+				current, issues = kept, nextIssues
 				continue
 			}
 			return nil, append(issues, Issue{Code: "excessive_deletion", Message: "删除内容过多，请保留原文主体"})
@@ -440,6 +459,30 @@ func ValidateCombination(allSentences []Sentence, ops []Op, issues []Issue) ([]O
 		return current, issues
 	}
 	return current, issues
+}
+
+func dropDeleteOps(ops []Op, issues []Issue, code, message string) ([]Op, []Issue, bool) {
+	var kept []Op
+	dropped := false
+	for _, op := range ops {
+		if op.Action != ActionDelete {
+			kept = append(kept, op)
+			continue
+		}
+		dropped = true
+		issues = append(issues, Issue{
+			Code:       code,
+			SentenceID: op.SentenceID,
+			Message:    message,
+		})
+	}
+	return kept, issues, dropped
+}
+
+func deletionExceedsLimit(allSentences []Sentence, ops []Op) bool {
+	totalChars := totalSentenceRunes(allSentences)
+	deletedChars := deletedSentenceRunes(allSentences, ops)
+	return totalChars > 0 && deletedChars*100 > totalChars*60
 }
 
 func totalSentenceRunes(all []Sentence) int {

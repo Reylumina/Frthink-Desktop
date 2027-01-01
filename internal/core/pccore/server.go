@@ -49,31 +49,42 @@ func LocalInterfaceIPs() (lanIPs, tailscaleIPs []string) {
 	}
 	cgnat := netip.MustParsePrefix("100.64.0.0/10")
 	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+		if !interfaceUsable(iface) {
 			continue
 		}
 		addrs, err := iface.Addrs()
 		if err != nil {
 			continue
 		}
-		for _, a := range addrs {
-			ipNet, ok := a.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip4 := ipNet.IP.To4()
-			if ip4 == nil {
-				continue
-			}
-			addr, ok := netip.AddrFromSlice(ip4)
-			if !ok {
-				continue
-			}
-			if cgnat.Contains(addr) {
-				tailscaleIPs = append(tailscaleIPs, addr.String())
-			} else if addr.IsPrivate() {
-				lanIPs = append(lanIPs, addr.String())
-			}
+		lan, tailscale := classifyInterfaceIPs(addrs, cgnat)
+		lanIPs = append(lanIPs, lan...)
+		tailscaleIPs = append(tailscaleIPs, tailscale...)
+	}
+	return lanIPs, tailscaleIPs
+}
+
+func interfaceUsable(iface net.Interface) bool {
+	return iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0
+}
+
+func classifyInterfaceIPs(addrs []net.Addr, cgnat netip.Prefix) (lanIPs, tailscaleIPs []string) {
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip4 := ipNet.IP.To4()
+		if ip4 == nil {
+			continue
+		}
+		addr, ok := netip.AddrFromSlice(ip4)
+		if !ok {
+			continue
+		}
+		if cgnat.Contains(addr) {
+			tailscaleIPs = append(tailscaleIPs, addr.String())
+		} else if addr.IsPrivate() {
+			lanIPs = append(lanIPs, addr.String())
 		}
 	}
 	return lanIPs, tailscaleIPs

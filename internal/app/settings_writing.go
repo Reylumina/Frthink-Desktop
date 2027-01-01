@@ -1,12 +1,16 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/app/settingsview"
+	"frthink/internal/app/stylelibview"
+	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
 )
 
@@ -66,13 +70,18 @@ func (c *settingsController) settingsPromptPage() {
 		WorldBuildState:   wbState,
 		SessionTitle:      sessionTitle,
 		HasSession:        hasSession,
-		OnNavigate:        a.pushPage,
-		OnOpenPrompts: func() {
-			if a.session != nil {
-				a.pushPage(routePrompts(a.session.Project.ID))
-			}
-		},
+		Actions:           c,
 	})
+}
+
+func (c *settingsController) Navigate(path string) {
+	c.app.pushPage(path)
+}
+
+func (c *settingsController) OpenPromptReview() {
+	if c.app.session != nil {
+		c.app.pushPage(routePrompts(c.app.session.Project.ID))
+	}
 }
 
 func (c *settingsController) settingsWritingOverview() {
@@ -83,33 +92,70 @@ func (c *settingsController) settingsWritingOverview() {
 		CorpusCount:                 len(a.settings.CorpusLibraries),
 		CorpusEnabled:               &a.settings.CorpusEnabled,
 		ExcludeAssistantChatHistory: &a.settings.ExcludeAssistantChatHistory,
-		OnOpenPrompts:               func() { a.pushPage("/materials/prompts") },
-		OnCorpusToggle: func() {
-			a.scheduleSettingsSave()
-			writeSignal(a, &c.writingRev, c.writingRev.Peek()+1)
-		},
-		OnExcludeHistoryToggle: a.scheduleSettingsSave,
-		StreamSwitch:           func() { c.streamSettingSwitch() },
-		SummaryCard:            c.conversationSummaryCard,
-		ChatShortcutsCard:      c.chatShortcutsCard,
-		AgentCard:              c.agentSettingsCard,
+		Actions:                     c,
 	})
 }
 
-func (c *settingsController) conversationSummaryCard() {
+func (c *settingsController) OpenPrompts() {
+	c.app.pushPage("/materials/prompts")
+}
+
+func (c *settingsController) ToggleCorpus() {
 	a := c.app
-	bump := func() {
+	a.scheduleSettingsSave()
+	writeSignal(a, &c.writingRev, c.writingRev.Peek()+1)
+}
+
+func (c *settingsController) ToggleAssistantHistory() {
+	c.app.scheduleSettingsSave()
+}
+
+func (c *settingsController) RenderStreamSwitch() {
+	a := c.app
+	on := a.settings.StreamByDefault
+	settingsview.Switch(&on, "默认流式输出", func() {
+		if on == a.settings.StreamByDefault {
+			return
+		}
+		a.settings.StreamByDefault = on
+		for i := range a.settings.Providers {
+			a.settings.Providers[i].Stream = on
+		}
+		a.syncProvidersFromSettings()
 		a.scheduleSettingsSave()
 		writeSignal(a, &c.writingRev, c.writingRev.Peek()+1)
-	}
+	})
+}
+
+func (c *settingsController) RenderSummaryCard() {
+	a := c.app
 	settingsview.ConversationSummaryCard(settingsview.ConversationSummaryProps{
 		WritingRev: &c.writingRev,
 		Enabled:    &a.settings.AutoConversationSummary,
 		Threshold:  &a.settings.ConversationSummaryThresholdPercent,
 		Thresholds: summaryThresholds,
-		OnToggle:   bump,
-		OnChange:   bump,
+		Actions:    c,
 	})
+}
+
+func (c *settingsController) SummaryChanged() {
+	a := c.app
+	a.scheduleSettingsSave()
+	writeSignal(a, &c.writingRev, c.writingRev.Peek()+1)
+}
+
+func (c *settingsController) RenderChatShortcutsCard() {
+	a := c.app
+	settingsview.ChatShortcutsCard(settingsview.ChatShortcutsProps{
+		Shortcuts: a.chatShortcuts,
+		NewName:   &c.newShortcutName,
+		NewText:   &c.newShortcutText,
+		Actions:   c,
+	})
+}
+
+func (c *settingsController) RenderAgentCard() {
+	c.agentSettingsCard()
 }
 
 func (c *settingsController) rulesProjectLabel() string {
@@ -125,43 +171,37 @@ func (c *settingsController) settingsWorldBuildPage() {
 		Instruction:            &a.settings.WorldBuildInstruction,
 		PlotOutlineInstruction: &a.settings.PlotOutlineInstruction,
 		ImitationInstruction:   &a.settings.ImitationInstruction,
-		OnBack:                 func() { a.goBack(settingsRoute(settingsTabWriting)) },
-		OnReset: func() {
-			runtime.ResetWritingInstructions(&a.settings, runtime.ResetAllWritingInstructions)
-			a.scheduleSettingsSave()
-			a.Toast("已恢复全部提取指令默认值")
-		},
-		OnResetPlotOutline: func() {
-			runtime.ResetWritingInstructions(&a.settings, runtime.ResetPlotOutlineInstruction)
-			a.scheduleSettingsSave()
-			a.Toast("已恢复剧情事件提取默认指令")
-		},
-		OnResetImitation: func() {
-			runtime.ResetWritingInstructions(&a.settings, runtime.ResetImitationInstruction)
-			a.scheduleSettingsSave()
-			a.Toast("已恢复仿写模板提取默认指令")
-		},
-		OnChange: a.scheduleSettingsSave,
+		Actions:                c,
 	})
 }
 
-// streamSettingSwitch updates the global streaming default and propagates it to
-// all configured providers so none silently ignore the setting.
-func (c *settingsController) streamSettingSwitch() ui.Element {
+func (c *settingsController) BackToWriting() {
+	c.app.goBack(settingsRoute(settingsTabWriting))
+}
+
+func (c *settingsController) ResetAllWritingInstructions() {
 	a := c.app
-	on := a.settings.StreamByDefault
-	return settingsview.Switch(&on, "默认流式输出", func() {
-		if on == a.settings.StreamByDefault {
-			return
-		}
-		a.settings.StreamByDefault = on
-		for i := range a.settings.Providers {
-			a.settings.Providers[i].Stream = on
-		}
-		a.syncProvidersFromSettings()
-		a.scheduleSettingsSave()
-		writeSignal(a, &c.writingRev, c.writingRev.Peek()+1)
-	})
+	runtime.ResetWritingInstructions(&a.settings, runtime.ResetAllWritingInstructions)
+	a.scheduleSettingsSave()
+	a.Toast("已恢复全部提取指令默认值")
+}
+
+func (c *settingsController) ResetPlotOutlineInstruction() {
+	a := c.app
+	runtime.ResetWritingInstructions(&a.settings, runtime.ResetPlotOutlineInstruction)
+	a.scheduleSettingsSave()
+	a.Toast("已恢复剧情事件提取默认指令")
+}
+
+func (c *settingsController) ResetImitationInstruction() {
+	a := c.app
+	runtime.ResetWritingInstructions(&a.settings, runtime.ResetImitationInstruction)
+	a.scheduleSettingsSave()
+	a.Toast("已恢复仿写模板提取默认指令")
+}
+
+func (c *settingsController) WritingInstructionsChanged() {
+	c.app.scheduleSettingsSave()
 }
 
 func (c *settingsController) settingsSkillsPage() {
@@ -188,18 +228,84 @@ func (c *settingsController) settingsCorpusPage() {
 	})
 }
 
-func (c *settingsController) chatShortcutsCard() {
-	a := c.app
-	settingsview.ChatShortcutsCard(settingsview.ChatShortcutsProps{
-		Shortcuts: a.chatShortcuts,
-		NewName:   &c.newShortcutName,
-		NewText:   &c.newShortcutText,
-		OnAdd:     c.addShortcut,
-		OnToggle:  a.scheduleSettingsSave,
-		OnRemove:  c.removeShortcut,
-	})
+func (c *settingsController) SaveChatShortcuts() {
+	c.app.scheduleSettingsSave()
 }
 
 func (c *settingsController) settingsSubHeader(action string, run func()) {
 	settingsview.SubHeader(action, func() { c.app.goBack(settingsRoute(settingsTabWriting)) }, run)
+}
+
+func (c *skillsController) resumeStyleLearningSource(source string, cpStore *runtime.CheckpointStore[models.StyleCheckpoint]) string {
+	if strings.TrimSpace(source) != "" || cpStore == nil {
+		return source
+	}
+	cp, ok, err := cpStore.Load(styleLearningCheckpointID)
+	if err != nil || !ok {
+		return source
+	}
+	raw, exists := cp.Parts["source_text"]
+	if !exists {
+		return source
+	}
+	var savedSource string
+	if json.Unmarshal(raw, &savedSource) != nil || strings.TrimSpace(savedSource) == "" {
+		return source
+	}
+	c.learnSource.Set(savedSource)
+	return savedSource
+}
+
+type styleLearningProgress struct {
+	run         uint64
+	stage       string
+	done, total int
+}
+
+func (c *skillsController) reportStyleLearningProgress(progress styleLearningProgress) {
+	c.host.Update(func() {
+		if !c.learnTask.Current(progress.run) {
+			return
+		}
+		c.host.taskRegistry().Progress(taskrun.KindStyleLearning, progress.run, progress.done, progress.total, progress.stage, progress.stage)
+		c.learnStage.Set("已完成阶段：" + progress.stage)
+		c.hasCheckpoint.Set(progress.done < progress.total)
+	})
+}
+
+func (c *skillsController) finishStyleLearning(res slotTaskResult[models.StyleSkill]) {
+	if !res.Current {
+		return
+	}
+	c.learnBusy.Set(false)
+	if res.Canceled {
+		c.host.taskRegistry().Cancel(taskrun.KindStyleLearning, res.Run)
+		return
+	}
+	if res.Err != nil {
+		c.failStyleLearning(res)
+		return
+	}
+	c.completeStyleLearning(res.Value, res.Run)
+}
+
+func (c *skillsController) failStyleLearning(res slotTaskResult[models.StyleSkill]) {
+	c.learnStage.Set("提炼失败：" + res.Err.Error())
+	c.host.taskRegistry().Fail(taskrun.KindStyleLearning, res.Run, res.Err.Error())
+	c.host.Toast("文风学习失败：" + res.Err.Error())
+	c.hasCheckpoint.Set(runtime.HasStyleCheckpoint(c.host.Workspace(), styleLearningCheckpointID))
+}
+
+func (c *skillsController) completeStyleLearning(value models.StyleSkill, run uint64) {
+	skill := value.Clone()
+	skill.Normalize()
+	next := c.stylePersisted.Clone()
+	next.Skills = append(next.Skills, skill)
+	c.styleStore.Update(func(list *[]stylelibview.SkillView) { *list = append(*list, styleViewFromSkill(skill)) })
+	c.styleSelected.Set(skill.ID)
+	c.hasCheckpoint.Set(false)
+	c.learnStage.Set("提炼完成：" + skill.Name)
+	c.writeStyleLibrary(next)
+	c.host.taskRegistry().Complete(taskrun.KindStyleLearning, run, "已生成文风："+skill.Name)
+	c.host.Toast("已生成文风：" + skill.Name)
 }

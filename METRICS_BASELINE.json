@@ -1,8 +1,9 @@
 {
   "schemaVersion": 1,
   "updatedAt": "2027-01-01",
-  "lastCompletedRound": 5,
-  "baselineCommit": "c17a035",
+  "cycle": 4,
+  "lastCompletedRound": 1,
+  "baselineCommit": "a8d016e",
   "toolchain": {
     "go": "1.27.5",
     "mygo": "v1.0.0-beta.20",
@@ -19,25 +20,30 @@
       "goBuild": "pass",
       "goVet": "pass",
       "goTestRunCount1": "pass",
+      "mygoVet": {
+        "issues": 0,
+        "result": "pass"
+      },
       "golangciLintConfigured": {
         "issues": 0,
         "exitCode": 0
       },
       "complexityBaseline": {
-        "findings": 241,
-        "gocognit": 234,
-        "gocyclo": 7,
+        "findings": 0,
+        "gocognit": 0,
+        "gocyclo": 0,
         "file": "lint_baseline.json"
       },
       "strictLint": {
-        "issues": 241,
-        "exitCode": 1,
+        "issues": 0,
+        "exitCode": 0,
         "byLinter": {
           "bodyclose": 0,
-          "gocognit": 234,
-          "gocyclo": 7,
-          "nilerr": 0,
+          "errcheck": 0,
           "exhaustive": 0,
+          "gocognit": 0,
+          "gocyclo": 0,
+          "nilerr": 0,
           "unconvert": 0
         },
         "baselineTestIssues": 0
@@ -53,27 +59,32 @@
       "residual": {}
     },
     "complexity": {
-      "uniqueFunctionsAtThreshold": 241,
-      "coreFindings": 97,
+      "uniqueFunctionsAtThreshold": 0,
+      "coreFindings": 0,
       "coreMaxCognitive": {
-        "value": 47,
-        "function": "(*Store).SaveBodyWindow",
-        "file": "internal/core/store/body.go"
-      }
+        "value": 0,
+        "function": "none (all <=15)",
+        "file": ""
+      },
+      "engineFindings": 0,
+      "engineMaxCognitive": 0,
+      "appFindings": 0,
+      "gateToolFindings": 0
     },
     "dependencies": {
       "packages": 48,
-      "internalEdges": 176
+      "internalEdges": 177
     },
     "forwarding": {
-      "candidateWrappers": 72,
-      "note": "Interface, layer-boundary, and semantic/platform adapters remain intentionally."
+      "candidateWrappers": 55,
+      "removedThisRound": 0,
+      "note": "Interface, layer-boundary, semantic, and platform adapters remain intentionally."
     },
     "tests": {
       "status": "pass",
-      "testFiles": 38,
-      "testFunctions": 160,
-      "passingTestPackages": 18,
+      "testFiles": 54,
+      "testFunctions": 210,
+      "passingTestPackages": 21,
       "failedPackages": 0,
       "skipped": 0
     },
@@ -87,8 +98,8 @@
     "architectureMetrics": {
       "appFiles": 104,
       "appMethods": 65,
-      "sessionMethods": 83,
-      "appInvalidates": 6,
+      "sessionMethods": 80,
+      "appInvalidates": 0,
       "appLLMCalls": 0,
       "appStoreCalls": 0,
       "appBackrefs": 0,
@@ -96,8 +107,22 @@
       "appBusinessCoreImports": 5,
       "appInternalImports": 34,
       "engineReexportAliases": 0,
-      "viewFuncProps": 154,
+      "viewFuncProps": 0,
       "maxFileLines": 714
+    },
+    "performance": {
+      "verifyFacts32Benchmark": {
+        "benchmark": "BenchmarkVerifyFacts",
+        "package": "internal/core/distill",
+        "nsPerOp": 1951057,
+        "bytesPerOp": 147744,
+        "allocsPerOp": 102,
+        "previous": {
+          "nsPerOp": 6226995,
+          "bytesPerOp": 3455075,
+          "allocsPerOp": 195
+        }
+      }
     }
   },
   "history": [
@@ -628,6 +653,290 @@
         "appFiles": 104,
         "appMethods": 65,
         "sessionMethods": 83
+      }
+    },
+    {
+      "cycle": 2,
+      "round": 1,
+      "name": "Baseline Lock and Forwarding-Shell Cleanup",
+      "before": {
+        "trackedLinterConfig": false,
+        "defaultLintIssues": 21,
+        "strictLintIssues": 241,
+        "complexityFunctionsAtThreshold": 241,
+        "deadCodeFunctions": 0,
+        "mygoVetIssues": 3,
+        "forwardingCandidates": 72,
+        "sessionMethods": 83,
+        "testFiles": 38,
+        "testFunctions": 160
+      },
+      "after": {
+        "trackedLinterConfig": true,
+        "configuredLintIssues": 0,
+        "strictLintIssues": 241,
+        "complexityFunctionsAtThreshold": 241,
+        "deadCodeFunctions": 0,
+        "mygoVetIssues": 0,
+        "forwardingCandidates": 55,
+        "sessionMethods": 80,
+        "testFiles": 41,
+        "testFunctions": 163
+      }
+    },
+    {
+      "cycle": 2,
+      "round": 2,
+      "name": "Duplicate and Parallel Implementations",
+      "before": {
+        "appInvalidates": 6,
+        "duplicatePageTitleHelpers": 4,
+        "duplicateSHA256Helpers": 3,
+        "strictLintIssues": 241,
+        "forwardingCandidates": 55,
+        "testFiles": 41,
+        "testFunctions": 163
+      },
+      "after": {
+        "appInvalidates": 1,
+        "duplicatePageTitleHelpers": 1,
+        "duplicateSHA256Helpers": 1,
+        "strictLintIssues": 241,
+        "forwardingCandidates": 55,
+        "testFiles": 44,
+        "testFunctions": 169
+      }
+    },
+    {
+      "cycle": 2,
+      "round": 3,
+      "name": "View Interfaces and Boundary Cleanup",
+      "before": {
+        "viewFuncProps": 154,
+        "appInvalidates": 1,
+        "strictLintIssues": 241,
+        "complexityFunctionsAtThreshold": 241,
+        "testFiles": 44,
+        "testFunctions": 169
+      },
+      "after": {
+        "viewFuncProps": 142,
+        "appInvalidates": 1,
+        "strictLintIssues": 240,
+        "complexityFunctionsAtThreshold": 240,
+        "usageCardComplexity": 21,
+        "testFiles": 45,
+        "testFunctions": 171
+      }
+    },
+    {
+      "cycle": 2,
+      "round": 4,
+      "name": "Internal Details and Complexity Cleanup",
+      "before": {
+        "strictLintIssues": 240,
+        "strictLintByLinter": {
+          "gocognit": 233,
+          "gocyclo": 7
+        },
+        "complexityFunctionsAtThreshold": 240,
+        "coreComplexityFindings": 97,
+        "coreMaxCognitive": 47,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 55,
+        "packages": 48,
+        "internalEdges": 176,
+        "testFiles": 45,
+        "testFunctions": 171
+      },
+      "after": {
+        "strictLintIssues": 238,
+        "strictLintByLinter": {
+          "gocognit": 231,
+          "gocyclo": 7
+        },
+        "complexityFunctionsAtThreshold": 238,
+        "coreComplexityFindings": 95,
+        "coreMaxCognitive": 43,
+        "deadCodeFunctions": 0,
+        "forwardingCandidates": 55,
+        "packages": 48,
+        "internalEdges": 176,
+        "testFiles": 48,
+        "testFunctions": 188
+      }
+    },
+    {
+      "cycle": 2,
+      "round": 5,
+      "name": "Data-Driven Evidence Verification Performance",
+      "before": {
+        "strictLintIssues": 238,
+        "complexityFunctionsAtThreshold": 238,
+        "testFiles": 48,
+        "testFunctions": 188,
+        "verifyFacts32NsPerOp": 6226995,
+        "verifyFacts32BytesPerOp": 3455075,
+        "verifyFacts32AllocsPerOp": 195
+      },
+      "after": {
+        "strictLintIssues": 238,
+        "complexityFunctionsAtThreshold": 238,
+        "testFiles": 49,
+        "testFunctions": 188,
+        "verifyFacts32NsPerOp": 1951057,
+        "verifyFacts32BytesPerOp": 147744,
+        "verifyFacts32AllocsPerOp": 102
+      }
+    },
+    {
+      "cycle": 3,
+      "round": 1,
+      "name": "Mega Refactor: View Actions, Complexity, and RunQuick Resume",
+      "before": {
+        "strictLintIssues": 238,
+        "strictLintByLinter": {
+          "gocognit": 231,
+          "gocyclo": 7
+        },
+        "complexityFunctionsAtThreshold": 238,
+        "viewFuncProps": 142,
+        "appMaxCognitive": 77,
+        "coreComplexityFindings": 95,
+        "coreMaxCognitive": 43,
+        "deadCodeFunctions": 0,
+        "testFiles": 49,
+        "testFunctions": 188,
+        "maxFileLines": 714
+      },
+      "after": {
+        "strictLintIssues": 195,
+        "strictLintByLinter": {
+          "gocognit": 188,
+          "gocyclo": 7
+        },
+        "complexityFunctionsAtThreshold": 195,
+        "viewFuncProps": 6,
+        "appMaxCognitive": 32,
+        "coreComplexityFindings": 95,
+        "coreMaxCognitive": 43,
+        "deadCodeFunctions": 0,
+        "testFiles": 49,
+        "testFunctions": 188,
+        "maxFileLines": 714
+      }
+    },
+    {
+      "cycle": 3,
+      "round": 2,
+      "name": "Core/Engine Root-Cause Refactor",
+      "before": {
+        "strictLintIssues": 195,
+        "strictLintByLinter": {
+          "gocognit": 188,
+          "gocyclo": 7
+        },
+        "complexityFunctionsAtThreshold": 195,
+        "coreComplexityFindings": 95,
+        "coreMaxCognitive": 43,
+        "engineComplexityFindings": 16,
+        "engineMaxCognitive": 39,
+        "appMaxCognitive": 32,
+        "deadCodeFunctions": 0,
+        "testFiles": 49,
+        "testFunctions": 188,
+        "maxFileLines": 714
+      },
+      "after": {
+        "strictLintIssues": 101,
+        "strictLintByLinter": {
+          "gocognit": 97,
+          "gocyclo": 4
+        },
+        "complexityFunctionsAtThreshold": 101,
+        "coreComplexityFindings": 17,
+        "coreMaxCognitive": 19,
+        "engineComplexityFindings": 0,
+        "engineMaxCognitive": 0,
+        "appMaxCognitive": 32,
+        "deadCodeFunctions": 0,
+        "testFiles": 54,
+        "testFunctions": 209,
+        "maxFileLines": 714
+      }
+    },
+    {
+      "cycle": 3,
+      "round": 3,
+      "name": "Remaining Production and Modern Go Foundation",
+      "before": {
+        "strictLintIssues": 101,
+        "strictLintByLinter": {
+          "gocognit": 97,
+          "gocyclo": 4
+        },
+        "complexityFunctionsAtThreshold": 101,
+        "coreComplexityFindings": 17,
+        "coreMaxCognitive": 19,
+        "engineComplexityFindings": 0,
+        "appComplexityFindings": 63,
+        "gateToolComplexityFindings": 8,
+        "deadCodeFunctions": 0,
+        "testFiles": 54,
+        "testFunctions": 209,
+        "maxFileLines": 714
+      },
+      "after": {
+        "strictLintIssues": 8,
+        "strictLintByLinter": {
+          "gocognit": 8,
+          "gocyclo": 0
+        },
+        "complexityFunctionsAtThreshold": 8,
+        "coreComplexityFindings": 0,
+        "coreMaxCognitive": 0,
+        "engineComplexityFindings": 0,
+        "appComplexityFindings": 0,
+        "gateToolComplexityFindings": 8,
+        "deadCodeFunctions": 0,
+        "testFiles": 54,
+        "testFunctions": 209,
+        "maxFileLines": 714
+      }
+    },
+    {
+      "cycle": 4,
+      "round": 1,
+      "name": "Gate Self-Hosting and Reactive Closure",
+      "before": {
+        "strictLintIssues": 8,
+        "strictLintByLinter": {
+          "gocognit": 8,
+          "gocyclo": 0
+        },
+        "complexityFunctionsAtThreshold": 8,
+        "gateToolComplexityFindings": 8,
+        "appInvalidates": 1,
+        "viewFuncProps": 6,
+        "deadCodeFunctions": 0,
+        "testFiles": 54,
+        "testFunctions": 209,
+        "maxFileLines": 714
+      },
+      "after": {
+        "strictLintIssues": 0,
+        "strictLintByLinter": {
+          "gocognit": 0,
+          "gocyclo": 0
+        },
+        "complexityFunctionsAtThreshold": 0,
+        "gateToolComplexityFindings": 0,
+        "appInvalidates": 0,
+        "viewFuncProps": 0,
+        "deadCodeFunctions": 0,
+        "testFiles": 54,
+        "testFunctions": 210,
+        "maxFileLines": 714
       }
     }
   ]

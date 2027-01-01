@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -22,82 +23,93 @@ type TrashRetentionChoice struct {
 
 // ArchiveProps configures the archive & backup settings tab.
 type ArchiveProps struct {
-	Projects            []models.Project
-	TrashedCount        int
-	SelectedProjectID   string
-	Project             models.Project
-	ProjectOK           bool
-	OnSelectProject     func(id string)
-	RetentionChoices    []TrashRetentionChoice
-	RetentionDays       *int
-	OnRetentionChange   func()
-	OnExportProject     func(project models.Project, ok bool)
-	OnImportArchive     func()
-	OnExportAllProjects func()
-	OnExportFullBackup  func()
-	OnImportFullBackup  func()
-	FullImportBusy      bool
+	Projects          []models.Project
+	TrashedCount      int
+	SelectedProjectID string
+	Project           models.Project
+	ProjectOK         bool
+	RetentionChoices  []TrashRetentionChoice
+	RetentionDays     *int
+	FullImportBusy    bool
+	Actions           ArchiveActions
 }
 
 // ArchiveSection renders the per-book archive, trash retention, batch export
 // and full backup cards.
 func ArchiveSection(p ArchiveProps) {
 	SectionShell(func() {
-		ModuleCard(ModuleHead{Title: "书项目存档"}, func() {
-			archiveProjectRow(p)
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-				kit.SecondaryButton("导出书项目").OnClick(func() {
-					if p.OnExportProject != nil {
-						p.OnExportProject(p.Project, p.ProjectOK)
-					}
-				})
-				kit.SecondaryButton("导入书项目存档").OnClick(func() {
-					if p.OnImportArchive != nil {
-						p.OnImportArchive()
-					}
-				})
+		archiveProjectCard(p)
+		archiveTrashCard(p)
+		archiveAllProjectsCard(p)
+		archiveFullBackupCard(p)
+	})
+}
+
+func archiveProjectCard(p ArchiveProps) {
+	ModuleCard(ModuleHead{Title: "书项目存档"}, func() {
+		archiveProjectRow(p)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+			kit.SecondaryButton("导出书项目").OnClick(func() {
+				if p.Actions != nil {
+					p.Actions.ExportProject(p.Project, p.ProjectOK)
+				}
 			})
-		})
-		ModuleCard(ModuleHead{Title: "回收站", Hint: "到期自动删除。"}, func() {
-			ValueRow("已保留", fmt.Sprintf("%d 本", p.TrashedCount))
-			kit.HairlineRule()
-			trashRetentionRow(p.RetentionChoices, p.RetentionDays, p.OnRetentionChange)
-		})
-		ModuleCard(ModuleHead{Title: "全部项目", Hint: "每本书各导出一个 JSON。"}, func() {
-			ValueRow("项目", fmt.Sprintf("%d 个（回收站 %d）", len(p.Projects), p.TrashedCount))
-			kit.HairlineRule()
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-				kit.SecondaryButton("批量导出书项目").OnClick(func() {
-					if p.OnExportAllProjects != nil {
-						p.OnExportAllProjects()
-					}
-				})
+			kit.SecondaryButton("导入书项目存档").OnClick(func() {
+				if p.Actions != nil {
+					p.Actions.ImportArchive()
+				}
 			})
-		})
-		ModuleCard(ModuleHead{Title: "全量存档", Hint: "全部设置、资料与书项目写入一个 JSON。"}, func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-				kit.SecondaryButton("导出全量存档").OnClick(func() {
-					if p.OnExportFullBackup != nil {
-						p.OnExportFullBackup()
-					}
-				})
-				kit.SecondaryButton("导入全量存档").OnClick(func() {
-					if p.OnImportFullBackup != nil {
-						p.OnImportFullBackup()
-					}
-				})
-			})
-			if p.FullImportBusy {
-				ui.Text("正在恢复全量存档…").Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.TextColor(kit.DeskColor(ui.Current(), func(pal design.Palette) style.Color { return pal.InkMuted })),
-				)
-			}
 		})
 	})
 }
 
-func trashRetentionRow(choices []TrashRetentionChoice, days *int, onChange func()) {
+func archiveTrashCard(p ArchiveProps) {
+	ModuleCard(ModuleHead{Title: "回收站", Hint: "到期自动删除。"}, func() {
+		ValueRow("已保留", fmt.Sprintf("%d 本", p.TrashedCount))
+		kit.HairlineRule()
+		trashRetentionRow(p.RetentionChoices, p.RetentionDays, p.Actions)
+	})
+}
+
+func archiveAllProjectsCard(p ArchiveProps) {
+	ModuleCard(ModuleHead{Title: "全部项目", Hint: "每本书各导出一个 JSON。"}, func() {
+		ValueRow("项目", fmt.Sprintf("%d 个（回收站 %d）", len(p.Projects), p.TrashedCount))
+		kit.HairlineRule()
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+			kit.SecondaryButton("批量导出书项目").OnClick(func() {
+				if p.Actions != nil {
+					p.Actions.ExportAllProjects()
+				}
+			})
+		})
+	})
+}
+
+func archiveFullBackupCard(p ArchiveProps) {
+	ModuleCard(ModuleHead{Title: "全量存档", Hint: "全部设置、资料与书项目写入一个 JSON。"}, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+			kit.SecondaryButton("导出全量存档").OnClick(func() {
+				if p.Actions != nil {
+					p.Actions.ExportFullBackup()
+				}
+			})
+			kit.SecondaryButton("导入全量存档").OnClick(func() {
+				if p.Actions != nil {
+					p.Actions.ImportFullBackup()
+				}
+			})
+		})
+		if p.FullImportBusy {
+			ctx := ui.Current()
+			ui.Text("正在恢复全量存档…").Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+			)
+		}
+	})
+}
+
+func trashRetentionRow(choices []TrashRetentionChoice, days *int, actions ArchiveActions) {
 	ctx := ui.Current()
 	labels := make([]string, len(choices))
 	choice := ""
@@ -129,8 +141,8 @@ func trashRetentionRow(choices []TrashRetentionChoice, days *int, onChange func(
 				})
 				if index >= 0 && days != nil && choices[index].Days != *days {
 					*days = choices[index].Days
-					if onChange != nil {
-						onChange()
+					if actions != nil {
+						actions.RetentionChanged()
 					}
 				}
 			})
@@ -143,51 +155,65 @@ func archiveProjectRow(p ArchiveProps) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
 		Label("书项目")
 		if len(p.Projects) == 0 {
-			ui.Text("书架里还没有书项目。").Style(
-				style.FontSize(design.TypeSmallSize),
-				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-			)
+			archiveProjectsEmpty(ctx)
 			return
 		}
-		counts := make(map[string]int, len(p.Projects))
-		titles := make([]string, len(p.Projects))
-		for i, project := range p.Projects {
-			title := project.Title
-			if title == "" {
-				title = "未命名"
-			}
-			titles[i] = title
-			counts[title]++
+		renderArchiveProjectSelect(p)
+	})
+}
+
+func archiveProjectsEmpty(ctx *ui.Context) {
+	ui.Text("书架里还没有书项目。").Style(
+		style.FontSize(design.TypeSmallSize),
+		style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+	)
+}
+
+type archiveProjectChoices struct {
+	ids       []string
+	labels    map[string]string
+	current   string
+	corrected bool
+}
+
+func buildArchiveProjectChoices(projects []models.Project, selectedID string) archiveProjectChoices {
+	counts := make(map[string]int, len(projects))
+	titles := make([]string, len(projects))
+	for i, project := range projects {
+		title := cmp.Or(project.Title, "未命名")
+		titles[i] = title
+		counts[title]++
+	}
+	ids := make([]string, len(projects))
+	labels := make(map[string]string, len(projects))
+	dupIndex := make(map[string]int)
+	for i, project := range projects {
+		ids[i] = project.ID
+		label := titles[i]
+		if counts[label] > 1 {
+			dupIndex[label]++
+			label = fmt.Sprintf("%s（%d）", label, dupIndex[label])
 		}
-		ids := make([]string, 0, len(p.Projects))
-		labels := make(map[string]string, len(p.Projects))
-		dupIndex := make(map[string]int)
-		hasSelected := false
-		current := p.SelectedProjectID
-		for i, project := range p.Projects {
-			ids = append(ids, project.ID)
-			label := titles[i]
-			if counts[label] > 1 {
-				dupIndex[label]++
-				label = fmt.Sprintf("%s（%d）", label, dupIndex[label])
-			}
-			labels[project.ID] = label
-			if project.ID == current {
-				hasSelected = true
-			}
+		labels[project.ID] = label
+	}
+	choices := archiveProjectChoices{ids: ids, labels: labels, current: selectedID}
+	if !slices.Contains(ids, selectedID) {
+		choices.current = projects[0].ID
+		choices.corrected = true
+	}
+	return choices
+}
+
+func renderArchiveProjectSelect(p ArchiveProps) {
+	choices := buildArchiveProjectChoices(p.Projects, p.SelectedProjectID)
+	if choices.corrected && p.Actions != nil {
+		p.Actions.SelectProject(choices.current)
+	}
+	selected := choices.current
+	kit.SelectField(&selected, choices.ids, func(id string) string { return choices.labels[id] }, 0, design.ControlHeightComfort, func() {
+		if p.Actions != nil {
+			p.Actions.SelectProject(selected)
 		}
-		if !hasSelected {
-			current = p.Projects[0].ID
-			if p.OnSelectProject != nil {
-				p.OnSelectProject(current)
-			}
-		}
-		selected := current
-		kit.SelectField(&selected, ids, func(id string) string { return labels[id] }, 0, design.ControlHeightComfort, func() {
-			if p.OnSelectProject != nil {
-				p.OnSelectProject(selected)
-			}
-		})
 	})
 }
 
@@ -196,9 +222,9 @@ type StorageProps struct {
 	ProjectCount int
 	TrashedCount int
 	Storage      *ui.Async[int64]
-	OnRecalc     func()
-	UsageCard    func()
-	Diagnostics  func()
+	Actions      StorageActions
+	UsageCard    UsageCardRenderer
+	Diagnostics  DiagnosticsCardRenderer
 }
 
 // StorageSection renders the directory usage card followed by token usage and
@@ -223,10 +249,10 @@ func StorageSection(p StorageProps) {
 			})
 		}
 		if p.UsageCard != nil {
-			p.UsageCard()
+			p.UsageCard.RenderUsageCard()
 		}
 		if p.Diagnostics != nil {
-			p.Diagnostics()
+			p.Diagnostics.RenderDiagnosticsCard()
 		}
 	})
 }
@@ -254,8 +280,8 @@ func storageCard(p StorageProps, bytes int64, busy bool) {
 				return
 			}
 			kit.TextAction("重新计算").OnClick(func() {
-				if p.OnRecalc != nil {
-					p.OnRecalc()
+				if p.Actions != nil {
+					p.Actions.Recalculate()
 				}
 			})
 		})
@@ -264,11 +290,9 @@ func storageCard(p StorageProps, bytes int64, busy bool) {
 
 // AboutProps configures the about settings tab.
 type AboutProps struct {
-	Icon               ui.ImageSource
-	UpdaterCard        func()
-	CrashReport        string
-	OnCopyCrashReport  func()
-	OnClearCrashReport func()
+	Icon        ui.ImageSource
+	CrashReport string
+	Actions     AboutActions
 }
 
 // AboutSection renders the application attribution, updater and crash report cards.
@@ -301,8 +325,8 @@ func AboutSection(p AboutProps) {
 				style.LineHeight(design.TypeSmallLine),
 			)
 		})
-		if p.UpdaterCard != nil {
-			p.UpdaterCard()
+		if p.Actions != nil {
+			p.Actions.RenderUpdaterCard()
 		}
 		crashReportCard(p)
 	})
@@ -319,13 +343,13 @@ func crashReportCard(p AboutProps) {
 				return
 			}
 			kit.SecondaryButton("复制日志").OnClick(func() {
-				if p.OnCopyCrashReport != nil {
-					p.OnCopyCrashReport()
+				if p.Actions != nil {
+					p.Actions.CopyCrashReport(p.CrashReport)
 				}
 			})
 			kit.DangerAction("清除日志").OnClick(func() {
-				if p.OnClearCrashReport != nil {
-					p.OnClearCrashReport()
+				if p.Actions != nil {
+					p.Actions.ClearCrashReport()
 				}
 			})
 		},

@@ -20,19 +20,17 @@ type ModelRoleRowProps struct {
 	FallbackSummary string
 	Value           *string
 	Resolved        string
-	OnChange        func()
-	OnReset         func()
+	Actions         ModelRolesActions
 }
 
 // ModelRolesCardProps configures the 405 seven-role model allocation card.
 type ModelRolesCardProps struct {
-	MissingPrimaryWarning       bool
-	TranslationProviderID       *string
-	ProviderIDs                 []string
-	ProviderLabel               func(string) string
-	ModelOptions                []string
-	OnTranslationProviderChange func()
-	Roles                       []ModelRoleRowProps
+	MissingPrimaryWarning bool
+	TranslationProviderID *string
+	ProviderIDs           []string
+	ModelOptions          []string
+	Actions               ModelRolesActions
+	Roles                 []ModelRoleRowProps
 }
 
 // RenderModelRolesCard renders the Android v0.8.405 "模型分配" card covering
@@ -108,14 +106,14 @@ func renderMissingModelWarning() {
 
 func renderTranslationProviderRow(props ModelRolesCardProps) {
 	c := ui.Current()
-	labelFor := props.ProviderLabel
-	if labelFor == nil {
-		labelFor = func(id string) string {
-			if id == "" {
-				return "跟随当前"
-			}
-			return id
+	labelFor := func(id string) string {
+		if props.Actions != nil {
+			return props.Actions.ProviderLabel(id)
 		}
+		if id == "" {
+			return "跟随当前"
+		}
+		return id
 	}
 	ui.Row().Style(kit.FormRowStyle).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
@@ -129,23 +127,20 @@ func renderTranslationProviderRow(props ModelRolesCardProps) {
 			)
 		})
 		kit.SelectField(props.TranslationProviderID, props.ProviderIDs, labelFor, 240, design.ControlHeightComfort, func() {
-			if props.OnTranslationProviderChange != nil {
-				props.OnTranslationProviderChange()
+			if props.Actions != nil && props.TranslationProviderID != nil {
+				props.Actions.TranslationProviderChanged(*props.TranslationProviderID)
 			}
 		})
 	})
 }
 
 func renderModelRoleRow(row ModelRoleRowProps, modelOptions []string) {
-	c := ui.Current()
 	if row.Value == nil {
 		return
 	}
+	c := ui.Current()
 	overridden := ui.NewSignal(strings.TrimSpace(*row.Value) != "")
-	placeholder := "留空则按回退链选择"
-	if resolved := strings.TrimSpace(row.Resolved); resolved != "" {
-		placeholder = "跟随回退（" + resolved + "）"
-	}
+	placeholder := modelRolePlaceholder(row.Resolved)
 	ui.Row().Style(
 		style.Width(style.Fill),
 		style.Padding(design.Space2, design.Space3),
@@ -160,70 +155,95 @@ func renderModelRoleRow(row ModelRoleRowProps, modelOptions []string) {
 			)
 		}),
 	).Children(func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			ui.Text(row.Title).Style(
-				style.FontSize(design.TypeUISize),
-				style.FontWeight(500),
-				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
+		modelRoleSummaryColumn(c, row)
+		modelRoleControlRow(row, modelOptions, overridden, placeholder)
+	})
+}
+
+func modelRolePlaceholder(resolved string) string {
+	if resolved = strings.TrimSpace(resolved); resolved != "" {
+		return "跟随回退（" + resolved + "）"
+	}
+	return "留空则按回退链选择"
+}
+
+func modelRoleSummaryColumn(c *ui.Context, row ModelRoleRowProps) {
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+		ui.Text(row.Title).Style(
+			style.FontSize(design.TypeUISize),
+			style.FontWeight(500),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
+		)
+		if row.UsageSummary != "" {
+			ui.Text(row.UsageSummary).Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
 			)
-			if row.UsageSummary != "" {
-				ui.Text(row.UsageSummary).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-				)
-			}
-			if row.FallbackSummary != "" {
-				ui.Text(row.FallbackSummary).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
-				)
-			}
-		})
-		ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			if len(modelOptions) > 0 {
-				picked := new(strings.TrimSpace(*row.Value))
-				kit.SelectField(picked, modelOptions, modelOptionLabel, 200, design.ControlHeightComfort, func() {
-					if *picked != *row.Value {
-						*row.Value = *picked
-						overridden.Set(strings.TrimSpace(*row.Value) != "")
-						if row.OnChange != nil {
-							row.OnChange()
-						}
-					}
-				})
-				ui.Column().Style(style.Width(180)).Children(func() {
-					TextInput(row.Value, row.Title, placeholder, false, func() {
-						overridden.Set(strings.TrimSpace(*row.Value) != "")
-						if row.OnChange != nil {
-							row.OnChange()
-						}
-					})
-				})
-			} else {
-				ui.Column().Style(style.Width(240)).Children(func() {
-					TextInput(row.Value, row.Title, placeholder, false, func() {
-						overridden.Set(strings.TrimSpace(*row.Value) != "")
-						if row.OnChange != nil {
-							row.OnChange()
-						}
-					})
-				})
-			}
-			ui.Show(overridden, func() {
-				kit.TextAction("清空").Label("清空" + row.Title).OnClick(func() {
-					if row.OnReset != nil {
-						row.OnReset()
-					} else {
-						*row.Value = ""
-						if row.OnChange != nil {
-							row.OnChange()
-						}
-					}
-					overridden.Set(strings.TrimSpace(*row.Value) != "")
-				})
+		}
+		if row.FallbackSummary != "" {
+			ui.Text(row.FallbackSummary).Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkTertiary })),
+			)
+		}
+	})
+}
+
+func modelRoleControlRow(
+	row ModelRoleRowProps,
+	modelOptions []string,
+	overridden *ui.Signal[bool],
+	placeholder string,
+) {
+	ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		if len(modelOptions) > 0 {
+			modelRolePicker(row, modelOptions, overridden, placeholder)
+		} else {
+			ui.Column().Style(style.Width(240)).Children(func() {
+				modelRoleInput(row, placeholder, overridden)
+			})
+		}
+		ui.Show(overridden, func() {
+			kit.TextAction("清空").Label("清空" + row.Title).OnClick(func() {
+				*row.Value = ""
+				notifyModelRoleChanged(row)
+				overridden.Set(false)
 			})
 		})
 	})
+}
+
+func modelRolePicker(
+	row ModelRoleRowProps,
+	modelOptions []string,
+	overridden *ui.Signal[bool],
+	placeholder string,
+) {
+	picked := new(strings.TrimSpace(*row.Value))
+	kit.SelectField(picked, modelOptions, modelOptionLabel, 200, design.ControlHeightComfort, func() {
+		if *picked == *row.Value {
+			return
+		}
+		*row.Value = *picked
+		overridden.Set(strings.TrimSpace(*row.Value) != "")
+		notifyModelRoleChanged(row)
+	})
+	ui.Column().Style(style.Width(180)).Children(func() {
+		modelRoleInput(row, placeholder, overridden)
+	})
+}
+
+func modelRoleInput(row ModelRoleRowProps, placeholder string, overridden *ui.Signal[bool]) {
+	TextInput(row.Value, row.Title, placeholder, false, func() {
+		overridden.Set(strings.TrimSpace(*row.Value) != "")
+		notifyModelRoleChanged(row)
+	})
+}
+
+func notifyModelRoleChanged(row ModelRoleRowProps) {
+	if row.Actions != nil {
+		row.Actions.RoleChanged(row.Role)
+	}
 }
 
 func modelOptionLabel(value string) string {

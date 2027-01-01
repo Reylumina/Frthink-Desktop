@@ -62,23 +62,28 @@ func (c RemoteCoreConfig) EffectiveBaseURL() string {
 			return c.RemoteBaseURL
 		}
 	default:
-		if c.ActiveLANProfileID != "" {
-			for _, p := range c.LANProfiles {
-				if p.ID == c.ActiveLANProfileID && p.BaseURL != "" {
-					return p.BaseURL
-				}
-			}
-		}
-		if c.BaseURL != "" {
-			return c.BaseURL
-		}
-		for _, p := range c.LANProfiles {
-			if p.BaseURL != "" {
-				return p.BaseURL
+		return c.lanBaseURL()
+	}
+	return c.BaseURL
+}
+
+func (c RemoteCoreConfig) lanBaseURL() string {
+	if c.ActiveLANProfileID != "" {
+		for _, profile := range c.LANProfiles {
+			if profile.ID == c.ActiveLANProfileID && profile.BaseURL != "" {
+				return profile.BaseURL
 			}
 		}
 	}
-	return c.BaseURL
+	if c.BaseURL != "" {
+		return c.BaseURL
+	}
+	for _, profile := range c.LANProfiles {
+		if profile.BaseURL != "" {
+			return profile.BaseURL
+		}
+	}
+	return ""
 }
 
 // EffectiveLauncherURL returns the launcher health URL for the active mode/profile.

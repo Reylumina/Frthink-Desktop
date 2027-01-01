@@ -59,7 +59,7 @@ func ValidateGlossaryTerm(raw, emptyMsg, tooLongMsg string) (string, string) {
 	if utf8.RuneCountInString(trimmed) > MaxTranslationGlossaryTermRunes {
 		return "", tooLongMsg
 	}
-	if containsControlRune(trimmed) {
+	if strings.ContainsFunc(trimmed, unicode.IsControl) {
 		return "", "词条不能包含控制字符"
 	}
 	return trimmed, ""
@@ -164,13 +164,4 @@ func CloneGlossary(src []TranslationGlossaryEntry) []TranslationGlossaryEntry {
 		out[i].Enabled = clonePtr(src[i].Enabled)
 	}
 	return out
-}
-
-func containsControlRune(s string) bool {
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return true
-		}
-	}
-	return false
 }

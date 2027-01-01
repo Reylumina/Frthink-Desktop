@@ -1,6 +1,8 @@
 package kit
 
 import (
+	"maps"
+	"slices"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
@@ -192,58 +194,91 @@ func (h *moreMenuHub) dismiss(key string, open *ui.Signal[bool]) {
 // change to the shared key comes from the app or a sibling and wins. Called
 // from a watch's apply, it may write signals without being an owned write.
 func (h *moreMenuHub) reconcile(key string, open *ui.Signal[bool]) {
-	if h.signals[key] == nil {
-		h.signals[key] = open
-	}
-
-	// The watch that brought us here may be reacting to its own menu opening,
-	// which is the freshest user intent and wins over every other signal.
-	if signal := h.signals[key]; key != h.active && signal != nil && signal.Peek() {
-		h.activate(key)
+	if h.adopt(key, open) {
 		return
 	}
-	if current := h.overflow.Peek(); current != "" && current != h.active {
-		if target := h.signals[current]; target != nil && target.Peek() {
-			h.activate(current)
-			return
-		}
+	if h.adoptExternalOverflow() {
+		return
 	}
-	winner := ""
-	for candidate, signal := range h.signals {
-		if !signal.Peek() || candidate == h.active || winner != "" && candidate >= winner {
-			continue
-		}
-		winner = candidate
-	}
-	if winner != "" {
+	if winner := h.nextOpenKey(); winner != "" {
 		h.activate(winner)
 		return
 	}
+	h.closeStaleActive()
+	h.syncOverflow()
+}
 
-	if h.active != "" {
-		if active := h.signals[h.active]; active != nil && !active.Peek() {
-			closed := h.active
-			h.active = ""
-			if h.overflow.Peek() == closed {
-				h.overflow.Set("")
-			}
+// adopt registers the watched signal and lets a menu the user just opened win
+// immediately; it reports whether that consumed this reconcile.
+func (h *moreMenuHub) adopt(key string, open *ui.Signal[bool]) bool {
+	if h.signals[key] == nil {
+		h.signals[key] = open
+	}
+	// The watch that brought us here may be reacting to its own menu opening,
+	// which is the freshest user intent and wins over every other signal.
+	signal := h.signals[key]
+	if key == h.active || signal == nil || !signal.Peek() {
+		return false
+	}
+	h.activate(key)
+	return true
+}
+
+// adoptExternalOverflow lets a shared-key change from the app or a sibling win
+// when it names a signal that is already open.
+func (h *moreMenuHub) adoptExternalOverflow() bool {
+	current := h.overflow.Peek()
+	if current == "" || current == h.active {
+		return false
+	}
+	target := h.signals[current]
+	if target == nil || !target.Peek() {
+		return false
+	}
+	h.activate(current)
+	return true
+}
+
+// nextOpenKey picks the lexicographically first open menu other than the
+// active one, so sibling signals converge deterministically.
+func (h *moreMenuHub) nextOpenKey() string {
+	for _, candidate := range slices.Sorted(maps.Keys(h.signals)) {
+		if candidate != h.active && h.signals[candidate].Peek() {
+			return candidate
 		}
 	}
+	return ""
+}
 
+func (h *moreMenuHub) closeStaleActive() {
+	if h.active == "" {
+		return
+	}
+	active := h.signals[h.active]
+	if active == nil || active.Peek() {
+		return
+	}
+	closed := h.active
+	h.active = ""
+	if h.overflow.Peek() == closed {
+		h.overflow.Set("")
+	}
+}
+
+func (h *moreMenuHub) syncOverflow() {
 	current := h.overflow.Peek()
 	if current == h.active {
 		return
 	}
-	if h.active != "" {
-		if active := h.signals[h.active]; active != nil && active.Peek() {
-			active.Set(false)
-		}
+	if active := h.signals[h.active]; h.active != "" && active != nil && active.Peek() {
+		active.Set(false)
 	}
 	h.active = current
-	if current != "" {
-		if target := h.signals[current]; target != nil && !target.Peek() {
-			target.Set(true)
-		}
+	if current == "" {
+		return
+	}
+	if target := h.signals[current]; target != nil && !target.Peek() {
+		target.Set(true)
 	}
 }
 

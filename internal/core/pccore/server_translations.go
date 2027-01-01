@@ -174,65 +174,86 @@ func (s *Server) startTranslationWorkerLocked(st *managedTranslationState) {
 }
 
 func (s *Server) runTranslationWorker(ctx context.Context, id string, fn TranslationChunkFunc) {
-	defer func() {
-		s.mu.Lock()
-		if st, ok := s.translationTasks[id]; ok {
-			st.cancel = nil
-		}
-		s.mu.Unlock()
-	}()
+	defer s.clearTranslationCancel(id)
 
 	for {
-		s.mu.RLock()
-		st, ok := s.translationTasks[id]
-		if !ok || st.paused || st.next >= len(st.req.Chunks) {
-			s.mu.RUnlock()
+		work, ok := s.nextTranslationWork(id)
+		if !ok {
 			return
 		}
-		req := st.req
-		offset := st.next
-		chunk := req.Chunks[offset]
-		idx := req.StartIndex + offset
-		s.mu.RUnlock()
-
-		translated, err := fn(ctx, req, idx, chunk)
+		translated, err := fn(ctx, work.req, work.index, work.chunk)
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			s.mu.Lock()
-			if cur, exists := s.translationTasks[id]; exists {
-				cur.task.Status = "failed"
-				cur.task.Error = err.Error()
-			}
-			s.mu.Unlock()
+			s.failTranslationTask(id, err)
 			return
 		}
-
-		s.mu.Lock()
-		cur, exists := s.translationTasks[id]
-		if !exists {
-			s.mu.Unlock()
+		if !s.commitTranslationSegment(id, work.index, translated) {
 			return
 		}
-		cur.task.Segments = append(cur.task.Segments, models.ManagedTranslationSegment{
-			Index: idx,
-			Text:  translated,
-		})
-		cur.next++
-		cur.task.Completed = cur.req.StartIndex + cur.next
-		if cur.next >= len(cur.req.Chunks) {
-			cur.task.Status = "completed"
-			s.mu.Unlock()
-			return
-		}
-		if cur.paused {
-			cur.task.Status = "paused"
-			s.mu.Unlock()
-			return
-		}
-		s.mu.Unlock()
 	}
+}
+
+type translationWork struct {
+	req   TranslationTaskRequest
+	chunk string
+	index int
+}
+
+func (s *Server) nextTranslationWork(id string) (translationWork, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st, ok := s.translationTasks[id]
+	if !ok || st.paused || st.next >= len(st.req.Chunks) {
+		return translationWork{}, false
+	}
+	return translationWork{
+		req:   st.req,
+		chunk: st.req.Chunks[st.next],
+		index: st.req.StartIndex + st.next,
+	}, true
+}
+
+func (s *Server) clearTranslationCancel(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, ok := s.translationTasks[id]; ok {
+		st.cancel = nil
+	}
+}
+
+func (s *Server) failTranslationTask(id string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, exists := s.translationTasks[id]; exists {
+		cur.task.Status = "failed"
+		cur.task.Error = err.Error()
+	}
+}
+
+func (s *Server) commitTranslationSegment(id string, index int, translated string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, exists := s.translationTasks[id]
+	if !exists {
+		return false
+	}
+	cur.task.Segments = append(cur.task.Segments, models.ManagedTranslationSegment{
+		Index: index,
+		Text:  translated,
+	})
+	cur.next++
+	cur.task.Completed = cur.req.StartIndex + cur.next
+	if cur.next >= len(cur.req.Chunks) {
+		cur.task.Status = "completed"
+		return false
+	}
+	if cur.paused {
+		cur.task.Status = "paused"
+		return false
+	}
+	return true
 }
 
 func snapshotTranslationTask(task models.ManagedTranslationTask, after, limit int) models.ManagedTranslationTask {

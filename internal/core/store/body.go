@@ -149,11 +149,8 @@ func (s *Store) LoadBodyMeta(projectID string) (*BodyMeta, error) {
 }
 
 func validateBodyMeta(meta *BodyMeta) error {
-	if meta.PageSize <= 0 || meta.PageSize > BodyPageSize {
-		return fmt.Errorf("%w: 正文 PageSize 无效: %d", ErrCorrupted, meta.PageSize)
-	}
-	if meta.PageCount < 0 || meta.UTF16Length < 0 || meta.CharacterCount < 0 {
-		return fmt.Errorf("%w: 正文元信息计数无效", ErrCorrupted)
+	if err := validateBodyMetaScalars(meta); err != nil {
+		return err
 	}
 	if meta.PageCount == 0 {
 		if len(meta.PageStarts) != 0 || len(meta.PageHashes) != 0 {
@@ -161,6 +158,20 @@ func validateBodyMeta(meta *BodyMeta) error {
 		}
 		return nil
 	}
+	return validateBodyMetaPages(meta)
+}
+
+func validateBodyMetaScalars(meta *BodyMeta) error {
+	if meta.PageSize <= 0 || meta.PageSize > BodyPageSize {
+		return fmt.Errorf("%w: 正文 PageSize 无效: %d", ErrCorrupted, meta.PageSize)
+	}
+	if meta.PageCount < 0 || meta.UTF16Length < 0 || meta.CharacterCount < 0 {
+		return fmt.Errorf("%w: 正文元信息计数无效", ErrCorrupted)
+	}
+	return nil
+}
+
+func validateBodyMetaPages(meta *BodyMeta) error {
 	if meta.UTF16Length == 0 {
 		return fmt.Errorf("%w: 正文 UTF16Length 与 PageCount 不一致", ErrCorrupted)
 	}
@@ -171,19 +182,26 @@ func validateBodyMeta(meta *BodyMeta) error {
 		return fmt.Errorf("%w: 正文 PageHashes 数量 %d 与 PageCount %d 不一致", ErrCorrupted, len(meta.PageHashes), meta.PageCount)
 	}
 	for index, start := range meta.PageStarts {
-		if start < 0 || (index == 0 && start != 0) || start >= meta.UTF16Length {
-			return fmt.Errorf("%w: 正文第 %d 页起始偏移无效: %d", ErrCorrupted, index, start)
+		if err := validateBodyMetaPageStart(meta, index, start); err != nil {
+			return err
 		}
-		if index > 0 && start <= meta.PageStarts[index-1] {
-			return fmt.Errorf("%w: 正文第 %d 页起始偏移未递增: %d", ErrCorrupted, index, start)
-		}
-		end := meta.UTF16Length
-		if index+1 < len(meta.PageStarts) {
-			end = meta.PageStarts[index+1]
-		}
-		if end-start > meta.PageSize {
-			return fmt.Errorf("%w: 正文第 %d 页长度超出 PageSize", ErrCorrupted, index)
-		}
+	}
+	return nil
+}
+
+func validateBodyMetaPageStart(meta *BodyMeta, index, start int) error {
+	if start < 0 || (index == 0 && start != 0) || start >= meta.UTF16Length {
+		return fmt.Errorf("%w: 正文第 %d 页起始偏移无效: %d", ErrCorrupted, index, start)
+	}
+	if index > 0 && start <= meta.PageStarts[index-1] {
+		return fmt.Errorf("%w: 正文第 %d 页起始偏移未递增: %d", ErrCorrupted, index, start)
+	}
+	end := meta.UTF16Length
+	if index+1 < len(meta.PageStarts) {
+		end = meta.PageStarts[index+1]
+	}
+	if end-start > meta.PageSize {
+		return fmt.Errorf("%w: 正文第 %d 页长度超出 PageSize", ErrCorrupted, index)
 	}
 	return nil
 }
@@ -357,40 +375,90 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 	}
 	pageCount := startPage + len(ranges)
 	legacyUnhashedPrefix := oldMeta != nil && len(oldMeta.PageHashes) == 0 && startPage > 0
-	var pageHashes []string
-	if !legacyUnhashedPrefix {
-		pageHashes = make([]string, pageCount)
-		if oldMeta != nil {
-			for index := range min(startPage, len(oldMeta.PageHashes)) {
-				pageHashes[index] = oldMeta.PageHashes[index]
-			}
+	pageHashes := initialBodyPageHashes(oldMeta, pageCount, startPage, legacyUnhashedPrefix)
+	if err := s.writeBodyWindowPages(
+		projectID, text, ranges, startPage, oldMeta, legacyUnhashedPrefix, pageHashes,
+	); err != nil {
+		return nil, err
+	}
+	pageStarts := bodyWindowPageStarts(oldMeta, ranges, pageCount, startPage, windowStart)
+	mergedChapters := mergeBodyWindowChapters(oldMeta, chapters, windowStart)
+	meta := &BodyMeta{
+		CharacterCount:  prefixCharacterCount + utf8.RuneCountInString(text),
+		UTF16Length:     windowStart + models.UTF16Length(text),
+		Chapters:        mergedChapters,
+		PageSize:        BodyPageSize,
+		PageCount:       pageCount,
+		PageStarts:      pageStarts,
+		PageHashes:      pageHashes,
+		ParagraphFormat: models.BodyParagraphFormat,
+	}
+	if err := s.writeBodyMeta(projectID, meta); err != nil {
+		return nil, err
+	}
+	if oldMeta != nil {
+		s.removeObsoleteBodyPages(projectID, pageCount, oldMeta.PageCount)
+	}
+	return meta, nil
+}
+
+func initialBodyPageHashes(oldMeta *BodyMeta, pageCount, startPage int, legacy bool) []string {
+	if legacy {
+		return nil
+	}
+	pageHashes := make([]string, pageCount)
+	if oldMeta != nil {
+		for index := range min(startPage, len(oldMeta.PageHashes)) {
+			pageHashes[index] = oldMeta.PageHashes[index]
 		}
 	}
+	return pageHashes
+}
+
+func (s *Store) writeBodyWindowPages(
+	projectID, text string,
+	ranges []bodyRange,
+	startPage int,
+	oldMeta *BodyMeta,
+	legacyUnhashedPrefix bool,
+	pageHashes []string,
+) error {
 	for index, current := range ranges {
 		pageIndex := startPage + index
 		pagePath, err := s.bodyPagePath(projectID, pageIndex)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		pageText := text[current.byteStart:current.byteEnd]
 		hash := bodyPageHash(pageText)
 		if !legacyUnhashedPrefix {
 			pageHashes[pageIndex] = hash
 		}
-		unchanged := oldMeta != nil &&
-			!legacyUnhashedPrefix &&
-			pageIndex < oldMeta.PageCount &&
-			pageIndex < len(oldMeta.PageHashes) &&
-			oldMeta.PageHashes[pageIndex] == hash
-		if unchanged {
+		if bodyPageUnchanged(oldMeta, pageIndex, hash, legacyUnhashedPrefix) {
 			if _, statErr := os.Stat(pagePath); statErr == nil {
 				continue
 			}
 		}
 		if err := s.writeEncryptedFile(pagePath, []byte(pageText)); err != nil {
-			return nil, err
+			return err
 		}
 	}
+	return nil
+}
+
+func bodyPageUnchanged(oldMeta *BodyMeta, pageIndex int, hash string, legacy bool) bool {
+	return oldMeta != nil &&
+		!legacy &&
+		pageIndex < oldMeta.PageCount &&
+		pageIndex < len(oldMeta.PageHashes) &&
+		oldMeta.PageHashes[pageIndex] == hash
+}
+
+func bodyWindowPageStarts(
+	oldMeta *BodyMeta,
+	ranges []bodyRange,
+	pageCount, startPage, windowStart int,
+) []int {
 	pageStarts := make([]int, pageCount)
 	for index := range startPage {
 		if oldMeta != nil && index < len(oldMeta.PageStarts) {
@@ -402,51 +470,53 @@ func (s *Store) SaveBodyWindow(projectID, text string, startPage, windowStart, p
 	for index, current := range ranges {
 		pageStarts[startPage+index] = windowStart + current.utf16Start
 	}
+	return pageStarts
+}
 
-	mergedChapters := make([]models.Chapter, 0, len(chapters))
+func mergeBodyWindowChapters(
+	oldMeta *BodyMeta,
+	chapters []models.Chapter,
+	windowStart int,
+) []models.Chapter {
+	merged := make([]models.Chapter, 0, len(chapters))
 	if oldMeta != nil {
 		for _, chapter := range oldMeta.Chapters {
 			if chapter.Location < windowStart {
-				mergedChapters = append(mergedChapters, chapter)
+				merged = append(merged, chapter)
 			}
 		}
 	}
 	for _, chapter := range chapters {
 		chapter.Location += windowStart
-		mergedChapters = append(mergedChapters, chapter)
+		merged = append(merged, chapter)
 	}
-	slices.SortStableFunc(mergedChapters, func(a, b models.Chapter) int {
+	slices.SortStableFunc(merged, func(a, b models.Chapter) int {
 		return cmp.Compare(a.Location, b.Location)
 	})
-	meta := &BodyMeta{
-		CharacterCount:  prefixCharacterCount + utf8.RuneCountInString(text),
-		UTF16Length:     windowStart + models.UTF16Length(text),
-		Chapters:        mergedChapters,
-		PageSize:        BodyPageSize,
-		PageCount:       pageCount,
-		PageStarts:      pageStarts,
-		PageHashes:      pageHashes,
-		ParagraphFormat: models.BodyParagraphFormat,
-	}
+	return merged
+}
+
+func (s *Store) writeBodyMeta(projectID string, meta *BodyMeta) error {
 	data, err := json.Marshal(meta)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	metaPath, err := s.bodyMetaPath(projectID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.writeEncryptedFile(metaPath, data); err != nil {
-		return nil, err
+		return err
 	}
-	if oldMeta != nil {
-		for index := pageCount; index < oldMeta.PageCount; index++ {
-			if p, pErr := s.bodyPagePath(projectID, index); pErr == nil {
-				_ = os.Remove(p)
-			}
+	return nil
+}
+
+func (s *Store) removeObsoleteBodyPages(projectID string, fromPage, oldPageCount int) {
+	for index := fromPage; index < oldPageCount; index++ {
+		if p, err := s.bodyPagePath(projectID, index); err == nil {
+			_ = os.Remove(p)
 		}
 	}
-	return meta, nil
 }
 
 func bodyPageHash(text string) string {
@@ -476,7 +546,18 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 	if err := os.MkdirAll(toPagesDir, 0o755); err != nil {
 		return err
 	}
-	for index := range meta.PageCount {
+	if err := s.copyBodyPages(fromProjectID, toProjectID, meta.PageCount); err != nil {
+		return err
+	}
+	if err := s.copyBodyMetaFile(fromProjectID, toProjectID); err != nil {
+		return err
+	}
+	removeStaleBodyPages(toPagesDir, meta.PageCount)
+	return nil
+}
+
+func (s *Store) copyBodyPages(fromProjectID, toProjectID string, pageCount int) error {
+	for index := range pageCount {
 		fromPage, err := s.bodyPagePath(fromProjectID, index)
 		if err != nil {
 			return err
@@ -493,6 +574,10 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *Store) copyBodyMetaFile(fromProjectID, toProjectID string) error {
 	fromMeta, err := s.bodyMetaPath(fromProjectID)
 	if err != nil {
 		return err
@@ -505,20 +590,21 @@ func (s *Store) CopyBody(fromProjectID, toProjectID string) error {
 	if err != nil {
 		return err
 	}
-	if err := writeBytes(toMeta, data); err != nil {
-		return err
+	return writeBytes(toMeta, data)
+}
+
+func removeStaleBodyPages(dir string, keepCount int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
 	}
-	entries, err := os.ReadDir(toPagesDir)
-	if err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".bin") {
-				continue
-			}
-			idx, convErr := strconv.Atoi(strings.TrimSuffix(entry.Name(), ".bin"))
-			if convErr == nil && idx >= meta.PageCount {
-				_ = os.Remove(filepath.Join(toPagesDir, entry.Name()))
-			}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".bin") {
+			continue
+		}
+		idx, convErr := strconv.Atoi(strings.TrimSuffix(entry.Name(), ".bin"))
+		if convErr == nil && idx >= keepCount {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
 		}
 	}
-	return nil
 }

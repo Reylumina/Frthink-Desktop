@@ -3,8 +3,6 @@ package app
 import (
 	"slices"
 
-	"github.com/egoist/mygo/style"
-
 	"frthink/internal/app/settingsview"
 	"frthink/internal/app/usagechart"
 	"frthink/internal/core/models"
@@ -52,59 +50,66 @@ func chartBars(bars []turnBar) []usagechart.TurnBar {
 	return out
 }
 
-func (c *settingsController) tokenUsageCard() {
-	a := c.app
-	var bars []usagechart.TurnBar
-	settingsview.UsageCard(settingsview.UsageProps{
-		Rev: &c.usageRev,
-		Snapshot: func() settingsview.UsageSnapshot {
-			bars = nil
-			snap := settingsview.UsageSnapshot{
-				TotalTokens:         a.settings.TokenUsageTotal,
-				CacheHitTokens:      int(a.settings.GlobalPromptCacheHitTokens),
-				CacheMissTokens:     int(a.settings.GlobalPromptCacheMissTokens),
-				CacheMetricRequests: int(a.settings.GlobalCacheMetricsRequests),
+type tokenUsageCardState struct {
+	settings   *settingsPort
+	controller *settingsController
+}
+
+func (s *tokenUsageCardState) Snapshot() settingsview.UsageSnapshot {
+	a := s.settings
+	snap := settingsview.UsageSnapshot{
+		TotalTokens:         a.settings.TokenUsageTotal,
+		CacheHitTokens:      int(a.settings.GlobalPromptCacheHitTokens),
+		CacheMissTokens:     int(a.settings.GlobalPromptCacheMissTokens),
+		CacheMetricRequests: int(a.settings.GlobalCacheMetricsRequests),
+	}
+	session := a.session
+	if session == nil {
+		return snap
+	}
+	session.usageFloor = a.settings.UsageResetFloors[session.Project.ID]
+	stats := session.lastGeneration
+	snap.HasSession = true
+	snap.LastStats = settingsview.UsageStats{
+		PromptTokens:     stats.PromptTokens,
+		CompletionTokens: stats.CompletionTokens,
+		ContextTokens:    stats.ContextTokens,
+		ContextBudget:    stats.ContextBudget,
+	}
+	snap.TurnBars = chartBars(sessionTurnUsage(session))
+	snap.TurnTotal = usagechart.TurnUsageTotal(snap.TurnBars)
+	return snap
+}
+
+func (s *tokenUsageCardState) Reset() {
+	a := s.settings
+	a.confirm.ask("清零累计 Token 用量？", "只清空统计数字，不影响任何正文。", true, func() {
+		a.settings.TokenUsageTotal = 0
+		a.settings.GlobalPromptCacheHitTokens = 0
+		a.settings.GlobalPromptCacheMissTokens = 0
+		a.settings.GlobalCacheMetricsRequests = 0
+		if session := a.session; session != nil {
+			session.lastGeneration = generationStats{}
+			if a.settings.UsageResetFloors == nil {
+				a.settings.UsageResetFloors = map[string]int{}
 			}
-			s := a.session
-			if s == nil {
-				return snap
-			}
-			s.usageFloor = a.settings.UsageResetFloors[s.Project.ID]
-			stats := s.lastGeneration
-			snap.HasSession = true
-			snap.LastStats = settingsview.UsageStats{
-				PromptTokens:     stats.PromptTokens,
-				CompletionTokens: stats.CompletionTokens,
-				ContextTokens:    stats.ContextTokens,
-				ContextBudget:    stats.ContextBudget,
-			}
-			bars = chartBars(sessionTurnUsage(s))
-			snap.TurnTotal = usagechart.TurnUsageTotal(bars)
-			return snap
-		},
-		OnReset: func() {
-			a.confirm.ask("清零累计 Token 用量？", "只清空统计数字，不影响任何正文。", true, func() {
-				a.settings.TokenUsageTotal = 0
-				a.settings.GlobalPromptCacheHitTokens = 0
-				a.settings.GlobalPromptCacheMissTokens = 0
-				a.settings.GlobalCacheMetricsRequests = 0
-				if s := a.session; s != nil {
-					s.lastGeneration = generationStats{}
-					if a.settings.UsageResetFloors == nil {
-						a.settings.UsageResetFloors = map[string]int{}
-					}
-					a.settings.UsageResetFloors[s.Project.ID] = len(s.Payload.Messages)
-					s.usageFloor = len(s.Payload.Messages)
-				}
-				a.providerCtrl.SaveSettings()
-				writeSignal(a, &c.usageRev, c.usageRev.Peek()+1)
-				a.Toast("累计用量已清零")
-			})
-		},
-		RenderCache:        usagechart.CacheBreakdown,
-		RenderEmpty:        usagechart.EmptyState,
-		RenderTurnChart:    func(total int) { usagechart.TurnUsageChart(bars, total) },
-		RenderContextMeter: usagechart.ContextMeter,
-		RenderLegendDot:    func(color func() style.Color, size float32) { usagechart.LegendDot(color, size) },
+			a.settings.UsageResetFloors[session.Project.ID] = len(session.Payload.Messages)
+			session.usageFloor = len(session.Payload.Messages)
+		}
+		a.providerCtrl.SaveSettings()
+		writeSignal(a, &s.controller.usageRev, s.controller.usageRev.Peek()+1)
+		a.Toast("累计用量已清零")
 	})
+}
+
+func (c *settingsController) tokenUsageCard() {
+	state := &tokenUsageCardState{settings: c.app, controller: c}
+	settingsview.UsageCard(settingsview.UsageProps{
+		Rev:    &c.usageRev,
+		Source: state,
+	})
+}
+
+func (c *settingsController) RenderUsageCard() {
+	c.tokenUsageCard()
 }

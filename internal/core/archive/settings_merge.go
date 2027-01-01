@@ -120,21 +120,13 @@ func applyAliases(dst *models.AppSettings, patch *settingsOverlay) {
 }
 
 func applyLegacyLists(dst *models.AppSettings, patch *settingsOverlay) {
+	applyLegacyContentLists(dst, patch)
+	applyLegacyLibraryLists(dst, patch)
+}
+
+func applyLegacyContentLists(dst *models.AppSettings, patch *settingsOverlay) {
 	if patch.Skills != nil && len(*patch.Skills) > 0 {
-		skills := make([]models.Skill, 0, len(*patch.Skills))
-		for _, item := range *patch.Skills {
-			content := ""
-			if item.Content != nil {
-				content = *item.Content
-			} else if item.Prompt != nil {
-				content = *item.Prompt
-			}
-			skills = append(skills, models.Skill{
-				ID: item.ID, Name: item.Name, Category: item.Category,
-				Content: content, Enabled: item.Enabled,
-			})
-		}
-		dst.Skills = skills
+		dst.Skills = convertLegacySkills(*patch.Skills)
 	}
 	if patch.GlobalPresetItems != nil && len(*patch.GlobalPresetItems) > 0 {
 		dst.GlobalPresetItems = slices.Clone(*patch.GlobalPresetItems)
@@ -142,6 +134,26 @@ func applyLegacyLists(dst *models.AppSettings, patch *settingsOverlay) {
 	if patch.AIFlavorRuleItems != nil && len(*patch.AIFlavorRuleItems) > 0 {
 		dst.AIFlavorRuleItems = slices.Clone(*patch.AIFlavorRuleItems)
 	}
+}
+
+func convertLegacySkills(items []skillPatch) []models.Skill {
+	skills := make([]models.Skill, 0, len(items))
+	for _, item := range items {
+		content := ""
+		if item.Content != nil {
+			content = *item.Content
+		} else if item.Prompt != nil {
+			content = *item.Prompt
+		}
+		skills = append(skills, models.Skill{
+			ID: item.ID, Name: item.Name, Category: item.Category,
+			Content: content, Enabled: item.Enabled,
+		})
+	}
+	return skills
+}
+
+func applyLegacyLibraryLists(dst *models.AppSettings, patch *settingsOverlay) {
 	if patch.StyleLibrary != nil {
 		dst.StyleLibrary = patch.StyleLibrary.Clone()
 	}
@@ -192,28 +204,58 @@ func applyFlatProviders(
 		if provider.ID != activeID {
 			continue
 		}
-		defaultBase := strings.TrimRight(provider.Kind.DefaultBaseURL(), "/")
-		defaultModel := provider.Kind.DefaultModel()
-		currentBase := strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/")
-		isDefaultBase := currentBase == "" || (defaultBase != "" && strings.EqualFold(currentBase, defaultBase))
-		currentModel := strings.TrimSpace(provider.Model)
-		isDefaultModel := currentModel == "" || (defaultModel != "" && currentModel == defaultModel)
-		noCreds := localCredentialID(local, provider.ID) == ""
-		if baseURL != "" && (strings.TrimSpace(provider.BaseURL) == "" || (noCreds && isDefaultBase)) {
-			provider.BaseURL = baseURL
-		}
-		if primaryModel != "" && (strings.TrimSpace(provider.Model) == "" || (noCreds && isDefaultModel)) {
-			provider.Model = primaryModel
-		}
-		if patch.Temperature != nil && valueOrZero(provider.Temperature) == 0 {
-			provider.Temperature = new(*patch.Temperature)
-		}
-		if patch.MaxTokens != nil && valueOrZero(provider.MaxTokens) == 0 {
-			provider.MaxTokens = new(int(*patch.MaxTokens))
-		}
-		if patch.UseStream != nil && provider.Stream == nil {
-			provider.Stream = new(*patch.UseStream)
-		}
+		applyFlatProviderEndpoint(provider, local, baseURL, primaryModel)
+		applyFlatProviderOptions(provider, patch)
+	}
+}
+
+func applyFlatProviderEndpoint(provider *PortableProvider, local []models.ProviderSetting, baseURL, primaryModel string) {
+	noCreds := localCredentialID(local, provider.ID) == ""
+	if flatEndpointShouldOverride(baseURL, provider.BaseURL, noCreds, isDefaultProviderBaseURL(provider.Kind, provider.BaseURL)) {
+		provider.BaseURL = baseURL
+	}
+	if flatEndpointShouldOverride(primaryModel, provider.Model, noCreds, isDefaultProviderModel(provider.Kind, provider.Model)) {
+		provider.Model = primaryModel
+	}
+}
+
+func isDefaultProviderBaseURL(kind models.ProviderKind, raw string) bool {
+	current := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if current == "" {
+		return true
+	}
+	defaultBase := strings.TrimRight(kind.DefaultBaseURL(), "/")
+	return defaultBase != "" && strings.EqualFold(current, defaultBase)
+}
+
+func isDefaultProviderModel(kind models.ProviderKind, raw string) bool {
+	current := strings.TrimSpace(raw)
+	if current == "" {
+		return true
+	}
+	defaultModel := kind.DefaultModel()
+	return defaultModel != "" && current == defaultModel
+}
+
+func flatEndpointShouldOverride(incoming, current string, noCreds, isDefault bool) bool {
+	if incoming == "" {
+		return false
+	}
+	if strings.TrimSpace(current) == "" {
+		return true
+	}
+	return noCreds && isDefault
+}
+
+func applyFlatProviderOptions(provider *PortableProvider, patch *settingsOverlay) {
+	if patch.Temperature != nil && valueOrZero(provider.Temperature) == 0 {
+		provider.Temperature = new(*patch.Temperature)
+	}
+	if patch.MaxTokens != nil && valueOrZero(provider.MaxTokens) == 0 {
+		provider.MaxTokens = new(int(*patch.MaxTokens))
+	}
+	if patch.UseStream != nil && provider.Stream == nil {
+		provider.Stream = new(*patch.UseStream)
 	}
 }
 
@@ -413,28 +455,7 @@ func MergeBackupCorpus(dst *models.AppSettings, raw []byte) (bool, error) {
 	}
 	changed := false
 	for _, imported := range libraries {
-		if imported.ID == "" || len(imported.Entries) == 0 {
-			continue
-		}
-		if imported.Enabled && !dst.CorpusEnabled {
-			dst.CorpusEnabled = true
-			changed = true
-		}
-		index := slices.IndexFunc(dst.CorpusLibraries, func(library models.CorpusLibrary) bool {
-			return library.ID == imported.ID
-		})
-		if index < 0 {
-			dst.CorpusLibraries = append(dst.CorpusLibraries, imported)
-			changed = true
-			continue
-		}
-		for _, entry := range imported.Entries {
-			if entry.ID == "" || slices.ContainsFunc(dst.CorpusLibraries[index].Entries, func(existing models.CorpusEntry) bool {
-				return existing.ID == entry.ID
-			}) {
-				continue
-			}
-			dst.CorpusLibraries[index].Entries = append(dst.CorpusLibraries[index].Entries, entry)
+		if mergeCorpusLibrary(dst, imported) {
 			changed = true
 		}
 	}
@@ -447,4 +468,38 @@ func MergeBackupCorpus(dst *models.AppSettings, raw []byte) (bool, error) {
 	}
 	dst.Normalize()
 	return true, nil
+}
+
+func mergeCorpusLibrary(dst *models.AppSettings, imported models.CorpusLibrary) bool {
+	if imported.ID == "" || len(imported.Entries) == 0 {
+		return false
+	}
+	changed := false
+	if imported.Enabled && !dst.CorpusEnabled {
+		dst.CorpusEnabled = true
+		changed = true
+	}
+	index := slices.IndexFunc(dst.CorpusLibraries, func(library models.CorpusLibrary) bool {
+		return library.ID == imported.ID
+	})
+	if index < 0 {
+		dst.CorpusLibraries = append(dst.CorpusLibraries, imported)
+		return true
+	}
+	merged := mergeCorpusEntries(dst, index, imported.Entries)
+	return changed || merged
+}
+
+func mergeCorpusEntries(dst *models.AppSettings, libraryIndex int, entries []models.CorpusEntry) bool {
+	changed := false
+	for _, entry := range entries {
+		if entry.ID == "" || slices.ContainsFunc(dst.CorpusLibraries[libraryIndex].Entries, func(existing models.CorpusEntry) bool {
+			return existing.ID == entry.ID
+		}) {
+			continue
+		}
+		dst.CorpusLibraries[libraryIndex].Entries = append(dst.CorpusLibraries[libraryIndex].Entries, entry)
+		changed = true
+	}
+	return changed
 }

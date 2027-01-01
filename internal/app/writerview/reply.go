@@ -220,7 +220,7 @@ func ReasoningParagraphs(paragraphs []string, gap float32) {
 }
 
 // ReplyChapterHeader renders a chapter title opened by a bold-only first line.
-func ReplyChapterHeader(title, fontFamily string) {
+func ReplyChapterHeader[F style.StringValue](title string, fontFamily F) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space3)).Children(func() {
 		ui.Text(title).Style(
 			style.Font(fontFamily),

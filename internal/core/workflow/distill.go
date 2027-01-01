@@ -343,39 +343,44 @@ func FinalizeDistillationPatch(
 const maxHeavyRereadRunes = 6000
 
 func collectRereadTargets(results []models.WorldRefreshPayload) (questions, incompleteChars []string) {
-	seenQ := make(map[string]struct{})
-	seenC := make(map[string]struct{})
-	for _, r := range results {
-		for _, q := range r.Unresolved {
-			if len(questions) >= 3 {
-				break
-			}
-			q = strings.TrimSpace(q)
-			if q == "" {
-				continue
-			}
-			if _, ok := seenQ[q]; !ok {
-				seenQ[q] = struct{}{}
-				questions = append(questions, q)
-			}
+	questionSet := rereadTargetSet{seen: make(map[string]struct{})}
+	characterSet := rereadTargetSet{seen: make(map[string]struct{})}
+	for _, result := range results {
+		for _, question := range result.Unresolved {
+			questionSet.add(question)
 		}
-		for _, ch := range r.Characters {
-			if len(incompleteChars) >= 3 {
-				break
-			}
-			name := strings.TrimSpace(ch.Name)
-			if name == "" {
+		for _, character := range result.Characters {
+			if !rereadCharacterIncomplete(character) {
 				continue
 			}
-			if strings.TrimSpace(string(ch.Identity)) == "" && strings.TrimSpace(string(ch.Personality)) == "" {
-				if _, ok := seenC[name]; !ok {
-					seenC[name] = struct{}{}
-					incompleteChars = append(incompleteChars, name)
-				}
-			}
+			characterSet.add(character.Name)
 		}
 	}
-	return questions, incompleteChars
+	return questionSet.items, characterSet.items
+}
+
+type rereadTargetSet struct {
+	items []string
+	seen  map[string]struct{}
+}
+
+func (s *rereadTargetSet) add(value string) {
+	if len(s.items) >= 3 {
+		return
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	if _, ok := s.seen[value]; ok {
+		return
+	}
+	s.seen[value] = struct{}{}
+	s.items = append(s.items, value)
+}
+
+func rereadCharacterIncomplete(character models.WorldRefreshCharacter) bool {
+	return strings.TrimSpace(string(character.Identity)) == "" && strings.TrimSpace(string(character.Personality)) == ""
 }
 
 func runHeavyTargetedReread(

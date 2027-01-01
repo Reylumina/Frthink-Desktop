@@ -308,80 +308,121 @@ func ComputeLongTextPrefixBudget(cards []models.CharacterCard, contextBudgetRune
 // touching UI state; progress is reported through OnProgress so the caller
 // owns every update and approval step.
 func RunWorldRefreshChunks(job WorldRefreshJob) WorldRefreshResult {
-	var result WorldRefreshResult
-	manuscript := job.Manuscript
-	totalRunes := utf8.RuneCountInString(manuscript)
-	chunks := job.Chunks
-	if totalRunes >= LongTextPrefixThreshold {
-		var cards []models.CharacterCard
-		if job.World != nil {
-			cards = job.World.Characters
-		}
-		prefixBudget := ComputeLongTextPrefixBudget(cards, 0)
-		if prefixBudget < totalRunes {
-			cutByte := byteOffsetForRuneIndex(manuscript, prefixBudget)
-			if nl := strings.LastIndexByte(manuscript[:cutByte], '\n'); nl > cutByte/2 {
-				cutByte = nl + 1
-			}
-			manuscript = manuscript[:cutByte]
-			analyzed := utf8.RuneCountInString(manuscript)
-			result.PrefixLimited = true
-			result.AnalyzedRunes = analyzed
-			result.StatusNote = fmt.Sprintf("已分析正文前 %d 字，其余未分析", analyzed)
-			filtered := make([]Chunk, 0, len(chunks))
-			for _, ch := range chunks {
-				if ch.Start >= analyzed {
-					break
-				}
-				if ch.End > analyzed {
-					ch.End = analyzed
-					ch.ByteEnd = len(manuscript)
-				}
-				filtered = append(filtered, ch)
-			}
-			chunks = filtered
-		}
-	}
-	if len(chunks) > MaxWorldRefreshChunks {
-		chunks = chunks[:MaxWorldRefreshChunks]
+	plan := planWorldRefreshChunks(job)
+	result := WorldRefreshResult{
+		PrefixLimited: plan.prefixLimited,
+		AnalyzedRunes: plan.analyzedRunes,
+		StatusNote:    plan.statusNote,
 	}
 	chunkJob := job
-	chunkJob.Manuscript = manuscript
+	chunkJob.Manuscript = plan.manuscript
+	runWorldRefreshChunkLoop(chunkJob, plan.chunks, &result)
+	finalizeWorldRefreshCharacters(job, &result)
+	return result
+}
+
+type worldRefreshPlan struct {
+	manuscript    string
+	chunks        []Chunk
+	prefixLimited bool
+	analyzedRunes int
+	statusNote    string
+}
+
+func planWorldRefreshChunks(job WorldRefreshJob) worldRefreshPlan {
+	plan := worldRefreshPlan{manuscript: job.Manuscript, chunks: job.Chunks}
+	totalRunes := utf8.RuneCountInString(plan.manuscript)
+	if totalRunes >= LongTextPrefixThreshold {
+		applyWorldRefreshPrefixLimit(&plan, job.World, totalRunes)
+	}
+	if len(plan.chunks) > MaxWorldRefreshChunks {
+		plan.chunks = plan.chunks[:MaxWorldRefreshChunks]
+	}
+	return plan
+}
+
+func applyWorldRefreshPrefixLimit(plan *worldRefreshPlan, world *models.WorldBook, totalRunes int) {
+	var cards []models.CharacterCard
+	if world != nil {
+		cards = world.Characters
+	}
+	prefixBudget := ComputeLongTextPrefixBudget(cards, 0)
+	if prefixBudget >= totalRunes {
+		return
+	}
+	cutByte := byteOffsetForRuneIndex(plan.manuscript, prefixBudget)
+	if nl := strings.LastIndexByte(plan.manuscript[:cutByte], '\n'); nl > cutByte/2 {
+		cutByte = nl + 1
+	}
+	plan.manuscript = plan.manuscript[:cutByte]
+	analyzed := utf8.RuneCountInString(plan.manuscript)
+	plan.prefixLimited = true
+	plan.analyzedRunes = analyzed
+	plan.statusNote = fmt.Sprintf("已分析正文前 %d 字，其余未分析", analyzed)
+	plan.chunks = limitChunksToAnalyzed(plan.chunks, analyzed, len(plan.manuscript))
+}
+
+func limitChunksToAnalyzed(chunks []Chunk, analyzed, byteLen int) []Chunk {
+	filtered := make([]Chunk, 0, len(chunks))
+	for _, ch := range chunks {
+		if ch.Start >= analyzed {
+			break
+		}
+		if ch.End > analyzed {
+			ch.End = analyzed
+			ch.ByteEnd = byteLen
+		}
+		filtered = append(filtered, ch)
+	}
+	return filtered
+}
+
+func runWorldRefreshChunkLoop(job WorldRefreshJob, chunks []Chunk, result *WorldRefreshResult) {
 	for i, chunk := range chunks {
 		if job.Ctx.Err() != nil {
 			result.Canceled = true
-			break
+			return
 		}
 		if job.OnProgress != nil {
 			job.OnProgress(i+1, len(chunks))
 		}
-		raw, err := completeWorldRefreshChunk(chunkJob, i, chunk, len(chunks))
-		if err != nil {
-			if job.Ctx.Err() != nil {
-				result.Canceled = true
-			} else {
-				result.Failure = fmt.Errorf("世界刷新请求失败：%w", err)
-			}
-			break
-		}
-		payload, parseErr := ParseWorldRefresh(raw)
-		if parseErr != nil {
-			result.Failure = fmt.Errorf("世界刷新解析失败：%w", parseErr)
-			break
-		}
-		chunkAdded, chunkUpdated := models.MergeWorldRefresh(job.World, payload)
-		result.Added += chunkAdded
-		result.Updated += chunkUpdated
-		result.Processed++
-		recordWorldRefreshSegment(job.World, chunk, job.TotalRunes, job.SourceHash)
-	}
-	if !result.Canceled && result.Failure == nil && job.World != nil && len(job.World.Characters) >= 2 {
-		job.World.Characters = models.MergeConnectedCharacters(job.World.Characters)
-		if (result.Added > 0 || result.Updated > 0) && len(job.World.Characters) >= 2 && job.Client != nil {
-			dedupeWorldCharacters(job.Ctx, job.Client, job.Request, job.World)
+		if !processWorldRefreshChunk(job, i, chunk, len(chunks), result) {
+			return
 		}
 	}
-	return result
+}
+
+func processWorldRefreshChunk(job WorldRefreshJob, index int, chunk Chunk, total int, result *WorldRefreshResult) bool {
+	raw, err := completeWorldRefreshChunk(job, index, chunk, total)
+	if err != nil {
+		if job.Ctx.Err() != nil {
+			result.Canceled = true
+		} else {
+			result.Failure = fmt.Errorf("世界刷新请求失败：%w", err)
+		}
+		return false
+	}
+	payload, parseErr := ParseWorldRefresh(raw)
+	if parseErr != nil {
+		result.Failure = fmt.Errorf("世界刷新解析失败：%w", parseErr)
+		return false
+	}
+	chunkAdded, chunkUpdated := models.MergeWorldRefresh(job.World, payload)
+	result.Added += chunkAdded
+	result.Updated += chunkUpdated
+	result.Processed++
+	recordWorldRefreshSegment(job.World, chunk, job.TotalRunes, job.SourceHash)
+	return true
+}
+
+func finalizeWorldRefreshCharacters(job WorldRefreshJob, result *WorldRefreshResult) {
+	if result.Canceled || result.Failure != nil || job.World == nil || len(job.World.Characters) < 2 {
+		return
+	}
+	job.World.Characters = models.MergeConnectedCharacters(job.World.Characters)
+	if (result.Added > 0 || result.Updated > 0) && len(job.World.Characters) >= 2 && job.Client != nil {
+		dedupeWorldCharacters(job.Ctx, job.Client, job.Request, job.World)
+	}
 }
 
 func completeWorldRefreshChunk(job WorldRefreshJob, index int, chunk Chunk, total int) (string, error) {
@@ -442,52 +483,8 @@ func dedupeWorldCharacters(ctx context.Context, client llm.Client, baseReq llm.R
 func applyCharacterDedupeGroups(world *models.WorldBook, groups []dedupeGroup) {
 	remove := make([]bool, len(world.Characters))
 	changed := false
-	for _, g := range groups {
-		if len(g.CandidateIndexes) < 2 {
-			continue
-		}
-		targetIdx := -1
-		if g.ExistingID != "" {
-			for i, c := range world.Characters {
-				if c.ID == g.ExistingID && !remove[i] {
-					targetIdx = i
-					break
-				}
-			}
-		}
-		validIdxs := make([]int, 0, len(g.CandidateIndexes))
-		for _, idx := range g.CandidateIndexes {
-			if idx >= 0 && idx < len(world.Characters) && !remove[idx] {
-				validIdxs = append(validIdxs, idx)
-			}
-		}
-		if len(validIdxs) < 2 {
-			continue
-		}
-		if targetIdx < 0 {
-			targetIdx = validIdxs[0]
-		}
-		dst := &world.Characters[targetIdx]
-		if len(g.Aliases) > 0 {
-			dst.Aliases = models.MergeAliases(dst.Aliases, models.AliasesExceptName(g.Aliases, dst.Name))
-		}
-		for _, idx := range validIdxs {
-			if idx == targetIdx {
-				continue
-			}
-			src := world.Characters[idx]
-			if src.Name != "" && src.Name != dst.Name {
-				dst.Aliases = models.MergeAliases(dst.Aliases, []string{src.Name})
-			}
-			dst.Aliases = models.MergeAliases(dst.Aliases, models.AliasesExceptName(src.Aliases, dst.Name))
-			dst.Identity = models.AppendWorldText(dst.Identity, src.Identity)
-			dst.Personality = models.AppendWorldText(dst.Personality, src.Personality)
-			dst.Voice = models.AppendWorldText(dst.Voice, src.Voice)
-			dst.Goals = models.AppendWorldText(dst.Goals, src.Goals)
-			dst.Boundaries = models.AppendWorldText(dst.Boundaries, src.Boundaries)
-			dst.PersonalMemory = models.AppendWorldText(dst.PersonalMemory, src.PersonalMemory)
-			dst.RelationshipAttitudes = models.AppendWorldText(dst.RelationshipAttitudes, src.RelationshipAttitudes)
-			remove[idx] = true
+	for _, group := range groups {
+		if applyCharacterDedupeGroup(world, group, remove) {
 			changed = true
 		}
 	}
@@ -501,6 +498,70 @@ func applyCharacterDedupeGroups(world *models.WorldBook, groups []dedupeGroup) {
 		}
 	}
 	world.Characters = merged
+}
+
+func applyCharacterDedupeGroup(world *models.WorldBook, group dedupeGroup, remove []bool) bool {
+	if len(group.CandidateIndexes) < 2 {
+		return false
+	}
+	validIdxs := validCharacterDedupeCandidates(world.Characters, group.CandidateIndexes, remove)
+	if len(validIdxs) < 2 {
+		return false
+	}
+	targetIdx := findCharacterDedupeTarget(world.Characters, group.ExistingID, remove)
+	if targetIdx < 0 {
+		targetIdx = validIdxs[0]
+	}
+	dst := &world.Characters[targetIdx]
+	if len(group.Aliases) > 0 {
+		dst.Aliases = models.MergeAliases(dst.Aliases, models.AliasesExceptName(group.Aliases, dst.Name))
+	}
+	changed := false
+	for _, idx := range validIdxs {
+		if idx == targetIdx {
+			continue
+		}
+		mergeCharacterDedupeSource(dst, world.Characters[idx])
+		remove[idx] = true
+		changed = true
+	}
+	return changed
+}
+
+func findCharacterDedupeTarget(cards []models.CharacterCard, existingID string, remove []bool) int {
+	if existingID == "" {
+		return -1
+	}
+	for i, card := range cards {
+		if card.ID == existingID && !remove[i] {
+			return i
+		}
+	}
+	return -1
+}
+
+func validCharacterDedupeCandidates(cards []models.CharacterCard, indexes []int, remove []bool) []int {
+	valid := make([]int, 0, len(indexes))
+	for _, idx := range indexes {
+		if idx >= 0 && idx < len(cards) && !remove[idx] {
+			valid = append(valid, idx)
+		}
+	}
+	return valid
+}
+
+func mergeCharacterDedupeSource(dst *models.CharacterCard, src models.CharacterCard) {
+	if src.Name != "" && src.Name != dst.Name {
+		dst.Aliases = models.MergeAliases(dst.Aliases, []string{src.Name})
+	}
+	dst.Aliases = models.MergeAliases(dst.Aliases, models.AliasesExceptName(src.Aliases, dst.Name))
+	dst.Identity = models.AppendWorldText(dst.Identity, src.Identity)
+	dst.Personality = models.AppendWorldText(dst.Personality, src.Personality)
+	dst.Voice = models.AppendWorldText(dst.Voice, src.Voice)
+	dst.Goals = models.AppendWorldText(dst.Goals, src.Goals)
+	dst.Boundaries = models.AppendWorldText(dst.Boundaries, src.Boundaries)
+	dst.PersonalMemory = models.AppendWorldText(dst.PersonalMemory, src.PersonalMemory)
+	dst.RelationshipAttitudes = models.AppendWorldText(dst.RelationshipAttitudes, src.RelationshipAttitudes)
 }
 
 func recordWorldRefreshSegment(world *models.WorldBook, chunk Chunk, totalRunes int, sourceHash string) {

@@ -22,51 +22,97 @@ func BuildEnhancedInput(
 	text string,
 	mode enhance.Mode,
 ) enhance.Input {
+	return enhance.Input{
+		Mode:            mode,
+		UserPrompt:      enhancedUserPrompt(payload, text),
+		RecentContext:   body,
+		GlobalPersona:   settings.EffectiveGlobalPreset(),
+		GlobalSkill:     strings.Join(enabledSkillContents(settings), "\n\n"),
+		WorldSummary:    payload.World.Setting,
+		Relationships:   strings.Join(payload.World.Relationships, "\n"),
+		CurrentState:    payload.World.CurrentState,
+		Characters:      models.CloneCharacterCards(payload.World.Characters),
+		MentionText:     text,
+		PlotSummary:     enhancedPlotSummary(payload),
+		StyleTemplate:   payload.World.StyleTemplate,
+		StyleSkillBlock: activeStyleSkillBlock(settings, payload),
+		CorpusNotes:     strings.Join(enabledCorpusNotes(settings, projectID), "\n"),
+		POVHint:         enhancedPOVHint(payload, text),
+		AIFlavorRules:   enhancedAIFlavorRules(settings),
+		ForbiddenWords:  slices.Clone(settings.ForbiddenWords),
+		AIReviewEnabled: true,
+	}
+}
+
+func enhancedAIFlavorRules(settings models.AppSettings) []string {
 	var rules []string
 	for line := range strings.Lines(settings.EffectiveAIFlavorRules()) {
 		if t := strings.TrimSpace(line); t != "" {
 			rules = append(rules, t)
 		}
 	}
-	userPrompt := text
-	if activePlan := payload.ActiveWritingPlan(); activePlan != nil && activePlan.Enabled {
-		if block := prompts.WritingPlanBlock(*activePlan); block.Body != "" {
-			userPrompt += "\n\n" + block.Body
+	return rules
+}
+
+func enhancedUserPrompt(payload models.ProjectPayload, text string) string {
+	activePlan := payload.ActiveWritingPlan()
+	if activePlan == nil || !activePlan.Enabled {
+		return text
+	}
+	block := prompts.WritingPlanBlock(*activePlan)
+	if block.Body == "" {
+		return text
+	}
+	return text + "\n\n" + block.Body
+}
+
+func activeStyleSkillBlock(settings models.AppSettings, payload models.ProjectPayload) string {
+	sk := settings.StyleLibrary.ActiveEnabled(payload.SelectedStyleSkillID)
+	if sk == nil {
+		return ""
+	}
+	examples := make([]prompts.StyleExample, 0, len(sk.Examples))
+	for _, ex := range sk.Examples {
+		if t := ex.EffectiveText(); t != "" {
+			examples = append(examples, prompts.StyleExample{
+				Title: ex.Title, Plain: ex.Original, Text: t, Note: ex.EffectiveNote(), Features: slices.Clone(ex.Features),
+			})
 		}
 	}
-	styleSkillBlock := ""
-	if sk := settings.StyleLibrary.ActiveEnabled(payload.SelectedStyleSkillID); sk != nil {
-		examples := make([]prompts.StyleExample, 0, len(sk.Examples))
-		for _, ex := range sk.Examples {
-			if t := ex.EffectiveText(); t != "" {
-				examples = append(examples, prompts.StyleExample{
-					Title: ex.Title, Plain: ex.Original, Text: t, Note: ex.EffectiveNote(), Features: slices.Clone(ex.Features),
-				})
-			}
-		}
-		styleSkillBlock = prompts.StyleSkillBlock(prompts.StyleSkillInput{
-			ID: sk.ID, Name: sk.Name, Prompt: sk.SkillPrompt, AvoidPatterns: slices.Clone(sk.AvoidPatterns), Examples: examples,
-		}).Body
-	}
+	return prompts.StyleSkillBlock(prompts.StyleSkillInput{
+		ID: sk.ID, Name: sk.Name, Prompt: sk.SkillPrompt, AvoidPatterns: slices.Clone(sk.AvoidPatterns), Examples: examples,
+	}).Body
+}
+
+func enabledSkillContents(settings models.AppSettings) []string {
 	var skillParts []string
 	for _, sk := range settings.Skills {
 		if sk.Enabled && strings.TrimSpace(sk.Content) != "" {
 			skillParts = append(skillParts, strings.TrimSpace(sk.Content))
 		}
 	}
+	return skillParts
+}
+
+func enabledCorpusNotes(settings models.AppSettings, projectID string) []string {
 	var corpusParts []string
-	if settings.CorpusEnabled {
-		for _, lib := range settings.CorpusLibraries {
-			if !lib.Enabled || (lib.ProjectID != nil && *lib.ProjectID != projectID) {
-				continue
-			}
-			for _, e := range lib.Entries {
-				if t := strings.TrimSpace(e.Text); t != "" {
-					corpusParts = append(corpusParts, t)
-				}
+	if !settings.CorpusEnabled {
+		return corpusParts
+	}
+	for _, lib := range settings.CorpusLibraries {
+		if !lib.Enabled || (lib.ProjectID != nil && *lib.ProjectID != projectID) {
+			continue
+		}
+		for _, e := range lib.Entries {
+			if t := strings.TrimSpace(e.Text); t != "" {
+				corpusParts = append(corpusParts, t)
 			}
 		}
 	}
+	return corpusParts
+}
+
+func enhancedPlotSummary(payload models.ProjectPayload) string {
 	plotSummary := strings.TrimSpace(payload.World.PlotOutline)
 	var eventTitles []string
 	for _, ev := range payload.World.Events {
@@ -74,36 +120,19 @@ func BuildEnhancedInput(
 			eventTitles = append(eventTitles, t)
 		}
 	}
-	if len(eventTitles) > 0 {
-		eventsBlock := "剧情事件：" + strings.Join(eventTitles, "；")
-		if plotSummary != "" {
-			plotSummary += "\n" + eventsBlock
-		} else {
-			plotSummary = eventsBlock
-		}
+	if len(eventTitles) == 0 {
+		return plotSummary
 	}
+	eventsBlock := "剧情事件：" + strings.Join(eventTitles, "；")
+	if plotSummary == "" {
+		return eventsBlock
+	}
+	return plotSummary + "\n" + eventsBlock
+}
+
+func enhancedPOVHint(payload models.ProjectPayload, text string) string {
 	activeChars := prompts.ActiveCharacters(payload.World)
-	povHint := prompts.WritingPOVBlock(prompts.ResolveNarrativePOV(prompts.ParseNarrativePOV(text), activeChars)).Body
-	return enhance.Input{
-		Mode:            mode,
-		UserPrompt:      userPrompt,
-		RecentContext:   body,
-		GlobalPersona:   settings.EffectiveGlobalPreset(),
-		GlobalSkill:     strings.Join(skillParts, "\n\n"),
-		WorldSummary:    payload.World.Setting,
-		Relationships:   strings.Join(payload.World.Relationships, "\n"),
-		CurrentState:    payload.World.CurrentState,
-		Characters:      models.CloneCharacterCards(payload.World.Characters),
-		MentionText:     text,
-		PlotSummary:     plotSummary,
-		StyleTemplate:   payload.World.StyleTemplate,
-		StyleSkillBlock: styleSkillBlock,
-		CorpusNotes:     strings.Join(corpusParts, "\n"),
-		POVHint:         povHint,
-		AIFlavorRules:   rules,
-		ForbiddenWords:  slices.Clone(settings.ForbiddenWords),
-		AIReviewEnabled: true,
-	}
+	return prompts.WritingPOVBlock(prompts.ResolveNarrativePOV(prompts.ParseNarrativePOV(text), activeChars)).Body
 }
 
 type runtimeEnhanceCaller struct {

@@ -4,8 +4,6 @@
 package distill
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"unicode/utf16"
@@ -63,8 +61,28 @@ type VerifyReport struct {
 // appears verbatim exactly once inside body. On success it computes exact
 // UTF-16 and Unicode code-point half-open offsets plus prefix/body SHA-256 hashes.
 func VerifyQuote(body, quote string, bodyRevision int) EvidenceMatch {
-	bodyLenUTF16 := utf16Len(body)
-	bodyHash := sha256Hex(body)
+	return verifyQuoteWithBody(body, quote, bodyRevision, fingerprintBody(body))
+}
+
+type bodyFingerprint struct {
+	lengthUTF16 int
+	sha256      string
+}
+
+func fingerprintBody(body string) bodyFingerprint {
+	return bodyFingerprint{
+		lengthUTF16: utf16Len(body),
+		sha256:      models.SHA256Hex(body),
+	}
+}
+
+func verifyQuoteWithBody(
+	body, quote string,
+	bodyRevision int,
+	fingerprint bodyFingerprint,
+) EvidenceMatch {
+	bodyLenUTF16 := fingerprint.lengthUTF16
+	bodyHash := fingerprint.sha256
 	if strings.TrimSpace(quote) == "" {
 		return EvidenceMatch{
 			Status:                EvidenceEmpty,
@@ -131,7 +149,7 @@ func VerifyQuote(body, quote string, bodyRevision int) EvidenceMatch {
 		EndUTF16Exclusive:     startUTF16 + quoteUTF16,
 		StartCodePoint:        startCP,
 		EndCodePointExclusive: startCP + quoteCP,
-		PrefixHash:            sha256Hex(prefix),
+		PrefixHash:            models.SHA256Hex(prefix),
 		BodyHash:              bodyHash,
 		BodyLengthUTF16:       bodyLenUTF16,
 		BodyRevision:          bodyRevision,
@@ -142,12 +160,24 @@ func VerifyQuote(body, quote string, bodyRevision int) EvidenceMatch {
 // quote uniqueness, knower grounding, and dependency/supersede/revoke links,
 // returning updated fact copies along with counts and v0.8.405 review diagnostics.
 func VerifyFacts(body string, facts []models.WorldEvidenceFact, bodyRevision int) VerifyReport {
+	if len(facts) == 0 {
+		return VerifyReport{Facts: []models.WorldEvidenceFact{}}
+	}
+	return verifyFactsWithBody(body, facts, bodyRevision, fingerprintBody(body))
+}
+
+func verifyFactsWithBody(
+	body string,
+	facts []models.WorldEvidenceFact,
+	bodyRevision int,
+	fingerprint bodyFingerprint,
+) VerifyReport {
 	out := VerifyReport{
 		Facts: make([]models.WorldEvidenceFact, len(facts)),
 	}
 	idIndex := make(map[string]int, len(facts))
 	for i, fact := range facts {
-		verified := verifyEvidenceFact(body, fact, bodyRevision, &out)
+		verified := verifyEvidenceFact(body, fact, bodyRevision, fingerprint, &out)
 		out.Facts[i] = verified
 		if id := strings.TrimSpace(verified.ID); id != "" {
 			idIndex[id] = i
@@ -162,9 +192,10 @@ func verifyEvidenceFact(
 	body string,
 	fact models.WorldEvidenceFact,
 	bodyRevision int,
+	fingerprint bodyFingerprint,
 	out *VerifyReport,
 ) models.WorldEvidenceFact {
-	match := VerifyQuote(body, fact.Quote, bodyRevision)
+	match := verifyQuoteWithBody(body, fact.Quote, bodyRevision, fingerprint)
 	applyEvidenceMatch(&fact, match)
 	if match.OK() {
 		out.VerifiedCount++
@@ -262,11 +293,6 @@ func summarizeVerifyReport(out *VerifyReport) {
 	if out.HighConflictCount > 0 {
 		out.Diagnostics = append(out.Diagnostics, fmt.Sprintf("存在未解决的高优先级冲突 %d 项", out.HighConflictCount))
 	}
-}
-
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
 }
 
 func utf16Len(s string) int {

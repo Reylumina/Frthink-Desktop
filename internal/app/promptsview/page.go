@@ -4,7 +4,6 @@ package promptsview
 
 import (
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -37,7 +36,7 @@ type Props struct {
 	BlockPreferences []models.PromptBlockPreference
 	PipelineExpanded *ui.Signal[bool]
 	ContentWidth     float32
-	UIFont           string
+	UIFont           *ui.Signal[string]
 	Narrow           bool
 
 	Actions  Actions
@@ -105,16 +104,16 @@ func Render(p Props) {
 // masthead is the one title row every top-level page shares: the fluid page
 // title, a quiet inline subtitle and the page actions aligned to the trailing
 // edge. Section content stays aligned to the start of this row.
-func masthead(font, title, subtitle string, actions func()) {
+func masthead[F style.StringValue, T ui.StringValue](font F, title T, subtitle string, actions func()) {
 	c := ui.Current()
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space3), style.Wrap(true), style.Align(style.Center)).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(design.Space3), style.Align(style.Baseline)).Children(func() {
 			ui.Text(title).Style(
 				style.Font(font),
-				pageTitleSizeStyle(c),
+				kit.PageTitleSizeStyle(c),
 				style.FontWeight(600),
 				style.LineHeight(design.TypeTitleLine),
-				style.LetterSpacing(pageTitleTracking),
+				style.LetterSpacing(design.TypeTitleTracking),
 				style.MaxLines(1),
 			)
 			if subtitle != "" {
@@ -129,39 +128,6 @@ func masthead(font, title, subtitle string, actions func()) {
 		if actions != nil {
 			ui.Row().Style(style.Gap(design.Space2), style.Align(style.Center)).Children(actions)
 		}
-	})
-}
-
-// Page titles follow the Windows Fluent ramp at wide widths: 24 to 28 pt. A
-// hard step at one DIP width lands on a common Windows laptop size (1920 by
-// 1080 at 150% is 1280 DIPs), where dragging the window by one pixel would move
-// the title by four points. The compact and wide endpoints are therefore joined
-// by a short linear band and rounded to half a point; no window width has a
-// visible seam.
-//
-// The arithmetic stays in DIPs. MyGo applies the monitor scale once when it
-// rasterizes, so physical pixels never enter this calculation.
-const (
-	titleCompactWidth float32 = 1200
-	titleWideWidth    float32 = 1440
-	pageTitleTracking float32 = -0.5
-)
-
-func fluidSize(width, minWidth, maxWidth, minSize, maxSize float32) float32 {
-	if width <= minWidth {
-		return minSize
-	}
-	if width >= maxWidth {
-		return maxSize
-	}
-	t := (width - minWidth) / (maxWidth - minWidth)
-	size := minSize + (maxSize-minSize)*t
-	return float32(math.Round(float64(size)*2)) / 2
-}
-
-func pageTitleSizeStyle(c *ui.Context) style.Attr {
-	return kit.SizeStyle(c, func(size ui.Size) style.Attr {
-		return style.FontSize(fluidSize(size.Width, titleCompactWidth, titleWideWidth, 24, 28))
 	})
 }
 

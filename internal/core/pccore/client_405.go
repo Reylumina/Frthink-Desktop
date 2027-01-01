@@ -70,74 +70,95 @@ func isRetryableIOError(err error) bool {
 		strings.Contains(msg, "broken pipe")
 }
 
-func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, retryIO bool, classifyHTTP func(int) string) (int, error) {
-	var rawReq []byte
-	if in != nil {
-		var err error
-		rawReq, err = json.Marshal(in)
-		if err != nil {
-			return 0, err
-		}
-	}
+type jsonAttemptResult struct {
+	status    int
+	body      []byte
+	err       error
+	retryable bool
+}
 
+func (c *Client) doJSON(ctx context.Context, method, path string, in, out any, retryIO bool, classifyHTTP func(int) string) (int, error) {
+	rawReq, err := marshalOptionalJSON(in)
+	if err != nil {
+		return 0, err
+	}
 	attempts := 1
 	if retryIO {
 		attempts = 2
 	}
-
 	var lastErr error
 	for attempt := range attempts {
-		req, err := newJSONRequest(ctx, method, c.baseURL+path, c.token, rawReq, true)
-		if err != nil {
+		res := c.doJSONAttempt(ctx, method, path, rawReq)
+		if res.err == nil {
+			return finishJSONResponse(res, out, classifyHTTP)
+		}
+		lastErr = res.err
+		if !shouldRetryJSONAttempt(ctx, res, retryIO, attempt) {
+			return jsonAttemptError(res)
+		}
+		if err := sleepEnhancedRetry(ctx); err != nil {
 			return 0, err
 		}
-
-		resp, err := c.http.Do(req)
-		if err != nil {
-			lastErr = err
-			if retryIO && attempt == 0 && isRetryableIOError(err) && ctx.Err() == nil {
-				timer := time.NewTimer(enhancedRetryDelay)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return 0, ctx.Err()
-				case <-timer.C:
-				}
-				continue
-			}
-			return 0, err
-		}
-		rawResp, readErr := readBoundedBody(resp)
-		if readErr != nil {
-			lastErr = readErr
-			if retryIO && attempt == 0 && isRetryableIOError(readErr) && ctx.Err() == nil {
-				timer := time.NewTimer(enhancedRetryDelay)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return 0, ctx.Err()
-				case <-timer.C:
-				}
-				continue
-			}
-			return resp.StatusCode, readErr
-		}
-
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			if classifyHTTP != nil {
-				return resp.StatusCode, errors.New(classifyHTTP(resp.StatusCode))
-			}
-			return resp.StatusCode, fmt.Errorf("Core 请求失败 HTTP %d", resp.StatusCode) //nolint:staticcheck // exact v0.8.405 user-facing error prefix
-		}
-		if err := decodeJSONIfPresent(rawResp, out); err != nil {
-			return resp.StatusCode, err
-		}
-		return resp.StatusCode, nil
 	}
 	if lastErr != nil {
 		return 0, lastErr
 	}
 	return 0, errors.New("Core 增强托管连接中断") //nolint:staticcheck // exact v0.8.405 user-facing error text
+}
+
+func (c *Client) doJSONAttempt(ctx context.Context, method, path string, rawReq []byte) jsonAttemptResult {
+	req, err := newJSONRequest(ctx, method, c.baseURL+path, c.token, rawReq, true)
+	if err != nil {
+		return jsonAttemptResult{err: err}
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return jsonAttemptResult{err: err, retryable: true}
+	}
+	rawResp, readErr := readBoundedBody(resp)
+	if readErr != nil {
+		return jsonAttemptResult{status: resp.StatusCode, err: readErr, retryable: true}
+	}
+	return jsonAttemptResult{status: resp.StatusCode, body: rawResp}
+}
+
+func shouldRetryJSONAttempt(ctx context.Context, res jsonAttemptResult, retryIO bool, attempt int) bool {
+	return res.retryable && retryIO && attempt == 0 && isRetryableIOError(res.err) && ctx.Err() == nil
+}
+
+func sleepEnhancedRetry(ctx context.Context) error {
+	timer := time.NewTimer(enhancedRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func finishJSONResponse(res jsonAttemptResult, out any, classifyHTTP func(int) string) (int, error) {
+	if res.status < 200 || res.status >= 300 {
+		return res.status, jsonHTTPError(res.status, classifyHTTP)
+	}
+	if err := decodeJSONIfPresent(res.body, out); err != nil {
+		return res.status, err
+	}
+	return res.status, nil
+}
+
+func jsonHTTPError(status int, classifyHTTP func(int) string) error {
+	if classifyHTTP != nil {
+		return errors.New(classifyHTTP(status))
+	}
+	return fmt.Errorf("Core 请求失败 HTTP %d", status) //nolint:staticcheck // exact v0.8.405 user-facing error prefix
+}
+
+func jsonAttemptError(res jsonAttemptResult) (int, error) {
+	if res.status != 0 {
+		return res.status, res.err
+	}
+	return 0, res.err
 }
 
 // CreateEnhancedJob submits POST /v1/writing/enhanced/jobs.
@@ -330,6 +351,52 @@ func (c *Client) handlePollError(
 	return sleepBackoff()
 }
 
+type localPollState struct {
+	ctx           context.Context
+	policy        PollPolicy
+	delay         time.Duration
+	notFoundCount int
+	resends       int
+}
+
+func (st *localPollState) sleepBackoff() error {
+	timer := time.NewTimer(st.delay)
+	defer timer.Stop()
+	select {
+	case <-st.ctx.Done():
+		return st.ctx.Err()
+	case <-timer.C:
+	}
+	st.delay = min(st.delay*2, st.policy.MaxPollDelay)
+	return nil
+}
+
+func (st *localPollState) handleStatus(status LocalCompletionStatus) (string, bool, error) {
+	switch strings.ToLower(strings.TrimSpace(status.Status)) {
+	case "queued", "pending", "starting", "running":
+		return "", false, st.sleepBackoff()
+	case "completed":
+		text, err := completedLocalText(status.Response)
+		return text, true, err
+	case "failed", "error", "canceled", "cancelled":
+		msg := cmp.Or(strings.TrimSpace(status.Error), fmt.Sprintf("Core 任务状态：%s", status.Status))
+		return "", true, errors.New(msg)
+	default:
+		return "", true, fmt.Errorf("未知的 Core 任务状态：%s", status.Status)
+	}
+}
+
+func completedLocalText(raw json.RawMessage) (string, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", errors.New("Core 已返回完成但缺少正文") //nolint:staticcheck // exact v0.8.405 error text
+	}
+	text := ExtractCompletionText(raw)
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New("Core 已完成但正文为空") //nolint:staticcheck // exact v0.8.405 error text
+	}
+	return text, nil
+}
+
 // PollLocalCompletion polls GET /v1/local-llm/completions/{id} with exponential
 // backoff (600ms -> 1200ms -> 2400ms) and resends once via resendFn after
 // MaxConsecutiveNotFound consecutive 404 responses.
@@ -343,54 +410,54 @@ func (c *Client) PollLocalCompletion(
 		return "", errors.New("invalid completion attempt id")
 	}
 	p := policy.normalized()
-	delay := p.InitialPollDelay
-	notFoundCount := 0
-	resends := 0
-
-	sleepBackoff := func() error {
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		delay = min(delay*2, p.MaxPollDelay)
-		return nil
+	state := localPollState{
+		ctx:    ctx,
+		policy: p,
+		delay:  p.InitialPollDelay,
 	}
-
 	for {
 		var st LocalCompletionStatus
 		statusCode, err := c.doJSON(ctx, http.MethodGet, "/v1/local-llm/completions/"+attemptID, nil, &st, false, nil)
 		if err != nil {
-			if pollErr := c.handlePollError(ctx, attemptID, statusCode, p, &notFoundCount, &resends, resendFn, sleepBackoff); pollErr != nil {
+			if pollErr := c.handlePollError(ctx, attemptID, statusCode, p, &state.notFoundCount, &state.resends, resendFn, state.sleepBackoff); pollErr != nil {
 				return "", pollErr
 			}
 			continue
 		}
-
-		notFoundCount = 0
-		switch strings.ToLower(strings.TrimSpace(st.Status)) {
-		case "queued", "pending", "starting", "running":
-			if err := sleepBackoff(); err != nil {
-				return "", err
-			}
-		case "completed":
-			if len(bytes.TrimSpace(st.Response)) == 0 || bytes.Equal(bytes.TrimSpace(st.Response), []byte("null")) {
-				return "", errors.New("Core 已返回完成但缺少正文") //nolint:staticcheck // exact v0.8.405 error text
-			}
-			text := ExtractCompletionText(st.Response)
-			if strings.TrimSpace(text) == "" {
-				return "", errors.New("Core 已完成但正文为空") //nolint:staticcheck // exact v0.8.405 error text
-			}
+		state.notFoundCount = 0
+		text, done, err := state.handleStatus(st)
+		if err != nil {
+			return "", err
+		}
+		if done {
 			return text, nil
-		case "failed", "error", "canceled", "cancelled":
-			msg := cmp.Or(strings.TrimSpace(st.Error), fmt.Sprintf("Core 任务状态：%s", st.Status))
-			return "", errors.New(msg)
-		default:
-			return "", fmt.Errorf("未知的 Core 任务状态：%s", st.Status)
 		}
 	}
+}
+
+type completionChoice struct {
+	Delta struct {
+		Content    string `json:"content"`
+		Text       string `json:"text"`
+		OutputText string `json:"output_text"`
+	} `json:"delta"`
+	Message struct {
+		Content string `json:"content"`
+		Text    string `json:"text"`
+	} `json:"message"`
+}
+
+type completionResponse struct {
+	Text       string `json:"text"`
+	OutputText string `json:"output_text"`
+	Output     any    `json:"output"`
+}
+
+type completionPayload struct {
+	Choices    []completionChoice  `json:"choices"`
+	OutputText string              `json:"output_text"`
+	Output     any                 `json:"output"`
+	Response   *completionResponse `json:"response"`
 }
 
 // ExtractCompletionText extracts visible assistant text from a local completion
@@ -401,65 +468,65 @@ func ExtractCompletionText(raw json.RawMessage) string {
 		return ""
 	}
 	if trimmed[0] == '"' {
-		var s string
-		if err := json.Unmarshal(trimmed, &s); err == nil {
-			// If the string wraps nested JSON, try parsing it as an object once.
-			if inner := strings.TrimSpace(s); strings.HasPrefix(inner, "{") {
-				if extracted := ExtractCompletionText(json.RawMessage(inner)); extracted != "" {
-					return extracted
-				}
-			}
-			return s
-		}
+		return extractQuotedCompletion(trimmed)
+	}
+	var payload completionPayload
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
 		return ""
 	}
+	return payload.text()
+}
 
-	var obj struct {
-		Choices []struct {
-			Delta struct {
-				Content    string `json:"content"`
-				Text       string `json:"text"`
-				OutputText string `json:"output_text"`
-			} `json:"delta"`
-			Message struct {
-				Content string `json:"content"`
-				Text    string `json:"text"`
-			} `json:"message"`
-		} `json:"choices"`
-		OutputText string `json:"output_text"`
-		Output     any    `json:"output"`
-		Response   *struct {
-			Text       string `json:"text"`
-			OutputText string `json:"output_text"`
-			Output     any    `json:"output"`
-		} `json:"response"`
-	}
-	if err := json.Unmarshal(trimmed, &obj); err != nil {
+func extractQuotedCompletion(trimmed []byte) string {
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
 		return ""
 	}
-	if len(obj.Choices) > 0 {
-		ch := obj.Choices[0]
-		if v := cmp.Or(ch.Delta.Content, ch.Delta.Text, ch.Delta.OutputText); v != "" {
-			return v
-		}
-		if v := cmp.Or(ch.Message.Content, ch.Message.Text); v != "" {
+	// If the string wraps nested JSON, try parsing it as an object once.
+	inner := strings.TrimSpace(s)
+	if !strings.HasPrefix(inner, "{") {
+		return s
+	}
+	if extracted := ExtractCompletionText(json.RawMessage(inner)); extracted != "" {
+		return extracted
+	}
+	return s
+}
+
+func (p completionPayload) text() string {
+	if v := p.choiceText(); v != "" {
+		return v
+	}
+	if v := p.responseText(); v != "" {
+		return v
+	}
+	if p.OutputText != "" {
+		return p.OutputText
+	}
+	if p.Response != nil {
+		if v := extractOutputAny(p.Response.Output); v != "" {
 			return v
 		}
 	}
-	if obj.Response != nil {
-		if v := cmp.Or(obj.Response.Text, obj.Response.OutputText); v != "" {
-			return v
-		}
+	return extractOutputAny(p.Output)
+}
+
+func (p completionPayload) choiceText() string {
+	if len(p.Choices) == 0 {
+		return ""
 	}
-	if obj.OutputText != "" {
-		return obj.OutputText
+	ch := p.Choices[0]
+	if v := cmp.Or(ch.Delta.Content, ch.Delta.Text, ch.Delta.OutputText); v != "" {
+		return v
 	}
-	if obj.Response != nil {
-		if v := extractOutputAny(obj.Response.Output); v != "" {
-			return v
-		}
+	return cmp.Or(ch.Message.Content, ch.Message.Text)
+}
+
+func (p completionPayload) responseText() string {
+	if p.Response == nil {
+		return ""
 	}
-	return extractOutputAny(obj.Output)
+	return cmp.Or(p.Response.Text, p.Response.OutputText)
 }
 
 func extractOutputAny(v any) string {
@@ -467,40 +534,56 @@ func extractOutputAny(v any) string {
 	case string:
 		return val
 	case []any:
-		var sb strings.Builder
-		for _, item := range val {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			if typ, _ := m["type"].(string); typ != "" {
-				low := strings.ToLower(typ)
-				if strings.Contains(low, "analysis") || strings.Contains(low, "reasoning") || strings.Contains(low, "thinking") {
-					continue
-				}
-			}
-			if text, _ := m["text"].(string); text != "" {
-				sb.WriteString(text)
-				continue
-			}
-			if content, ok := m["content"].(string); ok && content != "" {
-				sb.WriteString(content)
-				continue
-			}
-			if parts, ok := m["content"].([]any); ok {
-				for _, part := range parts {
-					pm, ok := part.(map[string]any)
-					if !ok {
-						continue
-					}
-					if text, _ := pm["text"].(string); text != "" {
-						sb.WriteString(text)
-					}
-				}
-			}
-		}
-		return sb.String()
+		return extractOutputItems(val)
 	default:
 		return ""
 	}
+}
+
+func extractOutputItems(items []any) string {
+	var sb strings.Builder
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok || isReasoningOutputItem(m) {
+			continue
+		}
+		sb.WriteString(outputItemText(m))
+	}
+	return sb.String()
+}
+
+func isReasoningOutputItem(m map[string]any) bool {
+	typ, _ := m["type"].(string)
+	if typ == "" {
+		return false
+	}
+	low := strings.ToLower(typ)
+	return strings.Contains(low, "analysis") || strings.Contains(low, "reasoning") || strings.Contains(low, "thinking")
+}
+
+func outputItemText(m map[string]any) string {
+	if text, _ := m["text"].(string); text != "" {
+		return text
+	}
+	if content, ok := m["content"].(string); ok && content != "" {
+		return content
+	}
+	if parts, ok := m["content"].([]any); ok {
+		return outputPartsText(parts)
+	}
+	return ""
+}
+
+func outputPartsText(parts []any) string {
+	var sb strings.Builder
+	for _, part := range parts {
+		pm, ok := part.(map[string]any)
+		if !ok {
+			continue
+		}
+		if text, _ := pm["text"].(string); text != "" {
+			sb.WriteString(text)
+		}
+	}
+	return sb.String()
 }

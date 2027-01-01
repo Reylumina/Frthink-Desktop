@@ -443,3 +443,93 @@ func TestProjectPayloadNormalizeZeroValue(t *testing.T) {
 		t.Fatal("normalize left a world map nil")
 	}
 }
+
+func TestWorldRefreshSnapshotMergeBaseline(t *testing.T) {
+	base := models.WorldBook{
+		Characters: []models.CharacterCard{
+			{ID: "a", Name: "林舟", Identity: "旧身份", Aliases: []string{"阿舟"}},
+			{ID: "b", Name: "将被删除", Identity: "旧"},
+		},
+		StyleNotes:  "旧规则",
+		PlotOutline: "旧大纲",
+	}
+	baseline := models.SnapshotWorldRefreshBaseline(base)
+	live := base
+	live.Characters = slices.Clone(base.Characters[:1])
+	live.Characters = append(live.Characters, models.CharacterCard{ID: "d", Name: "作者新增"})
+	live.Characters[0].Identity += "\n现场编辑"
+	live.StyleNotes = "旧规则\n现场规则"
+	src := models.WorldBook{
+		Characters: []models.CharacterCard{
+			{ID: "a", Name: "林舟", Identity: "旧身份\n刷新新增", Personality: "新增性格", Aliases: []string{"新别称"}},
+			{ID: "b", Name: "将被删除", Identity: "旧\n刷新"},
+			{ID: "c", Name: "新人物", Identity: "新"},
+		},
+		StyleNotes:           "旧规则\n刷新规则",
+		PlotOutline:          "旧大纲\n刷新大纲",
+		AnalysisSourceHash:   "hash",
+		RefreshedUpTo:        42,
+		AnalysisSegmentCount: 2,
+	}
+	models.MergeWorldRefreshSnapshot(&live, src, baseline)
+	if len(live.Characters) != 3 {
+		t.Fatalf("merged live cards = %+v", live.Characters)
+	}
+	first := live.Characters[0]
+	if first.Identity != "旧身份\n现场编辑\n刷新新增" {
+		t.Fatalf("merged identity = %q", first.Identity)
+	}
+	if first.Personality != "新增性格" {
+		t.Fatalf("merged personality = %q", first.Personality)
+	}
+	if !slices.Contains(first.Aliases, "新别称") {
+		t.Fatalf("merged aliases = %v", first.Aliases)
+	}
+	if live.Characters[1].Name != "作者新增" {
+		t.Fatalf("author card = %+v", live.Characters[1])
+	}
+	if live.Characters[2].Name != "新人物" {
+		t.Fatalf("new card = %+v", live.Characters[2])
+	}
+	if live.StyleNotes != "旧规则\n现场规则\n刷新规则" {
+		t.Fatalf("merged style notes = %q", live.StyleNotes)
+	}
+	if live.PlotOutline != "旧大纲\n刷新大纲" {
+		t.Fatalf("merged plot = %q", live.PlotOutline)
+	}
+	if live.AnalysisSourceHash != "hash" {
+		t.Fatalf("analysis hash = %q", live.AnalysisSourceHash)
+	}
+	if live.RefreshedUpTo != 42 {
+		t.Fatalf("refreshed up to = %d", live.RefreshedUpTo)
+	}
+	if live.AnalysisSegmentCount != 2 {
+		t.Fatalf("merged live metadata = %+v", live)
+	}
+}
+
+func TestMergeConnectedCharactersBaseline(t *testing.T) {
+	merged := models.MergeConnectedCharacters([]models.CharacterCard{
+		{ID: "1", Name: "林舟", Aliases: []string{"阿舟"}, Identity: "侦探", VoiceSamples: []string{"低声"}},
+		{ID: "2", Name: "苏白", Aliases: []string{"林舟"}, Goals: "查案"},
+		{ID: "3", Name: "阿舟", Identity: "旧城"},
+	})
+	if len(merged) != 1 {
+		t.Fatalf("merged connected characters = %+v", merged)
+	}
+	if merged[0].Name != "林舟" {
+		t.Fatalf("merged name = %q", merged[0].Name)
+	}
+	if !slices.Equal(merged[0].Aliases, []string{"阿舟", "苏白"}) {
+		t.Fatalf("merged aliases = %v", merged[0].Aliases)
+	}
+	if merged[0].Identity != "侦探\n旧城" {
+		t.Fatalf("merged identity = %q", merged[0].Identity)
+	}
+	if merged[0].Goals != "查案" {
+		t.Fatalf("merged goals = %q", merged[0].Goals)
+	}
+	if !slices.Equal(merged[0].VoiceSamples, []string{"低声"}) {
+		t.Fatalf("merged voice samples = %v", merged[0].VoiceSamples)
+	}
+}

@@ -173,35 +173,48 @@ func (c *shelfController) coverImageFor(key, raw string) ui.ImageSource {
 		return entry.source
 	}
 	if a.window == nil {
-		source, bytes := decodeCoverPayload(raw)
-		if source == nil {
-			c.putCoverEntry(key, coverCacheEntry{state: coverFailed})
-			return nil
-		}
-		c.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
-		return source
+		return c.loadCoverSync(key, raw)
 	}
+	c.loadCoverAsync(key, raw)
+	return nil
+}
+
+func (c *shelfController) loadCoverSync(key, raw string) ui.ImageSource {
+	source, bytes := decodeCoverPayload(raw)
+	entry := coverEntryFor(source, bytes)
+	c.putCoverEntry(key, entry)
+	return entry.source
+}
+
+func (c *shelfController) loadCoverAsync(key, raw string) {
 	seq := c.nextCoverSeq()
 	c.putCoverEntry(key, coverCacheEntry{state: coverLoading, seq: seq})
 	go func() {
 		source, bytes := decodeCoverPayload(raw)
-		entry := coverCacheEntry{state: coverFailed}
-		if source != nil {
-			entry = coverCacheEntry{state: coverReady, source: source, bytes: bytes}
-		}
-		a.runOnUI(func() {
-			if a.closed.Load() {
-				return
-			}
-			current, ok := c.coverCache[key]
-			if !ok || current.state != coverLoading || current.seq != seq {
-				return
-			}
-			c.putCoverEntry(key, entry)
-			c.bumpCoverRev()
-		})
+		c.finishCoverLoad(key, seq, coverEntryFor(source, bytes))
 	}()
-	return nil
+}
+
+func (c *shelfController) finishCoverLoad(key string, seq uint64, entry coverCacheEntry) {
+	a := c.app
+	a.runOnUI(func() {
+		if a.closed.Load() {
+			return
+		}
+		current, ok := c.coverCache[key]
+		if !ok || current.state != coverLoading || current.seq != seq {
+			return
+		}
+		c.putCoverEntry(key, entry)
+		c.bumpCoverRev()
+	})
+}
+
+func coverEntryFor(source ui.ImageSource, bytes int) coverCacheEntry {
+	if source == nil {
+		return coverCacheEntry{state: coverFailed}
+	}
+	return coverCacheEntry{state: coverReady, source: source, bytes: bytes}
 }
 
 func (c *shelfController) nextCoverSeq() uint64 {

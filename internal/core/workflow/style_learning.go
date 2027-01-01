@@ -283,14 +283,7 @@ func ParseStyleAnalyzePart(raw string) (map[string]json.RawMessage, []string, er
 	if err := json.Unmarshal(analysisRaw, &analysis); err != nil {
 		return nil, nil, ErrStyleJSONType
 	}
-	if strings.TrimSpace(analysis.Vocabulary) == "" &&
-		strings.TrimSpace(analysis.Syntax) == "" &&
-		strings.TrimSpace(analysis.Rhythm) == "" &&
-		strings.TrimSpace(analysis.Rhetoric) == "" &&
-		strings.TrimSpace(analysis.Description) == "" &&
-		strings.TrimSpace(analysis.LanguageQuality) == "" &&
-		strings.TrimSpace(analysis.Tone) == "" &&
-		strings.TrimSpace(analysis.Punctuation) == "" {
+	if styleAnalysisBlank(analysis) {
 		return nil, nil, ErrStyleJSONIncomplete
 	}
 	exclusions, err := parseStringArrayField(obj, "exclusions", false)
@@ -303,6 +296,17 @@ func ParseStyleAnalyzePart(raw string) (map[string]json.RawMessage, []string, er
 	parts["tags"], _ = json.Marshal(tags)
 	parts["analysis"], _ = json.Marshal(analysis)
 	return parts, exclusions, nil
+}
+
+func styleAnalysisBlank(analysis models.StyleAnalysis) bool {
+	return strings.TrimSpace(analysis.Vocabulary) == "" &&
+		strings.TrimSpace(analysis.Syntax) == "" &&
+		strings.TrimSpace(analysis.Rhythm) == "" &&
+		strings.TrimSpace(analysis.Rhetoric) == "" &&
+		strings.TrimSpace(analysis.Description) == "" &&
+		strings.TrimSpace(analysis.LanguageQuality) == "" &&
+		strings.TrimSpace(analysis.Tone) == "" &&
+		strings.TrimSpace(analysis.Punctuation) == ""
 }
 
 // ParseStyleSkillPart parses and validates the Stage 1 response, enforcing the
@@ -373,7 +377,7 @@ func AssembleStyleSkill(cp models.StyleCheckpoint, sourceText, sourceHash string
 		}
 	}
 	if sourceHash == "" && sourceText != "" {
-		sourceHash = SHA256Hex(sourceText)
+		sourceHash = models.SHA256Hex(sourceText)
 	}
 	skill := models.StyleSkill{
 		ID:         cp.ResultID,
@@ -386,27 +390,13 @@ func AssembleStyleSkill(cp models.StyleCheckpoint, sourceText, sourceHash string
 	if skill.ID == "" {
 		skill.ID = models.NewID()
 	}
-	if raw, ok := cp.Parts["name"]; ok {
-		_ = json.Unmarshal(raw, &skill.Name)
-	}
-	if raw, ok := cp.Parts["summary"]; ok {
-		_ = json.Unmarshal(raw, &skill.Summary)
-	}
-	if raw, ok := cp.Parts["tags"]; ok {
-		_ = json.Unmarshal(raw, &skill.Tags)
-	}
-	if raw, ok := cp.Parts["analysis"]; ok {
-		_ = json.Unmarshal(raw, &skill.Analysis)
-	}
-	if raw, ok := cp.Parts["skill_prompt"]; ok {
-		_ = json.Unmarshal(raw, &skill.SkillPrompt)
-	}
-	if raw, ok := cp.Parts["avoid_patterns"]; ok {
-		_ = json.Unmarshal(raw, &skill.AvoidPatterns)
-	}
-	if raw, ok := cp.Parts["examples"]; ok {
-		_ = json.Unmarshal(raw, &skill.Examples)
-	}
+	decodeStylePart(cp.Parts, "name", &skill.Name)
+	decodeStylePart(cp.Parts, "summary", &skill.Summary)
+	decodeStylePart(cp.Parts, "tags", &skill.Tags)
+	decodeStylePart(cp.Parts, "analysis", &skill.Analysis)
+	decodeStylePart(cp.Parts, "skill_prompt", &skill.SkillPrompt)
+	decodeStylePart(cp.Parts, "avoid_patterns", &skill.AvoidPatterns)
+	decodeStylePart(cp.Parts, "examples", &skill.Examples)
 	if strings.TrimSpace(skill.Name) == "" {
 		return models.StyleSkill{}, ErrStyleJSONIncomplete
 	}
@@ -415,6 +405,12 @@ func AssembleStyleSkill(cp models.StyleCheckpoint, sourceText, sourceHash string
 	}
 	skill.Normalize()
 	return skill, nil
+}
+
+func decodeStylePart(parts map[string]json.RawMessage, key string, target any) {
+	if raw, ok := parts[key]; ok {
+		_ = json.Unmarshal(raw, target)
+	}
 }
 
 // StyleLearningOptions configures a resumable style-learning run.
@@ -439,92 +435,113 @@ func RunStyleLearning(ctx context.Context, opts StyleLearningOptions) (models.St
 			return models.StyleSkill{}, cp, err
 		}
 	}
-	sourceText := opts.SourceText
-	if strings.TrimSpace(sourceText) == "" {
-		if raw, ok := cp.Parts["source_text"]; ok {
-			_ = json.Unmarshal(raw, &sourceText)
-		}
-	} else {
-		cp.Parts["source_text"], _ = json.Marshal(sourceText)
-	}
-
-	stages := []struct {
-		name string
-		run  func() error
-	}{
-		{
-			name: StyleStageAnalyze,
-			run: func() error {
-				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleAnalyzeMessages(sourceText))
-				if err != nil {
-					return err
-				}
-				parts, exclusions, err := ParseStyleAnalyzePart(raw)
-				if err != nil {
-					return err
-				}
-				maps.Copy(cp.Parts, parts)
-				cp.Exclusions = exclusions
-				return nil
-			},
-		},
-		{
-			name: StyleStageSkill,
-			run: func() error {
-				raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleSkillMessages(cp))
-				if err != nil {
-					return err
-				}
-				parts, err := ParseStyleSkillPart(raw)
-				if err != nil {
-					return err
-				}
-				maps.Copy(cp.Parts, parts)
-				return nil
-			},
-		},
-		{
-			name: StyleStageExamples,
-			run: func() error {
-				examples, err := runStyleExamplesStage(ctx, opts.Client, opts.Model, cp)
-				if err != nil {
-					return err
-				}
-				cp.Parts["examples"], _ = json.Marshal(examples)
-				return nil
-			},
-		},
-	}
-
-	for i := range cp.Completed {
-		if opts.OnStage != nil {
-			opts.OnStage(stages[i].name, i+1, len(stages), *models.CloneStyleCheckpoint(&cp))
-		}
-	}
-
+	sourceText := prepareStyleSourceText(opts.SourceText, &cp)
+	stages := []string{StyleStageAnalyze, StyleStageSkill, StyleStageExamples}
+	notifyCompletedStyleStages(opts, cp, stages)
 	for i := cp.Completed; i < len(stages); i++ {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return models.StyleSkill{}, cp, err
-			}
-		}
-		if err := stages[i].run(); err != nil {
+		if err := styleContextErr(ctx); err != nil {
 			return models.StyleSkill{}, cp, err
 		}
-		cp.Completed = i + 1
-		if opts.SaveCheckpoint != nil {
-			if err := opts.SaveCheckpoint(cp); err != nil {
-				return models.StyleSkill{}, cp, err
-			}
+		if err := runStyleLearningStage(ctx, opts, &cp, stages[i], sourceText); err != nil {
+			return models.StyleSkill{}, cp, err
 		}
-		if opts.OnStage != nil {
-			opts.OnStage(stages[i].name, cp.Completed, len(stages), *models.CloneStyleCheckpoint(&cp))
+		if err := finishStyleLearningStage(opts, &cp, stages[i], i+1, len(stages)); err != nil {
+			return models.StyleSkill{}, cp, err
 		}
 	}
 
-	hash := SHA256Hex(sourceText)
+	hash := models.SHA256Hex(sourceText)
 	skill, err := AssembleStyleSkill(cp, sourceText, hash)
 	return skill, cp, err
+}
+
+func prepareStyleSourceText(sourceText string, cp *models.StyleCheckpoint) string {
+	if strings.TrimSpace(sourceText) != "" {
+		cp.Parts["source_text"], _ = json.Marshal(sourceText)
+		return sourceText
+	}
+	if raw, ok := cp.Parts["source_text"]; ok {
+		_ = json.Unmarshal(raw, &sourceText)
+	}
+	return sourceText
+}
+
+func notifyCompletedStyleStages(opts StyleLearningOptions, cp models.StyleCheckpoint, stages []string) {
+	if opts.OnStage == nil {
+		return
+	}
+	for i := range cp.Completed {
+		opts.OnStage(stages[i], i+1, len(stages), *models.CloneStyleCheckpoint(&cp))
+	}
+}
+
+func styleContextErr(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func runStyleLearningStage(ctx context.Context, opts StyleLearningOptions, cp *models.StyleCheckpoint, stage, sourceText string) error {
+	switch stage {
+	case StyleStageAnalyze:
+		return runStyleAnalyzeStage(ctx, opts, cp, sourceText)
+	case StyleStageSkill:
+		return runStyleSkillStage(ctx, opts, cp)
+	case StyleStageExamples:
+		return runStyleExamplesLearningStage(ctx, opts, cp)
+	default:
+		return nil
+	}
+}
+
+func runStyleAnalyzeStage(ctx context.Context, opts StyleLearningOptions, cp *models.StyleCheckpoint, sourceText string) error {
+	raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleAnalyzeMessages(sourceText))
+	if err != nil {
+		return err
+	}
+	parts, exclusions, err := ParseStyleAnalyzePart(raw)
+	if err != nil {
+		return err
+	}
+	maps.Copy(cp.Parts, parts)
+	cp.Exclusions = exclusions
+	return nil
+}
+
+func runStyleSkillStage(ctx context.Context, opts StyleLearningOptions, cp *models.StyleCheckpoint) error {
+	raw, err := completeStyleStage(ctx, opts.Client, opts.Model, StyleSkillMessages(*cp))
+	if err != nil {
+		return err
+	}
+	parts, err := ParseStyleSkillPart(raw)
+	if err != nil {
+		return err
+	}
+	maps.Copy(cp.Parts, parts)
+	return nil
+}
+
+func runStyleExamplesLearningStage(ctx context.Context, opts StyleLearningOptions, cp *models.StyleCheckpoint) error {
+	examples, err := runStyleExamplesStage(ctx, opts.Client, opts.Model, *cp)
+	if err != nil {
+		return err
+	}
+	cp.Parts["examples"], _ = json.Marshal(examples)
+	return nil
+}
+
+func finishStyleLearningStage(opts StyleLearningOptions, cp *models.StyleCheckpoint, stage string, completed, total int) error {
+	cp.Completed = completed
+	if opts.SaveCheckpoint != nil {
+		if err := opts.SaveCheckpoint(*cp); err != nil {
+			return err
+		}
+	}
+	if opts.OnStage != nil {
+		opts.OnStage(stage, completed, total, *models.CloneStyleCheckpoint(cp))
+	}
+	return nil
 }
 
 func runStyleExamplesStage(ctx context.Context, client llm.Client, model string, cp models.StyleCheckpoint) ([]models.StyleExample, error) {

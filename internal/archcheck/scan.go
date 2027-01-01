@@ -129,8 +129,17 @@ func collectGoFiles(path string, recursive, tests bool) ([]string, error) {
 		}
 		return nil, nil
 	}
+	files, err := collectDirGoFiles(path, recursive, tests)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+func collectDirGoFiles(path string, recursive, tests bool) ([]string, error) {
 	var files []string
-	err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(path, func(current string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -148,7 +157,6 @@ func collectGoFiles(path string, recursive, tests bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	slices.Sort(files)
 	return files, nil
 }
 
@@ -251,44 +259,70 @@ type appFileMetrics struct {
 func countAppFile(file *ast.File) appFileMetrics {
 	out := appFileMetrics{reactive: make(map[string]int)}
 	ast.Inspect(file, func(node ast.Node) bool {
-		switch typed := node.(type) {
-		case *ast.StructType:
-			out.appBackrefs += countStructAppBackrefs(typed)
-		case *ast.FuncDecl:
-			if hasPointerReceiver(typed, "App") {
-				out.appMethods++
-			}
-			if hasPointerReceiver(typed, "Session") {
-				out.sessionMethods++
-				if paramsContainApp(typed.Type.Params) {
-					out.sessionAppParams++
-				}
-			}
-		case *ast.CallExpr:
-			if selector, ok := typed.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Invalidate" {
-				out.invalidates++
-			}
-		case *ast.SelectorExpr:
-			if ident, ok := typed.X.(*ast.Ident); ok {
-				switch ident.Name {
-				case "llm":
-					out.llmCalls++
-				case "store":
-					out.storeCalls++
-				case "ui":
-					if label, ok := reactiveNames[typed.Sel.Name]; ok {
-						out.reactive[label]++
-					}
-				}
-			} else if inner, ok := typed.X.(*ast.SelectorExpr); ok {
-				if ident, ok := inner.X.(*ast.Ident); ok && ident.Name == "a" && inner.Sel.Name == "store" {
-					out.storeCalls++
-				}
-			}
-		}
+		out.observe(node)
 		return true
 	})
 	return out
+}
+
+func (out *appFileMetrics) observe(node ast.Node) {
+	switch typed := node.(type) {
+	case *ast.StructType:
+		out.appBackrefs += countStructAppBackrefs(typed)
+	case *ast.FuncDecl:
+		out.observeFunc(typed)
+	case *ast.CallExpr:
+		out.observeCall(typed)
+	case *ast.SelectorExpr:
+		out.observeSelector(typed)
+	}
+}
+
+func (out *appFileMetrics) observeFunc(decl *ast.FuncDecl) {
+	if hasPointerReceiver(decl, "App") {
+		out.appMethods++
+	}
+	if !hasPointerReceiver(decl, "Session") {
+		return
+	}
+	out.sessionMethods++
+	if paramsContainApp(decl.Type.Params) {
+		out.sessionAppParams++
+	}
+}
+
+func (out *appFileMetrics) observeCall(call *ast.CallExpr) {
+	if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Invalidate" {
+		out.invalidates++
+	}
+}
+
+func (out *appFileMetrics) observeSelector(selector *ast.SelectorExpr) {
+	if ident, ok := selector.X.(*ast.Ident); ok {
+		out.observeNamedSelector(ident.Name, selector.Sel.Name)
+		return
+	}
+	inner, ok := selector.X.(*ast.SelectorExpr)
+	if !ok {
+		return
+	}
+	ident, ok := inner.X.(*ast.Ident)
+	if ok && ident.Name == "a" && inner.Sel.Name == "store" {
+		out.storeCalls++
+	}
+}
+
+func (out *appFileMetrics) observeNamedSelector(owner, field string) {
+	switch owner {
+	case "llm":
+		out.llmCalls++
+	case "store":
+		out.storeCalls++
+	case "ui":
+		if label, ok := reactiveNames[field]; ok {
+			out.reactive[label]++
+		}
+	}
 }
 
 func countEngineAliases(file *ast.File) int {
@@ -310,24 +344,36 @@ func countEngineAliases(file *ast.File) int {
 func countViewFuncProps(file *ast.File) int {
 	total := 0
 	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			typeSpec, ok := spec.(*ast.TypeSpec)
-			if !ok || !strings.HasSuffix(typeSpec.Name.Name, "Props") {
-				continue
-			}
-			st, ok := typeSpec.Type.(*ast.StructType)
-			if !ok {
-				continue
-			}
-			for _, field := range st.Fields.List {
-				if len(field.Names) > 0 && isFuncType(field.Type) {
-					total += len(field.Names)
-				}
-			}
+		total += countViewPropDecl(decl)
+	}
+	return total
+}
+
+func countViewPropDecl(decl ast.Decl) int {
+	gen, ok := decl.(*ast.GenDecl)
+	if !ok || gen.Tok != token.TYPE {
+		return 0
+	}
+	total := 0
+	for _, spec := range gen.Specs {
+		total += countViewPropSpec(spec)
+	}
+	return total
+}
+
+func countViewPropSpec(spec ast.Spec) int {
+	typeSpec, ok := spec.(*ast.TypeSpec)
+	if !ok || !strings.HasSuffix(typeSpec.Name.Name, "Props") {
+		return 0
+	}
+	st, ok := typeSpec.Type.(*ast.StructType)
+	if !ok {
+		return 0
+	}
+	total := 0
+	for _, field := range st.Fields.List {
+		if len(field.Names) > 0 && isFuncType(field.Type) {
+			total += len(field.Names)
 		}
 	}
 	return total
@@ -361,6 +407,36 @@ func countTestHygiene(file *ast.File) (int, int) {
 }
 
 func scanProject(root string) (*scanData, error) {
+	run, err := newScanRun(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := run.scanApp(); err != nil {
+		return nil, err
+	}
+	if err := run.scanEngine(); err != nil {
+		return nil, err
+	}
+	if err := run.scanViewProps(); err != nil {
+		return nil, err
+	}
+	if err := run.scanTests(); err != nil {
+		return nil, err
+	}
+	if err := run.scanSources(); err != nil {
+		return nil, err
+	}
+	return run.data, nil
+}
+
+type scanRun struct {
+	root      string
+	scanner   *projectScanner
+	data      *scanData
+	lineLimit int
+}
+
+func newScanRun(root string) (*scanRun, error) {
 	scanner := newProjectScanner(root)
 	budget, err := loadBudget(root)
 	if err != nil {
@@ -379,120 +455,164 @@ func scanProject(root string) (*scanData, error) {
 	for _, label := range reactiveLabels {
 		data.reactive[label] = 0
 	}
+	return &scanRun{
+		root:      root,
+		scanner:   scanner,
+		data:      data,
+		lineLimit: lineLimit,
+	}, nil
+}
 
-	appFiles, err := collectGoFiles(filepath.Join(root, "internal", "app"), false, false)
+func (r *scanRun) scanApp() error {
+	appFiles, err := collectGoFiles(filepath.Join(r.root, "internal", "app"), false, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	data.metrics["app_files"] = len(appFiles)
-	appCoreImports := make(map[string]bool)
-	appInternalImports := make(map[string]bool)
-
+	r.data.metrics["app_files"] = len(appFiles)
+	imports := newAppImportTracker()
 	for _, path := range appFiles {
-		parsed, err := scanner.parse(path)
+		parsed, err := r.scanner.parse(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		metrics := countAppFile(parsed.file)
-		data.metrics["app_methods"] += metrics.appMethods
-		data.metrics["session_methods"] += metrics.sessionMethods
-		data.metrics["app_invalidates"] += metrics.invalidates
-		data.metrics["app_llm_calls"] += metrics.llmCalls
-		data.metrics["app_store_calls"] += metrics.storeCalls
-		data.metrics["app_backrefs"] += metrics.appBackrefs
-		data.metrics["session_app_params"] += metrics.sessionAppParams
-		for key, count := range metrics.reactive {
-			data.reactive[key] += count
+		r.data.addAppMetrics(countAppFile(parsed.file))
+		imports.collect(parsed.file)
+	}
+	r.data.metrics["app_business_core_imports"] = len(imports.core)
+	r.data.metrics["app_internal_imports"] = len(imports.internal)
+	return nil
+}
+
+type appImportTracker struct {
+	core     map[string]bool
+	internal map[string]bool
+}
+
+func newAppImportTracker() appImportTracker {
+	return appImportTracker{core: make(map[string]bool), internal: make(map[string]bool)}
+}
+
+func (t *appImportTracker) collect(file *ast.File) {
+	for _, imp := range astImports(file) {
+		if strings.HasPrefix(imp, "frthink/internal/") {
+			t.internal[imp] = true
 		}
-		for _, imp := range astImports(parsed.file) {
-			if strings.HasPrefix(imp, "frthink/internal/") {
-				appInternalImports[imp] = true
-			}
-			if businessCoreImports[imp] {
-				appCoreImports[imp] = true
-			}
+		if businessCoreImports[imp] {
+			t.core[imp] = true
 		}
 	}
-	data.metrics["app_business_core_imports"] = len(appCoreImports)
-	data.metrics["app_internal_imports"] = len(appInternalImports)
+}
 
-	engineFiles, err := collectGoFiles(filepath.Join(root, "internal", "engine"), true, false)
+func (data *scanData) addAppMetrics(metrics appFileMetrics) {
+	data.metrics["app_methods"] += metrics.appMethods
+	data.metrics["session_methods"] += metrics.sessionMethods
+	data.metrics["app_invalidates"] += metrics.invalidates
+	data.metrics["app_llm_calls"] += metrics.llmCalls
+	data.metrics["app_store_calls"] += metrics.storeCalls
+	data.metrics["app_backrefs"] += metrics.appBackrefs
+	data.metrics["session_app_params"] += metrics.sessionAppParams
+	for key, count := range metrics.reactive {
+		data.reactive[key] += count
+	}
+}
+
+func (r *scanRun) scanEngine() error {
+	engineFiles, err := collectGoFiles(filepath.Join(r.root, "internal", "engine"), true, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, path := range engineFiles {
-		parsed, err := scanner.parse(path)
+		parsed, err := r.scanner.parse(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		data.metrics["engine_reexport_aliases"] += countEngineAliases(parsed.file)
+		r.data.metrics["engine_reexport_aliases"] += countEngineAliases(parsed.file)
 	}
+	return nil
+}
 
-	viewRoot := filepath.Join(root, "internal", "app")
+func (r *scanRun) scanViewProps() error {
+	viewRoot := filepath.Join(r.root, "internal", "app")
 	entries, err := os.ReadDir(viewRoot)
 	if err != nil && !os.IsNotExist(err) {
-		return nil, err
+		return err
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), "view") {
 			continue
 		}
-		files, err := collectGoFiles(filepath.Join(viewRoot, entry.Name()), true, false)
-		if err != nil {
-			return nil, err
-		}
-		for _, path := range files {
-			parsed, err := scanner.parse(path)
-			if err != nil {
-				return nil, err
-			}
-			data.metrics["view_func_props"] += countViewFuncProps(parsed.file)
+		if err := r.scanViewDir(filepath.Join(viewRoot, entry.Name())); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
-	testFiles, err := collectGoFiles(root, false, true)
+func (r *scanRun) scanViewDir(dir string) error {
+	files, err := collectGoFiles(dir, true, false)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	for _, path := range files {
+		parsed, err := r.scanner.parse(path)
+		if err != nil {
+			return err
+		}
+		r.data.metrics["view_func_props"] += countViewFuncProps(parsed.file)
+	}
+	return nil
+}
+
+func (r *scanRun) scanTests() error {
+	testFiles, err := collectGoFiles(r.root, false, true)
+	if err != nil {
+		return err
 	}
 	for _, rootName := range []string{"internal", "cmd"} {
-		files, err := collectGoFiles(filepath.Join(root, rootName), true, true)
+		files, err := collectGoFiles(filepath.Join(r.root, rootName), true, true)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		testFiles = append(testFiles, files...)
 	}
 	for _, path := range testFiles {
-		parsed, err := scanner.parse(path)
+		parsed, err := r.scanner.parse(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		sleeps, backgrounds := countTestHygiene(parsed.file)
-		data.metrics["test_time_sleep"] += sleeps
-		data.metrics["test_context_background"] += backgrounds
+		r.data.metrics["test_time_sleep"] += sleeps
+		r.data.metrics["test_context_background"] += backgrounds
 	}
+	return nil
+}
 
+func (r *scanRun) scanSources() error {
 	for _, rootName := range goRoots {
-		files, err := collectGoFiles(filepath.Join(root, rootName), true, false)
+		files, err := collectGoFiles(filepath.Join(r.root, rootName), true, false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, path := range files {
-			parsed, err := scanner.parse(path)
+			parsed, err := r.scanner.parse(path)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			if parsed.lines > data.metrics["max_file_lines"] {
-				data.metrics["max_file_lines"] = parsed.lines
-			}
-			if parsed.lines > lineLimit {
-				data.oversized = append(data.oversized, oversizeFile{
-					Path:  relativePath(root, path),
-					Lines: parsed.lines,
-				})
-			}
-			data.imports[relativePath(root, path)] = astImports(parsed.file)
+			r.recordSource(path, parsed)
 		}
 	}
+	return nil
+}
 
-	return data, nil
+func (r *scanRun) recordSource(path string, parsed *parsedFile) {
+	if parsed.lines > r.data.metrics["max_file_lines"] {
+		r.data.metrics["max_file_lines"] = parsed.lines
+	}
+	if parsed.lines > r.lineLimit {
+		r.data.oversized = append(r.data.oversized, oversizeFile{
+			Path:  relativePath(r.root, path),
+			Lines: parsed.lines,
+		})
+	}
+	r.data.imports[relativePath(r.root, path)] = astImports(parsed.file)
 }

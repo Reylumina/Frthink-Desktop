@@ -29,13 +29,29 @@ func ShortHash(text string) string {
 // LLMMessages maps chat messages to request messages, dropping empty
 // content and replaying reasoning only for the newest assistant turns.
 func LLMMessages(messages []models.ChatMessage, policy models.ReasoningContextPolicy) []models.LLMMessage {
-	assistantIndices := make([]int, 0)
+	keepReasoning := reasoningKeepIndices(messages, policy)
+	out := make([]models.LLMMessage, 0, len(messages))
 	for i, message := range messages {
-		if message.Role == models.RoleAssistant && message.ContextModeValue() == models.MessageContextNormal && strings.TrimSpace(message.Content()) != "" {
-			assistantIndices = append(assistantIndices, i)
+		if msg, ok := chatMessageForLLM(message, keepReasoning[i]); ok {
+			out = append(out, msg)
 		}
 	}
-	keepReasoning := map[int]bool{}
+	return out
+}
+
+func assistantNormalIndices(messages []models.ChatMessage) []int {
+	indices := make([]int, 0)
+	for i, message := range messages {
+		if message.Role == models.RoleAssistant && message.ContextModeValue() == models.MessageContextNormal && strings.TrimSpace(message.Content()) != "" {
+			indices = append(indices, i)
+		}
+	}
+	return indices
+}
+
+func reasoningKeepIndices(messages []models.ChatMessage, policy models.ReasoningContextPolicy) map[int]bool {
+	assistantIndices := assistantNormalIndices(messages)
+	keepReasoning := make(map[int]bool)
 	switch policy {
 	case models.ReasoningContextAll:
 		for _, i := range assistantIndices {
@@ -48,47 +64,47 @@ func LLMMessages(messages []models.ChatMessage, policy models.ReasoningContextPo
 		}
 	default:
 	}
+	return keepReasoning
+}
 
-	out := make([]models.LLMMessage, 0, len(messages))
-	for i, message := range messages {
-		mode := message.ContextModeValue()
-		if mode == models.MessageContextExcluded {
-			continue
-		}
-		if mode == models.MessageContextSummaryOnly {
-			summary := strings.TrimSpace(message.PrunedSummary)
-			if summary == "" {
-				continue
-			}
-			content := "[前情摘要：" + summary + "]"
-			switch message.Role {
-			case models.RoleUser:
-				out = append(out, models.UserMessage(content))
-			case models.RoleSystem:
-				out = append(out, models.SystemMessage(content))
-			case models.RoleAssistant:
-				out = append(out, models.AssistantMessage(content))
-			}
-			continue
-		}
-		content := strings.TrimSpace(message.Content())
-		if content == "" {
-			continue
-		}
-		switch message.Role {
-		case models.RoleUser:
-			out = append(out, models.UserMessage(content))
-		case models.RoleSystem:
-			out = append(out, models.SystemMessage(content))
-		case models.RoleAssistant:
-			msg := models.AssistantMessage(content)
-			if keepReasoning[i] {
-				msg.ReasoningContent = message.Reasoning()
-			}
-			out = append(out, msg)
-		}
+func chatMessageForLLM(message models.ChatMessage, keepReasoning bool) (models.LLMMessage, bool) {
+	mode := message.ContextModeValue()
+	if mode == models.MessageContextExcluded {
+		return models.LLMMessage{}, false
 	}
-	return out
+	if mode == models.MessageContextSummaryOnly {
+		return summaryOnlyMessage(message)
+	}
+	content := strings.TrimSpace(message.Content())
+	if content == "" {
+		return models.LLMMessage{}, false
+	}
+	msg, ok := roleMessage(message.Role, content)
+	if ok && message.Role == models.RoleAssistant && keepReasoning {
+		msg.ReasoningContent = message.Reasoning()
+	}
+	return msg, ok
+}
+
+func summaryOnlyMessage(message models.ChatMessage) (models.LLMMessage, bool) {
+	summary := strings.TrimSpace(message.PrunedSummary)
+	if summary == "" {
+		return models.LLMMessage{}, false
+	}
+	return roleMessage(message.Role, "[前情摘要："+summary+"]")
+}
+
+func roleMessage(role models.ChatRole, content string) (models.LLMMessage, bool) {
+	switch role {
+	case models.RoleUser:
+		return models.UserMessage(content), true
+	case models.RoleSystem:
+		return models.SystemMessage(content), true
+	case models.RoleAssistant:
+		return models.AssistantMessage(content), true
+	default:
+		return models.LLMMessage{}, false
+	}
 }
 
 // DedupeMessages builds the character-identity consolidation request.

@@ -223,11 +223,7 @@ func (s *Server) handleBodySyncOperations(w http.ResponseWriter, r *http.Request
 	if !decodeJSONBody(w, r, &op) {
 		return
 	}
-
-	s.mu.RLock()
-	openCheck := s.isProjectOpen
-	s.mu.RUnlock()
-	if openCheck != nil && openCheck(projectID) {
+	if s.projectOpenForBodySync(projectID) {
 		writeJSONError(w, http.StatusConflict, "project_open_in_desktop", "桌面端正在编辑该项目，请先关闭或保存后再同步")
 		return
 	}
@@ -237,60 +233,95 @@ func (s *Server) handleBodySyncOperations(w http.ResponseWriter, r *http.Request
 
 	proj, err := s.findProject(projectID)
 	if err != nil {
-		if s.hasDeletionTombstone(projectID) {
-			writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止恢复待同步正文")
-			return
-		}
-		writeJSONError(w, http.StatusNotFound, "project_not_found", err.Error())
+		s.writeBodySyncProjectError(w, projectID, err)
 		return
 	}
 	if proj.IsTrashed() {
 		writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止恢复待同步正文")
 		return
 	}
+	state, errCode, err := s.loadBodySyncState(projectID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, errCode, err.Error())
+		return
+	}
+	s.applyBodySyncOperation(w, projectID, proj, state, op)
+}
+
+func (s *Server) projectOpenForBodySync(projectID string) bool {
+	s.mu.RLock()
+	openCheck := s.isProjectOpen
+	s.mu.RUnlock()
+	return openCheck != nil && openCheck(projectID)
+}
+
+func (s *Server) writeBodySyncProjectError(w http.ResponseWriter, projectID string, err error) {
+	if s.hasDeletionTombstone(projectID) {
+		writeJSONError(w, http.StatusConflict, "project_deleted", "项目已删除，禁止恢复待同步正文")
+		return
+	}
+	writeJSONError(w, http.StatusNotFound, "project_not_found", err.Error())
+}
+
+type bodySyncState struct {
+	body    string
+	payload models.ProjectPayload
+	locks   []models.BodyLockSnapshot
+}
+
+func (s *Server) loadBodySyncState(projectID string) (bodySyncState, string, error) {
 	body, paged, err := s.loadPagedBody(projectID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "body_error", err.Error())
-		return
+		return bodySyncState{}, "body_error", err
 	}
 	payload, err := s.store.LoadPayload(projectID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "payload_error", err.Error())
-		return
+		return bodySyncState{}, "payload_error", err
 	}
 	if !paged {
 		body = payload.Manuscript
 	}
 	locks, err := s.store.LoadBodyLocks(projectID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "locks_error", err.Error())
-		return
+		return bodySyncState{}, "locks_error", err
 	}
-	newBody, newVer, recovery, err := store.ApplyBodySyncOperation(body, proj.Revision, locks, op)
+	return bodySyncState{body: body, payload: payload, locks: locks}, "", nil
+}
+
+func (s *Server) applyBodySyncOperation(w http.ResponseWriter, projectID string, proj models.Project, state bodySyncState, op models.BodySyncOperation) {
+	newBody, newVer, recovery, err := store.ApplyBodySyncOperation(state.body, proj.Revision, state.locks, op)
 	if errors.Is(err, store.ErrBodyLocked) {
 		writeJSONError(w, http.StatusLocked, "body_locked", err.Error())
 		return
 	}
 	if recovery != nil {
-		s.mu.RLock()
-		handler := s.onBodyConflict
-		s.mu.RUnlock()
-		if handler != nil {
-			handler(projectID, *recovery)
-		}
+		s.notifyBodyConflict(projectID, *recovery)
 		writeJSON(w, http.StatusConflict, models.BodySyncSession{
 			CoreIdentity:   "frthink-pc-core",
 			ProjectID:      projectID,
 			DocumentID:     projectID,
 			BaseVersion:    proj.Revision,
-			BaseText:       body,
-			LocalText:      body,
+			BaseText:       state.body,
+			LocalText:      state.body,
 			Conflict:       true,
 			RemoteConflict: recovery.Remote,
 			Recovery:       recovery,
 		})
 		return
 	}
+	s.saveBodySyncResult(w, projectID, proj, state.payload, newBody, newVer)
+}
+
+func (s *Server) notifyBodyConflict(projectID string, recovery models.BodyRecoveryPoint) {
+	s.mu.RLock()
+	handler := s.onBodyConflict
+	s.mu.RUnlock()
+	if handler != nil {
+		handler(projectID, recovery)
+	}
+}
+
+func (s *Server) saveBodySyncResult(w http.ResponseWriter, projectID string, proj models.Project, payload models.ProjectPayload, newBody string, newVer int) {
 	payload.Manuscript = newBody
 	payload.NormalizeBodyText(0)
 	newBody = payload.Manuscript

@@ -205,33 +205,54 @@ func (b *bookInfoController) applyCover(path string) {
 	go func() {
 		payload, source, bytes, err := readCoverImageBitmap(path)
 		b.host.runOnUI(func() {
-			if b.host.lifecycleContext().Err() != nil {
-				return
-			}
-			if targetID != "" && (b.id != targetID || !b.isOpen() || b.coverLoadSeq != seq) {
-				return
-			}
-			if err != nil {
-				b.coverLoading = false
-				b.host.Error(err.Error())
-				b.bumpRev()
-				return
-			}
-			b.coverPayload = payload
-			b.coverDirty = true
-			b.coverLoading = false
-			if targetID != "" {
-				key := "bookinfo:" + targetID
-				b.shelf.invalidateCover(key)
-				if source != nil {
-					b.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: source, bytes: bytes})
-				} else {
-					b.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
-				}
-			}
-			b.bumpRev()
+			b.finishApplyCover(targetID, seq, coverBitmap{
+				payload: payload,
+				source:  source,
+				bytes:   bytes,
+				err:     err,
+			})
 		})
 	}()
+}
+
+type coverBitmap struct {
+	payload string
+	source  ui.ImageSource
+	bytes   int
+	err     error
+}
+
+func (b *bookInfoController) finishApplyCover(targetID string, seq uint64, bitmap coverBitmap) {
+	if b.host.lifecycleContext().Err() != nil {
+		return
+	}
+	if targetID != "" && (b.id != targetID || !b.isOpen() || b.coverLoadSeq != seq) {
+		return
+	}
+	if bitmap.err != nil {
+		b.coverLoading = false
+		b.host.Error(bitmap.err.Error())
+		b.bumpRev()
+		return
+	}
+	b.coverPayload = bitmap.payload
+	b.coverDirty = true
+	b.coverLoading = false
+	b.recordCoverCache(targetID, bitmap)
+	b.bumpRev()
+}
+
+func (b *bookInfoController) recordCoverCache(targetID string, bitmap coverBitmap) {
+	if targetID == "" {
+		return
+	}
+	key := "bookinfo:" + targetID
+	b.shelf.invalidateCover(key)
+	if bitmap.source != nil {
+		b.shelf.putCoverEntry(key, coverCacheEntry{state: coverReady, source: bitmap.source, bytes: bitmap.bytes})
+		return
+	}
+	b.shelf.putCoverEntry(key, coverCacheEntry{state: coverFailed})
 }
 
 func readCoverImageBitmap(path string) (string, ui.ImageSource, int, error) {

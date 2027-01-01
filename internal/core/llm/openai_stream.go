@@ -148,6 +148,30 @@ func (s *streamReader) applyWholeMessage(message *completionMessage) {
 // mergeToolDelta accumulates a tool call that arrives in fragments: the name,
 // the id and the JSON arguments each come in separate deltas under one index.
 func (s *streamReader) mergeToolDelta(delta toolCallDelta) {
+	index := s.toolDeltaIndex(delta)
+	s.maxToolIndex = max(s.maxToolIndex, index)
+	call, ok := s.pending[index]
+	if !ok || call == nil {
+		call = &models.LLMToolCall{}
+		s.pending[index] = call
+	}
+	if delta.ID != "" {
+		call.ID = delta.ID
+	}
+	if delta.Function.Name != "" {
+		call.FunctionName += delta.Function.Name
+	}
+	if delta.Function.Arguments != "" {
+		builder, ok := s.toolArgs[index]
+		if !ok || builder == nil {
+			builder = &strings.Builder{}
+			s.toolArgs[index] = builder
+		}
+		builder.WriteString(delta.Function.Arguments)
+	}
+}
+
+func (s *streamReader) toolDeltaIndex(delta toolCallDelta) int {
 	index := 0
 	switch {
 	case delta.Index != nil:
@@ -162,26 +186,7 @@ func (s *streamReader) mergeToolDelta(delta toolCallDelta) {
 	case s.maxToolIndex >= 0:
 		index = s.maxToolIndex
 	}
-	s.maxToolIndex = max(s.maxToolIndex, index)
-	call := s.pending[index]
-	if call == nil {
-		call = &models.LLMToolCall{}
-		s.pending[index] = call
-	}
-	if delta.ID != "" {
-		call.ID = delta.ID
-	}
-	if delta.Function.Name != "" {
-		call.FunctionName += delta.Function.Name
-	}
-	if delta.Function.Arguments != "" {
-		builder := s.toolArgs[index]
-		if builder == nil {
-			builder = &strings.Builder{}
-			s.toolArgs[index] = builder
-		}
-		builder.WriteString(delta.Function.Arguments)
-	}
+	return index
 }
 
 func (s *streamReader) finish() {

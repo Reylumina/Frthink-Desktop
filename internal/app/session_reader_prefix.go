@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -217,6 +218,68 @@ func (r *sessionReader) bumpReaderBodyHost() {
 	r.bumpReaderBody()
 }
 
+type readerSearch struct {
+	ctx            context.Context
+	ws             *workspace.Service
+	projectID      string
+	refs           []workspace.ReaderParagraphRef
+	prefixPages    []int
+	window         []models.Paragraph
+	boundaryMerged bool
+	query          string
+}
+
+func searchReaderParagraphs(search readerSearch) []int {
+	matches := make([]int, 0, 8)
+	n := len(search.refs)
+	merged := search.boundaryMerged && n > 0 && len(search.window) > 0
+	total := n + len(search.window)
+	if merged {
+		total--
+	}
+	pages := workspace.BodyPageCache{}
+	pages.Configure(search.ws, search.projectID, workspace.SearchPageCacheEntries)
+	for i := range total {
+		if i&31 == 0 && search.ctx.Err() != nil {
+			return nil
+		}
+		if searchReaderMatchAt(&search, &pages, i) {
+			matches = append(matches, i)
+			if len(matches) >= 200 {
+				break
+			}
+		}
+	}
+	return matches
+}
+
+func searchReaderMatchAt(search *readerSearch, pages *workspace.BodyPageCache, index int) bool {
+	text, ok := searchReaderText(search, pages, index)
+	return ok && strings.Contains(strings.ToLower(text), search.query)
+}
+
+func searchReaderText(search *readerSearch, pages *workspace.BodyPageCache, index int) (string, bool) {
+	n := len(search.refs)
+	if index < n {
+		resolved, ok := pages.RefText(search.refs[index], search.prefixPages)
+		if !ok {
+			return "", false
+		}
+		if search.boundaryMerged && index == n-1 {
+			return resolved + search.window[0].Text, true
+		}
+		return resolved, true
+	}
+	winIndex := index - n
+	if search.boundaryMerged {
+		winIndex++
+	}
+	if winIndex < 0 || winIndex >= len(search.window) {
+		return "", false
+	}
+	return search.window[winIndex].Text, true
+}
+
 func (r *sessionReader) shiftReaderWindowParagraphs() {
 	window := r.session.BodyWindow
 	if window == nil || window.StartPage <= 0 || !r.readerPrefixReady || r.readerWindowShifted {
@@ -368,38 +431,12 @@ func migrateLegacyTranslationMeta(t *sessionTranslator) bool {
 		return false
 	}
 	projectID := t.session.Project.ID
-	modeFound, optsFound, bookmarkFound := false, false, false
+	var meta legacyTranslationMetaState
 	for _, seg := range slices.Backward(t.Translations) {
 		if seg.Project != projectID {
 			continue
 		}
-		switch seg.Target {
-		case legacyTranslationModeTarget:
-			if modeFound || seg.SourceHash != legacyTranslationModeSourceHash {
-				continue
-			}
-			modeFound = true
-			t.session.Payload.TranslationManualMode = strings.TrimSpace(seg.Payload) == "manual"
-		case legacyTranslationOptionsTarget:
-			if optsFound || seg.SourceHash != legacyTranslationOptsSourceHash {
-				continue
-			}
-			optsFound = true
-			var opts translationTypographyOpts
-			if err := json.Unmarshal([]byte(seg.Payload), &opts); err == nil {
-				typeset := opts.BodyTypeset
-				t.session.Payload.TranslationTypeset = &typeset
-				t.session.Payload.TranslationChineseQuotes = opts.BodyChineseQuotes
-			}
-		case legacyTranslationBookmarkTarget:
-			if bookmarkFound || seg.SourceHash != legacyTranslationBookmarkHash {
-				continue
-			}
-			bookmarkFound = true
-			if row, err := strconv.Atoi(strings.TrimSpace(seg.Payload)); err == nil && row >= 0 {
-				t.session.Payload.TranslationBookmarkRow = &row
-			}
-		}
+		meta.apply(&t.session.Payload, seg)
 	}
 	cleaned := slices.DeleteFunc(t.Translations, func(seg models.TranslationSegment) bool {
 		return seg.Project == projectID && isLegacyTranslationMetaTarget(seg.Target)
@@ -409,6 +446,55 @@ func migrateLegacyTranslationMeta(t *sessionTranslator) bool {
 	}
 	t.Translations = cleaned
 	return true
+}
+
+type legacyTranslationMetaState struct {
+	modeFound     bool
+	optsFound     bool
+	bookmarkFound bool
+}
+
+func (m *legacyTranslationMetaState) apply(payload *models.ProjectPayload, seg models.TranslationSegment) {
+	switch seg.Target {
+	case legacyTranslationModeTarget:
+		m.applyMode(payload, seg)
+	case legacyTranslationOptionsTarget:
+		m.applyOptions(payload, seg)
+	case legacyTranslationBookmarkTarget:
+		m.applyBookmark(payload, seg)
+	}
+}
+
+func (m *legacyTranslationMetaState) applyMode(payload *models.ProjectPayload, seg models.TranslationSegment) {
+	if m.modeFound || seg.SourceHash != legacyTranslationModeSourceHash {
+		return
+	}
+	m.modeFound = true
+	payload.TranslationManualMode = strings.TrimSpace(seg.Payload) == "manual"
+}
+
+func (m *legacyTranslationMetaState) applyOptions(payload *models.ProjectPayload, seg models.TranslationSegment) {
+	if m.optsFound || seg.SourceHash != legacyTranslationOptsSourceHash {
+		return
+	}
+	m.optsFound = true
+	var opts translationTypographyOpts
+	if err := json.Unmarshal([]byte(seg.Payload), &opts); err != nil {
+		return
+	}
+	typeset := opts.BodyTypeset
+	payload.TranslationTypeset = &typeset
+	payload.TranslationChineseQuotes = opts.BodyChineseQuotes
+}
+
+func (m *legacyTranslationMetaState) applyBookmark(payload *models.ProjectPayload, seg models.TranslationSegment) {
+	if m.bookmarkFound || seg.SourceHash != legacyTranslationBookmarkHash {
+		return
+	}
+	m.bookmarkFound = true
+	if row, err := strconv.Atoi(strings.TrimSpace(seg.Payload)); err == nil && row >= 0 {
+		payload.TranslationBookmarkRow = &row
+	}
 }
 
 func loadTranslationTypographyOpts(t *sessionTranslator) translationTypographyOpts {

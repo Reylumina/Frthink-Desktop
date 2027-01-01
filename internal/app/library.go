@@ -209,7 +209,7 @@ func (c *shelfController) library() {
 			trashCount = c.countProjects(true)
 		}
 		libraryview.Render(libraryview.Props{
-			UIFont:       a.uiFontFamily(),
+			UIFont:       a.uiFontSignal(),
 			ContentWidth: a.contentWidth(),
 			ShowTrash:    trash,
 			TrashCount:   trashCount,

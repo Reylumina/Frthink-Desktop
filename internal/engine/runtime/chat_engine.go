@@ -41,76 +41,116 @@ type GenerationCallbacks struct {
 // turn with optional pre-delta retry for transient stream failures.
 func RunGeneration(ctx context.Context, ai *ProviderRuntime, job GenerationJob, cb GenerationCallbacks) {
 	if !job.Params.Stream {
-		text, err := ai.CompleteChat(ctx, job.Params)
-		if err != nil {
-			if cb.OnError != nil {
-				cb.OnError(err)
-			}
-			return
-		}
-		if text != "" && cb.OnDelta != nil {
-			cb.OnDelta(text)
-		}
-		if cb.OnFinished != nil {
-			cb.OnFinished(UsageDetail{}, "stop")
-		}
+		runBufferedGeneration(ctx, ai, job.Params, cb)
 		return
 	}
+	runStreamingGeneration(ctx, ai, job, cb)
+}
 
+func runBufferedGeneration(
+	ctx context.Context,
+	ai *ProviderRuntime,
+	params ChatParams,
+	cb GenerationCallbacks,
+) {
+	text, err := ai.CompleteChat(ctx, params)
+	if err != nil {
+		notifyGenerationError(cb, err)
+		return
+	}
+	if text != "" && cb.OnDelta != nil {
+		cb.OnDelta(text)
+	}
+	notifyGenerationFinished(cb, UsageDetail{}, "stop")
+}
+
+func runStreamingGeneration(
+	ctx context.Context,
+	ai *ProviderRuntime,
+	job GenerationJob,
+	cb GenerationCallbacks,
+) {
 	policy := job.RetryPolicy
 	if policy.MaxAttempts <= 0 {
 		policy.MaxAttempts = 1
 	}
-	if cb.OnRetry != nil {
-		prev := policy.OnRetry
-		maxAttempts := policy.MaxAttempts
-		policy.OnRetry = func(attempt int, delay time.Duration, fault RequestFault) {
-			if prev != nil {
-				prev(attempt, delay, fault)
-			}
-			cb.OnRetry(attempt, maxAttempts, delay, fault)
-		}
-	}
-
+	policy = attachGenerationRetry(policy, cb.OnRetry)
 	if err := ctx.Err(); err != nil {
-		if cb.OnError != nil {
-			cb.OnError(err)
-		}
+		notifyGenerationError(cb, err)
 		return
 	}
-
 	events := ai.StreamChatRecover(ctx, job.Params, policy)
 	for event := range events {
-		switch event.Kind {
-		case ChatEventDelta:
-			if cb.OnDelta != nil {
-				cb.OnDelta(event.Text)
-			}
-		case ChatEventReasoning:
-			if cb.OnReasoning != nil {
-				cb.OnReasoning(event.Text)
-			}
-		case ChatEventFinished:
-			if cb.OnFinished != nil {
-				cb.OnFinished(event.Detail, event.Reason)
-			}
+		if dispatchGenerationEvent(event, cb) {
 			return
-		case ChatEventError:
-			if cb.OnError != nil {
-				cb.OnError(event.Err)
-			}
-			return
-		default:
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		if cb.OnError != nil {
-			cb.OnError(err)
-		}
+		notifyGenerationError(cb, err)
 		return
 	}
+	notifyGenerationFinished(cb, UsageDetail{}, "stop")
+}
+
+type generationRetryHook struct {
+	previous func(attempt int, delay time.Duration, fault RequestFault)
+	report   func(attempt int, maxAttempts int, delay time.Duration, fault RequestFault)
+	max      int
+}
+
+func (h generationRetryHook) notify(attempt int, delay time.Duration, fault RequestFault) {
+	if h.previous != nil {
+		h.previous(attempt, delay, fault)
+	}
+	h.report(attempt, h.max, delay, fault)
+}
+
+func attachGenerationRetry(
+	policy StreamPolicy,
+	onRetry func(attempt int, maxAttempts int, delay time.Duration, fault RequestFault),
+) StreamPolicy {
+	if onRetry == nil {
+		return policy
+	}
+	hook := generationRetryHook{
+		previous: policy.OnRetry,
+		report:   onRetry,
+		max:      policy.MaxAttempts,
+	}
+	policy.OnRetry = hook.notify
+	return policy
+}
+
+func dispatchGenerationEvent(event ChatEvent, cb GenerationCallbacks) bool {
+	switch event.Kind {
+	case ChatEventDelta:
+		if cb.OnDelta != nil {
+			cb.OnDelta(event.Text)
+		}
+	case ChatEventReasoning:
+		if cb.OnReasoning != nil {
+			cb.OnReasoning(event.Text)
+		}
+	case ChatEventFinished:
+		notifyGenerationFinished(cb, event.Detail, event.Reason)
+		return true
+	case ChatEventError:
+		notifyGenerationError(cb, event.Err)
+		return true
+	default:
+	}
+	return false
+}
+
+func notifyGenerationError(cb GenerationCallbacks, err error) {
+	if cb.OnError != nil {
+		cb.OnError(err)
+	}
+}
+
+func notifyGenerationFinished(cb GenerationCallbacks, detail UsageDetail, reason string) {
 	if cb.OnFinished != nil {
-		cb.OnFinished(UsageDetail{}, "stop")
+		cb.OnFinished(detail, reason)
 	}
 }
 

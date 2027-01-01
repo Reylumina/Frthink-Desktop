@@ -85,12 +85,20 @@ func BuildRewriteRequest(provider models.ProviderSetting, streamByDefault bool, 
 // When streaming, each received delta is passed to onDelta if non-nil.
 func RunRewrite(ctx context.Context, client llm.Client, req llm.Request, onDelta func(string)) (string, error) {
 	if !req.Stream {
-		raw, err := client.Complete(ctx, req)
-		if err != nil {
-			return "", err
-		}
-		return strings.TrimSpace(raw), nil
+		return runCompleteRewrite(ctx, client, req)
 	}
+	return runStreamRewrite(ctx, client, req, onDelta)
+}
+
+func runCompleteRewrite(ctx context.Context, client llm.Client, req llm.Request) (string, error) {
+	raw, err := client.Complete(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(raw), nil
+}
+
+func runStreamRewrite(ctx context.Context, client llm.Client, req llm.Request, onDelta func(string)) (string, error) {
 	var result strings.Builder
 	stream := client.Stream(ctx, req)
 	for {
@@ -99,32 +107,47 @@ func RunRewrite(ctx context.Context, client llm.Client, req llm.Request, onDelta
 			return "", ctx.Err()
 		case event, ok := <-stream:
 			if !ok {
-				if err := ctx.Err(); err != nil {
-					return "", err
-				}
-				return "", ErrIncompleteResponse
+				return "", streamClosedError(ctx)
 			}
-			if err := ctx.Err(); err != nil {
+			finished, err := consumeRewriteStreamEvent(ctx, &result, onDelta, event)
+			if err != nil {
 				return "", err
 			}
-			switch event.Type {
-			case llm.EventDelta:
-				result.WriteString(event.Text)
-				if onDelta != nil {
-					onDelta(event.Text)
-				}
-			case llm.EventFinished:
-				if err := ctx.Err(); err != nil {
-					return "", err
-				}
+			if finished {
 				return strings.TrimSpace(result.String()), nil
-			case llm.EventError:
-				if event.Err != nil {
-					return "", event.Err
-				}
-				return "", ErrIncompleteResponse
-			default:
 			}
 		}
 	}
+}
+
+func streamClosedError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return ErrIncompleteResponse
+}
+
+func consumeRewriteStreamEvent(ctx context.Context, result *strings.Builder, onDelta func(string), event llm.Event) (finished bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	switch event.Type {
+	case llm.EventDelta:
+		result.WriteString(event.Text)
+		if onDelta != nil {
+			onDelta(event.Text)
+		}
+	case llm.EventFinished:
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return true, nil
+	case llm.EventError:
+		if event.Err != nil {
+			return false, event.Err
+		}
+		return false, ErrIncompleteResponse
+	default:
+	}
+	return false, nil
 }

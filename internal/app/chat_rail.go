@@ -222,45 +222,58 @@ func (c *writerController) chatRailAdvance(s *Session) bool {
 	}
 	switch c.rail.glide {
 	case 1:
-		first, last := s.ChatList.Visible()
-		if last >= first && c.rail.target >= first && c.rail.target <= last {
-			c.rail.glide = 2
-			return false
-		}
-		if s.ChatScroll.Scrolling() {
-			return false
-		}
-		y := s.ChatScroll.Y()
-		if math.Abs(float64(y-c.rail.glideTo)) <= 48 {
-			c.rail.glide = 2
-			return false
-		}
-		if y != c.rail.glideFrom {
-			// The offset moved away from the estimate: the user took over.
-			c.rail.glide = 0
-			return true
-		}
+		return c.chatRailEstimateAdvance(s)
 	case 2:
-		// MyGo's List.ScrollTo glides from where the estimate left off and
-		// lands the exact row at the content start, measurements included.
-		s.ChatList.ScrollTo(c.rail.target, style.Start, motionScroll)
-		c.rail.stillY = s.ChatScroll.Y()
-		c.rail.stillAt = ctx.Now()
-		c.rail.glide = 3
+		c.chatRailLandTarget(s, ctx)
 		return false
 	case 3:
-		now := ctx.Now()
-		if s.ChatScroll.Scrolling() || math.Abs(float64(s.ChatScroll.Y()-c.rail.stillY)) >= 0.5 {
-			c.rail.stillY = s.ChatScroll.Y()
-			c.rail.stillAt = now
-			return false
-		}
-		if now.Sub(c.rail.stillAt) < railSettle {
-			return false
-		}
-		c.rail.glide = 0
+		return c.chatRailSettleAdvance(s, ctx)
+	}
+	return false
+}
+
+func (c *writerController) chatRailEstimateAdvance(s *Session) bool {
+	first, last := s.ChatList.Visible()
+	if last >= first && c.rail.target >= first && c.rail.target <= last {
+		c.rail.glide = 2
 		return false
 	}
+	if s.ChatScroll.Scrolling() {
+		return false
+	}
+	y := s.ChatScroll.Y()
+	if math.Abs(float64(y-c.rail.glideTo)) <= 48 {
+		c.rail.glide = 2
+		return false
+	}
+	if y != c.rail.glideFrom {
+		// The offset moved away from the estimate: the user took over.
+		c.rail.glide = 0
+		return true
+	}
+	return false
+}
+
+func (c *writerController) chatRailLandTarget(s *Session, ctx *ui.Context) {
+	// MyGo's List.ScrollTo glides from where the estimate left off and
+	// lands the exact row at the content start, measurements included.
+	s.ChatList.ScrollTo(c.rail.target, style.Start, motionScroll)
+	c.rail.stillY = s.ChatScroll.Y()
+	c.rail.stillAt = ctx.Now()
+	c.rail.glide = 3
+}
+
+func (c *writerController) chatRailSettleAdvance(s *Session, ctx *ui.Context) bool {
+	now := ctx.Now()
+	if s.ChatScroll.Scrolling() || math.Abs(float64(s.ChatScroll.Y()-c.rail.stillY)) >= 0.5 {
+		c.rail.stillY = s.ChatScroll.Y()
+		c.rail.stillAt = now
+		return false
+	}
+	if now.Sub(c.rail.stillAt) < railSettle {
+		return false
+	}
+	c.rail.glide = 0
 	return false
 }
 

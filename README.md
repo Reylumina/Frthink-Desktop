@@ -240,14 +240,14 @@ flowchart TB
 
 ## 构建和测试
 
-环境要求：**Go 1.27.5**（`go.mod` 会通过 `GOTOOLCHAIN=auto` 自动切换）、**MyGo v1.0.0-beta.20**、Task、golangci-lint v2、gofumpt。
+环境要求：**Go 1.27.5**（`go.mod` 会通过 `GOTOOLCHAIN=auto` 自动切换）、**MyGo v1.0.0-beta.20**、golangci-lint v2、gofumpt。
 
 | 命令 | 说明 |
 |---|---|
-| `task arch` | 架构边界与耦合棘轮检查 |
-| `task fast` | 增量检查变更包（日常开发循环） |
-| `task quick` | 全量格式、构建、vet、lint 与测试（无缓存） |
-| `task check` | 全量门禁 + 交叉编译 Linux/macOS |
+| `go run ./tools/frthink arch` | 架构边界与耦合棘轮检查 |
+| `go run ./tools/frthink check --changed` | 增量检查变更包（日常开发循环） |
+| `go run ./tools/frthink check` | 全量格式、构建、MyGo vet、lint 与测试（无缓存） |
+| `go run ./tools/frthink check --full` | 全量门禁 + `go vet` + 交叉编译 Linux/macOS |
 | `go test ./... -count=1` | 直接运行全部测试（Windows 环境省略 `-race`） |
 | `go tool frthink installer` | 构建 Windows 便携版和安装包（`dist/windows-amd64/`） |
 

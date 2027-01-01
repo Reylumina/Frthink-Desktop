@@ -212,34 +212,50 @@ func (c *coreLocalRoutingClient) Stream(ctx context.Context, req llm.Request) <-
 		return target.Stream(ctx, req)
 	}
 	out := make(chan llm.Event, 8)
-	go func() {
-		defer close(out)
-		cl := target
-		for attempt := 0; attempt <= len(backups); attempt++ {
-			ch := cl.Stream(ctx, req)
-			sawVisible := false
-			retryNext := false
-			for ev := range ch {
-				if ev.Type == llm.EventDelta || ev.Type == llm.EventToolCalls {
-					sawVisible = true
-				}
-				if ev.Type == llm.EventError && !sawVisible && isCredentialFailoverErr(ev.Err) && attempt < len(backups) {
-					retryNext = true
-					break
-				}
-				select {
-				case out <- ev:
-				case <-ctx.Done():
-					return
-				}
-			}
-			if !retryNext {
-				return
-			}
-			cl = c.backupClient(backups[attempt])
-		}
-	}()
+	go c.streamWithFailover(ctx, out, target, req, backups)
 	return out
+}
+
+func (c *coreLocalRoutingClient) streamWithFailover(
+	ctx context.Context,
+	out chan<- llm.Event,
+	target llm.Client,
+	req llm.Request,
+	backups []string,
+) {
+	defer close(out)
+	client := target
+	for attempt := 0; attempt <= len(backups); attempt++ {
+		if !streamAttempt(ctx, out, client, req, attempt < len(backups)) {
+			return
+		}
+		client = c.backupClient(backups[attempt])
+	}
+}
+
+func streamAttempt(
+	ctx context.Context,
+	out chan<- llm.Event,
+	client llm.Client,
+	req llm.Request,
+	allowRetry bool,
+) bool {
+	events := client.Stream(ctx, req)
+	sawVisible := false
+	for event := range events {
+		if event.Type == llm.EventDelta || event.Type == llm.EventToolCalls {
+			sawVisible = true
+		}
+		if event.Type == llm.EventError && !sawVisible && allowRetry && isCredentialFailoverErr(event.Err) {
+			return true
+		}
+		select {
+		case out <- event:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return false
 }
 
 func (c *coreLocalRoutingClient) Complete(ctx context.Context, req llm.Request) (string, error) {

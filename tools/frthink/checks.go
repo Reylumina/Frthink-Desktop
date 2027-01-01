@@ -282,51 +282,73 @@ func printScope(scope changedScope) {
 	)
 }
 
-func runCheck(p project, args []string) int {
+type checkOptions struct {
+	full     bool
+	changed  bool
+	failFast bool
+	fix      bool
+	listOnly bool
+	steps    []string
+}
+
+type checkInvocation struct {
+	options  checkOptions
+	exitCode int
+	stop     bool
+}
+
+func parseCheckInvocation(args []string) checkInvocation {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	full := fs.Bool("full", false, "include go vet and cross-platform builds")
-	changed := fs.Bool("changed", false, "only check modified/untracked files and affected packages")
-	failFast := fs.Bool("fail-fast", true, "stop after the first failure")
-	noFailFast := fs.Bool("no-fail-fast", false, "continue after failures")
-	fix := fs.Bool("fix", false, "format with gofumpt")
-	listOnly := fs.Bool("list", false, "list selected checks")
-	var stepsFilter []string
+	var options checkOptions
+	var noFailFast bool
+	fs.BoolVar(&options.full, "full", false, "include go vet and cross-platform builds")
+	fs.BoolVar(&options.changed, "changed", false, "only check modified/untracked files and affected packages")
+	fs.BoolVar(&options.failFast, "fail-fast", true, "stop after the first failure")
+	fs.BoolVar(&noFailFast, "no-fail-fast", false, "continue after failures")
+	fs.BoolVar(&options.fix, "fix", false, "format with gofumpt")
+	fs.BoolVar(&options.listOnly, "list", false, "list selected checks")
 	fs.Func("step", "select one check step by name (repeatable)", func(value string) error {
-		stepsFilter = append(stepsFilter, value)
+		options.steps = append(options.steps, value)
 		return nil
 	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return 0
+			return checkInvocation{stop: true}
 		}
-		return 2
+		return checkInvocation{exitCode: 2, stop: true}
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
-		return 2
+		return checkInvocation{exitCode: 2, stop: true}
 	}
-	if *noFailFast {
-		*failFast = false
+	if noFailFast {
+		options.failFast = false
 	}
+	return checkInvocation{options: options}
+}
 
-	allSteps, scope, err := buildSteps(p, *full, *changed)
+func runCheck(p project, args []string) int {
+	invocation := parseCheckInvocation(args)
+	if invocation.stop {
+		return invocation.exitCode
+	}
+	options := invocation.options
+	allSteps, scope, err := buildSteps(p, options.full, options.changed)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	selected, err := selectSteps(allSteps, stepsFilter)
+	selected, err := selectSteps(allSteps, options.steps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	if *listOnly {
-		for _, step := range selected {
-			fmt.Println(step.name)
-		}
+	if options.listOnly {
+		printStepNames(selected)
 		return 0
 	}
-	if *changed {
+	if options.changed {
 		printScope(scope)
 	}
 	if slices.ContainsFunc(selected, func(step checkStep) bool { return step.needsGo }) {
@@ -335,14 +357,29 @@ func runCheck(p project, args []string) int {
 			return 1
 		}
 	}
+	return runSelectedSteps(checkExecution{project: p, fix: options.fix, failFast: options.failFast}, selected)
+}
 
+func printStepNames(steps []checkStep) {
+	for _, step := range steps {
+		fmt.Println(step.name)
+	}
+}
+
+type checkExecution struct {
+	project  project
+	fix      bool
+	failFast bool
+}
+
+func runSelectedSteps(run checkExecution, selected []checkStep) int {
 	anyFailed := false
 	for _, step := range selected {
-		result := runStep(p, step, *fix)
+		result := runStep(run.project, step, run.fix)
 		fmt.Println(formatStepResult(result))
 		if !result.passed {
 			anyFailed = true
-			if *failFast {
+			if run.failFast {
 				return 1
 			}
 		}

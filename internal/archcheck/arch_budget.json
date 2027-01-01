@@ -3,15 +3,15 @@
   "app_business_core_imports": 5,
   "app_files": 104,
   "app_internal_imports": 34,
-  "app_invalidates": 6,
+  "app_invalidates": 0,
   "app_llm_calls": 0,
   "app_methods": 65,
   "app_store_calls": 0,
   "engine_reexport_aliases": 0,
   "max_file_lines": 800,
   "session_app_params": 0,
-  "session_methods": 83,
+  "session_methods": 80,
   "test_context_background": 0,
   "test_time_sleep": 0,
-  "view_func_props": 154
+  "view_func_props": 0
 }

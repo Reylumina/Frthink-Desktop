@@ -116,7 +116,7 @@ func heroCard(p Props, project models.Project) {
 			})
 			ui.Text(project.Title).Style(
 				style.Font(p.UIFont),
-				pageTitleSizeStyle(c),
+				kit.PageTitleSizeStyle(c),
 				style.LineHeight(design.TypeTitleLine),
 				style.FontWeight(600),
 				style.MaxLines(1),

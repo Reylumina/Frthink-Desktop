@@ -33,7 +33,7 @@ func indexHead(p Props) paneHead {
 		anchor.OnClick(func() {
 			p.CreateOpen.Set(!p.CreateOpen.Peek())
 		})
-		kit.PopoverBase(anchor, p.CreateOpen, func(panel ui.Element) {
+		ui.PopoverBase(anchor, p.CreateOpen, func(panel ui.Element) {
 			panel = kit.StylePopover(panel, 148, design.Space2)
 			panel.Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {

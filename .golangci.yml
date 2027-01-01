@@ -1,0 +1,47 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - exhaustive
+    - gocognit
+    - gocritic
+    - gocyclo
+    - interfacebloat
+    - misspell
+    - modernize
+    - nilerr
+    - revive
+    - unconvert
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: true
+    gocognit:
+      min-complexity: 15
+    gocritic:
+      enabled-tags:
+        - diagnostic
+    gocyclo:
+      min-complexity: 15
+    interfacebloat:
+      max: 10
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      - path: _test\.go
+        linters:
+          - revive
+        text: exported
+      - path: _test\.go
+        linters:
+          - revive
+        text: unused-parameter
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

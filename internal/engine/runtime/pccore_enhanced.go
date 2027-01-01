@@ -140,59 +140,78 @@ func (r *ProviderRuntime) RunRemoteEnhancedWriting(
 	if onStep != nil {
 		onStep(convertEnhancedSteps(job.Steps))
 	}
-	cancelRemote := func() {
-		cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = r.CancelRemoteEnhancedJob(cancelCtx, baseURL, token, job.ID)
-	}
-
 	ticker := time.NewTicker(EnhancedPollInterval)
 	defer ticker.Stop()
 
 	for {
-		switch strings.ToLower(strings.TrimSpace(job.State)) {
-		case "completed":
-			return enhance.Result{
-				FinalText:       job.FinalText,
-				AdoptedRevision: job.AdoptedRevision,
-				StatusNote:      job.StatusNote,
-				WritingModel:    job.WritingModel,
-				Steps:           convertEnhancedSteps(job.Steps),
-			}, nil
-		case "cancelled", "canceled":
-			return enhance.Result{
-				StatusNote: job.StatusNote,
-				Steps:      convertEnhancedSteps(job.Steps),
-			}, context.Canceled
-		case "failed", "error":
-			msg := strings.TrimSpace(job.Error)
-			if msg == "" {
-				msg = fmt.Sprintf("远端增强写作失败（状态：%s）", job.State)
-			}
-			return enhance.Result{
-				Steps: convertEnhancedSteps(job.Steps),
-			}, errors.New(msg)
+		if result, done, err := remoteEnhancedOutcome(job); done {
+			return result, err
 		}
-
-		select {
-		case <-ctx.Done():
-			cancelRemote()
-			return enhance.Result{}, ctx.Err()
-		case <-ticker.C:
+		if err := waitEnhancedPoll(ctx, ticker); err != nil {
+			r.cancelRemoteEnhancedJob(baseURL, token, job.ID)
+			return enhance.Result{}, err
 		}
-
 		next, err := r.GetRemoteEnhancedJob(ctx, baseURL, token, job.ID)
 		if err != nil {
-			if ctx.Err() != nil {
-				cancelRemote()
-				return enhance.Result{}, ctx.Err()
-			}
-			return enhance.Result{}, err
+			return r.failRemoteEnhancedPoll(ctx, baseURL, token, job.ID, err)
 		}
 		job = next
 		if onStep != nil {
 			onStep(convertEnhancedSteps(job.Steps))
 		}
+	}
+}
+
+func waitEnhancedPoll(ctx context.Context, ticker *time.Ticker) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-ticker.C:
+		return nil
+	}
+}
+
+func (r *ProviderRuntime) failRemoteEnhancedPoll(
+	ctx context.Context,
+	baseURL, token, jobID string,
+	pollErr error,
+) (enhance.Result, error) {
+	if ctx.Err() != nil {
+		r.cancelRemoteEnhancedJob(baseURL, token, jobID)
+		return enhance.Result{}, ctx.Err()
+	}
+	return enhance.Result{}, pollErr
+}
+
+func (r *ProviderRuntime) cancelRemoteEnhancedJob(baseURL, token, jobID string) {
+	cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = r.CancelRemoteEnhancedJob(cancelCtx, baseURL, token, jobID)
+}
+
+func remoteEnhancedOutcome(job pccore.EnhancedJob) (enhance.Result, bool, error) {
+	switch strings.ToLower(strings.TrimSpace(job.State)) {
+	case "completed":
+		return enhance.Result{
+			FinalText:       job.FinalText,
+			AdoptedRevision: job.AdoptedRevision,
+			StatusNote:      job.StatusNote,
+			WritingModel:    job.WritingModel,
+			Steps:           convertEnhancedSteps(job.Steps),
+		}, true, nil
+	case "cancelled", "canceled":
+		return enhance.Result{
+			StatusNote: job.StatusNote,
+			Steps:      convertEnhancedSteps(job.Steps),
+		}, true, context.Canceled
+	case "failed", "error":
+		msg := strings.TrimSpace(job.Error)
+		if msg == "" {
+			msg = fmt.Sprintf("远端增强写作失败（状态：%s）", job.State)
+		}
+		return enhance.Result{Steps: convertEnhancedSteps(job.Steps)}, true, errors.New(msg)
+	default:
+		return enhance.Result{}, false, nil
 	}
 }
 

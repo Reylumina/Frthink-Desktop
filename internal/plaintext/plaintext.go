@@ -92,22 +92,47 @@ func handleKey(c *ui.Context, opts Options, key ui.Key, mods ui.Modifiers) bool 
 	if key == ui.KeyEnter && mods&^ui.Shift == 0 && opts.OnEnter != nil && opts.OnEnter() {
 		return true
 	}
-	switch {
-	case mods == ui.Cmd && key == ui.KeyC:
-		copyText(c, opts.Document)
+	return handleClipboardKey(keyInput{context: c, options: opts, key: key, mods: mods})
+}
+
+type keyInput struct {
+	context *ui.Context
+	options Options
+	key     ui.Key
+	mods    ui.Modifiers
+}
+
+func handleClipboardKey(input keyInput) bool {
+	switch input.key {
+	case ui.KeyC:
+		if input.mods != ui.Cmd {
+			return false
+		}
+		copyText(input.context, input.options.Document)
 		return true
-	case mods == ui.Cmd && key == ui.KeyX:
-		if cutText(c, opts.Document) {
-			notifyEdited(opts)
+	case ui.KeyX:
+		if input.mods != ui.Cmd {
+			return false
+		}
+		if cutText(input.context, input.options.Document) {
+			notifyEdited(input.options)
 		}
 		return true
-	case (mods == ui.Cmd || mods == ui.Cmd|ui.Shift || mods == ui.Cmd|ui.Alt|ui.Shift) && key == ui.KeyV:
-		if pasteText(c, opts) {
-			notifyEdited(opts)
+	case ui.KeyV:
+		if !isPasteModifiers(input.mods) {
+			return false
+		}
+		if pasteText(input.context, input.options) {
+			notifyEdited(input.options)
 		}
 		return true
+	default:
+		return false
 	}
-	return false
+}
+
+func isPasteModifiers(mods ui.Modifiers) bool {
+	return mods == ui.Cmd || mods == ui.Cmd|ui.Shift || mods == ui.Cmd|ui.Alt|ui.Shift
 }
 
 func buildMenu(c *ui.Context, opts Options, m *ui.Menu) {

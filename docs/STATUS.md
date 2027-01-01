@@ -13,20 +13,23 @@ history lives in `CHANGELOG.md`; metrics snapshots live in
 - **Architecture**: all four `tools/frthink` boundary rules pass; `Session`,
   translation core and all controllers no longer take concrete `*App`, and
   coupling ratchets are recorded in `internal/archcheck/arch_budget.json`.
-- **Static checks**: `golangci-lint` configured gate passes with 241 budgeted
-  complexity findings (`gocognit=234`, `gocyclo=7`) and zero `bodyclose`,
+  `app_backrefs`, `session_app_params`, `app_invalidates` and
+  `view_func_props` are all 0.
+- **Static checks**: the tracked `.golangci.yml` gate and strict lint pass with
+  0 findings (`gocognit=0`, `gocyclo=0`) and zero `bodyclose`, `errcheck`,
   `exhaustive`, `nilerr`, or `unconvert` findings. `deadcode` reports 0
   unreachable functions.
 - **Vulnerabilities**: `govulncheck ./...` reports 0 reachable module or
   standard-library vulnerabilities under Go `1.27.5`.
-- **Tests**: 38 test files, 160 test functions, 18 passing packages. Baseline
+- **Tests**: 54 test files, 210 test functions, 21 passing packages. Baseline
   tests cover nil/empty/zero/error cases and Golden Files for config, project
   payload and PC Core JSON responses. Existing `ui.NewTester` suites enforce
   `Tester.Untracked()`; async settings flows use `testing/synctest`; pixel
   tests call `golden.ResetTextFonts`.
-- **Known test debt**: 14 pure Props-driven view packages do not yet have
-  dedicated `ui.NewTester` suites. `-race` remains unverified in this Windows
-  workspace (`CGO_ENABLED=0`, no C compiler).
+- **Known test debt**: 27 of 48 packages have no direct test file, including 14
+  pure Props-driven view packages without dedicated `ui.NewTester` suites.
+  `-race` remains unverified in this Windows workspace (`CGO_ENABLED=0`, no C
+  compiler).
 
 ## Android `v0.8.405` Parity
 
@@ -49,9 +52,9 @@ history lives in `CHANGELOG.md`; metrics snapshots live in
 ## Verification
 
 ```sh
-task quick     # arch, gofumpt, go build, mygo vet, golangci-lint, go test -count=1
-task check     # quick + go vet + Linux/macOS cross-builds
-go tool frthink installer
+go run ./tools/frthink check        # arch, gofumpt, go build, mygo vet, golangci-lint, go test -count=1
+go run ./tools/frthink check --full # check + go vet + Linux/macOS cross-builds
+go run ./tools/frthink installer    # Windows app + installer
 ```
 
 ## Manual Checks Still Owed

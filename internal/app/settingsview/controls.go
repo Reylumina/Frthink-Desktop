@@ -16,11 +16,10 @@ import (
 // ModuleHead is a settings card header: a title, an optional hint below it,
 // an optional state pill beside the title, and trailing actions.
 type ModuleHead struct {
-	Title      string
-	TitleValue func() string
-	Hint       string
-	State      string
-	Actions    func()
+	Title   string
+	Hint    string
+	State   string
+	Actions func()
 }
 
 // ModuleCard renders a full-width card with the shared settings surface.
@@ -42,13 +41,9 @@ func ModulePane(head ModuleHead, body func()) ui.Element {
 
 func cardHead(head ModuleHead) {
 	c := ui.Current()
-	if head.Title != "" || head.TitleValue != nil {
+	if head.Title != "" {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space3)).Children(func() {
-			title := ui.Text(head.Title)
-			if head.TitleValue != nil {
-				title = ui.Text(head.TitleValue)
-			}
-			title.Style(
+			ui.Text(head.Title).Style(
 				style.FontSize(design.TypeHeadingSize),
 				style.FontWeight(600),
 				style.LetterSpacing(-0.2),
@@ -90,47 +85,50 @@ func SectionShell(body func()) {
 type TypographySliderProps struct {
 	SizeLabel, LineLabel, GapLabel string
 	Size, LineHeight, Gap          *float64
-	OnChange                       func()
+	Actions                        TypographyChangeActions
 }
 
 // TypographySliders draws the shared font-size, line-height and paragraph-gap
 // controls.
 func TypographySliders(props TypographySliderProps) {
-	sizeSig := ui.NewSignal(*props.Size)
-	SliderDynamic(props.SizeLabel, func() string {
-		return fmt.Sprintf("%.0f pt", sizeSig.Get())
+	renderTypographySlider(typographySliderSpec{
+		label: props.SizeLabel, suffix: "pt", digits: 0, target: props.Size,
+		lo: models.MinBodyFontSize, hi: models.MaxBodyFontSize, step: 1,
+		actions: props.Actions,
+	})
+	renderTypographySlider(typographySliderSpec{
+		label: props.LineLabel, suffix: "倍", digits: 1, target: props.LineHeight,
+		lo: models.MinReaderLineHeight, hi: models.MaxReaderLineHeight, step: 0.1,
+		actions: props.Actions,
+	})
+	renderTypographySlider(typographySliderSpec{
+		label: props.GapLabel, suffix: "pt", digits: 0, target: props.Gap,
+		lo: 0, hi: 24, step: 2,
+		actions: props.Actions,
+	})
+}
+
+type typographySliderSpec struct {
+	label   string
+	suffix  string
+	digits  int
+	target  *float64
+	lo      float64
+	hi      float64
+	step    float64
+	actions TypographyChangeActions
+}
+
+func renderTypographySlider(spec typographySliderSpec) {
+	sig := ui.NewSignal(*spec.target)
+	SliderDynamic(spec.label, func() string {
+		return fmt.Sprintf("%.*f %s", spec.digits, sig.Get(), spec.suffix)
 	}, func() {
-		NotchSliderSignal(sizeSig, models.MinBodyFontSize, models.MaxBodyFontSize, 1, func() {
-			if value := sizeSig.Peek(); value != *props.Size {
-				*props.Size = value
-				if props.OnChange != nil {
-					props.OnChange()
-				}
-			}
-		})
-	}).Style(style.Width(style.Fill))
-	lineSig := ui.NewSignal(*props.LineHeight)
-	SliderDynamic(props.LineLabel, func() string {
-		return fmt.Sprintf("%.1f 倍", lineSig.Get())
-	}, func() {
-		NotchSliderSignal(lineSig, models.MinReaderLineHeight, models.MaxReaderLineHeight, 0.1, func() {
-			if value := lineSig.Peek(); value != *props.LineHeight {
-				*props.LineHeight = value
-				if props.OnChange != nil {
-					props.OnChange()
-				}
-			}
-		})
-	}).Style(style.Width(style.Fill))
-	gapSig := ui.NewSignal(*props.Gap)
-	SliderDynamic(props.GapLabel, func() string {
-		return fmt.Sprintf("%.0f pt", gapSig.Get())
-	}, func() {
-		NotchSliderSignal(gapSig, 0, 24, 2, func() {
-			if value := gapSig.Peek(); value != *props.Gap {
-				*props.Gap = value
-				if props.OnChange != nil {
-					props.OnChange()
+		NotchSliderSignal(sig, spec.lo, spec.hi, spec.step, func() {
+			if value := sig.Peek(); value != *spec.target {
+				*spec.target = value
+				if spec.actions != nil {
+					spec.actions.TypographyChanged()
 				}
 			}
 		})

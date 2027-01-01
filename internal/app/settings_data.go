@@ -32,32 +32,36 @@ func (c *archiveController) settingsArchiveBody() {
 			SelectedProjectID: selectedID,
 			Project:           project,
 			ProjectOK:         ok,
-			OnSelectProject:   c.setArchiveProject,
 			RetentionChoices:  trashRetentionChoices,
 			RetentionDays:     &c.host.settingsDocument().TrashRetentionDays,
-			OnRetentionChange: c.host.scheduleSettingsSave,
-			OnExportProject: func(project models.Project, ok bool) {
-				if ok {
-					c.host.exportProject(project)
-				} else {
-					c.host.Toast("书架里还没有书项目")
-				}
-			},
-			OnImportArchive:     c.ImportArchive,
-			OnExportAllProjects: c.exportAllProjects,
-			OnExportFullBackup:  c.ExportFullBackup,
-			OnImportFullBackup:  c.ImportFullBackup,
-			FullImportBusy:      c.imports.busy,
+			FullImportBusy:    c.imports.busy,
+			Actions:           c,
 		})
 	})
 }
 
-func (c *archiveController) setArchiveProject(id string) {
+func (c *archiveController) SelectProject(id string) {
 	sig := c.archiveProjectSignal()
 	if sig.Peek() == id {
 		return
 	}
 	writeSignal(c.host, sig, id)
+}
+
+func (c *archiveController) RetentionChanged() {
+	c.host.scheduleSettingsSave()
+}
+
+func (c *archiveController) ExportProject(project models.Project, ok bool) {
+	if ok {
+		c.host.exportProject(project)
+		return
+	}
+	c.host.Toast("书架里还没有书项目")
+}
+
+func (c *archiveController) ExportAllProjects() {
+	c.exportAllProjects()
 }
 
 // settingsStorageBody reports directory usage, token consumption, and diagnostics.
@@ -81,13 +85,15 @@ func (c *archiveController) settingsStorageBody() {
 			ProjectCount: len(projects),
 			TrashedCount: len(trashed),
 			Storage:      storage,
-			OnRecalc: func() {
-				writeSignal(c.host, &c.storageRefresh, c.storageRefresh.Peek()+1)
-			},
-			UsageCard:   c.settingsCtrl.tokenUsageCard,
-			Diagnostics: c.pcCore.diagnosticsCard,
+			Actions:      c,
+			UsageCard:    c.settingsCtrl,
+			Diagnostics:  c.pcCore,
 		})
 	})
+}
+
+func (c *archiveController) Recalculate() {
+	writeSignal(c.host, &c.storageRefresh, c.storageRefresh.Peek()+1)
 }
 
 func (c *archiveController) settingsAboutBody() {
@@ -96,26 +102,32 @@ func (c *archiveController) settingsAboutBody() {
 		report, _ := c.host.Workspace().ReadCrashReport()
 		settingsview.AboutSection(settingsview.AboutProps{
 			Icon:        c.icon(),
-			UpdaterCard: c.updater.settingsCard,
 			CrashReport: report,
-			OnCopyCrashReport: func() {
-				if report == "" {
-					return
-				}
-				if err := writeClipboard(report); err != nil {
-					c.host.Toast("复制崩溃日志失败：" + err.Error())
-					return
-				}
-				c.host.Toast("已复制崩溃日志")
-			},
-			OnClearCrashReport: func() {
-				if err := c.host.Workspace().ClearCrashReport(); err != nil {
-					c.host.Toast("清除崩溃日志失败：" + err.Error())
-					return
-				}
-				c.host.Toast("已清除崩溃日志")
-				c.bumpRev()
-			},
+			Actions:     c,
 		})
 	})
+}
+
+func (c *archiveController) RenderUpdaterCard() {
+	c.updater.settingsCard()
+}
+
+func (c *archiveController) CopyCrashReport(report string) {
+	if report == "" {
+		return
+	}
+	if err := writeClipboard(report); err != nil {
+		c.host.Toast("复制崩溃日志失败：" + err.Error())
+		return
+	}
+	c.host.Toast("已复制崩溃日志")
+}
+
+func (c *archiveController) ClearCrashReport() {
+	if err := c.host.Workspace().ClearCrashReport(); err != nil {
+		c.host.Toast("清除崩溃日志失败：" + err.Error())
+		return
+	}
+	c.host.Toast("已清除崩溃日志")
+	c.bumpRev()
 }

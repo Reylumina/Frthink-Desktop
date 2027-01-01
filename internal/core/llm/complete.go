@@ -43,6 +43,19 @@ func normalizeToolArgs(raw string) string {
 	return args
 }
 
+// decodeToolArguments parses raw tool-call arguments into a JSON value,
+// falling back to an empty object when the payload is blank or invalid.
+func decodeToolArguments(raw string) any {
+	if strings.TrimSpace(raw) == "" {
+		return map[string]any{}
+	}
+	var args any = map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+		return map[string]any{}
+	}
+	return args
+}
+
 // doCompletionJSON sends one non-streaming request, reads the response body and
 // decodes it into T. checkError turns a provider-level error payload into a
 // stream error. The raw body is returned alongside the decoded value so an empty

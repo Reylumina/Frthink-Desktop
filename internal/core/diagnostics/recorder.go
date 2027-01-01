@@ -142,36 +142,47 @@ func (r *Recorder) persistLoop() {
 	for {
 		<-r.wake
 		for {
-			r.mu.Lock()
-			target := r.seq
-			if target <= r.persistedSeq {
-				closed := r.closed
-				r.mu.Unlock()
-				if closed {
-					return
-				}
-				break
-			}
-			events := r.copyEventsLocked()
-			path := r.filePath
-			r.mu.Unlock()
-
-			persistReport(path, events)
-
-			r.mu.Lock()
-			r.persistedSeq = max(r.persistedSeq, target)
-			r.cond.Broadcast()
-			closed := r.closed
-			more := r.seq > r.persistedSeq
-			r.mu.Unlock()
-			if closed && !more {
+			step, exit := r.nextPersistStep()
+			if exit {
 				return
 			}
-			if !more {
+			if step.target == 0 {
 				break
+			}
+			persistReport(step.path, step.events)
+			if r.completePersistStep(step.target) {
+				return
 			}
 		}
 	}
+}
+
+type persistStep struct {
+	target uint64
+	events []models.DiagnosticEvent
+	path   string
+}
+
+func (r *Recorder) nextPersistStep() (persistStep, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	target := r.seq
+	if target <= r.persistedSeq {
+		return persistStep{}, r.closed
+	}
+	return persistStep{
+		target: target,
+		events: r.copyEventsLocked(),
+		path:   r.filePath,
+	}, false
+}
+
+func (r *Recorder) completePersistStep(target uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.persistedSeq = max(r.persistedSeq, target)
+	r.cond.Broadcast()
+	return r.closed && r.seq <= r.persistedSeq
 }
 
 func persistReport(path string, events []models.DiagnosticEvent) {

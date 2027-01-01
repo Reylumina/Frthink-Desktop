@@ -109,7 +109,7 @@ type ImageResolver interface {
 
 // Props describes everything the roleplay workbench needs from its owner.
 type Props struct {
-	UIFont       string
+	UIFont       *ui.Signal[string]
 	ProjectTitle string
 	Narrow       bool
 	ContentWidth float32

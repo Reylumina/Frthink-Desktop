@@ -136,36 +136,51 @@ func (r *sessionReader) SyncReader() {
 	}
 	version := s.Body.Version()
 	if !r.ReaderPrepared || version != r.ReaderVersion {
-		winText := s.Body.String()
-		winParagraphs := models.SplitParagraphs(winText)
-		r.readerWindowStartsNL = strings.HasPrefix(winText, "\n")
-		r.readerWindowShifted = false
-		r.readerMergedText = ""
-		r.readerMergedValid = false
-		r.syncReaderPrefix()
-		r.ReaderParagraphs = winParagraphs
-		if r.readerPrefixReady {
-			r.shiftReaderWindowParagraphs()
-		}
-		r.applyReaderBoundary()
-		r.ReaderVersion = version
-		if !r.ReaderPrepared {
-			r.ReaderPrepared = true
-			r.scrollReaderToReaderOffset(s.Payload.ReaderOffset)
-		}
-		if r.readerPrefixLoading {
-			r.ReaderMatches = r.ReaderMatches[:0]
-			r.ReaderMatch = 0
-		} else {
-			r.requestReaderSearch(0)
-		}
+		r.rebuildReaderWindow(s, version)
 	}
+	r.syncReaderScrollOffset(s)
+}
+
+func (r *sessionReader) rebuildReaderWindow(s *Session, version uint64) {
+	winText := s.Body.String()
+	winParagraphs := models.SplitParagraphs(winText)
+	r.readerWindowStartsNL = strings.HasPrefix(winText, "\n")
+	r.readerWindowShifted = false
+	r.readerMergedText = ""
+	r.readerMergedValid = false
+	r.syncReaderPrefix()
+	r.ReaderParagraphs = winParagraphs
+	if r.readerPrefixReady {
+		r.shiftReaderWindowParagraphs()
+	}
+	r.applyReaderBoundary()
+	r.ReaderVersion = version
+	if !r.ReaderPrepared {
+		r.ReaderPrepared = true
+		r.scrollReaderToReaderOffset(s.Payload.ReaderOffset)
+	}
+	r.resetReaderSearchForWindow()
+}
+
+func (r *sessionReader) resetReaderSearchForWindow() {
+	if r.readerPrefixLoading {
+		r.ReaderMatches = r.ReaderMatches[:0]
+		r.ReaderMatch = 0
+		return
+	}
+	r.requestReaderSearch(0)
+}
+
+func (r *sessionReader) syncReaderScrollOffset(s *Session) {
 	if r.readerJumpPending {
 		r.readerJumpPending = false
-	} else if !r.readerPrefixLoading && r.ReaderList != nil {
-		if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.ParagraphCount() {
-			s.Payload.ReaderOffset = r.ParagraphUTF16(first)
-		}
+		return
+	}
+	if r.readerPrefixLoading || r.ReaderList == nil {
+		return
+	}
+	if first, _ := r.ReaderList.Visible(); first >= 0 && first < r.ParagraphCount() {
+		s.Payload.ReaderOffset = r.ParagraphUTF16(first)
 	}
 }
 
@@ -289,65 +304,6 @@ func (r *sessionReader) finishReaderSearch(ctx context.Context, run int, version
 	if len(r.ReaderMatches) > 0 {
 		r.scrollReaderTo(r.ReaderMatches[0], style.Center)
 	}
-}
-
-type readerSearch struct {
-	ctx            context.Context
-	ws             *workspace.Service
-	projectID      string
-	refs           []workspace.ReaderParagraphRef
-	prefixPages    []int
-	window         []models.Paragraph
-	boundaryMerged bool
-	query          string
-}
-
-func searchReaderParagraphs(search readerSearch) []int {
-	matches := make([]int, 0, 8)
-	n := len(search.refs)
-	merged := search.boundaryMerged && n > 0 && len(search.window) > 0
-	total := n + len(search.window)
-	if merged {
-		total--
-	}
-	pages := workspace.BodyPageCache{}
-	pages.Configure(search.ws, search.projectID, workspace.SearchPageCacheEntries)
-	matchAt := func(index int) bool {
-		var text string
-		if index < n {
-			resolved, ok := pages.RefText(search.refs[index], search.prefixPages)
-			if !ok {
-				return false
-			}
-			text = resolved
-			if merged && index == n-1 {
-				text += search.window[0].Text
-			}
-		} else {
-			winIndex := index - n
-			if search.boundaryMerged {
-				winIndex++
-			}
-			if winIndex < 0 || winIndex >= len(search.window) {
-				return false
-			}
-			text = search.window[winIndex].Text
-		}
-		if !strings.Contains(strings.ToLower(text), search.query) {
-			return false
-		}
-		matches = append(matches, index)
-		return len(matches) >= 200
-	}
-	for i := range total {
-		if i&31 == 0 && search.ctx.Err() != nil {
-			return nil
-		}
-		if matchAt(i) {
-			break
-		}
-	}
-	return matches
 }
 
 func (r *sessionReader) refreshReaderMatches() {

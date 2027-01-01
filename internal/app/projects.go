@@ -80,44 +80,8 @@ func (c *shelfController) CreateBranch(project models.Project) {
 		a.Error("创建分支失败：" + err.Error())
 		return
 	}
-	root := project.BranchRootID
-	if root == "" {
-		root = project.ID
-	}
-	maxOrder := 0
-	for _, candidate := range c.projects {
-		if candidate.BranchRootID == root && candidate.BranchOrder > maxOrder {
-			maxOrder = candidate.BranchOrder
-		}
-	}
-	order := maxOrder + 1
-	branch := models.NewProject(project.Title + "（分支 " + strconv.Itoa(order) + "）")
-	branch.Synopsis = project.Synopsis
-	if project.CoverImagePayload != nil {
-		branch.CoverImagePayload = project.CoverImagePayload
-	} else if project.CoverImageExternal {
-		if cover, coverErr := a.ws.LoadCover(project.ID); coverErr == nil && cover != "" {
-			branch.CoverImagePayload = &cover
-		}
-	}
-	branch.BranchRootID = root
-	branch.BranchOrder = order
-	branch.BodyCharacterCount = new(0)
-	branch.BodyUTF16Length = new(0)
-
-	payload.Manuscript = ""
-	payload.Chapters = []models.Chapter{}
-	payload.ContinuationAnchor = nil
-	payload.SceneBoundaryOffset = nil
-	payload.NarrativeSyncOffset = 0
-	payload.ReaderOffset = 0
-	payload.ReaderBookmarkOffset = 0
-	payload.BodyAppendReceipts = []models.BodyAppendReceipt{}
-	payload.LastBodyAppendUndo = nil
-	payload.LastBodyAppendRedo = nil
-	payload.GeneratingMessageID = nil
-	payload.InterruptedMessageIDs = nil
-	payload.Normalize()
+	branch := c.newBranchProject(project)
+	resetBranchPayload(&payload)
 
 	if err := a.ws.SaveProject(branch); err != nil {
 		a.Error("创建分支失败：" + err.Error())
@@ -135,6 +99,61 @@ func (c *shelfController) CreateBranch(project models.Project) {
 	}
 	c.RefreshProjects()
 	a.Toast("已创建分支「" + branch.Title + "」")
+}
+
+func (c *shelfController) newBranchProject(project models.Project) models.Project {
+	root := project.BranchRootID
+	if root == "" {
+		root = project.ID
+	}
+	order := c.nextBranchOrder(root)
+	branch := models.NewProject(project.Title + "（分支 " + strconv.Itoa(order) + "）")
+	branch.Synopsis = project.Synopsis
+	branch.CoverImagePayload = c.branchCoverPayload(project)
+	branch.BranchRootID = root
+	branch.BranchOrder = order
+	branch.BodyCharacterCount = new(0)
+	branch.BodyUTF16Length = new(0)
+	return branch
+}
+
+func (c *shelfController) nextBranchOrder(root string) int {
+	maxOrder := 0
+	for _, candidate := range c.projects {
+		if candidate.BranchRootID == root && candidate.BranchOrder > maxOrder {
+			maxOrder = candidate.BranchOrder
+		}
+	}
+	return maxOrder + 1
+}
+
+func (c *shelfController) branchCoverPayload(project models.Project) *string {
+	if project.CoverImagePayload != nil {
+		return project.CoverImagePayload
+	}
+	if !project.CoverImageExternal {
+		return nil
+	}
+	if cover, err := c.app.ws.LoadCover(project.ID); err == nil && cover != "" {
+		return &cover
+	}
+	return nil
+}
+
+func resetBranchPayload(payload *models.ProjectPayload) {
+	payload.Manuscript = ""
+	payload.Chapters = []models.Chapter{}
+	payload.ContinuationAnchor = nil
+	payload.SceneBoundaryOffset = nil
+	payload.NarrativeSyncOffset = 0
+	payload.ReaderOffset = 0
+	payload.ReaderBookmarkOffset = 0
+	payload.BodyAppendReceipts = []models.BodyAppendReceipt{}
+	payload.LastBodyAppendUndo = nil
+	payload.LastBodyAppendRedo = nil
+	payload.GeneratingMessageID = nil
+	payload.InterruptedMessageIDs = nil
+	payload.Normalize()
 }
 
 // branchSourceText reads the translation source the branch inherits, preferring the

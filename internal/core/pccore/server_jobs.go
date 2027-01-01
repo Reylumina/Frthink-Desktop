@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -188,19 +189,16 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "stopping", "PC Core 正在停止")
 		return
 	}
-	if key != "" {
-		if prevID, found := s.idempotency[key]; found {
-			if prevJob, jobOK := s.jobs[prevID]; jobOK {
-				if prevSpec, specOK := s.jobSpecs[prevID]; specOK && jobRequestsConflict(prevSpec.req, req) {
-					s.mu.Unlock()
-					writeJSONError(w, http.StatusConflict, "idempotency_conflict", "任务参数与已有记录不一致（409）")
-					return
-				}
-				s.mu.Unlock()
-				writeJSON(w, http.StatusOK, prevJob)
-				return
-			}
-		}
+	lookup := s.lookupIdempotentJobLocked(key, req)
+	if lookup.conflict {
+		s.mu.Unlock()
+		writeJSONError(w, http.StatusConflict, "idempotency_conflict", "任务参数与已有记录不一致（409）")
+		return
+	}
+	if lookup.found {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, lookup.job)
+		return
 	}
 	src, ok := s.sources.items[req.SourceID]
 	if !ok {
@@ -208,6 +206,43 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "source_not_found", "unknown sourceId")
 		return
 	}
+	job := s.enqueueDistillationJobLocked(req, src, key)
+	s.mu.Unlock()
+	writeJSON(w, http.StatusCreated, job)
+}
+
+type idempotentJobLookup struct {
+	job      models.DistillationJob
+	found    bool
+	conflict bool
+}
+
+func (s *Server) lookupIdempotentJobLocked(
+	key string,
+	req models.CreateJobRequest,
+) idempotentJobLookup {
+	if key == "" {
+		return idempotentJobLookup{}
+	}
+	prevID, found := s.idempotency[key]
+	if !found {
+		return idempotentJobLookup{}
+	}
+	prevJob, jobOK := s.jobs[prevID]
+	if !jobOK {
+		return idempotentJobLookup{}
+	}
+	if prevSpec, specOK := s.jobSpecs[prevID]; specOK && jobRequestsConflict(prevSpec.req, req) {
+		return idempotentJobLookup{found: true, conflict: true}
+	}
+	return idempotentJobLookup{job: prevJob, found: true}
+}
+
+func (s *Server) enqueueDistillationJobLocked(
+	req models.CreateJobRequest,
+	src storedSource,
+	key string,
+) models.DistillationJob {
 	jobID := models.NewID()
 	now := time.Now().UTC().Format(time.RFC3339)
 	job := models.DistillationJob{
@@ -230,13 +265,30 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 	s.pruneJobsLocked()
 	s.emitEventLocked("distillation.job.queued", jobID, req.SourceID, "queued", "已加入蒸馏队列")
-	s.jobWG.Go(func() {
-		defer cancel()
-		s.runDistillationJob(ctx, jobID, src, req.Baseline)
-	})
-	s.mu.Unlock()
+	task := distillationTask{
+		server:   s,
+		ctx:      ctx,
+		cancel:   cancel,
+		jobID:    jobID,
+		src:      src,
+		baseline: req.Baseline,
+	}
+	s.jobWG.Go(task.run)
+	return job
+}
 
-	writeJSON(w, http.StatusCreated, job)
+type distillationTask struct {
+	server   *Server
+	ctx      context.Context
+	cancel   context.CancelFunc
+	jobID    string
+	src      storedSource
+	baseline *models.DistillationBaseline
+}
+
+func (t distillationTask) run() {
+	defer t.cancel()
+	t.server.runDistillationJob(t.ctx, t.jobID, t.src, t.baseline)
 }
 
 func (s *Server) pruneJobsLocked() {
@@ -248,15 +300,7 @@ func (s *Server) pruneJobsLocked() {
 	for _, id := range s.jobOrder {
 		if excess > 0 {
 			if _, active := s.cancels[id]; !active {
-				delete(s.jobs, id)
-				delete(s.jobSpecs, id)
-				s.removePatchLocked(id)
-				delete(s.conflicts, id)
-				for k, v := range s.idempotency {
-					if v == id {
-						delete(s.idempotency, k)
-					}
-				}
+				s.dropJobLocked(id)
 				excess--
 				continue
 			}
@@ -264,6 +308,14 @@ func (s *Server) pruneJobsLocked() {
 		kept = append(kept, id)
 	}
 	s.jobOrder = kept
+}
+
+func (s *Server) dropJobLocked(id string) {
+	delete(s.jobs, id)
+	delete(s.jobSpecs, id)
+	s.removePatchLocked(id)
+	delete(s.conflicts, id)
+	maps.DeleteFunc(s.idempotency, func(_ string, jobID string) bool { return jobID == id })
 }
 
 func (s *Server) runDistillationJob(ctx context.Context, jobID string, src storedSource, baseline *models.DistillationBaseline) {
@@ -285,117 +337,17 @@ func (s *Server) runDistillationJob(ctx context.Context, jobID string, src store
 	})
 	s.emitEvent("distillation.job.started", jobID, src.meta.ID, "extracting", "开始重型蒸馏")
 
-	var patch models.VerifiedPatch
-	var err error
-	if s.distillFn != nil {
-		patch, err = s.distillFn(ctx, src.text, baseline, func(done, total int, stage string) {
-			prog := 0.0
-			if total > 0 {
-				prog = float64(done) / float64(total)
-			}
-			stageNum := 1
-			if stage == "merging" {
-				stageNum = 2
-			}
-			s.updateJob(jobID, func(j *models.DistillationJob) {
-				j.ChunksDone = done
-				j.ChunksTotal = total
-				j.Stage = stageNum
-				j.Progress = prog
-			})
-			s.emitEvent("distillation.job.stage_changed", jobID, src.meta.ID, stage, fmt.Sprintf("%d/%d", done, total))
-		})
-	} else {
-		patch = models.VerifiedPatch{
-			SchemaVersion:  models.DistillationPatchSchemaVersion,
-			SourceID:       src.meta.ID,
-			BaselineSHA256: src.sha,
-			Cursor: models.DistillationCursor{
-				ProcessedUTF16: models.UTF16Length(src.text),
-				PrefixHash:     src.sha,
-			},
-		}
-	}
-
+	patch, err := s.runDistillationPatch(ctx, jobID, src, baseline)
 	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-		s.mu.Lock()
-		isPaused := false
-		if spec, ok := s.jobSpecs[jobID]; ok && spec.paused {
-			isPaused = true
-		}
-		if j, ok := s.jobs[jobID]; ok {
-			if isPaused {
-				j.State = "paused"
-			} else {
-				j.State = "cancelled"
-				j.Stage = -1
-				j.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-			}
-			s.jobs[jobID] = j
-		}
-		s.mu.Unlock()
-		if isPaused {
-			s.emitEvent("distillation.job.paused", jobID, src.meta.ID, "paused", "任务已暂停")
-		} else {
-			s.emitEvent("distillation.job.cancelled", jobID, src.meta.ID, "cancelled", "任务已取消")
-		}
+		s.handleDistillationCancel(jobID, src.meta.ID)
 		return
 	}
 	if err != nil {
-		finishedISO := time.Now().UTC().Format(time.RFC3339)
-		s.updateJob(jobID, func(j *models.DistillationJob) {
-			j.State = "failed"
-			j.Stage = -1
-			j.ErrorCode = err.Error()
-			j.FinishedAt = finishedISO
-		})
-		s.emitEvent("distillation.job.failed", jobID, src.meta.ID, "failed", err.Error())
-		if s.diagnostics != nil {
-			s.diagnostics.Record(models.DiagnosticEvent{
-				TaskRef:   jobID,
-				Operation: "distillation",
-				Stage:     "extract",
-				Result:    "error",
-				Failure:   err.Error(),
-				ElapsedMs: time.Now().UnixMilli() - started,
-			})
-		}
+		s.failDistillationJob(jobID, src.meta.ID, err, started)
 		return
 	}
-
-	if patch.SchemaVersion == "" {
-		patch.SchemaVersion = models.DistillationPatchSchemaVersion
-	}
-	patch.SourceID = src.meta.ID
-	if patch.BaselineSHA256 == "" {
-		patch.BaselineSHA256 = src.sha
-	}
-
-	highConflicts := 0
-	s.mu.Lock()
-	s.storePatchLocked(jobID, patch)
-	if len(patch.Conflicts) > 0 {
-		jobConflicts := make(map[string]models.ConflictCase, len(patch.Conflicts))
-		for _, c := range patch.Conflicts {
-			jobConflicts[c.ConflictID] = c
-			if strings.EqualFold(c.Priority, "high") {
-				highConflicts++
-			}
-		}
-		s.conflicts[jobID] = jobConflicts
-	}
-	delete(s.cancels, jobID)
-	s.mu.Unlock()
-
-	s.updateJob(jobID, func(j *models.DistillationJob) {
-		j.State = "completed"
-		j.Stage = 3
-		j.Progress = 1.0
-		j.Coverage = 1.0
-		j.HighConflicts = highConflicts
-		j.FinishedAt = time.Now().UTC().Format(time.RFC3339)
-	})
-	s.emitEvent("distillation.job.completed", jobID, src.meta.ID, "completed", "重型蒸馏完成")
+	patch = finalizeDistillationPatch(src, patch)
+	s.completeDistillationJob(jobID, src.meta.ID, patch)
 }
 
 func (s *Server) storePatchLocked(jobID string, patch models.VerifiedPatch) {
@@ -631,32 +583,7 @@ func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobID := strings.TrimSpace(r.URL.Query().Get("jobId"))
-	var resolved models.ConflictCase
-	ok := false
-	s.mu.Lock()
-	if jobID != "" {
-		if jc := s.conflicts[jobID]; jc != nil {
-			if c, found := jc[id]; found {
-				c.Resolution = req.Resolution
-				jc[id] = c
-				resolved = c
-				ok = true
-			}
-		}
-	} else {
-		for _, jid := range slices.Backward(s.jobOrder) {
-			if jc := s.conflicts[jid]; jc != nil {
-				if c, found := jc[id]; found {
-					c.Resolution = req.Resolution
-					jc[id] = c
-					resolved = c
-					ok = true
-					break
-				}
-			}
-		}
-	}
-	s.mu.Unlock()
+	resolved, ok := s.resolveConflict(jobID, id, req.Resolution)
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "not_found", "conflict not found")
 		return

@@ -183,7 +183,7 @@ func (mc *manuscriptController) backButton(c *ui.Context, s *Session) {
 func (mc *manuscriptController) summary(c *ui.Context, s *Session, meta *ui.Signal[manuscriptMeta]) {
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 		ui.Text(s.Project.Title).Style(
-			style.Font(mc.app.uiFontFamily()),
+			style.Font(mc.app.uiFontSignal()),
 			style.FontSize(TypeHeadingSize),
 			style.FontWeight(600),
 			style.MaxLines(1),

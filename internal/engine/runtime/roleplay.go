@@ -103,10 +103,7 @@ func (r *ProviderRuntime) RunRoleplayTurn(
 	if err != nil {
 		return roleplay.Turn{}, roleplay.SettlementResult{}, err
 	}
-	turn.BeforeWorld = &before
-	if n := len(session.Turns); n > 0 && session.Turns[n-1].ID == turn.ID {
-		session.Turns[n-1].BeforeWorld = &before
-	}
+	attachRoleplayBeforeWorld(session, &turn, &before)
 
 	if isNarrativeAction(req.Action) && len(settlement.Speakers) > 0 {
 		r.fillSpeakerLinesWithNPC(ctx, settings, provider, apiKey, session, req, &turn, &settlement, chars)
@@ -121,34 +118,7 @@ func (r *ProviderRuntime) RunRoleplayTurn(
 	}
 
 	if len(settlement.ProactiveMessages) > 0 {
-		charByID := indexCharactersByID(chars)
-		count := min(len(settlement.ProactiveMessages), 2)
-		for _, pm := range settlement.ProactiveMessages[:count] {
-			card, ok := charByID[pm.SenderID]
-			if !ok {
-				continue
-			}
-			cs := session.World.CharacterStates[card.ID]
-			if cs.Deceased || roleplay.AreLocationsAdjacentHierarchy(session.World.Locations, cs.LocationID, session.World.PlayerLocationID) {
-				continue
-			}
-			pmMsgs, buildErr := roleplay.BuildProactiveMessagePrompt(*session, card, pm)
-			if buildErr != nil {
-				continue
-			}
-			raw, callErr := r.completeRoleplay(ctx, settings, provider, apiKey, pmMsgs, roleplayNPCTemp)
-			if callErr != nil {
-				continue
-			}
-			parsed := roleplay.ParseNPCReply(raw)
-			body := textutil.HeadRunes(strings.TrimSpace(parsed.Text), roleplayMaxMessageRunes)
-			if body == "" {
-				continue
-			}
-			if _, sendErr := roleplay.SendPhoneMessage(session, card.ID, "player", body); sendErr == nil && parsed.SelfState != nil {
-				applyNPCSelfState(session, card.ID, parsed.SelfState)
-			}
-		}
+		r.deliverProactiveMessages(ctx, settings, provider, apiKey, session, settlement, chars)
 	}
 
 	roleplay.SyncLastTurnAfterWorld(session, &turn)
@@ -167,12 +137,7 @@ func (r *ProviderRuntime) fillSpeakerLinesWithNPC(
 	chars []models.CharacterCard,
 ) {
 	charByID := indexCharactersByID(chars)
-	hasLine := make(map[string]bool, len(turn.Lines))
-	for _, line := range turn.Lines {
-		if strings.TrimSpace(line.SpeakerID) != "" && strings.TrimSpace(line.Text) != "" {
-			hasLine[line.SpeakerID] = true
-		}
-	}
+	hasLine := speakerLineSet(turn.Lines)
 	appended := false
 	for _, sp := range settlement.Speakers[:min(len(settlement.Speakers), 2)] {
 		if strings.TrimSpace(sp.Text) != "" || hasLine[sp.ID] {
@@ -182,38 +147,16 @@ func (r *ProviderRuntime) fillSpeakerLinesWithNPC(
 		if !ok {
 			continue
 		}
-		npcMsgs, err := roleplay.BuildNPCMessages(*session, card, "scene", req.Input)
-		if err != nil {
+		line, ok := r.generateNPCSpeakerLine(ctx, settings, provider, apiKey, session, card, req.Input)
+		if !ok {
 			continue
 		}
-		raw, err := r.completeRoleplay(ctx, settings, provider, apiKey, npcMsgs, roleplayNPCTemp)
-		if err != nil {
-			continue
-		}
-		reply := roleplay.ParseNPCReply(raw)
-		if reply.SelfState != nil {
-			applyNPCSelfState(session, card.ID, reply.SelfState)
-		}
-		if reply.Topic != nil {
-			roleplay.ApplyTopicHint(&session.World, card.ID, reply.Topic)
-		}
-		body := strings.TrimSpace(reply.Text)
-		if body == "" {
-			continue
-		}
-		turn.Lines = append(turn.Lines, roleplay.Line{
-			SpeakerID:       card.ID,
-			SpeakerName:     cmp.Or(card.Name, card.ID),
-			Text:            body,
-			PortraitVariant: roleplay.MatchPortraitVariant(card, reply.PortraitVariant, reply.SelfState, body),
-		})
+		turn.Lines = append(turn.Lines, line)
 		hasLine[card.ID] = true
 		appended = true
 	}
 	if appended {
-		if n := len(session.Turns); n > 0 && session.Turns[n-1].ID == turn.ID {
-			session.Turns[n-1].Lines = slices.Clone(turn.Lines)
-		}
+		syncLastTurnLines(session, turn)
 	}
 }
 
@@ -419,34 +362,12 @@ func (r *ProviderRuntime) RunRoleplayMoments(
 	nowLabel := session.World.Clock.Label()
 	created := make([]roleplay.MomentPost, 0, len(posts))
 	for _, p := range posts {
-		body := strings.TrimSpace(p.Text)
-		if body == "" {
+		normalized, ok := normalizeMomentPost(p, charByID, nowLabel)
+		if !ok {
 			continue
 		}
-		if p.ID == "" {
-			p.ID = models.NewID()
-		}
-		if p.AuthorName == "" {
-			if c, ok := charByID[p.AuthorID]; ok && c.Name != "" {
-				p.AuthorName = c.Name
-			} else {
-				p.AuthorName = p.AuthorID
-			}
-		}
-		if p.Time == "" {
-			p.Time = nowLabel
-		}
-		p.Text = body
-		for i := range p.Comments {
-			if p.Comments[i].ID == "" {
-				p.Comments[i].ID = models.NewID()
-			}
-			if p.Comments[i].Time == "" {
-				p.Comments[i].Time = nowLabel
-			}
-		}
-		session.World.Moments = append(session.World.Moments, p)
-		created = append(created, p)
+		session.World.Moments = append(session.World.Moments, normalized)
+		created = append(created, normalized)
 	}
 	if len(created) > 0 {
 		session.Revision++
@@ -484,97 +405,24 @@ func (r *ProviderRuntime) RunRoleplayMapExtract(
 	manuscript string,
 	bookTitle string,
 ) ([]roleplay.Location, []roleplay.Route, error) {
-	sample := textutil.TailRunes(strings.TrimSpace(manuscript), roleplayMaxMapSampleRunes)
-	var user strings.Builder
-	if strings.TrimSpace(bookTitle) != "" {
-		fmt.Fprintf(&user, "书名：%s\n", strings.TrimSpace(bookTitle))
-	}
-	user.WriteString("正文片段：\n")
-	user.WriteString(sample)
-
-	messages := []models.LLMMessage{
-		models.SystemMessage(roleplayMapExtractSystem),
-		models.UserMessage(user.String()),
-	}
+	messages := roleplayMapMessages(manuscript, bookTitle)
 	raw, err := r.completeRoleplay(ctx, settings, provider, apiKey, messages, roleplayMapExtractTemp)
 	if err != nil {
 		return nil, nil, err
 	}
-	cleaned := stripRoleplayJSONFence(raw)
-	if cleaned == "" {
-		return nil, nil, errors.New("模型返回的地图数据无效")
-	}
-	var payload struct {
-		Locations []roleplay.Location `json:"locations"`
-		Routes    []roleplay.Route    `json:"routes"`
-	}
-	if err := json.Unmarshal([]byte(cleaned), &payload); err != nil {
-		return nil, nil, fmt.Errorf("模型返回的地图数据无效: %w", err)
-	}
-	seenLoc := make(map[string]struct{}, len(payload.Locations))
-	locations := make([]roleplay.Location, 0, len(payload.Locations))
-	for _, loc := range payload.Locations {
-		loc.ID = strings.TrimSpace(loc.ID)
-		loc.Name = strings.TrimSpace(loc.Name)
-		if loc.Name == "" {
-			continue
-		}
-		if loc.ID == "" {
-			loc.ID = "loc:" + models.NewID()[:8]
-		}
-		if _, dup := seenLoc[loc.ID]; dup {
-			continue
-		}
-		seenLoc[loc.ID] = struct{}{}
-		loc.ParentID = strings.TrimSpace(loc.ParentID)
-		locations = append(locations, loc)
-	}
-	routes := make([]roleplay.Route, 0, len(payload.Routes))
-	for _, rt := range payload.Routes {
-		rt.FromID = strings.TrimSpace(rt.FromID)
-		rt.ToID = strings.TrimSpace(rt.ToID)
-		if rt.FromID == "" || rt.ToID == "" || rt.FromID == rt.ToID {
-			continue
-		}
-		if _, ok := seenLoc[rt.FromID]; !ok {
-			continue
-		}
-		if _, ok := seenLoc[rt.ToID]; !ok {
-			continue
-		}
-		rt.CostSlots = max(rt.CostSlots, 0)
-		rt.Label = strings.TrimSpace(rt.Label)
-		routes = append(routes, rt)
-	}
-	return locations, routes, nil
+	return parseRoleplayMapResponse(raw)
 }
 
 func recordGroupChatMailbox(session *roleplay.Session, input string, turn roleplay.Turn) {
 	if body := strings.TrimSpace(input); body != "" {
 		_, _ = roleplay.SendPhoneMessage(session, "player", "group", body)
 	}
-	markRead := func(id string) {
-		for i := range session.World.Mailbox {
-			if session.World.Mailbox[i].ID == id {
-				session.World.Mailbox[i].Read = true
-				return
-			}
-		}
-	}
 	if len(turn.Lines) > 0 {
-		for _, line := range turn.Lines {
-			if body := strings.TrimSpace(line.Text); body != "" {
-				if msg, err := roleplay.SendPhoneMessage(session, cmp.Or(line.SpeakerID, "narrator"), "group", body); err == nil {
-					markRead(msg.ID)
-				}
-			}
-		}
+		recordGroupChatLines(session, turn.Lines)
 		return
 	}
 	if body := strings.TrimSpace(turn.Narration); body != "" {
-		if msg, err := roleplay.SendPhoneMessage(session, "narrator", "group", body); err == nil {
-			markRead(msg.ID)
-		}
+		sendGroupChatMessage(session, "narrator", body)
 	}
 }
 

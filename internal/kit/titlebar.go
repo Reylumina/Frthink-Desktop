@@ -157,52 +157,62 @@ func titleBarControls(c *ui.Context, options TitleBarOptions) {
 			titleControlButton(c, "最小化", fixedTitleShape(titleControlMinimize), false, options.OnMinimize)
 		}
 		if options.OnToggleMaximize != nil {
-			maximized := ui.NewSignal(options.IsMaximized != nil && options.IsMaximized())
-			if win := mygo.CurrentWindow(); win != nil {
-				offMaximize := win.OnMaximize(func() {
-					c.Post(func() { maximized.Set(true) })
-				})
-				offUnmaximize := win.OnUnmaximize(func() {
-					c.Post(func() { maximized.Set(false) })
-				})
-				ui.OnCleanup(func() {
-					offMaximize()
-					offUnmaximize()
-				})
-			}
-			if options.IsMaximized != nil {
-				ui.Watch(func() bool {
-					_ = c.Size().Get()
-					return options.IsMaximized()
-				}, func(v, _ bool) {
-					maximized.Set(v)
-				})
-			}
-			label := func() string {
-				if maximized.Get() {
-					return "还原"
-				}
-				return "最大化"
-			}
-			shape := func() titleControlShape {
-				if maximized.Peek() {
-					return titleControlRestore
-				}
-				return titleControlMaximize
-			}
-			button := titleControlButton(c, label, shape, true, func() {
-				options.OnToggleMaximize()
-				if options.IsMaximized != nil {
-					maximized.Set(options.IsMaximized())
-				}
-			})
-			ui.Watch(maximized.Get, func(_, _ bool) {
-				button.Repaint()
-			})
+			titleBarMaximizeButton(c, options)
 		}
 		if options.OnClose != nil {
 			titleControlButton(c, "关闭", fixedTitleShape(titleControlClose), false, options.OnClose)
 		}
+	})
+}
+
+func titleBarMaximizeButton(c *ui.Context, options TitleBarOptions) {
+	maximized := ui.NewSignal(options.IsMaximized != nil && options.IsMaximized())
+	observeWindowMaximize(c, maximized)
+	if options.IsMaximized != nil {
+		ui.Watch(func() bool {
+			_ = c.Size().Get()
+			return options.IsMaximized()
+		}, func(v, _ bool) {
+			maximized.Set(v)
+		})
+	}
+	label := func() string {
+		if maximized.Get() {
+			return "还原"
+		}
+		return "最大化"
+	}
+	shape := func() titleControlShape {
+		if maximized.Peek() {
+			return titleControlRestore
+		}
+		return titleControlMaximize
+	}
+	button := titleControlButton(c, label, shape, true, func() {
+		options.OnToggleMaximize()
+		if options.IsMaximized != nil {
+			maximized.Set(options.IsMaximized())
+		}
+	})
+	ui.Watch(maximized.Get, func(_, _ bool) {
+		button.Repaint()
+	})
+}
+
+func observeWindowMaximize(c *ui.Context, maximized *ui.Signal[bool]) {
+	win := mygo.CurrentWindow()
+	if win == nil {
+		return
+	}
+	offMaximize := win.OnMaximize(func() {
+		c.Post(func() { maximized.Set(true) })
+	})
+	offUnmaximize := win.OnUnmaximize(func() {
+		c.Post(func() { maximized.Set(false) })
+	})
+	ui.OnCleanup(func() {
+		offMaximize()
+		offUnmaximize()
 	})
 }
 

@@ -469,50 +469,91 @@ func scanRuneWindow(text string, bytePos, limit int) (int, int) {
 // ApplyVerifiedPatch merges a VerifiedPatch into world. When applyConflicts is
 // false, characters flagged in patch.Conflicts keep their existing fields.
 func ApplyVerifiedPatch(world *models.WorldBook, patch models.VerifiedPatch, applyConflicts bool) (addedChars, addedEvents int) {
-	conflictSubjects := make(map[string]bool, len(patch.Conflicts))
-	for _, c := range patch.Conflicts {
-		conflictSubjects[strings.TrimSpace(c.Subject)] = true
+	options := verifiedMergeOptions{
+		conflicts:      verifiedConflictSubjects(patch.Conflicts),
+		applyConflicts: applyConflicts,
 	}
+	addedChars = applyVerifiedCharacters(world, patch.Characters, options)
+	addedEvents = applyVerifiedEvents(world, patch.PlotEvents)
+	if patch.Imitation != nil && strings.TrimSpace(patch.Imitation.TemplateAppend) != "" {
+		world.StyleTemplate = models.AppendWorldText(world.StyleTemplate, patch.Imitation.TemplateAppend)
+	}
+	return addedChars, addedEvents
+}
 
-	for _, cp := range patch.Characters {
+type verifiedMergeOptions struct {
+	conflicts      map[string]bool
+	applyConflicts bool
+}
+
+func verifiedConflictSubjects(conflicts []models.ConflictCase) map[string]bool {
+	subjects := make(map[string]bool, len(conflicts))
+	for _, conflict := range conflicts {
+		subjects[strings.TrimSpace(conflict.Subject)] = true
+	}
+	return subjects
+}
+
+func applyVerifiedCharacters(
+	world *models.WorldBook,
+	patches []models.CharacterPatch,
+	options verifiedMergeOptions,
+) int {
+	added := 0
+	for _, cp := range patches {
 		name := strings.TrimSpace(cp.Name)
 		if name == "" {
 			continue
 		}
 		if idx := models.WorldCharacterIndex(world.Characters, name, cp.Aliases); idx >= 0 {
-			existing := &world.Characters[idx]
-			if !applyConflicts && (conflictSubjects[name] || conflictSubjects[strings.TrimSpace(existing.Name)]) {
-				continue
-			}
-			existing.Aliases = models.MergeAliases(existing.Aliases, models.AliasesExceptName(cp.Aliases, existing.Name))
-			existing.Identity = models.AppendWorldText(existing.Identity, cp.Identity)
-			existing.Personality = models.AppendWorldText(existing.Personality, cp.Personality)
-			existing.Voice = models.AppendWorldText(existing.Voice, cp.Voice)
-			existing.Goals = models.AppendWorldText(existing.Goals, cp.Goals)
-			existing.Boundaries = models.AppendWorldText(existing.Boundaries, cp.Boundaries)
-			existing.PersonalMemory = models.AppendWorldText(existing.PersonalMemory, cp.PersonalMemory)
-			existing.RelationshipAttitudes = models.AppendWorldText(existing.RelationshipAttitudes, cp.RelationshipAttitudes)
-			existing.UpdatedAt = models.Now()
+			options.mergeCharacter(&world.Characters[idx], cp)
 			continue
 		}
-		card := models.NewCharacterCard(name)
-		card.Aliases = models.AliasesExceptName(cp.Aliases, name)
-		card.Identity = cp.Identity
-		card.Personality = cp.Personality
-		card.Voice = cp.Voice
-		card.Goals = cp.Goals
-		card.Boundaries = cp.Boundaries
-		card.PersonalMemory = cp.PersonalMemory
-		card.RelationshipAttitudes = cp.RelationshipAttitudes
-		world.Characters = append(world.Characters, card)
-		addedChars++
+		world.Characters = append(world.Characters, newVerifiedCharacter(name, cp))
+		added++
 	}
+	return added
+}
 
+func (o verifiedMergeOptions) mergeCharacter(
+	existing *models.CharacterCard,
+	patch models.CharacterPatch,
+) {
+	if !o.applyConflicts &&
+		(o.conflicts[strings.TrimSpace(patch.Name)] || o.conflicts[strings.TrimSpace(existing.Name)]) {
+		return
+	}
+	existing.Aliases = models.MergeAliases(existing.Aliases, models.AliasesExceptName(patch.Aliases, existing.Name))
+	existing.Identity = models.AppendWorldText(existing.Identity, patch.Identity)
+	existing.Personality = models.AppendWorldText(existing.Personality, patch.Personality)
+	existing.Voice = models.AppendWorldText(existing.Voice, patch.Voice)
+	existing.Goals = models.AppendWorldText(existing.Goals, patch.Goals)
+	existing.Boundaries = models.AppendWorldText(existing.Boundaries, patch.Boundaries)
+	existing.PersonalMemory = models.AppendWorldText(existing.PersonalMemory, patch.PersonalMemory)
+	existing.RelationshipAttitudes = models.AppendWorldText(existing.RelationshipAttitudes, patch.RelationshipAttitudes)
+	existing.UpdatedAt = models.Now()
+}
+
+func newVerifiedCharacter(name string, patch models.CharacterPatch) models.CharacterCard {
+	card := models.NewCharacterCard(name)
+	card.Aliases = models.AliasesExceptName(patch.Aliases, name)
+	card.Identity = patch.Identity
+	card.Personality = patch.Personality
+	card.Voice = patch.Voice
+	card.Goals = patch.Goals
+	card.Boundaries = patch.Boundaries
+	card.PersonalMemory = patch.PersonalMemory
+	card.RelationshipAttitudes = patch.RelationshipAttitudes
+	return card
+}
+
+func applyVerifiedEvents(world *models.WorldBook, patches []models.PlotEventPatch) int {
 	eventByTitle := make(map[string]bool, len(world.Events))
 	for _, ev := range world.Events {
 		eventByTitle[strings.TrimSpace(ev.Title)] = true
 	}
-	for _, ep := range patch.PlotEvents {
+	added := 0
+	for _, ep := range patches {
 		title := strings.TrimSpace(ep.Title)
 		if title == "" || eventByTitle[title] {
 			continue
@@ -525,11 +566,7 @@ func ApplyVerifiedPatch(world *models.WorldBook, patch models.VerifiedPatch, app
 		ev.Development = ep.Development
 		ev.Consequence = ep.Consequence
 		world.Events = append(world.Events, ev)
-		addedEvents++
+		added++
 	}
-
-	if patch.Imitation != nil && strings.TrimSpace(patch.Imitation.TemplateAppend) != "" {
-		world.StyleTemplate = models.AppendWorldText(world.StyleTemplate, patch.Imitation.TemplateAppend)
-	}
-	return addedChars, addedEvents
+	return added
 }

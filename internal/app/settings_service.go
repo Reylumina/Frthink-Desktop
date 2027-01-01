@@ -91,7 +91,6 @@ func (s *settingsService) activeAgentProfile() models.AgentProfile {
 	agents := s.agents.Peek()
 	if len(agents) == 0 {
 		agents = models.DefaultAgentProfiles()
-		s.agents.Set(agents)
 	}
 	if ag := s.agentProfileByID(s.activeAgent()); ag != nil {
 		return *ag
@@ -161,25 +160,6 @@ func (s *settingsService) replace(next models.AppSettings) {
 	reconcileStore(s.chatShortcuts, next.ChatShortcuts, func(sc models.ChatShortcut) string { return sc.ID })
 	reconcileStore(s.globalPresets, next.GlobalPresetItems, func(it models.GlobalPresetItem) string { return it.ID })
 	reconcileStore(s.aiFlavorRules, next.AIFlavorRuleItems, func(r models.AIFlavorRule) string { return r.ID })
-}
-
-func (s *settingsService) ensureGlobalPresetItems() {
-	if s.globalPresets == nil || len(s.globalPresets.Peek()) > 0 {
-		return
-	}
-	items := models.MigrateLegacyGlobalPreset(s.settings.GlobalPreset)
-	s.globalPresets.Set(items)
-	s.settings.GlobalPresetItems = slices.Clone(items)
-}
-
-func (s *settingsService) ensureAIFlavorRuleItems() {
-	if s.aiFlavorRules == nil || len(s.aiFlavorRules.Peek()) > 0 {
-		return
-	}
-	if items := models.MigrateLegacyAIFlavorRules(s.settings.AIFlavorRules); len(items) > 0 {
-		s.aiFlavorRules.Set(items)
-		s.settings.AIFlavorRuleItems = slices.Clone(items)
-	}
 }
 
 func (s *settingsService) addGlobalPreset() {

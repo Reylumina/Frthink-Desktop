@@ -3,6 +3,7 @@ package pccore
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -346,11 +347,7 @@ func (s *Server) pruneEnhancedJobsLocked() {
 		if excess > 0 {
 			if _, active := s.enhancedCancels[id]; !active {
 				delete(s.enhancedJobs, id)
-				for k, v := range s.enhancedIdem {
-					if v == id {
-						delete(s.enhancedIdem, k)
-					}
-				}
+				maps.DeleteFunc(s.enhancedIdem, func(_ string, jobID string) bool { return jobID == id })
 				excess--
 				continue
 			}
@@ -361,58 +358,80 @@ func (s *Server) pruneEnhancedJobsLocked() {
 }
 
 func (s *Server) runEnhancedJob(ctx context.Context, id string, req EnhancedJobRequest, runner EnhancedJobRunner) {
-	defer func() {
-		s.mu.Lock()
-		if cancel, ok := s.enhancedCancels[id]; ok {
-			cancel()
-			delete(s.enhancedCancels, id)
-		}
-		s.mu.Unlock()
-	}()
+	defer s.clearEnhancedCancel(id)
 
-	onStep := func(steps []EnhancedStep) {
+	if runner == nil {
+		s.failEnhancedWithoutRunner(ctx, id)
+		return
+	}
+
+	res, err := runner(ctx, req, s.enhancedStepReporter(id))
+	s.recordEnhancedResult(ctx, id, res, err)
+}
+
+func (s *Server) clearEnhancedCancel(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cancel, ok := s.enhancedCancels[id]; ok {
+		cancel()
+		delete(s.enhancedCancels, id)
+	}
+}
+
+func (s *Server) failEnhancedWithoutRunner(ctx context.Context, id string) {
+	if ctx.Err() != nil {
+		s.updateEnhancedJob(id, func(j *EnhancedJob) {
+			j.State = "cancelled"
+		})
+		return
+	}
+	s.updateEnhancedJob(id, func(j *EnhancedJob) {
+		j.State = "failed"
+		j.Error = "增强写作执行器未配置"
+	})
+}
+
+func (s *Server) enhancedStepReporter(id string) func([]EnhancedStep) {
+	return func(steps []EnhancedStep) {
 		norm := normalizeEnhancedSteps(steps)
 		s.updateEnhancedJob(id, func(j *EnhancedJob) {
 			j.Steps = norm
 		})
 	}
+}
 
-	if runner == nil {
-		// Wait briefly? No, return a clear failure if no runner is configured.
-		if ctx.Err() != nil {
-			s.updateEnhancedJob(id, func(j *EnhancedJob) {
-				j.State = "cancelled"
-			})
-			return
-		}
-		s.updateEnhancedJob(id, func(j *EnhancedJob) {
-			j.State = "failed"
-			j.Error = "增强写作执行器未配置"
-		})
-		return
-	}
-
-	res, err := runner(ctx, req, onStep)
+func (s *Server) recordEnhancedResult(ctx context.Context, id string, res EnhancedJob, err error) {
 	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-		s.updateEnhancedJob(id, func(j *EnhancedJob) {
-			j.State = "cancelled"
-			if res.StatusNote != "" {
-				j.StatusNote = res.StatusNote
-			}
-		})
+		s.cancelEnhancedJob(id, res.StatusNote)
 		return
 	}
 	if err != nil {
-		s.updateEnhancedJob(id, func(j *EnhancedJob) {
-			j.State = "failed"
-			j.Error = err.Error()
-			if len(res.Steps) > 0 {
-				j.Steps = normalizeEnhancedSteps(res.Steps)
-			}
-		})
+		s.failEnhancedJob(id, res, err)
 		return
 	}
+	s.completeEnhancedJob(id, res)
+}
 
+func (s *Server) cancelEnhancedJob(id, statusNote string) {
+	s.updateEnhancedJob(id, func(j *EnhancedJob) {
+		j.State = "cancelled"
+		if statusNote != "" {
+			j.StatusNote = statusNote
+		}
+	})
+}
+
+func (s *Server) failEnhancedJob(id string, res EnhancedJob, err error) {
+	s.updateEnhancedJob(id, func(j *EnhancedJob) {
+		j.State = "failed"
+		j.Error = err.Error()
+		if len(res.Steps) > 0 {
+			j.Steps = normalizeEnhancedSteps(res.Steps)
+		}
+	})
+}
+
+func (s *Server) completeEnhancedJob(id string, res EnhancedJob) {
 	s.updateEnhancedJob(id, func(j *EnhancedJob) {
 		j.State = "completed"
 		if len(res.Steps) > 0 {

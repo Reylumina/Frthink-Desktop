@@ -216,7 +216,8 @@ func isNarrow() bool {
 
 func (a *App) banner() {
 	c := ui.Current()
-	if a.lastError == "" {
+	message := a.lastError.Get()
+	if message == "" {
 		return
 	}
 	ui.Row().Style(
@@ -228,7 +229,7 @@ func (a *App) banner() {
 			return style.Background(p.Danger)
 		}),
 	).Children(func() {
-		ui.Text(a.lastError).Style(
+		ui.Text(message).Style(
 			style.FontSize(TypeSmallSize),
 			style.Grow(1),
 			kit.DeskStyle(c, func(p design.Palette) style.Attr {
@@ -255,8 +256,7 @@ func (a *App) banner() {
 			motionPress,
 		)
 		closeBtn.OnClick(func() {
-			a.lastError = ""
-			a.Invalidate()
+			writeSignal(a, &a.lastError, "")
 		})
 	})
 }

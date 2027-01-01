@@ -51,8 +51,9 @@ const (
 // tighten it. Six sizes cover the product: 12, 13, 14, 16, 20 and 28. Two names
 // may share a size where a caption and a compact label are the same step.
 const (
-	TypeTitleSize float32 = 28
-	TypeTitleLine float32 = 1.15
+	TypeTitleSize     float32 = 28
+	TypeTitleLine     float32 = 1.15
+	TypeTitleTracking float32 = -0.5
 	// TypeFigureLine is for a single large figure, where extra leading only pushes the
 	// number off its baseline.
 	TypeFigureLine float32 = 1.0

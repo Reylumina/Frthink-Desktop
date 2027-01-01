@@ -505,49 +505,76 @@ func raceFirst[T any](
 		return -1, zero, nil, errors.New("没有可用的更新通道")
 	}
 
-	type outcome struct {
-		index int
-		value T
-		err   error
+	race := &raceState[T]{
+		results: make(chan raceOutcome[T], len(attempts)),
+		cancels: make([]context.CancelFunc, len(attempts)),
 	}
-	results := make(chan outcome, len(attempts))
-	cancels := make([]context.CancelFunc, len(attempts))
-	var wg sync.WaitGroup
 	for i, attempt := range attempts {
 		attemptCtx, cancel := context.WithCancel(ctx)
-		cancels[i] = cancel
-		wg.Go(func() {
-			value, err := attempt(attemptCtx)
-			results <- outcome{index: i, value: value, err: err}
-		})
+		race.cancels[i] = cancel
+		race.wg.Go((&raceJob[T]{race: race, ctx: attemptCtx, index: i, attempt: attempt}).run)
 	}
+	return race.collect(cleanup)
+}
 
+type raceOutcome[T any] struct {
+	index int
+	value T
+	err   error
+}
+
+// raceState tracks the attempts launched by raceFirst and the shared result
+// channel they report to.
+type raceState[T any] struct {
+	results chan raceOutcome[T]
+	cancels []context.CancelFunc
+	wg      sync.WaitGroup
+}
+
+type raceJob[T any] struct {
+	race    *raceState[T]
+	ctx     context.Context
+	index   int
+	attempt func(context.Context) (T, error)
+}
+
+func (j *raceJob[T]) run() {
+	value, err := j.attempt(j.ctx)
+	j.race.results <- raceOutcome[T]{index: j.index, value: value, err: err}
+}
+
+func (r *raceState[T]) collect(cleanup func(T)) (int, T, context.CancelFunc, error) {
+	var zero T
 	var lastErr error
-	for pending := len(attempts); pending > 0; pending-- {
-		res := <-results
+	for pending := len(r.cancels); pending > 0; pending-- {
+		res := <-r.results
 		if res.err == nil {
-			for i, cancel := range cancels {
-				if i != res.index {
-					cancel()
-				}
-			}
-			for range pending - 1 {
-				discarded := <-results
-				if discarded.err == nil && cleanup != nil {
-					cleanup(discarded.value)
-				}
-			}
-			wg.Wait()
-			return res.index, res.value, cancels[res.index], nil
+			return r.finish(res, pending, cleanup)
 		}
 		lastErr = res.err
 	}
-	for _, cancel := range cancels {
+	for _, cancel := range r.cancels {
 		cancel()
 	}
-	wg.Wait()
+	r.wg.Wait()
 	if lastErr == nil {
 		lastErr = errors.New("没有可用的更新通道")
 	}
 	return -1, zero, nil, lastErr
+}
+
+func (r *raceState[T]) finish(winner raceOutcome[T], pending int, cleanup func(T)) (int, T, context.CancelFunc, error) {
+	for i, cancel := range r.cancels {
+		if i != winner.index {
+			cancel()
+		}
+	}
+	for range pending - 1 {
+		discarded := <-r.results
+		if discarded.err == nil && cleanup != nil {
+			cleanup(discarded.value)
+		}
+	}
+	r.wg.Wait()
+	return winner.index, winner.value, r.cancels[winner.index], nil
 }

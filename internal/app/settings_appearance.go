@@ -15,13 +15,12 @@ type appearanceHost interface {
 	BodyTypography() readerview.Typography
 	scheduleSettingsSave()
 	ApplyTheme()
-	invalidateSidebar()
-	Invalidate()
 }
 
 type appearanceController struct {
 	settings    *settingsService
 	host        appearanceHost
+	session     *appSessionState
 	previewRev  ui.Signal[uint64]
 	themeMode   *ui.Signal[models.AppTheme]
 	themeFamily *ui.Signal[design.ThemeName]
@@ -31,6 +30,7 @@ func newAppearanceController(a *App) *appearanceController {
 	return &appearanceController{
 		settings:    a.settingsService,
 		host:        a,
+		session:     a.appSessionState,
 		themeMode:   ui.NewSignal(models.ThemeSystem),
 		themeFamily: ui.NewSignal(design.ThemeEditorial),
 	}
@@ -39,17 +39,19 @@ func newAppearanceController(a *App) *appearanceController {
 func (c *appearanceController) preview() {
 	settingsview.AppearancePreview(settingsview.AppearancePreviewProps{
 		PreviewRev: c.previewSignal(),
-		Typography: func() settingsview.AppearanceTypography {
-			typography := c.host.BodyTypography()
-			return settingsview.AppearanceTypography{
-				FontFamily:   typography.FontFamily,
-				FontSize:     typography.FontSize,
-				LineHeight:   typography.LineHeight,
-				ParagraphGap: typography.ParagraphGap,
-			}
-		},
+		Source:     c,
 		Paragraphs: appearanceSampleProse,
 	})
+}
+
+func (c *appearanceController) PreviewTypography() settingsview.AppearanceTypography {
+	typography := c.host.BodyTypography()
+	return settingsview.AppearanceTypography{
+		FontFamily:   typography.FontFamily,
+		FontSize:     typography.FontSize,
+		LineHeight:   typography.LineHeight,
+		ParagraphGap: typography.ParagraphGap,
+	}
 }
 
 func (c *appearanceController) previewSignal() *ui.Signal[uint64] {
@@ -58,12 +60,6 @@ func (c *appearanceController) previewSignal() *ui.Signal[uint64] {
 
 func (c *appearanceController) bumpPreview() {
 	c.previewRev.Set(c.previewRev.Peek() + 1)
-}
-
-// shortcutsCard lists the window's key bindings. Every row is a binding the app
-// registers in its view; nothing here is aspirational.
-func (c *appearanceController) shortcutsCard() {
-	settingsview.ShortcutsCard(appShortcuts)
 }
 
 // appShortcuts mirrors the bindings registered in App.View. A new shortcut
@@ -81,27 +77,14 @@ var appShortcuts = []settingsview.Shortcut{
 func (c *appearanceController) globalSettings() {
 	settings := &c.settings.settings
 	settingsview.AppearanceControls(settingsview.AppearanceControlsProps{
-		ThemeMode:     c.themeMode,
-		ThemeFamily:   c.themeFamily,
-		CycleButton:   c.AppearanceButton,
-		OnSelectTheme: c.selectThemeName,
-		UIFont:        &settings.UIFont,
-		ReaderFont:    &settings.ReaderFont,
-		OnFontChange: func(isUI bool) {
-			c.host.scheduleSettingsSave()
-			if isUI {
-				c.host.ApplyTheme()
-				c.host.invalidateSidebar()
-			}
-			c.host.Invalidate()
-		},
+		ThemeMode:        c.themeMode,
+		ThemeFamily:      c.themeFamily,
+		UIFont:           &settings.UIFont,
+		ReaderFont:       &settings.ReaderFont,
 		BodyFontSize:     &settings.BodyFontSize,
 		ReaderLineHeight: &settings.ReaderLineHeight,
 		ParagraphGap:     &settings.ParagraphGap,
-		OnTypographyChange: func() {
-			c.host.scheduleSettingsSave()
-			c.bumpPreview()
-		},
+		Actions:          c,
 	})
 }
 
@@ -163,8 +146,26 @@ func (c *appearanceController) AppearanceButton() {
 	})
 }
 
-func (c *appearanceController) selectThemeName(name design.ThemeName) {
+func (c *appearanceController) SelectThemeName(name design.ThemeName) {
 	c.settings.settings.ThemeName = string(name)
 	c.host.scheduleSettingsSave()
 	c.host.ApplyTheme()
+}
+
+func (c *appearanceController) FontChanged(isUI bool) {
+	c.host.scheduleSettingsSave()
+	if isUI {
+		c.host.ApplyTheme()
+		return
+	}
+	if s := c.session.Session(); s != nil && s.reader != nil {
+		s.reader.bumpReaderBody()
+		s.reader.bumpReaderFont()
+	}
+	c.bumpPreview()
+}
+
+func (c *appearanceController) TypographyChanged() {
+	c.host.scheduleSettingsSave()
+	c.bumpPreview()
 }

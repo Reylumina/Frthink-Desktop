@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -105,10 +104,7 @@ func (s *Store) SaveChatShards(projectID string, messages []models.ChatMessage, 
 	if err != nil {
 		return models.ProjectChatRef{}, err
 	}
-	pageSize = cmp.Or(pageSize, models.DefaultChatShardSize)
-	if pageSize <= 0 {
-		pageSize = models.DefaultChatShardSize
-	}
+	pageSize = normalizeChatPageSize(pageSize)
 
 	if len(messages) == 0 {
 		if err := s.ClearChatShards(projectID); err != nil {
@@ -129,57 +125,14 @@ func (s *Store) SaveChatShards(projectID string, messages []models.ChatMessage, 
 		return models.ProjectChatRef{}, err
 	}
 
-	shardHashes := make([]string, 0, (len(messages)+pageSize-1)/pageSize)
-	totalVersions := 0
-	for chunk := range slices.Chunk(messages, pageSize) {
-		index := len(shardHashes)
-		for i := range chunk {
-			totalVersions += len(chunk[i].Variants)
-		}
-		data, err := json.Marshal(chunk)
-		if err != nil {
-			return models.ProjectChatRef{}, err
-		}
-		hash := chatChunkHash(data)
-		shardHashes = append(shardHashes, hash)
-
-		shardPath, err := s.chatShardPath(projectID, index)
-		if err != nil {
-			return models.ProjectChatRef{}, err
-		}
-		unchanged := oldManifest != nil &&
-			oldManifest.PageSize == pageSize &&
-			index < len(oldManifest.ShardHashes) &&
-			oldManifest.ShardHashes[index] == hash
-		if unchanged {
-			if _, statErr := os.Stat(shardPath); statErr == nil {
-				continue
-			}
-		}
-		if err := s.writeEncryptedFile(shardPath, data); err != nil {
-			return models.ProjectChatRef{}, err
-		}
-	}
-
-	shardCount := len(shardHashes)
-	manifest := chatShardManifest{
-		PageSize:    pageSize,
-		ShardCount:  shardCount,
-		ShardHashes: shardHashes,
-	}
-	manifestData, err := json.Marshal(manifest)
+	shardHashes, totalVersions, err := s.writeChatShards(projectID, messages, pageSize, oldManifest)
 	if err != nil {
 		return models.ProjectChatRef{}, err
 	}
-	manifestPath, err := s.chatManifestPath(projectID)
-	if err != nil {
+	if err := s.writeChatShardManifest(projectID, pageSize, shardHashes); err != nil {
 		return models.ProjectChatRef{}, err
 	}
-	if err := s.writeEncryptedFile(manifestPath, manifestData); err != nil {
-		return models.ProjectChatRef{}, err
-	}
-
-	if err := removeStaleChatShards(dir, shardCount); err != nil {
+	if err := removeStaleChatShards(dir, len(shardHashes)); err != nil {
 		return models.ProjectChatRef{}, err
 	}
 
@@ -191,10 +144,90 @@ func (s *Store) SaveChatShards(projectID string, messages []models.ChatMessage, 
 		TotalMessages:   len(messages),
 		VisibleMessages: len(messages),
 		TotalVersions:   totalVersions,
-		ShardCount:      shardCount,
+		ShardCount:      len(shardHashes),
 		LatestMessageID: last.ID,
 		LatestVersionID: chatLatestVersionID(last),
 	}, nil
+}
+
+func normalizeChatPageSize(pageSize int) int {
+	if pageSize <= 0 {
+		return models.DefaultChatShardSize
+	}
+	return pageSize
+}
+
+func (s *Store) writeChatShards(
+	projectID string,
+	messages []models.ChatMessage,
+	pageSize int,
+	oldManifest *chatShardManifest,
+) ([]string, int, error) {
+	shardHashes := make([]string, 0, (len(messages)+pageSize-1)/pageSize)
+	totalVersions := 0
+	for chunk := range slices.Chunk(messages, pageSize) {
+		index := len(shardHashes)
+		totalVersions += countChatVersions(chunk)
+		data, err := json.Marshal(chunk)
+		if err != nil {
+			return nil, 0, err
+		}
+		hash := chatChunkHash(data)
+		shardHashes = append(shardHashes, hash)
+		if err := s.writeChatShardIfChanged(projectID, index, data, hash, pageSize, oldManifest); err != nil {
+			return nil, 0, err
+		}
+	}
+	return shardHashes, totalVersions, nil
+}
+
+func countChatVersions(chunk []models.ChatMessage) int {
+	total := 0
+	for i := range chunk {
+		total += len(chunk[i].Variants)
+	}
+	return total
+}
+
+func (s *Store) writeChatShardIfChanged(
+	projectID string,
+	index int,
+	data []byte,
+	hash string,
+	pageSize int,
+	oldManifest *chatShardManifest,
+) error {
+	shardPath, err := s.chatShardPath(projectID, index)
+	if err != nil {
+		return err
+	}
+	unchanged := oldManifest != nil &&
+		oldManifest.PageSize == pageSize &&
+		index < len(oldManifest.ShardHashes) &&
+		oldManifest.ShardHashes[index] == hash
+	if unchanged {
+		if _, statErr := os.Stat(shardPath); statErr == nil {
+			return nil
+		}
+	}
+	return s.writeEncryptedFile(shardPath, data)
+}
+
+func (s *Store) writeChatShardManifest(projectID string, pageSize int, shardHashes []string) error {
+	manifest := chatShardManifest{
+		PageSize:    pageSize,
+		ShardCount:  len(shardHashes),
+		ShardHashes: shardHashes,
+	}
+	manifestData, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	manifestPath, err := s.chatManifestPath(projectID)
+	if err != nil {
+		return err
+	}
+	return s.writeEncryptedFile(manifestPath, manifestData)
 }
 
 // LoadChatShards reads and decrypts all chat shards referenced by ref in order.
@@ -202,71 +235,104 @@ func (s *Store) SaveChatShards(projectID string, messages []models.ChatMessage, 
 // without modifying or deleting the original files on disk.
 func (s *Store) LoadChatShards(projectID string, ref models.ProjectChatRef) ([]models.ChatMessage, error) {
 	ref.Normalize()
-	if ref.ShardCount < 0 || ref.TotalMessages < 0 {
-		return nil, fmt.Errorf("%w: %s", ErrCorrupted, chatMismatchErrMsg)
+	if err := validateChatRef(ref); err != nil {
+		return nil, err
 	}
-	if ref.TotalMessages > 0 && ref.ShardCount == 0 {
-		return nil, fmt.Errorf("%w: %s: 缺少分片", ErrCorrupted, chatMismatchErrMsg)
-	}
-
-	manifest, err := s.loadChatManifest(projectID)
+	manifest, err := s.loadCheckedChatManifest(projectID, ref)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupted, chatMismatchErrMsg, err)
+		return nil, err
 	}
 	// Legacy chat shards written before manifest support stay readable, but
 	// they are deliberately left unverified rather than treated as verified.
 	legacyUnverified := manifest == nil
-	if manifest != nil {
-		if manifest.PageSize != ref.PageSize {
-			return nil, fmt.Errorf("%w: %s: manifest PageSize %d 与引用 %d 不一致", ErrCorrupted, chatMismatchErrMsg, manifest.PageSize, ref.PageSize)
-		}
-		if manifest.ShardCount != ref.ShardCount {
-			return nil, fmt.Errorf("%w: %s: manifest ShardCount %d 与引用 %d 不一致", ErrCorrupted, chatMismatchErrMsg, manifest.ShardCount, ref.ShardCount)
-		}
-	}
-
 	messages := make([]models.ChatMessage, 0, ref.TotalMessages)
 	for index := range ref.ShardCount {
-		shardPath, err := s.chatShardPath(projectID, index)
+		chunk, err := s.loadChatShardMessages(projectID, index, legacyUnverified, manifest)
 		if err != nil {
 			return nil, err
 		}
-		data, exists, err := s.readEncryptedFile(shardPath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s: 分片 %d 读取失败: %v", ErrCorrupted, chatMismatchErrMsg, index, err)
-		}
-		if !exists {
-			return nil, fmt.Errorf("%w: %s: 分片 %d 缺失", ErrCorrupted, chatMismatchErrMsg, index)
-		}
-		if !legacyUnverified && chatChunkHash(data) != manifest.ShardHashes[index] {
-			return nil, fmt.Errorf("%w: %s: 分片 %d 内容哈希不匹配", ErrCorrupted, chatMismatchErrMsg, index)
-		}
-		var chunk []models.ChatMessage
-		if err := json.Unmarshal(data, &chunk); err != nil {
-			return nil, fmt.Errorf("%w: %s: 分片 %d 格式损坏: %v", ErrCorrupted, chatMismatchErrMsg, index, err)
-		}
-		for i := range chunk {
-			if chunk[i].ContextMode == "" {
-				chunk[i].ContextMode = models.MessageContextNormal
-			}
-		}
 		messages = append(messages, chunk...)
 	}
+	if err := validateLoadedChatShards(ref, messages); err != nil {
+		return nil, err
+	}
+	return messages, nil
+}
 
+func validateChatRef(ref models.ProjectChatRef) error {
+	if ref.ShardCount < 0 || ref.TotalMessages < 0 {
+		return fmt.Errorf("%w: %s", ErrCorrupted, chatMismatchErrMsg)
+	}
+	if ref.TotalMessages > 0 && ref.ShardCount == 0 {
+		return fmt.Errorf("%w: %s: 缺少分片", ErrCorrupted, chatMismatchErrMsg)
+	}
+	return nil
+}
+
+func (s *Store) loadCheckedChatManifest(projectID string, ref models.ProjectChatRef) (*chatShardManifest, error) {
+	manifest, err := s.loadChatManifest(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupted, chatMismatchErrMsg, err)
+	}
+	if manifest == nil {
+		return nil, nil
+	}
+	if manifest.PageSize != ref.PageSize {
+		return nil, fmt.Errorf("%w: %s: manifest PageSize %d 与引用 %d 不一致", ErrCorrupted, chatMismatchErrMsg, manifest.PageSize, ref.PageSize)
+	}
+	if manifest.ShardCount != ref.ShardCount {
+		return nil, fmt.Errorf("%w: %s: manifest ShardCount %d 与引用 %d 不一致", ErrCorrupted, chatMismatchErrMsg, manifest.ShardCount, ref.ShardCount)
+	}
+	return manifest, nil
+}
+
+func (s *Store) loadChatShardMessages(
+	projectID string,
+	index int,
+	legacyUnverified bool,
+	manifest *chatShardManifest,
+) ([]models.ChatMessage, error) {
+	shardPath, err := s.chatShardPath(projectID, index)
+	if err != nil {
+		return nil, err
+	}
+	data, exists, err := s.readEncryptedFile(shardPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: 分片 %d 读取失败: %v", ErrCorrupted, chatMismatchErrMsg, index, err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("%w: %s: 分片 %d 缺失", ErrCorrupted, chatMismatchErrMsg, index)
+	}
+	if !legacyUnverified && chatChunkHash(data) != manifest.ShardHashes[index] {
+		return nil, fmt.Errorf("%w: %s: 分片 %d 内容哈希不匹配", ErrCorrupted, chatMismatchErrMsg, index)
+	}
+	var chunk []models.ChatMessage
+	if err := json.Unmarshal(data, &chunk); err != nil {
+		return nil, fmt.Errorf("%w: %s: 分片 %d 格式损坏: %v", ErrCorrupted, chatMismatchErrMsg, index, err)
+	}
+	for i := range chunk {
+		if chunk[i].ContextMode == "" {
+			chunk[i].ContextMode = models.MessageContextNormal
+		}
+	}
+	return chunk, nil
+}
+
+func validateLoadedChatShards(ref models.ProjectChatRef, messages []models.ChatMessage) error {
 	if len(messages) != ref.TotalMessages {
-		return nil, fmt.Errorf("%w: %s: 期望 %d 条，实际 %d 条", ErrCorrupted, chatMismatchErrMsg, ref.TotalMessages, len(messages))
+		return fmt.Errorf("%w: %s: 期望 %d 条，实际 %d 条", ErrCorrupted, chatMismatchErrMsg, ref.TotalMessages, len(messages))
 	}
 	if ref.LatestMessageID != "" {
 		if len(messages) == 0 || messages[len(messages)-1].ID != ref.LatestMessageID {
-			return nil, fmt.Errorf("%w: %s: 最新消息 ID 不匹配", ErrCorrupted, chatMismatchErrMsg)
+			return fmt.Errorf("%w: %s: 最新消息 ID 不匹配", ErrCorrupted, chatMismatchErrMsg)
 		}
 	}
 	if ref.LatestVersionID != "" {
 		if len(messages) == 0 || chatLatestVersionID(messages[len(messages)-1]) != ref.LatestVersionID {
-			return nil, fmt.Errorf("%w: %s: 最新版本 ID 不匹配", ErrCorrupted, chatMismatchErrMsg)
+			return fmt.Errorf("%w: %s: 最新版本 ID 不匹配", ErrCorrupted, chatMismatchErrMsg)
 		}
 	}
-	return messages, nil
+	return nil
 }
 
 // ClearChatShards removes all chat shard files and the shard manifest for

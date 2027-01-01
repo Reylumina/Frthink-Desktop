@@ -48,7 +48,7 @@ type AppearanceControl interface {
 type Props struct {
 	Narrow      bool
 	NarrowWidth float32
-	UIFont      string
+	UIFont      *ui.Signal[string]
 
 	ActiveSection string
 

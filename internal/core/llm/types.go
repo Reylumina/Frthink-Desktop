@@ -190,60 +190,86 @@ func IsCancelled(err error) bool {
 // JSONBody serializes the OpenAI-compatible request body. Map keys are
 // sorted by encoding/json, which keeps the prefix stable for KV caches.
 func (r Request) JSONBody(isDeepSeek bool, kind models.ProviderKind, providerLevel models.ThinkingLevel, offStyle models.ReasoningOffStyle) ([]byte, error) {
-	dialect := models.DialectFor(isDeepSeek, r.Model)
-	serialized := make([]map[string]any, 0, len(r.Messages))
-	for _, message := range r.Messages {
-		serialized = append(serialized, serializeMessage(message, dialect))
-	}
+	body := r.chatBody(thinkingSettings{
+		deepSeek:      isDeepSeek,
+		kind:          kind,
+		providerLevel: providerLevel,
+		offStyle:      offStyle,
+	})
+	applyChatTools(body, r)
+	applyChatTokenLimit(body, r)
+	return json.Marshal(body)
+}
 
+type thinkingSettings struct {
+	deepSeek      bool
+	kind          models.ProviderKind
+	providerLevel models.ThinkingLevel
+	offStyle      models.ReasoningOffStyle
+}
+
+func (r Request) chatBody(settings thinkingSettings) map[string]any {
 	body := map[string]any{
 		"model":    r.Model,
-		"messages": serialized,
+		"messages": serializeMessages(r.Messages, models.DialectFor(settings.deepSeek, r.Model)),
 		"stream":   r.Stream,
 	}
-	if r.Stream && r.SendStreamOptions && !isDeepSeek && kind != models.ProviderOpenCodeGo {
+	if r.Stream && r.SendStreamOptions && !settings.deepSeek && settings.kind != models.ProviderOpenCodeGo {
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
+	applyThinking(body, r, settings)
+	return body
+}
 
-	applyThinking(body, r, isDeepSeek, kind, providerLevel, offStyle)
+func serializeMessages(messages []models.LLMMessage, dialect models.ReasoningDialect) []map[string]any {
+	serialized := make([]map[string]any, 0, len(messages))
+	for _, message := range messages {
+		serialized = append(serialized, serializeMessage(message, dialect))
+	}
+	return serialized
+}
 
-	if len(r.Tools) > 0 {
-		tools := make([]map[string]any, 0, len(r.Tools))
-		for _, tool := range r.Tools {
-			var params any
-			if err := json.Unmarshal([]byte(tool.ParametersJSON), &params); err != nil {
-				continue
-			}
-			tools = append(tools, map[string]any{
-				"type": "function",
-				"function": map[string]any{
-					"name":        tool.Name,
-					"description": tool.Description,
-					"parameters":  params,
-				},
-			})
+func applyChatTools(body map[string]any, r Request) {
+	if len(r.Tools) == 0 {
+		return
+	}
+	tools := make([]map[string]any, 0, len(r.Tools))
+	for _, tool := range r.Tools {
+		var params any
+		if err := json.Unmarshal([]byte(tool.ParametersJSON), &params); err != nil {
+			continue
 		}
-		if len(tools) > 0 {
-			body["tools"] = tools
-			if r.ToolChoiceName != "" {
-				body["tool_choice"] = map[string]any{
-					"type":     "function",
-					"function": map[string]any{"name": r.ToolChoiceName},
-				}
-			}
-			if r.ParallelToolCalls != nil {
-				body["parallel_tool_calls"] = *r.ParallelToolCalls
-			}
+		tools = append(tools, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        tool.Name,
+				"description": tool.Description,
+				"parameters":  params,
+			},
+		})
+	}
+	if len(tools) == 0 {
+		return
+	}
+	body["tools"] = tools
+	if r.ToolChoiceName != "" {
+		body["tool_choice"] = map[string]any{
+			"type":     "function",
+			"function": map[string]any{"name": r.ToolChoiceName},
 		}
 	}
+	if r.ParallelToolCalls != nil {
+		body["parallel_tool_calls"] = *r.ParallelToolCalls
+	}
+}
 
+func applyChatTokenLimit(body map[string]any, r Request) {
 	// OpenAI's reasoning families reject max_tokens and take the newer name.
 	limitField := "max_tokens"
 	if usesMaxCompletionTokens(r.Model) {
 		limitField = "max_completion_tokens"
 	}
 	body[limitField] = r.MaxTokens
-	return json.Marshal(body)
 }
 
 // usesMaxCompletionTokens reports the models whose Chat Completions endpoint
@@ -292,7 +318,7 @@ func serializeMessage(message models.LLMMessage, dialect models.ReasoningDialect
 	return dict
 }
 
-func applyThinking(body map[string]any, r Request, isDeepSeek bool, kind models.ProviderKind, providerLevel models.ThinkingLevel, offStyle models.ReasoningOffStyle) {
+func applyThinking(body map[string]any, r Request, settings thinkingSettings) {
 	if r.ForceThinkingDisabledLiteral {
 		body["thinking"] = map[string]any{"type": "disabled"}
 		body["temperature"] = r.Temperature
@@ -302,51 +328,73 @@ func applyThinking(body map[string]any, r Request, isDeepSeek bool, kind models.
 		body["temperature"] = r.Temperature
 		return
 	}
-	level := providerLevel
+	level, resolvedOff, off := resolveThinking(r, settings)
+	if off {
+		applyThinkingOff(body, resolvedOff, r.Temperature)
+		return
+	}
+	applyThinkingOn(body, level, settings)
+}
+
+func resolveThinking(
+	r Request,
+	settings thinkingSettings,
+) (models.ThinkingLevel, models.ReasoningOffStyle, bool) {
+	level := settings.providerLevel
 	if r.Thinking != nil {
 		if *r.Thinking {
-			if providerLevel.Rank() < models.ThinkingHigh.Rank() {
+			if settings.providerLevel.Rank() < models.ThinkingHigh.Rank() {
 				level = models.ThinkingHigh
 			}
 		} else {
 			level = models.ThinkingOff
 		}
 	}
-	if level == models.ThinkingOff {
-		resolved := offStyle
-		if isDeepSeek {
-			resolved = models.ReasoningThinkingDisabled
-		}
-		switch resolved {
-		case models.ReasoningEffortNone:
-			body["reasoning_effort"] = "none"
-		case models.ReasoningThinkingDisabled:
-			body["thinking"] = map[string]any{"type": "disabled"}
-		case models.ReasoningDisabled:
-			body["reasoning"] = map[string]any{"enabled": false}
-		case models.ReasoningEnableThinkingFalse:
-			body["enable_thinking"] = false
-		default:
-		}
-		body["temperature"] = r.Temperature
-		return
+	if level != models.ThinkingOff {
+		return level, settings.offStyle, false
 	}
+	if settings.deepSeek {
+		return level, models.ReasoningThinkingDisabled, true
+	}
+	return level, settings.offStyle, true
+}
+
+func applyThinkingOff(body map[string]any, offStyle models.ReasoningOffStyle, temperature float64) {
+	switch offStyle {
+	case models.ReasoningEffortNone:
+		body["reasoning_effort"] = "none"
+	case models.ReasoningThinkingDisabled:
+		body["thinking"] = map[string]any{"type": "disabled"}
+	case models.ReasoningDisabled:
+		body["reasoning"] = map[string]any{"enabled": false}
+	case models.ReasoningEnableThinkingFalse:
+		body["enable_thinking"] = false
+	default:
+	}
+	body["temperature"] = temperature
+}
+
+func applyThinkingOn(
+	body map[string]any,
+	level models.ThinkingLevel,
+	settings thinkingSettings,
+) {
 	switch {
-	case isDeepSeek:
+	case settings.deepSeek:
 		// DeepSeek takes the switch plus a strength of low, high or max.
 		body["thinking"] = map[string]any{"type": "enabled"}
 		body["reasoning_effort"] = string(level)
-	case kind == models.ProviderOpenRouter:
+	case settings.kind == models.ProviderOpenRouter:
 		// OpenRouter's unified field: effort is minimal through max.
 		body["reasoning"] = map[string]any{"effort": string(level)}
-	case offStyle == models.ReasoningThinkingDisabled:
+	case settings.offStyle == models.ReasoningThinkingDisabled:
 		// The vendors that switch reasoning with thinking.type (Zhipu, Kimi)
 		// turn it on with the same field.
 		body["thinking"] = map[string]any{"type": "enabled"}
-	case offStyle == models.ReasoningEnableThinkingFalse:
+	case settings.offStyle == models.ReasoningEnableThinkingFalse:
 		// Qwen switches reasoning with enable_thinking.
 		body["enable_thinking"] = true
-	case offStyle == models.ReasoningDisabled:
+	case settings.offStyle == models.ReasoningDisabled:
 		body["reasoning"] = map[string]any{"enabled": true}
 	default:
 		body["reasoning_effort"] = string(level)

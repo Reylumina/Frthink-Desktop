@@ -42,6 +42,32 @@ func installDesign(c *ui.Context) {
 
 func (d *Dialog) viewBody(c *ui.Context, onAccept func(string), onClose func()) {
 	p := design.For(c.Theme())
+	layout := dialogLayout(c)
+	confirm := func() { d.accept(onAccept) }
+	dismiss := func() {
+		if onClose != nil {
+			onClose()
+		}
+	}
+	// Concrete width and height keep the picker from collapsing inside ui.Modal,
+	// which auto-sizes to its child.
+	ui.Column().Style(s.Width(layout.width), s.Height(layout.height), s.Gap(design.Space3)).Children(func() {
+		d.viewHeader(dismiss)
+		d.viewPanes(p, layout.narrow, onAccept)
+		d.viewError(p)
+		// The name field and the buttons sit at the foot of the window, because the
+		// panes above grow to fill whatever height the host window has.
+		d.viewFooter(p, confirm, dismiss)
+	})
+}
+
+type dialogSize struct {
+	width  float32
+	height float32
+	narrow bool
+}
+
+func dialogLayout(c *ui.Context) dialogSize {
 	size := c.Size()
 	width := float32(820)
 	if current := size.Get().Width; current > 0 && current < width+120 {
@@ -57,77 +83,77 @@ func (d *Dialog) viewBody(c *ui.Context, onAccept func(string), onClose func()) 
 	if height < 320 {
 		height = 320
 	}
-	narrow := width < 640
-	confirm := func() {
-		if path, ok := d.Confirm(); ok {
-			if onAccept != nil {
-				onAccept(path)
-			}
+	return dialogSize{width: width, height: height, narrow: width < 640}
+}
+
+func (d *Dialog) accept(onAccept func(string)) {
+	if path, ok := d.Confirm(); ok {
+		if onAccept != nil {
+			onAccept(path)
+		}
+		return
+	}
+	d.changed()
+}
+
+func (d *Dialog) viewHeader(dismiss func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+		ui.Text(d.Title).Style(
+			s.FontSize(design.TypeUISize),
+			s.FontWeight(600),
+			s.LineHeight(design.TypeUILine),
+			s.Grow(1),
+		)
+		kit.IconButton(iconClose, "关闭").OnClick(dismiss)
+	})
+}
+
+func (d *Dialog) viewPanes(p design.Palette, narrow bool, onAccept func(string)) {
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Grow(1),
+		s.MinHeight(0),
+		s.Gap(design.Space3),
+		s.Align(s.Stretch),
+	).Children(func() {
+		d.placeColumn(p, narrow)
+		ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(p.Rule))
+		d.listColumn(p, onAccept)
+		if narrow {
 			return
 		}
-		d.changed()
+		ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(p.Rule))
+		d.previewColumn(p)
+	})
+}
+
+func (d *Dialog) viewError(p design.Palette) {
+	if d.Err == "" {
+		return
 	}
-	dismiss := func() {
-		if onClose != nil {
-			onClose()
-		}
-	}
-	// Concrete width and height keep the picker from collapsing inside ui.Modal,
-	// which auto-sizes to its child.
-	ui.Column().Style(s.Width(width), s.Height(height), s.Gap(design.Space3)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text(d.Title).Style(
-				s.FontSize(design.TypeUISize),
-				s.FontWeight(600),
-				s.LineHeight(design.TypeUILine),
+	ui.Text(d.Err).Style(
+		s.FontSize(design.TypeCaptionSize),
+		s.LineHeight(design.TypeCaptionLine),
+		s.TextColor(p.Danger),
+		s.MaxLines(2),
+	)
+}
+
+func (d *Dialog) viewFooter(p design.Palette, confirm, dismiss func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Align(s.Center)).Children(func() {
+		if d.Mode == ModeDir {
+			ui.Text(d.Dir).Style(
+				s.FontSize(design.TypeSmallSize),
 				s.Grow(1),
+				s.MaxLines(1),
+				s.TextColor(p.InkMuted),
 			)
-			kit.IconButton(iconClose, "关闭").OnClick(dismiss)
-		})
-
-		ui.Row().Style(
-			s.Width(s.Fill),
-			s.Grow(1),
-			s.MinHeight(0),
-			s.Gap(design.Space3),
-			s.Align(s.Stretch),
-		).Children(func() {
-			d.placeColumn(p, narrow)
-			ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(p.Rule))
-			d.listColumn(p, onAccept)
-			if narrow {
-				return
-			}
-			ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(p.Rule))
-			d.previewColumn(p)
-		})
-
-		if d.Err != "" {
-			ui.Text(d.Err).Style(
-				s.FontSize(design.TypeCaptionSize),
-				s.LineHeight(design.TypeCaptionLine),
-				s.TextColor(p.Danger),
-				s.MaxLines(2),
-			)
+		} else {
+			field := kit.CompactTextInput(&d.Name, confirm).Placeholder("文件名").Style(s.Grow(1))
+			field.AutoFocus()
 		}
-
-		// The name field and the buttons sit at the foot of the window, because the
-		// panes above grow to fill whatever height the host window has.
-		ui.Row().Style(s.Width(s.Fill), s.Gap(design.Space2), s.Align(s.Center)).Children(func() {
-			if d.Mode == ModeDir {
-				ui.Text(d.Dir).Style(
-					s.FontSize(design.TypeSmallSize),
-					s.Grow(1),
-					s.MaxLines(1),
-					s.TextColor(p.InkMuted),
-				)
-			} else {
-				field := kit.CompactTextInput(&d.Name, confirm).Placeholder("文件名").Style(s.Grow(1))
-				field.AutoFocus()
-			}
-			kit.QuietButton("取消").OnClick(dismiss)
-			kit.PrimaryButtonHeight(d.confirmLabel(), design.ControlHeight).OnClick(confirm)
-		})
+		kit.QuietButton("取消").OnClick(dismiss)
+		kit.PrimaryButtonHeight(d.confirmLabel(), design.ControlHeight).OnClick(confirm)
 	})
 }
 
@@ -264,21 +290,7 @@ func inlineInputBar(draft *string, placeholder, confirmLabel string, onConfirm, 
 }
 
 func (d *Dialog) fileEntryRow(p design.Palette, item entry, onAccept func(string)) {
-	selected := d.Name == item.name
-	rowStyle := s.Of(
-		s.Width(s.Fill),
-		s.Height(design.ControlHeight),
-		s.Padding(0, design.Space2),
-		s.Gap(design.Space2),
-		s.Radius(design.RadiusTight),
-		s.Justify(s.Start),
-		s.Hover(s.Background(p.Hover)),
-		kit.MotionHover,
-	)
-	if selected {
-		rowStyle = s.Of(rowStyle, s.Background(p.Hover))
-	}
-	row := ui.ButtonBase().Label(item.name).Style(rowStyle)
+	row := ui.ButtonBase().Label(item.name).Style(fileEntryRowStyle(p, d.Name == item.name))
 	row.Children(func() {
 		if item.dir {
 			ui.Icon(iconFolder).Style(s.Width(15), s.Height(15), s.TextColor(p.Accent))
@@ -292,22 +304,44 @@ func (d *Dialog) fileEntryRow(p design.Palette, item entry, onAccept func(string
 		d.changed()
 	})
 	row.OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind != ui.PointerPress || ev.Clicks != 2 {
-			return
-		}
-		d.Select(item)
-		if !item.dir {
-			// A double click on a file confirms it, as the
-			// platform dialogs do.
-			if path, ok := d.Confirm(); ok {
-				if onAccept != nil {
-					onAccept(path)
-				}
-				return
-			}
-		}
-		d.changed()
+		d.handleEntryPointer(ev, item, onAccept)
 	})
+}
+
+func fileEntryRowStyle(p design.Palette, selected bool) s.Attr {
+	rowStyle := s.Of(
+		s.Width(s.Fill),
+		s.Height(design.ControlHeight),
+		s.Padding(0, design.Space2),
+		s.Gap(design.Space2),
+		s.Radius(design.RadiusTight),
+		s.Justify(s.Start),
+		s.Hover(s.Background(p.Hover)),
+		kit.MotionHover,
+	)
+	if selected {
+		rowStyle = s.Of(rowStyle, s.Background(p.Hover))
+	}
+	return rowStyle
+}
+
+func (d *Dialog) handleEntryPointer(ev ui.PointerEvent, item entry, onAccept func(string)) {
+	if ev.Kind != ui.PointerPress || ev.Clicks != 2 {
+		return
+	}
+	d.Select(item)
+	if item.dir {
+		d.changed()
+		return
+	}
+	// A double click on a file confirms it, as the platform dialogs do.
+	if path, ok := d.Confirm(); ok {
+		if onAccept != nil {
+			onAccept(path)
+		}
+		return
+	}
+	d.changed()
 }
 
 func (d *Dialog) previewColumn(p design.Palette) {

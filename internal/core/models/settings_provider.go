@@ -97,18 +97,26 @@ func (p *ProviderSetting) normalizePresetURL() {
 	}
 	proto := p.EffectiveWireProtocol()
 	if p.Kind == ProviderDeepSeek {
-		def := strings.TrimRight(ProviderDeepSeek.DefaultBaseURL(), "/")
-		alt := def + "/anthropic"
-		if proto == WireAnthropicMessages && strings.EqualFold(current, def) {
-			p.BaseURL = alt
-		} else if proto != WireAnthropicMessages && strings.EqualFold(current, alt) {
-			p.BaseURL = def
-		}
+		p.normalizeDeepSeekPresetURL(current, proto)
 		return
 	}
 	if p.Kind != ProviderOpenAICompatible {
 		return
 	}
+	p.normalizeOpenAICompatiblePresetURL(current, proto)
+}
+
+func (p *ProviderSetting) normalizeDeepSeekPresetURL(current string, proto OpenAIWireProtocol) {
+	def := strings.TrimRight(ProviderDeepSeek.DefaultBaseURL(), "/")
+	alt := def + "/anthropic"
+	if proto == WireAnthropicMessages && strings.EqualFold(current, def) {
+		p.BaseURL = alt
+	} else if proto != WireAnthropicMessages && strings.EqualFold(current, alt) {
+		p.BaseURL = def
+	}
+}
+
+func (p *ProviderSetting) normalizeOpenAICompatiblePresetURL(current string, proto OpenAIWireProtocol) {
 	for _, preset := range AllOpenAICompatiblePresets() {
 		alt := strings.TrimRight(preset.AnthropicBaseURL(), "/")
 		if alt == "" {
@@ -130,43 +138,55 @@ func (p *ProviderSetting) normalizePresetURL() {
 // preset and model accept, in slider order. A published capability wins; the
 // rest are the documented efforts of each protocol family.
 func (p ProviderSetting) SupportedThinkingLevels() []ThinkingLevel {
-	if caps := p.ReasoningCaps; caps != nil {
-		efforts := make([]ThinkingLevel, 0, len(caps.Supported)+1)
-		if !caps.Mandatory {
-			efforts = append(efforts, ThinkingOff)
-		}
-		efforts = append(efforts, slices.DeleteFunc(slices.Clone(caps.Supported), func(level ThinkingLevel) bool {
-			return level == ThinkingOff
-		})...)
-		// A model that publishes no on-level accepts the gateway efforts; a
-		// mandatory one cannot be switched off, an optional one keeps off.
-		// Returning a single stop would leave the slider dead and invisible.
-		if len(efforts) <= 1 && !caps.Mandatory || len(efforts) == 0 {
-			ladder := ThinkingLadder()
-			if caps.Mandatory {
-				ladder = ladder[1:]
-			}
-			return ladder
-		}
-		return orderThinkingLevels(efforts)
+	if p.ReasoningCaps != nil {
+		return publishedThinkingLevels(p.ReasoningCaps)
 	}
-	if p.Kind == ProviderAnthropic {
+	if levels, ok := p.familyThinkingLevels(); ok {
+		return levels
+	}
+	return p.modelPresetThinkingLevels()
+}
+
+func publishedThinkingLevels(caps *ReasoningCapability) []ThinkingLevel {
+	efforts := make([]ThinkingLevel, 0, len(caps.Supported)+1)
+	if !caps.Mandatory {
+		efforts = append(efforts, ThinkingOff)
+	}
+	efforts = append(efforts, slices.DeleteFunc(slices.Clone(caps.Supported), func(level ThinkingLevel) bool {
+		return level == ThinkingOff
+	})...)
+	// A model that publishes no on-level accepts the gateway efforts; a
+	// mandatory one cannot be switched off, an optional one keeps off.
+	// Returning a single stop would leave the slider dead and invisible.
+	if len(efforts) <= 1 && !caps.Mandatory || len(efforts) == 0 {
+		ladder := ThinkingLadder()
+		if caps.Mandatory {
+			ladder = ladder[1:]
+		}
+		return ladder
+	}
+	return orderThinkingLevels(efforts)
+}
+
+func (p ProviderSetting) familyThinkingLevels() ([]ThinkingLevel, bool) {
+	switch {
+	case p.Kind == ProviderAnthropic:
 		return []ThinkingLevel{
 			ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax,
-		}
+		}, true
+	case p.Kind == ProviderOpenAICompatible && p.EffectiveWireProtocol() == WireAnthropicMessages:
+		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}, true
+	case p.Kind == ProviderOpenRouter:
+		return ThinkingLadder(), true
+	case p.Kind == ProviderGemini:
+		return geminiThinkingLevels(p.ResolvedModel()), true
+	case p.Kind == ProviderDeepSeek || p.IsDeepSeek():
+		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}, true
 	}
-	if p.Kind == ProviderOpenAICompatible && p.EffectiveWireProtocol() == WireAnthropicMessages {
-		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}
-	}
-	if p.Kind == ProviderOpenRouter {
-		return ThinkingLadder()
-	}
-	if p.Kind == ProviderGemini {
-		return geminiThinkingLevels(p.ResolvedModel())
-	}
-	if p.Kind == ProviderDeepSeek || p.IsDeepSeek() {
-		return []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}
-	}
+	return nil, false
+}
+
+func (p ProviderSetting) modelPresetThinkingLevels() []ThinkingLevel {
 	lower := strings.ToLower(p.ResolvedModel())
 	switch {
 	case strings.Contains(lower, "deepseek"):

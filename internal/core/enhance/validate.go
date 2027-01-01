@@ -32,7 +32,7 @@ func ScanForbidden(text string, words []string) []ForbiddenHit {
 	if text == "" || len(words) == 0 {
 		return nil
 	}
-	normText := normalizeForbidden(text)
+	matcher := forbiddenMatcher{text: text, normText: normalizeForbidden(text)}
 	seen := make(map[string]struct{}, len(words))
 	var hits []ForbiddenHit
 
@@ -45,31 +45,50 @@ func ScanForbidden(text string, words []string) []ForbiddenHit {
 			continue
 		}
 		seen[word] = struct{}{}
-
-		if strings.Contains(text, word) {
-			hits = append(hits, ForbiddenHit{Word: word, Kind: "exact", Match: word})
-			continue
-		}
-		normWord := normalizeForbidden(word)
-		if normWord != "" && strings.Contains(normText, normWord) {
-			hits = append(hits, ForbiddenHit{Word: word, Kind: "normalized", Match: normWord})
-			continue
-		}
-		runes := []rune(normWord)
-		if len(runes) >= 3 {
-			parts := make([]string, len(runes))
-			for i, r := range runes {
-				parts[i] = regexp.QuoteMeta(string(r))
-			}
-			pattern := strings.Join(parts, `.{0,1}`)
-			if re, err := regexp.Compile(pattern); err == nil {
-				if match := re.FindString(text); match != "" {
-					hits = append(hits, ForbiddenHit{Word: word, Kind: "fuzzy", Match: match})
-				}
-			}
+		if hit, ok := matcher.match(word); ok {
+			hits = append(hits, hit)
 		}
 	}
 	return hits
+}
+
+type forbiddenMatcher struct {
+	text     string
+	normText string
+}
+
+func (m forbiddenMatcher) match(word string) (ForbiddenHit, bool) {
+	if strings.Contains(m.text, word) {
+		return ForbiddenHit{Word: word, Kind: "exact", Match: word}, true
+	}
+	normWord := normalizeForbidden(word)
+	if normWord != "" && strings.Contains(m.normText, normWord) {
+		return ForbiddenHit{Word: word, Kind: "normalized", Match: normWord}, true
+	}
+	if match := matchFuzzyForbidden(m.text, normWord); match != "" {
+		return ForbiddenHit{Word: word, Kind: "fuzzy", Match: match}, true
+	}
+	return ForbiddenHit{}, false
+}
+
+func matchFuzzyForbidden(text, normWord string) string {
+	runes := []rune(normWord)
+	if len(runes) < 3 {
+		return ""
+	}
+	re, err := regexp.Compile(forbiddenFuzzyPattern(runes))
+	if err != nil {
+		return ""
+	}
+	return re.FindString(text)
+}
+
+func forbiddenFuzzyPattern(runes []rune) string {
+	parts := make([]string, len(runes))
+	for i, r := range runes {
+		parts[i] = regexp.QuoteMeta(string(r))
+	}
+	return strings.Join(parts, `.{0,1}`)
 }
 
 func stripCodeFence(raw string) string {
@@ -157,53 +176,84 @@ func ParseAndApplyEdits(draft, rawJSON string) (revised string, applied int, rej
 		return draft, 0, len(edits)
 	}
 
-	spans := make([]spanEdit, 0, len(edits))
-	for _, edit := range edits {
-		if edit.Old == "" {
-			rejected++
-			continue
-		}
-		if strings.ContainsAny(edit.Old, "\r\n") || strings.ContainsAny(edit.New, "\r\n") {
-			rejected++
-			continue
-		}
-		if utf8.RuneCountInString(edit.Old) > MaxEditRunes || utf8.RuneCountInString(edit.New) > MaxEditRunes {
-			rejected++
-			continue
-		}
-		idx := strings.Index(draft, edit.Old)
-		if idx < 0 {
-			rejected++
-			continue
-		}
-		// Must appear strictly once.
-		if strings.Contains(draft[idx+len(edit.Old):], edit.Old) {
-			rejected++
-			continue
-		}
-		if isLeadingWoRepeat(draft, idx, edit.New) {
-			continue
-		}
-		spans = append(spans, spanEdit{
-			start: idx,
-			end:   idx + len(edit.Old),
-			repl:  edit.New,
-		})
-	}
-
+	spans, rejected := collectEditSpans(draft, edits)
 	if len(spans) == 0 {
 		return draft, 0, rejected
 	}
+	if sortSpansAndCheckOverlap(spans) {
+		return draft, 0, len(edits)
+	}
+	candidate := applyEditSpans(draft, spans)
+	if strings.TrimSpace(candidate) == "" {
+		return draft, 0, len(edits)
+	}
+	if exceedsNetDeletionLimit(draft, candidate) {
+		return draft, 0, len(edits)
+	}
+	return candidate, len(spans), rejected
+}
 
+type editDisposition int
+
+const (
+	editAccepted editDisposition = iota
+	editRejected
+	editIgnored
+)
+
+func collectEditSpans(draft string, edits []Edit) ([]spanEdit, int) {
+	spans := make([]spanEdit, 0, len(edits))
+	rejected := 0
+	for _, edit := range edits {
+		span, disposition := buildEditSpan(draft, edit)
+		switch disposition {
+		case editAccepted:
+			spans = append(spans, span)
+		case editRejected:
+			rejected++
+		case editIgnored:
+		}
+	}
+	return spans, rejected
+}
+
+func buildEditSpan(draft string, edit Edit) (spanEdit, editDisposition) {
+	if edit.Old == "" {
+		return spanEdit{}, editRejected
+	}
+	if strings.ContainsAny(edit.Old, "\r\n") || strings.ContainsAny(edit.New, "\r\n") {
+		return spanEdit{}, editRejected
+	}
+	if utf8.RuneCountInString(edit.Old) > MaxEditRunes || utf8.RuneCountInString(edit.New) > MaxEditRunes {
+		return spanEdit{}, editRejected
+	}
+	idx := strings.Index(draft, edit.Old)
+	if idx < 0 {
+		return spanEdit{}, editRejected
+	}
+	// Must appear strictly once.
+	if strings.Contains(draft[idx+len(edit.Old):], edit.Old) {
+		return spanEdit{}, editRejected
+	}
+	if isLeadingWoRepeat(draft, idx, edit.New) {
+		return spanEdit{}, editIgnored
+	}
+	return spanEdit{start: idx, end: idx + len(edit.Old), repl: edit.New}, editAccepted
+}
+
+func sortSpansAndCheckOverlap(spans []spanEdit) bool {
 	slices.SortFunc(spans, func(a, b spanEdit) int {
 		return a.start - b.start
 	})
 	for i := 1; i < len(spans); i++ {
 		if spans[i].start < spans[i-1].end {
-			return draft, 0, len(edits)
+			return true
 		}
 	}
+	return false
+}
 
+func applyEditSpans(draft string, spans []spanEdit) string {
 	var b strings.Builder
 	cursor := 0
 	for _, sp := range spans {
@@ -212,16 +262,12 @@ func ParseAndApplyEdits(draft, rawJSON string) (revised string, applied int, rej
 		cursor = sp.end
 	}
 	b.WriteString(draft[cursor:])
-	candidate := b.String()
+	return b.String()
+}
 
-	if strings.TrimSpace(candidate) == "" {
-		return draft, 0, len(edits)
-	}
+func exceedsNetDeletionLimit(draft, candidate string) bool {
 	draftRunes := utf8.RuneCountInString(draft)
 	candRunes := utf8.RuneCountInString(candidate)
 	maxDelete := (draftRunes * MaxNetDeletionPct) / 100
-	if draftRunes-candRunes > maxDelete {
-		return draft, 0, len(edits)
-	}
-	return candidate, len(spans), rejected
+	return draftRunes-candRunes > maxDelete
 }

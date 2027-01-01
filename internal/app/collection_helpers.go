@@ -15,10 +15,6 @@ func removeByID[T any](items []T, target string, idOf func(T) string) ([]T, bool
 	return slices.Delete(items, i, i+1), true
 }
 
-func removeString(values []string, target string) []string {
-	return slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == target })
-}
-
 type indexedText struct {
 	index int
 	text  string

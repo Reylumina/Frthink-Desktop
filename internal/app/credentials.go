@@ -45,6 +45,26 @@ func (c *providersController) ensureCredentialProfiles() {
 // reconcileCredentials applies the same repair without writing
 // settings, so an import can batch it with its single settings save.
 func (c *providersController) reconcileCredentials() bool {
+	changed := c.normalizeCredentialProfiles()
+	// Older profiles carry no owner. The provider pointing at one owns it;
+	// profiles nobody points at stay unowned and never appear in a picker.
+	if c.assignLegacyCredentialOwners() {
+		changed = true
+	}
+	if c.ensureProviderCredentials() {
+		changed = true
+	}
+	if c.dedupeCredentialNames() {
+		changed = true
+	}
+	if changed {
+		c.app.syncProvidersFromSettings()
+	}
+	c.syncAllCredentialPools()
+	return changed
+}
+
+func (c *providersController) normalizeCredentialProfiles() bool {
 	a := c.app
 	changed := false
 	seen := make(map[string]bool, len(a.settings.Credentials))
@@ -62,8 +82,12 @@ func (c *providersController) reconcileCredentials() bool {
 		cleaned = append(cleaned, profile)
 	}
 	a.settings.Credentials = cleaned
-	// Older profiles carry no owner. The provider pointing at one owns it;
-	// profiles nobody points at stay unowned and never appear in a picker.
+	return changed
+}
+
+func (c *providersController) assignLegacyCredentialOwners() bool {
+	a := c.app
+	changed := false
 	for i := range a.settings.Providers {
 		p := &a.settings.Providers[i]
 		if profile := c.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == "" {
@@ -71,6 +95,12 @@ func (c *providersController) reconcileCredentials() bool {
 			changed = true
 		}
 	}
+	return changed
+}
+
+func (c *providersController) ensureProviderCredentials() bool {
+	a := c.app
+	changed := false
 	for i := range a.settings.Providers {
 		p := &a.settings.Providers[i]
 		if profile := c.credentialByID(p.CredentialID); profile != nil && profile.ProviderID == p.ID {
@@ -89,13 +119,6 @@ func (c *providersController) reconcileCredentials() bool {
 		}
 		changed = true
 	}
-	if c.dedupeCredentialNames() {
-		changed = true
-	}
-	if changed {
-		a.syncProvidersFromSettings()
-	}
-	c.syncAllCredentialPools()
 	return changed
 }
 

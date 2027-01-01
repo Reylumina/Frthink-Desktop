@@ -10,9 +10,6 @@ import (
 
 func (c *settingsController) agentSettingsCard() {
 	a := c.app
-	if len(a.agents.Peek()) == 0 {
-		a.agents.Set(models.DefaultAgentProfiles())
-	}
 	agentSig := a.activeAgentSignal()
 
 	moduleCard(moduleHead{
@@ -102,72 +99,83 @@ func (c *settingsController) agentTaskStrip(s *Session) {
 	a := c.app
 	ui.Dynamic(func() {
 		s.agentTaskRev.Get()
-		ctx := ui.Current()
 		if !a.agentMode || !s.AgentTask.Visible {
 			return
 		}
+		ctx := ui.Current()
 		ui.Column().Key("agent-task").Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-			ui.Row().Key("agent-task-strip").Style(
-				style.Width(style.Fill),
-				style.Padding(Space2, Space3),
-				style.Gap(Space2),
-				style.Radius(RadiusControl),
-				style.Align(style.Center),
-				motionCollapse,
-				kit.DeskStyle(ctx, func(p palette) style.Attr {
-					return style.Of(
-						style.Background(p.Sheet),
-						style.BorderWidth(1),
-						style.BorderColor(p.Rule),
-					)
-				}),
-			).Children(func() {
-				ui.Icon(iconSpark).Style(
-					style.Width(14),
-					style.Height(14),
-					style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color {
-						return agentPhaseColor(p, s.AgentTask.Status)
-					})),
-				)
-				if s.AgentTask.Phase != "" {
-					kit.StatusPill(s.AgentTask.Phase, kit.DeskColor(ctx, func(p palette) style.Color {
-						return agentPhaseColor(p, s.AgentTask.Status)
-					}))
-				}
-				if s.AgentTask.Summary != "" {
-					ui.Text(s.AgentTask.Summary).Style(
-						style.FontSize(TypeCaptionSize),
-						style.MaxLines(1),
-						style.Grow(1),
-						style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-					)
-				} else {
-					ui.Spacer().Style(style.Grow(1))
-				}
-				if len(s.AgentTask.Events) > 0 {
-					glyph := iconChevronRight
-					label := "展开任务步骤"
-					if s.AgentTask.Expanded {
-						glyph = iconChevron
-						label = "收起任务步骤"
-					}
-					kit.IconButton(glyph, label).OnClick(func() {
-						s.AgentTask.Expanded = !s.AgentTask.Expanded
-						writeSignal(a, &s.agentTaskRev, s.agentTaskRev.Peek()+1)
-					})
-				}
-				if !s.Streaming {
-					kit.IconButton(iconX, "收起任务状态").OnClick(func() {
-						s.AgentTask.Visible = false
-						s.AgentTask.Expanded = false
-						writeSignal(a, &s.agentTaskRev, s.agentTaskRev.Peek()+1)
-					})
-				}
-			})
+			c.agentTaskStripRow(s, ctx)
 			if s.AgentTask.Expanded {
 				agentTaskTimeline(s)
 			}
 		})
+	})
+}
+
+func (c *settingsController) agentTaskStripRow(s *Session, ctx *ui.Context) {
+	ui.Row().Key("agent-task-strip").Style(
+		style.Width(style.Fill),
+		style.Padding(Space2, Space3),
+		style.Gap(Space2),
+		style.Radius(RadiusControl),
+		style.Align(style.Center),
+		motionCollapse,
+		kit.DeskStyle(ctx, func(p palette) style.Attr {
+			return style.Of(
+				style.Background(p.Sheet),
+				style.BorderWidth(1),
+				style.BorderColor(p.Rule),
+			)
+		}),
+	).Children(func() {
+		statusColor := kit.DeskColor(ctx, func(p palette) style.Color {
+			return agentPhaseColor(p, s.AgentTask.Status)
+		})
+		ui.Icon(iconSpark).Style(
+			style.Width(14),
+			style.Height(14),
+			style.TextColor(statusColor),
+		)
+		if s.AgentTask.Phase != "" {
+			kit.StatusPill(s.AgentTask.Phase, statusColor)
+		}
+		if s.AgentTask.Summary != "" {
+			ui.Text(s.AgentTask.Summary).Style(
+				style.FontSize(TypeCaptionSize),
+				style.MaxLines(1),
+				style.Grow(1),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			)
+		} else {
+			ui.Spacer().Style(style.Grow(1))
+		}
+		if len(s.AgentTask.Events) > 0 {
+			agentTaskToggleButton(c.app, s)
+		}
+		if !s.Streaming {
+			agentTaskDismissButton(c.app, s)
+		}
+	})
+}
+
+func agentTaskToggleButton(a *settingsPort, s *Session) {
+	glyph := iconChevronRight
+	label := "展开任务步骤"
+	if s.AgentTask.Expanded {
+		glyph = iconChevron
+		label = "收起任务步骤"
+	}
+	kit.IconButton(glyph, label).OnClick(func() {
+		s.AgentTask.Expanded = !s.AgentTask.Expanded
+		writeSignal(a, &s.agentTaskRev, s.agentTaskRev.Peek()+1)
+	})
+}
+
+func agentTaskDismissButton(a *settingsPort, s *Session) {
+	kit.IconButton(iconX, "收起任务状态").OnClick(func() {
+		s.AgentTask.Visible = false
+		s.AgentTask.Expanded = false
+		writeSignal(a, &s.agentTaskRev, s.agentTaskRev.Peek()+1)
 	})
 }
 

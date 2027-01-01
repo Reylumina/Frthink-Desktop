@@ -440,60 +440,77 @@ func examplesSection(
 			return
 		}
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-			for i := range count {
-				idx := i
-				example := examples.Field(func(list *[]ExampleView) *ExampleView {
-					if idx >= len(*list) {
-						return nil
-					}
-					return &(*list)[idx]
-				})
-				title := example.Field(func(e *ExampleView) *string { return &e.Title })
-				original := example.Field(func(e *ExampleView) *string { return &e.Original })
-				styled := example.Field(func(e *ExampleView) *string { return &e.Styled })
-				note := example.Select(func(e *ExampleView) string {
-					if e.Detail == "" {
-						return ""
-					}
-					return "特征：" + e.Detail
-				})
-				ui.Column().Style(
-					style.Width(style.Fill),
-					style.Padding(design.Space3),
-					style.Gap(design.Space2),
-					style.Radius(design.RadiusControl),
-					kit.DeskStyle(c, func(pal design.Palette) style.Attr {
-						return style.Of(style.Background(pal.Sheet), style.BorderWidth(1), style.BorderColor(pal.Rule))
-					}),
-				).Children(func() {
-					ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-						kit.TextInput(title).
-							Label("范例标题").
-							Placeholder("范例标题").
-							Style(style.Grow(1))
-						kit.DangerAction("删除").OnClick(func() {
-							p.Library.RemoveExample(selectedID, idx)
-						})
-					})
-					kit.TextArea(original).
-						Label("原句（可选）").
-						Placeholder("原句（可选）").
-						Style(style.Height(56))
-					kit.TextArea(styled).
-						Label("改写范例").
-						Placeholder("目标文风改写范例").
-						Style(style.Height(64))
-					ui.DynamicOn(note.Get, func(text string) {
-						if text == "" {
-							return
-						}
-						ui.Text(text).Style(
-							style.FontSize(design.TypeCaptionSize),
-							style.TextColor(kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted })),
-						)
-					})
-				})
+			for idx := range count {
+				exampleCard{
+					ctx:        c,
+					props:      p,
+					selectedID: selectedID,
+					examples:   examples,
+					index:      idx,
+				}.render()
 			}
+		})
+	})
+}
+
+type exampleCard struct {
+	ctx        *ui.Context
+	props      Props
+	selectedID string
+	examples   *ui.Store[[]ExampleView]
+	index      int
+}
+
+func (card exampleCard) render() {
+	example := card.examples.Field(func(list *[]ExampleView) *ExampleView {
+		if card.index >= len(*list) {
+			return nil
+		}
+		return &(*list)[card.index]
+	})
+	title := example.Field(func(e *ExampleView) *string { return &e.Title })
+	original := example.Field(func(e *ExampleView) *string { return &e.Original })
+	styled := example.Field(func(e *ExampleView) *string { return &e.Styled })
+	note := example.Select(func(e *ExampleView) string {
+		if e.Detail == "" {
+			return ""
+		}
+		return "特征：" + e.Detail
+	})
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space3),
+		style.Gap(design.Space2),
+		style.Radius(design.RadiusControl),
+		kit.DeskStyle(card.ctx, func(pal design.Palette) style.Attr {
+			return style.Of(style.Background(pal.Sheet), style.BorderWidth(1), style.BorderColor(pal.Rule))
+		}),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+			kit.TextInput(title).
+				Label("范例标题").
+				Placeholder("范例标题").
+				Style(style.Grow(1))
+			kit.DangerAction("删除").OnClick(func() {
+				card.props.Library.RemoveExample(card.selectedID, card.index)
+			})
+		})
+		kit.TextArea(original).
+			Label("原句（可选）").
+			Placeholder("原句（可选）").
+			Style(style.Height(56))
+		kit.TextArea(styled).
+			Label("改写范例").
+			Placeholder("目标文风改写范例").
+			Style(style.Height(64))
+		ui.DynamicOn(note.Get, func(text string) {
+			if text == "" {
+				return
+			}
+			ui.Text(text).Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.TextColor(kit.DeskColor(card.ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+			)
 		})
 	})
 }

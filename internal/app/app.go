@@ -77,6 +77,9 @@ type appLifecycleState struct {
 	rev ui.Signal[uint64]
 	// sidebarRev wakes the shell rail beside the page.
 	sidebarRev ui.Signal[uint64]
+	// uiFont carries the resolved interface font family to view props, so a
+	// font change restyles in place instead of rebuilding the routed page.
+	uiFont ui.Signal[string]
 }
 
 func (s *appLifecycleState) taskRegistry() *taskrun.Registry {
@@ -97,6 +100,10 @@ func (s *appLifecycleState) routePath() string {
 
 func (s *appLifecycleState) routeQuery(name string) string {
 	return s.router.Query(name)
+}
+
+func (s *appLifecycleState) uiFontSignal() *ui.Signal[string] {
+	return &s.uiFont
 }
 
 func (s *appLifecycleState) Workspace() *workspace.Service {
@@ -147,7 +154,7 @@ type App struct {
 	icon ui.ImageSource
 
 	pendingToasts []string
-	lastError     string
+	lastError     ui.Signal[string]
 
 	diagnostics *diagnostics.Recorder
 	appControllers
@@ -216,7 +223,7 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	}
 	settings, err := ws.LoadSettings()
 	if err != nil {
-		a.lastError = err.Error()
+		a.lastError.Set(err.Error())
 		settings = models.NewSettings()
 	}
 	rt.settingsService = newSettings(settings)
@@ -286,7 +293,7 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	a.sharedSources = newSharedSourcesController(a, imports, a.confirm, a.fileDialog)
 	worldPort.sharedSources = a.sharedSources
 	if a.sharedSources.err != "" {
-		a.lastError = a.sharedSources.err
+		a.lastError.Set(a.sharedSources.err)
 	}
 	a.promptReview = newPromptReviewController(a)
 	shelfPort.promptReview = a.promptReview
@@ -340,7 +347,7 @@ func newApp(ws *workspace.Service, secrets secretStore) *App {
 	}
 	projects, err := ws.LoadProjects()
 	if err != nil {
-		a.lastError = err.Error()
+		a.lastError.Set(err.Error())
 	}
 	a.shelf.setProjects(projects)
 	a.shelf.initShelfMemos()
@@ -415,16 +422,6 @@ func (s *appLifecycleState) Update(fn func()) {
 		return
 	}
 	s.window.Update(fn)
-}
-
-// Invalidate wakes the routed page after a state change.
-func (s *appLifecycleState) Invalidate() {
-	if s.closed.Load() {
-		return
-	}
-	s.Update(func() {
-		s.rev.Set(s.rev.Peek() + 1)
-	})
 }
 
 // bumpProviderRev wakes the settings provider section and its rail summary
@@ -545,11 +542,10 @@ func (a *App) mainContentRegion() {
 	})
 }
 
-// bannerRegion keeps the error banner on the page revision without rebuilding
+// bannerRegion keeps the error banner on its own signal without rebuilding
 // the pages beneath it.
 func (a *App) bannerRegion() {
 	ui.Dynamic(func() {
-		a.rev.Get()
 		a.banner()
 	})
 }
@@ -648,7 +644,7 @@ func (a *App) Close() {
 	}
 	a.shelf.cancelProjectWork()
 	if a.corpus != nil {
-		a.corpus.stopExtraction()
+		a.corpus.StopExtract()
 	}
 	if a.providerCtrl.apiKeyTimer != nil {
 		active := a.providerCtrl.apiKeyTimer.Stop()

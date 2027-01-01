@@ -56,7 +56,6 @@ func (c *shelfController) RefreshProjects() {
 	c.setProjects(projects)
 	c.pruneCoverCache(old, projects)
 	a.invalidateSidebar()
-	a.Invalidate()
 }
 
 // rebuildBranchCounts indexes non-trashed books by branch root, so shelf rows
@@ -114,11 +113,6 @@ func (c *shelfController) NewProject(title string) {
 	c.setShowTrash(false)
 	c.RefreshProjects()
 	c.OpenProject(project)
-}
-
-// checkPayloadPresent fails when a project directory has no payload.json.
-func checkPayloadPresent(ws *workspace.Service, project models.Project) error {
-	return ws.CheckPayloadPresent(project.ID)
 }
 
 // OpenProject saves the current book, loads the chosen one and routes to it. The
@@ -357,7 +351,6 @@ func (c *shelfController) CloseProject() {
 	a.switchPage("/library")
 	a.updateWindowTitle()
 	a.invalidateSidebar()
-	a.Invalidate()
 }
 
 // bindShortcuts binds the app-wide keyboard shortcuts.

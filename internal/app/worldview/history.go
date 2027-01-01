@@ -17,7 +17,7 @@ import (
 type HistoryProps struct {
 	Versions     []models.WorldVersionSnapshot
 	ContentWidth float32
-	OnRestore    func(id string)
+	Actions      HistoryActions
 }
 
 // HistorySection renders automatic world snapshots with one-click rollback.
@@ -47,14 +47,14 @@ func HistorySection(p HistoryProps) {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space3)).Children(func() {
 				for i := range p.Versions {
 					snap := &p.Versions[i]
-					historyVersionCard(snap, muted, p.OnRestore)
+					historyVersionCard(snap, muted, p.Actions)
 				}
 			})
 		})
 	})
 }
 
-func historyVersionCard(snap *models.WorldVersionSnapshot, muted func() style.Color, onRestore func(string)) {
+func historyVersionCard(snap *models.WorldVersionSnapshot, muted func() style.Color, actions HistoryActions) {
 	label := strings.TrimSpace(snap.Label)
 	if label == "" {
 		label = "历史世界版本"
@@ -77,9 +77,7 @@ func historyVersionCard(snap *models.WorldVersionSnapshot, muted func() style.Co
 					kit.StatusPill(snap.CreatedAt.Format("2006-01-02 15:04"), muted)
 				}
 				kit.SecondaryButton("回滚到此版本").OnClick(func() {
-					if onRestore != nil {
-						onRestore(id)
-					}
+					actions.RestoreWorldVersion(id)
 				})
 			})
 			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {

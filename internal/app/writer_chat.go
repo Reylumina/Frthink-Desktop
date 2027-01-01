@@ -45,19 +45,7 @@ func (c *writerController) chatTranscript(s *Session) {
 				style.MinHeight(0),
 			).Children(func() {
 				ui.Dynamic(func() {
-					s.chatRev.Get()
-					if len(s.Payload.Messages) == 0 {
-						c.chatEmptyState()
-					} else {
-						c.chatMessageList(s)
-					}
-					if s.StreamRetryNotice != "" {
-						writerview.RenderRecoveryBanner(s.StreamRetryNotice)
-					}
-					if s.StreamError != "" || s.StreamFaultSummary != "" {
-						c.chatStreamErrorBanner(s)
-					}
-					c.withdrawUndoRow(s)
+					c.chatTranscriptFlow(s)
 				})
 				a.settingsCtrl.agentTaskStrip(s)
 			})
@@ -68,6 +56,22 @@ func (c *writerController) chatTranscript(s *Session) {
 			c.chatRail(s)
 		})
 	})
+}
+
+func (c *writerController) chatTranscriptFlow(s *Session) {
+	s.chatRev.Get()
+	if len(s.Payload.Messages) == 0 {
+		c.chatEmptyState()
+	} else {
+		c.chatMessageList(s)
+	}
+	if s.StreamRetryNotice != "" {
+		writerview.RenderRecoveryBanner(s.StreamRetryNotice)
+	}
+	if s.StreamError != "" || s.StreamFaultSummary != "" {
+		c.chatStreamErrorBanner(s)
+	}
+	c.withdrawUndoRow(s)
 }
 
 func (c *writerController) chatEmptyState() {
@@ -89,7 +93,7 @@ func (c *writerController) chatEmptyState() {
 				style.Height(20),
 				kit.TextAccent(),
 			)
-			ui.Text("从这里开始写").Style(style.Font(a.uiFontFamily()), style.FontSize(TypeTitleSize), style.FontWeight(600))
+			ui.Text("从这里开始写").Style(style.Font(a.uiFontSignal()), style.FontSize(TypeTitleSize), style.FontWeight(600))
 			ui.Text("结合世界观与正文续写。").Style(
 				style.FontSize(TypeSmallSize),
 				kit.TextMuted(),
@@ -370,6 +374,30 @@ func (c *writerController) sendEnhanced(s *Session) {
 	s.setDraft("")
 	s.Payload.ComposerDraft = ""
 
+	runID, ctx, cancel := c.startEnhancedRun(a, s)
+	mode := enhance.NormalizeMode(enhance.Mode(c.enhancedMode))
+	settingsSnap := a.settings.Clone()
+	providerSnap := provider.Clone()
+	in := runtime.BuildEnhancedInput(settingsSnap, s.Project.ID, s.Payload, s.Body.String(), text, mode)
+	apiKey := a.providerCtrl.providerAPIKey(provider)
+	run := enhancedRun{
+		controller:  c,
+		session:     s,
+		runID:       runID,
+		assistantID: assistantID,
+		input:       in,
+		settings:    settingsSnap,
+		provider:    providerSnap,
+		apiKey:      apiKey,
+	}
+
+	go func(ctx context.Context, cancel context.CancelFunc) {
+		defer cancel()
+		run.execute(ctx)
+	}(ctx, cancel)
+}
+
+func (c *writerController) startEnhancedRun(a *writerPort, s *Session) (uint64, context.Context, context.CancelFunc) {
 	c.enhancedRunSeq++
 	runID := c.enhancedRunSeq
 	c.enhancedRunning = true
@@ -380,87 +408,7 @@ func (c *writerController) sendEnhanced(s *Session) {
 	a.tasks.Start(taskrun.KindEnhancedWriting, runID, "增强写作")
 	a.tasks.SetCancel(taskrun.KindEnhancedWriting, runID, cancel)
 	bumpRevSignal(a, &s.chatRev)
-
-	mode := enhance.NormalizeMode(enhance.Mode(c.enhancedMode))
-	settingsSnap := a.settings.Clone()
-	providerSnap := provider.Clone()
-	in := runtime.BuildEnhancedInput(settingsSnap, s.Project.ID, s.Payload, s.Body.String(), text, mode)
-	apiKey := a.providerCtrl.providerAPIKey(provider)
-
-	go func() {
-		defer cancel()
-		onStep := func(steps []enhance.Step) {
-			done := 0
-			for _, st := range steps {
-				if st.Status == enhance.StepDone || st.Status == enhance.StepSkipped {
-					done++
-				}
-			}
-			a.tasks.Progress(taskrun.KindEnhancedWriting, runID, done, len(steps), fmt.Sprintf("阶段 %d/%d", done, len(steps)), "")
-			a.Update(func() {
-				if c.enhancedRunSeq != runID {
-					return
-				}
-				c.enhancedSteps = steps
-				bumpRevSignal(a, &s.chatRev)
-			})
-		}
-		writingModel := runtime.ResolveRoleModel(settingsSnap, providerSnap, models.ModelRolePrimary)
-		_, _, remoteEnabled := a.providerRuntime().RemoteCore()
-		var (
-			res enhance.Result
-			err error
-		)
-		if strings.HasPrefix(writingModel, "core-local/") && remoteEnabled {
-			reviewModel := runtime.ResolveRoleModel(settingsSnap, providerSnap, models.ModelRoleStyleEdit)
-			res, err = a.providerRuntime().RunRemoteEnhancedWriting(ctx, s.Project.ID, in, writingModel, reviewModel, onStep)
-		} else {
-			res, err = a.providerRuntime().RunEnhancedWriting(ctx, settingsSnap, providerSnap, apiKey, in, onStep)
-		}
-		a.Update(func() {
-			if c.enhancedRunSeq != runID {
-				return
-			}
-			c.enhancedRunning = false
-			c.enhancedCancel = nil
-			if err != nil {
-				if runtime.IsCancelled(err) {
-					a.tasks.Cancel(taskrun.KindEnhancedWriting, runID)
-					a.Toast("已取消增强创作")
-				} else {
-					a.tasks.Fail(taskrun.KindEnhancedWriting, runID, err.Error())
-					a.Toast("增强模式失败：" + err.Error())
-				}
-				runtime.DropEmptyAssistantVariant(&s.Payload, assistantID)
-				s.scheduleSave(a)
-				bumpRevSignal(a, &s.chatRev)
-				return
-			}
-			if strings.TrimSpace(res.FinalText) == "" {
-				a.tasks.Fail(taskrun.KindEnhancedWriting, runID, "增强模式未生成有效正文")
-				a.Toast("增强模式未生成有效正文")
-				runtime.DropEmptyAssistantVariant(&s.Payload, assistantID)
-				s.scheduleSave(a)
-				bumpRevSignal(a, &s.chatRev)
-				return
-			}
-			if idx := runtime.MessageIndex(&s.Payload, assistantID); idx >= 0 {
-				msg := &s.Payload.Messages[idx]
-				msg.SetContent(res.FinalText)
-				msg.Enhanced = true
-				msg.NPCNotes = slices.Clone(res.NPCNotes)
-				if res.WritingModel != "" {
-					m := res.WritingModel
-					msg.Model = &m
-				}
-			}
-			c.enhancedSteps = res.Steps
-			c.recordEnhancedResult(res)
-			a.tasks.Complete(taskrun.KindEnhancedWriting, runID, res.StatusNote)
-			s.scheduleSave(a)
-			bumpRevSignal(a, &s.chatRev)
-		})
-	}()
+	return runID, ctx, cancel
 }
 
 func (c *writerController) composerShortcutStrip(s *Session) {

@@ -111,21 +111,6 @@ func (c *providersController) taskModelsCard() {
 	for _, item := range a.settings.Providers {
 		ids = append(ids, item.ID)
 	}
-	labelFor := func(id string) string {
-		if id == "" {
-			return "跟随当前"
-		}
-		if i := slices.IndexFunc(a.settings.Providers, func(item models.ProviderSetting) bool {
-			return item.ID == id
-		}); i >= 0 {
-			item := &a.settings.Providers[i]
-			if model := item.ResolvedModel(); model != "" {
-				return item.DisplayTitle() + "（" + model + "）"
-			}
-			return item.DisplayTitle()
-		}
-		return "跟随当前"
-	}
 	roleDescriptors := models.AllModelRoles()
 	rows := make([]settingsview.ModelRoleRowProps, 0, len(roleDescriptors))
 	for _, desc := range roleDescriptors {
@@ -144,15 +129,7 @@ func (c *providersController) taskModelsCard() {
 			FallbackSummary: desc.FallbackSummary,
 			Value:           field,
 			Resolved:        cleared.ResolveModel(desc.Role),
-			OnChange: func() {
-				a.scheduleSettingsSave()
-				c.bumpProviderRev()
-			},
-			OnReset: func() {
-				*field = ""
-				a.scheduleSettingsSave()
-				c.bumpProviderRev()
-			},
+			Actions:         c,
 		})
 	}
 	transID := a.settings.TranslationProviderID
@@ -160,17 +137,43 @@ func (c *providersController) taskModelsCard() {
 		MissingPrimaryWarning: a.settings.ResolveModel(models.ModelRolePrimary) == "",
 		TranslationProviderID: &transID,
 		ProviderIDs:           ids,
-		ProviderLabel:         labelFor,
 		ModelOptions:          c.availableModelOptions(),
-		OnTranslationProviderChange: func() {
-			if transID != a.settings.TranslationProviderID {
-				a.settings.TranslationProviderID = transID
-				a.scheduleSettingsSave()
-				c.bumpProviderRev()
-			}
-		},
-		Roles: rows,
+		Actions:               c,
+		Roles:                 rows,
 	})
+}
+
+func (c *providersController) ProviderLabel(id string) string {
+	if id == "" {
+		return "跟随当前"
+	}
+	a := c.app
+	index := slices.IndexFunc(a.settings.Providers, func(item models.ProviderSetting) bool {
+		return item.ID == id
+	})
+	if index < 0 {
+		return "跟随当前"
+	}
+	item := &a.settings.Providers[index]
+	if model := item.ResolvedModel(); model != "" {
+		return item.DisplayTitle() + "（" + model + "）"
+	}
+	return item.DisplayTitle()
+}
+
+func (c *providersController) TranslationProviderChanged(id string) {
+	a := c.app
+	if id == a.settings.TranslationProviderID {
+		return
+	}
+	a.settings.TranslationProviderID = id
+	a.scheduleSettingsSave()
+	c.bumpProviderRev()
+}
+
+func (c *providersController) RoleChanged(_ models.ModelRole) {
+	c.app.scheduleSettingsSave()
+	c.bumpProviderRev()
 }
 
 func (c *providersController) availableModelOptions() []string {
@@ -301,142 +304,194 @@ func (c *providersController) providerBudgets() {
 // providerConnection holds what it takes to reach the service, and the checks that belong to
 // it: a test call, whether it is the active provider, which one translates.
 func (c *providersController) providerConnection(provider *models.ProviderSetting) {
-	a := c.app
-	ctx := ui.Current()
 	moduleCard(moduleHead{Title: provider.DisplayTitle(), Actions: func() {
 		if !isNarrow() {
 			c.providerActions(provider)
 		}
 	}}, func() {
-		if provider.Kind == models.ProviderOpenAICompatible || provider.Kind == models.ProviderDeepSeek {
+		if providerSupportsProtocolPickers(provider) {
 			c.providerProtocolPickers(provider)
 		}
-		basePlaceholder := provider.Kind.DefaultBaseURL()
-		if basePlaceholder == "" {
-			basePlaceholder = "https://host/v1"
-		}
-		modelPlaceholder := provider.Kind.DefaultModel()
-		if modelPlaceholder == "" {
-			modelPlaceholder = "模型名"
-		}
-		modelList := c.chatModelOptions[provider.ID]
-		urlCol := func() {
-			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-				settingsview.Label("服务地址")
-				settingsview.TextInput(&provider.BaseURL, "服务地址", basePlaceholder, false, func() {
-					c.invalidateProviderModels(provider.ID)
-					a.scheduleSettingsSave()
-				})
-			})
-		}
-		modelCol := func() {
-			ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-				settingsview.Label("模型")
-				// A fetched list makes the field a combobox, so the name can
-				// be picked from it or still typed freehand; without one it
-				// stays a plain input.
-				if len(modelList) > 0 {
-					comboField(&provider.Model, modelPlaceholder, modelList, ControlHeightComfort, func() {
-						a.scheduleSettingsSave()
-					})
-				} else {
-					settingsview.TextInput(&provider.Model, "模型", modelPlaceholder, false, func() {
-						a.scheduleSettingsSave()
-					})
-				}
-			})
-		}
-		if isNarrow() {
-			urlCol()
-			modelCol()
-		} else {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
-				urlCol()
-				modelCol()
-			})
-		}
-		ui.Column().Style(style.Gap(Space1)).Children(func() {
-			settingsview.Label("API 凭据")
-			ui.Text("可保存多套 API Key，按需切换。").Style(
-				style.FontSize(TypeCaptionSize),
-				style.FontWeight(400),
-				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-			)
-			own := c.credentialsFor(provider.ID)
-			ids := make([]string, 0, len(own))
-			labels := make(map[string]string, len(own))
-			for _, profile := range own {
-				ids = append(ids, profile.ID)
-				labels[profile.ID] = profile.Name
-			}
-			if len(ids) == 0 {
-				return
-			}
-			selected := new(provider.CredentialID)
-			if *selected == "" {
-				*selected = ids[0]
-			}
-			credential := c.credentialByID(*selected)
-			ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
-				kit.SelectField(selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort, func() {
-					if *selected != provider.CredentialID {
-						provider.CredentialID = *selected
-						c.ensureAPIKeyDraft()
-						c.invalidateProviderModels(provider.ID)
-						a.scheduleSettingsSave()
-						c.bumpProviderRev()
-					}
-				})
-				if credential != nil {
-					kit.TextInput(&credential.Name).Placeholder("给这把 Key 起名，如主力、备用").Style(
-						style.Width(style.Fill),
-						style.Grow(1),
-					).OnChange(func() {
-						a.scheduleSettingsSave()
-					})
-				}
-			})
-			ui.Row().Style(style.Gap(Space4), style.Align(style.Center), style.Wrap(true)).Children(func() {
-				if credential != nil {
-					kit.Checkbox(&credential.EnabledInPool, "加入凭据池").OnChange(func() {
-						c.syncCredentialPool(provider.ID)
-						a.scheduleSettingsSave()
-						c.bumpProviderRev()
-					})
-				}
-				if len(own) > 1 {
-					ui.Text(fmt.Sprintf("凭据池 %d/%d", credentialPoolCount(own), len(own))).Style(
-						style.FontSize(TypeCaptionSize),
-						style.FontFeatures("tnum"),
-						style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
-					)
-				}
-				kit.TextAction("新建凭据").OnClick(func() {
-					c.newCredential(provider)
-				})
-				if len(own) > 1 {
-					kit.TextAction("删除凭据").OnClick(func() {
-						c.deleteCredential(provider)
-					})
-				}
-			})
-		})
-		ui.Column().Style(style.Gap(Space1)).Children(func() {
-			settingsview.Label("API Key")
-			settingsview.TextInput(&c.apiKeyDraft, "API Key", "sk-…", true, func() {
-				c.autosaveAPIKey(provider)
-				c.syncCredentialPool(provider.ID)
-				c.invalidateProviderModels(provider.ID)
-			})
-		})
-		if errText := c.chatModelErr[provider.ID]; errText != "" {
-			kit.ErrorCallout("获取模型失败", errText, "重试", func() {
-				c.FetchProviderModels(provider)
-			})
-		}
+		c.providerConnectionInputs(provider)
+		c.providerCredentialsSection(provider)
+		c.providerAPIKeySection(provider)
+		c.providerModelFetchError(provider)
 		if isNarrow() {
 			c.providerActions(provider)
 		}
+	})
+}
+
+func providerSupportsProtocolPickers(provider *models.ProviderSetting) bool {
+	return provider.Kind == models.ProviderOpenAICompatible || provider.Kind == models.ProviderDeepSeek
+}
+
+func (c *providersController) providerConnectionInputs(provider *models.ProviderSetting) {
+	basePlaceholder := provider.Kind.DefaultBaseURL()
+	if basePlaceholder == "" {
+		basePlaceholder = "https://host/v1"
+	}
+	modelPlaceholder := provider.Kind.DefaultModel()
+	if modelPlaceholder == "" {
+		modelPlaceholder = "模型名"
+	}
+	if isNarrow() {
+		c.providerURLColumn(provider, basePlaceholder)
+		c.providerModelColumn(provider, modelPlaceholder)
+		return
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(func() {
+		c.providerURLColumn(provider, basePlaceholder)
+		c.providerModelColumn(provider, modelPlaceholder)
+	})
+}
+
+func (c *providersController) providerURLColumn(
+	provider *models.ProviderSetting,
+	placeholder string,
+) {
+	ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+		settingsview.Label("服务地址")
+		settingsview.TextInput(&provider.BaseURL, "服务地址", placeholder, false, func() {
+			c.invalidateProviderModels(provider.ID)
+			c.app.scheduleSettingsSave()
+		})
+	})
+}
+
+func (c *providersController) providerModelColumn(
+	provider *models.ProviderSetting,
+	placeholder string,
+) {
+	modelList := c.chatModelOptions[provider.ID]
+	ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+		settingsview.Label("模型")
+		if len(modelList) > 0 {
+			comboField(&provider.Model, placeholder, modelList, ControlHeightComfort, func() {
+				c.app.scheduleSettingsSave()
+			})
+			return
+		}
+		settingsview.TextInput(&provider.Model, "模型", placeholder, false, func() {
+			c.app.scheduleSettingsSave()
+		})
+	})
+}
+
+func (c *providersController) providerCredentialsSection(provider *models.ProviderSetting) {
+	ctx := ui.Current()
+	own := c.credentialsFor(provider.ID)
+	ui.Column().Style(style.Gap(Space1)).Children(func() {
+		settingsview.Label("API 凭据")
+		ui.Text("可保存多套 API Key，按需切换。").Style(
+			style.FontSize(TypeCaptionSize),
+			style.FontWeight(400),
+			style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+		)
+		ids, labels := credentialProfileOptions(own)
+		if len(ids) == 0 {
+			return
+		}
+		selected := new(provider.CredentialID)
+		if *selected == "" {
+			*selected = ids[0]
+		}
+		credential := c.credentialByID(*selected)
+		c.providerCredentialSelectRow(provider, ids, labels, selected, credential)
+		c.providerCredentialPoolRow(provider, own, credential, ctx)
+	})
+}
+
+func credentialProfileOptions(profiles []*models.APICredentialProfile) ([]string, map[string]string) {
+	ids := make([]string, 0, len(profiles))
+	labels := make(map[string]string, len(profiles))
+	for _, profile := range profiles {
+		ids = append(ids, profile.ID)
+		labels[profile.ID] = profile.Name
+	}
+	return ids, labels
+}
+
+func (c *providersController) providerCredentialSelectRow(
+	provider *models.ProviderSetting,
+	ids []string,
+	labels map[string]string,
+	selected *string,
+	credential *models.APICredentialProfile,
+) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
+		kit.SelectField(selected, ids, func(id string) string { return labels[id] }, 220, ControlHeightComfort, func() {
+			if *selected == provider.CredentialID {
+				return
+			}
+			provider.CredentialID = *selected
+			c.ensureAPIKeyDraft()
+			c.invalidateProviderModels(provider.ID)
+			c.app.scheduleSettingsSave()
+			c.bumpProviderRev()
+		})
+		if credential == nil {
+			return
+		}
+		kit.TextInput(&credential.Name).Placeholder("给这把 Key 起名，如主力、备用").Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+		).OnChange(func() {
+			c.app.scheduleSettingsSave()
+		})
+	})
+}
+
+func (c *providersController) providerCredentialPoolRow(
+	provider *models.ProviderSetting,
+	own []*models.APICredentialProfile,
+	credential *models.APICredentialProfile,
+	ctx *ui.Context,
+) {
+	ui.Row().Style(style.Gap(Space4), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		if credential != nil {
+			kit.Checkbox(&credential.EnabledInPool, "加入凭据池").OnChange(func() {
+				c.syncCredentialPool(provider.ID)
+				c.app.scheduleSettingsSave()
+				c.bumpProviderRev()
+			})
+		}
+		if len(own) > 1 {
+			ui.Text(fmt.Sprintf("凭据池 %d/%d", credentialPoolCount(own), len(own))).Style(
+				style.FontSize(TypeCaptionSize),
+				style.FontFeatures("tnum"),
+				style.TextColor(kit.DeskColor(ctx, func(p palette) style.Color { return p.InkMuted })),
+			)
+		}
+		kit.TextAction("新建凭据").OnClick(func() {
+			c.newCredential(provider)
+		})
+		if len(own) > 1 {
+			kit.TextAction("删除凭据").OnClick(func() {
+				c.deleteCredential(provider)
+			})
+		}
+	})
+}
+
+func (c *providersController) providerAPIKeySection(provider *models.ProviderSetting) {
+	ui.Column().Style(style.Gap(Space1)).Children(func() {
+		settingsview.Label("API Key")
+		settingsview.TextInput(&c.apiKeyDraft, "API Key", "sk-…", true, func() {
+			c.autosaveAPIKey(provider)
+			c.syncCredentialPool(provider.ID)
+			c.invalidateProviderModels(provider.ID)
+		})
+	})
+}
+
+func (c *providersController) providerModelFetchError(provider *models.ProviderSetting) {
+	errText := c.chatModelErr[provider.ID]
+	if errText == "" {
+		return
+	}
+	kit.ErrorCallout("获取模型失败", errText, "重试", func() {
+		c.FetchProviderModels(provider)
 	})
 }
 
@@ -480,98 +535,133 @@ func (c *providersController) providerGeneration(provider *models.ProviderSettin
 }
 
 func (c *providersController) providerProtocolPickers(provider *models.ProviderSetting) {
-	a := c.app
-	prevProto := provider.EffectiveWireProtocol()
-	selectedProto := prevProto
-
+	picker := protocolPickerState{
+		app:       c.app,
+		ctrl:      c,
+		provider:  provider,
+		prevProto: provider.EffectiveWireProtocol(),
+	}
+	picker.proto = picker.prevProto
 	if provider.Kind == models.ProviderDeepSeek {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
-			settingsview.Label("接口协议")
-			kit.SelectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
-				return p.Title()
-			}, 0, ControlHeightComfort, func() {
-				if selectedProto == prevProto {
-					return
-				}
-				proto := selectedProto
-				c.swapProtocolBaseURL(provider, prevProto, proto)
-				provider.WireProtocol = new(proto)
-				c.invalidateProviderModels(provider.ID)
-				a.scheduleSettingsSave()
-				c.bumpProviderRev()
-			})
-		})
+		picker.deepSeekColumn()
 		return
 	}
+	picker.prevPreset = models.PresetCustom
+	if resolved := provider.ResolvedPreset(); resolved != nil && resolved.SupportsWireProtocol(picker.prevProto) {
+		picker.prevPreset = *resolved
+	}
+	picker.preset = picker.prevPreset
+	picker.presets = models.OpenAICompatiblePresetsFor(picker.proto)
+	picker.columns()
+}
 
-	prevPreset := models.PresetCustom
-	if resolved := provider.ResolvedPreset(); resolved != nil && resolved.SupportsWireProtocol(prevProto) {
-		prevPreset = *resolved
-	}
-	selectedPreset := prevPreset
-	presets := models.OpenAICompatiblePresetsFor(selectedProto)
+type protocolPickerState struct {
+	app        *providersPort
+	ctrl       *providersController
+	provider   *models.ProviderSetting
+	prevProto  models.OpenAIWireProtocol
+	proto      models.OpenAIWireProtocol
+	prevPreset models.OpenAICompatiblePreset
+	preset     models.OpenAICompatiblePreset
+	presets    []models.OpenAICompatiblePreset
+}
 
-	applyProto := func() {
-		if selectedProto == prevProto {
-			return
-		}
-		proto := selectedProto
-		if !selectedPreset.SupportsWireProtocol(proto) {
-			provider.Preset = new(models.PresetCustom)
-			if strings.EqualFold(strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/"), strings.TrimRight(selectedPreset.BaseURLFor(prevProto), "/")) {
-				provider.BaseURL = ""
-			}
-			selectedPreset = models.PresetCustom
-		} else {
-			c.swapProtocolBaseURL(provider, prevProto, proto)
-		}
-		provider.WireProtocol = new(proto)
-		c.apiKeyDraft = c.providerAPIKey(provider)
-		c.invalidateProviderModels(provider.ID)
-		a.scheduleSettingsSave()
-		c.bumpProviderRev()
+func (p *protocolPickerState) deepSeekColumn() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(Space1)).Children(func() {
+		settingsview.Label("接口协议")
+		kit.SelectField(&p.proto, models.AllOpenAIWireProtocols(), func(protocol models.OpenAIWireProtocol) string {
+			return protocol.Title()
+		}, 0, ControlHeightComfort, p.applyDeepSeekProtocol)
+	})
+}
+
+func (p *protocolPickerState) applyDeepSeekProtocol() {
+	if p.proto == p.prevProto {
+		return
 	}
-	applyPreset := func() {
-		if selectedPreset == prevPreset {
-			return
-		}
-		preset := selectedPreset
-		provider.Preset = new(preset)
-		if preset == models.PresetCustom {
-			if prevPreset != models.PresetCustom {
-				provider.BaseURL = ""
-				provider.Model = ""
-			}
-		} else {
-			provider.BaseURL = preset.BaseURLFor(provider.EffectiveWireProtocol())
-			if preset == models.PresetOpenCodeGo {
-				provider.Model = models.ProviderOpenCodeGo.DefaultModel()
-			}
-		}
-		c.apiKeyDraft = c.providerAPIKey(provider)
-		c.invalidateProviderModels(provider.ID)
-		a.scheduleSettingsSave()
-		c.bumpProviderRev()
-	}
-	renderPickers := func() {
-		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingsview.Label("接口协议")
-			kit.SelectField(&selectedProto, models.AllOpenAIWireProtocols(), func(p models.OpenAIWireProtocol) string {
-				return p.Title()
-			}, 0, ControlHeightComfort, applyProto)
-		})
-		ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
-			settingsview.Label("服务端点")
-			kit.SelectField(&selectedPreset, presets, func(p models.OpenAICompatiblePreset) string {
-				return p.Title()
-			}, 0, ControlHeightComfort, applyPreset)
-		})
-	}
+	proto := p.proto
+	p.ctrl.swapProtocolBaseURL(p.provider, p.prevProto, proto)
+	p.provider.WireProtocol = new(proto)
+	p.ctrl.invalidateProviderModels(p.provider.ID)
+	p.app.scheduleSettingsSave()
+	p.ctrl.bumpProviderRev()
+}
+
+func (p *protocolPickerState) columns() {
 	if isNarrow() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(renderPickers)
-	} else {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(renderPickers)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space3)).Children(p.pickers)
+		return
 	}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(PanelGutter)).Children(p.pickers)
+}
+
+func (p *protocolPickerState) pickers() {
+	p.protocolColumn()
+	p.presetColumn()
+}
+
+func (p *protocolPickerState) protocolColumn() {
+	ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+		settingsview.Label("接口协议")
+		kit.SelectField(&p.proto, models.AllOpenAIWireProtocols(), func(protocol models.OpenAIWireProtocol) string {
+			return protocol.Title()
+		}, 0, ControlHeightComfort, p.applyProtocol)
+	})
+}
+
+func (p *protocolPickerState) presetColumn() {
+	ui.Column().Style(style.Grow(1), style.Gap(Space1)).Children(func() {
+		settingsview.Label("服务端点")
+		kit.SelectField(&p.preset, p.presets, func(preset models.OpenAICompatiblePreset) string {
+			return preset.Title()
+		}, 0, ControlHeightComfort, p.applyPreset)
+	})
+}
+
+func (p *protocolPickerState) applyProtocol() {
+	if p.proto == p.prevProto {
+		return
+	}
+	proto := p.proto
+	if !p.preset.SupportsWireProtocol(proto) {
+		p.provider.Preset = new(models.PresetCustom)
+		currentURL := strings.TrimRight(strings.TrimSpace(p.provider.BaseURL), "/")
+		presetURL := strings.TrimRight(p.preset.BaseURLFor(p.prevProto), "/")
+		if strings.EqualFold(currentURL, presetURL) {
+			p.provider.BaseURL = ""
+		}
+		p.preset = models.PresetCustom
+	} else {
+		p.ctrl.swapProtocolBaseURL(p.provider, p.prevProto, proto)
+	}
+	p.provider.WireProtocol = new(proto)
+	p.ctrl.apiKeyDraft = p.ctrl.providerAPIKey(p.provider)
+	p.ctrl.invalidateProviderModels(p.provider.ID)
+	p.app.scheduleSettingsSave()
+	p.ctrl.bumpProviderRev()
+}
+
+func (p *protocolPickerState) applyPreset() {
+	if p.preset == p.prevPreset {
+		return
+	}
+	preset := p.preset
+	p.provider.Preset = new(preset)
+	if preset == models.PresetCustom {
+		if p.prevPreset != models.PresetCustom {
+			p.provider.BaseURL = ""
+			p.provider.Model = ""
+		}
+	} else {
+		p.provider.BaseURL = preset.BaseURLFor(p.provider.EffectiveWireProtocol())
+		if preset == models.PresetOpenCodeGo {
+			p.provider.Model = models.ProviderOpenCodeGo.DefaultModel()
+		}
+	}
+	p.ctrl.apiKeyDraft = p.ctrl.providerAPIKey(p.provider)
+	p.ctrl.invalidateProviderModels(p.provider.ID)
+	p.app.scheduleSettingsSave()
+	p.ctrl.bumpProviderRev()
 }
 
 func (c *providersController) providerActions(provider *models.ProviderSetting) {

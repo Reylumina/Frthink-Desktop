@@ -168,35 +168,48 @@ func (d *Dialog) Select(item entry) {
 // existing file needs a second confirm, so nothing is overwritten by accident.
 func (d *Dialog) Confirm() (string, bool) {
 	if d.Mode == ModeDir {
-		if d.Dir == "" {
-			d.Err = "请选择一个文件夹"
-			return "", false
-		}
-		return d.Dir, true
+		return d.confirmDirectory()
 	}
 	name := strings.TrimSpace(d.Name)
 	if name == "" {
 		d.Err = "请选择一个文件或输入文件名"
 		return "", false
 	}
-	path := name
-	if !filepath.IsAbs(path) && d.Dir != "" {
-		path = filepath.Join(d.Dir, path)
-	}
+	path := d.resolveName(name)
 	if d.Mode == ModeSave {
-		exts := NormalizeExtensions(d.Exts)
-		if len(exts) > 0 && !HasAnyExtension(path, exts) {
-			path += "." + exts[0]
-		}
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			if d.pending != path {
-				d.pending = path
-				d.Err = "同名文件已存在，再次点保存覆盖"
-				return "", false
-			}
-		}
-		return path, true
+		return d.confirmSave(path)
 	}
+	return d.confirmOpen(path)
+}
+
+func (d *Dialog) confirmDirectory() (string, bool) {
+	if d.Dir == "" {
+		d.Err = "请选择一个文件夹"
+		return "", false
+	}
+	return d.Dir, true
+}
+
+func (d *Dialog) resolveName(name string) string {
+	if filepath.IsAbs(name) || d.Dir == "" {
+		return name
+	}
+	return filepath.Join(d.Dir, name)
+}
+
+func (d *Dialog) confirmSave(path string) (string, bool) {
+	if exts := NormalizeExtensions(d.Exts); len(exts) > 0 && !HasAnyExtension(path, exts) {
+		path += "." + exts[0]
+	}
+	if info, err := os.Stat(path); err == nil && !info.IsDir() && d.pending != path {
+		d.pending = path
+		d.Err = "同名文件已存在，再次点保存覆盖"
+		return "", false
+	}
+	return path, true
+}
+
+func (d *Dialog) confirmOpen(path string) (string, bool) {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		d.Err = "请选择要打开的文件"

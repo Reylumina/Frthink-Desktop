@@ -33,36 +33,43 @@ func (c *OpenAI) send(ctx context.Context, request Request) ([]byte, error) {
 	req.Stream = false
 	var lastErr error
 	for range 4 {
-		body, err := c.body(req)
-		if err != nil {
-			return nil, err
+		data, retry, err := c.sendAttempt(ctx, &req)
+		if !retry {
+			return data, err
 		}
-		prefillBeta := c.provider.IsDeepSeek() && len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].IsPrefix
-		httpReq, err := c.makeRequest(ctx, "/chat/completions", body, "application/json", req.AttemptID, prefillBeta)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := c.httpClient.Do(httpReq)
-		if err != nil {
-			return nil, normalizeError(err)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			apiErr := readHTTPError(ctx, resp)
-			_ = resp.Body.Close()
-			if apiErr.Kind != ErrHTTP || !retryOpenAIRequest(&req, resp.StatusCode, apiErr.Body) {
-				return nil, apiErr
-			}
-			lastErr = apiErr
-			continue
-		}
-		data, readErr := readCompletionBody(resp.Body)
-		_ = resp.Body.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		return data, nil
+		lastErr = err
 	}
 	return nil, lastErr
+}
+
+func (c *OpenAI) sendAttempt(ctx context.Context, req *Request) ([]byte, bool, error) {
+	body, err := c.body(*req)
+	if err != nil {
+		return nil, false, err
+	}
+	prefillBeta := c.provider.IsDeepSeek() && len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].IsPrefix
+	httpReq, err := c.makeRequest(ctx, "/chat/completions", body, "application/json", req.AttemptID, prefillBeta)
+	if err != nil {
+		return nil, false, err
+	}
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, false, normalizeError(err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		apiErr := readHTTPError(ctx, resp)
+		_ = resp.Body.Close()
+		if apiErr.Kind != ErrHTTP || !retryOpenAIRequest(req, resp.StatusCode, apiErr.Body) {
+			return nil, false, apiErr
+		}
+		return nil, true, apiErr
+	}
+	data, readErr := readCompletionBody(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	return data, false, nil
 }
 
 // completePayload decodes one non-streaming reply, and reports the raw body so an
@@ -257,46 +264,54 @@ func (c *OpenAI) ModelReasoning(ctx context.Context) (map[string]models.Reasonin
 		return nil, err
 	}
 	var decoded struct {
-		Data []struct {
-			ID        string `json:"id"`
-			Reasoning *struct {
-				SupportedEfforts  []string `json:"supported_efforts"`
-				DefaultEffort     string   `json:"default_effort"`
-				DefaultEnabled    *bool    `json:"default_enabled"`
-				Mandatory         bool     `json:"mandatory"`
-				SupportsMaxTokens bool     `json:"supports_max_tokens"`
-			} `json:"reasoning"`
-		} `json:"data"`
+		Data []openAIModelListing `json:"data"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return nil, &Error{Kind: ErrDecoding, Detail: "模型列表结构不符合预期"}
 	}
 	out := make(map[string]models.ReasoningCapability)
 	for _, item := range decoded.Data {
-		if item.ID == "" || item.Reasoning == nil {
-			continue
+		if capability, ok := openAIReasoningCapability(item); ok {
+			out[item.ID] = capability
 		}
-		capability := models.ReasoningCapability{
-			Mandatory: item.Reasoning.Mandatory,
-			MaxTokens: item.Reasoning.SupportsMaxTokens,
-		}
-		if item.Reasoning.DefaultEnabled != nil {
-			capability.DefaultOn = *item.Reasoning.DefaultEnabled
-		}
-		if level, ok := models.ParseThinkingLevel(item.Reasoning.DefaultEffort); ok {
-			capability.Default = level
-		}
-		for _, name := range item.Reasoning.SupportedEfforts {
-			if level, ok := models.ParseThinkingLevel(name); ok {
-				capability.Supported = append(capability.Supported, level)
-			}
-		}
-		slices.SortFunc(capability.Supported, func(a, b models.ThinkingLevel) int {
-			return a.Rank() - b.Rank()
-		})
-		out[item.ID] = capability
 	}
 	return out, nil
+}
+
+type openAIModelListing struct {
+	ID        string `json:"id"`
+	Reasoning *struct {
+		SupportedEfforts  []string `json:"supported_efforts"`
+		DefaultEffort     string   `json:"default_effort"`
+		DefaultEnabled    *bool    `json:"default_enabled"`
+		Mandatory         bool     `json:"mandatory"`
+		SupportsMaxTokens bool     `json:"supports_max_tokens"`
+	} `json:"reasoning"`
+}
+
+func openAIReasoningCapability(item openAIModelListing) (models.ReasoningCapability, bool) {
+	if item.ID == "" || item.Reasoning == nil {
+		return models.ReasoningCapability{}, false
+	}
+	capability := models.ReasoningCapability{
+		Mandatory: item.Reasoning.Mandatory,
+		MaxTokens: item.Reasoning.SupportsMaxTokens,
+	}
+	if item.Reasoning.DefaultEnabled != nil {
+		capability.DefaultOn = *item.Reasoning.DefaultEnabled
+	}
+	if level, ok := models.ParseThinkingLevel(item.Reasoning.DefaultEffort); ok {
+		capability.Default = level
+	}
+	for _, name := range item.Reasoning.SupportedEfforts {
+		if level, ok := models.ParseThinkingLevel(name); ok {
+			capability.Supported = append(capability.Supported, level)
+		}
+	}
+	slices.SortFunc(capability.Supported, func(a, b models.ThinkingLevel) int {
+		return a.Rank() - b.Rank()
+	})
+	return capability, true
 }
 
 // TestConnection sends a short non-streaming request.

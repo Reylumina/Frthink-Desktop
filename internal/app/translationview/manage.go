@@ -58,52 +58,65 @@ func manageSummaryCard(p Props) {
 			style.FontWeight(600),
 			kit.TextInk(),
 		)
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space6), style.Wrap(true)).Children(func() {
-			manageStat("已译段数", fmt.Sprintf("%d", p.Done))
-			manageStat("总段数", fmt.Sprintf("%d", p.Total))
-			manageStat("原文字数", fmt.Sprintf("%d", p.SourceCharCount))
-			manageStat("AI 译文段", fmt.Sprintf("%d", p.AICount))
-			manageStat("手动导入段", fmt.Sprintf("%d", p.ManualCount))
-		})
+		manageStatsRow(p)
 		ui.Textf("已缓存气泡译文：%d 条", p.BubbleCount).Style(
 			style.FontSize(design.TypeCaptionSize),
 			kit.TextMuted(),
 			style.FontFeatures("tnum"),
 		)
 		kit.HairlineRule()
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
-			ui.Text("当前译文来源").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
-			aiBtn := kit.SecondaryButton("使用 AI 译文")
-			if !p.ManualMode {
-				aiBtn = kit.PrimaryButton("使用 AI 译文")
-			}
-			aiBtn.OnClick(func() {
-				if p.ManualMode {
-					p.ManageOps.SetManualMode(false)
-				}
-			})
-			manualBtn := kit.SecondaryButton("使用手动导入译文")
-			if p.ManualMode {
-				manualBtn = kit.PrimaryButton("使用手动导入译文")
-			}
-			manualBtn.Disabled(p.ManualCount == 0 && !p.ManualMode)
-			manualBtn.OnClick(func() {
-				if !p.ManualMode {
-					p.ManageOps.SetManualMode(true)
-				}
-			})
-		})
+		manageSourceRow(p)
 		kit.HairlineRule()
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
-			exportBtn := kit.PrimaryButton("导出纯文本译文").Disabled(!hasTranslated)
-			if hasTranslated {
-				exportBtn.OnClick(p.ManageOps.ExportText)
-			}
-			importBtn := kit.SecondaryButton("手动导入译文").Disabled(p.Running)
-			if !p.Running {
-				importBtn.OnClick(p.ManageOps.ImportTranslation)
+		manageExportRow(p, hasTranslated)
+	})
+}
+
+func manageStatsRow(p Props) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space6), style.Wrap(true)).Children(func() {
+		manageStat("已译段数", fmt.Sprintf("%d", p.Done))
+		manageStat("总段数", fmt.Sprintf("%d", p.Total))
+		manageStat("原文字数", fmt.Sprintf("%d", p.SourceCharCount))
+		manageStat("AI 译文段", fmt.Sprintf("%d", p.AICount))
+		manageStat("手动导入段", fmt.Sprintf("%d", p.ManualCount))
+	})
+}
+
+func manageSourceRow(p Props) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		ui.Text("当前译文来源").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
+		aiBtn := manageModeButton("使用 AI 译文", !p.ManualMode)
+		aiBtn.OnClick(func() {
+			if p.ManualMode {
+				p.ManageOps.SetManualMode(false)
 			}
 		})
+		manualBtn := manageModeButton("使用手动导入译文", p.ManualMode)
+		manualBtn.Disabled(p.ManualCount == 0 && !p.ManualMode)
+		manualBtn.OnClick(func() {
+			if !p.ManualMode {
+				p.ManageOps.SetManualMode(true)
+			}
+		})
+	})
+}
+
+func manageModeButton(label string, primary bool) ui.Element {
+	if primary {
+		return kit.PrimaryButton(label)
+	}
+	return kit.SecondaryButton(label)
+}
+
+func manageExportRow(p Props, hasTranslated bool) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
+		exportBtn := kit.PrimaryButton("导出纯文本译文").Disabled(!hasTranslated)
+		if hasTranslated {
+			exportBtn.OnClick(p.ManageOps.ExportText)
+		}
+		importBtn := kit.SecondaryButton("手动导入译文").Disabled(p.Running)
+		if !p.Running {
+			importBtn.OnClick(p.ManageOps.ImportTranslation)
+		}
 	})
 }
 
@@ -167,50 +180,66 @@ func manageBubbleTranslationsCard(p Props) {
 
 func manageRemoteTasksCard(p Props) {
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space5), style.Gap(design.Space3)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
-			ui.Text("托管翻译任务").Style(
-				style.FontSize(design.TypeHeadingSize),
-				style.FontWeight(600),
-				kit.TextInk(),
-				style.Grow(1),
-			)
-			if p.RemoteTaskStatus != "" {
-				kit.StatusBadge(p.RemoteTaskStatus, kit.StatusNeutral)
-			}
-		})
+		manageRemoteTasksHeader(p)
 		if !p.RemoteConfigured {
-			ui.Text("尚未配置远端 PC Core 地址，请前往设置 → PC Core 联动完成配对。").Style(
-				style.FontSize(design.TypeSmallSize),
-				kit.TextMuted(),
-				style.Width(style.Fill),
-			)
-			kit.SecondaryButton("前往 PC Core 设置").OnClick(p.ManageOps.OpenPCCoreSettings)
+			manageRemoteUnconfigured(p)
 			return
 		}
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
-			canSubmit := len(p.Plan) > 0 && !p.RemoteTaskBusy
-			submitBtn := kit.PrimaryButton("提交托管翻译").Disabled(!canSubmit)
-			if canSubmit {
-				submitBtn.OnClick(p.ManageOps.SubmitRemoteTask)
-			}
-			refreshBtn := kit.SecondaryButton("刷新任务").Disabled(p.RemoteTaskBusy)
-			if !p.RemoteTaskBusy {
-				refreshBtn.OnClick(p.ManageOps.RefreshRemoteTasks)
-			}
-		})
-		if p.RemoteTaskError != "" {
-			ui.Text(p.RemoteTaskError).Style(style.FontSize(design.TypeCaptionSize), kit.TextDanger())
+		manageRemoteActions(p)
+		manageRemoteTaskList(p)
+	})
+}
+
+func manageRemoteTasksHeader(p Props) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
+		ui.Text("托管翻译任务").Style(
+			style.FontSize(design.TypeHeadingSize),
+			style.FontWeight(600),
+			kit.TextInk(),
+			style.Grow(1),
+		)
+		if p.RemoteTaskStatus != "" {
+			kit.StatusBadge(p.RemoteTaskStatus, kit.StatusNeutral)
 		}
-		if len(p.RemoteTasks) == 0 {
-			ui.Text("暂无托管翻译任务。").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
-			return
+	})
+}
+
+func manageRemoteUnconfigured(p Props) {
+	ui.Text("尚未配置远端 PC Core 地址，请前往设置 → PC Core 联动完成配对。").Style(
+		style.FontSize(design.TypeSmallSize),
+		kit.TextMuted(),
+		style.Width(style.Fill),
+	)
+	kit.SecondaryButton("前往 PC Core 设置").OnClick(p.ManageOps.OpenPCCoreSettings)
+}
+
+func manageRemoteActions(p Props) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
+		canSubmit := len(p.Plan) > 0 && !p.RemoteTaskBusy
+		submitBtn := kit.PrimaryButton("提交托管翻译").Disabled(!canSubmit)
+		if canSubmit {
+			submitBtn.OnClick(p.ManageOps.SubmitRemoteTask)
 		}
-		kit.HairlineRule()
-		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-			for _, task := range p.RemoteTasks {
-				manageTaskRow(task, p.RemoteTaskBusy, p.ManageOps)
-			}
-		})
+		refreshBtn := kit.SecondaryButton("刷新任务").Disabled(p.RemoteTaskBusy)
+		if !p.RemoteTaskBusy {
+			refreshBtn.OnClick(p.ManageOps.RefreshRemoteTasks)
+		}
+	})
+}
+
+func manageRemoteTaskList(p Props) {
+	if p.RemoteTaskError != "" {
+		ui.Text(p.RemoteTaskError).Style(style.FontSize(design.TypeCaptionSize), kit.TextDanger())
+	}
+	if len(p.RemoteTasks) == 0 {
+		ui.Text("暂无托管翻译任务。").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+		return
+	}
+	kit.HairlineRule()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		for _, task := range p.RemoteTasks {
+			manageTaskRow(task, p.RemoteTaskBusy, p.ManageOps)
+		}
 	})
 }
 

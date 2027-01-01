@@ -109,24 +109,28 @@ func (c *paletteController) runCommand(id paletteview.CommandID) {
 		c.host.SaveSession()
 		c.host.Toast("已保存")
 	case paletteview.CommandOpenCurrentWrite:
-		if s := c.host.Session(); s != nil {
-			c.host.switchPage(routeWrite(s.Project.ID))
-		}
+		c.openCurrentSessionRoute(routeWrite, false)
 	case paletteview.CommandOpenCurrentRead:
-		if s := c.host.Session(); s != nil {
-			c.host.switchPage(routeRead(s.Project.ID))
-		}
+		c.openCurrentSessionRoute(routeRead, false)
 	case paletteview.CommandOpenCurrentWorld:
-		if s := c.host.Session(); s != nil {
-			c.host.switchPage(routeWorld(s.Project.ID))
-		}
+		c.openCurrentSessionRoute(routeWorld, false)
 	case paletteview.CommandOpenPromptReview:
-		if s := c.host.Session(); s != nil {
-			c.host.pushPage(routePrompts(s.Project.ID))
-		}
+		c.openCurrentSessionRoute(routePrompts, true)
 	case paletteview.CommandExportCurrent:
 		c.archive.exportCurrentProject()
 	}
+}
+
+func (c *paletteController) openCurrentSessionRoute(route func(projectID string) string, push bool) {
+	s := c.host.Session()
+	if s == nil {
+		return
+	}
+	if push {
+		c.host.pushPage(route(s.Project.ID))
+		return
+	}
+	c.host.switchPage(route(s.Project.ID))
 }
 
 // matches filters the commands by the typed query, keeping the order of

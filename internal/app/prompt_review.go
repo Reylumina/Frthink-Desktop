@@ -28,7 +28,7 @@ type promptReviewHost interface {
 	sessionPersistenceHost
 	Session() *Session
 	contentWidth() float32
-	uiFontFamily() string
+	uiFontSignal() *ui.Signal[string]
 	goBack(string)
 	Toast(string)
 	scheduleSettingsSave()
@@ -64,7 +64,7 @@ func (c *promptReviewController) page(id string) {
 			BlockPreferences: c.settings.settings.PromptBlockPreferences,
 			PipelineExpanded: &c.pipelineExpanded,
 			ContentWidth:     c.host.contentWidth(),
-			UIFont:           c.host.uiFontFamily(),
+			UIFont:           c.host.uiFontSignal(),
 			Narrow:           isNarrow(),
 			Actions:          c,
 			Pipeline:         c,

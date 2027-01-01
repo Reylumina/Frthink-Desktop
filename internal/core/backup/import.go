@@ -21,60 +21,97 @@ func WriteImportedBook(st *store.Store, ownerID string, backup frarchive.Backup)
 	project := backup.Project
 	payload := backup.Payload
 	payload.NormalizeBodyText(0)
-	if text := payload.Manuscript; text != "" && store.ShouldPageBody(text) {
-		chapters := payload.Chapters
-		if len(chapters) == 0 {
-			chapters = models.ScanChapters(text)
-		}
-		meta, err := st.SaveBodyWindow(project.ID, text, 0, 0, 0, chapters)
-		if err != nil {
-			return fmt.Errorf("保存书项目「%s」正文分页失败：%w", project.Title, err)
-		}
-		payload.Manuscript = ""
-		payload.Chapters = meta.Chapters
-		count, units := meta.CharacterCount, meta.UTF16Length
-		project.BodyCharacterCount = &count
-		project.BodyUTF16Length = &units
+	if err := pageImportedBody(st, &project, &payload); err != nil {
+		return err
 	}
+	if err := saveImportedBookCore(st, project, payload); err != nil {
+		return err
+	}
+	return saveImportedBookAssets(st, ownerID, project, backup)
+}
+
+func pageImportedBody(st *store.Store, project *models.Project, payload *models.ProjectPayload) error {
+	text := payload.Manuscript
+	if text == "" || !store.ShouldPageBody(text) {
+		return nil
+	}
+	chapters := payload.Chapters
+	if len(chapters) == 0 {
+		chapters = models.ScanChapters(text)
+	}
+	meta, err := st.SaveBodyWindow(project.ID, text, 0, 0, 0, chapters)
+	if err != nil {
+		return fmt.Errorf("保存书项目「%s」正文分页失败：%w", project.Title, err)
+	}
+	payload.Manuscript = ""
+	payload.Chapters = meta.Chapters
+	count, units := meta.CharacterCount, meta.UTF16Length
+	project.BodyCharacterCount = &count
+	project.BodyUTF16Length = &units
+	return nil
+}
+
+func saveImportedBookCore(st *store.Store, project models.Project, payload models.ProjectPayload) error {
 	if err := st.SaveProject(project); err != nil {
 		return fmt.Errorf("保存书项目「%s」失败：%w", project.Title, err)
 	}
 	if err := st.SavePayload(project.ID, payload); err != nil {
 		return fmt.Errorf("保存书项目「%s」载荷失败：%w", project.Title, err)
 	}
-	if backup.SourceText != "" {
-		if err := st.SaveSource(project.ID, backup.SourceText); err != nil {
-			return fmt.Errorf("保存书项目「%s」翻译原文失败：%w", project.Title, err)
-		}
+	return nil
+}
+
+func saveImportedBookAssets(st *store.Store, ownerID string, project models.Project, backup frarchive.Backup) error {
+	if err := saveImportedSource(st, project, backup.SourceText); err != nil {
+		return err
 	}
-	if len(backup.Translations) > 0 {
-		translations := make([]models.TranslationSegment, 0, len(backup.Translations))
-		for _, segment := range backup.Translations {
-			segment.Project = project.ID
-			segment.Owner = ownerID
-			if segment.ID == "" {
-				segment.ID = models.NewID()
-			}
-			translations = append(translations, segment)
-		}
-		if err := st.SaveTranslations(project.ID, translations); err != nil {
-			return fmt.Errorf("保存书项目「%s」译文失败：%w", project.Title, err)
-		}
+	if err := saveImportedTranslations(st, ownerID, project, backup.Translations); err != nil {
+		return err
 	}
-	if len(backup.Narrative) > 0 && string(backup.Narrative) != "null" {
-		if err := st.SaveNarrative(project.ID, backup.Narrative); err != nil {
-			return fmt.Errorf("保存书项目「%s」剧情线失败：%w", project.Title, err)
-		}
+	if err := saveImportedRawAsset(project, backup.Narrative, "剧情线", st.SaveNarrative); err != nil {
+		return err
 	}
-	if len(backup.StoryGraph) > 0 && string(backup.StoryGraph) != "null" {
-		if err := st.SaveStoryGraph(project.ID, backup.StoryGraph); err != nil {
-			return fmt.Errorf("保存书项目「%s」故事图失败：%w", project.Title, err)
-		}
+	if err := saveImportedRawAsset(project, backup.StoryGraph, "故事图", st.SaveStoryGraph); err != nil {
+		return err
 	}
-	if len(backup.RoleplayArchive) > 0 && string(backup.RoleplayArchive) != "null" {
-		if err := st.SaveRoleplayArchiveRaw(project.ID, backup.RoleplayArchive); err != nil {
-			return fmt.Errorf("保存书项目「%s」演绎存档失败：%w", project.Title, err)
+	return saveImportedRawAsset(project, backup.RoleplayArchive, "演绎存档", st.SaveRoleplayArchiveRaw)
+}
+
+func saveImportedSource(st *store.Store, project models.Project, source string) error {
+	if source == "" {
+		return nil
+	}
+	if err := st.SaveSource(project.ID, source); err != nil {
+		return fmt.Errorf("保存书项目「%s」翻译原文失败：%w", project.Title, err)
+	}
+	return nil
+}
+
+func saveImportedTranslations(st *store.Store, ownerID string, project models.Project, segments []models.TranslationSegment) error {
+	if len(segments) == 0 {
+		return nil
+	}
+	translations := make([]models.TranslationSegment, 0, len(segments))
+	for _, segment := range segments {
+		segment.Project = project.ID
+		segment.Owner = ownerID
+		if segment.ID == "" {
+			segment.ID = models.NewID()
 		}
+		translations = append(translations, segment)
+	}
+	if err := st.SaveTranslations(project.ID, translations); err != nil {
+		return fmt.Errorf("保存书项目「%s」译文失败：%w", project.Title, err)
+	}
+	return nil
+}
+
+func saveImportedRawAsset(project models.Project, raw []byte, label string, save func(string, []byte) error) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if err := save(project.ID, raw); err != nil {
+		return fmt.Errorf("保存书项目「%s」%s失败：%w", project.Title, label, err)
 	}
 	return nil
 }
@@ -208,6 +245,36 @@ func previewMergedTombstones(existing, incoming []models.ProjectDeletionTombston
 // shared sources inside one staged transaction. Any failure restores the
 // previous store contents and leaves the library as it was.
 func ExecuteImport(st *store.Store, plan *frarchive.FullBackupPlan, job *ImportJob) ([]models.UniverseEntry, int, error) {
+	txn, err := BeginTransaction(st, collectImportTxnIDs(job, plan))
+	if err != nil {
+		return nil, 0, err
+	}
+	defer txn.Close()
+	run := &importExecution{
+		st:     st,
+		plan:   plan,
+		job:    job,
+		txn:    txn,
+		shared: make([]models.UniverseEntry, 0),
+	}
+	if err := run.capturePaths(); err != nil {
+		return run.rollback(err)
+	}
+	if err := run.writeProjects(); err != nil {
+		return run.rollback(err)
+	}
+	if err := run.applyTombstones(); err != nil {
+		return run.rollback(err)
+	}
+	if job.HasShared {
+		if err := importSharedSources(st, plan, job); err != nil {
+			return run.rollback(err)
+		}
+	}
+	return run.shared, run.imported, nil
+}
+
+func collectImportTxnIDs(job *ImportJob, plan *frarchive.FullBackupPlan) []string {
 	txnIDs := make([]string, 0, len(job.DeleteProjects)+plan.KeptProjects())
 	seen := make(map[string]bool, cap(txnIDs))
 	for _, project := range job.DeleteProjects {
@@ -222,77 +289,101 @@ func ExecuteImport(st *store.Store, plan *frarchive.FullBackupPlan, job *ImportJ
 			txnIDs = append(txnIDs, id)
 		}
 	}
-	txn, err := BeginTransaction(st, txnIDs)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer txn.Close()
+	return txnIDs
+}
 
-	var snapshots []SavedPath
-	capture := func(path string) error {
-		snapshot, snapErr := txn.CapturePath(path)
-		if snapErr != nil {
-			return snapErr
-		}
-		snapshots = append(snapshots, snapshot)
-		return nil
-	}
-	if job.HasShared {
-		if err := capture(filepath.Join(st.Root, "shared-sources.json")); err != nil {
-			return nil, 0, txn.RollbackResult(err, snapshots...)
-		}
-		if err := capture(filepath.Join(st.Root, "shared-sources")); err != nil {
-			return nil, 0, txn.RollbackResult(err, snapshots...)
-		}
-	}
-	if job.HasTombstoneWork {
-		if err := capture(filepath.Join(st.Root, "deletion_tombstones.json")); err != nil {
-			return nil, 0, txn.RollbackResult(err, snapshots...)
-		}
-	}
-	rollback := func(cause error) ([]models.UniverseEntry, int, error) {
-		return nil, 0, txn.RollbackResult(cause, snapshots...)
-	}
+type importExecution struct {
+	st        *store.Store
+	plan      *frarchive.FullBackupPlan
+	job       *ImportJob
+	txn       *Transaction
+	snapshots []SavedPath
+	shared    []models.UniverseEntry
+	imported  int
+}
 
-	shared := make([]models.UniverseEntry, 0)
-	imported := 0
-	if err := plan.EachProject(func(backup frarchive.Backup) error {
-		if err := WriteImportedBook(st, job.OwnerID, backup); err != nil {
+func (e *importExecution) rollback(cause error) ([]models.UniverseEntry, int, error) {
+	return nil, 0, e.txn.RollbackResult(cause, e.snapshots...)
+}
+
+func (e *importExecution) capturePaths() error {
+	if e.job.HasShared {
+		if err := e.capturePath(filepath.Join(e.st.Root, "shared-sources.json")); err != nil {
 			return err
 		}
-		shared = append(shared, backup.UniverseEntries...)
-		imported++
+		if err := e.capturePath(filepath.Join(e.st.Root, "shared-sources")); err != nil {
+			return err
+		}
+	}
+	if e.job.HasTombstoneWork {
+		return e.capturePath(filepath.Join(e.st.Root, "deletion_tombstones.json"))
+	}
+	return nil
+}
+
+func (e *importExecution) capturePath(path string) error {
+	snapshot, err := e.txn.CapturePath(path)
+	if err != nil {
+		return err
+	}
+	e.snapshots = append(e.snapshots, snapshot)
+	return nil
+}
+
+func (e *importExecution) writeProjects() error {
+	return e.plan.EachProject(func(backup frarchive.Backup) error {
+		if err := WriteImportedBook(e.st, e.job.OwnerID, backup); err != nil {
+			return err
+		}
+		e.shared = append(e.shared, backup.UniverseEntries...)
+		e.imported++
 		return nil
-	}); err != nil {
-		return rollback(err)
+	})
+}
+
+func (e *importExecution) applyTombstones() error {
+	if !e.job.HasTombstoneWork {
+		return nil
 	}
-	if job.HasTombstoneWork {
-		if _, err := st.MergeDeletionTombstones(job.IncomingTombstones); err != nil {
-			return rollback(err)
-		}
-		for _, id := range job.ClearTombstones {
-			if err := st.ClearDeletionTombstone(id); err != nil {
-				return rollback(err)
-			}
-		}
-		for _, project := range job.DeleteProjects {
-			if err := st.DeleteProject(project.ID); err != nil {
-				return rollback(err)
-			}
+	if _, err := e.st.MergeDeletionTombstones(e.job.IncomingTombstones); err != nil {
+		return err
+	}
+	for _, id := range e.job.ClearTombstones {
+		if err := e.st.ClearDeletionTombstone(id); err != nil {
+			return err
 		}
 	}
-	if job.HasShared {
-		if err := importSharedSources(st, plan, job); err != nil {
-			return rollback(err)
+	for _, project := range e.job.DeleteProjects {
+		if err := e.st.DeleteProject(project.ID); err != nil {
+			return err
 		}
 	}
-	return shared, imported, nil
+	return nil
 }
 
 // importSharedSources writes each archive document's content to its own store
 // file while only keeping metadata in memory, then writes the merged index.
 func importSharedSources(st *store.Store, plan *frarchive.FullBackupPlan, job *ImportJob) error {
-	candidate := slices.Clone(job.LocalSources)
+	candidate, byID := cloneSharedSourceCandidate(job.LocalSources)
+	runes := cloneMapOrDefault(job.LocalRunes, len(candidate))
+	previews := cloneMapOrDefault(job.LocalPreviews, len(candidate))
+	seedLocalSharedStats(candidate, runes, previews)
+	if err := plan.EachSharedSource(func(doc models.LocalSourceDocument) error {
+		return mergeArchivedSharedSource(st, &candidate, byID, runes, previews, doc)
+	}); err != nil {
+		return err
+	}
+	if err := st.SaveSharedSourcesWithStats(candidate, runes, previews); err != nil {
+		return err
+	}
+	job.SharedCandidate = candidate
+	job.SharedRunes = runes
+	job.SharedPreviews = previews
+	return nil
+}
+
+func cloneSharedSourceCandidate(sources []models.LocalSourceDocument) ([]models.LocalSourceDocument, map[string]int) {
+	candidate := slices.Clone(sources)
 	byID := make(map[string]int, len(candidate))
 	for i := range candidate {
 		if candidate[i].ID == "" {
@@ -300,14 +391,17 @@ func importSharedSources(st *store.Store, plan *frarchive.FullBackupPlan, job *I
 		}
 		byID[candidate[i].ID] = i
 	}
-	runes := maps.Clone(job.LocalRunes)
-	if runes == nil {
-		runes = make(map[string]int, len(candidate))
+	return candidate, byID
+}
+
+func cloneMapOrDefault[K comparable, V any](source map[K]V, capacity int) map[K]V {
+	if source == nil {
+		return make(map[K]V, capacity)
 	}
-	previews := maps.Clone(job.LocalPreviews)
-	if previews == nil {
-		previews = make(map[string]string, len(candidate))
-	}
+	return maps.Clone(source)
+}
+
+func seedLocalSharedStats(candidate []models.LocalSourceDocument, runes map[string]int, previews map[string]string) {
 	for i := range candidate {
 		doc := &candidate[i]
 		if doc.Content != "" {
@@ -320,37 +414,36 @@ func importSharedSources(st *store.Store, plan *frarchive.FullBackupPlan, job *I
 			previews[doc.ID] = ""
 		}
 	}
-	if err := plan.EachSharedSource(func(doc models.LocalSourceDocument) error {
-		if doc.ID == "" {
-			doc.ID = models.NewID()
-		}
-		content := doc.Content
-		doc.Content = ""
-		if index, ok := byID[doc.ID]; ok {
-			if doc.ImportedAt <= candidate[index].ImportedAt {
-				return nil
-			}
-			if err := storeSharedSourceContent(st, doc.ID, content, runes, previews); err != nil {
-				return err
-			}
-			candidate[index] = doc
+}
+
+func mergeArchivedSharedSource(
+	st *store.Store,
+	candidate *[]models.LocalSourceDocument,
+	byID map[string]int,
+	runes map[string]int,
+	previews map[string]string,
+	doc models.LocalSourceDocument,
+) error {
+	if doc.ID == "" {
+		doc.ID = models.NewID()
+	}
+	content := doc.Content
+	doc.Content = ""
+	if index, ok := byID[doc.ID]; ok {
+		if doc.ImportedAt <= (*candidate)[index].ImportedAt {
 			return nil
 		}
 		if err := storeSharedSourceContent(st, doc.ID, content, runes, previews); err != nil {
 			return err
 		}
-		byID[doc.ID] = len(candidate)
-		candidate = append(candidate, doc)
+		(*candidate)[index] = doc
 		return nil
-	}); err != nil {
+	}
+	if err := storeSharedSourceContent(st, doc.ID, content, runes, previews); err != nil {
 		return err
 	}
-	if err := st.SaveSharedSourcesWithStats(candidate, runes, previews); err != nil {
-		return err
-	}
-	job.SharedCandidate = candidate
-	job.SharedRunes = runes
-	job.SharedPreviews = previews
+	byID[doc.ID] = len(*candidate)
+	*candidate = append(*candidate, doc)
 	return nil
 }
 

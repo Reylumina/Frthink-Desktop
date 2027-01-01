@@ -9,98 +9,159 @@ import (
 
 // WorldRefreshMessages builds the character extraction request.
 func WorldRefreshMessages(existingCharacters []models.CharacterCard, existingStyleTemplate, digest string, incremental, wholeText bool, segment *Segment, targetCharacter, worldBuildInstruction string) []models.LLMMessage {
-	segmentSuffix := "1"
+	in := newWorldRefreshPromptInput(existingCharacters, existingStyleTemplate, digest, incremental, wholeText, segment, targetCharacter, worldBuildInstruction)
+	messages := make([]models.LLMMessage, 0, 2)
+	if system := SystemPrompt(in.systemBlocks()); system != "" {
+		messages = append(messages, models.SystemMessage(system))
+	}
+	messages = append(messages, models.UserMessage(in.userInstruction()))
+	return messages
+}
+
+type worldRefreshPromptInput struct {
+	existingStyleTemplate string
+	digest                string
+	digestHash            string
+	segment               *Segment
+	segmentSuffix         string
+	incremental           bool
+	wholeText             bool
+	characterLines        []string
+	targetCharacter       string
+	worldBuildInstruction string
+}
+
+func newWorldRefreshPromptInput(existingCharacters []models.CharacterCard, existingStyleTemplate, digest string, incremental, wholeText bool, segment *Segment, targetCharacter, worldBuildInstruction string) worldRefreshPromptInput {
+	in := worldRefreshPromptInput{
+		existingStyleTemplate: existingStyleTemplate,
+		digest:                digest,
+		segment:               segment,
+		segmentSuffix:         "1",
+		incremental:           incremental,
+		wholeText:             wholeText,
+		targetCharacter:       targetCharacter,
+		worldBuildInstruction: worldBuildInstruction,
+	}
 	if segment != nil {
-		segmentSuffix = strconv.Itoa(segment.Index)
+		in.segmentSuffix = strconv.Itoa(segment.Index)
 	}
-	var digestHash string
 	if digest != "" || len(existingCharacters) > 0 {
-		digestHash = ShortHash(digest)
+		in.digestHash = ShortHash(digest)
 	}
-	characterLines := make([]string, 0, len(existingCharacters))
+	in.characterLines = make([]string, 0, len(existingCharacters))
 	for _, card := range existingCharacters {
-		characterLines = append(characterLines, CharacterBaseline(card))
+		in.characterLines = append(in.characterLines, CharacterBaseline(card))
 	}
+	return in
+}
+
+func (in worldRefreshPromptInput) systemBlocks() []PromptBlock {
 	var blocks []PromptBlock
-	blocks = append(blocks, PromptBlock{
+	blocks = append(blocks, in.contractBlock())
+	if block, ok := in.instructionBlock(); ok {
+		blocks = append(blocks, block)
+	}
+	if block, ok := in.incrementalBaselineBlock(); ok {
+		blocks = append(blocks, block)
+	}
+	if block, ok := in.digestBlock(); ok {
+		blocks = append(blocks, block)
+	}
+	if block, ok := in.existingCharactersBlock(); ok {
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+func (in worldRefreshPromptInput) contractBlock() PromptBlock {
+	return PromptBlock{
 		Key:      TaskOutputContractKey,
 		Category: CategoryAgentPrompt,
 		Title:    TaskOutputContractTitle,
-		Body:     CharacterJSONContract(false, targetCharacter, incremental),
+		Body:     CharacterJSONContract(false, in.targetCharacter, in.incremental),
 		Locked:   true,
-	})
-	instruction := worldBuildInstruction
+	}
+}
+
+func (in worldRefreshPromptInput) instructionBlock() (PromptBlock, bool) {
+	instruction := in.worldBuildInstruction
 	if instruction == "" {
 		instruction = WorldBuildInstructionDefault
 	}
-	if instruction != "" {
-		blocks = append(blocks, PromptBlock{
-			Key:      "setting:world-build-instruction",
-			Category: CategoryAgentPrompt,
-			Title:    "世界建立要求",
-			Body:     instruction,
-			Locked:   true,
-		})
+	if instruction == "" {
+		return PromptBlock{}, false
 	}
-	if incremental {
-		baseline := make([]string, 0, 2)
-		if len(characterLines) > 0 {
-			baseline = append(baseline, strings.Join(characterLines, "\n"))
-		}
-		if existingStyleTemplate != "" {
-			baseline = append(baseline, existingStyleTemplate)
-		}
-		if len(baseline) > 0 {
-			blocks = append(blocks, PromptBlock{
-				Key:      ReadonlyIncrementalBaselineKey,
-				Category: CategoryWorldbook,
-				Title:    ReadonlyIncrementalBaselineTitle,
-				Body:     strings.Join(baseline, "\n\n"),
-				Locked:   true,
-			})
-		}
-	}
-	if digest != "" {
-		key := "task:character-extraction:" + digestHash + ":" + segmentSuffix
-		if wholeText {
-			key = "task:whole-manuscript:" + digestHash
-		}
-		body := SegmentBody(digest, segment)
-		if wholeText {
-			body = digest
-		}
-		blocks = append(blocks, PromptBlock{
-			Key:      key,
-			Category: CategoryAuthoritativeBody,
-			Title:    "正文",
-			Body:     body,
-			Locked:   true,
-		})
-	}
-	if len(characterLines) > 0 {
-		blocks = append(blocks, PromptBlock{
-			Key:      "task:existing-character-cards:" + digestHash + ":" + segmentSuffix,
-			Category: CategoryCharacter,
-			Title:    ExistingCharacterCardsTitle,
-			Body:     strings.Join(characterLines, "\n"),
-			Locked:   true,
-		})
-	}
+	return PromptBlock{
+		Key:      "setting:world-build-instruction",
+		Category: CategoryAgentPrompt,
+		Title:    "世界建立要求",
+		Body:     instruction,
+		Locked:   true,
+	}, true
+}
 
-	instructionText := ""
-	if wholeText {
-		instructionText = WholeTextWorldRefreshInstruction
-		if incremental {
-			instructionText += IncrementalRefreshClause
-		}
-	} else {
-		instructionText = SegmentExtractionMessage(incremental, segment)
+func (in worldRefreshPromptInput) incrementalBaselineBlock() (PromptBlock, bool) {
+	if !in.incremental {
+		return PromptBlock{}, false
 	}
+	baseline := make([]string, 0, 2)
+	if len(in.characterLines) > 0 {
+		baseline = append(baseline, strings.Join(in.characterLines, "\n"))
+	}
+	if in.existingStyleTemplate != "" {
+		baseline = append(baseline, in.existingStyleTemplate)
+	}
+	if len(baseline) == 0 {
+		return PromptBlock{}, false
+	}
+	return PromptBlock{
+		Key:      ReadonlyIncrementalBaselineKey,
+		Category: CategoryWorldbook,
+		Title:    ReadonlyIncrementalBaselineTitle,
+		Body:     strings.Join(baseline, "\n\n"),
+		Locked:   true,
+	}, true
+}
 
-	messages := make([]models.LLMMessage, 0, 2)
-	if system := SystemPrompt(blocks); system != "" {
-		messages = append(messages, models.SystemMessage(system))
+func (in worldRefreshPromptInput) digestBlock() (PromptBlock, bool) {
+	if in.digest == "" {
+		return PromptBlock{}, false
 	}
-	messages = append(messages, models.UserMessage(instructionText))
-	return messages
+	key := "task:character-extraction:" + in.digestHash + ":" + in.segmentSuffix
+	body := SegmentBody(in.digest, in.segment)
+	if in.wholeText {
+		key = "task:whole-manuscript:" + in.digestHash
+		body = in.digest
+	}
+	return PromptBlock{
+		Key:      key,
+		Category: CategoryAuthoritativeBody,
+		Title:    "正文",
+		Body:     body,
+		Locked:   true,
+	}, true
+}
+
+func (in worldRefreshPromptInput) existingCharactersBlock() (PromptBlock, bool) {
+	if len(in.characterLines) == 0 {
+		return PromptBlock{}, false
+	}
+	return PromptBlock{
+		Key:      "task:existing-character-cards:" + in.digestHash + ":" + in.segmentSuffix,
+		Category: CategoryCharacter,
+		Title:    ExistingCharacterCardsTitle,
+		Body:     strings.Join(in.characterLines, "\n"),
+		Locked:   true,
+	}, true
+}
+
+func (in worldRefreshPromptInput) userInstruction() string {
+	if !in.wholeText {
+		return SegmentExtractionMessage(in.incremental, in.segment)
+	}
+	instruction := WholeTextWorldRefreshInstruction
+	if in.incremental {
+		instruction += IncrementalRefreshClause
+	}
+	return instruction
 }

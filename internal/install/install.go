@@ -110,77 +110,119 @@ type Progress struct {
 // directory behind rather than pretending to have succeeded.
 func Install(ctx context.Context, opt Options, host Host) <-chan Progress {
 	out := make(chan Progress, 16)
+	run := &installRun{ctx: ctx, out: out, opt: opt, host: host}
 	go func() {
 		defer close(out)
-		report := func(p Phase, f float64) bool {
-			// Check the context before offering the report: a buffered send and
-			// a canceled context are both ready, and Go picks either one, so
-			// relying on the select alone would let a canceled run continue.
-			if ctx.Err() != nil {
-				return false
-			}
-			select {
-			case out <- Progress{Phase: p, Fraction: f}:
-				return true
-			case <-ctx.Done():
-				return false
-			}
-		}
-		fail := func(p Phase, err error) {
-			select {
-			case out <- Progress{Phase: p, Err: err}:
-			case <-ctx.Done():
-			}
-		}
-
-		if err := validateOptions(opt); err != nil {
-			fail(PhasePrepare, err)
-			return
-		}
-		if !report(PhasePrepare, 0.05) {
-			return
-		}
-		if err := host.MkdirAll(opt.TargetDir); err != nil {
-			fail(PhasePrepare, fmt.Errorf("创建安装目录失败：%w", err))
-			return
-		}
-
-		exePath := filepath.Join(opt.TargetDir, opt.Executable)
-		if err := host.WriteFile(exePath, opt.Payload); err != nil {
-			fail(PhaseWrite, fmt.Errorf("写入程序失败：%w", err))
-			return
-		}
-		uninstaller := filepath.Join(opt.TargetDir, "uninstall.cmd")
-		if err := host.WriteFile(uninstaller, []byte(uninstallScript(opt))); err != nil {
-			fail(PhaseWrite, fmt.Errorf("写入卸载脚本失败：%w", err))
-			return
-		}
-		if !report(PhaseWrite, 0.60) {
-			return
-		}
-
-		if opt.CreateShortcut {
-			for _, shortcut := range shortcutSpecs(opt, exePath) {
-				if err := host.CreateShortcut(shortcut); err != nil {
-					fail(PhaseShortcut, fmt.Errorf("创建快捷方式失败：%w", err))
-					return
-				}
-			}
-		}
-		if !report(PhaseShortcut, 0.75) {
-			return
-		}
-
-		if err := host.WriteRegistry(opt.registryKey(), uninstallValues(opt, exePath)); err != nil {
-			fail(PhaseRegister, fmt.Errorf("写注册表失败：%w", err))
-			return
-		}
-		if !report(PhaseRegister, 0.92) {
-			return
-		}
-		report(PhaseDone, 1)
+		runInstall(run)
 	}()
 	return out
+}
+
+type installRun struct {
+	ctx  context.Context
+	out  chan<- Progress
+	opt  Options
+	host Host
+}
+
+func runInstall(run *installRun) {
+	ok, err := run.prepare()
+	if err != nil {
+		run.fail(PhasePrepare, err)
+		return
+	}
+	if !ok {
+		return
+	}
+	exePath, ok, err := run.writeProgram()
+	if err != nil {
+		run.fail(PhaseWrite, err)
+		return
+	}
+	if !ok {
+		return
+	}
+	if ok, err = run.createShortcuts(exePath); err != nil {
+		run.fail(PhaseShortcut, err)
+		return
+	} else if !ok {
+		return
+	}
+	if ok, err = run.register(exePath); err != nil {
+		run.fail(PhaseRegister, err)
+		return
+	} else if !ok {
+		return
+	}
+	run.report(PhaseDone, 1)
+}
+
+func (r *installRun) report(p Phase, f float64) bool {
+	// Check the context before offering the report: a buffered send and
+	// a canceled context are both ready, and Go picks either one, so
+	// relying on the select alone would let a canceled run continue.
+	if r.ctx.Err() != nil {
+		return false
+	}
+	select {
+	case r.out <- Progress{Phase: p, Fraction: f}:
+		return true
+	case <-r.ctx.Done():
+		return false
+	}
+}
+
+func (r *installRun) fail(p Phase, err error) {
+	select {
+	case r.out <- Progress{Phase: p, Err: err}:
+	case <-r.ctx.Done():
+	}
+}
+
+func (r *installRun) prepare() (bool, error) {
+	if err := validateOptions(r.opt); err != nil {
+		return false, err
+	}
+	if !r.report(PhasePrepare, 0.05) {
+		return false, nil
+	}
+	if err := r.host.MkdirAll(r.opt.TargetDir); err != nil {
+		return false, fmt.Errorf("创建安装目录失败：%w", err)
+	}
+	return true, nil
+}
+
+func (r *installRun) writeProgram() (string, bool, error) {
+	exePath := filepath.Join(r.opt.TargetDir, r.opt.Executable)
+	if err := r.host.WriteFile(exePath, r.opt.Payload); err != nil {
+		return "", false, fmt.Errorf("写入程序失败：%w", err)
+	}
+	uninstaller := filepath.Join(r.opt.TargetDir, "uninstall.cmd")
+	if err := r.host.WriteFile(uninstaller, []byte(uninstallScript(r.opt))); err != nil {
+		return "", false, fmt.Errorf("写入卸载脚本失败：%w", err)
+	}
+	if !r.report(PhaseWrite, 0.60) {
+		return "", false, nil
+	}
+	return exePath, true, nil
+}
+
+func (r *installRun) createShortcuts(exePath string) (bool, error) {
+	if r.opt.CreateShortcut {
+		for _, shortcut := range shortcutSpecs(r.opt, exePath) {
+			if err := r.host.CreateShortcut(shortcut); err != nil {
+				return false, fmt.Errorf("创建快捷方式失败：%w", err)
+			}
+		}
+	}
+	return r.report(PhaseShortcut, 0.75), nil
+}
+
+func (r *installRun) register(exePath string) (bool, error) {
+	if err := r.host.WriteRegistry(r.opt.registryKey(), uninstallValues(r.opt, exePath)); err != nil {
+		return false, fmt.Errorf("写注册表失败：%w", err)
+	}
+	return r.report(PhaseRegister, 0.92), nil
 }
 
 // validateOptions rejects a run that cannot succeed before anything touches the disk.

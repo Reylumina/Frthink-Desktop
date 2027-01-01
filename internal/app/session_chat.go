@@ -35,23 +35,6 @@ func (s *Session) SelectVariant(host sessionChatHost, messageID string, delta in
 	host.bumpSignal(&s.chatRev)
 }
 
-// WithdrawFrom removes a message and every message after it and returns what it
-// removed with the index it started at, so the caller can put it back.
-func (s *Session) WithdrawFrom(messageID string) ([]models.ChatMessage, int) {
-	return runtime.WithdrawFrom(&s.Payload, messageID)
-}
-
-// RestoreMessages puts a withdrawn stretch back where it was.
-func (s *Session) RestoreMessages(messages []models.ChatMessage, index int) {
-	runtime.RestoreMessages(&s.Payload, messages, index)
-}
-
-// KeepOnlySelectedVariant keeps the reply the author is looking at and drops the
-// regenerations.
-func (s *Session) KeepOnlySelectedVariant(messageID string) {
-	runtime.KeepOnlySelectedVariant(&s.Payload, messageID)
-}
-
 // DeleteSelectedVariant removes the reply on screen and keeps the other
 // regenerations, deleting the whole message when it is the last variant left.
 func (s *Session) DeleteSelectedVariant(host sessionChatHost, messageID string) {

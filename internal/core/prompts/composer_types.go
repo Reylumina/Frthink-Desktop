@@ -84,36 +84,62 @@ func ScopeLabel(scope PromptScope) string {
 // ClassifySource classifies a RequestSnapshot source ID into its
 // prompt category and lifecycle scope.
 func ClassifySource(source string) (PromptCategory, PromptScope) {
-	switch {
-	case source == "task:writing-pov":
-		return CategoryAgentPrompt, ScopeCurrentTurn
-	case source == "preset:global":
-		return CategoryPreset, ScopeGlobal
-	case source == "preference:style" || source == "rules:ai-flavor":
-		return CategoryAIFlavorRules, ScopeGlobal
-	case source == "body:authoritative":
-		return CategoryAuthoritativeBody, ScopeProject
-	case source == "summary:long-term" || strings.HasPrefix(source, "summary:conversation:"):
-		return CategoryChatHistory, ScopeProject
-	case strings.HasPrefix(source, "assistant:project:"):
-		return CategoryAgentPrompt, ScopeProject
-	case strings.HasPrefix(source, "skill:style:"):
-		return CategorySkill, ScopeProject
-	case strings.HasPrefix(source, "skill:"):
-		return CategorySkill, ScopeGlobal
-	case strings.HasPrefix(source, "universe:") || strings.HasPrefix(source, "corpus:"):
-		return CategoryWorldbook, ScopeGlobal
-	case strings.HasPrefix(source, "world:") || strings.HasPrefix(source, "worldbook:") || strings.HasPrefix(source, "sourceDoc:") || strings.HasPrefix(source, "narrative:"):
-		return CategoryWorldbook, ScopeProject
-	case strings.HasPrefix(source, "character:") || strings.HasPrefix(source, "character/"):
-		return CategoryCharacter, ScopeProject
-	case strings.HasPrefix(source, "worldbook/") || strings.HasPrefix(source, "narrative/") || strings.HasPrefix(source, "corpus/"):
-		return CategoryWorldbook, ScopeProject
-	case strings.HasPrefix(source, "task:"):
-		return CategoryAgentPrompt, ScopeCurrentTurn
-	default:
-		return "", ScopeUnknown
+	if category, scope, ok := classifyExactSource(source); ok {
+		return category, scope
 	}
+	return classifyPrefixSource(source)
+}
+
+func classifyExactSource(source string) (PromptCategory, PromptScope, bool) {
+	switch source {
+	case "task:writing-pov":
+		return CategoryAgentPrompt, ScopeCurrentTurn, true
+	case "preset:global":
+		return CategoryPreset, ScopeGlobal, true
+	case "preference:style", "rules:ai-flavor":
+		return CategoryAIFlavorRules, ScopeGlobal, true
+	case "body:authoritative":
+		return CategoryAuthoritativeBody, ScopeProject, true
+	case "summary:long-term":
+		return CategoryChatHistory, ScopeProject, true
+	default:
+		return "", ScopeUnknown, false
+	}
+}
+
+type sourcePrefixRule struct {
+	prefixes []string
+	category PromptCategory
+	scope    PromptScope
+}
+
+func classifyPrefixSource(source string) (PromptCategory, PromptScope) {
+	rules := [...]sourcePrefixRule{
+		{prefixes: []string{"summary:conversation:"}, category: CategoryChatHistory, scope: ScopeProject},
+		{prefixes: []string{"assistant:project:"}, category: CategoryAgentPrompt, scope: ScopeProject},
+		{prefixes: []string{"skill:style:"}, category: CategorySkill, scope: ScopeProject},
+		{prefixes: []string{"skill:"}, category: CategorySkill, scope: ScopeGlobal},
+		{prefixes: []string{"universe:", "corpus:"}, category: CategoryWorldbook, scope: ScopeGlobal},
+		{prefixes: []string{"world:", "worldbook:", "sourceDoc:", "narrative:"}, category: CategoryWorldbook, scope: ScopeProject},
+		{prefixes: []string{"character:", "character/"}, category: CategoryCharacter, scope: ScopeProject},
+		{prefixes: []string{"worldbook/", "narrative/", "corpus/"}, category: CategoryWorldbook, scope: ScopeProject},
+		{prefixes: []string{"task:"}, category: CategoryAgentPrompt, scope: ScopeCurrentTurn},
+	}
+	for _, rule := range rules {
+		if hasAnySourcePrefix(source, rule.prefixes) {
+			return rule.category, rule.scope
+		}
+	}
+	return "", ScopeUnknown
+}
+
+func hasAnySourcePrefix(source string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(source, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // StyleExample is one reference excerpt attached to a style skill block.

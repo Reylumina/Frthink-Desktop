@@ -151,28 +151,7 @@ func newPCCoreTranslationFunc(ai *ProviderRuntime, load PCCoreProviderLoader) pc
 		if err != nil {
 			return "", err
 		}
-		llmReq := workflow.BuildTranslationRequest(provider)
-		if model := strings.TrimPrefix(strings.TrimSpace(req.Model), pccore.CoreLocalModelPrefix); model != "" {
-			llmReq.Model = model
-		}
-		if req.OutputLimit != nil && *req.OutputLimit > 0 {
-			llmReq.MaxTokens = *req.OutputLimit
-		}
-		var glossary []models.TranslationGlossaryEntry
-		if len(req.TranslationTerms) > 0 {
-			glossary = make([]models.TranslationGlossaryEntry, 0, len(req.TranslationTerms))
-			for src, dst := range req.TranslationTerms {
-				if strings.TrimSpace(src) == "" {
-					continue
-				}
-				glossary = append(glossary, models.TranslationGlossaryEntry{Source: src, Target: dst})
-			}
-		}
-		glossaryIndex := models.CompileGlossary(glossary)
-		_, llmReq.Messages = prompts.TranslationWithGlossaryHits(
-			chunk,
-			glossaryIndex.Match(chunk, models.MaxTranslationGlossaryHitsPerSegment),
-		)
+		llmReq := buildPCCoreTranslationRequest(provider, req, chunk)
 		client := ai.NewClient(provider, apiKey)
 		text, err := client.Complete(ctx, llmReq)
 		if err != nil {
@@ -180,6 +159,40 @@ func newPCCoreTranslationFunc(ai *ProviderRuntime, load PCCoreProviderLoader) pc
 		}
 		return strings.TrimSpace(text), nil
 	}
+}
+
+func buildPCCoreTranslationRequest(
+	provider models.ProviderSetting,
+	req pccore.TranslationTaskRequest,
+	chunk string,
+) llm.Request {
+	llmReq := workflow.BuildTranslationRequest(provider)
+	if model := strings.TrimPrefix(strings.TrimSpace(req.Model), pccore.CoreLocalModelPrefix); model != "" {
+		llmReq.Model = model
+	}
+	if req.OutputLimit != nil && *req.OutputLimit > 0 {
+		llmReq.MaxTokens = *req.OutputLimit
+	}
+	glossaryIndex := models.CompileGlossary(translationGlossaryEntries(req.TranslationTerms))
+	_, llmReq.Messages = prompts.TranslationWithGlossaryHits(
+		chunk,
+		glossaryIndex.Match(chunk, models.MaxTranslationGlossaryHitsPerSegment),
+	)
+	return llmReq
+}
+
+func translationGlossaryEntries(terms map[string]string) []models.TranslationGlossaryEntry {
+	if len(terms) == 0 {
+		return nil
+	}
+	glossary := make([]models.TranslationGlossaryEntry, 0, len(terms))
+	for src, dst := range terms {
+		if strings.TrimSpace(src) == "" {
+			continue
+		}
+		glossary = append(glossary, models.TranslationGlossaryEntry{Source: src, Target: dst})
+	}
+	return glossary
 }
 
 type pcCoreLocalLLMBackend struct {

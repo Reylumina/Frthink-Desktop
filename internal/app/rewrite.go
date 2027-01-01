@@ -158,38 +158,6 @@ func (c *rewriteController) start(s *Session) {
 	c.host.taskRegistry().Start(taskrun.KindRewrite, run, "改写选中正文")
 	c.invalidate()
 
-	finish := func(text string, errText string, canceled bool) {
-		c.host.Update(func() {
-			if c.host.Session() != s || !c.task.Current(run) {
-				return
-			}
-			c.streamMu.Lock()
-			pending := c.streamBuf
-			c.streamBuf = nil
-			c.streamSched = false
-			c.streamMu.Unlock()
-			if len(pending) > 0 {
-				c.result += string(pending)
-			}
-			if text != "" {
-				c.result = text
-			}
-			if errText != "" {
-				c.errText = errText
-			}
-			c.task.Finish(run)
-			switch {
-			case canceled:
-				c.host.taskRegistry().Cancel(taskrun.KindRewrite, run)
-			case errText != "":
-				c.host.taskRegistry().Fail(taskrun.KindRewrite, run, errText)
-			default:
-				c.host.taskRegistry().Complete(taskrun.KindRewrite, run, "改写完成")
-			}
-			c.invalidate()
-		})
-	}
-
 	providerCopy := provider.Clone()
 	settingsCopy := settings.Clone()
 	go func() {
@@ -199,21 +167,66 @@ func (c *rewriteController) start(s *Session) {
 		})
 		if err != nil {
 			if ctx.Err() == context.Canceled {
-				finish("", "", true)
+				c.finishRewrite(rewriteFinish{session: s, run: run, canceled: true})
 				return
 			}
-			finish("", "改写失败："+err.Error(), false)
+			c.finishRewrite(rewriteFinish{session: s, run: run, errText: "改写失败：" + err.Error()})
 			return
 		}
-		finish(text, "", false)
+		c.finishRewrite(rewriteFinish{session: s, run: run, text: text})
 	}()
 }
 
-func (c *rewriteController) clearStream() {
+type rewriteFinish struct {
+	session  *Session
+	run      uint64
+	text     string
+	errText  string
+	canceled bool
+}
+
+func (c *rewriteController) finishRewrite(fin rewriteFinish) {
+	c.host.Update(func() {
+		if c.host.Session() != fin.session || !c.task.Current(fin.run) {
+			return
+		}
+		if pending := c.takeStreamBuffer(); len(pending) > 0 {
+			c.result += string(pending)
+		}
+		if fin.text != "" {
+			c.result = fin.text
+		}
+		if fin.errText != "" {
+			c.errText = fin.errText
+		}
+		c.task.Finish(fin.run)
+		c.recordRewriteStatus(fin)
+		c.invalidate()
+	})
+}
+
+func (c *rewriteController) recordRewriteStatus(fin rewriteFinish) {
+	switch {
+	case fin.canceled:
+		c.host.taskRegistry().Cancel(taskrun.KindRewrite, fin.run)
+	case fin.errText != "":
+		c.host.taskRegistry().Fail(taskrun.KindRewrite, fin.run, fin.errText)
+	default:
+		c.host.taskRegistry().Complete(taskrun.KindRewrite, fin.run, "改写完成")
+	}
+}
+
+func (c *rewriteController) takeStreamBuffer() []byte {
 	c.streamMu.Lock()
+	defer c.streamMu.Unlock()
+	pending := c.streamBuf
 	c.streamBuf = nil
 	c.streamSched = false
-	c.streamMu.Unlock()
+	return pending
+}
+
+func (c *rewriteController) clearStream() {
+	c.takeStreamBuffer()
 }
 
 // appendDelta coalesces streamed deltas onto at most one UI update per

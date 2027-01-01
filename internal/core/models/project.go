@@ -256,35 +256,19 @@ func (p *ProjectPayload) Normalize() {
 	if p.SchemaVersion == 0 {
 		p.SchemaVersion = CurrentProjectSchemaVersion
 	}
-	if p.Chapters == nil {
-		p.Chapters = []Chapter{}
-	}
-	if p.Messages == nil {
-		p.Messages = []ChatMessage{}
-	}
+	ensureSlice(&p.Chapters)
+	ensureSlice(&p.Messages)
 	for i := range p.Messages {
 		if p.Messages[i].ContextMode == "" {
 			p.Messages[i].ContextMode = MessageContextNormal
 		}
 	}
-	if p.EnabledUniverseEntryIDs == nil {
-		p.EnabledUniverseEntryIDs = []string{}
-	}
-	if p.SharedSourceIDs == nil {
-		p.SharedSourceIDs = []string{}
-	}
-	if p.LocalSourceDocuments == nil {
-		p.LocalSourceDocuments = []LocalSourceDocument{}
-	}
-	if p.DeletedChatMessageIDs == nil {
-		p.DeletedChatMessageIDs = []string{}
-	}
-	if p.RequestSnapshots == nil {
-		p.RequestSnapshots = []RequestSnapshot{}
-	}
-	if p.BodyAppendReceipts == nil {
-		p.BodyAppendReceipts = []BodyAppendReceipt{}
-	}
+	ensureSlice(&p.EnabledUniverseEntryIDs)
+	ensureSlice(&p.SharedSourceIDs)
+	ensureSlice(&p.LocalSourceDocuments)
+	ensureSlice(&p.DeletedChatMessageIDs)
+	ensureSlice(&p.RequestSnapshots)
+	ensureSlice(&p.BodyAppendReceipts)
 	if p.BodyPromptTailCodePoints <= 0 {
 		p.BodyPromptTailCodePoints = DefaultBodyPromptTailCodePoints
 	}

@@ -63,7 +63,7 @@ type SharedActions interface {
 
 // Props describes everything the shared universe workspace needs from its owner.
 type Props struct {
-	UIFont       string
+	UIFont       *ui.Signal[string]
 	Narrow       bool
 	ContentWidth float32
 

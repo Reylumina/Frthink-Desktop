@@ -59,8 +59,7 @@ func (a *App) flushPendingToasts(c *ui.Context) {
 
 // Error records an error for the banner.
 func (a *App) Error(text string) {
-	a.lastError = text
-	a.Invalidate()
+	writeSignal(a, &a.lastError, text)
 }
 
 // ApplyTheme maps the app setting to MyGo's window appearance.

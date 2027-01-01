@@ -1,10 +1,14 @@
 package app
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"frthink/internal/core/models"
+	"frthink/internal/core/revision"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
 	"frthink/internal/kit"
 )
@@ -33,7 +37,7 @@ func (c *writerController) rollbackTo(s *Session, messageID string) {
 		}
 	}
 	messageID = s.Payload.Messages[cut].ID
-	removed, at := s.WithdrawFrom(messageID)
+	removed, at := runtime.WithdrawFrom(&s.Payload, messageID)
 	if len(removed) == 0 {
 		return
 	}
@@ -109,7 +113,7 @@ func (c *writerController) withdrawMessage(s *Session, messageID string) {
 	}
 	text := s.Payload.Messages[index].Content()
 	previousDraft := s.draftText()
-	removed, at := s.WithdrawFrom(messageID)
+	removed, at := runtime.WithdrawFrom(&s.Payload, messageID)
 	if len(removed) == 0 {
 		return
 	}
@@ -138,7 +142,7 @@ func (c *writerController) undoWithdraw(s *Session) {
 	if pending == nil || pending.projectID != s.Project.ID {
 		return
 	}
-	s.RestoreMessages(pending.messages, pending.index)
+	runtime.RestoreMessages(&s.Payload, pending.messages, pending.index)
 	if s.draftText() == pending.text {
 		s.setDraft(pending.draft)
 		s.Payload.ComposerDraft = pending.draft
@@ -147,4 +151,71 @@ func (c *writerController) undoWithdraw(s *Session) {
 	s.scheduleSave(a)
 	bumpRevSignal(a, &s.chatRev)
 	a.Toast("已恢复对话")
+}
+
+func (c *writerController) failRevisionStart(message string) {
+	c.rev.errorText = message
+	bumpRevSignal(c.app, &c.writerControlsRev)
+}
+
+func (c *writerController) reportRevisionProgress(run uint64, progress runtime.BubbleRevisionProgress) {
+	a := c.app
+	st := c.rev
+	a.Update(func() {
+		if !st.task.Current(run) {
+			return
+		}
+		st.done = progress.Done
+		st.total = progress.Total
+		st.label = progress.Label
+		a.tasks.Progress(taskrun.KindBubbleRevision, run, progress.Done, progress.Total, progress.Label, "")
+		bumpRevSignal(a, &c.writerControlsRev)
+	})
+}
+
+func (c *writerController) finishRevision(outcome slotTaskResult[revision.Result]) {
+	a := c.app
+	st := c.rev
+	if !outcome.Current {
+		return
+	}
+	st.running = false
+	if outcome.Canceled {
+		a.tasks.Cancel(taskrun.KindBubbleRevision, outcome.Run)
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+	res := outcome.Value
+	if outcome.Err != nil {
+		st.errorText = res.Error
+		if st.errorText == "" {
+			st.errorText = outcome.Err.Error()
+		}
+		a.tasks.Fail(taskrun.KindBubbleRevision, outcome.Run, st.errorText)
+		bumpRevSignal(a, &c.writerControlsRev)
+		return
+	}
+	st.applyResult(res)
+	a.tasks.Complete(taskrun.KindBubbleRevision, outcome.Run, fmt.Sprintf("发现 %d 处建议", len(res.Diff)))
+	bumpRevSignal(a, &c.writerControlsRev)
+}
+
+func (st *revisionState) beginRun(content string, versionIndex int) {
+	st.versionIndex = versionIndex
+	st.contentHash = revision.ContentFingerprint(content)
+	st.running = true
+	st.errorText = ""
+	st.result = nil
+	st.selectedOps = nil
+	st.done = 0
+	st.total = 0
+	st.label = "正在分句并准备只读参考…"
+}
+
+func (st *revisionState) applyResult(result revision.Result) {
+	st.result = &result
+	st.selectedOps = make(map[string]bool, len(result.Diff))
+	for _, diff := range result.Diff {
+		st.selectedOps[diff.SentenceID] = true
+	}
 }

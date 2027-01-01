@@ -28,7 +28,7 @@ type universeHost interface {
 	sessionPersistenceHost
 	pageWidth() float32
 	contentWidth() float32
-	uiFontFamily() string
+	uiFontSignal() *ui.Signal[string]
 	settingsDocument() *models.AppSettings
 	saveNow() error
 }
@@ -151,7 +151,7 @@ func (c *universeController) Refresh() {
 
 func (c *universeController) page() {
 	universeview.Render(universeview.Props{
-		UIFont:           c.host.uiFontFamily(),
+		UIFont:           c.host.uiFontSignal(),
 		Narrow:           isNarrow() || c.host.pageWidth() < 900,
 		ContentWidth:     c.host.contentWidth(),
 		Rev:              c.revSignal(),
@@ -225,9 +225,9 @@ func (c *universeController) deleteEntry(id string) {
 	settings.UniverseEntries, _ = removeByID(settings.UniverseEntries, id, func(entry models.UniverseEntry) string {
 		return entry.ID
 	})
-	settings.EnabledUniverseEntryIDs = removeString(settings.EnabledUniverseEntryIDs, id)
+	settings.EnabledUniverseEntryIDs = slices.DeleteFunc(slices.Clone(settings.EnabledUniverseEntryIDs), func(v string) bool { return v == id })
 	if s := c.host.Session(); s != nil {
-		s.Payload.EnabledUniverseEntryIDs = removeString(s.Payload.EnabledUniverseEntryIDs, id)
+		s.Payload.EnabledUniverseEntryIDs = slices.DeleteFunc(slices.Clone(s.Payload.EnabledUniverseEntryIDs), func(v string) bool { return v == id })
 		s.scheduleSave(c.host)
 	}
 	if c.selectedSignal().Peek() == id {
@@ -269,7 +269,7 @@ func (c *universeController) Toggle(entry models.UniverseEntry, on bool) {
 		if on {
 			ids = runtime.AppendUnique(s.Payload.EnabledUniverseEntryIDs, entry.ID)
 		} else {
-			ids = removeString(s.Payload.EnabledUniverseEntryIDs, entry.ID)
+			ids = slices.DeleteFunc(slices.Clone(s.Payload.EnabledUniverseEntryIDs), func(v string) bool { return v == entry.ID })
 		}
 		s.Payload.EnabledUniverseEntryIDs = ids
 		s.scheduleSave(c.host)
@@ -280,7 +280,7 @@ func (c *universeController) Toggle(entry models.UniverseEntry, on bool) {
 	if on {
 		settings.EnabledUniverseEntryIDs = runtime.AppendUnique(settings.EnabledUniverseEntryIDs, entry.ID)
 	} else {
-		settings.EnabledUniverseEntryIDs = removeString(settings.EnabledUniverseEntryIDs, entry.ID)
+		settings.EnabledUniverseEntryIDs = slices.DeleteFunc(slices.Clone(settings.EnabledUniverseEntryIDs), func(v string) bool { return v == entry.ID })
 	}
 	c.saveSettings()
 	c.Refresh()

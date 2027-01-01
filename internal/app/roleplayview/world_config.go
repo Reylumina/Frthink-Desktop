@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,7 +19,21 @@ import (
 
 func renderMoveTab(p Props) {
 	world := activeWorld(p)
-	var sameArea, crossArea []roleplay.Location
+	sameArea, crossArea := partitionMoveDestinations(world)
+	view := moveDestinationsView{props: p, world: world, sameArea: sameArea, crossArea: crossArea}
+
+	ui.ScrollView().Scrollbars(true).KeepScrollbars(false).Style(kit.FillScrollStyle).Children(func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(design.Space4, design.Space6, design.Space6, design.Space6),
+			style.Gap(design.Space4),
+		).Children(func() {
+			view.render()
+		})
+	})
+}
+
+func partitionMoveDestinations(world roleplay.World) (sameArea, crossArea []roleplay.Location) {
 	for _, loc := range world.Locations {
 		if loc.ID == world.PlayerLocationID {
 			continue
@@ -30,33 +45,35 @@ func renderMoveTab(p Props) {
 			crossArea = append(crossArea, loc)
 		}
 	}
+	return sameArea, crossArea
+}
 
-	ui.ScrollView().Scrollbars(true).KeepScrollbars(false).Style(kit.FillScrollStyle).Children(func() {
-		ui.Column().Style(
-			style.Width(style.Fill),
-			style.Padding(design.Space4, design.Space6, design.Space6, design.Space6),
-			style.Gap(design.Space4),
-		).Children(func() {
-			if len(sameArea) == 0 && len(crossArea) == 0 {
-				kit.CardMaterial().Style(style.Width(style.Fill)).Children(func() {
-					kit.EmptyState(
-						kit.IconGlobe,
-						"暂无可前往地点",
-						"在演绎配置中添加更多地点后即可移动。",
-						"前往演绎配置",
-						func() { p.Tab.Set(TabConfig) },
-					)
-				})
-				return
-			}
-			if len(sameArea) > 0 {
-				renderDestinationGroup(p, world, "同一区域（即时）", sameArea)
-			}
-			if len(crossArea) > 0 {
-				renderDestinationGroup(p, world, "跨区域", crossArea)
-			}
+type moveDestinationsView struct {
+	props     Props
+	world     roleplay.World
+	sameArea  []roleplay.Location
+	crossArea []roleplay.Location
+}
+
+func (v moveDestinationsView) render() {
+	if len(v.sameArea) == 0 && len(v.crossArea) == 0 {
+		kit.CardMaterial().Style(style.Width(style.Fill)).Children(func() {
+			kit.EmptyState(
+				kit.IconGlobe,
+				"暂无可前往地点",
+				"在演绎配置中添加更多地点后即可移动。",
+				"前往演绎配置",
+				func() { v.props.Tab.Set(TabConfig) },
+			)
 		})
-	})
+		return
+	}
+	if len(v.sameArea) > 0 {
+		renderDestinationGroup(v.props, v.world, "同一区域（即时）", v.sameArea)
+	}
+	if len(v.crossArea) > 0 {
+		renderDestinationGroup(v.props, v.world, "跨区域", v.crossArea)
+	}
 }
 
 func renderDestinationGroup(p Props, world roleplay.World, title string, dests []roleplay.Location) {
@@ -128,87 +145,109 @@ func renderConfigTab(p Props) {
 func renderGeneralConfigCard(p Props, world *roleplay.World, characters []models.CharacterCard, recordsOpen *ui.Signal[bool]) {
 	enabledSig := ui.NewSignal(world.Enabled)
 	rulesSig := ui.NewSignal(world.GlobalRules)
+	view := generalConfigView{props: p, world: world}
 
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space3)).Children(func() {
-			ui.Text("基础配置").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
-			kit.SwitchSignal(enabledSig, "演绎启用", func(on bool) {
-				world.Enabled = on
-				p.World.UpdateWorld(*world)
-			})
-			ui.Text("演绎启用").Style(style.FontSize(design.TypeSmallSize), kit.TextInk())
-		})
-
-		charOpts := make([]string, 0, len(characters)+1)
-		charOpts = append(charOpts, "")
-		for _, ch := range characters {
-			charOpts = append(charOpts, ch.ID)
-		}
-		ui.Row().Style(kit.FormRowStyle).Children(func() {
-			ui.Text("扮演角色").Style(style.Width(84), style.FontSize(design.TypeSmallSize), kit.TextMuted())
-			prevChar := world.PlayerCharacterID
-			kit.SelectField(&world.PlayerCharacterID, charOpts, func(id string) string {
-				if id == "" {
-					return "默认（主角视角）"
-				}
-				return characterName(characters, id)
-			}, 0, design.ControlHeightComfort, func() {
-				if world.PlayerCharacterID != prevChar {
-					prevChar = world.PlayerCharacterID
-					p.World.UpdateWorld(*world)
-				}
-			})
-		})
-
-		locOpts := make([]string, 0, len(world.Locations)+1)
-		locOpts = append(locOpts, "")
-		for _, loc := range world.Locations {
-			locOpts = append(locOpts, loc.ID)
-		}
-		ui.Row().Style(kit.FormRowStyle).Children(func() {
-			ui.Text("开局地点").Style(style.Width(84), style.FontSize(design.TypeSmallSize), kit.TextMuted())
-			prevLoc := world.StartLocationID
-			kit.SelectField(&world.StartLocationID, locOpts, func(id string) string {
-				if id == "" {
-					return "未指定"
-				}
-				return locationName(*world, id)
-			}, 0, design.ControlHeightComfort, func() {
-				if world.StartLocationID != prevLoc {
-					prevLoc = world.StartLocationID
-					p.World.UpdateWorld(*world)
-				}
-			})
-		})
-
-		ui.Text("全局规则").Style(style.FontSize(design.TypeCaptionSize), kit.TextMuted())
-		area := ui.TextArea(rulesSig).Placeholder("输入世界运行的全局规则…").Label("全局规则")
-		kit.ApplyFieldSurface(area, design.RadiusControl).Style(
-			style.Width(style.Fill),
-			style.MinHeight(80),
-			style.Padding(design.Space2, design.Space3),
-			style.FontSize(design.TypeSmallSize),
-			kit.TextInk(),
-		)
-		area.OnChange(func() {
-			world.GlobalRules = rulesSig.Peek()
-			p.World.UpdateWorld(*world)
-		})
-
+		view.renderHeader(enabledSig)
+		view.renderPlayerCharacterRow(characters)
+		view.renderStartLocationRow()
+		view.renderGlobalRulesField(rulesSig)
 		kit.Collapsible(fmt.Sprintf("后台记录（%d）", len(world.BackgroundRecords)), recordsOpen, func() {
-			if len(world.BackgroundRecords) == 0 {
-				ui.Text("暂无后台记录").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
-				return
+			renderBackgroundRecords(world.BackgroundRecords)
+		})
+	})
+}
+
+type generalConfigView struct {
+	props Props
+	world *roleplay.World
+}
+
+func (v generalConfigView) renderHeader(enabledSig *ui.Signal[bool]) {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space3)).Children(func() {
+		ui.Text("基础配置").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
+		kit.SwitchSignal(enabledSig, "演绎启用", func(on bool) {
+			v.world.Enabled = on
+			v.props.World.UpdateWorld(*v.world)
+		})
+		ui.Text("演绎启用").Style(style.FontSize(design.TypeSmallSize), kit.TextInk())
+	})
+}
+
+func (v generalConfigView) renderPlayerCharacterRow(characters []models.CharacterCard) {
+	charOpts := append([]string{""}, optionIDs(characters, func(ch models.CharacterCard) string { return ch.ID })...)
+	ui.Row().Style(kit.FormRowStyle).Children(func() {
+		ui.Text("扮演角色").Style(style.Width(84), style.FontSize(design.TypeSmallSize), kit.TextMuted())
+		prev := v.world.PlayerCharacterID
+		kit.SelectField(&v.world.PlayerCharacterID, charOpts, func(id string) string {
+			if id == "" {
+				return "默认（主角视角）"
 			}
-			for _, rec := range world.BackgroundRecords {
-				ui.Text(fmt.Sprintf("%s · %s", rec.Time, rec.Summary)).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.LineHeight(design.TypeCaptionLine),
-					kit.TextMuted(),
-				)
+			return characterName(characters, id)
+		}, 0, design.ControlHeightComfort, func() {
+			if v.world.PlayerCharacterID != prev {
+				prev = v.world.PlayerCharacterID
+				v.props.World.UpdateWorld(*v.world)
 			}
 		})
 	})
+}
+
+func (v generalConfigView) renderStartLocationRow() {
+	locOpts := append([]string{""}, optionIDs(v.world.Locations, func(loc roleplay.Location) string { return loc.ID })...)
+	ui.Row().Style(kit.FormRowStyle).Children(func() {
+		ui.Text("开局地点").Style(style.Width(84), style.FontSize(design.TypeSmallSize), kit.TextMuted())
+		prev := v.world.StartLocationID
+		kit.SelectField(&v.world.StartLocationID, locOpts, func(id string) string {
+			if id == "" {
+				return "未指定"
+			}
+			return locationName(*v.world, id)
+		}, 0, design.ControlHeightComfort, func() {
+			if v.world.StartLocationID != prev {
+				prev = v.world.StartLocationID
+				v.props.World.UpdateWorld(*v.world)
+			}
+		})
+	})
+}
+
+func (v generalConfigView) renderGlobalRulesField(rulesSig *ui.Signal[string]) {
+	ui.Text("全局规则").Style(style.FontSize(design.TypeCaptionSize), kit.TextMuted())
+	area := ui.TextArea(rulesSig).Placeholder("输入世界运行的全局规则…").Label("全局规则")
+	kit.ApplyFieldSurface(area, design.RadiusControl).Style(
+		style.Width(style.Fill),
+		style.MinHeight(80),
+		style.Padding(design.Space2, design.Space3),
+		style.FontSize(design.TypeSmallSize),
+		kit.TextInk(),
+	)
+	area.OnChange(func() {
+		v.world.GlobalRules = rulesSig.Peek()
+		v.props.World.UpdateWorld(*v.world)
+	})
+}
+
+func renderBackgroundRecords(records []roleplay.BackgroundRecord) {
+	if len(records) == 0 {
+		ui.Text("暂无后台记录").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+		return
+	}
+	for _, rec := range records {
+		ui.Text(fmt.Sprintf("%s · %s", rec.Time, rec.Summary)).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.LineHeight(design.TypeCaptionLine),
+			kit.TextMuted(),
+		)
+	}
+}
+
+func optionIDs[T any](items []T, id func(T) string) []string {
+	options := make([]string, 0, len(items))
+	for _, item := range items {
+		options = append(options, id(item))
+	}
+	return options
 }
 
 func renderLocationsConfigCard(p Props, world *roleplay.World) {
@@ -237,14 +276,7 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 	descSig := ui.NewSignal(loc.BackgroundPath)
 	spotsSig := ui.NewSignal(joinSpotNames(loc.HidingSpots))
 	facsSig := ui.NewSignal(joinFacilityNames(loc.Facilities))
-
-	parentOpts := make([]string, 0, len(world.Locations))
-	parentOpts = append(parentOpts, "")
-	for _, other := range world.Locations {
-		if other.ID != loc.ID {
-			parentOpts = append(parentOpts, other.ID)
-		}
-	}
+	view := locationRowView{props: p, world: world, loc: loc, index: idx}
 
 	ui.Column().Style(
 		style.Width(style.Fill),
@@ -253,131 +285,196 @@ func renderLocationRow(p Props, world *roleplay.World, idx int) {
 		style.Gap(design.Space2),
 		kit.BgField(),
 	).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-			nf := ui.TextInput(nameSig).Placeholder("地点名称").Label("地点名称 " + loc.ID)
-			kit.ApplyFieldSurface(nf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeSmallSize), kit.TextInk())
-			nf.OnChange(func() {
-				loc.Name = nameSig.Peek()
-				p.World.UpdateWorld(*world)
-			})
-			prevParent := loc.ParentID
-			kit.SelectField(&loc.ParentID, parentOpts, func(id string) string {
-				if id == "" {
-					return "无上级区域"
-				}
-				return locationName(*world, id)
-			}, 160, design.ControlHeight, func() {
-				if loc.ParentID != prevParent {
-					prevParent = loc.ParentID
-					p.World.UpdateWorld(*world)
-				}
-			})
-			kit.DangerAction("删除").Disabled(len(world.Locations) <= 1).OnClick(func() {
-				if len(world.Locations) <= 1 {
-					return
-				}
-				world.Locations = append(world.Locations[:idx], world.Locations[idx+1:]...)
-				p.World.UpdateWorld(*world)
-			})
+		view.renderHeaderRow(nameSig)
+		view.renderDescriptionField(descSig)
+		view.renderBackgroundRow()
+		view.renderTagsRow(spotsSig, facsSig)
+		renderLocationActionsSection(view.props, view.world, view.loc)
+	})
+}
+
+type locationRowView struct {
+	props Props
+	world *roleplay.World
+	loc   *roleplay.Location
+	index int
+}
+
+func (v locationRowView) parentOptions() []string {
+	options := optionIDs(v.world.Locations, func(loc roleplay.Location) string { return loc.ID })
+	return slices.DeleteFunc(options, func(id string) bool { return id == v.loc.ID })
+}
+
+func (v locationRowView) renderHeaderRow(nameSig *ui.Signal[string]) {
+	parentOpts := v.parentOptions()
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+		nf := ui.TextInput(nameSig).Placeholder("地点名称").Label("地点名称 " + v.loc.ID)
+		kit.ApplyFieldSurface(nf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeSmallSize), kit.TextInk())
+		nf.OnChange(func() {
+			v.loc.Name = nameSig.Peek()
+			v.props.World.UpdateWorld(*v.world)
 		})
-		df := ui.TextInput(descSig).Placeholder("地点描述或背景路径…").Label("地点描述 " + loc.ID)
-		kit.ApplyFieldSurface(df, design.RadiusTight).Style(style.Width(style.Fill), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
-		df.OnChange(func() {
-			loc.BackgroundPath = descSig.Peek()
-			p.World.UpdateWorld(*world)
-		})
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-			bgLabel := "未设置背景图"
-			if bp := strings.TrimSpace(loc.BackgroundPath); bp != "" {
-				bgLabel = filepath.Base(bp)
+		prevParent := v.loc.ParentID
+		kit.SelectField(&v.loc.ParentID, parentOpts, func(id string) string {
+			if id == "" {
+				return "无上级区域"
 			}
-			ui.Text(bgLabel).Style(
-				style.Grow(1),
-				style.FontSize(design.TypeCaptionSize),
-				style.MaxLines(1),
-				kit.TextMuted(),
-			)
-			kit.QuietButton("选择背景图").OnClick(func() {
-				p.World.PickLocationBackground(idx)
-			})
-			if strings.TrimSpace(loc.BackgroundPath) != "" {
-				kit.QuietButton("清除背景").OnClick(func() {
-					loc.BackgroundPath = ""
-					p.World.UpdateWorld(*world)
-				})
+			return locationName(*v.world, id)
+		}, 160, design.ControlHeight, func() {
+			if v.loc.ParentID != prevParent {
+				prevParent = v.loc.ParentID
+				v.props.World.UpdateWorld(*v.world)
 			}
 		})
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-			sf := ui.TextInput(spotsSig).Placeholder("藏身处（逗号分隔）").Label("藏身处 " + loc.ID)
-			kit.ApplyFieldSurface(sf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
-			sf.OnChange(func() {
-				loc.HidingSpots = parseHidingSpots(loc.ID, spotsSig.Peek())
-				p.World.UpdateWorld(*world)
-			})
-			ff := ui.TextInput(facsSig).Placeholder("设施（逗号分隔）").Label("设施 " + loc.ID)
-			kit.ApplyFieldSurface(ff, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
-			ff.OnChange(func() {
-				loc.Facilities = parseFacilities(loc.ID, facsSig.Peek())
-				p.World.UpdateWorld(*world)
-			})
+		kit.DangerAction("删除").Disabled(len(v.world.Locations) <= 1).OnClick(func() {
+			if len(v.world.Locations) <= 1 {
+				return
+			}
+			v.world.Locations = slices.Delete(v.world.Locations, v.index, v.index+1)
+			v.props.World.UpdateWorld(*v.world)
 		})
-		renderLocationActionsSection(p, world, loc)
+	})
+}
+
+func (v locationRowView) renderDescriptionField(descSig *ui.Signal[string]) {
+	df := ui.TextInput(descSig).Placeholder("地点描述或背景路径…").Label("地点描述 " + v.loc.ID)
+	kit.ApplyFieldSurface(df, design.RadiusTight).Style(style.Width(style.Fill), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
+	df.OnChange(func() {
+		v.loc.BackgroundPath = descSig.Peek()
+		v.props.World.UpdateWorld(*v.world)
+	})
+}
+
+func (v locationRowView) renderBackgroundRow() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+		bgLabel := "未设置背景图"
+		if bp := strings.TrimSpace(v.loc.BackgroundPath); bp != "" {
+			bgLabel = filepath.Base(bp)
+		}
+		ui.Text(bgLabel).Style(
+			style.Grow(1),
+			style.FontSize(design.TypeCaptionSize),
+			style.MaxLines(1),
+			kit.TextMuted(),
+		)
+		kit.QuietButton("选择背景图").OnClick(func() {
+			v.props.World.PickLocationBackground(v.index)
+		})
+		if strings.TrimSpace(v.loc.BackgroundPath) != "" {
+			kit.QuietButton("清除背景").OnClick(func() {
+				v.loc.BackgroundPath = ""
+				v.props.World.UpdateWorld(*v.world)
+			})
+		}
+	})
+}
+
+func (v locationRowView) renderTagsRow(spotsSig, facsSig *ui.Signal[string]) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		sf := ui.TextInput(spotsSig).Placeholder("藏身处（逗号分隔）").Label("藏身处 " + v.loc.ID)
+		kit.ApplyFieldSurface(sf, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
+		sf.OnChange(func() {
+			v.loc.HidingSpots = parseHidingSpots(v.loc.ID, spotsSig.Peek())
+			v.props.World.UpdateWorld(*v.world)
+		})
+		ff := ui.TextInput(facsSig).Placeholder("设施（逗号分隔）").Label("设施 " + v.loc.ID)
+		kit.ApplyFieldSurface(ff, design.RadiusTight).Style(style.Grow(1), style.Height(design.ControlHeight), style.Padding(0, design.Space2), style.FontSize(design.TypeCaptionSize), kit.TextInk())
+		ff.OnChange(func() {
+			v.loc.Facilities = parseFacilities(v.loc.ID, facsSig.Peek())
+			v.props.World.UpdateWorld(*v.world)
+		})
 	})
 }
 
 func renderRoutesConfigCard(p Props, world *roleplay.World) {
+	view := routesConfigView{
+		props:   p,
+		world:   world,
+		locOpts: optionIDs(world.Locations, func(loc roleplay.Location) string { return loc.ID }),
+	}
 	kit.CardMaterial().Style(style.Width(style.Fill), style.Padding(design.Space4), style.Gap(design.Space3)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text("路线").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
-			kit.QuietButton("新建路线").Disabled(len(world.Locations) < 2).OnClick(func() {
-				world.Routes = append(world.Routes, roleplay.Route{FromID: world.Locations[0].ID, ToID: world.Locations[1].ID, CostSlots: 1})
-				p.World.UpdateWorld(*world)
-			})
-		})
+		view.renderHeader()
 		if len(world.Routes) == 0 {
 			ui.Text("暂无路线").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
 			return
 		}
-		locOpts := make([]string, len(world.Locations))
-		for i, loc := range world.Locations {
-			locOpts[i] = loc.ID
-		}
-		costOpts := []int{0, 1, 2, 3}
 		for i := range world.Routes {
-			r := &world.Routes[i]
-			prevFrom, prevTo, prevCost := r.FromID, r.ToID, r.CostSlots
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-				kit.SelectField(&r.FromID, locOpts, func(id string) string { return locationName(*world, id) }, 0, design.ControlHeight, func() {
-					if r.FromID != prevFrom {
-						prevFrom = r.FromID
-						p.World.UpdateWorld(*world)
-					}
-				}).Style(style.Grow(1))
-				ui.Text("→").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
-				kit.SelectField(&r.ToID, locOpts, func(id string) string { return locationName(*world, id) }, 0, design.ControlHeight, func() {
-					if r.ToID != prevTo {
-						prevTo = r.ToID
-						p.World.UpdateWorld(*world)
-					}
-				}).Style(style.Grow(1))
-				kit.SelectField(&r.CostSlots, costOpts, func(c int) string {
-					if c == 0 {
-						return "即时（0 时段）"
-					}
-					return fmt.Sprintf("跨 %d 时段", c)
-				}, 140, design.ControlHeight, func() {
-					if r.CostSlots != prevCost {
-						prevCost = r.CostSlots
-						p.World.UpdateWorld(*world)
-					}
-				})
-				kit.DangerAction("删除").OnClick(func() {
-					world.Routes = append(world.Routes[:i], world.Routes[i+1:]...)
-					p.World.UpdateWorld(*world)
-				})
-			})
+			view.renderRouteRow(i)
 		}
 	})
+}
+
+type routesConfigView struct {
+	props   Props
+	world   *roleplay.World
+	locOpts []string
+}
+
+func (v routesConfigView) renderHeader() {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+		ui.Text("路线").Style(style.FontSize(design.TypeHeadingSize), style.FontWeight(600), style.Grow(1), kit.TextInk())
+		kit.QuietButton("新建路线").Disabled(len(v.world.Locations) < 2).OnClick(func() {
+			v.world.Routes = append(v.world.Routes, roleplay.Route{FromID: v.world.Locations[0].ID, ToID: v.world.Locations[1].ID, CostSlots: 1})
+			v.props.World.UpdateWorld(*v.world)
+		})
+	})
+}
+
+func (v routesConfigView) renderRouteRow(index int) {
+	row := routeRowView{
+		routesConfigView: v,
+		route:            &v.world.Routes[index],
+		index:            index,
+		prevFrom:         v.world.Routes[index].FromID,
+		prevTo:           v.world.Routes[index].ToID,
+		prevCost:         v.world.Routes[index].CostSlots,
+	}
+	costOpts := []int{0, 1, 2, 3}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+		kit.SelectField(&row.route.FromID, row.locOpts, func(id string) string { return locationName(*row.world, id) }, 0, design.ControlHeight, row.commitFrom).Style(style.Grow(1))
+		ui.Text("→").Style(style.FontSize(design.TypeSmallSize), kit.TextMuted())
+		kit.SelectField(&row.route.ToID, row.locOpts, func(id string) string { return locationName(*row.world, id) }, 0, design.ControlHeight, row.commitTo).Style(style.Grow(1))
+		kit.SelectField(&row.route.CostSlots, costOpts, func(c int) string {
+			if c == 0 {
+				return "即时（0 时段）"
+			}
+			return fmt.Sprintf("跨 %d 时段", c)
+		}, 140, design.ControlHeight, row.commitCost)
+		kit.DangerAction("删除").OnClick(func() {
+			row.world.Routes = slices.Delete(row.world.Routes, row.index, row.index+1)
+			row.props.World.UpdateWorld(*row.world)
+		})
+	})
+}
+
+type routeRowView struct {
+	routesConfigView
+	route    *roleplay.Route
+	index    int
+	prevFrom string
+	prevTo   string
+	prevCost int
+}
+
+func (r *routeRowView) commitFrom() {
+	if r.route.FromID != r.prevFrom {
+		r.prevFrom = r.route.FromID
+		r.props.World.UpdateWorld(*r.world)
+	}
+}
+
+func (r *routeRowView) commitTo() {
+	if r.route.ToID != r.prevTo {
+		r.prevTo = r.route.ToID
+		r.props.World.UpdateWorld(*r.world)
+	}
+}
+
+func (r *routeRowView) commitCost() {
+	if r.route.CostSlots != r.prevCost {
+		r.prevCost = r.route.CostSlots
+		r.props.World.UpdateWorld(*r.world)
+	}
 }
 
 func renderDimsNumbersCard(p Props, world *roleplay.World, characters []models.CharacterCard) {

@@ -31,7 +31,7 @@ type SectionSelection interface {
 
 // Props describes everything the world book page shell needs from its owner.
 type Props struct {
-	UIFont       string
+	UIFont       *ui.Signal[string]
 	ProjectTitle string
 	Narrow       bool
 	ContentWidth float32
@@ -42,11 +42,7 @@ type Props struct {
 	TaskActive  *ui.Signal[bool]
 	RefreshText *ui.Signal[string]
 
-	OnStop          func()
-	OnBack          func()
-	OnSave          func()
-	OnSelectSection func(Section)
-	Body            func(Section)
+	Actions PageActions
 }
 
 // Render draws the world book page shell: top bar, tab strip, optional refresh
@@ -72,7 +68,7 @@ func Render(p Props) {
 						style.MinHeight(0),
 						kit.MotionTabSwap,
 					).Children(func() {
-						p.Body(section)
+						p.Actions.RenderSection(section)
 					})
 				})
 			})
@@ -110,18 +106,12 @@ func header(p Props) {
 			ui.Show(func() bool {
 				return p.TaskActive.Get()
 			}, func() {
-				kit.QuietButton("停止").OnClick(func() {
-					p.OnStop()
-				})
+				kit.QuietButton("停止").OnClick(p.Actions.StopWorldTask)
 			})
-			kit.QuietButton("返回创作").OnClick(func() {
-				p.OnBack()
-			})
+			kit.QuietButton("返回创作").OnClick(p.Actions.BackToWrite)
 			ui.Dynamic(func() {
 				active := p.TaskActive.Get()
-				kit.PrimaryButtonHeight("保存", design.ControlHeight).Disabled(active).OnClick(func() {
-					p.OnSave()
-				})
+				kit.PrimaryButtonHeight("保存", design.ControlHeight).Disabled(active).OnClick(p.Actions.SaveWorld)
 			})
 		})
 	})
@@ -131,7 +121,7 @@ func subHeader(p Props) {
 	ctx := ui.Current()
 	ui.Column().Style(style.Width(style.Fill)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(design.Space2, design.Space6, 0, design.Space6)).Children(func() {
-			TabBar(p.Sections, p.Section, p.Narrow, p.OnSelectSection)
+			TabBar(p.Sections, p.Section, p.Narrow, p.Actions.SelectSection)
 		})
 		kit.HairlineRule()
 		ui.Show(func() bool {
@@ -286,7 +276,7 @@ func EmptyState(glyph *ui.SVG, title, subtitle, actionLabel string, onAction fun
 // pill and trailing actions.
 type ModuleHead struct {
 	Title      string
-	TitleValue func() string
+	TitleValue *ui.Memo[string]
 	Hint       string
 	State      string
 	Actions    func()

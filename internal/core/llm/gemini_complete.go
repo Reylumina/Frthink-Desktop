@@ -63,34 +63,62 @@ func (c *Gemini) CompleteTurn(ctx context.Context, request Request) (TurnResult,
 	if err := truncationError(request, normalizeFinishReason(candidate.FinishReason)); err != nil {
 		return TurnResult{}, err
 	}
-	var text, thought strings.Builder
-	calls := make([]models.LLMToolCall, 0)
-	if candidate.Content != nil {
-		for _, part := range candidate.Content.Parts {
-			if part.Thought {
-				thought.WriteString(part.Text)
-			} else {
-				text.WriteString(part.Text)
-			}
-			if part.FunctionCall != nil {
-				calls = append(calls, models.LLMToolCall{ID: models.NewID(), FunctionName: part.FunctionCall.Name, Arguments: normalizeToolArgs(string(part.FunctionCall.Args))})
-			}
-		}
-	}
-	if usage := response.UsageMetadata; usage != nil && c.onUsage != nil {
-		total := ResolveUsage(
-			intPtrIfPositive(usage.PromptTokenCount), intPtrIfPositive(usage.completion()),
-			intPtrIfPositive(usage.TotalTokenCount), request, text.String(), thought.String(), calls, true,
-		)
-		if total > 0 {
-			c.onUsage(total)
-		}
-	}
+	text, thought, calls := collectGeminiCandidate(candidate)
+	c.reportGeminiUsage(geminiUsageReport{
+		usage:   response.UsageMetadata,
+		request: request,
+		text:    text.String(),
+		thought: thought.String(),
+		calls:   calls,
+	})
 	prose, splitReasoning := StripThinkTags(text.String(), false)
 	if splitReasoning != "" {
 		thought.WriteString(splitReasoning)
 	}
 	return TurnResult{Text: prose, Reasoning: thought.String(), Calls: calls, raw: raw}, nil
+}
+
+func collectGeminiCandidate(candidate geminiCandidate) (text, thought strings.Builder, calls []models.LLMToolCall) {
+	calls = make([]models.LLMToolCall, 0)
+	if candidate.Content == nil {
+		return text, thought, calls
+	}
+	for _, part := range candidate.Content.Parts {
+		if part.Thought {
+			thought.WriteString(part.Text)
+		} else {
+			text.WriteString(part.Text)
+		}
+		if part.FunctionCall != nil {
+			calls = append(calls, models.LLMToolCall{
+				ID:           models.NewID(),
+				FunctionName: part.FunctionCall.Name,
+				Arguments:    normalizeToolArgs(string(part.FunctionCall.Args)),
+			})
+		}
+	}
+	return text, thought, calls
+}
+
+type geminiUsageReport struct {
+	usage   *geminiUsage
+	request Request
+	text    string
+	thought string
+	calls   []models.LLMToolCall
+}
+
+func (c *Gemini) reportGeminiUsage(report geminiUsageReport) {
+	if report.usage == nil || c.onUsage == nil {
+		return
+	}
+	total := ResolveUsage(
+		intPtrIfPositive(report.usage.PromptTokenCount), intPtrIfPositive(report.usage.completion()),
+		intPtrIfPositive(report.usage.TotalTokenCount), report.request, report.text, report.thought, report.calls, true,
+	)
+	if total > 0 {
+		c.onUsage(total)
+	}
 }
 
 // CompleteToolCall returns functionCall parts from one non-streaming reply.

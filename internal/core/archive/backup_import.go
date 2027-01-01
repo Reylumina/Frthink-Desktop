@@ -106,7 +106,7 @@ func importProjectInto(project models.Project, item ProjectBackup) Backup {
 }
 
 func importMessages(messages []archiveMessage, deleted []string) []models.ChatMessage {
-	tombstones := map[string]bool{}
+	tombstones := make(map[string]bool, len(deleted))
 	for _, id := range deleted {
 		tombstones[id] = true
 	}
@@ -115,61 +115,84 @@ func importMessages(messages []archiveMessage, deleted []string) []models.ChatMe
 		if raw.ID == "" || tombstones[raw.ID] {
 			continue
 		}
-		role := models.RoleUser
-		switch strings.ToUpper(raw.Kind) {
-		case "ASSISTANT":
-			role = models.RoleAssistant
-		case "SYSTEM":
-			role = models.RoleSystem
-		}
-		variants := make([]string, 0, len(raw.Versions))
-		selected := 0
-		for index, version := range raw.Versions {
-			if version.ID == raw.ActiveVersionID {
-				selected = index
-			}
-			variants = append(variants, version.Content)
-		}
-		if len(variants) == 0 {
-			variants = []string{raw.Content}
-			selected = 0
-		}
-		if selected >= len(variants) {
-			selected = len(variants) - 1
-		}
-		created := models.Now()
-		if len(raw.Versions) > 0 && raw.Versions[0].CreatedAt > 0 {
-			created = models.DateFromMillis(raw.Versions[0].CreatedAt)
-		}
-		npcNotes := append([]string(nil), raw.NPCNotes...)
-		if selected >= 0 && selected < len(raw.Versions) && raw.Versions[selected].NPCNotes != nil {
-			npcNotes = append([]string(nil), raw.Versions[selected].NPCNotes...)
-		}
-		var model *string
-		switch {
-		case raw.ModelID != "":
-			model = new(raw.ModelID)
-		case selected >= 0 && selected < len(raw.Versions) && raw.Versions[selected].ModelID != "":
-			model = new(raw.Versions[selected].ModelID)
-		case raw.Model != nil:
-			model = new(*raw.Model)
-		}
-		out = append(out, models.ChatMessage{
-			ID:                raw.ID,
-			Role:              role,
-			Variants:          variants,
-			SelectedVariant:   selected,
-			CreatedAt:         created,
-			Model:             model,
-			VariantReasonings: append([]string(nil), raw.VariantReasonings...),
-			ContextMode:       raw.ContextMode,
-			PrunedSummary:     raw.PrunedSummary,
-			Enhanced:          raw.Enhanced,
-			NPCNotes:          npcNotes,
-			WritingPlanDraft:  models.ClonePlan(raw.WritingPlanDraft),
-		})
+		out = append(out, importMessage(raw))
 	}
 	return out
+}
+
+func importMessage(raw archiveMessage) models.ChatMessage {
+	variants, selected := importMessageVariants(raw)
+	return models.ChatMessage{
+		ID:                raw.ID,
+		Role:              importMessageRole(raw.Kind),
+		Variants:          variants,
+		SelectedVariant:   selected,
+		CreatedAt:         importMessageCreatedAt(raw),
+		Model:             importMessageModel(raw, selected),
+		VariantReasonings: append([]string(nil), raw.VariantReasonings...),
+		ContextMode:       raw.ContextMode,
+		PrunedSummary:     raw.PrunedSummary,
+		Enhanced:          raw.Enhanced,
+		NPCNotes:          importMessageNPCNotes(raw, selected),
+		WritingPlanDraft:  models.ClonePlan(raw.WritingPlanDraft),
+	}
+}
+
+func importMessageRole(kind string) models.ChatRole {
+	switch strings.ToUpper(kind) {
+	case "ASSISTANT":
+		return models.RoleAssistant
+	case "SYSTEM":
+		return models.RoleSystem
+	default:
+		return models.RoleUser
+	}
+}
+
+func importMessageVariants(raw archiveMessage) ([]string, int) {
+	variants := make([]string, 0, len(raw.Versions))
+	selected := 0
+	for index, version := range raw.Versions {
+		if version.ID == raw.ActiveVersionID {
+			selected = index
+		}
+		variants = append(variants, version.Content)
+	}
+	if len(variants) == 0 {
+		return []string{raw.Content}, 0
+	}
+	if selected >= len(variants) {
+		selected = len(variants) - 1
+	}
+	return variants, selected
+}
+
+func importMessageCreatedAt(raw archiveMessage) models.Date {
+	if len(raw.Versions) > 0 && raw.Versions[0].CreatedAt > 0 {
+		return models.DateFromMillis(raw.Versions[0].CreatedAt)
+	}
+	return models.Now()
+}
+
+func importMessageNPCNotes(raw archiveMessage, selected int) []string {
+	npcNotes := append([]string(nil), raw.NPCNotes...)
+	if selected >= 0 && selected < len(raw.Versions) && raw.Versions[selected].NPCNotes != nil {
+		npcNotes = append([]string(nil), raw.Versions[selected].NPCNotes...)
+	}
+	return npcNotes
+}
+
+func importMessageModel(raw archiveMessage, selected int) *string {
+	switch {
+	case raw.ModelID != "":
+		return new(raw.ModelID)
+	case selected >= 0 && selected < len(raw.Versions) && raw.Versions[selected].ModelID != "":
+		return new(raw.Versions[selected].ModelID)
+	case raw.Model != nil:
+		return new(*raw.Model)
+	default:
+		return nil
+	}
 }
 
 func importWorld(s snapshot) models.WorldBook {

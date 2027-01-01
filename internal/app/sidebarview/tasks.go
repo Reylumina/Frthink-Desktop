@@ -1,6 +1,7 @@
 package sidebarview
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 
@@ -184,7 +185,7 @@ func RenderTasks(p TasksProps) {
 	anchor.OnClick(func() {
 		open.Set(!open.Peek())
 	})
-	kit.PopoverBase(anchor, open, func(panel ui.Element) {
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		panel = kit.StylePopover(panel, 300, design.Space3)
 		panel.Children(func() {
 			ui.Dynamic(func() {
@@ -232,10 +233,7 @@ func renderTaskPopoverBody(summary taskrun.Summary, actions TaskActions) {
 }
 
 func renderTaskRow(entry taskrun.Entry, actions TaskActions) {
-	title := entry.Label
-	if title == "" {
-		title = string(entry.Kind)
-	}
+	title := cmp.Or(entry.Label, string(entry.Kind))
 	ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(design.Space2)).Children(func() {
 			ui.Text(title).Style(
@@ -258,23 +256,22 @@ func renderTaskRow(entry taskrun.Entry, actions TaskActions) {
 				})
 			}
 		})
-		detail := entry.Err
-		if detail == "" {
-			detail = entry.Message
-		}
-		if detail == "" {
-			detail = entry.Stage
-		}
-		if detail != "" {
-			attr := kit.TextTertiary()
-			if entry.Err != "" {
-				attr = kit.TextDanger()
-			}
-			ui.Text(detail).Style(
-				style.FontSize(design.TypeCaptionSize),
-				attr,
-				style.MaxLines(2),
-			)
-		}
+		renderTaskDetail(entry)
 	})
+}
+
+func renderTaskDetail(entry taskrun.Entry) {
+	detail := cmp.Or(entry.Err, entry.Message, entry.Stage)
+	if detail == "" {
+		return
+	}
+	attr := kit.TextTertiary()
+	if entry.Err != "" {
+		attr = kit.TextDanger()
+	}
+	ui.Text(detail).Style(
+		style.FontSize(design.TypeCaptionSize),
+		attr,
+		style.MaxLines(2),
+	)
 }

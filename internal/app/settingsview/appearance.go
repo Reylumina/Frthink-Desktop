@@ -29,7 +29,7 @@ type AppearanceTypography struct {
 // AppearancePreviewProps configures the live prose preview card.
 type AppearancePreviewProps struct {
 	PreviewRev *ui.Signal[uint64]
-	Typography func() AppearanceTypography
+	Source     AppearancePreviewSource
 	Paragraphs []string
 }
 
@@ -40,7 +40,10 @@ func AppearancePreview(p AppearancePreviewProps) {
 			p.PreviewRev.Get()
 		}
 		ctx := ui.Current()
-		typography := p.Typography()
+		typography := AppearanceTypography{}
+		if p.Source != nil {
+			typography = p.Source.PreviewTypography()
+		}
 		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space3)).Children(func() {
 			ui.Text("第一章 夜航船").Style(
 				style.Font(typography.FontFamily),
@@ -90,17 +93,14 @@ func ShortcutsCard(shortcuts []Shortcut) {
 
 // AppearanceControlsProps configures the appearance & typography card body.
 type AppearanceControlsProps struct {
-	ThemeMode          *ui.Signal[models.AppTheme]
-	ThemeFamily        *ui.Signal[design.ThemeName]
-	CycleButton        func()
-	OnSelectTheme      func(design.ThemeName)
-	UIFont             *models.ReaderFontChoice
-	ReaderFont         *models.ReaderFontChoice
-	OnFontChange       func(isUI bool)
-	BodyFontSize       *float64
-	ReaderLineHeight   *float64
-	ParagraphGap       *float64
-	OnTypographyChange func()
+	ThemeMode        *ui.Signal[models.AppTheme]
+	ThemeFamily      *ui.Signal[design.ThemeName]
+	UIFont           *models.ReaderFontChoice
+	ReaderFont       *models.ReaderFontChoice
+	BodyFontSize     *float64
+	ReaderLineHeight *float64
+	ParagraphGap     *float64
+	Actions          AppearanceActions
 }
 
 // AppearanceControls renders theme mode, theme family swatches, font pickers
@@ -108,16 +108,16 @@ type AppearanceControlsProps struct {
 func AppearanceControls(p AppearanceControlsProps) {
 	ui.Column().Style(style.Gap(design.Space4)).Children(func() {
 		ui.Column().Style(style.Gap(design.Space3)).Children(func() {
-			themeRow(p.ThemeMode, p.CycleButton)
-			themeSwatchStrip(p.ThemeFamily, p.OnSelectTheme)
+			themeRow(p.ThemeMode, p.Actions)
+			themeSwatchStrip(p.ThemeFamily, p.Actions)
 			fontChoiceRow("界面字体", p.UIFont, func() {
-				if p.OnFontChange != nil {
-					p.OnFontChange(true)
+				if p.Actions != nil {
+					p.Actions.FontChanged(true)
 				}
 			})
 			fontChoiceRow("阅读字体", p.ReaderFont, func() {
-				if p.OnFontChange != nil {
-					p.OnFontChange(false)
+				if p.Actions != nil {
+					p.Actions.FontChanged(false)
 				}
 			})
 		})
@@ -125,13 +125,13 @@ func AppearanceControls(p AppearanceControlsProps) {
 			TypographySliders(TypographySliderProps{
 				SizeLabel: "正文字号", LineLabel: "行间距", GapLabel: "段落间距",
 				Size: p.BodyFontSize, LineHeight: p.ReaderLineHeight, Gap: p.ParagraphGap,
-				OnChange: p.OnTypographyChange,
+				Actions: p.Actions,
 			})
 		})
 	})
 }
 
-func themeRow(themeMode *ui.Signal[models.AppTheme], cycleButton func()) {
+func themeRow(themeMode *ui.Signal[models.AppTheme], actions AppearanceActions) {
 	ctx := ui.Current()
 	modeLabel := func() string {
 		switch themeMode.Get() {
@@ -150,8 +150,8 @@ func themeRow(themeMode *ui.Signal[models.AppTheme], cycleButton func()) {
 				style.FontSize(design.TypeCaptionSize),
 				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
 			)
-			if cycleButton != nil {
-				cycleButton()
+			if actions != nil {
+				actions.AppearanceButton()
 			}
 		})
 	})
@@ -187,84 +187,103 @@ func fontChoiceRow(title string, target *models.ReaderFontChoice, onChange func(
 	})
 }
 
-func themeSwatchStrip(themeFamily *ui.Signal[design.ThemeName], onSelect func(design.ThemeName)) {
-	ctx := ui.Current()
+func themeSwatchStrip(themeFamily *ui.Signal[design.ThemeName], actions AppearanceActions) {
+	view := themeSwatchView{ctx: ui.Current(), actions: actions}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true)).Children(func() {
 		ui.For(design.ThemeNames(), func(name design.ThemeName) string { return string(name) }, func(name design.ThemeName) {
-			selected := func() bool { return themeFamily.Get() == name }
-			pillStyle := []style.Attr{
-				style.Height(design.ControlHeight),
-				style.Padding(0, design.Space3),
-				style.Gap(design.Space2),
-				style.Align(style.Center),
-				style.Radius(design.RadiusPill),
-				style.BorderWidth(1),
-				style.Pressed(style.Scale(0.96)),
-				kit.MotionPress,
-				kit.DeskStyle(ctx, func(pal design.Palette) style.Attr {
-					attrs := style.Of(
-						style.BorderColor(pal.Rule),
-						style.Hover(style.Background(pal.Hover)),
-					)
-					if selected() {
-						return style.Of(attrs, style.Background(pal.Selected), style.BorderColor(pal.Accent))
-					}
-					return attrs
-				}),
-			}
-			pill := kit.Clickable().Label(design.ThemeLabel(name)).Style(pillStyle...).AccessSelected(selected)
-			pill.Children(func() {
-				ui.Row().Style(
-					style.Width(16),
-					style.Height(12),
-					style.Radius(design.RadiusMark),
-					style.Overflow(style.Clip),
-					kit.ThemeStyle(ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
-						pal := design.PaletteFor(name, t.Dark)
-						return style.Of(
-							style.Background(pal.Paper),
-							style.BorderWidth(1),
-							style.BorderColor(pal.RuleStrong),
-						)
-					}),
-				).Children(func() {
-					ui.Box().Style(
-						style.Width(4),
-						style.Height(style.Fill),
-						kit.ThemeStyle(ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
-							return style.Background(design.PaletteFor(name, t.Dark).Accent)
-						}),
-					)
-					ui.Box().Style(
-						style.Grow(1),
-						style.Height(style.Fill),
-						kit.ThemeStyle(ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
-							return style.Background(design.PaletteFor(name, t.Dark).Sheet)
-						}),
-					)
-				})
-				ui.Text(design.ThemeLabel(name)).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.FontWeight(func() style.Weight {
-						if selected() {
-							return style.Weight(600)
-						}
-						return style.Weight(400)
-					}),
-					kit.DeskStyle(ctx, func(pal design.Palette) style.Attr {
-						color := pal.InkMuted
-						if selected() {
-							color = pal.Ink
-						}
-						return style.TextColor(color)
-					}),
-				)
-			})
-			pill.OnClick(func() {
-				if !selected() && onSelect != nil {
-					onSelect(name)
-				}
-			})
+			view.pill(name, func() bool { return themeFamily.Get() == name })
 		})
 	})
+}
+
+type themeSwatchView struct {
+	ctx     *ui.Context
+	actions AppearanceActions
+}
+
+func (v themeSwatchView) pill(name design.ThemeName, selected func() bool) {
+	pill := kit.Clickable().Label(design.ThemeLabel(name)).Style(v.pillStyle(selected)...).AccessSelected(selected)
+	pill.Children(func() {
+		v.preview(name)
+		v.label(name, selected)
+	})
+	pill.OnClick(func() {
+		if !selected() && v.actions != nil {
+			v.actions.SelectThemeName(name)
+		}
+	})
+}
+
+func (v themeSwatchView) pillStyle(selected func() bool) []style.Attr {
+	return []style.Attr{
+		style.Height(design.ControlHeight),
+		style.Padding(0, design.Space3),
+		style.Gap(design.Space2),
+		style.Align(style.Center),
+		style.Radius(design.RadiusPill),
+		style.BorderWidth(1),
+		style.Pressed(style.Scale(0.96)),
+		kit.MotionPress,
+		kit.DeskStyle(v.ctx, func(pal design.Palette) style.Attr {
+			attrs := style.Of(
+				style.BorderColor(pal.Rule),
+				style.Hover(style.Background(pal.Hover)),
+			)
+			if selected() {
+				return style.Of(attrs, style.Background(pal.Selected), style.BorderColor(pal.Accent))
+			}
+			return attrs
+		}),
+	}
+}
+
+func (v themeSwatchView) preview(name design.ThemeName) {
+	ui.Row().Style(
+		style.Width(16),
+		style.Height(12),
+		style.Radius(design.RadiusMark),
+		style.Overflow(style.Clip),
+		kit.ThemeStyle(v.ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
+			pal := design.PaletteFor(name, t.Dark)
+			return style.Of(
+				style.Background(pal.Paper),
+				style.BorderWidth(1),
+				style.BorderColor(pal.RuleStrong),
+			)
+		}),
+	).Children(func() {
+		ui.Box().Style(
+			style.Width(4),
+			style.Height(style.Fill),
+			kit.ThemeStyle(v.ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
+				return style.Background(design.PaletteFor(name, t.Dark).Accent)
+			}),
+		)
+		ui.Box().Style(
+			style.Grow(1),
+			style.Height(style.Fill),
+			kit.ThemeStyle(v.ctx, func(t *ui.Theme, _ design.Palette) style.Attr {
+				return style.Background(design.PaletteFor(name, t.Dark).Sheet)
+			}),
+		)
+	})
+}
+
+func (v themeSwatchView) label(name design.ThemeName, selected func() bool) {
+	ui.Text(design.ThemeLabel(name)).Style(
+		style.FontSize(design.TypeCaptionSize),
+		style.FontWeight(func() style.Weight {
+			if selected() {
+				return style.Weight(600)
+			}
+			return style.Weight(400)
+		}),
+		kit.DeskStyle(v.ctx, func(pal design.Palette) style.Attr {
+			color := pal.InkMuted
+			if selected() {
+				color = pal.Ink
+			}
+			return style.TextColor(color)
+		}),
+	)
 }

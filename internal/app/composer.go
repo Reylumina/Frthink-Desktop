@@ -91,7 +91,7 @@ func (c *writerController) composerModelPill() {
 		c.modelSearchSig.Set("")
 		c.ensureChatModels()
 	})
-	kit.PopoverBase(button, c.modelMenuOpen, func(panel ui.Element) {
+	ui.PopoverBase(button, c.modelMenuOpen, func(panel ui.Element) {
 		c.composerModelPanel(panel)
 	})
 }
@@ -221,39 +221,9 @@ func (c *writerController) composerModelPanel(panel ui.Element) {
 // quiet label above the list, and the current model carries the selected
 // state. Other services are chosen in settings.
 func (c *writerController) configuredModelList() {
-	a := c.app
-	ctx := ui.Current()
 	provider := c.chatProvider()
 	if provider == nil {
-		ui.Column().Style(
-			style.Width(style.Fill),
-			style.Padding(Space3, Space4),
-			style.Gap(Space2),
-			style.Radius(RadiusControl),
-			kit.DeskStyle(ctx, func(p palette) style.Attr {
-				return style.Of(
-					style.Background(p.Field),
-					style.BorderWidth(1),
-					style.BorderColor(p.RuleSubtle),
-				)
-			}),
-		).Children(func() {
-			ui.Text("当前服务商不可用").Style(
-				style.FontSize(TypeSmallSize),
-				style.FontWeight(600),
-				kit.TextInk(),
-			)
-			ui.Text("在设置里填入 API Key 并启用它。").Style(
-				style.FontSize(TypeCaptionSize),
-				kit.TextMuted(),
-			)
-			ui.Row().Style(style.Padding(Space1, 0, 0, 0)).Children(func() {
-				kit.PrimaryButtonHeight("打开设置", ControlHeight).OnClick(func() {
-					writeSignal(a, c.modelMenuOpen, false)
-					a.ShowSettings()
-				})
-			})
-		})
+		c.unavailableProviderPanel()
 		return
 	}
 	searchSig := &c.modelSearchSig
@@ -263,68 +233,119 @@ func (c *writerController) configuredModelList() {
 		kit.CheckboxSignal(onlyFavorites, "仅收藏", nil)
 	})
 	ui.Dynamic(func() {
-		c.writerControlsRev.Get()
-		a.pcCoreCtrl.rev.Get()
-		a.pcCoreCtrl.ensureRemoteLoaded()
-		text := searchSig.Get()
-		query := strings.ToLower(strings.TrimSpace(text))
-		matched := c.chatModelMatches(provider, query)
-		localMatched := c.remoteCoreModelMatches(query)
-		favorites := favoriteModelSet(a.settings)
-		isFavorite := func(name string) bool {
-			_, ok := favorites[name]
-			return ok
-		}
-		favoriteMatched := make([]string, 0, 2)
-		seenFavorite := make(map[string]bool, 2)
-		addFavorite := func(name string) {
-			if seenFavorite[name] || !isFavorite(name) {
-				return
-			}
-			seenFavorite[name] = true
-			favoriteMatched = append(favoriteMatched, name)
-		}
-		restMatched := make([]string, 0, len(matched))
-		for _, name := range matched {
-			if isFavorite(name) {
-				addFavorite(name)
-			} else {
-				restMatched = append(restMatched, name)
-			}
-		}
-		restLocal := make([]string, 0, len(localMatched))
-		for _, name := range localMatched {
-			if isFavorite(name) {
-				addFavorite(name)
-			} else {
-				restLocal = append(restLocal, name)
-			}
-		}
-		if onlyFavorites.Get() {
-			restMatched = nil
-			restLocal = nil
-		}
-		if len(favoriteMatched) == 0 && len(restMatched) == 0 && len(restLocal) == 0 {
-			emptyText := "没有匹配的模型"
-			if onlyFavorites.Get() && query == "" {
-				emptyText = "还没有收藏的模型"
-			}
-			ui.Text(emptyText).Style(
-				style.FontSize(TypeCaptionSize),
-				kit.TextMuted(),
-			)
-			return
-		}
-		if len(favoriteMatched) > 0 {
-			c.modelGroupList("收藏模型", provider, favoriteMatched)
-		}
-		if len(restMatched) > 0 {
-			c.modelMatchesList(provider, restMatched)
-		}
-		if len(restLocal) > 0 {
-			c.remoteCoreModelsList(provider, restLocal)
-		}
+		c.renderConfiguredModelChoices(provider, searchSig, onlyFavorites)
 	})
+}
+
+func (c *writerController) unavailableProviderPanel() {
+	ctx := ui.Current()
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(Space3, Space4),
+		style.Gap(Space2),
+		style.Radius(RadiusControl),
+		kit.DeskStyle(ctx, func(p palette) style.Attr {
+			return style.Of(
+				style.Background(p.Field),
+				style.BorderWidth(1),
+				style.BorderColor(p.RuleSubtle),
+			)
+		}),
+	).Children(func() {
+		ui.Text("当前服务商不可用").Style(
+			style.FontSize(TypeSmallSize),
+			style.FontWeight(600),
+			kit.TextInk(),
+		)
+		ui.Text("在设置里填入 API Key 并启用它。").Style(
+			style.FontSize(TypeCaptionSize),
+			kit.TextMuted(),
+		)
+		ui.Row().Style(style.Padding(Space1, 0, 0, 0)).Children(func() {
+			kit.PrimaryButtonHeight("打开设置", ControlHeight).OnClick(func() {
+				writeSignal(c.app, c.modelMenuOpen, false)
+				c.app.ShowSettings()
+			})
+		})
+	})
+}
+
+func (c *writerController) renderConfiguredModelChoices(provider *models.ProviderSetting, searchSig *ui.Signal[string], onlyFavorites *ui.Signal[bool]) {
+	a := c.app
+	c.writerControlsRev.Get()
+	a.pcCoreCtrl.rev.Get()
+	a.pcCoreCtrl.ensureRemoteLoaded()
+	query := strings.ToLower(strings.TrimSpace(searchSig.Get()))
+	groups := c.modelPickerGroups(provider, query, onlyFavorites.Get())
+	if len(groups.favorites) == 0 && len(groups.local) == 0 && len(groups.remote) == 0 {
+		emptyText := "没有匹配的模型"
+		if onlyFavorites.Get() && query == "" {
+			emptyText = "还没有收藏的模型"
+		}
+		ui.Text(emptyText).Style(
+			style.FontSize(TypeCaptionSize),
+			kit.TextMuted(),
+		)
+		return
+	}
+	if len(groups.favorites) > 0 {
+		c.modelGroupList("收藏模型", provider, groups.favorites)
+	}
+	if len(groups.local) > 0 {
+		c.modelMatchesList(provider, groups.local)
+	}
+	if len(groups.remote) > 0 {
+		c.remoteCoreModelsList(provider, groups.remote)
+	}
+}
+
+type modelPickerGroups struct {
+	favorites []string
+	local     []string
+	remote    []string
+}
+
+type modelGroupInput struct {
+	matched       []string
+	local         []string
+	favorites     map[string]struct{}
+	onlyFavorites bool
+}
+
+func (c *writerController) modelPickerGroups(provider *models.ProviderSetting, query string, onlyFavorites bool) modelPickerGroups {
+	return collectModelGroups(modelGroupInput{
+		matched:       c.chatModelMatches(provider, query),
+		local:         c.remoteCoreModelMatches(query),
+		favorites:     favoriteModelSet(c.app.settings),
+		onlyFavorites: onlyFavorites,
+	})
+}
+
+func collectModelGroups(in modelGroupInput) modelPickerGroups {
+	var groups modelPickerGroups
+	groups.favorites, groups.local = splitFavoriteModels(in.matched, in.favorites)
+	localFavorites, localRest := splitFavoriteModels(in.local, in.favorites)
+	for _, name := range localFavorites {
+		if !slices.Contains(groups.favorites, name) {
+			groups.favorites = append(groups.favorites, name)
+		}
+	}
+	if in.onlyFavorites {
+		return modelPickerGroups{favorites: groups.favorites}
+	}
+	groups.remote = localRest
+	return groups
+}
+
+func splitFavoriteModels(names []string, favorites map[string]struct{}) (favs, rest []string) {
+	for _, name := range names {
+		if _, ok := favorites[name]; ok {
+			favs = append(favs, name)
+			continue
+		}
+		rest = append(rest, name)
+	}
+	return favs, rest
 }
 
 func (c *writerController) modelMatchesList(provider *models.ProviderSetting, matched []string) {
@@ -507,92 +528,20 @@ func (c *writerController) toggleFavoriteModel(name string) {
 // effort being sent, so a level this model does not know is never shown as
 // selected.
 func (c *writerController) thinkingRow(provider *models.ProviderSetting) {
-	a := c.app
 	if provider == nil {
 		return
 	}
-	ctx := ui.Current()
 	levels := provider.SupportedThinkingLevels()
 	if len(levels) == 0 {
 		return
 	}
 	current := provider.EffectiveThinkingLevel()
 	index := max(slices.Index(levels, current), 0)
-	shown := levels[index]
-	thinking := shown != models.ThinkingOff
 	if len(levels) == 1 {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2), style.Height(24)).Children(func() {
-			ui.Text("思考").Style(
-				style.FontSize(TypeMicroSize),
-				style.Width(28),
-				kit.TextMuted(),
-			)
-			ui.Spacer().Style(style.Grow(1))
-			weight := 400
-			if thinking {
-				weight = 500
-			}
-			ui.Text(shown.DisplayName()).Style(
-				style.FontSize(TypeMicroSize),
-				style.FontWeight(style.Weight(weight)),
-				style.TextAlign(style.End),
-				kit.DeskStyle(ctx, func(p palette) style.Attr {
-					color := p.InkMuted
-					if thinking {
-						color = p.Ink
-					}
-					return style.TextColor(color)
-				}),
-			)
-		})
+		c.thinkingStaticRow(levels[index])
 		return
 	}
-	offIndex := slices.Index(levels, models.ThinkingOff)
-	sig := ui.NewSignal(float64(index))
-	levelIndex := func(v float64) int {
-		return min(max(int(v+0.5), 0), len(levels)-1)
-	}
-	levelAt := func() int { return levelIndex(sig.Get()) }
-	levelPeek := func() int { return levelIndex(sig.Peek()) }
-	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
-		ui.Text("思考").Style(
-			style.FontSize(TypeMicroSize),
-			style.Width(28),
-			kit.TextMuted(),
-		)
-		kit.SliderSignal(sig, kit.SliderOptions{
-			Lo: 0, Hi: float64(len(levels) - 1), Step: 1, Height: 24, TrackHeight: 4, Ticks: true,
-		}, func() {
-			next := levelPeek()
-			if next == index {
-				return
-			}
-			chosen := levels[next]
-			provider.ThinkingLevel = &chosen
-			a.scheduleSettingsSave()
-			c.bumpComposerPill()
-		}).Style(style.Grow(1)).Label("思考")
-		ui.Text(func() string {
-			return levels[levelAt()].DisplayName()
-		}).Style(
-			style.FontSize(TypeMicroSize),
-			style.FontWeight(func() style.Weight {
-				if levelAt() != offIndex {
-					return style.Weight(500)
-				}
-				return style.Weight(400)
-			}),
-			style.TextColor(func() style.Color {
-				p := deskPalette(ctx.Theme())
-				if levelAt() != offIndex {
-					return p.Ink
-				}
-				return p.InkMuted
-			}),
-			style.Width(52),
-			style.TextAlign(style.End),
-		)
-	})
+	c.thinkingSliderRow(provider, levels, index)
 }
 
 func (c *writerController) temperatureRow(provider *models.ProviderSetting) {

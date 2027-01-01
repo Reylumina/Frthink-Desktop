@@ -268,6 +268,23 @@ func renderSceneActionChips(p Props, sess *roleplay.Session) {
 	}
 	world := sess.World
 	loc, hasLoc := findLocationByID(world, world.PlayerLocationID)
+	actions := availableSceneActions(world, loc, hasLoc)
+	facilities := availableSceneFacilities(loc, hasLoc)
+	if len(actions) == 0 && len(facilities) == 0 {
+		return
+	}
+
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
+		if len(actions) > 0 {
+			renderSceneActionChipRow(p, actions)
+		}
+		if len(facilities) > 0 {
+			renderSceneFacilityChipRow(p, facilities)
+		}
+	})
+}
+
+func availableSceneActions(world roleplay.World, loc roleplay.Location, hasLoc bool) []roleplay.SceneAction {
 	var actions []roleplay.SceneAction
 	if hasLoc {
 		for _, act := range loc.Actions {
@@ -281,6 +298,10 @@ func renderSceneActionChips(p Props, sess *roleplay.Session) {
 			actions = append(actions, act)
 		}
 	}
+	return actions
+}
+
+func availableSceneFacilities(loc roleplay.Location, hasLoc bool) []roleplay.Facility {
 	var facilities []roleplay.Facility
 	if hasLoc {
 		for _, fac := range loc.Facilities {
@@ -289,36 +310,132 @@ func renderSceneActionChips(p Props, sess *roleplay.Session) {
 			}
 		}
 	}
-	if len(actions) == 0 && len(facilities) == 0 {
-		return
-	}
+	return facilities
+}
 
-	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space1)).Children(func() {
-		if len(actions) > 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
-				ui.Text("场景行动").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
-				for _, act := range actions {
-					item := act
-					kit.QuietButton(item.Label).OnClick(func() {
-						p.Stage.SuggestedClick(roleplay.SuggestedAction{
-							Label:       item.Label,
-							AdvanceSlot: item.AdvanceSlot,
-						})
-					})
-				}
+func renderSceneActionChipRow(p Props, actions []roleplay.SceneAction) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		ui.Text("场景行动").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+		for _, act := range actions {
+			item := act
+			kit.QuietButton(item.Label).OnClick(func() {
+				p.Stage.SuggestedClick(roleplay.SuggestedAction{
+					Label:       item.Label,
+					AdvanceSlot: item.AdvanceSlot,
+				})
 			})
 		}
-		if len(facilities) > 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
-				ui.Text("设施").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
-				for _, fac := range facilities {
-					name := strings.TrimSpace(fac.Name)
-					kit.QuietButton(name).OnClick(func() {
-						p.Stage.SuggestedClick(roleplay.SuggestedAction{
-							Label: "查看设施：" + name,
-						})
-					})
-				}
+	})
+}
+
+func renderSceneFacilityChipRow(p Props, facilities []roleplay.Facility) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		ui.Text("设施").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+		for _, fac := range facilities {
+			name := strings.TrimSpace(fac.Name)
+			kit.QuietButton(name).OnClick(func() {
+				p.Stage.SuggestedClick(roleplay.SuggestedAction{
+					Label: "查看设施：" + name,
+				})
+			})
+		}
+	})
+}
+
+func renderTurnCard(p Props, turn roleplay.Turn) {
+	c := ui.Current()
+	kit.CardMaterial().Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space4),
+		style.Gap(design.Space2),
+	).Children(func() {
+		renderTurnHeader(c, turn)
+		if strings.TrimSpace(turn.Narration) != "" {
+			ui.Text(turn.Narration).Style(
+				style.Width(style.Fill),
+				style.FontSize(design.TypeUISize),
+				style.LineHeight(design.TypeBodyLine),
+				kit.TextMuted(),
+			)
+		}
+		renderTurnLines(c, p, turn.Lines)
+		renderTurnComponents(c, p, turn.Components)
+		renderTurnChanges(c, turn.Changes)
+		if turn.Action != roleplay.ActionStart {
+			renderTurnFooter(p, turn)
+		}
+	})
+}
+
+func renderTurnHeader(c *ui.Context, turn roleplay.Turn) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+		kit.StatusBadge(turn.Action.Label(), kit.StatusNeutral)
+		if strings.TrimSpace(turn.Input) != "" {
+			ui.Text(turn.Input).Style(
+				style.Grow(1),
+				style.FontSize(design.TypeSmallSize),
+				style.LineHeight(design.TypeSmallLine),
+				style.FontWeight(500),
+				kit.TextInk(),
+			)
+		}
+		if turn.Locked {
+			kit.StatusPill("已锁定", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Warning }))
+		}
+	})
+}
+
+func renderTurnLines(c *ui.Context, p Props, lines []roleplay.Line) {
+	if len(lines) == 0 {
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		for _, line := range lines {
+			renderLineRow(c, p, line)
+		}
+	})
+}
+
+func renderTurnComponents(c *ui.Context, p Props, comps []roleplay.Component) {
+	if len(comps) == 0 {
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		for _, comp := range comps {
+			renderComponentBlock(c, p, comp)
+		}
+	})
+}
+
+func renderTurnChanges(c *ui.Context, changes []string) {
+	if len(changes) == 0 {
+		return
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space1), style.Wrap(true)).Children(func() {
+		for _, ch := range changes {
+			kit.StatusPill(ch, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
+		}
+	})
+}
+
+func renderTurnFooter(p Props, turn roleplay.Turn) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+		turnID := turn.ID
+		kit.QuietButton("重新演绎").Disabled(turn.Locked).OnClick(func() {
+			p.Playback.ReplayTurn(turnID)
+		})
+		if n := len(turn.Variants); n > 1 {
+			idx := min(max(turn.ActiveVariantIndex, 0), n-1)
+			kit.QuietButton("<").Disabled(idx == 0).Label("上一版本").OnClick(func() {
+				p.Playback.SwitchVariant(turnID, idx-1)
+			})
+			ui.Text(fmt.Sprintf("%d/%d", idx+1, n)).Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.FontFeatures("tnum"),
+				kit.TextMuted(),
+			)
+			kit.QuietButton(">").Disabled(idx >= n-1).Label("下一版本").OnClick(func() {
+				p.Playback.SwitchVariant(turnID, idx+1)
 			})
 		}
 	})

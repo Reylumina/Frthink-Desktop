@@ -289,6 +289,12 @@ func ensureSlice[T any](s *[]T) {
 	}
 }
 
+func ensureMap[K comparable, V any](m *map[K]V) {
+	if *m == nil {
+		*m = map[K]V{}
+	}
+}
+
 func clamp[T cmp.Ordered](v, lo, hi T) T {
 	return min(max(v, lo), hi)
 }
@@ -313,7 +319,7 @@ func (s *AppSettings) Normalize() {
 	s.normalizeCorpusLibraries()
 	s.normalizeCharacterLibrary()
 	ensureSlice(&s.ChatShortcuts)
-	if s.Agents == nil {
+	if len(s.Agents) == 0 {
 		s.Agents = DefaultAgentProfiles()
 	}
 	ensureSlice(&s.SkillProfiles)

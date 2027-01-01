@@ -8,7 +8,6 @@ import (
 
 	"frthink/internal/app/writerview"
 	"frthink/internal/engine/runtime"
-	"frthink/internal/kit"
 )
 
 // These are measurement windows, not interaction timings.
@@ -210,7 +209,7 @@ func (c *writerController) composerStatusBody(s *Session, narrow bool) {
 		c.closeWriterPopovers()
 		writeSignal(a, c.chatStatsOpen, next)
 	})
-	kit.PopoverBase(anchor, c.chatStatsOpen, func(panel ui.Element) {
+	ui.PopoverBase(anchor, c.chatStatsOpen, func(panel ui.Element) {
 		writerview.StatsPanel(panel, writerview.StatsPanelProps{
 			Stats:   snap,
 			Actions: c,

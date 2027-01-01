@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,6 +50,87 @@ func bodyRangeIndex(p models.ProjectPayload) int {
 		}
 	}
 	return best
+}
+
+func (c *writerController) thinkingStaticRow(shown models.ThinkingLevel) {
+	ctx := ui.Current()
+	thinking := shown != models.ThinkingOff
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2), style.Height(24)).Children(func() {
+		ui.Text("思考").Style(
+			style.FontSize(TypeMicroSize),
+			style.Width(28),
+			kit.TextMuted(),
+		)
+		ui.Spacer().Style(style.Grow(1))
+		weight := 400
+		if thinking {
+			weight = 500
+		}
+		ui.Text(shown.DisplayName()).Style(
+			style.FontSize(TypeMicroSize),
+			style.FontWeight(style.Weight(weight)),
+			style.TextAlign(style.End),
+			kit.DeskStyle(ctx, func(p palette) style.Attr {
+				color := p.InkMuted
+				if thinking {
+					color = p.Ink
+				}
+				return style.TextColor(color)
+			}),
+		)
+	})
+}
+
+func (c *writerController) thinkingSliderRow(provider *models.ProviderSetting, levels []models.ThinkingLevel, index int) {
+	ctx := ui.Current()
+	a := c.app
+	offIndex := slices.Index(levels, models.ThinkingOff)
+	sig := ui.NewSignal(float64(index))
+	levelAt := func() int { return thinkingLevelIndex(sig.Get(), len(levels)) }
+	levelPeek := func() int { return thinkingLevelIndex(sig.Peek(), len(levels)) }
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space2)).Children(func() {
+		ui.Text("思考").Style(
+			style.FontSize(TypeMicroSize),
+			style.Width(28),
+			kit.TextMuted(),
+		)
+		kit.SliderSignal(sig, kit.SliderOptions{
+			Lo: 0, Hi: float64(len(levels) - 1), Step: 1, Height: 24, TrackHeight: 4, Ticks: true,
+		}, func() {
+			next := levelPeek()
+			if next == index {
+				return
+			}
+			chosen := levels[next]
+			provider.ThinkingLevel = &chosen
+			a.scheduleSettingsSave()
+			c.bumpComposerPill()
+		}).Style(style.Grow(1)).Label("思考")
+		ui.Text(func() string {
+			return levels[levelAt()].DisplayName()
+		}).Style(
+			style.FontSize(TypeMicroSize),
+			style.FontWeight(func() style.Weight {
+				if levelAt() != offIndex {
+					return style.Weight(500)
+				}
+				return style.Weight(400)
+			}),
+			style.TextColor(func() style.Color {
+				p := deskPalette(ctx.Theme())
+				if levelAt() != offIndex {
+					return p.Ink
+				}
+				return p.InkMuted
+			}),
+			style.Width(52),
+			style.TextAlign(style.End),
+		)
+	})
+}
+
+func thinkingLevelIndex(value float64, count int) int {
+	return min(max(int(value+0.5), 0), count-1)
 }
 
 func compactChars(count int) string {

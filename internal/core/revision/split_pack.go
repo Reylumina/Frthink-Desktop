@@ -35,28 +35,40 @@ var summaryTerms = []string{
 	"他终于明白", "她终于明白", "这就是", "或许这就是", "意味深长",
 }
 
+type textSpan struct {
+	start int
+	end   int
+}
+
 // Split divides text into ordered sentences with stable uppercase IDs (S1, S2, ...)
 // and populates safety metadata (dialogue/quotes, key numbers, alphanumeric rune count, hints).
 func Split(text string) []Sentence {
 	if text == "" {
 		return nil
 	}
-
-	type rawSpan struct {
-		start int
-		end   int
-	}
-	var spans []rawSpan
-	start := 0
 	runes := []rune(text)
-	byteOffsets := make([]int, len(runes)+1)
+	offsets := runeByteOffsets(runes)
+	merged := mergeRawSpans(splitRawSpans(runes, offsets), text)
+	if len(merged) == 0 {
+		return nil
+	}
+	return buildSentences(text, merged)
+}
+
+func runeByteOffsets(runes []rune) []int {
+	offsets := make([]int, len(runes)+1)
 	pos := 0
 	for i, r := range runes {
-		byteOffsets[i] = pos
+		offsets[i] = pos
 		pos += utf8.RuneLen(r)
 	}
-	byteOffsets[len(runes)] = pos
+	offsets[len(runes)] = pos
+	return offsets
+}
 
+func splitRawSpans(runes []rune, offsets []int) []textSpan {
+	var spans []textSpan
+	start := 0
 	i := 0
 	for i < len(runes) {
 		r := runes[i]
@@ -65,20 +77,14 @@ func Split(text string) []Sentence {
 			for j < len(runes) && unicode.IsSpace(runes[j]) {
 				j++
 			}
-			spans = append(spans, rawSpan{start: byteOffsets[start], end: byteOffsets[j]})
+			spans = append(spans, textSpan{start: offsets[start], end: offsets[j]})
 			start = j
 			i = j
 			continue
 		}
 		if isSentenceEnd(r) {
-			j := i + 1
-			for j < len(runes) && (isSentenceEnd(runes[j]) || isClosingPunct(runes[j])) {
-				j++
-			}
-			for j < len(runes) && unicode.IsSpace(runes[j]) {
-				j++
-			}
-			spans = append(spans, rawSpan{start: byteOffsets[start], end: byteOffsets[j]})
+			j := skipSentenceTerminators(runes, i+1)
+			spans = append(spans, textSpan{start: offsets[start], end: offsets[j]})
 			start = j
 			i = j
 			continue
@@ -86,24 +92,36 @@ func Split(text string) []Sentence {
 		i++
 	}
 	if start < len(runes) {
-		spans = append(spans, rawSpan{start: byteOffsets[start], end: byteOffsets[len(runes)]})
+		spans = append(spans, textSpan{start: offsets[start], end: offsets[len(runes)]})
 	}
+	return spans
+}
 
+func skipSentenceTerminators(runes []rune, j int) int {
+	for j < len(runes) && (isSentenceEnd(runes[j]) || isClosingPunct(runes[j])) {
+		j++
+	}
+	for j < len(runes) && unicode.IsSpace(runes[j]) {
+		j++
+	}
+	return j
+}
+
+func mergeRawSpans(spans []textSpan, text string) []textSpan {
 	// Merge whitespace-only spans into neighbors so every sentence has visible content.
-	var merged []rawSpan
-	var pendingPrefix *rawSpan
+	var merged []textSpan
+	var pendingPrefix *textSpan
 	for _, sp := range spans {
 		seg := text[sp.start:sp.end]
 		if strings.TrimSpace(seg) == "" {
-			if len(merged) > 0 {
+			switch {
+			case len(merged) > 0:
 				merged[len(merged)-1].end = sp.end
-			} else {
+			case pendingPrefix == nil:
 				cp := sp
-				if pendingPrefix == nil {
-					pendingPrefix = &cp
-				} else {
-					pendingPrefix.end = sp.end
-				}
+				pendingPrefix = &cp
+			default:
+				pendingPrefix.end = sp.end
 			}
 			continue
 		}
@@ -113,12 +131,12 @@ func Split(text string) []Sentence {
 		}
 		merged = append(merged, sp)
 	}
-	if len(merged) == 0 {
-		return nil
-	}
+	return merged
+}
 
-	out := make([]Sentence, 0, len(merged))
-	for idx, sp := range merged {
+func buildSentences(text string, spans []textSpan) []Sentence {
+	out := make([]Sentence, 0, len(spans))
+	for idx, sp := range spans {
 		seg := text[sp.start:sp.end]
 		s := Sentence{
 			Index:           idx,
@@ -171,61 +189,60 @@ func populateSafetyMetadata(s *Sentence) {
 
 func scanQuotes(text string) ([]QuoteSpan, string) {
 	runes := []rune(text)
-	byteOffsets := make([]int, len(runes)+1)
-	pos := 0
-	for i, r := range runes {
-		byteOffsets[i] = pos
-		pos += utf8.RuneLen(r)
-	}
-	byteOffsets[len(runes)] = pos
-
+	offsets := runeByteOffsets(runes)
 	var spans []QuoteSpan
 	var markers strings.Builder
-	i := 0
-	for i < len(runes) {
-		r := runes[i]
-		// Skip English apostrophes inside alphanumeric words (e.g. don't).
-		if r == '\'' && i > 0 && i+1 < len(runes) && isASCIIAlnum(runes[i-1]) && isASCIIAlnum(runes[i+1]) {
-			markers.WriteRune(r)
+	for i := 0; i < len(runes); {
+		if isApostropheInWord(runes, i) {
+			markers.WriteRune(runes[i])
 			i++
 			continue
 		}
-		matched := false
-		for _, pair := range quotePairs {
-			if r != pair.open {
-				continue
-			}
-			closeIdx := -1
-			for j := i + 1; j < len(runes); j++ {
-				if runes[j] == pair.close {
-					if pair.close == '\'' && j > 0 && j+1 < len(runes) && isASCIIAlnum(runes[j-1]) && isASCIIAlnum(runes[j+1]) {
-						continue
-					}
-					closeIdx = j
-					break
-				}
-			}
-			if closeIdx > i {
-				bStart := byteOffsets[i]
-				bEnd := byteOffsets[closeIdx+1]
-				spans = append(spans, QuoteSpan{
-					Start: bStart,
-					End:   bEnd,
-					Text:  text[bStart:bEnd],
-				})
-				i = closeIdx + 1
-				matched = true
-				break
-			}
+		if span, next, ok := matchQuoteAt(runes, offsets, text, i); ok {
+			spans = append(spans, span)
+			i = next
+			continue
 		}
-		if !matched {
-			if isQuoteRune(r) {
-				markers.WriteRune(r)
-			}
-			i++
+		if isQuoteRune(runes[i]) {
+			markers.WriteRune(runes[i])
 		}
+		i++
 	}
 	return spans, markers.String()
+}
+
+// isApostropheInWord skips English apostrophes inside alphanumeric words (e.g. don't).
+func isApostropheInWord(runes []rune, index int) bool {
+	return runes[index] == '\'' && index > 0 && index+1 < len(runes) &&
+		isASCIIAlnum(runes[index-1]) && isASCIIAlnum(runes[index+1])
+}
+
+func matchQuoteAt(runes []rune, offsets []int, text string, index int) (QuoteSpan, int, bool) {
+	for _, pair := range quotePairs {
+		if runes[index] != pair.open {
+			continue
+		}
+		closeIdx := findClosingQuote(runes, index, pair.close)
+		if closeIdx > index {
+			bStart := offsets[index]
+			bEnd := offsets[closeIdx+1]
+			return QuoteSpan{Start: bStart, End: bEnd, Text: text[bStart:bEnd]}, closeIdx + 1, true
+		}
+	}
+	return QuoteSpan{}, index, false
+}
+
+func findClosingQuote(runes []rune, openIndex int, closing rune) int {
+	for j := openIndex + 1; j < len(runes); j++ {
+		if runes[j] != closing {
+			continue
+		}
+		if closing == '\'' && isApostropheInWord(runes, j) {
+			continue
+		}
+		return j
+	}
+	return -1
 }
 
 func isQuoteRune(r rune) bool {
@@ -261,16 +278,7 @@ func countAlnum(text string) int {
 
 func buildHints(text string, hasDialogue bool) []string {
 	var hints []string
-	var matchedCliches []string
-	for _, term := range aiClicheTerms {
-		if strings.Contains(text, term) {
-			matchedCliches = append(matchedCliches, term)
-			if len(matchedCliches) >= 4 {
-				break
-			}
-		}
-	}
-	if len(matchedCliches) > 0 {
+	if matchedCliches := matchedTerms(text, aiClicheTerms, 4); len(matchedCliches) > 0 {
 		hints = append(hints, "AI 套话："+strings.Join(matchedCliches, "、"))
 	}
 	if strings.Count(text, "的")+strings.Count(text, "地") >= 3 {
@@ -282,28 +290,37 @@ func buildHints(text string, hasDialogue bool) []string {
 	if length := utf8.RuneCountInString(strings.TrimSpace(text)); length >= 70 {
 		hints = append(hints, fmt.Sprintf("句子偏长：%d 字，删掉可省略的从句", length))
 	}
-	var matchedSummary []string
-	for _, term := range summaryTerms {
-		if strings.Contains(text, term) {
-			matchedSummary = append(matchedSummary, term)
-			if len(matchedSummary) >= 3 {
-				break
-			}
-		}
-	}
-	if len(matchedSummary) > 0 {
+	if matchedSummary := matchedTerms(text, summaryTerms, 3); len(matchedSummary) > 0 {
 		hints = append(hints, "疑似总结/升华："+strings.Join(matchedSummary, "、")+"，优先判断整句删除")
 	}
 	if hasDialogue {
 		hints = append(hints, "含对白：只删旁白套话，保留对白")
 	}
-	if strings.Contains(text, "！！") || strings.Contains(text, "？？") || strings.Contains(text, "!!") || strings.Contains(text, "??") {
+	if hasRepeatedEmphasis(text) {
 		hints = append(hints, "机械强调：连续感叹或疑问，保留一处")
 	}
 	if len(hints) > 6 {
 		hints = hints[:6]
 	}
 	return hints
+}
+
+func matchedTerms(text string, terms []string, limit int) []string {
+	var matched []string
+	for _, term := range terms {
+		if strings.Contains(text, term) {
+			matched = append(matched, term)
+			if len(matched) >= limit {
+				break
+			}
+		}
+	}
+	return matched
+}
+
+func hasRepeatedEmphasis(text string) bool {
+	return strings.Contains(text, "！！") || strings.Contains(text, "？？") ||
+		strings.Contains(text, "!!") || strings.Contains(text, "??")
 }
 
 // EstimateTokens estimates token count using the v0.8.405 weighted formula:
@@ -352,8 +369,15 @@ func Pack(sentences []Sentence, budget Budget) Plan {
 	if len(sentences) == 0 {
 		return plan
 	}
+	p := &packer{sentences: sentences, budget: budget, plan: plan}
+	for _, para := range groupSentenceParagraphs(sentences) {
+		p.addParagraph(para)
+	}
+	p.commit()
+	return p.finalize()
+}
 
-	// Group into paragraphs first so same-paragraph sentences batch together.
+func groupSentenceParagraphs(sentences []Sentence) [][]Sentence {
 	var paragraphs [][]Sentence
 	var curPara []Sentence
 	for _, s := range sentences {
@@ -366,68 +390,80 @@ func Pack(sentences []Sentence, budget Budget) Plan {
 	if len(curPara) > 0 {
 		paragraphs = append(paragraphs, curPara)
 	}
+	return paragraphs
+}
 
-	var current []Sentence
-	commit := func() {
-		if len(current) == 0 {
+type packer struct {
+	sentences []Sentence
+	budget    Budget
+	plan      Plan
+	current   []Sentence
+}
+
+func (p *packer) addParagraph(para []Sentence) {
+	candidate := make([]Sentence, 0, len(p.current)+len(para))
+	candidate = append(candidate, p.current...)
+	candidate = append(candidate, para...)
+	inTok, outTok := estimateBatchTokens(candidate, p.sentences)
+	if p.withinBudget(inTok, outTok) {
+		p.current = candidate
+		return
+	}
+	p.commit()
+	for _, s := range para {
+		p.addSentence(s)
+	}
+}
+
+func (p *packer) addSentence(s Sentence) {
+	candidate := make([]Sentence, 0, len(p.current)+1)
+	candidate = append(candidate, p.current...)
+	candidate = append(candidate, s)
+	inTok, outTok := estimateBatchTokens(candidate, p.sentences)
+	if p.withinBudget(inTok, outTok) {
+		p.current = candidate
+		return
+	}
+	if len(p.current) > 0 {
+		p.commit()
+		inTok, outTok = estimateBatchTokens([]Sentence{s}, p.sentences)
+		if p.withinBudget(inTok, outTok) {
+			p.current = []Sentence{s}
 			return
 		}
-		inTok, outTok := estimateBatchTokens(current, sentences)
-		b := Batch{
-			Index:           len(plan.Batches),
-			Sentences:       append([]Sentence(nil), current...),
-			PrevNeighbors:   neighborsBefore(sentences, current[0].Index),
-			NextNeighbors:   neighborsAfter(sentences, current[len(current)-1].Index),
-			EstimatedInput:  inTok,
-			EstimatedOutput: outTok,
-		}
-		plan.Batches = append(plan.Batches, b)
-		current = nil
 	}
+	p.plan.Oversized = append(p.plan.Oversized, Batch{
+		Sentences:       []Sentence{s},
+		EstimatedInput:  inTok,
+		EstimatedOutput: outTok,
+		Oversized:       true,
+		OversizedReason: oversizedReason(p.budget, inTok),
+	})
+}
 
-	for _, para := range paragraphs {
-		if budget.AvailableInputTokens > 0 && budget.AvailableOutputTokens > 0 {
-			candidate := make([]Sentence, 0, len(current)+len(para))
-			candidate = append(candidate, current...)
-			candidate = append(candidate, para...)
-			inTok, outTok := estimateBatchTokens(candidate, sentences)
-			if inTok <= budget.AvailableInputTokens && outTok <= budget.AvailableOutputTokens {
-				current = candidate
-				continue
-			}
-		}
-		commit()
-		for _, s := range para {
-			candidate := make([]Sentence, 0, len(current)+1)
-			candidate = append(candidate, current...)
-			candidate = append(candidate, s)
-			inTok, outTok := estimateBatchTokens(candidate, sentences)
-			if budget.AvailableInputTokens > 0 && budget.AvailableOutputTokens > 0 &&
-				inTok <= budget.AvailableInputTokens && outTok <= budget.AvailableOutputTokens {
-				current = candidate
-				continue
-			}
-			if len(current) > 0 {
-				commit()
-				inTok, outTok = estimateBatchTokens([]Sentence{s}, sentences)
-				if budget.AvailableInputTokens > 0 && budget.AvailableOutputTokens > 0 &&
-					inTok <= budget.AvailableInputTokens && outTok <= budget.AvailableOutputTokens {
-					current = []Sentence{s}
-					continue
-				}
-			}
-			reason := oversizedReason(budget, inTok)
-			plan.Oversized = append(plan.Oversized, Batch{
-				Sentences:       []Sentence{s},
-				EstimatedInput:  inTok,
-				EstimatedOutput: outTok,
-				Oversized:       true,
-				OversizedReason: reason,
-			})
-		}
+func (p *packer) withinBudget(inTok, outTok int) bool {
+	return p.budget.AvailableInputTokens > 0 && p.budget.AvailableOutputTokens > 0 &&
+		inTok <= p.budget.AvailableInputTokens && outTok <= p.budget.AvailableOutputTokens
+}
+
+func (p *packer) commit() {
+	if len(p.current) == 0 {
+		return
 	}
-	commit()
+	inTok, outTok := estimateBatchTokens(p.current, p.sentences)
+	p.plan.Batches = append(p.plan.Batches, Batch{
+		Index:           len(p.plan.Batches),
+		Sentences:       append([]Sentence(nil), p.current...),
+		PrevNeighbors:   neighborsBefore(p.sentences, p.current[0].Index),
+		NextNeighbors:   neighborsAfter(p.sentences, p.current[len(p.current)-1].Index),
+		EstimatedInput:  inTok,
+		EstimatedOutput: outTok,
+	})
+	p.current = nil
+}
 
+func (p *packer) finalize() Plan {
+	plan := p.plan
 	total := len(plan.Batches)
 	for i := range plan.Batches {
 		plan.Batches[i].Index = i

@@ -222,21 +222,7 @@ func (s *responsesStreamReader) toolKeyOrLast(itemID string) string {
 func (s *responsesStreamReader) handleToolEvent(env *responsesSSEEnvelope) {
 	switch env.Type {
 	case "response.output_item.added", "response.output_item.done":
-		if env.Item == nil || env.Item.Type != "function_call" {
-			return
-		}
-		key := cmp.Or(env.Item.ID, env.Item.CallID, models.NewID())
-		entry := s.ensureTool(key)
-		if env.Item.CallID != "" {
-			entry.callID = env.Item.CallID
-		}
-		if env.Item.Name != "" {
-			entry.name = env.Item.Name
-		}
-		if env.Item.Arguments != "" && (env.Type == "response.output_item.done" || entry.arguments.Len() == 0) {
-			entry.arguments.Reset()
-			entry.arguments.WriteString(env.Item.Arguments)
-		}
+		s.handleToolItem(env)
 	case "response.function_call_arguments.delta":
 		if env.Delta != "" {
 			s.ensureTool(s.toolKeyOrLast(env.ItemID)).arguments.WriteString(env.Delta)
@@ -247,6 +233,24 @@ func (s *responsesStreamReader) handleToolEvent(env *responsesSSEEnvelope) {
 			entry.arguments.Reset()
 			entry.arguments.WriteString(env.Args)
 		}
+	}
+}
+
+func (s *responsesStreamReader) handleToolItem(env *responsesSSEEnvelope) {
+	if env.Item == nil || env.Item.Type != "function_call" {
+		return
+	}
+	key := cmp.Or(env.Item.ID, env.Item.CallID, models.NewID())
+	entry := s.ensureTool(key)
+	if env.Item.CallID != "" {
+		entry.callID = env.Item.CallID
+	}
+	if env.Item.Name != "" {
+		entry.name = env.Item.Name
+	}
+	if env.Item.Arguments != "" && (env.Type == "response.output_item.done" || entry.arguments.Len() == 0) {
+		entry.arguments.Reset()
+		entry.arguments.WriteString(env.Item.Arguments)
 	}
 }
 

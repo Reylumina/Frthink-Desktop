@@ -228,7 +228,7 @@ func (c *sharedSourcesController) link(s *Session, id string, on bool) {
 	if on {
 		s.Payload.SharedSourceIDs = runtime.AppendUnique(s.Payload.SharedSourceIDs, id)
 	} else {
-		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
+		s.Payload.SharedSourceIDs = slices.DeleteFunc(slices.Clone(s.Payload.SharedSourceIDs), func(v string) bool { return v == id })
 	}
 	s.scheduleSave(c.host)
 	c.invalidate()
@@ -434,42 +434,12 @@ func (c *sharedSourcesController) saveDraft() {
 		c.host.Toast("共享资料内容为空")
 		return
 	}
-	if draft.SendWholeSource {
-		draft.PromptStartCodePoint = -1
-		draft.PromptEndCodePoint = -1
-	} else {
-		total := utf8.RuneCountInString(draft.Content)
-		start, startErr := strconv.Atoi(strings.TrimSpace(c.start))
-		end, endErr := strconv.Atoi(strings.TrimSpace(c.end))
-		if startErr != nil || endErr != nil || start < 0 || end <= start {
-			c.host.Toast("截取范围无效")
-			return
-		}
-		if end > total {
-			end = total
-		}
-		if start >= end {
-			c.host.Toast("截取范围超出正文")
-			return
-		}
-		draft.PromptStartCodePoint = start
-		draft.PromptEndCodePoint = end
+	if !c.resolveDraftRange(draft) {
+		return
 	}
 	draft.EnabledForPrompt = true
 	draft.ImportedAt = models.Now().UnixMilli()
-	candidate := slices.Clone(c.docs)
-	if c.isNew {
-		candidate = append(candidate, *draft)
-	} else {
-		if i := slices.IndexFunc(candidate, func(doc models.LocalSourceDocument) bool {
-			return doc.ID == draft.ID
-		}); i >= 0 {
-			candidate[i] = *draft
-		} else {
-			candidate = append(candidate, *draft)
-		}
-	}
-	if !c.commit(candidate) {
+	if !c.commit(c.upsertDraft(*draft)) {
 		return
 	}
 	c.isNew = false
@@ -479,6 +449,44 @@ func (c *sharedSourcesController) saveDraft() {
 	c.closeModal()
 	c.draft = models.LocalSourceDocument{}
 	c.host.Toast("共享资料已保存")
+}
+
+func (c *sharedSourcesController) resolveDraftRange(draft *models.LocalSourceDocument) bool {
+	if draft.SendWholeSource {
+		draft.PromptStartCodePoint = -1
+		draft.PromptEndCodePoint = -1
+		return true
+	}
+	total := utf8.RuneCountInString(draft.Content)
+	start, startErr := strconv.Atoi(strings.TrimSpace(c.start))
+	end, endErr := strconv.Atoi(strings.TrimSpace(c.end))
+	if startErr != nil || endErr != nil || start < 0 || end <= start {
+		c.host.Toast("截取范围无效")
+		return false
+	}
+	if end > total {
+		end = total
+	}
+	if start >= end {
+		c.host.Toast("截取范围超出正文")
+		return false
+	}
+	draft.PromptStartCodePoint = start
+	draft.PromptEndCodePoint = end
+	return true
+}
+
+func (c *sharedSourcesController) upsertDraft(draft models.LocalSourceDocument) []models.LocalSourceDocument {
+	candidate := slices.Clone(c.docs)
+	if !c.isNew {
+		if i := slices.IndexFunc(candidate, func(doc models.LocalSourceDocument) bool {
+			return doc.ID == draft.ID
+		}); i >= 0 {
+			candidate[i] = draft
+			return candidate
+		}
+	}
+	return append(candidate, draft)
 }
 
 func (c *sharedSourcesController) delete(id string) {
@@ -493,7 +501,7 @@ func (c *sharedSourcesController) delete(id string) {
 		return
 	}
 	if s := c.host.Session(); s != nil {
-		s.Payload.SharedSourceIDs = removeString(s.Payload.SharedSourceIDs, id)
+		s.Payload.SharedSourceIDs = slices.DeleteFunc(slices.Clone(s.Payload.SharedSourceIDs), func(v string) bool { return v == id })
 		s.scheduleSave(c.host)
 	}
 	c.host.Toast("已删除共享资料")

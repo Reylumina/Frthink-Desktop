@@ -1,8 +1,6 @@
 package models
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -220,7 +218,7 @@ type SummaryKey struct{}
 
 // MessageKey returns user:<id>:<sha256(content)>.
 func (SummaryKey) MessageKey(id, content string) string {
-	return "user:" + id + ":" + sha256Hex(content)
+	return "user:" + id + ":" + SHA256Hex(content)
 }
 
 // MessageID extracts the message id from a user: key.
@@ -252,10 +250,5 @@ func (SummaryKey) SourceHash(keys []string) string {
 		unique = append(unique, key)
 	}
 	slices.Sort(unique)
-	return sha256Hex(strings.Join(unique, "\n"))
-}
-
-func sha256Hex(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
+	return SHA256Hex(strings.Join(unique, "\n"))
 }

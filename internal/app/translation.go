@@ -86,7 +86,7 @@ func (a *App) translationPage(id string) {
 			SourceLoadFailed:   t.SourceLoadFailed,
 			TranslationFailed:  t.TranslationFailed,
 			TranslationError:   t.TranslationError,
-			ReaderFont:         a.readerFontFamily(),
+			ReaderFont:         fontFamilyFor(a.settings.ReaderFont),
 			ReaderFontSize:     float32(a.settings.EffectiveReaderFontSize()),
 			ReaderLineHeight:   float32(a.settings.EffectiveReaderLineHeight()),
 			MenuKey:            a.overflowMenuKey,
@@ -153,6 +153,7 @@ func (c *translationPageController) applySource(path string) {
 			s.SaveNow(host)
 			if t.Source.Modified() {
 				t.SourceLoadFailed = true
+				t.bumpRev(host)
 				host.Error("原文保存失败，已停止写回；修复 source.txt 后重新打开。")
 				return
 			}
@@ -211,7 +212,7 @@ func (c *pcCoreController) stopRemoteTaskPoll(taskID string) {
 	}
 }
 
-func (c *pcCoreController) deleteRemoteTask(taskID string) {
+func (c *pcCoreController) DeleteRemoteTask(taskID string) {
 	c.stopRemoteTaskPoll(taskID)
 	c.remoteTasks = slices.DeleteFunc(c.remoteTasks, func(tk models.ManagedTranslationTask) bool {
 		return remoteTaskKey(tk) == taskID
@@ -231,7 +232,6 @@ func isTerminalRemoteTaskStatus(status string) bool {
 }
 
 func (c *pcCoreController) startRemoteTaskPoll(s *Session, task models.ManagedTranslationTask) {
-	a := c.app
 	taskID := remoteTaskKey(task)
 	if taskID == "" || isTerminalRemoteTaskStatus(task.Status) {
 		return
@@ -239,68 +239,14 @@ func (c *pcCoreController) startRemoteTaskPoll(s *Session, task models.ManagedTr
 	c.stopRemoteTaskPoll(taskID)
 	ctx, cancel := context.WithCancel(context.Background())
 	c.remotePollCancels[taskID] = cancel
-	cfg := c.remoteConfig()
-	cursor := 0
-	owner := a.settings.OwnerID
-	go func() {
-		defer a.runOnUI(func() {
-			if ctx.Err() == nil {
-				delete(c.remotePollCancels, taskID)
-			}
-		})
-		ticker := time.NewTicker(remoteTaskPollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			if a.closed.Load() {
-				return
-			}
-			reqCtx, reqCancel := context.WithTimeout(ctx, 15*time.Second)
-			updated, err := a.providerRuntime().GetRemoteTranslationTask(reqCtx, cfg, taskID, cursor, 16)
-			reqCancel()
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				continue
-			}
-			nextCursor := cursor
-			for _, seg := range updated.Segments {
-				if seg.Index+1 > nextCursor {
-					nextCursor = seg.Index + 1
-				}
-			}
-			done := isTerminalRemoteTaskStatus(updated.Status)
-			a.runOnUI(func() {
-				if ctx.Err() != nil {
-					return
-				}
-				c.upsertRemoteTask(updated)
-				if s != nil && a.session == s && len(updated.Segments) > 0 {
-					merged := false
-					for _, seg := range updated.Segments {
-						if seg.Index >= 0 && seg.Index < len(s.translator.TranslationPlan) && strings.TrimSpace(seg.Text) != "" {
-							s.translator.applyTranslation(s.translator.TranslationPlan[seg.Index], seg.Text, owner)
-							merged = true
-						}
-					}
-					if merged {
-						s.translator.saveTranslationsNow(a)
-						s.translator.bumpRev(a)
-					}
-				}
-				c.bumpRev()
-			})
-			cursor = nextCursor
-			if done && (nextCursor >= updated.Completed || len(updated.Segments) == 0) {
-				return
-			}
-		}
-	}()
+	poller := remoteTaskPoller{
+		controller: c,
+		session:    s,
+		taskID:     taskID,
+		cfg:        c.remoteConfig(),
+		owner:      c.app.settings.OwnerID,
+	}
+	go poller.run(ctx)
 }
 
 func (c *translationPageController) SourceEdited() {
@@ -347,6 +293,7 @@ func (c *translationPageController) SyncFromBody() {
 	c.session.SaveNow(c.host)
 	if t.Source.Modified() {
 		t.SourceLoadFailed = true
+		t.bumpRev(c.host)
 		c.host.Error("原文保存失败，已停止写回；修复 source.txt 后重新打开。")
 		return
 	}
@@ -466,38 +413,53 @@ func (c *translationPageController) ImportTranslation() {
 		go func() {
 			text, err := readTranslationSource(path)
 			host.runOnUI(func() {
-				if host.Session() != s {
-					return
-				}
-				if err != nil {
-					host.Error(err.Error())
-					return
-				}
-				t := s.translator
-				if len(t.TranslationPlan) == 0 {
-					t.RebuildTranslationPlan()
-				}
-				if len(t.TranslationPlan) == 0 {
-					host.Toast("请先导入或粘贴原文并分段")
-					return
-				}
-				chunks := splitImportedTranslation(text)
-				count := min(len(chunks), len(t.TranslationPlan))
-				for i := range count {
-					applyManualTranslation(t, t.TranslationPlan[i], chunks[i], host.currentSettings().OwnerID)
-				}
-				if !s.Payload.TranslationManualMode {
-					s.Payload.TranslationManualMode = true
-					s.scheduleSave(host)
-				}
-				t.translationCacheVersion++
-				t.clearReaderTranslatedCache()
-				t.saveTranslationsNow(host)
-				t.bumpRev(host)
-				host.Toast(fmt.Sprintf("已手动导入 %d 段译文（已保留 AI 译文）", count))
+				c.finishImportTranslation(s, text, err)
 			})
 		}()
 	})
+}
+
+func (c *translationPageController) finishImportTranslation(s *Session, text string, err error) {
+	host := c.host
+	if host.Session() != s {
+		return
+	}
+	if err != nil {
+		host.Error(err.Error())
+		return
+	}
+	t := s.translator
+	count, ok := c.applyImportedTranslation(s, text)
+	if !ok {
+		return
+	}
+	if !s.Payload.TranslationManualMode {
+		s.Payload.TranslationManualMode = true
+		s.scheduleSave(host)
+	}
+	t.translationCacheVersion++
+	t.clearReaderTranslatedCache()
+	t.saveTranslationsNow(host)
+	t.bumpRev(host)
+	host.Toast(fmt.Sprintf("已手动导入 %d 段译文（已保留 AI 译文）", count))
+}
+
+func (c *translationPageController) applyImportedTranslation(s *Session, text string) (int, bool) {
+	t := s.translator
+	if len(t.TranslationPlan) == 0 {
+		t.RebuildTranslationPlan()
+	}
+	if len(t.TranslationPlan) == 0 {
+		c.host.Toast("请先导入或粘贴原文并分段")
+		return 0, false
+	}
+	chunks := splitImportedTranslation(text)
+	count := min(len(chunks), len(t.TranslationPlan))
+	owner := c.host.currentSettings().OwnerID
+	for i := range count {
+		applyManualTranslation(t, t.TranslationPlan[i], chunks[i], owner)
+	}
+	return count, true
 }
 
 func (c *translationPageController) SetManualMode(manual bool) {
@@ -670,7 +632,7 @@ func (c *translationPageController) SubmitRemoteTask() {
 }
 
 func (c *translationPageController) RefreshRemoteTasks() {
-	c.pcCore.refreshRemoteTasks()
+	c.pcCore.RefreshRemoteTasks()
 }
 
 func (c *translationPageController) PauseRemoteTask(id string) {
@@ -682,7 +644,7 @@ func (c *translationPageController) ResumeRemoteTask(id string) {
 }
 
 func (c *translationPageController) DeleteRemoteTask(id string) {
-	c.pcCore.deleteRemoteTask(id)
+	c.pcCore.DeleteRemoteTask(id)
 }
 
 func (c *translationPageController) OpenPCCoreSettings() {

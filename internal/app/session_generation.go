@@ -8,7 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"frthink/internal/core/enhance"
 	"frthink/internal/core/models"
+	"frthink/internal/core/taskrun"
 	"frthink/internal/engine/runtime"
 )
 
@@ -327,129 +329,191 @@ func (s *Session) runGenerationAdapter(
 	batchMode bool,
 ) {
 	if !job.Params.Stream {
-		var text strings.Builder
-		runtime.RunGeneration(ctx, host.providerRuntime(), job, runtime.GenerationCallbacks{
-			OnDelta: func(chunk string) { text.WriteString(chunk) },
-			OnFinished: func(runtime.UsageDetail, string) {
-				finalText := text.String()
-				host.Update(func() {
-					if s.streamRun != run {
-						return
-					}
-					if finalText != "" {
-						s.appendContent(assistantID, finalText)
-					}
-					s.finishStream(host, assistantID, model)
-					host.bumpSignal(&s.chatRev)
-				})
-			},
-			OnError: func(err error) {
-				host.Update(func() {
-					if s.streamRun != run {
-						return
-					}
-					s.failStream(host, assistantID, err)
-					host.bumpSignal(&s.chatRev)
-				})
-			},
-		})
+		runBufferedGeneration(ctx, s, host, job, assistantID, model, run)
 		return
 	}
+	runStreamingGeneration(ctx, s, host, job, assistantID, model, run, batchMode)
+}
 
-	var mu sync.Mutex
-	var batch streamDeltaBatch
-	flush := func(then func()) {
-		mu.Lock()
-		if batch.empty() && then == nil {
-			mu.Unlock()
+type bufferedGeneration struct {
+	session     *Session
+	host        generationHost
+	assistantID string
+	model       string
+	run         int
+	text        strings.Builder
+}
+
+func runBufferedGeneration(ctx context.Context, s *Session, host generationHost, job runtime.GenerationJob, assistantID, model string, run int) {
+	state := bufferedGeneration{
+		session:     s,
+		host:        host,
+		assistantID: assistantID,
+		model:       model,
+		run:         run,
+	}
+	runtime.RunGeneration(ctx, host.providerRuntime(), job, runtime.GenerationCallbacks{
+		OnDelta:    state.onDelta,
+		OnFinished: state.onFinished,
+		OnError:    state.onError,
+	})
+}
+
+func (b *bufferedGeneration) onDelta(chunk string) {
+	b.text.WriteString(chunk)
+}
+
+func (b *bufferedGeneration) onFinished(runtime.UsageDetail, string) {
+	finalText := b.text.String()
+	b.host.Update(func() {
+		if b.session.streamRun != b.run {
 			return
 		}
-		pending := batch
-		batch = streamDeltaBatch{}
-		mu.Unlock()
-		host.Update(func() {
-			if s.streamRun != run {
+		if finalText != "" {
+			b.session.appendContent(b.assistantID, finalText)
+		}
+		b.session.finishStream(b.host, b.assistantID, b.model)
+		b.host.bumpSignal(&b.session.chatRev)
+	})
+}
+
+func (b *bufferedGeneration) onError(err error) {
+	b.host.Update(func() {
+		if b.session.streamRun != b.run {
+			return
+		}
+		b.session.failStream(b.host, b.assistantID, err)
+		b.host.bumpSignal(&b.session.chatRev)
+	})
+}
+
+type generationStreamRun struct {
+	session     *Session
+	host        generationHost
+	assistantID string
+	model       string
+	run         int
+	batchMode   bool
+	mu          sync.Mutex
+	batch       streamDeltaBatch
+}
+
+func runStreamingGeneration(ctx context.Context, s *Session, host generationHost, job runtime.GenerationJob, assistantID, model string, run int, batchMode bool) {
+	state := generationStreamRun{
+		session:     s,
+		host:        host,
+		assistantID: assistantID,
+		model:       model,
+		run:         run,
+		batchMode:   batchMode,
+	}
+	stopTicker := state.startTicker()
+	defer stopTicker()
+	runtime.RunGeneration(ctx, host.providerRuntime(), job, runtime.GenerationCallbacks{
+		OnDelta:     state.onDelta,
+		OnReasoning: state.onReasoning,
+		OnRetry:     state.onRetry,
+		OnFinished:  state.onFinished,
+		OnError:     state.onError,
+	})
+}
+
+func (r *generationStreamRun) onDelta(text string) {
+	r.push(streamDeltaContent, text)
+}
+
+func (r *generationStreamRun) onReasoning(text string) {
+	r.push(streamDeltaReasoning, text)
+}
+
+func (r *generationStreamRun) push(kind streamDeltaKind, text string) {
+	r.mu.Lock()
+	r.batch.add(kind, text)
+	r.mu.Unlock()
+	if !r.batchMode {
+		r.flush(nil)
+	}
+}
+
+func (r *generationStreamRun) startTicker() func() {
+	if !r.batchMode {
+		return func() {}
+	}
+	stopTick := make(chan struct{})
+	ticker := time.NewTicker(streamBatchWindow)
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				r.flush(nil)
+			case <-stopTick:
 				return
 			}
-			pending.apply(s, host, assistantID)
-			if then != nil {
-				then()
-			}
-		})
+		}
+	}()
+	return func() {
+		close(stopTick)
 	}
+}
 
-	var stopTick chan struct{}
-	if batchMode {
-		stopTick = make(chan struct{})
-		ticker := time.NewTicker(streamBatchWindow)
-		go func() {
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					flush(nil)
-				case <-stopTick:
-					return
-				}
-			}
-		}()
-		defer close(stopTick)
+func (r *generationStreamRun) flush(then func()) {
+	r.mu.Lock()
+	if r.batch.empty() && then == nil {
+		r.mu.Unlock()
+		return
 	}
+	pending := r.batch
+	r.batch = streamDeltaBatch{}
+	r.mu.Unlock()
+	r.host.Update(func() {
+		if r.session.streamRun != r.run {
+			return
+		}
+		pending.apply(r.session, r.host, r.assistantID)
+		if then != nil {
+			then()
+		}
+	})
+}
 
-	runtime.RunGeneration(ctx, host.providerRuntime(), job, runtime.GenerationCallbacks{
-		OnDelta: func(text string) {
-			mu.Lock()
-			batch.add(streamDeltaContent, text)
-			mu.Unlock()
-			if !batchMode {
-				flush(nil)
-			}
-		},
-		OnReasoning: func(text string) {
-			mu.Lock()
-			batch.add(streamDeltaReasoning, text)
-			mu.Unlock()
-			if !batchMode {
-				flush(nil)
-			}
-		},
-		OnRetry: func(attempt int, maxAttempts int, delay time.Duration, _ runtime.RequestFault) {
-			phase := fmt.Sprintf("连接中断，正在恢复（%d/%d）", attempt+1, maxAttempts)
-			notice := phase
-			if label := runtime.FormatRetryDelay(delay); label != "" {
-				notice += " · 等待 " + label
-			}
-			host.Update(func() {
-				if s.streamRun != run {
-					return
-				}
-				s.generation.RetryCount = attempt + 1
-				s.StreamRetryNotice = notice
-				host.bumpSignal(&s.chatRev)
-				if s.AgentTask.Visible {
-					s.AgentTask.Phase = phase
-					s.recordAgentTaskEvent("running", phase)
-					host.bumpSignal(&s.agentTaskRev)
-				}
-			})
-		},
-		OnFinished: func(detail runtime.UsageDetail, reason string) {
-			flush(func() {
-				s.generation.FinishReason = reason
-				s.finishGenerationStats(detail)
-				s.finishStream(host, assistantID, model)
-				if runtime.TruncatedFinish(reason) {
-					host.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
-				}
-				host.bumpSignal(&s.chatRev)
-			})
-		},
-		OnError: func(err error) {
-			flush(func() {
-				s.failStream(host, assistantID, err)
-				host.bumpSignal(&s.chatRev)
-			})
-		},
+func (r *generationStreamRun) onRetry(attempt int, maxAttempts int, delay time.Duration, _ runtime.RequestFault) {
+	phase := fmt.Sprintf("连接中断，正在恢复（%d/%d）", attempt+1, maxAttempts)
+	notice := phase
+	if label := runtime.FormatRetryDelay(delay); label != "" {
+		notice += " · 等待 " + label
+	}
+	r.host.Update(func() {
+		if r.session.streamRun != r.run {
+			return
+		}
+		r.session.generation.RetryCount = attempt + 1
+		r.session.StreamRetryNotice = notice
+		r.host.bumpSignal(&r.session.chatRev)
+		if r.session.AgentTask.Visible {
+			r.session.AgentTask.Phase = phase
+			r.session.recordAgentTaskEvent("running", phase)
+			r.host.bumpSignal(&r.session.agentTaskRev)
+		}
+	})
+}
+
+func (r *generationStreamRun) onFinished(detail runtime.UsageDetail, reason string) {
+	r.flush(func() {
+		r.session.generation.FinishReason = reason
+		r.session.finishGenerationStats(detail)
+		r.session.finishStream(r.host, r.assistantID, r.model)
+		if runtime.TruncatedFinish(reason) {
+			r.host.Toast("本轮输出触及上限，内容可能不完整；可提高单次输出上限或分段续写。")
+		}
+		r.host.bumpSignal(&r.session.chatRev)
+	})
+}
+
+func (r *generationStreamRun) onError(err error) {
+	r.flush(func() {
+		r.session.failStream(r.host, r.assistantID, err)
+		r.host.bumpSignal(&r.session.chatRev)
 	})
 }
 
@@ -503,4 +567,112 @@ func (s *Session) capturePromptInputs(host generationPromptHost, history []model
 		in.WritingPlan = s.Payload.ActiveWritingPlan()
 	}
 	return in
+}
+
+type enhancedRun struct {
+	controller  *writerController
+	session     *Session
+	runID       uint64
+	assistantID string
+	input       enhance.Input
+	settings    models.AppSettings
+	provider    models.ProviderSetting
+	apiKey      string
+}
+
+func (r enhancedRun) execute(ctx context.Context) {
+	writingModel := runtime.ResolveRoleModel(r.settings, r.provider, models.ModelRolePrimary)
+	_, _, remoteEnabled := r.controller.app.providerRuntime().RemoteCore()
+	var (
+		res enhance.Result
+		err error
+	)
+	if strings.HasPrefix(writingModel, "core-local/") && remoteEnabled {
+		reviewModel := runtime.ResolveRoleModel(r.settings, r.provider, models.ModelRoleStyleEdit)
+		res, err = r.controller.app.providerRuntime().RunRemoteEnhancedWriting(ctx, r.session.Project.ID, r.input, writingModel, reviewModel, r.reportSteps)
+	} else {
+		res, err = r.controller.app.providerRuntime().RunEnhancedWriting(ctx, r.settings, r.provider, r.apiKey, r.input, r.reportSteps)
+	}
+	r.controller.app.Update(func() {
+		r.finish(res, err)
+	})
+}
+
+func (r enhancedRun) reportSteps(steps []enhance.Step) {
+	done := enhancedCompletedSteps(steps)
+	r.controller.app.tasks.Progress(taskrun.KindEnhancedWriting, r.runID, done, len(steps), fmt.Sprintf("阶段 %d/%d", done, len(steps)), "")
+	r.controller.app.Update(func() {
+		if r.controller.enhancedRunSeq != r.runID {
+			return
+		}
+		r.controller.enhancedSteps = steps
+		bumpRevSignal(r.controller.app, &r.session.chatRev)
+	})
+}
+
+func enhancedCompletedSteps(steps []enhance.Step) int {
+	done := 0
+	for _, st := range steps {
+		if st.Status == enhance.StepDone || st.Status == enhance.StepSkipped {
+			done++
+		}
+	}
+	return done
+}
+
+func (r enhancedRun) finish(res enhance.Result, err error) {
+	if r.controller.enhancedRunSeq != r.runID {
+		return
+	}
+	r.controller.enhancedRunning = false
+	r.controller.enhancedCancel = nil
+	switch {
+	case err != nil:
+		r.failGeneration(err)
+	case strings.TrimSpace(res.FinalText) == "":
+		r.failEmptyResult()
+	default:
+		r.applyResult(res)
+	}
+}
+
+func (r enhancedRun) failGeneration(err error) {
+	if runtime.IsCancelled(err) {
+		r.controller.app.tasks.Cancel(taskrun.KindEnhancedWriting, r.runID)
+		r.controller.app.Toast("已取消增强创作")
+	} else {
+		r.controller.app.tasks.Fail(taskrun.KindEnhancedWriting, r.runID, err.Error())
+		r.controller.app.Toast("增强模式失败：" + err.Error())
+	}
+	r.dropEmptyVariant()
+}
+
+func (r enhancedRun) failEmptyResult() {
+	r.controller.app.tasks.Fail(taskrun.KindEnhancedWriting, r.runID, "增强模式未生成有效正文")
+	r.controller.app.Toast("增强模式未生成有效正文")
+	r.dropEmptyVariant()
+}
+
+func (r enhancedRun) dropEmptyVariant() {
+	runtime.DropEmptyAssistantVariant(&r.session.Payload, r.assistantID)
+	r.session.scheduleSave(r.controller.app)
+	bumpRevSignal(r.controller.app, &r.session.chatRev)
+}
+
+func (r enhancedRun) applyResult(res enhance.Result) {
+	if idx := runtime.MessageIndex(&r.session.Payload, r.assistantID); idx >= 0 {
+		msg := &r.session.Payload.Messages[idx]
+		msg.SetContent(res.FinalText)
+		msg.Enhanced = true
+		msg.NPCNotes = slices.Clone(res.NPCNotes)
+		if res.WritingModel != "" {
+			m := res.WritingModel
+			msg.Model = &m
+		}
+	}
+	r.controller.enhancedSteps = res.Steps
+	r.controller.recordEnhancedResult(res)
+	r.controller.app.tasks.Complete(taskrun.KindEnhancedWriting, r.runID, res.StatusNote)
+	r.session.scheduleSave(r.controller.app)
+	bumpRevSignal(r.controller.app, &r.session.chatRev)
 }

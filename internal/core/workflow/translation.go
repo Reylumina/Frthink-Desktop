@@ -71,28 +71,49 @@ func RunTranslationBatch(job TranslationBatchJob) bool {
 		if job.Ctx.Err() != nil {
 			return true
 		}
-		request := job.RequestBase
-		expectedSystem, messages := prompts.TranslationWithGlossaryHits(item.Text, glossary.Match(item.Text, models.MaxTranslationGlossaryHitsPerSegment))
-		request.Messages = messages
-		if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, request.Messages, expectedSystem); err != nil {
-			if job.OnItemError != nil {
-				job.OnItemError(item, err)
-			}
-			return false
-		}
-		text, err := job.Client.Complete(job.Ctx, request)
-		if err != nil {
-			if llm.IsCancelled(err) {
-				return true
-			}
-			if job.OnItemError != nil {
-				job.OnItemError(item, err)
-			}
-			return false
-		}
-		if job.OnTranslated != nil && !job.OnTranslated(item, strings.TrimSpace(text)) {
+		switch translateBatchItem(job, glossary, item) {
+		case translationBatchContinue:
+		case translationBatchDone:
+			return true
+		case translationBatchStopped:
 			return false
 		}
 	}
 	return true
+}
+
+type translationBatchOutcome int
+
+const (
+	translationBatchContinue translationBatchOutcome = iota
+	translationBatchDone
+	translationBatchStopped
+)
+
+func translateBatchItem(job TranslationBatchJob, glossary models.GlossaryIndex, item models.PlannedTranslation) translationBatchOutcome {
+	request := job.RequestBase
+	expectedSystem, messages := prompts.TranslationWithGlossaryHits(item.Text, glossary.Match(item.Text, models.MaxTranslationGlossaryHitsPerSegment))
+	request.Messages = messages
+	if err := prompts.ValidateDedicatedMessages(prompts.PurposeTranslation, request.Messages, expectedSystem); err != nil {
+		notifyTranslationItemError(job, item, err)
+		return translationBatchStopped
+	}
+	text, err := job.Client.Complete(job.Ctx, request)
+	if err != nil {
+		if llm.IsCancelled(err) {
+			return translationBatchDone
+		}
+		notifyTranslationItemError(job, item, err)
+		return translationBatchStopped
+	}
+	if job.OnTranslated != nil && !job.OnTranslated(item, strings.TrimSpace(text)) {
+		return translationBatchStopped
+	}
+	return translationBatchContinue
+}
+
+func notifyTranslationItemError(job TranslationBatchJob, item models.PlannedTranslation, err error) {
+	if job.OnItemError != nil {
+		job.OnItemError(item, err)
+	}
 }

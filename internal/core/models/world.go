@@ -384,64 +384,26 @@ func NewWorldBook() WorldBook {
 
 // Normalize fills nil collections and maps.
 func (w *WorldBook) Normalize() {
-	if w.SummarizedMessageIDs == nil {
-		w.SummarizedMessageIDs = []string{}
-	}
-	if w.Characters == nil {
-		w.Characters = []CharacterCard{}
-	}
-	if w.CharacterGroups == nil {
-		w.CharacterGroups = []CharacterGroup{}
-	}
-	if w.Events == nil {
-		w.Events = []EventCard{}
-	}
-	if w.OpenThreads == nil {
-		w.OpenThreads = []PlotThread{}
-	}
-	if w.ActiveEpistemicGaps == nil {
-		w.ActiveEpistemicGaps = []string{}
-	}
-	if w.Corpus == nil {
-		w.Corpus = []CorpusEntry{}
-	}
-	if w.WorldbookEntries == nil {
-		w.WorldbookEntries = []WorldbookEntry{}
-	}
-	if w.Relationships == nil {
-		w.Relationships = []string{}
-	}
-	if w.CharacterSummaries == nil {
-		w.CharacterSummaries = []string{}
-	}
-	if w.MaterialChunkHashes == nil {
-		w.MaterialChunkHashes = map[string]string{}
-	}
-	if w.MaterialSourceProgress == nil {
-		w.MaterialSourceProgress = map[string]MaterialSourceProgress{}
-	}
-	if w.CompletedAnalysisSegments == nil {
-		w.CompletedAnalysisSegments = []int{}
-	}
-	if w.AnalysisSegments == nil {
-		w.AnalysisSegments = []CharacterAnalysisSegment{}
-	}
-	if w.AnalysisMergedCards == nil {
-		w.AnalysisMergedCards = []CharacterCard{}
-	}
-	if w.SummarySourceMessageKeys == nil {
-		w.SummarySourceMessageKeys = []string{}
-	}
-	if w.SummaryPreviousRevisions == nil {
-		w.SummaryPreviousRevisions = []SummaryRevision{}
-	}
+	ensureSlice(&w.SummarizedMessageIDs)
+	ensureSlice(&w.Characters)
+	ensureSlice(&w.CharacterGroups)
+	ensureSlice(&w.Events)
+	ensureSlice(&w.OpenThreads)
+	ensureSlice(&w.ActiveEpistemicGaps)
+	ensureSlice(&w.Corpus)
+	ensureSlice(&w.WorldbookEntries)
+	ensureSlice(&w.Relationships)
+	ensureSlice(&w.CharacterSummaries)
+	ensureMap(&w.MaterialChunkHashes)
+	ensureMap(&w.MaterialSourceProgress)
+	ensureSlice(&w.CompletedAnalysisSegments)
+	ensureSlice(&w.AnalysisSegments)
+	ensureSlice(&w.AnalysisMergedCards)
+	ensureSlice(&w.SummarySourceMessageKeys)
+	ensureSlice(&w.SummaryPreviousRevisions)
 	for i := range w.Characters {
-		if w.Characters[i].Aliases == nil {
-			w.Characters[i].Aliases = []string{}
-		}
-		if w.Characters[i].CustomEntries == nil {
-			w.Characters[i].CustomEntries = []CharacterCardCustomEntry{}
-		}
+		ensureSlice(&w.Characters[i].Aliases)
+		ensureSlice(&w.Characters[i].CustomEntries)
 	}
 	if w.SummaryRulesVersion == 0 {
 		w.SummaryRulesVersion = 1
@@ -454,51 +416,59 @@ func (w *WorldBook) ApplySummaryUpdate(content string, newKeys []string, now int
 	if content == w.LongTermRules {
 		return false
 	}
-	if w.LongTermRules != "" {
-		w.SummaryPreviousRevisions = append(w.SummaryPreviousRevisions, SummaryRevision{
-			Content:           w.LongTermRules,
-			SourceMessageKeys: w.SummarySourceMessageKeys,
-			SourceHash:        w.SummarySourceHash,
-			Enabled:           w.SummaryEnabled,
-			UpdatedAt:         w.SummaryUpdatedAt,
-			RulesVersion:      w.SummaryRulesVersion,
-		})
-		if len(w.SummaryPreviousRevisions) > 10 {
-			w.SummaryPreviousRevisions = w.SummaryPreviousRevisions[len(w.SummaryPreviousRevisions)-10:]
-		}
-	}
-	keys := make([]string, 0, len(w.SummarySourceMessageKeys)+len(newKeys))
-	for _, key := range w.SummarySourceMessageKeys {
-		if len(key) >= 5 && key[:5] == "user:" {
-			keys = append(keys, key)
-		}
-	}
-	for _, key := range newKeys {
-		found := slices.Contains(keys, key)
-		if !found {
-			keys = append(keys, key)
-		}
-	}
+	w.appendSummaryRevision()
+	keys := mergeSummarySourceKeys(w.SummarySourceMessageKeys, newKeys)
 	w.SummarySourceMessageKeys = keys
 	w.SummarySourceHash = SummaryKey{}.SourceHash(keys)
 	w.SummaryEnabled = true
 	w.SummaryUpdatedAt = now
 	w.SummaryRulesVersion = 1
 	w.LongTermRules = content
+	w.SummarizedMessageIDs = mergeSummarizedMessageIDs(w.SummarizedMessageIDs, keys)
+	return true
+}
 
-	ids := append([]string{}, w.SummarizedMessageIDs...)
+func (w *WorldBook) appendSummaryRevision() {
+	if w.LongTermRules == "" {
+		return
+	}
+	w.SummaryPreviousRevisions = append(w.SummaryPreviousRevisions, SummaryRevision{
+		Content:           w.LongTermRules,
+		SourceMessageKeys: w.SummarySourceMessageKeys,
+		SourceHash:        w.SummarySourceHash,
+		Enabled:           w.SummaryEnabled,
+		UpdatedAt:         w.SummaryUpdatedAt,
+		RulesVersion:      w.SummaryRulesVersion,
+	})
+	if len(w.SummaryPreviousRevisions) > 10 {
+		w.SummaryPreviousRevisions = w.SummaryPreviousRevisions[len(w.SummaryPreviousRevisions)-10:]
+	}
+}
+
+func mergeSummarySourceKeys(existing, newKeys []string) []string {
+	keys := make([]string, 0, len(existing)+len(newKeys))
+	for _, key := range existing {
+		if len(key) >= 5 && key[:5] == "user:" {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range newKeys {
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+func mergeSummarizedMessageIDs(existing, keys []string) []string {
+	ids := append([]string{}, existing...)
 	for _, key := range keys {
 		id := SummaryKey{}.MessageID(key)
-		if id == "" {
-			continue
-		}
-		found := slices.Contains(ids, id)
-		if !found {
+		if id != "" && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
-	w.SummarizedMessageIDs = ids
-	return true
+	return ids
 }
 
 // RestorePreviousSummary restores the last saved revision.

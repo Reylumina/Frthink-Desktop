@@ -17,27 +17,9 @@ var ErrTextEncoding = errors.New("无法识别文件编码，请使用 UTF-8、U
 // It accepts UTF-8 with or without a BOM, UTF-16 LE/BE with a BOM, and falls
 // back to GB18030 for non-UTF-8 byte sequences.
 func DecodeTextFile(data []byte) (string, error) {
-	var text string
-	switch {
-	case len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF:
-		if !utf8.Valid(data[3:]) {
-			return "", ErrTextEncoding
-		}
-		text = string(data[3:])
-	case len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE:
-		text = decodeUTF16(data[2:], true)
-	case len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF:
-		text = decodeUTF16(data[2:], false)
-	default:
-		if utf8.Valid(data) {
-			text = string(data)
-		} else {
-			decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(data)
-			if err != nil || !utf8.Valid(decoded) {
-				return "", ErrTextEncoding
-			}
-			text = string(decoded)
-		}
+	text, err := decodeTextBytes(data)
+	if err != nil {
+		return "", err
 	}
 	if strings.ContainsRune(text, '\x00') {
 		return "", errors.New("文件内容包含无效空字符，无法作为纯文本导入")
@@ -46,6 +28,40 @@ func DecodeTextFile(data []byte) (string, error) {
 	text = strings.ReplaceAll(text, "\r", "\n")
 	text = strings.TrimPrefix(text, "\uFEFF")
 	return text, nil
+}
+
+func decodeTextBytes(data []byte) (string, error) {
+	if text, matched, err := decodeBOMText(data); matched || err != nil {
+		return text, err
+	}
+	if utf8.Valid(data) {
+		return string(data), nil
+	}
+	return decodeGB18030Text(data)
+}
+
+func decodeBOMText(data []byte) (text string, matched bool, err error) {
+	switch {
+	case len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF:
+		if !utf8.Valid(data[3:]) {
+			return "", true, ErrTextEncoding
+		}
+		return string(data[3:]), true, nil
+	case len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE:
+		return decodeUTF16(data[2:], true), true, nil
+	case len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF:
+		return decodeUTF16(data[2:], false), true, nil
+	default:
+		return "", false, nil
+	}
+}
+
+func decodeGB18030Text(data []byte) (string, error) {
+	decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(data)
+	if err != nil || !utf8.Valid(decoded) {
+		return "", ErrTextEncoding
+	}
+	return string(decoded), nil
 }
 
 func decodeUTF16(data []byte, littleEndian bool) string {

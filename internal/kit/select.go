@@ -235,49 +235,51 @@ func largeSelectTrigger[T comparable](state *largeSelectState[T], height float32
 
 func bindLargeSelectShortcuts[T comparable](trigger ui.Element, state *largeSelectState[T]) ui.Element {
 	trigger = trigger.
-		OnShortcut(0, ui.KeyDown, func() {
-			if state.open.Peek() {
-				state.move(1)
-			} else {
-				state.openAtSelection()
-			}
-		}).
-		OnShortcut(0, ui.KeyUp, func() {
-			if state.open.Peek() {
-				state.move(-1)
-			} else {
-				state.openAtSelection()
-			}
-		}).
-		OnShortcut(0, ui.KeyHome, func() {
-			if state.open.Peek() && len(state.options) > 0 {
-				state.highlight.Set(0)
-				if state.list != nil {
-					state.list.ScrollTo(0, s.Start)
-				}
-			}
-		}).
-		OnShortcut(0, ui.KeyEnd, func() {
-			if state.open.Peek() && len(state.options) > 0 {
-				state.highlight.Set(len(state.options) - 1)
-				if state.list != nil {
-					state.list.ScrollTo(state.highlight.Peek(), s.End)
-				}
-			}
-		}).
-		OnShortcut(0, ui.KeyEnter, func() {
-			if state.open.Peek() {
-				state.choose(state.highlight.Peek())
-			} else {
-				state.openAtSelection()
-			}
-		}).
-		OnShortcut(0, ui.KeyEscape, func() {
-			if state.open.Peek() {
-				state.open.Set(false)
-			}
-		})
+		OnShortcut(0, ui.KeyDown, func() { state.keyMove(1) }).
+		OnShortcut(0, ui.KeyUp, func() { state.keyMove(-1) }).
+		OnShortcut(0, ui.KeyHome, func() { state.keyEdge(false) }).
+		OnShortcut(0, ui.KeyEnd, func() { state.keyEdge(true) }).
+		OnShortcut(0, ui.KeyEnter, state.keyEnter).
+		OnShortcut(0, ui.KeyEscape, state.keyEscape)
 	return trigger
+}
+
+func (state *largeSelectState[T]) keyMove(delta int) {
+	if state.open.Peek() {
+		state.move(delta)
+		return
+	}
+	state.openAtSelection()
+}
+
+func (state *largeSelectState[T]) keyEdge(toEnd bool) {
+	if !state.open.Peek() || len(state.options) == 0 {
+		return
+	}
+	index := 0
+	at := s.Start
+	if toEnd {
+		index = len(state.options) - 1
+		at = s.End
+	}
+	state.highlight.Set(index)
+	if state.list != nil {
+		state.list.ScrollTo(index, at)
+	}
+}
+
+func (state *largeSelectState[T]) keyEnter() {
+	if state.open.Peek() {
+		state.choose(state.highlight.Peek())
+		return
+	}
+	state.openAtSelection()
+}
+
+func (state *largeSelectState[T]) keyEscape() {
+	if state.open.Peek() {
+		state.open.Set(false)
+	}
 }
 
 func renderLargeSelectPopup[T comparable](panel ui.Element, state *largeSelectState[T]) {

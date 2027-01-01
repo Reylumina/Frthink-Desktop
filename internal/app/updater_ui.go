@@ -168,12 +168,7 @@ func (u *updateController) runCheck(silent bool) {
 	}
 	backend := u.releaseBackend()
 	if !backend.Enabled() {
-		if !silent {
-			previous := u.availableNotice()
-			u.stage = updateStageUnsupported
-			u.errText = ""
-			u.syncUI(previous)
-		}
+		u.markUpdateUnsupported(silent)
 		return
 	}
 	if u.cancel != nil {
@@ -191,35 +186,67 @@ func (u *updateController) runCheck(silent bool) {
 	go func() {
 		candidate, err := backend.Check(ctx)
 		u.host.Update(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			u.cancel = nil
-			cancel()
-			previous := u.availableNotice()
-			if errors.Is(err, updater.ErrNoUpdatePublished) || (err == nil && candidate == nil) {
-				u.stage = updateStageUpToDate
-				u.syncUI(previous)
-				return
-			}
-			if err != nil {
-				if silent {
-					u.stage = updateStageIdle
-					u.errText = ""
-					u.syncUI(previous)
-					return
-				}
-				u.stage = updateStageError
-				u.failure = updateFailureCheck
-				u.errText = err.Error()
-				u.syncUI(previous)
-				return
-			}
-			u.stage = updateStageAvailable
-			u.available = candidate
-			u.syncUI(previous)
+			u.finishUpdateCheck(updateCheckResult{
+				ctx:       ctx,
+				cancel:    cancel,
+				candidate: candidate,
+				err:       err,
+				silent:    silent,
+			})
 		})
 	}()
+}
+
+type updateCheckResult struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
+	candidate *updater.Candidate
+	err       error
+	silent    bool
+}
+
+func (u *updateController) markUpdateUnsupported(silent bool) {
+	if silent {
+		return
+	}
+	previous := u.availableNotice()
+	u.stage = updateStageUnsupported
+	u.errText = ""
+	u.syncUI(previous)
+}
+
+func (u *updateController) finishUpdateCheck(result updateCheckResult) {
+	if result.ctx.Err() != nil {
+		return
+	}
+	u.cancel = nil
+	result.cancel()
+	previous := u.availableNotice()
+	if errors.Is(result.err, updater.ErrNoUpdatePublished) || (result.err == nil && result.candidate == nil) {
+		u.stage = updateStageUpToDate
+		u.syncUI(previous)
+		return
+	}
+	if result.err != nil {
+		u.recordUpdateCheckFailure(result, previous)
+		return
+	}
+	u.stage = updateStageAvailable
+	u.available = result.candidate
+	u.syncUI(previous)
+}
+
+func (u *updateController) recordUpdateCheckFailure(result updateCheckResult, previous string) {
+	if result.silent {
+		u.stage = updateStageIdle
+		u.errText = ""
+		u.syncUI(previous)
+		return
+	}
+	u.stage = updateStageError
+	u.failure = updateFailureCheck
+	u.errText = result.err.Error()
+	u.syncUI(previous)
 }
 
 func (u *updateController) startInstall() {

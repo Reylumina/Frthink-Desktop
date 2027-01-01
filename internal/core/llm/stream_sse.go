@@ -101,30 +101,40 @@ func (d *SSEDecoder) Next(ctx context.Context) (SSEEvent, error) {
 		return SSEEvent{}, io.EOF
 	}
 	for {
-		line, atEOF, err := d.readLine()
-		if err != nil {
-			if ctx.Err() != nil {
-				return SSEEvent{}, contextError(ctx)
-			}
-			return SSEEvent{}, err
-		}
-		if line == nil && atEOF {
-			return d.flushEOF()
-		}
-		event, ready, err := d.acceptLine(line)
-		if err != nil {
-			return SSEEvent{}, err
-		}
-		if ready {
-			return event, nil
-		}
-		if atEOF {
-			return d.flushEOF()
-		}
-		if err := sseContextErr(ctx); err != nil {
-			return SSEEvent{}, err
+		event, done, err := d.next(ctx)
+		if done || err != nil {
+			return event, err
 		}
 	}
+}
+
+func (d *SSEDecoder) next(ctx context.Context) (SSEEvent, bool, error) {
+	line, atEOF, err := d.readLine()
+	if err != nil {
+		if ctx.Err() != nil {
+			return SSEEvent{}, true, contextError(ctx)
+		}
+		return SSEEvent{}, true, err
+	}
+	if line == nil && atEOF {
+		event, err := d.flushEOF()
+		return event, true, err
+	}
+	event, ready, err := d.acceptLine(line)
+	if err != nil {
+		return SSEEvent{}, true, err
+	}
+	if ready {
+		return event, true, nil
+	}
+	if atEOF {
+		event, err := d.flushEOF()
+		return event, true, err
+	}
+	if err := sseContextErr(ctx); err != nil {
+		return SSEEvent{}, true, err
+	}
+	return SSEEvent{}, false, nil
 }
 
 // readLine reads one LF or CRLF terminated line without buffering past the

@@ -11,9 +11,9 @@ import (
 	"frthink/internal/engine/runtime"
 )
 
-// startExtract extracts reusable sentences from pasted text into the selected
-// corpus library using prompts.CorpusMessages (P56/P58).
-func (c *corpusController) startExtract(libraryID, rawDraft string) {
+// Extract extracts reusable sentences from pasted text into the selected corpus
+// library using prompts.CorpusMessages (P56/P58).
+func (c *corpusController) Extract(libraryID, rawDraft string) {
 	if c.task.Active() {
 		c.host.Toast("语料提取正在进行中…")
 		return
@@ -26,10 +26,10 @@ func (c *corpusController) startExtract(libraryID, rawDraft string) {
 	c.runExtraction(libraryID, fragments, nil, "manual-extract")
 }
 
-// startSessionExtract mirrors Android's task:corpus flow: it scans unprocessed
+// ExtractSession mirrors Android's task:corpus flow: it scans unprocessed
 // assistant bubbles in the active book, extracts reusable lines, and records
 // processedKeys so the same bubble is not re-sent.
-func (c *corpusController) startSessionExtract(libraryID string) {
+func (c *corpusController) ExtractSession(libraryID string) {
 	if c.task.Active() {
 		c.host.Toast("语料提取正在进行中…")
 		return
@@ -65,74 +65,93 @@ func (c *corpusController) runExtraction(libraryID string, fragments, processedK
 	providerCopy := provider.Clone()
 	settingsCopy := c.host.settingsDocument().Clone()
 	libraryCopy := library.Clone()
-	started := time.Now()
+	run := corpusExtractionRun{libraryID: libraryID, processedKeys: processedKeys, started: time.Now()}
 	runSlotTask(c.host, &c.task, taskrun.KindCorpusExtract, "语料提取", 120*time.Second, func(ctx context.Context, _ uint64) (workflow.CorpusExtractResult, error) {
 		res := c.host.providerRuntime().RunCorpusExtract(ctx, settingsCopy, providerCopy, key, libraryCopy, fragments, sourceLabel)
 		return res, res.Err
 	}, func(outcome slotTaskResult[workflow.CorpusExtractResult]) {
-		res := outcome.Value
-		if !outcome.Current || (outcome.Err != nil && outcome.Canceled) {
-			if outcome.Current {
-				c.host.taskRegistry().Cancel(taskrun.KindCorpusExtract, outcome.Run)
-			}
-			c.invalidate()
-			return
-		}
-		if outcome.Err != nil {
-			c.host.taskRegistry().Fail(taskrun.KindCorpusExtract, outcome.Run, outcome.Err.Error())
-			c.host.recordDiagnostic(models.DiagnosticEvent{
-				Operation: "corpus_extract",
-				Stage:     res.Stage,
-				Result:    "error",
-				Failure:   outcome.Err.Error(),
-				ElapsedMs: time.Since(started).Milliseconds(),
-			})
-			if res.Stage == "parse" {
-				c.host.Error("解析语料结果失败：" + outcome.Err.Error())
-			} else {
-				c.host.Error("语料提取失败：" + outcome.Err.Error())
-			}
-			c.invalidate()
-			return
-		}
-		target := c.findLibraryPtr(libraryID)
-		if target == nil {
-			c.host.taskRegistry().Fail(taskrun.KindCorpusExtract, outcome.Run, "目标语料库不存在")
-			c.invalidate()
-			return
-		}
-		c.host.recordDiagnostic(models.DiagnosticEvent{
-			Operation: "corpus_extract",
-			Stage:     "complete",
-			Result:    "ok",
-			Completed: len(res.Entries),
-			ElapsedMs: time.Since(started).Milliseconds(),
-		})
-		if len(res.Entries) > 0 {
-			target.Entries = append(target.Entries, res.Entries...)
-		}
-		if len(processedKeys) > 0 {
-			target.ProcessedKeys = runtime.AppendUnique(target.ProcessedKeys, processedKeys...)
-		}
-		if len(res.Entries) > 0 || len(processedKeys) > 0 {
-			c.saveSettings()
-		}
-		if len(res.Entries) == 0 {
-			c.host.taskRegistry().Complete(taskrun.KindCorpusExtract, outcome.Run, "未发现符合规则的新语料")
-			c.host.Toast("未发现符合规则的新语料")
-		} else {
-			c.extractDraft = ""
-			msg := fmt.Sprintf("已提取 %d 条语料", len(res.Entries))
-			c.host.taskRegistry().Complete(taskrun.KindCorpusExtract, outcome.Run, msg)
-			c.host.Toast(msg)
-		}
-		c.invalidate()
+		c.finishExtraction(run, outcome)
 	})
 }
 
-// stopExtraction cancels an in-flight extraction without reporting its
+type corpusExtractionRun struct {
+	libraryID     string
+	processedKeys []string
+	started       time.Time
+}
+
+func (c *corpusController) finishExtraction(run corpusExtractionRun, outcome slotTaskResult[workflow.CorpusExtractResult]) {
+	res := outcome.Value
+	if !outcome.Current || (outcome.Err != nil && outcome.Canceled) {
+		if outcome.Current {
+			c.host.taskRegistry().Cancel(taskrun.KindCorpusExtract, outcome.Run)
+		}
+		c.invalidate()
+		return
+	}
+	if outcome.Err != nil {
+		c.failExtraction(run, outcome)
+		return
+	}
+	target := c.findLibraryPtr(run.libraryID)
+	if target == nil {
+		c.host.taskRegistry().Fail(taskrun.KindCorpusExtract, outcome.Run, "目标语料库不存在")
+		c.invalidate()
+		return
+	}
+	c.host.recordDiagnostic(models.DiagnosticEvent{
+		Operation: "corpus_extract",
+		Stage:     "complete",
+		Result:    "ok",
+		Completed: len(res.Entries),
+		ElapsedMs: time.Since(run.started).Milliseconds(),
+	})
+	if len(res.Entries) > 0 {
+		target.Entries = append(target.Entries, res.Entries...)
+	}
+	if len(run.processedKeys) > 0 {
+		target.ProcessedKeys = runtime.AppendUnique(target.ProcessedKeys, run.processedKeys...)
+	}
+	if len(res.Entries) > 0 || len(run.processedKeys) > 0 {
+		c.Save()
+	}
+	c.completeExtraction(outcome.Run, len(res.Entries))
+	c.invalidate()
+}
+
+func (c *corpusController) failExtraction(run corpusExtractionRun, outcome slotTaskResult[workflow.CorpusExtractResult]) {
+	res := outcome.Value
+	c.host.taskRegistry().Fail(taskrun.KindCorpusExtract, outcome.Run, outcome.Err.Error())
+	c.host.recordDiagnostic(models.DiagnosticEvent{
+		Operation: "corpus_extract",
+		Stage:     res.Stage,
+		Result:    "error",
+		Failure:   outcome.Err.Error(),
+		ElapsedMs: time.Since(run.started).Milliseconds(),
+	})
+	if res.Stage == "parse" {
+		c.host.Error("解析语料结果失败：" + outcome.Err.Error())
+	} else {
+		c.host.Error("语料提取失败：" + outcome.Err.Error())
+	}
+	c.invalidate()
+}
+
+func (c *corpusController) completeExtraction(run uint64, count int) {
+	if count == 0 {
+		c.host.taskRegistry().Complete(taskrun.KindCorpusExtract, run, "未发现符合规则的新语料")
+		c.host.Toast("未发现符合规则的新语料")
+		return
+	}
+	c.extractDraft = ""
+	msg := fmt.Sprintf("已提取 %d 条语料", count)
+	c.host.taskRegistry().Complete(taskrun.KindCorpusExtract, run, msg)
+	c.host.Toast(msg)
+}
+
+// StopExtract cancels an in-flight extraction without reporting its
 // cancelled request as a failure.
-func (c *corpusController) stopExtraction() {
+func (c *corpusController) StopExtract() {
 	if !c.task.Active() {
 		return
 	}

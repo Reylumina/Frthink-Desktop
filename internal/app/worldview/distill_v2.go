@@ -23,10 +23,7 @@ type DistillV2Props struct {
 	HasCheckpoint      bool
 	TaskActive         *ui.Signal[bool]
 
-	OnChange        func()
-	OnRunQuick      func()
-	OnVerifyFacts   func()
-	OnApplyVerified func()
+	Actions DistillV2Actions
 }
 
 // RenderDistillV2Panel draws the evidence-first distillation controls: the
@@ -47,53 +44,50 @@ func RenderDistillV2Panel(p DistillV2Props) {
 		Hint:  "逐字唯一引文核验（≤80 字，UTF-16 与码点双坐标）。",
 		State: fmt.Sprintf("名额 %d/%d", p.RequestCount, maxReq),
 		Actions: func() {
-			ui.Show(func() bool {
-				return p.TaskActive == nil || !p.TaskActive.Get()
-			}, func() {
-				label := "快速蒸馏"
-				if p.HasCheckpoint {
-					label = "继续快速蒸馏"
-				}
-				kit.PrimaryButton(label).OnClick(func() {
-					if p.OnRunQuick != nil {
-						p.OnRunQuick()
-					}
-				})
-				if len(p.Facts) > 0 {
-					kit.SecondaryButton("核验证据").OnClick(func() {
-						if p.OnVerifyFacts != nil {
-							p.OnVerifyFacts()
-						}
-					})
-					if verified > 0 {
-						kit.SecondaryButton("应用已核验事实").OnClick(func() {
-							if p.OnApplyVerified != nil {
-								p.OnApplyVerified()
-							}
-						})
-					}
-				}
-			})
+			distillActionButtons(p, verified)
 		},
 	}, func() {
 		distillStatsRow(p.StageLabel, runeCount, verified, unverified, gaps, conflicts)
 		if p.DistillInstruction != nil {
-			distillInstructionEditor(p.DistillInstruction, p.OnChange)
+			distillInstructionEditor(p.DistillInstruction, p.Actions.Change)
 		}
+		distillFactsBody(p)
+	})
+}
+
+func distillActionButtons(p DistillV2Props, verified int) {
+	ui.Show(func() bool {
+		return p.TaskActive == nil || !p.TaskActive.Get()
+	}, func() {
+		label := "快速蒸馏"
+		if p.HasCheckpoint {
+			label = "继续快速蒸馏"
+		}
+		kit.PrimaryButton(label).OnClick(p.Actions.RunQuickDistill)
 		if len(p.Facts) == 0 {
-			ctx := ui.Current()
-			ui.Text("尚无证据事实。点击「快速蒸馏」从正文提取并逐字核验。").Style(
-				style.FontSize(design.TypeSmallSize),
-				style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
-			)
 			return
 		}
-		kit.HairlineRule()
-		ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-			for i := range p.Facts {
-				evidenceFactRow(p.Facts[i])
-			}
-		})
+		kit.SecondaryButton("核验证据").OnClick(p.Actions.VerifyEvidenceFacts)
+		if verified > 0 {
+			kit.SecondaryButton("应用已核验事实").OnClick(p.Actions.ApplyVerifiedFacts)
+		}
+	})
+}
+
+func distillFactsBody(p DistillV2Props) {
+	if len(p.Facts) == 0 {
+		ctx := ui.Current()
+		ui.Text("尚无证据事实。点击「快速蒸馏」从正文提取并逐字核验。").Style(
+			style.FontSize(design.TypeSmallSize),
+			style.TextColor(kit.DeskColor(ctx, func(pal design.Palette) style.Color { return pal.InkMuted })),
+		)
+		return
+	}
+	kit.HairlineRule()
+	ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
+		for i := range p.Facts {
+			evidenceFactRow(p.Facts[i])
+		}
 	})
 }
 

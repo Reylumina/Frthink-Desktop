@@ -16,15 +16,48 @@ type IndexRowProps struct {
 	Ctx      *ui.Context
 	Name     string
 	Detail   string
-	Selected func() bool
+	Selected *ui.Selector[int]
+	Index    int
+}
+
+// IndexEntry is one projected row of a world entity index.
+type IndexEntry struct {
+	Index  int
+	ID     string
+	Name   string
+	Detail string
 }
 
 // IndexRow renders one line of a world entity index: a bold name, one muted
 // summary, and the selected or hovered fill marking where the detail pane is
 // pointing. It is a button so keyboard focus and Enter select it like clicks.
 func IndexRow(props IndexRowProps) ui.Element {
-	c, name, detail, selected := props.Ctx, props.Name, props.Detail, props.Selected
-	rowStyle := []style.Attr{
+	view := indexRowView{
+		ctx:      props.Ctx,
+		name:     props.Name,
+		detail:   props.Detail,
+		selected: props.Selected,
+		index:    props.Index,
+	}
+	row := kit.Clickable().Label(view.name).Style(view.styles()...).FocusRing(false).AccessSelected(view.isSelected)
+	row.Children(view.renderBody)
+	return row
+}
+
+type indexRowView struct {
+	ctx      *ui.Context
+	name     string
+	detail   string
+	selected *ui.Selector[int]
+	index    int
+}
+
+func (v indexRowView) isSelected() bool {
+	return v.selected != nil && v.selected.Is(v.index)
+}
+
+func (v indexRowView) styles() []style.Attr {
+	return []style.Attr{
 		style.Width(style.Fill),
 		style.Padding(design.Space2, design.Space3),
 		style.Radius(design.RadiusControl),
@@ -32,12 +65,12 @@ func IndexRow(props IndexRowProps) ui.Element {
 		style.BorderColor(style.Transparent),
 		kit.MotionPress,
 		style.Dynamic(func() style.Attr {
-			p := design.For(c.Theme())
+			p := design.For(v.ctx.Theme())
 			attrs := style.Of(
 				style.Hover(style.Background(p.Hover)),
 				style.Pressed(style.Background(p.Pressed), style.Scale(0.985)),
 			)
-			if selected() {
+			if v.isSelected() {
 				return style.Of(
 					attrs,
 					style.Background(p.Accent.Alpha(0.10)),
@@ -47,54 +80,61 @@ func IndexRow(props IndexRowProps) ui.Element {
 			return attrs
 		}),
 	}
-	row := kit.Clickable().Label(name).Style(rowStyle...).FocusRing(false).AccessSelected(selected)
-	row.Children(func() {
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Align(style.Center),
-			style.Gap(func() float32 {
-				if selected() {
-					return design.Space2
-				}
-				return 0
-			}),
-		).Children(func() {
-			ui.Box().Style(
-				style.Height(22),
-				style.Radius(design.RadiusPill),
-				style.Width(func() float32 {
-					if selected() {
-						return 3
-					}
-					return 0
-				}),
-				style.Background(func() style.Color {
-					if selected() {
-						return design.For(c.Theme()).Accent
-					}
-					return style.Transparent
-				}),
-			)
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(design.Space1)).Children(func() {
-				ui.Text(name).Style(
-					style.FontSize(design.TypeUISize),
-					style.FontWeight(func() style.Weight {
-						if selected() {
-							return style.Weight(600)
-						}
-						return style.Weight(500)
-					}),
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.Ink })),
-				)
-				ui.Text(detail).Style(
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-					style.FontSize(design.TypeCaptionSize),
-					style.MaxLines(1),
-				)
-			})
-		})
+}
+
+func (v indexRowView) renderBody() {
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(func() float32 {
+			if v.isSelected() {
+				return design.Space2
+			}
+			return 0
+		}),
+	).Children(func() {
+		v.renderLeadBar()
+		v.renderTextBlock()
 	})
-	return row
+}
+
+func (v indexRowView) renderLeadBar() {
+	ui.Box().Style(
+		style.Height(22),
+		style.Radius(design.RadiusPill),
+		style.Width(func() float32 {
+			if v.isSelected() {
+				return 3
+			}
+			return 0
+		}),
+		style.Background(func() style.Color {
+			if v.isSelected() {
+				return design.For(v.ctx.Theme()).Accent
+			}
+			return style.Transparent
+		}),
+	)
+}
+
+func (v indexRowView) renderTextBlock() {
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(design.Space1)).Children(func() {
+		ui.Text(v.name).Style(
+			style.FontSize(design.TypeUISize),
+			style.FontWeight(func() style.Weight {
+				if v.isSelected() {
+					return style.Weight(600)
+				}
+				return style.Weight(500)
+			}),
+			style.TextColor(kit.DeskColor(v.ctx, func(p design.Palette) style.Color { return p.Ink })),
+		)
+		ui.Text(v.detail).Style(
+			style.TextColor(kit.DeskColor(v.ctx, func(p design.Palette) style.Color { return p.InkMuted })),
+			style.FontSize(design.TypeCaptionSize),
+			style.MaxLines(1),
+		)
+	})
 }
 
 // CreateRowProps configures the inline create input and action button.
@@ -103,8 +143,7 @@ type CreateRowProps struct {
 	Placeholder string
 	Action      string
 	Fallback    string
-	OnCreate    func(name string)
-	OnChanged   func()
+	Actions     CreateEntityActions
 }
 
 // CreateRow renders the name input and create button inside an index pane.
@@ -117,9 +156,8 @@ func CreateRow(props CreateRowProps) {
 			if name == "" {
 				name = props.Fallback
 			}
-			props.OnCreate(name)
+			props.Actions.CreateEntity(name)
 			*draft = ""
-			props.OnChanged()
 		})
 	})
 }
@@ -128,21 +166,16 @@ func CreateRow(props CreateRowProps) {
 type IndexPaneProps struct {
 	Title             string
 	Hint              string
-	Actions           func()
+	Actions           EntityIndexActions
 	QuerySig          *ui.Signal[string]
 	SearchPlaceholder string
-	IndexRev          *ui.Signal[uint64]
 	Selected          *ui.Signal[int]
-	Items             func(string) []int
-	Item              func(index int) (id, name, detail string)
-	OnSelect          func(index int)
+	Entries           *ui.Memo[[]IndexEntry]
 
 	CreateDraft       *string
 	CreatePlaceholder string
 	CreateAction      string
 	CreateFallback    string
-	OnCreate          func(name string)
-	OnChanged         func()
 
 	Narrow     bool
 	IndexWidth float32
@@ -156,45 +189,34 @@ func IndexPane(props IndexPaneProps) {
 	pane := ModulePane(ModuleHead{Title: props.Title, Hint: props.Hint}, func() {
 		// Actions sit on their own row under the hint: beside the title they
 		// squeeze it into a vertical stack of single characters.
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space3), style.Align(style.Center)).Children(props.Actions)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space3), style.Align(style.Center)).Children(props.Actions.RenderIndexActions)
 		kit.SearchField(props.QuerySig, props.SearchPlaceholder).Style(style.Width(style.Fill))
 		CreateRow(CreateRowProps{
 			Draft:       props.CreateDraft,
 			Placeholder: props.CreatePlaceholder,
 			Action:      props.CreateAction,
 			Fallback:    props.CreateFallback,
-			OnCreate:    props.OnCreate,
-			OnChanged:   props.OnChanged,
+			Actions:     props.Actions,
 		})
 		kit.HairlineRule()
-		renderList := func(queryText string) {
-			ui.Dynamic(func() {
-				props.IndexRev.Get()
-				items := props.Items(queryText)
-				ui.List(items, func(i int) string {
-					id, _, _ := props.Item(i)
-					return id
-				}, func(idx int, _ ui.ListRow) {
-					_, name, detail := props.Item(idx)
-					row := IndexRow(IndexRowProps{
-						Ctx:    ctx,
-						Name:   name,
-						Detail: textutil.Preview(detail, 28),
-						Selected: func() bool {
-							return sel.Is(idx)
-						},
-					})
-					row.OnClick(func() {
-						props.OnSelect(idx)
-					})
-				}).RowLabel(func(i int) string {
-					_, name, _ := props.Item(i)
-					return name
-				}).Scrollbars(false).Style(style.Padding(design.Space1, 0, design.Space2, 0), style.Grow(1), style.MinHeight(0))
-			})
-		}
 		ui.Dynamic(func() {
-			renderList(props.QuerySig.Get())
+			entries := props.Entries.Get()
+			ui.List(entries, func(entry IndexEntry) string {
+				return entry.ID
+			}, func(entry IndexEntry, _ ui.ListRow) {
+				row := IndexRow(IndexRowProps{
+					Ctx:      ctx,
+					Name:     entry.Name,
+					Detail:   textutil.Preview(entry.Detail, 28),
+					Selected: sel,
+					Index:    entry.Index,
+				})
+				row.OnClick(func() {
+					props.Actions.SelectEntity(entry.Index)
+				})
+			}).RowLabel(func(entry IndexEntry) string {
+				return entry.Name
+			}).Scrollbars(false).Style(style.Padding(design.Space1, 0, design.Space2, 0), style.Grow(1), style.MinHeight(0))
 		})
 	})
 	if props.Narrow {

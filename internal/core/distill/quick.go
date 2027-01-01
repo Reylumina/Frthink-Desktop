@@ -5,7 +5,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -180,55 +179,69 @@ func BuildQuickReadPlan(manuscript string, maxRunes int) (sampled string, planSu
 		return manuscript, "full", false
 	}
 	runes := []rune(manuscript)
-	headTarget := max(maxRunes/2, 1)
-	tailTarget := max(maxRunes/5, 1)
-	if headTarget+tailTarget >= maxRunes {
-		tailTarget = max(maxRunes-headTarget, 1)
-	}
+	headTarget, tailTarget := quickHeadTailTargets(maxRunes)
 	midBudget := max(maxRunes-headTarget-tailTarget, 0)
-
 	headEnd := snapBoundaryRight(runes, headTarget, 0, total, 200)
 	tailStart := snapBoundaryLeft(runes, total-tailTarget, headEnd, total, 200)
-
 	segments := []string{string(runes[:headEnd])}
-	midSlices := 0
-	gap := tailStart - headEnd
-	sliceLen := midBudget / 3
-	if sliceLen > 0 && gap > sliceLen {
-		count := min(3, max(1, gap/max(sliceLen, 1)))
-		step := float64(gap-sliceLen) / float64(count)
-		if count == 1 {
-			step = 0
-		}
-		lastEnd := headEnd
-		for i := range count {
-			rawStart := headEnd + int(float64(i)*step)
-			if count > 1 && i == count-1 {
-				rawStart = tailStart - sliceLen
-			}
-			if rawStart < lastEnd {
-				rawStart = lastEnd
-			}
-			rawEnd := min(rawStart+sliceLen, tailStart)
-			if rawEnd <= rawStart {
-				continue
-			}
-			s := snapBoundaryLeft(runes, rawStart, lastEnd, rawEnd, 120)
-			e := snapBoundaryRight(runes, rawEnd, s, tailStart, 120)
-			if e <= s {
-				continue
-			}
-			segments = append(segments, string(runes[s:e]))
-			lastEnd = e
-			midSlices++
-		}
-	}
+	segments, midSlices := appendQuickMidSlices(runes, segments, headEnd, tailStart, midBudget)
 	if tailStart < total {
 		segments = append(segments, string(runes[tailStart:]))
 	}
 	sampled = quickReadNotice + strings.Join(segments, quickReadJoiner)
 	planSummary = fmt.Sprintf("sampled:%d/%d:head+mid%d+tail", utf8.RuneCountInString(sampled), total, midSlices)
 	return sampled, planSummary, true
+}
+
+func quickHeadTailTargets(maxRunes int) (headTarget, tailTarget int) {
+	headTarget = max(maxRunes/2, 1)
+	tailTarget = max(maxRunes/5, 1)
+	if headTarget+tailTarget >= maxRunes {
+		tailTarget = max(maxRunes-headTarget, 1)
+	}
+	return headTarget, tailTarget
+}
+
+func appendQuickMidSlices(runes []rune, segments []string, headEnd, tailStart, midBudget int) ([]string, int) {
+	gap := tailStart - headEnd
+	sliceLen := midBudget / 3
+	if sliceLen <= 0 || gap <= sliceLen {
+		return segments, 0
+	}
+	count := min(3, max(1, gap/max(sliceLen, 1)))
+	step := float64(gap-sliceLen) / float64(count)
+	if count == 1 {
+		step = 0
+	}
+	lastEnd := headEnd
+	midSlices := 0
+	for i := range count {
+		rawStart := headEnd + int(float64(i)*step)
+		if count > 1 && i == count-1 {
+			rawStart = tailStart - sliceLen
+		}
+		if rawStart < lastEnd {
+			rawStart = lastEnd
+		}
+		s, e, ok := quickMidSlice(runes, rawStart, sliceLen, tailStart, lastEnd)
+		if !ok {
+			continue
+		}
+		segments = append(segments, string(runes[s:e]))
+		lastEnd = e
+		midSlices++
+	}
+	return segments, midSlices
+}
+
+func quickMidSlice(runes []rune, rawStart, sliceLen, tailStart, lastEnd int) (int, int, bool) {
+	rawEnd := min(rawStart+sliceLen, tailStart)
+	if rawEnd <= rawStart {
+		return 0, 0, false
+	}
+	s := snapBoundaryLeft(runes, rawStart, lastEnd, rawEnd, 120)
+	e := snapBoundaryRight(runes, rawEnd, s, tailStart, 120)
+	return s, e, e > s
 }
 
 func snapBoundaryRight(runes []rune, pos, minPos, maxPos, radius int) int {
@@ -352,133 +365,65 @@ func RunQuick(
 	in QuickInput,
 	onProgress func(*QuickCheckpoint),
 ) (QuickResult, error) {
-	if cp == nil {
-		fresh := NewQuickCheckpoint(in.TaskID)
-		cp = &fresh
-	}
-	if cp.TaskID == "" {
-		cp.TaskID = in.TaskID
-	}
-	if cp.StartedAt == 0 {
-		cp.StartedAt = time.Now().UnixMilli()
+	cp = ensureQuickRunCheckpoint(cp, in.TaskID)
+	if prepareQuickCheckpoint(cp, in.TaskID) {
+		cp.Status = "completed"
+		cp.Error = ""
+		return quickCompletedResult(cp), nil
 	}
 	cp.Status = "running"
 	cp.Error = ""
-	notify := func() {
-		cp.UpdatedAt = time.Now().UnixMilli()
-		if onProgress != nil {
-			onProgress(cp)
-		}
-	}
-	fail := func(err error) (QuickResult, error) {
-		if ctx.Err() == context.Canceled {
-			cp.Status = "paused"
-			cp.Error = ""
-		} else {
-			cp.Status = "failed"
-			cp.Error = textutil.HeadRunes(err.Error(), 180)
-		}
-		notify()
-		return QuickResult{Checkpoint: *cp}, err
+
+	if err := ensureQuickExtracted(ctx, caller, cp, in, onProgress); err != nil {
+		return failQuickRun(ctx, cp, onProgress, err)
 	}
 
-	if cp.Stage <= 0 && cp.ExtractionRawHash == "" {
-		if err := ConsumeRequestSlot(cp); err != nil {
-			return fail(err)
+	report := quickRunFilterReport(cp, in, onProgress)
+	if cp.Stage == 2 {
+		if err := runQuickReread(ctx, caller, cp, in, report, onProgress); err != nil {
+			return failQuickRun(ctx, cp, onProgress, err)
 		}
-		sampled, planSummary, _ := BuildQuickReadPlan(in.Manuscript, in.BudgetRunes)
-		cp.ReadPlan = planSummary
-		msgs := buildQuickExtractMessages(sampled, in.DistillInstruction, in.IncludeEvidence)
-		raw, err := caller.Call(ctx, models.ModelRoleWorld, msgs, cp.TaskID+"-extract")
-		if err != nil {
-			return fail(err)
-		}
-		cp.ExtractionRawHash = sha256Hex(raw)
-		cands, facts := parseExtractOutput(raw)
-		cp.Candidates = cands
-		cp.ExtractionEvidence = facts
-		cp.Stage = 1
-		notify()
-	}
-
-	var report VerifyReport
-	if cp.Stage <= 1 || cp.Filtered == nil {
-		report = VerifyFacts(in.Manuscript, cp.ExtractionEvidence, in.BodyRevision)
-		cp.ExtractionEvidence = report.Facts
-		filtered := &QuickFilterResult{}
-		for _, c := range cp.Candidates {
-			m := VerifyQuote(in.Manuscript, c.Quote, in.BodyRevision)
-			c.Grounded = m.OK()
-			if m.OK() {
-				filtered.Accepted = append(filtered.Accepted, c)
-			} else {
-				c.Rejection = string(m.Status)
-				filtered.Rejected = append(filtered.Rejected, c)
-			}
-		}
-		cp.Filtered = filtered
-		cp.Diagnostics = append(cp.Diagnostics, report.Diagnostics...)
-		cp.Stage = 2
-		notify()
-	} else {
-		report = VerifyFacts(in.Manuscript, cp.ExtractionEvidence, in.BodyRevision)
-	}
-
-	needsReread := in.EnableReread &&
-		!cp.RereadUsed &&
-		!cp.RereadAttempted &&
-		cp.RequestCount < MaxQuickRequests-1 &&
-		(report.UnverifiedCount > 0 || report.GapCount > 0 || report.HighConflictCount > 0)
-	if cp.Stage == 2 && needsReread {
-		cp.RereadAttempted = true
-		if err := ConsumeRequestSlot(cp); err != nil {
-			return fail(err)
-		}
-		raw, err := caller.Call(ctx, models.ModelRoleWorld, buildRereadPrompt(in.Manuscript, report), cp.TaskID+"-reread")
-		if err != nil {
-			return fail(err)
-		}
-		cp.RereadUsed = true
-		cp.RereadResult = parseRereadOutput(raw)
-		cp.Stage = 3
-		notify()
-	} else if cp.Stage == 2 {
-		cp.Stage = 3
-		notify()
 	}
 
 	if cp.Stage <= 3 && cp.SynthesisRawHash == "" {
-		if err := ConsumeRequestSlot(cp); err != nil {
-			return fail(err)
-		}
-		accepted := cp.Candidates
-		if cp.Filtered != nil && len(cp.Filtered.Accepted) > 0 {
-			accepted = cp.Filtered.Accepted
-		}
-		msgs := BuildQuickSynthesizePrompt(accepted, cp.ExtractionEvidence, in.DistillInstruction, in.IncludeEvidence, cp.RereadResult)
-		raw, err := caller.Call(ctx, models.ModelRoleWorld, msgs, cp.TaskID+"-synthesize")
+		synthReport, err := runQuickSynthesize(ctx, caller, cp, in, onProgress)
 		if err != nil {
-			return fail(err)
+			return failQuickRun(ctx, cp, onProgress, err)
 		}
-		cp.SynthesisRawHash = sha256Hex(raw)
-		draft := parseSynthesizeOutput(raw)
-		cp.Draft = &draft
-		allFacts := draft.EvidenceFacts
-		if len(allFacts) == 0 {
-			allFacts = cp.ExtractionEvidence
-		}
-		report = VerifyFacts(in.Manuscript, allFacts, in.BodyRevision)
-		cp.Validated = &QuickValidatedResult{
-			Facts:           report.Facts,
-			VerifiedCount:   report.VerifiedCount,
-			UnverifiedCount: report.UnverifiedCount,
-			Diagnostics:     slices.Clone(report.Diagnostics),
-		}
-		cp.Stage = 4
-		cp.Status = "completed"
-		notify()
+		report = synthReport
 	}
+	return quickRunResult(cp, report), nil
+}
 
+func ensureQuickRunCheckpoint(cp *QuickCheckpoint, taskID string) *QuickCheckpoint {
+	if cp == nil {
+		fresh := NewQuickCheckpoint(taskID)
+		return &fresh
+	}
+	return cp
+}
+
+func ensureQuickExtracted(
+	ctx context.Context,
+	caller QuickCaller,
+	cp *QuickCheckpoint,
+	in QuickInput,
+	onProgress func(*QuickCheckpoint),
+) error {
+	if cp.Stage > 0 || cp.ExtractionRawHash != "" {
+		return nil
+	}
+	return runQuickExtract(ctx, caller, cp, in, onProgress)
+}
+
+func quickRunFilterReport(cp *QuickCheckpoint, in QuickInput, onProgress func(*QuickCheckpoint)) VerifyReport {
+	if cp.Stage <= 1 || cp.Filtered == nil {
+		return runQuickFilter(cp, in, onProgress)
+	}
+	return VerifyFacts(in.Manuscript, cp.ExtractionEvidence, in.BodyRevision)
+}
+
+func quickRunResult(cp *QuickCheckpoint, report VerifyReport) QuickResult {
 	finalFacts := cp.ExtractionEvidence
 	if cp.Validated != nil {
 		finalFacts = cp.Validated.Facts
@@ -487,7 +432,7 @@ func RunQuick(
 		Checkpoint: *cp,
 		Report:     report,
 		Facts:      finalFacts,
-	}, nil
+	}
 }
 
 func buildRereadPrompt(manuscript string, report VerifyReport) []models.LLMMessage {
@@ -514,35 +459,47 @@ func findRereadExcerpt(manuscript string, f models.WorldEvidenceFact) string {
 	runes := []rune(manuscript)
 	const radius = 120
 	if f.Verified && f.StartCodePoint >= 0 && f.EndCodePointExclusive > f.StartCodePoint && f.EndCodePointExclusive <= len(runes) {
-		lo := max(0, f.StartCodePoint-radius)
-		hi := min(len(runes), f.EndCodePointExclusive+radius)
-		return strings.TrimSpace(string(runes[lo:hi]))
+		return rereadExcerptWindow(runes, f.StartCodePoint, f.EndCodePointExclusive, radius)
 	}
-	quote := strings.TrimSpace(f.Quote)
-	if quote != "" {
-		if before, _, ok := strings.Cut(manuscript, quote); ok {
-			startCP := utf8.RuneCountInString(before)
-			endCP := startCP + utf8.RuneCountInString(quote)
-			lo := max(0, startCP-radius)
-			hi := min(len(runes), endCP+radius)
-			return strings.TrimSpace(string(runes[lo:hi]))
-		}
-		if prefix := textutil.HeadRunes(quote, 8); prefix != "" {
-			if before, _, ok := strings.Cut(manuscript, prefix); ok {
-				startCP := utf8.RuneCountInString(before)
-				lo := max(0, startCP-radius)
-				hi := min(len(runes), startCP+radius)
-				return strings.TrimSpace(string(runes[lo:hi]))
-			}
-		}
+	if excerpt := rereadQuoteExcerpt(manuscript, runes, f.Quote, radius); excerpt != "" {
+		return excerpt
 	}
-	for _, k := range f.Knowers {
+	return rereadKnownExcerpt(manuscript, runes, f.Knowers, radius)
+}
+
+func rereadExcerptWindow(runes []rune, startCP, endCP, radius int) string {
+	lo := max(0, startCP-radius)
+	hi := min(len(runes), endCP+radius)
+	return strings.TrimSpace(string(runes[lo:hi]))
+}
+
+func rereadQuoteExcerpt(manuscript string, runes []rune, rawQuote string, radius int) string {
+	quote := strings.TrimSpace(rawQuote)
+	if quote == "" {
+		return ""
+	}
+	if before, _, ok := strings.Cut(manuscript, quote); ok {
+		startCP := utf8.RuneCountInString(before)
+		endCP := startCP + utf8.RuneCountInString(quote)
+		return rereadExcerptWindow(runes, startCP, endCP, radius)
+	}
+	prefix := textutil.HeadRunes(quote, 8)
+	if prefix == "" {
+		return ""
+	}
+	if before, _, ok := strings.Cut(manuscript, prefix); ok {
+		startCP := utf8.RuneCountInString(before)
+		return rereadExcerptWindow(runes, startCP, startCP, radius)
+	}
+	return ""
+}
+
+func rereadKnownExcerpt(manuscript string, runes []rune, knowers []models.WorldEvidenceKnower, radius int) string {
+	for _, k := range knowers {
 		if name := strings.TrimSpace(k.Name); name != "" {
 			if before, _, ok := strings.Cut(manuscript, name); ok {
 				startCP := utf8.RuneCountInString(before)
-				lo := max(0, startCP-radius)
-				hi := min(len(runes), startCP+radius)
-				return strings.TrimSpace(string(runes[lo:hi]))
+				return rereadExcerptWindow(runes, startCP, startCP, radius)
 			}
 		}
 	}
@@ -594,7 +551,7 @@ func parseExtractOutput(raw string) ([]QuickCandidate, []models.WorldEvidenceFac
 func parseRereadOutput(raw string) *QuickRereadResult {
 	var res QuickRereadResult
 	_ = jsonv2.Unmarshal([]byte(stripJSONFence(raw)), &res)
-	res.RawHash = sha256Hex(raw)
+	res.RawHash = models.SHA256Hex(raw)
 	return &res
 }
 

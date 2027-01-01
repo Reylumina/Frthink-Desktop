@@ -82,7 +82,6 @@ func (a *App) navigate(move pageMove, run func()) bool {
 		a.pendingMove = pageSwitch
 		return false
 	}
-	a.Invalidate()
 	return true
 }
 

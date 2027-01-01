@@ -117,62 +117,84 @@ func (t *sessionTranslator) allTranslationIndexes() []int {
 }
 
 func (t *sessionTranslator) applyTranslation(item models.PlannedTranslation, text, owner string) {
-	s := t.session
-	target := models.DefaultTranslationTarget
-	found := -1
-	if index, ok := t.translationIndex[item.Hash]; ok && index >= 0 && index < len(t.Translations) {
-		segment := &t.Translations[index]
-		if segment.Owner == owner && segment.Project == s.Project.ID &&
-			segment.Target == target && segment.SourceHash == item.Hash {
-			found = index
-		}
-	}
-	if found < 0 {
-		found = slices.IndexFunc(t.Translations, func(segment models.TranslationSegment) bool {
-			return segment.Owner == owner && segment.Project == s.Project.ID &&
-				segment.Target == target && segment.SourceHash == item.Hash
-		})
-	}
+	apply := translationApply{item: item, text: text, owner: owner}
+	found := t.findTranslationSegment(apply)
 	if t.translationIndex == nil {
 		t.translationIndex = make(map[string]int, len(t.Translations)+1)
 	}
-	if found >= 0 {
-		segment := &t.Translations[found]
-		segment.Segment = item.Index
-		segment.ChunkHash = models.ContentHash(text)
-		segment.Payload = text
-		segment.UpdatedAt = models.Now()
-		t.translationIndex[item.Hash] = found
-	} else {
-		segment := models.NewTranslationSegment(owner, s.Project.ID, item.Hash, item.Index, text)
-		t.Translations = append(t.Translations, segment)
-		if _, exists := t.translationIndex[item.Hash]; !exists {
-			t.translationIndex[item.Hash] = len(t.Translations) - 1
+	t.storeTranslationSegment(apply, found)
+	t.updateTranslationCache(apply)
+	t.translationCacheVersion++
+	t.clearReaderTranslatedCache()
+}
+
+type translationApply struct {
+	item  models.PlannedTranslation
+	text  string
+	owner string
+}
+
+func (t *sessionTranslator) findTranslationSegment(apply translationApply) int {
+	if index, ok := t.translationIndex[apply.item.Hash]; ok && index >= 0 && index < len(t.Translations) {
+		if t.translationSegmentMatches(&t.Translations[index], apply) {
+			return index
 		}
 	}
+	return slices.IndexFunc(t.Translations, func(segment models.TranslationSegment) bool {
+		return t.translationSegmentMatches(&segment, apply)
+	})
+}
+
+func (t *sessionTranslator) translationSegmentMatches(segment *models.TranslationSegment, apply translationApply) bool {
+	return segment.Owner == apply.owner && segment.Project == t.session.Project.ID &&
+		segment.Target == models.DefaultTranslationTarget && segment.SourceHash == apply.item.Hash
+}
+
+func (t *sessionTranslator) storeTranslationSegment(apply translationApply, found int) {
+	if found >= 0 {
+		segment := &t.Translations[found]
+		segment.Segment = apply.item.Index
+		segment.ChunkHash = models.ContentHash(apply.text)
+		segment.Payload = apply.text
+		segment.UpdatedAt = models.Now()
+		t.translationIndex[apply.item.Hash] = found
+		return
+	}
+	segment := models.NewTranslationSegment(apply.owner, t.session.Project.ID, apply.item.Hash, apply.item.Index, apply.text)
+	t.Translations = append(t.Translations, segment)
+	if _, exists := t.translationIndex[apply.item.Hash]; !exists {
+		t.translationIndex[apply.item.Hash] = len(t.Translations) - 1
+	}
+}
+
+func (t *sessionTranslator) updateTranslationCache(apply translationApply) {
 	if t.TranslationCache == nil {
 		t.TranslationCache = map[string]string{}
 	}
-	wasDone := t.TranslationCache[item.Hash] != ""
-	t.TranslationCache[item.Hash] = text
-	nowDone := text != ""
+	wasDone := t.TranslationCache[apply.item.Hash] != ""
+	t.TranslationCache[apply.item.Hash] = apply.text
+	nowDone := apply.text != ""
 	if wasDone != nowDone {
-		count := t.translationPlanCount[item.Hash]
-		if count == 0 && t.translationPlanCount == nil {
-			for _, planned := range t.TranslationPlan {
-				if planned.Hash == item.Hash {
-					count++
-				}
-			}
-		}
+		count := t.planCountFor(apply.item.Hash)
 		if nowDone {
 			t.TranslationDone += count
 		} else {
 			t.TranslationDone = max(t.TranslationDone-count, 0)
 		}
 	}
-	t.translationCacheVersion++
-	t.clearReaderTranslatedCache()
+}
+
+func (t *sessionTranslator) planCountFor(hash string) int {
+	if count := t.translationPlanCount[hash]; count != 0 || t.translationPlanCount != nil {
+		return count
+	}
+	count := 0
+	for _, planned := range t.TranslationPlan {
+		if planned.Hash == hash {
+			count++
+		}
+	}
+	return count
 }
 
 func (t *sessionTranslator) saveTranslations(a sessionTranslationSaveHost) {

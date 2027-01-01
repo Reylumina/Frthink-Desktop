@@ -73,31 +73,13 @@ func ClassifyStreamError(err error) StreamFailureClass {
 	if err == nil {
 		return StreamFailureFatal
 	}
-	if errors.Is(err, context.Canceled) {
-		return StreamFailureCanceled
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return StreamFailureTimeout
+	if class, ok := classifyContextStreamError(err); ok {
+		return class
 	}
 	if apiErr, ok := errors.AsType[*Error](err); ok {
-		switch apiErr.Kind {
-		case ErrCancelled:
-			return StreamFailureCanceled
-		case ErrTimeout:
-			return StreamFailureTimeout
-		case ErrHTTP:
-			if apiErr.Status == 408 || apiErr.Status == 425 || apiErr.Status == 429 || apiErr.Status >= 500 {
-				return StreamFailureTransient
-			}
-			return StreamFailureFatal
-		case ErrStream:
-			return StreamFailureTransient
-		default:
-			return StreamFailureFatal
-		}
+		return classifyAPIStreamError(apiErr)
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+	if isTransientStreamIOError(err) {
 		return StreamFailureTransient
 	}
 	if netErr, ok := errors.AsType[net.Error](err); ok {
@@ -107,6 +89,39 @@ func ClassifyStreamError(err error) StreamFailureClass {
 		return StreamFailureTransient
 	}
 	return StreamFailureFatal
+}
+
+func classifyContextStreamError(err error) (StreamFailureClass, bool) {
+	if errors.Is(err, context.Canceled) {
+		return StreamFailureCanceled, true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return StreamFailureTimeout, true
+	}
+	return "", false
+}
+
+func classifyAPIStreamError(apiErr *Error) StreamFailureClass {
+	switch apiErr.Kind {
+	case ErrCancelled:
+		return StreamFailureCanceled
+	case ErrTimeout:
+		return StreamFailureTimeout
+	case ErrHTTP:
+		if apiErr.Status == 408 || apiErr.Status == 425 || apiErr.Status == 429 || apiErr.Status >= 500 {
+			return StreamFailureTransient
+		}
+		return StreamFailureFatal
+	case ErrStream:
+		return StreamFailureTransient
+	default:
+		return StreamFailureFatal
+	}
+}
+
+func isTransientStreamIOError(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }
 
 func streamTerminationReason(err error) string {

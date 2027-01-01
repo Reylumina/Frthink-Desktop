@@ -86,6 +86,12 @@ func expandDependentPackages(p project, seeds []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	reverseDeps := reversePackageDependencies(imports)
+	affected := reachablePackages(seedSet, reverseDeps)
+	return slices.Sorted(maps.Keys(affected)), nil
+}
+
+func reversePackageDependencies(imports map[string][]string) map[string][]string {
 	reverseDeps := make(map[string][]string)
 	for rel, fileImports := range imports {
 		pkg := pkgSpecForRel(rel)
@@ -97,12 +103,12 @@ func expandDependentPackages(p project, seeds []string) ([]string, error) {
 			reverseDeps[depPkg] = append(reverseDeps[depPkg], pkg)
 		}
 	}
-	affected := make(map[string]bool, len(seedSet))
-	var queue []string
-	for seed := range seedSet {
-		affected[seed] = true
-		queue = append(queue, seed)
-	}
+	return reverseDeps
+}
+
+func reachablePackages(seeds map[string]bool, reverseDeps map[string][]string) map[string]bool {
+	affected := maps.Clone(seeds)
+	queue := slices.Sorted(maps.Keys(seeds))
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
@@ -114,12 +120,7 @@ func expandDependentPackages(p project, seeds []string) ([]string, error) {
 			queue = append(queue, caller)
 		}
 	}
-	out := make([]string, 0, len(affected))
-	for item := range affected {
-		out = append(out, item)
-	}
-	slices.Sort(out)
-	return out, nil
+	return affected
 }
 
 func directoryHasGoFiles(dir string) bool {
@@ -145,62 +146,81 @@ func detectChangedScope(p project) (changedScope, error) {
 			configTouched: true,
 		}, nil
 	}
-	var goFiles []string
-	packages := make(map[string]bool)
-	var uiTouched, configTouched bool
+	state := changedPathState{project: p, packages: make(map[string]bool)}
 	for _, rel := range paths {
-		if configFiles[rel] {
-			configTouched = true
-			uiTouched = true
-		}
-		if !strings.HasSuffix(rel, ".go") {
-			continue
-		}
-		full := p.join(filepath.FromSlash(rel))
-		if _, err := os.Stat(full); err == nil {
-			goFiles = append(goFiles, rel)
-		}
-		pkg := pkgSpecForRel(rel)
-		var pkgDir string
-		if pkg == "." {
-			pkgDir = p.root
-		} else {
-			pkgDir = p.join(filepath.FromSlash(strings.TrimPrefix(pkg, "./")))
-		}
-		if directoryHasGoFiles(pkgDir) {
-			packages[pkg] = true
-		}
-		if pkg == "." || matchesUIPrefix(rel) {
-			uiTouched = true
-		}
+		state.visit(rel)
 	}
+	return state.scope()
+}
 
+type changedPathState struct {
+	project       project
+	goFiles       []string
+	packages      map[string]bool
+	uiTouched     bool
+	configTouched bool
+}
+
+func (s *changedPathState) visit(rel string) {
+	if configFiles[rel] {
+		s.configTouched = true
+		s.uiTouched = true
+	}
+	if !strings.HasSuffix(rel, ".go") {
+		return
+	}
+	if _, err := os.Stat(s.project.join(filepath.FromSlash(rel))); err == nil {
+		s.goFiles = append(s.goFiles, rel)
+	}
+	pkg := pkgSpecForRel(rel)
+	if directoryHasGoFiles(changedPackageDir(s.project, pkg)) {
+		s.packages[pkg] = true
+	}
+	if pkg == "." || matchesUIPrefix(rel) {
+		s.uiTouched = true
+	}
+}
+
+func changedPackageDir(p project, pkg string) string {
+	if pkg == "." {
+		return p.root
+	}
+	return p.join(filepath.FromSlash(strings.TrimPrefix(pkg, "./")))
+}
+
+func (s *changedPathState) scope() (changedScope, error) {
 	var changedPackages, buildPackages []string
-	if configTouched {
+	if s.configTouched {
 		changedPackages = []string{"./..."}
 		buildPackages = []string{"./..."}
 	} else {
-		changedPackages = slices.Sorted(maps.Keys(packages))
+		changedPackages = slices.Sorted(maps.Keys(s.packages))
 		var err error
-		buildPackages, err = expandDependentPackages(p, changedPackages)
+		buildPackages, err = expandDependentPackages(s.project, changedPackages)
 		if err != nil {
 			return changedScope{}, err
 		}
-		for _, pkg := range buildPackages {
-			if pkg == "." || matchesUIPrefix(strings.TrimPrefix(pkg, "./")) {
-				uiTouched = true
-				break
-			}
+		if packagesTouchUI(buildPackages) {
+			s.uiTouched = true
 		}
 	}
-	slices.Sort(goFiles)
+	slices.Sort(s.goFiles)
 	return changedScope{
-		goFiles:       goFiles,
+		goFiles:       s.goFiles,
 		goPackages:    changedPackages,
 		buildPackages: buildPackages,
-		uiTouched:     uiTouched,
-		configTouched: configTouched,
+		uiTouched:     s.uiTouched,
+		configTouched: s.configTouched,
 	}, nil
+}
+
+func packagesTouchUI(packages []string) bool {
+	for _, pkg := range packages {
+		if pkg == "." || matchesUIPrefix(strings.TrimPrefix(pkg, "./")) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesUIPrefix(rel string) bool {

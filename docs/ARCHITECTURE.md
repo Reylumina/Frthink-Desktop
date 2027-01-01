@@ -70,20 +70,21 @@ flowchart TB
 | --- | ---: | ---: |
 | `app_files` | 104 | 104 |
 | `app_methods` | 65 | 65 |
-| `session_methods` | 83 | 83 |
+| `session_methods` | 80 | 80 |
 | `app_backrefs` | 0 | 0 |
 | `session_app_params` | 0 | 0 |
-| `app_invalidates` | 6 | 6 |
+| `app_invalidates` | 0 | 0 |
 | `app_llm_calls` | 0 | 0 |
 | `app_store_calls` | 0 | 0 |
+| `view_func_props` | 0 | 0 |
 | `max_file_lines` | 714 | 800 |
 
 ## Reactive UI, Threading, and Lifecycle
 
 `App.View` runs on the UI thread using MyGo `v1.0.0-beta.20` retained UI:
 
-- **Fine-grained reactivity**: Lists use `ui.Store` + `ui.ForStore` + `ui.Reconcile` (e.g., providers, projects, global presets, AI flavor rules); key-scoped regions use `ui.DynamicOn`; selection state uses `ui.NewSelector`; derived and two-way state uses writable `ui.NewMemo`; modal overlays use `ui.DialogFor` / `ui.AlertDialog`; effects and lifecycles use `ui.Watch` / `ui.Untrack` / `ui.OnCleanup`.
-- **Current reactive counts** (`go run ./tools/frthink arch -v`): `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=15`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=4`.
+- **Fine-grained reactivity**: Lists use `ui.Store` + `ui.ForStore` + `ui.Reconcile` (e.g., providers, projects, global presets, AI flavor rules); key-scoped regions use `ui.DynamicOn`; selection state uses `ui.NewSelector`; derived and two-way state uses writable `ui.NewMemo`; modal overlays use `ui.DialogFor` / `ui.AlertDialog`; effects and lifecycles use `ui.Watch` / `ui.Untrack` / `ui.OnCleanup`. The resolved UI font is carried by `appLifecycleState.uiFont`, so changing appearance restyles in place without whole-page invalidation.
+- **Current reactive counts** (`go run ./tools/frthink arch -v`): `ui.NewStore=9`, `ui.ForStore=4`, `ui.NewMemo=17`, `ui.NewSelector=3`, `ui.DialogFor=2`, `ui.Watch=4`.
 - **Streaming & recovery**: LLM streaming deltas coalesce per frame on windowed runs and update content/reasoning signals incrementally. Stream interruptions trigger backoff recovery through `internal/core/llm/stream_recovery.go` and `internal/engine/runtime`, surfacing fault diagnostics without tearing down the active view.
 - **Sessions & save transactions**: `Session` manages the active book's documents (`Body`, `Source`), draft versions, and stream state, delegating durable book open/save transactions to `internal/engine/workspace` (`book_tx.go`). `coalescedWriter[T]` serializes async disk writes with monotonic sequence checks.
 - **Background task center & crash dumps**: `internal/core/taskrun` tracks active background jobs (world refresh, long-term rules, character ingest, corpus extract, rewrite, distillation, enhanced writing, translation, style learning); the sidebar passes the registry directly to its task popover (`sidebarController` owns the popover state and revision signal). `internal/engine/workspace/crash.go` writes crash diagnostics for unexpected failures.
@@ -171,4 +172,4 @@ roll back touched files on failure.
 
 - `internal/core/*` and `internal/engine/*` use pure Go tests with `httptest`, isolated temp stores, table-driven boundary cases (nil, empty collections, zero values, error branches), and Golden Files for config, project payload and PC Core JSON responses.
 - Headless `ui.NewTester` suites cover the settings, translation and writer views plus shared `kit` (with `app` settings flows); every suite asserts `Tester.Untracked()`, async settings flows use `testing/synctest`, and pixel tests call `ui/golden.ResetTextFonts`. Remaining pure Props views are candidates for dedicated suites.
-- `task arch` validates layer boundaries and ratchet metrics; `task fast` covers changed packages; `task quick` runs the full gate (`arch`, `gofumpt`, `go vet`, `mygo vet`, `go build`, `golangci-lint`, `go test -count=1`); `task check` adds Linux/macOS cross-builds.
+- `go run ./tools/frthink arch` validates layer boundaries and ratchet metrics; `go run ./tools/frthink check --changed` covers changed packages; `go run ./tools/frthink check` runs the full gate (`arch`, `gofumpt`, `mygo vet`, `go build`, `golangci-lint`, `go test -count=1`); `go run ./tools/frthink check --full` adds `go vet` and Linux/macOS cross-builds.

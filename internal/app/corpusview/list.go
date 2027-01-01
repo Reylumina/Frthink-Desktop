@@ -141,74 +141,95 @@ func entriesSection(p Props) {
 func entryList(p Props, library *models.CorpusLibrary, filtered []int, selection Selection) {
 	c := ui.Current()
 	if len(filtered) == 0 {
-		if len(library.Entries) > 0 {
-			ui.Column().Style(style.Width(style.Fill), style.Padding(design.Space4, 0)).Children(func() {
-				ui.Text("没有匹配的语料").Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
-				)
-			})
-		}
+		emptyFilteredEntries(c, library)
 		return
 	}
-	entryAt := func(index int) *models.CorpusEntry {
-		if index < 0 || index >= len(library.Entries) {
-			return nil
-		}
-		return &library.Entries[index]
-	}
 	selector := ui.NewSelector(selection)
-	height := func() float32 {
-		total := float32(0)
-		for _, index := range filtered {
-			if entry := entryAt(index); entry != nil && selector.Is(entry.ID) {
-				total += 188
-			} else {
-				total += 44
-			}
-		}
-		return min(total, 460)
-	}
-	selectEntry := func(id string) {
-		p.Library.SelectEntry(id)
-	}
-	list := ui.List(filtered, func(index int) string {
-		if entry := entryAt(index); entry != nil {
-			return entry.ID
-		}
-		return strconv.Itoa(index)
-	}, func(index int, _ ui.ListRow) {
-		entry := entryAt(index)
-		if entry == nil {
-			return
-		}
-		ui.Dynamic(func() {
-			active := selector.Is(entry.ID)
-			ui.Column().Style(
-				style.Width(style.Fill),
-				kit.DeskStyle(c, func(pal design.Palette) style.Attr {
-					if active {
-						return style.Background(pal.Selected)
-					}
-					return style.Attr{}
-				}),
-			).AccessSelected(func() bool { return active }).Children(func() {
-				if active {
-					activeEntryRow(p, library, entry)
-					return
-				}
-				compactEntryRow(p, library, entry, selectEntry)
-			})
-		})
-	}).RowLabel(func(index int) string {
-		entry := entryAt(index)
-		if entry == nil {
-			return ""
-		}
-		return strings.TrimSpace(entry.Title + " " + entry.Category)
-	})
-	list.Style(style.Height(height), style.Padding(0)).Scrollbars(false)
+	rows := entryListRows{ctx: c, props: p, library: library, selector: selector, filtered: filtered}
+	list := ui.List(filtered, rows.key, rows.row).RowLabel(rows.label)
+	list.Style(style.Height(rows.height), style.Padding(0)).Scrollbars(false)
 	p.Extract.ListReady(list)
+}
+
+func emptyFilteredEntries(c *ui.Context, library *models.CorpusLibrary) {
+	if len(library.Entries) == 0 {
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Padding(design.Space4, 0)).Children(func() {
+		ui.Text("没有匹配的语料").Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.TextColor(kit.DeskColor(c, func(p design.Palette) style.Color { return p.InkMuted })),
+		)
+	})
+}
+
+// entryListRows bundles the list's reactive key, label, height and row
+// builders so the virtualized list can bind them as methods.
+type entryListRows struct {
+	ctx      *ui.Context
+	props    Props
+	library  *models.CorpusLibrary
+	selector *ui.Selector[string]
+	filtered []int
+}
+
+func entryAt(library *models.CorpusLibrary, index int) *models.CorpusEntry {
+	if index < 0 || index >= len(library.Entries) {
+		return nil
+	}
+	return &library.Entries[index]
+}
+
+func (r entryListRows) key(index int) string {
+	if entry := entryAt(r.library, index); entry != nil {
+		return entry.ID
+	}
+	return strconv.Itoa(index)
+}
+
+func (r entryListRows) label(index int) string {
+	entry := entryAt(r.library, index)
+	if entry == nil {
+		return ""
+	}
+	return strings.TrimSpace(entry.Title + " " + entry.Category)
+}
+
+func (r entryListRows) height() float32 {
+	total := float32(0)
+	for _, index := range r.filtered {
+		if entry := entryAt(r.library, index); entry != nil && r.selector.Is(entry.ID) {
+			total += 188
+		} else {
+			total += 44
+		}
+	}
+	return min(total, 460)
+}
+
+func (r entryListRows) row(index int, _ ui.ListRow) {
+	entry := entryAt(r.library, index)
+	if entry == nil {
+		return
+	}
+	ui.Dynamic(func() {
+		active := r.selector.Is(entry.ID)
+		ui.Column().Style(
+			style.Width(style.Fill),
+			kit.DeskStyle(r.ctx, func(pal design.Palette) style.Attr {
+				if active {
+					return style.Background(pal.Selected)
+				}
+				return style.Attr{}
+			}),
+		).AccessSelected(func() bool { return active }).Children(func() {
+			if active {
+				activeEntryRow(r.props, r.library, entry)
+				return
+			}
+			compactEntryRow(r.props, r.library, entry, r.props.Library.SelectEntry)
+		})
+	})
 }
 
 func activeEntryRow(p Props, library *models.CorpusLibrary, entry *models.CorpusEntry) {

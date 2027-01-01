@@ -104,11 +104,7 @@ func ExpandBodyWindow(ws *Service, projectID string, window BodyWindow, targetSt
 	if !ws.HasBodyPages(projectID) {
 		meta, metaErr := ws.LoadBodyMeta(projectID)
 		if metaErr != nil {
-			if targetStartPage == 0 {
-				result.ErrMsg = "读取完整正文失败：" + metaErr.Error()
-			} else {
-				result.ErrMsg = "读取更早的正文页失败：" + metaErr.Error()
-			}
+			result.ErrMsg = bodyWindowReadError(targetStartPage, metaErr)
 			return result
 		}
 		if meta == nil {
@@ -118,13 +114,26 @@ func ExpandBodyWindow(ws *Service, projectID string, window BodyWindow, targetSt
 	}
 	pages, err := ws.loadBodyPages(projectID, targetStartPage, window.StartPage)
 	if err != nil {
-		if targetStartPage == 0 {
-			result.ErrMsg = "读取完整正文失败：" + err.Error()
-		} else {
-			result.ErrMsg = "读取更早的正文页失败：" + err.Error()
-		}
+		result.ErrMsg = bodyWindowReadError(targetStartPage, err)
 		return result
 	}
+	return buildBodyExpansion(window, targetStartPage, pages, tail)
+}
+
+func bodyWindowReadError(targetStartPage int, err error) string {
+	if targetStartPage == 0 {
+		return "读取完整正文失败：" + err.Error()
+	}
+	return "读取更早的正文页失败：" + err.Error()
+}
+
+func buildBodyExpansion(
+	window BodyWindow,
+	targetStartPage int,
+	pages []string,
+	tail string,
+) BodyExpansionResult {
+	var result BodyExpansionResult
 	var prefix strings.Builder
 	prefixChars, prefixUnits := 0, 0
 	for offset, page := range pages {

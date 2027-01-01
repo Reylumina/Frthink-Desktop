@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/app/settingsview"
 	"frthink/internal/design"
 	"frthink/internal/kit"
 	"frthink/internal/version"
@@ -155,103 +156,132 @@ func (c *settingsController) settingsPage() {
 // The active highlight changes with the section at once, as a tab selection
 // does; a pill gliding between rows would cover the labels it passes.
 func (c *settingsController) settingsRail() {
-	a := c.app
-	ctx := ui.Current()
-	active := ui.NewMemo(func() settingsTab { return c.currentSettingsTab() })
-	sel := ui.NewSelector(active)
-	ui.For(settingsTabItems, func(item settingsTabItem) string { return item.name }, func(tabItem settingsTabItem) {
-		index := tabItem.tab
-		label := tabItem.label
-		itemStyle := []style.Attr{
-			style.Width(style.Fill),
-			style.Height(ControlHeightLarge),
-			style.Padding(0, Space3),
-			style.Gap(Space3),
-			style.Justify(style.Start),
-			style.Align(style.Center),
-			style.Radius(RadiusControl),
-			style.BorderWidth(1),
-			style.BorderColor(style.Transparent),
-			style.Pressed(style.Scale(0.985)),
-			motionPress,
-			style.Dynamic(func() style.Attr {
-				p := design.For(ctx.Theme())
-				if sel.Is(index) {
-					return style.Attr{}
-				}
-				return style.Hover(style.Background(p.Hover))
-			}),
-		}
-		item := kit.Clickable().Label(label).Style(itemStyle...).FocusRing(false)
-		item.AccessSelected(func() bool { return sel.Is(index) })
-		item.Children(func() {
-			ui.Show(func() bool { return sel.Is(index) }, func() {
-				kit.RailSelectionPill(fmt.Sprintf("settings-rail-pill-%d", index))
-			})
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.ZIndex(1)).Children(func() {
-				ui.Icon(settingsTabGlyph(index)).Style(
-					style.Width(16),
-					style.Height(16),
-					motionHover,
-					style.Dynamic(func() style.Attr {
-						p := design.For(ctx.Theme())
-						color := p.InkMuted
-						if sel.Is(index) {
-							color = p.Accent
-						}
-						return style.TextColor(color)
-					}),
-				)
-				keepOneLine(ui.Text(label).Style(
-					style.FontSize(TypeUISize),
-					style.Grow(1),
-					style.MinWidth(0),
-					motionHover,
-					style.Dynamic(func() style.Attr {
-						p := design.For(ctx.Theme())
-						weight := 400
-						color := p.InkMuted
-						if sel.Is(index) {
-							weight = 600
-							color = p.Ink
-						}
-						return style.Of(
-							style.FontWeight(style.Weight(weight)),
-							style.TextColor(color),
-						)
-					}),
-				), label)
-				switch index {
-				case settingsTabAppearance:
-					ui.Text(func() string { return design.ThemeLabel(a.appearance.themeFamily.Get()) }).Style(
-						style.FontSize(TypeCaptionSize),
-						style.MaxLines(1),
-						style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
-					)
-				case settingsTabProviders:
-					ui.Text(func() string {
-						a.providerCtrl.providerRev.Get()
-						return c.settingsTabDetail(settingsTabProviders)
-					}).Style(
-						style.FontSize(TypeCaptionSize),
-						style.MaxLines(1),
-						style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
-					)
-				default:
-					if detail := c.settingsTabDetail(index); detail != "" {
-						ui.Text(detail).Style(
-							style.FontSize(TypeCaptionSize),
-							style.MaxLines(1),
-							style.TextColor(kit.DeskColor(ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
-						)
-					}
-				}
-			})
-		})
-		item.OnClick(func() {
-			a.replacePage(settingsRoute(index))
-		})
+	rail := settingsRail{
+		ctrl: c,
+		ctx:  ui.Current(),
+		sel:  ui.NewSelector(ui.NewMemo(func() settingsTab { return c.currentSettingsTab() })),
+	}
+	ui.For(settingsTabItems, func(item settingsTabItem) string { return item.name }, rail.renderTab)
+}
+
+type settingsRail struct {
+	ctrl *settingsController
+	ctx  *ui.Context
+	sel  *ui.Selector[settingsTab]
+}
+
+type railItem struct {
+	rail settingsRail
+	tab  settingsTabItem
+}
+
+func (r settingsRail) renderTab(tabItem settingsTabItem) {
+	item := railItem{rail: r, tab: tabItem}
+	click := kit.Clickable().Label(item.tab.label).Style(item.itemStyle()...).FocusRing(false)
+	click.AccessSelected(item.selected)
+	click.Children(item.children)
+	click.OnClick(item.open)
+}
+
+func (i railItem) selected() bool {
+	return i.rail.sel.Is(i.tab.tab)
+}
+
+func (i railItem) open() {
+	i.rail.ctrl.app.replacePage(settingsRoute(i.tab.tab))
+}
+
+func (i railItem) itemStyle() []style.Attr {
+	return []style.Attr{
+		style.Width(style.Fill),
+		style.Height(ControlHeightLarge),
+		style.Padding(0, Space3),
+		style.Gap(Space3),
+		style.Justify(style.Start),
+		style.Align(style.Center),
+		style.Radius(RadiusControl),
+		style.BorderWidth(1),
+		style.BorderColor(style.Transparent),
+		style.Pressed(style.Scale(0.985)),
+		motionPress,
+		style.Dynamic(func() style.Attr {
+			p := design.For(i.rail.ctx.Theme())
+			if i.selected() {
+				return style.Attr{}
+			}
+			return style.Hover(style.Background(p.Hover))
+		}),
+	}
+}
+
+func (i railItem) iconStyle() style.Attr {
+	p := design.For(i.rail.ctx.Theme())
+	color := p.InkMuted
+	if i.selected() {
+		color = p.Accent
+	}
+	return style.TextColor(color)
+}
+
+func (i railItem) labelStyle() style.Attr {
+	p := design.For(i.rail.ctx.Theme())
+	weight := 400
+	color := p.InkMuted
+	if i.selected() {
+		weight = 600
+		color = p.Ink
+	}
+	return style.Of(
+		style.FontWeight(style.Weight(weight)),
+		style.TextColor(color),
+	)
+}
+
+func (i railItem) children() {
+	ui.Show(i.selected, func() {
+		kit.RailSelectionPill(fmt.Sprintf("settings-rail-pill-%d", i.tab.tab))
 	})
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(Space3), style.ZIndex(1)).Children(func() {
+		ui.Icon(settingsTabGlyph(i.tab.tab)).Style(
+			style.Width(16),
+			style.Height(16),
+			motionHover,
+			style.Dynamic(i.iconStyle),
+		)
+		keepOneLine(ui.Text(i.tab.label).Style(
+			style.FontSize(TypeUISize),
+			style.Grow(1),
+			style.MinWidth(0),
+			motionHover,
+			style.Dynamic(i.labelStyle),
+		), i.tab.label)
+		i.trailing()
+	})
+}
+
+func (i railItem) trailing() {
+	a := i.rail.ctrl.app
+	switch i.tab.tab {
+	case settingsTabAppearance:
+		ui.Text(func() string { return design.ThemeLabel(a.appearance.themeFamily.Get()) }).Style(i.detailStyle()...)
+	case settingsTabProviders:
+		ui.Text(func() string {
+			a.providerCtrl.providerRev.Get()
+			return i.rail.ctrl.settingsTabDetail(settingsTabProviders)
+		}).Style(i.detailStyle()...)
+	default:
+		if detail := i.rail.ctrl.settingsTabDetail(i.tab.tab); detail != "" {
+			ui.Text(detail).Style(i.detailStyle()...)
+		}
+	}
+}
+
+func (i railItem) detailStyle() []style.Attr {
+	return []style.Attr{
+		style.FontSize(TypeCaptionSize),
+		style.MaxLines(1),
+		style.TextColor(kit.DeskColor(i.rail.ctx, func(p design.Palette) style.Color { return p.InkTertiary })),
+	}
 }
 
 // settingsTabGlyph is the icon each section keeps everywhere in the product.
@@ -332,7 +362,7 @@ func (c *settingsController) settingsBodyContent(tab settingsTab) {
 			moduleCard(moduleHead{Title: "正文预览"}, func() {
 				a.appearance.preview()
 			})
-			a.appearance.shortcutsCard()
+			settingsview.ShortcutsCard(appShortcuts)
 		})
 	default:
 		settingsScroll(func() {
@@ -363,8 +393,8 @@ func (c *settingsController) settingsPageHeader() {
 	ui.Row().Style(style.Width(style.Fill), style.Gap(Space3), style.Align(style.Center)).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(Space3), style.Align(style.Baseline)).Children(func() {
 			ui.Text(title).Style(
-				style.Font(a.uiFontFamily()),
-				pageTitleSizeStyle(ctx),
+				style.Font(a.uiFontSignal()),
+				kit.PageTitleSizeStyle(ctx),
 				style.FontWeight(600),
 				style.LineHeight(TypeTitleLine),
 				style.LetterSpacing(-0.5),

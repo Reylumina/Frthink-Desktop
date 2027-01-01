@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/ui/richtext"
+
 	"frthink/internal/app/settingsview"
 	"frthink/internal/app/worldview"
 	"frthink/internal/core/diagnostics"
@@ -57,7 +59,7 @@ func (c *pcCoreController) remoteConfig() workspace.RemoteCoreConfig {
 	return cfg
 }
 
-func (c *pcCoreController) saveRemoteConfig() {
+func (c *pcCoreController) SaveRemote() {
 	cfg := c.remoteConfig()
 	c.remoteURL = cfg.BaseURL
 	c.remoteToken = cfg.Token
@@ -82,7 +84,7 @@ func (c *pcCoreController) saveRemoteConfig() {
 	c.bumpRev()
 }
 
-func (c *pcCoreController) setRemoteMode(mode string) {
+func (c *pcCoreController) ChangeRemoteMode(mode string) {
 	c.ensureRemoteLoaded()
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "tailscale":
@@ -95,7 +97,7 @@ func (c *pcCoreController) setRemoteMode(mode string) {
 	c.bumpRev()
 }
 
-func (c *pcCoreController) addRemoteLANProfile() {
+func (c *pcCoreController) AddRemoteLAN() {
 	c.ensureRemoteLoaded()
 	url := strings.TrimRight(strings.TrimSpace(c.remoteURL), "/")
 	if url == "" {
@@ -113,10 +115,10 @@ func (c *pcCoreController) addRemoteLANProfile() {
 	})
 	c.remoteActiveLANID = id
 	c.remoteErr = ""
-	c.saveRemoteConfig()
+	c.SaveRemote()
 }
 
-func (c *pcCoreController) selectRemoteLANProfile(id string) {
+func (c *pcCoreController) SelectRemoteLAN(id string) {
 	c.ensureRemoteLoaded()
 	for _, p := range c.remoteLANProfiles {
 		if p.ID == id {
@@ -126,13 +128,13 @@ func (c *pcCoreController) selectRemoteLANProfile(id string) {
 				c.remoteLauncher = p.LauncherURL
 			}
 			c.remoteMode = "lan"
-			c.saveRemoteConfig()
+			c.SaveRemote()
 			return
 		}
 	}
 }
 
-func (c *pcCoreController) deleteRemoteLANProfile(id string) {
+func (c *pcCoreController) DeleteRemoteLAN(id string) {
 	c.ensureRemoteLoaded()
 	c.remoteLANProfiles = slices.DeleteFunc(c.remoteLANProfiles, func(p workspace.RemoteCoreProfile) bool {
 		return p.ID == id
@@ -144,7 +146,7 @@ func (c *pcCoreController) deleteRemoteLANProfile(id string) {
 			c.remoteURL = c.remoteLANProfiles[0].BaseURL
 		}
 	}
-	c.saveRemoteConfig()
+	c.SaveRemote()
 }
 
 func (c *pcCoreController) remoteLANProfileItems() []settingsview.RemoteLANProfileItem {
@@ -176,6 +178,26 @@ func newPCCoreController(a *pcCorePort) *pcCoreController {
 	}
 	ctrl.initServer()
 	return ctrl
+}
+
+func (c *pcCoreController) ChangeDistillBackend(label string) {
+	backendValues := [...]distillBackend{distillBackendOnline, distillBackendPCCore}
+	backendLabels := []string{"在线蒸馏（当前模型）", "本地 PC Core 服务"}
+	next := backendValues[max(slices.Index(backendLabels, label), 0)]
+	settings := &c.app.settings
+	if string(next) == settings.HeavyDistillationBackend {
+		return
+	}
+	settings.HeavyDistillationBackend = string(next)
+	c.app.scheduleSettingsSave()
+	c.bumpRev()
+}
+
+func (c *pcCoreController) SetServerEnabled(enabled bool) {
+	c.app.settings.CoreServerEnabled = enabled
+	c.syncServer()
+	c.app.scheduleSettingsSave()
+	c.bumpRev()
 }
 
 type distillBackend string
@@ -210,22 +232,82 @@ func (c *pcCoreController) loadCoreDistillConfig() (workflow.DistillConfig, erro
 	}, nil
 }
 
+const heavyDistillLabel = "重型蒸馏"
+
+type heavyDistillResult struct {
+	sourceHash     string
+	patch          models.VerifiedPatch
+	usedRemoteCore bool
+	remoteCfg      workspace.RemoteCoreConfig
+	earlyMsg       string
+	earlyFail      bool
+}
+
+type heavyDistillationJob struct {
+	controller    *pcCoreController
+	session       *Session
+	worldTask     *taskrun.Slot
+	baseline      *models.DistillationBaseline
+	checkpoint    models.OnlineDistillationCheckpoint
+	hasCheckpoint bool
+	bodySnapshot  string
+	window        *workspace.BodyWindow
+	projectID     string
+	backend       string
+	deviceToken   string
+	remoteCfg     workspace.RemoteCoreConfig
+	useRemote     bool
+	distillModel  string
+}
+
+type heavyDistillationAttempt struct {
+	job        *heavyDistillationJob
+	run        uint64
+	sourceHash string
+	resuming   bool
+	baseOffset int
+	baseIndex  int
+	world      models.WorldBook
+	manuscript string
+}
+
 func (c *pcCoreController) startHeavyDistillation(s *Session) {
 	worldTask := c.app.world.worldTaskSlot()
 	if s == nil || worldTask.Active() {
 		return
 	}
-	const label = "重型蒸馏"
+	job := c.newHeavyDistillationJob(s, worldTask)
+	c.app.world.setWorldTaskState("正在执行"+heavyDistillLabel+"…", taskrun.KindDistillation, heavyDistillLabel)
+	runSlotTask(c.app, worldTask, taskrun.KindDistillation, heavyDistillLabel, 0, job.run, job.finish)
+}
+
+func (c *pcCoreController) newHeavyDistillationJob(s *Session, worldTask *taskrun.Slot) *heavyDistillationJob {
+	baseline, checkpoint, hasCheckpoint := c.heavyDistillationInputs(s)
+	remoteCfg := c.remoteConfig()
+	backend := string(configuredDistillBackend(c.app.settings))
+	return &heavyDistillationJob{
+		controller:    c,
+		session:       s,
+		worldTask:     worldTask,
+		baseline:      baseline,
+		checkpoint:    checkpoint,
+		hasCheckpoint: hasCheckpoint,
+		bodySnapshot:  s.Body.Snapshot().String(),
+		window:        cloneHeavyBodyWindow(s.BodyWindow),
+		projectID:     s.Project.ID,
+		backend:       backend,
+		deviceToken:   c.app.settings.CoreDeviceToken,
+		remoteCfg:     remoteCfg,
+		useRemote:     backend == string(distillBackendPCCore) && remoteCfg.Enabled && remoteCfg.EffectiveBaseURL() != "",
+		distillModel:  c.app.settings.ResolveModel(models.ModelRoleWorld),
+	}
+}
+
+func (c *pcCoreController) heavyDistillationInputs(
+	s *Session,
+) (*models.DistillationBaseline, models.OnlineDistillationCheckpoint, bool) {
 	world := s.Payload.World
 	preset := worldview.HeavyPresetByKey(c.app.world.heavyDistillState().presetKey)
-	globalPersona := strings.TrimSpace(c.app.settings.WorldBuildInstruction)
-	if preset.Persona != "" {
-		if globalPersona != "" {
-			globalPersona += "\n\n" + preset.Persona
-		} else {
-			globalPersona = preset.Persona
-		}
-	}
 	baseline := &models.DistillationBaseline{
 		SourceID:           s.Project.ID,
 		BaselineRevision:   s.Project.Revision,
@@ -233,150 +315,216 @@ func (c *pcCoreController) startHeavyDistillation(s *Session) {
 		PlotEvents:         models.CloneEventCards(world.Events),
 		ImitationTemplate:  world.StyleTemplate,
 		MaxCharacters:      c.app.world.heavyDistillState().maxCharacters,
-		GlobalPersona:      globalPersona,
+		GlobalPersona:      heavyGlobalPersona(c.app.settings.WorldBuildInstruction, preset.Persona),
 		DistillInstruction: world.DistillInstruction,
 	}
-	var checkpoint models.OnlineDistillationCheckpoint
-	hasCheckpoint := false
-	if saved := s.Payload.OnlineDistillationCheckpoint; saved != nil {
-		checkpoint = *saved
-		checkpoint.Characters = models.CloneCharacterCards(saved.Characters)
-		checkpoint.Events = models.CloneEventCards(saved.Events)
-		hasCheckpoint = true
-	}
-	bodySnapshot := s.Body.Snapshot()
-	var window *workspace.BodyWindow
-	if s.BodyWindow != nil {
-		copied := s.BodyWindow.Clone()
-		window = &copied
-	}
-	ws := c.app.ws
-	projectID := s.Project.ID
-	backend := string(configuredDistillBackend(c.app.settings))
-	deviceToken := c.app.settings.CoreDeviceToken
+	checkpoint, ok := cloneHeavyCheckpoint(s.Payload.OnlineDistillationCheckpoint)
+	return baseline, checkpoint, ok
+}
 
-	c.app.world.setWorldTaskState("正在执行"+label+"…", taskrun.KindDistillation, label)
-
-	type heavyDistillResult struct {
-		sourceHash     string
-		patch          models.VerifiedPatch
-		usedRemoteCore bool
-		remoteCfg      workspace.RemoteCoreConfig
-		earlyMsg       string
-		earlyFail      bool
+func heavyGlobalPersona(global, preset string) string {
+	global = strings.TrimSpace(global)
+	if preset == "" {
+		return global
 	}
-	remoteCfg := c.remoteConfig()
-	useRemote := backend == string(distillBackendPCCore) && remoteCfg.Enabled && remoteCfg.EffectiveBaseURL() != ""
-	distillModel := c.app.settings.ResolveModel(models.ModelRoleWorld)
-	runSlotTask(c.app, worldTask, taskrun.KindDistillation, label, 0, func(ctx context.Context, run uint64) (heavyDistillResult, error) {
-		manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)
-		if err != nil {
-			return heavyDistillResult{earlyMsg: "正文读取失败：" + err.Error(), earlyFail: true}, err
+	if global == "" {
+		return preset
+	}
+	return global + "\n\n" + preset
+}
+
+func cloneHeavyCheckpoint(saved *models.OnlineDistillationCheckpoint) (models.OnlineDistillationCheckpoint, bool) {
+	if saved == nil {
+		return models.OnlineDistillationCheckpoint{}, false
+	}
+	checkpoint := *saved
+	checkpoint.Characters = models.CloneCharacterCards(saved.Characters)
+	checkpoint.Events = models.CloneEventCards(saved.Events)
+	return checkpoint, true
+}
+
+func cloneHeavyBodyWindow(window *workspace.BodyWindow) *workspace.BodyWindow {
+	if window == nil {
+		return nil
+	}
+	copied := window.Clone()
+	return &copied
+}
+
+func (j *heavyDistillationJob) run(ctx context.Context, run uint64) (heavyDistillResult, error) {
+	manuscript, err := workspace.SnapshotManuscript(
+		j.controller.app.ws, j.projectID, j.bodySnapshot, j.window,
+	)
+	if err != nil {
+		return heavyDistillResult{earlyMsg: "正文读取失败：" + err.Error(), earlyFail: true}, err
+	}
+	if strings.TrimSpace(manuscript) == "" {
+		return heavyDistillResult{earlyMsg: "当前正文为空，无法执行重型蒸馏。"}, nil
+	}
+	if ctx.Err() != nil {
+		return heavyDistillResult{earlyMsg: "已停止" + heavyDistillLabel}, ctx.Err()
+	}
+	sourceHash := models.SHA256Hex(manuscript)
+	j.baseline.SourceSHA256 = sourceHash
+	attempt := j.newAttempt(run, sourceHash, manuscript)
+	chunkCtx := workflow.WithOnChunkDone(ctx, attempt.onChunk)
+	patch, usedRemote, err := attempt.execute(chunkCtx)
+	return heavyDistillResult{
+		sourceHash:     sourceHash,
+		patch:          patch,
+		usedRemoteCore: usedRemote,
+		remoteCfg:      j.remoteCfg,
+	}, err
+}
+
+func (j *heavyDistillationJob) newAttempt(
+	run uint64,
+	sourceHash string,
+	manuscript string,
+) *heavyDistillationAttempt {
+	attempt := &heavyDistillationAttempt{
+		job:        j,
+		run:        run,
+		sourceHash: sourceHash,
+		manuscript: manuscript,
+		resuming:   canResumeHeavyDistillation(j.hasCheckpoint, j.checkpoint, sourceHash),
+	}
+	if attempt.resuming {
+		j.baseline.Cursor.ProcessedUTF16 = j.checkpoint.Start
+		attempt.baseOffset = j.checkpoint.Start
+		attempt.baseIndex = j.checkpoint.Index
+		attempt.world = models.WorldBook{
+			Characters:    models.CloneCharacterCards(j.checkpoint.Characters),
+			Events:        models.CloneEventCards(j.checkpoint.Events),
+			StyleTemplate: j.checkpoint.Style,
 		}
-		if strings.TrimSpace(manuscript) == "" {
-			return heavyDistillResult{earlyMsg: "当前正文为空，无法执行重型蒸馏。"}, nil
-		}
-		if ctx.Err() != nil {
-			return heavyDistillResult{earlyMsg: "已停止" + label}, ctx.Err()
-		}
-		sourceHash := workflow.SHA256Hex(manuscript)
-		baseline.SourceSHA256 = sourceHash
-		resuming := hasCheckpoint && checkpoint.SourceHash == sourceHash && checkpoint.Stage < 3 && (checkpoint.Index > 0 || checkpoint.Start > 0)
-		baseOffset := 0
-		baseIndex := 0
-		if resuming {
-			baseline.Cursor.ProcessedUTF16 = checkpoint.Start
-			baseOffset = checkpoint.Start
-			baseIndex = checkpoint.Index
-		}
-		accWorld := models.WorldBook{
-			Characters:    models.CloneCharacterCards(checkpoint.Characters),
-			Events:        models.CloneEventCards(checkpoint.Events),
-			StyleTemplate: checkpoint.Style,
-		}
-		if !resuming {
-			accWorld = models.WorldBook{}
-		}
-		chunkCtx := workflow.WithOnChunkDone(ctx, func(chunkIdx int, chunkEndUTF16 int, parsed models.WorldRefreshPayload) {
-			if !resuming {
-				// First chunk of a fresh run starts clean.
-				if chunkIdx == 0 && baseIndex == 0 {
-					accWorld = models.WorldBook{}
-				}
-			}
-			models.MergeWorldRefresh(&accWorld, parsed)
-			nextStart := max(baseOffset, chunkEndUTF16)
-			nextIndex := baseIndex + chunkIdx + 1
-			savedChars := models.CloneCharacterCards(accWorld.Characters)
-			savedEvents := models.CloneEventCards(accWorld.Events)
-			savedStyle := accWorld.StyleNotes
-			c.app.Update(func() {
-				if c.app.session != s || !worldTask.Current(run) {
-					return
-				}
-				s.Payload.OnlineDistillationCheckpoint = &models.OnlineDistillationCheckpoint{
-					SourceHash: sourceHash,
-					Start:      nextStart,
-					Stage:      1,
-					Index:      nextIndex,
-					Characters: savedChars,
-					Style:      savedStyle,
-					Events:     savedEvents,
-				}
-				s.scheduleSave(c.app)
-			})
-		})
-		onProgress := func(done, total int, stage string) {
-			c.app.Update(func() {
-				if c.app.session != s || !worldTask.Current(run) {
-					return
-				}
-				msg := fmt.Sprintf("正在%s %d/%d（%s）…", label, done, total, stage)
-				c.app.world.setWorldRefresh(msg)
-				c.app.tasks.Progress(taskrun.KindDistillation, run, done, total, stage, msg)
-			})
-		}
-		onFallback := func(msg string) {
-			c.app.Update(func() {
-				c.app.Toast(msg)
-			})
-		}
-		if useRemote {
-			patch, err := c.app.providerRuntime().RunRemoteDistillation(chunkCtx, remoteCfg, projectID, manuscript, distillModel, baseline, onProgress)
-			if err == nil || chunkCtx.Err() != nil {
-				return heavyDistillResult{sourceHash: sourceHash, patch: patch, usedRemoteCore: true, remoteCfg: remoteCfg}, err
-			}
-			onFallback("远端 PC Core 蒸馏失败，已回退本地/在线模式：" + err.Error())
-		}
-		patch, err := c.pcCore.RunDistillation(
-			chunkCtx,
-			backend,
-			deviceToken,
-			manuscript,
-			baseline,
-			onProgress,
-			onFallback,
+	}
+	return attempt
+}
+
+func canResumeHeavyDistillation(
+	hasCheckpoint bool,
+	checkpoint models.OnlineDistillationCheckpoint,
+	sourceHash string,
+) bool {
+	return hasCheckpoint &&
+		checkpoint.SourceHash == sourceHash &&
+		checkpoint.Stage < 3 &&
+		(checkpoint.Index > 0 || checkpoint.Start > 0)
+}
+
+func (a *heavyDistillationAttempt) execute(ctx context.Context) (models.VerifiedPatch, bool, error) {
+	j := a.job
+	if j.useRemote {
+		patch, err := j.controller.app.providerRuntime().RunRemoteDistillation(
+			ctx, j.remoteCfg, j.projectID, a.manuscript, j.distillModel, j.baseline, a.onProgress,
 		)
-		return heavyDistillResult{sourceHash: sourceHash, patch: patch}, err
-	}, func(res slotTaskResult[heavyDistillResult]) {
-		if c.app.session != s || !res.Current {
-			return
+		if err == nil || ctx.Err() != nil {
+			return patch, true, err
 		}
-		if res.Value.earlyMsg != "" {
-			c.app.world.setWorldTaskState("", "", "")
-			switch {
-			case res.Canceled:
-				c.app.tasks.Cancel(taskrun.KindDistillation, res.Run)
-			case res.Value.earlyFail:
-				c.app.tasks.Fail(taskrun.KindDistillation, res.Run, res.Value.earlyMsg)
-			default:
-				c.app.tasks.Complete(taskrun.KindDistillation, res.Run, res.Value.earlyMsg)
-			}
-			c.app.Toast(res.Value.earlyMsg)
-			return
-		}
-		c.finishHeavyDistillation(s, res.Run, label, res.Value.sourceHash, res.Value.patch, res.Value.usedRemoteCore, res.Value.remoteCfg, res.Canceled, res.Err)
+		a.onFallback("远端 PC Core 蒸馏失败，已回退本地/在线模式：" + err.Error())
+	}
+	patch, err := j.controller.pcCore.RunDistillation(
+		ctx,
+		j.backend,
+		j.deviceToken,
+		a.manuscript,
+		j.baseline,
+		a.onProgress,
+		a.onFallback,
+	)
+	return patch, false, err
+}
+
+func (a *heavyDistillationAttempt) onChunk(
+	chunkIdx int,
+	chunkEndUTF16 int,
+	parsed models.WorldRefreshPayload,
+) {
+	if !a.resuming && chunkIdx == 0 && a.baseIndex == 0 {
+		a.world = models.WorldBook{}
+	}
+	models.MergeWorldRefresh(&a.world, parsed)
+	checkpoint := &models.OnlineDistillationCheckpoint{
+		SourceHash: a.sourceHash,
+		Start:      max(a.baseOffset, chunkEndUTF16),
+		Stage:      1,
+		Index:      a.baseIndex + chunkIdx + 1,
+		Characters: models.CloneCharacterCards(a.world.Characters),
+		Style:      a.world.StyleNotes,
+		Events:     models.CloneEventCards(a.world.Events),
+	}
+	a.job.controller.app.Update(func() {
+		a.saveChunkCheckpoint(checkpoint)
 	})
+}
+
+func (a *heavyDistillationAttempt) saveChunkCheckpoint(checkpoint *models.OnlineDistillationCheckpoint) {
+	controller := a.job.controller
+	if controller.app.session != a.job.session || !a.job.worldTask.Current(a.run) {
+		return
+	}
+	a.job.session.Payload.OnlineDistillationCheckpoint = checkpoint
+	a.job.session.scheduleSave(controller.app)
+}
+
+func (a *heavyDistillationAttempt) onProgress(done, total int, stage string) {
+	controller := a.job.controller
+	controller.app.Update(func() {
+		a.showProgress(done, total, stage)
+	})
+}
+
+func (a *heavyDistillationAttempt) showProgress(done, total int, stage string) {
+	controller := a.job.controller
+	if controller.app.session != a.job.session || !a.job.worldTask.Current(a.run) {
+		return
+	}
+	msg := fmt.Sprintf("正在%s %d/%d（%s）…", heavyDistillLabel, done, total, stage)
+	controller.app.world.setWorldRefresh(msg)
+	controller.app.tasks.Progress(taskrun.KindDistillation, a.run, done, total, stage, msg)
+}
+
+func (a *heavyDistillationAttempt) onFallback(msg string) {
+	a.job.controller.app.Update(func() {
+		a.job.controller.app.Toast(msg)
+	})
+}
+
+func (j *heavyDistillationJob) finish(res slotTaskResult[heavyDistillResult]) {
+	controller := j.controller
+	if controller.app.session != j.session || !res.Current {
+		return
+	}
+	if res.Value.earlyMsg != "" {
+		j.finishEarly(res)
+		return
+	}
+	controller.finishHeavyDistillation(
+		j.session,
+		res.Run,
+		heavyDistillLabel,
+		res.Value.sourceHash,
+		res.Value.patch,
+		res.Value.usedRemoteCore,
+		res.Value.remoteCfg,
+		res.Canceled,
+		res.Err,
+	)
+}
+
+func (j *heavyDistillationJob) finishEarly(res slotTaskResult[heavyDistillResult]) {
+	controller := j.controller
+	controller.app.world.setWorldTaskState("", "", "")
+	switch {
+	case res.Canceled:
+		controller.app.tasks.Cancel(taskrun.KindDistillation, res.Run)
+	case res.Value.earlyFail:
+		controller.app.tasks.Fail(taskrun.KindDistillation, res.Run, res.Value.earlyMsg)
+	default:
+		controller.app.tasks.Complete(taskrun.KindDistillation, res.Run, res.Value.earlyMsg)
+	}
+	controller.app.Toast(res.Value.earlyMsg)
 }
 
 func (c *pcCoreController) finishHeavyDistillation(
@@ -421,6 +569,65 @@ func (c *pcCoreController) finishHeavyDistillation(
 	c.app.Toast(label + "已完成，待审核合入")
 }
 
+type quickDistillTask struct {
+	session     *Session
+	worldTask   *taskrun.Slot
+	ws          *workspace.Service
+	projectID   string
+	body        richtext.Text
+	window      *workspace.BodyWindow
+	settings    models.AppSettings
+	provider    models.ProviderSetting
+	apiKey      string
+	taskID      string
+	bodyRev     int
+	instruction string
+	cpStore     *runtime.QuickDistillStore
+}
+
+type quickDistillProgress struct {
+	session   *Session
+	worldTask *taskrun.Slot
+	run       uint64
+}
+
+type quickDistillFinish struct {
+	session *Session
+	taskID  string
+	label   string
+	cpStore *runtime.QuickDistillStore
+}
+
+func snapshotBodyWindow(s *Session) *workspace.BodyWindow {
+	if s.BodyWindow == nil {
+		return nil
+	}
+	copied := s.BodyWindow.Clone()
+	return &copied
+}
+
+func (c *pcCoreController) runQuickDistillation(ctx context.Context, run uint64, input quickDistillTask) (distill.QuickResult, error) {
+	manuscript, err := workspace.SnapshotManuscript(input.ws, input.projectID, input.body.String(), input.window)
+	if err == nil && strings.TrimSpace(manuscript) == "" {
+		err = errors.New("当前正文为空，无法执行快速蒸馏")
+	}
+	if err != nil {
+		return distill.QuickResult{}, err
+	}
+	progress := quickDistillProgress{session: input.session, worldTask: input.worldTask, run: run}
+	return c.app.providerRuntime().RunQuickDistill(ctx, input.settings, input.provider, input.apiKey, runtime.QuickDistillInput{
+		TaskID:             input.taskID,
+		Manuscript:         manuscript,
+		BodyRevision:       input.bodyRev,
+		DistillInstruction: input.instruction,
+		IncludeEvidence:    true,
+		EnableReread:       true,
+		CheckpointStore:    input.cpStore,
+	}, func(cp *distill.QuickCheckpoint) {
+		c.reportQuickDistillProgress(progress, cp)
+	})
+}
+
 func quickDistillTaskID(s *Session) string {
 	if s == nil {
 		return ""
@@ -456,82 +663,29 @@ func (c *pcCoreController) startQuickDistillation(s *Session) {
 	}
 	const label = "快速蒸馏"
 	bodySnapshot := s.Body.Snapshot()
-	var window *workspace.BodyWindow
-	if s.BodyWindow != nil {
-		copied := s.BodyWindow.Clone()
-		window = &copied
-	}
-	ws := c.app.ws
-	projectID := s.Project.ID
-	bodyRev := s.Project.Revision
-	instruction := s.Payload.World.DistillInstruction
-	settingsCopy := c.app.settings.Clone()
-	providerCopy := provider.Clone()
-	apiKey := c.app.providerCtrl.providerAPIKey(provider)
-	cpStore := c.app.world.quickStore
 	taskID := quickDistillTaskID(s)
+	input := quickDistillTask{
+		session:     s,
+		worldTask:   worldTask,
+		ws:          c.app.ws,
+		projectID:   s.Project.ID,
+		body:        bodySnapshot,
+		window:      snapshotBodyWindow(s),
+		settings:    c.app.settings.Clone(),
+		provider:    provider.Clone(),
+		apiKey:      c.app.providerCtrl.providerAPIKey(provider),
+		taskID:      taskID,
+		bodyRev:     s.Project.Revision,
+		instruction: s.Payload.World.DistillInstruction,
+		cpStore:     c.app.world.quickStore,
+	}
 
 	c.app.world.setWorldTaskState("正在执行"+label+"…", taskrun.KindDistillation, label)
 
 	runSlotTask(c.app, worldTask, taskrun.KindDistillation, label, 0, func(ctx context.Context, run uint64) (distill.QuickResult, error) {
-		manuscript, err := workspace.SnapshotManuscript(ws, projectID, bodySnapshot.String(), window)
-		if err == nil && strings.TrimSpace(manuscript) == "" {
-			err = errors.New("当前正文为空，无法执行快速蒸馏")
-		}
-		if err != nil {
-			return distill.QuickResult{}, err
-		}
-		return c.app.providerRuntime().RunQuickDistill(ctx, settingsCopy, providerCopy, apiKey, runtime.QuickDistillInput{
-			TaskID:             taskID,
-			Manuscript:         manuscript,
-			BodyRevision:       bodyRev,
-			DistillInstruction: instruction,
-			IncludeEvidence:    true,
-			EnableReread:       true,
-			CheckpointStore:    cpStore,
-		}, func(cp *distill.QuickCheckpoint) {
-			stageLabel := quickStageName(cp.Stage)
-			reqCount := cp.RequestCount
-			stage := cp.Stage
-			c.app.Update(func() {
-				if c.app.session != s || !worldTask.Current(run) {
-					return
-				}
-				c.app.world.quickRequestCount = reqCount
-				c.app.world.quickStageLabel = stageLabel
-				msg := fmt.Sprintf("正在%s（%d/%d）…", stageLabel, reqCount, distill.MaxQuickRequests)
-				c.app.world.setWorldRefresh(msg)
-				c.app.tasks.Progress(taskrun.KindDistillation, run, stage, 4, stageLabel, msg)
-			})
-		})
+		return c.runQuickDistillation(ctx, run, input)
 	}, func(outcome slotTaskResult[distill.QuickResult]) {
-		if c.app.session != s || !outcome.Current {
-			return
-		}
-		c.app.world.setWorldTaskState("", "", "")
-		res := outcome.Value
-		c.app.world.quickRequestCount = res.Checkpoint.RequestCount
-		c.app.world.quickStageLabel = quickStageName(res.Checkpoint.Stage)
-		if outcome.Canceled {
-			c.app.tasks.Cancel(taskrun.KindDistillation, outcome.Run)
-			c.app.Toast("已停止" + label + "，断点已保存")
-			c.app.world.invalidateWorld()
-			return
-		}
-		if outcome.Err != nil {
-			c.app.tasks.Fail(taskrun.KindDistillation, outcome.Run, outcome.Err.Error())
-			c.app.Toast(label + "失败：" + outcome.Err.Error())
-			c.app.world.invalidateWorld()
-			return
-		}
-		s.Payload.World.EvidenceFacts = models.CloneWorldEvidenceFacts(res.Facts)
-		c.app.world.quickDraft = res.Checkpoint.Draft
-		_ = cpStore.DeleteQuickDistill(taskID)
-		s.SaveNow(c.app)
-		msg := fmt.Sprintf("%s完成：已核验 %d，未通过 %d", label, res.Report.VerifiedCount, res.Report.UnverifiedCount)
-		c.app.tasks.Complete(taskrun.KindDistillation, outcome.Run, msg)
-		c.app.Toast(msg)
-		c.app.world.invalidateWorld()
+		c.finishQuickDistillation(quickDistillFinish{session: s, taskID: taskID, label: label, cpStore: input.cpStore}, outcome)
 	})
 }
 

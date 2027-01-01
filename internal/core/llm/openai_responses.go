@@ -108,115 +108,134 @@ func responsesEffort(level models.ThinkingLevel) string {
 
 // ResponsesJSONBody builds the /responses payload matching OpenAIResponsesClient.
 func (r Request) ResponsesJSONBody(providerLevel models.ThinkingLevel, offStyle models.ReasoningOffStyle) ([]byte, error) {
-	systemParts := make([]string, 0, 2)
-	inputItems := make([]map[string]any, 0, len(r.Messages))
+	systemParts, inputItems := responsesConversation(r.Messages)
+	body := map[string]any{
+		"model":             r.Model,
+		"input":             inputItems,
+		"stream":            r.Stream,
+		"store":             false,
+		"max_output_tokens": max(r.MaxTokens, 1),
+	}
+	if len(systemParts) > 0 {
+		body["instructions"] = strings.Join(systemParts, "\n\n")
+	}
+	applyResponsesReasoning(body, r, providerLevel, offStyle)
+	applyResponsesTools(body, r)
+	return json.Marshal(body)
+}
 
-	for _, msg := range r.Messages {
+func responsesConversation(messages []models.LLMMessage) ([]string, []map[string]any) {
+	systemParts := make([]string, 0, 2)
+	inputItems := make([]map[string]any, 0, len(messages))
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			if strings.TrimSpace(msg.Content) != "" {
 				systemParts = append(systemParts, msg.Content)
 			}
 			continue
 		}
-		if msg.Role == "tool" {
-			inputItems = append(inputItems, map[string]any{
-				"type":    "function_call_output",
-				"call_id": msg.ToolCallID,
-				"output":  msg.Content,
-			})
-			continue
+		inputItems = append(inputItems, responsesMessageItems(msg)...)
+	}
+	return systemParts, inputItems
+}
+
+func responsesMessageItems(msg models.LLMMessage) []map[string]any {
+	switch msg.Role {
+	case "tool":
+		return []map[string]any{{
+			"type":    "function_call_output",
+			"call_id": msg.ToolCallID,
+			"output":  msg.Content,
+		}}
+	case "assistant":
+		if len(msg.ToolCalls) > 0 {
+			return responsesAssistantItems(msg)
 		}
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-			if strings.TrimSpace(msg.Content) != "" {
-				inputItems = append(inputItems, map[string]any{
-					"type":    "message",
-					"role":    "assistant",
-					"content": []map[string]any{{"type": "output_text", "text": msg.Content}},
-				})
-			}
-			for _, call := range msg.ToolCalls {
-				inputItems = append(inputItems, map[string]any{
-					"type":      "function_call",
-					"call_id":   call.ID,
-					"name":      call.FunctionName,
-					"arguments": normalizeToolArgs(call.Arguments),
-				})
-			}
-			continue
-		}
-		isAssistant := msg.Role == "assistant"
-		role := "user"
-		contentType := "input_text"
-		if isAssistant {
-			role = "assistant"
-			contentType = "output_text"
-		}
-		inputItems = append(inputItems, map[string]any{
-			"type": "message",
-			"role": role,
-			"content": []map[string]any{{
-				"type": contentType,
-				"text": msg.Content,
-			}},
+		return []map[string]any{responsesTextMessage("assistant", "output_text", msg.Content)}
+	default:
+		return []map[string]any{responsesTextMessage("user", "input_text", msg.Content)}
+	}
+}
+
+func responsesAssistantItems(msg models.LLMMessage) []map[string]any {
+	items := make([]map[string]any, 0, len(msg.ToolCalls)+1)
+	if strings.TrimSpace(msg.Content) != "" {
+		items = append(items, responsesTextMessage("assistant", "output_text", msg.Content))
+	}
+	for _, call := range msg.ToolCalls {
+		items = append(items, map[string]any{
+			"type":      "function_call",
+			"call_id":   call.ID,
+			"name":      call.FunctionName,
+			"arguments": normalizeToolArgs(call.Arguments),
 		})
 	}
+	return items
+}
 
-	maxOutput := max(r.MaxTokens, 1)
-	body := map[string]any{
-		"model":             r.Model,
-		"input":             inputItems,
-		"stream":            r.Stream,
-		"store":             false,
-		"max_output_tokens": maxOutput,
+func responsesTextMessage(role, contentType, text string) map[string]any {
+	return map[string]any{
+		"type": "message",
+		"role": role,
+		"content": []map[string]any{{
+			"type": contentType,
+			"text": text,
+		}},
 	}
-	if len(systemParts) > 0 {
-		body["instructions"] = strings.Join(systemParts, "\n\n")
-	}
+}
 
+func applyResponsesReasoning(body map[string]any, r Request, providerLevel models.ThinkingLevel, offStyle models.ReasoningOffStyle) {
 	level := resolveResponsesThinking(r, providerLevel)
 	if level != models.ThinkingOff {
-		effort := responsesEffort(level)
 		body["reasoning"] = map[string]any{
-			"effort":  effort,
+			"effort":  responsesEffort(level),
 			"summary": "auto",
 		}
-	} else {
-		if !r.OmitTemperature {
-			body["temperature"] = r.Temperature
-		}
-		if !r.OmitThinking && offStyle == models.ReasoningEffortNone {
-			body["reasoning"] = map[string]any{"effort": "none"}
-		}
+		return
 	}
+	if !r.OmitTemperature {
+		body["temperature"] = r.Temperature
+	}
+	if !r.OmitThinking && offStyle == models.ReasoningEffortNone {
+		body["reasoning"] = map[string]any{"effort": "none"}
+	}
+}
 
-	if len(r.Tools) > 0 {
-		tools := make([]map[string]any, 0, len(r.Tools))
-		for _, tool := range r.Tools {
-			var params any
-			if err := json.Unmarshal([]byte(tool.ParametersJSON), &params); err != nil {
-				continue
-			}
-			tools = append(tools, map[string]any{
-				"type":        "function",
-				"name":        tool.Name,
-				"description": tool.Description,
-				"parameters":  params,
-			})
-		}
-		if len(tools) > 0 {
-			body["tools"] = tools
-			if r.ToolChoiceName != "" {
-				body["tool_choice"] = map[string]any{
-					"type": "function",
-					"name": r.ToolChoiceName,
-				}
-			}
-			if r.ParallelToolCalls != nil {
-				body["parallel_tool_calls"] = *r.ParallelToolCalls
-			}
+func applyResponsesTools(body map[string]any, r Request) {
+	tools := responsesTools(r.Tools)
+	if len(tools) == 0 {
+		return
+	}
+	body["tools"] = tools
+	if r.ToolChoiceName != "" {
+		body["tool_choice"] = map[string]any{
+			"type": "function",
+			"name": r.ToolChoiceName,
 		}
 	}
-	return json.Marshal(body)
+	if r.ParallelToolCalls != nil {
+		body["parallel_tool_calls"] = *r.ParallelToolCalls
+	}
+}
+
+func responsesTools(defs []models.LLMToolDefinition) []map[string]any {
+	if len(defs) == 0 {
+		return nil
+	}
+	tools := make([]map[string]any, 0, len(defs))
+	for _, tool := range defs {
+		var params any
+		if err := json.Unmarshal([]byte(tool.ParametersJSON), &params); err != nil {
+			continue
+		}
+		tools = append(tools, map[string]any{
+			"type":        "function",
+			"name":        tool.Name,
+			"description": tool.Description,
+			"parameters":  params,
+		})
+	}
+	return tools
 }
 
 func extractResponsesError(reply *responsesReply, errObj *responsesErr, fallback string) string {

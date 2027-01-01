@@ -43,86 +43,13 @@ func Collapsible(label string, open *ui.Signal[bool], body func(), options ...Co
 			}
 			return 0
 		}, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
-
-		chevron := func() {
-			ui.Box().Style(
-				s.Width(16),
-				s.Height(16),
-				s.NoShrink(true),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-				ui.LivePose(ui.AnimatedPose{Rotate: rotation}),
-			).Children(func() {
-				ui.Icon(IconChevronRight).Style(
-					s.Width(16),
-					s.Height(16),
-					DeskStyle(c, func(p design.Palette) s.Attr {
-						return s.Of(
-							s.TextColor(p.InkMuted),
-							s.GroupHover(s.TextColor(p.Ink)),
-						)
-					}),
-				)
-			})
-		}
-
-		buildTrigger := func(grow bool) {
-			trigger := parts.Trigger.Label(label).Group().Style(
-				s.Height(design.ControlHeight),
-				s.Padding(0, design.Space2),
-				s.Gap(design.Space2),
-				s.Radius(design.RadiusTight),
-				s.Align(s.Center),
-				s.Justify(s.Start),
-				s.MinWidth(0),
-				s.Cursor(s.CursorPointer),
-				MotionHover,
-				DeskStyle(c, func(p design.Palette) s.Attr {
-					return s.Of(
-						s.Background(s.Transparent),
-						s.Hover(s.Background(p.Hover)),
-						s.Pressed(s.Background(p.Pressed)),
-					)
-				}),
-			)
-			if grow {
-				trigger.Style(s.Grow(1))
-			} else {
-				trigger.Style(s.Width(s.Fill))
-			}
-			trigger.Children(func() {
-				chevron()
-				if opts.Leading != nil {
-					opts.Leading()
-				}
-				ui.Text(label).Style(
-					s.FontSize(design.TypeUISize),
-					s.LineHeight(design.TypeUILine),
-					s.FontWeight(500),
-					s.MaxLines(1),
-					s.Grow(1),
-					DeskStyle(c, func(p design.Palette) s.Attr {
-						return s.TextColor(p.Ink)
-					}),
-				)
-			})
-		}
-
-		if opts.Trailing == nil {
-			buildTrigger(false)
-		} else {
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Align(s.Center),
-				s.Gap(design.Space2),
-			).Children(func() {
-				buildTrigger(true)
-				ui.Row().Style(
-					s.NoShrink(true),
-					s.Align(s.Center),
-				).Children(opts.Trailing)
-			})
-		}
+		header := collapsibleHeader{label: label, rotation: rotation, leading: opts.Leading}
+		renderCollapsibleHeader(collapsibleHeaderView{
+			context:  c,
+			trigger:  parts.Trigger,
+			header:   header,
+			trailing: opts.Trailing,
+		})
 
 		parts.Panel(func(panel ui.Element) {
 			panel.Style(
@@ -137,4 +64,111 @@ func Collapsible(label string, open *ui.Signal[bool], body func(), options ...Co
 		})
 	})
 	return root
+}
+
+type collapsibleHeader struct {
+	label    string
+	rotation *ui.Animated
+	leading  func()
+}
+
+type collapsibleHeaderView struct {
+	context  *ui.Context
+	trigger  ui.Element
+	header   collapsibleHeader
+	trailing func()
+}
+
+type collapsibleTrigger struct {
+	context *ui.Context
+	element ui.Element
+	header  collapsibleHeader
+	grow    bool
+}
+
+func renderCollapsibleHeader(view collapsibleHeaderView) {
+	if view.trailing == nil {
+		collapsibleTrigger{context: view.context, element: view.trigger, header: view.header}.build()
+		return
+	}
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		s.Gap(design.Space2),
+	).Children(func() {
+		collapsibleTrigger{context: view.context, element: view.trigger, header: view.header, grow: true}.build()
+		ui.Row().Style(
+			s.NoShrink(true),
+			s.Align(s.Center),
+		).Children(view.trailing)
+	})
+}
+
+func (t collapsibleTrigger) build() {
+	attrs := collapsibleTriggerStyle(t.context)
+	if t.grow {
+		attrs = append(attrs, s.Grow(1))
+	} else {
+		attrs = append(attrs, s.Width(s.Fill))
+	}
+	t.element.Label(t.header.label).Group().Style(attrs...)
+	t.element.Children(func() {
+		collapsibleChevron(t.context, t.header.rotation)
+		if t.header.leading != nil {
+			t.header.leading()
+		}
+		ui.Text(t.header.label).Style(
+			s.FontSize(design.TypeUISize),
+			s.LineHeight(design.TypeUILine),
+			s.FontWeight(500),
+			s.MaxLines(1),
+			s.Grow(1),
+			DeskStyle(t.context, func(p design.Palette) s.Attr {
+				return s.TextColor(p.Ink)
+			}),
+		)
+	})
+}
+
+func collapsibleTriggerStyle(c *ui.Context) []s.Attr {
+	return []s.Attr{
+		s.Height(design.ControlHeight),
+		s.Padding(0, design.Space2),
+		s.Gap(design.Space2),
+		s.Radius(design.RadiusTight),
+		s.Align(s.Center),
+		s.Justify(s.Start),
+		s.MinWidth(0),
+		s.Cursor(s.CursorPointer),
+		MotionHover,
+		DeskStyle(c, func(p design.Palette) s.Attr {
+			return s.Of(
+				s.Background(s.Transparent),
+				s.Hover(s.Background(p.Hover)),
+				s.Pressed(s.Background(p.Pressed)),
+			)
+		}),
+	}
+}
+
+func collapsibleChevron(c *ui.Context, rotation *ui.Animated) {
+	ui.Box().Style(
+		s.Width(16),
+		s.Height(16),
+		s.NoShrink(true),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		ui.LivePose(ui.AnimatedPose{Rotate: rotation}),
+	).Children(func() {
+		ui.Icon(IconChevronRight).Style(
+			s.Width(16),
+			s.Height(16),
+			DeskStyle(c, func(p design.Palette) s.Attr {
+				return s.Of(
+					s.TextColor(p.InkMuted),
+					s.GroupHover(s.TextColor(p.Ink)),
+				)
+			}),
+		)
+	})
 }

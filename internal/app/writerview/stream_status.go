@@ -89,84 +89,110 @@ func RenderFaultBanner(props FaultBannerProps) {
 			if label := faultCategoryLabel(props.Category); label != "" {
 				kit.StatusBadge(label, faultCategoryTone(props.Category))
 			}
-			headline := summary
-			if headline == "" {
-				headline = detail
-			}
-			if headline != "" {
-				ui.Text(headline).Style(
-					style.FontSize(design.TypeSmallSize),
-					style.FontWeight(500),
-					style.Grow(1),
-					style.MinWidth(0),
-					kit.TextDanger(),
-				)
-			} else {
-				ui.Spacer().Style(style.Grow(1))
-			}
-			ui.Row().Style(style.Gap(design.Space3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-				if hasCauseToggle {
-					ui.DynamicOn(expanded.Get, func(open bool) {
-						label := "查看原因链"
-						if open {
-							label = "收起原因链"
-						}
-						kit.TextAction(label).OnClick(func() {
-							expanded.Set(!open)
-						})
-					})
-				}
-				copyText := detail
-				if copyText == "" {
-					copyText = summary
-				}
-				if cause != "" && cause != copyText {
-					copyText = strings.TrimSpace(copyText + "\n" + cause)
-				}
-				if copyText != "" {
-					kit.TextAction("复制报错").OnClick(func() {
-						props.Actions.CopyError(copyText)
-					})
-				}
-				if props.CanRetry {
-					kit.TextAction("重试").OnClick(func() {
-						props.Actions.RetryStream()
-					})
-				}
-				kit.TextAction("关闭").OnClick(func() {
-					props.Actions.DismissStreamFault()
-				})
-			})
+			renderFaultHeadline(summary, detail)
+			renderFaultActions(props, summary, detail, cause, hasCauseToggle, expanded)
 		})
-		if detail != "" && detail != summary {
-			ui.Text(detail).Style(
+		renderFaultDetail(summary, detail)
+		if hasCauseToggle {
+			renderFaultCauseChain(c, cause, expanded)
+		}
+	})
+}
+
+func renderFaultHeadline(summary, detail string) {
+	headline := summary
+	if headline == "" {
+		headline = detail
+	}
+	if headline != "" {
+		ui.Text(headline).Style(
+			style.FontSize(design.TypeSmallSize),
+			style.FontWeight(500),
+			style.Grow(1),
+			style.MinWidth(0),
+			kit.TextDanger(),
+		)
+		return
+	}
+	ui.Spacer().Style(style.Grow(1))
+}
+
+func renderFaultActions(props FaultBannerProps, summary, detail, cause string, hasCauseToggle bool, expanded *ui.Signal[bool]) {
+	ui.Row().Style(style.Gap(design.Space3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		if hasCauseToggle {
+			renderFaultCauseToggle(expanded)
+		}
+		copyText := faultCopyText(summary, detail, cause)
+		if copyText != "" {
+			kit.TextAction("复制报错").OnClick(func() {
+				props.Actions.CopyError(copyText)
+			})
+		}
+		if props.CanRetry {
+			kit.TextAction("重试").OnClick(func() {
+				props.Actions.RetryStream()
+			})
+		}
+		kit.TextAction("关闭").OnClick(func() {
+			props.Actions.DismissStreamFault()
+		})
+	})
+}
+
+func renderFaultCauseToggle(expanded *ui.Signal[bool]) {
+	ui.DynamicOn(expanded.Get, func(open bool) {
+		label := "查看原因链"
+		if open {
+			label = "收起原因链"
+		}
+		kit.TextAction(label).OnClick(func() {
+			expanded.Set(!open)
+		})
+	})
+}
+
+func faultCopyText(summary, detail, cause string) string {
+	copyText := detail
+	if copyText == "" {
+		copyText = summary
+	}
+	if cause != "" && cause != copyText {
+		copyText = strings.TrimSpace(copyText + "\n" + cause)
+	}
+	return copyText
+}
+
+func renderFaultDetail(summary, detail string) {
+	if detail == "" || detail == summary {
+		return
+	}
+	ui.Text(detail).Style(
+		style.FontSize(design.TypeCaptionSize),
+		style.LineHeight(design.TypeCaptionLine),
+		kit.TextMuted(),
+	)
+}
+
+func renderFaultCauseChain(c *ui.Context, cause string, expanded *ui.Signal[bool]) {
+	ui.Show(expanded, func() {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Padding(design.Space2, design.Space3),
+			style.Radius(design.RadiusTight),
+			kit.DeskStyle(c, func(p design.Palette) style.Attr {
+				return style.Of(
+					style.Background(p.Sheet),
+					style.BorderWidth(1),
+					style.BorderColor(p.Rule),
+				)
+			}),
+		).Children(func() {
+			ui.Text(cause).Style(
 				style.FontSize(design.TypeCaptionSize),
 				style.LineHeight(design.TypeCaptionLine),
 				kit.TextMuted(),
 			)
-		}
-		if hasCauseToggle {
-			ui.Show(expanded, func() {
-				ui.Column().Style(
-					style.Width(style.Fill),
-					style.Padding(design.Space2, design.Space3),
-					style.Radius(design.RadiusTight),
-					kit.DeskStyle(c, func(p design.Palette) style.Attr {
-						return style.Of(
-							style.Background(p.Sheet),
-							style.BorderWidth(1),
-							style.BorderColor(p.Rule),
-						)
-					}),
-				).Children(func() {
-					ui.Text(cause).Style(
-						style.FontSize(design.TypeCaptionSize),
-						style.LineHeight(design.TypeCaptionLine),
-						kit.TextMuted(),
-					)
-				})
-			})
-		}
+		})
 	})
 }
 

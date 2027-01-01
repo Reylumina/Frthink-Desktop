@@ -31,7 +31,7 @@ func (a *App) resetBookState(project models.Project) {
 // payload and replaces the world book with its initial values. The manuscript, the
 // chapters, the translation source and the segments are left alone.
 func resetBookStateIn(ws *workspace.Service, project models.Project) error {
-	if err := checkPayloadPresent(ws, project); err != nil {
+	if err := ws.CheckPayloadPresent(project.ID); err != nil {
 		return fmt.Errorf("读取书项目失败：%w", err)
 	}
 	payload, err := ws.LoadPayload(project.ID)

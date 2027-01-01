@@ -231,11 +231,6 @@ func CardMaterial() ui.Element {
 	)
 }
 
-// PopoverBase shows fn's panel anchored to anchor while open is true.
-func PopoverBase(anchor ui.Element, open *ui.Signal[bool], fn func(panel ui.Element), place ...ui.Placement) {
-	ui.PopoverBase(anchor, open, fn, place...)
-}
-
 // StyleDialogPanel applies the app's standard modal sheet styling to a panel
 // created by ui.DialogFor or ui.DialogBase.
 func StyleDialogPanel(panel ui.Element) {

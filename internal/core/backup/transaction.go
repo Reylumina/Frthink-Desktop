@@ -175,24 +175,25 @@ func CopyDirTree(src, dst string) error {
 	for _, entry := range entries {
 		from := filepath.Join(src, entry.Name())
 		to := filepath.Join(dst, entry.Name())
-		entryInfo, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if entryInfo.IsDir() {
-			if err := CopyDirTree(from, to); err != nil {
-				return err
-			}
-			continue
-		}
-		if !entryInfo.Mode().IsRegular() {
-			return fmt.Errorf("无法复制非普通文件：%s", from)
-		}
-		if err := CopyFileStreaming(from, to); err != nil {
+		if err := copyDirEntry(from, to, entry); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func copyDirEntry(from, to string, entry os.DirEntry) error {
+	entryInfo, err := entry.Info()
+	if err != nil {
+		return err
+	}
+	if entryInfo.IsDir() {
+		return CopyDirTree(from, to)
+	}
+	if !entryInfo.Mode().IsRegular() {
+		return fmt.Errorf("无法复制非普通文件：%s", from)
+	}
+	return CopyFileStreaming(from, to)
 }
 
 // CopyFileStreaming copies one file through an atomic write so a rollback

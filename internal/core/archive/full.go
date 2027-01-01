@@ -58,16 +58,31 @@ func writeFullInnerJSON(w io.Writer, stream FullBackupStream, now int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.WriteString(w, "{\n  \"formatVersion\": "+strconv.Itoa(PayloadVersion)+",\n"); err != nil {
-		return err
-	}
-	if _, err := io.WriteString(w, "  \"createdAt\": "+strconv.FormatInt(now, 10)+",\n"); err != nil {
+	if err := writeFullPreamble(w, now); err != nil {
 		return err
 	}
 	if err := writeIndentedField(w, "settings", rawSettings, true); err != nil {
 		return err
 	}
-	if err := writeStreamArray(w, "projects", stream.ProjectCount, func(index int) (any, error) {
+	if err := writeFullProjects(w, stream, now); err != nil {
+		return err
+	}
+	if err := writeActiveProjectField(w, stream.ActiveProjectID); err != nil {
+		return err
+	}
+	return writeFullTailSections(w, stream, rawCorpus)
+}
+
+func writeFullPreamble(w io.Writer, now int64) error {
+	if _, err := io.WriteString(w, "{\n  \"formatVersion\": "+strconv.Itoa(PayloadVersion)+",\n"); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, "  \"createdAt\": "+strconv.FormatInt(now, 10)+",\n")
+	return err
+}
+
+func writeFullProjects(w io.Writer, stream FullBackupStream, now int64) error {
+	return writeStreamArray(w, "projects", stream.ProjectCount, func(index int) (any, error) {
 		if stream.ProjectAt == nil {
 			return nil, fmt.Errorf("全量备份缺少书项目读取器")
 		}
@@ -76,10 +91,11 @@ func writeFullInnerJSON(w io.Writer, stream FullBackupStream, now int64) error {
 			return nil, err
 		}
 		return buildProjectBackup(entry, now), nil
-	}, true); err != nil {
-		return err
-	}
-	rawActive, err := json.Marshal(stream.ActiveProjectID)
+	}, true)
+}
+
+func writeActiveProjectField(w io.Writer, activeProjectID string) error {
+	rawActive, err := json.Marshal(activeProjectID)
 	if err != nil {
 		return err
 	}
@@ -92,6 +108,10 @@ func writeFullInnerJSON(w io.Writer, stream FullBackupStream, now int64) error {
 	if _, err := io.WriteString(w, ",\n"); err != nil {
 		return err
 	}
+	return nil
+}
+
+func writeFullTailSections(w io.Writer, stream FullBackupStream, rawCorpus []byte) error {
 	hasTombstones := len(stream.Tombstones) > 0
 	hasShared := stream.SharedSourceCount > 0
 	if err := writeIndentedField(w, "corpusLibrary", rawCorpus, hasTombstones || hasShared); err != nil {
@@ -116,7 +136,7 @@ func writeFullInnerJSON(w io.Writer, stream FullBackupStream, now int64) error {
 			return err
 		}
 	}
-	_, err = io.WriteString(w, "}\n")
+	_, err := io.WriteString(w, "}\n")
 	return err
 }
 
@@ -144,12 +164,7 @@ func writeStreamArray(w io.Writer, name string, count int, at func(int) (any, er
 		return err
 	}
 	if count == 0 {
-		if trailingComma {
-			_, err := io.WriteString(w, "[],\n")
-			return err
-		}
-		_, err := io.WriteString(w, "[]\n")
-		return err
+		return writeEmptyStreamArray(w, trailingComma)
 	}
 	if _, err := io.WriteString(w, "[\n"); err != nil {
 		return err
@@ -159,21 +174,39 @@ func writeStreamArray(w io.Writer, name string, count int, at func(int) (any, er
 		if err != nil {
 			return err
 		}
-		raw, err := json.MarshalIndent(item, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := writeIndentedLines(w, raw, "    "); err != nil {
-			return err
-		}
-		if index < count-1 {
-			if _, err := io.WriteString(w, ",\n"); err != nil {
-				return err
-			}
-		} else if _, err := io.WriteString(w, "\n"); err != nil {
+		if err := writeStreamArrayItem(w, item, index, count); err != nil {
 			return err
 		}
 	}
+	return writeStreamArrayClose(w, trailingComma)
+}
+
+func writeEmptyStreamArray(w io.Writer, trailingComma bool) error {
+	if trailingComma {
+		_, err := io.WriteString(w, "[],\n")
+		return err
+	}
+	_, err := io.WriteString(w, "[]\n")
+	return err
+}
+
+func writeStreamArrayItem(w io.Writer, item any, index, count int) error {
+	raw, err := json.MarshalIndent(item, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeIndentedLines(w, raw, "    "); err != nil {
+		return err
+	}
+	if index < count-1 {
+		_, err = io.WriteString(w, ",\n")
+		return err
+	}
+	_, err = io.WriteString(w, "\n")
+	return err
+}
+
+func writeStreamArrayClose(w io.Writer, trailingComma bool) error {
 	if trailingComma {
 		_, err := io.WriteString(w, "  ],\n")
 		return err

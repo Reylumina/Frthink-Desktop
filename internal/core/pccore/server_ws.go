@@ -55,11 +55,7 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "websocket_unsupported", "connection hijacking is not supported")
 		return
 	}
-
-	s.mu.RLock()
-	stopping := s.stopping
-	s.mu.RUnlock()
-	if stopping {
+	if s.serverStopping() {
 		writeJSONError(w, http.StatusServiceUnavailable, "server_stopping", "server is shutting down")
 		return
 	}
@@ -79,12 +75,41 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 
 	wc := &wsConn{conn: conn}
 
-	s.mu.Lock()
-	if s.stopping {
-		s.mu.Unlock()
+	sub, replay, ok := s.subscribeEventsWS(hasAfterSeq, afterSeq)
+	if !ok {
 		_ = wc.writeClose(wsCloseGoingAway)
 		_ = conn.Close()
 		return
+	}
+
+	if err := writeWSHandshake(rw.Writer, accept); err != nil {
+		s.unregisterWSSub(sub)
+		_ = conn.Close()
+		return
+	}
+
+	readerDone := make(chan struct{})
+	defer s.endEventsWS(conn, sub, readerDone)
+
+	if err := writeReplayEvents(wc, replay); err != nil {
+		close(readerDone)
+		return
+	}
+
+	s.serveEventsWS(wc, rw, sub, readerDone)
+}
+
+func (s *Server) serverStopping() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.stopping
+}
+
+func (s *Server) subscribeEventsWS(hasAfterSeq bool, afterSeq int64) (chan models.DistillationEvent, []models.DistillationEvent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return nil, nil, false
 	}
 	var replay []models.DistillationEvent
 	if hasAfterSeq {
@@ -99,30 +124,26 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 		s.wsSubs = make(map[chan models.DistillationEvent]struct{})
 	}
 	s.wsSubs[sub] = struct{}{}
-	s.mu.Unlock()
+	return sub, replay, true
+}
 
-	if err := writeWSHandshake(rw.Writer, accept); err != nil {
-		s.unregisterWSSub(sub)
-		_ = conn.Close()
-		return
-	}
-
-	readerDone := make(chan struct{})
-	defer func() {
-		s.unregisterWSSub(sub)
-		_ = conn.Close()
-		<-readerDone
-	}()
-
+func writeReplayEvents(wc *wsConn, replay []models.DistillationEvent) error {
 	for _, ev := range replay {
 		if err := wc.writeJSONEvent(ev); err != nil {
-			close(readerDone)
-			return
+			return err
 		}
 	}
+	return nil
+}
 
+func (s *Server) endEventsWS(conn net.Conn, sub chan models.DistillationEvent, readerDone chan struct{}) {
+	s.unregisterWSSub(sub)
+	_ = conn.Close()
+	<-readerDone
+}
+
+func (s *Server) serveEventsWS(wc *wsConn, rw *bufio.ReadWriter, sub chan models.DistillationEvent, readerDone chan struct{}) {
 	go wc.readLoop(rw.Reader, readerDone)
-
 	for {
 		select {
 		case <-readerDone:
@@ -246,50 +267,69 @@ func (c *wsConn) readLoop(r *bufio.Reader, done chan struct{}) {
 }
 
 func readWSFrame(r *bufio.Reader) (byte, []byte, error) {
-	var head [2]byte
-	if _, err := io.ReadFull(r, head[:]); err != nil {
+	opcode, masked, payloadLen, err := readWSHeader(r)
+	if err != nil {
 		return 0, nil, err
 	}
-	opcode := head[0] & 0x0f
-	masked := (head[1] & 0x80) != 0
-	payloadLen := uint64(head[1] & 0x7f)
-
-	switch payloadLen {
-	case 126:
-		var ext [2]byte
-		if _, err := io.ReadFull(r, ext[:]); err != nil {
-			return 0, nil, err
-		}
-		payloadLen = uint64(binary.BigEndian.Uint16(ext[:]))
-	case 127:
-		var ext [8]byte
-		if _, err := io.ReadFull(r, ext[:]); err != nil {
-			return 0, nil, err
-		}
-		payloadLen = binary.BigEndian.Uint64(ext[:])
-	}
-
 	if payloadLen > maxWSFrameBytes {
 		return 0, nil, errors.New("websocket frame too large")
 	}
-
 	var maskKey [4]byte
 	if masked {
 		if _, err := io.ReadFull(r, maskKey[:]); err != nil {
 			return 0, nil, err
 		}
 	}
-
-	payload := make([]byte, payloadLen)
-	if payloadLen > 0 {
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return 0, nil, err
-		}
-		if masked {
-			for i := range payload {
-				payload[i] ^= maskKey[i%4]
-			}
-		}
+	payload, err := readWSPayload(r, wsPayloadSpec{length: payloadLen, masked: masked, maskKey: maskKey})
+	if err != nil {
+		return 0, nil, err
 	}
 	return opcode, payload, nil
+}
+
+func readWSHeader(r *bufio.Reader) (byte, bool, uint64, error) {
+	var head [2]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return 0, false, 0, err
+	}
+	opcode := head[0] & 0x0f
+	masked := (head[1] & 0x80) != 0
+	payloadLen := uint64(head[1] & 0x7f)
+	switch payloadLen {
+	case 126:
+		var ext [2]byte
+		if _, err := io.ReadFull(r, ext[:]); err != nil {
+			return 0, false, 0, err
+		}
+		payloadLen = uint64(binary.BigEndian.Uint16(ext[:]))
+	case 127:
+		var ext [8]byte
+		if _, err := io.ReadFull(r, ext[:]); err != nil {
+			return 0, false, 0, err
+		}
+		payloadLen = binary.BigEndian.Uint64(ext[:])
+	}
+	return opcode, masked, payloadLen, nil
+}
+
+type wsPayloadSpec struct {
+	length  uint64
+	masked  bool
+	maskKey [4]byte
+}
+
+func readWSPayload(r *bufio.Reader, spec wsPayloadSpec) ([]byte, error) {
+	payload := make([]byte, spec.length)
+	if spec.length == 0 {
+		return payload, nil
+	}
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return nil, err
+	}
+	if spec.masked {
+		for i := range payload {
+			payload[i] ^= spec.maskKey[i%4]
+		}
+	}
+	return payload, nil
 }

@@ -22,7 +22,6 @@ type sessionSaveHost interface {
 type uiActions interface {
 	Toast(string)
 	Error(string)
-	Invalidate()
 	invalidateSidebar()
 }
 
@@ -39,7 +38,7 @@ type uiLayout interface {
 	contentWidth() float32
 	detailWidth() float32
 	indexWidth() float32
-	uiFontFamily() string
+	uiFontSignal() *ui.Signal[string]
 }
 
 type projectActions interface {

@@ -258,13 +258,10 @@ func (rt updateRuntime) streamSetup(
 	progress Progress,
 	abortOnSlow bool,
 ) error {
-	abortRequest := func() {
+	defer func() {
 		if cancel != nil {
 			cancel()
 		}
-	}
-	defer func() {
-		abortRequest()
 	}()
 	if expectedSize <= 0 {
 		return errSetupSizeMissing
@@ -277,73 +274,121 @@ func (rt updateRuntime) streamSetup(
 		return err
 	}
 	defer func() { _ = file.Close() }()
-	total := expectedSize
-	if progress != nil {
-		progress(0, total)
+	stream := &setupStream{
+		rt:           rt,
+		ctx:          ctx,
+		resp:         resp,
+		cancel:       cancel,
+		expectedSize: expectedSize,
+		progress:     progress,
+		abortOnSlow:  abortOnSlow,
+		file:         file,
 	}
-	stallTimer := time.AfterFunc(stallTimeout, abortRequest)
-	defer stallTimer.Stop()
-
-	started := rt.now()
-	var downloaded atomic.Int64
-	var slowAborted atomic.Bool
+	if progress != nil {
+		progress(0, expectedSize)
+	}
+	stream.stallTimer = time.AfterFunc(stallTimeout, stream.abort)
+	defer stream.stallTimer.Stop()
+	stream.started = rt.now()
+	stream.lastReport = stream.started
 	if abortOnSlow {
-		slowTimer := time.AfterFunc(rt.slowGrace, func() {
-			if rt.channelTooSlow(rt.slowGrace, downloaded.Load()) {
-				slowAborted.Store(true)
-				abortRequest()
-			}
-		})
+		slowTimer := time.AfterFunc(rt.slowGrace, stream.checkSlow)
 		defer slowTimer.Stop()
 	}
+	if err := stream.copyBody(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if current := stream.downloaded.Load(); current != expectedSize {
+		return sizeMismatchError(expectedSize, current)
+	}
+	return nil
+}
 
-	limited := io.LimitReader(resp.Body, expectedSize+1)
+// setupStream owns one response body's staged write, stall watchdog and
+// progress throttling for the duration of a single download attempt.
+type setupStream struct {
+	rt           updateRuntime
+	ctx          context.Context
+	resp         *http.Response
+	cancel       context.CancelFunc
+	expectedSize int64
+	progress     Progress
+	abortOnSlow  bool
+	file         *os.File
+	stallTimer   *time.Timer
+	started      time.Time
+	lastReport   time.Time
+	downloaded   atomic.Int64
+	slowAborted  atomic.Bool
+}
+
+func (s *setupStream) abort() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+}
+
+func (s *setupStream) checkSlow() {
+	if s.rt.channelTooSlow(s.rt.slowGrace, s.downloaded.Load()) {
+		s.slowAborted.Store(true)
+		s.abort()
+	}
+}
+
+func (s *setupStream) copyBody() error {
+	limited := io.LimitReader(s.resp.Body, s.expectedSize+1)
 	buf := make([]byte, 32<<10)
-	lastReport := started
 	for {
 		n, readErr := limited.Read(buf)
 		if n > 0 {
-			stallTimer.Reset(stallTimeout)
-			downloaded.Add(int64(n))
-			current := downloaded.Load()
-			if current > expectedSize {
-				return sizeMismatchError(expectedSize, current)
-			}
-			if abortOnSlow && rt.channelTooSlow(time.Since(started), current) {
-				slowAborted.Store(true)
-				abortRequest()
-				return errChannelTooSlow
-			}
-			if _, err := file.Write(buf[:n]); err != nil {
+			if err := s.acceptChunk(buf[:n]); err != nil {
 				return err
-			}
-			now := rt.now()
-			if progress != nil && now.Sub(lastReport) >= progressInterval {
-				progress(current, total)
-				lastReport = now
 			}
 		}
 		if readErr == nil {
 			continue
 		}
 		if readErr == io.EOF {
-			break
+			return nil
 		}
-		if slowAborted.Load() {
-			return errChannelTooSlow
-		}
-		if ctx.Err() == nil && errors.Is(readErr, context.Canceled) {
-			return errors.New("下载通道长时间无响应")
-		}
-		return readErr
+		return s.readFailure(readErr)
 	}
-	if err := file.Close(); err != nil {
+}
+
+func (s *setupStream) acceptChunk(chunk []byte) error {
+	s.stallTimer.Reset(stallTimeout)
+	s.downloaded.Add(int64(len(chunk)))
+	current := s.downloaded.Load()
+	if current > s.expectedSize {
+		return sizeMismatchError(s.expectedSize, current)
+	}
+	if s.abortOnSlow && s.rt.channelTooSlow(time.Since(s.started), current) {
+		s.slowAborted.Store(true)
+		s.abort()
+		return errChannelTooSlow
+	}
+	if _, err := s.file.Write(chunk); err != nil {
 		return err
 	}
-	if current := downloaded.Load(); current != expectedSize {
-		return sizeMismatchError(expectedSize, current)
+	now := s.rt.now()
+	if s.progress != nil && now.Sub(s.lastReport) >= progressInterval {
+		s.progress(current, s.expectedSize)
+		s.lastReport = now
 	}
 	return nil
+}
+
+func (s *setupStream) readFailure(readErr error) error {
+	if s.slowAborted.Load() {
+		return errChannelTooSlow
+	}
+	if s.ctx.Err() == nil && errors.Is(readErr, context.Canceled) {
+		return errors.New("下载通道长时间无响应")
+	}
+	return readErr
 }
 
 func (rt updateRuntime) channelTooSlow(elapsed time.Duration, downloaded int64) bool {

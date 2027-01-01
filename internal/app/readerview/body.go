@@ -1,6 +1,7 @@
 package readerview
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -128,11 +129,10 @@ func chapterDrawerList(c *ui.Context, props Props, chapters []models.Chapter) {
 	if props.CurrentChapterID == "" {
 		return
 	}
-	for i, chapter := range chapters {
-		if chapter.ID == props.CurrentChapterID {
-			list.ScrollTo(i, style.Center)
-			return
-		}
+	if i := slices.IndexFunc(chapters, func(chapter models.Chapter) bool {
+		return chapter.ID == props.CurrentChapterID
+	}); i >= 0 {
+		list.ScrollTo(i, style.Center)
 	}
 }
 
@@ -272,36 +272,47 @@ func convertChineseQuotes(text string) string {
 	if !strings.ContainsAny(text, "\"'") {
 		return text
 	}
-	runes := []rune(text)
-	var b strings.Builder
-	b.Grow(len(text))
-	openDouble := true
-	openSingle := true
-	for i, r := range runes {
-		switch r {
-		case '"':
-			if openDouble {
-				b.WriteRune('“')
-			} else {
-				b.WriteRune('”')
-			}
-			openDouble = !openDouble
-		case '\'':
-			if i > 0 && i+1 < len(runes) && isASCIIAlphaNum(runes[i-1]) && isASCIIAlphaNum(runes[i+1]) {
-				b.WriteRune(r)
-				continue
-			}
-			if openSingle {
-				b.WriteRune('‘')
-			} else {
-				b.WriteRune('’')
-			}
-			openSingle = !openSingle
-		default:
-			b.WriteRune(r)
-		}
+	writer := chineseQuoteWriter{runes: []rune(text), openDouble: true, openSingle: true}
+	writer.out.Grow(len(text))
+	for i, r := range writer.runes {
+		writer.write(i, r)
 	}
-	return b.String()
+	return writer.out.String()
+}
+
+type chineseQuoteWriter struct {
+	runes      []rune
+	out        strings.Builder
+	openDouble bool
+	openSingle bool
+}
+
+func (w *chineseQuoteWriter) write(i int, r rune) {
+	switch r {
+	case '"':
+		w.out.WriteRune(pairQuote('“', '”', w.openDouble))
+		w.openDouble = !w.openDouble
+	case '\'':
+		w.writeSingle(i)
+	default:
+		w.out.WriteRune(r)
+	}
+}
+
+func (w *chineseQuoteWriter) writeSingle(i int) {
+	if i > 0 && i+1 < len(w.runes) && isASCIIAlphaNum(w.runes[i-1]) && isASCIIAlphaNum(w.runes[i+1]) {
+		w.out.WriteRune('\'')
+		return
+	}
+	w.out.WriteRune(pairQuote('‘', '’', w.openSingle))
+	w.openSingle = !w.openSingle
+}
+
+func pairQuote(open, closed rune, isOpen bool) rune {
+	if isOpen {
+		return open
+	}
+	return closed
 }
 
 func isASCIIAlphaNum(r rune) bool {

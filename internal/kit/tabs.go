@@ -185,34 +185,51 @@ func bindTabKeys[T comparable](
 	selected *ui.Signal[T],
 	horizontal bool,
 ) {
+	binding := tabKeyBinding[T]{tabs: tabs, items: items, selected: selected, horizontal: horizontal}
 	for i := range tabs {
 		index := i
-		tabs[i].OnKey(func(ev ui.KeyEvent) bool {
-			if ev.Mods != 0 || len(items) == 0 {
-				return false
-			}
-			var next int
-			switch ev.Key {
-			case ui.KeyHome:
-				next = 0
-			case ui.KeyEnd:
-				next = len(items) - 1
-			case ui.KeyRight, ui.KeyDown:
-				if (horizontal && ev.Key == ui.KeyDown) || (!horizontal && ev.Key == ui.KeyRight) {
-					return false
-				}
-				next = (index + 1) % len(items)
-			case ui.KeyLeft, ui.KeyUp:
-				if (horizontal && ev.Key == ui.KeyUp) || (!horizontal && ev.Key == ui.KeyLeft) {
-					return false
-				}
-				next = (index - 1 + len(items)) % len(items)
-			default:
-				return false
-			}
-			selected.Set(items[next].Value)
-			tabs[next].Focus()
-			return true
-		})
+		tabs[i].OnKey(func(ev ui.KeyEvent) bool { return binding.handle(ev, index) })
+	}
+}
+
+type tabKeyBinding[T comparable] struct {
+	tabs       []ui.Element
+	items      []TabItem[T]
+	selected   *ui.Signal[T]
+	horizontal bool
+}
+
+func (b tabKeyBinding[T]) handle(ev ui.KeyEvent, index int) bool {
+	if ev.Mods != 0 || len(b.items) == 0 {
+		return false
+	}
+	next, ok := b.nextIndex(ev.Key, index)
+	if !ok {
+		return false
+	}
+	b.selected.Set(b.items[next].Value)
+	b.tabs[next].Focus()
+	return true
+}
+
+func (b tabKeyBinding[T]) nextIndex(key ui.Key, index int) (int, bool) {
+	count := len(b.items)
+	switch key {
+	case ui.KeyHome:
+		return 0, true
+	case ui.KeyEnd:
+		return count - 1, true
+	case ui.KeyRight, ui.KeyDown:
+		if (b.horizontal && key == ui.KeyDown) || (!b.horizontal && key == ui.KeyRight) {
+			return 0, false
+		}
+		return (index + 1) % count, true
+	case ui.KeyLeft, ui.KeyUp:
+		if (b.horizontal && key == ui.KeyUp) || (!b.horizontal && key == ui.KeyLeft) {
+			return 0, false
+		}
+		return (index - 1 + count) % count, true
+	default:
+		return 0, false
 	}
 }

@@ -20,10 +20,11 @@ import (
 	"frthink/internal/engine/workspace"
 )
 
-// startWorldRefresh sends the manuscript to the active provider in overlapping
+// RefreshWorld sends the manuscript to the active provider in overlapping
 // chunks. The source hash and saved offset decide whether to resume; cards and
 // prose merge append-only so a later chunk cannot overwrite earlier facts.
-func (c *worldController) startWorldRefresh(s *Session) {
+func (c *worldController) RefreshWorld() {
+	s := c.app.session
 	if s == nil || c.worldTask.Active() {
 		return
 	}
@@ -43,19 +44,12 @@ func (c *worldController) startWorldRefresh(s *Session) {
 		return
 	}
 	bodySnapshot := s.Body.Snapshot()
-	var window *workspace.BodyWindow
-	if s.BodyWindow != nil {
-		copied := s.BodyWindow.Clone()
-		window = &copied
-	}
+	window := cloneBodyWindow(s.BodyWindow)
 	projectID := s.Project.ID
 	providerCopy := provider.Clone()
 	apiKey := c.app.providerCtrl.providerAPIKey(provider)
 
-	refreshCtx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
-	c.setWorldTaskState("正在刷新世界…", taskrun.KindWorldRefresh, "刷新")
-	c.app.tasks.Start(taskrun.KindWorldRefresh, run, "刷新")
-	c.app.tasks.SetCancel(taskrun.KindWorldRefresh, run, stop)
+	refreshCtx, run, stop := c.startWorldTask("正在刷新世界…", "刷新")
 
 	go func() {
 		defer stop()
@@ -91,6 +85,22 @@ func (c *worldController) startWorldRefresh(s *Session) {
 	}()
 }
 
+func cloneBodyWindow(window *workspace.BodyWindow) *workspace.BodyWindow {
+	if window == nil {
+		return nil
+	}
+	copied := window.Clone()
+	return &copied
+}
+
+func (c *worldController) startWorldTask(label, taskLabel string) (context.Context, uint64, func()) {
+	ctx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
+	c.setWorldTaskState(label, taskrun.KindWorldRefresh, taskLabel)
+	c.app.tasks.Start(taskrun.KindWorldRefresh, run, taskLabel)
+	c.app.tasks.SetCancel(taskrun.KindWorldRefresh, run, stop)
+	return ctx, run, stop
+}
+
 type worldRefreshPlan struct {
 	manuscript string
 	totalRunes int
@@ -114,7 +124,7 @@ func planWorldRefresh(
 		return worldRefreshPlan{}, "当前正文为空，无法刷新人物卡。"
 	}
 	totalRunes := utf8.RuneCountInString(manuscript)
-	sourceHash := workflow.SHA256Hex(manuscript)
+	sourceHash := models.SHA256Hex(manuscript)
 	if world.AnalysisSourceHash != sourceHash {
 		workflow.ResetWorldAnalysisState(world)
 	}
@@ -158,72 +168,7 @@ func (c *worldController) finishWorldTask(run uint64) bool {
 	return true
 }
 
-func (c *worldController) finishWorldRefresh(
-	s *Session,
-	run uint64,
-	baseline models.WorldRefreshBaseline,
-	nextWorld models.WorldBook,
-	result workflow.WorldRefreshResult,
-	chunkCount int,
-	started time.Time,
-) {
-	c.app.runOnUI(func() {
-		if c.app.session != s || !c.worldTask.Current(run) {
-			return
-		}
-		if result.Processed > 0 {
-			summary := fmt.Sprintf("将从正文提取的设定写入世界书（新增 %d 项、更新 %d 项），是否批准？", result.Added, result.Updated)
-			c.app.settingsCtrl.requestAgentApproval(agentApprovalWorld, summary, func() {
-				if c.app.session != s {
-					return
-				}
-				s.Payload.PushWorldVersion("世界刷新前")
-				models.MergeWorldRefreshSnapshot(&s.Payload.World, nextWorld, baseline)
-				s.SaveNow(c.app)
-			})
-		}
-		if !c.finishWorldTask(run) {
-			return
-		}
-		if result.Canceled {
-			c.app.tasks.Cancel(taskrun.KindWorldRefresh, run)
-			c.app.Toast("已停止刷新")
-			return
-		}
-		if result.Failure != nil {
-			c.app.tasks.Fail(taskrun.KindWorldRefresh, run, result.Failure.Error())
-			c.app.recordDiagnostic(models.DiagnosticEvent{
-				Operation: "world_refresh",
-				Stage:     "extract",
-				Result:    "error",
-				Failure:   result.Failure.Error(),
-				Completed: result.Processed,
-				Total:     chunkCount,
-				ElapsedMs: time.Since(started).Milliseconds(),
-			})
-			c.app.Toast(result.Failure.Error())
-			return
-		}
-		if result.Processed == 0 {
-			c.app.tasks.Complete(taskrun.KindWorldRefresh, run, "当前正文已完成世界刷新。")
-			c.app.Toast("当前正文已完成世界刷新。")
-			return
-		}
-		summaryText := workflow.WorldRefreshSummary(result.Added, result.Updated)
-		c.app.tasks.Complete(taskrun.KindWorldRefresh, run, summaryText)
-		c.app.recordDiagnostic(models.DiagnosticEvent{
-			Operation: "world_refresh",
-			Stage:     "complete",
-			Result:    "ok",
-			Completed: result.Processed,
-			Total:     chunkCount,
-			ElapsedMs: time.Since(started).Milliseconds(),
-		})
-		c.app.Toast(summaryText)
-	})
-}
-
-func (c *worldController) cancelWorldRefresh() {
+func (c *worldController) StopWorldTask() {
 	if !c.worldTask.Active() {
 		return
 	}
@@ -256,10 +201,11 @@ func (c *worldController) worldRefreshWindow(model string, characters []models.C
 	})
 }
 
-// startMaterialExtract runs standalone plot-event or imitation-template
+// ExtractFromDocument runs standalone plot-event or imitation-template
 // extraction without overwriting world.PlotOutline or mis-routing to the
 // character-only world refresh flow.
-func (c *worldController) startMaterialExtract(s *Session, mode workflow.MaterialExtractMode) {
+func (c *worldController) ExtractFromDocument(kind worldview.MaterialKind) {
+	s := c.app.session
 	if s == nil || c.worldTask.Active() {
 		return
 	}
@@ -268,95 +214,150 @@ func (c *worldController) startMaterialExtract(s *Session, mode workflow.Materia
 	if !ok {
 		return
 	}
-	label := "剧情提炼"
-	instruction := settings.PlotOutlineInstruction
-	if mode == workflow.MaterialExtractImitation {
-		label = "文风提炼"
-		instruction = settings.ImitationInstruction
+	spec := materialExtractSpecFor(kind, settings)
+	extractCtx, run, stop := c.startWorldTask("正在执行"+spec.label+"…", spec.label)
+	job := materialExtractJob{
+		session:      s,
+		run:          run,
+		spec:         spec,
+		settings:     settings,
+		provider:     provider.Clone(),
+		apiKey:       c.app.providerCtrl.providerAPIKey(provider),
+		projectID:    s.Project.ID,
+		bodySnapshot: s.Body.Snapshot(),
+		window:       cloneBodyWindow(s.BodyWindow),
+		worldCopy:    s.Payload.World.Clone(),
 	}
-	bodySnapshot := s.Body.Snapshot()
-	var window *workspace.BodyWindow
-	if s.BodyWindow != nil {
-		copied := s.BodyWindow.Clone()
-		window = &copied
+	go c.runMaterialExtraction(extractCtx, stop, job)
+}
+
+type materialExtractSpec struct {
+	label       string
+	instruction string
+	mode        workflow.MaterialExtractMode
+}
+
+func materialExtractSpecFor(kind worldview.MaterialKind, settings models.AppSettings) materialExtractSpec {
+	if kind == worldview.MaterialStyle {
+		return materialExtractSpec{
+			label:       "文风提炼",
+			instruction: settings.ImitationInstruction,
+			mode:        workflow.MaterialExtractImitation,
+		}
 	}
-	projectID := s.Project.ID
-	worldCopy := s.Payload.World.Clone()
-	settingsCopy := settings
-	providerCopy := provider.Clone()
-	apiKey := c.app.providerCtrl.providerAPIKey(provider)
+	return materialExtractSpec{
+		label:       "剧情提炼",
+		instruction: settings.PlotOutlineInstruction,
+		mode:        workflow.MaterialExtractPlot,
+	}
+}
 
-	extractCtx, run, stop := c.worldTask.Start(c.app.lifecycleContext())
-	c.setWorldTaskState("正在执行"+label+"…", taskrun.KindWorldRefresh, label)
-	c.app.tasks.Start(taskrun.KindWorldRefresh, run, label)
-	c.app.tasks.SetCancel(taskrun.KindWorldRefresh, run, stop)
+type materialExtractJob struct {
+	session      *Session
+	run          uint64
+	spec         materialExtractSpec
+	settings     models.AppSettings
+	provider     models.ProviderSetting
+	apiKey       string
+	projectID    string
+	bodySnapshot richtext.Text
+	window       *workspace.BodyWindow
+	worldCopy    models.WorldBook
+}
 
-	go func() {
-		defer stop()
-		manuscript, err := workspace.SnapshotManuscript(c.app.ws, projectID, bodySnapshot.String(), window)
-		if err != nil {
-			c.finishWorldRefreshEarly(s, run, "正文读取失败："+err.Error())
-			return
-		}
-		if strings.TrimSpace(manuscript) == "" {
-			c.finishWorldRefreshEarly(s, run, "当前正文为空，无法执行"+label+"。")
-			return
-		}
-		res := c.app.providerRuntime().RunMaterialExtract(extractCtx, settingsCopy, providerCopy, apiKey, mode, &worldCopy, manuscript, instruction, func(done, total int) {
-			c.app.Update(func() {
-				if c.app.session != s || !c.worldTask.Current(run) {
-					return
-				}
-				msg := fmt.Sprintf("正在%s %d/%d…", label, done, total)
-				c.setWorldRefresh(msg)
-				c.app.tasks.Progress(taskrun.KindWorldRefresh, run, done, total, string(mode), msg)
-			})
-		})
-		c.app.runOnUI(func() {
-			if c.app.session != s || !c.finishWorldTask(run) {
+func (c *worldController) runMaterialExtraction(ctx context.Context, stop func(), job materialExtractJob) {
+	defer stop()
+	manuscript, message := c.snapshotMaterialManuscript(job.projectID, job.bodySnapshot, job.window, job.spec.label)
+	if message != "" {
+		c.finishWorldRefreshEarly(job.session, job.run, message)
+		return
+	}
+	res := c.app.providerRuntime().RunMaterialExtract(
+		ctx,
+		job.settings,
+		job.provider,
+		job.apiKey,
+		job.spec.mode,
+		&job.worldCopy,
+		manuscript,
+		job.spec.instruction,
+		c.materialProgress(job),
+	)
+	c.finishMaterialExtraction(job, res)
+}
+
+func (c *worldController) snapshotMaterialManuscript(
+	projectID string,
+	bodySnapshot richtext.Text,
+	window *workspace.BodyWindow,
+	label string,
+) (string, string) {
+	manuscript, err := workspace.SnapshotManuscript(c.app.ws, projectID, bodySnapshot.String(), window)
+	if err != nil {
+		return "", "正文读取失败：" + err.Error()
+	}
+	if strings.TrimSpace(manuscript) == "" {
+		return "", "当前正文为空，无法执行" + label + "。"
+	}
+	return manuscript, ""
+}
+
+func (c *worldController) materialProgress(job materialExtractJob) func(done, total int) {
+	return func(done, total int) {
+		c.app.Update(func() {
+			if c.app.session != job.session || !c.worldTask.Current(job.run) {
 				return
 			}
-			if res.Canceled || res.Failure != nil {
-				if res.Processed > 0 {
-					s.Payload.PushWorldVersion(label + "前")
-					s.Payload.World.MaterialChunkHashes = worldCopy.MaterialChunkHashes
-					s.Payload.World.MaterialSourceProgress = worldCopy.MaterialSourceProgress
-					if mode == workflow.MaterialExtractPlot {
-						s.Payload.World.Events = worldCopy.Events
-					} else {
-						s.Payload.World.StyleTemplate = worldCopy.StyleTemplate
-					}
-					s.SaveNow(c.app)
-				}
-				if res.Canceled {
-					c.app.tasks.Cancel(taskrun.KindWorldRefresh, run)
-					c.app.Toast("已停止" + label)
-					return
-				}
-				c.app.tasks.Fail(taskrun.KindWorldRefresh, run, res.Failure.Error())
-				c.app.Toast(res.Failure.Error())
-				return
-			}
-			if res.Processed > 0 {
-				s.Payload.PushWorldVersion(label + "前")
-			}
-			s.Payload.World.MaterialChunkHashes = worldCopy.MaterialChunkHashes
-			s.Payload.World.MaterialSourceProgress = worldCopy.MaterialSourceProgress
-			if mode == workflow.MaterialExtractPlot {
-				s.Payload.World.Events = worldCopy.Events
-			} else {
-				s.Payload.World.StyleTemplate = worldCopy.StyleTemplate
-			}
-			s.SaveNow(c.app)
-			msg := fmt.Sprintf("%s完成：新增 %d 条事件卡（跳过 %d 段）", label, res.AddedEvents, res.Skipped)
-			if mode == workflow.MaterialExtractImitation {
-				msg = fmt.Sprintf("%s完成：新增 %d 条文风规则（跳过 %d 段）", label, res.AddedRules, res.Skipped)
-			}
-			c.app.tasks.Complete(taskrun.KindWorldRefresh, run, msg)
-			c.app.Toast(msg)
-			c.invalidateWorld()
+			msg := fmt.Sprintf("正在%s %d/%d…", job.spec.label, done, total)
+			c.setWorldRefresh(msg)
+			c.app.tasks.Progress(taskrun.KindWorldRefresh, job.run, done, total, string(job.spec.mode), msg)
 		})
-	}()
+	}
+}
+
+func (c *worldController) finishMaterialExtraction(job materialExtractJob, res workflow.MaterialExtractResult) {
+	c.app.runOnUI(func() {
+		if c.app.session != job.session || !c.finishWorldTask(job.run) {
+			return
+		}
+		if res.Canceled || res.Failure != nil {
+			c.finishMaterialFailure(job, res)
+			return
+		}
+		c.persistMaterialExtraction(job, res.Processed > 0)
+		msg := materialSuccessMessage(job, res)
+		c.app.tasks.Complete(taskrun.KindWorldRefresh, job.run, msg)
+		c.app.Toast(msg)
+		c.invalidateWorld()
+	})
+}
+
+func (c *worldController) finishMaterialFailure(job materialExtractJob, res workflow.MaterialExtractResult) {
+	if res.Processed > 0 {
+		c.persistMaterialExtraction(job, true)
+	}
+	if res.Canceled {
+		c.app.tasks.Cancel(taskrun.KindWorldRefresh, job.run)
+		c.app.Toast("已停止" + job.spec.label)
+		return
+	}
+	c.app.tasks.Fail(taskrun.KindWorldRefresh, job.run, res.Failure.Error())
+	c.app.Toast(res.Failure.Error())
+}
+
+func (c *worldController) persistMaterialExtraction(job materialExtractJob, pushVersion bool) {
+	s := job.session
+	if pushVersion {
+		s.Payload.PushWorldVersion(job.spec.label + "前")
+	}
+	s.Payload.World.MaterialChunkHashes = job.worldCopy.MaterialChunkHashes
+	s.Payload.World.MaterialSourceProgress = job.worldCopy.MaterialSourceProgress
+	if job.spec.mode == workflow.MaterialExtractPlot {
+		s.Payload.World.Events = job.worldCopy.Events
+	} else {
+		s.Payload.World.StyleTemplate = job.worldCopy.StyleTemplate
+	}
+	s.SaveNow(c.app)
 }
 
 func (c *worldController) controlHeavyJob(action string) {
@@ -521,49 +522,60 @@ func (c *worldController) heavyReviewProps(s *Session) *worldview.HeavyReviewPro
 		ImitationSelected: &hd.imitationSelected,
 		ConflictDecisions: hd.conflictDecisions,
 		Rev:               &hd.reviewRev,
-		OnToggleCharacter: func(index int, selected bool) {
-			if index < 0 || index >= len(hd.characterSelected) {
-				return
-			}
-			hd.characterSelected[index] = selected
-			hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
-		},
-		OnToggleEvent: func(index int, selected bool) {
-			if index < 0 || index >= len(hd.eventSelected) {
-				return
-			}
-			hd.eventSelected[index] = selected
-			hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
-		},
-		OnToggleImitation: func(selected bool) {
-			hd.imitationSelected = selected
-			hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
-		},
-		OnToggleConflict: func(index int, adopt bool) {
-			if index < 0 || index >= len(hd.conflictDecisions) {
-				return
-			}
-			hd.conflictDecisions[index] = adopt
-			hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
-		},
-		OnAdoptAllConflicts: func() {
-			for i := range hd.conflictDecisions {
-				hd.conflictDecisions[i] = true
-			}
-			hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
-		},
-		OnKeepAllConflicts: func() {
-			for i := range hd.conflictDecisions {
-				hd.conflictDecisions[i] = false
-			}
-			hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
-		},
-		OnApply:  func() { c.applyHeavyReview(s) },
-		OnCancel: c.cancelHeavyReview,
+		Actions:           c,
 	}
 }
 
-func (c *worldController) cancelHeavyReview() {
+func (c *worldController) ToggleReviewCharacter(index int, selected bool) {
+	hd := c.heavyDistillState()
+	if index < 0 || index >= len(hd.characterSelected) {
+		return
+	}
+	hd.characterSelected[index] = selected
+	hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
+}
+
+func (c *worldController) ToggleReviewEvent(index int, selected bool) {
+	hd := c.heavyDistillState()
+	if index < 0 || index >= len(hd.eventSelected) {
+		return
+	}
+	hd.eventSelected[index] = selected
+	hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
+}
+
+func (c *worldController) ToggleReviewImitation(selected bool) {
+	hd := c.heavyDistillState()
+	hd.imitationSelected = selected
+	hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
+}
+
+func (c *worldController) ToggleReviewConflict(index int, adopt bool) {
+	hd := c.heavyDistillState()
+	if index < 0 || index >= len(hd.conflictDecisions) {
+		return
+	}
+	hd.conflictDecisions[index] = adopt
+	hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
+}
+
+func (c *worldController) AdoptAllReviewConflicts() {
+	hd := c.heavyDistillState()
+	for i := range hd.conflictDecisions {
+		hd.conflictDecisions[i] = true
+	}
+	hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
+}
+
+func (c *worldController) KeepAllReviewConflicts() {
+	hd := c.heavyDistillState()
+	for i := range hd.conflictDecisions {
+		hd.conflictDecisions[i] = false
+	}
+	hd.reviewRev.Set(hd.reviewRev.Peek() + 1)
+}
+
+func (c *worldController) CancelReview() {
 	hd := c.heavyDistillState()
 	hd.reviewOpen.Set(false)
 	hd.pending = nil
@@ -571,39 +583,22 @@ func (c *worldController) cancelHeavyReview() {
 	c.invalidateWorld()
 }
 
-func (c *worldController) applyHeavyReview(s *Session) {
+func (c *worldController) ApplyReview() {
 	hd := c.heavyDistillState()
 	pending := hd.pending
 	hd.reviewOpen.Set(false)
 	hd.pending = nil
-	if pending == nil || pending.session != s || c.app.session != s {
+	if pending == nil || pending.session == nil || c.app.session != pending.session {
 		c.invalidateWorld()
 		return
 	}
+	s := pending.session
 	decisions := slices.Clone(hd.conflictDecisions)
 	characters := slices.Clone(hd.characterSelected)
 	events := slices.Clone(hd.eventSelected)
-	imitation := hd.imitationSelected
-	filtered := worldview.FilterPatchBySelection(pending.patch, characters, events, imitation)
-	filtered = worldview.FilterPatchByConflicts(filtered, decisions)
+	filtered := filterReviewPatch(pending.patch, characters, events, hd.imitationSelected, decisions)
 	if pending.usedRemoteCore && len(pending.patch.Conflicts) > 0 {
-		cfg := pending.remoteCfg
-		conflicts := slices.Clone(pending.patch.Conflicts)
-		ai := c.app.providerRuntime()
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			for i, conflict := range conflicts {
-				if strings.TrimSpace(conflict.ConflictID) == "" {
-					continue
-				}
-				resolution := "keep_baseline"
-				if i < len(decisions) && decisions[i] {
-					resolution = "keep_new"
-				}
-				_, _ = ai.ResolveRemoteDistillConflict(ctx, cfg, conflict.ConflictID, resolution, "")
-			}
-		}()
+		c.resolveRemoteConflicts(pending, decisions)
 	}
 	s.Payload.PushWorldVersion(pending.label + "前")
 	ac, ae := runtime.ApplyVerifiedPatch(&s.Payload.World, filtered, true)
@@ -613,69 +608,86 @@ func (c *worldController) applyHeavyReview(s *Session) {
 		Stage:      3,
 	}
 	s.SaveNow(c.app)
-	msg := fmt.Sprintf("%s完成：新增 %d 人物、%d 事件", pending.label, ac, ae)
-	if filtered.Imitation != nil && filtered.Imitation.QuoteRatio > 0 {
-		msg += fmt.Sprintf("（对白占比 %.1f%%）", filtered.Imitation.QuoteRatio*100)
-	}
-	c.app.Toast(msg)
+	c.app.Toast(reviewApplyMessage(pending.label, filtered, ac, ae))
 	c.invalidateWorld()
 }
 
-func (c *worldController) worldHistory(s *Session) {
-	worldview.HistorySection(worldview.HistoryProps{
-		Versions:     s.Payload.WorldVersions,
-		ContentWidth: c.app.contentWidth(),
-		OnRestore: func(id string) {
-			label := "历史世界版本"
-			var target models.WorldBook
-			found := false
-			for i := range s.Payload.WorldVersions {
-				if s.Payload.WorldVersions[i].ID != id {
-					continue
-				}
-				if trimmed := strings.TrimSpace(s.Payload.WorldVersions[i].Label); trimmed != "" {
-					label = trimmed
-				}
-				target = s.Payload.WorldVersions[i].World.Clone()
-				found = true
-				break
-			}
-			if !found {
-				c.app.Toast("未找到该历史版本")
-				return
-			}
-			s.Payload.PushWorldVersion("回滚前自动保存")
-			if !s.Payload.RestoreWorldVersion(id) {
-				s.Payload.World = target
-				s.Payload.World.Normalize()
-			}
-			s.SaveNow(c.app)
-			c.app.Toast("已回滚世界书到「" + label + "」")
-			c.invalidateWorld()
-		},
+func filterReviewPatch(
+	patch models.VerifiedPatch,
+	characters, events []bool,
+	imitation bool,
+	decisions []bool,
+) models.VerifiedPatch {
+	filtered := worldview.FilterPatchBySelection(patch, characters, events, imitation)
+	return worldview.FilterPatchByConflicts(filtered, decisions)
+}
+
+func (c *worldController) resolveRemoteConflicts(pending *pendingHeavyDistill, decisions []bool) {
+	go runRemoteConflictResolution(c.app.providerRuntime(), pending.remoteCfg, slices.Clone(pending.patch.Conflicts), decisions)
+}
+
+func runRemoteConflictResolution(
+	ai *runtime.ProviderRuntime,
+	cfg workspace.RemoteCoreConfig,
+	conflicts []models.ConflictCase,
+	decisions []bool,
+) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for i, conflict := range conflicts {
+		if strings.TrimSpace(conflict.ConflictID) == "" {
+			continue
+		}
+		resolution := "keep_baseline"
+		if i < len(decisions) && decisions[i] {
+			resolution = "keep_new"
+		}
+		_, _ = ai.ResolveRemoteDistillConflict(ctx, cfg, conflict.ConflictID, resolution, "")
+	}
+}
+
+func worldEntityTitleMemo(c *worldController, selected *ui.Signal[int], kind worldEntityKind) *ui.Memo[string] {
+	return ui.NewMemo(func() string {
+		_ = c.worldIndexRev.Get()
+		index := selected.Get()
+		s := c.app.session
+		if s == nil {
+			return ""
+		}
+		return worldEntityName(&s.Payload.World, kind, index)
 	})
 }
 
-func (c *worldController) roleplayTriggerLocations(s *Session) []worldview.RoleplayTriggerOption {
-	if c.app.roleplay == nil || s == nil {
-		return nil
-	}
-	c.app.roleplay.loadForProject(s)
-	world := c.app.roleplay.archive.World
-	if sess := c.app.roleplay.activeSessionPtr(); sess != nil {
-		world = sess.World
-	}
-	out := make([]worldview.RoleplayTriggerOption, 0, len(world.Locations))
-	for _, loc := range world.Locations {
-		id := strings.TrimSpace(loc.ID)
-		if id == "" {
-			continue
+func worldEntityName(world *models.WorldBook, kind worldEntityKind, index int) string {
+	switch kind {
+	case worldEntityCharacters:
+		if index >= 0 && index < len(world.Characters) {
+			return world.Characters[index].Name
 		}
-		name := strings.TrimSpace(loc.Name)
-		if name == "" {
-			name = id
+	case worldEntityEvents:
+		if index >= 0 && index < len(world.Events) {
+			return world.Events[index].Title
 		}
-		out = append(out, worldview.RoleplayTriggerOption{ID: id, Name: name})
+	case worldEntityWorldbook:
+		if index >= 0 && index < len(world.WorldbookEntries) {
+			return world.WorldbookEntries[index].Title
+		}
 	}
-	return out
+	return ""
+}
+
+func worldEntityIndexEntry(world *models.WorldBook, kind worldEntityKind, index int) worldview.IndexEntry {
+	switch kind {
+	case worldEntityCharacters:
+		card := world.Characters[index]
+		return worldview.IndexEntry{Index: index, ID: card.ID, Name: card.Name, Detail: card.Identity + "\n" + strings.Join(card.Aliases, " ")}
+	case worldEntityEvents:
+		event := world.Events[index]
+		return worldview.IndexEntry{Index: index, ID: event.ID, Name: event.Title, Detail: event.Scene}
+	case worldEntityWorldbook:
+		entry := world.WorldbookEntries[index]
+		return worldview.IndexEntry{Index: index, ID: entry.ID, Name: entry.Title, Detail: entry.Body + "\n" + strings.Join(entry.Keys, " ")}
+	default:
+		return worldview.IndexEntry{Index: index}
+	}
 }

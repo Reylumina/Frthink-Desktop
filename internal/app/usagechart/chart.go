@@ -215,42 +215,76 @@ func PaintTurnUsagePlot(painter *ui.Painter, r ui.Rect, bars []TurnBar, ceiling,
 	if len(bars) == 0 || ceiling <= 0 || r.W <= 0 {
 		return
 	}
-	top := r.Y + TurnPlotInset
-	bottom := r.Y + r.H - TurnPlotInset
-	height := bottom - top
-	if height <= 0 {
+	area := turnPlotArea{
+		rect:   r,
+		top:    r.Y + TurnPlotInset,
+		bottom: r.Y + r.H - TurnPlotInset,
+	}
+	area.height = area.bottom - area.top
+	if area.height <= 0 {
 		return
 	}
-	grid := p.RuleFaint
-	painter.Line(r.X, top, r.X+r.W, top, 1, grid)
-	painter.Line(r.X, top+height/2, r.X+r.W, top+height/2, 1, grid)
-	painter.Line(r.X, bottom, r.X+r.W, bottom, 1, p.Rule)
+	area.paintRules(painter, p)
 
 	gap, width := TurnBarLayout(r.W, len(bars))
-	capRadius := min(design.RadiusMark, width/2)
-	radii := [4]float32{capRadius, capRadius, 0, 0}
 	for i, bar := range bars {
-		if bar.Body+bar.Reasoning <= 0 {
-			continue
+		slot := turnBarSlot{
+			index:   i,
+			x:       r.X + float32(i)*(width+gap),
+			width:   width,
+			area:    area,
+			ceiling: ceiling,
+			hovered: hovered,
 		}
-		x := r.X + float32(i)*(width+gap)
-		bodyColor, reasonColor := p.ChartOutput, p.ChartInput
-		if hovered >= 0 && hovered != i {
-			bodyColor, reasonColor = bodyColor.Alpha(0.32), reasonColor.Alpha(0.32)
-		}
-		bodyH := height * float32(bar.Body) / float32(ceiling)
-		reasonH := height * float32(bar.Reasoning) / float32(ceiling)
-		stackGap := float32(0)
-		if bodyH > 2 && reasonH > 2 {
-			stackGap = 2
-		}
-		bodyTop := bottom - bodyH
-		if bodyH > 0 {
-			painter.FillRadii(ui.Rect{X: x, Y: bodyTop, W: width, H: bodyH}, radii, bodyColor)
-		}
-		if reasonH > 0 {
-			painter.FillRadii(ui.Rect{X: x, Y: bodyTop - stackGap - reasonH, W: width, H: reasonH}, radii, reasonColor)
-		}
+		slot.paint(painter, bar, p)
+	}
+}
+
+type turnPlotArea struct {
+	rect   ui.Rect
+	top    float32
+	bottom float32
+	height float32
+}
+
+func (a turnPlotArea) paintRules(painter *ui.Painter, p design.Palette) {
+	grid := p.RuleFaint
+	painter.Line(a.rect.X, a.top, a.rect.X+a.rect.W, a.top, 1, grid)
+	painter.Line(a.rect.X, a.top+a.height/2, a.rect.X+a.rect.W, a.top+a.height/2, 1, grid)
+	painter.Line(a.rect.X, a.bottom, a.rect.X+a.rect.W, a.bottom, 1, p.Rule)
+}
+
+type turnBarSlot struct {
+	index   int
+	x       float32
+	width   float32
+	area    turnPlotArea
+	ceiling int
+	hovered int
+}
+
+func (s turnBarSlot) paint(painter *ui.Painter, bar TurnBar, p design.Palette) {
+	if bar.Body+bar.Reasoning <= 0 {
+		return
+	}
+	bodyColor, reasonColor := p.ChartOutput, p.ChartInput
+	if s.hovered >= 0 && s.hovered != s.index {
+		bodyColor, reasonColor = bodyColor.Alpha(0.32), reasonColor.Alpha(0.32)
+	}
+	bodyH := s.area.height * float32(bar.Body) / float32(s.ceiling)
+	reasonH := s.area.height * float32(bar.Reasoning) / float32(s.ceiling)
+	stackGap := float32(0)
+	if bodyH > 2 && reasonH > 2 {
+		stackGap = 2
+	}
+	capRadius := min(design.RadiusMark, s.width/2)
+	radii := [4]float32{capRadius, capRadius, 0, 0}
+	bodyTop := s.area.bottom - bodyH
+	if bodyH > 0 {
+		painter.FillRadii(ui.Rect{X: s.x, Y: bodyTop, W: s.width, H: bodyH}, radii, bodyColor)
+	}
+	if reasonH > 0 {
+		painter.FillRadii(ui.Rect{X: s.x, Y: bodyTop - stackGap - reasonH, W: s.width, H: reasonH}, radii, reasonColor)
 	}
 }
 

@@ -26,6 +26,14 @@ type fullProjectProbe struct {
 	BranchRootID string `json:"branchRootId"`
 }
 
+type fullHeaderScan struct {
+	header              FullBackupHeader
+	formatVersion       int
+	probes              []fullProjectProbe
+	projectsOffset      int64
+	sharedSourcesOffset int64
+}
+
 // FullBackupPlan holds the lightweight index of a full backup file. EachProject
 // seeks to the projects array and decodes one book at a time, so importing a
 // large library keeps only the current book in memory.
@@ -74,100 +82,139 @@ func planFullJSONFile(path string) (*FullBackupPlan, error) {
 	}
 	defer func() { _ = file.Close() }()
 
-	reader := bufio.NewReaderSize(file, 64<<10)
-	decoder := json.NewDecoder(reader)
-	first, err := decoder.Token()
+	decoder := json.NewDecoder(bufio.NewReaderSize(file, 64<<10))
+	scan, err := scanFullHeader(decoder)
 	if err != nil {
-		return nil, fmt.Errorf("存档内容无法解析：%w", err)
+		return nil, err
 	}
-	delim, ok := first.(json.Delim)
-	if !ok || delim != '{' {
-		return nil, fmt.Errorf("存档内容无法解析：不是 JSON 对象")
-	}
-	firstKey, err := decoder.Token()
-	if err != nil {
-		return nil, fmt.Errorf("存档内容无法解析：%w", err)
-	}
-	key, ok := firstKey.(string)
-	if !ok {
-		return nil, fmt.Errorf("存档内容无法解析：缺少字段名")
-	}
+	return buildFullBackupPlan(scan)
+}
 
-	var header FullBackupHeader
-	var formatVersion int
-	var probes []fullProjectProbe
-	projectsOffset := int64(-1)
-	sharedSourcesOffset := int64(-1)
-	handleField := func(name string) error {
-		switch name {
-		case "formatVersion":
-			return decoder.Decode(&formatVersion)
-		case "createdAt":
-			var createdAt int64
-			return decoder.Decode(&createdAt)
-		case "settings":
-			return decoder.Decode(&header.Settings)
-		case "activeProjectId":
-			return decoder.Decode(&header.ActiveProjectID)
-		case "corpusLibrary":
-			return decoder.Decode(&header.CorpusLibrary)
-		case "projectDeletionTombstones":
-			return decoder.Decode(&header.DeletionTombstones)
-		case "sharedSources":
-			count, offset, err := scanSharedSources(decoder)
-			if err != nil {
-				return err
-			}
-			header.SharedSourceCount = count
-			sharedSourcesOffset = offset
-			return nil
-		case "projects":
-			scanned, offset, err := scanProjectProbes(decoder)
-			if err != nil {
-				return err
-			}
-			probes = scanned
-			projectsOffset = offset
-			return nil
-		default:
-			return skipJSONValue(decoder)
-		}
+func scanFullHeader(decoder *json.Decoder) (fullHeaderScan, error) {
+	scan := fullHeaderScan{projectsOffset: -1, sharedSourcesOffset: -1}
+	if err := readJSONObjectStart(decoder); err != nil {
+		return scan, err
 	}
-	if err := handleField(key); err != nil {
-		return nil, fmt.Errorf("存档内容无法解析：%w", err)
+	key, err := readJSONObjectKey(decoder)
+	if err != nil {
+		return scan, err
+	}
+	if err := scan.scanField(decoder, key); err != nil {
+		return scan, fmt.Errorf("存档内容无法解析：%w", err)
 	}
 	for decoder.More() {
-		next, err := decoder.Token()
+		name, err := readJSONObjectKey(decoder)
 		if err != nil {
-			return nil, fmt.Errorf("存档内容无法解析：%w", err)
+			return scan, err
 		}
-		name, ok := next.(string)
-		if !ok {
-			return nil, fmt.Errorf("存档内容无法解析：缺少字段名")
-		}
-		if err := handleField(name); err != nil {
-			return nil, fmt.Errorf("存档内容无法解析：%w", err)
+		if err := scan.scanField(decoder, name); err != nil {
+			return scan, fmt.Errorf("存档内容无法解析：%w", err)
 		}
 	}
 	if _, err := decoder.Token(); err != nil {
-		return nil, fmt.Errorf("存档内容无法解析：%w", err)
+		return scan, fmt.Errorf("存档内容无法解析：%w", err)
 	}
-	if err := validateFormatVersion(formatVersion); err != nil {
+	return scan, nil
+}
+
+func readJSONObjectStart(decoder *json.Decoder) error {
+	first, err := decoder.Token()
+	if err != nil {
+		return fmt.Errorf("存档内容无法解析：%w", err)
+	}
+	delim, ok := first.(json.Delim)
+	if !ok || delim != '{' {
+		return fmt.Errorf("存档内容无法解析：不是 JSON 对象")
+	}
+	return nil
+}
+
+func readJSONObjectKey(decoder *json.Decoder) (string, error) {
+	next, err := decoder.Token()
+	if err != nil {
+		return "", fmt.Errorf("存档内容无法解析：%w", err)
+	}
+	key, ok := next.(string)
+	if !ok {
+		return "", fmt.Errorf("存档内容无法解析：缺少字段名")
+	}
+	return key, nil
+}
+
+func (s *fullHeaderScan) scanField(decoder *json.Decoder, name string) error {
+	switch name {
+	case "formatVersion":
+		return decoder.Decode(&s.formatVersion)
+	case "createdAt":
+		var createdAt int64
+		return decoder.Decode(&createdAt)
+	case "settings":
+		return decoder.Decode(&s.header.Settings)
+	case "activeProjectId":
+		return decoder.Decode(&s.header.ActiveProjectID)
+	case "corpusLibrary":
+		return decoder.Decode(&s.header.CorpusLibrary)
+	case "projectDeletionTombstones":
+		return decoder.Decode(&s.header.DeletionTombstones)
+	case "sharedSources":
+		count, offset, err := scanSharedSources(decoder)
+		if err != nil {
+			return err
+		}
+		s.header.SharedSourceCount = count
+		s.sharedSourcesOffset = offset
+		return nil
+	case "projects":
+		scanned, offset, err := scanProjectProbes(decoder)
+		if err != nil {
+			return err
+		}
+		s.probes = scanned
+		s.projectsOffset = offset
+		return nil
+	default:
+		return skipJSONValue(decoder)
+	}
+}
+
+func buildFullBackupPlan(scan fullHeaderScan) (*FullBackupPlan, error) {
+	if err := validateFormatVersion(scan.formatVersion); err != nil {
 		return nil, err
 	}
+	header := scan.header
 	if len(header.Settings) == 0 || string(header.Settings) == "null" {
 		return nil, fmt.Errorf("这不是全量备份：单本书的存档请用「导入书项目」")
 	}
-	tombstones := make([]models.ProjectDeletionTombstone, 0, len(header.DeletionTombstones))
-	tombstoned := make(map[string]bool, len(header.DeletionTombstones))
-	for _, item := range header.DeletionTombstones {
+	tombstones, tombstoned := cleanDeletionTombstones(header.DeletionTombstones)
+	header.DeletionTombstones = tombstones
+	idMap, newIDs := makeProjectIdentities(scan.probes, tombstoned)
+	if mapped, ok := idMap[header.ActiveProjectID]; ok {
+		header.ActiveProjectID = mapped
+	}
+	return &FullBackupPlan{
+		Header:              header,
+		projectsOffset:      scan.projectsOffset,
+		sharedSourcesOffset: scan.sharedSourcesOffset,
+		newIDs:              newIDs,
+		probes:              scan.probes,
+		idMap:               idMap,
+	}, nil
+}
+
+func cleanDeletionTombstones(items []models.ProjectDeletionTombstone) ([]models.ProjectDeletionTombstone, map[string]bool) {
+	tombstones := make([]models.ProjectDeletionTombstone, 0, len(items))
+	tombstoned := make(map[string]bool, len(items))
+	for _, item := range items {
 		if item.ProjectID == "" || item.MarkedAt <= 0 {
 			continue
 		}
 		tombstones = append(tombstones, item)
 		tombstoned[item.ProjectID] = true
 	}
-	header.DeletionTombstones = tombstones
+	return tombstones, tombstoned
+}
+
+func makeProjectIdentities(probes []fullProjectProbe, tombstoned map[string]bool) (map[string]string, []string) {
 	idMap := make(map[string]string, len(probes))
 	newIDs := make([]string, len(probes))
 	for index, probe := range probes {
@@ -180,17 +227,7 @@ func planFullJSONFile(path string) (*FullBackupPlan, error) {
 			idMap[probe.ProjectID] = id
 		}
 	}
-	if mapped, ok := idMap[header.ActiveProjectID]; ok {
-		header.ActiveProjectID = mapped
-	}
-	return &FullBackupPlan{
-		Header:              header,
-		projectsOffset:      projectsOffset,
-		sharedSourcesOffset: sharedSourcesOffset,
-		newIDs:              newIDs,
-		probes:              probes,
-		idMap:               idMap,
-	}, nil
+	return idMap, newIDs
 }
 
 // ProjectIDs returns the generated ids of the books this plan will import, so
@@ -270,12 +307,8 @@ func (p *FullBackupPlan) EachSharedSource(fn func(models.LocalSourceDocument) er
 		return err
 	}
 	decoder := json.NewDecoder(bufio.NewReaderSize(file, 64<<10))
-	token, err := decoder.Token()
-	if err != nil {
-		return fmt.Errorf("存档内容无法解析：%w", err)
-	}
-	if delim, ok := token.(json.Delim); !ok || delim != '[' {
-		return fmt.Errorf("存档内容无法解析：sharedSources 不是数组")
+	if err := startJSONArray(decoder, "sharedSources"); err != nil {
+		return err
 	}
 	for decoder.More() {
 		var doc models.LocalSourceDocument
@@ -293,40 +326,15 @@ func (p *FullBackupPlan) EachSharedSource(fn func(models.LocalSourceDocument) er
 }
 
 func (p *FullBackupPlan) decodeProjects(decoder *json.Decoder, fn func(Backup) error) error {
-	token, err := decoder.Token()
-	if err != nil {
-		return fmt.Errorf("存档内容无法解析：%w", err)
-	}
-	if delim, ok := token.(json.Delim); !ok || delim != '[' {
-		return fmt.Errorf("存档内容无法解析：projects 不是数组")
+	if err := startJSONArray(decoder, "projects"); err != nil {
+		return err
 	}
 	index := 0
 	for decoder.More() {
 		if index >= len(p.newIDs) {
 			return fmt.Errorf("存档内容在读取期间发生变化")
 		}
-		newID := p.newIDs[index]
-		if newID == "" {
-			if err := skipJSONValue(decoder); err != nil {
-				return fmt.Errorf("存档内容无法解析：%w", err)
-			}
-			index++
-			continue
-		}
-		var item ProjectBackup
-		if err := decoder.Decode(&item); err != nil {
-			return fmt.Errorf("存档内容无法解析：%w", err)
-		}
-		if err := validateSnapshotSchemaVersion(item.Snapshot.SchemaVersion); err != nil {
-			return err
-		}
-		backup := importProjectWithID(item, newID)
-		if root := p.probes[index].BranchRootID; root != "" {
-			if mapped, ok := p.idMap[root]; ok {
-				backup.Project.BranchRootID = mapped
-			}
-		}
-		if err := fn(backup); err != nil {
+		if err := p.decodeProjectAt(decoder, index, fn); err != nil {
 			return err
 		}
 		index++
@@ -336,6 +344,41 @@ func (p *FullBackupPlan) decodeProjects(decoder *json.Decoder, fn func(Backup) e
 	}
 	if index != len(p.newIDs) {
 		return fmt.Errorf("存档内容在读取期间发生变化")
+	}
+	return nil
+}
+
+func (p *FullBackupPlan) decodeProjectAt(decoder *json.Decoder, index int, fn func(Backup) error) error {
+	newID := p.newIDs[index]
+	if newID == "" {
+		if err := skipJSONValue(decoder); err != nil {
+			return fmt.Errorf("存档内容无法解析：%w", err)
+		}
+		return nil
+	}
+	var item ProjectBackup
+	if err := decoder.Decode(&item); err != nil {
+		return fmt.Errorf("存档内容无法解析：%w", err)
+	}
+	if err := validateSnapshotSchemaVersion(item.Snapshot.SchemaVersion); err != nil {
+		return err
+	}
+	backup := importProjectWithID(item, newID)
+	if root := p.probes[index].BranchRootID; root != "" {
+		if mapped, ok := p.idMap[root]; ok {
+			backup.Project.BranchRootID = mapped
+		}
+	}
+	return fn(backup)
+}
+
+func startJSONArray(decoder *json.Decoder, name string) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return fmt.Errorf("存档内容无法解析：%w", err)
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '[' {
+		return fmt.Errorf("存档内容无法解析：%s 不是数组", name)
 	}
 	return nil
 }

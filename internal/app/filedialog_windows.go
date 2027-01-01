@@ -72,28 +72,14 @@ func showNativeFileDialog(title, mode, initialDir, defaultName string, exts []st
 	}
 
 	buf := make([]uint16, 4096)
-	if mode == "save" && defaultName != "" {
-		encoded, err := syscall.UTF16FromString(defaultName)
-		if err != nil {
-			return "", false, true
-		}
-		copy(buf, encoded)
+	if !fillDialogName(buf, mode, defaultName) {
+		return "", false, true
 	}
 
 	filter := buildWin32Filter(exts)
 	titlePtr, _ := syscall.UTF16PtrFromString(title)
-
-	var dirPtr *uint16
-	if initialDir != "" {
-		if info, err := os.Stat(initialDir); err == nil && info.IsDir() {
-			dirPtr, _ = syscall.UTF16PtrFromString(initialDir)
-		}
-	}
-
-	var defExtPtr *uint16
-	if len(exts) > 0 && strings.TrimSpace(exts[0]) != "" {
-		defExtPtr, _ = syscall.UTF16PtrFromString(strings.TrimPrefix(strings.TrimSpace(exts[0]), "."))
-	}
+	dirPtr := existingDirPtr(initialDir)
+	defExtPtr := defaultExtPtr(exts)
 
 	ofn := openFileNameW{
 		lStructSize:     uint32(unsafe.Sizeof(openFileNameW{})),
@@ -105,22 +91,60 @@ func showNativeFileDialog(title, mode, initialDir, defaultName string, exts []st
 		lpstrTitle:      titlePtr,
 		lpstrDefExt:     defExtPtr,
 	}
-
-	var ret uintptr
-	if mode == "save" {
-		ofn.flags = ofnExplorer | ofnPathMustExist | ofnOverwritePrompt | ofnNoChangeDir
-		ret, _, _ = procGetSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
-	} else {
-		ofn.flags = ofnExplorer | ofnPathMustExist | ofnFileMustExist | ofnNoChangeDir
-		ret, _, _ = procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
-	}
+	ret := invokeFileDialog(&ofn, mode)
 
 	runtime.KeepAlive(buf)
 	runtime.KeepAlive(filter)
 	runtime.KeepAlive(titlePtr)
 	runtime.KeepAlive(dirPtr)
 	runtime.KeepAlive(defExtPtr)
+	return dialogResult(buf, ret)
+}
 
+func fillDialogName(buf []uint16, mode, defaultName string) bool {
+	if mode != "save" || defaultName == "" {
+		return true
+	}
+	encoded, err := syscall.UTF16FromString(defaultName)
+	if err != nil {
+		return false
+	}
+	copy(buf, encoded)
+	return true
+}
+
+func existingDirPtr(initialDir string) *uint16 {
+	if initialDir == "" {
+		return nil
+	}
+	info, err := os.Stat(initialDir)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	dirPtr, _ := syscall.UTF16PtrFromString(initialDir)
+	return dirPtr
+}
+
+func defaultExtPtr(exts []string) *uint16 {
+	if len(exts) == 0 || strings.TrimSpace(exts[0]) == "" {
+		return nil
+	}
+	defExtPtr, _ := syscall.UTF16PtrFromString(strings.TrimPrefix(strings.TrimSpace(exts[0]), "."))
+	return defExtPtr
+}
+
+func invokeFileDialog(ofn *openFileNameW, mode string) uintptr {
+	if mode == "save" {
+		ofn.flags = ofnExplorer | ofnPathMustExist | ofnOverwritePrompt | ofnNoChangeDir
+		ret, _, _ := procGetSaveFileNameW.Call(uintptr(unsafe.Pointer(ofn)))
+		return ret
+	}
+	ofn.flags = ofnExplorer | ofnPathMustExist | ofnFileMustExist | ofnNoChangeDir
+	ret, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(ofn)))
+	return ret
+}
+
+func dialogResult(buf []uint16, ret uintptr) (path string, ok bool, fallback bool) {
 	if ret == 0 {
 		extErr, _, _ := procCommDlgExtendedError.Call()
 		if extErr != 0 {

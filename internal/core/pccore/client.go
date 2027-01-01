@@ -32,6 +32,13 @@ func defaultHTTPClient() *http.Client {
 	return &http.Client{Timeout: defaultClientTimeout}
 }
 
+func marshalOptionalJSON(in any) ([]byte, error) {
+	if in == nil {
+		return nil, nil
+	}
+	return json.Marshal(in)
+}
+
 func newJSONRequest(ctx context.Context, method, url, token string, rawBody []byte, acceptJSON bool) (*http.Request, error) {
 	var body io.Reader
 	if rawBody != nil {
@@ -126,13 +133,9 @@ func coreHTTPError(method, path string, status int, raw []byte) error {
 }
 
 func (c *DistillClient) doRaw(ctx context.Context, method, path string, in any) (rawResponse, error) {
-	var rawReq []byte
-	if in != nil {
-		var err error
-		rawReq, err = json.Marshal(in)
-		if err != nil {
-			return rawResponse{}, err
-		}
+	rawReq, err := marshalOptionalJSON(in)
+	if err != nil {
+		return rawResponse{}, err
 	}
 	req, err := newJSONRequest(ctx, method, c.baseURL+path, c.token, rawReq, false)
 	if err != nil {
@@ -239,23 +242,43 @@ func (c *DistillClient) RunWithBinding(
 	binding *models.DistillationJobBinding,
 	onProgress func(done, total int, stage string),
 ) (models.VerifiedPatch, error) {
-	title := "重型蒸馏"
-	idempotencyKey := ""
-	if baseline != nil {
-		if baseline.SourceID != "" {
-			title = baseline.SourceID
-		}
-		if baseline.SourceSHA256 != "" {
-			idempotencyKey = fmt.Sprintf("%s:%d", baseline.SourceSHA256, baseline.BaselineRevision)
-		}
+	title, idempotencyKey := distillationCreateMetadata(baseline)
+	job, err := c.createDistillationJob(ctx, sourceText, title, idempotencyKey, baseline, binding)
+	if err != nil {
+		return models.VerifiedPatch{}, err
 	}
+	progress := distillationProgress{onProgress: onProgress, lastDone: -1, lastTotal: -1}
+	progress.report(job)
+	return c.waitForDistillation(ctx, job, &progress)
+}
+
+func distillationCreateMetadata(baseline *models.DistillationBaseline) (title, idempotencyKey string) {
+	title = "重型蒸馏"
+	if baseline == nil {
+		return title, ""
+	}
+	if baseline.SourceID != "" {
+		title = baseline.SourceID
+	}
+	if baseline.SourceSHA256 != "" {
+		idempotencyKey = fmt.Sprintf("%s:%d", baseline.SourceSHA256, baseline.BaselineRevision)
+	}
+	return title, idempotencyKey
+}
+
+func (c *DistillClient) createDistillationJob(
+	ctx context.Context,
+	sourceText, title, idempotencyKey string,
+	baseline *models.DistillationBaseline,
+	binding *models.DistillationJobBinding,
+) (models.DistillationJob, error) {
 	var source models.DistillationSource
 	if err := c.do(ctx, http.MethodPost, "/v1/distillation/sources", models.CreateSourceRequest{
 		Title:  title,
 		Text:   sourceText,
 		Origin: "desktop",
 	}, &source); err != nil {
-		return models.VerifiedPatch{}, err
+		return models.DistillationJob{}, err
 	}
 	var job models.DistillationJob
 	if err := c.do(ctx, http.MethodPost, "/v1/distillation/jobs", models.CreateJobRequest{
@@ -267,68 +290,91 @@ func (c *DistillClient) RunWithBinding(
 		WorkspaceProtocol: "distill-edit-v1",
 		Baseline:          baseline,
 	}, &job); err != nil {
-		return models.VerifiedPatch{}, err
+		return models.DistillationJob{}, err
 	}
+	return job, nil
+}
 
-	lastDone, lastTotal, lastStage := -1, -1, ""
-	cancelJob := func() {
-		// The job lives in the server; leaving it running after a local
-		// failure would keep spending tokens for a patch nobody reads.
-		cancelCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = c.do(cancelCtx, http.MethodPost, "/v1/distillation/jobs/"+job.ID+"/cancel", nil, nil)
-		cancel()
+type distillationProgress struct {
+	onProgress func(done, total int, stage string)
+	lastDone   int
+	lastTotal  int
+	lastStage  string
+}
+
+func (p *distillationProgress) report(job models.DistillationJob) {
+	stage := "extracting"
+	if job.Stage >= 2 {
+		stage = "merging"
 	}
-	report := func() {
-		stage := "extracting"
-		if job.Stage >= 2 {
-			stage = "merging"
-		}
-		if job.ChunksDone == lastDone && job.ChunksTotal == lastTotal && stage == lastStage {
-			return
-		}
-		lastDone, lastTotal, lastStage = job.ChunksDone, job.ChunksTotal, stage
-		if onProgress != nil {
-			onProgress(job.ChunksDone, job.ChunksTotal, stage)
-		}
+	if job.ChunksDone == p.lastDone && job.ChunksTotal == p.lastTotal && stage == p.lastStage {
+		return
 	}
-	report()
+	p.lastDone, p.lastTotal, p.lastStage = job.ChunksDone, job.ChunksTotal, stage
+	if p.onProgress != nil {
+		p.onProgress(job.ChunksDone, job.ChunksTotal, stage)
+	}
+}
+
+func (c *DistillClient) waitForDistillation(ctx context.Context, job models.DistillationJob, progress *distillationProgress) (models.VerifiedPatch, error) {
 	pollFailures := 0
-
 	for {
-		switch job.State {
-		case "completed":
-			patch, err := c.getPatch(ctx, job.ID)
-			if err != nil {
-				cancelJob()
-				return models.VerifiedPatch{}, err
-			}
-			return patch, nil
-		case "failed":
-			detail := strings.TrimSpace(job.ErrorCode)
-			if detail == "" {
-				detail = "未知错误"
-			}
-			return models.VerifiedPatch{}, errors.New("PC Core 蒸馏失败：" + detail)
-		case "cancelled":
-			return models.VerifiedPatch{}, ErrJobCancelled
+		patch, done, err := c.distillationTerminal(ctx, job)
+		if done {
+			return patch, err
 		}
-		select {
-		case <-ctx.Done():
-			// The job lives in the server, so stopping the local poll must also
-			// cancel the server task or it would keep spending tokens.
-			cancelJob()
-			return models.VerifiedPatch{}, ctx.Err()
-		case <-time.After(distillPollInterval):
+		if err := waitDistillPoll(ctx); err != nil {
+			c.cancelJob(job.ID)
+			return models.VerifiedPatch{}, err
 		}
 		if err := c.do(ctx, http.MethodGet, "/v1/distillation/jobs/"+job.ID, nil, &job); err != nil {
 			pollFailures++
 			if pollFailures < maxPollFailures {
 				continue
 			}
-			cancelJob()
+			c.cancelJob(job.ID)
 			return models.VerifiedPatch{}, err
 		}
 		pollFailures = 0
-		report()
+		progress.report(job)
 	}
+}
+
+func (c *DistillClient) distillationTerminal(ctx context.Context, job models.DistillationJob) (models.VerifiedPatch, bool, error) {
+	switch job.State {
+	case "completed":
+		patch, err := c.getPatch(ctx, job.ID)
+		if err != nil {
+			c.cancelJob(job.ID)
+			return models.VerifiedPatch{}, true, err
+		}
+		return patch, true, nil
+	case "failed":
+		detail := strings.TrimSpace(job.ErrorCode)
+		if detail == "" {
+			detail = "未知错误"
+		}
+		return models.VerifiedPatch{}, true, errors.New("PC Core 蒸馏失败：" + detail)
+	case "cancelled":
+		return models.VerifiedPatch{}, true, ErrJobCancelled
+	default:
+		return models.VerifiedPatch{}, false, nil
+	}
+}
+
+func waitDistillPoll(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(distillPollInterval):
+		return nil
+	}
+}
+
+func (c *DistillClient) cancelJob(jobID string) {
+	// The job lives in the server; leaving it running after a local failure
+	// would keep spending tokens for a patch nobody reads.
+	cancelCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = c.do(cancelCtx, http.MethodPost, "/v1/distillation/jobs/"+jobID+"/cancel", nil, nil)
 }

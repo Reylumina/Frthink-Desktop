@@ -84,7 +84,7 @@ func newCorpusController(host corpusHost, confirm *confirmController) *corpusCon
 }
 
 func (c *corpusController) reset() {
-	c.setSelected("")
+	c.SelectEntry("")
 	c.list = nil
 	c.invalidate()
 	c.tagDrafts = nil
@@ -138,16 +138,8 @@ func (c *corpusController) SelectedLibraryIndex() int {
 	return c.library
 }
 
-func (c *corpusController) FilteredEntries(library *models.CorpusLibrary) []int {
-	return c.filteredEntries(library)
-}
-
 func (c *corpusController) Extracting() bool {
 	return c.task.Active()
-}
-
-func (c *corpusController) Save() {
-	c.saveSettings()
 }
 
 func (c *corpusController) SelectLibrary(index int) {
@@ -158,14 +150,6 @@ func (c *corpusController) SelectLibrary(index int) {
 		c.syncFilterMemoLibrary(libs[index].ID)
 	}
 	c.invalidate()
-}
-
-func (c *corpusController) CreateLibrary(rawName string) {
-	c.createLibrary(rawName)
-}
-
-func (c *corpusController) DeleteLibrary(id string) {
-	c.deleteLibrary(id)
 }
 
 func (c *corpusController) ConfirmDelete(prompt string, accept func()) {
@@ -188,30 +172,6 @@ func (c *corpusController) syncFilterMemoLibrary(libID string) {
 	})
 }
 
-func (c *corpusController) AddEntry() {
-	c.addEntry()
-}
-
-func (c *corpusController) DeleteEntry(libraryID, entryID string) {
-	c.deleteEntry(libraryID, entryID)
-}
-
-func (c *corpusController) SelectEntry(id string) {
-	c.setSelected(id)
-}
-
-func (c *corpusController) Extract(libraryID, draft string) {
-	c.startExtract(libraryID, draft)
-}
-
-func (c *corpusController) StopExtract() {
-	c.stopExtraction()
-}
-
-func (c *corpusController) ExtractSession(libraryID string) {
-	c.startSessionExtract(libraryID)
-}
-
 func (c *corpusController) ListReady(list *ui.ListElement[int, string]) {
 	c.list = list
 }
@@ -223,7 +183,7 @@ func (c *corpusController) corpusTagDrafts() map[string]*corpusview.TagDraft {
 	return c.tagDrafts
 }
 
-func (c *corpusController) createLibrary(rawName string) {
+func (c *corpusController) CreateLibrary(rawName string) {
 	name := strings.TrimSpace(rawName)
 	if name == "" {
 		name = "新语料库"
@@ -243,11 +203,11 @@ func (c *corpusController) createLibrary(rawName string) {
 	c.library = len(settings.CorpusLibraries) - 1
 	c.setLibraryName(name)
 	c.newName = ""
-	c.saveSettings()
+	c.Save()
 	c.invalidate()
 }
 
-func (c *corpusController) deleteLibrary(id string) {
+func (c *corpusController) DeleteLibrary(id string) {
 	settings := c.host.settingsDocument()
 	var removed bool
 	settings.CorpusLibraries, removed = removeByID(settings.CorpusLibraries, id, func(l models.CorpusLibrary) string { return l.ID })
@@ -256,7 +216,7 @@ func (c *corpusController) deleteLibrary(id string) {
 		if len(settings.CorpusLibraries) > 0 {
 			c.setLibraryName(settings.CorpusLibraries[0].Name)
 		}
-		c.saveSettings()
+		c.Save()
 	}
 	c.invalidate()
 }
@@ -272,7 +232,7 @@ func (c *corpusController) setLibraryName(name string) {
 	c.libraryNameSignal(name).Set(name)
 }
 
-func (c *corpusController) addEntry() {
+func (c *corpusController) AddEntry() {
 	libs := c.host.settingsDocument().CorpusLibraries
 	if c.library < 0 || c.library >= len(libs) {
 		return
@@ -290,14 +250,14 @@ func (c *corpusController) addEntry() {
 		ID: models.NewID(), Source: "manual", Title: title, Text: text,
 		Category: strings.TrimSpace(c.newCategory), Tags: []string{}, CreatedAt: models.Now(),
 	})
-	c.setSelected(library.Entries[len(library.Entries)-1].ID)
+	c.SelectEntry(library.Entries[len(library.Entries)-1].ID)
 	c.newTitle = ""
 	c.newCategory = ""
 	c.newText = ""
 	if c.list != nil {
 		c.list.ScrollTo(len(library.Entries)-1, style.End)
 	}
-	c.saveSettings()
+	c.Save()
 	c.invalidate()
 }
 
@@ -309,7 +269,7 @@ func (c *corpusController) selectedSignal() *ui.Memo[string] {
 	return c.selectedMemo
 }
 
-func (c *corpusController) setSelected(id string) {
+func (c *corpusController) SelectEntry(id string) {
 	if c.selectedMemo.Peek() != id {
 		c.host.postSignal(func() {
 			c.selectedMemo.Set(id)
@@ -317,7 +277,7 @@ func (c *corpusController) setSelected(id string) {
 	}
 }
 
-func (c *corpusController) deleteEntry(libraryID, entryID string) {
+func (c *corpusController) DeleteEntry(libraryID, entryID string) {
 	library := c.findLibraryPtr(libraryID)
 	if library == nil {
 		return
@@ -332,13 +292,13 @@ func (c *corpusController) deleteEntry(libraryID, entryID string) {
 	delete(c.tagDrafts, entryID)
 	library.Entries = slices.Delete(library.Entries, index, index+1)
 	if c.selectedSignal().Peek() == entryID {
-		c.setSelected("")
+		c.SelectEntry("")
 	}
-	c.saveSettings()
+	c.Save()
 	c.invalidate()
 }
 
-func (c *corpusController) filteredEntries(library *models.CorpusLibrary) []int {
+func (c *corpusController) FilteredEntries(library *models.CorpusLibrary) []int {
 	if library == nil {
 		return nil
 	}
@@ -360,7 +320,7 @@ func (c *corpusController) filteredEntries(library *models.CorpusLibrary) []int 
 	return c.filterMemo.Peek()
 }
 
-func (c *corpusController) saveSettings() {
+func (c *corpusController) Save() {
 	c.host.settingsDocument().Normalize()
 	c.invalidate()
 	c.host.scheduleSettingsSave()

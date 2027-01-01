@@ -95,161 +95,249 @@ func geminiSupportsExplicitCache(model string) bool {
 }
 
 func (c *Gemini) requestBody(request Request, cachedContentName string) ([]byte, error) {
-	systemParts := make([]string, 0, 1)
-	contents := make([]geminiContent, 0, len(request.Messages))
-	toolNames := map[string]string{}
-	appendPart := func(role string, part map[string]any) {
-		if len(contents) > 0 && contents[len(contents)-1].Role == role {
-			contents[len(contents)-1].Parts = append(contents[len(contents)-1].Parts, part)
-			return
-		}
-		contents = append(contents, geminiContent{Role: role, Parts: []map[string]any{part}})
+	systemParts, contents := buildGeminiConversation(request.Messages)
+	level := effectiveThinkingLevel(request, c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()))
+	body := map[string]any{
+		"contents":         contents,
+		"generationConfig": geminiGenerationConfig(request, level),
 	}
-	for _, message := range request.Messages {
-		switch message.Role {
-		case "system":
-			if strings.TrimSpace(message.Content) != "" {
-				systemParts = append(systemParts, message.Content)
-			}
-		case "tool":
-			name := toolNames[message.ToolCallID]
-			if name == "" {
-				name = "tool"
-			}
-			appendPart("user", map[string]any{
-				"functionResponse": map[string]any{
-					"name":     name,
-					"response": map[string]any{"result": message.Content},
-				},
-			})
-		case "assistant":
-			if strings.TrimSpace(message.Content) != "" {
-				appendPart("model", map[string]any{"text": message.Content})
-			}
-			for _, call := range message.ToolCalls {
-				toolNames[call.ID] = call.FunctionName
-				var args any = map[string]any{}
-				if strings.TrimSpace(call.Arguments) != "" {
-					if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil {
-						args = map[string]any{}
-					}
-				}
-				appendPart("model", map[string]any{
-					"functionCall": map[string]any{"name": call.FunctionName, "args": args},
-				})
-			}
-		default:
-			if strings.TrimSpace(message.Content) == "" {
-				continue
-			}
-			appendPart("user", map[string]any{"text": message.Content})
-		}
+	if cachedContentName != "" {
+		body["cachedContent"] = cachedContentName
+		return json.Marshal(body)
 	}
-	if len(contents) == 0 {
-		contents = append(contents, geminiContent{Role: "user", Parts: []map[string]any{{"text": " "}}})
-	}
+	applyGeminiSystemInstruction(body, systemParts)
+	applyGeminiTools(body, request)
+	return json.Marshal(body)
+}
 
+type geminiConversationBuilder struct {
+	systemParts []string
+	contents    []geminiContent
+	toolNames   map[string]string
+}
+
+func buildGeminiConversation(messages []models.LLMMessage) ([]string, []geminiContent) {
+	conv := geminiConversationBuilder{
+		systemParts: make([]string, 0, 1),
+		contents:    make([]geminiContent, 0, len(messages)),
+		toolNames:   map[string]string{},
+	}
+	for _, message := range messages {
+		conv.add(message)
+	}
+	if len(conv.contents) == 0 {
+		conv.contents = append(conv.contents, geminiContent{Role: "user", Parts: []map[string]any{{"text": " "}}})
+	}
+	return conv.systemParts, conv.contents
+}
+
+func (c *geminiConversationBuilder) add(message models.LLMMessage) {
+	switch message.Role {
+	case "system":
+		if strings.TrimSpace(message.Content) != "" {
+			c.systemParts = append(c.systemParts, message.Content)
+		}
+	case "tool":
+		c.appendPart("user", geminiToolResponse(c.toolNames[message.ToolCallID], message))
+	case "assistant":
+		c.addAssistant(message)
+	default:
+		if strings.TrimSpace(message.Content) != "" {
+			c.appendPart("user", map[string]any{"text": message.Content})
+		}
+	}
+}
+
+func (c *geminiConversationBuilder) addAssistant(message models.LLMMessage) {
+	if strings.TrimSpace(message.Content) != "" {
+		c.appendPart("model", map[string]any{"text": message.Content})
+	}
+	for _, call := range message.ToolCalls {
+		c.toolNames[call.ID] = call.FunctionName
+		c.appendPart("model", map[string]any{
+			"functionCall": map[string]any{"name": call.FunctionName, "args": decodeToolArguments(call.Arguments)},
+		})
+	}
+}
+
+func (c *geminiConversationBuilder) appendPart(role string, part map[string]any) {
+	if last := len(c.contents) - 1; last >= 0 && c.contents[last].Role == role {
+		c.contents[last].Parts = append(c.contents[last].Parts, part)
+		return
+	}
+	c.contents = append(c.contents, geminiContent{Role: role, Parts: []map[string]any{part}})
+}
+
+func geminiToolResponse(name string, message models.LLMMessage) map[string]any {
+	if name == "" {
+		name = "tool"
+	}
+	return map[string]any{
+		"functionResponse": map[string]any{
+			"name":     name,
+			"response": map[string]any{"result": message.Content},
+		},
+	}
+}
+
+func geminiGenerationConfig(request Request, level models.ThinkingLevel) map[string]any {
 	generation := map[string]any{
 		"temperature":     min(max(request.Temperature, 0), 2),
 		"maxOutputTokens": max(1, request.MaxTokens),
 	}
-	forcesTool := request.ToolChoiceName != ""
-	level := effectiveThinkingLevel(request, c.provider.ClampThinkingLevel(c.provider.EffectiveThinkingLevel()))
-	if !forcesTool && level != models.ThinkingOff {
+	if request.ToolChoiceName == "" && level != models.ThinkingOff {
 		generation["thinkingConfig"] = map[string]any{
 			"includeThoughts": true,
 			"thinkingLevel":   strings.ToUpper(string(level)),
 		}
 	}
-	body := map[string]any{
-		"contents":         contents,
-		"generationConfig": generation,
+	return generation
+}
+
+func applyGeminiSystemInstruction(body map[string]any, systemParts []string) {
+	if len(systemParts) == 0 {
+		return
 	}
-	if cachedContentName != "" {
-		body["cachedContent"] = cachedContentName
-	} else {
-		if len(systemParts) > 0 {
-			body["systemInstruction"] = map[string]any{
-				"parts": []map[string]any{{"text": strings.Join(systemParts, "\n\n")}},
-			}
-		}
-		if declarations := geminiTools(request.Tools); len(declarations) > 0 {
-			body["tools"] = []map[string]any{{"functionDeclarations": declarations}}
-			if request.ToolChoiceName != "" {
-				body["toolConfig"] = map[string]any{
-					"functionCallingConfig": map[string]any{
-						"mode":                 "ANY",
-						"allowedFunctionNames": []string{request.ToolChoiceName},
-					},
-				}
-			}
-		}
+	body["systemInstruction"] = map[string]any{
+		"parts": []map[string]any{{"text": strings.Join(systemParts, "\n\n")}},
 	}
-	return json.Marshal(body)
+}
+
+func applyGeminiTools(body map[string]any, request Request) {
+	declarations := geminiTools(request.Tools)
+	if len(declarations) == 0 {
+		return
+	}
+	body["tools"] = []map[string]any{{"functionDeclarations": declarations}}
+	if request.ToolChoiceName == "" {
+		return
+	}
+	body["toolConfig"] = map[string]any{
+		"functionCallingConfig": map[string]any{
+			"mode":                 "ANY",
+			"allowedFunctionNames": []string{request.ToolChoiceName},
+		},
+	}
 }
 
 func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) (cacheKey, cacheName string) {
 	if strings.TrimSpace(request.ToolChoiceName) != "" || !geminiSupportsExplicitCache(request.Model) {
 		return "", ""
 	}
-	systemParts := make([]string, 0, 1)
-	for _, msg := range request.Messages {
-		if msg.Role == "system" && strings.TrimSpace(msg.Content) != "" {
-			systemParts = append(systemParts, msg.Content)
-		}
-	}
-	systemText := strings.Join(systemParts, "\n\n")
+	systemText := geminiSystemText(request.Messages)
 	if systemText == "" {
 		return "", ""
 	}
 	declarations := geminiTools(request.Tools)
-	toolsJSON := ""
-	if len(declarations) > 0 {
-		if data, err := json.Marshal(declarations); err == nil {
-			toolsJSON = string(data)
-		}
-	}
-	estimated := Estimate(systemText)
-	if toolsJSON != "" {
-		estimated += Estimate(toolsJSON)
-	}
-	if estimated < geminiExplicitCacheMinTokens {
+	toolsJSON := geminiToolsJSON(declarations)
+	if Estimate(systemText)+Estimate(toolsJSON) < geminiExplicitCacheMinTokens {
 		return "", ""
 	}
-	digest := sha256.New()
-	_, _ = io.WriteString(digest, c.provider.ID)
-	_, _ = io.WriteString(digest, "|")
-	_, _ = io.WriteString(digest, c.baseURL)
-	_, _ = io.WriteString(digest, "|")
-	_, _ = io.WriteString(digest, request.Model)
-	_, _ = io.WriteString(digest, "|")
-	_, _ = io.WriteString(digest, systemText)
-	_, _ = io.WriteString(digest, "|")
-	_, _ = io.WriteString(digest, toolsJSON)
-	var sum [sha256.Size]byte
-	digest.Sum(sum[:0])
-	key := hex.EncodeToString(sum[:])
-
-	now := time.Now()
-	geminiCacheRegistry.mu.Lock()
-	pruneGeminiCachesLocked(now)
-	existing := geminiCacheRegistry.items[key]
-	if existing != "" {
-		if _, tracked := geminiCacheRegistry.expiries[key]; !tracked {
-			geminiCacheRegistry.expiries[key] = now.Add(geminiCacheTTL)
-		}
-	}
-	retryAt := geminiCacheRegistry.failures[key]
-	geminiCacheRegistry.mu.Unlock()
+	key := c.explicitCacheKey(request.Model, systemText, toolsJSON)
+	existing, retryAt := lookupGeminiCache(key)
 	if existing != "" {
 		return key, existing
 	}
 	if time.Now().Before(retryAt) {
 		return "", ""
 	}
+	name, ok := c.createGeminiCache(ctx, key, request.Model, systemText, declarations)
+	if !ok {
+		return "", ""
+	}
+	stored := storeGeminiCache(key, name)
+	if stored == "" {
+		return "", ""
+	}
+	return key, stored
+}
 
+func geminiSystemText(messages []models.LLMMessage) string {
+	systemParts := make([]string, 0, 1)
+	for _, msg := range messages {
+		if msg.Role == "system" && strings.TrimSpace(msg.Content) != "" {
+			systemParts = append(systemParts, msg.Content)
+		}
+	}
+	return strings.Join(systemParts, "\n\n")
+}
+
+func geminiToolsJSON(declarations []map[string]any) string {
+	if len(declarations) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(declarations)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func (c *Gemini) explicitCacheKey(model, systemText, toolsJSON string) string {
+	var digest strings.Builder
+	digest.WriteString(c.provider.ID)
+	digest.WriteString("|")
+	digest.WriteString(c.baseURL)
+	digest.WriteString("|")
+	digest.WriteString(model)
+	digest.WriteString("|")
+	digest.WriteString(systemText)
+	digest.WriteString("|")
+	digest.WriteString(toolsJSON)
+	sum := sha256.Sum256([]byte(digest.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func lookupGeminiCache(key string) (existing string, retryAt time.Time) {
+	now := time.Now()
+	geminiCacheRegistry.mu.Lock()
+	defer geminiCacheRegistry.mu.Unlock()
+	pruneGeminiCachesLocked(now)
+	existing = geminiCacheRegistry.items[key]
+	if existing != "" {
+		if _, tracked := geminiCacheRegistry.expiries[key]; !tracked {
+			geminiCacheRegistry.expiries[key] = now.Add(geminiCacheTTL)
+		}
+	}
+	return existing, geminiCacheRegistry.failures[key]
+}
+
+func (c *Gemini) createGeminiCache(ctx context.Context, key, model, systemText string, declarations []map[string]any) (string, bool) {
+	payload, err := json.Marshal(geminiCacheCreateBody(model, systemText, declarations))
+	if err != nil {
+		return "", false
+	}
+	createCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	httpReq, err := c.makeRequest(createCtx, "/cachedContents", payload, "application/json", "")
+	if err != nil {
+		return "", false
+	}
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		if createCtx.Err() == nil && !errors.Is(err, context.Canceled) {
+			recordGeminiCacheFailure(key)
+		}
+		return "", false
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_ = readHTTPError(createCtx, resp)
+		_ = resp.Body.Close()
+		recordGeminiCacheFailure(key)
+		return "", false
+	}
+	data, _ := readCompletionBody(resp.Body)
+	_ = resp.Body.Close()
+	name := parseGeminiCacheName(data)
+	if name == "" {
+		return "", false
+	}
+	return name, true
+}
+
+func geminiCacheCreateBody(model, systemText string, declarations []map[string]any) map[string]any {
 	createBody := map[string]any{
-		"model": "models/" + request.Model,
+		"model": "models/" + model,
 		"ttl":   geminiCacheRemoteTTL,
 		"systemInstruction": map[string]any{
 			"parts": []map[string]any{{"text": systemText}},
@@ -258,47 +346,26 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	if len(declarations) > 0 {
 		createBody["tools"] = []map[string]any{{"functionDeclarations": declarations}}
 	}
-	payload, err := json.Marshal(createBody)
-	if err != nil {
-		return "", ""
-	}
-	createCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	httpReq, err := c.makeRequest(createCtx, "/cachedContents", payload, "application/json", "")
-	if err != nil {
-		return "", ""
-	}
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		if createCtx.Err() == nil && !errors.Is(err, context.Canceled) {
-			recordGeminiCacheFailure(key)
-		}
-		return "", ""
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_ = readHTTPError(createCtx, resp)
-		_ = resp.Body.Close()
-		recordGeminiCacheFailure(key)
-		return "", ""
-	}
-	data, _ := readCompletionBody(resp.Body)
-	_ = resp.Body.Close()
+	return createBody
+}
+
+func parseGeminiCacheName(data []byte) string {
 	var created struct {
 		Name string `json:"name"`
 	}
 	if json.Unmarshal(data, &created) != nil {
-		return "", ""
+		return ""
 	}
-	name := strings.TrimSpace(created.Name)
-	if name == "" {
-		return "", ""
-	}
-	now = time.Now()
+	return strings.TrimSpace(created.Name)
+}
+
+func storeGeminiCache(key, name string) string {
+	now := time.Now()
 	geminiCacheRegistry.mu.Lock()
+	defer geminiCacheRegistry.mu.Unlock()
 	pruneGeminiCachesLocked(now)
 	if existing := geminiCacheRegistry.items[key]; existing != "" {
-		geminiCacheRegistry.mu.Unlock()
-		return key, existing
+		return existing
 	}
 	if len(geminiCacheRegistry.itemKeys) >= geminiCacheMaxEntries {
 		evict := geminiCacheRegistry.itemKeys[0]
@@ -309,8 +376,7 @@ func (c *Gemini) resolveExplicitCacheName(ctx context.Context, request Request) 
 	geminiCacheRegistry.items[key] = name
 	geminiCacheRegistry.expiries[key] = now.Add(geminiCacheTTL)
 	geminiCacheRegistry.itemKeys = append(geminiCacheRegistry.itemKeys, key)
-	geminiCacheRegistry.mu.Unlock()
-	return key, name
+	return name
 }
 
 func pruneGeminiCachesLocked(now time.Time) {

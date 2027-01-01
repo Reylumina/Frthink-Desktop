@@ -108,55 +108,63 @@ func RenderEnhancedProgress(steps []enhance.Step) {
 		}),
 	).Children(func() {
 		for _, step := range steps {
-			status := step.Status
-			ui.Row().Key("enhanced-step-"+step.ID).Style(
-				style.Gap(4),
-				style.Align(style.Center),
-				style.Padding(2, design.Space2),
-				style.Radius(design.RadiusPill),
-				kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
-					switch status {
-					case enhance.StepRunning:
-						return style.Background(p.Accent.Alpha(0.14))
-					default:
-						return style.Of()
-					}
-				}),
-			).Children(func() {
-				ui.Box().Style(
-					style.Width(6),
-					style.Height(6),
-					style.Radius(design.RadiusPill),
-					kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
-						switch status {
-						case enhance.StepDone:
-							return style.Background(p.Success)
-						case enhance.StepRunning:
-							return style.Background(p.Accent)
-						case enhance.StepSkipped:
-							return style.Background(p.InkTertiary)
-						default:
-							return style.Background(p.Rule)
-						}
-					}),
-				)
-				ui.Text(step.Label).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.MaxLines(1),
-					kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
-						switch status {
-						case enhance.StepRunning:
-							return style.Of(style.TextColor(p.Accent), style.FontWeight(600))
-						case enhance.StepDone:
-							return style.TextColor(p.InkMuted)
-						case enhance.StepSkipped:
-							return style.TextColor(p.InkTertiary)
-						default:
-							return style.TextColor(p.InkTertiary)
-						}
-					}),
-				)
-			})
+			renderEnhancedStep(ctx, step)
+		}
+	})
+}
+
+func renderEnhancedStep(ctx *ui.Context, step enhance.Step) {
+	status := step.Status
+	ui.Row().Key("enhanced-step-"+step.ID).Style(
+		style.Gap(4),
+		style.Align(style.Center),
+		style.Padding(2, design.Space2),
+		style.Radius(design.RadiusPill),
+		kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+			if status == enhance.StepRunning {
+				return style.Background(p.Accent.Alpha(0.14))
+			}
+			return style.Of()
+		}),
+	).Children(func() {
+		ui.Box().Style(
+			style.Width(6),
+			style.Height(6),
+			style.Radius(design.RadiusPill),
+			enhancedStepDotStyle(ctx, status),
+		)
+		ui.Text(step.Label).Style(
+			style.FontSize(design.TypeCaptionSize),
+			style.MaxLines(1),
+			enhancedStepLabelStyle(ctx, status),
+		)
+	})
+}
+
+func enhancedStepDotStyle(ctx *ui.Context, status enhance.StepStatus) style.Attr {
+	return kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+		switch status {
+		case enhance.StepDone:
+			return style.Background(p.Success)
+		case enhance.StepRunning:
+			return style.Background(p.Accent)
+		case enhance.StepSkipped:
+			return style.Background(p.InkTertiary)
+		default:
+			return style.Background(p.Rule)
+		}
+	})
+}
+
+func enhancedStepLabelStyle(ctx *ui.Context, status enhance.StepStatus) style.Attr {
+	return kit.DeskStyle(ctx, func(p design.Palette) style.Attr {
+		switch status {
+		case enhance.StepRunning:
+			return style.Of(style.TextColor(p.Accent), style.FontWeight(600))
+		case enhance.StepDone:
+			return style.TextColor(p.InkMuted)
+		default:
+			return style.TextColor(p.InkTertiary)
 		}
 	})
 }
@@ -188,12 +196,6 @@ func RenderEnhancedResult(props EnhancedResultProps) {
 		return
 	}
 	ctx := ui.Current()
-	badgeLabel := "保留初稿"
-	badgeTone := kit.StatusNeutral
-	if props.Adopted {
-		badgeLabel = "已采用修订稿"
-		badgeTone = kit.StatusActive
-	}
 	hasDiff := draft != "" || revised != ""
 	ui.Column().Key("enhanced-result-banner").Style(
 		style.Width(style.Fill),
@@ -208,58 +210,78 @@ func RenderEnhancedResult(props EnhancedResultProps) {
 			)
 		}),
 	).Role(ui.RoleStatus).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-			kit.StatusBadge(badgeLabel, badgeTone)
-			if len(props.ForbiddenHits) > 0 {
-				kit.StatusBadge(fmt.Sprintf("违禁词命中 %d", len(props.ForbiddenHits)), kit.StatusWarning)
-			}
-			if note != "" {
-				ui.Text(note).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.LineHeight(1.4),
-					kit.TextMuted(),
-				)
-			}
-			if hasDiff {
-				ui.Spacer().Style(style.Grow(1))
-				ui.DynamicOn(props.DiffOpen.Get, func(open bool) {
-					label := "查看初稿 / 修订对照"
-					if open {
-						label = "收起初稿 / 修订对照"
-					}
-					kit.TextAction(label).OnClick(func() {
-						props.Actions.ToggleEnhancedDiff()
-					})
-				})
-			}
-		})
+		renderEnhancedResultSummary(props, note, hasDiff)
 		if hasDiff {
 			ui.Show(props.DiffOpen, func() {
-				ui.Column().Key("enhanced-diff-preview").Style(
-					style.Width(style.Fill),
-					style.Gap(design.Space2),
-					style.Padding(design.Space1, 0, 0, 0),
-				).Children(func() {
-					if len(props.ForbiddenHits) > 0 {
-						words := make([]string, 0, len(props.ForbiddenHits))
-						for _, h := range props.ForbiddenHits {
-							if w := strings.TrimSpace(h.Word); w != "" {
-								words = append(words, w)
-							}
-						}
-						if len(words) > 0 {
-							ui.Text("命中词汇："+strings.Join(words, "、")).Style(
-								style.FontSize(design.TypeCaptionSize),
-								kit.TextMuted(),
-							)
-						}
-					}
-					enhancedDiffPane(ctx, "初稿", draft)
-					enhancedDiffPane(ctx, "修订稿", revised)
-				})
+				renderEnhancedDiffPreview(ctx, props, draft, revised)
 			})
 		}
 	})
+}
+
+func renderEnhancedResultSummary(props EnhancedResultProps, note string, hasDiff bool) {
+	badgeLabel := "保留初稿"
+	badgeTone := kit.StatusNeutral
+	if props.Adopted {
+		badgeLabel = "已采用修订稿"
+		badgeTone = kit.StatusActive
+	}
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
+		kit.StatusBadge(badgeLabel, badgeTone)
+		if len(props.ForbiddenHits) > 0 {
+			kit.StatusBadge(fmt.Sprintf("违禁词命中 %d", len(props.ForbiddenHits)), kit.StatusWarning)
+		}
+		if note != "" {
+			ui.Text(note).Style(
+				style.FontSize(design.TypeCaptionSize),
+				style.LineHeight(1.4),
+				kit.TextMuted(),
+			)
+		}
+		if hasDiff {
+			ui.Spacer().Style(style.Grow(1))
+			renderEnhancedDiffToggle(props)
+		}
+	})
+}
+
+func renderEnhancedDiffToggle(props EnhancedResultProps) {
+	ui.DynamicOn(props.DiffOpen.Get, func(open bool) {
+		label := "查看初稿 / 修订对照"
+		if open {
+			label = "收起初稿 / 修订对照"
+		}
+		kit.TextAction(label).OnClick(func() {
+			props.Actions.ToggleEnhancedDiff()
+		})
+	})
+}
+
+func renderEnhancedDiffPreview(ctx *ui.Context, props EnhancedResultProps, draft, revised string) {
+	ui.Column().Key("enhanced-diff-preview").Style(
+		style.Width(style.Fill),
+		style.Gap(design.Space2),
+		style.Padding(design.Space1, 0, 0, 0),
+	).Children(func() {
+		if words := enhancedForbiddenWords(props.ForbiddenHits); len(words) > 0 {
+			ui.Text("命中词汇："+strings.Join(words, "、")).Style(
+				style.FontSize(design.TypeCaptionSize),
+				kit.TextMuted(),
+			)
+		}
+		enhancedDiffPane(ctx, "初稿", draft)
+		enhancedDiffPane(ctx, "修订稿", revised)
+	})
+}
+
+func enhancedForbiddenWords(hits []enhance.ForbiddenHit) []string {
+	words := make([]string, 0, len(hits))
+	for _, h := range hits {
+		if w := strings.TrimSpace(h.Word); w != "" {
+			words = append(words, w)
+		}
+	}
+	return words
 }
 
 func enhancedDiffPane(ctx *ui.Context, label, text string) {

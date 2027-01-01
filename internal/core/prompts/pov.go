@@ -177,48 +177,10 @@ func StyleSkillBlock(skill StyleSkillInput) PromptBlock {
 	if name == "" {
 		name = id
 	}
-	var lines []string
-	lines = append(lines, "【目标文风】")
-	if prompt := strings.TrimSpace(skill.Prompt); prompt != "" {
-		lines = append(lines, prompt)
-	}
-	if len(skill.AvoidPatterns) > 0 {
-		avoid := make([]string, 0, len(skill.AvoidPatterns))
-		for _, pattern := range skill.AvoidPatterns {
-			if p := strings.TrimSpace(pattern); p != "" {
-				avoid = append(avoid, p)
-			}
-		}
-		if len(avoid) > 0 {
-			lines = append(lines, "避免："+strings.Join(avoid, "；"))
-		}
-	}
-	if len(skill.Examples) > 0 {
-		limit := min(len(skill.Examples), maxStyleSkillExamples)
-		lines = append(lines, "以下范例仅供表达参考，严禁带入人名、物品或情节。")
-		for i := range limit {
-			ex := skill.Examples[i]
-			plain := strings.TrimSpace(ex.Plain)
-			if plain == "" {
-				plain = strings.TrimSpace(ex.Title)
-			}
-			styled := strings.TrimSpace(ex.Text)
-			lines = append(lines, "普通表达："+plain)
-			styledLine := "应用文风后：" + styled
-			features := make([]string, 0, len(ex.Features))
-			for _, f := range ex.Features {
-				if trimmed := strings.TrimSpace(f); trimmed != "" {
-					features = append(features, trimmed)
-				}
-			}
-			if len(features) > 0 {
-				styledLine += "（" + strings.Join(features, "、") + "）"
-			} else if note := strings.TrimSpace(ex.Note); note != "" {
-				styledLine += "（" + note + "）"
-			}
-			lines = append(lines, styledLine)
-		}
-	}
+	lines := []string{"【目标文风】"}
+	lines = appendStyleSkillPrompt(lines, skill.Prompt)
+	lines = appendStyleSkillAvoidPatterns(lines, skill.AvoidPatterns)
+	lines = appendStyleSkillExamples(lines, skill.Examples)
 	lines = append(lines, "保护事实、人物关系、事件顺序、叙述视角与对白意图。刻意重复、短句、省略若属目标文风，不得仅因通用去AI味规则删除。")
 	return PromptBlock{
 		Key:      "skill:style:" + id,
@@ -227,4 +189,61 @@ func StyleSkillBlock(skill StyleSkillInput) PromptBlock {
 		Title:    "文风：" + name,
 		Body:     strings.Join(lines, "\n"),
 	}
+}
+
+func appendStyleSkillPrompt(lines []string, prompt string) []string {
+	if trimmed := strings.TrimSpace(prompt); trimmed != "" {
+		return append(lines, trimmed)
+	}
+	return lines
+}
+
+func appendStyleSkillAvoidPatterns(lines []string, patterns []string) []string {
+	avoid := make([]string, 0, len(patterns))
+	for _, pattern := range patterns {
+		if p := strings.TrimSpace(pattern); p != "" {
+			avoid = append(avoid, p)
+		}
+	}
+	if len(avoid) > 0 {
+		return append(lines, "避免："+strings.Join(avoid, "；"))
+	}
+	return lines
+}
+
+func appendStyleSkillExamples(lines []string, examples []StyleExample) []string {
+	if len(examples) == 0 {
+		return lines
+	}
+	limit := min(len(examples), maxStyleSkillExamples)
+	lines = append(lines, "以下范例仅供表达参考，严禁带入人名、物品或情节。")
+	for _, example := range examples[:limit] {
+		lines = append(lines, styleSkillExampleLines(example)...)
+	}
+	return lines
+}
+
+func styleSkillExampleLines(example StyleExample) []string {
+	plain := strings.TrimSpace(example.Plain)
+	if plain == "" {
+		plain = strings.TrimSpace(example.Title)
+	}
+	styled := "应用文风后：" + strings.TrimSpace(example.Text)
+	if suffix := styleSkillExampleSuffix(example); suffix != "" {
+		styled += "（" + suffix + "）"
+	}
+	return []string{"普通表达：" + plain, styled}
+}
+
+func styleSkillExampleSuffix(example StyleExample) string {
+	features := make([]string, 0, len(example.Features))
+	for _, feature := range example.Features {
+		if trimmed := strings.TrimSpace(feature); trimmed != "" {
+			features = append(features, trimmed)
+		}
+	}
+	if len(features) > 0 {
+		return strings.Join(features, "、")
+	}
+	return strings.TrimSpace(example.Note)
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"frthink/internal/core/models"
 	"frthink/internal/core/roleplay"
 	"frthink/internal/design"
 	"frthink/internal/kit"
@@ -95,145 +96,188 @@ func renderSceneHeader(p Props, world roleplay.World) {
 	if hasLoc {
 		locTitle = cmp.Or(strings.TrimSpace(loc.Name), loc.ID)
 	}
-	var presentNames []string
-	for _, ch := range p.Characters {
-		if st, ok := world.CharacterStates[ch.ID]; ok && st.LocationID == world.PlayerLocationID && !st.Deceased {
-			presentNames = append(presentNames, cmp.Or(strings.TrimSpace(ch.Name), ch.ID))
-		}
-	}
+	presentNames := presentCharacterNames(p.Characters, world)
 
 	kit.CardMaterial().Style(
 		style.Width(style.Fill),
 		style.Padding(design.Space3, design.Space4),
 		style.Gap(design.Space2),
 	).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
-			ui.Text(locTitle).Style(
-				style.FontSize(design.TypeHeadingSize),
-				style.FontWeight(600),
-				kit.TextInk(),
-			)
-			kit.StatusPill(world.Clock.Label(), kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
-			if world.PlayerHiddenInSpotID != "" {
-				spotLabel := "隐蔽中"
-				for _, sp := range loc.HidingSpots {
-					if sp.ID == world.PlayerHiddenInSpotID && strings.TrimSpace(sp.Name) != "" {
-						spotLabel = "隐蔽中 · " + sp.Name
-						break
-					}
-				}
-				kit.StatusBadge(spotLabel, kit.StatusWarning)
-				kit.QuietButton("离开藏身处").OnClick(func() {
-					p.Stage.SetStealth("")
-				})
-			}
-		})
-		if hasLoc && strings.TrimSpace(loc.BackgroundPath) != "" {
-			bgPath := strings.TrimSpace(loc.BackgroundPath)
-			bgSrc := p.Images.ResolveImage(bgPath)
-			if bgSrc != nil {
-				ui.Image(func() ui.ImageSource { return bgSrc }).Fit(ui.Cover).Style(
-					style.Width(style.Fill),
-					style.Height(148),
-					style.Radius(design.RadiusSheet),
-				)
-			} else {
-				ui.Text(bgPath).Style(
-					style.FontSize(design.TypeCaptionSize),
-					style.LineHeight(design.TypeCaptionLine),
-					kit.TextMuted(),
-				)
-			}
-		}
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
-			if len(presentNames) > 0 {
-				ui.Text("在场：").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
-				for _, name := range presentNames {
-					kit.StatusPill(name, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink }))
-				}
-			} else {
-				ui.Text("在场：仅自己").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
-			}
-			for _, num := range world.Numbers {
-				label := fmt.Sprintf("%s %d", cmp.Or(strings.TrimSpace(num.Name), num.ID), num.Value)
-				kit.StatusPill(label, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
-			}
-			for _, v := range world.Variables {
-				if strings.TrimSpace(v.Value) == "" {
-					continue
-				}
-				label := fmt.Sprintf("%s：%s", cmp.Or(strings.TrimSpace(v.Name), v.ID), v.Value)
-				kit.StatusPill(label, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
-			}
-		})
+		renderSceneTitleRow(c, p, world, loc, locTitle)
+		renderSceneBackground(p, loc, hasLoc)
+		renderScenePresenceRow(c, world, presentNames)
 		renderSceneMetaChips(c, p, world)
 	})
 }
 
+func presentCharacterNames(characters []models.CharacterCard, world roleplay.World) []string {
+	var presentNames []string
+	for _, ch := range characters {
+		if st, ok := world.CharacterStates[ch.ID]; ok && st.LocationID == world.PlayerLocationID && !st.Deceased {
+			presentNames = append(presentNames, cmp.Or(strings.TrimSpace(ch.Name), ch.ID))
+		}
+	}
+	return presentNames
+}
+
+func renderSceneTitleRow(c *ui.Context, p Props, world roleplay.World, loc roleplay.Location, locTitle string) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		ui.Text(locTitle).Style(
+			style.FontSize(design.TypeHeadingSize),
+			style.FontWeight(600),
+			kit.TextInk(),
+		)
+		kit.StatusPill(world.Clock.Label(), kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
+		if world.PlayerHiddenInSpotID != "" {
+			kit.StatusBadge(hiddenSpotLabel(loc, world.PlayerHiddenInSpotID), kit.StatusWarning)
+			kit.QuietButton("离开藏身处").OnClick(func() {
+				p.Stage.SetStealth("")
+			})
+		}
+	})
+}
+
+func hiddenSpotLabel(loc roleplay.Location, hiddenID string) string {
+	for _, sp := range loc.HidingSpots {
+		if sp.ID == hiddenID && strings.TrimSpace(sp.Name) != "" {
+			return "隐蔽中 · " + sp.Name
+		}
+	}
+	return "隐蔽中"
+}
+
+func renderSceneBackground(p Props, loc roleplay.Location, hasLoc bool) {
+	if !hasLoc || strings.TrimSpace(loc.BackgroundPath) == "" {
+		return
+	}
+	bgPath := strings.TrimSpace(loc.BackgroundPath)
+	bgSrc := p.Images.ResolveImage(bgPath)
+	if bgSrc != nil {
+		ui.Image(func() ui.ImageSource { return bgSrc }).Fit(ui.Cover).Style(
+			style.Width(style.Fill),
+			style.Height(148),
+			style.Radius(design.RadiusSheet),
+		)
+		return
+	}
+	ui.Text(bgPath).Style(
+		style.FontSize(design.TypeCaptionSize),
+		style.LineHeight(design.TypeCaptionLine),
+		kit.TextMuted(),
+	)
+}
+
+func renderScenePresenceRow(c *ui.Context, world roleplay.World, presentNames []string) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		if len(presentNames) > 0 {
+			ui.Text("在场：").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+			for _, name := range presentNames {
+				kit.StatusPill(name, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Ink }))
+			}
+		} else {
+			ui.Text("在场：仅自己").Style(style.FontSize(design.TypeCaptionSize), kit.TextTertiary())
+		}
+		for _, num := range world.Numbers {
+			label := fmt.Sprintf("%s %d", cmp.Or(strings.TrimSpace(num.Name), num.ID), num.Value)
+			kit.StatusPill(label, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
+		}
+		for _, v := range world.Variables {
+			if strings.TrimSpace(v.Value) == "" {
+				continue
+			}
+			label := fmt.Sprintf("%s：%s", cmp.Or(strings.TrimSpace(v.Name), v.ID), v.Value)
+			kit.StatusPill(label, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
+		}
+	})
+}
+
 func renderSceneMetaChips(c *ui.Context, p Props, world roleplay.World) {
+	activeArcs := activeStoryArcs(world)
+	openTopics := openDialogueTopics(world)
+	if len(activeArcs) > 0 || len(openTopics) > 0 {
+		renderSceneNarrativeChips(c, activeArcs, openTopics)
+	}
+	for _, ev := range roleplay.ActiveBlockingEvents(world) {
+		renderBlockingEventBanner(c, p, ev)
+	}
+}
+
+func activeStoryArcs(world roleplay.World) []roleplay.StoryArc {
 	var activeArcs []roleplay.StoryArc
 	for _, arc := range world.StoryArcs {
 		if strings.EqualFold(strings.TrimSpace(arc.Status), "ACTIVE") {
 			activeArcs = append(activeArcs, arc)
 		}
 	}
+	return activeArcs
+}
+
+func openDialogueTopics(world roleplay.World) []roleplay.DialogueTopic {
 	var openTopics []roleplay.DialogueTopic
 	for _, t := range world.DialogueTopics {
 		if !strings.EqualFold(strings.TrimSpace(t.Status), "RESOLVED") {
 			openTopics = append(openTopics, t)
 		}
 	}
-	blocking := roleplay.ActiveBlockingEvents(world)
+	return openTopics
+}
 
-	if len(activeArcs) > 0 || len(openTopics) > 0 {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
-			for _, arc := range activeArcs {
-				label := cmp.Or(strings.TrimSpace(arc.Title), arc.ID)
-				if arc.ActiveStageIndex >= 0 && arc.ActiveStageIndex < len(arc.Stages) {
-					if st := strings.TrimSpace(arc.Stages[arc.ActiveStageIndex].Title); st != "" {
-						label += " · " + st
-					}
-				}
-				kit.StatusPill("剧情："+label, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
-			}
-			if len(openTopics) > 0 {
-				var names []string
-				for i, t := range openTopics {
-					if i >= 3 {
-						break
-					}
-					names = append(names, cmp.Or(strings.TrimSpace(t.Title), t.ID))
-				}
-				topicLabel := fmt.Sprintf("待谈 %d：%s", len(openTopics), strings.Join(names, "、"))
-				kit.StatusPill(topicLabel, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
-			}
-		})
+func renderSceneNarrativeChips(c *ui.Context, activeArcs []roleplay.StoryArc, openTopics []roleplay.DialogueTopic) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		for _, arc := range activeArcs {
+			kit.StatusPill("剧情："+storyArcChipLabel(arc), kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
+		}
+		if len(openTopics) > 0 {
+			kit.StatusPill(dialogueTopicsChipLabel(openTopics), kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.InkMuted }))
+		}
+	})
+}
+
+func storyArcChipLabel(arc roleplay.StoryArc) string {
+	label := cmp.Or(strings.TrimSpace(arc.Title), arc.ID)
+	if arc.ActiveStageIndex >= 0 && arc.ActiveStageIndex < len(arc.Stages) {
+		if st := strings.TrimSpace(arc.Stages[arc.ActiveStageIndex].Title); st != "" {
+			label += " · " + st
+		}
 	}
-	for _, ev := range blocking {
-		evID := ev.ID
-		evLabel := cmp.Or(strings.TrimSpace(ev.Label), ev.ID)
-		ui.Row().Style(
-			style.Width(style.Fill),
-			style.Padding(design.Space1, design.Space2),
-			style.Radius(design.RadiusControl),
-			style.Gap(design.Space2),
-			style.Align(style.Center),
-			kit.DeskStyle(c, func(pal design.Palette) style.Attr {
-				return style.Background(pal.Warning.Alpha(0.10))
-			}),
-		).Children(func() {
-			kit.StatusBadge("待处理事件", kit.StatusWarning)
-			ui.Text(evLabel).Style(
-				style.Grow(1),
-				style.FontSize(design.TypeCaptionSize),
-				style.FontWeight(500),
-				kit.TextInk(),
-			)
-			kit.QuietButton("标记已处理").OnClick(func() {
-				p.World.ResolveBlockingEvent(evID)
-			})
-		})
+	return label
+}
+
+func dialogueTopicsChipLabel(topics []roleplay.DialogueTopic) string {
+	var names []string
+	for i, t := range topics {
+		if i >= 3 {
+			break
+		}
+		names = append(names, cmp.Or(strings.TrimSpace(t.Title), t.ID))
 	}
+	return fmt.Sprintf("待谈 %d：%s", len(topics), strings.Join(names, "、"))
+}
+
+func renderBlockingEventBanner(c *ui.Context, p Props, ev roleplay.SceneEvent) {
+	evID := ev.ID
+	evLabel := cmp.Or(strings.TrimSpace(ev.Label), ev.ID)
+	ui.Row().Style(
+		style.Width(style.Fill),
+		style.Padding(design.Space1, design.Space2),
+		style.Radius(design.RadiusControl),
+		style.Gap(design.Space2),
+		style.Align(style.Center),
+		kit.DeskStyle(c, func(pal design.Palette) style.Attr {
+			return style.Background(pal.Warning.Alpha(0.10))
+		}),
+	).Children(func() {
+		kit.StatusBadge("待处理事件", kit.StatusWarning)
+		ui.Text(evLabel).Style(
+			style.Grow(1),
+			style.FontSize(design.TypeCaptionSize),
+			style.FontWeight(500),
+			kit.TextInk(),
+		)
+		kit.QuietButton("标记已处理").OnClick(func() {
+			p.World.ResolveBlockingEvent(evID)
+		})
+	})
 }
 
 func renderTranscript(p Props, sess *roleplay.Session) {
@@ -263,68 +307,6 @@ func renderTranscript(p Props, sess *roleplay.Session) {
 				renderTurnCard(p, turn)
 			}
 		})
-	})
-}
-
-func renderTurnCard(p Props, turn roleplay.Turn) {
-	c := ui.Current()
-	kit.CardMaterial().Style(
-		style.Width(style.Fill),
-		style.Padding(design.Space4),
-		style.Gap(design.Space2),
-	).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-			kit.StatusBadge(turn.Action.Label(), kit.StatusNeutral)
-			if strings.TrimSpace(turn.Input) != "" {
-				ui.Text(turn.Input).Style(
-					style.Grow(1),
-					style.FontSize(design.TypeSmallSize),
-					style.LineHeight(design.TypeSmallLine),
-					style.FontWeight(500),
-					kit.TextInk(),
-				)
-			}
-			if turn.Locked {
-				kit.StatusPill("已锁定", kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Warning }))
-			}
-		})
-
-		if strings.TrimSpace(turn.Narration) != "" {
-			ui.Text(turn.Narration).Style(
-				style.Width(style.Fill),
-				style.FontSize(design.TypeUISize),
-				style.LineHeight(design.TypeBodyLine),
-				kit.TextMuted(),
-			)
-		}
-
-		if len(turn.Lines) > 0 {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-				for _, line := range turn.Lines {
-					renderLineRow(c, p, line)
-				}
-			})
-		}
-
-		if len(turn.Components) > 0 {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(design.Space2)).Children(func() {
-				for _, comp := range turn.Components {
-					renderComponentBlock(c, p, comp)
-				}
-			})
-		}
-
-		if len(turn.Changes) > 0 {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space1), style.Wrap(true)).Children(func() {
-				for _, ch := range turn.Changes {
-					kit.StatusPill(ch, kit.DeskColor(c, func(pal design.Palette) style.Color { return pal.Accent }))
-				}
-			})
-		}
-
-		if turn.Action != roleplay.ActionStart {
-			renderTurnFooter(p, turn)
-		}
 	})
 }
 
@@ -442,29 +424,6 @@ func componentLabel(kind roleplay.ComponentKind) string {
 	default:
 		return string(kind)
 	}
-}
-
-func renderTurnFooter(p Props, turn roleplay.Turn) {
-	ui.Row().Style(style.Width(style.Fill), style.Gap(design.Space2), style.Align(style.Center)).Children(func() {
-		turnID := turn.ID
-		kit.QuietButton("重新演绎").Disabled(turn.Locked).OnClick(func() {
-			p.Playback.ReplayTurn(turnID)
-		})
-		if n := len(turn.Variants); n > 1 {
-			idx := min(max(turn.ActiveVariantIndex, 0), n-1)
-			kit.QuietButton("<").Disabled(idx == 0).Label("上一版本").OnClick(func() {
-				p.Playback.SwitchVariant(turnID, idx-1)
-			})
-			ui.Text(fmt.Sprintf("%d/%d", idx+1, n)).Style(
-				style.FontSize(design.TypeCaptionSize),
-				style.FontFeatures("tnum"),
-				kit.TextMuted(),
-			)
-			kit.QuietButton(">").Disabled(idx >= n-1).Label("下一版本").OnClick(func() {
-				p.Playback.SwitchVariant(turnID, idx+1)
-			})
-		}
-	})
 }
 
 func renderSuggestedActions(p Props, sess *roleplay.Session) {

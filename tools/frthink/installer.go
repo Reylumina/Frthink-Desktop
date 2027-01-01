@@ -272,8 +272,7 @@ func runInstaller(p project) error {
 	if err != nil {
 		return err
 	}
-	importUpdaterKey()
-	if err := runCommand([]string{mygo, "build", "-platform", "windows/amd64", "-skip-installer"}, p.root, nil); err != nil {
+	if err := buildPortableApp(p, mygo); err != nil {
 		return err
 	}
 	app := filepath.Join(p.dist(), "Frthink.exe")
@@ -294,12 +293,33 @@ func runInstaller(p project) error {
 	}
 	defer restore()
 
+	if err := writeInstallerPayload(p, app); err != nil {
+		return err
+	}
+	setupPath, err := buildInstallerExecutable(p, mygo)
+	if err != nil {
+		return err
+	}
+	restore()
+	if err := removeStaleInstallerOutputs(p); err != nil {
+		return err
+	}
+	return reportInstallerArtifact(p, setupPath)
+}
+
+func buildPortableApp(p project, mygo string) error {
+	importUpdaterKey()
+	return runCommand([]string{mygo, "build", "-platform", "windows/amd64", "-skip-installer"}, p.root, nil)
+}
+
+func writeInstallerPayload(p project, app string) error {
 	if err := os.Remove(filepath.Join(filepath.Dir(p.payload()), "app.exe")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err := gzipFile(app, p.payload()); err != nil {
-		return err
-	}
+	return gzipFile(app, p.payload())
+}
+
+func buildInstallerExecutable(p project, mygo string) (string, error) {
 	installerCommand := []string{
 		mygo,
 		"build",
@@ -309,23 +329,29 @@ func runInstaller(p project) error {
 		p.join("cmd", "installer"),
 	}
 	if err := runCommand(installerCommand, p.root, nil); err != nil {
-		return err
+		return "", err
 	}
 	built := filepath.Join(p.dist(), "Frthink Setup.exe")
 	if _, err := os.Stat(built); err != nil {
-		return fmt.Errorf("missing %s", built)
+		return "", fmt.Errorf("missing %s", built)
 	}
 	setupPath := filepath.Join(p.dist(), "FrthinkSetup.exe")
 	if err := moveFile(built, setupPath); err != nil {
-		return err
+		return "", err
 	}
-	restore()
+	return setupPath, nil
+}
 
+func removeStaleInstallerOutputs(p project) error {
 	for _, stale := range []string{p.join("dist", "Frthink.exe"), p.join("dist", "FrthinkSetup.exe")} {
 		if err := os.Remove(stale); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
+	return nil
+}
+
+func reportInstallerArtifact(p project, setupPath string) error {
 	if _, err := writeSHA256Sums(setupPath, p.checksumsPath()); err != nil {
 		return err
 	}

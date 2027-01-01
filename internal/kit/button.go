@@ -247,7 +247,7 @@ func PopoverIconButton(
 		}
 	})
 	if open != nil && panel != nil {
-		PopoverBase(button, open, panel)
+		ui.PopoverBase(button, open, panel)
 	}
 	return button
 }

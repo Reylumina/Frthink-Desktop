@@ -389,7 +389,7 @@ func (c *pcCoreController) runRemoteOp(fn func(ctx context.Context, cfg workspac
 	}()
 }
 
-func (c *pcCoreController) testRemoteCore() {
+func (c *pcCoreController) TestRemote() {
 	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
 		st, err := c.app.providerRuntime().TestRemoteCore(ctx, cfg)
 		if err != nil {
@@ -412,7 +412,7 @@ func (c *pcCoreController) testRemoteCore() {
 	})
 }
 
-func (c *pcCoreController) refreshRemoteModels() {
+func (c *pcCoreController) RefreshRemoteModels() {
 	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
 		modelsList, err := c.app.providerRuntime().ListRemoteLocalModels(ctx, cfg)
 		if err != nil {
@@ -426,7 +426,7 @@ func (c *pcCoreController) refreshRemoteModels() {
 	})
 }
 
-func (c *pcCoreController) refreshRemoteTasks() {
+func (c *pcCoreController) RefreshRemoteTasks() {
 	c.runRemoteOp(func(ctx context.Context, cfg workspace.RemoteCoreConfig) error {
 		tasks, err := c.app.providerRuntime().ListRemoteTranslationTasks(ctx, cfg)
 		if err != nil {
@@ -437,6 +437,10 @@ func (c *pcCoreController) refreshRemoteTasks() {
 		})
 		return nil
 	})
+}
+
+func (c *pcCoreController) CopyRemoteModel(modelID string) {
+	c.app.copyMessageText(modelID)
 }
 
 func (c *pcCoreController) controlRemoteTask(id string, pause bool) {
@@ -463,6 +467,14 @@ func (c *pcCoreController) controlRemoteTask(id string, pause bool) {
 		})
 		return nil
 	})
+}
+
+func (c *pcCoreController) PauseRemoteTask(id string) {
+	c.controlRemoteTask(id, true)
+}
+
+func (c *pcCoreController) ResumeRemoteTask(id string) {
+	c.controlRemoteTask(id, false)
 }
 
 func (c *pcCoreController) remoteTaskItems() []settingsview.RemoteTaskItem {
@@ -501,91 +513,40 @@ func (c *pcCoreController) card() {
 		}), 0)
 		minTokenLen := runtime.MinDeviceTokenLen()
 		settingsview.RenderPCCoreCard(settingsview.PCCoreCardProps{
-			Running:       running,
-			RunningAddr:   addr,
-			BackendLabels: backendLabels,
-			BackendChoice: backendLabels[backendIdx],
-			OnBackendChange: func(label string) {
-				next := backendValues[max(slices.Index(backendLabels, label), 0)]
-				if string(next) == settings.HeavyDistillationBackend {
-					return
-				}
-				settings.HeavyDistillationBackend = string(next)
-				c.app.scheduleSettingsSave()
-				c.bumpRev()
-			},
-			ShowFallbackNote: configuredDistillBackend(*settings) == distillBackendPCCore && !running,
-			Enabled:          settings.CoreServerEnabled,
-			OnToggleEnabled: func(enabled bool) {
-				settings.CoreServerEnabled = enabled
-				c.syncServer()
-				c.app.scheduleSettingsSave()
-				c.bumpRev()
-			},
-			BindOptions:      pcCoreBindOptions,
-			BindChoice:       pcCoreBindOptions[bindIdx].Label,
-			OnBindModeChange: c.applyBindMode,
-			PortDraft:        &c.corePortDraft,
-			DefaultPortLabel: strconv.Itoa(models.DefaultCoreServerPort),
-			OnPortChange: func() {
-				if v, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft)); err == nil && v > 0 && v <= 65535 {
-					settings.CoreServerPort = v
-					c.app.scheduleSettingsSave()
-				}
-			},
-			Token:            &settings.CoreDeviceToken,
-			MinTokenLen:      minTokenLen,
-			ShowTokenWarning: settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < minTokenLen,
-			OnTokenChange:    c.app.scheduleSettingsSave,
-			OnGenerateToken: func() {
-				tok, err := runtime.GenerateDeviceToken()
-				if err != nil {
-					return
-				}
-				settings.CoreDeviceToken = tok
-				c.syncServer()
-				c.app.scheduleSettingsSave()
-				c.app.Toast("已生成 48 位设备令牌")
-				c.bumpRev()
-			},
-			OnCopyToken: func() {
-				c.app.copyMessageText(strings.TrimSpace(settings.CoreDeviceToken))
-			},
-			OnApplyRestart: func() {
-				c.syncServer()
-				c.app.scheduleSettingsSave()
-			},
-			Addresses:             c.discoveredAddresses(),
-			OnCopyAddress:         c.app.copyMessageText,
-			RemoteURL:             &c.remoteURL,
-			RemoteToken:           &c.remoteToken,
-			RemoteStatus:          c.remoteStatus,
-			RemoteError:           c.remoteErr,
-			RemoteBusy:            c.remoteBusy,
-			RemoteMode:            c.remoteMode,
-			OnRemoteModeChange:    c.setRemoteMode,
-			RemoteLANProfiles:     c.remoteLANProfileItems(),
-			OnRemoteSelectLAN:     c.selectRemoteLANProfile,
-			OnRemoteAddLAN:        c.addRemoteLANProfile,
-			OnRemoteDeleteLAN:     c.deleteRemoteLANProfile,
-			RemoteTailscaleURL:    &c.remoteTailscale,
-			RemoteRelayURL:        &c.remoteRelay,
-			RemoteLauncherURL:     &c.remoteLauncher,
-			RemoteModels:          c.remoteModels,
-			RemoteTasks:           c.remoteTaskItems(),
-			OnRemoteSave:          c.saveRemoteConfig,
-			OnRemoteTest:          c.testRemoteCore,
-			OnRemoteRefreshModels: c.refreshRemoteModels,
-			OnRemoteCopyModel:     c.app.copyMessageText,
-			OnRemoteRefreshTasks:  c.refreshRemoteTasks,
-			OnRemotePauseTask:     func(id string) { c.controlRemoteTask(id, true) },
-			OnRemoteResumeTask:    func(id string) { c.controlRemoteTask(id, false) },
-			OnDeleteRemoteTask:    c.deleteRemoteTask,
+			Running:            running,
+			RunningAddr:        addr,
+			BackendLabels:      backendLabels,
+			BackendChoice:      backendLabels[backendIdx],
+			ShowFallbackNote:   configuredDistillBackend(*settings) == distillBackendPCCore && !running,
+			Enabled:            settings.CoreServerEnabled,
+			BindOptions:        pcCoreBindOptions,
+			BindChoice:         pcCoreBindOptions[bindIdx].Label,
+			PortDraft:          &c.corePortDraft,
+			DefaultPortLabel:   strconv.Itoa(models.DefaultCoreServerPort),
+			Token:              &settings.CoreDeviceToken,
+			MinTokenLen:        minTokenLen,
+			ShowTokenWarning:   settings.CoreBindMode != models.CoreBindLoopback && len(strings.TrimSpace(settings.CoreDeviceToken)) < minTokenLen,
+			Addresses:          c.discoveredAddresses(),
+			RemoteURL:          &c.remoteURL,
+			RemoteToken:        &c.remoteToken,
+			RemoteStatus:       c.remoteStatus,
+			RemoteError:        c.remoteErr,
+			RemoteBusy:         c.remoteBusy,
+			RemoteMode:         c.remoteMode,
+			RemoteLANProfiles:  c.remoteLANProfileItems(),
+			RemoteTailscaleURL: &c.remoteTailscale,
+			RemoteRelayURL:     &c.remoteRelay,
+			RemoteLauncherURL:  &c.remoteLauncher,
+			RemoteModels:       c.remoteModels,
+			RemoteTasks:        c.remoteTaskItems(),
+			LocalActions:       c,
+			RemoteActions:      c,
+			RemoteTaskActions:  c,
 		})
 	})
 }
 
-func (c *pcCoreController) applyBindMode(choice string) {
+func (c *pcCoreController) ChangeBindMode(choice string) {
 	settings := &c.app.settings
 	idx := slices.IndexFunc(pcCoreBindOptions, func(option settingsview.PCCoreBindOption) bool {
 		return option.Label == choice
@@ -597,6 +558,44 @@ func (c *pcCoreController) applyBindMode(choice string) {
 	c.syncServer()
 	c.app.scheduleSettingsSave()
 	c.bumpRev()
+}
+
+func (c *pcCoreController) CommitPort() {
+	port, err := strconv.Atoi(strings.TrimSpace(c.corePortDraft))
+	if err != nil || port <= 0 || port > 65535 {
+		return
+	}
+	c.app.settings.CoreServerPort = port
+	c.app.scheduleSettingsSave()
+}
+
+func (c *pcCoreController) CommitToken() {
+	c.app.scheduleSettingsSave()
+}
+
+func (c *pcCoreController) GenerateToken() {
+	token, err := runtime.GenerateDeviceToken()
+	if err != nil {
+		return
+	}
+	c.app.settings.CoreDeviceToken = token
+	c.syncServer()
+	c.app.scheduleSettingsSave()
+	c.app.Toast("已生成 48 位设备令牌")
+	c.bumpRev()
+}
+
+func (c *pcCoreController) CopyToken() {
+	c.app.copyMessageText(strings.TrimSpace(c.app.settings.CoreDeviceToken))
+}
+
+func (c *pcCoreController) ApplyRestart() {
+	c.syncServer()
+	c.app.scheduleSettingsSave()
+}
+
+func (c *pcCoreController) CopyAddress(url string) {
+	c.app.copyMessageText(url)
 }
 
 func (c *pcCoreController) discoveredAddresses() []settingsview.PCCoreAddress {
@@ -661,24 +660,38 @@ func (c *pcCoreController) recentDiagnosticEvents() []settingsview.DiagnosticIte
 	return out
 }
 
-func (c *pcCoreController) diagnosticsCard() {
+func (c *pcCoreController) RenderDiagnosticsCard() {
 	settingsview.RenderDiagnosticsCard(settingsview.DiagnosticsCardProps{
-		Rev: &c.rev,
-		Count: func() int {
-			if c.app.diagnostics == nil {
-				return 0
-			}
-			return c.app.diagnostics.Count()
-		},
-		Events:      c.recentDiagnosticEvents,
-		OnCopyError: c.app.copyMessageText,
-		OnExport:    c.exportDiagnosticsReport,
-		OnClear: func() {
-			if d := c.app.diagnostics; d != nil {
-				d.Clear()
-				c.app.Toast("已清空诊断记录")
-				c.bumpRev()
-			}
-		},
+		Rev:     &c.rev,
+		Actions: c,
 	})
+}
+
+func (c *pcCoreController) Count() int {
+	if c.app.diagnostics == nil {
+		return 0
+	}
+	return c.app.diagnostics.Count()
+}
+
+func (c *pcCoreController) Events() []settingsview.DiagnosticItem {
+	return c.recentDiagnosticEvents()
+}
+
+func (c *pcCoreController) CopyError(text string) {
+	c.app.copyMessageText(text)
+}
+
+func (c *pcCoreController) Export() {
+	c.exportDiagnosticsReport()
+}
+
+func (c *pcCoreController) Clear() {
+	diagnostics := c.app.diagnostics
+	if diagnostics == nil {
+		return
+	}
+	diagnostics.Clear()
+	c.app.Toast("已清空诊断记录")
+	c.bumpRev()
 }
